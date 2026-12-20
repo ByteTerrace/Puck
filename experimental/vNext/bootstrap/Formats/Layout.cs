@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace Puck.Formats;
 
-/// <summary>A list compared by value, so records holding one compare structurally.</summary>
+/// <summary>Represents a sequence compared element-by-element for structural record equality.</summary>
 public sealed class Seq<T> : IEquatable<Seq<T>>, IReadOnlyList<T> {
     readonly T[] items;
     public Seq(IEnumerable<T> items) => this.items = [.. items];
@@ -26,10 +26,10 @@ public sealed class Seq<T> : IEquatable<Seq<T>>, IReadOnlyList<T> {
     public static implicit operator Seq<T>(T[] items) => new(items);
 }
 
-/// <summary>spec/layout.md §1.</summary>
+/// <summary>Selects the field-layout alignment rules: <see cref="State"/> for deterministic simulation arenas, or <see cref="Gpu"/> for push and uniform blocks.</summary>
 public enum LayoutRule { State = 1, Gpu = 2 }
 
-/// <summary>A type a block can hold (spec/layout.md §2).</summary>
+/// <summary>Base record for types that can appear in a layout descriptor.</summary>
 public abstract record LType {
     public static LType Of(Kind s) => new ScalarType(s);
 }
@@ -43,7 +43,7 @@ public sealed record Bounds(BigInteger Low, BigInteger High) {
     public static Bounds Full(Kind k) => k.IsFixed ? new(Fixed.Least(k), Fixed.Max(k)) : new(Int.MinOf(k), Int.MaxOf(k));
     public bool Contains(Bounds other) => Low <= other.Low && other.High <= High;
     public static string Spell(Kind k, BigInteger n) => k.IsFixed ? Fixed.Shortest(k, (long)n) : n.ToString();
-    /// <summary>A range as a message shows it: <c>`8`</c>, <c>`0..=7`</c>, or <c>any `u64`</c> if it holds every value of the type.</summary>
+    /// <summary>Formats an inclusive range for diagnostics: <c>`8`</c>, <c>`0..=7`</c>, or <c>any `u64`</c> when it covers the full type.</summary>
     public static string Show(Kind k, BigInteger low, BigInteger high) => low == high ? $"`{Spell(k, low)}`"
         : new Bounds(low, high).Contains(Full(k)) ? $"any `{k.Name}`" : $"`{Spell(k, low)}..={Spell(k, high)}`";
     public string Text(Kind k) => Written ?? $" in {Spell(k, Low)}..={Spell(k, High)}";
@@ -53,9 +53,9 @@ public sealed record Bounds(BigInteger Low, BigInteger High) {
         }
     }
     public static Bounds Read(ref ByteReader r, Kind k) {
-        Require.That(k.IsInt || k.IsFixed, "LAY04", "only whole and fixed numbers take a range");
+        Require.That(k.IsInt || k.IsFixed, "LAY04", $"Type {k.Name} does not support range bounds. Use an integer or fixed-point type.");
         var b = new Bounds(new(r.Bytes(k.Size, "lower bound"), !Int.Signed(k)), new(r.Bytes(k.Size, "upper bound"), !Int.Signed(k)));
-        Require.That(b.Low <= b.High && Full(k).Contains(b), "LAY04", $"invalid range for {k.Name}");
+        Require.That(b.Low <= b.High && Full(k).Contains(b), "LAY04", $"Invalid range bounds for {k.Name}: lower bound must not exceed upper bound and both must fit in the type.");
         return b;
     }
 }
@@ -82,25 +82,27 @@ public sealed record Field(string Key, string Name, LType Type, Seq<string> Was)
     public Field(string key, LType type) : this(key, key, type, Seq<string>.Empty) { }
 }
 
-/// <summary>An enum's value: its key, which is its identity, the number memory holds for it, and its earlier keys.</summary>
+/// <summary>Represents one enum variant: its stable key, encoded numeric value, and prior keys for migration lineage.</summary>
 public sealed record EnumValue(string Key, Int128 Number, Seq<string> Was) {
-    /// <summary>What the name holds, or null where it is a name and nothing more.</summary>
+    /// <summary>Gets the variant payload type, or <see langword="null"/> if the variant carries no payload.</summary>
     public LType? Of { get; init; }
-    /// <summary>The bytes that what it holds begins as, zeros where its type says nothing, and whether a value of it may be left to them.</summary>
+    /// <summary>Gets the initial payload bytes. <see cref="Begins"/> says whether migration can use them without an authored value.</summary>
     public Seq<byte> Start { get; init; } = Seq<byte>.Empty;
     public bool Begins { get; init; }
-    /// <summary>The earlier keys that are meant without what they held.</summary>
+    /// <summary>Gets prior keys migrated into this variant without keeping their former payload.</summary>
     public Seq<string> Bare { get; init; } = Seq<string>.Empty;
 }
 
 /// <summary>
-/// Named numbers over a whole type (spec/layout.md §4): memory holds the number, and may hold one no name has. A set's names
-/// are bits, joined. The values are in the order of their numbers, so a declaration's own order changes no layout.
+/// Represents a numbered enum, flag set, enum with payloads, or optional value stored over an integer backing type.
 /// </summary>
+/// <remarks>
+/// Flag names denote bits. Numbered enums can retain retired values in memory. Sorting by number keeps the layout independent of declaration order.
+/// </remarks>
 public sealed record EnumType(Kind Whole, bool Set, Seq<EnumValue> Values, Seq<EnumValue> Retired) : LType {
-    /// <summary>Whether a name of it holds something, or did: then its number is followed by room for the largest, and the descriptor says what each holds.</summary>
+    /// <summary>Gets whether any variant currently holds a payload or migrated from a key that held one (<see cref="EnumValue.Bare"/>).</summary>
     public bool Holds => Values.Any(v => v.Of is not null || v.Bare.Count > 0);
-    /// <summary>Whether it is <c>T?</c>: its names are none and some, which hold nothing and a T.</summary>
+    /// <summary>Gets whether this type encodes an optional value (<c>T?</c>) with <c>none</c> and <c>some</c> variants.</summary>
     public bool Optional { get; init; }
     public override string ToString() => Optional ? $"{Values[1].Of}?" : Holds ? $"enum {{{string.Join(" ", Values.Select(v => v.Of is null ? v.Key : $"{v.Key}({v.Of})"))}}}" : $"{(Set ? "set" : "enum")} over {Whole.Name}";
 }
@@ -117,7 +119,7 @@ public sealed record StreamType : LType {
     public override string ToString() => "stream";
 }
 
-/// <summary>Sizes, alignments and offsets by the rules of spec/layout.md §2 and §3.</summary>
+/// <summary>Computes sizes, alignments, and field offsets under <see cref="LayoutRule.State"/> and <see cref="LayoutRule.Gpu"/>.</summary>
 public static class Measure {
     public static int Round(int x, int a) => (x + a - 1) / a * a;
 
@@ -130,13 +132,15 @@ public static class Measure {
         PoolType p => (Pool(p, rule).Size, Math.Max(8, Of(p.Element, rule).Align)),
         HandleType => (8, 4),
         StreamType => (16, 8),
-        _ => throw new ArgumentException($"unknown type {t}"),
+        _ => throw new ArgumentException($"Unknown layout type `{t}`"),
     };
 
     /// <summary>
-    /// An enum: its number, then room for the largest of what its names hold, at the alignment that each of them can lie at. It is whole
-    /// words, 1, 2, 4 or 8 bytes or as many eights, so that one compare asks for all of it.
+    /// Computes the total size, alignment, and payload offset for an enum.
     /// </summary>
+    /// <remarks>
+    /// Tagged enums place the largest payload after the tag, aligned for all variants. Total size rounds up to 1, 2, 4, or a multiple of 8 bytes so comparisons operate on whole words.
+    /// </remarks>
     public static (int Size, int Align, int Room) Named(EnumType e, LayoutRule rule) {
         var (room, align, number) = (0, 1, e.Whole.Size);
         foreach (var (s, a) in e.Values.Where(v => v.Of is not null).Select(v => Of(v.Of!, rule))) {
@@ -183,7 +187,7 @@ public static class Measure {
         return (Round(end, align), align, offsets);
     }
 
-    /// <summary>A pool's parts: occupancy words, the generation array's offset, the slot array's offset and stride.</summary>
+    /// <summary>Returns the pool layout metrics: occupancy word count, generation array offset, slot array offset, slot stride, and total size in bytes.</summary>
     public static (int Words, int Generations, int Slots, int Stride, int Size) Pool(PoolType p, LayoutRule rule) {
         var words = (p.Capacity + 63) / 64;
         var (s, a) = Of(p.Element, rule);
@@ -194,19 +198,19 @@ public static class Measure {
     }
 }
 
-/// <summary>Bytes of a default image that are not zero, and how often they stand, each a stride after the last; the stride is 0 where they stand once.</summary>
+/// <summary>Represents a non-zero default-image byte run, optionally repeated <see cref="Count"/> times at <see cref="Stride"/>-byte intervals (stride 0 for a single occurrence).</summary>
 public readonly record struct DefaultRun(int At, byte[] Bytes, int Count, int Stride);
 
 /// <summary>
-/// A layout descriptor (spec/layout.md §4): a block's rule, its root struct and its default image. Its bytes are a
-/// product; their SHA-256 is the layout hash.
+/// Describes a block's layout rule, root struct type, computed size/alignment, and canonical default image.
 /// </summary>
+/// <remarks>The SHA-256 content digest of <see cref="Encode"/> is the layout hash.</remarks>
 public sealed class LayoutDescriptor {
     public LayoutRule Rule { get; }
     public StructType Root { get; }
     public int Size { get; }
     public int Align { get; }
-    /// <summary>The block's default image: <see cref="Size"/> bytes.</summary>
+    /// <summary>Gets the shared default byte array, retained by reference when supplied (<see cref="Size"/> bytes).</summary>
     public byte[] Defaults { get; }
 
     public LayoutDescriptor(LayoutRule rule, StructType root, byte[]? defaults = null) {
@@ -215,7 +219,7 @@ public sealed class LayoutDescriptor {
         (Size, Align, _) = Measure.Struct(root, rule);
         Defaults = defaults ?? new byte[Size];
         if (Defaults.Length != Size) {
-            throw new ArgumentException($"a default image of {Defaults.Length} bytes for a block of {Size}");
+            throw new ArgumentException($"Default image size `{Defaults.Length}` differs from block size `{Size}` in bytes");
         }
         LayoutCheck.Types(rule, root);
         Handles(root);
@@ -224,7 +228,7 @@ public sealed class LayoutDescriptor {
         }
     }
 
-    /// <summary>The default image as the descriptor stores it: maximal runs of non-zero bytes.</summary>
+    /// <summary>Gets the default image encoded as nonzero byte runs, maximal within each plain or repeated region.</summary>
     public IReadOnlyList<DefaultRun> DefaultRuns => LayoutCodec.Runs(Root, Rule, Defaults);
 
     void Handles(LType t) {
@@ -235,7 +239,7 @@ public sealed class LayoutDescriptor {
                     target = Locate(h.Pool).Type;
                 } catch (ArgumentException) {
                 }
-                Require.That(target is PoolType, "LAY13", $"a handle names '{h.Pool}', which is not a pool in this block; name the field path of the pool it indexes");
+                Require.That(target is PoolType, "LAY13", $"Handle target '{h.Pool}' is not a pool in this block. Specify the field path of a pool in the same block.");
                 break;
             case StructType st:
                 foreach (var f in st.Fields) {
@@ -255,18 +259,18 @@ public sealed class LayoutDescriptor {
     public Digest Hash => Digest.Of(Encode());
     public static LayoutDescriptor Decode(ReadOnlySpan<byte> bytes) => LayoutCodec.Decode(bytes);
 
-    /// <summary>The offset and type of the field at a key path (<c>body/vel</c>).</summary>
+    /// <summary>Returns the byte offset and type of the field at slash-separated key path <paramref name="path"/> (for example <c>body/vel</c>).</summary>
     public (int Offset, LType Type) Locate(string path) {
         var at = 0;
         LType t = Root;
         foreach (var key in path.Split('/')) {
             if (t is not StructType st) {
-                throw new ArgumentException($"'{path}' passes through {t}, which has no fields");
+                throw new ArgumentException($"Field path `{path}` crosses a type without fields, `{t}`");
             }
             var (_, _, offsets) = Measure.Struct(st, Rule);
             var i = Enumerable.Range(0, st.Fields.Count).FirstOrDefault(k => st.Fields[k].Key == key, -1);
             if (i < 0) {
-                throw new ArgumentException($"no field '{key}' in '{path}'");
+                throw new ArgumentException($"Unknown field key `{key}` in path `{path}`");
             }
             at += offsets[i];
             t = st.Fields[i].Type;
@@ -280,7 +284,7 @@ static partial class LayoutCheck {
     private static partial Regex KeyPattern();
 
     public static void Key(string key) =>
-        Require.That(KeyPattern().IsMatch(key), "LAY11", $"key '{key}' is not 1 to 64 characters of A-Z, a-z, 0-9 and _; rename it");
+        Require.That(KeyPattern().IsMatch(key), "LAY11", $"Invalid key '{key}': keys must be 1 to 64 ASCII letters, digits, or underscores. Rename the key.");
 
     public static void Types(LayoutRule rule, LType t) {
         switch (t) {
@@ -288,17 +292,17 @@ static partial class LayoutCheck {
                 Allowed(rule, s.Kind, t);
                 break;
             case VecType v:
-                Require.That(v.Count is >= 2 and <= 4, "LAY05", $"vector width is {v.Count} but the layout rules give 2, 3 or 4; recompute offsets with spec/layout.md §2");
+                Require.That(v.Count is >= 2 and <= 4, "LAY05", $"Invalid vector lane count {v.Count}; expected 2, 3, or 4. Rebuild the layout descriptor.");
                 Allowed(rule, v.Element, t);
                 break;
             case ArrayType a:
-                Require.That(a.Count >= 1, "LAY05", $"array length is {a.Count} but the layout rules give at least 1; recompute offsets with spec/layout.md §2");
+                Require.That(a.Count >= 1, "LAY05", $"Invalid array length {a.Count}; expected at least 1. Rebuild the layout descriptor.");
                 NoStream(a.Element, "an array");
                 Types(rule, a.Element);
                 break;
             case PoolType p:
                 StateOnly(rule, t);
-                Require.That(p.Capacity >= 1, "LAY05", $"pool capacity is {p.Capacity} but the layout rules give at least 1; recompute offsets with spec/layout.md §2");
+                Require.That(p.Capacity >= 1, "LAY05", $"Invalid pool capacity {p.Capacity}; expected at least 1. Rebuild the layout descriptor.");
                 NoStream(p.Element, "a pool");
                 Types(rule, p.Element);
                 break;
@@ -311,12 +315,12 @@ static partial class LayoutCheck {
                 Named(e);
                 foreach (var v in e.Values) {
                     foreach (var bare in v.Bare) {
-                        Require.That(v.Was.Contains(bare), "LAY06", $"'{v.Key}' comes without what '{bare}' held, and does not come from it; name it among the earlier keys");
+                        Require.That(v.Was.Contains(bare), "LAY06", $"Variant '{v.Key}' lists bare migration key '{bare}', which is absent from its prior keys. Add '{bare}' to the variant's prior keys.");
                     }
                     if (v.Of is { } of) {
                         NoStream(of, "an enum");
                         Types(rule, of);
-                        Require.That(!e.Set && e.Whole == Kind.U8 && v.Start.Count == Measure.Of(of, rule).Size, "LAY05", $"'{v.Key}' holds {of}, and begins as {v.Start.Count} bytes; recompute offsets with spec/layout.md §2");
+                        Require.That(!e.Set && e.Whole == Kind.U8 && v.Start.Count == Measure.Of(of, rule).Size, "LAY05", $"Invalid payload layout for variant `{v.Key}`. A `{of}` payload requires a `u8` tag, no flag set and exactly its size in default bytes. Found {v.Start.Count} default {(v.Start.Count == 1 ? "byte" : "bytes")}.");
                     }
                 }
                 break;
@@ -339,10 +343,10 @@ static partial class LayoutCheck {
 
     static void Once(HashSet<string> seen, string key) {
         Key(key);
-        Require.That(seen.Add(key), "LAY06", $"key '{key}' is used twice in a struct or an enum (as a field or value, a was entry or a retired key); keys are never reused, so pick a new key");
+        Require.That(seen.Add(key), "LAY06", $"Duplicate key '{key}' in struct or enum (including prior and retired keys). Choose a distinct key.");
     }
 
-    /// <summary>An enum's keys are distinct as a struct's are, and so are its numbers, a retired value's among them: live state may still hold it.</summary>
+    /// <summary>Checks distinct keys and distinct in-range numbers. Live state can still hold retired values, so those count too.</summary>
     static void Named(EnumType e) {
         var (low, high) = e.Whole switch {
             Kind.I8 => ((Int128)sbyte.MinValue, (Int128)sbyte.MaxValue), Kind.I16 => (short.MinValue, short.MaxValue), Kind.I32 => (int.MinValue, int.MaxValue), Kind.I64 => (long.MinValue, long.MaxValue),
@@ -354,15 +358,15 @@ static partial class LayoutCheck {
             foreach (var w in v.Was) {
                 Once(keys, w);
             }
-            Require.That(v.Number >= low && v.Number <= high && numbers.Add(v.Number), "LAY15", $"number {v.Number} of '{v.Key}' is another value's (or a retired one's), or is outside {e.Whole.ToString().ToLowerInvariant()}; give each value a number of its own");
+            Require.That(v.Number >= low && v.Number <= high && numbers.Add(v.Number), "LAY15", $"Variant '{v.Key}' value {v.Number} is out of range for `{e.Whole.ToString().ToLowerInvariant()}` or duplicates another active or retired variant value. Assign a unique in-range value.");
         }
     }
 
-    /// <summary>A stream is seeded by its field path, which array elements and pool slots share (LAY14).</summary>
+    /// <summary>Rejects <c>stream</c> inside arrays, pools, or enums because stream seeds derive from the field path (LAY14).</summary>
     static void NoStream(LType t, string where) {
         switch (t) {
             case StreamType:
-                throw new Refusal("LAY14", $"a stream inside {where} would share one seed with its neighbours; give each stream its own field");
+                throw new Refusal("LAY14", $"A `stream` cannot appear inside {where}. Give each stream its own state field for seeding.");
             case StructType st:
                 foreach (var f in st.Fields) {
                     NoStream(f.Type, where);
@@ -378,16 +382,16 @@ static partial class LayoutCheck {
     }
 
     static void StateOnly(LayoutRule rule, LType t) =>
-        Require.That(rule == LayoutRule.State, "LAY04", $"{t} is not allowed by rule gpu: state holds no floats, and push and uniform blocks hold only i32, u32, float32, float16 and their vectors, arrays and structs");
+        Require.That(rule == LayoutRule.State, "LAY04", $"Type {t} is not allowed under layout rule `gpu`. Use `i32`, `u32`, `float32`, `float16`, or their vectors, arrays, and structs.");
 
     static void Allowed(LayoutRule rule, Kind k, LType t) {
         var ok = rule == LayoutRule.State ? !k.IsFloat : k is Kind.I32 or Kind.U32 || k.IsFloat;
-        Require.That(ok, "LAY04", $"{t} is not allowed by rule {rule.ToString().ToLowerInvariant()}: state holds no floats, and push and uniform blocks hold only i32, u32, float32, float16 and their vectors, arrays and structs");
+        Require.That(ok, "LAY04", $"Type {t} is not allowed under layout rule `{rule.ToString().ToLowerInvariant()}`. State blocks forbid floating-point types; GPU scalar types are `i32`, `u32`, `float32`, and `float16`.");
     }
 }
 
 static class LayoutCodec {
-    /// <summary>Where a name holds nothing, in the place of the type that it would hold.</summary>
+    /// <summary>Sentinel type index indicating that an enum variant carries no payload.</summary>
     const uint Nothing = 0xFFFFFFFF;
     static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 0x01];
 
@@ -414,7 +418,7 @@ static class LayoutCodec {
                     }
                     break;
             }
-            // a child visit may have added t already only if t contains itself, which records cannot
+            // In an acyclic type graph no child can add its parent during this visit.
             index[t] = table.Count;
             table.Add(t);
             return table.Count - 1;
@@ -484,9 +488,11 @@ static class LayoutCodec {
     }
 
     /// <summary>
-    /// The default image as runs of nonzero bytes. An array whose elements all begin alike, and not as zeros, is said by its first element's
-    /// runs and how often they stand. Arrays of arrays count as one, and an array inside a repeated element is said as it lies there.
+    /// Encodes the non-zero bytes of <paramref name="image"/> as maximal runs within each plain or repeated region.
     /// </summary>
+    /// <remarks>
+    /// Arrays with identical non-zero elements emit the first element's runs with a repeat count and stride. Direct arrays of arrays flatten. Arrays inside an element's fields stay literal.
+    /// </remarks>
     public static List<DefaultRun> Runs(StructType root, LayoutRule rule, byte[] image) {
         var repeats = new Queue<(int At, int Stride, int Count)>();
         void Walk(LType t, int at) {
@@ -533,10 +539,10 @@ static class LayoutCodec {
 
     public static LayoutDescriptor Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "LAY01", "layout descriptor");
-        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "LAY02", "magic is not PUCKLAY version 1; this is not a layout descriptor, or it is from a newer compiler");
+        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "LAY02", "Layout descriptor header magic is not PUCKLAY version 1. Rebuild with the matching compiler version.");
         r.Position = 8;
         var ruleValue = r.U32("rule");
-        Require.That(ruleValue is 1 or 2, "LAY04", $"rule {ruleValue} is not 1 (state) or 2 (gpu); state holds no floats, and push and uniform blocks hold only i32, u32, float32, float16 and their vectors, arrays and structs");
+        Require.That(ruleValue is 1 or 2, "LAY04", $"Invalid layout rule {ruleValue}; expected 1 (`state`) or 2 (`gpu`). Rewrite the layout descriptor.");
         var rule = (LayoutRule)ruleValue;
         var size = (int)r.U32("size");
         var align = (int)r.U32("alignment");
@@ -545,7 +551,7 @@ static class LayoutCodec {
         var runCount = (int)r.U32("default run count");
         var table = new List<LType>();
         LType Ref(uint i, string what) {
-            Require.That(i < table.Count, "LAY03", $"type {table.Count} points at type {i}, which is not earlier in the table; list types children first ({what})");
+            Require.That(i < table.Count, "LAY03", $"Type {table.Count} references type {i} ({what}), which is not defined earlier in the table. Order child types before parents.");
             return table[(int)i];
         }
         for (var k = 0; k < count; k++) {
@@ -562,18 +568,18 @@ static class LayoutCodec {
                 20 => new HandleType(r.Str("handle pool", "LAY11")),
                 21 => new StreamType(),
                 24 => ReadEnum(ref r, rule, Ref(r.U32("enum's whole type"), "enum's whole type"), Ref),
-                _ => throw new Refusal("LAY99", $"type kind {kind} at byte {r.Position - 4} is unknown; layout descriptor is not in canonical form, so rewrite it with the descriptor writer"),
+                _ => throw new Refusal("LAY99", $"Unknown type kind {kind} at byte {r.Position - 4}. Rewrite the layout descriptor with the descriptor writer."),
             };
             LayoutCheck.Types(rule, t);
             table.Add(t);
         }
-        Require.That(count > 0 && root == count - 1 && table[root] is StructType, "LAY99", $"root type {root} is not the last record or not a struct; layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
+        Require.That(count > 0 && root == count - 1 && table[root] is StructType, "LAY99", $"Root type index {root} is not the last record or is not a struct. Rewrite the layout descriptor with the descriptor writer.");
         var rootType = (StructType)table[root];
         var (wantSize, wantAlign, _) = Measure.Struct(rootType, rule);
-        Require.That(size == wantSize, "LAY05", $"block size is {size} but the layout rules give {wantSize}; recompute offsets with spec/layout.md §2");
-        Require.That(align == wantAlign, "LAY05", $"block alignment is {align} but the layout rules give {wantAlign}; recompute offsets with spec/layout.md §2");
+        Require.That(size == wantSize, "LAY05", $"Block size is {size} {(size == 1 ? "byte" : "bytes")}, expected {wantSize} {(wantSize == 1 ? "byte" : "bytes")}. Recompute the layout.");
+        Require.That(align == wantAlign, "LAY05", $"Block alignment is {align} {(align == 1 ? "byte" : "bytes")}, expected {wantAlign} {(wantAlign == 1 ? "byte" : "bytes")}. Recompute the layout.");
         var image = new byte[size];
-        var end = -1;  // the previous run's exclusive end
+        var end = -1;  // Exclusive end of the previous run's first occurrence.
         for (var k = 0; k < runCount; k++) {
             var at = (int)r.U32("default run offset");
             var len = (int)r.U32("default run length");
@@ -582,8 +588,8 @@ static class LayoutCodec {
                 (len, times, stride) = (len & int.MaxValue, r.U32("default run's count"), r.U32("default run's stride"));
             }
             var run = r.Bytes(len, "default run bytes");
-            var canonical = len > 0 && at >= 0 && times > 0 && (stride == 0 ? times == 1 : times > 1 && len <= stride) && at + ((long)(times - 1) * stride) + len <= size && run.IndexOf((byte)0) < 0 && (at > end || at == end && times > 1);  // a run ends where an array of alike elements begins
-            Require.That(canonical, "LAY12", $"default run at {at} is not canonical (runs are maximal stretches of non-zero bytes, sorted, inside the block); rewrite it with the descriptor writer");
+            var canonical = len > 0 && at >= 0 && times > 0 && (stride == 0 ? times == 1 : times > 1 && len <= stride) && at + ((long)(times - 1) * stride) + len <= size && run.IndexOf((byte)0) < 0 && (at > end || at == end && times > 1);  // A run may end immediately before a repeated element run.
+            Require.That(canonical, "LAY12", $"Default run at byte {at} is not canonical (runs must be sorted, non-empty, non-zero, in bounds, and properly repeated). Rewrite the layout descriptor with the descriptor writer.");
             for (var i = 0u; i < times; i++) {
                 run.CopyTo(image.AsSpan((int)(at + (i * stride))));
             }
@@ -597,13 +603,13 @@ static class LayoutCodec {
             while (at < again.Length && at < bytes.Length && again[at] == bytes[at]) {
                 at++;
             }
-            throw new Refusal("LAY99", $"layout descriptor is not in canonical form at byte {at}; rewrite it with the descriptor writer");
+            throw new Refusal("LAY99", $"Layout descriptor is not in canonical form at byte {at}. Rewrite it with the descriptor writer.");
         }
         return d;
     }
 
     static VecType Vector(LType element, int count) {
-        Require.That(element is ScalarType, "LAY03", "a vector's element must be a scalar type record; list types children first");
+        Require.That(element is ScalarType, "LAY03", "Vector element type must reference a scalar record");
         var lane = (ScalarType)element;
         return new VecType(lane.Kind, count, lane.Limits);
     }
@@ -611,11 +617,11 @@ static class LayoutCodec {
     delegate LType Refer(uint index, string what);
 
     static EnumType ReadEnum(ref ByteReader r, LayoutRule rule, LType whole, Refer refer) {
-        Require.That(whole is ScalarType { Limits: null, Kind: >= Kind.U8 and <= Kind.I64 }, "LAY04", $"{whole} is not allowed by an enum: its numbers are of a whole type of 8 to 64 bits");
+        Require.That(whole is ScalarType { Limits: null, Kind: >= Kind.U8 and <= Kind.I64 }, "LAY04", $"Enum backing type {whole} is invalid; expected an 8- to 64-bit integer without a declared range.");
         var kind = ((ScalarType)whole).Kind;
         var form = r.U32("enum form");
-        Require.That(form <= 3, "LAY99", $"enum form {form} at byte {r.Position - 4} is not 0 (names), 1 (a set), 2 (names that hold values) or 3 (a value or none); layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
-        // A signed whole type's number is sign-extended to 64 bits.
+        Require.That(form <= 3, "LAY99", $"Invalid enum form {form} at byte {r.Position - 4}; expected 0 (numbered enum), 1 (flag set), 2 (enum with payloads), or 3 (optional value). Rewrite the layout descriptor.");
+        // The wire already sign-extends signed values to 64 bits. Interpret the same bits as a signed word.
         static Int128 Number(Kind kind, ulong bits) => kind.IsSigned ? unchecked((long)bits) : bits;
         var (values, retired) = (new List<EnumValue>(), new List<EnumValue>());
         foreach (var list in new[] { values, retired }) {
@@ -630,7 +636,7 @@ static class LayoutCodec {
                     if (r.U32("what a name holds") is var type && type != Nothing) {
                         var of = refer(type, "what a name holds");
                         var (size, begins, length) = (Measure.Of(of, rule).Size, r.U32("whether it begins") != 0, (int)r.U32("length of what it begins as"));
-                        Require.That(length == 0 || length == size, "LAY05", $"'{key}' begins as {length} bytes but the layout rules give {size}; recompute offsets with spec/layout.md §2");
+                        Require.That(length == 0 || length == size, "LAY05", $"Variant '{key}' default payload length is {length} {(length == 1 ? "byte" : "bytes")}, expected 0 or {size} {(size == 1 ? "byte" : "bytes")}. Recompute the layout.");
                         one = one with { Of = of, Begins = begins, Start = length == 0 ? new byte[size] : r.Bytes(length, "what a name begins as").ToArray() };
                     }
                     var bare = new List<string>();
@@ -641,9 +647,9 @@ static class LayoutCodec {
                 }
                 list.Add(one);
             }
-            Require.That(list.Zip(list.Skip(1)).All(p => p.First.Number <= p.Second.Number), "LAY99", $"an enum's values before byte {r.Position} are not in the order of their numbers; layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
+            Require.That(list.Zip(list.Skip(1)).All(p => p.First.Number <= p.Second.Number), "LAY99", $"Enum variants before byte {r.Position} are not sorted by numeric value. Rewrite the layout descriptor with the descriptor writer.");
         }
-        Require.That(form != 3 || values is [{ Key: "none", Of: null }, { Key: "some", Of: not null }] && retired.Count == 0, "LAY99", $"an enum before byte {r.Position} is a value or none, and its names are others; layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
+        Require.That(form != 3 || values is [{ Key: "none", Of: null }, { Key: "some", Of: not null }] && retired.Count == 0, "LAY99", $"Optional enum before byte {r.Position} must contain only `none` (no payload) and `some` (with payload), with no retired variants. Rewrite the layout descriptor.");
         return new EnumType(kind, form == 1, values.ToArray(), retired.ToArray()) { Optional = form == 3 };
     }
 
@@ -672,7 +678,7 @@ static class LayoutCodec {
         LayoutCheck.Types(rule, st);
         var (_, _, want) = Measure.Struct(st, rule);
         for (var i = 0; i < want.Length; i++) {
-            Require.That(recorded[i] == want[i], "LAY05", $"offset of field '{st.Fields[i].Key}' is {recorded[i]} but the layout rules give {want[i]}; recompute offsets with spec/layout.md §2");
+            Require.That(recorded[i] == want[i], "LAY05", $"Field '{st.Fields[i].Key}' offset is {recorded[i]}, expected {want[i]}. Recompute the layout.");
         }
         return st;
     }

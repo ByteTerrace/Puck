@@ -4,7 +4,7 @@ using Puck.Formats;
 
 namespace Puck.Channel;
 
-/// <summary>A release's products, by role (spec/release.md §1): the bytes the manifest will name.</summary>
+/// <summary>Groups release artifacts by role for publication in a manifest.</summary>
 public sealed record Release(
     IReadOnlyList<(string Platform, byte[] Bytes)> Stubs,
     IReadOnlyList<(string Platform, byte[] Bytes)> Nodes,
@@ -12,22 +12,22 @@ public sealed record Release(
     IReadOnlyList<byte[]> Objects);
 
 /// <summary>
-/// Publishes releases to a channel (spec/channel.md §3): composes the next manifest on the current head, signs it with
-/// this machine's certificate, uploads every product the server lacks, then advances the head by compare-and-swap
-/// (If-Match on the parent, If-None-Match: * for a channel's first). When another publisher got there first (412), it
-/// recomposes on the new head and tries again.
+/// Publishes releases to a channel by signing manifests, uploading missing objects, and advancing the head via compare-and-swap.
 /// </summary>
+/// <remarks>
+/// Uses <c>If-Match</c> on the parent digest (or <c>If-None-Match: *</c> for sequence 1) with up to eight attempts. Rebuilds on HTTP 409 or 412 unless a 412 names the proposed head.
+/// </remarks>
 public sealed class Publisher(ChannelClient client, string channel, Certificate certificate, byte[] secret) {
     public Task<Manifest> PublishAsync(Release release, CancellationToken cancel = default) => PublishAsync(_ => Task.FromResult(release), cancel);
 
-    /// <summary>Publishes what <paramref name="make"/> gives for the release after a parent (null: the channel's first), asked again for each new head.</summary>
+    /// <summary>Publishes the release produced by <paramref name="make"/> for each candidate parent manifest (<see langword="null"/> for sequence 1).</summary>
     public async Task<Manifest> PublishAsync(Func<Manifest?, Task<Release>> make, CancellationToken cancel = default) {
         for (var attempt = 1; attempt <= 8; attempt++) {
             var head = await client.SendAsync("GET", $"/c/{channel}/head", cancel: cancel);
             Manifest? parent = head.Status switch {
                 200 => Manifest.Parse(head.Text),
                 404 => null,
-                _ => throw new InvalidOperationException($"GET /c/{channel}/head answered {head.Head.StartLine}: {head.Text}"),
+                _ => throw new InvalidOperationException($"`GET /c/{channel}/head` failed with `{head.Head.StartLine}`\n{head.Text}"),
             };
             var release = await make(parent);
             var manifest = Signatures.Sign(Compose(release, parent), certificate, secret);
@@ -35,7 +35,7 @@ public sealed class Publisher(ChannelClient client, string channel, Certificate 
                 var name = Digest.Of(bytes);
                 if ((await client.SendAsync("HEAD", $"/o/{name}", cancel: cancel)).Status == 404) {
                     var put = await client.SendAsync("PUT", $"/o/{name}", [("Content-Type", "application/octet-stream")], bytes, cancel);
-                    Check(put.Status is 200 or 201, $"PUT /o/{name} answered {put.Head.StartLine}: {put.Text}");
+                    Check(put.Status is 200 or 201, $"`PUT /o/{name}` failed with `{put.Head.StartLine}`\n{put.Text}");
                 }
             }
             var condition = parent is null ? ("If-None-Match", "*") : ("If-Match", $"\"{parent.Name}\"");
@@ -43,13 +43,12 @@ public sealed class Publisher(ChannelClient client, string channel, Certificate 
             if (swap.Status is 200 or 201 || (swap.Status == 412 && swap.ETag == $"\"{manifest.Name}\"")) {
                 return manifest;
             }
-            Check(swap.Status is 412 or 409, $"PUT /c/{channel}/head answered {swap.Head.StartLine}: {swap.Text}");
+            Check(swap.Status is 412 or 409, $"`PUT /c/{channel}/head` failed with `{swap.Head.StartLine}`\n{swap.Text}");
         }
-        throw new InvalidOperationException($"channel {channel}'s head kept moving; eight compare-and-swaps lost");
+        throw new InvalidOperationException($"Cannot publish to `{channel}` after eight head updates returned HTTP `409` or `412`");
     }
 
-    /// <summary>The manifest of <paramref name="release"/> after <paramref name="parent"/>, unsigned; parsed back, so the
-    /// one reader (bootstrap/Formats/Release.cs) refuses anything not canonical.</summary>
+    /// <summary>Builds an unsigned canonical manifest for <paramref name="release"/> following <paramref name="parent"/> and re-parses it to enforce canonical form.</summary>
     public Manifest Compose(Release release, Manifest? parent) {
         static Role R((string Key, byte[] Bytes) p) => new(p.Key, Digest.Of(p.Bytes), (ulong)p.Bytes.Length);
         var roles = release.Stubs.Concat(release.Nodes).Concat(release.Worlds).Select(p => Digest.Of(p.Bytes)).ToHashSet();

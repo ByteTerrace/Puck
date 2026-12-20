@@ -3,7 +3,7 @@ using System.Numerics;
 
 namespace Puck.Formats;
 
-/// <summary>A migration op (spec/plan.md §6).</summary>
+/// <summary>Base record for binary arena migration instructions.</summary>
 public abstract record MigrationOp {
     public sealed record CopyBytes(uint From, uint To, uint Length) : MigrationOp;
     public sealed record Extend(bool Signed, uint From, uint To, uint Count, byte FromSize, byte ToSize) : MigrationOp;
@@ -11,22 +11,22 @@ public abstract record MigrationOp {
     public sealed record NullHandles(uint First, uint Count, uint Stride, uint Limit) : MigrationOp;
     public sealed record Seed(uint To, string Instance, string Path) : MigrationOp;
     public sealed record Call(uint Block, uint OldOffset, uint OldSize) : MigrationOp;
-    /// <summary>The instance begins, by the function of its image at the ordinal: before the world's first tick, or before its own where an edit adds it.</summary>
+    /// <summary>Names the initializer the node runs at <see cref="Ordinal"/> before its first tick.</summary>
     public sealed record Begin(uint Block, uint Ordinal) : MigrationOp;
-    /// <summary>The next ops are skipped unless the old arena has this number of so many bytes here: an enum's name.</summary>
+    /// <summary>Skips the next <see cref="Skip"/> instructions unless the <see cref="Size"/>-byte unsigned little-endian integer at <see cref="From"/> in the old arena equals <see cref="Number"/>.</summary>
     public sealed record Unless(uint From, uint Size, ulong Number, uint Skip) : MigrationOp;
     public sealed record Put(uint To, Seq<byte> Bytes) : MigrationOp;
-    /// <summary>The next ops run so many times, each time a stride further in both arenas: an array's elements. None of them is another repeat.</summary>
+    /// <summary>Repeats the next <see cref="Ops"/> instructions <see cref="Count"/> times, advancing source and destination offsets by their strides. Cannot nest.</summary>
     public sealed record Repeat(uint Count, uint FromStride, uint ToStride, uint Ops) : MigrationOp;
-    /// <summary>Numbers of the new arena that lie outside their range go to its nearest end, and the node says how many of which field did.</summary>
+    /// <summary>Clamps new arena values to <see cref="Within"/>. The node counts changes by field path.</summary>
     public sealed record Hold(uint To, uint Count, Kind Kind, Bounds Within, string Path) : MigrationOp {
         public bool Whole => Kind.IsInt;
         public bool Signed => Kind.IsFixed || Int.Signed(Kind);
     }
-    /// <summary>The node says how many of an array's elements that have no place now were other than they began. It changes nothing.</summary>
+    /// <summary>Asks the node to count dropped array elements differed from <see cref="Began"/> without modifying the new arena.</summary>
     public sealed record Gone(uint From, uint Count, uint Kept, string Path, Seq<byte> Began) : MigrationOp;
 
-    /// <summary>Whether a program cuts or holds what an author plays, which no release does to its players.</summary>
+    /// <summary>Returns whether the program contains a <c>Hold</c> or <c>Gone</c> instruction (disallowed in player releases).</summary>
     public static bool Cuts(Seq<MigrationOp> program) => program.Any(op => op is Hold or Gone);
 
     public static void Write(ByteWriter w, Seq<MigrationOp> program) {
@@ -55,7 +55,7 @@ public abstract record MigrationOp {
 
     public static Seq<MigrationOp> Read(ref ByteReader r) {
         var n = r.U32("migration op count");
-        Require.That(n <= (uint)r.Remaining, "PLN01", $"plan ends inside a migration: {n} ops cannot fit; fetch the plan again by hash");
+        Require.That(n <= (uint)r.Remaining, "PLN01", $"Migration instruction count `{n}` cannot fit in {r.Remaining} remaining {(r.Remaining == 1 ? "byte" : "bytes")}. Fetch the plan again by content digest.");
         var ops = new List<MigrationOp>();
         for (var i = 0; i < n; i++) {
             var code = r.U8("migration op");
@@ -73,7 +73,7 @@ public abstract record MigrationOp {
                 8 => new Begin(r.U32("begin block"), r.U32("begin ordinal")),
                 12 => ReadHold(ref r),
                 13 => new Gone(r.U32("gone from"), r.U32("gone count"), r.U32("gone kept"), r.Str("gone path", "PLN11"), r.Bytes(checked((int)Math.Min(r.U32("gone length"), int.MaxValue)), "gone bytes").ToArray()),
-                _ => throw new Refusal("PLN11", $"migration op {i} is {code}, which is not an op or has bytes outside an arena; recompose the plan"),
+                _ => throw new Refusal("PLN11", $"Unknown migration opcode {code} at instruction {i}. Compose the plan again."),
             });
         }
         return ops.ToArray();
@@ -82,10 +82,10 @@ public abstract record MigrationOp {
     static Hold ReadHold(ref ByteReader r) {
         var (to, count, size, flags, kind) = (r.U32("hold to"), r.U32("hold count"), r.U8("hold size"), r.U8("hold flags"), (Kind)r.U8("hold kind"));
         r.Zeros(1, "hold's reserved byte", "PLN11");
-        Require.That(Enum.IsDefined(kind) && (kind.IsInt || kind.IsFixed), "PLN11", $"a number of kind {kind} has no range");
+        Require.That(Enum.IsDefined(kind) && (kind.IsInt || kind.IsFixed), "PLN11", $"Migration hold instruction specifies invalid kind {kind}; expected an integer or fixed-point type. Compose the plan again.");
         var h = new Hold(to, count, kind, Bounds.Read(ref r, kind), r.Str("hold path", "PLN11"));
         var said = r.Str("hold range", "PLN11");
-        Require.That(size == kind.Size && flags == ((h.Signed ? 1 : 0) | (h.Whole ? 2 : 0)) && said.Length > 0, "PLN11", "a hold's numbers are not those of its kind");
+        Require.That(size == kind.Size && flags == ((h.Signed ? 1 : 0) | (h.Whole ? 2 : 0)) && said.Length > 0, "PLN11", $"Migration hold metadata does not match kind `{kind.Name}` (or range text is empty). Compose the plan again.");
         return h;
     }
 
@@ -95,7 +95,7 @@ public abstract record MigrationOp {
         return e;
     }
 
-    /// <summary>The structural checks a plan makes on its programs (PLN11): writes inside the new arena, sizes sane, and what is skipped or repeated in one piece.</summary>
+    /// <summary>Validates migration instruction structure, destination bounds, and repeat and skip lengths against <paramref name="plan"/>, throwing <c>PLN11</c> on violation.</summary>
     public static void Check(Seq<MigrationOp> program, Plan plan) {
         var (repeats, reach) = (0, 0UL);
         for (var i = 0; i < program.Count; i++) {
@@ -118,7 +118,7 @@ public abstract record MigrationOp {
                 Gone g => g.Began.Count > 0,
                 _ => false,
             };
-            Require.That(ok, "PLN11", $"migration op {i} is {op}, which is not an op or has bytes outside an arena; recompose the plan");
+            Require.That(ok, "PLN11", $"Invalid migration instruction {i} ({op}): invalid parameters, out-of-bounds target, or malformed repeat/skip range. Compose the plan again.");
             if (op is Repeat r) {
                 (repeats, reach) = (i + 1 + (int)r.Ops, (ulong)(r.Count - 1) * r.ToStride);
             }
@@ -126,36 +126,36 @@ public abstract record MigrationOp {
     }
 }
 
-/// <summary>Arena images: defaults, genesis, and the reference interpreter of migration programs.</summary>
+/// <summary>Builds default and genesis arena images and interprets migration programs.</summary>
 public static class Arena {
-    /// <summary>The plan's default arena: every block's default image at its offset, gaps zero.</summary>
+    /// <summary>Builds the plan's default arena by placing each block's default image at its offset, leaving gaps zeroed.</summary>
     public static byte[] Defaults(Plan plan, Func<Digest, LayoutDescriptor> layouts) {
         plan.CheckLayouts(layouts);
         var arena = new byte[plan.ArenaSize];
         foreach (var b in plan.Blocks) {
             var d = layouts(b.Layout);
-            Require.That(d.Size == b.Size, "PLN05", $"block '{b.Key}' at {b.Offset} (size {b.Size}) overlaps another, leaves the arena of {plan.ArenaSize} bytes, or is not 64-aligned; recompose the plan");
+            Require.That(d.Size == b.Size, "PLN05", $"Block '{b.Key}' declares size {b.Size} {(b.Size == 1 ? "byte" : "bytes")}, but its layout size is {d.Size} {(d.Size == 1 ? "byte" : "bytes")}. Compose the plan again.");
             Restore.Check(d, d.Defaults, defaults: true);
             d.Defaults.CopyTo(arena, (int)b.Offset);
         }
         return arena;
     }
 
-    /// <summary>Checks a whole restored arena (spec/layout.md §6, §8): its size, every block, and zero gaps (LAY10).</summary>
+    /// <summary>Validates a restored arena's total size, every block against its layout, and zero bytes outside all blocks (<c>LAY10</c>).</summary>
     public static void CheckRestore(Plan plan, Func<Digest, LayoutDescriptor> layouts, ReadOnlySpan<byte> arena) {
         plan.CheckLayouts(layouts);
-        Require.That(arena.Length == plan.ArenaSize, "LAY10", $"restored bytes break the layout at offset 0: the arena is {arena.Length} bytes, the plan's {plan.ArenaSize}; the snapshot is corrupt or from another layout, so fetch it again by hash");
+        Require.That(arena.Length == plan.ArenaSize, "LAY10", $"Restored arena size is {arena.Length} {(arena.Length == 1 ? "byte" : "bytes")}, expected {plan.ArenaSize} {(plan.ArenaSize == 1 ? "byte" : "bytes")}. Fetch the snapshot again by content digest.");
         var covered = new bool[arena.Length];
         foreach (var b in plan.Blocks) {
             Restore.Check(layouts(b.Layout), arena.Slice((int)b.Offset, (int)b.Size));
             covered.AsSpan((int)b.Offset, (int)b.Size).Fill(true);
         }
         for (var i = 0; i < arena.Length; i++) {
-            Require.That(covered[i] || arena[i] == 0, "LAY10", $"restored bytes break the layout at offset {i}: a byte between blocks is not zero; the snapshot is corrupt or from another layout, so fetch it again by hash");
+            Require.That(covered[i] || arena[i] == 0, "LAY10", $"Non-zero padding byte at arena offset {i} outside the blocks. Fetch the snapshot again by content digest.");
         }
     }
 
-    /// <summary>Genesis (tick 0): the defaults, with every stream seeded from the world, its block key and its path.</summary>
+    /// <summary>Creates the tick-0 arena by copying defaults and seeding every <c>stream</c> field from world digest, block key, and field path.</summary>
     public static byte[] Genesis(Plan plan, Func<Digest, LayoutDescriptor> layouts, Digest world) {
         var arena = Defaults(plan, layouts);
         foreach (var b in plan.Blocks) {
@@ -190,9 +190,9 @@ public static class Arena {
     }
 
     /// <summary>
-    /// Runs a migration program (spec/plan.md §6): old arena to a new arena that starts as the new plan's defaults.
-    /// A data-dependent refusal is PLN20. <paramref name="call"/> runs an authored migrate (null: refuse such ops).
+    /// Executes a migration program from <paramref name="old"/> into a new default-initialized arena for <paramref name="next"/>. This interpreter skips <c>Begin</c> and emits no <c>Hold</c> or <c>Gone</c> reports.
     /// </summary>
+    /// <remarks>Throws <c>PLN20</c> on data-dependent refusals. Authored migrations require <paramref name="call"/>. It receives block copies. Only a null return commits the new bytes.</remarks>
     public static byte[] Migrate(Seq<MigrationOp> program, ReadOnlySpan<byte> old, Plan next, Func<Digest, LayoutDescriptor> layouts,
         Digest world, ulong tick, Func<uint, byte[], byte[], string?>? call = null) {
         MigrationOp.Check(program, next);
@@ -211,7 +211,7 @@ public static class Arena {
             }
         }
         var arena = Defaults(next, layouts);
-        // Where an op stands, and the repeat it stands in: its first op, how many turns are left, and how far this one lies on.
+        // Track the active repeat block: first instruction index, exclusive end index, remaining iterations, and accumulated strides.
         var (first, last, turns, from, to) = (0, -1, 0u, 0, 0);
         var (fromStride, toStride) = (0, 0);
         for (var here = 0; here < program.Count || here == last; here++) {
@@ -244,7 +244,7 @@ public static class Arena {
                         var src = old.Slice((int)(e.From + i * e.FromSize) + from, e.FromSize);
                         var dst = arena.AsSpan((int)(e.To + i * e.ToSize) + to, e.ToSize);
                         src.CopyTo(dst);
-                        dst[e.FromSize..].Fill(e.Signed && src[^1] >= 0x80 ? (byte)0xFF : (byte)0);  // little-endian: the sign is in the last byte
+                        dst[e.FromSize..].Fill(e.Signed && src[^1] >= 0x80 ? (byte)0xFF : (byte)0);  // Sign byte is last in little-endian layout.
                     }
                     break;
                 case MigrationOp.Hold h:
@@ -258,7 +258,7 @@ public static class Arena {
                     for (var i = s.NewCapacity; i < s.OldCapacity; i++) {
                         var word = BinaryPrimitives.ReadUInt64LittleEndian(old[(int)(s.Pool + 8 * (i / 64))..]);
                         if ((word >> (int)(i % 64) & 1) != 0) {
-                            throw new Refusal("PLN20", $"the switch to {next.Hash} was refused at tick {tick}: the pool at {s.Pool} would shrink to {s.NewCapacity} but slot {i} is live; the running plan continues");
+                            throw new Refusal("PLN20", $"Switch to plan {next.Hash} refused at tick {tick}: pool at offset {s.Pool} cannot shrink to {s.NewCapacity} while slot {i} is occupied. The old arena is unchanged.");
                         }
                     }
                     break;
@@ -275,13 +275,13 @@ public static class Arena {
                     break;
                 case MigrationOp.Call c:
                     if (call is null) {
-                        throw new NotSupportedException("this interpreter was given no way to run an authored migrate");
+                        throw new NotSupportedException("An authored `migrate` block requires a callback. Supply `call` to the interpreter.");
                     }
                     var b = next.Blocks[(int)c.Block];
                     var newBlock = arena.AsSpan((int)b.Offset, (int)b.Size).ToArray();
                     var reason = call(c.Block, old.Slice((int)c.OldOffset, (int)c.OldSize).ToArray(), newBlock);
                     if (reason is not null) {
-                        throw new Refusal("PLN20", $"the switch to {next.Hash} was refused at tick {tick}: {reason}; the running plan continues");
+                        throw new Refusal("PLN20", $"Switch to plan {next.Hash} refused at tick {tick}: {reason}. The old arena is unchanged.");
                     }
                     newBlock.CopyTo(arena, (int)b.Offset);
                     break;
@@ -292,15 +292,15 @@ public static class Arena {
     }
 
     static void In(ReadOnlySpan<byte> old, ulong from, ulong length) =>
-        Require.That(from + length <= (ulong)old.Length, "PLN11", $"migration op reads {from}..{from + length}, outside the old arena of {old.Length} bytes; recompose the plan against the running plan");
+        Require.That(from + length <= (ulong)old.Length, "PLN11", $"Migration instruction reads bytes {from}..{from + length}, exceeding old arena size of {old.Length} {(old.Length == 1 ? "byte" : "bytes")}. Compose the plan against the running plan.");
 }
 
-/// <summary>Derives a migration program from two plans' layouts (spec/layout.md §7, spec/plan.md §6).</summary>
+/// <summary>Derives a migration program by comparing the layouts of two plans.</summary>
 public static class Derive {
     public sealed record Result(Seq<MigrationOp> Program, Seq<string> Dropped);
 
-    /// <summary>What is new has a name that something else had before it.</summary>
-    static string Taken(string key, string by) => $"'{key}' was the name of '{by}' before, and an older save holds its value under it; what is new here takes another name";
+    /// <summary>Formats an error message for a new key that collides with a prior key.</summary>
+    static string Taken(string key, string by) => $"Key `{key}` already identifies `{by}` in earlier saves. Give the new item a different key.";
 
     static void Lineage(bool kept, string path, string key, string text) {
         if (!kept) {
@@ -308,7 +308,7 @@ public static class Derive {
         }
     }
 
-    /// <param name="cuts">Whether what is smaller now is cut, as where authors play their own world.</param>
+    /// <param name="cuts">Whether shrinking arrays or narrowing ranges emits <c>Gone</c>/<c>Hold</c> operations (author runs only).</param>
     public static Result Program(Plan old, Plan next, Func<Digest, LayoutDescriptor> layouts, bool cuts = false) {
         var ops = new List<MigrationOp>();
         var dropped = new List<string>();
@@ -327,19 +327,19 @@ public static class Derive {
             matched.Add(oi);
             var ob = old.Blocks[oi];
             foreach (var alias in ob.Was)
-                Lineage(nb.Key == alias || nb.Was.Contains(alias), nb.Key, alias, next.Blocks.Any(b => b.Key == alias) ? Taken(alias, nb.Key) : $"instance '{nb.Key}' lost the earlier key '{alias}'; keep its rename lineage");
+                Lineage(nb.Key == alias || nb.Was.Contains(alias), nb.Key, alias, next.Blocks.Any(b => b.Key == alias) ? Taken(alias, nb.Key) : $"Module instance `{nb.Key}` lost prior key `{alias}`. Keep the key in `from`.");
             if (ob.Layout == nb.Layout) {
                 ops.Add(new MigrationOp.CopyBytes(ob.Offset, nb.Offset, nb.Size));
                 continue;
             }
             var od = layouts(ob.Layout);
             var ctx = new Ctx(ops, nb.Key, nb.Migrate != Block.None, nd.Rule, bi == 0) { Cuts = cuts && nb.Migrate == Block.None, Begins = (od.Defaults, (int)ob.Offset) };
-            // The world block's fields are the composer's, one per seat, port and prev copy: one that is gone is dropped.
+            // World-block fields represent seats, ports, and prev shadows; removed ones are retired automatically.
             var mine = bi == 0 ? nd.Root with { Retired = od.Root.Fields.Select(f => f.Key).Except(nd.Root.Fields.Select(f => f.Key)).ToArray() } : nd.Root;
             ctx.Struct(od.Root, (int)ob.Offset, mine, (int)nb.Offset, "", dropped);
             ctx.NullHandles(nd.Root, (int)nb.Offset, 1, 8);
             if (nb.Migrate != Block.None) {
-                ops.Add(new MigrationOp.Call((uint)bi, ob.Offset, ob.Size));  // over what is derived
+                ops.Add(new MigrationOp.Call((uint)bi, ob.Offset, ob.Size));  // Runs after derived field copies.
             }
         }
         for (var i = 0; i < old.Blocks.Count; i++) {
@@ -350,22 +350,22 @@ public static class Derive {
         return new Result(ops.ToArray(), dropped.ToArray());
     }
 
-    /// <summary>The fields of a state that nothing derives from the one before: what a migrate has to say.</summary>
+    /// <summary>Returns top-level fields requiring an authored assignment, up to the first refusal.</summary>
     public static IReadOnlySet<string> Open(LayoutDescriptor old, LayoutDescriptor next) {
         var ctx = new Ctx([], "", true, next.Rule, false);
         try {
             ctx.Struct(old.Root, 0, next.Root, 0, "", []);
         } catch (Refusal) {
-            // The composer tells that, where it has the world.
+            // Reported later by the composer when it has world context.
         }
         return ctx.Open;
     }
 
     sealed class Ctx(List<MigrationOp> ops, string instance, bool authored, LayoutRule rule, bool world) {
-        /// <summary>The fields whose default stays until the instance's migrate assigns them.</summary>
+        /// <summary>Gets top-level fields with missing migrations that the instance's <c>migrate</c> block assigns them.</summary>
         public HashSet<string> Open { get; } = [];
         public bool Cuts { get; init; }
-        /// <summary>What the place that is looked at began as, and where in the old arena that stands.</summary>
+        /// <summary>Gets the default bytes for the current container and its starting offset in the old arena.</summary>
         public (Seq<byte> Bytes, int At) Begins { get; set; } = (Seq<byte>.Empty, 0);
         readonly List<(string Pool, uint Limit)> shrunk = [];
 
@@ -374,25 +374,25 @@ public static class Derive {
         public void Struct(StructType o, int oAt, StructType n, int nAt, string path, List<string> dropped) {
             var (_, _, oOff) = Measure.Struct(o, rule);
             var (_, _, nOff) = Measure.Struct(n, rule);
-            // A name that a field has again is that field's, as it is in a save that held it under that name.
+            // An earlier save can still refer to a retired key. Reuse claims that identity.
             bool Again(string key) => n.Fields.Any(f => f.Key == key || f.Was.Contains(key));
             foreach (var r in o.Retired) {
-                Lineage(n.Retired.Contains(r) || Again(r), $"{instance}/{Join(path, r)}", r, $"field '{Join(path, r)}' disappeared but its key is not retired; add '{r}' to the struct's retired keys, or keep the field");
+                Lineage(n.Retired.Contains(r) || Again(r), $"{instance}/{Join(path, r)}", r, $"Retired field key `{Join(path, r)}` is missing. Keep `retired {r}` or reclaim the key.");
             }
             var used = new HashSet<int>();
             for (var i = 0; i < n.Fields.Count; i++) {
                 var f = n.Fields[i];
                 var j = Enumerable.Range(0, o.Fields.Count).FirstOrDefault(k => o.Fields[k].Key == f.Key || f.Was.Contains(o.Fields[k].Key), -1);
                 if (j < 0) {
-                    SeedAdded(f.Type, nAt + nOff[i], Join(path, f.Key));  // added: its default is in place; new streams are seeded
+                    SeedAdded(f.Type, nAt + nOff[i], Join(path, f.Key));  // New field keeps default bytes; seed streams.
                     continue;
                 }
                 used.Add(j);
                 if (world && f.Type != o.Fields[j].Type && f.Key.StartsWith("seat_", StringComparison.Ordinal)) {
-                    continue;  // each tick brings its command, so a seat of another kind begins empty
+                    continue;  // Seat commands arrive each tick, so changed seat layouts start empty.
                 }
                 foreach (var alias in o.Fields[j].Was)
-                    Lineage(f.Key == alias || f.Was.Contains(alias), $"{instance}/{Join(path, f.Key)}", alias, n.Fields.Any(x => x.Key == alias) ? Taken(alias, Join(path, f.Key)) : $"field '{Join(path, f.Key)}' lost the earlier key '{alias}'; keep its rename lineage");
+                    Lineage(f.Key == alias || f.Was.Contains(alias), $"{instance}/{Join(path, f.Key)}", alias, n.Fields.Any(x => x.Key == alias) ? Taken(alias, Join(path, f.Key)) : $"Field `{Join(path, f.Key)}` lost prior key `{alias}`. Keep the key in `from`.");
                 Value(o.Fields[j].Type, oAt + oOff[j], f.Type, nAt + nOff[i], Join(path, f.Key), dropped);
             }
             for (var j = 0; j < o.Fields.Count; j++) {
@@ -401,7 +401,7 @@ public static class Derive {
                 }
                 var key = o.Fields[j].Key;
                 foreach (var k in o.Fields[j].Was.Prepend(key))
-                    Lineage(n.Retired.Contains(k) || k != key && Again(k), $"{instance}/{Join(path, k)}", k, $"field '{Join(path, k)}' disappeared but its key is not retired; add '{k}' to the struct's retired keys, or keep the field");
+                    Lineage(n.Retired.Contains(k) || k != key && Again(k), $"{instance}/{Join(path, k)}", k, $"Removed field key `{Join(path, k)}` is unaccounted for. Keep the field or mark `{k}` as retired.");
                 var removed = $"{instance}/{Join(path, key)}";
                 if (!dropped.Contains(removed)) dropped.Add(removed);
             }
@@ -418,7 +418,7 @@ public static class Derive {
             }
         }
 
-        /// <summary>Zeroes every handle in the new block into a pool that shrank (spec/layout.md §3).</summary>
+        /// <summary>Emits <c>NullHandles</c> instructions for handles into shrunken pools in structs, arrays and single-level pools.</summary>
         public void NullHandles(LType t, int at, int count, int stride) {
             switch (t) {
                 case HandleType h:
@@ -469,7 +469,7 @@ public static class Derive {
                     return;
                 }
                 case (not EnumType { Optional: true }, EnumType { Optional: true } maybe): {
-                    // What was always there is there, over what a value begins as.
+                    // Populate tag and explicit payload defaults before copying migrated payload fields.
                     var (size, _, room) = Measure.Named(maybe, rule);
                     var (all, some) = (new byte[size], maybe.Values[1]);
                     all[0] = (byte)some.Number;
@@ -523,7 +523,7 @@ public static class Derive {
                         shrunk.Add((path, (uint)np.Capacity));
                     }
                     ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)(8 * Math.Min(o1.Words, n1.Words))));
-                    // bits >= the new capacity in the last kept word are zero, or the shrink check refused
+                    // In the last copied occupancy word, the shrink check clears no bits. It refuses any occupied slot being removed.
                     ops.Add(new MigrationOp.CopyBytes((uint)(oAt + o1.Generations), (uint)(nAt + n1.Generations), (uint)(4 * keep)));
                     if (op.Element == np.Element) {
                         ops.Add(new MigrationOp.CopyBytes((uint)(oAt + o1.Slots), (uint)(nAt + n1.Slots), (uint)(keep * o1.Stride)));
@@ -540,18 +540,17 @@ public static class Derive {
                 return;
             }
             var whole = $"{instance}/{path}";
-            throw new Refusal("LAY08", $"'{whole}' changes from {o} to {n}, which cannot be derived; keep the type, or add a migrate that assigns it") { Path = whole };
+            throw new Refusal("LAY08", $"Field '{whole}' changed from {o} to {n}, which cannot be migrated automatically. Keep the type or add a `migrate` block.") { Path = whole };
         }
 
-        /// <summary>Whether the elements of an array are told in a repeat, and not in a piece of it: one is in no other.</summary>
+        /// <summary>Guards against nesting <see cref="MigrationOp.Repeat"/> instructions while emitting array element migrations.</summary>
         bool repeating;
         static bool Changes(LType o, LType n) => (o, n) is (EnumType { Set: false }, EnumType { Set: false }) or (StructType, StructType) or (_, EnumType { Optional: true });
 
         /// <summary>
-        /// Each name that the old enum had, as the one that has its key now, or says that it came from it (spec/layout.md §7): two may become
-        /// one. What it held goes along unless the text says <c>from deck()</c>, and says so for good: then an old save goes the same way at
-        /// once as through every edit between.
+        /// Maps every variant from the old enum to its matching or successor variant in the new enum (merging is allowed).
         /// </summary>
+        /// <remarks>Keep <c>from old()</c> on dropped payloads so direct upgrades match upgrades through intermediate edits.</remarks>
         void Names(EnumType o, int oAt, EnumType n, int nAt, string path, List<string> dropped) {
             var now = new List<(EnumValue Old, EnumValue New)>();
             void Said(bool ok, EnumValue at, string key, string text) {
@@ -561,29 +560,29 @@ public static class Derive {
             }
             foreach (var v in o.Values.Concat(o.Retired)) {
                 var heir = n.Values.FirstOrDefault(x => x.Key == v.Key || x.Was.Contains(v.Key));
-                Lineage(heir is not null, $"{instance}/{Join(path, v.Key)}", v.Key, $"'{Join(path, v.Key)}' is gone, and the world that runs may hold it; say what it is now, 'from {v.Key}' behind the name that takes its place");
+                Lineage(heir is not null, $"{instance}/{Join(path, v.Key)}", v.Key, $"Variant `{Join(path, v.Key)}` has no successor. Keep it or add `from {v.Key}` to its successor.");
                 foreach (var alias in v.Was.Where(w => heir!.Key != w && !heir.Was.Contains(w))) {
-                    Lineage(false, $"{instance}/{Join(path, heir!.Key)}", alias, n.Values.Any(x => x.Key == alias) ? Taken(alias, Join(path, heir.Key)) : $"'{Join(path, heir.Key)}' lost the earlier name '{alias}'; keep it behind 'from'");
+                    Lineage(false, $"{instance}/{Join(path, heir!.Key)}", alias, n.Values.Any(x => x.Key == alias) ? Taken(alias, Join(path, heir.Key)) : $"Variant `{Join(path, heir.Key)}` lost prior key `{alias}`. Keep the key in `from`.");
                 }
                 var (to, bare) = (heir!, heir!.Bare.Contains(v.Key));
                 if (v.Of is not null && to.Of is null) {
-                    // Under the same name a save could not tell the value that went from one that the name is given again later.
-                    Said(to.Key != v.Key, to, $"{v.Key}!", $"'{Join(path, v.Key)}' holds nothing now, and the world that runs may hold a value in it; give it a new name, which says that the value goes: 'from {v.Key}()'");
-                    Said(bare, to, $"{v.Key}()", $"'{Join(path, to.Key)}' holds nothing, and '{v.Key}' held {v.Of}; write 'from {v.Key}()' where that may go");
+                    // Disallow reusing the same key after dropping its payload so saves stay unambiguous.
+                    Said(to.Key != v.Key, to, $"{v.Key}!", $"Variant `{Join(path, v.Key)}` lost its payload under the same key. To drop it, rename the variant with `from {v.Key}()`.");
+                    Said(bare, to, $"{v.Key}()", $"Variant `{Join(path, to.Key)}` replaces `{v.Key}` without its `{v.Of}` payload. Keep the payload or drop it explicitly with `from {v.Key}()`.");
                 }
                 foreach (var alias in v.Was) {
                     if (alias == to.Key) {
-                        // Its own first name again: what an older save holds under it comes along, where there is room for it.
-                        Said(to.Of is not null || !bare && !v.Bare.Contains(alias), to, $"{alias}!", $"'{alias}' held a value before it became '{v.Key}', and holds nothing here, so an older save of '{alias}' would not fit; give it another name");
+                        // Reusing a key after a payload was dropped must leave space for that payload in older saves.
+                        Said(to.Of is not null || !bare && !v.Bare.Contains(alias), to, $"{alias}!", $"Reused key `{alias}` has no room for the payload dropped on the path through `{v.Key}`. Choose a key other than `{alias}`.");
                         continue;
                     }
                     var without = bare || v.Bare.Contains(alias);
-                    Said(without == to.Bare.Contains(alias), to, without ? $"{alias}()" : alias, without ? $"what '{alias}' held went when it became '{v.Key}'; write '{alias}()' behind 'from', so that an older save goes the same way"
-                        : $"'{v.Key}' has what '{alias}' held; write '{alias}' behind 'from', without brackets");
+                    Said(without == to.Bare.Contains(alias), to, without ? $"{alias}()" : alias, without ? $"Prior key `{alias}` loses its payload through `{v.Key}`. Use `{alias}()` in `from` so direct upgrades agree."
+                        : $"The path through `{v.Key}` keeps the payload of `{alias}`. Use `{alias}` without parentheses in `from`.");
                 }
                 if (to.Of is not null && (v.Of is null || bare)) {
                     if (authored && !to.Begins) Open.Add(path.Split('/')[0]);
-                    Said(to.Begins || authored, to, "=", $"'{Join(path, to.Key)}' holds {to.Of} now, and '{v.Key}' {(bare ? "goes without what it held" : "held nothing")}; say what it begins as, as in {to.Key}(... = 1)");
+                    Said(to.Begins || authored, to, "=", $"Variant `{Join(path, to.Key)}` needs a default `{to.Of}` payload. Migration from `{v.Key}` {(bare ? "drops the old payload" : "supplies no payload")}. Set a default on `{to.Key}` or write a `migrate` block.");
                 }
                 if (v.Of is not null && bare && $"{instance}/{Join(path, v.Key)}" is var gone && !dropped.Contains(gone)) {
                     dropped.Add(gone);
@@ -599,7 +598,7 @@ public static class Derive {
                 var (bytes, number) = (o.Whole.Size, (ulong)(was.Number & ulong.MaxValue));
                 var start = ops.Count;
                 ops.Add(null!);
-                // The whole room, since the new arena begins with what the default holds; then what the old one had, over what a value of it begins as.
+                // Write the full new variant bytes (tag plus defaults) before copying any surviving payload fields.
                 var all = new byte[size];
                 for (var i = 0; i < n.Whole.Size; i++) all[i] = (byte)(becomes.Number >> (8 * i) & 255);
                 becomes.Start.ToArray().CopyTo(all, nRoom);
@@ -615,9 +614,9 @@ public static class Derive {
         }
 
         /// <summary>
-        /// Carries whole numbers, plain or an enum's, as they are or extended; false where neither does it. Between two enums
-        /// every number must still have its name, or have retired with it: what live state holds never changes its name unsaid.
+        /// Migrates numeric scalars or flag/enum backing integers, copying directly or widening; returns <see langword="false"/> if incompatible.
         /// </summary>
+        /// <remarks>Between two enums, variant lineage and retirement rules must preserve every live value's identity.</remarks>
         bool Numbers(LType o, int oAt, LType n, int nAt, int count, string path) {
             static Kind Whole(LType t) => t is EnumType e ? e.Whole : ((ScalarType)t).Kind;
             var (from, to) = (Whole(o), Whole(n));
@@ -632,12 +631,12 @@ public static class Derive {
             return true;
         }
 
-        /// <summary>The lineage rules (spec/layout.md §5) for an enum's values; false where an authored migrate says what a changed number becomes.</summary>
+        /// <summary>Validates enum variant lineage and numeric stability; returns <see langword="false"/> if an authored <c>migrate</c> block must handle renumbered values.</summary>
         bool Renamed(EnumType o, EnumType n, string path) {
             var same = true;
             void Number(EnumValue old, EnumValue now, bool retired) {
                 foreach (var alias in old.Was) {
-                    Lineage(now.Key == alias || now.Was.Contains(alias), $"{instance}/{Join(path, now.Key)}", alias, n.Values.Any(x => x.Key == alias) ? Taken(alias, Join(path, now.Key)) : $"value '{Join(path, now.Key)}' lost the earlier key '{alias}'; keep its rename lineage");
+                    Lineage(now.Key == alias || now.Was.Contains(alias), $"{instance}/{Join(path, now.Key)}", alias, n.Values.Any(x => x.Key == alias) ? Taken(alias, Join(path, now.Key)) : $"Flag `{Join(path, now.Key)}` lost prior key `{alias}`. Keep the key in `from`.");
                 }
                 if (old.Number == now.Number) {
                     return;
@@ -646,8 +645,8 @@ public static class Derive {
                 var whole = $"{instance}/{Join(path, now.Key)}";
                 if (retired || !authored) {
                     var text = retired
-                        ? $"'{whole}' retires with {now.Number}, but its number {old.Number} stays reserved; retire it with {old.Number}"
-                        : $"'{whole}' has the number {now.Number}, and the state that runs holds it as {old.Number}; keep the number, or add a migrate that says by name what each becomes";
+                        ? $"Retired flag `{whole}` has value `{now.Number}` instead of `{old.Number}`. Keep `{old.Number}` reserved."
+                        : $"Flag `{whole}` changed to `{now.Number}`. Keep `{old.Number}` or map the flags in a `migrate` block.";
                     throw new Refusal("LAY08", text) { Path = whole, Key = $"{old.Number}" };
                 }
             }
@@ -655,7 +654,7 @@ public static class Derive {
             foreach (var r in o.Retired) {
                 var again = n.Values.FirstOrDefault(v => v.Key == r.Key || v.Was.Contains(r.Key));
                 var still = again ?? Retired(r.Key);
-                Lineage(still is not null, $"{instance}/{Join(path, r.Key)}", r.Key, $"value '{Join(path, r.Key)}' is no longer retired; keep 'retired {r.Key} = {r.Number}', since live state may hold it");
+                Lineage(still is not null, $"{instance}/{Join(path, r.Key)}", r.Key, $"Retired flag `{Join(path, r.Key)}` is missing. Saved state may still contain it. Keep `retired {r.Key} = {r.Number}`.");
                 Number(r, still!, retired: again is null);
             }
             foreach (var v in o.Values) {
@@ -664,10 +663,10 @@ public static class Derive {
                     continue;
                 }
                 if (n.Values.FirstOrDefault(x => x.Number == v.Number) is { } heir) {
-                    Lineage(false, $"{instance}/{Join(path, heir.Key)}", v.Key, $"value '{Join(path, v.Key)}' disappeared and '{heir.Key}' has its number {v.Number}; write '{heir.Key} = {heir.Number} from {v.Key}' if it is the same value renamed, or give it another number");
+                    Lineage(false, $"{instance}/{Join(path, heir.Key)}", v.Key, $"Flag `{Join(path, v.Key)}` disappeared and `{heir.Key}` reuses its value `{v.Number}`. For a rename, write `{heir.Key} = {heir.Number} from {v.Key}`. Otherwise reserve the old value.");
                 }
                 var gone = Retired(v.Key);
-                Lineage(gone is not null, $"{instance}/{Join(path, v.Key)}", v.Key, $"value '{Join(path, v.Key)}' disappeared and is not retired; add 'retired {v.Key} = {v.Number}' to the enum, or keep the value");
+                Lineage(gone is not null, $"{instance}/{Join(path, v.Key)}", v.Key, $"Flag `{Join(path, v.Key)}` has no successor. Keep it or add `retired {v.Key} = {v.Number}`.");
                 Number(v, gone!, retired: true);
             }
             return same;
@@ -677,7 +676,7 @@ public static class Derive {
             if (from == Kind.Fixed32 && to == Kind.Fixed64) {
                 return (true, 4, 8);
             }
-            // A negative value has no unsigned widening.
+            // Signed integers cannot widen directly to unsigned types because negatives are unrepresentable.
             return !from.IsInt || !to.IsInt || from.Size >= to.Size || from.IsSigned && !to.IsSigned ? null : (from.IsSigned, (byte)from.Size, (byte)to.Size);
         }
     }

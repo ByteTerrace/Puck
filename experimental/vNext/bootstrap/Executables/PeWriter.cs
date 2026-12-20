@@ -5,24 +5,22 @@ using Puck.Formats;
 namespace Puck.Executables;
 
 /// <summary>
-/// Writes an <see cref="ExecutableImage"/> as a PE32+ executable (Microsoft's PE/COFF specification) for Windows or
-/// UEFI (spec/release.md §5). Sections: <c>.text</c> read and execute; <c>.rdata</c> read only, holding the read-only
-/// data and then the import table (the IAT first, which the loader fills and then leaves read-only, as MSVC places it);
-/// <c>.data</c> read and write; <c>.pdata</c> and <c>.xdata</c> read only, the function table and UNWIND_INFO of Microsoft's x64
-/// exception handling; <c>.rsrc</c> read only, the manifest and the version of a program that has an identity. No section is writable and executable. A section with no bytes is left out. The code holds no
-/// absolute address, so the image has no base relocations and loads at any base: the flags ask for high-entropy ASLR
-/// (DYNAMIC_BASE, HIGH_ENTROPY_VA, LARGE_ADDRESS_AWARE) and NX (NX_COMPAT). Output is deterministic: no timestamp, no
-/// checksum, the same bytes for the same image. A malformed image is refused (<c>EXE40</c>-<c>EXE51</c>, spec/executables.md).
+/// Writes a deterministic PE32+ executable for Windows or UEFI (PE/COFF specification).
 /// </summary>
+/// <remarks>
+/// Emits <c>.text</c> (RX), <c>.rdata</c> (R: read-only data and import tables with IAT first), <c>.data</c> (RW),
+/// <c>.pdata</c>/<c>.xdata</c> (R: x64 unwind tables), and optional <c>.rsrc</c> (R: manifest/version). Empty sections are omitted.
+/// RIP-relative code needs no base relocations. Sets DYNAMIC_BASE, HIGH_ENTROPY_VA, LARGE_ADDRESS_AWARE and NX_COMPAT. Leaves timestamp and checksum zero.
+/// </remarks>
 public static class PeWriter {
-    /// <summary>The preferred base of a 64-bit executable; the loader moves it, since every flag allows it.</summary>
+    /// <summary>Preferred 64-bit image base address (the loader may relocate it under ASLR).</summary>
     public const ulong ImageBase = 0x1_4000_0000;
     public const uint SectionAlignment = 0x1000;
     public const uint FileAlignment = 0x200;
     const int OptionalHeaderSize = 240;
     const uint MemRead = 0x40000000, MemWrite = 0x80000000, MemExecute = 0x20000000, CntCode = 0x20, CntData = 0x40;
 
-    /// <summary>The directories a program brings: its imports, its function table and its IAT. The writer makes the resources' own and leaves the rest 0.</summary>
+    /// <summary>Gets data directory indices supplied by the linker (imports, exception table, IAT). Directory 2 (<c>.rsrc</c>) is generated internally.</summary>
     internal static ReadOnlySpan<int> Directories => [1, 3, 12];
 
     internal sealed record Section(string Name, byte[] Bytes, uint Characteristics) {
@@ -158,10 +156,10 @@ public static class PeWriter {
         return File(image.Subsystem, textRva + image.EntryOffset, directories, sections, image.Identity);
     }
 
-    /// <summary>The section an identity is written in, always the last; its bytes are written once it has its place.</summary>
+    /// <summary>Creates the trailing <c>.rsrc</c> section for <paramref name="identity"/> (contents finalized once placed).</summary>
     internal static Section Resources(ProgramIdentity identity) => new(".rsrc", PeResources.Write(identity, 0), CntData | MemRead);
 
-    /// <summary>Placement: the headers, then each section on its own page in memory and its own FileAlignment run in the file; gives the headers' size and the image's.</summary>
+    /// <summary>Aligns section RVAs to pages and file offsets to <see cref="FileAlignment"/>, returning header size and total virtual image size.</summary>
     static (uint Headers, uint Image) Place(List<Section> sections) {
         var headers = Align((uint)(0x40 + 4 + 20 + OptionalHeaderSize + 40 * sections.Count), FileAlignment);
         uint rva = SectionAlignment, offset = headers;
@@ -174,10 +172,7 @@ public static class PeWriter {
         return (headers, rva);
     }
 
-    /// <summary>
-    /// The whole file from its sections: every size, place and header is made here and nowhere else, for a program being
-    /// linked and for one being stamped (<see cref="PeIdentity"/>). The first section is the code; directory 2 is the identity's.
-    /// </summary>
+    /// <summary>Serializes headers and sections into a PE32+ file (shared by <see cref="Write"/> and <see cref="PeIdentity.Stamp"/>). Code comes first and any identity section comes last (directory 2).</summary>
     internal static byte[] File(PeSubsystem subsystem, uint entry, ReadOnlySpan<(uint Rva, uint Size)> directories, List<Section> sections, ProgramIdentity? identity) {
         var (headersSize, sizeOfImage) = Place(sections);
         var resources = identity is null ? null : sections[^1];
@@ -222,20 +217,20 @@ public static class PeWriter {
 
     static uint Align(uint v, uint alignment) => (v + alignment - 1) / alignment * alignment;
 
-    /// <summary>Every refusal, before any byte is written.</summary>
+    /// <summary>Validates <paramref name="image"/> before emitting any bytes.</summary>
     static void Check(ExecutableImage image) {
-        Require.That(image.Platform == ExecutablePlatform.Windows, "EXE40", $"the image is for {image.Platform}, and the PE writer writes Windows and UEFI executables; write a Linux image with the ELF writer");
-        Require.That(Enum.IsDefined(image.Subsystem), "EXE41", $"subsystem {(ushort)image.Subsystem} is not Windows GUI (2), Windows console (3) or EFI application (10); choose one of them");
+        Require.That(image.Platform == ExecutablePlatform.Windows, "EXE40", $"PE writer requires Windows target, found {image.Platform}. Use the ELF writer for Linux.");
+        Require.That(Enum.IsDefined(image.Subsystem), "EXE41", $"Invalid PE subsystem {(ushort)image.Subsystem}; expected Windows GUI (2), console (3), or EFI application (10).");
         var text = image.Text.Length;
-        Require.That(text > 0, "EXE42", "the text is empty; an executable needs the code its entry runs");
-        Require.That(image.EntryOffset < text, "EXE43", $"the entry at text offset {image.EntryOffset} is not inside the text of {text} bytes; point the entry at code");
+        Require.That(text > 0, "EXE42", "Executable `.text` section is empty.");
+        Require.That(image.EntryOffset < text, "EXE43", $"Entry offset {image.EntryOffset} is outside the {text}-byte `.text` section.");
         var ordered = image.Fixups.Select((f, i) => (f, i)).OrderBy(p => p.f.At).ToList();
         for (var k = 0; k < ordered.Count; k++) {
             var (f, i) = ordered[k];
             Require.That((ulong)f.At + 4 <= (ulong)text && f.NextInstruction >= f.At + 4 && f.NextInstruction <= text, "EXE44",
-                $"fixup {i}'s displacement at text offset {f.At} (next instruction {f.NextInstruction}) is not four bytes inside the text of {text} bytes that end at or before its next instruction; place the fixup on the instruction's disp32");
+                $"Fixup {i} at offset {f.At} (next instruction {f.NextInstruction}) requires 4 bytes followed by a next-instruction offset at or before the end of the {text}-byte `.text` section.");
             Require.That(k == 0 || ordered[k - 1].f.At + 4 <= f.At, "EXE44",
-                $"fixup {i} at text offset {f.At} overlaps fixup {ordered[Math.Max(k - 1, 0)].i} at {ordered[Math.Max(k - 1, 0)].f.At}; give each displacement one fixup");
+                $"Fixup {i} at offset {f.At} overlaps fixup {ordered[Math.Max(k - 1, 0)].i} at {ordered[Math.Max(k - 1, 0)].f.At}.");
             var (size, what) = f.Target switch {
                 FixupTarget.Text => (text, "the text"),
                 FixupTarget.ReadOnly => (image.ReadOnly.Length, "the read-only data"),
@@ -245,26 +240,26 @@ public static class PeWriter {
             };
             var inside = f.Target == FixupTarget.Import ? f.TargetOffset % 8 == 0 && f.TargetOffset < size : size > 0 && f.TargetOffset <= size;
             Require.That(inside, "EXE45",
-                $"fixup {i} targets offset {f.TargetOffset} of {what} ({Math.Max(size, 0)} bytes){(f.Target == FixupTarget.Import ? ", which must be 8 times an import's index" : "")}; point it inside its section");
+                $"Fixup {i} target offset {f.TargetOffset} is invalid for {what} ({Math.Max(size, 0)} bytes){(f.Target == FixupTarget.Import ? " (must be 8-byte aligned and in range)" : "")}.");
         }
         var seen = new HashSet<(string, string)>();
         for (var i = 0; i < image.Imports.Count; i++) {
             var (library, symbol) = (image.Imports[i].Library, image.Imports[i].Symbol);
             static bool Name(string s) => s.Length is > 0 and <= 255 && s.All(c => c is > ' ' and <= '~');
-            Require.That(Name(library) && Name(symbol), "EXE46", $"import {i} '{library}!{symbol}' needs a library and a symbol of 1 to 255 printable ASCII characters; name the function as its library exports it");
-            Require.That(seen.Add((library.ToLowerInvariant(), symbol)), "EXE46", $"import {i} '{library}!{symbol}' repeats an earlier import; import each function once and share its slot");
+            Require.That(Name(library) && Name(symbol), "EXE46", $"Import {i} '{library}!{symbol}' must use 1..=255 printable ASCII characters excluding spaces for both library and symbol.");
+            Require.That(seen.Add((library.ToLowerInvariant(), symbol)), "EXE46", $"Duplicate import {i} '{library}!{symbol}'. Share the existing import slot.");
         }
         for (var i = 0; i < image.Unwind.Count; i++) {
             var u = image.Unwind[i];
             Require.That(u.Begin < u.End && u.End <= text && (i == 0 || image.Unwind[i - 1].End <= u.Begin), "EXE47",
-                $"unwind entry {i} covers [{u.Begin}, {u.End}), which is not a non-empty range inside the text of {text} bytes after the previous entry; sort the entries and keep them disjoint");
+                $"Unwind entry {i} range [{u.Begin}, {u.End}) must be nonempty, follow any prior entry and fit in the {text}-byte `.text` section.");
             var info = u.UnwindInfo.Span;
             var codes = info.Length >= 4 ? info[2] : 0;
             Require.That(info.Length >= 4 && (info[0] & 7) == 1 && info[0] >> 3 == 0 && info.Length == 4 + 2 * (codes + (codes & 1)), "EXE48",
-                $"unwind entry {i}'s UNWIND_INFO ({info.Length} bytes) is not version 1 with no handler or chained entry and exactly its {codes} unwind codes, padded to an even count; write Microsoft's x64 UNWIND_INFO");
+                $"Unwind entry {i} `UNWIND_INFO` (size `{info.Length}`) requires a 4-byte version 1 header, zero flags and `{codes}` code slots padded to an even count.");
         }
         Require.That(image.Subsystem != PeSubsystem.EfiApplication || image.Imports.Count == 0, "EXE49",
-            $"an EFI application imports {image.Imports.Count} functions, but UEFI loads no import table; reach the firmware through the system table its entry receives");
+            $"EFI applications cannot declare PE imports ({image.Imports.Count} found). Use the UEFI system table instead.");
         PeResources.Check(image);
     }
 }

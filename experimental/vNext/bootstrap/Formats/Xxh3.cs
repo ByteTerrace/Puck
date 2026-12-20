@@ -4,10 +4,9 @@ using System.Numerics;
 namespace Puck.Formats;
 
 /// <summary>
-/// XXH3's 128-bit form with seed 0 and the default secret, written from its specification (xxHash v0.8.3, doc/xxhash_spec.md, "XXH3 Algorithm
-/// Overview" and on) in the order the text has it: the reference for src/std/xxh3.puck, to be read and not to be fast. Arithmetic is modulo
-/// 2^64, words are little-endian.
+/// Computes the XXH3 128-bit fingerprint with seed 0 and the default secret (xxHash v0.8.3, <c>doc/xxhash_spec.md</c>).
 /// </summary>
+/// <remarks>Reference implementation for <c>src/std/xxh3.puck</c>. Uses wrapping 64-bit arithmetic and little-endian words.</remarks>
 public static class Xxh3 {
     const ulong Prime32A = 0x9E3779B1, Prime32B = 0x85EBCA77, Prime32C = 0xC2B2AE3D;
     const ulong PrimeA = 0x9E3779B185EBCA87, PrimeB = 0xC2B2AE3D27D4EB4F, PrimeC = 0x165667B19E3779F9, PrimeD = 0x85EBCA77C2B2AE63, PrimeE = 0x27D4EB2F165667C5;
@@ -25,7 +24,7 @@ public static class Xxh3 {
 
     static ulong Word(ReadOnlySpan<byte> b, int at) => BinaryPrimitives.ReadUInt64LittleEndian(b[at..]);
     static uint Half(ReadOnlySpan<byte> b, int at) => BinaryPrimitives.ReadUInt32LittleEndian(b[at..]);
-    /// <summary>The secret's word at a byte offset.</summary>
+    /// <summary>Reads a 64-bit little-endian word from the default secret at byte offset <paramref name="at"/>.</summary>
     static ulong Key(int at) => Word(Secret, at);
 
     static ulong Avalanche(ulong x) {
@@ -33,14 +32,14 @@ public static class Xxh3 {
         return x ^ (x >> 32);
     }
 
-    /// <summary>XXH64's last step, which the shortest inputs take.</summary>
+    /// <summary>Applies the XXH64 final avalanche step used for short inputs (0–3 bytes).</summary>
     static ulong Avalanche64(ulong x) {
         x = unchecked((x ^ (x >> 33)) * PrimeB);
         x = unchecked((x ^ (x >> 29)) * PrimeC);
         return x ^ (x >> 32);
     }
 
-    /// <summary>A whole product's two halves, one over the other.</summary>
+    /// <summary>Multiplies two 64-bit values to 128 bits and XORs the low and high halves.</summary>
     static ulong Fold(ulong a, ulong b) {
         var high = Math.BigMul(a, b, out var low);
         return low ^ high;
@@ -88,7 +87,7 @@ public static class Xxh3 {
 
     static Fingerprint To240(ReadOnlySpan<byte> b) {
         var (one, two) = (unchecked((ulong)b.Length * PrimeA), 0UL);
-        // Two chunks of 16 bytes under 32 of the secret: each lane mixes one and is crossed with the other.
+        // Mix two 16-byte chunks with 32 bytes of secret; each lane XORs the other chunk's word sum.
         void Mix(ReadOnlySpan<byte> x, ReadOnlySpan<byte> y, int key) {
             unchecked {
                 one = (one + Fold(Word(x, 0) ^ Key(key), Word(x, 8) ^ Key(key + 8))) ^ (Word(y, 0) + Word(y, 8));
@@ -114,8 +113,8 @@ public static class Xxh3 {
 
     static Fingerprint Long(ReadOnlySpan<byte> b) {
         ulong[] lanes = [Prime32C, PrimeA, PrimeB, PrimeC, PrimeD, Prime32B, PrimeE, Prime32A];
-        // Every stripe but the last, which is the input's last 64 bytes whatever they share with the one before. A block ends, and its
-        // lanes are scrambled, only where more input follows.
+        // Process all stripes except the last (which always reads the final 64 bytes, overlapping if needed).
+        // Scramble lanes after each full 16-stripe block only when more input follows.
         for (var n = 0; n < (b.Length - 1) / Stripe; n++) {
             Accumulate(lanes, b[(n * Stripe)..], n % StripesInBlock * 8);
             if (n % StripesInBlock == StripesInBlock - 1) {

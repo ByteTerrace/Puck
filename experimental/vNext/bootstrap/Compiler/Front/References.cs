@@ -1,20 +1,23 @@
 namespace Puck.Compiler;
 
-/// <summary>What code does with a name that another item declares.</summary>
+/// <summary>Describes how code uses a declared name.</summary>
 public enum Uses : byte { Calls, Addresses, Reads, Writes, Types, Mentions }
 
 /// <summary>
-/// A name where it stands in a module: the item it stands in, and what it is of. <paramref name="Module"/> is empty for this module's own and
-/// <c>host</c> for the HostTable's entries; a field of the state is a member of <c>state</c>. For a local or a parameter it is <c>local</c>, the name is where the
-/// source declares it, and the member what it is called.
+/// Records a resolved name reference inside a module.
 /// </summary>
+/// <remarks>
+/// <paramref name="Module"/> is empty for this module's own declarations and <c>host</c> for <c>HostTable</c> entries;
+/// a state field is recorded as a member of <c>state</c>. For a local variable or parameter, <paramref name="Module"/>
+/// is <c>local</c>, <paramref name="Name"/> is its declaration offset, and <paramref name="Member"/> is its identifier.
+/// </remarks>
 public readonly record struct Reference(string Owner, string Module, string Name, string? Member, Uses Use, Span At);
 
 public sealed partial class Checker {
-    /// <summary>Each name as it was resolved, by its place: so once, however often what holds it is read.</summary>
+    /// <summary>Stores each resolved reference once by source span, even if the enclosing syntax is inspected multiple times.</summary>
     readonly Dictionary<Span, Reference> notes = [];
 
-    /// <param name="home">The module that declares it, empty for this one; null for what the language has.</param>
+    /// <param name="home">The declaring module name, empty for this module, or null for language built-ins.</param>
     void Noted(Span at, string? home, string name, string? member, Uses use) {
         if (home is not null && at.Length > 0) {
             notes.TryAdd(at, new("", home, name, member, use, at));
@@ -26,7 +29,7 @@ public sealed partial class Checker {
         Noted(at, home, name, member, use);
     }
 
-    /// <summary>A place that was read to be found is written, or its address taken: the last name on the way to it, past indexes and a vector's lanes.</summary>
+    /// <summary>Marks the last recorded non-type name on the path to <paramref name="place"/> as written or addressed, skipping indices and lanes.</summary>
     void Turned(Syntax place, Uses use) {
         for (var s = place; ; s = s.Nodes[0]) {
             var at = s.Kind == SyntaxKind.Select && s.Token(TokenKind.Name) is { } member ? member.Span : s.Span;
@@ -40,7 +43,7 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>The names with the item each stands in, in the order of the source.</summary>
+    /// <summary>Returns all recorded references with their enclosing declaration name, ordered by source position.</summary>
     Reference[] Owned() {
         var items = module.Syntax.Nodes.SelectMany(n => n.Kind == SyntaxKind.Foreign ? n.Nodes : [n]).Select(n => (n.Span, Name: n.Kind switch {
             SyntaxKind.Begin => "begin", SyntaxKind.Tick => "tick", SyntaxKind.Migrate => "migrate", SyntaxKind.Entry => "entry", SyntaxKind.State => "state",
