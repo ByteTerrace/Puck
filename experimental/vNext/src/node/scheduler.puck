@@ -1682,7 +1682,8 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     for i in 0..worlds_most {
       next = min(next, turn(host = host, node = &node, w = &node.worlds[i], now = now, quit = quit))
     }
-    if (Mode.follow or Mode.ticks != 0) and (node.worlds[0].state == WorldState.none or node.worlds[0].state == WorldState.dormant) {
+    if (Mode.follow or Mode.ticks != 0)
+        and (node.worlds[0].state == WorldState.none or node.worlds[0].state == WorldState.dormant) {
       stop(host = host, node = &node)
       break
     }
@@ -1877,7 +1878,9 @@ fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u64) {
 // The composer renames w/<family> into place only after publishing every object.
 fn follow(host: Host, node: &State) {
   let w = &node.worlds[0]
-  if w.state != WorldState.active or w.offer.taken != w.offer.asked or w.candidate.state != CandidateState.none { return }
+  if w.state != WorldState.active or w.offer.taken != w.offer.asked or w.candidate.state != CandidateState.none {
+    return
+  }
   let path = stack([u8; 67])
   Views.copy(to = path, from = "w/")
   Views.copy(to = &path[2..66], from = w.identity.family)
