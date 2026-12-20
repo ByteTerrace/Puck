@@ -242,13 +242,19 @@ public sealed record Call(Seq<Value> Results, string Callee, Seq<Value> Args) : 
     public override IEnumerable<Value> Uses => Args;
 }
 
+/// <summary>How the answers to an <see cref="If"/> come out. It says what the question costs, never what it gives.</summary>
+public enum Answers {
+    /// <summary>The processor learns them.</summary>
+    Learnt,
+    /// <summary>The program chooses by its data between two ways that both go on, so the processor may guess wrong.</summary>
+    Guessed,
+    /// <summary>The compiler asks for itself, as whether a sum fits one word, and nearly always the first arm runs.</summary>
+    Mostly,
+}
+
 /// <summary>A structured conditional; its results are the values the taken region yields (the merge).</summary>
 public sealed record If(Seq<Value> Results, Value Cond, Region Then, Region? Else) : Instr {
-    /// <summary>
-    /// The program chooses by its data between two ways that both go on, so the processor may guess wrong. Where one way leaves, or where the
-    /// compiler asks for itself, as whether a sum fits one word, it is taken to learn the answer. It says what the question costs, never what it gives.
-    /// </summary>
-    public bool Guessed { get; init; }
+    public Answers Answers { get; init; }
     public override IEnumerable<Value> Defines => Results;
     public override IEnumerable<Value> Uses => [Cond];
     public override IEnumerable<Region> Regions => Else is null ? [Then] : [Then, Else];

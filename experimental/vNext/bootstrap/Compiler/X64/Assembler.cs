@@ -57,16 +57,21 @@ public sealed class Assembler {
 
     readonly Dictionary<int, int> branchesBefore = [];
     readonly List<(int Label, ulong Turns)> loops = [];
-    readonly List<int> guessed = [];
+    readonly List<int> guessed = [], seldom = [];
+    readonly List<(int At, int Branches, int Bits)> quotients = [];
     /// <summary>Where each loop starts in the finished bytes, and its turns.</summary>
     public IReadOnlyList<(int At, ulong Turns)> Loops { get; private set; } = [];
-    /// <summary>Where each jump lies that was said to be guessed.</summary>
-    public IReadOnlyList<int> Guessed { get; private set; } = [];
+    public Hints Hints { get; private set; } = Hints.None;
+    /// <summary>Whether what is written from now on seldom runs.</summary>
+    public bool Seldom { get; set; }
     /// <summary>The line of 16 or 64 bytes that the finished bytes have to begin on.</summary>
     public int Line { get; private set; } = 16;
 
     /// <summary>Puts a label here, the start of a loop of at most so many turns where that is given.</summary>
-    public void Bind(Label l, ulong turns = 0) {
+    public void Bind(Label l, ulong turns = 0, bool seldom = false) {
+        if (seldom || Seldom) {
+            this.seldom.Add(l.Id);
+        }
         if (turns > 0) {
             loops.Add((l.Id, turns));
         }
@@ -341,8 +346,11 @@ public sealed class Assembler {
     /// <summary>rdx:rax = rax × s.</summary>
     public void MultiplyWide(Gpr s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
     public void MultiplyWide(Mem s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
-    /// <summary>rax, rdx = rdx:rax ÷ s, its remainder.</summary>
-    public void Divide(Gpr s, bool signed, bool wide = true) => Op(0, wide, 0, 0xF7, signed ? 7 : 6, s);
+    /// <summary>rax, rdx = rdx:rax ÷ s, its remainder. The quotient mostly has so many <paramref name="bits"/>, by which it takes its time.</summary>
+    public void Divide(Gpr s, bool signed, int bits, bool wide = true) {
+        quotients.Add((code.Count, branches.Count, bits));
+        Op(0, wide, 0, 0xF7, signed ? 7 : 6, s);
+    }
     public void Negate(Gpr d) => Op(0, true, 0, 0xF7, 3, d);
     public void Not(Gpr d, bool wide = true) => Op(0, wide, 0, 0xF7, 2, d);
     /// <summary>rdx = the sign of rax (cqo, or cdq for the low halves).</summary>
@@ -635,7 +643,7 @@ public sealed class Assembler {
         int Target(int i) => Where(branches[i].Target);
         int Where(int label) => labels[label] < 0 ? throw new InvalidOperationException("a branch's label was never bound") : labels[label] + starts[branchesBefore[label]];
         Loops = [.. loops.Select(l => (Where(l.Label), l.Turns))];
-        Guessed = [.. guessed.Select(i => branches[i].At + starts[i])];
+        Hints = new([.. guessed.Select(i => branches[i].At + starts[i])], [.. seldom.Select(Where)], [.. quotients.Select(q => (q.At + starts[q.Branches], q.Bits))]);
         Line = Enumerable.Range(0, branches.Count).Any(i => branches[i].Target == ToLine && Short(i) > 0) ? 64 : 16;
         var output = new List<byte>(code.Count + starts[^1]);
         var at = 0;

@@ -75,6 +75,8 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public bool Loops { get; init; }
     /// <summary>A jump that a program's own question decides, so that the processor may guess it wrong.</summary>
     public bool Guessed { get; init; }
+    /// <summary>A label after which stands what seldom runs.</summary>
+    public bool Seldom { get; init; }
     /// <summary>How often a loop runs what follows its label, at most.</summary>
     public ulong Turns { get; init; }
     /// <summary>Where in the source the statement starts that this is part of; 0 where that is not known.</summary>
@@ -293,7 +295,7 @@ public sealed partial class Selector {
     void PerWide(Value result, Func<int, Operand[]> lane) => values[result.Name] = [.. Enumerable.Range(0, result.Type.Lanes).SelectMany(lane)];
 
     int Label() => made.Labels++;
-    void Mark(int label) => Add(new Operation(Code.Label, [], []) { Number = label });
+    void Mark(int label, bool seldom = false) => Add(new Operation(Code.Label, [], []) { Number = label, Seldom = seldom });
     void Jump(int label) => Add(new Operation(Code.Jump, [], []) { Number = label });
 
     void Moves(IEnumerable<Operand> to, IEnumerable<Operand> from) {
@@ -882,7 +884,7 @@ public sealed partial class Selector {
             return;
         }
         var (otherwise, end) = (Label(), Label());
-        Branch(i.Cond, false, otherwise, i.Guessed);
+        Branch(i.Cond, false, otherwise, i.Answers == Answers.Guessed);
         var results = i.Results.Select(Define).ToList();
         void Arm(Region? r) {
             if (r is null) {
@@ -897,7 +899,7 @@ public sealed partial class Selector {
             return;
         }
         Jump(end);
-        Mark(otherwise);
+        Mark(otherwise, i.Answers == Answers.Mostly);
         Arm(i.Else);
         Mark(end);
     }
@@ -1111,10 +1113,10 @@ public sealed partial class Selector {
         var away = Label();
         var turned = Leaves(x.Then) && !Leaves(x.Else!);
         var (first, second) = turned ? (x.Else!, x.Then) : (x.Then, x.Else!);
-        Branch(x.Cond, turned, away, x.Guessed);
+        Branch(x.Cond, turned, away, x.Answers == Answers.Guessed);
         Arm(first);
         void Other() {
-            Mark(away);
+            Mark(away, !turned && x.Answers == Answers.Mostly);
             Arm(second);
         }
         if (Leaves(second)) {

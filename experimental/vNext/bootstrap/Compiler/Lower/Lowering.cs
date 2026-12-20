@@ -385,7 +385,7 @@ public sealed partial class Lowering {
         }
 
         /// <summary>An if: both arms give the merged variables' values, which become its results.</summary>
-        void Either(Value condition, List<Variable> merged, Action then, Action otherwise, bool guessed = false) {
+        void Either(Value condition, List<Variable> merged, Action then, Action otherwise, Answers answers = default) {
             var before = now;
             Region Arm(Action body) {
                 now = new Dictionary<Variable, Value[]>(before);
@@ -399,7 +399,7 @@ public sealed partial class Lowering {
             var b = Arm(otherwise);
             now = before;
             var results = merged.Select(v => now[v].Select(x => new Value(Fresh(v.Name), x.Type)).ToArray()).ToList();
-            Add(new If(results.SelectMany(r => r).ToArray(), condition, a, results.Count == 0 && b.Body.Count == 1 ? null : b) { Guessed = guessed });
+            Add(new If(results.SelectMany(r => r).ToArray(), condition, a, results.Count == 0 && b.Body.Count == 1 ? null : b) { Answers = answers });
             for (var i = 0; i < merged.Count; i++) {
                 now[merged[i]] = results[i];
             }
@@ -415,7 +415,7 @@ public sealed partial class Lowering {
                     break;
                 case Branch b: {
                     var condition = One(b.Condition);
-                    Either(condition, Merged(b.Then.Concat(b.Else)), () => Run(b.Then), () => Run(b.Else), guessed: b.Guessed);
+                    Either(condition, Merged(b.Then.Concat(b.Else)), () => Run(b.Then), () => Run(b.Else), b.Guessed ? Answers.Guessed : default);
                     break;
                 }
                 case Count c:
@@ -733,7 +733,7 @@ public sealed partial class Lowering {
                         var (a, b) = (Sooner(c.A), Sooner(c.B));
                         return [.. a.Zip(b, (x, y) => Emit(v => new Pir.Select(v, condition, x, y), "t", x.Type))];
                     }
-                    return Chosen(condition, c.Type, () => Eval(c.A), () => Eval(c.B), guessed: Branch.ByData(c.Condition));
+                    return Chosen(condition, c.Type, () => Eval(c.A), () => Eval(c.B), Branch.ByData(c.Condition) ? Answers.Guessed : default);
                 }
                 case Limit l: {
                     var (x, lo, hi) = (One(l.X), One(l.Low), One(l.High));
@@ -1138,10 +1138,10 @@ public sealed partial class Lowering {
 
         Value Lane(Value v, int lane) => Emit(x => new Extract(x, v, lane), "t", v.Type.Element);
 
-        Value[] Chosen(Value condition, Ty type, Func<Value[]> a, Func<Value[]> b, bool guessed = false) {
+        Value[] Chosen(Value condition, Ty type, Func<Value[]> a, Func<Value[]> b, Answers answers = default) {
             var chosen = new Variable("t", type, VariableKind.Local, default);
             now[chosen] = Zeros(type);
-            Either(condition, [chosen], () => now[chosen] = a(), () => now[chosen] = b(), guessed);
+            Either(condition, [chosen], () => now[chosen] = a(), () => now[chosen] = b(), answers);
             var values = now[chosen];
             now.Remove(chosen);
             return values;

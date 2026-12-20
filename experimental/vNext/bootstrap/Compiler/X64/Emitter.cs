@@ -3,14 +3,21 @@ using Puck.Pir;
 
 namespace Puck.Compiler.X64;
 
+/// <summary>
+/// What only the time of a function asks of its code (<see cref="Cost"/>): where each jump lies that a program's own question decides, so that the processor may
+/// guess it wrong; where that begins which seldom runs; and of each division how many bits its quotient mostly has.
+/// </summary>
+public sealed record Hints(IReadOnlyList<int> Guessed, IReadOnlyList<int> Seldom, IReadOnlyList<(int At, int Bits)> Quotients) {
+    public static readonly Hints None = new([], [], []);
+}
+
 /// <summary>A function's bytes: what is left to patch, its Windows unwind data (null for a leaf without a frame), and its frame.</summary>
 public sealed record FunctionCode(string Name, byte[] Code, List<Fixup> Fixups, byte[]? Unwind, int FrameBytes, IReadOnlyList<string> Callees) {
     /// <summary>Where each <c>ret</c> after the frame is taken down lies: what an unwinder needs past the prologue.</summary>
     public IReadOnlyList<int> Epilogues { get; init; } = [];
     /// <summary>Where each loop starts, and its turns at most.</summary>
     public IReadOnlyList<(int At, ulong Turns)> Loops { get; init; } = [];
-    /// <summary>Where each jump lies that a program's own question decides, so that the processor may guess it wrong.</summary>
-    public IReadOnlyList<int> Guessed { get; init; } = [];
+    public Hints Hints { get; init; } = Hints.None;
     /// <summary>The line it begins on: 64 bytes where a short loop has to lie in one.</summary>
     public int Line { get; init; } = 16;
     /// <summary>From where on the code is that of a statement, by where that starts in the source.</summary>
@@ -293,12 +300,13 @@ public sealed partial class Emitter {
                 One(o);
             }
         }
+        a.Seldom = true;
         foreach (var c in cold) {
             c();
         }
         var (code, fixups, place) = a.Finish();
         return new FunctionCode(f.Name, code, fixups, framed ? prologue.Unwind(place) : null, framed ? 16 + 8 * homes.Saved.Length + frame : 8, callees) {
-            Epilogues = [.. epilogues.Select(place)], Loops = a.Loops, Guessed = a.Guessed, Line = a.Line, Lines = [.. lines.Where(l => l.Statement > 0).Select(l => (place(l.At), l.Statement))],
+            Epilogues = [.. epilogues.Select(place)], Loops = a.Loops, Hints = a.Hints, Line = a.Line, Lines = [.. lines.Where(l => l.Statement > 0).Select(l => (place(l.At), l.Statement))],
         };
     }
 
@@ -513,7 +521,7 @@ public sealed partial class Emitter {
                 if (o.Loops) {
                     a.Align();
                 }
-                a.Bind(labels[o.Number], o.Turns);
+                a.Bind(labels[o.Number], o.Turns, o.Seldom);
                 break;
             case Code.JumpUnless:
                 JumpUnless(o);
@@ -1149,7 +1157,7 @@ public sealed partial class Emitter {
     // so the Newton excess (g - sqrt(n))²/(2g) is below 1/2 and rounding
     // the mean half up can only give the nearest integer or one above it.
     void Newton() {
-        a.Divide(R11, false);
+        a.Divide(R11, false, Zen2.WholeQuotient + Fixed.FractionBits);
         a.Address(R11, new Mem(Rax, 1, R11));
         a.Shifted(Shift.Right, R11, 1);
     }
@@ -1404,7 +1412,7 @@ public sealed partial class Emitter {
             a.Arith(Alu.Cmp, Rdx, R11);
             a.Jump(Cc.AboveEqual, over);               // a quotient of 2^64 or more: div would fault, and it saturates
         }
-        a.Divide(R11, false);
+        a.Divide(R11, false, bits);
         if (!narrow) {
             a.Test(Rax, Rax);
             a.Jump(Cc.Sign, over);

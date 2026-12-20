@@ -5,33 +5,40 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// How long the longest way through a function's machine code takes on the Steam Deck (spec/budget.md §2): <see cref="Zen2"/> runs it, both
-/// ways at each branch, a loop until its turns take alike and then all of them, and a call with what it calls.
+/// How long a function's machine code takes on the Steam Deck (spec/budget.md §2): <see cref="Zen2"/> runs it, both ways at each branch, a loop until its
+/// turns take alike and then all of them, and a call with what it calls. At the longest that is every way there is. Usually what seldom runs is left out, as
+/// the end of a type or the second word of a sum, and a quotient is as wide as those of its kind mostly are (<see cref="Hints"/>).
 /// </summary>
+/// <remarks>
+/// Beside the Deck's clock, 202 of 228 functions and formulas that were timed over new cases in every pass take what is usually said here to within 15 of 100. What is further off:
+/// a loop that ends by its data is given its bound (<c>Wholes.gcd</c> and <c>lcm</c>, up to three times too long, which is right only at the longest); of the choices by data in
+/// <c>Zorder.next2</c>, <c>before3</c> and <c>Chance.between</c> fewer are guessed wrong than most; a root of a whole number from 2^63 on is taken to be rare, and was half of
+/// the cases; and not explained are <c>Rotations.between</c> and <c>about</c>, <c>Headings.between</c>, <c>Vectors.unit2</c>, <c>unit3</c> and <c>unit4</c>, all a third to three quarters too long.
+/// </remarks>
 public sealed class Cost(MachineCode code) {
     /// <summary>The code of what is imported, where it is at hand: a call then runs through it as through one of its own.</summary>
     public Func<External, Cost?> Others { get; init; } = _ => null;
     /// <summary>A stretch that only its end leaves, with the stretches that may follow.</summary>
-    sealed record Block(Instruction[] Steps, Timing[] Forms, int Jumps, int Falls);
+    sealed record Block(Instruction[] Steps, Timing[] Forms, Timing[] Usual, int Jumps, int Falls);
     sealed class Loop { public int Head; public ulong Turns; public int Steps; public HashSet<int> Blocks = [], Latches = []; }
     /// <summary>A jump that leaves a loop, or does not, by a compare of what is not known.</summary>
     readonly record struct Test(int Block, Compared Compared, int Opcode, bool Leaves);
-    sealed record Graph(PlacedFunction Function, Dictionary<int, Block> Blocks, List<int> Order, Dictionary<int, Loop> Loops);
+    sealed record Graph(PlacedFunction Function, Dictionary<int, Block> Blocks, List<int> Order, Dictionary<int, Loop> Loops, HashSet<int> Guessed, HashSet<int> Seldom);
 
     /// <summary>A way so far: the processor as it stands, and which lines its time went to.</summary>
-    sealed record Way(Zen2 At, Spent? Spent) {
-        public Way Copy() => new(At.Copy(), Spent);
+    sealed record Way(Zen2 At, Spent? Spent, bool Longest) {
+        public Way Copy() => this with { At = At.Copy() };
         public static Way Join(Way? a, Way b) {
             if (a is null) return b;
             var later = b.At.Cycles > a.At.Cycles ? b : a;
-            return new(Zen2.Join(a.At, b.At), later.Spent);
+            return later with { At = Zen2.Join(a.At, b.At) };
         }
     }
     /// <summary>Cycles that went to a line; or the ones since <see cref="Since"/>, so many times more.</summary>
     sealed record Spent(Spent? Before, int Line, ulong Cycles, Spent? Since = null, ulong Again = 0);
 
     readonly Dictionary<int, Graph> graphs = [];
-    readonly Dictionary<(int, bool, (Past, Past, Past, Past, Past, Past)), ulong> known = [];
+    readonly Dictionary<(int, bool, bool, (Past, Past, Past, Past, Past, Past)), ulong> known = [];
     readonly Dictionary<int, Fixup> slots = code.Fixups.Where(f => f.Target.Kind == SymbolKind.Import).ToDictionary(f => f.Next);
     const int Returned = -1;
     /// <summary>Of a callee that is longer than the processor looks ahead, the time is found once.</summary>
@@ -45,23 +52,23 @@ public sealed class Cost(MachineCode code) {
     public bool IsUnknown { get; private set; }
 
     /// <summary>
-    /// Of a hundred jumps that go by data (<see cref="PlacedFunction.Guessed"/>), how many the processor guesses wrong. Counted on the Deck for the
+    /// Of a hundred jumps that go by data (<see cref="Hints.Guessed"/>), how many the processor guesses wrong. Counted on the Deck for the
     /// fifteen functions of std that have such jumps, with cases drawn anew in every pass and the middle of seven passes: 8.7 of the 29 on their ways. With
     /// the same cases again and again it learns them.
     /// </summary>
     const uint Wrong = 30;
 
     /// <summary>In picoseconds, at the Deck's 3.5 GHz: the way with every guess right, and the share of what it takes longer with every one wrong.</summary>
-    public ulong Time(string function) {
-        var (right, wrong) = (Run(function, false).At.Cycles, Run(function, true).At.Cycles);
+    public ulong Time(string function, bool longest) {
+        var (right, wrong) = (Run(function, longest, false).At.Cycles, Run(function, longest, true).At.Cycles);
         return Picoseconds(wrong <= right ? right : Zen2.Saturated(right, (ulong)((UInt128)(wrong - right) * Wrong / 100)));
     }
     PlacedFunction Function(string name) => code.Function(name);
     static ulong Picoseconds(ulong cycles) => cycles > ulong.MaxValue / 2000 ? ulong.MaxValue : cycles * 2000 / 7;
 
-    Way Run(string function, bool fooled) => Run(GraphOf(Function(function).Offset), new(new() { Fooled = fooled }, null), null);
+    Way Run(string function, bool longest, bool fooled) => Run(GraphOf(Function(function).Offset), new(new() { Fooled = fooled }, null, longest), null);
 
-    /// <summary>The same by line, where its statement starts in the source.</summary>
+    /// <summary>What it usually takes by line, where its statement starts in the source.</summary>
     public Dictionary<int, double> Lines(string function) {
         var lines = new Dictionary<int, double>();
         void Sum(Spent? s, Spent? until, double times) {
@@ -73,8 +80,8 @@ public sealed class Cost(MachineCode code) {
                 }
             }
         }
-        Sum(Run(function, false).Spent, null, 1 - Wrong / 100.0);
-        Sum(Run(function, true).Spent, null, Wrong / 100.0);
+        Sum(Run(function, false, false).Spent, null, 1 - Wrong / 100.0);
+        Sum(Run(function, false, true).Spent, null, Wrong / 100.0);
         return lines;
     }
 
@@ -87,11 +94,14 @@ public sealed class Cost(MachineCode code) {
         }
         var starts = steps.Where(s => s.IsJump).SelectMany(s => new[] { s.Target, s.Next }).Append(offset).ToHashSet();
         var blocks = new Dictionary<int, Block>();
+        var quotients = f.Hints.Quotients.ToDictionary(q => offset + q.At, q => q.Bits);
         for (var i = 0; i < steps.Count;) {
             var from = i;
             while (++i < steps.Count && !starts.Contains(steps[i].At) && !(steps[i - 1].IsReturn || steps[i - 1].IsFault)) { }
             var last = steps[i - 1];
-            blocks.Add(steps[from].At, new([.. steps[from..i]], Zen2.Of([.. steps[from..i]]), last.IsJump ? last.Target : Returned,
+            var forms = Zen2.Of([.. steps[from..i]]);
+            var usual = forms.Select((form, k) => quotients.TryGetValue(steps[from + k].At, out var bits) ? Zen2.Divided(form, bits) : form).ToArray();
+            blocks.Add(steps[from].At, new([.. steps[from..i]], forms, usual, last.IsJump ? last.Target : Returned,
                 last.IsReturn || last.IsFault || last.IsJump && !last.IsConditional || i == steps.Count ? Returned : last.Next));
         }
         // Depth first: an edge back to what is still open is a loop's, for our code has no other.
@@ -132,7 +142,7 @@ public sealed class Cost(MachineCode code) {
         foreach (var l in loops.Values) {
             l.Steps = l.Blocks.Sum(b => blocks[b].Steps.Length);
         }
-        return graphs[offset] = new(f, blocks, order, loops);
+        return graphs[offset] = new(f, blocks, order, loops, [.. f.Hints.Guessed.Select(at => offset + at)], [.. f.Hints.Seldom.Select(at => offset + at)]);
     }
 
     Way Run(Graph g, Way way, int? line) {
@@ -176,8 +186,11 @@ public sealed class Cost(MachineCode code) {
             if (goes is null && within is not null && last.IsConditional && within.Blocks.Contains(block.Jumps) != within.Blocks.Contains(block.Falls) && here.At.Known.Flags is { } flags) {
                 tests.Add(new(b, flags, last.Opcode, !within.Blocks.Contains(block.Jumps)));
             }
+            if (goes is null && last.IsConditional && !here.Longest && g.Seldom.Contains(block.Jumps) is var there && there != g.Seldom.Contains(block.Falls)) {
+                goes = !there;
+            }
             // A loop's own jump and one that leaves it go the same way each turn but one.
-            if (goes is null && last.IsConditional && g.Function.Guessed.Contains(last.At - g.Function.Offset) && (within is null || within.Blocks.Contains(block.Jumps) && within.Blocks.Contains(block.Falls))) {
+            if (goes is null && last.IsConditional && g.Guessed.Contains(last.At) && (within is null || within.Blocks.Contains(block.Jumps) && within.Blocks.Contains(block.Falls))) {
                 here.At.Guess();
             }
             var jumps = block.Jumps != Returned && goes != false;
@@ -277,7 +290,7 @@ public sealed class Cost(MachineCode code) {
         for (var i = 0; i < b.Steps.Length; i++) {
             ref var step = ref b.Steps[i];
             var before = way.At.Cycles;
-            way.At.Run(step, b.Forms[i]);
+            way.At.Run(step, (way.Longest ? b.Forms : b.Usual)[i]);
             var place = line ?? LineOf(g, step.At);
             if (step.IsCall) {
                 way = Call(step, way, place);
@@ -305,7 +318,7 @@ public sealed class Cost(MachineCode code) {
     }
 
     Way Into(int offset, Way way, int line) {
-        var key = (offset, way.At.Fooled, way.At.Known.Arguments);
+        var key = (offset, way.Longest, way.At.Fooled, way.At.Known.Arguments);
         if (known.TryGetValue(key, out var time)) {
             way.At.Wait(time);
             return way;

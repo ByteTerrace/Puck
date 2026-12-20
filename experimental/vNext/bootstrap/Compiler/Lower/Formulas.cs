@@ -402,7 +402,7 @@ public sealed partial class Lowering {
                 return Take(Test(Cmp.Gt, Wide(q, q), square), Op(Arith.Sub, q, 1), q);
             }
             return Chosen(Test(Cmp.Eq, high, Integer(U64, 0)), Ty.U64,
-                () => [Unary(UnaryOp.Isqrt, As(square, U64))], () => [Large()])[0];
+                () => [Unary(UnaryOp.Isqrt, As(square, U64))], () => [Large()], Answers.Mostly)[0];
         }
 
         // Rounding sqrt(floor(N/D)) already gives the answer unless the fraction
@@ -558,7 +558,7 @@ public sealed partial class Lowering {
                 var cut = As(Op(Arith.Shr, biased, shift), I64, ConvertOp.Narrow);
                 // The bias may carry a pair out that is held at its greatest.
                 return [Held(saturated ? Take(Test(Cmp.Lt, biased, pair), Integer(I64, long.MaxValue), cut) : cut)];
-            })[0];
+            }, Answers.Mostly)[0];
         }
 
         Value RoundedPair(Value pair, int shift, bool held, bool saturate, Value? parity = null, Value? sticky = null) =>

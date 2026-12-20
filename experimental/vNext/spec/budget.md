@@ -35,7 +35,11 @@ wrong; every other branch is predicted. Follow the plan's
 bindings and use the caller's view length or the loop bound. Charge
 foreign and indirect calls for the call alone. Saturate at `u64.MAX`.
 
-Run `puckc prices` to compare with [the last landing](prices.txt). How far each function is
+That is the longest time, and only a world's tick relies on it. `puckc prices` and `puckc ask` say it second. First they say what the
+code usually takes: without the code that seldom runs, such as the end of a type or the second word of a sum, and with quotients as wide
+as those of their kind mostly are. The choices that the program writes are gone both ways, and a loop runs to its bound, in both.
+
+Run `puckc prices` to compare the usual time with [the last landing](prices.txt); it names the longest where that alone has moved. How far each function is
 from the best known way, and why, stands in [best.txt](best.txt).
 Only the landing updates it with `puckc prices --keep`.
 

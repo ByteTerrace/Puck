@@ -10,7 +10,7 @@ public sealed record PlacedFunction(string Name, int Offset, int Size, byte[]? U
     /// <summary>The functions of other modules that it comes to, each with the stack that is taken when the call is made.</summary>
     public IReadOnlyDictionary<External, ulong> Outside { get; init; } = new Dictionary<External, ulong>();
     public IReadOnlyList<(int At, ulong Turns)> Loops { get; init; } = [];
-    public IReadOnlyList<int> Guessed { get; init; } = [];
+    public Hints Hints { get; init; } = Hints.None;
     public IReadOnlyList<(int At, int Statement)> Lines { get; init; } = [];
 }
 
@@ -140,7 +140,7 @@ public static class Linker {
             }
             offsets.Add(name, text.Count);
             fixups.AddRange(code.Fixups.Select(x => x with { At = x.At + text.Count, Next = x.Next + text.Count }));
-            placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name).Own, code.Epilogues) { Outside = StackOf(name).Outside, Loops = code.Loops, Guessed = code.Guessed, Lines = code.Lines });
+            placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name).Own, code.Epilogues) { Outside = StackOf(name).Outside, Loops = code.Loops, Hints = code.Hints, Lines = code.Lines });
             text.AddRange(code.Code);
         }
         // Calls inside the text are final: both ends move together.

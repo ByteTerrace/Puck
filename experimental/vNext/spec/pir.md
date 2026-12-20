@@ -68,7 +68,7 @@ the exact raw values or bits, and vectors as `(a, b)`.
 | `%x = push block.member : T` | load member of the entry's push block |
 | `%x = shown %i` | the `%i`-th `u32` of what the frame shows (`spec/frame.md` §3), in a stage entry |
 | `%r = call @f(%a) -> (T)` | function call (always inlined on GPU, `spec/frame.md` §2) |
-| `%r = if %c -> (T) { … yield %a } else { … yield %b }` | The chosen arm yields the results. Only a resultless `if` can omit `else`. `if guessed %c` says that the data may choose either arm, which counts only for the [time](budget.md#2-the-plans-budget-section). |
+| `%r = if %c -> (T) { … yield %a } else { … yield %b }` | The chosen arm yields the results. Only a resultless `if` can omit `else`. `if guessed %c` says that the data may choose either arm, and `if mostly %c` that the first nearly always runs; both count only for the [time](budget.md#2-the-plans-budget-section). |
 | `%r = loop %i bound N carry(%s: T = %init) -> (T) { … next %s2 while %more }` | bounded loop (§3.1) |
 | `discard` | ends a fragment without a colour: alone before the `yield` of an `if` in a fragment entry that has no results and no `else` (`PIR05`) |
 
