@@ -1447,7 +1447,7 @@ public sealed partial class Checker {
                 return Bad("T005", inner.Span, new($"Cannot convert directly between `{from}` and `{t}`") {
                     Help = $"Convert through `fixed64` first: `fixed64({inner.Text})`.",
                 }, Stand(inner.Span, $"fixed64({inner.Text})"));
-            return t.Kind == Kind.Fixed64 ? new Cast(to, ConvertOp.Convert, a) { Range = a.Range }
+            return t.Kind == Kind.Fixed64 ? a is Literal same ? Fixeds(to, same.Lanes.Select(x => (long)Literals.Value(from.Element, x))) : new Cast(to, ConvertOp.Convert, a) { Range = a.Range }
                 : a is Literal c ? Fixeds(to, c.Lanes.Select(x => Formats.Fixed.ToFixed32((long)Literals.Value(from.Element, x))))
                 : new Cast(to, ConvertOp.Narrow, a) { Range = a.Range.Through(n => Formats.Fixed.ToFixed32((long)n)) };
         }
@@ -1460,6 +1460,8 @@ public sealed partial class Checker {
                 },
                     from.IsVector ? Stand(inner.Span, "0") : Stand(inner.Span, from.IsSigned ? $"clamp({inner.Text}, -2, 1)" : $"min({inner.Text}, 1)"));
             }
+            // A constant stays one, so that a division by it does not round early.
+            if (a is Literal whole) return Fixeds(to, whole.Lanes.Select(x => (long)Formats.Fixed.FromInt(ft, Literals.Value(from.Element, x))));
             return new Cast(to, ConvertOp.Convert, a) { Range = a.Range.Through(n => Formats.Fixed.FromInt(ft, n), a.Range.ExcludesZero) };
         }
         var full = Range.Of(t.Element);
