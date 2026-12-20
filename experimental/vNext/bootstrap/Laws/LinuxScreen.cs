@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace Puck.Laws;
 
-/// <summary>A node's window on the X server, the pad that Steam Input makes or one like it, and the kernel's count of the display's refreshes.</summary>
+/// <summary>Linux implementation of <see cref="Screen"/> using X11, a Steam Input or uinput gamepad, and DRM vblank counts.</summary>
 internal sealed unsafe class LinuxScreen : Screen {
     readonly nint x;
     readonly uint root;
@@ -22,7 +22,7 @@ internal sealed unsafe class LinuxScreen : Screen {
             throw new LawFailure("not run: no X server");
         }
         root = *(uint*)xcb_setup_roots_iterator(xcb_get_setup(x)).Data;
-        // the first display that refreshes, of those this user may count
+        // Select the first readable DRM display pipe whose vblank counter advances.
         for (pipe = 0, card = -1; ; pipe++) {
             if (pipe == 16) {
                 throw new LawFailure("not run: no display whose refreshes this user may count (/dev/dri/card*)");
@@ -34,7 +34,7 @@ internal sealed unsafe class LinuxScreen : Screen {
                 break;
             }
         }
-        // Steam's pad where Steam has made one, which comes before any a law makes: os.linux takes the first of that name
+        // Prefer Steam Input's virtual pad when present because os.linux opens the first matching device name.
         var steam = Regex.Match(File.ReadAllText("/proc/bus/input/devices"), @"Vendor=28de Product=11ff(?:.+\n)+?H: Handlers=.*\bevent(\d+)");
         if (steam.Success) {
             pad = Open($"/dev/input/event{steam.Groups[1].Value}", 0x802);
@@ -44,7 +44,7 @@ internal sealed unsafe class LinuxScreen : Screen {
             return;
         }
         (pad, made) = (Open("/dev/uinput", 0x801), true);
-        foreach (var (request, value) in new (uint, int)[] { (0x40045564, 1), (0x40045564, 3), (0x40045565, 0x130), (0x40045565, 0x131), (0x40045565, 0x133), (0x40045565, 0x134) }) {      // UI_SET_EVBIT EV_KEY and EV_ABS, UI_SET_KEYBIT BTN_SOUTH, EAST, NORTH, WEST: with fewer udev calls it no joystick, and no one may open it
+        foreach (var (request, value) in new (uint, int)[] { (0x40045564, 1), (0x40045564, 3), (0x40045565, 0x130), (0x40045565, 0x131), (0x40045565, 0x133), (0x40045565, 0x134) }) {      // UI_SET_EVBIT (EV_KEY, EV_ABS), UI_SET_KEYBIT (BTN_SOUTH..WEST) so udev classifies it as a joystick
             Asked(pad, request, value);
         }
         var axis = stackalloc int[7];
@@ -60,7 +60,7 @@ internal sealed unsafe class LinuxScreen : Screen {
         "puck law pad"u8.CopyTo(new Span<byte>(setup + 8, 79));
         Asked(pad, 0x405C5503, (nint)setup);                // UI_DEV_SETUP
         Asked(pad, 0x5501, 0);                              // UI_DEV_CREATE
-        Thread.Sleep(500);                                  // udev gives the seat's user its node
+        Thread.Sleep(500);                                  // wait for udev to create and grant permissions on the device node
     }
 
     static int Open(string path, int flags) => open(path, flags);
@@ -70,7 +70,7 @@ internal sealed unsafe class LinuxScreen : Screen {
         }
     }
 
-    /// <summary>DRM_IOCTL_WAIT_VBLANK, relative to now by 0; 0 where there is none.</summary>
+    /// <summary>Returns the current DRM vblank count via <c>DRM_IOCTL_WAIT_VBLANK</c>, or 0 on error.</summary>
     public override uint Refreshes() {
         var b = stackalloc ulong[3];
         (b[0], b[1], b[2]) = (1 | ((pipe % 4) << 1), 0, 0);
@@ -83,7 +83,7 @@ internal sealed unsafe class LinuxScreen : Screen {
         foreach (var (axis, part) in new[] { (0, right), (1, down) }) {
             (*(ushort*)(e + (24 * axis) + 16), *(ushort*)(e + (24 * axis) + 18), *(int*)(e + (24 * axis) + 20)) = (3, (ushort)axis, (int)Math.Round(least + ((most - (double)least) * (part + 1) / 2)));
         }
-        Assert.True(write(pad, (nint)e, 72) == 72, "the pad takes the stick's place, and that it is whole");
+        Assert.True(write(pad, (nint)e, 72) == 72, "failed to write full 72-byte input event to pad device");
     }
 
     public override bool Find(Process started) {
@@ -91,7 +91,7 @@ internal sealed unsafe class LinuxScreen : Screen {
         return (window = Under(root, Atom("_NET_WM_PID"), 0)) != 0;
     }
 
-    // A window manager may put the window inside a frame of its own.
+    // Recurse because window managers may reparent the client window inside a decorator frame.
     uint Under(uint at, uint pid, int depth) {
         var property = xcb_get_property_reply(x, xcb_get_property(x, 0, at, pid, 6, 0, 1), 0);
         var found = property != 0 && *(uint*)(property + 16) == 1 && *(uint*)(property + 32) == node ? at : 0;
@@ -120,10 +120,12 @@ internal sealed unsafe class LinuxScreen : Screen {
     }
 
     /// <summary>
-    /// The window's pixels now. GetImage of the window itself can return what the last GetImage of it returned, however long ago: on Xwayland
-    /// 24.1.14 over RADV (the Deck, 2026-12-19) about half the reads 0.4 s apart did. So the window is copied into a pixmap made for this read,
-    /// and a row below it is filled with a colour drawn for this read, which the picture has to have.
+    /// Captures the window's current pixels into a fresh pixmap with a random sentinel bottom row.
     /// </summary>
+    /// <remarks>
+    /// Direct <c>GetImage</c> on the window can return stale frames: on Xwayland 24.1.14 over RADV (Steam Deck, 2026-12-19),
+    /// roughly half of reads 0.4 s apart did. Copying into a new pixmap and filling a row below it verifies freshness.
+    /// </remarks>
     public override Picture? Look() {
         var geometry = xcb_get_geometry_reply(x, xcb_get_geometry(x, window), 0);
         if (geometry == 0) {
@@ -133,7 +135,7 @@ internal sealed unsafe class LinuxScreen : Screen {
         free(geometry);
         var (copy, gc, rows, mark) = (xcb_generate_id(x), xcb_generate_id(x), (ushort)(height + 1), (uint)Random.Shared.Next(1, 1 << 24));
         _ = xcb_create_pixmap(x, depth, copy, window, width, rows);
-        var settings = stackalloc uint[] { mark, 1, 0 };          // foreground, IncludeInferiors, no exposure events
+        var settings = stackalloc uint[] { mark, 1, 0 };          // foreground, IncludeInferiors, no graphics exposures
         _ = xcb_create_gc(x, gc, copy, 0x4 | 0x8000 | 0x10000, settings);
         _ = xcb_copy_area(x, window, copy, gc, 0, 0, 0, 0, width, height);
         var below = stackalloc ushort[] { 0, height, width, 1 };
@@ -143,7 +145,7 @@ internal sealed unsafe class LinuxScreen : Screen {
         _ = xcb_free_pixmap(x, copy);
         var pixels = image != 0 && *(uint*)(image + 4) == (uint)width * rows ? new Span<uint>((void*)(image + 32), width * rows).ToArray() : null;
         free(image);
-        Assert.True(pixels is null || pixels.AsSpan(width * height).IndexOfAnyExcept(mark, mark | 0xFF000000) < 0, "the X server's picture has the mark drawn after this read's copy, so it is not an old one");
+        Assert.True(pixels is null || pixels.AsSpan(width * height).IndexOfAnyExcept(mark, mark | 0xFF000000) < 0, "X server returned stale pixmap missing the sentinel row");
         return pixels is null ? null : new(width, height, pixels[..(width * height)]);
     }
 
@@ -151,7 +153,7 @@ internal sealed unsafe class LinuxScreen : Screen {
         if (made) {
             _ = ioctl(pad, 0x5502, 0);          // UI_DEV_DESTROY
         } else {
-            Stick(0, 0);                        // Steam's stays, its stick let go
+            Stick(0, 0);                        // keep Steam's pad, reset stick to center
         }
         _ = close(pad);
         _ = close(card);

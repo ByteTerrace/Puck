@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace Puck.Laws;
 
-/// <summary>The one real run on Windows: the window's pixels from DWM, keys for a stick, and the kernel's count of refreshes.</summary>
+/// <summary>Windows implementation of <see cref="Screen"/> using DWM capture, arrow-key input, and D3DKMT vblank counts.</summary>
 sealed unsafe partial class ScreenWin : Screen {
     readonly Thread counting;
     uint refreshes;
@@ -30,7 +30,7 @@ sealed unsafe partial class ScreenWin : Screen {
         counting.Start();
     }
 
-    /// <summary>The node whose Win turns the arrow keys into a pad's left stick (Win/Driven.puck), for a machine with no pad. Keys reach no seat in a player's node.</summary>
+    /// <summary>Gets a node whose <c>Win</c> module maps arrow keys to the left stick (<c>Win/Driven.puck</c>) for headless-pad testing.</summary>
     public override Compiler.Compiled Node => driven.Value;
     static readonly Lazy<Compiler.Compiled> driven = new(() => {
         const string Polled = "  poll_pads(s = &s)\n", After = "  s.ring = null\n";
@@ -39,7 +39,7 @@ sealed unsafe partial class ScreenWin : Screen {
             : new Compiler.Source(s.Path, s.Text.Replace(Polled + After, Polled + "  driven(s = &s, from = before)\n" + After, StringComparison.Ordinal) + "\n" + added));
         var node = new Compiler.Session().Compile([.. sources], true);
         Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
-        Assert.True(node.Modules["Win"].Image != MappedModules.Node.Value.Modules["Win"].Image, "the stick is in the law's Win");
+        Assert.True(node.Modules["Win"].Image != MappedModules.Node.Value.Modules["Win"].Image, "Driven.puck patch did not change the Win module image");
         return node;
     });
 
@@ -51,7 +51,7 @@ sealed unsafe partial class ScreenWin : Screen {
 
     public override Picture? Look() => Picture.OfWindow(window);
 
-    /// <summary>Each arrow key as held or let go, posted to the window, so that no other program can meet it.</summary>
+    /// <summary>Posts arrow key down/up messages directly to the target window so other applications are unaffected.</summary>
     public override void Stick(double right, double down) {
         foreach (var (key, held) in new[] { (0x25, right < 0), (0x26, down < 0), (0x27, right > 0), (0x28, down > 0) }) {
             _ = PostMessageW(window, held ? 0x100u : 0x101u, (nuint)key, held ? 1 : unchecked((nint)0xC0000001));

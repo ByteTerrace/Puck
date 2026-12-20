@@ -5,11 +5,11 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 public static unsafe class Sha256Laws {
-    // CPUID leaf 7, ebx bit 29 (Intel SDM volume 2, CPUID), asked through .NET.
+    // SHA-NI support: CPUID leaf 7, EBX bit 29 (Intel SDM vol. 2, CPUID).
     public static bool Supported => X86Base.IsSupported && X86Base.CpuId(0, 0).Eax >= 7 && (X86Base.CpuId(7, 0).Ebx >> 29 & 1) == 1;
 
-    // std's SHA-256 by words and by the extensions gives .NET's digest for FIPS 180-4's messages, every length to 300 bytes and longer ones in
-    // uneven parts; the interpreter, whose processor claims nothing, gives it too; and the choice is the one this processor allows.
+    // Checks src/std SHA-256 (portable and SHA-NI paths) against .NET SHA256 for FIPS 180-4 vectors,
+    // lengths 0..=300, 4096, and 100,000 bytes (whole and chunked), and checks interpreter dispatch.
     public static void Paths() {
         var std = StdLaws.StdModules();
         var whole = Compiler.X64.Linker.Merge([std["Sha256"], std["Cpu"], std["Views"]]);
@@ -57,12 +57,12 @@ public static unsafe class Sha256Laws {
             new Interpreter(whole, chosen).Call("compress", [0], [64], [64 * blocks]);
             Assert.Bytes(memory, chosen, $"{blocks} blocks on a processor that claims nothing");
             var want = string.Join(' ', Enumerable.Range(0, 8).Select(i => BitConverter.ToUInt32(memory, 4 * i)));
-            Assert.Equal(want, string.Join(' ', Enumerable.Range(0, 8).Select(i => BitConverter.ToUInt32(copy, 4 * i))), $"{blocks} blocks by the steps, in the interpreter");
-            Assert.Equal(want, string.Join(' ', Run("by_word")), $"{blocks} blocks by words");
-            Assert.Equal(want, string.Join(' ', Run("compress")), $"{blocks} blocks by the path this processor takes");
-            if (Supported) Assert.Equal(want, string.Join(' ', Run("by_instruction")), $"{blocks} blocks by the extensions");
+            Assert.Equal(want, string.Join(' ', Enumerable.Range(0, 8).Select(i => BitConverter.ToUInt32(copy, 4 * i))), $"SHA-NI interpreter mismatch for {blocks} blocks");
+            Assert.Equal(want, string.Join(' ', Run("by_word")), $"native by_word mismatch for {blocks} blocks");
+            Assert.Equal(want, string.Join(' ', Run("compress")), $"native compress dispatch mismatch for {blocks} blocks");
+            if (Supported) Assert.Equal(want, string.Join(' ', Run("by_instruction")), $"native by_instruction mismatch for {blocks} blocks");
         }
         using var cpu = Native.Enter([std["Cpu"]], ["features"]);
-        Assert.Equal((Supported ? 1L : 0, Supported ? 1L : 0), (cpu.Call("features"), cpu.Call("features")), "what the processor has, asked and remembered");
+        Assert.Equal((Supported ? 1L : 0, Supported ? 1L : 0), (cpu.Call("features"), cpu.Call("features")), "Cpu.features detection or caching mismatch");
     }
 }

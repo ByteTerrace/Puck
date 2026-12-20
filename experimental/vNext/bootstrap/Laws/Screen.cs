@@ -2,32 +2,32 @@ using System.Diagnostics;
 
 namespace Puck.Laws;
 
-/// <summary>What the played run (<see cref="PlayedLaws"/>) does to a node's window and sees of it from outside: all of it that differs by system.</summary>
+/// <summary>Platform abstraction for driving and observing a node's window in <see cref="PlayedLaws"/>.</summary>
 internal abstract class Screen : IDisposable {
-    // One played run at a time on a machine: another checkout's window would cover this one.
+    // Allow one played run at a time per machine so windows do not obscure each other.
     readonly Mutex turn = new(false, OperatingSystem.IsWindows() ? "puck-vnext-played" : @"Global\puck-vnext-played");
 
     protected Screen() {
         try {
-            Assert.True(turn.WaitOne(TimeSpan.FromMinutes(2)), "another played run gives up the desktop within two minutes");
+            Assert.True(turn.WaitOne(TimeSpan.FromMinutes(2)), "timed out waiting 2 minutes for another played run to release the desktop");
         } catch (AbandonedMutexException) {
-            // its holder was killed, and the desktop is free
+            // Prior owner exited abnormally; desktop is now free.
         }
     }
 
     public static Screen Here() => OperatingSystem.IsLinux() ? new LinuxScreen() : new ScreenWin();
 
-    /// <summary>The node, changed where this system's stick needs it.</summary>
+    /// <summary>Gets the compiled node, modified if needed for platform stick input.</summary>
     public virtual Compiler.Compiled Node => MappedModules.Node.Value;
-    /// <summary>Finds the window of the node that was started; false while there is none.</summary>
+    /// <summary>Locates the window opened by <paramref name="node"/>; returns false until found.</summary>
     public abstract bool Find(Process node);
-    /// <summary>What the window shows now.</summary>
+    /// <summary>Captures the window's current client pixels, or null if unavailable.</summary>
     public abstract Picture? Look();
-    /// <summary>Pushes the stick so far right and down, each -1 to 1, and holds it there.</summary>
+    /// <summary>Holds the stick at (<paramref name="right"/>, <paramref name="down"/>), each in <c>-1..=1</c>.</summary>
     public abstract void Stick(double right, double down);
-    /// <summary>Asks the window to close, as a person does.</summary>
+    /// <summary>Requests that the window close.</summary>
     public abstract void Close();
-    /// <summary>How often the display has refreshed, by the system's own count or event and not by what is judged.</summary>
+    /// <summary>Returns the OS display refresh counter, independent of the node's own pacing.</summary>
     public abstract uint Refreshes();
     public virtual void Dispose() {
         turn.ReleaseMutex();
