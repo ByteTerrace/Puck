@@ -98,7 +98,7 @@ public static class AcceptedLaws {
     /// <summary>Calls of bare numbers alone, which choose <c>fixed64</c> (<c>spec/lang.md §4</c>, "Functions for several types").</summary>
     static readonly (string Where, string Text)[] Calls = [
         ("a plain function", "fn check() -> bool { return near(a = (1, 2), r = 5) }"),
-        ("an example", "example { near(a = (1, 2), r = 5) }"),
+        ("an example", "example {\n  let d = total(a = twice(a = (1, 2)))\n  d == 6\n}"),
     ];
 
     static bool[] Read() => !File.Exists(Board) ? new bool[Programs]
@@ -115,7 +115,7 @@ public static class AcceptedLaws {
             Assert.True(new Session { Pieces = 1 }.Check([source]).Diagnostics is [{ Code: "R015" }], $"{limit} should need the polynomial rule:\n{text}");
         }
         foreach (var (place, text) in Calls) {
-            var told = new Session().Check([new Source("call.puck", $"module Call\nfn near(a: Tx2, r: T) -> bool where T in fraction {{ return a.x + a.y < r }}\n{text}\n")]).All;
+            var told = new Session().Check([new Source("call.puck", $"module Call\nfn near(a: Tx2, r: T) -> bool where T in fraction {{ return a.x + a.y < r }}\nfn twice(a: Tx2) -> Tx2 where T in fraction {{ return a * 2 }}\nfn total(a: Tx2) -> T where T in fraction {{ return a.x + a.y }}\n{text}\n")]).All;
             Assert.True(told is [], $"bare numbers alone must choose a type in {place}:\n{string.Join('\n', told)}");
         }
         var (was, now) = (Read(), Asked());
