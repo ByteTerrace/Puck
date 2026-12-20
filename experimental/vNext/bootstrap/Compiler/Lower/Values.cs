@@ -259,7 +259,8 @@ public sealed class Values {
                 return IsKnown(s.A) && IsKnown(s.B) ? In(s.A).Join(In(s.B)) : null;
             case Binary b when Word(b.A.Type) && Word(b.B.Type) && (IsKnown(b.A) || IsKnown(b.B)): {
                 var (all, full) = (Range.Arith(b.Op, In(b.A), In(b.B)), Full(b.Result.Type));
-                return all.Within(full) ? all : b.Mode == Mode.Proved ? all.Meet(full) : b.Mode == Mode.Sat ? all.Saturate(full) : null;
+                // A shift loses what passes the type's end, so only of these three does a proof say that nothing does.
+                return all.Within(full) ? all : b is { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub or Arith.Mul } ? all.Meet(full) : b.Mode == Mode.Sat ? all.Saturate(full) : null;
             }
             default:
                 return null;
