@@ -26,7 +26,7 @@ public sealed partial class Checker {
         Operate o => Gives(o.A) && Gives(o.B) && (o.Op is Arith.And or Arith.Or or Arith.Xor or Arith.Min or Arith.Max
             || o.Op is Arith.Add or Arith.Sub or Arith.Mul && (o.Mode != Mode.Proved || o.Type.Pir is { IsFixed: true } or { IsFloat: true })),
         Apply a => a.Op is UnaryOp.Neg or UnaryOp.Abs or UnaryOp.Not && (a.Op == UnaryOp.Not || a.Type.Pir is { IsInt: false }) && Gives(a.A),
-        Comparison c => Gives(c.A) && Gives(c.B), Logic l => Gives(l.A) && Gives(l.B), Choose c => Gives(c.Condition) && Gives(c.A) && Gives(c.B),
+        Comparison c => Gives(c.A) && Gives(c.B), Logic l => Gives(l.A) && Gives(l.B), Lanewise l => Gives(l.Each), Choose c => Gives(c.Condition) && Gives(c.A) && Gives(c.B),
         Limit l => Gives(l.X) && Gives(l.Low) && Gives(l.High), Build b => b.Parts.All(Gives), Pick p => Gives(p.From), Invoke i => i.Args.All(Gives),
         Cast c => Gives(c.A) && (c.ResultMode != Mode.Proved || c.Op == ConvertOp.Convert && c.Type.Pir?.Kind is Kind.Fixed64 or Kind.Float32),
         _ => false,
@@ -176,7 +176,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Returns whether an expression can be evaluated at any time, because it computes from locals only: no call, random draw or memory read.</summary>
-    static bool Still(Expr e) => (e.Eager || e is Operate or Apply or Comparison or Logic or Choose or Limit or Cast or TableRead) && Escapes.Children(e).All(Still);
+    static bool Still(Expr e) => (e.Eager || e is Operate or Apply or Comparison or Logic or Lanewise or Choose or Limit or Cast or TableRead) && Escapes.Children(e).All(Still);
 
     /// <summary>
     /// Moves the calls, random draws and memory reads of both arms of a conditional expression ahead of it, as one branch that stores their results

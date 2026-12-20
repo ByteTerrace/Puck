@@ -82,6 +82,13 @@ public sealed partial class Checker {
         if (BuiltIns.ContainsKey(name)) {
             return BuiltIn(s, name, want);
         }
+        if (OverLanes.Contains(name)) {
+            if (!Counted(s, name, 1) || !ByName(s, name, null)) {
+                return UnknownValue;
+            }
+            var of = ArgumentsOf(s)[0].Value;
+            return name == "sum" ? Summed(s, of, want) : AskedOfLanes(s, name, of);
+        }
         if (name is "tick" or "begin") {
             return showing ? Played(s, name) : Bad("N001", callee.Span, new($"Cannot call `{name}` here") {
                 Note = $"Only a world or an `example` block can run `{name}`.",
@@ -95,7 +102,7 @@ public sealed partial class Checker {
                 Note = $"`{name}` is {(other.What is null ? "a value" : other.What)}.",
             }, Stand(s.Span, name));
         }
-        var near = Nearest.To(name, functions.Keys.Where(k => !k.Contains('.')).Concat(generics.Keys).Concat(externals.Keys).Concat(BuiltIns.Keys).Concat(Conversions).Concat(module.Declarations.Keys));
+        var near = Nearest.To(name, functions.Keys.Where(k => !k.Contains('.')).Concat(generics.Keys).Concat(externals.Keys).Concat(BuiltIns.Keys).Concat(OverLanes).Concat(Conversions).Concat(module.Declarations.Keys));
         return Bad("N001", callee.Span, new($"Cannot find function `{name}`") {
             Name = name,
             Help = near is null || Conversions.Contains(near) || !module.Raw && near is "claim" or "address" or "exchange" or "add" or "swap_if"
@@ -421,7 +428,7 @@ public sealed partial class Checker {
 
     /// <summary>Folds a pure constant expression via the interpreter; returns null if it cannot be folded.</summary>
     Expr? Folded(Expr e) {
-        static bool Plain(Expr e) => e is Literal or Operate or Apply or Comparison or Logic or Choose or Limit or Cast or Build or Filled or Retyped or Pick or WideProduct && Escapes.Children(e).All(Plain);
+        static bool Plain(Expr e) => e is Literal or Operate or Apply or Comparison or Logic or Lanewise or Choose or Limit or Cast or Build or Filled or Retyped or Pick or WideProduct && Escapes.Children(e).All(Plain);
         if (!Plain(e) || e.Type.InPlace || !e.Type.Leaves.Any() || e.Type.Leaves.Any(l => l.IsFloat || l.Kind == Kind.Ptr)) {
             return null;
         }
@@ -1101,6 +1108,12 @@ public sealed partial class Checker {
             }
             if (inner.Kind == SyntaxKind.Invoke && (inner.Nodes[0].Kind == SyntaxKind.Name || ConversionOf(inner) is not null) && ArgumentsOf(inner) is [var only]) {
                 var name = ConversionOf(inner) ?? inner.Nodes[0].Text;
+                if (name == "sum" && !functions.ContainsKey(name) && !generics.ContainsKey(name)) {
+                    ByName(inner, name, null);
+                    var of = Summed(inner, only.Value, want, true);
+                    return of.Type.IsUnknown || of.Type.Pir is { IsInt: true } ? of
+                        : Bad("T019", s.Span, new($"`sat` does not accept `{of.Type}`") { Note = "`sat` supports integers only." }, Stand(s.Span, inner.Text));
+                }
                 if (name is "abs" or "round" or "floor" || Conversions.Contains(name)) {
                     ByName(inner, name, null);
                     var x = only.Value;
@@ -1109,7 +1122,7 @@ public sealed partial class Checker {
                 }
             }
             return Bad("T019", s.Span, new("Invalid operand for `sat`") {
-                Note = "`sat` applies to one `+`, `-`, `*`, `abs`, `round`, `floor`, or integer conversion.",
+                Note = "`sat` applies to one `+`, `-`, `*`, `abs`, `round`, `floor`, `sum`, or integer conversion.",
             }, Stand(s.Span, Enclosed(inner)));
         });
     }

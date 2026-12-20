@@ -366,6 +366,11 @@ public sealed partial class Checker {
         foreach (var i in left.Count > 1 ? telling[true] : []) {
             Hear(i);
         }
+        // No integer takes a bare decimal.
+        var decimals = Enumerable.Range(0, args.Count).Where(i => Flexible(args[i].Value) && BareNumbers(args[i].Value).Any(n => Numbers(n) == Bare.Fraction)).ToList();
+        if (left.Count > 1 && left.Where(k => !decimals.Any(i => heads[k].Parameters[i].Pir is { IsInt: true })).ToList() is { Count: > 0 } divided) {
+            left = divided;
+        }
         if (left.Count > 1 && left.Where(Stands).ToList() is { Count: > 0 } standing) {
             left = standing;
         }

@@ -99,6 +99,8 @@ public static class AcceptedLaws {
     static readonly (string Where, string Text)[] Calls = [
         ("a plain function", "fn check() -> bool { return near(a = (1, 2), r = 5) }"),
         ("an example", "example {\n  let d = total(a = twice(a = (1, 2)))\n  d == 6\n}"),
+        ("a call with a decimal", "fn least(a: T, b: T) -> T where T in number { return min(a, b) }\nexample { least(a = 0.5, b = 7) == 0.5 }"),
+        ("a shader", "fn least(a: T, b: T) -> T where T in number { return min(a, b) }\npass p: graphics(screen, clear = (0, 0, 0, 1)) { vertex(i: vertex_index) -> position { (corner(i), 0, 1) } fragment -> color0 { (least(a = 0.5, b = 7), 0, 0, 1) } draw 3 }"),
     ];
 
     static bool[] Read() => !File.Exists(Board) ? new bool[Programs]
