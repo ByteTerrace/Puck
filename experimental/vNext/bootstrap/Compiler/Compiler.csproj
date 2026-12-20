@@ -5,6 +5,8 @@
         <RootNamespace>Puck.Compiler</RootNamespace>
         <AssemblyName>puckc</AssemblyName>
         <OutputType>Exe</OutputType>
+        <!-- A save is tried on every core at once, and the other collector lets only one of them allocate freely. -->
+        <ServerGarbageCollection>true</ServerGarbageCollection>
     </PropertyGroup>
 
     <ItemGroup>
