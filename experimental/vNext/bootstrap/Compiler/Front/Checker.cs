@@ -154,7 +154,7 @@ public sealed partial class Checker {
 
     /// <summary>Records a diagnostic unless suppressed by an earlier error covering the span, an uncertain variable in a range check, or parser recovery.</summary>
     void Error(string code, Span span, Message message, params Edit[] fix) {
-        if (code is not ("T018" or "T033" or "N002" or "N003") && Untold(span) || code[0] == 'R' && (code == "R011" || source.Slice(span).Any(char.IsAsciiLetter)) && Doubtful(Span.Between(Span.At(Math.Min(statementStart ?? span.Start, span.Start)), span)) || Lost(code, span, message.Problem)) {
+        if (code is not ("T018" or "T033" or "N002" or "N003") && Untold(span) || code[0] == 'R' && (code == "R011" || source.Slice(span).Any(char.IsAsciiLetter)) && Doubtful(Span.Between(Span.At(Math.Min(statementStart ?? span.Start, span.Start)), span)) || Lost(code, span, message)) {
             unsaid ??= () => diagnostics.Add(code, source, span, message, fix);
             return;
         }
@@ -165,17 +165,17 @@ public sealed partial class Checker {
     /// <summary>Returns whether parser recovery touched <paramref name="span"/> or a declaration potentially defining the failing name.</summary>
     bool Lost(Span span) => lost.Any(l => l.Start <= span.End && span.Start <= l.End);
 
-    bool Lost(string code, Span span, string problem) {
+    bool Lost(string code, Span span, Message message) {
         if (lost.Count == 0) {
             return false;
         }
         var name = source.Slice(span).Split('.')[^1];
-        return Lost(span) || Headless.Any(n => Names(span, n)) || code[0] is 'N' or 'D' && lost.Any(l => Names(l, name) && Declares(l, name, span, problem))
+        return Lost(span) || Headless.Any(n => Names(span, n)) || code[0] is 'N' or 'D' && lost.Any(l => Names(l, name) && Declares(l, name, span, message))
             || code == "A007" && lost.Any(l => current.Syntax.Span.Start <= l.Start && l.Start < current.Syntax.Span.End);
     }
 
     /// <summary>Returns whether a damaged region <paramref name="there"/> may declare <paramref name="name"/> for the use at <paramref name="here"/>.</summary>
-    bool Declares(Span there, string name, Span here, string problem) {
+    bool Declares(Span there, string name, Span here, Message message) {
         var item = module.Syntax.Nodes.FirstOrDefault(n => n.Span.Start <= there.Start && there.End <= n.Span.End);
         if (item.Tree is not null && item.Child(SyntaxKind.Block) is { } block && block.Span.Start <= there.Start) {
             // Block-scoped names cannot apply before the damaged region or outside the enclosing item.
@@ -183,7 +183,7 @@ public sealed partial class Checker {
             return there.Start <= here.Start && here.End <= item.Span.End
                 && System.Text.RegularExpressions.Regex.IsMatch(source.Slice(there), $@"\b(let|var|for)\b[^=]*\b{word}\b|\(?\b{word}\b\)?\s*\{{|\b{word}\s*:");
         }
-        return !(item.Tree is not null && item.Kind == SyntaxKind.Struct && item.Declared is { } of && problem.Contains(" has no member ", StringComparison.Ordinal) && !problem.StartsWith(item.TextOf(of) + " ", StringComparison.Ordinal));
+        return !(item.Tree is not null && item.Kind == SyntaxKind.Struct && item.Declared is { } of && message.Owner is { } owner && owner != item.TextOf(of));
     }
 
     /// <summary>Source spans damaged during parsing or checker recovery.</summary>

@@ -1014,7 +1014,8 @@ public sealed partial class Checker {
             if (i < 0) {
                 var names = r.Members.Select(m => m.Name).ToList();
                 var near = Nearest.To(name, names);
-                return Bad("N010", span, new($"{r.Name} has no member `{name}`") {
+                return Bad("N010", span, new($"`{r.Name}` has no member `{name}`") {
+                    Owner = r.Name,
                     Name = name,
                     Note = $"Members are {string.Join(", ", names.Select(n => $"`{n}`"))}.",
                     Help = near is null ? null : $"Did you mean `{near}`?",
@@ -1029,6 +1030,7 @@ public sealed partial class Checker {
             var lane = name is "x" or "y" or "z" or "w" ? "xyzw".IndexOf(name[0]) : -1;
             if (lane < 0 || lane >= v.Lanes) {
                 return Bad("N010", span, new($"Vector `{from.Type}` has no lane `{name}`") {
+                    Owner = $"{from.Type}",
                     Name = name,
                     Note = $"Lanes are {string.Join(", ", "xyzw"[..v.Lanes].Select(c => $"`{c}`"))}.",
                 }, Replace(span, "x"));
@@ -1045,7 +1047,7 @@ public sealed partial class Checker {
                 Help = $"Unwrap it first with `if let x = {Text(new Span(all.Start, span.Start - 1))} {{ ... }}`.",
             }, Stand(all, "0"));
         }
-        return Bad("N010", span, new($"Type `{from.Type}` has no member `{name}`"), Replace(all, Text(new Span(all.Start, span.Start - 1))));
+        return Bad("N010", span, new($"Type `{from.Type}` has no member `{name}`") { Owner = $"{from.Type}" }, Replace(all, Text(new Span(all.Start, span.Start - 1))));
     }
 
     Expr Part(Expr from, Ty type, int leaf, int count, int lane) {

@@ -960,7 +960,8 @@ public sealed partial class Checker {
                     return null;
                 }
                 var names = place.Type is Ty.Record q ? q.Members.Select(x => x.Name).ToList() : place.Type.Pir is { IsVector: true } w ? [.. "xyzw"[..w.Lanes].Select(c => c.ToString())] : [];
-                Error("N010", m.Span, new(place.Type is Ty.Record ? $"{place.Type} has no member `{part}`" : place.Type.Pir is { IsVector: true } ? $"Vector `{place.Type}` has no lane `{part}`" : $"`{place.Type}` has no member `{part}`") {
+                Error("N010", m.Span, new(place.Type is Ty.Record ? $"`{place.Type}` has no member `{part}`" : place.Type.Pir is { IsVector: true } ? $"Vector `{place.Type}` has no lane `{part}`" : $"`{place.Type}` has no member `{part}`") {
+                    Owner = $"{place.Type}",
                     Name = part,
                     Note = names.Count == 0 ? null : $"Available {(place.Type is Ty.Record ? "members" : "lanes")} are {string.Join(", ", names.Select(x => $"`{x}`"))}.",
                 }, names.Count == 0 ? Stand(new Span(m.Start - 1, m.End), "") : Replace(m.Span, Nearest.To(part, names) ?? names[0]));
