@@ -497,6 +497,11 @@ public sealed partial class Values {
             || b.Op == Arith.And && by == (type.IsSigned ? BigInteger.MinusOne : type.IsInt ? (BigInteger.One << type.Width) - 1 : BigInteger.One)) {
             return (null, x);
         }
+        if (b.Op == Arith.And && masks.TryGetValue(x.Name, out var first)) {
+            // Two masks in a row are one.
+            var both = first.By & by;
+            return both == first.By ? (null, x) : (new Binary(b.Result, Arith.And, Mode.Proved, first.Of, Literal(type, both, block)), null);
+        }
         if (b.Op == Arith.Rem && type is { IsInt: true, Width: <= 64 } && !by.IsZero && (type.IsSigned || !by.IsPowerOfTwo)) {
             // Share the quotient with a division of the same operands, as in decimal output.
             var q = Number(new Binary(Fresh(type), Arith.Div, Mode.Proved, x, b.B), block)[0];
