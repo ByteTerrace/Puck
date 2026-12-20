@@ -87,12 +87,11 @@ public static class CallRecordLaws {
         if (problems.Count > 0) throw new LawFailure(string.Join("\n", problems));
     }
 
-    // The functions that std's `usual` blocks stand beside, as `Module.name`.
-    static List<string> Blocked() {
+    // The names of the standard modules.
+    static HashSet<string> Standard() {
         var files = Files.Find([Programs.Standard!]);
         var root = Files.Root(files);
-        var std = new Session().Compile([.. files.Select(f => Files.Read(root, f))], false);
-        return [.. std.Modules.Values.SelectMany(m => m.Examples?.Functions.Where(f => Usuals.IsBlock(f.Name)).Select(f => $"{m.Name}.{Usuals.Beside(f.Name).Function}") ?? []).Distinct().Order(StringComparer.Ordinal)];
+        return [.. new Session().Compile([.. files.Select(f => Files.Read(root, f))], false).Modules.Keys];
     }
 
 
@@ -101,8 +100,9 @@ public static class CallRecordLaws {
         Directory.CreateDirectory(Folder);
         var worlds = Worlds().ToList();
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        var blocked = Blocked();
-        var node = NodeLaws.NodeCalls(f => blocked.Contains(f), worlds, CallRecords.Ticks).ToDictionary(n => n.World, n => n.Part);
+        // Every standard function that the node calls, so that each is priced by what the worlds give it.
+        var standard = Standard();
+        var node = NodeLaws.NodeCalls(f => standard.Contains(f[..f.IndexOf('.')]), worlds, CallRecords.Ticks).ToDictionary(n => n.World, n => n.Part);
         Console.WriteLine($"ran the node for every world in {clock.Elapsed.TotalSeconds:0.0} s");
         foreach (var (name, made) in worlds) {
             var world = made.Worlds.Single();
@@ -171,9 +171,13 @@ public static unsafe partial class NodeLaws {
             seen[id]++;
         }
         var part = tally.Part(CallRecords.ByNode, ticks);
+        // A function whose calls the ring no longer holds at all is still listed, its calls counted as other.
+        var listed = part.Functions.Select(c => c.Function).ToHashSet(StringComparer.Ordinal);
+        var gone = Enumerable.Range(0, noted.Count).Where(i => *(ulong*)(ring + 8 + 8 * i) > 0 && !listed.Contains(noted[i].Name)).GroupBy(i => noted[i].Name)
+            .Select(g => new CallRecords.Calls(g.Key, 0, noted[g.First()].Names, [], 0));
         // Calls that the ring no longer holds are counted with the rest.
         return part with {
-            Functions = [.. part.Functions.Select(c => {
+            Functions = [.. part.Functions.Concat(gone).OrderBy(c => c.Function, StringComparer.Ordinal).Select(c => {
                 // A function noted in more than one shape is counted once for each.
                 var ids = Enumerable.Range(0, noted.Count).Where(i => noted[i].Name == c.Function).ToList();
                 var counted = ids.Aggregate(0UL, (t, i) => t + *(ulong*)(ring + 8 + 8 * i));

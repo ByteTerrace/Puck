@@ -221,6 +221,9 @@ public static class CallRecords {
         /// <summary>A function's name as recorded: <c>Module.name</c>, a generic's version included. Functions linked in from another module carry its name.</summary>
         static string Named(string module, string function) => function.Contains('.') ? function : module + "." + function;
 
+        /// <summary>False for a function that must be copied into each caller (one passing or returning `u64x4`), which a recording build cannot keep as a call.</summary>
+        public static bool Keepable(Function f) => !f.Params.Any(p => p.Type is { Kind: Kind.U64, Lanes: 4 }) && !f.Results.Any(r => r is { Kind: Kind.U64, Lanes: 4 });
+
         /// <summary>True if <paramref name="function"/>, seen from <paramref name="module"/>, is one that this build records.</summary>
         public bool Records(string module, string function) => !function.StartsWith("record'", StringComparison.Ordinal) && Recorded(Named(module, function).Split('\'')[0]);
 
@@ -231,7 +234,7 @@ public static class CallRecords {
         public Module Insert(Module pir) {
             var any = false;
             var functions = pir.Functions.Select(f => {
-                if (!Records(pir.Name, f.Name)) return f;
+                if (!Records(pir.Name, f.Name) || !Keepable(f)) return f;
                 var laid = Laid(pir, f);
                 var name = Named(pir.Name, f.Name);
                 int id;
