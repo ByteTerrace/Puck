@@ -3,22 +3,22 @@ using System.Text.RegularExpressions;
 
 namespace Puck.Compiler;
 
-/// <summary>
-/// What a <c>///</c> says and where one stands (spec/lang.md, "Documentation"): on what another module sees, with each name in it a name that is there.
-/// It is checked by itself at every save, since no build key has it.
-/// </summary>
+/// <summary>Validates <c>///</c> doc comment placement and backticked code references (see <c>spec/lang.md</c>, "Documentation").</summary>
+/// <remarks>Checked independently of build keys so editing comments does not invalidate compiled products.</remarks>
 public sealed partial class Words {
-    /// <summary>What may have words: the item, what holds it, and its module.</summary>
+    /// <summary>A documentable declaration, its enclosing item, and its owning module.</summary>
     readonly record struct Place(Syntax Item, Syntax Holder, Syntax Module);
 
     readonly Tree tree;
     readonly IReadOnlyDictionary<string, ModuleInterface?> faces;
     readonly Diagnostics diagnostics;
     readonly Action<string, Reference>? mention;
-    /// <summary>The places by their first token and by their last, including items the formatter opens.</summary>
+    /// <summary>Documentable targets keyed by first token index and by last token index.</summary>
     readonly Dictionary<int, Place> above = [], beside = [];
 
-    /// <summary>Checks a file's words. <paramref name="faces"/> has what each module exports, or null for one that did not check; <paramref name="mention"/> is told each name of an item, with its module.</summary>
+    /// <summary>Checks <c>///</c> blocks outside regions affected by parser recovery in <paramref name="tree"/>.</summary>
+    /// <param name="faces">Module interfaces by name, with null entries for modules that failed to check.</param>
+    /// <param name="mention">Receives the containing module and each recorded reference to a local or imported declaration.</param>
     public static void Check(Tree tree, IReadOnlyDictionary<string, ModuleInterface?> faces, Diagnostics diagnostics, Action<string, Reference>? mention = null) {
         if (tree.Source.Text.Contains("///", StringComparison.Ordinal)) {
             new Words(tree, faces, diagnostics, mention).Check();
@@ -40,7 +40,7 @@ public sealed partial class Words {
         }
     }
 
-    /// <summary>What others see of a module, an interface or a world.</summary>
+    /// <summary>Returns the externally visible items of a module, interface, or world.</summary>
     internal static IEnumerable<Syntax> Seen(Syntax top) => top.Nodes.Where(n => top.Kind switch {
         SyntaxKind.Module => n.Exported, SyntaxKind.Interface => n.Kind == SyntaxKind.InterfaceFunction, _ => n.Kind == SyntaxKind.Export,
     });
@@ -49,10 +49,10 @@ public sealed partial class Words {
 
     // ---- the comments
 
-    // The last export's trailing words belong to that export. The module ends its own line before its first item.
+    // Trailing comments on the last export belong to that export; a module's header ends before its first item.
     static int AfterHead(Syntax item) => item.Kind == SyntaxKind.Module && item.Nodes.FirstOrDefault(n => n.Kind is not (SyntaxKind.Raw or SyntaxKind.Takes)) is { Tree: not null } first ? first.First : item.End;
 
-    /// <summary>The lines of <c>///</c> before a token: those that end the line before it, then each run of lines above it.</summary>
+    /// <summary>Yields <c>///</c> comment blocks preceding <paramref name="token"/>: trailing comments from the previous line, then blocks above it.</summary>
     static IEnumerable<(bool Beside, List<Span> Lines)> Comments(Tree tree, int token) {
         var (t, text) = (tree.TokenAt(token), tree.Source.Text);
         var (at, run) = (t.Start - t.Trivia, new List<Span>());
@@ -84,14 +84,14 @@ public sealed partial class Words {
             }
             foreach (var (aside, lines) in Comments(tree, i)) {
                 var stands = (aside ? beside : above).TryGetValue(aside ? i - 1 : i, out var place);
-                // Where the parser was lost, neither what a comment stands on is known nor what that has.
+                // Skip doc checks in regions where parser recovery lost track of enclosing items.
                 if (tree.Lost.Count > 0 && Lost(stands ? new Span(lines[0].Start, place.Item.Span.End) : Items.Append(lines[0]).First(s => s.Start <= lines[0].Start && lines[0].Start <= s.End))) {
                     continue;
                 }
                 if (stands) {
                     Read(place, lines);
                 } else {
-                    diagnostics.Remark("D001", tree.Source, new Span(lines[0].Start, lines[^1].End), "/// tells another module what an export, its module or a member is, and this stands on none of them; // is for who reads the code",
+                    diagnostics.Remark("D001", tree.Source, new Span(lines[0].Start, lines[^1].End), new("Doc comment `///` does not document an export, module, interface, or member") { Help = "Use `//` for implementation comments." },
                         [.. lines.Select(l => new Edit(new Span(l.Start, l.Start + 3), "//"))]);
                 }
             }
@@ -101,22 +101,22 @@ public sealed partial class Words {
     [GeneratedRegex(@"""(?:[^""\\]|\\.)*""|(?<![\w.])(?<name>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)(?!\s*=[^=]|\w)")] private static partial Regex Name();
     [GeneratedRegex(@"(?<![\w/:.`-])(?<name>(?:[A-Za-z_]\w*\.)*[A-Za-z]\w*_\w+)(?![\w/`])")] private static partial Regex Underscored();
 
-    /// <summary>The words of one comment: the names between its backticks, which a line may part, and the words that look like names outside them.</summary>
+    /// <summary>Checks names inside backtick spans, which can cross lines, and flags unquoted words containing underscores.</summary>
     void Read(Place place, List<Span> lines) {
         var code = false;
         foreach (var line in lines) {
             var (from, text) = (line.Start + 3, tree.Source.Slice(new Span(line.Start + 3, line.End)));
             if (text.StartsWith("    ", StringComparison.Ordinal)) {
-                continue;  // an example as it is
+                continue;  // Indented code block.
             }
             foreach (var part in text.Split('`')) {
                 if (!code) {
                     foreach (var g in Underscored().Matches(part).Select(m => m.Groups["name"]).Where(g => !Free(g.Value))) {
                         var known = Known(place, g.Value.Split('.'));
-                        diagnostics.Add("D003", tree.Source, new Span(from + g.Index, from + g.Index + g.Length), $"'{g.Value}' is a name of the code, so it stands in backticks, or it is said in words",
+                        diagnostics.Add("D003", tree.Source, new Span(from + g.Index, from + g.Index + g.Length), new($"Possible code identifier `{g.Value}` lacks backticks in doc comment") { Help = known ? $"Wrap `{g.Value}` in backticks." : $"Wrap `{g.Value}` in backticks if it is code, or write it in plain words." },
                             new Edit(new Span(from + g.Index, from + g.Index + g.Length), known ? $"`{g.Value}`" : g.Value.Replace('_', ' '), known ? Trust.Fix : Trust.Suggestion));
                     }
-                } else if (part.Contains(' ') || !part.Contains('/')) {  // a path is none
+                } else if (part.Contains(' ') || !part.Contains('/')) {  // Skip file paths such as a/b.
                     foreach (var g in Name().Matches(part).Select(m => m.Groups["name"]).Where(g => g.Success && !Free(g.Value))) {
                         if (Known(place, g.Value.Split('.'))) {
                             Mentioned(place, g.Value.Split('.'), new Span(from + g.Index, from + g.Index + g.Length));
@@ -124,20 +124,20 @@ public sealed partial class Words {
                         }
                         var near = Nearest.To(g.Value, Near(place));
                         diagnostics.Add("D002", tree.Source, new Span(from + g.Index, from + g.Index + g.Length),
-                            new($"'{g.Value}' is no parameter here, and no name of this module or of one it imports" + (near is null ? "" : $"; did you mean '{near}'?")) { Name = g.Value.Split('.')[^1] },
+                            new($"Unknown name `{g.Value}` in doc comment") { Name = g.Value.Split('.')[^1], Note = "Doc comments may reference parameters, members, module declarations, imports or language items.", Help = near is null ? "Check the spelling or remove the backticks if this is prose." : $"Did you mean `{near}`?" },
                             near is not null ? new Edit(new Span(from + g.Index, from + g.Index + g.Length), near) : new Edit(new Span(from - 1, from + part.Length + 1), part.Replace('_', ' '), Trust.Placeholder));
                     }
                 }
                 from += part.Length + 1;
                 code = !code;
             }
-            code = !code;  // a line's end is no backtick
+            code = !code;  // Undo the toggle after the last part. A line break does not close a backtick span.
         }
     }
 
-    // ---- the names
+    // ---- name resolution
 
-    /// <summary>CAPITALS are the system's.</summary>
+    /// <summary>Returns whether <paramref name="name"/> has no lowercase ASCII letters and is exempt from lookup (such as OS constants).</summary>
     static bool Free(string name) => !name.Any(char.IsAsciiLetterLower);
 
     bool Known(Place p, string[] path) {
@@ -157,7 +157,7 @@ public sealed partial class Words {
         return item.Tree is not null && Holds(p.Module, item, path.AsSpan(at + 1));
     }
 
-    /// <summary>Tells of a name that is an item's, and no parameter or member beside the words.</summary>
+    /// <summary>Reports a resolved doc reference to <see cref="mention"/> when it targets a declaration rather than a local parameter or member.</summary>
     void Mentioned(Place p, string[] path, Span at) {
         if (mention is null || Parameters(p.Item).Concat(Members(p.Holder)).Concat(Members(p.Item)).Any(x => Checker.NameOf(x, 0) == path[0])) {
             return;
@@ -173,11 +173,11 @@ public sealed partial class Words {
 
     static IEnumerable<Syntax> Parameters(Syntax item) => item.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? [];
 
-    /// <summary>The module's own names, of the items and of what stands in its state and its foreign blocks.</summary>
+    /// <summary>Returns top-level declarations, state fields, and foreign functions declared in <paramref name="module"/>.</summary>
     static IEnumerable<(string? Name, Syntax Item)> Own(Syntax module) => module.Nodes.Where(n => n.Kind != SyntaxKind.Import).SelectMany(n => n.Kind is SyntaxKind.State or SyntaxKind.Foreign
         ? n.Nodes.Select(f => (f.Kind == SyntaxKind.Field ? Checker.NameOf(f, 0) : f.Declared is { } d ? f.TextOf(d) : null, f)) : [(n.Declared is { } of ? n.TextOf(of) : null, n)]);
 
-    /// <summary>Follow each member through local declarations and then, where necessary, the imported type.</summary>
+    /// <summary>Resolves member path <paramref name="path"/> through local declarations and, when needed, imported types.</summary>
     bool Holds(Syntax module, Syntax item, ReadOnlySpan<string> path) {
         while (!path.IsEmpty) {
             if (item.Kind is SyntaxKind.Parameter or SyntaxKind.Member or SyntaxKind.Field) {
@@ -222,7 +222,7 @@ public sealed partial class Words {
     IEnumerable<string> Near(Place p) => Parameters(p.Item).Select(x => Checker.NameOf(x, 0)).Concat(Members(p.Holder).Concat(Members(p.Item)).Select(m => Checker.NameOf(m, 0))).Concat(Own(p.Module).Select(o => o.Name)).OfType<string>()
         .Concat(Checker.ImportsOf(p.Module).SelectMany(i => faces.GetValueOrDefault(i.Name) is { } face ? face.Names.Select(n => $"{i.Name}.{n}").Append(i.Name) : [i.Name]));
 
-    /// <summary>What is said of an item, a paragraph to a line.</summary>
+    /// <summary>Returns the doc comment text attached to <paramref name="item"/>, joining wrapped lines per paragraph.</summary>
     internal static string Said(Syntax item) {
         var (tree, text) = (item.Tree, new StringBuilder());
         var lines = Comments(tree, item.First).Where(c => !c.Beside).TakeLast(1).Concat(Comments(tree, AfterHead(item)).Where(c => c.Beside)).SelectMany(c => c.Lines);

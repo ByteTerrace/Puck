@@ -8,7 +8,7 @@ using Puck.Formats;
 
 namespace Puck.Compiler;
 
-/// <summary>A single-world local installation. Only the launcher writes saves.</summary>
+/// <summary>Manages a single-world local installation for <c>puckc run</c>. Only the launcher writes saves.</summary>
 public static partial class LocalPlayer {
     static bool Windows => OperatingSystem.IsWindows();
 
@@ -33,7 +33,7 @@ public static partial class LocalPlayer {
         return [.. Files.Find(new[] { "node", "std", "os", "gpu" }.Select(d => Path.Combine(home, "src", d))).Select(Read)];
     }
 
-    // A local store has no server. The stub reads this installed manifest directly, as in a replay.
+    // Installs both plans, a local manifest and updated install records for the launcher without a channel server.
     public static void Install(string root, Plan node, Plan world, InstallRecord record) {
         void Put(byte[] bytes) => Files.Put(Path.Combine(root, "objects"), bytes);
         var n = node.Encode();
@@ -49,14 +49,14 @@ public static partial class LocalPlayer {
 
     static byte[] Save(string root, Digest name) {
         var bytes = File.ReadAllBytes(Path.Combine(root, "saves", name.ToString()));
-        Require.That(Digest.Of(bytes) == name, "REL17", $"damaged save {name}");
+        Require.That(Digest.Of(bytes) == name, "REL17", $"Damaged save file `{name}`");
         return bytes;
     }
 
     static Checkpoint? Last(string root, InstallRecord record) {
         var row = record.Worlds.SingleOrDefault();
         if (row == null || row.Newer == default) return null;
-        // Compose from the same fallback as first_plan. Leave both pointers for the node to judge.
+        // Prefer the newer checkpoint. With a fallback, check its snapshot digest too. Leave both pointers for the node.
         try {
             var checkpoint = Checkpoint.Decode(Save(root, row.Newer));
             if (row.Older != default) Save(root, checkpoint.Snapshot);
@@ -69,15 +69,16 @@ public static partial class LocalPlayer {
     [GeneratedRegex(@"^frames: (\d+) in \d+ ms, call-to-call mean (\d+) us, longest (\d+) us, (\d+) refreshes;")]
     private static partial Regex Report();
 
-    /// <summary>Whether a line says no more than that the frames come as they should: 40 a second, none of them over a tenth of one, and at most one in ten shown twice.</summary>
+    /// <summary>Returns whether a frame report meets health thresholds (mean &lt;= 25 ms, max &lt;= 100 ms, refreshes &lt;= 1.1x frames).</summary>
     static bool Smooth(string line) =>
         Report().Match(line) is { Success: true, Groups: var g } && (long.Parse(g[1].Value), long.Parse(g[2].Value), long.Parse(g[3].Value), long.Parse(g[4].Value)) is var (count, mean, longest, refreshes)
         && mean <= 25_000 && longest <= 100_000 && refreshes <= count + (count / 10);
 
-    /// <param name="dice">The first digits of a new world's nonce, from which all its streams begin; null to draw eight.</param>
-    /// <param name="frames">Whether every report about the frames is printed, and not only those that something is wrong with.</param>
+    /// <summary>Runs one world locally. Zero <paramref name="ticks"/> watches edits, otherwise verify the checkpoint after that many additional headless ticks.</summary>
+    /// <param name="dice">Hex nonce prefix padded on the right with zeros. Null draws eight digits for a new world. On resume, any supplied prefix must reproduce the saved nonce.</param>
+    /// <param name="frames">Whether to print all periodic frame reports instead of only degraded ones.</param>
     public static int Run(List<string> paths, string output, bool fresh, string? dice, ulong ticks, bool frames, Shelf shelf) {
-        var home = Programs.Home() ?? Programs.Home(AppContext.BaseDirectory) ?? throw new IOException("run from the vNext checkout so puckc can build the launcher and node");
+        var home = Programs.Home() ?? Programs.Home(AppContext.BaseDirectory) ?? throw new IOException("Cannot locate the vNext checkout for the launcher and node. Run `puckc run` from the checkout.");
         var files = Files.Find(paths);
         var sourceRoot = Files.Root(files);
         var snapshot = files.ToDictionary(f => f, f => Files.Read(sourceRoot, f), StringComparer.Ordinal);
@@ -89,28 +90,28 @@ public static partial class LocalPlayer {
             return 1;
         }
         if (names.Length != 1) {
-            throw new IOException(names.Length == 0 ? "run plays a world, and none is in what was given"
-                : $"run plays one world, and these are {names.Length}: {string.Join(", ", names.Take(8))}{(names.Length > 8 ? " and more" : "")}; give the file or the folder of one, and those of the modules it uses");
+            throw new IOException(names.Length == 0 ? "No world declaration found in the input paths"
+                : $"Expected 1 world declaration, found {names.Length}: {string.Join(", ", names.Take(8))}{(names.Length > 8 ? " and more" : "")}; pass one world and its modules");
         }
-        if (names[0].Length is 0 or > 64) throw new IOException("a world's name has 1 to 64 characters");
+        if (names[0].Length is 0 or > 64) throw new IOException("World name must be 1 to 64 characters long");
         var family = names[0];
         var root = Directory.CreateDirectory(Path.Combine(output, "run", family)).FullName;
         using var exclusive = new FileStream(Path.Combine(root, "running"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var exists = InstallRecord.Files(root).Any(File.Exists);
         var record = exists ? InstallRecord.Of(root) : new InstallRecord();
         Require.That(record.Channel == "test" && record.Server == "" && record.Worlds.All(w => w.Of.Family == family)
-            && record.Worlds.Count <= 1, "REL17", $"not a local store for {family}");
-        Require.That(record.Number < ulong.MaxValue, "REL17", "the install record number is exhausted");
+            && record.Worlds.Count <= 1, "REL17", $"Directory is not a local store for world `{family}`");
+        Require.That(record.Number < ulong.MaxValue, "REL17", "Install record sequence number is exhausted");
         if (fresh || record.Worlds.Count == 0) {
-            // As the launcher names a new world, but for the digits: these are few enough to say, so that a game can be played again from its beginning.
+            // Eight hex digits keep the starting seed short enough to repeat with --fresh --dice.
             dice ??= System.Security.Cryptography.RandomNumberGenerator.GetHexString(8, true);
             record = record with { Worlds = new InstallRecord.World[] { new(new Identity(Digest.Of(EcdsaP384.TestRoot), default, family, dice.PadRight(32, '0'))) } };
         }
         var rolled = record.Worlds[0].Of.Nonce.TrimEnd('0').PadLeft(1, '0');
-        if (dice is not null && dice.TrimEnd('0').PadLeft(1, '0') != rolled) throw new IOException($"this world goes on with the dice {rolled}; with --fresh another begins with {dice}");
-        Console.WriteLine($"dice {rolled}: --fresh --dice {rolled} begins this world again");
+        if (dice is not null && dice.TrimEnd('0').PadLeft(1, '0') != rolled) throw new IOException($"Existing world uses dice `{rolled}`; pass `--fresh --dice {dice}` to start a new world");
+        Console.WriteLine($"dice {rolled}, store {root} (same seed with --fresh --dice {rolled}, replacing the local save)");
         var saved = Last(root, record);
-        Require.That((saved?.Tick ?? 0) <= ulong.MaxValue - ticks, "NOD17", "the requested tick would overflow");
+        Require.That((saved?.Tick ?? 0) <= ulong.MaxValue - ticks, "NOD17", "Requested tick count would overflow `u64`");
         var objects = Path.Combine(root, "objects");
         var session = new Session(shelf) { Cuts = true };
         if (saved != null) session.Accept(Files.LoadPlan(objects, family, saved.Plan.ToString()));
@@ -118,7 +119,7 @@ public static partial class LocalPlayer {
         foreach (var d in initial.Said) Console.Error.WriteLine(d);
         if (initial.All.Count != 0) return 1;
         var world = initial.Worlds.Single(w => w.World == family);
-        // The node's plan is the first of its products.
+        // The node plan is stored as element 0 ahead of its artifact bytes.
         var nodeSources = NodeSources(home, ticks != 0);
         var node = shelf.Whole(Windows ? "node for Windows" : "node for Linux", nodeSources, () => {
             var made = new Session(shelf).Compile(nodeSources, true);
@@ -129,7 +130,7 @@ public static partial class LocalPlayer {
         Source[] stub = [.. StubSources(home).Select(f => Files.Read(home, f))];
         var program = shelf.Whole("launcher", stub, () =>
             Program.Link([.. stub], Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, PeSubsystem.WindowsConsole, [], launcher, shelf) == 0
-                ? [File.ReadAllBytes(launcher)] : throw new IOException("the launcher does not link"))[0];
+                ? [File.ReadAllBytes(launcher)] : throw new IOException("Failed to link the launcher executable"))[0];
         Files.Program(launcher, program, !Windows);
         foreach (var bytes in node) Files.Put(Path.Combine(root, "objects"), bytes);
         Files.Write(root, initial, "objects");
@@ -142,16 +143,16 @@ public static partial class LocalPlayer {
             EnableRaisingEvents = true
         };
         process.Exited += (_, _) => stop.Cancel();
-        // What is said of a save has to stand where its author sees it.
+        // When filtering launcher output, forward all lines except healthy frame reports.
         process.OutputDataReceived += (_, e) => { if (e.Data is { } line && !Smooth(line)) Console.WriteLine(line); };
-        if (!process.Start()) throw new IOException("could not start the launcher");
+        if (!process.Start()) throw new IOException("Failed to start the launcher executable");
         if (process.StartInfo.RedirectStandardOutput) process.BeginOutputReadLine();
         shelf.Write();
         if (ticks == 0) {
             session.Accept(world);
             new Serve(paths, root, Console.WriteLine, shelf, session, c => {
                 if (c.Worlds.Count != 1 || c.Worlds[0].World != family) {
-                    Console.Error.WriteLine($"Keep world {family} while playing. The running version is unchanged.");
+                    Console.Error.WriteLine($"Edit not published. Keep exactly one world named `{family}` while playing.");
                     return false;
                 }
                 Files.Write(root, c, "objects");
@@ -162,10 +163,10 @@ public static partial class LocalPlayer {
         if (process.ExitCode != 0 || ticks == 0) return process.ExitCode;
         var end = Last(root, InstallRecord.Of(root));
         if (end == null || end.Tick != checked((saved?.Tick ?? 0) + ticks) || end.Plan != world.Plan.Hash)
-            throw new IOException("the launcher did not save the requested tick under the new plan");
+            throw new IOException("Could not verify a checkpoint at the requested tick with the expected plan");
         var arena = PlaySnapshot.Arena(end, Save(root, end.Snapshot));
-        Require.That(StateHash.Compute(end.Of.World, end.Tick, world.Plan.SimPlan, arena) == end.State, "NOD17", "the saved state hash differs");
-        Console.WriteLine($"{family} tick {end.Tick}");
+        Require.That(StateHash.Compute(end.Of.World, end.Tick, world.Plan.SimPlan, arena) == end.State, "NOD17", "Saved state digest does not match checkpoint");
+        Console.WriteLine($"{family} tick {end.Tick}, verified checkpoint in {root}");
         foreach (var b in world.Plan.Blocks.Skip(1))
             Print(b.Key, world.Layouts[b.Layout].Root, arena.Slice((int)b.Offset, (int)b.Size));
         return 0;

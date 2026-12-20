@@ -4,12 +4,9 @@ using Puck.Pir;
 
 namespace Puck.Compiler;
 
-/// <summary>
-/// The reference: a page for each module of some programs, with what it exports, what is said of it, and which code of them all uses it. The names are
-/// the checker's own (<see cref="ModuleSymbol.References"/>); here they are joined over the programs and turned around.
-/// </summary>
+/// <summary>Generates per-module Markdown reference pages by merging checker references (<see cref="ModuleSymbol.References"/>) across programs.</summary>
 public sealed partial class ReferencePages {
-    /// <summary>A module or an interface, in whichever programs have it.</summary>
+    /// <summary>A module or interface collected from one or more programs.</summary>
     sealed class Page(string file, Syntax syntax) {
         public string File { get; } = file;
         public Syntax Syntax { get; } = syntax;
@@ -17,22 +14,22 @@ public sealed partial class ReferencePages {
         public ModuleInterface? Face { get; set; }
         public ModuleSymbol? Symbol { get; set; }
         public X64.MachineCode? Machine { get; set; }
-        /// <summary>Every name in it as it was resolved, its locals among them.</summary>
+        /// <summary>All resolved references in this module, including locals.</summary>
         public HashSet<Reference> Notes { get; } = [];
-        /// <summary>What its code uses of other items, and what uses its own: the module at the other end, and the name as it stands.</summary>
+        /// <summary>Outgoing and incoming cross-item references across loaded programs.</summary>
         public HashSet<(Page To, Reference Name)> Out { get; } = [];
         public HashSet<(Page From, Reference Name)> In { get; } = [];
-        /// <summary>The functions at which a node is entered.</summary>
+        /// <summary>Entry functions invoked by a node.</summary>
         public HashSet<string> Entered { get; } = [];
     }
 
     readonly Dictionary<(string File, string Name), Page> pages = [];
     readonly bool places;
-    /// <summary>The sources of each program, and all that stands at their top.</summary>
+    /// <summary>Loaded program source lists and all top-level syntax nodes.</summary>
     List<List<Source>> loaded = [];
     readonly List<Syntax> tops = [];
 
-    /// <summary>Writes the pages of programs that check, or gives what is wrong. With <paramref name="places"/> each use has its file and line.</summary>
+    /// <summary>Writes module and interface pages after checking all programs. Returns the first failing program’s errors. Write failures can leave partial output.</summary>
     public static IReadOnlyList<Diagnostic> Write(IReadOnlyList<IReadOnlyList<string>> programs, string directory, bool places, Action<string> wrote) {
         var made = new ReferencePages(places);
         if (made.Load(programs, out _) is { Count: > 0 } wrong) {
@@ -49,7 +46,7 @@ public sealed partial class ReferencePages {
 
     ReferencePages(bool places) => this.places = places;
 
-    /// <summary>Reads programs that check and joins their names, or gives what is wrong. Files are named from <paramref name="root"/>.</summary>
+    /// <summary>Checks all programs and merges their symbol references, returning the common root in <paramref name="root"/>.</summary>
     IReadOnlyList<Diagnostic> Load(IReadOnlyList<IReadOnlyList<string>> programs, out string root) {
         var all = programs.Select(Files.Find).ToList();
         var from = root = Files.Root([.. all.SelectMany(f => f)]);
@@ -68,7 +65,7 @@ public sealed partial class ReferencePages {
         return [];
     }
 
-    /// <summary>One program's modules, and each name in them with the modules that a name means there: an interface's are those that implement it.</summary>
+    /// <summary>Collects one program's modules and resolved references; interfaces map to all implementing modules.</summary>
     List<(Page, Reference, Dictionary<string, List<Page>>)> Read(List<Source> sources, Compiled c) {
         var (names, told) = (new Dictionary<string, List<Page>>(StringComparer.Ordinal), new List<(Page, Reference, Dictionary<string, List<Page>>)>());
         var faces = c.Modules.ToDictionary(m => m.Key, m => (ModuleInterface?)m.Value.Interface, StringComparer.Ordinal);
@@ -106,7 +103,7 @@ public sealed partial class ReferencePages {
     }
 
     void Join(Page from, Reference name, Dictionary<string, List<Page>> names) {
-        // The host's entries are the stub's functions, where its program is one of these.
+        // Resolve `host` references to the `Host` declaration when loaded in the same program set.
         var to = name.Module switch { "" => [from], "host" => pages.Values.Where(p => p.Name == "Host").ToList(), var m => names.GetValueOrDefault(m) ?? [] };
         foreach (var p in to) {
             from.Out.Add((p, name));
@@ -114,12 +111,12 @@ public sealed partial class ReferencePages {
         }
     }
 
-    // ---- a page
+    // ---- page rendering
 
     static string First(string words) => words.Split('\n')[0] is var line && line.IndexOf(". ", StringComparison.Ordinal) is >= 0 and var end ? line[..(end + 1)] : line;
 
-    static string Does(Effect effect) => effect.HasFlag(Effect.Node) ? "is node code: a tick or a shader cannot call it" : effect.HasFlag(Effect.Floats) ? "computes in floats, so a tick cannot call it"
-        : effect.HasFlag(Effect.Sim) ? "uses views or local memory, so a tick may call it" : "only computes, so a tick may call it";
+    static string Does(Effect effect) => effect.HasFlag(Effect.Node) ? "is node code (cannot be called from ticks or shaders)" : effect.HasFlag(Effect.Floats) ? "has a floating-point effect (cannot be called from ticks)"
+        : effect.HasFlag(Effect.Sim) ? "has a simulation effect (callable from ticks)" : "is pure (callable from ticks)";
 
     string Text(Page p) {
         var (text, items) = (new StringBuilder($"# {p.Name}\n"), Words.Seen(p.Syntax).ToList());
@@ -131,7 +128,7 @@ public sealed partial class ReferencePages {
             effects[g.Name] = does is [var one] ? one.Key : string.Join("; ", does.Select(d => $"for {string.Join(" and ", d)} {d.Key}"));
         }
         var alike = effects.Values.Distinct().Count() == 1 && effects.Count > 1;
-        Say(alike ? $"Every function here {effects.Values.First()}." : "");
+        Say(alike ? $"Every listed export with effect information {effects.Values.First()}." : "");
         if (p.Syntax.Child(SyntaxKind.Entry) is not null) {
             Say($"A program. Its entry calls {Counted(p.Out.Where(o => o.Name.Owner == "entry" && o.Name.Use == Uses.Calls).Select(o => (o.To, o.Name.Name)))}.");
         }
@@ -147,7 +144,7 @@ public sealed partial class ReferencePages {
             foreach (var example in p.Syntax.Nodes.SkipWhile(n => n.First < item.End).TakeWhile(n => n.Kind == SyntaxKind.Example)) {
                 Say($"```puck\n{example.Text}\n```");
             }
-            // The second of one name is its float form, which a shader calls.
+            // The second declaration sharing a name is its float overload for shaders.
             var form = items.First(i => NameOf(i) == name).First == item.First ? name : name + FunctionSymbol.Float;
             Say(alike || !effects.TryGetValue(form, out var does) ? "" : $"It {does}.");
             Say(string.Join("\n\n", Links(p, item, name).Where(l => l.Length > 0)));
@@ -155,10 +152,10 @@ public sealed partial class ReferencePages {
         return text.ToString();
     }
 
-    /// <summary>An item's name. An exported state has none of its own, and others call it State.</summary>
+    /// <summary>Returns the display name of <paramref name="item"/> (<c>State</c> for exported state blocks).</summary>
     static string NameOf(Syntax item) => item.Declared is { } name ? item.TextOf(name) : "State";
 
-    /// <summary>What a function may give, where that is an enum: its names with what is said of each.</summary>
+    /// <summary>Formats enum variant doc comments when <paramref name="item"/> returns an enum type.</summary>
     string Given(Page p, Syntax item) {
         if (item.Kind is not (SyntaxKind.Function or SyntaxKind.InterfaceFunction) || item.Nodes.LastOrDefault(n => n.Kind == SyntaxKind.NamedType) is not { Tree: not null } result) {
             return "";
@@ -169,20 +166,20 @@ public sealed partial class ReferencePages {
             ? string.Join('\n', given.All(SyntaxKind.EnumValue).Select(v => $"- `{path[^1]}.{Checker.NameOf(v, 0)}`{(Words.Said(v) is { Length: > 0 } said ? $": {said}" : "")}")) : "";
     }
 
-    /// <summary>What an item calls, what uses it, and how it is entered where no call is.</summary>
+    /// <summary>Yields outgoing calls, incoming references, address-taken sites, and doc mentions for <paramref name="item"/>.</summary>
     IEnumerable<string> Links(Page p, Syntax item, string name) {
         var function = item.Kind is SyntaxKind.Function or SyntaxKind.InterfaceFunction;
         string[] takes = [.. item.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Select(x => x.Nodes[^1].Text) ?? []];
-        // What an example asks is no use of it, and has no name to give.
+        // Exclude ownerless references such as examples, and references from the item itself.
         var mine = p.In.Where(u => u.Name.Name == name && (u.From != p || u.Name.Owner != name) && u.Name.Owner != "").ToList();
-        var entered = p.Entered.Contains(name) ? "The stub enters a node here." : mine.Count == 0 && takes is ["Host", "ptr" or "&State", "u64"] ? "A thread starts here (`host.thread`)." : "";
+        var entered = p.Entered.Contains(name) ? "Node entry point invoked by the launcher." : mine.Count == 0 && takes is ["Host", "ptr" or "&State", "u64"] ? "Possible thread entry point based on parameters (`host.thread`)." : "";
         yield return entered;
         yield return Line("Calls", p.Out.Where(o => o.Name.Owner == name && o.Name.Use == Uses.Calls).Select(o => (o.To, o.Name.Name, o.Name, p)), function);
         yield return Line(function ? "Called by" : "Used by", mine.Where(u => function ? u.Name.Use == Uses.Calls : u.Name.Use != Uses.Mentions).Select(u => (u.From, u.Name.Owner, u.Name, u.From)), true);
-        yield return Line("Its address is taken by", mine.Where(u => function && u.Name.Use == Uses.Addresses).Select(u => (u.From, u.Name.Owner, u.Name, u.From)), function);
+        yield return Line("Address taken by", mine.Where(u => function && u.Name.Use == Uses.Addresses).Select(u => (u.From, u.Name.Owner, u.Name, u.From)), function);
         yield return Line("Mentioned by", mine.Where(u => u.Name.Use == Uses.Mentions).Select(u => (u.From, u.Name.Owner, u.Name, u.From)), true);
         if (mine.Count == 0 && entered.Length == 0) {
-            yield return "Nothing else in these programs uses it.";
+            yield return "No references from other named items were recorded.";
         }
     }
 
@@ -196,7 +193,7 @@ public sealed partial class ReferencePages {
             .Select(x => $"\n- {x.File}:{x.Line}, `{x.Name.Owner}` {x.Name.Use.ToString().ToLowerInvariant()} {(x.Name.Member is { } m ? $"`{x.Name.Name}.{m}`" : $"`{x.Name.Name}`")}"));
     }
 
-    /// <summary>By module, how often, and by which items of it.</summary>
+    /// <summary>Formats reference counts grouped by module with up to 8 referencing item names each.</summary>
     static string Counted(IEnumerable<(Page Module, string Item)> links) => string.Join("; ", links.GroupBy(l => l.Module).OrderByDescending(g => g.Count()).ThenBy(g => g.Key.File, StringComparer.Ordinal).Select(g => {
         var items = g.Select(l => l.Item).Distinct().ToList();
         return $"{g.Key.Name} {g.Count()} ({string.Join(", ", items.Take(8).Select(i => $"`{i}`"))}{(items.Count > 8 ? $" and {items.Count - 8} more" : "")})";

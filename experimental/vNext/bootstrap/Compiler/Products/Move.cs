@@ -1,8 +1,8 @@
 namespace Puck.Compiler;
 
-/// <summary>Gives a function other parameters with every call of it, and takes an item to another module with what is its own.</summary>
+/// <summary>Updates function parameter lists and moves declarations between modules across all loaded programs.</summary>
 public sealed partial class ReferencePages {
-    /// <summary>A part of a source with the edits inside it made: they are its own from then on.</summary>
+    /// <summary>Returns source text for <paramref name="at"/> with nested pending edits applied and consumed.</summary>
     string Slice(Source source, Span at) {
         var text = source.Slice(at);
         if (!changed.TryGetValue(source.Path, out var c)) return text;
@@ -13,20 +13,18 @@ public sealed partial class ReferencePages {
         return text;
     }
 
-    /// <summary>The one item a path names, or a word on why there is none.</summary>
+    /// <summary>Resolves a unique module declaration matching <paramref name="asked"/>, reporting if missing or ambiguous.</summary>
     Named? Only(string asked, Action<string> say) {
         var found = Names().Where(n => n.Path.Length == 2 && n.Ends(asked.Split('.'))).ToList();
-        if (found.Count > 0 && found.All(n => n.Page == found[0].Page && n.Text == found[0].Text)) return found[0];  // a float form is the same name
-        say(found.Count == 0 ? $"nothing that a module declares is named '{asked}'" : $"'{asked}' is {found.Count} names; say which: {string.Join(", ", found.Select(n => n.Text))}");
+        if (found.Count > 0 && found.All(n => n.Page == found[0].Page && n.Text == found[0].Text)) return found[0];  // Float overload shares the same symbol.
+        say(found.Count == 0 ? $"No module-level declaration matches `{asked}`" : $"`{asked}` matches {found.Count} declarations. Specify one of {string.Join(", ", found.Select(n => n.Text))}");
         return null;
     }
 
     string Line(Page p, Span at) => $"{p.File}:{p.Syntax.Tree.Source.Position(at.Start).Line}";
 
-    /// <summary>
-    /// Writes a function's parameters as <paramref name="list"/> gives them, (to: &amp;[u8], count: u64 = 4), and every call to fit: one that is new has its value there, one that is
-    /// not in the list goes. What is left for a person, the checker says afterwards.
-    /// </summary>
+    /// <summary>Rewrites a function's parameter list to <paramref name="list"/> and updates call sites in place.</summary>
+    /// <remarks>Supply a parenthesized list with a colon per parameter and a value for each new argument. Omissions remove parameters. Saves edits even if rechecking finds errors.</remarks>
     public static int Change(IReadOnlyList<IReadOnlyList<string>> programs, string asked, string list, Action<string> say) {
         var made = new ReferencePages(true);
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) {
@@ -34,29 +32,33 @@ public sealed partial class ReferencePages {
             return 1;
         }
         if (made.Only(asked, say) is not { } f) return 1;
+        if (list.Trim() is not ['(', .., ')'] || Parted(list.Trim()[1..^1]).Any(p => p.IndexOf(':') <= 0)) {
+            say("Write the parameters as in the declaration, for example `(a: u32, b: fixed64 = 0)`. No files changed.");
+            return 1;
+        }
         var now = Parted(list.Trim()[1..^1]).Select(p => (Name: p[..p.IndexOf(':')].Trim(), Head: (p.IndexOf('=') is >= 0 and var e ? p[..e] : p).Trim(), Value: p.IndexOf('=') is >= 0 and var v ? p[(v + 1)..].Trim() : null)).ToList();
         var pages = made.pages.Values.Where(p => p == f.Page || p.Symbol?.Implements is { } i && (i == f.Page.Name || i == f.Page.Symbol?.Implements) || p.Name == f.Page.Symbol?.Implements).ToList();
         var was = f.Item.Child(SyntaxKind.Parameters)!.Value.All(SyntaxKind.Parameter).Select(p => Checker.NameOf(p, 0)!).ToList();
         if (made.Head(f.Item).SequenceEqual(now.Select(n => n.Head))) {
-            say($"{f.Text} has these parameters already, so nothing is to do");
+            say($"{f.Text} already has these parameters; nothing was changed");
             return 0;
         }
         if (now.Where(n => n.Value is null && !was.Contains(n.Name)).Select(n => n.Name).ToList() is { Count: > 0 } bare) {
-            say($"{string.Join(", ", bare)} {(bare.Count == 1 ? "is" : "are")} new: say what the calls there are give, {bare[0]}: type = value");
+            say($"Supply a call-site value for each new parameter ({string.Join(", ", bare)}), as in `{bare[0]}: type = value`. No files changed.");
             return 1;
         }
         var types = f.Item.Child(SyntaxKind.Parameters)!.Value.All(SyntaxKind.Parameter).Select(p => p.Nodes[^1].Text).ToList();
         var look = new List<string>();
         foreach (var n in made.Names().Where(n => pages.Contains(n.Page) && n.Path.Length == 2 && n.Path[1] == f.Path[1]).ToList()) {
             var old = n.Item.Child(SyntaxKind.Parameters)!.Value;
-            // A float form and what implements an interface keep their own types.
+            // Keep existing types for the sibling float overload and for differing implementation signatures.
             string Of((string Name, string Head, string? Value) p) => n.Item == f.Item || n.Page != f.Page && was.IndexOf(p.Name) is >= 0 and var i && old.All(SyntaxKind.Parameter).Any(x => x.Text == $"{p.Name}: {types[i]}") ? p.Head : old.All(SyntaxKind.Parameter).FirstOrDefault(x => Checker.NameOf(x, 0) == p.Name) is { Tree: not null } there ? there.Text
                 : f.Page == n.Page ? p.Head.Replace("fixed64", "float32", StringComparison.Ordinal).Replace("fixed32", "float32", StringComparison.Ordinal).Replace("unit64", "float32", StringComparison.Ordinal) : p.Head;
             made.Edit(old.Tree.Source, old.Span, $"({string.Join(", ", now.Select(Of))})");
         }
         var uses = pages.SelectMany(p => p.In).Where(u => u.Name.Name == f.Path[1] && u.Name.Member is null).Distinct().ToList();
         foreach (var (from, r) in uses.OrderByDescending(u => u.Name.At.Start)) {
-            if (r.Use == Uses.Addresses) look.Add($"{made.Line(from, r.At)} takes its address");
+            if (r.Use == Uses.Addresses) look.Add($"{made.Line(from, r.At)}: takes the function's address");
             if (r.Use != Uses.Calls || made.Call(from, r.At) is not { } call || call.Child(SyntaxKind.Arguments) is not { } args) continue;
             var all = args.All(SyntaxKind.Argument).ToList();
             Syntax Given(string name) => all[0].Token(TokenKind.Assign) is null ? was.IndexOf(name) is >= 0 and var at && at < all.Count ? all[at] : default : all.FirstOrDefault(a => Checker.NameOf(a, 0) == name);
@@ -65,21 +67,21 @@ public sealed partial class ReferencePages {
                 if (Given(name) is not { Tree: not null } a) return null;
                 var (value, p) = (made.Slice(args.Tree.Source, a.Nodes[^1].Span), was.IndexOf(name));
                 var (before, type) = (types[p], now.First(n => n.Name == name).Head is var head ? head[(head.IndexOf(':') + 1)..].Trim() : "");
-                // The number beside an address that goes is how many lie there.
+                // Treat an omitted parameter immediately following a pointer as its element count.
                 var count = p + 1 < was.Count && now.All(n => n.Name != was[p + 1]) && Given(was[p + 1]) is { Tree: not null } c ? c.Nodes[^1].Text : null;
                 if (before == "ptr" && type != "ptr") value = Viewed(a.Nodes[^1], value, type, count);
                 return a.Token(TokenKind.Assign) is null ? value : $"{name} = {value}";
             }
             var kept = now.Select(p => was.Contains(p.Name) && all.Count > 0 ? Of(p.Name) : named ? $"{p.Name} = {p.Value}" : p.Value).OfType<string>().ToList();
-            if (args.Text.Contains("//")) look.Add($"{made.Line(from, r.At)} has a comment in its arguments, which goes");
-            if (!was.Where(w => now.Any(p => p.Name == w)).SequenceEqual(now.Select(p => p.Name).Where(was.Contains)) && all.Count(a => Calls(a)) > 1) look.Add($"{made.Line(from, r.At)} calls in its arguments, and another runs first now");
-            if (was.Except(now.Select(p => p.Name)).Any(w => all.FirstOrDefault(a => Checker.NameOf(a, 0) == w) is { Tree: not null } gone && Calls(gone) && types[was.IndexOf(w) - (was.IndexOf(w) > 0 ? 1 : 0)] != "ptr")) look.Add($"{made.Line(from, r.At)} loses an argument that calls something");
+            if (args.Text.Contains("//")) look.Add($"{made.Line(from, r.At)}: check whether the argument rewrite removed a comment");
+            if (!was.Where(w => now.Any(p => p.Name == w)).SequenceEqual(now.Select(p => p.Name).Where(was.Contains)) && all.Count(a => Calls(a)) > 1) look.Add($"{made.Line(from, r.At)}: argument evaluation order may have changed");
+            if (was.Except(now.Select(p => p.Name)).Any(w => all.FirstOrDefault(a => Checker.NameOf(a, 0) == w) is { Tree: not null } gone && Calls(gone) && types[was.IndexOf(w) - (was.IndexOf(w) > 0 ? 1 : 0)] != "ptr")) look.Add($"{made.Line(from, r.At)}: removed argument contained a call");
             made.Edit(args.Tree.Source, args.Span, $"({string.Join(", ", kept)})");
         }
         return made.Kept(root, $"{f.Text}{list}", $"change {f.Text} \"{list}\"", f.Page, look, partly: true, say) ? 0 : 1;
     }
 
-    /// <summary>What an argument for an address is where a reference or a view is wanted: what the address was taken of, or the author's word for what lies there.</summary>
+    /// <summary>Adapts pointer arguments to references or views, leaving string literals and null unchanged.</summary>
     static string Viewed(Syntax given, string value, string type, string? count) {
         var of = given.Kind == SyntaxKind.Invoke && given.Nodes[0].Text == "address" ? value[(value.IndexOf('(') + 1)..^1].Trim() : null;
         if (given.Kind == SyntaxKind.Text || value == "null") return value;
@@ -93,7 +95,7 @@ public sealed partial class ReferencePages {
 
     IEnumerable<string> Head(Syntax function) => function.Child(SyntaxKind.Parameters)!.Value.All(SyntaxKind.Parameter).Select(p => p.Text);
 
-    /// <summary>A list at its commas, but for those inside brackets.</summary>
+    /// <summary>Splits a comma-separated string at top-level commas outside brackets.</summary>
     static IEnumerable<string> Parted(string list) {
         var (depth, from) = (0, 0);
         for (var i = 0; i <= list.Length; i++) {
@@ -113,7 +115,7 @@ public sealed partial class ReferencePages {
         return null;
     }
 
-    /// <summary>Takes an item to the end of another module, with its words, its examples and what only it uses, and follows every use.</summary>
+    /// <summary>Moves declarations with adjacent leading comments, following examples and exclusive helpers. Writes only if affected programs pass rechecking.</summary>
     public static int Move(IReadOnlyList<IReadOnlyList<string>> programs, string asked, string into, Action<string> say) {
         var made = new ReferencePages(true);
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) {
@@ -121,12 +123,12 @@ public sealed partial class ReferencePages {
             return 1;
         }
         if (made.pages.Values.Where(p => p.Name == into).ToList() is not [var to]) {
-            say($"there is no one module '{into}'");
+            say($"Expected a single destination module named `{into}`");
             return 1;
         }
         var all = asked.Split(' ');
         if (all.All(a => made.Names().Any(n => n.Page == to && n.Path.Length == 2 && n.Path[1] == a.Split('.')[^1]) && !made.Names().Any(n => n.Page != to && n.Path.Length == 2 && n.Ends(a.Split('.'))))) {
-            say($"{into} has {string.Join(", ", all.Select(a => a.Split('.')[^1]))} already, so nothing is to do");
+            say($"Module `{into}` already declares {string.Join(", ", all.Select(a => a.Split('.')[^1]))}; nothing was changed");
             return 0;
         }
         var chosen = new List<Named>();
@@ -136,12 +138,12 @@ public sealed partial class ReferencePages {
         }
         var from = chosen[0].Page;
         if (chosen.Any(c => c.Page != from)) {
-            say("they are of more than one module; move each module's by itself");
+            say("Declarations belong to different modules; move one module's declarations at a time");
             return 1;
         }
         var own = made.Names().Where(n => n.Page == from && n.Path.Length == 2).ToLookup(n => n.Path[1], n => n.Item);
         var moved = chosen.Select(c => c.Path[1]).ToHashSet();
-        // What it uses and nobody else does goes along: so once more as long as there is such a thing.
+        // Transitively pull in private helpers used exclusively by moved declarations.
         while (from.Out.Where(o => o.To == from && moved.Contains(o.Name.Owner)).Select(o => o.Name.Name).FirstOrDefault(n => !moved.Contains(n) && own[n].Any() && !own[n].First().Exported
             && from.In.Where(u => u.Name.Name == n).All(u => u.Name.Owner == n || moved.Contains(u.Name.Owner))) is { } next) {
             moved.Add(next);
@@ -150,7 +152,7 @@ public sealed partial class ReferencePages {
         var (needs, look) = (new HashSet<(Page, string)>(), new List<string>());
         foreach (var r in from.Notes.Concat(from.Out.Select(o => o.Name)).Distinct().Where(r => Inside(from, r) && r.Module is not ("local" or "host") && (r.Member is null || r.Use == Uses.Mentions)).ToList()) {
             if (r.Module.Length == 0 && !moved.Contains(r.Name) && own[r.Name].Any()) {
-                if (!own[r.Name].First().Exported) look.Add($"{made.Line(from, r.At)} uses {from.Name}.{r.Name}, which others here use too: export it, or move it first");
+                if (!own[r.Name].First().Exported) look.Add($"{made.Line(from, r.At)}: uses private `{from.Name}.{r.Name}`, which is outside the move. Move it too or review its visibility first");
                 made.Edit(from.Syntax.Tree.Source, Span.At(r.At.Start), $"{from.Name}.");
                 needs.Add((to, from.Name));
             } else if (r.Module == to.Name) {
@@ -178,7 +180,7 @@ public sealed partial class ReferencePages {
             if (before.Tree is not null) made.Edit(p.Syntax.Tree.Source, Span.At(before.Span.Start), $"import {name}\n");
             else made.Edit(p.Syntax.Tree.Source, Span.At(imports.Count > 0 ? imports[^1].Span.End : p.Syntax.All(SyntaxKind.Takes).Concat(p.Syntax.All(SyntaxKind.Raw)).Select(s => s.Span.End).Append(p.Syntax.Token(TokenKind.Name, 1)!.Value.End).Max()), $"\nimport {name}");
         }
-        // An import that only what went had a use for goes too.
+        // Remove imports whose recorded uses all move or change targets, unless new references need them.
         foreach (var p in made.pages.Values.Where(p => made.changed.ContainsKey(p.File))) {
             foreach (var i in p.Syntax.All(SyntaxKind.Import)) {
                 var uses = p.Notes.Concat(p.Out.Select(o => o.Name)).Where(r => r.Module == Checker.NameOf(i, 1)).ToList();
@@ -195,14 +197,14 @@ public sealed partial class ReferencePages {
         return made.Kept(root, $"{string.Join(", ", moved.Select(m => $"{from.Name}.{m}"))} to {to.Name}", $"move {asked} {to.Name}", to, look, partly: false, say) ? 0 : 1;
     }
 
-    /// <summary>What stands before a name of another module, in code just before it and in words at the start of it, is written anew.</summary>
+    /// <summary>Replaces the leading module qualifier on a code or doc reference with <paramref name="prefix"/>.</summary>
     void Prefixed(Page p, Reference r, string prefix) {
         var (source, was) = (p.Syntax.Tree.Source, r.Module + ".");
         var start = source.Text.AsSpan(r.At.Start).StartsWith(was) ? r.At.Start : r.At.Start - was.Length;
         if (start >= 0 && source.Text.AsSpan(start).StartsWith(was)) Edit(source, new(start, start + was.Length), prefix);
     }
 
-    /// <summary>An item with the comment above it and the examples after it.</summary>
+    /// <summary>Returns the span covering <paramref name="item"/>, its leading comment lines, and its trailing <c>example</c> blocks.</summary>
     static Span Whole(Syntax item) {
         var tree = item.Tree;
         var (first, text) = (tree.TokenAt(item.First), tree.Source.Text);
@@ -213,18 +215,18 @@ public sealed partial class ReferencePages {
         return new(start, last);
     }
 
-    /// <summary>Writes what the edits make where it checks; with <paramref name="partly"/> in any case, and says what is left.</summary>
+    /// <summary>Checks affected programs without running examples. Writes despite errors only when <paramref name="partly"/> is true.</summary>
     bool Kept(string root, string what, string run, Page near, List<string> look, bool partly, Action<string> say) {
         var next = Edited();
         var wrong = loaded.Where(p => p.Any(s => next.ContainsKey(s.Path))).AsParallel().SelectMany(p => new Session().Check([.. p.Select(s => next.GetValueOrDefault(s.Path, s))]).All).Distinct().OrderBy(d => d.Source.Path != near.File).Select(d => $"{d}").Distinct().ToList();
         if (wrong.Count > 0 && !partly) {
-            say($"refused, and nothing is written: {what}\n{string.Join('\n', wrong.Take(6))}");
+            say($"Refused (no files written): {what}\n{string.Join('\n', wrong.Take(6))}");
             return false;
         }
         Save(root, next);
-        say($"{what}: {next.Count} files{(wrong.Count == 0 ? ", and they check" : $"; {wrong.Count} errors are left to you")}");
+        say($"{what}: updated {next.Count} {(next.Count == 1 ? "file" : "files")}{(wrong.Count == 0 ? ", checks passed (tests not run)" : $"; {wrong.Count} {(wrong.Count == 1 ? "error remains" : "errors remain")}")}. Updated paths under {root}: {string.Join(", ", next.Keys)}");
         foreach (var l in look.Concat(wrong.Take(20))) say($"  {l}");
-        say($"Run: puckc {run}");
+        say($"Refactoring (paths omitted): puckc {run}");
         return wrong.Count == 0;
     }
 }

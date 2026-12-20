@@ -7,12 +7,9 @@ using Puck.Formats;
 
 namespace Puck.Compiler;
 
-/// <summary>Which compiler this is (spec/plan.md §1, compiler_id).</summary>
+/// <summary>Computes the compiler identity digest (<c>spec/plan.md §1</c>, <c>compiler_id</c>).</summary>
 public static class CompilerIdentity {
-    /// <summary>
-    /// The libraries of the compiler that runs, each by the id that it was loaded with, which is made from its bytes (Deterministic). The files beside it may be
-    /// another compiler's by now: a build replaces them while this runs.
-    /// </summary>
+    /// <summary>Module version IDs of the loaded compiler assemblies (files on disk may already belong to a newer build).</summary>
     static readonly Lazy<SortedDictionary<string, Guid>> loaded = new(() => {
         var all = new SortedDictionary<string, Guid>(StringComparer.Ordinal);
         void Load(Assembly a) {
@@ -33,22 +30,18 @@ public static class CompilerIdentity {
         try {
             return Of(AppContext.BaseDirectory, typeof(CompilerIdentity).Assembly.GetName().Name!, loaded.Value) ?? Running;
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or BadImageFormatException) {
-            return Running;  // the files are being replaced now
+            return Running;  // A concurrent build may have replaced a file.
         }
     });
 
-    /// <summary>The compiler that runs, and what runs it, for this machine alone. Two builds of the same source in two places may differ in it.</summary>
+    /// <summary>Gets a digest of the running compiler assemblies and runtime version; may differ across builds of the same source.</summary>
     public static Digest Running => running.Value;
 
-    /// <summary>The running compiler's. Where its files are another's by now it is <see cref="Running"/>, under which nobody else looks for anything.</summary>
+    /// <summary>Gets the normalized compiler digest, falling back to <see cref="Running"/> on assembly mismatch, read failure or invalid image.</summary>
     public static Digest Own => own.Value;
 
-    /// <summary>
-    /// The identity of the compiler in <paramref name="directory"/>: <paramref name="program"/> and every library of Puck's it reaches,
-    /// each as its name and code, in name order. An identity that moved too often would cost a build; one that failed to move would let a
-    /// machine take another compiler's products for this one's. So a library's code is every byte of it but those <see cref="Code"/> names.
-    /// Null where a library there is not one of <paramref name="ids"/>.
-    /// </summary>
+    /// <summary>Computes the identity digest of <paramref name="program"/> and its Puck dependencies in <paramref name="directory"/>, returning null on MVid mismatch.</summary>
+    /// <remarks>Hashes libraries by name in ordinal order after clearing build-specific bytes (see <see cref="Code"/>).</remarks>
     static Digest? Of(string directory, string program, SortedDictionary<string, Guid> ids) {
         var libraries = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
         var next = new Stack<string>([program]);
@@ -58,7 +51,7 @@ public static class CompilerIdentity {
             }
             var path = Path.Combine(directory, name + ".dll");
             if (!File.Exists(path)) {
-                throw new FileNotFoundException($"the compiler's library {name}.dll is not in {directory}, so it cannot say which compiler it is; install puckc again, whole", path);
+                throw new FileNotFoundException($"Compiler library '{name}.dll' was not found in '{directory}' while computing compiler identity.", path);
             }
             var image = File.ReadAllBytes(path);
             using var pe = new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(image));
@@ -80,11 +73,7 @@ public static class CompilerIdentity {
         return Hash.Tagged("puck.compiler.v1", w.ToArray());
     }
 
-    /// <summary>
-    /// The library with zeros where its bytes say how it was built and not what it does: the debug directory and what it points at, which
-    /// hold the PDB's id and checksum (and so every comment, line ending and reference assembly the PDB records), and the two hashes of
-    /// the whole file that therefore follow the PDB, the header's time stamp and the module id.
-    /// </summary>
+    /// <summary>Copies the image and clears debug entries and their data, the COFF timestamp and the MVID. All can reflect PDB changes from comments alone.</summary>
     static byte[] Code(byte[] image, PEReader pe, MetadataReader metadata) {
         var code = (byte[])image.Clone();
         var headers = pe.PEHeaders;
@@ -95,7 +84,7 @@ public static class CompilerIdentity {
         if (headers.TryGetDirectoryOffset(headers.PEHeader!.DebugTableDirectory, out var directory)) {
             code.AsSpan(directory, headers.PEHeader.DebugTableDirectory.Size).Clear();
         }
-        // ECMA-335 II.24.2.5: the guid heap's entries are 16 bytes, counted from 1.
+        // ECMA-335 II.24.2.5: GUID heap indices are 1-based and entries are 16 bytes.
         var id = metadata.GetModuleDefinition().Mvid;
         code.AsSpan(headers.MetadataStartOffset + metadata.GetHeapMetadataOffset(HeapIndex.Guid) + (16 * (MetadataTokens.GetHeapOffset(id) - 1)), 16).Clear();
         return code;
