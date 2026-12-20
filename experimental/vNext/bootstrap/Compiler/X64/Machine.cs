@@ -109,6 +109,8 @@ public readonly record struct Place(PlaceKind Kind, int Number);
 public static class Places {
     static readonly string[] Names = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
 
+    static readonly Gpr[] Given = [Gpr.Rax, Gpr.Rdx, Gpr.Rcx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9];
+
     public static Place[] Arguments(Convention c, IReadOnlyList<Kind> args) => [.. Abi.Locate(c, args, null).Args.Select(Parse)];
 
     static Place Parse(string s) => s[0] switch {
@@ -118,16 +120,16 @@ public static class Places {
     };
 
     /// <summary>
-    /// Returns return-value locations: first two integers in <c>rax</c>/<c>rdx</c>, first two floats in <c>xmm0</c>/<c>xmm1</c> (spec/abi.md §1),
-    /// and any additional results in caller-allocated stack slots above outgoing stack arguments.
+    /// Returns return-value locations: the first seven integers and the first eight floats in the registers that a call may change
+    /// (spec/abi.md §1), and any additional results in caller-allocated stack slots above outgoing stack arguments.
     /// </summary>
     public static Place[] Results(IReadOnlyList<Kind> results, int stackArguments) {
         var places = new Place[results.Count];
         var (ints, floats, stack) = (0, 0, stackArguments);
         for (var i = 0; i < places.Length; i++) {
             places[i] = results[i] == Kind.Float32
-                ? floats < 2 ? new(PlaceKind.Xmm, floats++) : new(PlaceKind.Stack, stack++)
-                : ints < 2 ? new(PlaceKind.Gpr, ints++ == 0 ? (int)Gpr.Rax : (int)Gpr.Rdx) : new(PlaceKind.Stack, stack++);
+                ? floats < 8 ? new(PlaceKind.Xmm, floats++) : new(PlaceKind.Stack, stack++)
+                : ints < Given.Length ? new(PlaceKind.Gpr, (int)Given[ints++]) : new(PlaceKind.Stack, stack++);
         }
         return places;
     }
