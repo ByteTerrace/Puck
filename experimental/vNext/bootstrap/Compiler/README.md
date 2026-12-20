@@ -36,7 +36,13 @@ examples and the private things only it uses, and mends every use and import: `p
 Both change what is compiled, so they compare no machine code.
 
 `reference` writes a page for each module of the programs given, each program after an `--and`: what it exports and what is said of it, its effect, what
-each function calls, and what uses each name in all of them; `--all` adds the file and the line of every use. `puckc` takes directories or file paths (not shell globs).
+each function calls, and what uses each name in all of them; `--all` adds the file and the line of every use. `puckc` takes directories or file paths (not shell globs). `ask`, `rename`,
+`change` and `move` without paths read the lists of this line, where a `*` stands for the files of a directory:
+
+```
+puckc reference src/node src/std src/os src/gpu --and src/stub/*.puck src/stub/win src/stub/test-root src/std --and src/stub/*.puck src/stub/linux src/stub/test-root src/std \
+  --and src/selector src/std src/stub/gates.puck src/stub/cas.puck src/stub/http.puck src/stub/records.puck src/stub/terminal.puck src/stub/win --out out/reference
+```
 
 `link` takes one entry module and its imports. The default output is the module name on Linux (ELF64)
 or the module name with `.exe` on Windows (PE32+). The target follows `--platform` on either host.
