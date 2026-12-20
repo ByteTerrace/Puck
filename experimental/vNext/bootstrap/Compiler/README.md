@@ -5,6 +5,10 @@ a declaration and its uses, or `puckc reference src/std` for a directory.
 Separate complete programs with `--and`. See [diagnostics](../../spec/lang.md#diagnostics)
 for checking and applying fixes.
 
+Without paths, `ask`, `rename`, `change`, `move` and `reference` read
+[the built-in programs](Products/Ask.cs) and each world. Ask for a function
+or tick to see its [estimated time](../../spec/budget.md) and five costliest lines.
+
 ## Changing several files
 
 - Give `convert` all related sources together. Review the remaining diagnostics.

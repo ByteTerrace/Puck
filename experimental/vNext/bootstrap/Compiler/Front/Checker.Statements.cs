@@ -206,6 +206,7 @@ public sealed partial class Checker {
         var told = false;
         var previous = 0;
         foreach (var s in block.Nodes) {
+            var first = list.Count;
             if (showing) {
                 if (source.Position(s.Span.Start).Line == previous) {
                     Error("X001", s.Span, "each statement of an example starts on its own line", Insert(s.Span.Start, "\n  "));
@@ -229,6 +230,7 @@ public sealed partial class Checker {
                     list.Add(made);
                 }
             }
+            list.Skip(first).ToList().ForEach(x => x.Start = s.Span.Start);
         }
         foreach (var v in mine) {
             Retire(v);

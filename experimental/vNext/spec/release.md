@@ -141,6 +141,18 @@ For other files follow [object publication](channel.md#4-objects-ohash).
 On Windows rename through the file's own handle opened with `FILE_FLAG_WRITE_THROUGH`
 and flush it (`FileRenameInfo`).
 
+### What the player is told, and the log
+
+Give one message with the cause, remedy, log location and final diagnostic code.
+Use stdout, falling back to a Windows message box or Linux stderr. The launcher
+reports node and launcher failures. The selector reports its own failures and
+crashes. Suppress trial messages while fallback remains possible.
+
+Every process appends whole lines to `log.txt` in the store. On startup replace
+`log-before.txt` with it if over 128 KiB. At 256 KiB log only the outcome.
+Replace the store path with `<game>`. The log includes channel addresses,
+world and save hashes and the graphics card.
+
 ### Installed worlds and replays
 
 The stub draws a nonce for each new device family and records its identity before `run`. Its federation is the SHA-256 of the root key in the stub, and its maker is zero, since nobody has a key yet. A same-stub update writes

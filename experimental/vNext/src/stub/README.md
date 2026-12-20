@@ -10,6 +10,9 @@ for locks, saves and trials. A read-only store can run an installed release.
 Match `--selected` against the marked trial before recording its start.
 `tried` alone may describe a rollback. Keep file I/O off the `ready` caller.
 
+[Terminal](terminal.puck) pairs the last refusal with its explanation for
+[the player and the log](../../spec/release.md#what-the-player-is-told-and-the-log).
+
 ## Quit
 
 Install the [quit handlers](../../spec/abi.md) before updating or launching.

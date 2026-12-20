@@ -214,7 +214,7 @@ and padding gaps. Otherwise pass a view (§11). `fish[..]` reads unless a
 writable view is requested. `&fish[..]` requests writing explicitly.
 
 - **References:** a parameter `w: &World` names a struct in memory; `&State` is this module's own state. `w.count` reads
-  that memory each time, and `w.count = 1` writes it. `&desk.seats[i]` passes one on. Only a parameter holds a reference. Callers of
+  that memory each time, and `w.count = 1` writes it. `&desk.seats[i]` passes one on. See §11 for local bindings. Callers of
   an export pass its reference as `&Seat` when the struct is exported (§10) and as a `ptr` when it is not, as `&State` never is. A
   reference or the `Host` passes where a `ptr` is needed.
 - In a tick pass a struct by reference when it lies in an array or contains one.
@@ -249,7 +249,7 @@ See [Os](../src/os/os.puck) for a platform contract and
 Neither side exports types or constants. Interface signatures exclude structs
 and enums. Functions default to node effect. A `pure` implementation may use
 scratch. Floats require a float in the signature. The `cost` block bounds
-operations and stack per function.
+picoseconds and stack per function ([budget §2](budget.md)).
 
 ## 10. Exports, enums and sets
 
@@ -313,7 +313,6 @@ vectors, enums or sets.
 - **A place** is a reference, a view whose type says its length, or one whose elements hold views, `&[[u8]]`. It stands in a parameter or a `let` (inferred
   without `: ...`, as `: [u8; 4]` and `: &Cursor` are written only on parameters) and nowhere else, so it has one origin.
 - **A buffer ends with its function.** No view of one, or of an array in one, is returned, stored in a place that is not the function's own, or given to a call beside such a place that could keep it.
-- Overlapping views see writes in statement order.
 - Views stand in no state, input, constant, cell or foreign call. An export takes them and gives one view, vector or number, optionally with `?` (`abi.md` §1).
 
 ## Form

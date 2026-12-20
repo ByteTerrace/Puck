@@ -1,7 +1,7 @@
 # Budget
 
-A world declares resource ceilings. The composer checks the CPU bytes needed across a switch and records operation
-counts and stack sizes. The reference arithmetic is `bootstrap/Formats/Budget.cs`.
+A world declares resource ceilings. The composer checks the CPU bytes needed across a switch and records
+times and stack sizes. The reference arithmetic is `bootstrap/Formats/Budget.cs`.
 
 ## 1. What a world declares
 
@@ -13,7 +13,7 @@ budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
 |---|---|---|
 | `cpu` | §3's formula: swap overlap of arenas and present slots, `TickEnv`s, and 1 s of retained inputs | exact at compose (`BUD01`) |
 | `gpu` | what a frame program allocates | exact at compose (`BUD02`, §4) |
-| `tick @ profile` | tick time target | The composer counts operations (§2). |
+| `tick @ profile` | tick time target | The composer sums the time (§2). |
 | `frame @ profile` | frame time target | The composer counts CPU recording operations. |
 | `bake` | tiles in flight × tile bytes | declared ceiling |
 
@@ -24,7 +24,7 @@ budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
 ```
 u64  cpu declared        u64  cpu need          (§3)
 u64  gpu declared        u64  gpu need          (§4)
-u64  tick ops            sum of scheduled instances' worst-path operation counts
+u64  tick time           sum of scheduled instances' worst-path picoseconds
 u64  frame ops           CPU frame-program recording operations
 u64  stack bytes         deepest proved entry-point stack (sizes worker stacks)
 u64  bake declared
@@ -37,14 +37,17 @@ u32  n, pools[n]         node plans: {str name, u64 bytes}, sorted by name; worl
 Node plans set `cpu`, `gpu`, `bake`, needs and `targets` to zero; where the entry's state declares `worlds: [T; N]`,
 `N` equals `max worlds` (`W011`). World plans with node limits or pools are refused (`BUD06`).
 
-**Tick operations.** After inlining, count one per result lane or lane stored. A carry, borrow or indirect call costs
-one in all. Constants, `prove`, vector construction, extraction, insertion and terminators cost zero. An `if` costs
-`1 + max(then, else)` and a loop `bound × (body + 2)`. A direct call costs one plus the local body's count or the
-imported count below. Foreign calls add only one. Sums and products within a function saturate at `u64.MAX`.
+**Tick time.** Estimate the longest path in picoseconds using the Deck
+[costs](../bootstrap/Compiler/Products/Cost.cs) per result or stored lane.
+Charge a test plus the dearer arm, `bound × (body + turn)` per loop and
+argument costs plus body time for direct calls. Foreign and indirect calls
+charge only their arguments. Saturate sums and products at `u64.MAX`.
+This estimate assumes hot memory and predicted branches. It cannot refuse a plan.
+
 **Frame operations.** Count five commands per pass (begin, bind, push, draw, end).
 **Stack.** Add each frame (including return address and saved `rbp`) to its deepest callee. Charge foreign and indirect
-calls 64 KiB. For both operations and stack, charge an imported Puck function `2^class`, where the interface rounds
-the count or declared ceiling up to a power of two (minimum 1).
+calls 64 KiB. For time and stack, charge an import `2^class`, rounding the cost or
+declared ceiling up to a power of two (minimum 1).
 
 ## 3. The CPU need
 
