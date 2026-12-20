@@ -2,22 +2,22 @@ using Puck.Formats;
 
 namespace Puck.Compiler;
 
-/// <summary>What one compile gave: every module that built, every world that composed, what was rebuilt, and why not.</summary>
+/// <summary>Output of a single compilation: diagnostics, built modules, composed plans, rebuilt names, and stage timings.</summary>
 public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDictionary<string, ModuleProduct> Modules, IReadOnlyList<WorldProduct> Worlds, IReadOnlyList<string> Rebuilt, Stages Stages) {
     public bool Succeeded => Diagnostics.Count == 0;
 
-    /// <summary>What is wrong with the sources' documentation and examples. It hinders no product, so a running world takes a save that has it.</summary>
+    /// <summary>Gets documentation and example diagnostics. These do not block code generation for running worlds.</summary>
     public required IReadOnlyList<Diagnostic> Words { get; init; }
     public IReadOnlyList<Diagnostic> All => [.. Diagnostics, .. Words];
 
-    /// <summary>What is wrong nowhere: a migrate whose work is done, or a comment for others where nobody else sees it. It is said, and stops nothing.</summary>
+    /// <summary>Gets non-blocking informational diagnostics (such as completed migrations or misplaced doc comments).</summary>
     public required IReadOnlyList<Diagnostic> Remarks { get; init; }
     public IReadOnlyList<Diagnostic> Said => [.. All, .. Remarks];
 
-    /// <summary>Every product's bytes by hash.</summary>
+    /// <summary>Gets all encoded module and world artifacts keyed by content digest.</summary>
     public IEnumerable<KeyValuePair<Digest, byte[]>> Products => Modules.Values.SelectMany(m => m.Bytes).Concat(Worlds.SelectMany(w => w.Bytes)).DistinctBy(p => p.Key);
 
-    /// <summary>Link the examples to the pure functions they call, without a plan or host.</summary>
+    /// <summary>Links synthesized example functions with their pure callees without a plan or host.</summary>
     public Pir.Module ExampleCode(ModuleSymbol examples, out string[] roots) {
         var pir = Lowering.Lower(examples);
         roots = [.. pir.Functions.Select(f => f.Name).Where(n => n.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal))];
@@ -27,49 +27,39 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
     internal Pir.Module Linked(Pir.Module pir, IReadOnlyList<string> roots) => Bodies.Linked(pir, roots, name => Modules.GetValueOrDefault(name)?.Pir);
 }
 
-/// <summary>
-/// A compile session: the one path the command line, <c>serve</c> and the laws all take. It keeps each module's products
-/// by the key of its text, so a compile checks the modules whose text changed, or the answer to something that they ask of others, and of what is
-/// made from functions it makes again what has one that changed. It keeps the plans that run, which the next ones migrate from. With a
-/// <paramref name="shelf"/> it begins with what other sessions made, and leaves there what it makes.
-/// </summary>
+/// <summary>Incremental compilation session shared by the CLI, <c>serve</c>, and laws.</summary>
+/// <remarks>Caches module products by text key, revalidating cross-module queries and transitive callee hashes, and tracks running plans for migration. When given a <paramref name="shelf"/>, reuses and persists artifacts across processes.</remarks>
 public sealed class Session(Shelf? shelf = null) {
-    /// <summary>For a law: into how many pieces a formula's name is cut. With one, ranges are those that spec/lang.md §5 promises.</summary>
+    /// <summary>Optional subdivision count for range proofs (used by laws; 1 matches <c>spec/lang.md §4</c>, "What is always proved").</summary>
     public int? Pieces { get; init; }
 
-    /// <summary>
-    /// How many modules' products a session holds, or twice what its sources have when that is more: a resident one meets a
-    /// new build key with every save.
-    /// </summary>
+    /// <summary>Minimum module cache capacity. Allow twice the current module count to accommodate successive edits.</summary>
     const int MostBuilt = 64;
     int most = MostBuilt;
 
-    /// <summary>The products by the key of their text, those used last at the end.</summary>
+    /// <summary>Cached module products keyed by text key, ordered least- to most-recently used.</summary>
     readonly OrderedDictionary<Digest, ModuleProduct> built = [];
-    /// <summary>What each module was last: of it the next one takes what did not change.</summary>
+    /// <summary>Most recent product per module name, used for incremental reuse.</summary>
     readonly Dictionary<string, ModuleProduct> latest = new(StringComparer.Ordinal);
     readonly Dictionary<Source, (Tree Tree, IReadOnlyList<Diagnostic> Errors)> parsed = [];
     readonly Dictionary<string, WorldProduct> running = new(StringComparer.Ordinal);
-    /// <summary>Whether the sources are the standard modules alone, whose examples are tried only then.</summary>
+    /// <summary>True for standard sources alone. Mixed programs skip running standard-library examples.</summary>
     bool ours;
 
-    /// <summary>The plans the next compile's worlds may be switched from: what the last accepted one gave.</summary>
+    /// <summary>Gets the accepted running plans used as migration predecessors.</summary>
     public IReadOnlyDictionary<string, WorldProduct> Running => running;
     public void Accept(WorldProduct world) => running[world.World] = world;
 
-    /// <summary>Whether a world's switch cuts what is smaller now and says so, as where authors play their own. A release refuses such a plan.</summary>
+    /// <summary>Allows local migrations to truncate arrays and clamp values to narrower ranges.</summary>
     public bool Cuts { get; init; }
 
-    /// <summary>Check a draft without requiring a previous layout for an authored migrate.</summary>
+    /// <summary>Checks draft sources without requiring a previous layout for authored <c>migrate</c> blocks.</summary>
     public Compiled Check(IReadOnlyList<Source> sources) => Compile(sources, false, null, true);
 
-    /// <summary>Compiles the sources; <paramref name="compose"/> also plans their worlds. Nothing is accepted yet.</summary>
+    /// <summary>Compiles <paramref name="sources"/>, and composes world/node plans when <paramref name="compose"/> is true without accepting them.</summary>
     public Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages = null) => Compile(sources, compose, stages, false);
 
-    /// <summary>
-    /// The sources with each old form of the language written as it is now (<c>puckc convert</c>), and what is wrong with them after that. Only what the
-    /// checker knows is written: an argument's name where it found the function. All of it at once, so a source is read and checked twice, whatever its size.
-    /// </summary>
+    /// <summary>Rewrites deprecated language syntax (<c>puckc convert</c>) in a single pass and rechecks the result.</summary>
     public static (IReadOnlyList<Source> Sources, IReadOnlyList<Diagnostic> Left) Convert(IReadOnlyList<Source> sources) {
         var rewritten = new Dictionary<(Source Source, Span Of, string Code), Edit[]>();
         new Session { rewritten = rewritten }.Check(sources);
@@ -78,10 +68,7 @@ public sealed class Session(Shelf? shelf = null) {
         return (now, new Session().Check(now).All);
     }
 
-    /// <summary>
-    /// A text with every edit made. Where several stand at one place, what ends there closes before anything opens, and of two parts that begin or end
-    /// together the larger is outside: <c>f(a + b ^ c)</c> becomes <c>f(x = (a + b) ^ c)</c>.
-    /// </summary>
+    /// <summary>Orders coincident insertions with closing edits first and wider spans outside narrower ones.</summary>
     static string Rewrite(string text, IEnumerable<(Span Of, Edit Edit)> edits) {
         var (made, at) = (new System.Text.StringBuilder(), 0);
         foreach (var (_, e) in edits.OrderBy(e => e.Edit.Span.Start).ThenBy(e => e.Edit.Span.Start == e.Of.Start).ThenBy(e => e.Edit.Span.Start == e.Of.Start ? -e.Of.Length : e.Of.Length)) {
@@ -143,10 +130,13 @@ public sealed class Session(Shelf? shelf = null) {
                 }
                 var kind = moduleName ? "module or interface" : worlds[name].Kind == SyntaxKind.Node ? "node" : "world";
                 var other = (group.TryGetValue(name, out var same) ? same : modules.TryGetValue(name, out same) ? same : interfaces[name]).Tree.Source;
-                errors.Add("N002", tree.Source, token.Span, new($"`{name}` already names a {kind}") {
-                    Note = other.Standard && !tree.Source.Standard ? "The standard library supplies this name." : other == tree.Source ? null : $"The other declaration is in `{other.Path}`.",
-                    Help = "Choose a distinct name.",
-                }, new Edit(token.Span, name + "2", Trust: Trust.Placeholder));
+                errors.Add("N002", tree.Source, token.Span,
+                    new(other.Standard && !tree.Source.Standard ? $"Module name `{name}` conflicts with a standard-library module" : $"Duplicate {kind} name `{name}`") {
+                        Name = name,
+                        Places = other == tree.Source ? [(same.Token(TokenKind.Name, 1)!.Value.Span, "first declared here")] : [],
+                        Note = other != tree.Source && !other.Standard ? $"Also declared in `{other.Path}`." : null,
+                        Help = "Choose a distinct name.",
+                    }, new Edit(token.Span, name + "2", Trust: Trust.Placeholder));
             }
         }
         var declared = new Dictionary<string, DeclaredInterface>(StringComparer.Ordinal);
@@ -168,7 +158,7 @@ public sealed class Session(Shelf? shelf = null) {
             var d = new Diagnostics { Rewritten = rewritten };
             string[] failed = [.. modules.Keys.Where(m => faces[m] is null), .. interfaces.Keys.Where(k => !declared.ContainsKey(k))];
             var brokenHere = unparsed.Contains(modules[name].Tree.Source) || flawed.Contains(name);
-            // What such a module exports is unknown here, so one that imports it is checked, for mistakes of its own, and not built.
+            // Skip building modules whose imports failed, but still type-check them for independent errors.
             var unbuilt = rewritten is not null || brokenHere || Checker.ImportsOf(modules[name]).Any(i => !products.ContainsKey(i.Name) && !declared.ContainsKey(i.Name));
             if (Module(modules[name], name, worlds, products, faces, declared, d, words, stages, checking, brokenHere, unbuilt, rebuilt, failed, names) is { } p) {
                 products.Add(name, p);
@@ -198,7 +188,7 @@ public sealed class Session(Shelf? shelf = null) {
             var world = stages.Run("check", () => WorldChecker.Check(syntax, d, faces, worlds));
             if (compose && !errors.Any && !d.Any) {
                 var old = running.TryGetValue(name, out var r) ? new[] { r } : [];
-                // Each instance has its module's code, with the numbers in it that the world gives it.
+                // Specialize each instance with its world-supplied numeric parameters.
                 var made = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
                 foreach (var i in world.Instances) {
                     try {
@@ -218,10 +208,10 @@ public sealed class Session(Shelf? shelf = null) {
         return new Compiled([.. said[true]], products, planned, rebuilt, stages) { Words = [.. said[false].Where(d => !d.Remark)], Remarks = [.. said[false].Where(d => d.Remark), .. products.Values.Select(p => p.Remark).OfType<Diagnostic>()] };
     }
 
-    /// <summary>How each module is made again with other numbers, as the last compile saw it.</summary>
+    /// <summary>Per-module specialization factories cached from the latest compile.</summary>
     readonly Dictionary<string, Func<ModuleProduct, Seq<Seq<UInt128>>, string, ModuleProduct>> versions = new(StringComparer.Ordinal);
 
-    /// <summary>The module as this instance has it: the same one for all that are given the same, also where one leaves out what another writes.</summary>
+    /// <summary>Returns the compiled product specialized for <paramref name="i"/>'s numeric parameters, reusing <paramref name="p"/> when unchanged.</summary>
     ModuleProduct Given(InstanceSymbol i, ModuleProduct p) {
         var numbers = i.Given.Zip(p.Interface.Numbers, (given, number) => given ?? number.Values).ToArray();
         return numbers.SequenceEqual(p.Interface.Numbers.Select(n => n.Values)) ? p : versions[p.Name](p, numbers, i.Key);
@@ -236,7 +226,7 @@ public sealed class Session(Shelf? shelf = null) {
         return known;
     }
 
-    /// <summary>Modules after the modules they import; an import that closes a cycle is refused.</summary>
+    /// <summary>Returns modules in topological dependency order and reports import cycles.</summary>
     static List<string> Order(Dictionary<string, Syntax> modules, Diagnostics errors, HashSet<string> flawed) {
         var order = new List<string>();
         var state = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -248,11 +238,9 @@ public sealed class Session(Shelf? shelf = null) {
                 }
                 if (state.GetValueOrDefault(import) == 1) {
                     var node = modules[name].Nodes.First(n => n.Kind is SyntaxKind.Import or SyntaxKind.Input && n.Span.Start <= span.Start && span.End <= n.Span.End);
-                    errors.Add("N013", modules[name].Tree.Source, span, name == import ? new($"Module `{name}` depends on itself") {
-                        Help = "Remove the self-dependency and use local declarations directly.",
-                    } : new($"Dependency from `{name}` to `{import}` closes a cycle") {
-                        Help = "Break the cycle, for example by moving shared declarations into a separate module.",
-                    }, new Edit(node.Span, "", Trust: Trust.Placeholder));
+                    errors.Add("N013", modules[name].Tree.Source, span, name == import
+                        ? new($"Module `{name}` cannot import itself") { Help = "Remove the self-import; local declarations are already in scope." }
+                        : new($"Import of `{import}` by `{name}` closes a cycle") { Help = "Remove one dependency or move shared declarations into a third module." }, new Edit(node.Span, "", Trust: Trust.Placeholder));
                     flawed.Add(name);
                     flawed.Add(import);
                 } else if (state.GetValueOrDefault(import) == 0) {
@@ -272,16 +260,16 @@ public sealed class Session(Shelf? shelf = null) {
 
     ModuleProduct? Module(Syntax syntax, string name, Dictionary<string, Syntax> worlds, Dictionary<string, ModuleProduct> products, Dictionary<string, ModuleInterface?> faces, Dictionary<string, DeclaredInterface> declared, Diagnostics d, Diagnostics words, Stages stages, bool checking, bool brokenHere, bool unbuilt, List<string> rebuilt, IReadOnlyCollection<string> failed, IReadOnlyCollection<string> names) {
         var source = syntax.Tree.Source;
-        // An import names a module, or a declared interface, whose hash any implementation shares.
+        // Imports target either a module or a declared interface (shared across all implementations).
         var imports = Checker.ImportsOf(syntax).Where(i => faces.GetValueOrDefault(i.Name) is not null || declared.ContainsKey(i.Name)).Select(i => i.Name).Distinct()
             .ToDictionary(i => i, i => declared.TryGetValue(i, out var face) ? face.Face : faces[i]!, StringComparer.Ordinal);
         var from = new List<(string, Digest)>();
         var implemented = syntax.Has("implements") && syntax.Token(TokenKind.Name, 3) is { } it && declared.TryGetValue(syntax.TextOf(it), out var di) ? di : null;
         if (implemented is not null) {
-            // Only a platform implementation may reach the OS. The callable interface alone cannot tell us that.
+            // Record platform status because implementing a platform interface grants OS access.
             from.Add(((implemented.Platform ? "implements platform " : "implements ") + implemented.Name, implemented.Face.Hash));
         }
-        // An image and a shader have the code of what they call, but for a module whose functions stay behind its interface.
+        // Follow transitive dependencies because images and shaders can include imported bodies.
         var below = ModuleProduct.Reach(Checker.ImportsOf(syntax).Select(i => i.Name), products.GetValueOrDefault).ToDictionary(p => p.Name, StringComparer.Ordinal);
         var platforms = declared.ToDictionary(x => x.Key, x => x.Value.Platform, StringComparer.Ordinal);
         var migrate = syntax.Child(SyntaxKind.Migrate);
@@ -289,10 +277,10 @@ public sealed class Session(Shelf? shelf = null) {
         var (previous, two, done) = migrate is { } own ? Previous(name, worlds, Builder.Tokens(own)) : default;
         if (two) {
             var node = migrate!.Value;
-            d.Add("F005", source, node.Span, $"the running worlds hold '{name}' in two layouts, and one migrate reads one; bring them to one version first", new Edit(node.Span, ""));
+            d.Add("F005", source, node.Span, new($"Running worlds have conflicting layouts for `{name}`") { Note = "A `migrate` block can read only one predecessor layout at a time.", Help = "Upgrade all affected worlds to the same layout before running this migration." }, new Edit(node.Span, "", Trust: Trust.Placeholder));
             return null;
         }
-        // One that migrates is made for the layout that it comes from.
+        // Key migrating modules by the predecessor layout they convert from.
         if (previous is not null) {
             from.Add(("old", previous.Hash));
         }
@@ -313,7 +301,7 @@ public sealed class Session(Shelf? shelf = null) {
         if (!brokenHere && !d.Any && !(syntax.Child(SyntaxKind.Migrate) is not null && previous is null)) {  // what a migrate finds is not known without the layout before
             symbol.Silent?.Invoke();
         }
-        // What imports a broken one has no product to carry its examples. Neither has convert.
+        // Modules with broken imports and `convert` runs produce no product to hold their examples.
         if (rewritten is not null || checking && !brokenHere && !d.Any && unbuilt) {
             Examples(words, symbol.Answers);
         }
@@ -322,17 +310,15 @@ public sealed class Session(Shelf? shelf = null) {
             return null;
         }
         if (d.Any || brokenHere) {
-            // The mistakes of its examples are told with its own.
+            // Report example diagnostics alongside the module's own errors.
             var beside = new Diagnostics();
             Examples(beside, symbol.Answers);
             words.AddRange([.. beside.All.Where(e => syntax.All(SyntaxKind.Example).Any(x => x.Span.Start <= e.Span.Start && e.Span.End <= x.Span.End))]);
-            // What it shows that is whole others are checked against, so their mistakes are told with its own.
+            // Expose a partial interface so dependents can report independent errors; omit it if building fails.
             try {
-                // What a block that was refused is for is not known.
                 symbol.Functions.ForEach(f => f.Effect = Pir.Effect.Pure);
                 faces[name] = Whole(syntax, Builder.FaceOf(symbol, implemented), d.All.Select(e => e.Span).Concat(syntax.Tree.Lost).ToList());
             } catch (Refusal) {
-                // Nothing of it is.
             }
             return null;
         }
@@ -352,8 +338,7 @@ public sealed class Session(Shelf? shelf = null) {
         }
         return Used(Shown(product));
 
-        // The module was checked for every number that may be given. To make code it is read once more with these as constants, since a formula is as short as
-        // what is known of its parts. What that would refuse is none of the author's: then the code of the first check does, with the numbers in it.
+        // Re-check with numeric parameters folded as constants for shorter formulas; fall back if folding introduces errors.
         ModuleSymbol With(ModuleSymbol of, Seq<Seq<UInt128>>? numbers) {
             if (of.Numbers.Count == 0) {
                 return of;
@@ -364,7 +349,7 @@ public sealed class Session(Shelf? shelf = null) {
             return refused.Any ? of : known;
         }
 
-        // Only the machine code is another, the shaders and the image.
+        // Key specializations by the base build and effective number inputs, so explicit defaults share the same code.
         ModuleProduct Version(ModuleProduct p, Seq<Seq<UInt128>> numbers, string instance) {
             var key = Builder.Key(default, p.BuildKey, [("given", Bodies.Hash(string.Join(' ', numbers.Select(n => string.Join(',', n)))))]);
             if (!built.Remove(key, out var made) && shelf?.Take("module", key) is { } kept && Records.Product(kept, _ => true) is { } taken) {
@@ -379,7 +364,7 @@ public sealed class Session(Shelf? shelf = null) {
             return made;
         }
 
-        // What was checked is right while all that it asked has the answer that it had.
+        // Cached check results remain valid while all recorded cross-module queries return the same answers.
         bool Holds(IReadOnlyList<(string, Digest)> asked) => asked.All(q => Doors.Holds(q, imports, names, below));
 
         void Changed(ModuleProduct made, ModuleProduct? before) {
@@ -388,7 +373,7 @@ public sealed class Session(Shelf? shelf = null) {
             }
         }
 
-        // What was made before stands wherever the functions that it was made from do.
+        // Build from the checked symbol, reusing machine code and shaders whose dependency digests still match.
         ModuleProduct? Made(ModuleSymbol of, ModuleProduct? before) {
             try {
                 var made = Builder.Build(With(of, null), imports, stages, implemented, below, before, shelf) with { Symbol = of };
@@ -403,20 +388,18 @@ public sealed class Session(Shelf? shelf = null) {
             }
         }
 
-        // Its own text stands, and so does the product unless a function below it or an interface changed.
+        // Reuse cached products unless a called function or imported interface changed.
         ModuleProduct? Standing(ModuleProduct p) {
             p = Placed(p);
             return Holds(p.Calls) ? p
                 : Made(p.Symbol!, p) is { } again ? Used(Shown(again)) : null;
         }
 
-        // The products stand, but the file around the module may have moved it: a refusal must point at today's lines. One of its examples may say what
-        // name is near, which any module may change.
+        // Refresh source locations after moves and recheck examples with errors or changed dependencies, including names used for suggestions.
         ModuleProduct Placed(ModuleProduct p) => Used(p.Source != source ? Shown(Moved(p)) : p.Aside.Count > 0 || !Holds(p.ExamplesAsked) ? Shown(p) : p);
 
-        // The same text in another place: who wants the checked module has it checked again.
+        // Re-check on demand without retaining the previous product, avoiding reference cycles.
         ModuleProduct Moved(ModuleProduct p) {
-            // Not the product itself: each would hold the one before it.
             var answers = p.Answers;
             return p with {
                 Source = source, Symbol = null,
@@ -424,7 +407,7 @@ public sealed class Session(Shelf? shelf = null) {
             };
         }
 
-        // What a compile uses outlives what none has used for longest, however often one module is saved.
+        // Refresh LRU order and evict the oldest entries above cache capacity.
         ModuleProduct Used(ModuleProduct p) {
             built.Remove(p.TextKey);
             built.Add(p.TextKey, p);
@@ -435,18 +418,18 @@ public sealed class Session(Shelf? shelf = null) {
             return p;
         }
 
-        // The examples are checked beside the module, which is whole without them, so nothing of theirs is in a product.
+        // Check examples separately so they do not enter the shipped image.
         ModuleSymbol? Examples(Diagnostics wrong, IReadOnlyDictionary<(Digest, string), System.Numerics.BigInteger[][]>? answers) => syntax.Child(SyntaxKind.Example) is null ? null
             : stages.Run("examples", () => Checker.Check(syntax, wrong, imports, previous, platforms, failed, names, true, settled, below, answers));
 
-        // Why the migrate of a product that has none does not run.
+        // Explain why an authored `migrate` block did not run.
         Diagnostic? Idle(ModuleProduct p) => migrate is not { } m || p.Migrates || checking && !done && previous is null ? null : new Diagnostic("F004", source, m.Span,
-            done ? "this migrate is done: the world that runs has gone through it, or began after it. Leave it for older saves, or take it out"
-            : previous is null ? $"this migrate has nothing to do: nothing of '{name}' ran before, so it begins as its state says"
-            : "this migrate does not run: the state that runs has this layout, and nothing tells its old numbers from new ones. What has another unit takes another name, as in 'cm: fixed64 = 0 from m', and then cm = old.m * 100",
+            done ? new("`migrate` block is already accounted for") { Note = "Each matching layout has a completion marker, even if an instance started with that layout.", Help = "Keep it while older saves still need it; otherwise remove it." }
+            : previous is null ? new($"`migrate` block has no predecessor state for `{name}`") { Note = "No running plan holds earlier state for this module, so it starts from defaults." }
+            : new("`migrate` block does not run because the layout is unchanged") { Note = "Running state already has this layout, so old values cannot be distinguished from new ones.", Help = "Use `from` if a field changed names. Keep the migration while older saves still need it." },
             [new Edit(m.Span, "", Trust: Trust.Placeholder)]) { Remark = true };
 
-        // Examples that were right, and held where they are tried, are so while the module, their text and all that they ask are the same.
+        // Cache passing example runs until the module text, build key, or queried dependencies change.
         ModuleProduct Shown(ModuleProduct p) {
             p = p with { Examples = null, Held = null, ExamplesAsked = [], Aside = [], Migrated = migrate is { } own ? Builder.Tokens(own) : null, Remark = Idle(p) };
             if (syntax.Child(SyntaxKind.Example) is null) {
@@ -473,10 +456,7 @@ public sealed class Session(Shelf? shelf = null) {
         }
     }
 
-    /// <summary>
-    /// The interface of a module that did not check, without what rests on a mistake: what has one in its own head, or a type that has. Null where what its
-    /// instances are given does.
-    /// </summary>
+    /// <summary>Excludes exports with broken types or declaration headers. Returns null for invalid inputs or exported state.</summary>
     static ModuleInterface? Whole(Syntax module, ModuleInterface face, IReadOnlyList<Span> mistakes) {
         var (untold, names) = (new HashSet<string>(StringComparer.Ordinal), face.Names.ToHashSet(StringComparer.Ordinal));
         foreach (var n in module.Nodes) {
@@ -498,7 +478,7 @@ public sealed class Session(Shelf? shelf = null) {
         static IEnumerable<string> Words(string text) => text.Split([.. text.Where(c => !char.IsAsciiLetterOrDigit(c) && c != '_').Distinct()], StringSplitOptions.RemoveEmptyEntries);
     }
 
-    /// <summary>The state layout that a module's instances have in the running plans, found by each instance's key and its earlier ones, whether it is two, and whether all are behind its migrate.</summary>
+    /// <summary>Matches instances by current and earlier keys to find a predecessor layout and detect conflicts or completed migrations.</summary>
     (LayoutDescriptor? Layout, bool Two, bool Done) Previous(string module, Dictionary<string, Syntax> worlds, string migrate) {
         var found = new List<(LayoutDescriptor Layout, bool Done)>();
         foreach (var (name, world) in worlds) {
@@ -516,7 +496,7 @@ public sealed class Session(Shelf? shelf = null) {
                 }
             }
         }
-        // One with the layout of another that is done began after the migrate.
+        // Treat a layout with any completion marker for this migration as settled, including instances created later.
         var open = found.Where(f => !found.Any(d => d.Done && d.Layout.Hash == f.Layout.Hash)).Select(f => f.Layout).FirstOrDefault();
         return (open, open is not null && found.Any(f => f.Layout.Hash != open.Hash), open is null && found.Count > 0);
     }

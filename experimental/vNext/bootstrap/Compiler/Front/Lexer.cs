@@ -11,16 +11,13 @@ public enum TokenKind : byte {
     Plus, Minus, Star, Slash, Percent, Ampersand, Pipe, Caret, Tilde,
 }
 
-/// <summary>A token with the trivia (spaces, line ends, comments) before it, so the tokens' texts are the whole file.</summary>
+/// <summary>A token together with the length of its leading trivia (whitespace, line endings, and comments).</summary>
 public readonly record struct Token(TokenKind Kind, int Start, int Length, int Trivia, string? Value = null) {
     public int End => Start + Length;
     public Span Span => new(Start, End);
 }
 
-/// <summary>
-/// Every character belongs to one token or its trivia. <c>//</c> starts a comment that
-/// runs to the end of the line.
-/// </summary>
+/// <summary>Scans a source file into tokens so every character belongs to one token or its leading trivia. Comments start with <c>//</c> and run to end of line.</summary>
 public static class Lexer {
     public static Token[] Scan(Source source, Diagnostics diagnostics) {
         var s = source.Text;
@@ -28,9 +25,9 @@ public static class Lexer {
             if (char.IsSurrogatePair(s, at)) {
                 at++;
             } else if (char.IsSurrogate(s[at])) {
-                diagnostics.Add("L007", source, new Span(at, at + 1), "a lone surrogate cannot be written in UTF-8");
+                diagnostics.Add("L007", source, new Span(at, at + 1), new("Lone UTF-16 surrogate cannot be encoded in UTF-8"));
             } else if (s[at] is '\u061C' or '\u200E' or '\u200F' or >= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069') {
-                diagnostics.Add("L005", source, new Span(at, at + 1), $"write the direction mark U+{(int)s[at]:X4} as \\u{{{(int)s[at]:X}}} in a quoted text");
+                diagnostics.Add("L005", source, new Span(at, at + 1), new($"Unescaped bidirectional control character `U+{(int)s[at]:X4}`") { Help = $"Write `\\u{{{(int)s[at]:X}}}` inside a string literal instead." });
             }
         }
         var tokens = new List<Token>(s.Length / 4 + 1);
@@ -84,24 +81,25 @@ public static class Lexer {
                 }
             }
             if (c is not ('n' or 'r' or 't' or '0' or '"' or '\\')) {
-                diagnostics.Add("L004", source, new Span(slash, i), c == 'u' ? "write a Unicode scalar in hex, as in \\u{1F41F}" : $"unknown escape '\\{c}'", new Edit(Span.At(slash), "\\"));
+                diagnostics.Add("L004", source, new Span(slash, i), c == 'u' ? new("Invalid Unicode escape sequence") { Help = "Write a hexadecimal Unicode scalar value, such as `\\u{1F41F}`." }
+                    : new($"Unknown escape sequence `\\{c}`") { Note = "Valid escapes are `\\n`, `\\r`, `\\t`, `\\0`, `\\\"`, `\\\\`, and `\\u{...}`." }, new Edit(Span.At(slash), "\\", Trust.Placeholder));
             }
             text.Append(c switch { 'n' => '\n', 'r' => '\r', 't' => '\t', '0' => '\0', _ => c });
         }
         if (i < s.Length && s[i] == '"') {
             i++;
         } else {
-            // Where it is the first quote that is missing, what was read before this one was text.
+            // A missing opening quote could make earlier L001 or L002 errors on this line spurious.
             var line = s.LastIndexOf('\n', start) + 1;
             foreach (var d in diagnostics.All.Where(d => d.Source == source && d.Span.Start >= line && d.Code is "L001" or "L002").ToList()) {
                 diagnostics.Retract(d.Code, source, d.Span);
             }
-            diagnostics.Add("L003", source, new Span(start, i), "the string has no closing quote on its line", new Edit(Span.At(i), "\""));
+            diagnostics.Add("L003", source, new Span(start, i), new("Unterminated string literal") { Help = "Check both `\"` delimiters on this line." }, new Edit(Span.At(i), "\"", Trust.Suggestion));
         }
         return text.ToString();
     }
 
-    // Look ahead without taking the body until the closing margin is known.
+    // Scan ahead to determine the closing delimiter's indentation before decoding body lines.
     static string Lines(Source source, ref int i, Diagnostics diagnostics) {
         var s = source.Text;
         var first = i;
@@ -120,7 +118,7 @@ public static class Lexer {
                     if (part.EndsWith('\r')) { part = part[..^1]; }
                     var left = part[..Math.Min(margin, part.Length)];
                     if (left.IndexOfAnyExcept(' ') is >= 0 and var bad) {
-                        diagnostics.Add("L006", source, new Span(from + bad, from + bad + 1), $"start the line with {margin} spaces or leave it empty");
+                        diagnostics.Add("L006", source, new Span(from + bad, from + bad + 1), new($"Expected a space in the indentation of this multiline string") { Help = $"Use {margin} leading {(margin == 1 ? "space" : "spaces")} to match the closing `{Quotes}`, or leave body lines empty." });
                     }
                     if (from == line) { break; }
                     if (from != first) { text.Append('\n'); }
@@ -131,7 +129,7 @@ public static class Lexer {
                 return text.ToString();
             }
         }
-        diagnostics.Add("L003", source, new Span(i - 3, i), $"unclosed text: end a line with {Quotes} and begin another with {Quotes}");
+        diagnostics.Add("L003", source, new Span(i - 3, i), new("Invalid multiline string delimiters") { Help = $"End the opening line with `{Quotes}` and place `{Quotes}` on a closing line." });
         return "";
     }
 
@@ -195,11 +193,11 @@ public static class Lexer {
             i++;
         }
         var meant = c switch { '!' => Between(s, start) ? "!=" : "not ", '\u2212' or '\u2013' => "-", '\u00D7' => "*", '\u201C' or '\u201D' => "\"", _ => "" };
-        diagnostics.Add("L001", source, new Span(start, i), $"'{s[start..i]}' is not part of the language", new Edit(new Span(start, i), meant, Trust: meant is "" or "!=" ? Trust.Suggestion : Trust.Fix));
+        diagnostics.Add("L001", source, new Span(start, i), new($"Unexpected character `{s[start..i]}`") { Help = meant is "" ? "Remove this character." : $"Use `{meant.Trim()}` instead." }, new Edit(new Span(start, i), meant, Trust: meant is "" ? Trust.Placeholder : meant is "!=" or "not " ? Trust.Suggestion : Trust.Fix));
         return TokenKind.Unknown;
     }
 
-    /// <summary>Whether a value ends before a place in its line, so that an operator stands there and no word before a value.</summary>
+    /// <summary>Estimates whether <c>!</c> at <paramref name="at"/> follows a value and might mean <c>!=</c>.</summary>
     static bool Between(string s, int at) {
         while (at > 0 && s[at - 1] is ' ') { at--; }
         var from = at;
@@ -207,12 +205,12 @@ public static class Lexer {
         return at > 0 && (from == at ? s[at - 1] is ')' or ']' or '"' : s[from..at] is not ("and" or "or" or "not" or "if" or "then" or "else" or "while" or "return" or "in" or "bound" or "match"));
     }
 
-    /// <summary>The types that a number may have written behind it, by their whole names: <c>0.1fixed64</c>, <c>5u8</c>.</summary>
+    /// <summary>Full numeric type suffixes accepted on literals, such as <c>0.1fixed64</c> or <c>5u8</c>.</summary>
     static readonly HashSet<string> Suffixes = ["u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "i128", "fixed32", "fixed64", "unit64", "float32"];
 
-    /// <summary>Where a number's digits end and its type begins, or its length where it has none.</summary>
+    /// <summary>Returns the numeric prefix length, including any <c>0x</c> or decimal point but excluding the type suffix.</summary>
     public static int DigitsOf(ReadOnlySpan<char> number) {
-        // The type is looked for first: its f is a hexadecimal digit too.
+        // Check suffixes first because 'f' in 'float32'/'fixed*' is also a hex digit.
         foreach (var type in Suffixes) {
             if (number.EndsWith(type, StringComparison.Ordinal)) return number.Length - type.Length;
         }
@@ -222,7 +220,7 @@ public static class Lexer {
         return at;
     }
 
-    /// <summary>Digits, or digits '.' digits; hexadecimal after 0x. Then, where nothing around it says the type, that.</summary>
+    /// <summary>Scans decimal, fractional, or <c>0x</c> hexadecimal digits followed by an optional type suffix.</summary>
     static void Number(Source source, string s, ref int i, int start, Diagnostics diagnostics) {
         if (s[start] == '0' && i < s.Length && s[i] is 'x' or 'X' && i + 1 < s.Length && char.IsAsciiHexDigit(s[i + 1])) {
             i++;
@@ -239,7 +237,7 @@ public static class Lexer {
         if (i > body && !Suffixes.Contains(s[body..i])) {
             if (s[body - 1] == 'f' && Nearest.To(s[(body - 1)..i], Suffixes) is not null) body--;
             var near = s[body..i] is "f" ? "float32" : Nearest.To(s[body..i], Suffixes);
-            diagnostics.Add("L002", source, new Span(start, i), $"'{s[body..i]}' behind a number is no type" + (near is null ? "; write its whole name there, as 0.5fixed64, or nothing where the place says it" : $"; did you mean '{near}'?"), new Edit(new Span(body, i), near ?? ""));
+            diagnostics.Add("L002", source, new Span(start, i), new($"Unknown numeric type suffix `{s[body..i]}`") { Help = near is null ? "Use a full type name such as `0.5fixed64`, or omit the suffix when the context determines the type." : $"Did you mean `{near}`?" }, new Edit(new Span(body, i), near ?? "", near is null ? Trust.Placeholder : Trust.Suggestion));
         }
     }
 }

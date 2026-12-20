@@ -1966,7 +1966,7 @@ public sealed partial class Checker {
         if (ifTrue is { Count: > 0 } || ifFalse is { Count: > 0 }) condition = InTurn(condition, ifTrue!, ifFalse!);
         var chosen = new Choose(a.Type, condition, a, b);
         if (a.Type.Pir is { IsFixed: true }) return LongNumber(a, b)
-            ?? Exact(chosen, Formula.Join(condition, Formula.Of(a), Formula.Of(b)), l.Span, a.Type);
+            ?? Exact(chosen, Formula.Join(condition, Formula.Of(a), Formula.Of(b)), (SecondFirst(a, b) ? r : l).Span, a.Type);
         return a.Type.Pir is null ? chosen : chosen with { Range = a.Range.Join(b.Range) };
     }
 

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
@@ -67,24 +68,28 @@ public static class ExampleLaws {
     static List<string> Run(Source[] sources, out int count, HashSet<string> ran) {
         var c = new Session().Compile(sources, false);
         Assert.True(c.All.Count == 0, string.Join('\n', c.All));
-        var wrong = new List<string>();
-        count = 0;
+        var examples = new List<(Module Pir, string Name, string Path)>();
         foreach (var m in c.Modules.Values.Select(m => m.Examples).OfType<ModuleSymbol>().Where(m => ran.Add($"{m.Source.Path}:{m.Name}"))) {
             var pir = c.ExampleCode(m, out var names);
-            foreach (var name in names) {
-                var path = m.Source.Path + ":" + m.Source.Position(m.Functions.First(f => f.Name == name).Syntax.Span.Start).Line;
-                var report = new byte[ExampleReport.Size];
-                var interpreter = new Interpreter(pir, report) { MemoryBase = 4096, Steps = Most };
-                try {
-                    if (interpreter.Call(name, [interpreter.MemoryBase])[0][0] != 0) wrong.Add(Failure(path, report));
-                } catch (Exception e) {
-                    wrong.Add($"{Failure(path, report)} in {name}: {e.Message}");
-                    continue;
-                }
-                if (NativeFailure(pir, name, path) is { } failure) wrong.Add(failure);
-            }
-            count += names.Length;
+            examples.AddRange(names.Select(n => (pir, n, m.Source.Path + ":" + m.Source.Position(m.Functions.First(f => f.Name == n).Syntax.Span.Start).Line)));
         }
+        count = examples.Count;
+        // Each starts a process, so there are as many at once as the machine has cores. What they say stays in the order of the examples.
+        return [.. Partitioner.Create(examples, true).AsParallel().AsOrdered().SelectMany(e => Failures(e.Pir, e.Name, e.Path))];
+    }
+
+    // What one example says: nothing, or what the interpreter has and then the machine.
+    static List<string> Failures(Module pir, string name, string path) {
+        var wrong = new List<string>();
+        var report = new byte[ExampleReport.Size];
+        var interpreter = new Interpreter(pir, report) { MemoryBase = 4096, Steps = Most };
+        try {
+            if (interpreter.Call(name, [interpreter.MemoryBase])[0][0] != 0) wrong.Add(Failure(path, report));
+        } catch (Exception e) {
+            wrong.Add($"{Failure(path, report)} in {name}: {e.Message}");
+            return wrong;
+        }
+        if (NativeFailure(pir, name, path) is { } failure) wrong.Add(failure);
         return wrong;
     }
 
