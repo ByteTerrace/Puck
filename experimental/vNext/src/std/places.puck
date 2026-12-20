@@ -1,14 +1,80 @@
-/// A place to stand and a way to face in something larger: a hand on an arm, a ship's inside, a world inside a world.
+/// Frames of their own inside something larger: a hand on an arm, the inside of a ship, a world inside a world.
 module Places
 import Rotations
 
 /// Where a thing's own origin lies in what holds it, and how the thing is turned there.
 export struct Place { at: fixed64x3 turn: unit64x4 }
 
-/// A point of the thing, as what holds it has it. A speed or another vector from point to point goes by `Rotations.turn` alone.
+/// The place at the origin of what holds it, and not turned.
+export fn home() -> Place { return Place(at = (0, 0, 0), turn = (0, 0, 0, 1)) }
+
+/// A point of the thing, as what holds it has it. What has no place of its own, a speed or an offset, goes out by
+/// `Rotations.turn` alone. A shader writes the same sum itself, with the place shown less the eye's, so that it is
+/// exact near the eye wherever that is.
 export fn point_out(p: Place, v: fixed64x3) -> fixed64x3 { return Rotations.turn(q = p.turn, v = v) + p.at }
 
 /// A point of what holds the thing, as the thing has it.
 export fn point_in(p: Place, v: fixed64x3) -> fixed64x3 {
   return Rotations.turn(q = Rotations.inverse(q = p.turn), v = v - p.at)
+}
+
+example {
+  let quarter = Rotations.about(axis = (0, 0, 1), turns = 0.25) else { return }
+  let p = Place(at = (10, 0, 0), turn = quarter)
+  let out = point_out(p = p, v = (2, 0, 1))
+  out.x == 10 and out.y == 2 and out.z == 1
+  let back = point_in(p = p, v = out)
+  back.x == 2 and back.y == 0 and back.z == 1
+}
+
+fn cross(a: unit64x3, b: unit64x3) -> unit64x3 {
+  return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+
+/// A direction of the thing, as what holds it has it.
+// Half of what the turn adds is no longer than 1, so it goes on in two steps and no sum passes the ends of a unit64.
+export fn way_out(p: Place, d: unit64x3) -> unit64x3 {
+  let q = (p.turn.x, p.turn.y, p.turn.z)
+  let side = cross(a = q, b = d)
+  let half = side * p.turn.w + cross(a = q, b = side)
+  return d + half + half
+}
+
+/// A direction of what holds the thing, as the thing has it.
+export fn way_in(p: Place, d: unit64x3) -> unit64x3 {
+  return way_out(p = Place(at = p.at, turn = Rotations.inverse(q = p.turn)), d = d)
+}
+
+example {
+  let half = Rotations.about(axis = (0, 1, 0), turns = 0.5) else { return }
+  let p = Place(at = (5, 5, 5), turn = half)
+  let d = way_in(p = p, d = way_out(p = p, d = (1, 0, 0)))
+  way_out(p = p, d = (1, 0, 0)).x == -1
+  d.x == 1 and d.y == 0 and d.z == 0
+}
+
+/// The place of `a` in what holds `b`, where `b` holds `a`: going out by it is going out by `a` and then by `b`.
+export fn join(a: Place, b: Place) -> Place {
+  return Place(at = point_out(p = b, v = a.at), turn = Rotations.join(a = a.turn, b = b.turn))
+}
+
+example {
+  let quarter = Rotations.about(axis = (0, 0, 1), turns = 0.25) else { return }
+  let step = Place(at = (1, 0, 0), turn = quarter)
+  let two = join(a = step, b = step)
+  two.at.x == 1 and two.at.y == 1
+  let round = join(a = two, b = two)
+  round.at.x == 0 and round.at.y == 0
+}
+
+/// The place that undoes `p`: where what holds the thing lies in the thing.
+export fn inverse(p: Place) -> Place {
+  return Place(at = point_in(p = p, v = (0, 0, 0)), turn = Rotations.inverse(q = p.turn))
+}
+
+example {
+  let quarter = Rotations.about(axis = (0, 0, 1), turns = 0.25) else { return }
+  let p = Place(at = (3, 0, 0), turn = quarter)
+  let none_left = join(a = p, b = inverse(p = p))
+  none_left.at.x == 0 and none_left.at.y == 0 and none_left.turn.w == 1
 }
