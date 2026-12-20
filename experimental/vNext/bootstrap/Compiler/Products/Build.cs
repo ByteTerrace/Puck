@@ -28,7 +28,7 @@ public sealed class Stages(CancellationToken stop = default) {
 }
 
 /// <summary>A pass: its shaders, and the state fields it shows with where each lies in the bytes that are copied for it.</summary>
-public sealed record PassProduct(string Name, float[]? Clear, bool Depth, Blend Blend, Seq<(int Field, int Offset, int Size)> Fields, int Size, uint Vertices, uint Instances, Digest Vertex, Digest Fragment);
+public sealed record PassProduct(string Name, float[]? Clear, bool Depth, Blend Blend, Seq<(int Input, int Field, int Offset, int Size)> Fields, int Size, uint Vertices, uint Instances, Digest Vertex, Digest Fragment);
 
 /// <summary>
 /// What one module compiles to. The composer reads names and layouts only, never source, so anything that has these

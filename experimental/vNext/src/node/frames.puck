@@ -58,7 +58,9 @@ struct Area {
   slowest_step: u64                  // the swapchain worker's slowest step ever, ns (a pipeline build, on a slow device); no report clears it
   // the frame thread's
   drawing: u32                       // the program slot drawn, none before the first; the swapchain thread reads it
-  drawing_number: u64                // the scene in it
+  drawing_number: u64                // the scene it draws
+  drawing_made: u64                  // the scene it was prepared for: the same, or one that showed the same
+  region: ptr                        // where the scene that it draws publishes
   held: u64                          // the scene every frame in flight draws
   shown: u64                         // frames presented of the one drawn
   tally: Tally
@@ -168,11 +170,12 @@ export fn platform(host: Host, a: &Area, ring: ptr) -> bool {
 }
 
 /// One frame of the scene numbered number (0: nothing to draw yet). The frame program is asked of the swapchain thread
-/// when the number is new, and drawn once it is prepared. The pacer gives the frame's start, the moment to draw it for;
-/// tick t of the world is due at origin + t / rate, so the moment is a time of the world's too, and the frame shows the
-/// world a tick and `publish_slack` before it, between the newest slot's halves. When a slot happened to be seen first
-/// plays no part. Gives the number the frame holds nothing older than: a new one once it has been presented in every
-/// frame in flight.
+/// when the number is new, and drawn once it is prepared; until then the scene before is. One of the same schema is
+/// drawn at once by the program that is there. The pacer gives the frame's start, the moment to draw it for; tick t of
+/// the world is due at origin + t / rate, so the moment is a time of the world's too, and the frame shows the world a
+/// tick and `publish_slack` before it, between the newest slot's halves. When a slot happened to be seen first plays no
+/// part. Gives the number the frame holds nothing older than: a new one once it has been presented in every frame in
+/// flight.
 export fn frame(
   host: Host,
   a: &Area,
@@ -191,8 +194,10 @@ export fn frame(
   // The worker may still be reading the digest, schema and size together. Keep them until its answer.
   // A switch can overtake even the first answer, before any frame took its slot or could release it.
   let prepared = a.ready
-  if number != a.asked and (a.asked == prepared or a.asked == a.refused) {
-    if a.asked == prepared and prepared != a.drawing_number { exchange(u32, address(a.spare_free), 1) }
+  // What is drawn draws this scene too where both have one schema, which names the program, the bytes it is shown and where they come from.
+  let same = a.drawing != none and a.gpu.drawing.programs[a.drawing & 1].schema == schema
+  if number != a.asked and not same and (a.asked == prepared or a.asked == a.refused) {
+    if a.asked == prepared and prepared != a.drawing_made { exchange(u32, address(a.spare_free), 1) }
     a.digest = program
     a.schema = schema
     a.present = present
@@ -200,9 +205,13 @@ export fn frame(
   }
   // The frame boundary: the newly prepared program is drawn from this frame on; the slot it leaves stays in the frames in
   // flight until they are done.
-  if prepared == number and prepared != a.drawing_number {
-    exchange(u32, address(a.drawing), a.ready_slot)
-    a.drawing_number = prepared
+  if number != a.drawing_number and (same or prepared == number) {
+    if not same {
+      exchange(u32, address(a.drawing), a.ready_slot)
+      a.drawing_made = prepared
+    }
+    a.drawing_number = number
+    a.region = region
     a.shown = 0
   }
   if a.drawing == none {
@@ -219,7 +228,9 @@ export fn frame(
       w = &a.gpu.drawing,
       v = &a.gpu.view,
       which = a.drawing,
-      region = if a.drawing_number == number then region else null,
+      // Until a new scene's program is ready the one before is drawn on, from its own region, as the world stood at the switch. Its memory goes
+      // when this thread says that it holds nothing older, which a refusal says too.
+      region = if a.drawing_number == number or a.refused <= a.drawing_number then a.region else null,
       at = at,
     )
     let before = a.gpu.pacer.presented

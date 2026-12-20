@@ -235,10 +235,12 @@ public static class Composer {
         var end = 0u;
         for (var b = 1; b < blocks.Count; b++) {
             var m = modules[world.Instances[b - 1].Module];
+            // A field of the module's own block, or of the one that an input is bound to.
+            uint At(int input, int field) => (input < 0 ? blocks[b].Offset : blocks[b].Reads[input])
+                + (uint)Measure.Struct((input < 0 ? m : modules[((Ty.Owner)m.Interface.Inputs[input].Type).Module]).State.Root, LayoutRule.State).Offsets[field];
             foreach (var pass in m.Passes) {
-                var (_, _, offsets) = Measure.Struct(m.State.Root, LayoutRule.State);
                 var from = Align(end, 16);
-                present.AddRange(pass.Fields.Select(f => new Copy(blocks[b].Offset + (uint)offsets[f.Field], from + (uint)f.Offset, (uint)f.Size)));
+                present.AddRange(pass.Fields.Select(f => new Copy(At(f.Input, f.Field), from + (uint)f.Offset, (uint)f.Size)));
                 end = pass.Size > 0 ? from + (uint)pass.Size : end;
                 if (clear is null && pass.Clear is { } colour) {
                     clear = colour;                // the first that there is; the others draw over what is there

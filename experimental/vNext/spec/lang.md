@@ -374,7 +374,8 @@ instance order and which instances begin.
 
 An [owner input](author.md#give-the-ferry-a-key) such as `input keys: Keys`
 binds an earlier instance and imports its module. Only the owner writes
-its state. `export state` permits direct reads.
+its state. `export state` permits direct reads, and `shown(keys.key)`
+in a pass.
 
 - Calling through an instance supplies the first `&State` argument
   implicitly. The call runs immediately and cannot return a view.
@@ -454,6 +455,7 @@ vectors, enums or sets.
 ### Failure
 
 Prove each access or end the binding or assignment with `else`.
+After what always has a value, as a sum of `fixed64`, an `else` is refused.
 The first failed access, `claim` or optional call enters that block,
 which must leave by `return`, `break` or `continue`. Success establishes
 the checks for subsequent statements. Call statements, returns,
