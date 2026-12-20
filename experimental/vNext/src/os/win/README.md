@@ -17,12 +17,11 @@ The Vulkan runtime supplies `vulkan-1.dll`. Without it the GPU reports `no_loade
 The [Vulkan loader](https://github.com/KhronosGroup/Vulkan-Loader/blob/main/docs/LoaderDriverInterface.md)
 finds the driver through its manifests, which can name files in the driver package.
 The GPU module asks for [VK_KHR_win32_surface](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_win32_surface.html)
-through Os and receives a surface from the HWND in the stub's handle table.
+through Os and receives a surface from the window.
 
 ## Events
 
-`pump` borrows the [Os ring](../os.puck) for one call. The producer writes a complete event before
-publishing its count. The timestamp counts milliseconds since open
+`pump` borrows the node's [ring](../../node/devices.puck) for one call. The timestamp counts milliseconds since open
 ([timeGetTime](https://learn.microsoft.com/en-us/windows/win32/api/timeapi/nf-timeapi-timegettime), to the
 millisecond the stub asks Windows' timer for). A full ring drops ordinary input.
 A pending close and the latest size can be delivered in a later pump. `size` also reports the initial

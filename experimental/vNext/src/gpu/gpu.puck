@@ -51,7 +51,7 @@ export struct Block {
 // ---- open and close: on the thread that opens the window, before the others start and after they end
 
 /// Opens Vulkan on the platform's window, with a first swapchain unless the window has no size yet.
-export fn open(host: Host, g: &Block, os: ptr) -> Device.Opened {
+export fn open(host: Host, g: &Block, os: &[u8; 4096]) -> Device.Opened {
   let opened = Device.open(host = host, d = &g.device, os = os)
   if opened != Device.Opened.ready {
     Device.close(d = &g.device)
@@ -199,10 +199,10 @@ fn spent(host: Host, g: &Block) -> u32 {
 /// Waits for the next frame's start and gives it: the moment to draw the frame for.
 // While it waits, it waits for the oldest present not known to have taken effect, and at the start it asks once more.
 export fn pace(host: Host, g: &Block) -> u64 {
-  if not Os.last_refresh(host = host, os = g.device.os, out = address(g.pacer.display))
-      or g.pacer.display.cycle > Pacer.timeout {
-    g.pacer.display.cycle = 0
-  }
+  let said = stack([u64; 3])
+  let known = Os.last_refresh(host = host, os = claim(&[u8], g.device.os, 4096), out = said)
+      and said[1] <= Pacer.timeout
+  g.pacer.display = Pacer.Refresh(at = said[0], cycle = if known then said[1] else 0, varies = said[2])
   let at = Pacer.next_start(p = &g.pacer, now = host.now_ns())
   let margin = min(2 * Pacer.wait_slack, g.pacer.display.cycle / 8)
   let whole = g.pacer.display.cycle != 0

@@ -17,7 +17,6 @@ import Swapchains
 import Device
 
 const none: u32 = 0xFFFFFFFF
-const os_bytes: u32 = 4096           // what an os module's block may take (law os-linux/asked; Win's words end at 352)
 const line_bytes: u32 = 1536         // a report's
 const frames_in_flight: u64 = 3
 const report_every: u64 = 300
@@ -41,12 +40,11 @@ struct Tally {
 struct Line { length: u64 text: [u8; line_bytes] }
 
 struct Area {
-  os: [u8; os_bytes]
+  os: [u8; 4096]
   gpu: Gpu.Block
   opened: Window                     // the platform thread's
   quit: u32                          // 1 once the platform thread asks the swapchain worker to end
   left: u32                          // how many of the frame and swapchain threads have ended; each adds itself
-  title: [u8; 16]
   size_seen: u64                     // the window's size when the platform thread last looked
   // the frame thread asks for a scene's frame program: its number last
   asked: u64
@@ -81,17 +79,16 @@ fn copy32(to: ptr, from: ptr) {
 /// Opens the window and Vulkan on it, on the platform thread before the others start, or says why not. If it is because
 /// the window is gone again, the ring says so, as it does later.
 export fn open(host: Host, a: &Area, ring: ptr) -> Refusals.Why {
-  store(u64, address(a.title), 0x6B637570)         // "puck"
-  if Os.open(host = host, os = address(a.os), width = 1280, height = 720, title = address(a.title), length = 4) != 0 {
+  if not Os.open(host = host, os = a.os, width = 1280, height = 720, title = "puck") {
     exchange(Window, address(a.opened), Window.failed)
     return Refusals.Why.no_window
   }
   // A synchronous size change during GPU open must reach the worker on the first pump.
-  a.size_seen = Os.size(os = address(a.os))
-  let opened = Gpu.open(host = host, g = &a.gpu, os = address(a.os))
+  a.size_seen = Os.size(os = a.os)
+  let opened = Gpu.open(host = host, g = &a.gpu, os = a.os)
   if opened != Device.Opened.ready {
-    if ring != null { let moved = Os.pump(host = host, os = address(a.os), ring = ring) }
-    let closed = Os.close(host = host, os = address(a.os))
+    let moved = Os.pump(host = host, os = a.os, ring = ring)
+    Os.close(host = host, os = a.os)
     exchange(Window, address(a.opened), Window.failed)
     return why_not(opened = opened)
   }
@@ -161,8 +158,8 @@ fn prepare(host: Host, a: &Area) {
 /// One step of the platform thread: the window's events and the pads' into the node's ring, and a changed size told to
 /// the swapchains, then a sleep of 4 ms. True when there are new events for the node, even when no world is ticking.
 export fn platform(host: Host, a: &Area, ring: ptr) -> bool {
-  let moved = ring != null and Os.pump(host = host, os = address(a.os), ring = ring) != 0
-  let now = Os.size(os = address(a.os))
+  let moved = Os.pump(host = host, os = a.os, ring = ring)
+  let now = Os.size(os = a.os)
   if now != a.size_seen {
     a.size_seen = now
     Swapchains.resized(s = &a.gpu.swapchains)
@@ -459,7 +456,7 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     }
     let limit = if asked_quit then sat(frame_bound + sat(a.slowest_step * 2)) else frame_bound
     if wrap(host.now_ns() - since) > limit { break }
-    if ring != null { let moved = Os.pump(host = host, os = address(a.os), ring = ring) }
+    let moved = Os.pump(host = host, os = a.os, ring = ring)
     let woken = host.wait(word = address(a.left), expected = done, timeout = 4000000)
   }
   if not ended_ {
@@ -470,14 +467,14 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     return false
   }
   if not Gpu.close(g = &a.gpu) {
-    if ring != null { let moved = Os.pump(host = host, os = address(a.os), ring = ring) }
+    let moved = Os.pump(host = host, os = a.os, ring = ring)
     return false
   }
   for k in 0..2 {
     let bytes = a.gpu.drawing.programs[k].program
     if bytes != null { host.release(object = bytes) }
   }
-  let closed = Os.close(host = host, os = address(a.os))
+  Os.close(host = host, os = a.os)
   exchange(Window, address(a.opened), Window.closed)
   return true
 }

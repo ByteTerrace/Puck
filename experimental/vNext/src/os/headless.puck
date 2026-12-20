@@ -8,14 +8,14 @@ export fn surface_extension() -> ptr { return "" }
 
 export fn windows() -> bool { return false }
 
-export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length: u32) -> u32 { return 1 }
+export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]) -> bool { return false }
 
-export fn surface(host: Host, os: ptr, instance: ptr, gipa: ptr) -> u64 { return 0 }
+export fn surface(host: Host, os: &[u8; 4096], instance: ptr, gipa: ptr) -> u64? { return none }
 
-export fn pump(host: Host, os: ptr, ring: ptr) -> u32 { return 0 }
+export fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool { return false }
 
-export fn size(os: ptr) -> u64 { return 0 }
+export fn size(os: [u8; 4096]) -> u64 { return 0 }
 
-export fn close(host: Host, os: ptr) -> u32 { return 0 }
+export fn close(host: Host, os: &[u8; 4096]) { }
 
-export fn last_refresh(host: Host, os: ptr, out: ptr) -> bool { return false }
+export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool { return false }

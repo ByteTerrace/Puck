@@ -22,17 +22,17 @@ internal sealed unsafe partial class GpuStandIn {
         export fn vulkan(host: Host) -> ptr { return host.sym(library = "stage", symbol = "vkGetInstanceProcAddr") }
         export fn surface_extension() -> ptr { return "VK_KHR_stage_surface" }
         export fn windows() -> bool { return true }
-        export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length: u32) -> u32 { return 0 }
-        export fn surface(host: Host, os: ptr, instance: ptr, gipa: ptr) -> u64 { return u64(host.sym(library = "stage", symbol = "surface")) }
-        export fn pump(host: Host, os: ptr, ring: ptr) -> u32 { return 0 }
-        export fn size(os: ptr) -> u64 { return load(u64, os) }
-        export fn close(host: Host, os: ptr) -> u32 { return 0 }
-        export fn last_refresh(host: Host, os: ptr, out: ptr) -> bool {
+        export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]) -> bool { return true }
+        export fn surface(host: Host, os: &[u8; 4096], instance: ptr, gipa: ptr) -> u64? { return u64(host.sym(library = "stage", symbol = "surface")) }
+        export fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool { return false }
+        export fn size(os: [u8; 4096]) -> u64 { return load(u64, os) }
+        export fn close(host: Host, os: &[u8; 4096]) { }
+        export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool {
           let now = host.now_ns()
-          store(u64, out, wrap(now - now % 16666667))
-          store(u64, out + 8, load(u64, os + 8))
-          store(u64, out + 16, load(u64, os + 16))
-          return load(u64, os + 8) != 0
+          out[0] = wrap(now - now % 16666667)
+          out[1] = load(u64, os[8..16])
+          out[2] = load(u64, os[16..24])
+          return out[1] != 0
         }
         """;
 
