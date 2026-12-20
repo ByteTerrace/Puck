@@ -15,6 +15,10 @@ public sealed class Refusal(string code, string message) : Exception($"{code}: {
     public string? Path { get; init; }
     /// <summary>The key the rule misses there, where there is one.</summary>
     public string? Key { get; init; }
+    /// <summary>The byte at which a value is none of its type, and why, for a refusal that tells it in words of its own.</summary>
+    public (int Offset, string Reason)? At { get; init; }
+    /// <summary>The methods that a channel's path takes, where another was asked of it.</summary>
+    public Seq<string>? Allowed { get; init; }
 }
 
 /// <summary>A SHA-256 digest: 32 bytes, compared by value, printed as 64 lowercase hex digits.</summary>
