@@ -123,13 +123,17 @@ fn tiny(data: [u8], out: &[u8; 16]) {
   }
 }
 
-// Two chunks of 16 bytes: each sum mixes one and is crossed with the other.
+// Mixes one chunk of 16 bytes into a sum, and crosses it with the other.
+fn half(sum: u64, one: [u8; 16], other: [u8; 16], under: [u8; 16]) -> u64 {
+  let a = load(u64, one) ^ load(u64, under)
+  let b = load(u64, one[8..]) ^ load(u64, under[8..])
+  return wrap(sum + fold(a = a, b = b)) ^ wrap(load(u64, other) + load(u64, other[8..]))
+}
 fn mix(sums: u64x2, a: [u8; 16], b: [u8; 16], under: [u8; 32]) -> u64x2 {
-  let x = load(u64x2, a)
-  let y = load(u64x2, b)
-  let p = x ^ load(u64x2, under)
-  let q = y ^ load(u64x2, under[16..])
-  return wrap(sums + (fold(a = p.x, b = p.y), fold(a = q.x, b = q.y))) ^ wrap((y.x + y.y, x.x + x.y))
+  return (
+    half(sum = sums.x, one = a, other = b, under = under[0..16]),
+    half(sum = sums.y, one = b, other = a, under = under[16..])
+  )
 }
 
 fn ended(sums: u64x2, count: u64, out: &[u8; 16]) {
