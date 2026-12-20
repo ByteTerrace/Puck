@@ -1132,19 +1132,30 @@ public sealed partial class Checker {
     }
 
     /// <summary>The parameter, or its length, that this function's result ends at.</summary>
-    Expr EndOf(ResultEnd end) => current.Parameters[end.Parameter] is var p && end.Length ? new Read(new Place(p, 1, 1, -1, Ty.U64)) : new Read(Whole(p));
+    Expr EndOf(ResultEnd end) => ReadPlace(current.Parameters[end.Parameter] is var p && end.Length ? new Place(p, 1, 1, -1, Ty.U64) : Whole(p));
 
     /// <summary>Whether what another function promises of its answer is what this one does: the same end, or one before it.</summary>
     bool Passes((int More, Expr End) known) => Proves(known.End, current.End!.Value.More - known.More, EndOf(current.End.Value));
 
-    /// <summary>Asks that what a function gives lies before the end that it says.</summary>
-    bool Ends(Expr value, Span span) {
-        if (current.End is not { } end || Proves(value, end.More, EndOf(end))) {
-            return true;
+    /// <summary>The constant end has already been checked. A parameter can
+    /// supply the other end only where there is at least one value to give.</summary>
+    Expr AtEnd(Expr value, Ty result, Syntax node) {
+        if (value.Type.IsUnknown || current.End is not { } end) return value;
+        var stop = EndOf(end);
+        if (Proves(value, end.More, stop)) return value;
+        var low = result.Domain.Low;
+        var room = Proves(Number(low), end.More, stop);
+        if (room && ShortClamp(Ungroup(node))) {
+            var high = end.More == 0 ? stop : new Operate(Ty.U64, Arith.Sub, Mode.Proved, stop, Number(1)) {
+                Range = new(low, stop.Range.High - 1),
+            };
+            return new Operate(Ty.U64, Arith.Min, Mode.Proved, value, high) { Range = Range.Arith(Arith.Min, value.Range, high.Range) };
         }
         var name = current.Parameters[end.Parameter].Name;
-        Error("R015", span, $"this is not proved to lie {(end.More > 0 ? "before" : "at or before")} {(end.Length ? $"length({name})" : name)}, which '{current.Name}' says of its result; ask with an if first", Stand(span, "0"));
-        return false;
+        var last = (end.Length ? $"length({name})" : name) + (end.More == 0 ? "" : " - 1");
+        var advice = room ? "use clamp(...) or guard the return with if and else" : "the range may be empty, guard the return with if and else first";
+        return Bad("R015", node.Span, $"this result is not proved to fit (proved: {value.Range.Low} to {value.Range.High}, promised: {low} to {last}), {advice}",
+            room ? Stand(node.Span, $"clamp({node.Text})") : current.Result is Ty.Maybe ? Stand(node.Span, "none") : Stand(ResultNode(current.Syntax)!.Value.Span, "u64"));
     }
 
     Statement? Give(Syntax s, Ty result) {
@@ -1168,7 +1179,8 @@ public sealed partial class Checker {
                     return null;
                 }
                 var given = Coerce(answer is null or { Type: Ty.Maybe } ? Bind(node, maybe.Of) : answer, maybe.Of, node.Span);
-                if (given.Type.IsUnknown || !Ends(given, node.Span)) {
+                given = AtEnd(given, maybe.Of, node);
+                if (given.Type.IsUnknown) {
                     return null;
                 }
                 var gives = new Leave(new Build(maybe, maybe.Of is Ty.View ? new[] { given } : [given, Constant(Ty.Bool, 1)]));
@@ -1181,11 +1193,12 @@ public sealed partial class Checker {
             }
             value = Bind(node, result);
             value = value.Type == Ty.None ? Bad("T022", node.Span, "this call gives no value", Stand(node.Span, Zero(result))) : Coerce(value, result, node.Span);
+            value = AtEnd(value, result, node);
         } else if (result != Ty.None && !result.IsUnknown) {
             Error("A007", s.Span, $"'{current.Name}' gives {result}, and this return gives nothing", StandAt(s.Span.End, " " + Zero(result)));
         }
         flow.Dead = true;
-        if (value is { Type.IsUnknown: true } || value is not null && !Ends(value, s.Nodes[^1].Span)) {
+        if (value is { Type.IsUnknown: true }) {
             return null;
         }
         var leave = new Leave(value);

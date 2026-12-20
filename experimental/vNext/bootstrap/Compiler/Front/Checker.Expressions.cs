@@ -139,7 +139,7 @@ public sealed partial class Checker {
                 _ => false,
             },
             Apply a => !Four(a.A),
-            Cast c => !Four(c) && !Four(c.A),
+            Cast c => !Four(c) && !Four(c.A) || c.Type.Pir is { IsInt: true } && c.A.Type.Pir is { IsInt: true },
             _ => true,
         };
         if (quick || where == Where.Shader) return e;
@@ -384,7 +384,7 @@ public sealed partial class Checker {
     static Ty ElementOf(Ty type) => type.Pir is { IsVector: true } v ? new Ty.Plain(v.Element) : type;
 
     /// <summary>A tuple: a vector from numbers and shorter vectors, joined in order.</summary>
-    Expr Tuple(Syntax s, Ty? want) {
+    Expr Tuple(Syntax s, Ty? want, bool clamp = false) {
         if (want is Ty.Record { Name: Given } given) {
             if (s.Nodes.Count != given.Members.Count) {
                 return Bad("T018", s.Span, $"this stage gives {string.Join(", ", given.Members.Select(m => $"{m.Name}: {m.Type}"))}, and here are {s.Nodes.Count} values", Stand(s.Span, $"({string.Join(", ", given.Members.Select(m => Zero(m.Type)))})"));
@@ -407,7 +407,8 @@ public sealed partial class Checker {
         var parts = new List<Expr>();
         var lanes = 0;
         foreach (var n in s.Nodes) {
-            var e = Bind(n, want is Ty.Plain { Limits: not null } ranged ? ranged.Lane : element);
+            var lane = want is Ty.Plain { Limits: not null } ranged ? ranged.Lane : element;
+            var e = clamp ? ClampTo(s, n, lane) : Bind(n, lane);
             if (e.Type.IsUnknown) {
                 return UnknownValue;
             }

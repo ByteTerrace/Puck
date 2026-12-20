@@ -844,12 +844,18 @@ public sealed partial class Checker {
 
     static bool ShortClamp(Syntax s) => s.Kind == SyntaxKind.Invoke && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "clamp" } && ArgumentsOf(s).Count == 1;
 
+    static Syntax Ungroup(Syntax s) {
+        while (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) s = s.Nodes[0];
+        return s;
+    }
+
     Expr ClampTo(Syntax s, Syntax x, Ty? want) {
         if (want is not Ty.Plain p || p.Limits is null && !p.Type.IsInt)
             return Bad("R018", s.Span, "clamp needs bounds from a declared range or a whole-number type, or write clamp(value, low, high)", Stand(s.Span, x.Text));
 
         // A whole literal may be wider than the place that is to receive it.
-        while (x is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) x = x.Nodes[0];
+        x = Ungroup(x);
+        if (p.Type.IsInt && x.Kind == SyntaxKind.Group && Flexible(x)) return Tuple(x, p, clamp: true);
         var value = !p.Type.IsInt ? Bind(x, p.Bare)
             : x.Kind == SyntaxKind.Number ? Number(x, Ty.U128, false)
             : x is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Minus, Nodes: [{ Kind: SyntaxKind.Number } n] } ? Number(n, Ty.I128, true)
@@ -909,7 +915,7 @@ public sealed partial class Checker {
             var laned = low is Literal a && high is Literal b && t.IsVector && a.Lanes.Zip(b.Lanes).All(p => Literals.Value(t.Element, p.First) <= Literals.Value(t.Element, p.Second));
             if (!laned) {
                 return Bad("R006", s.Span, low is Literal && high is Literal ? "clamp's lower bound is above its upper bound" : "clamp's lower bound is not proved at or below its upper bound",
-                    low is Literal && high is Literal ? [Replace(lo.Span, hi.Text), Replace(hi.Span, lo.Text)] : [Replace(s.Span, $"min(max({x.Text}, {lo.Text}), {hi.Text})")]);
+                    !t.IsVector && low is Literal && high is Literal ? [Stand(lo.Span, hi.Text), Stand(hi.Span, lo.Text)] : [Stand(s.Span, $"min(max({x.Text}, {lo.Text}), {hi.Text})")]);
             }
         }
         if (!t.IsFloat && low is Literal && high is Literal && low.Range.High <= value.Range.Low && value.Range.High <= high.Range.Low) return value;
@@ -1038,11 +1044,7 @@ public sealed partial class Checker {
     /// <summary>A conversion by its type's name: <c>u8(x)</c>, <c>fixed64(n)</c>, <c>float32(i)</c>.</summary>
     Expr Conversion(Syntax s, string name, Syntax inner, Mode mode) {
         var scalar = Plains[name].Pir!;
-        if (scalar.IsInt) {
-            var operand = inner;
-            while (operand is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) operand = operand.Nodes[0];
-            if (ShortClamp(operand)) return Bind(operand, new Ty.Plain(scalar));
-        }
+        if (scalar.IsInt && ShortClamp(Ungroup(inner))) return Bind(inner, new Ty.Plain(scalar));
         if (Flexible(inner)) {
             var literal = Bind(inner, new Ty.Plain(scalar));
             return scalar.IsFixed ? Stored(literal) : literal;

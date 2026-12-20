@@ -296,11 +296,11 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
     public Range Join(Range o) => new(BigInteger.Min(Low, o.Low), BigInteger.Max(High, o.High), ExcludesZero && o.ExcludesZero);
     public Range Meet(Range o) => new(BigInteger.Max(Low, o.Low), BigInteger.Min(High, o.High), NotZero || o.NotZero);
 
-    /// <summary>Saturation clamps both ends. A nonzero input can become zero at an unsigned type's lower limit.</summary>
+    /// <summary>A nonzero input can become zero at either end of a declared range.</summary>
     public Range Saturate(Range limits) => new(
         BigInteger.Clamp(Low, limits.Low, limits.High),
         BigInteger.Clamp(High, limits.Low, limits.High),
-        NotZero && (Low >= 0 || limits.Low < 0));
+        NotZero && (Low >= 0 || limits.Low < 0) && (High <= 0 || limits.High > 0));
 
     /// <summary>A product without carries: its highest one stands where the two highest ones come together, so it is zero only where one of them is.</summary>
     public static Range Carryless(Range a, Range b) {
