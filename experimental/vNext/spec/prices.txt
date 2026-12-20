@@ -1,8 +1,8 @@
 Angles.cos                   46.0
-Angles.of                    71.7
+Angles.of                    72.6
 Angles.sin                   46.3
-Angles.sincos                77.4
-Angles.sincos_half           79.1
+Angles.sincos                77.1
+Angles.sincos_half           79.4
 Bits.above                   1.4
 Bits.between                 3.7
 Bits.ceil_power              1.7
@@ -22,7 +22,7 @@ Boots.switches_of            4.6
 Boxes.around                 4.0
 Boxes.around3                6.0
 Boxes.crossed                56.0
-Boxes.crossed3               54.9
+Boxes.crossed3               56.3
 Boxes.cut                    2.9
 Boxes.cut3                   4.6
 Boxes.grown                  4.0
@@ -54,11 +54,11 @@ Chance.hash2                 6.9
 Chance.hash3                 7.4
 Cpu.features                 76.9
 Cpu.lacks                    114.3
-Headings.about               79.7
-Headings.between             202.0
+Headings.about               78.9
+Headings.between             78.6
 Headings.inverse             1.4
-Headings.join                6.9
-Headings.turn                7.4
+Headings.join                6.6
+Headings.turn                7.7
 Identities.before            6.0 + 0.3 each
 Identities.begin_checkpoint  3.4
 Identities.begin_recording   3.4
@@ -68,19 +68,19 @@ Identities.is_recording      7.1
 Identities.is_recording_of   1268.9 + 728.7 each
 Identities.is_world          2515.7 + 1455.6 each
 Identities.world             2506.3 + 1455.6 each
-Noise.slope                  64.3
-Noise.slope3                 148.0
+Noise.slope                  64.0
+Noise.slope3                 146.3
 Noise.value                  65.7
-Noise.value3                 149.1
+Noise.value3                 150.3
 P384.check_signature         16.6
 P384.on_curve                289.4
 P384.verify                  630353.1 + 618.9 each
-Places.inverse               179.1
-Places.join                  302.0
-Places.point_in              180.6
-Places.point_out             178.6
-Places.way_in                33.7
-Places.way_out               28.6
+Places.inverse               32.3
+Places.join                  53.7
+Places.point_in              33.7
+Places.point_out             32.0
+Places.way_in                32.6
+Places.way_out               27.4
 Presents.after               1.4
 Presents.before              1.1
 Presents.half                1.1
@@ -95,11 +95,11 @@ Rates.step                   30.6
 Rates.step2                  55.7
 Rates.step3                  81.1
 Rates.turn                   30.6
-Rotations.about              277.1
-Rotations.between            591.1
+Rotations.about              172.0
+Rotations.between            306.3
 Rotations.inverse            2.0
-Rotations.join               128.6
-Rotations.turn               174.0
+Rotations.join               25.7
+Rotations.turn               27.4
 Sha256.begin                 2.9
 Sha256.by_instruction        11.4 + 36.9 each
 Sha256.by_word               22.3 + 241.7 each
@@ -112,9 +112,9 @@ Sha384.finish                367.4 + 309.5 each
 Sha384.hash                  736.6 + 618.9 each
 Sha384.update                362.6 + 309.6 each
 Sorts.by_key                 848.9 + 15.0 each
-Springs.follow               171.7
-Springs.follow2              190.0
-Springs.follow3              212.0
+Springs.follow               171.1
+Springs.follow2              189.4
+Springs.follow3              210.3
 Texts.follows                6.9 + 0.7 each
 Texts.number                 35.7
 Texts.put                    9.1 + 1.2 each
@@ -126,21 +126,21 @@ Texts.until                  2.3 + 0.3 each
 Texts.word                   2.3
 Texts.written                1.7
 Vectors.cross                5.1
-Vectors.cross3               13.1
+Vectors.cross3               12.9
 Vectors.distance             42.6
-Vectors.distance3            44.0
+Vectors.distance3            43.7
 Vectors.dot                  5.1
 Vectors.dot3                 6.9
 Vectors.dot4                 7.7
 Vectors.magnitude            40.6
-Vectors.magnitude3           41.1
+Vectors.magnitude3           41.4
 Vectors.mix                  10.6
 Vectors.mix3                 14.0
-Vectors.unit                 106.0
-Vectors.unit3                104.3
-Vectors.unit4                105.7
+Vectors.unit                 38.6
+Vectors.unit3                42.9
+Vectors.unit4                52.3
 Vectors.within               6.6
-Vectors.within3              8.3
+Vectors.within3              8.0
 Views.before                 3.4 + 0.3 each
 Views.blank                  10.3 + 1.0 each
 Views.clear                  5.1 + 0.6 each
@@ -161,9 +161,9 @@ Zorder.level3                2.3
 Zorder.next2                 412.6
 Zorder.next3                 410.0
 world cells                  6147.4
-world court                  357.1
+world court                  355.4
 world marks                  7.7
 world moon                   58.6
 world shoal                  177.7
 world slice                  18.6
-world stroll                 415.7
+world stroll                 412.9
