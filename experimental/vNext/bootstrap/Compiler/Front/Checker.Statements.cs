@@ -589,7 +589,7 @@ public sealed partial class Checker {
         if (valueNode is { } v && s.Token(TokenKind.Assign) is not null) {
             alone = v.Span;
             var around = nameless;
-            nameless = type is null && s.Token(TokenKind.Name, 1) is { } called && s.Child(SyntaxKind.Bindings) is null && Flexible(v) ? (called.Span, v) : null;
+            nameless = type is null && s.Token(TokenKind.Name, 1) is { } called && s.Child(SyntaxKind.Bindings) is null && IsBare(v) ? (called.Span, v) : null;
             value = Bind(v, type);
             nameless = around;
             if (type is not null) {

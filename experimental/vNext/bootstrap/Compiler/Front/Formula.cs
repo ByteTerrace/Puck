@@ -214,7 +214,11 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
             bool Idle(Formula x, Formula limit) => limit.Constant && x.Lanes >= limit.Lanes && (op == Arith.Min ? x.AtMost(limit) : limit.AtMost(x));
         }
         var kind = op switch { Arith.Add => Form.Add, Arith.Sub => Form.Sub, Arith.Min => Form.Min, _ => Form.Max };
-        return new Formula(kind, step, Range.Arith(op, a.At(step), b.At(step)), null, a, b).Tight();
+        // What a limit was dropped for is proved lane by lane, so the bounds know as much.
+        var bounds = a.Lanes > 1 && b.Lanes > 1
+            ? Across(a.Lanes, i => Range.Arith(op, Times(a.Lane(i), a.Count(step)), Times(b.Lane(i), b.Count(step))))
+            : Range.Arith(op, a.At(step), b.At(step));
+        return new Formula(kind, step, bounds, null, a, b).Tight();
     }
 
     public Formula Unary(bool abs) {

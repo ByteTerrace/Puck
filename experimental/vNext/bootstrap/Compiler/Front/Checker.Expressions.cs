@@ -247,6 +247,9 @@ public sealed partial class Checker {
     (Span Name, Syntax Value)? nameless;
     Span? untyped;
 
+    /// <summary>Whether an expression is a number or a vector made of bare ones, and not what a comparison of them says.</summary>
+    static bool IsBare(Syntax s) => s.Kind == SyntaxKind.Number ? Flexible(s) : Alike(s)?.All(IsBare) == true;
+
     /// <summary>How many lanes a bare value has.</summary>
     static int LanesOf(Syntax s) => s.Kind switch {
         SyntaxKind.Group when s.Nodes.Count > 1 => s.Nodes.Sum(LanesOf),
@@ -267,7 +270,7 @@ public sealed partial class Checker {
             return likely;
         }
         var at = numbers.FindIndex(n => n.Text.Contains('.')) is >= 0 and var i ? numbers[i] : numbers[0];
-        if (nameless is { } let && numbers.Count > 1 && numbers.TrueForAll(n => let.Value.Span.Start <= n.Span.Start && n.Span.End <= let.Value.Span.End)) {
+        if (nameless is { } let && numbers.Count > 1 && BareNumbers(let.Value).Select(n => n.Span).ToList() is var its && numbers.TrueForAll(n => its.Contains(n.Span))) {
             // One type behind the name settles them all.
             if (untyped != let.Name) {
                 untyped = let.Name;
@@ -508,7 +511,11 @@ public sealed partial class Checker {
                 // What is refused already says none, and the others are not told of it.
                 if (own is { IsUnknown: true }) want = own;
             }
-            element ??= (Ty.Plain)(want is null ? Unsettled(s.Nodes) : InFloats ? Ty.Float32 : Ty.Fixed64);
+            var lone = element is not null ? element : want is null ? Unsettled(s.Nodes) : InFloats ? Ty.Float32 : Ty.Fixed64;
+            if (lone.IsUnknown) {
+                return UnknownValue;
+            }
+            element = (Ty.Plain)lone;
         }
         var parts = new List<Expr>();
         var lanes = 0;
@@ -1195,6 +1202,9 @@ public sealed partial class Checker {
         if (CompareOf(op.Kind) is { } cmp) {
             if (where == Where.Shader && (IsNone(l) || IsNone(r)) && cmp is (Cmp.Eq or Cmp.Ne) && Unwrapped(() => Bind(IsNone(l) ? r : l, null)) is Sampled { Place.Type: Ty.Enum { Optional: true } } asked) {
                 return cmp == Cmp.Ne ? Present(asked) : new Apply(Ty.Bool, UnaryOp.Not, Present(asked));
+            }
+            if ((IsNone(l) || IsNone(r)) && Find("none") is null && Unsaid(IsNone(l) ? r : l)) {
+                return UnknownValue;  // what is asked was refused, and that may have been a T?
             }
             // Two that may be none are compared whole, and so is one with none or with a value.
             var (a, b) = (KeptIn(l) ?? KeptIn(r)) is { } kept ? Unwrapped(() => (Bind(l, kept), Bind(r, kept))) : Unwrapped(() => Pair(l, r, null));
