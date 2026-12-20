@@ -4,13 +4,12 @@ using Puck.Formats;
 
 namespace Puck.Laws;
 
-// Two copies of the game on one store (spec/release.md §4): each replaces the install record, and neither may lose what the other wrote.
+// Concurrent stub updates on one store (spec/release.md §4): neither copy may lose the other's install record updates.
 public static partial class StubLaws {
     static Digest Named(string text) => Digest.Of(Encoding.ASCII.GetBytes(text));
     static Identity Cave(string family, char digit) => new(Named("a federation"), default, family, new string(digit, 32));
 
-    // What another copy writes into the record while this one downloads an update, or while it opens the manifest before it makes
-    // its worlds, is there afterwards: the checkpoint of a game that ended, and the world that copy made first.
+    // Concurrent record updates written during download or manifest fetch must survive this copy's write.
     public static void CopiesRecord() => CopiesRecordAsync().GetAwaiter().GetResult();
 
     static async Task CopiesRecordAsync() {
@@ -30,7 +29,7 @@ public static partial class StubLaws {
             var replay = Run("run", store, "--play", "slice", name);
             var next = Select(store);
             Assert.True(replay.Output.Contains("REL33", StringComparison.Ordinal) && next.Exit == 0 && InstallRecord.Of(store).Sequence == 1,
-                $"a replay cannot install a release with no room for its world: {replay.Output}next launch: {next.Output}");
+                $"replay should refuse release with REL33 when world table is full:\n{replay.Output}\nnext launch: {next.Output}");
         }
         await using (var channel = new TestChannel()) {
             var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
@@ -39,8 +38,8 @@ public static partial class StubLaws {
             var files = InstallRecord.Files(store);
             File.AppendAllText(files[1], "x");
             Says(Run("run", store), 0, "release 1\n", "making a world beside an overlong copy");
-            File.Delete(files[0]); // lose the second write, leaving only the copy flushed first
-            Assert.Equal("slice", InstallRecord.Of(store).Worlds.Single().Of.Family, "the first write repaired the overlong copy");
+            File.Delete(files[0]); // remove copy 0 so only the copy repaired first remains
+            Assert.Equal("slice", InstallRecord.Of(store).Worlds.Single().Of.Family, "first write must repair the overlong copy");
         }
         await using (var channel = new TestChannel()) {
             var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
@@ -53,14 +52,14 @@ public static partial class StubLaws {
             File.WriteAllBytes(file, other.Encode());
             var split = Run("run", store);
             Assert.True(split.Exit == 1 && split.Output.Contains("REL17", StringComparison.Ordinal),
-                $"two different records with the same number give no winner, got {split.Exit}: {split.Output}");
+                $"conflicting records with equal sequence number must fail with REL17, got {split.Exit}: {split.Output}");
             File.WriteAllBytes(file, (other with { Number = old.Number + 1 }).Encode());
             if (OperatingSystem.IsWindows()) {
                 using var held = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
                 held.Lock(16, 1);
                 var ran = Run("run", store);
                 Assert.True(ran.Exit == 1 && ran.Output.Contains("cannot read the install record", StringComparison.Ordinal),
-                    $"a lock inside the newer copy must not start the older checkpoint, got {ran.Exit}: {ran.Output}");
+                    $"locked newer copy must not fall back to older checkpoint, got {ran.Exit}: {ran.Output}");
             }
             Says(Run("run", store), 0, $"11111111 {Hex(theirs.Newer)[..8]}\n", "the readable newer copy wins");
         }
@@ -74,23 +73,23 @@ public static partial class StubLaws {
             };
             Says(await Task.Run(() => Run("run", store)), 0, $"accepted head 2 {second.Name}\nrelease 2\n", "the update");
             var now = InstallRecord.Of(store);
-            Assert.Equal((2ul, second.Name, theirs), (now.Sequence, now.Manifest, now.Worlds.Single()), "the release this copy installed, and the checkpoint the other kept");
+            Assert.Equal((2ul, second.Name, theirs), (now.Sequence, now.Manifest, now.Worlds.Single()), "updated release must preserve checkpoint written by concurrent copy");
         }
-        foreach (var advance in new[] { 1ul, 0ul }) { // another change, or a backup with the same number
+        foreach (var advance in new[] { 1ul, 0ul }) { // concurrent update or same-number backup
             await using var channel = new TestChannel();
             var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
             channel.Release(1, a.Bytes, worlds: [("slice", plan)]);
             var store = StoreAt($"copies-world-{advance}", channel, a);
-            File.Delete(Path.Combine(store, "objects", channel.Head!.Name.ToString()));       // so this copy asks for it, between reading the record and making its world
+            File.Delete(Path.Combine(store, "objects", channel.Head!.Name.ToString()));       // force fetch between reading the record and creating the world
             channel.Requested = path => {
                 if (path.StartsWith("/o/", StringComparison.Ordinal) && InstallRecord.Of(store) is var r) (r with { Number = r.Number + advance, Worlds = new[] { theirs } }).Write(store);
             };
             Says(await Task.Run(() => Run("run", store)), 0, "release 1\n", "the first launch");
-            Assert.Equal(theirs, InstallRecord.Of(store).Worlds.Single(), "the world the other copy made, and its checkpoint");
+            Assert.Equal(theirs, InstallRecord.Of(store).Worlds.Single(), "must preserve world and checkpoint written by concurrent copy");
         }
     }
 
-    // A node that says each world it was given, by its nonce, and the checkpoint it resumes after, eight digits of each, and ends.
+    // Node module that logs the first 8 hex digits of each boot world's nonce and resume checkpoint, then returns 0.
     const string Teller = """
           let n = min(load(u32, boot + 88), 8)
           let line = stack(64)
@@ -112,9 +111,8 @@ public static partial class StubLaws {
           }
         """;
 
-    // The bytes of a record of two worlds, one by one: each changed into its neighbour and then taken out, doubled, or the last one there is. Where one of
-    // the two copies is so, the game goes on as if nothing were wrong. Where both are, nothing starts, no world begins that the record had, nothing is
-    // written, and the player hears that the saves are there and where.
+    // Mutates install-record bytes (flip, delete, duplicate, or truncate): one corrupted copy must succeed seamlessly;
+    // two corrupted copies must fail with REL17, leave the record untouched, and report the saves directory.
     public static void RecordEveryByte() => RecordEveryByteAsync().GetAwaiter().GetResult();
 
     static async Task RecordEveryByteAsync() {
@@ -132,8 +130,8 @@ public static partial class StubLaws {
         var whole = File.ReadAllBytes(InstallRecord.Files(stores.First())[0]);
         var right = string.Join('\n', worlds.Select(w => $"{w.Of.Nonce[..8]} {Hex(w.Newer)[..8]}").Order()) + "\n";
         string Told(Ran ran) => string.Join('\n', ran.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Order()) + "\n";
-        Assert.Equal(right, Told(Run("run", stores.First())), "the record as it is runs both worlds from their checkpoints");
-        // All of the header and the first world, the digest, and one in a hundred of what lies between.
+        Assert.Equal(right, Told(Run("run", stores.First())), "valid record must start both worlds from their checkpoints");
+        // Sample the full header and first world, the trailing digest, and every 101st byte in between.
         var places = Enumerable.Range(0, whole.Length).Where(i => i < InstallRecord.HeaderSize + 240 || i >= whole.Length - 32 || i % 101 == 0);
         var cases = places.SelectMany(i => new (string What, byte[] Bytes)[] {
             ($"byte {i} changed", [.. whole[..i], (byte)(whole[i] ^ 1), .. whole[(i + 1)..]]),
@@ -150,7 +148,7 @@ public static partial class StubLaws {
         }
         bool Refused(Ran ran, string store) => ran.Exit == 1 && ran.Output.StartsWith("refused REL17: ", StringComparison.Ordinal) && ran.Output.Contains($"{store.Replace('\\', '/')}/saves", StringComparison.Ordinal);
         await Parallel.ForEachAsync(cases, new ParallelOptions { MaxDegreeOfParallelism = stores.Count }, (c, _) => {
-            Assert.True(stores.TryTake(out var store), "a store for each");
+            Assert.True(stores.TryTake(out var store), "no free test store available for worker");
             Damage(store!, c.Copies);
             var ran = Run("run", store!.Replace('\\', '/'));
             if (c.Runs ? ran.Exit != 0 || Told(ran) != right : !Refused(ran, store)) wrong.Enqueue($"{c.What}: exit {ran.Exit}: {ran.Output.ReplaceLineEndings(" | ")}");
@@ -158,9 +156,9 @@ public static partial class StubLaws {
             stores.Add(store);
             return ValueTask.CompletedTask;
         });
-        Console.WriteLine($"stub/record-every-byte: {cases.Length} launches over a damaged record of {whole.Length} bytes, {wrong.Count} of them wrong");
-        Assert.True(wrong.IsEmpty, $"{wrong.Count} are wrong, such as {string.Join("; ", wrong.Take(4))}");
-        // The selector stands before the stub, and an install over such a record is no way round it, nor over one that a newer Puck wrote, even in one copy.
+        Console.WriteLine($"stub/record-every-byte: {cases.Length} launches over {whole.Length}-byte record, {wrong.Count} failed");
+        Assert.True(wrong.IsEmpty, $"{wrong.Count} cases failed, first 4: {string.Join("; ", wrong.Take(4))}");
+        // Selector and install must also refuse damaged, missing, or newer-version records without modifying them.
         var last = stores.First().Replace('\\', '/');
         var newer = whole[..^32];
         newer[14]++;
@@ -170,12 +168,12 @@ public static partial class StubLaws {
                 if (copies is null) foreach (var file in InstallRecord.Files(last)) File.Delete(file);
                 else Damage(last, copies);
                 var ran = Select(args);
-                Assert.True(ran.Exit == 1 && ran.Output.Contains($"refused REL17: ", StringComparison.Ordinal) && ran.Output.Contains(says, StringComparison.Ordinal), $"{by} over a record with {what} is refused; exit {ran.Exit}: {ran.Output}");
-                Assert.True(copies is null ? !InstallRecord.Files(last).Any(File.Exists) : Lies(last, copies), $"{by} leaves the record with {what} as it lies there");
+                Assert.True(ran.Exit == 1 && ran.Output.Contains($"refused REL17: ", StringComparison.Ordinal) && ran.Output.Contains(says, StringComparison.Ordinal), $"{by} with {what} record must fail with REL17 mentioning '{says}'; exit {ran.Exit}: {ran.Output}");
+                Assert.True(copies is null ? !InstallRecord.Files(last).Any(File.Exists) : Lies(last, copies), $"{by} must not modify {what} record");
             }
         }
-        // One copy put back is all it takes: both worlds go on from their checkpoints.
+        // Restoring one valid copy allows both worlds to resume.
         Damage(last, [whole, []]);
-        Assert.Equal(right, Told(Run("run", last)), "the launch once a copy of the record is back");
+        Assert.Equal(right, Told(Run("run", last)), "restoring one copy must resume both worlds");
     }
 }

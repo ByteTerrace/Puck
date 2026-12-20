@@ -3,37 +3,37 @@ using Puck.Formats;
 
 namespace Puck.Laws;
 
-// M2 as the charter asks it: 10,000 ticks of a recorded stick, with hot updates on the way, the same on every machine. The world is the
-// slice at 2,520 ticks a second, so that the node, which runs a world no faster than its plan says, plays three minutes in four seconds.
+// Replays 10,000 recorded stick ticks through the headless stub and node with three hot updates.
+// Uses worlds/slice at 2,520 ticks/s (~4 s real time) so rate limiting finishes quickly.
 public static class M2Replay {
     public const int Ticks = 10_000;
-    // The SHA-256 of pos, vel and spin (five raw i64, the spin 0 before the slice has one) after each of the ticks. It was worked out apart
-    // from the engine, in Python's whole numbers from spec/arithmetic.md and the slice's text (2026-12-19), so every machine is held to the
-    // same right answer, and to no other machine's. Only another stick, another edit or another rule of the slice changes it.
+    // SHA-256 of (pos, vel, spin) as five raw i64 values per tick (spin = 0 before the spin field is added),
+    // computed independently in Python integer arithmetic from spec/arithmetic.md and worlds/slice/slice.puck (2026-12-19).
+    // Changes only if the stick recording, hot updates, or slice rules change.
     const string Right = "ba32fd13984f1af22cc3e2a46eb9fbcf3e2d116bd7693834e5fbea2d0bd1b4d9";
-    // The slice and its three updates, each composed after the one before, and the tick each begins at.
+    // Initial slice plan and three hot updates, composed sequentially, with activation ticks.
     static readonly Lazy<(Compiled Compiled, NodeLaws.Leg Leg)[]> Worlds = new(() => {
         var session = new Session();
         (Compiled, NodeLaws.Leg) Made(ulong from, string text, string accel, int? ticksPerTurn) {
             var c = session.Compile([new Source("slice.puck", text), Slices.Pads], true);
-            Assert.True(c.Succeeded, $"the world from tick {from} composes:\n{string.Join("\n", c.Diagnostics)}");
+            Assert.True(c.Succeeded, $"slice plan for tick {from} failed to compose:\n{string.Join("\n", c.Diagnostics)}");
             session.Accept(c.Worlds.Single());
             return (c, new(from, c.Worlds.Single(), accel) { TicksPerTurn = ticksPerTurn });
         }
         static string Edit(string text, string from, string to) {
-            Assert.True(text.Split(from).Length == 2, $"the slice has '{from}' once");
+            Assert.True(text.Split(from).Length == 2, $"expected '{from}' to appear exactly once in slice source");
             return text.Replace(from, to, StringComparison.Ordinal);
         }
         var first = Edit(Edit(Slices.Text, "rate 60", "rate 2520"), "cpu 64 KiB", "cpu 1 MiB");
         var constant = Edit(first, "accel: fixed64 = 0.004", "accel: fixed64 = 0.006");
-        // The layout grows a field, which the composer's migration gives its default, and the tick turns it.
+        // Add the spin state field so automatic migration populates its default value.
         var spin = Edit(Edit(constant, "  vel: fixed64x2 = (0, 0)\n", "  vel: fixed64x2 = (0, 0)\n  spin: fixed64 = 0.25\n"), "  pos = clamp(pos + vel, (-1, -1), (1, 1))\n", "  pos = clamp(pos + vel, (-1, -1), (1, 1))\n  spin = spin + steer.dir.x * 0.01\n");
         var last = Edit(spin, "accel: fixed64 = 0.006", "accel: fixed64 = 0.002");
         return [Made(0, first, "0.004", null), Made(2501, constant, "0.006", null), Made(5001, spin, "0.006", 100), Made(7501, last, "0.002", 100)];
     });
 
-    // What a hand does with a stick, from PCG32 (spec/arithmetic.md §4): it goes to a place in 6 to 30 ticks, stays there for up to 90, and
-    // every fourth time lets go. Integers alone, so the recording is one everywhere.
+    // Generates 10,000 stick inputs using PCG32 (spec/arithmetic.md §4): moves in 6..=30 ticks, holds up to 90,
+    // and releases every fourth gesture. Uses integers only for cross-platform determinism.
     static Recording Stick() {
         var g = Pcg32.Seed(0x7075636B, 2);
         var inputs = new List<TickInput>();
@@ -51,12 +51,12 @@ public static class M2Replay {
         return new Recording(Slice.Of, inputs.ToArray());
     }
 
-    // The recording played through the real stub and node, with no display, and the three updates scheduled: every tick's chain and state
-    // are the model's, and the model's state after every tick is the right one.
+    // Plays the recording through the stub and headless node with scheduled hot updates and checks every tick's
+    // chain/state hashes against NodeLaws.Model and the precomputed Python digest.
     public static void Replay() {
         var worlds = Worlds.Value;
         var legs = worlds.Select(w => w.Leg).ToArray();
-        Assert.True(legs[2].World.Plan.ArenaDigest != legs[1].World.Plan.ArenaDigest, "the middle update changes the layout, so the state migrates");
+        Assert.True(legs[2].World.Plan.ArenaDigest != legs[1].World.Plan.ArenaDigest, "update at tick 5001 must change arena layout to trigger migration");
         var (node, product) = MappedModules.Headless.Value;
         using var store = new StoreDirectory();
         store.Put(node.Products.Concat(worlds.SelectMany(w => w.Compiled.Products)));
@@ -69,15 +69,15 @@ public static class M2Replay {
         var model = NodeLaws.Model(Slice.World, recording, legs);
         var values = new ByteWriter();
         foreach (var v in model.SelectMany(t => t.Values)) values.U64((ulong)v);
-        Assert.Equal(Right, Digest.Of(values.ToArray()).ToString(), "the state after every tick, worked out apart from the engine");
+        Assert.Equal(Right, Digest.Of(values.ToArray()).ToString(), "digest of per-tick state values against independent Python reference");
         Same([.. model.Select(t => $"world slice {id}: tick {t.Tick} chain {t.Chain} state {t.State}")], lines, said);
     }
 
-    // A replay's tick lines are the model's, every one in order and none missing; said is what the program gave beside them.
+    // Verifies that actual replay tick lines match the model line by line with no omissions.
     internal static void Same(IReadOnlyList<string> model, IReadOnlyList<string> lines, string said) {
         for (var i = 0; i < Math.Min(model.Count, lines.Count); i++) {
-            Assert.True(lines[i] == model[i], $"tick line {i + 1} is the model's: got '{lines[i]}', the model has '{model[i]}'");
+            Assert.True(lines[i] == model[i], $"tick {i + 1} mismatch: got '{lines[i]}', expected '{model[i]}'");
         }
-        Assert.True(lines.Count == model.Count, $"every tick of the replay, none missing: {lines.Count} lines of {model.Count}; it said: {said}");
+        Assert.True(lines.Count == model.Count, $"replay tick count mismatch: got {lines.Count}, expected {model.Count}; extra output: {said}");
     }
 }

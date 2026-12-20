@@ -27,7 +27,7 @@ public static partial class StubLaws {
 
     static string Link(string directory, string name, string[] args) {
         var path = Path.Combine(Fresh(directory), Windows ? name + ".exe" : name);
-        Assert.Equal(0, Compiler.Program.Main(["link", .. args, "--out", path]), $"puckc link of {name}");
+        Assert.Equal(0, Compiler.Program.Main(["link", .. args, "--out", path]), $"puckc link failed for {name}");
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return path;
     }
@@ -54,7 +54,7 @@ public static partial class StubLaws {
 
     static void Says(Ran ran, int exit, string output, string what) {
         Assert.Equal(output, ran.Output, what);
-        Assert.Equal(exit, ran.Exit, $"{what}: the exit code");
+        Assert.Equal(exit, ran.Exit, $"{what}: exit code");
     }
 
     static string Hex(Digest d) => d.ToString();
@@ -75,7 +75,7 @@ public static partial class StubLaws {
 
     internal static readonly LayoutDescriptor Empty = new(LayoutRule.State, new StructType());
 
-    // A node plan: entry block 1 at arena offset 64 runs code entry 0's export run.
+    // Builds a node plan where entry block 1 at arena offset 64 executes code entry 0's run export.
     internal static Plan NodePlan(Seq<CodeEntry> code, uint runOrdinal, PlanOs os) {
         var blocks = new Block[] {
             new("_world", Seq<string>.Empty, Empty.Hash, 0, 0, Block.None, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
@@ -90,7 +90,7 @@ public static partial class StubLaws {
             Seq<Seat>.Empty, Seq<Port>.Empty, Seq<PlanExport>.Empty, Seq<MigrationEntry>.Empty, 0, Seq<Copy>.Empty, Seq<TargetProgram>.Empty, budget);
     }
 
-    // A world plan of two code entries whose instances name them crosswise: instance 1 is entry 1, instance 2 entry 0.
+    // Builds a world plan with crossed code indices (instance 1 uses entry 1, instance 2 uses entry 0).
     internal static byte[] WorldPlan(byte[] imageA, byte[] imageB) {
         var blocks = new Block[] {
             new("_world", Seq<string>.Empty, Empty.Hash, 0, 0, Block.None, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),

@@ -9,7 +9,7 @@ using Puck.Formats;
 
 namespace Puck.Laws;
 
-// A loopback channel that lets the other copy update the store during a request.
+// Loopback HTTP channel server with a request hook so laws can inject concurrent store updates.
 sealed class TestChannel : IAsyncDisposable {
     readonly TcpListener listener = new(IPAddress.Loopback, 0);
     readonly CancellationTokenSource ended = new();
@@ -33,7 +33,7 @@ sealed class TestChannel : IAsyncDisposable {
         objects[name.ToString()] = bytes;
     }
 
-    // Release k: a node whose run is given (it says "release k" when none is), this machine's stub, and the worlds given.
+    // Publishes release k containing the stub, a node running run (defaulting to logging "release k"), and optional worlds.
     public Manifest Release(int k, byte[] stub, string? run = null, (string Family, byte[] Plan)[]? worlds = null) {
         run ??= $"  host.log(text = \"release {k}\", length = {($"release {k}").Length})\n  return 0";
         var image = StubLaws.ImageOf(StubLaws.Compile($"raw module Rel{k}\nexport fn run(host: Host, arena: ptr, boot: ptr) -> u32 {{\n{run}\n}}\n"), $"Rel{k}");
@@ -80,7 +80,7 @@ sealed class TestChannel : IAsyncDisposable {
                     await Respond(stream, 404, []);
                 }
             } catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or ObjectDisposedException) {
-                // The stub went away, or the law ended: either is the law's to judge.
+                // Expected when the client closes early or the test disposes the channel.
             }
         }
     }
@@ -99,7 +99,7 @@ sealed class TestChannel : IAsyncDisposable {
 }
 
 public static class Releases {
-    // Public test scalars (spec/release.md, example of a signing input).
+    // Public deterministic test keys matching spec/release.md signing examples.
     public static byte[] RootSecret { get; } = TestKey("puck.test.root");
     public static byte[] SignerSecret { get; } = TestKey("puck.test.signer");
     public static string Root { get; } = Signatures.PublicKey(RootSecret);
