@@ -641,6 +641,11 @@ public sealed partial class Checker {
                     low is Literal && high is Literal ? [Replace(lo.Span, hi.Text), Replace(hi.Span, lo.Text)] : [Replace(s.Span, $"min(max({x.Text}, {lo.Text}), {hi.Text})")]);
             }
         }
+        if (where == Where.Constant && !t.IsFloat && value is Literal v && low is Literal l && high is Literal h) {
+            BigInteger At(Literal x, int i) => Literals.Value(t.Element, x.Lanes[i]);
+            var values = Enumerable.Range(0, t.Lanes).Select(i => BigInteger.Clamp(At(v, i), At(l, i), At(h, i))).ToArray();
+            return new Literal(value.Type, values.Select(n => Literals.Bits(t.Element, n)).ToArray()) { Range = new(values.Min(), values.Max()) };
+        }
         var limited = new Limit(value.Type, value, low, high);
         return t.IsFloat ? limited : limited with { Range = Range.Arith(Arith.Min, Range.Arith(Arith.Max, value.Range, low.Range), high.Range) };
     }

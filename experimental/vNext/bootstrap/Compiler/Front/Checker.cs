@@ -728,16 +728,23 @@ public sealed partial class Checker {
                 return Ty.Unknown;
             }
             var lane = p.Lane;
-            if (ConstantExpression(first, lane, "a range end") is not Literal { Type.IsUnknown: false } low
-                || ConstantExpression(last, lane, "a range end") is not Literal { Type.IsUnknown: false } high) return Ty.Unknown;
+            if (ConstantExpression(first, lane, "a range end") is not Literal { Type.IsUnknown: false } low) return Ty.Unknown;
             var open = s.Token(TokenKind.Range);
-            var limits = new Bounds(low.Range.Low, high.Range.High - (open is null ? 0 : 1));
+            // An exclusive sentinel such as 256 for u8 or 2 for unit64 never has to fit in a lane.
+            var past = lane.Domain.High + 1;
+            var scale = p.Type.IsFixed ? Formats.Fixed.Scale(p.Type.Kind) : 1;
+            var high = lane.Domain.High;
+            if (open is null || last.Kind != SyntaxKind.Number || !BigInteger.TryParse(last.Text, out var n) || n * scale != past) {
+                if (ConstantExpression(last, lane, "a range end") is not Literal { Type.IsUnknown: false } end) return Ty.Unknown;
+                high = end.Range.High - (open is null ? 0 : 1);
+            }
+            var limits = new Bounds(low.Range.Low, high);
             if (limits.Low > limits.High) {
                 Error("R015", s.Span, "this range contains no numbers", open is { } dots && limits.Low == limits.High + 1 ? Insert(dots.End, "=") : Stand(s.Span, baseType.Text));
                 return Ty.Unknown;
             }
             var ranged = p with { Limits = limits };
-            if (open is { } at) openEnds[ranged] = at.End;
+            if (open is { } at && high < lane.Domain.High) openEnds[ranged] = at.End;
             return ranged;
         }
         if (Viewed(s, false) is { } view) {

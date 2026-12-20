@@ -107,9 +107,14 @@ public sealed partial class Checker {
         var lines = symbol.Fields.Select(f => {
             if (!f.Variable.Type.InPlace) return $"  {f.Variable.Name} = {Carried(f, symbol, previous)}";
             var old = previous.Root.Fields.FirstOrDefault(x => x.Key == f.Variable.Name || f.Was.Contains(x.Key));
-            return f.Variable.Type is Ty.Array a && old?.Type is ArrayType b && !a.Element.InPlace && Same(Ty.FromLayout(b.Element), a.Element)
-                ? $"  for i in 0..{Math.Min(a.Count, b.Count)} {{ {f.Variable.Name}[i] = old.{old.Key}[i] }}"
-                : $"  // Set any elements of {f.Variable.Name} that cannot be carried over.";
+            if (f.Variable.Type is Ty.Array a && old?.Type is ArrayType b && !a.Element.InPlace) {
+                var from = Ty.FromLayout(b.Element);
+                var read = $"old.{old.Key}[i]";
+                if (a.Element is Ty.Plain p && p.Type == from.Pir && !from.Domain.Within(p.Domain)) read = p.Clamp(read);
+                if (Same(from, a.Element) || a.Element is Ty.Plain plain && plain.Type == from.Pir)
+                    return $"  for i in 0..{Math.Min(a.Count, b.Count)} {{ {f.Variable.Name}[i] = {read} }}";
+            }
+            return $"  // Set any elements of {f.Variable.Name} that cannot be carried over.";
         });
         return new Edit(Span.At(after.Span.End), "\nmigrate {\n" + string.Join('\n', lines) + "\n}\n", StandIn: true);
     }
