@@ -6,7 +6,7 @@ through the [Os](../os/os.puck) interface.
 | Module | What it does | Who calls it |
 |---|---|---|
 | [`gpu`](gpu.puck) | the frame session: open, pace, begin a frame, present it, close; its `Block` holds the others' | the platform thread opens and closes, the frame thread the rest |
-| [`device`](device.puck) | the instance, the device with its commands, what the two and the surface can do, and the format | the platform opens and closes it. Only the worker can replace a lost surface |
+| [`device`](device.puck) | the instance, the device (discrete before integrated, virtual, other) with its commands, what the two and the surface can do, and the format | the platform opens and closes it. Only the worker can replace a lost surface |
 | [`swapchains`](swapchains.puck) | built and retired, handed over at a frame boundary | the swapchain worker (`work`), the frame thread's side of the handover, the platform thread (`resized`) |
 | [`pacer`](pacer.puck) | when each frame starts, from times alone: it imports nothing | the frame thread |
 | [`drawing`](drawing.puck) | a frame program's pipelines (`prepare`) and its recording into a view (`execute`) | the worker prepares, the frame thread executes |
