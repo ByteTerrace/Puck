@@ -935,7 +935,7 @@ public sealed partial class Checker {
                 Error("R009", parts[2].Span, $"this loop runs {least} times or more, which is past its bound", Replace(parts[2].Span, $"{trips}"));
                 return null;
             }
-        } else if (trips > 1 << 20) {
+        } else if (trips > 1 << 20 && !(IsLength(parts[1]) && trips <= uint.MaxValue)) {  // a view's length is known where it is made
             Error("R009", parts[1].Span, $"this loop is proved only to run at most {trips} times; state the most it runs, with 'bound'", StandAt(parts[1].Span.End, " bound 1024"));
             return null;
         } else {

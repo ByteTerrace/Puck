@@ -7,6 +7,10 @@ namespace Puck.Compiler.X64;
 public sealed record FunctionCode(string Name, byte[] Code, List<Fixup> Fixups, byte[]? Unwind, int FrameBytes, IReadOnlyList<string> Callees) {
     /// <summary>Where each <c>ret</c> after the frame is taken down lies: what an unwinder needs past the prologue.</summary>
     public IReadOnlyList<int> Epilogues { get; init; } = [];
+    /// <summary>Where each loop starts, and its turns at most.</summary>
+    public IReadOnlyList<(int At, ulong Turns)> Loops { get; init; } = [];
+    /// <summary>From where on the code is that of a statement, by where that starts in the source.</summary>
+    public IReadOnlyList<(int At, int Statement)> Lines { get; init; } = [];
 }
 
 /// <summary>
@@ -67,7 +71,7 @@ public sealed class Frame(Assembler a) {
             var again = a.NewLabel();
             a.Address(Gpr.R11, new Mem(Gpr.Rsp, -pages * Page));
             a.Move(Gpr.Rax, Gpr.Rsp);
-            a.Bind(again);
+            a.Bind(again, (ulong)pages);
             a.Arith(Alu.Sub, Gpr.Rax, Page);
             a.Touch(new Mem(Gpr.Rax, 0));
             a.Arith(Alu.Cmp, Gpr.Rax, Gpr.R11);
@@ -224,6 +228,7 @@ public sealed partial class Emitter {
     readonly bool framed;
     readonly Frame prologue;
     readonly List<int> epilogues = [];
+    readonly List<(int At, int Statement)> lines = [];
     /// <summary>The operation being made, whose uses hold the registers of its memory operand.</summary>
     Operation now = null!;
     /// <summary>The processor multiplies and divides through rdx, so it is scratch there, and elsewhere a value may live in it.</summary>
@@ -268,6 +273,7 @@ public sealed partial class Emitter {
                 continue;
             }
             var o = f.Operations[i];
+            lines.Add((a.Position, o.At));
             if (o.Code == Code.Jump) {
                 if (!Follows(i, o.Number)) {
                     a.Jump(labels[o.Number]);
@@ -287,7 +293,9 @@ public sealed partial class Emitter {
             c();
         }
         var (code, fixups, place) = a.Finish();
-        return new FunctionCode(f.Name, code, fixups, framed ? prologue.Unwind(place) : null, framed ? 16 + 8 * homes.Saved.Length + frame : 8, callees) { Epilogues = [.. epilogues.Select(place)] };
+        return new FunctionCode(f.Name, code, fixups, framed ? prologue.Unwind(place) : null, framed ? 16 + 8 * homes.Saved.Length + frame : 8, callees) {
+            Epilogues = [.. epilogues.Select(place)], Loops = a.Loops, Lines = [.. lines.Where(l => l.Statement > 0).Select(l => (place(l.At), l.Statement))],
+        };
     }
 
     /// <summary>Whether an operation is made of no instruction: a label, or moves between registers that became one.</summary>
@@ -500,7 +508,7 @@ public sealed partial class Emitter {
                 if (o.Loops) {
                     a.Align();
                 }
-                a.Bind(labels[o.Number]);
+                a.Bind(labels[o.Number], o.Turns);
                 break;
             case Code.JumpUnless:
                 JumpUnless(o);
@@ -719,7 +727,7 @@ public sealed partial class Emitter {
             var again = a.NewLabel();
             a.Address(R10, at);
             a.Address(R11, at with { Disp = at.Disp + bytes });
-            a.Bind(again);
+            a.Bind(again, (ulong)bytes / 16);
             a.StoreAll(new Mem(R10, 0), Xmm.X15);
             a.Arith(Alu.Add, R10, 16);
             a.Arith(Alu.Cmp, R10, R11);
