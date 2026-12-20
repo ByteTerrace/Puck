@@ -669,6 +669,12 @@ public sealed partial class Lowering {
                         if (o.Op is Arith.Div or Arith.Rem && t.IsSigned && (o.B.Range.Low <= -1 && o.B.Range.High >= -1 || o.Op == Arith.Rem && o.A.Range.Low >= 0)) {
                             a = Proved(a, o.A, true);
                         }
+                        // Where it is the two together that keep within the ends, and not each by itself, the back end could not see it.
+                        if (!sooner && t.Kind == Kind.Fixed64 && o.Op == Arith.Sub && a.Type == b.Type && o.Exact is { } plan && Range.Of(t.Element) is var full
+                            && !Range.Arith(o.Op, o.A.Range, o.B.Range).Within(full) && plan.Rounded(Formats.Fixed.Scale(t.Kind)).Within(full)) {
+                            var words = PType.Vec(Kind.I64, t.Lanes);
+                            return [As(Proved(Emit(v => new Binary(v, o.Op, Mode.Wrap, As(a, words, ConvertOp.Raw), As(b, words, ConvertOp.Raw)), "apart", words), o, true), t, ConvertOp.Raw)];
+                        }
                         if (o.Mode == Mode.Sat || t.IsFixed && o.Op is Arith.Add or Arith.Sub or Arith.Mul) {
                             (a, b) = (Proved(a, o.A, false), Proved(b, o.B, false));
                         }
