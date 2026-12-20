@@ -30,7 +30,7 @@ public abstract record Ty {
         _ => HasZero,
     };
     /// <summary>Whether zeros are one of its values, so that a room of them is one: of an enum too, what its name for 0 holds.</summary>
-    bool HasZero => this switch {
+    internal bool HasZero => this switch {
         Plain { Limits: not null } => !Domain.ExcludesZero,
         Record r => r.Members.All(m => m.Type.HasZero),
         Array a => a.Element.HasZero,
@@ -72,7 +72,7 @@ public abstract record Ty {
 
     /// <summary>A struct's member. Its name is its identity in state that outlives an edit (spec/layout.md §5).</summary>
     public sealed record Member(string Name, Ty Type, Seq<string> Was) {
-        /// <summary>What it begins as, leaf by leaf, where the struct says so.</summary>
+        /// <summary>What it begins as, leaf by leaf, where the struct says so; of an array, what one element does that they all begin as, or each in order.</summary>
         public Seq<Seq<UInt128>>? Start { get; init; }
     }
 
@@ -168,7 +168,7 @@ public abstract record Ty {
     };
 
     /// <summary>Whether a name of an enum can hold it, or a <c>T?</c> be it.</summary>
-    public bool IsKept => !InPlace && !HoldsView && !IsPlace && this is not Maybe && !Parts.Any(l => l.IsFloat || l.Kind == Kind.Ptr);
+    public bool IsKept => !InPlace && !HoldsView && !IsPlace && this is not (Maybe or Table) && !Parts.Any(l => l.IsFloat || l.Kind == Kind.Ptr);
 
     /// <summary>Whether a seat can give it: a struct without arrays that is zeros at rest, or places for several, <c>[T?; n]</c>, of which one is none while nobody sits there.</summary>
     public bool IsSeat => this is Record ? IsKept && CanStart && !BeginsApart : this is Array { Element: Enum { Optional: true, Some.Of: Record } };

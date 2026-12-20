@@ -97,7 +97,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                     foreach (var (m, type) in r.Members.Zip(members)) {
                         WriteNames(table.Str(m.Name).U32(type), m.Was);
                         if (begins) {
-                            table.U8(m.Start is null ? 0 : 1);
+                            table.U8(m.Start is not { } said ? 0 : m.Type is Ty.Array a2 && said.Count > a2.Flat.Element.Leaves.Count() ? 2 : 1);  // of an array, 1 is one element for all
                             foreach (var lane in (m.Start ?? Seq<Seq<UInt128>>.Empty).SelectMany(l => l)) {
                                 table.U64((ulong)lane).U64((ulong)(lane >> 64));
                             }
@@ -274,8 +274,9 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 var members = new List<Ty.Member>();
                 for (var n = r.U32("member count"); n > 0; n--) {
                     var member = new Ty.Member(r.Str("member's name", "PLN99"), At(ref r, table), ReadNames(ref r));
-                    if (form == 10 && r.U8("whether a member has a default") == 1) {
-                        member = member with { Start = ReadLeaves(ref r, member.Type) };
+                    if (form == 10 && r.U8("whether a member has a default") is > 0 and var said) {
+                        var of = member.Type as Ty.Array;
+                        member = member with { Start = ReadLeaves(ref r, of?.Flat.Element ?? member.Type, said == 2 ? of?.Flat.Count ?? 1 : 1) };
                     }
                     members.Add(member);
                 }
@@ -297,10 +298,10 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         }
     }
 
-    /// <summary>A value of a type, leaf by leaf.</summary>
-    static Seq<Seq<UInt128>> ReadLeaves(ref ByteReader r, Ty type) {
+    /// <summary>Values of a type, leaf by leaf.</summary>
+    static Seq<Seq<UInt128>> ReadLeaves(ref ByteReader r, Ty type, int count = 1) {
         var leaves = new List<Seq<UInt128>>();
-        foreach (var leaf in type.Leaves) {
+        foreach (var leaf in Enumerable.Repeat(type.Leaves.ToArray(), count).SelectMany(l => l)) {
             var lanes = new UInt128[leaf.Lanes];
             for (var k = 0; k < lanes.Length; k++) {
                 var low = r.U64("a default");
