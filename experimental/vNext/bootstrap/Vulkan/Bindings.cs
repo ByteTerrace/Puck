@@ -244,8 +244,8 @@ public sealed class Bindings {
             var notes = new List<string>();
             var members = registry.Members(name).Select(m => {
                 var type = MemberType(m, out var note);
-                // What a driver fills may have a number that no name here has.
-                if (m.Pointers == 0 && m.Count is null && registry.Returned(name) && IsScalar(m.Type) && registry.Category(m.Type) == "enum" && !registry.IsBits(m.Type)) {
+                // What a driver fills may have a number that no name here has. What we write into it, its sType, the registry gives.
+                if (m.Values is null && m.Pointers == 0 && m.Count is null && registry.Returned(name) && IsScalar(m.Type) && registry.Category(m.Type) == "enum" && !registry.IsBits(m.Type)) {
                     type = "i32";
                 }
                 if (note.Length > 0) {
@@ -301,7 +301,7 @@ public sealed class Bindings {
             var (result, parameters) = registry.Command(name);
             s.Append($"  fn {name}({string.Join(", ", parameters.Select(p => $"{Word(p.Name)}: {ParameterType(p)}"))}){(result == Outcome ? " -> i32" : Gives(result))}\n");
         }
-        s.Append("}\n\n/// What a command gives. A number that has no name here is an error that nobody tells from the others.\nfn known(n: i32) -> Result { return Result(n) else .error_unknown }\n");
+        s.Append("}\n\n// What a command gives. A number that has no name here is an error that nobody tells from the others.\nfn known(n: i32) -> Result { return Result(n) else .error_unknown }\n");
         s.Append("\n/// An instance, and what gives its commands.\nexport struct Instance { handle: ptr getInstanceProcAddr: ptr }\n\n// Each command of an instance is looked up as it is called: they run at open, at close and when a swapchain is built.\n\n");
         foreach (var name in Listed("instance")) {
             var (result, parameters) = registry.Command(name);

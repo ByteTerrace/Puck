@@ -78,7 +78,7 @@ Each type record begins with `u8 kind` and three zero bytes except for kind 26 (
   In form 2 each live entry goes on with `u32 type` of what the name holds, or 0xFFFFFFFF. A type is followed by `u32` 1 where what it holds may be left out, `u32 length` and the bytes that it begins as, with length 0 for zeros. Then come `u16 bare_count, str bare[]`, those of `was` that are meant without what they held (`LAY06` for another). A list without types has form 2 only where an entry has a bare name.
 
 Start with a zero block. Default runs give the sorted maximal stretches of nonzero bytes inside it (`LAY12`).
-An array of more than one element, all alike and not all zero, has its first element's runs, with a count and a stride. Arrays of arrays count as one array. An array inside such an
+An array of more than one element, all alike and not all zero, has its first element's runs, with a count and a stride, and a run before it ends where it begins. Arrays of arrays count as one array. An array inside such an
 element is written as it lies there.
 State defaults must pass §8 with streams zero. Genesis seeds them by path (`arithmetic.md` §4).
 For canonical bytes (`LAY99`), visit fields in declaration order and emit each structurally distinct type on its

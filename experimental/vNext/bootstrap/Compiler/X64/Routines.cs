@@ -4,7 +4,7 @@ using Puck.Pir;
 namespace Puck.Compiler.X64;
 
 /// <summary>
-/// What a 128-bit operation calls. The division is the processor's own, 128 bits by 64: twice for a divisor of one word, and
+/// What a 128-bit operation calls. The division is the processor's own, 128 bits by 64: once or twice for a divisor of one word, and
 /// once for a longer one, whose estimate is then at most one too small (Warren, <i>Hacker's Delight</i>, 2nd ed., §9-5;
 /// compiler-rt's <c>__udivmodti4</c> has the same shape). The rest is PIR, compiled like any function.
 /// </summary>
@@ -32,10 +32,20 @@ public static class Routines {
     static byte[] MakeDivide() {
         var a = new Assembler();
         const Gpr Rax = Gpr.Rax, Rdx = Gpr.Rdx, Rcx = Gpr.Rcx, Rsi = Gpr.Rsi, Rdi = Gpr.Rdi, R8 = Gpr.R8, R9 = Gpr.R9, R10 = Gpr.R10, R11 = Gpr.R11;
-        var two = a.NewLabel();
+        var (two, more) = (a.NewLabel(), a.NewLabel());
         a.Move(R8, Rdx);
         a.Test(Rcx, Rcx);
         a.Jump(Cc.NotEqual, two);
+        a.Arith(Alu.Cmp, Rsi, R8);
+        a.Jump(Cc.AboveEqual, more);
+        a.Move(Rax, Rdi);                                              // one word is the whole quotient
+        a.Move(Rdx, Rsi);
+        a.Divide(R8, false);
+        a.Move(R8, Rdx);
+        a.Zero(R9);
+        a.Zero(Rdx);
+        a.Return();
+        a.Bind(more);
         a.Move(Rax, Rsi);
         a.Zero(Rdx);
         a.Divide(R8, false);
@@ -111,26 +121,6 @@ public static class Routines {
 
     const string Text = $$"""
         module wide
-
-        fn @div_i128(%a: i128, %b: i128) -> (i128) effect pure {
-        {{Magnitudes}}
-          %d = prove %bu, 1, {{Most}}
-          %q = div %au, %d
-          %s = wrap i128, %q
-          %m = sub.wrap %zero, %s
-          %r = select %other, %m, %s
-          return %r
-        }
-
-        fn @rem_i128(%a: i128, %b: i128) -> (i128) effect pure {
-        {{Magnitudes}}
-          %d = prove %bu, 1, {{Most}}
-          %q = rem %au, %d
-          %s = wrap i128, %q
-          %m = sub.wrap %zero, %s
-          %r = select %an, %m, %s
-          return %r
-        }
 
         # Exact unless both high words count, or what they make across does not fit the high word, or the sum passes the top.
         fn @mul_sat_u128(%a: u128, %b: u128) -> (u128) effect pure {

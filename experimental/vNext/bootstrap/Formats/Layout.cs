@@ -577,7 +577,7 @@ static class LayoutCodec {
                 (len, times, stride) = (len & int.MaxValue, r.U32("default run's count"), r.U32("default run's stride"));
             }
             var run = r.Bytes(len, "default run bytes");
-            var canonical = len > 0 && at >= 0 && times > 0 && (stride == 0 ? times == 1 : times > 1 && len <= stride) && at + ((long)(times - 1) * stride) + len <= size && run.IndexOf((byte)0) < 0 && at > end;
+            var canonical = len > 0 && at >= 0 && times > 0 && (stride == 0 ? times == 1 : times > 1 && len <= stride) && at + ((long)(times - 1) * stride) + len <= size && run.IndexOf((byte)0) < 0 && (at > end || at == end && times > 1);  // a run ends where an array of alike elements begins
             Require.That(canonical, "LAY12", $"default run at {at} is not canonical (runs are maximal stretches of non-zero bytes, sorted, inside the block); rewrite it with the descriptor writer");
             for (var i = 0u; i < times; i++) {
                 run.CopyTo(image.AsSpan((int)(at + (i * stride))));

@@ -192,6 +192,9 @@ static class Joins {
                 } else {
                     ops[at] = new Operation(Code.Moves, [.. kept.Select(k => o.Defines[k])], [.. kept.Select(k => o.Uses[k])]);
                 }
+            } else if (o.Code == Code.Divide && o.Defines.Any(d => uses[d] > 0)) {
+                var read = o.Defines.Where(d => uses[d] > 0).ToArray();
+                ops[at] = new Operation(Code.Divide, read, o.Uses) { Kind = o.Kind, Mode = o.Mode, At = o.At, Number = Enumerable.Range(0, o.Defines.Length).Where(k => uses[o.Defines[k]] == 0).Sum(k => 1 << k) };
             } else if (o.Defines.All(d => uses[d] == 0)) {
                 gone.Add(o);
                 foreach (var u in o.Uses) {
