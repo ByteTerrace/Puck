@@ -60,7 +60,7 @@ public sealed record Draw(Expr At) : Expr(Ty.U32) { public override bool Eager =
 public sealed record Operate(Ty Type, Arith Op, Mode Mode, Expr A, Expr B) : Expr(Type) {
     public override bool Eager => A.Eager && B.Eager && Op is not (Arith.Div or Arith.Rem)
         && !(Type.Pir is { IsFixed: true } && Op is Arith.Add or Arith.Sub or Arith.Mul)
-        && !(Type.Pir is { IsInt: true } && Mode != Mode.Wrap && (Op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl || Op == Arith.Shr && B is not Literal));  // A checked literal shift count stays in range even outside a guard.
+        && !(Type.Pir is { IsInt: true } && (Mode != Mode.Wrap && Op is Arith.Add or Arith.Sub or Arith.Mul || Op == Arith.Shl || Op == Arith.Shr && B is not Literal));  // A checked literal shift count stays in range even outside a guard.
 }
 public sealed record Apply(Ty Type, UnaryOp Op, Expr A) : Expr(Type) { public override bool Eager => A.Eager && Op != UnaryOp.Sqrt && !(Op == UnaryOp.Abs && Type.Pir is { IsInt: true }); }
 public sealed record Comparison(Cmp Op, Expr A, Expr B) : Expr(Ty.Bool) { public override bool Eager => A.Eager && B.Eager; }

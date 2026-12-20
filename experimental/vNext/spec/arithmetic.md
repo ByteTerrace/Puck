@@ -134,7 +134,8 @@ for expressions before `else`.
 Ordinary `add`, `sub` and `mul` require proof that the exact result fits
 `[MIN, MAX]` (`FIX06`). `wrap` reduces modulo 2^w and `sat` saturates to
 `[MIN, MAX]`. At the signed minimum, `sat(-x)` and `sat(abs(x))` give
-`MAX` and wrapping gives `MIN`.
+`MAX` and wrapping gives `MIN`. Source `<<` keeps the low bits. PIR writes
+it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 
 | Operation | Result |
 |---|---|
@@ -142,7 +143,7 @@ Ordinary `add`, `sub` and `mul` require proof that the exact result fits
 | `div a b`, `rem a b` | quotient truncated toward zero and `a - div(a, b) × b`; `b = 0` (`FIX02`) and signed `MIN / -1` (`FIX07`) are refused; GPU code forbids signed `rem` (`spec/frame.md` §2) |
 | `min a b`, `max a b`, `clamp x lo hi` | smaller, larger, and `min(max(x, lo), hi)`. The compiler proves `lo ≤ hi` (`R006`). |
 | `and or xor not` | bitwise (or logical on `bool`) |
-| `shl a n`, `shr a n` | low `w` bits of `a × 2^n`, and arithmetic (signed) or logical (unsigned) right shift; `n ∈ [0, w - 1]` proved (`FIX08`) |
+| `shl.wrap a n`, `shr a n` | low `w` bits of `a × 2^n`, and arithmetic (signed) or logical (unsigned) right shift; `n ∈ [0, w - 1]` proved (`FIX08`) |
 | `rotl a n`, `rotr a n` | For scalar `u32` or `u64` operands of one type, let `m = n mod w`. Left rotation gives the low `w` bits of `a × 2^m` plus `floor(a / 2^(w − m))`. Right rotation rotates left by `w − m`. |
 | `isqrt a` | on any unsigned integer, the greatest integer `r` with `r² ≤ a`, of the same type |
 | `bswap a` | on `u16`, `u32`, `u64`, and CPU `u32x4` (lane by lane): reverses each element's bytes |

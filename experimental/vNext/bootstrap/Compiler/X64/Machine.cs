@@ -200,12 +200,19 @@ public sealed partial class Selector {
     /// <summary>Returns the import slot symbol for a PKM image's <c>c</c> platform thunk (spec/image.md §2, kind 3).</summary>
     public static Symbol PlatformSlot(Signature c) => new(SymbolKind.Import, c.Text);
 
+    /// <summary>PIR passes that <see cref="Select"/> runs over each function, in this order. Each result is PIR that the interpreter can run.</summary>
+    public static readonly (string Name, Func<Module, Function, Function> Run)[] Passes = [
+        ("Unroll", (_, f) => Unroll.Run(f)), ("Exits", (_, f) => Exits.Run(f)), ("Values", Values.Run),
+    ];
+
     /// <summary>
     /// Runs unrolling, jump threading, value numbering, instruction selection, peephole folding, and carry-flag threading on <paramref name="f"/>.
     /// </summary>
     /// <param name="executable">Executables use the <paramref name="platform"/> ABI for <c>c</c> calls. Images dispatch <c>c</c> function pointers through platform slots.</param>
     public static MachineFunction Select(Module module, Function f, bool executable, Convention platform) {
-        f = Values.Run(module, Exits.Run(Unroll.Run(f)));
+        foreach (var (_, pass) in Passes) {
+            f = pass(module, f);
+        }
         var s = new Selector(module, f, executable, platform);
         s.Parameters();
         s.Region(f.Body);

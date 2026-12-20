@@ -272,8 +272,7 @@ public sealed partial class Values {
                 return IsKnown(s.A) && IsKnown(s.B) ? In(s.A).Join(In(s.B)) : null;
             case Binary b when Word(b.A.Type) && Word(b.B.Type) && (IsKnown(b.A) || IsKnown(b.B)): {
                 var (all, full) = (Range.Arith(b.Op, In(b.A), In(b.B)), Full(b.Result.Type));
-                // Shifts discard out-of-range bits, so only Add/Sub/Mul proofs guarantee no bits were lost.
-                return all.Within(full) ? all : b is { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub or Arith.Mul } ? all.Meet(full) : b.Mode == Mode.Sat ? all.Saturate(full) : null;
+                return all.Within(full) ? all : b.Mode switch { Mode.Proved => all.Meet(full), Mode.Sat => all.Saturate(full), _ => null };
             }
             default:
                 return null;
@@ -508,6 +507,7 @@ public sealed partial class Values {
             // A fixed64 widened from a <=32-bit integer shifted right becomes a left shift of that integer.
             var left = Fixed.Bits(Kind.Fixed64) - (int)by;
             var word = Number(new Conversion(Fresh(type), ConvertOp.Convert, number), block)[0];
+            // At most 32 bits move up by less than 16, so the 64-bit word loses none.
             return left == 0 ? (null, word) : (new Binary(b.Result, Arith.Shl, Mode.Proved, word, Literal(type, left, block)), null);
         }
         if (!type.IsInt || by.Sign <= 0 || !by.IsPowerOfTwo || b.Mode == Mode.Sat && b.Op == Arith.Mul) {
@@ -515,7 +515,7 @@ public sealed partial class Values {
         }
         var log = (int)(by.GetBitLength() - 1);
         return b.Op switch {
-            Arith.Mul => (new Binary(b.Result, Arith.Shl, Mode.Proved, x, Literal(type, log, block)), null),
+            Arith.Mul => (new Binary(b.Result, Arith.Shl, b.Mode, x, Literal(type, log, block)), null),
             Arith.Div when !type.IsSigned => (new Binary(b.Result, Arith.Shr, Mode.Proved, x, Literal(type, log, block)), null),
             Arith.Rem when !type.IsSigned => (new Binary(b.Result, Arith.And, Mode.Proved, x, Literal(type, by - 1, block)), null),
             _ => null,
@@ -526,7 +526,7 @@ public sealed partial class Values {
 
     /// <summary>Returns the affine <see cref="Line"/> for a 64-bit or proved non-wrapping integer expression, or <see langword="null"/>.</summary>
     Line? Sum(Binary b) {
-        if (b.Mode != Mode.Proved && !(b.Mode == Mode.Wrap && b.Result.Type.Width == 64) || b.Op == Arith.Shl && b.Result.Type.Width != 64) {
+        if (b.Mode != Mode.Proved && !(b.Mode == Mode.Wrap && b.Result.Type.Width == 64)) {
             return null;
         }
         var (x, y) = (LineOf(b.A), LineOf(b.B));

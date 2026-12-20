@@ -201,5 +201,5 @@ mean handoff alone.
 
 **What a frame shows.** Tick `t` is due at `origin + t / rate`. The chosen
 display time is frame start minus one tick and 3 ms for publication.
-In units of 2⁻¹⁶ ticks, `execute` selects the [newest slot or its predecessor](layout.md#10-present-blocks-and-snapshot-tags)
-and computes alpha from the selected tick.
+`execute` counts time in 2⁻¹⁶ of a tick. It selects the [newest slot or its predecessor](layout.md#10-present-blocks-and-snapshot-tags)
+and computes alpha, how far that time lies past the selected tick.
