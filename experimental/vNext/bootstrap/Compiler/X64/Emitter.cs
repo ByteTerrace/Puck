@@ -833,7 +833,7 @@ public sealed partial class Emitter {
 
     /// <summary>
     /// A mask of a word's low bits is a 32-bit instruction, which clears the rest: for 8, 16 and 32 bits the move that extends them. A
-    /// product by 3, 5 or 9 is an address's sum, and by another constant that fits an instruction, one multiplication from any register.
+    /// product by 3, 5 or 9, and by a power of two more, is an address's sum, and by another constant that fits an instruction, one multiplication from any register.
     /// </summary>
     bool ByConstant(Operation o, Gpr d, Operand x, ulong c, bool wide) {
         if (o.Arith == Arith.And) {
@@ -849,12 +849,17 @@ public sealed partial class Emitter {
                     return false;
             }
         }
-        if (c is not (3 or 5 or 9) && !Small(c)) {
+        var twos = System.Numerics.BitOperations.TrailingZeroCount(c);
+        var sum = c >> (twos & 63) is 3 or 5 or 9;
+        if (!sum && !Small(c)) {
             return false;
         }
         var from = Read(x, Rax);
-        if (c is 3 or 5 or 9) {
-            a.Address(d, new Mem(from, 0, from, (byte)(c - 1)), wide);
+        if (sum) {
+            a.Address(d, new Mem(from, 0, from, (byte)((c >> twos) - 1)), wide);
+            if (twos > 0) {
+                a.Shifted(Shift.Left, d, twos, wide);
+            }
         } else {
             a.Multiply(d, from, (int)(long)c, wide);
         }
@@ -892,38 +897,83 @@ public sealed partial class Emitter {
         var negative = signed && (long)by < 0;
         var d = negative ? 0UL - by : by;
         var x = Read(o.Uses[0], R10);
-        if (d == 1) {
-            a.Move(Rdx, x);
-        } else {
-            var shift = System.Numerics.BitOperations.Log2(d - 1);
-            var scale = UInt128.One << (64 + shift);
-            var m = scale / d + 1;
-            // Unsigned x needs one more bit if m*d - scale > 2^shift. The new multiplier is 2*m - 1.
-            var extra = !signed && m * d - scale > 1UL << shift;
-            a.Move(Rax, (ulong)(extra ? 2 * m - 1 : m));
-            a.MultiplyWide(x, signed);
-            if (signed) {
-                // m has its top bit set. Restore the missing x, then correct negative quotients toward zero.
-                a.Arith(Alu.Add, Rdx, x);
-                a.Move(Rax, Rdx);
-                a.Shifted(Shift.Right, Rax, 63);
-                a.Shifted(Shift.ArithmeticRight, Rdx, shift);
-                a.Arith(Alu.Add, Rdx, Rax);
+        // Half a word times a multiplier of half a word is one product of a word, with the quotient in its upper half.
+        var half = o.Kind.Size <= 4 ? Multiplier(32, d, signed) : null;
+        if (System.Numerics.BitOperations.IsPow2(d)) {
+            var log = System.Numerics.BitOperations.Log2(d);
+            if (!signed || d == 1) {
+                a.Move(Rdx, x);
+            } else if (d <= 1 << 30) {
+                a.Address(Rdx, new Mem(x, (int)d - 1));  // below zero the shift rounds away from it, and this takes it back
+                a.Test(x, x);
+                a.Select(Cc.NoSign, Rdx, x);
             } else {
-                if (extra) {
-                    // The high bit contributes x. Average x and the high word without overflowing.
-                    a.Move(Rax, x);
-                    a.Arith(Alu.Sub, Rax, Rdx);
-                    a.Shifted(Shift.Right, Rax, 1);
-                    a.Arith(Alu.Add, Rdx, Rax);
-                }
-                a.Shifted(Shift.Right, Rdx, shift);
+                a.Move(Rdx, x);
+                a.Shifted(Shift.ArithmeticRight, Rdx, 63);
+                a.Shifted(Shift.Right, Rdx, 64 - log);
+                a.Arith(Alu.Add, Rdx, x);
             }
+            if (log > 0) {
+                a.Shifted(signed ? Shift.ArithmeticRight : Shift.Right, Rdx, log);
+            }
+        } else if (half is var (part, places)) {
+            if (Small(part)) {
+                a.Multiply(Rdx, x, (int)part);
+            } else {
+                a.Move(Rdx, part);
+                a.Multiply(Rdx, x);
+            }
+            a.Shifted(signed ? Shift.ArithmeticRight : Shift.Right, Rdx, 32 + places);
+            TowardZero(x);
+        } else if (Multiplier(64, d, signed) is var (m, shift)) {
+            a.Move(Rax, m);
+            a.MultiplyWide(x, signed);
+            if (signed && (long)m < 0) {
+                a.Arith(Alu.Add, Rdx, x);  // it was read as 2^64 less
+            }
+            if (shift > 0) {
+                a.Shifted(signed ? Shift.ArithmeticRight : Shift.Right, Rdx, shift);
+            }
+            TowardZero(x);
+        } else {
+            // A multiplier of 65 bits: the highest counts x itself, and the mean of x and the product cannot overflow.
+            var log = System.Numerics.BitOperations.Log2(d);
+            a.Move(Rax, (ulong)(2 * ((UInt128.One << (64 + log)) / d) + 1));
+            a.MultiplyWide(x, false);
+            a.Move(Rax, x);
+            a.Arith(Alu.Sub, Rax, Rdx);
+            a.Shifted(Shift.Right, Rax, 1);
+            a.Arith(Alu.Add, Rdx, Rax);
+            a.Shifted(Shift.Right, Rdx, log);
         }
         if (negative) {
             a.Negate(Rdx);
         }
         Write(o.Defines[0], Rdx);
+
+        void TowardZero(Gpr x) {
+            if (signed) {
+                a.Move(Rax, x);
+                a.Shifted(Shift.Right, Rax, 63);
+                a.Arith(Alu.Add, Rdx, Rax);
+            }
+        }
+    }
+
+    /// <summary>The least m = ⌊2^(bits + shift) / d⌋ + 1 that gives every quotient by d as (x m) >> (bits + shift), or null where it needs a bit more
+    /// than there are (Warren, "Hacker's Delight", 10-1 and 10-9).</summary>
+    static (ulong M, int Shift)? Multiplier(int bits, ulong d, bool signed) {
+        for (var shift = 0; shift < bits; shift++) {
+            var scale = UInt128.One << (bits + shift);
+            var m = scale / d + 1;
+            if (m >> bits != 0) {
+                return null;
+            }
+            if (m * d - scale <= UInt128.One << (signed ? shift + 1 : shift)) {
+                return ((ulong)m, shift);
+            }
+        }
+        return null;
     }
 
     static (long Low, ulong High) Limits(Kind k) => ((long)Int.MinOf(k), (ulong)Int.MaxOf(k));
