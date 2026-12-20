@@ -17,7 +17,7 @@ They check basic and extended CPUID maxima, cumulative v2 and v3 features, `PCLM
 | [Views](lang.md#11-views) | Pass `[T]` as two integer arguments (address, length) and `[T; N]` as the address alone. Return address in `rax` and length in `rdx`. |
 | Optional values | For a returned view, length 2^64 − 1 means `none`. For a returned number, `rdx` holds the presence flag (`bool`). |
 | Further arguments | on the stack, 8 bytes each in argument order, the first at `[rsp + 8]` on entry |
-| Results | integer or pointer in `rax` (a second in `rdx`); `float32` in `xmm0` (a second in `xmm1`); further results take 8-byte caller-allocated slots above the stack arguments |
+| Results | `rax rdx rcx rsi rdi r8 r9`, in order among integers and pointers; `xmm0`–`xmm7`, in order among `float32` values; further results take 8-byte caller-allocated slots above the stack arguments |
 | Narrow integers | arguments and results narrower than 64 bits are sign- or zero-extended to 64 bits by their producer; `bool` is `0` or `1` |
 | Callee-saved | `rbx rbp r12 r13 r14 r15`; every other general register and every `xmm`/`ymm` register is caller-saved |
 | Stack and red zone | `rsp` is 16-byte aligned at every `call` (`rsp ≡ 8 mod 16` on entry); Windows exception dispatch can overwrite bytes below `rsp`, so there is no red zone |
