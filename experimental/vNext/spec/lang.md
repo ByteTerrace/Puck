@@ -580,7 +580,8 @@ later statements. Only fallible expressions allow `else`. Call statements, retur
 Before `else`, integers are [exact](#operators-and-loops). In `gold = gold + found - spent else { return }`,
 only the final result must fit the operands’ type. In `half * (a + b)`
 with `half: fixed64`, the integer sum must fit `fixed64`.
-Failure takes the `else` branch. Lanes of a vector still require proof,
+Failure takes the `else` branch. Only the whole value may leave its type. A product
+inside a call, as in `min(a * b, 3)`, needs a `let` of its own. Lanes of a vector still require proof,
 except inside `sum`.
 
 - A function returning `T?` gives a value or `none`. T may be a scalar,

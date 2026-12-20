@@ -1567,12 +1567,41 @@ public sealed partial class Checker {
     /// The rule of <c>spec/lang.md §4</c>, "Exact width": whether <paramref name="s"/>, where it is exact itself, takes its operands exactly too.
     /// The operands of everything else have to fit their types. This is the only place that says so.
     /// </summary>
-    bool CarriesExact(Syntax s) => s.Kind switch {
+    bool CarriesExact(Syntax s) => Planned.Value && Widens(s) || s.Kind switch {
         SyntaxKind.Group => s.Nodes.Count == 1,
         SyntaxKind.Binary => s is { Nodes.Count: >= 2, Operator: { } op } && !s.Has("and") && !s.Has("or") && !Doubled(s)
             && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.And or Arith.Shr,
         _ => CalleeOf(s) == Called.Sum,
     };
+
+    /// <summary>Tries the wider rule that is planned, in which <c>min</c>, <c>max</c>, <c>clamp</c>, <c>abs</c> and <c>if</c> carry too. For laws, which compare both.</summary>
+    internal static readonly AsyncLocal<bool> Planned = new();
+    bool Widens(Syntax s) => s.Kind == SyntaxKind.Conditional ? s.Nodes.Count == 3
+        : CalleeOf(s) == Called.BuiltIn && (s.Nodes[0].Text, ArgumentsOf(s).Count) is ("min" or "max", 2) or ("clamp", 3) or ("abs", 1);
+
+    /// <summary>Checks <paramref name="s"/> at exact width where it is the whole value before an <c>else</c>, which is taken if the result does not fit. Null elsewhere.</summary>
+    Expr? BeforeElse(Syntax s, Func<Expr> again) {
+        if (!Planned.Value || failing is null || wrapping || lanesLater || asItIs.ContainsKey(s) || whole != s || !Widens(s)) {
+            return null;
+        }
+        var outer = asItIs;
+        asItIs = [];
+        AsItIs(s);
+        var made = again();
+        var of = asItIs.GetValueOrDefault(s);
+        asItIs = outer;
+        return of is Ty.Plain { IsWhole: true } to && made.Type is Ty.Plain { IsWhole: true } ? Held(made, to.Bare) : made;
+    }
+
+    /// <summary>Gives two integers of different widths one type where <paramref name="s"/> is exact, and notes the type that its result is held in.</summary>
+    (Expr, Expr) Met(Syntax s, Syntax l, Syntax r, Expr a, Expr b) {
+        if (!asItIs.ContainsKey(s) || a.Type is not Ty.Plain { IsWhole: true } || b.Type is not Ty.Plain { IsWhole: true }) {
+            return (a, b);
+        }
+        var (x, y) = (Said(l, a), Said(r, b));
+        asItIs[s] = x is null || y is null || x == y ? x ?? y : Ty.Unknown;
+        return a.Type != b.Type && Meeting(a, b) is { } both ? (In(a, both), In(b, both)) : (a, b);
+    }
 
     /// <summary>The value before an <c>else</c>, without parentheses around it. Only this may leave its type and so take the <c>else</c>.</summary>
     Syntax? whole;
@@ -1586,10 +1615,21 @@ public sealed partial class Checker {
         if (s.Kind != SyntaxKind.Group) {
             asItIs.TryAdd(s, null);
         }
-        // `sum` hands exact width to its argument itself, since only there the lanes are known.
-        if (s.Kind != SyntaxKind.Invoke) {
-            AsItIs(s.Nodes[0]);
-            AsItIs(s.Nodes[^1]);
+        switch (s.Kind) {
+            case SyntaxKind.Conditional:
+                AsItIs(s.Nodes[1]);
+                AsItIs(s.Nodes[2]);
+                break;
+            case SyntaxKind.Invoke:
+                // `sum` hands exact width to its argument itself, since only there the lanes are known.
+                foreach (var a in CalleeOf(s) == Called.Sum ? [] : ArgumentsOf(s)) {
+                    AsItIs(a.Value);
+                }
+                break;
+            default:
+                AsItIs(s.Nodes[0]);
+                AsItIs(s.Nodes[^1]);
+                break;
         }
         return s;
     }
@@ -1972,6 +2012,9 @@ public sealed partial class Checker {
         if (s.Nodes.Count < 3) {
             return UnknownValue;
         }
+        if (BeforeElse(s, () => Conditional(s, want)) is { } exact) {
+            return exact;
+        }
         var condition = Unwrapped(() => Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span));
         Doubt(s.Nodes[0]);
         List<Statement>? ifTrue = ahead is null ? null : [], ifFalse = ahead is null ? null : [];
@@ -2000,6 +2043,7 @@ public sealed partial class Checker {
         if (condition.Type.IsUnknown || a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
+        (a, b) = Met(s, l, r, a, b);
         if (b.Type.Pir is { } tb) a = AsNumber(a, tb, l.Span);
         if (a.Type.Pir is { } ta) b = AsNumber(b, ta, r.Span);
         if (a.Type.IsUnknown || b.Type.IsUnknown) return UnknownValue;

@@ -781,6 +781,9 @@ public sealed partial class Checker {
             return new ReadXcr0();
         }
         var first = args[0].Value;
+        if (BeforeElse(s, () => BuiltIn(s, name, want)) is { } exact) {
+            return exact;
+        }
         switch (name) {
             case "next": {
                 if (where != Where.Tick) return Bad("E005", s.Span, new("Cannot call `next` outside a `tick` block"), Stand(s.Span, "0"));
@@ -811,7 +814,8 @@ public sealed partial class Checker {
             case "clamp": return Unwrapped(() => args.Count == 1 ? ClampTo(s, first, want) : Clamped(s, args, want));
             case "min" or "max" when args.Count > 2: return Unwrapped(() => Least(s, name == "min" ? Arith.Min : Arith.Max, args.Select(a => a.Value).ToArray(), want));
             case "min" or "max": {
-                var (a, b) = Unwrapped(() => Pair(first, args[1].Value, want));
+                var (a, b) = Unwrapped(() => Pair(first, args[1].Value, want, null, asItIs.ContainsKey(s)));
+                (a, b) = Met(s, first, args[1].Value, a, b);
                 return Least(s, name == "min" ? Arith.Min : Arith.Max, a, b, first, args[1].Value);
             }
             case "raw" or "from_raw" or "unit_raw": {
@@ -864,6 +868,7 @@ public sealed partial class Checker {
             }
             case "abs":
                 var (inside, wraps) = (Unwrapped(() => Bind(first, want)), wrapping);
+                (inside, _) = Met(s, first, first, inside, inside);
                 // Under `wrap`, negating the minimum signed integer wraps to itself.
                 return wraps && inside.Type.Pir is { IsInt: true, IsSigned: true } sign && inside.Range.Low == Range.Of(sign.Element).Low
                     ? Once(inside, x => Least(s, Arith.Max, x, IntegerArithmetic(Arith.Sub, (Ty.Plain)x.Type, Constant(new Ty.Plain(sign.Element), 0), x, first.Span, first.Span, s.Span, Mode.Wrap), first, first))
@@ -1197,10 +1202,12 @@ public sealed partial class Checker {
         }
         Expr Edge(Syntax e) {
             var edge = Bind(e, Flexible(e) ? new Ty.Plain(t.Element) : want);
+            if (asItIs.ContainsKey(s) && edge.Type is Ty.Plain { IsWhole: true } && edge.Range.Within(Range.Of(t.Element))) edge = In(edge, value.Type);
             if (t.IsFixed) edge = Numbered(value, edge, x.Span, e.Span).B;
             if (edge.Type.Pir != t.Element || !t.IsVector) return Coerce(edge, value.Type, e.Span);
             return t.IsFixed ? edge : Once(edge, one => Vector(new Ty.Plain(t), [.. Enumerable.Repeat(one, t.Lanes)]) with { Range = edge.Range });
         }
+        (value, _) = Met(s, x, x, value, value);
         var (low, high) = (Edge(lo), Edge(hi));
         if (low.Type.IsUnknown || high.Type.IsUnknown) {
             return UnknownValue;

@@ -753,6 +753,7 @@ public static class FormulaLaws {
         var several = new Random(seed);
         GenericLaws.Check(several, seed, 12 * modules);
         LaneLaws.Check(several, seed, 4 * modules);
+        WidthLaws.Check(several, seed, modules);
         for (var m = 0; m < modules; m += 10) {
             GenericLaws.Bits(several, seed);
         }
