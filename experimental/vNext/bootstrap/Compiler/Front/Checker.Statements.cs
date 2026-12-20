@@ -364,6 +364,7 @@ public sealed partial class Checker {
             failing = Otherwise(block, result, Right(s) is { } call && GivesState(call));
             ahead = [];
             asked = false;
+            whole = Right(s) is { } value0 ? Ungroup(value0) : null;
         } else {
             fallback = (s.Span.End, result);
         }
@@ -380,7 +381,7 @@ public sealed partial class Checker {
                 Stand(new Span(Right(s)!.Value.Span.End, idle.Span.End), ""));
         }
         before ??= ahead;
-        (ahead, failing, fallback) = (null, null, null);
+        (ahead, failing, fallback, whole) = (null, null, null, null);
         return made;
     }
 
@@ -1067,15 +1068,17 @@ public sealed partial class Checker {
 
     /// <summary>Checks <c>if let k = expr { ... } else { ... }</c>, running the body only when all checks succeed.</summary>
     Statement? IfThere(Syntax s, Ty result) {
-        var (whole, mine) = (flow, new List<Variable>());
-        flow = whole.Clone();
+        var (outside, mine) = (flow, new List<Variable>());
+        flow = outside.Clone();
         // Sentinel target so every nested guard exits to the same failure point.
         var missing = new Break();
         bool Misses(Branch b) => b.Else is [var only] && ReferenceEquals(only, missing);
         (ahead, failing) = ([], new Statement[] { missing });
+        whole = Right(s.Nodes[0]) is { } tried ? Ungroup(tried) : null;
         var kept = Local(s.Nodes[0], mine);
+        whole = null;
         if (Right(s.Nodes[0]) is { } call && GivesState(call)) {
-            FieldsEnd(whole);
+            FieldsEnd(outside);
         }
         var steps = ahead;
         (ahead, failing) = (null, null);
@@ -1089,7 +1092,7 @@ public sealed partial class Checker {
             Retire(v);
         }
         var afterThen = flow;
-        flow = whole.Clone();
+        flow = outside.Clone();
         var otherwise = s.Nodes.Count < 3 ? Seq<Statement>.Empty : Else(s.Nodes[2], result);
         flow = Flow.Join(afterThen, flow);
         var all = kept is null ? steps : [.. steps, kept];

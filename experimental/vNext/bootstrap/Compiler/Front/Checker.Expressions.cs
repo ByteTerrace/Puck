@@ -654,7 +654,7 @@ public sealed partial class Checker {
     Checker Quiet(Diagnostics? to = null) {
         var quiet = new Checker(module.Syntax, to ?? new Diagnostics(), doors, module.Previous, null, broken) {
             where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen,
-            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, ownState = ownState, tried = showing || tried,
+            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, whole = whole, unshown = unshown, ownState = ownState, tried = showing || tried,
         };
         // The same signature, for it says whether a decimal is a float, but a function of its own, for calls and effects are recorded there.
         quiet.current.Result = current.Result;
@@ -1464,7 +1464,8 @@ public sealed partial class Checker {
                 }
                 return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode, asItIs.ContainsKey(s), arith == Arith.Mul ? want : null);
             }
-            if (failing is null || wrapping || lanesLater || mode != Mode.Proved || asItIs.ContainsKey(s)) {
+            // Inside another operator or call a sum, a difference or a product has to fit, as everywhere without an `else`.
+            if (failing is null || wrapping || lanesLater || mode != Mode.Proved || asItIs.ContainsKey(s) || whole != s) {
                 return Made();
             }
             // Probe types silently first so calling Made twice does not duplicate side effects.
@@ -1572,6 +1573,9 @@ public sealed partial class Checker {
             && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.And or Arith.Shr,
         _ => CalleeOf(s) == Called.Sum,
     };
+
+    /// <summary>The value before an <c>else</c>, without parentheses around it. Only this may leave its type and so take the <c>else</c>.</summary>
+    Syntax? whole;
 
     /// <summary>Marks what is computed at exact width in a comparison, an index, an end of a slice or before an <c>else</c>.</summary>
     Syntax AsItIs(Syntax s) {
@@ -1912,6 +1916,8 @@ public sealed partial class Checker {
             if (mode == Mode.Proved && !exact.Within(full)) {
                 var word = op switch { Arith.Add => "sum", Arith.Sub => "difference", _ => "product" };
                 var (kind, vector) = (t.Element.Kind, type.Type.IsVector);
+                // Before an `else` only the whole value may fail.
+                var inside = failing is not null && !vector && where != Where.Shader ? $"Give {Quoted(Text(all), "it")} a `let` of its own with an `else`, compute it in a wider type, " : null;
                 // Stopping at 0 suits countdown timers; past the upper end only the author knows the intent.
                 if (op == Arith.Sub && !t.IsSigned && exact.High <= full.High) {
                     return Bad("R001", all, new(exact.High < 0 ? $"Difference is negative and cannot fit `{t}`" : $"Cannot prove that {Quoted(Text(all), "this difference")} is nonnegative") {
@@ -1926,6 +1932,7 @@ public sealed partial class Checker {
                     Note = $"The inferred {word} is {Bounds.Show(kind, exact.Low, exact.High)}, and `{t}` holds `{full.Low}..={full.High}`.",
                     Help = where == Where.Shader ? "Narrow the operands or use `wrap(...)` if wrapping is intended."
                         : t.IsFixed || Quoted(Text(all), "") is "" ? "Narrow the operands or choose how to handle overflow with `sat(...)` or `wrap(...)`."
+                        : inside is not null ? $"{inside}or choose how to handle overflow with `sat(...)` or `wrap(...)`."
                         : $"Use `wrap({Text(all)})` to continue from {(exact.Low >= full.Low ? $"`{full.Low}`" : "the other limit")}, `sat({Text(all)})` to stop at {(exact.Low >= full.Low ? $"`{full.High}`" : "the nearest limit")}, or narrow the operands.",
                 }, Stand(all, $"wrap({Text(all)})"));
             }
