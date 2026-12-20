@@ -146,7 +146,7 @@ public static class Routines {
           %across = or %x, %y
           %top = shr %across, %word
           %past = ne %top, %zero
-          %up = shl %across, %word
+          %up = shl.wrap %across, %word
           %sum = add.wrap %low, %up
           %round = lt %sum, %low
           %p = or %both, %past

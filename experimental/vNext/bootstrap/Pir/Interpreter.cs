@@ -406,6 +406,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
             Pir.Arith.And => Int.Wrap(it, a & b),
             Pir.Arith.Or => Int.Wrap(it, a | b),
             Pir.Arith.Xor => Int.Wrap(it, a ^ b),
+            Pir.Arith.Shl when mode == Mode.Proved => Int.Proved(it, "shl", Int.Shifted(it, a, (int)b)),
             Pir.Arith.Shl => Int.Shl(it, a, (int)b),
             Pir.Arith.Rotl or Pir.Arith.Rotr => Int.Rotate(it, a, b, op == Pir.Arith.Rotr),
             _ => Int.Shr(it, a, (int)b),

@@ -380,7 +380,7 @@ public static class Verifier {
                     var bits = b.Op is Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr;
                     Is(bits ? e.IsInt || (e.Kind == Kind.Bool && b.Op is not (Arith.Shl or Arith.Shr)) : e.IsNumeric && e.Kind != Kind.Snorm16, $"does not support `{e}`");
                     Is(b.Op is not (Arith.Rotl or Arith.Rotr) || (a == t && a is { Kind: Kind.U32 or Kind.U64, IsVector: false }), $"cannot rotate `{a}` by `{t}`. Use two `u32` or two `u64` scalars.");
-                    Is(b.Mode == Mode.Proved || (e.IsInt && b.Op is Arith.Add or Arith.Sub or Arith.Mul) || (e.Kind == Kind.Unit64 && b.Mode == Mode.Wrap && b.Op is Arith.Add or Arith.Sub), $"cannot use `.{b.Mode.ToString().ToLowerInvariant()}` here. Only integer `add`, `sub`, `mul` and wrapping `unit64` addition or subtraction take a mode.");
+                    Is(b.Mode == Mode.Proved || (e.IsInt && b.Op is Arith.Add or Arith.Sub or Arith.Mul) || (b.Mode == Mode.Wrap && e.IsInt && b.Op == Arith.Shl) || (e.Kind == Kind.Unit64 && b.Mode == Mode.Wrap && b.Op is Arith.Add or Arith.Sub), $"cannot use `.{b.Mode.ToString().ToLowerInvariant()}` here. Only integer `add`, `sub`, `mul`, wrapping integer `shl` and wrapping `unit64` addition or subtraction take a mode.");
                     Is(b.Op != Arith.Rem || e.IsInt, "requires integer operands for `rem`");
                     break;
                 }

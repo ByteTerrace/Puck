@@ -1,0 +1,42 @@
+using System.Numerics;
+using Puck.Compiler.X64;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Laws;
+
+/// <summary>Runs a module in the interpreter after each pass of the back end and compares results and memory with those of the module itself.</summary>
+/// <remarks>
+/// The interpreter refuses a <see cref="Mode.Proved"/> operation whose exact result does not fit and a <c>prove</c> that does not hold, so a
+/// pass that claims more than its input did is found here even where the machine code still gives the right result.
+/// </remarks>
+public sealed class Passes {
+    readonly List<(string Name, Module Made)> stages = [];
+
+    public Passes(Module module) {
+        var functions = module.Functions.ToArray();
+        foreach (var (name, pass) in Selector.Passes) {
+            functions = [.. functions.Select(f => pass(module, f))];
+            stages.Add((name, module with { Functions = functions }));
+        }
+    }
+
+    /// <summary>Returns what differs after the first pass that changes the run, or <see langword="null"/>.</summary>
+    /// <param name="before">Memory that each run starts from. It is copied.</param>
+    /// <param name="want">Memory after the run of the module itself.</param>
+    public string? Differs(string entry, byte[] before, BigInteger[][] args, byte[] want, BigInteger? result) {
+        foreach (var (name, made) in stages) {
+            var memory = (byte[])before.Clone();
+            BigInteger? got;
+            try {
+                got = new Interpreter(made, memory).Call(entry, args) is [var one, ..] ? one[0] : null;
+            } catch (Refusal r) {
+                return $"after the pass `{name}` a claim does not hold: {r.Message}\n{Printer.Print(made)}";
+            }
+            if (got != result) return $"the result is {result}, and after the pass `{name}` {got}\n{Printer.Print(made)}";
+            var at = want.AsSpan().CommonPrefixLength(memory);
+            if (at < want.Length) return $"byte {at} is {want[at]}, and after the pass `{name}` {memory[at]}\n{Printer.Print(made)}";
+        }
+        return null;
+    }
+}

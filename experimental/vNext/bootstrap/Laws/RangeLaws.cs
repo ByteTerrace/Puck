@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Text;
 using Puck.Compiler;
 using Puck.Formats;
+using Arith = Puck.Pir.Arith;
 
 namespace Puck.Laws;
 
@@ -410,6 +411,56 @@ public static class RangeLaws {
         }
         foreach (var f in c.Modules["Ranges"].Symbol!.Functions) In(f.Body);
         return found;
+    }
+
+    /// <summary>Operations that <see cref="Compiler.Range.Arith"/> bounds. It says nothing of a rotation.</summary>
+    static readonly Arith[] Bounded = [.. Enum.GetValues<Arith>().Where(op => op is not (Arith.Rotl or Arith.Rotr))];
+
+    /// <summary>Returns the exact result of <paramref name="op"/> on two 8-bit values, or <see langword="null"/> where it has none.</summary>
+    static long? Exactly(Arith op, long a, long b) => op switch {
+        Arith.Add => a + b, Arith.Sub => a - b, Arith.Mul => a * b,
+        Arith.Div => b == 0 ? null : a / b, Arith.Rem => b == 0 ? null : a % b,
+        Arith.Min => Math.Min(a, b), Arith.Max => Math.Max(a, b),
+        Arith.And => a & b, Arith.Or => a | b, Arith.Xor => a ^ b,
+        Arith.Shl => b is < 0 or > 7 ? null : a << (int)b, _ => b is < 0 or > 7 ? null : a >> (int)b,
+    };
+
+    public static void Arithmetic() => Arithmetic(1);
+
+    /// <summary>
+    /// Puts each operation to every pair of <c>i8</c> and of <c>u8</c> values. The exact result lies in the range that the two values alone
+    /// give, and in the range of wider ends drawn around them.
+    /// </summary>
+    public static void Arithmetic(int seed) {
+        var held = 0L;
+        foreach (var kind in new[] { Kind.I8, Kind.U8 }) {
+            var (least, most) = ((int)Int.MinOf(kind), (int)Int.MaxOf(kind));
+            Parallel.For(least, most + 1, a => {
+                var (rng, count) = (new Random((seed * 1021) + a), 0L);
+                Compiler.Range Around(int v) {
+                    int Far() => rng.Next(3) switch { 0 => rng.Next(3), 1 => rng.Next(20), _ => rng.Next(256) };
+                    return new(Math.Max(least, v - Far()), Math.Min(most, v + Far()), v != 0 && rng.Next(4) == 0);
+                }
+                var one = Compiler.Range.Exactly(a);
+                for (var b = least; b <= most; b++) {
+                    var (other, near, beside) = (Compiler.Range.Exactly(b), Around(a), Around(b));
+                    foreach (var op in Bounded) {
+                        if (Exactly(op, a, b) is not { } exact) continue;
+                        for (var wide = 0; wide < 2; wide++) {
+                            var (p, q) = wide == 0 ? (one, other) : (near, beside);
+                            var r = Compiler.Range.Arith(op, p, q);
+                            if (r.Low > exact || exact > r.High || exact == 0 && r.ExcludesZero) {
+                                throw new LawFailure($"{op} of {a} and {b} in {kind.Name} is {exact}, outside {Ends(r)} for {Ends(p)} and {Ends(q)}");
+                            }
+                            count++;
+                        }
+                    }
+                }
+                Interlocked.Add(ref held, count);
+            });
+        }
+        Console.WriteLine($"front/range-arith: {Bounded.Length} operations, {held} results in their ranges (seed {seed})");
+        static string Ends(Compiler.Range r) => $"{r.Low}..={r.High}{(r.NotZero ? " without 0" : "")}";
     }
 
     public static void Promises() {
