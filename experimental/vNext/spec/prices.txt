@@ -60,10 +60,10 @@ Chance.hash3_four            19.7
 Cpu.features                 76.3
 Cpu.lacks                    111.1
 Headings.about               14.0
-Headings.between             78.3
+Headings.between             77.7
 Headings.inverse             0.6
-Headings.join                6.6
-Headings.turn                7.1
+Headings.join                6.9
+Headings.turn                6.9
 Identities.before            13.7
 Identities.begin_checkpoint  3.4
 Identities.begin_recording   3.4
@@ -80,12 +80,12 @@ Noise.value3                 66.0
 P384.check_signature         16.6
 P384.on_curve                296.3
 P384.verify                  641772.6 + 600.0 each
-Places.inverse               28.3
+Places.inverse               27.7
 Places.join                  45.1
-Places.point_in              30.0
-Places.point_out             28.9
-Places.way_in                22.0
-Places.way_out               19.1
+Places.point_in              29.4
+Places.point_out             28.3
+Places.way_in                22.9
+Places.way_out               18.6
 Presents.after               1.1
 Presents.before              0.3
 Presents.half                0.6
@@ -108,7 +108,7 @@ Rotations.about              109.7
 Rotations.between            278.3
 Rotations.inverse            1.1
 Rotations.join               24.6
-Rotations.turn               24.6
+Rotations.turn               24.0
 Sha256.begin                 2.9
 Sha256.by_instruction        11.4 + 36.9 each
 Sha256.by_word               14.3 + 230.7 each
@@ -121,9 +121,9 @@ Sha384.finish                367.7 + 299.7 each
 Sha384.hash                  709.1 + 609.7 each
 Sha384.update                302.9 + 305.7 each
 Sorts.by_key                 3553.4 + 1.2 each
-Springs.follow               78.3
-Springs.follow2              89.1
-Springs.follow3              100.6
+Springs.follow               76.9
+Springs.follow2              88.3
+Springs.follow3              101.1
 Texts.follows                5.4 + 0.9 each
 Texts.number                 35.4
 Texts.put                    3.1 + 0.6 each
@@ -134,11 +134,11 @@ Texts.take                   1.4
 Texts.until                  2.0 + 0.3 each
 Texts.word                   2.3
 Texts.written                1.7
-Vectors.cross                4.6
-Vectors.cross3               9.7
+Vectors.cross                4.3
+Vectors.cross3               10.3
 Vectors.distance             24.3
 Vectors.distance3            25.7
-Vectors.dot                  4.9
+Vectors.dot                  4.3
 Vectors.dot3                 6.3
 Vectors.dot4                 7.1
 Vectors.magnitude            22.6
@@ -183,4 +183,4 @@ world marks                  6.0
 world moon                   12.3
 world shoal                  78.0
 world slice                  13.4
-world stroll                 49.7
+world stroll                 47.4
