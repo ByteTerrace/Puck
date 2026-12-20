@@ -309,6 +309,10 @@ fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fraction, N in 1..=4 {
 
 - The arguments and the expected result give `N`. Bare numbers show
   theirs, so `(1, 2, 3)` has three lanes. The arguments must agree.
+- A single number stands for each lane of a `TxN` where another argument
+  has more, as beside an operator: with a vector `v`, `mix(a = v, b = 0, t = 0.5)`
+  gives `b` a zero in each lane. It never gives `N` itself, so where no
+  argument has lanes, it is one lane.
 - In the body `N` is a whole number without a type. `sum`, `all` and `any`
   take a single number there too, for `N` may be 1.
 - A shader overload may have lanes of its own, as in

@@ -505,9 +505,28 @@ public sealed partial class Checker {
 
     Seq<Expr>? Arguments(Syntax s, IReadOnlyList<Ty> types) => Unwrapped(() => {
         var args = ArgumentsOf(s);
-        var values = args.Select((a, i) => i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Coerce(Bind(a.Value, types[i]), types[i], a.Value.Span) : Bind(a.Value, null)).ToArray();
+        var spread = spreads;
+        spreads = null;
+        var values = args.Select((a, i) => i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s)
+            : i < types.Count && spread?.Contains(i) == true ? Spread(a.Value, types[i])
+            : i < types.Count ? Coerce(Bind(a.Value, types[i]), types[i], a.Value.Span) : Bind(a.Value, null)).ToArray();
         return values.Any(v => v.Type.IsUnknown) ? null : new Seq<Expr>(values);
     });
+
+    /// <summary>One number given where <paramref name="type"/> has more lanes: it stands for each of them, computed once.</summary>
+    Expr Spread(Syntax s, Ty type) {
+        var element = ElementOf(type);
+        var one = Coerce(Bind(s, element), element, s.Span);
+        if (one.Type.IsUnknown || one.Type.Pir is { IsVector: true }) {
+            return one.Type.IsUnknown ? one : Coerce(one, type, s.Span);
+        }
+        var lanes = type.Pir!.Lanes;
+        if (one is Literal l) {
+            return Coerce(new Literal(type, new Seq<UInt128>(Enumerable.Repeat(l.Lanes[0], lanes).ToArray())) { Range = l.Range }, type, s.Span);
+        }
+        var (store, name) = one is Read r ? (null, r) : Keep(one);
+        return Coerce(After(store, new Build(type, Enumerable.Repeat<Expr>(name, lanes).ToArray()) { Range = one.Range }), type, s.Span);
+    }
 
     /// <summary>Returns whether <paramref name="s"/> is <c>&amp;state</c> referring to the tick module's state.</summary>
     bool IsOwnState(Syntax s) => s is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Ampersand, Nodes: [{ Kind: SyntaxKind.Name, Text: "state" }] } && where == Where.Tick && Find("state") is null;
@@ -671,6 +690,7 @@ public sealed partial class Checker {
             }
             export = several.Versions.First(v => v.Choice == k).As;
             types = Own(export).ToList();
+            spreads = Spreading(s, several.Span, several.Versions.ToDictionary(v => v.Choice, v => (Own(v.As).ToArray(), v.As.Result)), k);
         }
         var args = Arguments(s, types);
         if (asks && args is { } given) {

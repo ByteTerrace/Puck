@@ -54,10 +54,14 @@ Bytes.unhex                      2.0 + 2.6 each      2.0 + 2.6 each
 Chance.below                     1.1                 1.1
 Chance.between                   2.6                 2.6
 Chance.chance                    0.9                 0.9
-Chance.hash2                     6.9                 6.9
-Chance.hash2_four                17.1                17.1
-Chance.hash3                     7.1                 7.1
-Chance.hash3_four                19.7                19.7
+Chance.hash2 for 1 lanes         6.9                 6.9
+Chance.hash2 for 2 lanes         8.3                 8.3
+Chance.hash2 for 3 lanes         12.0                12.0
+Chance.hash2 for 4 lanes         17.1                17.1
+Chance.hash3 for 1 lanes         7.1                 7.1
+Chance.hash3 for 2 lanes         8.9                 8.9
+Chance.hash3 for 3 lanes         10.6                10.6
+Chance.hash3 for 4 lanes         20.6                20.6
 Cpu.features                     76.3                76.3
 Cpu.lacks                        143.4               143.4
 Headings.about for unit64        14.3                14.3
@@ -75,9 +79,9 @@ Identities.is_recording_of       1078.0 + 712.0 each  1078.0 + 712.0 each
 Identities.is_world              2144.6 + 1424.0 each  2144.6 + 1424.0 each
 Identities.world                 2137.1 + 1424.0 each  2137.1 + 1424.0 each
 Noise.slope for fixed64          23.4                23.4
-Noise.slope3 for fixed64         63.7                63.7
+Noise.slope3 for fixed64         56.9                56.9
 Noise.value for fixed64          20.3                20.3
-Noise.value3 for fixed64         62.6                62.6
+Noise.value3 for fixed64         55.4                55.4
 P384.check_signature             18.3                18.3
 P384.on_curve                    313.7               313.7
 P384.verify                      690435.7 + 603.4 each  690435.7 + 603.4 each

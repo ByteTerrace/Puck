@@ -158,6 +158,9 @@ public static partial class FrontLaws {
         ("T041", View, "BODY", "fn f(a: T) -> T where T in whole { return a }\nexport fn g() -> u32 { let x = f(a = 5) return 1 }"),
         ("T041", View, "BODY", "fn f(a: u32 in 0..8) -> T where T in whole { return T(a) }\nexport fn g() -> u32 { let x = f(a = 5) return 1 }"),
         ("T041", View, "BODY", "fn f(a: T) -> T where T in whole { return a }\nexport fn g(x: fixed64) -> u32 { let y = f(a = x) return 1 }"),
+        // A single number stands for each lane only beside an argument that has them; it never decides `N`.
+        ("T041", View, "BODY", "fn f(a: u32xN, b: u32xN) -> u32xN where N in 2..=3 { return a ^ b }\nexport fn g(x: u32, y: u32) -> u32x2 { return f(a = x, b = y) }"),
+        ("T001", View, "BODY", "fn f(a: u32xN, b: u32xN) -> u32xN where N in 1..=4 { return a ^ b }\nexport fn g(x: u32) -> u32x2 { return f(a = x, b = 1) }"),
         ("T001", View, "BODY", "fn f(a: T, b: T) -> T where T in whole { return min(a, b) }\nexport fn g(x: u32, y: u8) -> u32 { return f(a = x, b = y) }"),
         ("E004", View, "BODY", "fn f(a: T) -> T where T in whole { return f(a = a) }"),
         ("R015", View, "BODY", "fn slot(x: u32) -> u32 in 0..8 { return x }"),
