@@ -1,26 +1,79 @@
-/// Stable ascending LSD radix sort for `u64` keys with parallel `u32` payload indices.
+/// Stable ascending sort for `u64` keys with parallel `u32` payload indices: insertion sort for nearly sorted input,
+/// rank sort for few keys, LSD radix sort for the rest.
 module Sorts
 
-// Always use insertion sort through this many keys.
-const few: u64 = 16
-// Allow this many keys plus one per deciding bit before switching to radix sort.
-const few_beside_bits: u64 = 10
-const most_inserted: u64 = few_beside_bits + 64
+// Always use rank sort through this many keys, in buffers of its own.
+const few: u64 = 24
+// Allow this many keys plus one per deciding bit before switching from rank sort to radix sort.
+const few_beside_bits: u64 = 18
+const most_ranked: u64 = few_beside_bits + 64
 
+// Returns whether at most one key in eight is less than the key before it. In random input, half of them are.
+fn near(keys: [u64]) -> bool {
+  let n = length(keys)
+  var down: u64 = 0
+  for block in 0..n / 64 + 1 bound 67108864 {
+    let part = keys[block * 64..min(block * 64 + 65, n)] else { break }
+    for i in 1..length(part) bound 65 { down = wrap(down + (if part[i] < part[i - 1] then 1 else 0)) }
+    if down > n / 8 { return false }
+  }
+  return true
+}
+
+// Insertion sort that gives up after three steps per key, so one call is linear. A step places a key or moves one key up.
+// Giving up leaves a permutation that preserves ties, so another stable sort can continue from it.
 fn insert(keys: &[u64], ids: &[u32]) -> bool {
-  for i in 1..length(keys) bound most_inserted {
-    let key = keys[i]
-    let id = ids[i] else { return false }
-    var j = i
-    while j > 0 bound most_inserted {
-      let left = keys[j - 1] else { return false }
-      if left <= key { break }
-      keys[j] = left else { return false }
-      ids[j] = ids[j - 1] else { return false }
-      j = j - 1
+  let n = length(keys)
+  var i: u64 = 0     // the key being placed
+  var free: u64 = 0  // the free slot, where it goes unless the key to its left is greater
+  var key = keys[0] else { return true }
+  var id = ids[0] else { return true }
+  for _ in 0..n * 3 bound 4294967295 {
+    if free > 0 {
+      let left = keys[free - 1] else { return false }
+      if left > key {
+        keys[free] = left else { return false }
+        ids[free] = ids[free - 1] else { return false }
+        free = free - 1
+        continue
+      }
     }
-    keys[j] = key else { return false }
-    ids[j] = id else { return false }
+    keys[free] = key else { return false }
+    ids[free] = id else { return false }
+    i = wrap(i + 1)
+    if i >= n { return true }
+    key = keys[i]
+    id = ids[i] else { return false }
+    free = i
+  }
+  keys[free] = key else { return false }
+  ids[free] = id else { return false }
+  return false
+}
+
+// Rank sort: the rank of a key is the number of keys that precede it. Compares every pair without a branch on the keys, so
+// random input causes no branch mispredictions. `to` and `to_ids` are scratch buffers.
+fn rank(keys: &[u64], ids: &[u32], to: &[u64], to_ids: &[u32]) -> bool {
+  let n = length(keys)
+  if n > most_ranked or n > length(ids) { return false }
+  let places = stack([u32; most_ranked])
+  for i in 0..n {
+    let key = keys[i]
+    var later: u32 = 0
+    for j in 0..i {
+      let less = if key < keys[j] then 1u32 else 0
+      places[j] = wrap(places[j] + less)
+      later = wrap(later + less)
+    }
+    places[i] = wrap(u32(i) - later)
+  }
+  for i in 0..n {
+    to[places[i]] = keys[i] else { return false }
+    to_ids[places[i]] = ids[i] else { return false }
+  }
+  for i in 0..n {
+    keys[i] = to[i] else { return false }
+    ids[i] = to_ids[i] else { return false }
   }
   return true
 }
@@ -82,17 +135,20 @@ fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], first: u64 in 0.
 }
 
 /// Sorts `keys` in ascending order and moves `ids` with them, preserving ties. Use disjoint views. `keys` and `ids`
-/// need equal lengths. Above 16 keys, `room` and `room_ids` each need at least that many elements. Returns `false`
+/// need equal lengths. Above 24 keys, `room` and `room_ids` each need at least that many elements. Returns `false`
 /// before writing on a length mismatch, `true` on success.
 ///
-/// Uses insertion sort through `max(16, 10 + deciding bits)` keys. Each radix pass counts then scatters on eight bits
-/// starting at the lowest remaining deciding bit.
+/// Nearly sorted input costs about half as much as random input, so keep the order of the last tick if you have it.
+/// Other input uses rank sort through `max(24, 18 + deciding bits)` keys, then radix sort. Each radix pass counts then
+/// scatters on eight bits starting at the lowest remaining deciding bit.
 export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
   let n = length(keys)
   if n != length(ids) { return false }
   if n > few and min(length(room), length(room_ids)) < n { return false }
-  var left = if n <= few then 0 else deciding(keys = keys)
-  if n <= max(few, few_beside_bits + popcount(left)) { return insert(keys = keys, ids = ids) }
+  if (n <= 4 or near(keys = keys)) and insert(keys = keys, ids = ids) { return true }
+  if n <= few { return rank(keys = keys, ids = ids, to = stack([u64; few]), to_ids = stack([u32; few])) }
+  var left = deciding(keys = keys)
+  if n <= few_beside_bits + popcount(left) { return rank(keys = keys, ids = ids, to = room, to_ids = room_ids) }
   let other = room[0..n] else { return false }
   let other_ids = room_ids[0..n] else { return false }
   var away = false
@@ -113,23 +169,29 @@ export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> b
   return true
 }
 
-// Check the first and last indices of each stable group for 40 alternating 0/1 keys.
-fn evens_first() -> bool {
-  let keys = stack([u64; 40])
-  let ids = stack([u32; 40])
-  let room = stack([u64; 40])
-  let room_ids = stack([u32; 40])
-  for i in 0..40 {
-    keys[i] = u64(i & 1)
+// Sort the numbers 0 to `values - 1`, repeated, and check every key and index.
+fn over_and_over(values: u32 in 1..=8, count: u32 in 0..=80) -> bool {
+  let keys = stack([u64; 80])
+  let ids = stack([u32; 80])
+  let room = stack([u64; 80])
+  let room_ids = stack([u32; 80])
+  for i in 0..count {
+    keys[i] = u64(i % values)
     ids[i] = i
   }
-  return by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
-      and ids[0] == 0
-      and ids[19] == 38
-      and ids[20] == 1
-      and ids[39] == 39
+  if not by_key(keys = keys[0..u64(count)], ids = ids[0..u64(count)], room = room, room_ids = room_ids) { return false }
+  let each = max(count / values, 1)
+  for i in 0..count {
+    if keys[i] != u64(i / each) or ids[i] != i % each * values + i / each { return false }
+  }
+  return true
 }
 
+// Cover rank sort and radix sort, each directly and after insertion sort gives up, and input that is already sorted.
 example {
-  evens_first()
+  over_and_over(values = 2, count = 40)
+  over_and_over(values = 2, count = 80)
+  over_and_over(values = 8, count = 40)
+  over_and_over(values = 8, count = 80)
+  over_and_over(values = 1, count = 80)
 }
