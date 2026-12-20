@@ -39,13 +39,16 @@ public sealed partial class Checker {
         if (!own && doors.To(of) is { IsOwner: false }) {
             return Bad("T036", first.Span, $"'{of}' has nothing to ask: it exports neither its state nor a function that takes &State", Stand(s.Span, "0"));
         }
-        Doors.Start? start = own ? module.State is { } mine ? new(mine, [.. module.Inputs.Select(i => (i.Name, i.Type))], module.Begin) : null : doors.Begins(of);
+        Doors.Start? start = own ? module.State is { } mine ? new(mine, [.. module.Inputs.Select(i => (i.Name, i.Type))], [.. module.Numbers.Select(n => (n.Variable.Name, n.Start is not null))], module.Begin) : null : doors.Begins(of);
         if (start is not { } from) {
             return own || doors.Has(of) && interfaces?.ContainsKey(of) != true && !doors.Keeps(of) ? UnknownValue
                 : Bad("X002", first.Span, $"an example runs alone, and {(doors.Keeps(of) ? $"'{of}' is raw or calls what is" : $"'{of}' is an interface, whose module the plan chooses")}", Stand(s.Span, "0"));
         }
         if (from.State.Size > 1 << 20) {
             return Bad("R008", first.Span, $"this state has {from.State.Size} bytes, and a buffer holds at most 1048576", Stand(s.Span, "0"));
+        }
+        if (from.Begin is { } begins && WithoutDefault(own ? module.Name : of, from.Numbers, begins.Syntax, s.Span) is { } no) {
+            return no;
         }
         var asks = from.Begin is { } b ? from.Inputs.Where(i => i.Type is Ty.Owner && Reads(b.Syntax, i.Name)).ToList() : [];
         var later = own && Calls(current.Syntax, "begin");
@@ -60,6 +63,11 @@ public sealed partial class Checker {
         var (store, at) = Keep(new Buffer(Math.Max(8, from.State.Size)));
         return new Sequence(new[] { store, new Do(new Invoke(new Callee.Local(make), new Expr[] { at })) }, new Retyped(own ? new Ty.Ref(OwnState()!) : new Ty.Owner(of), at));
     }
+
+    /// <summary>An example has no world that gives a number, so each one that its code reads needs a default; null where they have.</summary>
+    Expr? WithoutDefault(string of, IReadOnlyList<(string Name, bool HasDefault)> numbers, Syntax code, Span span) =>
+        numbers.FirstOrDefault(n => !n.HasDefault && Reads(code, n.Name)).Name is not { } name ? null
+            : Bad("T018", span, $"input '{name}' of '{of}' has no default value. A world passes it, and an example runs without one. Declare a default: input {name}: <type> = <value>", Stand(span, "0"));
 
     FunctionSymbol Begun(string of, Doors.Start start, bool begins) {
         if (begun.TryGetValue((of, begins), out var known)) {
@@ -172,6 +180,9 @@ public sealed partial class Checker {
             var owner = ((Ty.Owner)i.Type).Module;
             return Bad("T018", s.Span, $"{name} reads '{i.Name}', so give it one: {i.Name} = &{i.Name}, with let {i.Name} = stack({owner}.State) before it", Stand(s.Span, ""));
         }
+        if (WithoutDefault(module.Name, [.. module.Numbers.Select(n => (n.Variable.Name, n.Start is not null))], f.Syntax, s.Span) is { } no) {
+            return no;
+        }
         if (bad) {
             return UnknownValue;
         }
@@ -179,7 +190,7 @@ public sealed partial class Checker {
         var (kept, at) = Keep(new Retyped(Ty.Ptr, own));
         first.Add(kept);
         var env = Env([.. module.Inputs.Select(i => (i.Name, i.Type))], given, first);
-        return new Sequence(first.ToArray(), Told(new Invoke(new Callee.Local(f), new Expr[] { at, env }), s));
+        return new Sequence(first.ToArray(), Told(new Invoke(new Callee.Local(f), new Expr[] { at, env }) { Writes = state }, s));
 
         // What an input is given: a seat's struct by its value, and places for several and an owner by where they are.
         Expr Put(Syntax value, Ty type) {
