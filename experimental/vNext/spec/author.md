@@ -3,7 +3,7 @@
 A world is a place with its own memory and a clock. Ours has a ferry on a
 straight river. Push right to cross, left to return and let go to stop.
 We’ll make the ferry move, draw it as a triangle, then change its speed
-mid-crossing. You can run the crossing without a controller or a window.
+mid-crossing.
 
 ## Set up
 
@@ -17,7 +17,7 @@ function puckc { dotnet bootstrap/Compiler/bin/Release/net11.0/puckc.dll @args }
 
 In a Linux shell use `puckc() { dotnet bootstrap/Compiler/bin/Release/net11.0/puckc.dll "$@"; }`.
 Make a folder called `out/ferry` here. Keep it separate from the other worlds.
-We use the name `slice` so the test player can supply its recorded controller.
+The name `slice` belongs to this copy of the world.
 
 ## Give the ferry a position
 
@@ -162,25 +162,10 @@ the rule and its caller.
 
 ## Change speed during a crossing
 
-Run the crossing printed on this page.
+Start `puckc serve out/ferry --out out/crossing`. Change `stride` from
+`0.125` to `0.25` and save. The watcher prepares a new plan.
+A rejected edit leaves the last good plan in place. Stop watching with Ctrl+C.
 
-```text
-dotnet run --project bootstrap/Laws -c Release --no-build -- --law front/author
-```
-
-This runs the examples above directly from the guide. It plays a full
-right push for four ticks and prints the positions, without opening a window.
-Before tick three it switches to a plan with `stride` changed from
-`0.125` to `0.25`. You should see 0.125, 0.25, 0.5 and 0.75.
-The third position tells you the edit kept the first two moves.
-
-To prepare that edit in your own copy, start
-`puckc serve out/ferry --out out/crossing`. Change the constant and save.
-The watcher makes the next plan in the same folder. A rejected edit leaves
-the last good plan there. Stop watching with Ctrl+C. The watcher builds
-plans. The running world chooses the tick when a new plan takes effect.
-
-Changing a starting value won’t reset a ferry already on the river.
-To rename the position, declare `distance: fixed64 in -0.75..=0.75 = 0 from x`
-and change its uses. Keep `helm.x` as it is. For changes that need to
-convert saved values, see [migration](lang.md#2-migration).
+When a running world takes the edit, the next full push moves twice as far.
+The ferry keeps its position. A starting value only applies when the field
+first appears. See [migration](lang.md#2-migration) for converting saved values.
