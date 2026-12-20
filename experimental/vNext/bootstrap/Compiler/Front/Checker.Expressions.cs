@@ -1288,6 +1288,16 @@ public sealed partial class Checker {
             if (failing is null || wrapping || mode != Mode.Proved || asItIs.ContainsKey(s)) {
                 return Made();
             }
+            // Which types it has is asked of a checker that records nothing: a second Made would run each call in it once more.
+            var quiet = Quiet();
+            quiet.AsItIs(s);
+            if (!quiet.asItIs.ContainsKey(s)) {
+                return Made();
+            }
+            quiet.Binary(s, want, mode);
+            if (quiet.asItIs[s] == Ty.Unknown) {
+                return Made();
+            }
             // Where an else stands after it, the whole is worked out as it is, and what its type does not hold goes there.
             var outer = asItIs;
             asItIs = [];
@@ -1295,7 +1305,7 @@ public sealed partial class Checker {
             var made = Made();
             var of = asItIs.GetValueOrDefault(s);
             asItIs = outer;
-            return of == Ty.Unknown ? Made() : of is Ty.Plain { IsWhole: true } to && made.Type is Ty.Plain { IsWhole: true } ? Held(made, to.Bare) : made;
+            return of is Ty.Plain { IsWhole: true } to && made.Type is Ty.Plain { IsWhole: true } ? Held(made, to.Bare) : made;
         }
         if (CompareOf(op.Kind) is { } cmp) {
             if (where == Where.Shader && (IsNone(l) || IsNone(r)) && cmp is (Cmp.Eq or Cmp.Ne) && Unwrapped(() => Bind(IsNone(l) ? r : l, null)) is Sampled { Place.Type: Ty.Enum { Optional: true } } asked) {
