@@ -98,6 +98,8 @@ public static class FormulaLaws {
             switch (rng.Next(17)) {
                 case 0 or 1 or 2: return Two(Shape.Add);
                 case 3 or 4: return Two(Shape.Sub);
+                case 16 when lanes == 1 && rng.Next(3) == 0: return F(Shape.Field, k, 1, Alone(k, 2, rest)) with { Text = One("x", "y") };
+                case 5 when lanes > 1: return F(Shape.Mul, k, lanes, F(Shape.Lanes, k, lanes, [.. Enumerable.Range(0, lanes).Select(_ => Mixed(k))]), Any(rest, false));
                 case 5 or 6 or 7: return Two(Shape.Mul);
                 case 8: return rng.Next(2) == 0 ? F(Shape.Mul, k, lanes, Any(rest, false), Literal(k)) : F(Shape.Mul, k, lanes, Literal(k), Any(rest, false));
                 case 9 when k == Kind.Fixed64:
@@ -119,6 +121,9 @@ public static class FormulaLaws {
                 };
             }
         }
+
+        /// <summary>A lane of a vector whose others are of another kind: a number, a name or a product.</summary>
+        Formula Mixed(Kind k) => rng.Next(3) switch { 0 => Literal(k), 1 => Stored(k), _ => F(Shape.Mul, k, 1, Stored(k), Stored(k)) };
 
         Formula Divisor(int size) => rng.Next(4) switch {
             0 => F(Shape.Max, Kind.Fixed64, 1, Make(Kind.Fixed64, 1, size), Number(Kind.Fixed64, One("0.01", "1", "0.3"))),
@@ -144,13 +149,21 @@ public static class FormulaLaws {
                 : F(One(Shape.Floor, Shape.Round), Kind.I64, 1, k == Kind.Unit64 ? F(Shape.Clamp, k, 1, f, Number(k, "-1.5"), Number(k, "1.5")) : F(Shape.Clamp, k, 1, f, Number(k, One("-1000", "-0.3")), Number(k, One("7", "100000", "2.5"))));
         }
 
+        Formula Stored(Kind k) => new(Shape.Name, k, 1, [], k == Kind.Unit64 ? One("u", "q") : One("a", "b", "d"));
+        Formula Halves(Kind k) => k == Kind.Unit64 ? Units[0] : Number(k, "0.1");
+
         public Formula Truth(int size) {
             if (size > 4 && rng.Next(3) == 0) {
                 return rng.Next(3) == 0 ? F(Shape.Not, Kind.Bool, 1, Truth(size - 1)) : F(One(Shape.And, Shape.Or), Kind.Bool, 1, Truth(size / 2), Truth(size / 2));
             }
             var k = One(Kind.Fixed64, Kind.Fixed64, Kind.Unit64);
             // Something with a name, so that its type is not asked of two numbers.
-            return F(One(Shape.Less, Shape.AtMost, Shape.Same, Shape.Other), Kind.Bool, 1, Alone(k, 1, Math.Max(1, size / 2)), Alone(k, 1, Math.Max(1, size / 2)));
+            if (rng.Next(3) == 0) {
+                // Whether a formula is the same as a stored number is refused where it can lie between two steps (R017), so here neither side is stored, or both.
+                return rng.Next(2) == 0 ? F(One(Shape.Same, Shape.Other), Kind.Bool, 1, Stored(k), Stored(k))
+                    : F(One(Shape.Same, Shape.Other), Kind.Bool, 1, F(Shape.Mul, k, 1, Alone(k, 1, Math.Max(1, size / 2)), Halves(k)), F(Shape.Mul, k, 1, Alone(k, 1, Math.Max(1, size / 2)), Halves(k)));
+            }
+            return F(One(Shape.Less, Shape.AtMost), Kind.Bool, 1, Alone(k, 1, Math.Max(1, size / 2)), Alone(k, 1, Math.Max(1, size / 2)));
         }
 
         Span Range(string name, Kind k) {
@@ -171,14 +184,18 @@ public static class FormulaLaws {
             kept = null;
             if (rng.Next(3) == 0) {
                 var (of, wide) = One((Kind.Fixed64, 1), (Kind.Fixed64, 2), (Kind.Unit64, 1));
-                named.Add(("t", Make(of, wide, rng.Next(2, 7))));
+                named.Add(("t", Alone(of, wide, rng.Next(2, 7))));
                 kept = new(Shape.Name, of, wide, [], "t");
             }
-            var gives = k switch { Kind.Fixed32 => F(Shape.Convert, k, 1, Make(Kind.Fixed64, 1, size)), Kind.Bool => Truth(size), Kind.I64 => Whole(size), _ => Make(k, lanes, size) };
+            Span[] ranges = [.. Names.Select(n => Range(n.Name, n.Type))];
+            var gives = k switch { Kind.Fixed32 => F(Shape.Convert, k, 1, Alone(Kind.Fixed64, 1, size)), Kind.Bool => Truth(size), Kind.I64 => Whole(size), _ => Make(k, lanes, size) };
             if (!All(gives).Concat(named.SelectMany(l => All(l.Item2))).All(Asked)) {
                 return Function();
             }
-            return new([.. Names.Select(n => Range(n.Name, n.Type))], [.. named], gives, rng.Next(5));
+            if (Bits(ranges, [.. named], gives) > 192) {
+                return Function();
+            }
+            return new(ranges, [.. named], gives, rng.Next(5));
         }
 
         static Formula Put(Formula f, Formula was, Formula now) => ReferenceEquals(f, was) ? now : f with { Of = [.. f.Of.Select(g => Put(g, was, now))] };
@@ -192,17 +209,27 @@ public static class FormulaLaws {
                 var f = parts[rng.Next(parts.Length)];
                 var (a, b) = f.Of.Length == 2 ? (f.Of[0], f.Of[1]) : (f, f);
                 if (c.Lets is [var (first, folded)] && rng.Next(8) == 0 && parts.Any(p => p.Shape == Shape.Name && p.Text == first)) {
-                    return (c with { Lets = [], Gives = Folded(c.Gives, first, folded) }, false, "a let folded back");
+                    var whole = c with { Lets = [], Gives = Folded(c.Gives, first, folded) };
+                    if (Bits(whole.Ranges, [], whole.Gives) <= 192) {
+                        return (whole, false, "a let folded back");
+                    }
                 }
-                (Formula Now, string How)? made = (rng.Next(6), f.Shape) switch {
+                (Formula Now, string How)? made = (rng.Next(9), f.Shape) switch {
                     (0 or 1, Shape.Add or Shape.Mul or Shape.Min or Shape.Max) => (f with { Of = [b, a] }, "two in another order"),
                     (2, Shape.Add) when a.Shape is Shape.Add or Shape.Sub && a.Lanes == f.Lanes => (F(Shape.Add, f.Type, f.Lanes, a.Of[0], F(a.Shape, f.Type, Math.Max(a.Of[1].Lanes, b.Lanes), a.Shape == Shape.Add ? [a.Of[1], b] : [b, a.Of[1]]) with { Shape = a.Shape }), "other parentheses"),
                     (2, Shape.Sub) when a.Shape is Shape.Add or Shape.Sub => (F(a.Shape, f.Type, f.Lanes, a.Of[0], F(a.Shape == Shape.Add ? Shape.Sub : Shape.Add, f.Type, Math.Max(a.Of[1].Lanes, b.Lanes), a.Of[1], b)), "other parentheses"),
+                    (4 or 5, Shape.Mul) when a.Shape == Shape.Mul && a.Type == f.Type => (F(Shape.Mul, f.Type, f.Lanes, a.Of[0], F(Shape.Mul, a.Of[1].Type == b.Type ? b.Type : Kind.Fixed64, Math.Max(a.Of[1].Lanes, b.Lanes), a.Of[1], b)), "a product in other parentheses"),
+                    (6 or 7, Shape.Mul) when a.Shape is Shape.Add or Shape.Sub && a.Type == f.Type => (F(a.Shape, f.Type, f.Lanes, F(Shape.Mul, f.Type, Math.Max(a.Of[0].Lanes, b.Lanes), a.Of[0], b), F(Shape.Mul, f.Type, Math.Max(a.Of[1].Lanes, b.Lanes), a.Of[1], b)), "a product over a sum"),
                     (3, Shape.Number) when f.Type == Kind.Fixed64 && constants.FirstOrDefault(k => Known(k.Name, k.Text).Worth == f.Worth && k.Name != f.Text) is { Name: { } name } => (f with { Text = name }, "a constant by its name"),
+                    (8, Shape.Number) when f.Type == Kind.Fixed64 && f.Text[0] < 'a' && (f.Worth * 65536).D.IsOne && !parts.Any(p => p.Shape == Shape.Div && All(p.Of[1]).Contains(f, ReferenceEqualityComparer.Instance)) => (new(Shape.Name, Kind.Fixed64, 1, [], "c"), "a coefficient by a name"),
                     _ => null,
                 };
                 if (made is { } m) {
-                    return (c with { Gives = Put(c.Gives, f, m.Now) }, true, m.How);
+                    var next = c with { Gives = Put(c.Gives, f, m.Now), Lets = m.How == "a coefficient by a name" ? [.. c.Lets, ("c", f)] : c.Lets };
+                    if (Bits(next.Ranges, next.Lets, next.Gives) <= 192 && All(next.Gives).All(g => Guarded(g) && (m.How is "a constant by its name" or "a coefficient by a name" || g.Shape != Shape.Mul || g.Of.All(Typed)))) {
+                        return (next, true, m.How);
+                    }
+                    continue;
                 }
                 if (tries > 20 && !ReferenceEquals(f, c.Gives) && f.Type is Kind.Fixed64 or Kind.Unit64 && f.Of.Length > 0 && Enumerable.Range(0, f.Lanes).Any(l => !f.Constant(l))) {
                     var name = $"t{++lets}";
@@ -214,6 +241,21 @@ public static class FormulaLaws {
     }
 
     static Formula Put(Formula f, Formula was, Formula now) => ReferenceEquals(f, was) ? now : f with { Of = [.. f.Of.Select(g => Put(g, was, now))] };
+
+    /// <summary>The bits that the longest of a function's formulas needs by the page.</summary>
+    static int Bits(Span[] ranges, (string Name, Formula Of)[] lets, Formula gives) {
+        var high = new Dictionary<string, Exact>(StringComparer.Ordinal);
+        foreach (var (n, r) in Names.Zip(ranges)) {
+            high[n.Name] = BigInteger.Max(BigInteger.Abs(r.Low), BigInteger.Abs(r.High)) / (n.Type.IsFixed ? FormulaJudge.Steps(n.Type) : 1);
+        }
+        var most = 0;
+        foreach (var (name, f) in lets.Append(("", gives))) {
+            var need = FormulaJudge.Need(f, n => high[n]);
+            most = Math.Max(most, need.Bits);
+            high[name] = need.High;
+        }
+        return most;
+    }
 
     // ---- as source
 
@@ -482,7 +524,7 @@ public static class FormulaLaws {
                 var first = made.Diagnostics[0];
                 var line = first.Source.Position(first.Span.Start).Line - 2;
                 line = line >= cases.Count ? line - cases.Count : line;
-                if (first.Code != "R016") {
+                if (first.Code is not ("R016" or "R017")) {
                     var (c, args, words) = Smallest(constants, cases[line], folded[line], (first.Code, first.Problem));
                     throw Failure(seed, constants, c, args, words);
                 }

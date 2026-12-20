@@ -49,8 +49,8 @@ public readonly record struct Exact {
 }
 
 public enum Shape {
-    Name, Number, Add, Sub, Neg, Mul, Div, Abs, Min, Max, Clamp, If, Lanes,   // what stays exact, but a division by a name
-    Root, Convert, FromRaw, Wrap,                                              // what gives a number already rounded
+    Name, Number, Add, Sub, Neg, Mul, Div, Abs, Min, Max, Clamp, If, Lanes,   // what stays exact, but a quotient by a name
+    Root, Convert, FromRaw, Wrap, Field,                                              // what gives a number already rounded
     Floor, Round, Raw,                                                         // whole numbers
     Less, AtMost, Same, Other, And, Or, Not,
 }
@@ -73,6 +73,7 @@ public sealed record Formula(Shape Shape, Kind Type, int Lanes, Formula[] Of, st
             Shape.Neg => (6, $"-{In(0, 7)}"),
             Shape.If => (0, $"if {In(0, 0)} then {In(1, 1)} else {In(2, 1)}"),
             Shape.Root => (9, $"sqrt({In(0, 0)})"),
+            Shape.Field => (9, $"{In(0, 9)}.{Text}"),
             Shape.Convert => (9, $"{Type.Name}({In(0, 0)})"),
             Shape.FromRaw => (9, $"{(Type == Kind.Unit64 ? "unit_raw" : "from_raw")}({In(0, 0)})"),
             Shape.Less => (3, $"{In(0, 4)} < {In(1, 4)}"),
@@ -111,23 +112,24 @@ public sealed class FormulaJudge(IReadOnlyDictionary<string, Exact[]> names) {
 
     Exact Rounded(Kind k, Exact x) => End(k, x) / Steps(k);
 
-    /// <summary>
-    /// The one rule about factors: a factor that contains a product rounds before it is multiplied. A product is one of two that are not constant, and
-    /// only what is still exact contains it: a root, a quotient or a conversion has given a number, and what an if asks is no part of what it gives.
-    /// </summary>
-    Exact Factor(Formula f, Formula other, int lane) {
-        var exact = Of(f, f.Lanes == 1 ? 0 : lane);
-        return !other.Constant(other.Lanes == 1 ? 0 : lane) && HasProduct(f, lane) ? Rounded(f.Type, exact) : exact;
+    /// <summary>The greatest magnitude that a formula comes to and what it is a fraction of, by the ends of its names, and the bits that the widest part of it needs.</summary>
+    public static (Exact High, BigInteger Per, int Bits) Need(Formula f, Func<string, Exact> high) {
+        var parts = f.Of.Select(g => Need(g, high)).ToArray();
+        Exact Widest() => parts.Skip(f.Shape == Shape.If ? 1 : 0).Aggregate((Exact)0, (m, p) => m.Compare(p.High) > 0 ? m : p.High);
+        BigInteger Shared() => parts.Skip(f.Shape == Shape.If ? 1 : 0).Aggregate(BigInteger.One, (d, p) => d / BigInteger.GreatestCommonDivisor(d, p.Per) * p.Per);
+        var unit = f.Type.IsFixed ? Steps(f.Type).N : 1;
+        (Exact m, BigInteger per) = f.Shape switch {
+            Shape.Name => ((Exact)high(f.Text), (BigInteger)unit),
+            Shape.Number => (f.Worth.Abs, f.Worth.D),
+            Shape.Add or Shape.Sub => (parts[0].High + parts[1].High, Shared()),
+            Shape.Mul => (parts[0].High * parts[1].High, parts[0].Per * parts[1].Per),
+            Shape.Div when f.Of[1] is { Shape: Shape.Number, Worth: var by } => (parts[0].High / by.Abs, parts[0].Per * by.Abs.N),
+            Shape.Neg or Shape.Abs or Shape.Min or Shape.Max or Shape.Clamp or Shape.If or Shape.Lanes or Shape.Less or Shape.AtMost or Shape.Same or Shape.Other => (Widest(), Shared()),
+            Shape.Field or Shape.Root => (Widest().Compare(1) > 0 ? Widest() : 1, unit),
+            _ => (f.Type.IsFixed ? Most(f.Type) / Steps(f.Type) : (Exact)(BigInteger)long.MaxValue, unit),
+        };
+        return (m, per, Math.Max((int)Exact.Floor(m * per).GetBitLength() + 1, parts.Select(p => p.Bits).DefaultIfEmpty().Max()));
     }
-
-    static bool HasProduct(Formula f, int at) => (f.Lanes == 1 ? 0 : at) is var lane && f.Shape switch {
-        Shape.Mul when !f.Of.Any(g => g.Constant(g.Lanes == 1 ? 0 : lane)) => true,
-        Shape.Div => f.Of[1].Constant(f.Of[1].Lanes == 1 ? 0 : lane) && HasProduct(f.Of[0], lane),
-        Shape.If => HasProduct(f.Of[1], lane) || HasProduct(f.Of[2], lane),
-        Shape.Lanes => HasProduct(f.Of[lane], 0),
-        Shape.Add or Shape.Sub or Shape.Neg or Shape.Mul or Shape.Abs or Shape.Min or Shape.Max or Shape.Clamp => f.Of.Any(g => HasProduct(g, lane)),
-        _ => false,
-    };
 
     /// <summary>The exact value of one lane; of a condition, 1 or 0.</summary>
     public Exact Of(Formula f, int lane) {
@@ -151,10 +153,8 @@ public sealed class FormulaJudge(IReadOnlyDictionary<string, Exact[]> names) {
             case Shape.Max: return Greater(Part(0), Part(1));
             case Shape.Clamp: return Lesser(Greater(Part(0), Part(1)), Part(2));
             case Shape.If: return Part(0).N.IsOne ? Part(1) : Part(2);
-            case Shape.Mul: {
-                var (a, b) = (f.Of[0], f.Of[1]);
-                return Factor(a, b, lane) * Factor(b, a, lane);
-            }
+            case Shape.Mul: return Part(0) * Part(1);
+            case Shape.Field: return Rounded(f.Type, Of(f.Of[0], f.Text == "x" ? 0 : 1));
             case Shape.Div when f.Of[1].Constant(f.Of[1].Lanes == 1 ? 0 : lane): return Part(0) / Part(1);
             case Shape.Div: return Rounded(f.Type, Part(0) / Rounded(f.Of[1].Type, Part(1)));
             case Shape.Root: {
