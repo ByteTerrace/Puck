@@ -6,8 +6,8 @@ namespace Puck.Compiler.X64;
 
 /// <summary>
 /// 128-bit integers as pairs of 64-bit registers, low word first. What is a word's work is a word's operation; what a carry
-/// ties together (+, -, ×, compares, shifts by a part of a word) is one operation of the emitter's; a division, a saturating
-/// product and a float are calls of <see cref="Routines"/>.
+/// ties together (+, -, ×, compares, shifts by a part of a word) is one operation of the emitter's; a saturating product, a float
+/// and a division by more than a word are calls of <see cref="Routines"/>.
 /// </summary>
 sealed class WideSelector(MachineFunction made) {
     static readonly Operand Zero = Operand.Const(0);
@@ -16,6 +16,7 @@ sealed class WideSelector(MachineFunction made) {
 
     /// <summary>One 64-bit operation; with constants that leave nothing to do, none.</summary>
     public Operand Word(Arith op, Kind kind, Operand x, Operand y) {
+        if (x == Zero && op is Arith.Or or Arith.Xor) return y;
         if (y is { IsConstant: true, Constant: 0 } && op is Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr || y is { IsConstant: true, Constant: ulong.MaxValue } && op == Arith.And) {
             return x;
         }
@@ -54,6 +55,9 @@ sealed class WideSelector(MachineFunction made) {
         return d;
     }
 
+    /// <summary>A quotient's two words and then the rest's, of numbers without a sign.</summary>
+    public Operand[] Divide(Operand[] args) => Call(Routines.Divide, args, In(Gpr.Rax), In(Gpr.Rdx), In(Gpr.R8), In(Gpr.R9));
+
     static Place In(Gpr r) => new(PlaceKind.Gpr, (int)r);
 
     public Operand[] Arithmetic(Arith op, Mode mode, Kind kind, Operand[] x, Operand[] y) {
@@ -69,14 +73,6 @@ sealed class WideSelector(MachineFunction made) {
             }
             case Arith.Mul when mode == Mode.Sat:
                 return Call(signed ? "mul_sat_i128" : "mul_sat_u128", [.. x, .. y], In(Gpr.Rax), In(Gpr.Rdx));
-            case Arith.Div or Arith.Rem when words:
-                return [Word(op, Kind.U64, x[0], y[0]), Zero];
-            case Arith.Div or Arith.Rem when signed:
-                return Call(op == Arith.Div ? "div_i128" : "rem_i128", [.. x, .. y], In(Gpr.Rax), In(Gpr.Rdx));
-            case Arith.Div:
-                return Call(Routines.Divide, [.. x, .. y], In(Gpr.Rax), In(Gpr.Rdx));
-            case Arith.Rem:
-                return Call(Routines.Divide, [.. x, .. y], In(Gpr.R8), In(Gpr.R9));
             case Arith.Shl or Arith.Shr when y[0].IsConstant:
                 return Shifted(op, kind, x, (int)y[0].Constant);
             case Arith.Shl or Arith.Shr:
@@ -122,15 +118,16 @@ sealed class WideSelector(MachineFunction made) {
     public static Operand[] Constant(UInt128 bits) => [Operand.Const((ulong)bits), Operand.Const((ulong)(bits >> 64))];
     static Operand[] Literal(BigInteger v) => Constant(Literals.Bits(PType.Of(Kind.I128), v));
 
-    /// <summary>A value held in another type's range, so its low word is that type's value.</summary>
-    Operand[] Held(Kind from, Kind to, Operand[] x) {
-        if (Selector.Signed(from)) {
+    /// <summary>A value held in another type's range, so its low word is that type's value. An end that it is proved not to pass costs nothing.</summary>
+    Operand[] Held(Kind from, Kind to, Operand[] x, Range of) {
+        if (of.Low < Int.MinOf(to)) {
             x = Arithmetic(Arith.Max, Mode.Proved, from, x, Literal(Int.MinOf(to)));
         }
-        return Arithmetic(Arith.Min, Mode.Proved, from, x, Literal(Int.MaxOf(to)));
+        return of.High > Int.MaxOf(to) ? Arithmetic(Arith.Min, Mode.Proved, from, x, Literal(Int.MaxOf(to))) : x;
     }
 
-    public Operand[] Convert(ConvertOp op, Kind from, Kind to, Operand[] x) {
+    public Operand[] Convert(ConvertOp op, Kind from, Kind to, Operand[] x, Range? known = null) {
+        var of = known ?? Range.Any;
         if (!Selector.Wide(from)) {
             if (from.IsFixed) {
                 var whole = Converted(op, from, Kind.I64, x[0]);
@@ -147,11 +144,11 @@ sealed class WideSelector(MachineFunction made) {
         }
         switch (to) {
             case Kind.Fixed64 or Kind.Fixed32 or Kind.Unit64:
-                return [Converted(op, Kind.I64, to, Held(from, Kind.I64, x)[0])];
+                return [Converted(op, Kind.I64, to, Held(from, Kind.I64, x, of)[0])];
             case Kind.Float32:
                 return Call(from == Kind.I128 ? "float32_i128" : "float32_u128", x, new Place(PlaceKind.Xmm, 0));
             default:
-                return op == ConvertOp.Narrow ? [Held(from, to, x)[0]] : to.Size == 8 ? [x[0]] : [Converted(ConvertOp.Wrap, Kind.U64, to, x[0])];
+                return op == ConvertOp.Narrow ? [Held(from, to, x, of)[0]] : to.Size == 8 ? [x[0]] : [Converted(ConvertOp.Wrap, Kind.U64, to, x[0])];
         }
     }
 }
@@ -236,16 +233,32 @@ public sealed partial class Emitter {
     void MultiplyRax(Operand y) {
         if (y.IsMemory) {
             a.MultiplyWide(At(y), true);
+        } else if (y.IsRegister && !Held(y)) {
+            a.MultiplyWide(Slot(HomeOf(y).Number), true);
         } else {
             a.MultiplyWide(Read(y, R11), true);
         }
+    }
+
+    void Accumulate(Operation o) {
+        var (x, y, add) = (o.Uses[0], o.Uses[1], o.Arith == Arith.Add);
+        Into(Rax, o.Uses[2]);
+        MultiplyRax(o.Uses[3]);
+        var (lo, hi) = (Target(o.Defines[0], R10), Target(o.Defines[1], R11));
+        if (Is(y, lo)) lo = R10;
+        Into(lo, x);
+        a.Arith(add ? Alu.Add : Alu.Sub, lo, Rax);
+        Into(hi, y);
+        a.Arith(add ? Alu.Adc : Alu.Sbb, hi, Rdx);
+        WritePair(o, lo, hi);
     }
 
     void MultiplyWide(Operation o) {
         var (x, y) = (o.Uses[0], o.Uses[1]);
         if (Selector.Signed(o.Kind)) {
             Into(Rax, x);
-            MultiplyRax(y);
+            if (x == y) a.MultiplyWide(Rax, true);
+            else MultiplyRax(y);
             WritePair(o, Rax, Rdx);
             return;
         }
@@ -256,6 +269,8 @@ public sealed partial class Emitter {
         var (low, high) = (Target(o.Defines[0], Rax), Target(o.Defines[1], R10));
         if (y.IsMemory) {
             a.MultiplyWide(high, low, At(y));
+        } else if (y.IsRegister && !Held(y)) {
+            a.MultiplyWide(high, low, Slot(HomeOf(y).Number));
         } else {
             a.MultiplyWide(high, low, Read(y, R11));
         }

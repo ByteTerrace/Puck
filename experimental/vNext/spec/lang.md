@@ -71,6 +71,10 @@ Use `bool`, signed or unsigned integers of 8, 16, 32, 64 or 128 bits,
 `float32`. Append `x2`, `x3` or `x4` for vectors. Parentheses group expressions
 and form vectors. Brackets form arrays, including `[x]` for one element.
 
+For the [direction](arithmetic.md#vectors) of a `fixed64` or `unit64` vector,
+`unit_vector(v)` gives a `unit64` vector of the same width. Zero gives zero.
+Use the optional functions in `Vectors` when the origin needs separate handling.
+
 A literal has no suffix. Context supplies the lane type in either operand order.
 A decimal requires a fractional type. When a product must give `fixed64`,
 a literal paired with `unit64` takes `fixed64`. Otherwise untyped whole numbers
