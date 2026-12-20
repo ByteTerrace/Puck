@@ -220,7 +220,10 @@ public sealed partial class Checker {
             if (!showing && s.Kind == SyntaxKind.Match) {
                 list.AddRange(Match(s, result));
             } else {
+                var priorStart = statementStart;
+                statementStart = s.Span.Start;
                 var made = Statement(s, result, mine);
+                statementStart = priorStart;
                 if (before is { } checks) {
                     list.AddRange(checks);
                     before = null;
@@ -316,7 +319,7 @@ public sealed partial class Checker {
         }
         var holds = Coerce(Bind(said, Ty.Bool), Ty.Bool, said.Span);
         Narrow(holds, true);
-        if (holds is Comparison { Op: Cmp.Eq } eq) {
+        if (holds is Comparison { Op: Cmp.Eq, A.Exact: null, B.Exact: null } eq) {
             // An operand may call or read memory. Save its value once, in evaluation order, before testing it.
             var (left, a) = Keep(eq.A);
             var (right, b) = Keep(eq.B);

@@ -334,7 +334,13 @@ public sealed partial class Checker {
             }
             case "wrap" or "sat": {
                 var value = name == "wrap" ? WithWrapping(true, () => Bind(first, want)) : Saturated(s, first, want);
-                if (value.Type.IsUnknown || value.Type.Pir is { IsInt: true } || name == "wrap" && value.Type.Pir?.Kind == Kind.Unit64) return value;
+                if (value.Type.IsUnknown || value.Type.Pir is { IsInt: true }) return value;
+                if (name == "wrap" && value.Type.Pir?.Kind == Kind.Unit64) {
+                    if (LongNumber(value) is { } error) return error;
+                    if (value.Exact is not { } plan) return value;
+                    if (value is Literal) return Constant(value.Type, (long)(ulong)(plan.Rounded(Formats.Fixed.Scale(Kind.Unit64)).Low & ulong.MaxValue));
+                    return new Cast(value.Type, ConvertOp.Wrap, value);
+                }
                 var allowed = name == "wrap" ? "whole numbers or unit64" : "whole numbers";
                 return Bad("T019", s.Span, $"{name} needs {allowed}, but this expression gives {value.Type}", Replace(s.Span, $"({first.Text})"));
             }
@@ -362,8 +368,16 @@ public sealed partial class Checker {
                 if (whole ? a.Type != Ty.U64 : a.Type.Pir is not { IsFixed: true }) {
                     return Bad("T001", first.Span, $"{name} takes {(whole ? "a u64" : "a fixed or floating number")}, and this is {a.Type}", Replace(s.Span, first.Text));
                 }
-                if (a.Range.Low < 0) {
+                if (!whole && LongNumber(a) is { } error) return error;
+                if ((a.Exact?.Bounds.Low ?? a.Range.Low) < 0) {
                     return Bad("R014", first.Span, "sqrt needs a value proved at least zero in every lane", Replace(first.Span, $"max({first.Text}, 0)"));
+                }
+                if (a.Exact is { } f) {
+                    BigInteger scale = Formats.Fixed.Scale(a.Type.Pir!.Kind);
+                    if (f.EndBits(f.To(scale * scale)) > 192) return NamePart(first.Span, a.Type, "this root needs more than 192 bits");
+                    var result = f.Rounded(scale, root: true).Saturate(Range.Of(a.Type.Pir.Element));
+                    return a is Literal && !a.Type.Pir.IsVector ? Constant(a.Type, result.Low)
+                        : new Apply(a.Type, UnaryOp.Sqrt, a) { Range = result };
                 }
                 BigInteger Root(BigInteger n) => whole ? Int.Isqrt((ulong)n) : Formats.Fixed.Sqrt(a.Type.Pir!.Kind, (long)n);
                 if (a is Literal && a.Type.Scalar is not null) return Constant(a.Type, Root(a.Range.Low));
@@ -628,11 +642,21 @@ public sealed partial class Checker {
         }
         Expr Edge(Syntax e) {
             var edge = Bind(e, Flexible(e) ? new Ty.Plain(t.Element) : want);
-            return edge.Type.Pir == t.Element && t.IsVector ? Once(edge, one => Vector(new Ty.Plain(t), [.. Enumerable.Repeat(one, t.Lanes)]) with { Range = edge.Range }) : Coerce(edge, value.Type, e.Span);
+            return edge.Type.Pir == t.Element && t.IsVector && t.IsFixed ? edge : edge.Type.Pir == t.Element && t.IsVector ? Once(edge, one => Vector(new Ty.Plain(t), [.. Enumerable.Repeat(one, t.Lanes)]) with { Range = edge.Range }) : Coerce(edge, value.Type, e.Span);
         }
         var (low, high) = (Edge(lo), Edge(hi));
         if (low.Type.IsUnknown || high.Type.IsUnknown) {
             return UnknownValue;
+        }
+        if (t.IsFixed) {
+            if (LongNumber(value, low, high) is { } error) return error;
+            var (a, b) = (Formula.Of(low), Formula.Of(high));
+            var step = a.With(b);
+            if (a.At(step).High > b.At(step).Low && !(low is Literal { Exact: null } l0 && high is Literal { Exact: null } h0 && low.Type == high.Type
+                && l0.Lanes.Zip(h0.Lanes).All(p => Literals.Value(t.Element, p.First) <= Literals.Value(t.Element, p.Second))))
+                return Bad("R006", s.Span, "clamp's lower bound is not proved at or below its upper bound", Replace(s.Span, $"min(max({x.Text}, {lo.Text}), {hi.Text})"));
+            return Exact(new Limit(value.Type, value, low, high),
+                Formula.Binary(Arith.Min, Formula.Binary(Arith.Max, Formula.Of(value), a), b), x.Span, value.Type);
         }
         if (!t.IsFloat && low.Range.High > high.Range.Low) {
             var laned = low is Literal a && high is Literal b && t.IsVector && a.Lanes.Zip(b.Lanes).All(p => Literals.Value(t.Element, p.First) <= Literals.Value(t.Element, p.Second));
@@ -667,6 +691,7 @@ public sealed partial class Checker {
             return Mismatch(a.Type, b.Type, l, r);
         }
         var type = new Ty.Plain(Types.Broadcast(ta, b.Type.Pir!));
+        if (ta.IsFixed) return LongNumber(a, b) ?? FixedArithmetic(op, type, a, b, l.Span, r.Span);
         if (where == Where.Constant && !ta.IsFloat && a is Literal x && b is Literal y)
             return FoldLimits(type, x, op == Arith.Max ? y : null, op == Arith.Min ? y : null);
         var value = new Operate(type, op, Mode.Proved, a, b);
@@ -686,6 +711,7 @@ public sealed partial class Checker {
             return Bad("R001", inner.Span, $"the absolute value of the smallest {t.Element} does not fit; exclude it or use sat", Replace(s.Span, $"sat({s.Text})"));
         }
         var value = new Apply(a.Type, UnaryOp.Abs, a);
+        if (t.IsFixed) return LongNumber(a) ?? Exact(value, Formula.Of(a).Unary(true), inner.Span, a.Type);
         if (t.IsFloat) return value;
         var (low, high) = (BigInteger.Abs(a.Range.Low), BigInteger.Abs(a.Range.High));
         return value with { Range = new Range(a.Range.Low <= 0 && a.Range.High >= 0 ? 0 : BigInteger.Min(low, high), BigInteger.Max(low, high), a.Range.ExcludesZero).Saturate(full) };
@@ -708,7 +734,8 @@ public sealed partial class Checker {
         }
         var ft = t.Kind;
         BigInteger To(BigInteger raw) => name == "round" ? Formats.Fixed.RoundToInt(ft, (long)raw) : Formats.Fixed.FloorToInt(ft, (long)raw);
-        var range = new Range(To(a.Range.Low), To(a.Range.High));
+        if (LongNumber(a) is { } error) return error;
+        var range = a.Exact?.Rounded(1, floor: name == "floor") ?? new Range(To(a.Range.Low), To(a.Range.High));
         var wide = new Ty.Plain(t with { Kind = Kind.I64 });
         var target = want?.Pir is { IsInt: true } w ? w.Element : wide.Type.Element;
         var op = name == "round" ? ConvertOp.Round : ConvertOp.Floor;
@@ -785,6 +812,16 @@ public sealed partial class Checker {
             return new Cast(to, ConvertOp.Convert, a);
         }
         if (from.IsFixed) {
+            if (LongNumber(a) is { } error) return error;
+            if (t.IsFixed && a.Exact is { } plan && from.Kind != Kind.Fixed32 && !(from.Kind == Kind.Unit64 && t.Kind == Kind.Fixed32)) {
+                var scale = Formats.Fixed.Scale(t.Kind);
+                if (plan.EndBits(plan.To(scale)) > 192) return NamePart(inner.Span, a.Type, "this conversion needs more than 192 bits");
+                var range = plan.Rounded(scale);
+                if (t.Kind == Kind.Unit64 && !range.Within(Range.Of(t.Element)))
+                    return Bad("R001", inner.Span, "unit64 holds -2 to just below 2", Replace(inner.Span, $"clamp({inner.Text}, -2, 1.99998)"));
+                range = range.Saturate(Range.Of(t.Element));
+                return a is Literal && !t.IsVector ? Constant(to, range.Low) : new Cast(to, ConvertOp.Convert, a) { Range = range };
+            }
             if (Types.Mixed(from, t)) {
                 if (t.Kind == Kind.Unit64 && !a.Range.Within(new Range(-131072, 131071))) {
                     string Bound(string value) => from.IsVector ? "(" + string.Join(", ", Enumerable.Repeat(value, from.Lanes)) + ")" : value;

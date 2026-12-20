@@ -124,7 +124,7 @@ public sealed partial class Checker {
             }
             return Part(name, maybe.Of, 0, maybe.Of.Leaves.Count(), -1);
         }
-        if (failing is null || e.Eager || e.Type.IsUnknown || e.Type == Ty.None || e.Type.InPlace) {
+        if (failing is null || e.Exact is not null || e.Eager || e.Type.IsUnknown || e.Type == Ty.None || e.Type.InPlace) {
             return e;
         }
         var (kept, read) = Keep(e);

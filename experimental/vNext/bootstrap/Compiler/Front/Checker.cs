@@ -856,7 +856,7 @@ public sealed partial class Checker {
             Error("T015", s.Nodes[0].Span, $"a constant is a number, bool, vector or table, not {type}", Replace(s.Nodes[0].Span, "fixed64"));
             type = Ty.Unknown;
         }
-        return (constantValues[name] = ConstantExpression(s.Nodes[1], type, $"constant '{name}'"))!;
+        return (constantValues[name] = ConstantExpression(s.Nodes[1], type, $"constant '{name}'") with { Exact = null, LongNumber = null })!;
     }
 
     /// <summary>An expression whose value the compiler must know: a constant's or a default's.</summary>
