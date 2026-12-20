@@ -168,7 +168,7 @@ Wholes.floor_divide for i64      5.7                 13.4
 Wholes.floor_modulo for i64      6.0                 13.7
 Wholes.gcd for u64               9.7 + 1.2 a turn    85.1
 Wholes.inverse for u64           5.7                 5.7
-Wholes.lcm for u64               20.6 + 1.4 a turn   114.9
+Wholes.lcm for u64               14.6 + 1.4 a turn   101.1
 Xxh3.begin                       3.7                 3.7
 Xxh3.finish                      18.3 + 3.5 each     18.3 + 3.5 each
 Xxh3.hash                        21.7 + 3.5 each     21.7 + 3.5 each
