@@ -268,6 +268,7 @@ public static partial class FrontLaws {
             Assert.True(check.All.Count == 0, $"the base program checks:\n{string.Join('\n', check.All)}");
         }
         foreach (var (code, program, from, to) in Cases) {
+            Assert.True(code.Length != 4 || Diagnostic.Meaning(code) != null, $"puckc explain {code}");
             var at = program.IndexOf(from, StringComparison.Ordinal);
             Assert.True(at >= 0, $"the base program holds '{from}'");
             var text = program[..at] + to + program[(at + from.Length)..];

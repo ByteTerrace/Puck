@@ -4,9 +4,10 @@ using Puck.Executables;
 
 namespace Puck.Compiler;
 
-/// <summary>The command line: <c>puckc check | convert | format | ask | rename | change | move | reference | build | compose | serve | link</c>.</summary>
+/// <summary>The puckc command line.</summary>
 public static class Program {
     const string Usage = """
+        puckc explain <code>                     look up a language diagnostic, e.g. E011
         puckc check <path>... [--fix] [--json]    read and check the sources; --fix applies each fix that keeps your code
         puckc convert <path>...                   write each old form of the language in the sources as it is now
         puckc format <path>... [--check]          write the sources in their one form, or name those that are not in it
@@ -36,6 +37,11 @@ public static class Program {
         """;
 
     public static int Main(string[] args) {
+        if (args is ["explain", var code]) {
+            if (Diagnostic.Meaning(code) is { } meaning) { Console.WriteLine($"{code}: {meaning}"); return 0; }
+            Console.Error.WriteLine($"Unknown language diagnostic '{code}'. Use a code such as E011.");
+            return 2;
+        }
         var paths = new List<string>();
         var programs = new List<List<string>> { paths };
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
