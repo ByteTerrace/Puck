@@ -1,27 +1,27 @@
 namespace Puck.Compiler.X64;
 
-/// <summary>What an instruction reads and writes besides its memory.</summary>
+/// <summary>Non-memory register, flag, and timing uses of an instruction.</summary>
 [Flags]
 public enum Uses {
     None = 0, RegIn = 1, RegOut = 2, RmIn = 4, RmOut = 8, FirstIn = 16, FirstOut = 32, AxIn = 64, AxOut = 128, DxIn = 256, DxOut = 512, CxIn = 1024,
     CarryIn = 2048, CarryOut = 4096, FlagsIn = 8192, FlagsOut = 16384, RegVector = 32768, RmVector = 65536, Vectors = RegVector | RmVector,
-    /// <summary>The high half of a product, in rdx or in reg, comes a cycle after the low one.</summary>
+    /// <summary>High half of a widening product (<c>rdx</c>/<c>reg</c>) is ready one cycle after the low half.</summary>
     Later = 131072,
     Sets = CarryOut | FlagsOut, Changes = RmIn | RmOut | Sets,
 }
 
-/// <summary>How long after its inputs an instruction's result is there, where it may run, for how many cycles it holds that place, and how many of the five that start in a cycle it counts for.</summary>
+/// <summary>Zen 2 latency, unit mask, uses, occupancy cycles, and dispatch micro-ops (of 5/cycle).</summary>
 public readonly record struct Timing(int Latency, int Places, Uses Uses, int Holds = 1, int Counts = 1);
 
-/// <summary>An instruction of ours, read back from its bytes (Intel SDM vol. 2, "Instruction Format").</summary>
+/// <summary>Decoded emitted x86-64 instruction (Intel SDM Vol. 2, "Instruction Format").</summary>
 public readonly record struct Instruction(int At, int Next, int Map, int Opcode, int Prefix, bool Wide, int Reg, int First, int Rm, bool Memory, int Base, int Index, int Scale, long Disp, long Immediate, int Size) {
-    /// <summary>Which of a group that shares an opcode it is.</summary>
+    /// <summary>3-bit ModR/M opcode extension (<c>reg</c> bits 2..0).</summary>
     public int Extension => Reg & 7;
     public bool IsJump => (Map, Opcode) is (0, 0xE9 or 0xEB or >= 0x70 and < 0x80) or (1, >= 0x80 and < 0x90);
     public bool IsConditional => IsJump && (Map, Opcode) is not (0, 0xE9 or 0xEB);
     public bool IsCall => (Map, Opcode) == (0, 0xE8) || (Map, Opcode, Extension) == (0, 0xFF, 2);
     public bool IsReturn => (Map, Opcode) == (0, 0xC3);
-    /// <summary>The program ends here.</summary>
+    /// <summary>True for unconditional traps (<c>int3</c>, <c>ud1</c>).</summary>
     public bool IsFault => (Map, Opcode) is (0, 0xCC) or (1, 0xB9);
     public int Target => Next + (int)Immediate;
 
@@ -30,7 +30,7 @@ public readonly record struct Instruction(int At, int Next, int Map, int Opcode,
         while (code[p] is 0x66 or 0xF2 or 0xF3 or 0xF0) {
             prefix = code[p++];
         }
-        if (code[p] == 0xC5) {                                          // only vzeroupper
+        if (code[p] == 0xC5) {                                          // 2-byte VEX: only vzeroupper.
             return new(at, p + 3, 1, 0x77, 0, false, 0, 0, 0, false, 0, -1, 1, 0, 0, 0);
         }
         if (code[p] == 0xC4) {
@@ -86,21 +86,16 @@ public readonly record struct Instruction(int At, int Next, int Map, int Opcode,
     }
 }
 
-/// <summary>
-/// The Steam Deck's processor, AMD's Zen 2, as far as straight code shows it: five instructions start in a cycle, in order; each then runs as
-/// soon as its inputs are there and one of its places is free; they end in order, and only so many may be under way. Memory is taken as near.
-/// </summary>
+/// <summary>Steam Deck AMD Zen 2 pipeline model assuming L1 hits: 5-wide in-order dispatch, out-of-order issue, in-order retire, bounded buffers.</summary>
 /// <remarks>
-/// Latencies and places are those of uops.info (Abel and Reineke, <i>uops.info: Characterizing Latency, Throughput, and Port Usage of
-/// Instructions on Intel Microarchitectures</i>, 2019; its Zen 2 rows, read 2026-12-19), the pipeline's widths those of AMD's <i>Software
-/// Optimization Guide for AMD Family 17h Models 30h and Greater Processors</i> (publication 56305) and Agner Fog's <i>The microarchitecture of Intel, AMD and VIA CPUs</i>.
-/// What our code is mostly made of was measured again on the Deck, in cycles that the processor counts, and that decides.
+/// Timings from uops.info (Abel and Reineke, 2019; Zen 2 rows, read 2026-12-19); widths from AMD <i>Software Optimization Guide for Family 17h Models 30h+</i> (pub. 56305)
+/// and Agner Fog's <i>The microarchitecture of Intel, AMD and VIA CPUs</i>. Common ops were re-measured on the Deck, which takes precedence.
 /// </remarks>
 public sealed class Zen2 {
     const int Alu = 0xF, Jumps = 0x9, One = 2, Two = 4, Loads = 0x30, Stores = 0x40, F0 = 0x80, F1 = 0x100, F2 = 0x200, F3 = 0x400, Roots = 0x800, Quotients = 0x1000, F01 = F0 | F1, F12 = F1 | F2, F23 = F2 | F3, F013 = F01 | F3, Float = F01 | F23;
     const Uses Into = Uses.RmIn | Uses.RegOut, Both = Into | Uses.RegIn, Set = Uses.Sets, Packs = Both | Uses.Vectors;
 
-    /// <summary>An instruction's form. One that the assembler learns to write needs its row here, or the compiler stops.</summary>
+    /// <summary>Returns Zen 2 timing for <paramref name="i"/>; throws if the opcode has no row.</summary>
     public static Timing Of(in Instruction i) => (i.Map, i.Opcode) switch {
         (0, 0x33) when !i.Memory && i.Reg == i.Rm => new(1, Alu, Uses.RegOut | Set),
         (0, < 0x40) => Whole(i.Opcode >> 3, (i.Opcode & 2) != 0 ? Both : Uses.RegIn | Uses.RmIn | Uses.RmOut),
@@ -122,12 +117,12 @@ public sealed class Zen2 {
         (0, 0xF6 or 0xF7) => i.Extension switch {
             0 => new(1, Alu, Uses.RmIn | Set), 2 => new(1, Alu, Uses.RmIn | Uses.RmOut), 3 => new(1, Alu, Uses.Changes),
             4 or 5 => new(3, One, Uses.RmIn | Uses.AxIn | Uses.AxOut | Uses.DxOut | Uses.Later | Set, 1, 2),
-            // For the widest quotient.
+            // Worst-case quotient width; usual mode overrides via Hints.Quotients.
             _ => Divided(new(0, Quotients, Uses.RmIn | Uses.AxIn | Uses.DxIn | Uses.AxOut | Uses.DxOut | Set, 0, 2), i.Wide ? 64 : 32),
         },
         (0, 0xF9) => new(1, Alu, Uses.CarryOut),
         (0, 0xFF) => new(0, Jumps, Uses.RmIn, 1, 2),
-        // Where it goes was foretold, so nothing waits for the address that it loads.
+        // Return target is predicted by the RSB; do not wait on the stack load.
         (0, 0xC3) => new(0, Jumps, Uses.None),
         (0, 0xE8) => new(0, Jumps, Uses.None),
         (0, 0xE9 or 0xEB) => new(0, Jumps, Uses.None),
@@ -191,22 +186,19 @@ public sealed class Zen2 {
         (3, 0x39) => new(3, F2, Uses.RegIn | Uses.RmOut | Uses.Vectors),
         (3, 0x44) => new(4, F01, Packs, 6, 4),
         (3, 0xF0) => new(1, Alu, Into),
-        _ => throw new InvalidOperationException($"nobody has said how long the instruction {i.Map}/{i.Opcode:x2} takes; give it a row in {nameof(Zen2)}.{nameof(Of)}"),
+        _ => throw new InvalidOperationException($"Missing Zen 2 timing entry for opcode {i.Map}/0x{i.Opcode:x2}; add a case to {nameof(Zen2)}.{nameof(Of)}."),
     };
 
-    /// <summary>
-    /// The bits that a quotient mostly has, of two whole numbers of 32 bits, of two of 64, and of 128 bits by a word. Nothing is known of the numbers, so any
-    /// length is as likely as another, and the first two then have a sixth of their bits; the last is what the Deck's clock gives for the divisions of std.
-    /// </summary>
+    /// <summary>Typical quotient bits for 32-bit, 64-bit, and 128/64-bit divisions.</summary>
+    /// <remarks>
+    /// Uniform bit-lengths average 1/6 of operand width (5, 10). <see cref="LongQuotient"/> (32) matches Deck measurements of std divisions.
+    /// </remarks>
     public const int HalfQuotient = 5, WholeQuotient = 10, LongQuotient = 32;
 
-    /// <summary>
-    /// A division whose quotient has so many bits: 12 cycles and one for each two bits, whatever the width, the sign and the divisor, and the next may start two
-    /// cycles after it. Measured on the Deck for quotients of 0 to 62 bits: 12 to 43 cycles.
-    /// </summary>
+    /// <summary>Division timing for <paramref name="bits"/>-bit quotient: <c>12 + bits/2</c> latency, <c>14 + bits/2</c> hold. Deck (0–62 bits): 12–43 cycles.</summary>
     public static Timing Divided(in Timing f, int bits) => f with { Latency = 12 + bits / 2, Holds = 14 + bits / 2 };
 
-    /// <summary>The forms of a stretch. A compare or a test and the jump after it are one to the processor, and run where jumps do.</summary>
+    /// <summary>Timings for a block, macro-fusing <c>cmp</c>/<c>test</c> with a following conditional jump on branch units.</summary>
     public static Timing[] Of(ReadOnlySpan<Instruction> steps) {
         var forms = new Timing[steps.Length];
         for (var k = 0; k < steps.Length; k++) {
@@ -218,21 +210,21 @@ public sealed class Zen2 {
         return forms;
     }
 
-    /// <summary>One of the eight that share their encodings: add, or, adc, sbb, and, sub, xor, cmp.</summary>
+    /// <summary>ALU group-1 timing (<c>add</c>, <c>or</c>, <c>adc</c>, <c>sbb</c>, <c>and</c>, <c>sub</c>, <c>xor</c>, <c>cmp</c>).</summary>
     static Timing Whole(int op, Uses uses) => new(1, Alu, (op == 7 ? uses & ~(uses.HasFlag(Uses.RegOut) ? Uses.RegOut : Uses.RmOut) : uses) | (op is 2 or 3 ? Uses.CarryIn : 0) | Set);
 
     static Uses Condition(int opcode) => (opcode & 14) switch { 2 => Uses.CarryIn, 6 => Uses.CarryIn | Uses.FlagsIn, _ => Uses.FlagsIn };
 
     const int Carry = 32, Flags = 33, Under = 224, Written = 108, Window = 512, Kept = 48, Sources = 13;
 
-    /// <summary>The cycles that a run has been moved on by, beside which all others count.</summary>
+    /// <summary>Cycle offset from fast-forwarded loops and memoized calls.</summary>
     public ulong Past;
     long now, retired, judged, taken = -1;
     int started, order, writes, stores;
     readonly long[] ready = new long[34], ended = new long[Under], wrote = new long[Written], queue = new long[64], busy = new long[Window];
-    /// <summary>What the registers and the stack hold, by which addresses are told apart.</summary>
+    /// <summary>Symbolic registers and stack slots for address disambiguation and loop bounds.</summary>
     public Known Known { get; private init; } = new();
-    /// <summary>When each was last written, so that two addresses by the same writing are known alike before they are reckoned.</summary>
+    /// <summary>Last-write sequence per GPR, detecting identical address defs for store-to-load forwarding.</summary>
     readonly long[] wroteTo = [.. Enumerable.Range(1, 16).Select(r => (long)-r)];
     readonly record struct Place((long Of, long Index, long At) Where, int Size, (long Base, long Index) By, long Disp);
     readonly (Place Place, long Ready)[] kept = new (Place, long)[Kept];
@@ -246,11 +238,11 @@ public sealed class Zen2 {
 
     public Zen2 Copy() => new(this);
 
-    /// <summary>When the last instruction so far has ended.</summary>
+    /// <summary>Cycles through the latest retirement, saturated at <c>ulong.MaxValue</c>.</summary>
     public ulong Cycles => Saturated(Past, (ulong)retired);
     public static ulong Saturated(ulong a, ulong b) => a + b < a ? ulong.MaxValue : a + b;
 
-    /// <summary>The later of two ways to one place goes on, and waits for what either brings there.</summary>
+    /// <summary>Merges two states: keeps the slower path, max ready cycle per register/flag, and meets <see cref="Known"/>.</summary>
     public static Zen2 Join(Zen2 a, Zen2 b) {
         if (b.Cycles > a.Cycles) {
             (a, b) = (b, a);
@@ -263,7 +255,7 @@ public sealed class Zen2 {
         return a;
     }
 
-    /// <summary>Waits until all is done, and then for what a call runs in so many cycles and returns from.</summary>
+    /// <summary>Drains to <c>retired</c>, adds <paramref name="cycles"/> for a call, and applies call clobbers.</summary>
     public void Wait(ulong cycles) {
         Known.Return();
         Past = Saturated(Past, cycles);
@@ -271,7 +263,7 @@ public sealed class Zen2 {
         Array.Fill(ready, retired);
     }
 
-    /// <summary>Where one of these places is free for so long, from a cycle on.</summary>
+    /// <summary>Reserves the earliest cycle &gt;= <paramref name="from"/> with a unit in <paramref name="places"/> free for <paramref name="holds"/> cycles.</summary>
     long Free(int places, long from, int holds) {
         for (var at = from; ; at++) {
             for (var one = places & -places; one <= places; one <<= 1) {
@@ -294,7 +286,7 @@ public sealed class Zen2 {
         }
     }
 
-    /// <summary>Of the integer places that can run an instruction, the one where the fewest wait or start now, and the first spot to be free there.</summary>
+    /// <summary>Least-loaded eligible ALU queue at <c>now</c> and its earliest-free slot.</summary>
     (int Place, int Spot) Queue(int places) {
         var (best, least, spot) = (0, int.MaxValue, 0);
         for (var one = 0; one < 4; one++) {
@@ -331,7 +323,7 @@ public sealed class Zen2 {
         }
     }
 
-    /// <summary>Runs one instruction after all before it.</summary>
+    /// <summary>Dispatches, schedules, and retires one instruction.</summary>
     public void Run(in Instruction i, in Timing f) {
         var uses = f.Uses;
         var (reg, rm, first) = (uses.HasFlag(Uses.RegVector) ? 16 + i.Reg : i.Reg, uses.HasFlag(Uses.RmVector) ? 16 + i.Rm : i.Rm, uses.HasFlag(Uses.Vectors) ? 16 + i.First : i.First);
@@ -422,19 +414,19 @@ public sealed class Zen2 {
         }
     }
 
-    /// <summary>Whether it guesses each jump wrong that it has to guess, or each right.</summary>
+    /// <summary>True to stall on data-dependent branches (<see cref="Guess"/>).</summary>
     public bool Fooled { get; init; }
-    /// <summary>The cycles from when a jump is found to have been guessed wrong until what follows starts: with it the model loses as much as the Deck did, 23 cycles a guess over nine probes of std.</summary>
+    /// <summary>Misprediction recovery cycles; matches the Deck's 23-cycle penalty over 9 std probes.</summary>
     const int Again = 20;
 
-    /// <summary>After a jump that was guessed wrong nothing starts until it is known where it goes, and then what follows is fetched anew.</summary>
+    /// <summary>When <see cref="Fooled"/>, stalls dispatch until <c>Again</c> cycles after the branch resolves.</summary>
     public void Guess() {
         if (Fooled) {
             Held(judged + Again, 0);
         }
     }
 
-    /// <summary>Only one jump that goes elsewhere starts in a cycle.</summary>
+    /// <summary>Allows at most one taken branch per dispatch cycle.</summary>
     public void Taken() {
         if (now == taken) {
             (now, started) = (now + 1, 0);
@@ -442,10 +434,7 @@ public sealed class Zen2 {
         taken = now;
     }
 
-    /// <summary>
-    /// When a word from memory is there. One that was just stored by the same registers and distance is the stored register itself; by other
-    /// ones it comes from the stores under way, and where several of those make it, only after all of them.
-    /// </summary>
+    /// <summary>Returns load-ready cycle: L1 4/5/7, 0-cycle same-def store forward, 7/8 other forward, +20 partial overlap.</summary>
     long Load(Place p, long from, bool slower, bool vector) {
         var at = Free(Loads, from, 1) + (vector ? 7 : slower ? 5 : 4);
         for (var k = stores - 1; k >= Math.Max(0, stores - Kept); k--) {

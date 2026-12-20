@@ -5,27 +5,22 @@ using Binding = Puck.Pir.Binding;
 
 namespace Puck.Compiler;
 
-/// <summary>
-/// Lowers a checked module to PIR. A variable is the set of PIR values it holds now; where control meets, the values
-/// that differ become results (an <c>if</c>'s yields, a loop's carried values), so the form is SSA as it is made, the
-/// structured case of Braun et al. (2013) and Brandis and Mössenböck (1994). PIR has no early exit, so leaving a block
-/// sets a flag that guards what is left of the block.
-/// </summary>
+/// <summary>Lowers a checked module to structured SSA PIR (Braun et al., 2013; Brandis &amp; Mössenböck, 1994).</summary>
+/// <remarks>
+/// Live variables written inside <c>if</c> or loops become yields or carried values. Early exits set a guard flag.
+/// </remarks>
 public sealed partial class Lowering {
     readonly ModuleSymbol module;
-    /// <summary>What the world gives for each number of the module, or else what each begins as.</summary>
+    /// <summary>World-supplied module numbers, defaulting to declared start or minimum value.</summary>
     readonly Seq<Seq<UInt128>> numbers;
 
     Lowering(ModuleSymbol module, Seq<Seq<UInt128>>? given = null) => (this.module, numbers) = (module, given ?? module.Numbers.Select(n => n.Start ?? Checker.Least(n.Variable.Type)).ToArray());
 
-    /// <summary>The expression each fact says the checker's belief of; null in an ordinary lowering.</summary>
+    /// <summary>Maps each <see cref="Prove"/> to its source expression during <see cref="Believed"/>; null otherwise.</summary>
     Dictionary<Prove, Expr>? beliefs;
 
-    /// <summary>
-    /// For the laws: the module's PIR with a fact (spec/pir.md §3.3) on every whole or fixed value an expression gives, so that a run by the
-    /// interpreter puts each range the checker believed to the value itself. Nothing is evaluated before its turn, since a belief is only
-    /// about the paths that reach it, and what nothing uses stays.
-    /// </summary>
+    /// <summary>Lowers without optimization, attaching <see cref="Prove"/> (spec/pir.md §3.3) to non-literal int/fixed expressions.</summary>
+    /// <remarks>Disables speculation so checks run only on reaching paths; unused values stay.</remarks>
     public static (Module Module, IReadOnlyDictionary<Prove, Expr> Beliefs) Believed(ModuleSymbol module) {
         var l = new Lowering(module) { beliefs = new(ReferenceEqualityComparer.Instance) };
         var made = l.Module();
@@ -33,18 +28,18 @@ public sealed partial class Lowering {
         return (made, l.beliefs);
     }
 
-    /// <summary>Whether to stop at an expression that would be evaluated twice: the laws' to turn on.</summary>
+    /// <summary>If true, throws when an <c>Invoke</c>, <c>AtomicUpdate</c>, or <c>MemoryRead</c> runs twice outside a loop condition.</summary>
     public static bool Watched { get; set; }
 
-    /// <summary>The module's PIR, verified: the CPU code, and the pass's two entries.</summary>
-    /// <param name="given">What the world gives for the module's numbers.</param>
+    /// <summary>Lowers, optimizes, and verifies <paramref name="module"/> to PIR (CPU and shader stages).</summary>
+    /// <param name="given">World-supplied module numbers, or null for defaults.</param>
     public static Module Lower(ModuleSymbol module, Seq<Seq<UInt128>>? given = null) {
         var made = Optimizer.Run(new Lowering(module, given).Module());
         Verifier.Verify(made);
         return made;
     }
 
-    /// <summary>Some functions of a module that is still being checked, for the compiler to run.</summary>
+    /// <summary>Lowers selected functions from a module mid-check for compile-time evaluation.</summary>
     internal static Module Only(ModuleSymbol module, IReadOnlyList<FunctionSymbol> functions) {
         var l = new Lowering(module);
         return new Module(module.Name, Seq<PushBlock>.Empty, functions.Select(l.Plain).ToArray()) { Tables = module.Tables.ToArray(), Externals = l.Externals() };
@@ -85,18 +80,18 @@ public sealed partial class Lowering {
         };
     }
 
-    /// <summary>What the executor pushes (spec/frame.md §3): the words where what a pass shows begins, now and a tick before, how far between them the frame lies, and the picture's size.</summary>
+    /// <summary>Push block (spec/frame.md §3): snapshot offsets, interpolation factor, and viewport size.</summary>
     static readonly PushBlock Frame = new("frame", 20, new PushMember[] {
         new(0, "now", PType.U32), new(4, "before", PType.U32), new(8, "between", PType.Float32), new(12, "width", PType.Float32), new(16, "height", PType.Float32),
     });
     bool Pushes(PassSymbol pass) => pass.Sized || pass.Shown(module.State).Size > 0;
 
-    /// <summary>Where a field lies in the bytes that are copied for the pass.</summary>
+    /// <summary>Byte offset of <paramref name="field"/> in the pass snapshot.</summary>
     int ShownAt(Variable field) => drawn!.Shown(module.State).Fields.First(f => (f.Input, f.Field) == (field.Of?.Index ?? -1, field.Index)).Offset;
 
     static Seq<Binding?> Unbound(int n) => new Binding?[n];
 
-    /// <summary>tick(self, env): state from self, each input through env's read pointers (spec/abi.md §1).</summary>
+    /// <summary>Lowers <c>tick</c>/<c>begin(self, env)</c>: loads state and <c>env</c> inputs (spec/abi.md §1), writes modified fields.</summary>
     Function Simulation(FunctionSymbol f) {
         var b = new Body(this, f);
         var (self, env) = (b.Parameter("self", PType.Ptr), b.Parameter("env", PType.Ptr));
@@ -116,14 +111,14 @@ public sealed partial class Lowering {
         return b.Finish(f.Name, Seq<PType>.Empty, Effect.Sim, []);
     }
 
-    /// <summary>migrate(old, new, env) -> u32: every field from the old block into the new one; 0 accepts.</summary>
+    /// <summary>Lowers <c>migrate(old, new, env) -&gt; u32</c>; keeps derived/default fields in <c>new</c> unless overwritten, returns 0.</summary>
     Function Migration(FunctionSymbol f) {
         var b = new Body(this, f);
         var (old, made) = (b.Parameter("old", PType.Ptr), b.Parameter("new", PType.Ptr));
         b.Parameter("env", PType.Ptr);
         b.Old = old;
         b.State = made;
-        // What it does not assign, or returns before assigning, keeps what was derived for it, or its default: both stand there already.
+        // Unassigned fields keep their pre-populated default or automatic migration value in new.
         var returns = f.Body.Any(Body.MayReturn);
         foreach (var field in module.Fields.Where(x => !x.Variable.Type.InPlace && (returns || !f.Body.Any(s => s is Store { Place.Root: var root } && root == x.Variable)))) {
             b.Set(field.Variable, b.LoadAll(module.State!, field.Variable.Index, field.Variable.Type, made));
@@ -171,7 +166,7 @@ public sealed partial class Lowering {
         };
     }
 
-    /// <summary>One function being made.</summary>
+    /// <summary>Lowering state for one function.</summary>
     sealed partial class Body {
         const int Continues = 1, Breaks = 2, Returns = 3;
 
@@ -181,10 +176,10 @@ public sealed partial class Lowering {
         readonly Dictionary<string, int> names = new(StringComparer.Ordinal);
         readonly Stack<(List<Instr> Instrs, Dictionary<(PType, Seq<UInt128>), Value> Constants)> regions = [];
         Dictionary<Variable, Value[]> now = [];
-        /// <summary>Whether, and how, the code has left what encloses it: one of the three above, or 0.</summary>
+        /// <summary>Exit flag: 0 running, else <c>Continues</c>, <c>Breaks</c>, or <c>Returns</c>.</summary>
         readonly Variable left = new("left", Ty.U32, VariableKind.Local, default);
         readonly Variable result;
-        /// <summary>Whether a fragment has no colour; asked once, at its end, since PIR has no early exit.</summary>
+        /// <summary>Fragment <c>discard</c> flag, checked once at exit.</summary>
         readonly Variable discarded = new("discarded", Ty.Bool, VariableKind.Local, default);
         readonly bool flagged;
 
@@ -209,7 +204,7 @@ public sealed partial class Lowering {
 
         // ---- values and instructions
 
-        /// <summary>The statement that runs now.</summary>
+        /// <summary>Current statement UTF-16 offset for instruction marks.</summary>
         int at;
 
         string Fresh(string name) {
@@ -226,7 +221,7 @@ public sealed partial class Lowering {
 
         public void Set(Variable v, Value[] values) => now[v] = values;
         public Value[] Get(Variable v) => now[v];
-        /// <summary>From here on these places are read again and not known by their names.</summary>
+        /// <summary>Invalidates cached <c>Place</c> loads matching <paramref name="which"/>.</summary>
         void Forget(Func<Variable, bool> which) {
             foreach (var v in now.Keys.Where(v => v.Kind == VariableKind.Place && which(v)).ToList()) {
                 now.Remove(v);
@@ -254,7 +249,7 @@ public sealed partial class Lowering {
 
         public Value[] Zeros(Ty type) => [.. type.Leaves.Select(l => Constant(l, 0))];
 
-        /// <summary>Every leaf of a field (or, at -1, of the whole block) from memory.</summary>
+        /// <summary>Loads all leaves of <paramref name="field"/> (or whole struct if -1) from <paramref name="at"/>.</summary>
         public Value[] LoadAll(LayoutDescriptor layout, int field, Ty type, Value at) => [.. type.Leaves.Select((t, i) =>
             Emit(v => new Load(v, at, field < 0 ? ModuleSymbol.LeafOffset(layout.Root, i, layout.Rule, out _) : ModuleSymbol.OffsetOf(layout, field, i)), field < 0 ? "given" : layout.Root.Fields[field].Key, t))];
 
@@ -267,17 +262,14 @@ public sealed partial class Lowering {
             }
         }
 
-        /// <summary>Ends a fragment that discards, where it does.</summary>
+        /// <summary>Emits conditional <see cref="Pir.Discard"/> at fragment exit.</summary>
         public void Discard() {
             if (Written(function.Body).Contains(discarded)) {
                 Add(new If(Seq<Value>.Empty, now[discarded][0], new Region(Seq<Value>.Empty, new Instr[] { new Discard(), new Yield(Seq<Value>.Empty) }), null));
             }
         }
 
-        /// <summary>
-        /// How near a fragment is that says where it lies: as a vertex's position has it, z over w. It is held at or behind its triangle, which
-        /// the card is told: then it need not run a fragment whose triangle is hidden already.
-        /// </summary>
+        /// <summary>Conservative reverse-Z depth <c>z/max(w,1e-20)</c> clamped to <c>[0, own.z]</c> for early-Z.</summary>
         public Value Behind(Value place, Value own) {
             Value Of(Arith op, Value x, Value y) => Emit(v => new Binary(v, op, Mode.Proved, x, y), "near", PType.Float32);
             var near = Of(Arith.Div, Lane(place, 2), Of(Arith.Max, Lane(place, 3), Constant(PType.Float32, Bits(1e-20f))));
@@ -294,15 +286,15 @@ public sealed partial class Lowering {
 
         // ---- statements
 
-        /// <summary>The statements that one holds.</summary>
+        /// <summary>Direct child statements of <paramref name="s"/>.</summary>
         static IEnumerable<Statement> Inside(Statement s) => s switch { Branch b => b.Then.Concat(b.Else), Count c => c.Body, Repeat r => r.Body, _ => [] };
 
         internal static bool MayReturn(Statement s) => s is Leave || Inside(s).Any(MayReturn);
 
-        /// <summary>Whether a statement can leave the block it stands in: a break or a continue inside a loop of its own cannot.</summary>
+        /// <summary>True if <paramref name="s"/> may exit its block; inner loop break/continue stay inside.</summary>
         static bool MayLeave(Statement s) => s is Leave or Break or Continue || Inside(s).Any(s is Branch ? MayLeave : MayReturn);
 
-        /// <summary>A flag is needed only where something is left to skip: after an early exit, or inside a loop.</summary>
+        /// <summary>True if <paramref name="list"/> needs <c>left</c> (an exit precedes more statements or sits in a loop).</summary>
         static bool NeedsFlag(Seq<Statement> list, bool inLoop) {
             for (var i = 0; i < list.Count; i++) {
                 if (MayLeave(list[i]) && (inLoop || i < list.Count - 1)) {
@@ -321,7 +313,7 @@ public sealed partial class Lowering {
             return false;
         }
 
-        /// <summary>The state fields that a tick keeps as values until it ends.</summary>
+        /// <summary>Scalar state fields held in SSA during a tick or migration.</summary>
         IEnumerable<FieldSymbol> Plain => owner.module.Fields.Where(f => !f.Variable.Type.InPlace);
 
         static IEnumerable<Expr> Expressions(Statement s) => s switch {
@@ -361,7 +353,7 @@ public sealed partial class Lowering {
             return set;
         }
 
-        /// <summary>The variables that live outside a block and that it writes, in a fixed order.</summary>
+        /// <summary>Outer live variables written in <paramref name="list"/>, in <c>now</c> order.</summary>
         List<Variable> Merged(IEnumerable<Statement> list) {
             var written = Written(list);
             return [.. now.Keys.Where(written.Contains)];
@@ -369,10 +361,10 @@ public sealed partial class Lowering {
 
         public void Run(Seq<Statement> list) => Run(list, 0);
 
-        /// <summary>
-        /// What statements give that only give one of several values, as a choice. Of numbers that is made without a jump, which would go by data.
-        /// A bool, or what may be none, stays with its jumps: the caller asks it by one of its own, and then the early way out is the shorter.
-        /// </summary>
+        /// <summary>Folds tail <c>if (c) return a</c> + <c>return b</c> into nested <c>Choose</c> nodes, or null.</summary>
+        /// <remarks>
+        /// <c>Run</c> applies this only for int/fixed results with <c>Early</c> arms (branchless select); <c>bool</c>/optional keep branches.
+        /// </remarks>
         static Expr? Given(Seq<Statement> list, int from) => list[from] switch {
             Leave { Value: { } last } when from == list.Count - 1 => last,
             Branch { Then: [Leave { Value: { } one }], Else: [] } b when from + 1 < list.Count && Given(list, from + 1) is { } other => new Choose(one.Type, b.Condition, one, other),
@@ -399,7 +391,7 @@ public sealed partial class Lowering {
             }
         }
 
-        /// <summary>An if: both arms give the merged variables' values, which become its results.</summary>
+        /// <summary>Emits <see cref="If"/> yielding <paramref name="merged"/> and updates <c>now</c>.</summary>
         void Either(Value condition, List<Variable> merged, Action then, Action otherwise, Answers answers = default) {
             var before = now;
             Region Arm(Action body) {
@@ -493,7 +485,7 @@ public sealed partial class Lowering {
             now[p.Root] = all;
         }
 
-        /// <summary>for i in a..b: a constant count is the loop's own bound; otherwise the end is tested each time.</summary>
+        /// <summary>Lowers <c>for</c>: indexed loop for literal bounds, condition-checked otherwise.</summary>
         void Counted(Count c) {
             var type = c.First.Type.Held!;
             var (first, last) = (c.First is Literal a ? a.Range.Low : (BigInteger?)null, c.Last is Literal b ? b.Range.Low : (BigInteger?)null);
@@ -531,10 +523,7 @@ public sealed partial class Lowering {
 
         static bool Widens(PType t) => t.Width > 32;
 
-        /// <summary>
-        /// A loop that carries <paramref name="merged"/>. <paramref name="again"/> says whether to run once more and is
-        /// asked only where the body did not leave; null runs it to its bound.
-        /// </summary>
+        /// <summary>Emits a loop carrying <paramref name="merged"/>; <paramref name="again"/> runs unless <c>break</c>/<c>return</c> (null runs to <paramref name="bound"/>).</summary>
         void Loop(List<Variable> merged, long bound, Action<Value>? index, Action body, bool leaves, Func<Value>? again, bool ends = false) {
             if (leaves && !merged.Contains(left)) {
                 merged = [.. merged, left];
@@ -558,7 +547,7 @@ public sealed partial class Lowering {
             body();
             Value? more = null;
             if (leaves) {
-                // Left by continue or not at all: go on, if there is more.
+                // Test continuation only after normal finish or continue.
                 var stays = Emit(v => new Compare(v, Cmp.Lt, now[left][0], Constant(PType.U32, Breaks)), "stays", PType.Bool);
                 if (again is null) {
                     more = stays;
@@ -579,11 +568,11 @@ public sealed partial class Lowering {
             for (var i = 0; i < merged.Count; i++) {
                 now[merged[i]] = results[i];
             }
-            // Past a loop a place is read again: a register held through all of it would cost more.
+            // Drop cached place loads after a loop.
             Forget(v => true);
         }
 
-        /// <summary>A break or continue ends with its loop; a return goes on leaving.</summary>
+        /// <summary>Clears break/continue flags on exit; keeps <c>Returns</c>.</summary>
         void AfterLoop(Seq<Statement> body) {
             if (!body.Any(MayLeave)) {
                 return;
@@ -600,10 +589,10 @@ public sealed partial class Lowering {
 
         public Value One(Expr e) => Eval(e)[0];
 
-        /// <summary>Whether an expression may be evaluated before its turn, where the beliefs about it are not being checked.</summary>
+        /// <summary>True if <paramref name="e"/> may speculate before its guard (off during <c>Believed</c>).</summary>
         bool Early(Expr e) => owner.beliefs is null && Ready(e);
 
-        /// <summary>Tests whether an expression can run even if its guard is false. Proved integer sums and differences then use wrapping arithmetic.</summary>
+        /// <summary>Safe when guard is false: <c>Eager</c> exprs, proved int add/sub (wrapped under <c>sooner</c>), min/max, convert/wrap, compare, choose.</summary>
         static bool Ready(Expr e) => e.Eager || e switch {
             Operate { Op: Arith.Add or Arith.Sub or Arith.Min or Arith.Max, Mode: Mode.Proved, Type.Pir.IsInt: true } o => Ready(o.A) && Ready(o.B),
             Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, Type.Pir.IsInt: true, A.Type.Pir.IsInt: true } c => Ready(c.A),
@@ -612,12 +601,13 @@ public sealed partial class Lowering {
             _ => false,
         };
 
-        /// <summary>True while lowering an expression without assuming its guard holds. Suppress range proofs that may depend on that guard.</summary>
+        /// <summary>True while speculating before a guard: widens formula reads, wraps proved int add/sub, skips guard shortcuts and optional <c>Prove</c>.</summary>
         bool sooner;
 
-        /// <summary>Returns the formula for <paramref name="e"/>. During eager evaluation, recomputes bounds from the full type domain of each read.</summary>
+        /// <summary>Formula for <paramref name="e"/>; widens reads to full domains when <c>sooner</c> is true.</summary>
         Formula FormulaOf(Expr e) => sooner ? Formula.Of(e).Unasked() : Formula.Of(e);
 
+        /// <summary>Evaluates <paramref name="e"/> with <c>sooner</c> true, then restores it.</summary>
         Value[] Sooner(Expr e) {
             var was = sooner;
             sooner = true;
@@ -626,14 +616,14 @@ public sealed partial class Lowering {
             return values;
         }
 
-        /// <summary>What has been evaluated, while the laws watch for a call, an atomic or a read that the checker uses twice and did not keep.</summary>
+        /// <summary>Seen <c>Invoke</c>/<c>AtomicUpdate</c>/<c>MemoryRead</c> nodes when <c>Watched</c> is enabled.</summary>
         HashSet<Expr>? met = Watched ? new(ReferenceEqualityComparer.Instance) : null;
 
-        /// <summary>A condition asked again before another round, which may meet what it met before.</summary>
+        /// <summary>Evaluates a loop condition with <paramref name="watched"/> and drops non-<paramref name="outside"/> place loads.</summary>
         Value Again(Expr condition, HashSet<Expr>? watched, HashSet<Variable> outside) {
             var kept = met;
             met = watched;
-            // What a place held when this was asked last, or in the body, is of another round.
+            // Place loads inside the loop do not stay valid across iterations.
             Forget(v => !outside.Contains(v));
             var more = One(condition);
             Forget(v => !outside.Contains(v));
@@ -643,7 +633,7 @@ public sealed partial class Lowering {
 
         Value[] Eval(Expr e) {
             if (met is not null && e is Invoke or AtomicUpdate or MemoryRead && !met!.Add(e)) {
-                throw new InvalidOperationException($"a {e.GetType().Name} that gives {e.Type} would be evaluated twice in '{function.Name}'; keep its value");
+                throw new InvalidOperationException($"{e.GetType().Name} of type `{e.Type}` would be evaluated twice in `{function.Name}`; bind its value first.");
             }
             var made = Made(e);
             if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Held is { } t && (t.IsInt || t.IsFixed) && !Unmet(made[0], e)) {
@@ -674,7 +664,7 @@ public sealed partial class Lowering {
                 case Operate { Op: Arith.Div, Exact: null } o when o.A.Exact is not null || o.B.Exact?.WholeLeaf is not null:
                     return [End(FormulaOf(o.A), o.Type.Held!, divisor: o.B)];
                 case Literal { Type.IsUnknown: true }:
-                    throw new InvalidOperationException("the checker passed a value that it gave no type");
+                    throw new InvalidOperationException("Checker passed an untyped literal to lowering.");
                 case Literal l when l.Type == Ty.Ptr:
                     return [Constant(PType.Ptr, 0)];
                 case Literal l:
@@ -686,14 +676,14 @@ public sealed partial class Lowering {
                 case Operate o: {
                     var (a, b) = (One(o.A), One(o.B));
                     if (o.Type.Pir is { IsFloat: false } t) {
-                        // What the back ends rest on travels with the operand (spec/pir.md §3.3).
+                        // Operand proofs for backends (spec/pir.md §3.3).
                         if (o.Op is Arith.Div or Arith.Rem or Arith.Shl or Arith.Shr) {
                             b = Proved(b, o.B, true);
                         }
                         if (o.Op is Arith.Div or Arith.Rem && t.IsSigned && (o.B.Range.Low <= -1 && o.B.Range.High >= -1 || o.Op == Arith.Rem && o.A.Range.Low >= 0)) {
                             a = Proved(a, o.A, true);
                         }
-                        // Where it is the two together that keep within the ends, and not each by itself, the back end could not see it.
+                        // Exact fixed64 diff fits despite overflowing operands; subtract as wrapping i64 and prove result.
                         if (!sooner && t.Kind == Kind.Fixed64 && o.Op == Arith.Sub && a.Type == b.Type && o.Exact is { } plan && Range.Of(t.Element) is var full
                             && !Range.Arith(o.Op, o.A.Range, o.B.Range).Within(full) && plan.Rounded(Formats.Fixed.Scale(t.Kind)).Within(full)) {
                             var words = PType.Vec(Kind.I64, t.Lanes);
@@ -703,7 +693,7 @@ public sealed partial class Lowering {
                             (a, b) = (Proved(a, o.A, false), Proved(b, o.B, false));
                         }
                         if (o.Op == Arith.Mul && t is { Kind: Kind.U64, Lanes: 4 }) {
-                            // The checker proved both below 2^32. The back end reads that off a mask, and makes none.
+                            // Proved < 2^32: mask so backend uses 32-bit lane mul and elides the mask.
                             Value Half(Value of) => Emit(v => new Binary(v, Arith.And, Mode.Proved, of, Constant(PType.Of(Kind.U64), uint.MaxValue)), "half", of.Type);
                             (a, b) = (Half(a), Half(b));
                         }
@@ -721,7 +711,7 @@ public sealed partial class Lowering {
                         return [OfAnyWidth(a.Op, x)];
                     }
                     if (a.Op == UnaryOp.Abs && x.Type == PType.Of(Kind.I128) && !sooner && a.A.Range.Within(Range.Of(PType.Of(Kind.I64)))) {
-                        // Of a number that is one word, only that word is turned round, and nothing stands above it.
+                        // i128 fitting in i64: negate in low 64 bits and zero-extend.
                         var word = As(x, PType.Of(Kind.U64), ConvertOp.Wrap);
                         var below = Emit(v => new Compare(v, Cmp.Lt, As(x, PType.Of(Kind.I64), ConvertOp.Wrap), Constant(PType.Of(Kind.I64), 0)), "below", PType.Bool);
                         var turned = Emit(v => new Binary(v, Arith.Sub, Mode.Wrap, Constant(PType.Of(Kind.U64), 0), word), "turned", word.Type);
@@ -730,7 +720,7 @@ public sealed partial class Lowering {
                     return [Emit(v => new Pir.Unary(v, a.Op, x), "t", a.Type.Held!)];
                 }
                 case Comparison c: {
-                    // One compare for each word, all of them made, since they cost less than a branch.
+                    // Compare all leaves unconditionally; cheaper than branching.
                     var all = Eval(c.A).Zip(Eval(c.B)).ToList().Select(x => Emit(v => new Compare(v, c.Op, x.First, x.Second), "t", PType.Bool)).ToList();
                     return [all.Aggregate((x, y) => Emit(v => new Binary(v, c.Op == Cmp.Eq ? Arith.And : Arith.Or, Mode.Proved, x, y), "t", PType.Bool))];
                 }
@@ -788,7 +778,7 @@ public sealed partial class Lowering {
                         Statement(s);
                     }
                     return Eval(q.Then);
-                // O'Neill's PCG32-XSH-RR (arithmetic §4). Permute the old word, even on successive draws in one expression.
+                // O'Neill's PCG32-XSH-RR (spec/arithmetic.md §4); permute pre-update word.
                 case Draw draw: {
                     var at = One(draw.At);
                     var wide = PType.Of(Kind.U64);
@@ -867,7 +857,7 @@ public sealed partial class Lowering {
                 case Buffer b:
                     return [Emit(v => new Pir.Stack(v, b.Bytes), "p", PType.Ptr)];
                 case Corner c: {
-                    // ((i - 1) / 2, 1/2 at i = 1 and -1/2 elsewhere): shape.pir's corner.
+                    // Vertex i -> ((i - 1) * 0.5, i == 1 ? 0.5 : -0.5).
                     var i = One(c.At);
                     var one = Constant(PType.I32, 1);
                     var half = Constant(PType.Float32, Bits(0.5f));
@@ -901,11 +891,11 @@ public sealed partial class Lowering {
                 case OwnState: return [State!];
                 case Evaluated v: return v.Values;
                 case Invoke i: return Call(i);
-                default: throw new InvalidOperationException($"{e.GetType().Name} reached lowering; the checker lets it through only where it has a meaning");
+                default: throw new InvalidOperationException($"Unexpected expression node {e.GetType().Name} reached lowering.");
             }
         }
 
-        /// <summary>Where a shown value lies: the bytes known now, and those that its indices choose.</summary>
+        /// <summary>Static and dynamic byte offsets of <paramref name="s"/> in the snapshot.</summary>
         (int At, Value? Past) Placed(Sampled s) {
             Value? past = null;
             foreach (var (index, stride) in s.Indices) {
@@ -917,11 +907,10 @@ public sealed partial class Lowering {
             return (owner.ShownAt(s.Field) + s.Offset, past);
         }
 
-        /// <summary>
-        /// A value of state as a shader has it, taken from the words that hold it: a byte or a u16 from its word, a fixed64 from two, and a fixed
-        /// number as a float32. It lies between the tick before and now where <paramref name="moment"/> asks neither, and <paramref name="past"/> is the place that indices chose.
-        /// One less another is taken in whole numbers, held to the ends as a fixed64 is, so that two places far out and near each other differ exactly.
-        /// </summary>
+        /// <summary>Loads a snapshot value for a shader, unpacking sub-words and converting fixed-point to <c>float32</c>.</summary>
+        /// <remarks>
+        /// Interpolates between ticks when <c>moment</c> is <c>Between</c>. If <c>less</c> is set, subtracts raw i64 with saturation first.
+        /// </remarks>
         Value ShownAs(PType t, Moment moment, int at, Value? past, (int At, Value? Past)? less) {
             var (kind, size) = (t.Kind, t.Element.Width / 8);
             Value Of(Arith op, Value a, Value b, PType type) => Emit(v => new Binary(v, op, !type.IsFloat && op is (Arith.Add or Arith.Mul) ? Mode.Wrap : Mode.Proved, a, b), "t", type);
@@ -933,23 +922,23 @@ public sealed partial class Lowering {
             Value Apart(string when, int lane) {
                 var ((low, high), (l, h)) = (Words(when, lane, at, past), Words(when, lane, less!.Value.At, less.Value.Past));
                 var (bottom, top) = Less(low, high, l, h);
-                // Past an end where the two have different signs and the difference has not the first one's.
+                // Overflow: opposite operand signs and result sign differs from minuend.
                 var past64 = Emit(v => new Compare(v, Cmp.Lt, Signed(Of(Arith.And, Of(Arith.Xor, high, h, PType.U32), Of(Arith.Xor, high, top, PType.U32), PType.U32)), Constant(PType.I32, 0)), "past", PType.Bool);
                 var end = Of(Arith.Xor, Emit(v => new Conversion(v, ConvertOp.Wrap, Of(Arith.Shr, Signed(high), Constant(PType.I32, 31), PType.I32)), "t", PType.U32), Constant(PType.U32, int.MaxValue), PType.U32);
                 return Metres(bottom, Emit(v => new Pir.Select(v, past64, end, top), "t", PType.U32));
             }
-            // The whole part first: below 2^24 it is exact, so that a small negative number keeps its last bits.
+            // Add integer part first (exact < 2^24) so small negatives keep precision.
             Value Metres(Value low, Value high) => Of(Arith.Add, Of(Arith.Add, Scaled(Float(Signed(high)), 65536), Float(Whole(Arith.Shr, low, 16)), PType.Float32),
                 Scaled(Float(Whole(Arith.And, low, 0xFFFF)), 1f / 65536), PType.Float32);
             // Center the low word around zero so small negative directions survive float conversion.
             Value Turns(Value low, Value high) => Of(Arith.Add, Scaled(Of(Arith.Add, Float(Signed(high)), Float(Whole(Arith.Shr, low, 31)), PType.Float32), 1f / (1 << 30)),
                 Scaled(Float(Signed(low)), 1f / Fixed.Scale(Kind.Unit64)), PType.Float32);
-            // An angle runs over the end of its type every four turns, so the way from one to the next is their difference with wrap.
+            // unit64 wraps every 4 turns (-2..2); wrap-subtract for shortest delta.
             Value Way(int lane, Value before) {
                 var ((low, high), (l, h)) = (Words("now", lane, at, past), Words("before", lane, at, past));
                 var (bottom, top) = Less(low, high, l, h);
                 var way = Turns(bottom, top);
-                // As far one way as the other: a part of a direction that goes from -1 to 1 stays between them.
+                // Break +/-2 tie (e.g. -1 to +1) positively to stay in [-1, 1].
                 var up = Of(Arith.And, Emit(v => new Compare(v, Cmp.Lt, before, Constant(PType.Float32, 0)), "t", PType.Bool),
                     Emit(v => new Compare(v, Cmp.Le, way, Constant(PType.Float32, Bits(-2))), "t", PType.Bool), PType.Bool);
                 return Emit(v => new Pir.Select(v, up, Constant(PType.Float32, Bits(2)), way), "way", PType.Float32);
@@ -1003,7 +992,7 @@ public sealed partial class Lowering {
             return lanes.Length == 1 ? lanes[0] : Emit(v => new Construct(v, lanes), "shown", PType.Vec(lanes[0].Type.Kind, lanes.Length));
         }
 
-        /// <summary>What the language names, of what the devices compute: angles in turns, and a meaning where theirs has none.</summary>
+        /// <summary>Lowers shader math built-ins (turns to radians; clamps negative <c>sqrt</c>/<c>pow</c>; <c>shade_angle((0,0)) = 0</c>).</summary>
         Value Shaded(Shading s) {
             var t = s.Type.Held!;
             var lanes = s.Args.Max(a => a.Type.Held!.Lanes);
@@ -1014,7 +1003,7 @@ public sealed partial class Lowering {
             switch (s.Name) {
                 case "sqrt": return Of(ShadeOp.Sqrt, With(Arith.Max, x[0], 0));
                 case "pow": return Of(ShadeOp.Pow, With(Arith.Max, x[0], 0), x[1]);
-                // A device is exact near no turn at all, so the whole ones go first.
+                // Strip whole turns with fract before scaling by 2*pi for accuracy.
                 case "shade_sin" or "shade_cos": return Of(s.Name == "shade_sin" ? ShadeOp.Sin : ShadeOp.Cos, With(Arith.Mul, Of(ShadeOp.Fract, x[0]), MathF.Tau));
                 case "shade_angle": {
                     var (across, up, none) = (Lane(x[0], 0), Lane(x[0], 1), Constant(PType.Float32, 0));
@@ -1026,7 +1015,7 @@ public sealed partial class Lowering {
             }
         }
 
-        /// <summary>An address as a base and the constant bytes past it, which a load or a store takes with it.</summary>
+        /// <summary>Splits an address into base pointer and constant offset (&lt;= <c>int.MaxValue / 2</c>).</summary>
         (Value Base, int Offset) Address(Expr at) {
             while (at is Vouched v) {
                 Doubted(v);
@@ -1035,7 +1024,7 @@ public sealed partial class Lowering {
             return at is Advance { By: Literal n } a && n.Range.Low >= 0 && n.Range.Low * a.Stride <= int.MaxValue / 2 ? (One(a.From), (int)(n.Range.Low * a.Stride)) : (One(at), 0);
         }
 
-        /// <summary>Where beliefs are put to the values, asks of each fact an access rests on that it holds.</summary>
+        /// <summary>During <c>Believed</c>, emits <c>Prove</c> checks for <c>A + Plus &lt;= B</c> facts on <paramref name="v"/>.</summary>
         void Doubted(Vouched v) {
             if (owner.beliefs is null) {
                 return;
@@ -1050,11 +1039,11 @@ public sealed partial class Lowering {
             }
         }
 
-        /// <summary>A constant that is not what was proved of it: no run comes here, as in the first question of <c>while x == 0 or 9 / x > 1</c>. Any number that fits will do.</summary>
+        /// <summary>True if constant <paramref name="v"/> violates <paramref name="e"/>'s range (unreachable path, e.g. <c>while x == 0 or 9 / x &gt; 1</c>).</summary>
         bool Unmet(Value v, Expr e) => regions.SelectMany(r => r.Constants).FirstOrDefault(c => c.Value == v).Key.Item2 is { Count: > 0 } lanes
             && lanes.Select(l => Literals.Value(v.Type.Element, l)).Any(l => l < e.Range.Low || l > e.Range.High || e.Range.ExcludesZero && l == 0);
 
-        /// <summary>Says for the laws that no run comes here: that one less than nothing is not below zero.</summary>
+        /// <summary>Emits a failing <c>Prove</c> (<c>-1 in 0..2^66</c>) for empty-range expressions during <c>Believed</c>.</summary>
         void Unreached(Value v) {
             if (v.Type.IsVector || v.Type.Kind is not (Kind.Fixed64 or Kind.Unit64) && !v.Type.IsInt) return;
             var word = v.Type.IsFixed ? Emit(x => new Conversion(x, ConvertOp.Raw, v), "word", I64) : v;
@@ -1065,12 +1054,12 @@ public sealed partial class Lowering {
             Emit(x => new Prove(x, less, 0, BigInteger.One << 66, false), "less", wide);
         }
 
-        /// <summary>The value with what the checker proved of it; only where it says something, unless it must.</summary>
+        /// <summary>Wraps <paramref name="v"/> in <c>Prove</c> for <paramref name="e"/>'s range; skips optional full/empty/<c>sooner</c> ranges.</summary>
         Value Proved(Value v, Expr e, bool always) {
             if (e is Literal || (!always && (sooner || e.Range.IsEmpty || e.Range.Low <= Range.Of(v.Type.Element).Low && e.Range.High >= Range.Of(v.Type.Element).High))) {
                 return v;
             }
-            // Where no number is left, 1 will do as well: it divides, and it has a root.
+            // Unreachable path: substitute a safe constant (1 for Range.Nothing).
             if (e.Range.IsEmpty || Unmet(v, e)) {
                 return Constant(v.Type, Literals.Bits(v.Type.Element, e.Range.High != 0 ? e.Range.High : e.Range.Low));
             }
@@ -1078,16 +1067,16 @@ public sealed partial class Lowering {
         }
 
         static ulong Bits(float f) => (uint)BitConverter.SingleToInt32Bits(f);
-        /// <summary>Where the n-th scalar or vector of a type lies in memory (spec/layout.md §2).</summary>
+        /// <summary>Byte offset of <paramref name="leaf"/> in <paramref name="type"/> under state layout (spec/layout.md §2).</summary>
         static int OffsetIn(Ty type, int leaf) => leaf == 0 ? 0 : ModuleSymbol.LeafOffset(type.InMemory(), leaf, LayoutRule.State, out _);
 
         static PType UIntOf(int bytes) => PType.Of(bytes switch { 1 => Kind.U8, 2 => Kind.U16, 4 => Kind.U32, 8 => Kind.U64, _ => Kind.U128 });
 
-        /// <summary>The numbers that a leaf of what an enum's name holds is made of, and the byte in the enum at which each lies.</summary>
+        /// <summary>Scalar lanes of payload <paramref name="of"/>: (leaf, lane or -1, byte offset in <paramref name="e"/>, type).</summary>
         static IEnumerable<(int Leaf, int Lane, int At, PType Type)> Scalars(Ty.Enum e, Ty of) => of.Leaves.SelectMany((t, i) => Enumerable.Range(0, t.Lanes).Select(k =>
             (i, t.IsVector ? k : -1, e.Placed.Room + ModuleSymbol.LeafOffset(of.ToLayout(), i, LayoutRule.State, out _) + (k * t.Kind.Size), t.Element)));
 
-        /// <summary>A name's number and what it holds, shifted into the words that memory has for them. What the name does not use is zero.</summary>
+        /// <summary>Packs an enum tag and payload into words; unused bytes are zero.</summary>
         Value[] Packed(Filled f) {
             var (e, types) = (f.Enum, f.Enum.WordTypes.ToArray());
             var size = types[0].Width / 8;
@@ -1105,7 +1094,7 @@ public sealed partial class Lowering {
             foreach (var (leaf, lane, at, type) in f.Holds is null ? [] : Scalars(e, f.Name.Of!)) {
                 var x = lane < 0 ? holds[leaf] : Lane(holds[leaf], lane);
                 var plain = UIntOf(type.Kind.Size);
-                // A bool as 1 or 0, a fixed number as its raw one, and a signed one as its bits.
+                // bool -> 0/1, fixed -> raw bits, signed -> unsigned bits.
                 x = type.Kind == Kind.Bool ? Emit(v => new Pir.Select(v, x, Constant(plain, 1), Constant(plain, 0)), "t", plain)
                     : As(type.IsFixed ? As(As(x, type.Kind == Kind.Fixed32 ? PType.Fixed64 : type, ConvertOp.Convert), PType.Of(Kind.I64), ConvertOp.Raw) : x, plain, ConvertOp.Wrap);
                 Join(at, type.Width == 128 ? As(x, PType.Of(Kind.U64), ConvertOp.Wrap) : x);
@@ -1116,7 +1105,7 @@ public sealed partial class Lowering {
             return [.. words.Select((w, i) => w ?? Constant(types[i], 0))];
         }
 
-        /// <summary>The other way: the name's number, or what the name holds, out of the words of a value.</summary>
+        /// <summary>Unpacks an enum tag (when <c>Name</c> is null) or payload from words.</summary>
         Value[] Unpacked(Taken t) {
             var (e, words) = ((Ty.Enum)t.From.Type, Eval(t.From));
             if (t.Name?.Of is not { } of) {
@@ -1141,7 +1130,7 @@ public sealed partial class Lowering {
                     return Bits(at, type);
                 }
                 var raw = As(Bits(at, type.Kind == Kind.Fixed32 ? PType.I32 : PType.Of(Kind.I64)), PType.Of(Kind.I64), ConvertOp.Convert);
-                // No fixed number is the least one, which has no opposite.
+                // Exclude min signed value (no fixed negation).
                 var held = Emit(v => new Prove(v, raw, Range.Of(type).Low, Range.Of(type).High, false), "held", raw.Type);
                 return type.Kind == Kind.Fixed32 ? As(As(held, PType.Fixed64, ConvertOp.Raw), type, ConvertOp.Narrow) : As(held, type, ConvertOp.Raw);
             }
@@ -1164,14 +1153,14 @@ public sealed partial class Lowering {
 
         readonly Dictionary<int, Value[]> previous = [];
 
-        // A number that the world gives is known by now; a shader has it as it is shown.
+        // Module numbers are constants; convert to shown form in shaders.
         Value Given(Variable v) {
             var lanes = owner.numbers[v.Index];
             return Constant(v.Type.Held!, [.. v.Of is { } number ? lanes.Select(b => Checker.AsShown(number.Type.Held!, v.Type.Held!, b)) : lanes]);
         }
 
         Value[] Previous(Variable v) {
-            // The old block does not change, so each field is read once where no arm hides it.
+            // Old block is immutable: cache top-level loads (regions.Count == 1).
             if (regions.Count > 1) {
                 return LoadAll(owner.module.Previous!, v.Index, v.Type, Old!);
             }
@@ -1182,7 +1171,7 @@ public sealed partial class Lowering {
         }
 
         Value[] Call(Invoke i) {
-            // What is known of a number goes with it: where the body is copied, it knows what its caller does.
+            // Pass scalar int/fixed range proofs so inlining keeps caller bounds.
             var args = i.Args.SelectMany(a => a.Type is Ty.Plain { IsWhole: true } || a.Type.Held is { IsFixed: true, IsVector: false } ? [Proved(One(a), a, false)] : Eval(a)).ToList();
             Value[] Results(IEnumerable<PType> types) => [.. types.Select(t => new Value(Fresh("r"), t))];
             var results = Results(i.Type.Leaves);
