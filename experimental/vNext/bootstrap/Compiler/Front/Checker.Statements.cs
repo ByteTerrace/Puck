@@ -341,7 +341,7 @@ public sealed partial class Checker {
         }
         var said = diagnostics.All.Count;
         var made = s.Kind == SyntaxKind.Assign ? Assign(s) : Local(s, mine);
-        if (s.Child(SyntaxKind.Block) is { } idle && !asked && said == diagnostics.All.Count && made is Store { Value: var value } && Gives(value) && ahead!.All(x => x is Store kept && Gives(kept.Value))) {
+        if (s.Child(SyntaxKind.Block) is { } idle && !asked && said == diagnostics.All.Count && made is Store { Value: var value } && Gives(value) && ahead!.All(Gives)) {
             var fixedSum = value is Operate { Type.Pir.IsFixed: true } && ahead!.Count == 0 ? value.Type : null;
             Error("T032", idle.Span, fixedSum is null ? "this always has a value, so its else is never taken; take the else away"
                 : $"a {fixedSum} stops at the end of its type and always has a value, so this else is never taken; ask with an if before it, as in 'if abs(b - a) > far', or take the else away",
