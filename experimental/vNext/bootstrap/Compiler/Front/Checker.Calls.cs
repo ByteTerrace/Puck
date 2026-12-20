@@ -612,6 +612,9 @@ public sealed partial class Checker {
         : type is Ty.Enum { Holds: true } e ? Worded(e, [.. e.WordTypes.Select(_ => leaves.Dequeue()[0])])
         : leaves.Dequeue() is var lanes ? new Literal(type, lanes) { Range = lanes.Select(l => Range.Exactly(Literals.Value(type.Held!.Element, l))).Aggregate((a, b) => a.Join(b)) } : null!;
 
+    /// <summary>A text that can stand wherever the call around it stood.</summary>
+    static string Alone(Syntax s) => s.Kind is SyntaxKind.Conditional or SyntaxKind.Binary or SyntaxKind.Unary ? $"({s.Text})" : s.Text;
+
     Expr BuiltIn(Syntax s, string name, Ty? want) {
         var args = ArgumentsOf(s);
         var need = name == "clamp" && args.Count == 1 ? 1 : BuiltIns.GetValueOrDefault(name, 1);
@@ -948,7 +951,7 @@ public sealed partial class Checker {
                     return name is "round" or "floor" ? Rounded(inner, name, x, want, Mode.Sat) : Conversion(inner, name, x, Mode.Sat);
                 }
             }
-            return Bad("T019", s.Span, "sat takes one +, -, *, abs or conversion giving whole numbers", Replace(s.Span, inner.Text));
+            return Bad("T019", s.Span, "sat takes one +, -, *, abs or conversion giving whole numbers", Replace(s.Span, Alone(inner)));
         });
     }
 
@@ -1077,7 +1080,7 @@ public sealed partial class Checker {
             return Bad("T006", inner.Span, $"abs takes a number, and this is {a.Type}", Stand(s.Span, inner.Text));
         }
         if (t.IsInt && !t.IsSigned) {
-            return Bad("T019", s.Span, $"a {a.Type} is never negative", Replace(s.Span, inner.Text));
+            return Bad("T019", s.Span, $"a {a.Type} is never negative", Replace(s.Span, Alone(inner)));
         }
         var full = Range.Of(t.Element);
         if (t.IsInt && a.Range.Low == full.Low) {
