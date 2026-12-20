@@ -47,6 +47,8 @@ public static class Prices {
         var refused = new Diagnostics();
         // Each function that the worlds call is priced again by their calls, as recorded (spec/budget.md §2), on a line beside its own.
         var pooled = CallRecords.Pooled(home);
+        // Lines by the worlds whose replay parts from the run that recorded the calls, and why: they stay off the board until the replay is faithful.
+        var withdrawn = new List<(string Line, IReadOnlyList<string> Why)>();
         foreach (var directory in Directory.GetDirectories(Path.Combine(home, "worlds")).Prepend(Programs.Standard!)) {
             var made = session.Compile([.. Files.Find([directory]).Select(f => Files.Read(home, f))], true);
             if (made.All.Count > 0) return made.All;
@@ -76,6 +78,11 @@ public static class Prices {
                 foreach (var f in m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu))) now.Add($"{m.Name}.{f.Name}", Of(made.Modules, m, m.Machine!, f.Name));
                 void Worlds(string line, string function, Time longest) {
                     if (!pooled.TryGetValue($"{m.Name}.{function}", out var calls) || calls.Tuples.Count == 0) return;
+                    var standard = made.Modules.Values.Where(x => x.Symbol?.Source.Standard == true).Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
+                    if (Usuals.Departures(m, function, made.Modules, calls, standard) is { Count: > 0 } departed) {
+                        withdrawn.Add((line + " by the worlds", departed));
+                        return;
+                    }
                     var by = Usuals.Worlds(m, function, made.Modules, calls.Names, calls.Tuples, calls.Written);
                     var said = new List<string> { string.Create(CultureInfo.InvariantCulture, $"{(double)calls.Calls / calls.Ticks:0.00} a tick") };
                     if (by.Alone.Why is { } why) said.Add("not run again: " + why);
@@ -106,6 +113,7 @@ public static class Prices {
         string Line(string name, object price) => $"{name.PadRight(width)}  {price}{(shares.TryGetValue(name, out var s) && s.Length > 0 && price is Price ? "  " + s : "")}";
         var (file, text) = (Path.Combine(home, Board), Head + "\n" + string.Concat(now.Select(p => Line(p.Key, p.Value) + "\n")));
         say(text.TrimEnd());
+        foreach (var (line, why) in withdrawn) say($"withdrawn: {line}, since its replay parts from the run: {string.Join("; ", why)}");
         var was = !File.Exists(file) ? [] : File.ReadLines(file).Where(l => !l.StartsWith('#')).Select(l => l.Split("  ", 2)).ToDictionary(l => l[0], l => Price.Of(l[1].Trim()), StringComparer.Ordinal);
         static double Dearer(Time now, Time was) => now.For(Compared) / Math.Max(was.For(Compared), 0.1) - 1;
         var both = now.Where(p => was.ContainsKey(p.Key)).Select(p => (Name: p.Key, Now: Price.Of($"{p.Value}"), Was: was[p.Key])).ToList();
