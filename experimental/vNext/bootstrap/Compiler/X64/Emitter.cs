@@ -3,38 +3,40 @@ using Puck.Pir;
 
 namespace Puck.Compiler.X64;
 
-/// <summary>A function's bytes: what is left to patch, its Windows unwind data (null for a leaf without a frame), and its frame.</summary>
+/// <summary>Emitted function code, unresolved relocations, Windows unwind data (<see langword="null"/> for frameless leaves), and frame size.</summary>
 public sealed record FunctionCode(string Name, byte[] Code, List<Fixup> Fixups, byte[]? Unwind, int FrameBytes, IReadOnlyList<string> Callees) {
-    /// <summary>Where each <c>ret</c> after the frame is taken down lies: what an unwinder needs past the prologue.</summary>
+    /// <summary>Offsets of <c>ret</c> instructions after frame teardown, used by unwinders past the prologue.</summary>
     public IReadOnlyList<int> Epilogues { get; init; } = [];
-    /// <summary>Where each loop starts, and its turns at most.</summary>
+    /// <summary>Loop-entry offsets paired with their upper iteration bounds.</summary>
     public IReadOnlyList<(int At, ulong Turns)> Loops { get; init; } = [];
-    /// <summary>The line it begins on: 64 bytes where a short loop has to lie in one.</summary>
+    /// <summary>Required function alignment in bytes (64 when a short loop must fit one cache line, otherwise 16).</summary>
     public int Line { get; init; } = 16;
-    /// <summary>From where on the code is that of a statement, by where that starts in the source.</summary>
+    /// <summary>Code-offset to source-statement-offset mappings.</summary>
     public IReadOnlyList<(int At, int Statement)> Lines { get; init; } = [];
 }
 
 /// <summary>
-/// A frame's prologue and its UNWIND_INFO, made together so they cannot disagree (Microsoft's x64 exception handling,
-/// version 1). Every frame begins <c>push rbp; mov rbp, rsp</c>, so an rbp walker follows the chain; the unwinder
-/// follows rsp, which the body never moves.
+/// Emits a function prologue together with matching <c>UNWIND_INFO</c> (Microsoft x64 exception handling v1).
 /// </summary>
+/// <remarks>
+/// Framed functions start with <c>push rbp; mov rbp, rsp</c> so frame-pointer walkers work, while unwind codes track
+/// <c>rsp</c>, which remains constant throughout the body.
+/// </remarks>
 public sealed class Frame(Assembler a) {
-    /// <summary>Bytes below rbp, rounded to a line. FrameBytes also counts the saved rbp and return address.</summary>
+    /// <summary>Rounds <paramref name="bytes"/> below <c>rbp</c> up to a 16-byte boundary; total <c>FrameBytes</c> adds saved <c>rbp</c> and return address.</summary>
     internal static int Aligned(long bytes) {
         var rounded = (bytes + 15) / 16 * 16;
         if (rounded > int.MaxValue - 16) {
-            throw new Refusal("R008", $"a frame of {rounded + 16} bytes exceeds the x86-64 limit of {int.MaxValue} bytes; move buffers to a pool");
+            throw new Refusal("R008", $"Stack frame size {rounded + 16} bytes exceeds x86-64 limit ({int.MaxValue}); move buffers to a pool");
         }
         return (int)rounded;
     }
 
-    /// <summary>One argument or result above the frame's two words, or at the bottom of the caller's frame.</summary>
+    /// <summary>Returns the memory operand for stack argument/result slot <paramref name="slot"/> (relative to <c>rbp</c> if incoming, <c>rsp</c> if outgoing).</summary>
     internal static Mem Argument(int slot, bool incoming) {
         var offset = (incoming ? 16 : 0) + 8L * slot;
         if (offset is < 0 or > int.MaxValue) {
-            throw new Refusal("R008", $"stack slot {slot} is outside a signed displacement; pass a pointer instead");
+            throw new Refusal("R008", $"Stack slot {slot} exceeds signed 32-bit displacement; pass a pointer instead");
         }
         return new(incoming ? Gpr.Rbp : Gpr.Rsp, (int)offset);
     }
@@ -56,8 +58,8 @@ public sealed class Frame(Assembler a) {
     }
 
     /// <summary>
-    /// Takes <paramref name="bytes"/> of stack. Past a page it first touches every page on the way down, each at most
-    /// 4096 bytes below the last (spec/abi.md §1), as Windows' own <c>__chkstk</c> does, so a guard page is never skipped.
+    /// Allocates <paramref name="bytes"/> of stack space, probing every 4096-byte page on the way down (spec/abi.md §1, matching
+    /// Windows <c>__chkstk</c>) so guard pages are never skipped.
     /// </summary>
     public void Take(int bytes) {
         if (bytes == 0) {
@@ -91,8 +93,7 @@ public sealed class Frame(Assembler a) {
 
     public void Save(Xmm r, int offset) {
         a.SaveAligned(new Mem(Gpr.Rsp, offset), r);
-        // Microsoft x64 exception handling, UNWIND_CODE: SAVE_XMM128 counts
-        // 16-byte slots, SAVE_XMM128_FAR counts bytes in two little-endian words.
+        // UNWIND_CODE: SAVE_XMM128 scales by 16-byte slots; SAVE_XMM128_FAR stores raw bytes in two LE words.
         if (offset / 16 <= ushort.MaxValue) {
             Record(8, (int)r, (ushort)(offset / 16));
         } else {
@@ -102,7 +103,7 @@ public sealed class Frame(Assembler a) {
 
     public void End() => PrologueSize = a.Position;
 
-    /// <summary>UNWIND_INFO: version 1, no handler, the codes last first, padded to an even count.</summary>
+    /// <summary>Builds <c>UNWIND_INFO</c> (version 1, no handler, unwind codes in reverse emission order, padded to 4-byte alignment).</summary>
     public byte[] Unwind(Func<int, int> place) {
         var count = codes.Sum(c => c.Slots);
         var bytes = new List<byte> { 1, checked((byte)place(PrologueSize)), checked((byte)count), 0 };
@@ -117,19 +118,19 @@ public sealed class Frame(Assembler a) {
     }
 }
 
-/// <summary>A place a parallel move reads or writes.</summary>
+/// <summary>Source or destination location for a <see cref="ParallelMove"/>.</summary>
 public readonly record struct Spot(byte Kind, int Number, Mem Memory, ulong Constant) {
     public static Spot Of(Gpr r) => new(0, (int)r, default, 0);
     public static Spot Of(Xmm r) => new(1, (int)r, default, 0);
     public static Spot At(Mem m) => new(2, 0, m, 0);
-    /// <summary>One of the ABI's places: coming in to a function, or going out to what it calls.</summary>
+    /// <summary>Returns the <see cref="Spot"/> for ABI location <paramref name="p"/> (incoming parameter/result or outgoing call argument/result).</summary>
     public static Spot Of(Place p, bool incoming) => p.Kind switch { PlaceKind.Gpr => Of((Gpr)p.Number), PlaceKind.Xmm => Of((Xmm)p.Number), _ => At(Frame.Argument(p.Number, incoming)) };
     public static Spot Const(ulong v) => new(3, 0, default, v);
-    /// <summary>Sixteen bytes of memory, which only an xmm register reads or writes.</summary>
+    /// <summary>16-byte memory slot accessed with XMM moves.</summary>
     public static Spot AllOf(Mem m) => new(4, 0, m, 0);
-    /// <summary>Thirty-two, which only a ymm register does.</summary>
+    /// <summary>32-byte memory slot accessed with YMM moves.</summary>
     public static Spot WholeOf(Mem m) => new(6, 0, m, 0);
-    /// <summary>An address itself, which no move changes: from rbp, or a symbol's. It is only read.</summary>
+    /// <summary>Read-only effective address loaded via <c>lea</c>.</summary>
     public static Spot Where(Mem m) => new(5, 0, m, 0);
     public Gpr Gpr => (Gpr)Number;
     public Xmm Xmm => (Xmm)Number;
@@ -137,10 +138,13 @@ public readonly record struct Spot(byte Kind, int Number, Mem Memory, ulong Cons
 
 public static class ParallelMove {
     /// <summary>
-    /// Moves that happen at once, in an order that never reads what it already wrote; a cycle goes through r10 (or
-    /// xmm15), and memory to memory through whichever of rax and r11 the moves leave alone: a call's results come in rax,
-    /// and its target goes in r11. A zero can use xor only where the caller knows the flags are dead.
+    /// Emits simultaneous register/memory transfers without clobbering unread sources.
     /// </summary>
+    /// <remarks>
+    /// Cycles break through <c>r10</c> or <c>xmm15</c>; memory-to-memory copies stage through whichever of <c>rax</c>/<c>r11</c>
+    /// is unused (preserving return value in <c>rax</c> and indirect target in <c>r11</c>). Zeroing uses <c>xor</c> only when
+    /// <paramref name="flagsDead"/> is true.
+    /// </remarks>
     public static void Emit(Assembler a, IEnumerable<(Spot To, Spot From)> moves, bool flagsDead = false) {
         var pending = moves.Where(m => m.To != m.From).ToList();
         var through = pending.Any(m => m.To == Spot.Of(Gpr.Rax) || m.From == Spot.Of(Gpr.Rax)) ? Gpr.R11 : Gpr.Rax;
@@ -211,10 +215,13 @@ public static class ParallelMove {
 }
 
 /// <summary>
-/// Machine operations to x86-64. Each reads its operands from wherever they live and leaves its result where it
-/// belongs; rax, r10, r11, xmm14 and xmm15 are its own, and rdx in the operations that say so (<see cref="TakesRdx"/>). Fixed-point sequences are spec/arithmetic.md's rules:
-/// the exact result in 128 bits, rounded once to even, then saturated; what saturates is out of the way, at the end.
+/// Lowers allocated <see cref="MachineFunction"/> operations to x86-64 machine code.
 /// </summary>
+/// <remarks>
+/// Reserves <c>rax</c>, <c>r10</c>, <c>r11</c>, <c>xmm14</c>, and <c>xmm15</c> as scratch registers, plus <c>rdx</c> for
+/// operations listed in <see cref="TakesRdx"/>. Fixed-point arithmetic follows spec/arithmetic.md (128-bit exact result,
+/// single round-to-even, then cold saturation paths).
+/// </remarks>
 public sealed partial class Emitter {
     const Gpr Rax = Gpr.Rax, R10 = Gpr.R10, R11 = Gpr.R11;
     const ulong MaxFixed = long.MaxValue;
@@ -231,11 +238,11 @@ public sealed partial class Emitter {
     readonly Frame prologue;
     readonly List<int> epilogues = [];
     readonly List<(int At, int Statement)> lines = [];
-    /// <summary>The operation being made, whose uses hold the registers of its memory operand.</summary>
+    /// <summary>Operation currently being emitted, holding memory-operand base and index registers in <see cref="Operation.Uses"/>.</summary>
     Operation now = null!;
-    /// <summary>The processor multiplies and divides through rdx, so it is scratch there, and elsewhere a value may live in it.</summary>
+    /// <summary>Returns <c>rdx</c> only when <see cref="TakesRdx"/> guarantees no live value occupies it.</summary>
     Gpr Rdx => TakesRdx(now) ? Gpr.Rdx : throw new InvalidOperationException($"{now.Code} writes rdx, where a value may live; name it in {nameof(TakesRdx)}");
-    /// <summary>The operations that some way through the function comes to.</summary>
+    /// <summary>Reachability mask over <see cref="MachineFunction.Operations"/> computed by <see cref="Reached"/>.</summary>
     bool[] reached = [];
 
     Emitter(MachineFunction f, bool needsFrame) {
@@ -247,7 +254,7 @@ public sealed partial class Emitter {
         long below = 8L * (homes.Saved.Length + (long)homes.Slots);
         buffers = new int[f.Buffers.Count];
         for (var i = 0; i < buffers.Length; i++) {
-            // Each buffer is already a multiple of 16. Count it before narrowing the sum.
+            // Each buffer size is already 16-byte aligned; accumulate in 64-bit before narrowing.
             buffers[i] = Frame.Aligned(below + f.Buffers[i]);
             below = buffers[i];
         }
@@ -281,7 +288,7 @@ public sealed partial class Emitter {
                     a.Jump(labels[o.Number]);
                 }
             } else if (o is { Code: Code.JumpUnless } && o.Kind != Kind.Float32 && Next(i) is var j && f.Operations[j] is { Code: Code.Jump, Number: var there } && (Follows(j, o.Number) || a.Bound(labels[there]))) {
-                // It would jump over a jump: one to there, where the condition holds, does for both. Back to a loop's head it is the one jump of each turn.
+                // Jump-over-jump: branch directly to `there` when the condition holds (single back-edge jump for loops).
                 a.Jump(Compared(now = o), labels[there]);
                 if (!Follows(j, o.Number)) {
                     a.Jump(labels[o.Number]);
@@ -300,19 +307,16 @@ public sealed partial class Emitter {
         };
     }
 
-    /// <summary>Whether an operation is made of no instruction: a label, or moves between registers that became one.</summary>
+    /// <summary>Returns whether <paramref name="o"/> emits no instructions (a label or self-copy moves).</summary>
     bool Nothing(Operation o) => o.Code == Code.Label || o.Code == Code.Moves && o.Defines.Zip(o.Uses).All(m => m.Second.IsRegister && homes.Homes[m.First] == HomeOf(m.Second));
 
-    /// <summary>The next operation that emits code. Reached has already redirected jumps past empty moves.</summary>
+    /// <summary>Returns the index of the next operation after <paramref name="i"/> that emits code (<see cref="Reached"/> redirects jumps past empty moves).</summary>
     int Next(int i) {
         for (i++; Nothing(f.Operations[i]); i++) { }
         return i;
     }
 
-    /// <summary>
-    /// Sends each jump where the jump it would come to goes, and says which operations still run: a jump to a jump, with at most moves
-    /// that became nothing before it, is one jump, and what only it came to is no code.
-    /// </summary>
+    /// <summary>Redirects jumps through empty moves and unconditional jumps to their final targets, and marks reachable operations.</summary>
     bool[] Reached() {
         var ops = f.Operations;
         var at = new int[f.Labels];
@@ -353,7 +357,7 @@ public sealed partial class Emitter {
         return reached;
     }
 
-    /// <summary>Whether what runs next after an operation is a label's place.</summary>
+    /// <summary>Returns whether <paramref name="label"/> is the next reachable emitting point after operation <paramref name="i"/>.</summary>
     bool Follows(int i, int label) {
         for (i++; i < f.Operations.Count; i++) {
             if (f.Operations[i].Code == Code.Label && f.Operations[i].Number == label) {
@@ -383,7 +387,7 @@ public sealed partial class Emitter {
         a.Return();
     }
 
-    /// <summary>Makes part of this operation's code after all the others', out of the way of what runs.</summary>
+    /// <summary>Defers emission of a cold fragment until after the main function body.</summary>
     void Later(Action code) {
         var o = now;
         cold.Add(() => {
@@ -392,7 +396,7 @@ public sealed partial class Emitter {
         });
     }
 
-    /// <summary>Whether the code of an operation writes rdx for itself: no operand or result of it lives there, nor anything that lives across it.</summary>
+    /// <summary>Returns whether emitting <paramref name="o"/> clobbers <c>rdx</c> (telling the allocator to reserve <c>rdx</c> across <paramref name="o"/>).</summary>
     internal static bool TakesRdx(Operation o) => o.Code switch {
         Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call => false,
         Code.Unary when o.UnaryOp == UnaryOp.Sqrt && (o.Kind == Kind.Unit64 || o.From == Kind.U128 && o.Uses.Length == 2) => true,
@@ -406,10 +410,10 @@ public sealed partial class Emitter {
 
     // ---- operands
 
-    // Saved registers and spills fit together because the whole frame did.
+    // Frame bounds check already guarantees saved registers and spill slots fit signed 32-bit displacements.
     Mem Slot(int n) => new(Gpr.Rbp, checked(-8 * (homes.Saved.Length + 1 + n)));
     Home HomeOf(Operand o) => homes.Homes[o.Register];
-    /// <summary>Where an operand is, but one in memory, which has a size: <see cref="Into"/> loads that.</summary>
+    /// <summary>Returns the <see cref="Spot"/> for a non-memory operand (memory operands must be loaded via <see cref="Into"/>).</summary>
     Spot SpotOf(Operand o) => o.IsRegister ? SpotOf(o.Register) : o.IsConstant ? Spot.Const(o.Constant)
         : o.IsMemory ? throw new InvalidOperationException($"{now.Code} takes no operand from memory; load it first") : Spot.Where(AddressOf(o));
     Spot SpotOf(int register) {
@@ -419,11 +423,10 @@ public sealed partial class Emitter {
 
     bool Held(Operand o) => o.IsRegister && HomeOf(o).InRegister;
     bool Is(Operand o, Gpr r) => Held(o) && (Gpr)HomeOf(o).Number == r;
-    /// <summary>Whether reading an operand reads this register.</summary>
+    /// <summary>Returns whether reading <paramref name="o"/> reads physical register <paramref name="r"/> (directly or via memory base/index).</summary>
     bool In(Operand o, Gpr r) => o.IsMemory ? In(now.Uses[o.From], r) || o.Index is { } i && In(now.Uses[i], r) : Is(o, r);
 
-    /// <summary>A buffer or symbol and both offsets. Where a step below a deep buffer passes
-    /// the reach of rbp, count from rsp, which stays at the bottom of the frame throughout the body.</summary>
+    /// <summary>Resolves a buffer or symbol operand plus <paramref name="past"/> bytes, falling back to <c>rsp</c> when a deep buffer exceeds signed 32-bit <c>rbp</c> reach.</summary>
     Mem AddressOf(Operand o, int past = 0) {
         var by = (long)o.Past + past;
         if (o.IsSymbol) {
@@ -433,10 +436,7 @@ public sealed partial class Emitter {
         return disp < int.MinValue ? new(Gpr.Rsp, checked((int)(disp + frame + 8 * homes.Saved.Length))) : new(Gpr.Rbp, checked((int)disp));
     }
 
-    /// <summary>
-    /// The address of an operand in memory. What of it lives in the frame, or is an address that an index needs in a register, comes to
-    /// the two scratch registers, so whoever asks holds nothing there; the flags stand.
-    /// </summary>
+    /// <summary>Materializes memory operand <paramref name="m"/> using <paramref name="first"/> and <paramref name="second"/> as scratch registers without touching flags.</summary>
     Mem At(Operand m, Gpr first = R11, Gpr second = R10) {
         var (from, index) = (now.Uses[m.From], m.Index is { } i ? Read(now.Uses[i], second) : (Gpr?)null);
         if (from.IsBuffer || from.IsSymbol && index is null) {
@@ -455,7 +455,7 @@ public sealed partial class Emitter {
         }
     }
 
-    /// <summary>The register an operand is in, or the scratch one it is brought to.</summary>
+    /// <summary>Returns <paramref name="o"/>'s physical register, or loads it into <paramref name="scratch"/> if spilled/constant/memory.</summary>
     Gpr Read(Operand o, Gpr scratch) {
         if (Held(o)) {
             return (Gpr)HomeOf(o).Number;
@@ -464,13 +464,13 @@ public sealed partial class Emitter {
         return scratch;
     }
 
-    /// <summary>Where a result is made: its own register, or a scratch one that <see cref="Write"/> then stores.</summary>
+    /// <summary>Returns the physical destination register for <paramref name="define"/>, or <paramref name="scratch"/> if spilled.</summary>
     Gpr Target(int define, Gpr scratch) => homes.Homes[define].InRegister ? (Gpr)homes.Homes[define].Number : scratch;
     Xmm Target(int define, Xmm scratch) => homes.Homes[define].InRegister ? (Xmm)homes.Homes[define].Number : scratch;
     void Write(int define, Gpr from) => ParallelMove.Emit(a, [(SpotOf(define), Spot.Of(from))]);
     void Write(int define, Xmm from) => ParallelMove.Emit(a, [(SpotOf(define), Spot.Of(from))]);
 
-    /// <summary>d op= o, through <paramref name="scratch"/> only for what no instruction takes: a constant too wide to encode, or an address.</summary>
+    /// <summary>Emits <c>d op= o</c>, staging through <paramref name="scratch"/> only for non-encodable 64-bit immediates or addresses.</summary>
     void With(Alu op, Gpr d, Operand o, Gpr scratch = R11, bool wide = true) {
         if (o.IsConstant && (!wide || Small(o.Constant))) {
             a.Arith(op, d, (int)(long)o.Constant, wide);
@@ -494,7 +494,7 @@ public sealed partial class Emitter {
         return scratch;
     }
 
-    /// <summary>Extends a result to 64 bits by its kind: every register holds an extended value.</summary>
+    /// <summary>Sign- or zero-extends a narrower result in <paramref name="d"/> to 64 bits matching <paramref name="k"/>.</summary>
     void Normalize(Gpr d, Kind k) {
         if (k.Size < 8) {
             a.Extend(d, d, k.Size, Selector.Signed(k));
@@ -517,7 +517,7 @@ public sealed partial class Emitter {
                 JumpUnless(o);
                 break;
             case Code.Turn: {
-                // The count is below 2^32, so half a register holds it, and half its slot.
+                // Loop bounds fit in u32, so 32-bit operations suffice on both registers and spill slots.
                 var counted = o.Uses.Length > 1;
                 var step = counted ? Alu.Add : Alu.Sub;
                 if (Held(o.Uses[0])) {
@@ -552,7 +552,7 @@ public sealed partial class Emitter {
                 WideArith(o);
                 break;
             case Code.Xcr0:
-                // XGETBV reads ECX and returns EDX:EAX. TakesRdx reserves rdx, but rcx may hold a live value.
+                // XGETBV reads ECX and returns EDX:EAX. TakesRdx reserves rdx, but rcx may be live.
                 a.Move(R11, Gpr.Rcx);
                 a.Zero(Gpr.Rcx);
                 a.Xgetbv();
@@ -600,7 +600,7 @@ public sealed partial class Emitter {
                     break;
                 }
                 var d = Target(o.Defines[0], Rax);
-                // A register cleared first needs no widening after. Where it is one that is compared, rax is, and the move out of it costs no time.
+                // Zeroing `d` first avoids a post-set byte extension; fall back through `rax` when `d` aliases an input.
                 if (d != Rax && !o.Uses.Any(u => In(u, d))) {
                     a.Zero(d);
                     a.SetByte(Compared(o), d);
@@ -663,7 +663,7 @@ public sealed partial class Emitter {
                 break;
             }
             case Code.Atomic: {
-                // Each gives the word that was there in rax; a 32-bit form clears rax's upper half, which is how a u32 is held.
+                // Atomics return the previous memory value in rax; 32-bit forms zero-extend to 64 bits matching u32.
                 var at = At(o.Uses[0], R11, Rdx);
                 var size = o.Kind.Size;
                 if (o.AtomicOp == AtomicOp.SwapIf) {
@@ -693,7 +693,7 @@ public sealed partial class Emitter {
             }
             case Code.AddressOf: {
                 var d = Target(o.Defines[0], Rax);
-                a.Load(d, Mem.Of(o.Symbol));  // an image's cell: its slot holds the cell's address
+                a.Load(d, Mem.Of(o.Symbol));  // Image cell slots store the cell address.
                 Write(o.Defines[0], d);
                 break;
             }
@@ -733,7 +733,7 @@ public sealed partial class Emitter {
         ParallelMove.Emit(a, o.Defines.Zip(call.Results, (d, p) => (SpotOf(d), Spot.Of(p, false))));
     }
 
-    /// <summary>A frame buffer, zeroed each time its place in the code runs.</summary>
+    /// <summary>Zero-initializes a stack buffer on entry to its declaration point.</summary>
     void Buffer(Operation o) {
         var at = new Mem(Gpr.Rbp, -buffers[o.Number]);
         var bytes = f.Buffers[o.Number];
@@ -781,7 +781,7 @@ public sealed partial class Emitter {
             Write(o.Defines[0], d);
             return;
         }
-        // A 32-bit instruction clears the upper half of what it writes, which is how a u32 is held, whether it may wrap or not.
+        // 32-bit instructions zero the upper half of 64-bit registers, matching u32's representation even on wrap.
         var wide = k != Kind.U32;
         if (o is { Arith: Arith.And, Number: 1 }) {
             // Joins.Without: what y has and x has not.
@@ -844,7 +844,7 @@ public sealed partial class Emitter {
             Write(o.Defines[0], d);
             return;
         }
-        // An address's own sum leaves its operands as they are.
+            // Use LEA for addition/subtraction without clobbering source registers.
         if (o.Arith is Arith.Add or Arith.Sub && Held(x) && !Is(x, d) && (y.IsConstant ? Small(y.Constant) && (int)y.Constant != int.MinValue : o.Arith == Arith.Add && Held(y))) {
             var from = Read(x, Rax);
             a.Address(d, y.IsConstant ? new Mem(from, o.Arith == Arith.Add ? (int)(long)y.Constant : -(int)(long)y.Constant) : new Mem(from, 0, Read(y, R10)), wide);
@@ -864,8 +864,8 @@ public sealed partial class Emitter {
     }
 
     /// <summary>
-    /// A mask of a word's low bits is a 32-bit instruction, which clears the rest: for 8, 16 and 32 bits the move that extends them. A
-    /// product by 3, 5 or 9, and by a power of two more, is an address's sum, and by another constant that fits an instruction, one multiplication from any register.
+    /// Lowers constant masks (zero-extension moves or 32-bit <c>and</c>) and constant multiplies by <c>(3|5|9) * 2^k</c> (<c>lea</c> + shift)
+    /// or signed 32-bit immediates (<c>imul</c>).
     /// </summary>
     bool ByConstant(Operation o, Gpr d, Operand x, ulong c, bool wide) {
         if (o.Arith == Arith.And) {
@@ -901,7 +901,7 @@ public sealed partial class Emitter {
         return true;
     }
 
-    /// <summary>A constant count is an immediate. Any other goes through cl, whose register its owner gets back.</summary>
+    /// <summary>Emits a rotate by immediate (<c>rorx</c>) or by variable count via <c>cl</c> (preserving <c>rcx</c> if live).</summary>
     void Rotate(Operation o) {
         var (x, n, size, right) = (o.Uses[0], o.Uses[1], o.Kind.Size, o.Arith == Arith.Rotr);
         if (n.IsConstant) {
@@ -924,19 +924,19 @@ public sealed partial class Emitter {
         Write(o.Defines[0], Rax);
     }
 
-    /// <summary>Granlund and Montgomery (1994), on 64 bits whatever the kind: each word is held extended to them. Scale the reciprocal up until the error in x/d is below 1/d.</summary>
+    /// <summary>Emits constant integer division via reciprocal multiplication on 64-bit extended values (Granlund and Montgomery, 1994).</summary>
     void DivideConstant(Operation o, ulong by, bool signed) {
         var negative = signed && (long)by < 0;
         var d = negative ? 0UL - by : by;
         var x = Read(o.Uses[0], R10);
-        // Half a word times a multiplier of half a word is one product of a word, with the quotient in its upper half.
+        // Use a 32-bit multiplier when width <= 4 so the quotient lands directly in the high 32 bits.
         var half = o.Kind.Size <= 4 ? Multiplier(32, d, signed) : null;
         if (System.Numerics.BitOperations.IsPow2(d)) {
             var log = System.Numerics.BitOperations.Log2(d);
             if (!signed || d == 1) {
                 a.Move(Rdx, x);
             } else if (d <= 1 << 30) {
-                a.Address(Rdx, new Mem(x, (int)d - 1));  // below zero the shift rounds away from it, and this takes it back
+                a.Address(Rdx, new Mem(x, (int)d - 1));  // Bias negative values so arithmetic right shift truncates toward zero.
                 a.Test(x, x);
                 a.Select(Cc.NoSign, Rdx, x);
             } else {
@@ -961,14 +961,14 @@ public sealed partial class Emitter {
             a.Move(Rax, m);
             a.MultiplyWide(x, signed);
             if (signed && (long)m < 0) {
-                a.Arith(Alu.Add, Rdx, x);  // it was read as 2^64 less
+                a.Arith(Alu.Add, Rdx, x);  // Compensate because signed multiply interpreted m as m - 2^64.
             }
             if (shift > 0) {
                 a.Shifted(signed ? Shift.ArithmeticRight : Shift.Right, Rdx, shift);
             }
             TowardZero(x);
         } else {
-            // A multiplier of 65 bits: the highest counts x itself, and the mean of x and the product cannot overflow.
+            // 65-bit multiplier: implicit top bit contributes x; overflow-free mean `(x - rdx)/2 + rdx` avoids carry.
             var log = System.Numerics.BitOperations.Log2(d);
             a.Move(Rax, (ulong)(2 * ((UInt128.One << (64 + log)) / d) + 1));
             a.MultiplyWide(x, false);
@@ -992,8 +992,7 @@ public sealed partial class Emitter {
         }
     }
 
-    /// <summary>The least m = ⌊2^(bits + shift) / d⌋ + 1 that gives every quotient by d as (x m) >> (bits + shift), or null where it needs a bit more
-    /// than there are (Warren, "Hacker's Delight", 10-1 and 10-9).</summary>
+    /// <summary>Returns the smallest <c>m = ⌊2^(bits + shift) / d⌋ + 1</c> fitting in <paramref name="bits"/> bits for exact division, or <see langword="null"/> (Warren, <i>Hacker's Delight</i>, 10-1 and 10-9).</summary>
     static (ulong M, int Shift)? Multiplier(int bits, ulong d, bool signed) {
         for (var shift = 0; shift < bits; shift++) {
             var scale = UInt128.One << (bits + shift);
@@ -1015,11 +1014,11 @@ public sealed partial class Emitter {
         var (low, high) = Limits(k);
         var d = Target(o.Defines[0], Rax);
         if (k == Kind.U64 && o.Arith == Arith.Mul || In(y, d) && !Is(x, d)) {
-            d = Rax;  // a 128-bit product is made in rdx:rax, and what y still reads is not written first
+            d = Rax;  // Unsigned 128-bit mul writes rdx:rax; preserve any live register read by y.
         }
         Into(d, x);
         if (k.Size == 8 && Selector.Signed(k)) {
-            // On overflow the exact result has the sign of x for + and -, and of x × y for ×.
+            // On signed overflow, exact sign matches x (for +/-) or x^y (for *).
             a.Move(R10, d);
             if (o.Arith == Arith.Mul) {
                 With(Alu.Xor, R10, y);
@@ -1050,7 +1049,7 @@ public sealed partial class Emitter {
                 a.Select(Cc.Below, d, R10);
             }
         } else {
-            // 32 bits and less are exact in 64: limit the exact result.
+            // <=32-bit operations are exact in 64 bits; clamp the result to type bounds.
             if (o.Arith == Arith.Mul) {
                 a.Multiply(d, Read(y, R10));
             } else {
@@ -1061,7 +1060,7 @@ public sealed partial class Emitter {
         Write(o.Defines[0], d);
     }
 
-    /// <summary>Holds a register between two bounds, through r10.</summary>
+    /// <summary>Clamps <paramref name="d"/> to <c>[low, high]</c>, using <c>r10</c> as scratch.</summary>
     void Limit(Gpr d, long low, ulong high, bool signed) {
         a.Move(R10, high);
         a.Arith(Alu.Cmp, d, R10);
@@ -1076,8 +1075,7 @@ public sealed partial class Emitter {
     void Root(Operation o) {
         Into(Rax, o.Uses[0]);
         if (o.UnaryOp == UnaryOp.Isqrt) {
-            // Nearest conversion (the Puck MXCSR) gives floor or floor+1, even
-            // dropping one low bit above 2^63, since the root error is below 1/2.
+            // Round-to-nearest (Puck MXCSR) gives floor or floor+1, even dropping 1 bit above 2^63 (root error < 1/2).
             var (top, check) = (a.NewLabel(), a.NewLabel());
             a.Test(Rax, Rax);
             a.Jump(Cc.Sign, top);
@@ -1092,7 +1090,7 @@ public sealed partial class Emitter {
                 a.EstimateRoot(R11, R10, Xmm.X14, nearest: true);
                 a.Jump(check);
             });
-            // The signed difference fits even when the square is exactly 2^64.
+            // Signed difference stays exact even when input == 2^64.
             a.Move(R10, R11);
             a.Multiply(R10, R11);
             a.Arith(Alu.Sub, Rax, R10);
@@ -1116,8 +1114,7 @@ public sealed partial class Emitter {
                 });
             }
             a.EstimateRoot(R11, Rax);
-            // For roots below 2^40 the binary64 error is less than half a step, so truncation
-            // gives the nearest integer or one less and n > q(q+1) decides which.
+            // Below 2^40, binary64 error is < 1/2 step, so truncation gives q or q-1; increment iff n > q(q+1).
             a.Address(R10, new Mem(R11, 1));
             a.Multiply(R10, R11);
             a.Arith(Alu.Cmp, R10, Rax);
@@ -1130,8 +1127,7 @@ public sealed partial class Emitter {
             if (o.Kind == Kind.Unit64) {
                 UnitRoot();
             } else {
-                // The same boundary for a stored number. Only the difference
-                // must fit a signed word, even when n itself needs 79 bits.
+                // Same q(q+1) boundary for scaled input; only the difference needs to fit signed 64 bits even when n needs 79 bits.
                 a.Shifted(Shift.Left, Rax, Fixed.FractionBits);
                 a.Address(R10, new Mem(R11, 1));
                 a.Multiply(R10, R11);
@@ -1143,24 +1139,22 @@ public sealed partial class Emitter {
         Write(o.Defines[0], R11);
     }
 
-    // For 2^31 <= sqrt(n) < MAX the estimate misses by < 2 + sqrt(n)·2^-49,
-    // so the Newton excess (g - sqrt(n))²/(2g) is below 1/2 and rounding
-    // the mean half up can only give the nearest integer or one above it.
+    // For 2^31 <= sqrt(n) < MAX, estimate error < 2 + sqrt(n)*2^-49, so Newton excess (g - sqrt(n))^2/(2g) < 1/2;
+    // rounding the mean half-up gives nearest or nearest + 1.
     void Newton() {
         a.Divide(R11, false);
         a.Address(R11, new Mem(Rax, 1, R11));
         a.Shifted(Shift.Right, R11, 1);
     }
 
-    // 2^63 <= n = rdx:rax. MAX² = (2^62 - 1)·2^64 + 1, so even
-    // the first value with that high word already rounds to MAX.
+    // 2^63 <= n = rdx:rax. MAX^2 = (2^62 - 1)*2^64 + 1, so any high word >= 2^62 - 1 already rounds to MAX.
     void WideRoot(Operation o) {
         var (held, done) = (a.NewLabel(), a.NewLabel());
         a.Move(R10, (1UL << 62) - 1);
         a.Arith(Alu.Cmp, Rdx, R10);
         a.Jump(Cc.AboveEqual, held);
 
-        // Estimate sqrt(n/4) so both words and the result convert as signed.
+        // Estimate sqrt(n/4) so both input words and result convert as signed i64.
         a.Move(R11, Rax);
         a.Shifted(Shift.Right, R11, 2);
         a.Move(R10, BitConverter.DoubleToUInt64Bits(1UL << 62));
@@ -1261,7 +1255,7 @@ public sealed partial class Emitter {
 
     // ---- fixed point (spec/arithmetic.md §2)
 
-    /// <summary>Puts ±MAX in rax by the sign in a register that is all ones or all zeros, out of the way of the code.</summary>
+    /// <summary>Emits a cold block setting <c>rax</c> to ±MAX from all-zeros/all-ones <paramref name="sign"/>.</summary>
     void Saturated(Gpr sign, Label from, Label back, bool unit) => Later(() => {
         a.Bind(from);
         a.Move(Rax, MaxFixed);
@@ -1285,7 +1279,7 @@ public sealed partial class Emitter {
                 if (narrow) {
                     Limit(Rax, -int.MaxValue, int.MaxValue, true);
                 } else {
-                    // Overflow wraps the sign, so the exact result's is the other one. MIN itself is not a value.
+                    // Overflow flips the sign bit, so the exact sign is its complement; fixed64 excludes long.MinValue.
                     var (over, least, done) = (a.NewLabel(), a.NewLabel(), a.NewLabel());
                     a.Jump(Cc.Overflow, over);
                     if (!unit) {
@@ -1311,8 +1305,7 @@ public sealed partial class Emitter {
                 }
                 break;
             case Arith.Mul when x == Operand.Const(1UL << (bits - 1)) || y == Operand.Const(1UL << (bits - 1)):
-                // Half a stored value: add one to the floor only for an odd tie.
-                // Form the bias after shifting so even MAX cannot overflow.
+                // Multiplying by 1/2: increment floor only on odd ties; shift first so even MAX cannot overflow.
                 Into(Rax, x == Operand.Const(1UL << (bits - 1)) ? y : x);
                 a.Move(R10, Rax);
                 a.And32(R10, 1);
@@ -1369,7 +1362,7 @@ public sealed partial class Emitter {
         Write(o.Defines[0], Rax);
     }
 
-    /// <summary>Add half less one, and one more when the kept part is odd. Carry goes into the high word.</summary>
+    /// <summary>Adds half-step minus 1 plus the tie bit (via <c>bt</c> + <c>adc</c>), leaving carry in CF for the high word.</summary>
     void RoundHalfToEven(Gpr low, int bits = 16) {
         a.BitTest(low, bits);
         if (bits == 16) a.Arith(Alu.Adc, low, 0x7FFF);
@@ -1380,8 +1373,8 @@ public sealed partial class Emitter {
     }
 
     /// <summary>
-    /// RNE(x × scale / y) by magnitudes: an unsigned 128 by 64 division whose quotient is known to fit, rounded by
-    /// comparing twice the remainder with the divisor, then given its sign.
+    /// Computes <c>RNE(x × scale / y)</c> via unsigned 128-by-64 division on magnitudes, rounding by comparing <c>2*rem</c> against
+    /// <c>|y|</c> and restoring sign.
     /// </summary>
     void FixedDivide(Operand x, Operand y, bool narrow, bool unit, int bits, bool positive) {
         Into(R11, y);
@@ -1400,14 +1393,14 @@ public sealed partial class Emitter {
             a.Shifted(Shift.Right, Rdx, 64 - bits);
             a.Shifted(Shift.Left, Rax, bits);
             a.Arith(Alu.Cmp, Rdx, R11);
-            a.Jump(Cc.AboveEqual, over);               // a quotient of 2^64 or more: div would fault, and it saturates
+            a.Jump(Cc.AboveEqual, over);               // Quotient >= 2^64 would trap div; saturate instead.
         }
         a.Divide(R11, false);
         if (!narrow) {
             a.Test(Rax, Rax);
             a.Jump(Cc.Sign, over);
         }
-        // Up where twice the remainder, and one more when the quotient is odd, is past y's magnitude. It is under 2^64, since that is at most 2^63.
+        // Round up if 2*rem + odd > |y|. Safe in u64 because |y| <= 2^63.
         a.BitTest(Rax, 0);
         a.Arith(Alu.Adc, Rdx, Rdx);
         a.Arith(Alu.Cmp, R11, Rdx);
@@ -1417,8 +1410,8 @@ public sealed partial class Emitter {
             a.Arith(Alu.Cmp, Rax, Rdx);
             a.Select(Cc.AboveEqual, Rax, Rdx);
         }
-        // A wide quotient cannot round up to 2^63: that needs |x| × 2^16 = |y| × 2^63 - r with 0 < r <= |y| / 2, and
-        // r is a multiple of 2^16, so |y| >= 2^17 and |x| >= 2^63.
+        // A wide quotient cannot round up to 2^63: that needs |x| * 2^16 = |y| * 2^63 - r with 0 < r <= |y|/2 and
+        // 2^16 | r, forcing |y| >= 2^17 and |x| >= 2^63.
         a.Arith(Alu.Xor, Rax, R10);
         a.Arith(Alu.Sub, Rax, R10);
         a.Bind(done);
@@ -1427,7 +1420,7 @@ public sealed partial class Emitter {
         }
     }
 
-    /// <summary>|d|, through rdx.</summary>
+    /// <summary>Computes <c>|d|</c> in place, leaving the sign mask in <c>rdx</c>.</summary>
     void Magnitude(Gpr d) {
         a.Move(Rdx, d);
         a.Shifted(Shift.ArithmeticRight, Rdx, 63);
@@ -1445,10 +1438,10 @@ public sealed partial class Emitter {
         }
         var d = o.ConvertOp is ConvertOp.Floor or ConvertOp.Wrap or ConvertOp.Narrow ? Target(o.Defines[0], Rax) : Rax;
         if (Selector.Wide(from)) {
-            // It fits where the upper word is only the lower one's sign. Nearly all do, so what does not waits apart.
+            // Narrowing succeeds when the high word sign-extends the low word; spill overflows to a cold block.
             var (high, over, back) = (o.Uses[1], a.NewLabel(), a.NewLabel());
             if (o.Uses is [_, _, { IsConstant: true, Constant: var cut }, ..]) {
-                // A shift and its check at once. What is left fits where the bits of the upper word that leave it are all its sign.
+                // Combined shift and overflow check: fits iff discarded high-word bits all match the sign bit.
                 var (up, stay) = (Read(high, R10), 64 - (int)cut);
                 d = d == up ? Rax : d;
                 Into(d, x);
@@ -1492,7 +1485,7 @@ public sealed partial class Emitter {
                 a.Select(Cc.Less, Rax, R10);
                 break;
             case ConvertOp.Convert when from == Kind.Snorm16:
-                // v × 65536 / 32767 = 2v + 2v / 32767, and the second term rounds to (|v| + 8192) >> 14 with v's sign.
+                // v * 65536 / 32767 = 2v + 2v / 32767; second term rounds to (|v| + 8192) >> 14 with v's sign.
                 Into(Rax, x);
                 Magnitude(Rax);                                        // rdx = the sign, spread
                 a.Move(R10, (ulong)short.MaxValue);
@@ -1533,7 +1526,7 @@ public sealed partial class Emitter {
                 a.Select(Cc.Below, Rax, R11);
                 break;
             case ConvertOp.Convert when from != Kind.Unit64: {
-                // An integer past the range's whole part saturates; every other is exact.
+                // Clamp integers exceeding the fixed-point whole range; smaller integers convert exactly.
                 Into(Rax, x);
                 if (from.Size < 8 && to == Kind.Fixed64) {
                     a.Shifted(Shift.Left, Rax, 16);
@@ -1605,7 +1598,7 @@ public sealed partial class Emitter {
     void ToFloat(Operation o) {
         var x = Xmm.X15;
         if (o.From == Kind.U64) {
-            // Past 2^63, halve it, keeping the lost bit so the rounding is still one rounding, and double the result.
+            // Above 2^63, halve with a sticky low bit for single rounding, convert signed, and double.
             var (high, done) = (a.NewLabel(), a.NewLabel());
             Into(Rax, o.Uses[0]);
             a.Test(Rax, Rax);
@@ -1653,8 +1646,8 @@ public sealed partial class Emitter {
     static Cc Not(Cc c) => (Cc)((int)c ^ 1);
 
     /// <summary>
-    /// Sets the flags by an operation's first two uses, and says which condition answers. Words of 32 bits and less are extended the same
-    /// way on both sides, so their low halves compare as they do.
+    /// Sets CPU flags comparing the first two uses and returns the matching condition code. Narrower words are already extended
+    /// to 64 bits on both sides, so their low halves compare identically.
     /// </summary>
     Cc Compared(Operation o) {
         stands = null;
@@ -1664,7 +1657,7 @@ public sealed partial class Emitter {
         }
         var (x, y, size) = (o.Uses[0], o.Uses[1], k.Size);
         if (x.IsRegister && f.IsFloat[x.Register]) {
-            // A whole packed value against zero (vptest).
+            // Test all lanes of a packed vector against zero (vptest/ptest).
             var whole = Read(x, Xmm.X14);
             if (size == 8) {
                 a.Whole(0x3817, whole, Xmm.X0, whole);
@@ -1689,7 +1682,7 @@ public sealed partial class Emitter {
         return Condition(o.Cmp, Selector.Signed(k));
     }
 
-    /// <summary>The flags of the bits two operands share: one may be in memory, or the second a constant.</summary>
+    /// <summary>Emits <c>test</c> on the bitwise intersection of <paramref name="x"/> and <paramref name="y"/>.</summary>
     void Shared(Operand x, Operand y, int size) {
         if (y.IsMemory) {
             (x, y) = (y, x);
@@ -1709,8 +1702,8 @@ public sealed partial class Emitter {
     }
 
     /// <summary>
-    /// The flags of ucomiss, operands placed so that "above" means the answer and an unordered pair answers no
-    /// (IEEE 754); equality also asks that the pair is ordered.
+    /// Emits <c>ucomiss</c> ordered so "above" means true and unordered NaN pairs return false (IEEE 754);
+    /// equality also checks the parity flag for orderedness.
     /// </summary>
     Cc FloatCompared(Operation o) {
         var (x, y) = (Read(o.Uses[0], Xmm.X14), Read(o.Uses[1], Xmm.X15));
@@ -1757,12 +1750,12 @@ public sealed partial class Emitter {
         }
     }
 
-    /// <summary>The last operation, where it was a choice, and what its condition left in the flags.</summary>
+    /// <summary>Last emitted <see cref="Code.Select"/> and its condition code, allowing adjacent selects to reuse flags.</summary>
     (Operation By, Cc Flags)? stands;
 
     /// <summary>
-    /// A move that asks the carry alone takes one cycle on Zen 2, and one that asks for another flag with it takes two. So of two numbers without a sign the
-    /// choice asks whether one is below the other, and never whether it is above.
+    /// Rewrites unsigned <c>&gt;</c>/<c>&lt;=</c> selects to single-flag CF tests (<c>cmovb</c>/<c>cmovae</c>),
+    /// avoiding 2-cycle compound-flag <c>cmova</c>/<c>cmovbe</c> on Zen 2 (single-flag takes 1 cycle).
     /// </summary>
     static Operation ByCarry(Operation o) {
         if (o.Cmp is not (Cmp.Gt or Cmp.Le) || o.Tests || o.Compares == Kind.Float32 || Selector.Wide(o.Compares) || Selector.Signed(o.Compares) || o.Uses[0].IsMemory) {
@@ -1775,12 +1768,12 @@ public sealed partial class Emitter {
         return y.Constant == ulong.MaxValue >> 64 - 8 * o.Compares.Size ? o : o.With([x, Operand.Const(y.Constant + 1), .. o.Uses[2..]], cmp: o.Cmp == Cmp.Gt ? Cmp.Ge : Cmp.Lt);
     }
 
-    /// <summary>One of two values, by a move that the condition's flags make: what brings the values there leaves the flags alone.</summary>
+    /// <summary>Emits a flag-driven conditional move (<c>cmov</c>); staging moves preserve flags for reuse across adjacent selects.</summary>
     void Select(Operation o) {
         now = o = ByCarry(o);
-        var at = Selector.Wide(o.Compares) ? 4 : 2;  // after what is compared; the address of a load comes last
+        var at = Selector.Wide(o.Compares) ? 4 : 2;  // Skip compared operands; memory-base operands follow the pair.
         var (then, otherwise) = (o.Uses[at], o.Uses[at + 1]);
-        // A move leaves the flags alone, so the next choice on the same condition takes what this one compared.
+        // Reuse flags from an immediately preceding select with the same comparison.
         var c = stands is var (by, flags) && by.Cmp == o.Cmp && by.Compares == o.Compares && by.Tests == o.Tests && by.Uses.AsSpan(0, at).SequenceEqual(o.Uses.AsSpan(0, at)) ? flags : Compared(o);
         stands = o.Uses.Take(at).Any(u => u.IsMemory || u.IsRegister && o.Defines.Contains(u.Register)) ? null : (o, c);
         if (o.Kind == Kind.Float32) {
