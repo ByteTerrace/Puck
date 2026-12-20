@@ -89,9 +89,9 @@ A type suffix (`0.1fixed64`) leaves the literal exact. A conversion
 or destination (including a parameter or result) supplies the type.
 It propagates through `+ - *`, `min`, `max`, `clamp`, `if` arms and vector
 lanes within the expression. In a product expected to give `fixed64`,
-a literal paired with `unit64` takes `fixed64`, so `0.5 * u` beside a
-`fixed64` is one, as in `q > 0.5 * u`. Without context,
-whole numbers default to `i32`. Decimals and vectors need a type.
+a literal or a whole number paired with `unit64` takes `fixed64`, so `0.5 * u` beside a
+`fixed64` is one, as in `q > 0.5 * u`. So is a decimal beside a whole number, as in `n * 0.5`.
+Without context, whole numbers default to `i32`. Decimals and vectors need a type.
 
 ### Ranges
 

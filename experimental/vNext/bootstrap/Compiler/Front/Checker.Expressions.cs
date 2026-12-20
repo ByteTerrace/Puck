@@ -467,7 +467,7 @@ public sealed partial class Checker {
         && (s is { Kind: SyntaxKind.Binary, Operator.Kind: TokenKind.Star } && !parts.All(Flexible) && parts.Any(p => Flexible(p) || Counts(p)) || parts.Any(Scales));
 
     /// <summary>Whether an expression is a whole number by its names.</summary>
-    bool Counts(Syntax s) => s.Kind == SyntaxKind.Name ? Find(s.Text)?.Type.Pir is { IsInt: true }
+    bool Counts(Syntax s) => s.Kind == SyntaxKind.Name ? (Find(s.Text)?.Type ?? Own(s))?.Pir is { IsInt: true }
         : Alike(s)?.ToList() is { } parts ? parts.Any(Counts) && parts.All(p => Flexible(p) || Counts(p)) : !Flexible(s) && Own(s)?.Pir is { IsInt: true };
 
     /// <summary>Whether something in an expression is a fixed64, which makes all of it one.</summary>
