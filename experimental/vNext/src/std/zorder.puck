@@ -128,8 +128,8 @@ fn next(key: u64, low: u64, high: u64, mask: u64, axes: u64 in 2..=3) -> u64? {
     if key & bit == 0 {
       if lo & bit != 0 { return lo }
       if hi & bit != 0 {
-        best = (lo | below) | bit
-        hi = (hi & ~bit) | below
+        best = (lo & ~below) | bit
+        hi = hi | below
       }
     } else {
       if hi & bit == 0 { break }
@@ -147,15 +147,18 @@ export fn next2(key: u64, low: u64, high: u64) -> u64? {
   return found
 }
 
-every(key: u64, a: i32x2, b: i32x2) {
+// Nothing in the rectangle lies between: no cell of it, whichever is asked, has a key after `from` and before the one found.
+every(from: i32x2 in -8..8, a: i32x2 in -8..8, b: i32x2 in -8..8, other: i32x2 in -8..8) {
   let low = min(a, b)
   let high = max(a, b)
-  let found = next2(key = key, low = key2(cell = low), high = key2(cell = high)) else { return key >= key2(cell = high) }
-  found > key
+  let key = key2(cell = from)
+  let found = next2(key = key, low = key2(cell = low), high = key2(cell = high)) else {
+    return key >= key2(cell = high)
+  }
   let cell = cell2(key = found)
-  cell.x >= low.x and cell.x <= high.x and cell.y >= low.y and cell.y <= high.y
-}
-  found > key and found >= low and found <= high
+  found > key and cell.x >= low.x and cell.x <= high.x and cell.y >= low.y and cell.y <= high.y
+  let one = key2(cell = min(max(other, low), high))
+  one <= key or one >= found
 }
 
 example {
