@@ -648,8 +648,8 @@ public sealed partial class Checker {
             type = Ty.Unknown;
         } else if (type is { InPlace: true }) {
             Error("T011", typed!.Value.Span, new($"`{type}` cannot be bound by value") {
-                Note = $"`{type}` contains an array or random stream and must stay in place.",
-                Help = "Access members or elements in place. Draw from a stream with `next` in `tick` or `begin`.",
+                Note = type.HoldsStream ? "A random stream must stay in place." : "An array must stay in place.",
+                Help = type.HoldsStream ? "Draw from the stream with `next` in `tick` or `begin`." : "Access the members or elements directly.",
             }, Stand(typed!.Value.Span, "u32"));
             type = Ty.Unknown;
         }
@@ -670,8 +670,8 @@ public sealed partial class Checker {
         }
         if (value is { Type: { InPlace: true } whole }) {
             Error("T011", valueNode!.Value.Span, new($"`{whole}` cannot be copied by value") {
-                Note = $"`{whole}` contains an array or random stream and must stay in place.",
-                Help = "Access members or elements in place. Draw from a stream with `next` in `tick` or `begin`.",
+                Note = whole.HoldsStream ? "A random stream must stay in place." : "An array must stay in place.",
+                Help = whole.HoldsStream ? "Draw from the stream with `next` in `tick` or `begin`." : "Access the members or elements directly.",
             }, Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
         } else if (value is { Type: { IsPlace: true } place } && s.Kind == SyntaxKind.Var && !(type is Ty.View { IsPlace: false })) {

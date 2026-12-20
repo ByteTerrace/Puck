@@ -422,7 +422,8 @@ public sealed partial class Checker {
             return new($"{what} {Said(at)} is outside `{view}`") { Note = $"{has}{(more == 1 && length.Range.High > 0 ? ", indexed from `0`" : "")}." };
         }
         return new($"Cannot prove that {what.ToLowerInvariant()} {Quoted(text, "here")} is within the bounds of {Quoted(view, "the view")}") {
-            Note = at.Range.Low == at.Range.High ? $"{has}." : $"The inferred {what.ToLowerInvariant()} is {Said(at)}. {has}.", Help = Guard(text, more == 1 ? "<" : "<=", $"length({view})", at),
+            Note = at.Range.Low == at.Range.High ? $"{has}." : $"The inferred {what.ToLowerInvariant()} is {Said(at)}. {has}.",
+            Help = Guard(text, more == 1 ? "<" : "<=", length.Range.Low == length.Range.High ? $"{length.Range.Low}" : $"length({view})", at),
         };
     }
 
