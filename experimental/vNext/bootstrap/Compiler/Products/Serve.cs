@@ -13,12 +13,14 @@ public static class Files {
     public static List<string> Given(IEnumerable<string> paths) => [.. paths.SelectMany(p => Directory.Exists(p) ? Directory.EnumerateFiles(p, "*.puck", SearchOption.AllDirectories) : [p]).Select(Path.GetFullPath).Distinct().Order(StringComparer.Ordinal)];
 
     /// <summary>Adds missing standard imports. Imports of newly loaded standard modules still resolve to standard files so the session can detect local name conflicts.</summary>
-    public static List<string> Find(IEnumerable<string> paths) {
+    public static List<string> Find(IEnumerable<string> paths) => Find(paths, file => Read(Programs.Standard!, file));
+
+    internal static List<string> Find(IEnumerable<string> paths, Func<string, Source> read) {
         var files = Given(paths);
         if (Programs.Standard is not { } standard) return files;
         var (found, own, wanted) = (files.ToHashSet(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal), new Queue<string>());
         void Scan(string file) {
-            var source = Read(standard, file);
+            var source = read(file);
             var tokens = Lexer.Scan(source, new Diagnostics());
             foreach (var (word, name) in tokens.Zip(tokens.Skip(1)).Where(t => t.First.Kind == TokenKind.Name && t.Second.Kind == TokenKind.Name)) {
                 if (source.Slice(word.Span) is "import") wanted.Enqueue(source.Slice(name.Span));

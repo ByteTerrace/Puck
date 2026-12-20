@@ -196,8 +196,8 @@ fn divisor(n: u64) -> u64 {
   return n
 }
 
-/// Returns `none` for `0` or `1`. Otherwise seeks a prime divisor, taking the least if below 61. If `divisor` exhausts
-/// its retries, the result is `1`. Check before dividing and repeating.
+/// Returns a prime divisor of `n`, `none` for `0` or `1`, or `1` if `divisor` exhausts its retries.
+/// Returns the least divisor if it is below 61. Check the result before dividing and repeating.
 export fn factor(n: u64) -> u64? {
   if n < 2 { return none }
   if n & 1 == 0 { return 2 }
