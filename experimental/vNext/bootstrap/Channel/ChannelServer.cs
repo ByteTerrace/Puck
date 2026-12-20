@@ -123,6 +123,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
             await Text(c, 400, "the channel takes requests, not responses", Closing);
             return false;
         }
+        var stays = !string.Equals(request.Header("Connection"), "close", StringComparison.OrdinalIgnoreCase);
         ChannelRoute.Route route;
         try {
             route = ChannelRoute.Of(request);
@@ -133,7 +134,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
             } else {
                 await Text(c, 404, r.Message);
             }
-            return true;
+            return stays;
         }
         var keep = route.Endpoint switch {
             "head" when request.Method == "GET" => await GetHead(c, request, route.Key, length),
@@ -142,7 +143,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
             "build" => await Build(c, request, Digest.Parse(route.Key, "CHN05", "build_key"), length),
             _ => await Reports(c, request, route.Key, length),
         };
-        return keep && !string.Equals(request.Header("Connection"), "close", StringComparison.OrdinalIgnoreCase);
+        return keep && stays;
     }
 
     // §2: the head, and its long-poll.
