@@ -227,6 +227,8 @@ public sealed partial class Selector {
                     lanes = Enumerable.Range(0, 4).SelectMany(k => wide.Convert(c.Op, c.A.Type.Kind, to.Kind, Wide(c.A.Type.Kind) ? WideLane(c.A, k) : [x[k]]));
                 } else if (c.Op == ConvertOp.Convert && c.A.Type.IsInt && to.IsInt) {
                     lanes = x;  // Integer widening is a no-op because values are already extended to 64 bits.
+                } else if (Packed(c.Result.Type) && to.Kind == Kind.U32 && c.Op is ConvertOp.Wrap or ConvertOp.Raw && c.A.Type.Kind is Kind.I32 or Kind.U32 or Kind.I64 or Kind.U64) {
+                    lanes = x;  // `pinsrd` takes the low 32 bits of each lane, which are the wrapped value.
                 }
                 values[c.Result.Name] = Packed(c.Result.Type) ? [Pack(to.Kind, PackedOp.Build, 0, [.. lanes])] : [.. lanes];
                 return true;

@@ -36,7 +36,7 @@ public sealed partial class Checker {
     };
 
     /// <summary>What a name before parentheses stands for. The first that applies, in this order.</summary>
-    enum Called { Unknown, Generic, Function, Foreign, Conversion, Type, BuiltIn, Sum, All, Any, Block }
+    enum Called { Unknown, Generic, Function, Foreign, Conversion, Fill, Type, BuiltIn, Sum, All, Any, Block }
 
     /// <summary>Words for the lanes of a vector. They are not reserved: a declaration of the module comes first.</summary>
     static readonly Dictionary<string, Called> LaneWords = new(StringComparer.Ordinal) { ["sum"] = Called.Sum, ["all"] = Called.All, ["any"] = Called.Any };
@@ -50,10 +50,46 @@ public sealed partial class Checker {
         : functions.ContainsKey(name) ? Called.Function
         : externals.ContainsKey(name) ? Called.Foreign
         : ConversionOf(call) is not null ? Called.Conversion
+        : !module.Declarations.ContainsKey(name) && Filling(name) is not null ? Called.Fill
         : types.ContainsKey(name) || module.Declarations.ContainsKey(name) || ChosenBy(name) is not null ? Called.Type
         : BuiltIns.ContainsKey(name) ? Called.BuiltIn
         : LaneWords.TryGetValue(name, out var word) ? word
         : name is "tick" or "begin" ? Called.Block : Called.Unknown;
+
+    /// <summary>A vector type named as a conversion: <c>fixed64x3</c>, or <c>u32xN</c> and <c>TxN</c> in a version.</summary>
+    Ty.Plain? Filling(string name) => chosen is { Span.Length: > 0 } c && name.EndsWith("x" + c.Span, StringComparison.Ordinal) && ChosenBy(name) is Ty.Plain { Limits: null } lanes ? lanes
+        : Plains.GetValueOrDefault(name) is Ty.Plain { Limits: null, Type: { IsVector: true, IsNumeric: true } } plain ? plain : null;
+
+    /// <summary>A single number given to each lane of a vector, as <c>fixed64x3(r)</c> asks. It is computed once.</summary>
+    Expr EachLane(Syntax s, string name, Ty.Plain type) {
+        if (!Counted(s, name, 1) || !ByName(s, name, null)) {
+            return UnknownValue;
+        }
+        var value = ArgumentsOf(s)[0].Value;
+        var element = ElementOf(type);
+        var one = Bind(value, element);
+        if (one.Type.IsUnknown) {
+            return one;
+        }
+        if (one.Type.Pir is { IsVector: true } has) {
+            return Bad("T001", value.Span, new($"`{name}` gives a single number to each lane, and `{value.Text}` has {has.Lanes} lanes") {
+                Help = $"Write `{value.Text}` alone if it is already the vector meant.",
+            }, Replace(s.Span, value.Text));
+        }
+        one = Coerce(one, element, value.Span);
+        if (one.Type.IsUnknown) {
+            return one;
+        }
+        var lanes = type.Type.Lanes;
+        if (lanes == 1) {
+            return one;  // `u32xN` in the version of one lane
+        }
+        if (one is Literal l) {
+            return new Literal(type, new Seq<UInt128>(Enumerable.Repeat(l.Lanes[0], lanes).ToArray())) { Range = l.Range };
+        }
+        var (store, kept) = one is Read r ? (null, r) : Keep(one);
+        return After(store, new Build(type, Enumerable.Repeat<Expr>(kept, lanes).ToArray()) { Range = one.Range });
+    }
 
     /// <summary>Names that a misspelled callee may have meant.</summary>
     IEnumerable<string> Callable => functions.Keys.Where(k => !k.Contains('.')).Concat(generics.Keys).Concat(externals.Keys).Concat(BuiltIns.Keys).Concat(LaneWords.Keys).Concat(Conversions).Concat(module.Declarations.Keys);
@@ -93,11 +129,15 @@ public sealed partial class Checker {
             case Called.Conversion: return BuiltIn(s, ConversionOf(s)!, want);
             case Called.BuiltIn: return BuiltIn(s, name, want);
             case Called.Sum or Called.All or Called.Any when !Counted(s, name, 1) || !ByName(s, name, null): return UnknownValue;
+            case Called.Fill: return EachLane(s, name, Filling(name)!);
             case Called.Sum: return Summed(s, ArgumentsOf(s)[0].Value, want);
             case Called.All or Called.Any: return AskedOfLanes(s, name, ArgumentsOf(s)[0].Value, kind == Called.All);
             case Called.Block: return showing ? Played(s, name) : Bad("N001", callee.Span, new($"Cannot call `{name}` here") {
                 Note = $"Only a world or an `example` block can run `{name}`.",
             }, Stand(s.Span, "0"));
+        }
+        if (module.Declarations.TryGetValue(name, out var declaredStruct) && LanesOfStruct(name, declaredStruct) is { } laned) {
+            return LanedBuilt(s, name, declaredStruct, laned, want);
         }
         if (TypeNoted(callee.Span, Own(name, callee.Span)) is { } type) {
             return type is Ty.Plain ? Bad("T001", callee.Span, new($"Unknown conversion `{name}`") {
@@ -594,6 +634,11 @@ public sealed partial class Checker {
         var left = callee.Nodes[0];
         if (TypeNamed(callee) is { } type) {
             return TypeCall(s, type);
+        }
+        if (ModuleNamed(left) && IsImport(left.Text) && doors.To(left.Text) is { } door && door.Type(name) is null && door.Function(name) is null
+            && Imported(left.Text, left.Span, Stand(s.Span, "0")) is { } face && LanedBuilt(s, name, face.Types, want) is { } built) {
+            Noted(member.Span, left.Text, name, null, Uses.Types);
+            return built;
         }
         if (ModuleNamed(left)) {
             if (Imported(left.Text, left.Span, Stand(s.Span, "0")) is not { } import) {

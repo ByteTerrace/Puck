@@ -2,27 +2,17 @@
 module Springs
 import Angles
 
-/// State of a 1D damped spring.
+/// State of a damped spring of one, two or three lanes: `Spring(1)` holds single numbers.
 export struct Spring {
   /// Current value.
-  place: fixed64 = 0
+  place: fixed64xN = fixed64xN(0)
   /// Target value from the previous tick.
-  target: fixed64 = 0
+  target: fixed64xN = fixed64xN(0)
   /// Motion per radian of spring phase, scaled by 65,536.
-  drift: fixed64 = 0
+  drift: fixed64xN = fixed64xN(0)
   /// Sub-step position remainder, scaled by 65,536.
-  rest: fixed64 = 0
-}
-
-/// State of a 2D damped spring holding position, prior target, scaled velocity, and sub-step remainder.
-export struct Spring2 {
-  place: fixed64x2 = (0, 0) target: fixed64x2 = (0, 0) drift: fixed64x2 = (0, 0) rest: fixed64x2 = (0, 0)
-}
-
-/// State of a 3D damped spring holding position, prior target, scaled velocity, and sub-step remainder.
-export struct Spring3 {
-  place: fixed64x3 = (0, 0, 0) target: fixed64x3 = (0, 0, 0) drift: fixed64x3 = (0, 0, 0) rest: fixed64x3 = (0, 0, 0)
-}
+  rest: fixed64xN = fixed64xN(0)
+} where N in 1..=3
 
 // Discrete per-tick transition matrix coefficients for position error, velocity, and target delta.
 struct Tick { way: unit64 cross: unit64 motion: unit64 way_share: unit64 motion_share: unit64 }
@@ -132,13 +122,13 @@ fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1
 /// For a step from rest with `eager = 0`, ideal overshoot at `bounce` 0, 0.5 and 0.9 is about 0, 1/6 and 3/4. With no
 /// bounce or speed limiting, about 1/70 of the gap remains after `1 / speed` seconds.
 export fn follow(
-  s: Spring,
-  target: fixed64,
+  s: Spring(N),
+  target: fixed64xN,
   speed: fixed64,
   bounce: unit64 in 0..=0.9,
   eager: unit64,
   hz: u32 in 1..,
-) -> Spring {
+) -> Spring(N) where N in 1..=3 {
   let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
   let way = (s.place - target) * finer + s.rest
   let moved = (target - s.target) * finer
@@ -166,69 +156,17 @@ every(at: fixed64, speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz:
 }
 
 example {
-  let s = Spring()
+  let s: Spring(1) = Spring()
   let a = follow(s = s, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
   let b = follow(s = a, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
   let c = follow(s = b, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
   let d = follow(s = c, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
   d.place > 7.8 and d.place < 8
-}
-
-/// Advances 2D spring `s` one tick at `hz` ticks per second. Keep the result. `speed` in Hz has a minimum of 0.01 and a
-/// limit just below 2 radians per tick. `bounce` reduces damping. Negative `eager` can cause initial pullback.
-export fn follow2(
-  s: Spring2,
-  target: fixed64x2,
-  speed: fixed64,
-  bounce: unit64 in 0..=0.9,
-  eager: unit64,
-  hz: u32 in 1..,
-) -> Spring2 {
-  let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
-  let way = (s.place - target) * finer + s.rest
-  let moved = (target - s.target) * finer
-  let left = way * t.way + s.drift * t.cross + moved * t.way_share
-  let near = left / finer
-  return Spring2(
-    place = target + near,
-    target = target,
-    drift = s.drift * t.motion - way * t.cross + moved * t.motion_share,
-    rest = left - near * finer,
-  )
-}
-
-example {
-  let s = Spring2()
-  let a = follow2(s = s, target = (3, 4), speed = 1, bounce = 0.5, eager = 0, hz = 4)
-  let b = follow2(s = a, target = (3, 4), speed = 1, bounce = 0.5, eager = 0, hz = 4)
-  b.place.x > 3.3 and b.place.y > 4.4
-}
-
-/// Advances 3D spring `s` one tick at `hz` ticks per second. Keep the result. `speed` in Hz has a minimum of 0.01 and a
-/// limit just below 2 radians per tick. `bounce` reduces damping. Negative `eager` can cause initial pullback.
-export fn follow3(
-  s: Spring3,
-  target: fixed64x3,
-  speed: fixed64,
-  bounce: unit64 in 0..=0.9,
-  eager: unit64,
-  hz: u32 in 1..,
-) -> Spring3 {
-  let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
-  let way = (s.place - target) * finer + s.rest
-  let moved = (target - s.target) * finer
-  let left = way * t.way + s.drift * t.cross + moved * t.way_share
-  let near = left / finer
-  return Spring3(
-    place = target + near,
-    target = target,
-    drift = s.drift * t.motion - way * t.cross + moved * t.motion_share,
-    rest = left - near * finer,
-  )
-}
-
-example {
-  let s = Spring3()
-  let a = follow3(s = s, target = (1, 0, -1), speed = 1, bounce = 0, eager = -1, hz = 60)
-  a.place.x < 0 and a.place.y == 0 and a.place.z > 0
+  let flat: Spring(2) = Spring()
+  let once = follow(s = flat, target = (3, 4), speed = 1, bounce = 0.5, eager = 0, hz = 4)
+  let twice = follow(s = once, target = (3, 4), speed = 1, bounce = 0.5, eager = 0, hz = 4)
+  twice.place.x > 3.3 and twice.place.y > 4.4
+  let deep: Spring(3) = Spring()
+  let pulled = follow(s = deep, target = (1, 0, -1), speed = 1, bounce = 0, eager = -1, hz = 60)
+  pulled.place.x < 0 and pulled.place.y == 0 and pulled.place.z > 0
 }
