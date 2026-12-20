@@ -19,7 +19,7 @@ never guesses, and what is left it reports. Give it the sources that go together
 
 `ask` says what the checker knows of a name: `puckc ask Bytes.copy`, `copy`, a type, a field, an enum's member, a module. It gives its line and
 words, what it does and calls, and every use by file, function and line. Of a function or a tick (`puckc ask Pond.tick`) it also gives the time
-that its longest path takes on the Steam Deck and its five dearest lines, with what they call (`spec/budget.md` §2). Without paths it reads the programs listed here and each world.
+that its longest path takes on the Steam Deck and its five dearest lines, with what they call (`spec/budget.md` §2). 
 
 `rename` gives a name another wherever the checker resolved it, over the same programs: `puckc rename Views.copy put`, a module, a type, a field
 (`Plans.Plan.arena`), an enum's member, a constant, a parameter (`Views.copy.from`, which every call names), an interface's function with all that implement
@@ -36,13 +36,8 @@ examples and the private things only it uses, and mends every use and import: `p
 Both change what is compiled, so they compare no machine code.
 
 `reference` writes a page for each module of the programs given, each program after an `--and`: what it exports and what is said of it, its effect, what
-each function calls, and what uses each name in all of them; `--all` adds the file and the line of every use. `puckc` takes directories or file paths (not shell globs). `ask`, `rename`,
-`change` and `move` without paths read the lists of this line, where a `*` stands for the files of a directory:
-
-```
-puckc reference src/node src/std src/os src/gpu --and src/stub/*.puck src/stub/win src/stub/test-root src/std --and src/stub/*.puck src/stub/linux src/stub/test-root src/std \
-  --and src/selector src/std src/stub/gates.puck src/stub/cas.puck src/stub/http.puck src/stub/records.puck src/stub/terminal.puck src/stub/win --out out/reference
-```
+each function calls, and what uses each name in all of them; `--all` adds the file and the line of every use. `puckc` takes directories or file paths (not shell globs). Without paths
+`reference`, `ask`, `rename`, `change` and `move` read our own programs and each world, as `Products/Ask.cs` lists them.
 
 `link` takes one entry module and its imports. The default output is the module name on Linux (ELF64)
 or the module name with `.exe` on Windows (PE32+). The target follows `--platform` on either host.
