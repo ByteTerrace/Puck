@@ -58,7 +58,8 @@ off  size  field
 20   4     T, the number of type records
 24   4     root: index of the root struct type, always T - 1
 28   4     R, the number of default runs
-32         T type records, then R default runs {u32 offset, u32 length, bytes[length]}
+32         T type records, then R default runs {u32 offset, u32 length, bytes[length]}, or, with bit 31 of the length set,
+             {u32 offset, u32 length, u32 count, u32 stride, bytes[length]}: the same bytes count times, each a stride after the last
 ```
 
 Each type record begins with `u8 kind` and three zero bytes (`LAY01` on truncation):
@@ -69,6 +70,8 @@ Each type record begins with `u8 kind` and three zero bytes (`LAY01` on truncati
 - `24` enum or set: `u32 element` (type index for `u8`..`i64`), `u32 form` (0 enum, 1 set), then two lists, live first, each `u32 count, {str key, u64 number, u16 was_count, str was[]}[]` (signed values sign-extended).
 
 Start with a zero block. Default runs give the sorted maximal stretches of nonzero bytes inside it (`LAY12`).
+An array of more than one element, all alike and not all zero, has its first element's runs, with a count and a stride. Arrays of arrays count as one array. An array inside such an
+element is written as it lies there.
 State defaults must pass §8 with streams zero. Genesis seeds them by path (`arithmetic.md` §4).
 For canonical bytes (`LAY99`), visit fields in declaration order and emit each structurally distinct type on its
 first post-order visit. Every type index points backward (`LAY03`). Sort each enum list by number and use §2's

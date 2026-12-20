@@ -351,7 +351,9 @@ entry(args: ptr) -> u32 {
 ### 6 · Arrays in state and references in node code
 
 `[T; N]` holds N elements in state layout. T may be a number, vector, bool, enum, set, struct or another array.
-An array, or a struct containing one, stays in place. Its only default is all bytes zero, written `= 0` or omitted.
+An array, or a struct containing one, stays in place. Its only default is what its elements and members begin as, all bytes zero where they say nothing: omit it, or write `= 0` for the zeros.
+A struct says what a member begins as where zero is wrong for it: `struct Place { at: fixed64x3 = (0, 0, 0) turn: unit64x4 = (0, 0, 0, 1) }`. Then `Place(at = p)` may leave the
+other out, a state field whose members all have one needs no default, and every element of an array begins so, as does one that an edit adds. `stack` gives zeros, so it refuses such a struct.
 Arrays of one type, and structs that hold some, copy by `a = b` and compare by `==` and `!=` wherever they lie, views whose types say that
 length among them (§11): `plan.name = stick`, `own = data[0..32] else { return }`, `row.identity = identity`. What has a view or a stream
 in it is not copied so, and what has a float, a vector, an address or a gap in it is not compared. No array is a value otherwise: none is
