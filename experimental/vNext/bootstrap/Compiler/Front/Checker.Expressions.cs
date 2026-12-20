@@ -23,6 +23,7 @@ sealed partial class Flow {
             f.facts.Add(k, v);
         }
         f.assigned.UnionWith(assigned);
+        f.places = new(places);
         return f;
     }
 
@@ -73,6 +74,7 @@ sealed partial class Flow {
             }
         }
         f.assigned.UnionWith(a.assigned.Intersect(b.assigned));
+        f.places = new(a.places.Where(p => b.places.TryGetValue(p.Key, out var other) && other == p.Value));
         return f;
     }
 }
@@ -1242,7 +1244,7 @@ public sealed partial class Checker {
         flow = flow.Clone();
         Narrow(left, and);
         var right = Behind(() => Coerce(Bind(r, Ty.Bool), Ty.Bool, r.Span));
-        flow = saved;
+        flow = saved.Past(flow);
         return left.Type.IsUnknown || right.Type.IsUnknown ? UnknownValue : new Logic(and, left, right);
     }
 
@@ -1575,7 +1577,7 @@ public sealed partial class Checker {
             flow = flow.Clone();
             Narrow(condition, truth);
             var value = Behind(() => Bind(arm, type));
-            flow = saved;
+            flow = saved.Past(flow);
             return value;
         }
         var (l, r) = (s.Nodes[1], s.Nodes[2]);
@@ -1626,7 +1628,7 @@ public sealed partial class Checker {
         var saved = flow;
         flow = flow.Clone();
         var other = Behind(() => BindPlace(r, maybe.Of));
-        flow = saved;
+        flow = saved.Past(flow);
         if (other.Type is Ty.Maybe && Same(other.Type, maybe)) {
             return After(store, new Choose(maybe, there, name, other));
         }
@@ -1677,8 +1679,11 @@ public sealed partial class Checker {
         }
     }
 
+    /// <summary>The name that a fact about a value is of: its own, or the one for what its place holds.</summary>
+    static Place? Named(Expr e) => e is Read { Place: var p } ? p : e is MemoryRead { Holds: { } held } ? Whole(held) : null;
+
     void Refine(Expr e, Range r) {
-        if (e is Read { Place: var p }) {
+        if (Named(e) is { } p) {
             flow.Know(p, flow.Of(p).Meet(r));
         } else if (e is Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, A: var inner } && inner.Type.Scalar is { IsInt: true } && e.Type.Scalar is { IsInt: true } && inner.Range.Within(Range.Of(e.Type.Scalar))) {
             Refine(inner, r);
@@ -1688,7 +1693,7 @@ public sealed partial class Checker {
     }
 
     void Exclude(Expr e, Range r) {
-        if (r.Low != r.High || e is not Read { Place: var p }) {
+        if (r.Low != r.High || Named(e) is not { } p) {
             return;
         }
         var known = flow.Of(p);

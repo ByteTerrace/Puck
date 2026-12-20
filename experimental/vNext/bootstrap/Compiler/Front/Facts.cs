@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Formats;
 
 namespace Puck.Compiler;
 
@@ -7,6 +8,9 @@ namespace Puck.Compiler;
 /// variable, as a loop over blocks counts. Without a variable it is nothing, which is zero.
 /// </summary>
 readonly record struct Term(Variable? Root, int Leaf);
+
+/// <summary>A place in memory as it is written: the name that it is reached by, so many bytes past it, and an index by a name with the size of its elements.</summary>
+readonly record struct Spot(Variable Root, int Leaf, BigInteger Past, Seq<(Term Of, int Stride)> By);
 
 /// <summary>
 /// What is known of two names together, and of one and a constant: <c>a + k &lt;= b</c>, with <c>k</c> exact (Bodík, Gupta and Sarkar's ABCD, PLDI 2000: the
@@ -33,8 +37,32 @@ sealed partial class Flow {
         }
     }
 
+    /// <summary>The name that stands for what a place in memory holds, from where it was read or written until something may write it: what is proved, is proved of that name.</summary>
+    Dictionary<Spot, Variable> places = [];
+
+    static BigInteger SizeOf(Ty t) => Measure.Of(t.InMemory(), LayoutRule.State).Size;
+
+    public Variable In(Spot s, Ty type) => places.TryGetValue(s, out var known) && known.Type == type ? known : places[s] = new Variable("place", type, VariableKind.Place, default);
+
+    /// <summary>A write: every place ends that is not surely another one; all do where nobody can say which is written.</summary>
+    public void Wrote(Spot? at = null, Ty? type = null) => End(p => at is not { } s || type is null || !(p.Root != s.Root && p.Root.Kind == VariableKind.State && s.Root.Kind == VariableKind.State
+        || p.Root == s.Root && p.Leaf == s.Leaf && p.By == s.By && (p.Past + SizeOf(places[p].Type) <= s.Past || s.Past + SizeOf(type) <= p.Past)));
+
+    public void End(Func<Spot, bool> which) {
+        foreach (var p in places.Keys.Where(which).ToList()) {
+            places.Remove(p);
+        }
+    }
+
+    /// <summary>What is known here, where an arm ran or did not: a place that it may have written has ended.</summary>
+    public Flow Past(Flow arm) {
+        places = arm.places;
+        return this;
+    }
+
     /// <summary>Drops what was known of one number, or of all that a variable holds, which are others now.</summary>
     void Drop(Variable v, int? leaf = null) {
+        End(p => p.Root == v || p.By.Any(b => b.Of.Root == v));
         bool Is(Term t) => t.Root == v && (leaf is null || t.Leaf == leaf || t.Leaf < 0);
         foreach (var k in facts.Keys.Where(k => Is(k.A) || Is(k.B)).ToList()) {
             facts.Remove(k);

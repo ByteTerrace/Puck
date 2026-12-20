@@ -5,7 +5,11 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>What a name stands for inside code: each is one set of PIR values while the code runs.</summary>
-public enum VariableKind { Local, Parameter, State, Old, Input }
+public enum VariableKind {
+    Local, Parameter, State, Old, Input,
+    /// <summary>What a place in memory holds (<see cref="MemoryRead.Holds"/>).</summary>
+    Place,
+}
 
 public sealed class Variable(string name, Ty type, VariableKind kind, Span span, int index = 0) {
     public string Name { get; } = name;
@@ -83,6 +87,8 @@ public sealed record MemoryRead(Ty Type, Expr At) : Expr(Type) { public override
     public bool Only { get; init; }
     /// <summary>Whether a view answers for the memory: reading it is no node's work then.</summary>
     public bool Viewed { get; init; }
+    /// <summary>The name for what is there now, where nothing but this code writes it: two reads with one name give one value.</summary>
+    public Variable? Holds { get; init; }
 }
 /// <summary>An address with what was proved so that it is reached: <c>A + Plus &lt;= B</c> for each. It makes no code; the law that doubts proofs asks each (<see cref="Lowering.Believed"/>).</summary>
 public sealed record Vouched(Expr At, Seq<(Expr A, System.Numerics.BigInteger Plus, Expr B)> Facts) : Expr(At.Type) { public override bool Eager => At.Eager; }
@@ -174,7 +180,10 @@ public sealed record Do(Expr Call) : Statement {
     /// <summary>The type of what a copy writes word by word.</summary>
     public Ty? Overwrites { get; init; }
 }
-public sealed record MemoryWrite(Ty Type, Expr At, Expr Value) : Statement;
+public sealed record MemoryWrite(Ty Type, Expr At, Expr Value) : Statement {
+    /// <summary>The name for what is there from now on.</summary>
+    public Variable? Holds { get; init; }
+}
 
 // ---- a module
 

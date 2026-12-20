@@ -112,7 +112,7 @@ For `u64 in 0..length(items)?`, a present result indexes the caller's view.
 Writable views and references require identical bounds. Atomics, `load` and
 `store` use unrestricted words. Raw and foreign code must maintain bounds.
 
-Bind a memory read to narrow it further. Prove the inputs to fixed `sqrt`
+Prove the inputs to fixed `sqrt`
 nonnegative, divisors nonzero, shifts valid and integer results in range.
 A comparison, an index and an end of a slice work whole numbers out as they are, in up to
 128 bits and whatever their types: `gold + price > 100`, `v[i - 1]` and, with a `u32`,
@@ -160,6 +160,11 @@ which rounds its ends ([arithmetic §2](arithmetic.md)). A vector has one range 
   below the highest of `b`.
 - Assigning a name ends what was known of it. So does a loop that assigns it, from its
   start on. Where two ways meet, what both know remains.
+- A number in memory is known like a name, as `own.coins` or `v[i]`, where it is
+  written the same way again. That ends where something may write there: a store to the
+  same place or through another reference or view, a call that is given something to write,
+  and a change of `i`. A store to another member ends nothing. In a raw module other
+  threads may write, and nothing is known.
 - Where no number is left, no run comes, and all is proved.
 
 A compiler may prove more. It then accepts more or makes faster code, and never refuses

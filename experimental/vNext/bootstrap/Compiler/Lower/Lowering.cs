@@ -223,6 +223,12 @@ public sealed partial class Lowering {
 
         public void Set(Variable v, Value[] values) => now[v] = values;
         public Value[] Get(Variable v) => now[v];
+        /// <summary>From here on these places are read again and not known by their names.</summary>
+        void Forget(Func<Variable, bool> which) {
+            foreach (var v in now.Keys.Where(v => v.Kind == VariableKind.Place && which(v)).ToList()) {
+                now.Remove(v);
+            }
+        }
         void Add(Instr i) => regions.Peek().Instrs.Add(i with { Mark = new(at) });
 
         public Value Emit(Func<Value, Instr> make, string name, PType type) {
@@ -413,8 +419,8 @@ public sealed partial class Lowering {
                     Counted(c);
                     break;
                 case Repeat r: {
-                    var merged = Merged(r.Body);
-                    Either(One(r.Condition), merged, () => Loop(merged, r.Bound, null, () => Run(r.Body), r.Body.Any(MayLeave), () => Again(r.Condition), ends: true), () => { });
+                    var (merged, outside) = (Merged(r.Body), now.Keys.Where(v => v.Kind == VariableKind.Place).ToHashSet());
+                    Either(Again(r.Condition, met, outside), merged, () => Loop(merged, r.Bound, null, () => Run(r.Body), r.Body.Any(MayLeave), () => Again(r.Condition, null, outside), ends: true), () => { });
                     AfterLoop(r.Body);
                     break;
                 }
@@ -444,6 +450,9 @@ public sealed partial class Lowering {
                     var values = Eval(w.Value);
                     for (var i = 0; i < values.Length; i++) {
                         Add(new Pir.Store(values[i], at, offset + OffsetIn(w.Type, i)));
+                    }
+                    if (w.Holds is { } held) {
+                        Set(held, values);
                     }
                     break;
                 }
@@ -552,6 +561,8 @@ public sealed partial class Lowering {
             for (var i = 0; i < merged.Count; i++) {
                 now[merged[i]] = results[i];
             }
+            // Past a loop a place is read again: a register held through all of it would cost more.
+            Forget(v => true);
         }
 
         /// <summary>A break or continue ends with its loop; a return goes on leaving.</summary>
@@ -589,10 +600,13 @@ public sealed partial class Lowering {
         HashSet<Expr>? met = Watched ? new(ReferenceEqualityComparer.Instance) : null;
 
         /// <summary>A condition asked again before another round, which may meet what it met before.</summary>
-        Value Again(Expr condition) {
+        Value Again(Expr condition, HashSet<Expr>? watched, HashSet<Variable> outside) {
             var kept = met;
-            met = null;
+            met = watched;
+            // What a place held when this was asked last, or in the body, is of another round.
+            Forget(v => !outside.Contains(v));
             var more = One(condition);
+            Forget(v => !outside.Contains(v));
             met = kept;
             return more;
         }
@@ -752,9 +766,15 @@ public sealed partial class Lowering {
                     var offset = layout.Locate(a.Field.Name).Offset;
                     return [offset == 0 ? at : Emit(v => new Offset(v, at, offset), "p", PType.Ptr)];
                 }
+                case MemoryRead { Holds: { } held } when now.TryGetValue(held, out var known):
+                    return known;
                 case MemoryRead m: {
                     var (at, offset) = Address(m.At);
-                    return [.. m.Type.Leaves.Select((t, i) => Emit(v => new Load(v, at, offset + OffsetIn(m.Type, i)), "t", t))];
+                    Value[] made = [.. m.Type.Leaves.Select((t, i) => Emit(v => new Load(v, at, offset + OffsetIn(m.Type, i)), "t", t))];
+                    if (m.Holds is { } name) {
+                        Set(name, made);
+                    }
+                    return made;
                 }
                 case Retyped r:
                     return Eval(r.A);
