@@ -449,9 +449,10 @@ public sealed partial class Lowering {
                 return Op(f.Op == Form.Add ? Arith.Add : Arith.Sub, As(word, type, ConvertOp.Raw), add, wrap ? Mode.Wrap : Mode.Proved);
             }
             // Adding a multiple of whole steps commutes with rounding except at exact half-way ties (D == 2), avoiding runtime division.
-            // An integer is such a multiple too.
+            // An integer is such a multiple too, unless it saturates before the sum does.
             if (t.IsFixed && !root && divisor is null && f.Op is Form.Add or Form.Sub
-                && f.A is { Op: Form.Read, Leaf.Type.Pir: { } from } && (from == type || f.A.WholeLeaf is not null && from.Lanes == type.Lanes) && f.B.Op == Form.Number) {
+                && f.A is { Op: Form.Read, Leaf.Type.Pir: { } from } && f.B.Op == Form.Number
+                && (from == type || f.A.WholeLeaf is not null && from.Lanes == type.Lanes && Formula.Times(f.A.Bounds, scale).Within(Range.Of(t)))) {
                 var offset = f.B.To(scale);
                 var rounded = offset.Round(f.B.Bounds.Low);
                 if (offset.D != 2 && rounded >= Fixed.Least(t.Kind) && rounded <= Fixed.Max(t.Kind)) {
