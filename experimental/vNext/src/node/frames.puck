@@ -1,10 +1,9 @@
-/// The node's window: what its swapchain, platform and frame threads do, which the scheduler's exports of those names
-/// call. Raw, since the platform and the GPU take addresses and the threads share words.
+/// Runs the node's window threads (platform, swapchain, and frame) called by the scheduler exports of those names. Raw
+/// module because platform and GPU APIs take addresses and the three threads share atomic handoff words.
 ///
-/// The platform opens the window and puts its events in the node's ring (spec/input.md §7). The swapchain thread
-/// prepares each frame program and replaces swapchains, and the frame thread only draws (spec/frame.md §5). Their
-/// memory is one `Area` in the node's scratch pool, whose words each have one writer, the word that hands the rest over
-/// written last (spec/pir.md §3.4).
+/// The platform thread opens the window and writes input events to the node ring (`spec/input.md`). The swapchain
+/// thread prepares frame programs and rebuilds swapchains; the frame thread only draws (`spec/frame.md`). Shared state
+/// lives in one `Area` in the scratch pool, where each field has a single writer and handoff flags are written last.
 raw module Frames
 import Drawing
 import Gpu
@@ -19,58 +18,57 @@ import Device
 const none: u32 = 0xFFFFFFFF
 const frames_in_flight: u64 = 3
 const report_every: u64 = 300
-const publish_slack: u64 = 3000000   // a tick's slot is there this long after the tick was due: a wait's millisecond, its rounding and the tick
+const publish_slack: u64 = 3000000   // Grace window (ns) after a tick's due time for wait rounding and tick execution.
 
-// How far the window is.
+// Window lifecycle state.
 enum Window: u32 { unopened = 0 open = 1 failed = 2 closed = 3 }
 
-// Frames presented since the last report; the frame thread's.
+// Frame metrics accumulated by the frame thread since the last periodic log report.
 struct Tally {
   counted: u64
-  longest: u64                       // ns, from one frame's start to the next
-  refreshes: u64                     // of a display with a fixed cycle, by the system's word, over the same frames
-  total: u64                         // ns, the sum
-  uneven: u64                        // the most the world moved more or less than the time between two frames, ns
-  uneven_count: u64                  // how many frames it did by over 1 ms
-  before: Pacer.Record               // the two frames the longest lies between
+  longest: u64                       // Longest frame-start interval, ns.
+  refreshes: u64                     // Estimated display refreshes on a fixed-cycle display over the same frames.
+  total: u64                         // Sum of frame-start intervals, ns.
+  uneven: u64                        // Largest mismatch between world-time advance and frame-start delta, ns.
+  uneven_count: u64                  // Number of frames where that mismatch exceeded 1 ms.
+  before: Pacer.Record               // Frame records bracketing the longest interval.
   after: Pacer.Record
 }
 
-// What the window's threads have, in the node's memory.
+// Shared window state allocated in the node's scratch pool.
 struct Area {
   os: [u8; 4096]
   gpu: Gpu.Block
-  opened: Window                     // the platform thread's
-  quit: u32                          // 1 once the platform thread asks the swapchain worker to end
-  left: u32                          // how many of the frame and swapchain threads have ended; each adds itself
-  size_seen: u64                     // the window's size when the platform thread last looked
-  // the frame thread asks for a scene's frame program: its number last
+  opened: Window                     // Written by platform thread (and finish).
+  quit: u32                          // Set to 1 to ask swapchain and frame threads to exit.
+  left: u32                          // Count of helper threads that have exited; incremented atomically by each.
+  size_seen: u64                     // Last window size observed by the platform thread.
+  // Request fields written by the frame thread before updating asked.
   asked: u64
   digest: [u8; 32]
-  schema: [u8; 32]                   // of its present fields,
-  present: u32                       // and their bytes
-  // the swapchain thread answers: ready, after the slot it is in, or refused
+  schema: [u8; 32]                   // Present-field schema digest.
+  present: u32                       // Present-field size in bytes.
+  // Response fields written by the swapchain thread before updating ready or refused.
   ready: u64
   ready_slot: u32
-  refused: u64                       // the last scene whose frame program was refused
-  spare_free: u32                    // 1 when the program slot the frame does not draw is in no frame in flight: the frame thread sets it, the
-  // swapchain thread clears it when it prepares into it
-  slowest_step: u64                  // the swapchain worker's slowest step ever, ns (a pipeline build, on a slow device); no report clears it
-  // the frame thread's
-  drawing: u32                       // the program slot drawn, none before the first; the swapchain thread reads it
-  drawing_number: u64                // the scene it draws
-  drawing_made: u64                  // the scene it was prepared for: the same, or one that showed the same
-  region: ptr                        // where the scene that it draws publishes
-  held: u64                          // the scene every frame in flight draws
-  shown: u64                         // frames presented of the one drawn
+  refused: u64                       // Scene number of the most recently refused frame program.
+  spare_free: u32                    // 1 when the inactive program slot is unused by frames in flight; frame sets, worker clears.
+  slowest_step: u64                  // Slowest swapchain worker step observed (ns, e.g., pipeline build); never reset.
+  // Frame-thread-owned fields (swapchain worker reads drawing).
+  drawing: u32                       // Active program slot (0 or 1), or none before the first program.
+  drawing_number: u64                // Scene number currently being drawn.
+  drawing_made: u64                  // Scene number the active program slot was prepared for.
+  region: ptr                        // Presentation region for drawing_number.
+  held: u64                          // Oldest scene number still referenced by frames in flight.
+  shown: u64                         // Frames presented for drawing_number since last switch.
   tally: Tally
 }
 
-/// The area's bytes, in whole pages.
+/// Returns the size of `Area` in bytes, rounded up to a 4 KiB page boundary.
 export fn room() -> u64 { return (size(Area) + 4095) & 0xFFFFFFFFFFFFF000 }
 
-/// Opens the window and Vulkan on it, on the platform thread before the others start, or says why not. If it is because
-/// the window is gone again, the ring says so, as it does later.
+/// Opens the 1280x720 window and Vulkan device on the platform thread before helper threads start. If GPU
+/// initialization fails, drains any window events into `ring`, closes the window, and returns the refusal code.
 export fn open(host: Host, a: &Area, ring: ptr) -> Refusals.Why {
   if not Os.open(host = host, os = a.os, width = 1280, height = 720, title = "puck") {
     exchange(Window, address(a.opened), .failed)
@@ -104,9 +102,9 @@ fn why_not(opened: Device.Opened) -> Refusals.Why {
   return .gpu_refused
 }
 
-/// One step of the swapchain thread: the swapchains' worker step (it waits up to 2 ms to be asked), then the frame
-/// program the frame asked for, prepared here and never on the frame thread; the slowest step so far is kept for
-/// finish's bound. False once the frame asks it to end.
+/// Runs one swapchain-thread step: handles swapchain maintenance (waiting up to 2 ms for requests), prepares any
+/// pending frame program off the frame thread, and records the slowest step duration for `finish`. Returns `false`
+/// after quit is signaled.
 export fn swapchain(host: Host, a: &Area) -> bool {
   if a.quit != 0 { return false }
   let began = host.now_ns()
@@ -117,11 +115,11 @@ export fn swapchain(host: Host, a: &Area) -> bool {
   return true
 }
 
-// Into the slot the frame does not draw, once no frame in flight uses it: never under execute.
+// Prepares the requested program into the inactive slot once no frame in flight references it.
 fn prepare(host: Host, a: &Area) {
   let want = a.asked
   if want == 0 or want == a.ready or want == a.refused or a.spare_free != 1 { return }
-  // A world without a pass has zeros for its frame program: nothing is missing, so nothing is refused aloud.
+  // A zero digest indicates a world without passes; record refusal silently without treating it as a missing object.
   let no_program = stack([u8; 32])
   if a.digest == no_program {
     let line = "this world draws nothing: it has no pass"
@@ -149,15 +147,15 @@ fn prepare(host: Host, a: &Area) {
     exchange(u32, address(a.ready_slot), into)
     exchange(u64, address(a.ready), want)
   } else {
-    a.gpu.drawing.programs[into].program = null      // also where only the depth image has no memory
+    a.gpu.drawing.programs[into].program = null      // Clear even when only depth-image allocation failed.
     if bytes != null { host.release(object = bytes) }
     exchange(u64, address(a.refused), want)
     exchange(u32, address(a.spare_free), 1)
   }
 }
 
-/// One step of the platform thread: the window's events and the pads' into the node's ring, and a changed size told to
-/// the swapchains, then a sleep of 4 ms. True when there are new events for the node, even when no world is ticking.
+/// Pumps window and controller events into `ring`, notifies swapchains on resize, and waits up to 4 ms for quit.
+/// Returns `true` if new events arrived.
 export fn platform(host: Host, a: &Area, ring: ptr) -> bool {
   let moved = Os.pump(host = host, os = a.os, ring = ring)
   let now = Os.size(os = a.os)
@@ -169,13 +167,11 @@ export fn platform(host: Host, a: &Area, ring: ptr) -> bool {
   return moved
 }
 
-/// One frame of the scene numbered number (0: nothing to draw yet). The frame program is asked of the swapchain thread
-/// when the number is new, and drawn once it is prepared; until then the scene before is. One of the same schema is
-/// drawn at once by the program that is there. The pacer gives the frame's start, the moment to draw it for; tick t of
-/// the world is due at origin + t / rate, so the moment is a time of the world's too, and the frame shows the world a
-/// tick and `publish_slack` before it, between the newest slot's halves. When a slot happened to be seen first plays no
-/// part. Gives the number the frame holds nothing older than: a new one once it has been presented in every frame in
-/// flight.
+/// Renders one frame for scene generation `number` (`0` waits up to 16 ms and skips drawing). When `number` advances
+/// and the schema differs from the active program, requests a new frame program from the swapchain thread while
+/// continuing to draw the previous scene. Computes world sample time as (`Gpu.pace` - (`origin` + 3 ms)) * `rate` in
+/// 1/65,536-tick units, independent of when a presentation slot was published. Returns the oldest scene generation that
+/// is no longer referenced by any frame in flight.
 export fn frame(
   host: Host,
   a: &Area,
@@ -191,10 +187,10 @@ export fn frame(
     let woken = host.wait(word = address(a.quit), expected = 0, timeout = 16000000)
     return a.held
   }
-  // The worker may still be reading the digest, schema and size together. Keep them until its answer.
-  // A switch can overtake even the first answer, before any frame took its slot or could release it.
+  // Hold digest, schema, and present size unchanged until the worker answers.
+  // A scene switch can overtake an earlier prepared program before any frame activates its slot.
   let prepared = a.ready
-  // What is drawn draws this scene too where both have one schema, which names the program, the bytes it is shown and where they come from.
+  // Matching schemas reuse the currently active program immediately without waiting for the swapchain worker.
   let same = a.drawing != none and a.gpu.drawing.programs[a.drawing & 1].schema == schema
   if number != a.asked and not same and (a.asked == prepared or a.asked == a.refused) {
     if a.asked == prepared and prepared != a.drawing_made { exchange(u32, address(a.spare_free), 1) }
@@ -203,8 +199,7 @@ export fn frame(
     a.present = present
     exchange(u64, address(a.asked), number)
   }
-  // The frame boundary: the newly prepared program is drawn from this frame on; the slot it leaves stays in the frames in
-  // flight until they are done.
+  // Switch to the prepared program on a frame boundary; the displaced slot stays live until frames in flight retire.
   if number != a.drawing_number and (same or prepared == number) {
     if not same {
       exchange(u32, address(a.drawing), a.ready_slot)
@@ -228,8 +223,7 @@ export fn frame(
       w = &a.gpu.drawing,
       v = &a.gpu.view,
       which = a.drawing,
-      // Until a new scene's program is ready the one before is drawn on, from its own region, as the world stood at the switch. Its memory goes
-      // when this thread says that it holds nothing older, which a refusal says too.
+      // Draw the previous scene from its region until the new program is ready; null after a refusal releases that region.
       region = if a.drawing_number == number or a.refused <= a.drawing_number then a.region else null,
       at = at,
     )
@@ -241,21 +235,20 @@ export fn frame(
       hold(a = &a)
     }
   } else if a.gpu.pacer.tries > 1 and a.gpu.pacer.display.cycle == 0 {
-    // A minimized window may give no image, and where no cycle is known nothing waits between tries. The first try again is at once,
-    // since a swapchain replaced for a new size has images then.
+    // Wait briefly when a minimized window yields no image and the display cycle is unknown; retry the first miss immediately.
     let woken = host.wait(word = address(a.quit), expected = 0, timeout = 16000000)
   }
   return a.held
 }
 
-/// A refused scene needs no earlier plan either. The fallback program owns its bytes independently and records with a
-/// null region. It keeps its pipeline slot until a later program takes over.
+/// Returns the scene generation of the most recently refused frame program, or `0` if none has been refused. A refused
+/// scene needs no previous plan because the fallback program draws with a null region until replaced.
 export fn refused(a: &Area) -> u64 { return a.refused }
 
-/// Only the session can end now. A new one opens a new device.
+/// Returns `true` once the Vulkan device enters the lost state; recovery requires ending the session and reopening.
 export fn device_lost(a: &Area) -> bool { return a.gpu.device.health == .lost }
 
-// Once every frame in flight draws the new program, the old slot and the old scene are the GPU's no longer.
+// Releases the previous scene and inactive program slot after frames_in_flight presentations of the new scene.
 fn hold(a: &Area) {
   if a.held == a.drawing_number { return }
   a.shown = wrap(a.shown + 1)
@@ -265,7 +258,7 @@ fn hold(a: &Area) {
   exchange(u32, address(a.spare_free), 1)
 }
 
-// Counts a presented frame from its record, and every 300 says so in the log.
+// Accumulates one presented frame and logs a summary line every report_every frames.
 fn count_frame(host: Host, a: &Area, region: ptr, present: u32, rate: u32) {
   let presented = a.gpu.pacer.presented
   let tick_time = 1000000000 / u64(max(min(rate, 1000), 1))
@@ -291,7 +284,7 @@ fn count_frame(host: Host, a: &Area, region: ptr, present: u32, rate: u32) {
   a.tally.uneven_count = 0
 }
 
-// Adds a frame to the tally, given the one before it and its own record. False when they do not follow each other.
+// Adds one frame interval to t using consecutive records. Returns false if the records are not adjacent.
 fn count(t: &Tally, last: &Pacer.Record, mine: &Pacer.Record, cycle: u64, tick_time: u64) -> bool {
   if last.id == 0 or wrap(last.id + 1) != mine.id { return false }
   let gap = sat(mine.began - last.began)
@@ -315,13 +308,9 @@ fn count(t: &Tally, last: &Pacer.Record, mine: &Pacer.Record, cycle: u64, tick_t
   return true
 }
 
-// The report of so many frames: frames: <n> in <ms> ms, call-to-call mean <us> us, longest <us> us, <k> refreshes;
-// shown tick <t> pos <x> <y> (the newest slot's first two fixed, raw); extent <w>x<h> builds <n> (the swapchain's);
-// display <fixed, variable or unknown> <us> us, started <us> us before a refresh; world uneven by <us> us, <n> by over
-// 1 ms; longest after present <n>: gate <us> slot <us> acquire <us> record <us> submit <us> present <us> wait <us>
-// release <us> handover <us> us, then <us> waiting for <n> starts, <us> in <n - 1> tries with no image, <us>
-// elsewhere. These add up to the longest, so a wait nobody timed shows as elsewhere. The refreshes are by the system's
-// word, 0 where it does not say: each more than there were frames showed an image again.
+// Logs frame pacing summary, newest presentation slot values (first two raw fixed-point numbers), swapchain extent and
+// rebuild count, display cycle mode and lead, world-time unevenness, and a per-stage breakdown of the longest interval.
+// Unattributed time appears under "elsewhere". Fixed-display refreshes above frame count indicate repeated images.
 fn report(w: &Texts.Writer, g: &Gpu.Block, t: &Tally, region: ptr, present: u32) {
   Texts.put(w = &w, text = "frames: ")
   Texts.put_number(w = &w, value = t.counted)
@@ -344,7 +333,7 @@ fn report(w: &Texts.Writer, g: &Gpu.Block, t: &Tally, region: ptr, present: u32)
   report_longest(w = &w, longest = t.longest, r = &t.before, next = &t.after)
 }
 
-// The newest slot, pinned while read (spec/layout.md §10).
+// Pins the newest presentation slot while reading tick and the first two raw i64 values (`spec/layout.md`).
 fn report_slot(w: &Texts.Writer, region: ptr, present: u32) {
   let slot = Presents.pin(region = region, count = present)
   let there = slot != null and present >= 16
@@ -385,7 +374,7 @@ fn report_display(w: &Texts.Writer, g: &Gpu.Block) {
   Texts.put_number(w = &w, value = g.pacer.lead / 1000)
 }
 
-// Where the longest interval went, from the records of the two frames it lies between.
+// Writes per-stage timing breakdown for the longest frame interval.
 fn report_longest(w: &Texts.Writer, longest: u64, r: &Pacer.Record, next: &Pacer.Record) {
   Texts.put_number(w = &w, value = r.id)
   part(w = &w, name = ": gate ", ns = r.gate)
@@ -429,20 +418,18 @@ fn signed(w: &Texts.Writer, x: i64) {
   Texts.put_number(w = &w, value = if x < 0 then wrap(u64(wrap(0 - x))) else wrap(u64(x)))
 }
 
-/// A helper thread says it has ended.
+/// Marks one helper thread (frame or swapchain) as having exited.
 export fn ended(a: &Area) {
   let was = add(u32, address(a.left), 1)
 }
 
-/// Ends the window's helpers, then closes the GPU and the window (Win32 PeekMessage and DestroyWindow require the
-/// creating thread, so it keeps dispatching for WSI while the last present drains): the frame thread first, then the
-/// swapchain worker, which serves the frame's handovers until then. True once both have ended and it has closed them.
-/// Each waits within the bound of what it waits on: the frame thread one frame's waits (`Gpu.frame_bound_ns`), the
-/// worker those and twice its slowest step so far (a slow device's pipeline build). False when a helper is still
-/// running past its bound (NOD19): the area, the os block and the gpu block are still in use, so the caller must not
-/// release them; it asks again.
+/// Shuts down the `helpers` threads, GPU, and window on the window's creating thread. Returns `true` once the window is
+/// closed. On `false` (a helper exceeded its wait bound with NOD19, or `Gpu.close` failed), keep `a`, its OS block, and
+/// its GPU block alive and call `finish` again.
 export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
   if a.opened == .closed { return true }
+  // Wait for the frame thread within frame_bound, then signal the swapchain worker and wait frame_bound + 2 * slowest_step.
+  // Pump window messages on the creating thread (required by Win32 PeekMessage/DestroyWindow) while presents drain.
   let frame_bound = Gpu.frame_bound_ns()
   var since = host.now_ns()
   var asked_quit = false

@@ -1,5 +1,5 @@
-/// Runs a migration program (spec/plan.md §6) from the running arena into a new one. Raw, since a world's `migrate` is
-/// machine code that takes addresses. The running arena is only read, and the new one is at its plan's defaults.
+/// Executes a validated migration program (`spec/plan.md`) from a read-only source arena into a default-initialized
+/// target arena. Raw module because compiled `migrate` blocks take raw addresses.
 raw module Migrations
 import Layouts
 import Plans
@@ -8,23 +8,23 @@ import Reader
 import Texts
 import Views
 
-/// What a `migrate` is given (spec/abi.md §1), and where the reason of its refusal goes. A world's code has it at an
-/// address.
+/// Execution context passed to compiled `migrate` code (`spec/abi.md`) and buffer descriptor for refusal messages.
 export struct Env { tick: u64 world: ptr reason: ptr length: u32 zero: u32 }
 
 const reason_most: u64 = 256
 
 foreign puck { fn carry(before: ptr, after: ptr, env: ptr) -> u32 }
 
-/// Runs a program that `Programs.reads` found to fit, and says whether the data allowed it: where not, the reason is
-/// written, and the old arena stays the world's.
+/// Runs `program` (previously validated by `Programs.reads`) from `before` into `after`, updating `p` step flags and
+/// writing clamping/truncation notes (up to 256 bytes) into `env.reason`. Returns `false` on failure with any refusal
+/// reason in `env.reason`; `before` is never modified.
 export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &Env) -> bool {
   let r = stack(Reader.Cursor)
   let op = stack(Programs.Op)
   Reader.open(r = &r, from = program)
   var left = Reader.entries(r = &r)
   var skipped: u32 = 0
-  // The repeat that the ops stand in: where they begin, how many are left in this turn, and how far it lies on.
+  // Active repeat loop state: saved cursor, ops per iteration, remaining ops in current iteration, turns left, strides.
   var again: [u8] = ""
   var inside: u32 = 0
   var ops: u32 = 0
@@ -131,17 +131,17 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
   return true
 }
 
-// What became of a field that has less room now: how many of its numbers were held, or of its array's elements are gone.
+// Summary of values clamped or array elements dropped for one narrowed field.
 struct Note {
   act: Programs.Act path: [u8] count: u64
-  was: u64 now: u64    // the one number, and where it is held
-  plain: bool          // whether it is a whole one of at most eight bytes
+  was: u64 now: u64    // Original and clamped value when count == 1 and plain is true.
+  plain: bool          // True for an integer field of at most 8 bytes.
   signed: bool
   within: [u8] kept: u32
 }
 struct Notes { of: [Note; 8] used: u32 others: bool }
 
-// A field has one note, however many turns and elements come to it.
+// Aggregates notes by action, kept count, and field path across loop iterations.
 fn note(notes: &Notes, op: &Programs.Op, count: u64, was: [u8], now: [u8]) {
   for i in 0..8 {
     let one = &notes.of[i]
@@ -172,7 +172,7 @@ fn extended(of: [u8], signed: bool) -> u64 {
   return if signed then wrap(u64(wrap(i64(bits)) >> i64(past))) else bits >> past
 }
 
-// A line for each note, as many as fit, where a refusal would have its reason.
+// Formats collected narrowing notes into env.reason, appending "\nand others" when truncated.
 fn told(env: &Env, notes: &Notes) {
   let w = stack(Texts.Writer)
   w.to = claim(&[u8], env.reason, reason_most - 16)
@@ -219,7 +219,7 @@ fn put_whole(w: &Texts.Writer, value: u64, signed: bool) {
   Texts.put_number(w = &w, value = if below then wrap(0 - value) else value)
 }
 
-// A number of so many bytes, at most eight.
+// Reads a little-endian integer of count bytes (up to 8) from of.
 fn number(of: [u8], count: u32) -> u64 {
   var n: u64 = 0
   for i in 0..min(count, 8) {
