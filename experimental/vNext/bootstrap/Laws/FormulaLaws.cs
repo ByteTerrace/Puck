@@ -587,6 +587,9 @@ public static class FormulaLaws {
                 var first = made.Diagnostics[0];
                 var line = first.Source.Position(first.Span.Start).Line - 2;
                 line = line >= cases.Count ? line - cases.Count : line;
+                if (line < 0 || line >= cases.Count) {
+                    throw new LawFailure($"seed {seed}: the compiler refuses its own code: {first}");
+                }
                 if (first.Code is not ("R016" or "R017")) {
                     var (c, args, words) = Smallest(constants, cases[line], folded[line], (first.Code, first.Problem));
                     throw Failure(seed, constants, c, args, words);
