@@ -14,6 +14,24 @@ public sealed partial class Checker {
     /// <summary>What its <c>else</c> does, which leaves. Null where it has none, or stands behind a condition: there an access is proved.</summary>
     Seq<Statement>? failing;
 
+    /// <summary>
+    /// Whether something before the <c>else</c> being bound is of a kind that may have no value: a T?, a place in a view, what a written range holds. Where it was
+    /// proved it counts too, since another compiler may prove less.
+    /// </summary>
+    bool asked;
+
+    /// <summary>Whether a value is made of nothing but what always gives one, whatever the numbers are. What is not known to is not.</summary>
+    static bool Gives(Expr e) => e switch {
+        Literal or Read => true,
+        Operate o => Gives(o.A) && Gives(o.B) && (o.Op is Arith.And or Arith.Or or Arith.Xor or Arith.Min or Arith.Max
+            || o.Op is Arith.Add or Arith.Sub or Arith.Mul && (o.Mode != Mode.Proved || o.Type.Pir is { IsFixed: true } or { IsFloat: true })),
+        Apply a => a.Op is UnaryOp.Neg or UnaryOp.Abs or UnaryOp.Not && (a.Op == UnaryOp.Not || a.Type.Pir is { IsInt: false }) && Gives(a.A),
+        Comparison c => Gives(c.A) && Gives(c.B), Logic l => Gives(l.A) && Gives(l.B), Choose c => Gives(c.Condition) && Gives(c.A) && Gives(c.B),
+        Limit l => Gives(l.X) && Gives(l.Low) && Gives(l.High), Build b => b.Parts.All(Gives), Pick p => Gives(p.From), Invoke i => i.Args.All(Gives),
+        Cast c => Gives(c.A) && (c.ResultMode != Mode.Proved || c.Op == ConvertOp.Convert && c.Type.Pir?.Kind is Kind.Fixed64 or Kind.Float32),
+        _ => false,
+    };
+
     /// <summary>What was proved of the access being made, for the address it makes to carry.</summary>
     readonly List<(Expr A, BigInteger Plus, Expr B)> proved = [];
 
@@ -111,10 +129,8 @@ public sealed partial class Checker {
         if (e is Sampled { Place: not null }) {
             return e;  // a match or a let goes on from its place
         }
-        if (e is Beyond beyond) {
-            return beyond with { Wide = Settled(beyond.Wide, span) };
-        }
         if (e.Type is Ty.Maybe maybe) {
+            asked = true;
             if (failing is null && current.Result.IsBroken) {
                 return UnknownValue;  // a return may give it, where the function gives what may be none
             }
@@ -189,6 +205,7 @@ public sealed partial class Checker {
     static (Term Name, BigInteger Plus)? Linear(Expr e) => e.Type is not Ty.Plain { IsWhole: true } ? null : e switch {
         Literal l => (default, l.Range.Low),
         Read { Place: { Lane: < 0, Count: 1, Root: { Kind: not VariableKind.Old } root } p } => (new Term(root, p.Leaf), 0),
+        MemoryRead { Holds: { } held } => (new Term(held, 0), 0),
         Sequence q => Linear(q.Then),
         Cast { Op: ConvertOp.Convert or ConvertOp.Wrap } c when c.A.Range.Within(Range.Of(c.Type.Pir!)) => Linear(c.A),
         Operate { Mode: Mode.Proved, Op: Arith.Mul, A: Read { Place: { Lane: < 0, Leaf: 0, Count: 1, Root: { Kind: not VariableKind.Old } root } }, B: Literal by } when by.Range.Low > 1 && by.Range.Low <= int.MaxValue => (new Term(root, -(int)by.Range.Low), 0),
@@ -285,10 +302,6 @@ public sealed partial class Checker {
     /// <summary>The same, and where it was a sum, the sum that a name may stand for now.</summary>
     Expr? AsCount(Syntax s, Edit fix, out Operate? sum) {
         var e = Unwrapped(() => Bind(s, Ty.U64));
-        var past = e is Beyond;
-        if (e is Beyond beyond) {
-            e = beyond.Wide with { Range = beyond.Range };
-        }
         // Behind an else it has its name already.
         var value = e is Read { Place.Root: var root } && ahead is [.., Store { Place.Root: var last, Value: var given }] && last == root ? given : e;
         while (value is Cast c && c.A.Range.Within(Range.Of(c.Type.Pir!))) {
@@ -298,8 +311,8 @@ public sealed partial class Checker {
         if (e.Type.IsUnknown) {
             return null;
         }
-        if (e.Type.Scalar is not { IsInt: true } t || t.Width > 64 && !past) {
-            Error("T001", s.Span, $"a view is reached by a whole number of at most 64 bits, and this is {e.Type}", e.Type is Ty.Enum n ? Convert(s.Span, n, n.Number, s.Text) : Stand(s.Span, "0"));
+        if (e.Type.Scalar is not { IsInt: true } t) {
+            Error("T001", s.Span, $"a view is reached by a whole number, and this is {e.Type}", e.Type is Ty.Enum n ? Convert(s.Span, n, n.Number, s.Text) : Stand(s.Span, "0"));
             return null;
         }
         if (failing is not null && e is not (Literal or Read) && Linear(e) is null) {
@@ -322,6 +335,7 @@ public sealed partial class Checker {
 
     /// <summary>Asks that <c>a + k &lt;= b</c>, of a k that is 0 or 1: proved, or checked by the <c>else</c> that stands after it, or refused.</summary>
     bool Inside(Expr a, int k, Expr b, string code, Span span, Func<string> problem, Edit fix) {
+        asked = true;
         if (Proves(a, k, b)) {
             proved.Add((a, k, b));
             return true;
@@ -361,7 +375,7 @@ public sealed partial class Checker {
 
     /// <summary>How an author proves what these numbers are. What was asked of a place in memory, or of a product, is not known at the next look: only a name keeps it.</summary>
     static string Asks(params Expr[] of) {
-        static bool InMemory(Expr e) => e is MemoryRead || e is Cast c && InMemory(c.A);
+        static bool InMemory(Expr e) => e is MemoryRead { Holds: null } || e is Cast c && InMemory(c.A);
         return of.Any(InMemory) ? "take it out by a let and ask that with an if, or say its range where it is declared"
             : of.Any(e => Linear(e) is null) ? "name it with a let and ask that with an if" : "ask with an if";
     }
@@ -405,8 +419,23 @@ public sealed partial class Checker {
         if (only) {
             type = ReadOnly(type);
         }
-        return new MemoryRead(type, at) { Only = only, Viewed = true };
+        return Counts(type) && SpotOf(at) is { } spot && flow.In(spot, type) is var held
+            ? new MemoryRead(type, at) { Only = only, Viewed = true, Holds = held, Range = flow.Of(Whole(held)) } : new MemoryRead(type, at) { Only = only, Viewed = true };
     }
+
+    static bool Counts(Ty type) => type is Ty.Plain { Type: { IsVector: false, IsFloat: false, Kind: not Kind.Bool } };
+
+    /// <summary>Which place an address is; null where it is made of more than names and numbers, or where other threads may write too.</summary>
+    Spot? SpotOf(Expr at) => module.Raw ? null : at switch {
+        Read { Place: { Lane: < 0, Count: 1 } p } => new(p.Root, p.Leaf, 0, Seq<(Term, int)>.Empty),
+        StateAddress s => new(s.Field, 0, 0, Seq<(Term, int)>.Empty),
+        Vouched v => SpotOf(v.At),
+        Retyped r => SpotOf(r.A),
+        Advance a when SpotOf(a.From) is { } whole && Linear(a.By) is var (name, plus) => whole with {
+            Past = whole.Past + plus * a.Stride, By = name.Root is null ? whole.By : whole.By.Append((name, a.Stride)).ToArray(),
+        },
+        _ => null,
+    };
 
     /// <summary><c>v[a..b]</c> and <c>v[a..]</c>.</summary>
     Expr PartOf(Syntax s) {
@@ -640,6 +669,7 @@ public sealed partial class Checker {
         if (Arrays(target, type => Like(Bind(right, type), type, right.Span, Stand(new Span(left.Span.Start, right.Span.End), "")), new(left.Span.Start, right.Span.End), false) is not var (code, to, from, bytes)) {
             return null;
         }
+        flow.Wrote(target is MemoryRead m ? SpotOf(m.At) : null, target.Type);
         var looped = bytes > Unrolled ? bytes & ~15L : 0;
         if (looped > 0) {
             var at = Counter();

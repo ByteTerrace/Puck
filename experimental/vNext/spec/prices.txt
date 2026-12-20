@@ -18,7 +18,7 @@ Bits.spread3                 4.3
 Bits.triad                   1.7
 Boots.entries                1.7
 Boots.follow                 1.7
-Boots.good                   0.0 + 618.5 each
+Boots.good                   0.0 + 639.6 each
 Boots.record                 1.7
 Boots.switches               4.3
 Boots.switches_of            4.6
@@ -64,7 +64,7 @@ Headings.between             78.3
 Headings.inverse             0.6
 Headings.join                6.6
 Headings.turn                7.1
-Identities.before            14.0
+Identities.before            13.7
 Identities.begin_checkpoint  3.4
 Identities.begin_recording   3.4
 Identities.family            19.7
@@ -73,13 +73,13 @@ Identities.is_recording      4.3
 Identities.is_recording_of   1077.7 + 712.0 each
 Identities.is_world          2144.3 + 1424.0 each
 Identities.world             2136.9 + 1424.0 each
-Noise.slope                  23.4
-Noise.slope3                 66.9
-Noise.value                  25.7
-Noise.value3                 69.1
+Noise.slope                  23.1
+Noise.slope3                 63.7
+Noise.value                  26.6
+Noise.value3                 66.0
 P384.check_signature         16.6
-P384.on_curve                288.9
-P384.verify                  631114.6 + 600.0 each
+P384.on_curve                296.3
+P384.verify                  641772.6 + 600.0 each
 Places.inverse               28.3
 Places.join                  45.1
 Places.point_in              30.0
@@ -150,7 +150,7 @@ Vectors.unit3                46.0
 Vectors.unit4                50.6
 Vectors.within               6.0
 Vectors.within3              7.7
-Views.before                 12.0 + 1.1 each
+Views.before                 11.1 + 1.1 each
 Views.blank                  4.6 + 0.6 each
 Views.clear                  0.9 + 0.6 each
 Views.copy                   1.7 + 0.6 each
@@ -181,6 +181,6 @@ world cells                  5323.4
 world court                  174.9
 world marks                  6.0
 world moon                   12.3
-world shoal                  80.9
+world shoal                  78.0
 world slice                  13.4
 world stroll                 49.7

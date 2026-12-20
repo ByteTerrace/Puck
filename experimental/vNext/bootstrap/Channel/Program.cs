@@ -164,12 +164,10 @@ public static class Program {
         return 0;
     }
 
-    /// <summary>The public test root (spec/release.md, Vectors): its secret is SHA-384(tag("puck.test.root.ecdsa")).</summary>
-    public static byte[] TestRoot { get; } = EcdsaP384.PublicKey(System.Security.Cryptography.SHA384.HashData(Hash.Tag("puck.test.root.ecdsa")));
 
     /// <summary>Refuses a stub that carries the public test root (REL22): a stub trusts the root compiled into it.</summary>
     public static void CheckStub(string platform, byte[] stub) {
-        Require.That(stub.AsSpan().IndexOf(TestRoot) < 0, "REL22", $"stub {platform} carries the public test root, which trusts anyone who reads spec/release.md; link it with the owner's root, src/stub/root.puck");
+        Require.That(stub.AsSpan().IndexOf(EcdsaP384.TestRoot) < 0, "REL22", $"stub {platform} carries the public test root, which trusts anyone who reads spec/release.md; link it with the owner's root, src/stub/root.puck");
         Require.That(platform != "win" || PeIdentity.Read(stub) is not null, "REL24", $"stub {platform} does not say what it is: it has no manifest and version as puckc writes them; link it with --product, --company and --version");
     }
 
@@ -240,7 +238,10 @@ public static class Program {
         if (stubs.Any(s => s.Item1 == "win") && unsigned == signing is not null) {
             return Fail("a release with a Windows stub says one of signing=<signing settings>, to sign it, and unsigned, for a channel no player uses", 2);
         }
-        var plans = nodes.Concat(worlds).Select(p => Plan.Decode(p.Item2));
+        var plans = nodes.Concat(worlds).Select(p => Plan.Decode(p.Item2)).ToList();
+        if (plans.FirstOrDefault(p => p.Migrations.Any(m => MigrationOp.Cuts(m.Program))) is { } cuts) {
+            return Fail($"the plan of '{cuts.Family}' cuts or holds what a state has too much of, as 'puckc run' makes it for an author alone; compose the world for its players", 1);
+        }
         var objects = Closure.Of(plans, Product).Select(Product).ToList();
         await using var client = new ChannelClient(host, port);
         var m = await new Publisher(client, channel, certificate, Secret(secretFile)).PublishAsync(async parent => {

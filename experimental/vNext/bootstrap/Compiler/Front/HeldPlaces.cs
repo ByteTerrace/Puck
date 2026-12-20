@@ -146,6 +146,9 @@ sealed class HeldPlaces {
         foreach (var (_, type) in writable) {
             Written(type!);
         }
+        if (call.Writes is { } own) {
+            Written(own);
+        }
     }
 
     static Span? Named(Expr e) => e is Read { At: { } at } ? at : Escapes.Children(e).Select(Named).FirstOrDefault(s => s is not null);
