@@ -4,50 +4,38 @@ module Vectors
 const tolerance: unit64 = 0.000000000001
 
 /// Returns the 2D dot product of `a` and `b`, rounded once.
-export fn dot(a: fixed64x2, b: fixed64x2) -> fixed64 { return a.x * b.x + a.y * b.y }
+export fn dot(a: Tx2, b: Tx2) -> T where T in fraction { return a.x * b.x + a.y * b.y }
 
 example {
   dot(a = (1, 2), b = (3, 4)) == 11
   dot(a = (1, 1), b = (-1, 1)) == 0
 }
 
-/// Returns the 2D dot product of `a` and `b`, for shaders.
-export fn dot(a: float32x2, b: float32x2) -> float32 { return a.x * b.x + a.y * b.y }
-
 /// Returns the 3D dot product of `a` and `b`, rounded once.
-export fn dot3(a: fixed64x3, b: fixed64x3) -> fixed64 { return a.x * b.x + a.y * b.y + a.z * b.z }
+export fn dot3(a: Tx3, b: Tx3) -> T where T in fraction { return a.x * b.x + a.y * b.y + a.z * b.z }
 
 example {
   dot3(a = (1, 2, 3), b = (4, 5, 6)) == 32
   dot3(a = (1, 0, 0), b = (0, 1, 0)) == 0
 }
 
-/// Returns the 3D dot product of `a` and `b`, for shaders.
-export fn dot3(a: float32x3, b: float32x3) -> float32 { return a.x * b.x + a.y * b.y + a.z * b.z }
-
 /// Returns the 4D dot product of `a` and `b`, rounded once.
-export fn dot4(a: fixed64x4, b: fixed64x4) -> fixed64 { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w }
+export fn dot4(a: Tx4, b: Tx4) -> T where T in fraction { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w }
 
 example {
   dot4(a = (1, 2, 3, 4), b = (1, 1, 1, 1)) == 10
 }
 
-/// Returns the 4D dot product of `a` and `b`, for shaders.
-export fn dot4(a: float32x4, b: float32x4) -> float32 { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w }
-
 /// Returns the signed area of the parallelogram spanned by 2D vectors `a` and `b`.
-export fn cross(a: fixed64x2, b: fixed64x2) -> fixed64 { return a.x * b.y - a.y * b.x }
+export fn cross(a: Tx2, b: Tx2) -> T where T in fraction { return a.x * b.y - a.y * b.x }
 
 example {
   cross(a = (1, 0), b = (0, 1)) == 1
   cross(a = (1, 1), b = (2, 2)) == 0
 }
 
-/// Returns the signed area of the parallelogram spanned by 2D vectors `a` and `b`, for shaders.
-export fn cross(a: float32x2, b: float32x2) -> float32 { return a.x * b.y - a.y * b.x }
-
 /// Returns the right-handed cross product of 3D vectors `a` and `b`.
-export fn cross3(a: fixed64x3, b: fixed64x3) -> fixed64x3 {
+export fn cross3(a: Tx3, b: Tx3) -> Tx3 where T in fraction {
   return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
 }
 
@@ -56,13 +44,8 @@ example {
   normal.z == 1
 }
 
-/// Returns the right-handed cross product of 3D vectors `a` and `b`, for shaders.
-export fn cross3(a: float32x3, b: float32x3) -> float32x3 {
-  return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
-}
-
 /// Returns the length of 3D vector `v`, rounded once.
-export fn magnitude3(v: fixed64x3) -> fixed64 { return sqrt(v.x * v.x + v.y * v.y + v.z * v.z) }
+export fn magnitude3(v: Tx3) -> T where T in fraction { return sqrt(v.x * v.x + v.y * v.y + v.z * v.z) }
 
 every(v: fixed64x3) {
   let m = magnitude3(v = v)
@@ -74,22 +57,17 @@ example {
   magnitude3(v = (2, 3, 6)) == 7
 }
 
-/// Returns the length of 3D vector `v`, for shaders.
-export fn magnitude3(v: float32x3) -> float32 { return sqrt(dot3(a = v, b = v)) }
-
 /// Returns the length of 2D vector `v`, rounded once.
-export fn magnitude(v: fixed64x2) -> fixed64 { return sqrt(v.x * v.x + v.y * v.y) }
+export fn magnitude(v: Tx2) -> T where T in fraction { return sqrt(v.x * v.x + v.y * v.y) }
 
 example {
   magnitude(v = (3, 4)) == 5
   magnitude(v = (30000000000000, 40000000000000)) == 50000000000000
 }
 
-/// Returns the length of 2D vector `v`, for shaders.
-export fn magnitude(v: float32x2) -> float32 { return sqrt(dot(a = v, b = v)) }
-
-/// Returns the 2D distance between `a` and `b`, rounded once and saturated to `fixed64`.
-export fn distance(a: fixed64x2, b: fixed64x2) -> fixed64 {
+/// Returns the 2D distance between `a` and `b`, rounded once and saturated. In a shader far from the origin, use
+/// `magnitude` on `shown(b - a)` to subtract before conversion.
+export fn distance(a: Tx2, b: Tx2) -> T where T in fraction {
   let d = b - a
   return sqrt(d.x * d.x + d.y * d.y)
 }
@@ -98,11 +76,9 @@ example {
   distance(a = (1, 2), b = (4, 6)) == 5
 }
 
-/// Returns 2D shader distance. Far from the origin, use `magnitude` on `shown(b - a)` to subtract before conversion.
-export fn distance(a: float32x2, b: float32x2) -> float32 { return magnitude(v = b - a) }
-
-/// Returns the 3D distance between `a` and `b`, rounded once and saturated to `fixed64`.
-export fn distance3(a: fixed64x3, b: fixed64x3) -> fixed64 {
+/// Returns the 3D distance between `a` and `b`, rounded once and saturated. In a shader far from the origin, use
+/// `magnitude3` on `shown(b - a)` to subtract before conversion.
+export fn distance3(a: Tx3, b: Tx3) -> T where T in fraction {
   let d = b - a
   return sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
 }
@@ -111,12 +87,9 @@ example {
   distance3(a = (1, 2, 3), b = (3, 5, 9)) == 7
 }
 
-/// Returns 3D shader distance. Far from the origin, use `magnitude3` on `shown(b - a)` to subtract before conversion.
-export fn distance3(a: float32x3, b: float32x3) -> float32 { return magnitude3(v = b - a) }
-
 /// Returns `true` if 3D points `a` and `b` are at most `r` apart, without taking a square root.
-export fn within3(a: fixed64x3, b: fixed64x3, r: fixed64) -> bool {
-  // Reject negative r and components exceeding r before binding d so b - a stays within fixed64.
+export fn within3(a: Tx3, b: Tx3, r: T) -> bool where T in fraction {
+  // Reject negative r and components exceeding r before binding d so b - a stays within its type.
   if abs(b.x - a.x) > r or abs(b.y - a.y) > r or abs(b.z - a.z) > r { return false }
   let d = b - a
   return d.x * d.x + d.y * d.y + d.z * d.z <= r * r
@@ -126,15 +99,9 @@ example {
   within3(a = (0, 0, 0), b = (2, 3, 6), r = 7)
 }
 
-/// Returns `true` if 3D points `a` and `b` are at most `r` apart, for shaders.
-export fn within3(a: float32x3, b: float32x3, r: float32) -> bool {
-  let d = b - a
-  return r >= 0 and dot3(a = d, b = d) <= r * r
-}
-
 /// Returns `true` if 2D points `a` and `b` are at most `r` apart, without taking a square root.
-export fn within(a: fixed64x2, b: fixed64x2, r: fixed64) -> bool {
-  // Reject negative r and components exceeding r before binding d so b - a stays within fixed64.
+export fn within(a: Tx2, b: Tx2, r: T) -> bool where T in fraction {
+  // Reject negative r and components exceeding r before binding d so b - a stays within its type.
   if abs(b.x - a.x) > r or abs(b.y - a.y) > r { return false }
   let d = b - a
   return d.x * d.x + d.y * d.y <= r * r
@@ -143,12 +110,6 @@ export fn within(a: fixed64x2, b: fixed64x2, r: fixed64) -> bool {
 example {
   within(a = (1, 2), b = (4, 6), r = 5)
   not within(a = (1, 2), b = (4, 6), r = 4)
-}
-
-/// Returns `true` if 2D points `a` and `b` are at most `r` apart, for shaders.
-export fn within(a: float32x2, b: float32x2, r: float32) -> bool {
-  let d = b - a
-  return r >= 0 and dot(a = d, b = d) <= r * r
 }
 
 /// Normalizes 4D vector `v` to unit length, or returns `none` if `v` is zero.
@@ -162,6 +123,7 @@ example {
   d.w == 0.5
 }
 
+// The shader versions of `unit4`, `unit3` and `unit` divide by a root. `unit_vector` takes only fixed-point numbers.
 /// Normalizes 4D vector `v` to unit length for shaders, or returns `none` if its squared length is zero.
 export fn unit4(v: float32x4) -> float32x4? {
   let n = dot4(a = v, b = v)
@@ -210,7 +172,10 @@ export fn unit(v: float32x2) -> float32x2? {
 }
 
 /// Linearly interpolates from 2D point `a` to `b` by `t`, clamped to `0..=1`.
-export fn mix(a: fixed64x2, b: fixed64x2, t: fixed64) -> fixed64x2 { return a + (b - a) * clamp(t, 0, 1) }
+export fn mix(a: Tx2, b: Tx2, t: T) -> Tx2 where T in fraction {
+  let f = clamp(t, 0, 1)
+  return a * (1 - f) + b * f
+}
 
 every(a: fixed64x2, b: fixed64x2, t: fixed64) {
   let p = mix(a = a, b = b, t = t)
@@ -224,22 +189,13 @@ example {
   p.x == -1 and p.y == 2
 }
 
-/// Linearly interpolates from 2D point `a` to `b` by `t`, clamped to `0..=1`, for shaders.
-export fn mix(a: float32x2, b: float32x2, t: float32) -> float32x2 {
+/// Linearly interpolates from 3D point `a` to `b` by `t`, clamped to `0..=1`.
+export fn mix3(a: Tx3, b: Tx3, t: T) -> Tx3 where T in fraction {
   let f = clamp(t, 0, 1)
   return a * (1 - f) + b * f
 }
-
-/// Linearly interpolates from 3D point `a` to `b` by `t`, clamped to `0..=1`.
-export fn mix3(a: fixed64x3, b: fixed64x3, t: fixed64) -> fixed64x3 { return a + (b - a) * clamp(t, 0, 1) }
 
 example {
   let p = mix3(a = (1, 1, 1), b = (3, 5, 7), t = 0.5)
   p.z == 4
-}
-
-/// Linearly interpolates from 3D point `a` to `b` by `t`, clamped to `0..=1`, for shaders.
-export fn mix3(a: float32x3, b: float32x3, t: float32) -> float32x3 {
-  let f = clamp(t, 0, 1)
-  return a * (1 - f) + b * f
 }
