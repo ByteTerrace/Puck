@@ -336,6 +336,19 @@ public sealed partial class Lowering {
             BigInteger scale = t.IsFixed ? Fixed.Scale(t.Kind) : 1;
             var step = f.To(root || divisor is not null ? scale * scale : scale);
             var wrap = conversion == ConvertOp.Wrap;
+            // In a multiply-add with an integral offset, only the low bit of the
+            // offset affects the rounding of the product. Postpone the addition
+            // until the answer is one word if even the two tie choices fit.
+            if (supplied is null && !root && divisor is null && type == Ty.Unit64.Pir &&
+                f is { Op: Form.Add or Form.Sub, A.Op: Form.Product, B.Op: Form.Read }
+                && f.A.To(scale) == new Step(1, scale) && f.B.To(scale) == new Step(1, 1)
+                && f.A.Bounds.Within(Formula.Times(Range.Of(I64), scale))) {
+                var p = Resize(Numerators(f.A)[0], 128).Low;
+                var add = One(f.B.Leaf!);
+                var parity = Op(Arith.And, As(As(add, I64, ConvertOp.Raw), U64), 1);
+                var word = RoundedPair(p, 62, false, false, parity);
+                return Op(f.Op == Form.Add ? Arith.Add : Arith.Sub, As(word, type, ConvertOp.Raw), add, wrap ? Mode.Wrap : Mode.Proved);
+            }
             // Translating by whole steps commutes with rounding except at a tie.
             // A fractional constant then needs no run-time division.
             if (supplied is null && t.IsFixed && !root && divisor is null && f.Op is Form.Add or Form.Sub
@@ -362,16 +375,7 @@ public sealed partial class Lowering {
                 if (fast && (bits <= 128 || n.Bits == 128 && f.Bits > 128)) {
                     var held = !f.Rounded(scale).Within(Range.Of(t));
                     if (n.Bits == 128 && shift >= 32) {
-                        var pair = n.Low;
-                        var odd = Op(Arith.And, Op(Arith.Shr, As(pair, U64), shift), 1);
-                        var bias = Op(Arith.Add, odd, (1L << (shift - 1)) - 1);
-                        // A carry out of the pair already puts the answer past the positive end.
-                        var biased = Op(Arith.Add, pair, As(bias, I128), bits == 128 ? Mode.Wrap : Mode.Sat);
-                        var high = As(Op(Arith.Shr, biased, 64), I64);
-                        var low = Op(Arith.Or, As(Op(Arith.Shr, As(biased, U64), shift), I64), Op(Arith.Shl, high, 64 - shift));
-                        if (!held) return FixedWord(low);
-                        var fits = Test(Cmp.Eq, Op(Arith.Shr, high, shift - 1), Op(Arith.Shr, high, 63));
-                        return FixedWord(Take(fits, low, Op(Arith.Xor, Op(Arith.Shr, high, 63), long.MaxValue)));
+                        return FixedWord(RoundedPair(n.Low, shift, held, bits > 128));
                     }
                     var answer = ShiftToWord(n.Low, shift, held, bits == 64);
                     if (!held && t.Kind == Kind.Fixed64) {
@@ -412,6 +416,19 @@ public sealed partial class Lowering {
             if (!type.IsVector) return LaneEnd(0);
             var lanes = Enumerable.Range(0, type.Lanes).Select(LaneEnd).ToArray();
             return Emit(v => new Construct(v, lanes), "vector", type);
+        }
+
+        Value RoundedPair(Value pair, int shift, bool held, bool saturate, Value? parity = null) {
+            var odd = Op(Arith.And, Op(Arith.Shr, As(pair, U64), shift), 1);
+            if (parity is not null) odd = Op(Arith.Xor, odd, parity);
+            var bias = Op(Arith.Add, odd, (1L << (shift - 1)) - 1);
+            // A carry out of the pair already puts the answer past the positive end.
+            var biased = Op(Arith.Add, pair, As(bias, I128), saturate ? Mode.Sat : Mode.Wrap);
+            var high = As(Op(Arith.Shr, biased, 64), I64);
+            var low = Op(Arith.Or, As(Op(Arith.Shr, As(biased, U64), shift), I64), Op(Arith.Shl, high, 64 - shift));
+            if (!held) return low;
+            var fits = Test(Cmp.Eq, Op(Arith.Shr, high, shift - 1), Op(Arith.Shr, high, 63));
+            return Take(fits, low, Op(Arith.Xor, Op(Arith.Shr, high, 63), long.MaxValue));
         }
     }
 }
