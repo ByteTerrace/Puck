@@ -395,7 +395,7 @@ public sealed partial class Lowering {
                 var n = terms[i % terms.Length];
                 Value FixedWord(Value word) {
                     // A choice without arithmetic may be worked out before its condition is asked, and then nothing is known of it.
-                    if (!root && divisor is null && f.Counts && f.Rounded(scale, floor) is var range && range.Within(Range.Of(t)) && word.Type == I64) {
+                    if (!root && divisor is null && f.Counts && f.Rounded(scale, floor) is { IsEmpty: false } range && range.Within(Range.Of(t)) && word.Type == I64) {
                         var free = word;
                         word = Emit(v => new Prove(v, free, range.Low, range.High, false), "rounded", I64);
                     }

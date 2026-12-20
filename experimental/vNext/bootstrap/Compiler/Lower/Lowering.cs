@@ -602,8 +602,12 @@ public sealed partial class Lowering {
             var made = Made(e);
             if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Held is { } t && (t.IsInt || t.IsFixed) && !Unmet(made[0], e)) {
                 // Observe the value without replacing it. A later guard can contradict this range on an unreachable arm.
-                Proved(made[0], e, true);
-                beliefs.Add((Prove)regions.Peek().Instrs[^1], e);
+                if (e.Range.IsEmpty) {
+                    Unreached(made[0]);
+                } else {
+                    Proved(made[0], e, true);
+                    beliefs.Add((Prove)regions.Peek().Instrs[^1], e);
+                }
             }
             return made;
         }
@@ -710,7 +714,7 @@ public sealed partial class Lowering {
                     return p.Lane >= 0 ? [Lane(values[p.Leaf], p.Lane)] : values[p.Leaf..(p.Leaf + p.Count)];
                 }
                 case TableRead t: {
-                    var at = Proved(One(t.At), t.At, true);
+                    var at = t.At.Range.IsEmpty ? Constant(t.At.Type.Held!, 0) : Proved(One(t.At), t.At, true);
                     return [Emit(v => new Lookup(v, t.Table, at), "t", t.Type.Held!)];
                 }
                 case Vouched v:
@@ -981,12 +985,24 @@ public sealed partial class Lowering {
         bool Unmet(Value v, Expr e) => regions.SelectMany(r => r.Constants).FirstOrDefault(c => c.Value == v).Key.Item2 is { Count: > 0 } lanes
             && lanes.Select(l => Literals.Value(v.Type.Element, l)).Any(l => l < e.Range.Low || l > e.Range.High || e.Range.ExcludesZero && l == 0);
 
+        /// <summary>Says for the laws that no run comes here: that one less than nothing is not below zero.</summary>
+        void Unreached(Value v) {
+            if (v.Type.IsVector || v.Type.Kind is not (Kind.Fixed64 or Kind.Unit64) && !v.Type.IsInt) return;
+            var word = v.Type.IsFixed ? Emit(x => new Conversion(x, ConvertOp.Raw, v), "word", I64) : v;
+            var none = Emit(x => new Binary(x, Arith.Sub, Mode.Wrap, word, word), "none", word.Type);
+            var wide = PType.Of(Kind.I128);
+            var all = word.Type == wide ? none : Emit(x => new Conversion(x, word.Type.Kind == Kind.U128 ? ConvertOp.Wrap : ConvertOp.Convert, none), "all", wide);
+            var less = Emit(x => new Binary(x, Arith.Sub, Mode.Wrap, all, Constant(wide, 1)), "less", wide);
+            Emit(x => new Prove(x, less, 0, BigInteger.One << 66, false), "less", wide);
+        }
+
         /// <summary>The value with what the checker proved of it; only where it says something, unless it must.</summary>
         Value Proved(Value v, Expr e, bool always) {
-            if (e is Literal || (!always && (sooner || e.Range.Low <= Range.Of(v.Type.Element).Low && e.Range.High >= Range.Of(v.Type.Element).High))) {
+            if (e is Literal || (!always && (sooner || e.Range.IsEmpty || e.Range.Low <= Range.Of(v.Type.Element).Low && e.Range.High >= Range.Of(v.Type.Element).High))) {
                 return v;
             }
-            if (Unmet(v, e)) {
+            // Where no number is left, 1 will do as well: it divides, and it has a root.
+            if (e.Range.IsEmpty || Unmet(v, e)) {
                 return Constant(v.Type, Literals.Bits(v.Type.Element, e.Range.High != 0 ? e.Range.High : e.Range.Low));
             }
             return Emit(x => new Prove(x, v, e.Range.Low, e.Range.High, e.Range.ExcludesZero && e.Range.Low <= 0 && e.Range.High >= 0), v.Name.Split('.')[0], v.Type);

@@ -297,15 +297,21 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
 
     public static Kind IntOf(PType t) => t.Kind;
 
+    /// <summary>No number at all: what is proved where no run comes. All that is made of it is nothing too, and it fits everywhere, so that knowing more of a name never refuses.</summary>
+    public static readonly Range Nothing = new(1, 0);
+    static Range Some(Range r) => r.Low > r.High ? Nothing : r;
+
     public bool ExcludesZero => NotZero || Low > 0 || High < 0;
-    public bool Within(Range r) => Low >= r.Low && High <= r.High;
+    public bool Within(Range r) => IsEmpty || Low >= r.Low && High <= r.High;
     public bool IsEmpty => Low > High;
 
-    public Range Join(Range o) => new(BigInteger.Min(Low, o.Low), BigInteger.Max(High, o.High), ExcludesZero && o.ExcludesZero);
-    public Range Meet(Range o) => new(BigInteger.Max(Low, o.Low), BigInteger.Min(High, o.High), NotZero || o.NotZero);
+    public Range Join(Range o) => IsEmpty ? o : o.IsEmpty ? this : new(BigInteger.Min(Low, o.Low), BigInteger.Max(High, o.High), ExcludesZero && o.ExcludesZero);
+    public Range Meet(Range o) => Some(new(BigInteger.Max(Low, o.Low), BigInteger.Min(High, o.High), NotZero || o.NotZero));
+    /// <summary>The range of what gives more for more.</summary>
+    public Range Through(Func<BigInteger, BigInteger> f, bool notZero = false) => IsEmpty ? Nothing : new(f(Low), f(High), notZero);
 
     /// <summary>Saturation clamps both ends. A nonzero input can become zero at an unsigned type's lower limit.</summary>
-    public Range Saturate(Range limits) => new(
+    public Range Saturate(Range limits) => IsEmpty ? Nothing : new(
         BigInteger.Clamp(Low, limits.Low, limits.High),
         BigInteger.Clamp(High, limits.Low, limits.High),
         NotZero && (Low >= 0 || limits.Low < 0));
@@ -313,11 +319,11 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
     /// <summary>A product without carries: its highest one stands where the two highest ones come together, so it is zero only where one of them is.</summary>
     public static Range Carryless(Range a, Range b) {
         static BigInteger Over(BigInteger x, BigInteger y) => x.IsZero || y.IsZero ? 0 : BigInteger.One << (int)(x.GetBitLength() + y.GetBitLength() - 2);
-        return new(Over(a.Low, b.Low), BigInteger.Max(0, (2 * Over(a.High, b.High)) - 1), a.ExcludesZero && b.ExcludesZero);
+        return a.IsEmpty || b.IsEmpty ? Nothing : new(Over(a.Low, b.Low), BigInteger.Max(0, (2 * Over(a.High, b.High)) - 1), a.ExcludesZero && b.ExcludesZero);
     }
 
     /// <summary>The range with a zero at either end cut off, once zero is excluded.</summary>
-    public Range Without0() => Low == 0 ? new(1, High, true) : High == 0 ? new(Low, -1, true) : this with { NotZero = true };
+    public Range Without0() => IsEmpty ? this : Some(Low == 0 ? new(1, High, true) : High == 0 ? new(Low, -1, true) : this with { NotZero = true });
 
     static Range Corners(Range a, Range b, Func<BigInteger, BigInteger, BigInteger> f) {
         var (w, x, y, z) = (f(a.Low, b.Low), f(a.Low, b.High), f(a.High, b.Low), f(a.High, b.High));
@@ -325,7 +331,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
     }
 
     /// <summary>The exact results of an integer operation, before any wrap or saturation.</summary>
-    public static Range Arith(Arith op, Range a, Range b) => op switch {
+    public static Range Arith(Arith op, Range a, Range b) => a.IsEmpty || b.IsEmpty ? Nothing : op switch {
         Pir.Arith.Add => new(a.Low + b.Low, a.High + b.High),
         Pir.Arith.Sub => new(a.Low - b.High, a.High - b.Low),
         Pir.Arith.Mul => Corners(a, b, (x, y) => x * y) with { NotZero = a.ExcludesZero && b.ExcludesZero },

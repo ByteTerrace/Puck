@@ -1045,12 +1045,12 @@ public sealed partial class Checker {
             return null;
         }
         var extra = s.Token(TokenKind.Inclusive) is null ? 0 : 1;
-        var trips = end.Range.High - first.Range.Low + extra;
+        var trips = first.Range.IsEmpty || end.Range.IsEmpty ? 0 : end.Range.High - first.Range.Low + extra;
         long bound;
         if (parts.Count > 2) {
             bound = Whole(parts[2], "a loop's bound") ?? 1;
-            if (s.Nodes[^2].Kind != SyntaxKind.Block && end.Range.Low - first.Range.High + extra is var least && least > bound) {
-                Error("R009", parts[2].Span, $"this loop runs {least} times or more, which is past its bound", Replace(parts[2].Span, $"{trips}"));
+            if (s.Nodes[^2].Kind != SyntaxKind.Block && first is Literal && end is Literal && trips > bound) {
+                Error("R009", parts[2].Span, $"this loop runs {trips} times, which is past its bound", Replace(parts[2].Span, $"{trips}"));
                 return null;
             }
         } else if (trips > 1 << 20 && !(IsLength(parts[1]) && trips <= uint.MaxValue)) {  // a view's length is known where it is made
@@ -1080,8 +1080,7 @@ public sealed partial class Checker {
         var before = flow;
         flow = before.Clone();
         flow.Assign(counter);
-        var span = new Range(first.Range.Low, BigInteger.Min(end.Range.High + extra, first.Range.High + bound) - 1);
-        flow.Know(Whole(counter), span.IsEmpty ? first.Range : span);
+        flow.Know(Whole(counter), trips <= 0 ? Range.Nothing : new Range(first.Range.Low, BigInteger.Min(end.Range.High + extra, first.Range.High + bound) - 1));
         Learn(new Read(Whole(counter)), 1 - extra, new Read(Whole(stop)));
         var statements = Loop(body, result);
         flow = before;

@@ -82,7 +82,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
 
     public bool AtMost(Formula upper) {
         var step = With(upper);
-        if (At(step).High <= upper.At(step).Low) return true;
+        if (Bounds.IsEmpty || upper.Bounds.IsEmpty || At(step).High <= upper.At(step).Low) return true;
         for (var i = 0; i < Math.Max(Lanes, upper.Lanes); i++) {
             if (Lane(i).High * Count(step) > upper.Lane(i).Low * upper.Count(step)) return false;
         }
@@ -93,37 +93,55 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
         Enumerable.Range(0, lanes).Select(lane).Aggregate((a, b) => a.Join(b));
 
     // Arithmetic on ranges forgets that two parts read the same name, and t(1 - t) seems to reach what t alone reaches.
-    // Cut the name's range into pieces and that can only go wrong within a piece.
+    // Cut the name's range into pieces and that can only go wrong within a piece. The cuts stand at multiples of a power of two,
+    // so those of a tighter range, or of more pieces, are cuts of the same pieces: knowing more never proves less.
     const int PieceCount = 64;
-    Range[]? pieces;
+    /// <summary>Another number of pieces, for a law. One leaves what spec/lang.md §5 promises.</summary>
+    internal static readonly AsyncLocal<int?> Asked = new();
 
-    // The one name it reads, where it reads no other and nothing but names and numbers.
-    Expr? Name => Op switch {
-        Form.Read => Leaf is Read && Bounds.Low < Bounds.High ? Leaf : null,
+    readonly record struct Grid(BigInteger First, int Bits, int Count) {
+        public static Grid Over(Range whole, int most) {
+            var bits = Math.Max(0, (int)((whole.High - whole.Low) / most).GetBitLength() - 1);
+            while (true) {
+                var (first, end) = (whole.Low >> bits, -(-whole.High >> bits));
+                if (end - first <= most) return new(first, bits, (int)BigInteger.Max(1, end - first));
+                bits++;
+            }
+        }
+        // Neighbours share an end.
+        public Range At(int i) => new((First + i) << Bits, (First + i + 1) << Bits);
+    }
+
+    (Grid Grid, Range[] Pieces)? cut;
+
+    // The one name it reads, where it reads no other and nothing but names and numbers, and all that its reads may be.
+    Place? Name => Op switch {
+        Form.Read => (Leaf as Read)?.Place,
         Form.Number or Form.Vector => null,
         _ => Parts.Where(p => p.Op != Form.Number).Select(p => p.Name).Distinct().ToArray() is [{ } name] ? name : null,
     };
+    Range Reach => Op == Form.Read ? Bounds : Parts.Where(p => p.Op != Form.Number).Aggregate(Range.Nothing, (all, p) => all.Join(p.Reach));
 
-    Range[] Pieces => pieces ??= Op switch {
-        Form.Number => [.. Enumerable.Repeat(Bounds, PieceCount)],
-        Form.Read => Cut(),
-        Form.Product => Each(A.Pieces, B.Pieces, Arith.Mul),
-        Form.Neg or Form.Abs => [.. A.Pieces.Select(p => UnaryBounds(p, Op == Form.Abs))],
-        Form.If => [.. Aligned(A).Zip(Aligned(B), (p, q) => p.Join(q))],
-        _ => Each(Aligned(A), Aligned(B), Op switch { Form.Add => Arith.Add, Form.Sub => Arith.Sub, Form.Min => Arith.Min, _ => Arith.Max }),
-    };
-
-    Range[] Aligned(Formula part) => [.. part.Pieces.Select(p => Times(p, part.Count(Unit)))];
-    Range[] Each(Range[] a, Range[] b, Arith op) => [.. a.Zip(b, (p, q) => Range.Arith(op, p, q).Meet(Bounds))];
-    Range[] Cut() {
-        var whole = Bounds.High - Bounds.Low;
-        // Neighbours share an end, so that a range of fewer numbers has no empty piece.
-        return [.. Enumerable.Range(0, PieceCount).Select(i => new Range(Bounds.Low + whole * i / PieceCount, Bounds.Low + whole * (i + 1) / PieceCount))];
+    Range[] Pieces(Grid grid) {
+        if (cut is { } had && had.Grid == grid) return had.Pieces;
+        Range[] Aligned(Formula part) => [.. part.Pieces(grid).Select(p => Times(p, part.Count(Unit)))];
+        Range[] Each(Range[] a, Range[] b, Func<Range, Range, Range> both) =>
+            [.. Enumerable.Range(0, Math.Max(a.Length, b.Length)).Select(i => both(a[i % a.Length], b[i % b.Length]).Meet(Bounds))];
+        Range[] made = Op switch {
+            Form.Number => [Bounds],
+            Form.Read => [.. Enumerable.Range(0, grid.Count).Select(i => grid.At(i).Meet(Bounds))],
+            Form.Product => Each(A.Pieces(grid), B.Pieces(grid), (p, q) => Range.Arith(Arith.Mul, p, q)),
+            Form.Neg or Form.Abs => [.. A.Pieces(grid).Select(p => UnaryBounds(p, Op == Form.Abs))],
+            Form.If => Each(Aligned(A), Aligned(B), (p, q) => p.Join(q)),
+            _ => Each(Aligned(A), Aligned(B), (p, q) => Range.Arith(Op switch { Form.Add => Arith.Add, Form.Sub => Arith.Sub, Form.Min => Arith.Min, _ => Arith.Max }, p, q)),
+        };
+        cut = (grid, made);
+        return made;
     }
 
     // Only where both parts read the name can the pieces say more.
-    Formula Tight() => Parts is [{ Op: not Form.Number }, { Op: not Form.Number }] && Name is not null
-        ? this with { Bounds = Pieces.Aggregate((a, b) => a.Join(b)) } : this;
+    Formula Tight() => (Asked.Value ?? PieceCount) is > 1 and var most && !Bounds.IsEmpty && Parts is [{ Op: not Form.Number }, { Op: not Form.Number }] && Name is not null
+        ? this with { Bounds = Pieces(Grid.Over(Reach, most)).Aggregate((a, b) => a.Join(b)), cut = null } : this;
 
     public Formula A => Parts[0];
     public Formula B => Parts[1];
@@ -150,7 +168,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
     public Range Rounded(BigInteger scale, bool floor = false, bool root = false) {
         var s = To(root ? scale * scale : scale);
         BigInteger End(BigInteger n) => root ? s.Root(n) : floor ? s.Floor(n) : s.Round(n);
-        return new(End(Bounds.Low), End(Bounds.High), Bounds.ExcludesZero && End(1) != 0);
+        return Bounds.Through(End, Bounds.ExcludesZero && End(1) != 0);
     }
 
     // Flatten constant constructors before broadcasting a scalar.
@@ -189,6 +207,12 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
             return new Formula(Form.Product, a.Unit.Times(b.Unit), product, null, a, b).Tight();
         }
         var step = a.With(b);
+        if (op is Arith.Min or Arith.Max) {
+            // A limit that its other side is proved never to pass is no work.
+            if (Idle(a, b)) return a;
+            if (Idle(b, a)) return b;
+            bool Idle(Formula x, Formula limit) => limit.Constant && x.Lanes >= limit.Lanes && (op == Arith.Min ? x.AtMost(limit) : limit.AtMost(x));
+        }
         var kind = op switch { Arith.Add => Form.Add, Arith.Sub => Form.Sub, Arith.Min => Form.Min, _ => Form.Max };
         return new Formula(kind, step, Range.Arith(op, a.At(step), b.At(step)), null, a, b).Tight();
     }
@@ -200,7 +224,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
 
     static Range UnaryBounds(Range bounds, bool abs) {
         var (l, h) = (bounds.Low, bounds.High);
-        return abs ? new Range(BigInteger.Max(0, BigInteger.Max(l, -h)), BigInteger.Max(-l, h), bounds.ExcludesZero)
+        return bounds.IsEmpty ? bounds : abs ? new Range(BigInteger.Max(0, BigInteger.Max(l, -h)), BigInteger.Max(-l, h), bounds.ExcludesZero)
             : new Range(-h, -l, bounds.ExcludesZero);
     }
 
@@ -265,6 +289,7 @@ public sealed partial class Checker {
                 var step = x.To(scale * scale);
                 if (x.EndBits(step) > 192 || Formula.Width(Formula.Times(b.Range, step.D)) > 192)
                     return NamePart(left, a.Type, "this quotient needs more than 192 bits");
+                if (x.Bounds.IsEmpty || b.Range.IsEmpty) return value with { Range = Range.Nothing };
                 var full = Range.Of(type.Type.Element);
                 if (b.Range.Low <= 0 && b.Range.High >= 0) return value with { Range = full };
                 var ends = from n in new[] { x.Bounds.Low, x.Bounds.High }
@@ -306,6 +331,10 @@ public sealed partial class Checker {
             if (name is not Read) return;
             var f = Formula.Of(other);
             var step = f.To(Fixed.Scale(name.Type.Pir!.Kind));
+            if (f.Bounds.IsEmpty) {
+                Refine(name, Range.Nothing);
+                return;
+            }
             var (l, h) = (f.Bounds.Low, f.Bounds.High);
             var (floor, ceil) = (step.Floor(h), -step.Floor(-l));
             switch (relation) {
