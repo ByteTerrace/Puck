@@ -41,7 +41,10 @@ public sealed class Shelf(string directory) {
     }
 
     /// <summary>Queues a byte producer for deferred execution by <see cref="Write"/>.</summary>
-    public void Keep(string kind, Digest key, Func<byte[]> bytes) => waiting.Add((FileOf(kind, key), bytes));
+    public void Keep(string kind, Digest key, Func<byte[]> bytes) {
+        var file = FileOf(kind, key);
+        lock (waiting) waiting.Add((file, bytes));
+    }
 
     /// <summary>Materializes queued entries, attempts to write them and trims after a nonempty batch. Producer failures propagate.</summary>
     public void Write() {
