@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Text.RegularExpressions;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -2106,6 +2107,39 @@ public sealed partial class Checker {
         || (a is Ty.Enum { Optional: true } p && b is Ty.Enum { Optional: true } q && Same(p.Some.Of!, q.Some.Of!));
     static bool Old(string name, string? home) => name == "old" && home is null;
 
+    /// <summary>Offers to put a <c>let</c> formula back into a refused one that reads its names again.</summary>
+    Message Untied(Span span, Message message) {
+        static IEnumerable<Syntax> All(Syntax s) => s.Nodes.SelectMany(All).Prepend(s);
+        // Sums, products and limits of names and numbers: what a formula keeps exact.
+        static bool IsFormula(Syntax s) => All(s).All(n => n.Kind is SyntaxKind.Name or SyntaxKind.Number or SyntaxKind.Binary or SyntaxKind.Unary or SyntaxKind.Group or SyntaxKind.Argument
+            || n is { Kind: SyntaxKind.Invoke, Nodes: [{ Kind: SyntaxKind.Name, Text: "abs" or "min" or "max" or "clamp" }, ..] }) && !s.Text.Contains('&') && !s.Text.Contains('\n');
+        static HashSet<string> Read(Syntax s) => [.. All(s).Where(n => n.Kind == SyntaxKind.Name).Select(n => n.Text)];
+        var item = module.Syntax.Nodes.FirstOrDefault(n => n.Span.Start <= span.Start && span.End <= n.Span.End);
+        if (quietly || !item.Nodes.Any()) {
+            return message;
+        }
+        var every = All(item).ToList();
+        // A name that is written anywhere here could have changed since the `let`.
+        var written = every.Where(n => n.Kind == SyntaxKind.Assign && n.Nodes.Count > 0 || n.Kind == SyntaxKind.Unary && n.Text.StartsWith('&')).SelectMany(n => Read(n.Nodes[0])).ToHashSet();
+        var lets = every.Where(n => n.Kind == SyntaxKind.Let && n.Span.End <= span.Start && n.Nodes.Count > 0 && n.Declared is not null && n.Nodes[^1].Kind is not (SyntaxKind.Name or SyntaxKind.Number))
+            .Select(n => (Name: n.TextOf(n.Declared!.Value), Value: n.Nodes[^1])).Where(l => Names(span, l.Name) && IsFormula(l.Value) && !Read(l.Value).Overlaps(written)).ToList();
+        lets.RemoveAll(l => !Read(l.Value).Any(n => Find(n) is not null && (Names(span, n) || lets.Any(o => o != l && Read(o.Value).Contains(n)))));
+        if (lets.Count == 0) {
+            return message;
+        }
+        var edits = new List<Edit>();
+        foreach (var (name, value) in lets) {
+            foreach (Match at in Regex.Matches(source.Slice(span), $@"(?<![\w.]){name}(?!\w|\s*=[^=])")) {
+                edits.Add(new(new Span(span.Start + at.Index, span.Start + at.Index + name.Length), value.Kind is SyntaxKind.Group or SyntaxKind.Invoke ? value.Text : $"({value.Text})", Trust.Suggestion));
+            }
+        }
+        var (first, formula) = lets[0];
+        var tied = Read(formula).Where(n => Find(n) is not null).Select(n => $"`{n}`").First();
+        return edits.Count == 0 ? message : message with {
+            Untried = ($"`{first}` is rounded and no longer tied to {tied}.", $"Write {string.Join(" and ", lets.Select(l => $"`{l.Value.Text}` in place of `{l.Name}`"))}.", edits),
+        };
+    }
+
     Expr Coerce(Expr e, Ty want, Span span) {
         if (e.Type.IsUnknown || want.IsUnknown) {
             return UnknownValue;
@@ -2119,9 +2153,9 @@ public sealed partial class Checker {
                 string Show(Range r) => Bounds.Show(p.Type.Kind, r.Low, r.High);
                 var never = !e.Range.IsEmpty && (e.Range.Low > b.High || e.Range.High < b.Low);
                 return Bad("R015", span, never ? new($"{(e.Range.Low == e.Range.High ? Show(e.Range) : Quoted(Text(span), "This value"))} is outside the range {Show(p.Domain)}") { Note = e.Range.Low == e.Range.High ? null : $"It can be {Show(e.Range)}." }
-                    : new($"Cannot prove that {Quoted(Text(span), "this value")} is in the range {Show(p.Domain)}") {
+                    : Untied(span, new($"Cannot prove that {Quoted(Text(span), "this value")} is in the range {Show(p.Domain)}") {
                         Note = $"The inferred range is {Show(e.Range)}.", Help = "Narrow the value or use `clamp(...)` to limit it to the declared range.",
-                    },
+                    }),
                     Stand(span, $"clamp({Text(span)})"));
             }
             // Store the formula once before testing so memory reads and multi-lane vectors are checked consistently.

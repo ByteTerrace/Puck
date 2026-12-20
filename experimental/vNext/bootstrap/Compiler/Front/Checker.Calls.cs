@@ -1432,10 +1432,10 @@ public sealed partial class Checker {
                 if (plan.EndBits(plan.To(scale)) > 192) return NamePart(inner.Span, a.Type, "this conversion needs more than 192 bits");
                 var range = plan.Rounded(scale);
                 if (t.Kind == Kind.Unit64 && !range.Within(Range.Of(t.Element)))
-                    return Bad("R001", inner.Span, new(range.Low > Range.Of(t.Element).High || range.High < Range.Of(t.Element).Low ? "Rounded value is outside `unit64` range" : $"Cannot prove that {Quoted(inner.Text, "this value")} fits `unit64`") {
+                    return Bad("R001", inner.Span, Untied(inner.Span, new(range.Low > Range.Of(t.Element).High || range.High < Range.Of(t.Element).Low ? "Rounded value is outside `unit64` range" : $"Cannot prove that {Quoted(inner.Text, "this value")} fits `unit64`") {
                         Note = "`unit64` holds values from `-2` inclusive to `2` exclusive.",
                         Help = "Clamp or narrow the value before converting.",
-                    }, Stand(inner.Span, $"clamp({inner.Text}, -2, 1.99998)"));
+                    }), Stand(inner.Span, $"clamp({inner.Text}, -2, 1.99998)"));
                 range = range.Saturate(Range.Of(t.Element));
                 return a is Literal && !t.IsVector ? Constant(to, range.Low) : new Cast(to, ConvertOp.Convert, a) { Range = range };
             }

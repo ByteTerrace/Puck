@@ -186,11 +186,39 @@ what a weaker one accepts: a refusal says that something is not proved, or follo
 rules above, and never from what else a compiler found. What one has accepted
 every later one accepts; `front/accepted` keeps [a record](accepted.txt).
 
-This one also bounds a fixed-point formula as a polynomial in its names, so it proves
-`t * t * (3 - t * 2)`, `a * (1 - t) + b * t` and other curves and mixes for `t` in `0..=1`,
-where the rules above give a wider range. Reads of one place in memory count as one name
-until something may have written there: `own.t * (1 - own.t)`. Where nothing proves a range, write
-[`clamp(...)`](#built-ins). A limit that a compiler proves idle costs nothing.
+A fixed-point formula in which a name occurs more than once is also bounded as a polynomial,
+and every compiler keeps to this rule. So `t * t * (3 - t * 2)` and `a * (1 - t) + b * t` stay in
+`0..=1` for names in `0..=1`, where the rules above give a wider range.
+
+- Sums, differences, negations, products and division by a constant expand. Any other part,
+  such as `abs`, `min`, `max`, `clamp`, `if`, a call, a conversion or a quotient by something
+  that varies, counts as one name with its own range. Written again without an `if` or a call
+  in it, such a part is the same name.
+- Reads of one place in memory are one name until something may have written there, as in
+  `own.t * (1 - own.t)`. A vector is one name.
+- The range runs from the least to the greatest Bernstein coefficient over the names’ ranges,
+  and is never wider than what the rules above give.
+- The degree is at most 15 in each name. Each name’s degree plus one, multiplied together, is
+  at most 1,024, so ten names fit. A formula past either limit keeps the range from the rules
+  above, with its parts still bounded this way.
+
+A `let` rounds, and its name is a new one, tied to nothing. With `a`, `b` and `t` in `0..=1`,
+the first result is proved to lie in `0..=1`. The second is refused, for `s` and `t` could
+both be 1:
+
+```puck
+fn mix(a: fixed64 in 0..=1, b: fixed64 in 0..=1, t: fixed64 in 0..=1) -> fixed64 in 0..=1 {
+  return a * (1 - t) + b * t
+}
+fn loose(a: fixed64 in 0..=1, b: fixed64 in 0..=1, t: fixed64 in 0..=1) -> fixed64 in 0..=1 {
+  let s = 1 - t
+  return a * s + b * t  // R015
+}
+```
+
+Where nothing proves a range, write [`clamp(...)`](#built-ins). A limit that a compiler
+proves idle costs nothing. Our own standard library passes with the rules above the
+polynomial alone.
 
 ### Bindings and calls
 

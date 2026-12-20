@@ -30,7 +30,7 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 /// <summary>Incremental compilation session shared by the CLI, <c>serve</c>, and laws.</summary>
 /// <remarks>Caches module products by text key, revalidating cross-module queries and transitive callee hashes, and tracks running plans for migration. When given a <paramref name="shelf"/>, reuses and persists artifacts across processes.</remarks>
 public sealed class Session(Shelf? shelf = null) {
-    /// <summary>Optional subdivision count for range proofs (used by laws; 1 matches <c>spec/lang.md §4</c>, "What is always proved").</summary>
+    /// <summary>Optional subdivision count for range proofs (used by laws; 1 also leaves out the polynomial rule of <c>spec/lang.md §4</c>).</summary>
     public int? Pieces { get; init; }
 
     /// <summary>Minimum module cache capacity. Allow twice the current module count to accommodate successive edits.</summary>
@@ -215,9 +215,11 @@ public sealed class Session(Shelf? shelf = null) {
         (Diagnostics, Diagnostics) Tried(Diagnostics errors, Diagnostics words) {
             static bool Claims(Diagnostic d) => !d.Remark && d.Fix.Count > 0 && (d.Trust == Trust.Fix || d.Trust == Trust.Suggestion && d.Code is "S001" or "S002") && d.Code[0] != 'D';
             var claims = errors.All.Concat(words.All).Where(Claims).ToList();
-            if (rewritten is not null || claims.Count == 0) {
+            var untried = errors.All.Concat(words.All).Where(d => d.Message.Untried is not null).Take(MostTried).ToList();
+            if (rewritten is not null || claims.Count == 0 && untried.Count == 0) {
                 return (errors, words);
             }
+            var passed = untried.Where(d => Left(d.Source, [d with { Fix = d.Message.Untried!.Value.Edits }], d) == Trust.Fix).ToHashSet<Diagnostic>(ReferenceEqualityComparer.Instance);
             var trusted = new Dictionary<Diagnostic, Trust>(ReferenceEqualityComparer.Instance);
             foreach (var same in claims.GroupBy(d => d.Source)) {
                 var all = same.ToList();
@@ -235,12 +237,13 @@ public sealed class Session(Shelf? shelf = null) {
 
             Diagnostics Told(Diagnostics of) {
                 var told = new Diagnostics();
-                told.AddRange([.. of.All.Select(d => trusted.TryGetValue(d, out var trust) ? d with { Fix = [.. d.Fix.Select(e => e with { Trust = trust })] } : d)]);
+                told.AddRange([.. of.All.Select(d => trusted.TryGetValue(d, out var trust) ? d with { Fix = [.. d.Fix.Select(e => e with { Trust = trust })] }
+                    : passed.Contains(d) && d.Message.Untried is { } better ? d with { Message = d.Message with { Note = $"{d.Message.Note} {better.Note}", Help = better.Help }, Fix = better.Edits } : d)]);
                 return told;
             }
 
-            // What the edits may claim: a new syntax error leaves a placeholder, any other new message a suggestion.
-            Trust Left(Source source, List<Diagnostic> fixes) {
+            // What the edits may claim: a new syntax error leaves a placeholder, any other new message a suggestion. So does `refused` if it stays.
+            Trust Left(Source source, List<Diagnostic> fixes, Diagnostic? refused = null) {
                 var now = new Source(source.Path, Diagnostics.Apply(source, fixes.Select(d => d with { Fix = [.. d.Fix.Select(e => e with { Trust = Trust.Fix })] }), false));
                 var (d, beside, unused) = (new Diagnostics(), new Diagnostics(), new Stages());
                 var tree = Parser.Parse(now, d);
@@ -259,7 +262,7 @@ public sealed class Session(Shelf? shelf = null) {
                         Module(n, n.TextOf(named), worlds, products, known, declared, d, beside, unused, true, broken, true, [], failed, names);
                     }
                 }
-                return New(d) || New(beside) ? Trust.Suggestion : Trust.Fix;
+                return New(d) || New(beside) || refused is not null && d.All.Concat(beside.All).Any(x => x.Code == refused.Code && x.Span.Start == refused.Span.Start) ? Trust.Suggestion : Trust.Fix;
             }
 
             bool New(Diagnostics found) => found.All.Any(f => !f.Remark && !errors.All.Concat(words.All).Any(d => d.Code == f.Code && d.Problem == f.Problem));
