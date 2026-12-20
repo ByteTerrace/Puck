@@ -36,7 +36,7 @@ public static unsafe class GpuEdits {
         Assert.Equal(8, Measure.Of(drawing.Type, LayoutRule.State).Size, "the drawing number occupies eight bytes");
         *(ulong*)(area + layout.Locate("os").Offset) = (1280UL << 32) | 720;
         Publish(region, 1);
-        Assert.Equal(1L, s.Call("Frames", "open", s.Table, area, 0) & 1, "the window opens");
+        Assert.Equal(0L, s.Call("Frames", "open", s.Table, area, 0) & 0xFFFF, "the window opens, and Refusals.Why is none");
         ulong Drawn(int scene, nint program) {
             for (var f = 0; f < 6; f++) {
                 s.Call("Frames", "frame", s.Table, area, scene, region, schema, program, 16, 60, 0);

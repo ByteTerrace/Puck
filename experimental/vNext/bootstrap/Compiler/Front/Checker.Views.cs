@@ -30,23 +30,12 @@ public sealed partial class Checker {
         if (inner.Kind != SyntaxKind.ViewType && !(inner.Kind == SyntaxKind.ArrayType && (place || s.Kind == SyntaxKind.ReferenceType)) || inner.Nodes.Count == 0) {
             return null;
         }
-        var element = Stored(inner.Nodes[0]);
-        if (element.HoldsStream) {
-            Error("LAY14", inner.Span, "a stream needs its own state field", Stand(inner.Span, "[u32]"));
-            return Ty.Unknown;
-        }
-        long? count = null;
-        if (inner.Kind == SyntaxKind.ArrayType && inner.Nodes.Count > 1 && (count = Whole(inner.Nodes[1], "a view's length")) is null || element.IsUnknown || element.IsBroken) {
-            return Ty.Unknown;
-        }
-        if (element == Ty.Host || element is Ty.Ref) {
-            Error("T026", inner.Nodes[0].Span, $"memory holds no {element}; a view is of numbers, structs or views", Replace(inner.Nodes[0].Span, "ptr"));
-            return Ty.Unknown;
-        }
+        if (Made(inner) is not (var element, var count)) return Ty.Unknown;
         var view = new Ty.View(element, s.Kind == SyntaxKind.ReferenceType);
-        if (count is { } n) {
+        if (count is { } length) {
+            if (Whole(length, "a view's length") is not { } n) return Ty.Unknown;
             if (n > view.Lengths.High) {
-                Error("R008", inner.Nodes[1].Span, $"a view of {element} holds at most {view.Lengths.High} elements of {view.Stride} bytes", Replace(inner.Nodes[1].Span, $"{view.Lengths.High}"));
+                Error("R008", length.Span, $"a view of {element} holds at most {view.Lengths.High} elements of {view.Stride} bytes", Replace(length.Span, $"{view.Lengths.High}"));
                 return Ty.Unknown;
             }
             view = view with { Count = (uint)n };
@@ -70,7 +59,7 @@ public sealed partial class Checker {
             Error("LAY14", s.Span, "a stream needs its own state field", Stand(s.Span, "[u32; 1]"));
             return null;
         }
-        return element.IsUnknown || element.IsBroken ? null : (element, s.Kind == SyntaxKind.ArrayType && s.Nodes.Count > 1 ? s.Nodes[1] : null);
+        return element.IsBroken ? null : (element, s.Kind == SyntaxKind.ArrayType && s.Nodes.Count > 1 ? s.Nodes[1] : null);
     }
 
     // ---- a view as its parts
@@ -121,7 +110,8 @@ public sealed partial class Checker {
     Expr Settled(Expr e, Span span) {
         if (e.Type is Ty.Maybe maybe) {
             if (failing is null) {
-                return Bad("T032", span, $"this may have no answer, and nothing says what happens then; give the let or the assignment it stands in an else that leaves", Insert(span.End, " else { return }"));
+                var fix = fallback is { } site ? Stand(Span.At(site.End), $" else {{ {Exit(site.Result)} }}") : Stand(span, Zero(maybe.Of));
+                return Bad("T032", span, "this call may return none; put it in a let or assignment with an else that leaves", fix);
             }
             var (store, name) = Keep(e);
             ahead!.Add(store);
@@ -144,16 +134,30 @@ public sealed partial class Checker {
 
     /// <summary>Goes to the <c>else</c> where this does not hold, and knows from then on that it does.</summary>
     void Fail(Expr condition) {
-        ahead!.Add(new Branch(condition, Seq<Statement>.Empty, failing!));
         Narrow(condition, true);
+        var steps = ahead!;
+        // A simple exit can be repeated at each check. Give an else that does work one
+        // branch of its own, evaluating intervening values only after earlier checks pass.
+        if (failing is not ([Break or Continue or Leave { Value: null or { Eager: true } }])
+            && steps.FindLastIndex(s => s is Branch) is >= 0 and var i) {
+            var (store, passed) = Keep(((Branch)steps[i]).Condition);
+            var between = steps.GetRange(i + 1, steps.Count - i - 1);
+            steps.RemoveRange(i, steps.Count - i);
+            steps.Add(store);
+            steps.AddRange(between.Cast<Store>().Select(s => new Declare(s.Place.Root)));
+            between.Add(new Store(passed.Place, condition));
+            steps.Add(new Branch(passed, between.ToArray(), Seq<Statement>.Empty));
+            condition = passed;
+        }
+        steps.Add(new Branch(condition, Seq<Statement>.Empty, failing!));
     }
 
     /// <summary>Binds what may not run: behind a condition, or once a turn. What it needs before itself goes with it, and an access in it is proved.</summary>
     T Behind<T>(Func<T> bind) {
-        var (savedAhead, savedFailing) = (ahead, failing);
-        (ahead, failing) = (null, null);
+        var saved = (ahead, failing, fallback);
+        (ahead, failing, fallback) = (null, null, null);
         var made = bind();
-        (ahead, failing) = (savedAhead, savedFailing);
+        (ahead, failing, fallback) = saved;
         return made;
     }
 
@@ -372,8 +376,7 @@ public sealed partial class Checker {
         if (s.Kind is not (SyntaxKind.Name or SyntaxKind.Select) || s.Kind == SyntaxKind.Name && locals.ContainsKey(s.Text) || (s.Kind == SyntaxKind.Name ? ResolveTable(s.Text, s.Span) : ImportedTable(s)) is not { } table) {
             return null;
         }
-        Ty element = tableTypes.TryGetValue(table.Name, out var named) ? named : new Ty.Plain(table.Element);
-        Tabled(s);
+        var element = Tabled(s, table, s.Span);
         current.Effect |= Effect.Sim;
         return new(new Ty.View(element, false), new SymbolAddress(table.Name), Number(table.Values.Count), null);
     }
@@ -420,7 +423,10 @@ public sealed partial class Checker {
             }
             (element, count) = (made, n);
         }
-        if (element!.IsBroken) {
+        if (element!.HoldsStream) {
+            return Bad("LAY14", first.Span, $"only state can seed the stream in {element}; declare a state field of that type", Stand(s.Span, "0"));
+        }
+        if (element.IsBroken) {
             return UnknownValue;
         }
         // As in state, check every member, even inside nested arrays.

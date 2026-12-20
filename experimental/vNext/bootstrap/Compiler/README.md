@@ -79,7 +79,7 @@ can still report the failure and exit.
 `clmul` is a `movq` for each operand, `pclmulqdq`, and a `movq` and a `pextrq` back. It leaves the flags alone, so a chain of carries passes it.
 So does `crc32`, one instruction whose word may lie in memory.
 
-**Division.** For a 64-bit constant divisor the high word of a product gives the quotient after a shift
+**Division.** For a constant divisor the high word of a product gives the quotient after a shift
 and, when needed, a correction. Remainder uses the same quotient. Unsigned powers of two keep their shift and mask.
 
 **Four words in a register.** A CPU `u32x4` is one `xmm` register (SSE4.1, below x86-64-v3's floor) and two slots when it is spilled

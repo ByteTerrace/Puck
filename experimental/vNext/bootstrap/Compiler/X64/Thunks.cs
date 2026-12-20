@@ -16,12 +16,6 @@ public static class Thunks {
     public static Symbol Outbound(Signature s) => new(SymbolKind.Function, $"out {s.Text}");
     public static Symbol Inbound(string function) => new(SymbolKind.Function, $"in {function}");
 
-    static Spot At(Place p, bool incoming) => p.Kind switch {
-        PlaceKind.Gpr => Spot.Of((Gpr)p.Number),
-        PlaceKind.Xmm => Spot.Of((Xmm)p.Number),
-        _ => Spot.At(Frame.Argument(p.Number, incoming)),
-    };
-
     /// <summary>Brings a value a foreign ABI left with unknown upper bits to its 64-bit form.</summary>
     static void Extend(Assembler a, Gpr r, Kind t) {
         if (t.Size < 8) {
@@ -42,7 +36,7 @@ public static class Thunks {
         frame.Link();
         frame.Take(bytes);
         frame.End();
-        ParallelMove.Emit(a, s.Args.Select((_, i) => (At(to[i], false), At(from[i], true))));
+        ParallelMove.Emit(a, s.Args.Select((_, i) => (Spot.Of(to[i], false), Spot.Of(from[i], true))));
         if (s.Variadic && !win) {
             a.Move(Gpr.Rax, (ulong)Abi.VectorRegisters(s.Args));
         }
@@ -89,7 +83,7 @@ public static class Thunks {
         a.SaveControl(control);
         a.Store(control with { Disp = control.Disp + 4 }, (int)Control, 4);
         a.LoadControl(control with { Disp = control.Disp + 4 });
-        ParallelMove.Emit(a, args.Select((_, i) => (At(to[i], false), At(from[i], true))));
+        ParallelMove.Emit(a, args.Select((_, i) => (Spot.Of(to[i], false), Spot.Of(from[i], true))));
         for (var i = 0; i < args.Count; i++) {
             if (args[i] == Kind.Float32) {
                 continue;

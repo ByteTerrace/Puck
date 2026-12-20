@@ -225,7 +225,7 @@ public sealed partial class Checker {
             case SyntaxKind.Input when Name(1) is { } n: {
                 var type = s.Nodes.Count > 0 ? Type(s.Nodes[^1]) : Ty.Unknown;
                 if (!type.IsUnknown && type != Ty.Stick) {
-                    Error("T009", s.Nodes[^1].Span, $"an input carries a device's record, and {type} is not one; the slice's is Stick", Replace(s.Nodes[^1].Span, "Stick"));
+                    Error("T009", s.Nodes[^1].Span, $"an input carries a device's record, and {type} is not one; use Stick", Replace(s.Nodes[^1].Span, "Stick"));
                     type = Ty.Unknown;
                 }
                 if (Declare(s.TextOf(n), "an input", n.Span)) {
@@ -352,7 +352,7 @@ public sealed partial class Checker {
     Ty.Enum Numbered(Syntax s, string name) {
         var set = s.TextOf(s.Token(TokenKind.Name, s.Exported ? 1 : 0)!.Value) == "set";
         var (word, whole) = (set ? "set" : "enum", PType.U32);
-        if (s.Nodes.Count > 0 && s.Nodes[0] is { Kind: SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ReferenceType } typed) {
+        if (ResultNode(s) is { } typed) {
             var type = Type(typed);
             if (type.Scalar is { IsInt: true, Width: <= 64 } w) {
                 whole = w;
@@ -517,16 +517,9 @@ public sealed partial class Checker {
         }
     }
 
-    static Syntax? ResultNode(Syntax s) {
-        foreach (var n in s.Nodes) {
-            if (IsType(n.Kind)) {
-                return n;
-            }
-        }
-        return null;
-    }
+    internal static Syntax? ResultNode(Syntax s) =>
+        s.Nodes.FirstOrDefault(n => IsType(n.Kind)) is { Tree: not null } type ? type : null;
 
-    /// <summary>Records what a type says of the function that holds it: a float, an address, or a type no shader has.</summary>
     /// <summary>An operation that no GPU has, or that they do not all answer alike: refused in a shader, and in what one calls.</summary>
     void Outside(Span at, string what, Edit fix) {
         if (where == Where.Shader) {
@@ -578,7 +571,7 @@ public sealed partial class Checker {
             var variadic = f.Child(SyntaxKind.Parameters)?.Token(TokenKind.Ellipsis);
             if (convention == Convention.Puck && variadic is { } dots) {
                 var start = symbol.Parameters.Count == 0 ? dots.Start : f.Child(SyntaxKind.Parameters)!.Value.All(SyntaxKind.Parameter).Last().Span.End;
-                Error("T012", dots.Span, "the Puck ABI has a fixed parameter list; declare every argument", Stand(new Span(start, dots.End), ""));
+                Error("T012", dots.Span, "a Puck function takes a fixed number of arguments; declare each one", Stand(new Span(start, dots.End), ""));
             }
             foreach (var (type, span) in symbol.Parameters.Select(p => (p.Type, p.Span)).Append((symbol.Result, n.Span))) {
                 if (!type.IsUnknown && type != Ty.None && AbiOf(type) is null) {
@@ -624,6 +617,8 @@ public sealed partial class Checker {
     public static Kind[]? Crossing(Ty type) => type switch {
         Ty.View => [.. type.Leaves.Select(l => AbiOf(l)!.Value)],
         Ty.Maybe { Of: Ty.View { Count: null } } => [Kind.Ptr, Kind.U64],
+        Ty.Maybe { Of: Ty.Record { InPlace: false, HoldsView: false } r } => Crossing(r) is { } parts ? [.. parts, Kind.Bool] : null,
+        Ty.Record { InPlace: false, HoldsView: false } r => r.Members.Select(m => Crossing(m.Type)).ToList() is var all && all.Any(p => p is null) ? null : [.. all.SelectMany(p => p!)],
         Ty.Maybe { Of.Held: { } t } when AbiOf(t) is { } k and not Kind.Float32 => [.. Enumerable.Repeat(k, t.Lanes), Kind.Bool],
         Ty.Plain { Type: { IsVector: true } v } when AbiOf(v) is { } lane => [.. Enumerable.Repeat(lane, v.Lanes)],
         _ => AbiOf(type) is { } single ? [single] : null,
@@ -656,11 +651,11 @@ public sealed partial class Checker {
     /// <summary>A type that a state field or a struct's member may have: any other, or an array of one.</summary>
     Ty Stored(Syntax s, bool field = false) {
         if (field && s.Text == "stream") return Ty.Stream;
-        if (Viewed(s, false) is { } view) {
-            return view;
-        }
         if (s.Kind != SyntaxKind.ArrayType || s.Nodes.Count != 2) {
-            return Type(s);
+            var type = Type(s);
+            if (type != Ty.Host) return type;
+            Error("T026", s.Span, "Host belongs in a function parameter; store the data you need from it instead", Stand(s.Span, "u64"));
+            return Ty.Unknown;
         }
         var element = Stored(s.Nodes[0], field: true);
         if (element.HoldsStream) {
@@ -693,7 +688,7 @@ public sealed partial class Checker {
             return r.IsBroken ? Ty.Unknown : new Ty.Ref(r);
         }
         if (!target.IsUnknown) {
-            Error("T026", s.Span, $"a reference names a struct in memory, and {target} is none; pass the value, or a ptr to it", Replace(s.Span, target.Pir is null ? "ptr" : s.Nodes[0].Text));
+            Error("T026", s.Span, $"a reference needs a struct, but this is {target}; pass the value itself", Replace(s.Span, target.Pir is null ? "ptr" : s.Nodes[0].Text));
         }
         return Ty.Unknown;
     }
@@ -715,7 +710,7 @@ public sealed partial class Checker {
             return view;
         }
         if (s.Kind == SyntaxKind.MaybeType) {
-            Error("T032", s.Span, "only a function's result may have no answer; give the value, and a bool beside it where there may be none", Replace(s.Span, s.Nodes[0].Text));
+            Error("T032", s.Span, "only a function result can use '?'; pass a separate bool to indicate whether a value is present", Replace(s.Span, s.Nodes[0].Text));
             return Ty.Unknown;
         }
         if (s.Kind == SyntaxKind.ReferenceType) {
@@ -979,7 +974,7 @@ public sealed partial class Checker {
                 foreach (var (callee, span) in f.Calls) {
                     if (!f.Effect.HasFlag(callee.Effect)) {
                         f.Effect |= callee.Effect;
-                        f.Node ??= callee.Node is null ? null : $"it calls '{callee.Name}', which is node code";
+                        f.Node ??= callee.Node;
                         changed = true;
                     }
                     if (callee.OutsideGpu is { } o && f.OutsideGpu is null) {
@@ -997,11 +992,11 @@ public sealed partial class Checker {
         }
         foreach (var f in new[] { module.Tick, module.Migrate }.OfType<FunctionSymbol>()) {
             foreach (var (name, effect, result, node, span) in f.Calls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, c.Callee.Node, c.Span))
-                .Concat(f.OutsideCalls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, Node: (string?)"it is node code", c.Span)))) {
+                .Concat(f.OutsideCalls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, Node: (string?)"the imported function requires the host", c.Span)))) {
                 if (effect == Effect.Node) {
-                    Error("E002", span, $"a {f.Name} cannot call '{name}': {node}, and simulation cannot reach raw memory, the host or foreign code", Stand(span, Zero(result)));
+                    Error("E002", span, $"'{name}' cannot run in {f.Name} because {node}; move that work outside simulation", Stand(span, result == Ty.None ? "" : Zero(result)));
                 } else if (effect.HasFlag(Effect.Floats)) {
-                    Error("E001", span, $"a {f.Name} cannot call '{name}', which uses floats: simulation gives the same bits on every machine", Stand(span, Zero(result)));
+                    Error("E001", span, $"'{name}' uses floats; use fixed numbers in {f.Name} or move the calculation into a pass", Stand(span, result == Ty.None ? "" : Zero(result)));
                 }
             }
         }
@@ -1020,10 +1015,10 @@ public sealed partial class Checker {
             var calls = f.Calls.Where(c => c.Callee.Effect.HasFlag(Effect.Gpu) && c.Callee.Node is null).Select(c => (c.Callee.Name, c.Callee.Result, c.Span))
                 .Concat(f.OutsideCalls.Where(c => c.Callee.Effect == Effect.Gpu).Select(c => (c.Callee.Name, c.Callee.Result, c.Span))).ToList();
             foreach (var (name, result, span) in calls) {
-                Error("E003", span, $"'{name}' computes what only a shader does, and '{f.Name}' is none's: {f.Node ?? "it reads memory"}", Stand(span, Zero(result)));
+                Error("E003", span, $"call '{name}' from a shader; '{f.Name}' cannot run there because {f.Node ?? "it reads memory"}", Stand(span, Zero(result)));
             }
             if (calls.Count == 0 && f.Shades is { } own) {
-                Error("E003", own.Span, $"'{own.Name}' of a float is a shader's, and '{f.Name}' is none's: {f.Node ?? "it reads memory"}", Stand(own.Span, "0"));
+                Error("E003", own.Span, $"move '{own.Name}' on floats to a shader; '{f.Name}' cannot run there because {f.Node ?? "it reads memory"}", Stand(own.Span, "0"));
             }
         }
         Recursion();

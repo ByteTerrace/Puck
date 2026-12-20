@@ -301,8 +301,8 @@ fn line(host: Host) { host.log(text = "ready", length = length("ready")) }
   gives one has its body put where it is called; a call where that cannot be is refused by name (`R013`).
 - In node code, `xcr0()` returns the OS-enabled processor state mask as a `u64`. Call it only after checking OSXSAVE
   (bit 27 of `cpuid(leaf = 1, subleaf = 0).z`). See `abi.md` §1 for the AVX test.
-- `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, vectors, bools, addresses, enums
-  and references to structs. Types and constants are exported too (§10).
+- `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, vectors, bools, addresses, enums,
+  structs of those without an array, and references to any struct. Types and constants are exported too (§10).
 - `host: Host` is the HostTable (`abi.md` §5): its entries are called by name.
 - `host_interface_hash` is a built-in constant table of type `[u8; 32]`, available to node code. The compiler supplies
   the hash of the same HostTable it uses to check calls. Compare `address(host_interface_hash)` with the first 32 bytes
@@ -609,7 +609,8 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   (not inside the `else`). A call statement such as `store(u32, v, x)`, a `return`, a condition, and what stands behind `and`, `or` or `then` take no `else`;
   there an access is proved.
 - **`T?`** is the result of a function that may have no answer, by `return none`, over a scalar, vector, view, enum or struct without an array; `return x` gives `x`.
-  Such a call stands in a `let`, `var` or assignment with `else` — even to pass `none` on, write `let x = until(&r, 10) else { return none }`. Nothing else has that type.
+  Such a call stands in a `let`, `var` or assignment with `else`. To pass `none` on, write
+  `let x = until(r = &line, stop = 10) else { return none }`. Nothing else has that type.
 - **What is proved** comes from ranges (§4) and from one kind of fact, `a + k <= b` of two `u64`s that have names, where the length of a view with a name is one
   (`var at = 0` is `i32`, so write `var at: u64 = 0`, and bind a conversion as `let n = u64(count)` before comparing). A comparison teaches both ways;
   `let x = y + k` teaches only `x <= y + k` (so `x <= length(v)` does not prove `y + k <= length(v)`), `let s = v[0..n]` teaches `length(s) <= n` (reach `s` by
@@ -675,7 +676,8 @@ of `puckc` refuses it.
 `path:line:column: error CODE: problem`, then the fix as edits; `puckc check --json` gives both as data. Some fixes only
 make the program check, a zero for an unknown name or a statement removed: those are marked as stand-ins, and `--fix`
 applies the others and leaves them to the author. With `--fix --json` each output line is a remaining
-diagnostic and its offsets refer to the edited file.
+diagnostic and its offsets refer to the edited file. Adding or dropping arguments, choosing a result on failure,
+and reordering calls that may write or advance a stream are choices for the author.
 What the composer refuses keeps its spec's code and text (`LAY08`, `BUD01`, ...), with a place and a fix.
 For `LAY08` the fix proposes a complete `migrate` block. Review its conversions before applying it.
 For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and saturates to the new integer width.

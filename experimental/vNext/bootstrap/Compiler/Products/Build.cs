@@ -9,9 +9,8 @@ namespace Puck.Compiler;
 
 /// <summary>A compile's stages and the time each took, in the order they first ran.</summary>
 public sealed class Stages {
-    readonly List<string> order = [];
-    readonly Dictionary<string, TimeSpan> times = new(StringComparer.Ordinal);
-    public IEnumerable<(string Name, TimeSpan Time)> All => order.Select(n => (n, times[n]));
+    readonly OrderedDictionary<string, TimeSpan> times = new(StringComparer.Ordinal);
+    public IEnumerable<(string Name, TimeSpan Time)> All => times.Select(t => (t.Key, t.Value));
 
     public T Run<T>(string stage, Func<T> work) {
         var start = Stopwatch.GetTimestamp();
@@ -22,13 +21,7 @@ public sealed class Stages {
         }
     }
 
-    public void Add(string stage, TimeSpan time) {
-        if (times.TryAdd(stage, time)) {
-            order.Add(stage);
-        } else {
-            times[stage] += time;
-        }
-    }
+    public void Add(string stage, TimeSpan time) => times[stage] = times.GetValueOrDefault(stage) + time;
 
     public override string ToString() => string.Join(", ", All.Select(s => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{s.Name} {s.Time.TotalMilliseconds:0.00}")));
 }
@@ -59,6 +52,19 @@ public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface
     public string? Implements { get; init; }
     public IReadOnlySet<string> Takes { get; init; } = new HashSet<string>();
     public bool Allows(ModuleProduct m) => !m.Interface.Raw || m.Name == Name || Takes.Contains(m.Name);
+
+    /// <summary>Each module once, in the order its code is first reached through imports.</summary>
+    internal static List<ModuleProduct> Reach(IEnumerable<string> roots, Func<string, ModuleProduct?> find) {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var reached = new List<ModuleProduct>();
+        void Visit(string name) {
+            if (!seen.Add(name) || find(name) is not { } module) return;
+            reached.Add(module);
+            foreach (var import in module.Imports) Visit(import);
+        }
+        foreach (var root in roots) Visit(root);
+        return reached;
+    }
 }
 
 /// <summary>Compiles one checked module to its products.</summary>
@@ -179,17 +185,11 @@ public static class Builder {
     /// stub's path, which has no host above it, so its foreign functions are the platform's imports.
     /// </summary>
     public static ExecutableImage Executable(ModuleProduct program, IReadOnlyDictionary<string, ModuleProduct> all, ExecutablePlatform platform) {
-        var modules = new List<Module>();
-        void Add(ModuleProduct m) {
-            if (modules.All(x => x.Name != m.Name)) {
-                Require.That(program.Allows(m), "W013", $"'{m.Name}' is raw; name it in the takes list of '{program.Name}' or use views");
-                modules.Add(m.Pir!);
-                foreach (var i in m.Imports) {
-                    Add(all[i]);
-                }
-            }
+        var reached = ModuleProduct.Reach([program.Name], name => name == program.Name ? program : all[name]);
+        foreach (var m in reached) {
+            Require.That(program.Allows(m), "W013", $"'{m.Name}' is raw; name it in the takes list of '{program.Name}' or use views");
         }
-        Add(program);
+        var modules = reached.Select(m => m.Pir!).ToList();
         var windows = platform == ExecutablePlatform.Windows;
         var (convention, library, symbol) = windows ? (Convention.Win64, "kernel32.dll", "ExitProcess") : (Convention.SysV, "libc.so.6", "exit");
         var main = modules[0];

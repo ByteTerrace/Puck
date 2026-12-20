@@ -1,12 +1,11 @@
-// The node's window: the bodies of its swapchain, platform and frame threads (the scheduler's exports of those names call
-// them, since the stub starts a node's threads by its entry's exports). The os module opens the window and pumps its events
-// into the node's device ring (spec/input.md §7); gpu prepares each frame program and replaces swapchains on the swapchain
-// thread, and the frame thread only draws: begin_frame, execute with the newest present slot, present (spec/frame.md §5).
-//
-// Their memory is one area in the node's scratch pool (Area): the os block, the gpu modules' block, and the words below that the three threads
-// share, each with one writer, the word that hands the rest over written last (spec/pir.md §3.4).
+/// The node's window: what its swapchain, platform and frame threads do, which the scheduler's exports of those names
+/// call. Raw, since the platform and the GPU take addresses and the threads share words.
+///
+/// The platform opens the window and puts its events in the node's ring (spec/input.md §7). The swapchain thread
+/// prepares each frame program and replaces swapchains, and the frame thread only draws (spec/frame.md §5). Their
+/// memory is one `Area` in the node's scratch pool, whose words each have one writer, the word that hands the rest over
+/// written last (spec/pir.md §3.4).
 raw module Frames
-import Bytes
 import Drawing
 import Gpu
 import Os
@@ -14,10 +13,10 @@ import Pacer
 import Presents
 import Refusals
 import Swapchains
+import Texts
 import Device
 
 const none: u32 = 0xFFFFFFFF
-const line_bytes: u32 = 1536         // a report's
 const frames_in_flight: u64 = 3
 const report_every: u64 = 300
 const publish_slack: u64 = 3000000   // a tick's slot is there this long after the tick was due: a wait's millisecond, its rounding and the tick
@@ -37,8 +36,7 @@ struct Tally {
   after: Pacer.Record
 }
 
-struct Line { length: u64 text: [u8; line_bytes] }
-
+// What the window's threads have, in the node's memory.
 struct Area {
   os: [u8; 4096]
   gpu: Gpu.Block
@@ -64,17 +62,10 @@ struct Area {
   held: u64                          // the scene every frame in flight draws
   shown: u64                         // frames presented of the one drawn
   tally: Tally
-  line: Line
 }
 
 /// The area's bytes, in whole pages.
 export fn room() -> u64 { return (size(Area) + 4095) & 0xFFFFFFFFFFFFF000 }
-
-fn copy32(to: ptr, from: ptr) {
-  for i in 0..4 {
-    store(u64, to + u64(i) * 8, load(u64, from + u64(i) * 8))
-  }
-}
 
 /// Opens the window and Vulkan on it, on the platform thread before the others start, or says why not. If it is because
 /// the window is gone again, the ring says so, as it does later.
@@ -179,13 +170,13 @@ export fn frame(
   a: &Area,
   number: u64,
   region: ptr,
-  scene_schema: ptr,
-  frame_program: ptr,
+  schema: [u8; 32],
+  program: [u8; 32],
   present: u32,
   rate: u32,
   origin: u64,
 ) -> u64 {
-  if number == 0 or frame_program == null {
+  if number == 0 {
     let woken = host.wait(word = address(a.quit), expected = 0, timeout = 16000000)
     return a.held
   }
@@ -194,8 +185,8 @@ export fn frame(
   let prepared = a.ready
   if number != a.asked and (a.asked == prepared or a.asked == a.refused) {
     if a.asked == prepared and prepared != a.drawing_number { exchange(u32, address(a.spare_free), 1) }
-    copy32(to = address(a.digest), from = frame_program)
-    copy32(to = address(a.schema), from = scene_schema)
+    a.digest = program
+    a.schema = schema
     a.present = present
     exchange(u64, address(a.asked), number)
   }
@@ -269,8 +260,10 @@ fn count_frame(host: Host, a: &Area, region: ptr, present: u32, rate: u32) {
     return
   }
   if a.tally.counted < report_every { return }
-  report(l = &a.line, g = &a.gpu, t = &a.tally, region = region, present = present)
-  host.log(text = address(a.line.text), length = min(a.line.length, 1500))
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 1500])
+  report(w = &line, g = &a.gpu, t = &a.tally, region = region, present = present)
+  host.log(text = address(line.to), length = line.used)
   a.tally.counted = 0
   a.tally.longest = 0
   a.tally.refreshes = 0
@@ -310,31 +303,30 @@ fn count(t: &Tally, last: &Pacer.Record, mine: &Pacer.Record, cycle: u64, tick_t
 // release <us> handover <us> us, then <us> waiting for <n> starts, <us> in <n - 1> tries with no image, <us>
 // elsewhere. These add up to the longest, so a wait nobody timed shows as elsewhere. The refreshes are by the system's
 // word, 0 where it does not say: each more than there were frames showed an image again.
-fn report(l: &Line, g: &Gpu.Block, t: &Tally, region: ptr, present: u32) {
-  l.length = 0
-  text(l = &l, words = "frames: ")
-  digits(l = &l, n = t.counted)
-  text(l = &l, words = " in ")
-  digits(l = &l, n = t.total / 1000000)
-  text(l = &l, words = " ms, call-to-call mean ")
-  digits(l = &l, n = t.total / max(t.counted, 1) / 1000)
-  text(l = &l, words = " us, longest ")
-  digits(l = &l, n = t.longest / 1000)
-  text(l = &l, words = " us, ")
-  digits(l = &l, n = t.refreshes)
-  text(l = &l, words = " refreshes; shown tick ")
-  report_slot(l = &l, region = region, present = present)
-  report_display(l = &l, g = &g)
-  text(l = &l, words = " us before a refresh; world uneven by ")
-  digits(l = &l, n = t.uneven / 1000)
-  text(l = &l, words = " us, ")
-  digits(l = &l, n = t.uneven_count)
-  text(l = &l, words = " by over 1 ms; longest after present ")
-  report_longest(l = &l, longest = t.longest, r = &t.before, next = &t.after)
+fn report(w: &Texts.Writer, g: &Gpu.Block, t: &Tally, region: ptr, present: u32) {
+  Texts.put(w = &w, text = "frames: ")
+  Texts.put_number(w = &w, value = t.counted)
+  Texts.put(w = &w, text = " in ")
+  Texts.put_number(w = &w, value = t.total / 1000000)
+  Texts.put(w = &w, text = " ms, call-to-call mean ")
+  Texts.put_number(w = &w, value = t.total / max(t.counted, 1) / 1000)
+  Texts.put(w = &w, text = " us, longest ")
+  Texts.put_number(w = &w, value = t.longest / 1000)
+  Texts.put(w = &w, text = " us, ")
+  Texts.put_number(w = &w, value = t.refreshes)
+  Texts.put(w = &w, text = " refreshes; shown tick ")
+  report_slot(w = &w, region = region, present = present)
+  report_display(w = &w, g = &g)
+  Texts.put(w = &w, text = " us before a refresh; world uneven by ")
+  Texts.put_number(w = &w, value = t.uneven / 1000)
+  Texts.put(w = &w, text = " us, ")
+  Texts.put_number(w = &w, value = t.uneven_count)
+  Texts.put(w = &w, text = " by over 1 ms; longest after present ")
+  report_longest(w = &w, longest = t.longest, r = &t.before, next = &t.after)
 }
 
 // The newest slot, pinned while read (spec/layout.md §10).
-fn report_slot(l: &Line, region: ptr, present: u32) {
+fn report_slot(w: &Texts.Writer, region: ptr, present: u32) {
   let slot = Presents.pin(region = region, count = present)
   let there = slot != null and present >= 16
   let tick = if slot != null then Presents.Slot(slot).tick else 0
@@ -348,44 +340,44 @@ fn report_slot(l: &Line, region: ptr, present: u32) {
     }
   }
   if slot != null { Presents.unpin(slot = slot) }
-  digits(l = &l, n = tick)
-  text(l = &l, words = " pos ")
-  signed(l = &l, x = x)
-  text(l = &l, words = " ")
-  signed(l = &l, x = y)
+  Texts.put_number(w = &w, value = tick)
+  Texts.put(w = &w, text = " pos ")
+  signed(w = &w, x = x)
+  Texts.put(w = &w, text = " ")
+  signed(w = &w, x = y)
 }
 
-fn report_display(l: &Line, g: &Gpu.Block) {
+fn report_display(w: &Texts.Writer, g: &Gpu.Block) {
   let k = g.swapchains.current & 3
-  text(l = &l, words = "; extent ")
-  digits(l = &l, n = u64(g.swapchains.chains[k].width))
-  text(l = &l, words = "x")
-  digits(l = &l, n = u64(g.swapchains.chains[k].height))
-  text(l = &l, words = " builds ")
-  digits(l = &l, n = u64(g.swapchains.builds))
-  text(
-    l = &l,
-    words = if g.pacer.display.cycle == 0 then "; display unknown "
+  Texts.put(w = &w, text = "; extent ")
+  Texts.put_number(w = &w, value = u64(g.swapchains.chains[k].width))
+  Texts.put(w = &w, text = "x")
+  Texts.put_number(w = &w, value = u64(g.swapchains.chains[k].height))
+  Texts.put(w = &w, text = " builds ")
+  Texts.put_number(w = &w, value = u64(g.swapchains.builds))
+  Texts.put(
+    w = &w,
+    text = if g.pacer.display.cycle == 0 then "; display unknown "
         else if g.pacer.display.varies != 0 then "; display variable "
         else "; display fixed ",
   )
-  digits(l = &l, n = g.pacer.display.cycle / 1000)
-  text(l = &l, words = " us, started ")
-  digits(l = &l, n = g.pacer.lead / 1000)
+  Texts.put_number(w = &w, value = g.pacer.display.cycle / 1000)
+  Texts.put(w = &w, text = " us, started ")
+  Texts.put_number(w = &w, value = g.pacer.lead / 1000)
 }
 
 // Where the longest interval went, from the records of the two frames it lies between.
-fn report_longest(l: &Line, longest: u64, r: &Pacer.Record, next: &Pacer.Record) {
-  digits(l = &l, n = r.id)
-  part(l = &l, name = ": gate ", ns = r.gate)
-  part(l = &l, name = " slot ", ns = r.slot)
-  part(l = &l, name = " acquire ", ns = r.acquire)
-  part(l = &l, name = " record ", ns = r.record)
-  part(l = &l, name = " submit ", ns = r.submit)
-  part(l = &l, name = " present ", ns = r.present)
-  part(l = &l, name = " wait ", ns = r.wait)
-  part(l = &l, name = " release ", ns = r.release)
-  part(l = &l, name = " handover ", ns = r.handover)
+fn report_longest(w: &Texts.Writer, longest: u64, r: &Pacer.Record, next: &Pacer.Record) {
+  Texts.put_number(w = &w, value = r.id)
+  part(w = &w, name = ": gate ", ns = r.gate)
+  part(w = &w, name = " slot ", ns = r.slot)
+  part(w = &w, name = " acquire ", ns = r.acquire)
+  part(w = &w, name = " record ", ns = r.record)
+  part(w = &w, name = " submit ", ns = r.submit)
+  part(w = &w, name = " present ", ns = r.present)
+  part(w = &w, name = " wait ", ns = r.wait)
+  part(w = &w, name = " release ", ns = r.release)
+  part(w = &w, name = " handover ", ns = r.handover)
   let parts = u64(r.gate)
       + u64(r.slot)
       + u64(r.acquire)
@@ -395,34 +387,27 @@ fn report_longest(l: &Line, longest: u64, r: &Pacer.Record, next: &Pacer.Record)
       + u64(r.wait)
       + u64(r.release)
       + u64(r.handover)
-  text(l = &l, words = " us, then ")
-  digits(l = &l, n = next.between / 1000)
-  text(l = &l, words = " waiting for ")
-  digits(l = &l, n = u64(next.tries) + 1)
-  text(l = &l, words = " starts, ")
-  digits(l = &l, n = next.lost / 1000)
-  text(l = &l, words = " in ")
-  digits(l = &l, n = u64(next.tries))
-  text(l = &l, words = " tries with no image, ")
-  digits(l = &l, n = sat(longest - wrap(parts + next.between + next.lost)) / 1000)
-  text(l = &l, words = " elsewhere")
+  Texts.put(w = &w, text = " us, then ")
+  Texts.put_number(w = &w, value = next.between / 1000)
+  Texts.put(w = &w, text = " waiting for ")
+  Texts.put_number(w = &w, value = u64(next.tries) + 1)
+  Texts.put(w = &w, text = " starts, ")
+  Texts.put_number(w = &w, value = next.lost / 1000)
+  Texts.put(w = &w, text = " in ")
+  Texts.put_number(w = &w, value = u64(next.tries))
+  Texts.put(w = &w, text = " tries with no image, ")
+  Texts.put_number(w = &w, value = sat(longest - wrap(parts + next.between + next.lost)) / 1000)
+  Texts.put(w = &w, text = " elsewhere")
 }
 
-fn part(l: &Line, name: ptr, ns: u32) {
-  text(l = &l, words = name)
-  digits(l = &l, n = u64(ns) / 1000)
+fn part(w: &Texts.Writer, name: [u8], ns: u32) {
+  Texts.put(w = &w, text = name)
+  Texts.put_number(w = &w, value = u64(ns) / 1000)
 }
 
-fn text(l: &Line, words: ptr) {
-  l.length = Bytes.append(to = address(l.text), at = wrap(u32(min(l.length, 1400))), text = words)
-}
-fn digits(l: &Line, n: u64) {
-  l.length = wrap(min(l.length, 1400) + Bytes.decimal(to = address(l.text) + min(l.length, 1400), value = n))
-}
-
-fn signed(l: &Line, x: i64) {
-  if x < 0 { text(l = &l, words = "-") }
-  digits(l = &l, n = if x < 0 then wrap(u64(wrap(0 - x))) else wrap(u64(x)))
+fn signed(w: &Texts.Writer, x: i64) {
+  if x < 0 { Texts.put(w = &w, text = "-") }
+  Texts.put_number(w = &w, value = if x < 0 then wrap(u64(wrap(0 - x))) else wrap(u64(x)))
 }
 
 /// A helper thread says it has ended.

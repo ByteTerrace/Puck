@@ -149,10 +149,8 @@ public sealed class Parser {
         while (Kind != TokenKind.End) {
             if (Is("module") || StartsRaw) {
                 Module();
-            } else if (Is("world")) {
-                World();
-            } else if (Is("node")) {
-                Node();
+            } else if (Is("world") || Is("node")) {
+                Plan(Is("node"));
             } else if (Is("interface")) {
                 Interface();
             } else if (Items.Contains(Word)) {
@@ -289,25 +287,16 @@ public sealed class Parser {
                     Close(m, SyntaxKind.Input);
                     break;
                 case "state":
-                    State();
+                    Fields(m, state: true);
                     break;
                 case "const" or "struct" or "enum" or "set" or "fn" or "positional" or "export":
                     Exportable(m);
                     break;
-                case "tick":
+                case "tick" or "migrate" or "example":
+                    var block = Is("tick") ? SyntaxKind.Tick : Is("migrate") ? SyntaxKind.Migrate : SyntaxKind.Example;
                     Take();
                     Block();
-                    Close(m, SyntaxKind.Tick);
-                    break;
-                case "migrate":
-                    Take();
-                    Block();
-                    Close(m, SyntaxKind.Migrate);
-                    break;
-                case "example":
-                    Take();
-                    Block();
-                    Close(m, SyntaxKind.Example);
+                    Close(m, block);
                     break;
                 case "foreign":
                     Foreign();
@@ -353,7 +342,7 @@ public sealed class Parser {
                 Close(m, SyntaxKind.Constant);
                 break;
             case "struct":
-                Struct(m);
+                Fields(m, state: false);
                 break;
             case "enum" or "set":
                 Enum(m);
@@ -400,32 +389,6 @@ public sealed class Parser {
         Close(l, SyntaxKind.Lineage);
     }
 
-    void State() {
-        var m = Mark();
-        Take();
-        Expect(TokenKind.OpenBrace, "{");
-        while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsItem()) {
-            var f = Mark();
-            if (Retired("a retired field")) {
-                continue;
-            }
-            if (Kind == TokenKind.Name) {
-                DeclaredName("the field", "field");
-                Expect(TokenKind.Colon, ":");
-                Type();
-                if (Accept(TokenKind.Assign)) {
-                    Expression();
-                }
-                Lineage("the field's earlier name");
-                Close(f, SyntaxKind.Field);
-            } else {
-                Stray("a field (name: type = default)");
-            }
-        }
-        Expect(TokenKind.CloseBrace, "}");
-        Close(m, SyntaxKind.State);
-    }
-
     void NameList(string what) {
         do {
             var n = Mark();
@@ -446,27 +409,27 @@ public sealed class Parser {
     bool StartsItem() => Kind == TokenKind.Name && (Items.Contains(Word) || StartsTop)
         && (KindAt(1) == TokenKind.Name && Word != "example" || (KindAt(1) == TokenKind.OpenBrace && Word is "state" or "tick" or "migrate" or "example"));
 
-    void Struct(int m) {
+    void Fields(int m, bool state) {
         Take();
-        DeclaredName("the struct", "Record");
+        if (!state) DeclaredName("the struct", "Record");
+        var what = state ? "field" : "member";
         Expect(TokenKind.OpenBrace, "{");
         while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsItem()) {
-            if (Retired("a retired member")) {
-                continue;
-            }
+            if (Retired($"a retired {what}")) continue;
             if (Kind != TokenKind.Name) {
-                Stray("a member (name: type)");
+                Stray(state ? "a field (name: type = default)" : "a member (name: type)");
                 continue;
             }
             var f = Mark();
-            DeclaredName("the member", "member");
+            DeclaredName($"the {what}", what);
             Expect(TokenKind.Colon, ":");
             Type();
-            Lineage("the member's earlier name");
-            Close(f, SyntaxKind.Member);
+            if (state && Accept(TokenKind.Assign)) Expression();
+            Lineage($"the {what}'s earlier name");
+            Close(f, state ? SyntaxKind.Field : SyntaxKind.Member);
         }
         Expect(TokenKind.CloseBrace, "}");
-        Close(m, SyntaxKind.Struct);
+        Close(m, state ? SyntaxKind.State : SyntaxKind.Struct);
     }
 
     /// <summary><c>enum Phase: u32 { idle = 0 busy = 1 from active retired gone = 2 }</c>, and a <c>set</c> of bits the same way.</summary>
@@ -618,10 +581,11 @@ public sealed class Parser {
         Close(m, SyntaxKind.Pass);
     }
 
-    void World() {
+    void Plan(bool node) {
         var m = Mark();
+        var items = node ? NodeItems : WorldItems;
         Take();
-        DeclaredName("the world", "Main");
+        DeclaredName(node ? "the node" : "the world", "Main");
         Expect(TokenKind.OpenBrace, "{");
         while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsTop) {
             var p = Mark();
@@ -631,14 +595,29 @@ public sealed class Parser {
                     Expect(TokenKind.Number, "60");
                     Close(p, SyntaxKind.Rate);
                     break;
-                case "seat":
+                case "os" when node && !StartsInstance:
+                    Take();
+                    DeclaredName("the platform", "windows");
+                    Close(p, SyntaxKind.Platform);
+                    break;
+                case "worlds" or "retiring" when node && !StartsInstance:
+                    Take();
+                    Expect(TokenKind.Number, "4");
+                    Close(p, SyntaxKind.Limit);
+                    break;
+                case "entry" when node:
+                    Take();
+                    Instance();
+                    Close(p, SyntaxKind.NodeEntry);
+                    break;
+                case "seat" when !node:
                     Take();
                     DeclaredName("the seat", "pad");
                     Expect(TokenKind.Colon, ":");
                     Type();
                     Close(p, SyntaxKind.Seat);
                     break;
-                case "port":
+                case "port" when !node:
                     Take();
                     DeclaredName("the port", "link");
                     Expect(TokenKind.Colon, ":");
@@ -649,7 +628,7 @@ public sealed class Parser {
                     DeclaredName("its export", "intent");
                     Close(p, SyntaxKind.Port);
                     break;
-                case "export":
+                case "export" when !node:
                     Take();
                     DeclaredName("the export", "drive");
                     Expect(TokenKind.Colon, ":");
@@ -665,13 +644,13 @@ public sealed class Parser {
                     if (StartsInstance) {
                         Instance();
                     } else {
-                        Skip("rate, seat, port, export, budget or an instance", WorldItems, () => WorldItems.Contains(Word) || StartsTop || (Kind == TokenKind.Name && KindAt(1) == TokenKind.OpenParen));
+                        Skip($"{string.Join(", ", items)} or an instance", items, () => items.Contains(Word) || StartsTop || StartsInstance);
                     }
                     break;
             }
         }
         Expect(TokenKind.CloseBrace, "}");
-        Close(m, SyntaxKind.World);
+        Close(m, node ? SyntaxKind.Node : SyntaxKind.World);
     }
 
     bool StartsInstance => Kind == TokenKind.Name && KindAt(1) is TokenKind.OpenParen or TokenKind.Colon;
@@ -690,50 +669,6 @@ public sealed class Parser {
             Close(l, SyntaxKind.Lineage);
         }
         Close(m, SyntaxKind.Instance);
-    }
-
-    void Node() {
-        var m = Mark();
-        Take();
-        DeclaredName("the node", "Main");
-        Expect(TokenKind.OpenBrace, "{");
-        while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsTop) {
-            var p = Mark();
-            switch (Word) {
-                case "os" when !StartsInstance:
-                    Take();
-                    DeclaredName("the platform", "windows");
-                    Close(p, SyntaxKind.Platform);
-                    break;
-                case "rate":
-                    Take();
-                    Expect(TokenKind.Number, "60");
-                    Close(p, SyntaxKind.Rate);
-                    break;
-                case "worlds" or "retiring" when !StartsInstance:
-                    Take();
-                    Expect(TokenKind.Number, "4");
-                    Close(p, SyntaxKind.Limit);
-                    break;
-                case "entry":
-                    Take();
-                    Instance();
-                    Close(p, SyntaxKind.NodeEntry);
-                    break;
-                case "budget":
-                    Budget();
-                    break;
-                default:
-                    if (StartsInstance) {
-                        Instance();
-                    } else {
-                        Skip("os, rate, worlds, retiring, entry, budget or an instance", NodeItems, () => NodeItems.Contains(Word) || StartsTop || (Kind == TokenKind.Name && KindAt(1) == TokenKind.OpenParen));
-                    }
-                    break;
-            }
-        }
-        Expect(TokenKind.CloseBrace, "}");
-        Close(m, SyntaxKind.Node);
     }
 
     void Budget() {

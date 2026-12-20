@@ -54,6 +54,11 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
 
     public byte[] Encode() {
         var (table, index) = (new ByteWriter(), new Dictionary<Ty, int>());
+        // The child precedes the type that names it in the table.
+        ByteWriter With(int tag, Ty child) {
+            var at = Of(child);
+            return table.U8(tag).U32(at);
+        }
         int Of(Ty t) {
             if (index.TryGetValue(t, out var known)) {
                 return known;
@@ -79,31 +84,11 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
                         }
                     }
                     break;
-                case Ty.Array a: {
-                    var element = Of(a.Element);
-                    table.U8(5).U32(element).U32(a.Count);
-                    break;
-                }
-                case Ty.Table a: {
-                    var element = Of(a.Element);
-                    table.U8(6).U32(element).U32(a.Count);
-                    break;
-                }
-                case Ty.Ref r: {
-                    var target = Of(r.Target);
-                    table.U8(7).U32(target);
-                    break;
-                }
-                case Ty.View v: {
-                    var element = Of(v.Element);
-                    table.U8(8).U32(element).U8(v.Writes ? 1 : 0).U32(v.Count ?? 0);
-                    break;
-                }
-                case Ty.Maybe m: {
-                    var of = Of(m.Of);
-                    table.U8(9).U32(of);
-                    break;
-                }
+                case Ty.Array a: With(5, a.Element).U32(a.Count); break;
+                case Ty.Table a: With(6, a.Element).U32(a.Count); break;
+                case Ty.Ref r: With(7, r.Target); break;
+                case Ty.View v: With(8, v.Element).U8(v.Writes ? 1 : 0).U32(v.Count ?? 0); break;
+                case Ty.Maybe m: With(9, m.Of); break;
             }
             index.Add(t, index.Count);
             return index.Count - 1;
