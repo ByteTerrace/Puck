@@ -684,8 +684,8 @@ of `puckc` refuses it.
 ## Diagnostics
 
 `path:line:column: error CODE: problem`, then the fix as edits; `puckc check --json` gives both as data. Some fixes only
-make the program check, a zero for an unknown name or a statement removed: those are marked as stand-ins, and `--fix`
-applies the others and leaves them to the author. With `--fix --json` each output line is a remaining
+make the program check: a zero for an unknown name, a statement removed, or a `wrap`, `min` or `clamp` around what is not proved, since what happens past a range is the author's to say.
+Those are marked as stand-ins, and `--fix` applies the others and leaves them to the author. With `--fix --json` each output line is a remaining
 diagnostic and its offsets refer to the edited file. Adding or dropping arguments, choosing a result on failure,
 and reordering calls that may write or advance a stream are choices for the author.
 What the composer refuses keeps its spec's code and text (`LAY08`, `BUD01`, ...), with a place and a fix.

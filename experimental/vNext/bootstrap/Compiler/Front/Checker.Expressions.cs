@@ -439,7 +439,7 @@ public sealed partial class Checker {
             var value = name == HostHash ? UnknownValue : Constant(name, s.Span);
             Noted(s.Span, name == HostHash ? null : "", name, null, Uses.Reads);
             return name == HostHash || tables.ContainsKey(name)
-                ? Bad("T011", s.Span, $"'{name}' is a table; read one element", Insert(s.Span.End, "[0]"))
+                ? Bad("T011", s.Span, $"'{name}' is a table; read one element", StandAt(s.Span.End, "[0]"))
                 : value;
         }
         if (declared.TryGetValue(name, out var other)) {
@@ -475,7 +475,7 @@ public sealed partial class Checker {
             Noted(span, "", v.Kind == VariableKind.State ? "state" : v.Name, v.Kind == VariableKind.Input ? null : v.Name, Uses.Reads);
         }
         if (v.Kind == VariableKind.Local && !flow.Assigned(v)) {
-            return Bad("A001", span, $"'{v.Name}' is read before it has a value on every path", Insert(v.Span.End + DeclaredTypeLength(v), $" = {Zero(v.Type)}"));
+            return Bad("A001", span, $"'{v.Name}' is read before it has a value on every path", StandAt(v.Span.End + DeclaredTypeLength(v), $" = {Zero(v.Type)}"));
         }
         return v.Type is not Ty.Ref r ? ReadPlace(Whole(v)) : module.Raw ? Remembered(r.Target, new Read(Whole(v)), span) : Through(r.Target, new Read(Whole(v)), false);
     }
@@ -587,7 +587,7 @@ public sealed partial class Checker {
     Expr Exported(ModuleInterface face, string name, Span span, Span all) {
         if (face.Constant(name) is { } c) {
             Noted(span, face.Module, name, null, Uses.Reads);
-            return c.Type is Ty.Table ? Bad("T011", all, $"'{face.Module}.{name}' is a table; read one element", Insert(all.End, "[0]"))
+            return c.Type is Ty.Table ? Bad("T011", all, $"'{face.Module}.{name}' is a table; read one element", StandAt(all.End, "[0]"))
                 : new Literal(c.Type, c.Values) is var value && c.Type.Held is { IsFloat: false } t ? value with { Range = c.Values.Select(v => Range.Exactly(Literals.Value(t.Element, v))).Aggregate((a, b) => a.Join(b)) } : value;
         }
         if (face.Exports.FirstOrDefault(e => e.Name == name && name != "tick") is { } f) {
@@ -724,7 +724,7 @@ public sealed partial class Checker {
         if (!at.Range.Within(new Range(0, last))) {
             var text = s.Nodes[1].Text;
             return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{s.Nodes[0].Text}' has elements 0 to {last}",
-                Replace(s.Nodes[1].Span, t.IsSigned ? $"clamp({text}, 0, {last})" : $"min({text}, {last})"));
+                Stand(s.Nodes[1].Span, t.IsSigned ? $"clamp({text}, 0, {last})" : $"min({text}, {last})"));
         }
         return at;
     }
@@ -899,15 +899,15 @@ public sealed partial class Checker {
         }
         if (a.Type is Ty.Enum e) {
             if (cmp is not (Cmp.Eq or Cmp.Ne)) {
-                return Bad("T007", s.Operator!.Value.Span, $"{e} has no order; compare with == or !=, or compare the numbers, {e.Whole}(...)", Replace(s.Operator!.Value.Span, "=="));
+                return Bad("T007", s.Operator!.Value.Span, $"{e} has no order; compare with == or !=, or compare the numbers, {e.Whole}(...)", Stand(s.Operator!.Value.Span, "=="));
             }
             return !showing && a is Literal x1 && b is Literal y1 ? Constant(Ty.Bool, x1.Lanes[0] == y1.Lanes[0] == (cmp == Cmp.Eq) ? 1 : 0) : new Comparison(cmp, a, b);
         }
         if (a.Type.Pir is not { IsVector: false } t) {
-            return Bad("T007", s.Span, a.Type is Ty.View ? $"views compare whole where both types say one length, and these are {a.Type}; compare their lengths and then their elements" : $"only single values compare, and these are {a.Type}; compare their members", a.Type.Pir is null ? Stand(s.Span, "false") : Replace(s.Span, $"{Wrap(l)}.x {s.TextOf(s.Operator!.Value)} {Wrap(r)}.x"));
+            return Bad("T007", s.Span, a.Type is Ty.View ? $"views compare whole where both types say one length, and these are {a.Type}; compare their lengths and then their elements" : $"only single values compare, and these are {a.Type}; compare their members", a.Type.Pir is null ? Stand(s.Span, "false") : Stand(s.Span, $"{Wrap(l)}.x {s.TextOf(s.Operator!.Value)} {Wrap(r)}.x"));
         }
         if (t.Kind is Kind.Bool or Kind.Ptr && cmp is not (Cmp.Eq or Cmp.Ne)) {
-            return Bad("T007", s.Operator!.Value.Span, $"{a.Type} has no order; compare with == or !=", Replace(s.Operator!.Value.Span, "=="));
+            return Bad("T007", s.Operator!.Value.Span, $"{a.Type} has no order; compare with == or !=", Stand(s.Operator!.Value.Span, "=="));
         }
         if (t.Kind == Kind.Ptr) {
             (a, b) = (new Cast(Ty.U64, ConvertOp.Convert, a), new Cast(Ty.U64, ConvertOp.Convert, b));
@@ -938,7 +938,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>The fix that converts a value, or stands in for it where no conversion exists.</summary>
-    static Edit Convert(Span span, Ty from, Ty to, string text) => ConvertText(from, to, text) is var made && (made.Contains(text, StringComparison.Ordinal) || Named(to, text) is not null) ? Replace(span, made) : Stand(span, made);
+    static Edit Convert(Span span, Ty from, Ty to, string text) => ConvertText(from, to, text) is var made && (made.Contains(text, StringComparison.Ordinal) && !made.Contains("clamp(", StringComparison.Ordinal) || Named(to, text) is not null) ? Replace(span, made) : Stand(span, made);
 
     /// <summary>What stands for a bare number where an enum is needed: the name it has there.</summary>
     static string? Named(Ty to, string text) {
@@ -1024,14 +1024,14 @@ public sealed partial class Checker {
         var t = type.Type.Element;
         if (op is Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rem && !t.IsInt) {
             return Bad("T006", all, $"'{Text(new Span(left.End, right.Start)).Trim()}' takes whole numbers, and this is {type}", op == Arith.Rem && t.Kind == Kind.Fixed64 && !type.Type.IsVector
-                ? Replace(all, $"({Text(left)} - ({Text(right)}) * fixed64(floor(({Text(left)}) / ({Text(right)}))))") : Replace(all, Text(left)));
+                ? Replace(all, $"({Text(left)} - ({Text(right)}) * fixed64(floor(({Text(left)}) / ({Text(right)}))))") : Stand(all, Text(left)));
         }
         if (t.IsFloat) {
             return new Operate(type, op, Mode.Proved, a, b);
         }
         if (op is Arith.Div or Arith.Rem && !b.Range.ExcludesZero) {
             return Bad("R002", right, "this divisor is not proved non-zero; guard the division, or give zero a meaning", // A condition proves a name non-zero, but nothing about evaluating an expression a second time.
-                tb.IsVector ? Stand(right, Nonzero(tb)) : b is Read ? Replace(right, $"(if {Text(right)} == 0 then 1 else {Text(right)})") : Stand(right, $"max({Text(right)}, 1)"));
+                tb.IsVector ? Stand(right, Nonzero(tb)) : b is Read ? Stand(right, $"(if {Text(right)} == 0 then 1 else {Text(right)})") : Stand(right, $"max({Text(right)}, 1)"));
         }
         if (t.Kind == Kind.Unit64 && wrapping && op is Arith.Add or Arith.Sub) {
             if (a is Literal x && b is Literal y) {
@@ -1063,10 +1063,10 @@ public sealed partial class Checker {
         var full = Range.Of(t);
         if (op is Arith.Shl or Arith.Shr && !b.Range.Within(new Range(0, Int.Width(Range.IntOf(t)) - 1))) {
             var most = Int.Width(Range.IntOf(t)) - 1;
-            return Bad("R004", right, $"this count is proved only to lie from {b.Range.Low} to {b.Range.High}, and {t} shifts by 0 to {most}", Replace(right, $"({Text(right)} & {most})"));
+            return Bad("R004", right, $"this count is proved only to lie from {b.Range.Low} to {b.Range.High}, and {t} shifts by 0 to {most}", Stand(right, $"({Text(right)} & {most})"));
         }
         if (op is Arith.Div or Arith.Rem && t.IsSigned && a.Range.Low == full.Low && b.Range.Low <= -1 && b.Range.High >= -1) {
-            return Bad("R003", left, $"{t}'s least value over -1 has no {t} answer, and neither is ruled out", Replace(left, $"max({Text(left)}, {full.Low + 1})"));
+            return Bad("R003", left, $"{t}'s least value over -1 has no {t} answer, and neither is ruled out", Stand(left, $"max({Text(left)}, {full.Low + 1})"));
         }
         var exact = Range.Arith(op, a.Range, b.Range);
         var checkedOp = op is Arith.Add or Arith.Sub or Arith.Mul;
@@ -1074,7 +1074,11 @@ public sealed partial class Checker {
             mode = wrapping ? Mode.Wrap : Mode.Proved;
             if (mode == Mode.Proved && !exact.Within(full)) {
                 var word = op switch { Arith.Add => "sum", Arith.Sub => "difference", _ => "product" };
-                return Bad("R001", all, $"this {word} lies from {exact.Low} to {exact.High}, and {t} holds {full.Low} to {full.High}; prove it smaller, or write wrap(...) or sat(...)", Replace(all, $"wrap({Text(all)})"));
+                // Below nothing there is nothing, as a timer wants it; what a number does past its other end only its author knows.
+                if (op == Arith.Sub && !t.IsSigned && exact.High <= full.High) {
+                    return Bad("R001", all, $"this difference may be {exact.Low}, and {t} has nothing below 0; sat(...) stops there, or ask first whether it fits", Replace(all, $"sat({Text(all)})"));
+                }
+                return Bad("R001", all, $"this {word} lies from {exact.Low} to {exact.High}, and {t} holds {full.Low} to {full.High}; prove it smaller, or write wrap(...) or sat(...)", Stand(all, $"wrap({Text(all)})"));
             }
         }
         if (exact.Within(full)) {
