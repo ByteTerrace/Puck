@@ -73,7 +73,7 @@ fn read_bytes(bytes: [u8], to: &Record) -> Found {
   if not Views.equal(a = tag[0..14], b = "puck.install.v") { return .damaged }
   // No version before 2 was ever written, so any other is newer. Whoever raises the number has to decide here what
   // becomes of a record with the old one: as it stands, its player would be told to start the newer Puck.
-  if tag[14] != 50 or tag[15] != 0 { return .newer }
+  if tag[14] != '2' or tag[15] != '\0' { return .newer }
   let record = address(bytes)
   if length(bytes) != size(Record) or Record(record).count > worlds_most { return .damaged }
   Bytes.copy(to = address(to), from = record, count = size(Record))

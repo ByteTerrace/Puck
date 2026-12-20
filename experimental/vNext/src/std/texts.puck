@@ -106,12 +106,12 @@ every(n: u32 in 0..=8, value: u32) {
 /// Parses `text` as a 1-19 digit unsigned decimal integer without leading zeros (except `"0"`), or returns `none`.
 export fn number(text: [u8]) -> u64? {
   if length(text) == 0 or length(text) > 19 { return none }
-  if length(text) > 1 and text[0] == 48 { return none }
+  if length(text) > 1 and text[0] == '0' { return none }
   var v: u64 = 0
   for i in 0..length(text) {
     let c = text[i]
-    if c < 48 or c > 57 { return none }
-    v = sat(sat(v * 10) + u64(c - 48))
+    if c < '0' or c > '9' { return none }
+    v = sat(sat(v * 10) + u64(c - '0'))
   }
   return v
 }
@@ -186,7 +186,7 @@ export fn put_number(w: &Writer, value: u64) {
   var first: u32 in 0..20 = 0
   for i in 0..20 {
     first = 19 - i
-    text[19 - i] = u8(48 + rest % 10)
+    text[19 - i] = u8('0' + rest % 10)
     rest /= 10
     if rest == 0 { break }
   }
@@ -232,7 +232,7 @@ every(b: u8) {
   length(text) == 4
   for i in 0..4 {
     let digit = (bytes[i / 2] >> (if i % 2 == 0 then 4 else 0)) & 15
-    text[i] == (if digit < 10 then 48 + digit else 87 + digit)
+    text[i] == (if digit < 10 then '0' + digit else 'a' + (digit - 10))
   }
   // Where one pair is missing the first is written and nothing counted.
   let room = stack([u8; 3])

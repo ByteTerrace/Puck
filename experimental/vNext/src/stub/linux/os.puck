@@ -204,14 +204,14 @@ export fn remove_files(path: ptr, owned: ptr) {
   if directory == null { return }
   let name = stack(1024)
   let n = min(Bytes.append(to = name, at = 0, text = path), 700)
-  store(u8, name + n, 47)
+  store(u8, name + n, '/')
   for i in 0..4294967295 bound 4294967295 {
     let found = sys_readdir(directory = directory)      // Linux dirent: d_type at 18 (DT_DIR = 4), d_name at 19.
     if found == null { break }
     if load(u8, found + 18) == 4 or not owned_file(at = owned, name = found + 19) { continue }
     for k in 0..256 {
       store(u8, name + n + 1 + u64(k), load(u8, found + 19 + u64(k)))
-      if load(u8, found + 19 + u64(k)) == 0 { break }
+      if load(u8, found + 19 + u64(k)) == '\0' { break }
     }
     let _ = remove(path = name)
   }
@@ -291,7 +291,7 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
 export fn own_path(to: &[u8; 1024]) -> [u8]? {
   let n = sys_readlink(path = "/proc/self/exe", buffer = address(to), size = 1023)
   if n <= 0 or n >= 1023 { return none }
-  to[u64(n)] = 0
+  to[u64(n)] = '\0'
   return to[0..u64(n)]
 }
 
@@ -436,7 +436,7 @@ export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
   let text = load(ptr, start + 8 + u64(index) * 8)
   for i in 0..1024 {
     to[i] = load(u8, text + i)
-    if to[i] == 0 { return to[0..i] }
+    if to[i] == '\0' { return to[0..i] }
   }
   return to[..]
 }

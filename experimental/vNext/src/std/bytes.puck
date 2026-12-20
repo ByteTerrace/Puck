@@ -157,7 +157,7 @@ example {
 /// Returns the byte length of NUL-terminated `text`, or `limit` if no zero appears within `limit` bytes.
 export fn length(text: ptr, limit: u64) -> u64 in 0..=limit {
   for i in 0..limit bound most {
-    if load(u8, text + i) == 0 { return i }
+    if load(u8, text + i) == '\0' { return i }
   }
   return limit
 }
@@ -175,7 +175,7 @@ every(n: u32 in 0..=40) {
 export fn append(to: ptr, at: u32, text: ptr) -> u64 {
   let n = length(text = text, limit = 65536)
   copy(to = to + u64(at), from = text, count = n)
-  store(u8, to + u64(at) + n, 0)
+  store(u8, to + u64(at) + n, '\0')
   return u64(at) + n
 }
 
@@ -187,8 +187,8 @@ example {
 }
 
 fn nibble(c: u8) -> u32 {
-  if c >= 48 and c <= 57 { return u32(c) - 48 }
-  if c >= 97 and c <= 102 { return u32(c) - 87 }
+  if c >= '0' and c <= '9' { return u32(c) - '0' }
+  if c >= 'a' and c <= 'f' { return u32(c) - ('a' - 10) }
   return 16
 }
 
@@ -233,13 +233,13 @@ export fn decimal(to: ptr, value: u64) -> u64 in 0..=20 {
   var n: u64 in 0..=20 = 0
   var v = value
   for i in 0..20 {
-    store(u8, scratch + i, u8(48 + v % 10))
+    store(u8, scratch + i, u8('0' + v % 10))
     v /= 10
     n = u64(i) + 1
     if v == 0 { break }
   }
   for i in 0..n bound 20 { store(u8, to + i, load(u8, scratch + wrap(n - 1 - i))) }
-  store(u8, to + n, 0)
+  store(u8, to + n, '\0')
   return n
 }
 
@@ -267,7 +267,7 @@ example {
 export fn given(p: ptr) -> [u8] {
   if u64(p) == 0 { return "" }
   var n: u64 = 0
-  while n < 65536 and load(u8, p + n) != 0 bound 65536 { n += 1 }
+  while n < 65536 and load(u8, p + n) != '\0' bound 65536 { n += 1 }
   return claim([u8], p, min(n, 65536))
 }
 

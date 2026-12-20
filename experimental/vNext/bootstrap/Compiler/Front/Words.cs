@@ -98,7 +98,8 @@ public sealed partial class Words {
         }
     }
 
-    [GeneratedRegex(@"""(?:[^""\\]|\\.)*""|(?<![\w.])(?<name>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)(?!\s*=[^=]|\w)")] private static partial Regex Name();
+    internal const string Quoted = @"""(?:[^""\\]|\\.)*""|'(?:[^'\\]|\\.)*'";
+    [GeneratedRegex(Quoted + @"|(?<![\w.])(?<name>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)(?!\s*=[^=]|\w)")] private static partial Regex Name();
     [GeneratedRegex(@"(?<![\w/:.`-])(?<name>(?:[A-Za-z_]\w*\.)*[A-Za-z]\w*_\w+)(?![\w/`])")] private static partial Regex Underscored();
 
     /// <summary>Checks names inside backtick spans, which can cross lines, and flags unquoted words containing underscores.</summary>

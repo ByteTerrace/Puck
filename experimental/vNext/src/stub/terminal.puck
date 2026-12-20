@@ -216,7 +216,7 @@ export fn note(text: [u8]) {
 }
 
 fn is_letter(c: u8) -> bool {
-  return (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c >= 128
+  return (c >= '0' and c <= '9') or (c >= 'A' and c <= 'Z') or (c >= 'a' and c <= 'z') or c >= 128
 }
 
 fn put_part(w: &Texts.Writer, text: [u8], from: u64, to: u64) {
@@ -313,7 +313,7 @@ fn remember(text: [u8], newline: bool) {
     e.plain_used = 0
     e.unfinished = true
   }
-  let whole = newline or (n > 0 and text[n - 1] == 10)
+  let whole = newline or (n > 0 and text[n - 1] == '\n')
   if e.unfinished {
     let part = text[0..if whole and not newline then sat(n - 1) else n] else { return }
     e.line_used = append(to = &e.line, used = e.line_used, text = part)

@@ -46,26 +46,37 @@ public static class Lexer {
                 tokens.Add(new Token(TokenKind.End, i, 0, i - trivia));
                 return [.. tokens];
             }
-            var value = s[i] == '"' ? Text(source, ref i, diagnostics) : null;
-            var kind = value is null ? One(source, s, ref i, diagnostics) : TokenKind.String;
+            var value = s[i] is '"' or '\'' ? Quoted(source, ref i, diagnostics) : null;
+            var kind = value is null ? One(source, s, ref i, diagnostics) : s[start] == '"' ? TokenKind.String : TokenKind.Number;
             tokens.Add(new Token(kind, start, i - start, start - trivia, value));
         }
     }
 
     internal const string Quotes = "\"\"\"";
 
-    static string Text(Source source, ref int i, Diagnostics diagnostics) {
+    static string Quoted(Source source, ref int i, Diagnostics diagnostics) {
         var s = source.Text;
         var start = i;
         if (s.AsSpan(i).StartsWith(Quotes, StringComparison.Ordinal)) {
             i += 3;
             return Lines(source, ref i, diagnostics);
         }
+        var quote = s[i++];
+        var letter = quote == '\'';
+        var before = diagnostics.All.Count;
+        var close = -1;
         var text = new StringBuilder();
-        i++;
-        while (i < s.Length && s[i] is not ('"' or '\n' or '\r')) {
+        while (i < s.Length && s[i] != quote && s[i] is not ('\n' or '\r')) {
+            // Remember the end of the first character or escape in case its closing quote is missing.
+            if (letter && close < 0 && text.Length > 0 && !char.IsLowSurrogate(s[i])) close = i;
             var c = s[i++];
             if (c != '\\' || i == s.Length || s[i] is '\n' or '\r') {
+                if (letter && (c < ' ' || c == 127)) {
+                    var escape = $"\\u{{{(int)c:X}}}";
+                    diagnostics.Add("L011", source, new Span(i - 1, i), new("A control character in a letter needs an escape") {
+                        Help = $"Write `{escape}`.",
+                    }, new Edit(new Span(i - 1, i), escape, Trust.Fix));
+                }
                 text.Append(c);
                 continue;
             }
@@ -80,14 +91,26 @@ public static class Lexer {
                     continue;
                 }
             }
-            if (c is not ('n' or 'r' or 't' or '0' or '"' or '\\')) {
-                diagnostics.Add("L004", source, new Span(slash, i), c == 'u' ? new("Invalid Unicode escape sequence") { Help = "Write a hexadecimal Unicode scalar value, such as `\\u{1F41F}`." }
-                    : new($"Unknown escape sequence `\\{c}`") { Note = "Valid escapes are `\\n`, `\\r`, `\\t`, `\\0`, `\\\"`, `\\\\`, and `\\u{...}`." }, new Edit(Span.At(slash), "\\", Trust.Placeholder));
+            if (c != quote && c is '"' or '\'') {
+                diagnostics.Add("L008", source, new Span(slash, i), new($"`{c}` needs no escape inside `{quote}` delimiters") {
+                    Help = "Remove the backslash.",
+                }, new Edit(new Span(slash, slash + 1), "", Trust.Fix));
+            } else if (c != quote && c is not ('n' or 'r' or 't' or '0' or '\\')) {
+                diagnostics.Add("L004", source, new Span(slash, i), c == 'u' ? new("Invalid Unicode escape sequence") { Help = "Write a hexadecimal Unicode scalar value, such as `\\u{1B}`." }
+                    : new($"Unknown escape sequence `\\{c}`") { Note = $"Valid escapes are `\\n`, `\\r`, `\\t`, `\\0`, `\\{quote}`, `\\\\`, and `\\u{{...}}`." }, new Edit(Span.At(slash), "\\", Trust.Placeholder));
             }
             text.Append(c switch { 'n' => '\n', 'r' => '\r', 't' => '\t', '0' => '\0', _ => c });
         }
-        if (i < s.Length && s[i] == '"') {
+        if (i < s.Length && s[i] == quote) {
             i++;
+            if (letter) return Letter(source, start, ref i, text.ToString(), diagnostics, before);
+        } else if (letter) {
+            foreach (var d in diagnostics.All.Skip(before).ToArray()) diagnostics.Retract(d.Code, source, d.Span);
+            if (close < 0) close = i;
+            diagnostics.Add("L003", source, new Span(start, i), new("Missing closing quote on a letter") {
+                Help = "Close the letter with `'` on the same line.",
+            }, new Edit(Span.At(close), close == start + 2 && s[start + 1] == '\\' ? "\\'" : "'"));
+            return "";
         } else {
             // A missing opening quote could make earlier L001 or L002 errors on this line spurious.
             var line = s.LastIndexOf('\n', start) + 1;
@@ -97,6 +120,35 @@ public static class Lexer {
             diagnostics.Add("L003", source, new Span(start, i), new("Unterminated string literal") { Help = "Check both `\"` delimiters on this line." }, new Edit(Span.At(i), "\"", Trust.Suggestion));
         }
         return text.ToString();
+    }
+
+    // Number tokens keep their spelling in the source and carry a letter's decimal value separately.
+    static string Letter(Source source, int start, ref int i, string text, Diagnostics diagnostics, int before) {
+        var span = new Span(start, i);
+        var s = source.Text;
+        if (before == diagnostics.All.Count && (text.Length != 1 || text[0] > 127)) {
+            var asText = "\"" + s[(start + 1)..(i - 1)].Replace("\\'", "'").Replace("\"", "\\\"") + "\"";
+            if (text.Length != 1 && !(text.Length == 2 && char.IsSurrogatePair(text, 0))) {
+                diagnostics.Add("L010", source, span, new(text.Length == 0 ? "Empty letter" : "More than one character in a letter") {
+                    Help = "Write one ASCII character, or use double quotes for text.",
+                }, new Edit(span, asText));
+            } else {
+                diagnostics.Add("L009", source, span, new("Letter outside ASCII") {
+                    Note = "Text stores this character as more than one UTF-8 byte.",
+                    Help = $"Compare a byte slice with the text, as in `Views.equal(a = bytes, b = {asText})`.",
+                }, new Edit(span, asText, Trust.Placeholder));
+            }
+        }
+        var end = i;
+        while (i < s.Length && (char.IsAsciiLetterOrDigit(s[i]) || s[i] == '_')) i++;
+        if (i > end && before == diagnostics.All.Count) {
+            var type = Suffixes.Contains(s[end..i]) ? s[end..i] : "u8";
+            var typed = $"{type}({source.Slice(span)})";
+            diagnostics.Add("L002", source, new Span(start, i), new("A letter cannot take a type suffix") {
+                Help = $"Use a conversion, as in `{typed}`.",
+            }, new Edit(new Span(start, i), typed));
+        }
+        return before == diagnostics.All.Count && text.Length == 1 ? ((int)text[0]).ToString(CultureInfo.InvariantCulture) : "";
     }
 
     // Scan ahead to determine the closing delimiter's indentation before decoding body lines.
@@ -202,7 +254,7 @@ public static class Lexer {
         while (at > 0 && s[at - 1] is ' ') { at--; }
         var from = at;
         while (from > 0 && (char.IsAsciiLetterOrDigit(s[from - 1]) || s[from - 1] == '_')) { from--; }
-        return at > 0 && (from == at ? s[at - 1] is ')' or ']' or '"' : s[from..at] is not ("and" or "or" or "not" or "if" or "then" or "else" or "while" or "return" or "in" or "bound" or "match"));
+        return at > 0 && (from == at ? s[at - 1] is ')' or ']' or '"' or '\'' : s[from..at] is not ("and" or "or" or "not" or "if" or "then" or "else" or "while" or "return" or "in" or "bound" or "match"));
     }
 
     /// <summary>Full numeric type suffixes accepted on literals, such as <c>0.1fixed64</c> or <c>5u8</c>.</summary>
