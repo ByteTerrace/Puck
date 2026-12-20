@@ -2,7 +2,9 @@
 # First ours and the best on the Steam Machine (AMD family 25 model 124, no Zen 2), over 256 inputs. It learns them by heart, so a jump that other data
 # makes it guess wrong costs nothing there. Where new cases change a number by more than a tenth, its line says so: ours and the best, each case met once.
 # Then both on the Steam Deck (Zen 2), each case met once: the middle of 7 passes over 10,240 new cases each, counted by the processor itself, on 2026-12-20.
-# The probes are on the branch best-known, in experimental/vNext/design/best; the sizes are those named. Behind is more than a tenth and half a cycle.
+# The probes are on the branch best-known, in experimental/vNext/design/best; the sizes are those named. Behind is more than 0.9 cycles,
+# or 4 where either side guesses wrong in 2 of 100 calls or more, and only where the interval that holds the difference 99 times in 100 leaves out 0. Below that
+# the Deck's clock cannot tell two functions apart (branch deck-clock, design/clock).
 # Those of Bytes and Texts hold 4 to 10 of loop, and P384, Primes and Sorts are whole calls.
 # function                      ours     best  ours  best  the best known
 Angles.cos                      48.5        -  54.8     -  as Angles.sin
