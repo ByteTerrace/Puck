@@ -776,9 +776,12 @@ public sealed partial class Checker {
                 if (type is not null && See(from) is { } bytes) {
                     return Start(type, bytes, args[1].Value, first, Stand(s.Span, Zero(type))) ? Through(type, After(bytes.First, Vouch(bytes.At)), true) : UnknownValue;
                 }
+                if (type is null) {
+                    return UnknownValue;
+                }
                 var at = Coerce(from, Ty.Ptr, args[1].Value.Span);
                 Node(s.Span, "it reads memory");
-                return type is null || at.Type.IsUnknown ? UnknownValue : new MemoryRead(type, at);
+                return at.Type.IsUnknown ? UnknownValue : new MemoryRead(type, at);
             }
             case "store": return Bad("T022", s.Span, "store writes memory and gives no value; write it as a statement of its own", Stand(s.Span, "0"));
             case "exchange" or "add" or "swap_if": {
@@ -816,7 +819,7 @@ public sealed partial class Checker {
             case "size": {
                 var type = first.Kind == SyntaxKind.ArrayType ? Stored(first) : TypeNamed(first) is { } named ? named : BesideIn(first) is { } beside ? beside
                     : first.Kind == SyntaxKind.Name && Plains.TryGetValue(first.Text, out var plain) && plain != Ty.Host ? plain : PlaceOf(first)?.Type;
-                return type is null || type.IsBroken ? diagnostics.Any || type is not null || Unsaid(first) ? UnknownValue : Bad("T026", first.Span, "size counts the bytes of a type, or of a place in memory", Stand(first.Span, "u32"))
+                return type is null || type.IsBroken ? type is not null || Unsaid(first) ? UnknownValue : Bad("T026", first.Span, "size counts the bytes of a type, or of a place in memory", Stand(first.Span, "u32"))
                     : Constant(Ty.U64, Measure.Of(type.InMemory(), LayoutRule.State).Size);
             }
             case "address" when Lengths(first) is { } whole: {
@@ -834,12 +837,12 @@ public sealed partial class Checker {
                     Turned(first, Uses.Addresses);
                     return new SymbolAddress(imported.Name);
                 }
-                if (first.Kind != SyntaxKind.Name && (diagnostics.Any || Unsaid(first))) {
+                if (first.Kind != SyntaxKind.Name && Unsaid(first)) {
                     return UnknownValue;  // the place rests on something already refused
                 }
                 var symbol = first.Kind == SyntaxKind.Name ? first.Text : "";
                 if (functions.TryGetValue(symbol, out var g)) {
-                    if (g.Parameters.Any(p => AbiOf(p.Type) is null) || g.Result != Ty.None && AbiOf(g.Result) is null) {
+                    if (g.Parameters.Any(p => !p.Type.IsBroken && AbiOf(p.Type) is null) || g.Result != Ty.None && !g.Result.IsBroken && AbiOf(g.Result) is null) {
                         return Bad("T012", first.Span, "a function called by address passes scalars only; pass a pointer for an aggregate", Stand(s.Span, "null"));
                     }
                 } else if (ResolveTable(symbol, first.Span) is null && !module.Cells.Contains(symbol)) {

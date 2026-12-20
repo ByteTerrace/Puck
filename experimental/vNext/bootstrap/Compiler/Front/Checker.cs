@@ -122,7 +122,21 @@ public sealed partial class Checker {
 
     /// <summary>The places that something refused, here or in a module this one imports, left without a meaning.</summary>
     readonly List<Span> untold = [];
-    bool Untold(Span of) => untold.Count > 0 && untold.Any(u => of.Start <= u.Start && u.End <= of.End);
+    bool Untold(Span of) => untold.Any(u => of.Start <= u.Start && u.End <= of.End)
+        || (locals.Values.Where(v => v.Type.IsBroken).Select(v => v.Name)).Concat(constantValues.Where(c => c.Value is { Type.IsUnknown: true }).Select(c => c.Key))
+            .Concat(module.Fields.Where(f => f.Variable.Type.IsBroken).Select(f => f.Variable.Name)).Concat(module.Imports.Where(broken.Contains)).Any(n => Names(of, n));
+
+    /// <summary>Whether a name stands in a piece of the source.</summary>
+    bool Names(Span of, string name) {
+        for (var at = of.Start; (at = source.Text.IndexOf(name, at, of.End - at, StringComparison.Ordinal)) >= 0; at++) {
+            if (!Part(at - 1) && !Part(at + name.Length)) {
+                return true;
+            }
+        }
+        return false;
+        bool Part(int at) => at >= 0 && at < source.Text.Length && (char.IsAsciiLetterOrDigit(source.Text[at]) || source.Text[at] == '_');
+    }
+
     Ty Untold(Ty type, Span at) {
         if (type.IsBroken) untold.Add(at);
         return type;
@@ -133,26 +147,29 @@ public sealed partial class Checker {
     /// that is, and of a range nothing where a variable in it is in doubt.
     /// </summary>
     void Error(string code, Span span, string problem, params Edit[] fix) {
-        if (code is not ("T018" or "T033" or "N002" or "N003") && Untold(span) || code[0] == 'R' && Doubtful(span)) {
+        if (code is not ("T018" or "T033" or "N002" or "N003") && Untold(span) || code[0] == 'R' && Doubtful(Span.Between(Span.At(Math.Min(statementStart ?? span.Start, span.Start)), span)) || Lost(code, span)) {
             return;
         }
         untold.Add(span);
         diagnostics.Add(code, source, span, problem, fix);
     }
 
-    bool Doubtful(Span of) => flow.InDoubt.Any(v => {
-        for (var at = of.Start; (at = source.Text.IndexOf(v.Name, at, of.End - at, StringComparison.Ordinal)) >= 0; at++) {
-            if (!Part(at - 1) && !Part(at + v.Name.Length)) {
-                return true;
-            }
-        }
-        return false;
-        bool Part(int at) => at >= 0 && at < source.Text.Length && (char.IsAsciiLetterOrDigit(source.Text[at]) || source.Text[at] == '_');
-    });
+    /// <summary>
+    /// Whether the parser lost its way there, or where a name may be declared that is missing here. What such an item declares has no meaning either.
+    /// </summary>
+    bool Lost(string code, Span span) => tree.Lost.Count > 0 && (tree.Lost.Any(l => l.Start <= span.End && span.Start <= l.End || code[0] is 'N' or 'D' && Names(l, source.Slice(span))
+        || code == "A007" && current.Syntax.Span is var whole && whole.Start <= l.Start && l.Start < whole.End)
+        || (headless ??= [.. Headless()]).Any(n => Names(span, n)));
+    HashSet<string>? headless;
+    IEnumerable<string> Headless() => module.Syntax.Nodes.Where(n => n.Declared is not null && new Span(n.Span.Start, n.Child(SyntaxKind.Block)?.Span.Start ?? n.Span.End) is var head && tree.Lost.Any(l => l.Start < head.End && head.Start < l.End))
+        .Select(n => n.TextOf(n.Declared!.Value));
+    Tree tree => module.Syntax.Tree;
+
+    bool Doubtful(Span of) => flow.InDoubt.Any(v => Names(of, v.Name));
 
     /// <summary>Where a statement or a condition has something untold in it, what is known of its variables may be less than it would be.</summary>
     void Doubt(Syntax s) {
-        if (untold.Count == 0) {
+        if (untold.Count == 0 && broken.Count == 0) {
             return;
         }
         var of = new HashSet<Variable>();
@@ -497,6 +514,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         }
         var (number, full) = (new Ty.Plain(whole), Range.Of(whole));
         var holders = new Dictionary<BigInteger, string>();
+        BigInteger? clash = null;
         var (values, gone) = (new List<Ty.Value>(), new List<Ty.Value>());
         BigInteger Free() {
             // A set's next name is its next bit.
@@ -523,7 +541,10 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
                 if (ConstantExpression(at, number, $"the number of '{text}'") is Literal { Type.IsUnknown: false } l) {
                     stated = l.Range.Low;
                     if (holders.TryGetValue(l.Range.Low, out var other)) {
-                        Error("T028", at.Span, $"'{other}' has the number {l.Range.Low} already, and each name has its own", Stand(at.Span, $"{Free()}"));
+                        // One number too many moves all that follow it.
+                        var follows = clash == l.Range.Low - 1;
+                        clash = l.Range.Low;
+                        if (!follows) Error("T028", at.Span, $"'{other}' has the number {l.Range.Low} already, and each name has its own", Stand(at.Span, $"{Free()}"));
                         stated = null;
                     }
                 }
@@ -666,7 +687,6 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
             return door;
         }
         if (broken.Contains(name) && ImportsOf(module.Syntax).Any(i => i.Name == name)) {
-            untold.Add(span);
             return null;
         }
         if (doors.Has(name) && name != module.Name && !declared.ContainsKey(name)) {
@@ -1530,11 +1550,11 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         if (f.Effect == Effect.Gpu && f.OutsideGpu is null || f.Of is not null) {
             return;
         }
-        foreach (var p in f.Parameters.Where(p => !p.Type.IsUnknown && Crossing(p.Type) is null)) {
-            Error("T017", p.Span, $"'{f.Name}' is exported, and {p.Type} does not cross a module boundary; {(p.Type is Ty.Record ? "take a reference to it, or its parts" : "pass its parts")}", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
+        foreach (var p in f.Parameters.Where(p => !p.Type.IsBroken && Crossing(p.Type) is null)) {
+            Error("T017", p.Span, $"{FunctionSymbol.Said(f.Name)} is exported, and {p.Type} does not cross a module boundary; {(p.Type is Ty.Record ? "take a reference to it, or its parts" : "pass its parts")}", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
         }
-        if (f.Result != Ty.None && !f.Result.IsUnknown && Crossing(f.Result) is null) {
-            Error("T017", ResultNode(f.Syntax)!.Value.Span, $"'{f.Name}' is exported, and {f.Result} does not cross a module boundary; return a number, vector or view, or keep the function inside the module", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
+        if (f.Result != Ty.None && !f.Result.IsBroken && Crossing(f.Result) is null) {
+            Error("T017", ResultNode(f.Syntax)!.Value.Span, $"{FunctionSymbol.Said(f.Name)} is exported, and {f.Result} does not cross a module boundary; return a number, vector or view, or keep the function inside the module", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
         }
     }
 }

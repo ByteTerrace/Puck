@@ -543,6 +543,11 @@ public sealed partial class Checker {
                     : $"{value.Type} gives {count} values and there are {names.Count} names; use _ to skip a value",
                     count > names.Count ? Insert(group.Span.End - 1, string.Concat(Enumerable.Repeat(", _", count - names.Count))) : Stand(group.Span, names[0].Text));
             }
+            foreach (var n in names.Where(n => n.Text is not ("_" or ""))) {
+                var refused = new Variable(n.Text, Ty.Unknown, VariableKind.Local, n.Span) { Mutable = s.Kind == SyntaxKind.Var };
+                Introduce(refused);
+                mine.Add(refused);
+            }
             return;
         }
         // Save even an entirely discarded result: the call may write through a view.
@@ -1347,7 +1352,11 @@ public sealed partial class Checker {
             var args = ArgumentsOf(call);
             var type = MemoryType(args[0].Value);
             var at = Storing(call.Span, () => Bind(args[1].Value, where == Where.Tick ? new Ty.View(Byte, true) : Ty.Ptr));
-            if (type is not null && See(at) is { } bytes) {
+            if (type is null) {
+                Bind(args[2].Value, null);
+                return null;
+            }
+            if (See(at) is { } bytes) {
                 if (!bytes.Type.Writes) {
                     Error("N011", args[1].Value.Span, $"{bytes.Type} only reads; take &[u8] to write", Stand(call.Span, ""));
                     return null;
@@ -1497,6 +1506,7 @@ public sealed partial class Checker {
             }
             if (p.Nodes[0].Text is not ("vertex_index" or "instance_index")) {
                 Error("N005", p.Nodes[0].Span, $"a vertex takes vertex_index or instance_index, not '{p.Nodes[0].Text}'", Replace(p.Nodes[0].Span, "vertex_index"));
+                f.Parameters.Add(new Variable(p.TextOf(n), Ty.Unknown, VariableKind.Parameter, n.Span, 0));
                 continue;
             }
             f.Parameters.Add(new Variable(p.TextOf(n), Ty.I32, VariableKind.Parameter, n.Span, p.Nodes[0].Text == "vertex_index" ? 0 : 1));

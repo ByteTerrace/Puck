@@ -449,7 +449,7 @@ public sealed partial class Checker {
         var type = args[0].Value;
         var writes = type.Kind == SyntaxKind.Unary && type.Nodes.Count > 0;
         if (Made(writes ? type.Nodes[0] : type) is not (var element, null)) {
-            return diagnostics.Any ? UnknownValue : Bad("T001", type.Span, "claim names what lies at an address as a view, [T] or &[T], and then says how many", Replace(type.Span, "[u8]"));
+            return Bad("T001", type.Span, "claim names what lies at an address as a view, [T] or &[T], and then says how many", Replace(type.Span, "[u8]"));
         }
         Node(s.Span, "it says what lies at an address");
         var at = Unwrapped(() => Coerce(Bind(args[1].Value, Ty.Ptr), Ty.Ptr, args[1].Value.Span));
@@ -471,7 +471,7 @@ public sealed partial class Checker {
         var element = (Ty?)named;
         if (named is null) {
             if (Made(first) is not (var made, { } written)) {
-                return diagnostics.Any ? UnknownValue : Bad("T016", first.Span, "a buffer says how many it holds, [T; 64]", Stand(first.Span, first.Text.Replace("]", "; 64]", StringComparison.Ordinal)));
+                return Bad("T016", first.Span, "a buffer says how many it holds, [T; 64]", Stand(first.Span, first.Text.Replace("]", "; 64]", StringComparison.Ordinal)));
             }
             if (Whole(written, "a buffer's length") is not { } n) {
                 return UnknownValue;

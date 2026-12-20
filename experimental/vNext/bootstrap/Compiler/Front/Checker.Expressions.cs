@@ -273,6 +273,9 @@ public sealed partial class Checker {
         ? s.Nodes.SelectMany(Factors) : [s];
 
     Expr Number(Syntax s, Ty? want, bool negative, string? told = null) {
+        if (want is { IsUnknown: true }) {
+            return UnknownValue;
+        }
         var written = told ?? s.Text;
         var digitsEnd = Lexer.DigitsOf(written);
         var (text, said) = (written[..digitsEnd], Plains.GetValueOrDefault(written[digitsEnd..]));
@@ -961,7 +964,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Whether what should be a place or a type rests on something refused, here or in the module it is of: that is told once.</summary>
-    bool Unsaid(Syntax s) => s.Kind == SyntaxKind.Name ? locals.TryGetValue(s.Text, out var v) && v.Type.IsUnknown : Unwrapped(() => BindPlace(s, null)).Type.IsUnknown;
+    bool Unsaid(Syntax s) => s.Kind == SyntaxKind.Name && (declared.ContainsKey(s.Text) || Find(s.Text) is not null) ? locals.TryGetValue(s.Text, out var v) && v.Type.IsUnknown : Unwrapped(() => BindPlace(s, null)).Type.IsUnknown;
 
     T Unwrapped<T>(Func<T> bind) => WithWrapping(false, bind);
     T WithWrapping<T>(bool wrap, Func<T> bind) {
@@ -1029,7 +1032,7 @@ public sealed partial class Checker {
             if (IsOwnState(s)) {
                 return Bad("T036", s.Span, "&state is this module's own state, given to a function that takes &State", Stand(s.Span, "0"));
             }
-            return Unsaid(inner) || diagnostics.Any ? UnknownValue : Bad("T026", s.Span, "'&' refers to a struct in memory: a reference, one of its struct members, or a struct over an address", Stand(s.Span, inner.Text));
+            return Unsaid(inner) ? UnknownValue : Bad("T026", s.Span, "'&' refers to a struct in memory: a reference, one of its struct members, or a struct over an address", Stand(s.Span, inner.Text));
         }
         if (op.Kind == TokenKind.Minus && inner.Kind == SyntaxKind.Number) {
             return Number(inner, want, true);

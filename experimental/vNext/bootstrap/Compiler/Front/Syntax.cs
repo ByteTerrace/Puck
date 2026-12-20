@@ -25,6 +25,8 @@ public sealed class Tree(Source source, Token[] tokens) {
     internal readonly List<int> Children = [];
 
     public Source Source { get; } = source;
+    /// <summary>Where the parser lost its way, each from the statement or the item that a syntax error is in to the place where it went on surely.</summary>
+    internal readonly List<Span> Lost = [];
     public IReadOnlyList<Token> Tokens => tokens;
     internal Token TokenAt(int i) => tokens[i];
     public Syntax Root => new(this, Nodes.Count - 1);
