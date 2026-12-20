@@ -12,12 +12,17 @@ namespace Puck.Compiler;
 /// <see cref="Cost"/> models mispredictions on data-dependent branches.
 /// </remarks>
 public static class Prices {
-    /// <summary>Estimated nanoseconds per call plus a rate per element fitted at 100 and 200 iterations for unknown loops.</summary>
-    readonly record struct Time(double Call, double Each) {
-        public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Call:0.0}") + (Each > 0 ? string.Create(CultureInfo.InvariantCulture, $" + {Each:0.0} each") : "");
-        /// <summary>Total ns at <paramref name="elements"/> elements, used for comparisons.</summary>
-        public double For(int elements) => Call + elements * Each;
-        public static Time Of(string text) => text.Split(" + ") is var parts ? new(Number(parts[0]), parts.Length > 1 ? Number(parts[1][..^" each".Length]) : 0) : default;
+    /// <summary>Estimated nanoseconds per call plus a rate per element fitted at 100 and 200 iterations for unknown loops, or per turn fitted at 10 and 20 for a
+    /// loop that only the data ends (<see cref="Cost.Turns"/>).</summary>
+    readonly record struct Time(double Call, double Each, bool Turned = false) {
+        const string Element = " each", Turn = " a turn";
+        public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Call:0.0}") + (Each > 0 ? string.Create(CultureInfo.InvariantCulture, $" + {Each:0.0}{(Turned ? Turn : Element)}") : "");
+        /// <summary>Total ns at <paramref name="elements"/> elements or turns, used for comparisons.</summary>
+        public double For(int elements) => Call + (Turned ? Turns : elements) * Each;
+        /// <summary>Turns at which a price per turn is compared: no count is known without cases, and 10 is near what small numbers take.</summary>
+        const int Turns = 10;
+        public static Time Of(string text) => text.Split(" + ") is var parts ? parts.Length == 1 ? new(Number(parts[0]), 0)
+            : parts[1].EndsWith(Turn, StringComparison.Ordinal) ? new(Number(parts[0]), Number(parts[1][..^Turn.Length]), true) : new(Number(parts[0]), Number(parts[1][..^Element.Length])) : default;
         static double Number(string text) => double.Parse(text, CultureInfo.InvariantCulture);
     }
 
@@ -72,20 +77,27 @@ public static class Prices {
     static double Nanoseconds(ulong picoseconds) => picoseconds == ulong.MaxValue ? double.PositiveInfinity : picoseconds / 1e3;
 
     static Price Of(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.MachineCode code, string function) {
-        (double Time, bool IsUnknown) Run(bool longest, ulong? elements) {
+        (double Time, bool IsUnknown, bool IsTurned) Run(bool longest, ulong? elements, double? turns = null) {
             var costs = new Dictionary<string, Cost>(StringComparer.Ordinal);
-            Cost Of(ModuleProduct m) => costs.TryGetValue(m.Name, out var c) ? c : costs[m.Name] = new(m.Machine!) { Elements = elements, Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
-            var cost = costs[module.Name] = new(code) { Elements = elements, Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
-            return (Nanoseconds(cost.Time(function, longest)), cost.IsUnknown);
+            Cost Of(ModuleProduct m) => costs.TryGetValue(m.Name, out var c) ? c : costs[m.Name] = new(m.Machine!) { Elements = elements, Turns = turns, Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
+            var cost = costs[module.Name] = new(code) { Elements = elements, Turns = turns, Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
+            return (Nanoseconds(cost.Time(function, longest)), cost.IsUnknown || costs.Values.Any(c => c.IsUnknown), costs.Values.Any(c => c.IsTurned));
         }
         Time Of(bool longest) {
-            if (Run(longest, null) is { IsUnknown: false } known) return new(known.Time, 0);
-            var (hundred, two) = (Run(longest, 100).Time, Run(longest, 200).Time);
-            var each = (two - hundred) / 100;
-            return new(Math.Max(0, hundred - 100 * each), each);
+            var once = Run(longest, null);
+            if (once is { IsUnknown: false, IsTurned: false }) return new(once.Time, 0);
+            if (once.IsUnknown) {
+                var (hundred, two) = (Run(longest, 100).Time, Run(longest, 200).Time);
+                var each = (two - hundred) / 100;
+                return new(Math.Max(0, hundred - 100 * each), each);
+            }
+            // Only the data ends a loop: no count is known without cases, so the board gives the time of a turn.
+            var (ten, twenty) = (Run(longest, null, 10).Time, Run(longest, null, 20).Time);
+            var turn = (twenty - ten) / 10;
+            return new(Math.Max(0, ten - 10 * turn), turn, true);
         }
         var (usual, longest) = (Of(false), Of(true));
-        // Scheduling can save a cycle or two, so clamp call and per-element times separately.
-        return new(usual, new(Math.Max(usual.Call, longest.Call), Math.Max(usual.Each, longest.Each)));
+        // Scheduling can save a cycle or two, so clamp call and per-element times separately. A count of turns is the usual estimate's alone: the longest takes the limit.
+        return new(usual, usual.Turned ? longest : new(Math.Max(usual.Call, longest.Call), Math.Max(usual.Each, longest.Each)));
     }
 }

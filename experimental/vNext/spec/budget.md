@@ -30,13 +30,16 @@ Node plans set `cpu`, `gpu`, `bake`, needs and `targets` to zero. An entry’s
 **Tick time.** The plan uses the [longest estimate](../bootstrap/Compiler/Products/Cost.cs),
 including rare paths and full-width quotients. The usual estimate skips
 rare paths and uses typical quotient widths. Both follow plan bindings
-and the caller’s view length or iteration limit. Foreign and indirect
-calls count for the call alone.
+and the caller’s view length or iteration limit. A loop that only the data
+ends, as Stein's in `Wholes.gcd`, has no count without cases: the usual
+estimate charges one wrong guess at its end, and `puckc prices` gives the
+time of a turn beside that of the call. Foreign and indirect calls count
+for the call alone.
 
 The [Deck model](../bootstrap/Compiler/X64/Zen2.cs) assumes L1 hits and
 correct predictions, then adds 30% of the extra cycles for mispredicting
 all unresolved [`guessed` branches](pir.md#3-instructions-and-the-text-form)
-except loop exits. It charges 2/7 ns per cycle and saturates at `u64.MAX`.
+except loop exits that a count decides. It charges 2/7 ns per cycle and saturates at `u64.MAX`.
 
 `puckc prices` compares usual times with [prices.txt](prices.txt) and
 lists changes to the longest alone separately. Only the landing updates

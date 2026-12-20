@@ -430,6 +430,9 @@ public sealed class Zen2 {
         }
     }
 
+    /// <summary>Stalls dispatch until <c>Again</c> cycles after the last branch resolves: a guess that was wrong, whether fooled or not.</summary>
+    public void Missed() => Held(judged + Again, 0);
+
     /// <summary>Advances dispatch by one cycle if a previous branch was taken this cycle.</summary>
     public void Taken() {
         if (now == taken) {
