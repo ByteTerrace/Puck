@@ -117,6 +117,7 @@ public sealed partial class Checker {
     internal static Edit SuggestMigration(ModuleSymbol symbol, LayoutDescriptor previous) {
         var after = symbol.Tick?.Syntax ?? symbol.Syntax.Child(SyntaxKind.State)!.Value;
         IEnumerable<string> InPlace(Ty to, Ty from, string target, string read, int depth) {
+            if (Same(from, to)) yield break;
             if (to is Ty.Array a && from is Ty.Array b) {
                 var i = depth == 0 ? "i" : $"i{depth}";
                 foreach (var line in InPlace(a.Element, b.Element, $"{target}[{i}]", $"{read}[{i}]", depth + 1))
