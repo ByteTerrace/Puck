@@ -33,6 +33,9 @@ public sealed class Session(Shelf? shelf = null) {
     /// <summary>Optional subdivision count for range proofs (used by laws; 1 also leaves out the polynomial rule of <c>spec/lang.md §4</c>).</summary>
     public int? Pieces { get; init; }
 
+    /// <summary>Checks under the wider rule on exact width that is planned. Used by laws only.</summary>
+    public bool Wider { get; init; }
+
     /// <summary>Minimum module cache capacity. Allow twice the current module count to accommodate successive edits.</summary>
     const int MostBuilt = 64;
     /// <summary>Most edits tried one by one for each source.</summary>
@@ -89,6 +92,7 @@ public sealed class Session(Shelf? shelf = null) {
 
     Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages, bool checking) {
         Formula.Asked.Value = Pieces;
+        Checker.Planned.Value = Wider;
         stages ??= new Stages();
         var errors = new Diagnostics();
         var words = new Diagnostics { Rewritten = rewritten };

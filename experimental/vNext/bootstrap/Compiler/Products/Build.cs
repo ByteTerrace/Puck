@@ -239,8 +239,8 @@ public static class Builder {
             symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw) {
             Numbers = NumbersOf(symbol),
             // Emit generics in source and language-type order regardless of call order.
-            Generics = symbol.Functions.Where(f => f.Of is { Syntax.Exported: true }).GroupBy(f => f.Of!).OrderBy(g => g.Key.Syntax.First).Select(g => new InterfaceGeneric(g.Key.Name, g.Key.Type,
-                g.OrderBy(f => g.Key.Kinds.ToList().IndexOf(f.Chosen!.Value.Kind)).Select(f => (f.Chosen!.Value.Kind, Shown(f, Signature.Of([], [])))).ToArray())).ToArray(),
+            Generics = symbol.Functions.Where(f => f.Of is { Syntax.Exported: true }).GroupBy(f => f.Of!).OrderBy(g => g.Key.Syntax.First).Select(g => new InterfaceGeneric(g.Key.Name, g.Key.Type, g.Key.Span,
+                g.Select(f => (Choice: new Choice(f.Chosen!.Value.Kind, f.Chosen.Value.Lanes), Of: f)).OrderBy(f => g.Key.Choices.ToList().IndexOf(f.Choice)).Select(f => (f.Choice, Shown(f.Of, Signature.Of([], [])))).ToArray())).ToArray(),
         };
 
         InterfaceExport Shown(FunctionSymbol f, Signature signature) => new(f.Name, signature, f.Parameters.Select(p => symbol.Outward(p.Type)).ToArray(), symbol.Outward(f.Result), f.Effect) {

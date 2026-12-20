@@ -71,7 +71,7 @@ changes its type. Written as a value, `Box(least = ...)` takes its lanes from it
 ## How it is built
 
 1. Built: `sum`, `all` and `any` for plain vectors, in ticks and shaders. `Boxes` and `Vectors` use them.
-2. `TxN` in functions. `Vectors` becomes 9 functions.
+2. Built: `TxN` in functions. `Vectors` has 9 functions.
 3. Structs with lanes. `Boxes` and `Springs` become one of each.
 
 The law on formulas draws `sum` beside the lanes written out, and `TxN` beside each number of lanes. Planted once: `sum` that rounds each product.

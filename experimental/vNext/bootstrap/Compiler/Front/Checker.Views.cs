@@ -181,7 +181,7 @@ public sealed partial class Checker {
             }
             return answer;
         }
-        if (ahead is null || e.Exact is not null || e.Eager || e.Type.IsUnknown || e.Type == Ty.None || e.Type.InPlace || failing is null && Still(e)) {
+        if (ahead is null || e.Exact is not null || lanesLater && e is Operate { Type.Pir.IsInt: true } || e.Eager || e.Type.IsUnknown || e.Type == Ty.None || e.Type.InPlace || failing is null && Still(e)) {
             return e;
         }
         var (kept, read) = Keep(e);
@@ -271,12 +271,13 @@ public sealed partial class Checker {
         if (Linear(a) is var (x, p) && Linear(b) is var (y, q)) {
             return flow.Apart(x, y) is { } known ? known.IsEmpty ? known : new(known.Low + p - q, known.High + p - q) : Range.Any;
         }
-        if (a.Type != b.Type || a.Type.Pir is not { } t) {
+        // A single number beside a vector stands for each lane.
+        if (a.Type.Pir is not { } t || b.Type.Pir is not { } u || t.Element != u.Element || t.IsVector && u.IsVector && t.Lanes != u.Lanes) {
             return Range.Any;
         }
         var all = Range.Nothing;
-        for (var i = 0; i < t.Lanes; i++) {
-            if (TermOf(a, t.IsVector ? i : -1) is not { } one || TermOf(b, t.IsVector ? i : -1) is not { } two || flow.Apart(one, two) is not { } here) {
+        for (var i = 0; i < Math.Max(t.Lanes, u.Lanes); i++) {
+            if (TermOf(a, t.IsVector ? i : -1) is not { } one || TermOf(b, u.IsVector ? i : -1) is not { } two || flow.Apart(one, two) is not { } here) {
                 return Range.Any;
             }
             all = all.Join(here);
