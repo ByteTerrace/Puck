@@ -45,8 +45,11 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
 
     public static Formula Stored(Expr e) {
         var scale = Fixed.Scale(e.Type.Pir!.Kind);
-        return e is Literal { Lanes.Count: 1 } ? Number(e.Range.Low, scale)
-            : new(Form.Read, new(1, scale), e.Range, 1, e);
+        if (e is Literal l) {
+            var lane = e.Type.Pir.Element;
+            return Pack([.. l.Lanes.Select(x => Number(Literals.Value(lane, x), scale))]);
+        }
+        return new(Form.Read, new(1, scale), e.Range, 1, e);
     }
     public static Formula Of(Expr e) => e.Exact ?? Stored(e);
     public Formula A => Parts[0];
@@ -64,7 +67,22 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
         return new(End(Bounds.Low), End(Bounds.High), Bounds.ExcludesZero && End(1) != 0);
     }
 
+    // A constant vector contributes a separate coefficient in each lane and no
+    // variable factors. Flatten nested constructors before broadcasting a scalar.
+    public Formula[] Numbers => Op == Form.Vector ? Parts : [this];
+    static Formula Pack(Formula[] lanes) => lanes.Length == 1 ? lanes[0] : Join(null, lanes);
+    public Formula Reciprocal() => Pack([.. Numbers.Select(p => Number(p.Bounds.Low * p.Unit.D, p.Unit.N))]);
+
     public static Formula Binary(Arith op, Formula a, Formula b, bool square = false) {
+        if (a.Degree == 0 && b.Degree == 0) {
+            var (x, y) = (a.Numbers, b.Numbers);
+            return Pack([.. Enumerable.Range(0, Math.Max(x.Length, y.Length)).Select(i => {
+                var (p, q) = (x[i % x.Length], y[i % y.Length]);
+                if (op == Arith.Mul) return Number(p.Bounds.Low * q.Bounds.Low * p.Unit.N * q.Unit.N, p.Unit.D * q.Unit.D);
+                var unit = p.With(q);
+                return Number(Range.Arith(op, p.At(unit), q.At(unit)).Low * unit.N, unit.D);
+            })]);
+        }
         if (op == Arith.Mul) {
             var product = Range.Arith(op, a.Bounds, b.Bounds);
             if (square && product.Low < 0) product = product with { Low = 0 };
@@ -76,6 +94,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
     }
 
     public Formula Unary(bool abs) {
+        if (Degree == 0) return Pack([.. Numbers.Select(p => Number((abs ? BigInteger.Abs(p.Bounds.Low) : -p.Bounds.Low) * p.Unit.N, p.Unit.D))]);
         var (l, h) = (Bounds.Low, Bounds.High);
         var result = abs ? new Range(BigInteger.Max(0, BigInteger.Max(l, -h)), BigInteger.Max(-l, h), Bounds.ExcludesZero)
             : new Range(-h, -l, Bounds.ExcludesZero);
@@ -83,9 +102,11 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
     }
 
     public static Formula Join(Expr? condition, params Formula[] parts) {
+        var degree = Math.Max(condition is null ? 0 : 1, parts.Max(p => p.Degree));
+        if (degree == 0) parts = [.. parts.SelectMany(p => p.Numbers)];
         var step = parts.Where(p => !p.Zero).Select(p => p.Unit).DefaultIfEmpty(new Step(1, 1)).Aggregate((a, b) => a.Common(b));
         var bounds = parts.Select(p => p.At(step)).Aggregate((a, b) => a.Join(b));
-        return new(condition is null ? Form.Vector : Form.If, step, bounds, Math.Max(1, parts.Max(p => p.Degree)), condition, parts);
+        return new(condition is null ? Form.Vector : Form.If, step, bounds, degree, condition, parts);
     }
 
     public static int Width(Range r) => (int)Math.Max(r.Low.GetBitLength(), r.High.GetBitLength()) + 1;
@@ -124,10 +145,9 @@ public sealed partial class Checker {
         var t = expression.Type.Pir!;
         var scale = Fixed.Scale(t.Kind);
         if (plan.EndBits(plan.To(scale)) > 192) return NamePart(part, type, "this formula needs more than 192 bits");
-        if (plan.Degree == 0 && !t.IsVector) {
-            plan = Formula.Number(plan.Bounds.Low * plan.Unit.N, plan.Unit.D);
-            var n = plan.Rounded(scale).Saturate(Range.Of(t)).Low;
-            return Constant(expression.Type, n) with { Exact = plan };
+        if (plan.Degree == 0) {
+            var values = plan.Numbers.Select(p => (long)p.Rounded(scale).Saturate(Range.Of(t.Element)).Low);
+            return Fixeds(expression.Type, values) with { Exact = plan };
         }
         return expression with { Exact = plan, Range = plan.Rounded(scale).Saturate(Range.Of(t.Element)) };
     }
@@ -150,7 +170,7 @@ public sealed partial class Checker {
                            select new Step(step.N, step.D * BigInteger.Abs(d)).Round(n * d.Sign);
                 return value with { Range = new Range(ends.Min(), ends.Max()).Saturate(full) };
             }
-            plan = Formula.Binary(Arith.Mul, x, Formula.Number(y.Bounds.Low * y.Unit.D, y.Unit.N));
+            plan = Formula.Binary(Arith.Mul, x, y.Reciprocal());
         } else {
             if (op == Arith.Mul && x.Degree != 0 && y.Degree != 0) {
                 if (x.Degree == 2) x = Formula.Stored(a);

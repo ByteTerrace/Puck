@@ -399,7 +399,8 @@ public sealed partial class Checker {
                 if (name == "wrap" && value.Type.Pir?.Kind == Kind.Unit64) {
                     if (LongNumber(value) is { } error) return error;
                     if (value.Exact is not { } plan) return value;
-                    if (value is Literal) return Constant(value.Type, (long)(ulong)(plan.Rounded(Formats.Fixed.Scale(Kind.Unit64)).Low & ulong.MaxValue));
+                    if (value is Literal) return Fixeds(value.Type, plan.Numbers.Select(p =>
+                        (long)(ulong)(p.Rounded(Formats.Fixed.Scale(Kind.Unit64)).Low & ulong.MaxValue)));
                     return new Cast(value.Type, ConvertOp.Wrap, value);
                 }
                 var allowed = name == "wrap" ? "whole numbers or unit64" : "whole numbers";
