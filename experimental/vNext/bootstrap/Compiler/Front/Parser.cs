@@ -40,6 +40,9 @@ public sealed class Parser {
         this.source = source;
         this.diagnostics = diagnostics;
         tokens = Lexer.Scan(source, diagnostics);
+        foreach (var d in diagnostics.All) {
+            if (d.Source == source && d.Code is "L001" or "L002" or "L003") wrong.Add(d.Span.Start);
+        }
         tree = new Tree(source, tokens);
         lostFrom = -1;
     }
@@ -97,7 +100,7 @@ public sealed class Parser {
 
     TokenKind Kind => tokens[at].Kind;
     TokenKind KindAt(int ahead) => at + ahead < tokens.Length ? tokens[at + ahead].Kind : TokenKind.End;
-    string Word => tokens[at].Kind == TokenKind.Name ? source.Slice(tokens[at].Span) : "";
+    string Word => tokens[at].Kind != TokenKind.Name ? "" : tree.Meant.Count > 0 && tree.Meant.TryGetValue(tokens[at].Start, out var meant) ? meant : source.Slice(tokens[at].Span);
     bool Is(string word) => Word == word;
     /// <summary>A module, interface, world or node begins here, so whatever is open has ended.</summary>
     bool StartsRaw => Is("raw") && KindAt(1) == TokenKind.Name && source.Slice(tokens[at + 1].Span) == "module";
@@ -105,7 +108,67 @@ public sealed class Parser {
 
     int Mark() => pending.Count;
 
+    /// <summary>Where the tokens begin that the lexer has refused.</summary>
+    readonly HashSet<int> wrong = [];
+
+    /// <summary>The token where what is being read begins to be in question: that of its statement, or of the line that the statement stands in.</summary>
+    int Questioned() {
+        // A line that stands further in goes on from the one before it. Within a line only what the block has that is open there is in question.
+        var first = unit;
+        while (first > item && !(BeginsLine(first) && Column(first) <= column) && (BeginsLine(unit) || tokens[first - 1].Kind != TokenKind.OpenBrace)) {
+            first--;
+        }
+        return first;
+    }
+
+    /// <summary>Whether the lexer has refused something in what is being read, or behind it in the line: what does not fit there is that mistake.</summary>
+    bool Wrong(int first) {
+        if (wrong.Count == 0) {
+            return false;
+        }
+        for (var i = first; i < tokens.Length && (i <= at || !BeginsLine(i)); i++) {
+            if (wrong.Contains(tokens[i].Start)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void Lose(int first) => (lostUnit, hushed, lostFrom) = (unit, 0, tokens[first].Start);
+
+    bool Again(int i) => i > 0 && i < tokens.Length && tokens[i].Kind == tokens[i - 1].Kind && !BeginsLine(i) && source.Slice(tokens[i].Span) == source.Slice(tokens[i - 1].Span);
+
+    /// <summary>Passes over the token here, which is there twice. It becomes a part of what is open, which has the parts that it would have without it.</summary>
+    void Drop() {
+        Tell("S002", tokens[at].Span, $"{Found} is written twice", new Edit(tokens[at].Span, ""));
+        Take();
+    }
+
+    /// <summary>Where a word of the language is written twice, passes over the first.</summary>
+    void Once() {
+        if (Kind == TokenKind.Name && Again(at + 1) && KindAt(2) != TokenKind.End && !BeginsLine(at + 2) && KindAt(2) is TokenKind.Name or TokenKind.OpenBrace or TokenKind.OpenParen or TokenKind.Number) {
+            Drop();
+            unit = at;
+        }
+    }
+
+    /// <summary>A misspelt word where only some can stand: told once, and read as the nearest of them.</summary>
+    bool Slip(string expected, params string[] words) {
+        if (Kind != TokenKind.Name || Nearest.To(Word, words) is not { } near) {
+            return false;
+        }
+        if (near != Word) {
+            Tell("S004", tokens[at].Span, $"expected {expected} but found {Found}; did you mean '{near}'?", new Edit(tokens[at].Span, near));
+            tree.Meant[tokens[at].Start] = near;
+        }
+        return true;
+    }
+
     void Take() {
+        // What the lexer could not read says nothing of what stands beside it.
+        if (wrong.Count > 0 && !Lost && (Kind == TokenKind.Unknown || Kind == TokenKind.String) && wrong.Contains(tokens[at].Start)) {
+            Lose(Questioned());
+        }
         if (Kind != TokenKind.End) {
             pending.Add(at++);
         }
@@ -158,13 +221,11 @@ public sealed class Parser {
             hushed++;
             return;
         }
-        diagnostics.Add(code, source, span, problem, fix);
-        // A line that stands further in goes on from the one before it. Within a line only what the block has that is open there is in question.
-        var first = unit;
-        while (first > item && !(BeginsLine(first) && Column(first) <= column) && (BeginsLine(unit) || tokens[first - 1].Kind != TokenKind.OpenBrace)) {
-            first--;
+        var first = Questioned();
+        if (!Wrong(first)) {
+            diagnostics.Add(code, source, span, problem, fix);
         }
-        (lostUnit, hushed, lostFrom) = (unit, 0, tokens[first].Start);
+        Lose(first);
     }
 
     string Found => Kind == TokenKind.End ? "the end of the file" : $"'{source.Slice(tokens[at].Span)}'";
@@ -188,6 +249,11 @@ public sealed class Parser {
             return true;
         }
         // One stray token before the expected one: delete it.
+        if (KindAt(1) == kind && Again(at) && Kind is not (TokenKind.Name or TokenKind.Number)) {
+            Drop();
+            Take();
+            return true;
+        }
         if (KindAt(1) == kind && Kind is not (TokenKind.End or TokenKind.CloseBrace or TokenKind.Name or TokenKind.Number)) {
             Report("S002", tokens[at].Span, $"{Found} does not belong before '{text}'", new Edit(tokens[at].Span, ""));
             var m = Mark();
@@ -218,6 +284,9 @@ public sealed class Parser {
 
     /// <summary>A declared name: a direct token of the declaration.</summary>
     void DeclaredName(string what, string example) {
+        if (Again(at) && KindAt(1) == TokenKind.Name && !BeginsLine(at + 1)) {
+            Drop();
+        }
         if (Kind != TokenKind.Name) {
             Missing($"a name for {what}", example);
             return;
@@ -233,6 +302,10 @@ public sealed class Parser {
     void File() {
         while (Kind != TokenKind.End) {
             Resume(0);
+            if (!StartsTop && !Items.Contains(Word) && KindAt(1) == TokenKind.Name && !BeginsLine(at + 1)) {
+                Slip("'module', 'interface', 'world' or 'node'", [.. Tops, .. source.Slice(tokens[at + 1].Span) == "module" ? new[] { "raw" } : []]);
+            }
+            Once();
             if (Is("module") || StartsRaw) {
                 Module();
             } else if (Is("world") || Is("node")) {
@@ -337,6 +410,13 @@ public sealed class Parser {
 
     void ModuleItems() {
         while (Kind != TokenKind.End && !StartsTop) {
+            if (!Items.Contains(Word) && BeginsLine(at) && Column(at) == 0 && (KindAt(1) is TokenKind.Name or TokenKind.OpenBrace || KindAt(1) == TokenKind.OpenParen && Nearest.To(Word, ["every"]) is not null) && !BeginsLine(at + 1)) {
+                Slip("an item (input, state, const, tick, pass, fn, ...)", [.. Items, .. Tops]);
+                if (StartsTop) {
+                    break;
+                }
+            }
+            Once();
             var m = Mark();
             if (Items.Contains(Word)) {
                 Item();
@@ -403,6 +483,9 @@ public sealed class Parser {
     void Exportable(int m) {
         if (Is("export")) {
             Take();
+            if (KindAt(1) == TokenKind.Name && !BeginsLine(at + 1) && Word is not ("const" or "struct" or "enum" or "set" or "state" or "fn" or "positional") && !Again(at)) {
+                Slip("what is exported", "const", "struct", "enum", "set", "state", "fn", "positional");
+            }
         }
         switch (Word) {
             case "const":
@@ -511,7 +594,7 @@ public sealed class Parser {
         if (!state) DeclaredName("the struct", "Record");
         var what = state ? "field" : "member";
         Expect(TokenKind.OpenBrace, "{");
-        while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsItem()) {
+        while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !(OnNewLine && StartsItem())) {
             Resume(2);
             if (Retired($"a retired {what}")) continue;
             if (Kind != TokenKind.Name) {
@@ -573,8 +656,14 @@ public sealed class Parser {
     void Parameters() {
         var m = Mark();
         if (!Expect(TokenKind.OpenParen, "(")) {
-            Close(m, SyntaxKind.Parameters);
-            return;
+            if (Kind != TokenKind.Colon) {
+                Close(m, SyntaxKind.Parameters);
+                return;
+            }
+            // The first parameter's name has become a part of the function's.
+            Take();
+            Type();
+            Accept(TokenKind.Comma);
         }
         while (Kind is not (TokenKind.End or TokenKind.CloseParen or TokenKind.OpenBrace)) {
             if (Accept(TokenKind.Ellipsis)) {
@@ -614,6 +703,9 @@ public sealed class Parser {
                 if (StartsItem()) {
                     break;
                 }
+                if (KindAt(1) == TokenKind.Name && Slip("a foreign function (fn Name(...) -> type)", "fn", "positional")) {
+                    continue;
+                }
                 Stray("a foreign function (fn Name(...) -> type)");
                 continue;
             }
@@ -651,6 +743,10 @@ public sealed class Parser {
         while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsItem()) {
             var p = Mark();
             Resume(column = 2);
+            Once();
+            if (Word is not ("vertex" or "fragment" or "draw") && KindAt(1) is TokenKind.OpenParen or TokenKind.Arrow or TokenKind.Number) {
+                Slip("vertex, fragment or draw", "vertex", "fragment", "draw");
+            }
             switch (Word) {
                 case "vertex" or "fragment":
                     var kind = Is("vertex") ? SyntaxKind.Vertex : SyntaxKind.Fragment;
@@ -706,8 +802,12 @@ public sealed class Parser {
         DeclaredName(node ? "the node" : "the world", "Main");
         Expect(TokenKind.OpenBrace, "{");
         while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsTop) {
-            var p = Mark();
             Resume(2);
+            Once();
+            if (!items.Contains(Word) && !StartsInstance && KindAt(1) is TokenKind.Name or TokenKind.Number or TokenKind.OpenBrace && !BeginsLine(at + 1)) {
+                Slip($"{string.Join(", ", items)} or an instance", items);
+            }
+            var p = Mark();
             switch (Word) {
                 case "rate":
                     Take();
@@ -914,10 +1014,64 @@ public sealed class Parser {
             }
             Resume(column);
             Statement();
+            Extra();
         }
         EndBlock();
         column -= 2;
         Close(m, SyntaxKind.Block);
+    }
+
+    /// <summary>A brace too many, after which the block goes on by its layout, closes nothing.</summary>
+    void Extra() {
+        if (Kind == TokenKind.CloseBrace && skew < 0 && column > 0 && KindAt(1) is not (TokenKind.End or TokenKind.CloseBrace) && BeginsLine(at + 1) && Column(at + 1) >= column && !BeginsItem(at + 1)) {
+            skew++;
+            Report("S002", tokens[at].Span, "this brace closes a block that goes on", new Edit(tokens[at].Span, ""));
+            var m = Mark();
+            Take();
+            Close(m, SyntaxKind.Error);
+        }
+    }
+
+    /// <summary>Whether a name stands once in the source: one that something has stands where it is declared and where it is used.</summary>
+    bool IsAlone(int token) {
+        var name = source.Text.AsSpan(tokens[token].Start, tokens[token].Length);
+        foreach (var t in tokens) {
+            if (t.Kind == TokenKind.Name && t.Start != tokens[token].Start && t.Length == name.Length && source.Text.AsSpan(t.Start, t.Length).SequenceEqual(name)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>The word that a statement here was meant to begin with, by what stands after it: <c>llet x = 1</c>, <c>retrun x</c>.</summary>
+    void Misspelt() {
+        if (Kind != TokenKind.Name || Reserved.Contains(Word)) {
+            return;
+        }
+        if (KindAt(1) is TokenKind.CloseBrace or TokenKind.End || BeginsLine(at + 1)) {
+            if (Nearest.To(Word, ["return", "break", "continue"]) is not null && IsAlone(at)) {
+                Slip("a statement", "return", "break", "continue");
+            }
+            return;
+        }
+        if (KindAt(1) == TokenKind.Name && Precedence(TokenKind.Name, source.Slice(tokens[at + 1].Span)) > 0) {
+            return;
+        }
+        var apart = tokens[at + 1].Trivia > 0;
+        string[] words = [];
+        if (KindAt(1) == TokenKind.Name && !Again(at + 1)) {
+            var counts = KindAt(2) == TokenKind.Name && source.Slice(tokens[at + 2].Span) == "in";
+            words = KindAt(2) is TokenKind.Assign or TokenKind.Colon ? ["let", "var"] : counts ? ["for", "return", "if", "while"] : ["return", "if", "while", "match"];
+        } else if (KindAt(1) is TokenKind.Number or TokenKind.String) {
+            words = ["return"];
+        } else if (apart && KindAt(1) == TokenKind.OpenParen && Nearest.To(Word, ["let", "var", "return", "if", "while", "match"]) is not null && IsAlone(at)) {
+            words = ["let", "var", "return", "if", "while", "match"];
+        } else if (apart && (KindAt(1) is TokenKind.Dot or TokenKind.OpenBracket || KindAt(1) is TokenKind.Minus or TokenKind.Tilde or TokenKind.Ampersand && tokens[at + 2].Trivia == 0) && Nearest.To(Word, ["return"]) is not null && IsAlone(at)) {
+            words = ["return"];
+        }
+        if (words.Length > 0) {
+            Slip("a statement", words);
+        }
     }
 
     /// <summary>Whether the parser was lost in the line that it stands in, so that nothing in it, a brace neither, means what it says. <paramref name="line"/>: the block stands in it whole.</summary>
@@ -963,6 +1117,10 @@ public sealed class Parser {
             depth--;
             return;
         }
+        Once();
+        Misspelt();
+        m = Mark();
+        var began = at;
         switch (Word) {
             case "let" or "var":
                 Local(m, true);
@@ -1003,6 +1161,9 @@ public sealed class Parser {
                     Given();
                 }
                 Close(m, SyntaxKind.Return);
+                if (Kind is not (TokenKind.CloseBrace or TokenKind.End) && !BeginsLine(at)) {
+                    Muddle(began);
+                }
                 break;
             // A function may have this name, so the word alone is the statement.
             case "discard" when KindAt(1) != TokenKind.OpenParen:
@@ -1019,11 +1180,32 @@ public sealed class Parser {
                     Stray("a statement");
                     break;
                 }
+                var twice = Again(at) && tokens[at].Kind == TokenKind.Name;
                 Expression();
                 EndStatement(m);
+                // A value that nothing takes, with more in its line before or behind it, is a part of what was meant there.
+                if (twice || Valued(pending[^1]) && !(BeginsLine(at) || Kind is TokenKind.CloseBrace or TokenKind.End)) {
+                    Muddle(began);
+                }
                 break;
         }
+        if (Again(at) && Kind == TokenKind.Name) {
+            Muddle(began);
+        }
         depth--;
+    }
+
+    /// <summary>Whether a statement is a value alone, and no call.</summary>
+    bool Valued(int node) => node < 0 && tree.Nodes[~node] is { Kind: SyntaxKind.Call } n && tree.Children[n.Children + n.Count - 1] is < 0 and var of && tree.Nodes[~of].Kind != SyntaxKind.Invoke;
+
+    void Muddle(int began) {
+        var (from, to) = (began, at);
+        while (from > 0 && !BeginsLine(from)) { from--; }
+        while (to + 1 < tokens.Length && !BeginsLine(to + 1)) { to++; }
+        var place = new Span(tokens[from].Start, tokens[to].End);
+        if (!tree.Muddled.Contains(place)) {
+            tree.Muddled.Add(place);
+        }
     }
 
     /// <summary><c>let x = value</c> or <c>var x = value</c>; what it does where the value is not there follows unless an <c>if</c> asks that.</summary>
@@ -1042,7 +1224,7 @@ public sealed class Parser {
         if (Accept(TokenKind.Colon)) {
             Type();
         }
-        if (isLet || split ? Expect(TokenKind.Assign, "=") | true : Accept(TokenKind.Assign)) {
+        if (isLet || split || !BeginsLine(at) && Kind is TokenKind.Number or TokenKind.String or TokenKind.Minus or TokenKind.Dot ? Expect(TokenKind.Assign, "=") | true : Accept(TokenKind.Assign)) {
             if (answers) {
                 Given();
                 Failing();
@@ -1057,6 +1239,9 @@ public sealed class Parser {
     void Given() {
         var m = Mark();
         Expression();
+        if (Is("else") && Again(at + 1)) {
+            Drop();
+        }
         while (Is("else") && KindAt(1) != TokenKind.OpenBrace && !(KindAt(1) == TokenKind.Name && source.Slice(tokens[at + 1].Span) is "return" or "break" or "continue")) {
             Take();
             Expression();
@@ -1268,6 +1453,10 @@ public sealed class Parser {
         var compared = false;
         var right = Span.At(AfterPrevious);
         while (true) {
+            if (Kind == TokenKind.Name && !Reserved.Contains(Word) && (!BeginsLine(at) || Column(at) > column) && !BeginsLine(at + 1) && KindAt(1) is TokenKind.Name or TokenKind.Number or TokenKind.OpenParen
+                && tokens[at + 1].Trivia > 0 && Nearest.To(Word, ["and", "or"]) is not null && IsAlone(at)) {
+                Slip("an operator", "and", "or");
+            }
             var p = Precedence(Kind, Word);
             var doubled = Kind is TokenKind.Ampersand or TokenKind.Pipe && KindAt(1) == Kind && tokens[at + 1].Trivia == 0;
             if (doubled) {
@@ -1407,6 +1596,11 @@ public sealed class Parser {
                 Close(m, SyntaxKind.List);
                 break;
             default:
+                if (Again(at) && Kind is not (TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.CloseBrace or TokenKind.OpenBrace)) {
+                    Drop();
+                    Prefix();
+                    return;
+                }
                 Missing("a value", "0");
                 Close(m, SyntaxKind.Missing);
                 return;
@@ -1464,6 +1658,9 @@ public sealed class Parser {
             if (Kind == TokenKind.Name && KindAt(1) == TokenKind.Assign) {
                 Take();
                 Take();
+            } else if (Kind == TokenKind.Name && Again(at + 1)) {
+                Take();
+                Expect(TokenKind.Assign, "=");
             }
             if (!StartsExpression) {
                 Stray("a value");
