@@ -1,64 +1,44 @@
-/// Axis-aligned bounding boxes in 2D and 3D (suffix 3). Boundaries and corners are inclusive, so touching boxes
-/// overlap. A box with any minimum coordinate greater than its maximum is empty.
+/// Axis-aligned bounding boxes of two or three axes. Boundaries and corners are inclusive, so touching boxes overlap. A
+/// box with any minimum coordinate greater than its maximum is empty.
 module Boxes
 
-/// An axis-aligned 2D box defined by minimum and maximum corners.
-export struct Box { least: fixed64x2 greatest: fixed64x2 }
-/// An axis-aligned 3D box defined by minimum and maximum corners.
-export struct Box3 { least: fixed64x3 greatest: fixed64x3 }
+/// An axis-aligned box defined by minimum and maximum corners, `Box(2)` or `Box(3)`.
+export struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3
 
 /// Parametric interval along a segment inside a box, from 0 at the start to 1 at the end.
 export struct Span { enters: unit64 leaves: unit64 }
 
-// Lifts a 2D box into 3D at z = 0.
-fn flat(of: Box) -> Box3 { return Box3(least = (of.least, 0), greatest = (of.greatest, 0)) }
-
-/// Returns the 2D box from `center - half` to `center + half`, saturating corners. A negative extent makes it empty.
-export fn around(center: fixed64x2, half: fixed64x2) -> Box {
+/// Returns the box from `center - half` to `center + half`, saturating corners. A negative extent makes it empty.
+export fn around(center: fixed64xN, half: fixed64xN) -> Box(N) where N in 2..=3 {
   return Box(least = center - half, greatest = center + half)
 }
 
-/// Returns the 3D box from `center - half` to `center + half`, saturating corners. A negative extent makes it empty.
-export fn around3(center: fixed64x3, half: fixed64x3) -> Box3 {
-  return Box3(least = center - half, greatest = center + half)
-}
-
-/// Returns `true` if 2D box `of` is empty (any minimum coordinate exceeds its maximum).
-export fn is_empty(of: Box) -> bool { return is_empty3(of = flat(of = of)) }
+/// Returns `true` if box `of` is empty (any minimum coordinate exceeds its maximum).
+export fn is_empty(of: Box(N)) -> bool where N in 2..=3 { return any(of.least > of.greatest) }
 
 // Two boxes were cut: is anything left? Here three in ten are empty.
 usual(at: fixed64x2 in -50..=50, size: fixed64x2 in -1..=5) { is_empty(of = Box(least = at, greatest = at + size)) }
 
-/// Returns `true` if 3D box `of` is empty (any minimum coordinate exceeds its maximum).
-export fn is_empty3(of: Box3) -> bool {
-  return any(of.least > of.greatest)
+/// Returns `true` if boxes `a` and `b` share at least one point (inclusive of boundaries).
+export fn overlap(a: Box(N), b: Box(N)) -> bool where N in 2..=3 {
+  return not is_empty(of = Box(least = max(a.least, b.least), greatest = min(a.greatest, b.greatest)))
 }
-
-/// Returns `true` if 2D boxes `a` and `b` share at least one point (inclusive of boundaries).
-export fn overlap(a: Box, b: Box) -> bool { return overlap3(a = flat(of = a), b = flat(of = b)) }
 
 example {
   let a = around(center = (0, 0), half = (1, 1))
   overlap(a = a, b = around(center = (2, 2), half = (1, 1)))
   not overlap(a = a, b = around(center = (2.1, 0), half = (1, 1)))
-  not overlap(a = a, b = grown(of = a, by = -2))
+  not overlap(a = a, b = grown(of = a, by = fixed64x2(-2)))
 }
 
-/// Returns `true` if 3D boxes `a` and `b` share at least one point (inclusive of boundaries).
-export fn overlap3(a: Box3, b: Box3) -> bool { return not is_empty3(of = common(a = a, b = b)) }
-
-fn common(a: Box3, b: Box3) -> Box3 {
-  return Box3(least = max(a.least, b.least), greatest = min(a.greatest, b.greatest))
-}
-
-/// Returns the intersection of 2D boxes `a` and `b`, or `none` if they do not overlap.
-export fn cut(a: Box, b: Box) -> Box? {
+/// Returns the intersection of boxes `a` and `b`, or `none` if they do not overlap.
+export fn cut(a: Box(N), b: Box(N)) -> Box(N)? where N in 2..=3 {
   let both = Box(least = max(a.least, b.least), greatest = min(a.greatest, b.greatest))
   if is_empty(of = both) { return none }
   return both
 }
 
-every(a: Box, b: Box) {
+every(a: Box(2), b: Box(2)) {
   let both = cut(a = a, b = b) else { return not overlap(a = a, b = b) }
   overlap(a = a, b = b)
   holds_box(of = a, inner = both) and holds_box(of = b, inner = both)
@@ -75,40 +55,27 @@ example {
   both.greatest.x == 2 and both.greatest.y == 2
 }
 
-/// Returns the intersection of 3D boxes `a` and `b`, or `none` if they do not overlap.
-export fn cut3(a: Box3, b: Box3) -> Box3? {
-  let both = common(a = a, b = b)
-  if is_empty3(of = both) { return none }
-  return both
+/// Returns `true` if box `of` contains `point` (inclusive of boundaries).
+export fn holds(of: Box(N), point: fixed64xN) -> bool where N in 2..=3 {
+  return all(of.least <= point) and all(point <= of.greatest)
 }
-
-/// Returns `true` if 2D box `of` contains `point` (inclusive of boundaries).
-export fn holds(of: Box, point: fixed64x2) -> bool { return holds3(of = flat(of = of), point = (point, 0)) }
 
 example {
   holds(of = around(center = (0, 0), half = (1, 1)), point = (1, -1))
   not holds(of = around(center = (0, 0), half = (1, 1)), point = (1.1, 0))
 }
 
-/// Returns `true` if 3D box `of` contains `point` (inclusive of boundaries).
-export fn holds3(of: Box3, point: fixed64x3) -> bool {
-  return holds_box3(of = of, inner = Box3(least = point, greatest = point))
-}
-
-/// Tests `of.least <= inner.least` and `inner.greatest <= of.greatest` on both axes, even for empty boxes.
-export fn holds_box(of: Box, inner: Box) -> bool { return holds_box3(of = flat(of = of), inner = flat(of = inner)) }
-
-/// Tests `of.least <= inner.least` and `inner.greatest <= of.greatest` on all three axes, even for empty boxes.
-export fn holds_box3(of: Box3, inner: Box3) -> bool {
+/// Tests `of.least <= inner.least` and `inner.greatest <= of.greatest` on every axis, even for empty boxes.
+export fn holds_box(of: Box(N), inner: Box(N)) -> bool where N in 2..=3 {
   return all(of.least <= inner.least) and all(inner.greatest <= of.greatest)
 }
 
-/// Returns the 2D box with the smaller minimum and larger maximum on each axis, even for empty inputs.
-export fn joined(a: Box, b: Box) -> Box {
+/// Returns the box with the smaller minimum and larger maximum on each axis, even for empty inputs.
+export fn joined(a: Box(N), b: Box(N)) -> Box(N) where N in 2..=3 {
   return Box(least = min(a.least, b.least), greatest = max(a.greatest, b.greatest))
 }
 
-every(a: Box, b: Box) {
+every(a: Box(2), b: Box(2)) {
   let all = joined(a = a, b = b)
   holds_box(of = all, inner = a) and holds_box(of = all, inner = b)
   all.least.x == a.least.x or all.least.x == b.least.x
@@ -123,16 +90,16 @@ example {
   both.greatest.x == 5 and both.greatest.y == 3
 }
 
-/// Returns the 3D box with the smaller minimum and larger maximum on each axis, even for empty inputs.
-export fn joined3(a: Box3, b: Box3) -> Box3 {
-  return Box3(least = min(a.least, b.least), greatest = max(a.greatest, b.greatest))
+/// Expands each side of box `of` outward by its lane of `by`, or shrinks it inward where that lane is negative. To grow
+/// all sides alike, pass `fixed64x2(by)` or `fixed64x3(by)`.
+export fn grown(of: Box(N), by: fixed64xN) -> Box(N) where N in 2..=3 {
+  return Box(least = of.least - by, greatest = of.greatest + by)
 }
 
-/// Expands every side of 2D box `of` outward by `by`, or shrinks inward when `by` is negative.
-export fn grown(of: Box, by: fixed64) -> Box { return Box(least = of.least - by, greatest = of.greatest + by) }
-
-/// Expands every side of 3D box `of` outward by `by`, or shrinks inward when `by` is negative.
-export fn grown3(of: Box3, by: fixed64) -> Box3 { return Box3(least = of.least - by, greatest = of.greatest + by) }
+example {
+  let wider = grown(of = around(center = (0, 0), half = (1, 1)), by = (1, 0))
+  wider.least.x == -2 and wider.greatest.y == 1
+}
 
 // ---- segment-box intersection
 
@@ -167,16 +134,16 @@ fn part(a: u64, b: u64) -> unit64 { return unit_raw(wrap(i64((u128(a) << 62) / m
 /// Returns the part of the 2D segment `from` to `from + by` inside `of`, including edges, or `none` on a miss. Both
 /// fractions round down to multiples of 2^-62. A stationary point inside gives the full span `0..=1`. For a ray, pass a
 /// displacement that leaves the world.
-export fn crossed(of: Box, from: fixed64x2, by: fixed64x2) -> Span? {
-  return crossed3(of = flat(of = of), from = (from, 0), by = (by, 0))
+export fn crossed(of: Box(2), from: fixed64x2, by: fixed64x2) -> Span? {
+  return crossed3(of = Box(least = (of.least, 0), greatest = (of.greatest, 0)), from = (from, 0), by = (by, 0))
 }
 
-every(of: Box, from: fixed64x2 in -1000000000..=1000000000, by: fixed64x2 in -1000000000..=1000000000) {
+every(of: Box(2), from: fixed64x2 in -1000000000..=1000000000, by: fixed64x2 in -1000000000..=1000000000) {
   let begins = holds(of = of, point = from)
   let ends = holds(of = of, point = from + by)
-  let halfway = holds(of = grown(of = of, by = -0.001), point = from + by * 0.5)
+  let halfway = holds(of = grown(of = of, by = fixed64x2(-0.001)), point = from + by * 0.5)
   let span = crossed(of = of, from = from, by = by) else { return not begins and not ends and not halfway }
-  let near = grown(of = of, by = 0.001)
+  let near = grown(of = of, by = fixed64x2(0.001))
   span.enters <= span.leaves
   (span.enters == 0) == begins and (span.leaves == 1) == ends
   not halfway or (span.enters < 0.5 and span.leaves > 0.5)
@@ -197,7 +164,7 @@ example {
 /// Returns the part of the 3D segment `from` to `from + by` inside `of`, including faces, or `none` on a miss. Both
 /// fractions round down to multiples of 2^-62. A stationary point inside gives the full span `0..=1`. For a ray, pass a
 /// displacement that leaves the world.
-export fn crossed3(of: Box3, from: fixed64x3, by: fixed64x3) -> Span? {
+export fn crossed3(of: Box(3), from: fixed64x3, by: fixed64x3) -> Span? {
   let all = Inside(a = 0, b = 1, c = 1, d = 1)
   let x = narrowed(so_far = all, least = of.least.x, greatest = of.greatest.x, from = from.x, by = by.x) else {
     return none

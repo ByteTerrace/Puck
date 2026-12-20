@@ -683,6 +683,9 @@ public sealed class Parser {
             Close(f, state ? SyntaxKind.Field : SyntaxKind.Member);
         }
         Expect(TokenKind.CloseBrace, "}");
+        if (!state && StartsWhere) {
+            Where();  // A number of lanes, as in `struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3`.
+        }
         Close(m, state ? SyntaxKind.State : SyntaxKind.Struct);
     }
 
@@ -1029,6 +1032,8 @@ public sealed class Parser {
                 }
             } else if (Accept(TokenKind.Dot)) {
                 DeclaredName("the module's type", "Type");
+                Laned();
+            } else if (Laned()) {
             } else if (Accept(TokenKind.Less)) {
                 do {
                     if (Kind == TokenKind.Number) {
@@ -1056,6 +1061,17 @@ public sealed class Parser {
             Close(m, SyntaxKind.MaybeType);
         }
         depth--;
+    }
+
+    /// <summary>Parses the number of lanes of a struct that has them, as in <c>Box(3)</c> or <c>Box(N)</c>, written right after its name.</summary>
+    bool Laned() {
+        if (Kind != TokenKind.OpenParen || tokens[at].Start != tokens[at - 1].End) {
+            return false;
+        }
+        Take();
+        Expression();
+        Expect(TokenKind.CloseParen, ")");
+        return true;
     }
 
     // ---- statements

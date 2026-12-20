@@ -256,6 +256,10 @@ public sealed partial class Emitter {
     Gpr Rdx => TakesRdx(now) ? Gpr.Rdx : throw new InvalidOperationException($"{now.Code} writes rdx, where a value may live; name it in {nameof(TakesRdx)}");
     /// <summary>Reachability mask over <see cref="MachineFunction.Operations"/> computed by <see cref="Reached"/>.</summary>
     bool[] reached = [];
+    /// <summary>Where a jump really goes, past labels, self-copies and other jumps. The function itself is never changed.</summary>
+    readonly Dictionary<Operation, int> goes = new(ReferenceEqualityComparer.Instance);
+
+    int To(Operation o) => goes.TryGetValue(o, out var label) ? label : o.Number;
 
     Emitter(MachineFunction f, bool needsFrame) {
         this.f = f;
@@ -276,7 +280,66 @@ public sealed partial class Emitter {
 
     public static FunctionCode Emit(MachineFunction f) {
         var stacked = f.Operations.Any(o => o.Code is Code.Parameters or Code.Return && o.Call!.Arguments.Concat(o.Call.Results).Any(p => p.Kind == PlaceKind.Stack));
-        return new Emitter(f, stacked).Run();
+        // The allocator may reorder the operations, so emission works on lists of its own and the function stays as it was given.
+        if (!Twice.Value) {
+            return new Emitter(f.Copy(), stacked).Run();
+        }
+        var before = Described(f);
+        var once = new Emitter(f.Copy(), stacked).Run();
+        if (Described(f) != before) {
+            var after = Described(f);
+            var at = 0;
+            while (at < before.Length && at < after.Length && before[at] == after[at]) {
+                at++;
+            }
+            throw new InvalidOperationException($"Emitting `{f.Name}` changed the function it was given: ...{before[Math.Max(0, at - 300)..Math.Min(before.Length, at + 120)]} | became ...{after[at..Math.Min(after.Length, at + 120)]}");
+        }
+        if (!new Emitter(f.Copy(), stacked).Run().Code.AsSpan().SequenceEqual(once.Code)) {
+            throw new InvalidOperationException($"Emitting `{f.Name}` twice gave other bytes.");
+        }
+        Interlocked.Increment(ref twice);
+        return once;
+    }
+
+    /// <summary>For laws: emission reads its function and never changes it, so it is emitted twice and compared (spec: the owner, 12-20).</summary>
+    public static readonly AsyncLocal<bool> Twice = new();
+    static int twice;
+    public static int EmittedTwice => twice;
+
+    /// <summary>Writes out every public value reachable from <paramref name="value"/>, a few levels deep, to tell a change apart.</summary>
+    static string Described(object value) {
+        var text = new System.Text.StringBuilder();
+        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        void Go(object? x, int depth) {
+            if (x is null || x is string || x.GetType().IsPrimitive || x.GetType().IsEnum || x is decimal or System.Numerics.BigInteger) {
+                text.Append(x).Append(';');
+                return;
+            }
+            if (depth == 0 || !x.GetType().IsValueType && !seen.Add(x)) {
+                text.Append('^');
+                return;
+            }
+            if (x is System.Collections.IEnumerable all) {
+                text.Append('[');
+                foreach (var item in all) {
+                    Go(item, depth - 1);
+                }
+                text.Append(']');
+                return;
+            }
+            foreach (var p in x.GetType().GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)) {
+                if (p.GetIndexParameters().Length == 0) {
+                    text.Append(p.Name).Append('=');
+                    Go(p.GetValue(x), depth - 1);
+                }
+            }
+            foreach (var field in x.GetType().GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)) {
+                text.Append(field.Name).Append('=');
+                Go(field.GetValue(x), depth - 1);
+            }
+        }
+        Go(value, 6);
+        return text.ToString();
     }
 
     FunctionCode Run() {
@@ -296,14 +359,14 @@ public sealed partial class Emitter {
             var o = f.Operations[i];
             lines.Add((a.Position, o.At));
             if (o.Code == Code.Jump) {
-                if (!Follows(i, o.Number)) {
-                    a.Jump(labels[o.Number]);
+                if (!Follows(i, To(o))) {
+                    a.Jump(labels[To(o)]);
                 }
-            } else if (o is { Code: Code.JumpUnless } && o.Kind != Kind.Float32 && Next(i) is var j && f.Operations[j] is { Code: Code.Jump, Number: var there } && (Follows(j, o.Number) || a.Bound(labels[there]))) {
+            } else if (o is { Code: Code.JumpUnless } && o.Kind != Kind.Float32 && Next(i) is var j && f.Operations[j] is { Code: Code.Jump } other && To(other) is var there && (Follows(j, To(o)) || a.Bound(labels[there]))) {
                 // Branch directly to `there` when true. Keep a second jump if the false target does not follow.
                 a.Jump(Compared(now = o), labels[there], o.Guessed, 1 - o.Taken);
-                if (!Follows(j, o.Number)) {
-                    a.Jump(labels[o.Number]);
+                if (!Follows(j, To(o))) {
+                    a.Jump(labels[To(o)]);
                 }
                 i = j;
             } else {
@@ -340,7 +403,7 @@ public sealed partial class Emitter {
         }
         for (var i = 0; i < ops.Count; i++) {
             if (ops[i].Code is Code.Jump or Code.JumpUnless or Code.Turn) {
-                var to = ops[i].Number;
+                var to = To(ops[i]);
                 for (var hops = 0; hops <= f.Labels; hops++) {
                     var j = at[to];
                     while (Nothing(ops[j])) {
@@ -349,9 +412,11 @@ public sealed partial class Emitter {
                     if (ops[j].Code != Code.Jump) {
                         break;
                     }
-                    to = ops[j].Number;
+                    to = To(ops[j]);
                 }
-                ops[i].Number = to;
+                if (to != ops[i].Number) {
+                    goes[ops[i]] = to;
+                }
             }
         }
         var reached = new bool[ops.Count];
@@ -360,7 +425,7 @@ public sealed partial class Emitter {
             for (; i < ops.Count && !reached[i]; i++) {
                 reached[i] = true;
                 if (ops[i].Code is Code.Jump or Code.JumpUnless or Code.Turn) {
-                    waiting.Push(at[ops[i].Number]);
+                    waiting.Push(at[To(ops[i])]);
                 }
                 if (ops[i].Code is Code.Jump or Code.Return or Code.Fault) {
                     break;
@@ -545,7 +610,7 @@ public sealed partial class Emitter {
                         a.Arith(Alu.Cmp, Slot(HomeOf(o.Uses[0]).Number), (int)(uint)o.Uses[1].Constant, 4);
                     }
                 }
-                a.Jump(counted ? Cc.Below : Cc.NotEqual, labels[o.Number]);
+                a.Jump(counted ? Cc.Below : Cc.NotEqual, labels[To(o)]);
                 break;
             }
             case Code.Moves:
@@ -1831,7 +1896,7 @@ public sealed partial class Emitter {
     }
 
     void JumpUnless(Operation o) {
-        var label = labels[o.Number];
+        var label = labels[To(o)];
         if (o.Kind != Kind.Float32) {
             a.Jump(Not(Compared(o)), label, o.Guessed, o.Taken);
             return;

@@ -311,6 +311,11 @@ fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fraction, N in 1..=4 {
   theirs, so `(1, 2, 3)` has three lanes. The arguments must agree.
 - In the body `N` is a whole number without a type. `sum`, `all` and `any`
   take a single number there too, for `N` may be 1.
+- A struct may have lanes and nothing else open, as in
+  `struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3`.
+  Each number is a struct of its own, written `Box(3)`, or `Box(N)` in a
+  function over `N`. `Box(least = ...)` takes its lanes from its members
+  or from the type expected.
 - A shader overload may have lanes of its own, as in
   `fn unit(v: float32xN) -> float32xN? where N in 2..=4`. The function
   before it then lists its fixed-point types.
@@ -351,8 +356,11 @@ handles that case. Its `break` or `continue` targets the enclosing loop.
 
 ### Built-ins
 
-Type names convert values. See [arithmetic](arithmetic.md) for numeric
-operations, including [`unit_vector`](arithmetic.md#vectors).
+Type names convert values. A vector type given a single number puts it in
+every lane, computed once: `fixed64x3(r)` is `(r, r, r)`, and `u32xN(seed)` fills
+the lanes of a function over lanes. A call never does it unasked.
+See [arithmetic](arithmetic.md) for numeric operations, including
+[`unit_vector`](arithmetic.md#vectors).
 Spell the wide operations `mul_wide`, `add_carry` and `sub_borrow`. The last
 two take `a`, `b` and a boolean `carry` or `borrow`. They return `sum` and
 `carry` or `difference` and `borrow`.

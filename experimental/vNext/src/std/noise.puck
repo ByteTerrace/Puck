@@ -36,11 +36,9 @@ fn blend(of: float32x4, t: float32x2) -> float32x3 {
 }
 
 fn words(seed: u32, x: i32, y: i32) -> u32x4 {
-  let w = wrap(u32(x))
-  let e = wrap(w + 1)
-  let s = wrap(u32(y))
-  let n = wrap(s + 1)
-  return Chance.hash2_four(seed = seed, x = (w, e, w, e), y = (s, s, n, n))
+  let e = wrap(x + 1)
+  let n = wrap(y + 1)
+  return Chance.hash2(seed = seed, x = (x, e, x, e), y = (y, y, n, n))
 }
 
 // Splits a coordinate into its integer floor and fractional part in 0..1. The floor of a `fixed64` wraps to `i32`, and
@@ -86,12 +84,9 @@ example {
 }
 
 fn words3(seed: u32, x: i32, y: i32, z: i32) -> u32x4 {
-  let w = wrap(u32(x))
-  let e = wrap(w + 1)
-  let s = wrap(u32(y))
-  let n = wrap(s + 1)
-  let u = wrap(u32(z))
-  return Chance.hash3_four(seed = seed, x = (w, e, w, e), y = (s, s, n, n), z = (u, u, u, u))
+  let e = wrap(x + 1)
+  let n = wrap(y + 1)
+  return Chance.hash3(seed = seed, x = (x, e, x, e), y = (y, y, n, n), z = i32x4(z))
 }
 
 /// Returns (noise, d/dx, d/dy, d/dz) at `cell + at` for `seed`. Whole coordinates wrap to `i32`. In shaders keep `at`
