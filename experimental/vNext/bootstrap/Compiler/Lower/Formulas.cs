@@ -361,19 +361,17 @@ public sealed partial class Lowering {
                     ? As(As(word, PType.Fixed64, ConvertOp.Raw), t, ConvertOp.Narrow) : As(word, t, ConvertOp.Raw);
                 if (fast && (bits <= 128 || n.Bits == 128 && f.Bits > 128)) {
                     var held = !f.Rounded(scale).Within(Range.Of(t));
-                    if (n.Bits == 128 && shift == 62) {
-                        var pair = Resize(n, 128).Low;
-                        var odd = Op(Arith.And, Op(Arith.Shr, As(pair, U64), 62), 1);
-                        var bias = Op(Arith.Add, odd, (1L << 61) - 1);
+                    if (n.Bits == 128 && shift >= 32) {
+                        var pair = n.Low;
+                        var odd = Op(Arith.And, Op(Arith.Shr, As(pair, U64), shift), 1);
+                        var bias = Op(Arith.Add, odd, (1L << (shift - 1)) - 1);
                         // A carry out of the pair already puts the answer past the positive end.
                         var biased = Op(Arith.Add, pair, As(bias, I128), bits == 128 ? Mode.Wrap : Mode.Sat);
-                        var rounded = Op(Arith.Shr, biased, 62);
-                        var low = As(rounded, I64);
-                        if (!held) return FixedWord(low);
                         var high = As(Op(Arith.Shr, biased, 64), I64);
-                        var fits = Test(Cmp.Eq, Op(Arith.Shr, high, 61), Op(Arith.Shr, high, 63));
-                        return FixedWord(Chosen(fits, Ty.I64, () => [low],
-                            () => [Op(Arith.Xor, Op(Arith.Shr, high, 63), long.MaxValue)])[0]);
+                        var low = Op(Arith.Or, As(Op(Arith.Shr, As(biased, U64), shift), I64), Op(Arith.Shl, high, 64 - shift));
+                        if (!held) return FixedWord(low);
+                        var fits = Test(Cmp.Eq, Op(Arith.Shr, high, shift - 1), Op(Arith.Shr, high, 63));
+                        return FixedWord(Take(fits, low, Op(Arith.Xor, Op(Arith.Shr, high, 63), long.MaxValue)));
                     }
                     var answer = ShiftToWord(n.Low, shift, held, bits == 64);
                     if (!held && t.Kind == Kind.Fixed64) {
@@ -408,7 +406,8 @@ public sealed partial class Lowering {
                     var held = Take(BelowZero(result), Integer(I64, Fixed.Least(t.Kind)), Integer(I64, Fixed.Max(t.Kind)));
                     return FixedWord(Take(Test(Cmp.Eq, result.High, As(Op(Arith.Shr, small, 63), I128)), small, held));
                 }
-                return FixedWord(As(result.Low, I64, ConvertOp.Narrow));
+                var known = !root && divisor is null && f.Rounded(scale).Within(Range.Of(t));
+                return FixedWord(As(result.Low, I64, known ? ConvertOp.Wrap : ConvertOp.Narrow));
             }
             if (!type.IsVector) return LaneEnd(0);
             var lanes = Enumerable.Range(0, type.Lanes).Select(LaneEnd).ToArray();
