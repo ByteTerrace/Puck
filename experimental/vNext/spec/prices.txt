@@ -86,20 +86,20 @@ Places.point_in              29.4
 Places.point_out             28.3
 Places.way_in                22.3
 Places.way_out               18.9
-Presents.after               2.6
+Presents.after               1.4
 Presents.before              1.1
-Presents.half                2.0
-Presents.halves              3.4
-Presents.hold                17.4
-Presents.open                18.9
-Presents.pin                 39.1
-Presents.publish             13.4
-Presents.room                5.4
+Presents.half                1.1
+Presents.halves              2.0
+Presents.hold                14.3
+Presents.open                16.3
+Presents.pin                 36.6
+Presents.publish             10.3
+Presents.room                2.6
 Presents.unpin               6.0
-Primes.factor                65942243.4
-Primes.is_prime              3486.6
-Primes.next_prime            2647714.9
-Primes.nth                   14297430.0
+Primes.factor                58249392.9
+Primes.is_prime              3446.3
+Primes.next_prime            2656361.7
+Primes.nth                   14090390.6
 Rates.step                   10.9
 Rates.step2                  17.1
 Rates.step3                  24.0
@@ -156,13 +156,13 @@ Views.clear                  1.1 + 0.6 each
 Views.copy                   1.7 + 0.6 each
 Views.equal                  5.1 + 0.9 each
 Wholes.align_down for u64    6.9
-Wholes.align_up for u64      8.3
+Wholes.align_up for u64      7.4
 Wholes.ceil_divide for i64   7.4
 Wholes.floor_divide for i64  7.4
-Wholes.floor_modulo for i64  6.9
+Wholes.floor_modulo for i64  7.7
 Wholes.gcd for u64           105.1
 Wholes.inverse for u64       5.7
-Wholes.lcm for u64           113.1
+Wholes.lcm for u64           112.3
 Xxh3.begin                   4.0
 Xxh3.finish                  16.3 + 3.5 each
 Xxh3.hash                    19.1 + 3.5 each
