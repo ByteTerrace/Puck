@@ -163,6 +163,7 @@ public sealed partial class ReferencePages {
         var start = item.Span.Start;
         if (item.Exported) start = item.Tree.TokenAt(item.First + 1).Start;
         var head = source.Slice(new Span(start, end)).TrimEnd();
+        end = start + head.Length;
         if (item.Kind is not (SyntaxKind.Function or SyntaxKind.InterfaceFunction)) {
             if (item.Kind == SyntaxKind.Constant && e.Page.Face?.Constant(e.Name) is { Values.Count: > 16 }) head = head.Split('=')[0].TrimEnd();
             return $"```puck\n{head}\n```";
@@ -179,7 +180,7 @@ public sealed partial class ReferencePages {
             text.Append($"`{source.Slice(new Span(start, type.Span.Start))}`[`{type.Text}`]({file})");
             start = type.Span.End;
         }
-        if (start < item.Span.Start + head.Length) text.Append($"`{head[(start - item.Span.Start)..]}`");
+        if (start < end) text.Append($"`{source.Slice(new Span(start, end))}`");
         return text.ToString();
     }
 
@@ -217,7 +218,7 @@ public sealed partial class ReferencePages {
         var node = functions.Count > 0 && effects.Values.All(v => v is ["node code"]);
         Say((node ? "Node code. " : "") + Prose(p, p.Syntax, p.Folder));
         if (p.Syntax.Child(SyntaxKind.Entry) is not null) Say(Relations(p, "entry"));
-        var types = items.Where(e => !e.Function).ToList();
+        var types = items.Where(e => !e.Function).OrderBy(e => e.Item.Kind == SyntaxKind.Constant).ToList();
         void Table(string heading, List<Entry> entries) {
             if (entries.Count == 0) return;
             text.Append($"\n| {heading} | Description |\n|---|---|\n");
