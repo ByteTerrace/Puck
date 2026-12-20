@@ -54,18 +54,17 @@ public sealed class Source : IEquatable<Source> {
 }
 
 /// <summary>
-/// One replacement a fix makes: <paramref name="Text"/> in place of <paramref name="Span"/>. <paramref name="StandIn"/> says it
-/// makes the program check by dropping what the author wrote (a zero for an unknown name, a statement removed), so a tool
-/// offers it and leaves the choice to them.
+/// A proposal unless the producer knows the edit preserves meaning. Keeping the
+/// author's text inside a new expression does not suffice (consider sat(x)).
 /// </summary>
-public readonly record struct Edit(Span Span, string Text, bool StandIn = false);
+public readonly record struct Edit(Span Span, string Text, bool StandIn = true);
 
 /// <summary>
 /// A diagnostic (spec/lang.md): a code (one letter and three digits, or a spec refusal's own code), where, the problem
 /// in one sentence, and its fix as data: edits a tool applies, never text to parse.
 /// </summary>
 public sealed record Diagnostic(string Code, Source Source, Span Span, string Problem, IReadOnlyList<Edit> Fix) {
-    /// <summary>Whether its fix loses something the author wrote.</summary>
+    /// <summary>Whether any part of this fix needs the author's decision.</summary>
     public bool StandIn => Fix.Any(e => e.StandIn);
 
     public override string ToString() {
@@ -103,7 +102,7 @@ public sealed class Diagnostics {
     /// <summary>An old form, whose fix is the new one: refused, or written anew. Either way the code means what it did.</summary>
     internal void Rewrite(string code, Source source, Span span, string problem, params Edit[] fix) {
         if (Rewritten is null) {
-            Add(code, source, span, problem, fix);
+            Add(code, source, span, problem, [.. fix.Select(e => e with { StandIn = false })]);
         } else {
             Rewritten[(source, span, code)] = fix;
         }
@@ -128,8 +127,8 @@ public sealed class Diagnostics {
 
     /// <summary>
     /// Applies the fixes of <paramref name="source"/>'s diagnostics to its text, in order of place; a fix that overlaps
-    /// one already taken waits for the next round. Without <paramref name="standIns"/> a fix that would lose the author's
-    /// code is left for the author.
+    /// one already taken waits for the next round. Without <paramref name="standIns"/> only
+    /// meaning-preserving edits apply.
     /// </summary>
     public static string Apply(Source source, IEnumerable<Diagnostic> diagnostics, bool standIns = true) {
         var taken = new List<Edit>();

@@ -84,7 +84,7 @@ public sealed partial class Checker {
         if (want is Ty.Enum { Optional: true } kept) {
             return Perhaps(s, kept);
         }
-        var e = Opened(Quick(BindPlace(s, want?.Bare), s));
+        var e = Opened(Quick(BindPlace(s, want), s));
         if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // a name was asked when it was made, and a struct in memory is asked by its members
             Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
         }
@@ -108,7 +108,7 @@ public sealed partial class Checker {
             return Perhaps(s.Nodes[0], kept);
         }
         var of = kept.Some.Of!;
-        var e = BindPlace(s, s.Kind == SyntaxKind.Conditional ? kept : of.Bare);
+        var e = BindPlace(s, s.Kind == SyntaxKind.Conditional ? kept : of);
         if (e.Type.IsUnknown || Same(e.Type, kept)) {
             return e;
         }
@@ -126,7 +126,7 @@ public sealed partial class Checker {
     Ty.Enum? KeptIn(Syntax s) => s.Kind == SyntaxKind.Group && s.Nodes.Count == 1 ? KeptIn(s.Nodes[0])
         : s.Kind is SyntaxKind.Name or SyntaxKind.Select or SyntaxKind.Element && !IsNone(s) ? Quiet().BindPlace(s, null).Type is Ty.Enum { Optional: true } kept ? kept : null : null;
 
-    /// <summary>An operation on a <c>u64x4</c>, where the processor does it to all four at once; of no other is it said as if it did.</summary>
+    /// <summary>Check the CPU operations available on a <c>u64x4</c>. Clamps and integer conversions also have lane implementations.</summary>
     Expr Quick(Expr e, Syntax s) {
         static bool Four(Expr e) => e.Type.Pir is { Kind: Kind.U64, Lanes: 4 };
         static bool Half(Expr e) => e.Range.High <= uint.MaxValue;
@@ -139,8 +139,7 @@ public sealed partial class Checker {
                 _ => false,
             },
             Apply a => !Four(a.A),
-            Limit l => !Four(l),
-            Cast c => !Four(c) && !Four(c.A),
+            Cast c => !Four(c) && !Four(c.A) || c.Type.Pir is { IsInt: true } && c.A.Type.Pir is { IsInt: true },
             _ => true,
         };
         if (quick || where == Where.Shader) return e;
@@ -178,6 +177,9 @@ public sealed partial class Checker {
             && Find(root.Text) is { Kind: VariableKind.State, Type.InPlace: true }) {
             writing = root.Span;
         }
+        // Pass a declared range through parentheses, lanes and alternatives, never
+        // to an operand of a formula whose result has that range.
+        if (want is Ty.Plain { Limits: not null } && s.Kind is not (SyntaxKind.Group or SyntaxKind.Conditional) && !ShortClamp(s)) want = want.Bare;
         var value = Expression(s, want);
         if (writing != saved) Turned(s, Uses.Writes);
         writing = saved;
@@ -373,6 +375,7 @@ public sealed partial class Checker {
         SyntaxKind.Group when s.Nodes.Count > 1 => s.Nodes.Max(Numbers) == Bare.Typed ? Bare.Typed : Bare.Fraction,
         SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary when s.Nodes.Count > 0 && !s.Has("not") => s.Nodes.Max(Numbers),
         SyntaxKind.Conditional when s.Nodes.Count == 3 => s.Nodes.Skip(1).Max(Numbers),
+        SyntaxKind.Invoke when ShortClamp(s) => Bare.Typed,
         SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0].Kind == SyntaxKind.Name && s.Nodes[0].Text is "min" or "max" or "abs" or "clamp" or "wrap" or "sat"
             => ArgumentsOf(s).Select(a => Numbers(a.Value)).DefaultIfEmpty(Bare.Typed).Max(),
         _ => Bare.Typed,
@@ -382,7 +385,7 @@ public sealed partial class Checker {
     static Ty ElementOf(Ty type) => type.Pir is { IsVector: true } v ? new Ty.Plain(v.Element) : type;
 
     /// <summary>A tuple: a vector from numbers and shorter vectors, joined in order.</summary>
-    Expr Tuple(Syntax s, Ty? want) {
+    Expr Tuple(Syntax s, Ty? want, bool clamp = false) {
         if (want is Ty.Record { Name: Given } given) {
             if (s.Nodes.Count != given.Members.Count) {
                 return Bad("T018", s.Span, $"this stage gives {string.Join(", ", given.Members.Select(m => $"{m.Name}: {m.Type}"))}, and here are {s.Nodes.Count} values", Stand(s.Span, $"({string.Join(", ", given.Members.Select(m => Zero(m.Type)))})"));
@@ -408,7 +411,8 @@ public sealed partial class Checker {
         var parts = new List<Expr>();
         var lanes = 0;
         foreach (var n in s.Nodes) {
-            var e = Bind(n, element);
+            var lane = want is Ty.Plain { Limits: not null } ranged ? ranged.Lane : element;
+            var e = clamp ? ClampTo(s, n, lane) : Bind(n, lane);
             if (e.Type.IsUnknown) {
                 return UnknownValue;
             }
@@ -1156,7 +1160,8 @@ public sealed partial class Checker {
     }
 
     /// <summary>The fix that converts a value, or stands in for it where no conversion exists.</summary>
-    static Edit Convert(Span span, Ty from, Ty to, string text) => ConvertText(from, to, text) is var made && (made.Contains(text, StringComparison.Ordinal) && !made.Contains("clamp(", StringComparison.Ordinal) || Named(to, text) is not null) ? Replace(span, made) : Stand(span, made);
+    static Edit Convert(Span span, Ty from, Ty to, string text) => Named(to, text) is { } name
+        ? new Edit(span, name, StandIn: false) : Stand(span, ConvertText(from, to, text));
 
     /// <summary>What stands for a bare number where an enum is needed: the name it has there.</summary>
     static string? Named(Ty to, string text) {
@@ -1453,9 +1458,9 @@ public sealed partial class Checker {
         if (want is Ty.Plain { Limits: { } b } p && e.Type.Pir == p.Type) {
             if (e.Range.Within(p.Domain)) return e;
             if (failing is null) {
-                var fix = e.Range.Low >= b.Low && e.Range.High == b.High + 1 && openEnds.TryGetValue(b, out var at)
-                    ? Insert(at, "=") : Replace(span, p.Limit(Text(span), e.Range));
-                return Bad("R015", span, $"this value is not proved to fit {p}", fix);
+                string Show(Range r) => $"{Bounds.Spell(p.Type.Kind, r.Low)} to {Bounds.Spell(p.Type.Kind, r.High)}";
+                return Bad("R015", span, $"this value is not proved to fit {p.Type} (proved: {Show(e.Range)}, promised: {Show(p.Domain)}) — use clamp(...) or handle failure with else on a let or assignment",
+                    Stand(span, $"clamp({Text(span)})"));
             }
             // An assignment's else tests what will actually be stored. Keep it once,
             // even if the formula reads memory or has more than one lane.

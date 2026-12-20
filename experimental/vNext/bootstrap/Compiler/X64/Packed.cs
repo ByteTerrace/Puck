@@ -17,8 +17,8 @@ public enum PackedOp : byte {
 
 /// <summary>
 /// A CPU <c>u32x4</c> is one xmm register and a <c>u64x4</c> one ymm (SSE4.1 and AVX2, in x86-64-v3), since the operations
-/// made for them take them whole; every other vector stays its lanes. An operation the processor has no form of goes lane by
-/// lane and comes back; of a <c>u64x4</c> the language asks for none (spec/lang.md §4). A vector of four lanes just read from
+/// made for them take them whole. Every other vector stays in lanes. Operations without a packed instruction, including
+/// <c>u64x4</c> clamps and integer conversions, run lane by lane (spec/lang.md §5). A vector of four lanes just read from
 /// one or two others is a shuffle, and those reads are never made.
 /// </summary>
 public sealed partial class Selector {

@@ -21,14 +21,6 @@ public abstract record Ty {
     public sealed record Plain(PType Type, Bounds? Limits = null) : Ty {
         public override string ToString() => Type.ToString() + Limits?.Text(Type.Kind);
         public Plain Lane => new(Type.Element, Limits);
-        public string Limit(string value, Range range) {
-            if (Type.IsInt && Limits is { } b) {
-                if (range.Low >= b.Low) return $"min({value}, {b.High})";
-                if (range.High <= b.High) return $"max({value}, {b.Low})";
-            }
-            return Clamp(value);
-        }
-        public string Clamp(string value) => Limits is { } b ? $"clamp({value}, {Bounds.Spell(Type.Kind, b.Low)}, {Bounds.Spell(Type.Kind, b.High)})" : value;
     }
     public Ty Bare => this is Plain { Limits: not null } p ? new Plain(p.Type) : this;
     public Range Domain => this is Plain { Limits: { } b } ? new(b.Low, b.High) : Held is { } t ? Range.Of(t.Element) : default;
@@ -300,11 +292,11 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
     public Range Join(Range o) => new(BigInteger.Min(Low, o.Low), BigInteger.Max(High, o.High), ExcludesZero && o.ExcludesZero);
     public Range Meet(Range o) => new(BigInteger.Max(Low, o.Low), BigInteger.Min(High, o.High), NotZero || o.NotZero);
 
-    /// <summary>Saturation clamps both ends. A nonzero input can become zero at an unsigned type's lower limit.</summary>
+    /// <summary>A nonzero input can become zero at either end of a declared range.</summary>
     public Range Saturate(Range limits) => new(
         BigInteger.Clamp(Low, limits.Low, limits.High),
         BigInteger.Clamp(High, limits.Low, limits.High),
-        NotZero && (Low >= 0 || limits.Low < 0));
+        NotZero && (Low >= 0 || limits.Low < 0) && (High <= 0 || limits.High > 0));
 
     /// <summary>A product without carries: its highest one stands where the two highest ones come together, so it is zero only where one of them is.</summary>
     public static Range Carryless(Range a, Range b) {
