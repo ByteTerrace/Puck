@@ -138,6 +138,10 @@ Spell the wide operations `mul_wide`, `add_carry` and `sub_borrow`. The last
 two take `a`, `b` and a boolean `carry` or `borrow`. They return `sum` and
 `carry` or `difference` and `borrow`.
 
+A constant can call a function of its own module. Evaluation allows no
+floats or cross-module calls and at most 4,194,304 steps. Use an array
+comprehension for a computed table as in [Angles](../src/std/angles.puck).
+
 - **Streams:** Give each generator its own field, as in `state { sea: stream wave: u32 = 0 }`.
   In `tick { wave = next(sea) }`, each evaluated call advances the field once and returns a `u32` (arithmetic §4).
   A stream can be nested in a struct but never in a collection. It has no authored default, cannot be copied
@@ -299,8 +303,13 @@ vectors, enums or sets.
   (not inside the `else`). A call statement such as `store(u32, v, x)`, a `return`, a condition, and what stands behind `and`, `or` or `then` take no `else`;
   there an access is proved.
 - **`T?`** is the result of a function that may have no answer, by `return none`, over a scalar, vector, view, enum or struct without an array; `return x` gives `x`.
-  Such a call stands in a `let`, `var` or assignment with `else`. To pass `none` on, write
-  `let x = until(r = &line, stop = 10) else { return none }`. Nothing else has that type.
+  Handle absence in a `let`, `var` or assignment with `else`, or return the
+  call directly from another function with an optional result.
+  In a binding, assignment or return, `find(k = a) else find(k = b) else 0`
+  tries each alternative only if the previous one gave no value.
+- `if let x = v[i] { total = wrap(total + x) }` binds `x` only in the
+  success block. An optional call works the same way. Add an `else` block
+  for a missing value.
 
 ### Proofs and lifetimes
 

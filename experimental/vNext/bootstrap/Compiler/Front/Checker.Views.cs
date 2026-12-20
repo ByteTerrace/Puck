@@ -115,14 +115,9 @@ public sealed partial class Checker {
             }
             var (store, name) = Keep(e);
             ahead!.Add(store);
-            if (maybe.Of is Ty.View of) {
-                var length = new Read(new Place(name.Place.Root, 1, 1, -1, Ty.U64));
-                Fail(new Comparison(Cmp.Ne, length, Number(ulong.MaxValue)));
-                flow.Know(length.Place, of.Lengths);
-            } else {
-                Fail(Part(name, Ty.Bool, maybe.Of.Leaves.Count(), 1, -1));
-            }
-            return Part(name, maybe.Of, 0, maybe.Of.Leaves.Count(), -1);
+            var (there, answer) = Answer(name, maybe);
+            Fail(there);
+            return answer;
         }
         if (failing is null || e.Eager || e.Type.IsUnknown || e.Type == Ty.None || e.Type.InPlace) {
             return e;
@@ -130,6 +125,16 @@ public sealed partial class Checker {
         var (kept, read) = Keep(e);
         ahead!.Add(kept);
         return read;
+    }
+
+    /// <summary>Of a result that may be none: whether it is there, and what it is then.</summary>
+    (Expr There, Expr Value) Answer(Read name, Ty.Maybe maybe) {
+        if (maybe.Of is not Ty.View of) {
+            return (Part(name, Ty.Bool, maybe.Of.Leaves.Count(), 1, -1), Part(name, maybe.Of, 0, maybe.Of.Leaves.Count(), -1));
+        }
+        var length = new Read(new Place(name.Place.Root, 1, 1, -1, Ty.U64));
+        flow.Know(length.Place, of.Lengths);
+        return (new Comparison(Cmp.Ne, length, Number(ulong.MaxValue)), Part(name, maybe.Of, 0, maybe.Of.Leaves.Count(), -1));
     }
 
     /// <summary>Goes to the <c>else</c> where this does not hold, and knows from then on that it does.</summary>
