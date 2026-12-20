@@ -6,7 +6,7 @@ Angles.sincos_half           14.6
 Bits.above                   1.4
 Bits.between                 3.7
 Bits.ceil_power              1.7
-Bits.fermat                  8.0
+Bits.fermat                  7.4
 Bits.gather2                 4.6
 Bits.gather3                 4.6
 Bits.reverse                 3.4
@@ -93,7 +93,7 @@ Presents.pin                 36.6
 Presents.publish             10.3
 Presents.room                2.6
 Presents.unpin               6.0
-Primes.factor                66002003.4
+Primes.factor                66002031.1
 Primes.is_prime              3476.9
 Primes.next_prime            2689397.1
 Primes.nth                   14222568.3
@@ -117,7 +117,7 @@ Sha384.begin                 2.9
 Sha384.finish                376.6 + 309.2 each
 Sha384.hash                  788.3 + 616.7 each
 Sha384.update                367.7 + 309.2 each
-Sorts.by_key                 6488.9 + 1.3 each
+Sorts.by_key                 6484.3 + 1.3 each
 Springs.follow               164.0
 Springs.follow2              182.0
 Springs.follow3              200.9
@@ -166,7 +166,7 @@ Zorder.level2                1.4
 Zorder.level3                2.3
 Zorder.next2                 10.9
 Zorder.next3                 15.1
-world cells                  5649.4
+world cells                  5952.6
 world court                  190.3
 world marks                  6.9
 world moon                   14.3

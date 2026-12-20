@@ -90,11 +90,12 @@ fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], first: u64 in 0.
 export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
   let n = length(keys)
   if n != length(ids) { return false }
-  if n <= few { return insert(keys = keys, ids = ids) }
+  if n > few and min(length(room), length(room_ids)) < n { return false }
+  var left = if n <= few then 0 else deciding(keys = keys)
+  // Asked in one place, so that the few cost no call.
+  if n <= max(few, few_beside_bits + popcount(left)) { return insert(keys = keys, ids = ids) }
   let other = room[0..n] else { return false }
   let other_ids = room_ids[0..n] else { return false }
-  var left = deciding(keys = keys)
-  if n <= few_beside_bits + popcount(left) { return insert(keys = keys, ids = ids) }
   var away = false
   while left != 0 bound 8 {
     let first = tzcnt(left) & 63
