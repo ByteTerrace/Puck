@@ -298,8 +298,9 @@ public sealed partial class Checker {
         _ => Alike(s)?.Select(LanesOf).DefaultIfEmpty(1).Max() ?? 1,
     };
 
-    /// <summary>Reports T039 for untyped literals whose type cannot be inferred from context.</summary>
+    /// <summary>Reports T039 for untyped literals whose type cannot be inferred from context. In a shader a fraction can only be a <c>float32</c>.</summary>
     Ty Unsettled(IReadOnlyList<Syntax> terms, Ty? otherwise = null) {
+        if (where == Where.Shader && terms.SelectMany(BareNumbers).Any(n => Numbers(n) == Bare.Fraction)) return Ty.Float32;
         var likely = InFloats ? Ty.Float32 : otherwise ?? Ty.Fixed64;
         open = true;
         var numbers = terms.Where(Flexible).SelectMany(BareNumbers).ToList();

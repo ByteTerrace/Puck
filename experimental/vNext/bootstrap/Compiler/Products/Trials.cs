@@ -230,6 +230,9 @@ public sealed class Trials {
             lets.Add($"{Value(type, ExampleReport.Left)} is not {Value(type, ExampleReport.Right)}");
         }
         var why = found.Stops is { } stops ? $"Execution stopped: {stops}." : lets.Count > 0 ? $"Observed {string.Join(", ", lets)}." : "";
+        // State that does not start from its defaults surprises whoever reads only the example.
+        if (f.Syntax.Text.Contains("stack(State)", StringComparison.Ordinal) && f.Syntax.Tree.Root.Nodes.Any(m => m.Nodes.Any(n => n.Kind == SyntaxKind.Begin)))
+            why = $"{why} `stack(State)` has run `begin`.".TrimStart();
         var input = Edges.Said(f.Parameters.SkipLast(1), found.Input, f.Chosen?.Kind);
         var chose = f.Chosen is { } chosen ? $" (with `{chosen.Name} = {chosen.Kind.Name}`)" : "";
         wrong.Add("X004", source, at, input == ""

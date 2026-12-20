@@ -96,7 +96,8 @@ form arrays, including `[x]` for one element.
   (`fixed64(0.1)`) rounds. Otherwise the other operand or destination
   supplies the type through `+ - *`, `min`, `max`, `clamp`, `if` branches
   and vector lanes. Without context, integers default to `i32`.
-  Decimals and vectors require a type.
+  Decimals and vectors require a type, but shader code takes a decimal
+  as `float32`.
 - Evaluate bare integer expressions before checking that the result
   fits the type. Width-dependent `~`, `wrap` and `sat` require a typed
   operand, as in `wrap(5u8 - 6)`.
@@ -617,7 +618,8 @@ values of these types and views of numbers. For a single number it tries
 up to 400 values. Sampling uses 400 repeatable cases.
 
 `check` runs both. `build`, `compose` and `link` check without running.
-`serve` and live `run` try affected cases after publication.
+`serve` and `run` try affected cases after publication. With `--ticks`,
+`run` tries them at the end and exits with 1 if one fails.
 Errors confined to documentation, examples or properties leave products
 and build keys unchanged and allow live updates.
 
