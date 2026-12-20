@@ -303,8 +303,8 @@ public sealed partial class Lowering {
 
         static bool Unsigned(Range bounds) => bounds.Low >= 0 && bounds.High <= UInt128.MaxValue;
 
-        // Floor root of a pair, capped at the largest representable result. As in Vectors.root,
-        // dropping 2k bits leaves 63 or 64. The upper estimate misses by at most 2^k, so
+        // Floor root of a pair, capped at the largest representable result.
+        // Dropping 2k bits leaves 63 or 64. The upper estimate misses by at most 2^k, so
         // one Newton step leaves at most one to subtract.
         Value FloorRoot(Value square) {
             Value Unary(UnaryOp op, Value a) => Emit(v => new Pir.Unary(v, op, a), "root", U64);

@@ -140,9 +140,29 @@ saturate once. Distance is the magnitude of the difference. If a component of th
 difference saturates, the distance must saturate too.
 
 `within(a, b, r)` tests r ≥ 0 and the exact sum of squared raw differences ≤ raw(r)².
-`unit` returns none for zero. Otherwise round each component to the nearest integer to
+`unit`, `unit3` and `unit4` return none for zero. The underlying `unit_vector` gives
+zero there. Otherwise round each component to the nearest integer to
 2^62 x/√n in raw `unit64`, where n is the sum of raw squares. For absolute x choose
 q over q+1 iff 2^126 x² ≤ n(2q+1)². This works even if the length would saturate.
+Ordinary division by `sqrt(...)` rounds the divisor first.
+
+The [x64 routine](../bootstrap/Compiler/X64/Direction.cs) scales each magnitude
+to X = |x| 2^k so their squared sum N is in [2^126, 2^128). Four minimum
+lanes give 2^128 before scaling and return four copies of −½ directly.
+It estimates R = 2^126/√N from floor(N/2^65) with a binary64 square root and
+division. The numerator is 2^93.5 biased down by about 2^−50. Dropping the
+fraction loses less than 2^−61 relatively. Conversion, root and division each
+round within 2^−53 relatively. Thus the truncated estimate r is below R
+with relative error less than 2^−49, including at R = 2^63.
+
+One [Newton correction](https://arxiv.org/abs/2112.14321) adds r(1 − Nr²/2^252)/2.
+For relative shortfall e the remaining shortfall is e²(3 − e)/2, below
+2^−97. Truncating Nr² to its top pair with two partial products rounded
+down loses less than 3·2^−124 in the residual. Keeping 110 fractional bits
+there and 47 in the correction, then discarding the bottom word of X times
+the correction, costs less than 2^−45 of an output step in total.
+Thus Xr/2^64 with the correction is within 2^−34 of the exact lane.
+Within 2^−29 of a midpoint the full integer comparison above decides.
 
 ### Rotations
 
