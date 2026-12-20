@@ -1519,10 +1519,10 @@ public sealed partial class Checker {
     }
 
     /// <summary>The fix that converts a value, or stands in for it where no conversion exists.</summary>
-    Edit Cured(Span span, Ty from, Ty to, ref string problem) {
+    Edit Cured(Span span, Ty from, Ty to, ref Message message) {
         var name = Text(span);
         if (Find(name) is { } v && counters.TryGetValue(v, out var at) && to.Scalar is { IsInt: true } && v.Type.Pir is { } has && has != to.Pir) {
-            problem += $"; a loop counts in what its counter is, as in 'for {name}: {to} in'";
+            message = message with { Help = $"The counter of a loop can have a type: `for {name}: {to} in ...`." };
             return Insert(at, $": {to}");
         }
         return Convert(span, from, to, name);
@@ -1686,11 +1686,18 @@ public sealed partial class Checker {
             mode = wrapping ? Mode.Wrap : Mode.Proved;
             if (mode == Mode.Proved && !exact.Within(full)) {
                 var word = op switch { Arith.Add => "sum", Arith.Sub => "difference", _ => "product" };
-                // Below nothing there is nothing, as a timer wants it; what a number does past its other end only its author knows.
+                var (kind, vector) = (t.Element.Kind, type.Type.IsVector);
+                // Stopping at 0 is what a timer needs. Past the other end only the author knows what should happen.
                 if (op == Arith.Sub && !t.IsSigned && exact.High <= full.High) {
-                    return Bad("R001", all, $"this difference may be {exact.Low}, and {t} has nothing below 0; sat(...) stops there{(type.Type.IsVector ? "" : $", or {Asks(a, b)}, or give the let or the assignment an else")}", Replace(all, $"sat({Text(all)})"));
+                    return Bad("R001", all, new($"Cannot prove that {Quoted(Text(all), "this difference")} is not negative") {
+                        Note = $"It can be as low as `{exact.Low}`, and `{t}` starts at 0.",
+                        Help = $"Use `sat(...)` to stop at 0.{(vector ? "" : $" Otherwise: {Guard(Text(left), ">=", Text(right), a, b)}")}",
+                    }, Replace(all, $"sat({Text(all)})"));
                 }
-                return Bad("R001", all, $"this {word} lies from {exact.Low} to {exact.High}, and {t} holds {full.Low} to {full.High}; prove it smaller, {(type.Type.IsVector ? "" : "give the let or the assignment an else, ")}or write wrap(...) or sat(...)", Stand(all, $"wrap({Text(all)})"));
+                return Bad("R001", all, new($"Cannot prove that {Quoted(Text(all), $"this {word}")} fits `{t}`") {
+                    Note = $"This {word} can be {Bounds.Show(kind, exact.Low, exact.High)}, and `{t}` holds `{full.Low}..={full.High}`.",
+                    Help = $"Give the operands smaller ranges{(vector ? "" : ", add `else` to the `let` or the assignment")}, or choose what happens past the end with `sat(...)` or `wrap(...)`.",
+                }, Stand(all, $"wrap({Text(all)})"));
             }
         }
         if (exact.Within(full)) {
@@ -1889,8 +1896,12 @@ public sealed partial class Checker {
             asked = true;
             if (e.Range.Within(p.Domain)) return e;
             if (failing is null) {
-                string Show(Range r) => $"{Bounds.Spell(p.Type.Kind, r.Low)} to {Bounds.Spell(p.Type.Kind, r.High)}";
-                return Bad("R015", span, $"this value is not proved to fit {p.Type} (proved: {Show(e.Range)}, promised: {Show(p.Domain)}) — use clamp(...) or handle failure with else on a let or assignment",
+                string Show(Range r) => Bounds.Show(p.Type.Kind, r.Low, r.High);
+                var never = !e.Range.IsEmpty && (e.Range.Low > b.High || e.Range.High < b.Low);
+                return Bad("R015", span, never ? new($"{(e.Range.Low == e.Range.High ? Show(e.Range) : Quoted(Text(span), "This value"))} is outside the range {Show(p.Domain)}") { Note = e.Range.Low == e.Range.High ? null : $"It can be {Show(e.Range)}." }
+                    : new($"Cannot prove that {Quoted(Text(span), "this value")} is in the range {Show(p.Domain)}") {
+                        Note = $"It can be {Show(e.Range)}.", Help = "Use `clamp(...)` to hold it in the range, or add `else` to the `let` or the assignment.",
+                    },
                     Stand(span, $"clamp({Text(span)})"));
             }
             // An assignment's else tests what will actually be stored. Keep it once,
@@ -1926,11 +1937,11 @@ public sealed partial class Checker {
             return new Retyped(Ty.Ptr, e);
         }
         if (want is Ty.Ref && e is MemoryRead { Type: Ty.Record named } && named == ((Ty.Ref)want).Target) {
-            return Bad("T001", span, $"this is the {named} itself, and {want} is needed here", Insert(span.Start, "&"));
+            return Bad("T001", span, new($"Expected `{want}`, but {Quoted(Text(span), "this")} is the `{named}` itself") { Help = "Write `&` before it to pass a reference." }, Insert(span.Start, "&"));
         }
         var code = (e.Type.Pir?.Kind, want.Pir?.Kind) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Fixed64, Kind.Fixed32) ? "T005" : "T001";
-        var problem = $"this is {e.Type}, and {want} is needed here";
-        var cure = Cured(span, e.Type, want, ref problem);
-        return Bad(code, span, problem, cure);
+        Message message = $"Expected `{want}`, but {Quoted(Text(span), "this")} is `{e.Type}`";
+        var cure = Cured(span, e.Type, want, ref message);
+        return Bad(code, span, message, cure);
     }
 }

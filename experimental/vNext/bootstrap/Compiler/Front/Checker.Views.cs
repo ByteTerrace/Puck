@@ -344,11 +344,12 @@ public sealed partial class Checker {
             ahead!.Add(store);
             e = name;
         }
-        if (t.IsSigned && e.Range.Low < 0 && !Inside(Constant(e.Type, 0), 0, e, "R011", s.Span, () => $"this is proved only to lie from {e.Range.Low}, and a view has nothing before its start; {Asks(e)}, or give the let or the assignment an else", fix)) {
+        if (t.IsSigned && e.Range.Low < 0 && !Inside(Constant(e.Type, 0), 0, e, "R011", s.Span, () => e.Range.High < 0 ? new($"{Said(e)} is negative, and an index counts from 0") { Note = e.Range.Low == e.Range.High ? null : "Every value that it can have is negative." }
+            : new($"Cannot prove that {Quoted(s.Text, "this number")} is not negative") { Note = $"It can be {Said(e)}, and an index counts from 0.", Help = Guard(s.Text, ">=", "0", e) }, fix)) {
             return null;
         }
         var most = (BigInteger)ulong.MaxValue;
-        if (e.Range.High > most && !Inside(e, 0, Constant(e.Type, most), "R011", s.Span, () => $"this may be {e.Range.High}, and no view has so many elements; {Asks(e)}, or give the let or the assignment an else", fix)) {
+        if (e.Range.High > most && !Inside(e, 0, Constant(e.Type, most), "R011", s.Span, () => new($"Cannot prove that {Quoted(s.Text, "this number")} fits `u64`") { Note = $"It can be {Said(e)}, and no view has so many elements.", Help = Guard(s.Text, "<=", $"{most}", e) }, fix)) {
             return null;
         }
         return Counted(e);
@@ -358,7 +359,7 @@ public sealed partial class Checker {
     static Expr Counted(Expr e) => e is Literal ? Number(BigInteger.Max(0, e.Range.Low)) : In(e with { Range = e.Range.Through(n => BigInteger.Clamp(n, 0, ulong.MaxValue)) }, Ty.U64);
 
     /// <summary>Asks that <c>a + k &lt;= b</c>, of a k that is 0 or 1: proved, or checked by the <c>else</c> that stands after it, or refused.</summary>
-    bool Inside(Expr a, int k, Expr b, string code, Span span, Func<string> problem, Edit fix) {
+    bool Inside(Expr a, int k, Expr b, string code, Span span, Func<Message> problem, Edit fix) {
         asked = true;
         if (Proves(a, k, b)) {
             proved.Add((a, k, b));
@@ -395,13 +396,37 @@ public sealed partial class Checker {
         Vouched v => Again(v.At), _ => false,
     };
 
-    string Said(Expr e) => e.Range.Low == e.Range.High ? $"{e.Range.Low}" : $"from {e.Range.Low} to {e.Range.High}";
+    /// <summary>Returns the values that a number may have, as a message shows them.</summary>
+    static string Said(Expr e) => Bounds.Show(e.Type.Pir!.Kind, e.Range.Low, e.Range.High);
 
-    /// <summary>How an author proves what these numbers are. What was asked of a place in memory, or of a product, is not known at the next look: only a name keeps it.</summary>
-    static string Asks(params Expr[] of) {
+    /// <summary>Returns a number of elements, or of bytes, as a message shows it.</summary>
+    static string Many(Range of, string one = "element") => of.Low == of.High ? $"{of.Low} {one}{(of.Low.IsOne ? "" : "s")}"
+        : of.High >= uint.MaxValue ? of.Low.IsZero ? $"an unknown number of {one}s" : $"at least {Many(Range.Exactly(of.Low), one)}" : $"from {of.Low} to {of.High} {one}s";
+
+    /// <summary>Returns a piece of source as a message quotes it, or other words if it is too long to read in a sentence.</summary>
+    static string Quoted(string text, string otherwise) => text.Length <= 40 && !text.Contains('\n') ? $"`{text}`" : otherwise;
+
+    /// <summary>Says that an index or an end may lie outside a view.</summary>
+    Message Outside(string what, Expr at, string text, int more, Expr length, string view) {
+        var has = $"`{view}` has {Many(length.Range)}";
+        if (!at.Range.IsEmpty && at.Range.Low + more > length.Range.High) {
+            return new($"{what} {Said(at)} is outside `{view}`") { Note = $"{has}{(more == 1 && length.Range.High > 0 ? ", counted from 0" : "")}." };
+        }
+        return new($"Cannot prove that {what.ToLowerInvariant()} {Quoted(text, "here")} is inside `{view}`") {
+            Note = at.Range.Low == at.Range.High ? $"{has}." : $"It can be {Said(at)}, and {has}.", Help = Guard(text, more == 1 ? "<" : "<=", $"length({view})", at),
+        };
+    }
+
+    /// <summary>
+    /// Returns the help for a comparison that has to hold. What was asked of a place in memory, or of a product, is not known when it is read again,
+    /// so the author has to give it a name first.
+    /// </summary>
+    static string Guard(string a, string op, string b, params Expr[] of) {
         static bool InMemory(Expr e) => e is MemoryRead { Holds: null } || e is Cast c && InMemory(c.A);
-        return of.Any(InMemory) ? "take it out by a let and ask that with an if, or say its range where it is declared"
-            : of.Any(e => Linear(e) is null) ? "name it with a let and ask that with an if" : "ask with an if";
+        var bind = of.Any(InMemory) ? "Bind the value to a name with `let`, since memory may change between two reads. Then check"
+            : of.Any(e => Linear(e) is null) ? "Bind the value to a name with `let`, then check" : "Check";
+        var test = a.Length + b.Length <= 60 && !$"{a}{b}".Contains('\n') ? $" `{a} {op} {b}`" : " it";
+        return $"{bind}{test} with `if` before this line, or add `else` to the `let` or the assignment.";
     }
 
     /// <summary><c>v[i]</c>, by an index proved inside or checked.</summary>
@@ -412,7 +437,7 @@ public sealed partial class Checker {
         }
         var fix = Stand(s.Span, Zero(v.Type.Element));
         if (AsCount(AsItIs(s.Nodes[1]), fix) is not { } i
-            || !Inside(i, 1, v.Length, "R011", s.Nodes[1].Span, () => $"this index is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(i)}, and the view has {Said(v.Length)} elements; {Asks(i)}, or give the let or the assignment an else", fix)) {
+            || !Inside(i, 1, v.Length, "R011", s.Nodes[1].Span, () => Outside("Index", i, s.Nodes[1].Text, 1, v.Length, s.Nodes[0].Text), fix)) {
             return UnknownValue;
         }
         return Through(v.Type.Element, After(v.First, Vouch(new Advance(v.At, i, v.Type.Stride))), !v.Type.Writes);
@@ -485,7 +510,7 @@ public sealed partial class Checker {
             }
             b = end;
             var inclusive = s.Token(TokenKind.Inclusive) is not null;
-            if (!Inside(b, inclusive ? 1 : 0, v.Length, "R011", s.Nodes[2].Span, () => $"this end is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(b)}, and the view has {Said(v.Length)} elements; {Asks(b)}, or give the let or the assignment an else", empty)) {
+            if (!Inside(b, inclusive ? 1 : 0, v.Length, "R011", s.Nodes[2].Span, () => Outside("End", b, s.Nodes[2].Text, inclusive ? 1 : 0, v.Length, s.Nodes[0].Text), empty)) {
                 return UnknownValue;
             }
             if (inclusive) {
@@ -495,8 +520,9 @@ public sealed partial class Checker {
                 };
             }
         }
-        if (!Inside(a, 0, b, s.Nodes.Count > 2 ? "R012" : "R011", s.Nodes[1].Span, () => s.Nodes.Count > 2 ? $"this part may end before it begins: it begins at {Said(a)} and ends at {Said(b)}"
-            : $"this start is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(a)}, and the view has {Said(v.Length)} elements; {Asks(a)}, or give the let or the assignment an else", empty)) {
+        if (!Inside(a, 0, b, s.Nodes.Count > 2 ? "R012" : "R011", s.Nodes[1].Span, () => s.Nodes.Count > 2
+            ? new("Cannot prove that this slice ends at or after its start") { Note = $"The start can be {Said(a)}, and the end can be {Said(b)}.", Help = Guard(s.Nodes[1].Text, "<=", s.Nodes[2].Text, a, b) }
+            : Outside("Start", a, s.Nodes[1].Text, 0, v.Length, s.Nodes[0].Text), empty)) {
             return UnknownValue;
         }
         // The start gives both the address and the length. Read it once, after the source and before the end.
@@ -568,7 +594,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         var view = new Ty.View(element, writes);
-        return Inside(n, 0, Number(view.Lengths.High), "R011", args[2].Value.Span, () => $"a view has at most {view.Lengths.High} elements of {view.Stride} bytes, 2^32 - 1 bytes together, and this may be {Said(n)}", Stand(args[2].Value.Span, $"min({args[2].Value.Text}, {view.Lengths.High})"))
+        return Inside(n, 0, Number(view.Lengths.High), "R011", args[2].Value.Span, () => new($"Cannot prove that this length is at most {view.Lengths.High}") { Note = $"It can be {Said(n)}, and a view holds at most 2^32 - 1 bytes. Each element has {Many(Range.Exactly(view.Stride), "byte")}.", Help = Guard(args[2].Value.Text, "<=", $"{view.Lengths.High}", n) }, Stand(args[2].Value.Span, $"min({args[2].Value.Text}, {view.Lengths.High})"))
             ? View(view, Vouch(at), n.Range.High <= view.Lengths.High ? n : n with { Range = new(n.Range.Low, BigInteger.Max(n.Range.Low, view.Lengths.High), n.Range.NotZero) }) : UnknownValue;
     }
 
@@ -636,7 +662,7 @@ public sealed partial class Checker {
 
     /// <summary>The other side of a copy or comparison. No literal stands for a struct that holds arrays, so <paramref name="stand"/> does.</summary>
     Expr Like(Expr b, Ty type, Span at, Edit stand) =>
-        type is Ty.Record && b.Type.Held is not null ? Bad("T001", at, $"this is {b.Type}, and {type} is needed here", stand) : Coerce(b, type, at);
+        type is Ty.Record && b.Type.Held is not null ? Bad("T001", at, $"Expected `{type}`, but this is `{b.Type}`", stand) : Coerce(b, type, at);
 
     /// <summary>Over how many bytes a loop takes an array, and not one load after another.</summary>
     const int Unrolled = 128;
@@ -744,7 +770,9 @@ public sealed partial class Checker {
             return false;
         }
         var size = Measure.Of(type.InMemory(), LayoutRule.State).Size;
-        return Inside(Number((size + bytes.Type.Stride - 1) / bytes.Type.Stride), 0, bytes.Length, "R011", s.Span, () => $"{(size == 1 ? "a byte is" : $"{size} bytes are")} not proved to lie here: this view has {Said(bytes.Length)} {(bytes.Type.Stride == 1 ? "bytes" : $"elements of {bytes.Type.Stride} bytes")}; ask with an if, or give the let or the assignment an else", fix);
+        return Inside(Number((size + bytes.Type.Stride - 1) / bytes.Type.Stride), 0, bytes.Length, "R011", s.Span, () => new($"Cannot prove that this view has {Many(Range.Exactly(size), "byte")}") {
+            Note = $"It has {Many(bytes.Length.Range, bytes.Type.Stride == 1 ? "byte" : "element")}{(bytes.Type.Stride == 1 ? "" : $" of {bytes.Type.Stride} bytes each")}.", Help = "Check its `length` with `if` before this line, or add `else` to the `let` or the assignment.",
+        }, fix);
     }
 
     /// <summary>A view, an array in memory or a table, for what asks of the whole; null where the syntax is none of them.</summary>
@@ -770,7 +798,7 @@ public sealed partial class Checker {
             return Bad("N011", span, $"this only reads, and {to} writes", Stand(span, "0"));
         }
         if (to.Count is { } n && !(v.Length.Range.Low == n && v.Length.Range.High == n)) {
-            string Other() => $"this is not proved to have {n} elements: it may have {Said(v.Length)}";
+            Message Other() => new($"Expected {Many(Range.Exactly(n))}, but this view has {Many(v.Length.Range)}") { Help = $"Check its `length` with `if`, or take a slice of {Many(Range.Exactly(n))}, such as `v[a..a + {n}]`." };
             if (!Inside(Number(n), 0, v.Length, "R011", span, Other, Stand(span, "0")) || !Inside(v.Length, 0, Number(n), "R011", span, Other, Stand(span, "0"))) {
                 return UnknownValue;
             }

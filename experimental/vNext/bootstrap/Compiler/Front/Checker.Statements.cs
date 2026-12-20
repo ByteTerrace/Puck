@@ -1324,8 +1324,10 @@ public sealed partial class Checker {
         }
         var name = current.Parameters[end.Parameter].Name;
         var last = (end.Length ? $"length({name})" : name) + (end.More == 0 ? "" : " - 1");
-        var advice = room ? "use clamp(...) or guard the return with if and else" : "the range may be empty, guard the return with if and else first";
-        return Bad("R015", node.Span, $"this result is not proved to fit (proved: {value.Range.Low} to {value.Range.High}, promised: {low} to {last}) — {advice}",
+        return Bad("R015", node.Span, new($"Cannot prove that {Quoted(node.Text, "this result")} is in the range `{low}..={last}`") {
+                Note = $"It can be {Said(value)}.{(room ? "" : " The range can be empty.")}",
+                Help = room ? "Use `clamp(...)` to hold it in the range, or return it only where an `if` has checked it." : "Return another result where the range is empty, and check that with `if` first.",
+            },
             room ? Stand(node.Span, $"clamp({node.Text})") : current.Result is Ty.Maybe ? Stand(node.Span, "none") : Stand(ResultNode(current.Syntax)!.Value.Span, $"{new Ty.Plain(result.Pir!)}"));
     }
 

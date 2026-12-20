@@ -99,7 +99,7 @@ public sealed record Diagnostic(string Code, Source Source, Span Span, Message M
 
     /// <summary>The same mistake's other places, each with its own edits.</summary>
     public IReadOnlyList<Diagnostic> Also { get; init; } = [];
-    /// <summary>Whether the diagnostic is a remark, which does not fail a check.</summary>
+    /// <summary>Whether the diagnostic is information, which does not fail a check.</summary>
     public bool Remark { get; init; }
     const int Listed = 8;
 
@@ -110,7 +110,7 @@ public sealed record Diagnostic(string Code, Source Source, Span Span, Message M
     /// <summary>The diagnostic as a terminal shows it. The first line has the form that editors recognize, <c>path:line:column: error CODE: problem</c>.</summary>
     public override string ToString() {
         var (line, column) = Source.Position(Span.Start);
-        var text = new System.Text.StringBuilder($"{Source.Path}:{line}:{column}: {(Remark ? "remark" : "error")} {Code}: {Problem}");
+        var text = new System.Text.StringBuilder($"{Source.Path}:{line}:{column}: {(Remark ? "info" : "error")} {Code}: {Problem}");
         Excerpt.Show(text, Source, Span);
         foreach (var (span, label) in Message.Places) {
             var (l, c) = Source.Position(span.Start);

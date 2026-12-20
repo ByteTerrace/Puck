@@ -292,9 +292,7 @@ public static class Program {
                     }
                     w.WriteEndArray();
                 }
-                if (d.Remark) {
-                    w.WriteBoolean("remark", true);
-                }
+                w.WriteString("severity", d.Remark ? "info" : "error");
                 if (d.Also.Count > 0) {
                     w.WriteStartArray("also");
                     foreach (var a in d.Also) {

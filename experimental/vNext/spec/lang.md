@@ -598,5 +598,5 @@ edited file. Errors of the composer keep the codes of its formats.
 
 One mistake is told once, where it is. What rests on it is told after
 it is mended, so an empty list is the only proof that nothing else is
-wrong. `also` lists the other places of the same missing name. A
-`remark` stops nothing.
+wrong. `also` lists the other places of the same missing name. An
+`info` does not fail the check.
