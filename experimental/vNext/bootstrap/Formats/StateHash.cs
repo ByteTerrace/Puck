@@ -2,11 +2,11 @@ using System.Buffers.Binary;
 
 namespace Puck.Formats;
 
-/// <summary>The state hash over 4 KiB blocks (spec/layout.md §9): a fingerprint of what a world computed, never a name for it.</summary>
+/// <summary>Computes the 128-bit state fingerprint over 4 KiB arena blocks. Used only for comparison, never as a content address.</summary>
 public static class StateHash {
     public const int BlockSize = 4096;
 
-    /// <summary>state_t over the whole arena; its size must be a multiple of 4096.</summary>
+    /// <summary>Computes the state fingerprint over <paramref name="arena"/>, whose size must be a positive multiple of 4096 bytes.</summary>
     public static Fingerprint Compute(Digest world, ulong tick, Digest simPlan, ReadOnlySpan<byte> arena) {
         if (arena.Length % BlockSize != 0 || arena.Length == 0) {
             throw new ArgumentException($"an arena of {arena.Length} bytes is not a positive multiple of {BlockSize}");
@@ -20,7 +20,7 @@ public static class StateHash {
     }
 }
 
-/// <summary>The restore checks of spec/layout.md §8: bytes from a snapshot or a peer, checked against a descriptor.</summary>
+/// <summary>Validates restored block or snapshot bytes against a <see cref="LayoutDescriptor"/>.</summary>
 public static class Restore {
     public static void Check(LayoutDescriptor d, ReadOnlySpan<byte> block, bool defaults = false) {
         if (block.Length != d.Size) {
@@ -36,7 +36,7 @@ public static class Restore {
     }
 
     static void Fail(int at, string reason) =>
-        throw new Refusal("LAY10", $"restored bytes break the layout at offset {at}: {reason}; the snapshot is corrupt or from another layout, so fetch it again by hash");
+        throw new Refusal("LAY10", $"Restored bytes violate the layout at offset {at}: {reason}. Fetch the snapshot again by content digest.");
 
     static void Walk(LayoutRule rule, LType t, ReadOnlySpan<byte> b, int at, bool[] covered, bool defaults) {
         switch (t) {
@@ -66,7 +66,7 @@ public static class Restore {
                     try {
                         Walk(rule, field.Type, b, at + offsets[i], covered, defaults);
                     } catch (Refusal r) when (r.Code == "LAY10") {
-                        throw new Refusal(r.Code, $"field '{field.Name}': {r.Text}") { Path = r.Path is null ? field.Key : $"{field.Key}/{r.Path}" };
+                        throw new Refusal(r.Code, $"Field '{field.Name}': {r.Text}") { Path = r.Path is null ? field.Key : $"{field.Key}/{r.Path}" };
                     }
                 }
                 break;
@@ -97,7 +97,7 @@ public static class Restore {
             }
             case EnumType e:
                 Cover(covered, at, e.Whole.Size);
-                // What a present name holds is one of its values, and what it does not use of the room stays uncovered, so zero.
+                // Validate the active variant's payload; unused payload bytes stay uncovered for the trailing zero check.
                 if (e.Holds) {
                     var present = b[at];
                     if (e.Values.FirstOrDefault(v => v.Number == present) is not { } name) {
@@ -107,7 +107,7 @@ public static class Restore {
                     }
                     break;
                 }
-                // Any bits are a set. An enum has only the names that it has, and an older one those that it had retired.
+                // Any bit pattern is valid in a flag set; numbered enums allow active and retired variant values.
                 if (!e.Set) {
                     var number = new System.Numerics.BigInteger(b.Slice(at, e.Whole.Size), !Int.Signed(e.Whole));
                     if (!e.Values.Concat(e.Retired).Any(v => v.Number == (Int128)number)) Fail(at, $"{number} is no name of {e}");
@@ -152,15 +152,15 @@ public static class Restore {
     }
 }
 
-/// <summary>A present slot (spec/layout.md §10): the 64-byte header, then the previous and current halves.</summary>
+/// <summary>Represents a present slot: a 64-byte header followed by previous and current state halves.</summary>
 public sealed record PresentSlot(ulong Publication, ulong Tick, Digest Schema, uint Pins, uint Flags, byte[] Previous, byte[] Current) {
     public const uint PreviousValid = 1;
     public static int Size(int presentSize) => 64 + (presentSize + 7) / 8 * 8 + presentSize;
 
-    /// <summary>A slot's stride in the present region: its size rounded up to 64.</summary>
+    /// <summary>Returns the slot stride in the present region: <see cref="Size"/> rounded up to a 64-byte boundary.</summary>
     public static int Stride(int presentSize) => (Size(presentSize) + 63) / 64 * 64;
 
-    /// <summary>The present region: the u64 'latest' word padded to 64, then three slots (spec/layout.md §10).</summary>
+    /// <summary>Returns the total present-region size in bytes: a 64-byte header holding the <c>latest</c> word followed by three slots.</summary>
     public static int Region(int presentSize) => 64 + 3 * Stride(presentSize);
 
     public byte[] Encode() {
@@ -173,16 +173,16 @@ public sealed record PresentSlot(ulong Publication, ulong Tick, Digest Schema, u
     }
 
     public static PresentSlot Decode(ReadOnlySpan<byte> bytes, int presentSize) {
-        Require.That(bytes.Length == Size(presentSize), "LAY10", $"restored bytes break the layout at offset 0: a present slot of a {presentSize}-byte block is {Size(presentSize)} bytes, not {bytes.Length}; the snapshot is corrupt or from another layout, so fetch it again by hash");
+        Require.That(bytes.Length == Size(presentSize), "LAY10", $"Present slot for a {presentSize}-byte block must be {Size(presentSize)} bytes, found {bytes.Length} {(bytes.Length == 1 ? "byte" : "bytes")}. Fetch the snapshot again by content digest.");
         var r = new ByteReader(bytes, "LAY01", "present slot");
         var slot = new PresentSlot(r.U64("publication"), r.U64("tick"), r.D("schema"), r.U32("pins"), r.U32("flags"), [], []);
-        Require.That(slot.Flags <= PreviousValid, "LAY10", $"restored bytes break the layout at offset 52: flags {slot.Flags} set bits other than 0; the snapshot is corrupt or from another layout, so fetch it again by hash");
+        Require.That(slot.Flags <= PreviousValid, "LAY10", $"Present slot flags {slot.Flags} at offset 52 set reserved bits (only bit 0 is valid). Fetch the snapshot again by content digest.");
         r.Zeros(8, "the slot header's reserved word", "LAY10");
         var previous = r.Bytes(presentSize, "previous half").ToArray();
         r.AlignTo(8, "padding between the halves", "LAY10");
         return slot with { Previous = previous, Current = r.Bytes(presentSize, "current half").ToArray() };
     }
 
-    /// <summary>The shared word: (publication &lt;&lt; 2) | slot.</summary>
+    /// <summary>Packs the publication counter and slot index as <c>(publication &lt;&lt; 2) | slot</c>.</summary>
     public static ulong Latest(ulong publication, int slot) => (publication << 2) | (uint)slot;
 }
