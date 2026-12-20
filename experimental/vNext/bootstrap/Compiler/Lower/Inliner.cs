@@ -8,8 +8,9 @@ namespace Puck.Compiler;
 /// Puts the bodies of small functions where they are called, on PIR after checking, so every proof stands as the checker
 /// made it. A PIR function leaves only at its end (an early exit is a flag, <see cref="Lowering"/>), so a call becomes the
 /// body with its parameters replaced by the arguments: no jump, no merge. Callees come first (Scheifler, CACM 1977), and
-/// what an argument then makes constant is folded by the reference interpreter's own arithmetic. An import stays a call:
-/// the plan binds it, and may bind it anew. The functions the image is entered by keep their places and signatures.
+/// what an argument then makes constant is folded by the reference interpreter's own arithmetic. An image is made with the functions of
+/// other modules that travel (<see cref="ModuleProduct.Travels"/>), which are functions like its own here. Another import stays a call: the
+/// plan binds it, and may bind it anew. The functions the image is entered by keep their places and signatures.
 /// </summary>
 public sealed class Inliner {
     /// <summary>What a call costs in operations: its frame, its moves, and the registers it makes its caller save. A body no larger always goes in.</summary>

@@ -24,7 +24,7 @@ public static class InterfaceChecker {
             var parameters = f.Parameters.Select(p => p.Type).ToArray();
             // A pure one may read what it is given and is no node code; it uses floats when its signature has one.
             var effect = !f.Syntax.Has("pure") ? Effect.Node : parameters.Append(f.Result).Contains(Ty.Float32) ? Effect.Present : Effect.Sim;
-            exports.Add(new InterfaceExport(f.Name, Checker.SignatureOf(parameters, f.Result), parameters, f.Result, effect) { Names = f.Names });
+            exports.Add(new InterfaceExport(f.Name, Checker.SignatureOf(parameters, f.Result), parameters, f.Result, effect) { Names = f.Names, OutsideGpu = "what each implementation brings" });
         }
         var face = new ModuleInterface(name, Seq<(string, Ty)>.Empty, exports.ToArray(), Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, platform);
         return new DeclaredInterface(name, platform, face, s);
@@ -49,7 +49,7 @@ public static class InterfaceChecker {
             Require.That(w.Effect.HasFlag(h.Effect), "E010",
                 $"'{own.Module}.{h.Name}' {(h.Effect == Effect.Node ? "is node code" : "uses floats, and no float in its signature says so")}, and '{declared.Name}' declares it pure; keep it within the interface's effect");
         }
-        return declared.Face.ForImplementation(own.Raw);
+        return declared.Face.ForImplementation(own.Raw, own.Inputs);
 
         static string Spelled(InterfaceExport e) => $"fn({string.Join(", ", e.Parameters)}) -> {(e.Result == Ty.None ? "()" : e.Result)}";
     }

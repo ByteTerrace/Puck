@@ -111,6 +111,11 @@ public sealed class Parser {
 
     bool Expect(TokenKind kind, string text) {
         if (Kind == kind) {
+            // What is no expression has numbers without a type: a rate, a bound, bytes of a budget.
+            if (kind == TokenKind.Number && source.Slice(tokens[at].Span) is var number && Lexer.DigitsOf(number) is var digits && digits < number.Length) {
+                var behind = new Span(tokens[at].Span.Start + digits, tokens[at].Span.End);
+                Report("L002", behind, $"this number has no type; '{number[digits..]}' goes", new Edit(behind, ""));
+            }
             Take();
             return true;
         }

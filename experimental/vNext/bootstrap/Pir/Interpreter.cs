@@ -41,7 +41,8 @@ public sealed class Interpreter(Module module, byte[] memory) {
     public BigInteger[][] Call(string name, params BigInteger[][] args) {
         var caller = (buffers, top);
         buffers = new(StringComparer.Ordinal);
-        var results = Enter(functions[name], args);
+        // One of a declared interface has no code until a plan chooses the module behind it.
+        var results = Enter(functions.GetValueOrDefault(name) ?? throw new InvalidOperationException($"it calls '{string.Join('.', name.Split('.').TakeLast(2))}', and no plan says here which module that is"), args);
         (buffers, top) = caller;
         return results;
     }

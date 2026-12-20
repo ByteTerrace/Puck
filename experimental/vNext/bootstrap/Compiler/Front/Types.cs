@@ -160,6 +160,8 @@ public abstract record Ty {
         Ref r => new Ref((Record)r.Target.Homed(module)),
         View v => v with { Element = v.Element.Homed(module) },
         Maybe m => new Maybe(m.Of.Homed(module)),
+        // How a range was written is for its own module's messages. Another sees its ends, which are all that the interface has.
+        Plain { Limits: { Written: not null } b } p => p with { Limits = b with { Written = null } },
         _ => this,
     };
 

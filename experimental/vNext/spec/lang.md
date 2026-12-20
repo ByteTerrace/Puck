@@ -52,7 +52,8 @@ for geometry, bindings and storage.
 For composition keep the previous plan and layout in the same output directory.
 Use [lineage](layout.md#5-field-identity-and-lineage) for renames and removals
 (`level: fixed64 = 0 from height`, `retired total`). For incompatible edits,
-put a `migrate` block in the module for that transition. Remove it on the next edit.
+put a `migrate` block in the module for that transition. Remove it on the next edit:
+once its work is done, `F004` says so and the module is built without it.
 
 Read previous state through `old`. Assign each field without arrays once.
 Write array elements in place. Stores override [derived values](layout.md#7-zeroing-and-what-migrations-derive)
@@ -85,12 +86,15 @@ and form vectors. Brackets form arrays, including `[x]` for one element.
 `unit_vector(v)` maps a `fixed64` or `unit64` vector to its
 [`unit64` direction](arithmetic.md#vectors) of the same width.
 
-A literal has no suffix. Context supplies the lane type in either operand order.
-A decimal requires a fractional type. When a product must give `fixed64`,
-a literal paired with `unit64` takes `fixed64`. Otherwise untyped whole numbers
-default to `i32`. A decimal or vector among bare operands selects the fractional
-default, `fixed64`. Use `float32` in a pass, a shader-only helper or a function
-with floats and no fixed numbers in its signature.
+A number takes its type from what it meets where it stands: the other operand, the
+declared type of the name, field or constant it goes to, the parameter or the result.
+That goes through `+ - *`, `min`, `max`, `clamp`, the arms of an `if` and the lanes
+of a vector, and no further than the expression. When a product must give `fixed64`,
+a literal paired with `unit64` takes `fixed64`. A whole number that meets nothing is
+`i32`. A decimal or a vector that meets nothing is refused (`T039`): write its type
+behind one number, `0.1fixed64 + 0.2 == 0.3`, and that settles the others it meets.
+Any number may have one, by the type's whole name, `5u8`. It does not round, as
+`fixed64(0.1)` does.
 
 ### Ranges
 
@@ -174,8 +178,8 @@ Shader functions operate lane by lane on floats. `sqrt` gives zero below zero.
 Saturating `floor` and `round` yield `i32` or `u32`. A fixed function can have a
 second body immediately following it with the same name and parameter names,
 substituting floats for fixed types. Shader calls and calls with float arguments
-select this form. Inside a float function, a call with no fixed argument also
-selects it. Shader helpers inline across modules.
+select this form, and ticks, examples and constants the fixed one. In a function the
+arguments that tell the two apart say it, or else what the call goes to. Shader helpers inline across modules.
 
 ## 5. Node and stub code
 
