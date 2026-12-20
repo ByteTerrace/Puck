@@ -120,7 +120,7 @@ public sealed class ByteWriter {
     public ByteWriter D(Digest d) => Bytes(d.Bytes);
     public ByteWriter F(Fingerprint f) => Bytes(f.Bytes);
     public ByteWriter Zeros(int n) { for (var i = 0; i < n; i++) { buffer.Add(0); } return this; }
-    public ByteWriter Bytes(ReadOnlySpan<byte> b) { foreach (var x in b) { buffer.Add(x); } return this; }
+    public ByteWriter Bytes(ReadOnlySpan<byte> b) { buffer.AddRange(b); return this; }
     public ByteWriter Ascii(string s) => Bytes(Encoding.ASCII.GetBytes(s));
 
     /// <summary>A string as the binary formats hold it: u16 byte length, then UTF-8, no terminator.</summary>

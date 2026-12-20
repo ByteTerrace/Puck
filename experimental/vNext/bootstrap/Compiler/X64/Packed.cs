@@ -111,7 +111,7 @@ public sealed partial class Selector {
     Operand Whole(Value v) => Packed(v.Type) ? One(v) : Pack(v.Type.Kind, PackedOp.Broadcast, 0, One(v));
 
     static PackedOp? PackedForm(Kind kind, Arith op) => op switch {
-        Arith.Sub or Arith.Mul or Arith.Or or Arith.Min or Arith.Max when kind == Kind.U64 => null,
+        Arith.Sub or Arith.Mul or Arith.Min or Arith.Max when kind == Kind.U64 => null,
         Arith.Add => PackedOp.Add, Arith.Sub => PackedOp.Sub, Arith.Mul => PackedOp.Mul, Arith.And => PackedOp.And, Arith.Or => PackedOp.Or, Arith.Xor => PackedOp.Xor,
         Arith.Min => PackedOp.Min, Arith.Max => PackedOp.Max, Arith.Shl => PackedOp.ShiftLeft, Arith.Shr => PackedOp.ShiftRight, _ => null,
     };
@@ -267,7 +267,7 @@ public sealed partial class Emitter {
             case PackedOp.Shuffle: a.ShuffleWords(to, Read(u[0], X14), o.Number); break;
             case PackedOp.ShiftLeft or PackedOp.ShiftRight: a.ShiftWords(to, Read(u[0], X14), o.Number, o.PackedOp == PackedOp.ShiftLeft); break;
             default:
-                a.Whole(o.PackedOp switch { PackedOp.Add => 0xD4, PackedOp.And => 0xDB, PackedOp.Xor => 0xEF, _ => 0xF4 }, to, Read(u[0], X14), Read(u[1], X15));
+                a.Whole(o.PackedOp switch { PackedOp.Add => 0xD4, PackedOp.And => 0xDB, PackedOp.Or => 0xEB, PackedOp.Xor => 0xEF, _ => 0xF4 }, to, Read(u[0], X14), Read(u[1], X15));
                 break;
         }
         Write(o.Defines[0], to);

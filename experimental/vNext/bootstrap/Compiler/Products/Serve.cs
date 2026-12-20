@@ -78,13 +78,7 @@ public static class Files {
     /// (spec/channel.md §3). A product present is never written again, and one that appears is whole: it is renamed in.
     /// </summary>
     public static void Write(string directory, Compiled c, string folder = "o", bool publish = true) {
-        var objects = Directory.CreateDirectory(Path.Combine(directory, folder)).FullName;
-        foreach (var (hash, bytes) in c.Products) {
-            var path = Path.Combine(objects, hash.ToString());
-            if (!File.Exists(path)) {
-                Whole(path, bytes);
-            }
-        }
+        foreach (var (hash, bytes) in c.Products) Put(Path.Combine(directory, folder), bytes, hash);
         if (publish && c.Worlds.Count > 0) {
             var worlds = Directory.CreateDirectory(Path.Combine(directory, "w")).FullName;
             foreach (var w in c.Worlds) {
@@ -93,9 +87,23 @@ public static class Files {
         }
     }
 
+    /// <summary>Writes a product under its hash, where it does not lie already.</summary>
+    internal static void Put(string objects, byte[] bytes, Digest? hash = null) {
+        var path = Path.Combine(Directory.CreateDirectory(objects).FullName, (hash ?? Digest.Of(bytes)).ToString());
+        if (!File.Exists(path)) Whole(path, bytes);
+    }
+
     internal static void Whole(string path, byte[] bytes) {
-        File.WriteAllBytes(path + ".part", bytes);
-        File.Move(path + ".part", path, true);
+        var part = $"{path}.{Environment.ProcessId}.part";  // another puckc may write the same file
+        File.WriteAllBytes(part, bytes);
+        File.Move(part, path, true);
+    }
+
+    internal static void Program(string path, byte[] bytes, bool unix) {
+        Whole(path, bytes);
+        if (unix && !OperatingSystem.IsWindows()) {
+            File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
+        }
     }
 
     /// <summary>Every process starts from the same accepted plans, including the watcher's first rebuild.</summary>

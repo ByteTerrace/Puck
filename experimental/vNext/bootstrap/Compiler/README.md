@@ -16,6 +16,8 @@ Give `puckc run <path>` one world and its modules. Every command finds the
 `out/run/<world>`. Use `--out <dir>` to keep independent saves for worlds
 with the same name. See [the ferry](../../spec/author.md#change-speed-during-a-crossing)
 for live edits, starting over and playing a fixed number of ticks.
+The node and the launcher are made once and kept in `out/engine` under their build key.
+An edit to the engine, another compiler or another `--ticks` makes what it changes anew.
 Resume composes against the plan in the checkpoint, even if the last
 edit was published too late for the node to take it.
 

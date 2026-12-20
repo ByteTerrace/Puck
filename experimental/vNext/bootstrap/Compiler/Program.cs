@@ -188,10 +188,7 @@ public static class Program {
                 Identity = identity.Count == 0 ? null : new ProgramIdentity(identity["--product"], identity["--company"], identity["--version"], identity.GetValueOrDefault("--description", identity["--product"]), Path.GetFileName(path), identity.GetValueOrDefault("--version-text")),
             };
             var bytes = windows ? PeWriter.Write(image) : ElfWriter.Write(image);
-            Files.Whole(path, bytes);
-            if (!windows && !OperatingSystem.IsWindows()) {
-                File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
-            }
+            Files.Program(path, bytes, !windows);
             Console.WriteLine($"program {programs[0].Name} {Formats.Digest.Of(bytes)} {bytes.Length} bytes, {path}");
             return 0;
         } catch (Formats.Refusal r) {
