@@ -9,10 +9,7 @@ public static partial class StubLaws {
     internal static string Src => Path.Combine(Paths.Root, "src");
 
     static string SystemSources => Path.Combine(Src, "stub", Windows ? "win" : "linux");
-    internal static IEnumerable<string> Sources =>
-        new[] { Path.Combine(Src, "std"), Path.Combine(Src, "stub"), SystemSources }
-            .SelectMany(dir => Directory.GetFiles(dir, "*.puck")).Order(StringComparer.Ordinal)
-            .Where(f => Path.GetFileName(f) != "root.puck").Append(Path.Combine(Src, "stub", "test-root", "root.puck"));
+    internal static IEnumerable<string> Sources => LocalPlayer.StubSources(Paths.Root);
 
     static string[] Released(string description) =>
         ["--platform", .. Windows ? new[] { "windows", "--subsystem", "gui", "--product", "Puck", "--company", "ByteTerrace", "--version", "0.0.1.0", "--description", description } : ["linux"]];
