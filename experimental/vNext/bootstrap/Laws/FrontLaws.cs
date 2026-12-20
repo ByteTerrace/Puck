@@ -252,6 +252,7 @@ public static partial class FrontLaws {
     }
 
     public static void Refused() {
+        Assert.Equal(0, Compiler.Program.Main(["explain", "E011"]), "look up a lifetime refusal without a source file");
         var sampled = Lift.Replace("state {", "struct Dot { pos: fixed64x2 mark: u8 }\nstate { dots: [Dot; 3]", StringComparison.Ordinal)
             .Replace("(corner(i) + (shown(offset), shown(height))", "let mark = shown(dots[i].mark)\n    (corner(i) + shown(dots[i].pos)", StringComparison.Ordinal);
         var read = Compile(sampled);
