@@ -92,14 +92,15 @@ public sealed partial class ReferencePages {
     (Cost Cost, string Time) Estimate(Page page, string name) {
         var cost = Priced(page, name);
         ulong At(bool longest) => Time(cost, name, longest);
-        var time = Told(At(false), At(true));
-        if (cost.IsUnknown) {
-            (cost, var more) = (Priced(page, name, 100), Priced(page, name, 200));
-            ulong Each(bool longest) => (Time(more, name, longest) - At(longest)) / 100;
-            ulong Call(bool longest) => At(longest) - Math.Min(100 * Each(longest), At(longest));
-            time = Each(true) > 0 ? $"{Told(Call(false), Call(true))}, plus {Told(Each(false), Each(true))} per element" : Told(At(false), At(true));
+        var usual = At(false);
+        if (!cost.IsUnknown) {
+            var longest = At(true);
+            if (!cost.IsUnknown) return (cost, Told(usual, longest));
         }
-        return (cost, time);
+        (cost, var more) = (Priced(page, name, 100), Priced(page, name, 200));
+        ulong Each(bool longest) => (Time(more, name, longest) - At(longest)) / 100;
+        ulong Call(bool longest) => At(longest) - Math.Min(100 * Each(longest), At(longest));
+        return (cost, Each(true) > 0 ? $"{Told(Call(false), Call(true))}, plus {Told(Each(false), Each(true))} per element" : Told(At(false), At(true)));
     }
 
     IEnumerable<(FunctionSymbol Function, bool Called)> Versions(string name, ModuleSymbol several) {
@@ -113,7 +114,12 @@ public sealed partial class ReferencePages {
         return f.Effect.HasFlag(Pir.Effect.Gpu) ? kind : $"{kind} ({Estimate(page, f.Name).Time})";
     }
 
-    static string Told(ulong usual, ulong longest) => $"{Told(usual)}, longest {Told(Math.Max(usual, longest))}";
+    static string Told(ulong usual, ulong longest) {
+        var first = Told(usual);
+        var last = Told(Math.Max(usual, longest));
+        return first == last ? first : $"{first}, longest {last}";
+    }
+
     static string Told(ulong picoseconds) => picoseconds switch { ulong.MaxValue => "unbounded time", < 1_000_000 => $"{picoseconds / 1e3:0.#} ns", < 1_000_000_000 => $"{picoseconds / 1e6:0.#} us", < 1_000_000_000_000 => $"{picoseconds / 1e9:0.#} ms", _ => $"{picoseconds / 1e12:0.#} s" };
 
     /// <summary>Most standard names described by a word that <see cref="Ask"/> tells.</summary>

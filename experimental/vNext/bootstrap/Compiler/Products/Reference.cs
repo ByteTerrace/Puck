@@ -169,7 +169,7 @@ public sealed partial class ReferencePages {
     }
 
     string Index(List<Entry> entries) {
-        var text = new StringBuilder("# Puck reference\n\n[Modules](#modules) · [Names](#names) · [Inputs and results](types.md)\n\n## Modules\n");
+        var text = new StringBuilder("# Puck reference\n\n[Modules](#modules) · [Names](#names) · [Inputs and results](types.md)\n\nSteam Deck estimates show the usual time and the longest time when it differs.\n\n## Modules\n");
         foreach (var folder in pages.Values.GroupBy(p => p.Folder).OrderBy(g => g.Key, StringComparer.Ordinal)) {
             text.Append($"\n### {folder.Key}\n\n");
             foreach (var p in folder.OrderBy(p => p.Name, StringComparer.Ordinal)) {
@@ -254,14 +254,14 @@ public sealed partial class ReferencePages {
 
     string Price(Entry e) {
         if (e.Page.Symbol is not { } symbol || e.Item.Kind != SyntaxKind.Function) return "";
-        const string label = "estimated on Steam Deck";
+        const string label = "Steam Deck estimate";
         if (e.Item.Child(SyntaxKind.Where) is not null) {
             var versions = Versions(e.Name, symbol).Select(v => v.Function).Where(f => !f.Effect.HasFlag(Effect.Gpu));
             var times = string.Join(", ", versions.Select(f => Version(e.Page, f)));
-            return times.Length == 0 ? "" : $"{times} {label}";
+            return times.Length == 0 ? "" : $"{label} {times}";
         }
         return symbol.Functions.FirstOrDefault(f => f.Name == e.Form) is { } function && !function.Effect.HasFlag(Effect.Gpu)
-            ? $"{Estimate(e.Page, e.Form).Time} {label}" : "";
+            ? $"{label} {Estimate(e.Page, e.Form).Time}" : "";
     }
 
     [Flags]
