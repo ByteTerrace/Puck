@@ -68,10 +68,10 @@ Identities.is_recording      7.1
 Identities.is_recording_of   1268.9 + 728.7 each
 Identities.is_world          2515.7 + 1455.6 each
 Identities.world             2506.3 + 1455.6 each
-Noise.slope                  68.3
-Noise.slope3                 155.7
-Noise.value                  70.6
-Noise.value3                 159.4
+Noise.slope                  64.3
+Noise.slope3                 148.0
+Noise.value                  65.7
+Noise.value3                 149.1
 P384.check_signature         16.6
 P384.on_curve                289.4
 P384.verify                  630353.1 + 618.9 each
