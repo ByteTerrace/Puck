@@ -139,7 +139,11 @@ public static partial class FrontLaws {
         ("R015", View, "BODY", "fn f(x: fixed64 in 0..=1) -> fixed64 in 0..1 { return x }"),
         ("R015", View, "BODY", "fn take(v: i32x2 in -4..4) { } fn f(x: i64x2) { take(v = i32(clamp(x))) }"),
         ("R015", View, "BODY", "struct Dot { at: fixed64x2 in -1..=1 } fn f(v: fixed64x2) { let p = Dot(at = v * 2) }"),
+        ("R015", View, "BODY", "fn f(v: u64x4) -> u64x4 in 0..=9 { return v }"),
+        ("R015", View, "BODY", "fn f(v: fixed64x2) -> fixed64x2 in 0..=1 { let p: fixed64x2 in 0..=1 = (clamp(v.x), clamp(v.y)) return v }"),
+        ("R015", View, "BODY", "fn f() -> u8 in 0..10 { return u8(clamp(256)) }"),
         ("R018", View, "BODY", "fn f(x: fixed64) -> fixed64 { return clamp(x) }"),
+        ("R018", View, "BODY", "fn f() { let n = clamp(3) + 1 }"),
         ("R018", View, "BODY", "fn f(x: i32) { let n = clamp(x) }"),
         ("R018", View, "BODY", "fn f(x: fixed64) -> fixed64 in 0..=1 { return clamp(x) * 0 }"),
         ("R001", View, "BODY", "fn left(n: u32) -> u32 { return n - 1 }"),
@@ -306,7 +310,10 @@ public static partial class FrontLaws {
                 $"{text}\nexpected {code}, got:\n{string.Join('\n', c.All)}");
             Assert.True(c.All.All(d => d.Fix.Count > 0), $"every diagnostic carries a fix:\n{string.Join('\n', c.All)}");
             Assert.True(c.All.All(d => !d.Problem.Contains('\n') && !d.Problem.EndsWith('.')), "each problem is one sentence");
-            if (code is "R001" or "R006" or "R007" or "R015" or "R018") {
+            if (code is "S007" or "S010" || to == "height + twice(step)") {
+                Assert.True(text != Diagnostics.Apply(c.All[0].Source, c.All, false), $"--fix can keep the meaning: {to}");
+            }
+            if (code is "R001" or "R006" or "R007" or "R009" or "R015" or "R018" or "S005" or "S008" or "T021" or "W001" or "W002" or "W006" || to == "count = height height = clamp") {
                 Assert.Equal(text, Diagnostics.Apply(c.All[0].Source, c.All, false), $"--fix must leave the choice to the author: {to}");
                 if (code == "R015") {
                     var problem = c.All.Single().Problem;
