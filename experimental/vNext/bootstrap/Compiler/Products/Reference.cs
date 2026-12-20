@@ -196,11 +196,11 @@ public sealed partial class ReferencePages {
         if (e.Page.Symbol is not { } symbol || e.Item.Kind != SyntaxKind.Function) return "";
         const string label = "Steam Deck estimate";
         if (e.Item.Child(SyntaxKind.Where) is not null) {
-            var versions = Versions(e.Name, symbol).Select(v => v.Function).Where(f => !f.Effect.HasFlag(Effect.Gpu));
+            var versions = Versions(e.Name, symbol).Select(v => v.Function).Where(f => !f.Effect.HasFlag(Effect.Gpu) && !f.Effect.HasFlag(Effect.Node));
             var times = string.Join(", ", versions.Select(f => Version(e.Page, f)));
             return times.Length == 0 ? "" : $"{label} {times}";
         }
-        return symbol.Functions.FirstOrDefault(f => f.Name == e.Name) is { } function && !function.Effect.HasFlag(Effect.Gpu)
+        return symbol.Functions.FirstOrDefault(f => f.Name == e.Name) is { } function && !function.Effect.HasFlag(Effect.Gpu) && !function.Effect.HasFlag(Effect.Node)
             ? $"{label} {Estimate(e.Page, e.Name).Time}" : "";
     }
 
