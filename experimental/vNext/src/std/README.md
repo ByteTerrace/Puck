@@ -12,6 +12,7 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | [Headings](headings.puck) | `about`, `inverse`, `join`, `turn` and `between` in the plane. A heading is a `unit64x2`: a unit vector and the rotation that leads to it from positive x, so `Vectors.unit` gives one. |
 | `Bits` | Fermat and every-third-block masks, two- and three-way spreading and gathering, leading-bit comparison, spans between marks and power-of-two capacities |
 | `Chance` | `hash2` and `hash3` key signed lattice coordinates by a seed. Give `below`, `between` or `chance` a word from either hash or a tick's `next(sea)` (spec/arithmetic.md §4). |
+| [Noise](noise.puck) | `value` from −1 to 1 and `slope`, which has the value and how steeply it rises along each axis, in the plane; append `3` for space. The words are `Chance`'s, so a tick and a shader get the same hills: the tick's value is within 6·10⁻⁵ of the exact one and its slopes within 1.2·10⁻⁴, a shader's within 2·10⁻⁶. `at` counts from `cell`: far out a shader gives the eye's cell whole and the rest as a float. Add several for finer ground, each with its own seed. |
 | `Views` | copies, comparisons and order of bytes whose view says how many they are |
 | `Bytes` | the same at bare addresses, and text with a zero behind it, for the modules that take what a system or the launcher gives |
 | `Texts` | text as views (`spec/lang.md` §11): a cursor that cuts, follows and reads numbers, and a writer that takes text, numbers and hex and says whether all of it fitted |
@@ -24,7 +25,7 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | `Xxh3` | XXH3's 128-bit form (xxHash v0.8.3's `doc/xxhash_spec.md`), seed 0, the same shape: a fingerprint for comparing what our own machines computed (`spec/layout.md` §9), never a name or a signature's digest |
 | `P384` | ECDSA P-384 with SHA-384 verification (FIPS 186-5 §6.4.2): `on_curve` for a key, `check_signature` for a signature before any arithmetic, then `verify` |
 
-In a shader the same names of Angles, Vectors, Rotations and Headings take and give `float32`, but for `raw_dot4`. Each device rounds them its own way.
+In a shader the same names of Angles, Vectors, Rotations, Headings and Noise take and give `float32`, but for `raw_dot4`. Each device rounds them its own way.
 
 The [marks world](../../worlds/marks/marks.puck) calls both `Chance` and `Bits` from a tick. From the vNext root run
 `puckc compose worlds/marks src/std/bits.puck src/std/draws.puck --out out/marks`. The plan binds imported functions
