@@ -78,7 +78,9 @@ outputs take locations from 0 in declaration order. Integers use `Flat`.
 
 Both stages read state as `u32` words in one host-coherent storage buffer
 at set 0, binding 0. Under the [pin](layout.md#10-present-blocks-and-snapshot-tags),
-copy both halves into the space for this frame in flight. Extract small
+copy both halves into the space for this frame in flight. What a pass
+shows of an instance that an input asks comes from that instance's block
+in the same arena, so it is of the same two ticks as the pass's own. Extract small
 integers from their word and convert pairs of words as follows.
 
 - `fixed64` gives `(i32(high) × 65536 + (low >> 16)) + (low & 65535) / 65536`.

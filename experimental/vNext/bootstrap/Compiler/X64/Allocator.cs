@@ -20,6 +20,8 @@ public static class Allocator {
     /// <summary>The registers a call preserves (spec/abi.md §1), but rbp, which is the frame's.</summary>
     static readonly Gpr[] Preserved = [Gpr.Rbx, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15];
     const int FloatRegisters = 14;
+    /// <summary>Longer functions are not asked whether another order suits them better: it takes a second allocation.</summary>
+    const int Reordered = 8192;
 
     /// <summary>
     /// When a register, or several that became one, holds a value: ranges in order, each from a time to the one before another. The
@@ -91,9 +93,32 @@ public static class Allocator {
         }
     }
 
-    public sealed record Result(Home[] Homes, int Slots, Gpr[] Saved);
+    /// <summary>Where everything lives, and how often a run reaches what lies in the frame.</summary>
+    public sealed record Result(Home[] Homes, int Slots, Gpr[] Saved, double Reached);
 
+    /// <summary>Gives each register its place. Where there are too few the operations go into another order (<see cref="Order"/>), if
+    /// at most half as many reaches into the frame are left: the last lane then begins later, and measured on Zen 2 a smaller gain does not make up for that.</summary>
     public static Result Allocate(MachineFunction f) {
+        var made = Allocated(f);
+        if (made.Slots == 0 || f.Operations.Count > Reordered || Order.Run(f) is not { } order) {
+            return made;
+        }
+        var first = f.Operations.ToArray();
+        Become(order);
+        var other = Allocated(f);
+        if (2 * other.Reached <= made.Reached) {
+            return other;
+        }
+        Become(first);
+        return made;
+
+        void Become(IEnumerable<Operation> operations) {
+            f.Operations.Clear();
+            f.Operations.AddRange(operations);
+        }
+    }
+
+    static Result Allocated(MachineFunction f) {
         var (intervals, moves) = Intervals(f);
         var one = Joined(f, intervals, moves);
         var homes = new Home[f.IsFloat.Count];
@@ -161,7 +186,7 @@ public static class Allocator {
                 saved.Add((Gpr)homes[r].Number);
             }
         }
-        return new Result(homes, slots, [.. saved]);
+        return new Result(homes, slots, [.. saved], intervals.Where(i => one[i.Register] == i.Register && i.Ranges.Count > 0 && !homes[i.Register].InRegister).Sum(i => i.Uses));
     }
 
     /// <summary>Which register each one became: itself, or the one it was joined to.</summary>

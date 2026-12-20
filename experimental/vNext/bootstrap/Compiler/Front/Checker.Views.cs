@@ -272,7 +272,7 @@ public sealed partial class Checker {
         var e = Unwrapped(() => Bind(s, Ty.U64));
         // Behind an else it has its name already.
         var value = e is Read { Place.Root: var root } && ahead is [.., Store { Place.Root: var last, Value: var given }] && last == root ? given : e;
-        while (value is Cast c) {
+        while (value is Cast c && c.A.Range.Within(Range.Of(c.Type.Pir!))) {
             value = c.A;
         }
         sum = value is Operate { Mode: Mode.Proved, Op: Arith.Add } o ? o : null;
