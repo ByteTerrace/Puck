@@ -1058,7 +1058,7 @@ public sealed partial class Checker {
     /// <summary>What a shader computes over a float32, or lane by lane over a vector of them (spec/lang.md §5).</summary>
     Expr Shaded(Syntax s, string name, List<Argument> args, Ty? want) {
         // A bare number takes the type that the others have; where all are bare, the one the place wants.
-        var types = args.Select(a => Own(a.Value) ?? (Unwrapped(() => Quietly(a.Value, null)).Type.Pir is { IsVector: true } lanes ? new Ty.Plain(lanes with { Kind = Kind.Float32 }) : null)).OfType<Ty>().ToList();
+        var types = args.Select(a => Unwrapped(() => Own(a.Value)) ?? (Unwrapped(() => Quietly(a.Value, null)).Type.Pir is { IsVector: true } lanes ? new Ty.Plain(lanes with { Kind = Kind.Float32 }) : null)).OfType<Ty>().ToList();
         var type = types.FirstOrDefault(t => t.IsUnknown) ?? types.MaxBy(t => t.Pir?.Lanes ?? 0) ?? (want?.Pir is { Kind: Kind.Float32 } ? want : Ty.Float32);
         if (!type.IsUnknown && (type.Pir is not { Kind: Kind.Float32 } t || name == "shade_angle" && t.Lanes != 2)) {
             return Bad("T001", s.Span, $"{name} takes {(name == "shade_angle" ? "a float32x2" : "a float32 or a vector of them")}, as a shader has them, and this is {type}", Stand(s.Span, "0"));
@@ -1079,7 +1079,7 @@ public sealed partial class Checker {
         }
         // The arguments that tell the forms apart.
         var telling = ArgumentsOf(s).Select(a => a.Value).Zip(first, second).Where(a => a.Second != a.Third).ToList();
-        var given = telling.Select(a => Own(a.First)).ToList();
+        var given = telling.Select(a => Unwrapped(() => Own(a.First))).ToList();
         if (given.Any(t => t?.Pir is { IsFloat: true })) {
             return true;
         }

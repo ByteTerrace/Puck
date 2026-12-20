@@ -156,7 +156,9 @@ public sealed partial class Checker {
         if (s.Kind == SyntaxKind.Group && s.Nodes.Count == 4) {
             return s.Nodes[lane].Text;
         }
+        // Both arms of an if have the lane, and its condition stands as it is.
         var parts = s.Kind is SyntaxKind.Binary or SyntaxKind.Unary or SyntaxKind.Group ? s.Nodes
+            : s.Kind == SyntaxKind.Conditional ? s.Nodes.Skip(1)
             : s.Kind == SyntaxKind.Invoke && s.Nodes[0].Text is var name && !functions.ContainsKey(name) && name != "load" ? ArgumentsOf(s).Select(a => a.Value) : null;
         if (parts is null) {
             return Own(s)?.Pir is { IsVector: true } ? $"{s.Text}.{"xyzw"[lane]}" : s.Text;
@@ -250,6 +252,18 @@ public sealed partial class Checker {
         return likely;
     }
 
+    /// <summary>What a bare number that is being read takes its type from, where that is the other side and not a place.</summary>
+    Syntax? met;
+
+    /// <summary>
+    /// Makes a unit64 a fixed64, so that a number beside it fits. A bare factor does it and rounds nothing, since a product takes both: 2fixed64 * u.
+    /// </summary>
+    static Edit Wider(Syntax s) => Factors(s).Where(f => f.Kind == SyntaxKind.Number && Flexible(f)).ToList() is [var bare, ..]
+        ? Insert(bare.Span.End, "fixed64") : Stand(s.Span, $"fixed64({s.Text})");
+
+    static IEnumerable<Syntax> Factors(Syntax s) => s is { Kind: SyntaxKind.Group, Nodes.Count: 1 } or { Kind: SyntaxKind.Binary, Operator: { Kind: TokenKind.Star } } or { Kind: SyntaxKind.Unary, Operator: { Kind: TokenKind.Minus } }
+        ? s.Nodes.SelectMany(Factors) : [s];
+
     Expr Number(Syntax s, Ty? want, bool negative) {
         var digitsEnd = Lexer.DigitsOf(s.Text);
         var (text, said) = (s.Text[..digitsEnd], Plains.GetValueOrDefault(s.Text[digitsEnd..]));
@@ -284,7 +298,7 @@ public sealed partial class Checker {
                 return numerator * Formats.Fixed.Scale(ft) == literal.Range.Low * d ? literal
                     : literal with { Exact = Formula.Number(numerator, d) };
             } catch (Refusal) {
-                if (ft == Kind.Unit64) return Bad("T002", s.Span, $"{text} is outside unit64's range, -2 to just below 2", Stand(s.Span, negative ? "2" : "1.9999999999999999998"));
+                if (ft == Kind.Unit64) return Bad("T002", s.Span, $"{text} is outside unit64's range, -2 to just below 2", met is { } other ? Wider(other) : Stand(s.Span, negative ? "2" : "1.9999999999999999998"));
                 var limit = (negative ? "-" : "") + (Formats.Fixed.Max(ft) >> Formats.Fixed.Bits(ft)).ToString(CultureInfo.InvariantCulture);
                 return Bad("T002", s.Span, $"{text} is outside {ty}'s range, ±{Formats.Fixed.Max(ft) >> Formats.Fixed.Bits(ft)}", Stand(s.Span, limit.TrimStart('-')));
             }
@@ -443,7 +457,6 @@ public sealed partial class Checker {
     Ty? Own(Syntax s) {
         if (Flexible(s)) return null;
         var quiet = Quiet();
-        quiet.wrapping = false;
         var type = quiet.Bind(s, null).Type;
         return quiet.open ? null : type;
     }
@@ -1031,13 +1044,18 @@ public sealed partial class Checker {
             var other = of.Type.IsUnknown ? UnknownValue : Bind(name, of.Type);
             return Lengthy(r) ? (of, other) : (other, of);
         }
-        Expr Factor(Syntax s, Ty hint) {
+        Expr Factor(Syntax s, Ty hint, Syntax? other = null) {
             // A whole coefficient need not fit the unit interval. It is never stored by itself.
             while (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) s = s.Nodes[0];
             if (operation is Arith.Mul or Arith.Div && hint.Pir?.Kind == Kind.Unit64 && s.Kind == SyntaxKind.Number
                 && s.Text.Length <= 38 && BigInteger.TryParse(s.Text, out var n) && n >= 2)
                 return Constant(Ty.Unit64, long.MaxValue) with { Exact = Formula.Number(n, 1) };
-            return Bind(s, hint);
+            var saved = met;
+            // A product takes a fixed64 beside a unit64, so there the number itself is written as one.
+            met = product ? s : other;
+            var value = Bind(s, hint);
+            met = saved;
+            return value;
         }
         if (left != Bare.Typed && right != Bare.Typed) {
             var type = want ?? Alone(l, r);
@@ -1045,12 +1063,12 @@ public sealed partial class Checker {
         }
         if (left != Bare.Typed) {
             var b = Bind(r, want);
-            return (b.Type.IsUnknown ? UnknownValue : Factor(l, Hint(b.Type)), b);
+            return (b.Type.IsUnknown ? UnknownValue : Factor(l, Hint(b.Type), r), b);
         }
         // A mixed product already has two factors. Its result cannot tell either factor what its literals mean.
         if (product && right == Bare.Typed) want = null;
         var a = Bind(l, want);
-        if (right != Bare.Typed) return (a, a.Type.IsUnknown ? UnknownValue : Factor(r, Hint(a.Type)));
+        if (right != Bare.Typed) return (a, a.Type.IsUnknown ? UnknownValue : Factor(r, Hint(a.Type), l));
         return (a, Bind(r, product ? want : want ?? Entire(a)));
     }
 
@@ -1154,7 +1172,7 @@ public sealed partial class Checker {
 
     static bool Narrower(Ty a, Ty b) {
         static int Rank(Ty t) => t.Pir is not { } p ? 0 : p.Kind switch {
-            Kind.Bool => 1, Kind.U8 => 2, Kind.I8 => 3, Kind.U16 => 4, Kind.I16 => 5, Kind.U32 => 6, Kind.I32 => 7, Kind.U64 => 8, Kind.I64 => 9, Kind.U128 => 10, Kind.I128 => 11, Kind.Fixed32 => 12, Kind.Fixed64 => 13, Kind.Float32 => 14, _ => 15,
+            Kind.Bool => 1, Kind.U8 => 2, Kind.I8 => 3, Kind.U16 => 4, Kind.I16 => 5, Kind.U32 => 6, Kind.I32 => 7, Kind.U64 => 8, Kind.I64 => 9, Kind.U128 => 10, Kind.I128 => 11, Kind.Fixed32 => 12, Kind.Unit64 => 13, Kind.Fixed64 => 14, Kind.Float32 => 15, _ => 16,
         };
         return Rank(a) < Rank(b);
     }
