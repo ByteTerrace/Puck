@@ -6,7 +6,7 @@ import Devices
 foreign win64 {
   fn open_input(path: ptr, access: u32, share: u32, security: ptr, mode: u32, flags: u32, template: ptr) -> ptr
   fn read_input(file: ptr, bytes: ptr, count: u32, got: ptr, overlapped: ptr) -> i32
-  fn close_input(file: ptr) -> i32
+  fn close_input(file: ptr)
   fn module_handle(name: ptr) -> ptr
   fn to_wide(page: u32, flags: u32, text: ptr, n: i32, out: ptr, capacity: i32) -> i32
   fn to_bytes(page: u32, flags: u32, text: ptr, n: i32, out: ptr, capacity: i32, replacement: ptr, used: ptr) -> i32
@@ -15,7 +15,7 @@ foreign win64 {
   fn thread_dpi() -> ptr
   fn equal_dpi(a: ptr, b: ptr) -> i32
   fn register_class(info: ptr) -> u16
-  fn unregister_class(name: ptr, instance: ptr) -> i32
+  fn unregister_class(name: ptr, instance: ptr)
   fn load_cursor(instance: ptr, name: ptr) -> ptr
   fn create_window(
     ex: u32,
@@ -31,22 +31,22 @@ foreign win64 {
     instance: ptr,
     data: ptr,
   ) -> ptr
-  fn show_window(window: ptr, how: i32) -> i32
-  fn destroy_window(window: ptr) -> i32
+  fn show_window(window: ptr, how: i32)
+  fn destroy_window(window: ptr)
   fn adjust(rect: ptr, style: u32, menu: i32, ex: u32, dpi: u32) -> i32
   fn get_dpi(window: ptr) -> u32
   fn set_pos(window: ptr, after: ptr, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32
   fn get_data(window: ptr, index: i32) -> ptr
-  fn set_data(window: ptr, index: i32, value: ptr) -> ptr
+  fn set_data(window: ptr, index: i32, value: ptr)
   fn default_proc(window: ptr, message: u32, w: u64, l: u64) -> u64
   fn peek(msg: ptr, window: ptr, first: u32, last: u32, remove: u32) -> i32
-  fn translate(msg: ptr) -> i32
-  fn dispatch(msg: ptr) -> u64
-  fn set_capture(window: ptr) -> ptr
-  fn release_capture() -> i32
+  fn translate(msg: ptr)
+  fn dispatch(msg: ptr)
+  fn set_capture(window: ptr)
+  fn release_capture()
   fn key_state(code: i32) -> i16
-  fn set_timer(window: ptr, id: u64, ms: u32, callback: ptr) -> u64
-  fn kill_timer(window: ptr, id: u64) -> i32
+  fn set_timer(window: ptr, id: u64, ms: u32, callback: ptr)
+  fn kill_timer(window: ptr, id: u64)
   fn class_word(window: ptr, index: i32) -> u16
   fn monitor_of(window: ptr, otherwise: u32) -> ptr
   fn monitor_info(monitor: ptr, out: ptr) -> i32
@@ -212,7 +212,7 @@ fn release_class(host: Host) {
   if c.windows != 0 { return }
   let app = program(host = host)
   unregister_class(at = user(host = host, symbol = "UnregisterClassW"), name = address(name), instance = app)
-  host.gate(index = 0, class = 0x104, target = null, closed = 0)
+  let _ = host.gate(index = 0, class = 0x104, target = null, closed = 0)
 }
 
 export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]) -> bool {
@@ -220,7 +220,7 @@ export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]
   let create = user(host = host, symbol = "CreateWindowExW")
   let text = stack([u16; 256])
   if create == null or length(title) > 255 { return false }
-  to_wide(
+  let _ = to_wide(
     at = kernel(host = host, symbol = "MultiByteToWideChar"),
     page = utf8,
     flags = 0,
@@ -708,7 +708,7 @@ fn forget_display(host: Host, s: &Block) {
   if s.adapter == 0 { return }
   let handle = stack([u32; 1])
   handle[0] = s.adapter
-  adapter(at = graphics(host = host, symbol = "D3DKMTCloseAdapter"), packet = address(handle))
+  let _ = adapter(at = graphics(host = host, symbol = "D3DKMTCloseAdapter"), packet = address(handle))
   s.adapter = 0
 }
 

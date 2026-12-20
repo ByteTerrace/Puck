@@ -78,7 +78,7 @@ public sealed record Signature(Convention Convention, Seq<Kind> Args, Kind? Resu
         }
         var gives = result.Split(',');
         Kind? r = result == "()" ? null : Type(gives[0]) ?? throw Bad();
-        if (gives.Length > 5 || gives.Length > 1 && (conv != Convention.Puck || r is null)) {
+        if (gives.Length > 1 && (conv != Convention.Puck || r is null)) {
             throw Bad();
         }
         var sig = new Signature(conv, args.ToArray(), r, variadic) { More = gives.Skip(1).Select(t => Type(t) ?? throw Bad()).ToArray() };

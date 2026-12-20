@@ -96,7 +96,7 @@ Presents.pin                 36.6
 Presents.publish             10.0
 Presents.room                2.6
 Presents.unpin               6.0
-Primes.factor                54595660.6
+Primes.factor                54595680.0
 Primes.is_prime              3403.4
 Primes.next_prime            2661461.4
 Primes.nth                   14020208.0

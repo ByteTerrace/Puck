@@ -274,12 +274,12 @@ public static class Composer {
             if (i == path.Length - 1) {
                 return (module, holder, item, held, was);
             }
-            while (was is ArrayType a) {
-                was = a.Element;
+            while (was is ArrayType or EnumType { Optional: true }) {
+                was = was is ArrayType a ? a.Element : ((EnumType)was).Values[1].Of;
             }
             type = type is null ? module.Fields.FirstOrDefault(f => f.Variable.Name == path[i])?.Variable.Type : type is Ty.Enum { } e2 ? e2.Find(path[i])?.Of : ((Ty.Record)type).Members.FirstOrDefault(m => m.Name == path[i])?.Type;
-            while (type is Ty.Array b) {
-                type = b.Element;
+            while (type is Ty.Array or Ty.Enum { Optional: true }) {
+                type = type is Ty.Array b ? b.Element : ((Ty.Enum)type).Some.Of;
             }
             var (name, home) = type switch { Ty.Record r => (r.Name, r.Home), Ty.Enum e => (e.Name, e.Home), _ => ("", null) };
             if (home is null || (home.Length == 0 ? module : modules.GetValueOrDefault(home)?.Symbol) is not { } next || !next.Declarations.TryGetValue(name, out holder)) {
@@ -344,7 +344,8 @@ public static class Composer {
         var running = old.Layout(old.Plan.Blocks.First(b => b.Key == instance.Key || instance.Was.Contains(b.Key)).Layout);
         if (path.Length < 2 || Declared(path, symbol, modules, running.Root) is not { } at) {
             var gone = r.Key ?? path[^1];
-            diagnostics.Add(r.Code, symbol.Source, symbol.Syntax.Span, r.Text, new Edit(Span.At(symbol.Syntax.Token(TokenKind.Name, 1)!.Value.End), $"\nstate {{ retired {gone} }}"));
+            diagnostics.Add(r.Code, symbol.Source, symbol.Syntax.Span, r.Text, symbol.Syntax.Child(SyntaxKind.State) is { } state
+                ? new Edit(Span.At(state.Span.End - 1), $"  retired {gone}\n") : new Edit(Span.At(symbol.Syntax.Token(TokenKind.Name, 1)!.Value.End), $"\nstate {{ retired {gone} }}"));
             return;
         }
         if (r.Code == "LAY08") {

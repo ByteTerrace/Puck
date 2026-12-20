@@ -25,12 +25,13 @@ options     = ""   (v1)
   2. `old` with the predecessor's layout hash when compiling against old state.
   3. Each question that its check asked of another module, with the hash of the answer. `Module.name` asks how one name is declared: the answer is
      the interface of that module with this one name in it, a function with its float form. `Module.` asks for the module alone, `Module.*`
-     for all of its interface, and `Module.?` whether the sources have it. `Module.name()` asks for a function's hash, where a constant was worked out by it. What its examples asked is not here, so an example changes no key.
-  4. For each function of another module that it calls, `body <Module.name>` with that function's hash. Where the body does not travel,
-     `binds <Module>` stands before it with the interface hash to which its image binds, and the body of a declared interface's function is zero.
+     for all of its interface, and `Module.?` whether the sources have it. What its examples asked is not here, so an example changes no key.
+     `Module.name()` asks for what a call of a function rests on, as a constant does that was worked out by it: the function's hash. Where the body does
+     not travel it is the hash of `<binding hash> <function's hash>`, and for a declared interface the binding hash alone.
+  4. `Module.name()` in the same way for each function of another module that its code calls.
 
   The checker knows other modules only by [asking](../bootstrap/Compiler/Front/Doors.cs), and what it asked is written down. A session finds a module by
-  its text and asks the same again. While every answer is the same, the check stands, and the bodies say whether the products do. So a new
+  its text and asks the same again. While the answers of 3 are the same the check stands, and while those of 4 are the products do. So a new
   export that nobody asked for builds nobody again.
 - **A function's hash** is over its module's name and its PIR ([text form](pir.md)), followed by each function and table that it uses, by name and hash, in the
   order of their first use. No function calls itself and no imports go round, so each callee has its hash first. A shader is made again when its

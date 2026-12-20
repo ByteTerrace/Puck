@@ -17,7 +17,7 @@ export fn open(r: &Cursor, from: [u8]) {
 }
 
 /// The next `count` bytes.
-export fn skip(r: &Cursor, count: u64) -> [u8] {
+export fn take(r: &Cursor, count: u64) -> [u8] {
   let rest = r.rest
   if count > length(rest) {
     r.rest = ""
@@ -28,32 +28,38 @@ export fn skip(r: &Cursor, count: u64) -> [u8] {
   return rest[0..count]
 }
 
+/// Goes past the next `count` bytes.
+export fn skip(r: &Cursor, count: u64) { let _ = take(r = &r, count = count) }
+
 /// The next byte as a number.
 export fn byte(r: &Cursor) -> u32 in 0..=255 {
-  let n = load(u8, skip(r = &r, count = 1)) else { return 0 }
+  let n = load(u8, take(r = &r, count = 1)) else { return 0 }
   return u32(n)
 }
 
 /// The next two bytes as a number.
 export fn half(r: &Cursor) -> u32 in 0..=65535 {
-  let n = load(u16, skip(r = &r, count = 2)) else { return 0 }
+  let n = load(u16, take(r = &r, count = 2)) else { return 0 }
   return u32(n)
 }
 
 /// The next four bytes as a number.
 export fn word(r: &Cursor) -> u32 {
-  let n = load(u32, skip(r = &r, count = 4)) else { return 0 }
+  let n = load(u32, take(r = &r, count = 4)) else { return 0 }
   return n
 }
 
 /// The next eight bytes as a number.
 export fn long(r: &Cursor) -> u64 {
-  let n = load(u64, skip(r = &r, count = 8)) else { return 0 }
+  let n = load(u64, take(r = &r, count = 8)) else { return 0 }
   return n
 }
 
 /// The next text: two bytes say its length.
-export fn string(r: &Cursor) -> [u8] { return skip(r = &r, count = u64(half(r = &r))) }
+export fn string(r: &Cursor) -> [u8] { return take(r = &r, count = u64(half(r = &r))) }
+
+/// Goes past the next text.
+export fn skip_string(r: &Cursor) { skip(r = &r, count = u64(half(r = &r))) }
 
 /// How many entries follow. Each takes a byte at least, so more than the bytes left cuts the cursor here already.
 export fn entries(r: &Cursor) -> u32 {

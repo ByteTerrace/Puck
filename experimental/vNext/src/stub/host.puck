@@ -370,7 +370,7 @@ fn worker_loop(record: ptr) -> u32 {
     reclaim()
     if not parked { return 0 }
     while add(u32, address(r.swaps), 0) == swaps unbounded {
-      Os.wait_u32(at = address(r.swaps), expected = swaps, timeout = 18446744073709551615)
+      let _ = Os.wait_u32(at = address(r.swaps), expected = swaps, timeout = 18446744073709551615)
     }
   }
   return 0

@@ -95,8 +95,13 @@ public static class Files {
 
     internal static void Whole(string path, byte[] bytes) {
         var part = $"{path}.{Environment.ProcessId}.part";  // another puckc may write the same file
-        File.WriteAllBytes(part, bytes);
-        File.Move(part, path, true);
+        try {
+            File.WriteAllBytes(part, bytes);
+            File.Move(part, path, true);
+        } catch {
+            File.Delete(part);
+            throw;
+        }
     }
 
     internal static void Program(string path, byte[] bytes, bool unix) {
@@ -107,8 +112,8 @@ public static class Files {
     }
 
     /// <summary>Every process starts from the same accepted plans, including the watcher's first rebuild.</summary>
-    internal static Session Resume(string directory) {
-        var session = new Session();
+    internal static Session Resume(string directory, Shelf? shelf = null) {
+        var session = new Session(shelf);
         var heads = Path.Combine(directory, "w");
         if (Directory.Exists(heads)) {
             foreach (var path in Directory.EnumerateFiles(heads)) {
@@ -154,8 +159,8 @@ public static class Files {
 /// The resident compiler (choice 19): it watches the sources, and each save goes through one session to new products and
 /// plans, with every stage's time in the log. A save that does not compile leaves what ran running.
 /// </summary>
-public sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> log, Session? active = null, Func<Compiled, bool>? publish = null) {
-    readonly Session session = active ?? Files.Resume(output);
+public sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> log, Shelf? shelf = null, Session? active = null, Func<Compiled, bool>? publish = null) {
+    readonly Session session = active ?? Files.Resume(output, shelf);
     readonly Trials trials = new();
     // A wake-up always scans all inputs. Only one more scan can be pending.
     readonly BlockingCollection<long> changes = new(1);
@@ -247,7 +252,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
             });
         }
         var result = session.Compile(inputs, true, stages);
-        foreach (var d in result.Words.Concat(result.Diagnostics)) log(d.ToString());
+        foreach (var d in result.Remarks.Concat(result.Words).Concat(result.Diagnostics)) log(d.ToString());
         if (!result.Succeeded) {
             log($"{names}: {result.Diagnostics.Count} error{(result.Diagnostics.Count == 1 ? "" : "s")}, {stages}; {(session.Running.Count == 0 ? "nothing runs yet" : "the running version is unchanged")}");
             return;
@@ -275,5 +280,6 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         var wrong = result.Words.Count == 0 ? trials.Try(result) : [];
         foreach (var d in wrong) log(d.ToString());
         if (result.Words.Count == 0 && trials.Tried > 0) log($"  tried {trials.Tried} example{(trials.Tried == 1 ? "" : "s")} in {Ms(Stopwatch.GetElapsedTime(tried).TotalMilliseconds)} ms");
+        shelf?.Write();
     }
 }
