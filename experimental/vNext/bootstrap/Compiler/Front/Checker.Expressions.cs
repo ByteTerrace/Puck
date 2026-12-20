@@ -107,7 +107,26 @@ public sealed partial class Checker {
         }
         e = Settled(e, s.Span);
         lanesLater = exact;
-        return e.Type is Ty.Plain { Limits: not null } ? e with { Type = e.Type.Bare } : e;
+        e = e.Type is Ty.Plain { Limits: not null } ? e with { Type = e.Type.Bare } : e;
+        return Scattered.Value ? Spread(e) : e;
+    }
+
+    /// <summary>For laws: what lowering may put before a part, one kind after another. Rounding must not hang on it.</summary>
+    internal static readonly AsyncLocal<bool> Scattered = new();
+    int spread;
+
+    Expr Spread(Expr e) {
+        if (e is Literal or Read or MemoryRead or Invoke or AtomicUpdate or Draw || e.Type.Pir is not { IsNumeric: true } && e.Type != Ty.Bool || current is null) {
+            return e;
+        }
+        var (store, _) = Keep(Constant(Ty.U32, 0));
+        var zero = Constant(Ty.U32, 0);
+        Statement first = (spread++ % 3) switch {
+            0 => new Declare(((Store)store).Place.Root),
+            1 => store,
+            _ => new Branch(new Comparison(Cmp.Eq, zero, zero), new[] { store }, Array.Empty<Statement>()),
+        };
+        return Afterwards([first], e);
     }
 
     /// <summary>Unpacks a stored optional value (<c>T?</c>) into its payload and presence flag.</summary>
