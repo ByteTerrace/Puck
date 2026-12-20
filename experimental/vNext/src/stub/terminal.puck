@@ -11,14 +11,24 @@ import Views
 export fn lacks() -> bool {
   let lacking = Cpu.lacks()
   if lacking == null { return false }
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 256])
-  Texts.put(w = &w, text = "Puck cannot start. This system lacks ")
-  Texts.put(w = &w, text = Bytes.given(p = lacking))
-  Texts.put(w = &w, text = ".\n")
-  let text = w.to[0..w.used] else { return true }
+  // Letter by letter, for Views.copy has instructions that such a processor may lack.
+  let to = stack([u8; 256])
+  let one = spelled(to = to, used = 0, text = "Puck cannot start. This system lacks ")
+  let two = spelled(to = to, used = one, text = Bytes.given(p = lacking))
+  let all = spelled(to = to, used = two, text = ".\n")
+  let text = to[0..all] else { return true }
   Os.report(text = text)
   return true
+}
+
+// Writes a text behind what is there, and gives where it ends.
+fn spelled(to: &[u8], used: u64, text: [u8]) -> u64 {
+  var at = used
+  for i in 0..length(text) bound 256 {
+    to[at] = text[i] else { return at }
+    at = sat(at + 1)
+  }
+  return at
 }
 
 // What the player is told when this program ends for a reason: the last line that began with "refused", and the plain words for it. And the
