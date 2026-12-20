@@ -300,6 +300,10 @@ public sealed partial class Selector {
     internal static Cmp Mirrored(Cmp c) => c switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => c };
     internal static Cmp Inverse(Cmp c) => c switch { Cmp.Eq => Cmp.Ne, Cmp.Ne => Cmp.Eq, Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, _ => Cmp.Lt };
 
+    /// <summary>The kind that two numbers are compared as: where neither is below zero, the one of their size without a sign, whose order the carry alone says.</summary>
+    Kind Unsigned(Value a, Value b) => a.Type.Kind is var kind && !Wide(kind) && kind != Kind.Float32 && Signed(kind) && Bound(a).Low >= 0 && Bound(b).Low >= 0
+        ? kind.Size switch { 1 => Kind.U8, 2 => Kind.U16, 4 => Kind.U32, _ => Kind.U64 } : kind;
+
     /// <summary>A compare's operands, what holds of them and their kind, a constant on the right where there is one. The sign of 128 bits is their upper word's.</summary>
     (Operand[] Uses, Cmp Cmp, Kind Kind) Compared(Compare c) {
         if (tested.TryGetValue(c.Result.Name, out var packed)) {
@@ -617,7 +621,8 @@ public sealed partial class Selector {
                 var (x, y, d) = (Of(b.A), Of(b.B), Define(b.Result));
                 var fits = Fits(b, RangeOf);
                 if (b.Op == Arith.Div && b.Result.Type.IsFixed && Bound(b.B).Low >= 0) fits = Operation.FixedFit.PositiveDivisor;
-                Lanes(b.Result, k => new Operation(Code.Arith, [d[k].Register], [Lane(x, k), Lane(y, k)]) { Arith = b.Op, Mode = b.Mode, Fits = fits, From = Types.Mixed(b.A.Type, b.B.Type) ? Kind.Unit64 : b.Result.Type.Kind, Kind = b.Result.Type.Kind });
+                var kind = b.Op is Arith.Min or Arith.Max ? Unsigned(b.A, b.B) : b.Result.Type.Kind;
+                Lanes(b.Result, k => new Operation(Code.Arith, [d[k].Register], [Lane(x, k), Lane(y, k)]) { Arith = b.Op, Mode = b.Mode, Fits = fits, From = Types.Mixed(b.A.Type, b.B.Type) ? Kind.Unit64 : b.Result.Type.Kind, Kind = kind });
                 break;
             }
             case Unary { Op: UnaryOp.Bswap } u when u.A.Type.Kind != Kind.U16 && useCounts[u.A.Name] == 1 && last == (u.A.Name, made.Operations.Count) && made.Operations[^1] is { Code: Code.Load } l:
@@ -640,7 +645,7 @@ public sealed partial class Selector {
                 break;
             case Select s: {
                 var (x, y, d) = (Of(s.A), Of(s.B), Define(s.Result));
-                var (uses, cmp, kind) = deferred.GetValueOrDefault(s.Cond.Name) is Compare c ? Compared(c) : ([One(s.Cond), Operand.Const(0)], Cmp.Ne, Kind.Bool);
+                var (uses, cmp, kind) = deferred.GetValueOrDefault(s.Cond.Name) is Compare c ? Compared(c) is var asked && asked.Kind == c.A.Type.Kind && !Wide(asked.Kind) ? asked with { Kind = Unsigned(c.A, c.B) } : asked : ([One(s.Cond), Operand.Const(0)], Cmp.Ne, Kind.Bool);
                 for (var k = 0; k < d.Length; k++) {
                     Add(new Operation(Code.Select, [d[k].Register], [.. uses, x[k], y[k]]) { Cmp = cmp, From = kind, Kind = Part(s.Result.Type.Kind) });
                 }
@@ -650,8 +655,8 @@ public sealed partial class Selector {
                 var (x, lo, hi, d) = (Of(c.X), Of(c.Lo), Of(c.Hi), Define(c.Result));
                 for (var k = 0; k < d.Length; k++) {
                     var raised = Operand.Reg(made.New(c.Result.Type.Kind));
-                    Add(new Operation(Code.Arith, [raised.Register], [x[k], lo[k]]) { Arith = Arith.Max, Kind = c.Result.Type.Kind });
-                    Add(new Operation(Code.Arith, [d[k].Register], [raised, hi[k]]) { Arith = Arith.Min, Kind = c.Result.Type.Kind });
+                    Add(new Operation(Code.Arith, [raised.Register], [x[k], lo[k]]) { Arith = Arith.Max, Kind = Unsigned(c.X, c.Lo) });
+                    Add(new Operation(Code.Arith, [d[k].Register], [raised, hi[k]]) { Arith = Arith.Min, Kind = Unsigned(c.Lo, c.Hi) });
                 }
                 break;
             }
