@@ -58,7 +58,15 @@ export fn equal(a: [u8], b: [u8]) -> bool {
   if length(a) != length(b) { return false }
   var x = a
   var y = b
-  while length(x) >= 8 and length(y) >= 8 bound most {
+  while length(x) >= 64 and length(y) >= 64 bound most {
+    let low = load(u64x4, x) ^ load(u64x4, y)
+    let high = load(u64x4, x[32..]) ^ load(u64x4, y[32..])
+    let d = low | high
+    if d.x | d.y | d.z | d.w != 0 { return false }
+    x = x[64..]
+    y = y[64..]
+  }
+  while length(x) >= 8 and length(y) >= 8 bound 8 {
     if load(u64, x) != load(u64, y) { return false }
     x = x[8..]
     y = y[8..]
@@ -77,8 +85,18 @@ example {
 
 /// Whether `a` stands before `b` where texts are sorted by their bytes.
 export fn before(a: [u8], b: [u8]) -> bool {
-  for i in 0..min(length(a), length(b)) bound most {
-    if a[i] != b[i] { return a[i] < b[i] }
+  var x = a
+  var y = b
+  while length(x) >= 8 and length(y) >= 8 bound most {
+    let p = load(u64, x)
+    let q = load(u64, y)
+    // The first byte counts most, and a word holds it lowest.
+    if p != q { return bswap(p) < bswap(q) }
+    x = x[8..]
+    y = y[8..]
+  }
+  for i in 0..min(length(x), length(y)) bound 8 {
+    if x[i] != y[i] { return x[i] < y[i] }
   }
   return length(a) < length(b)
 }
@@ -100,8 +118,7 @@ export fn blank(of: [u8]) -> bool {
   var rest = of
   while length(rest) >= 64 bound most {
     let all = load(u64x4, rest) | load(u64x4, rest[32..])
-    let half = all | (all.z, all.w, all.x, all.y)
-    if half.x | half.y != 0 { return false }
+    if all.x | all.y | all.z | all.w != 0 { return false }
     rest = rest[64..]
   }
   while length(rest) >= 8 bound 8 {
