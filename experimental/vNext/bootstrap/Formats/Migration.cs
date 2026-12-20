@@ -78,6 +78,7 @@ public static class Arena {
         foreach (var b in plan.Blocks) {
             var d = layouts(b.Layout);
             Require.That(d.Size == b.Size, "PLN05", $"block '{b.Key}' at {b.Offset} (size {b.Size}) overlaps another, leaves the arena of {plan.ArenaSize} bytes, or is not 64-aligned; recompose the plan");
+            Restore.Check(d, d.Defaults, defaults: true);
             d.Defaults.CopyTo(arena, (int)b.Offset);
         }
         return arena;
