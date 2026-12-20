@@ -64,6 +64,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
                 return known;
             }
             switch (t) {
+                case Ty.Plain { Limits: { } b } p: b.Write(table.U8(11).U8((int)p.Type.Kind).U8(p.Type.Lanes), p.Type.Kind); break;
                 case Ty.Plain p: table.U8(1).U8((int)p.Type.Kind).U8(p.Type.Lanes); break;
                 case Ty.Special s: table.U8(2).Str(s.Name); break;
                 case Ty.Record r: {
@@ -197,9 +198,9 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
         // The language's own records and specials are compared by value, so one read back is the one the compiler has.
         static string? Home(string text) => text.Length == 0 ? null : text;
         switch (r.U8("type's form")) {
-            case 1: {
+            case var tag and (1 or 11): {
                 var (kind, lanes) = ((Kind)r.U8("kind"), r.U8("lanes"));
-                return new Ty.Plain(lanes == 1 ? PType.Of(kind) : PType.Vec(kind, lanes));
+                return new Ty.Plain(lanes == 1 ? PType.Of(kind) : PType.Vec(kind, lanes), tag == 11 ? Bounds.Read(ref r, kind) : null);
             }
             case 2: return new Ty.Special(r.Str("special type", "PLN99"));
             case var form and (3 or 10): {

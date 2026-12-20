@@ -450,6 +450,7 @@ public sealed class Lowering {
             var merged = Merged(c.Body);
             var leaves = c.Body.Any(MayLeave);
             if (first is { } f && last is { } l) {
+                if (c.Inclusive) l++;
                 if (l <= f) {
                     return;
                 }
@@ -464,12 +465,14 @@ public sealed class Lowering {
                 }, () => Run(c.Body), leaves, null);
             } else {
                 var (start, end) = (One(c.First), One(c.Last));
-                var any = Emit(v => new Compare(v, Cmp.Lt, start, end), "any", PType.Bool);
+                var any = Emit(v => new Compare(v, c.Inclusive ? Cmp.Le : Cmp.Lt, start, end), "any", PType.Bool);
                 Either(any, merged, () => {
                     now[c.Counter] = [start];
                     Loop([c.Counter, .. merged], c.Bound, null, () => Run(c.Body), leaves, () => {
-                        now[c.Counter] = [Emit(v => new Binary(v, Arith.Add, Mode.Proved, now[c.Counter][0], Constant(type, 1)), c.Counter.Name, type)];
-                        return Emit(v => new Compare(v, Cmp.Lt, now[c.Counter][0], end), "more", PType.Bool);
+                        var here = now[c.Counter][0];
+                        var next = Emit(v => new Binary(v, Arith.Add, c.Inclusive ? Mode.Wrap : Mode.Proved, here, Constant(type, 1)), c.Counter.Name, type);
+                        now[c.Counter] = [next];
+                        return Emit(v => new Compare(v, Cmp.Lt, c.Inclusive ? here : next, end), "more", PType.Bool);
                     }, ends: true);
                 }, () => { });
             }

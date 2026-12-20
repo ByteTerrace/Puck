@@ -118,6 +118,11 @@ public static partial class FrontLaws {
     static readonly string Node = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Compiler", "fixtures", "node", "node.puck")).ReplaceLineEndings("\n");
 
     static readonly (string Code, string Base, string From, string To)[] Cases = [
+        ("R015", View, "BODY", "fn slot(x: u32) -> u32 in 0..8 { return x }"),
+        ("R015", View, "BODY", "fn f() { let end: u32 in 0..8 = 8 }"),
+        ("R015", View, "BODY", "fn f(x: fixed64) { var v: fixed64x2 in -1..=1 = (0, 0) v.y = x }"),
+        ("A003", View, "BODY", "fn f() { let a = stack([u8 in 1..8; 4]) }"),
+        ("T001", View, "BODY", "fn put(a: &[u8]) { } fn f(a: &[u8 in 0..8]) { put(a = a) }"),
         ("E012", Desk, "fn raise", "fn read(p: ptr) -> u32 { return load(u32, p) } fn raise"),
         ("E012", Desk, "fn raise", "fn write(p: ptr) { store(u32, p, 1) } fn raise"),
         ("E012", Desk, "fn raise", "fn next(p: ptr) -> ptr { return p + 4 } fn raise"),
@@ -165,7 +170,7 @@ public static partial class FrontLaws {
         ("W010", Node, "boot: ptr) -> u32 {", "boot: ptr, more: u32) -> u32 {"), ("W010", Node, "  entry sched()\n", "  entry sched()\n  watch()\n}\nmodule watch tick { }\nnode Third {\n  os linux\n  rate 60\n  worlds 1\n  retiring 1\n  entry sched()\n"),
         ("W011", Node, "  worlds 16\n", ""), ("W011", Node, "  retiring 2\n", "  retiring 0\n"), ("W006", Node, "scratch 4 MiB, ", ""), ("W006", Node, "  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }\n", ""),
         ("W007", Node, "staging 32 MiB", "stagnig 32 MiB"), ("W007", Node, "code 16 MiB", "code 16 us @ deck"), ("S004", Node, "retiring 2", "retirng 2"), ("S004", Node, "node Windows", "nod Windows"),
-        ("R005", Desk, "min(at, 2)", "at"), ("T011", Desk, "let both = desk.pair", "let both = desk.pair let seat = desk.seats[0]"), ("T011", Desk, "let both = desk.pair", "let both = desk.pair let all = desk.seats"),
+        ("R011", Desk, "min(at, 2)", "at"), ("T011", Desk, "let both = desk.pair", "let both = desk.pair let seat = desk.seats[0]"), ("T011", Desk, "let both = desk.pair", "let both = desk.pair let all = desk.seats"),
         ("T011", Desk, "seat: &Seat", "other: Seat, seat: &Seat"), ("R011", Desk, "export fn run", "tick { seats[3].score = 1 }\nexport fn run"), ("A004", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3] = 1"),
         ("N011", Desk, "export fn run", "tick { let rows = seats[..] rows[0].score = 1 }\nexport fn run"),
         ("E002", Desk, "export fn run", "tick { let p = address(seats[..]) }\nexport fn run"),

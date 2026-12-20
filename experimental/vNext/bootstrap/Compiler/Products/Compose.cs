@@ -297,14 +297,8 @@ public static class Composer {
                 diagnostics.Add(r.Code, at.Module.Source, number, r.Text, new Edit(number, r.Key!, StandIn: true));
                 return;
             }
-            // A migrate says what becomes of the state's own fields, so it is proposed at one, where the module may have one:
-            // a module whose state holds an array has none yet (lang.md §6), and what its structs hold keeps its type.
             var field = symbol.Fields.First(f => f.Variable.Name == path[1]);
-            if (symbol.Fields.Any(f => f.Variable.Type.InPlace) && at.Item is { } item && at.Was is { } before) {
-                diagnostics.Add(r.Code, at.Module.Source, item.Nodes[0].Span, r.Text, new Edit(item.Nodes[0].Span, Spelled(before) ?? "u32", StandIn: true));
-            } else {
-                diagnostics.Add(r.Code, symbol.Source, field.Type, r.Text, Checker.SuggestMigration(symbol, running));
-            }
+            diagnostics.Add(r.Code, symbol.Source, field.Type, r.Text, Checker.SuggestMigration(symbol, running));
             return;
         }
         // A name that vanished is retired; a lineage that was cut is given back.
@@ -318,13 +312,6 @@ public static class Composer {
         diagnostics.Add(r.Code, at.Module.Source, at.Holder.Kind == SyntaxKind.State ? at.Holder.Token(TokenKind.Name)!.Value.Span : at.Holder.Declared!.Value.Span, r.Text,
             new Edit(Span.At(at.Holder.Span.End - 1), $"  retired {name}{numbered}\n"));
     }
-
-    /// <summary>A layout's type as the source writes it, or null where only its declaration has a name for it.</summary>
-    static string? Spelled(LType t) => t switch {
-        ArrayType a => Spelled(a.Element) is { } element ? $"[{element}; {a.Count}]" : null,
-        ScalarType or VecType => Ty.FromLayout(t).ToString(),
-        _ => null,
-    };
 
     /// <summary>A migrate the derived program never calls would be code that looks as if it ran (spec/plan.md §6).</summary>
     static void UnusedMigrates(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, List<Block> blocks, WorldProduct old, Seq<MigrationOp> program, Diagnostics diagnostics) {
