@@ -720,7 +720,7 @@ public sealed partial class Checker {
     readonly Dictionary<Bounds, int> openEnds = new(ReferenceEqualityComparer.Instance);
 
     Ty Type(Syntax s) {
-        if (s.Kind == SyntaxKind.RangedType && s.Nodes is [var baseType, var first, var last]) {
+        if (s.Kind == SyntaxKind.RangedType && s.Nodes is [var baseType, ..]) {
             var type = Type(baseType);
             if (type.IsUnknown) return type;
             if (type is not Ty.Plain p || !(p.Type.IsInt || p.Type.IsFixed)) {
@@ -728,17 +728,25 @@ public sealed partial class Checker {
                 return Ty.Unknown;
             }
             var lane = p.Lane;
-            if (ConstantExpression(first, lane, "a range end") is not Literal { Type.IsUnknown: false } low) return Ty.Unknown;
             var open = s.Token(TokenKind.Range);
+            var separator = open ?? s.Token(TokenKind.Inclusive);
+            if (separator is null || s.Nodes.Count < 2) return Ty.Unknown;
+            Syntax? first = s.Nodes[1].Span.Start < separator.Value.Start ? s.Nodes[1] : null;
+            Syntax? last = s.Nodes[^1].Span.Start >= separator.Value.End ? s.Nodes[^1] : null;
+            var low = lane.Domain.Low;
+            if (first is { } start) {
+                if (ConstantExpression(start, lane, "a range end") is not Literal { Type.IsUnknown: false } value) return Ty.Unknown;
+                low = value.Range.Low;
+            }
             // An exclusive sentinel such as 256 for u8 or 2 for unit64 never has to fit in a lane.
             var past = lane.Domain.High + 1;
             var scale = p.Type.IsFixed ? Formats.Fixed.Scale(p.Type.Kind) : 1;
             var high = lane.Domain.High;
-            if (open is null || last.Kind != SyntaxKind.Number || !BigInteger.TryParse(last.Text, out var sentinel) || sentinel * scale != past) {
-                if (ConstantExpression(last, lane, "a range end") is not Literal { Type.IsUnknown: false } end) return Ty.Unknown;
+            if (last is { } stop && (open is null || stop.Kind != SyntaxKind.Number || !BigInteger.TryParse(stop.Text, out var sentinel) || sentinel * scale != past)) {
+                if (ConstantExpression(stop, lane, "a range end") is not Literal { Type.IsUnknown: false } end) return Ty.Unknown;
                 high = end.Range.High - (open is null ? 0 : 1);
             }
-            var limits = new Bounds(low.Range.Low, high) { Written = $" in {first.Text}{(open is null ? "..=" : "..")}{last.Text}" };
+            var limits = new Bounds(low, high) { Written = $" in {first?.Text}{(open is null ? "..=" : "..")}{last?.Text}" };
             if (limits.Low > limits.High) {
                 Error("R015", s.Span, "this range contains no numbers", open is { } dots && limits.Low == limits.High + 1 ? Insert(dots.End, "=") : Stand(s.Span, baseType.Text));
                 return Ty.Unknown;

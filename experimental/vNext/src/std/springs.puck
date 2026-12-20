@@ -31,7 +31,7 @@ struct Tick { way: unit64 cross: unit64 motion: unit64 way_share: unit64 motion_
 // With the way to go x and the motion y, both lengths, x' = y and y' = -x - drag * y by the angle a spring turns in a
 // tick. The power series of that matrix gives the tick exactly (Moler and Van Loan, "Nineteen Dubious Ways", 2003,
 // method 1): nothing grows, whatever the arguments.
-fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1..=4294967295) -> Tick {
+fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1..) -> Tick {
   let calm = 1 - bounce
   let drag = calm + calm
   // 2 pi * speed / hz, and 2 at most: the number is 2 pi * 2^46.
@@ -70,7 +70,7 @@ export fn follow(
   speed: fixed64,
   bounce: unit64 in 0..=0.9,
   eager: unit64,
-  hz: u32 in 1..=4294967295,
+  hz: u32 in 1..,
 ) -> Spring {
   let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
   let way = (s.place - target) * 65536 + s.rest
@@ -101,7 +101,7 @@ export fn follow2(
   speed: fixed64,
   bounce: unit64 in 0..=0.9,
   eager: unit64,
-  hz: u32 in 1..=4294967295,
+  hz: u32 in 1..,
 ) -> Spring2 {
   let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
   let way = (s.place - target) * 65536 + s.rest
@@ -131,7 +131,7 @@ export fn follow3(
   speed: fixed64,
   bounce: unit64 in 0..=0.9,
   eager: unit64,
-  hz: u32 in 1..=4294967295,
+  hz: u32 in 1..,
 ) -> Spring3 {
   let t = ticked(speed = speed, bounce = bounce, eager = eager, hz = hz)
   let way = (s.place - target) * 65536 + s.rest
