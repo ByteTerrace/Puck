@@ -45,13 +45,13 @@ public sealed partial class Checker {
 
     /// <summary>A migrate assigns value fields once and may write elements in place (spec/lang.md §6).</summary>
     void Migrate(Syntax s) {
+        if (module.Previous is { } previous && module.State is { } state && previous.Root == state.Root) {
+            module.Spent = new Diagnostic("F004", source, s.Span, "this migrate is done: the state that runs already has this layout; remove it", [Replace(s.Span, "")]);
+            return;
+        }
         var f = new FunctionSymbol("migrate", s) { Effect = Effect.Sim };
         module.Migrate = f;
         if (s.Child(SyntaxKind.Block) is not { } b) {
-            return;
-        }
-        if (module.Previous is { } previous && module.State is { } state && previous.Root == state.Root) {
-            Error("F004", s.Span, "this migrate never runs: the state that runs already has this layout; remove it", Replace(s.Span, ""));
             return;
         }
         Code(f, b, Where.Migrate);
@@ -181,7 +181,6 @@ public sealed partial class Checker {
     void Code(FunctionSymbol f, Syntax block, Where place) {
         var (savedWhere, savedCurrent, savedFlow) = (where, current, flow);
         (where, current, flow) = (place, f, new Flow());
-        floats = place == Where.Function && InFloats(f);
         foreach (var p in f.Parameters) {
             Introduce(p);
         }
@@ -207,7 +206,6 @@ public sealed partial class Checker {
             Retire(p);
         }
         last = flow;
-        floats = false;
         (where, current, flow) = (savedWhere, savedCurrent, savedFlow);
     }
 
@@ -339,7 +337,9 @@ public sealed partial class Checker {
                 Error("X001", s.Operator!.Value.Span, every ? "an every stands directly after the function it is of, before an example" : "an example stands directly after the function it is of", Stand(s.Span, ""));
                 continue;
             }
-            var f = new FunctionSymbol(s.TextOf(n) + (every ? FunctionSymbol.Every : FunctionSymbol.Example), s) { Node = "it writes an example report" };
+            // Of two functions with one name each has its own, and so has what stands behind it.
+            var mine = module.Functions.FirstOrDefault(x => x.Syntax == items[of])?.Name ?? s.TextOf(n);
+            var f = new FunctionSymbol(mine + (every ? FunctionSymbol.Every : FunctionSymbol.Example), s) { Node = "it writes an example report" };
             if (every) {
                 Header(f);
                 foreach (var (p, at) in f.Parameters.Select((p, at) => (p, at)).Where(x => !x.p.Type.IsUnknown && !Edges.Makes(x.p.Type)).ToList()) {
@@ -1272,7 +1272,7 @@ public sealed partial class Checker {
         }
         passBodyAt = s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End;
         Settings(s, pass);
-        (where, current, floats) = (Where.Shader, new FunctionSymbol(pass.Name, s), true);
+        (where, current) = (Where.Shader, new FunctionSymbol(pass.Name, s));
         foreach (var d in s.All(SyntaxKind.Draw)) {
             int Count(int nth, string what) => d.Nodes.Count > nth && Whole(d.Nodes[nth], what) is { } n ? (int)Math.Min(n, int.MaxValue) : 1;
             (pass.Draw, pass.Instances) = (Count(0, "what draw takes"), Count(1, "how many instances"));
@@ -1283,7 +1283,7 @@ public sealed partial class Checker {
         Required(s, SyntaxKind.Draw, "draw", " draw 3 ");
         Stage(s, SyntaxKind.Vertex, "position", "(0, 0, 0, 1)", f => pass.Vertex = f, pass);
         Stage(s, SyntaxKind.Fragment, "color0", "(1, 1, 1, 1)", f => pass.Fragment = f, pass);
-        (where, floats) = (Where.Constant, false);
+        where = Where.Constant;
     }
 
     void Required(Syntax pass, SyntaxKind kind, string what, string text) {
@@ -1348,7 +1348,7 @@ public sealed partial class Checker {
                 Error("T018", place.Span, "a fragment's position says only how near it is, and nothing asks that in a pass without depth: graphics(screen, depth)", Stand(place.Span, "position"));
             }
         }
-        var f = new FunctionSymbol($"{symbol.Name}_{word}", s) {
+        var f = new FunctionSymbol($"{symbol.Name}{FunctionSymbol.Made}{word}", s) {
             Effect = Effect.Gpu, Result = kind == SyntaxKind.Fragment ? symbol.Placed ? new Ty.Record(Given, [("color0", Position), ("position", Position)]) : Position : symbol.Between.Count == 0 ? Position : new Ty.Record(Given, [("position", Position), .. symbol.Between.Select(v => (v.Name, v.Type))]),
         };
         set(f);

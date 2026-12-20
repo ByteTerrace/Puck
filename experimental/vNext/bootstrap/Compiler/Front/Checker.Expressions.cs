@@ -160,7 +160,7 @@ public sealed partial class Checker {
         var parts = s.Kind is SyntaxKind.Binary or SyntaxKind.Unary or SyntaxKind.Group ? s.Nodes
             : s.Kind == SyntaxKind.Invoke && s.Nodes[0].Text is var name && !functions.ContainsKey(name) && name != "load" ? ArgumentsOf(s).Select(a => a.Value) : null;
         if (parts is null) {
-            return Probe(s).Pir is { IsVector: true } ? $"{s.Text}.{"xyzw"[lane]}" : s.Text;
+            return Own(s)?.Pir is { IsVector: true } ? $"{s.Text}.{"xyzw"[lane]}" : s.Text;
         }
         var (text, at) = ("", s.Span.Start);
         foreach (var p in parts) {
@@ -217,50 +217,51 @@ public sealed partial class Checker {
 
     // ---- literals
 
+    /// <summary>Whether a decimal that met nothing is likely to be a float: what a fix writes, and never what one is.</summary>
+    bool InFloats => where == Where.Shader || current.Parameters.Select(p => p.Type).Append(current.Result).Any(t => t.Pir is { IsFloat: true });
+
+    /// <summary>Whether something in what was checked has no type by itself: then what came of it is a guess too, and nobody may go by it.</summary>
+    bool open;
+
     /// <summary>
-    /// Whether a decimal that nothing around it gives a type is a float here: in a pass, in a function that only passes call, and in one that
-    /// takes or gives floats and no fixed number.
+    /// The type of numbers that met nothing which has one. Whole ones are i32. A decimal, or a vector, is refused: it takes its type from what it meets
+    /// in its expression, or from where that goes, and nobody looks further for it.
     /// </summary>
-    bool floats;
+    Ty Alone(params Syntax[] terms) => terms.Max(Numbers) == Bare.Whole ? Ty.I32 : Unsettled(terms);
 
-    bool InFloats(FunctionSymbol f) => ForPasses.Contains(f.Name)
-        || f.Parameters.Select(p => p.Type).Append(f.Result).SelectMany(Numbers).ToList() is var all && all.Contains(Kind.Float32) && !all.Any(k => PType.Of(k).IsFixed);
-
-    static IEnumerable<Kind> Numbers(Ty t) => t switch {
-        Ty.View v => Numbers(v.Element),
-        Ty.Array a => Numbers(a.Element),
-        Ty.Record r => r.Members.SelectMany(m => Numbers(m.Type)),
-        Ty.Maybe m => Numbers(m.Of),
-        _ => t.Pir is { } p ? [p.Kind] : [],
-    };
-
-    HashSet<string>? forPasses;
-    /// <summary>The functions that nothing but a pass reaches, by the names that each item's text has.</summary>
-    HashSet<string> ForPasses => forPasses ??= OnlyPasses(module.Syntax);
-
-    static HashSet<string> OnlyPasses(Syntax module) {
-        static IEnumerable<string> Named(Syntax s) => s.Kind == SyntaxKind.Name ? [s.Text] : s.Nodes.SelectMany(Named);
-        var items = module.Nodes.Select(i => (i.Kind, Own: i.Kind == SyntaxKind.Function && !i.Has("export") && i.Declared is { } n ? i.TextOf(n) : null, Names: Named(i).ToHashSet())).ToList();
-        var reached = items.Where(i => i.Kind == SyntaxKind.Pass).SelectMany(i => i.Names).ToHashSet();
-        var mine = items.Where(i => i.Own is not null).ToList();
-        while (mine.Where(i => reached.Contains(i.Own!)).SelectMany(i => i.Names).Count(reached.Add) > 0) { }
-        reached.IntersectWith(mine.Select(i => i.Own!));
-        while (items.Where(i => i.Kind != SyntaxKind.Pass && (i.Own is null || !reached.Contains(i.Own))).SelectMany(i => i.Names).Count(reached.Remove) > 0) { }
-        return reached;
+    /// <summary>Refuses bare numbers whose type nothing says. One that has it written behind it settles the others that it meets.</summary>
+    Ty Unsettled(IReadOnlyList<Syntax> terms, Ty? otherwise = null) {
+        // A condition gives the number no type.
+        static IEnumerable<Syntax> Literals(Syntax s) => s.Kind == SyntaxKind.Number ? [s] : s.Nodes.Skip(s.Kind == SyntaxKind.Conditional ? 1 : 0).SelectMany(Literals);
+        var likely = InFloats ? Ty.Float32 : otherwise ?? Ty.Fixed64;
+        open = true;
+        var numbers = terms.Where(Flexible).SelectMany(Literals).ToList();
+        if (numbers.Count == 0) {
+            // None of them is bare, and what has no type lies inside one: it is told there.
+            foreach (var term in terms) {
+                Unwrapped(() => Bind(term, null));
+            }
+            return likely;
+        }
+        var at = numbers.FindIndex(n => n.Text.Contains('.')) is >= 0 and var i ? numbers[i] : numbers[0];
+        Error("T039", at.Span, $"nothing that {at.Text} meets says its type; write that behind it, as {at.Text}{likely}", Insert(at.Span.End, $"{likely}"));
+        return likely;
     }
 
-    /// <summary>The type a number takes when nothing around it says.</summary>
-    Ty Default(bool whole) => whole ? Ty.I32 : floats ? Ty.Float32 : Ty.Fixed64;
-
     Expr Number(Syntax s, Ty? want, bool negative) {
-        var text = s.Text;
-        var hex = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
-        if (!hex) {
-            var end = text.AsSpan().IndexOfAnyExcept("0123456789.");
-            text = end < 0 ? text : text[..end];
+        var digitsEnd = Lexer.DigitsOf(s.Text);
+        var (text, said) = (s.Text[..digitsEnd], Plains.GetValueOrDefault(s.Text[digitsEnd..]));
+        if (said is null && digitsEnd < s.Text.Length) {
+            // That this is no type was told where it was read.
+            return UnknownValue;
         }
+        var hex = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
         var whole = hex || !text.Contains('.');
-        var type = want?.Pir is { } w && w.IsNumeric ? w.Element : Default(whole).Pir!;
+        // Where something else is wanted than a number, that is told, and not what type this one has.
+        var type = said?.Pir ?? (want?.Pir is { } w && w.IsNumeric ? w.Element : (want is null ? Alone(s) : whole ? Ty.I32 : InFloats ? Ty.Float32 : Ty.Fixed64).Pir!);
+        if (!whole) {
+            module.Decimals[s.Span] = new Ty.Plain(type);
+        }
         if (hex) {
             var digits = new string([.. text.Skip(2).TakeWhile(char.IsAsciiHexDigit)]);
             text = UInt128.TryParse(digits, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var h) ? h.ToString(CultureInfo.InvariantCulture) : new string('9', 40);
@@ -313,7 +314,7 @@ public sealed partial class Checker {
     Expr Text(string text) {
         if (text.Length == 0) { return Constant(Ty.Ptr, 0); }
         if (!strings.TryGetValue(text, out var name)) {
-            name = $"text_{strings.Count}";
+            name = $"{FunctionSymbol.Made}text{strings.Count}";
             strings.Add(text, name);
             module.Tables.Add(new Table(name, PType.Of(Kind.U8), System.Text.Encoding.UTF8.GetBytes(text).Select(b => (UInt128)b).ToArray()));
         }
@@ -366,7 +367,7 @@ public sealed partial class Checker {
     enum Bare { Whole, Fraction, Typed }
 
     static Bare Numbers(Syntax s) => s.Kind switch {
-        SyntaxKind.Number => s.Text.Contains('.') ? Bare.Fraction : Bare.Whole,
+        SyntaxKind.Number => Lexer.DigitsOf(s.Text) < s.Text.Length ? Bare.Typed : s.Text.Contains('.') ? Bare.Fraction : Bare.Whole,
         SyntaxKind.Dotted => Bare.Whole,
         SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0].Kind == SyntaxKind.Dotted => Bare.Whole,
         SyntaxKind.Group when s.Nodes.Count > 1 => s.Nodes.Max(Numbers) == Bare.Typed ? Bare.Typed : Bare.Fraction,
@@ -378,7 +379,6 @@ public sealed partial class Checker {
     };
 
     static bool Flexible(Syntax s) => Numbers(s) != Bare.Typed;
-    Ty BareType(params Syntax[] terms) => Default(terms.Max(Numbers) == Bare.Whole);
     static Ty ElementOf(Ty type) => type.Pir is { IsVector: true } v ? new Ty.Plain(v.Element) : type;
 
     /// <summary>A tuple: a vector from numbers and shorter vectors, joined in order.</summary>
@@ -395,12 +395,12 @@ public sealed partial class Checker {
         if (element is null) {
             // Nothing outside says: the first part that is not a bare number does.
             foreach (var n in s.Nodes.Where(n => !Flexible(n))) {
-                if (Probe(n).Pir is { } p) {
+                if (Own(n)?.Pir is { } p) {
                     element = new Ty.Plain(p.Element);
                     break;
                 }
             }
-            element ??= new Ty.Plain((floats ? Ty.Float32 : Ty.Fixed64).Pir!);
+            element ??= (Ty.Plain)(want is null ? Unsettled(s.Nodes) : InFloats ? Ty.Float32 : Ty.Fixed64);
         }
         var parts = new List<Expr>();
         var lanes = 0;
@@ -432,8 +432,14 @@ public sealed partial class Checker {
         return vector with { Exact = pack };
     }
 
-    /// <summary>An expression's type, learned without reporting or recording anything.</summary>
-    Ty Probe(Syntax s) => Quietly(s, null).Type;
+    /// <summary>The type that an expression has by itself, learned without reporting or recording anything, or null where nothing in it says one.</summary>
+    Ty? Own(Syntax s) {
+        if (Flexible(s)) return null;
+        var quiet = Quiet();
+        quiet.wrapping = false;
+        var type = quiet.Bind(s, null).Type;
+        return quiet.open ? null : type;
+    }
 
     /// <summary>Whether two bare whole numbers hold a negative one, so that they need a signed type (spec/lang.md §4).</summary>
     bool EitherNegative(Syntax a, Syntax b) => new[] { a, b }.Any(s => Quietly(s, Ty.I128) is Literal { Range.High.Sign: < 0 });
@@ -442,8 +448,8 @@ public sealed partial class Checker {
 
     /// <summary>A checker that knows what this one does and reports to no one.</summary>
     Checker Quiet() {
-        var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous, null, broken, known) {
-            where = where, floats = floats, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs,
+        var quiet = new Checker(module.Syntax, new Diagnostics(), doors, module.Previous, null, broken) {
+            where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs,
             ahead = failing is null ? null : [], failing = failing,
         };
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }
@@ -619,7 +625,7 @@ public sealed partial class Checker {
     /// <summary>The type an expression names, such as <c>Seat</c> or <c>Vk.SubmitInfo2</c>; null where it names none.</summary>
     Ty? TypeNamed(Syntax s) => s.Kind switch {
         SyntaxKind.Name => TypeNoted(s.Span, Own(s.Text, s.Span)),
-        SyntaxKind.Select when s.Nodes is [{ Kind: SyntaxKind.Name } module] && s.Token(TokenKind.Name) is { } n && imports.TryGetValue(module.Text, out var face) => TypeNoted(n.Span, face.Type(s.TextOf(n))),
+        SyntaxKind.Select when s.Nodes is [{ Kind: SyntaxKind.Name } module] && s.Token(TokenKind.Name) is { } n && IsImport(module.Text) && doors.To(module.Text) is { } face => TypeNoted(n.Span, face.Type(s.TextOf(n))),
         _ => null,
     };
 
@@ -639,7 +645,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Whether an expression is a module's name and nothing this one has.</summary>
-    bool ModuleNamed(Syntax s) => s.Kind == SyntaxKind.Name && s.Text is var name && (imports.ContainsKey(name) || (known.Contains(name) && name != module.Name && (!declared.TryGetValue(name, out var what) || what.What == "an import")));
+    bool ModuleNamed(Syntax s) => s.Kind == SyntaxKind.Name && s.Text is var name && (IsImport(name) && doors.To(name) is not null || (doors.Has(name) && name != module.Name && (!declared.TryGetValue(name, out var what) || what.What == "an import")));
 
     /// <summary><c>.shelf</c>: a name of the enum that is wanted here.</summary>
     Expr Dotted(Syntax s, Ty? want) {
@@ -651,7 +657,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         // The enums of this module, and those that its imports export, that have the name.
-        var could = module.Declarations.Keys.Select(k => (Text: k, Type: Own(k, s.Span))).Concat(imports.SelectMany(i => i.Value.Types.Select(t => (Text: $"{t}", Type: (Ty?)t))))
+        var could = module.Declarations.Keys.Select(k => (Text: k, Type: Own(k, s.Span))).Concat(doors.Every.SelectMany(i => i.Types.Select(t => (Text: $"{t}", Type: (Ty?)t))))
             .Where(x => x.Type is Ty.Enum of && of.Find(s.TextOf(name)) is not null).Select(x => x.Text).Distinct().ToList();
         return Bad("T037", s.Span, want is null or Ty.Plain { Type.IsNumeric: true } ? $"nothing here says whose name {s.Text} is; write its enum before the dot" : $"{s.Text} is a name of an enum, and this is {want}",
             want?.Pir is { IsNumeric: false } || could.Count == 0 ? Stand(s.Span, want is null ? "0" : Zero(want)) : new Edit(Span.At(s.Span.Start), could[0], could.Count > 1));
@@ -680,13 +686,13 @@ public sealed partial class Checker {
     }
 
     /// <summary>A constant another module exports: its value, as if it stood here.</summary>
-    Expr Exported(ModuleInterface face, string name, Span span, Span all) {
+    Expr Exported(Doors.Door face, string name, Span span, Span all) {
         if (face.Constant(name) is { } c) {
             Noted(span, face.Module, name, null, Uses.Reads);
             return c.Type is Ty.Table ? Bad("T011", all, $"'{face.Module}.{name}' is a table; read one element", StandAt(all.End, "[0]"))
                 : Rebuilt(c.Type, new(c.Values));
         }
-        if (face.Exports.FirstOrDefault(e => e.Name == name && name != "tick") is { } f) {
+        if (name != "tick" && face.Function(name) is { } f) {
             return Bad("N008", all, $"'{face.Module}.{name}' is a function, not a value", f.Parameters.Count == 0 ? Insert(all.End, "()") : Stand(all, "0"));
         }
         return face.Type(name) is { } type ? Bad("N008", all, $"'{type}' is a type, not a value", Stand(all, Zero(type))) : NotExported(face, name, span, "constant", Stand(all, "0"));
@@ -719,7 +725,7 @@ public sealed partial class Checker {
             return from;
         }
         if (from.Type is Ty.Owner o) {
-            if (imports.GetValueOrDefault(o.Module) is not { } face) {
+            if (doors.To(o.Module) is not { } face) {
                 return UnknownValue;
             }
             return face.Type("State") is Ty.Record shown ? Member(Through(shown, from, true), name, span, all)
@@ -1026,7 +1032,7 @@ public sealed partial class Checker {
             return Bind(s, hint);
         }
         if (left != Bare.Typed && right != Bare.Typed) {
-            var type = want ?? Default(left == Bare.Whole && right == Bare.Whole);
+            var type = want ?? Alone(l, r);
             return (Factor(l, type), Factor(r, type));
         }
         if (left != Bare.Typed) {
@@ -1317,7 +1323,7 @@ public sealed partial class Checker {
         }
         var (l, r) = (s.Nodes[1], s.Nodes[2]);
         var (left, right) = (Flexible(l), Flexible(r));
-        if (left && right) want ??= BareType(l, r);
+        if (left && right) want ??= Alone(l, r);
         Expr a, b;
         if ((left || l.Kind == SyntaxKind.Text) && !right && r.Kind != SyntaxKind.Text) {
             b = Arm(r, false, want);

@@ -180,7 +180,12 @@ public readonly record struct ResultEnd(byte Parameter, bool Length, byte More);
 
 public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>What follows the name of a function's float form: the second body under one name, which a shader gets (spec/lang.md §5).</summary>
-    public const string Float = ".float";
+    public const string Float = Made + "float";
+    /// <summary>
+    /// What a name has in it that the compiler made of one that was written: a function's float form, its example, a column of a table. No source can
+    /// write it (spec/lang.md), so a made name never meets a written one; and a dot stands only between a module and what it has.
+    /// </summary>
+    public const string Made = "'";
     public string Name { get; } = name;
     public Syntax Syntax { get; } = syntax;
     public List<Variable> Parameters { get; } = [];
@@ -203,7 +208,9 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>Where it uses a type outside the GPU subset, when it does.</summary>
     public (Span Span, string Type)? OutsideGpu { get; set; }
     /// <summary>What follows the name of a function's sentence for every input, and of its example.</summary>
-    public const string Every = ".every", Example = ".example";
+    public const string Every = Made + "every", Example = Made + "example";
+    /// <summary>A name as a message has it: what nobody wrote is not shown.</summary>
+    public static string Said(string name) => name.Split(Made[0]) is [.., "example" or "every"] ? "an example" : $"'{name.Split(Made[0])[0]}'";
     /// <summary>What the lets of an <c>every</c> are, in the order in which its report has them.</summary>
     public List<Variable> Lets { get; } = [];
     public List<(FunctionSymbol Callee, Span Span)> Calls { get; } = [];
@@ -216,6 +223,8 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
 public sealed record ExternalSymbol(string Name, Convention Convention, string? Library, string Symbol, string? Version, Seq<Ty> Parameters, Ty Result, bool Variadic, Effect Effect, Span Span) {
     /// <summary>What a call names its arguments, as <see cref="FunctionSymbol.Names"/> does.</summary>
     public Seq<string>? Names { get; init; }
+    /// <summary>What it uses that no shader has, or null.</summary>
+    public string? OutsideGpu { get; init; }
 }
 
 public sealed record FieldSymbol(Variable Variable, Seq<string> Was, Seq<UInt128>[] Default, Span Name, Span Type, Span All) {
@@ -267,9 +276,15 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public List<string> Cells { get; } = [];
     public List<ExternalSymbol> Externals { get; } = [];
     public List<string> Imports { get; } = [];
+    /// <summary>The type that each decimal of its text was given, by where it stands.</summary>
+    public Dictionary<Span, Ty> Decimals { get; } = [];
+    /// <summary>What its check asked of other modules, each with the answer (<see cref="Doors"/>).</summary>
+    public IReadOnlyList<(string Question, Digest Answer)> Asked { get; set; } = [];
     public FunctionSymbol? Begin { get; set; }
     public FunctionSymbol? Tick { get; set; }
     public FunctionSymbol? Migrate { get; set; }
+    /// <summary>What is said of a migrate whose work is done: the module is built without it.</summary>
+    public Diagnostic? Spent { get; set; }
     public FunctionSymbol? Entry { get; set; }
     /// <summary>Each name in its code that an item, an import or the host declares.</summary>
     public IReadOnlyList<Reference> References { get; set; } = [];

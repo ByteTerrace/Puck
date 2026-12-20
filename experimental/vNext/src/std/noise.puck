@@ -62,7 +62,7 @@ export fn slope(seed: u32, cell: i32x2, at: fixed64x2) -> fixed64x3 {
 
 example {
   let s = slope(seed = 0, cell = (0, 0), at = (0, 0))
-  let corner_value = 0.216278076171875
+  let corner_value = 0.216278076171875fixed64
   s.x == corner_value
   s.y == 0 and s.z == 0
 }
