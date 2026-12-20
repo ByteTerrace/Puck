@@ -249,7 +249,18 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
                 if (i is Compare or Binary { Result.Type.Kind: Kind.Bool, Result.Type.Lanes: 1 }) m.Add(i, v[0].IsZero ? 0 : 1, weight);
             },
         };
-        foreach (var (args, prepare, w) in cases) {
+        // A module that keeps state in a cell answers a call by what earlier calls left there (Cpu.features caches what cpuid said): each case runs once
+        // unweighed first, so that the measured runs see the state that a run of the worlds has after its first calls.
+        var all = cases.ToList();
+        if (copy.Cells.Count > 0) {
+            weight = 0;
+            foreach (var (args, prepare, _) in all) {
+                run.Steps = 10_000_000;
+                prepare(run);
+                run.Call(call, args);
+            }
+        }
+        foreach (var (args, prepare, w) in all) {
             weight = w;
             run.Steps = 10_000_000;
             // The lines' `stack` buffers, as they were when the call was made: views among the arguments point into them.
