@@ -41,7 +41,7 @@ struct Ending {
 cell ending
 
 fn ours() -> [u8] {
-  return "This release of Puck has a fault. It is ours, not yours, and a newer release may mend it: start the game again later.\n"
+  return "An error occurred that Puck has no explanation for. Start the game again.\nIf it happens again, a newer release of the game may fix it.\n"
 }
 
 /// Returns the player-facing message for missing or damaged game files that could not be fetched.
@@ -51,11 +51,11 @@ export fn no_files() -> [u8] {
 
 /// Returns the player-facing message for an out-of-memory failure.
 export fn no_memory() -> [u8] {
-  return "This device has no memory left for the game. Close other programs and start it again.\n"
+  return "The game could not get the memory that it needs. Close other programs and start the game again.\n"
 }
 
 fn no_disk() -> [u8] {
-  return "The game could not read or write its own files.\nMake sure that the disk is not full and that no other program holds them, and start the game again.\n"
+  return "The game could not read or write its own files.\nCheck that the game folder can be written and has free space, and that no other program uses it. Then start the game again.\n"
 }
 
 fn ending_at() -> ptr {
@@ -118,7 +118,7 @@ export fn tell_end(code: u32) {
   } else if crashed(code = code) {
     Texts.put(
       w = &w,
-      text = "Puck stopped by itself. That is a fault of ours.\nYour game is saved about once a minute, so little of it is lost. Start it again.\n",
+      text = "Puck stopped unexpectedly.\nProgress since the last successful save may be lost. Start the game again.\n",
     )
   } else {
     Texts.put(w = &w, text = "Puck had to stop.\n")
