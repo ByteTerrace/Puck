@@ -865,19 +865,21 @@ public sealed partial class Checker {
     };
 
     /// <summary>Binds two operands, each number taking its type from the other side.</summary>
-    (Expr A, Expr B) Pair(Syntax l, Syntax r, Ty? want, bool product = false) {
+    (Expr A, Expr B) Pair(Syntax l, Syntax r, Ty? want, Arith? operation = null) {
+        var product = operation == Arith.Mul;
         Ty Hint(Ty t) => product && t.Pir?.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? Ty.Fixed64 : ElementOf(t);
         var (left, right) = (Numbers(l), Numbers(r));
         Expr Factor(Syntax s, Ty hint) {
             // A whole coefficient need not fit the unit interval. It is never stored by itself.
-            if (product && hint.Pir?.Kind == Kind.Unit64 && s.Kind == SyntaxKind.Number
+            while (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) s = s.Nodes[0];
+            if (operation is Arith.Mul or Arith.Div && hint.Pir?.Kind == Kind.Unit64 && s.Kind == SyntaxKind.Number
                 && s.Text.Length <= 38 && BigInteger.TryParse(s.Text, out var n) && n >= 2)
                 return Constant(Ty.Unit64, long.MaxValue) with { Exact = Formula.Number(n, 1) };
             return Bind(s, hint);
         }
         if (left != Bare.Typed && right != Bare.Typed) {
             var type = want ?? Default(left == Bare.Whole && right == Bare.Whole);
-            return (Bind(l, type), Bind(r, type));
+            return (Factor(l, type), Factor(r, type));
         }
         if (left != Bare.Typed) {
             var b = Bind(r, want);
@@ -896,7 +898,7 @@ public sealed partial class Checker {
         }
         var (l, r) = (s.Nodes[0], s.Nodes[^1]);
         if (ArithOf(op.Kind) is { } arith && !(s.Has("and") || s.Has("or")) && !Doubled(s)) {
-            var (a, b) = Pair(l, r, want, arith == Arith.Mul);
+            var (a, b) = Pair(l, r, want, arith);
             return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode);
         }
         if (CompareOf(op.Kind) is { } cmp) {
@@ -947,13 +949,17 @@ public sealed partial class Checker {
             var step = x1.With(y1);
             if (Formula.Width(x1.At(step)) > 192 || Formula.Width(y1.At(step)) > 192)
                 return NamePart(a.Exact is null ? r.Span : l.Span, a.Type, "this comparison needs more than 192 bits");
+            if (where == Where.Constant && a is Literal && b is Literal)
+                return CompareNumbers(x1.At(step).Low, y1.At(step).Low);
             if (a.Exact is not null || b.Exact is not null) return new Comparison(cmp, a, b);
         }
         if (!showing && a is Literal x && b is Literal y && !t.IsFloat) {
-            var (p, q) = (Literals.Value(t, x.Lanes[0]), Literals.Value(t, y.Lanes[0]));
-            return Constant(Ty.Bool, cmp switch { Cmp.Eq => p == q, Cmp.Ne => p != q, Cmp.Lt => p < q, Cmp.Le => p <= q, Cmp.Gt => p > q, _ => p >= q } ? 1 : 0);
+            return CompareNumbers(Literals.Value(t, x.Lanes[0]), Literals.Value(t, y.Lanes[0]));
         }
         return new Comparison(cmp, a, b);
+
+        Expr CompareNumbers(BigInteger p, BigInteger q) =>
+            Constant(Ty.Bool, cmp switch { Cmp.Eq => p == q, Cmp.Ne => p != q, Cmp.Lt => p < q, Cmp.Le => p <= q, Cmp.Gt => p > q, _ => p >= q } ? 1 : 0);
     }
 
     static string Wrap(Syntax s) => s.Kind is SyntaxKind.Binary or SyntaxKind.Unary or SyntaxKind.Conditional ? $"({s.Text})" : s.Text;
@@ -1158,6 +1164,7 @@ public sealed partial class Checker {
         if (a.Type != b.Type) {
             return Mismatch(a.Type, b.Type, l, r);
         }
+        if (where == Where.Constant && condition is Literal test) return test.Range.Low == 0 ? b : a;
         var chosen = new Choose(a.Type, condition, a, b);
         if (a.Type.Pir is { IsFixed: true }) return LongNumber(a, b)
             ?? Exact(chosen, Formula.Join(condition, Formula.Of(a), Formula.Of(b)), l.Span, a.Type);

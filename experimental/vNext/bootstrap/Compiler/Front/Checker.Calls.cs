@@ -803,6 +803,7 @@ public sealed partial class Checker {
         var target = want?.Pir is { IsInt: true } w ? w.Element : wide.Type.Element;
         var op = name == "round" ? ConvertOp.Round : ConvertOp.Floor;
         if (range.Within(Range.Of(target))) {
+            if (a is Literal && !t.IsVector) return Constant(new Ty.Plain(target), range.Low);
             return new Cast(new Ty.Plain(target with { Lanes = t.Lanes }), op, a) { Range = range };
         }
         mode = mode == Mode.Proved && wrapping ? Mode.Wrap : mode;

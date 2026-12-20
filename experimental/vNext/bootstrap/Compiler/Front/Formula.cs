@@ -73,7 +73,15 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
     static Formula Pack(Formula[] lanes) => lanes.Length == 1 ? lanes[0] : Join(null, lanes);
     public Formula Reciprocal() => Pack([.. Numbers.Select(p => Number(p.Bounds.Low * p.Unit.D, p.Unit.N))]);
 
-    public static Formula Binary(Arith op, Formula a, Formula b, bool square = false) {
+    // A repeated affine expression made only from names and numbers is a square
+    // when multiplied by itself. Calls and reads through addresses can differ.
+    bool SameValue(Formula other) => Op == other.Op && Unit == other.Unit && Bounds == other.Bounds && Op switch {
+        Form.Read => Leaf is Read && Leaf == other.Leaf,
+        Form.If => false,
+        _ => Parts.Length == other.Parts.Length && Parts.Zip(other.Parts).All(pair => pair.First.SameValue(pair.Second)),
+    };
+
+    public static Formula Binary(Arith op, Formula a, Formula b) {
         if (a.Degree == 0 && b.Degree == 0) {
             var (x, y) = (a.Numbers, b.Numbers);
             return Pack([.. Enumerable.Range(0, Math.Max(x.Length, y.Length)).Select(i => {
@@ -85,7 +93,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
         }
         if (op == Arith.Mul) {
             var product = Range.Arith(op, a.Bounds, b.Bounds);
-            if (square && product.Low < 0) product = product with { Low = 0 };
+            if (product.Low < 0 && a.SameValue(b)) product = product with { Low = 0 };
             return new(Form.Product, a.Unit.Times(b.Unit), product, a.Degree + b.Degree, null, a, b);
         }
         var step = a.With(b);
@@ -176,7 +184,7 @@ public sealed partial class Checker {
                 if (x.Degree == 2) x = Formula.Stored(a);
                 if (y.Degree == 2) y = Formula.Stored(b);
             }
-            plan = Formula.Binary(op, x, y, a.Eager && a == b);
+            plan = Formula.Binary(op, x, y);
             if (op == Arith.Add && (Between(a, b) ?? Between(b, a)) is { } hull)
                 plan = plan with { Bounds = plan.Bounds.Meet(hull) };
         }
@@ -194,7 +202,10 @@ public sealed partial class Checker {
             var f = Formula.Of(t);
             if (f.Degree > 1 || f.Bounds.Low < 0 || f.Bounds.High * f.Unit.N > f.Unit.D) return null;
             var step = Formula.Of(a).With(Formula.Of(product));
-            return Formula.Of(a).At(step).Join(Formula.Of(d.A).At(step)) with { NotZero = false };
+            var end = Formula.Of(d.A);
+            var units = end.Unit.Times(new(step.D, step.N));
+            var outside = new Range(units.Floor(end.Bounds.Low), -units.Floor(-end.Bounds.High));
+            return Formula.Of(a).At(step).Join(outside) with { NotZero = false };
         }
     }
 
