@@ -424,9 +424,8 @@ unnamed number is none. A struct that the OS or a driver fills holds the number.
 A `match` has an arm for every name, in which the names stand bare, and no `else`.
 Arms may share names in a list. To ask for one name write `if key.at == .shelf`.
 
-An enum in state says what it begins as, also as the member of a struct in an array.
-For an array, and one in an array, it is the name that every element begins as:
-`at: At = .shelf`, and `row: [At; 4] = .shelf` for each element. Names may be added
+An enum in state says what it begins as, also as the member of a struct in an array:
+`at: At = .shelf`, and `row: [At; 4] = .shelf` for each element, as `rows: [[At; 4]; 2] = .shelf`. Names may be added
 and put in another order. `slot from deck` renames, and `shelf from hand, deck` says
 what names that are gone become ([layout §7](layout.md#7-zeroing-and-what-migrations-derive)).
 What they held goes along. `shelf from deck()` says that it goes: the name, and not what
