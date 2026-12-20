@@ -117,7 +117,8 @@ truncation `FRM04` and trailing bytes `FRM99`. There is no target but the screen
 
 Where a pass has `depth`, the swapchain has one `D32_SFLOAT` image of its size, which all its images and frames in flight share: each frame waits for the depth of the one before,
 clears it to 0 and keeps nothing of it. The worker makes it before the first program that wants one is drawn, and with each swapchain from then on. Such a pass is tested by `GREATER_OR_EQUAL`
-and writes unless it blends. `over` is `ONE, ONE_MINUS_SRC_ALPHA` and `add` is `ONE, ONE`, for colour and alpha.
+and writes unless it blends. A fragment that gives a position writes `FragDepth`, its z over its w held between 0 and the triangle's
+own, and says so with `DepthLess`, so that the test may come before it. `over` is `ONE, ONE_MINUS_SRC_ALPHA` and `add` is `ONE, ONE`, for colour and alpha.
 
 Wait for acquire at `COLOR_ATTACHMENT_OUTPUT`, transition from `UNDEFINED` for color writes, then to `PRESENT_SRC_KHR` with stage `NONE` and access 0
 (`Drawing.transition`). Signal at `ALL_COMMANDS` to include the final transition.

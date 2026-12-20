@@ -191,6 +191,8 @@ public sealed class PassSymbol(string name) {
     public bool Depth { get; set; }
     public Puck.Formats.Blend Blend { get; set; }
     public List<Sampled> Samples { get; } = [];
+    /// <summary>Whether its fragment says where it lies itself, and not on the triangle.</summary>
+    public bool Placed { get; set; }
     /// <summary>Whether a stage asks how large its picture is.</summary>
     public bool Sized { get; set; }
     /// <summary>What the vertex gives beside its place and the fragment takes, in order.</summary>

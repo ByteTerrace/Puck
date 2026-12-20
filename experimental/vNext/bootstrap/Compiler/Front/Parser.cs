@@ -556,6 +556,11 @@ public sealed class Parser {
                             Close(given, SyntaxKind.Parameter);
                         }
                         Expect(TokenKind.CloseParen, ")");
+                    } else if (Accept(TokenKind.OpenParen)) {
+                        DeclaredName("the fragment's colour", "color0");
+                        Expect(TokenKind.Comma, ",");
+                        DeclaredName("the fragment's place", "position");
+                        Expect(TokenKind.CloseParen, ")");
                     } else {
                         DeclaredName("the stage's output", kind == SyntaxKind.Vertex ? "position" : "color0");
                     }
