@@ -28,6 +28,7 @@ public static class Runner {
             .. Quick,
             new("front/refused", FrontLaws.Refused),
             new("front/examples", ExampleLaws.Hold),
+            new("front/author", FrontLaws.Crossing),
             new("stub/copies-record", StubLaws.CopiesRecord),
             new("stub/record-every-byte", StubLaws.RecordEveryByte, Within: 180),
             new("gpu/edits", GpuEdits.Edits),
