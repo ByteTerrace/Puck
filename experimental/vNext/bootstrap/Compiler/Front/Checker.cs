@@ -877,9 +877,9 @@ public sealed partial class Checker {
             }
             module.Types["State"] = state.Homed(module.Name);
         }
-        foreach (var (name, s) in constants.Where(c => c.Value.Exported && c.Value.Nodes.Count > 1)) {
+        foreach (var (name, s) in constants.Where(c => c.Value.Exported && (c.Value.Nodes.Count > 1 || Untyped(c.Value)))) {
             var table = tables.GetValueOrDefault(name);
-            var type = Type(s.Nodes[0]);
+            var type = Untyped(s) ? Constant(name, s.Span).Type : Type(s.Nodes[0]);
             Rests(type, s.Nodes[0].Span, $"constant `{name}`");
             var values = table?.Values;
             if (wide.TryGetValue(name, out var rows)) {
@@ -1315,7 +1315,7 @@ public sealed partial class Checker {
             var past = lane.Domain.High + 1;
             var scale = p.Type.IsFixed ? Formats.Fixed.Scale(p.Type.Kind) : 1;
             var high = lane.Domain.High;
-            if (last is { } stop && (open is null || stop.Kind != SyntaxKind.Number || !BigInteger.TryParse(stop.Text, out var sentinel) || sentinel * scale != past)) {
+            if (last is { } stop && (open is null || Exactly(stop) * scale != past)) {
                 if (ConstantExpression(stop, lane, "a range end") is not Literal { Type.IsUnknown: false } end) return Ty.Unknown;
                 high = end.Range.High - (open is null ? 0 : 1);
             }
@@ -1449,6 +1449,9 @@ public sealed partial class Checker {
         }
         constantValues.Add(name, null);
         var s = constants[name];
+        if (Untyped(s)) {
+            return (constantValues[name] = Untyped(name, s))!;
+        }
         if (s.Nodes.Count < 2) {
             return (constantValues[name] = UnknownValue)!;
         }

@@ -108,6 +108,12 @@ form arrays, including `[x]` for one element.
   require explicit syntax. An integer quotient also requires explicit
   conversion. In a fixed-point or floating-point context, bare integer
   division must have no remainder. `8 / 2` gives 4. Use `7.0 / 2` for 3.5.
+- A `const` without a type stands for its expression in parentheses. The
+  place of use supplies the type, and nothing is rounded at the name: one
+  `const wide = 12` sizes `[Cell; wide]`, ends `0..wide` and scales a
+  `fixed64`. Its value is a bare number or `true` or `false`, built from
+  literals, `bits(T)`, other such constants, `+ - * / % << >> & | ^`,
+  `min`, `max`, `abs` and `clamp`.
 
 ### Ranges
 
@@ -202,6 +208,9 @@ Ticks, migrations and passes reserve them.
   Every path must assign before reading. `let (s, c) = pair` evaluates once
   and binds lanes or members in order. Use `_` to skip one.
   Discard an unwanted result with `let _ = f()`.
+- `x += e` assigns `x + (e)`. `-=`, `*=` and `/=` work alike. Each is a
+  statement and gives no value. The place is evaluated once, then its old
+  value is read, then `e`.
 - Name struct members and call arguments in declaration order. `positional fn`
   and variadic foreign functions take unnamed arguments. Built-ins are
   positional except `swap_if`, `add_carry`, `sub_borrow`, `cpuid` and SHA steps.

@@ -1124,8 +1124,7 @@ public sealed partial class Checker {
         x = Ungroup(x);
         if (p.Type.IsInt && x.Kind == SyntaxKind.Group && Flexible(x)) return Tuple(x, p, clamp: true);
         var value = !p.Type.IsInt ? Bind(x, p.Bare)
-            : x.Kind == SyntaxKind.Number ? Number(x, Ty.U128, false)
-            : x is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Minus, Nodes: [{ Kind: SyntaxKind.Number } n] } ? Number(n, Ty.I128, true)
+            : Exactly(x) is { } made ? Bind(x, made.Sign < 0 ? Ty.I128 : Ty.U128)
             : Bind(x, Flexible(x) ? p.Bare : null);
         if (value.Type.IsUnknown) return value;
         if (value.Type.Pir is not { } t || t.Kind != p.Type.Kind && !(t.IsInt && p.Type.IsInt))
@@ -1364,7 +1363,7 @@ public sealed partial class Checker {
             return Unsettled([.. telling.Select(a => a.First)], Number(telling[given.IndexOf(null)].Second)).Pir is { IsFloat: true };
         }
         var fits = bare.All(a => Quiet() is var quiet && !quiet.Bind(a.First, Number(a.Second)).Type.IsUnknown && !quiet.diagnostics.Any);
-        var asked = bare[Math.Max(0, bare.FindIndex(a => BareNumbers(a.First).Any(n => n.Text.Contains('.'))))];
+        var asked = bare[Math.Max(0, bare.FindIndex(a => Divided(a.First)))];
         return Unsettled([asked.First], Number(fits ? asked.Second : asked.Third)).Pir is { IsFloat: true };
     }
 

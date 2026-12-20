@@ -40,6 +40,10 @@ public abstract record Ty {
         _ => true,
     };
     public sealed record Special(string Name) : Ty { public override string ToString() => Name; }
+    /// <summary>The exact value of a constant without a type. <paramref name="Long"/> marks a decimal of more than nine places, which rounds alone and not in a formula.</summary>
+    /// <param name="Text">The expression as written.</param>
+    /// <param name="Cure">The declaration that keeps the fraction where an integer division dropped a remainder, or an empty text.</param>
+    public sealed record Exact(BigInteger Over, BigInteger Under, bool Whole, bool Long = false, string Text = "", string Cure = "") : Ty { public override string ToString() => Text; }
     public sealed record Table(Ty Element, int Count) : Ty { public override string ToString() => $"[{Element}; {Count}]"; }
 
     /// <summary>Fixed-size array stored in state or memory (<c>spec/lang.md §6</c>); accessed in place rather than copied by value.</summary>

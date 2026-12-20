@@ -513,8 +513,10 @@ public sealed class Parser {
             case "const":
                 Take();
                 DeclaredName("the constant", "value");
-                Expect(TokenKind.Colon, ":");
-                Type();
+                if (Kind != TokenKind.Assign) {
+                    Expect(TokenKind.Colon, ":");
+                    Type();
+                }
                 Expect(TokenKind.Assign, "=");
                 Expression();
                 Close(m, SyntaxKind.Constant);

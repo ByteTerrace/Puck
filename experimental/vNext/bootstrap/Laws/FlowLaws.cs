@@ -25,6 +25,8 @@ public static class FlowLaws {
     sealed record Part : Node;
     // Add count(p, a) to n with wrap or XOR n with count(p, b). Only the selected call runs.
     sealed record Either(Ask When, int A, int B) : Node;
+    // `two[put(A) & 1] += put(B)`. Each call writes both elements, so a repeated call or a late read of the old value shows.
+    sealed record Add(int A, int B) : Node;
 
     abstract record Ask;
     // Side-effecting call that hashes k into memory and returns whether the result is odd.
@@ -45,6 +47,10 @@ public static class FlowLaws {
             var list = new List<Node>();
             for (var count = rng.Next(1, 5); count > 0 && left > 0; count--) {
                 left--;
+                if (rng.Next(8) == 0) {
+                    list.Add(new Add(rng.Next(1, 99), rng.Next(1, 99)));
+                    continue;
+                }
                 var kind = rng.Next(deep > 0 ? 12 : 4);
                 list.Add(kind switch {
                     0 or 1 => new Step(rng.Next(1, 99), rng.Next(2) == 0), 2 => new Either(Asks(1), rng.Next(1, 99), rng.Next(1, 99)), 3 => new If(Asks(1), Leaving(loop), []),
@@ -80,6 +86,7 @@ public static class FlowLaws {
                 switch (node) {
                     case Step s: sb.Append($"n = wrap(n * 31 + {(s.Counter && counter is not null ? $"wrap(u64({counter}))" : s.K)})\n"); break;
                     case Either e: sb.Append($"n = if {Say(e.When)} then wrap(n + count(p = p, k = {e.A})) else wrap(n ^ count(p = p, k = {e.B}))\n"); break;
+                    case Add a: sb.Append($"two.at[put(two = &two, p = p, k = {a.A}) & 1] += put(two = &two, p = p, k = {a.B}) else {{ return n }}\nn = wrap(n * 31 + two.at[0] * 64 + two.at[1])\n"); break;
                     case If i:
                         sb.Append($"if {Say(i.When)} {{\n");
                         Write(sb, i.Then, counter);
@@ -138,6 +145,19 @@ public static class FlowLaws {
                 switch (node) {
                     case Step s: n = unchecked(n * 31 + (s.Counter && counter is { } at ? (ulong)at : (ulong)s.K)); break;
                     case Either e: n = Says(e.When, n) ? unchecked(n + Count(e.A)) : n ^ Count(e.B); break;
+                    case Add a: {
+                        var two = new ulong[2];
+                        ulong Put(int k) {
+                            var now = Count(k);
+                            (two[0], two[1]) = (now & 7, now >> 3 & 7);
+                            return now & 15;
+                        }
+                        var place = Put(a.A) & 1;
+                        var old = two[place];
+                        two[place] = Put(a.B) + old;
+                        n = unchecked(n * 31 + two[0] * 64 + two[1]);
+                        break;
+                    }
                     case If c: left = Walk(Says(c.When, n) ? c.Then : c.Else, ref n, counter); break;
                     case For f: {
                         var to = f.To ?? (long)(n & 7);
@@ -196,9 +216,10 @@ public static class FlowLaws {
     static unsafe string? Fault(Node[] part, Node[] main, int seed) {
         var sb = new StringBuilder("raw module Flow\nenum Six: u8 { k0 = 0 k1 = 1 k2 = 2 k3 = 3 k4 = 4 k5 = 5 }\n");
         sb.Append("fn count(p: ptr, k: u64) -> u64 {\nlet now = wrap(load(u64, p) * 33 + k)\nstore(u64, p, now)\nreturn now\n}\nfn note(p: ptr, k: u64) -> bool { return count(p = p, k = k) & 1 == 1 }\n");
-        sb.Append("fn part(p: ptr, start: u64) -> u64 {\nvar n = start\n");
+        sb.Append("struct Two { at: [u64 in 0..99; 2] }\nfn put(two: &Two, p: ptr, k: u64) -> u64 in 0..16 {\nlet now = count(p = p, k = k)\ntwo.at[0] = now & 7\ntwo.at[1] = (now >> 3) & 7\nreturn now & 15\n}\n");
+        sb.Append("fn part(p: ptr, start: u64) -> u64 {\nvar n = start\nlet two = stack(Two)\n");
         new Writer(new Random(0)).Write(sb, part);
-        sb.Append("return n\n}\nexport fn run(p: ptr, start: u64) -> u64 {\nvar n = start\n");
+        sb.Append("return n\n}\nexport fn run(p: ptr, start: u64) -> u64 {\nvar n = start\nlet two = stack(Two)\n");
         new Writer(new Random(0)).Write(sb, main);
         sb.Append("return n\n}\n");
         var text = sb.ToString();

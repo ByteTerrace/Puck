@@ -50,8 +50,12 @@ public static class FormulaLaws {
         T One<T>(params T[] of) => of[rng.Next(of.Length)];
         static Formula F(Shape shape, Kind k, int lanes, params Formula[] of) => new(shape, k, lanes, of);
 
-        /// <summary>Constants that have a type, declared in every module. A conversion, a lane or a limit of one is a constant too.</summary>
-        public const string Declared = "const few: i64 = 3 const less: i32 = -2 const many: u32 = 7 const thin: fixed32 = 0.3 const pair: fixed64x2 = (0.7, -2.5)";
+        /// <summary>Constants declared in every module, with a type and without. A conversion, a lane or a limit of one with a type is a constant with a type too.</summary>
+        public const string Declared = "const few: i64 = 3 const less: i32 = -2 const many: u32 = 7 const thin: fixed32 = 0.3 const pair: fixed64x2 = (0.7, -2.5)"
+            + " const dozen = 12 const six = dozen / 2 const part = 1.0 / 3 const bit = -part / 7 const sum = part + 0.123456789 const top = clamp(part * dozen, -1, 2.5) const bulk = (1 << 20) - 1";
+
+        /// <summary>The constants in <see cref="Declared"/> without a type. Each stands for its exact value, like a literal.</summary>
+        static readonly (string Name, Exact Worth)[] Bare = [("dozen", 12), ("six", 6), ("part", new(1, 3)), ("bit", new(-1, 21)), ("sum", new Exact(1, 3) + new Exact(123456789, 1000000000)), ("top", new(5, 2)), ("bulk", 1048575)];
 
         static Exact Steps(BigInteger steps) => new(steps, 65536);
         static Exact Near(Exact x) => Steps(Exact.Nearest(x * 65536));
@@ -83,6 +87,7 @@ public static class FormulaLaws {
         public Formula Literal(Kind k) => Or(Plain(k), _ => true);
 
         Formula Plain(Kind k) {
+            if (rng.Next(4) == 0 && One(Bare) is var bare && (k != Kind.Unit64 || expected && bare.Worth.Abs.Compare(2) < 0)) return new(Shape.Number, k, 1, [], bare.Name, bare.Worth);
             var text = rng.Next(6) switch {
                 0 => One("0", "1", "2", "-1"), 1 => One("0.5", "0.25", "-0.5", "1.5"), 2 => One("0.1", "0.3", "-0.7", "0.01"),
                 3 => $"{rng.Next(2)}.{rng.Next(1, 1_000_000_000):D9}".TrimEnd('0'), 4 => $"{rng.Next(1, 1000)}", _ => $"{(rng.Next(2) == 0 ? "-" : "")}{rng.Next(2)}.{rng.Next(1, 100):D2}".TrimEnd('0'),
@@ -97,7 +102,7 @@ public static class FormulaLaws {
 
         public static readonly Formula[] Units = [.. new[] { ("tilt", "0.3"), ("whole", "1"), ("back", "-1.5") }.Select(u => new Formula(Shape.Number, Kind.Unit64, 1, [], u.Item1, new Exact(Exact.Nearest(Number(Kind.Unit64, u.Item2).Worth * FormulaJudge.Steps(Kind.Unit64)), FormulaJudge.Steps(Kind.Unit64).N)))];
 
-        static bool HasType(Formula f) => f.Shape is Shape.Convert or Shape.FromRaw || f.Shape == Shape.Name && f.Type.IsFixed || f.Text is [>= 'a', ..] || (f.Shape == Shape.If ? f.Of.Skip(1) : f.Of).Any(HasType);
+        static bool HasType(Formula f) => f.Shape is Shape.Convert or Shape.FromRaw || f.Shape == Shape.Name && f.Type.IsFixed || f.Text is [>= 'a', ..] && !Array.Exists(Bare, b => b.Name == f.Text) || (f.Shape == Shape.If ? f.Of.Skip(1) : f.Of).Any(HasType);
 
         /// <summary>Generates a sub-formula without contextual typing so an internal node must supply its type.</summary>
         Formula Alone(Kind k, int lanes, int size) {
