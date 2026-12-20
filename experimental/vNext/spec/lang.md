@@ -17,10 +17,10 @@ view `[u8]`, or a zero-terminated address when a raw module expects `ptr`.
   line after zero or more spaces. Strip that many spaces from each
   intervening line and join with LF. Empty lines may stand bare.
 
-A letter is a bare whole number. Write one printable ASCII character in
-single quotes or use a single-line escape for ASCII (escape `'` instead
-of `"`). Escape control characters. For a width, use a conversion such as
-`u8('0')`, which gives 48.
+A letter in single quotes is a bare whole number: `'0'` is 48, and `c - '0'`
+the value of a digit. Write one printable ASCII character or an escape
+from the list above, with `\'` for the quote itself. Other characters take
+several bytes in text and are refused. For a width, convert: `u8('0')`.
 
 ### Passes
 

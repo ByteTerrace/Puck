@@ -1679,6 +1679,15 @@ public sealed partial class Checker {
 
     /// <summary>Reports a mismatch, preferring a conversion of the non-enum or lower-ranked operand.</summary>
     Expr Mismatch(Ty a, Ty b, Syntax l, Syntax r) {
+        // Text of one letter beside a number is a letter in the wrong quotes.
+        foreach (var (text, other) in new[] { (l, b), (r, a) }) {
+            if (text.Kind == SyntaxKind.Text && text.Tree.TokenAt(text.First).Value is [<= '\x7F'] && other is Ty.Plain { IsWhole: true, Type.IsVector: false }) {
+                var letter = $"'{text.Text[1..^1] switch { "'" => "\\'", "\\\"" => "\"", var inside => inside }}'";
+                return Bad("T001", text.Span, new($"Expected a number, but `{text.Text}` is text") {
+                    Help = $"Write a letter in single quotes: `{letter}`.",
+                }, Replace(text.Span, letter));
+            }
+        }
         // Convert a raw number to an enum variant name rather than casting the enum away.
         if (a is Ty.Enum || b is Ty.Enum ? a is not Ty.Enum : Narrower(a, b)) {
             return Bad(a.Pir?.Kind == Kind.Fixed32 ? "T005" : "T001", l.Span, Mismatched(a, l.Text, b, r.Text), Convert(l.Span, a, b, l.Text));
