@@ -6,27 +6,33 @@ export const most: u32 = 0xFFFFFFFF
 
 /// Copies `from` to the start of `to`, as far as both reach. Where they overlap, `to` has to lie below `from`.
 export fn copy(to: &[u8], from: [u8]) {
-  var out = to
-  var rest = from
-  while length(rest) >= 64 and length(out) >= 64 bound most {
-    let low = load(u64x4, rest)
-    let high = load(u64x4, rest[32..])
-    store(u64x4, out, low)
-    store(u64x4, out[32..], high)
-    out = out[64..]
-    rest = rest[64..]
+  let n = min(length(to), length(from))
+  // The first bytes and the last, which overlap where there are fewer than both hold. Both are read before one is written.
+  if n > 32 {
+    long_copy(to = &to, from = from, n = n)
+  } else if n >= 16 {
+    let first = load(u32x4, from)
+    let last = load(u32x4, from[n - 16..n])
+    store(u32x4, to, first)
+    store(u32x4, to[n - 16..n], last)
+  } else if n >= 8 {
+    let first = load(u64, from)
+    let last = load(u64, from[n - 8..n])
+    store(u64, to, first)
+    store(u64, to[n - 8..n], last)
+  } else if n >= 4 {
+    let first = load(u32, from)
+    let last = load(u32, from[n - 4..n])
+    store(u32, to, first)
+    store(u32, to[n - 4..n], last)
+  } else if n >= 2 {
+    let first = load(u16, from)
+    let last = load(u16, from[n - 2..n])
+    store(u16, to, first)
+    store(u16, to[n - 2..n], last)
+  } else if n == 1 {
+    to[0] = from[0]
   }
-  while length(rest) >= 16 and length(out) >= 16 bound most {
-    store(u32x4, out, load(u32x4, rest))
-    out = out[16..]
-    rest = rest[16..]
-  }
-  if length(rest) >= 8 and length(out) >= 8 {
-    store(u64, out, load(u64, rest))
-    out = out[8..]
-    rest = rest[8..]
-  }
-  for i in 0..min(length(rest), length(out)) bound 16 { out[i] = rest[i] }
 }
 
 every(from: [u8]) {
@@ -36,6 +42,27 @@ every(from: [u8]) {
   let rest = to[length(from)..] else { return false }
   equal(a = same, b = from)
   blank(of = rest)
+}
+
+// More than 32 bytes. The last are read first, since the blocks may write over them where the two overlap.
+fn long_copy(to: &[u8], from: [u8], n: u64) {
+  if n <= 32 or n > length(to) or n > length(from) { return }
+  let last = load(u64x4, from[n - 32..n])
+  if n <= 64 {
+    store(u64x4, to, load(u64x4, from))
+  } else {
+    let near_last = load(u64x4, from[n - 64..n])
+    for k in 0..(n - 1) / 64 bound most {
+      let x = from[k * 64..k * 64 + 64]
+      let y = &to[k * 64..k * 64 + 64]
+      let low = load(u64x4, x)
+      let high = load(u64x4, x[32..])
+      store(u64x4, y, low)
+      store(u64x4, y[32..], high)
+    }
+    store(u64x4, to[n - 64..n], near_last)
+  }
+  store(u64x4, to[n - 32..n], last)
 }
 
 /// Writes zeros.
@@ -55,26 +82,19 @@ export fn clear(of: &[u8]) {
 
 /// Whether two views hold the same bytes, and as many.
 export fn equal(a: [u8], b: [u8]) -> bool {
-  if length(a) != length(b) { return false }
-  var x = a
-  var y = b
-  while length(x) >= 64 and length(y) >= 64 bound most {
-    let low = load(u64x4, x) ^ load(u64x4, y)
-    let high = load(u64x4, x[32..]) ^ load(u64x4, y[32..])
-    let d = low | high
-    if d.x | d.y | d.z | d.w != 0 { return false }
-    x = x[64..]
-    y = y[64..]
+  let n = length(a)
+  if n != length(b) { return false }
+  // The first bytes and the last, which overlap where there are fewer than both hold.
+  if n > 32 { return long_equal(a = a, b = b) }
+  if n > 16 {
+    let first = (load(u64, a) ^ load(u64, b)) | (load(u64, a[8..16]) ^ load(u64, b[8..16]))
+    let last = (load(u64, a[n - 16..n]) ^ load(u64, b[n - 16..n])) | (load(u64, a[n - 8..n]) ^ load(u64, b[n - 8..n]))
+    return first | last == 0
   }
-  while length(x) >= 8 and length(y) >= 8 bound 8 {
-    if load(u64, x) != load(u64, y) { return false }
-    x = x[8..]
-    y = y[8..]
-  }
-  for i in 0..min(length(x), length(y)) bound 8 {
-    if x[i] != y[i] { return false }
-  }
-  return true
+  if n >= 8 { return ((load(u64, a) ^ load(u64, b)) | (load(u64, a[n - 8..n]) ^ load(u64, b[n - 8..n]))) == 0 }
+  if n >= 4 { return ((load(u32, a) ^ load(u32, b)) | (load(u32, a[n - 4..n]) ^ load(u32, b[n - 4..n]))) == 0 }
+  if n >= 2 { return load(u16, a) == load(u16, b) and a[n - 1] == b[n - 1] }
+  return n == 0 or a[0] == b[0]
 }
 
 example {
@@ -83,20 +103,40 @@ example {
   not equal(a = "a", b = "ab")
 }
 
+// More than 32 bytes, as many in both: blocks of 64, and then the last, which overlap them.
+fn long_equal(a: [u8], b: [u8]) -> bool {
+  let n = length(a)
+  if n <= 32 or n != length(b) { return false }
+  for k in 0..(n - 1) / 64 bound most {
+    if differ(a = a[k * 64..k * 64 + 64], b = b[k * 64..k * 64 + 64]) { return false }
+  }
+  if n >= 64 { return not differ(a = a[n - 64..n], b = b[n - 64..n]) }
+  let d = (load(u64x4, a) ^ load(u64x4, b)) | (load(u64x4, a[n - 32..n]) ^ load(u64x4, b[n - 32..n]))
+  return d.x | d.y | d.z | d.w == 0
+}
+
+fn differ(a: [u8; 64], b: [u8; 64]) -> bool {
+  let d = (load(u64x4, a) ^ load(u64x4, b)) | (load(u64x4, a[32..]) ^ load(u64x4, b[32..]))
+  return d.x | d.y | d.z | d.w != 0
+}
+
 /// Whether `a` stands before `b` where texts are sorted by their bytes.
 export fn before(a: [u8], b: [u8]) -> bool {
-  var x = a
-  var y = b
-  while length(x) >= 8 and length(y) >= 8 bound most {
-    let p = load(u64, x)
-    let q = load(u64, y)
-    // The first byte counts most, and a word holds it lowest.
-    if p != q { return bswap(p) < bswap(q) }
-    x = x[8..]
-    y = y[8..]
+  let n = min(length(a), length(b))
+  if n >= 8 {
+    let p = load(u64, a)
+    let q = load(u64, b)
+    if p != q { return first_less(a = p, b = q) }
+    if n > 16 { return long_before(a = a, b = b) }
+    return last_before(a = a, b = b)
   }
-  for i in 0..min(length(x), length(y)) bound 8 {
-    if x[i] != y[i] { return x[i] < y[i] }
+  if n >= 4 {
+    let p = u64(load(u32, a)) | (u64(load(u32, a[n - 4..n])) << 32)
+    let q = u64(load(u32, b)) | (u64(load(u32, b[n - 4..n])) << 32)
+    return if p != q then first_less(a = p, b = q) else length(a) < length(b)
+  }
+  for i in 0..n bound 3 {
+    if a[i] != b[i] { return a[i] < b[i] }
   }
   return length(a) < length(b)
 }
@@ -112,6 +152,37 @@ example {
   before(a = "ab", b = "b")
   before(a = "a", b = "ab")
 }
+
+// More than 16 bytes. What is the same is passed over by 64, and then there are eight words at most to the one that differs.
+fn long_before(a: [u8], b: [u8]) -> bool {
+  var x = a
+  var y = b
+  while length(x) > 64 and length(y) > 64 bound most {
+    if differ(a = x[0..64], b = y[0..64]) { break }
+    x = x[64..]
+    y = y[64..]
+  }
+  while length(x) >= 8 and length(y) >= 8 bound 8 else { return false } {
+    let p = load(u64, x)
+    let q = load(u64, y)
+    if p != q { return first_less(a = p, b = q) }
+    x = x[8..]
+    y = y[8..]
+  }
+  return last_before(a = a, b = b)
+}
+
+// By the last eight bytes that both have, of which some were the same before, and then by the lengths.
+fn last_before(a: [u8], b: [u8]) -> bool {
+  let n = min(length(a), length(b))
+  if n < 8 { return false }
+  let p = load(u64, a[n - 8..n])
+  let q = load(u64, b[n - 8..n])
+  return if p != q then first_less(a = p, b = q) else length(a) < length(b)
+}
+
+// Of two different words, by their bytes: the first byte counts most, and a word holds it lowest.
+fn first_less(a: u64, b: u64) -> bool { return bswap(a) < bswap(b) }
 
 /// Whether every byte is zero: a name that names nothing.
 export fn blank(of: [u8]) -> bool {
