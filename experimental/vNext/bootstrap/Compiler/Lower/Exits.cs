@@ -5,15 +5,17 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Puts what follows an <c>if</c> into its arms where the arms decide it. PIR has no early exit, so leaving a block sets a number that
-/// guards what is left of it (<see cref="Lowering"/>); the arm that sets the number knows the guard's answer, and needs neither the
-/// number nor the test. This is jump threading (Mueller and Whalley, <i>Avoiding Conditional Branches by Code Replication</i>, PLDI
-/// 1995) on structured code: <c>r = if c { .. yield 1 } else { .. yield 0 }; if r == 0 { rest }</c> is <c>if c { .. } else { ..; rest }</c>.
-/// Two that ask the very same condition are one in the same way, and what stands between them, which may read and write, goes into both
-/// arms where it was. What both arms would need is copied only where it is next to nothing.
+/// Performs jump threading on structured PIR by sinking code after an <c>if</c> into its branches when the branch result determines a later branch.
 /// </summary>
+/// <remarks>
+/// Because PIR lacks early exits, leaving a block sets a flag that guards subsequent code (<see cref="Lowering"/>). When a branch sets that flag,
+/// threading eliminates both the flag and the guard (Mueller and Whalley, <i>Avoiding Conditional Branches by Code Replication</i>, PLDI 1995):
+/// <c>r = if c { .. yield 1 } else { .. yield 0 }; if r == 0 { rest }</c> becomes <c>if c { .. } else { ..; rest }</c>.
+/// Two <c>if</c> instructions testing the same condition merge the same way, duplicating intervening loads or stores into both branches
+/// when the added cost stays within <see cref="Copied"/>.
+/// </remarks>
 public sealed class Exits {
-    /// <summary>The operations a thread may add to the function, and how many may stand between the two.</summary>
+    /// <summary>Maximum operation cost replicated into a branch, and maximum instructions scanned between two <c>if</c> statements.</summary>
     const int Copied = 4, Between = 8;
 
     readonly Dictionary<string, BigInteger[]> constants = new(StringComparer.Ordinal);
@@ -31,7 +33,13 @@ public sealed class Exits {
         }
     }
 
-    /// <summary>What an expression gives when all it uses is known, or null: a fact these constants break is one no run comes to.</summary>
+    /// <summary>
+    /// Evaluates a pure instruction with the reference interpreter when all operands are constant, returning <see langword="null"/> otherwise.
+    /// </summary>
+    /// <remarks>
+    /// Returns <see langword="null"/> for floating-point, <see cref="Kind.Ptr"/>, and <see cref="Kind.Snorm16"/> results, for side-effecting
+    /// instructions, or when the interpreter raises a <see cref="Refusal"/> (which marks a dead path whose constants violate a proof).
+    /// </remarks>
     public static BigInteger[][]? Folded(Instr i, Func<Value, BigInteger[]?> known) {
         if (i is not (Binary or MultiplyWide or Checksum or Carry or Unary or Compare or Select or Clamp or Conversion or Prove or Construct or Extract or Insert) || i.Uses.Any(u => known(u) is null) || i.Defines.Any(d => d.Type.IsFloat || d.Type.Kind is Kind.Ptr or Kind.Snorm16)) {
             return null;
@@ -57,15 +65,15 @@ public sealed class Exits {
         return r with { Body = made.ToArray() };
     }
 
-    /// <summary>Makes the <c>if</c> at a place and the one it decides into one, and says whether there was such a one.</summary>
+    /// <summary>Threads the <c>if</c> at <paramref name="at"/> into a later <c>if</c> whose condition it decides; returns <see langword="true"/> if merged.</summary>
     bool Thread(List<Instr> all, int at, If first) {
-        // An expression between them that does not come from the first's results goes before both; the rest goes with the second.
+        // Pure instructions independent of the first `if` hoist ahead of both; the rest travel with the second `if`.
         var (before, between) = (new List<Instr>(), new List<Instr>());
         var from = first.Results.Select(v => v.Name).ToHashSet(StringComparer.Ordinal);
         for (var next = at + 1; next - at <= Between; next++) {
             switch (all[next]) {
                 case If second:
-                    // A read or a write between them is copied only for a second that asks the same.
+                    // Intervening loads or stores are duplicated only when both `if`s test the same condition.
                     var same = second.Cond == first.Cond;
                     return (same ? between.Sum(i => (int)Cost.Own(i)) <= Copied : from.Contains(second.Cond.Name) && between.All(Values.IsExpression))
                         && Join(all, at, next, first with { Else = first.Else ?? new Region(Seq<Value>.Empty, new Instr[] { new Yield(Seq<Value>.Empty) }) }, second, before, between);
@@ -103,7 +111,7 @@ public sealed class Exits {
         all.InsertRange(at, [.. before, joined]);
         return true;
 
-        // The second's answer when the first ends in this arm. Two arms may read the same, so the arm says which it is.
+        // Return the second condition's constant value after `arm`. Passing `held` distinguishes structurally equal branch regions.
         bool? Decided(Region arm, bool held) {
             if (second.Cond == first.Cond) {
                 return held;
@@ -124,7 +132,7 @@ public sealed class Exits {
             return known.TryGetValue(second.Cond.Name, out var truth) ? truth[0] != 0 : null;
         }
 
-        // An arm with what lies between and then the second, or the arm of it that is decided, each under names of its own.
+        // Build a branch containing `between` followed by the second `if` (or its chosen branch), renaming locally defined values.
         Region Joined(Region arm, bool? decided) {
             var suffix = $"~{++copies}";
             var now = new Dictionary<string, Value>(StringComparer.Ordinal);
