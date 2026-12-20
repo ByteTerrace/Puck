@@ -116,9 +116,12 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
 
     (Grid Grid, Range[] Pieces)? cut;
 
+    /// <summary>The name that a formula reads and is, or the one for what a place in memory holds. A choice has its condition for a leaf, and is none.</summary>
+    internal static Place? Reads(Formula f) => f.Op == Form.Read ? Checker.Named(f.Leaf!) : null;
+
     // The one name it reads, where it reads no other and nothing but names and numbers, and all that its reads may be.
     Place? Name => Op switch {
-        Form.Read => (Leaf as Read)?.Place,
+        Form.Read => Reads(this),
         Form.Number or Form.Vector => null,
         _ => Parts.Where(p => p.Op != Form.Number).Select(p => p.Name).Distinct().ToArray() is [{ } name] ? name : null,
     };
@@ -187,9 +190,9 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
     public Formula Reciprocal() => Pack([.. Numbers.Select(p => Number(p.Bounds.Low * p.Unit.D, p.Unit.N))]);
 
     // A repeated expression made only from names and numbers is a square
-    // when multiplied by itself. Calls and reads through addresses can differ.
+    // when multiplied by itself. Calls can differ, and so can reads of memory that nothing says are of one value.
     internal bool SameValue(Formula other) => Op == other.Op && Unit == other.Unit && Bounds == other.Bounds && Op switch {
-        Form.Read => Leaf is Read && Leaf == other.Leaf,
+        Form.Read => Reads(this) is { } name && name == Reads(other),
         Form.If => false,
         _ => Parts.Length == other.Parts.Length && Parts.Zip(other.Parts).All(pair => pair.First.SameValue(pair.Second)),
     };
@@ -336,7 +339,8 @@ public sealed partial class Checker {
     /// A whole number beside a fixed one as the number that it is, so that <c>speed * i</c> needs no conversion. Both stay as they are where it may be more
     /// than a fixed64 holds, and in a shader, whose numbers round.
     /// </summary>
-    (Expr A, Expr B) Numbered(Expr a, Expr b, Span left, Span right, Ty? want = null) {
+    /// <param name="asItIs">Whether the sides are sums that are worked out as they are. Before an else one that a fixed64 does not hold goes there.</param>
+    (Expr A, Expr B) Numbered(Expr a, Expr b, Span left, Span right, Ty? want = null, bool asItIs = false) {
         if (where == Where.Shader || a.Type.Pir is not { } ta || b.Type.Pir is not { } tb || !(ta.IsInt && tb.IsFixed || ta.IsFixed && tb.IsInt)) {
             return (a, b);
         }
@@ -345,7 +349,8 @@ public sealed partial class Checker {
         Expr One(Expr e, PType beside, Span at) {
             var most = BigInteger.One << 47;
             if (!e.Range.IsEmpty && !e.Range.Within(new(1 - most, most - 1))) {
-                return e;
+                if (!asItIs || failing is null || e.Type.Pir!.IsVector) return e;
+                e = Within(e, new(1 - most, most - 1));
             }
             if (Remainderless(e, beside.Element, at) is { } lost) return lost;
             // Where code runs before its condition is asked, a name may be all that its type holds, and 64 bits are more than a formula reckons with.

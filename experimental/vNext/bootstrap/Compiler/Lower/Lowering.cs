@@ -586,7 +586,16 @@ public sealed partial class Lowering {
         public Value One(Expr e) => Eval(e)[0];
 
         /// <summary>Whether an expression may be evaluated before its turn, where the beliefs about it are not being checked.</summary>
-        bool Early(Expr e) => e.Eager && owner.beliefs is null;
+        bool Early(Expr e) => owner.beliefs is null && Ready(e);
+
+        /// <summary>Whether it can be made at any time: a sum too that is proved only where its condition holds, since before that it wraps.</summary>
+        static bool Ready(Expr e) => e.Eager || e switch {
+            Operate { Op: Arith.Add or Arith.Sub, Mode: Mode.Proved, Type.Pir.IsInt: true } o => Ready(o.A) && Ready(o.B),
+            Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, Type.Pir.IsInt: true, A.Type.Pir.IsInt: true } c => Ready(c.A),
+            Comparison c => Ready(c.A) && Ready(c.B),
+            Choose c => Ready(c.Condition) && Ready(c.A) && Ready(c.B),
+            _ => false,
+        };
 
         /// <summary>Whether what is evaluated stands behind a condition that may not hold: then nothing is said or made of its ranges, which may rest on that.</summary>
         bool sooner;
@@ -684,7 +693,8 @@ public sealed partial class Lowering {
                             (a, b) = (Half(a), Half(b));
                         }
                     }
-                    return [Emit(v => new Binary(v, o.Op, o.Mode, a, b), "t", o.Type.Held!)];
+                    var mode = sooner && o.Mode == Mode.Proved && o.Type.Pir is { IsInt: true } && o.Op is Arith.Add or Arith.Sub ? Mode.Wrap : o.Mode;
+                    return [Emit(v => new Binary(v, o.Op, mode, a, b), "t", o.Type.Held!)];
                 }
                 case Apply a: {
                     var x = One(a.A);
@@ -694,6 +704,13 @@ public sealed partial class Lowering {
                     if (a.Op == UnaryOp.Sqrt && x.Type.IsFixed) x = Proved(x, a.A, true);
                     if (a.Op is UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt && x.Type.Kind is not (Kind.U32 or Kind.U64) || a.Op == UnaryOp.Isqrt && x.Type.Kind != Kind.U64) {
                         return [OfAnyWidth(a.Op, x)];
+                    }
+                    if (a.Op == UnaryOp.Abs && x.Type == PType.Of(Kind.I128) && !sooner && a.A.Range.Within(Range.Of(PType.Of(Kind.I64)))) {
+                        // Of a number that is one word, only that word is turned round, and nothing stands above it.
+                        var word = As(x, PType.Of(Kind.U64), ConvertOp.Wrap);
+                        var below = Emit(v => new Compare(v, Cmp.Lt, As(x, PType.Of(Kind.I64), ConvertOp.Wrap), Constant(PType.Of(Kind.I64), 0)), "below", PType.Bool);
+                        var turned = Emit(v => new Binary(v, Arith.Sub, Mode.Wrap, Constant(PType.Of(Kind.U64), 0), word), "turned", word.Type);
+                        return [As(Emit(v => new Pir.Select(v, below, turned, word), "t", word.Type), x.Type, ConvertOp.Convert)];
                     }
                     return [Emit(v => new Pir.Unary(v, a.Op, x), "t", a.Type.Held!)];
                 }
