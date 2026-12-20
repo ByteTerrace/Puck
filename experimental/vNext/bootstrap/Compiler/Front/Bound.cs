@@ -115,7 +115,7 @@ public sealed record ProcessorQuery(Expr Leaf, Expr Subleaf) : Expr(Ty.Words) { 
 public sealed record ReadXcr0() : Expr(Ty.U64) { public override bool Eager => false; }
 /// <summary>64-bit add-with-carry (<c>a + b + in</c>) or subtract-with-borrow (<c>a - b - in</c>), returning the result and flag struct.</summary>
 public sealed record CarryStep(bool Borrow, Expr A, Expr B, Expr In) : Expr(Borrow ? Ty.SubBorrow : Ty.AddCarry) { public override bool Eager => A.Eager && B.Eager && In.Eager; }
-/// <summary>Returns <c>x = (i - 1) / 2</c> and <c>y = 0.5</c> at index 1 or <c>-0.5</c> otherwise.</summary>
+/// <summary>Returns <c>x = float32(wrap(i - 1)) / 2</c>. The y coordinate is 0.5 for index 1 and -0.5 otherwise.</summary>
 public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.Float32, 2))) { public override bool Eager => At.Eager; }
 /// <summary>Returns the target render size in pixels as <c>(width, height)</c>.</summary>
 public sealed record ScreenSize() : Expr(new Ty.Plain(PType.Vec(Kind.Float32, 2))) { public override bool Eager => false; }
@@ -138,7 +138,7 @@ public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int St
 }
 /// <summary>Describes a state field, enum payload, or constant accessed by a shader.</summary>
 public sealed record ShownPlace(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, Ty Type, Moment At) {
-    /// <summary>One row per table element or one for a constant. <c>Offset</c> counts values within a row.</summary>
+    /// <summary>Null for state, empty for a number input, otherwise one row per constant or table element. <c>Offset</c> counts lanes within a row.</summary>
     public UInt128[][]? Rows { get; init; }
     /// <summary>World-supplied constant parameter, if applicable.</summary>
     public Variable? Number { get; init; }

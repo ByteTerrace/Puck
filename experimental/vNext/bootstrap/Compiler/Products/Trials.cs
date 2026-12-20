@@ -91,7 +91,7 @@ static class Edges {
             return n;
         }
 
-        // Choose zero or a known length below Longest. Half the views draw from a span of at most three gaps between sorted values.
+        // Choose zero or a known length below Longest. With probability 1/2, restrict draws to at most three adjacent gaps in the sorted values.
         BigInteger[] Elements(Part p) {
             var lengths = p.Known.Where(n => n >= 0 && n < Longest).Append(0).Order().ToList();
             var length = (int)lengths[Next(lengths.Count)];

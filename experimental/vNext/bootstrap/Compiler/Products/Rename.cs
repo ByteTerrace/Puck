@@ -34,18 +34,18 @@ public sealed partial class ReferencePages {
         }
         // Treat a fixed-point function and its float overload as one symbol.
         if (found.Count == 0 || found.Any(n => n.Text != found[0].Text || n.Page != found[0].Page)) {
-            say(found.Count == 0 ? $"Nothing is named '{asked}'" : $"'{asked}' matches {found.Count} declarations; specify one: {string.Join(", ", found.Take(12).Select(n => $"{n.Text} ({made.Line(n.Page, n.Item.Span)})"))}");
+            say(found.Count == 0 ? $"No declaration matches `{asked}`" : $"`{asked}` matches {found.Count} declarations. Matches include {string.Join(", ", found.Take(12).Select(n => $"{n.Text} ({made.Line(n.Page, n.Item.Span)})"))}");
             return 1;
         }
         var of = found[0];
         if (!Regex.IsMatch(now, "^[A-Za-z_][A-Za-z0-9_]*$")) {
-            say($"'{now}' is not a valid identifier; use 'puckc move' to move declarations between modules");
+            say($"`{now}` must be a single identifier. Use `puckc move` to move declarations between modules");
             return 1;
         }
         // Rename matching module items in the interface and its implementations together.
         var also = of.Path.Length < 2 ? [] : made.pages.Values.Where(p => p != of.Page && (p.Symbol?.Implements is { } i && (i == of.Page.Name || i == of.Page.Symbol?.Implements) || p.Name == of.Page.Symbol?.Implements)).ToList();
         if (of.Path.Length == 3 && made.Saved(of) && of.Page.In.Any(u => Is(of, u.Name) && u.From.Syntax.Child(SyntaxKind.Migrate) is { } m && m.Span.Start <= u.Name.At.Start && u.Name.At.End <= m.Span.End)) {
-            say($"Rename canceled: changing '{of.Text}' would alter a `migrate` block and could rerun it on upgraded saves. Keep the migration unchanged while older saves still need it.");
+            say($"Rename canceled. Changing `{of.Text}` would alter a `migrate` block and could rerun it on upgraded saves. Keep the migration unchanged while older saves still need it.");
             return 1;
         }
         foreach (var n in found) made.Renamed(n, now);

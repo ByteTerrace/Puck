@@ -17,14 +17,14 @@ public sealed partial class ReferencePages {
     Named? Only(string asked, Action<string> say) {
         var found = Names().Where(n => n.Path.Length == 2 && n.Ends(asked.Split('.'))).ToList();
         if (found.Count > 0 && found.All(n => n.Page == found[0].Page && n.Text == found[0].Text)) return found[0];  // Float overload shares the same symbol.
-        say(found.Count == 0 ? $"No module declaration named '{asked}'" : $"'{asked}' matches {found.Count} declarations; specify one: {string.Join(", ", found.Select(n => n.Text))}");
+        say(found.Count == 0 ? $"No module-level declaration matches `{asked}`" : $"`{asked}` matches {found.Count} declarations. Specify one of {string.Join(", ", found.Select(n => n.Text))}");
         return null;
     }
 
     string Line(Page p, Span at) => $"{p.File}:{p.Syntax.Tree.Source.Position(at.Start).Line}";
 
     /// <summary>Rewrites a function's parameter list to <paramref name="list"/> and updates call sites in place.</summary>
-    /// <remarks>Supply a parenthesized list with a colon per parameter and a value for each new argument. Omissions remove parameters. Writes even if errors remain.</remarks>
+    /// <remarks>Supply a parenthesized list with a colon per parameter and a value for each new argument. Omissions remove parameters. Saves edits even if rechecking finds errors.</remarks>
     public static int Change(IReadOnlyList<IReadOnlyList<string>> programs, string asked, string list, Action<string> say) {
         var made = new ReferencePages(true);
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) {
@@ -111,7 +111,7 @@ public sealed partial class ReferencePages {
         return null;
     }
 
-    /// <summary>Moves declarations with adjacent leading comments, following examples and exclusive helpers. Writes only if affected programs compile.</summary>
+    /// <summary>Moves declarations with adjacent leading comments, following examples and exclusive helpers. Writes only if affected programs pass rechecking.</summary>
     public static int Move(IReadOnlyList<IReadOnlyList<string>> programs, string asked, string into, Action<string> say) {
         var made = new ReferencePages(true);
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) {
@@ -119,12 +119,12 @@ public sealed partial class ReferencePages {
             return 1;
         }
         if (made.pages.Values.Where(p => p.Name == into).ToList() is not [var to]) {
-            say($"Expected 1 module named '{into}'");
+            say($"Expected a single destination module named `{into}`");
             return 1;
         }
         var all = asked.Split(' ');
         if (all.All(a => made.Names().Any(n => n.Page == to && n.Path.Length == 2 && n.Path[1] == a.Split('.')[^1]) && !made.Names().Any(n => n.Page != to && n.Path.Length == 2 && n.Ends(a.Split('.'))))) {
-            say($"Module '{into}' already declares {string.Join(", ", all.Select(a => a.Split('.')[^1]))}; nothing was changed");
+            say($"Module `{into}` already declares {string.Join(", ", all.Select(a => a.Split('.')[^1]))}; nothing was changed");
             return 0;
         }
         var chosen = new List<Named>();
@@ -220,7 +220,7 @@ public sealed partial class ReferencePages {
             return false;
         }
         Save(root, next);
-        say($"{what}: updated {next.Count} {(next.Count == 1 ? "file" : "files")}{(wrong.Count == 0 ? ", compiled" : $"; {wrong.Count} {(wrong.Count == 1 ? "error remains" : "errors remain")}")}. Updated paths under {root}: {string.Join(", ", next.Keys)}");
+        say($"{what}: updated {next.Count} {(next.Count == 1 ? "file" : "files")}{(wrong.Count == 0 ? ", checks passed (tests not run)" : $"; {wrong.Count} {(wrong.Count == 1 ? "error remains" : "errors remain")}")}. Updated paths under {root}: {string.Join(", ", next.Keys)}");
         foreach (var l in look.Concat(wrong.Take(20))) say($"  {l}");
         say($"Refactoring (paths omitted): puckc {run}");
         return wrong.Count == 0;

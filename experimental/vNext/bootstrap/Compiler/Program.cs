@@ -13,7 +13,7 @@ public static class Program {
                                                   --fresh replaces that save. Use --fresh --dice d to repeat a seed
                                                   (1 to 32 hex digits). --frames includes healthy 300-frame reports.
         puckc check <path>... [--fix] [--json]    Check sources and run examples and `every` tests. --fix applies
-                                                  meaning-preserving edits in place, even if errors remain.
+                                                  edits marked as fixes in place, even if errors remain.
                                                   --json prints diagnostics as JSON Lines and omits file update notices.
         puckc convert <path>...                   Rewrite recognized old syntax in place and report remaining errors.
         puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting
