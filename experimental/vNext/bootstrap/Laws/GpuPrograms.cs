@@ -4,11 +4,11 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// Random functions over everything the GPU subset has (spec/pir.md §4), many to a shader (differential testing, McKeeman 1998): every
-// type of one to four lanes, broadcasts, nested ifs with merged values, loops that end early or at their bound, calls of calls. Each takes
-// the same parameters, whole numbers, floats and push members, and gives eight whole numbers and four floats, which a pixel holds.
+// Generates random functions covering PIR's GPU subset (spec/pir.md §4) for differential testing (McKeeman 1998):
+// 1-to-4-lane types, broadcasts, nested ifs with merges, bounded/early-exit loops, and helper calls. Each function takes
+// integers, floats, and push-constant members and packs 8 integers and 4 floats into pixel outputs.
 public static class GpuPrograms {
-    // What every program is given: two vectors of words, one of integers, four exact floats, and the push block's members.
+    // Common signature: two u32x4 vectors, one i32x4, four exact float32 lanes, and push-constant members.
     public const string Parameters = "%a: u32x4, %b: u32x4, %c: i32x4, %d: float32x4, %f: float32, %g: float32x2, %u: u32x3, %i: i32";
     public const string Results = "(u32x4, i32x4, float32x4)";
 
@@ -18,11 +18,11 @@ public static class GpuPrograms {
         readonly List<(string Name, string Type)> scope = [];
         readonly List<(string Name, string[] Params, string[] Results)> helpers = [];
         int next, depth, budget;
-        // The types the region being written gives, which most of what it makes is of.
+        // Expected result types for the current region; generation biases toward them.
         string[] wanted = [];
-        // What something reads already: the rest is taken first, for a wrong value that nothing reads is never seen.
+        // Values already consumed; prefer unused values so bugs remain observable.
         readonly HashSet<string> used = [];
-        // The value taken last, so that an operation's two operands are seldom one.
+        // Most recently picked value, avoided immediately so binary ops rarely reuse one operand twice.
         string last = "";
 
         string Pick(params string[] a) => a[rng.Next(a.Length)];
@@ -52,14 +52,14 @@ public static class GpuPrograms {
             };
         }
 
-        // A constant for one use: one at hand for any would make much of a program foldable, and what is folded shows nothing.
+        // Emit a fresh constant per use to limit constant folding across expressions.
         string Constant(string type, string literal) {
             var n = Fresh();
             Line($"%{n} = const {type} {literal}");
             return n;
         }
 
-        // One of the values given: most often the latest that nothing reads, else any of the latest, else any.
+        // Prefer the newest unused value; otherwise bias toward recent values.
         (string Name, string Type)? Taken(IEnumerable<(string Name, string Type)> from) {
             var all = from.ToList();
             if (all.Count == 0) return null;
@@ -69,7 +69,7 @@ public static class GpuPrograms {
             return one;
         }
 
-        // A value of the type: one at hand, a lane or a join of some at hand, or a constant.
+        // Returns a value of type from scope, a comparison, a lane extract, a vec, or a constant.
         string Value(string type) {
             if (Taken(scope.Where(v => v.Type == type && v.Name != last)) is { } one && rng.Next(12) != 0) return one.Name;
             if (type == "bool" && rng.Next(12) != 0) {
@@ -82,11 +82,11 @@ public static class GpuPrograms {
             return Lanes(type) > 1 && rng.Next(2) == 0 ? Def(type, $"vec {type}, {string.Join(", ", Enumerable.Range(0, Lanes(type)).Select(_ => "%" + Value(Element(type))).ToArray())}")
                 : Constant(type, Literal(type));
         }
-        // Two operands of one operation: the second's type, or the first's, may be a scalar for a vector's every lane.
+        // Formats two operands, optionally broadcasting a scalar on either side for vector types.
         string Pair(string type) => Lanes(type) == 1 ? $"%{Value(type)}, %{Value(type)}" : rng.Next(4) switch {
             0 => $"%{Value(Element(type))}, %{Value(type)}", 1 => $"%{Value(type)}, %{Value(Element(type))}", _ => $"%{Value(type)}, %{Value(type)}",
         };
-        // A value whose lanes lie from 0 to 2^15 - 1, so a plain operation on two has its exact result.
+        // Masks lanes to 0..=32767 so proved integer arithmetic cannot overflow.
         string Small(string type) => Def(type, $"and %{Value(type)}, %{Constant(Element(type), "32767")}");
 
         void Instruction() {
@@ -105,7 +105,7 @@ public static class GpuPrograms {
                 case 4 or 5 when Whole(t): {
                     var by = rng.Next(2) == 0 ? t : e;
                     if (rng.Next(2) == 0) {
-                        // A divisor that only a proof says is none of 0 and -1, and a signed remainder of what only a proof says is not below zero.
+                        // Proved divisor excluding 0 and -1, and non-negative dividend for signed remainder.
                         var below = e == "i32" && rng.Next(3) == 0;
                         var proved = below ? Def(by, $"prove %{Def(by, $"min %{Value(by)}, %{Constant(e, "-2")}")}, -2147483648, -2")
                             : Def(by, $"prove %{Def(by, $"max %{Value(by)}, %{Constant(e, "1")}")}, 1, {(e == "u32" ? uint.MaxValue : int.MaxValue)}");
@@ -113,11 +113,11 @@ public static class GpuPrograms {
                         else Def(t, $"{(e == "u32" ? Pick("div", "rem") : "div")} %{Value(t)}, %{proved}");
                         break;
                     }
-                    // The verifier knows a vector constant by its least and greatest lanes, so one of both signs may hold a -1 to it.
+                    // The verifier tracks a vector constant by min/max lane, so mixed signs could span -1.
                     var negative = rng.Next(3) == 0;
                     string Divisor() => e == "u32" ? Pick("1", "2", "3", "7", "10", "255", "65536", "2147483648", "4294967295") : negative ? Pick("-2", "-3", "-10", "-65536", "-2147483648") : Pick("1", "2", "3", "7", "65536", "2147483647");
                     var c = Constant(by, Lanes(by) == 1 ? Divisor() : $"({string.Join(", ", Enumerable.Range(0, n).Select(_ => Divisor()))})");
-                    var over = by == t && rng.Next(4) == 0 ? Value(e) : Value(t);  // a scalar over a vector, at times
+                    var over = by == t && rng.Next(4) == 0 ? Value(e) : Value(t);  // occasionally broadcast scalar dividend
                     if (e == "i32" && !negative && rng.Next(3) == 0) {
                         Def(t, $"rem %{Def(t, $"prove %{Small(t)}, 0, 32767")}, %{c}");
                         break;
@@ -140,7 +140,7 @@ public static class GpuPrograms {
                     if (e == "float32") {
                         Def(t, $"{Pick("neg", "abs")} %{Value(t)}");
                     } else if (e == "i32" && rng.Next(2) == 0) {
-                        // Neither is the least value's: halve it first.
+                        // Halve i32 first to avoid neg/abs overflow on int.MinValue.
                         var half = Def(t, $"shr %{Value(t)}, %{Constant("i32", "1")}");
                         Def(t, $"{Pick("neg", "abs")} %{half}");
                     } else {
@@ -206,7 +206,7 @@ public static class GpuPrograms {
             scope.RemoveRange(kept, scope.Count - kept);
         }
 
-        // What a region gives: values made in it, the latest first, where it made one of the type.
+        // Builds terminator operands, favoring unread values created inside this region.
         string End(string word, string[] types, int kept = 0) {
             string One(string type) => Taken(scope.Skip(kept).Where(v => v.Type == type && v.Name != last))?.Name ?? Value(type);
             return types.Length == 0 ? word : $"{word} {string.Join(", ", types.Select(t => "%" + One(t)).ToArray())}";
@@ -239,7 +239,7 @@ public static class GpuPrograms {
                 Block(rng.Next(1, 7));
                 var go = rng.Next(3) switch {
                     0 => "",
-                    // Half of the time the index decides, so that a loop ends early and not always at once.
+                    // Half the time compare against the loop index so loops exit early after varied iterations.
                     1 when index is not null => $" while %{Def("bool", $"{Pick("lt", "ne")} %{index}, %{Constant("u32", rng.Next(0, 7).ToString())}")}",
                     _ => $" while %{Value("bool")}",
                 };
@@ -257,7 +257,7 @@ public static class GpuPrograms {
             all.Append($"\nfn @{name}({parameters}) -> ({string.Join(", ", results)}) effect {(rng.Next(2) == 0 ? "gpu" : "floats")} {{\n").Append(sb).Append("}\n");
         }
 
-        // The program's results: every value at hand goes into one lane of them, each turned before the next comes in, so that none cancels.
+        // Fold all remaining integer values into the 8 output lanes with rotl+xor so values do not cancel.
         void Finish() {
             var made = scope.Skip(8).Where(v => !used.Contains(v.Name)).ToList();
             made.AddRange(scope.Where(v => !made.Contains(v)).OrderBy(_ => rng.Next()).Take(Math.Max(0, 14 - made.Count)).ToList());
@@ -275,14 +275,14 @@ public static class GpuPrograms {
                 lanes[i] ??= Constant("u32", "0");
                 if (i >= 4) lanes[i] = Def("i32", $"wrap i32, %{lanes[i]}");
             }
-            // Each float is one more operation on what the program made, so that most need rounding.
+            // Apply one extra float op per output lane so results generally require rounding.
             var floats = Enumerable.Range(0, 4).Select(_ => Def("float32", $"{Pick("add", "sub", "mul", "div")} %{Value("float32")}, %{Value("float32")}")).ToList();
             string Join(string kind, IEnumerable<string?> parts) => Def($"{kind}x4", $"vec {kind}x4, {string.Join(", ", parts.Select(p => "%" + p))}");
             Line($"return %{Join("u32", lanes[..4])}, %{Join("i32", lanes[4..])}, %{Join("float32", floats)}");
         }
 
         public string Program() {
-            // Helpers of floats first, for one of them calls no gpu function.
+            // Emit float-effect helpers first because float-effect functions cannot call gpu-effect helpers.
             for (var h = rng.Next(3); h > 0; h--) {
                 scope.Clear();
                 var (ps, rs) = (Types(1, 5), Types(1, 3));
@@ -299,7 +299,7 @@ public static class GpuPrograms {
             return all.ToString();
         }
     }
-    // A word worth trying: an edge of its type, a power of two or one beside it, a small one, or any.
+    // Generates edge-biased u32 values (type boundaries, powers of two ±1, small signed, or random).
     public static uint Word(Random rng) => rng.Next(6) switch {
         0 => new uint[] { 0, 1, 2, 31, 32, 0x7FFFFFFF, 0x80000000, 0x80000001, uint.MaxValue }[rng.Next(9)],
         1 => (1u << rng.Next(32)) + (uint)rng.Next(-1, 2),
@@ -307,18 +307,18 @@ public static class GpuPrograms {
         3 => (uint)rng.NextInt64(1L << 32) >> rng.Next(32),
         _ => (uint)rng.NextInt64(1L << 32),
     };
-    // The functions of program number of a seed: @p0, @p1, ... and what each calls.
+    // Returns PIR source for program number under seed (@p{number} plus its helpers).
     public static string Program(int seed, int number) => new Generator(new Random((seed * 100_003) + number), $"p{number}").Program();
 
-    // A module of the programs and the stages that run them. A pixel's instance carries the program's number and its operands; whole
-    // numbers cross between stages flat, and the floats are made from whole ones by an exact conversion and a power of two. The programs
-    // run in the fragment, or in the vertex stage, whose whole results the fragment then only passes on.
+    // Wraps programs into a vertex/fragment shader module. Each instance carries its program index and operands;
+    // integers pass flat across stages, and float32 inputs derive from exact integer conversions scaled by powers of two.
+    // Programs run in the fragment stage unless inVertex is true, in which case integer results pass through to fragment.
     public static string Module(IReadOnlyList<(int Number, string Text)> programs, bool inVertex, int columns, int rows) {
         const string Inputs = "%k: u32 @location(0), %a: u32x4 @location(1), %b: u32x4 @location(2), %c: i32x4 @location(3)";
         var sb = new StringBuilder($"module values\n\npush p size 64 {{\n  0 f: float32\n  8 g: float32x2\n  16 u: u32x3\n  28 i: i32\n  32 scale: float32x4\n  48 turn: float32x4\n}}\n");
         foreach (var p in programs) sb.Append(p.Text);
         var names = 0;
-        // A tree of ifs on the program's number, its leaves the calls, every one of them inlined where it stands.
+        // Binary dispatch tree over program index; the compiler inlines every leaf call.
         (string, string, string) Choose(int from, int to, string indent, StringBuilder into) {
             var (u, i, f) = ($"u{names}", $"i{names}", $"f{names++}");
             if (to - from == 1) {
@@ -349,7 +349,7 @@ public static class GpuPrograms {
             """;
         var run = new StringBuilder(Push);
         var (ru, ri, rf) = Choose(0, programs.Count, "  ", run);
-        // The corners (0.1, 0.1), (0.9, 0.3) and (0.3, 0.9) of the instance's own pixel hold its centre and no other's.
+        // Triangle vertices (0.1, 0.1), (0.9, 0.3), and (0.3, 0.9) cover only the instance's pixel center.
         var place = $$"""
               %one = const i32 1
               %first = lt %v, %one

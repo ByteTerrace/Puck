@@ -5,16 +5,16 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 /// <summary>
-/// What a SPIR-V module of target 1 means, read from its words by the SPIR-V 1.6 specification alone: the opcodes are written here as that
-/// specification numbers them, and nothing is asked of the back end that wrote them. It says whose a wrong picture is. A module that means
-/// what its PIR means and gives something else on a device has found a defect of the device; one that means something else is ours, and
-/// needs no device to show it.
-///
-/// Tools that run SPIR-V on a processor exist (Talvos, which has had no release since 2019; SwiftShader and Mesa's lavapipe, whole Vulkan
-/// drivers that compile it). None says which results the specification leaves open, and that is what a device is held to here.
+/// Independent interpreter for target-1 SPIR-V modules, written directly from SPIR-V 1.6 opcode definitions.
 /// </summary>
+/// <remarks>
+/// Used to separate compiler bugs from device-run failures: if this interpreter disagrees with PIR (<see cref="GpuMeaning"/>),
+/// the emitter has a bug; if both agree and a device differs, investigate the device run (driver, hardware, test harness,
+/// or our reading of Vulkan's precision rules). Unlike existing CPU SPIR-V runners (Talvos, last released in 2019;
+/// SwiftShader and Mesa lavapipe), this interpreter returns intervals for every result left open by the specification.
+/// </remarks>
 public sealed class SpirVMeaning {
-    // The module's own words break a rule that makes a result poison or the behaviour undefined.
+    // Raised when the SPIR-V module violates a rule that produces poison or undefined behavior.
     public sealed class Undefined(string message) : Exception(message);
 
     readonly record struct Inst(int Op, uint[] W);
@@ -58,12 +58,12 @@ public sealed class SpirVMeaning {
         }
     }
 
-    // What the entry's inputs are, by Location or by BuiltIn's number, and its push block's bytes.
+    // Entry inputs keyed by Location or BuiltIn number, plus push-constant bytes.
     public sealed record Given(Dictionary<uint, May[]> Locations, Dictionary<uint, May[]> BuiltIns, byte[] Push);
 
-    // The value each output location ends with, the position at 2^32 - 1; null when too many conditions were open to follow them all.
+    // Returns output values by Location (position at uint.MaxValue), or null if branching exceeds the path cap.
     public Dictionary<uint, May[]>? Run(Given given) {
-        // Where a condition is open both ways are run to the end, and past so many of them it is given up.
+        // Explore both branches on unknown conditions up to Most total paths.
         const int Most = 16;
         Dictionary<uint, May[]>? merged = null;
         var paths = 1;
@@ -74,10 +74,10 @@ public sealed class SpirVMeaning {
                 var arriving = new List<(uint, May[])>();
                 foreach (var i in blocks[label]) {
                     May[] V(uint id) => constants.TryGetValue(id, out var c) ? c : values[id];
-                    if (i.Op == 245) {  // OpPhi: all of a block's at once
+                    if (i.Op == 245) {  // OpPhi: buffer all phi reads so updates apply simultaneously
                         var k = Array.IndexOf(i.W, from, 2);
                         while (k >= 0 && (k & 1) == 0) {
-                            k = Array.IndexOf(i.W, from, k + 1);  // a value's id, not a block's
+                            k = Array.IndexOf(i.W, from, k + 1);  // match predecessor block ID, not value ID
                         }
                         arriving.Add((i.W[1], V(i.W[k - 1])));
                         continue;
@@ -127,10 +127,10 @@ public sealed class SpirVMeaning {
     }
 
     static May[] Value(Inst i, PType t, Func<uint, May[]> v) {
-        May[] a = i.Op == 12 ? v(i.W[4]) : v(i.W[2]);  // an extended instruction names its set and itself first
+        May[] a = i.Op == 12 ? v(i.W[4]) : v(i.W[2]);  // OpExtInst puts set ID and instruction number first
         May[] b = i.W.Length > 3 && i.Op is not (81 or 12) ? v(i.W[3]) : [];
         May[] Lanes(Func<int, May> f) => [.. Enumerable.Range(0, t.Lanes).Select(f)];
-        // A whole result is its low 32 bits, read by its own type; a result nothing is promised of stays so.
+        // Mask integer results to 32 bits under the result's signedness; preserve unknown values.
         May Bits(int k, Func<uint, uint> f) => a[k] is { Known: true } x ? May.Of(Puck.Pir.Literals.Value(t.Element, f(Low(x)))) : May.Nothing;
         May Both(int k, Func<uint, uint, uint> f) => a[k] is { Known: true } x && b[k] is { Known: true } y ? May.Of(Puck.Pir.Literals.Value(t.Element, f(Low(x), Low(y)))) : May.Nothing;
         May Test(int k, Func<uint, uint, bool> f) => a[k] is { Known: true } x && b[k] is { Known: true } y ? May.Of(f(Low(x), Low(y)) ? 1 : 0) : May.Nothing;
@@ -215,9 +215,8 @@ public sealed class SpirVMeaning {
         }
     }
 
-    // The module with every float32 +, -, ×, / and negation decorated NoContraction (42), so each keeps the precision Vulkan promises of it alone.
-    // Undecorated, as target 1 writes them, a device "may rearrange floating-point operations using any of the mathematical properties
-    // governing the expressions in precise arithmetic", and then no reference bounds an expression of several.
+    // Decorates float32 +, -, *, /, and negation with NoContraction (42) so Vulkan preserves per-operation precision
+    // instead of allowing exact-arithmetic reassociation across multi-op expressions.
     public static byte[] Precise(ReadOnlySpan<byte> blob) {
         var w = MemoryMarshal.Cast<byte, uint>(blob).ToArray();
         var decorations = new List<uint>();
@@ -225,7 +224,7 @@ public sealed class SpirVMeaning {
         for (var at = 5; at < w.Length; at += (int)(w[at] >> 16)) {
             var op = w[at] & 0xFFFF;
             if (globals == 0 && op is >= 19 and <= 33) {
-                globals = at;  // the first type: annotations end here (SPIR-V 1.6 §2.4)
+                globals = at;  // first type opcode marks the end of the annotation section (SPIR-V 1.6 §2.4)
             }
             if (op is 127 or 129 or 131 or 133 or 136) decorations.AddRange([(3u << 16) | 71, w[at + 2], 42]);
         }
