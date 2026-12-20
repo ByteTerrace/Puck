@@ -572,7 +572,7 @@ public sealed partial class Checker {
             }
             case "sqrt" or "isqrt": {
                 var whole = name == "isqrt";
-                var hint = whole ? Ty.U64 : want?.Pir is { IsFixed: true } or { IsFloat: true } ? want : Flexible(first) ? Unsettled([first], InFloats ? Ty.Float32 : Ty.Fixed64) : null;
+                var hint = whole ? Ty.U64 : want?.Pir is { IsFixed: true } or { IsFloat: true } ? want : Flexible(first) ? Unsettled([first]) : null;
                 var a = Unwrapped(() => Bind(first, hint));
                 if (a.Type.IsUnknown) return a;
                 if (!whole && a.Type.Pir is { IsFloat: true }) return new Apply(a.Type, UnaryOp.Sqrt, a);
@@ -842,8 +842,7 @@ public sealed partial class Checker {
     Expr Clamped(Syntax s, List<Argument> args, Ty? want) {
         var (x, lo, hi) = (args[0].Value, args[1].Value, args[2].Value);
         if (Flexible(x)) {
-            Syntax? typed = !Flexible(lo) ? lo : !Flexible(hi) ? hi : null;
-            want = typed is null ? want ?? Alone(x, lo, hi) : ElementOf(Probe(typed.Value));
+            want = (Own(lo) ?? Own(hi)) is { } bound ? ElementOf(bound) : want ?? Alone(x, lo, hi);
         }
         var value = Bind(x, want);
         if (value.Type.IsUnknown) {
@@ -977,8 +976,7 @@ public sealed partial class Checker {
     /// <summary>What a shader computes over a float32, or lane by lane over a vector of them (spec/lang.md §5).</summary>
     Expr Shaded(Syntax s, string name, List<Argument> args, Ty? want) {
         // A bare number takes the type that the others have; where all are bare, the one the place wants.
-        var types = args.Select(a => (Type: Unwrapped(() => Quiet().Bind(a.Value, null)).Type, Bare: Flexible(a.Value)))
-            .Select(a => !a.Bare ? a.Type : a.Type.Pir is { IsVector: true } lanes ? new Ty.Plain(lanes with { Kind = Kind.Float32 }) : null).OfType<Ty>().ToList();
+        var types = args.Select(a => Own(a.Value) ?? (Unwrapped(() => Quietly(a.Value, null)).Type.Pir is { IsVector: true } lanes ? new Ty.Plain(lanes with { Kind = Kind.Float32 }) : null)).OfType<Ty>().ToList();
         var type = types.FirstOrDefault(t => t.IsUnknown) ?? types.MaxBy(t => t.Pir?.Lanes ?? 0) ?? (want?.Pir is { Kind: Kind.Float32 } ? want : Ty.Float32);
         if (!type.IsUnknown && (type.Pir is not { Kind: Kind.Float32 } t || name == "shade_angle" && t.Lanes != 2)) {
             return Bad("T001", s.Span, $"{name} takes {(name == "shade_angle" ? "a float32x2" : "a float32 or a vector of them")}, as a shader has them, and this is {type}", Stand(s.Span, "0"));
@@ -998,16 +996,16 @@ public sealed partial class Checker {
             return true;
         }
         // The arguments that tell the forms apart.
-        var telling = ArgumentsOf(s).Select(a => a.Value).Where((_, i) => i < first.Count && i < second.Count && first[i] != second[i]).ToList();
-        var given = telling.Where(a => !Flexible(a)).Select(a => Unwrapped(() => Quiet().Bind(a, null)).Type.Pir).OfType<PType>().ToList();
-        if (given.Any(t => t.IsFloat)) {
+        var telling = ArgumentsOf(s).Select(a => a.Value).Zip(first, second).Where(a => a.Second != a.Third).ToList();
+        var given = telling.Select(a => Own(a.First)).ToList();
+        if (given.Any(t => t?.Pir is { IsFloat: true })) {
             return true;
         }
-        if (where != Where.Function || showing || given.Any(t => t.IsFixed) || !telling.Any(Flexible)) {
+        if (where != Where.Function || showing || given.Any(t => t?.Pir is { IsFixed: true }) || !given.Contains(null)) {
             return false;
         }
         return want is not null ? want.Pir is { IsFloat: true }
-            : Unsettled(telling, InFloats ? Ty.Float32 : first[ArgumentsOf(s).FindIndex(a => a.Value.Span == telling.First(Flexible).Span)]).Pir is { IsFloat: true };
+            : Unsettled([.. telling.Select(a => a.First)], telling[given.IndexOf(null)].Second).Pir is { IsFloat: true };
     }
 
     /// <summary>A conversion by its type's name: <c>u8(x)</c>, <c>fixed64(n)</c>, <c>float32(i)</c>.</summary>

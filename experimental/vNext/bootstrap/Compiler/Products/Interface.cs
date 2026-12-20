@@ -37,11 +37,13 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
 
     public string Module => module;
     public bool Raw => raw;
-    // A raw implementation of an ordinary interface still binds by the declared contract.
+    // An implementation binds by the declared contract, also where it is raw and the contract is not, or has inputs of its own.
     public Digest BindingHash => contract?.Hash ?? Hash;
     ModuleInterface? contract;
-    internal ModuleInterface ForImplementation(bool usesRaw) => raw == usesRaw ? this
-        : new ModuleInterface(module, inputs, exports, types, constants, usesRaw) { contract = this };
+    internal ModuleInterface ForImplementation(bool usesRaw, Seq<(string Name, Digest Layout, string Owner)> own) => raw == usesRaw && own.Count == 0 ? this
+        : new ModuleInterface(module, own, exports, types, constants, usesRaw) { contract = this };
+    /// <summary>What the byte behind the name says: whether it is raw, whether it implements a contract, and whether that one is raw.</summary>
+    const int IsRaw = 1, Implements = 2, OfRaw = 4;
     /// <summary>A device's record by its layout, or the module whose instance is asked.</summary>
     public Seq<(string Name, Digest Layout, string Owner)> Inputs => inputs;
     public Seq<InterfaceExport> Exports => exports;
@@ -150,7 +152,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
                 rest.U64((ulong)(v & ulong.MaxValue)).U64((ulong)(v >> 64));
             }
         }
-        return new ByteWriter().Bytes(Magic).Str(module).U8(contract is null ? raw ? 1 : 0 : 2).U32(index.Count).Bytes(table.ToArray()).Bytes(rest.ToArray()).ToArray();
+        return new ByteWriter().Bytes(Magic).Str(module).U8((byte)((raw ? IsRaw : 0) | (contract is null ? 0 : contract.Raw ? Implements | OfRaw : Implements))).U32(index.Count).Bytes(table.ToArray()).Bytes(rest.ToArray()).ToArray();
     }
 
     static void WriteNames(ByteWriter w, Seq<string> names) {
@@ -171,8 +173,8 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
         Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 12; this is not an interface, or it is from a newer compiler");
         r.Position = 8;
         var module = r.Str("module", "PLN99");
-        var raw = r.U8("raw");
-        Require.That(raw <= 2, "PLN99", "invalid raw flag; compile the module again");
+        var flags = r.U8("raw");
+        Require.That(flags is <= (IsRaw | Implements) or (IsRaw | Implements | OfRaw), "PLN99", "invalid raw flag; compile the module again");
         var table = new List<Ty>();
         for (var n = r.U32("type count"); n > 0; n--) {
             table.Add(ReadType(ref r, table));
@@ -208,8 +210,8 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
             constants.Add(new InterfaceConstant(name, type, values.ToArray()));
         }
         r.End("PLN99");
-        var face = new ModuleInterface(module, inputs.ToArray(), exports.ToArray(), types.ToArray(), constants.ToArray(), raw == 1);
-        return raw == 2 ? face.ForImplementation(true) : face;
+        ModuleInterface Face(Seq<(string, Digest, string)> of, int raw) => new(module, of, exports.ToArray(), types.ToArray(), constants.ToArray(), (flags & raw) != 0);
+        return (flags & Implements) == 0 ? Face(inputs.ToArray(), IsRaw) : Face(Seq<(string, Digest, string)>.Empty, OfRaw).ForImplementation((flags & IsRaw) != 0, inputs.ToArray());
     }
 
     static Ty At(ref ByteReader r, List<Ty> table) {

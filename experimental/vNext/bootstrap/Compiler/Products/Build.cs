@@ -196,7 +196,7 @@ public static class Builder {
 
     /// <summary>A checked module's interface, which no code is needed for.</summary>
     public static ModuleInterface FaceOf(ModuleSymbol symbol, DeclaredInterface? implemented = null) =>
-        implemented?.Face.ForImplementation(symbol.Raw) ?? new ModuleInterface(symbol.Name,
+        implemented?.Face.ForImplementation(symbol.Raw, InputsOf(symbol)) ?? new ModuleInterface(symbol.Name,
             InputsOf(symbol),
             ExportsOf(symbol).Select(e => symbol.Functions.FirstOrDefault(f => f.Name == e) is { } f
                 ? new InterfaceExport(e, Checker.SignatureOf(f.Parameters.Select(p => symbol.Outward(p.Type)), symbol.Outward(f.Result)),

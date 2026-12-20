@@ -160,7 +160,7 @@ public sealed partial class Checker {
         var parts = s.Kind is SyntaxKind.Binary or SyntaxKind.Unary or SyntaxKind.Group ? s.Nodes
             : s.Kind == SyntaxKind.Invoke && s.Nodes[0].Text is var name && !functions.ContainsKey(name) && name != "load" ? ArgumentsOf(s).Select(a => a.Value) : null;
         if (parts is null) {
-            return Probe(s).Pir is { IsVector: true } ? $"{s.Text}.{"xyzw"[lane]}" : s.Text;
+            return Own(s)?.Pir is { IsVector: true } ? $"{s.Text}.{"xyzw"[lane]}" : s.Text;
         }
         var (text, at) = ("", s.Span.Start);
         foreach (var p in parts) {
@@ -215,21 +215,29 @@ public sealed partial class Checker {
     // ---- literals
 
     /// <summary>Whether a decimal that met nothing is likely to be a float: what a fix writes, and never what one is.</summary>
-    bool InFloats => guess ?? where == Where.Shader || current.Parameters.Select(p => p.Type).Append(current.Result).Any(t => t.Pir is { IsFloat: true });
+    bool InFloats => where == Where.Shader || current.Parameters.Select(p => p.Type).Append(current.Result).Any(t => t.Pir is { IsFloat: true });
 
-    bool? guess;
+    /// <summary>Whether something in what was checked has no type by itself: then what came of it is a guess too, and nobody may go by it.</summary>
+    bool open;
 
     /// <summary>
     /// The type of numbers that met nothing which has one. Whole ones are i32. A decimal, or a vector, is refused: it takes its type from what it meets
     /// in its expression, or from where that goes, and nobody looks further for it.
     /// </summary>
-    Ty Alone(params Syntax[] terms) => terms.Max(Numbers) == Bare.Whole ? Ty.I32 : Unsettled(terms, InFloats ? Ty.Float32 : Ty.Fixed64);
+    Ty Alone(params Syntax[] terms) => terms.Max(Numbers) == Bare.Whole ? Ty.I32 : Unsettled(terms);
 
     /// <summary>Refuses bare numbers whose type nothing says. One that has it written behind it settles the others that it meets.</summary>
-    Ty Unsettled(IReadOnlyList<Syntax> terms, Ty likely) {
-        static IEnumerable<Syntax> Literals(Syntax s) => s.Kind == SyntaxKind.Number ? [s] : s.Nodes.SelectMany(Literals);
+    Ty Unsettled(IReadOnlyList<Syntax> terms, Ty? otherwise = null) {
+        // A condition gives the number no type.
+        static IEnumerable<Syntax> Literals(Syntax s) => s.Kind == SyntaxKind.Number ? [s] : s.Nodes.Skip(s.Kind == SyntaxKind.Conditional ? 1 : 0).SelectMany(Literals);
+        var likely = InFloats ? Ty.Float32 : otherwise ?? Ty.Fixed64;
+        open = true;
         var numbers = terms.Where(Flexible).SelectMany(Literals).ToList();
         if (numbers.Count == 0) {
+            // None of them is bare, and what has no type lies inside one: it is told there.
+            foreach (var term in terms) {
+                Unwrapped(() => Bind(term, null));
+            }
             return likely;
         }
         var at = numbers.FindIndex(n => n.Text.Contains('.')) is >= 0 and var i ? numbers[i] : numbers[0];
@@ -240,6 +248,10 @@ public sealed partial class Checker {
     Expr Number(Syntax s, Ty? want, bool negative) {
         var digitsEnd = Lexer.DigitsOf(s.Text);
         var (text, said) = (s.Text[..digitsEnd], Plains.GetValueOrDefault(s.Text[digitsEnd..]));
+        if (said is null && digitsEnd < s.Text.Length) {
+            // That this is no type was told where it was read.
+            return UnknownValue;
+        }
         var hex = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
         var whole = hex || !text.Contains('.');
         // Where something else is wanted than a number, that is told, and not what type this one has.
@@ -380,12 +392,12 @@ public sealed partial class Checker {
         if (element is null) {
             // Nothing outside says: the first part that is not a bare number does.
             foreach (var n in s.Nodes.Where(n => !Flexible(n))) {
-                if (Probe(n).Pir is { } p) {
+                if (Own(n)?.Pir is { } p) {
                     element = new Ty.Plain(p.Element);
                     break;
                 }
             }
-            element ??= (Ty.Plain)(want is null ? Unsettled(s.Nodes, InFloats ? Ty.Float32 : Ty.Fixed64) : InFloats ? Ty.Float32 : Ty.Fixed64);
+            element ??= (Ty.Plain)(want is null ? Unsettled(s.Nodes) : InFloats ? Ty.Float32 : Ty.Fixed64);
         }
         var parts = new List<Expr>();
         var lanes = 0;
@@ -417,8 +429,14 @@ public sealed partial class Checker {
         return vector with { Exact = pack };
     }
 
-    /// <summary>An expression's type, learned without reporting or recording anything.</summary>
-    Ty Probe(Syntax s) => Quietly(s, null).Type;
+    /// <summary>The type that an expression has by itself, learned without reporting or recording anything, or null where nothing in it says one.</summary>
+    Ty? Own(Syntax s) {
+        if (Flexible(s)) return null;
+        var quiet = Quiet();
+        quiet.wrapping = false;
+        var type = quiet.Bind(s, null).Type;
+        return quiet.open ? null : type;
+    }
 
     /// <summary>Whether two bare whole numbers hold a negative one, so that they need a signed type (spec/lang.md §4).</summary>
     bool EitherNegative(Syntax a, Syntax b) => new[] { a, b }.Any(s => Quietly(s, Ty.I128) is Literal { Range.High.Sign: < 0 });
@@ -428,7 +446,7 @@ public sealed partial class Checker {
     /// <summary>A checker that knows what this one does and reports to no one.</summary>
     Checker Quiet() {
         var quiet = new Checker(module.Syntax, new Diagnostics(), doors, module.Previous, null, broken) {
-            where = where, guess = InFloats, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs,
+            where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs,
             ahead = failing is null ? null : [], failing = failing,
         };
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }

@@ -9,8 +9,11 @@ namespace Puck.Laws;
 /// parameter keeps its type, or the function is refused.
 /// </summary>
 public static class DecimalLaws {
-    /// <summary>Put into each function that gets a parameter more: decimals that a name or a suffix settles, and some that meet only each other.</summary>
-    const string Settled = " let half: unit64 = 0.5 let same = 0.1fixed64 + 0.2 == 0.3 let more = 0.25float32 < 0.5 ", Alone = " let alone = 0.1 + 0.2 == 0.3 ";
+    /// <summary>Put into each function that gets a parameter more: decimals that a name or a suffix settles.</summary>
+    const string Settled = " let half: unit64 = 0.5 let same = 0.1fixed64 + 0.2 == 0.3 let more = 0.25float32 < 0.5 ";
+    /// <summary>Or one of these, where nothing does: they meet each other, a root of one, or a call that has a form for either.</summary>
+    static readonly string[] Alone = [" let alone = 0.1 + 0.2 == 0.3 ", " let alone = (sqrt(1), 0.1).y == 0 ", " let alone = either(x = either(x = 0.1)) == 0 "];
+    const string Either = "\nfn either(x: fixed64) -> fixed64 { return x }\nfn either(x: float32) -> float32 { return x }\n";
 
     public static void Kept() {
         var sources = Files.Find([Path.Combine(Paths.Root, "src", "std")]).Select(f => Files.Read(Paths.Root, f)).ToList();
@@ -21,8 +24,8 @@ public static class DecimalLaws {
         Parallel.ForEach(sources.SelectMany(s => Functions(s).Select((f, nth) => (Source: s, Function: f, Nth: nth))), x => {
             var (text, parameters) = (x.Source.Text, x.Function.Child(SyntaxKind.Parameters)!.Value);
             var open = x.Function.Child(SyntaxKind.Block)!.Value.Span.Start + 1;
-            foreach (var planted in new[] { Settled, Alone }) {
-                var body = planted + text[open..];
+            foreach (var planted in new[] { Settled, Alone[x.Nth % Alone.Length] }) {
+                var body = planted + text[open..] + Either;
                 var end = text.LastIndexOf(')', parameters.Span.End - 1);
                 var comma = parameters.All(SyntaxKind.Parameter).Any() && !text[..end].TrimEnd().EndsWith(',') ? ", " : "";
                 var type = parameters.Text.Contains("float32", StringComparison.Ordinal) ? "fixed64" : "float32";

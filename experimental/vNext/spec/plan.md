@@ -42,9 +42,9 @@ options     = ""   (v1)
   gives what the call gave.
 - [Build associations](channel.md) record image, interface and shader digests. No product embeds `source_hash` or
   `compiler_id`. The cache key identifies the build inputs independently of the resulting bytes.
-- **Interfaces** (`PUCKIFC` version 12) hash the module name followed by a byte for raw status. Zero means ordinary,
-  one means raw (including a platform contract), and two means a raw implementation of an ordinary contract.
-  For binding only, two becomes zero so every implementation binds by its declaration. Interfaces include all types an export depends on (even from other modules), their defining modules, exported
+- **Interfaces** (`PUCKIFC` version 12) hash the module name followed by a byte: 1 where the module is raw, 2 where it
+  implements a contract, 4 where that one is raw, a platform's. An implementation has the functions of its contract and its own inputs, and
+  is bound by the hash of the contract alone. Interfaces include all types an export depends on (even from other modules), their defining modules, exported
   constants, ordered signatures, effects and what a function uses that no shader has. An export's position gives
   its ordinal. A declared interface hashes its declaration alone, including its name. Implementers
   bind by that hash and must match function order and signatures and permitted effects. Composition
