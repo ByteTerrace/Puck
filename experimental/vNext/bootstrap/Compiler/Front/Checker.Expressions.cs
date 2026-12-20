@@ -297,7 +297,7 @@ public sealed partial class Checker {
             }
             return Ty.Unknown;
         }
-        if (chosen is { } c && (c.Kind.IsFixed || c.Kind == Kind.Float32)) {
+        if (chosen is { } c && (c.Kind.IsFixed || c.Kind == Kind.Float32) && (otherwise is null || otherwise.Pir?.Kind == c.Kind)) {
             Error("T039", at.Span, $"nothing that {at.Text} meets says its type; write that around it, as {c.Name}({at.Text})", Replace(at.Span, $"{c.Name}({at.Text})"));
             return new Ty.Plain(PType.Of(c.Kind));
         }
@@ -588,11 +588,14 @@ public sealed partial class Checker {
 
     Expr Quietly(Syntax s, Ty? want) => Quiet().Bind(s, want);
 
+    /// <summary>Whether nothing comes of what is bound but its type.</summary>
+    bool quietly;
+
     /// <summary>A checker that knows what this one does and reports to no one.</summary>
     Checker Quiet(Diagnostics? to = null) {
         var quiet = new Checker(module.Syntax, to ?? new Diagnostics(), doors, module.Previous, null, broken) {
             where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen,
-            ahead = failing is null ? null : [], failing = failing,
+            ahead = failing is null ? null : [], failing = failing, quietly = to is null,
         };
         (quiet.module.Answers, quiet.answered) = (module.Answers, answered);
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }
@@ -1209,6 +1212,17 @@ public sealed partial class Checker {
     };
 
     /// <summary>Binds two operands, each number taking its type from the other side.</summary>
+    /// <summary>
+    /// Two sides of which the second says the type of the first. Before an else, a call goes ahead where it is bound, so there the type is asked of a checker
+    /// that records nothing, and both are bound in the order in which they run.
+    /// </summary>
+    (Expr A, Expr B) Backwards(Syntax second, Ty? want, Func<Ty, Expr> first) {
+        var early = failing is null || quietly;
+        var b = early ? Bind(second, want) : Quietly(second, want);
+        var a = b.Type.IsUnknown ? UnknownValue : first(b.Type);
+        return (a, early ? b : Bind(second, want));
+    }
+
     (Expr A, Expr B) Pair(Syntax l, Syntax r, Ty? want, Arith? operation = null, bool asItIs = false) {
         var product = operation == Arith.Mul;
         Ty Hint(Ty t) => product && t.Pir?.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? Ty.Fixed64 : ElementOf(t);
@@ -1216,16 +1230,10 @@ public sealed partial class Checker {
         var wanted = want;
         if (!product) want = Shared(want, l, r);
         if (Lengthy(l) != Lengthy(r) && left == Bare.Typed && right == Bare.Typed) {
-            var (said, name) = Lengthy(r) ? (l, r) : (r, l);
-            var of = Bind(said, want);
-            var other = of.Type.IsUnknown ? UnknownValue : Bind(name, of.Type);
-            return Lengthy(r) ? (of, other) : (other, of);
+            return Lengthy(r) ? Bind(l, want) is var of ? (of, of.Type.IsUnknown ? UnknownValue : Bind(r, of.Type)) : default : Backwards(r, want, type => Bind(l, type));
         }
         if (left == Bare.Typed && right == Bare.Typed && Open(l) != Open(r)) {
-            var (said, asks) = Open(l) ? (r, l) : (l, r);
-            var of = Bind(said, product ? null : want);
-            var other = of.Type.IsUnknown ? UnknownValue : Bind(asks, Hint(of.Type));
-            return Open(l) ? (other, of) : (of, other);
+            return Open(r) ? Bind(l, product ? null : want) is var of ? (of, of.Type.IsUnknown ? UnknownValue : Bind(r, Hint(of.Type))) : default : Backwards(r, product ? null : want, type => Bind(l, Hint(type)));
         }
         Expr Factor(Syntax s, Ty hint, Syntax? other = null) {
             // A whole coefficient need not fit the unit interval. It is never stored by itself.
@@ -1257,8 +1265,7 @@ public sealed partial class Checker {
             return (Factor(l, type), Factor(r, type));
         }
         if (left != Bare.Typed) {
-            var b = Bind(r, want);
-            return (b.Type.IsUnknown ? UnknownValue : Factor(l, Hint(b.Type), r), b);
+            return Backwards(r, want, type => Factor(l, Hint(type), r));
         }
         // A mixed product already has two factors. Its result cannot tell either factor what its literals mean.
         if (product && right == Bare.Typed) want = null;
@@ -1289,14 +1296,16 @@ public sealed partial class Checker {
                 return Made();
             }
             // Which types it has is asked of a checker that records nothing: a second Made would run each call in it once more.
-            var quiet = Quiet();
-            quiet.AsItIs(s);
-            if (!quiet.asItIs.ContainsKey(s)) {
-                return Made();
-            }
-            quiet.Binary(s, want, mode);
-            if (quiet.asItIs[s] == Ty.Unknown) {
-                return Made();
+            if (!quietly) {
+                var quiet = Quiet();
+                quiet.AsItIs(s);
+                if (!quiet.asItIs.ContainsKey(s)) {
+                    return Made();
+                }
+                quiet.Binary(s, want, mode);
+                if (quiet.asItIs[s] == Ty.Unknown) {
+                    return Made();
+                }
             }
             // Where an else stands after it, the whole is worked out as it is, and what its type does not hold goes there.
             var outer = asItIs;
@@ -1305,7 +1314,7 @@ public sealed partial class Checker {
             var made = Made();
             var of = asItIs.GetValueOrDefault(s);
             asItIs = outer;
-            return of is Ty.Plain { IsWhole: true } to && made.Type is Ty.Plain { IsWhole: true } ? Held(made, to.Bare) : made;
+            return quietly && of == Ty.Unknown ? Made() : of is Ty.Plain { IsWhole: true } to && made.Type is Ty.Plain { IsWhole: true } ? Held(made, to.Bare) : made;
         }
         if (CompareOf(op.Kind) is { } cmp) {
             if (where == Where.Shader && (IsNone(l) || IsNone(r)) && cmp is (Cmp.Eq or Cmp.Ne) && Unwrapped(() => Bind(IsNone(l) ? r : l, null)) is Sampled { Place.Type: Ty.Enum { Optional: true } } asked) {
