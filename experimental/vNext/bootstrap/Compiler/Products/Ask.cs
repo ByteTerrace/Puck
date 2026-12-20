@@ -67,7 +67,7 @@ public sealed partial class ReferencePages {
         if (!priced.TryGetValue((page, function, elements), out var cost)) {
             // Compile separately if the image omits this function, e.g. after inlining.
             priced.Add((page, function, elements), cost = new(page.Machine is { } image && image.Functions.Any(f => f.Name == function) ? image : X64.Linker.Compile(Inliner.Run(Lowering.Lower(page.Symbol!), [function]), [function], false)) {
-                Elements = elements, Others = e => pages.Values.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Select(p => Priced(p, e.Symbol, elements)).MaxBy(c => c.Time(e.Symbol, false)),
+                Elements = elements, Others = e => page.Imports.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Select(p => Priced(p, e.Symbol, elements)).MaxBy(c => c.Time(e.Symbol, false)),
             });
         }
         return cost;

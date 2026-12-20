@@ -23,6 +23,7 @@ public sealed partial class ReferencePages {
         /// <summary>Outgoing and incoming cross-item references across loaded programs.</summary>
         public HashSet<(Page To, Reference Name)> Out { get; } = [];
         public HashSet<(Page From, Reference Name)> In { get; } = [];
+        public HashSet<Page> Imports { get; } = [];
         /// <summary>Entry functions invoked by a node.</summary>
         public HashSet<string> Entered { get; } = [];
     }
@@ -120,6 +121,7 @@ public sealed partial class ReferencePages {
         // Resolve `host` references to the `Host` declaration when loaded in the same program set.
         var to = name.Module switch { "" => [from], "host" => pages.Values.Where(p => p.Name == "Host").ToList(), var m => names.GetValueOrDefault(m) ?? [] };
         foreach (var p in to) {
+            from.Imports.Add(p);
             from.Out.Add((p, name));
             p.In.Add((from, name));
         }
