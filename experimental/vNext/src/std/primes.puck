@@ -1,0 +1,248 @@
+/// Prime numbers: whether a number is one, the next one, one that divides it, and the first of them by their rank.
+module Primes
+
+// ---- small divisors
+
+// The odd primes up to 59. A multiple of d times the inverse of d, modulo 2^64, is the quotient, so at most the greatest
+// u64 over d, and any other number gives more: no division asks it (Granlund and Montgomery, 1994).
+const many: u32 = 16
+fn is_small(n: u64) -> bool {
+  for d in 2..8 {
+    if u64(d * d) <= n and n % u64(d) == 0 { return false }
+  }
+  return n > 1
+}
+fn odd_prime(before: u32) -> u64 {
+  var left = before
+  for i in 1..30 {
+    let n = u64(2 * i + 1)
+    if is_small(n = n) {
+      if left == 0 { return n }
+      left = left - 1
+    }
+  }
+  return 0
+}
+const small: [u64; many] = [for i in 0..many { odd_prime(before = i) }]
+const inverses: [u64; many] = [for i in 0..many { inverse_of(n = odd_prime(before = i)) }]
+const greatest: [u64; many] = [for i in 0..many { 0xFFFFFFFFFFFFFFFF / max(odd_prime(before = i), 1) }]
+// The first prime that is not among them. What none of them divides is a prime below its square.
+const first_left: u64 = 61
+
+// Which of the odd primes up to 59 divides `n`, or none.
+fn small_divisor(n: u64) -> u64? {
+  for i in 0..many {
+    if wrap(n * inverses[i]) <= greatest[i] { return small[i] }
+  }
+  return none
+}
+
+// ---- products modulo an odd number
+
+// Such a number is kept times 2^64. A product then comes back below n by two more products and without a division
+// (Montgomery, 1985).
+fn inverse_of(n: u64) -> u64 {
+  // An odd n is its own inverse in 3 bits, and each round has twice as many (Newton).
+  var x = n
+  for i in 0..5 { x = wrap(x * (2 - n * x)) }
+  return x
+}
+fn times(a: u64, b: u64, n: u64, inverse: u64) -> u64 {
+  let whole = mul_wide(a, b)
+  let over = wrap(u64(mul_wide(wrap(u64(whole) * inverse), n) >> 64))
+  let high = wrap(u64(whole >> 64))
+  let less = wrap(high - over)
+  return if high >= over then less else wrap(less + n)
+}
+
+// ---- whether a number is a prime
+
+// Seven bases are a proof for every u64: Feitsma listed all composites below 2^64 that pass by base 2, and Sinclair (2011) found these seven, by
+// one of which each of them fails. Below 4,759,123,141 the three before them are enough (Jaeschke, 1993).
+const bases: [u64; 10] = [2, 7, 61, 2, 325, 9375, 28178, 450775, 9780504, 1795265022]
+const three_suffice: u64 = 4759123141
+
+// Whether an odd n passes for a prime by a base: the base to the n - 1 is 1, and where a square on the way there is 1, it is of 1 or of
+// -1 (Miller, 1976; Rabin, 1980).
+fn passes(n: u64, base: u64, inverse: u64) -> bool {
+  let one = wrap(0 - n) % max(n, 1)
+  let minus_one = wrap(n - one)
+  let b = wrap(u64((u128(base) << 64) % u128(max(n, 1))))
+  if b == 0 { return true }
+  let power = wrap(n - 1)
+  let twos = tzcnt(power)
+  var x = one
+  for i in lzcnt(power)..64 bound 64 {
+    let bit = 63 - i
+    if bit < twos {
+      // All but the last squares: here -1 may come.
+      if x == minus_one { return true }
+    }
+    x = times(a = x, b = x, n = n, inverse = inverse)
+    if (power >> bit) & 1 == 1 { x = times(a = x, b = b, n = n, inverse = inverse) }
+    if bit == twos and x == one { return true }
+  }
+  return false
+}
+
+/// Whether `n` is a prime: exact for every u64.
+export fn is_prime(n: u64) -> bool {
+  if n & 1 == 0 { return n == 2 }
+  if let d = small_divisor(n = n) { return n == d }
+  if n < first_left * first_left { return n > 1 }
+  let inverse = inverse_of(n = n)
+  let few = n < three_suffice
+  for i in (if few then 0 else 3)..(if few then 3 else 10) bound 7 {
+    if not passes(n = n, base = bases[i], inverse = inverse) { return false }
+  }
+  return true
+}
+
+example {
+  not is_prime(n = 0) and not is_prime(n = 1)
+  is_prime(n = 2) and is_prime(n = 59) and is_prime(n = 61)
+  not is_prime(n = 3721)
+  // The least composite that passes by the first four bases that are primes.
+  not is_prime(n = 3215031751)
+  is_prime(n = 18446744073709551557)
+  not is_prime(n = 18446744073709551615)
+}
+
+// The widest way from one prime below 2^64 to the next (found by Nyman, 2014).
+const widest: u32 = 1550
+
+/// The first prime after `n`, or none where that does not fit a u64.
+export fn next_prime(n: u64) -> u64? {
+  if n < 2 { return 2 }
+  var at = wrap(n + 1 + (n & 1))
+  for i in 0..=widest / 2 {
+    // Past the last u64 it begins again at 0.
+    if at < n { return none }
+    if is_prime(n = at) { return at }
+    at = wrap(at + 2)
+  }
+  return none
+}
+
+every(n: u64) {
+  // The last prime that fits a u64.
+  let p = next_prime(n = n) else { return n >= 18446744073709551557 }
+  p > n and is_prime(n = p)
+}
+
+example {
+  let a = next_prime(n = 0) else { return }
+  a == 2
+  let b = next_prime(n = 2) else { return }
+  b == 3
+  // After this one comes the widest way.
+  let c = next_prime(n = 18361375334787046697) else { return }
+  c == 18361375334787048247
+}
+
+/// The prime that has `rank` primes before it: 2, 3, 5 and so on.
+export fn nth(rank: u32 in 0..1024) -> u32 {
+  if rank == 0 { return 2 }
+  var left = rank
+  for i in 1..4096 {
+    let n = u32(2 * i + 1)
+    if is_prime(n = u64(n)) {
+      left = sat(left - 1)
+      if left == 0 { return n }
+    }
+  }
+  return 0
+}
+
+example {
+  nth(rank = 0) == 2 and nth(rank = 1) == 3 and nth(rank = 63) == 311
+  nth(rank = 1023) == 8161
+}
+
+// ---- what divides a number
+
+fn common(a: u64, b: u64) -> u64 {
+  // The greatest common divisor of any a and an odd b, by halves and differences (Stein, 1967).
+  if a == 0 { return b }
+  var x = a >> min(tzcnt(a), 63)
+  var y = b
+  while x != y bound 128 {
+    if x > y {
+      x = wrap(x - y)
+      x = x >> min(tzcnt(x), 63)
+    } else {
+      y = wrap(y - x)
+      y = y >> min(tzcnt(y), 63)
+    }
+  }
+  return x
+}
+
+fn apart(a: u64, b: u64) -> u64 { return wrap(max(a, b) - min(a, b)) }
+
+// The next number of the row: x * x + c modulo n.
+fn next(x: u64, c: u64, n: u64, inverse: u64) -> u64 {
+  let square = times(a = x, b = x, n = n, inverse = inverse)
+  let left = wrap(n - c)
+  return if square >= left then wrap(square - left) else wrap(square + c)
+}
+
+// A divisor of an odd composite n, not 1 and not n: the row comes round modulo a divisor long before it does modulo n (Pollard, 1975), and one
+// number waits while the other runs twice as far (Brent, 1980). Of 128 differences the product is asked at once.
+fn divisor(n: u64) -> u64 {
+  let inverse = inverse_of(n = n)
+  let one = wrap(0 - n) % max(n, 1)
+  for c in u64(1)..9 {
+    var (waits, runs, kept) = (u64(2), u64(2), u64(2))
+    // The least divisor is below 2^32, for which these 2^18 steps are four times what chance asks, and another c tries again.
+    for i in 0..2048 {
+      kept = runs
+      var all = one
+      for k in 0..128 {
+        runs = next(x = runs, c = c, n = n, inverse = inverse)
+        all = times(a = all, b = apart(a = waits, b = runs), n = n, inverse = inverse)
+      }
+      if common(a = all, b = n) != 1 { break }
+      if popcount(i + 1) == 1 { waits = runs }
+    }
+    // It lies among the last 128: ask one by one.
+    for k in 0..128 {
+      kept = next(x = kept, c = c, n = n, inverse = inverse)
+      let found = common(a = apart(a = waits, b = kept), b = n)
+      if found != 1 {
+        if found != n { return found }
+        break
+      }
+    }
+  }
+  return n
+}
+
+/// A prime that divides `n`, the least where that is below 61, or none for 0 and 1. Divide by it and ask again for the
+/// rest.
+export fn factor(n: u64) -> u64? {
+  if n < 2 { return none }
+  if n & 1 == 0 { return 2 }
+  if let d = small_divisor(n = n) { return d }
+  var rest = n
+  // Each of its primes has 6 bits or more, and each round halves the bits that are left.
+  for i in 0..4 {
+    if is_prime(n = rest) { return rest }
+    let d = divisor(n = rest)
+    rest = min(d, rest / max(d, 1))
+  }
+  return rest
+}
+
+every(n: u64) {
+  let d = factor(n = n) else { return n < 2 }
+  is_prime(n = d) and n % max(d, 1) == 0
+}
+
+example {
+  let a = factor(n = 91) else { return }
+  a == 7
+  // Two primes of 32 bits.
+  let b = factor(n = 18446743979220271189) else { return }
+  b == 4294967279 or b == 4294967291
+}

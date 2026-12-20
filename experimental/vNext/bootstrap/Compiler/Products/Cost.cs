@@ -55,7 +55,7 @@ public sealed class Cost(MachineCode code) {
     public Dictionary<int, double> Lines(string function) {
         var lines = new Dictionary<int, double>();
         void Sum(Spent? s, Spent? until, double times) {
-            for (; s is not null && s != until; s = s.Before) {
+            for (; s is not null && !ReferenceEquals(s, until); s = s.Before) {
                 if (s.Again > 0) {
                     Sum(s.Before, s.Since, times * s.Again);
                 } else {

@@ -149,9 +149,9 @@ Use [unit normalization](#vectors) before passing arbitrary quaternions to
 | `and or xor not` | bitwise (or logical on `bool`) |
 | `shl a n`, `shr a n` | low `w` bits of `a × 2^n`, and arithmetic (signed) or logical (unsigned) right shift; `n ∈ [0, w - 1]` proved (`FIX08`) |
 | `rotl a n`, `rotr a n` | For scalar `u32` or `u64` operands of one type, let `m = n mod w`. Left rotation gives the low `w` bits of `a × 2^m` plus `floor(a / 2^(w − m))`. Right rotation rotates left by `w − m`. |
-| `isqrt a` | on `u64`, the greatest integer `r` with `r² ≤ a`, also a `u64` |
+| `isqrt a` | on any unsigned integer, the greatest integer `r` with `r² ≤ a`, of the same type |
 | `bswap a` | on `u16`, `u32`, `u64`, and CPU `u32x4` (lane by lane): reverses each element's bytes |
-| `popcount a`, `lzcnt a`, `tzcnt a` | on scalar `u32` or `u64`: one-bit count, leading zeros, trailing zeros (zero has no one bits and `w` leading and trailing zeros) |
+| `popcount a`, `lzcnt a`, `tzcnt a` | on any unsigned integer, with a result of the same type: one-bit count, leading zeros, trailing zeros (zero has no one bits and `w` leading and trailing zeros) |
 | `eq ne lt le gt ge` | scalar comparison (`bool`), signed or unsigned by type |
 | `mul.wide a b` | exact `u64 × u64 → u128` or `i64 × i64 → i128` |
 | `clmul a b` | carryless product `u64 × u64 → u128` (XOR of `a × 2^i` over set bits `i` of `b`, `< 2^127`) |
