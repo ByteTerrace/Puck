@@ -249,10 +249,10 @@ public sealed partial class Checker {
                     declared.Add(owner.Name, ("an import", owner.Span));
                     module.Imports.Add(owner.Name);
                 }
-                var type = asked is not null ? Asked(s.Nodes[^1]) : s.Nodes.Count > 0 ? Type(s.Nodes[^1]) : Ty.Unknown;
+                var type = asked is not null ? Asked(s.Nodes[^1]) : s.Nodes.Count > 0 ? Stored(s.Nodes[^1]) : Ty.Unknown;
                 if (type is Ty.Owner) {
-                } else if (!type.IsUnknown && type != Ty.Stick) {
-                    Error("T009", s.Nodes[^1].Span, $"an input is a device's record, Stick, or a module to ask, and {type} is neither", Replace(s.Nodes[^1].Span, "Stick"));
+                } else if (!type.IsUnknown && !type.IsSeat) {
+                    Error("T009", s.Nodes[^1].Span, $"an input is what a seat gives, a Stick or places for several, [Stick?; {Ty.MostPlaces}] at most, or a module to ask, and {type} is none of them", Replace(s.Nodes[^1].Span, "Stick"));
                     type = Ty.Unknown;
                 }
                 if (Declare(s.TextOf(n), "an input", n.Span)) {
@@ -491,7 +491,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Whether a name of an enum can hold it, or a <c>T?</c> be it.</summary>
-    static bool Holdable(Ty of) => !of.InPlace && !of.HoldsView && !of.IsPlace && of is not Ty.Maybe && !of.Parts.Any(l => l.IsFloat || l.Kind is Kind.Ptr or Kind.Snorm16);
+    static bool Holdable(Ty of) => !of.InPlace && !of.HoldsView && !of.IsPlace && of is not Ty.Maybe && !of.Parts.Any(l => l.IsFloat || l.Kind is Kind.Ptr);
 
     /// <summary>A name with what it holds, <c>deck(u8 in 0..4 = 1)</c>: one value of a kind that state can have.</summary>
     Ty.Value Holding(Ty.Value value, Syntax v, Syntax typed, string name) {
