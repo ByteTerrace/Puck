@@ -6,33 +6,31 @@ using Puck.Pir;
 
 namespace Puck.Compiler;
 
-/// <summary>
-/// What was made and what was found right lies on disk too, each thing under the key of all that it comes from, so a new process begins where another
-/// ended. Nobody needs it: what is not there, cannot be read or is damaged is made from the source again, and the author hears nothing of it.
-/// </summary>
+/// <summary>On-disk content-addressed cache of compiled artifacts and passing example results.</summary>
+/// <remarks>Missing, unreadable, or corrupted entries are silently recomputed from source.</remarks>
 public sealed class Shelf(string directory) {
-    /// <summary>Where it holds more than this, what was used longest ago goes until half of it is left. Each build of the compiler begins anew, so most of it is never asked for again.</summary>
+    /// <summary>Maximum cache size in bytes (256 MiB); evicts least-recently-used files down to half when exceeded.</summary>
     const long Most = 256L << 20;
 
     readonly List<(string File, Func<byte[]> Bytes)> waiting = [];
 
-    /// <summary>The one of the checkout that this compiler, or who runs it, stands in, or else of the output's directory.</summary>
+    /// <summary>Returns the shelf under <c>out/kept</c> in the repository checkout, or <paramref name="output"/> otherwise.</summary>
     public static Shelf Of(string output) => new(Path.Combine((Programs.Home() ?? Programs.Home(AppContext.BaseDirectory)) is { } home ? Path.Combine(home, "out") : output, "kept"));
 
-    // The compiler is in the name, so another finds nothing of this one's, and no key says which it is.
+    // Include CompilerIdentity.Running in the filename so different compiler builds never collide.
     string FileOf(string kind, Digest key) => Path.Combine(directory, Hash.Tagged("puck.kept.v1", new ByteWriter().D(CompilerIdentity.Running).D(key).Str(kind).ToArray()).ToString());
 
-    // The name is in it too: the bytes of another file are as wrong here as broken ones.
+    // Bind the filename into the checksum so swapped cache files fail verification.
     static Digest Seal(string file, ReadOnlySpan<byte> bytes) => Digest.Of(new ByteWriter().Str(Path.GetFileName(file)).Bytes(bytes).ToArray());
 
-    /// <summary>What lies under a key, or null.</summary>
+    /// <summary>Returns cached bytes for <paramref name="kind"/> and <paramref name="key"/>, or null on miss or error.</summary>
     public byte[]? Take(string kind, Digest key) {
         var file = FileOf(kind, key);
         try {
             if (!File.Exists(file) || File.ReadAllBytes(file) is not { Length: >= Digest.Size } bytes || Seal(file, bytes.AsSpan(Digest.Size)) != new Digest(bytes.AsSpan(0, Digest.Size))) {
                 return null;
             }
-            // When it was used last is known to a day.
+            // Update last-write timestamp at most once per day for LRU eviction.
             if (File.GetLastWriteTimeUtc(file) is var used && used < DateTime.UtcNow.AddDays(-1)) {
                 File.SetLastWriteTimeUtc(file, DateTime.UtcNow);
             }
@@ -42,10 +40,10 @@ public sealed class Shelf(string directory) {
         }
     }
 
-    /// <summary>Puts something under its key, when <see cref="Write"/> comes.</summary>
+    /// <summary>Queues <paramref name="bytes"/> to be persisted when <see cref="Write"/> is called.</summary>
     public void Keep(string kind, Digest key, Func<byte[]> bytes) => waiting.Add((FileOf(kind, key), bytes));
 
-    /// <summary>Writes what is to be kept. It comes last, so that nobody waits for it.</summary>
+    /// <summary>Flushes all queued cache entries to disk and trims if over <see cref="Most"/>.</summary>
     public void Write() {
         foreach (var (file, make) in waiting) {
             var bytes = make();
@@ -53,7 +51,7 @@ public sealed class Shelf(string directory) {
                 Directory.CreateDirectory(directory);
                 Files.Whole(file, new ByteWriter().D(Seal(file, bytes)).Bytes(bytes).ToArray());
             } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-                // The disk is full or closed to us, or another process reads the same file now.
+                // Best-effort write: ignore full disk, denied access, or concurrent readers.
             }
         }
         if (waiting.Count > 0) {
@@ -74,11 +72,11 @@ public sealed class Shelf(string directory) {
                 f.Delete();
             }
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-            // Another process trims it, or uses it now.
+            // Ignore concurrent trimming or locked files.
         }
     }
 
-    /// <summary>The compiler's identity, which takes a while to find.</summary>
+    /// <summary>Gets the cached deterministic compiler identity digest.</summary>
     public Digest Compiler => compiler ??= Take("identity", default) is { } kept ? new Digest(kept) : Found();
     Digest? compiler;
     Digest Found() {
@@ -86,14 +84,14 @@ public sealed class Shelf(string directory) {
         return CompilerIdentity.Own;
     }
 
-    /// <summary>The key of sources as they stand, for what is said or made of all of them together. The names of the standard modules belong to it: they are known without an import.</summary>
+    /// <summary>Computes a combined key for <paramref name="sources"/>, including standard-library module names.</summary>
     public static Digest Of(IReadOnlyList<Source> sources) {
         var all = new ByteWriter().Each(Programs.StandardNames, static (w, name) => w.Str(name));
         foreach (var s in sources) all.Str(s.Path).U8(s.Standard ? 1 : 0).D(Digest.Of(MemoryMarshal.AsBytes(s.Text.AsSpan())));
         return Digest.Of(all.ToArray());
     }
 
-    /// <summary>What <paramref name="make"/> makes of these sources, whole: for a program that is run far more often than changed.</summary>
+    /// <summary>Returns cached multi-part output for <paramref name="sources"/>, or invokes <paramref name="make"/> and queues it for caching.</summary>
     public byte[][] Whole(string name, IReadOnlyList<Source> sources, Func<IEnumerable<byte[]>> make) {
         var key = Of(sources);
         if (Take(name, key) is { } kept) {
@@ -106,11 +104,11 @@ public sealed class Shelf(string directory) {
     }
 }
 
-/// <summary>The bytes of what is kept. They are the compiler's own, and another compiler never reads them.</summary>
+/// <summary>Binary serialization helpers for cached <see cref="Shelf"/> records (internal to one compiler build).</summary>
 static class Records {
     public delegate T Read<T>(ref ByteReader r);
 
-    public static ByteReader Reader(byte[] bytes) => new(bytes, "PLN99", "what was kept");
+    public static ByteReader Reader(byte[] bytes) => new(bytes, "PLN99", "cached record");
 
     public static ByteWriter Part(this ByteWriter w, ReadOnlySpan<byte> bytes) => w.U32(bytes.Length).Bytes(bytes);
     public static ReadOnlySpan<byte> Part(this ref ByteReader r) => r.Bytes(r.I32("length"), "part");
@@ -137,10 +135,7 @@ static class Records {
     static ByteWriter Type(this ByteWriter w, PType t) => w.U8((int)t.Kind).U8(t.Lanes);
     static PType Type(this ref ByteReader r) => new((Kind)r.U8("kind"), r.U8("lanes"));
 
-    /// <summary>
-    /// A module's product: what its check asked and what its code calls, which are asked again first, and then all that others read of it. Its machine
-    /// code lies under its own key, its PIR is text that is read when somebody wants it, and the checked module is none of it: who wants that checks it.
-    /// </summary>
+    /// <summary>Serializes a <see cref="ModuleProduct"/> with its recorded dependency queries; machine code and symbols are stored or rebuilt separately.</summary>
     public static byte[] Of(ModuleProduct p) => new ByteWriter().Questions(p.Asked).Questions(p.Calls)
         .Text(p.Name).Part(p.Interface.Encode()).D(p.Image).Part(p.State.Encode()).U32(p.Tick).U32(p.Migrate).U32(p.Begin)
         .Each(p.Passes, static (w, x) => w.Text(x.Name).U8(x.Clear is null ? 0 : 1).Each(x.Clear ?? [], static (w, c) => w.F32(c)).U8(x.Depth ? 1 : 0).U32((uint)x.Blend)
@@ -149,7 +144,7 @@ static class Records {
         .Each(p.Shaders, static (w, x) => w.D(x.Key).Part(x.Value)).Each(p.Bodies, static (w, x) => w.Text(x.Key).D(x.Value)).Each(p.Bytes, static (w, x) => w.D(x.Key).Part(x.Value))
         .Maybe(p.Implements).Each(p.Takes, static (w, x) => w.Text(x)).U8(p.Travels ? 1 : 0).Text(Printer.Print(p.Pir!)).ToArray();
 
-    /// <summary>The same read, or null where a question has another answer now.</summary>
+    /// <summary>Deserializes a cached <see cref="ModuleProduct"/>, or returns null if <paramref name="holds"/> rejects its recorded queries.</summary>
     public static ModuleProduct? Product(byte[] bytes, Func<IReadOnlyList<(string, Digest)>, bool> holds) {
         var r = Reader(bytes);
         var (asked, calls) = (r.Questions(), r.Questions());
@@ -159,7 +154,7 @@ static class Records {
         var p = new ModuleProduct(r.Text(), ModuleInterface.Decode(r.Part()), r.D("image"), LayoutDescriptor.Decode(r.Part()), r.U32("tick"), 0, Seq<PassProduct>.Empty, Seq<string>.Empty) {
             Asked = asked, Calls = calls, Migrate = r.U32("migrate"), Begin = r.U32("begin"),
             Passes = r.Each(static (ref ByteReader r) => {
-                var (name, clears, clear) = (r.Text(), r.U8("whether it clears") != 0, r.Each(static (ref ByteReader r) => r.F32("colour")));
+                var (name, clears, clear) = (r.Text(), r.U8("clear color flag") != 0, r.Each(static (ref ByteReader r) => r.F32("colour")));
                 return new PassProduct(name, clears ? clear : null, r.U8("depth") != 0, (Blend)r.U32("blend"),
                     r.Each(static (ref ByteReader r) => (r.I32("input"), r.I32("field"), r.I32("offset"), r.I32("size"))), r.I32("size"), r.U32("vertices"), r.U32("instances"), r.D("vertex"), r.D("fragment"));
             }),
@@ -172,7 +167,7 @@ static class Records {
         return p with { LatePir = () => Pir.Parser.Parse(Encoding.UTF8.GetString(pir)), LateCode = p.Image.IsZero ? null : () => Pkm.Decode(p.Bytes[p.Image]) };
     }
 
-    /// <summary>Machine code. Which line each part of it came from is not here: only <c>ask</c> says that, which makes it itself.</summary>
+    /// <summary>Serializes assembled <see cref="MachineCode"/> without source-line mappings (used only by <c>ask</c>).</summary>
     public static byte[] Of(MachineCode c) {
         var externals = c.Imports.Concat(c.Functions.SelectMany(f => f.Outside.Keys)).Distinct().ToList();
         return new ByteWriter().Part(c.Text).Part(c.Tables)
@@ -190,7 +185,7 @@ static class Records {
         var externals = r.Each(static (ref ByteReader r) => new External(r.Text(), (Convention)r.U8("convention"), r.Text(), r.Text(), r.Maybe(), r.Each(static (ref ByteReader r) => r.Type()), r.Each(static (ref ByteReader r) => r.Type()),
             r.U8("variadic") != 0, (Effect)r.U8("effect")));
         var functions = r.Each((ref ByteReader r) => {
-            var (name, offset, size, unwinds, unwind) = (r.Text(), r.I32("offset"), r.I32("size"), r.U8("whether it unwinds") != 0, r.Part().ToArray());
+            var (name, offset, size, unwinds, unwind) = (r.Text(), r.I32("offset"), r.I32("size"), r.U8("unwind flag") != 0, r.Part().ToArray());
             return new PlacedFunction(name, offset, size, unwinds ? unwind : null, r.U64("stack"), r.Each(static (ref ByteReader r) => r.I32("epilogue"))) {
                 Outside = r.Each((ref ByteReader r) => (externals[r.I32("external")], r.U64("stack"))).ToDictionary(), Loops = r.Each(static (ref ByteReader r) => (r.I32("at"), r.U64("turns"))),
             };

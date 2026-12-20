@@ -2,28 +2,24 @@ using Puck.Formats;
 
 namespace Puck.Compiler;
 
-/// <summary>A composed world: its plan, the bytes of what the composer itself made, and the layouts the plan names.</summary>
+/// <summary>Composed world plan, generated binary artifacts, and referenced layout descriptors.</summary>
 public sealed record WorldProduct(string World, Plan Plan, FrameProgram? Frame, IReadOnlyDictionary<Digest, byte[]> Bytes, IReadOnlyDictionary<Digest, LayoutDescriptor> Layouts) {
-    /// <summary>What a migration from each predecessor drops, for the switch's report (spec/layout.md §7).</summary>
+    /// <summary>State items dropped when migrating from each predecessor plan (<c>spec/layout.md §7</c>).</summary>
     public IReadOnlyList<string> Dropped { get; init; } = [];
-    /// <summary>The module of each instance by its key, where that is known: a plan names images and no modules.</summary>
+    /// <summary>Module name for each instance key when known (plans store image hashes, not module names).</summary>
     public IReadOnlyDictionary<string, string> Modules { get; init; } = new Dictionary<string, string>();
-    /// <summary>The time of a tick, in picoseconds, of each instance whose module asks for numbers: it is another for other numbers.</summary>
+    /// <summary>Estimated tick duration in picoseconds for each instance with world-supplied numeric parameters.</summary>
     public IReadOnlyList<(string Key, string Module, ulong Time)> Ticks { get; init; } = [];
-    public LayoutDescriptor Layout(Digest hash) => Layouts.TryGetValue(hash, out var d) ? d : throw new KeyNotFoundException($"the plan of '{World}' names no layout {hash}");
+    public LayoutDescriptor Layout(Digest hash) => Layouts.TryGetValue(hash, out var d) ? d : throw new KeyNotFoundException($"Plan for world '{World}' does not reference layout {hash}");
 }
 
-/// <summary>
-/// The composer (spec/plan.md): a world and the products it instances to one plan. It reads interfaces, layouts and
-/// costs, derives each predecessor's migration, proves the memory budget, and refuses before anything is published.
-/// </summary>
+/// <summary>Composes a world and its compiled modules into a plan (<c>spec/plan.md</c>).</summary>
+/// <remarks>Derives migrations from predecessor plans, checks memory budgets, and rejects invalid plans before publication.</remarks>
 public static class Composer {
-    /// <summary>
-    /// Composes a world, or reports why not. <paramref name="predecessors"/> are the plans it may be switched from; the
-    /// running one is enough.
-    /// </summary>
-    /// <param name="made">The module as each instance has it, by its key, with the numbers that the world gives it.</param>
-    /// <param name="cuts">Whether a switch cuts what is smaller now, as where authors play their own world.</param>
+    /// <summary>Composes a world plan, or returns null after recording diagnostics.</summary>
+    /// <param name="predecessors">Prior plans eligible for migration (typically the running plan).</param>
+    /// <param name="made">Per-instance compiled modules specialized with world-supplied numeric parameters.</param>
+    /// <param name="cuts">Whether migrations may drop narrowed fields, as allowed during local authoring.</param>
     public static WorldProduct? Compose(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyDictionary<string, ModuleProduct> made, IReadOnlyList<WorldProduct> predecessors, Diagnostics diagnostics, bool cuts = false) {
         var composed = Make(world, modules, made, predecessors, diagnostics, cuts);
         if (composed is null) return null;
@@ -47,7 +43,7 @@ public static class Composer {
 
     static uint Align(uint x, uint a) => (x + a - 1) / a * a;
 
-    /// <summary>The world block (spec/layout.md §6): the seats, then the ports, each sorted by key.</summary>
+    /// <summary>Builds the world arena block (<c>spec/layout.md §6</c>): seats, then ports, each sorted by name.</summary>
     static (LayoutDescriptor Layout, List<SeatSymbol> Seats, List<PortSymbol> Ports) WorldBlock(WorldSymbol w) {
         var seats = w.Seats.OrderBy(s => s.Name, StringComparer.Ordinal).ToList();
         var ports = w.Ports.OrderBy(p => p.Name, StringComparer.Ordinal).ToList();
@@ -73,9 +69,9 @@ public static class Composer {
         };
         if (world.Node is { } owner && world.Instances.FirstOrDefault(i => i.Key == owner.Entry) is { } entry
             && modules[entry.Module].State.Root.Fields.FirstOrDefault(f => f.Key == "worlds")?.Type is ArrayType table && table.Count != owner.Worlds) {
-            // The plan's limit and the table it admits worlds to are one number, said where each is read.
+            // Keep the plan's world limit synchronized with the entry module's `worlds` array capacity.
             var limit = world.Syntax.All(SyntaxKind.Limit).First(l => Checker.NameOf(l, 0) == "worlds").Token(TokenKind.Number)!.Value;
-            diagnostics.Add("W011", world.Source, limit.Span, $"'worlds' is {owner.Worlds}, and the world table in {entry.Module}'s state holds {table.Count}; make them one number", new Edit(limit.Span, $"{table.Count}"));
+            diagnostics.Add("W011", world.Source, limit.Span, new($"`worlds` limit ({owner.Worlds}) does not match `{entry.Module}` state array length ({table.Count})") { Help = $"Set `worlds {table.Count}` or resize the `worlds` array in `{entry.Module}`." }, new Edit(limit.Span, $"{table.Count}"));
             return null;
         }
         var root = world.Node is null ? null : modules[world.Instances.Single(i => i.Key == world.Node.Entry).Module];
@@ -88,24 +84,21 @@ public static class Composer {
         var code = new List<CodeEntry>();
         foreach (var i in world.Instances) {
             if (Denied(modules[i.Module]) is { } raw) {
-                diagnostics.Add("W013", world.Source, i.Span, root is null
-                    ? $"'{raw}' is raw; worlds have no bare addresses, use views instead"
-                    : $"'{raw}' is raw; name it in the takes list of '{root.Name}' or use views");
+                diagnostics.Add("W013", world.Source, i.Span, new(root is null ? $"World cannot use raw module `{raw}`" : $"Node entry `{root.Name}` does not allow raw module `{raw}`") { Help = root is null ? "Use views instead of raw pointers." : $"Add `{raw}` to the `takes` list of `{root.Name}`, or use views instead." });
                 return null;
             }
             if (Native(modules[i.Module], modules) is { } native) {
                 var placed = WorldSymbol.Placed(world.Syntax).First(n => Checker.NameOf(n, 0) == i.Key);
-                diagnostics.Add("W008", world.Source, i.Span, $"'{native}' imports from the OS, which only a program does; {(world.Node is null ? "a world's modules reach it through the node" : "a node finds each function with host.sym")}", new Edit(placed.Span, ""));
+                diagnostics.Add("W008", world.Source, i.Span, new($"Module `{native}` imports OS libraries directly, which is allowed only in executables") { Note = world.Node is null ? "World modules access host services through the node." : "Node modules resolve OS functions via `host.sym`." }, new Edit(placed.Span, "", Trust: Trust.Placeholder));
                 return null;
             }
             if (world.Node is not null && modules[i.Module].Passes.Count > 0) {
                 var placed = WorldSymbol.Placed(world.Syntax).First(n => Checker.NameOf(n, 0) == i.Key);
-                diagnostics.Add("W010", world.Source, i.Span, $"'{i.Module}' has a pass, which only a world's frame draws; instance it in a world", new Edit(placed.Span, "", Trust: Trust.Placeholder));
+                diagnostics.Add("W010", world.Source, i.Span, new($"Module `{i.Module}` defines a graphics pass, which is allowed only in a world") { Help = "Instantiate this module in a `world` instead of a `node`." }, new Edit(placed.Span, "", Trust: Trust.Placeholder));
                 return null;
             }
         }
-        // An import of a declared interface binds to the one implementation the plan instances (spec/plan.md §1), never to
-        // whichever implementer the session compiled first; a plain module import binds to that module.
+        // Bind declared-interface imports to the sole implementation instantiated by this plan (spec/plan.md §1).
         var declared = modules.Values.Where(m => m.Implements is not null).GroupBy(m => m.Interface.BindingHash).ToDictionary(g => g.Key, g => g.ToList());
         var instanced = world.Instances.Select(i => modules[i.Module]).Where(m => m.Implements is not null).DistinctBy(m => m.Name).GroupBy(m => m.Interface.BindingHash).ToDictionary(g => g.Key, g => g.ToList());
         var unbound = false;
@@ -123,21 +116,21 @@ public static class Composer {
                 var brace = world.Syntax.Token(TokenKind.OpenBrace);
                 var what = world.Node is null ? "world" : "node";
                 diagnostics.Add("W012", world.Source, world.Syntax.Token(TokenKind.Name, 1)?.Span ?? world.Syntax.Span, here.Count == 0
-                    ? $"'{importer.Name}' imports the interface {name}, and this {what} instances none of its implementations ({string.Join(", ", implementers.Select(x => x.Name))}); instance the one for its platform"
-                    : $"this {what} instances {string.Join(" and ", here.Select(x => x.Name))}, two implementations of {name}, so '{importer.Name}' would bind to either; instance one",
+                    ? new($"No implementation of interface `{name}` instantiated in this {what}") { Note = $"Module `{importer.Name}` imports `{name}` (available: {string.Join(", ", implementers.Select(x => $"`{x.Name}`"))}).", Help = "Instantiate the implementation for this platform." }
+                    : new($"Multiple implementations of interface `{name}` instantiated in this {what}") { Places = [(world.Instances.First(i => i.Module == here[1].Name).Span, $"conflicting `{here[1].Name}` instance")], Note = $"Module `{importer.Name}` binds ambiguously between `{here[0].Name}` and `{here[1].Name}`.", Help = $"Keep only one implementation of `{name}`." },
                     here.Count == 0 ? new Edit(Span.At(brace?.End ?? world.Syntax.Span.End), $"\n  {implementers[0].Name}()", Trust: implementers.Count > 1 ? Trust.Suggestion : Trust.Fix)
                         : new Edit(world.Instances.First(i => i.Module == here[1].Name).Span, "", Trust: Trust.Placeholder));
             }
             return here.Count > 0 ? here[0] : implementers[0];
         }
-        // A tick's time and the stack go through what is called, as this plan binds it (spec/budget.md §2).
+        // Aggregate tick time and stack depth across bound callees (spec/budget.md §2).
         ModuleProduct? Bound(ModuleProduct m, Pir.External e) => modules.Values.FirstOrDefault(x => x.Name == e.Library || x.Implements == e.Library) is { } x ? Target(m, x.Interface.BindingHash) : null;
         var timed = new Dictionary<ModuleProduct, Cost>(ReferenceEqualityComparer.Instance);
         Cost Timed(ModuleProduct m) => timed.TryGetValue(m, out var cost) ? cost : timed[m] = new(m.Machine!) { Others = e => Bound(m, e) is { } x ? Timed(x) : null };
         var stacks = new Dictionary<X64.PlacedFunction, ulong>(ReferenceEqualityComparer.Instance);
         ulong Stack(ModuleProduct m, X64.PlacedFunction f) => stacks.TryGetValue(f, out var known) ? known
             : stacks[f] = f.Outside.Select(o => o.Value + (Bound(m, o.Key) is { } x ? Stack(x, x.Machine!.Function(o.Key.Symbol)) : X64.Linker.ForeignStack)).Append(f.Stack).Max();
-        // One mapped binding for each image bound one way: what an image imports comes before it.
+        // Deduplicate image bindings per unique import mapping, placing dependencies before dependents.
         var entered = new Dictionary<ModuleProduct, uint>(ReferenceEqualityComparer.Instance);
         uint Entry(ModuleProduct m) {
             if (entered.TryGetValue(m, out var known)) {
@@ -154,8 +147,8 @@ public static class Composer {
             return entered[m] = (uint)at;
         }
         uint Input(string source) => blocks.Skip(1).FirstOrDefault(b => b.Key == source) is { } owner ? owner.Offset : seats.FindIndex(s => s.Name == source) is >= 0 and var i ? (uint)block.Locate($"seat_{seats[i].Name}").Offset
-            : (uint)block.Locate($"port_{source}/record").Offset;  // a sampled read points at the record (spec/plan.md §3)
-        var end = Math.Max((uint)block.Size, 1);  // an instance never shares the world block's offset, even when that block is empty
+            : (uint)block.Locate($"port_{source}/record").Offset;  // Sampled port reads point at the record field (spec/plan.md §3).
+        var end = Math.Max((uint)block.Size, 1);  // Keep instance offsets distinct from the world block even when empty.
         foreach (var i in world.Instances) {
             var m = made[i.Key];
             foreach (var (hash, b) in m.Bytes) {
@@ -166,13 +159,13 @@ public static class Composer {
             end = offset + (uint)m.State.Size;
         }
         if (world.Node is not null && world.Instances.FirstOrDefault(i => modules[i.Module].Begin != Block.None) is { } begun) {
-            diagnostics.Add("W010", world.Source, begun.Span, $"'{begun.Module}' has a begin, which only a world gives; instance it in a world", new Edit(begun.Span, "", Trust: Trust.Placeholder));
+            diagnostics.Add("W010", world.Source, begun.Span, new($"Module `{begun.Module}` defines a `begin` block, which is allowed only in a world") { Help = "Instantiate this module in a `world` instead of a `node`." }, new Edit(begun.Span, "", Trust: Trust.Placeholder));
             return null;
         }
         if (unbound) {
             return null;
         }
-        // The world's block is the order of time (spec/plan.md §4).
+        // Instance declaration order defines tick execution order (spec/plan.md §4).
         var schedule = Enumerable.Range(1, blocks.Count - 1).Select(i => (uint)i).ToArray();
         var (frame, present, presentSize) = Frame(world, modules, made, blocks);
         if (frame is not null) {
@@ -218,7 +211,7 @@ public static class Composer {
             return null;
         }
         plan = plan with { Migrations = migrations.OrderBy(m => m.From.ToString(), StringComparer.Ordinal).ToArray() };
-        // A node's memory is its arena and its pools, which it declares whole (spec/budget.md §5): it has no need to derive.
+        // Nodes declare fixed pools upfront (spec/budget.md §5), so no derived CPU/GPU need is computed.
         plan = node is not null ? plan : plan with { Budget = plan.Budget with { CpuNeed = Budgets.CpuNeed(plan, predecessors.Select(p => p.Plan), d => all[d]), GpuNeed = Budgets.GpuNeed(plan) } };
         bytes[plan.Hash] = plan.Encode();
         return new WorldProduct(world.Name, plan, frame, bytes, layouts) {
@@ -227,16 +220,13 @@ public static class Composer {
         };
     }
 
-    /// <summary>The module, among these and those they call, that has no image because it imports from the OS. One whose types or constants alone are used is in no image.</summary>
+    /// <summary>Returns the first reachable module that imports OS libraries directly (no image). Type-only imports are excluded.</summary>
     static string? Native(ModuleProduct m, IReadOnlyDictionary<string, ModuleProduct> modules) =>
         m.Code is null ? m.Name : m.Pir!.Externals.Select(e => e.Library).Distinct().Where(modules.ContainsKey).Select(i => Native(modules[i], modules)).FirstOrDefault(n => n is not null);
 
-    // ---- the frame
+    // ---- frame program
 
-    /// <summary>
-    /// One frame program from every instance's pass, in instance order, and the present fields its <c>shown</c> values
-    /// name (spec/plan.md §5). A world without a pass has none.
-    /// </summary>
+    /// <summary>Builds one frame program and its presentation copies across all instances in declaration order (<c>spec/plan.md §5</c>).</summary>
     static (FrameProgram? Frame, Seq<Copy> Present, uint Size) Frame(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyDictionary<string, ModuleProduct> made, List<Block> blocks) {
         var present = new List<Copy>();
         var passes = new List<FramePass>();
@@ -244,7 +234,7 @@ public static class Composer {
         var end = 0u;
         for (var b = 1; b < blocks.Count; b++) {
             var m = made[world.Instances[b - 1].Key];
-            // A field of the module's own block, or of the one that an input is bound to.
+            // Offset within the module's own state block or its bound owner input's block.
             uint At(int input, int field) => (input < 0 ? blocks[b].Offset : blocks[b].Reads[input])
                 + (uint)Measure.Struct((input < 0 ? m : modules[((Ty.Owner)m.Interface.Inputs[input].Type).Module]).State.Root, LayoutRule.State).Offsets[field];
             foreach (var pass in m.Passes) {
@@ -252,23 +242,20 @@ public static class Composer {
                 present.AddRange(pass.Fields.Select(f => new Copy(At(f.Input, f.Field), from + (uint)f.Offset, (uint)f.Size)));
                 end = pass.Size > 0 ? from + (uint)pass.Size : end;
                 if (clear is null && pass.Clear is { } colour) {
-                    clear = colour;                // the first that there is; the others draw over what is there
+                    clear = colour;                // Use the first clear color declared; subsequent passes draw over it.
                 }
                 passes.Add(new FramePass(pass.Vertex, pass.Fragment, pass.Vertices, pass.Instances, pass.Size > 0 ? from : FramePass.Nothing) { Depth = pass.Depth, Blend = pass.Blend });
             }
         }
-        // Where no pass clears, the screen begins black.
+        // Default to opaque black when no pass specifies a clear color.
         var frame = passes.Count == 0 ? null : new FrameProgram(clear ?? new float[] { 0, 0, 0, 1 }, passes.ToArray());
         frame?.Validate(end);
         return (frame, present.ToArray(), end);
     }
 
-    // ---- refusals, pointed at the source
+    // ---- source locations for migration refusals
 
-    /// <summary>
-    /// Where a refused path leads (spec/layout.md §5): the declaration that holds its last name, in whichever module has it,
-    /// the item of that name there, and what the layout that runs has for the declaration and for the name.
-    /// </summary>
+    /// <summary>Resolves a rejected layout path (<c>spec/layout.md §5</c>) to its owning module, declaration, syntax item, and prior types.</summary>
     static (ModuleSymbol Module, Syntax Holder, Syntax? Item, LType? Held, LType? Was)? Declared(string[] path, ModuleSymbol module, IReadOnlyDictionary<string, ModuleProduct> modules, StructType running) {
         static string? Key(Syntax item) => Checker.NameOf(item, item.Kind == SyntaxKind.Retired ? 1 : 0);
         if (module.Syntax.Child(SyntaxKind.State) is not { } holder) {
@@ -278,7 +265,7 @@ public static class Composer {
         Ty? type = null;
         for (var i = 1; ; i++) {
             var item = holder.Nodes.Where(n => n.Kind is SyntaxKind.Field or SyntaxKind.Member or SyntaxKind.EnumValue or SyntaxKind.Retired && Key(n) == path[i]).Select(n => (Syntax?)n).FirstOrDefault();
-            // The running layout may have had the name before a rename.
+            // Match predecessor fields under any name listed in a `from` lineage clause.
             string[] names = [path[i], .. item?.Child(SyntaxKind.Lineage)?.All(SyntaxKind.Name).Select(n => n.Text) ?? []];
             var held = was;
             was = was switch { StructType st => st.Fields.FirstOrDefault(f => names.Contains(f.Key))?.Type, EnumType e => e.Values.FirstOrDefault(v => names.Contains(v.Key))?.Of, _ => null };
@@ -300,12 +287,7 @@ public static class Composer {
         }
     }
 
-    /// <summary>
-    /// A layout change the deriver refuses (spec/layout.md §7), where it was made: in the module's state, or in the struct or
-    /// enum it holds, whichever module declares it. The fix proposes a migration, gives the old type or number back, or
-    /// retires the name. The running plan is untouched.
-    /// </summary>
-    /// <summary>The edit that says what becomes of what a name held (spec/layout.md §7), by what the refusal's key asks for: a beginning, another name, or an earlier name with or without brackets.</summary>
+    /// <summary>Builds the edit for an enum variant payload transition (<c>spec/layout.md §7</c>): default value, <c>from</c> clause, or empty-parentheses marker.</summary>
     static Edit Holds(Syntax name, string key) {
         if (key == "=" && name.Nodes[0] is var type) {
             return new Edit(Span.At(type.Span.End), $" = {(type.Text is [>= 'A' and <= 'Z', ..] ? $"{type.Text}()" : "0")}", Trust: Trust.Placeholder);
@@ -319,14 +301,14 @@ public static class Composer {
         return key.EndsWith(')') ? new Edit(Span.At(there.Span.End), "()") : new Edit(new Span(there.Span.End, there.Span.End + name.Tree.Source.Text.AsSpan(there.Span.End).IndexOf(')') + 1), "");
     }
 
-    /// <summary>One more earlier name behind what has some or none.</summary>
+    /// <summary>Appends an earlier name to an item's <c>from</c> lineage clause.</summary>
     static Edit Earlier(Syntax item, string name) => item.Child(SyntaxKind.Lineage) is { } lineage ? new(Span.At(lineage.Span.End), $", {name}") : new(Span.At(item.Span.End), $" from {name}");
 
     static IEnumerable<Syntax> Names(Syntax s) => s.Kind == SyntaxKind.Name ? [s] : s.Nodes.SelectMany(Names);
 
     static string Free(string name, IEnumerable<string> taken) => Enumerable.Range(2, 1000).Select(n => $"{name}{n}").First(n => !taken.Contains(n));
 
-    /// <summary>Another name for a field, a member or an enum's name, where it is declared and wherever its module says it.</summary>
+    /// <summary>Returns edits renaming a field, member, or enum variant and all references within its module.</summary>
     static IEnumerable<Edit> Another(ModuleSymbol module, Syntax holder, Syntax item) {
         var (name, at) = (Checker.NameOf(item, 0)!, item.Token(TokenKind.Name)!.Value.Span);
         var of = holder.Kind == SyntaxKind.State ? "state" : holder.TextOf(holder.Declared!.Value);
@@ -334,6 +316,7 @@ public static class Composer {
         return module.References.Where(r => r.Module.Length == 0 && r.Name == of && r.Member == name).Select(r => r.At).Prepend(at).Distinct().Select(a => new Edit(a, fresh));
     }
 
+    /// <summary>Reports a layout migration error (<c>spec/layout.md §7</c>) at the offending declaration without modifying the running plan.</summary>
     static void Refused(Refusal r, WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct old, Diagnostics diagnostics) {
         var path = r.Path?.Split('/') ?? [];
         var instance = world.Instances.FirstOrDefault(i => path.Length > 0 && i.Key == path[0]);
@@ -344,7 +327,7 @@ public static class Composer {
         if (path.Length == 1 && r.Key is { } earlier) {
             var node = WorldSymbol.Placed(world.Syntax).First(i => Checker.NameOf(i, 0) == instance.Key);
             if (WorldSymbol.Placed(world.Syntax).Where(i => Checker.NameOf(i, 0) == earlier).Select(i => (Syntax?)i).FirstOrDefault() is { } late) {
-                // What asks the new one says its new name, too.
+                // Update references to the renamed instance key as well.
                 var asks = WorldSymbol.Placed(world.Syntax).SelectMany(i => i.Nodes).Where(n => n.Kind != SyntaxKind.Lineage).SelectMany(Names).Where(n => n.Text == earlier).Select(n => n.Span);
                 diagnostics.Add(r.Code, world.Source, late.Token(TokenKind.Name, 0)!.Value.Span, r.Text, [Earlier(node, earlier), .. asks.Prepend(late.Token(TokenKind.Name, 0)!.Value.Span).Distinct().Select(a => new Edit(a, Free(earlier, world.Instances.Select(i => i.Key))))]);
                 return;
@@ -378,7 +361,7 @@ public static class Composer {
             return;
         }
         if (at.Held is EnumType { Set: false } had) {
-            // The one new name is most likely the old one's; of several, or of none, the author says which.
+            // Suggest the sole newly added variant; otherwise leave the choice as a suggestion.
             static IEnumerable<string> Before(Syntax v) => v.Child(SyntaxKind.Lineage)?.All(SyntaxKind.Name).Select(n => n.Text) ?? [];
             var names = at.Holder.All(SyntaxKind.EnumValue).ToList();
             var fresh = names.Where(v => !had.Values.Any(o => o.Key == Checker.NameOf(v, 0) || Before(v).Contains(o.Key))).ToList();
@@ -387,7 +370,7 @@ public static class Composer {
                 new Edit(Span.At(heir.Span.End), $"{(Before(heir).Any() ? "," : " from")} {r.Key}", Trust: at.Item is null && fresh.Count != 1 ? Trust.Suggestion : Trust.Fix));
             return;
         }
-        // A name that vanished is retired; a lineage that was cut is given back.
+        // Retire removed names, or restore a dropped `from` lineage entry.
         var name = r.Key ?? path[^1];
         if (at.Item is { } kept && (kept.Kind != SyntaxKind.Retired || at.Held is EnumType)) {
             var lineage = kept.Child(SyntaxKind.Lineage);
@@ -399,10 +382,7 @@ public static class Composer {
             new Edit(Span.At(at.Holder.Span.End - 1), $"  retired {name}{numbered}\n"));
     }
 
-    /// <summary>
-    /// Refuses an edit that takes one instance out and puts another of its module in: a new name would lose its state unsaid. One whose module is
-    /// gone too counts where its state has the same layout, for then the module has a new name.
-    /// </summary>
+    /// <summary>Rejects removing an instance while adding another of the same module (or same state layout if the old module vanished) without <c>from</c>.</summary>
     static bool Replaced(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, List<Block> blocks, WorldProduct old, Diagnostics diagnostics) {
         bool Same(Block was, Block now) => now.Key == was.Key || now.Was.Contains(was.Key);
         var gone = old.Plan.Blocks.Skip(1).Where(o => !blocks.Any(b => Same(o, b))).ToList();
@@ -413,8 +393,7 @@ public static class Composer {
                 continue;
             }
             var node = WorldSymbol.Placed(world.Syntax).First(i => Checker.NameOf(i, 0) == instance.Key);
-            diagnostics.Add("LAY07", world.Source, instance.Span, $"'{instance.Key}' is new and '{could[0].Key}' is gone, with all its state; say 'from {could[0].Key}' where it is the same one renamed. "
-                + $"For one that begins anew, save once without '{could[0].Key}' first", new Edit(Span.At(node.Span.End), instance.Was.Count == 0 ? $" from {could[0].Key}" : $", {could[0].Key}", Trust: could.Count > 1 ? Trust.Suggestion : Trust.Fix));
+            diagnostics.Add("LAY07", world.Source, instance.Span, new($"Instance `{instance.Key}` is new while `{could[0].Key}` was removed") { Note = $"Removing `{could[0].Key}` discards its saved state.", Help = $"Add `from {could[0].Key}` if this is a rename; otherwise save once without `{could[0].Key}` first." }, new Edit(Span.At(node.Span.End), instance.Was.Count == 0 ? $" from {could[0].Key}" : $", {could[0].Key}", Trust: could.Count > 1 ? Trust.Suggestion : Trust.Fix));
             gone.Remove(could[0]);
             found = true;
         }

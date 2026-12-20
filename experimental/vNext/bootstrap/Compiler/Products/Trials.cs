@@ -4,18 +4,18 @@ using Puck.Pir;
 
 namespace Puck.Compiler;
 
-/// <summary>What an <c>every</c> is tried with. The edges of each type stand here and nowhere else (spec/lang.md §13).</summary>
+/// <summary>Generates boundary and randomized test inputs for <c>every</c> property tests (<c>spec/lang.md</c>, "Documentation").</summary>
 static class Edges {
-    /// <summary>How many inputs are made, beside all that is known of a single number.</summary>
+    /// <summary>Number of randomized cases generated in addition to exhaustive known boundary values for single scalars.</summary>
     const int Cases = 400;
-    /// <summary>The most elements a view has.</summary>
+    /// <summary>Maximum generated view length in elements.</summary>
     const int Longest = 40;
 
-    /// <summary>One number of an input, or the elements of a view, from where to where it goes, and what is known of it: its edges and the numbers of the code.</summary>
+    /// <summary>Input slot descriptor for one scalar or view element type, with domain bounds and boundary constants.</summary>
     public sealed record Part(PType Type, Range Domain, bool Many, IReadOnlyList<BigInteger> Known) {
-        /// <summary>Whether what is known of it is all that it can be.</summary>
+        /// <summary>Gets whether <see cref="Known"/> exhausts every possible value in <see cref="Domain"/>.</summary>
         public bool Whole => Closed || Known.Count == Domain.High - Domain.Low + 1;
-        /// <summary>Whether nothing but what is known may be tried: an enum's names.</summary>
+        /// <summary>Gets whether sampling is restricted strictly to <see cref="Known"/> (such as enum variants).</summary>
         public bool Closed { get; init; }
     }
 
@@ -30,17 +30,14 @@ static class Edges {
 
     static BigInteger One(PType t) => t.IsFixed ? Fixed.Scale(t.Kind) : 1;
 
-    /// <summary>
-    /// A number's edges: both ends of its type or of its range, zero, one step and one whole to each side, two, three, a half, and the quarter that is a right
-    /// angle of a turn. Of a range that is short, all of it.
-    /// </summary>
+    /// <summary>Returns boundary values for <paramref name="domain"/> (endpoints, 0, ±1, ±2, 3, halves, quarters), or every value if smaller than <see cref="Cases"/>.</summary>
     static IEnumerable<BigInteger> Of(PType t, Range domain) {
         var (low, high, one) = (domain.Low, domain.High, One(t));
         return high - low < Cases ? Enumerable.Range(0, (int)(high - low) + 1).Select(n => low + n)
             : [0, 1, -1, one, -one, 2 * one, 3 * one, one / 2, one / 4, low, low + 1, high, high - 1];
     }
 
-    /// <summary>The parts that inputs of these types are made of, one for each lane, when the code has these numbers.</summary>
+    /// <summary>Flattens parameter types into scalar and view <see cref="Part"/> descriptors enriched with constants from the code.</summary>
     public static List<Part> Parts(IEnumerable<Ty> types, IReadOnlyList<BigInteger> numbers) {
         var parts = new List<Part>();
         void Add(Ty t, IEnumerable<BigInteger> names) {
@@ -65,7 +62,7 @@ static class Edges {
 
     public static int Count(List<Part> parts) => parts is [{ Many: false } only] ? only.Known.Count + (only.Whole ? 0 : Cases) : Cases;
 
-    /// <summary>The input of a number, the same in each run. A single number has all that is known of it first. Others stand near one another, so that they meet.</summary>
+    /// <summary>Generates deterministic test case <paramref name="nth"/>; single-scalar properties test <see cref="Part.Known"/> values first.</summary>
     public static BigInteger[][] Input(List<Part> parts, int nth) {
         if (parts is [{ Many: false } only] && nth < only.Known.Count) {
             return [[only.Known[nth]]];
@@ -87,14 +84,14 @@ static class Edges {
                 4 => (Next(512) - 256) * one / 64,
                 _ => ((((BigInteger)random.Next() << 32 | random.Next()) << 32 | random.Next()) << 32 | random.Next()) * (Next(2) == 0 ? 1 : -1) >> (128 - p.Type.Width + Next(p.Type.Width)),
             };
-            // What lies outside goes round.
+            // Wrap out-of-range random draws back into the declared domain.
             var (low, size) = (p.Domain.Low, p.Domain.High - p.Domain.Low + 1);
             n = n >= low && n <= p.Domain.High ? n : low + ((n - low) % size + size) % size;
             near.Add(n);
             return n;
         }
 
-        // As long as a number of the code, or one beside it. Half of them lie between two numbers of the code that are neighbours, as digits do; others reach further.
+        // Bias view lengths near code constants and half of element draws between adjacent constant values.
         BigInteger[] Elements(Part p) {
             var lengths = p.Known.Where(n => n >= 0 && n < Longest).Append(0).Order().ToList();
             var length = (int)lengths[Next(lengths.Count)];
@@ -108,7 +105,7 @@ static class Edges {
         }
     }
 
-    /// <summary>The same failure with smaller numbers: each in turn as zero, one, a whole or half of it, or one that is known of it, and a view without one of its elements.</summary>
+    /// <summary>Shrinks a failing input toward zero, unit values, known constants, and shorter views while preserving failure.</summary>
     public static BigInteger[][] Smaller(List<Part> parts, BigInteger[][] now, Func<BigInteger[][], bool> fails) {
         bool Less(int at, BigInteger[] with) {
             BigInteger[][] next = [.. now[..at], with, .. now[(at + 1)..]];
@@ -130,7 +127,7 @@ static class Edges {
         return now;
     }
 
-    /// <summary>An input as an author writes it: <c>x = 1, of = Box(least = (0, 0), greatest = (1, 1))</c>.</summary>
+    /// <summary>Formats <paramref name="input"/> as Puck source syntax, such as <c>x = 1, of = Box(least = (0, 0), greatest = (1, 1))</c>.</summary>
     public static string Said(IEnumerable<Variable> of, BigInteger[][] input, Kind? chosen = null) {
         var at = 0;
         string One(PType t) => Literals.Print(t, Literals.Bits(t, input[at++][0]));
@@ -147,27 +144,21 @@ static class Edges {
     }
 }
 
-/// <summary>
-/// Runs examples, and tries each <c>every</c>, in the reference interpreter. What was tried is remembered by the hash of its body (<see cref="Bodies"/>), so that
-/// a save tries what it changed and no more. The same code has the same answer, however many threads look for it.
-/// </summary>
+/// <summary>Executes <c>example</c> and <c>every</c> tests in the reference interpreter, caching results by body hash (<see cref="Bodies"/>).</summary>
 public sealed class Trials {
-    /// <summary>An input for which it does not hold, the line, or why it stopped, and what the report has.</summary>
+    /// <summary>Recorded failure with minimized input, 1-based line within the block, optional fault message, and raw report buffer.</summary>
     sealed record Found(BigInteger[][] Input, int Line, string? Stops, byte[] Report);
 
     readonly Dictionary<Digest, Found?> known = [];
-    /// <summary>
-    /// What each module had to try when it was last looked at: the same while its examples stand as they were checked, which the session asks at their doors,
-    /// and while the functions that they call elsewhere do what they did.
-    /// </summary>
+    /// <summary>Last tested example module, lowered PIR, dependency digest, and root keys per module name.</summary>
     readonly Dictionary<string, (ModuleSymbol Examples, Module Pir, Digest Below, (string Name, Digest Code)[] Roots)> modules = new(StringComparer.Ordinal);
 
-    /// <summary>How many the last round tried.</summary>
+    /// <summary>Gets the number of uncached examples and properties executed in the last run.</summary>
     public int Tried { get; private set; }
 
     public IReadOnlyList<Diagnostic> Try(Compiled c) {
         static Digest Hash(string text) => Digest.Of(System.Text.Encoding.UTF8.GetBytes(text));
-        // What the standard modules promise is tried where they are what is checked, and not again for each world that imports them.
+        // Test standard-library examples only when checking std directly, not for importing worlds.
         var ours = c.Modules.Values.All(m => m.Source!.Standard);
         var all = c.Modules.Values.Where(m => m.Examples is not null && (ours || !m.Source!.Standard)).ToList();
         if (all.Count == 0) {
@@ -181,7 +172,7 @@ public sealed class Trials {
             var below = Hash(string.Join('\n', pir.Externals.Select(Body)));
             if (stands && had.Below == below) return (Module: m, Pir: pir, Below: below, Roots: []);
             var bodies = Bodies.Of(pir, Body);
-            // What an input is made of is said by the types, and a range in one of them is in no code.
+            // Hash parameter types alongside the body because declared ranges affect generated inputs.
             var roots = m.Examples!.Functions.Where(f => f.Name.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal) || f.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal));
             return (Module: m, Pir: pir, Below: below, Roots: roots.Select(f => (Function: f, Pir: pir, Key: Hash($"{bodies[f.Name]} {ModuleInterface.HashOf(f.Parameters.Select(p => p.Type))}"))).ToArray());
         }).ToList();
@@ -192,7 +183,7 @@ public sealed class Trials {
         foreach (var (key, how) in found) known.Add(key, how);
         Tried = found.Count;
         foreach (var l in linked.Where(l => l.Roots.Length > 0)) modules[l.Module.Name] = (l.Module.Examples!, l.Pir, l.Below, [.. l.Roots.Select(r => (r.Function.Name, r.Key))]);
-        // What holds now need not be tried by anyone who meets the same.
+        // Persist passing example results so unchanged modules skip re-execution.
         foreach (var l in linked.Where(l => l.Roots.Length > 0 && l.Roots.All(r => known[r.Key] is null))) l.Module.Held?.Invoke();
         var wrong = new Diagnostics();
         foreach (var m in all) {
@@ -224,7 +215,7 @@ public sealed class Trials {
 
     static void Tell(Diagnostics wrong, FunctionSymbol f, Found found) {
         var (source, begins) = (f.Syntax.Tree.Source, f.Syntax.Tree.Source.Position(f.Syntax.Span.Start).Line);
-        // A line of a loop before the loop, for both may stand in one.
+        // Place loop body statements before the loop header when both share a source line.
         static IEnumerable<Syntax> Lines(Syntax s) => s.Kind == SyntaxKind.For ? [.. s.Nodes[^1].Nodes.SelectMany(Lines), s] : [s];
         var lines = f.Syntax.Child(SyntaxKind.Block)!.Value.Nodes.SelectMany(Lines).ToList();
         var at = lines.Where(s => source.Position(s.Span.Start).Line - begins + 1 == found.Line).Select(s => s.Span).FirstOrDefault(f.Syntax.Span);
@@ -232,19 +223,21 @@ public sealed class Trials {
         UInt128 Bits(int offset) => System.Buffers.Binary.BinaryPrimitives.ReadUInt128LittleEndian(found.Report.AsSpan(offset));
         string Value(PType t, int offset) => t.IsVector ? $"({string.Join(", ", Enumerable.Range(0, t.Lanes).Select(k => Value(t.Element, offset + k * t.Width / 8)))})"
             : Literals.Print(t, Bits(offset) & (UInt128.MaxValue >> (128 - t.Width)));
-        // A let after the line that fails was not reached, and what a loop made is gone behind it.
+        // Include only `let` bindings evaluated before the failing line and still in scope.
         var lets = f.Lets.Select((v, k) => (v, k)).Where(l => l.v.Span.Start < at.Start && lines.All(x => x.Kind != SyntaxKind.For || !Holds(x.Span, l.v.Span) || Holds(x.Span, at))).Select(l => $"{l.v.Name} is {Value(l.v.Type.Held!, ExampleReport.Lets + ExampleReport.Let * l.k)}").ToList();
         if (found.Report[ExampleReport.Type] is not (0 or (byte)Kind.Bool)) {
             var type = PType.Of((Kind)found.Report[ExampleReport.Type]);
             lets.Add($"{Value(type, ExampleReport.Left)} is not {Value(type, ExampleReport.Right)}");
         }
-        var why = found.Stops is { } stops ? $": {stops}" : lets.Count > 0 ? $", where {string.Join(" and ", lets)}" : "";
+        var why = found.Stops is { } stops ? $"Execution stopped: {stops}." : lets.Count > 0 ? $"Observed {string.Join(", ", lets)}." : "";
         var input = Edges.Said(f.Parameters.SkipLast(1), found.Input, f.Chosen?.Kind);
-        var chose = f.Chosen is { } chosen ? $", with {chosen.Name} as {chosen.Kind.Name}" : "";
-        wrong.Add("X004", source, at, input == "" ? $"this does not hold{why}" : $"not for every input{chose}: {input}{why}; to keep it, write every({input}) in the example after it");
+        var chose = f.Chosen is { } chosen ? $" (with `{chosen.Name} = {chosen.Kind.Name}`)" : "";
+        wrong.Add("X004", source, at, input == ""
+            ? new("Example assertion failed") { Note = why.Length > 0 ? why : null }
+            : new($"Property failed for `{input}`{chose}") { Note = why.Length > 0 ? why : null, Help = $"Add `every({input})` to the following `example` block to keep this regression case." });
     }
 
-    /// <summary>One function in an interpreter of its own, which one thread has.</summary>
+    /// <summary>Per-thread interpreter runner for a single example or property function.</summary>
     sealed class Runner {
         const int Base = 4096, Room = 1024, Most = 10_000_000;
         readonly FunctionSymbol f;
@@ -256,7 +249,7 @@ public sealed class Trials {
             interpreter = new Interpreter(code, new byte[ExampleReport.Size + Room * parts.Count(p => p.Many)]) { MemoryBase = Base };
         }
 
-        /// <summary>Whether it fails for an input, and how.</summary>
+        /// <summary>Executes the function on <paramref name="input"/> and returns failure details, or null if it passes.</summary>
         public Found? Fails(BigInteger[][] input) {
             Array.Clear(interpreter.Memory);
             var (args, at) = (new List<BigInteger[]>(), ExampleReport.Size);
@@ -285,7 +278,7 @@ public sealed class Trials {
             return line == 0 && stops is null ? null : new Found(input, line, stops, (byte[])interpreter.Memory.Clone());
         }
 
-        /// <summary>The lanes of each vector together again, as the code takes them.</summary>
+        /// <summary>Reassembles vector lanes from flattened scalar entries.</summary>
         IEnumerable<BigInteger[]> Lanes(List<BigInteger[]> each) {
             var at = 0;
             foreach (var leaf in f.Parameters.SkipLast(1).SelectMany(p => p.Type.Leaves)) {
