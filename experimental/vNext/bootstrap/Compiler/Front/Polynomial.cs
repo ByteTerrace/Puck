@@ -47,7 +47,7 @@ sealed class Polynomial {
 
     /// <summary>The name's place in the list. A part that is no polynomial, such as a minimum, stands for itself as one more name.</summary>
     int? Find(Formula of) {
-        var at = names.FindIndex(n => n.Of.Unit == of.Unit && (of is { Op: Form.Read, Leaf: Read r } && n.Of is { Op: Form.Read, Leaf: Read s } ? r.Place == s.Place : n.Of.SameValue(of)));
+        var at = names.FindIndex(n => n.Of.Unit == of.Unit && (Formula.Reads(of) is { } one && Formula.Reads(n.Of) is { } other ? one == other : n.Of.SameValue(of)));
         if (at >= 0) {
             repeated = true;
             names[at] = names[at] with { Range = names[at].Range.Join(of.Bounds) };
