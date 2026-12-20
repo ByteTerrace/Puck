@@ -50,7 +50,8 @@ fn @paint() -> (float32x4 @location(0)) effect gpu stage fragment push draw {
 }
 ```
 
-One instruction per line; values are `%name`, functions `@name`, comments `#` to end of line. The printer indents two
+One instruction per line; values are `%name`, functions `@name`, comments `#` to end of line. A name that the compiler made of a written one has a
+`'` in it, as `@f'float` and `@t'0`, which no source can write; a dot stands between a module and what it has. The printer indents two
 spaces per region depth with one blank line between top-level items; the parser accepts arbitrary whitespace. Integer
 literals are decimal; fixed and float literals print as the shortest text that round-trips to the exact raw
 value or bits; vectors write `(a, b)`.
@@ -64,7 +65,7 @@ value or bits; vectors write `(a, b)`.
 | `%s, %o = add.carry %a, %b, %c` / `sub.borrow` | `Carry` | `u64` word step with `bool` carry or borrow in and out (§3.5) |
 | `%x = rotl %a, %n`, `rotr %a, %n` | `Binary` | scalar `u32` or `u64` rotated by count of the same type modulo width |
 | `%x = neg %a`, `abs`, `not` | `Unary` | negation, absolute value, bitwise or logical complement |
-| `%x = sqrt %a` | `Unary` | nearest fixed square root with every lane proved nonnegative (`PIR13`), or `float32` square root (GLSL.std.450 Sqrt on the GPU) |
+| `%x = sqrt %a` | `Unary` | nearest fixed square root with every lane proved nonnegative (`PIR13`), nearest integer root of a scalar `u128` held at the largest `i64`, or `float32` square root (GLSL.std.450 Sqrt on the GPU) |
 | `%x = isqrt %a` | `Unary` | floor square root on scalar `u64` |
 | `%x = direction %a` | `Unary` | [unit direction](arithmetic.md#vectors) of a `unit64` vector. Metre vectors use the same raw lanes. |
 | `%x = bswap %a`, `popcount`, `lzcnt`, `tzcnt` | `Unary` | byte swap (`u16`, `u32`, `u64`, and CPU `u32x4` by lane) and bit counts (`u32`, `u64`) (`spec/arithmetic.md` §3) |

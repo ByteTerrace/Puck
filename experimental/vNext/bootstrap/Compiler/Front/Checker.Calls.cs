@@ -47,7 +47,7 @@ public sealed partial class Checker {
             return Filling(s, long_, said.Span, want);
         }
         if (callee.Kind == SyntaxKind.Select) {
-            return MemberCall(s, callee);
+            return MemberCall(s, callee, want);
         }
         if (callee.Kind == SyntaxKind.Invoke) {
             var to = BesideIn(callee);
@@ -59,7 +59,7 @@ public sealed partial class Checker {
             return GenericCall(s, g, want);
         }
         if (functions.TryGetValue(name, out var f)) {
-            return FunctionCall(s, f);
+            return FunctionCall(s, f, want);
         }
         if (externals.TryGetValue(name, out var e)) {
             return ForeignCall(s, e);
@@ -87,6 +87,9 @@ public sealed partial class Checker {
             return ValueOf(e, text, name, s.Span);
         }
         Noted(name, e, text, Uses.Reads);
+        if (where == Where.Shader) {
+            return Bad("E007", s.Span, "a shader asks with match what a name holds, and compares it there", Stand(s.Span, $".{text}"));
+        }
         var args = ArgumentsOf(s);
         if (value.Of is not { } of) {
             return Bad("T039", s.Span, $"'{text}' holds nothing", Replace(s.Span, Text(new Span(s.Span.Start, name.End))));
@@ -208,8 +211,8 @@ public sealed partial class Checker {
         return right;
     }
 
-    Expr FunctionCall(Syntax s, FunctionSymbol f) {
-        f = functions.TryGetValue(f.Name + FunctionSymbol.Float, out var twin) && Floated(s) ? twin : f;
+    Expr FunctionCall(Syntax s, FunctionSymbol f, Ty? want) {
+        f = functions.TryGetValue(f.Name + FunctionSymbol.Float, out var twin) && Floated(s, want, [.. f.Parameters.Select(p => p.Type)], [.. twin.Parameters.Select(p => p.Type)]) ? twin : f;
         if (f.Inbound != Convention.Puck) {
             return Bad("N008", s.Span, $"'{f.Name}' is entered by foreign code, not called; its address is address({f.Name})", Replace(s.Span, $"address({f.Name})"));
         }
@@ -395,7 +398,7 @@ public sealed partial class Checker {
     }
 
     /// <summary><c>Module.function(...)</c> or <c>host.entry(...)</c>.</summary>
-    Expr MemberCall(Syntax s, Syntax callee) {
+    Expr MemberCall(Syntax s, Syntax callee, Ty? want) {
         if (callee.Nodes.Count == 0 || callee.Token(TokenKind.Name) is not { } member) {
             return UnknownValue;
         }
@@ -408,11 +411,11 @@ public sealed partial class Checker {
             if (Imported(left.Text, left.Span, Stand(s.Span, "0")) is not { } import) {
                 return UnknownValue;
             }
-            return Elsewhere(s, callee, member, import, left.Text, null);
+            return Elsewhere(s, callee, member, import, left.Text, null, want);
         }
         var host = Bind(left, null);
         if (host.Type is Ty.Owner owner) {
-            return imports.GetValueOrDefault(owner.Module) is { } asked ? Elsewhere(s, callee, member, asked, owner.Module, host) : UnknownValue;
+            return doors.To(owner.Module) is { } asked ? Elsewhere(s, callee, member, asked, owner.Module, host, want) : UnknownValue;
         }
         if (host.Type != Ty.Host) {
             return host.Type.IsUnknown ? host : Bad("N010", member.Span, $"{host.Type} has no function '{name}'", Replace(s.Span, left.Text));
@@ -424,9 +427,9 @@ public sealed partial class Checker {
             return Bad("N010", member.Span, $"the host has no entry '{name}'; did you mean '{near}'?", Replace(member.Span, near));
         }
         var signature = Formats.Signature.Parse(entries[i].Signature);
-        var want = signature.Args.Select(TypeOf).ToList();
+        var takes = signature.Args.Select(TypeOf).ToList();
         var names = entries[i].Names.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (!Counted(s, $"host.{name}", want.Count, want, names: names) || !ByName(s, $"host.{name}", names)) {
+        if (!Counted(s, $"host.{name}", takes.Count, takes, names: names) || !ByName(s, $"host.{name}", names)) {
             return UnknownValue;
         }
         if (name == "sym" && !reachesOs) {
@@ -434,14 +437,14 @@ public sealed partial class Checker {
         }
         Node(s.Span, "it calls the host", true);
         Noted(member.Span, "host", name, null, Uses.Calls);
-        var given = Arguments(s, want);
+        var given = Arguments(s, takes);
         return given is null ? UnknownValue : new Invoke(new Callee.HostEntry(i, signature.Result is { } result ? TypeOf(result) : Ty.None), given.Prepend(host).ToArray());
     }
 
     /// <summary>A call of a function that another module exports; one that is asked takes the state of the instance <paramref name="own"/> first.</summary>
-    Expr Elsewhere(Syntax s, Syntax callee, Token member, ModuleInterface import, string from, Expr? own) {
+    Expr Elsewhere(Syntax s, Syntax callee, Token member, Doors.Door import, string from, Expr? own, Ty? want) {
         var name = callee.TextOf(member);
-        var export = import.Exports.FirstOrDefault(x => x.Name == name + FunctionSymbol.Float) is { } twin && Floated(s) ? twin : import.Exports.FirstOrDefault(x => x.Name == name);
+        var export = import.FloatForm(name) is { } twin && import.Function(name) is { } fix && Floated(s, want, fix.Parameters, twin.Parameters) ? twin : import.Function(name);
         if (export is null || name is "tick") {
             return import.Constant(name) is null ? NotExported(import, name, member.Span, "function", Stand(s.Span, "0")) : Bad("N008", callee.Span, $"'{callee.Text}' is a constant, not a function", Replace(s.Span, callee.Text));
         }
@@ -460,7 +463,7 @@ public sealed partial class Checker {
         if (asks && args is { } given) {
             args = new Seq<Expr>(given.Prepend(own!));
         }
-        var symbol = new ExternalSymbol($"{from}.{export.Name}", Convention.Puck, from, export.Name, null, export.Parameters, export.Result, false, export.Effect, default);
+        var symbol = new ExternalSymbol($"{from}.{export.Name}", Convention.Puck, from, export.Name, null, export.Parameters, export.Result, false, export.Effect, default) { OutsideGpu = export.OutsideGpu };
         Use(symbol);
         Noted(member.Span, from, name, null, Uses.Calls);
         current.OutsideCalls.Add((symbol, s.Span));
@@ -586,7 +589,7 @@ public sealed partial class Checker {
             }
             case "sqrt" or "isqrt": {
                 var whole = name == "isqrt";
-                var hint = whole ? Unsigned(want) ? want : Ty.U64 : want?.Pir is { IsFixed: true } or { IsFloat: true } ? want : Default(whole: false);
+                var hint = whole ? Unsigned(want) ? want : Ty.U64 : want?.Pir is { IsFixed: true } or { IsFloat: true } ? want : Flexible(first) ? Unsettled([first]) : null;
                 var a = Unwrapped(() => Bind(first, hint));
                 if (a.Type.IsUnknown) return a;
                 if (!whole && a.Type.Pir is { IsFloat: true }) return new Apply(a.Type, UnaryOp.Sqrt, a);
@@ -859,8 +862,7 @@ public sealed partial class Checker {
     Expr Clamped(Syntax s, List<Argument> args, Ty? want) {
         var (x, lo, hi) = (args[0].Value, args[1].Value, args[2].Value);
         if (Flexible(x)) {
-            Syntax? typed = !Flexible(lo) ? lo : !Flexible(hi) ? hi : null;
-            want = typed is null ? want ?? BareType(x, lo, hi) : ElementOf(Probe(typed.Value));
+            want = (Own(lo) ?? Own(hi)) is { } bound ? ElementOf(bound) : want ?? Alone(x, lo, hi);
         }
         var value = Bind(x, want);
         if (value.Type.IsUnknown) {
@@ -994,8 +996,7 @@ public sealed partial class Checker {
     /// <summary>What a shader computes over a float32, or lane by lane over a vector of them (spec/lang.md §5).</summary>
     Expr Shaded(Syntax s, string name, List<Argument> args, Ty? want) {
         // A bare number takes the type that the others have; where all are bare, the one the place wants.
-        var types = args.Select(a => (Type: Unwrapped(() => Quiet().Bind(a.Value, null)).Type, Bare: Flexible(a.Value)))
-            .Select(a => !a.Bare ? a.Type : a.Type.Pir is { IsVector: true } lanes ? new Ty.Plain(lanes with { Kind = Kind.Float32 }) : null).OfType<Ty>().ToList();
+        var types = args.Select(a => Own(a.Value) ?? (Unwrapped(() => Quietly(a.Value, null)).Type.Pir is { IsVector: true } lanes ? new Ty.Plain(lanes with { Kind = Kind.Float32 }) : null)).OfType<Ty>().ToList();
         var type = types.FirstOrDefault(t => t.IsUnknown) ?? types.MaxBy(t => t.Pir?.Lanes ?? 0) ?? (want?.Pir is { Kind: Kind.Float32 } ? want : Ty.Float32);
         if (!type.IsUnknown && (type.Pir is not { Kind: Kind.Float32 } t || name == "shade_angle" && t.Lanes != 2)) {
             return Bad("T001", s.Span, $"{name} takes {(name == "shade_angle" ? "a float32x2" : "a float32 or a vector of them")}, as a shader has them, and this is {type}", Stand(s.Span, "0"));
@@ -1006,13 +1007,25 @@ public sealed partial class Checker {
         return values.Any(v => v.Type.IsUnknown) ? UnknownValue : new Shading(name == "shade_angle" ? Ty.Float32 : type, name, values);
     }
 
-    /// <summary>Whether a call takes the float form of a function that has one: every call in a shader does, any with a float, and in a function over floats any without a fixed number.</summary>
-    bool Floated(Syntax s) {
+    /// <summary>
+    /// Whether a call takes the float form of a function that has one. In a shader only that one runs, and in a tick, an example or a constant only the
+    /// other. A function may be either's: there what the call is given says it, or else what it goes to, as for a number.
+    /// </summary>
+    bool Floated(Syntax s, Ty? want, IReadOnlyList<Ty> first, IReadOnlyList<Ty> second) {
         if (where == Where.Shader) {
             return true;
         }
-        var given = ArgumentsOf(s).Where(a => !Flexible(a.Value)).Select(a => Unwrapped(() => Quiet().Bind(a.Value, null)).Type.Pir).OfType<PType>().ToList();
-        return given.Any(t => t.IsFloat) || floats && !given.Any(t => t.IsFixed);
+        // The arguments that tell the forms apart.
+        var telling = ArgumentsOf(s).Select(a => a.Value).Zip(first, second).Where(a => a.Second != a.Third).ToList();
+        var given = telling.Select(a => Own(a.First)).ToList();
+        if (given.Any(t => t?.Pir is { IsFloat: true })) {
+            return true;
+        }
+        if (where != Where.Function || showing || given.Any(t => t?.Pir is { IsFixed: true }) || !given.Contains(null)) {
+            return false;
+        }
+        return want is not null ? want.Pir is { IsFloat: true }
+            : Unsettled([.. telling.Select(a => a.First)], telling[given.IndexOf(null)].Second).Pir is { IsFloat: true };
     }
 
     /// <summary>A conversion by its type's name: <c>u8(x)</c>, <c>fixed64(n)</c>, <c>float32(i)</c>.</summary>
@@ -1117,13 +1130,15 @@ public sealed partial class Checker {
 
     // Keep the storage layout separate from the shader's arithmetic. Only the indices
     // are shader expressions, so neither a live state read nor a CPU address enters one.
-    Expr Sample(Syntax call, Syntax inner, Variable field) {
-        var offset = 0;
-        var indices = new List<(Expr, int)>();
+    ShownPlace? Sample(Syntax call, Syntax inner, ShownPlace root) {
+        var offset = root.Offset;
+        var indices = root.Indices.ToList();
         Ty Path(Syntax part) {
             if (part.Kind == SyntaxKind.Name) {
-                Noted(part.Span, "", "state", field.Name, Uses.Reads);
-                return field.Type;
+                if (!shownAs.ContainsValue(root)) {
+                    Noted(part.Span, "", "state", root.Field.Name, Uses.Reads);
+                }
+                return root.Type;
             }
             var from = Path(part.Nodes[0]);
             if (from.IsUnknown) return from;
@@ -1146,31 +1161,71 @@ public sealed partial class Checker {
                     return ((Ty.Plain)from).Lane;
                 }
             }
-            Error("E007", part.Span, $"this does not select an element or member of {from}", Stand(call.Span, "0"));
+            if (from is Ty.Enum { Optional: true }) {
+                Error("T032", part.Span, $"this is {from}, and may be none; take it out first, as in 'if let x = {(shownAs.ContainsValue(root) ? part.Nodes[0].Text : $"shown({part.Nodes[0].Text})")} {{ ... }}'", Stand(call.Span, "0"));
+                return Ty.Unknown;
+            }
+            Error("E007", part.Span, $"this does not select an element or member of {from}{(from is Ty.Record known ? $"; it has {string.Join(", ", known.Members.Select(m => m.Name))}" : "")}", Stand(call.Span, "0"));
             return Ty.Unknown;
         }
-        var leaf = Path(inner);
-        if (leaf.IsUnknown) return UnknownValue;
-        if (leaf is Ty.Enum { Holds: true }) {
-            return Bad("E007", inner.Span, $"a name of {leaf} holds a value, which a shader does not take out yet; keep what it shows in a field of its own", Stand(call.Span, "0"));
-        }
-        if (leaf.Held is not { } stored || !stored.IsFixed && stored.Width > 32) {
-            return Bad("E007", inner.Span, $"a {leaf} cannot be shown; show a fixed number, a bool, an integer of at most 32 bits or a vector of them", Stand(call.Span, "0"));
+        var type = Path(inner);
+        return type.IsUnknown ? null : root with { Offset = offset, Indices = indices.ToArray(), Type = type };
+    }
+
+    /// <summary>What a shader reads at a place. Of an enum it is the number of its name, always of one tick: no name lies between two.</summary>
+    Expr ShownAt(Span call, Span part, ShownPlace place) {
+        var (leaf, named) = (place.Type, place.Type as Ty.Enum is { Set: false } e ? e : null);
+        if ((named is null ? leaf.Held : named.Whole) is not { } stored || !stored.IsFixed && stored.Width > 32) {
+            return Bad("E007", part, $"a {leaf} cannot be shown; show a fixed number, a bool, an integer of at most 32 bits, a vector of them or an enum", Stand(call, "0"));
         }
         var kind = stored.IsFixed ? Kind.Float32 : stored.IsInt ? stored.IsSigned ? Kind.I32 : Kind.U32 : stored.Kind;
-        var read = new Sampled(field, offset, indices.ToArray(), stored, new Ty.Plain(stored with { Kind = kind }), call.Span) {
-            Range = stored.IsFixed ? Range.Any : leaf.Domain,
+        Ty type = named is null ? new Ty.Plain(stored with { Kind = kind })
+            : named with { Whole = PType.Of(kind), Optional = false, Values = named.Values.Select(v => new Ty.Value(v.Name, v.Number, v.Was)).ToArray() };
+        var read = new Sampled(place.Field, place.Offset, place.Indices, stored, type, call) {
+            Range = stored.IsFixed ? Range.Any : named is null ? leaf.Domain : named.Numbers, At = named is not null && place.At == Moment.Between ? Moment.Now : place.At,
+            Place = named is null ? null : place,
         };
         drawn?.Samples.Add(read);
         return read;
     }
 
+    /// <summary>What a name of an enum holds, as a place of its own, behind the name.</summary>
+    static ShownPlace Inside(ShownPlace place, Ty.Value name) => place with { Offset = place.Offset + ((Ty.Enum)place.Type).Placed.Room, Type = name.Of!, At = place.At == Moment.Between ? Moment.Now : place.At };
+
+    /// <summary>The names in a pass that stand for a place of state: a let of an enum, and what an arm or an <c>if let</c> takes out. What is read of them is read there.</summary>
+    readonly Dictionary<Variable, ShownPlace> shownAs = [];
+
+    /// <summary>A place that a name may stand for: its indices are kept, since what they were made of may change.</summary>
+    ShownPlace Steady(ShownPlace place, List<Statement> steps) => place with {
+        Indices = place.Indices.Select(i => {
+            if (i.Index is Literal) {
+                return i;
+            }
+            var (store, name) = Keep(i.Index);
+            steps.Add(store);
+            return ((Expr)name, i.Stride);
+        }).ToArray(),
+    };
+
+    /// <summary>Gives a place a name, as far as the block goes.</summary>
+    Variable NameFor(string text, Span span, ShownPlace place) {
+        var name = new Variable(text, Ty.U32, VariableKind.Local, span);
+        Introduce(name);
+        flow.Assign(name);
+        shownAs[name] = place;
+        return name;
+    }
+
+    /// <summary>Whether a <c>T?</c> that is shown is there.</summary>
+    static Expr Present(Sampled name) => new Comparison(Cmp.Ne, name, new Literal(name.Type, new UInt128[] { 0 }) { Range = Range.Exactly(0) });
+
     Expr ShownValue(Syntax s, string name, Syntax inner) {
         if (where != Where.Shader) {
             return Bad("E001", s.Span, $"{name} gives a shader a float, and nothing else shows state; {Floating}", Replace(s.Span, inner.Text));
         }
+        var moment = name switch { "shown_now" => Moment.Now, "shown_before" => Moment.Before, _ => Moment.Between };
         Expr One(Syntax place) => RootOf(place) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field
-            ? Sample(s, place, field) is Sampled read ? read with { At = name switch { "shown_now" => Moment.Now, "shown_before" => Moment.Before, _ => Moment.Between } } : UnknownValue
+            ? Sample(s, place, new ShownPlace(field, 0, Seq<(Expr, int)>.Empty, field.Type, moment)) is { } found ? ShownAt(s.Span, place.Span, found) : UnknownValue
             : Bad("E007", place.Span, $"{name} takes a state field or a part of one, or one less another; compute with what it gives", Stand(s.Span, "0"));
         if (inner.Kind != SyntaxKind.Binary || inner.Operator is not { Kind: TokenKind.Minus } || inner.Nodes.Count != 2) {
             return One(inner);

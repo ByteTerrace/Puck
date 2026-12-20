@@ -9,7 +9,7 @@ The plan is the composer's immutable runtime description of a world or a node (`
 source_hash = SHA-256(tag("puck.source.v1") ‖ str module name ‖ u64 length ‖ UTF-8 text)
 compiler_id = SHA-256(tag("puck.compiler.v1") ‖ u32 n ‖ (str library ‖ u64 length ‖ code)*n)
 build_key   = SHA-256(tag("puck.build.v1") ‖ source_hash ‖ compiler_id ‖ str target ‖ str options ‖
-                      u32 n ‖ (str import name ‖ interface hash)*n)
+                      u32 n ‖ (str name ‖ hash)*n)                what it is made from
 target      = "x86-64-v3+spirv-1.6"
 options     = ""   (v1)
 ```
@@ -20,16 +20,32 @@ options     = ""   (v1)
 - **Compiler identity** includes `puckc` and every transitively referenced `Puck.*` assembly, sorted by ordinal name
   without `.dll`. Take all file bytes, zeroing the COFF timestamp, the 16-byte module ID, the debug directory and
   each range it points to. PDB changes then leave the key alone. A missing assembly prevents identification.
-- **Imports** pair names in source order with resolved interface hashes. Sorting hashes would hide swapped bindings.
-  Append `implements <Interface>` (or `implements platform <Interface>` for an OS implementation) with the declared interface hash, then `old` with the
-  predecessor's layout hash when compiling against old state. A module with a pass appends `code <Module>` with the build key of
-  each module that its imports reach, before `old`: its shaders have their functions' code in them.
+- **What it is made from** stands in this order:
+  1. `implements <Interface>`, or `implements platform <Interface>` for an OS implementation, with the declared interface's hash.
+  2. `old` with the predecessor's layout hash when compiling against old state.
+  3. Each question that its check asked of another module, with the hash of the answer. `Module.name` asks how one name is declared: the answer is
+     the interface of that module with this one name in it, a function with its float form. `Module.` asks for the module alone, `Module.*`
+     for all of its interface, and `Module.?` whether the sources have it. What its examples asked is not here, so an example changes no key.
+  4. For each function of another module that it calls, `body <Module.name>` with that function's hash. Where the body does not travel,
+     `binds <Module>` stands before it with the interface hash to which its image binds, and the body of a declared interface's function is zero.
+
+  The checker knows other modules only by [asking](../bootstrap/Compiler/Front/Doors.cs), and what it asked is written down. A session finds a module by
+  its text and asks the same again. While every answer is the same, the check stands, and the bodies say whether the products do. So a new
+  export that nobody asked for builds nobody again.
+- **A function's hash** is over its module's name and its PIR ([text form](pir.md)), followed by each function and table that it uses, by name and hash, in the
+  order of their first use. No function calls itself and no imports go round, so each callee has its hash first. A shader is made again when its
+  stage's hash changes, code when an export's does, and an example or `every` is tried again when its own does.
+  [Bodies](../bootstrap/Compiler/Products/Bodies.cs) has it. What is made may depend on nothing else: functions and tables lie in the order in which they are reached.
+- **Bodies travel.** An image has the code of all that its exports reach in other modules, as a program has, so it binds to none of them. A module
+  keeps its functions behind its interface if it is raw, implements a declared interface, has a cell, calls foreign code or calls a module
+  that keeps its own. The images that call it bind to it. Copying is done on PIR, where each formula has its rounding already, so a copied body
+  gives what the call gave.
 - [Build associations](channel.md) record image, interface and shader digests. No product embeds `source_hash` or
   `compiler_id`. The cache key identifies the build inputs independently of the resulting bytes.
-- **Interfaces** (`PUCKIFC` version 8) hash the module name followed by a byte for raw status. Zero means ordinary,
-  one means raw (including a platform contract), and two means a raw implementation of an ordinary contract.
-  For binding only, two becomes zero so every implementation binds by its declaration. Interfaces include all types an export depends on (even from other modules), their defining modules, exported
-  constants, ordered signatures and effects. An export's position gives
+- **Interfaces** (`PUCKIFC` version 12) hash the module name followed by a byte: 1 where the module is raw, 2 where it
+  implements a contract, 4 where that one is raw, a platform's. An implementation has the functions of its contract and its own inputs, and
+  is bound by the hash of the contract alone. Interfaces include all types an export depends on (even from other modules), their defining modules, exported
+  constants, ordered signatures, effects and what a function uses that no shader has. An export's position gives
   its ordinal. A declared interface hashes its declaration alone, including its name. Implementers
   bind by that hash and must match function order and signatures and permitted effects. Composition
   binds to the unique instanced implementation (`W012`), and mapping checks the interface hash (`PKM22`).
@@ -111,7 +127,7 @@ Read and write tables hold arena offsets in interface order. Each read must land
 scheduled (`PLN07`, `PLN08`). Seats and complete port states including padding must fit `_world`. Exports must fit
 the arena. `Plan.CheckLayouts` checks that seat lengths fit `u16` and sampled records fit at their aligned offsets and match their descriptors.
 A sampled port has capacity one. Read its record at `offset + round(40, record alignment)` ([input §5](input.md)).
-The composer emits sampled `Stick` records and exports the commands of `Stick` seats. Event ports need positive capacity (`PLN16`).
+The composer emits sampled records and exports the commands of seats, each by the layout of its record. Event ports need positive capacity (`PLN16`).
 Their reads and writes point to the inbound and outbound headers respectively.
 
 ## 4. One tick, in order

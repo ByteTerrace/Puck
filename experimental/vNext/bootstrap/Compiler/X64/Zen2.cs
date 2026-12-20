@@ -153,7 +153,7 @@ public sealed class Zen2 {
         (1, 0x6E) => new(3, F3, Into | Uses.RegVector),
         (1, 0x7E) => new(3, F2, Uses.RegIn | Uses.RmOut | Uses.RegVector),
         (1, 0x2A) => new(7, F3, Into | Uses.RegVector, 1, 2),
-        (1, 0x2C) => new(6, F3, Into | Uses.RmVector, 1, 2),
+        (1, 0x2C or 0x2D) => new(6, F3, Into | Uses.RmVector, 1, 2),
         (1, 0x2E) => new(5, F01, Uses.RegIn | Uses.RmIn | Uses.Vectors | Set, 1, 2),
         (1, 0x51) => i.Prefix == 0xF2 ? new(20, Roots, Packs, 9) : new(14, Roots, Packs, 6),
         (1, 0x57 or 0xEF) when i.Reg == i.Rm && !i.Memory => new(0, 0, Uses.RegOut | Uses.RegVector),

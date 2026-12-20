@@ -5,7 +5,8 @@ namespace Puck.Laws;
 public static partial class FrontLaws {
     const string Lift = """
         module Lift
-        input lever: Stick
+        struct Lever { dir: fixed64x2 in -1..=1 held: u16 }
+        input lever: Lever
         state {
           height: fixed64 = 0
           offset: fixed64 = 0.1
@@ -20,7 +21,7 @@ public static partial class FrontLaws {
         fn twice(x: fixed64) -> fixed64 { return x * 2 }
         fn half(x: float32) -> float32 { return x * 0.5 }
         tick {
-          let step = lever.y * stride
+          let step = lever.dir.y * stride
           height = clamp(height + step, -1, 1)
         }
         pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
@@ -33,7 +34,7 @@ public static partial class FrontLaws {
 
         world Hall {
           rate 60
-          seat pad: Stick
+          seat pad
           Lift(lever = pad)
           budget { cpu 64 KiB, gpu 1 MiB }
         }
@@ -133,6 +134,8 @@ public static partial class FrontLaws {
         ("T002", View, "BODY", "fn f(a: T) -> T where T in whole { return if a > 300 then a else 0 }"),
         ("R001", View, "BODY", "fn f(a: T) -> T where T in unsigned { return a + 1 }"),
         ("T005", View, "BODY", "fn f(a: T, b: fixed32) -> T where T in fraction { return a * b }"),
+        ("T039", View, "BODY", "fn f(a: T) -> T where T in fraction { let k = sqrt(max(1, 0)) return a * k }"),
+        ("T039", View, "BODY", "fn f(a: fixed64) -> fixed64 { let k = sqrt(max(1, 0)) return a * k }"),
         ("T040", View, "BODY", "fn f(a: T) -> T where T in number { return a }"),
         ("T040", View, "BODY", "fn f(a: T) -> T where T in u8, whole { return a }"),
         ("T040", View, "BODY", "fn f(a: T) -> wide(T) where T in unsigned { return wide(T)(a) }"),
@@ -164,19 +167,19 @@ public static partial class FrontLaws {
         ("N005", Stub, "foreign win64 {", "foreign puck \"os\" {"),
         ("E008", Stub, "foreign win64 {\n  fn window", "foreign c {\n  fn window"),
         ("T012", Stub, "fn pointer(x: u32)", "} foreign puck { fn pointer(x: u32, ...)"),
-        ("L001", Lift, "height + step", "height ! step"), ("L002", Lift, "0.01", "0.01f"), ("L003", Stub, "\"kernel32.dll\"", "\"kernel32.dll"),
+        ("L001", Lift, "height + step", "height ! step"), ("L002", Lift, "0.01", "0.01f"), ("L002", Lift, "rate 60", "rate 60u32"), ("T039", Lift, "height = clamp", "let same = 0.1 + 0.2 == 0.3 height = clamp"), ("T039", Lift, "height = clamp", "let way = (0, 1) height = clamp"), ("T001", Lift, "0.01", "0.01unit64"), ("L003", Stub, "\"kernel32.dll\"", "\"kernel32.dll"),
         ("S001", Lift, "offset: fixed64 = 0.1", "offset fixed64 = 0.1"), ("S002", Lift, "  on: bool", "  ) on: bool"), ("S003", Lift, "const stride", "const if"),
         ("S004", Lift, "state {", "stat {"), ("S004", Lift, "module Lift\n", ""), ("S005", Stub, " bound 8", ""), ("S006", Lift, "x * 2 }", $"{new string('(', 300)}x{new string(')', 300)} }}"),
         ("S007", Lift, "height = clamp", "on = on && true height = clamp"), ("S008", Lift, "height = clamp", "on = 0 < count < 3 height = clamp"),
         ("N001", Lift, "height + step", "hieght + step"), ("N001", Lift, "offset: fixed64", "offset: fixd"), ("N001", Lift, "clamp(", "clam("), ("N002", Lift, "offset: fixed64", "height: fixed64"), ("N002", Lift, "fn twice(x: fixed64)", "export fn tick() { }\n        fn twice(x: fixed64)"),
         ("N003", Lift, "pass paint", "tick { }\npass paint"), ("N004", Stub, "import Math", "import Mth"), ("N005", Stub, "foreign win64 {", "foreign win32 {"), ("N006", Lift, "= 0.01", "= stride"),
-        ("N007", Lift, "height + step", "old.height + step"), ("N008", Lift, "height + step", "height + twice"), ("N009", Lift, "return x * 2", "return height * 2"), ("N010", Lift, "lever.y", "lever.yy"),
-        ("N011", Lift, "height = clamp", "step = 0 height = clamp"), ("N011", Lift, "height = clamp", "lever.x = 0 height = clamp"), ("N012", Lift, "  draw 3\n", ""), ("N013", Stub, "module Math\n", "module Math\nimport Main\n"),
+        ("N007", Lift, "height + step", "old.height + step"), ("N008", Lift, "height + step", "height + twice"), ("N009", Lift, "return x * 2", "return height * 2"), ("N010", Lift, "lever.dir", "lever.dirr"),
+        ("N011", Lift, "height = clamp", "step = 0 height = clamp"), ("N011", Lift, "height = clamp", "lever.held = 0 height = clamp"), ("N012", Lift, "  draw 3\n", ""), ("N013", Stub, "module Math\n", "module Math\nimport Main\n"),
         ("T001", Lift, "height = clamp", "count = height height = clamp"), ("T002", Lift, "count: i32 = 0", "count: i32 = 3000000000"), ("T002", Lift, "small: fixed32 = 0", "small: fixed32 = 40000"), ("T003", Lift, "count: i32 = 0", "count: i32 = 1.5"),
         ("T004", Lift, "at: fixed64x2 = (0, 0)", "at: fixed64x2 = (0, 0, 0)"), ("T005", Lift, "height = clamp", "small = small + step height = clamp"), ("T006", Lift, "height + step", "height + on"), ("T007", Lift, "height = clamp", "on = at == at height = clamp"),
         ("T033", Lift, "height + step", "height + twice(step)"), ("T033", Lift, "height + step", "height + twice(y = step)"), ("T033", Lift, "height + step", "height + max(a = step, b = 0)"),
         ("T033", Desk, "raise(seat = &desk.seats[min(at, 2)], by = i64(both.a))", "raise(by = i64(both.a), seat = &desk.seats[min(at, 2)])"), ("N002", Stub, "fn pointer(x: u32)", "fn pointer(at: u32)"),
-        ("T008", Lift, "count: i32 = 0", "count: ptr = 0"), ("T009", Lift, "input lever: Stick", "input lever: fixed64"), ("T009", Lift, "seat pad: Stick", "seat pad: Wheel"), ("T010", Lift, "{ a: i32 b: i32 }", "{ }"),
+        ("T008", Lift, "count: i32 = 0", "count: ptr = 0"), ("T009", Lift, "input lever: Lever", "input lever: fixed64"), ("S002", Lift, "seat pad", "seat pad: Lever"), ("T010", Lift, "{ a: i32 b: i32 }", "{ }"),
         ("T001", Stub, "return sum & 255", "return u32(mul_wide(sum, 2) & 255)"), ("T001", Stub, "return sum & 255", "return u32(add_carry(a = 1, b = 2, carry = 1).sum & 255)"),
         ("T011", Lift, "height = clamp", "count = primes height = clamp"), ("T012", Stub, "message: u32", "message: fixed64x2"), ("N001", Lift, "at: fixed64x2 =", "at: vec2 ="), ("N001", Kinds, "uses: Kinds.Use size2: u64 from width", "uses: Kinds.Use size2: vec2<u64> from width"), ("T014", Lift, "count: i32 = 0", "count: pool = 0"),
         ("T015", Lift, "const stride: fixed64 = 0.01", "const stride: ptr = 0.01"), ("T016", Lift, "[2, 3, 5]", "[2, 3]"), ("T016", Lift, "[2, 3, 5]", "(2, 3, 5)"), ("S010", Lift, "height + step", "height + (if on or on and on then step else 0)"), ("T018", Lift, ", -1, 1)\n", ", -1)\n"),
@@ -215,8 +218,8 @@ public static partial class FrontLaws {
         ("R001", Lift, "height = clamp", "count = count + 1 height = clamp"), ("R002", Lift, "height + step", "height / offset"), ("R003", Lift, "height = clamp", "count = count / (if count == 0 then 1 else count) height = clamp"),
         ("R004", Lift, "height = clamp", "count = count >> count height = clamp"), ("R005", Stub, "table[i & 3]", "table[i]"), ("R006", Lift, "step, -1, 1)", "step, 1, -1)"), ("R007", Lift, "height = clamp", "count = round(offset) height = clamp"),
         ("R008", Lift, "draw 3", "draw 0"), ("R009", Stub, "for i in 0..4 { sum = wrap(sum + table[i]) }", "for i in 0..load(u32, buffer) { sum = wrap(sum + i) }"),
-        ("A001", Lift, "let step = lever.y * stride", "var step: fixed64"), ("A002", Lift, "pass paint", "migrate { height = old.height }\npass paint"), ("A003", Lift, "count: i32 = 0", "count: i32"), ("A004", Lift, "= 0.01", "= half(x = 2)"),
-        ("A005", Lift, "height = clamp", "break height = clamp"), ("A006", Lift, "return x * 2", "return x * 2 return x"), ("A007", Lift, "{ return x * 2 }", "{ if x > 0 { return x } }"), ("A008", Lift, "let step = lever.y * stride", "var step"),
+        ("A001", Lift, "let step = lever.dir.y * stride", "var step: fixed64"), ("A002", Lift, "pass paint", "migrate { height = old.height }\npass paint"), ("A003", Lift, "count: i32 = 0", "count: i32"), ("A004", Lift, "= 0.01", "= half(x = 2)"),
+        ("A005", Lift, "height = clamp", "break height = clamp"), ("A006", Lift, "return x * 2", "return x * 2 return x"), ("A007", Lift, "{ return x * 2 }", "{ if x > 0 { return x } }"), ("A008", Lift, "let step = lever.dir.y * stride", "var step"),
         ("F001", Lift, "offset: fixed64 = 0.1", "offset: fixed64 = 0.1 from height"), ("F002", Lift, "offset: fixed64 = 0.1", "offset: fixed64 = 0.1 retired height"), ("F003", Lift, "on: bool", $"{new string('a', 70)}: bool"),
         ("W001", Lift, "  rate 60\n", ""), ("W002", Lift, "rate 60", "rate 11"), ("W003", Lift, "lever = pad", "lever = pda"), ("W004", Lift, "lever = pad", "levre = pad"), ("W005", Lift, "lever = pad", ""),
         ("W006", Lift, "  budget { cpu 64 KiB, gpu 1 MiB }\n", ""), ("W007", Lift, "64 KiB", "64 kilobytes"),
@@ -243,7 +246,8 @@ public static partial class FrontLaws {
         ("R008", View, "BODY", "struct Giant { a: [[u8; 65536]; 65536] }\nexport fn f(g: &Giant) -> u64 { return size(g.a) }"),
         ("R012", View, "BODY", "export fn f(v: [u8], a: u64, b: u64) -> u64 { if a <= length(v) and b <= length(v) { return length(v[a..b]) } return 0 }"),
         // what has no answer, and what leaves
-        ("T032", View, "BODY", "fn first(v: [u8]) -> u8? { if length(v) == 0 { return none } return v[0] }\nexport fn f(v: [u8]) -> u8 { let c = first(v = v) return c }"), ("T032", View, "BODY", "fn f(v: [u8]?) -> u64 { return 0 }"), ("T032", View, "BODY", "fn f(n: u64?) -> u64 { return n }"),
+        ("T032", View, "BODY", "fn first(v: [u8]) -> u8? { if length(v) == 0 { return none } return v[0] }\nexport fn f(v: [u8]) -> u8 { let c = first(v = v) return c }"), ("T032", View, "BODY", "fn f(v: [u8]?) -> u64 { return 0 }"), ("T032", View, "BODY", "fn f(n: u64?) -> u64 { return n }"), ("E014", View, "BODY", "struct Unit { n: u32 }\nfn f(v: &[Unit?; 2]) { if let u = &v[0] { v[1] = none u.n = 1 } }"),
+        ("T039", View, "BODY", "enum At { shelf deck(u8) }\nfn f(at: At) -> bool { return at == .deck }"),
         ("A011", View, "BODY", "export fn f(v: [u8], i: u64) -> u8 { let c = v[i] else { let nothing = 0 } return c }"),
         // what bytes are not, and who may write
         ("T031", View, "BODY", "export fn f(v: [u8]) -> bool { if length(v) == 0 { return false } return load(bool, v) }"), ("T031", View, "BODY", "export fn f(v: [u8]) -> i32 { if length(v) < 8 { return 0 } return round(load(fixed64, v)) }"),

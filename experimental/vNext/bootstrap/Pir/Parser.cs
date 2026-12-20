@@ -34,7 +34,7 @@ public sealed class Parser {
             T kind;
             if (c is '%' or '@') {
                 i++;
-                while (i < s.Length && (char.IsAsciiLetterOrDigit(s[i]) || s[i] is '_' or '.')) { i++; }
+                while (i < s.Length && (char.IsAsciiLetterOrDigit(s[i]) || s[i] is '_' or '.' or '\'')) { i++; }
                 kind = c == '%' ? T.Value : T.Func;
             } else if (char.IsAsciiDigit(c) || (c == '-' && i + 1 < s.Length && (char.IsAsciiDigit(s[i + 1]) || s[i + 1] == 'i'))) {
                 i++;
@@ -433,7 +433,8 @@ public sealed class Parser {
             }
             case "neg" or "abs" or "sqrt" or "isqrt" or "direction" or "not" or "bswap" or "popcount" or "lzcnt" or "tzcnt": {
                 var a = Use();
-                return new Unary(One(a.Type), Enum.Parse<UnaryOp>(op.Text, true), a);
+                var kind = Enum.Parse<UnaryOp>(op.Text, true);
+                return new Unary(One(kind == UnaryOp.Sqrt && a.Type.Kind == Kind.U128 ? PType.Of(Kind.I64) : a.Type), kind, a);
             }
             case "sha256": {
                 Expect(".");

@@ -35,8 +35,13 @@ for geometry, bindings and storage.
   `blend = over` takes premultiplied colour, `blend = add` adds. Blended passes
   with depth test without writing depth. Draw opaque first, then far to near.
 - `shown(field)` accepts members and proved indices. Fixed lanes become
-  `float32`, booleans stay boolean, and integers and enum numbers through
-  32 bits become `i32` or `u32` by signedness. For distant coordinates
+  `float32`, booleans stay boolean, and integers and the numbers of sets through
+  32 bits become `i32` or `u32` by signedness. An enum stays an enum, and has the
+  name of the last tick: none lies between two. Ask it as a tick does, by
+  `shown(door) == .open` or `match shown(key[n].at) { shelf { } body(b) { } deck(d) { } }`.
+  What an arm takes out is read there and as `shown` gives it, `g.to` of a struct
+  as well. Of a `T?`, `if let b = shown(brick[n]) { }` does the same, and
+  `shown(glow) else 0.0` gives a number. For distant coordinates
   `shown(pos - eye)` subtracts matching `fixed64` scalars or vectors before
   float conversion. For reused slots compare `shown_before` and `shown_now`
   on the occupant id and skip interpolation if it changed.
@@ -47,7 +52,8 @@ for geometry, bindings and storage.
 For composition keep the previous plan and layout in the same output directory.
 Use [lineage](layout.md#5-field-identity-and-lineage) for renames and removals
 (`level: fixed64 = 0 from height`, `retired total`). For incompatible edits,
-put a `migrate` block in the module for that transition. Remove it on the next edit.
+put a `migrate` block in the module for that transition. Remove it on the next edit:
+once its work is done, `F004` says so and the module is built without it.
 
 Read previous state through `old`. Assign each field without arrays once.
 Write array elements in place. Stores override [derived values](layout.md#7-zeroing-and-what-migrations-derive)
@@ -56,11 +62,15 @@ type, match on the old names. Review generated conversions before accepting them
 
 ## 3. Ports
 
-A seat is a `Stick`, or has places for several: `seat pads: [Stick?; 4]` is an
-`input pads: [Stick?; 4]`, of which `pads[i]` is `none` while nobody sits there. What
-a player held when they leave is the module's to say, by `if let` and `else`.
-A world can publish a seat with `export drive: Stick = pad`. Another declares
-`port link: Stick from Pilot.drive` and binds it like a seat.
+`seat pad` is a place for a player. It gives what the input takes that it is bound
+to, and all inputs of one seat take the same: `input helm: Pads.Stick`, or any other
+struct that state can hold, without arrays and all zeros at rest. `[Pads.Stick?; 4]`
+has places for several, of which `pads[i]` is `none` while nobody sits there. What a
+player held when they leave is the module's to say, by `if let` and `else`.
+A node plays a world where its devices fill each seat's record, as
+[std's Stick](../src/std/pads.puck). A recording plays with any.
+A world can publish a seat with `export drive = pad`. Another declares
+`port link from Pilot.drive` and binds it like a seat.
 A sample uses the newest completed export, at least one tick late.
 See [port state](input.md#5-ports) for the runtime restriction.
 
@@ -76,12 +86,15 @@ and form vectors. Brackets form arrays, including `[x]` for one element.
 `unit_vector(v)` maps a `fixed64` or `unit64` vector to its
 [`unit64` direction](arithmetic.md#vectors) of the same width.
 
-A literal has no suffix. Context supplies the lane type in either operand order.
-A decimal requires a fractional type. When a product must give `fixed64`,
-a literal paired with `unit64` takes `fixed64`. Otherwise untyped whole numbers
-default to `i32`. A decimal or vector among bare operands selects the fractional
-default, `fixed64`. Use `float32` in a pass, a shader-only helper or a function
-with floats and no fixed numbers in its signature.
+A number takes its type from what it meets where it stands: the other operand, the
+declared type of the name, field or constant it goes to, the parameter or the result.
+That goes through `+ - *`, `min`, `max`, `clamp`, the arms of an `if` and the lanes
+of a vector, and no further than the expression. When a product must give `fixed64`,
+a literal paired with `unit64` takes `fixed64`. A whole number that meets nothing is
+`i32`. A decimal or a vector that meets nothing is refused (`T039`): write its type
+behind one number, `0.1fixed64 + 0.2 == 0.3`, and that settles the others it meets.
+Any number may have one, by the type's whole name, `5u8`. It does not round, as
+`fixed64(0.1)` does.
 
 ### Ranges
 
@@ -147,7 +160,7 @@ has a range, since ranges prove nothing of a float.
 
 A call takes the type that its typed arguments and the place of its result allow
 together. Bare numbers are checked against it afterwards. When several types
-remain, give one number its type, as in `ceil_divide(a = u32(10), b = 4)`.
+remain, give one number its type, as in `ceil_divide(a = 10u32, b = 4)`.
 
 In such a function `T`, `Tx2`, `Tx3` and `Tx4` are types and `T(x)` converts.
 `bits(T)` is the type's width as a bare number, also in a range. `unsigned(T)`
@@ -200,8 +213,8 @@ Shader functions operate lane by lane on floats. `sqrt` gives zero below zero.
 Saturating `floor` and `round` yield `i32` or `u32`. A fixed function can have a
 second body immediately following it with the same name and parameter names,
 substituting floats for fixed types. Shader calls and calls with float arguments
-select this form. Inside a float function, a call with no fixed argument also
-selects it. Shader helpers inline across modules.
+select this form, and ticks, examples and constants the fixed one. In a function the
+arguments that tell the two apart say it, or else what the call goes to. Shader helpers inline across modules.
 
 ## 5. Node and stub code
 
@@ -235,6 +248,8 @@ Only the entry's list counts. A world admits none, even if a module writes its o
   and `sha256_msg2` with a feature check ([PIR §3.6](pir.md)).
   Compare the reserved `host_interface_hash` table with the first 32 bytes
   at `host: Host` before calling [HostTable entries](abi.md) by name.
+  `const one: [u8; 32] = layout(Pads.Stick)` is the name that a plan has for a
+  seat of that record.
 
 ### Foreign calls
 
@@ -335,8 +350,8 @@ inequality are defined. Ordering is absent.
 A name may hold a value: `enum At { shelf deck(u8 in 0..4) go(Go) }`, a number, vector,
 bool, enum or a struct of them without arrays. Two values belong in a struct. Write
 `at = .deck(3)`. `==` compares the name and what it holds together. What a name holds is
-taken out in its arm, as a copy: `match at { shelf { } deck(d) { n = u32(d) } go { } }`.
-Shaders do not read such enums yet.
+taken out in its arm, as a copy (§11 for the place itself): `match at { shelf { } deck(d) { n = u32(d) } go { } }`.
+A pass asks it by `match shown(at)` (§1).
 
 Where something outside gives the numbers, an enum has them, over a signed or
 unsigned integer of 8 through 64 bits: `enum Exit: u32 { good = 0 refused = 1 }`.
@@ -421,6 +436,13 @@ Bind references, fixed-length views and views containing views only as
 parameters or inferred `let` bindings. A function’s buffers must not
 escape through a return, a store or another argument to the same call.
 Views cannot occur in state, inputs, constants, cells or foreign calls.
+
+`if let b = &brick[i] { b.hits = 1 }` and `match &key[k].at { go(g) { g.far = 2 } ... }`
+name a struct that a `T?` or a name of an enum holds, where it stands. Other values
+are taken out as copies. Such a name ends at whatever may write an enum of that
+type, whichever index it has: an assignment, or a call that is given a writable
+place with one in it. Using it later is `E014`, and so is a call that is given both.
+It lies in an array or behind a reference, since a tick keeps other fields as values.
 See [ABI §1](abi.md) for exports.
 
 ## Form

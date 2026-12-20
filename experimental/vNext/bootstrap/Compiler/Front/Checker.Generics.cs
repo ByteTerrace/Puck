@@ -169,7 +169,7 @@ public sealed partial class Checker {
     /// <summary>A checker that knows what this module declares, and nothing of the body that this one may be in.</summary>
     Checker Apart(Diagnostics to) {
         var apart = Quiet(to);
-        (apart.where, apart.flow, apart.floats, apart.wrapping, apart.chosen, apart.ahead, apart.failing) = (Where.Constant, new Flow(), false, false, null, null, null);
+        (apart.where, apart.flow, apart.wrapping, apart.chosen, apart.ahead, apart.failing) = (Where.Constant, new Flow(), false, null, null, null);
         foreach (var name in locals.Keys) {
             apart.locals.Remove(name);
             apart.declared.Remove(name);
@@ -257,7 +257,7 @@ public sealed partial class Checker {
         if (!Counted(s, g.Name, first.Length, first, names: names) || !ByName(s, g.Name, names)) {
             return UnknownValue;
         }
-        return Found(s, g.Name, g.Group, g.Heads, g.Syntax, want) is { } k && g.Fit.Contains(k) ? FunctionCall(s, Version(g, k)) : UnknownValue;
+        return Found(s, g.Name, g.Group, g.Heads, g.Syntax, want) is { } k && g.Fit.Contains(k) ? FunctionCall(s, Version(g, k), want) : UnknownValue;
     }
 
     /// <summary>
@@ -274,7 +274,7 @@ public sealed partial class Checker {
             if (!Names(takes[i], type) || Flexible(args[i].Value)) {
                 continue;
             }
-            if (Unwrapped(() => Probe(args[i].Value)) is not { IsUnknown: false } given) {
+            if (Unwrapped(() => Own(args[i].Value)) is not { IsUnknown: false } given) {
                 unsaid.Add(args[i].Value);
             } else if (left.Where(k => Takes(heads[k].Parameters[i], given)).ToList() is { Count: > 0 } fit) {
                 left = fit;
@@ -303,11 +303,11 @@ public sealed partial class Checker {
         // The type is the author's to choose; the fix takes a usual one that the numbers fit.
         var usual = new[] { Kind.U32, Kind.I32, Kind.U64, Kind.I64, Kind.Fixed64 }.Concat(left).First(k => left.Contains(k)
             && args.Select((a, i) => (a.Value, Type: heads[k].Parameters[i])).All(x => !Flexible(x.Value) || Quiet() is var q && q.Coerce(q.Bind(x.Value, x.Type), x.Type, default) is { Type.IsUnknown: false } && !q.diagnostics.Any || k == left[^1]));
-        // A number that is given as T, or the first lane of a vector of it.
-        var bare = args.Zip(takes, (a, t) => (a.Value, Type: t.Kind == SyntaxKind.RangedType ? t.Nodes[0] : t)).Where(x => Flexible(x.Value) && x.Type.Kind == SyntaxKind.NamedType && LanesOf(x.Type.Text, type) > 0)
-            .Select(x => x.Value is { Kind: SyntaxKind.Group, Nodes: [var lane, _, ..] } ? lane : x.Value).ToList();
+        // A number that is given as T, alone or among others, which then have its type too.
+        var bare = args.Zip(takes, (a, t) => (a.Value, Type: t.Kind == SyntaxKind.RangedType ? t.Nodes[0] : t)).Where(x => x.Type.Kind == SyntaxKind.NamedType && LanesOf(x.Type.Text, type) > 0)
+            .Where(x => Flexible(x.Value)).SelectMany(x => BareNumbers(x.Value)).ToList();
         Error("T041", s.Span, $"nothing here says which type '{name}' is for; it can be {Listed(left)}",
-            bare.Count > 0 ? Stand(bare[0].Span, $"{usual.Name}({bare[0].Text})") : Stand(s.Span, $"{heads[usual].Result.Scalar?.ToString() ?? usual.Name}({s.Text})"));
+            bare.Count > 0 ? new Edit(Span.At(bare[0].Span.End), usual.Name, true) : Stand(s.Span, $"{heads[usual].Result.Scalar?.ToString() ?? usual.Name}({s.Text})"));
         return null;
     }
 
