@@ -352,6 +352,7 @@ public sealed class Parser {
                     DeclaredName("the input", "stick");
                     Expect(TokenKind.Colon, ":");
                     Type();
+                    if (Accept(TokenKind.Assign)) Expression();
                     Close(m, SyntaxKind.Input);
                     break;
                 case "state":

@@ -33,6 +33,11 @@ rounding must fit 192 bits at the finest shared step, using the largest
 magnitude the ranges permit, and the number 1 too for `floor` and `round`
 (`R016`).
 
+A whole number beside a fixed one, in `+ - * /`, `min`, `max`, the ends of `clamp` and a comparison, is
+the number that it is: `speed * i`, `rise / steps` and `x < count` convert and round nothing.
+Its range has to lie within ±(2^47 - 1), as that of everything up to 32 bits does.
+A part made of whole numbers alone keeps their rules, so its quotient has to be converted (`T001`).
+
 Round at names (including constants), fields (including extracted lanes),
 arguments, results and indices. Apply RNE, then saturate. A `unit64`
 `wrap` keeps the low 64 bits instead.

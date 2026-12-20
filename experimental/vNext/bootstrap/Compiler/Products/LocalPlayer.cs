@@ -1,13 +1,15 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Text;
+using System.Text.RegularExpressions;
+using Puck.Crypto;
 using Puck.Executables;
 using Puck.Formats;
 
 namespace Puck.Compiler;
 
 /// <summary>A single-world local installation. Only the launcher writes saves.</summary>
-public static class LocalPlayer {
+public static partial class LocalPlayer {
     static bool Windows => OperatingSystem.IsWindows();
 
     public static IEnumerable<string> StubSources(string home) {
@@ -64,7 +66,17 @@ public static class LocalPlayer {
         }
     }
 
-    public static int Run(List<string> paths, string output, bool fresh, ulong ticks, Shelf shelf) {
+    [GeneratedRegex(@"^frames: (\d+) in \d+ ms, call-to-call mean (\d+) us, longest (\d+) us, (\d+) refreshes;")]
+    private static partial Regex Report();
+
+    /// <summary>Whether a line says no more than that the frames come as they should: 40 a second, none of them over a tenth of one, and at most one in ten shown twice.</summary>
+    static bool Smooth(string line) =>
+        Report().Match(line) is { Success: true, Groups: var g } && (long.Parse(g[1].Value), long.Parse(g[2].Value), long.Parse(g[3].Value), long.Parse(g[4].Value)) is var (count, mean, longest, refreshes)
+        && mean <= 25_000 && longest <= 100_000 && refreshes <= count + (count / 10);
+
+    /// <param name="dice">The first digits of a new world's nonce, from which all its streams begin; null to draw eight.</param>
+    /// <param name="frames">Whether every report about the frames is printed, and not only those that something is wrong with.</param>
+    public static int Run(List<string> paths, string output, bool fresh, string? dice, ulong ticks, bool frames, Shelf shelf) {
         var home = Programs.Home() ?? Programs.Home(AppContext.BaseDirectory) ?? throw new IOException("run from the vNext checkout so puckc can build the launcher and node");
         var files = Files.Find(paths);
         var sourceRoot = Files.Root(files);
@@ -89,11 +101,18 @@ public static class LocalPlayer {
         Require.That(record.Channel == "test" && record.Server == "" && record.Worlds.All(w => w.Of.Family == family)
             && record.Worlds.Count <= 1, "REL17", $"not a local store for {family}");
         Require.That(record.Number < ulong.MaxValue, "REL17", "the install record number is exhausted");
-        if (fresh) record = record with { Worlds = Seq<InstallRecord.World>.Empty };
+        if (fresh || record.Worlds.Count == 0) {
+            // As the launcher names a new world, but for the digits: these are few enough to say, so that a game can be played again from its beginning.
+            dice ??= System.Security.Cryptography.RandomNumberGenerator.GetHexString(8, true);
+            record = record with { Worlds = new InstallRecord.World[] { new(new Identity(Digest.Of(EcdsaP384.TestRoot), default, family, dice.PadRight(32, '0'))) } };
+        }
+        var rolled = record.Worlds[0].Of.Nonce.TrimEnd('0').PadLeft(1, '0');
+        if (dice is not null && dice.TrimEnd('0').PadLeft(1, '0') != rolled) throw new IOException($"this world goes on with the dice {rolled}; with --fresh another begins with {dice}");
+        Console.WriteLine($"dice {rolled}: --fresh --dice {rolled} begins this world again");
         var saved = Last(root, record);
         Require.That((saved?.Tick ?? 0) <= ulong.MaxValue - ticks, "NOD17", "the requested tick would overflow");
         var objects = Path.Combine(root, "objects");
-        var session = new Session(shelf);
+        var session = new Session(shelf) { Cuts = true };
         if (saved != null) session.Accept(Files.LoadPlan(objects, family, saved.Plan.ToString()));
         var initial = session.Compile([.. snapshot.Values], true);
         foreach (var d in initial.Said) Console.Error.WriteLine(d);
@@ -119,11 +138,14 @@ public static class LocalPlayer {
         });
         using var stop = new CancellationTokenSource();
         using var process = new Process {
-            StartInfo = new ProcessStartInfo(launcher, ["run", root, "--follow", .. ticks == 0 ? Array.Empty<string>() : ["--ticks", $"{ticks}"]]) { WorkingDirectory = root, UseShellExecute = false },
+            StartInfo = new ProcessStartInfo(launcher, ["run", root, "--follow", .. ticks == 0 ? Array.Empty<string>() : ["--ticks", $"{ticks}"]]) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = ticks == 0 && !frames },
             EnableRaisingEvents = true
         };
         process.Exited += (_, _) => stop.Cancel();
+        // What is said of a save has to stand where its author sees it.
+        process.OutputDataReceived += (_, e) => { if (e.Data is { } line && !Smooth(line)) Console.WriteLine(line); };
         if (!process.Start()) throw new IOException("could not start the launcher");
+        if (process.StartInfo.RedirectStandardOutput) process.BeginOutputReadLine();
         shelf.Write();
         if (ticks == 0) {
             session.Accept(world);
