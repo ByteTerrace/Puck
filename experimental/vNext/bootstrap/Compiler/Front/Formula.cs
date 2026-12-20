@@ -64,35 +64,48 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
     int RoundMask { get; init; }
     public bool Rounds(int lane) => (RoundMask & (1 << lane)) != 0;
 
-    int DegreeAt(int lane) {
-        if (Degree == 0 || Lanes == 1) return Degree;
+    (int Degree, Range Bounds) Lane(int lane) {
+        if (Op == Form.Read || Lanes == 1) return (Degree, Bounds);
+        (int Degree, Range Bounds) Aligned(Formula part) {
+            var (degree, bounds) = part.Lane(lane);
+            return (degree, Times(bounds, part.Count(Unit)));
+        }
         if (Op == Form.Vector) {
             foreach (var part in Parts) {
-                if (lane < part.Lanes) return part.DegreeAt(lane);
+                if (lane < part.Lanes) return Aligned(part);
                 lane -= part.Lanes;
             }
         }
-        return Op switch {
-            Form.Read => 1,
-            Form.Factor => Rounds(lane) ? 1 : A.DegreeAt(lane),
-            Form.Product => A.DegreeAt(lane) + B.DegreeAt(lane),
-            _ => Math.Max(Op == Form.If ? 1 : 0, Parts.Max(p => p.DegreeAt(lane))),
-        };
+        if (Op == Form.Factor) return Aligned(Rounds(lane) ? B : A);
+        if (Op == Form.Product) {
+            var (x, y) = (A.Lane(lane), B.Lane(lane));
+            return (x.Degree + y.Degree, Range.Arith(Arith.Mul, x.Bounds, y.Bounds).Meet(Bounds));
+        }
+        var (a, left) = Aligned(A);
+        if (Op is Form.Neg or Form.Abs) return (a, UnaryBounds(left, Op == Form.Abs));
+        var (b, right) = Aligned(B);
+        if (Op == Form.If) return (Math.Max(1, Math.Max(a, b)), left.Join(right));
+        var op = Op switch { Form.Add => Arith.Add, Form.Sub => Arith.Sub, Form.Min => Arith.Min, _ => Arith.Max };
+        return (Math.Max(a, b), Range.Arith(op, left, right).Meet(Bounds));
     }
 
     public Formula Factor(Expr e, Formula other) {
         if (Degree < 2 || other.Degree == 0) return this;
         int lanes = Math.Max(Lanes, other.Lanes), mask = 0;
         for (var i = 0; i < lanes; i++)
-            if (DegreeAt(i) == 2 && other.DegreeAt(i) != 0) mask |= 1 << i;
+            if (Lane(i).Degree == 2 && other.Lane(i).Degree != 0) mask |= 1 << i;
         if (mask == 0) return this;
         var stored = Stored(e);
         if (mask == (1 << lanes) - 1) return stored;
         var unit = With(stored);
-        return new Formula(Form.Factor, unit, At(unit).Join(stored.At(unit)), 2, e, this, stored) {
+        var factor = new Formula(Form.Factor, unit, default, 2, e, this, stored) {
             FactorLanes = lanes, RoundMask = mask,
         };
+        return factor with { Bounds = Across(lanes, i => factor.Lane(i).Bounds) };
     }
+
+    static Range Across(int lanes, Func<int, Range> lane) =>
+        Enumerable.Range(0, lanes).Select(lane).Aggregate((a, b) => a.Join(b));
 
     public Formula A => Parts[0];
     public Formula B => Parts[1];
@@ -134,7 +147,10 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
             })]);
         }
         if (op == Arith.Mul) {
-            var product = Range.Arith(op, a.Bounds, b.Bounds);
+            // A product in one lane and a large coefficient in another never multiply each other.
+            var product = a.Op == Form.Factor || b.Op == Form.Factor
+                ? Across(Math.Max(a.Lanes, b.Lanes), i => Range.Arith(op, a.Lane(i).Bounds, b.Lane(i).Bounds))
+                : Range.Arith(op, a.Bounds, b.Bounds);
             if (product.Low < 0 && a.SameValue(b)) product = product with { Low = 0 };
             return new(Form.Product, a.Unit.Times(b.Unit), product, Math.Min(2, a.Degree + b.Degree), null, a, b);
         }
@@ -145,10 +161,13 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
 
     public Formula Unary(bool abs) {
         if (Degree == 0) return Pack([.. Numbers.Select(p => Number((abs ? BigInteger.Abs(p.Bounds.Low) : -p.Bounds.Low) * p.Unit.N, p.Unit.D))]);
-        var (l, h) = (Bounds.Low, Bounds.High);
-        var result = abs ? new Range(BigInteger.Max(0, BigInteger.Max(l, -h)), BigInteger.Max(-l, h), Bounds.ExcludesZero)
-            : new Range(-h, -l, Bounds.ExcludesZero);
-        return new(abs ? Form.Abs : Form.Neg, Unit, result, Degree, null, this);
+        return new(abs ? Form.Abs : Form.Neg, Unit, UnaryBounds(Bounds, abs), Degree, null, this);
+    }
+
+    static Range UnaryBounds(Range bounds, bool abs) {
+        var (l, h) = (bounds.Low, bounds.High);
+        return abs ? new Range(BigInteger.Max(0, BigInteger.Max(l, -h)), BigInteger.Max(-l, h), bounds.ExcludesZero)
+            : new Range(-h, -l, bounds.ExcludesZero);
     }
 
     public static Formula Join(Expr? condition, params Formula[] parts) {
@@ -160,7 +179,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
     }
 
     public static int Width(Range r) => (int)Math.Max(r.Low.GetBitLength(), r.High.GetBitLength()) + 1;
-    public int Bits => Op == Form.Product || Parts.Length == 0 ? Width(Bounds)
+    public int Bits => Op is Form.Product or Form.Factor || Parts.Length == 0 ? Width(Bounds)
         : Math.Max(Width(Bounds), Parts.Max(p => Width(p.At(Unit))));
     public int EndBits(Step step) {
         var n = Times(Bounds, step.N);
