@@ -213,7 +213,7 @@ fn publish(
     if replaced != .changed { break }
   }
   if replaced != .kept {
-    Records.refuse_change(consequence = "running the installed release")
+    Records.refuse_change(consequence = goes_on())
     return true
   }
   Terminal.say_number(before = "accepted head ", number = m.sequence, after = " ")
@@ -306,7 +306,7 @@ export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool
       return true
     }
     if created != .changed {
-      Records.refuse_change(consequence = "nothing was installed")
+      Records.refuse_change(consequence = "; nothing was installed\n")
       return false
     }
     if not Records.read(root = root, to = &current) {
