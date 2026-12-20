@@ -185,7 +185,9 @@ fn live(w: &World, node: &State) -> ptr {
 }
 fn devices() -> ptr { return scratch(offset = u64(worlds_most) * size(Live)) }
 fn window_area() -> ptr { return scratch(offset = wrap(u64(worlds_most) * size(Live) + size(Devices.Ring))) }
-fn fixed_scratch() -> u64 { return wrap(u64(worlds_most) * size(Live) + size(Devices.Ring) + Frames.room()) }
+fn fixed_scratch() -> u64 in 0..=8589934592 {
+  return u64(worlds_most) * size(Live) + size(Devices.Ring) + Frames.room()
+}
 
 // Where a plan's index lies, and what is kept beside it.
 fn kit(g: &Generation) -> ptr { return scratch(offset = g.kit) }
@@ -224,11 +226,12 @@ fn gap(node: &State, scratched: bool, count: u64) -> u64 {
   let limit = if scratched then all.scratch_bytes else all.worlds_bytes
   var best = nowhere
   for c in 0..25 {
-    let at = max(
-      first,
-      if c == 0 then 0
-          else Wholes.align_up(x = extent(node = &node, scratched = scratched, i = c - 1, end = true), to = 64),
-    )
+    var at = first
+    if c > 0 {
+      let end = extent(node = &node, scratched = scratched, i = c - 1, end = true)
+      let next = Wholes.align_up(x = end, to = 64) else { continue }
+      at = max(first, next)
+    }
     if at >= best or count > limit or at > wrap(limit - count) { continue }
     var free = true
     for i in 0..24 {
@@ -245,11 +248,16 @@ const page: u64 = 4096
 
 // Commits pages covering [at, at + count) and zeroes that range without disturbing neighboring allocations.
 fn commit(host: Host, at: ptr, count: u64) -> bool {
-  let first = Wholes.align_down(x = u64(at), to = page)
-  let end = Wholes.align_up(x = wrap(u64(at) + count), to = page)
-  if host.commit(pages = ptr(first), bytes = wrap(end - first)) != 0 { return false }
+  if not paged(host = host, at = u64(at), count = count) { return false }
   Bytes.fill(to = at, value = 0, count = count)
   return true
+}
+
+// Commits the pages of [at, at + count) as they are. The OS zeroes new ones.
+fn paged(host: Host, at: u64, count: u64) -> bool {
+  let first = Wholes.align_down(x = at, to = page)
+  let end = Wholes.align_up(x = wrap(at + count), to = page) else { return false }
+  return host.commit(pages = ptr(first), bytes = wrap(end - first)) == 0
 }
 
 // Decommits the pages of [at, at + count), except a first or last page where another extent still has bytes. The extent
@@ -258,8 +266,8 @@ fn vacate(host: Host, node: &State, scratched: bool, at: u64, count: u64) {
   if count == 0 { return }
   let begins = Wholes.align_down(x = at, to = page)
   var first = begins
-  var end = Wholes.align_up(x = wrap(at + count), to = page)
-  if scratched and first < fixed_scratch() { first = Wholes.align_up(x = fixed_scratch(), to = page) }
+  var end = Wholes.align_up(x = wrap(at + count), to = page) else { return }
+  if scratched and first < fixed_scratch() { first = Wholes.align_down(x = fixed_scratch() + (page - 1), to = page) }
   for i in 0..24 {
     let low = extent(node = &node, scratched = scratched, i = i, end = false)
     let high = extent(node = &node, scratched = scratched, i = i, end = true)
@@ -412,7 +420,7 @@ fn prepare(host: Host, node: &State, w: &World, g: &Generation, name: [u8; 32], 
   g.bytes = u64(address(bytes))
   why = assemble(host = host, node = &node, w = &w, g = &g, bytes = bytes, before = before)
   if why == .none {
-    if Views.blank(of = w.recording) { saves_room(host = host, node = &node, w = &w, arena_bytes = u64(g.arena)) }
+    if Views.blank(of = w.recording) { saves_room(host = host, node = &node, w = &w, arena_bytes = g.arena) }
     g.state = .made
     return .none
   }
@@ -491,14 +499,11 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
     let layout = claim(&[Layouts.Layout], at, 1)
     if not Plans.dress(p = &p, i = wrap(u32(i)), view = at, bytes = layout[0].bytes) { return .outside }
     if not layout[0].neutral { return .command_value }
-    at = at + Wholes.align_up(x = Layouts.room(length = length(text)), to = 8)
+    at = at + Layouts.room(length = length(text))
   }
   let most = Plans.input_most(p = &p)
-  k[0].sealed = claim(
-    &[u8],
-    kit(g = &g) + wrap(plain + more - Wholes.align_up(x = most, to = 8)),
-    min(most, 4294967295),
-  )
+  let last = Wholes.align_up(x = most, to = 8) else { return .outside }
+  k[0].sealed = claim(&[u8], kit(g = &g) + wrap(plain + more - last), min(most, 4294967295))
 
   // Allocate arena immediately followed by its presentation region, initialized to defaults.
   g.arena = p.arena
@@ -529,7 +534,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
     if not Layouts.defaults(v = &layout[0], block = place, world = world, instance = key) {
       return .restored
     }
-    at = at + Wholes.align_up(x = Layouts.room(length = length(text)), to = 8)
+    at = at + Layouts.room(length = length(text))
   }
 
   if length(p.previous) != 0 {
@@ -592,7 +597,7 @@ fn gathered(host: Host, k: &Kit) -> Refusals.Why {
     let why = fetched(host = host, name = name)
     if why != .none { return why }
     let text = product(host = host, name = name) else { return lost(host = host, name = name) }
-    more = wrap(more + Wholes.align_up(x = Layouts.room(length = length(text)), to = 8))
+    more = wrap(more + Layouts.room(length = length(text)))
     host.release(object = address(text))
   }
   let seats = p.seats
@@ -601,7 +606,7 @@ fn gathered(host: Host, k: &Kit) -> Refusals.Why {
     let why = fetched(host = host, name = name)
     if why != .none { return why }
     let text = product(host = host, name = name) else { return lost(host = host, name = name) }
-    more = wrap(more + Wholes.align_up(x = Layouts.room(length = length(text)), to = 8))
+    more = wrap(more + Layouts.room(length = length(text)))
     if length(text) >= 16 { input = wrap(input + 4 + u64(load(u32, text[12..]))) }
     host.release(object = address(text))
   }
@@ -612,9 +617,10 @@ fn gathered(host: Host, k: &Kit) -> Refusals.Why {
   }
   if length(p.previous) != 0 {
     let world = &blocks[0] else { return .block }
-    more = wrap(more + Wholes.align_up(x = u64(world.bytes), to = 8))
+    more = wrap(more + Wholes.align_down(x = u64(world.bytes) + 7, to = 8))
   }
-  k.beside = wrap(more + Wholes.align_up(x = input, to = 8))
+  let last = Wholes.align_up(x = input, to = 8) else { return .outside }
+  k.beside = wrap(more + last)
   return .none
 }
 
@@ -758,10 +764,8 @@ fn start_keeping(host: Host, node: &State, w: &World, resumed: bool) {
   }
   let at = gap(node = &node, scratched = false, count = kept_most)
   let from = u64(world_memory(offset = if at == nowhere then 0 else at))
-  let first = Wholes.align_down(x = from, to = page)
-  let last = Wholes.align_up(x = wrap(from + kept_most), to = page)
-  // Shared boundary pages are already committed; the OS zeroes newly committed pages.
-  if at == nowhere or host.commit(pages = ptr(first), bytes = wrap(last - first)) != 0 {
+  // Shared boundary pages are already committed and keep what they hold.
+  if at == nowhere or not paged(host = host, at = from, count = kept_most) {
     log_world(host = host, w = &w, text = "its seats are not recorded: the worlds pool has no room for a recording")
     return
   }
@@ -1885,9 +1889,9 @@ fn end_saves(host: Host, node: &State) {
 }
 
 // Commits enough saves pool pages before activating a plan so large arenas do not break saves for smaller worlds.
-fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u64) {
+fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u32) {
   let room = node.saver.room
-  let need = Wholes.align_up(x = wrap(arena_bytes + saved_first), to = page)
+  let need = Wholes.align_down(x = u64(arena_bytes) + saved_first + (page - 1), to = page)
   if need <= room { return }
   if saves() == null
       or need > SavePool(address(save_pool)).bytes

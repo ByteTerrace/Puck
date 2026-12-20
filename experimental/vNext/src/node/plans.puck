@@ -79,7 +79,7 @@ export fn room(length: u64) -> u64 { return wrap(length * 4 + 64) }
 
 // Bump-allocates count bytes (8-byte aligned, zeroed) from p's index buffer.
 fn more(p: &Plan, count: u64) -> ptr? {
-  let some = Wholes.align_up(x = count, to = 8)
+  let some = Wholes.align_up(x = count, to = 8) else { return none }
   if some > p.spare_bytes { return none }
   let at = p.spare
   p.spare = at + some

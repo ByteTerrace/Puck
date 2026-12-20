@@ -18,14 +18,14 @@ export struct Slot {
 }
 
 /// Returns the offset in bytes from pre-tick to post-tick data, rounding `count` up to a multiple of 8.
-export fn half(count: u32) -> u64 { return Wholes.align_up(x = u64(count), to = 8) }
+export fn half(count: u32) -> u64 in 0..=4294967302 { return Wholes.align_down(x = u64(count) + 7, to = 8) }
 
-fn stride(count: u32) -> u64 {
-  return Wholes.align_up(x = wrap(size(Slot) + half(count = count) + u64(count)), to = 64)
+fn stride(count: u32) -> u64 in 0..=12884901888 {
+  return Wholes.align_down(x = size(Slot) + half(count = count) + u64(count) + 63, to = 64)
 }
 
 /// Returns the region size in bytes for three slots with `count` bytes per half, including headers and padding.
-export fn room(count: u32) -> u64 { return wrap(size(Region) + stride(count = count) * 3) }
+export fn room(count: u32) -> u64 { return size(Region) + stride(count = count) * 3 }
 
 fn at(region: ptr, i: u64, count: u32) -> ptr { return region + size(Region) + wrap(i * stride(count = count)) }
 
