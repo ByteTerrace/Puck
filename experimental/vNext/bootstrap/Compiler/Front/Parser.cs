@@ -106,7 +106,8 @@ public sealed class Parser {
     void Missing(string expected, string insert) {
         var tight = insert is ")" or "]" or "," or ":" or ">" or ".";
         var place = AfterPrevious;
-        Report("S001", Kind == TokenKind.End ? Span.At(place) : tokens[at].Span, $"expected {expected} but found {Found}", new Edit(Span.At(place), tight ? insert : " " + insert));
+        Report("S001", Kind == TokenKind.End ? Span.At(place) : tokens[at].Span, $"expected {expected} but found {Found}",
+            new Edit(Span.At(place), tight ? insert : " " + insert, StandIn: !(tight || insert is "(" or "[" or "{" or "}" or "=" or "->" or ";")));
     }
 
     bool Expect(TokenKind kind, string text) {
@@ -1135,7 +1136,7 @@ public sealed class Parser {
             if (doubled) {
                 var word = Kind == TokenKind.Ampersand ? "and" : "or";
                 var both = Span.Between(tokens[at].Span, tokens[at + 1].Span);
-                Report("S007", both, $"write '{word}', not '{source.Slice(both)}'", new Edit(both, word));
+                Report("S007", both, $"write '{word}', not '{source.Slice(both)}'", new Edit(both, $" {word} ", StandIn: false));
                 Take();
             }
             if (p == Compares) {

@@ -16,6 +16,11 @@ exclusive upper end, which may itself be one step past the maximum (`u8 in 0..25
 Check each stored lane after rounding and saturation. With `a: fixed64 in 0..10`,
 `a * 0.25 + 7.5` can round to 10.
 
+An explicit [one-argument clamp](lang.md#built-ins) uses the stored endpoints.
+Rounding once and then clamping to those steps gives the same answer as
+clamping the exact formula to them and rounding once. When the rounded
+range already fits, the compiler omits the clamp.
+
 ## 2. Fixed point
 
 | Type | Storage | Raw range | Value range | One ulp |

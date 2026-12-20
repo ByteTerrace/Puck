@@ -196,6 +196,20 @@ Spell the wide operations `mul_wide`, `add_carry` and `sub_borrow`. The last
 two take `a`, `b` and a boolean `carry` or `borrow`. They return `sum` and
 `carry` or `difference` and `borrow`.
 
+`clamp(x)` takes its bounds from the receiving name, field, array element,
+argument or result. It means `clamp(x, low, high)` with that range's inclusive
+lane endpoints. A whole-number type supplies its own limits when there is
+no narrower range. For example, `i32(clamp(x))` keeps a wider integer within
+the limits of `i32` before converting it. Without bounds, give all three
+arguments (`R018`). A result ending at a parameter or view length needs
+proof that the range is nonempty before clamping to that end.
+
+```puck
+fn fade(t: fixed64 in 0..=1) -> fixed64 in 0..=1 {
+  return clamp(t * t * t * (t * (t * 6 - 15) + 10))
+}
+```
+
 A constant can call a function of its own module. Evaluation allows no
 floats or cross-module calls and at most 4,194,304 steps. Use an array
 comprehension for a computed table as in [Angles](../src/std/angles.puck).
@@ -241,7 +255,7 @@ Only the entry's list counts. A world admits none, even if a module writes its o
 - `u32x4` loads and stores transfer 16 bytes, low lane first, at any address.
   Operators and `bswap` run by lane. Tuples can rearrange lanes.
 - CPU `u64x4` permits loads, stores, addition, XOR, AND, OR, constant shifts,
-  lane permutations, scalar broadcast and multiplication with both inputs
+  lane permutations, scalar broadcast, integer conversions, `clamp` and multiplication with both inputs
   proved below 2³² per lane. Calls passing or returning it must inline.
 - In node code `cpuid(leaf = ..., subleaf = ...)` yields EAX, EBX, ECX, EDX.
   Check OSXSAVE before `xcr0()`. Guard `sha256_rnds2`, `sha256_msg1`
@@ -493,7 +507,15 @@ a live update. `build`, `compose` and `link` check these without running them.
 ## Diagnostics
 
 `puckc check --json` gives locations, problems and edits.
-`--fix` skips stand-ins that discard code, invent values or choose how
-out-of-range results behave (`wrap`, `min`, `clamp`).
-With both flags each line describes a remaining diagnostic in the edited
+`--fix` applies only edits known to preserve meaning, such as naming positional
+arguments in declaration order. Proposals marked `standIn` stay in the report.
+These include guessed names, changes of type or bounds, invented values,
+deletions and choices about overflow or rounding.
+
+For an unproved range, `R015` shows the proved and promised endpoints in
+lane units. Choose `clamp(...)` to keep the nearest endpoint or put an
+`else` that leaves on the binding or assignment to handle failure.
+`--fix` makes neither choice.
+
+With `--fix --json` each line describes a remaining diagnostic in the edited
 file. Composer errors retain their format codes.
