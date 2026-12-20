@@ -842,21 +842,27 @@ public sealed partial class Checker {
         });
     }
 
-    static bool ShortClamp(Syntax s) {
-        while (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) s = s.Nodes[0];
-        return s.Kind == SyntaxKind.Invoke && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "clamp" } && ArgumentsOf(s).Count == 1;
-    }
+    static bool ShortClamp(Syntax s) => s.Kind == SyntaxKind.Invoke && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "clamp" } && ArgumentsOf(s).Count == 1;
 
     Expr ClampTo(Syntax s, Syntax x, Ty? want) {
         if (want is not Ty.Plain p || p.Limits is null && !p.Type.IsInt)
             return Bad("R018", s.Span, "clamp needs bounds from a declared range or a whole-number type, or write clamp(value, low, high)", Stand(s.Span, x.Text));
 
-        var value = Bind(x, p.Type.IsInt && !Flexible(x) ? null : p.Bare);
+        // A whole literal may be wider than the place that is to receive it.
+        while (x is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) x = x.Nodes[0];
+        var value = !p.Type.IsInt ? Bind(x, p.Bare)
+            : x.Kind == SyntaxKind.Number ? Number(x, Ty.U128, false)
+            : x is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Minus, Nodes: [{ Kind: SyntaxKind.Number } n] } ? Number(n, Ty.I128, true)
+            : Bind(x, Flexible(x) ? p.Bare : null);
         if (value.Type.IsUnknown) return value;
         if (value.Type.Pir is not { } t || t.Kind != p.Type.Kind && !(t.IsInt && p.Type.IsInt))
             return Coerce(value, p.Bare, x.Span);
         var type = new Ty.Plain(p.Type with { Lanes = t.Lanes });
-        if (t.Kind != p.Type.Kind) value = Converted(type, value, Mode.Sat, s.Span, x);
+        if (t.Kind != p.Type.Kind) {
+            if (value is Literal literal)
+                return Vectorized(type, literal.Lanes.Select(bits => Constant(type.Lane, BigInteger.Clamp(Literals.Value(t.Element, bits), p.Domain.Low, p.Domain.High))));
+            value = Converted(type, value, Mode.Sat, s.Span, x);
+        }
         if (value.Range.Within(p.Domain)) return value;
 
         // The ends are stored lane values. Rounding once commutes with clamping to
@@ -1032,7 +1038,11 @@ public sealed partial class Checker {
     /// <summary>A conversion by its type's name: <c>u8(x)</c>, <c>fixed64(n)</c>, <c>float32(i)</c>.</summary>
     Expr Conversion(Syntax s, string name, Syntax inner, Mode mode) {
         var scalar = Plains[name].Pir!;
-        if (scalar.IsInt && ShortClamp(inner)) return Bind(inner, new Ty.Plain(scalar));
+        if (scalar.IsInt) {
+            var operand = inner;
+            while (operand is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) operand = operand.Nodes[0];
+            if (ShortClamp(operand)) return Bind(operand, new Ty.Plain(scalar));
+        }
         if (Flexible(inner)) {
             var literal = Bind(inner, new Ty.Plain(scalar));
             return scalar.IsFixed ? Stored(literal) : literal;

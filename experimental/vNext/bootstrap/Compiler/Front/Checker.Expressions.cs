@@ -84,8 +84,7 @@ public sealed partial class Checker {
         if (want is Ty.Enum { Optional: true } kept) {
             return Perhaps(s, kept);
         }
-        // A destination's range belongs to the outer clamp, never to an operand of a formula.
-        var e = Opened(Quick(BindPlace(s, want is Ty.Plain { Limits: not null } && ShortClamp(s) ? want : want?.Bare), s));
+        var e = Opened(Quick(BindPlace(s, want), s));
         if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // a name was asked when it was made, and a struct in memory is asked by its members
             Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
         }
@@ -109,7 +108,7 @@ public sealed partial class Checker {
             return Perhaps(s.Nodes[0], kept);
         }
         var of = kept.Some.Of!;
-        var e = BindPlace(s, s.Kind == SyntaxKind.Conditional ? kept : ShortClamp(s) ? of : of.Bare);
+        var e = BindPlace(s, s.Kind == SyntaxKind.Conditional ? kept : of);
         if (e.Type.IsUnknown || Same(e.Type, kept)) {
             return e;
         }
@@ -140,7 +139,6 @@ public sealed partial class Checker {
                 _ => false,
             },
             Apply a => !Four(a.A),
-            Limit l => !Four(l),
             Cast c => !Four(c) && !Four(c.A),
             _ => true,
         };
@@ -179,7 +177,9 @@ public sealed partial class Checker {
             && Find(root.Text) is { Kind: VariableKind.State, Type.InPlace: true }) {
             writing = root.Span;
         }
-        var value = Expression(s, want);
+        // Pass a declared range through parentheses, lanes and alternatives, never
+        // to an operand of a formula whose result has that range.
+        var value = Expression(s, s.Kind is SyntaxKind.Group or SyntaxKind.Conditional || ShortClamp(s) ? want : want?.Bare);
         if (writing != saved) Turned(s, Uses.Writes);
         writing = saved;
         if (value.Type == Ty.Ptr) {
@@ -373,6 +373,7 @@ public sealed partial class Checker {
         SyntaxKind.Group when s.Nodes.Count > 1 => s.Nodes.Max(Numbers) == Bare.Typed ? Bare.Typed : Bare.Fraction,
         SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary when s.Nodes.Count > 0 && !s.Has("not") => s.Nodes.Max(Numbers),
         SyntaxKind.Conditional when s.Nodes.Count == 3 => s.Nodes.Skip(1).Max(Numbers),
+        SyntaxKind.Invoke when ShortClamp(s) => Bare.Typed,
         SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0].Kind == SyntaxKind.Name && s.Nodes[0].Text is "min" or "max" or "abs" or "clamp" or "wrap" or "sat"
             => ArgumentsOf(s).Select(a => Numbers(a.Value)).DefaultIfEmpty(Bare.Typed).Max(),
         _ => Bare.Typed,
@@ -406,7 +407,7 @@ public sealed partial class Checker {
         var parts = new List<Expr>();
         var lanes = 0;
         foreach (var n in s.Nodes) {
-            var e = Bind(n, element);
+            var e = Bind(n, want is Ty.Plain { Limits: not null } ranged ? ranged.Lane : element);
             if (e.Type.IsUnknown) {
                 return UnknownValue;
             }
