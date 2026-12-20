@@ -56,6 +56,10 @@ A module may have several passes. They draw in their order, each over what is th
 frame begins. Near is what the vertex gives: of `(x, y, z, w)` the greater `z / w`, from 0, endlessly far, to 1. For an eye that looks along −z, `(x * k, -y * k, near, -z)` has that:
 the screen's y goes down, and `near` is the least distance seen, so that far places keep as many bits as near ones. A pass without `depth` is drawn over all, whatever is nearer.
 
+A pixel may lie elsewhere than its triangle: `fragment(way: float32x3) -> (color0, position)` gives beside the colour a place as the vertex gives one, by the same function. So a ball
+can be drawn on two triangles and hide and be hidden as a ball. The triangle has to stand before the thing: a pixel is held at or behind it, and the card then need not ask
+for pixels whose triangle is hidden already. The way that a pixel looks is what the vertex hands it: the place of the corner, seen from the eye.
+
 `blend = over` lays a colour over what is there: the fragment gives it already times its alpha, so `(colour * a, a)`. `blend = add` adds it. With `depth` such a pass is hidden by what is
 nearer and hides nothing itself, so it comes after the passes that do, and among its own the farther first.
 

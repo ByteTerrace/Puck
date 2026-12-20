@@ -174,6 +174,7 @@ public static class Verifier {
                 var t = f.Results[i];
                 var ok = (f.Stage, b.Builtin) switch {
                     (Stage.Vertex, "position") => t == PType.Vec(Kind.Float32, 4) && ++positions == 1,
+                    (Stage.Fragment, "frag_depth") => t == PType.Float32 && ++positions == 1,
                     (Stage.Vertex or Stage.Fragment, "location") => b.Location >= 0 && locations.Add(b.Location),
                     _ => false,
                 };
