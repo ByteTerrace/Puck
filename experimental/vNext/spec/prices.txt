@@ -1,5 +1,5 @@
 Angles.cos                   14.3
-Angles.of                    42.0
+Angles.of                    41.4
 Angles.sin                   14.3
 Angles.sincos                14.3
 Angles.sincos_half           14.6
@@ -24,8 +24,8 @@ Boots.switches               4.3
 Boots.switches_of            4.6
 Boxes.around                 4.0
 Boxes.around3                6.0
-Boxes.crossed                49.7
-Boxes.crossed3               49.1
+Boxes.crossed                49.4
+Boxes.crossed3               48.3
 Boxes.cut                    2.9
 Boxes.cut3                   4.6
 Boxes.grown                  4.0
@@ -43,7 +43,7 @@ Boxes.overlap3               5.1
 Bytes.append                 18731.1 + 0.3 each
 Bytes.blank                  6.0 + 0.3 each
 Bytes.copy                   2.0 + 0.4 each
-Bytes.decimal                38.0
+Bytes.decimal                35.4
 Bytes.equal                  6.3 + 0.3 each
 Bytes.fill                   3.4 + 0.3 each
 Bytes.given                  37450.0
@@ -52,7 +52,7 @@ Bytes.order                  3.4 + 0.3 each
 Bytes.unhex                  1.7 + 2.0 each
 Chance.below                 1.1
 Chance.between               2.9
-Chance.chance                2.9
+Chance.chance                2.0
 Chance.hash2                 6.9
 Chance.hash2_four            17.1
 Chance.hash3                 7.4
@@ -63,7 +63,7 @@ Headings.about               23.7
 Headings.between             74.3
 Headings.inverse             1.4
 Headings.join                6.6
-Headings.turn                7.7
+Headings.turn                7.4
 Identities.before            14.9
 Identities.begin_checkpoint  3.4
 Identities.begin_recording   3.4
@@ -80,12 +80,12 @@ Noise.value3                 70.3
 P384.check_signature         16.6
 P384.on_curve                289.4
 P384.verify                  630287.1 + 618.4 each
-Places.inverse               31.1
-Places.join                  51.7
-Places.point_in              32.9
-Places.point_out             31.7
-Places.way_in                30.9
-Places.way_out               27.4
+Places.inverse               28.0
+Places.join                  46.6
+Places.point_in              30.3
+Places.point_out             28.6
+Places.way_in                22.3
+Places.way_out               18.9
 Presents.after               3.1
 Presents.before              1.1
 Presents.half                2.6
@@ -100,15 +100,15 @@ Primes.factor                65942135.7
 Primes.is_prime              3483.1
 Primes.next_prime            2723541.1
 Primes.nth                   14259999.1
-Rates.step                   12.0
-Rates.step2                  18.6
-Rates.step3                  25.4
-Rates.turn                   18.6
+Rates.step                   10.9
+Rates.step2                  17.1
+Rates.step3                  24.0
+Rates.turn                   17.1
 Rotations.about              112.6
-Rotations.between            278.0
+Rotations.between            276.0
 Rotations.inverse            2.0
 Rotations.join               25.7
-Rotations.turn               27.4
+Rotations.turn               24.9
 Sha256.begin                 2.9
 Sha256.by_instruction        11.4 + 36.9 each
 Sha256.by_word               22.3 + 241.7 each
@@ -121,30 +121,30 @@ Sha384.finish                376.6 + 309.2 each
 Sha384.hash                  788.3 + 616.7 each
 Sha384.update                367.7 + 309.2 each
 Sorts.by_key                 5554.6 + 1.3 each
-Springs.follow               164.0
-Springs.follow2              182.0
-Springs.follow3              200.9
+Springs.follow               157.4
+Springs.follow2              162.3
+Springs.follow3              176.0
 Texts.follows                6.0 + 0.9 each
 Texts.number                 35.7
 Texts.put                    3.1 + 0.6 each
 Texts.put_hex                2.3 + 1.3 each
 Texts.put_low                7.1
-Texts.put_number             36.0
+Texts.put_number             34.9
 Texts.take                   1.4
 Texts.until                  2.3 + 0.3 each
 Texts.word                   2.3
 Texts.written                1.7
-Vectors.cross                5.1
-Vectors.cross3               12.9
+Vectors.cross                4.9
+Vectors.cross3               11.1
 Vectors.distance             24.6
 Vectors.distance3            25.1
-Vectors.dot                  5.1
-Vectors.dot3                 6.9
-Vectors.dot4                 7.7
+Vectors.dot                  4.9
+Vectors.dot3                 6.3
+Vectors.dot4                 7.4
 Vectors.magnitude            22.9
 Vectors.magnitude3           23.1
-Vectors.mix                  9.4
-Vectors.mix3                 12.6
+Vectors.mix                  8.3
+Vectors.mix3                 10.6
 Vectors.unit                 38.6
 Vectors.unit3                42.9
 Vectors.unit4                52.3
@@ -178,9 +178,9 @@ Zorder.level3                2.3
 Zorder.next2                 10.9
 Zorder.next3                 15.1
 world cells                  5952.6
-world court                  190.3
+world court                  188.0
 world marks                  6.9
-world moon                   14.3
-world shoal                  159.4
-world slice                  13.1
-world stroll                 76.0
+world moon                   13.7
+world shoal                  89.4
+world slice                  13.4
+world stroll                 47.7
