@@ -553,17 +553,23 @@ fn changes(s: &Block, device: u32, slot: &Slot, now: &Pad) {
     if now.axes[a] == slot.last.axes[a] { continue }
     let axis = max(i32(now.axes[a]), -32767)
     let code = u16(if a >= 2 then a + 1 else a)
-    put(s = &s, kind = Devices.Kind.axis, code = code, device = device, value = if a & 1 == 0 then axis else -axis)
+    let _ = put(
+      s = &s,
+      kind = Devices.Kind.axis,
+      code = code,
+      device = device,
+      value = if a & 1 == 0 then axis else -axis,
+    )
   }
   for t in 0..2 {
     if now.triggers[t] == slot.last.triggers[t] { continue }
     let pulled = i32(now.triggers[t]) * 32767 / 255
-    put(s = &s, kind = Devices.Kind.axis, code = if t == 0 then 2 else 5, device = device, value = pulled)
+    let _ = put(s = &s, kind = Devices.Kind.axis, code = if t == 0 then 2 else 5, device = device, value = pulled)
   }
   for b in 0..16 {
     let held = (now.buttons >> u16(b)) & 1
     if pad_buttons[b] == 0 or held == (slot.last.buttons >> u16(b)) & 1 { continue }
-    put(s = &s, kind = Devices.Kind.button, code = pad_buttons[b], device = device, value = i32(held))
+    let _ = put(s = &s, kind = Devices.Kind.button, code = pad_buttons[b], device = device, value = i32(held))
   }
 }
 

@@ -758,7 +758,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct or enum; a table or array used whole; a type no foreign call takes |
 | `T014` `T015` `T016` | an unsupported type name such as `pool` or `array` (write `[T; N]` for arrays), a constant of the wrong kind, a table of the wrong length or missing brackets |
 | `T017` `T018` `T019` `T020` | a type no export passes; the wrong number of arguments; a conversion that changes nothing; an index or a part of what has none |
-| `T021` `T022` `T024` `T025` | a struct's members; a value nothing takes, or a call that gives none; an atomic on no `u32` or `u64`; an implementation's signature that differs from its interface's |
+| `T021` `T022` `T024` `T025` | a struct's members; a value nothing takes, a bool that nothing asks (`let _ = f()` passes over it), or a call that gives none; an atomic on no `u32` or `u64`; an implementation's signature that differs from its interface's |
 | `T026` | a reference, `&` or `size` where no struct in memory is named; a place where it could be another (§11) |
 | `T027` `T028` `T029` `T030` | an enum over no whole type of 8 to 64 bits; a number two names of an enum have; an export that rests on a type not exported; a `match` on what is no enum |
 | `T031` `T032` | bytes as what some bytes are not, or an address that is no view's; a result that may not be there, where nothing says what happens then |

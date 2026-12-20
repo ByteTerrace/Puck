@@ -496,8 +496,11 @@ public sealed partial class Checker {
         if (typed is { } spelled) {
             declaredTypes[variable] = spelled.Span.End;
         }
-        Introduce(variable);
-        mine.Add(variable);
+        // `let _ = f()` runs f and keeps nothing, however often.
+        if (variable.Name != "_") {
+            Introduce(variable);
+            mine.Add(variable);
+        }
         if (value is null) {
             return variable.Type.IsUnknown ? null : new Declare(variable);
         }
@@ -1096,6 +1099,9 @@ public sealed partial class Checker {
             return at.Type.IsUnknown || value.Type.IsUnknown ? null : new MemoryWrite(type!, at, value);
         }
         var bound = Bind(call, null);
+        if (bound is Invoke { Type: var answer, Callee: not Callee.Outside { External.Convention: not Convention.Puck } } && answer == Ty.Bool) {
+            Error("T022", call.Span, $"'{call.Nodes[0].Text}' answers with a bool, and nothing asks it; ask, or write let _ = to pass over it", Stand(Span.At(call.Span.Start), "let _ = "));
+        }
         if (bound is Invoke or AtomicUpdate) {
             return new Do(bound);
         }

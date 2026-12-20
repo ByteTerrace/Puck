@@ -48,7 +48,7 @@ fn ready_stub(root: ptr, server: ptr, r: &Records.Record, name: [u8; 32]) -> boo
   let path = Cas.stub_path(root = root, name = name, out = stack([u8; 1024]))
   if is_named(path = path, name = name) {
     // Its bytes do not say that it may be executed: a copy of the store may have lost that, or a selector from before write_program left it so.
-    Os.make_executable(path = path)
+    let _ = Os.make_executable(path = path)
     return true
   }
   let from = if server == null then address(r.server) else server
@@ -338,7 +338,7 @@ fn launch(root: ptr, server: ptr) -> u32 {
 }
 
 fn not_accepted(path: ptr) -> u32 {
-  Os.remove(path = path)
+  let _ = Os.remove(path = path)
   Terminal.say(text = "nothing was installed, for the launcher did not accept the channel's head\n")
   return 1
 }
@@ -388,7 +388,7 @@ fn install(root: ptr, server: ptr, channel: ptr, name: [u8; 32]) -> u32 {
   if not Cas.place(root = root, name = name, program = program.rest) {
     return refused(text = "refused: the stub could not be kept")
   }
-  Os.remove(path = full)
+  let _ = Os.remove(path = full)
   Terminal.say_name(before = "installed stub ", name = name, after = "\n")
   return 0
 }

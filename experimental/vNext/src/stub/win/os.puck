@@ -317,7 +317,7 @@ export fn remove_files(path: ptr, owned: ptr) {
     if load(u32, found) & 0x10 == 0
         and narrow(text = found + 44, to = name + n + 1, room = 256) != 0
         and owned_file(at = owned, name = name + n + 1) {
-      remove(path = name)
+      let _ = remove(path = name)
     }
     if FindNextFileW(search = search, found = found) == 0 { break }
   }
@@ -895,7 +895,7 @@ fn watch_session(given: ptr) -> u32 {
 
 fn say_fault(text: ptr) {
   let all = claim([u8], text, min(Bytes.length(text = text, limit = 300), 300))
-  write_all(handle = GetStdHandle(which = 4294967284), bytes = all)
+  let _ = write_all(handle = GetStdHandle(which = 4294967284), bytes = all)
 }
 
 // The thread that waits for the named event, which a launcher or a law sets.
@@ -920,8 +920,8 @@ export fn listen_quit() {
     initial = 0,
     name = wide(text = name, to = stack(128), room = 64),
   )
-  if event != null { thread(start = address(watch_quit), given = event, stack = 65536) }
-  thread(start = address(watch_session), given = null, stack = 262144)
+  if event != null { let _ = thread(start = address(watch_quit), given = event, stack = 65536) }
+  let _ = thread(start = address(watch_session), given = null, stack = 262144)
 }
 
 /// Says that the node has returned, so the process may end.

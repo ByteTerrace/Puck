@@ -95,7 +95,7 @@ export fn out(text: [u8]) -> bool { return write_all(descriptor = 1, bytes = tex
 
 /// Says why the program does not start: on the standard output, or on the standard error output where there is none.
 export fn report(text: [u8]) {
-  if not out(text = text) { write_all(descriptor = 2, bytes = text) }
+  if not out(text = text) { let _ = write_all(descriptor = 2, bytes = text) }
 }
 
 /// Opens a file that is there to read it. Others may read, rename or remove it meanwhile.
@@ -216,7 +216,7 @@ export fn remove_files(path: ptr, owned: ptr) {
       store(u8, name + n + 1 + u64(k), load(u8, found + 19 + u64(k)))
       if load(u8, found + 19 + u64(k)) == 0 { break }
     }
-    remove(path = name)
+    let _ = remove(path = name)
   }
   sys_closedir(directory = directory)
 }
