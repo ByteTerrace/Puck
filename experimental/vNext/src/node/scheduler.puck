@@ -499,7 +499,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
     let layout = claim(&[Layouts.Layout], at, 1)
     if not Plans.dress(p = &p, i = wrap(u32(i)), view = at, bytes = layout[0].bytes) { return .outside }
     if not layout[0].neutral { return .command_value }
-    at = at + Layouts.room(length = length(text))
+    at += Layouts.room(length = length(text))
   }
   let most = Plans.input_most(p = &p)
   let last = Wholes.align_up(x = most, to = 8) else { return .outside }
@@ -534,7 +534,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
     if not Layouts.defaults(v = &layout[0], block = place, world = world, instance = key) {
       return .restored
     }
-    at = at + Layouts.room(length = length(text))
+    at += Layouts.room(length = length(text))
   }
 
   if length(p.previous) != 0 {
@@ -607,7 +607,7 @@ fn gathered(host: Host, k: &Kit) -> Refusals.Why {
     if why != .none { return why }
     let text = product(host = host, name = name) else { return lost(host = host, name = name) }
     more = wrap(more + Layouts.room(length = length(text)))
-    if length(text) >= 16 { input = wrap(input + 4 + u64(load(u32, text[12..]))) }
+    if length(text) >= 16 { input = input + 4 + u64(load(u32, text[12..])) }
     host.release(object = address(text))
   }
   let codes = p.codes
@@ -1147,7 +1147,7 @@ fn refuse_prepare(host: Host, w: &World, plan: [u8; 32], why: Refusals.Why) {
 // Counts all reserved retirement claims against the node's retiring limit before any ready switch commits.
 fn crowded(node: &State) -> bool {
   var retiring: u32 = 0
-  for i in 0..worlds_most { if node.worlds[i].reserved != 0 { retiring = wrap(retiring + 1) } }
+  for i in 0..worlds_most { if node.worlds[i].reserved != 0 { retiring += 1 } }
   return retiring >= Pools(address(pools)).retiring
 }
 

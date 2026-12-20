@@ -102,7 +102,7 @@ fn named(text: [u8], name: [u8]) -> bool {
 fn digits(r: &Texts.Cursor) -> u64? {
   let text = r.rest
   var n: u64 = 0
-  while n < min(length(text), 19) and text[n] >= 48 and text[n] <= 57 bound 19 { n = n + 1 }
+  while n < min(length(text), 19) and text[n] >= 48 and text[n] <= 57 bound 19 { n += 1 }
   let value = Texts.number(text = text[0..n]) else { return none }
   r.rest = text[n..]
   return value

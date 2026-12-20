@@ -15,7 +15,7 @@ export fn copy(to: ptr, from: ptr, count: u64) {
     var at: u64 = 0
     while at < end bound most {
       store(u32x4, to + at, load(u32x4, from + at))
-      at = wrap(at + 16)
+      at += 16
     }
     store(u32x4, to + end, last)
   } else if count >= 8 {
@@ -152,7 +152,7 @@ export fn decimal(to: ptr, value: u64) -> u64 in 0..=20 {
   var v = value
   for i in 0..20 {
     store(u8, scratch + i, u8(48 + v % 10))
-    v = v / 10
+    v /= 10
     n = u64(i) + 1
     if v == 0 { break }
   }
@@ -172,7 +172,7 @@ example {
 export fn given(p: ptr) -> [u8] {
   if u64(p) == 0 { return "" }
   var n: u64 = 0
-  while n < 65536 and load(u8, p + n) != 0 bound 65536 { n = n + 1 }
+  while n < 65536 and load(u8, p + n) != 0 bound 65536 { n += 1 }
   return claim([u8], p, min(n, 65536))
 }
 

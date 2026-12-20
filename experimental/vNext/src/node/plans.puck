@@ -395,7 +395,7 @@ fn sealable(p: &Plan) -> bool {
       }
       if ready {
         codes[i].sealed = 1
-        sealed = wrap(sealed + 1)
+        sealed += 1
       }
     }
     if sealed == 0 { break }
@@ -521,7 +521,7 @@ export fn accepts(p: &Plan, seat: u32, command: [u8]) -> Refusals.Why {
 export fn input_most(p: &Plan) -> u64 {
   let seats = p.seats
   var most: u64 = 51
-  for i in 0..length(seats) { most = wrap(most + 4 + u64(seats[i].bytes)) }
+  for i in 0..length(seats) { most = most + 4 + u64(seats[i].bytes) }
   return most
 }
 
@@ -583,7 +583,7 @@ export fn surroundings(p: &Plan) -> u64 {
   let blocks = p.blocks
   var total: u64 = 0
   for i in 1..length(blocks) {
-    total = wrap(total + size(Env) + (u64(blocks[i].read_count) + u64(blocks[i].write_count)) * 8)
+    total = total + size(Env) + (u64(blocks[i].read_count) + u64(blocks[i].write_count)) * 8
   }
   return total
 }
@@ -600,14 +600,14 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
     Env(at).world = world
     Env(at).reads = block.read_count
     Env(at).writes = block.write_count
-    at = at + size(Env)
+    at += size(Env)
     for k in 0..block.read_count bound 4294967295 {
       store(ptr, at, base + word(p = &p, list = block.reads, i = k))
-      at = at + 8
+      at += 8
     }
     for k in 0..block.write_count bound 4294967295 {
       store(ptr, at, base + word(p = &p, list = block.writes, i = k))
-      at = at + 8
+      at += 8
     }
   }
 }

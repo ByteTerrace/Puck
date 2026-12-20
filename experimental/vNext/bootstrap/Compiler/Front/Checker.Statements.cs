@@ -586,6 +586,7 @@ public sealed partial class Checker {
                     Error("A005", s.Span, new($"`{s.Text}` requires an enclosing loop"), Stand(s.Span, ""));
                     return null;
                 }
+                turn = Flow.Either(turn, flow.Gains);
                 flow.Dead = true;
                 return s.Kind == SyntaxKind.Break ? new Break() : new Continue();
             case SyntaxKind.Call: return CallStatement(s);
@@ -835,6 +836,9 @@ public sealed partial class Checker {
         }
         var (left, right) = (s.Nodes[0], s.Nodes[1]);
         alone = right.Span;
+        if (Follows(s)) {
+            return null;
+        }
         if (where is Where.Tick or Where.Migrate && RootOf(left) is { Kind: SyntaxKind.Name } root
             && Find(root.Text) is { Kind: VariableKind.State, Type.InPlace: true }) {
             writing = root.Span;
@@ -856,6 +860,7 @@ public sealed partial class Checker {
             return destination is MemoryRead place ? Remember(Reached(place, left), left, right) : Copied(destination, left, right);
         }
         var target = Target(left, s);
+        var said = diagnostics.All.Count;
         var value = Bind(right, target?.Type ?? Ty.Unknown);
         if (target is not { } p) {
             return null;
@@ -865,6 +870,7 @@ public sealed partial class Checker {
             return null;
         }
         value = Coerce(value, p.Type, right.Span);
+        Paced(p.Root, said);
         if (where == Where.Migrate && p.Root.Kind == VariableKind.State) {
             if (flow.Assigned(p.Root) || loops > 0 || p.Type != p.Root.Type) {
                 Error("A002", s.Nodes[0].Span, new(flow.Assigned(p.Root) ? $"`migrate` assigns state field `{p.Root.Name}` more than once"
@@ -1276,7 +1282,7 @@ public sealed partial class Checker {
                     root = root.Nodes[0];
                 }
                 if (Find(root.Text) is { } v) {
-                    flow.Forget(v);
+                    flow.Forget(v, step: Steps(n) is not null);
                 }
                 if (Find(root.Text) is not { Type: Ty.Plain }) {
                     flow.Wrote();
@@ -1292,12 +1298,22 @@ public sealed partial class Checker {
         }
     }
 
-    Seq<Statement> Loop(Syntax body, Ty result) {
-        var before = flow;
+    Seq<Statement> Loop(Syntax body, Ty result, IEnumerable<(Variable Of, Range Start)> all, BigInteger turns) {
+        var (before, outer) = (flow, (turn, following, around));
+        around = (body.Span.Start, all, turns);
         flow = before.Clone();
+        turn = flow.Gains = Flow.None;
+        HashSet<Variable>? changed = following is null ? null : [];
+        flow.Changed = changed;
+        following = following is null ? null : [.. following, .. all.Select(a => a.Of)];
         loops++;
         var statements = Statements(body, result);
         loops--;
+        if (changed is not null) {
+            before.Changed?.UnionWith(changed);
+            gains[(chosen, body.Span.Start)] = (flow.Dead ? turn : Flow.Either(turn, flow.Gains)).Where(g => !changed.Contains(g.Key)).ToDictionary(g => g.Key.Name, g => g.Value, StringComparer.Ordinal);
+        }
+        (turn, following, around) = outer;
         before.InDoubt.UnionWith(flow.InDoubt);
         flow = before;
         return statements;
@@ -1354,6 +1370,7 @@ public sealed partial class Checker {
         }
         // Still check the body with an uncertain counter so independent errors are reported.
         Statement? Refused(Ty of) {
+            var left = Accumulators(body);
             Havoc(body);
             var made = new Variable(s.TextOf(n), of, VariableKind.Local, n.Span);
             Introduce(made);
@@ -1361,8 +1378,9 @@ public sealed partial class Checker {
             flow = before.Clone();
             flow.Assign(made);
             flow.InDoubt.Add(made);
-            Loop(body, result);
+            Loop(body, result, [], 0);
             flow = before;
+            Unfollowed(body, left);
             Retire(made);
             return null;
         }
@@ -1418,6 +1436,7 @@ public sealed partial class Checker {
         if (block > 0 && Linear(((Operate)blocks).A) is var (whole, past)) {
             flow.Learn(new Term(stop, -block), -past, whole);
         }
+        var all = Accumulators(body);
         Havoc(body);
         var counter = new Variable(s.TextOf(n), first.Type, VariableKind.Local, n.Span);
         Introduce(counter);
@@ -1432,12 +1451,22 @@ public sealed partial class Checker {
         if (block > 0) {
             flow.Learn(new Term(counter, -block), block * (1 - extra), new Term(stop, -block));
         }
-        var statements = Loop(body, result);
+        var turns = BigInteger.Clamp(trips, 0, bound);
+        var gained = Gains(body, result, all);
+        Reach(flow, all, gained, BigInteger.Max(0, turns - 1));
+        // A whole number that gains at most one in a turn keeps its distance to the counter.
+        var paced = all.Where(a => a.Of.Type.Pir is { IsInt: true, IsVector: false } && gained.TryGetValue(a.Of.Name, out var gain) && gain.High <= 1 && !a.Start.IsEmpty).ToList();
+        paced.ForEach(a => flow.Learn(new Term(a.Of, 0), first.Range.Low - a.Start.High, new Term(counter, 0)));
+        var statements = Loop(body, result, all, turns);
         if (showing && current.Lets.Count < ExampleReport.MostLets) {
             statements = new Seq<Statement>(statements.Prepend(Report(ExampleReport.Lets + ExampleReport.Let * current.Lets.Count, new Read(Whole(counter)))));
             current.Lets.Add(counter);
         }
         flow = before;
+        Reached(body, all, turns);
+        if (first.Range.High <= end.Range.Low + extra) {
+            paced.ForEach(a => flow.Learn(new Term(a.Of, 0), first.Range.Low - extra - a.Start.High, new Term(stop, 0)));
+        }
         Retire(counter);
         this.before = asked;
         return new Count(counter, first, end, bound, statements, extra != 0);
@@ -1448,9 +1477,8 @@ public sealed partial class Checker {
             return null;
         }
         var nth = ++current.Loops;
+        var all = Accumulators(body, s.Nodes[0]);
         Havoc(body);
-        var condition = Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
-        Doubt(s.Nodes[0]);
         var bound = 0L;
         if (s.Nodes[1].Text == "unbounded") {
             const string why = "it can wait indefinitely in an unbounded loop";
@@ -1465,12 +1493,22 @@ public sealed partial class Checker {
         } else {
             bound = s.Nodes[1].Kind == SyntaxKind.Missing ? 1 : Whole(s.Nodes[1], "a loop's bound") ?? 1;
         }
+        var gained = bound == 0 ? [] : Gains(body, result, all, s.Nodes[0]);
+        Reach(flow, all, gained, bound);
+        var condition = Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
+        Doubt(s.Nodes[0]);
         var before = flow;
         flow = before.Clone();
+        Reach(flow, all, gained, bound - 1);
         Narrow(condition, true);
-        var statements = Loop(body, result);
+        var statements = Loop(body, result, all, bound);
         flow = before;
         Havoc(body);  // Forget facts the loop body could have invalidated on a previous iteration.
+        if (bound == 0) {
+            Unfollowed(body, all);
+        } else {
+            Reached(body, all, bound);
+        }
         if (condition.Type.IsUnknown || bound == 0) {
             return condition.Type.IsUnknown ? null : new Repeat(condition, 0, statements);
         }

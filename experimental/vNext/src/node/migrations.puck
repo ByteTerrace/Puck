@@ -36,14 +36,14 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
   let notes = stack(Notes)
   while left > 0 or inside > 0 or turns > 0 bound 4294967295 {
     if inside == 0 and turns > 0 {
-      turns = turns - 1
+      turns -= 1
       r.rest = again
       inside = ops
       from_past = wrap(from_past + from_step)
       to_past = wrap(to_past + to_step)
     }
     if inside > 0 {
-      inside = inside - 1
+      inside -= 1
     } else {
       left = sat(left - 1)
       from_past = 0
@@ -51,7 +51,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
     }
     Programs.next(r = &r, op = &op)
     if skipped > 0 {
-      skipped = skipped - 1
+      skipped -= 1
       continue
     }
     let from = before[wrap(u64(op.from) + from_past)..] else { return false }
@@ -115,7 +115,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
         for i in 0..op.count bound 4294967295 {
           let rest = from[wrap(u64(i) * length(op.bytes))..] else { return false }
           let element = rest[0..length(op.bytes)] else { return false }
-          if not Views.equal(a = element, b = op.bytes) { count = wrap(count + 1) }
+          if not Views.equal(a = element, b = op.bytes) { count += 1 }
         }
         if count > 0 { note(notes = &notes, op = &op, count = count, was = "", now = "") }
       }
