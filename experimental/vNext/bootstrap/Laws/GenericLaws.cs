@@ -104,7 +104,7 @@ static partial class GenericLaws {
     static string Code(Compiled c) => string.Concat(c.Modules.Values.Single().Pir!.Functions.OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => Printer.Print(new Module("M", Seq<PushBlock>.Empty, new[] { f }))));
 
     /// <summary>The types that each refusal names.</summary>
-    static HashSet<string> Refused(Compiled c, Body body) => [.. c.All.SelectMany(d => Regex.Match(d.Problem, "^with T as ([^:]*): ") is { Success: true } m ? m.Groups[1].Value.Split(", ") : body.Kinds.Select(k => k.Name))];
+    static HashSet<string> Refused(Compiled c, Body body) => [.. c.All.SelectMany(d => d.Message.For is { All: false } of ? of.Types : body.Kinds.Select(k => k.Name))];
 
     public static void Check(Random rng, int seed, int functions) {
         var (same, refused, crossed) = (0, 0, 0);

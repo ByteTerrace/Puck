@@ -43,6 +43,9 @@ public sealed record Bounds(BigInteger Low, BigInteger High) {
     public static Bounds Full(Kind k) => k.IsFixed ? new(Fixed.Least(k), Fixed.Max(k)) : new(Int.MinOf(k), Int.MaxOf(k));
     public bool Contains(Bounds other) => Low <= other.Low && other.High <= High;
     public static string Spell(Kind k, BigInteger n) => k.IsFixed ? Fixed.Shortest(k, (long)n) : n.ToString();
+    /// <summary>A range as a message shows it: <c>`8`</c>, <c>`0..=7`</c>, or <c>any `u64`</c> if it holds every value of the type.</summary>
+    public static string Show(Kind k, BigInteger low, BigInteger high) => low == high ? $"`{Spell(k, low)}`"
+        : new Bounds(low, high).Contains(Full(k)) ? $"any `{k.Name}`" : $"`{Spell(k, low)}..={Spell(k, high)}`";
     public string Text(Kind k) => Written ?? $" in {Spell(k, Low)}..={Spell(k, High)}";
     public void Write(ByteWriter w, Kind k) {
         foreach (var end in new[] { Low, High }) {
@@ -611,7 +614,7 @@ static class LayoutCodec {
         Require.That(whole is ScalarType { Limits: null, Kind: >= Kind.U8 and <= Kind.I64 }, "LAY04", $"{whole} is not allowed by an enum: its numbers are of a whole type of 8 to 64 bits");
         var kind = ((ScalarType)whole).Kind;
         var form = r.U32("enum form");
-        Require.That(form <= 3, "LAY99", $"enum form {form} at byte {r.Position - 4} is not 0 (names), 1 (1 (a set), 2 (names that hold values) or 3 (a value or none); layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
+        Require.That(form <= 3, "LAY99", $"enum form {form} at byte {r.Position - 4} is not 0 (names), 1 (a set), 2 (names that hold values) or 3 (a value or none); layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
         // A signed whole type's number is sign-extended to 64 bits.
         static Int128 Number(Kind kind, ulong bits) => kind.IsSigned ? unchecked((long)bits) : bits;
         var (values, retired) = (new List<EnumValue>(), new List<EnumValue>());

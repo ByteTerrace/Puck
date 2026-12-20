@@ -143,7 +143,7 @@ public sealed class Session(Shelf? shelf = null) {
                 }
                 var kind = moduleName ? "module or interface" : worlds[name].Kind == SyntaxKind.Node ? "node" : "world";
                 var other = (group.TryGetValue(name, out var same) ? same : modules.TryGetValue(name, out same) ? same : interfaces[name]).Tree.Source;
-                errors.Add("N002", tree.Source, token.Span, $"{(other.Standard && !tree.Source.Standard ? $"the language has a module '{name}' of its own, which is used here too" : $"another {kind} is named '{name}'{(other == tree.Source ? "" : $", in {other.Path}")}")}; choose a distinct name", new Edit(token.Span, name + "2", StandIn: true));
+                errors.Add("N002", tree.Source, token.Span, $"{(other.Standard && !tree.Source.Standard ? $"the language has a module '{name}' of its own, which is used here too" : $"another {kind} is named '{name}'{(other == tree.Source ? "" : $", in {other.Path}")}")}; choose a distinct name", new Edit(token.Span, name + "2", Trust: Trust.Placeholder));
             }
         }
         var declared = new Dictionary<string, DeclaredInterface>(StringComparer.Ordinal);
@@ -438,7 +438,7 @@ public sealed class Session(Shelf? shelf = null) {
             done ? "this migrate is done: the world that runs has gone through it, or began after it. Leave it for older saves, or take it out"
             : previous is null ? $"this migrate has nothing to do: nothing of '{name}' ran before, so it begins as its state says"
             : "this migrate does not run: the state that runs has this layout, and nothing tells its old numbers from new ones. What has another unit takes another name, as in 'cm: fixed64 = 0 from m', and then cm = old.m * 100",
-            [new Edit(m.Span, "", StandIn: true)]) { Remark = true };
+            [new Edit(m.Span, "", Trust: Trust.Placeholder)]) { Remark = true };
 
         // Examples that were right, and held where they are tried, are so while the module, their text and all that they ask are the same.
         ModuleProduct Shown(ModuleProduct p) {

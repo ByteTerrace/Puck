@@ -114,7 +114,7 @@ public sealed partial class Words {
                     foreach (var g in Underscored().Matches(part).Select(m => m.Groups["name"]).Where(g => !Free(g.Value))) {
                         var known = Known(place, g.Value.Split('.'));
                         diagnostics.Add("D003", tree.Source, new Span(from + g.Index, from + g.Index + g.Length), $"'{g.Value}' is a name of the code, so it stands in backticks, or it is said in words",
-                            new Edit(new Span(from + g.Index, from + g.Index + g.Length), known ? $"`{g.Value}`" : g.Value.Replace('_', ' '), !known));
+                            new Edit(new Span(from + g.Index, from + g.Index + g.Length), known ? $"`{g.Value}`" : g.Value.Replace('_', ' '), known ? Trust.Fix : Trust.Suggestion));
                     }
                 } else if (part.Contains(' ') || !part.Contains('/')) {  // a path is none
                     foreach (var g in Name().Matches(part).Select(m => m.Groups["name"]).Where(g => g.Success && !Free(g.Value))) {
@@ -124,8 +124,8 @@ public sealed partial class Words {
                         }
                         var near = Nearest.To(g.Value, Near(place));
                         diagnostics.Add("D002", tree.Source, new Span(from + g.Index, from + g.Index + g.Length),
-                            $"'{g.Value}' is no parameter here, and no name of this module or of one it imports" + (near is null ? "" : $"; did you mean '{near}'?"),
-                            near is not null ? new Edit(new Span(from + g.Index, from + g.Index + g.Length), near) : new Edit(new Span(from - 1, from + part.Length + 1), part.Replace('_', ' '), true));
+                            new($"'{g.Value}' is no parameter here, and no name of this module or of one it imports" + (near is null ? "" : $"; did you mean '{near}'?")) { Name = g.Value.Split('.')[^1] },
+                            near is not null ? new Edit(new Span(from + g.Index, from + g.Index + g.Length), near) : new Edit(new Span(from - 1, from + part.Length + 1), part.Replace('_', ' '), Trust.Placeholder));
                     }
                 }
                 from += part.Length + 1;
