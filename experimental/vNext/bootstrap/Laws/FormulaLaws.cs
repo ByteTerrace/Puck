@@ -198,7 +198,6 @@ public static class FormulaLaws {
             return new(ranges, [.. named], gives, rng.Next(5));
         }
 
-        static Formula Put(Formula f, Formula was, Formula now) => ReferenceEquals(f, was) ? now : f with { Of = [.. f.Of.Select(g => Put(g, was, now))] };
         static Formula Folded(Formula f, string name, Formula now) => f.Shape == Shape.Name && f.Text == name ? now : f with { Of = [.. f.Of.Select(g => Folded(g, name, now))] };
         public static IEnumerable<Formula> All(Formula f) => f.Of.SelectMany(All).Prepend(f);
 
