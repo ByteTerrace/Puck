@@ -49,7 +49,7 @@ public static class Files {
     /// Writes products to <c>o/&lt;hash&gt;</c> and each world's plan hash to <c>w/&lt;world&gt;</c>, the channel's own paths
     /// (spec/channel.md §3). A product present is never written again, and one that appears is whole: it is renamed in.
     /// </summary>
-    public static void Write(string directory, Compiled c, string folder = "o") {
+    public static void Write(string directory, Compiled c, string folder = "o", bool publish = true) {
         var objects = Directory.CreateDirectory(Path.Combine(directory, folder)).FullName;
         foreach (var (hash, bytes) in c.Products) {
             var path = Path.Combine(objects, hash.ToString());
@@ -57,7 +57,7 @@ public static class Files {
                 Whole(path, bytes);
             }
         }
-        if (c.Worlds.Count > 0) {
+        if (publish && c.Worlds.Count > 0) {
             var worlds = Directory.CreateDirectory(Path.Combine(directory, "w")).FullName;
             foreach (var w in c.Worlds) {
                 Whole(Path.Combine(worlds, w.World), Encoding.ASCII.GetBytes(w.Plan.Hash + "\n"));
@@ -119,7 +119,8 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
 
     static string Ms(double ms) => ms.ToString("0.00", CultureInfo.InvariantCulture);
 
-    public void Run(CancellationToken stop) {
+    public void Run(CancellationToken stop, Dictionary<string, Source>? initial = null) {
+        if (initial != null) sources = initial;
         var files = Files.Find(paths);
         root = Files.Root(files);
         var watchers = paths.Select(p => Directory.Exists(p) ? Path.GetFullPath(p) : Path.GetDirectoryName(Path.GetFullPath(p))!).Distinct().Select(Watch).ToList();

@@ -110,7 +110,7 @@ public static class Program {
                 return 0;
             }
             return Compile(args[0], paths, output, platform, subsystem == "gui" ? PeSubsystem.WindowsGui : PeSubsystem.WindowsConsole, identity, fix, json);
-        } catch (Exception r) when (r is Formats.Refusal or IOException) {
+        } catch (Exception r) when (r is Formats.Refusal or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) {
             Console.Error.WriteLine($"puckc: {r.Message}");
             return 1;
         }
@@ -170,7 +170,7 @@ public static class Program {
         return 0;
     }
 
-    static int Link(List<Source> sources, ExecutablePlatform platform, PeSubsystem subsystem, Dictionary<string, string> identity, string? output) {
+    internal static int Link(List<Source> sources, ExecutablePlatform platform, PeSubsystem subsystem, Dictionary<string, string> identity, string? output) {
         var result = new Session().Compile(sources, false);
         if (result.All.Count > 0) {
             return Report(result.All, false);
@@ -188,7 +188,7 @@ public static class Program {
                 Identity = identity.Count == 0 ? null : new ProgramIdentity(identity["--product"], identity["--company"], identity["--version"], identity.GetValueOrDefault("--description", identity["--product"]), Path.GetFileName(path), identity.GetValueOrDefault("--version-text")),
             };
             var bytes = windows ? PeWriter.Write(image) : ElfWriter.Write(image);
-            File.WriteAllBytes(path, bytes);
+            Files.Whole(path, bytes);
             if (!windows && !OperatingSystem.IsWindows()) {
                 File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
             }

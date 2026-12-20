@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Text;
+using Puck.Executables;
 using Puck.Formats;
 
 namespace Puck.Compiler;
@@ -57,7 +58,7 @@ public static class LocalPlayer {
     }
 
     public static int Run(List<string> paths, string output, bool fresh, ulong ticks) {
-        var home = Programs.Home() ?? throw new IOException("run from the vNext checkout so puckc can build the launcher and node");
+        var home = Programs.Home() ?? Programs.Home(AppContext.BaseDirectory) ?? throw new IOException("run from the vNext checkout so puckc can build the launcher and node");
         var files = Files.Find(paths);
         var sourceRoot = Files.Root(files);
         var sources = files.Select(f => Files.Read(sourceRoot, f)).ToArray();
@@ -78,13 +79,15 @@ public static class LocalPlayer {
             && record.Worlds.Count <= 1, "REL17", $"not a local store for {family}");
         if (fresh) record = record with { Worlds = Seq<InstallRecord.World>.Empty };
         var saved = Last(root, record);
+        Require.That((saved?.Tick ?? 0) <= ulong.MaxValue - ticks, "NOD17", "the requested tick would overflow");
         var objects = Path.Combine(root, "objects");
         var session = new Session();
         if (saved != null) session.Accept(Files.LoadPlan(objects, family, saved.Plan.ToString()));
         paths.Add(Path.Combine(home, "src", "std"));
         var all = Files.Find(paths);
         var common = Files.Root(all);
-        var initial = session.Compile([.. all.Select(f => Files.Read(common, f))], true);
+        var snapshot = all.ToDictionary(f => f, f => Files.Read(common, f), StringComparer.Ordinal);
+        var initial = session.Compile([.. snapshot.Values], true);
         if (initial.All.Count != 0) {
             foreach (var d in initial.All) Console.Error.WriteLine(d);
             return 1;
@@ -94,9 +97,10 @@ public static class LocalPlayer {
         if (!node.Succeeded) throw new IOException(string.Join('\n', node.Diagnostics));
         var player = node.Worlds.Single(w => w.World == (Windows ? "Windows" : "Linux"));
         var launcher = Path.Combine(root, Windows ? "puck.exe" : "puck");
-        var code = Program.Main(["link", .. StubSources(home), "--platform", Windows ? "windows" : "linux", "--out", launcher]);
+        var code = Program.Link([.. StubSources(home).Select(f => Files.Read(home, f))],
+            Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, PeSubsystem.WindowsConsole, [], launcher);
         if (code != 0) return code;
-        Files.Write(root, node, "objects");
+        Files.Write(root, node, "objects", publish: false);
         Files.Write(root, initial, "objects");
         Install(root, player.Plan, world.Plan, record with {
             Active = Digest.Of(File.ReadAllBytes(launcher)), Number = exists ? checked(record.Number + 1) : 1
@@ -117,7 +121,7 @@ public static class LocalPlayer {
                 }
                 Files.Write(root, c, "objects");
                 return true;
-            }).Run(stop.Token);
+            }).Run(stop.Token, snapshot);
         }
         process.WaitForExit();
         if (process.ExitCode != 0 || ticks == 0) return process.ExitCode;
