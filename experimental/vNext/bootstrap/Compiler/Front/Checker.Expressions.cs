@@ -1341,11 +1341,12 @@ public sealed partial class Checker {
     };
 
     /// <summary>
-    /// Binds two operands where the second determines the first's expected type (using a speculative check first
-    /// under an active <c>else</c> so both evaluate in source order).
+    /// Binds two operands where the second determines the first's expected type. The type is asked of a checker that records
+    /// nothing, so both are bound in the order in which they run: what the second writes must not be known before the first
+    /// reads. A first operand without a name reads and calls nothing, so it may wait for the second.
     /// </summary>
-    (Expr A, Expr B) Backwards(Syntax second, Ty? want, Func<Ty, Expr> first) {
-        if (ahead is null || quietly) {
+    (Expr A, Expr B) Backwards(Syntax one, Syntax second, Ty? want, Func<Ty, Expr> first) {
+        if (quietly || Unnamed(one)) {
             var known = Bind(second, want);
             return (known.Type.IsUnknown ? UnknownValue : first(known.Type), known);
         }
@@ -1355,6 +1356,8 @@ public sealed partial class Checker {
         return (type.IsUnknown ? UnknownValue : first(type), Bind(second, want));
     }
 
+    static bool Unnamed(Syntax s) => s.Kind != SyntaxKind.Name && s.Nodes.All(Unnamed);
+
     (Expr A, Expr B) Pair(Syntax l, Syntax r, Ty? want, Arith? operation = null, bool asItIs = false) {
         var product = operation == Arith.Mul;
         Ty Hint(Ty t) => product && t.Pir?.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? Ty.Fixed64 : ElementOf(t);
@@ -1362,10 +1365,10 @@ public sealed partial class Checker {
         var wanted = want;
         if (!product) want = Shared(want, l, r);
         if (Lengthy(l) != Lengthy(r) && left == Bare.Typed && right == Bare.Typed) {
-            return Lengthy(r) ? Bind(l, want) is var of ? (of, of.Type.IsUnknown ? UnknownValue : Bind(r, of.Type)) : default : Backwards(r, want, type => Bind(l, type));
+            return Lengthy(r) ? Bind(l, want) is var of ? (of, of.Type.IsUnknown ? UnknownValue : Bind(r, of.Type)) : default : Backwards(l, r, want, type => Bind(l, type));
         }
         if (left == Bare.Typed && right == Bare.Typed && Open(l) != Open(r)) {
-            return Open(r) ? Bind(l, product ? null : want) is var of ? (of, of.Type.IsUnknown ? UnknownValue : Bind(r, Hint(of.Type))) : default : Backwards(r, product ? null : want, type => Bind(l, Hint(type)));
+            return Open(r) ? Bind(l, product ? null : want) is var of ? (of, of.Type.IsUnknown ? UnknownValue : Bind(r, Hint(of.Type))) : default : Backwards(l, r, product ? null : want, type => Bind(l, Hint(type)));
         }
         Expr Factor(Syntax s, Ty hint, Syntax? other = null) {
             // Integer coefficients outside the unit64 range stay exact in the formula until storage.
@@ -1397,7 +1400,7 @@ public sealed partial class Checker {
             return (Factor(l, type), Factor(r, type));
         }
         if (left != Bare.Typed) {
-            return Backwards(r, want, type => Factor(l, Hint(type), r));
+            return Backwards(l, r, want, type => Factor(l, Hint(type), r));
         }
         // A mixed product's result type does not determine either factor's literal type.
         if (product && right == Bare.Typed) want = null;
