@@ -324,6 +324,7 @@ public sealed partial class Checker {
             plan = Formula.Binary(Arith.Mul, x, y.Reciprocal());
         } else {
             plan = Formula.Binary(op, x, y);
+            if (op == Arith.Sub && a.Type == b.Type) plan = plan with { Bounds = plan.Bounds.Meet(Apart(a, b)) };
             if (op == Arith.Add && (Between(a, b) ?? Between(b, a)) is { } hull)
                 plan = plan with { Bounds = plan.Bounds.Meet(hull) };
         }
@@ -407,7 +408,8 @@ public sealed partial class Checker {
         void LearnSide(Expr name, Expr other, Cmp relation) {
             var whole = name.Exact?.WholeLeaf;
             name = whole ?? name;
-            if (Named(name) is null) return;
+            // A number, or a difference of two, whatever its sign.
+            if (Named(name) is null && !((name is Apply { Op: UnaryOp.Abs, A: var of } ? of : name) is Operate { Op: Arith.Sub, A: var x, B: var y } && x.Type == name.Type && y.Type == name.Type)) return;
             var f = Formula.Of(other);
             var step = f.To(whole is null ? Fixed.Scale(name.Type.Pir!.Kind) : 1);
             if (f.Bounds.IsEmpty) {
