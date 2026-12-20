@@ -456,7 +456,7 @@ public sealed partial class Emitter {
         With(Alu.Cmp, Rax, yl);
         Into(Rax, xh);
         With(Alu.Sbb, Rax, yh);
-        var less = Selector.Signed(o.Kind) ? Cc.Less : Cc.Below;
+        var less = Selector.Signed(o.Compares) ? Cc.Less : Cc.Below;
         return o.Cmp is Cmp.Lt or Cmp.Gt ? less : Not(less);
     }
 }
