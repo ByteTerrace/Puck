@@ -714,9 +714,7 @@ public sealed partial class Checker {
         if (t.IsFixed) {
             if (LongNumber(value, low, high) is { } error) return error;
             var (a, b) = (Formula.Of(low), Formula.Of(high));
-            var step = a.With(b);
-            if (a.At(step).High > b.At(step).Low && !(low is Literal { Exact: null } l0 && high is Literal { Exact: null } h0 && low.Type == high.Type
-                && l0.Lanes.Zip(h0.Lanes).All(p => Literals.Value(t.Element, p.First) <= Literals.Value(t.Element, p.Second))))
+            if (!a.AtMost(b))
                 return Bad("R006", s.Span, "clamp's lower bound is not proved at or below its upper bound", Replace(s.Span, $"min(max({x.Text}, {lo.Text}), {hi.Text})"));
             return Exact(new Limit(value.Type, value, low, high),
                 Formula.Binary(Arith.Min, Formula.Binary(Arith.Max, Formula.Of(value), a), b), x.Span, value.Type);

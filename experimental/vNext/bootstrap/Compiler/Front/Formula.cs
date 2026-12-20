@@ -89,6 +89,15 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, int Degree, Exp
         return (Math.Max(a, b), Range.Arith(op, left, right).Meet(Bounds));
     }
 
+    public bool AtMost(Formula upper) {
+        var step = With(upper);
+        if (At(step).High <= upper.At(step).Low) return true;
+        for (var i = 0; i < Math.Max(Lanes, upper.Lanes); i++) {
+            if (Lane(i).Bounds.High * Count(step) > upper.Lane(i).Bounds.Low * upper.Count(step)) return false;
+        }
+        return true;
+    }
+
     public Formula Factor(Expr e, Formula other) {
         if (Degree < 2 || other.Degree == 0) return this;
         int lanes = Math.Max(Lanes, other.Lanes), mask = 0;
