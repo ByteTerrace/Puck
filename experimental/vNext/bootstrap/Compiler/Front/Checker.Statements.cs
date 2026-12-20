@@ -481,8 +481,9 @@ public sealed partial class Checker {
             Bind(right, null);
             return null;  // what is wrong with the place is told, and it is not that it cannot be assigned
         }
-        if (left.Kind == SyntaxKind.Name && locals.TryGetValue(left.Text, out var buffer) && buffer.Type is Ty.View { Count: not null } or Ty.Ref { Target.InPlace: true }) {
-            return Copied(Bind(left, null), left, right);
+        if (left.Kind == SyntaxKind.Name && locals.TryGetValue(left.Text, out var buffer) && buffer.Type is Ty.View { Count: not null } or Ty.Ref) {
+            var destination = BindPlace(left, null);
+            return destination is MemoryRead place ? Remember(place, left, right) : Copied(destination, left, right);
         }
         var target = Target(left, s);
         var value = Bind(right, target?.Type);
@@ -571,7 +572,6 @@ public sealed partial class Checker {
                 VariableKind.State => $"'{name}' is state, which only the tick and migrate assign",
                 VariableKind.Local => $"'{name}' is a let, which keeps its value; declare it with var",
                 VariableKind.Input => $"'{name}' is an input, which the tick reads and never assigns",
-                _ when v.Type is Ty.Ref => $"'{name}' is a reference, which names one struct for good; assign that struct's members",
                 _ => $"'{name}' is {declared[name].What}, which keeps its value",
             }, fix);
             return null;
