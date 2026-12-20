@@ -1332,12 +1332,14 @@ public sealed partial class Checker {
             return Compared(cmp, a, b, l, r, s);
         }
         var and = s.Has("and") || op.Kind == TokenKind.Ampersand;
-        var left = Coerce(Bind(l, Ty.Bool), Ty.Bool, l.Span);
+        // Of a doubled sign the parser has told, and which operator it was meant to be is not known.
+        Expr Asked(Syntax of) => !Doubled(s) ? Coerce(Bind(of, Ty.Bool), Ty.Bool, of.Span) : Bind(of, null) is var asked && asked.Type == Ty.Bool ? asked : UnknownValue;
+        var left = Asked(l);
         Doubt(l);
         var saved = flow;
         flow = flow.Clone();
         Narrow(left, and);
-        var right = Behind(() => Coerce(Bind(r, Ty.Bool), Ty.Bool, r.Span));
+        var right = Behind(() => Asked(r));
         flow = saved.Past(flow);
         return left.Type.IsUnknown || right.Type.IsUnknown ? UnknownValue : new Logic(and, left, right);
     }

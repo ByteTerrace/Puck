@@ -179,6 +179,10 @@ public sealed partial class Checker {
             return true;
         }
         var list = s.Child(SyntaxKind.Arguments)!.Value;
+        if (names is not null && args.Count > need && args.All(a => a.Name is not null) && args.FirstOrDefault(a => !names.Contains(a.Name)) is { Name: { } surplus } over) {
+            Error("T033", over.Node.Span, new($"'{name}' has no '{surplus}'") { Name = surplus }, Stand(list.Span, $"({string.Join(", ", args.Where(a => a.Node != over.Node).Select(a => a.Node.Text))})"));
+            return false;
+        }
         // A named argument keeps its parameter, so what is missing is found by name.
         var missing = Enumerable.Range(0, need).Where(i => names?[i] is not { Length: > 0 } label ? i >= args.Count : args.All(a => a.Name != label)).TakeLast(Math.Max(0, need - args.Count));
         var kept = args.Take(need).Select(a => a.Node.Text).Concat(missing.Select(i => (names?[i] is { Length: > 0 } label ? $"{label} = " : "") + (names is not null && names[i] is null ? "u32" : types is null ? "0" : Zero(types[i]))));
@@ -195,6 +199,9 @@ public sealed partial class Checker {
         var args = ArgumentsOf(s);
         var right = true;
         var each = args.Skip(skip).ToLookup(x => x.Name);
+        if (names is not null && unlike.ContainsKey(callee.Split(FunctionSymbol.Float)[0])) {
+            return false;  // its two forms differ in them, which is told there
+        }
         foreach (var (a, i) in args.Select((a, i) => (a, i - skip))) {
             if (names is null || i < 0) {
                 if (a.Name is not null) {
@@ -203,6 +210,12 @@ public sealed partial class Checker {
             } else if (a.Name is null) {
                 if (each[names[i]].Any()) {
                     Error("T033", a.Node.Span, $"'{callee}' takes '{names[i]}' here and has it elsewhere; its arguments stand in the order it declares: {string.Join(", ", names)}", new Edit(Span.At(a.Node.Span.Start), $"{names[i]} = "));
+                    right = false;
+                    break;
+                }
+                if (Signless(a.Value, names[i]) is { } sign) {
+                    naming.Add(a.Value.Span.Start);
+                    Error("T033", a.Node.Span, $"one '=' names this argument of '{callee}': {names[i]} = ...", Replace(sign, " = "));
                     right = false;
                     break;
                 }
@@ -224,7 +237,21 @@ public sealed partial class Checker {
         return right;
     }
 
+    /// <summary>Where a value was meant to be named and the <c>=</c> is missing or is there twice, as in <c>x == 1</c>, <c>of (a, b)</c> and <c>r &amp;r</c>: the place of it.</summary>
+    Span? Signless(Syntax value, string name) {
+        var token = tree.TokenAt(value.First);
+        if (value.First + 1 >= value.End || token.Kind != TokenKind.Name || source.Slice(token.Span) != name) {
+            return null;
+        }
+        var (next, after) = (tree.TokenAt(value.First + 1), tree.TokenAt(value.First + 2));
+        return next.Kind == TokenKind.Equal ? new Span(token.End, after.Start)
+            : next.Trivia > 0 && (next.Kind is TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.Dot || next.Kind is TokenKind.Minus or TokenKind.Ampersand or TokenKind.Tilde && after.Trivia == 0) ? new Span(token.End, next.Start) : null;
+    }
+
     Expr FunctionCall(Syntax s, FunctionSymbol f, Ty? want) {
+        if (Headless.Any(h => h.Length > f.Name.Length && h.StartsWith(f.Name, StringComparison.Ordinal) && functions.ContainsKey(h))) {
+            return UnknownValue;  // another form of it may be the one that the parser lost
+        }
         f = functions.TryGetValue(f.Name + FunctionSymbol.Float, out var twin) && Floated(s, want, [.. f.Parameters.Select(p => p.Type)], [.. twin.Parameters.Select(p => p.Type)]) ? twin : f;
         if (f.Inbound != Convention.Puck) {
             return Bad("N008", s.Span, $"'{f.Name}' is entered by foreign code, not called; its address is address({f.Name})", Replace(s.Span, $"address({f.Name})"));
@@ -596,8 +623,8 @@ public sealed partial class Checker {
         foreach (var a in args) {
             var i = a.Name is null ? -1 : r.Find(a.Name);
             if (i < 0 || parts[i] is not null) {
-                return Bad("T021", a.Node.Span, a.Name is null ? $"a {r} names its members: {string.Join(", ", r.Members.Select(m => $"{m.Name} = ..."))}"
-                    : i < 0 ? $"{r} has no member '{a.Name}'" : $"'{a.Name}' is given twice", Stand(s.Span, Zero(r)));
+                return Bad("T021", a.Node.Span, new(a.Name is null ? $"a {r} names its members: {string.Join(", ", r.Members.Select(m => $"{m.Name} = ..."))}"
+                    : i < 0 ? $"{r} has no member '{a.Name}'" : $"'{a.Name}' is given twice") { Name = i < 0 ? a.Name : null }, Stand(s.Span, Zero(r)));
             }
             Noted(a.Node.Token(TokenKind.Name)!.Value.Span, r, a.Name, Uses.Writes);
             parts[i] = Unwrapped(() => Coerce(Bind(a.Value, r.Members[i].Type), r.Members[i].Type, a.Value.Span));
@@ -941,7 +968,7 @@ public sealed partial class Checker {
             return null;
         }
         var near = s.Kind == SyntaxKind.Name ? Nearest.To(s.Text, Plains.Keys.Where(k => k != "Host")) : null;
-        Error("N001", s.Span, "memory is read and written by a type's name, such as u32, first", Replace(s.Span, near ?? "u32"));
+        Error("N001", s.Span, new("memory is read and written by a type's name, such as u32, first") { Name = IsNothing(s) ? s.Text : null }, Replace(s.Span, near ?? "u32"));
         return null;
     }
 
@@ -1340,6 +1367,10 @@ public sealed partial class Checker {
         }
         if (part.Kind == SyntaxKind.Select && part.Token(TokenKind.Name) is { } member && Inside(outer, part.TextOf(member), member.Span) is { } inside) {
             return inside;
+        }
+        if (part.Kind == SyntaxKind.Select && part.Token(TokenKind.Name) is { } absent && outer.Type is Ty.Record of) {
+            Error("N010", absent.Span, new($"{of} has no member '{part.TextOf(absent)}'; it has {string.Join(", ", of.Members.Select(m => m.Name))}") { Name = part.TextOf(absent) }, Stand(call.Span, "0"));
+            return null;
         }
         if (outer.Type is Ty.Enum { Optional: true }) {
             Error("T032", part.Span, $"this is {outer.Type}, and may be none; take it out first, as in 'if let x = {(shownAs.ContainsValue(root) ? part.Nodes[0].Text : $"shown({part.Nodes[0].Text})")} {{ ... }}'", Stand(call.Span, "0"));
