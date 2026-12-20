@@ -56,6 +56,9 @@ type, match on the old names. Review generated conversions before accepting them
 
 ## 3. Ports
 
+A seat is a `Stick`, or has places for several: `seat pads: [Stick?; 4]` is an
+`input pads: [Stick?; 4]`, of which `pads[i]` is `none` while nobody sits there. What
+a player held when they leave is the module's to say, by `if let` and `else`.
 A world can publish a seat with `export drive: Stick = pad`. Another declares
 `port link: Stick from Pilot.drive` and binds it like a seat.
 A sample uses the newest completed export, at least one tick late.

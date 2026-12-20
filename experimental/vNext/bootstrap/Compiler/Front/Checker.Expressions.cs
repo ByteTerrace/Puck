@@ -538,6 +538,9 @@ public sealed partial class Checker {
         if (v.Kind is VariableKind.State or VariableKind.Input) {
             Noted(span, "", v.Kind == VariableKind.State ? "state" : v.Name, v.Kind == VariableKind.Input ? null : v.Name, Uses.Reads);
         }
+        if (v.Kind == VariableKind.Input && v.Type.InPlace) {
+            return Through(v.Type, new Read(new Place(v, 0, 1, -1, Ty.Ptr)), true);
+        }
         if (v.Kind == VariableKind.Local && !flow.Assigned(v)) {
             return Bad("A001", span, $"'{v.Name}' is read before it has a value on every path", StandAt(v.Span.End + DeclaredTypeLength(v), $" = {Zero(v.Type)}"));
         }
