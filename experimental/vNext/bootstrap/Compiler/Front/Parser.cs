@@ -12,7 +12,7 @@ public sealed class Parser {
         "true", "false", "null", "not", "and", "or", "old", "match",
     };
 
-    internal static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example", "every"];
+    internal static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "begin", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example", "every"];
     static readonly string[] Tops = ["module", "interface", "world", "node"];
     static readonly string[] WorldItems = ["rate", "seat", "port", "export", "budget"];
     static readonly string[] NodeItems = ["os", "rate", "worlds", "retiring", "entry", "budget"];
@@ -270,8 +270,8 @@ public sealed class Parser {
                 case "const" or "struct" or "enum" or "set" or "fn" or "positional" or "export":
                     Exportable(m);
                     break;
-                case "tick" or "migrate" or "example" or "every":
-                    var block = Is("tick") ? SyntaxKind.Tick : Is("migrate") ? SyntaxKind.Migrate : SyntaxKind.Example;
+                case "begin" or "tick" or "migrate" or "example" or "every":
+                    var block = Is("begin") ? SyntaxKind.Begin : Is("tick") ? SyntaxKind.Tick : Is("migrate") ? SyntaxKind.Migrate : SyntaxKind.Example;
                     var every = Is("every");
                     Take();
                     if (every) {
@@ -328,6 +328,9 @@ public sealed class Parser {
                 break;
             case "enum" or "set":
                 Enum(m);
+                break;
+            case "state":
+                Fields(m, state: true);
                 break;
             default:
                 Fn("the function", "f");
@@ -389,7 +392,7 @@ public sealed class Parser {
 
     /// <summary>An item's word where a block continues: the block's closing brace is missing.</summary>
     bool StartsItem() => Kind == TokenKind.Name && (Items.Contains(Word) || StartsTop)
-        && (KindAt(1) == TokenKind.Name && Word is not ("example" or "every") || KindAt(1) == TokenKind.OpenBrace && Word is "state" or "tick" or "migrate" or "example");
+        && (KindAt(1) == TokenKind.Name && Word is not ("example" or "every") || KindAt(1) == TokenKind.OpenBrace && Word is "state" or "begin" or "tick" or "migrate" or "example");
 
     void Fields(int m, bool state) {
         Take();

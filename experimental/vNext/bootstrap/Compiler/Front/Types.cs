@@ -47,6 +47,12 @@ public abstract record Ty {
     public sealed record Ref(Record Target) : Ty { public override string ToString() => $"&{Target}"; }
 
     /// <summary>
+    /// A module that another one asks, by its name: the address of an instance's state. Its functions that take <c>&amp;State</c> are asked through
+    /// it, and what it exports of its state is read (spec/lang.md §8).
+    /// </summary>
+    public sealed record Owner(string Module) : Ty { public override string ToString() => Module; }
+
+    /// <summary>
     /// <c>[T]</c>: where some elements lie and how many, which it only reads; <c>&[T]</c> writes them too (spec/lang.md §11). With a
     /// <see cref="Count"/> its length is in its type, and it is its address alone.
     /// </summary>
@@ -118,7 +124,7 @@ public abstract record Ty {
     public static readonly Record SubBorrow = new("SubBorrow", [("difference", U64), ("borrow", Bool)]);
 
     /// <summary>The PIR type of a number, a bool, a vector or an address: what operators and conversions take. An enum is none of them.</summary>
-    public PType? Pir => this is Plain p ? p.Type : this == Host || this is Ref ? PType.Ptr : null;
+    public PType? Pir => this is Plain p ? p.Type : this == Host || this is Ref or Owner ? PType.Ptr : null;
     public PType? Scalar => this is Plain { Type.IsVector: false } p ? p.Type : null;
     /// <summary>The PIR type that holds one value of it, an enum's number among them: what code and an ABI carry.</summary>
     public PType? Held => this is Enum e ? e.Whole : Pir;
@@ -129,7 +135,7 @@ public abstract record Ty {
         Plain p => [p.Type],
         Enum e => [e.Whole],
         Record r => r.Members.SelectMany(m => m.Type.Leaves),
-        _ when this == Host || this is Ref => [PType.Ptr],
+        _ when this == Host || this is Ref or Owner => [PType.Ptr],
         View { Count: not null } => [PType.Ptr],
         View => [PType.Ptr, PType.Of(Kind.U64)],
         // A view's length says that there is none, since no view has all ones; anything else has a bool beside it.
@@ -156,7 +162,7 @@ public abstract record Ty {
     /// A view whose elements hold views, or whose type says its length; or a reference. It names one place for good, so it stands in a parameter or a
     /// let and nowhere else: what lies there is a buffer of the function or its caller's, whichever way the code ran (spec/lang.md §11).
     /// </summary>
-    public bool IsPlace => this is Ref or View { Count: not null } || (this is View v && v.Element.HoldsView);
+    public bool IsPlace => this is Ref or Owner or View { Count: not null } || (this is View v && v.Element.HoldsView);
 
     /// <summary>Whether every pattern of bits is one of its values, so that bytes may become it.</summary>
     public bool IsTotal => this switch {

@@ -9,17 +9,14 @@ state {
   speed: fixed64x2 = (0.11, 0.07)
   brick: [Boxes.Box; bricks]
   left: u32 = 0
-  built: bool = false
+}
+
+begin {
+  for i in 0..bricks { brick[i] = Boxes.around(center = (fixed64(i) * 1.2 - 3, 2), half = (0.5, 0.25)) }
+  left = bricks
 }
 
 tick {
-  if not built {
-    for i in 0..bricks {
-      brick[i] = Boxes.around(center = (fixed64(i) * 1.2 - 3, 2), half = (0.5, 0.25))
-    }
-    left = bricks
-    built = true
-  }
   var way = speed
   for i in 0..bricks {
     let met = Boxes.crossed(of = brick[i], from = ball, by = way) else { continue }
