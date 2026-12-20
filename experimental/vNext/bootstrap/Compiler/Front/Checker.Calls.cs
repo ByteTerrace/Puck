@@ -746,6 +746,12 @@ public sealed partial class Checker {
         if (mode == Mode.Proved) {
             return Bad("R007", s.Span, $"this lies from {range.Low} to {range.High}, and {target} holds less; prove it smaller, or write sat(...)", Replace(s.Span, $"sat({s.Text})"));
         }
+        if (a.Exact is not null) {
+            var limits = Range.Of(target);
+            return new Cast(new Ty.Plain(target with { Lanes = t.Lanes }), op, a) {
+                ResultMode = mode, Range = mode == Mode.Sat ? range.Saturate(limits) : limits,
+            };
+        }
         return new Cast(new Ty.Plain(target with { Lanes = t.Lanes }), mode == Mode.Sat ? ConvertOp.Narrow : ConvertOp.Wrap, new Cast(wide, op, a) { Range = range });
     }
 

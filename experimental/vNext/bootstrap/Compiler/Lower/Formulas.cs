@@ -59,7 +59,7 @@ public sealed partial class Lowering {
 
         Number Scale(Number a, BigInteger n, int bits) {
             if (n.IsOne) return Resize(a, bits);
-            if (n.IsPowerOfTwo && bits <= 128) return new(Op(Arith.Shl, Resize(a, bits).Low, (int)n.GetBitLength() - 1));
+            if (n.IsPowerOfTwo && bits <= 128 && n.GetBitLength() <= bits) return new(Op(Arith.Shl, Resize(a, bits).Low, (int)n.GetBitLength() - 1));
             return Product(a, Num(n, (int)n.GetBitLength() + 1), bits);
         }
 
@@ -91,7 +91,7 @@ public sealed partial class Lowering {
                 case Form.Product: {
                     var (left, right) = (Numerators(f.A), Numerators(f.B));
                     return Pairs(left, right, (a, b) =>
-                        f.A.Op == Form.Number ? Resize(f.A.Bounds.Low < 0 ? Negative(Resize(b, bits)) : b, bits)
+                        f.A.Zero || f.B.Zero ? Num(0, bits) : f.A.Op == Form.Number ? Resize(f.A.Bounds.Low < 0 ? Negative(Resize(b, bits)) : b, bits)
                         : f.B.Op == Form.Number ? Resize(f.B.Bounds.Low < 0 ? Negative(Resize(a, bits)) : a, bits)
                         : Product(a, b, bits));
                 }
@@ -244,7 +244,7 @@ public sealed partial class Lowering {
             return new(As(Op(Arith.Add, q, Bit(up, U64)), I64, ConvertOp.Narrow));
         }
 
-        Value End(Formula f, PType type, ConvertOp? conversion = null, Expr? divisor = null, bool root = false) {
+        Value End(Formula f, PType type, ConvertOp? conversion = null, Expr? divisor = null, bool root = false, Mode mode = Mode.Proved) {
             var t = type.Element;
             BigInteger scale = t.IsFixed ? Fixed.Scale(t.Kind) : 1;
             var step = f.To(root || divisor is not null ? scale * scale : scale);
@@ -262,6 +262,13 @@ public sealed partial class Lowering {
                     ? As(As(word, PType.Fixed64, ConvertOp.Raw), t, ConvertOp.Narrow) : As(word, t, ConvertOp.Raw);
                 if (fast && (bits <= 128 || n.Bits == 128 && f.Bits > 128)) {
                     var held = !f.Rounded(scale).Within(Range.Of(t));
+                    if (bits == 128 && shift == 62) {
+                        var pair = Resize(n, 128).Low;
+                        var odd = Op(Arith.And, Op(Arith.Shr, As(pair, I64), 62), 1);
+                        var bias = Op(Arith.Add, odd, (1L << 61) - 1);
+                        var rounded = Op(Arith.Shr, Op(Arith.Add, pair, As(bias, I128)), 62);
+                        return FixedWord(As(rounded, I64, held ? ConvertOp.Narrow : ConvertOp.Wrap));
+                    }
                     return FixedWord(ShiftToWord(Resize(n, Math.Min(bits, 128)).Low, shift, held));
                 }
                 n = Scale(n, step.N, bits);
@@ -270,7 +277,20 @@ public sealed partial class Lowering {
                 else if (divisors is not null) result = Quotient(n, Scale(divisors[i % divisors.Length], step.D, bits), null, false);
                 else if (floor && shift is > 0 && bits <= 128) result = new(Op(Arith.Shr, n.Low, shift));
                 else result = Quotient(n, Num(step.D, bits), step.D, floor);
-                if (t.IsInt) return As(Resize(result, t.Width).Low, t);
+                if (t.IsInt) {
+                    if (mode == Mode.Sat) {
+                        var limits = Range.Of(t);
+                        if (result.High is not null || limits.High < Range.Of(result.Low.Type).High) {
+                            var top = Num(limits.High, result.Bits);
+                            result = SelectNumber(CompareNumbers(Cmp.Gt, result, top), top, result);
+                        }
+                        if (result.High is not null || limits.Low > Range.Of(result.Low.Type).Low) {
+                            var bottom = Num(limits.Low, result.Bits);
+                            result = SelectNumber(CompareNumbers(Cmp.Lt, result, bottom), bottom, result);
+                        }
+                    }
+                    return As(Resize(result, t.Width).Low, t);
+                }
                 if (wrap) return FixedWord(Resize(result, 64).Low);
                 if (result.High is not null) {
                     var small = Resize(result, 64).Low;

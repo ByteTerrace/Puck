@@ -591,7 +591,7 @@ public sealed partial class Lowering {
                 case Comparison c when c.A.Exact is not null || c.B.Exact is not null:
                     return [ExactComparison(c)];
                 case Cast { A.Exact: { } f } c when c.Op is not ConvertOp.Raw && c.Type.Held is { IsFloat: false } t0:
-                    return [End(f, t0, c.Op)];
+                    return [End(f, t0, c.Op, mode: c.ResultMode)];
                 case Apply { Op: UnaryOp.Sqrt, A.Exact: { } f } a:
                     return [End(f, a.Type.Held!, root: true)];
                 case Operate { Op: Arith.Div, A.Exact: { } f, Exact: null } o:
