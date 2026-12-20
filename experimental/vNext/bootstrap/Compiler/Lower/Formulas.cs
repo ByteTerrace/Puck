@@ -506,7 +506,7 @@ public sealed partial class Lowering {
                     if (n.Bits == 128 && (shift >= 32 || !held)) {
                         return FixedWord(RoundedPair(n.Low, shift, held, bits > 128));
                     }
-                    return FixedWord(n.Bits == 128 ? MostlyWord(n.Low, shift, bits > 128) : WordShifted(n.Low, shift, bits == 64));
+                    return FixedWord(n.Bits == 128 ? MostlyWord(n.Low, shift, bits > 128, t) : WordShifted(n.Low, shift, bits == 64));
                 }
                 var constant = !root && divisors is null && !step.D.IsPowerOfTwo;
                 var quick = constant ? ByFraction(n, f.Bounds, step, floor) : null;
@@ -547,14 +547,16 @@ public sealed partial class Lowering {
         }
 
         // Most sums of places fit one word when they are biased, and then one shift is all.
-        Value MostlyWord(Value pair, int shift, bool saturated) {
+        Value MostlyWord(Value pair, int shift, bool saturated, PType type) {
             var biased = Biased(pair, shift, Mode.Wrap);
             var word = As(biased, I64);
-            Value Fixed64(Value raw) => As(raw, PType.Fixed64, ConvertOp.Raw);
-            return Chosen(Test(Cmp.Eq, As(Op(Arith.Shr, biased, 64), I64), Op(Arith.Shr, word, 63)), Ty.Fixed64, () => [Fixed64(Op(Arith.Shr, word, shift))], () => {
+            // A unit64 may be any word, and a fixed number every one but the least.
+            var unit = type.Kind == Kind.Unit64;
+            Value Held(Value raw) => unit ? raw : As(raw, PType.Fixed64, ConvertOp.Raw);
+            return Chosen(Test(Cmp.Eq, As(Op(Arith.Shr, biased, 64), I64), Op(Arith.Shr, word, 63)), unit ? Ty.I64 : Ty.Fixed64, () => [Held(Op(Arith.Shr, word, shift))], () => {
                 var cut = As(Op(Arith.Shr, biased, shift), I64, ConvertOp.Narrow);
                 // The bias may carry a pair out that is held at its greatest.
-                return [Fixed64(saturated ? Take(Test(Cmp.Lt, biased, pair), Integer(I64, long.MaxValue), cut) : cut)];
+                return [Held(saturated ? Take(Test(Cmp.Lt, biased, pair), Integer(I64, long.MaxValue), cut) : cut)];
             })[0];
         }
 
