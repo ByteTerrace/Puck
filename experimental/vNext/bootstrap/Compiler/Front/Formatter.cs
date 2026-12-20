@@ -3,50 +3,52 @@ using System.Text;
 namespace Puck.Compiler;
 
 /// <summary>
-/// The one form of a source (spec/lang.md, "Form"): its tokens as they are, and between them the spaces, line ends and commas that its tree asks for.
-/// A line is broken at the outermost place that can be (Wadler, "A prettier printer", 1998). What the author decides is which blocks are open, which
-/// members share a line, and where one blank line stands; so a second run changes nothing.
+/// Lossless source-text formatter implementing <c>spec/lang.md</c>, "Form".
 /// </summary>
+/// <remarks>
+/// Preserves tokens and wraps lines at the outermost break point (Wadler, "A prettier printer", 1998).
+/// Author choices for open blocks, shared member lines, and single blank lines are kept, so formatting is idempotent.
+/// </remarks>
 public sealed class Formatter {
     const int Width = 120;
 
-    /// <summary>The source of a tree without syntax errors, in its form.</summary>
+    /// <summary>Returns the canonical formatted text for a syntax tree without syntax errors.</summary>
     public static string Format(Tree tree) => new Page(new Formatter(tree).Of(tree.Root)).Text;
 
-    // ---- what is to be laid out
+    // ---- layout document IR
 
     abstract record Doc;
     sealed record Word(string Text) : Doc;
     sealed record BlockText(string Value) : Doc;
-    /// <summary>A comma after the last of several, where they stand one a line.</summary>
+    /// <summary>Trailing comma emitted only when the enclosing group breaks across lines.</summary>
     sealed record LastComma : Doc;
     sealed record Run(IReadOnlyList<Doc> Parts) : Doc;
     sealed record Inner(int By, Doc Of) : Doc;
-    /// <summary>On one line if it fits, or else broken at each <see cref="Break"/> that is in no group of its own. An open one is broken in any case.</summary>
+    /// <summary>Renders flat on one line if it fits, or breaks at each <see cref="Break"/> outside nested groups. Forced open when <paramref name="Open"/> is true.</summary>
     sealed record Group(Doc Of, bool Open, bool Shared = false) : Doc;
     sealed record Break(string Flat) : Doc;
     sealed record Line(bool Blank) : Doc;
-    /// <summary>A comment at the end of a line, with the spaces that stood before it, and whether an item ends there.</summary>
+    /// <summary>End-of-line comment with its preceding spacing and optional start token index of the owning item.</summary>
     sealed record Note(string Text, int Gap, int? First) : Doc;
-    /// <summary>An item begins here: a member, a statement, a function.</summary>
+    /// <summary>Marks the start token index of a member, statement, or function.</summary>
     sealed record Item(int First) : Doc;
-    /// <summary>Comments on lines of their own, above what comes next.</summary>
+    /// <summary>Standalone comment lines preceding the next element.</summary>
     sealed record Above(IReadOnlyList<(string Text, bool Blank)> Lines, bool Blank) : Doc;
 
     static readonly Doc Space = new Word(" "), Comma = new Word(","), End = new Break(""), Between = new Break(" ");
     static Run Join(params IReadOnlyList<Doc> parts) => new(parts);
 
-    // ---- from the tree
+    // ---- tree to layout conversion
 
     readonly Tree tree;
-    /// <summary>The open blocks built so far: what holds one is open too.</summary>
+    /// <summary>Count of open blocks emitted so far; enclosing blocks become open when this increases.</summary>
     int opened;
-    /// <summary>The last tokens of the items being built.</summary>
+    /// <summary>Start token index keyed by the last token index of each item being built.</summary>
     readonly Dictionary<int, int> ends = [];
 
     Formatter(Tree tree) => this.tree = tree;
 
-    /// <summary>A part of a node: a token, or a node with tokens in it.</summary>
+    /// <summary>A syntax child: either a single token or a non-empty child node.</summary>
     readonly record struct Part(int First, int Last, Syntax? Node);
 
     List<Part> Parts(Syntax s) {
@@ -64,10 +66,10 @@ public sealed class Formatter {
     TokenKind Kind(int token) => tree.TokenAt(token).Kind;
     ReadOnlySpan<char> Trivia(int token) => tree.TokenAt(token) is var t ? tree.Source.Text.AsSpan(t.Start - t.Trivia, t.Trivia) : default;
     bool OnNewLine(int token) => Trivia(token).Contains('\n');
-    /// <summary>Whether spaces hold an empty line, from the end of one line to the start of what comes next.</summary>
+    /// <summary>Returns whether <paramref name="spaces"/> contains a blank line (at least two newlines).</summary>
     static bool Blank(ReadOnlySpan<char> spaces) => spaces.IndexOf('\n') is >= 0 and var i && spaces[(i + 1)..].Contains('\n');
 
-    /// <summary>Whether a comment stands between the tokens from one to another.</summary>
+    /// <summary>Returns whether any token trivia from <paramref name="first"/> + 1 through <paramref name="last"/> contains a comment.</summary>
     bool Commented(int first, int last) {
         for (var i = first + 1; i <= last; i++) {
             if (Trivia(i).Contains("//", StringComparison.Ordinal)) {
@@ -77,7 +79,7 @@ public sealed class Formatter {
         return false;
     }
 
-    /// <summary>The comments on lines of their own before a token; without any, nothing.</summary>
+    /// <summary>Returns standalone comment lines before <paramref name="token"/>, or null if none exist.</summary>
     Above? Over(int token) {
         var rest = Trivia(token);
         if (token > 0) {
@@ -94,7 +96,7 @@ public sealed class Formatter {
         return lines.Count == 0 ? null : new Above(lines, Blank(rest));
     }
 
-    /// <summary>The comment at the end of a token's line.</summary>
+    /// <summary>Returns the trailing comment on <paramref name="token"/>'s line, or null if absent.</summary>
     Note? After(int token) {
         if (token + 1 >= tree.Tokens.Count) {
             return null;
@@ -104,10 +106,10 @@ public sealed class Formatter {
         return line.IndexOf("//", StringComparison.Ordinal) is >= 0 and var at ? new Note(line[at..].TrimEnd().ToString(), Math.Max(2, at), ends.TryGetValue(token, out var first) ? first : null) : null;
     }
 
-    /// <summary>The comment at the end of a last comma's line, which stays where the comma goes; after others it is one of them, above what closes.</summary>
+    /// <summary>Preserves a trailing comment attached to a dropped final comma.</summary>
     Doc[] Dropped(int comma) => After(comma) is { } note && Over(comma) is null ? [note] : [];
 
-    /// <summary>The comments above what closes, with those around a last comma that goes.</summary>
+    /// <summary>Collects standalone comments above a closing delimiter, including comments attached to a dropped final comma.</summary>
     Above? Over(int? comma, int close) {
         var before = comma is { } c && Over(c) is { } own ? After(c) is { } note ? own.Lines.Append((note.Text, false)) : own.Lines : [];
         var lines = before.Concat(Over(close)?.Lines ?? []).ToList();
@@ -130,19 +132,19 @@ public sealed class Formatter {
 
     Doc Of(Part p) => p.Node is { } n ? Of(n) : Of(p.First);
 
-    /// <summary>The space between two parts of a node: one, unless a mark stands close.</summary>
+    /// <summary>Returns the spacing document between adjacent parts, or null when they are joined without a space.</summary>
     Doc? Gap(SyntaxKind within, Part a, Part b) =>
         within == SyntaxKind.RangedType && Kind(a.Last) == TokenKind.Name && a.Node is null ? Space :
-        Kind(a.Last) == TokenKind.Greater && Kind(b.First) == TokenKind.Greater ? Space :  // keep two type ends distinct from a shift
+        Kind(a.Last) == TokenKind.Greater && Kind(b.First) == TokenKind.Greater ? Space :  // Keep nested `>>` distinct from shift operator.
         Kind(b.First) is TokenKind.Comma or TokenKind.Colon or TokenKind.Semicolon or TokenKind.Question or TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.Range or TokenKind.Inclusive
         || a.Node is null && Kind(a.First) is TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.Dot or TokenKind.Range or TokenKind.Inclusive
-        || Kind(b.First) == TokenKind.Dot && b.Node is null  // a member's, for .shelf is a node of its own
+        || Kind(b.First) == TokenKind.Dot && b.Node is null  // Keep member access dot tight (`.shelf` is a separate node).
         || b.Node?.Kind is SyntaxKind.Arguments or SyntaxKind.Parameters
         || within is SyntaxKind.EnumValue or SyntaxKind.Lineage or SyntaxKind.Arm && Kind(b.First) == TokenKind.OpenParen
         || within is SyntaxKind.ReferenceType or SyntaxKind.Element or SyntaxKind.Part || within == SyntaxKind.Unary && Kind(a.First) != TokenKind.Name
         || within == SyntaxKind.NamedType && Kind(a.First) != TokenKind.Comma ? null : Space;
 
-    /// <summary>Parts side by side.</summary>
+    /// <summary>Concatenates <paramref name="parts"/> with spacing determined by <see cref="Gap"/>.</summary>
     Doc Words(SyntaxKind within, IReadOnlyList<Part> parts) {
         var docs = new List<Doc>();
         for (var i = 0; i < parts.Count; i++) {
@@ -172,12 +174,12 @@ public sealed class Formatter {
             case SyntaxKind.Conditional: return new Group(Join(Of(parts[0]), Space, Of(parts[1]), new Inner(4, Choice(parts))), Commented(parts[0].First, parts[^1].Last));
             case SyntaxKind.Instead: return new Group(Join(Of(parts[0]), new Inner(4, Join(Between, Of(parts[1]), Space, Of(parts[2])))), Commented(parts[0].First, parts[^1].Last));
             case SyntaxKind.Arguments when parts.Count == 3 && parts[1].Node is { Nodes.Count: 1 } only && only.Token(TokenKind.Assign) is null:
-                return Join(Of(parts[0]), Of(parts[1]), Of(parts[2]));  // wrap(x) and Slot(p) are no calls
+                return Join(Of(parts[0]), Of(parts[1]), Of(parts[2]));  // Keep single-argument calls such as `wrap(x)` flat.
             case SyntaxKind.Arguments or SyntaxKind.Parameters: return Several(parts, true, false);
-            // A singleton with a comma cannot turn into a view type in claim.
+            // Keep trailing comma on a singleton list so it is not parsed as a view type in `claim`.
             case SyntaxKind.List when parts.Count == 4 && Kind(parts[2].First) == TokenKind.Comma:
                 return new Group(Join(Of(parts[0]), new Inner(2, Join(End, Of(parts[1]), Of(parts[2]))), End, Of(parts[3])), Commented(parts[0].First, parts[3].First));
-            case SyntaxKind.List: return Several(parts, false, !s.Nodes.Any(n => n.Kind == SyntaxKind.Invoke));  // numbers fill their lines, and structs have one each
+            case SyntaxKind.List: return Several(parts, false, !s.Nodes.Any(n => n.Kind == SyntaxKind.Invoke));  // Pack numeric literals; put structs one per line.
             case SyntaxKind.Group: return parts.Count == 3 ? Join(Of(parts[0]), Of(parts[1]), Of(parts[2])) : Several(parts, false, false);
         }
         if (parts.FindIndex(p => p.Node is null && Kind(p.First) == TokenKind.OpenBrace) is >= 0 and var open) {
@@ -188,7 +190,7 @@ public sealed class Formatter {
         return Words(s.Kind, parts);
     }
 
-    /// <summary>A new line before a token or the comments above it, and an empty one where the author left one.</summary>
+    /// <summary>Returns a line break before <paramref name="token"/>, preserving a blank line if present.</summary>
     Line Next(int token) {
         var spaces = Trivia(token);
         spaces = spaces.IndexOf('\n') is >= 0 and var end ? spaces[end..] : default;
@@ -202,11 +204,11 @@ public sealed class Formatter {
         return Join(new Item(p.First), Of(p));
     }
 
-    /// <summary><c>if a { } else if b { } else { }</c>: its blocks open together.</summary>
+    /// <summary>Formats an <c>if ... else if ... else</c> chain so its blocks open together.</summary>
     Doc Chain(List<Part> parts) => new Run([.. parts.SelectMany((p, i) => (Doc[])[.. i == 0 ? (Doc[])[] : [Space],
         p.Node is { Kind: SyntaxKind.Block } b ? Body(b.Kind, Parts(b)) : i > 0 && p.Node is { Kind: SyntaxKind.If } n ? Chain(Parts(n)) : Of(p)])]);
 
-    /// <summary>What stands between braces. One a line, or on the lines the author gave them for the members of a struct, an enum or the state.</summary>
+    /// <summary>Formats a brace-delimited body, preserving author line breaks for struct, enum, and state members.</summary>
     Run Body(SyntaxKind kind, List<Part> parts) {
         var (first, last, close) = (parts[0].First, parts[^1].Last, parts[^1]);
         var items = parts[1..^1];
@@ -237,7 +239,7 @@ public sealed class Formatter {
         return Join(Of(first), new Inner(2, new Run(docs)), Between, Of(close.First, false));
     }
 
-    /// <summary>What stands between parentheses or brackets, with commas: one a line where it does not fit, or as many as do.</summary>
+    /// <summary>Formats a comma-separated list inside delimiters, either one item per line or packed when <paramref name="fill"/> is true.</summary>
     Group Several(List<Part> parts, bool comma, bool fill) {
         var (docs, items) = (new List<Doc>(), parts[1..^1]);
         bool Separates(Part p) => p.Node is null && Kind(p.First) == TokenKind.Comma;
@@ -262,7 +264,7 @@ public sealed class Formatter {
 
     static int Level(Syntax s) => s.Operator is { } op ? Parser.Precedence(op.Kind, s.TextOf(op)) : 0;
 
-    /// <summary>Operators of one precedence, each of them where a line may begin. Two compared values stay together.</summary>
+    /// <summary>Formats a left-associative chain of same-precedence binary operators, keeping comparison operands together.</summary>
     Run Operators(Syntax s) {
         var (docs, level) = (new List<Doc>(), Level(s));
         var parts = Parts(s);
@@ -277,19 +279,19 @@ public sealed class Formatter {
         return Join(Of(parts[0]), new Inner(4, new Run(docs)));
     }
 
-    /// <summary><c>if a then b else if c then d else e</c> from its first <c>then</c>: each else begins a line, and a then where it does not fit.</summary>
+    /// <summary>Formats the tail of an <c>if ... then ... else</c> expression chain from its first <c>then</c>.</summary>
     Run Choice(List<Part> parts) => Join(new Group(Join(Between, Of(parts[2]), Space, Of(parts[3])), false), Between, Of(parts[4]), Space,
         parts[5].Node is { Kind: SyntaxKind.Conditional } n && Parts(n) is var inner ? Join(Of(inner[0]), Space, Of(inner[1]), Choice(inner)) : Of(parts[5]));
 
-    // ---- on the page
+    // ---- rendering
 
     sealed class Page {
         readonly StringBuilder made = new();
         readonly List<(int Indent, bool Flat, Doc Of)> rest = [];
-        /// <summary>What ends this line.</summary>
+        /// <summary>Pending trailing comment for the current line.</summary>
         Note? note;
         int line, column;
-        // A function's last statement has its own start, distinct from the function a trailing /// belongs to.
+        // Track each item's start line separately so a trailing /// on the last statement moves above the item, not the statement.
         readonly Dictionary<int, (int Line, int Indent)> starts = [];
         int? begins;
         bool written;
@@ -309,7 +311,7 @@ public sealed class Formatter {
                             var part = block.Value.AsSpan(range);
                             made.Append('\n');
                             if (!part.IsEmpty) { made.Append(' ', by).Append(part); }
-                            if (part.EndsWith('\r')) { made.Append('\r'); } // keep a literal CR before the line end
+                            if (part.EndsWith('\r')) { made.Append('\r'); } // Preserve a literal CR before the line end.
                         }
                         made.Append('\n');
                         (line, column, written) = (made.Length, 0, false);
@@ -328,7 +330,7 @@ public sealed class Formatter {
                         if (l.Blank) { made.Append('\n'); line = made.Length; }
                         break;
                     case Note n when note is null: note = n; break;
-                    // When a comma moves before a comment, its own comment follows on a line of its own.
+                    // Emit a second trailing comment (for example after a comma moved past it) on its own line.
                     case Note n: Comments(new Above([(n.Text, false)], false), by); break;
                     case Item i: begins = i.First; break;
                     case Above a: Comments(a, by); break;
@@ -340,7 +342,7 @@ public sealed class Formatter {
 
         void Write(string text, int by) {
             if (note is not null && text != ",") {
-                NewLine();  // nothing follows a comment on its line
+                NewLine();  // Nothing may follow a line comment on the same line.
             }
             if (!written && text.Trim().Length == 0) { return; }
             if (begins is { } first) {
@@ -363,7 +365,7 @@ public sealed class Formatter {
                     made.Append(' ', n.Gap).Append(n.Text);
                     column += n.Gap + n.Text.Length;
                 } else {
-                    // It does not fit, so it goes above; a comment that is there already stays a paragraph of its own.
+                    // Move an overflowing trailing doc comment above the item, separating it from an existing doc comment.
                     var margin = new string(' ', start.Indent);
                     var own = made.ToString(0, start.Line).TrimEnd('\n').Split('\n')[^1].TrimStart().StartsWith("///", StringComparison.Ordinal) ? margin + "///\n" : "";
                     made.Insert(start.Line, own + string.Concat(Filled([n.Text], start.Indent).Select(l => margin + l + "\n")));
@@ -390,7 +392,7 @@ public sealed class Formatter {
             line = made.Length;
         }
 
-        /// <summary>The words of a <c>///</c> in lines as long as may be. An empty one parts two paragraphs, and one set in by four spaces is left as it is.</summary>
+        /// <summary>Reflows <c>///</c> doc comment lines to <see cref="Width"/>, preserving blank paragraph breaks and 4-space indented code blocks.</summary>
         static IEnumerable<string> Filled(IEnumerable<string> comment, int by) {
             var now = new StringBuilder();
             foreach (var l in comment.Select(l => l[3..])) {
@@ -411,7 +413,7 @@ public sealed class Formatter {
             if (now.Length > 0) { yield return now.ToString(); }
         }
 
-        /// <summary>Whether something fits on this line, with what follows it up to the first place that can be broken.</summary>
+        /// <summary>Returns whether <paramref name="of"/> fits on the current line through the next break point.</summary>
         bool Fits(Doc of, int by, bool shared) {
             var (left, ended) = (Width - (written ? column : by), false);
             var next = new Stack<(bool Flat, Doc Of)>([(true, of)]);
@@ -426,7 +428,7 @@ public sealed class Formatter {
                     case Word w: left -= w.Text.Length; break;
                     case BlockText: return false;
                     case Note n when shared && n.Text.StartsWith("///", StringComparison.Ordinal): return left >= n.Gap + n.Text.Length;
-                    case Note: ended = true; break;  // only a comma still goes before it
+                    case Note: ended = true; break;  // Only a comma may precede a trailing comment.
                     case LastComma when !flat: left--; break;
                     case Run r:
                         for (var k = r.Parts.Count - 1; k >= 0; k--) { next.Push((flat, r.Parts[k])); }
@@ -434,7 +436,7 @@ public sealed class Formatter {
                     case Inner n: next.Push((flat, n.Of)); break;
                     case Group g: next.Push((flat, g.Of)); break;
                     case Break b when flat: left -= b.Flat.Length; break;
-                    case Above when i == rest.Count - 1: break;  // above what is asked of, and not on its line
+                    case Above when i == rest.Count - 1: break;  // Appears above the item rather than on this line.
                     case Break or Line or Above: return true;
                 }
             }

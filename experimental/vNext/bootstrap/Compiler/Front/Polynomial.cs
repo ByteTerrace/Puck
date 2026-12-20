@@ -4,24 +4,23 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// A fixed formula as a polynomial in the names that it reads, to bound it over all that they may be. Interval arithmetic treats two
-/// reads of one name as independent, so <c>t * (1 - t)</c> seems to reach what <c>t</c> alone reaches. A polynomial keeps them together.
+/// Represents an exact fixed-point formula as a multivariate polynomial to compute tighter range bounds than interval arithmetic.
 /// </summary>
 /// <remarks>
-/// The bounds are the least and the greatest Bernstein coefficient. They hold because the polynomial is an average of its coefficients,
-/// and they are exact for a polynomial that is linear in each name, such as a mix of two values. A name with a tighter range never gives
-/// wider bounds, since its coefficients are averages of those of the wider range. Affine forms would not give that guarantee.
-/// A formula is exact until a name takes it, so no remainder has to be carried.
+/// Interval arithmetic treats repeated reads of one variable as independent (for example, <c>t * (1 - t)</c>).
+/// Converting to Bernstein form over each variable's range yields guaranteed bounds from the minimum and maximum coefficients.
+/// Those bounds are exact for multilinear polynomials and monotone with respect to narrower variable ranges.
+/// Because formulas are exact until stored, no rounding error term is needed.
 /// </remarks>
 sealed class Polynomial {
     const int MostNames = 16, MostDegree = 15, MostCoefficients = 1024;
 
     readonly record struct Name(Formula Of, Range Range);
     readonly List<Name> names = [];
-    // The factor of each product of names. Four bits for each name say how often it is a factor.
+    // Monomial coefficients keyed by packed 4-bit exponents (one nibble per variable).
     Dictionary<ulong, BigInteger> terms = [];
 
-    /// <summary>The steps that the formula may count, or null if its names appear once each or if it is too large.</summary>
+    /// <summary>Returns the Bernstein bounds of <paramref name="f"/> in exact steps, or null if no variable repeats or expansion exceeds limits.</summary>
     public static Range? Bound(Formula f, int pieces) {
         var p = new Polynomial();
         if (p.Expand(f) is not { } terms || !p.repeated) {
@@ -36,7 +35,7 @@ sealed class Polynomial {
         if (ranges.Length != 1) {
             return p.Over(degrees, ranges);
         }
-        // With one name the pieces of Formula.Tight cost little, and within one the coefficients lie close to the curve.
+        // For a single variable, subdivide over Formula.Tight's grid to tighten the Bernstein envelope cheaply.
         var grid = Formula.Grid.Over(ranges[0], pieces);
         return Enumerable.Range(0, grid.Count).Select(i => p.Over(degrees, [grid.At(i).Meet(ranges[0])])).Aggregate((a, b) => a.Join(b));
     }
@@ -45,7 +44,7 @@ sealed class Polynomial {
 
     bool repeated;
 
-    /// <summary>The name's place in the list. A part that is no polynomial, such as a minimum, stands for itself as one more name.</summary>
+    /// <summary>Returns the variable index for <paramref name="of"/>, treating non-polynomial subexpressions (such as <c>min</c>) as opaque variables.</summary>
     int? Find(Formula of) {
         var at = names.FindIndex(n => n.Of.Unit == of.Unit && (Formula.Reads(of) is { } one && Formula.Reads(n.Of) is { } other ? one == other : n.Of.SameValue(of)));
         if (at >= 0) {
@@ -94,7 +93,7 @@ sealed class Polynomial {
         }
     }
 
-    /// <summary>The bounds where each name lies in its range.</summary>
+    /// <summary>Computes the integer-step range over <paramref name="ranges"/> using Bernstein coefficients.</summary>
     Range Over(int[] degrees, Range[] ranges) {
         var all = new BigInteger[degrees.Aggregate(1, (n, d) => n * (d + 1))];
         foreach (var (term, factor) in terms) {
@@ -104,7 +103,7 @@ sealed class Polynomial {
             }
             all[at] += factor;
         }
-        // One name after another: its range becomes 0 to 1, and its powers become Bernstein polynomials. Each result is multiplied by `scale`.
+        // Change basis variable by variable from monomials on [low, low + width] to Bernstein form on [0, 1], scaled by `scale`.
         var scale = BigInteger.One;
         for (int i = 0, stride = 1; i < degrees.Length; stride *= degrees[i] + 1, i++) {
             var n = degrees[i];
@@ -134,7 +133,7 @@ sealed class Polynomial {
             }
             scale *= common;
         }
-        // The formula counts whole steps, so an end between two of them moves inwards.
+        // The polynomial evaluates to exact integer steps, so non-integer bounds round inward.
         var (least, most) = (all.Min(), all.Max());
         return new(-Floor(-least), Floor(most));
 
