@@ -31,28 +31,39 @@ A name rounds. If `e = from_raw(1)`, then `e * 0.5 + e * 0.5` gives `e`. With
 constants too. In a formula `0.1` is exactly a tenth and `10 * 0.1 == 1`.
 At `const k: fixed64 = 0.1` the stored value is 6554 steps.
 
-Keep the exact value through addition, subtraction, negation, multiplication,
-division by a constant, `abs`, `min`, `max`, `clamp` and either arm of `if`.
-Each vector lane follows the same rules. A field, name, argument or return
-takes the nearest value, ties to even, then holds it at the type's ends.
-In `wrap` of a `unit64` formula keep the low 64 bits after rounding.
+Each lane stays exact up to a name, field, argument, result, index or variable
+divisor, where it rounds to nearest, ties to even, then holds at the type's ends.
 
-- A factor containing a product rounds first. In `(x - drag * y) * part` the
-  difference rounds before multiplication. In `a * b * c` the first product
-  rounds. Numeric coefficients do not count, so `a * 0.5 * b` rounds once.
-  The difference in `eye + (target - eye) * t` stays exact.
-- A variable divisor must be nonzero after rounding. Both `a * b / c` and
-  `(a + b) / c` take the exact numerator and round the quotient once.
-- Comparisons use exact values. `x != e * 0.5` holds for every stored `x`,
-  including zero. To guard a division, name the divisor and test that name.
-- `floor`, `round`, fixed conversions and `sqrt` take the exact value.
-  To round a root between raw steps q and q+1, compare the input in squared
-  steps with (q + ½)². An exact tie goes to the even step.
+These edits assume the same types and inputs, no side effects and enough bits.
+
+- Regroup sums or products freely, including `a * (b * c)`.
+- Reorder factors freely and keep each term's sign when reordering a sum.
+- Expand or factor a product over a sum without crossing a rounding point.
+- Naming a coefficient keeps the answer if it stores exactly (`0.5` does, `0.1` changes).
+- Adding or removing a rounding point, or moving a factor across one, can change the answer.
+
+Negation, `abs`, `min`, `max`, `clamp`, either arm of `if` and division by a
+constant keep the exact value. A variable divisor must be nonzero after
+rounding. In `a * b / c` with variable `c`, the quotient is a result and rounds
+once from the exact numerator. Name the divisor before testing it for zero.
+
+Comparisons use exact values. For `==` and `!=` against a stored, nonconstant
+value, the compiler must prove that the other side lands on whole raw steps
+(`R017`). It checks the reduced step and bounds, including repeated halves.
+After `let x = e * 0.5`, give `e * 0.5` a name before testing equality with `x`.
+Ordering, comparisons of constants and `v.x * v.x + v.y * v.y == 0` are fine.
+
+`floor`, `round`, fixed conversions and `sqrt` take the exact value. To round
+a root between raw steps q and q+1, compare the input in squared steps with
+(q + ½)². An exact tie goes to the even step. In `wrap` of a `unit64` formula
+keep the low 64 bits after rounding.
 
 Name a decimal with more than nine fractional digits before using it in
-a formula. If the exact sum needs more than 192 bits (`R016`), name a part
-of it to choose where to round. Declared ranges can reduce the width without
-changing the value. Whole numbers and shader floats retain their own rules.
+a formula. If a calculation needs more than 192 bits including rounding
+(`R016`), name a part of it to choose where to round. Three full-width
+`fixed64` factors fit. For a cubic Bézier curve, bounding `t` by `0..=1`
+lets four factors fit without rounding. Whole numbers and shader floats
+retain their own rules.
 
 ### Operations on stored values
 
