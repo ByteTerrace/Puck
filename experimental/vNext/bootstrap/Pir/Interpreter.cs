@@ -41,7 +41,8 @@ public sealed class Interpreter(Module module, byte[] memory) {
     public BigInteger[][] Call(string name, params BigInteger[][] args) {
         var caller = (buffers, top);
         buffers = new(StringComparer.Ordinal);
-        var results = Enter(functions[name], args);
+        // One of a declared interface has no code until a plan chooses the module behind it.
+        var results = Enter(functions.GetValueOrDefault(name) ?? throw new InvalidOperationException($"it calls '{string.Join('.', name.Split('.').TakeLast(2))}', and no plan says here which module that is"), args);
         (buffers, top) = caller;
         return results;
     }
@@ -161,6 +162,12 @@ public sealed class Interpreter(Module module, byte[] memory) {
                     return x.Sign * (4 * square > odd * odd * n ? q + 1 : q);
                 }
                 Set(u.Result, [.. lanes.Select(Component)]);
+                break;
+            }
+            case Unary { Op: UnaryOp.Sqrt, A.Type.Kind: Kind.U128 } u: {
+                var n = V(u.A)[0];
+                BigInteger q = Int.Isqrt((UInt128)n);
+                Set(u.Result, [BigInteger.Min(long.MaxValue, n > q * (q + 1) ? q + 1 : q)]);
                 break;
             }
             case Unary u: {

@@ -27,8 +27,7 @@ A world plan names one program per GPU code target (`plan.md` §2). Target 1 use
   On surface loss check the new surface against queue, format and present features. Keep the old surface until its
   last chain is destroyed.
 
-**Retirement.** Follow [Khronos's swapchain recreation example](https://docs.vulkan.org/samples/latest/samples/api/swapchain_recreation/README.html).
-A submission waits for the acquired image's semaphore. Its slot records that image's previous successful present id,
+**Retirement.** A submission waits for the acquired image's semaphore. Its slot records that image's previous successful present id,
 or zero on first use. Once the slot fence signals, that earlier present has finished using its semaphore.
 [Present requests on the same queue run in order](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html),
 so this also covers the last presents of earlier chains. A chain records its last attempt even on failure.
@@ -67,11 +66,8 @@ An image may still be on screen after the implementation takes its own reference
   says in this way what was proved (`pir.md` §6).
 - The emitter generates no storage writes, atomics or subgroup operations.
 
-Compute writes require disjoint access across invocations.
-
 At prepare, where statistics are available, refuse and destroy a pipeline reporting nonzero `Spilled SGPRs`,
-`Spilled VGPRs`, `Scratch size` or `Stack Size` (`FRM02`). ACO has miscompiled spills. Match names exactly because
-NVIDIA's `Local Memory Size` can be 68719476736 on spill-free code.
+`Spilled VGPRs`, `Scratch size` or `Stack Size` (`FRM02`). Match names exactly. `Local Memory Size` can be nonzero on spill-free code.
 
 ## 3. What a shader reads
 
@@ -111,7 +107,7 @@ off  size    field
 
 The screen is cleared, then each pass drawn over it in order, all in one rendering, so nothing lies between passes to wait for. `puckc` takes the
 passes in instance order, each module's in theirs, and the first clear that one has, or black. Invalid fields give `FRM06`,
-truncation `FRM04` and trailing bytes `FRM99`. There is no target but the screen and no compute until a world needs one.
+truncation `FRM04` and trailing bytes `FRM99`.
 
 Where a pass has `depth`, the swapchain has one `D32_SFLOAT` image of its size, which all its images and frames in flight share: each frame waits for the depth of the one before,
 clears it to 0 and keeps nothing of it. The worker makes it before the first program that wants one is drawn, and with each swapchain from then on. Such a pass is tested by `GREATER_OR_EQUAL`
@@ -141,10 +137,6 @@ the node stops and checkpoints. A submit returning device loss counts as submitt
 reset that command buffer or wait on its acquire again. This applies to the wait-only submission at close too.
 Drain before destruction even then. Device loss from the idle wait itself counts as completion.
 
-**The frame's record** (`Record` in `src/gpu/pacer.puck`, which says what each word is) is kept for the last 64 presents, present `n` at `n mod 64`.
-Every 300 presents `src/node/frames.puck` writes one `frames:` line to the node's log: the interval between starts, how many refreshes there
-were by the system's word, the display, how unevenly the world moved, and the parts of the longest interval.
-
 ## 6. Present timing and pacing
 
 Before each frame ask Os for the last refresh, cycle and variability on the window's
@@ -170,12 +162,11 @@ Use `vkWaitForPresent2KHR` to detect a missed refresh.
 - With no clock start immediately. Pace by the wait for `n - 1` or by acquire
   without present_wait2.
 - **The queue's bound.** After each present the frame thread waits (100 ms at most) for `n - 2`, and for one earlier still for each whole
-  cycle that returns lag. A swapchain's first four presents are waited for themselves, so that a lag is seen with no queue in it. Where a
-  return comes more than half a cycle after its refresh each of the four costs one, at the start and after a resize; with the last swapchain's lag
-  kept instead, one whose own lag differs could queue a frame until the next resize.
-- **No image:** a driver may give a minimized window no image (NVIDIA on Windows) or go on giving them (Intel). At zero
-  extent the first swapchain can wait until restore. A timed-out acquire also serves a pending resize. Without an image
-  the frame thread tries again at its next start or, where nothing is known of the display, every 16 ms after the first.
+  cycle that returns lag. Wait for each of a swapchain's first four presents individually
+  to measure its return lag with an empty queue. Recalibrate after each resize.
+- **No image.** At zero extent the first swapchain can wait until restore.
+  Service pending resizes even on acquire timeout. Retry at the next
+  frame start or, without a display clock, every 16 ms.
 
 **What a frame shows.** Tick `t` is due at `origin + t / rate`, which the tick thread keeps in one word, and the frame shows the world at its
 start less one tick and 3 ms, by when the slot of every tick due is published unless the machine is too busy to wake the tick thread.

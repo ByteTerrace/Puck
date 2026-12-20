@@ -42,9 +42,9 @@ options     = ""   (v1)
   gives what the call gave.
 - [Build associations](channel.md) record image, interface and shader digests. No product embeds `source_hash` or
   `compiler_id`. The cache key identifies the build inputs independently of the resulting bytes.
-- **Interfaces** (`PUCKIFC` version 11) hash the module name followed by a byte for raw status. Zero means ordinary,
-  one means raw (including a platform contract), and two means a raw implementation of an ordinary contract.
-  For binding only, two becomes zero so every implementation binds by its declaration. Interfaces include all types an export depends on (even from other modules), their defining modules, exported
+- **Interfaces** (`PUCKIFC` version 12) hash the module name followed by a byte: 1 where the module is raw, 2 where it
+  implements a contract, 4 where that one is raw, a platform's. An implementation has the functions of its contract and its own inputs, and
+  is bound by the hash of the contract alone. Interfaces include all types an export depends on (even from other modules), their defining modules, exported
   constants, ordered signatures, effects and what a function uses that no shader has. An export's position gives
   its ordinal. A declared interface hashes its declaration alone, including its name. Implementers
   bind by that hash and must match function order and signatures and permitted effects. Composition
@@ -127,20 +127,20 @@ Read and write tables hold arena offsets in interface order. Each read must land
 scheduled (`PLN07`, `PLN08`). Seats and complete port states including padding must fit `_world`. Exports must fit
 the arena. `Plan.CheckLayouts` checks that seat lengths fit `u16` and sampled records fit at their aligned offsets and match their descriptors.
 A sampled port has capacity one. Read its record at `offset + round(40, record alignment)` ([input §5](input.md)).
-The composer emits sampled `Stick` records and exports seat commands. Event ports need positive capacity (`PLN16`).
+The composer emits sampled `Stick` records and exports the commands of `Stick` seats. Event ports need positive capacity (`PLN16`).
 Their reads and writes point to the inbound and outbound headers respectively.
 
 ## 4. One tick, in order
 
-At tick `t` the node follows this order.
+Use the running plan’s schedule for each tick, including replay.
 1. If `TickInput_t` proposes a switch to plan `B`, run §6's migration in a fresh arena and adopt `B`. On a
    refusal (`PLN20`), keep the running plan, drop `TickInput_t`'s `B`-indexed records for neutral input, and report
    (`spec/input.md` §6).
 2. Save the previous present half from the chosen arena. Stage each `prev` copy from the chosen arena into a copy of `_world`. Check the result against the world layout before committing it.
 3. Apply the sealed input to `_world` (`input.md` §5), or neutral input on refusal.
-4. At tick 1 call `begin(self, env)` in schedule order for every instance that has one, and at a switch for those that
-   the program's `begin` ops name. Then in schedule order call `tick(self, env)` where present. `puckc` schedules instances as the world's block lists them.
-   A recording keeps the order of the plan that each of its ticks ran. A read comes after its writer (`PLN07`).
+4. In schedule order call `begin(self, env)` for the instances named by §6
+   at tick 1 or on a successful switch. Then call each available `tick(self, env)`
+   in schedule order. The schedule follows world declaration order.
 5. Hash the arena and extend the chain with the plan that ran and the original sealed input, even on refusal.
 6. Publish the current present half with the previous half (`layout.md` §10).
 
@@ -172,11 +172,12 @@ Derive steps per block (`layout.md` §7). Emit any required `call` after that bl
 clearing. A different arena digest without a migration entry fails at prepare (`PLN10`).
 For node arena reuse see [ABI §6](abi.md).
 
-The entry from the zero digest lists a `begin` for each instance that has one, in block order. The node takes the functions
-from it and runs it at tick 1. Every other entry has those of its added instances, behind their seeds.
+The zero-digest entry lists all `begin` functions in block order. It supplies
+the ordinals for mapping and the list for tick 1. A predecessor entry lists
+only newly added instances’ `begin` operations, after their seeds.
 
 ## 7. What compose refuses
-Compose against the running predecessor. Without a migration from that arena the switch fails (`PLN10`).
+
 A truncated plan gives `PLN01` and noncanonical bytes give `PLN99`. An invalid code index or cycle gives `PLN06`.
 
 ## Example of a build key

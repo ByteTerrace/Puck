@@ -18,6 +18,12 @@ public sealed partial class Selector {
     /// <summary>What makes each value. It is gathered once a division asks for a range.</summary>
     Dictionary<string, Instr>? makers;
 
+    /// <summary>At the end of a region: what was made in it is not there after it.</summary>
+    void Forget((int Divided, int Spread) known) {
+        divided.RemoveRange(known.Divided, divided.Count - known.Divided);
+        spread.RemoveRange(known.Spread, spread.Count - known.Spread);
+    }
+
     /// <summary>A quotient or a rest, lane by lane; the lanes of four words together are taken out of their register first.</summary>
     Operand[] Divide(Binary b) {
         var (kind, parts) = (b.Result.Type.Kind, Parts(b.Result.Type.Kind));
@@ -56,6 +62,7 @@ public sealed partial class Selector {
             Select s => Of(s.A).Join(Of(s.B)),
             Clamp c when c.Result.Type.IsInt => Range.Arith(Arith.Min, Range.Arith(Arith.Max, Of(c.X), Of(c.Lo)), Of(c.Hi)),
             Pir.Unary { Op: UnaryOp.Lzcnt or UnaryOp.Tzcnt or UnaryOp.Popcount } u => new(0, u.A.Type.Width),
+            Pir.Unary { Op: UnaryOp.Sqrt, A.Type.Kind: Kind.U128 } => new(0, long.MaxValue),
             Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap or ConvertOp.Narrow, A.Type.IsInt: true, Result.Type.IsInt: true } c => Of(c.A) is var r && c.Op == ConvertOp.Narrow ? r.Saturate(all) : Exact(r),
             Conversion { Op: ConvertOp.Raw } c => Exact(Of(c.A)),
             _ => all,

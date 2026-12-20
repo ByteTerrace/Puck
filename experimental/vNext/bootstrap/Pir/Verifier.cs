@@ -395,6 +395,9 @@ public static class Verifier {
                 case Carry c:
                     Is(c.A.Type == PType.Of(Kind.U64) && c.B.Type == c.A.Type && c.In.Type == PType.Bool && c.Result.Type == c.A.Type && c.Out.Type == PType.Bool, $"takes two u64 and a bool and gives a u64 and a bool, not {c.A.Type}, {c.B.Type} and {c.In.Type}");
                     break;
+                case Unary { Op: UnaryOp.Sqrt, A.Type.Kind: Kind.U128 } u:
+                    Is(!u.A.Type.IsVector && u.Result.Type == PType.Of(Kind.I64), $"sqrt of a u128 gives an i64, not {u.A.Type} to {u.Result.Type}");
+                    break;
                 case Unary u:
                     Is(u.Result.Type == u.A.Type, $"must return the operand type {u.A.Type}");
                     if (u.Op == UnaryOp.Direction) {
@@ -510,7 +513,7 @@ public static class Verifier {
                     || (a.IsInt && b.IsFixed)
                     || (a.Kind, b.Kind) is (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr)
                     || ((a.IsInt || a.IsFixed || a.IsFloat || a.Kind == Kind.Snorm16) && b.IsFloat)),
-                ConvertOp.Raw => (a.Kind, b.Kind) is (Kind.Fixed64 or Kind.Unit64, Kind.I64) or (Kind.I64, Kind.Fixed64 or Kind.Unit64),
+                ConvertOp.Raw => (a.Kind, b.Kind) is (Kind.Fixed64 or Kind.Unit64, Kind.I64) or (Kind.I64, Kind.Fixed64 or Kind.Unit64) or (Kind.Snorm16, Kind.I16) or (Kind.I16, Kind.Snorm16),
                 ConvertOp.Round or ConvertOp.Floor => a.IsFixed && b.IsInt,
                 ConvertOp.Narrow => (a.Kind == Kind.Fixed64 && b.Kind == Kind.Fixed32) || (a.IsInt && b.IsInt && a.Width > b.Width) || (a.IsInt && b.IsInt && a.IsSigned != b.IsSigned),
                 ConvertOp.Wrap => a.IsInt && b.IsInt && a.Kind != b.Kind,

@@ -41,6 +41,9 @@ internal enum Form { Number, Read, Add, Sub, Product, Neg, Abs, Min, Max, If, Ve
 internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = null, params Formula[] Parts) {
     public bool Constant => Op == Form.Number || Op == Form.Vector && Parts.All(p => p.Constant);
 
+    /// <summary>Whether it adds or multiplies, which nothing does before it is asked for.</summary>
+    public bool Counts => Op is Form.Add or Form.Sub or Form.Product || Parts.Any(p => p.Counts);
+
     public static Formula Number(BigInteger n, BigInteger d) =>
         new(Form.Number, n.IsZero ? new(1, 1) : Step.Of(BigInteger.Abs(n), d), Range.Exactly(n.Sign));
 
@@ -88,6 +91,39 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
 
     static Range Across(int lanes, Func<int, Range> lane) =>
         Enumerable.Range(0, lanes).Select(lane).Aggregate((a, b) => a.Join(b));
+
+    // Arithmetic on ranges forgets that two parts read the same name, and t(1 - t) seems to reach what t alone reaches.
+    // Cut the name's range into pieces and that can only go wrong within a piece.
+    const int PieceCount = 64;
+    Range[]? pieces;
+
+    // The one name it reads, where it reads no other and nothing but names and numbers.
+    Expr? Name => Op switch {
+        Form.Read => Leaf is Read && Bounds.Low < Bounds.High ? Leaf : null,
+        Form.Number or Form.Vector => null,
+        _ => Parts.Where(p => p.Op != Form.Number).Select(p => p.Name).Distinct().ToArray() is [{ } name] ? name : null,
+    };
+
+    Range[] Pieces => pieces ??= Op switch {
+        Form.Number => [.. Enumerable.Repeat(Bounds, PieceCount)],
+        Form.Read => Cut(),
+        Form.Product => Each(A.Pieces, B.Pieces, Arith.Mul),
+        Form.Neg or Form.Abs => [.. A.Pieces.Select(p => UnaryBounds(p, Op == Form.Abs))],
+        Form.If => [.. Aligned(A).Zip(Aligned(B), (p, q) => p.Join(q))],
+        _ => Each(Aligned(A), Aligned(B), Op switch { Form.Add => Arith.Add, Form.Sub => Arith.Sub, Form.Min => Arith.Min, _ => Arith.Max }),
+    };
+
+    Range[] Aligned(Formula part) => [.. part.Pieces.Select(p => Times(p, part.Count(Unit)))];
+    Range[] Each(Range[] a, Range[] b, Arith op) => [.. a.Zip(b, (p, q) => Range.Arith(op, p, q).Meet(Bounds))];
+    Range[] Cut() {
+        var whole = Bounds.High - Bounds.Low;
+        // Neighbours share an end, so that a range of fewer numbers has no empty piece.
+        return [.. Enumerable.Range(0, PieceCount).Select(i => new Range(Bounds.Low + whole * i / PieceCount, Bounds.Low + whole * (i + 1) / PieceCount))];
+    }
+
+    // Only where both parts read the name can the pieces say more.
+    Formula Tight() => Parts is [{ Op: not Form.Number }, { Op: not Form.Number }] && Name is not null
+        ? this with { Bounds = Pieces.Aggregate((a, b) => a.Join(b)) } : this;
 
     public Formula A => Parts[0];
     public Formula B => Parts[1];
@@ -150,16 +186,11 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
                 ? Across(a.Lanes, i => Range.Arith(op, a.Lane(i), b.Lane(i)))
                 : Range.Arith(op, a.Bounds, b.Bounds);
             if (product.Low < 0 && a.SameValue(b)) product = product with { Low = 0 };
-            // x(c - x) = c²/4 - (x - c/2)², in the two factors' common steps.
-            if (a.Unit == b.Unit && b.Op == Form.Sub && a.SameValue(b.B) && b.A.Op == Form.Number) {
-                var c = b.A.At(b.Unit).Low;
-                product = product with { High = BigInteger.Min(product.High, c * c / 4) };
-            }
-            return new(Form.Product, a.Unit.Times(b.Unit), product, null, a, b);
+            return new Formula(Form.Product, a.Unit.Times(b.Unit), product, null, a, b).Tight();
         }
         var step = a.With(b);
         var kind = op switch { Arith.Add => Form.Add, Arith.Sub => Form.Sub, Arith.Min => Form.Min, _ => Form.Max };
-        return new(kind, step, Range.Arith(op, a.At(step), b.At(step)), null, a, b);
+        return new Formula(kind, step, Range.Arith(op, a.At(step), b.At(step)), null, a, b).Tight();
     }
 
     public Formula Unary(bool abs) {

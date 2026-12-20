@@ -211,8 +211,9 @@ public sealed class Session {
                     continue;  // the checker says so
                 }
                 if (state.GetValueOrDefault(import) == 1) {
-                    var node = modules[name].All(SyntaxKind.Import).First(i => Checker.NameOf(i, 1) == import);
-                    errors.Add("N013", modules[name].Tree.Source, span, $"'{name}' and '{import}' import each other; move what both use into a third module", new Edit(node.Span, ""));
+                    var node = modules[name].Nodes.First(n => n.Kind is SyntaxKind.Import or SyntaxKind.Input && n.Span.Start <= span.Start && span.End <= n.Span.End);
+                    errors.Add("N013", modules[name].Tree.Source, span, name == import ? $"'{name}' is this module; what is its own it has by name, without asking"
+                        : $"'{name}' and '{import}' {(node.Kind == SyntaxKind.Import ? "import" : "ask")} each other; move what both use into a third module", new Edit(node.Span, ""));
                     flawed.Add(name);
                     flawed.Add(import);
                 } else if (state.GetValueOrDefault(import) == 0) {
@@ -260,10 +261,10 @@ public sealed class Session {
         if (!unbuilt && built.TryGetValue(key, out var known) && Holds(known.Symbol!)) {
             return Standing(known);
         }
-        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names, below: below));
+        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names, below: below, before: latest.GetValueOrDefault(name)?.Symbol));
         // A draft with no predecessor and its importers have no product to carry their examples. Neither does convert.
         if (rewritten is not null || checking && !brokenHere && !d.Any && (unbuilt || migrates && previous is null)) {
-            Examples(words, previous);
+            Examples(words, previous, symbol);
         }
         if (rewritten is not null) {
             faces[name] = Builder.FaceOf(symbol, implemented);
@@ -318,7 +319,7 @@ public sealed class Session {
         // The products stand, but the file around the module may have moved it: a refusal must point at today's lines. One of its examples may say what
         // name is near, which any module may change.
         ModuleProduct Placed(ModuleProduct p) => Used(p.Symbol!.Source != source
-            ? Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names, below: below)) })
+            ? Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names, below: below, before: p.Symbol)) })
             : p.Aside.Count > 0 || p.Examples is { } examples && !Holds(examples) ? Shown(p) : p);
 
         // What a compile uses outlives what none has used for longest, however often one module is saved.
@@ -333,12 +334,12 @@ public sealed class Session {
         }
 
         // The examples are checked beside the module, which is whole without them, so nothing of theirs is in a product.
-        ModuleSymbol? Examples(Diagnostics wrong, LayoutDescriptor? layout) => syntax.Child(SyntaxKind.Example) is null ? null
-            : stages.Run("examples", () => Checker.Check(syntax, wrong, imports, layout, platforms, failed, names, true, below));
+        ModuleSymbol? Examples(Diagnostics wrong, LayoutDescriptor? layout, ModuleSymbol whole) => syntax.Child(SyntaxKind.Example) is null ? null
+            : stages.Run("examples", () => Checker.Check(syntax, wrong, imports, layout, platforms, failed, names, true, below, whole));
 
         ModuleProduct Shown(ModuleProduct p) {
             var wrong = new Diagnostics();
-            var examples = Examples(wrong, p.Symbol!.Previous);
+            var examples = Examples(wrong, p.Symbol!.Previous, p.Symbol);
             return p with { Examples = examples, Aside = p.Symbol.Spent is { } spent ? [spent, .. wrong.All] : wrong.All };
         }
     }

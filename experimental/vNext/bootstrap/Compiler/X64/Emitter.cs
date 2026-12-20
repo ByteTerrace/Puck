@@ -393,7 +393,7 @@ public sealed partial class Emitter {
     /// <summary>Whether the code of an operation writes rdx for itself: no operand or result of it lives there, nor anything that lives across it.</summary>
     internal static bool TakesRdx(Operation o) => o.Code switch {
         Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call => false,
-        Code.Unary when o.UnaryOp == UnaryOp.Sqrt && o.Kind == Kind.Unit64 => true,
+        Code.Unary when o.UnaryOp == UnaryOp.Sqrt && (o.Kind == Kind.Unit64 || o.From == Kind.U128 && o.Uses.Length == 2) => true,
         Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry or Code.MultiplyCarryless or Code.Checksum or Code.Fault => false,
         Code.Arith when !Selector.Wide(o.Kind) => o.Arith is Arith.Div or Arith.Rem || o.Arith == Arith.Mul && (o.Mode == Mode.Sat || o.Kind.IsFixed),
         Code.Compare => o.Kind == Kind.Float32,
@@ -760,6 +760,14 @@ public sealed partial class Emitter {
             return;
         }
         var d = Target(o.Defines[0], Rax);
+        if (o is { Arith: Arith.Add, Number: > 0 }) {
+            // Joins.RoundWord: x + y and the bit of x.
+            Into(d, x);
+            a.BitTest(d, o.Number);
+            With(Alu.Adc, d, y);
+            Write(o.Defines[0], d);
+            return;
+        }
         // A 32-bit instruction clears the upper half of what it writes, which is how a u32 is held, whether it may wrap or not.
         var wide = k != Kind.U32;
         if (o.Arith is Arith.Shl or Arith.Shr) {
@@ -983,65 +991,130 @@ public sealed partial class Emitter {
         }
     }
 
-    // Truncating sqrt in binary64 misses the desired integer by at most one. The argument
-    // rounds by < 2^-52 relative, as does its root (< 2^40), even with directed rounding.
-    // For u64 we additionally drop the last bit before conversion, losing at most one
-    // in the root (exactly one at n=1). Thus n-r² fits easily in signed 64 bits even
-    // for a 79-bit n: the low word alone gives the exact difference.
     void Root(Operation o) {
-        var whole = o.UnaryOp == UnaryOp.Isqrt;
         Into(Rax, o.Uses[0]);
-        a.Move(R10, BitConverter.DoubleToUInt64Bits(whole ? 2 : Fixed.Scale(o.Kind)));
-        a.MoveWord(Xmm.X14, R10);
-        if (whole) {
-            a.Move(R10, Rax);
-            a.Shifted(Shift.Right, R10, 1);
-        }
-        a.EstimateRoot(R11, whole ? R10 : Rax, Xmm.X14);
-        if (o.Kind == Kind.Unit64) {
-            // One Newton step rounds the binary64 estimate to the nearest integer or one above it.
-            // Its excess before rounding is (g-sqrt(n))²/(2g), below 1/2 even at n = 2^62.
-            var done = a.NewLabel();
+        if (o.UnaryOp == UnaryOp.Isqrt) {
+            // Nearest conversion (the Puck MXCSR) gives floor or floor+1, even
+            // dropping one low bit above 2^63, since the root error is below 1/2.
+            var (top, check) = (a.NewLabel(), a.NewLabel());
             a.Test(Rax, Rax);
-            a.Jump(Cc.Equal, done);
-            a.Move(R10, Rax);
-            a.Move(Rdx, Rax);
-            a.Shifted(Shift.Right, Rdx, 2);
-            a.Shifted(Shift.Left, Rax, 62);
-            a.Divide(R11, false);
-            a.Address(R11, new Mem(Rax, 1, R11));
-            a.Shifted(Shift.Right, R11, 1);
-            // Decrement iff r(r-1) >= n, comparing after shifting the product down by 62.
-            a.Address(Rax, new Mem(R11, -1));
-            a.MultiplyWide(R11, false);
-            a.Shifted(Shift.Left, Rdx, 2);
-            a.Shifted(Shift.Right, Rax, 62);
-            a.Arith(Alu.Or, Rdx, Rax);
-            a.Arith(Alu.Cmp, Rdx, R10);
-            a.Arith(Alu.Adc, R11, -1);
-            a.Move(Rax, R11);
+            a.Jump(Cc.Sign, top);
+            a.EstimateRoot(R11, Rax, nearest: true);
+            a.Bind(check);
+            Later(() => {
+                a.Bind(top);
+                a.Move(R10, Rax);
+                a.Shifted(Shift.Right, R10, 1);
+                a.Move(R11, BitConverter.DoubleToUInt64Bits(2));
+                a.MoveWord(Xmm.X14, R11);
+                a.EstimateRoot(R11, R10, Xmm.X14, nearest: true);
+                a.Jump(check);
+            });
+            // The signed difference fits even when the square is exactly 2^64.
+            a.Move(R10, R11);
+            a.Multiply(R10, R11);
+            a.Arith(Alu.Sub, Rax, R10);
+            a.Shifted(Shift.ArithmeticRight, Rax, 63);
+            a.Arith(Alu.Add, R11, Rax);
+        } else if (o.From == Kind.U128 || o.Kind == Kind.Fixed32) {
+            var done = a.NewLabel();
+            if (o.Kind == Kind.Fixed32) {
+                a.Shifted(Shift.Left, Rax, Fixed.FractionBits);
+            } else if (o.Uses.Length == 2) {
+                var large = a.NewLabel();
+                Into(Rdx, o.Uses[1]);
+                a.Test(Rdx, Rdx);
+                a.Jump(Cc.NotEqual, large);
+                a.Test(Rax, Rax);
+                a.Jump(Cc.Sign, large);
+                Later(() => {
+                    a.Bind(large);
+                    WideRoot(o);
+                    a.Jump(done);
+                });
+            }
+            a.EstimateRoot(R11, Rax);
+            // For roots below 2^40 the binary64 error is less than half a step, so truncation
+            // gives the nearest integer or one less and n > q(q+1) decides which.
+            a.Address(R10, new Mem(R11, 1));
+            a.Multiply(R10, R11);
+            a.Arith(Alu.Cmp, R10, Rax);
+            a.Arith(Alu.Adc, R11, 0);
             a.Bind(done);
-            Write(o.Defines[0], Rax);
-            return;
+        } else {
+            a.Move(R10, BitConverter.DoubleToUInt64Bits(Fixed.Scale(o.Kind)));
+            a.MoveWord(Xmm.X14, R10);
+            a.EstimateRoot(R11, Rax, Xmm.X14);
+            if (o.Kind == Kind.Unit64) {
+                UnitRoot();
+            } else {
+                // The same boundary for a stored number. Only the difference
+                // must fit a signed word, even when n itself needs 79 bits.
+                a.Shifted(Shift.Left, Rax, Fixed.FractionBits);
+                a.Address(R10, new Mem(R11, 1));
+                a.Multiply(R10, R11);
+                a.Arith(Alu.Sub, R10, Rax);
+                a.Shifted(Shift.Right, R10, 63);
+                a.Arith(Alu.Add, R11, R10);
+            }
         }
-        if (!whole) a.Shifted(Shift.Left, Rax, Fixed.FractionBits);
-        a.Move(R10, R11);
-        a.Multiply(R10, R11);
-        a.Arith(Alu.Sub, Rax, R10);
-        // Truncation can never overshoot the nearest root: the estimate's error is
-        // less than 1/2. Floor alone needs a decrement when the residual is negative.
-        if (whole) {
-            a.Address(R10, new Mem(R11, -1));
-            a.Arith(Alu.Cmp, Rax, 0);
-            a.Select(Cc.GreaterEqual, R10, R11);
-            a.Address(R11, new Mem(R11, 0, R11));
-        }
-        // Increment above r for nearest, above 2r for floor.
-        a.Arith(Alu.Cmp, Rax, R11);
-        a.SetByte(Cc.Greater, Rax);
-        a.Extend(Rax, Rax, 1, false);
-        a.Arith(Alu.Add, Rax, whole ? R10 : R11);
-        Write(o.Defines[0], Rax);
+        Write(o.Defines[0], R11);
+    }
+
+    // For 2^31 <= sqrt(n) < MAX the estimate misses by < 2 + sqrt(n)·2^-49,
+    // so the Newton excess (g - sqrt(n))²/(2g) is below 1/2 and rounding
+    // the mean half up can only give the nearest integer or one above it.
+    void Newton() {
+        a.Divide(R11, false);
+        a.Address(R11, new Mem(Rax, 1, R11));
+        a.Shifted(Shift.Right, R11, 1);
+    }
+
+    // 2^63 <= n = rdx:rax. MAX² = (2^62 - 1)·2^64 + 1, so even
+    // the first value with that high word already rounds to MAX.
+    void WideRoot(Operation o) {
+        var (held, done) = (a.NewLabel(), a.NewLabel());
+        a.Move(R10, (1UL << 62) - 1);
+        a.Arith(Alu.Cmp, Rdx, R10);
+        a.Jump(Cc.AboveEqual, held);
+
+        // Estimate sqrt(n/4) so both words and the result convert as signed.
+        a.Move(R11, Rax);
+        a.Shifted(Shift.Right, R11, 2);
+        a.Move(R10, BitConverter.DoubleToUInt64Bits(1UL << 62));
+        a.MoveWord(Xmm.X14, R10);
+        a.EstimateRoot(R11, Rdx, Xmm.X14, low: R11);
+        a.Arith(Alu.Add, R11, R11);
+        Newton();
+
+        // Decrement iff q(q-1) >= n.
+        a.Address(Rax, new Mem(R11, -1));
+        a.MultiplyWide(R11, false);
+        With(Alu.Sub, Rax, o.Uses[0], R10);
+        With(Alu.Sbb, Rdx, o.Uses[1], R10);
+        a.Arith(Alu.Adc, R11, -1);
+        a.Jump(done);
+        a.Bind(held);
+        a.Move(R11, long.MaxValue);
+        a.Bind(done);
+    }
+
+    void UnitRoot() {
+        var done = a.NewLabel();
+        a.Test(Rax, Rax);
+        a.Jump(Cc.Equal, done);
+        a.Move(R10, Rax);
+        a.Move(Rdx, Rax);
+        a.Shifted(Shift.Right, Rdx, 2);
+        a.Shifted(Shift.Left, Rax, 62);
+        Newton();
+        // Decrement iff q(q-1) >= n, comparing after shifting the product down by 62.
+        a.Address(Rax, new Mem(R11, -1));
+        a.MultiplyWide(R11, false);
+        a.ShiftLeftDouble(Rdx, Rax, 2);
+        a.Arith(Alu.Cmp, Rdx, R10);
+        a.Arith(Alu.Adc, R11, -1);
+        a.Bind(done);
     }
 
     void Unary(Operation o) {
@@ -1155,6 +1228,16 @@ public sealed partial class Emitter {
                     });
                 }
                 break;
+            case Arith.Mul when x == Operand.Const(1UL << (bits - 1)) || y == Operand.Const(1UL << (bits - 1)):
+                // Half a stored value: add one to the floor only for an odd tie.
+                // Form the bias after shifting so even MAX cannot overflow.
+                Into(Rax, x == Operand.Const(1UL << (bits - 1)) ? y : x);
+                a.Move(R10, Rax);
+                a.And32(R10, 1);
+                a.Shifted(Shift.ArithmeticRight, Rax, 1);
+                a.Arith(Alu.And, R10, Rax);
+                a.Arith(Alu.Add, Rax, R10);
+                break;
             case Arith.Mul when narrow || o.Fits == Operation.FixedFit.Product: {
                 var d = Target(o.Defines[0], Rax);
                 if (!y.IsConstant || !ByConstant(o, d, x, y.Constant, true)) {
@@ -1198,7 +1281,7 @@ public sealed partial class Emitter {
                 break;
             }
             default:
-                FixedDivide(x, y, narrow, unit, bits);
+                FixedDivide(x, y, narrow, unit, bits, o.Fits == Operation.FixedFit.PositiveDivisor);
                 break;
         }
         Write(o.Defines[0], Rax);
@@ -1218,14 +1301,14 @@ public sealed partial class Emitter {
     /// RNE(x × scale / y) by magnitudes: an unsigned 128 by 64 division whose quotient is known to fit, rounded by
     /// comparing twice the remainder with the divisor, then given its sign.
     /// </summary>
-    void FixedDivide(Operand x, Operand y, bool narrow, bool unit, int bits) {
+    void FixedDivide(Operand x, Operand y, bool narrow, bool unit, int bits, bool positive) {
         Into(R11, y);
         Into(Rax, x);
         a.Move(R10, Rax);
-        a.Arith(Alu.Xor, R10, R11);
+        if (!positive) a.Arith(Alu.Xor, R10, R11);
         a.Shifted(Shift.ArithmeticRight, R10, 63);     // r10 = the quotient's sign, spread
         Magnitude(Rax);
-        Magnitude(R11);
+        if (!positive) Magnitude(R11);
         var (over, done) = (a.NewLabel(), a.NewLabel());
         if (narrow) {
             a.Shifted(Shift.Left, Rax, 16);
@@ -1452,7 +1535,15 @@ public sealed partial class Emitter {
             return PairCompared(o);
         }
         var (x, y, size) = (o.Uses[0], o.Uses[1], k.Size);
-        if (o.Tests) {
+        if (x.IsRegister && f.IsFloat[x.Register]) {
+            // A whole packed value against zero (vptest).
+            var whole = Read(x, Xmm.X14);
+            if (size == 8) {
+                a.Whole(0x3817, whole, Xmm.X0, whole);
+            } else {
+                a.Packed(0x3817, whole, whole);
+            }
+        } else if (o.Tests) {
             Shared(x, y, size);
         } else if (x.IsMemory) {
             var at = At(x);
@@ -1539,7 +1630,8 @@ public sealed partial class Emitter {
 
     /// <summary>One of two values, by a move that the condition's flags make: what brings the values there leaves the flags alone.</summary>
     void Select(Operation o) {
-        var (then, otherwise, c) = (o.Uses[2], o.Uses[3], Compared(o));
+        var at = Selector.Wide(o.Compares) ? 4 : 2;  // after what is compared; the address of a load comes last
+        var (then, otherwise, c) = (o.Uses[at], o.Uses[at + 1], Compared(o));
         if (o.Kind == Kind.Float32) {
             ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(otherwise)), (Spot.Of(R10), SpotOf(then))]);
             a.Select(c, Rax, R10);

@@ -49,7 +49,7 @@ public static class InterfaceChecker {
             Require.That(w.Effect.HasFlag(h.Effect), "E010",
                 $"'{own.Module}.{h.Name}' {(h.Effect == Effect.Node ? "is node code" : "uses floats, and no float in its signature says so")}, and '{declared.Name}' declares it pure; keep it within the interface's effect");
         }
-        return declared.Face.ForImplementation(own.Raw);
+        return declared.Face.ForImplementation(own.Raw, own.Inputs);
 
         static string Spelled(InterfaceExport e) => $"fn({string.Join(", ", e.Parameters)}) -> {(e.Result == Ty.None ? "()" : e.Result)}";
     }

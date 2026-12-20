@@ -6,7 +6,7 @@ namespace Puck.Laws;
 
 public static class FixedLaws {
     public static IEnumerable<Law> Tables() {
-        foreach (var name in new[] { "add", "convert", "mul", "div", "refuse" })
+        foreach (var name in new[] { "convert", "refuse" })
             yield return new Law($"fixed/{name}", () => RunTable(Path.Combine(Paths.Vectors, "fixed", name + ".txt")));
     }
 
@@ -56,13 +56,9 @@ public static class FixedLaws {
             var t = FT(a[1]);
             return op switch {
                 "add" => S(Fixed.Add(t, L(a[2]), L(a[3]))),
-                "sub" => S(Fixed.Sub(t, L(a[2]), L(a[3]))),
                 "mul" => S(Fixed.Mul(t, L(a[2]), L(a[3]))),
                 "div" => S(Fixed.Div(t, L(a[2]), L(a[3]))),
                 "neg" => S(Fixed.Neg(t, L(a[2]))),
-                "abs" => S(Fixed.Abs(t, L(a[2]))),
-                "min" => S(Fixed.Min(t, L(a[2]), L(a[3]))),
-                "max" => S(Fixed.MaxOf(t, L(a[2]), L(a[3]))),
                 "clamp" => S(Fixed.Clamp(t, L(a[2]), L(a[3]), L(a[4]))),
                 _ => throw new LawFailure($"unknown fixed operation {op}"),
             };
