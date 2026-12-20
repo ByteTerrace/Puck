@@ -9,6 +9,8 @@ public sealed record FunctionCode(string Name, byte[] Code, List<Fixup> Fixups, 
     public IReadOnlyList<int> Epilogues { get; init; } = [];
     /// <summary>Where each loop starts, and its turns at most.</summary>
     public IReadOnlyList<(int At, ulong Turns)> Loops { get; init; } = [];
+    /// <summary>The line it begins on: 64 bytes where a short loop has to lie in one.</summary>
+    public int Line { get; init; } = 16;
     /// <summary>From where on the code is that of a statement, by where that starts in the source.</summary>
     public IReadOnlyList<(int At, int Statement)> Lines { get; init; } = [];
 }
@@ -294,7 +296,7 @@ public sealed partial class Emitter {
         }
         var (code, fixups, place) = a.Finish();
         return new FunctionCode(f.Name, code, fixups, framed ? prologue.Unwind(place) : null, framed ? 16 + 8 * homes.Saved.Length + frame : 8, callees) {
-            Epilogues = [.. epilogues.Select(place)], Loops = a.Loops, Lines = [.. lines.Where(l => l.Statement > 0).Select(l => (place(l.At), l.Statement))],
+            Epilogues = [.. epilogues.Select(place)], Loops = a.Loops, Line = a.Line, Lines = [.. lines.Where(l => l.Statement > 0).Select(l => (place(l.At), l.Statement))],
         };
     }
 

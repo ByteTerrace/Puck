@@ -59,6 +59,8 @@ public sealed class Assembler {
     readonly List<(int Label, ulong Turns)> loops = [];
     /// <summary>Where each loop starts in the finished bytes, and its turns.</summary>
     public IReadOnlyList<(int At, ulong Turns)> Loops { get; private set; } = [];
+    /// <summary>The line of 16 or 64 bytes that the finished bytes have to begin on.</summary>
+    public int Line { get; private set; } = 16;
 
     /// <summary>Puts a label here, the start of a loop of at most so many turns where that is given.</summary>
     public void Bind(Label l, ulong turns = 0) {
@@ -73,7 +75,10 @@ public sealed class Assembler {
     /// <summary>Whether a label's place lies behind.</summary>
     public bool Bound(Label l) => labels[l.Id] >= 0;
 
-    /// <summary>What follows begins on a 16-byte line, as a function does: where a loop starts is how well the processor fetches all of it.</summary>
+    /// <summary>
+    /// A loop begins here, on a line of 16 bytes. One of at most 32 bytes lies in one line of 64 too, for the processor gives what it has decoded by such
+    /// lines, and a turn over two of them takes a cycle more.
+    /// </summary>
     public void Align() => branches.Add((code.Count, null, ToLine));
 
     public void Jump(Label l) => branches.Add((code.Count, null, l.Id));
@@ -590,7 +595,18 @@ public sealed class Assembler {
     public (byte[] Code, List<Fixup> Fixups, Func<int, int> Place) Finish() {
         var longForm = new bool[branches.Count];
         var starts = new int[branches.Count + 1];  // how many branch bytes come before branch i
-        int Size(int i) => branches[i].Target == ToLine ? 15 & -(branches[i].At + starts[i]) : longForm[i] ? branches[i].Condition is null ? 5 : 6 : 2;
+        // Where a loop begins, the last branch back to there.
+        var turns = branches.Select((b, i) => b.Target != ToLine || loops.FindIndex(l => branchesBefore[l.Label] == i + 1) is not (>= 0 and var l) ? -1 : branches.FindLastIndex(x => x.Target == loops[l].Label)).ToArray();
+        int Size(int i) => branches[i].Target == ToLine ? ToStart(i, branches[i].At + starts[i]) : longForm[i] ? branches[i].Condition is null ? 5 : 6 : 2;
+        int ToStart(int i, int at) {
+            var pad = 15 & -at;
+            return pad + (((at + pad) & 63) + Short(i) > 64 ? 16 : 0);
+        }
+        // The bytes of a loop of at most 32, or 0.
+        int Short(int i) {
+            var size = turns[i] < 0 ? 0 : branches[turns[i]].At - branches[i].At + Enumerable.Range(i + 1, turns[i] - i).Sum(Size);
+            return size <= 32 ? size : 0;
+        }
         for (var grown = true; grown;) {
             for (var i = 0; i < branches.Count; i++) {
                 starts[i + 1] = starts[i] + Size(i);
@@ -610,6 +626,7 @@ public sealed class Assembler {
         int Target(int i) => Where(branches[i].Target);
         int Where(int label) => labels[label] < 0 ? throw new InvalidOperationException("a branch's label was never bound") : labels[label] + starts[branchesBefore[label]];
         Loops = [.. loops.Select(l => (Where(l.Label), l.Turns))];
+        Line = Enumerable.Range(0, branches.Count).Any(i => branches[i].Target == ToLine && Short(i) > 0) ? 64 : 16;
         var output = new List<byte>(code.Count + starts[^1]);
         var at = 0;
         for (var i = 0; i < branches.Count; i++) {
