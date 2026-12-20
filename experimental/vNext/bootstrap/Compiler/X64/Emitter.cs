@@ -967,6 +967,11 @@ public sealed partial class Emitter {
             }
             a.Shifted(signed ? Shift.ArithmeticRight : Shift.Right, Rdx, 32 + places);
             TowardZero(x);
+        } else if (!signed && o.Kind.Size <= 4) {
+            // Granlund and Montgomery with 32 spare bits: m = ceil(2^64/d).
+            // (m*d - 2^64)*x < d*x < 2^64, so the high word is exact.
+            a.Move(Rax, ulong.MaxValue / d + 1);
+            a.MultiplyWide(x, false);
         } else if (Multiplier(64, d, signed) is var (m, shift)) {
             a.Move(Rax, m);
             a.MultiplyWide(x, signed);
@@ -1022,12 +1027,21 @@ public sealed partial class Emitter {
     void Saturate(Operation o) {
         var (x, y, k) = (o.Uses[0], o.Uses[1], o.Kind);
         var (low, high) = Limits(k);
+        if (x.IsConstant && (o.Arith == Arith.Add && k != Kind.U64 || o.Arith == Arith.Mul && k.Size <= 4)) {
+            (x, y) = (y, x);
+        }
         var d = Target(o.Defines[0], Rax);
         if (k == Kind.U64 && o.Arith == Arith.Mul || In(y, d) && !Is(x, d)) {
             d = Rax;  // Unsigned 128-bit mul writes rdx:rax; preserve any live register read by y.
         }
         Into(d, x);
-        if (k.Size == 8 && Selector.Signed(k)) {
+        if (k == Kind.I64 && o.Arith is Arith.Add or Arith.Sub && y.IsConstant) {
+            // The constant fixes the direction even when subtracting MIN.
+            var up = ((long)y.Constant >= 0) == (o.Arith == Arith.Add);
+            a.Move(R10, up ? high : (ulong)low);
+            With(o.Arith == Arith.Add ? Alu.Add : Alu.Sub, d, y);
+            a.Select(Cc.Overflow, d, R10);
+        } else if (k.Size == 8 && Selector.Signed(k)) {
             // On signed overflow, exact sign matches x (for +/-) or x^y (for *).
             a.Move(R10, d);
             if (o.Arith == Arith.Mul) {
@@ -1042,6 +1056,20 @@ public sealed partial class Emitter {
                 With(o.Arith == Arith.Add ? Alu.Add : Alu.Sub, d, y);
             }
             a.Select(Cc.Overflow, d, R10);
+        } else if (Selector.Signed(k) && o.Arith is Arith.Add or Arith.Sub && y.IsConstant &&
+            (o.Arith == Arith.Add || (long)y.Constant != int.MinValue)) {
+            // Only one end can overflow. Compare x with that bound minus the displacement
+            // in parallel with LEA. The difference fits in 64 bits, so SF alone suffices.
+            var delta = o.Arith == Arith.Add ? (int)y.Constant : -(int)y.Constant;
+            var bound = delta >= 0 ? (long)high : low;
+            a.Arith(Alu.Cmp, d, (int)(bound - delta));
+            a.Address(d, new Mem(d, delta));
+            a.Move(R10, (ulong)bound);
+            a.Select(delta >= 0 ? Cc.NoSign : Cc.Sign, d, R10);
+        } else if (o.Arith == Arith.Add && k.Size <= 4 && !Selector.Signed(k) && y is { IsConstant: true, Constant: 1 }) {
+            // Narrow unsigned operands are zero-extended. CF is one exactly below the maximum.
+            a.Arith(Alu.Cmp, d, (int)high, wide: false);
+            a.Arith(Alu.Adc, d, 0, wide: false);
         } else if (o.Arith == Arith.Sub && !Selector.Signed(k) && y is { IsConstant: true, Constant: 1 }) {
             a.Arith(Alu.Sub, d, 1);
             a.Arith(Alu.Adc, d, 0);
@@ -1060,14 +1088,36 @@ public sealed partial class Emitter {
             }
         } else {
             // <=32-bit operations are exact in 64 bits; clamp the result to type bounds.
-            if (o.Arith == Arith.Mul) {
+            if (o.Arith == Arith.Mul && y.IsConstant && System.Numerics.BitOperations.IsPow2(y.Constant)) {
+                a.Shifted(Shift.Left, d, System.Numerics.BitOperations.Log2(y.Constant));
+            } else if (o.Arith == Arith.Mul) {
                 a.Multiply(d, Read(y, R10));
             } else {
                 With(o.Arith == Arith.Add ? Alu.Add : Alu.Sub, d, y);
             }
-            Limit(d, low, high, Selector.Signed(k));
+            if (Selector.Signed(k)) {
+                LimitSigned(d, low, high);
+            } else {
+                Limit(d, low, high, false);
+            }
         }
         Write(o.Defines[0], d);
+    }
+
+    // For signed inputs through 32 bits even a product minus either reachable
+    // bound fits i64. Test SF alone and let both comparisons read the original.
+    void LimitSigned(Gpr d, long low, ulong high, long least = long.MinValue, ulong most = long.MaxValue) {
+        if (most > high) {
+            if (least < low) a.Move(R11, d);
+            a.Move(R10, high);
+            a.Arith(Alu.Cmp, d, R10);
+            a.Select(Cc.NoSign, d, R10);
+        }
+        if (least < low) {
+            a.Move(R10, (ulong)low);
+            a.Arith(Alu.Cmp, most > high ? R11 : d, R10);
+            a.Select(Cc.Sign, d, R10);
+        }
     }
 
     /// <summary>Clamps <paramref name="d"/> to <c>[low, high]</c>, using <c>r10</c> as scratch.</summary>
@@ -1084,7 +1134,11 @@ public sealed partial class Emitter {
 
     void Root(Operation o) {
         Into(Rax, o.Uses[0]);
-        if (o.UnaryOp == UnaryOp.Isqrt) {
+        if (o.UnaryOp == UnaryOp.Isqrt && o.From is Kind.U16 or Kind.U32) {
+            // Exact conversion. A nonsquare below 2^(2k) has root > 2^(-k-1) from either
+            // integer. For k=8 or 16 the rounding error is at most 2^-16 or 2^-37.
+            a.EstimateRoot(R11, Rax, single: o.From == Kind.U16);
+        } else if (o.UnaryOp == UnaryOp.Isqrt) {
             // Round-to-nearest (Puck MXCSR) gives floor or floor+1, even dropping 1 bit above 2^63 (root error < 1/2).
             var (top, check) = (a.NewLabel(), a.NewLabel());
             a.Test(Rax, Rax);
@@ -1249,11 +1303,11 @@ public sealed partial class Emitter {
                 a.Negate(d);
             } else if (o.Kind == Kind.Bool) {
                 a.Arith(Alu.Xor, d, 1);
-            } else if (o.Kind == Kind.U32) {
-                a.Not(d, wide: false);
+            } else if (o.Kind is Kind.U8 or Kind.U16) {
+                a.Arith(Alu.Xor, d, o.Kind == Kind.U8 ? byte.MaxValue : ushort.MaxValue, wide: false);
             } else {
-                a.Not(d);
-                Normalize(d, o.Kind);
+                // Complementing the extended sign bits preserves sign extension.
+                a.Not(d, wide: o.Kind != Kind.U32);
             }
         }
         if (o.Kind == Kind.Unit64) {
@@ -1314,6 +1368,36 @@ public sealed partial class Emitter {
                     });
                 }
                 break;
+            case Arith.Mul when o.Kind == Kind.Fixed64 && o.From == Kind.Fixed64 &&
+                (x.IsConstant || y.IsConstant) && (long)(x.IsConstant ? x : y).Constant % Fixed.One == 0: {
+                // An integral factor cancels the scale exactly. IMUL detects overflow
+                // but accepts MIN, reachable only with a power-of-two magnitude.
+                var factor = (long)(x.IsConstant ? x : y).Constant / Fixed.One;
+                Into(Rax, x.IsConstant ? y : x);
+                var check = o.Fits == Operation.FixedFit.Check;
+                if (check) {
+                    a.Move(R10, Rax);
+                    a.Shifted(Shift.ArithmeticRight, R10, 63);
+                    if (factor < 0) a.Not(R10);
+                }
+                if (Small((ulong)factor)) {
+                    a.Multiply(Rax, Rax, (int)factor);
+                } else {
+                    a.Move(R11, (ulong)factor);
+                    a.Multiply(Rax, R11);
+                }
+                if (check) {
+                    var (over, done) = (a.NewLabel(), a.NewLabel());
+                    a.Jump(Cc.Overflow, over);
+                    if (System.Numerics.BitOperations.IsPow2((ulong)Math.Abs(factor))) {
+                        a.Arith(Alu.Cmp, Rax, 1);
+                        a.Jump(Cc.Overflow, over);
+                    }
+                    a.Bind(done);
+                    Saturated(R10, over, done, false);
+                }
+                break;
+            }
             case Arith.Mul when x == Operand.Const(1UL << (bits - 1)) || y == Operand.Const(1UL << (bits - 1)):
                 // Multiplying by 1/2: increment floor only on odd ties; shift first so even MAX cannot overflow.
                 Into(Rax, x == Operand.Const(1UL << (bits - 1)) ? y : x);
@@ -1594,8 +1678,11 @@ public sealed partial class Emitter {
             default: {
                 var (low, high) = Limits(to);
                 Into(d, x);
-                if (from is Kind.U64) {
+                if (!Selector.Signed(from)) {
                     Limit(d, 0, high, false);
+                } else if (from.Size <= 4) {
+                    var (least, most) = Limits(from);
+                    LimitSigned(d, low, high, least, most);
                 } else {
                     Limit(d, low, Math.Min(high, long.MaxValue), true);
                 }
