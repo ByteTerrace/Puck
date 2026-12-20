@@ -1358,7 +1358,8 @@ public sealed partial class Checker {
         var near = Nearest.To(s.Nodes is [var of] && name is ['v', 'e', 'c', >= '2' and <= '4' and var lanes] ? $"{of.Text}x{lanes}" : name, Plains.Keys.Concat(types.Keys).Concat(module.Declarations.Keys).Where(k => k != "Host"));
         Error("N001", n.Span, new($"Unknown type `{name}`") {
             Name = name,
-            Help = near is null ? "Check the type name and qualify imported types with their module." : $"Did you mean `{near}`?",
+            Help = s.Nodes is [var vectorElement] && name is ['v', 'e', 'c', >= '2' and <= '4' and var width] && near == $"{vectorElement.Text}x{width}"
+                ? $"Write the vector type as `{near}`." : "Check the type name and qualify imported types with their module.",
         }, near is null ? Stand(s.Span, "fixed64") : Stand(s.Span, near));
         return Ty.Unknown;
     }

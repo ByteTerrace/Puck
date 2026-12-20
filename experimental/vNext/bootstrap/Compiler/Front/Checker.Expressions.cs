@@ -903,7 +903,7 @@ public sealed partial class Checker {
         var could = module.Declarations.Keys.Select(k => (Text: k, Type: Own(k, s.Span))).Concat(doors.Every.SelectMany(i => i.Types.Select(t => (Text: $"{t}", Type: (Ty?)t))))
             .Where(x => x.Type is Ty.Enum of && of.Find(s.TextOf(name)) is not null).Select(x => x.Text).Distinct().ToList();
         return Bad("T037", s.Span, want is null or Ty.Plain { Type.IsNumeric: true } ? new($"Cannot infer enum type for `{s.Text}`") {
-                Help = could.Count == 0 ? "Qualify it with its enum name before the dot." : $"Qualify it as `{could[0]}{s.Text}`.",
+                Help = want is not null ? "Use a value of the expected numeric type." : could.Count == 1 ? $"Qualify it as `{could[0]}{s.Text}`." : "Write the intended enum name before the dot.",
             }
             : new($"Expected `{want}`, but found shorthand `{s.Text}` for an enum variant"),
             want?.Pir is { IsNumeric: false } || could.Count == 0 ? Stand(s.Span, want is null ? "0" : Zero(want)) : new Edit(Span.At(s.Span.Start), could[0], could.Count > 1 || want is not null ? Trust.Placeholder : Trust.Fix));

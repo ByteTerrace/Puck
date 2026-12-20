@@ -241,7 +241,8 @@ public sealed partial class Checker {
                 }, Insert(a.Node.Span.Start, $"{names[i]} = "));
             } else if (a.Name != names[i]) {
                 var twice = each[a.Name].Count() > 1;
-                var problem = !names.Contains(a.Name) || twice ? $"Argument {i + 1} should be named `{names[i]}`."
+                var problem = !names.Contains(a.Name) ? $"Argument {i + 1} should be named `{names[i]}`."
+                    : twice ? $"Parameter `{names[i]}` belongs at position {i + 1}."
                     : $"Expected `{names[i]}` here. The declared order is {string.Join(", ", names.Select(n => $"`{n}`"))}.";
                 var reordered = names.Distinct(StringComparer.Ordinal).Count() == names.Count && names.All(n => each[n].Count() == 1);
                 Edit[] fix = reordered
@@ -736,7 +737,7 @@ public sealed partial class Checker {
                         (long)(ulong)(p.Rounded(Formats.Fixed.Scale(Kind.Unit64)).Low & ulong.MaxValue)));
                     return new Cast(value.Type, ConvertOp.Wrap, value);
                 }
-                var allowed = name == "wrap" ? "integers and `unit64`" : "integers";
+                var allowed = name == "wrap" ? "integers and `unit64`" : "integers only";
                 return Bad("T019", s.Span, new($"`{name}` does not accept `{value.Type}`") {
                     Note = $"`{name}` supports {allowed}.",
                 }, Stand(s.Span, $"({first.Text})"));

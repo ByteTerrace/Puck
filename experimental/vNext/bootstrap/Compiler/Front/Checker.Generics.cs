@@ -351,7 +351,7 @@ public sealed partial class Checker {
         }
         if (wrong is { } bad) {
             Error("T041", bad.At.Span, new($"Argument of type `{bad.Type}` fits no remaining choice of `{type}` in `{name}`") {
-                Note = $"Allowed types for `{type}` are `{Grouped([.. heads.Keys])}`.",
+                Note = $"The type parameter has the constraint `where {type} in {Grouped([.. heads.Keys])}`.",
             },
                 bad.Type.Scalar is { IsInt: true } && heads.ContainsKey(Kind.Fixed64) ? Stand(bad.At.Span, $"fixed64({bad.At.Text})") : Stand(bad.At.Span, "0"));
             return null;

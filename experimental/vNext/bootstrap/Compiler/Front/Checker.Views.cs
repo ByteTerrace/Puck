@@ -419,10 +419,10 @@ public sealed partial class Checker {
     Message Outside(string what, Expr at, string text, int more, Expr length, string view) {
         var has = $"`{view}` has {Many(length.Range)}";
         if (!at.Range.IsEmpty && at.Range.Low + more > length.Range.High) {
-            return new($"{what} {Said(at)} is outside `{view}`") { Note = $"{has}{(more == 1 && length.Range.High > 0 ? ", counted from 0" : "")}." };
+            return new($"{what} {Said(at)} is outside `{view}`") { Note = $"{has}{(more == 1 && length.Range.High > 0 ? ", indexed from `0`" : "")}." };
         }
         return new($"Cannot prove that {what.ToLowerInvariant()} {Quoted(text, "here")} is within the bounds of {Quoted(view, "the view")}") {
-            Note = at.Range.Low == at.Range.High ? $"{has}." : $"It can be {Said(at)}, and {has}.", Help = Guard(text, more == 1 ? "<" : "<=", $"length({view})", at),
+            Note = at.Range.Low == at.Range.High ? $"{has}." : $"The inferred {what.ToLowerInvariant()} is {Said(at)}. {has}.", Help = Guard(text, more == 1 ? "<" : "<=", $"length({view})", at),
         };
     }
 
@@ -848,7 +848,7 @@ public sealed partial class Checker {
         }
         if (to.Count is { } n && !(v.Length.Range.Low == n && v.Length.Range.High == n)) {
             Message Other() => new($"Expected a view of {Many(Range.Exactly(n))}, but the inferred length is {Said(v.Length)}") {
-                Help = $"{(v.Length.Range.Low > n ? "Pass a slice of the required length" : v.Length.Range.High < n ? "Pass a longer view" : $"Check that `length` equals `{n}` before passing the view")}.",
+                Help = $"{(v.Length.Range.Low > n ? "Pass a slice of the required length" : v.Length.Range.High < n ? "Pass a longer view" : $"Check that `length` equals `{n}` before passing the view")}."
             };
             if (!Inside(Number(n), 0, v.Length, "R011", span, Other, Stand(span, "0")) || !Inside(v.Length, 0, Number(n), "R011", span, Other, Stand(span, "0"))) {
                 return UnknownValue;
