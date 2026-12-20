@@ -301,8 +301,8 @@ fn line(host: Host) { host.log(text = "ready", length = length("ready")) }
   gives one has its body put where it is called; a call where that cannot be is refused by name (`R013`).
 - In node code, `xcr0()` returns the OS-enabled processor state mask as a `u64`. Call it only after checking OSXSAVE
   (bit 27 of `cpuid(leaf = 1, subleaf = 0).z`). See `abi.md` §1 for the AVX test.
-- `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, vectors, bools, addresses, enums
-  and references to structs. Types and constants are exported too (§10).
+- `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, vectors, bools, addresses, enums,
+  structs of those without an array, and references to any struct. Types and constants are exported too (§10).
 - `host: Host` is the HostTable (`abi.md` §5): its entries are called by name.
 - `host_interface_hash` is a built-in constant table of type `[u8; 32]`, available to node code. The compiler supplies
   the hash of the same HostTable it uses to check calls. Compare `address(host_interface_hash)` with the first 32 bytes

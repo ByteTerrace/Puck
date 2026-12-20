@@ -114,7 +114,7 @@ OS libraries only through the HostTable and `os`-module thunks over `host.sym` a
 ## 4. Signatures and their hashes
 
 Write `fn(ptr,u64)->u32` or `fn()->()`, using comma-separated `i8 i16 i32 i64 u8 u16 u32 u64 bool float32 ptr`
-and no internal spaces. Puck signatures flatten vectors in lane order. List all results (up to four lanes and a presence flag for an optional), e.g.
+and no internal spaces. Puck signatures flatten vectors in lane order and structs in the order of their members. List all results, the presence flag of an optional last, e.g.
 `fn(ptr,u64)->ptr,u64`. Prefix a foreign signature with its convention and one space. A variadic list ends
 with an extra item `...` (e.g. `sysv fn(ptr,...)->i32`). Hash the canonical text (`ABI02`) as
 `SHA-256(tag("puck.sig.v1") ‖ ASCII text)`.

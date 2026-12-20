@@ -1,0 +1,186 @@
+/// Boxes whose sides lie along the axes, in the plane and, with a trailing 3, in space. A box has its sides and
+/// corners: boxes that only touch overlap, and a point on a side is held. Where a least corner is not at or below the
+/// greatest, the box is empty: nothing is held by it and nothing overlaps it.
+module Boxes
+
+/// A box in the plane, by its corners.
+export struct Box { least: fixed64x2 greatest: fixed64x2 }
+/// A box in space.
+export struct Box3 { least: fixed64x3 greatest: fixed64x3 }
+
+/// The part of a way that lies in a box: 0 is where the way begins, and 1 where it ends.
+export struct Span { enters: unit64 leaves: unit64 }
+
+// One of the plane as one in space that is flat.
+fn flat(of: Box) -> Box3 { return Box3(least = (of.least, 0), greatest = (of.greatest, 0)) }
+
+/// The box whose sides lie `half` to each side of its centre.
+export fn around(center: fixed64x2, half: fixed64x2) -> Box {
+  return Box(least = center - half, greatest = center + half)
+}
+
+/// The same in space.
+export fn around3(center: fixed64x3, half: fixed64x3) -> Box3 {
+  return Box3(least = center - half, greatest = center + half)
+}
+
+/// Whether there is nothing in a box.
+export fn is_empty(of: Box) -> bool { return is_empty3(of = flat(of = of)) }
+
+/// The same in space.
+export fn is_empty3(of: Box3) -> bool {
+  return of.least.x > of.greatest.x or of.least.y > of.greatest.y or of.least.z > of.greatest.z
+}
+
+/// Whether two boxes have a point in common.
+export fn overlap(a: Box, b: Box) -> bool { return overlap3(a = flat(of = a), b = flat(of = b)) }
+
+example {
+  let a = around(center = (0, 0), half = (1, 1))
+  overlap(a = a, b = around(center = (2, 2), half = (1, 1)))
+  not overlap(a = a, b = around(center = (2.1, 0), half = (1, 1)))
+  not overlap(a = a, b = grown(of = a, by = -2))
+}
+
+/// The same in space.
+export fn overlap3(a: Box3, b: Box3) -> bool { return not is_empty3(of = common(a = a, b = b)) }
+
+fn common(a: Box3, b: Box3) -> Box3 {
+  return Box3(least = max(a.least, b.least), greatest = min(a.greatest, b.greatest))
+}
+
+/// What two boxes have in common, or none.
+export fn cut(a: Box, b: Box) -> Box? {
+  let both = Box(least = max(a.least, b.least), greatest = min(a.greatest, b.greatest))
+  if is_empty(of = both) { return none }
+  return both
+}
+
+example {
+  let both = cut(a = around(center = (0, 0), half = (2, 2)), b = around(center = (3, 1), half = (2, 2))) else { return }
+  both.least.x == 1 and both.least.y == -1
+  both.greatest.x == 2 and both.greatest.y == 2
+}
+
+/// The same in space.
+export fn cut3(a: Box3, b: Box3) -> Box3? {
+  let both = common(a = a, b = b)
+  if is_empty3(of = both) { return none }
+  return both
+}
+
+/// Whether a point lies in a box.
+export fn holds(of: Box, point: fixed64x2) -> bool { return holds3(of = flat(of = of), point = (point, 0)) }
+
+example {
+  holds(of = around(center = (0, 0), half = (1, 1)), point = (1, -1))
+  not holds(of = around(center = (0, 0), half = (1, 1)), point = (1.1, 0))
+}
+
+/// The same in space.
+export fn holds3(of: Box3, point: fixed64x3) -> bool {
+  return holds_box3(of = of, inner = Box3(least = point, greatest = point))
+}
+
+/// Whether all of `inner` lies in a box.
+export fn holds_box(of: Box, inner: Box) -> bool { return holds_box3(of = flat(of = of), inner = flat(of = inner)) }
+
+/// The same in space.
+export fn holds_box3(of: Box3, inner: Box3) -> bool {
+  return of.least.x <= inner.least.x
+      and of.least.y <= inner.least.y
+      and of.least.z <= inner.least.z
+      and inner.greatest.x <= of.greatest.x
+      and inner.greatest.y <= of.greatest.y
+      and inner.greatest.z <= of.greatest.z
+}
+
+/// The least box that holds two.
+export fn joined(a: Box, b: Box) -> Box {
+  return Box(least = min(a.least, b.least), greatest = max(a.greatest, b.greatest))
+}
+
+example {
+  let both = joined(a = around(center = (0, 0), half = (1, 1)), b = around(center = (5, 0), half = (0, 3)))
+  both.least.x == -1 and both.least.y == -3
+  both.greatest.x == 5 and both.greatest.y == 3
+}
+
+/// The same in space.
+export fn joined3(a: Box3, b: Box3) -> Box3 {
+  return Box3(least = min(a.least, b.least), greatest = max(a.greatest, b.greatest))
+}
+
+/// A box with each side moved out by as much, or in where that is below zero.
+export fn grown(of: Box, by: fixed64) -> Box { return Box(least = of.least - by, greatest = of.greatest + by) }
+
+/// The same in space.
+export fn grown3(of: Box3, by: fixed64) -> Box3 { return Box3(least = of.least - by, greatest = of.greatest + by) }
+
+// ---- a way through a box
+
+// Where a way is inside on every axis so far, as exact fractions: from a over b of it to c over d. All are at most 2^63.
+struct Inside { a: u64 b: u64 c: u64 d: u64 }
+
+// The part of that where one more axis is inside too, or none.
+fn narrowed(so_far: Inside, least: fixed64, greatest: fixed64, from: fixed64, by: fixed64) -> Inside? {
+  let ahead = i128(raw(least)) - i128(raw(from))
+  let behind = i128(raw(greatest)) - i128(raw(from))
+  // A way that does not move along an axis is inside it all the way or never.
+  if by == 0 {
+    if ahead > 0 or behind < 0 { return none }
+    return so_far
+  }
+  let whole = abs(i128(raw(by)))
+  let enters = if by > 0 then ahead else -behind
+  let leaves = if by > 0 then behind else -ahead
+  if enters > whole or leaves < 0 or enters > leaves { return none }
+  let d = wrap(u64(whole))
+  let a = wrap(u64(max(enters, 0)))
+  let c = wrap(u64(min(leaves, whole)))
+  let later = mul_wide(a, so_far.b) > mul_wide(so_far.a, d)
+  let sooner = mul_wide(c, so_far.d) < mul_wide(so_far.c, d)
+  return Inside(
+    a = if later then a else so_far.a,
+    b = if later then d else so_far.b,
+    c = if sooner then c else so_far.c,
+    d = if sooner then d else so_far.d,
+  )
+}
+
+// a over b, which is at most 1, rounded down.
+fn part(a: u64, b: u64) -> unit64 { return unit_raw(wrap(i64((u128(a) << 62) / max(u128(b), 1)))) }
+
+/// Which part of the way from `from` to `from + by` lies in a box, or none. A way along a side is in the box, and one
+/// of no length is in it all the way or never. For a ray take a way that leaves the world. Both parts are rounded down,
+/// by less than one 2^62nd.
+export fn crossed(of: Box, from: fixed64x2, by: fixed64x2) -> Span? {
+  let span = crossed3(of = flat(of = of), from = (from, 0), by = (by, 0)) else { return none }
+  return span
+}
+
+example {
+  let box = around(center = (4, 0), half = (1, 1))
+  let through = crossed(of = box, from = (0, 0), by = (8, 0)) else { return }
+  through.enters == 0.375 and through.leaves == 0.625
+  let along = crossed(of = box, from = (0, 1), by = (4, 0)) else { return }
+  along.enters == 0.75 and along.leaves == 1
+  let still = crossed(of = box, from = (4, 0), by = (0, 0)) else { return }
+  still.enters == 0 and still.leaves == 1
+}
+
+/// The same in space.
+export fn crossed3(of: Box3, from: fixed64x3, by: fixed64x3) -> Span? {
+  let all = Inside(a = 0, b = 1, c = 1, d = 1)
+  let x = narrowed(so_far = all, least = of.least.x, greatest = of.greatest.x, from = from.x, by = by.x) else {
+    return none
+  }
+  let y = narrowed(so_far = x, least = of.least.y, greatest = of.greatest.y, from = from.y, by = by.y) else {
+    return none
+  }
+  let z = narrowed(so_far = y, least = of.least.z, greatest = of.greatest.z, from = from.z, by = by.z) else {
+    return none
+  }
+  if mul_wide(z.a, z.d) > mul_wide(z.c, z.b) { return none }
+  return Span(enters = part(a = z.a, b = z.b), leaves = part(a = z.c, b = z.d))
+}

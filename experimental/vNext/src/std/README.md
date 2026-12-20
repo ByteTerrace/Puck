@@ -8,6 +8,7 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | [Angles](angles.puck) | `sin`, `cos`, `sincos` and `of` (a vector's angle) in `unit64` turns. `sincos_half` keeps the extra half step for rotations. |
 | [Vectors](vectors.puck) | `dot`, `cross`, `magnitude`, `distance`, `within`, `unit` and `mix` in the plane. Append `3` for space. `within` compares squared distances. `unit` returns `unit64` components. |
 | [Rotations](rotations.puck) | `about`, `join`, `inverse`, `between` and `turn` use `unit64x4` quaternions. `turn` rounds each `fixed64` coordinate once. [Arithmetic](../../spec/arithmetic.md) gives the rounding rules and the built-in roots `isqrt` and `sqrt`. |
+| [Boxes](boxes.puck) | Boxes along the axes: do two `overlap`, does one hold a point (`holds`) or a box (`holds_box`), `joined`, `grown`, `cut`, and the part of a way that is in one (`crossed`). Touching counts. Append `3` for space. The [court](../../worlds/court/court.puck) has a ball among bricks. |
 | `Bits` | Fermat and every-third-block masks, two- and three-way spreading and gathering, leading-bit comparison, spans between marks and power-of-two capacities |
 | `Chance` | `hash2` and `hash3` key signed lattice coordinates by a seed. Give `below`, `between` or `chance` a word from either hash or a tick's `next(sea)` (spec/arithmetic.md §4). |
 | `Views` | copies, comparisons and order of bytes whose view says how many they are |
