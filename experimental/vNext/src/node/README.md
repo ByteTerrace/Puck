@@ -17,6 +17,13 @@ including switches and migration refusals.
 ## Replay and hot update
 
 For commands see [installed worlds and replays](../../spec/release.md#installed-worlds-and-replays).
+
+For [local play](../../bootstrap/Compiler/README.md#playing-one-world)
+the worker reads the plan hash from `w/<world>` in the store and calls
+`offer` when it changes. Publish objects before replacing this file.
+On resume, settle the initial offer before the first tick.
+A fixed tick count starts at the resumed tick and ends with the normal
+shutdown checkpoint.
 The worker prepares each scheduled switch like a channel offer, holding the offer slot
 until the last request is admitted or refused. Prepare tick one during startup.
 
