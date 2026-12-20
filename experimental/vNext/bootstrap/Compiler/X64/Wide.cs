@@ -309,7 +309,14 @@ public sealed partial class Emitter {
                     high = In(yh, e) && !Is(xh, e) ? Rdx : e;
                 }
                 Into(low, xl);
-                With(add ? Alu.Add : Alu.Sub, low, yl);
+                if (o.Number != 0) {
+                    // Joins.Round: x + bias + (1 - bit) = x - ~bias - bit.
+                    a.BitTest(low, Math.Abs(o.Number));
+                    if (o.Number < 0) (add, yl, yh) = (false, Operand.Const(~yl.Constant), Operand.Const(ulong.MaxValue));
+                    With(add ? Alu.Adc : Alu.Sbb, low, yl);
+                } else {
+                    With(add ? Alu.Add : Alu.Sub, low, yl);
+                }
                 Into(high, xh);
                 With(add ? Alu.Adc : Alu.Sbb, high, yh);
                 if (o.Mode == Mode.Sat) {

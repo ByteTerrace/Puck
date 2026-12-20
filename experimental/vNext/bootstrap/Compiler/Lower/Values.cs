@@ -153,6 +153,9 @@ public sealed class Values {
             case Lookup { Result.Type.IsFloat: false } l when Constant(l.Index) is { } at && module.Tables.FirstOrDefault(t => t.Name == l.Table) is { } table:
                 next = new Const(l.Result, new[] { table.Values[(int)at] });
                 break;
+            case MultiplyWide m when Constant(m.A) == 0 || Constant(m.B) == 0:
+                next = new Const(m.Result, new UInt128[] { 0 });
+                break;
             case AddressOf a:
                 // It is the same wherever it is asked for, so it stands before everything, and a loop's addresses start from it.
                 Number(a, 0);

@@ -36,6 +36,7 @@ static class Joins {
                 continue;
             }
             Test(at);
+            Round(at);
             Update(at);
             foreach (var (slot, swap) in Slots(ops[at])) {
                 Take(at, slot, swap);
@@ -89,6 +90,29 @@ static class Joins {
             var (x, y) = and.Uses[0].IsConstant ? (and.Uses[1], and.Uses[0]) : (and.Uses[0], and.Uses[1]);
             gone.Add(and);
             ops[at] = o.With([x, y, .. o.Uses[2..]], tests: and.Kind);
+        }
+
+        // Adding half minus one and the retained bit to a pair takes bt and two
+        // adcs. An odd offset reverses the bit, so subtract with borrow instead.
+        void Round(int at) {
+            var pair = ops[at];
+            if (pair is not { Code: Code.Arith, Kind: Kind.I128, Arith: Arith.Add, Uses.Length: 4 }
+                || pair.Uses[3] != Operand.Const(0) || Giver(at, pair.Uses[2]) is not { } plus
+                || ops[plus] is not { Code: Code.Arith, Kind: Kind.U64, Arith: Arith.Add, Mode: not Mode.Sat } bias
+                || !bias.Uses[1].IsConstant || Giver(plus, bias.Uses[0]) is not { } bit) return;
+            var invert = ops[bit] is { Code: Code.Arith, Kind: Kind.U64, Arith: Arith.Xor } xor && xor.Uses[1] == Operand.Const(1);
+            var mask = invert ? Giver(bit, ops[bit].Uses[0]) : bit;
+            if (mask is not { } m || ops[m] is not { Code: Code.Arith, Kind: Kind.U64, Arith: Arith.And } and
+                || and.Uses[1] != Operand.Const(1) || Giver(m, and.Uses[0]) is not { } shr
+                || ops[shr] is not { Code: Code.Arith, Kind: Kind.U64, Arith: Arith.Shr } shift
+                || shift.Uses[0] != pair.Uses[0] || shift.Uses[1] is not { IsConstant: true, Constant: > 0 and < 64 } count
+                || bias.Uses[1].Constant != (1UL << ((int)count.Constant - 1)) - 1 || !Passes(shr, at)) return;
+            gone.Add(bias);
+            gone.Add(ops[bit]);
+            gone.Add(and);
+            gone.Add(shift);
+            ops[at] = pair.With([pair.Uses[0], pair.Uses[1], bias.Uses[1], Operand.Const(0)]);
+            ops[at].Number = (int)count.Constant * (invert ? -1 : 1);
         }
 
         void Update(int at) {

@@ -15,7 +15,7 @@ public sealed class Inliner {
     /// <summary>What a call costs in operations: its frame, its moves, and the registers it makes its caller save. A body no larger always goes in.</summary>
     public const int Always = 8;
     /// <summary>The largest leaf body worth copying into an innermost loop.</summary>
-    public const int InLoop = 48;
+    public const int InLoop = 80;
     /// <summary>The operations a larger function's calls may add to the image: its size, for each call but the one that takes its place.</summary>
     public const int Growth = 16;
     /// <summary>The same for a leaf of <see cref="InLoop"/> or fewer: its caller then keeps its registers through it.</summary>

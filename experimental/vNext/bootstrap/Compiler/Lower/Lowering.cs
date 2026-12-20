@@ -596,7 +596,7 @@ public sealed partial class Lowering {
         Value[] Made(Expr e) {
             // A single operation on stored values already has exactly these semantics in PIR.
             if (e.Exact is { } formula && e is not (Literal or Build or Operate { Op: not Arith.Div, A.Exact: null, B.Exact: null }
-                or Apply { A.Exact: null } or Choose { A.Exact: null, B.Exact: null })) {
+                or Apply { A.Exact: null } or Choose)) {
                 return [End(formula, e.Type.Held!)];
             }
             switch (e) {

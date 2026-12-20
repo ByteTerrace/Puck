@@ -66,7 +66,7 @@ plus a RIP-relative displacement to find `Module.function loop n`.
 Line numbers would make comments change products.
 
 **Bounds.** The reader stops at the first chunk over 1,048,576 UTF-16 units. A compile reports at most 200 diagnostics
-across all files and modules. A session caches syntax for current sources and products for 64 modules (or twice the
+across all files and modules. A session caches syntax for current sources and the products used last, of 64 modules (or twice the
 current module count if larger). The managed heap stops at 512 MiB.
 
 ## What each pass assumes
