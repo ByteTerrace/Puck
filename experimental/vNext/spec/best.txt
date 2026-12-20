@@ -181,5 +181,5 @@ Zorder.key2                     15.9       14  17.2  15.8  LLVM 22 for znver2, p
 Zorder.key3                     32.5     27.2  37.6  31.5  LLVM 22 for znver2; behind: three calls of Bits.spread3 where LLVM has them in place
 Zorder.level2                    4.1      5.1   4.1   5.2  LLVM 22 for znver2, lzcnt
 Zorder.level3                      9     10.4   9.5  10.2  LLVM 22 for znver2, lzcnt
-Zorder.next2                    29.2       26     -    31  lzcnt for each axis, LLVM 22 for znver2; behind: 142 instructions against 112, with 12 jumps against 3 and 10 constants of 64 bits against 1
+Zorder.next2                    29.2       26     -    31  lzcnt for each axis, LLVM 22 for znver2, wrong for a box given upside down; behind: 142 instructions against 112, with 12 jumps against 3 and 10 constants of 64 bits against 1
 Zorder.next3                    39.4       32     -     -  lzcnt for each axis, LLVM 22 for znver2; behind: as Zorder.next2, with a third axis
