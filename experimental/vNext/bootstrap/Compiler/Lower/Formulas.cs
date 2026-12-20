@@ -449,13 +449,14 @@ public sealed partial class Lowering {
                 return Op(f.Op == Form.Add ? Arith.Add : Arith.Sub, As(word, type, ConvertOp.Raw), add, wrap ? Mode.Wrap : Mode.Proved);
             }
             // Adding a multiple of whole steps commutes with rounding except at exact half-way ties (D == 2), avoiding runtime division.
+            // An integer is such a multiple too.
             if (t.IsFixed && !root && divisor is null && f.Op is Form.Add or Form.Sub
-                && f.A is { Op: Form.Read, Leaf.Type.Pir: var from } && from == type && f.B.Op == Form.Number) {
+                && f.A is { Op: Form.Read, Leaf.Type.Pir: { } from } && (from == type || f.A.WholeLeaf is not null && from.Lanes == type.Lanes) && f.B.Op == Form.Number) {
                 var offset = f.B.To(scale);
                 var rounded = offset.Round(f.B.Bounds.Low);
                 if (offset.D != 2 && rounded >= Fixed.Least(t.Kind) && rounded <= Fixed.Max(t.Kind)) {
                     var op = f.Op == Form.Add ? Arith.Add : Arith.Sub;
-                    return Op(op, One(f.A.Leaf), Integer(t, rounded), wrap ? Mode.Wrap : Mode.Proved);
+                    return Op(op, As(One(f.A.Leaf), type, ConvertOp.Convert), Integer(t, rounded), wrap ? Mode.Wrap : Mode.Proved);
                 }
             }
             var floor = conversion == ConvertOp.Floor;
@@ -505,6 +506,8 @@ public sealed partial class Lowering {
                 var constant = !root && divisors is null && !step.D.IsPowerOfTwo;
                 var quick = constant ? ByFraction(n, f.Bounds, step, floor) : null;
                 if (quick is null) n = Scale(n, step.N, unsignedPair ? 128 : bits);
+                // An integer over 3 counts 65536/3 steps. Scaled first, it needs no division either.
+                if (constant && !step.N.IsOne) quick ??= ByFraction(n, Formula.Times(f.Bounds, step.N), new(1, step.D), floor);
                 if (constant && bits == 128) quick ??= ByPair(n, Formula.Times(f.Bounds, step.N), step.D, floor);
                 Number result;
                 if (quick is { } whole) result = whole;
