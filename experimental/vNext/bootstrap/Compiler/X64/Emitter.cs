@@ -868,7 +868,7 @@ public sealed partial class Emitter {
     /// <summary>The proofs rule out a zero divisor and MIN / -1 (PIR13), so neither form can fault.</summary>
     void Divide(Operation o) {
         var (signed, wide) = (Selector.Signed(o.Kind), o.Kind.Size == 8);
-        if (wide && o.Arith == Arith.Div && o.Uses[1] is { IsConstant: true, Constant: > 0 } c) {
+        if (o.Arith == Arith.Div && o.Uses[1] is { IsConstant: true, Constant: > 0 } c) {
             DivideConstant(o, c.Constant, signed);
             return;
         }
@@ -887,7 +887,7 @@ public sealed partial class Emitter {
         Write(o.Defines[0], from);
     }
 
-    /// <summary>Granlund and Montgomery (1994). Scale the reciprocal up until the error in x/d is below 1/d.</summary>
+    /// <summary>Granlund and Montgomery (1994), on 64 bits whatever the kind: each word is held extended to them. Scale the reciprocal up until the error in x/d is below 1/d.</summary>
     void DivideConstant(Operation o, ulong by, bool signed) {
         var negative = signed && (long)by < 0;
         var d = negative ? 0UL - by : by;

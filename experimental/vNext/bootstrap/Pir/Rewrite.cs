@@ -50,6 +50,12 @@ public static class Rewrite {
         };
     }
 
+    /// <summary>The same operation under names of its own, ending in <paramref name="suffix"/>: what it uses is what <paramref name="now"/> says, which learns what it defines.</summary>
+    public static Instr Renamed(Instr i, Dictionary<string, Value> now, string suffix) {
+        Value Define(Value v) => now[v.Name] = v with { Name = v.Name + suffix };
+        return Map(i, v => now.GetValueOrDefault(v.Name, v), Define, r => new Region(r.Params.Select(Define).ToArray(), r.Body.Select(x => Renamed(x, now, suffix)).ToArray()));
+    }
+
     /// <summary>Every instruction of a region, those of its inner regions after the one that holds them.</summary>
     public static IEnumerable<Instr> All(Region r) => r.Body.SelectMany(i => i.Regions.SelectMany(All).Prepend(i));
 }

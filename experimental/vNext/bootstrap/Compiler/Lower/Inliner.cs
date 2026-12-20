@@ -194,13 +194,8 @@ public sealed class Inliner {
             do {
                 suffix = $".i{++copies}";
             } while (names.Any(n => n.EndsWith(suffix, StringComparison.Ordinal)));
-            Value Named(Value v) => v with { Name = v.Name + suffix };
-            Region Renamed(Region r) => new(r.Params.Select(Named).ToArray(), r.Body.Select(i => Rewrite.Map(i, Named, Named, Renamed)).ToArray());
-            var copy = Renamed(callee.Function.Body);
-            foreach (var (p, a) in copy.Params.Zip(c.Args)) {
-                now[p.Name] = Of(a);
-            }
-            Splice(copy.Body, c.Results);
+            var given = callee.Function.Params.Zip(c.Args).ToDictionary(p => p.First.Name, p => Of(p.Second), StringComparer.Ordinal);
+            Splice(callee.Function.Body.Body.Select(i => Rewrite.Renamed(i, given, suffix)).ToArray(), c.Results);
         }
 
         /// <summary>A region's instructions here, where its terminator's values stand for the results.</summary>

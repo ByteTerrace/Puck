@@ -21,14 +21,14 @@ public sealed class Exits {
 
     public static Function Run(Function f) {
         var e = new Exits();
-        var branches = 0;
-        foreach (var i in Rewrite.All(f.Body)) {
-            if (i is Const c && !c.Result.Type.IsFloat) {
-                e.constants[c.Result.Name] = [.. c.Lanes.Select(l => Literals.Value(c.Result.Type.Element, l))];
-            }
-            branches += i is If ? 1 : 0;
+        e.Learn(f.Body);
+        return Rewrite.All(f.Body).Count(i => i is If) < 2 ? f : f with { Body = e.Of(f.Body) };
+    }
+
+    void Learn(Region r) {
+        foreach (var c in Rewrite.All(r).OfType<Const>().Where(c => !c.Result.Type.IsFloat)) {
+            constants[c.Result.Name] = [.. c.Lanes.Select(l => Literals.Value(c.Result.Type.Element, l))];
         }
-        return branches < 2 ? f : f with { Body = e.Of(f.Body) };
     }
 
     /// <summary>What an expression gives when all it uses is known, or null: a fact these constants break is one no run comes to.</summary>
@@ -132,19 +132,7 @@ public sealed class Exits {
                 now[r.Name] = v;
             }
             Value Use(Value v) => now.GetValueOrDefault(v.Name, v);
-            Value Define(Value v) {
-                var own = v with { Name = v.Name + suffix };
-                if (constants.TryGetValue(v.Name, out var c)) {
-                    constants[own.Name] = c;
-                }
-                return now[v.Name] = own;
-            }
-            Region Copy(Region r) {
-                var ps = r.Params.Select(Define).ToArray();
-                return new Region(ps, r.Body.Select(One).ToArray());
-            }
-            // Defined after its uses are read, as it is written.
-            Instr One(Instr i) => Rewrite.Map(i, Use, Define, Copy);
+            Instr One(Instr i) => Rewrite.Renamed(i, now, suffix);
             var body = arm.Body.Take(arm.Body.Count - 1).ToList();
             body.AddRange(between.Select(One));
             if (decided is not { } truth) {
@@ -156,7 +144,9 @@ public sealed class Exits {
                 }
             }
             body.Add(new Yield(results.Select(Use).ToArray()));
-            return new Region(Seq<Value>.Empty, body.ToArray());
+            var made = new Region(Seq<Value>.Empty, body.ToArray());
+            Learn(made);
+            return made;
         }
     }
 
