@@ -14,7 +14,7 @@ public sealed record PlacedFunction(string Name, int Offset, int Size, byte[]? U
 }
 
 /// <summary>
-/// A set of functions as machine code: 16-aligned in one text, with the read-only tables beside it. References to other
+/// A set of functions as machine code: each on a line of 16 bytes, or of 64, in one text, with the read-only tables beside it. References to other
 /// sections are left as <see cref="Fixups"/>, since an image and an executable place those differently.
 /// </summary>
 /// <remarks><see cref="Platforms"/> are the <c>c</c> signatures an image calls through platform slots, in slot order,
@@ -133,10 +133,10 @@ public static class Linker {
         var offsets = new Dictionary<string, int>(StringComparer.Ordinal);
         var stacks = new Dictionary<string, (ulong Own, Dictionary<External, ulong> Outside)>(StringComparer.Ordinal);
         foreach (var name in order) {
-            while (text.Count % 16 != 0) {
+            var code = made[name];
+            while (text.Count % code.Line != 0) {
                 text.Add(0xCC);
             }
-            var code = made[name];
             offsets.Add(name, text.Count);
             fixups.AddRange(code.Fixups.Select(x => x with { At = x.At + text.Count, Next = x.Next + text.Count }));
             placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name).Own, code.Epilogues) { Outside = StackOf(name).Outside, Loops = code.Loops, Lines = code.Lines });
