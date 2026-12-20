@@ -8,6 +8,8 @@ description: >-
 
 # The `.puck` authoring language
 
+Play a vNext world from `experimental/vNext` with [puckc run](../../../experimental/vNext/spec/author.md#change-speed-during-a-crossing). For an isolated check use `--ticks n --fresh --out <scratch>` to keep the author's save intact.
+
 For `experimental/vNext` use [its language spec](../../../experimental/vNext/spec/lang.md) and
 [bootstrap compiler](../../../experimental/vNext/bootstrap/Compiler/README.md). For roots use `isqrt` on `u64` or `sqrt(max(x, 0))` on fixed values. See [Angles](../../../experimental/vNext/src/std/angles.puck) for `unit64` turns,
 [Vectors](../../../experimental/vNext/src/std/vectors.puck) for the plane (append `3` for space) and

@@ -9,7 +9,6 @@ Calls across modules or from the stub or node into a module use the Puck ABI. IS
 `PCLMULQDQ`**. Hashing checks CPUID before using SHA extensions. The selector and stub start on baseline x86-64.
 They check basic and extended CPUID maxima, cumulative v2 and v3 features, `PCLMULQDQ`, `OSXSAVE` with `AVX` and
 `XGETBV(0)` bits 1 and 2 (`src/std/cpu.puck`). On failure they name the first missing feature and exit 1.
-Open: implement ISA 2 for AArch64 with AAPCS64 registers.
 
 | Rule | Puck ABI |
 |---|---|
@@ -172,7 +171,6 @@ Hash all 29 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 
 Store the snapshot and checkpoint before calling `checkpoint`. For quit, read the bell before the quit word each turn
 so that a simultaneous wake cannot be missed. Try each world's checkpoint before returning 0.
-Open: implement `stage_stub`, `spawn` and `install` for a running node.
 
 ## 6. Gates and retirement epochs
 
@@ -187,7 +185,7 @@ stub closes the gates, drains callback pins and waits for workers to leave the s
 It maps the next plan and checks its arena fits the first reservation. It reuses the bytes without migration,
 resets gates for registration and wakes parked workers at their old ordinals (missing exports end the thread).
 It then unmaps the old node and enters `run` with reason 3. The scheduler refuses that reason (`NOD09`).
-Open: no node calls `host.next`. Before unmapping, migrate the arena and require workers to park or end. `host.wait` retains a return address in the old node.
+Require workers to park or end before unmapping a node. A worker in `host.wait` retains a return address into it.
 
 For world code the node waits out GPU use before `unmap`. The stub advances the retirement epoch. Each running
 worker must have seen that epoch on return to the stub, in `quiescent` or at `wait`. Parked, ended and waiting
@@ -198,14 +196,6 @@ workers hold no world code references and do not delay reclamation.
 A callback without a user-data parameter reads its context from a PKM kind-2 data-import slot (`spec/image.md` §2),
 filled by `host.map` with the address of a stub-owned 64-byte, 64-aligned zeroed writable cell that lives until the
 mapped binding is unmapped.
-
-## Refusals
-
-| Code | Text |
-|---|---|
-| `ABI01` | `the HostTable's hash is {got} but this node was compiled against {want}; the stub and node disagree on the ABI, so restart into a stub of the same release` |
-| `ABI02` | `signature '{text}' is not in the signature grammar (fn(types)->type, types i8..u64, bool, float32, ptr); write it as spec/abi.md §4 does` |
-| `ABI04` | `gate class 0x{class} has {n} arguments but gates take at most 6 integers or pointers; pack the arguments behind a pointer` |
 
 ## Example of a fresh start
 

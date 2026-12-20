@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Text;
 using Puck.Compiler;
 using Puck.Formats;
 
@@ -10,15 +9,8 @@ public static partial class FrontLaws {
 }
 
 public static partial class StubLaws {
-    // Puts a release of a node and the slice's world in a store, and the install record that has it.
-    internal static void Install(string root, Plan node, Plan world) {
-        Put(root, node.Encode());
-        Put(root, world.Encode());
-        var zero = new string('0', 64);
-        var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {(Windows ? "win" : "linux")} {node.Hash} {node.Encode().Length}\nworld slice {world.Hash} {world.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
-        Put(root, manifest);
-        new InstallRecord { Active = Digest.Of("the active stub"u8), Manifest = Digest.Of(manifest), Sequence = 1 }.Write(root);
-    }
+    internal static void Install(string root, Plan node, Plan world) =>
+        LocalPlayer.Install(root, node, world, new InstallRecord { Active = Digest.Of("the active stub"u8) });
 
     // 'puck run <store> --play slice' with these options, until the node says the recording is played: its tick lines of the world, and the first of what else it said.
     internal static (List<string> Ticks, string Said) Played(string root, string id, string[] options) {
@@ -202,8 +194,7 @@ public static class MappedModules {
     public static Lazy<Compiled> Node { get; } = new(() => new Session().Compile(Sources("src/node", "src/std", "src/os", "src/gpu"), true));
     // The installed node with the same scheduler and a platform that never opens a display.
     public static Lazy<(Compiled Node, WorldProduct Product)> Headless { get; } = new(() => {
-        var node = new Session().Compile([.. Sources("src/node", "src/std", "src/os", "src/gpu").Select(s => s.Path != "src/node/scheduler.puck" ? s
-            : new Source(s.Path, s.Text.Replace("\n  Win()\n", "\n  Headless()\n", StringComparison.Ordinal).Replace("\n  Linux()\n", "\n  Headless()\n", StringComparison.Ordinal)))], true);
+        var node = LocalPlayer.Node(Paths.Root, headless: true);
         Assert.True(node.Succeeded, $"the node composes without a display:\n{string.Join("\n", node.Diagnostics)}");
         var product = node.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux"));
         Assert.True(product.Plan.Code.Any(c => c.Image == node.Modules["Headless"].Image), "its plan has the headless platform");

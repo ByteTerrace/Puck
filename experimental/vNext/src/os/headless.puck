@@ -19,3 +19,4 @@ export fn size(os: [u8; 4096]) -> u64 { return 0 }
 export fn close(host: Host, os: &[u8; 4096]) { }
 
 export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool { return false }
+export fn read_file(host: Host, path: ptr, to: &[u8]) -> bool { return false }

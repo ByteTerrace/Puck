@@ -2,7 +2,6 @@
 
 A frame program names resources and passes in engine terms. The executor turns them into Vulkan 1.3 calls.
 A world plan names one program per GPU code target (`plan.md` §2). Target 1 uses SPIR-V 1.6.
-Open: other executors, code targets and native Wayland surfaces.
 
 ## 1. The Vulkan executor
 
@@ -68,8 +67,7 @@ An image may still be on screen after the implementation takes its own reference
   says in this way what was proved (`pir.md` §6).
 - The emitter generates no storage writes, atomics or subgroup operations.
 
-Open: before allowing compute writes, prove each invocation's writes disjoint from every other invocation's reads and writes.
-Open: run `spirv-val --target-env vulkan1.3` at publication (`spirv/values` runs it on emitted shaders).
+Compute writes require disjoint access across invocations.
 
 At prepare, where statistics are available, refuse and destroy a pipeline reporting nonzero `Spilled SGPRs`,
 `Spilled VGPRs`, `Scratch size` or `Stack Size` (`FRM02`). ACO has miscompiled spills. Match names exactly because
@@ -149,35 +147,28 @@ were by the system's word, the display, how unevenly the world moved, and the pa
 
 ## 6. Present timing and pacing
 
-**One clock: the system's.** Before every frame the frame thread asks Os when the display the window is on last refreshed, its cycle and whether
-that varies (`last_refresh`, `src/os/os.puck`), in `now_ns`'s clock. On Linux the kernel says: the last vblank of the crtc that drives the
-connector of the window's monitor, and that crtc's mode and `VRR_ENABLED`, all of which a program that is no DRM master may read. The engine need not ask
-for variable refresh there: Mesa sets `_VARIABLE_REFRESH` on the window itself, and the compositor decides (KWin by its display settings). Nested gamescope
-names no connector, so the only crtc in use is taken. Os does not know where no card may be opened (the seat's user has an ACL) or several
-displays are in use and none has the monitor's name. On Windows the kernel says which line the display is at (`D3DKMTGetScanLine`), and the active
-path's mode how many lines and how long a refresh is. Nothing that a surface says of refreshes or first pixels is read, nor DWM's timing: neither
-kept to the display's refreshes where it was tried. Whether the refresh varies, NVIDIA's driver says there; on another it counts as fixed (`src/os/win/README.md`).
+Before each frame ask Os for the last refresh, cycle and variability on the window's
+display in `now_ns` time. See [Windows](../src/os/win/README.md#the-display).
+On Linux use the monitor's CRTC vblank, mode and `VRR_ENABLED`. With no connector
+name use the sole active CRTC. If the card is inaccessible or the monitor cannot
+be identified among several displays, use the unknown-clock rule below.
 
-**One fact more: when a present took effect.** The clock cannot see that a frame missed its refresh, after which every later one waits behind it
-for good. `vkWaitForPresent2KHR` can. Present ids count from 1 and never start again: one counter serves every swapchain of a surface
-([VkPresentId2KHR](https://docs.vulkan.org/refpages/latest/refpages/source/VkPresentId2KHR.html)).
-
-**Pacing** (`src/gpu/pacer.puck`, which is given times and gives times, and knows no Vulkan):
+Count present ids from 1 across every swapchain of a surface.
+Use `vkWaitForPresent2KHR` to detect a missed refresh.
 
 - **Fixed cycle:** a frame starts a **lead** before the first refresh it can still make that the present before it is not believed to hold. It
   is drawn for that start. A start that has passed is not made up. A frame waits for its start two cycles at most.
-- **What a present holds** is the refresh it aimed at, until something says otherwise: that it was presented after it, or that its return came
-  late. How long a return takes after its refresh is the system's own (10.7 ms of 16.7 under KWin), so a return is
-  judged by the least lag of the last 64 to 128 presents, those left out that were believed elsewhere than they aimed: two thirds of a
-  cycle or more beyond it seems a refresh later, one and two thirds two. One such return may be the compositor's own; three in a
-  row are believed, since what waits behind a late frame is late too. The presents behind move with it. Nobody waits for `n - 1` to start `n + 1`.
-- **The lead** is half a cycle, 1 ms longer after each frame that came late, and a cycle at most. What was added halves in 4,096 x ln 2 frames, 47 s at
-  60 Hz. Open: frames that need more than half a cycle of the GPU's time miss one now and then while it shrinks; their own time, by two
-  timestamps in the command buffer, belongs there as the least lead.
-- **Variable cycle:** frames start the shortest cycle plus 0.3 ms apart, so none queues behind the panel and variable refresh stays engaged;
-  the panel refreshes when the frame comes. Open: a platform's or a player's limit, which would raise it.
-- **Nothing known:** frames start at once, and the wait for `n - 1` paces them, one a refresh; without present_wait2, acquire does. They then move
-  as unevenly as those returns come, some 3 ms under KWin.
+- Assume a present holds its target refresh until presentation or return timing shows a miss.
+  Estimate normal return lag as the minimum over the last 64 to 128 presents that met
+  their targets. Excess lag of two thirds of a cycle counts as one missed refresh,
+  each further cycle as one more. Require three consecutive late returns before moving
+  the estimate for that present and those queued behind it. An early return may
+  mean handoff alone. Never wait for `n - 1` to start `n + 1`.
+- Lead starts at half a cycle and grows by 1 ms per late frame up to one cycle.
+  The extra lead halves in 4,096 × ln 2 frames.
+- For variable refresh start frames the shortest cycle plus 0.3 ms apart.
+- With no clock start immediately. Pace by the wait for `n - 1` or by acquire
+  without present_wait2.
 - **The queue's bound.** After each present the frame thread waits (100 ms at most) for `n - 2`, and for one earlier still for each whole
   cycle that returns lag. A swapchain's first four presents are waited for themselves, so that a lag is seen with no queue in it. Where a
   return comes more than half a cycle after its refresh each of the four costs one, at the start and after a resize; with the last swapchain's lag
@@ -186,28 +177,7 @@ for good. `vkWaitForPresent2KHR` can. Present ids count from 1 and never start a
   extent the first swapchain can wait until restore. A timed-out acquire also serves a pending resize. Without an image
   the frame thread tries again at its next start or, where nothing is known of the display, every 16 ms after the first.
 
-**What it cannot see.** A return that comes before its refresh says that a present was handed over and not that it was seen, so nothing follows from
-it: DWM's were all so on an RTX 2060, and KWin's XWayland's are for some frames on end after a swapchain is replaced. While that lasts a queue stands until a late frame
-empties it.
-
 **What a frame shows.** Tick `t` is due at `origin + t / rate`, which the tick thread keeps in one word, and the frame shows the world at its
 start less one tick and 3 ms, by when the slot of every tick due is published unless the machine is too busy to wake the tick thread.
 `execute` takes that time in ticks × 2¹⁶, reads the slot it falls in, the newest or the one before (`spec/layout.md` §10), and forms alpha from
 that slot's tick.
-
-**The figure** is the refreshes the system counted less the frames presented. Each extra refresh showed an image
-again. `played/run` uses the kernel's count or, on Windows, its vertical blank event, independently of the pacer.
-
-## Refusals
-
-| Code | Text |
-|---|---|
-| `FRM03` | `push block of {size} bytes is over 128; move data to a uniform or storage buffer`, for PIR that is not `puckc`'s |
-| `FRM05` | `magic is not PUCKFRM version 4; this is not a frame program, or it is from another composer` |
-| `FRM10` | `this frame program is not drawn: {why}; the one before it is drawn on`, in the log |
-
-## Example of a draw pass
-
-The slice clears the swapchain to `(0.05, 0.05, 0.08, 1)` and draws three vertices. Its present block is the 16 bytes of `pos`, so
-`shown` is 0 and a frame's room is 64 bytes: the half before, then the newest. In the second frame in flight `before` is word 16
-and `now` is word 20. The vertex stage takes `pos` from words 0 to 3 past each. Size and color are constants of the shaders.

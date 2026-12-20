@@ -10,8 +10,8 @@ public static class Programs {
     ];
 
     /// <summary>The directory that holds <c>src</c> and <c>bootstrap</c>, from here upwards; null outside of it.</summary>
-    public static string? Home() {
-        for (var at = new DirectoryInfo(Environment.CurrentDirectory); at is not null; at = at.Parent) {
+    public static string? Home(string? start = null) {
+        for (var at = new DirectoryInfo(start ?? Environment.CurrentDirectory); at is not null; at = at.Parent) {
             foreach (var d in new[] { at.FullName, Path.Combine(at.FullName, "experimental", "vNext") }) {
                 if (File.Exists(Path.Combine(d, "bootstrap", "Compiler", "Compiler.csproj"))) return d;
             }
