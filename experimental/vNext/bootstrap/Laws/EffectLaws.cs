@@ -18,7 +18,7 @@ public static class EffectLaws {
     enum Hop { Here, Import, Pure, Interface }
 
     static readonly (string Name, string Argument, string Text)[] Callers = [
-        ("tick", "n", "tick { n = $ }"), ("migrate", "5", "migrate { n = $ }"),
+        ("tick", "n", "tick { n = $ }"), ("tick", "n", "tick { n = 0 n += $ }"), ("tick", "n", "tick { seen[$ & 3] *= 1 }"), ("migrate", "5", "migrate { n = $ }"),
         ("shader", "i", "pass p: graphics(screen, clear = (0, 0, 0, 1)) {\n  vertex(i: vertex_index) -> position { (corner(i), 0, float32($)) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3\n}"),
     ];
 
@@ -30,7 +30,7 @@ public static class EffectLaws {
             foreach (var (of, does) in Does) {
                 foreach (var (caller, argument, text) in Callers) {
                     var (program, reached, outside, wider) = Program(chain, of, does);
-                    program += $"state {{ n: i32 = 0 }}\n{text.Replace("$", Reached(chain, of, argument), StringComparison.Ordinal)}\n";
+                    program += $"state {{ n: i32 = 0 seen: [i32; 4] }}\n{text.Replace("$", Reached(chain, of, argument), StringComparison.Ordinal)}\n";
                     var (floats, node) = (reached.HasFlag(Fact.Floats), reached.HasFlag(Fact.Node));
                     // For tick and migrate, expect both float and node errors directly, only the node error through a call.
                     var want = caller == "shader" ? outside || node || (reached & (Fact.Wide | Fact.Views)) != 0 ? "E003" : ""

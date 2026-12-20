@@ -86,6 +86,10 @@ public sealed partial class Checker {
 
     /// <summary>Binds an expression, materializing reads and calls in source order when an <c>else</c> branch is active.</summary>
     Expr Bind(Syntax s, Ty? want) {
+        summing |= compound is { } sum && sum.Compound == s;
+        if (reached is { } target && target.Of == s) {
+            return Settled(target.As with { Type = target.As.Type is Ty.Plain plain ? plain.Bare : target.As.Type }, s.Span);
+        }
         if (want is Ty.Enum { Optional: true } kept) {
             return Perhaps(s, kept);
         }
@@ -249,7 +253,7 @@ public sealed partial class Checker {
                     Help = $"Write `.{s.TextOf(shorter)}` instead.",
                 }, Replace(s.Span, $".{s.TextOf(shorter)}"));
                 return ValueOf(known, s.TextOf(shorter), shorter.Span, s.Span);
-            case SyntaxKind.Select: return Selected(s);
+            case SyntaxKind.Select: return Selected(s, want);
             case SyntaxKind.Element: return Element(s);
             case SyntaxKind.Part: return PartOf(s);
             case SyntaxKind.Invoke: return Call(s, want);
@@ -268,15 +272,18 @@ public sealed partial class Checker {
     /// <summary>Returns <c>i32</c> for untyped integer expressions, or reports T039 for untyped decimals and vectors.</summary>
     Ty Alone(params Syntax[] terms) => terms.Max(Numbers) == Bare.Whole ? Ty.I32 : Unsettled(terms);
 
-    /// <summary>Collects literal tokens that can determine an expression's numeric type (skipping conditional conditions).</summary>
-    static IEnumerable<Syntax> BareNumbers(Syntax s) => s.Kind == SyntaxKind.Number ? [s] : s.Nodes.Skip(s.Kind == SyntaxKind.Conditional ? 1 : 0).SelectMany(BareNumbers);
+    /// <summary>Returns whether <paramref name="s"/> is a literal number or names a constant without a type.</summary>
+    bool IsNumber(Syntax s) => s.Kind == SyntaxKind.Number || Known(s) is not null;
+
+    /// <summary>Collects literals and untyped constants that can determine an expression's numeric type (skipping conditional conditions).</summary>
+    IEnumerable<Syntax> BareNumbers(Syntax s) => IsNumber(s) ? [s] : s.Nodes.Skip(s.Kind == SyntaxKind.Conditional ? 1 : 0).SelectMany(BareNumbers);
 
     /// <summary>Name span and initializer of an unannotated <c>let</c>/<c>var</c> holding only untyped literals.</summary>
     (Span Name, Syntax Value)? nameless;
     Span? untyped;
 
     /// <summary>Returns whether the expression is built from untyped numbers, ignoring conditions.</summary>
-    static bool IsBare(Syntax s) => s.Kind == SyntaxKind.Number ? Flexible(s) : Alike(s)?.All(IsBare) == true;
+    bool IsBare(Syntax s) => IsNumber(s) ? Flexible(s) : Alike(s)?.All(IsBare) == true;
 
     /// <summary>Returns the lane count of an untyped numeric expression.</summary>
     static int LanesOf(Syntax s) => s.Kind switch {
@@ -296,7 +303,7 @@ public sealed partial class Checker {
             }
             return likely;
         }
-        var at = numbers.FindIndex(n => n.Text.Contains('.')) is >= 0 and var i ? numbers[i] : numbers[0];
+        var at = numbers.FindIndex(n => Numbers(n) == Bare.Fraction) is >= 0 and var i ? numbers[i] : numbers[0];
         if (nameless is { } let && numbers.Count > 1 && BareNumbers(let.Value).Select(n => n.Span).ToList() is var its && numbers.TrueForAll(n => its.Contains(n.Span))) {
             // A single annotation can settle several literals in this initializer.
             if (untyped != let.Name) {
@@ -309,23 +316,27 @@ public sealed partial class Checker {
             }
             return Ty.Unknown;
         }
+        var what = at.Kind == SyntaxKind.Number ? "literal" : "constant";
         if (chosen is { } c && (c.Kind.IsFixed || c.Kind == Kind.Float32) && (otherwise is null || otherwise.Pir?.Kind == c.Kind)) {
-            Error("T039", at.Span, new($"Cannot infer type for literal `{at.Text}`") {
+            Error("T039", at.Span, new($"Cannot infer type for {what} `{at.Text}`") {
                 Help = $"Wrap it in `{c.Name}(...)`, for example `{c.Name}({at.Text})`.",
             }, Stand(at.Span, $"{c.Name}({at.Text})"));
             return new Ty.Plain(PType.Of(c.Kind));
         }
-        Error("T039", at.Span, new($"Cannot infer type for literal `{at.Text}`") {
-            Help = $"Add a type suffix, for example `{at.Text}{likely}`.",
-        }, StandAt(at.Span.End, $"{likely}"));
+        Error("T039", at.Span, new($"Cannot infer type for {what} `{at.Text}`") {
+            Help = what == "literal" ? $"Add a type suffix, for example `{at.Text}{likely}`." : $"Give it a type here, for example `{likely}({at.Text})`.",
+        }, WithType(at, $"{likely}"));
         return likely;
     }
+
+    /// <summary>Proposes a type for a literal (as a suffix) or for an untyped constant (as a conversion).</summary>
+    Edit WithType(Syntax number, string type) => number.Kind == SyntaxKind.Number ? StandAt(number.Span.End, type) : Stand(number.Span, $"{type}({number.Text})");
 
     /// <summary>Peer expression providing contextual type for an untyped literal.</summary>
     Syntax? met;
 
     /// <summary>Proposes widening a unit64 expression. A fixed64 factor preserves the exact product until storage.</summary>
-    static Edit Wider(Syntax s) => Factors(s).Where(f => f.Kind == SyntaxKind.Number && Flexible(f)).ToList() is [var bare, ..]
+    Edit Wider(Syntax s) => Factors(s).Where(f => f.Kind == SyntaxKind.Number && Flexible(f)).ToList() is [var bare, ..]
         ? StandAt(bare.Span.End, "fixed64") : Stand(s.Span, $"fixed64({s.Text})");
 
     static IEnumerable<Syntax> Factors(Syntax s) => s is { Kind: SyntaxKind.Group, Nodes.Count: 1 } or { Kind: SyntaxKind.Binary, Operator: { Kind: TokenKind.Star } } or { Kind: SyntaxKind.Unary, Operator: { Kind: TokenKind.Minus } }
@@ -484,8 +495,9 @@ public sealed partial class Checker {
     // Look through operations whose result and operands share a number type, before folding any operand.
     enum Bare { Whole, Fraction, Typed }
 
-    static Bare Numbers(Syntax s) => s.Kind switch {
+    Bare Numbers(Syntax s) => s.Kind switch {
         SyntaxKind.Number => Lexer.DigitsOf(s.Text) < s.Text.Length ? Bare.Typed : s.Text.Contains('.') ? Bare.Fraction : Bare.Whole,
+        SyntaxKind.Name or SyntaxKind.Select => Known(s) is { } k ? k.Whole ? Bare.Whole : Bare.Fraction : Bare.Typed,
         SyntaxKind.Dotted => Bare.Whole,
         SyntaxKind.Invoke when s.Nodes.Count > 0 && (s.Nodes[0].Kind == SyntaxKind.Dotted || s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "bits" }) => Bare.Whole,
         SyntaxKind.Group when s.Nodes.Count > 1 => s.Nodes.Max(Numbers) == Bare.Typed ? Bare.Typed : Bare.Fraction,
@@ -498,9 +510,9 @@ public sealed partial class Checker {
     };
 
     /// <summary>Returns whether an untyped numeric expression contains a decimal literal.</summary>
-    static bool Divided(Syntax s) => s.Kind == SyntaxKind.Number ? Numbers(s) == Bare.Fraction : Numbers(s) == Bare.Fraction && s.Nodes.Any(Divided);
+    bool Divided(Syntax s) => Numbers(s) == Bare.Fraction && (IsNumber(s) || s.Nodes.Any(Divided));
 
-    static bool Flexible(Syntax s) => Numbers(s) != Bare.Typed;
+    bool Flexible(Syntax s) => Numbers(s) != Bare.Typed;
 
     /// <summary>Returns child expressions sharing the same numeric type, or null otherwise.</summary>
     static IEnumerable<Syntax>? Alike(Syntax s) => s.Kind switch {
@@ -703,6 +715,7 @@ public sealed partial class Checker {
             if (want is { IsBroken: true }) {
                 return UnknownValue;
             }
+            if (value.Type is Ty.Exact exact) return Used(s, exact, want);
             return name == HostHash || tables.ContainsKey(name) || wide.ContainsKey(name)
                 ? Bad("T011", s.Span, new($"Cannot use table `{name}` as a value") {
                     Help = $"Index an element, for example `{name}[0]`.",
@@ -837,7 +850,7 @@ public sealed partial class Checker {
 
     int passBodyAt;
 
-    Expr Selected(Syntax s) {
+    Expr Selected(Syntax s, Ty? want) {
         if (s.Nodes.Count == 0 || s.Token(TokenKind.Name) is not { } member) {
             return UnknownValue;
         }
@@ -854,7 +867,7 @@ public sealed partial class Checker {
             return ValueOf(type, name, member.Span, s.Span);
         }
         if (ModuleNamed(s.Nodes[0])) {
-            return Imported(s.Nodes[0].Text, s.Nodes[0].Span, Stand(s.Span, "0")) is { } face ? Exported(face, name, member.Span, s.Span) : UnknownValue;
+            return Imported(s.Nodes[0].Text, s.Nodes[0].Span, Stand(s.Span, "0")) is { } face ? Exported(face, name, member.Span, s, want) : UnknownValue;
         }
         var from = BindPlace(s.Nodes[0], null);
         return Member(from, name, member.Span, s.Span);
@@ -943,16 +956,18 @@ public sealed partial class Checker {
     }
 
     /// <summary>Resolves an exported constant from an imported module.</summary>
-    Expr Exported(Doors.Door face, string name, Span span, Span all) {
+    Expr Exported(Doors.Door face, string name, Span span, Syntax s, Ty? want) {
+        var all = s.Span;
         if (face.Constant(name) is { } c) {
             Noted(span, face.Module, name, null, Uses.Reads);
+            if (c.Type is Ty.Exact exact) return Used(s, exact, want);
             return c.Type is Ty.Table ? Bad("T011", all, new($"Cannot use table `{face.Module}.{name}` as a value") {
                     Help = $"Index an element, for example `{face.Module}.{name}[0]`.",
                 }, StandAt(all.End, "[0]"))
                 : where == Where.Shader && !unshown && !Fits(c.Type) ? Bad("E003", all, new($"Type `{c.Type}` is not supported in shaders") {
                     Note = "Shaders support `bool`, `i32`, `u32`, `float32`, and their vectors.",
-                    Help = $"Wrap it in `shown({Text(all)})`.",
-                }, Replace(all, $"shown({Text(all)})")) : Rebuilt(c.Type, new(c.Values));
+                    Help = $"Wrap it in `shown({s.Text})`.",
+                }, Replace(all, $"shown({s.Text})")) : Rebuilt(c.Type, new(c.Values));
         }
         if (name != "tick" && face.Function(name) is { } f) {
             return Bad("N008", all, new($"Expected a value, but `{face.Module}.{name}` is a function") {
@@ -1513,51 +1528,21 @@ public sealed partial class Checker {
         var type = want?.Pir is { IsInt: true } t ? t.Element.ToString() : "u64";
         var number = BareNumbers(s).First();
         return Bad("T039", s.Span, new($"`{what}` requires a concrete integer type") {
-            Help = $"Add a type suffix to an operand, for example `{number.Text}{type}`.",
-        }, StandAt(number.Span.End, type));
+            Help = number.Kind == SyntaxKind.Number ? $"Add a type suffix to an operand, for example `{number.Text}{type}`." : $"Give an operand a type, for example `{type}({number.Text})`.",
+        }, WithType(number, type));
     }
 
     /// <summary>Reports T001 when untyped integer division drops a remainder in a fixed-point or floating-point context.</summary>
     Expr? Inexact(Syntax s, PType expected) {
-        if (s is { Kind: SyntaxKind.Binary, Operator.Kind: TokenKind.Slash, Nodes: [var l, var r] } && Exactly(l) is { } a && Exactly(r) is { IsZero: false } b && !(a % b).IsZero) {
-            static bool Plain(Syntax x) => x.Kind == SyntaxKind.Number && !x.Text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
-            var cure = expected.Kind == Kind.Unit64 ? Stand(l.Span, $"fixed64({l.Text})") : Plain(l) ? StandAt(l.Span.End, ".0") : Plain(r) ? StandAt(r.Span.End, ".0") : Stand(l.Span, $"{(expected.IsFloat ? "float32" : "fixed64")}({l.Text})");
-            return Bad("T001", s.Span, new($"Expected `{expected}`, but {Quoted(s.Text, "this")} is integer division") {
-                Note = $"Integer division produces `{BigInteger.Divide(a, b)}` and drops the remainder `{a % b}`.",
-                Help = "For a fractional quotient, use a decimal operand and a type that holds both operands.",
-            }, cure);
-        }
-        foreach (var part in s.Nodes) {
-            if (Inexact(part, expected) is { } lost) return lost;
-        }
-        return null;
-    }
-
-    /// <summary>Evaluates an untyped integer constant expression at arbitrary precision, or returns null.</summary>
-    BigInteger? Exactly(Syntax s) {
-        switch (s.Kind) {
-            case SyntaxKind.Number when Numbers(s) == Bare.Whole:
-                return s.Text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? UInt128.TryParse(s.Text.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var h) ? h : null
-                    : s.Text.Length <= 40 && BigInteger.TryParse(s.Text, CultureInfo.InvariantCulture, out var n) ? n : null;
-            case SyntaxKind.Group when s.Nodes.Count == 1:
-                return Exactly(s.Nodes[0]);
-            case SyntaxKind.Unary when s.Nodes.Count == 1 && s.Operator is { Kind: TokenKind.Minus }:
-                return -Exactly(s.Nodes[0]);
-            case SyntaxKind.Binary when s.Nodes.Count == 2 && s.Operator is { } op && ArithOf(op.Kind) is { } arith && !s.Has("and") && !s.Has("or") && !Doubled(s) && Exactly(s.Nodes[0]) is { } a && Exactly(s.Nodes[1]) is { } b:
-                return arith switch {
-                    Arith.Add => a + b, Arith.Sub => a - b, Arith.Mul => a * b, Arith.And => a & b, Arith.Or => a | b, Arith.Xor => a ^ b,
-                    Arith.Div when !b.IsZero => BigInteger.Divide(a, b), Arith.Rem when !b.IsZero => BigInteger.Remainder(a, b),
-                    Arith.Shl when b >= 0 && b < 128 => a << (int)b, Arith.Shr when b >= 0 && b < 128 => a >> (int)b, _ => null,
-                };
-            case SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "bits" }:
-                return Call(s, Ty.I32) is Literal { Range.Low: var width } ? width : null;
-            case SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "min" or "max" or "abs" or "clamp" } name && Numbers(s) == Bare.Whole:
-                return (name.Text, ArgumentsOf(s).Select(x => x.Name is null ? Exactly(x.Value) : null).ToArray()) switch {
-                    ("min", [{ } x, { } y]) => BigInteger.Min(x, y), ("max", [{ } x, { } y]) => BigInteger.Max(x, y), ("abs", [{ } x]) => BigInteger.Abs(x),
-                    ("clamp", [{ } x, { } low, { } high]) when low <= high => BigInteger.Clamp(x, low, high), _ => null,
-                };
-            default: return null;
-        }
+        if (Lossy(s) is not { } lost) return null;
+        if (Known(lost) is { } k) return Used(lost, k, new Ty.Plain(expected));
+        var (l, r) = (lost.Nodes[0], lost.Nodes[1]);
+        var (a, b) = (Exactly(l)!.Value, Exactly(r)!.Value);
+        var cure = expected.Kind == Kind.Unit64 ? Stand(l.Span, $"fixed64({l.Text})") : IsDecimal(l) ? StandAt(l.Span.End, ".0") : IsDecimal(r) ? StandAt(r.Span.End, ".0") : Stand(l.Span, $"{(expected.IsFloat ? "float32" : "fixed64")}({l.Text})");
+        return Bad("T001", lost.Span, new($"Expected `{expected}`, but {Quoted(lost.Text, "this")} is integer division") {
+            Note = $"Integer division produces `{BigInteger.Divide(a, b)}` and drops the remainder `{a % b}`.",
+            Help = "For a fractional quotient, use a decimal operand and a type that holds both operands.",
+        }, cure);
     }
 
     /// <summary>Marks arithmetic subexpressions in comparisons and bounds checks for exact-width evaluation.</summary>

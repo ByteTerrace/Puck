@@ -280,7 +280,7 @@ public sealed partial class Checker {
             : "Cannot fit the inferred bounds of this calculation in 192 bits";
         if (statementStart is { } at && at <= part.Start && where != Where.Constant) {
             return Bad(code, part, new(code == "R017" ? $"Cannot prove that the formula is an exact `{type}` value"
-                : why == "a decimal in a formula has at most nine places" ? $"Decimal literal {Quoted(text, "here")} has more than 9 fractional digits"
+                : why == "a decimal in a formula has at most nine places" ? $"{(char.IsAsciiLetter(text[0]) ? "Constant" : "Decimal literal")} {Quoted(text, "here")} has more than 9 fractional digits"
                 : why == "this formula needs more than 192 bits" ? "Cannot fit the inferred bounds of this formula in 192 bits"
                 : why == "this quotient needs more than 192 bits" ? "Cannot fit the inferred bounds of this quotient in 192 bits"
                 : why == "this comparison needs more than 192 bits" ? "Cannot fit the operands of this exact comparison in 192 bits"
