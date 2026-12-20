@@ -62,8 +62,9 @@ off  size  field
              {u32 offset, u32 length, u32 count, u32 stride, bytes[length]}: the same bytes count times, each a stride after the last
 ```
 
-Each type record begins with `u8 kind` and three zero bytes (`LAY01` on truncation):
+Each type record begins with `u8 kind` and three zero bytes except for kind 26 (`LAY01` on truncation).
 - `1..14`: `bool u8 i8 u16 i16 u32 i32 u64 i64 fixed64 fixed32 snorm16 float16 float32` (no payload); `21`: `stream`; `22, 23`: `u128`, `i128`; `25`: `unit64`.
+- `26` bounded scalar has header `u8 26, u8 kind, u16 0`, followed by the inclusive low and high in the scalar's own little-endian representation. Use a whole or fixed kind. A vector names this record as its element to bound every lane. Bounds change the descriptor and its hash, leaving value sizes and alignment alone. Unrestricted scalars keep their original encoding. The compiler interface uses type form 11, the kind and lane count as in form 1, then the same two ends. They participate in the interface hash.
 - `16` `TxN`, `17` `[T; N]`, `19` `pool<T, N>`: `u32 element`, `u32 N`.
 - `18` struct: `u32 F`, `F` fields `{str key, str name, u32 type, u32 offset, u16 was_count, str was[]}`, `u16 retired_count, str retired[]`.
 - `20` `handle`: `str pool` (field path in this block).
@@ -101,6 +102,7 @@ Padding, gaps, free slots and unused occupancy bits are zero at tick boundaries.
 by matching each new instance and field to its old key, directly or through `was`.
 - Copy unchanged values even when moved. Additions keep defaults and seed streams. Record each dropped block or
   field path once in `Derive.Result.Dropped`. Removed fields must retire all keys (`LAY07`) except in `_world`.
+- Carry a range into any containing range. Narrowing requires an authored migration (`LAY08`).
 - Widen integers through 128 bits, preserving signedness or going unsigned to wider signed. Sign-extend `fixed32`
   to `fixed64`. Recurse through structs, equal-width vectors, nonshrinking arrays and pools (§3).
 - Between an integer and an enum or set, copy or widen the number. Between two enums or two sets also preserve
@@ -109,7 +111,7 @@ by matching each new instance and field to its old key, directly or through `was
 
 ## 8. Restore
 
-Check restored bytes before use (`LAY10`). A `bool` is 0 or 1, `fixed64` and `fixed32` exclude `MIN`, `unit64` admits every bit pattern and `snorm16` excludes
+Check every lane against its bounds before use at genesis, restore and migration (`LAY10`). Commands and sampled inputs must also fit, including during replay (`INP14`). A seat must accept the all-zero command. A `bool` is 0 or 1, `fixed64` and `fixed32` exclude `MIN`, `unit64` admits every bit pattern and `snorm16` excludes
 −32768. Enum fields accept every underlying number. Unused occupancy bits, free slots and padding (including
 inside live slots) must be zero. Live streams require odd `inc` and occupied slots require nonzero generation.
 The state word of a live stream may be zero. Only an unseeded default has two zero words.

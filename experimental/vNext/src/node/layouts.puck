@@ -14,12 +14,14 @@ export struct Layout {
   types: &[Type]       /// what it is made of, each before what holds it
   root: u32            /// itself among them, the last
   text: [u8]           /// its descriptor, which has to stay as long as this does
+  neutral: bool        // whether an absent command can be all zeros
   image: [u8]          // the parts of its default image that are not zero, and how many they are
   runs: u32
 }
 /// One of a layout's types.
 export struct Type {
   kind: Kind bytes: u32 align: u32
+  bounds: u32          // offset of the two inclusive ends, or zero
   depth: u32           // how many arrays and structs lie in one another here
   streams: bool        // whether one lies in it
   count: u32           // a vector's lanes, an array's elements or a struct's fields
@@ -59,6 +61,7 @@ export fn open(v: &Layout, types: &[Type], text: [u8]) -> Refusals.Why {
   let all = types[0..count] else { return Refusals.Why.layout_cut }
   v.types = all
   v.text = text
+  v.neutral = true
   for i in 0..count bound 4294967295 {
     let why = measured(v = &v, r = &r, i = i)
     if r.cut { return Refusals.Why.layout_cut }
@@ -112,7 +115,7 @@ fn field(r: &Reader.Cursor) -> Field {
 }
 
 fn pass_names(r: &Reader.Cursor) {
-  for i in 0..Reader.half(r = &r) bound 65535 { Reader.string(r = &r) }
+  for i in 0..Reader.half(r = &r) { Reader.string(r = &r) }
 }
 
 // Reads type i, and gives it its size and alignment by the state rule (spec/layout.md §2). Where the descriptor ends inside it, what
@@ -120,7 +123,27 @@ fn pass_names(r: &Reader.Cursor) {
 fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
   let types = v.types
   let one = &types[i] else { return Refusals.Why.type_index }
-  let kind = Reader.word(r = &r)
+  let tag = Reader.word(r = &r)
+  let bounded = tag & 255 == 26
+  let kind = if bounded then tag >> 8 else tag
+  one.bounds = 0
+  if bounded {
+    if (kind < 2 or kind > 11) and kind != 22 and kind != 23 and kind != 25 { return Refusals.Why.type_kind }
+    one.bounds = wrap(u32(length(v.text) - length(r.rest)))
+    let n = u64(width(kind = kind))
+    let low = Reader.skip(r = &r, count = n)
+    let high = Reader.skip(r = &r, count = n)
+    if r.cut { return Refusals.Why.layout_cut }
+    let signed = signed_number(kind = kind)
+    if not allowed(kind = Kind(kind), number = low) or not ordered(a = low, b = high, signed = signed) {
+      return Refusals.Why.type_kind
+    }
+    let zero = stack([u8; 16])
+    let z = zero[0..n] else { return Refusals.Why.type_size }
+    if not ordered(a = low, b = z, signed = signed) or not ordered(a = z, b = high, signed = signed) {
+      v.neutral = false
+    }
+  }
   one.kind = Kind(kind)
   one.depth = 0
   one.streams = one.kind == Kind.stream
@@ -157,7 +180,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     }
     if one.of >= i { return Refusals.Why.type_index }
     let of = &types[one.of] else { return Refusals.Why.type_index }
-    if u32(of.kind) < 2 or u32(of.kind) > 9 { return Refusals.Why.type_kind }
+    if of.bounds != 0 or u32(of.kind) < 2 or u32(of.kind) > 9 { return Refusals.Why.type_kind }
     one.bytes = of.bytes
     one.align = of.align
     return if form > 1 then Refusals.Why.layout_rest else Refusals.Why.none
@@ -199,13 +222,13 @@ struct Level { fields: Reader.Cursor key: [u8] type: u32 at: u32 left: u32 }
 struct Walk {
   types: [Type] text: [u8]
   levels: [Level; 17]
-  depth: u32
+  depth: u32 in 0..=16
   type: u32 at: u32    // the part it has come to
 }
 
 fn enter(w: &Walk, type: u32, at: u32) {
   let one = w.types[type] else { return }
-  let level = &w.levels[w.depth] else { return }
+  let level = &w.levels[w.depth]
   level.type = type
   level.at = at
   level.left = one.count
@@ -219,10 +242,11 @@ fn enter(w: &Walk, type: u32, at: u32) {
 fn advance(w: &Walk) -> bool {
   let types = w.types
   while true bound 4294967295 else { return false } {
-    let level = &w.levels[w.depth] else { return false }
+    let depth = w.depth
+    let level = &w.levels[depth]
     if level.left == 0 {
-      if w.depth == 0 { return false }
-      w.depth = wrap(w.depth - 1)
+      if depth == 0 { return false }
+      w.depth = depth - 1
       continue
     }
     level.left = wrap(level.left - 1)
@@ -242,14 +266,14 @@ fn advance(w: &Walk) -> bool {
       w.at = at
       return true
     }
-    w.depth = wrap(w.depth + 1)
+    w.depth = depth + 1 else { return false }
     enter(w = &w, type = type, at = at)
   }
   return false
 }
 
 /// Writes the default image over zeros. At a world's genesis it seeds the streams too, by the key of the `instance`;
-/// after an edit, where `world` is empty, a program does. False where the image has a stream.
+/// after an edit, where `world` is empty, a program does. Check the image before authored migration can read it.
 export fn defaults(v: &Layout, block: &[u8], world: [u8], instance: [u8]) -> bool {
   let r = stack(Reader.Cursor)
   Reader.open(r = &r, from = v.image)
@@ -277,20 +301,25 @@ export fn defaults(v: &Layout, block: &[u8], world: [u8], instance: [u8]) -> boo
     let text = stack([u8; 1104])
     let path = stack(Texts.Writer)
     path.to = text
-    for i in 0..min(w.depth, 16) + 1 {
+    for i in 0..=w.depth {
       if i > 0 { Texts.put(w = &path, text = "/") }
       Texts.put(w = &path, text = w.levels[i].key)
     }
     let whole = Texts.written(w = &path) else { return false }
     Programs.seed(out = stream, world = id, instance = instance, path = whole)
   }
-  return true
+  return length(world) != 0 or valid(v = &v, block = block, unseeded = true)
 }
 
 /// Whether a block holds a value of this type: no truth but 0 and 1, no least fixed number or axis, which have no
 /// opposite, no stream that steps by an even number, and zeros between its parts. An enum's may be any number, since
 /// one without a name is a value too.
 export fn holds(v: &Layout, block: [u8]) -> bool {
+  return valid(v = &v, block = block, unseeded = false)
+}
+
+fn valid(v: &Layout, block: [u8], unseeded: bool) -> bool {
+  if length(block) != u64(v.bytes) { return false }
   let types = v.types
   let w = stack(Walk)
   w.types = v.types
@@ -303,16 +332,40 @@ export fn holds(v: &Layout, block: [u8]) -> bool {
     covered = u64(w.at) + u64(one.bytes)
     let value = block[w.at..covered] else { return false }
     if not Views.blank(of = between) { return false }
+    if unseeded and one.kind == Kind.stream { continue }  // defaults already checked its zeros
     let vector = one.kind == Kind.vector
     let part = &types[if vector then one.of else w.type] else { return false }
     for lane in 0..(if vector then one.count else 1) bound 4 {
       let from = value[wrap(lane * part.bytes)..] else { return false }
       let number = from[0..part.bytes] else { return false }
       if not allowed(kind = part.kind, number = number) { return false }
+      if part.bounds != 0 {
+        let at = u64(part.bounds)
+        let low = v.text[at..at + length(number)] else { return false }
+        let high = v.text[at + length(number)..at + 2 * length(number)] else { return false }
+        let signed = signed_number(kind = u32(part.kind))
+        if not ordered(a = low, b = number, signed = signed) or not ordered(a = number, b = high, signed = signed) {
+          return false
+        }
+      }
     }
   }
   let rest = block[covered..v.bytes] else { return false }
   return Views.blank(of = rest)
+}
+
+fn signed_number(kind: u32) -> bool { return kind & 1 != 0 or kind == 10 }
+
+// Compare from the highest byte, flipping the sign bit for signed numbers.
+fn ordered(a: [u8], b: [u8], signed: bool) -> bool {
+  for i in 0..length(a) bound 16 {
+    let j = wrap(length(a) - 1 - i)
+    let sign: u8 = if signed and i == 0 then 128 else 0
+    let x = a[j] ^ sign else { return false }
+    let y = b[j] ^ sign else { return false }
+    if x != y { return x < y }
+  }
+  return true
 }
 
 fn allowed(kind: Kind, number: [u8]) -> bool {

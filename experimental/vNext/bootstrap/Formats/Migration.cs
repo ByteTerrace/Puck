@@ -78,6 +78,7 @@ public static class Arena {
         foreach (var b in plan.Blocks) {
             var d = layouts(b.Layout);
             Require.That(d.Size == b.Size, "PLN05", $"block '{b.Key}' at {b.Offset} (size {b.Size}) overlaps another, leaves the arena of {plan.ArenaSize} bytes, or is not 64-aligned; recompose the plan");
+            Restore.Check(d, d.Defaults, defaults: true);
             d.Defaults.CopyTo(arena, (int)b.Offset);
         }
         return arena;
@@ -105,6 +106,7 @@ public static class Arena {
                 SeedAt(arena, (int)(b.Offset + at), world, b.Key, path);
             }
         }
+        CheckRestore(plan, layouts, arena);
         return arena;
     }
 
@@ -193,6 +195,7 @@ public static class Arena {
                     break;
             }
         }
+        CheckRestore(next, layouts, arena);
         return arena;
     }
 
@@ -341,8 +344,7 @@ public static class Derive {
                 case (ArrayType { Element: EnumType or ScalarType } oa, ArrayType { Element: EnumType or ScalarType } na) when na.Count >= oa.Count && (oa.Element, na.Element) is not (ScalarType, ScalarType)
                     && Numbers(oa.Element, oAt, na.Element, nAt, oa.Count, path):
                     return;
-                case (VecType ov, VecType nv) when ov.Count == nv.Count && Widening(ov.Element, nv.Element) is { } w:
-                    ops.Add(new MigrationOp.Extend(w.Signed, (uint)oAt, (uint)nAt, (uint)ov.Count, w.From, w.To));
+                case (VecType ov, VecType nv) when ov.Count == nv.Count && Numbers(ov.Lane, oAt, nv.Lane, nAt, ov.Count, path):
                     return;
                 case (ArrayType oa, ArrayType na) when na.Count >= oa.Count: {
                     var (os, oal) = Measure.Of(oa.Element, rule);
@@ -395,6 +397,7 @@ public static class Derive {
         bool Numbers(LType o, int oAt, LType n, int nAt, int count, string path) {
             static Kind Whole(LType t) => t is EnumType e ? e.Whole : ((ScalarType)t).Kind;
             var (from, to) = (Whole(o), Whole(n));
+            if (n is ScalarType { Limits: { } limits } && !limits.Contains((o as ScalarType)?.Limits ?? Bounds.Full(from))) return false;
             var widens = Widening(from, to);
             if ((o is EnumType a && n is EnumType b && (!Renamed(a, b, path) || a.Set != b.Set)) || (from != to && widens is null)) {
                 return false;
