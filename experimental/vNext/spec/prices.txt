@@ -148,8 +148,8 @@ Vectors.mix3                 9.4
 Vectors.unit                 38.6
 Vectors.unit3                46.0
 Vectors.unit4                50.6
-Vectors.within               6.0
-Vectors.within3              7.7
+Vectors.within               4.9
+Vectors.within3              6.6
 Views.before                 11.1 + 1.1 each
 Views.blank                  4.6 + 0.6 each
 Views.clear                  0.9 + 0.6 each

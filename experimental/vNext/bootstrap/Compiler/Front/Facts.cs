@@ -7,7 +7,7 @@ namespace Puck.Compiler;
 /// A u64 that code has a name for: a variable, or the length of one that is a view; or, where <see cref="Leaf"/> is below zero, so many times a
 /// variable, as a loop over blocks counts. Without a variable it is nothing, which is zero.
 /// </summary>
-readonly record struct Term(Variable? Root, int Leaf);
+readonly record struct Term(Variable? Root, int Leaf, int Lane = -1);
 
 /// <summary>A place in memory as it is written: the name that it is reached by, so many bytes past it, and an index by a name with the size of its elements.</summary>
 readonly record struct Spot(Variable Root, int Leaf, BigInteger Past, Seq<(Term Of, int Stride)> By);
@@ -73,7 +73,19 @@ sealed partial class Flow {
     /// Whether the facts prove <c>a + k &lt;= b</c>: some chain from a to b adds up to k (Bellman and Ford's search, which ends after as many rounds as there are
     /// names). Where a round more would still better a sum, the facts contradict each other: no run comes here, and all holds.
     /// </summary>
-    public bool Proves(Term a, BigInteger k, Term b) {
+    public bool Proves(Term a, BigInteger k, Term b) => Most(a, b) is var (known, most) && (!known || most >= k);
+
+    /// <summary>Where one number less another lies by what is known of the two together, or null where nothing is.</summary>
+    public Range? Apart(Term a, Term b) {
+        if (a == b || !facts.Keys.Any(f => f.A == a || f.B == a) || !facts.Keys.Any(f => f.A == b || f.B == b)) {
+            return null;
+        }
+        var ((one, low), (two, high)) = (Most(b, a), Most(a, b));
+        return one && two ? new Range(low, -high) : Range.Nothing;
+    }
+
+    /// <summary>The greatest k for which <c>a + k &lt;= b</c>; or false, where the facts contradict each other.</summary>
+    (bool Known, BigInteger Most) Most(Term a, Term b) {
         var best = new Dictionary<Term, BigInteger> { [a] = 0 };
         var names = facts.Keys.SelectMany(f => new[] { f.A, f.B }).Append(a).Append(b).Where(t => t.Root is not null).Distinct().ToList();
         var steps = facts.Select(f => (f.Key.A, f.Key.B, f.Value)).ToList();
@@ -92,9 +104,9 @@ sealed partial class Flow {
                 }
             }
             if (!bettered) {
-                return best.TryGetValue(b, out var most) && most >= k;
+                return (true, best[b]);
             }
         }
-        return true;
+        return (false, 0);
     }
 }
