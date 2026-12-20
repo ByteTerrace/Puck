@@ -1,17 +1,17 @@
-/// SHA-384 (FIPS 180-4): `hash` for bytes that lie together, or `begin`, `update` and `finish` for those that come in
-/// pieces. What it hashes is public, so nothing here takes the same time whatever the bytes are.
+/// SHA-384 (FIPS 180-4): `hash` for a single view, or `begin`, `update`, and `finish` for chunks. Public inputs only
+/// (not constant-time).
 module Sha384
 import Views
 
-/// A hash being made.
+/// Incremental SHA-384 state.
 export struct Hash {
   words: [u64; 8]
-  length: u64          /// bytes taken so far
-  used: u32            /// bytes held back, fewer than a block
+  length: u64          /// total input bytes
+  used: u32            /// buffered bytes (< 128)
   held: [u8; 128]
 }
 
-// The first 64 bits of the fractional parts of the cube roots of the first 80 primes (FIPS 180-4 §4.2.3).
+// First 64 fractional bits of cube roots of the first 80 primes (FIPS 180-4, 4.2.3).
 const k: [u64; 80] = [
   0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc, 0x3956c25bf348b538,
   0x59f111f1b605d019, 0x923f82a4af194f9b, 0xab1c5ed5da6d8118, 0xd807aa98a3030242, 0x12835b0145706fbe,
@@ -31,13 +31,13 @@ const k: [u64; 80] = [
   0x431d67c49c100d4c, 0x4cc5d4becb3e42b6, 0x597f299cfc657e2a, 0x5fcb6fab3ad6faec, 0x6c44198c4a475817
 ]
 
-// The first 64 bits of the fractional parts of the square roots of the ninth to sixteenth primes (§5.3.4).
+// First 64 fractional bits of square roots of the 9th-16th primes (FIPS 180-4, 5.3.4).
 const initial: [u64; 8] = [
   0xcbbb9d5dc1059ed8, 0x629a292a367cd507, 0x9159015a3070dd17, 0x152fecd8f70e5939, 0x67332667ffc00b31,
   0x8eb44a8768581511, 0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4
 ]
 
-// Takes the whole blocks of 128 bytes that data begins with, and gives what is over.
+// Compresses complete 128-byte blocks of data into words and returns the tail (< 128 bytes).
 fn compress(words: &[u64; 8], data: [u8]) -> [u8] {
   let w = stack([u64; 80])
   var rest = data
@@ -84,14 +84,14 @@ fn compress(words: &[u64; 8], data: [u8]) -> [u8] {
   return rest
 }
 
-/// Makes `h` the hash of nothing yet.
+/// Initializes `h` for a new SHA-384 digest.
 export fn begin(h: &Hash) {
   for i in 0..8 { h.words[i] = initial[i] }
   h.length = 0
   h.used = 0
 }
 
-/// Adds the next bytes.
+/// Feeds `data` into `h`.
 export fn update(h: &Hash, data: [u8]) {
   h.length = wrap(h.length + length(data))
   var rest = data
@@ -111,7 +111,7 @@ export fn update(h: &Hash, data: [u8]) {
   h.used = u32(length(over))
 }
 
-/// Ends the hash: its name goes to `out`, and `h` is used up.
+/// Writes the 48-byte digest of `h` to `out`. Call `begin` before reusing `h`.
 export fn finish(h: &Hash, out: &[u8; 48]) {
   let bytes = h.length
   let used = h.used & 127
@@ -124,7 +124,7 @@ export fn finish(h: &Hash, out: &[u8; 48]) {
   for i in 0..6 { store(u64, out[i * 8..], bswap(h.words[i])) }
 }
 
-/// Hashes `data` into `out`.
+/// Computes the 48-byte SHA-384 digest of `data` into `out`.
 export fn hash(data: [u8], out: &[u8; 48]) {
   let h = stack(Hash)
   begin(h = &h)
