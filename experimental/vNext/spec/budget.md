@@ -12,7 +12,7 @@ budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
 | Item | Counts | Held by |
 |---|---|---|
 | `cpu` | §3's formula: swap overlap of arenas and present slots, `TickEnv`s, and 1 s of retained inputs | exact at compose (`BUD01`) |
-| `gpu` | what a frame program allocates | Nothing yet (§4) |
+| `gpu` | what a frame program allocates | exact at compose (`BUD02`, §4) |
 | `tick @ profile` | tick time target | The composer sums the time (§2). |
 | `frame @ profile` | frame time target | The composer counts CPU recording operations. |
 | `bake` | tiles in flight × tile bytes | Open: admit tiles in view order. |
