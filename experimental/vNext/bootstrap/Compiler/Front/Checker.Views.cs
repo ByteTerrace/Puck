@@ -108,6 +108,9 @@ public sealed partial class Checker {
 
     /// <summary>A value where an <c>else</c> stands after it: what reads, calls or may have no answer happens now, in the order it is written.</summary>
     Expr Settled(Expr e, Span span) {
+        if (e is Sampled { Place: not null }) {
+            return e;  // a match or a let goes on from its place
+        }
         if (e.Type is Ty.Maybe maybe) {
             if (failing is null) {
                 var fix = fallback is { } site ? Stand(Span.At(site.End), $" else {{ {Exit(site.Result)} }}") : Stand(span, Zero(maybe.Of));

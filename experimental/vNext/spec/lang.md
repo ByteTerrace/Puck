@@ -35,8 +35,13 @@ for geometry, bindings and storage.
   `blend = over` takes premultiplied colour, `blend = add` adds. Blended passes
   with depth test without writing depth. Draw opaque first, then far to near.
 - `shown(field)` accepts members and proved indices. Fixed lanes become
-  `float32`, booleans stay boolean, and integers and enum numbers through
-  32 bits become `i32` or `u32` by signedness. For distant coordinates
+  `float32`, booleans stay boolean, and integers and the numbers of sets through
+  32 bits become `i32` or `u32` by signedness. An enum stays an enum, and has the
+  name of the last tick: none lies between two. Ask it as a tick does, by
+  `shown(door) == .open` or `match shown(key[n].at) { shelf { } body(b) { } deck(d) { } }`.
+  What an arm takes out is read there and as `shown` gives it, `g.to` of a struct
+  as well. Of a `T?`, `if let b = shown(brick[n]) { }` does the same, and
+  `shown(glow) else 0.0` gives a number. For distant coordinates
   `shown(pos - eye)` subtracts matching `fixed64` scalars or vectors before
   float conversion. For reused slots compare `shown_before` and `shown_now`
   on the occupant id and skip interpolation if it changed.
@@ -301,7 +306,7 @@ A name may hold a value: `enum At { shelf deck(u8 in 0..4) go(Go) }`, a number, 
 bool, enum or a struct of them without arrays. Two values belong in a struct. Write
 `at = .deck(3)`. `==` compares the name and what it holds together. What a name holds is
 taken out in its arm, as a copy: `match at { shelf { } deck(d) { n = u32(d) } go { } }`.
-Shaders do not read such enums yet.
+A pass asks it by `match shown(at)` (§1).
 
 Where something outside gives the numbers, an enum has them, over a signed or
 unsigned integer of 8 through 64 bits: `enum Exit: u32 { good = 0 refused = 1 }`.

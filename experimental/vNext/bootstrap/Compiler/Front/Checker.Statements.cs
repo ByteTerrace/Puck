@@ -509,6 +509,9 @@ public sealed partial class Checker {
             Error("T026", valueNode!.Value.Span, $"a {place} must keep referring to the same place; use let", Replace(new Span(s.Span.Start, s.Span.Start + 3), "let"));
             value = UnknownValue;
         }
+        if (value is Sampled { Place: { } shownPlace } named) {
+            return NameShown(s, valueNode!.Value, named, shownPlace, mine);
+        }
         if (value is { Type: var none } && none == Ty.None) {
             Error("T022", valueNode!.Value.Span, "this call gives no value", Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
@@ -539,6 +542,27 @@ public sealed partial class Checker {
         }
         flow.Assign(variable);
         return value.Type.IsUnknown || variable.Type.IsUnknown ? null : Written(Whole(variable), value);
+    }
+
+    /// <summary><c>let at = shown(key.at)</c>, and <c>if let b = shown(brick[i])</c>: a name for a place, of what is there where that may be none.</summary>
+    Statement? NameShown(Syntax s, Syntax value, Sampled name, ShownPlace place, List<Variable> mine) {
+        if (s.Kind == SyntaxKind.Var || s.Token(TokenKind.Name, 1) is not { } n) {
+            Error("E007", value.Span, "an enum that is shown has one name, by let, and is asked by match", s.Kind == SyntaxKind.Var ? Replace(new Span(s.Span.Start, s.Span.Start + 3), "let") : Stand(value.Span, "0"));
+            return null;
+        }
+        var steps = new List<Statement>();
+        place = Steady(place, ahead ?? steps);
+        if (place.Type is Ty.Enum { Optional: true } perhaps) {
+            if (failing is null) {
+                Error("T032", value.Span, "this may be none; ask with 'if let', or put an else that leaves behind the let", StandAt(value.Span.End, $" else {{ return {Zero(current.Result)} }}"));
+                return null;
+            }
+            Fail(Present(name with { Indices = place.Indices }));
+            place = Inside(place, perhaps.Some);
+        }
+        mine.Add(NameFor(s.TextOf(n), n.Span, place));
+        // What is kept first goes before what is kept last, in one statement.
+        return steps.Count == 0 ? null : steps is [.. var before, Store last] && before.Count > 0 ? last with { Value = new Sequence(before.ToArray(), last.Value) } : steps[0];
     }
 
     /// <summary>A number has this value now, and is at most what that is.</summary>
@@ -790,14 +814,22 @@ public sealed partial class Checker {
             return Seq<Statement>.Empty;
         }
         var subject = Bind(s.Nodes[0], null);
-        var of = subject.Type as Ty.Enum;
+        // In a pass it stands where it is shown, and what a name holds is read there.
+        var place = (subject as Sampled)?.Place;
+        var of = (place?.Type ?? subject.Type) as Ty.Enum;
+        if (of is { Optional: true }) {
+            Error("T032", s.Nodes[0].Span, $"this is {of}, and may be none; ask with 'if let'", Stand(s.Span, ""));
+            return Seq<Statement>.Empty;
+        }
         if (!subject.Type.IsUnknown && of is not { Set: false }) {
             Error("T030", s.Nodes[0].Span, of is null ? $"match takes an enum, and this is {subject.Type}; tell its values apart with if" : $"match takes an enum, and {of} is a set, whose values join several names; test each with &", Stand(s.Span, ""));
             of = null;
         }
         var made = new List<Statement>();
         if (subject is not Read && of is not null) {
-            var held = new Variable("match", of, VariableKind.Local, s.Nodes[0].Span);
+            place = place is null ? null : Steady(place, made);
+            subject = place is null ? subject : ((Sampled)subject) with { Indices = place.Indices };
+            var held = new Variable("match", subject.Type, VariableKind.Local, s.Nodes[0].Span);
             made.Add(new Store(Whole(held), subject));
             subject = new Read(Whole(held));
         }
@@ -808,10 +840,12 @@ public sealed partial class Checker {
             Statement? first = null;
             if (arm.Child(SyntaxKind.Bindings)?.Token(TokenKind.Name) is { } named && Text(named.Span) is { Length: > 0 } text && text != "_") {
                 // Where what is asked is already refused, its name stands all the same, and nothing more is said of it.
-                holds = new Variable(text, value?.Of ?? Ty.Unknown, VariableKind.Local, named.Span);
-                Introduce(holds);
-                flow.Assign(holds);
-                first = value?.Of is { } of ? Written(Whole(holds), new Taken(of, subject, value)) : null;
+                holds = place is not null && value?.Of is not null ? NameFor(text, named.Span, Inside(place, value)) : new Variable(text, value?.Of ?? Ty.Unknown, VariableKind.Local, named.Span);
+                if (!shownAs.ContainsKey(holds)) {
+                    Introduce(holds);
+                    flow.Assign(holds);
+                }
+                first = place is null && value?.Of is { } of ? Written(Whole(holds), new Taken(of, subject, value)) : null;
             }
             var body = arm.Child(SyntaxKind.Block) is { } block ? Statements(block, result) : Seq<Statement>.Empty;
             if (holds is not null) {
@@ -857,7 +891,7 @@ public sealed partial class Checker {
             Arm(others[0]);
         }
         flow = after ?? before;
-        return made.Concat(of is null || arms.Count == 0 ? Seq<Statement>.Empty : Arms(subject, of, arms)).ToArray();
+        return made.Concat(of is null || arms.Count == 0 ? Seq<Statement>.Empty : Arms(subject, place is null ? of : (Ty.Enum)subject.Type, arms)).ToArray();
     }
 
     /// <summary>The names a match tries one after another. Past them it searches, which takes a step for each doubling and nests no deeper.</summary>

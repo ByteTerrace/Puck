@@ -109,11 +109,15 @@ public enum Moment { Between, Now, Before }
 /// Stored is the original scalar or vector. Type is the value after extraction. A fixed number lies between the last two ticks
 /// unless one of them is asked for; another value is what the last one left.</summary>
 public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, PType Stored, Ty Type, Span Span) : Expr(Type) {
+    /// <summary>Where it lies, for an enum: the number of its name is what is read, and a match goes on to what that holds.</summary>
+    public ShownPlace? Place { get; init; }
     /// <summary>The place taken from this one, in whole numbers before either is a float; null where there is none.</summary>
     public Sampled? Less { get; init; }
     public Moment At { get; init; }
     public override bool Eager => false;
 }
+/// <summary>A place in a state field as a shader reaches it, by its type: a part of a field, or what a name of an enum holds there.</summary>
+public sealed record ShownPlace(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, Ty Type, Moment At);
 /// <summary>What a shader computes over floats by the name that the source has for it.</summary>
 public sealed record Shading(Ty Type, string Name, Seq<Expr> Args) : Expr(Type) { public override bool Eager => Args.All(a => a.Eager); }
 public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result) { public override bool Eager => false; }
