@@ -51,18 +51,18 @@ fn times(a: u64, b: u64, n: u64, inverse: u64) -> u64 {
 
 // ---- primality testing
 
-// Below 4,759,123,141 use the first three bases (Jaeschke, 1993). Sinclair's seven (2011) cover all u64:
-// each composite on Feitsma's list of base-2 strong pseudoprimes fails at least one.
+// Bases found by search, not by a formula. The first three suffice below 4,759,123,141 (Jaeschke, 1993), Sinclair's
+// seven for all u64 (2011, miller-rabin.appspot.com). Feitsma listed every composite below 2^64 that passes Fermat's
+// test to base 2, so the other six have to catch only those on the list that also pass this one.
 const bases: [u64; 10] = [2, 7, 61, 2, 325, 9375, 28178, 450775, 9780504, 1795265022]
 const three_suffice: u64 = 4759123141
 
-// For odd n, accept a zero base mod n or test for 1 at the odd exponent or -1 before the final square
-// (Miller, 1976 and Rabin, 1980).
+// For odd n above every base used, test for 1 at the odd exponent or -1 before the final square (Miller, 1976 and
+// Rabin, 1980).
 fn passes(n: u64, base: u64, inverse: u64) -> bool {
   let one = wrap(0 - n) % max(n, 1)
   let minus_one = wrap(n - one)
   let b = wrap(u64((u128(base) << 64) % u128(max(n, 1))))
-  if b == 0 { return true }
   let power = wrap(n - 1)
   let twos = tzcnt(power)
   var x = one
