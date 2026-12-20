@@ -484,18 +484,19 @@ public sealed class Assembler {
     }
 
     // Zero xmm15 first to break cvtsi2sd's false dependency on upper lanes.
-    public void EstimateRoot(Gpr d, Gpr input, Xmm? scale = null, bool nearest = false, Gpr? low = null) {
+    public void EstimateRoot(Gpr d, Gpr input, Xmm? scale = null, bool nearest = false, Gpr? low = null, bool single = false) {
         const int x = (int)Xmm.X15;
+        var prefix = single ? 0xF3 : 0xF2;
         Zero(Xmm.X15);
-        Op(0xF2, true, 1, 0x2A, x, input);
-        if (scale is { } s) Op(0xF2, false, 1, 0x59, x, (Gpr)s);
+        Op(prefix, true, 1, 0x2A, x, input);
+        if (scale is { } s) Op(prefix, false, 1, 0x59, x, (Gpr)s);
         if (low is { } l) {
             Zero(Xmm.X14);
-            Op(0xF2, true, 1, 0x2A, (int)Xmm.X14, l);
-            Op(0xF2, false, 1, 0x58, x, (Gpr)Xmm.X14);
+            Op(prefix, true, 1, 0x2A, (int)Xmm.X14, l);
+            Op(prefix, false, 1, 0x58, x, (Gpr)Xmm.X14);
         }
-        Op(0xF2, false, 1, 0x51, x, (Gpr)x);
-        Op(0xF2, true, 1, nearest ? 0x2D : 0x2C, (int)d, (Gpr)x);
+        Op(prefix, false, 1, 0x51, x, (Gpr)x);
+        Op(prefix, true, 1, nearest ? 0x2D : 0x2C, (int)d, (Gpr)x);
     }
     public void Zero(Xmm d) => Op(0, false, 1, 0x57, (int)d, (Gpr)d);
     // ---- four u32 (SSE4.1 and SSSE3, two operands: the first is changed)

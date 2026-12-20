@@ -37,10 +37,13 @@ fn pcg3d_four(a: u32x4, b: u32x4, c: u32x4) -> u32x4 {
   return wrap(x + y * z)
 }
 
-/// Scales `draw` into `0..n`. Across all draws the bucket counts differ by at most one.
+/// Returns an integer from zero through `n - 1` from one random draw. Across all draws the bucket counts differ by at
+/// most one.
 export fn below(draw: u32, n: u32 in 1..) -> u32 in 0..n { return u32((u64(draw) * u64(n)) >> 32) }
 
 example {
+  let die = below(draw = 0x80000000, n = 6) + 1
+  die == 4
   below(draw = 0xFFFFFFFF, n = 7) == 6
   below(draw = 0, n = 7) == 0
 }
@@ -56,6 +59,11 @@ export fn between(draw: u32, low: i32, high: i32) -> i32 {
 every(draw: u32, low: i32, high: i32) {
   let n = between(draw = draw, low = low, high = high)
   n == low or (n > low and n < high)
+  // From the first draw to the last, the numbers go from low to high - 1 and skip none.
+  between(draw = 0, low = low, high = high) == low
+  between(draw = 0xFFFFFFFF, low = low, high = high) == (if high > low then wrap(high - 1) else low)
+  let next = between(draw = sat(draw + 1), low = low, high = high)
+  next == n or (next > n and next == wrap(n + 1))
 }
 
 example {

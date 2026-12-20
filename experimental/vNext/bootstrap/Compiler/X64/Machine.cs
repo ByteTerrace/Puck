@@ -618,6 +618,13 @@ public sealed partial class Selector {
                 });
                 break;
             }
+            case Unary { Op: UnaryOp.Isqrt, A.Type.Kind: Kind.U64 } u when !u.A.Type.IsVector && Bound(u.A).High is { Sign: >= 0 } high && high <= uint.MaxValue:
+                // PIR widens narrow roots to u64. Keep both bounds to elide the correction and final extension.
+                ranges[u.Result.Name] = new(0, Int.Isqrt((uint)high));
+                Add(new Operation(Code.Unary, [Define(u.Result)[0].Register], [One(u.A)]) {
+                    UnaryOp = u.Op, Kind = Kind.U64, From = high <= ushort.MaxValue ? Kind.U16 : Kind.U32,
+                });
+                break;
             case Unary { Op: UnaryOp.Sqrt, A.Type.Kind: Kind.U128 } u: {
                 var shortRoot = RangeOf(u.A).High <= long.MaxValue;
                 Add(new Operation(Code.Unary, [Define(u.Result)[0].Register], shortRoot ? [One(u.A)] : Of(u.A)) {

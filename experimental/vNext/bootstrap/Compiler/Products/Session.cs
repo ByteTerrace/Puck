@@ -43,6 +43,7 @@ public sealed class Session(Shelf? shelf = null) {
     readonly OrderedDictionary<Digest, ModuleProduct> built = [];
     /// <summary>Most recent product per module name, used for incremental reuse.</summary>
     readonly Dictionary<string, ModuleProduct> latest = new(StringComparer.Ordinal);
+    internal Func<Tree, IReadOnlyDictionary<string, ModuleInterface?>, Action<string, Reference>>? CheckedTree { get; init; }
     readonly Dictionary<Source, (Tree Tree, IReadOnlyList<Diagnostic> Errors)> parsed = [];
     readonly Dictionary<string, WorldProduct> running = new(StringComparer.Ordinal);
     /// <summary>True for standard sources alone. Mixed programs skip running standard-library examples.</summary>
@@ -179,7 +180,9 @@ public sealed class Session(Shelf? shelf = null) {
             faces.TryAdd(name, i.Face);
         }
         stages.Run("words", () => {
-            trees.ForEach(t => Words.Check(t, faces, words));
+            foreach (var tree in trees) {
+                Words.Check(tree, faces, words, CheckedTree?.Invoke(tree, faces));
+            }
             foreach (var p in products.Values) {
                 words.AddRange(p.Aside);
             }

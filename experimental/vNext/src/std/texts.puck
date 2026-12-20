@@ -1,13 +1,12 @@
-/// Byte-view parsing cursor and bounded writer.
+/// Reads bytes and writes text, decimal numbers and hexadecimal digits into a buffer.
 module Texts
 import Views
-
-const digits: [u8; 16] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
 
 /// Read cursor holding remaining unread bytes.
 export struct Cursor { rest: [u8] }
 
-/// Bounded byte writer. Start `used` at zero. Appends with `used > length(to)` do nothing. Overflow sets `full`.
+/// Writes into `to` and sets `full` when an append exceeds the remaining space. Start `used` at zero. Appends with
+/// `used > length(to)` do nothing.
 export struct Writer {
   to: &[u8]
   used: u64
@@ -78,8 +77,8 @@ every(n: u64, text: [u8]) {
   Views.equal(a = same, b = text)
 }
 
-/// Appends `text` using `Views.copy`'s overlap rule. If it won't fit, sets `w.full` without writing bytes. Does nothing
-/// if `w.used > length(w.to)`.
+/// Appends all of `text` to `w` or sets `w.full` without writing if it does not fit. The overlap rule of `Views.copy`
+/// applies. Does nothing if `w.used > length(w.to)`.
 export fn put(w: &Writer, text: [u8]) {
   let to = w.to
   let used = w.used
@@ -113,9 +112,18 @@ export fn put_number(w: &Writer, value: u64) {
   put(w = &w, text = text[first..])
 }
 
-/// Appends lowercase hex. On overflow, writes the pairs that fit and sets `w.full` without advancing `w.used`. Does
-/// nothing if `w.used > length(w.to)`.
+example {
+  let w = stack(Writer)
+  w.to = stack([u8; 20])
+  put_number(w = &w, value = 12345)
+  let text = written(w = &w) else { return }
+  Views.equal(a = text, b = "12345")
+}
+
+/// Appends `bytes` to `w` as pairs of lowercase hexadecimal digits. On overflow, writes the pairs that fit and sets
+/// `w.full` without advancing `w.used`. Does nothing if `w.used > length(w.to)`.
 export fn put_hex(w: &Writer, bytes: [u8]) {
+  let digits = "0123456789abcdef"
   let to = w.to
   let used = w.used
   var room = to[used..] else { return }
@@ -130,6 +138,21 @@ export fn put_hex(w: &Writer, bytes: [u8]) {
     room = room[2..]
   }
   w.used = used + length(bytes) * 2
+}
+
+every(b: u8) {
+  let bytes = stack([u8; 2])
+  bytes[0] = b
+  bytes[1] = ~b
+  let w = stack(Writer)
+  w.to = stack([u8; 4])
+  put_hex(w = &w, bytes = bytes)
+  let text = written(w = &w) else { return false }
+  length(text) == 4
+  for i in 0..4 {
+    let digit = (bytes[i / 2] >> (if i % 2 == 0 then 4 else 0)) & 15
+    text[i] == (if digit < 10 then '0' + digit else 'a' + (digit - 10))
+  }
 }
 
 /// Returns `w.to[0..w.used]`, or `none` if `w.full` is set or the slice is out of bounds.

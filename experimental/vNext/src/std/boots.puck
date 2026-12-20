@@ -1,13 +1,14 @@
-/// The stub passes the node a pointer to the header, world entries and switches (spec/abi.md §1). The record stays
-/// read-only until the node returns.
+/// Defines and validates the boot header, world entries and scheduled switches. The stub passes the node a pointer to
+/// the record (spec/abi.md §1). It stays read-only until the node returns.
 raw module Boots
 import Identities
 import Views
 
 /// Expected boot record version; nodes reject any other.
 export const version: u32 = 4
-/// Boot flag bits.
+/// Boot flag that enables recording of device seats.
 export const recording: u32 = 1
+/// Boot flag that lets the first world adopt composer plans.
 export const following: u32 = 2
 /// Boot record header.
 export struct Boot {

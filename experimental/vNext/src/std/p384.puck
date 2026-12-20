@@ -287,7 +287,8 @@ fn point(key: [u8; 97], out: &Point) -> bool {
 /// Returns `true` if `key` is a valid 97-byte SEC1 uncompressed point on P-384.
 export fn on_curve(key: [u8; 97]) -> bool { return point(key = key, out = stack(Point)) }
 
-/// Validates that `signature` has nonzero scalars below the curve order and s <= n / 2.
+/// Returns `Signature.outside` if either scalar is zero or at least the curve order. Otherwise returns `Signature.high`
+/// if the second scalar exceeds half the order, or `Signature.good`.
 export fn check_signature(signature: [u8; 96]) -> Signature {
   let r = stack([u64; 6])
   let s = stack([u64; 6])
