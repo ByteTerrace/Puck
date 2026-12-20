@@ -217,6 +217,6 @@ every(v: fixed64x2 in -1000000000..=1000000000) {
 
 /// Returns the counterclockwise angle of `v` from positive x in `0..1` turns for shaders, or `none` if `v` is zero.
 export fn of(v: float32x2) -> float32? {
-  if v.x == 0 and v.y == 0 { return none }
+  if all(v == 0) { return none }
   return fract(shade_angle(v))
 }

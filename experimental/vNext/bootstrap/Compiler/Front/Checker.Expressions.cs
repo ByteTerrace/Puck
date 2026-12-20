@@ -1072,8 +1072,7 @@ public sealed partial class Checker {
                 }, Stand(span, "x"));
             }
             var scalar = ((Ty.Plain)from.Type).Lane;
-            return from is MemoryRead vector ? vector.Viewed ? Through(scalar, Past(vector.At, lane * Measure.Of(scalar.InMemory(), LayoutRule.State).Size), vector.Only) : Remembered(scalar, Past(vector.At, lane * Measure.Of(scalar.InMemory(), LayoutRule.State).Size), span)
-                : Part(from, scalar, 0, 1, lane);
+            return from is MemoryRead vector ? LaneRead(vector, scalar, lane, span) : Part(from, scalar, 0, 1, lane);
         }
         if (from.Type == Ty.Host) {
             return Bad("N008", all, new($"Host entry `{name}` requires a call"), StandAt(all.End, "()"));
@@ -1639,8 +1638,8 @@ public sealed partial class Checker {
                     Help = "Compare their lengths and then their elements.",
                 }
                 : new($"Cannot compare `{a.Type}` values directly") {
-                    Help = a.Type.Pir is { IsVector: true } ? "Compare individual lanes." : "Compare individual members.",
-                }, a.Type.Pir is null ? Stand(s.Span, "false") : Stand(s.Span, $"{Wrap(l)}.x {s.TextOf(s.Operator!.Value)} {Wrap(r)}.x"));
+                    Help = a.Type.Pir is { IsVector: true } ? "Use `all(...)` if the comparison must hold in every lane, or `any(...)` if one lane is enough." : "Compare individual members.",
+                }, a.Type.Pir is null ? Stand(s.Span, "false") : Stand(s.Span, $"all({s.Text})"));
         }
         if (t.Kind is Kind.Bool or Kind.Ptr && cmp is not (Cmp.Eq or Cmp.Ne)) {
             return Bad("T007", s.Operator!.Value.Span, new($"Type `{a.Type}` has no ordering") {
@@ -2037,29 +2036,42 @@ public sealed partial class Checker {
             case Apply { Op: UnaryOp.Not } n:
                 Narrow(n.A, !truth);
                 break;
-            case Comparison c when c.A.Type.Scalar is { IsFloat: false }: {
-                var op = truth ? c.Op : c.Op switch { Cmp.Eq => Cmp.Ne, Cmp.Ne => Cmp.Eq, Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, _ => Cmp.Lt };
-                if (c.A.Type.Scalar.IsFixed) {
-                    NarrowExact(op, c.A, c.B);
-                    break;
-                }
-                Compare(op, c.A, c.B);
-                var (a, b) = (c.A.Range, c.B.Range);
-                if (a.IsEmpty || b.IsEmpty) {
-                    Refine(c.A, Range.Nothing);
-                    Refine(c.B, Range.Nothing);
-                    break;
-                }
-                var (low, high) = (Range.Any.Low, Range.Any.High);
-                switch (op) {
-                    case Cmp.Lt: Refine(c.A, new(low, b.High - 1)); Refine(c.B, new(a.Low + 1, high)); break;
-                    case Cmp.Le: Refine(c.A, new(low, b.High)); Refine(c.B, new(a.Low, high)); break;
-                    case Cmp.Gt: Refine(c.A, new(b.Low + 1, high)); Refine(c.B, new(low, a.High - 1)); break;
-                    case Cmp.Ge: Refine(c.A, new(b.Low, high)); Refine(c.B, new(low, a.High)); break;
-                    case Cmp.Eq: Refine(c.A, b); Refine(c.B, a); break;
-                    default: Exclude(c.A, b); Exclude(c.B, a); break;
+            case Sequence q when q.First.All(s => s is Store or Branch):  // Values kept for `all` and `any`.
+                Narrow(q.Then, truth);
+                break;
+            case Lanewise l:
+                Narrow(l.Each, truth);
+                // What holds in every lane is known of a vector as a whole.
+                if (l.All == truth && l.A.Type.Pir is { IsFloat: false }) {
+                    Compared(l.Op, l.A, l.B);
                 }
                 break;
+            case Comparison c when c.A.Type.Scalar is { IsFloat: false }:
+                Compared(c.Op, c.A, c.B);
+                break;
+        }
+
+        void Compared(Cmp op, Expr x, Expr y) {
+            op = truth ? op : op switch { Cmp.Eq => Cmp.Ne, Cmp.Ne => Cmp.Eq, Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, _ => Cmp.Lt };
+            if (x.Type.Pir!.IsFixed || y.Type.Pir!.IsFixed) {
+                NarrowExact(op, x, y);
+                return;
+            }
+            Compare(op, x, y);
+            var (a, b) = (x.Range, y.Range);
+            if (a.IsEmpty || b.IsEmpty) {
+                Refine(x, Range.Nothing);
+                Refine(y, Range.Nothing);
+                return;
+            }
+            var (low, high) = (Range.Any.Low, Range.Any.High);
+            switch (op) {
+                case Cmp.Lt: Refine(x, new(low, b.High - 1)); Refine(y, new(a.Low + 1, high)); break;
+                case Cmp.Le: Refine(x, new(low, b.High)); Refine(y, new(a.Low, high)); break;
+                case Cmp.Gt: Refine(x, new(b.Low + 1, high)); Refine(y, new(low, a.High - 1)); break;
+                case Cmp.Ge: Refine(x, new(b.Low, high)); Refine(y, new(low, a.High)); break;
+                case Cmp.Eq: Refine(x, b); Refine(y, a); break;
+                default: Exclude(x, b); Exclude(y, a); break;
             }
         }
     }

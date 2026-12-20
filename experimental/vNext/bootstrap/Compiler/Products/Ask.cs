@@ -82,7 +82,7 @@ public sealed partial class ReferencePages {
     /// <summary>Returns sentences of the language specification that show the built-in <paramref name="word"/> in code or as a link, with their lines.</summary>
     static List<string> Described(string word) {
         var told = new List<(bool Opens, string Text)>();
-        if (!Checker.Language.Contains(word) || Programs.Home() is not { } home) {
+        if (!Checker.Language.Contains(word) && !Checker.OverLanes.Contains(word) || Programs.Home() is not { } home) {
             return [];
         }
         var shown = new System.Text.RegularExpressions.Regex($@"`{word}(\([^`]*)?`|\[{word}s?\]");

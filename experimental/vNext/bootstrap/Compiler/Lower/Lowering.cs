@@ -599,6 +599,7 @@ public sealed partial class Lowering {
             Operate { Op: Arith.Add or Arith.Sub or Arith.Min or Arith.Max, Mode: Mode.Proved, Type.Pir.IsInt: true } o => Ready(o.A) && Ready(o.B),
             Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, Type.Pir.IsInt: true, A.Type.Pir.IsInt: true } c => Ready(c.A),
             Comparison c => Ready(c.A) && Ready(c.B),
+            Lanewise l => Ready(l.Each),
             Choose c => Ready(c.Condition) && Ready(c.A) && Ready(c.B),
             _ => false,
         };
@@ -726,6 +727,13 @@ public sealed partial class Lowering {
                     var all = Eval(c.A).Zip(Eval(c.B)).ToList().Select(x => Emit(v => new Compare(v, c.Op, x.First, x.Second), "t", PType.Bool)).ToList();
                     return [all.Aggregate((x, y) => Emit(v => new Binary(v, c.Op == Cmp.Eq ? Arith.And : Arith.Or, Mode.Proved, x, y), "t", PType.Bool))];
                 }
+                case Lanewise l:
+                    return Eval(l.Each);
+                // `a and all(b)` tests the lanes one after the other, like the comparisons written out.
+                case Logic { B: Lanewise { Each: Logic each } lanes } l when lanes.All == l.And:
+                    return Eval(new Logic(l.And, l with { B = lanes with { Each = each.A } }, each.B));
+                case Logic { B: Lanewise { Each: Comparison last } lanes } l when lanes.All == l.And:
+                    return Eval(l with { B = last });
                 case Logic l: {
                     var a = One(l.A);
                     if (Early(l.B)) {

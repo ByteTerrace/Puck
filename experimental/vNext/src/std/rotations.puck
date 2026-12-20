@@ -53,7 +53,7 @@ fn hamilton(a: unit64x4, b: unit64x4) -> unit64x4 {
 export fn join(a: unit64x4, b: unit64x4) -> unit64x4 {
   // Leave room for the rounding of both inputs and the product. One Newton step restores unit length.
   let q: unit64x4 in -1.125..=1.125 = hamilton(a = a, b = b) else { return (0, 0, 0, 1) }
-  return q * (1.5 - (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w) * 0.5)
+  return q * (1.5 - sum(q * q) * 0.5)
 }
 
 example {
@@ -133,8 +133,8 @@ export fn between(a: fixed64x3, b: fixed64x3) -> unit64x4? {
   let mid = Vectors.unit4(v = (u + v, 0)) else { return opposite(u = u) }
   let cross = hamilton(a = mid, b = (u, 0))
   let axis = Vectors.unit4(v = (cross.x, cross.y, cross.z, 0)) else { return opposite(u = u) }
-  let sum = u + v
-  let c = (mid.x * sum.x + mid.y * sum.y + mid.z * sum.z) * 0.5
+  let both = u + v
+  let c = sum((mid.x, mid.y, mid.z) * both) * 0.5
   let s = sqrt(max(1 - c * c, 0))
   return normalized(q = (axis.x * s, axis.y * s, axis.z * s, c))
 }

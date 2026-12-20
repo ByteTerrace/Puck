@@ -178,8 +178,9 @@ public static class FormulaLaws {
             Formula Any(int of, bool mixes = true) => Make(k, mixes && lanes > 1 && rng.Next(4) == 0 ? 1 : lanes, of);
             // Keep vector lane count when one operand broadcasts a scalar.
             Formula Two(Shape shape) => rng.Next(2) == 0 ? F(shape, k, lanes, Any(left, false), Any(rest - left)) : F(shape, k, lanes, Any(left), Any(rest - left, false));
-            switch (rng.Next(20)) {
+            switch (rng.Next(21)) {
                 case 17 or 18 or 19: return Twice(k, lanes);
+                case 20 when lanes == 1: return F(Shape.Sum, k, 1, Alone(k, rng.Next(2, 5), rest));
                 case 0 or 1 or 2: return Two(Shape.Add);
                 case 3 or 4: return Two(Shape.Sub);
                 case 16 when lanes == 1 && rng.Next(3) == 0: return F(Shape.Field, k, 1, Alone(k, 2, rest)) with { Text = One("x", "y") };
@@ -283,6 +284,11 @@ public static class FormulaLaws {
             if (rng.Next(6) == 0) {
                 var apart = F(Shape.Abs, k, 1, F(Shape.Sub, k, 1, Stored(k), Stored(k)));
                 return F(One(Shape.Less, Shape.AtMost), Kind.Bool, 1, rng.Next(2) == 0 ? [Stored(k), apart] : [apart, Stored(k)]);
+            }
+            if (rng.Next(5) == 0) {
+                var lanes = rng.Next(2, 5);
+                var other = Alone(k, rng.Next(3) == 0 ? 1 : lanes, Math.Max(1, size / 2));
+                return F(One(Shape.All, Shape.Any), Kind.Bool, 1, Alone(k, lanes, Math.Max(1, size / 2)), other) with { Text = One("<", "<=", ">", ">=") };
             }
             var (one, two) = (Alone(k, 1, Math.Max(1, size / 2)), Alone(k, 1, Math.Max(1, size / 2)));
             if (rng.Next(5) == 0) {
@@ -595,7 +601,7 @@ public static class FormulaLaws {
         _ => true,
     };
     /// <summary>Rejects constant lanes in conditionals and shapes from <c>Root</c> onward, including comparisons.</summary>
-    static bool Asked(Formula f) => !(f.Shape is Shape.If or >= Shape.Root && Enumerable.Range(0, f.Lanes).Any(f.Constant));
+    static bool Asked(Formula f) => f.Shape is Shape.All or Shape.Any ? !f.Of.Any(g => Enumerable.Range(0, g.Lanes).Any(g.Constant)) : !(f.Shape is Shape.If or >= Shape.Root && Enumerable.Range(0, f.Lanes).Any(f.Constant));
     static bool Square(Formula f) => f is { Shape: Shape.Mul, Of: [{ Shape: Shape.Name } x, { Shape: Shape.Name } y] } && x.Text == y.Text;
 
     /// <summary>Shrinks a failing function and its raw arguments while keeping the same failure category.</summary>

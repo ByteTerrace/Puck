@@ -26,7 +26,8 @@ uses stored endpoints. Clamping before or after one rounding gives the same resu
 ### Fixed formulas
 
 Each lane stays exact through sums, products, negation, `abs`, `min`,
-`max`, `clamp`, either branch of `if` and division by a constant.
+`max`, `clamp`, either branch of `if`, division by a constant and the `sum`
+of lanes.
 Decimal literals allow nine fractional digits. Intermediates including
 rounding must fit 192 bits at the finest shared step, using the largest
 magnitude the ranges permit, and the number 1 too for `floor` and `round`
@@ -75,7 +76,8 @@ by `unit64` is forbidden. Use k = 31 for `fixed32`,
 
 Guard `div`/`idiv` when the quotient could exceed 64 bits.
 Vectors apply arithmetic and conversions lane by lane, broadcasting
-scalar operands. Comparisons take scalars only.
+scalar operands. Comparisons take scalars, or vectors inside
+[`all` and `any`](lang.md#built-ins).
 
 ### Conversions
 
