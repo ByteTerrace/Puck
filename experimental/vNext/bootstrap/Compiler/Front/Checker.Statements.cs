@@ -772,6 +772,11 @@ public sealed partial class Checker {
             return null;
         }
         Ty? type = typed is { } t ? Type(t) : null;
+        if (typed is { } annotation && type is { IsUnknown: false } && type.Scalar?.IsInt != true) {
+            Error("T001", annotation.Span, $"a loop counter needs a whole number, but this declares {type}; omit the type to infer it from the bounds",
+                Replace(new Span(n.End, annotation.Span.End), ""));
+            return null;
+        }
         Expr first, end;
         if (type is null && Flexible(parts[0]) && Flexible(parts[1])) {
             type = EitherNegative(parts[0], parts[1]) ? Ty.I32 : Ty.U32;
