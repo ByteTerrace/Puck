@@ -41,9 +41,6 @@ internal enum Form { Number, Read, Add, Sub, Product, Neg, Abs, Min, Max, If, Ve
 internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = null, params Formula[] Parts) {
     public bool Constant => Op == Form.Number || Op == Form.Vector && Parts.All(p => p.Constant);
 
-    /// <summary>Whether it adds or multiplies, which nothing does before it is asked for.</summary>
-    public bool Counts => Op is Form.Add or Form.Sub or Form.Product || Parts.Any(p => p.Counts);
-
     public static Formula Number(BigInteger n, BigInteger d) =>
         new(Form.Number, n.IsZero ? new(1, 1) : Step.Of(BigInteger.Abs(n), d), Range.Exactly(n.Sign));
 
@@ -225,6 +222,15 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
             : Range.Arith(op, a.At(step), b.At(step));
         return new Formula(kind, step, bounds, null, a, b).Tight();
     }
+
+    /// <summary>The same without what a condition says of its names: each read may be all that its type holds.</summary>
+    public Formula Unasked() => Op switch {
+        Form.Number => this,
+        Form.Read => new(Form.Read, Unit, Leaf!.Type.Domain, Leaf),
+        Form.Neg or Form.Abs => A.Unasked().Unary(Op == Form.Abs),
+        Form.If or Form.Vector => Join(Leaf, [.. Parts.Select(p => p.Unasked())]),
+        _ => Binary(Op switch { Form.Add => Arith.Add, Form.Sub => Arith.Sub, Form.Product => Arith.Mul, Form.Min => Arith.Min, _ => Arith.Max }, A.Unasked(), B.Unasked()),
+    };
 
     public Formula Unary(bool abs) {
         if (Constant) return Pack([.. Numbers.Select(p => Number((abs ? BigInteger.Abs(p.Bounds.Low) : -p.Bounds.Low) * p.Unit.N, p.Unit.D))]);
