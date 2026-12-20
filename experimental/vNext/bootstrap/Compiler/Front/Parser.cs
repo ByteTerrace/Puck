@@ -106,11 +106,17 @@ public sealed class Parser {
     void Missing(string expected, string insert) {
         var tight = insert is ")" or "]" or "," or ":" or ">" or ".";
         var place = AfterPrevious;
-        Report("S001", Kind == TokenKind.End ? Span.At(place) : tokens[at].Span, $"expected {expected} but found {Found}", new Edit(Span.At(place), tight ? insert : " " + insert));
+        Report("S001", Kind == TokenKind.End ? Span.At(place) : tokens[at].Span, $"expected {expected} but found {Found}",
+            new Edit(Span.At(place), tight ? insert : " " + insert, StandIn: !(tight || insert is "(" or "[" or "{" or "}" or "=" or "->" or ";")));
     }
 
     bool Expect(TokenKind kind, string text) {
         if (Kind == kind) {
+            // What is no expression has numbers without a type: a rate, a bound, bytes of a budget.
+            if (kind == TokenKind.Number && source.Slice(tokens[at].Span) is var number && Lexer.DigitsOf(number) is var digits && digits < number.Length) {
+                var behind = new Span(tokens[at].Span.Start + digits, tokens[at].Span.End);
+                Report("L002", behind, $"this number has no type; '{number[digits..]}' goes", new Edit(behind, ""));
+            }
             Take();
             return true;
         }
@@ -1106,7 +1112,7 @@ public sealed class Parser {
             if (doubled) {
                 var word = Kind == TokenKind.Ampersand ? "and" : "or";
                 var both = Span.Between(tokens[at].Span, tokens[at + 1].Span);
-                Report("S007", both, $"write '{word}', not '{source.Slice(both)}'", new Edit(both, word));
+                Report("S007", both, $"write '{word}', not '{source.Slice(both)}'", new Edit(both, $" {word} ", StandIn: false));
                 Take();
             }
             if (p == Compares) {

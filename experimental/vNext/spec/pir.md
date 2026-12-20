@@ -50,7 +50,8 @@ fn @paint() -> (float32x4 @location(0)) effect gpu stage fragment push draw {
 }
 ```
 
-One instruction per line; values are `%name`, functions `@name`, comments `#` to end of line. The printer indents two
+One instruction per line; values are `%name`, functions `@name`, comments `#` to end of line. A name that the compiler made of a written one has a
+`'` in it, as `@f'float` and `@t'0`, which no source can write; a dot stands between a module and what it has. The printer indents two
 spaces per region depth with one blank line between top-level items; the parser accepts arbitrary whitespace. Integer
 literals are decimal; fixed and float literals print as the shortest text that round-trips to the exact raw
 value or bits; vectors write `(a, b)`.

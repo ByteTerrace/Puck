@@ -133,7 +133,7 @@ public sealed partial class Lowering {
         var b = new Body(this, f);
         foreach (var p in f.Parameters) {
             var leaves = p.Type.Leaves.ToList();
-            b.Set(p, [.. leaves.Select((t, i) => b.Parameter(leaves.Count == 1 ? p.Name : $"{p.Name}_{i}", t))]);
+            b.Set(p, [.. leaves.Select((t, i) => b.Parameter(leaves.Count == 1 ? p.Name : $"{p.Name}{FunctionSymbol.Made}{i}", t))]);
         }
         var results = f.Result.Leaves.ToArray();
         b.Run(f.Body);
@@ -244,11 +244,10 @@ public sealed partial class Lowering {
 
         /// <summary>Every leaf of a field (or, at -1, of the whole block) from memory.</summary>
         public Value[] LoadAll(LayoutDescriptor layout, int field, Ty type, Value at) => [.. type.Leaves.Select((t, i) =>
-            Emit(v => new Load(v, at, field < 0 ? RecordOffset(layout, i) : ModuleSymbol.OffsetOf(layout, field, i)), field < 0 ? layout.Root.Fields[i].Key : layout.Root.Fields[field].Key, t))];
+            Emit(v => new Load(v, at, field < 0 ? ModuleSymbol.LeafOffset(layout.Root, i, layout.Rule, out _) : ModuleSymbol.OffsetOf(layout, field, i)), field < 0 ? "given" : layout.Root.Fields[field].Key, t))];
 
         sealed record Evaluated(Ty Type, Value[] Values) : Expr(Type);
 
-        static int RecordOffset(LayoutDescriptor layout, int leaf) => ModuleSymbol.OffsetOf(layout, leaf, 0);
 
         public void StoreAll(LayoutDescriptor layout, int field, Value[] values, Value at) {
             for (var i = 0; i < values.Length; i++) {

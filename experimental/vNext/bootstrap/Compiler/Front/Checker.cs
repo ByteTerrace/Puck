@@ -16,11 +16,11 @@ public sealed partial class Checker {
     readonly Source source;
     bool examples;
     readonly ModuleSymbol module;
-    readonly IReadOnlyDictionary<string, ModuleInterface> imports;
+    /// <summary>The other modules: nothing else here knows any.</summary>
+    readonly Doors doors;
     /// <summary>The modules these sources have that did not check: an import of one is left unsaid, since its own errors are told.</summary>
     readonly IReadOnlyCollection<string> broken;
     /// <summary>Every module and interface these sources have, imported here or not: what a missing import may have meant.</summary>
-    readonly IReadOnlyCollection<string> known;
     const string HostHash = "host_interface_hash";
     static readonly Table HostHashTable = new(HostHash, PType.Of(Kind.U8), HostTable.InterfaceHash.Bytes.ToArray().Select(b => (UInt128)b).ToArray());
     readonly Dictionary<string, (string What, Span Span)> declared = new(StringComparer.Ordinal) {
@@ -47,11 +47,10 @@ public sealed partial class Checker {
     /// module (one that implements a platform interface, spec/abi.md §2).</summary>
     bool reachesOs;
 
-    Checker(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous, IReadOnlyDictionary<string, bool>? interfaces, IReadOnlyCollection<string>? broken, IReadOnlyCollection<string>? known) {
+    Checker(Syntax syntax, Diagnostics diagnostics, Doors doors, LayoutDescriptor? previous, IReadOnlyDictionary<string, bool>? interfaces, IReadOnlyCollection<string>? broken) {
         this.diagnostics = diagnostics;
-        this.imports = imports;
+        this.doors = doors;
         this.broken = broken ?? [];
-        this.known = known ?? [.. imports.Keys];
         source = syntax.Tree.Source;
         module = new ModuleSymbol(NameOf(syntax, 1) ?? "Main", syntax) { Previous = previous };
         current = new FunctionSymbol("", syntax);
@@ -74,10 +73,6 @@ public sealed partial class Checker {
         reachesOs = platform || native || syntax.Child(SyntaxKind.Entry) is not null;
     }
 
-    /// <summary>The imported modules as they were checked: a shader takes their functions' code in, so what they use matters to it.</summary>
-    IReadOnlyDictionary<string, ModuleSymbol> code = new Dictionary<string, ModuleSymbol>();
-    HashSet<string> declaredInterfaces = [];
-
     /// <summary>
     /// Checks a module. <paramref name="previous"/> is the state layout <c>old</c> names; without one, what
     /// <c>migrate</c> reads of it has no known type and goes unchecked, and the module cannot be built.
@@ -87,16 +82,17 @@ public sealed partial class Checker {
     /// <param name="broken">The modules these sources have that did not check.</param>
     /// <param name="known">The names of every module and interface these sources have.</param>
     /// <param name="examples">Whether its examples are functions of it too: never in what a product is made of.</param>
-    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, IReadOnlyDictionary<string, ModuleSymbol>? code = null) {
-        var c = new Checker(syntax, diagnostics, imports, previous, interfaces, broken, known) { examples = examples, code = code ?? new Dictionary<string, ModuleSymbol>(), declaredInterfaces = interfaces?.Keys.ToHashSet(StringComparer.Ordinal) ?? [] };
+    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false) {
+        var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys]), previous, interfaces, broken) { examples = examples };
         c.Module();
         c.module.References = c.Owned();
+        c.module.Asked = c.doors.Asked;
         return c.module;
     }
 
     /// <summary>The functions an interface declares, their heads read as those of a module's exports are.</summary>
     public static IReadOnlyList<FunctionSymbol> Heads(Syntax syntax, Diagnostics diagnostics) {
-        var c = new Checker(syntax, diagnostics, new Dictionary<string, ModuleInterface>(), null, null, null, null);
+        var c = new Checker(syntax, diagnostics, new Doors(new Dictionary<string, ModuleInterface>(), []), null, null, null);
         foreach (var s in syntax.All(SyntaxKind.InterfaceFunction)) {
             if (s.Declared is { } n && c.Declare(s.TextOf(n), "a function", n.Span)) {
                 var f = new FunctionSymbol(s.TextOf(n), s) { Exported = true };
@@ -238,8 +234,8 @@ public sealed partial class Checker {
                 Error("N002", s.Span, $"an input already brings in '{s.TextOf(n)}'; remove the import", Replace(s.Span, ""));
                 break;
             case SyntaxKind.Import when Name(1) is { } n:
-                if (Declare(s.TextOf(n), "an import", n.Span) && !imports.ContainsKey(s.TextOf(n)) && !broken.Contains(s.TextOf(n))) {
-                    var near = Nearest.To(s.TextOf(n), known.Where(k => k != module.Name && !declared.ContainsKey(k)));
+                if (Declare(s.TextOf(n), "an import", n.Span) && doors.To(s.TextOf(n)) is null && !broken.Contains(s.TextOf(n))) {
+                    var near = doors.Near(s.TextOf(n), k => k != module.Name && !declared.ContainsKey(k));
                     Error("N004", n.Span, $"no module is named '{s.TextOf(n)}'", near is null ? Stand(s.Span, "") : Replace(n.Span, near));
                 }
                 module.Imports.Add(s.TextOf(n));
@@ -564,34 +560,38 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         }
     }
 
+    /// <summary>Whether its own text imports a module of this name.</summary>
+    bool IsImport(string name) => module.Imports.Contains(name);
+
     /// <summary>
     /// The interface <paramref name="name"/> imports, or null with the reason told: it is no module, or one this module does
     /// not import. One that did not check says nothing, since its own errors are told.
     /// </summary>
-    ModuleInterface? Imported(string name, Span span, Edit instead) {
-        if (imports.TryGetValue(name, out var face)) {
-            return face;
+    Doors.Door? Imported(string name, Span span, Edit instead) {
+        if (doors.To(name) is { } door) {
+            return door;
         }
         if (broken.Contains(name) && ImportsOf(module.Syntax).Any(i => i.Name == name)) {
             return null;
         }
-        if (known.Contains(name) && name != module.Name && !declared.ContainsKey(name)) {
+        if (doors.Has(name) && name != module.Name && !declared.ContainsKey(name)) {
             var header = module.Syntax.Has("implements") ? module.Syntax.Token(TokenKind.Name, 3) : module.Syntax.Token(TokenKind.Name, 1);
             Error("N001", span, $"'{name}' is a module this one does not import", Insert(header?.End ?? module.Syntax.Span.Start, $"\nimport {name}"));
             return null;
         }
-        var near = Nearest.To(name, imports.Keys);
+        var near = doors.NearImport(name);
         Error("N001", span, $"nothing this module imports is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? instead : Replace(span, near));
         return null;
     }
 
     /// <summary>What a module does not export, with what its exports are near to.</summary>
-    Expr NotExported(ModuleInterface face, string name, Span span, string what, Edit instead) {
-        var near = Nearest.To(name, face.Names.Where(n => n != "tick" && !n.EndsWith(FunctionSymbol.Float, StringComparison.Ordinal)));
+    Expr NotExported(Doors.Door face, string name, Span span, string what, Edit instead) {
+        var near = Nearest.To(name, face.Names);
         return Bad("N010", span, $"module '{face.Module}' exports no {what} '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? instead : Replace(span, near));
     }
 
-    static bool Floats(Syntax function) => function.Child(SyntaxKind.Parameters)?.Text.Contains("float32", StringComparison.Ordinal) == true;
+    static bool Floats(Syntax function) => function.Child(SyntaxKind.Parameters) is { } p
+        && Enumerable.Range(p.First, p.End - p.First).Select(p.Tree.TokenAt).Any(t => t.Kind == TokenKind.Name && p.Tree.Source.Text.AsSpan(t.Start, t.Length) is "float32" or "float32x2" or "float32x3" or "float32x4");
 
     /// <summary>Reads a function's parameters and result, and adds it to the module.</summary>
     void Header(FunctionSymbol f) {
@@ -741,7 +741,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
             var versioned = f.Has("version") ? f.Token(TokenKind.String, renamed ? 1 : 0) : null;
             externals.Add(symbol.Name, new ExternalSymbol(symbol.Name, convention, library, renamed ? first?.Value ?? symbol.Name : symbol.Name,
                 versioned?.Value, symbol.Parameters.Select(p => p.Type).ToArray(), symbol.Result,
-                variadic is not null, Effect.Node, n.Span) { Names = variadic is not null || symbol.Names is not { } names ? null : library is null ? names.Prepend("at").ToArray() : names });
+                variadic is not null, Effect.Node, n.Span) { OutsideGpu = "foreign code", Names = variadic is not null || symbol.Names is not { } names ? null : library is null ? names.Prepend("at").ToArray() : names });
         }
     }
 
@@ -823,15 +823,15 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
 
     /// <summary>A module's name as the type of an input or a parameter: an instance of it that is asked.</summary>
     Ty Asked(Syntax s) {
-        if (imports.GetValueOrDefault(s.Text) is not { } face) {
-            var near = Nearest.To(s.Text, known.Where(k => k != module.Name));
+        if (doors.To(s.Text) is not { } face) {
+            var near = doors.Near(s.Text, k => k != module.Name);
             if (!broken.Contains(s.Text)) {
                 Error("N004", s.Span, $"no module is named '{s.Text}'" + (near is null ? "; an input is a struct that a seat gives or a module to ask" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "u32") : Replace(s.Span, near));
             }
             return Ty.Unknown;
         }
         Noted(s.Span, s.Text, "", null, Uses.Types);
-        if (face.Type("State") is null && !face.Exports.Any(e => e.Parameters.FirstOrDefault() == new Ty.Owner(s.Text))) {
+        if (!face.IsOwner) {
             Error("T036", s.Span, $"'{s.Text}' has nothing to ask: it exports neither its state nor a function that takes &State", Stand(s.Span, "u32"));
             return Ty.Unknown;
         }
@@ -868,8 +868,6 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         return ownState = new Ty.Record("State", members, "");
     }
 
-    readonly Dictionary<Bounds, int> openEnds = new(ReferenceEqualityComparer.Instance);
-
     Ty Type(Syntax s) {
         if (s.Kind == SyntaxKind.RangedType && s.Nodes is [var baseType, ..]) {
             var type = Type(baseType);
@@ -902,9 +900,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
                 Error("R015", s.Span, "this range contains no numbers", open is { } dots && limits.Low == limits.High + 1 ? Insert(dots.End, "=") : Stand(s.Span, baseType.Text));
                 return Ty.Unknown;
             }
-            var ranged = p with { Limits = limits };
-            if (p.Type.IsFixed && open is { } at && high < lane.Domain.High) openEnds[limits] = at.End;
-            return ranged;
+            return p with { Limits = limits };
         }
         if (Viewed(s, false) is { } view) {
             return view;
@@ -1086,7 +1082,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
             return;
         }
         var kinds = element.Leaves.SelectMany(l => Enumerable.Repeat(l.Element, l.Lanes));
-        wide.Add(name, new Wide(element, kinds.Select((k, i) => new Table($"{name}.{i}", k, values.Select(v => v[i]).ToArray())).ToArray()));
+        wide.Add(name, new Wide(element, kinds.Select((k, i) => new Table($"{name}{FunctionSymbol.Made}{i}", k, values.Select(v => v[i]).ToArray())).ToArray()));
         foreach (var c in wide[name].Columns) {
             module.Tables.Add(c);
         }
@@ -1165,7 +1161,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
 
     /// <summary>The table of an import that an expression names.</summary>
     (Ty Element, InterfaceConstant Table, string Name)? Others(Syntax s) =>
-        s.Kind == SyntaxKind.Select && s.Nodes is [{ Kind: SyntaxKind.Name } left] && s.Token(TokenKind.Name) is { } n && imports.TryGetValue(left.Text, out var face) && face.Constant(s.TextOf(n)) is { Type: Ty.Table type } c
+        s.Kind == SyntaxKind.Select && s.Nodes is [{ Kind: SyntaxKind.Name } left] && s.Token(TokenKind.Name) is { } n && IsImport(left.Text) && doors.To(left.Text) is { } face && face.Constant(s.TextOf(n)) is { Type: Ty.Table type } c
             ? (type.Element, c, $"{left.Text}.{c.Name}") : null;
 
     /// <summary>The zero of a type as the source writes it: what a fix puts where any value will do.</summary>
@@ -1331,7 +1327,8 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
             changed = false;
             foreach (var f in module.Functions) {
                 foreach (var (callee, span) in f.Calls) {
-                    if (!f.Effect.HasFlag(callee.Effect)) {
+                    // Node code stays node code, whatever it calls.
+                    if (f.Node is null && !f.Effect.HasFlag(callee.Effect)) {
                         f.Effect |= callee.Effect;
                         f.Node ??= callee.Node;
                         changed = true;
@@ -1342,7 +1339,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
                     }
                 }
                 foreach (var (callee, span) in f.OutsideCalls) {
-                    if (f.OutsideGpu is null && Outside(callee) is { } type) {
+                    if (f.OutsideGpu is null && callee.OutsideGpu is { } type) {
                         f.OutsideGpu = (span, type);
                         changed = true;
                     }
@@ -1361,11 +1358,11 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         }
         foreach (var f in module.Passes.SelectMany(p => new[] { p.Vertex, p.Fragment }).OfType<FunctionSymbol>()) {
             foreach (var (callee, span) in f.Calls.Where(c => !Effect.Gpu.HasFlag(c.Callee.Effect) || c.Callee.OutsideGpu is not null)) {
-                var why = callee.Node ?? (callee.OutsideGpu is { } o ? $"it uses {o.Type}, which no shader has" : "it uses CPU memory");
+                var why = callee.Node ?? (callee.OutsideGpu is { } o ? NoShader(o.Type) : "it uses CPU memory");
                 Error("E003", span, $"a shader cannot call '{callee.Name}': {why}", Stand(span, Zero(callee.Result)));
             }
-            foreach (var (callee, span) in f.OutsideCalls.Where(c => !Effect.Gpu.HasFlag(c.Callee.Effect) || Outside(c.Callee) is not null)) {
-                var why = callee.Effect == Effect.Node ? "it is node code" : callee.Effect.HasFlag(Effect.Sim) ? "it reads memory" : $"it uses {Outside(callee)}, which no shader has";
+            foreach (var (callee, span) in f.OutsideCalls.Where(c => !Effect.Gpu.HasFlag(c.Callee.Effect) || c.Callee.OutsideGpu is not null)) {
+                var why = callee.Effect == Effect.Node ? "it is node code" : callee.Effect.HasFlag(Effect.Sim) ? "it reads memory" : NoShader(callee.OutsideGpu!);
                 Error("E003", span, $"a shader cannot call '{callee.Name}': {why}", Stand(span, Zero(callee.Result)));
             }
         }
@@ -1374,10 +1371,10 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
             var calls = f.Calls.Where(c => c.Callee.Effect.HasFlag(Effect.Gpu) && c.Callee.Node is null).Select(c => (c.Callee.Name, c.Callee.Result, c.Span))
                 .Concat(f.OutsideCalls.Where(c => c.Callee.Effect == Effect.Gpu).Select(c => (c.Callee.Name, c.Callee.Result, c.Span))).ToList();
             foreach (var (name, result, span) in calls) {
-                Error("E003", span, $"call '{name}' from a shader; '{f.Name}' cannot run there because {f.Node ?? "it reads memory"}", Stand(span, Zero(result)));
+                Error("E003", span, $"call {FunctionSymbol.Said(name)} from a shader; {FunctionSymbol.Said(f.Name)} cannot run there because {f.Node ?? "it reads memory"}", Stand(span, result == Ty.None ? "" : Zero(result)));
             }
             if (calls.Count == 0 && f.Shades is { } own) {
-                Error("E003", own.Span, $"move '{own.Name}' on floats to a shader; '{f.Name}' cannot run there because {f.Node ?? "it reads memory"}", Stand(own.Span, "0"));
+                Error("E003", own.Span, $"move '{own.Name}' on floats to a shader; {FunctionSymbol.Said(f.Name)} cannot run there because {f.Node ?? "it reads memory"}", Stand(own.Span, "0"));
             }
         }
         Recursion();
@@ -1386,9 +1383,7 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         }
     }
 
-    /// <summary>What an imported function uses that no shader has, null where that is nothing or its module did not check.</summary>
-    string? Outside(ExternalSymbol callee) => callee.Library is not { } from ? "foreign code" : declaredInterfaces.Contains(from) ? "what each implementation brings"
-        : code.TryGetValue(from, out var m) ? m.Functions.FirstOrDefault(f => f.Name == callee.Symbol)?.OutsideGpu?.Type : null;
+    static string NoShader(string used) => $"it uses {used}, which no shader has{(used.StartsWith("fixed64", StringComparison.Ordinal) ? "; a decimal is one, unless the function takes or gives a float32 or the name it goes to is one" : "")}";
 
     /// <summary>Recursion has no static stack bound, so a call that closes a cycle is refused.</summary>
     void Recursion() {

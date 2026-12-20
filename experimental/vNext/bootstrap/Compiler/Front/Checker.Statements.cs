@@ -45,13 +45,13 @@ public sealed partial class Checker {
 
     /// <summary>A migrate assigns value fields once and may write elements in place (spec/lang.md §6).</summary>
     void Migrate(Syntax s) {
+        if (module.Previous is { } previous && module.State is { } state && previous.Root == state.Root) {
+            module.Spent = new Diagnostic("F004", source, s.Span, "this migrate is done: the state that runs already has this layout; remove it", [Replace(s.Span, "")]);
+            return;
+        }
         var f = new FunctionSymbol("migrate", s) { Effect = Effect.Sim };
         module.Migrate = f;
         if (s.Child(SyntaxKind.Block) is not { } b) {
-            return;
-        }
-        if (module.Previous is { } previous && module.State is { } state && previous.Root == state.Root) {
-            Error("F004", s.Span, "this migrate never runs: the state that runs already has this layout; remove it", Replace(s.Span, ""));
             return;
         }
         Code(f, b, Where.Migrate);
@@ -86,8 +86,8 @@ public sealed partial class Checker {
             return Carry(type, kept.Some.Of!, read);
         }
         if (to is Ty.Plain p) {
-            if (type.Pir == p.Type) return type.Domain.Within(p.Domain) ? read : p.Clamp(read);
-            if (p.Limits is not null) return p.Clamp(Carry(type, p.Bare, read));
+            if (type.Pir == p.Type) return type.Domain.Within(p.Domain) ? read : $"clamp({read})";
+            if (p.Limits is not null) return $"clamp({Carry(type, p.Bare, read)})";
         }
         if (Same(type, to)) {
             return read;
@@ -181,7 +181,6 @@ public sealed partial class Checker {
     void Code(FunctionSymbol f, Syntax block, Where place) {
         var (savedWhere, savedCurrent, savedFlow) = (where, current, flow);
         (where, current, flow) = (place, f, new Flow());
-        floats = place == Where.Function && InFloats(f);
         foreach (var p in f.Parameters) {
             Introduce(p);
         }
@@ -207,7 +206,6 @@ public sealed partial class Checker {
             Retire(p);
         }
         last = flow;
-        floats = false;
         (where, current, flow) = (savedWhere, savedCurrent, savedFlow);
     }
 
@@ -245,7 +243,7 @@ public sealed partial class Checker {
             var first = list.Count;
             if (showing) {
                 if (source.Position(s.Span.Start).Line == previous) {
-                    Error("X001", s.Span, "each statement of an example starts on its own line", Insert(s.Span.Start, "\n  "));
+                    Error("X001", s.Span, "each statement of an example starts on its own line", new Edit(Span.At(s.Span.Start), "\n  ", StandIn: false));
                 }
                 previous = source.Position(s.Span.End).Line;
                 list.Add(Report(ExampleReport.Line, Line(s)));
@@ -339,7 +337,9 @@ public sealed partial class Checker {
                 Error("X001", s.Operator!.Value.Span, every ? "an every stands directly after the function it is of, before an example" : "an example stands directly after the function it is of", Stand(s.Span, ""));
                 continue;
             }
-            var f = new FunctionSymbol(s.TextOf(n) + (every ? FunctionSymbol.Every : FunctionSymbol.Example), s) { Node = "it writes an example report" };
+            // Of two functions with one name each has its own, and so has what stands behind it.
+            var mine = module.Functions.FirstOrDefault(x => x.Syntax == items[of])?.Name ?? s.TextOf(n);
+            var f = new FunctionSymbol(mine + (every ? FunctionSymbol.Every : FunctionSymbol.Example), s) { Node = "it writes an example report" };
             if (every) {
                 Header(f);
                 foreach (var (p, at) in f.Parameters.Select((p, at) => (p, at)).Where(x => !x.p.Type.IsUnknown && !Edges.Makes(x.p.Type)).ToList()) {
@@ -1141,19 +1141,30 @@ public sealed partial class Checker {
     }
 
     /// <summary>The parameter, or its length, that this function's result ends at.</summary>
-    Expr EndOf(ResultEnd end) => current.Parameters[end.Parameter] is var p && end.Length ? new Read(new Place(p, 1, 1, -1, Ty.U64)) : new Read(Whole(p));
+    Expr EndOf(ResultEnd end) => ReadPlace(current.Parameters[end.Parameter] is var p && end.Length ? new Place(p, 1, 1, -1, Ty.U64) : Whole(p));
 
     /// <summary>Whether what another function promises of its answer is what this one does: the same end, or one before it.</summary>
     bool Passes((int More, Expr End) known) => Proves(known.End, current.End!.Value.More - known.More, EndOf(current.End.Value));
 
-    /// <summary>Asks that what a function gives lies before the end that it says.</summary>
-    bool Ends(Expr value, Span span) {
-        if (current.End is not { } end || Proves(value, end.More, EndOf(end))) {
-            return true;
+    /// <summary>The constant end has already been checked. A parameter can
+    /// supply the other end only where there is at least one value to give.</summary>
+    Expr AtEnd(Expr value, Ty result, Syntax node) {
+        if (value.Type.IsUnknown || current.End is not { } end) return value;
+        var stop = EndOf(end);
+        if (Proves(value, end.More, stop)) return value;
+        var low = result.Domain.Low;
+        var room = Proves(Number(low), end.More, stop);
+        if (room && ShortClamp(Ungroup(node))) {
+            var high = end.More == 0 ? stop : new Operate(Ty.U64, Arith.Sub, Mode.Proved, stop, Number(1)) {
+                Range = new(low, stop.Range.High - 1),
+            };
+            return new Operate(Ty.U64, Arith.Min, Mode.Proved, value, high) { Range = Range.Arith(Arith.Min, value.Range, high.Range) };
         }
         var name = current.Parameters[end.Parameter].Name;
-        Error("R015", span, $"this is not proved to lie {(end.More > 0 ? "before" : "at or before")} {(end.Length ? $"length({name})" : name)}, which '{current.Name}' says of its result; ask with an if first", Stand(span, "0"));
-        return false;
+        var last = (end.Length ? $"length({name})" : name) + (end.More == 0 ? "" : " - 1");
+        var advice = room ? "use clamp(...) or guard the return with if and else" : "the range may be empty, guard the return with if and else first";
+        return Bad("R015", node.Span, $"this result is not proved to fit (proved: {value.Range.Low} to {value.Range.High}, promised: {low} to {last}) — {advice}",
+            room ? Stand(node.Span, $"clamp({node.Text})") : current.Result is Ty.Maybe ? Stand(node.Span, "none") : Stand(ResultNode(current.Syntax)!.Value.Span, "u64"));
     }
 
     Statement? Give(Syntax s, Ty result) {
@@ -1177,7 +1188,8 @@ public sealed partial class Checker {
                     return null;
                 }
                 var given = Coerce(answer is null or { Type: Ty.Maybe } ? Bind(node, maybe.Of) : answer, maybe.Of, node.Span);
-                if (given.Type.IsUnknown || !Ends(given, node.Span)) {
+                given = AtEnd(given, maybe.Of, node);
+                if (given.Type.IsUnknown) {
                     return null;
                 }
                 var gives = new Leave(new Build(maybe, maybe.Of is Ty.View ? new[] { given } : [given, Constant(Ty.Bool, 1)]));
@@ -1190,11 +1202,12 @@ public sealed partial class Checker {
             }
             value = Bind(node, result);
             value = value.Type == Ty.None ? Bad("T022", node.Span, "this call gives no value", Stand(node.Span, Zero(result))) : Coerce(value, result, node.Span);
+            value = AtEnd(value, result, node);
         } else if (result != Ty.None && !result.IsUnknown) {
             Error("A007", s.Span, $"'{current.Name}' gives {result}, and this return gives nothing", StandAt(s.Span.End, " " + Zero(result)));
         }
         flow.Dead = true;
-        if (value is { Type.IsUnknown: true } || value is not null && !Ends(value, s.Nodes[^1].Span)) {
+        if (value is { Type.IsUnknown: true }) {
             return null;
         }
         var leave = new Leave(value);
@@ -1281,7 +1294,7 @@ public sealed partial class Checker {
         }
         passBodyAt = s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End;
         Settings(s, pass);
-        (where, current, floats) = (Where.Shader, new FunctionSymbol(pass.Name, s), true);
+        (where, current) = (Where.Shader, new FunctionSymbol(pass.Name, s));
         foreach (var d in s.All(SyntaxKind.Draw)) {
             int Count(int nth, string what) => d.Nodes.Count > nth && Whole(d.Nodes[nth], what) is { } n ? (int)Math.Min(n, int.MaxValue) : 1;
             (pass.Draw, pass.Instances) = (Count(0, "what draw takes"), Count(1, "how many instances"));
@@ -1292,7 +1305,7 @@ public sealed partial class Checker {
         Required(s, SyntaxKind.Draw, "draw", " draw 3 ");
         Stage(s, SyntaxKind.Vertex, "position", "(0, 0, 0, 1)", f => pass.Vertex = f, pass);
         Stage(s, SyntaxKind.Fragment, "color0", "(1, 1, 1, 1)", f => pass.Fragment = f, pass);
-        (where, floats) = (Where.Constant, false);
+        where = Where.Constant;
     }
 
     void Required(Syntax pass, SyntaxKind kind, string what, string text) {
@@ -1357,7 +1370,7 @@ public sealed partial class Checker {
                 Error("T018", place.Span, "a fragment's position says only how near it is, and nothing asks that in a pass without depth: graphics(screen, depth)", Stand(place.Span, "position"));
             }
         }
-        var f = new FunctionSymbol($"{symbol.Name}_{word}", s) {
+        var f = new FunctionSymbol($"{symbol.Name}{FunctionSymbol.Made}{word}", s) {
             Effect = Effect.Gpu, Result = kind == SyntaxKind.Fragment ? symbol.Placed ? new Ty.Record(Given, [("color0", Position), ("position", Position)]) : Position : symbol.Between.Count == 0 ? Position : new Ty.Record(Given, [("position", Position), .. symbol.Between.Select(v => (v.Name, v.Type))]),
         };
         set(f);

@@ -8,7 +8,7 @@ namespace Puck.Compiler;
 public static class Program {
     const string Usage = """
         puckc run <path>... [--fresh] [--ticks n] play one world, watching edits, or print its state after n headless ticks
-        puckc check <path>... [--fix] [--json]    read and check the sources, run their examples and try each every; --fix applies each fix that keeps your code
+        puckc check <path>... [--fix] [--json]    check the sources, run examples and try each every. --fix applies only edits that preserve meaning
         puckc convert <path>...                   write each old form of the language in the sources as it is now
         puckc format <path>... [--check]          write the sources in their one form, or name those that are not in it
         puckc ask <name> [<path>... [--and <path>...]...]
