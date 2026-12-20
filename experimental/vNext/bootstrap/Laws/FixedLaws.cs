@@ -18,7 +18,7 @@ public static class FixedLaws {
             var line = raw.Split('#')[0].Trim();
             if (line.Length == 0) continue;
             var eq = line.LastIndexOf(" = ", StringComparison.Ordinal);
-            Assert.True(eq > 0, $"{Path.GetFileName(file)}:{lineNo} has no ' = '");
+            Assert.True(eq > 0, $"{Path.GetFileName(file)}:{lineNo}: missing ' = ' separator");
             var lhs = line[..eq].Split(' ', StringSplitOptions.RemoveEmptyEntries);
             var rhs = line[(eq + 3)..].Trim();
             string actual;
@@ -30,7 +30,7 @@ public static class FixedLaws {
             if (actual != rhs) throw new LawFailure($"{Path.GetFileName(file)}:{lineNo} '{line[..eq]}' gives {actual}, the vector says {rhs}");
             cases++;
         }
-        Assert.True(cases > 0, $"{file} holds no case");
+        Assert.True(cases > 0, $"{file} contains no test cases");
     }
 
     static Kind FT(string s) => s switch {

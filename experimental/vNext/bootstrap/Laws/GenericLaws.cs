@@ -8,9 +8,15 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 /// <summary>
-/// Random functions for several types, each against the same written by hand for every type: the same types are refused, and the others come to
-/// the same code, so to the same bits for every input, also from another module. What such a function asks of a number's bits is put to big integers.
+/// Checks generic functions against monomorphic equivalents written out for each type in the constraint.
 /// </summary>
+/// <remarks>
+/// Generator: <see cref="Maker"/> builds random generic functions over <c>whole</c>, <c>unsigned</c>, <c>fraction</c>,
+/// or type subsets; <see cref="Bits"/> generates edge-weighted unsigned inputs. Judge: <see cref="By"/> expands each
+/// function per type and checks identical refused-type sets, PIR output, and cross-module image digests for types under
+/// 128 bits; <see cref="Counts"/> uses <see cref="BigInteger"/>. Excludes 128-bit cross-module calls, structs, enums,
+/// views as type parameters, and <c>float32</c> under range constraints.
+/// </remarks>
 static partial class GenericLaws {
     static readonly Kind[] Whole = [Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128, Kind.U8, Kind.U16, Kind.U32, Kind.U64, Kind.U128];
     static readonly Kind[] Unsigned = [.. Whole.Where(k => !PType.Of(k).IsSigned)], Fraction = [Kind.Fixed64, Kind.Unit64, Kind.Float32];
@@ -18,7 +24,7 @@ static partial class GenericLaws {
     [GeneratedRegex(@"\b(?:(unsigned|signed|wide|unit|bits)\(T\)|T)(x2)?(?!\w)")]
     private static partial Regex Types();
 
-    /// <summary>A text with T as a type by its name; null where the type has not what the text asks for.</summary>
+    /// <summary>Substitutes <c>T</c> and type helpers with concrete names for <paramref name="k"/>, or returns null if <paramref name="k"/> lacks a helper.</summary>
     static string? By(Kind k, string text) {
         var (t, missing) = (PType.Of(k), false);
         var by = Types().Replace(text, m => {
@@ -35,7 +41,7 @@ static partial class GenericLaws {
         return missing ? null : by;
     }
 
-    /// <summary>A function with T: what stands before and after its name, what it is for, and how it is called: with names, or with bare numbers that get their type from the others or from the place of the result.</summary>
+    /// <summary>Generated generic function signature, body, constraint group, candidate kinds, and call arguments.</summary>
     sealed record Body(string Takes, string Does, string Group, Kind[] Kinds, (string Name, string Type, string Given)[] Parameters) {
         public string Print(string name) => $"fn {name}({Takes}) -> T where T in {Group} {Does}";
         public string? Print(string name, Kind k) => By(k, $"fn {name}({Takes}) -> T {Does}");
@@ -46,7 +52,7 @@ static partial class GenericLaws {
         string Leaf() => whole ? One("a", "a", "b", "b", "0", "1", "3", "T(k)", "T(bits(T))", $"{rng.Next(300)}") : One("a", "a", "b", "v.x", "v.y", "0", "1", "0.5", "0.1");
         string Truth(int size) => $"{One("a", "b", Make(size))} {One("<", "<=", "==", ">")} {Make(size)}";
 
-        /// <summary>An expression of type T. It may not fit some of the types, which is as much asked as what does.</summary>
+        /// <summary>Generates an expression of type <c>T</c>; it may fail type-checking for some types in the group.</summary>
         public string Make(int size) {
             if (size <= 0) {
                 return Leaf();
@@ -65,7 +71,7 @@ static partial class GenericLaws {
         }
 
         public Body Make() {
-            // The first thing that is made is a small one which the other may call: for all the types of the group, so that what calls it is right for as many.
+            // Helper g must type-check for every type in the group so caller failures isolate f.
             var (group, kinds) = !whole ? ("fraction", Fraction) : rng.Next(3) switch { 0 => ("whole", Whole), 1 => ("unsigned", Unsigned), _ => Some() };
             var ranged = whole || rng.Next(2) == 0;
             var b = !ranged ? "T" : whole ? One("T in 1..", "T in 1..", "T in 1..=100") : "T in 1..";
@@ -81,7 +87,7 @@ static partial class GenericLaws {
                 2 => $"{{ if {Truth(1)} {{ return {Make(1)} }} return {gives} }}",
                 _ => $"{{ return {gives} }}",
             };
-            // A range proves nothing of a float, so a group has none for what asks for one.
+            // Range constraints prove nothing for float32, so drop float32 when ranged is true.
             return new(parts.Takes, does, group, [.. kinds.Where(k => !ranged || k != Kind.Float32)], [.. parts.Parameters]);
 
             (string, Kind[]) Some() {
@@ -94,7 +100,7 @@ static partial class GenericLaws {
     static (Body, string G, Func<Kind, string?> By) Made(Random rng) {
         var whole = rng.Next(3) != 0;
         var body = new Maker(rng, whole).Make();
-        // Right for every type there is, and called with the bare word that the caller's T says.
+        // Valid for every type in the group; called using the caller's type parameter T.
         var g = whole ? "fn g(a: T, k: u32) -> T where T in whole { return a ^ T(bits(T) & 127 & k & 7) }" : "fn g(a: T, k: u32) -> T where T in fraction { return a * 0.5 }";
         return (body, g, k => By(k, g[..g.IndexOf(" where", StringComparison.Ordinal)] + g[g.IndexOf(" {", StringComparison.Ordinal)..]));
     }
@@ -103,7 +109,7 @@ static partial class GenericLaws {
 
     static string Code(Compiled c) => string.Concat(c.Modules.Values.Single().Pir!.Functions.OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => Printer.Print(new Module("M", Seq<PushBlock>.Empty, new[] { f }))));
 
-    /// <summary>The types that each refusal names.</summary>
+    /// <summary>Returns the type names reported as failing in <paramref name="c"/>.</summary>
     static HashSet<string> Refused(Compiled c, Body body) => [.. c.All.SelectMany(d => d.Message.For is { All: false } of ? of.Types : body.Kinds.Select(k => k.Name))];
 
     public static void Check(Random rng, int seed, int functions) {
@@ -126,11 +132,11 @@ static partial class GenericLaws {
                 var called = FrontLaws.Compile($"raw module M\n{fit}{Called(body, "f", k)}\n");
                 Same(called.Succeeded, $"called for {k.Name}: {string.Join('\n', called.Diagnostics)}");
                 var (a, b) = (Code(called).Replace($"@f'{k.Name}", "@f", StringComparison.Ordinal).Replace($"@g'{k.Name}", "@g", StringComparison.Ordinal), Code(hand[k]!));
-                // By hand g stands in the module whether it is called or not.
+                // Monomorphic module retains g even when unused; strip it before comparing PIR.
                 b = a.Contains("@g(", StringComparison.Ordinal) ? b : string.Concat(hand[k]!.Modules.Values.Single().Pir!.Functions.Where(f => f.Name != "g").OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => Printer.Print(new Module("M", Seq<PushBlock>.Empty, new[] { f }))));
                 Same(a == b, $"for {k.Name} it comes to other code than by hand:\n{a}\n{b}");
                 same++;
-                // Called from another module, the copy makes the same image as a function by hand does. Nothing of 128 bits crosses by hand.
+                // Cross-module generic instantiations must match monomorphic image digests; 128-bit types cannot cross module boundaries.
                 if (PType.Of(k).Width < 128) {
                     Digest Image(string one, string two) {
                         var c = FrontLaws.Compile($"module K\nexport {one}\nexport {two}\nmodule M\nimport K\nexport {Called(body, "K.f", k)}\n");
@@ -142,7 +148,7 @@ static partial class GenericLaws {
                 }
             }
         }
-        Console.WriteLine($"front/formulas: {functions} functions with T, the same as {same} by hand, {crossed} of them from another module, and {refused} refused alike");
+        Console.WriteLine($"front/formulas: {functions} generic functions matched {same} monomorphic expansions ({crossed} cross-module) and {refused} rejected types");
     }
 
     static readonly (string Name, Func<BigInteger, int, BigInteger> Right)[] Counts = [
@@ -161,7 +167,7 @@ static partial class GenericLaws {
         return low;
     }
 
-    /// <summary>The counts of bits and the whole root, for each unsigned type: as machine code, in the interpreter, and for a constant.</summary>
+    /// <summary>Checks <c>popcount</c>, <c>lzcnt</c>, <c>tzcnt</c>, and <c>isqrt</c> across all unsigned types in native code, interpreter, and constant folding.</summary>
     public static void Bits(Random rng, int seed) {
         var (text, known) = (new StringBuilder("raw module Counts\n"), new List<(string Name, Kind Kind, BigInteger N)>());
         foreach (var (name, _) in Counts) {
@@ -169,14 +175,14 @@ static partial class GenericLaws {
             foreach (var k in Unsigned) {
                 var n = Any(PType.Of(k).Width);
                 known.Add((name, k, n));
-                // What calls it takes a u128 in two parts, and no answer is longer than 64 bits.
+                // Pass u128 as two 64-bit halves; all four operations return values that fit in 64 bits.
                 text.Append($"fn {name}_{k.Name}(high: u64, low: u64) -> u64 {{ let x: {k.Name} = {(k == Kind.U128 ? "(u128(high) << 64) | u128(low)" : $"wrap({k.Name}(low))")} return wrap(u64({name}_of(x = x))) }}\n");
                 text.Append($"const {name}_{k.Name}_known: {k.Name} = {name}_of(x = {k.Name}({n}))\nfn {name}_{k.Name}_folded() -> u64 {{ return wrap(u64({name}_{k.Name}_known)) }}\n");
                 text.Append($"fn {name}_{k.Name}_bare() -> u64 {{ return wrap(u64({name}({k.Name}({n})))) }}\n");
             }
         }
         var made = FrontLaws.Compile($"{text}");
-        Assert.True(made.Succeeded, $"the counts check: {string.Join('\n', made.Diagnostics)}");
+        Assert.True(made.Succeeded, $"Counts module failed to compile:\n{string.Join('\n', made.Diagnostics)}");
         var product = made.Modules["Counts"];
         string[] roots = [.. known.SelectMany(k => new[] { $"{k.Name}_{k.Kind.Name}", $"{k.Name}_{k.Kind.Name}_folded", $"{k.Name}_{k.Kind.Name}_bare" })];
         using var native = Native.Load(Compiler.Inliner.Run(product.Pir!, roots), roots);
@@ -187,15 +193,15 @@ static partial class GenericLaws {
                 var n = Any(width);
                 var (high, low) = ((ulong)(n >> 64), (ulong)(n & ulong.MaxValue));
                 var (want, code, read) = (right(n, width), (ulong)native.Call(entry, (long)high, (long)low), believed.Call(entry, [high], [low])[0][0]);
-                Assert.True(code == want && read == want, $"seed {seed}: {name} of the {k.Name} {n} is {want}; the code gives {code}, the interpreter {read}");
+                Assert.True(code == want && read == want, $"seed {seed}: {name}({k.Name} {n}) expected {want}, got native {code} and interpreter {read}");
             }
             var of = known.First(x => x.Name == name && x.Kind == k).N;
             foreach (var way in new[] { "folded", "bare" }) {
-                Assert.True((ulong)native.Call($"{entry}_{way}") == right(of, width), $"seed {seed}: {name} of the {k.Name} {of} is {right(of, width)}; the constant is {(ulong)native.Call($"{entry}_{way}")}");
+                Assert.True((ulong)native.Call($"{entry}_{way}") == right(of, width), $"seed {seed}: {way} {name}({k.Name} {of}) expected {right(of, width)}, got {(ulong)native.Call($"{entry}_{way}")}");
             }
         }
 
-        // Each power of two and each square, with what lies one beside it, and any number of any length.
+        // Sample powers of two, squares and neighbors, maximum values, and random bit widths.
         BigInteger Any(int width) {
             var bits = rng.Next(width + 1);
             var of = (((BigInteger)rng.NextInt64() << 63) | rng.NextInt64()) << 2 | rng.Next(4);

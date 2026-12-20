@@ -87,7 +87,7 @@ public static partial class FrontLaws {
 
         """;
 
-    // A module of types and constants, and one that uses them: spec/lang.md §10.
+    // Cross-module types, constants, and functions (spec/lang.md §10).
     const string Kinds = """
         module Main
         import Kinds
@@ -252,30 +252,30 @@ public static partial class FrontLaws {
         ("W006", Lift, "  budget { cpu 64 KiB, gpu 1 MiB }\n", ""), ("W007", Lift, "64 KiB", "64 kilobytes"),
         ("T034", Stub, "module Math\n", "module Math\nfn f(a: u64x4, b: u64x4) -> u64x4 { return wrap(a * (b >> 32)) }\n"), ("T034", Stub, "module Math\n", "module Math\nfn f(a: u64x4) -> u64x4 { return ~a }\n"),
         ("T034", Lift, "height = clamp", "let four = (u64(1), 2, 3, 4) let most = max(four, (4, 3, 2, 1)) height = clamp"),
-        // Views must give exactly the named code.
-        // what is no fact
+        // View diagnostics must report only the expected code.
+        // Unprovable or unsound bounds conditions.
         ("R011", View, "BODY", "export fn f(v: [u8], a: u64) -> u8 { if wrap(a + 1) <= length(v) { return v[a] } return 0 }"),
         ("R011", View, "BODY", "export fn f(v: [u8], a: u64, b: u64) -> u8 { if sat(a + 1) <= b and b <= a { return v[999999] } return 0 }"),
-        ("R011", View, "BODY", "export fn f(v: [u8], a: u64, x: u32, y: u32) -> u8 { let b = u64(x) let c = u64(y) if a <= b + 9223372036854775808 and b <= c + 9223372036854775808 and c <= length(v) { return v[a] } return 0 }"),  // 2^64 in all
+        ("R011", View, "BODY", "export fn f(v: [u8], a: u64, x: u32, y: u32) -> u8 { let b = u64(x) let c = u64(y) if a <= b + 9223372036854775808 and b <= c + 9223372036854775808 and c <= length(v) { return v[a] } return 0 }"),  // sum of offsets reaches 2^64
         ("R011", View, "BODY", "export fn f(v: [u8], i: i64) -> u8 { if i >= -1 and i < 4 and length(v) >= 4 { return v[i] } return 0 }"),
         ("R011", View, "BODY", "export fn f(v: [u8], x: i64) -> u8 { if x < 4 and length(v) >= 4 { return v[wrap(u64(x))] } return 0 }"),
         ("R011", View, "BODY", "fn f(v: [u8], p: u64x2) -> u8 { if p.x < length(v) { return v[p.y] } return 0 }"),
-        ("R011", View, "BODY", "fn f(r: &Box) -> u8 { if length(r.view) > 0 { return r.view[0] } return 0 }"),  // memory is read each time, and may be another's between
+        ("R011", View, "BODY", "fn f(r: &Box) -> u8 { if length(r.view) > 0 { return r.view[0] } return 0 }"),  // r.view is re-read and may change between check and index
         ("R011", View, "BODY", "export fn f(v: [u8], i: u64, first: bool) -> u8 { if first { if i >= length(v) { return 0 } } return v[i] }"),
         ("R011", View, "BODY", "export fn f(data: [u8]) -> u8 { var v = data var c: u8 = 0 for i in 0..length(v) bound 100 { c = v[i] v = data[0..0] } return c }"),
         ("R011", View, "BODY", "export fn f(data: [u8]) -> u8 { var v = data var c: u8 = 0 for i in 0..length(v) bound 100 { c = v[i] for j in 0..2 { v = data[0..0] } } return c }"),
-        ("R011", View, "BODY", "export fn f(to: &[u8], at: u64, text: [u8]) { if at <= length(to) { let room = to[at..] for i in 0..length(text) bound 65536 { room[i] = text[i] } } }"),  // what Http.put did
+        ("R011", View, "BODY", "export fn f(to: &[u8], at: u64, text: [u8]) { if at <= length(to) { let room = to[at..] for i in 0..length(text) bound 65536 { room[i] = text[i] } } }"),  // regression for Http.put
         ("R011", View, "BODY", "export fn f(v: &[u8]) { if length(v) >= 3 { store(u32, v, 1) } }"),
-        ("R011", View, "BODY", "export fn f(p: ptr, n: u64) -> u64 { return length(claim([u8], p, n)) }"), ("R011", View, "BODY", "export fn f(p: ptr) -> u64 { return length(claim([u32], p, 1073741824)) }"),  // a view has 2^32 - 1 bytes at most
+        ("R011", View, "BODY", "export fn f(p: ptr, n: u64) -> u64 { return length(claim([u8], p, n)) }"), ("R011", View, "BODY", "export fn f(p: ptr) -> u64 { return length(claim([u32], p, 1073741824)) }"),  // view size limit is 2^32 - 1 bytes
         ("R008", View, "BODY", "export fn f(v: [u32; 1073741824]) -> u64 { return size(v) }"),
         ("R008", View, "BODY", "struct Huge { a: [u32; 1073741824] }\nexport fn f(h: &Huge) -> u64 { return size(h.a) }"),
         ("R008", View, "BODY", "struct Giant { a: [[u8; 65536]; 65536] }\nexport fn f(g: &Giant) -> u64 { return size(g.a) }"),
         ("R012", View, "BODY", "export fn f(v: [u8], a: u64, b: u64) -> u64 { if a <= length(v) and b <= length(v) { return length(v[a..b]) } return 0 }"),
-        // what has no answer, and what leaves
+        // Optional values and diverging else branches.
         ("T032", View, "BODY", "fn first(v: [u8]) -> u8? { if length(v) == 0 { return none } return v[0] }\nexport fn f(v: [u8]) -> u8 { let c = first(v = v) return c }"), ("T032", View, "BODY", "fn f(v: [u8]?) -> u64 { return 0 }"), ("T032", View, "BODY", "export fn f(a: fixed64, b: fixed64) -> fixed64 { let d = b - a else { return 0 } return d }"), ("T032", View, "BODY", "fn f(n: u64?) -> u64 { return n }"), ("E014", View, "BODY", "struct Unit { n: u32 }\nfn f(v: &[Unit?; 2]) { if let u = &v[0] { v[1] = none u.n = 1 } }"),
         ("T039", View, "BODY", "enum At { shelf deck(u8) }\nfn f(at: At) -> bool { return at == .deck }"),
         ("A011", View, "BODY", "export fn f(v: [u8], i: u64) -> u8 { let c = v[i] else { let nothing = 0 } return c }"),
-        // what bytes are not, and who may write
+        // Invalid loads from bytes and read-only view writes.
         ("T031", View, "BODY", "export fn f(v: [u8]) -> bool { if length(v) == 0 { return false } return load(bool, v) }"), ("T031", View, "BODY", "export fn f(v: [u8]) -> i32 { if length(v) < 8 { return 0 } return round(load(fixed64, v)) }"),
         ("T031", View, "BODY", "export fn f(p: ptr) -> u64 { return length(Box(p).view) }"),
         ("N011", View, "BODY", "export fn f(v: [u8]) { if length(v) > 0 { v[0] = 1 } }"), ("N011", View, "BODY", "export fn f(v: [u8]) { if length(v) > 4 { store(u32, v, 1) } }"),
@@ -283,14 +283,14 @@ public static partial class FrontLaws {
         ("T001", View, "BODY", "fn fill(all: &[[u8]]) { if length(all) > 0 { all[0] = \"constant\" } }\nexport fn f(all: &[&[u8]]) { if length(all) > 0 { fill(all = &all) let line = all[0] if length(line) > 0 { line[0] = 1 } } }"),
         ("N011", View, "BODY", "export fn f(all: [&[u8]]) { if length(all) > 0 { let to = all[0] if length(to) > 0 { to[0] = 1 } } }"),
         ("N011", View, "BODY", "export struct Writer { to: &[u8] }\nexport fn f(all: [Writer]) { if length(all) > 0 { let copy = all[0] let to = copy.to if length(to) > 0 { to[0] = 1 } } }"),
-        // where a view may stand
+        // Restrictions on where views and references can be stored.
         ("T026", View, "BODY", "struct Eight { to: &[u64; 8] }\nexport fn f() { let box = stack(Eight) }"), ("T026", View, "BODY", "struct All { boxes: &[Box] }\nfn f(all: &All) -> u64 { return length(all.boxes) }"),
         ("T026", View, "BODY", "fn f(r: &Box) -> u64 { var w = &r return length(w.view) }"),
         ("T008", View, "BODY", "state { seen: [u8] = \"\" }\nexport fn f(desk: &State, text: [u8]) { desk.seen = text }"), ("T012", View, "BODY", "foreign puck { fn run(text: [u8]) -> u32 }\nexport fn f(entry: ptr, text: [u8]) -> u32 { return run(at = entry, text = text) }"),
         ("T017", View, "BODY", "export struct Two { a: [u8] b: [u8] }\nexport fn f(v: [u8]) -> Two { return Two(a = v, b = v) }"), ("T020", View, "BODY", "export fn f(n: u32) -> u64 { return length(n[1..3]) }"),
         ("T011", View, "BODY", "fn f() -> [u8; 4]? { return none }"), ("T011", View, "BODY", "struct Arr { a: [u8; 4] }\nfn f() -> Arr? { return none }"),
         ("T029", View, "BODY", "struct Hidden { x: u32 }\nexport fn f(v: [Hidden]) -> u64 { return length(v) }"), ("T029", View, "BODY", "enum Hidden { a }\nexport fn f() -> Hidden? { return none }"),
-        // what outlives the function that its buffer ends with
+        // Views referencing stack buffers that must not escape the function.
         ("E011", View, "BODY", "export fn f() -> [u8] { let buffer = stack([u8; 64]) return buffer[0..8] }"), ("E011", View, "BODY", "fn f(box: &Box) { box.view = stack([u8; 64]) }"),
         ("E011", View, "BODY", "export fn f(all: &[[u8]]) { if length(all) > 0 { all[0] = stack([u8; 64]) } }"), ("E011", View, "BODY", "fn put(box: &Box, text: [u8]) { box.view = text }\nfn f(box: &Box) { put(box = &box, text = stack([u8; 64])) }"),
         ("E011", View, "BODY", "fn pick(a: [u8], b: [u8], first: bool) -> [u8] { if first { return a } return b }\nexport fn f(data: [u8]) -> [u8] { return pick(a = data, b = stack([u8; 64]), first = false) }"),
@@ -299,7 +299,7 @@ public static partial class FrontLaws {
         ("E011", View, "BODY", "struct Named { name: [u8; 64] }\nfn f(box: &Box) { let mine = stack(Named) box.view = mine.name }"),
     ];
 
-    // Accept even proposals that puckc check --fix leaves to the author.
+    // Apply all edits including placeholders that puckc check --fix skips.
     internal static (string Text, Compiled Last, int Rounds) Fixed(string text) {
         var c = Compile(text);
         var rounds = 0;
@@ -316,35 +316,35 @@ public static partial class FrontLaws {
         var sampled = Lift.Replace("state {", "struct Dot { pos: fixed64x2 mark: u8 }\nstate { dots: [Dot; 3]", StringComparison.Ordinal)
             .Replace("(corner(i) + (shown(offset), shown(height))", "let mark = shown(dots[i].mark)\n    (corner(i) + shown(dots[i].pos)", StringComparison.Ordinal);
         var read = Compile(sampled);
-        Assert.True(read.Succeeded, $"the vertex index lies in the sampled array: {string.Join('\n', read.Diagnostics)}");
+        Assert.True(read.Succeeded, $"vertex index should be proved in bounds of sampled array:\n{string.Join('\n', read.Diagnostics)}");
         var d = new Diagnostics();
         var tree = Parser.Parse(new Source("dots.puck", sampled), d);
         var pass = Checker.Check(tree.Root.All(SyntaxKind.Module).Single(), d, new Dictionary<string, ModuleInterface>()).Passes.Single();
         var mark = pass.Samples.Single(s => s.Stored.Width == 8);
-        Assert.Equal((16, 24, Ty.U32), (mark.Offset, mark.Indices.Single().Stride, mark.Type), "the byte keeps its state offset and stride before extraction");
-        Assert.True(Compile(sampled.Replace("draw 3", "draw 4", StringComparison.Ordinal)).Diagnostics.Any(d => d.Code == "R005"), "the fourth vertex would read past the sampled array");
+        Assert.Equal((16, 24, Ty.U32), (mark.Offset, mark.Indices.Single().Stride, mark.Type), "sampled byte offset, stride, and type before extraction");
+        Assert.True(Compile(sampled.Replace("draw 3", "draw 4", StringComparison.Ordinal)).Diagnostics.Any(d => d.Code == "R005"), "draw 4 must report R005 for reading past sampled array");
         foreach (var program in Cases.Select(c => c.Base).Distinct().Where(p => p != View)) {
             var check = Compile(program);
-            Assert.True(check.All.Count == 0, $"the base program checks:\n{string.Join('\n', check.All)}");
+            Assert.True(check.All.Count == 0, $"base program failed to check:\n{string.Join('\n', check.All)}");
         }
         foreach (var (code, program, from, to) in Cases) {
             var at = program.IndexOf(from, StringComparison.Ordinal);
-            Assert.True(at >= 0, $"the base program holds '{from}'");
+            Assert.True(at >= 0, $"base program does not contain '{from}'");
             var text = program[..at] + to + program[(at + from.Length)..];
             var c = Compile(text);
             var codes = c.Said.Select(d => d.Code).Distinct();
             Assert.True(program == View ? codes.SequenceEqual([code]) : codes.Contains(code),
                 $"{text}\nexpected {code}, got:\n{string.Join('\n', c.All)}");
-            Assert.True(c.All.All(d => d.Fix.Count > 0), $"every diagnostic carries a fix:\n{string.Join('\n', c.All)}");
-            Assert.True(c.All.All(d => !d.Problem.Contains('\n') && !d.Problem.EndsWith('.')), "each problem is one line without a final period");
+            Assert.True(c.All.All(d => d.Fix.Count > 0), $"diagnostic missing edit:\n{string.Join('\n', c.All)}");
+            Assert.True(c.All.All(d => !d.Problem.Contains('\n') && !d.Problem.EndsWith('.')), "diagnostic problem must be one line without a trailing period");
             if (code is "S007" or "S010" || to == "height + twice(step)") {
-                Assert.True(text != Diagnostics.Apply(c.All[0].Source, c.All, false), $"--fix can keep the meaning: {to}");
+                Assert.True(text != Diagnostics.Apply(c.All[0].Source, c.All, false), $"--fix should apply meaning-preserving edit for: {to}");
             }
             if (code is "R001" or "R006" or "R007" or "R009" or "R015" or "R018" or "S005" or "S008" or "T021" or "W001" or "W002" or "W006" || to == "count = height height = clamp") {
-                Assert.Equal(text, Diagnostics.Apply(c.All[0].Source, c.All, false), $"--fix must leave the choice to the author: {to}");
+                Assert.Equal(text, Diagnostics.Apply(c.All[0].Source, c.All, false), $"--fix must not auto-apply edit that changes semantics: {to}");
                 if (code == "R015") {
                     var message = c.All.Single().Message;
-                    if (to.Contains("-0.1")) Assert.True(message.Problem.Contains("0..=1") && message.Note!.Contains("-0.1..=1.2"), $"the message names the declared and the inferred range: {message}");
+                    if (to.Contains("-0.1")) Assert.True(message.Problem.Contains("0..=1") && message.Note!.Contains("-0.1..=1.2"), $"R015 diagnostic must show declared and inferred ranges: {message}");
                     var proposed = Diagnostics.Apply(c.All[0].Source, c.All);
                     var checkedOnce = Compile(proposed);
                     Assert.True(proposed.Contains("clamp(") && checkedOnce.Succeeded, $"{proposed}\n{string.Join('\n', checkedOnce.All)}");
@@ -352,14 +352,14 @@ public static partial class FrontLaws {
                 
             }
             var (after, last, rounds) = Fixed(text);
-            Assert.True(last.All.Count == 0, $"the fixes lead to a program that checks after {rounds} rounds:\n{string.Join('\n', last.All)}\n{after}");
+            Assert.True(last.All.Count == 0, $"edits did not yield a valid program after {rounds} rounds:\n{string.Join('\n', last.All)}\n{after}");
         }
-        // A call that a u64x4 would be taken apart for goes in, through as many as there are, or is refused by name.
+        // Calls taking or returning u64x4 must inline transitively, or fail with R013 naming the reason.
         const string Through = "raw module Four\nfn mixed(v: u64x4) -> u64x4 { WORK return v ^ (v >> 7) }\nfn twice(v: u64x4) -> u64x4 { return mixed(v = mixed(v = v)) }\nexport fn f(p: [u8; 32]) -> u64 { return twice(v = load(u64x4, p)).x }\n";
         foreach (var (work, says) in new[] { ("", null), ("let room = stack(16) store(u64, room, v.x)", "'f' calls 'mixed', which takes or gives a u64x4 and so has its body put there; it has a stack"), (string.Concat(Enumerable.Range(0, 1200).Select(i => $"store(u64, address(far), {i}) ")), "that would pass 2048 operations") }) {
             var late = new Session().Compile([new Source("four.puck", Through.Replace("WORK", work) + "cell far\n")], true).Diagnostics.ToList();
-            Assert.True(says is null ? late.Count == 0 : late is [{ Code: "R013" } only] && only.Problem.Contains(says), $"{work.Length} characters more in mixed: {string.Join('\n', late)}");
+            Assert.True(says is null ? late.Count == 0 : late is [{ Code: "R013" } only] && only.Problem.Contains(says), $"unexpected R013 result for {work.Length}-char body in mixed:\n{string.Join('\n', late)}");
         }
-        Console.WriteLine($"front/refused: {Cases.Length} programs");
+        Console.WriteLine($"front/refused: {Cases.Length} cases");
     }
 }
