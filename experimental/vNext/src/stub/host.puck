@@ -250,7 +250,7 @@ fn unmap(handle: u64) {
 }
 
 // Unmaps every retired plan whose epoch has been observed by all active (starting or running) worker threads. Parked,
-// ended and waiting ones hold no reference into retired code.
+// ended and waiting ones hold no reference into world code (`spec/abi.md`).
 fn reclaim() {
   let r = &Run(address(run))
   if r.retiring == 0 { return }
