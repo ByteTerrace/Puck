@@ -87,7 +87,15 @@ public sealed class SdfMeshPathBakeSampledLawTests {
 
     [Fact]
     public void HeightsMovingEveryFrameRestartNothingAndAFieldSliceStillFinishes() {
-        using var run = new MeshBakeTestRun(new SdfMeshPathBake { Residency = "heights" });
+        // The bake's own pool and memory account, so no other law's bakes on the process's offline pool or shared account
+        // decide when its answers run or its readback is granted (as AReferenceRepublishedEveryFrame... has).
+        using var jobs = new JobPool(workers: new JobWorkers(requested: 1));
+        var account = SdfTestMemory.TraceAccount();
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake {
+            HostAccount = account,
+            Library = new SdfMeshLibrary(account: account) { Jobs = jobs },
+            Residency = "heights",
+        });
         var bake = run.Bake;
         var field = Field(height: 0.5f);
         var program = Program(field: field);
@@ -106,9 +114,10 @@ public sealed class SdfMeshPathBakeSampledLawTests {
 
         // Every frame raises every column a little, so the heights snapshot moves while no column crosses zero. A batch's
         // samples come back the frame after it is taken, as a GPU readback does. The slice's last answer lands as the next
-        // frame applies it, and its completion runs as a job of the bake's pool (SdfMeshPathBake.Probe), which the law
-        // waits out after the frame that started it, so the frame count, not the pool's timing, decides.
-        TestLiveness.Within(building: () => (slice.Done && (completions == 0)), frames: 64, reason: () => $"the slice never completed while the heights moved: {bake.DescribeResidency(radius: 1f)}", step: () => {
+        // frame applies it, and its completion runs as a job of the bake's pool (SdfMeshPathBake.Probe). The law waits out
+        // every job of that pool between frames, the bake's answers too and not only the completion, so the frame count,
+        // not the pool's timing, decides.
+        TestLiveness.Within(building: () => ((jobs.ReadScheduler().Unsettled > 0) || (slice.Done && (completions == 0))), frames: 64, reason: () => $"the slice never completed while the heights moved: {bake.DescribeResidency(radius: 1f)}", step: () => {
             if (completions > 0) { return true; }
             Assert.False(condition: field.Publish(heights: Enumerable.Repeat(count: (Columns * Columns), element: (0.5f + (0.001f * (frames + 1)))).ToArray()));
             sampled = SdfSampledSet.Capture(previous: sampled, program: program);
