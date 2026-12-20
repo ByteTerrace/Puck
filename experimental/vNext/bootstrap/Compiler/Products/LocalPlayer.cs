@@ -105,7 +105,7 @@ public static class LocalPlayer {
         var launcher = Path.Combine(root, Windows ? "puck.exe" : "puck");
         Source[] stub = [.. StubSources(home).Select(f => Files.Read(home, f))];
         var program = shelf.Whole("launcher", stub, () =>
-            Program.Link([.. stub], Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, PeSubsystem.WindowsConsole, [], launcher) == 0
+            Program.Link([.. stub], Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, PeSubsystem.WindowsConsole, [], launcher, shelf) == 0
                 ? [File.ReadAllBytes(launcher)] : throw new IOException("the launcher does not link"))[0];
         Files.Program(launcher, program, !Windows);
         foreach (var bytes in node) Files.Put(Path.Combine(root, "objects"), bytes);
