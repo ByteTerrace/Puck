@@ -616,6 +616,13 @@ export fn advance(p: &Plan, t: u64) {
   }
 }
 
+/// Stage prev before committing it. A copy says how many bytes, but only the destination knows their range.
+export fn shadows(list: [u8], state: [u8], world: &Layouts.Layout, to: &[u8]) -> bool {
+  Views.copy(to = to, from = state)
+  copies(list = list, source = state, to = to)
+  return Layouts.holds(v = &world, block = to)
+}
+
 /// Does what a list of copies says: those before a tick inside the arena, or what the frame is shown from it into a
 /// present block.
 export fn copies(list: [u8], source: [u8], to: &[u8]) {

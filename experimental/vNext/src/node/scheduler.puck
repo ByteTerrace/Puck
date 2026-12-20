@@ -153,7 +153,8 @@ struct Kit {
   plan: Plans.Plan
   program: [u8]    // what makes its arena of the one before; nothing where that carries over as it is
   sealed: &[u8]    // room for the input of the tick it switches at
-  beside: u64      // what the input and all the layouts take
+  shadows: &[u8]   // the world block with prev copies staged, only for plans with prev
+  beside: u64      // what the input, shadows and layouts take
 }
 struct Live { tape: [u8] }
 
@@ -509,6 +510,11 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
     at = at + (wrap(Layouts.room(length = length(text)) + 7) & ~7)
   }
 
+  if length(p.previous) != 0 {
+    let first_block = &blocks[0] else { return Refusals.Why.block }
+    k[0].shadows = claim(&[u8], at, u64(first_block.bytes))
+  }
+
   // What it runs with: the running plan's memory where that will do, else its own (spec/budget.md §3).
   let around = Plans.surroundings(p = &p)
   let second = wrap(u64(g.rate) * most)
@@ -581,6 +587,10 @@ fn gathered(host: Host, k: &Kit) -> Refusals.Why {
   for i in 0..length(codes) bound 1048576 {
     let why = fetched(host = host, name = Plans.name(p = &p, at = codes[i].image))
     if why != Refusals.Why.none { return why }
+  }
+  if length(p.previous) != 0 {
+    let world = &blocks[0] else { return Refusals.Why.block }
+    more = wrap(more + ((u64(world.bytes) + 7) & ~7))
   }
   k.beside = wrap(more + (wrap(input + 7) & ~7))
   return Refusals.Why.none
@@ -744,6 +754,15 @@ fn keep_recording(host: Host, w: &World) {
   log_world(host = host, w = &w, text = text_of(w = &line))
 }
 
+fn shadows(g: &Generation) -> bool {
+  let k = claim(&[Kit], kit(g = &g), 1)
+  let p = &k[0].plan
+  if length(p.previous) == 0 { return true }
+  let world = &p.blocks[0] else { return false }
+  let layout = claim(&[Layouts.Layout], world.view, 1)
+  return Plans.shadows(list = p.previous, state = arena(g = &g), world = &layout[0], to = k[0].shadows)
+}
+
 // Steps 2 to 6: prev, input, schedule, hashes and the present slot. flags 1 says the slot's previous half stands.
 fn compute(w: &World, g: &Generation, t: u64, input: [u8], applied: bool, flags: u32) {
   let k = claim(&[Kit], kit(g = &g), 1)
@@ -755,7 +774,7 @@ fn compute(w: &World, g: &Generation, t: u64, input: [u8], applied: bool, flags:
   if slot != null {
     Plans.copies(list = p.shown, source = state, to = Presents.before(slot = slot, count = g.present))
   }
-  Plans.copies(list = p.previous, source = state, to = state)
+  if length(p.previous) != 0 { Views.copy(to = state, from = k[0].shadows) }
   if applied { Inputs.apply(input = input, p = &p, arena = state) } else { Inputs.neutral(p = &p, arena = state) }
   Plans.advance(p = &p, t = t)
   hash_state(w = &w, g = &g, t = t, out = w.hash)
@@ -804,7 +823,7 @@ fn advance(host: Host, node: &State, w: &World) {
   let ring = w.generations[running].ring & 1
   let out = kept(r = &w.rings[ring], t = t)
   let input = seal(node = &node, w = &w, g = &w.generations[running], out = out, t = t, switched = false)
-  if length(input) == 0 {
+  if length(input) == 0 or not shadows(g = &w.generations[running]) {
     halt(host = host, node = &node, w = &w)
     return
   }
@@ -829,11 +848,11 @@ fn published(host: Host, node: &State, w: &World, t: u64) {
   log_world(host = host, w = &w, text = text_of(w = &line))
 }
 
-// A world whose seats give what its plan cannot take stops before the tick, with its state as it was.
+// A world whose inputs or prev copies do not fit stops before the tick, with its state as it was.
 fn halt(host: Host, node: &State, w: &World) {
   w.state = WorldState.dormant
   ring_worker(host = host, node = &node)
-  log_world(host = host, w = &w, text = "its seats' commands do not fit its plan, and it is dormant")
+  log_world(host = host, w = &w, text = "its commands or prev copies do not fit its plan, and it is dormant")
 }
 
 // The switch tick (step 1): the next plan's arena is made from the running one's, which is never written, so a refusal
@@ -862,9 +881,13 @@ fn change(host: Host, node: &State, w: &World, a: &Generation, b: &Generation, t
     )
     w.candidate.reason_length = min(env.length, 256)
   }
-  if done { done = valid_state(g = &b) }
+  if done { done = valid_state(g = &b) and shadows(g = &b) }
   w.candidate.at = t
   if not done {
+    if not shadows(g = &a) {
+      halt(host = host, node = &node, w = &w)
+      return
+    }
     keep(r = &w.rings[a.ring & 1], t = t, input = input)
     compute(w = &w, g = &a, t = t, input = input, applied = false, flags = 1)
     published(host = host, node = &node, w = &w, t = t)
