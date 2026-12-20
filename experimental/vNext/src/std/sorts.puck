@@ -42,9 +42,18 @@ fn deciding(keys: [u64]) -> u64 {
     two = two | (x ^ (x >> 2))
     three = three | (x ^ (x >> 3))
   }
-  let all = differ & one & two & three
-  return all.x | all.y | all.z | all.w
+  // Each over all keys first: a bit may differ in one lane and go alone in another.
+  return joined(of = differ) & joined(of = one) & joined(of = two) & joined(of = three)
 }
+
+example {
+  let keys = stack([u64; 8])
+  keys[2] = 16
+  keys[4] = 18
+  deciding(keys = keys) == 18
+}
+
+fn joined(of: u64x4) -> u64 { return of.x | of.y | of.z | of.w }
 
 fn digit(key: u64, first: u64 in 0..64) -> u64 in 0..256 { return (key >> first) & 255 }
 
