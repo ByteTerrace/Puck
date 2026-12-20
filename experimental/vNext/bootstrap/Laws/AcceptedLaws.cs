@@ -95,6 +95,12 @@ public static class AcceptedLaws {
         ("1,024 coefficients of ten names", $"fn broad({string.Join(", ", "abcdefghkt".Select(n => $"{n}: fixed64 in 0..=1"))}) -> fixed64 in 0..=8 {{ return a * (1 - t) + c + d + e + f + g + h + k + b * t }}"),
     ];
 
+    /// <summary>Calls of bare numbers alone, which choose <c>fixed64</c> (<c>spec/lang.md §4</c>, "Functions for several types").</summary>
+    static readonly (string Where, string Text)[] Calls = [
+        ("a plain function", "fn check() -> bool { return near(a = (1, 2), r = 5) }"),
+        ("an example", "example { near(a = (1, 2), r = 5) }"),
+    ];
+
     static bool[] Read() => !File.Exists(Board) ? new bool[Programs]
         : [.. File.ReadLines(Board).Where(l => !l.StartsWith('#')).SelectMany(l => l).SelectMany(c => Enumerable.Range(0, 4).Select(k => (Convert.ToInt32($"{c}", 16) >> k & 1) != 0))];
 
@@ -107,6 +113,10 @@ public static class AcceptedLaws {
             var source = new Source("limit.puck", $"module Limit\n{text}\n");
             Assert.True(new Session().Check([source]).Diagnostics is [], $"{limit} must be bounded as a polynomial:\n{text}");
             Assert.True(new Session { Pieces = 1 }.Check([source]).Diagnostics is [{ Code: "R015" }], $"{limit} should need the polynomial rule:\n{text}");
+        }
+        foreach (var (place, text) in Calls) {
+            var told = new Session().Check([new Source("call.puck", $"module Call\nfn near(a: Tx2, r: T) -> bool where T in fraction {{ return a.x + a.y < r }}\n{text}\n")]).All;
+            Assert.True(told is [], $"bare numbers alone must choose a type in {place}:\n{string.Join('\n', told)}");
         }
         var (was, now) = (Read(), Asked());
         Assert.Equal(Programs, was.Length, "spec/accepted.txt bit count does not match Programs");

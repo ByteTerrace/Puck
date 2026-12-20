@@ -34,10 +34,11 @@ public sealed partial class Checker {
     Chosen? chosen;
 
     static readonly Kind[] Wholes = [Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128, Kind.U8, Kind.U16, Kind.U32, Kind.U64, Kind.U128];
+    static readonly Kind[] Fractions = [Kind.Fixed64, Kind.Unit64, Kind.Float32];
     static readonly Dictionary<string, Kind[]> Groups = new(StringComparer.Ordinal) {
-        ["whole"] = Wholes, ["unsigned"] = [.. Wholes.Where(k => !PType.Of(k).IsSigned)], ["fraction"] = [Kind.Fixed64, Kind.Unit64, Kind.Float32],
+        ["whole"] = Wholes, ["unsigned"] = [.. Wholes.Where(k => !PType.Of(k).IsSigned)], ["fraction"] = Fractions,
     };
-    static readonly Kind[] Choosable = [.. Wholes, .. Groups["fraction"]];
+    static readonly Kind[] Choosable = [.. Wholes, .. Fractions];
     /// <summary>Names of derived type operators: <c>unsigned</c>, <c>signed</c>, <c>wide</c>, and <c>unit</c>.</summary>
     internal static readonly string[] Beside = ["unsigned", "signed", "wide", "unit"];
 
@@ -194,7 +195,7 @@ public sealed partial class Checker {
     /// <summary>Creates a checker sharing this module's declarations with a fresh flow and no enclosing locals.</summary>
     Checker Apart(Diagnostics to) {
         var apart = Quiet(to);
-        (apart.where, apart.flow, apart.wrapping, apart.chosen, apart.ahead, apart.failing) = (Where.Constant, new Flow(), false, null, null, null);
+        (apart.where, apart.flow, apart.wrapping, apart.tried, apart.chosen, apart.ahead, apart.failing) = (Where.Constant, new Flow(), false, false, null, null, null);
         foreach (var name in locals.Keys) {
             apart.locals.Remove(name);
             apart.declared.Remove(name);
@@ -323,7 +324,7 @@ public sealed partial class Checker {
     /// <summary>Returns whether values of <paramref name="k"/> can occur here: no fixed-point ones in a shader, and no <c>float32</c> in simulation code.</summary>
     bool Stands(Kind k) => where switch {
         Where.Shader => !PType.Of(k).IsFixed,
-        Where.Function when !showing => true,
+        Where.Function when !(showing || tried) => true,
         _ => k != Kind.Float32,
     };
 
@@ -367,10 +368,12 @@ public sealed partial class Checker {
         if (left.Count > 1 && left.Where(Stands).ToList() is { Count: > 0 } standing) {
             left = standing;
         }
-        // Bare numbers alone mean `fixed64` rather than `unit64`.
-        var silent = !typed && unsaid.Count == 0 && (want is null or { IsUnknown: true } || left.All(k => Takes(heads[k].Result, heads[left[0]].Result)));
-        if (silent && left is [Kind.Fixed64, Kind.Unit64] or [Kind.Unit64, Kind.Fixed64]) {
-            return Kind.Fixed64;
+        // Bare numbers alone mean `fixed64` rather than `unit64`. A plain function may also compute in `float32`, so there they
+        // mean a fixed-point type only where the expected type is known and the result does not depend on the choice.
+        var expects = want is { IsUnknown: false };
+        var silent = !typed && unsaid.Count == 0 && (!expects || left.All(k => Takes(heads[k].Result, heads[left[0]].Result)));
+        if (silent && left.Count > 1 && left.All(Fractions.Contains) && (expects || !Stands(Kind.Float32))) {
+            return left.Contains(Kind.Fixed64) ? Kind.Fixed64 : Kind.Unit64;
         }
         if (left.Count == 1) {
             return left[0];  // Argument mismatches are reported by the normal call check.
