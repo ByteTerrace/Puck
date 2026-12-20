@@ -47,16 +47,16 @@ Boxes.joined                     8.7        8  11.1    11  LLVM 22 for znver2
 Boxes.joined3                      -        -     -     -  as the flat one
 Boxes.overlap                   10.5       16  12.3  12.8  LLVM 22 for znver2
 Boxes.overlap3                     -        -     -     -  as the flat one
-Bytes.append                      50       15     -     -  glibc strlen and memcpy, 32 bytes; behind: its length is asked byte by byte; paths
-Bytes.blank                       22        8     -     -  AVX2, 64 bytes; behind: 8 bytes at a time; nothing calls it
-Bytes.copy                        32       35     -     -  glibc memcpy, 64 bytes
-Bytes.decimal                     58       25     -     -  two digits for a division, from a table; behind: a digit for a division; numbers in messages
-Bytes.equal                       27       32     -     -  glibc memcmp, 64 bytes
-Bytes.fill                        22       18     -     -  glibc memset, 64 bytes; behind: 8 bytes at a time
+Bytes.append                      50       15     -     -  glibc strlen and memcpy, 32 bytes; new cases: 50.8 and 30.1, names of 4 to 40 bytes; behind: its length is asked byte by byte; paths
+Bytes.blank                       22        8     -     -  AVX2, 64 bytes; new cases: 36.6 and 27.2, names of 4 to 40 bytes, the best by 8 bytes whose last overlap; behind: 8 bytes at a time; nothing calls it
+Bytes.copy                        32       35     -     -  glibc memcpy, 64 bytes; new cases: 21.1 and 19.1, names of 4 to 40 bytes
+Bytes.decimal                     58       25     -     -  two digits for a division, from a table; new cases: 85.1 and 44.3, numbers of 2 to 64 bits; behind: a digit for a division; numbers in messages
+Bytes.equal                       27       32     -     -  glibc memcmp, 64 bytes; new cases: 34.8 and 29.2, names of 4 to 40 bytes; behind: 8 bytes at a time, then one by one
+Bytes.fill                        22       18     -     -  glibc memset, 64 bytes; new cases: 34.1 and 24.7, names of 4 to 40 bytes; behind: 8 bytes at a time
 Bytes.given                       45        9     -     -  glibc strlen, 32 bytes; behind: byte by byte; as Bytes.length
-Bytes.length                      45        9     -     -  glibc strlen, 32 bytes; behind: byte by byte, since it may not read past the zero; paths and a driver's names
-Bytes.order                     1051       46     -     -  glibc memcmp, 1024 bytes; level at 32; behind: byte by byte; a release's names
-Bytes.unhex                      199       12     -     -  Mula, pmaddubsw, 64 digits; behind: digit by digit; a few names at a start
+Bytes.length                      45        9     -     -  glibc strlen, 32 bytes; new cases: 37.9 and 18.7, names of 4 to 40 bytes; behind: byte by byte, since it may not read past the zero; paths and a driver's names
+Bytes.order                     1051       46     -     -  glibc memcmp, 1024 bytes; level at 32; new cases: 39.4 and 38.6, names of 4 to 40 bytes; behind: byte by byte; a release's names
+Bytes.unhex                      199       12     -     -  Mula, pmaddubsw, 64 digits; new cases: 124.3 and 14.9, 32 digits; behind: digit by digit, without a jump; a few names at a start
 Chance.below                       5        5     6   4.9  Lemire 2019; behind: the Deck: 2 cycles of ours are the probe's own, which keeps n above 0
 Chance.between                   7.6      6.4  12.3   9.8  Lemire 2019, LLVM 22 for znver2; new cases: 8.8 and 9.3; behind: a number of 32 bits is extended once
 Chance.chance                      4        3   4.1   3.2  LLVM 22 for znver2; behind: LLVM loads the upper half of the draw alone
@@ -86,7 +86,7 @@ Noise.value                       67       56  73.8  65.7  by hand, best.s: four
 Noise.value3                       -        -   226     -  as the flat one
 P384.check_signature               -        -     -     -  the engine's own step
 P384.on_curve                      -        -     -     -  the engine's own step
-P384.verify                  2374000  1360000     -     -  OpenSSL 3.6, by its time; behind: one signature at a start
+P384.verify                  2374000  1360000     -     -  OpenSSL 3.6, by its time; new signatures cost the same; behind: one signature at a start
 Places.inverse                  70.9        -  88.6     -  none beside it
 Places.join                      143        -   169     -  none beside it
 Places.point_in                 67.7        -  87.8     -  as Rotations.turn
@@ -103,9 +103,9 @@ Presents.pin                       -        -     -     -  the engine's own step
 Presents.publish                   -        -     -     -  the engine's own step
 Presents.room                      -        -     -     -  the engine's own step
 Presents.unpin                     -        -     -     -  the engine's own step
-Primes.factor                1750330  1598586     -     -  Pollard's rho as Brent, two primes of 32 bits
-Primes.is_prime                 8647     8119     -     -  Sinclair's seven bases, a prime of 64 bits
-Primes.next_prime              15030    14179     -     -  the same
+Primes.factor                1750330  1598586     -     -  Pollard's rho as Brent, two primes of 32 bits; new cases: 1251 and 789, numbers of 2 to 64 bits; behind: always takes 128 steps before it looks for a divisor, where Brent takes as many as the round has
+Primes.is_prime                 8647     8119     -     -  Sinclair's seven bases, a prime of 64 bits; new cases: 213 and 199, numbers of 2 to 64 bits, few of them primes
+Primes.next_prime              15030    14179     -     -  the same; new cases: 5741 and 5382, after numbers of 2 to 64 bits
 Primes.nth                         -        -     -     -  worked out by the build
 Rates.step                        17     13.1  18.9  13.1  LLVM 22 for znver2, hz 60, on the Deck by hand, best.s; new cases: 20.5 and 23.5; behind: adds in 128 bits; a rate whose range is written takes 13
 Rates.step2                       20       16  20.5     -  LLVM 22 for znver2, hz 60; behind: as Rates.step
@@ -131,14 +131,14 @@ Sorts.by_key                   42100    29500     -     -  all digits counted in
 Springs.follow                   246        -   291     -  none beside it; e^-x, cosine and sine in closed form
 Springs.follow2                    -        -     -     -  as the flat one
 Springs.follow3                    -        -     -     -  as the flat one
-Texts.follows                     28       34     -     -  glibc memcmp, 32 bytes
-Texts.number                      46       23     -     -  Lemire, eight digits by three products; behind: digit by digit; versions and lengths
-Texts.put                          -        -     -     -  as Views.copy
-Texts.put_hex                     93       40     -     -  Mula, pshufb, 32 bytes; behind: digit by digit; names in reports
+Texts.follows                     28       34     -     -  glibc memcmp, 32 bytes; new cases: 32.1 and 34.0, names of 4 to 40 bytes
+Texts.number                      46       23     -     -  Lemire, eight digits by three products; new cases: 45.0 and 38.8, 1 to 19 digits; behind: digit by digit; versions and lengths
+Texts.put                          -        -     -     -  glibc memcpy; new cases: 23.4 and 14.7, names of 4 to 40 bytes; behind: asks for the room and writes the cursor back
+Texts.put_hex                     93       40     -     -  Mula, pshufb, 32 bytes; new cases: 74.4 and 33.2, names of 4 to 40 bytes; behind: digit by digit; names in reports
 Texts.put_low                     19        8     -     -  one store; behind: asks for the room and copies
-Texts.put_number                  58       25     -     -  two digits for a division, from a table; behind: a digit for a division; numbers in reports
+Texts.put_number                  58       25     -     -  two digits for a division, from a table; new cases: 84.8 and 45.4, numbers of 2 to 64 bits; behind: a digit for a division; numbers in reports
 Texts.take                        10        8     -     -  two comparisons; behind: a cursor's two words are written
-Texts.until                     1053       38     -     -  glibc memchr, 1024 bytes; behind: byte by byte; a release's lines
+Texts.until                     1053       38     -     -  glibc memchr, 1024 bytes; new cases: 44.0 and 19.8, names of 4 to 40 bytes; behind: byte by byte; a release's lines
 Texts.word                         -        -     -     -  as Texts.take
 Texts.written                      -        -     -     -  as Texts.take
 Vectors.cross                    8.8       16  10.2  17.2  LLVM 22 for znver2
@@ -157,11 +157,11 @@ Vectors.unit3                    102      101   106   106  by hand, best.s: the 
 Vectors.unit4                    106      110   111   113  by hand, best.s: the same
 Vectors.within                   2.1        3    23  20.4  LLVM 22 for znver2; new cases: 18.4 and 18.3; behind: the Deck: as Vectors.within3
 Vectors.within3                  3.5      3.8  27.8  23.4  LLVM 22 for znver2; new cases: 21.7 and 22.2; behind: the Deck: each difference is asked whether it fits and then taken again
-Views.before                      23        7     -     -  glibc memcmp, 64 bytes; behind: word by word up to 64 bytes, for it needs the place where they differ; names and keys differ in the first word
-Views.blank                        9        7     -     -  AVX2, 64 bytes; behind: by its loop; level from 256 on
-Views.clear                        5        6     -     -  glibc memset, 64 bytes
-Views.copy                         5        7     -     -  glibc memcpy, 64 bytes
-Views.equal                        5        7     -     -  glibc memcmp, 64 bytes
+Views.before                      23        7     -     -  glibc memcmp, 64 bytes; new cases: 36.4 and 35.8, names of 4 to 40 bytes; behind: word by word up to 64 bytes, for it needs the place where they differ; names and keys differ in the first word
+Views.blank                        9        7     -     -  AVX2, 64 bytes; new cases: 19.3 and 27.3, names of 4 to 40 bytes, the best by 8 bytes whose last overlap; behind: by its loop; level from 256 on
+Views.clear                        5        6     -     -  glibc memset, 64 bytes; new cases: 17.8 and 24.7, names of 4 to 40 bytes
+Views.copy                         5        7     -     -  glibc memcpy, 64 bytes; new cases: 22.7 and 25.7, names of 4 to 40 bytes
+Views.equal                        5        7     -     -  glibc memcmp, 64 bytes; new cases: 20.6 and 29.1, names of 4 to 40 bytes
 Wholes.align_down               17.6     19.1  33.7  34.8  LLVM 22 for znver2
 Wholes.align_up                 16.7     14.4  22.9     -  LLVM 22 for znver2; behind: the end of the type is asked before the sum, and LLVM asks its carry after
 Wholes.ceil_divide              16.6     22.7  31.7  37.5  LLVM 22 for znver2, div
