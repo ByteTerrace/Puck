@@ -61,8 +61,8 @@ public sealed class Inliner {
         foreach (var f in m.Functions) {
             if (Rewrite.All(f.Body).OfType<Call>().FirstOrDefault(c => m.Functions.FirstOrDefault(g => g.Name == c.Callee) is { } g && InParts(g)) is { } call) {
                 // Goes checks the original body. Cleanup can remove a dead stack buffer before Refuse sees it.
-                throw new Refusal("R013", $"Cannot inline `{call.Callee}` into `{f.Name}` as `u64x4` requires ({(Rewrite.All(m.Functions.First(g => g.Name == call.Callee).Body).Any(i => i is Pir.Stack)
-                    ? "callee allocates a `stack(...)` buffer" : $"check `stack(...)` and the {Whole}-operation limit")})");
+                throw new Refusal("R013", $"'{f.Name}' calls '{call.Callee}', which takes or gives a u64x4 and so has its body put there; {(Rewrite.All(m.Functions.First(g => g.Name == call.Callee).Body).Any(i => i is Pir.Stack)
+                    ? "it has a stack(...), so give it the buffer's address" : $"check for `stack(...)` or a combined cost that would pass {Whole} operations")}");
             }
         }
     }

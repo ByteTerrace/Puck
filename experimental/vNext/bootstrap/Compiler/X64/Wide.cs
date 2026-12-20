@@ -450,7 +450,7 @@ public sealed partial class Emitter {
         var left = o.Arith == Arith.Shl;
         var right = Selector.Signed(o.Kind) ? Shift.ArithmeticRight : Shift.Right;
         ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(xl)), (Spot.Of(Rdx), SpotOf(xh))]);
-        if (n.IsConstant) {  // Only counts 1..=63 would work here. Shifted handles all constant counts during selection.
+        if (n.IsConstant) {  // These shifts assume a count below 64. Shifted handles all constants during selection.
             if (left) {
                 a.ShiftLeftDouble(Rdx, Rax, (int)n.Constant);
                 a.Shifted(Shift.Left, Rax, (int)n.Constant);
