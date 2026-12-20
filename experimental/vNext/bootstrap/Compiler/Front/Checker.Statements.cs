@@ -1150,8 +1150,8 @@ public sealed partial class Checker {
         // It counts between two numbers that were made once, before it, whatever its body does to the names they were made of.
         var stop = new Variable("stop", end.Type, VariableKind.Local, n.Span);
         Become(Whole(stop), end);
-        // Up to x / 64 there are blocks of 64 in x, and the last one ends in it too.
-        var block = blocks is Operate { Op: Arith.Div, B: Literal { Range.Low: var per } } && per > 1 && per <= int.MaxValue ? (int)per : 0;
+        // Up to x / 64 there are blocks of 64 in x, and the last one ends in it too. Below zero a quotient lies above its number.
+        var block = blocks is Operate { Op: Arith.Div, A.Range.Low.Sign: >= 0, B: Literal { Range.Low: var per } } && per > 1 && per <= int.MaxValue ? (int)per : 0;
         if (block > 0 && Linear(((Operate)blocks).A) is var (whole, past)) {
             flow.Learn(new Term(stop, -block), -past, whole);
         }
