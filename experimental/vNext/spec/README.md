@@ -1,9 +1,7 @@
 # vNext spec
 
-These contracts define the bytes that pass between parts of Puck. Worked examples follow the rules in each file.
-The format readers and writers live in `../bootstrap/Formats`, PIR in `../bootstrap/Pir`, and executable writers in
-`../bootstrap/Executables`. See the [reference tables](vectors/README.md), [build and laws](../README.md#build-and-laws)
-and [architectural decisions](../design/choice.md).
+[Make a world](author.md) · [Language reference](lang.md) · [Build and laws](../README.md#build-and-laws)
+· [Reference tables](vectors/README.md) · [World decisions](../design/choice.md)
 
 | File | Defines |
 |---|---|
@@ -19,7 +17,6 @@ and [architectural decisions](../design/choice.md).
 | [budget.md](budget.md) | world and node budgets, operation and CPU/GPU need formulas, node pools and admission, outside memory |
 | [release.md](release.md) | P-384 signatures, manifest, certificates, head acceptance, install record, selector, Windows signing |
 | [channel.md](channel.md) | HTTP/1.1 head conditional GET/PUT, immutable objects, build associations, reports |
-| [lang.md](lang.md) | the language definition |
 
 ## Conventions
 
@@ -34,6 +31,5 @@ and [architectural decisions](../design/choice.md).
   comparing the bytes. PIR text is a working notation.
 - **Magic.** Images, plans, layouts and frame programs start with eight bytes. The first seven are ASCII
   (`PUCKPKM`, `PUCKPLN`, `PUCKLAY` or `PUCKFRM`), followed by the version, one byte.
-- **Refusals** pair a code (three file letters and two digits: `ABI`, `PKM`, `PIR`, `LAY`, `PLN`, `INP`, `FIX`, `FRM`,
-  `BUD`, `REL`, `CHN`, `EXE`, and `NOD` in `../src/node/README.md`) with a description of the problem and its fix. Language
-  diagnostics (one letter, three digits) live in `lang.md`.
+- For language codes use [`puckc explain`](lang.md#diagnostics).
+  Format refusals use three letters and two digits. See [node refusals](../src/node/refusals.puck) for runtime errors.
