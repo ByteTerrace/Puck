@@ -1,0 +1,14 @@
+/// A place to stand and a way to face in something larger: a hand on an arm, a ship's inside, a world inside a world.
+module Places
+import Rotations
+
+/// Where a thing's own origin lies in what holds it, and how the thing is turned there.
+export struct Place { at: fixed64x3 turn: unit64x4 }
+
+/// A point of the thing, as what holds it has it. A speed or another vector from point to point goes by `Rotations.turn` alone.
+export fn point_out(p: Place, v: fixed64x3) -> fixed64x3 { return Rotations.turn(q = p.turn, v = v) + p.at }
+
+/// A point of what holds the thing, as the thing has it.
+export fn point_in(p: Place, v: fixed64x3) -> fixed64x3 {
+  return Rotations.turn(q = Rotations.inverse(q = p.turn), v = v - p.at)
+}
