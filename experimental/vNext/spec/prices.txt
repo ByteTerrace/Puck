@@ -56,32 +56,32 @@ Chance.hash3                 7.4
 Chance.hash3_four            19.7
 Cpu.features                 76.9
 Cpu.lacks                    114.3
-Headings.about               24.3
-Headings.between             78.6
+Headings.about               23.7
+Headings.between             74.3
 Headings.inverse             1.4
 Headings.join                6.6
 Headings.turn                7.7
-Identities.before            14.9
+Identities.before            14.0
 Identities.begin_checkpoint  3.4
 Identities.begin_recording   3.4
 Identities.family            20.0
-Identities.is_checkpoint     1269.7 + 728.7 each
-Identities.is_recording      8.3
-Identities.is_recording_of   1269.7 + 728.7 each
-Identities.is_world          2515.7 + 1455.6 each
-Identities.world             2506.3 + 1455.6 each
-Noise.slope                  41.4
-Noise.slope3                 64.6
-Noise.value                  43.7
-Noise.value3                 66.9
+Identities.is_checkpoint     1270.0 + 728.7 each
+Identities.is_recording      8.6
+Identities.is_recording_of   1270.0 + 728.7 each
+Identities.is_world          2515.4 + 1455.5 each
+Identities.world             2506.0 + 1455.5 each
+Noise.slope                  25.1
+Noise.slope3                 68.0
+Noise.value                  27.4
+Noise.value3                 70.3
 P384.check_signature         16.6
 P384.on_curve                289.4
 P384.verify                  630353.1 + 618.9 each
-Places.inverse               32.3
-Places.join                  53.7
-Places.point_in              33.7
-Places.point_out             32.0
-Places.way_in                32.6
+Places.inverse               31.1
+Places.join                  51.7
+Places.point_in              32.9
+Places.point_out             31.7
+Places.way_in                30.9
 Places.way_out               27.4
 Presents.after               1.4
 Presents.before              1.1
@@ -97,8 +97,8 @@ Rates.step                   12.0
 Rates.step2                  18.6
 Rates.step3                  25.4
 Rates.turn                   18.6
-Rotations.about              114.3
-Rotations.between            292.0
+Rotations.about              112.6
+Rotations.between            278.0
 Rotations.inverse            2.0
 Rotations.join               25.7
 Rotations.turn               27.4
@@ -106,20 +106,20 @@ Sha256.begin                 2.9
 Sha256.by_instruction        11.4 + 36.9 each
 Sha256.by_word               22.3 + 241.7 each
 Sha256.compress              45.7 + 241.7 each
-Sha256.finish                417.7 + 243.6 each
-Sha256.hash                  838.6 + 486.9 each
-Sha256.update                413.7 + 243.6 each
+Sha256.finish                416.9 + 243.6 each
+Sha256.hash                  837.7 + 486.9 each
+Sha256.update                414.6 + 243.5 each
 Sha384.begin                 2.9
-Sha384.finish                367.4 + 309.5 each
+Sha384.finish                367.1 + 309.5 each
 Sha384.hash                  736.6 + 618.9 each
-Sha384.update                362.6 + 309.6 each
+Sha384.update                363.7 + 309.5 each
 Sorts.by_key                 848.9 + 15.0 each
 Springs.follow               164.0
 Springs.follow2              182.0
 Springs.follow3              200.9
-Texts.follows                13.4 + 1.1 each
+Texts.follows                13.4 + 1.0 each
 Texts.number                 35.7
-Texts.put                    9.1 + 1.2 each
+Texts.put                    8.0 + 1.3 each
 Texts.put_hex                2.3 + 1.3 each
 Texts.put_low                7.1
 Texts.put_number             36.0
@@ -152,20 +152,20 @@ Xxh3.begin                   4.0
 Xxh3.finish                  16.3 + 3.5 each
 Xxh3.hash                    19.1 + 3.5 each
 Xxh3.update                  289.7 + 7.1 each
-Zorder.before2               3.7
-Zorder.before3               5.4
-Zorder.cell2                 8.6
-Zorder.cell3                 10.9
-Zorder.key2                  4.9
-Zorder.key3                  10.9
+Zorder.before2               2.6
+Zorder.before3               3.7
+Zorder.cell2                 7.4
+Zorder.cell3                 10.6
+Zorder.key2                  4.6
+Zorder.key3                  11.1
 Zorder.level2                1.4
 Zorder.level3                2.3
-Zorder.next2                 17.1
-Zorder.next3                 16.3
-world cells                  5935.4
-world court                  312.6
-world marks                  7.7
-world moon                   30.6
+Zorder.next2                 10.9
+Zorder.next3                 15.1
+world cells                  5954.9
+world court                  188.9
+world marks                  6.9
+world moon                   14.3
 world shoal                  159.4
-world slice                  16.6
-world stroll                 391.7
+world slice                  13.1
+world stroll                 374.6

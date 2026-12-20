@@ -329,8 +329,7 @@ public sealed partial class Checker {
         if (only) {
             type = ReadOnly(type);
         }
-        var read = new MemoryRead(type, at) { Only = only, Viewed = true };
-        return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed64, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : read;
+        return new MemoryRead(type, at) { Only = only, Viewed = true };
     }
 
     /// <summary><c>v[a..b]</c> and <c>v[a..]</c>.</summary>

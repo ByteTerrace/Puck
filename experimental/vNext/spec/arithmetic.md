@@ -16,6 +16,11 @@ exclusive upper end, which may itself be one step past the maximum (`u8 in 0..25
 Check each stored lane after rounding and saturation. With `a: fixed64 in 0..10`,
 `a * 0.25 + 7.5` can round to 10.
 
+An explicit [one-argument clamp](lang.md#built-ins) uses the stored endpoints.
+Rounding once and then clamping to those steps gives the same answer as
+clamping the exact formula to them and rounding once. When the rounded
+range already fits, the compiler omits the clamp.
+
 ## 2. Fixed point
 
 | Type | Storage | Raw range | Value range | One ulp |
@@ -91,8 +96,8 @@ broadcasting a scalar operand across lanes; comparisons (`eq` through `ne`) take
 | decimal literal `d` (`-?[0-9]+(\.[0-9]+)?`) → fixed point | `RNE(d × S)` on the exact decimal; out of range is refused (`FIX03`) |
 | fixed point, integer or `snorm16` → `float32` | nearest `float32` to `value` (`max(v / 32767, -1)` for `snorm16`); non-`sim` only, never hashed |
 
-Device axes are quantized to `snorm16` in `[-32767, 32767]` at the tick boundary: `-32768` is never recorded (`INP14`)
-or restored (`LAY10`).
+Device axes are whole numbers in `[-32767, 32767]`. The node makes each a `fixed64` by the rule of `snorm16` at the tick
+boundary. A stored `snorm16` is never `-32768` (`INP14`, `LAY10`).
 
 ### Turns
 

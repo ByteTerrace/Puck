@@ -56,7 +56,9 @@ fn said(why: Why) -> [u8] {
     unverified { return " the product's bytes were not verified against its name; fetch them again" }
     links { return " the plan has ports or exports, which this node does not deliver yet" }
     pools { return " a layout holds a pool or handle, which this node does not keep yet" }
-    seat { return " a seat's layout is none a device reaches; declare the seat a Stick, or [Stick?; 4]" }
+    seat {
+      return " no device fills the record of a seat; take Pads.Stick or [Pads.Stick?; 4] there, or play a recording"
+    }
     recording { return " the recording was made in another world; name one of this world" }
     unpublished { return " a product is neither in the store nor on the channel; publish the plan's whole closure" }
     network { return " a product could not be fetched; the network failed" }

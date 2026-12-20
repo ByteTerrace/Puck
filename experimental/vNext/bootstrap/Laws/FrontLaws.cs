@@ -5,7 +5,8 @@ namespace Puck.Laws;
 public static partial class FrontLaws {
     const string Lift = """
         module Lift
-        input lever: Stick
+        struct Lever { dir: fixed64x2 in -1..=1 held: u16 }
+        input lever: Lever
         state {
           height: fixed64 = 0
           offset: fixed64 = 0.1
@@ -20,7 +21,7 @@ public static partial class FrontLaws {
         fn twice(x: fixed64) -> fixed64 { return x * 2 }
         fn half(x: float32) -> float32 { return x * 0.5 }
         tick {
-          let step = lever.y * stride
+          let step = lever.dir.y * stride
           height = clamp(height + step, -1, 1)
         }
         pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
@@ -33,7 +34,7 @@ public static partial class FrontLaws {
 
         world Hall {
           rate 60
-          seat pad: Stick
+          seat pad
           Lift(lever = pad)
           budget { cpu 64 KiB, gpu 1 MiB }
         }
@@ -133,6 +134,28 @@ public static partial class FrontLaws {
         ("R015", View, "BODY", "fn slot(x: u32) -> u32 in 0..8 { return x }"),
         ("R015", View, "BODY", "fn f() { let end: u32 in 0..8 = 8 }"),
         ("R015", View, "BODY", "fn f(x: fixed64) { var v: fixed64x2 in -1..=1 = (0, 0) v.y = x }"),
+        ("R015", View, "BODY", "fn angle(x: unit64) -> unit64 in 0..1 { return x }"),
+        ("R015", View, "BODY", "fn fade(t: fixed64 in 0..=1) -> fixed64 in 0..=1 { return t * t * t * (t * (t * 6 - 15) + 10) }"),
+        ("R015", View, "BODY", "fn f(x: fixed64 in -0.1..=1.2) { let y: fixed64 in 0..=1 = x }"),
+        ("R015", View, "BODY", "fn f(x: fixed64 in 0..=1) -> fixed64 in 0..1 { return x }"),
+        ("R015", View, "BODY", "fn take(v: i32x2 in -4..4) { } fn f(x: i64x2) { take(v = i32(clamp(x))) }"),
+        ("R015", View, "BODY", "struct Dot { at: fixed64x2 in -1..=1 } fn f(v: fixed64x2) { let p = Dot(at = v * 2) }"),
+        ("R015", View, "BODY", "fn f(v: u64x4) -> u64x4 in 0..=9 { return v }"),
+        ("R015", View, "BODY", "fn f(v: fixed64x2) -> fixed64x2 in 0..=1 { let p: fixed64x2 in 0..=1 = (clamp(v.x), clamp(v.y)) return v }"),
+        ("R015", View, "BODY", "fn f() -> u8 in 0..10 { return u8(clamp(256)) }"),
+        ("R015", View, "BODY", "fn f(x: u64, end: u64) -> u64 in 0..=end { return x }"),
+        ("R015", View, "BODY", "fn f(x: u64, v: [u8]) -> u64 in 0..length(v)? { if length(v) == 0 { return none } return x }"),
+        ("R015", View, "BODY", "fn f() -> u8x2 in 0..8 { return u8(clamp((257, -10))) }"),
+        ("R015", View, "BODY", "fn f(x: u64x4) -> u32x4 in 0..8 { return u32(clamp(x)) }"),
+        ("R002", View, "BODY", "fn zero(n: i32) -> i32 { if n == 0 { return 0 } let d: i32 in -10..=0 = clamp(n) return 1 / d }"),
+        ("R006", View, "BODY", "fn f(x: i32x2) -> i32x2 { return clamp(x, (1, 0), (0, 1)) }"),
+        ("R018", View, "BODY", "fn f(x: fixed64) -> fixed64 { return clamp(x) }"),
+        ("R018", View, "BODY", "fn f() { let n = clamp(3) + 1 }"),
+        ("R018", View, "BODY", "fn f(x: i32) { let n = clamp(x) }"),
+        ("R018", View, "BODY", "fn f(x: fixed64) -> fixed64 in 0..=1 { return clamp(x) * 0 }"),
+        ("R001", View, "BODY", "fn left(n: u32) -> u32 { return n - 1 }"),
+        ("R001", View, "BODY", "fn f(n: i32) -> i32 { return abs(n) }"),
+        ("R001", View, "BODY", "fn f(x: fixed64) -> unit64 { return unit64(x * 2) }"),
         ("A003", View, "BODY", "fn f() { let a = stack([u8 in 1..8; 4]) }"),
         ("T001", View, "BODY", "fn put(a: &[u8]) { } fn f(a: &[u8 in 0..8]) { put(a = a) }"),
         ("E012", Desk, "fn raise", "fn read(p: ptr) -> u32 { return load(u32, p) } fn raise"),
@@ -150,19 +173,19 @@ public static partial class FrontLaws {
         ("N005", Stub, "foreign win64 {", "foreign puck \"os\" {"),
         ("E008", Stub, "foreign win64 {\n  fn window", "foreign c {\n  fn window"),
         ("T012", Stub, "fn pointer(x: u32)", "} foreign puck { fn pointer(x: u32, ...)"),
-        ("L001", Lift, "height + step", "height ! step"), ("L002", Lift, "0.01", "0.01f"), ("L003", Stub, "\"kernel32.dll\"", "\"kernel32.dll"),
+        ("L001", Lift, "height + step", "height ! step"), ("L002", Lift, "0.01", "0.01f"), ("L002", Lift, "rate 60", "rate 60u32"), ("T039", Lift, "height = clamp", "let same = 0.1 + 0.2 == 0.3 height = clamp"), ("T039", Lift, "height = clamp", "let way = (0, 1) height = clamp"), ("T001", Lift, "0.01", "0.01unit64"), ("L003", Stub, "\"kernel32.dll\"", "\"kernel32.dll"),
         ("S001", Lift, "offset: fixed64 = 0.1", "offset fixed64 = 0.1"), ("S002", Lift, "  on: bool", "  ) on: bool"), ("S003", Lift, "const stride", "const if"),
         ("S004", Lift, "state {", "stat {"), ("S004", Lift, "module Lift\n", ""), ("S005", Stub, " bound 8", ""), ("S006", Lift, "x * 2 }", $"{new string('(', 300)}x{new string(')', 300)} }}"),
         ("S007", Lift, "height = clamp", "on = on && true height = clamp"), ("S008", Lift, "height = clamp", "on = 0 < count < 3 height = clamp"),
         ("N001", Lift, "height + step", "hieght + step"), ("N001", Lift, "offset: fixed64", "offset: fixd"), ("N001", Lift, "clamp(", "clam("), ("N002", Lift, "offset: fixed64", "height: fixed64"), ("N002", Lift, "fn twice(x: fixed64)", "export fn tick() { }\n        fn twice(x: fixed64)"),
         ("N003", Lift, "pass paint", "tick { }\npass paint"), ("N004", Stub, "import Math", "import Mth"), ("N005", Stub, "foreign win64 {", "foreign win32 {"), ("N006", Lift, "= 0.01", "= stride"),
-        ("N007", Lift, "height + step", "old.height + step"), ("N008", Lift, "height + step", "height + twice"), ("N009", Lift, "return x * 2", "return height * 2"), ("N010", Lift, "lever.y", "lever.yy"),
-        ("N011", Lift, "height = clamp", "step = 0 height = clamp"), ("N011", Lift, "height = clamp", "lever.x = 0 height = clamp"), ("N012", Lift, "  draw 3\n", ""), ("N013", Stub, "module Math\n", "module Math\nimport Main\n"),
+        ("N007", Lift, "height + step", "old.height + step"), ("N008", Lift, "height + step", "height + twice"), ("N009", Lift, "return x * 2", "return height * 2"), ("N010", Lift, "lever.dir", "lever.dirr"),
+        ("N011", Lift, "height = clamp", "step = 0 height = clamp"), ("N011", Lift, "height = clamp", "lever.held = 0 height = clamp"), ("N012", Lift, "  draw 3\n", ""), ("N013", Stub, "module Math\n", "module Math\nimport Main\n"),
         ("T001", Lift, "height = clamp", "count = height height = clamp"), ("T002", Lift, "count: i32 = 0", "count: i32 = 3000000000"), ("T002", Lift, "small: fixed32 = 0", "small: fixed32 = 40000"), ("T003", Lift, "count: i32 = 0", "count: i32 = 1.5"),
         ("T004", Lift, "at: fixed64x2 = (0, 0)", "at: fixed64x2 = (0, 0, 0)"), ("T005", Lift, "height = clamp", "small = small + step height = clamp"), ("T006", Lift, "height + step", "height + on"), ("T007", Lift, "height = clamp", "on = at == at height = clamp"),
         ("T033", Lift, "height + step", "height + twice(step)"), ("T033", Lift, "height + step", "height + twice(y = step)"), ("T033", Lift, "height + step", "height + max(a = step, b = 0)"),
         ("T033", Desk, "raise(seat = &desk.seats[min(at, 2)], by = i64(both.a))", "raise(by = i64(both.a), seat = &desk.seats[min(at, 2)])"), ("N002", Stub, "fn pointer(x: u32)", "fn pointer(at: u32)"),
-        ("T008", Lift, "count: i32 = 0", "count: ptr = 0"), ("T009", Lift, "input lever: Stick", "input lever: fixed64"), ("T009", Lift, "seat pad: Stick", "seat pad: Wheel"), ("T010", Lift, "{ a: i32 b: i32 }", "{ }"),
+        ("T008", Lift, "count: i32 = 0", "count: ptr = 0"), ("T009", Lift, "input lever: Lever", "input lever: fixed64"), ("S002", Lift, "seat pad", "seat pad: Lever"), ("T010", Lift, "{ a: i32 b: i32 }", "{ }"),
         ("T001", Stub, "return sum & 255", "return u32(mul_wide(sum, 2) & 255)"), ("T001", Stub, "return sum & 255", "return u32(add_carry(a = 1, b = 2, carry = 1).sum & 255)"),
         ("T011", Lift, "height = clamp", "count = primes height = clamp"), ("T012", Stub, "message: u32", "message: fixed64x2"), ("N001", Lift, "at: fixed64x2 =", "at: vec2 ="), ("N001", Kinds, "uses: Kinds.Use size2: u64 from width", "uses: Kinds.Use size2: vec2<u64> from width"), ("T014", Lift, "count: i32 = 0", "count: pool = 0"),
         ("T015", Lift, "const stride: fixed64 = 0.01", "const stride: ptr = 0.01"), ("T016", Lift, "[2, 3, 5]", "[2, 3]"), ("T016", Lift, "[2, 3, 5]", "(2, 3, 5)"), ("S010", Lift, "height + step", "height + (if on or on and on then step else 0)"), ("T018", Lift, ", -1, 1)\n", ", -1)\n"),
@@ -201,8 +224,8 @@ public static partial class FrontLaws {
         ("R001", Lift, "height = clamp", "count = count + 1 height = clamp"), ("R002", Lift, "height + step", "height / offset"), ("R003", Lift, "height = clamp", "count = count / (if count == 0 then 1 else count) height = clamp"),
         ("R004", Lift, "height = clamp", "count = count >> count height = clamp"), ("R005", Stub, "table[i & 3]", "table[i]"), ("R006", Lift, "step, -1, 1)", "step, 1, -1)"), ("R007", Lift, "height = clamp", "count = round(offset) height = clamp"),
         ("R008", Lift, "draw 3", "draw 0"), ("R009", Stub, "for i in 0..4 { sum = wrap(sum + table[i]) }", "for i in 0..load(u32, buffer) { sum = wrap(sum + i) }"),
-        ("A001", Lift, "let step = lever.y * stride", "var step: fixed64"), ("A002", Lift, "pass paint", "migrate { height = old.height }\npass paint"), ("A003", Lift, "count: i32 = 0", "count: i32"), ("A004", Lift, "= 0.01", "= half(x = 2)"),
-        ("A005", Lift, "height = clamp", "break height = clamp"), ("A006", Lift, "return x * 2", "return x * 2 return x"), ("A007", Lift, "{ return x * 2 }", "{ if x > 0 { return x } }"), ("A008", Lift, "let step = lever.y * stride", "var step"),
+        ("A001", Lift, "let step = lever.dir.y * stride", "var step: fixed64"), ("A002", Lift, "pass paint", "migrate { height = old.height }\npass paint"), ("A003", Lift, "count: i32 = 0", "count: i32"), ("A004", Lift, "= 0.01", "= half(x = 2)"),
+        ("A005", Lift, "height = clamp", "break height = clamp"), ("A006", Lift, "return x * 2", "return x * 2 return x"), ("A007", Lift, "{ return x * 2 }", "{ if x > 0 { return x } }"), ("A008", Lift, "let step = lever.dir.y * stride", "var step"),
         ("F001", Lift, "offset: fixed64 = 0.1", "offset: fixed64 = 0.1 from height"), ("F002", Lift, "offset: fixed64 = 0.1", "offset: fixed64 = 0.1 retired height"), ("F003", Lift, "on: bool", $"{new string('a', 70)}: bool"),
         ("W001", Lift, "  rate 60\n", ""), ("W002", Lift, "rate 60", "rate 11"), ("W003", Lift, "lever = pad", "lever = pda"), ("W004", Lift, "lever = pad", "levre = pad"), ("W005", Lift, "lever = pad", ""),
         ("W006", Lift, "  budget { cpu 64 KiB, gpu 1 MiB }\n", ""), ("W007", Lift, "64 KiB", "64 kilobytes"),
@@ -255,7 +278,7 @@ public static partial class FrontLaws {
         ("E011", View, "BODY", "struct Named { name: [u8; 64] }\nfn f(box: &Box) { let mine = stack(Named) box.view = mine.name }"),
     ];
 
-    // Applies fixes until nothing is refused: what puckc check --fix does.
+    // Accept even proposals that puckc check --fix leaves to the author.
     internal static (string Text, Compiled Last, int Rounds) Fixed(string text) {
         var c = Compile(text);
         var rounds = 0;
@@ -293,6 +316,21 @@ public static partial class FrontLaws {
                 $"{text}\nexpected {code}, got:\n{string.Join('\n', c.All)}");
             Assert.True(c.All.All(d => d.Fix.Count > 0), $"every diagnostic carries a fix:\n{string.Join('\n', c.All)}");
             Assert.True(c.All.All(d => !d.Problem.Contains('\n') && !d.Problem.EndsWith('.')), "each problem is one sentence");
+            if (code is "S007" or "S010" || to == "height + twice(step)") {
+                Assert.True(text != Diagnostics.Apply(c.All[0].Source, c.All, false), $"--fix can keep the meaning: {to}");
+            }
+            if (code is "R001" or "R006" or "R007" or "R009" or "R015" or "R018" or "S005" or "S008" or "T021" or "W001" or "W002" or "W006" || to == "count = height height = clamp") {
+                Assert.Equal(text, Diagnostics.Apply(c.All[0].Source, c.All, false), $"--fix must leave the choice to the author: {to}");
+                if (code == "R015") {
+                    var problem = c.All.Single().Problem;
+                    Assert.True(problem.Contains("proved: ") && problem.Contains("promised: ") && problem.Contains("else"), problem);
+                    if (to.Contains("-0.1")) Assert.True(problem.Contains("proved: -0.1 to 1.2, promised: 0 to 1"), problem);
+                    var proposed = Diagnostics.Apply(c.All[0].Source, c.All);
+                    var checkedOnce = Compile(proposed);
+                    Assert.True(proposed.Contains("clamp(") && checkedOnce.Succeeded, $"{proposed}\n{string.Join('\n', checkedOnce.All)}");
+                }
+                if (code == "R018") Assert.True(c.All.Single().Problem.Contains("bounds"), "say what clamp lacks");
+            }
             var (after, last, rounds) = Fixed(text);
             Assert.True(last.All.Count == 0, $"the fixes lead to a program that checks after {rounds} rounds:\n{string.Join('\n', last.All)}\n{after}");
         }

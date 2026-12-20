@@ -23,7 +23,11 @@ Use `wrap(turns + step)` to accumulate a phase. Multiply a `unit64` direction by
 Use `unit_vector(v)` for a [direction](../../../experimental/vNext/spec/lang.md#types-and-literals) when zero should stay zero.
 
 Use `leader: u32 in 0..8` for an index into eight elements and `speed: fixed64x3 in -300..=300` for a bound on each lane.
-A result may promise a range too. Prove each write, use `clamp`, or give the assignment an `else` that leaves.
+A result may promise a range too. For `R015`, compare the proved and promised
+ends. Use `clamp(expr)` at the destination or give the assignment an `else`
+that leaves. `puckc check --fix` leaves both choices to the author.
+Use `i32(clamp(x))` to narrow a whole number at the type limits.
+When no range or integer type supplies bounds (`R018`), give both ends explicitly.
 Loops and slices include the last element with `..=`. A type may omit an end, as in `hz: u32 in 1..` for Rates and Springs. Keep `bounce` in `0..=0.9`.
 [Fixed formulas](../../../experimental/vNext/spec/arithmetic.md#fixed-formulas) stay exact through products of any length.
 Names, fields, arguments, results, indices and variable divisors round. Write `sqrt(x * x + y * y)` or compare the sum directly.
