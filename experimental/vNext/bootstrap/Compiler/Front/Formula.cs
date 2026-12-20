@@ -327,6 +327,7 @@ public sealed partial class Checker {
             plan = Formula.Binary(Arith.Mul, x, y.Reciprocal());
         } else {
             plan = Formula.Binary(op, x, y);
+            if (op == Arith.Sub && a.Type == b.Type) plan = plan with { Bounds = plan.Bounds.Meet(Apart(a, b)) };
             if (op == Arith.Add && (Between(a, b) ?? Between(b, a)) is { } hull)
                 plan = plan with { Bounds = plan.Bounds.Meet(hull) };
         }
@@ -350,6 +351,8 @@ public sealed partial class Checker {
                 return e;
             }
             if (Remainderless(e, beside.Element, at) is { } lost) return lost;
+            // Where code runs before its condition is asked, a name may be all that its type holds, and 64 bits are more than a formula reckons with.
+            if (e.Type.Pir!.Width > 32 && e is not Literal) return AsNumber(e, beside.Element, at);
             var t = beside.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? PType.Fixed64 : beside.Element;
             var type = new Ty.Plain(t with { Lanes = e.Type.Pir!.Lanes });
             var plan = Formula.Whole(e);
@@ -371,11 +374,12 @@ public sealed partial class Checker {
         return Remainderless(e, to.Element, at) ?? (e is Literal && !t.IsVector ? Constant(type, range.Low) : new Cast(type, ConvertOp.Convert, e) { Range = range });
     }
 
-    /// <summary>The refusal of a quotient of whole numbers where a fixed one is meant, or null.</summary>
-    Expr? Remainderless(Expr e, PType beside, Span at) {
+    /// <summary>The refusal of a quotient of whole numbers where a fixed one is meant, or null. Around bare numbers a conversion says nothing, so <paramref name="bare"/> is what to convert instead.</summary>
+    Expr? Remainderless(Expr e, PType beside, Span at, Syntax? bare = null) {
         if (!Divides(e)) return null;
-        var parts = Text(at);
-        return Bad("T001", at, $"expected {beside}, found the quotient of whole numbers '{parts}': whole-number division drops the remainder; convert the dividend with fixed64(...) to keep the fraction, or the quotient to drop it", Stand(at, $"fixed64({parts})"));
+        var (parts, to) = (Text(at), beside.IsFloat ? "float32" : "fixed64");
+        return Bad("T001", at, $"expected {beside}, found the quotient of whole numbers '{parts}': whole-number division drops the remainder; convert the dividend with {to}(...) to keep the fraction{(bare is null ? ", or the quotient to drop it" : "")}",
+            bare is not { } b ? Stand(at, $"{to}({parts})") : b.Span == at ? Stand(at, "0") : Stand(b.Span, $"{to}({b.Text})"));
 
         // Nobody may miss that 1 / 2 is nothing. Behind a name it was said to be a whole number.
         static bool Divides(Expr e) => e switch {
@@ -407,7 +411,8 @@ public sealed partial class Checker {
         void LearnSide(Expr name, Expr other, Cmp relation) {
             var whole = name.Exact?.WholeLeaf;
             name = whole ?? name;
-            if (Named(name) is null) return;
+            // A number, or a difference of two, whatever its sign.
+            if (Named(name) is null && !((name is Apply { Op: UnaryOp.Abs, A: var of } ? of : name) is Operate { Op: Arith.Sub, A: var x, B: var y } && x.Type == name.Type && y.Type == name.Type)) return;
             var f = Formula.Of(other);
             var step = f.To(whole is null ? Fixed.Scale(name.Type.Pir!.Kind) : 1);
             if (f.Bounds.IsEmpty) {
