@@ -116,9 +116,12 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
 
     (Grid Grid, Range[] Pieces)? cut;
 
+    /// <summary>Returns the tracked place that this formula reads, or null if it is not a plain read. An <c>If</c> keeps its condition in <c>Leaf</c>, so the form is checked first.</summary>
+    internal static Place? Reads(Formula f) => f.Op == Form.Read ? Checker.Named(f.Leaf!) : null;
+
     // The sole variable read (when all non-constant leaves refer to it) and the union of its ranges.
     Place? Name => Op switch {
-        Form.Read => (Leaf as Read)?.Place,
+        Form.Read => Reads(this),
         Form.Number or Form.Vector => null,
         _ => Parts.Where(p => p.Op != Form.Number).Select(p => p.Name).Distinct().ToArray() is [{ } name] ? name : null,
     };
@@ -186,10 +189,10 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
     static Formula Pack(Formula[] lanes) => lanes.Length == 1 ? lanes[0] : Join(null, lanes);
     public Formula Reciprocal() => Pack([.. Numbers.Select(p => Number(p.Bounds.Low * p.Unit.D, p.Unit.N))]);
 
-    // Repeated expressions made only of locals and constants form a square when multiplied.
-    // Calls and memory reads may return different values on each evaluation.
+    // Repeated expressions made only of tracked reads and constants form a square when multiplied.
+    // Calls, and memory reads that no fact ties together, may return different values on each evaluation.
     internal bool SameValue(Formula other) => Op == other.Op && Unit == other.Unit && Bounds == other.Bounds && Op switch {
-        Form.Read => Leaf is Read && Leaf == other.Leaf,
+        Form.Read => Reads(this) is { } name && name == Reads(other),
         Form.If => false,
         _ => Parts.Length == other.Parts.Length && Parts.Zip(other.Parts).All(pair => pair.First.SameValue(pair.Second)),
     };
@@ -346,7 +349,8 @@ public sealed partial class Checker {
     /// Lifts an integer paired with a fixed-point operand into an exact formula (so <c>speed * i</c> needs no cast).
     /// Leaves operands unchanged outside <c>fixed64</c> range or in shaders, where arithmetic rounds.
     /// </summary>
-    (Expr A, Expr B) Numbered(Expr a, Expr b, Span left, Span right, Ty? want = null) {
+    /// <param name="asItIs">Whether the sides are sums that are worked out as they are. Before an else one that a fixed64 does not hold goes there.</param>
+    (Expr A, Expr B) Numbered(Expr a, Expr b, Span left, Span right, Ty? want = null, bool asItIs = false) {
         if (where == Where.Shader || a.Type.Pir is not { } ta || b.Type.Pir is not { } tb || !(ta.IsInt && tb.IsFixed || ta.IsFixed && tb.IsInt)) {
             return (a, b);
         }
@@ -355,7 +359,8 @@ public sealed partial class Checker {
         Expr One(Expr e, PType beside, Span at) {
             var most = BigInteger.One << 47;
             if (!e.Range.IsEmpty && !e.Range.Within(new(1 - most, most - 1))) {
-                return e;
+                if (!asItIs || failing is null || e.Type.Pir!.IsVector) return e;
+                e = Within(e, new(1 - most, most - 1));
             }
             if (Remainderless(e, beside.Element, at) is { } lost) return lost;
             // Before a guard narrows it, a >32-bit local may span its full type and exceed formula precision.

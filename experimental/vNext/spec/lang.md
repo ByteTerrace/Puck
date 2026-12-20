@@ -187,7 +187,8 @@ every later one accepts; `front/accepted` keeps [a record](accepted.txt).
 
 This one also bounds a fixed formula as a polynomial in its names, so it proves
 `t * t * (3 - t * 2)`, `a * (1 - t) + b * t` and other curves and mixes for `t` in `0..=1`,
-where the rules above give a wider range. Where nothing proves a range, write
+where the rules above give a wider range. Reads of one place in memory count as one name
+until something may have written there: `own.t * (1 - own.t)`. Where nothing proves a range, write
 [`clamp(...)`](#built-ins). A limit that a compiler proves idle costs nothing.
 
 ### Bindings and calls
@@ -494,6 +495,7 @@ conditions and operands behind `and`, `or` or `then` require proof.
 Before an `else` a sum, a difference or a product of whole numbers is worked out
 as it is, as [in a comparison](#what-is-always-proved). The block is entered where the
 type of its numbers does not hold the whole: `gold = gold + found - spent else { return }`.
+In a fixed formula, as `half * (a + b)`, it is entered where a `fixed64` does not hold the sum.
 Then nothing is assigned. Each number of a vector still requires proof.
 
 - A function returning `T?` gives a value or `none`. T may be a scalar,

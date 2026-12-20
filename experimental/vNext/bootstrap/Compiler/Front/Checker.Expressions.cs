@@ -1338,10 +1338,14 @@ public sealed partial class Checker {
     /// under an active <c>else</c> so both evaluate in source order).
     /// </summary>
     (Expr A, Expr B) Backwards(Syntax second, Ty? want, Func<Ty, Expr> first) {
-        var early = failing is null || quietly;
-        var b = early ? Bind(second, want) : Quietly(second, want);
-        var a = b.Type.IsUnknown ? UnknownValue : first(b.Type);
-        return (a, early ? b : Bind(second, want));
+        if (failing is null || quietly) {
+            var known = Bind(second, want);
+            return (known.Type.IsUnknown ? UnknownValue : first(known.Type), known);
+        }
+        var quiet = Quiet();
+        quiet.asItIs = new(asItIs);
+        var type = quiet.Bind(second, want).Type;
+        return (type.IsUnknown ? UnknownValue : first(type), Bind(second, want));
     }
 
     (Expr A, Expr B) Pair(Syntax l, Syntax r, Ty? want, Arith? operation = null, bool asItIs = false) {
@@ -1423,8 +1427,8 @@ public sealed partial class Checker {
                 if (!quiet.asItIs.ContainsKey(s)) {
                     return Made();
                 }
-                quiet.Binary(s, want, mode);
-                if (quiet.asItIs[s] == Ty.Unknown) {
+                // Of a fixed formula every whole number in it is the number that it is, so there several types are none too many.
+                if (quiet.Binary(s, want, mode).Type.Pir is not { IsFixed: true } && quiet.asItIs[s] == Ty.Unknown) {
                     return Made();
                 }
             }
@@ -1435,7 +1439,7 @@ public sealed partial class Checker {
             var made = Made();
             var of = asItIs.GetValueOrDefault(s);
             asItIs = outer;
-            return quietly && of == Ty.Unknown ? Made() : of is Ty.Plain { IsWhole: true } to && made.Type is Ty.Plain { IsWhole: true } ? Held(made, to.Bare) : made;
+            return quietly && of == Ty.Unknown && made.Type.Pir is not { IsFixed: true } ? Made() : of is Ty.Plain { IsWhole: true } to && made.Type is Ty.Plain { IsWhole: true } ? Held(made, to.Bare) : made;
         }
         if (CompareOf(op.Kind) is { } cmp) {
             if (where == Where.Shader && (IsNone(l) || IsNone(r)) && cmp is (Cmp.Eq or Cmp.Ne) && Unwrapped(() => Bind(IsNone(l) ? r : l, null)) is Sampled { Place.Type: Ty.Enum { Optional: true } } asked) {
@@ -1468,17 +1472,19 @@ public sealed partial class Checker {
     /// <summary>Returns the operand type contributed by <paramref name="s"/> (null for untyped literals).</summary>
     Ty? Said(Syntax s, Expr e) => s is { Kind: SyntaxKind.Group, Nodes.Count: 1 } ? Said(s.Nodes[0], e) : asItIs.TryGetValue(s, out var known) ? known : Numbers(s) == Bare.Typed ? (e.Type as Ty.Plain)?.Bare ?? e.Type : null;
 
-    /// <summary>Checks that <paramref name="e"/> fits in <paramref name="type"/>, branching to the active <c>else</c> if not.</summary>
-    Expr Held(Expr e, Ty type) {
-        var full = Range.Of(type.Pir!);
-        if (!e.Range.Within(full)) {
-            var (store, name) = Keep(e);
-            ahead!.Add(store);
-            if (e.Range.Low < full.Low) Fail(new Comparison(Cmp.Ge, name, Constant(e.Type, full.Low)));
-            if (e.Range.High > full.High) Fail(new Comparison(Cmp.Le, name, Constant(e.Type, full.High)));
-            e = ReadPlace(name.Place);
+    /// <summary>Checks that integer <paramref name="e"/> fits <paramref name="type"/> and converts it, branching to the active <c>else</c> if it does not fit.</summary>
+    Expr Held(Expr e, Ty type) => In(Within(e, Range.Of(type.Pir!)), type);
+
+    /// <summary>Checks that integer <paramref name="e"/> lies in <paramref name="ends"/>, branching to the active <c>else</c> if it does not.</summary>
+    Expr Within(Expr e, Range ends) {
+        if (e.Range.Within(ends)) {
+            return e;
         }
-        return In(e, type);
+        var (store, name) = Keep(e);
+        ahead!.Add(store);
+        if (e.Range.Low < ends.Low) Fail(new Comparison(Cmp.Ge, name, Constant(e.Type, ends.Low)));
+        if (e.Range.High > ends.High) Fail(new Comparison(Cmp.Le, name, Constant(e.Type, ends.High)));
+        return ReadPlace(name.Place);
     }
 
     /// <summary>Reports T039 for an operation requiring a concrete integer type when all operands are untyped.</summary>
@@ -1778,7 +1784,7 @@ public sealed partial class Checker {
             (a, b) = (In(a, both), In(b, both));
         }
         if (op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div) {
-            (a, b) = Numbered(a, b, left, right, want);
+            (a, b) = Numbered(a, b, left, right, want, asItIs);
             if (a.Type.IsUnknown || b.Type.IsUnknown) return UnknownValue;
         }
         var (ta, tb) = (a.Type.Pir!, b.Type.Pir!);
@@ -2023,8 +2029,8 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>Returns the tracked place for a local variable or memory read, or null if untracked.</summary>
-    static Place? Named(Expr e) => e is Read { Place: var p } ? p : e is MemoryRead { Holds: { } held } ? Whole(held) : null;
+    /// <summary>Returns the place whose facts are tracked for a local variable or a memory read, or null if there is none.</summary>
+    internal static Place? Named(Expr e) => e is Read { Place: var p } ? p : e is MemoryRead { Holds: { } held } ? Whole(held) : null;
 
     void Refine(Expr e, Range r) {
         if (Named(e) is { } p) {
