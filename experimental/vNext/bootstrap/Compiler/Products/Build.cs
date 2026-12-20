@@ -115,7 +115,7 @@ public static class Builder {
         var signatures = cpu.Functions.Select(f => pir.Functions.First(x => x.Name == f.Name) is { Effect: Effect.Gpu } shades ? f with { Effect = shades.Effect } : f).ToDictionary(f => f.Name, StringComparer.Ordinal);
         ulong Time(string f) => new Cost(cpu, f, e => ImportCost(e, x => x.Time)).Time;
         var face = new ModuleInterface(symbol.Name, symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
-            exported.Select(e => TypesOf(symbol, e, signatures[e]) is var (parameters, result) ? new InterfaceExport(e, Linker.SignatureOf(signatures[e]), parameters, result, signatures[e].Effect, ModuleInterface.Class(Time(e)), ModuleInterface.Class(code.Function(e).Stack)) { Names = symbol.Functions.FirstOrDefault(f => f.Name == e) is { } named ? named.Names : Seq<string>.Empty } : null!).ToArray(),
+            exported.Select(e => TypesOf(symbol, e, signatures[e]) is var (parameters, result) ? new InterfaceExport(e, Linker.SignatureOf(signatures[e]), parameters, result, signatures[e].Effect, ModuleInterface.Class(Time(e)), ModuleInterface.Class(code.Function(e).Stack)) { Names = symbol.Functions.FirstOrDefault(f => f.Name == e) is { } named ? named.Names : Seq<string>.Empty, End = symbol.Functions.FirstOrDefault(f => f.Name == e)?.End } : null!).ToArray(),
             symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw);
         // The declaration fixes the binding hash. The module still reports its own raw status.
         if (implemented is not null) {
@@ -159,7 +159,7 @@ public static class Builder {
             symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
             ExportsOf(symbol).Select(e => symbol.Functions.FirstOrDefault(f => f.Name == e) is { } f
                 ? new InterfaceExport(e, Checker.SignatureOf(f.Parameters.Select(p => symbol.Outward(p.Type)), symbol.Outward(f.Result)),
-                    f.Parameters.Select(p => symbol.Outward(p.Type)).ToArray(), symbol.Outward(f.Result), f.Effect, 0, 0) { Names = f.Names }
+                    f.Parameters.Select(p => symbol.Outward(p.Type)).ToArray(), symbol.Outward(f.Result), f.Effect, 0, 0) { Names = f.Names, End = f.End }
                 : new InterfaceExport(e, Signature.Of([.. Enumerable.Repeat(Kind.Ptr, 1 + symbol.Inputs.Count)], []),
                     Enumerable.Repeat((Ty)Ty.Ptr, 1 + symbol.Inputs.Count).ToArray(), Ty.None, Effect.Sim, 0, 0)).ToArray(),
             symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw);

@@ -152,7 +152,7 @@ public sealed partial class Checker {
             return args is null || f.Result.IsUnknown || diagnostics.Any ? UnknownValue : Known(s, f, args);
         }
         current.Calls.Add((f, s.Span));
-        return args is null || f.Result.IsUnknown ? UnknownValue : Told(new Invoke(new Callee.Local(f), args), s);
+        return args is null || f.Result.IsUnknown ? UnknownValue : Ending(Told(new Invoke(new Callee.Local(f), args), s), f.End, args);
     }
 
     /// <summary>How many instructions the compiler runs for one constant's call.</summary>
@@ -164,8 +164,8 @@ public sealed partial class Checker {
     /// <summary>What a function of this module gives a constant: the compiler runs it, by the interpreter that the language is defined by.</summary>
     Expr Known(Syntax s, FunctionSymbol f, Seq<Expr> args) {
         Expr No(string why) => Bad("A004", s.Span, why, Stand(s.Span, Zero(f.Result)));
-        if (f.Result.Leaves.ToArray() is not [{ IsFloat: false, Kind: not Kind.Ptr } leaf] || f.Result.HoldsView) {
-            return No($"a constant is a number, bool or vector without floats, and '{f.Name}' gives {f.Result}");
+        if (f.Result.InPlace || f.Result is Ty.Maybe || !f.Result.Leaves.Any() || f.Result.Leaves.Any(l => l.IsFloat || l.Kind == Kind.Ptr)) {
+            return No($"a constant is a number, bool, vector or struct of these without floats, and '{f.Name}' gives {f.Result}");
         }
         if (args.Any(a => !IsConstant(a))) {
             return No($"a constant is worked out when the module compiles, so what '{f.Name}' is given has to be known then");
@@ -208,15 +208,58 @@ public sealed partial class Checker {
             _ => throw new InvalidOperationException($"{e.GetType().Name} is no constant"),
         };
         try {
-            run.Steps = Patience;
-            var lanes = run.Call(f.Name, [.. args.SelectMany(Given)])[0];
-            return new Literal(f.Result, lanes.Select(x => Literals.Bits(leaf.Element, x)).ToArray()) { Range = leaf.Kind == Kind.Bool ? f.Result.Domain : lanes.Select(x => Range.Exactly(x)).Aggregate((a, b) => a.Join(b)) };
+            return Ran(run, f, [.. args.SelectMany(Given)]);
         } catch (Exception e) when (e is Refusal or InvalidOperationException) {
             return No($"the compiler cannot work this constant out by '{f.Name}': {e.Message}");
         }
     }
 
-    Expr Told(Invoke call, Syntax s) {
+    /// <summary>What a run of a function gives, as a constant.</summary>
+    static Expr Ran(Interpreter run, FunctionSymbol f, BigInteger[][] args) {
+        run.Steps = Patience;
+        return Rebuilt(f.Result, new(run.Call(f.Name, args).Zip(f.Result.Leaves).SelectMany(x => x.First.Select(v => Literals.Bits(x.Second.Element, v)))));
+    }
+
+    /// <summary>An expression over constants alone, as the constant it comes to; null where something in it is none.</summary>
+    Expr? Folded(Expr e) {
+        static bool Plain(Expr e) => e is Literal or Operate or Apply or Comparison or Logic or Choose or Limit or Cast or Build or Pick or WideProduct && Escapes.Children(e).All(Plain);
+        if (!Plain(e) || e.Type.InPlace || !e.Type.Leaves.Any() || e.Type.Leaves.Any(l => l.IsFloat || l.Kind == Kind.Ptr)) {
+            return null;
+        }
+        var f = new FunctionSymbol("constant", module.Syntax) { Result = e.Type, Body = new Statement[] { new Leave(e) } };
+        try {
+            return Ran(new Interpreter(Lowering.Only(module, [f]), new byte[16]), f, []);
+        } catch (Exception x) when (x is Refusal or InvalidOperationException) {
+            return null;
+        }
+    }
+
+    /// <summary>What the answer of a call that may give none ends at, for when it is there.</summary>
+    readonly Dictionary<Expr, (int More, Expr End)> ending = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>A call whose function says what its result ends at: the caller knows it of the view or the number that it gave.</summary>
+    Expr Ending(Invoke call, ResultEnd? said, Seq<Expr> args) {
+        if (said is not { } end || (end.Length ? LengthOf(args[end.Parameter]) : args[end.Parameter]) is not { } last || Linear(last) is null) {
+            return call;
+        }
+        if (call.Type is Ty.Maybe) {
+            ending.Add(call, (end.More, last));
+            return call;
+        }
+        var (store, name) = Keep(call);
+        Learn(name, end.More, last);
+        return After(store, name);
+    }
+
+    /// <summary>The length of a view that a call is given, where that has a name or is known.</summary>
+    static Expr? LengthOf(Expr view) => view switch {
+        { Type: Ty.View { Count: { } n } } => Number(n),
+        Read { Type: Ty.View } r => new Read(r.Place with { Leaf = r.Place.Leaf + 1, Count = 1, Type = Ty.U64 }),
+        Build { Type: Ty.View, Parts: [_, var length] } => length,
+        _ => null,
+    };
+
+    Invoke Told(Invoke call, Syntax s) {
         said[call] = s.Span;
         return call;
     }
@@ -293,7 +336,7 @@ public sealed partial class Checker {
             if (!Effect.Sim.HasFlag(export.Effect)) {
                 current.Beyond ??= (s.Span, $"'{symbol.Name}' does more than compute from what it is given");
             }
-            return args is null ? UnknownValue : Told(new Invoke(new Callee.Outside(symbol), args), s);
+            return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol), args), s), export.End, args);
         }
         var host = Bind(left, null);
         if (host.Type != Ty.Host) {
@@ -580,6 +623,7 @@ public sealed partial class Checker {
                 Noted(first.Span, symbol == HostHash ? null : "", symbol, null, Uses.Addresses);
                 return new SymbolAddress(symbol);
             }
+            case "length" when ResolveWide(first) is var (listed, rows): Tabled(first, listed, s.Span); return Number(rows.Count);
             case "length" when first.Kind != SyntaxKind.Text && Lengths(first) is { } counted: return After(counted.First, counted.Length);
             case "sqrt" or "shade_sin" or "shade_cos" or "shade_angle" or "fract" or "smoothstep" or "pow" or "exp": return Shaded(s, name, args, want);
             case "length": return first.Kind != SyntaxKind.Text ? Unsaid(first) ? UnknownValue : Bad("T001", first.Span, "length counts a text's bytes, and this is not a text in quotes", Stand(s.Span, "0"))

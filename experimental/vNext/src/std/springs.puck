@@ -34,7 +34,8 @@ const often: u32 = 0xFFFFFFFF
 // What is over is kept in parts of the least step of a place.
 const finer: fixed64 = 65536  // 2^16
 // 2 pi * 2^46: a raw place has 16 bits behind the point, and an angle 62.
-const radians: i64 = i64((2 * Angles.pi) >> i128(Angles.pi_bits - 46))
+const cut: i128 = Angles.pi_bits - 46
+const radians: i64 = i64((2 * Angles.pi + (1 << (cut - 1))) >> cut)
 
 // How many terms of the series are taken: at an angle of 2 the next is less than 2^-40.
 const terms: u32 = 20
