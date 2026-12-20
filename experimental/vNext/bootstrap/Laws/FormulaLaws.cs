@@ -622,6 +622,11 @@ public static class FormulaLaws {
                 }
             }
         }
+        var several = new Random(seed);
+        GenericLaws.Check(several, seed, 12 * modules);
+        for (var m = 0; m < modules; m += 10) {
+            GenericLaws.Bits(several, seed);
+        }
         Assert.True(refused <= 2 + (Pairs * modules / 10), $"seed {seed}: {refused} of {2 * Pairs * modules} formulas are refused as too long");
         Console.WriteLine($"front/formulas: seed {seed}, {asked} answers as the page has them; {refused} of {2 * Pairs * modules} formulas too long; a let moved {moved} of {lets} answers, {far} by more than a step");
     }

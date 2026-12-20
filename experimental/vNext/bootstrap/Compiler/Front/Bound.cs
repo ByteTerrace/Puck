@@ -195,6 +195,9 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>What a call names its arguments, in their order; null where it gives them by their places.</summary>
     public Seq<string>? Names => Syntax.Positional ? (Seq<string>?)null : Parameters.Select(p => p.Name).ToArray();
     public bool Exported { get; init; }
+    /// <summary>The function for several types that it is a version of, and what T is in it.</summary>
+    public GenericSymbol? Of { get; init; }
+    public Chosen? Chosen { get; init; }
     public Convention Inbound { get; set; } = Convention.Puck;
     public Seq<Statement> Body { get; set; } = Seq<Statement>.Empty;
     /// <summary>How many loops of its own have been read, which is the name of the last.</summary>
