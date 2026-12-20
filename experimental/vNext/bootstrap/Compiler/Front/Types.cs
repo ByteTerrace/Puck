@@ -337,12 +337,26 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         Pir.Arith.Or => new(a.Low >= 0 && b.Low >= 0 ? BigInteger.Max(a.Low, b.Low) : BigInteger.Min(a.Low, b.Low),
             a.High < 0 || b.High < 0 ? -1 : Ones(BigInteger.Max(a.High, b.High)), a.ExcludesZero || b.ExcludesZero),
         Pir.Arith.Xor when a.Low >= 0 && b.Low >= 0 => new(0, Ones(BigInteger.Max(a.High, b.High))),
+        // Two's complement numbers in `-2^k..2^k` keep AND and XOR there, and AND keeps no more than the larger operand.
+        Pir.Arith.And when Covering(a, b) is { } k => new(-k, BigInteger.Max(a.High, b.High)),
+        Pir.Arith.Xor when Covering(a, b) is { } k => new(-k, k - 1),
         Pir.Arith.Shr when b.Low >= 0 && b.High < 128 => Corners(a, b, (x, n) => x >> (int)n),
         Pir.Arith.Shl when b.Low >= 0 && b.High < 128 => Corners(a, b, (x, n) => x << (int)n) with { NotZero = a.ExcludesZero },
         _ => Any,
     };
 
     /// <summary>Returns the smallest all-ones mask covering nonnegative <paramref name="v"/>, or zero for zero.</summary>
+    /// <summary>The least power of two <c>2^k</c> whose signed span <c>-2^k..2^k</c> holds both ranges, or null past 128 bits.</summary>
+    static BigInteger? Covering(Range a, Range b) {
+        var (low, high) = (BigInteger.Min(a.Low, b.Low), BigInteger.Max(a.High, b.High));
+        for (var k = BigInteger.One; k <= BigInteger.One << 127; k <<= 1) {
+            if (-k <= low && high < k) {
+                return k;
+            }
+        }
+        return null;
+    }
+
     static BigInteger Ones(BigInteger v) => (BigInteger.One << (int)v.GetBitLength()) - 1;
 
     static Range Quotients(Range a, Range b) {

@@ -1974,9 +1974,6 @@ public sealed partial class Checker {
             if (exact is { Low.Sign: < 0, High.Sign: >= 0 } && Proves(b, 0, a)) exact = exact with { Low = 0 };
             if (exact is { Low.Sign: 0, High.Sign: > 0 } && Proves(b, 1, a)) exact = exact with { Low = 1 };
         }
-        if (asItIs && op == Arith.And && a.Range.Low < 0 && b.Range.Low < 0) {
-            exact = Range.Of((Wider(true, a.Range, b.Range) ?? Ty.I128).Pir!);
-        }
         if (asItIs && (flips || !exact.Within(full))) {
             if (Wider(t.IsSigned, a.Range, b.Range, flips ? exact.Join(Range.Exactly(-full.Low)) : exact) is not { } wide) {
                 return TooWide(a, b, exact, all);
