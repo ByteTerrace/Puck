@@ -153,7 +153,7 @@ public sealed partial class ReferencePages {
 
     /// <summary>Lists locations matching the name suffix <paramref name="asked"/>. Above 12 matches, omits docs, uses, call and timing details.</summary>
     public static IReadOnlyList<Diagnostic> Ask(IReadOnlyList<IReadOnlyList<string>> programs, string asked, Action<string> say) {
-        var made = new ReferencePages(true);
+        var made = new ReferencePages();
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) return wrong;
         var (all, path) = (made.Names().Concat(made.pages.Values.SelectMany(p => p.Syntax.Nodes.Where(n => n.Kind is SyntaxKind.Begin or SyntaxKind.Tick).Select(t => new Named(p, [p.Name, t.Kind == SyntaxKind.Tick ? "tick" : "begin"], t)))).ToList(), asked.Split('.'));
         // What worlds can import comes before the node, the stub and other worlds.
