@@ -101,7 +101,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
     /// <summary>Another number of pieces, for a law. One leaves what spec/lang.md §5 promises.</summary>
     internal static readonly AsyncLocal<int?> Asked = new();
 
-    readonly record struct Grid(BigInteger First, int Bits, int Count) {
+    internal readonly record struct Grid(BigInteger First, int Bits, int Count) {
         public static Grid Over(Range whole, int most) {
             var bits = Math.Max(0, (int)((whole.High - whole.Low) / most).GetBitLength() - 1);
             while (true) {
@@ -141,9 +141,17 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
         return made;
     }
 
-    // Only where both parts read the name can the pieces say more.
-    Formula Tight() => (Asked.Value ?? PieceCount) is > 1 and var most && !Bounds.IsEmpty && Parts is [{ Op: not Form.Number }, { Op: not Form.Number }] && Name is not null
-        ? this with { Bounds = Pieces(Grid.Over(Reach, most)).Aggregate((a, b) => a.Join(b)), cut = null } : this;
+    // Only where both parts read a name can the pieces or the polynomial say more.
+    Formula Tight() {
+        if ((Asked.Value ?? PieceCount) is not (> 1 and var most) || Bounds.IsEmpty || Parts is not [{ Op: not Form.Number }, { Op: not Form.Number }]) {
+            return this;
+        }
+        var bounds = Name is not null ? Pieces(Grid.Over(Reach, most)).Aggregate((a, b) => a.Join(b)) : Bounds;
+        if (Op is Form.Add or Form.Sub or Form.Product && Polynomial.Bound(this, most) is { } tighter) {
+            bounds = bounds.Meet(tighter);
+        }
+        return this with { Bounds = bounds, cut = null };
+    }
 
     public Formula A => Parts[0];
     public Formula B => Parts[1];
@@ -180,7 +188,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
 
     // A repeated expression made only from names and numbers is a square
     // when multiplied by itself. Calls and reads through addresses can differ.
-    bool SameValue(Formula other) => Op == other.Op && Unit == other.Unit && Bounds == other.Bounds && Op switch {
+    internal bool SameValue(Formula other) => Op == other.Op && Unit == other.Unit && Bounds == other.Bounds && Op switch {
         Form.Read => Leaf is Read && Leaf == other.Leaf,
         Form.If => false,
         _ => Parts.Length == other.Parts.Length && Parts.Zip(other.Parts).All(pair => pair.First.SameValue(pair.Second)),
@@ -316,6 +324,7 @@ public sealed partial class Checker {
             plan = Formula.Binary(Arith.Mul, x, y.Reciprocal());
         } else {
             plan = Formula.Binary(op, x, y);
+            if (op == Arith.Sub && a.Type == b.Type) plan = plan with { Bounds = plan.Bounds.Meet(Apart(a, b)) };
             if (op == Arith.Add && (Between(a, b) ?? Between(b, a)) is { } hull)
                 plan = plan with { Bounds = plan.Bounds.Meet(hull) };
         }
@@ -339,6 +348,8 @@ public sealed partial class Checker {
                 return e;
             }
             if (Remainderless(e, beside.Element, at) is { } lost) return lost;
+            // Where code runs before its condition is asked, a name may be all that its type holds, and 64 bits are more than a formula reckons with.
+            if (e.Type.Pir!.Width > 32 && e is not Literal) return AsNumber(e, beside.Element, at);
             var t = beside.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? PType.Fixed64 : beside.Element;
             var type = new Ty.Plain(t with { Lanes = e.Type.Pir!.Lanes });
             var plan = Formula.Whole(e);
@@ -360,11 +371,12 @@ public sealed partial class Checker {
         return Remainderless(e, to.Element, at) ?? (e is Literal && !t.IsVector ? Constant(type, range.Low) : new Cast(type, ConvertOp.Convert, e) { Range = range });
     }
 
-    /// <summary>The refusal of a quotient of whole numbers where a fixed one is meant, or null.</summary>
-    Expr? Remainderless(Expr e, PType beside, Span at) {
+    /// <summary>The refusal of a quotient of whole numbers where a fixed one is meant, or null. Around bare numbers a conversion says nothing, so <paramref name="bare"/> is what to convert instead.</summary>
+    Expr? Remainderless(Expr e, PType beside, Span at, Syntax? bare = null) {
         if (!Divides(e)) return null;
-        var parts = Text(at);
-        return Bad("T001", at, $"expected {beside}, found the quotient of whole numbers '{parts}': whole-number division drops the remainder; convert the dividend with fixed64(...) to keep the fraction, or the quotient to drop it", Stand(at, $"fixed64({parts})"));
+        var (parts, to) = (Text(at), beside.IsFloat ? "float32" : "fixed64");
+        return Bad("T001", at, $"expected {beside}, found the quotient of whole numbers '{parts}': whole-number division drops the remainder; convert the dividend with {to}(...) to keep the fraction{(bare is null ? ", or the quotient to drop it" : "")}",
+            bare is not { } b ? Stand(at, $"{to}({parts})") : b.Span == at ? Stand(at, "0") : Stand(b.Span, $"{to}({b.Text})"));
 
         // Nobody may miss that 1 / 2 is nothing. Behind a name it was said to be a whole number.
         static bool Divides(Expr e) => e switch {
@@ -396,7 +408,8 @@ public sealed partial class Checker {
         void LearnSide(Expr name, Expr other, Cmp relation) {
             var whole = name.Exact?.WholeLeaf;
             name = whole ?? name;
-            if (Named(name) is null) return;
+            // A number, or a difference of two, whatever its sign.
+            if (Named(name) is null && !((name is Apply { Op: UnaryOp.Abs, A: var of } ? of : name) is Operate { Op: Arith.Sub, A: var x, B: var y } && x.Type == name.Type && y.Type == name.Type)) return;
             var f = Formula.Of(other);
             var step = f.To(whole is null ? Fixed.Scale(name.Type.Pir!.Kind) : 1);
             if (f.Bounds.IsEmpty) {

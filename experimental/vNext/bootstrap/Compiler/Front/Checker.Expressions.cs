@@ -205,9 +205,16 @@ public sealed partial class Checker {
             return Sample(s, s, from) is { } part ? ShownAt(s.Span, s.Span, part) : UnknownValue;
         }
         // What bare whole numbers make is a number, wherever it stands: only where it goes into a type, that has to hold it.
-        if (s.Kind is SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary or SyntaxKind.Invoke && want?.Pir is not { IsFixed: true } and not { IsFloat: true } && Numbers(s) == Bare.Whole
+        if (s.Kind is SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary or SyntaxKind.Invoke && Numbers(s) == Bare.Whole
             && Ungroup(s) is not ({ Kind: SyntaxKind.Number } or { Kind: SyntaxKind.Unary, Nodes: [{ Kind: SyntaxKind.Number }] }) && Exactly(s) is { } made) {
+            if (want?.Pir is { } to && (to.IsFixed || to.IsFloat) && Inexact(s, to.Element) is { } lost) return lost;
             return Number(s, want, made.Sign < 0, BigInteger.Abs(made).ToString(CultureInfo.InvariantCulture));
+        }
+        // Where a condition decides which number it is, it is worked out among whole numbers and then meets the type.
+        if (want?.Pir is { } goes && (goes.IsFixed || goes.IsFloat) && s is { Kind: SyntaxKind.Binary, Operator: { } by } && Numbers(s) == Bare.Whole
+            && ArithOf(by.Kind) is { } of0 && of0 is not (Arith.Add or Arith.Sub or Arith.Mul)) {
+            var e = Bind(s, null);
+            return e.Type.IsUnknown ? e : Remainderless(e, goes.Element, s.Span, of0 == Arith.Div ? s.Nodes[0] : s) ?? AsNumber(e, goes.Element, s.Span);
         }
         if (where == Where.Shader && s.Kind is SyntaxKind.Select or SyntaxKind.Element && Asking(RootOf(s)) is { } input) {
             return Bad("E005", s.Span, $"a shader reads state only as it was shown; '{input.Name}' is live state", Replace(s.Span, $"shown({s.Text})"));
@@ -1236,9 +1243,8 @@ public sealed partial class Checker {
                 var ends = Range.Exactly(x).Join(Range.Exactly(y));
                 hint = ends.Within(Range.Of(hint.Pir!)) ? hint : Wider(hint.Pir!.Kind.IsSigned, ends) ?? hint;
             }
-            if (operation is Arith.Mul or Arith.Div && hint.Pir?.Kind == Kind.Unit64 && s.Kind == SyntaxKind.Number
-                && s.Text.Length <= 38 && BigInteger.TryParse(s.Text, out var n) && n >= 2)
-                return Constant(Ty.Unit64, long.MaxValue) with { Exact = Formula.Number(n, 1) };
+            if (operation is Arith.Mul or Arith.Div && hint.Pir?.Kind == Kind.Unit64 && Exactly(s) is { } n && (n >= 2 || n < -2) && BigInteger.Abs(n) < BigInteger.One << 127)
+                return Inexact(s, hint.Pir.Element) ?? Constant(Ty.Unit64, n.Sign < 0 ? long.MinValue : long.MaxValue) with { Exact = Formula.Number(n, 1) };
             var saved = met;
             // A product takes a fixed64 beside a unit64, so there the number itself is written as one.
             met = product ? s : other;
@@ -1282,6 +1288,16 @@ public sealed partial class Checker {
             if (failing is null || wrapping || mode != Mode.Proved || asItIs.ContainsKey(s)) {
                 return Made();
             }
+            // Which types it has is asked of a checker that records nothing: a second Made would run each call in it once more.
+            var quiet = Quiet();
+            quiet.AsItIs(s);
+            if (!quiet.asItIs.ContainsKey(s)) {
+                return Made();
+            }
+            quiet.Binary(s, want, mode);
+            if (quiet.asItIs[s] == Ty.Unknown) {
+                return Made();
+            }
             // Where an else stands after it, the whole is worked out as it is, and what its type does not hold goes there.
             var outer = asItIs;
             asItIs = [];
@@ -1289,7 +1305,7 @@ public sealed partial class Checker {
             var made = Made();
             var of = asItIs.GetValueOrDefault(s);
             asItIs = outer;
-            return of == Ty.Unknown ? Made() : of is Ty.Plain { IsWhole: true } to && made.Type is Ty.Plain { IsWhole: true } ? Held(made, to.Bare) : made;
+            return of is Ty.Plain { IsWhole: true } to && made.Type is Ty.Plain { IsWhole: true } ? Held(made, to.Bare) : made;
         }
         if (CompareOf(op.Kind) is { } cmp) {
             if (where == Where.Shader && (IsNone(l) || IsNone(r)) && cmp is (Cmp.Eq or Cmp.Ne) && Unwrapped(() => Bind(IsNone(l) ? r : l, null)) is Sampled { Place.Type: Ty.Enum { Optional: true } } asked) {
@@ -1342,6 +1358,19 @@ public sealed partial class Checker {
         var type = want?.Pir is { IsInt: true } t ? t.Element.ToString() : "u64";
         var number = BareNumbers(s).First();
         return Bad("T039", s.Span, $"{what} depends on a type, and no number here has one; write it behind one of them, as {number.Text}{type}", Insert(number.Span.End, type));
+    }
+
+    /// <summary>The refusal of a quotient among bare whole numbers that drops a remainder where a fixed or floating number is expected, or null.</summary>
+    Expr? Inexact(Syntax s, PType expected) {
+        if (s is { Kind: SyntaxKind.Binary, Operator.Kind: TokenKind.Slash, Nodes: [var l, var r] } && Exactly(l) is { } a && Exactly(r) is { IsZero: false } b && !(a % b).IsZero) {
+            static bool Plain(Syntax x) => x.Kind == SyntaxKind.Number && !x.Text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+            var cure = expected.Kind == Kind.Unit64 ? Stand(l.Span, $"fixed64({l.Text})") : Plain(l) ? Insert(l.Span.End, ".0") : Plain(r) ? Insert(r.Span.End, ".0") : Replace(l.Span, $"{(expected.IsFloat ? "float32" : "fixed64")}({l.Text})");
+            return Bad("T001", s.Span, $"expected {expected}, found the quotient of whole numbers '{s.Text}': whole-number division gives {BigInteger.Divide(a, b)} and drops the remainder {a % b}; write one of the numbers as a decimal to keep the fraction", cure);
+        }
+        foreach (var part in s.Nodes) {
+            if (Inexact(part, expected) is { } lost) return lost;
+        }
+        return null;
     }
 
     /// <summary>The number that bare whole numbers make, whatever type they would need; null where a condition decides it, or where they make none.</summary>
@@ -1635,6 +1664,7 @@ public sealed partial class Checker {
         }
         var exact = Range.Arith(op, a.Range, b.Range);
         if (op == Arith.Mul && exact.Low < 0 && a is Read && a == b) exact = exact with { Low = 0 };
+        if (op == Arith.Sub) exact = exact.Meet(Apart(a, b));
         if (op == Arith.Sub && !t.IsSigned && !type.Type.IsVector) {
             if (exact is { Low.Sign: < 0, High.Sign: >= 0 } && Proves(b, 0, a)) exact = exact with { Low = 0 };
             if (exact is { Low.Sign: 0, High.Sign: > 0 } && Proves(b, 1, a)) exact = exact with { Low = 1 };
@@ -1820,6 +1850,11 @@ public sealed partial class Checker {
             Refine(inner, r);
         } else if (e is Operate { Type: Ty.Plain { IsWhole: true }, Mode: Mode.Proved, Op: Arith.Add or Arith.Sub, B: Literal { Range.Low: var by } } o && !r.IsEmpty) {
             Refine(o.A, o.Op == Arith.Add ? new(r.Low - by, r.High - by) : new(r.Low + by, r.High + by));
+        } else if (e is Apply { Op: UnaryOp.Abs, A: var of } && r.High.Sign >= 0) {
+            Refine(of, new(-r.High, r.High));
+        } else if (e is Operate { Op: Arith.Sub, Mode: Mode.Proved, A: var a, B: var b } && !r.IsEmpty && (Linear(a) ?? (TermOf(a) is { } i ? (i, 0) : null)) is var (x, plus) && (Linear(b) ?? (TermOf(b) is { } j ? (j, 0) : null)) is var (y, more)) {
+            if (r.High < a.Range.High - b.Range.Low) flow.Learn(x, plus - more - r.High, y);
+            if (r.Low > a.Range.Low - b.Range.High) flow.Learn(y, more - plus + r.Low, x);
         }
     }
 
