@@ -38,7 +38,7 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 
 /// <summary>
 /// A compile session: the one path the command line, <c>serve</c> and the laws all take. It keeps each module's products
-/// by build key, so a compile checks the modules whose text changed, or how a name is declared that they use, and of what is
+/// by the key of its check, so a compile checks the modules whose text changed, or how a name is declared that they use, and of what is
 /// made from functions it makes again what has one that changed. It keeps the plans that run, which the next ones migrate from.
 /// </summary>
 public sealed class Session {
@@ -51,7 +51,7 @@ public sealed class Session {
     const int MostBuilt = 64;
     int most = MostBuilt;
 
-    /// <summary>The products by build key, those used last at the end.</summary>
+    /// <summary>The products by the key of their check, those used last at the end.</summary>
     readonly OrderedDictionary<Digest, ModuleProduct> built = [];
     /// <summary>What each module was last: of it the next one takes what did not change.</summary>
     readonly Dictionary<string, ModuleProduct> latest = new(StringComparer.Ordinal);
@@ -260,7 +260,8 @@ public sealed class Session {
         Digest? Elsewhere(Pir.External e) => products.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null;
         var platforms = declared.ToDictionary(x => x.Key, x => x.Value.Platform, StringComparer.Ordinal);
         var migrates = syntax.Child(SyntaxKind.Migrate) is not null;
-        var key = Builder.Key(compiler, syntax, name, ordered, null);
+        var text = Builder.Source(syntax, name);
+        var key = Builder.Key(compiler, text, ordered);
         var (previous, two) = migrates ? Previous(name, worlds) : (null, false);
         if (two) {
             var node = syntax.Child(SyntaxKind.Migrate)!.Value;
@@ -270,9 +271,14 @@ public sealed class Session {
         // Only a completed switch permits the exact same source to stand with its spent migrate.
         // For any other predecessor the old offsets are part of the build key, even on a retry.
         if (!unbuilt && previous is not null && migrated.TryGetValue(key, out var kept) && built[kept].State.Hash == previous.Hash) {
+            ordered.Add(("old", built[kept].Symbol!.Previous!.Hash));
             return Standing(built[kept]);
         }
-        var full = previous is null ? key : Builder.Key(compiler, syntax, name, ordered, previous);
+        // One that migrates is made for the layout that it comes from.
+        if (previous is not null) {
+            ordered.Add(("old", previous.Hash));
+        }
+        var full = previous is null ? key : Builder.Key(compiler, text, ordered);
         if (!unbuilt && built.TryGetValue(full, out var known)) {
             return Standing(known);
         }
@@ -307,10 +313,13 @@ public sealed class Session {
         }
         return Used(Shown(product));
 
+        Digest Full(ModuleProduct p) => Builder.Key(compiler, text, ordered.Concat(Builder.Below(p.Pir!, imports, Elsewhere)));
+
         // What was made before stands wherever the functions that it was made from do.
-        ModuleProduct? Made(ModuleSymbol of, Digest by, ModuleProduct? before) {
+        ModuleProduct? Made(ModuleSymbol of, Digest check, ModuleProduct? before) {
             try {
-                var made = Builder.Build(of, by, imports, stages, implemented, reached, Elsewhere, before);
+                var made = Builder.Build(of, imports, stages, implemented, reached, Elsewhere, before);
+                made = made with { CheckKey = check, BuildKey = Full(made) };
                 if (before is null || !made.Bytes.Keys.ToHashSet().SetEquals(before.Bytes.Keys)) {
                     rebuilt.Add(name);
                 }
@@ -324,8 +333,8 @@ public sealed class Session {
         // Its own text stands, and so does the product unless a function below it or an interface changed.
         ModuleProduct? Standing(ModuleProduct p) {
             p = Placed(p);
-            return p.Below == Builder.Below(p.Pir!, imports, Elsewhere) ? p
-                : Made(p.Symbol!, p.BuildKey, p) is { } again ? Used(again with { Examples = p.Examples, Aside = p.Aside }) : null;
+            return p.BuildKey == Full(p) ? p
+                : Made(p.Symbol!, p.CheckKey, p) is { } again ? Used(again with { Examples = p.Examples, Aside = p.Aside }) : null;
         }
 
         // The products stand, but the file around the module may have moved it: a refusal must point at today's lines.
@@ -334,8 +343,8 @@ public sealed class Session {
 
         // What a compile uses outlives what none has used for longest, however often one module is saved.
         ModuleProduct Used(ModuleProduct p) {
-            built.Remove(p.BuildKey);
-            built.Add(p.BuildKey, p);
+            built.Remove(p.CheckKey);
+            built.Add(p.CheckKey, p);
             latest[name] = p;
             while (built.Count > most) {
                 var unused = built.GetAt(0).Key;
@@ -357,7 +366,7 @@ public sealed class Session {
         }
     }
 
-    /// <summary>The last build key for a source with a migrate, used only after reaching its destination layout.</summary>
+    /// <summary>The last key for a source with a migrate, used only after reaching its destination layout.</summary>
     readonly Dictionary<Digest, Digest> migrated = [];
 
     /// <summary>The state layout a module's instances have in the running plans, found by each instance's key and its earlier ones.</summary>

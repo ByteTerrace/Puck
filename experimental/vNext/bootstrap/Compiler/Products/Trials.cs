@@ -163,7 +163,7 @@ public sealed class Trials {
         var all = c.Modules.Values.Where(m => m.Examples is not null && (ours || !m.Symbol!.Source.Standard)).ToList();
         // What a module has to try, where its text or what it reaches is new, and the code of that.
         var linked = all.AsParallel().Select(m => {
-            var of = Hash(m.Examples!.Syntax.Text + string.Concat(ModuleProduct.Reach(m.Imports, c.Modules.GetValueOrDefault).Select(r => r.BuildKey.ToString())));
+            var of = Hash(m.Examples!.Syntax.Text + string.Concat(m.Imports.Select(i => c.Modules.GetValueOrDefault(i)?.BuildKey.ToString())));
             if (modules.TryGetValue(m.Name, out var had) && had.Of == of) return (m.Name, of, Roots: []);
             var pir = Lowering.Lower(m.Examples);
             var bodies = Bodies.Of(pir, e => c.Modules.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null);

@@ -33,7 +33,7 @@ public sealed record PassProduct(string Name, float[]? Clear, bool Depth, Blend 
 /// What one module compiles to. The composer reads names and layouts only, never source, so anything that has these
 /// products (a channel, a vector) composes the same plan.
 /// </summary>
-public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface Interface, Digest Image, LayoutDescriptor State,
+public sealed record ModuleProduct(string Name, ModuleInterface Interface, Digest Image, LayoutDescriptor State,
     uint Tick, uint Migrate, Seq<PassProduct> Passes, Seq<string> Imports) {
     /// <summary>The machine code before it is an image: by it the composer reckons a tick's time and the stack.</summary>
     internal X64.MachineCode? Machine { get; init; }
@@ -43,8 +43,10 @@ public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface
     internal IReadOnlyDictionary<Digest, byte[]> Shaders { get; init; } = new Dictionary<Digest, byte[]>();
     /// <summary>The hash of each function with all that it comes to (<see cref="Compiler.Bodies"/>).</summary>
     public IReadOnlyDictionary<string, Digest> Bodies { get; init; } = new Dictionary<string, Digest>();
-    /// <summary>The functions of others that it calls, as they were when it was made, and the interfaces that its image binds to.</summary>
-    internal Digest Below { get; init; }
+    /// <summary>The key of all that it was made from (spec/plan.md §1).</summary>
+    public Digest BuildKey { get; init; }
+    /// <summary>The key of its check: the same without the bodies of others and the interfaces that its image binds to.</summary>
+    internal Digest CheckKey { get; init; }
     /// <summary>Every product's bytes by their hash: the image, the interface, the layouts, the shaders.</summary>
     public IReadOnlyDictionary<Digest, byte[]> Bytes { get; init; } = new Dictionary<Digest, byte[]>();
     public Module? Pir { get; init; }
@@ -80,13 +82,15 @@ public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface
 /// <summary>Compiles one checked module to its products.</summary>
 public static class Builder {
     /// <summary>
-    /// A module's build key, by which it is checked: its own text, and how each name that it uses of another module is declared there
-    /// (<see cref="Bodies.Asked"/>). One that migrates also has its predecessor's state layout, named <c>old</c>, since its image depends on it
-    /// (spec/plan.md §1). Of the text it has what can change a product: the tokens but for examples, and where lines begin.
+    /// The hash of a module's text (spec/plan.md §1). It has what can change a product: the tokens but for examples, and where lines begin.
     /// </summary>
-    public static Digest Key(Digest compiler, Syntax module, string name, IEnumerable<(string Name, Digest Interface)> imports, LayoutDescriptor? previous) =>
-        BuildKey.Of(BuildKey.Source(name, Encoding.UTF8.GetBytes(Told(module))), compiler, BuildKey.Target, "",
-            previous is null ? imports : imports.Append(("old", previous.Hash)));
+    public static Digest Source(Syntax module, string name) => BuildKey.Source(name, Encoding.UTF8.GetBytes(Told(module)));
+
+    /// <summary>
+    /// A module's key over its text and what it is made from besides. For its check that is how each name that it uses of another module is declared
+    /// there (<see cref="Bodies.Asked"/>), and for a build <see cref="Below"/> too.
+    /// </summary>
+    public static Digest Key(Digest compiler, Digest source, IEnumerable<(string Name, Digest Of)> from) => BuildKey.Of(source, compiler, BuildKey.Target, "", from);
 
     static Function Hollow(Function f) => f with {
         ParamBindings = Seq<Puck.Pir.Binding?>.Empty, Results = Seq<PType>.Empty, ResultBindings = Seq<Puck.Pir.Binding?>.Empty, Effect = Effect.Present,
@@ -113,7 +117,7 @@ public static class Builder {
         return told.Append('\n').ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
-    public static ModuleProduct Build(ModuleSymbol symbol, Digest key, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyList<Module> reached, Func<External, Digest?> elsewhere, ModuleProduct? before) {
+    public static ModuleProduct Build(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyList<Module> reached, Func<External, Digest?> elsewhere, ModuleProduct? before) {
         var pir = before?.Symbol == symbol ? before.Pir! : stages.Run("lower", () => Lowering.Lower(symbol));
         var bodies = stages.Run("hash", () => Bodies.Of(pir, elsewhere));
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
@@ -163,17 +167,17 @@ public static class Builder {
             Add(state.Encode());
             var passes = symbol.Passes.Zip(stagesOf, (p, s) => Pass(symbol, p, s.Vertex, s.Fragment, Add)).ToArray();
             var last = (uint)(exports.Count - 1);
-            return new ModuleProduct(symbol.Name, key, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, passes,
+            return new ModuleProduct(symbol.Name, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, passes,
                 symbol.Imports.ToArray()) {
-                Bytes = bytes, Pir = pir, Code = image, Machine = code, MachineKey = machineKey, Shaders = shaders, Bodies = bodies, Below = Below(pir, imports, elsewhere), Symbol = symbol, Implements = implemented?.Name,
+                Bytes = bytes, Pir = pir, Code = image, Machine = code, MachineKey = machineKey, Shaders = shaders, Bodies = bodies, Symbol = symbol, Implements = implemented?.Name,
                 Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
             };
         });
     }
 
-    /// <summary>What a product that stands for its own text was made from all the same: the functions of others that it calls, and their interfaces, to which its image binds.</summary>
-    public static Digest Below(Module pir, IReadOnlyDictionary<string, ModuleInterface> imports, Func<External, Digest?> elsewhere) =>
-        Bodies.Hash(string.Join('\n', pir.Externals.Where(e => e.Convention == Convention.Puck).Select(e => $"{imports[e.Library].BindingHash} {elsewhere(e)}")));
+    /// <summary>What a product was made from that its text does not say: each function of others that it calls, and the interface that its image binds to for it.</summary>
+    public static IEnumerable<(string Name, Digest Of)> Below(Module pir, IReadOnlyDictionary<string, ModuleInterface> imports, Func<External, Digest?> elsewhere) =>
+        pir.Externals.Where(e => e.Convention == Convention.Puck).SelectMany(e => new[] { ($"binds {e.Library}", imports[e.Library].BindingHash), ($"body {e.Name}", elsewhere(e) ?? Digest.Zero) });
 
     /// <summary>A checked module's interface, which no code is needed for.</summary>
     public static ModuleInterface FaceOf(ModuleSymbol symbol, DeclaredInterface? implemented = null) =>

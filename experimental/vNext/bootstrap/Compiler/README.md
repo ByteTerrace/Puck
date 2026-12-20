@@ -104,7 +104,7 @@ Run the [fast set](../../README.md#build-and-laws) for compiler edits.
 For diagnostics, run `front/refused`. Each row in [the table](../Laws/FrontLaws.cs) gives a program edit
 and the expected diagnostic code. The law checks the refusal and applies the suggested fixes until the program checks.
 
-[Trials](Products/Trials.cs) caches each result by the code the example or `every` reaches.
+[Trials](Products/Trials.cs) caches each result by [the hash of its body](Products/Bodies.cs), so by all that the example or `every` reaches.
 A changed dependency invalidates its callers.
 
 `front/examples` links pure module calls from the supplied sources and runs each example in the interpreter and in a separate native process. Each has ten million PIR
