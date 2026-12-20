@@ -656,6 +656,9 @@ public sealed partial class Lowering {
                 }
                 case Apply a: {
                     var x = One(a.A);
+                    // A common scale cancels. Preserve all raw bits, including for world-sized vectors.
+                    if (a.Op == UnaryOp.Direction && x.Type.Kind == Kind.Fixed64)
+                        x = As(As(x, PType.Vec(Kind.I64, x.Type.Lanes), ConvertOp.Raw), a.Type.Held!, ConvertOp.Raw);
                     if (a.Op == UnaryOp.Sqrt && x.Type.IsFixed) x = Proved(x, a.A, true);
                     return [Emit(v => new Pir.Unary(v, a.Op, x), "t", a.Type.Held!)];
                 }

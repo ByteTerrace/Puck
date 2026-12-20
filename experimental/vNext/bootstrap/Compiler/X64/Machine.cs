@@ -39,7 +39,7 @@ public readonly record struct Operand(int Register, ulong Constant) {
 
 public enum Code : byte {
     Label, Jump, JumpUnless, Turn, Moves, Parameters, Return, Call,
-    Arith, Unary, Compare, Select, Convert, Load, Store, Update, Atomic, Address, AddressOf, Buffer, MultiplyWide, MultiplyCarryless, Checksum, Carry, Packed, Xcr0, Fault,
+    Arith, Unary, Compare, Select, Convert, Load, Store, Update, Atomic, Address, AddressOf, Buffer, MultiplyWide, MultiplyCarryless, Checksum, Carry, Packed, Xcr0, Fault, Accumulate,
 }
 
 /// <summary>
@@ -497,6 +497,15 @@ public sealed partial class Selector {
             case Binary b when Wide(b.Result.Type.Kind):
                 PerWide(b.Result, k => wide.Arithmetic(b.Op, b.Mode, b.Result.Type.Kind, WideLane(b.A, k), WideLane(b.B, k)));
                 break;
+            case Unary { Op: UnaryOp.Direction } u: {
+                var lanes = u.A.Type.Lanes;
+                var places = Direction.Places(lanes);
+                made.MakesCalls = true;
+                Add(new Operation(Code.Call, [.. Define(u.Result).Select(r => r.Register)], Of(u.A)) {
+                    Call = new CallShape(Routines.Symbol(Direction.Name(lanes)), false, null, places, places),
+                });
+                break;
+            }
             case Unary u when Wide(u.Result.Type.Kind):
                 PerWide(u.Result, k => wide.Unary(u.Op, WideLane(u.A, k)));
                 break;
@@ -693,7 +702,8 @@ public sealed partial class Selector {
     void Conversion(Conversion c) {
         var (from, to, x) = (c.A.Type.Kind, c.Result.Type.Kind, Of(c.A));
         var same = c.Op == ConvertOp.Raw && (to != Kind.Fixed64 || RangeOf(c.A).Low > long.MinValue) || c.Op == ConvertOp.Convert && ((c.A.Type.IsInt && c.Result.Type.IsInt) || (from, to) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr))
-            || c.Op == ConvertOp.Wrap && c is { A.Type.IsInt: true, Result.Type: { IsInt: true, IsVector: false } } && RangeOf(c.A).Within(Range.Of(c.Result.Type));
+            || c.Op == ConvertOp.Wrap && c is { A.Type.IsInt: true, Result.Type: { IsInt: true, IsVector: false } }
+                && (to.Size == 8 || RangeOf(c.A).Within(Range.Of(c.Result.Type)));
         if (same) {
             values[c.Result.Name] = x;
             return;
