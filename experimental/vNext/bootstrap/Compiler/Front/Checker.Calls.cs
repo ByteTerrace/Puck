@@ -639,6 +639,7 @@ public sealed partial class Checker {
                 return new Draw(read.At);
             }
             case "wrap" or "sat": {
+                if (Typeless(s, name, want) is { } none) return none;
                 var value = name == "wrap" ? WithWrapping(true, () => Bind(first, want)) : Saturated(s, first, want);
                 if (value.Type.IsUnknown || value.Type.Pir is { IsInt: true }) return value;
                 if (name == "wrap" && value.Type.Pir?.Kind == Kind.Unit64) {
