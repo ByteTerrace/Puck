@@ -582,6 +582,9 @@ public sealed partial class Selector {
                 // Of two numbers that each fit a word, as words.
                 values[b.Result.Name] = [wide.Word(b.Op, Kind.U64, Of(b.A)[0], Of(b.B)[0]), Operand.Const(0)];
                 break;
+            case Binary { Op: Arith.Add or Arith.Sub, Result.Type: { Kind: Kind.I128, IsVector: false } } b when Bound(b.Result).Within(SignedWord):
+                values[b.Result.Name] = wide.Extended(wide.Word(b.Op, Kind.I64, Of(b.A)[0], Of(b.B)[0]));
+                break;
             case Binary b when Wide(b.Result.Type.Kind):
                 PerWide(b.Result, k => wide.Arithmetic(b.Op, b.Mode, b.Result.Type.Kind, WideLane(b.A, k), WideLane(b.B, k)));
                 break;

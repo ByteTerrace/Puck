@@ -127,8 +127,15 @@ public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int St
     public Moment At { get; init; }
     public override bool Eager => false;
 }
-/// <summary>A place in a state field as a shader reaches it, by its type: a part of a field, or what a name of an enum holds there.</summary>
-public sealed record ShownPlace(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, Ty Type, Moment At);
+/// <summary>
+/// A place as a shader reaches it, by its type: a part of a state field, or what a name of an enum holds there; or a part of a constant, which has no field.
+/// </summary>
+public sealed record ShownPlace(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, Ty Type, Moment At) {
+    /// <summary>For a constant, all of its numbers in order, and for a table those of each element; the offset counts them.</summary>
+    public UInt128[][]? Rows { get; init; }
+}
+/// <summary>A struct that is shown: it is no value but stands for its place, whose members are read where they are used.</summary>
+public sealed record ShownStruct(ShownPlace Place) : Expr(new Ty.Record(((Ty.Record)Place.Type).Name, [], ((Ty.Record)Place.Type).Home)) { public override bool Eager => false; }
 /// <summary>What a shader computes over floats by the name that the source has for it.</summary>
 public sealed record Shading(Ty Type, string Name, Seq<Expr> Args) : Expr(Type) { public override bool Eager => Args.All(a => a.Eager); }
 public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result) { public override bool Eager => false; }

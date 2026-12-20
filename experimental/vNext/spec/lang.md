@@ -36,6 +36,9 @@ coordinates, depth and blending.
 `shown(field)` reads local state snapshots, including members and proved
 indices. Fixed lanes become `float32`, booleans stay boolean, and integers
 and sets through 32 bits become `i32` or `u32` by signedness.
+`let w = shown(walls[n])` names a struct, whose members are read where
+they are used. A constant or an element of a table is shown the same way,
+and needs no `shown` where a shader has its type; a table has at most 256.
 For matching `fixed64` scalars or vectors, `shown(pos - eye)` subtracts
 before conversion. Compare `shown_before` and `shown_now` on occupant IDs
 to avoid interpolating across slot reuse.

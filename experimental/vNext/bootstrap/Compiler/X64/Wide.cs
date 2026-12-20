@@ -44,7 +44,7 @@ sealed class WideSelector(MachineFunction made) {
     /// <summary>The upper words that are only the sign of the lower.</summary>
     readonly HashSet<(Operand Low, Operand High)> signs = [];
 
-    Operand[] Extended(Operand word) {
+    public Operand[] Extended(Operand word) {
         var sign = Sign(word);
         signs.Add((word, sign));
         return [word, sign];

@@ -577,7 +577,7 @@ public sealed partial class Checker {
             Noted(s.Span, name == HostHash ? null : "", name, null, Uses.Reads);
             return name == HostHash || tables.ContainsKey(name) || wide.ContainsKey(name)
                 ? Bad("T011", s.Span, $"'{name}' is a table; read one element", StandAt(s.Span.End, "[0]"))
-                : value;
+                : where == Where.Shader && !unshown && !value.Type.IsUnknown && !Fits(value.Type) ? Unseen(s, value.Type) : value;
         }
         if (declared.TryGetValue(name, out var other)) {
             return Bad("N008", s.Span, $"'{name}' is {other.What}, not a value", functions.TryGetValue(name, out var f) && f.Parameters.Count == 0 ? Insert(s.Span.End, "()") : Stand(s.Span, "0"));
@@ -713,6 +713,15 @@ public sealed partial class Checker {
         return tableTypes.TryGetValue(table, out var type) ? type : new Ty.Plain(tables[table].Element);
     }
 
+    /// <summary>Whether a constant is being read to be shown, and so may be of any type.</summary>
+    bool unshown;
+    Expr Unshown(Func<Expr> read) {
+        unshown = true;
+        var value = read();
+        unshown = false;
+        return value;
+    }
+
     /// <summary>Whether an expression is a module's name and nothing this one has.</summary>
     bool ModuleNamed(Syntax s) => s.Kind == SyntaxKind.Name && s.Text is var name && (IsImport(name) && doors.To(name) is not null || (doors.Has(name) && name != module.Name && (!declared.TryGetValue(name, out var what) || what.What == "an import")));
 
@@ -759,7 +768,7 @@ public sealed partial class Checker {
         if (face.Constant(name) is { } c) {
             Noted(span, face.Module, name, null, Uses.Reads);
             return c.Type is Ty.Table ? Bad("T011", all, $"'{face.Module}.{name}' is a table; read one element", StandAt(all.End, "[0]"))
-                : Rebuilt(c.Type, new(c.Values));
+                : where == Where.Shader && !unshown && !Fits(c.Type) ? Bad("E003", all, $"this is {c.Type}, and shaders have bool, i32, u32 and float32 only; show it", Replace(all, $"shown({Text(all)})")) : Rebuilt(c.Type, new(c.Values));
         }
         if (name != "tick" && face.Function(name) is { } f) {
             return Bad("N008", all, $"'{face.Module}.{name}' is a function, not a value", f.Parameters.Count == 0 ? Insert(all.End, "()") : Stand(all, "0"));
@@ -792,6 +801,10 @@ public sealed partial class Checker {
     Expr Member(Expr from, string name, Span span, Span all) {
         if (from.Type.IsUnknown) {
             return from;
+        }
+        if (from is ShownStruct { Place: var whole }) {
+            return Inside(whole, name, span) is { } inside ? ShownAt(all, all, inside)
+                : Bad("E007", span, $"{whole.Type} has no member '{name}'; it has {string.Join(", ", ((Ty.Record)whole.Type).Members.Select(m => m.Name))}", Stand(all, "0"));
         }
         if (from.Type is Ty.Owner o) {
             if (doors.To(o.Module) is not { } face) {
@@ -856,6 +869,9 @@ public sealed partial class Checker {
     static Range Known(Ty type, UInt128 bits) => type.Scalar is { IsFloat: false } t ? Range.Exactly(Literals.Value(t, bits)) : default;
 
     Expr Element(Syntax s) {
+        if (where == Where.Shader && Constants(s) is { } shown) {
+            return shown.Type.IsUnknown ? UnknownValue : Fits(shown.Type) ? ShownAt(s.Span, s.Span, shown) : Unseen(s, shown.Type);
+        }
         if (s.Nodes.Count < 2) {
             return UnknownValue;
         }
@@ -875,9 +891,6 @@ public sealed partial class Checker {
         }
         var at = Index(s, table.Values.Count);
         if (at.Type.IsUnknown) return at;
-        if (where == Where.Shader) {
-            return Bad("E003", s.Span, "a shader cannot read a table; compute the value, or show it from state", Stand(s.Span, "0"));
-        }
         var ty = Tabled(s.Nodes[0], table.Name, s.Span);
         if (where == Where.Constant && at is Literal known && table.Values is var all) {
             var bits = all[(int)known.Range.Low];
@@ -888,13 +901,21 @@ public sealed partial class Checker {
         return table.Element.IsFloat ? read : read with { Range = table.Values.Select(v => Range.Exactly(Literals.Value(table.Element, v))).Aggregate((a, b) => a.Join(b)) };
     }
 
+    /// <summary>A struct that is shown as a value, where a shader has each of its members as it is.</summary>
+    Expr Whole(Span span, ShownPlace place) => place.Type is not Ty.Record r ? ShownAt(span, span, place)
+        : new Build(r, r.Members.Select(m => Whole(span, Inside(place, m.Name, span)!)).ToArray());
+
+    /// <summary>Whether a shader has a type as it is.</summary>
+    static bool Fits(Ty type) => type is not Ty.Enum && type.Leaves.All(l => l.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32);
+
+    /// <summary>A constant that a shader has only as it is shown.</summary>
+    Expr Unseen(Syntax s, Ty type) =>
+        Bad("E003", s.Span, $"this is {type}, and shaders have bool, i32, u32 and float32 only; show it", Replace(s.Span, $"shown({s.Text})"));
+
     /// <summary>An element of a table of vectors or structs, from the numbers that it has in the table's columns.</summary>
     Expr Row(Syntax s, string name, Wide table) {
         var at = Index(s, table.Count);
         if (at.Type.IsUnknown) return at;
-        if (where == Where.Shader) {
-            return Bad("E003", s.Span, "a shader cannot read a table; compute the value, or show it from state", Stand(s.Span, Zero(table.Element)));
-        }
         Tabled(s.Nodes[0], name, s.Span);
         if (where == Where.Constant && at is Literal known) {
             return Rebuilt(table.Element, new(table.At((int)known.Range.Low)));
@@ -1614,6 +1635,10 @@ public sealed partial class Checker {
                 if (e.Range.High > b.High) Fail(new Comparison(Cmp.Le, x, Constant(lane, b.High)));
             }
             return e with { Range = p.Domain };
+        }
+        if (e is ShownStruct { Place: var seen }) {
+            return Same(seen.Type, want) && Fits(want) ? Whole(span, seen)
+                : Bad("E007", span, $"a {seen.Type} that is shown stands for its place, and here goes a value; use its members", Stand(span, Zero(want)));
         }
         if (Same(e.Type, want)) {
             return e;
