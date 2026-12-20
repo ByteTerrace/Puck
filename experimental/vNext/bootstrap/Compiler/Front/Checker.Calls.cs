@@ -841,8 +841,14 @@ public sealed partial class Checker {
         return values.Any(v => v.Type.IsUnknown) ? UnknownValue : new Shading(name == "shade_angle" ? Ty.Float32 : type, name, values);
     }
 
-    /// <summary>Whether a call takes the float form of a function that has one: every call in a shader does, and any with a float.</summary>
-    bool Floated(Syntax s) => where == Where.Shader || ArgumentsOf(s).Any(a => !Flexible(a.Value) && Unwrapped(() => Quiet().Bind(a.Value, null)).Type.Pir?.Kind == Kind.Float32);
+    /// <summary>Whether a call takes the float form of a function that has one: every call in a shader does, any with a float, and in a function over floats any without a fixed number.</summary>
+    bool Floated(Syntax s) {
+        if (where == Where.Shader) {
+            return true;
+        }
+        var given = ArgumentsOf(s).Where(a => !Flexible(a.Value)).Select(a => Unwrapped(() => Quiet().Bind(a.Value, null)).Type.Pir).OfType<PType>().ToList();
+        return given.Any(t => t.IsFloat) || floats && !given.Any(t => t.IsFixed);
+    }
 
     /// <summary>A conversion by its type's name: <c>u8(x)</c>, <c>fixed64(n)</c>, <c>float32(i)</c>.</summary>
     Expr Conversion(Syntax s, string name, Syntax inner, Mode mode) {
