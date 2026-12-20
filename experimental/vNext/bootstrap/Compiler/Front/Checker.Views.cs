@@ -35,7 +35,7 @@ public sealed partial class Checker {
         if (count is { } length) {
             if (Whole(length, "a view's length") is not { } n) return Ty.Unknown;
             if (n > view.Lengths.High) {
-                Error("R008", length.Span, $"a view of {element} holds at most {view.Lengths.High} elements of {view.Stride} bytes", Replace(length.Span, $"{view.Lengths.High}"));
+                Error("R008", length.Span, $"a view of {element} holds at most {view.Lengths.High} elements of {view.Stride} bytes", Stand(length.Span, $"{view.Lengths.High}"));
                 return Ty.Unknown;
             }
             view = view with { Count = (uint)n };
@@ -222,7 +222,7 @@ public sealed partial class Checker {
             ahead!.Add(store);
             e = name;
         }
-        if (t.IsSigned && e.Range.Low < 0 && !Inside(Constant(e.Type, 0), 0, e, "R011", s.Span, () => $"this is proved only to lie from {e.Range.Low}, and a view has nothing before its start", Replace(s.Span, $"max({s.Text}, 0)"))) {
+        if (t.IsSigned && e.Range.Low < 0 && !Inside(Constant(e.Type, 0), 0, e, "R011", s.Span, () => $"this is proved only to lie from {e.Range.Low}, and a view has nothing before its start", Stand(s.Span, $"max({s.Text}, 0)"))) {
             return null;
         }
         var (low, high) = (BigInteger.Max(0, e.Range.Low), BigInteger.Max(0, e.Range.High));
@@ -408,7 +408,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         var view = new Ty.View(element, writes);
-        return Inside(n, 0, Number(view.Lengths.High), "R011", args[2].Value.Span, () => $"a view has at most {view.Lengths.High} elements of {view.Stride} bytes, 2^32 - 1 bytes together, and this may be {Said(n)}", Replace(args[2].Value.Span, $"min({args[2].Value.Text}, {view.Lengths.High})"))
+        return Inside(n, 0, Number(view.Lengths.High), "R011", args[2].Value.Span, () => $"a view has at most {view.Lengths.High} elements of {view.Stride} bytes, 2^32 - 1 bytes together, and this may be {Said(n)}", Stand(args[2].Value.Span, $"min({args[2].Value.Text}, {view.Lengths.High})"))
             ? View(view, Vouch(at), n.Range.High <= view.Lengths.High ? n : n with { Range = new(n.Range.Low, BigInteger.Max(n.Range.Low, view.Lengths.High), n.Range.NotZero) }) : UnknownValue;
     }
 
@@ -422,7 +422,7 @@ public sealed partial class Checker {
         var element = (Ty?)named;
         if (named is null) {
             if (Made(first) is not (var made, { } written)) {
-                return diagnostics.Any ? UnknownValue : Bad("T016", first.Span, "a buffer says how many it holds, [T; 64]", Replace(first.Span, first.Text.Replace("]", "; 64]", StringComparison.Ordinal)));
+                return diagnostics.Any ? UnknownValue : Bad("T016", first.Span, "a buffer says how many it holds, [T; 64]", Stand(first.Span, first.Text.Replace("]", "; 64]", StringComparison.Ordinal)));
             }
             if (Whole(written, "a buffer's length") is not { } n) {
                 return UnknownValue;
@@ -573,7 +573,7 @@ public sealed partial class Checker {
             return false;
         }
         if (!type.IsTotal) {
-            Error("T031", named.Span, $"bytes may be no {type}; read the number, and make the value of it", Replace(named.Span, "u32"));
+            Error("T031", named.Span, $"bytes may be no {type}; read the number, and make the value of it", Stand(named.Span, "u32"));
             return false;
         }
         var size = Measure.Of(type.InMemory(), LayoutRule.State).Size;

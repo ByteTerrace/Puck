@@ -14,6 +14,7 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | [Noise](noise.puck) | Smooth value and slopes (`Chance`-keyed so tick and shader match: tick within 6·10⁻⁵ value / 1.2·10⁻⁴ slope, shader within 2·10⁻⁶). `at` counts from `cell` for far precision. |
 | [Springs](springs.puck) | Exact damped spring step at any tick rate (0.3 µs on the Deck). [Stroll](../../worlds/stroll/stroll.puck) uses it. |
 | [Bits](bits.puck) | Fermat/every-third-block masks, 2D/3D spreading and gathering, leading-bit comparison, spans, power-of-two capacities. |
+| [Zorder](zorder.puck), [Sorts](sorts.puck) | keys that number cells so that near cells have near keys, the order of positions without a key, the next key inside a box; and a sort of keys with the numbers of their things. The [cells world](../../worlds/cells/cells.puck) shows both |
 | [Chance](chance.puck) | Seeded lattice hashes (`hash2`/`hash3`) and draw helpers over a word or `next(sea)` (`spec/arithmetic.md` §4). |
 | [Views](views.puck) | Copies, comparisons and order of bounded byte views. |
 | [Bytes](bytes.puck) | Same on bare addresses, plus zero-terminated text, for OS/launcher code. |
