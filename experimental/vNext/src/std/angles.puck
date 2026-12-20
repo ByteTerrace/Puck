@@ -61,17 +61,30 @@ const fifth: u64 = wrap(u64((i128(1) << 70) / 120))
 const sixth: u64 = (1 << 60) / 720
 const seventh: u64 = (1 << 62) / 5040
 
-const terms: u32 = 12
-
-// arctan(t) = t - t^3/3 + t^5/5 - ..., in turns, so over 2 pi.
-fn turns_term(k: u32 in 0..terms) -> unit64 {
-  let term = over(a = fine, b = 2 * pi) / (2 * i128(k) + 1)
-  return rounded(x = if k % 2 == 0 then term else wrap(-term))
+// The angle whose tangent is k parts of 64, in parts of 2^65 of a turn. The angle of the nearest slope of 0, 1/2 and 1 is taken off first, which
+// leaves a t of at most 1/4, and there twenty terms leave less than 2^-80.
+fn arc_angle(k: i128 in 0..=64) -> i64 {
+  let low = k <= 16
+  let high = k >= 48
+  let base = if low then 0 else if high then pi / 4 else arctan_of_one_over(n = 2)
+  let top = if low then k else if high then k - 64 else 2 * k - 64
+  let bottom = if low then 64 else if high then k + 64 else 128 + k
+  let t = fine * top / bottom
+  var power = t
+  var sum: i128 = base
+  for i in 0..20 {
+    let term = power / (2 * i128(i) + 1)
+    sum = wrap(if i % 2 == 0 then sum + term else sum - term)
+    power = times(a = times(a = power, b = t), b = t)
+  }
+  return wrap(i64((over(a = sum, b = 2 * pi) + (1 << (pi_bits - 66))) >> (pi_bits - 65)))
 }
-const arctan: [unit64; terms] = [for k in 0..terms { turns_term(k = k) }]
-// The angles of the slopes 1/2 and 1, in turns.
-const slope_half: unit64 = rounded(x = over(a = arctan_of_one_over(n = 2), b = 2 * pi))
-const slope_one: unit64 = 0.125
+const slope: [i64; 65] = [for k in 0..65 { arc_angle(k = i128(k)) }]
+// What stands before the powers of t in arctan(t) = t - t^3/3 + t^5/5 - t^7/7, and a turn over 2 pi.
+const slope_third: u64 = wrap(u64((i128(1) << 65) / 3))
+const slope_fifth: u64 = wrap(u64((i128(1) << 66) / 5))
+const slope_seventh: u64 = (1 << 58) / 7
+const radian: u64 = wrap(u64(over(a = fine, b = 2 * pi) >> (pi_bits - 64)))
 
 // ---- sine and cosine
 
@@ -169,32 +182,36 @@ export fn sincos_half(turns: float32) -> float32x2 { return sincos(turns = fract
 
 // ---- the angle of a direction
 
-// arctan(y/x) in turns for 0 <= y <= x. The angle of the nearest slope of 0, 1/2 and 1 is taken off first, which leaves a t of at most 1/4.
-fn octant(y: i128, x: i128) -> unit64 {
-  let low = wrap(4 * y) <= x
-  let high = wrap(4 * y) >= wrap(3 * x)
-  let base = if low then 0 else if high then slope_one else slope_half
-  let top = if low then y else if high then wrap(y - x) else wrap(2 * y - x)
-  let bottom = if low then x else if high then wrap(x + y) else wrap(2 * x + y)
-  let t = unit_raw(wrap(i64(wrap(top * i128(turn)) / max(bottom, 1))))
-  let square = t * t
-  var p: unit64 = 0
-  for k in 0..terms { p = p * square + arctan[terms - 1 - k] }
-  return base + p * t
+// arctan(y/x) in turns for 0 <= y <= x and an x above zero. The table has the angle of the nearest 64th, and what is left is the angle of the
+// slope (64 y - near x) / (64 x + near y), which is below 1/100.
+fn octant(y: u64, x: u64) -> unit64 {
+  let room = lzcnt(x) & 63
+  let long = x << room
+  let wide = y << room
+  let near = min(((wide >> 32) * 128 / max(long >> 32, 1) + 1) >> 1, 64)
+  // The difference is below half of x, so it is whole in 64 bits. The sum counts a hundred times less, and leaves its lower eight out.
+  let top = wrap(i64((wide << 6) - near * long))
+  let bottom = ((long >> 8) << 6) + near * (wide >> 8)
+  // t has 68 bits behind the point and its square has 72.
+  let t = wrap(u64((u128(wrap(u64(if top < 0 then -top else top))) << 60) / u128(max(bottom, 1))))
+  let square = upper(a = t, b = t)
+  let bend = upper(a = square, b = wrap(slope_fifth - upper(a = square, b = slope_seventh))) >> 9
+  let less = upper(a = t, b = upper(a = square, b = wrap(slope_third - bend))) >> 9
+  let rest = wrap(i64(upper(a = wrap(t - less), b = radian) >> 3))
+  return unit_raw(wrap(slope[near] + (if top < 0 then -rest else rest) + 4) >> 3)
 }
 
 /// The counterclockwise angle from positive x in turns, or none at the origin.
 export fn of(v: fixed64x2) -> unit64? {
-  let x = raw(abs(v.x))
-  let y = raw(abs(v.y))
+  let x = u64(raw(abs(v.x)))
+  let y = u64(raw(abs(v.y)))
   if x == 0 and y == 0 { return none }
-  let a = octant(y = i128(min(x, y)), x = i128(max(x, y)))
+  let a = octant(y = min(x, y), x = max(x, y))
   let b = if y > x then 0.25 - a else a
   let c = if v.x < 0 then 0.5 - b else b
   return unit_raw(raw(if v.y < 0 then -c else c) & (turn - 1))
 }
 
-// The series ends at a 2^57th of a turn, which is far below a step at the ends of this range and some 5 mm at the ends of the type.
 every(v: fixed64x2 in -1000000000..=1000000000) {
   let a = of(v = v) else { return v.x == 0 and v.y == 0 }
   let (s, c) = sincos(turns = a)

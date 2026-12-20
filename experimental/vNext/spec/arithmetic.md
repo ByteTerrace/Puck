@@ -115,22 +115,12 @@ turn is looked up, with sine and cosine to 2^-63. The rest x, at most π/256 eit
 `cos a cos x ∓ sin a sin x` the cosine. `std/angles.puck` says which bits each product keeps. Quarter turns are exact,
 and the error stays below two steps of `unit64`.
 
-`of(x,y)` returns none at zero. Put the larger absolute raw coordinate in X and the
-smaller in Y. Reduce the first octant using the first matching row.
-
-| Condition | Base in turns | t |
-|---|---:|---:|
-| 4Y ≤ X | 0 | Y / X |
-| 4Y ≥ 3X | 1/8 | (Y − X) / (X + Y) |
-| otherwise | atan(1/2)/(2π) | (2Y − X) / (2X + Y) |
-
-Truncate this t toward zero to `unit64`. Add to the base the polynomial with coefficients
-`(−1)^j / (2π(2j+1))` for j = 11 down to 0. Reflect from 1/4 if |y| > |x|, then from
-1/2 if x < 0, then negate if y < 0. Keep the fractional part.
-
-The polynomial uses nearest `unit64` constants. Each Horner step in t² rounds
-the product and coefficient together. The final multiplication by t and the
-addition of the base round together. Absolute error stays below 2^-46.
+`of(x,y)` returns none at zero. Put the larger absolute raw coordinate in X and the smaller in Y. Shift both left until X
+fills 64 bits. Let i be the nearest whole number to 64 Y / X, from the upper 32 bits of each. Its angle is looked up to
+2^-65 of a turn. What is left is the angle of `t = (64 Y − i X) / (64 X + i Y)`, truncated toward zero to 2^-68; the
+divisor leaves the lower eight bits of X and Y out. It is `t − t³/3 + t⁵/5 − t⁷/7` over 2π. Round the sum of both angles
+to `unit64`. Reflect from 1/4 if |y| > |x|, then from 1/2 if x < 0, then negate if y < 0. Keep the fractional part. The
+error stays below two steps of `unit64`.
 
 ### Vectors
 
