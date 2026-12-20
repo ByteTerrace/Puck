@@ -448,6 +448,7 @@ vectors, enums or sets.
 ### Failure
 
 Prove each access or end the binding or assignment with `else`.
+After what always has a value, as a sum of `fixed64`, an `else` is refused.
 The first failed access, `claim` or optional call enters that block,
 which must leave by `return`, `break` or `continue`. Success establishes
 the checks for subsequent statements. Call statements, returns,

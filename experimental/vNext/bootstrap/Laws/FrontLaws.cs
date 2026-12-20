@@ -272,7 +272,7 @@ public static partial class FrontLaws {
         ("R008", View, "BODY", "struct Giant { a: [[u8; 65536]; 65536] }\nexport fn f(g: &Giant) -> u64 { return size(g.a) }"),
         ("R012", View, "BODY", "export fn f(v: [u8], a: u64, b: u64) -> u64 { if a <= length(v) and b <= length(v) { return length(v[a..b]) } return 0 }"),
         // what has no answer, and what leaves
-        ("T032", View, "BODY", "fn first(v: [u8]) -> u8? { if length(v) == 0 { return none } return v[0] }\nexport fn f(v: [u8]) -> u8 { let c = first(v = v) return c }"), ("T032", View, "BODY", "fn f(v: [u8]?) -> u64 { return 0 }"), ("T032", View, "BODY", "fn f(n: u64?) -> u64 { return n }"), ("E014", View, "BODY", "struct Unit { n: u32 }\nfn f(v: &[Unit?; 2]) { if let u = &v[0] { v[1] = none u.n = 1 } }"),
+        ("T032", View, "BODY", "fn first(v: [u8]) -> u8? { if length(v) == 0 { return none } return v[0] }\nexport fn f(v: [u8]) -> u8 { let c = first(v = v) return c }"), ("T032", View, "BODY", "fn f(v: [u8]?) -> u64 { return 0 }"), ("T032", View, "BODY", "export fn f(a: fixed64, b: fixed64) -> fixed64 { let d = b - a else { return 0 } return d }"), ("T032", View, "BODY", "fn f(n: u64?) -> u64 { return n }"), ("E014", View, "BODY", "struct Unit { n: u32 }\nfn f(v: &[Unit?; 2]) { if let u = &v[0] { v[1] = none u.n = 1 } }"),
         ("T039", View, "BODY", "enum At { shelf deck(u8) }\nfn f(at: At) -> bool { return at == .deck }"),
         ("A011", View, "BODY", "export fn f(v: [u8], i: u64) -> u8 { let c = v[i] else { let nothing = 0 } return c }"),
         // what bytes are not, and who may write

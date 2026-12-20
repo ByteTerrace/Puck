@@ -332,10 +332,18 @@ public sealed partial class Checker {
         if (s.Child(SyntaxKind.Block) is { } block) {
             failing = Otherwise(block, result, Right(s) is { } call && GivesState(call));
             ahead = [];
+            asked = false;
         } else {
             fallback = (s.Span.End, result);
         }
+        var said = diagnostics.All.Count;
         var made = s.Kind == SyntaxKind.Assign ? Assign(s) : Local(s, mine);
+        if (s.Child(SyntaxKind.Block) is { } idle && !asked && said == diagnostics.All.Count && made is Store { Value: var value } && Gives(value) && ahead!.All(x => x is Store kept && Gives(kept.Value))) {
+            var fixedSum = value is Operate { Type.Pir.IsFixed: true } && ahead!.Count == 0 ? value.Type : null;
+            Error("T032", idle.Span, fixedSum is null ? "this always has a value, so its else is never taken; take the else away"
+                : $"a {fixedSum} stops at the end of its type and always has a value, so this else is never taken; ask with an if before it, as in 'if abs(b - a) > far', or take the else away",
+                Stand(new Span(Right(s)!.Value.Span.End, idle.Span.End), ""));
+        }
         before ??= ahead;
         (ahead, failing, fallback) = (null, null, null);
         return made;
@@ -643,6 +651,7 @@ public sealed partial class Checker {
         var steps = new List<Statement>();
         place = Steady(place, ahead ?? steps);
         if (place.Type is Ty.Enum { Optional: true } perhaps) {
+            asked = true;
             if (failing is null) {
                 Error("T032", value.Span, "this may be none; ask with 'if let', or put an else that leaves behind the let", StandAt(value.Span.End, $" else {{ return {Zero(current.Result)} }}"));
                 return null;
