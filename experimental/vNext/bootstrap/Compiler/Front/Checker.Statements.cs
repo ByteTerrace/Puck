@@ -11,13 +11,20 @@ public sealed partial class Checker {
 
     /// <summary>The functions whose bodies are read: a constant that calls one has it read before the others.</summary>
     readonly HashSet<FunctionSymbol> read = [];
+    /// <summary>Those whose bodies are being read now: one that looks aside from there does not begin with them again.</summary>
+    readonly HashSet<FunctionSymbol> reading = [];
 
     void Function(FunctionSymbol f) {
         if (f.Syntax.Child(SyntaxKind.Block) is { } b && read.Add(f)) {
+            // One that looked aside for a type may have read it before, and made versions of its own for what it calls.
+            f.Calls.Clear();
+            f.OutsideCalls.Clear();
+            reading.Add(f);
             Aside(() => {
                 chosen = f.Chosen;
                 Code(f, b, Where.Function);
             });
+            reading.Remove(f);
         }
     }
 
@@ -1152,8 +1159,8 @@ public sealed partial class Checker {
         // It counts between two numbers that were made once, before it, whatever its body does to the names they were made of.
         var stop = new Variable("stop", end.Type, VariableKind.Local, n.Span);
         Become(Whole(stop), end);
-        // Up to x / 64 there are blocks of 64 in x, and the last one ends in it too.
-        var block = blocks is Operate { Op: Arith.Div, B: Literal { Range.Low: var per } } && per > 1 && per <= int.MaxValue ? (int)per : 0;
+        // Up to x / 64 there are blocks of 64 in x, and the last one ends in it too. Below zero a quotient lies above its number.
+        var block = blocks is Operate { Op: Arith.Div, A.Range.Low.Sign: >= 0, B: Literal { Range.Low: var per } } && per > 1 && per <= int.MaxValue ? (int)per : 0;
         if (block > 0 && Linear(((Operate)blocks).A) is var (whole, past)) {
             flow.Learn(new Term(stop, -block), -past, whole);
         }

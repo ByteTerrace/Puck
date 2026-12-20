@@ -358,6 +358,11 @@ public sealed partial class Checker {
         if (said is not { } end || (end.Length ? LengthOf(args[end.Parameter]) : args[end.Parameter]) is not { } last || Linear(last) is null && last.Range.High >= last.Type.Domain.High) {
             return call;
         }
+        // A call that is given the state may have written the field that it ends at.
+        static bool InState(Expr e) => e is Read { Place.Root.Kind: VariableKind.State } || Escapes.Children(e).Any(InState);
+        if (args.Any(a => a is OwnState) && InState(last)) {
+            return call;
+        }
         if (call.Type is Ty.Maybe) {
             ending.Add(call, (end.More, last));
             return call;

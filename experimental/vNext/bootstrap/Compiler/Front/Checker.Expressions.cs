@@ -518,6 +518,8 @@ public sealed partial class Checker {
         foreach (var (k, v) in types) { quiet.types[k] = v; }
         foreach (var (k, v) in module.Declarations) { quiet.module.Declarations[k] = v; }
         quiet.making.UnionWith(making);
+        quiet.read.UnionWith(reading);
+        quiet.reading.UnionWith(reading);
         foreach (var (k, v) in constants) { quiet.constants[k] = v; }
         foreach (var (k, v) in constantValues) { quiet.constantValues[k] = v; }
         foreach (var (k, v) in tables) { quiet.tables[k] = v; }

@@ -299,9 +299,6 @@ public static class Composer {
         if (key == "=" && name.Nodes[0] is var type) {
             return new Edit(Span.At(type.Span.End), $" = {(type.Text is [>= 'A' and <= 'Z', ..] ? $"{type.Text}()" : "0")}", StandIn: true);
         }
-        if (key.EndsWith('!')) {
-            return new Edit(name.Span, $"{key[..^1]}2 from {key[..^1]}()", StandIn: true);
-        }
         if (name.Child(SyntaxKind.Lineage) is not { } lineage) {
             return new Edit(Span.At(name.Span.End), $" from {key}");
         }
@@ -309,6 +306,21 @@ public static class Composer {
             return new Edit(Span.At(lineage.Span.End), $", {key}");
         }
         return key.EndsWith(')') ? new Edit(Span.At(there.Span.End), "()") : new Edit(new Span(there.Span.End, there.Span.End + name.Tree.Source.Text.AsSpan(there.Span.End).IndexOf(')') + 1), "");
+    }
+
+    /// <summary>One more earlier name behind what has some or none.</summary>
+    static Edit Earlier(Syntax item, string name) => item.Child(SyntaxKind.Lineage) is { } lineage ? new(Span.At(lineage.Span.End), $", {name}") : new(Span.At(item.Span.End), $" from {name}");
+
+    static IEnumerable<Syntax> Names(Syntax s) => s.Kind == SyntaxKind.Name ? [s] : s.Nodes.SelectMany(Names);
+
+    static string Free(string name, IEnumerable<string> taken) => Enumerable.Range(2, 1000).Select(n => $"{name}{n}").First(n => !taken.Contains(n));
+
+    /// <summary>Another name for a field, a member or an enum's name, where it is declared and wherever its module says it.</summary>
+    static IEnumerable<Edit> Another(ModuleSymbol module, Syntax holder, Syntax item) {
+        var (name, at) = (Checker.NameOf(item, 0)!, item.Token(TokenKind.Name)!.Value.Span);
+        var of = holder.Kind == SyntaxKind.State ? "state" : holder.TextOf(holder.Declared!.Value);
+        var fresh = Free(name, holder.Nodes.SelectMany(n => n.Kind == item.Kind || n.Kind == SyntaxKind.Retired ? Names(n).Select(x => x.Text).Append(Checker.NameOf(n, 0)!) : []));
+        return module.References.Where(r => r.Module.Length == 0 && r.Name == of && r.Member == name).Select(r => r.At).Prepend(at).Distinct().Select(a => new Edit(a, fresh));
     }
 
     static void Refused(Refusal r, WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct old, Diagnostics diagnostics) {
@@ -320,6 +332,12 @@ public static class Composer {
         }
         if (path.Length == 1 && r.Key is { } earlier) {
             var node = WorldSymbol.Placed(world.Syntax).First(i => Checker.NameOf(i, 0) == instance.Key);
+            if (WorldSymbol.Placed(world.Syntax).Where(i => Checker.NameOf(i, 0) == earlier).Select(i => (Syntax?)i).FirstOrDefault() is { } late) {
+                // What asks the new one says its new name, too.
+                var asks = WorldSymbol.Placed(world.Syntax).SelectMany(i => i.Nodes).Where(n => n.Kind != SyntaxKind.Lineage).SelectMany(Names).Where(n => n.Text == earlier).Select(n => n.Span);
+                diagnostics.Add(r.Code, world.Source, late.Token(TokenKind.Name, 0)!.Value.Span, r.Text, [Earlier(node, earlier), .. asks.Prepend(late.Token(TokenKind.Name, 0)!.Value.Span).Distinct().Select(a => new Edit(a, Free(earlier, world.Instances.Select(i => i.Key))))]);
+                return;
+            }
             diagnostics.Add(r.Code, world.Source, instance.Span, r.Text, new Edit(Span.At(node.Span.End), instance.Was.Count == 0 ? $" from {earlier}" : $", {earlier}"));
             return;
         }
@@ -332,7 +350,7 @@ public static class Composer {
         }
         if (r.Code == "LAY08") {
             if (at.Item is { Kind: SyntaxKind.EnumValue } item && at.Holder.Token(TokenKind.Name) is { } word && at.Holder.TextOf(word) != "set" && r.Key is { } said) {
-                diagnostics.Add(r.Code, at.Module.Source, item.Token(TokenKind.Name)!.Value.Span, r.Text, Holds(item, said));
+                diagnostics.Add(r.Code, at.Module.Source, item.Token(TokenKind.Name)!.Value.Span, r.Text, said.EndsWith('!') ? [Earlier(item, said[..^1] + "()"), .. Another(at.Module, at.Holder, item)] : [Holds(item, said)]);
                 return;
             }
             if (at.Item is { Kind: SyntaxKind.EnumValue or SyntaxKind.Retired } value && r.Key is not null) {
@@ -344,14 +362,18 @@ public static class Composer {
             diagnostics.Add(r.Code, symbol.Source, field.Type, r.Text, Checker.SuggestMigration(symbol, running));
             return;
         }
+        if (at.Item is { } first && r.Key is { } lost && at.Holder.Nodes.Where(x => x.Kind == first.Kind && x != first && Checker.NameOf(x, 0) == lost).Select(x => (Syntax?)x).FirstOrDefault() is { } taken) {
+            diagnostics.Add(r.Code, at.Module.Source, taken.Token(TokenKind.Name)!.Value.Span, r.Text, [Earlier(first, lost), .. Another(at.Module, at.Holder, taken)]);
+            return;
+        }
         if (at.Held is EnumType { Set: false } had) {
             // The one new name is most likely the old one's; of several, or of none, the author says which.
-            static IEnumerable<string> Earlier(Syntax v) => v.Child(SyntaxKind.Lineage)?.All(SyntaxKind.Name).Select(n => n.Text) ?? [];
+            static IEnumerable<string> Before(Syntax v) => v.Child(SyntaxKind.Lineage)?.All(SyntaxKind.Name).Select(n => n.Text) ?? [];
             var names = at.Holder.All(SyntaxKind.EnumValue).ToList();
-            var fresh = names.Where(v => !had.Values.Any(o => o.Key == Checker.NameOf(v, 0) || Earlier(v).Contains(o.Key))).ToList();
+            var fresh = names.Where(v => !had.Values.Any(o => o.Key == Checker.NameOf(v, 0) || Before(v).Contains(o.Key))).ToList();
             var heir = at.Item ?? (fresh.Count == 1 ? fresh[0] : names[0]);
             diagnostics.Add(r.Code, at.Module.Source, heir.Token(TokenKind.Name)!.Value.Span, r.Text,
-                new Edit(Span.At(heir.Span.End), $"{(Earlier(heir).Any() ? "," : " from")} {r.Key}", StandIn: at.Item is null && fresh.Count != 1));
+                new Edit(Span.At(heir.Span.End), $"{(Before(heir).Any() ? "," : " from")} {r.Key}", StandIn: at.Item is null && fresh.Count != 1));
             return;
         }
         // A name that vanished is retired; a lineage that was cut is given back.
