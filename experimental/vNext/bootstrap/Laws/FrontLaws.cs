@@ -332,7 +332,7 @@ public static partial class FrontLaws {
             Assert.True(at >= 0, $"the base program holds '{from}'");
             var text = program[..at] + to + program[(at + from.Length)..];
             var c = Compile(text);
-            var codes = c.All.Select(d => d.Code).Distinct();
+            var codes = c.Said.Select(d => d.Code).Distinct();
             Assert.True(program == View ? codes.SequenceEqual([code]) : codes.Contains(code),
                 $"{text}\nexpected {code}, got:\n{string.Join('\n', c.All)}");
             Assert.True(c.All.All(d => d.Fix.Count > 0), $"every diagnostic carries a fix:\n{string.Join('\n', c.All)}");

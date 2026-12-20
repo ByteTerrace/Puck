@@ -246,6 +246,20 @@ public sealed partial class Checker {
     /// <summary>The numbers in a bare expression that could say its type, which a condition in it cannot.</summary>
     static IEnumerable<Syntax> BareNumbers(Syntax s) => s.Kind == SyntaxKind.Number ? [s] : s.Nodes.Skip(s.Kind == SyntaxKind.Conditional ? 1 : 0).SelectMany(BareNumbers);
 
+    /// <summary>The name and the value of a let or a var that has no type and only bare numbers.</summary>
+    (Span Name, Syntax Value)? nameless;
+    Span? untyped;
+
+    /// <summary>Whether an expression is a number or a vector made of bare ones, and not what a comparison of them says.</summary>
+    static bool IsBare(Syntax s) => s.Kind == SyntaxKind.Number ? Flexible(s) : Alike(s)?.All(IsBare) == true;
+
+    /// <summary>How many lanes a bare value has.</summary>
+    static int LanesOf(Syntax s) => s.Kind switch {
+        SyntaxKind.Group when s.Nodes.Count > 1 => s.Nodes.Sum(LanesOf),
+        SyntaxKind.Conditional when s.Nodes.Count == 3 => s.Nodes.Skip(1).Max(LanesOf),
+        _ => Alike(s)?.Select(LanesOf).DefaultIfEmpty(1).Max() ?? 1,
+    };
+
     /// <summary>Refuses bare numbers whose type nothing says. One that has it written behind it settles the others that it meets.</summary>
     Ty Unsettled(IReadOnlyList<Syntax> terms, Ty? otherwise = null) {
         var likely = InFloats ? Ty.Float32 : otherwise ?? Ty.Fixed64;
@@ -259,6 +273,16 @@ public sealed partial class Checker {
             return likely;
         }
         var at = numbers.FindIndex(n => n.Text.Contains('.')) is >= 0 and var i ? numbers[i] : numbers[0];
+        if (nameless is { } let && numbers.Count > 1 && BareNumbers(let.Value).Select(n => n.Span).ToList() is var its && numbers.TrueForAll(n => its.Contains(n.Span))) {
+            // One type behind the name settles them all.
+            if (untyped != let.Name) {
+                untyped = let.Name;
+                likely = LanesOf(let.Value) is > 1 and <= 4 and var lanes ? new Ty.Plain(PType.Vec(likely.Pir!.Kind, lanes)) : likely;
+                var name = Text(let.Name);
+                Error("T039", let.Name, $"nothing in '{name}' says its type; write that behind the name, as {name}: {likely}", Insert(let.Name.End, $": {likely}"));
+            }
+            return Ty.Unknown;
+        }
         if (chosen is { } c && (c.Kind.IsFixed || c.Kind == Kind.Float32)) {
             Error("T039", at.Span, $"nothing that {at.Text} meets says its type; write that around it, as {c.Name}({at.Text})", Replace(at.Span, $"{c.Name}({at.Text})"));
             return new Ty.Plain(PType.Of(c.Kind));
@@ -490,7 +514,11 @@ public sealed partial class Checker {
                 // What is refused already says none, and the others are not told of it.
                 if (own is { IsUnknown: true }) want = own;
             }
-            element ??= (Ty.Plain)(want is null ? Unsettled(s.Nodes) : InFloats ? Ty.Float32 : Ty.Fixed64);
+            var lone = element is not null ? element : want is null ? Unsettled(s.Nodes) : InFloats ? Ty.Float32 : Ty.Fixed64;
+            if (lone.IsUnknown) {
+                return UnknownValue;
+            }
+            element = (Ty.Plain)lone;
         }
         var parts = new List<Expr>();
         var lanes = 0;
@@ -1199,6 +1227,9 @@ public sealed partial class Checker {
             if (where == Where.Shader && (IsNone(l) || IsNone(r)) && cmp is (Cmp.Eq or Cmp.Ne) && Unwrapped(() => Bind(IsNone(l) ? r : l, null)) is Sampled { Place.Type: Ty.Enum { Optional: true } } asked) {
                 return cmp == Cmp.Ne ? Present(asked) : new Apply(Ty.Bool, UnaryOp.Not, Present(asked));
             }
+            if ((IsNone(l) || IsNone(r)) && Find("none") is null && Unsaid(IsNone(l) ? r : l)) {
+                return UnknownValue;  // what is asked was refused, and that may have been a T?
+            }
             // Two that may be none are compared whole, and so is one with none or with a value.
             var (a, b) = (KeptIn(l) ?? KeptIn(r)) is { } kept ? Unwrapped(() => (Bind(l, kept), Bind(r, kept))) : Unwrapped(() => Pair(AsItIs(l), AsItIs(r), null));
             return Compared(cmp, a, b, l, r, s);
@@ -1328,6 +1359,18 @@ public sealed partial class Checker {
     }
 
     /// <summary>The fix that converts a value, or stands in for it where no conversion exists.</summary>
+    Edit Cured(Span span, Ty from, Ty to, ref string problem) {
+        var name = Text(span);
+        if (Find(name) is { } v && counters.TryGetValue(v, out var at) && to.Scalar is { IsInt: true } && v.Type.Pir is { } has && has != to.Pir) {
+            problem += $"; a loop counts in what its counter is, as in 'for {name}: {to} in'";
+            return Insert(at, $": {to}");
+        }
+        return Convert(span, from, to, name);
+    }
+
+    /// <summary>The counters of loops that have their type from bare numbers, and where one is written behind each.</summary>
+    readonly Dictionary<Variable, int> counters = [];
+
     static Edit Convert(Span span, Ty from, Ty to, string text) => Named(to, text) is { } name
         ? new Edit(span, name, StandIn: false) : Stand(span, ConvertText(from, to, text));
 
@@ -1697,6 +1740,8 @@ public sealed partial class Checker {
             return Bad("T001", span, $"this is the {named} itself, and {want} is needed here", Insert(span.Start, "&"));
         }
         var code = (e.Type.Pir?.Kind, want.Pir?.Kind) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Fixed64, Kind.Fixed32) ? "T005" : "T001";
-        return Bad(code, span, $"this is {e.Type}, and {want} is needed here", Convert(span, e.Type, want, Text(span)));
+        var problem = $"this is {e.Type}, and {want} is needed here";
+        var cure = Cured(span, e.Type, want, ref problem);
+        return Bad(code, span, problem, cure);
     }
 }

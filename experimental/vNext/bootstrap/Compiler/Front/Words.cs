@@ -45,7 +45,7 @@ public sealed partial class Words {
         SyntaxKind.Module => n.Exported, SyntaxKind.Interface => n.Kind == SyntaxKind.InterfaceFunction, _ => n.Kind == SyntaxKind.Export,
     });
 
-    static IEnumerable<Syntax> Members(Syntax item) => item.Kind is SyntaxKind.Struct or SyntaxKind.Enum ? item.Nodes.Where(n => n.Kind is SyntaxKind.Member or SyntaxKind.EnumValue) : [];
+    static IEnumerable<Syntax> Members(Syntax item) => item.Kind is SyntaxKind.Struct or SyntaxKind.Enum or SyntaxKind.State ? item.Nodes.Where(n => n.Kind is SyntaxKind.Member or SyntaxKind.EnumValue or SyntaxKind.Field) : [];
 
     // ---- the comments
 
@@ -91,7 +91,7 @@ public sealed partial class Words {
                 if (stands) {
                     Read(place, lines);
                 } else {
-                    diagnostics.Rewrite("D001", tree.Source, new Span(lines[0].Start, lines[^1].End), "/// tells another module what an export, its module or a member is, and this stands on none of them; // is for who reads the code",
+                    diagnostics.Remark("D001", tree.Source, new Span(lines[0].Start, lines[^1].End), "/// tells another module what an export, its module or a member is, and this stands on none of them; // is for who reads the code",
                         [.. lines.Select(l => new Edit(new Span(l.Start, l.Start + 3), "//"))]);
                 }
             }
