@@ -1,23 +1,26 @@
 namespace Puck.Compiler;
 
 /// <summary>
-/// Where a name for what an enum holds ends (spec/lang.md §11). <c>&amp;brick[i]</c> names the struct in the room behind the number, and another
-/// name written there makes other things of those bytes. So such a name ends at whatever may write an enum of that type: an assignment, or a call
-/// that is given a writable place in which one may lie. The type decides and never the index. The statements are walked as they run, with the
-/// names that have ended; what comes together joins both, and a loop goes round until nothing more ends (Kildall, 1973).
+/// Detects uses of references into enum or optional payloads after a possible write to the enclosing type.
 /// </summary>
+/// <remarks>
+/// A write can replace the active variant and reinterpret the payload bytes. Invalidation is tracked
+/// conservatively by enclosing type rather than by index, including calls taking writable storage that
+/// may contain that type. Invalidated bindings are unioned at control-flow joins and iterated to a
+/// fixed point across loops (Kildall, 1973).
+/// </remarks>
 sealed class HeldPlaces {
     readonly Dictionary<Variable, HashSet<HeldPlace>> holds = [];
     readonly Action<Span, HeldPlace, string> refuse;
     readonly HashSet<Span> told = [];
-    /// <summary>The names that have ended here; null behind a leave.</summary>
+    /// <summary>Variables currently invalidated; null on unreachable paths.</summary>
     HashSet<Variable>? ended = [];
-    /// <summary>What has ended where the loop around is left, and where it goes on to its next turn.</summary>
+    /// <summary>Invalidated sets collected at <c>break</c> and <c>continue</c> edges of the enclosing loop.</summary>
     (List<HashSet<Variable>> Out, List<HashSet<Variable>> Next) loop = ([], []);
 
     HeldPlaces(Action<Span, HeldPlace, string> refuse) => this.refuse = refuse;
 
-    /// <param name="refuse">Told where a name is used that may have ended, what it was taken from, and why.</param>
+    /// <param name="refuse">Callback invoked with the invalid use span, the originating payload binding, and the variable name (empty for aliasing calls).</param>
     public static void Check(FunctionSymbol f, Action<Span, HeldPlace, string> refuse) => new HeldPlaces(refuse).All(f.Body);
 
     static HashSet<Variable>? Join(HashSet<Variable>? a, HashSet<Variable>? b) => a is null ? b : b is null ? a : [.. a, .. b];
@@ -76,7 +79,7 @@ sealed class HeldPlaces {
             case MemoryWrite w:
                 Look(w.At);
                 Look(w.Value);
-                Look(w.At);  // the value is written there once it is made
+                Look(w.At);  // Evaluate destination again when the write commits.
                 Written(w.Type);
                 break;
         }
@@ -105,7 +108,7 @@ sealed class HeldPlaces {
         loop = around;
     }
 
-    /// <summary>What an expression does in its order: the names it uses, and the calls that may write.</summary>
+    /// <summary>Walks an expression in evaluation order, reporting invalidated reads and aliasing calls.</summary>
     void Look(Expr e) {
         switch (e) {
             case Read { Place.Root: var v, At: var at } when ended?.Contains(v) == true:
@@ -132,13 +135,13 @@ sealed class HeldPlaces {
         if (e is not Invoke call) {
             return;
         }
-        // An argument that refers to a place is used once all of them are there.
+        // Reference and view arguments stay live until all argument expressions finish evaluating.
         foreach (var arg in call.Args.Where(a => a.Type is Ty.Ref or Ty.View)) {
             Look(arg);
         }
         var writable = call.Args.Select(a => (Arg: a, Type: a.Type switch { Ty.Ref r => r.Target, Ty.View { Writes: true } v => v.Element, _ => null })).Where(x => x.Type is not null).ToList();
         foreach (var arg in call.Args.Where(a => a.Type is Ty.Ref)) {
-            // What it names and the other argument are one memory, and the call would write under its own hands.
+            // Passing a payload reference alongside writable storage of the same enum type lets the call overwrite it.
             if (From(arg).FirstOrDefault(h => writable.Any(w => w.Arg != arg && May(w.Type!, h.Of))) is { } held && told.Add(Named(arg) ?? held.Span)) {
                 refuse(Named(arg) ?? held.Span, held, "");
             }
@@ -153,7 +156,7 @@ sealed class HeldPlaces {
 
     static Span? Named(Expr e) => e is Read { At: { } at } ? at : Escapes.Children(e).Select(Named).FirstOrDefault(s => s is not null);
 
-    /// <summary>The places that an address comes from.</summary>
+    /// <summary>Returns all payload bindings from which an address expression may originate.</summary>
     HashSet<HeldPlace> From(Expr e) => e switch {
         HeldPlace h => [h, .. From(h.Address)],
         Read r => holds.GetValueOrDefault(r.Place.Root) ?? [],
@@ -166,7 +169,7 @@ sealed class HeldPlaces {
         ended?.UnionWith(holds.Where(h => h.Value.Any(p => May(type, p.Of))).Select(h => h.Key));
     }
 
-    /// <summary>Whether a value of an enum may lie in a place of this type.</summary>
+    /// <summary>Returns whether a value of enum type <paramref name="of"/> can reside anywhere inside <paramref name="type"/>.</summary>
     internal static bool May(Ty type, Ty.Enum of) => type == of || type switch {
         Ty.Array a => May(a.Element, of),
         Ty.View v => May(v.Element, of),
