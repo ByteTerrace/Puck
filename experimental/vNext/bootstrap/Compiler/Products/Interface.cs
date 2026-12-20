@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
@@ -130,6 +131,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 case Ty.View v: With(8, v.Element).U8(v.Writes ? 1 : 0).U32(v.Count ?? 0); break;
                 case Ty.Maybe m: With(9, m.Of); break;
                 case Ty.Owner o: table.U8(12).Str(o.Module); break;
+                case Ty.Exact n: table.U8(13).Str(n.Over.ToString(CultureInfo.InvariantCulture)).Str(n.Under.ToString(CultureInfo.InvariantCulture)).U8((n.Whole ? 1 : 0) | (n.Long ? 2 : 0)).Str(n.Text).Str(n.Cure); break;
             }
             index.Add(t, index.Count);
             return index.Count - 1;
@@ -301,6 +303,12 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             case 8: return new Ty.View(At(ref r, table), r.U8("view write flag") != 0, r.U32("view length") is var many and > 0 ? many : null);
             case 9: return new Ty.Maybe(At(ref r, table));
             case 12: return new Ty.Owner(r.Str("owner module", "PLN99"));
+            case 13: {
+                var (over, under, form) = (r.Str("numerator", "PLN99"), r.Str("denominator", "PLN99"), r.U8("number form"));
+                Require.That(BigInteger.TryParse(over, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) & BigInteger.TryParse(under, NumberStyles.None, CultureInfo.InvariantCulture, out var d) && d.Sign > 0 && form < 4,
+                    "PLN99", "Invalid constant value; recompile the module");
+                return new Ty.Exact(n, d, (form & 1) != 0, (form & 2) != 0, r.Str("constant text", "PLN99"), r.Str("constant text", "PLN99"));
+            }
             case 7: return At(ref r, table) is Ty.Record target ? new Ty.Ref(target) : throw new Refusal("PLN99", $"Reference type before byte {r.Position} does not target a struct; recompile the module");
             case var form: throw new Refusal("PLN99", $"Unknown type form {form} at byte {r.Position - 1}; recompile the module");
         }

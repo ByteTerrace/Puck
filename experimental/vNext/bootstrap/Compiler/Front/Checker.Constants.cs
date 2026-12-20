@@ -1,0 +1,152 @@
+using System.Globalization;
+using System.Numerics;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Compiler;
+
+// Constants without a type. Each stands for its expression in parentheses: the exact value is kept, and the place of use supplies the type.
+public sealed partial class Checker {
+    static bool Untyped(Syntax constant) => constant.Nodes.Count == 1 && constant.Token(TokenKind.Colon) is null;
+
+    /// <summary>Returns the exact value that <paramref name="s"/> names if it is a local or imported constant without a type.</summary>
+    Ty.Exact? Known(Syntax s) {
+        if (s.Kind == SyntaxKind.Name) {
+            if (!constants.TryGetValue(s.Text, out var own) || !Untyped(own)) return null;
+            // Folding never binds the name, so record the reference here.
+            Noted(s.Span, "", s.Text, null, Uses.Reads);
+            return Constant(s.Text, s.Span).Type as Ty.Exact;
+        }
+        if (s.Kind != SyntaxKind.Select || s.Nodes is not [{ Kind: SyntaxKind.Name } left] || s.Token(TokenKind.Name) is not { } name || !IsImport(left.Text)
+            || doors.To(left.Text) is not { } face || face.Constant(s.TextOf(name))?.Type is not Ty.Exact value) {
+            return null;
+        }
+        Noted(name.Span, face.Module, s.TextOf(name), null, Uses.Reads);
+        return value;
+    }
+
+    /// <summary>Evaluates a constant declared without a type.</summary>
+    Expr Untyped(string name, Syntax s) {
+        var of = s.Nodes[0];
+        if (Valued(of) is { } made) {
+            if (Formula.Width(Range.Exactly(made.Over)) <= 192 && Formula.Width(Range.Exactly(made.Under)) <= 192) return new Literal(made with { Text = of.Text, Cure = Cured(name, of) }, Seq<UInt128>.Empty);
+            return Bad("R016", of.Span, new($"Cannot fit the exact value of constant `{name}` in 192 bits") {
+                Note = "A constant without a type is kept as a quotient of two whole numbers.",
+                Help = $"To round here, give it a type, for example `const {name}: fixed64 = ...`.",
+            }, Stand(of.Span, "0"));
+        }
+        var type = LanesOf(of) is > 1 and <= 4 and var lanes ? new Ty.Plain(PType.Vec(Kind.Fixed64, lanes)) : Ty.Fixed64;
+        if (LanesOf(of) == 1) {
+            var bare = Numbers(of);
+            var value = InConstant(() => Bind(of, bare switch { Bare.Whole => Ty.I64, Bare.Fraction => Ty.Fixed64, _ => null }));
+            if (value.Type.IsUnknown || value is Literal { Type: var kind } && kind == Ty.Bool && of.Kind is SyntaxKind.Name or SyntaxKind.Select) return value;
+            type = value.Type;
+        }
+        return Bad("S001", s.Token(TokenKind.Assign)!.Value.Span, new("Expected `:`, found `=`") {
+            Note = "Only a number without a type, `true` or `false` can stand here without one.",
+            Help = $"Give the constant a type, for example `const {name}: {type}`.",
+        }, StandAt(s.Declared!.Value.Span.End, $": {type}"));
+    }
+
+    /// <summary>Evaluates an untyped numeric expression exactly, or returns null. Whole numbers divide as integers.</summary>
+    Ty.Exact? Valued(Syntax s) {
+        static Ty.Exact Of(BigInteger n, BigInteger d, bool whole) => BigInteger.GreatestCommonDivisor(n, d) * d.Sign is var g ? new(n / g, d / g, whole) : null!;
+        switch (s.Kind) {
+            case SyntaxKind.Name or SyntaxKind.Select:
+                return Known(s);
+            case SyntaxKind.Number when Numbers(s) == Bare.Whole:
+                return s.Text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? UInt128.TryParse(s.Text.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var h) ? Of(h, 1, true) : null
+                    : s.Text.Length <= 40 && BigInteger.TryParse(s.Text, CultureInfo.InvariantCulture, out var n) ? Of(n, 1, true) : null;
+            case SyntaxKind.Number when Numbers(s) == Bare.Fraction: {
+                var places = s.Text.Length - s.Text.IndexOf('.') - 1;
+                return s.Text.Length <= 80 && BigInteger.TryParse(s.Text.Replace(".", ""), CultureInfo.InvariantCulture, out var over) ? Of(over, BigInteger.Pow(10, places), false) with { Long = places > 9 } : null;
+            }
+            case SyntaxKind.Group when s.Nodes.Count == 1:
+                return Valued(s.Nodes[0]);
+            case SyntaxKind.Unary when s.Nodes.Count == 1 && s.Operator is { Kind: TokenKind.Minus }:
+                return Valued(s.Nodes[0]) is { } minus ? minus with { Over = -minus.Over } : null;
+            case SyntaxKind.Binary when s.Nodes.Count == 2 && s.Operator is { } op && ArithOf(op.Kind) is { } arith && !s.Has("and") && !s.Has("or") && !Doubled(s) && Valued(s.Nodes[0]) is { Long: false } x && Valued(s.Nodes[1]) is { Long: false } y: {
+                var (a, b, whole) = (x.Over, y.Over, x.Whole && y.Whole);
+                return arith switch {
+                    Arith.Add => Of(a * y.Under + b * x.Under, x.Under * y.Under, whole), Arith.Sub => Of(a * y.Under - b * x.Under, x.Under * y.Under, whole),
+                    Arith.Mul => Of(a * b, x.Under * y.Under, whole), Arith.Div or Arith.Rem when b.IsZero => null,
+                    Arith.Div when !whole => Of(a * y.Under, b * x.Under, false), _ when !whole => null,
+                    Arith.Div => Of(BigInteger.Divide(a, b), 1, true), Arith.Rem => Of(BigInteger.Remainder(a, b), 1, true),
+                    Arith.And => Of(a & b, 1, true), Arith.Or => Of(a | b, 1, true), Arith.Xor => Of(a ^ b, 1, true),
+                    Arith.Shl when b >= 0 && b < 128 => Of(a << (int)b, 1, true), Arith.Shr when b >= 0 && b < 128 => Of(a >> (int)b, 1, true), _ => null,
+                };
+            }
+            case SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "bits" }:
+                return Call(s, Ty.I32) is Literal { Range.Low: var width } ? Of(width, 1, true) : null;
+            case SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "min" or "max" or "abs" or "clamp" } name && Numbers(s) != Bare.Typed: {
+                var all = ArgumentsOf(s).Select(p => p.Name is null ? Valued(p.Value) : null).ToArray();
+                if (all.Any(p => p is null or { Long: true })) return null;
+                static bool Less(Ty.Exact p, Ty.Exact q) => p.Over * q.Under < q.Over * p.Under;
+                var chosen = (name.Text, all) switch {
+                    ("min", [{ } p, { } q]) => Less(q, p) ? q : p, ("max", [{ } p, { } q]) => Less(p, q) ? q : p, ("abs", [{ } p]) => p with { Over = BigInteger.Abs(p.Over) },
+                    ("clamp", [{ } p, { } low, { } high]) when !Less(high, low) => Less(p, low) ? low : Less(high, p) ? high : p, _ => null,
+                };
+                return chosen is null ? null : chosen with { Whole = all.All(p => p!.Whole) };
+            }
+            default: return null;
+        }
+    }
+
+    /// <summary>Evaluates an untyped integer expression exactly, or returns null.</summary>
+    BigInteger? Exactly(Syntax s) => Valued(s) is { Whole: true } v ? v.Over : null;
+
+    /// <summary>Returns the first untyped integer division that drops a remainder, or the constant that holds one.</summary>
+    Syntax? Lossy(Syntax s) {
+        if (Known(s) is { } k) return k.Cure.Length > 0 ? s : null;
+        if (s is { Kind: SyntaxKind.Binary, Operator.Kind: TokenKind.Slash, Nodes: [var l, var r] } && Exactly(l) is { } a && Exactly(r) is { IsZero: false } b && !(a % b).IsZero) return s;
+        foreach (var part in s.Nodes) {
+            if (Lossy(part) is { } lost) return lost;
+        }
+        return null;
+    }
+
+    static bool IsDecimal(Syntax x) => x.Kind == SyntaxKind.Number && !x.Text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Returns the declaration that keeps the fraction if a division in <paramref name="of"/> drops a remainder, or an empty text.</summary>
+    string Cured(string name, Syntax of) {
+        if (Lossy(of) is not { } lost) return "";
+        if (Known(lost) is { } k) return k.Cure;
+        var (l, r, text, start) = (lost.Nodes[0], lost.Nodes[1], of.Text, of.Span.Start);
+        return $"const {name} = {(IsDecimal(l) ? text.Insert(l.Span.End - start, ".0") : IsDecimal(r) ? text.Insert(r.Span.End - start, ".0") : text.Insert(l.Span.Start - start, "1.0 * "))}";
+    }
+
+    /// <summary>Gives a constant without a type the type that its place of use wants, rounding once.</summary>
+    Expr Used(Syntax s, Ty.Exact k, Ty? want) {
+        if (want is { IsUnknown: true }) {
+            if (Refused || IsBeside) return UnknownValue;
+            want = null;
+        }
+        if ((want?.Pir is { IsNumeric: true } w ? w.Element : (want is null ? Alone(s) : k.Whole ? Ty.I32 : InFloats ? Ty.Float32 : Ty.Fixed64).Pir) is not { } type) return UnknownValue;
+        var ty = new Ty.Plain(type);
+        Expr Refuse(string code, string problem, string? note, string stand, string? help = null) {
+            var said = $"`{s.Text}` is `{k.Text}`";
+            var own = s.Kind == SyntaxKind.Name;
+            return Bad(code, s.Span, new(problem) { Note = own ? note : $"{said}.{(note is null ? "" : $" {note}")}", Help = help, Places = own ? [(constants[s.Text].Span, said)] : [] }, Stand(s.Span, stand));
+        }
+        if (!type.IsInt && k.Cure.Length > 0) return Refuse("T001", $"Expected `{ty}`, but `{s.Text}` is integer division", "Integer division drops the remainder.", "0", $"To keep the fraction, write `{k.Cure}`.");
+        if (type.IsInt && !k.Whole) return Refuse("T003", $"Expected an integer for `{ty}`, but `{s.Text}` is a fraction", null, new Step(k.Over, k.Under).Round(1).ToString(CultureInfo.InvariantCulture));
+        if (type.IsFloat) return new Literal(ty, new UInt128[] { (uint)BitConverter.SingleToInt32Bits(Single(k)) });
+        var range = Range.Of(type);
+        var value = type.IsInt ? k.Over : new Step(k.Over, k.Under).Round(Fixed.Scale(type.Kind));
+        if (value < range.Low || value > range.High) {
+            return Refuse("T002", $"Constant `{s.Text}` is outside the range of `{ty}`", $"`{ty}` holds `{Bounds.Spell(type.Kind, range.Low)}..={Bounds.Spell(type.Kind, range.High)}`.", Bounds.Spell(type.Kind, value < range.Low ? range.Low : range.High),
+                type.Kind == Kind.Unit64 ? $"Use a wider type, for example `fixed64({s.Text})`." : null);
+        }
+        var literal = Constant(ty, value);
+        return type.IsInt ? literal : k.Long ? literal with { LongNumber = s.Span } : value * k.Under == k.Over * Fixed.Scale(type.Kind) ? literal : literal with { Exact = Formula.Number(k.Over, k.Under) };
+    }
+
+    /// <summary>Rounds an exact quotient once to the nearest <c>float32</c>, ties to even.</summary>
+    static float Single(Ty.Exact k) {
+        // Forty bits and a sticky bit are exact in a double, so only the last conversion rounds.
+        var shift = 40 - (int)(BigInteger.Abs(k.Over).GetBitLength() - k.Under.GetBitLength());
+        var (over, under) = shift >= 0 ? (BigInteger.Abs(k.Over) << shift, k.Under) : (BigInteger.Abs(k.Over), k.Under << -shift);
+        var q = BigInteger.DivRem(over, under, out var rest) << 1 | (rest.IsZero ? 0 : 1);
+        return (float)(k.Over.Sign * Math.ScaleB((double)q, -shift - 1));
+    }
+}
