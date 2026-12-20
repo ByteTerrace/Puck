@@ -4,9 +4,10 @@ using Puck.Executables;
 
 namespace Puck.Compiler;
 
-/// <summary>The command line: <c>puckc check | convert | format | ask | rename | change | move | reference | build | compose | serve | link</c>.</summary>
+/// <summary>The command line: <c>puckc run | check | convert | format | ask | rename | change | move | reference | build | compose | serve | link</c>.</summary>
 public static class Program {
     const string Usage = """
+        puckc run <path>... [--fresh] [--ticks n] play one world, watching edits, or print its state after n headless ticks
         puckc check <path>... [--fix] [--json]    read and check the sources, run their examples and try each every; --fix applies each fix that keeps your code
         puckc convert <path>...                   write each old form of the language in the sources as it is now
         puckc format <path>... [--check]          write the sources in their one form, or name those that are not in it
@@ -40,8 +41,17 @@ public static class Program {
         var programs = new List<List<string>> { paths };
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
+        ulong ticks = 0;
+        var fresh = false;
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
+                case "--fresh" when args[0] == "run": fresh = true; break;
+                case "--ticks" when args[0] == "run":
+                    if (++i >= args.Length || !ulong.TryParse(args[i], out ticks) || ticks == 0) {
+                        Console.Error.WriteLine("puckc: --ticks needs a positive whole number");
+                        return 2;
+                    }
+                    break;
                 case "--out" when i + 1 < args.Length: output = args[++i]; break;
                 case "--platform" when args[0] == "link" && i + 1 < args.Length: platform = args[++i]; break;
                 case "--subsystem" when args[0] == "link" && i + 1 < args.Length: subsystem = args[++i]; break;
@@ -63,7 +73,7 @@ public static class Program {
             programs = [.. Programs.All(home).Select(p => p.ToList())];
             paths = [.. programs[0]];
         }
-        if (args.Length == 0 || args[0] is not ("ask" or "rename" or "change" or "move" or "check" or "convert" or "format" or "reference" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
+        if (args.Length == 0 || args[0] is not ("run" or "ask" or "rename" or "change" or "move" or "check" or "convert" or "format" or "reference" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
             Console.Error.WriteLine(Usage);
             return 2;
         }
@@ -80,6 +90,7 @@ public static class Program {
             return 2;
         }
         try {
+            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, ticks);
             if (args[0] == "ask") {
                 return Report(ReferencePages.Ask(programs, asked[0], Console.WriteLine), false);
             }
@@ -99,7 +110,7 @@ public static class Program {
                 return 0;
             }
             return Compile(args[0], paths, output, platform, subsystem == "gui" ? PeSubsystem.WindowsGui : PeSubsystem.WindowsConsole, identity, fix, json);
-        } catch (Exception r) when (r is Formats.Refusal or IOException) {
+        } catch (Exception r) when (r is Formats.Refusal or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) {
             Console.Error.WriteLine($"puckc: {r.Message}");
             return 1;
         }
@@ -159,7 +170,7 @@ public static class Program {
         return 0;
     }
 
-    static int Link(List<Source> sources, ExecutablePlatform platform, PeSubsystem subsystem, Dictionary<string, string> identity, string? output) {
+    internal static int Link(List<Source> sources, ExecutablePlatform platform, PeSubsystem subsystem, Dictionary<string, string> identity, string? output) {
         var result = new Session().Compile(sources, false);
         if (result.All.Count > 0) {
             return Report(result.All, false);
@@ -177,7 +188,7 @@ public static class Program {
                 Identity = identity.Count == 0 ? null : new ProgramIdentity(identity["--product"], identity["--company"], identity["--version"], identity.GetValueOrDefault("--description", identity["--product"]), Path.GetFileName(path), identity.GetValueOrDefault("--version-text")),
             };
             var bytes = windows ? PeWriter.Write(image) : ElfWriter.Write(image);
-            File.WriteAllBytes(path, bytes);
+            Files.Whole(path, bytes);
             if (!windows && !OperatingSystem.IsWindows()) {
                 File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
             }
