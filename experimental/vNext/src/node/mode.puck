@@ -1,4 +1,0 @@
-/// The installed node runs until quit. A local build can follow a composer or stop after a number of ticks.
-module Mode
-export const follow: bool = false
-export const ticks: u64 = 0

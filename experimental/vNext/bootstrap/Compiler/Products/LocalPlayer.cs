@@ -20,11 +20,9 @@ public static class LocalPlayer {
 
     public static Compiled Node(string home, bool headless) => new Session().Compile(NodeSources(home, headless), true);
 
-    static Source[] NodeSources(string home, bool headless, ulong ticks = 0, bool follow = false) {
+    static Source[] NodeSources(string home, bool headless) {
         Source Read(string file) {
             var s = Files.Read(home, file);
-            if (s.Path == "src/node/mode.puck" && (ticks != 0 || follow))
-                return new Source(s.Path, $"module Mode\nexport const follow: bool = {(follow ? "true" : "false")}\nexport const ticks: u64 = {ticks}\n");
             if (headless && s.Path == "src/node/scheduler.puck")
                 return new Source(s.Path, s.Text.Replace("\n  Win()\n", "\n  Headless()\n", StringComparison.Ordinal)
                     .Replace("\n  Linux()\n", "\n  Headless()\n", StringComparison.Ordinal));
@@ -124,8 +122,8 @@ public static class LocalPlayer {
         }
         var world = initial.Worlds.Single(w => w.World == family);
         // The node's plan is the first of its products.
-        var nodeSources = NodeSources(home, ticks != 0, ticks, ticks == 0);
-        var node = Kept(home, ticks == 0 ? "node" : "node-ticks", nodeSources, () => {
+        var nodeSources = NodeSources(home, ticks != 0);
+        var node = Kept(home, ticks == 0 ? "node" : "node-headless", nodeSources, () => {
             var made = new Session().Compile(nodeSources, true);
             if (!made.Succeeded) throw new IOException(string.Join('\n', made.Diagnostics));
             return made.Products.Select(p => p.Value).Prepend(made.Worlds.Single(w => w.World == (Windows ? "Windows" : "Linux")).Plan.Encode());
@@ -143,7 +141,7 @@ public static class LocalPlayer {
         });
         using var stop = new CancellationTokenSource();
         using var process = new Process {
-            StartInfo = new ProcessStartInfo(launcher, ["run", root]) { WorkingDirectory = root, UseShellExecute = false },
+            StartInfo = new ProcessStartInfo(launcher, ["run", root, "--follow", .. ticks == 0 ? Array.Empty<string>() : ["--ticks", $"{ticks}"]]) { WorkingDirectory = root, UseShellExecute = false },
             EnableRaisingEvents = true
         };
         process.Exited += (_, _) => stop.Cancel();
