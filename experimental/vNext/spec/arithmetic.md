@@ -146,19 +146,26 @@ q over q+1 iff 2^126 x² ≤ n(2q+1)². This works even if the length would satu
 
 ### Rotations
 
-In `Rotations` a rotation is a unit `unit64x4` quaternion (x, y, z, w), w real, right-handed. The
-identity is (0, 0, 0, 1). Use the unit-component rule above for normalization, with
-four squares for quaternions. The following operations take unit quaternions, including
-the rounded results they produce.
+A rotation is a right-handed `unit64x4` quaternion (x, y, z, w), w real, within two
+steps (2⁻⁶¹) of unit length with components in [−1, 1]. Identity is (0, 0, 0, 1).
+Normalization uses the unit-component rule above with four squares.
 
 - `about(axis, turns)` normalizes the axis (none for zero). Reduce the turn to
   [0, 1) before halving, keeping the extra phase bit. Take sine and cosine as above
   at this exact half angle. Normalize (unit axis × sine, cosine).
 - `inverse(q)` negates the first three components. `join(a, b)` applies a then b.
-  Normalize the Hamilton product b × a after rounding each four-term sum once.
-- `turn(q, v)` computes q × (v, 0) × conjugate(q) divided by the sum of squares
-  of q. Round each of the three coordinates only at the end. This division removes
-  the scale error of a rounded unit quaternion.
+  Let p be the Hamilton product b × a, rounding each sum once. Return
+  p(3 − |p|²)/2 with one final rounding per lane. Before correction the length
+  error is at most six steps including the rounding of p. A length 1 + e becomes
+  1 − e²(3 + e)/2, so even after another step of rounding error the bound holds
+  again. No component can round past one.
+- `turn(q, v)` gives v + 2u × (u × v + wv), u = (x, y, z), rounding once per
+  coordinate. The matrix does not divide out a scale factor.
+- Neither operation checks length or repairs arbitrary inputs. Outside the
+  contract the same arithmetic applies, with two guards. A component outside
+  [−1, 1] leaves v unchanged. The Hamilton product wraps after rounding and
+  a component outside [−9/8, 9/8] then gives identity. The guard leaves room
+  for rounding while keeping the sum of four squares below eight.
 - `between(a, b)` normalizes both directions to u and v (none for either zero).
   Let (p, w) be the rounded Hamilton product (u, 0) × (v, 0). For w ≤ 0 normalize
   (p, 1 − w). Otherwise let m = unit(u + v), axis = unit(u × m), and

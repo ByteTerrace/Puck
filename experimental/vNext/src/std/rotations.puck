@@ -1,5 +1,4 @@
-/// Right-handed rotations as unit quaternions (x, y, z, w), with w the real part. Across 131,072 oblique rotations of
-/// (r, 0, 0), the largest measured position error was under 13.2 µm at each of 600 m, 10 km, 6,400 km and 10⁹ m.
+/// Right-handed unit quaternions (x, y, z, w), w real. Use about, between, inverse and join to keep unit length.
 module Rotations
 import Angles
 import Vectors
@@ -39,29 +38,21 @@ example {
 /// The rotation that undoes `q`, in a shader.
 export fn inverse(q: float32x4) -> float32x4 { return (-q.x, -q.y, -q.z, q.w) }
 
-// 1 as unit64 holds it, with 62 bits behind the point.
-const one: i128 = i128(raw(unit64(1)))
-
-// The third factor in coordinate needs the unrounded raw products of two unit quaternions.
-fn products(a: unit64x4, b: unit64x4) -> i128 {
-  let xy = wrap(mul_wide(raw(a.x), raw(b.x)) + mul_wide(raw(a.y), raw(b.y)))
-  let zw = wrap(mul_wide(raw(a.z), raw(b.z)) + mul_wide(raw(a.w), raw(b.w)))
-  return wrap(xy + zw)
-}
-
 // Hamilton product b*a. Each component rounds once.
 fn hamilton(a: unit64x4, b: unit64x4) -> unit64x4 {
-  return (
+  return wrap((
     b.x * a.w + b.y * a.z - b.z * a.y + b.w * a.x,
     b.y * a.w + b.z * a.x - b.x * a.z + b.w * a.y,
     b.z * a.w + b.x * a.y - b.y * a.x + b.w * a.z,
     b.w * a.w - b.x * a.x - b.y * a.y - b.z * a.z
-  )
+  ))
 }
 
 /// The rotation that applies `a` first and then `b`.
 export fn join(a: unit64x4, b: unit64x4) -> unit64x4 {
-  return normalized(q = hamilton(a = a, b = b))
+  // Leave room for the rounding of both inputs and the product. One Newton step restores unit length.
+  let q: unit64x4 in -1.125..=1.125 = hamilton(a = a, b = b) else { return (0, 0, 0, 1) }
+  return q * (1.5 - (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w) * 0.5)
 }
 
 example {
@@ -81,40 +72,14 @@ export fn join(a: float32x4, b: float32x4) -> float32x4 {
   return result
 }
 
-// Split each matrix entry at bit 62. Keep all three low products together so
-// even a world-sized vector loses no bits before the final quotient.
-fn coordinate(q: unit64x4, v: fixed64x3, norm: i128) -> fixed64 {
-  let xx = products(a = q, b = (q.x, -q.y, -q.z, q.w))
-  let xy = products(a = q, b = (q.y, q.x, -q.w, -q.z))
-  let xz = products(a = q, b = (q.z, q.w, q.x, q.y))
-  let mask = one - 1
-  let low = wrap(mul_wide(i64(xx & mask), raw(v.x))
-      + mul_wide(i64(xy & mask), raw(v.y))
-      + mul_wide(i64(xz & mask), raw(v.z)))
-  let high = wrap(mul_wide(wrap(i64(xx >> 62)), raw(v.x))
-      + mul_wide(wrap(i64(xy >> 62)), raw(v.y))
-      + mul_wide(wrap(i64(xz >> 62)), raw(v.z))
-      + (low >> 62))
-  // Divide the high words first. For a unit quaternion the residual fits i128.
-  let d = max(norm, 1)
-  let top = max(d >> 62, 1)
-  let guess = high / top
-  let residual = wrap(((high - guess * top) << 62) + (low & mask) - guess * (d & mask))
-  let correction = residual / d
-  let whole = wrap(guess + correction)
-  let twice = wrap((residual - correction * d) * 2)
-  let limit = wrap(d - (whole & 1))
-  let step: i128 = if twice > limit then 1 else if twice < wrap(0 - limit) then -1 else 0
-  return from_raw(sat(i64(wrap(whole + step))))
-}
-
 /// Rotate `v` by the unit quaternion `q`, rounding once per output coordinate.
 export fn turn(q: unit64x4, v: fixed64x3) -> fixed64x3 {
-  let norm = products(a = q, b = q)
+  let r: unit64x4 in -1..=1 = q else { return v }
+  let (x, y, z, w) = r
   return (
-    coordinate(q = q, v = v, norm = norm),
-    coordinate(q = (q.y, q.z, q.x, q.w), v = (v.y, v.z, v.x), norm = norm),
-    coordinate(q = (q.z, q.x, q.y, q.w), v = (v.z, v.x, v.y), norm = norm)
+    2 * ((0.5 - y * y - z * z) * v.x + (x * y - z * w) * v.y + (x * z + y * w) * v.z),
+    2 * ((x * y + z * w) * v.x + (0.5 - x * x - z * z) * v.y + (y * z - x * w) * v.z),
+    2 * ((x * z - y * w) * v.x + (y * z + x * w) * v.y + (0.5 - x * x - y * y) * v.z)
   )
 }
 
