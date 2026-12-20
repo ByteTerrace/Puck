@@ -374,7 +374,7 @@ public sealed partial class Lowering {
                     ? As(As(word, PType.Fixed64, ConvertOp.Raw), t, ConvertOp.Narrow) : As(word, t, ConvertOp.Raw);
                 if (fast && (bits <= 128 || n.Bits == 128 && f.Bits > 128)) {
                     var held = !f.Rounded(scale).Within(Range.Of(t));
-                    if (n.Bits == 128 && shift >= 32) {
+                    if (n.Bits == 128) {
                         return FixedWord(RoundedPair(n.Low, shift, held, bits > 128));
                     }
                     var answer = ShiftToWord(n.Low, shift, held, bits == 64);
