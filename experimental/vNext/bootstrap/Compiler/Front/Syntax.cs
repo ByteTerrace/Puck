@@ -35,6 +35,8 @@ public sealed class Tree(Source source, Token[] tokens) {
     internal readonly List<Span> Muddled = [];
     /// <summary>Token indices skipped by <see cref="Syntax.Token"/> and <see cref="Syntax.Operator"/> but retained in the source.</summary>
     internal readonly HashSet<int> Doubled = [];
+    /// <summary>What each compound assignment (<c>x += e</c>) assigns, keyed by its node: <c>x + e</c>, whose left operand is the target's own node.</summary>
+    internal readonly Dictionary<int, int> Compounds = [];
     public IReadOnlyList<Token> Tokens => tokens;
     internal Token TokenAt(int i) => tokens[i];
     public Syntax Root => new(this, Nodes.Count - 1);
@@ -76,7 +78,7 @@ public readonly record struct Syntax(Tree Tree, int Id) {
 
     public string Text => Tree.Source.Slice(Span);
 
-    /// <summary>Gets the direct child nodes in source order.</summary>
+    /// <summary>Gets the direct child nodes in source order. A compound assignment has the nodes of its long form: for <c>x += e</c>, <c>x</c> and <c>x + e</c>.</summary>
     public List<Syntax> Nodes {
         get {
             var list = new List<Syntax>();
@@ -85,9 +87,15 @@ public readonly record struct Syntax(Tree Tree, int Id) {
                     list.Add(new Syntax(Tree, ~c));
                 }
             }
+            if (Compound is { } value) {
+                list[1] = value;
+            }
             return list;
         }
     }
+
+    /// <summary>Returns whether this node or one below it is of <paramref name="kind"/>.</summary>
+    public bool Holds(SyntaxKind kind) => Kind == kind || Nodes.Exists(n => n.Holds(kind));
 
     public IEnumerable<Syntax> All(SyntaxKind kind) => Nodes.Where(n => n.Kind == kind);
 
@@ -121,6 +129,9 @@ public readonly record struct Syntax(Tree Tree, int Id) {
             return null;
         }
     }
+
+    /// <summary>For a compound assignment such as <c>x += e</c>, gets the binary expression <c>x + e</c> that it assigns.</summary>
+    public Syntax? Compound => Tree.Compounds.TryGetValue(Id, out var value) ? new Syntax(Tree, value) : null;
 
     public string TextOf(Token t) => Tree.Meant.Count > 0 && Tree.Meant.TryGetValue(t.Start, out var meant) ? meant : Tree.Source.Slice(t.Span);
 

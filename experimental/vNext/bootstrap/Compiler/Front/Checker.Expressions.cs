@@ -86,6 +86,10 @@ public sealed partial class Checker {
 
     /// <summary>Binds an expression, materializing reads and calls in source order when an <c>else</c> branch is active.</summary>
     Expr Bind(Syntax s, Ty? want) {
+        summing |= compound is { } sum && sum.Compound == s;
+        if (reached is { } target && target.Of == s) {
+            return target.As with { Type = target.As.Type is Ty.Plain plain ? plain.Bare : target.As.Type };
+        }
         if (want is Ty.Enum { Optional: true } kept) {
             return Perhaps(s, kept);
         }

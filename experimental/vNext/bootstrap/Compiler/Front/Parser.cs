@@ -141,7 +141,7 @@ public sealed class Parser {
 
     /// <summary>Consumes a duplicate token and ignores it semantically. Duplicate closing delimiters may mean an opener is missing.</summary>
     void Drop(bool sure = false) {
-        Action<string, Span, string, Edit[]> tell = !sure && Kind is TokenKind.CloseParen or TokenKind.CloseBracket ? Report : Tell;
+        Action<string, Span, Message, Edit[]> tell = !sure && Kind is TokenKind.CloseParen or TokenKind.CloseBracket ? Report : Tell;
         tell("S002", tokens[at].Span, $"Duplicate token {(Kind == TokenKind.End ? "at end of file" : $"`{source.Slice(tokens[at].Span)}`")}", [new Edit(tokens[at].Span, "")]);
         tree.Doubled.Add(at);
         Take();
@@ -218,14 +218,14 @@ public sealed class Parser {
     }
 
     /// <summary>Reports a recoverable syntax error without entering lost-sync mode.</summary>
-    void Tell(string code, Span span, string problem, params Edit[] fix) {
+    void Tell(string code, Span span, Message problem, params Edit[] fix) {
         if (!Lost) {
             diagnostics.Add(code, source, span, problem, fix);
         }
     }
 
     /// <summary>Reports a syntax error and suppresses subsequent errors until resynchronization.</summary>
-    void Report(string code, Span span, string problem, params Edit[] fix) {
+    void Report(string code, Span span, Message problem, params Edit[] fix) {
         if (Lost) {
             hushed++;
             return;
@@ -1294,9 +1294,67 @@ public sealed class Parser {
         Expression();
     }
 
+    /// <summary>Returns whether a token and the <c>=</c> directly after it are a compound assignment operator.</summary>
+    bool Compounds(int token) => tokens[token].Kind is TokenKind.Plus or TokenKind.Minus or TokenKind.Star or TokenKind.Slash or TokenKind.Percent
+            or TokenKind.Ampersand or TokenKind.Pipe or TokenKind.Caret or TokenKind.ShiftLeft or TokenKind.ShiftRight
+        && token + 1 < tokens.Length && tokens[token + 1] is { Kind: TokenKind.Assign, Trivia: 0 };
+
+    /// <summary>Returns whether <c>++</c> or <c>--</c> stands here with no operand after it. <c>a--b</c> subtracts a negation.</summary>
+    bool Steps(int token) => tokens[token].Kind is TokenKind.Plus or TokenKind.Minus && token + 2 < tokens.Length && tokens[token + 1].Kind == tokens[token].Kind && tokens[token + 1].Trivia == 0
+        && (BeginsLine(token + 2) || tokens[token + 2].Kind is not (TokenKind.Name or TokenKind.Number or TokenKind.OpenParen or TokenKind.Minus or TokenKind.Tilde or TokenKind.Dot));
+
+    /// <summary>Parses <c>x += e</c> from its operator. The tree keeps what is written and, beside it, the expression <c>x + e</c>.</summary>
+    void Compound(int m) {
+        var (place, sign) = (new Span(tokens[unit].Start, AfterPrevious), at);
+        var both = Span.Between(tokens[at].Span, tokens[at + 1].Span);
+        Take();
+        Take();
+        var operand = Mark();
+        var start = tokens[at].Start;
+        Expression();
+        var (target, by, right) = (source.Slice(place), source.Slice(tokens[sign].Span), source.Slice(new Span(Math.Min(start, AfterPrevious), AfterPrevious)));
+        var isNode = pending.Count == operand + 1 && pending[operand] < 0 && pending[m] < 0;
+        var grouped = isNode && tree.Nodes[~pending[operand]].Kind is SyntaxKind.Binary or SyntaxKind.Conditional ? $"({right})" : right;
+        if (tokens[sign].Kind is not (TokenKind.Plus or TokenKind.Minus or TokenKind.Star or TokenKind.Slash)) {
+            // The long form names the place twice, so a call in it would run twice.
+            var once = new Syntax(tree, isNode ? ~pending[m] : 0).Holds(SyntaxKind.Invoke);
+            Tell("S002", both, new($"There is no operator `{source.Slice(both)}`") { Help = $"Write `{target} = {target} {by} {grouped}`." },
+                new Edit(new Span(place.Start, AfterPrevious), $"{target} = {target} {by} {grouped}", once ? Trust.Suggestion : Trust.Fix));
+        }
+        if (Is("else") && KindAt(1) != TokenKind.OpenBrace) {
+            var word = tokens[at].Span;
+            Take();
+            start = tokens[at].Start;
+            Expression();
+            var other = source.Slice(new Span(Math.Min(start, AfterPrevious), AfterPrevious));
+            Report("S010", word, new($"`else` after `{source.Slice(both)}` can be read in two ways") {
+                Help = $"Write `{target} = ({target} {by} {grouped}) else {other}` or `{target} = {target} {by} ({right} else {other})`.",
+            });
+            Close(operand, SyntaxKind.Instead);
+        }
+        Failing();
+        if (isNode) {
+            var (from, to) = (tree.Nodes[~pending[m]], tree.Nodes[~pending[operand]]);
+            tree.Children.AddRange([pending[m], sign, pending[operand]]);
+            tree.Nodes.Add(new Tree.Node(SyntaxKind.Binary, tree.Children.Count - 3, 3, from.First, to.End));
+        }
+        var sum = tree.Nodes.Count - 1;
+        Close(m, SyntaxKind.Assign);
+        if (isNode) {
+            tree.Compounds.Add(tree.Nodes.Count - 1, sum);
+        }
+    }
+
     /// <summary>Parses an assignment or expression statement after its leading expression.</summary>
     void EndStatement(int m) {
-        if (Accept(TokenKind.Assign)) {
+        if (Compounds(at)) {
+            Compound(m);
+        } else if (Steps(at)) {
+            var both = Span.Between(tokens[at].Span, tokens[at + 1].Span);
+            var by = source.Slice(tokens[at].Span);
+            Report("S002", both, new($"There is no operator `{source.Slice(both)}`") { Help = $"Write `{source.Slice(new Span(tokens[unit].Start, AfterPrevious))} {by}= 1`." }, new Edit(new Span(AfterPrevious, both.End), $" {by}= 1", Trust.Fix));
+            Close(m, SyntaxKind.Call);
+        } else if (Accept(TokenKind.Assign)) {
             Given();
             Failing();
             Close(m, SyntaxKind.Assign);
@@ -1496,6 +1554,15 @@ public sealed class Parser {
             if (Kind == TokenKind.Name && !Reserved.Contains(Word) && (!BeginsLine(at) || Column(at) > column) && !BeginsLine(at + 1) && KindAt(1) is TokenKind.Name or TokenKind.Number or TokenKind.OpenParen
                 && tokens[at + 1].Trivia > 0 && Nearest.To(Word, ["and", "or"]) is not null && IsAlone(at)) {
                 Slip("an operator", "and", "or");
+            }
+            if (Compounds(at) || Steps(at)) {
+                // At the start of a statement this ends the target, and EndStatement goes on from here.
+                if (begin != tokens[unit].Start) {
+                    var both = Span.Between(tokens[at].Span, tokens[at + 1].Span);
+                    Report("S001", both, Steps(at) ? new($"There is no operator `{source.Slice(both)}`") { Note = "Changing a variable gives no value." }
+                        : new($"`{source.Slice(both)}` is a statement and has no value") { Help = $"Assign on its own line, then use `{source.Slice(new Span(begin, AfterPrevious))}`." });
+                }
+                return top;
             }
             var p = Precedence(Kind, Word);
             var doubled = Kind is TokenKind.Ampersand or TokenKind.Pipe && KindAt(1) == Kind && tokens[at + 1].Trivia == 0;

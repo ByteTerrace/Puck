@@ -161,6 +161,9 @@ public sealed partial class Checker {
             return;
         }
         untold.Add(span);
+        if (summing && compound is { Compound: { } value } sum && span.Start >= value.Span.Start && span.End <= value.Span.End) {
+            fix = Lengthened(sum, fix);
+        }
         if (code is "T001" or "T006" && message.Name is null && Find(source.Slice(span)) is { } wrong) {
             message = message with { Name = $"{wrong.Name} of {wrong.Span.Start}" };  // a local with the wrong type has it wherever it is used
         }
