@@ -135,7 +135,7 @@ public sealed partial class Lowering {
         var b = new Body(this, f);
         foreach (var p in f.Parameters) {
             var leaves = p.Type.Leaves.ToList();
-            b.Set(p, [.. leaves.Select((t, i) => b.Parameter(leaves.Count == 1 ? p.Name : $"{p.Name}_{i}", t))]);
+            b.Set(p, [.. leaves.Select((t, i) => b.Parameter(leaves.Count == 1 ? p.Name : $"{p.Name}{FunctionSymbol.Made}{i}", t))]);
         }
         var results = f.Result.Leaves.ToArray();
         b.Run(f.Body);

@@ -34,7 +34,7 @@ public sealed class Parser {
             T kind;
             if (c is '%' or '@') {
                 i++;
-                while (i < s.Length && (char.IsAsciiLetterOrDigit(s[i]) || s[i] is '_' or '.')) { i++; }
+                while (i < s.Length && (char.IsAsciiLetterOrDigit(s[i]) || s[i] is '_' or '.' or '\'')) { i++; }
                 kind = c == '%' ? T.Value : T.Func;
             } else if (char.IsAsciiDigit(c) || (c == '-' && i + 1 < s.Length && (char.IsAsciiDigit(s[i + 1]) || s[i + 1] == 'i'))) {
                 i++;

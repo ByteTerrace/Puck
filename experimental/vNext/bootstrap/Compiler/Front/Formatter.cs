@@ -134,8 +134,9 @@ public sealed class Formatter {
     Doc? Gap(SyntaxKind within, Part a, Part b) =>
         within == SyntaxKind.RangedType && Kind(a.Last) == TokenKind.Name && a.Node is null ? Space :
         Kind(a.Last) == TokenKind.Greater && Kind(b.First) == TokenKind.Greater ? Space :  // keep two type ends distinct from a shift
-        Kind(b.First) is TokenKind.Comma or TokenKind.Colon or TokenKind.Semicolon or TokenKind.Question or TokenKind.Dot or TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.Range or TokenKind.Inclusive
+        Kind(b.First) is TokenKind.Comma or TokenKind.Colon or TokenKind.Semicolon or TokenKind.Question or TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.Range or TokenKind.Inclusive
         || a.Node is null && Kind(a.First) is TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.Dot or TokenKind.Range or TokenKind.Inclusive
+        || Kind(b.First) == TokenKind.Dot && b.Node is null  // a member's, for .shelf is a node of its own
         || b.Node?.Kind is SyntaxKind.Arguments or SyntaxKind.Parameters
         || within is SyntaxKind.ReferenceType or SyntaxKind.Element or SyntaxKind.Part || within == SyntaxKind.Unary && Kind(a.First) != TokenKind.Name
         || within == SyntaxKind.NamedType && Kind(a.First) != TokenKind.Comma ? null : Space;

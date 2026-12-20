@@ -36,7 +36,7 @@ fn refused(text: [u8]) -> u32 {
 
 fn is_named(path: ptr, name: [u8; 32]) -> bool {
   let file = stack(Texts.Cursor)
-  if Cas.read_file(path = path, most = program_most, to = &file) != Cas.Result.good { return false }
+  if Cas.read_file(path = path, most = program_most, to = &file) != .good { return false }
   let same = Cas.hashes(bytes = file.rest, name = name)
   Cas.drop(view = address(file.rest))
   return same
@@ -53,13 +53,7 @@ fn ready_stub(root: ptr, server: ptr, r: &Records.Record, name: [u8; 32]) -> boo
   }
   let from = if server == null then address(r.server) else server
   let program = stack(Texts.Cursor)
-  if Http.open(
-    server = Bytes.given(p = from),
-    root = root,
-    name = name,
-    most = program_most,
-    to = &program,
-  ) != Http.Code.got {
+  if Http.open(server = Bytes.given(p = from), root = root, name = name, most = program_most, to = &program) != .got {
     return false
   }
   let placed = Cas.place(root = root, name = name, program = program.rest)
@@ -95,8 +89,7 @@ fn run_stub(root: ptr, server: ptr, trial: bool, name: [u8; 32], code: &[u32; 1]
     Terminal.say(text = "refused: could not start stub ")
     Terminal.say(text = Bytes.given(p = path))
     Terminal.say(
-      text = if Os.platform() == Os.Platform.linux then "; its disk may be mounted noexec, or keep no program's mode\n"
-          else "\n",
+      text = if Os.platform() == .linux then "; its disk may be mounted noexec, or keep no program's mode\n" else "\n",
     )
     Terminal.explain(
       text = "Your system would not start a part of the game. A virus scanner may hold it back: look there, and start the game again.\n",
@@ -210,14 +203,13 @@ fn place_self(dir: ptr) -> bool {
     return false
   }
   let program = stack(Texts.Cursor)
-  if Cas.read_file(path = address(own), most = program_most, to = &program) != Cas.Result.good
-      or length(program.rest) == 0 {
+  if Cas.read_file(path = address(own), most = program_most, to = &program) != .good or length(program.rest) == 0 {
     Terminal.say(text = "refused: cannot read the selector within 256 MiB\n")
     return false
   }
   let path = Cas.path_of(
     root = dir,
-    after = if Os.platform() == Os.Platform.linux then "/selector" else "/selector.exe",
+    after = if Os.platform() == .linux then "/selector" else "/selector.exe",
     name = "",
     out = stack([u8; 1024]),
   )
@@ -231,11 +223,11 @@ fn place_self(dir: ptr) -> bool {
 // program that holds it) is no reason to run nothing. The trial stays as it is for a launch that can write.
 fn kept_record() -> Next {
   Records.refuse_change(consequence = "; running the active stub\n")
-  return Next.run_active
+  return .run_active
 }
 
 // What a trial leads to: read the record again and go on from it, run the active stub as the record stands, or end with the trial's code.
-enum Next: u32 { again = 0 run_active = 1 ended = 2 }
+enum Next { again run_active ended }
 
 // A stub's exit code when another copy of the game runs every world it would have run (spec/release.md §4).
 const no_world_free: u32 = 3
@@ -248,38 +240,38 @@ fn try_stub(root: ptr, server: ptr, r: &Records.Record, code: &[u32; 1]) -> Next
   if r.attempts < 2 {
     if not ready_stub(root = root, server = server, r = &r, name = staged) {
       Terminal.say(text = "could not place the trial stub; running the active stub\n")
-      return Next.run_active
+      return .run_active
     }
     // Marked before it starts, so nothing can hold every launch: 1, and the stub makes it 2 as it begins. A 1 found here is a start that was
     // cut short before that, so it starts once more, marked 2. A refusal to start gives the attempt back.
     r.attempts = if r.attempts == 0 then 1 else 2
     let marked = Records.replace(root = root, r = &r)
-    if marked == Records.Replaced.changed { return Next.again }
-    if marked != Records.Replaced.kept { return kept_record() }
+    if marked == .changed { return .again }
+    if marked != .kept { return kept_record() }
     let started = run_stub(root = root, server = server, trial = true, name = staged, code = &code)
     let full = code[0] == no_world_free
     if not Records.read(root = root, to = &r) {
       code[0] = Records.refuse(root = root)
-      return Next.ended
+      return .ended
     }
-    if r.active == staged { return if code[0] == 2 then Next.again else Next.ended }
-    if r.trial != staged { return Next.again }
+    if r.active == staged { return if code[0] == 2 then .again else .ended }
+    if r.trial != staged { return .again }
     // A trial that never started, or found another copy of the game running every world, has run nothing: it keeps its one attempt.
     clear = started and not full
     if full {
       r.attempts = 0
       Records.replace(root = root, r = &r)
-      return Next.ended
+      return .ended
     }
   }
   r.attempts = 0
   if clear { Bytes.fill(to = address(r.trial), value = 0, count = 32) }
   let cleared = Records.replace(root = root, r = &r)
-  if cleared == Records.Replaced.changed { return Next.again }
-  if cleared != Records.Replaced.kept { return kept_record() }
-  if not clear { return Next.run_active }
+  if cleared == .changed { return .again }
+  if cleared != .kept { return kept_record() }
+  if not clear { return .run_active }
   Terminal.say_name(before = "rolled back the trial stub ", name = staged, after = "\n")
-  return Next.again
+  return .again
 }
 
 // try_stub, by one copy of the game at a time: <store>/trial, which the system lets go of when its holder ends, is held for as long as the
@@ -291,7 +283,7 @@ fn try_alone(root: ptr, server: ptr, r: &Records.Record, code: &[u32; 1]) -> Nex
       text = if Os.in_use() then "another copy of the game is trying the new stub; running the active one\n"
           else "cannot lock the trial; running the active stub\n",
     )
-    return Next.run_active
+    return .run_active
   }
   let next = try_stub(root = root, server = server, r = &r, code = &code)
   Os.close(file = lock)
@@ -308,12 +300,12 @@ fn launch(root: ptr, server: ptr) -> u32 {
     if not Views.blank(of = r.trial) {
       code[0] = 1
       let next = try_alone(root = root, server = server, r = &r, code = &code)
-      if next == Next.ended {
+      if next == .ended {
         // A trial says nothing to the player, for another launcher may go on.
         if code[0] != 0 { Terminal.tell_end(code = code[0]) }
         return code[0]
       }
-      if next == Next.again { continue }
+      if next == .again { continue }
     }
     if not ready_stub(root = root, server = server, r = &r, name = r.active) {
       let other = not Views.blank(of = r.previous)
@@ -347,21 +339,21 @@ fn not_accepted(path: ptr) -> u32 {
 // head and write the record, and kept under stubs/<digest>/ only then. A refusal writes no record and no stub.
 fn install(root: ptr, server: ptr, channel: ptr, name: [u8; 32]) -> u32 {
   let code = Http.object(server = Bytes.given(p = server), root = root, name = name, most = program_most)
-  if code == Http.Code.wrong {
+  if code == .wrong {
     Terminal.say(text = "refused: the channel's bytes for the pinned digest do not hash to it\n")
     Terminal.explain(text = Terminal.no_files())
     return 1
   }
-  if code == Http.Code.store {
+  if code == .store {
     return refused(text = "refused: the store could not keep the stub of the pinned digest")
   }
-  if code != Http.Code.got {
+  if code != .got {
     Terminal.say(text = "refused: the channel gave no stub for the pinned digest\n")
     Terminal.explain(text = Terminal.no_files())
     return 1
   }
   let program = stack(Texts.Cursor)
-  if Cas.open_object(root = root, folder = Cas.Folder.objects, name = name, to = &program) != Cas.Result.good {
+  if Cas.open_object(root = root, folder = .objects, name = name, to = &program) != .good {
     return 1
   }
   if not Cas.may_follow(root = root, name = name) {
@@ -370,7 +362,7 @@ fn install(root: ptr, server: ptr, channel: ptr, name: [u8; 32]) -> u32 {
   // Run it from tmp first; only an accepted install keeps it under stubs/.
   let full = Cas.path_of(root = root, after = "/tmp/puck-", name = name, out = stack([u8; 1024]))
   let end = Bytes.length(text = full, limit = 1000)
-  Bytes.append(to = full, at = u32(min(end, 1000)), text = if Os.platform() == Os.Platform.linux then "" else ".exe")
+  Bytes.append(to = full, at = u32(min(end, 1000)), text = if Os.platform() == .linux then "" else ".exe")
   if not Cas.write_program(root = root, path = full, program = program.rest) {
     return refused(text = "refused: the stub could not be written")
   }

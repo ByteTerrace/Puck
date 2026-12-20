@@ -45,12 +45,8 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
     public IReadOnlyDictionary<string, Digest> Bodies { get; init; } = new Dictionary<string, Digest>();
     /// <summary>The key of all that it was made from (spec/plan.md §1).</summary>
     public Digest BuildKey { get; init; }
-    /// <summary>The key of its check: the same without the bodies of others and the interfaces that its image binds to.</summary>
-    internal Digest CheckKey { get; init; }
-    /// <summary>What its examples ask of other modules.</summary>
-    internal Digest AsideKey { get; init; }
-    /// <summary>The functions that its constants were worked out by, as they were then.</summary>
-    internal IReadOnlyList<(string Name, Digest Of)> Worked { get; init; } = [];
+    /// <summary>The key of its text: a session looks a module up by it, and then asks its questions again (<see cref="Doors"/>).</summary>
+    internal Digest TextKey { get; init; }
     /// <summary>Every product's bytes by their hash: the image, the interface, the layouts, the shaders.</summary>
     public IReadOnlyDictionary<Digest, byte[]> Bytes { get; init; } = new Dictionary<Digest, byte[]>();
     /// <summary>Its functions. Their marks, and the machine code's lines, are places in the text that they were lowered from. In a session that lives on a comment may have
@@ -101,8 +97,8 @@ public static class Builder {
     public static Digest Source(Syntax module, string name) => BuildKey.Source(name, Encoding.UTF8.GetBytes(Told(module)));
 
     /// <summary>
-    /// A module's key over its text and what it is made from besides. For its check that is how each name that it uses of another module is declared
-    /// there (<see cref="Bodies.Asked"/>), and for a build <see cref="Below"/> too.
+    /// A module's key over its text and what it is made from besides: what it asked of others when it was checked (<see cref="Doors.Asked"/>), and
+    /// <see cref="Below"/>.
     /// </summary>
     public static Digest Key(Digest compiler, Digest source, IEnumerable<(string Name, Digest Of)> from) => BuildKey.Of(source, compiler, BuildKey.Target, "", from);
 
@@ -181,7 +177,7 @@ public static class Builder {
             return new ModuleProduct(symbol.Name, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, passes,
                 symbol.Imports.ToArray()) {
                 Begin = symbol.Begin is null ? Block.None : (uint)exported.Count,
-                Bytes = bytes, Pir = pir, Code = image, Machine = code, MachineKey = machineKey, Shaders = shaders, Bodies = bodies, Worked = [.. Worked(symbol, below)], Symbol = symbol,
+                Bytes = bytes, Pir = pir, Code = image, Machine = code, MachineKey = machineKey, Shaders = shaders, Bodies = bodies, Symbol = symbol,
                 Travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below)), Implements = implemented?.Name,
                 Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
             };
@@ -192,10 +188,6 @@ public static class Builder {
     /// <summary>The hash of a function of another module, or null for one of a declared interface.</summary>
     internal static Digest? BodyOf(External e, IReadOnlyDictionary<string, ModuleProduct> below) =>
         below.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null;
-
-    /// <summary>The functions of others that a module's constants were worked out by: the check rests on their bodies.</summary>
-    public static IEnumerable<(string Name, Digest Of)> Worked(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleProduct> below) =>
-        symbol.Worked.Select(w => ($"constant {w.Module}.{w.Function}", below.GetValueOrDefault(w.Module)?.Bodies.GetValueOrDefault(w.Function) ?? Digest.Zero));
 
     /// <summary>What a product was made from that its text does not say: each function of others that it calls, and the interface that its image binds to for one whose body does not travel.</summary>
     public static IEnumerable<(string Name, Digest Of)> Below(Module pir, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct> below) =>

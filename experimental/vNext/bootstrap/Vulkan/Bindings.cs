@@ -244,6 +244,10 @@ public sealed class Bindings {
             var notes = new List<string>();
             var members = registry.Members(name).Select(m => {
                 var type = MemberType(m, out var note);
+                // What a driver fills may have a number that no name here has. What we write into it, its sType, the registry gives.
+                if (m.Values is null && m.Pointers == 0 && m.Count is null && registry.Returned(name) && IsScalar(m.Type) && registry.Category(m.Type) == "enum" && !registry.IsBits(m.Type)) {
+                    type = "i32";
+                }
                 if (note.Length > 0) {
                     notes.Add($"{m.Name} is a {note}");
                 }
@@ -262,7 +266,7 @@ public sealed class Bindings {
 
             """);
         foreach (var name in Listed("structures").Where(n => TypeValue(n) is not null)) {
-            s.Append($"export fn start{Own(name)}(s: &{Own(name)}) {{\n  clear(p = &s, bytes = size({Own(name)}))\n  s.sType = StructureType.{ValueName("VkStructureType", TypeValue(name)!)}\n}}\n");
+            s.Append($"export fn start{Own(name)}(s: &{Own(name)}) {{\n  clear(p = &s, bytes = size({Own(name)}))\n  s.sType = .{ValueName("VkStructureType", TypeValue(name)!)}\n}}\n");
         }
         s.Append("""
 
@@ -295,9 +299,10 @@ public sealed class Bindings {
         s.Append("\n// ---- commands\n\n// The first argument of each is its address. No allocator is ever given.\nforeign c {\n  fn vkGetProcAddr(scope: ptr, pName: ptr) -> ptr\n");
         foreach (var name in Listed("instance").Concat(groups.SelectMany(g => g.Value))) {
             var (result, parameters) = registry.Command(name);
-            s.Append($"  fn {name}({string.Join(", ", parameters.Select(p => $"{Word(p.Name)}: {ParameterType(p)}"))}){Gives(result)}\n");
+            s.Append($"  fn {name}({string.Join(", ", parameters.Select(p => $"{Word(p.Name)}: {ParameterType(p)}"))}){(result == Outcome ? " -> i32" : Gives(result))}\n");
         }
-        s.Append("}\n\n/// An instance, and what gives its commands.\nexport struct Instance { handle: ptr getInstanceProcAddr: ptr }\n\n// Each command of an instance is looked up as it is called: they run at open, at close and when a swapchain is built.\n\n");
+        s.Append("}\n\n// What a command gives. A number that has no name here is an error that nobody tells from the others.\nfn known(n: i32) -> Result { return Result(n) else .error_unknown }\n");
+        s.Append("\n/// An instance, and what gives its commands.\nexport struct Instance { handle: ptr getInstanceProcAddr: ptr }\n\n// Each command of an instance is looked up as it is called: they run at open, at close and when a swapchain is built.\n\n");
         foreach (var name in Listed("instance")) {
             var (result, parameters) = registry.Command(name);
             var loader = parameters[0].Type is not ("VkInstance" or "VkPhysicalDevice" or "VkDevice");
@@ -321,6 +326,7 @@ public sealed class Bindings {
         }
     }
 
+    const string Outcome = "VkResult";
     string Gives(string result) => result == "void" ? "" : $" -> {Scalar(result)}";
 
     /// <summary>A command as the engine calls it: the handle it is of comes from where its address does, and its allocator is null.</summary>
@@ -328,6 +334,6 @@ public sealed class Bindings {
         bool Given(Declared p) => p.Type != "VkAllocationCallbacks" && !(p.Type == owner && p.Pointers == 0);
         var passed = parameters.Select(p => $"{Word(p.Name)} = " + (p.Type == "VkAllocationCallbacks" ? "null" : !Given(p) ? handle : ParameterType(p)[0] == '&' ? $"&{Word(p.Name)}" : Word(p.Name)));
         s.Append($"export fn {Call(name)}({string.Join(", ", [of, .. parameters.Where(Given).Select(p => $"{Word(p.Name)}: {ParameterType(p)}")])}){Gives(result)} {{ ")
-            .Append($"{(result == "void" ? "" : "return ")}{name}({string.Join(", ", [$"at = {address}", .. passed])}) }}\n");
+            .Append($"{(result == "void" ? "" : "return ")}{(result == Outcome ? "known(n = " : "")}{name}({string.Join(", ", [$"at = {address}", .. passed])}){(result == Outcome ? ")" : "")} }}\n");
     }
 }

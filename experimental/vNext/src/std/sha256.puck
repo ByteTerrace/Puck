@@ -46,7 +46,7 @@ const initial: [u32; 8] = [for i in 0..8 { fraction(p = prime(nth = i), cube = f
 
 /// Takes the whole blocks of 64 bytes that `data` begins with into the hash's words, and gives what is over.
 export fn compress(words: &[u32; 8], data: [u8]) -> [u8] {
-  if Cpu.features() & Cpu.Features.sha != Cpu.Features.none { return by_instruction(words = words, data = data) }
+  if Cpu.features() & .sha != .none { return by_instruction(words = words, data = data) }
   return by_word(words = words, data = data)
 }
 

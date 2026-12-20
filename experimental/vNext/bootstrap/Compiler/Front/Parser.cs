@@ -99,6 +99,11 @@ public sealed class Parser {
 
     bool Expect(TokenKind kind, string text) {
         if (Kind == kind) {
+            // What is no expression has numbers without a type: a rate, a bound, bytes of a budget.
+            if (kind == TokenKind.Number && source.Slice(tokens[at].Span) is var number && Lexer.DigitsOf(number) is var digits && digits < number.Length) {
+                var behind = new Span(tokens[at].Span.Start + digits, tokens[at].Span.End);
+                Report("L002", behind, $"this number has no type; '{number[digits..]}' goes", new Edit(behind, ""));
+            }
             Take();
             return true;
         }
@@ -419,12 +424,15 @@ public sealed class Parser {
 
     /// <summary><c>enum Phase: u32 { idle = 0 busy = 1 from active retired gone = 2 }</c>, and a <c>set</c> of bits the same way.</summary>
     void Enum(int m) {
+        var set = Is("set");
         Take();
         DeclaredName("the enum", "Kind");
-        Expect(TokenKind.Colon, ":");
-        Type();
+        if (set ? Expect(TokenKind.Colon, ":") : Accept(TokenKind.Colon)) {
+            Type();
+        }
         Expect(TokenKind.OpenBrace, "{");
-        while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsItem()) {
+        // A name may be an item's word, and another name follows it: an item begins a line, and goes on in it.
+        while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !(OnNewLine && StartsItem() && !BeginsLine(at + 1))) {
             if (Kind != TokenKind.Name) {
                 Stray("a value (name = number)");
                 continue;
@@ -969,6 +977,7 @@ public sealed class Parser {
 
     bool StartsExpression => Kind switch {
         TokenKind.Name => !Reserved.Contains(Word) || Word is "if" or "true" or "false" or "null" or "not" or "old",
+        TokenKind.Dot => KindAt(1) == TokenKind.Name,
         TokenKind.Number or TokenKind.String or TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.Minus or TokenKind.Tilde or TokenKind.Ampersand => true,
         _ => false,
     };
@@ -1149,6 +1158,13 @@ public sealed class Parser {
             case TokenKind.String:
                 Take();
                 Close(m, SyntaxKind.Text);
+                break;
+            case TokenKind.Dot when StartsExpression:
+                // .shelf: a name of the enum that is known here.
+                Take();
+                Take();
+                callable = true;
+                Close(m, SyntaxKind.Dotted);
                 break;
             case TokenKind.Name when StartsExpression && !Is("if"):
                 Take();
