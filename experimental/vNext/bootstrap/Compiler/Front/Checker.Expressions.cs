@@ -1989,8 +1989,9 @@ public sealed partial class Checker {
             if (mode == Mode.Proved && !exact.Within(full)) {
                 var word = op switch { Arith.Add => "sum", Arith.Sub => "difference", _ => "product" };
                 var (kind, vector) = (t.Element.Kind, type.Type.IsVector);
-                // Before an `else` only the whole value may fail.
-                var inside = failing is not null && !vector && where != Where.Shader ? $"Give {Quoted(Text(all), "it")} a `let` of its own with an `else`, compute it in a wider type, " : null;
+                // Before an `else` only the whole value may fail. Offer as code only what compiles: the part under a typed `let` of its own with an `else`,
+                // or `sat` or `wrap` in its place. A part in a wider type would clash with its neighbours.
+                var inside = failing is not null && !vector && where != Where.Shader;
                 // Stopping at 0 suits countdown timers; past the upper end only the author knows the intent.
                 if (op == Arith.Sub && !t.IsSigned && exact.High <= full.High) {
                     return Bad("R001", all, new(exact.High < 0 ? $"Difference is negative and cannot fit `{t}`" : $"Cannot prove that {Quoted(Text(all), "this difference")} is nonnegative") {
@@ -2004,7 +2005,7 @@ public sealed partial class Checker {
                     Note = $"The inferred {word} is {Bounds.Show(kind, exact.Low, exact.High)}, and `{t}` holds `{full.Low}..={full.High}`.",
                     Help = where == Where.Shader ? "Narrow the operands or use `wrap(...)` if wrapping is intended."
                         : t.IsFixed || Quoted(Text(all), "") is "" ? "Narrow the operands or choose how to handle overflow with `sat(...)` or `wrap(...)`."
-                        : inside is not null ? $"{inside}or choose how to handle overflow with `sat(...)` or `wrap(...)`."
+                        : inside ? $"Only the whole value may leave its type before an `else`. For overflow to take a branch, give the {word} its own: `let {word}: {t} = {Text(all)} else {{ ... }}`. Or choose `sat({Text(all)})` or `wrap({Text(all)})`, or compute the whole in a wider type."
                         : $"{(Widened(t.IsSigned) is { } exactly ? $"For the exact {word} write `{exactly}`. " : "")}Use `wrap({Text(all)})` to continue from {(exact.Low >= full.Low ? $"`{full.Low}`" : "the other limit")}, `sat({Text(all)})` to stop at {(exact.Low >= full.Low ? $"`{full.High}`" : "the nearest limit")}, or narrow the operands.",
                 }, Stand(all, $"wrap({Text(all)})"));
             }
@@ -2191,7 +2192,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Returns the place whose facts are tracked for a local variable or a memory read, or null if there is none.</summary>
-    internal static Place? Named(Expr e) => e is Read { Place: var p } ? p : e is MemoryRead { Holds: { } held } ? Whole(held) : null;
+    internal static Place? Named(Expr e) => Unled(e) is Read { Place: var p } ? p : Unled(e) is MemoryRead { Holds: { } held } ? Whole(held) : null;
 
     void Refine(Expr e, Range r) {
         if (Named(e) is { } p) {

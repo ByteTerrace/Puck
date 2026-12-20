@@ -176,5 +176,7 @@ public sealed class Known {
         if (uses.HasFlag(Uses.RmOut) && (i.Memory || general)) Put(Nobody());
         if (uses.HasFlag(Uses.AxOut)) registers[0] = Nobody();
         if (uses.HasFlag(Uses.DxOut)) registers[2] = Nobody();
+        if (uses.HasFlag(Uses.CxOut)) registers[1] = Nobody();
+        if (uses.HasFlag(Uses.BxOut)) registers[3] = Nobody();
     }
 }

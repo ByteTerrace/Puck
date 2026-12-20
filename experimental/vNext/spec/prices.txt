@@ -132,6 +132,7 @@ Springs.follow for 3 lanes       91.4                105.4
 Texts.follows                    10.9 + 0.9 each     10.9 + 0.9 each
 Texts.number                     39.4                39.4
 Texts.put                        10.6 + 0.6 each     10.6 + 0.6 each
+Texts.put usual                  10.6                10.6 + 0.6 each  jumps 1.00 1.00 0.00 1.00 0.00 0.00 0.18 0.20 0.47 0.55
 Texts.put_hex                    2.9 + 0.9 each      2.9 + 0.9 each
 Texts.put_low                    11.1 + 0.6 each     11.1 + 0.6 each
 Texts.put_number                 33.1 + 0.6 each     33.1 + 0.6 each
@@ -164,8 +165,11 @@ Views.before                     16.9 + 1.1 each     16.9 + 1.1 each
 Views.blank                      14.9 + 0.6 each     14.9 + 0.6 each
 Views.clear                      2.6 + 0.6 each      2.6 + 0.6 each
 Views.copy                       6.9 + 0.6 each      6.9 + 0.6 each
+Views.copy usual                 13.1                6.9 + 0.6 each  jumps 0.09 0.00 1.00 0.44 1.00 0.18 0.16 0.21 0.50 0.48, turns 59.2
 Views.equal                      8.6 + 0.9 each      8.6 + 0.9 each
+Views.equal usual                3.7                 8.6 + 0.9 each  jumps 0.00 1.00 0.00 1.00 1.00 0.00
 Wholes.align_down for u64        5.4                 13.1
+Wholes.align_down usual          0.3                 0.3
 Wholes.align_up for u64          7.7                 15.4
 Wholes.ceil_divide for i64       5.7                 13.4
 Wholes.floor_divide for i64      5.7                 13.4
