@@ -52,7 +52,14 @@ public sealed record InstallRecord {
     }
 
     /// <summary>The newer of two copies, where one is whole.</summary>
-    public static InstallRecord? Newest(byte[]? a, byte[]? b) => (Read(a), Read(b)) is var (x, y) && (x is null || y?.Number > x.Number) ? y : Read(a);
+    public static InstallRecord? Newest(byte[]? a, byte[]? b) {
+        var x = Read(a);
+        var y = Read(b);
+        if (x == null) return y;
+        if (y == null) return x;
+        Require.That(x.Number != y.Number || a.AsSpan().SequenceEqual(b), "REL17", "conflicting copies of the install record");
+        return x.Number >= y.Number ? x : y;
+    }
 
     public static string[] Files(string store) => [.. Copies.Select(c => Path.Combine(store, c))];
 

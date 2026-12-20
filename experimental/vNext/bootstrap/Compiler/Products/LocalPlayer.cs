@@ -54,7 +54,15 @@ public static class LocalPlayer {
 
     static Checkpoint? Last(string root, InstallRecord record) {
         var row = record.Worlds.SingleOrDefault();
-        return row == null || row.Newer == default ? null : Checkpoint.Decode(Save(root, row.Newer));
+        if (row == null || row.Newer == default) return null;
+        // Compose from the same fallback as first_plan. Leave both pointers for the node to judge.
+        try {
+            var checkpoint = Checkpoint.Decode(Save(root, row.Newer));
+            if (row.Older != default) Save(root, checkpoint.Snapshot);
+            return checkpoint;
+        } catch (Exception e) when (row.Older != default && e is FileNotFoundException or Refusal) {
+            return Checkpoint.Decode(Save(root, row.Older));
+        }
     }
 
     public static int Run(List<string> paths, string output, bool fresh, ulong ticks) {
@@ -77,6 +85,7 @@ public static class LocalPlayer {
         var record = exists ? InstallRecord.Of(root) : new InstallRecord();
         Require.That(record.Channel == "test" && record.Server == "" && record.Worlds.All(w => w.Of.Family == family)
             && record.Worlds.Count <= 1, "REL17", $"not a local store for {family}");
+        Require.That(record.Number < ulong.MaxValue, "REL17", "the install record number is exhausted");
         if (fresh) record = record with { Worlds = Seq<InstallRecord.World>.Empty };
         var saved = Last(root, record);
         Require.That((saved?.Tick ?? 0) <= ulong.MaxValue - ticks, "NOD17", "the requested tick would overflow");
