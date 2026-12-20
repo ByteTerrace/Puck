@@ -174,7 +174,7 @@ public sealed class Parser {
         var tight = insert is ")" or "]" or "," or ":" or ">" or ".";
         var place = AfterPrevious;
         Report("S001", Kind == TokenKind.End ? Span.At(place) : tokens[at].Span, $"expected {expected} but found {Found}",
-            new Edit(Span.At(place), tight ? insert : " " + insert, StandIn: !(tight || insert is "(" or "[" or "{" or "}" or "=" or "->" or ";")));
+            new Edit(Span.At(place), tight ? insert : " " + insert, Trust: !(tight || insert is "(" or "[" or "{" or "}" or "=" or "->" or ";") ? Trust.Suggestion : Trust.Fix));
     }
 
     bool Expect(TokenKind kind, string text) {
@@ -1283,7 +1283,7 @@ public sealed class Parser {
             if (doubled) {
                 var word = Kind == TokenKind.Ampersand ? "and" : "or";
                 var both = Span.Between(tokens[at].Span, tokens[at + 1].Span);
-                Tell("S007", both, $"write '{word}', not '{source.Slice(both)}'", new Edit(both, $" {word} ", StandIn: false));
+                Tell("S007", both, $"write '{word}', not '{source.Slice(both)}'", new Edit(both, $" {word} ", Trust: Trust.Fix));
                 Take();
             }
             if (p == Compares) {

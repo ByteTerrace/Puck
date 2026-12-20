@@ -199,13 +199,13 @@ public sealed partial class Checker {
         return [.. found.GroupBy(f => (f.Of.Code, f.Of.Span.Start)).Select(same => {
             var failing = same.Select(f => f.Kind).ToList();
             var first = same.First().Of;
-            var problem = failing.Count == kinds.Count && same.All(f => f.Of.Problem == first.Problem) ? first.Problem : $"{(failing.Count == kinds.Count && kinds.Count > 2 ? $"for every {chosenName(group)}, as {failing[0].Name}" : $"with {chosenName(group)} as {Listed(failing)}")}: {first.Problem}";
+            var message = failing.Count == kinds.Count && same.All(f => f.Of.Problem == first.Problem) ? first.Message : first.Message with { For = (chosenName(group), [.. failing.Select(k => k.Name)], failing.Count == kinds.Count) };
             // A fix that is the same for all but for the type's name is written with T. One that settles what the author has to gives way to
             // another, that the types which fail go.
             var written = same.Select(f => f.Of.Fix.Select(e => e with { Text = Renamed(e.Text, f.Kind.Name, chosenName(group)) }).ToList()).ToList();
-            IReadOnlyList<Edit> fix = written.All(w => w.SequenceEqual(written[0])) && (left.Count == 0 || !first.StandIn) ? written[0]
+            IReadOnlyList<Edit> fix = written.All(w => w.SequenceEqual(written[0])) && (left.Count == 0 || first.Trust == Trust.Fix) ? written[0]
                 : left.Count > 0 ? [Stand(new Span(group.Nodes[0].Span.Start, group.Nodes[^1].Span.End), Grouped(left))] : first.Fix;
-            return first with { Problem = problem, Fix = fix };
+            return first with { Message = message, Fix = fix };
         }).OrderBy(d => d.Span.Start)];
         string chosenName(Syntax where) => where.TextOf(where.Declared!.Value);
     }
@@ -344,7 +344,7 @@ public sealed partial class Checker {
         var bare = args.Where((a, i) => Flexible(a.Value) && heads.All(h => h.Value.Parameters[i] is Ty.Plain p && p.Type.Kind == h.Key)).SelectMany(a => BareNumbers(a.Value)).ToList();
         var missed = want is { IsUnknown: false } && left.All(k => !Takes(want, heads[k].Result));
         Error("T041", s.Span, missed ? $"{want} is needed here, and '{name}' gives it for no {type} in {Listed(left)}" : $"nothing here says which type '{name}' is for; it can be {Listed(left)}",
-            bare.Count > 0 ? new Edit(Span.At(bare[0].Span.End), usual.Name, true) : Stand(s.Span, $"{heads[usual].Result.Scalar?.ToString() ?? usual.Name}({s.Text})"));
+            bare.Count > 0 ? new Edit(Span.At(bare[0].Span.End), usual.Name) : Stand(s.Span, $"{heads[usual].Result.Scalar?.ToString() ?? usual.Name}({s.Text})"));
         return null;
     }
 

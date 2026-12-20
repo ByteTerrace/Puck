@@ -100,7 +100,7 @@ public static class Composer {
             }
             if (world.Node is not null && modules[i.Module].Passes.Count > 0) {
                 var placed = WorldSymbol.Placed(world.Syntax).First(n => Checker.NameOf(n, 0) == i.Key);
-                diagnostics.Add("W010", world.Source, i.Span, $"'{i.Module}' has a pass, which only a world's frame draws; instance it in a world", new Edit(placed.Span, "", StandIn: true));
+                diagnostics.Add("W010", world.Source, i.Span, $"'{i.Module}' has a pass, which only a world's frame draws; instance it in a world", new Edit(placed.Span, "", Trust: Trust.Placeholder));
                 return null;
             }
         }
@@ -125,8 +125,8 @@ public static class Composer {
                 diagnostics.Add("W012", world.Source, world.Syntax.Token(TokenKind.Name, 1)?.Span ?? world.Syntax.Span, here.Count == 0
                     ? $"'{importer.Name}' imports the interface {name}, and this {what} instances none of its implementations ({string.Join(", ", implementers.Select(x => x.Name))}); instance the one for its platform"
                     : $"this {what} instances {string.Join(" and ", here.Select(x => x.Name))}, two implementations of {name}, so '{importer.Name}' would bind to either; instance one",
-                    here.Count == 0 ? new Edit(Span.At(brace?.End ?? world.Syntax.Span.End), $"\n  {implementers[0].Name}()", StandIn: implementers.Count > 1)
-                        : new Edit(world.Instances.First(i => i.Module == here[1].Name).Span, "", StandIn: true));
+                    here.Count == 0 ? new Edit(Span.At(brace?.End ?? world.Syntax.Span.End), $"\n  {implementers[0].Name}()", Trust: implementers.Count > 1 ? Trust.Suggestion : Trust.Fix)
+                        : new Edit(world.Instances.First(i => i.Module == here[1].Name).Span, "", Trust: Trust.Placeholder));
             }
             return here.Count > 0 ? here[0] : implementers[0];
         }
@@ -166,7 +166,7 @@ public static class Composer {
             end = offset + (uint)m.State.Size;
         }
         if (world.Node is not null && world.Instances.FirstOrDefault(i => modules[i.Module].Begin != Block.None) is { } begun) {
-            diagnostics.Add("W010", world.Source, begun.Span, $"'{begun.Module}' has a begin, which only a world gives; instance it in a world", new Edit(begun.Span, "", StandIn: true));
+            diagnostics.Add("W010", world.Source, begun.Span, $"'{begun.Module}' has a begin, which only a world gives; instance it in a world", new Edit(begun.Span, "", Trust: Trust.Placeholder));
             return null;
         }
         if (unbound) {
@@ -308,7 +308,7 @@ public static class Composer {
     /// <summary>The edit that says what becomes of what a name held (spec/layout.md §7), by what the refusal's key asks for: a beginning, another name, or an earlier name with or without brackets.</summary>
     static Edit Holds(Syntax name, string key) {
         if (key == "=" && name.Nodes[0] is var type) {
-            return new Edit(Span.At(type.Span.End), $" = {(type.Text is [>= 'A' and <= 'Z', ..] ? $"{type.Text}()" : "0")}", StandIn: true);
+            return new Edit(Span.At(type.Span.End), $" = {(type.Text is [>= 'A' and <= 'Z', ..] ? $"{type.Text}()" : "0")}", Trust: Trust.Placeholder);
         }
         if (name.Child(SyntaxKind.Lineage) is not { } lineage) {
             return new Edit(Span.At(name.Span.End), $" from {key}");
@@ -366,7 +366,7 @@ public static class Composer {
             }
             if (at.Item is { Kind: SyntaxKind.EnumValue or SyntaxKind.Retired } value && r.Key is not null) {
                 var number = value.Nodes[0].Span;
-                diagnostics.Add(r.Code, at.Module.Source, number, r.Text, new Edit(number, r.Key!, StandIn: true));
+                diagnostics.Add(r.Code, at.Module.Source, number, r.Text, new Edit(number, r.Key!, Trust: Trust.Placeholder));
                 return;
             }
             var field = symbol.Fields.First(f => f.Variable.Name == path[1]);
@@ -384,7 +384,7 @@ public static class Composer {
             var fresh = names.Where(v => !had.Values.Any(o => o.Key == Checker.NameOf(v, 0) || Before(v).Contains(o.Key))).ToList();
             var heir = at.Item ?? (fresh.Count == 1 ? fresh[0] : names[0]);
             diagnostics.Add(r.Code, at.Module.Source, heir.Token(TokenKind.Name)!.Value.Span, r.Text,
-                new Edit(Span.At(heir.Span.End), $"{(Before(heir).Any() ? "," : " from")} {r.Key}", StandIn: at.Item is null && fresh.Count != 1));
+                new Edit(Span.At(heir.Span.End), $"{(Before(heir).Any() ? "," : " from")} {r.Key}", Trust: at.Item is null && fresh.Count != 1 ? Trust.Suggestion : Trust.Fix));
             return;
         }
         // A name that vanished is retired; a lineage that was cut is given back.
@@ -414,7 +414,7 @@ public static class Composer {
             }
             var node = WorldSymbol.Placed(world.Syntax).First(i => Checker.NameOf(i, 0) == instance.Key);
             diagnostics.Add("LAY07", world.Source, instance.Span, $"'{instance.Key}' is new and '{could[0].Key}' is gone, with all its state; say 'from {could[0].Key}' where it is the same one renamed. "
-                + $"For one that begins anew, save once without '{could[0].Key}' first", new Edit(Span.At(node.Span.End), instance.Was.Count == 0 ? $" from {could[0].Key}" : $", {could[0].Key}", StandIn: could.Count > 1));
+                + $"For one that begins anew, save once without '{could[0].Key}' first", new Edit(Span.At(node.Span.End), instance.Was.Count == 0 ? $" from {could[0].Key}" : $", {could[0].Key}", Trust: could.Count > 1 ? Trust.Suggestion : Trust.Fix));
             gone.Remove(could[0]);
             found = true;
         }

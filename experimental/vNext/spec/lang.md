@@ -587,12 +587,16 @@ and build keys unchanged and allow live updates.
 
 ## Diagnostics
 
-`puckc check --json` reports locations, problems and edits. `--fix`
-applies only meaning-preserving edits, skipping proposals marked
-`standIn`. With both flags each line describes a remaining diagnostic
-in the edited file. Composer errors retain their format codes.
+A diagnostic states the problem in its first line and shows the source line. A `note` gives the
+reason or a fact behind it, and `help` says what to do.
+
+Each edit says how far it can be trusted. `--fix` applies only a `fix`, which keeps the meaning of
+the program. A `suggestion` is probably what was meant, and the author decides. A `placeholder`
+only makes the program check, for example by writing 0, and appears only with `--json`, which prints
+one object per diagnostic. With both flags each line describes a diagnostic that remains in the
+edited file. Errors of the composer keep the codes of its formats.
 
 One mistake is told once, where it is. What rests on it is told after
 it is mended, so an empty list is the only proof that nothing else is
-wrong. `also` lists the other places of the same missing name. A
-`remark` stops nothing.
+wrong. `also` lists the other places of the same missing name. An
+`info` does not fail the check.
