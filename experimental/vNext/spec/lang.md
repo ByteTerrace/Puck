@@ -227,6 +227,8 @@ Use unrestricted words for atomics, `load` and `store`. Raw addresses, `claim` a
 - A comment runs from `//` to the end of the line. A `(` or `[` on a new line begins a new value.
 - **A constant may be worked out:** `const half_slope: unit64 = turns_of(slope = 0.5)` calls a function of its own module, which the compiler runs. So a table holds what a formula says, and the
   formula stands beside it: `const sine: [unit64; 12] = [for k in 0..12 { sine_term(k = k) }]` ([Angles](../src/std/angles.puck)). Such a function uses no floats, no other module and at most 4,194,304 steps.
+- **A table holds structs and vectors too:** `const zones: [Zone; 2] = [Zone(at = (0, 4), name = Name.hall), Zone(at = (9, 4), name = Name.stairs)]`, read by `zones[i].at` or whole by `zones[i]`.
+  Where a struct says what its members begin as, an element names only the others. A single constant may be a struct as well.
 - A field removed from state leaves its name behind: `retired total`. A struct's members take `from` and `retired` too, since state
   holds them. State holds no pools or handles yet.
 - **Streams:** Give each generator its own field, as in `state { sea: stream wave: u32 = 0 }`.
@@ -385,7 +387,9 @@ entry(args: ptr) -> u32 {
 ### 6 · Arrays in state and references in node code
 
 `[T; N]` holds N elements in state layout. T may be a number, vector, bool, enum, set, struct or another array.
-An array, or a struct containing one, stays in place. Its only default is what its elements and members begin as, all bytes zero where they say nothing: omit it, or write `= 0` for the zeros.
+An array, or a struct containing one, stays in place. Without a default its elements and members begin as they say, or as zeros: omit it, or write `= 0` for the zeros.
+An array of what holds no array itself can begin as a table is written: `body: [Body; 8] = [Body(at = (4, 0)), Body(at = (9, 0))]`, or `[for k in 0..8 { born(k = k) }]`. Where every member says what it begins as, the elements
+past the last one written begin so; else all are written.
 A struct says what a member begins as where zero is wrong for it: `struct Place { at: fixed64x3 = (0, 0, 0) turn: unit64x4 = (0, 0, 0, 1) }`. Then `Place(at = p)` may leave the
 other out, a state field whose members all have one needs no default, and every element of an array begins so, as does one that an edit adds. `stack` gives zeros, so it refuses such a struct.
 Arrays of one type, and structs that hold some, copy by `a = b` and compare by `==` and `!=` wherever they lie, views whose types say that
@@ -677,7 +681,7 @@ line, and where one empty line stands; the rest follows from the tokens, so a se
 
 - What is too long is broken at its outermost place. A block on one line opens before anything in it is broken, and the blocks of one `if`
   open together. An open block is never folded again, and has a statement a line.
-- A call, a function's head and a struct's value stand one argument a line, with a comma after the last. A table fills its lines.
+- A call, a function's head and a struct's value stand one argument a line, with a comma after the last. A table of numbers fills its lines.
 - A long condition breaks before its `and` and `or`, a sum before its operators, and a conditional value before its `else`.
 - A `///` is filled to the width; an empty one parts two paragraphs, and one set in by four spaces stays as it is. At the end of an item's
   line it stays if it fits, or else goes above. A `//` stays as it is.

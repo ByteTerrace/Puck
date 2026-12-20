@@ -185,7 +185,10 @@ public sealed record ExternalSymbol(string Name, Convention Convention, string? 
     public Seq<string>? Names { get; init; }
 }
 
-public sealed record FieldSymbol(Variable Variable, Seq<string> Was, Seq<UInt128>[] Default, Span Name, Span Type, Span All);
+public sealed record FieldSymbol(Variable Variable, Seq<string> Was, Seq<UInt128>[] Default, Span Name, Span Type, Span All) {
+    /// <summary>What the first elements of an array begin as, leaf by leaf, where the state block writes them out.</summary>
+    public Seq<UInt128>[][]? Elements { get; init; }
+}
 
 public sealed class PassSymbol(string name) {
     public string Name { get; } = name;
