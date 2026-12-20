@@ -58,6 +58,8 @@ export enum ImageViewType: i32 { type_1d = 0 type_2d = 1 }
 
 export set MemoryPropertyFlags: u32 { none = 0 device_local = 1 host_visible = 2 host_coherent = 4 }
 
+export enum PhysicalDeviceType: i32 { other = 0 integrated_gpu = 1 discrete_gpu = 2 virtual_gpu = 3 }
+
 export enum PipelineBindPoint: i32 { graphics = 0 }
 
 export set PipelineCreateFlags: u32 { none = 0 capture_statistics_khr = 0x40 }
@@ -129,7 +131,7 @@ export struct ExtensionProperties { extensionName: [u8; 256] specVersion: u32 }
 
 // limits is a VkPhysicalDeviceLimits, sparseProperties is a VkPhysicalDeviceSparseProperties.
 export struct PhysicalDeviceProperties {
-  apiVersion: u32 driverVersion: u32 vendorID: u32 deviceID: u32 deviceType: i32 deviceName: [u8; 256]
+  apiVersion: u32 driverVersion: u32 vendorID: u32 deviceID: u32 deviceType: PhysicalDeviceType deviceName: [u8; 256]
   pipelineCacheUUID: [u8; 16] limits: [u64; 63] sparseProperties: [u32; 5]
 }
 

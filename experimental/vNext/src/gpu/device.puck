@@ -193,7 +193,8 @@ struct Candidates {
   properties: Vk.PhysicalDeviceProperties
 }
 
-// The first physical device of Vulkan 1.3 with a graphics queue family that presents to the surface.
+// Of the physical devices of Vulkan 1.3 with a graphics queue family that presents to the surface the first of the best kind: a laptop's own card
+// before what its processor has. The system may list either first.
 fn choose(host: Host, d: &Block, a: &Candidates) -> bool {
   a.count = 8
   if i32(Vk.enumeratePhysicalDevices(
@@ -203,36 +204,69 @@ fn choose(host: Host, d: &Block, a: &Candidates) -> bool {
   )) < 0 {
     return false
   }
+  var best: u32 = 0
+  var fit: u32 = 0
   for i in 0..min(a.count, 8) bound 8 {
     Vk.getPhysicalDeviceProperties(i = &d.instance, physicalDevice = a.of[i], pProperties = &a.properties)
     if a.properties.apiVersion < Vk.API_VERSION_1_3 { continue }
-    a.families = 16
-    Vk.getPhysicalDeviceQueueFamilyProperties(
-      i = &d.instance,
-      physicalDevice = a.of[i],
-      pQueueFamilyPropertyCount = address(a.families),
-      pQueueFamilyProperties = address(a.queues),
-    )
-    for q in 0..min(a.families, 16) bound 16 {
-      a.presents = 0
-      if Vk.getPhysicalDeviceSurfaceSupportKHR(
-        i = &d.instance,
-        physicalDevice = a.of[i],
-        queueFamilyIndex = q,
-        surface = d.surface,
-        pSupported = address(a.presents),
-      ) != Vk.Result.success {
-        continue
-      }
-      if a.queues[q].queueFlags & Vk.QueueFlags.graphics == Vk.QueueFlags.none or a.presents == 0 { continue }
-      d.physical = a.of[i]
-      d.family = q
-      for b in 0..256 { d.name[b] = a.properties.deviceName[b] }
-      host.log(text = address(d.name), length = Bytes.length(text = address(d.name), limit = 255))
-      return true
+    let family = presenting(d = &d, a = &a, physical = a.of[i]) else { continue }
+    fit = wrap(fit + 1)
+    let kind = rank(of = a.properties.deviceType)
+    if kind <= best { continue }
+    best = kind
+    d.physical = a.of[i]
+    d.family = family
+    for b in 0..256 { d.name[b] = a.properties.deviceName[b] }
+  }
+  if fit == 0 { return false }
+  host.log(text = address(d.name), length = Bytes.length(text = address(d.name), limit = 255))
+  if fit > 1 {
+    let more = "several cards can show the window, and this is the first of the fastest kind"
+    host.log(text = address(more), length = length(more))
+  }
+  return true
+}
+
+// The first queue family of a device that draws and presents to the surface.
+fn presenting(d: &Block, a: &Candidates, physical: ptr) -> u32? {
+  a.families = 16
+  Vk.getPhysicalDeviceQueueFamilyProperties(
+    i = &d.instance,
+    physicalDevice = physical,
+    pQueueFamilyPropertyCount = address(a.families),
+    pQueueFamilyProperties = address(a.queues),
+  )
+  for q in 0..min(a.families, 16) bound 16 {
+    a.presents = 0
+    if a.queues[q].queueFlags & Vk.QueueFlags.graphics != Vk.QueueFlags.none
+        and Vk.getPhysicalDeviceSurfaceSupportKHR(
+          i = &d.instance,
+          physicalDevice = physical,
+          queueFamilyIndex = q,
+          surface = d.surface,
+          pSupported = address(a.presents),
+        ) == Vk.Result.success
+        and a.presents != 0 {
+      return q
     }
   }
-  return false
+  return none
+}
+
+// How good a kind of device is for a game, 1 at least.
+fn rank(of: Vk.PhysicalDeviceType) -> u32 {
+  match of {
+    discrete_gpu { return 4 }
+    integrated_gpu { return 3 }
+    virtual_gpu { return 2 }
+    other { }
+  }
+  return 1
+}
+
+example {
+  rank(of = Vk.PhysicalDeviceType.discrete_gpu) > rank(of = Vk.PhysicalDeviceType.integrated_gpu)
+  rank(of = Vk.PhysicalDeviceType.other) > 0
 }
 
 // What the surface can do with each optional extension, one question.
