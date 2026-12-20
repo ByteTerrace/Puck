@@ -193,11 +193,13 @@ Recheck and log a displaced aside, leaving its objects in the store.
 
 Use `puck run <store> [<server>] --play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]`
 once per played family (up to 16). The stub substitutes the recording's identity and commands, takes no lock for
-that world and records nothing of it. The recording and checkpoint lie in `saves/`. Check them and the named plans before launch. List up to 16
+that world and records nothing of it. The recording and checkpoint lie in `saves/`. Check them and the named plans before launch, and refuse
+a recording from another federation, for no world crosses between two. List up to 16
 switches per family at strictly increasing positive ticks. A checkpoint must match the world and have its plan and
 snapshot in the store. Resume after its tick, skipping switches up to that tick. `--record` captures device worlds.
 
-Open: waiting for late preparation during replay. Today the node refuses the switch (`NOD15`) and continues on the old plan.
+A world that plays a recording waits before the tick of a switch until the plan is ready or refused, since it has no clock to keep. One that is
+played live goes on without it: the node refuses the switch (`NOD15`) and continues on the old plan.
 
 ### Selection and trial
 

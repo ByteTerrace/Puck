@@ -21,6 +21,10 @@ export enum Why: u32 {
   links = 6001 pools = 6002 seat = 6003 recording = 6004 unpublished = 6005 network = 6006 family = 6007 exports = 6008
   pages = 6012 dormant = 6013 unacknowledged = 6014 missed = 6015 checkpoint = 6016 snapshot = 6017 unkept = 6018
   busy = 6020 unfollowed = 6021
+  // and why the game cannot be shown, for which the node ends
+  no_thread = 6011 no_window = 6022 no_vulkan = 6023 no_instance = 6024 no_surface = 6025 no_gpu = 6026
+  gpu_refused = 6027
+  no_swapchain = 6028 gpu_lost = 6029
 }
 
 /// Adds the code and a sentence on it, in printable ASCII: "PLN04 the rate does not divide 50400; choose a rate such as
@@ -73,6 +77,17 @@ fn said(why: Why) -> [u8] {
     restored {
       return " restored bytes break the layout; the snapshot is corrupt or from another layout, so fetch it again by hash"
     }
+    no_thread { return " the system gave no thread for the window; close other programs and start the game again" }
+    no_window {
+      return " the window did not open; start the game where this system shows windows, in a desktop session"
+    }
+    no_vulkan { return " this system has no Vulkan; install the driver that the graphics card's maker offers" }
+    no_instance { return " Vulkan did not start; install the driver that the graphics card's maker offers anew" }
+    no_surface { return " Vulkan gives this window no picture; update the graphics driver" }
+    no_gpu { return " no graphics card here has Vulkan 1.3 and can show a picture; update the graphics driver" }
+    gpu_refused { return " the graphics card refused what the game needs; update the graphics driver" }
+    no_swapchain { return " the graphics card gave the window no pictures to draw on; update the graphics driver" }
+    gpu_lost { return " the graphics card was lost, and the worlds were saved; start the game again" }
     else { return " the stub refused the plan's code (spec/image.md)" }
   }
   return " the plan or a layout is not what its composer writes; recompose it"

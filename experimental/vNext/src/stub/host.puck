@@ -28,6 +28,7 @@ struct State {
   handles: ptr         // 256 times Handle
   pools: u64           // a bit for each pool that the node has reserved
   sealed: bool         // the node has started
+  last: ptr            // how many bytes the last line had, and those: read after run has ended, when nobody writes one
 }
 cell state
 
@@ -60,12 +61,12 @@ foreign puck { fn worker(host: ptr, arena: ptr, argument: u64) -> u32 }
 
 /// Makes the table, over the store at `directory`; null when the system gives no memory.
 export fn table(directory: ptr) -> ptr {
-  // The table's own page, then one each for the next plan, the handles, the workers, the retired plans and the gates.
-  let t = Os.reserve(bytes = 24576)
+  // The table's own page, then one each for the next plan, the handles, the workers, the retired plans, the gates and the log's last line.
+  let t = Os.reserve(bytes = 28672)
   if t == null { return null }
   for i in 0..32 { store(u8, t + i, interface[i]) }
   store(u32, t + 32, 1)
-  store(u32, t + 36, Os.platform())
+  store(u32, t + 36, u32(Os.platform()))
   store(u32, t + 40, 1)
   store(u32, t + 44, 4096)
   store(u32, t + 48, 1)
@@ -109,6 +110,7 @@ export fn table(directory: ptr) -> ptr {
   s.next = t + 4096
   s.handles = t + 8192
   s.sealed = false
+  s.last = t + 24576
   let r = &Run(address(run))
   r.table = t
   r.workers = t + 12288
@@ -149,14 +151,23 @@ export fn map_code(root: ptr, file: [u8], plan: &Plan.Plan, out: ptr) -> Map.Ref
 
 // 0 log: give the OS a short line with its newline in one write, since a driver may write there too.
 fn log(bytes: ptr, count: u64) {
+  let last = State(address(state)).last
+  store(u64, last, min(count, 1024))
+  Bytes.copy(to = last + 8, from = bytes, count = min(count, 1024))
   let short = stack(4096)
   if count < 4096 {
     Bytes.copy(to = short, from = bytes, count = count)
     store(u8, short + count, 10)
-    Terminal.write(bytes = short, count = count + 1, newline = false)
+    Terminal.write(text = claim([u8], short, count + 1), newline = false)
   } else {
-    Terminal.write(bytes = bytes, count = count, newline = true)
+    Terminal.write(text = claim([u8], bytes, min(count, 0xFFFFFFFF)), newline = true)
   }
+}
+
+/// The last line of the log, once no thread of the node writes one.
+export fn last_line() -> [u8] {
+  let last = State(address(state)).last
+  return claim([u8], last + 8, min(load(u64, last), 1024))
 }
 
 // 1 now_ns: monotonic nanoseconds.
@@ -210,7 +221,7 @@ fn map(plan: ptr, handle: ptr) -> u32 {
   }
   let read = stack(Plan.Plan)
   var refused = Map.Refusal.slot
-  if Plan.read(file = opened.rest, platform = Os.platform(), plan = &read) == Plan.Read.good {
+  if Plan.read(file = opened.rest, platform = u32(Os.platform()), plan = &read) == Plan.Read.good {
     refused = map_code(root = store_root(), file = opened.rest, plan = &read, out = handle)
   }
   if refused != Map.Refusal.none { Cas.drop(view = address(opened.rest)) }
@@ -408,7 +419,7 @@ fn wait(at: ptr, expected: u32, timeout: u64) -> u32 {
   reclaim()
   let result = Os.wait_u32(at = at, expected = expected, timeout = timeout)
   enter_phase(record = record, phase = Phase.running)
-  return result
+  return u32(result)
 }
 
 // 16 wake: wakes count waiters on the address.

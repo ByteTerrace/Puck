@@ -155,8 +155,7 @@ An arena too large for the pool leaves smaller worlds saving as usual.
 ## Refusals
 
 A report and a log line carry the code of the spec the bytes broke (`PLN`, `LAY`, `INP`, `BUD`, `PKM`), or one of these.
-`Refusal` in `scheduler.puck` names every code this module gives or has words for, and `said` is a `match` over it, so a new one
-without words does not compile. The readers give their spec's other codes as numbers.
+`Refusals.Why` names every one of them, and its words are a `match` over it, so a new one without words does not compile.
 
 | Code | Meaning |
 |---|---|
@@ -169,14 +168,21 @@ without words does not compile. The readers give their spec's other codes as num
 | `NOD08` | the plan's code has no tick or migrate where it says |
 | `NOD09` | the boot record asks for a takeover |
 | `NOD10` | the boot record has more worlds than the table |
-| `NOD11` | the stub gave no thread: for the worker, and the node does not start; or for the window, its swapchain or its frame, and the node ticks without a window |
+| `NOD11` | the stub gave no thread: for the worker, and the node does not start; or for the window, its swapchain or its frame, and the node ends |
 | `NOD12` | the OS gave no pages for the plan's code |
 | `NOD13` | the world went dormant before the switch |
 | `NOD14` | the store refused the prepare acknowledgement |
-| `NOD15` | a scheduled switch missed its prepare deadline |
+| `NOD15` | a scheduled switch was not prepared in time; a world that plays a recording waits for it instead |
 | `NOD16` | a checkpoint is not whole, or is another world's |
 | `NOD17` | a checkpoint's snapshot does not give its state hash |
 | `NOD18` | a checkpoint could not be stored as the node ended |
 | `NOD19` | the window's helpers have not ended within what they wait on; the window stays open and finish is asked again |
 | `NOD20` | the store cannot read a product now: another program holds the file, or the store refused |
 | `NOD21` | the install record has a checkpoint that this run did not continue, and keeps it |
+| `NOD22` | the window did not open |
+| `NOD23` `NOD24` | there is no Vulkan; its instance was refused |
+| `NOD25` `NOD26` | the window got no surface; no device has what the game needs and shows on it |
+| `NOD27` `NOD28` `NOD29` | the device refused an object, or a first swapchain; it was lost while playing |
+
+Where the game cannot be shown, `NOD11` and from `NOD22` on, the node saves its worlds and ends: the code and its sentence are the last
+line of the log, `run` returns 4, and the stub shows that line where there is no console. A platform without windows is no such case.

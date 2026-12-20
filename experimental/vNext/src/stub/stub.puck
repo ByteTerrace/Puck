@@ -37,7 +37,7 @@ import Records
 foreign puck { fn run(host: ptr, arena: ptr, boot: ptr) -> u32 }
 
 // What the launcher itself ends with; a node's own number goes on as it is. elsewhere: another copy of the game runs every world.
-enum Exit: u32 { good = 0 refused = 1 restart = 2 elsewhere = 3 }
+enum Exit: u32 { good = 0 refused = 1 restart = 2 elsewhere = 3 unshown = 4 }
 
 // What a launch was asked for. server ends with a zero, and is all zeros for none, as selected is where nobody says.
 struct Asked {
@@ -430,6 +430,7 @@ fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
     if result != 1 {
       Saves.settle()
       Os.quit_ended()
+      if result == u32(Exit.unshown) { Terminal.say_end(why = Host.last_line()) }
       return result
     }
     Host.swap_begin()
@@ -449,7 +450,7 @@ fn map_node(l: &Launch, plan: &Plan.Plan) -> ptr {
     )
     return null
   }
-  var read = Plan.read(file = opened.rest, platform = Os.platform(), plan = &plan)
+  var read = Plan.read(file = opened.rest, platform = u32(Os.platform()), plan = &plan)
   if read == Plan.Read.good and not plan.node { read = Plan.Read.elsewhere }
   if read != Plan.Read.good {
     Terminal.say_number(

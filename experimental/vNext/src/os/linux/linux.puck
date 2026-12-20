@@ -182,6 +182,8 @@ export fn surface_extension() -> ptr { return "VK_KHR_xcb_surface" }
 
 /// Connects to the X server that DISPLAY names, maps a window, and opens the gamepad. 0 when the window opened, 1
 /// without libxcb, 2 without a server.
+export fn windows() -> bool { return true }
+
 export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length: u32) -> u32 {
   let connect = xcb(host = host, symbol = "xcb_connect")
   if connect == null { return 1 }

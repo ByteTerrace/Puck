@@ -119,6 +119,7 @@ public sealed partial class Checker {
     void Code(FunctionSymbol f, Syntax block, Where place) {
         var (savedWhere, savedCurrent, savedFlow) = (where, current, flow);
         (where, current, flow) = (place, f, new Flow());
+        floats = place == Where.Function && InFloats(f);
         foreach (var p in f.Parameters) {
             Introduce(p);
         }
@@ -138,6 +139,7 @@ public sealed partial class Checker {
             Retire(p);
         }
         last = flow;
+        floats = false;
         (where, current, flow) = (savedWhere, savedCurrent, savedFlow);
     }
 
@@ -983,7 +985,7 @@ public sealed partial class Checker {
         }
         passBodyAt = s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End;
         Settings(s, pass);
-        (where, current) = (Where.Shader, new FunctionSymbol(pass.Name, s));
+        (where, current, floats) = (Where.Shader, new FunctionSymbol(pass.Name, s), true);
         foreach (var d in s.All(SyntaxKind.Draw)) {
             int Count(int nth, string what) {
                 if (d.Token(TokenKind.Number, nth) is not { } n || int.TryParse(d.TextOf(n), out var count) && count > 0) {
@@ -1000,7 +1002,7 @@ public sealed partial class Checker {
         Required(s, SyntaxKind.Draw, "draw", " draw 3 ");
         Stage(s, SyntaxKind.Vertex, "position", "(0, 0, 0, 1)", f => pass.Vertex = f, pass);
         Stage(s, SyntaxKind.Fragment, "color0", "(1, 1, 1, 1)", f => pass.Fragment = f, pass);
-        where = Where.Constant;
+        (where, floats) = (Where.Constant, false);
     }
 
     void Required(Syntax pass, SyntaxKind kind, string what, string text) {
@@ -1016,21 +1018,30 @@ public sealed partial class Checker {
     void Settings(Syntax s, PassSymbol pass) {
         var args = ArgumentsOf(s);
         var list = s.Child(SyntaxKind.Arguments)?.Span ?? Span.At(passBodyAt);
-        var first = pass == module.Passes[0];
-        var loads = args.Count == 2 && args[1] is { Name: null, Value.Text: "load" };
-        if (args.Count != 2 || args[0].Name is not null || args[0].Value.Text != "screen" || !loads && args[1].Name != "clear") {
-            Error("T018", list, "a graphics pass states its target, and the colour it clears it to or that it draws over what is there: graphics(screen, clear = (0, 0, 0, 1)) or graphics(screen, load)",
-                Replace(list, first ? "(screen, clear = (0, 0, 0, 1))" : "(screen, load)"));
+        if (args.Count == 0 || args[0].Name is not null || args[0].Value.Text != "screen") {
+            Error("T018", list, "a graphics pass states its target first, which is screen: graphics(screen, clear = (0, 0, 0, 1))", Replace(list, "(screen, clear = (0, 0, 0, 1))"));
             return;
         }
-        if (loads) {
-            return;
-        }
-        if (!first) {
-            Error("T018", list, $"a clear here would take away what '{module.Passes[0].Name}' drew; a module's later passes draw over it", Replace(list, "(screen, load)"));
-        }
-        if (ConstantExpression(args[1].Value, Position, "the clear colour") is Literal { Type.IsUnknown: false } c) {
-            pass.Clear = [.. c.Lanes.Select(l => BitConverter.Int32BitsToSingle((int)l))];
+        foreach (var (name, value) in args.Skip(1).Select(a => (a.Name, a.Value))) {
+            switch (name) {
+                case null when value.Text == "depth":
+                    pass.Depth = true;
+                    break;
+                case "blend" when value.Text is "over" or "add":
+                    pass.Blend = value.Text == "over" ? Puck.Formats.Blend.Over : Puck.Formats.Blend.Add;
+                    break;
+                case "clear":
+                    if (pass != module.Passes[0]) {
+                        Error("T018", value.Span, $"a clear here would take away what '{module.Passes[0].Name}' drew; a module's later passes draw over it", Replace(list, "(screen)"));
+                    }
+                    if (ConstantExpression(value, Position, "the clear colour") is Literal { Type.IsUnknown: false } c) {
+                        pass.Clear = [.. c.Lanes.Select(l => BitConverter.Int32BitsToSingle((int)l))];
+                    }
+                    break;
+                default:
+                    Error("T018", value.Span, "after its target a graphics pass states only clear = a colour, depth, and blend = over or add", Replace(list, "(screen)"));
+                    break;
+            }
         }
     }
 

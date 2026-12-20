@@ -1,8 +1,10 @@
-// The node (spec/plan.md §4, spec/input.md §6): the world table, each world's ticks as its authority, and hot update.
-//
-// Two threads work here. run's own ticks every world: it seals TickInput, switches plans, hashes, chains and publishes.
-// The worker does what may take long: it prepares plans, retires them and writes reports. Each word they share has one
-// writer at a time, and the last word written hands the rest over. README.md draws the states and who writes what.
+/// The node (spec/plan.md §4, spec/input.md §6): the world table, each world's ticks as its authority, and hot update.
+/// Raw, since it has the host's functions, the pools' memory and words that threads share.
+///
+/// Two threads work here. The one that `run` has ticks every world: it seals TickInput, switches plans, hashes, chains
+/// and publishes. The worker does what may take long: it prepares plans, retires them and writes reports. Each word
+/// they share has one writer at a time, and the last word written hands the rest over. README.md draws the states and
+/// who writes what.
 raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, Frames, Gpu, Headless, Identities, Linux, Migrations, Pacer, Plans, Presents, Swapchains, Vk, Win
 import Boots
 import Bytes
@@ -11,6 +13,7 @@ import Frames
 import Identities
 import Inputs
 import Layouts
+import Os
 import Migrations
 import Plans
 import Programs
@@ -122,18 +125,28 @@ state {
   bell: u32 = 0    // rung for the tick thread
   work: u32 = 0    // rung for the worker
   control: Control = Control.run
+  unshown: Refusals.Why = Refusals.Why.none  // why the game cannot be shown, for which the node ends
   ended: u32 = 0   // worker and platform have each returned, or did not start
   saver: Saver = 0
 }
 
-// Derived, so not state: 0 the worlds pool and 8 its bytes, 16 the scratch pool and 24 its bytes, 32 the retiring limit,
-// 40 the event ring once initialized, 48 the frame callback's wake function, 56 the read-only boot record.
+// Derived, so not state: where the node's pools lie, and what it was given.
+struct Pools {
+  worlds: ptr worlds_bytes: u64
+  scratch: ptr scratch_bytes: u64
+  retiring: u32    // how many plans may wait for their frame at once
+  zero: u32
+  events: ptr      // the ring of devices, once it is made
+  wake: ptr        // the host's own, which watch calls
+  boot: ptr        // the boot record
+}
+struct SavePool { at: ptr bytes: u64 }
 cell pools
-cell save_pool  // 0 the saves pool, 8 its bytes
+cell save_pool
 
 // watch has no Host argument. Keep the wake callback (HostTable v1 entry 16, spec/abi.md §5) in the binding.
 foreign puck { fn wake(address_word: ptr, count: u32) }
-fn bind_wake(table: ptr) { store(ptr, address(pools) + 48, load(ptr, table + 56 + 16 * 8)) }
+fn bind_wake(table: ptr) { Pools(address(pools)).wake = load(ptr, table + 56 + 16 * 8) }
 
 // A generation's plan, opened, in the scratch pool, and before the rest of the memory its index takes.
 struct Kit {
@@ -141,6 +154,7 @@ struct Kit {
   program: [u8]    // what makes its arena of the one before; nothing where that carries over as it is
   sealed: &[u8]    // room for the input of the tick it switches at
   space: ptr       // and for the largest layout of its blocks
+  beside: u64      // what those two and its seats' layouts take
 }
 struct Live { tape: [u8] }
 
@@ -160,8 +174,8 @@ const nowhere: u64 = 0xffffffffffffffff
 
 // ---- where things lie
 
-fn world_memory(offset: u64) -> ptr { return load(ptr, address(pools)) + offset }
-fn scratch(offset: u64) -> ptr { return load(ptr, address(pools) + 16) + offset }
+fn world_memory(offset: u64) -> ptr { return Pools(address(pools)).worlds + offset }
+fn scratch(offset: u64) -> ptr { return Pools(address(pools)).scratch + offset }
 fn live(w: &World, node: &State) -> ptr {
   return scratch(offset = wrap(u64(address(w)) - u64(address(node.worlds))) / size(World) * size(Live))
 }
@@ -202,8 +216,9 @@ fn extent(node: &State, scratched: bool, i: u32, end: bool) -> u64 {
 }
 
 fn gap(node: &State, scratched: bool, count: u64) -> u64 {
+  let all = &Pools(address(pools))
   let first = if scratched then fixed_scratch() else 0
-  let limit = load(u64, address(pools) + (if scratched then 24 else 8))
+  let limit = if scratched then all.scratch_bytes else all.worlds_bytes
   var best = nowhere
   for c in 0..25 {
     let at = max(
@@ -262,33 +277,52 @@ fn present(host: Host, name: [u8]) -> [u8]? {
   return bytes
 }
 
-fn explain(out: ptr, code: Refusals.Why) -> u64 {
-  let w = stack(Texts.Writer)
-  w.to = claim(&[u8], out, 256)
-  Refusals.explain(w = &w, why = code)
-  return w.used
+fn log(host: Host, text: [u8]) { host.log(text = address(text), length = length(text)) }
+
+// What was put in a line.
+fn text_of(w: &Texts.Writer) -> [u8] {
+  let text = w.to[0..w.used] else { return "" }
+  return text
 }
 
-fn add_text(out: ptr, at: u64, words: ptr) -> u64 { return Bytes.append(to = out, at = wrap(u32(at)), text = words) }
-fn add_number(out: ptr, at: u64, n: u64) -> u64 { return wrap(at + Bytes.decimal(to = out + at, value = n)) }
-fn add_hex(out: ptr, at: u64, digest: ptr) -> u64 {
-  Bytes.hex(to = out + at, from = digest, count = 32)
-  return wrap(at + 64)
+// A refusal's sentence, in a world's log.
+fn log_refusal(host: Host, w: &World, why: Refusals.Why) {
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 512])
+  Refusals.explain(w = &line, why = why)
+  log_world(host = host, w = &w, text = text_of(w = &line))
 }
 
-fn log(host: Host, words: ptr) { host.log(text = words, length = Bytes.length(text = words, limit = 512)) }
+// Reports what became of a plan at the tick it was to begin at. Where it was refused, the candidate has the reason.
+fn report_tick(host: Host, w: &World, plan: [u8; 32], good: bool, t: u64) {
+  let outcome = stack(Texts.Writer)
+  outcome.to = stack([u8; 512])
+  Texts.put(w = &outcome, text = if good then "accepted " else "refused ")
+  Texts.put_number(w = &outcome, value = t)
+  if not good {
+    Texts.put(w = &outcome, text = " ")
+    // One line of printable ASCII, at least a byte (INP12).
+    let count = min(w.candidate.reason_length, 256)
+    if count == 0 { Texts.put(w = &outcome, text = "?") }
+    for i in 0..count {
+      let c = w.candidate.reason[i]
+      Texts.put_low(w = &outcome, value = if c >= 32 and c <= 126 then u64(c) else 63, count = 1)
+    }
+  }
+  write_report(host = host, w = &w, plan = plan, outcome = text_of(w = &outcome))
+}
 
-// world <family> <the start of its id>: <words>
-fn log_world(host: Host, w: &World, words: ptr) {
-  let line = stack(512)
-  var at = add_text(out = line, at = 0, words = "world ")
-  let family = length(Identities.family(of = &w.identity))
-  Bytes.copy(to = line + at, from = address(w.identity.family), count = family)
-  at = add_text(out = line, at = wrap(at + family), words = " ")
-  Bytes.hex(to = line + at, from = address(w.id), count = 4)
-  at = add_text(out = line, at = wrap(at + 8), words = ": ")
-  at = add_text(out = line, at = at, words = words)
-  host.log(text = line, length = at)
+// world <family> <the start of its id>: <text>
+fn log_world(host: Host, w: &World, text: [u8]) {
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 1024])
+  Texts.put(w = &line, text = "world ")
+  Texts.put(w = &line, text = Identities.family(of = &w.identity))
+  Texts.put(w = &line, text = " ")
+  Texts.put_hex(w = &line, bytes = w.id[0..4])
+  Texts.put(w = &line, text = ": ")
+  Texts.put(w = &line, text = text)
+  log(host = host, text = text_of(w = &line))
 }
 
 // ---- prepare, on the worker (spec/input.md §6): everything that can fail, before the authority may switch
@@ -321,8 +355,8 @@ fn opened_layout(at: ptr, text: [u8]) -> Refusals.Why {
   return Layouts.open(v = &layout[0], types = types, text = text)
 }
 
-fn fetched(host: Host, name: ptr) -> Refusals.Why {
-  let answer = host.fetch(digest = name)
+fn fetched(host: Host, name: [u8]) -> Refusals.Why {
+  let answer = host.fetch(digest = address(name))
   return if answer == 0 then Refusals.Why.none
       else if answer == 1 then Refusals.Why.unpublished
       else if answer == 2 then Refusals.Why.unverified
@@ -330,38 +364,44 @@ fn fetched(host: Host, name: ptr) -> Refusals.Why {
       else Refusals.Why.network
 }
 
-// A checkpoint, a snapshot or a recording of this machine's own, which no channel is ever asked for: its bytes at view, until released.
-fn saved(host: Host, w: &World, name: ptr, view: ptr, length: ptr) -> Refusals.Why {
-  let answer = host.saved(digest = name, view = view, length = length)
+// A checkpoint, a snapshot or a recording of this machine's own, which no channel is ever asked for: its bytes, until released.
+fn saved(host: Host, w: &World, name: [u8; 32], to: &Texts.Cursor) -> Refusals.Why {
+  let view = stack(8)
+  let count = stack(8)
+  let answer = host.saved(digest = address(name), view = view, length = count)
+  if answer == 0 {
+    to.rest = claim([u8], load(ptr, view), min(load(u64, count), 4294967295))
+    return Refusals.Why.none
+  }
   if answer == 1 or answer == 2 { w.unwhole = 1 }
-  return if answer == 0 then Refusals.Why.none
-      else if answer == 1 then Refusals.Why.unpublished
+  return if answer == 1 then Refusals.Why.unpublished
       else if answer == 2 then Refusals.Why.unverified
       else Refusals.Why.busy
 }
 
 // Why a product that was fetched could not be read a moment later: what is wrong with it now, or another program held it meanwhile.
-fn lost(host: Host, name: ptr) -> Refusals.Why {
-  let code = fetched(host = host, name = name)
-  return if code == Refusals.Why.none then Refusals.Why.busy else code
+fn lost(host: Host, name: [u8]) -> Refusals.Why {
+  let why = fetched(host = host, name = name)
+  return if why == Refusals.Why.none then Refusals.Why.busy else why
 }
 
-// Makes a generation of the plan named, and leaves it made, or gives the refusal with nothing left behind.
-fn prepare(host: Host, node: &State, w: &World, g: &Generation, name: ptr, before: ptr) -> Refusals.Why {
+// Makes a generation of the plan named, beside the one that runs if one does, and leaves it made, or gives the refusal with nothing
+// left behind.
+fn prepare(host: Host, node: &State, w: &World, g: &Generation, name: [u8; 32], before: [Generation]) -> Refusals.Why {
   Bytes.fill(to = address(g), value = 0, count = size(Generation))
-  var code = fetched(host = host, name = name)
-  if code != Refusals.Why.none { return code }
-  let bytes = product(host = host, name = claim([u8], name, 32)) else { return lost(host = host, name = name) }
-  Bytes.copy(to = address(g.plan), from = name, count = 32)
+  var why = fetched(host = host, name = name)
+  if why != Refusals.Why.none { return why }
+  let bytes = product(host = host, name = name) else { return lost(host = host, name = name) }
+  g.plan = name
   g.bytes = u64(address(bytes))
-  code = assemble(host = host, node = &node, w = &w, g = &g, bytes = bytes, before = before)
-  if code == Refusals.Why.none {
+  why = assemble(host = host, node = &node, w = &w, g = &g, bytes = bytes, before = before)
+  if why == Refusals.Why.none {
     if Views.blank(of = w.recording) { saves_room(host = host, node = &node, w = &w, arena_bytes = u64(g.arena)) }
     g.state = GenerationState.made
     return Refusals.Why.none
   }
   release(host = host, node = &node, g = &g)
-  return code
+  return why
 }
 
 // Gives up what a generation holds.
@@ -370,24 +410,23 @@ fn release(host: Host, node: &State, g: &Generation) {
   if g.kit_bytes != 0 {
     let k = claim(&[Kit], kit(g = &g), 1)
     let seats = k[0].plan.seats
-    for i in 0..length(seats) bound 4294967295 {
+    for i in 0..length(seats) bound 65535 {
       if seats[i].view == null { continue }
       let layout = claim(&[Layouts.Layout], seats[i].view, 1)
       host.release(object = address(layout[0].text))
     }
   }
   if g.bytes != 0 { host.release(object = ptr(g.bytes)) }
-  let held = stack(32)
-  store(u64, held, g.kit)
-  store(u64, held + 8, g.kit_bytes)
-  store(u64, held + 16, g.memory)
-  store(u64, held + 24, g.memory_bytes)
+  let kit_at = g.kit
+  let kit_bytes = g.kit_bytes
+  let memory = g.memory
+  let memory_bytes = g.memory_bytes
   Bytes.fill(to = address(g), value = 0, count = size(Generation))
-  vacate(host = host, node = &node, scratched = true, at = load(u64, held), count = load(u64, held + 8))
-  vacate(host = host, node = &node, scratched = false, at = load(u64, held + 16), count = load(u64, held + 24))
+  vacate(host = host, node = &node, scratched = true, at = kit_at, count = kit_bytes)
+  vacate(host = host, node = &node, scratched = false, at = memory, count = memory_bytes)
 }
 
-fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], before: ptr) -> Refusals.Why {
+fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], before: [Generation]) -> Refusals.Why {
   if length(bytes) > 0x1000000 { return Refusals.Why.room }
   // The index, once to learn what it names and again beside room for that.
   let plain = wrap(size(Kit) + Plans.room(length = length(bytes)))
@@ -400,10 +439,9 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
     return Refusals.Why.family
   }
   if first[0].plan.links != 0 { return Refusals.Why.links }
-  let needs = stack(8)
-  code = gathered(host = host, p = &first[0].plan, needs = needs)
+  code = gathered(host = host, k = &first[0])
   if code != Refusals.Why.none { return code }
-  let more = load(u64, needs)
+  let more = first[0].beside
   let first_kit = g.kit
   g.kit_bytes = 0
   vacate(host = host, node = &node, scratched = true, at = first_kit, count = plain)
@@ -420,7 +458,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
   let seats = p.seats
   for i in 0..length(seats) bound 4294967295 {
     let name = Plans.name(p = &p, at = seats[i].layout)
-    let text = product(host = host, name = name) else { return lost(host = host, name = address(name)) }
+    let text = product(host = host, name = name) else { return lost(host = host, name = name) }
     code = opened_layout(at = at, text = text)
     if code != Refusals.Why.none {
       host.release(object = address(text))
@@ -449,7 +487,8 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
     let place = part_of(all = arena(g = &g), block = &blocks[i])
     let key = Plans.text(p = &p, at = blocks[i].key)
     let name = Plans.name(p = &p, at = blocks[i].layout)
-    code = if before == null then filled(host = host, name = name, space = at, block = place, world = w.id, key = key)
+    code = if length(before) == 0
+        then filled(host = host, name = name, space = at, block = place, world = w.id, key = key)
         else filled(host = host, name = name, space = at, block = place, world = "", key = key)
     if code != Refusals.Why.none { return code }
   }
@@ -457,9 +496,10 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
   // What it runs with: the running plan's memory where that will do, else its own (spec/budget.md §3).
   let around = Plans.surroundings(p = &p)
   let second = wrap(u64(g.rate) * most)
-  g.ring = if before == null then 0 else Generation(before).ring
-  if before == null or wrap(around + second) > w.rings[g.ring & 1].bytes {
-    g.ring = if before == null then 0 else (g.ring ^ 1) & 1
+  g.ring = 0
+  if length(before) != 0 { g.ring = before[0].ring }
+  if length(before) == 0 or wrap(around + second) > w.rings[g.ring & 1].bytes {
+    if length(before) != 0 { g.ring = (g.ring ^ 1) & 1 }
     let ring = gap(node = &node, scratched = false, count = wrap(around + second))
     if ring == nowhere { return Refusals.Why.room }
     w.rings[g.ring & 1].memory = ring
@@ -472,11 +512,11 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
   Plans.digests(p = &p, simulated = g.simulation, present = g.schema, arena = g.shape)
   let frame = p.frame
   if length(frame) == 32 { g.frame = frame }
-  if before != null {
+  if length(before) != 0 {
     // An equal arena carries over as it is; any other by the program for it.
-    if g.shape != Generation(before).shape {
-      k[0].program = Plans.program(p = &p, origin = Generation(before).shape) else { return Refusals.Why.unmigrated }
-      if not Programs.reads(program = k[0].program, arena = Generation(before).arena) {
+    if g.shape != before[0].shape {
+      k[0].program = Plans.program(p = &p, origin = before[0].shape) else { return Refusals.Why.unmigrated }
+      if not Programs.reads(program = k[0].program, arena = before[0].arena) {
         return Refusals.Why.migration
       }
     }
@@ -497,43 +537,43 @@ fn kitted(host: Host, node: &State, g: &Generation, count: u64) -> bool {
   return commit(host = host, at = kit(g = &g), count = count)
 }
 
-// Makes everything a plan names present. At needs: the kit's room for its seats' types, the largest block type and one
-// sealed input.
-fn gathered(host: Host, p: &Plans.Plan, needs: ptr) -> Refusals.Why {
+// Makes everything a plan names present, and says how much memory its kit needs beside the index.
+fn gathered(host: Host, k: &Kit) -> Refusals.Why {
+  let p = &k.plan
   var more: u64 = 0
   var largest: u64 = 0
   var input: u64 = 51
   let blocks = p.blocks
-  for i in 0..length(blocks) bound 4294967295 {
+  for i in 0..length(blocks) bound 1048576 {
     let name = Plans.name(p = &p, at = blocks[i].layout)
-    let code = fetched(host = host, name = address(name))
-    if code != Refusals.Why.none { return code }
-    let text = product(host = host, name = name) else { return lost(host = host, name = address(name)) }
+    let why = fetched(host = host, name = name)
+    if why != Refusals.Why.none { return why }
+    let text = product(host = host, name = name) else { return lost(host = host, name = name) }
     largest = max(largest, Layouts.room(length = length(text)))
     host.release(object = address(text))
   }
   let seats = p.seats
-  for i in 0..length(seats) bound 4294967295 {
+  for i in 0..length(seats) bound 65535 {
     let name = Plans.name(p = &p, at = seats[i].layout)
-    let code = fetched(host = host, name = address(name))
-    if code != Refusals.Why.none { return code }
-    let text = product(host = host, name = name) else { return lost(host = host, name = address(name)) }
+    let why = fetched(host = host, name = name)
+    if why != Refusals.Why.none { return why }
+    let text = product(host = host, name = name) else { return lost(host = host, name = name) }
     more = wrap(more + (wrap(Layouts.room(length = length(text)) + 7) & ~7))
     if length(text) >= 16 { input = wrap(input + 4 + u64(load(u32, text[12..]))) }
     host.release(object = address(text))
   }
   let codes = p.codes
-  for i in 0..length(codes) bound 4294967295 {
-    let code = fetched(host = host, name = address(Plans.name(p = &p, at = codes[i].image)))
-    if code != Refusals.Why.none { return code }
+  for i in 0..length(codes) bound 1048576 {
+    let why = fetched(host = host, name = Plans.name(p = &p, at = codes[i].image))
+    if why != Refusals.Why.none { return why }
   }
-  store(u64, needs, wrap(more + (wrap(largest + 7) & ~7) + (wrap(input + 7) & ~7)))
+  k.beside = wrap(more + (wrap(largest + 7) & ~7) + (wrap(input + 7) & ~7))
   return Refusals.Why.none
 }
 
 // A block's default image, whose size has to be its layout's. Where there is no world, its streams wait for a migration.
 fn filled(host: Host, name: [u8], space: ptr, block: &[u8], world: [u8], key: [u8]) -> Refusals.Why {
-  let text = product(host = host, name = name) else { return lost(host = host, name = address(name)) }
+  let text = product(host = host, name = name) else { return lost(host = host, name = name) }
   let layout = claim(&[Layouts.Layout], space, 1)
   var code = opened_layout(at = space, text = text)
   if code == Refusals.Why.none and u64(layout[0].bytes) != length(block) { code = Refusals.Why.block }
@@ -552,10 +592,10 @@ fn mapped(host: Host, g: &Generation, p: &Plans.Plan) -> Refusals.Why {
     // Every image was whole as the plan was gathered: which is not now, or was held as the stub read it.
     let codes = p.codes
     for i in 0..length(codes) bound 4294967295 {
-      let code = fetched(host = host, name = address(Plans.name(p = &p, at = codes[i].image)))
+      let code = fetched(host = host, name = Plans.name(p = &p, at = codes[i].image))
       if code != Refusals.Why.none { return code }
     }
-    return lost(host = host, name = address(g.plan))
+    return lost(host = host, name = g.plan)
   }
   if refused != 0 {
     return if refused < 100 then Refusals.Why(wrap(5000 + refused))
@@ -665,7 +705,7 @@ fn start_keeping(host: Host, node: &State, w: &World, resumed: bool) {
     log_world(
       host = host,
       w = &w,
-      words = "its seats are not recorded: it resumes after a checkpoint, and a recording starts at tick 1",
+      text = "its seats are not recorded: it resumes after a checkpoint, and a recording starts at tick 1",
     )
     return
   }
@@ -675,7 +715,7 @@ fn start_keeping(host: Host, node: &State, w: &World, resumed: bool) {
   let last = wrap(from + kept_most + 4095) & ~4095
   // The pages it shares with a neighbour are there already, and the OS gives the others zeroed.
   if at == nowhere or host.commit(pages = ptr(first), bytes = wrap(last - first)) != 0 {
-    log_world(host = host, w = &w, words = "its seats are not recorded: the worlds pool has no room for a recording")
+    log_world(host = host, w = &w, text = "its seats are not recorded: the worlds pool has no room for a recording")
     return
   }
   w.kept.memory = at
@@ -687,17 +727,19 @@ fn start_keeping(host: Host, node: &State, w: &World, resumed: bool) {
 // The node ends: the recording goes to the store, and the log says its name, for 'puck run --play'.
 fn keep_recording(host: Host, w: &World) {
   if w.kept.ticks == 0 { return }
-  let line = stack(256)
-  let name = stack(32)
-  if host.store(bytes = world_memory(offset = w.kept.memory), length = w.kept.length, digest = name) != 0 {
-    log_world(host = host, w = &w, words = "its recording could not be stored")
+  let name = stack([u8; 32])
+  if host.store(bytes = world_memory(offset = w.kept.memory), length = w.kept.length, digest = address(name)) != 0 {
+    log_world(host = host, w = &w, text = "its recording could not be stored")
     return
   }
-  var at = add_number(out = line, at = add_text(out = line, at = 0, words = "recorded "), n = w.kept.ticks)
-  at = add_hex(out = line, at = add_text(out = line, at = at, words = " ticks as "), digest = name)
-  if w.kept.full != 0 { at = add_text(out = line, at = at, words = ", as many as a recording holds") }
-  store(u8, line + at, 0)
-  log_world(host = host, w = &w, words = line)
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 256])
+  Texts.put(w = &line, text = "recorded ")
+  Texts.put_number(w = &line, value = w.kept.ticks)
+  Texts.put(w = &line, text = " ticks as ")
+  Texts.put_hex(w = &line, bytes = name)
+  if w.kept.full != 0 { Texts.put(w = &line, text = ", as many as a recording holds") }
+  log_world(host = host, w = &w, text = text_of(w = &line))
 }
 
 // Steps 2 to 6: prev, input, schedule, hashes and the present slot. flags 1 says the slot's previous half stands.
@@ -736,7 +778,7 @@ fn advance(host: Host, node: &State, w: &World) {
   if play != 0 and w.played >= play {
     w.state = WorldState.dormant
     ring_worker(host = host, node = &node)
-    log_world(host = host, w = &w, words = "its recording is played, and it is dormant")
+    log_world(host = host, w = &w, text = "its recording is played, and it is dormant")
     return
   }
   let t = wrap(w.tick + 1)
@@ -774,22 +816,22 @@ fn advance(host: Host, node: &State, w: &World) {
 // the one way out of a node that a run on a machine has. world <family> <id>: tick <t> chain <hex> state <hex>
 fn published(host: Host, node: &State, w: &World, t: u64) {
   if length(tape(w = &w, node = &node)) == 0 { return }
-  let line = stack(256)
-  var at = add_text(out = line, at = 0, words = "tick ")
-  at = add_number(out = line, at = at, n = t)
-  at = add_text(out = line, at = at, words = " chain ")
-  Bytes.hex(to = line + at, from = address(w.chain), count = 32)
-  at = add_text(out = line, at = wrap(at + 64), words = " state ")
-  Bytes.hex(to = line + at, from = address(w.hash), count = 16)
-  store(u8, line + min(wrap(at + 32), 255), 0)
-  log_world(host = host, w = &w, words = line)
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 256])
+  Texts.put(w = &line, text = "tick ")
+  Texts.put_number(w = &line, value = t)
+  Texts.put(w = &line, text = " chain ")
+  Texts.put_hex(w = &line, bytes = w.chain)
+  Texts.put(w = &line, text = " state ")
+  Texts.put_hex(w = &line, bytes = w.hash)
+  log_world(host = host, w = &w, text = text_of(w = &line))
 }
 
 // A world whose seats give what its plan cannot take stops before the tick, with its state as it was.
 fn halt(host: Host, node: &State, w: &World) {
   w.state = WorldState.dormant
   ring_worker(host = host, node = &node)
-  log_world(host = host, w = &w, words = "its seats' commands do not fit its plan, and it is dormant")
+  log_world(host = host, w = &w, text = "its seats' commands do not fit its plan, and it is dormant")
 }
 
 // The switch tick (step 1): the next plan's arena is made from the running one's, which is never written, so a refusal
@@ -881,10 +923,8 @@ fn turn(host: Host, node: &State, w: &World, now: u64, quit: ptr) -> u64 {
   if w.state == WorldState.preparing and w.candidate.state == CandidateState.ready {
     activate(host = host, node = &node, w = &w, now = now)
   }
-  // An offer for the very first tick is part of startup. Give the worker its turn before advancing.
-  if w.tick == w.resumed and w.scheduled != 0 and w.offer.at == wrap(w.resumed + 1) { return never }
   for i in 0..8 {
-    if w.state != WorldState.active { return never }
+    if w.state != WorldState.active or waits(node = &node, w = &w) { return never }
     let next = due(w = &w, g = &w.generations[min(w.current, 2)])
     if next > now { return next }
     // A stop or quit during the previous tick ends this batch, even if more ticks or worlds are due.
@@ -897,6 +937,14 @@ fn turn(host: Host, node: &State, w: &World, now: u64, quit: ptr) -> u64 {
     paced(w = &w, g = &w.generations[min(w.current, 2)], at = now, t = w.tick)
   }
   return next
+}
+
+// Whether the next tick has a scheduled switch that the worker has not answered yet, and the world waits for it. One with its first tick is part
+// of the start. A recording waits at any tick: it has no clock to keep, and under the old plan it would give other states than it has.
+fn waits(node: &State, w: &World) -> bool {
+  return w.scheduled != 0
+      and w.offer.at == wrap(w.tick + 1)
+      and (w.tick == w.resumed or length(tape(w = &w, node = &node)) != 0)
 }
 
 // A prepared first plan begins: the worker left the world at genesis.
@@ -927,34 +975,24 @@ fn ring_ticks(host: Host, node: &State) {
 
 fn collect(host: Host, node: &State, w: &World) {
   if w.state == WorldState.none { return }
+  let g = &w.generations[min(w.candidate.generation, 2)]
   // Dormancy hands back even a ready candidate: there will be no switch tick.
   if w.candidate.state == CandidateState.missed
       or (w.state == WorldState.dormant and w.candidate.state == CandidateState.ready) {
-    let j = min(w.candidate.generation, 2)
     refuse_prepare(
       host = host,
       w = &w,
-      plan = address(w.generations[j].plan),
-      code = if w.candidate.state == CandidateState.missed then Refusals.Why.missed else Refusals.Why.dormant,
+      plan = g.plan,
+      why = if w.candidate.state == CandidateState.missed then Refusals.Why.missed else Refusals.Why.dormant,
     )
-    discard(host = host, node = &node, w = &w, g = &w.generations[j])
+    discard(host = host, node = &node, w = &w, g = &g)
     w.candidate.state = CandidateState.none
   } else if u32(w.candidate.state) >= u32(CandidateState.switched) {
     // switched, or refused at its tick: read once, since the tick thread may set it now
-    let j = min(w.candidate.generation, 2)
     let good = w.candidate.state == CandidateState.switched
     if good { w.accepted = w.candidate.at }
-    write_report(
-      host = host,
-      w = &w,
-      plan = address(w.generations[j].plan),
-      good = good,
-      ticked = true,
-      t = w.candidate.at,
-      reason = address(w.candidate.reason),
-      count = u64(w.candidate.reason_length),
-    )
-    if not good { discard(host = host, node = &node, w = &w, g = &w.generations[j]) }
+    report_tick(host = host, w = &w, plan = g.plan, good = good, t = w.candidate.at)
+    if not good { discard(host = host, node = &node, w = &w, g = &g) }
     w.candidate.state = CandidateState.none
   }
   for k in 0..3 {
@@ -969,10 +1007,9 @@ fn admit(host: Host, node: &State, w: &World, i: u32) {
   if w.state == WorldState.preparing {
     first_plan(host = host, node = &node, w = &w, i = i)
   } else if w.scheduled != 0 {
-    let first = w.offer.at == wrap(w.resumed + 1)
     if not consider(host = host, node = &node, w = &w) { return }
     queue_boot(w = &w, i = i, remaining = wrap(w.scheduled - 1))
-    if first { ring_ticks(host = host, node = &node) }
+    ring_ticks(host = host, node = &node)      // its world may wait for this (waits)
     if w.scheduled != 0 and w.candidate.state == CandidateState.none { ring_worker(host = host, node = &node) }
   } else if w.offer.asked != w.offer.taken {
     if consider(host = host, node = &node, w = &w) { w.offer.taken = w.offer.asked }
@@ -982,7 +1019,7 @@ fn admit(host: Host, node: &State, w: &World, i: u32) {
 // The worker owns the offer slot until the last scheduled request has gone through the usual prepare path.
 fn queue_boot(w: &World, i: u32, remaining: u32) {
   if remaining != 0 {
-    let boot = &Boots.Boot(load(ptr, address(pools) + 56))
+    let boot = &Boots.Boot(Pools(address(pools)).boot)
     let entry = &Boots.entries(boot = &boot)[i] else { return }
     let next = &Boots.switches_of(boot = &boot, entry = &entry)[wrap(entry.switches - remaining)] else { return }
     w.offer.plan = next.plan
@@ -995,88 +1032,78 @@ fn queue_boot(w: &World, i: u32, remaining: u32) {
 // True once the offer has an outcome or a ready candidate. A frame leaving may let a waiting offer proceed.
 fn consider(host: Host, node: &State, w: &World) -> bool {
   let running = min(w.current, 2)
-  let plan = address(w.offer.plan)
-  if w.scheduled == 0 and Bytes.equal(a = plan, b = address(w.generations[running].plan), count = 32) {
+  if w.scheduled == 0 and w.offer.plan == w.generations[running].plan {
     // A release may change another world alone. Report this plan's original activation without sealing a switch.
     if w.offer.release != w.release {
       w.release = w.offer.release
-      write_report(
-        host = host,
-        w = &w,
-        plan = plan,
-        good = true,
-        ticked = true,
-        t = w.accepted,
-        reason = null,
-        count = 0,
-      )
+      report_tick(host = host, w = &w, plan = w.offer.plan, good = true, t = w.accepted)
     }
     return true
   }
   w.release = w.offer.release
   let busy = w.reserved != 0 or crowded(node = &node)
-  if w.scheduled != 0 and (w.tick >= w.offer.at or (busy and w.offer.at == wrap(w.resumed + 1))) {
-    refuse_prepare(host = host, w = &w, plan = plan, code = Refusals.Why.missed)
+  let late = w.tick >= w.offer.at
+      or (busy and w.offer.at == wrap(w.resumed + 1) and length(tape(w = &w, node = &node)) == 0)
+  if w.scheduled != 0 and late {
+    refuse_prepare(host = host, w = &w, plan = w.offer.plan, why = Refusals.Why.missed)
     return true
   }
   if w.state == WorldState.dormant {
-    refuse_prepare(host = host, w = &w, plan = plan, code = Refusals.Why.dormant)
+    refuse_prepare(host = host, w = &w, plan = w.offer.plan, why = Refusals.Why.dormant)
     return true
   }
   if busy { return false }
   for k in 0..3 {
     if w.generations[k].state == GenerationState.free {
-      next_plan(
-        host = host,
-        node = &node,
-        w = &w,
-        g = &w.generations[k],
-        k = k,
-        before = address(w.generations[running]),
-      )
+      next_plan(host = host, node = &node, w = &w, k = k, running = running)
       return true
     }
   }
   return false
 }
 
-fn refuse_prepare(host: Host, w: &World, plan: ptr, code: Refusals.Why) {
-  let reason = stack(256)
-  write_report(
-    host = host,
-    w = &w,
-    plan = plan,
-    good = false,
-    ticked = false,
-    t = 0,
-    reason = reason,
-    count = explain(out = reason, code = code),
-  )
+// Reports that a plan was not prepared, and why.
+fn refuse_prepare(host: Host, w: &World, plan: [u8; 32], why: Refusals.Why) {
+  let outcome = stack(Texts.Writer)
+  outcome.to = stack([u8; 512])
+  Texts.put(w = &outcome, text = "refused prepare ")
+  Refusals.explain(w = &outcome, why = why)
+  write_report(host = host, w = &w, plan = plan, outcome = text_of(w = &outcome))
 }
 
 // All ready switches can take effect in one turn. Count their claims before the tick thread can commit any of them.
 fn crowded(node: &State) -> bool {
   var retiring: u32 = 0
   for i in 0..worlds_most { if node.worlds[i].reserved != 0 { retiring = wrap(retiring + 1) } }
-  return retiring >= load(u32, address(pools) + 32)
+  return retiring >= Pools(address(pools)).retiring
 }
 
 // A world from the boot record: its first plan, then its recording, then its checkpoint's tick, or genesis (tick 0) for a world that has none.
 // One whose newer checkpoint does not restore goes on from the older, and one with neither does not start: nothing here begins a world again
 // that a player has played (spec/input.md §4, Resume).
 fn first_plan(host: Host, node: &State, w: &World, i: u32) {
-  let entry = &Boots.entries(boot = &Boots.Boot(load(ptr, address(pools) + 56)))[i] else { return }
+  let entry = &Boots.entries(boot = &Boots.Boot(Pools(address(pools)).boot))[i] else { return }
   let resumes = not Views.blank(of = entry.newer)
-  let checkpoint = if w.older == 0 then address(entry.newer) else address(entry.older)
+  let checkpoint = stack([u8; 32])
+  checkpoint = entry.newer
+  if w.older != 0 { checkpoint = entry.older }
   w.unwhole = 0
-  let code = started(host = host, node = &node, w = &w, i = i, checkpoint = if resumes then checkpoint else null)
-  if code == Refusals.Why.none {
+  let why = started(
+    host = host,
+    node = &node,
+    w = &w,
+    entry = &entry,
+    i = i,
+    resumes = resumes,
+    checkpoint = checkpoint,
+  )
+  if why == Refusals.Why.none {
     w.until = 0
     return
   }
   // A held file, and for a checkpoint a machine without the network or the room its plan needs now, say nothing of the world: ask again.
-  let passing = code == Refusals.Why.busy
-      or (resumes and (code == Refusals.Why.network or code == Refusals.Why.room or code == Refusals.Why.pages))
+  let passing = why == Refusals.Why.busy
+      or (resumes and (why == Refusals.Why.network or why == Refusals.Why.room or why == Refusals.Why.pages))
   let now = host.now_ns()
   if passing and (w.until == 0 or now < w.until) {
     if w.until == 0 {
@@ -1085,9 +1112,9 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
         host = host,
         w = &w,
         before = if resumes then "checkpoint " else "plan ",
-        name = if resumes then checkpoint else address(w.offer.plan),
+        name = if resumes then checkpoint[0..] else w.offer.plan[0..],
         between = " cannot be had now: ",
-        code = code,
+        why = why,
         after = "; waiting up to 15 seconds for it",
       )
     }
@@ -1096,17 +1123,7 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
   w.until = 0
   if w.unwhole == 0 { w.refused = 1 }
   if not resumes {
-    let reason = stack(256)
-    write_report(
-      host = host,
-      w = &w,
-      plan = address(w.offer.plan),
-      good = false,
-      ticked = false,
-      t = 0,
-      reason = reason,
-      count = explain(out = reason, code = code),
-    )
+    refuse_prepare(host = host, w = &w, plan = w.offer.plan, why = why)
   } else if passing {
     say_start(
       host = host,
@@ -1114,7 +1131,7 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
       before = "does not start, and its checkpoints stay: checkpoint ",
       name = checkpoint,
       between = " cannot be had now: ",
-      code = code,
+      why = why,
       after = "",
     )
   } else if w.older == 0 and not Views.blank(of = entry.older) {
@@ -1124,7 +1141,7 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
       before = "checkpoint ",
       name = checkpoint,
       between = " does not restore: ",
-      code = code,
+      why = why,
       after = "; it goes on from the one before, and what was played after that is lost",
     )
     w.older = 1
@@ -1137,13 +1154,13 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
       before = "checkpoint ",
       name = checkpoint,
       between = " does not restore: ",
-      code = code,
+      why = why,
       after = "; it has no other, so it does not start",
     )
     log_world(
       host = host,
       w = &w,
-      words = "the game keeps its place: put the folder saves back from a copy, and it goes on",
+      text = "the game keeps its place: put the folder saves back from a copy, and it goes on",
     )
     w.lost = if w.refused == 0 then 1 else 0
   }
@@ -1152,74 +1169,67 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
 }
 
 // <before><name><between><the refusal><after>, in a world's log.
-fn say_start(host: Host, w: &World, before: ptr, name: ptr, between: ptr, code: Refusals.Why, after: ptr) {
-  let line = stack(1024)
-  var at = add_text(
-    out = line,
-    at = add_hex(out = line, at = add_text(out = line, at = 0, words = before), digest = name),
-    words = between,
-  )
-  at = wrap(at + explain(out = line + at, code = code))
-  at = add_text(out = line, at = at, words = after)
-  store(u8, line + min(at, 400), 0)      // log_world's line has room for it
-  log_world(host = host, w = &w, words = line)
+fn say_start(host: Host, w: &World, before: [u8], name: [u8], between: [u8], why: Refusals.Why, after: [u8]) {
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 1024])
+  Texts.put(w = &line, text = before)
+  Texts.put_hex(w = &line, bytes = name)
+  Texts.put(w = &line, text = between)
+  Refusals.explain(w = &line, why = why)
+  Texts.put(w = &line, text = after)
+  log_world(host = host, w = &w, text = text_of(w = &line))
 }
 
 // Makes a boot world's first generation, from the boot record's plan at genesis or from a checkpoint's plan, snapshot,
 // chain and tick (spec/input.md §4), and hands it to the tick thread; or gives the refusal with nothing left behind.
-fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> Refusals.Why {
-  let boot = &Boots.Boot(load(ptr, address(pools) + 56))
-  let entry = &Boots.entries(boot = &boot)[i] else { return Refusals.Why.checkpoint }
+fn started(
+  host: Host,
+  node: &State,
+  w: &World,
+  entry: &Boots.Entry,
+  i: u32,
+  resumes: bool,
+  checkpoint: [u8; 32],
+) -> Refusals.Why {
+  let boot = &Boots.Boot(Pools(address(pools)).boot)
   let held = stack(Identities.Checkpoint)
-  let name = stack(32)
-  Bytes.copy(to = name, from = address(w.offer.plan), count = 32)
-  if checkpoint != null {
+  let name = stack([u8; 32])
+  name = w.offer.plan
+  if resumes {
     let opened = opened_checkpoint(host = host, w = &w, checkpoint = checkpoint, held = &held)
     if opened != Refusals.Why.none { return opened }
-    Bytes.copy(to = name, from = address(held.plan), count = 32)
+    name = held.plan
   }
-  let g = address(w.generations[0])
-  var code = prepare(host = host, node = &node, w = &w, g = &Generation(g), name = name, before = null)
-  let k = claim(&[Kit], kit(g = &Generation(g)), 1)
+  let g = &w.generations[0]
+  var why = prepare(host = host, node = &node, w = &w, g = &g, name = name, before = w.generations[0..0])
+  let k = claim(&[Kit], kit(g = &g), 1)
   let lives = claim(&[Live], live(w = &w, node = &node), 1)
-  if code == Refusals.Why.none and not Bytes.blank(from = address(w.recording), count = 32) {
-    let view = stack(8)
-    let count = stack(8)
-    code = saved(host = host, w = &w, name = address(w.recording), view = view, length = count)
-    if code == Refusals.Why.none {
-      lives[0].tape = claim([u8], load(ptr, view), min(load(u64, count), 4294967295))
-      code = Inputs.recorded(tape = lives[0].tape, world = w.id, p = &k[0].plan)
+  let played = not Views.blank(of = w.recording)
+  if why == Refusals.Why.none and played {
+    let opened = stack(Texts.Cursor)
+    why = saved(host = host, w = &w, name = w.recording, to = &opened)
+    if why == Refusals.Why.none {
+      lives[0].tape = opened.rest
+      why = Inputs.recorded(tape = opened.rest, world = w.id, p = &k[0].plan)
     }
   }
-  if code == Refusals.Why.none and checkpoint != null {
-    code = restored(host = host, w = &w, g = &Generation(g), held = &held)
-  }
-  if code != Refusals.Why.none {
-    if Generation(g).state != GenerationState.free {
-      release(host = host, node = &node, g = &Generation(g))
-    }
+  if why == Refusals.Why.none and resumes { why = restored(host = host, w = &w, g = &g, held = &held) }
+  if why != Refusals.Why.none {
+    if g.state != GenerationState.free { release(host = host, node = &node, g = &g) }
     if length(lives[0].tape) != 0 {
       host.release(object = address(lives[0].tape))
       lives[0].tape = ""
     }
     drop_ring(host = host, node = &node, r = &w.rings[0])
-    return code
+    return why
   }
-  let t = if checkpoint == null then 0 else held.tick
-  w.resumed = t
-  if checkpoint == null {
-    Bytes.fill(to = address(w.from), value = 0, count = 32)
-  } else {
-    Bytes.copy(to = address(w.from), from = checkpoint, count = 32)
-  }
+  let t = if resumes then held.tick else 0
   w.played = Inputs.first
-  if checkpoint == null {
-    w.tick = 0
-    chain_first(w = &w, g = &Generation(g))
-    hash_state(w = &w, g = &Generation(g), t = 0, out = w.hash)
-  } else {
+  w.resumed = t
+  w.tick = t
+  if resumes {
+    w.from = checkpoint
     w.epoch = held.epoch
-    w.tick = t
     w.chain = held.chain
     w.hash = held.state
     // A replay goes on with the recording's tick after the checkpoint's.
@@ -1229,11 +1239,13 @@ fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> Refu
       if length(record) == 0 { break }
       w.played = wrap(w.played + length(Inputs.commands(tape = record)) + Inputs.around)
     }
+  } else {
+    Views.clear(of = w.from)
+    chain_first(w = &w, g = &g)
+    hash_state(w = &w, g = &g, t = 0, out = w.hash)
   }
-  settle(w = &w, r = &w.rings[0], g = &Generation(g), fresh = true)
-  if Views.blank(of = w.recording) and Boots.record(boot = &boot) {
-    start_keeping(host = host, node = &node, w = &w, resumed = checkpoint != null)
-  }
+  settle(w = &w, r = &w.rings[0], g = &g, fresh = true)
+  if not played and Boots.record(boot = &boot) { start_keeping(host = host, node = &node, w = &w, resumed = resumes) }
   mark(m = &w.marks[t & 63], w = &w, t = t)
   // The scheduled switches still ahead of it.
   let switches = Boots.switches_of(boot = &boot, entry = &entry)
@@ -1243,19 +1255,19 @@ fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> Refu
   }
   queue_boot(w = &w, i = i, remaining = ahead)
   // A world of devices whose release now names another plan than its checkpoint's switches to it as the channel's offer would.
-  if checkpoint != null
-      and Views.blank(of = w.recording)
-      and not Bytes.equal(a = address(w.offer.plan), b = name, count = 32) {
+  if resumes and not played and w.offer.plan != name {
     w.offer.release = boot.manifest
     w.offer.at = wrap(t + 1)
     w.offer.asked = wrap(w.offer.taken + 1)
   }
-  if checkpoint != null {
-    let line = stack(256)
-    var at = add_number(out = line, at = add_text(out = line, at = 0, words = "resumes after tick "), n = t)
-    at = add_hex(out = line, at = add_text(out = line, at = at, words = " from checkpoint "), digest = checkpoint)
-    store(u8, line + at, 0)
-    log_world(host = host, w = &w, words = line)
+  if resumes {
+    let line = stack(Texts.Writer)
+    line.to = stack([u8; 256])
+    Texts.put(w = &line, text = "resumes after tick ")
+    Texts.put_number(w = &line, value = t)
+    Texts.put(w = &line, text = " from checkpoint ")
+    Texts.put_hex(w = &line, bytes = checkpoint)
+    log_world(host = host, w = &w, text = text_of(w = &line))
   }
   w.candidate.generation = 0
   w.candidate.reason_length = 0
@@ -1264,14 +1276,13 @@ fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> Refu
   return Refusals.Why.none
 }
 
-// A checkpoint (spec/input.md §4) of this world, whole, into held. 0, or the refusal.
-fn opened_checkpoint(host: Host, w: &World, checkpoint: ptr, held: &Identities.Checkpoint) -> Refusals.Why {
-  let view = stack(8)
-  let count = stack(8)
-  let code = saved(host = host, w = &w, name = checkpoint, view = view, length = count)
-  if code != Refusals.Why.none { return code }
-  let bytes = load(ptr, view)
-  let whole = Identities.is_checkpoint(bytes = claim([u8], bytes, min(load(u64, count), 4294967295)), id = w.id)
+// A checkpoint (spec/input.md §4) of this world, whole, into `held`.
+fn opened_checkpoint(host: Host, w: &World, checkpoint: [u8; 32], held: &Identities.Checkpoint) -> Refusals.Why {
+  let opened = stack(Texts.Cursor)
+  let why = saved(host = host, w = &w, name = checkpoint, to = &opened)
+  if why != Refusals.Why.none { return why }
+  let bytes = address(opened.rest)
+  let whole = Identities.is_checkpoint(bytes = opened.rest, id = w.id)
   if whole { held = Identities.Checkpoint(bytes) }
   host.release(object = bytes)
   return if whole then Refusals.Why.none else Refusals.Why.checkpoint
@@ -1280,14 +1291,11 @@ fn opened_checkpoint(host: Host, w: &World, checkpoint: ptr, held: &Identities.C
 // The checkpoint's snapshot in the generation's arena, checked against its layouts (spec/layout.md §8, LAY10) and giving
 // the checkpoint's state hash.
 fn restored(host: Host, w: &World, g: &Generation, held: &Identities.Checkpoint) -> Refusals.Why {
-  let view = stack(8)
-  let count = stack(8)
-  let code = saved(host = host, w = &w, name = address(held.snapshot), view = view, length = count)
-  if code != Refusals.Why.none { return code }
-  let bytes = claim([u8], load(ptr, view), min(load(u64, count), 4294967295))
-  // One saved as the world played has a header before the arena: a tag, the WorldId and the tick.
   let r = stack(Texts.Cursor)
-  r.rest = bytes
+  let why = saved(host = host, w = &w, name = held.snapshot, to = &r)
+  if why != Refusals.Why.none { return why }
+  let bytes = r.rest
+  // One saved as the world played has a header before the arena: a tag, the WorldId and the tick.
   var image = bytes
   if Texts.follows(r = &r, start = "puck.save.v1\0") and Texts.follows(r = &r, start = w.id) {
     let rest = r.rest
@@ -1303,10 +1311,10 @@ fn restored(host: Host, w: &World, g: &Generation, held: &Identities.Checkpoint)
   let layout = claim(&[Layouts.Layout], k[0].space, 1)
   let blocks = p.blocks
   var covered: u64 = 0
-  for i in 0..length(blocks) bound 4294967295 {
+  for i in 0..length(blocks) bound 1048576 {
     let between = state[covered..blocks[i].offset] else { return Refusals.Why.restored }
     let name = Plans.name(p = &p, at = blocks[i].layout)
-    let text = product(host = host, name = name) else { return lost(host = host, name = address(name)) }
+    let text = product(host = host, name = name) else { return lost(host = host, name = name) }
     var opened = opened_layout(at = k[0].space, text = text)
     covered = u64(blocks[i].offset) + u64(blocks[i].bytes)
     if opened == Refusals.Why.none
@@ -1324,15 +1332,17 @@ fn restored(host: Host, w: &World, g: &Generation, held: &Identities.Checkpoint)
   return if hash == held.state then Refusals.Why.none else Refusals.Why.snapshot
 }
 
-// A plan from the channel or boot record, made ready beside the running one.
-fn next_plan(host: Host, node: &State, w: &World, g: &Generation, k: u32, before: ptr) {
-  let name = stack(32)
-  Bytes.copy(to = name, from = address(w.offer.plan), count = 32)
-  let code = prepare(host = host, node = &node, w = &w, g = &g, name = name, before = before)
-  if code != Refusals.Why.none {
-    refuse_prepare(host = host, w = &w, plan = name, code = code)
-    let spare = (Generation(before).ring ^ 1) & 1
-    drop_ring(host = host, node = &node, r = &w.rings[spare])
+// A plan from the channel or boot record, made ready in generation `k` beside the running one.
+fn next_plan(host: Host, node: &State, w: &World, k: u32, running: u32) {
+  let g = &w.generations[min(k, 2)]
+  let j = min(running, 2)
+  let before = &w.generations[j]
+  let name = stack([u8; 32])
+  name = w.offer.plan
+  let why = prepare(host = host, node = &node, w = &w, g = &g, name = name, before = w.generations[j..])
+  if why != Refusals.Why.none {
+    refuse_prepare(host = host, w = &w, plan = name, why = why)
+    drop_ring(host = host, node = &node, r = &w.rings[(before.ring ^ 1) & 1])
     return
   }
   w.reserved = 1
@@ -1340,14 +1350,14 @@ fn next_plan(host: Host, node: &State, w: &World, g: &Generation, k: u32, before
   var failure = Refusals.Why.none
   if w.scheduled != 0 and w.tick >= w.offer.at {
     failure = Refusals.Why.missed
-  } else if not acknowledge(host = host, w = &w, g = &g, before = address(Generation(before).plan)) {
+  } else if not acknowledge(host = host, w = &w, g = &g, before = before.plan) {
     failure = Refusals.Why.unacknowledged
   } else if w.scheduled != 0 and w.tick >= w.offer.at {
     failure = Refusals.Why.missed
   }
   if failure != Refusals.Why.none {
     discard(host = host, node = &node, w = &w, g = &g)
-    refuse_prepare(host = host, w = &w, plan = name, code = failure)
+    refuse_prepare(host = host, w = &w, plan = name, why = failure)
     return
   }
   w.candidate.generation = k
@@ -1381,85 +1391,65 @@ fn discard(host: Host, node: &State, w: &World, g: &Generation) {
 
 // The acknowledgement (spec/input.md §6): this node is its world's whole set, so it answers itself. The body is kept in the
 // store; its signature waits for a key the node can sign with.
-fn acknowledge(host: Host, w: &World, g: &Generation, before: ptr) -> bool {
-  let body = stack(192)
-  Bytes.copy(to = body, from = "puck.prepare.v1", count = 16)
-  Bytes.copy(to = body + 16, from = address(w.id), count = 32)
-  store(u32, body + 48, w.epoch)
-  Bytes.copy(to = body + 84, from = before, count = 32)
-  Bytes.copy(to = body + 116, from = address(g.plan), count = 32)
-  store(u32, body + 148, 1)
-  return host.store(bytes = body, length = 154, digest = address(w.prepared)) == 0
+fn acknowledge(host: Host, w: &World, g: &Generation, before: [u8; 32]) -> bool {
+  let bytes = stack([u8; 154])
+  let body = stack(Texts.Writer)
+  body.to = bytes
+  Texts.put(w = &body, text = "puck.prepare.v1\0")
+  Texts.put(w = &body, text = w.id)
+  Texts.put_low(w = &body, value = u64(w.epoch), count = 4)
+  body.used = 84       // a node without a key has zeros for its name
+  Texts.put(w = &body, text = before)
+  Texts.put(w = &body, text = g.plan)
+  Texts.put_low(w = &body, value = 1, count = 4)
+  return host.store(bytes = address(bytes), length = length(bytes), digest = address(w.prepared)) == 0
 }
 
-// The report of a release (spec/input.md §6), kept in the store for the channel to post, and a line in the log. Its signature
+// The report of a release (spec/input.md §6), kept in the store for the channel to post, and its outcome in the log. Its signature
 // line waits for the node's key too.
-fn write_report(host: Host, w: &World, plan: ptr, good: bool, ticked: bool, t: u64, reason: ptr, count: u64) {
-  let text = stack(1024)
-  let nobody = stack(32)
-  var at = add_hex(
-    out = text,
-    at = add_text(out = text, at = 0, words = "puck-report 1\nworld "),
-    digest = address(w.id),
-  )
-  at = add_hex(out = text, at = add_text(out = text, at = at, words = "\nnode "), digest = nobody)
-  at = add_number(out = text, at = add_text(out = text, at = at, words = "\nepoch "), n = u64(w.epoch))
-  at = add_hex(out = text, at = add_text(out = text, at = at, words = "\nrelease "), digest = address(w.release))
-  at = add_hex(out = text, at = add_text(out = text, at = at, words = "\nplan "), digest = plan)
-  at = add_text(out = text, at = at, words = "\noutcome ")
-  let outcome = at
-  at = add_text(out = text, at = at, words = if good then "accepted " else "refused ")
-  if ticked {
-    at = add_number(out = text, at = at, n = t)
-  } else {
-    at = add_text(out = text, at = at, words = "prepare")
-  }
-  if not good {
-    at = add_text(out = text, at = at, words = " ")
-    // One line of printable ASCII, at least a byte (INP12).
-    for i in 0..max(min(count, 256), 1) bound 256 {
-      let c = if i < count then load(u8, reason + i) else 63
-      store(u8, text + at + i, if c >= 32 and c <= 126 then c else 63)
-    }
-    at = wrap(at + max(min(count, 256), 1))
-  }
-  let end = add_text(out = text, at = at, words = "\n")
-  let failed = host.store(bytes = text, length = end, digest = address(w.report))
+fn write_report(host: Host, w: &World, plan: [u8; 32], outcome: [u8]) {
+  let report = stack(Texts.Writer)
+  report.to = stack([u8; 1024])
+  Texts.put(w = &report, text = "puck-report 1\nworld ")
+  Texts.put_hex(w = &report, bytes = w.id)
+  Texts.put(w = &report, text = "\nnode ")
+  Texts.put_hex(w = &report, bytes = stack([u8; 32]))
+  Texts.put(w = &report, text = "\nepoch ")
+  Texts.put_number(w = &report, value = u64(w.epoch))
+  Texts.put(w = &report, text = "\nrelease ")
+  Texts.put_hex(w = &report, bytes = w.release)
+  Texts.put(w = &report, text = "\nplan ")
+  Texts.put_hex(w = &report, bytes = plan)
+  Texts.put(w = &report, text = "\noutcome ")
+  Texts.put(w = &report, text = outcome)
+  Texts.put(w = &report, text = "\n")
+  let text = text_of(w = &report)
+  let failed = host.store(bytes = address(text), length = length(text), digest = address(w.report))
   w.reports = wrap(w.reports + 1)
-  store(u8, text + at, 0)
-  log_world(host = host, w = &w, words = text + outcome)
+  log_world(host = host, w = &w, text = outcome)
 }
 
 // ---- what other threads of the node call
 
-// The channel's: a plan for a world from a release, to switch to at tick at or the first after it is prepared. False while
-// the last one is still being prepared. Nothing calls it yet: it is how a release from the channel reaches a running node.
-export fn offer(host: Host, node: &State, i: u32, plan: ptr, from_release: ptr, at: u64) -> bool {
+// The channel's way to a running node. Nothing calls it yet.
+/// Offers a world a plan from a release, to switch to at tick `at` or the first after it is prepared, and says whether
+/// the world takes it: not while the last one is still being prepared.
+export fn offer(host: Host, node: &State, i: u32, plan: [u8; 32], from_release: [u8; 32], at: u64) -> bool {
   if i >= worlds_most { return false }
-  return offered(
-    host = host,
-    node = &node,
-    w = &node.worlds[min(i, worlds_most - 1)],
-    plan = plan,
-    from_release = from_release,
-    at = at,
-  )
-}
-
-fn offered(host: Host, node: &State, w: &World, plan: ptr, from_release: ptr, at: u64) -> bool {
+  let w = &node.worlds[i]
   if w.state != WorldState.active or w.scheduled != 0 or w.offer.asked != w.offer.taken { return false }
-  Bytes.copy(to = address(w.offer.plan), from = plan, count = 32)
-  Bytes.copy(to = address(w.offer.release), from = from_release, count = 32)
+  w.offer.plan = plan
+  w.offer.release = from_release
   w.offer.at = at
   w.offer.asked = wrap(w.offer.asked + 1)
   ring_worker(host = host, node = &node)
   return true
 }
 
-// Where the os module's platform thread puts raw device events (spec/input.md §7), or null before the node has begun.
-export fn events() -> ptr { return load(ptr, address(pools) + 40) }
+/// Where the platform's thread puts what devices do (spec/input.md §7), or null before the node has begun.
+export fn events() -> ptr { return Pools(address(pools)).events }
 
-// Ends the node: run returns 0 once the tick in hand and the worker are done, each world checkpointed.
+/// Ends the node: `run` returns once the tick in hand and the worker are done and each world has its checkpoint.
 export fn stop(host: Host, node: &State) {
   node.control = Control.stop
   ring_saver(host = host, node = &node)
@@ -1467,14 +1457,20 @@ export fn stop(host: Host, node: &State) {
   ring_worker(host = host, node = &node)
 }
 
-// The frame thread's side. watch, then scene each frame: the number of the plan to draw, 0 for none yet, with what the frame
-// needs at out. After the last use of any older scene, drawn says so, and its memory may go.
-struct Scene { region: ptr schema: ptr frame: ptr present: u32 rate: u32 origin: u64 }
+/// What a frame needs to draw a world, while `watch` says that it does.
+export struct Scene {
+  region: ptr          /// where its present region lies (Presents)
+  schema: ptr frame: ptr
+  present: u32         /// its present block's bytes
+  rate: u32            /// ticks a second
+  origin: u64          /// the host time that tick 0 would have been due at
+}
 
+/// Says whether a frame reads a world: while one does, no plan's memory goes that it may still hold.
 export fn watch(node: &State, i: u32, on: bool) {
   let was = exchange(u32, address(node.worlds[min(i, worlds_most - 1)].watched), if on then 1 else 0)
   if was != 0 and not on {
-    let signal = load(ptr, address(pools) + 48)
+    let signal = Pools(address(pools)).wake
     if signal != null {
       let rung = add(u32, address(node.work), 1)
       wake(at = signal, address_word = address(node.work), count = 1)
@@ -1482,33 +1478,33 @@ export fn watch(node: &State, i: u32, on: bool) {
   }
 }
 
+/// Gives what a frame needs to draw a world, and the number of its plan; 0 for none yet. Once no older scene is in use,
+/// `drawn` says so, and that one's memory may go.
 export fn scene(node: &State, i: u32, out: &Scene) -> u64 {
-  let w = min(i, worlds_most - 1)
-  let shown = node.worlds[w].shown
+  let w = &node.worlds[min(i, worlds_most - 1)]
+  let shown = w.shown
   if shown == 0 { return 0 }
-  draw(g = &node.worlds[w].generations[min(shown & 3, 2)], out = &out)
-  out.origin = node.worlds[w].origin
-  return shown >> 2
-}
-
-fn draw(g: &Generation, out: &Scene) {
+  let g = &w.generations[min(shown & 3, 2)]
   out.region = region(g = &g)
   out.schema = address(g.schema)
   out.frame = address(g.frame)
   out.present = g.present
   out.rate = g.rate
+  out.origin = w.origin
+  return shown >> 2
 }
 
+/// Says that the frame holds nothing older than the scene of that number.
 export fn drawn(host: Host, node: &State, i: u32, number: u64) {
-  let w = min(i, worlds_most - 1)
-  if node.worlds[w].seen == number { return }
-  node.worlds[w].seen = number
+  let w = &node.worlds[min(i, worlds_most - 1)]
+  if w.seen == number { return }
+  w.seen = number
   ring_worker(host = host, node = &node)
 }
 
 // ---- run
 
-// Reserves a pool of the node's own plan, and keeps where it lies and then its bytes.
+// Reserves a pool of the node's own plan, and keeps where it lies and then its bytes at `at`.
 fn reserve(host: Host, p: &Plans.Plan, key: [u8], at: ptr) {
   let pool = stack(Plans.Pool)
   Plans.pool(p = &p, key = key, out = &pool)
@@ -1520,59 +1516,56 @@ fn reserve(host: Host, p: &Plans.Plan, key: [u8], at: ptr) {
 // the log, when it cannot run.
 fn begin(host: Host, node: &State, boot: ptr) -> bool {
   if not Boots.good(boot = &Boots.Boot(boot)) {
-    log(
-      host = host,
-      words = "ABI06 the boot record is not one this node reads; restart into a stub of the same release",
-    )
+    log(host = host, text = "ABI06 the boot record is not one this node reads; restart into a stub of the same release")
     return false
   }
   if Boots.Boot(boot).reason == 3 {
-    log(host = host, words = "NOD09 this node does not take over from a running one yet; restart it")
+    log(host = host, text = "NOD09 this node does not take over from a running one yet; restart it")
     return false
   }
   let name = claim([u8], address(Boots.Boot(boot).plan), 32)
   let bytes = present(host = host, name = name) else {
-    log(host = host, words = "PKM20 the node's own plan is not in the store, verified; fetch it again")
+    log(host = host, text = "PKM20 the node's own plan is not in the store, verified; fetch it again")
     return false
   }
   let own = stack(Plans.Plan)
   let room = Plans.room(length = length(bytes))
   let why = if room > 65536 then Refusals.Why.room else Plans.open(p = &own, bytes = bytes, memory = stack(65536))
   if why != Refusals.Why.none or own.kind != Plans.Kind.node {
-    log(host = host, words = "PLN03 the node's own plan is not a node plan this node reads; recompose it")
+    log(host = host, text = "PLN03 the node's own plan is not a node plan this node reads; recompose it")
     return false
   }
-  reserve(host = host, p = &own, key = "worlds", at = address(pools))
-  reserve(host = host, p = &own, key = "scratch", at = address(pools) + 16)
+  let all = &Pools(address(pools))
+  reserve(host = host, p = &own, key = "worlds", at = address(all.worlds))
+  reserve(host = host, p = &own, key = "scratch", at = address(all.scratch))
   reserve(host = host, p = &own, key = "saves", at = address(save_pool))
-  store(u32, address(pools) + 32, own.retiring)
+  all.retiring = own.retiring
   let deepest = own.deepest
   let table = own.worlds
-  let scratch_bytes = load(u64, address(pools) + 24)
   host.release(object = address(bytes))
-  if load(ptr, address(pools)) == null or load(ptr, address(pools) + 16) == null or scratch_bytes < fixed_scratch() {
+  if all.worlds == null or all.scratch == null or all.scratch_bytes < fixed_scratch() {
     log(
       host = host,
-      words = "BUD04 the node's worlds or scratch pool is missing or too small; raise it in the node's budget",
+      text = "BUD04 the node's worlds or scratch pool is missing or too small; raise it in the node's budget",
     )
     return false
   }
   if not commit(host = host, at = scratch(offset = 0), count = fixed_scratch()) {
-    log(host = host, words = "BUD04 the node's scratch pool could not be committed")
+    log(host = host, text = "BUD04 the node's scratch pool could not be committed")
     return false
   }
   Devices.open(ring = &Devices.Ring(devices()))
   bind_wake(table = host)
-  store(ptr, address(pools) + 40, devices())
+  all.events = devices()
   if table != worlds_most or Boots.Boot(boot).worlds > worlds_most {
     log(
       host = host,
-      words = "NOD10 the boot record has more worlds than this node's table; raise 'worlds' in the node and its table",
+      text = "NOD10 the boot record has more worlds than this node's table; raise 'worlds' in the node and its table",
     )
     return false
   }
   if host.thread(ordinal = wrap(Boots.Boot(boot).ordinal + 1), argument = 0, stack = deepest) == 0 {
-    log(host = host, words = "NOD11 the stub gave no thread for the node's worker")
+    log(host = host, text = "NOD11 the stub gave no thread for the node's worker")
     return false
   }
   // The platform thread owns the HWND for its entire life, including creation and destruction.
@@ -1583,14 +1576,14 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
   )
   if window == 0 {
     let absent = add(u32, address(node.ended), 1)
-    log(host = host, words = "NOD11 the stub gave no thread for the node's window; the node ticks without one")
+    if Os.windows() { give_up(host = host, node = &node, why = Refusals.Why.no_thread) }
   }
   if host.thread(ordinal = wrap(Boots.Boot(boot).ordinal + 5), argument = 0, stack = 524288) == 0 {
     log(
       host = host,
-      words = "NOD11 the stub gave no thread for the node's saves; a world is saved only as the game ends",
+      text = "NOD11 the stub gave no thread for the node's saves; a world is saved only as the game ends",
     )
-    store(ptr, address(save_pool), null)
+    SavePool(address(save_pool)).at = null
   }
   host.seal()
   let record = &Boots.Boot(boot)
@@ -1628,10 +1621,11 @@ fn judged(node: &State, count: u32, now: u64) -> u64 {
   return if ticked then 0 else wrap(now + proof)
 }
 
-// spec/abi.md §1.
+/// Runs the worlds of the boot record until the node is to end (spec/abi.md §1). 0, or 4 where the game could not be
+/// shown.
 export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   if not Bytes.equal(a = host, b = address(host_interface_hash), count = 32) { return 0 }  // ABI01: not even its log can be called
-  store(ptr, address(pools) + 56, boot)
+  Pools(address(pools)).boot = boot
   if not begin(host = host, node = &node, boot = boot) { return 0 }
   // The stub's quit (spec/abi.md §5, entry 28): its word is read here, after the bell, and the stub rings the bell after it
   // sets the word, so a wait never sleeps through a quit.
@@ -1685,7 +1679,13 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     keep_world(host = host, w = &node.worlds[i])
   }
   store(ptr, quit + 8, null)
-  return 0
+  if node.unshown == Refusals.Why.none { return 0 }
+  // The last line of the log, which the stub shows where nobody sees a log.
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 512])
+  Refusals.explain(w = &line, why = node.unshown)
+  log(host = host, text = text_of(w = &line))
+  return 4
 }
 
 // A node that ends keeps each world that ticked in this run (spec/input.md §4): its arena's raw bytes and the checkpoint
@@ -1709,39 +1709,38 @@ fn compose(w: &World, g: &Generation, body: &Identities.Checkpoint) {
 fn checkpointed(host: Host, w: &World, g: &Generation) {
   let body = stack(Identities.Checkpoint)
   compose(w = &w, g = &g, body = &body)
-  let name = stack(32)
-  if host.store(bytes = address(arena(g = &g)), length = u64(g.arena), digest = address(body.snapshot)) != 0
-      or host.store(bytes = address(body), length = size(Identities.Checkpoint), digest = name) != 0 {
-    let reason = stack(256)
-    store(u8, reason + explain(out = reason, code = Refusals.Why.unkept), 0)
-    log_world(host = host, w = &w, words = reason)
+  let name = stack([u8; 32])
+  let state = arena(g = &g)
+  if host.store(bytes = address(state), length = length(state), digest = address(body.snapshot)) != 0
+      or host.store(bytes = address(body), length = size(Identities.Checkpoint), digest = address(name)) != 0 {
+    log_refusal(host = host, w = &w, why = Refusals.Why.unkept)
     return
   }
-  let line = stack(256)
-  var at = add_hex(out = line, at = add_text(out = line, at = 0, words = "checkpoint "), digest = name)
-  at = add_number(out = line, at = add_text(out = line, at = at, words = " after tick "), n = w.tick)
-  let answer = if Bytes.blank(from = address(w.recording), count = 32)
-      then host.checkpoint(world = address(w.id), from = address(w.from), to = name)
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 256])
+  Texts.put(w = &line, text = "checkpoint ")
+  Texts.put_hex(w = &line, bytes = name)
+  Texts.put(w = &line, text = " after tick ")
+  Texts.put_number(w = &line, value = w.tick)
+  let answer = if Views.blank(of = w.recording)
+      then host.checkpoint(world = address(w.id), from = address(w.from), to = address(name))
       else 0
-  if answer != 0 { at = add_text(out = line, at = at, words = ", which the install record could not keep") }
-  store(u8, line + at, 0)
-  log_world(host = host, w = &w, words = line)
-  if answer == 3 {
-    store(u8, line + explain(out = line, code = Refusals.Why.unfollowed), 0)
-    log_world(host = host, w = &w, words = line)
-  }
+  if answer != 0 { Texts.put(w = &line, text = ", which the install record could not keep") }
+  log_world(host = host, w = &w, text = text_of(w = &line))
+  if answer == 3 { log_refusal(host = host, w = &w, why = Refusals.Why.unfollowed) }
 }
 
 // ---- a world's play saved as it goes (spec/release.md §4)
 
-fn saves() -> ptr { return load(ptr, address(save_pool)) }
+fn saves() -> ptr { return SavePool(address(save_pool)).at }
 
 fn ring_saver(host: Host, node: &State) {
   let was = add(u32, address(node.saver.bell), 1)
   host.wake(word = address(node.saver.bell), count = 1)
 }
 
-// Between ticks copy the world due longest. While the saver owns the copy it also owns saved, unsaved and from.
+// Between ticks copies the world due longest, and says when the next one is. While the saver owns the copy it also owns that world's
+// saved, unsaved and from.
 fn save_play(host: Host, node: &State, now: u64) -> u64 {
   if add(u32, address(node.saver.word), 0) != 0 { return never }  // the saver rings when done
   let room = add(u64, address(node.saver.room), 0)
@@ -1749,43 +1748,36 @@ fn save_play(host: Host, node: &State, now: u64) -> u64 {
   var at = never
   var pick: u32 = 0
   for i in 0..worlds_most {
-    if (node.worlds[i].state != WorldState.active and node.worlds[i].state != WorldState.dormant)
-        or node.worlds[i].unsaved != 0 {
+    let w = &node.worlds[i]
+    if (w.state != WorldState.active and w.state != WorldState.dormant)
+        or w.unsaved != 0
+        or w.tick <= max(w.resumed, w.saved)
+        or w.save_at >= at
+        or not Views.blank(of = w.recording)
+        or u64(w.generations[min(w.current, 2)].arena) + saved_first > room {
       continue
     }
-    if node.worlds[i].tick <= max(node.worlds[i].resumed, node.worlds[i].saved)
-        or not Bytes.blank(from = address(node.worlds[i].recording), count = 32) {
-      continue
-    }
-    if node.worlds[i].save_at < at {
-      if u64(node.worlds[i].generations[min(node.worlds[i].current, 2)].arena) + saved_first > room { continue }
-      at = node.worlds[i].save_at
-      pick = i
-    }
+    at = w.save_at
+    pick = i
   }
   if at > now { return at }
-  copied(
-    host = host,
-    node = &node,
-    w = &node.worlds[min(pick, worlds_most - 1)],
-    i = min(pick, worlds_most - 1),
-    now = now,
-  )
+  copy_arena(host = host, node = &node, i = min(pick, worlds_most - 1), now = now)
   return never
 }
 
-fn copied(host: Host, node: &State, w: &World, i: u32, now: u64) {
-  copy_arena(host = host, node = &node, w = &w, g = &w.generations[min(w.current, 2)], i = i, now = now)
-}
-
-fn copy_arena(host: Host, node: &State, w: &World, g: &Generation, i: u32, now: u64) {
-  let head = saves() + 11
-  Bytes.copy(to = head, from = "puck.save.v1", count = 13)
-  Bytes.copy(to = head + 13, from = address(w.id), count = 32)
-  store(u64, head + 45, w.tick)
-  Bytes.copy(to = saves() + saved_first, from = address(arena(g = &g)), count = u64(g.arena))
+fn copy_arena(host: Host, node: &State, i: u32, now: u64) {
+  let w = &node.worlds[min(i, worlds_most - 1)]
+  let g = &w.generations[min(w.current, 2)]
+  let state = arena(g = &g)
+  // The header ends where the arena begins.
+  let head = stack(Texts.Writer)
+  head.to = claim(&[u8], saves() + 11, 53)
+  Texts.put(w = &head, text = "puck.save.v1\0")
+  Texts.put(w = &head, text = w.id)
+  Texts.put_low(w = &head, value = w.tick, count = 8)
+  Bytes.copy(to = saves() + saved_first, from = address(state), count = length(state))
   compose(w = &w, g = &g, body = &node.saver.body)
-  node.saver.count = u64(g.arena) + 53
+  node.saver.count = length(state) + 53
   node.saver.world = i
   w.save_at = sat(now + save_every)
   let was = exchange(u32, address(node.saver.word), 1)
@@ -1794,34 +1786,26 @@ fn copy_arena(host: Host, node: &State, w: &World, g: &Generation, i: u32, now: 
 
 // The saver changes from only after the stub claims word 2, so quit either sees the answer or cancels before it can change.
 fn store_copy(host: Host, copy: &Saver, w: &World) {
-  let name = stack(32)
+  let name = stack([u8; 32])
   let answer = host.save(
     checkpoint = address(copy.body),
     from = address(w.from),
     snapshot = saves() + 11,
     length = copy.count,
     wanted = address(copy.word),
-    out = name,
+    out = address(name),
   )
   if answer == 0 {
-    Bytes.copy(to = address(w.from), from = name, count = 32)
+    w.from = name
     w.saved = copy.body.tick
     w.save_failed = 0
   }
   if answer == 2 or answer == 3 { w.unsaved = 1 }
   if answer == 1 and w.save_failed == 0 {
     w.save_failed = 1
-    log_world(
-      host = host,
-      w = &w,
-      words = "its play could not be saved now; it goes on, and is saved again in a minute",
-    )
+    log_world(host = host, w = &w, text = "its play could not be saved now; it goes on, and is saved again in a minute")
   }
-  if answer == 3 {
-    let line = stack(256)
-    store(u8, line + explain(out = line, code = Refusals.Why.unfollowed), 0)
-    log_world(host = host, w = &w, words = line)
-  }
+  if answer == 3 { log_refusal(host = host, w = &w, why = Refusals.Why.unfollowed) }
 }
 
 // As run ends, before it keeps the worlds itself: a save whose record is not being written yet is dropped, and one that is has its answer first.
@@ -1838,19 +1822,21 @@ fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u64) {
   let need = wrap(arena_bytes + saved_first + 4095) & ~4095
   if need <= room { return }
   if saves() == null
-      or need > load(u64, address(save_pool) + 8)
+      or need > SavePool(address(save_pool)).bytes
       or not commit(host = host, at = saves() + room, count = wrap(need - room)) {
     log_world(
       host = host,
       w = &w,
-      words = "BUD04 the saves pool has no room for this arena; it is saved only as the game ends",
+      text = "BUD04 the saves pool has no room for this arena; it is saved only as the game ends",
     )
     return
   }
   let was = exchange(u64, address(node.saver.room), need)
 }
 
-// The worker's thread, until stop. It stays the export after run: run asks for it by that ordinal.
+// The exports from `run` on are threads, and the stub starts each by its place after `run`: their order is that.
+
+/// The worker's thread, until `stop`.
 export fn worker(host: Host, node: &State, argument: u64) -> u32 {
   while node.control == Control.run unbounded {
     let rung = node.work
@@ -1869,18 +1855,28 @@ export fn worker(host: Host, node: &State, argument: u64) -> u32 {
   return 0
 }
 
-// ---- the window's threads (frames.puck), after the worker: the stub starts them by these ordinals
+// ---- the window's threads (frames.puck)
 
-// The swapchain worker must serve handovers until the frame thread has finished presenting.
+// A game that nobody can see ends, with its worlds saved, and says why.
+fn give_up(host: Host, node: &State, why: Refusals.Why) {
+  node.unshown = why
+  stop(host = host, node = &node)
+}
+
+/// The thread that hands swapchains over, until the frame thread has finished presenting.
 export fn swapchain_thread(host: Host, node: &State, argument: u64) -> u32 {
   while Frames.swapchain(host = host, a = window_area()) unbounded { }
   Frames.ended(a = window_area())
   return 0
 }
 
-// The platform thread opens the window and gpu before starting the other two. argument is run's ordinal.
+/// The platform's thread, which has the window from its making to its end and starts the other two. `argument` is the
+/// place of `run` among the exports.
 export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
-  if Frames.open(host = host, a = window_area(), ring = events()) {
+  let why = if Os.windows() then Frames.open(host = host, a = window_area(), ring = events()) else Refusals.Why.none
+  if why != Refusals.Why.none {
+    give_up(host = host, node = &node, why = why)
+  } else if Os.windows() {
     let run_ordinal = u32(argument & 0xffff)
     var helpers: u32 = 0
     if host.thread(ordinal = wrap(run_ordinal + 2), argument = 0, stack = 1048576) != 0 {
@@ -1892,10 +1888,7 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
         if Frames.platform(host = host, a = window_area(), ring = events()) { ring_ticks(host = host, node = &node) }
       }
     } else {
-      log(
-        host = host,
-        words = "NOD11 the stub gave no thread for the window's swapchain or frame; the node ticks without a window",
-      )
+      give_up(host = host, node = &node, why = Refusals.Why.no_thread)
     }
     // never past a helper still running: the window's area is the node's, and its code the helpers run
     while not Frames.finish(host = host, a = window_area(), ring = events(), helpers = helpers) unbounded { }
@@ -1905,27 +1898,26 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
   return 0
 }
 
-// The frame thread draws world 0's scene and says when it holds nothing older.
+/// The frame's thread, which draws world 0 and says when it holds nothing older.
 export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
   watch(node = &node, i = 0, on = true)
-  let s = stack(size(Scene))
+  let s = stack(Scene)
   var held: u64 = 0
   while node.control == Control.run unbounded {
-    let number = scene(node = &node, i = 0, out = &Scene(s))
+    let number = scene(node = &node, i = 0, out = &s)
     let drawing = Frames.frame(
       host = host,
       a = window_area(),
       number = number,
-      region = Scene(s).region,
-      scene_schema = Scene(s).schema,
-      frame_program = Scene(s).frame,
-      present = Scene(s).present,
-      rate = Scene(s).rate,
-      origin = Scene(s).origin,
+      region = s.region,
+      scene_schema = s.schema,
+      frame_program = s.frame,
+      present = s.present,
+      rate = s.rate,
+      origin = s.origin,
     )
     if Frames.device_lost(a = window_area()) {
-      log(host = host, words = "Vulkan device lost, stopping to save the worlds")
-      stop(host = host, node = &node)
+      give_up(host = host, node = &node, why = Refusals.Why.gpu_lost)
       break
     }
     let now = max(drawing, Frames.refused(a = window_area()))
@@ -1939,7 +1931,7 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
   return 0
 }
 
-// The save thread stores what the tick thread copied. It may be in a write as run ends, and run does not wait for it (end_saves).
+/// The thread that stores what the tick thread copied. It may be in a write as `run` ends, which does not wait for it.
 export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
   while node.control == Control.run unbounded {
     let rung = add(u32, address(node.saver.bell), 0)

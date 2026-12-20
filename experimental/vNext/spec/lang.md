@@ -42,7 +42,7 @@ world Hall {
 
 The block sets the effect. In a tick, read state, input and constants by name. Assign only state. Assignments take effect immediately. An unassigned field keeps its value. Stick components like `lever.x` and `lever.y` are normalized to −1 through 1. Use parentheses, unary minus, multiplication before addition and subtraction, and `clamp(value, low, high)`.
 
-Write whole or decimal numbers without suffixes. Context supplies the type. Simulation uses saturating fixed point in metres, wide `fixed64` (Q48.16) or narrow `fixed32` (Q16.16). Round to nearest, ties to even. Use `fixed64(value)` before arithmetic on a narrow field and `fixed32(value)` to saturate back. A new field starts at its declared default. Fields containing arrays may omit their zero default (§6). Changing a constant leaves live state alone.
+Write whole or decimal numbers without suffixes. Context supplies the type. Where nothing around it does, a whole number is an `i32` and a decimal a `fixed64`; in a pass, in a function that only passes call and in one that takes or gives `float32` and no fixed number, a decimal is a `float32`. Simulation uses saturating fixed point in metres, wide `fixed64` (Q48.16) or narrow `fixed32` (Q16.16). Round to nearest, ties to even. Use `fixed64(value)` before arithmetic on a narrow field and `fixed32(value)` to saturate back. A new field starts at its declared default. Fields containing arrays may omit their zero default (§6). Changing a constant leaves live state alone.
 
 Only the pass uses floats. There `shown` gives a state field or a part of one as the frame has it: a fixed number as a `float32` in screen units (one per metre), between the last two ticks. A stage calls the functions of its module, and those of an imported one, where all that they use is `bool`, `i32`, `u32` or `float32` and they read no memory: their code goes into the shader. Give a pair in horizontal, vertical order and an RGBA tuple. The vertex result joins a pair with depth and w. For indices 0 to 2, `corner` supplies a triangle's three offsets. The fragment result colours it. Use the screen and draw settings shown. `draw 3, instances = 8` draws eight, and a vertex that takes `n: instance_index` knows which it is.
 
@@ -50,7 +50,14 @@ A vertex may give more than its place: `vertex(i: vertex_index) -> (position, in
 
 `screen_size` in a stage's own block is how many pixels wide and high the picture is, a `float32x2`.
 
-A module may have several passes. They draw in their order, the later ones over what is there: `pass school: graphics(screen, load)`. Only its first may have a `clear`.
+A module may have several passes. They draw in their order, each over what is there: `pass school: graphics(screen)`. Only its first may have a `clear`.
+
+`pass hull: graphics(screen, depth)` is drawn only where nothing nearer is, and then is the nearest there itself. All passes with `depth` share one, which is empty when a
+frame begins. Near is what the vertex gives: of `(x, y, z, w)` the greater `z / w`, from 0, endlessly far, to 1. For an eye that looks along −z, `(x * k, -y * k, near, -z)` has that:
+the screen's y goes down, and `near` is the least distance seen, so that far places keep as many bits as near ones. A pass without `depth` is drawn over all, whatever is nearer.
+
+`blend = over` lays a colour over what is there: the fragment gives it already times its alpha, so `(colour * a, a)`. `blend = add` adds it. With `depth` such a pass is hidden by what is
+nearer and hides nothing itself, so it comes after the passes that do, and among its own the farther first.
 
 ### 2 · Narrowing and renaming
 

@@ -138,7 +138,7 @@ fn temporary_name(name: ptr) -> bool {
   let length = Bytes.length(text = name, limit = 74)
   let scratch = stack(32)
   if length == 37 { return Bytes.unhex(to = scratch, from = name + 5, count = 16) }
-  let program = if Os.platform() == 2 then length == 69
+  let program = if Os.platform() == Os.Platform.linux then length == 69
       else length == 73 and Bytes.equal(a = name + 69, b = ".exe", count = 4)
   return program and Bytes.unhex(to = scratch, from = name + 5, count = 32)
 }
@@ -162,7 +162,7 @@ export fn enter(root: ptr, create: bool) -> bool {
       If this keeps happening, move the whole game folder to your device's internal storage and start the game there.
 
       """
-  Os.report(text = message, count = Bytes.length(text = message, limit = 1024))
+  Os.report(text = Bytes.given(p = message))
   return false
 }
 
@@ -177,13 +177,13 @@ fn excluded(file: u64) -> bool {
 // Sweep a killed writer's files only while alone. Then hold <root>/open shared for life.
 fn join(root: ptr) -> bool {
   let path = path_of(root = root, after = "/open", name = "", out = stack([u8; 1024]))
-  let made = stack(4)
+  let made = stack([bool; 1])
   let alone = Os.first_lock(path = path, made = made)
   let unsupported = if alone == 0 then Os.no_locks()
       else not excluded(file = Os.lock_file(path = path)) or not excluded(file = Os.share_file(path = path))
   if unsupported {
     if alone != 0 { Os.close(file = alone) }
-    if load(u32, made) != 0 { Os.remove(path = path) }
+    if made[0] { Os.remove(path = path) }
     return false
   }
   if alone != 0 {
@@ -311,8 +311,7 @@ export fn read_file(path: ptr, most: u64, to: &Texts.Cursor) -> Result {
 }
 
 fn read_open(file: u64, path: ptr, most: u64, to: &Texts.Cursor) -> Result {
-  let size = Os.file_size(file = file)
-  if size == 18446744073709551615 {
+  let size = Os.file_size(file = file) else {
     note(what = "size", path = path)
     return Result.refused
   }
@@ -325,17 +324,20 @@ fn read_open(file: u64, path: ptr, most: u64, to: &Texts.Cursor) -> Result {
   let until = waits_until()
   var result = Result.good
   var at: u64 = 0
-  while at < size bound 4294967295 {
-    let got = Os.read(file = file, buffer = pages + at, count = wrap(size - at))
-    if got == 18446744073709551615 and again(until = until) { continue }
-    if got == 0 or got == 18446744073709551615 {
-      result = if got != 0 and Os.in_use() then Result.refused else Result.cut
-      note(what = "read", path = path)
+  while at < size unbounded {
+    let got = Os.read(file = file, to = claim(&[u8], pages + at, min(wrap(size - at), 1048576))) else {
+      if again(until = until) { continue }
+      result = if Os.in_use() then Result.refused else Result.cut
+      break
+    }
+    if got == 0 {
+      result = Result.cut
       break
     }
     at = wrap(at + got)
   }
   if result != Result.good {
+    note(what = "read", path = path)
     Os.release(at = pages)
     return result
   }
@@ -346,8 +348,7 @@ fn read_open(file: u64, path: ptr, most: u64, to: &Texts.Cursor) -> Result {
 /// Whether the system lets the program of this name follow the one that runs; where not, `failure` says why.
 export fn may_follow(root: ptr, name: [u8; 32]) -> bool {
   let path = object_path(root = root, folder = Folder.objects, name = name, out = stack([u8; 1024]))
-  let status = Os.unfit_to_follow(path = path)
-  if status == 0 { return true }
+  let status = Os.unfit_to_follow(path = path) else { return true }
   let code = stack([u8; 4])
   for i in 0..4 { code[i] = u8((status >> (24 - u32(i) * 8)) & 0xFF) }
   let w = stack(Texts.Writer)
@@ -366,7 +367,7 @@ export fn drop(view: ptr) { Os.release(at = view) }
 export fn begin(root: ptr, w: &Writer) -> bool {
   if not ensure(root = root) { return false }
   let random = stack([u8; 16])
-  if not Os.random(buffer = address(random), count = 16) { return note(what = "random for", path = root) }
+  if not Os.random(to = random) { return note(what = "random for", path = root) }
   let path = path_of(root = root, after = "/tmp/puck-", name = random, out = w.path)
   w.file = Os.open_new(path = path)
   if w.file == 0 { return note(what = "create", path = path) }
@@ -377,8 +378,7 @@ export fn begin(root: ptr, w: &Writer) -> bool {
 /// Writes `bytes` behind what is there.
 export fn part(w: &Writer, bytes: [u8]) -> bool {
   Sha256.update(h = &w.hash, data = bytes)
-  return Os.write(file = w.file, bytes = address(bytes), count = length(bytes))
-      or note(what = "write", path = address(w.path))
+  return Os.write(file = w.file, bytes = bytes) or note(what = "write", path = address(w.path))
 }
 
 /// Ends a file of what is published, which is kept only where its bytes hash to `name`.
@@ -500,7 +500,7 @@ export fn write_program(root: ptr, path: ptr, program: [u8]) -> bool {
 /// Writes the path that the launcher of this name starts from to `out`.
 export fn stub_path(root: ptr, name: [u8; 32], out: &[u8; 1024]) -> ptr {
   let path = path_of(root = root, after = "/stubs/", name = name, out = &out)
-  let program: ptr = if Os.platform() == 2 then "/puck" else "/puck.exe"
+  let program: ptr = if Os.platform() == Os.Platform.linux then "/puck" else "/puck.exe"
   Bytes.append(to = path, at = u32(min(Bytes.length(text = path, limit = 1000), 1000)), text = program)
   return path
 }

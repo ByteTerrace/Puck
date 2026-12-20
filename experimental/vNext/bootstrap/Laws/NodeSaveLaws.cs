@@ -44,7 +44,7 @@ public static unsafe partial class NodeLaws {
         ulong played = 0;
         foreach (var stop in new ulong[] { 90, 180 }) {
             var saved = InstallRecord.Of(store.Path).Worlds.Single().Newer;
-            using var host = new NodeHost(Product, MappedModules.Node.Value.Products, store: store);
+            using var host = new NodeHost(Product, MappedModules.Headless.Value.Node.Products, store: store);
             var edits = new Queue<WorldProduct>(saved.IsZero ? [] : [wide, back]);
             var running = first;
             host.Between = () => {
@@ -75,7 +75,7 @@ public static unsafe partial class NodeLaws {
             Console.WriteLine($"shoal: tick {played}, {running.Plan.Budget.TickOps} operations, state {c.State}");
             if (saved.IsZero) {
                 var tape = Digest.Parse(host.Log.Single(l => l.Contains(": recorded ", StringComparison.Ordinal)).Split(' ')[^1], "LAW", "shoal recording");
-                using var replay = new NodeHost(Product, MappedModules.Node.Value.Products, store: store);
+                using var replay = new NodeHost(Product, MappedModules.Headless.Value.Node.Products, store: store);
                 replay.Between = () => { if (replay.Number("worlds[0]/state") == 3) replay.Quit(); };
                 replay.Start(Boot(new BootWorld(of, first.Plan.Hash, tape)));
                 Assert.Equal(0u, replay.Finish(), "shoal replay quits cleanly");
@@ -208,7 +208,7 @@ public static unsafe partial class NodeLaws {
             }
             var began = from.ToArray();
             told = $"seed {seed}, run {run}, {fate}";
-            using (h = new NodeHost(Product, MappedModules.Node.Value.Products.Concat(Slices.First.Products).Concat(Slices.Constant.Products), store: store, disk: Step)) {
+            using (h = new NodeHost(Product, MappedModules.Headless.Value.Node.Products.Concat(Slices.First.Products).Concat(Slices.Constant.Products), store: store, disk: Step)) {
                 h.Logged = l => Assert.True(!h.OnTickThread || !l.Contains("its play could not be saved", StringComparison.Ordinal), "a save refusal may block on output on the tick thread");
                 var before = InStore();
                 Play(run);
@@ -223,7 +223,7 @@ public static unsafe partial class NodeLaws {
             var budget = Product.Plan.Budget;
             var pools = budget.Pools.Select(p => p.Name == "saves" ? p with { Bytes = 8192 } : p).ToArray();
             var node = Product with { Plan = Product.Plan with { Budget = budget with { Pools = pools } } };
-            using var n = new NodeHost(node, MappedModules.Node.Value.Products.Concat(Slices.First.Products));
+            using var n = new NodeHost(node, MappedModules.Headless.Value.Node.Products.Concat(Slices.First.Products));
             last.Write(n.Store.Path);
             var fast = n.Store.Put((slice.Plan with { Rate = 1008 }).Encode()); // less than 1 ms between ticks (PLN04)
             var big = n.Store.Put((slice.Plan with { ArenaSize = 8192 }).Encode());
@@ -528,7 +528,7 @@ public static unsafe partial class NodeLaws {
             string Ends(NodeHost n) => n.Log.Single(Ended).Split(' ')[4].TrimEnd(',');
             InstallRecord.World[] Lines() => [.. InstallRecord.Of(store.Path).Worlds.OrderBy(l => l.Of == Of[w] ? 0 : 1)];
             var had = Lines();
-            using var again = new NodeHost(Product, MappedModules.Node.Value.Products.Concat(Slices.First.Products), store: store);
+            using var again = new NodeHost(Product, MappedModules.Headless.Value.Node.Products.Concat(Slices.First.Products), store: store);
             var slept = false;
             again.Between = () => {
                 if (!slept && again.Number("worlds[0]/tick") > 5) {

@@ -21,6 +21,7 @@ internal sealed unsafe partial class GpuStandIn {
         raw module Stage implements Os
         export fn vulkan(host: Host) -> ptr { return host.sym(library = "stage", symbol = "vkGetInstanceProcAddr") }
         export fn surface_extension() -> ptr { return "VK_KHR_stage_surface" }
+        export fn windows() -> bool { return true }
         export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length: u32) -> u32 { return 0 }
         export fn surface(host: Host, os: ptr, instance: ptr, gipa: ptr) -> u64 { return u64(host.sym(library = "stage", symbol = "surface")) }
         export fn pump(host: Host, os: ptr, ring: ptr) -> u32 { return 0 }
@@ -82,6 +83,7 @@ internal sealed unsafe partial class GpuStandIn {
         ("vkCreateShaderModule", 4), ("vkDestroyShaderModule", 3), ("vkCreatePipelineLayout", 4), ("vkDestroyPipelineLayout", 3),
         ("vkCreateGraphicsPipelines", 6), ("vkDestroyPipeline", 3),
         ("vkCreateBuffer", 4), ("vkDestroyBuffer", 3), ("vkGetBufferMemoryRequirements", 3), ("vkAllocateMemory", 4), ("vkFreeMemory", 3), ("vkBindBufferMemory", 4),
+        ("vkCreateImage", 4), ("vkDestroyImage", 3), ("vkGetImageMemoryRequirements", 3), ("vkBindImageMemory", 4),
         ("vkMapMemory", 6), ("vkCreateDescriptorSetLayout", 4), ("vkDestroyDescriptorSetLayout", 3), ("vkCreateDescriptorPool", 4), ("vkDestroyDescriptorPool", 3),
         ("vkAllocateDescriptorSets", 3), ("vkUpdateDescriptorSets", 5), ("vkCmdBindDescriptorSets", 8),
         ("vkGetPipelineExecutablePropertiesKHR", 4), ("vkGetPipelineExecutableStatisticsKHR", 4),

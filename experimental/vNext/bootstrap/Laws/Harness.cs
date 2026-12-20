@@ -58,7 +58,7 @@ public static partial class StubLaws {
     }    // Each step of the os module's that changes the disk, what it gives when the disk refuses it, and the paths it is given.
     static readonly (string Head, string Name, string Refused, string Paths)[] Writes = [
         ("export fn open_new(path: ptr) -> u64 {", "create", "0", "path = path, to = null"), ("export fn open_over(path: ptr) -> u64 {", "over", "0", "path = path, to = null"),
-        ("export fn write(file: u64, bytes: ptr, count: u64) -> bool {", "write", "false", "path = null, to = null"),
+        ("export fn write(file: u64, bytes: [u8]) -> bool {", "write", "false", "path = null, to = null"),
         ("export fn sync(file: u64) -> bool {", "sync", "false", "path = null, to = null"), ("export fn rename(from: ptr, to: ptr) -> bool {", "rename", "false", "path = from, to = to"),
         ("export fn remove(path: ptr) -> bool {", "remove", "false", "path = path, to = null"), ("export fn create_dir(path: ptr) -> bool {", "mkdir", "false", "path = path, to = null"),
         ("export fn sync_dir(path: ptr) -> bool {", "syncdir", "false", "path = path, to = null"), ("export fn make_executable(path: ptr) -> bool {", "chmod", "false", "path = path, to = null"),
@@ -87,9 +87,9 @@ public static partial class StubLaws {
     internal static string WatchedOs() {
         var text = OsText;
         foreach (var (head, name, refused, paths) in Writes) {
-            text = Once(text, head, $"{head}\n  let fate = step(what = \"{name}\", {paths}, count = 0){(name == "write" ? "\n  if fate == 3 { halved(file = file, bytes = bytes, count = count / 2) }" : "")}\n  if fate != 0 {{\n    refuse()\n    return {refused}\n  }}\n ");
+            text = Once(text, head, $"{head}\n  let fate = step(what = \"{name}\", {paths}, count = 0){(name == "write" ? "\n  if fate == 3 { halved(file = file, bytes = address(bytes), count = length(bytes) / 2) }" : "")}\n  if fate != 0 {{\n    refuse()\n    return {refused}\n  }}\n ");
         }
-        text = Once(text, "export fn out(bytes: ptr, count: u64) -> bool {", "export fn out(bytes: ptr, count: u64) -> bool {\n  if step(what = \"said\", path = bytes, to = null, count = count) != 0 { return true }\n ");
+        text = Once(text, "export fn out(text: [u8]) -> bool {", "export fn out(text: [u8]) -> bool {\n  if step(what = \"said\", path = address(text), to = null, count = length(text)) != 0 { return true }\n ");
         return text + $$"""
 
             cell watcher
@@ -104,13 +104,9 @@ public static partial class StubLaws {
 }
 
 public static unsafe partial class NodeLaws {
-    internal static WorldProduct Product => ProductOf(MappedModules.Node.Value);
+    internal static WorldProduct Product => MappedModules.Headless.Value.Product;
 
-    internal static WorldProduct ProductOf(Compiled c) => c.Succeeded
-        ? c.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux"))
-        : throw new LawFailure($"the node composes:\n{string.Join("\n", c.Diagnostics)}");
-
-    static ModuleProduct Entry => MappedModules.Node.Value.Modules["Scheduler"];
+    static ModuleProduct Entry => MappedModules.Headless.Value.Node.Modules["Scheduler"];
     static readonly Digest Release = Digest.Of("a release"u8);
 
     static Boot Boot(params BootWorld[] worlds) {
@@ -217,8 +213,8 @@ public static class MappedModules {
 }
 
 public static class Slice {
-    // The world that a replay is of (spec/input.md §1): a federation of 32 × 0x01, no maker, the family 'slice', its nonce zero.
-    public static Identity Of { get; } = new(new Digest(Enumerable.Repeat((byte)1, 32).ToArray()), default, "slice", new string('0', 32));
+    // The world that a replay is of (spec/input.md §1): the test root's federation, no maker, the family 'slice', its nonce zero.
+    public static Identity Of { get; } = new(Digest.Of(Convert.FromHexString(Releases.Root)), default, "slice", new string('0', 32));
     public static Digest World { get; } = Of.World;
 
     // shape.tick on the reference evaluator: vel = vel × drag + dir × accel - clamp(vel, -unit, unit), unit one raw step, so
