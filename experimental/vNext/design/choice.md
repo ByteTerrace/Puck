@@ -7,10 +7,11 @@ Replicas join at the authority’s accepted plan. Replay needs every plan
 and dependency behind the [sealed inputs](../spec/input.md). Equal state
 hashes can hide different histories.
 
-Only the authority seals a switch. Replicas must agree on predecessor
-and candidate. A replica unready at the prepare deadline leaves and
-rejoins by snapshot.
+Only the authority seals a switch. Replicas must be ready for the same
+predecessor and candidate. A replica unready at the prepare deadline leaves
+and rejoins by snapshot.
 
 Only the source can commit or abort a crossing. The destination holds
-its reservation through timeouts and activates before acknowledging.
+its reservation until that decision arrives, even through timeouts, and
+activates before acknowledging.
 Crossings need [events](../spec/input.md#5-ports) because samples can skip ticks.
