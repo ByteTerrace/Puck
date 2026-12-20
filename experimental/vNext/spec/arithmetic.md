@@ -127,6 +127,12 @@ the rounded results they produce.
 In `Headings` a rotation of the plane is a unit vector (x, y), the direction that positive x is turned to. `join` and `turn` are the complex product as it stands,
 with each of its products rounded, so a component is less than one step off. `join` does not normalize: after a million joins the length is 1 within 2·10⁻¹³.
 
+### Places
+
+A `Places.Place` is a point and a unit quaternion. `point_out` turns and then adds, `point_in` subtracts and then turns back, each with the one rounding of `Rotations.turn`.
+Out and in again is at most 1.5 steps of 2⁻¹⁶ off, whatever the distance from the origin. Ten thousand times through one place stays within one step, and through a thousand
+different ones within 40 (0.6 mm), as measured from 1 m to 10¹² m out. Two places joined and one after the other differ by 2.3 steps at most.
+
 ## 3. Integers
 
 `i8 i16 i32 i64 i128 u8 u16 u32 u64 u128`, two's complement of width `w` (128 bits is the widest integer), and `bool`

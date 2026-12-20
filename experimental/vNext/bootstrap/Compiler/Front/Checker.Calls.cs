@@ -778,6 +778,10 @@ public sealed partial class Checker {
         }
         if (t.IsFixed) {
             var ft = t.Kind;
+            if (ft == Kind.Unit64 && !a.Range.Within(new Range(-2, 1))) {
+                return Bad("R001", inner.Span, "unit64 holds -2 to just below 2, so no whole number past 1; prove the range or clamp it",
+                    from.IsVector ? Stand(inner.Span, "0") : Replace(inner.Span, from.IsSigned ? $"clamp({inner.Text}, -2, 1)" : $"min({inner.Text}, 1)"));
+            }
             return new Cast(to, ConvertOp.Convert, a) { Range = new Range(Formats.Fixed.FromInt(ft, a.Range.Low), Formats.Fixed.FromInt(ft, a.Range.High), a.Range.ExcludesZero) };
         }
         var full = Range.Of(t.Element);

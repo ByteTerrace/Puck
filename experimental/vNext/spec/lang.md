@@ -177,7 +177,7 @@ tick {
   differ alike give states that differ alike, whatever the words: multiply what it gives before it serves a table.
 - **Directions and turns.** `unit64` has 62 fractional bits and holds −2 up to, but excluding, 2. Write `turns: unit64 = 0.25` for a quarter turn.
   Arithmetic saturates. Use `wrap(turns + step)` to cross the endpoints without changing phase. A direction times a `fixed64` length gives
-  `fixed64` in either order. Convert a length with `unit64(clamp(x, -2, 1.99998))` or prove the range. `fixed64(u)` rounds once.
+  `fixed64` in either order. Convert a length with `unit64(clamp(x, -2, 1.99998))` or prove the range; a whole number has to be proved from -2 to 1. `fixed64(u)` rounds once.
   `unit64x2`, `unit64x3` and `unit64x4` work lane by lane. In a pass `shown` presents these values as floats.
   Let an angle run on with `wrap(turns + step)`: the picture follows it over the end. Cut it to 0 to 1 only for a text, since a picture goes back through all that the cut takes off.
 - `raw(x)` gives a `fixed64` in `i64` units of 1/65536. `from_raw(n)` reverses it, saturating `i64` minimum to the least fixed value.
