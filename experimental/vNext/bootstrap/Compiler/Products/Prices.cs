@@ -5,13 +5,14 @@ using Puck.Formats;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Estimated Steam Deck times from machine code for std exports and world ticks (spec/budget.md §2), compared with <c>spec/prices.txt</c>.
+/// Estimated Steam Deck times for std CPU exports and world ticks from machine code (spec/budget.md §2).
 /// </summary>
 /// <remarks>
-/// Compares usual times; longest-only changes list separately. Data branches include Deck misprediction cost (<see cref="Cost"/>).
+/// Compares usual times with the last landing's <c>spec/prices.txt</c> and lists longest-only changes separately.
+/// <see cref="Cost"/> models mispredictions on data-dependent branches.
 /// </remarks>
 public static class Prices {
-    /// <summary>Nanoseconds: fixed call time plus per-element time for unknown loops.</summary>
+    /// <summary>Estimated nanoseconds per call plus a rate per element fitted at 100 and 200 iterations for unknown loops.</summary>
     readonly record struct Time(double Call, double Each) {
         public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Call:0.0}") + (Each > 0 ? string.Create(CultureInfo.InvariantCulture, $" + {Each:0.0} each") : "");
         /// <summary>Total ns at <paramref name="elements"/> elements, used for comparisons.</summary>
@@ -32,7 +33,7 @@ public static class Prices {
     /// <summary>Element count used when comparing linear estimates.</summary>
     const int Compared = 100;
 
-    /// <summary>Prints times and diffs against <c>spec/prices.txt</c>, slowest first. Replaces it when <paramref name="keep"/> is true.</summary>
+    /// <summary>Prints times by name, then changes by descending percentage per group. With <paramref name="keep"/>, replaces the baseline on success.</summary>
     public static IReadOnlyList<Diagnostic> Say(string home, bool keep, Action<string> say) {
         var (session, now) = (new Session(), new SortedDictionary<string, Price>(StringComparer.Ordinal));
         foreach (var directory in Directory.GetDirectories(Path.Combine(home, "worlds")).Prepend(Programs.Standard!)) {
@@ -84,7 +85,7 @@ public static class Prices {
             return new(Math.Max(0, hundred - 100 * each), each);
         }
         var (usual, longest) = (Of(false), Of(true));
-        // Slower paths can schedule slightly better, so clamp longest >= usual.
+        // Scheduling can save a cycle or two, so clamp call and per-element times separately.
         return new(usual, new(Math.Max(usual.Call, longest.Call), Math.Max(usual.Each, longest.Each)));
     }
 }

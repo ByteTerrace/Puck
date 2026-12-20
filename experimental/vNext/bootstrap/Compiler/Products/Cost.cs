@@ -8,13 +8,14 @@ namespace Puck.Compiler;
 /// Estimates Steam Deck time for x86-64 machine code using <see cref="Zen2"/> (spec/budget.md §2).
 /// </summary>
 /// <remarks>
-/// Walks both branch arms, fast-forwards periodic loops, and inlines known callees. Longest includes every path and max division latency;
-/// usual skips <see cref="Hints.Seldom"/> blocks and uses <see cref="Hints.Quotients"/> widths.
+/// Extrapolates loop times and simulates known calls. Longest joins both arms of unresolved branches and uses full quotient widths.
+/// Usual avoids an arm marked by <see cref="Hints.Seldom"/> when the other is unmarked (e.g. a sum rarely needs a second word)
+/// and uses <see cref="Hints.Quotients"/> widths.
 /// Against the Steam Deck clock (fresh inputs each pass), 202 of 228 functions/formulas match usual within 15%.
-/// Outliers: data-dependent loops charge their bound (<c>Wholes.gcd</c>, <c>lcm</c>, up to 3x high, exact at longest);
-/// <c>Zorder.next2</c>, <c>before3</c>, and <c>Chance.between</c> mispredict less than average;
-/// integer sqrt &gt;= 2^63 is marked seldom though half of cases;
-/// <c>Rotations.between</c>, <c>about</c>, <c>Headings.between</c>, and <c>Vectors.unit2</c>/<c>unit3</c>/<c>unit4</c> run 33%–75% faster (unexplained).
+/// Charging the iteration limit puts <c>Wholes.gcd</c> and <c>lcm</c> up to 3× too high.
+/// <c>Zorder.next2</c>, <c>before3</c> and <c>Chance.between</c> mispredict less than average.
+/// Half the <c>isqrt</c> inputs were ≥ 2^63, a case marked rare.
+/// Estimates for <c>Rotations.between</c>, <c>about</c>, <c>Headings.between</c> and <c>Vectors.unit2</c>/<c>unit3</c>/<c>unit4</c> were 33%–75% high (unexplained).
 /// </remarks>
 public sealed class Cost(MachineCode code) {
     /// <summary>Resolves imported Puck functions to simulate inline, or null.</summary>
@@ -35,7 +36,7 @@ public sealed class Cost(MachineCode code) {
             return later with { At = Zen2.Join(a.At, b.At) };
         }
     }
-    /// <summary>Per-line cycle log entry, or a fast-forwarded span repeating back to <c>Since</c> <c>Again</c> times.</summary>
+    /// <summary>Cycles at a source offset, or <c>Again</c> extra copies of entries after <c>Since</c> through <c>Before</c>.</summary>
     sealed record Spent(Spent? Before, int Line, ulong Cycles, Spent? Since = null, ulong Again = 0);
 
     readonly Dictionary<int, Graph> graphs = [];
@@ -44,22 +45,23 @@ public sealed class Cost(MachineCode code) {
     const int Returned = -1;
     /// <summary>Callee cycle threshold for memoizing past the reorder window.</summary>
     const ulong Long = 500;
-    /// <summary>Bound at or above which a loop count is treated as unknown (counter range or max 4 KiB-element view).</summary>
+    /// <summary>Unknown-count threshold covering full counters and maximum view lengths for strides up to 4 KiB.</summary>
     const ulong Nobody = uint.MaxValue / 4096;
 
-    /// <summary>Iterations substituted for unknown-bound loops, or null to keep the bound.</summary>
+    /// <summary>Iteration count for unknown loops (at least two already simulated), or null to keep the limit.</summary>
     public ulong? Elements { get; init; }
-    /// <summary>True if any run on this instance hit a loop with bound &gt;= <see cref="Nobody"/>.</summary>
+    /// <summary>Stays true if a limit remains ≥ <see cref="Nobody"/> after iteration two or an imported estimator reports an unknown count.</summary>
     public bool IsUnknown { get; private set; }
 
-    /// <summary>Percent of data-dependent branches (<see cref="Hints.Guessed"/>) assumed mispredicted.</summary>
+    /// <summary>Assumed misprediction percentage for unresolved data branches (<see cref="Hints.Guessed"/>) excluding loop exits.</summary>
     /// <remarks>
     /// Measured on the Steam Deck (15 std functions, fresh inputs each pass, median of 7 passes): 8.7 of 29 branches (~30%).
     /// Repeated identical inputs are learned.
     /// </remarks>
     const uint Wrong = 30;
 
-    /// <summary>Estimated picoseconds at 3.5 GHz (2/7 ns/cycle), adding <see cref="Wrong"/>% of the misprediction penalty.</summary>
+    /// <summary>Returns estimated picoseconds at 3.5 GHz, or <c>ulong.MaxValue</c> on conversion overflow.</summary>
+    /// <remarks>Adds <see cref="Wrong"/>% of any extra cycles with all guesses wrong. Both that share and cycles × 2000/7 truncate.</remarks>
     public ulong Time(string function, bool longest) {
         var (right, wrong) = (Run(function, longest, false).At.Cycles, Run(function, longest, true).At.Cycles);
         return Picoseconds(wrong <= right ? right : Zen2.Saturated(right, (ulong)((UInt128)(wrong - right) * Wrong / 100)));
@@ -69,7 +71,7 @@ public sealed class Cost(MachineCode code) {
 
     Way Run(string function, bool longest, bool fooled) => Run(GraphOf(Function(function).Offset), new(new() { Fooled = fooled }, null, longest), null);
 
-    /// <summary>Usual estimated cycles keyed by statement start offset (0 before first statement).</summary>
+    /// <summary>Returns usual estimated cycles by UTF-16 source offset (0 before the first mark), charging calls to their callers.</summary>
     public Dictionary<int, double> Lines(string function) {
         var lines = new Dictionary<int, double>();
         void Sum(Spent? s, Spent? until, double times) {
@@ -152,7 +154,7 @@ public sealed class Cost(MachineCode code) {
         return left.GetValueOrDefault(Returned) ?? way;      // Fault-only functions never return.
     }
 
-    /// <summary>Simulates from <paramref name="from"/> for one loop iteration or whole function; exits go to <paramref name="left"/>.</summary>
+    /// <summary>Simulates one iteration or function, collecting exits in <paramref name="left"/>. Returns the merged path to the next iteration or null.</summary>
     Way? Walk(Graph g, Loop? within, int from, Way way, Dictionary<int, Way> left, int? line, List<Test> tests) {
         var at = new Dictionary<int, Way> { [from] = way };
         Way? back = null;
@@ -190,7 +192,7 @@ public sealed class Cost(MachineCode code) {
             if (goes is null && last.IsConditional && !here.Longest && g.Seldom.Contains(block.Jumps) is var there && there != g.Seldom.Contains(block.Falls)) {
                 goes = !there;
             }
-            // Loop back/exit branches go the same way on every iteration except the last.
+            // Assume loop exits are predictable because only the last iteration changes direction.
             if (goes is null && last.IsConditional && g.Guessed.Contains(last.At) && (within is null || within.Blocks.Contains(block.Jumps) && within.Blocks.Contains(block.Falls))) {
                 here.At.Guess();
             }
@@ -208,7 +210,9 @@ public sealed class Cost(MachineCode code) {
         return back;
     }
 
-    /// <summary>Runs a loop up to its bound or a dominating exit test, fast-forwarding periodic iterations (period 1–4, or 16 after 32) except the last.</summary>
+    /// <summary>Refines the iteration limit using exit tests that dominate all latches.</summary>
+    /// <remarks>Once iterations × loop size reaches 448 instructions or 32 iterations pass, extrapolate periods of 1–4 iterations.
+    /// From iteration 32, use groups of 16 if no period matches. Leave the last iteration to simulate.</remarks>
     void Turn(Graph g, Loop loop, Way way, Dictionary<int, Way> left, int? line) {
         var (ends, turns, names) = (new List<(ulong Cycles, Spent? Spent)>(), loop.Turns, new Dictionary<long, (long Cell, Past First)>());
         for (ulong turn = 1; ; turn++) {
@@ -267,7 +271,7 @@ public sealed class Cost(MachineCode code) {
         return true;
     }
 
-    /// <summary>Returns iterations left after iteration 2 before <paramref name="test"/> exits, or <c>ulong.MaxValue</c>.</summary>
+    /// <summary>Estimates iterations to exit from iteration two (0 for exit now, <c>ulong.MaxValue</c> if unknown).</summary>
     static ulong Until(Test test, Dictionary<long, (long Cell, Past First)> names, Known after) {
         // Map each operand to (value at iteration 2, step per iteration; 0 if invariant).
         (Past First, long Step)? Side(Past p) => !names.TryGetValue(p.Of, out var n) ? (p, 0)
@@ -339,7 +343,8 @@ public sealed class Cost(MachineCode code) {
         return low == 0 ? 0 : lines[low - 1].Statement;
     }
 
-    /// <summary>Static op weight of <paramref name="i"/>: 0 for metadata/control, stored lanes for stores, 1 for carry/indirect calls, else defined lanes.</summary>
+    /// <summary>Counts result lanes for body size, stored lanes for stores and one for carry or indirect calls.</summary>
+    /// <remarks>Constants, proofs, vector construction, lane extraction/insertion and terminators count zero.</remarks>
     public static ulong Own(Instr i) => i switch {
         Const or Prove or Construct or Extract or Insert or Yield or Next or Return => 0,
         Pir.Store s => (ulong)s.Stored.Type.Lanes,

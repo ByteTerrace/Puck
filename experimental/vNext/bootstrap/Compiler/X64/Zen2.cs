@@ -1,6 +1,6 @@
 namespace Puck.Compiler.X64;
 
-/// <summary>Non-memory register, flag, and timing uses of an instruction.</summary>
+/// <summary>Register, flag and r/m operand reads and writes, including delayed product results.</summary>
 [Flags]
 public enum Uses {
     None = 0, RegIn = 1, RegOut = 2, RmIn = 4, RmOut = 8, FirstIn = 16, FirstOut = 32, AxIn = 64, AxOut = 128, DxIn = 256, DxOut = 512, CxIn = 1024,
@@ -10,7 +10,7 @@ public enum Uses {
     Sets = CarryOut | FlagsOut, Changes = RmIn | RmOut | Sets,
 }
 
-/// <summary>Zen 2 latency, unit mask, uses, occupancy cycles, and dispatch micro-ops (of 5/cycle).</summary>
+/// <summary>Zen 2 latency in cycles, eligible units, operand uses, cycles occupying one unit and dispatch slots (five per cycle).</summary>
 public readonly record struct Timing(int Latency, int Places, Uses Uses, int Holds = 1, int Counts = 1);
 
 /// <summary>Decoded emitted x86-64 instruction (Intel SDM Vol. 2, "Instruction Format").</summary>
@@ -88,8 +88,10 @@ public readonly record struct Instruction(int At, int Next, int Map, int Opcode,
 
 /// <summary>Steam Deck AMD Zen 2 pipeline model assuming L1 hits: 5-wide in-order dispatch, out-of-order issue, in-order retire, bounded buffers.</summary>
 /// <remarks>
-/// Timings from uops.info (Abel and Reineke, 2019; Zen 2 rows, read 2026-12-19); widths from AMD <i>Software Optimization Guide for Family 17h Models 30h+</i> (pub. 56305)
-/// and Agner Fog's <i>The microarchitecture of Intel, AMD and VIA CPUs</i>. Common ops were re-measured on the Deck, which takes precedence.
+/// Latencies and ports from uops.info (Abel and Reineke, <i>Characterizing Latency, Throughput, and Port Usage of Instructions
+/// on Intel Microarchitectures</i>, 2019, Zen 2 rows read 2026-12-19).
+/// Pipeline widths from AMD's <i>Software Optimization Guide for AMD Family 17h Models 30h and Greater Processors</i> (56305)
+/// and Agner Fog's <i>The microarchitecture of Intel, AMD and VIA CPUs</i>. Deck cycle counts take precedence for common instructions.
 /// </remarks>
 public sealed class Zen2 {
     const int Alu = 0xF, Jumps = 0x9, One = 2, Two = 4, Loads = 0x30, Stores = 0x40, F0 = 0x80, F1 = 0x100, F2 = 0x200, F3 = 0x400, Roots = 0x800, Quotients = 0x1000, F01 = F0 | F1, F12 = F1 | F2, F23 = F2 | F3, F013 = F01 | F3, Float = F01 | F23;
@@ -122,7 +124,7 @@ public sealed class Zen2 {
         },
         (0, 0xF9) => new(1, Alu, Uses.CarryOut),
         (0, 0xFF) => new(0, Jumps, Uses.RmIn, 1, 2),
-        // Return target is predicted by the RSB; do not wait on the stack load.
+        // Assume the return target is predicted, so execution need not wait for the stack load.
         (0, 0xC3) => new(0, Jumps, Uses.None),
         (0, 0xE8) => new(0, Jumps, Uses.None),
         (0, 0xE9 or 0xEB) => new(0, Jumps, Uses.None),
@@ -191,11 +193,13 @@ public sealed class Zen2 {
 
     /// <summary>Typical quotient bits for 32-bit, 64-bit, and 128/64-bit divisions.</summary>
     /// <remarks>
-    /// Uniform bit-lengths average 1/6 of operand width (5, 10). <see cref="LongQuotient"/> (32) matches Deck measurements of std divisions.
+    /// Assuming independent uniform operand bit lengths gives roughly 1/6 of the width for the quotient (5, 10).
+    /// <see cref="LongQuotient"/> (32) matches Deck measurements of std divisions.
     /// </remarks>
     public const int HalfQuotient = 5, WholeQuotient = 10, LongQuotient = 32;
 
-    /// <summary>Division timing for <paramref name="bits"/>-bit quotient: <c>12 + bits/2</c> latency, <c>14 + bits/2</c> hold. Deck (0–62 bits): 12–43 cycles.</summary>
+    /// <summary>Sets latency to 12 cycles plus one per pair of quotient bits regardless of sign, operand width or divisor. Holds the unit two cycles longer.</summary>
+    /// <remarks>Deck measurements for 0–62 bits gave 12–43 cycles.</remarks>
     public static Timing Divided(in Timing f, int bits) => f with { Latency = 12 + bits / 2, Holds = 14 + bits / 2 };
 
     /// <summary>Timings for a block, macro-fusing <c>cmp</c>/<c>test</c> with a following conditional jump on branch units.</summary>
@@ -242,7 +246,7 @@ public sealed class Zen2 {
     public ulong Cycles => Saturated(Past, (ulong)retired);
     public static ulong Saturated(ulong a, ulong b) => a + b < a ? ulong.MaxValue : a + b;
 
-    /// <summary>Merges two states: keeps the slower path, max ready cycle per register/flag, and meets <see cref="Known"/>.</summary>
+    /// <summary>Updates and returns the slower path (first on ties), merging register and flag readiness and retaining shared facts.</summary>
     public static Zen2 Join(Zen2 a, Zen2 b) {
         if (b.Cycles > a.Cycles) {
             (a, b) = (b, a);
@@ -414,9 +418,9 @@ public sealed class Zen2 {
         }
     }
 
-    /// <summary>True to stall on data-dependent branches (<see cref="Guess"/>).</summary>
+    /// <summary>Models every <see cref="Guess"/> as wrong when true and correct when false.</summary>
     public bool Fooled { get; init; }
-    /// <summary>Misprediction recovery cycles; matches the Deck's 23-cycle penalty over 9 std probes.</summary>
+    /// <summary>Cycles after resolution that reproduce the total penalty of 23 cycles per wrong guess over 9 std probes on the Deck.</summary>
     const int Again = 20;
 
     /// <summary>When <see cref="Fooled"/>, stalls dispatch until <c>Again</c> cycles after the branch resolves.</summary>
@@ -426,7 +430,7 @@ public sealed class Zen2 {
         }
     }
 
-    /// <summary>Allows at most one taken branch per dispatch cycle.</summary>
+    /// <summary>Advances dispatch by one cycle if a previous branch was taken this cycle.</summary>
     public void Taken() {
         if (now == taken) {
             (now, started) = (now + 1, 0);
@@ -434,7 +438,10 @@ public sealed class Zen2 {
         taken = now;
     }
 
-    /// <summary>Returns load-ready cycle: L1 4/5/7, 0-cycle same-def store forward, 7/8 other forward, +20 partial overlap.</summary>
+    /// <summary>Returns the L1 ready cycle (4/5/7 cycles) adjusted for the newest overlap among the last 48 stores.</summary>
+    /// <remarks>Partial overlap costs 20 cycles after both L1 and store data are ready. A covering store among the last eight
+    /// with unchanged address registers and displacement forwards directly to a scalar load. Otherwise take the later of L1
+    /// and store data plus 7 cycles (8 for vectors).</remarks>
     long Load(Place p, long from, bool slower, bool vector) {
         var at = Free(Loads, from, 1) + (vector ? 7 : slower ? 5 : 4);
         for (var k = stores - 1; k >= Math.Max(0, stores - Kept); k--) {
