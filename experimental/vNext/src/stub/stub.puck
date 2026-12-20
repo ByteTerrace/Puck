@@ -259,7 +259,7 @@ fn prepare(l: &Launch, asked: &Asked, r: &Records.Record, text: [u8]) -> Exit {
     if replaced == .kept { break }
     // Another copy of the game replaced the record meanwhile: it may have made these very worlds.
     if replaced != .changed or attempt == 63 {
-      Records.refuse_change(consequence = "the game does not start")
+      Records.refuse_change(consequence = "; the game does not start\n")
       return .refused
     }
     if not Records.read(root = l.root, to = &r) { return give_up(root = l.root) }

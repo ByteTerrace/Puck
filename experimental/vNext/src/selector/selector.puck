@@ -70,9 +70,10 @@ fn put_argument(w: &Texts.Writer, text: ptr) {
   Texts.put(w = &w, text = zero)
 }
 
-// Runs a stub: run <store> [<server>] [--trial] --selected <its name>. Whether it started, and in code what it ended with.
-fn run_stub(root: ptr, server: ptr, trial: bool, name: [u8; 32], code: &[u32; 1]) -> bool {
-  let path = Cas.stub_path(root = root, name = name, out = stack([u8; 1024]))
+// Runs a stub: run <store> [<server>] [--trial] --selected <name>. Whether it started, and in code what it ended with.
+// name is what the record has, also where program stands in for it: a stub with another name asks for a restart.
+fn run_stub(root: ptr, server: ptr, trial: bool, program: [u8; 32], name: [u8; 32], code: &[u32; 1]) -> bool {
+  let path = Cas.stub_path(root = root, name = program, out = stack([u8; 1024]))
   let w = stack(Texts.Writer)
   w.to = stack([u8; 2048])
   put_argument(w = &w, text = "run")
@@ -248,7 +249,7 @@ fn try_stub(root: ptr, server: ptr, r: &Records.Record, code: &[u32; 1]) -> Next
     let marked = Records.replace(root = root, r = &r)
     if marked == .changed { return .again }
     if marked != .kept { return kept_record() }
-    let started = run_stub(root = root, server = server, trial = true, name = staged, code = &code)
+    let started = run_stub(root = root, server = server, trial = true, program = staged, name = staged, code = &code)
     let full = code[0] == no_world_free
     if not Records.read(root = root, to = &r) {
       code[0] = Records.refuse(root = root)
@@ -307,9 +308,11 @@ fn launch(root: ptr, server: ptr) -> u32 {
       }
       if next == .again { continue }
     }
-    if not ready_stub(root = root, server = server, r = &r, name = r.active) {
-      let other = not Views.blank(of = r.previous)
-          and ready_stub(root = root, server = server, r = &r, name = r.previous)
+    let program = stack([u8; 32])
+    program = r.active
+    if not ready_stub(root = root, server = server, r = &r, name = program) {
+      program = r.previous
+      let other = not Views.blank(of = r.previous) and ready_stub(root = root, server = server, r = &r, name = program)
       Terminal.say_name(
         before = if other then "the active stub " else "refused: the active stub ",
         name = r.active,
@@ -321,7 +324,9 @@ fn launch(root: ptr, server: ptr) -> u32 {
         return 1
       }
     }
-    if not run_stub(root = root, server = server, trial = false, name = r.active, code = &code) { return 1 }
+    if not run_stub(root = root, server = server, trial = false, program = program, name = r.active, code = &code) {
+      return 1
+    }
     if Terminal.crashed(code = code[0]) { Terminal.tell_end(code = code[0]) }
     if code[0] != 2 { return code[0] }
   }
