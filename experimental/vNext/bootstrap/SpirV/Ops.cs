@@ -1,27 +1,25 @@
 namespace Puck.SpirV;
 
-/// <summary>How an instruction's operand words read, left to right (SPIR-V 1.6, §3 "Instructions"). The last kind of a
-/// shape may be a list (<see cref="Ids"/>, <see cref="Literals"/>), which takes every remaining word.</summary>
+/// <summary>Describes operand word kinds from left to right. <see cref="Ids"/> and <see cref="Literals"/> consume all remaining words.</summary>
 public enum Word { Type, Result, Id, Literal, String, Ids, Literals }
 
-/// <summary>The execution models an instruction is legal in (SPIR-V's per-instruction capability and model rules for
-/// the ones the subset could meet).</summary>
+/// <summary>Bitmask of shader stages in which a SPIR-V instruction is permitted.</summary>
 [Flags]
 public enum Stages { Vertex = 1, Fragment = 2, Compute = 4, All = Vertex | Fragment | Compute }
 
-/// <summary>What an instruction does, so the rules can reason about classes instead of opcodes.</summary>
+/// <summary>Classifies instructions by their role so validators can reason over groups instead of individual opcodes.</summary>
 public enum OpEffect { Header, Debug, Annotation, Declare, Value, Read, Write, Address, Control, Call, Function }
 
-/// <summary>One SPIR-V instruction as this back end knows it: its opcode, its operand shape, its effect and the
-/// stages it may appear in.</summary>
+/// <summary>Describes one supported SPIR-V instruction: opcode, operand shape, effect class, and permitted stages.</summary>
 public sealed record OpInfo(ushort Code, string Name, Word[] Shape, OpEffect Effect, Stages Stages = Stages.All);
 
 /// <summary>
-/// The one opcode table (Shokado's idea 2: ir_opcode.inl keeps operand kinds, stage legality and effects in one row
-/// per opcode). The assembler checks every instruction it writes against its row, the GPU rules decode every module
-/// they read through it, and an opcode without a row is refused: the subset is exactly this table. Numbers and shapes
-/// are the SPIR-V 1.6 specification's (Khronos, rev. 4, §3.52).
+/// Central SPIR-V opcode table storing operand shapes, stage legality, and effect classes for the supported subset.
 /// </summary>
+/// <remarks>
+/// Both <see cref="Assembler"/> and <see cref="GpuRules"/> validate against this table; any opcode absent here is rejected.
+/// Opcode numbers and shapes follow the SPIR-V 1.6 specification (Khronos, rev. 4, §3.52).
+/// </remarks>
 public static class Ops {
     public const ushort Name = 5, MemberName = 6, Extension = 10, ExtInstImport = 11, ExtInst = 12, MemoryModel = 14,
         EntryPoint = 15, ExecutionMode = 16, Capability = 17, TypeVoid = 19, TypeBool = 20, TypeInt = 21, TypeFloat = 22,
@@ -119,13 +117,11 @@ public static class Ops {
         new(Unreachable, "OpUnreachable", [], OpEffect.Control),
     }.ToDictionary(o => o.Code);
 
-    /// <summary>The row for <paramref name="code"/>, or null when the subset does not contain it.</summary>
+    /// <summary>Returns the table entry for <paramref name="code"/>, or <see langword="null"/> if outside the supported subset.</summary>
     public static OpInfo? Find(ushort code) => Table.GetValueOrDefault(code);
 
     /// <summary>
-    /// Reads one instruction's operand words by its shape: each operand with its kind. Throws
-    /// <see cref="FormatException"/> when the words do not fit the shape (too few, an unterminated string, extra words
-    /// after a fixed shape).
+    /// Decodes an instruction's operand words according to <paramref name="info"/>, throwing <see cref="FormatException"/> on mismatch.
     /// </summary>
     public static List<(Word Kind, uint Value)> Operands(OpInfo info, ReadOnlySpan<uint> words) {
         var result = new List<(Word, uint)>();

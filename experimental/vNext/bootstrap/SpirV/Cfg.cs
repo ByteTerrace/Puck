@@ -2,83 +2,81 @@ using Puck.Pir;
 
 namespace Puck.SpirV;
 
-/// <summary>A defect in the back end itself: lowering built a graph that breaks its own invariants. It is never the
-/// input's fault (the input was verified), so it is not a refusal; the message names the broken invariant.</summary>
+/// <summary>Thrown when the SPIR-V back end violates an internal control-flow or SSA invariant on already-verified PIR.</summary>
 public sealed class BackEndDefect(string message) : Exception(message);
 
-/// <summary>An SSA value of the structured graph: a local result, or a constant (one bit pattern per lane).</summary>
+/// <summary>Represents an SSA value or constant (one bit pattern per lane) in the structured CFG.</summary>
 public sealed class Val(int number, PType type, ulong[]? lanes = null) {
     public int Number { get; } = number;
     public PType Type { get; } = type;
-    /// <summary>The constant's bits per lane, or null for a value computed in the function.</summary>
+    /// <summary>Gets the constant lane bit patterns, or <see langword="null"/> for computed values.</summary>
     public ulong[]? Lanes { get; } = lanes;
     public bool IsConstant => Lanes is not null;
     public override string ToString() => IsConstant ? $"const {Type} ({string.Join(", ", Lanes!)})" : $"v{Number}";
 }
 
-/// <summary>An instruction of a block, other than its φs and its exit.</summary>
+/// <summary>Base record for non-phi, non-terminator block instructions.</summary>
 public abstract record Node {
     public abstract Val? Result { get; }
     public abstract IEnumerable<Val> Uses { get; }
 }
 
-/// <summary>A SPIR-V value instruction: <c>Op</c> over <c>Args</c>, then literal operands (lane indexes).</summary>
+/// <summary>Represents a SPIR-V value instruction with SSA operands followed by literal words (such as lane indices).</summary>
 public sealed record Compute(Val Out, ushort Op, IReadOnlyList<Val> Args, IReadOnlyList<uint> Literals) : Node {
     public override Val? Result => Out;
     public override IEnumerable<Val> Uses => Args;
 }
 
-/// <summary>A GLSL.std.450 extended instruction (Khronos, GLSL.std.450 rev. 9).</summary>
+/// <summary>Represents a <c>GLSL.std.450</c> extended instruction (rev. 9).</summary>
 public sealed record Glsl(Val Out, uint Instruction, IReadOnlyList<Val> Args) : Node {
     public override Val? Result => Out;
     public override IEnumerable<Val> Uses => Args;
 }
 
-/// <summary>Reads entry parameter <c>Input</c> from its interface variable.</summary>
+/// <summary>Loads entry parameter <see cref="Input"/> from its interface variable.</summary>
 public sealed record LoadInput(Val Out, int Input) : Node {
     public override Val? Result => Out;
     public override IEnumerable<Val> Uses => [];
 }
 
-/// <summary>Reads member <c>Member</c> of the entry's push block.</summary>
+/// <summary>Loads member <see cref="Member"/> from the entry's push constant block.</summary>
 public sealed record LoadPush(Val Out, int Member) : Node {
     public override Val? Result => Out;
     public override IEnumerable<Val> Uses => [];
 }
 
-/// <summary>Reads a word of what the frame shows.</summary>
+/// <summary>Loads one <c>u32</c> word from the frame's shown-data storage buffer.</summary>
 public sealed record LoadShown(Val Out, Val Index) : Node {
     public override Val? Result => Out;
     public override IEnumerable<Val> Uses => [Index];
 }
 
-/// <summary>Writes entry result <c>Output</c> to its interface variable.</summary>
+/// <summary>Stores <see cref="Value"/> into entry output variable <see cref="Output"/>.</summary>
 public sealed record StoreOutput(int Output, Val Value) : Node {
     public override Val? Result => null;
     public override IEnumerable<Val> Uses => [Value];
 }
 
-/// <summary>How a block ends.</summary>
+/// <summary>Base record for basic block terminators.</summary>
 public abstract record Exit;
 public sealed record Jump(Block To) : Exit;
 public sealed record Branch(Val Condition, Block True, Block False) : Exit;
 public sealed record Ret : Exit;
-/// <summary>A fragment ends without a colour.</summary>
+/// <summary>Terminates a fragment invocation without emitting color (emits <c>OpKill</c>).</summary>
 public sealed record Dropped : Exit;
 
-/// <summary>A structured header's merge declaration (OpSelectionMerge or OpLoopMerge, SPIR-V §2.11).</summary>
+/// <summary>Declares structured control-flow merge targets (<c>OpSelectionMerge</c> or <c>OpLoopMerge</c>, SPIR-V §2.11).</summary>
 public abstract record Merge(Block Block);
 public sealed record SelectionMerge(Block Block) : Merge(Block);
 public sealed record LoopMerge(Block Block, Block Continue) : Merge(Block);
 
-/// <summary>A φ: one incoming value per predecessor edge.</summary>
+/// <summary>Represents a phi node with one incoming value per predecessor edge.</summary>
 public sealed class Phi(Val result) {
     public Val Result { get; } = result;
     public List<(Val Value, Block From)> Incoming { get; } = [];
 }
 
-/// <summary>A basic block. Its number is stable from creation, so edges are named by numbers that do not depend on
-/// emission order (Shokado's idea 1).</summary>
+/// <summary>Represents a basic block with a stable creation number independent of emission order.</summary>
 public sealed class Block(int number) {
     public int Number { get; } = number;
     public List<Phi> Phis { get; } = [];
@@ -96,12 +94,11 @@ public sealed class Block(int number) {
 }
 
 /// <summary>
-/// The structured control-flow graph lowering builds and emission reads. <see cref="Check"/> verifies it on its own,
-/// before any word is written: every block reachable, φ arity equal to the predecessors, every use dominated by its
-/// definition, merges and continue targets dominated by their headers, and every back edge a loop's. Dominators are
-/// Cooper, Harvey and Kennedy's iterative algorithm ("A Simple, Fast Dominance Algorithm", 2001) over reverse
-/// postorder.
+/// Holds the structured control-flow graph produced by lowering and verifies structural and SSA invariants before emission.
 /// </summary>
+/// <remarks>
+/// Dominators use Cooper, Harvey, and Kennedy's iterative algorithm (2001) over reverse postorder.
+/// </remarks>
 public sealed class Cfg {
     readonly List<Block> blocks = [];
     int values;
@@ -120,7 +117,7 @@ public sealed class Cfg {
     public Val NewVal(PType type) => new(values++, type);
     public Val Constant(PType type, ulong[] lanes) => new(values++, type, lanes);
 
-    /// <summary>Blocks in reverse postorder from the entry: each after its dominators, the order emission uses.</summary>
+    /// <summary>Returns reachable blocks in reverse postorder from <see cref="Entry"/> (emission order).</summary>
     public List<Block> ReversePostorder() {
         var seen = new HashSet<Block>();
         var post = new List<Block>();
@@ -138,7 +135,7 @@ public sealed class Cfg {
         return post;
     }
 
-    /// <summary>The immediate dominator of every reachable block (the entry's is itself).</summary>
+    /// <summary>Computes the immediate dominator of each reachable block (mapping <see cref="Entry"/> to itself).</summary>
     public Dictionary<Block, Block> Dominators(List<Block> order, Dictionary<Block, List<Block>> preds) {
         var index = order.Select((b, i) => (b, i)).ToDictionary(p => p.b, p => p.i);
         var idom = new Dictionary<Block, Block> { [Entry] = Entry };
@@ -179,7 +176,7 @@ public sealed class Cfg {
         return preds;
     }
 
-    /// <summary>Verifies the graph; throws <see cref="BackEndDefect"/> naming the first broken invariant.</summary>
+    /// <summary>Verifies reachability, SSA dominance, phi arity, structured merges, and loop back-edges; throws <see cref="BackEndDefect"/> on violation.</summary>
     public void Check() {
         foreach (var b in blocks.Where(b => b.Exit is null)) {
             throw new BackEndDefect($"{b} has no exit; every block ends in a jump, a branch or a return");
@@ -200,7 +197,7 @@ public sealed class Cfg {
                 }
             }
         }
-        // where each value is defined: its block and its position (φs at -1, body nodes from 0)
+        // Map each value to its defining block and index (-1 for phi nodes, 0+ for body nodes).
         var defs = new Dictionary<Val, (Block Block, int At)>();
         void Define(Val v, Block b, int at) {
             if (v.IsConstant) {

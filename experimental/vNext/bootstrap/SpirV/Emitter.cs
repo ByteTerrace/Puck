@@ -4,12 +4,12 @@ using Kind = Puck.Formats.Kind;
 namespace Puck.SpirV;
 
 /// <summary>
-/// Writes a checked <see cref="Cfg"/> as a SPIR-V 1.6 module for Vulkan 1.3 (spec/frame.md §2): <c>Shader</c>,
-/// <c>Logical</c> addressing, <c>GLSL450</c> memory model, one entry point <c>main</c> whose interface lists every global
-/// variable it references, push constants included; the push block a <c>Block</c>-decorated struct with the
-/// descriptor's <c>Offset</c> per member in a <c>PushConstant</c> variable, and what the frame shows as words in a
-/// <c>StorageBuffer</c> at set 0, binding 0 that nothing writes (§3).
+/// Encodes a verified <see cref="Cfg"/> as a SPIR-V 1.6 module for Vulkan 1.3 (<c>Shader</c>, <c>Logical</c>, <c>GLSL450</c>).
 /// </summary>
+/// <remarks>
+/// Emits a single <c>main</c> entry point listing all referenced globals. Push constants use a <c>Block</c>-decorated struct
+/// in <c>PushConstant</c> storage; shown frame data uses a read-only <c>StorageBuffer</c> at descriptor set 0, binding 0.
+/// </remarks>
 sealed class Emitter {
     // SPIR-V enumerants (SPIR-V 1.6 §3): storage classes, decorations, built-ins, execution models and modes.
     const uint Input = 1, Output = 3, PushConstant = 9, BlockDecoration = 2, BuiltIn = 11, Location = 30, Offset = 35, Flat = 14,
@@ -120,7 +120,7 @@ sealed class Emitter {
             asm.ExecutionMode(main, 7);         // OriginUpperLeft
             if (iface.Outputs.Any(x => x.Binding.Builtin == "frag_depth")) {
                 asm.ExecutionMode(main, 12);    // DepthReplacing
-                asm.ExecutionMode(main, 15);    // DepthLess: at most what the triangle has, as lowering holds it
+                asm.ExecutionMode(main, 15);    // DepthLess: replacement depth never exceeds rasterized depth.
             }
         } else if (iface.Stage == Stage.Compute) {
             asm.ExecutionMode(main, 17, [.. iface.LocalSize.Select(n => (uint)n)]);   // LocalSize

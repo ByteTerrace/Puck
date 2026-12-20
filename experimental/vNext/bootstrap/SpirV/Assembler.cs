@@ -3,12 +3,11 @@ using System.Text;
 namespace Puck.SpirV;
 
 /// <summary>
-/// Writes a SPIR-V module in the logical layout of SPIR-V 1.6 §2.4: capabilities, extension imports, the memory model,
-/// entry points, execution modes, debug names, annotations, then types, constants and global variables, then the
-/// function. Types and constants are deduplicated by their structure, because SPIR-V forbids two identical
-/// non-aggregate types (§2.8). Every instruction is checked against its row in <see cref="Ops"/> as it is written, so
-/// the assembler cannot write an operand shape the table does not describe.
+/// Assembles a SPIR-V 1.6 module in canonical section order with structural deduplication of non-struct types and constants.
 /// </summary>
+/// <remarks>
+/// Follows SPIR-V 1.6 §2.4 layout and §2.8 uniqueness rules. Every emitted instruction is validated against <see cref="Ops"/>.
+/// </remarks>
 public sealed class Assembler {
     enum Section { Capability, Import, Memory, Entry, Mode, Debug, Annotation, Global, Code }
 
@@ -16,7 +15,7 @@ public sealed class Assembler {
     readonly Dictionary<string, uint> unique = new(StringComparer.Ordinal);
     uint next = 1;
 
-    /// <summary>A fresh result id.</summary>
+    /// <summary>Allocates and returns a fresh SPIR-V result ID.</summary>
     public uint Id() => next++;
 
     void Put(Section s, ushort op, ReadOnlySpan<uint> operands) {
@@ -37,7 +36,7 @@ public sealed class Assembler {
         return id;
     }
 
-    /// <summary>A literal string as SPIR-V words: UTF-8, NUL-terminated, zero-padded to a word.</summary>
+    /// <summary>Encodes <paramref name="s"/> as NUL-terminated, zero-padded UTF-8 SPIR-V literal words.</summary>
     public static uint[] String(string s) {
         var bytes = Encoding.UTF8.GetBytes(s + "\0");
         var words = new uint[(bytes.Length + 3) / 4];
@@ -64,8 +63,7 @@ public sealed class Assembler {
     public uint TypePointer(uint storage, uint type) => Unique($"ptr {storage} {type}", Section.Global, Ops.TypePointer, id => [id, storage, type]);
     public uint TypeFunction(uint result, params uint[] parameters) => Unique($"fn {result} ({string.Join(',', parameters)})", Section.Global, Ops.TypeFunction, id => [id, result, .. parameters]);
 
-    /// <summary>A struct type. Structs are not deduplicated: each carries its own decorations (a push block's Block
-    /// and Offsets), so two blocks of one shape stay two types.</summary>
+    /// <summary>Emits a new struct type without deduplication so distinct blocks can carry independent decorations.</summary>
     public uint TypeStruct(params uint[] members) {
         var id = Id();
         Put(Section.Global, Ops.TypeStruct, [id, .. members]);
@@ -76,26 +74,24 @@ public sealed class Assembler {
     public uint ConstantBool(uint type, bool value) => Unique($"bool {type} {value}", Section.Global, value ? Ops.ConstantTrue : Ops.ConstantFalse, id => [type, id]);
     public uint ConstantComposite(uint type, params uint[] parts) => Unique($"composite {type} ({string.Join(',', parts)})", Section.Global, Ops.ConstantComposite, id => [type, id, .. parts]);
 
-    /// <summary>A module-scope variable (Input, Output, PushConstant, ...).</summary>
+    /// <summary>Declares a module-scope variable (for example <c>Input</c>, <c>Output</c>, or <c>PushConstant</c>).</summary>
     public uint Variable(uint pointerType, uint storage) {
         var id = Id();
         Put(Section.Global, Ops.Variable, [pointerType, id, storage]);
         return id;
     }
 
-    /// <summary>An instruction in the function body, operands as given (result type and id included where its shape
-    /// has them).</summary>
+    /// <summary>Appends an instruction to the code section using the exact operand words provided.</summary>
     public void Code(ushort op, params uint[] operands) => Put(Section.Code, op, operands);
 
-    /// <summary>An instruction with a result type, writing a fresh result id, which it returns.</summary>
+    /// <summary>Appends an instruction with a fresh result ID and returns that ID.</summary>
     public uint Result(ushort op, uint type, params uint[] operands) {
         var id = Id();
         Put(Section.Code, op, [type, id, .. operands]);
         return id;
     }
 
-    /// <summary>The module's words: the five-word header (magic, version 1.6, generator 0, bound, schema 0), then
-    /// every section in order.</summary>
+    /// <summary>Returns the assembled SPIR-V words starting with the 5-word header (magic, version 1.6, generator 0, bound, schema 0).</summary>
     public uint[] Words() {
         var w = new List<uint> { 0x07230203, 0x00010600, 0, next, 0 };
         foreach (var s in sections) {

@@ -3,18 +3,16 @@ using Puck.Formats;
 
 namespace Puck.SpirV;
 
-/// <summary>A rule every emitted module obeys, with where it comes from: a spec rule, or the driver defect it keeps
-/// the output clear of. Device lowerings (how an operation is expressed for a feature level) live in lowering; these
-/// are the checks on what any lowering may emit, kept apart (Shokado's idea 2: gen_option.inl against gen_quirk.inl).</summary>
+/// <summary>Describes a post-emission validation rule enforced on every generated SPIR-V module.</summary>
 public sealed record GpuRule(string Name, string Source, string Fix);
 
 /// <summary>
-/// Rechecks a SPIR-V module word by word after emission (Shokado's idea 2: "recheck emitted instructions even after a
-/// legal transformation"), through the one opcode table, against spec/frame.md §2's subset. It covers what
-/// <c>spirv-val</c> accepts but the subset forbids (calls, signed remainder, unproved division and shifts, dynamically
-/// indexed local arrays) and some of what <c>spirv-val</c> also checks (the header, the interface list), so the gate
-/// holds where <c>spirv-val</c> is absent. A module that breaks a rule is refused with <c>FRM01</c>.
+/// Validates an assembled SPIR-V module word by word against the supported subset through <see cref="Ops"/>.
 /// </summary>
+/// <remarks>
+/// Enforces subset restrictions that <c>spirv-val</c> alone allows (no calls, signed remainder, unproved division/shifts,
+/// or dynamic local array indexing) plus header and interface checks when <c>spirv-val</c> is unavailable.
+/// </remarks>
 public static class GpuRules {
     public static IReadOnlyList<GpuRule> Rules { get; } = [
         new("header", "SPIR-V 1.6 §2.3 and spec/frame.md §2", "emit a complete SPIR-V 1.6 module with Shader alone and Logical GLSL450"),
@@ -29,12 +27,12 @@ public static class GpuRules {
         new("stage-legal", "Ops.Table execution models", "emit instructions legal for this stage"),
     ];
 
-    /// <summary>Checks a module's bytes; throws <c>FRM01</c> naming the first rule it breaks.</summary>
+    /// <summary>Validates <paramref name="blob"/> and throws <c>FRM01</c> on the first violated rule.</summary>
     public static void Check(ReadOnlySpan<byte> blob) {
         var hash = Digest.Of(blob);
         void Fail(string name, string detail) {
             var rule = Rules.Single(r => r.Name == name);
-            throw new Refusal("FRM01", $"SPIR-V {hash} fails the GPU rule {name}: {detail} ({rule.Source}); {rule.Fix}");
+            throw new Refusal("FRM01", $"Shader module {hash} violated GPU rule '{name}': {detail} ({rule.Source}). Action: {rule.Fix}.");
         }
         if (blob.Length % 4 != 0 || blob.Length < 20) {
             Fail("header", $"{blob.Length} bytes is not a whole number of words holding a header");
@@ -96,7 +94,7 @@ public static class GpuRules {
         var constants = new Dictionary<uint, uint[]>();
         bool Counts(uint id) => constants.TryGetValue(id, out var lanes) && lanes.Length > 0 && lanes.All(l => l < 32);
         var masked = new HashSet<uint>();
-        var (apart, unsigned) = (new HashSet<uint>(), new HashSet<uint>());  // on one side of zero: as signed numbers, and as unsigned ones
+        var (apart, unsigned) = (new HashSet<uint>(), new HashSet<uint>());  // Proven non-zero values: signed (apart from 0/-1) and unsigned.
         bool Lies(uint id, Func<int, bool> where) => constants.TryGetValue(id, out var lanes) && lanes.Length > 0 && lanes.All(l => where((int)l));
         var aggregates = new Dictionary<uint, int>();
         var localPointerTypes = new Dictionary<uint, uint>();
