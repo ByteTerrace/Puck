@@ -165,17 +165,11 @@ public abstract record Ty {
         _ => this,
     };
 
-    /// <summary>std.input's Stick (spec/layout.md's `stick` vector): what a seat's command holds in the slice.</summary>
-    public static readonly Record Stick = new("Stick", [
-        ("x", new Plain(PType.Of(Kind.Snorm16))), ("y", new Plain(PType.Of(Kind.Snorm16))), ("buttons", new Plain(PType.Of(Kind.U16))),
-    ]);
+    /// <summary>Whether a name of an enum can hold it, or a <c>T?</c> be it.</summary>
+    public bool IsKept => !InPlace && !HoldsView && !IsPlace && this is not Maybe && !Parts.Any(l => l.IsFloat || l.Kind == Kind.Ptr);
 
-    /// <summary>The most places that a seat has: the pads that a node knows (spec/input.md §7).</summary>
-    public const int MostPlaces = 4;
-    /// <summary>A seat with places, <c>[Stick?; 4]</c>: one is none while nobody sits there.</summary>
-    public static Array Places(int count) => new(Enum.Perhaps(Stick), count);
-    /// <summary>Whether a device can fill it: a stick, or places for several.</summary>
-    public bool IsSeat => this == Stick || this is Array { Count: >= 1 and <= MostPlaces } a && a == Places(a.Count);
+    /// <summary>Whether a seat can give it: a struct without arrays that is zeros at rest, or places for several, <c>[T?; n]</c>, of which one is none while nobody sits there.</summary>
+    public bool IsSeat => this is Record ? IsKept && CanStart && !BeginsApart : this is Array { Element: Enum { Optional: true, Some.Of: Record } };
     /// <summary>The layout of a seat's command, which names it in a plan. What is no struct lies alone in one.</summary>
     public LayoutDescriptor SeatLayout => new(LayoutRule.State, ToLayout() as StructType ?? new StructType(new Field("places", ToLayout())));
 

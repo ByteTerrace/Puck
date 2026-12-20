@@ -143,13 +143,13 @@ public static unsafe partial class NodeLaws {
                 leg = next;
             }
             var plan = leg.World.Plan;
-            var seat = arena.AsSpan((int)plan.Seats[0].Offset, 6);
+            var seat = arena.AsSpan((int)plan.Seats[0].Offset, 24);
             seat.Clear();
             foreach (var c in input.Commands) c.Bytes.CopyTo(seat);
             var shape = arena.AsSpan((int)plan.Blocks[1].Offset);
             long[] pos = [BinaryPrimitives.ReadInt64LittleEndian(shape), BinaryPrimitives.ReadInt64LittleEndian(shape[8..])];
             long[] vel = [BinaryPrimitives.ReadInt64LittleEndian(shape[16..]), BinaryPrimitives.ReadInt64LittleEndian(shape[24..])];
-            Slice.Tick(pos, vel, BinaryPrimitives.ReadInt16LittleEndian(seat), BinaryPrimitives.ReadInt16LittleEndian(seat[2..]), leg.Accel);
+            Slice.Tick(pos, vel, BinaryPrimitives.ReadInt64LittleEndian(seat), BinaryPrimitives.ReadInt64LittleEndian(seat[8..]), leg.Accel);
             for (var k = 0; k < 2; k++) {
                 BinaryPrimitives.WriteInt64LittleEndian(shape[(8 * k)..], pos[k]);
                 BinaryPrimitives.WriteInt64LittleEndian(shape[(16 + (8 * k))..], vel[k]);
@@ -158,7 +158,7 @@ public static unsafe partial class NodeLaws {
             if (leg.TicksPerTurn is { } ticks) {
                 var spin = shape[layouts[plan.Blocks[1].Layout].Locate("spin").Offset..];
                 var old = BinaryPrimitives.ReadInt64LittleEndian(spin);
-                var direction = Fixed.FromSnorm16(BinaryPrimitives.ReadInt16LittleEndian(seat));
+                var direction = BinaryPrimitives.ReadInt64LittleEndian(seat);
                 held = Fixed.Saturate(Kind.Fixed64, Fixed.RoundDiv((Int128)old * ticks + direction, ticks));
                 BinaryPrimitives.WriteInt64LittleEndian(spin, held);
             }
@@ -172,6 +172,8 @@ public static unsafe partial class NodeLaws {
 
 // The slice (worlds/slice) and its edits, each composed after the first as a session does it.
 public static class Slices {
+    /// <summary>What the slice takes from its seat is a struct of std's.</summary>
+    public static Source Pads { get; } = Files.Read(Paths.Root, Path.Combine("src", "std", "pads.puck"));
     public static string Text { get; } = File.ReadAllText(Path.Combine(Paths.Root, "worlds", "slice", "slice.puck")).ReplaceLineEndings("\n");
 
     public static Compiled First { get; } = Compile(Text);
@@ -183,7 +185,7 @@ public static class Slices {
             Assert.True(Text != text, "the edit changed the slice");
             session.Accept(prior.Worlds.Single());
         }
-        var c = session.Compile([new Source("slice.puck", text)], true);
+        var c = session.Compile([new Source("slice.puck", text), Pads], true);
         Assert.True(c.Succeeded, $"the slice composes:\n{string.Join("\n", c.Diagnostics)}");
         return c;
     }
@@ -212,11 +214,11 @@ public static class Slice {
 
     // shape.tick on the reference evaluator: vel = vel × drag + dir × accel - clamp(vel, -unit, unit), unit one raw step, so
     // every speed comes to exactly 0 once the stick is still; pos = clamp(pos + vel, -1, 1).
-    public static void Tick(Span<long> pos, Span<long> vel, short stickX, short stickY, string accel) {
+    public static void Tick(Span<long> pos, Span<long> vel, long right, long down, string accel) {
         var f = Kind.Fixed64;
         var a = Fixed.Literal(f, accel);
         var d = Fixed.Literal(f, "0.9");
-        long[] dir = [Fixed.FromSnorm16(stickX), Fixed.FromSnorm16(stickY)];
+        long[] dir = [right, down];
         for (var i = 0; i < 2; i++) {
             var sum = (Int128)vel[i] * d + (Int128)dir[i] * a - Fixed.One * Fixed.Clamp(f, vel[i], -1, 1);
             vel[i] = Fixed.Saturate(f, Fixed.RoundDiv(sum, Fixed.One));

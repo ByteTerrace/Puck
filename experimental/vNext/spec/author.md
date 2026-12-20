@@ -23,18 +23,19 @@ Save this in `out/ferry/ferry.puck` as plain UTF-8 text.
 
 ```puck
 module Ferry
-input helm: Stick
+import Pads
+input helm: Pads.Stick
 state {
   x: fixed64 in -0.75..=0.75 = 0
 }
 const stride: fixed64 = 0.125
 tick {
-  x = clamp(x + helm.x * stride, -0.75, 0.75)
+  x = clamp(x + helm.dir.x * stride, -0.75, 0.75)
 }
 
 world ferry {
   rate 60
-  seat pad: Stick
+  seat pad
   Ferry(helm = pad)
   budget { cpu 64 KiB, gpu 1 MiB }
 }
@@ -46,7 +47,8 @@ line and column, then put it back.
 
 Read the file from the bottom up. The world sets the clock to 60 steps a
 second. Each step is a **tick**. A **seat** is a place for a player’s
-commands. Here it carries a stick with horizontal and vertical positions.
+commands. `Pads.Stick` is what one gamepad gives: `dir`, how far its stick
+is pushed right and down, and its buttons.
 `Ferry` is a **module**, a named piece of the world. The line
 `Ferry(helm = pad)` puts one ferry in the world and feeds the player’s
 commands to the input called `helm`.
@@ -62,7 +64,7 @@ and write the instructions for running the world, called a **plan**.
 `stride` is a constant, the distance a full push moves the ferry in one tick.
 
 Read the right side of the assignment first. With the stick halfway right,
-`helm.x` is about 0.5. Multiply by 0.125 to get about 0.0625, add the
+`helm.dir.x` is about 0.5. Multiply by 0.125 to get about 0.0625, add the
 current position, then keep the answer between the banks with `clamp`.
 The `=` puts that answer in `x`. The next line would see the new value.
 Any field you leave alone keeps its value.
@@ -135,7 +137,7 @@ export fn take(own: &State) -> bool {
 state. The function `take` gets that state as `own` and answers with
 a `bool`, either true or false. The first caller gets the key.
 
-In `ferry.puck`, put `input keys: Keys` below `input helm: Stick`.
+In `ferry.puck`, put `input keys: Keys` below `input helm: Pads.Stick`.
 Add `driving: bool = false` inside `state`. Replace the tick with
 these two blocks.
 
@@ -151,8 +153,8 @@ tick {
 The ferry asks once and remembers the answer. Without the key,
 `return` ends the tick before the ferry can move.
 
-We’ve also changed the steering. `helm.dir` pairs the horizontal and
-vertical pushes. `unit_vector` keeps their direction and gives it length
+We’ve also changed the steering. The tick takes `helm.dir` whole now, both
+pushes at once. `unit_vector` keeps their direction and gives it length
 one. Even a light push straight right now moves a full stride. A diagonal
 push uses just the horizontal part, `heading.x`. Let go and both parts
 are zero, so the ferry stops.

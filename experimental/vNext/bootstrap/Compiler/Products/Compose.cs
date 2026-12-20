@@ -41,8 +41,6 @@ public static class Composer {
         return made;
     }
 
-    static readonly LayoutDescriptor StickLayout = Ty.Stick.SeatLayout;
-
     static uint Align(uint x, uint a) => (x + a - 1) / a * a;
 
     /// <summary>The world block (spec/layout.md §6): the seats, then the ports, each sorted by key.</summary>
@@ -66,7 +64,6 @@ public static class Composer {
             return hash;
         }
         var (block, seats, ports) = WorldBlock(world);
-        var stick = world.Node is null ? Keep(StickLayout) : Digest.Zero;  // a node has no seats
         var blocks = new List<Block> {
             new("_world", Seq<string>.Empty, Keep(block), 0, (uint)block.Size, Block.None, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
         };
@@ -179,8 +176,8 @@ public static class Composer {
             node is null ? Block.None : (uint)blocks.FindIndex(b => b.Key == node.Entry), node?.RunOrdinal ?? Block.None,
             code.ToArray(), blocks.ToArray(), schedule, Seq<Copy>.Empty,
             seats.Select(s => new Seat(s.Name, Keep(s.Type.SeatLayout), (uint)block.Locate($"seat_{s.Name}").Offset)).ToArray(),
-            ports.Select(p => new Port(p.Name, PortKind.SampledIn, stick, (uint)block.Locate($"port_{p.Name}").Offset, 1, (uint)StickLayout.Size, $"{p.World}.{p.Export}")).ToArray(),
-            world.Exports.OrderBy(e => e.Name, StringComparer.Ordinal).Select(e => new PlanExport(e.Name, ExportKind.Sampled, stick, (uint)block.Locate($"seat_{e.Seat}").Offset, (uint)StickLayout.Size)).ToArray(),
+            ports.Select(p => new Port(p.Name, PortKind.SampledIn, Keep(p.Type.SeatLayout), (uint)block.Locate($"port_{p.Name}").Offset, 1, (uint)p.Type.SeatLayout.Size, $"{p.World}.{p.Export}")).ToArray(),
+            world.Exports.OrderBy(e => e.Name, StringComparer.Ordinal).Select(e => new PlanExport(e.Name, ExportKind.Sampled, Keep(e.Type.SeatLayout), (uint)block.Locate($"seat_{e.Seat}").Offset, (uint)e.Type.SeatLayout.Size)).ToArray(),
             Seq<MigrationEntry>.Empty, presentSize, present, frame is null ? Seq<TargetProgram>.Empty : new[] { new TargetProgram(TargetProgram.SpirV, frame.Hash) },
             new Budget(world.Cpu, 0, world.Gpu, 0,
                 world.Instances.Aggregate(0UL, (sum, i) => modules[i.Module] is { Tick: not Block.None } m ? X64.Zen2.Saturated(sum, Timed(m).Time("tick")) : sum), 5UL * (ulong)(frame?.Passes.Count ?? 0),

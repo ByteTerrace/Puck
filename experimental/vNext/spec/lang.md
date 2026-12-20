@@ -62,11 +62,15 @@ type, match on the old names. Review generated conversions before accepting them
 
 ## 3. Ports
 
-A seat is a `Stick`, or has places for several: `seat pads: [Stick?; 4]` is an
-`input pads: [Stick?; 4]`, of which `pads[i]` is `none` while nobody sits there. What
-a player held when they leave is the module's to say, by `if let` and `else`.
-A world can publish a seat with `export drive: Stick = pad`. Another declares
-`port link: Stick from Pilot.drive` and binds it like a seat.
+`seat pad` is a place for a player. It gives what the input takes that it is bound
+to, and all inputs of one seat take the same: `input helm: Pads.Stick`, or any other
+struct that state can hold, without arrays and all zeros at rest. `[Pads.Stick?; 4]`
+has places for several, of which `pads[i]` is `none` while nobody sits there. What a
+player held when they leave is the module's to say, by `if let` and `else`.
+A node plays a world where its devices fill each seat's record, as
+[std's Stick](../src/std/pads.puck). A recording plays with any.
+A world can publish a seat with `export drive = pad`. Another declares
+`port link from Pilot.drive` and binds it like a seat.
 A sample uses the newest completed export, at least one tick late.
 See [port state](input.md#5-ports) for the runtime restriction.
 
@@ -209,6 +213,8 @@ Only the entry's list counts. A world admits none, even if a module writes its o
   and `sha256_msg2` with a feature check ([PIR §3.6](pir.md)).
   Compare the reserved `host_interface_hash` table with the first 32 bytes
   at `host: Host` before calling [HostTable entries](abi.md) by name.
+  `const one: [u8; 32] = layout(Pads.Stick)` is the name that a plan has for a
+  seat of that record.
 
 ### Foreign calls
 
