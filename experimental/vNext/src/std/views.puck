@@ -127,7 +127,14 @@ export fn before(a: [u8], b: [u8]) -> bool {
     let p = load(u64, a)
     let q = load(u64, b)
     if p != q { return first_less(a = p, b = q) }
-    if n > 16 { return long_before(a = a, b = b) }
+    if n > 64 { return long_before(a = a, b = b) }
+    if n > 16 {
+      for k in 1..n / 8 bound 8 {
+        let x = load(u64, a[k * 8..k * 8 + 8])
+        let y = load(u64, b[k * 8..k * 8 + 8])
+        if x != y { return first_less(a = x, b = y) }
+      }
+    }
     return last_before(a = a, b = b)
   }
   if n >= 4 {
@@ -153,7 +160,7 @@ example {
   before(a = "a", b = "ab")
 }
 
-// More than 16 bytes. What is the same is passed over by 64, and then there are eight words at most to the one that differs.
+// More than 64 bytes. What is the same is passed over by 64, and then there are eight words at most to the one that differs.
 fn long_before(a: [u8], b: [u8]) -> bool {
   var x = a
   var y = b
