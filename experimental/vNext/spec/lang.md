@@ -335,7 +335,8 @@ with a body. Match scalar arguments and results exactly. See [ABI §2](abi.md).
 or nested arrays. Arrays and structs containing them stay in place.
 Initialize elements from member defaults, otherwise zero. Omit the initializer
 or use `= 0` for zeros. A range excluding zero needs a valid default.
-An array whose elements hold no array can begin as a table is written, as in
+An array whose elements hold no array can begin as a table is written, in state and
+as a struct's member, as in
 `body: [Body; 8] = [Body(at = (4, 0)), Body(at = (9, 0))]`. Write every element
 unless all members have defaults.
 Struct construction may omit defaulted members. State can omit a default
