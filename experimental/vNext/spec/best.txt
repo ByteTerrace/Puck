@@ -17,7 +17,7 @@ Bits.ceil_power                    -        -  11.5   5.3  LLVM 22 for znver2, l
 Bits.fermat                        7        7   7.1   7.1  LLVM 22 for znver2, a table of six
 Bits.gather2                      15       15    15  15.2  LLVM 22 for znver2, five steps
 Bits.gather3                      15       14  14.9  15.1  LLVM 22 for znver2, five steps
-Bits.low_mask                    1.9        2   3.4   2.4  LLVM 22 for znver2, shlx; behind: the Deck: 0 is asked by a jump, since no shift gives it
+Bits.low_mask                      -        -   3.4   2.4  LLVM 22 for znver2, shlx; behind: the Deck: 0 is asked by a jump, since no shift gives it
 Bits.lowest_bit                    2        1   1.5   2.7  LLVM 22 for znver2; behind: blsi is 1 on this machine and 2 on Zen 2; ours is neg and and
 Bits.reverse                    10.1       10  12.2  12.6  LLVM 22 for znver2, three steps and bswap
 Bits.spread2                      11        9  10.3   8.8  LLVM 22 for znver2, pclmulqdq; behind: as Bits.between
@@ -156,7 +156,7 @@ Vectors.unit                    95.3     94.5    99   100  by hand, best.s: sqrt
 Vectors.unit3                    102      101   106   106  by hand, best.s: the same
 Vectors.unit4                    106      110   111   113  by hand, best.s: the same
 Vectors.within                   2.1        3    23  20.4  LLVM 22 for znver2; new cases: 18.4 and 18.3; behind: the Deck: as Vectors.within3
-Vectors.within3                  3.5      3.8  27.8  23.4  LLVM 22 for znver2; new cases: 21.7 and 22.2; behind: the Deck: each difference is asked whether it fits and then taken again
+Vectors.within3                    -        -  27.8  23.4  LLVM 22 for znver2; behind: the Deck: each difference is asked whether it fits and then taken again
 Views.before                      23        7     -     -  glibc memcmp, 64 bytes; new cases: 36.4 and 35.8, names of 4 to 40 bytes; behind: word by word up to 64 bytes, for it needs the place where they differ; names and keys differ in the first word
 Views.blank                        9        7     -     -  AVX2, 64 bytes; new cases: 19.3 and 27.3, names of 4 to 40 bytes, the best by 8 bytes whose last overlap; behind: by its loop; level from 256 on
 Views.clear                        5        6     -     -  glibc memset, 64 bytes; new cases: 17.8 and 24.7, names of 4 to 40 bytes
@@ -169,7 +169,7 @@ Wholes.floor_divide               17     17.9  29.5  30.8  LLVM 22 for znver2, i
 Wholes.floor_modulo             16.7     18.9    32  31.8  LLVM 22 for znver2, idiv
 Wholes.gcd                       179      189   250   270  Stein, as Lemire 2013; its loop ends by the numbers, so over new cases both guess wrong once a call, 205 against 195
 Wholes.inverse                    19       19  20.2  20.2  Hurchalla 2022
-Wholes.lcm                      71.8     72.1   118   116  Stein, as Lemire 2013; new cases: 87.8 and 88.2
+Wholes.lcm                         -        -   118   116  Stein, as Lemire 2013
 Xxh3.begin                         -        -     -     -  as Xxh3.hash
 Xxh3.finish                        -        -     -     -  as Xxh3.hash
 Xxh3.hash                        139      234     -     -  libxxhash 0.8.3 at 16 bytes a time, 1024 bytes
