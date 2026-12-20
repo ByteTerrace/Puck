@@ -21,6 +21,9 @@ public static class Usuals {
     /// <param name="Turns">The turns that each loop of the copy took on average.</param>
     public sealed record Priced(string Function, string? Name, ulong Usual, ulong Longest, double Redraws, double? None, IReadOnlyList<double> Jumps, IReadOnlyList<double> Turns,
         FunctionSymbol Block, string? Refused = null) {
+        /// <summary>Runs recorded calls through this block's copy, given the record's names for the arguments and its tuples.</summary>
+        public Func<IReadOnlyList<string>, IEnumerable<(string Values, ulong Count)>, Replay>? Again { get; init; }
+
         /// <summary>What the cases did, for the board.</summary>
         public string Shares {
             get {
@@ -86,43 +89,125 @@ public static class Usuals {
         }
 
         // Run the copy over the cases: how often each question holds and how many turns each loop takes.
-        var (truths, valued) = (new Dictionary<Instr, int>(ReferenceEqualityComparer.Instance), new Dictionary<Instr, int>(ReferenceEqualityComparer.Instance));
-        var (held, asked, turned, loops) = (new Dictionary<If, int>(ReferenceEqualityComparer.Instance), new Dictionary<If, int>(ReferenceEqualityComparer.Instance),
-            new Dictionary<Loop, long>(ReferenceEqualityComparer.Instance), new Dictionary<Loop, int>(ReferenceEqualityComparer.Instance));
-        var run = new Interpreter(copy, memory) {
-            MemoryBase = 4096,
-            Chose = (i, holds) => { asked[i] = asked.GetValueOrDefault(i) + 1; if (holds) held[i] = held.GetValueOrDefault(i) + 1; },
-            Turned = (l, n) => { turned[l] = turned.GetValueOrDefault(l) + n; loops[l] = loops.GetValueOrDefault(l) + 1; },
-            Valued = (i, v) => {
-                if (i is Compare or Binary { Result.Type.Kind: Kind.Bool, Result.Type.Lanes: 1 }) { valued[i] = valued.GetValueOrDefault(i) + 1; if (!v[0].IsZero) truths[i] = truths.GetValueOrDefault(i) + 1; }
-            },
-        };
-        var none = 0;
-        var maybe = copy.Functions.First(f => f.Name == call).Results is [.., { Kind: Kind.Bool }] && block.Syntax is var _ && Returns(copy, call);
-        foreach (var (c, buffers) in cases) {
-            run.Steps = 10_000_000;
-            // The lines' `stack` buffers, as they were when the call was made: views among the arguments point into them.
-            run.Stacked = buffers;
-            var results = run.Call(call, c);
-            if (maybe && results[^1][0].IsZero) none++;
-        }
+        var maybe = copy.Functions.First(f => f.Name == call).Results is [.., { Kind: Kind.Bool }] && Returns(copy, call);
+        var own = Measured(copy, call, memory, maybe, cases.Select(c => (c.Args, (Action<Interpreter>)(r => r.Stacked = c.Stacked), 1.0)));
         // Planted: rejected draws counted as cases, so that every share is too small, as a law must notice.
-        var counted = cases.Count + (Plants.Has(Plants.RedrawAsCase) ? redrawn : 0);
-        var shared = Mapped(copy, i => i switch {
-            If x when asked.TryGetValue(x, out var n) => x with { Holds = (double)held.GetValueOrDefault(x) * cases.Count / counted / n },
-            Loop l when loops.TryGetValue(l, out var n) => l with { Usual = (double)turned[l] / n },
-            Compare x when valued.TryGetValue(x, out var n) => x with { Holds = (double)truths.GetValueOrDefault(x) * cases.Count / counted / n },
-            Binary x when valued.TryGetValue(x, out var n) => x with { Holds = (double)truths.GetValueOrDefault(x) * cases.Count / counted / n },
+        var scale = (double)cases.Count / (cases.Count + (Plants.Has(Plants.RedrawAsCase) ? redrawn : 0));
+        var shared = own.Shared(copy, scale);
+        var cost = Costed(shared, call, modules);
+
+        // Recorded calls, fed to the copy's parameters by the record's names for them: a view as a zeroed buffer of its length. Arguments that the
+        // block writes into its call are compiled into the copy and are not fed; the names of those are given back.
+        Replay Again(IReadOnlyList<string> names, IEnumerable<(string Values, ulong Count)> tuples) {
+            var ps = copy.Functions.First(f => f.Name == call).Params;
+            var place = names.Select((n, k) => (n, k)).ToDictionary(x => x.n, x => x.k, StringComparer.Ordinal);
+            string Named(int i) => i > 0 && ps[i].Name.EndsWith("'1", StringComparison.Ordinal) && ps[i - 1].Type.Kind == Kind.Ptr && ps[i - 1].Name == ps[i].Name[..^1] + "0"
+                ? ps[i].Name[..^2] + ".length" : ps[i].Name.Replace('\'', '.');
+            var taken = Enumerable.Range(0, ps.Count).Where(i => ps[i].Type.Kind != Kind.Ptr).Select(Named).ToHashSet(StringComparer.Ordinal);
+            var written = names.Where(n => !taken.Contains(n)).ToList();
+            var all = tuples.ToList();
+            var calls = all.Aggregate(0UL, (t, x) => t + x.Count);
+            for (var i = 0; i < ps.Count; i++) {
+                var why = ps[i].Type.Kind == Kind.Ptr && !(i + 1 < ps.Count && ps[i].Name.EndsWith("'0", StringComparison.Ordinal) && Named(i + 1) == ps[i].Name[..^2] + ".length") ? $"`{ps[i].Name}` is a reference, and a record keeps no reference"
+                    : ps[i].Type.Kind != Kind.Ptr && !place.ContainsKey(Named(i)) ? $"the record has no `{Named(i)}`" : null;
+                if (why is not null) return new([], [], cost.Time(call, false), calls, 0, written, why);
+            }
+            var fed = new List<(BigInteger[][], Action<Interpreter>, double)>();
+            var replayed = 0UL;
+            foreach (var (values, count) in all) {
+                var given = values.Split(", ").Select(v => v.TrimStart('(').TrimEnd(')').Split(' ').Select(x => BigInteger.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray()).ToArray();
+                var args = new BigInteger[ps.Count][];
+                var at = 0L;
+                for (var i = 0; i < ps.Count; i++) {
+                    if (ps[i].Type.Kind != Kind.Ptr) {
+                        args[i] = given[place[Named(i)]];
+                        continue;
+                    }
+                    args[i] = [4096 + at];
+                    at += ((long)given[place[Named(i + 1)]][0] + 15) / 16 * 16;
+                }
+                if (at > memory.Length) continue;
+                fed.Add((args, r => {
+                    Array.Clear(memory);
+                    r.Stacked = (Array.Empty<byte>(), 0);
+                }, count));
+                replayed += count;
+            }
+            var again = Measured(copy, call, memory, maybe, fed);
+            var (questions, loops) = (new List<(double, double)>(), new List<(double, double)>());
+            foreach (var (i, (part, whole)) in own.Seen.Where(x => x.Value.Whole > 0 && again.Seen.TryGetValue(x.Key, out var w) && w.Whole > 0)) {
+                var (p, w) = again.Seen[i];
+                if (i is If { Answers: not Answers.Mostly }) questions.Add((part / whole * scale, p / w));
+                if (i is Loop) loops.Add((part / whole, p / w));
+            }
+            return new(questions, loops, Costed(again.Shared(copy, 1), call, modules).Time(call, false), calls, replayed, written, null);
+        }
+        return new(function, name, cost.Time(call, false), cost.Time(call, true), redraws, maybe ? own.Nones / own.Cases * scale : null, Jumps(shared), Turns(shared), block) {
+            Again = Again,
+        };
+    }
+
+    /// <summary>What a run of a block's copy over some calls did: each question's held and asked, each loop's turns and runs, weighed by the calls.</summary>
+    sealed class Measure {
+        public readonly Dictionary<Instr, (double Part, double Whole)> Seen = new(ReferenceEqualityComparer.Instance);
+        public double Cases, Nones;
+
+        public void Add(Instr i, double part, double weight) {
+            var (p, w) = Seen.GetValueOrDefault(i);
+            Seen[i] = (p + part * weight, w + weight);
+        }
+
+        public Module Shared(Module copy, double scale) => Mapped(copy, i => !Seen.TryGetValue(i, out var s) || s.Whole == 0 ? i : i switch {
+            If x => x with { Holds = s.Part / s.Whole * scale },
+            Loop l => l with { Usual = s.Part / s.Whole },
+            Compare x => x with { Holds = s.Part / s.Whole * scale },
+            Binary x => x with { Holds = s.Part / s.Whole * scale },
             _ => i,
         });
+    }
+
+    static Measure Measured(Module copy, string call, byte[] memory, bool maybe, IEnumerable<(BigInteger[][] Args, Action<Interpreter> Prepare, double Weight)> cases) {
+        var m = new Measure();
+        var weight = 1.0;
+        var run = new Interpreter(copy, memory) {
+            MemoryBase = 4096,
+            Chose = (i, holds) => m.Add(i, holds ? 1 : 0, weight),
+            Turned = (l, n) => m.Add(l, n, weight),
+            Valued = (i, v) => {
+                if (i is Compare or Binary { Result.Type.Kind: Kind.Bool, Result.Type.Lanes: 1 }) m.Add(i, v[0].IsZero ? 0 : 1, weight);
+            },
+        };
+        foreach (var (args, prepare, w) in cases) {
+            weight = w;
+            run.Steps = 10_000_000;
+            // The lines' `stack` buffers, as they were when the call was made: views among the arguments point into them.
+            prepare(run);
+            var results = run.Call(call, args);
+            m.Cases += w;
+            if (maybe && results[^1][0].IsZero) m.Nones += w;
+        }
+        return m;
+    }
+
+    static List<double> Jumps(Module shared) => [.. shared.Functions.SelectMany(f => Rewrite.All(f.Body)).OfType<If>().Where(x => x.Answers != Answers.Mostly && x.Holds is not null).Select(x => x.Holds!.Value)];
+
+    static List<double> Turns(Module shared) => [.. shared.Functions.SelectMany(f => Rewrite.All(f.Body)).OfType<Loop>().Where(l => l.Usual is not null).Select(l => l.Usual!.Value)];
+
+    static Cost Costed(Module shared, string call, IReadOnlyDictionary<string, ModuleProduct> modules) {
         var code = X64.Linker.Compile(shared, [call], false);
         var costs = new Dictionary<string, Cost>(StringComparer.Ordinal);
         Cost Of(ModuleProduct m) => costs.TryGetValue(m.Name, out var k) ? k : costs[m.Name] = new(m.Machine!) { Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
-        var cost = new Cost(code) { Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
-        var questions = shared.Functions.SelectMany(f => Rewrite.All(f.Body)).OfType<If>().Where(x => x.Answers != Answers.Mostly && x.Holds is not null).Select(x => x.Holds!.Value).ToList();
-        var counts = shared.Functions.SelectMany(f => Rewrite.All(f.Body)).OfType<Loop>().Where(l => l.Usual is not null).Select(l => l.Usual!.Value).ToList();
-        return new(function, name, cost.Time(call, false), cost.Time(call, true), redraws, maybe ? (double)none / counted : null, questions, counts, block);
+        return new Cost(code) { Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
     }
+
+    /// <summary>What recorded calls did when run through a block's copy.</summary>
+    /// <param name="Questions">Each question that both asked, as the share in which it held in the block's cases and in the calls.</param>
+    /// <param name="Loops">Each loop that both turned, as its turns in the block's cases and in the calls.</param>
+    /// <param name="Usual">The copy's usual time in picoseconds with the calls' shares.</param>
+    /// <param name="Replayed">The calls that ran; a tuple whose views do not fit the interpreter's memory does not.</param>
+    /// <param name="Written">Names of the record's arguments that the block writes into its call, so that the copy does not take them.</param>
+    public sealed record Replay(IReadOnlyList<(double Block, double Calls)> Questions, IReadOnlyList<(double Block, double Calls)> Loops, ulong Usual, ulong Calls,
+        ulong Replayed, IReadOnlyList<string> Written, string? Why);
 
     /// <summary>Rebuilds a module with <paramref name="f"/> applied to each instruction, which it sees as it was, before its regions are rebuilt.</summary>
     static Module Mapped(Module m, Func<Instr, Instr> f) {
