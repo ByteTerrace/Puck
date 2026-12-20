@@ -32,6 +32,13 @@ public sealed partial class Checker {
         _ => false,
     };
 
+    static bool Gives(Statement s) => s switch {
+        Declare { } => true,
+        Store kept => Gives(kept.Value),
+        Branch b => Gives(b.Condition) && b.Then.All(Gives) && b.Else.All(Gives),
+        _ => false,
+    };
+
     /// <summary>What was proved of the access being made, for the address it makes to carry.</summary>
     readonly List<(Expr A, BigInteger Plus, Expr B)> proved = [];
 
@@ -147,12 +154,35 @@ public sealed partial class Checker {
             }
             return answer;
         }
-        if (failing is null || e.Exact is not null || e.Eager || e.Type.IsUnknown || e.Type == Ty.None || e.Type.InPlace) {
+        if (ahead is null || e.Exact is not null || e.Eager || e.Type.IsUnknown || e.Type == Ty.None || e.Type.InPlace || failing is null && Still(e)) {
             return e;
         }
         var (kept, read) = Keep(e);
         ahead!.Add(kept);
         return read;
+    }
+
+    /// <summary>Whether it makes no difference when a value is made: it only reckons with names, and calls, draws and reads nothing.</summary>
+    static bool Still(Expr e) => (e.Eager || e is Operate or Apply or Comparison or Logic or Choose or Limit or Cast or TableRead) && Escapes.Children(e).All(Still);
+
+    /// <summary>
+    /// Puts what the two arms of a choice do ahead of what comes after it, each behind the condition and under names that the arm then reads.
+    /// Left in the arm, it would run after a call that stands behind the choice. Returns the condition, which both the branch and the choice ask.
+    /// </summary>
+    Expr InTurn(Expr condition, List<Statement> ifTrue, List<Statement> ifFalse) {
+        if (!condition.Eager) {
+            (var store, condition) = Keep(condition);
+            ahead!.Add(store);
+        }
+        var (one, other) = (Within(ahead!, ifTrue), Within(ahead!, ifFalse));
+        ahead!.Add(new Branch(condition, one.ToArray(), other.ToArray()));
+        return condition;
+    }
+
+    /// <summary>Declares the names that get their values behind a branch, so that they are known after it. Returns what remains to be done there.</summary>
+    static List<Statement> Within(List<Statement> before, List<Statement> behind) {
+        before.AddRange(behind.Select(s => s is Store kept ? new Declare(kept.Place.Root) : s).OfType<Declare>());
+        return [.. behind.Where(s => s is not Declare { })];
     }
 
     /// <summary>Of a result that may be none: whether it is there, and what it is then.</summary>
@@ -172,12 +202,12 @@ public sealed partial class Checker {
         // A simple exit can be repeated at each check. Give an else that does work one
         // branch of its own, evaluating intervening values only after earlier checks pass.
         if (failing is not ([Break or Continue or Leave { Value: null or { Eager: true } }])
-            && steps.FindLastIndex(s => s is Branch) is >= 0 and var i) {
+            && steps.FindLastIndex(s => s is Branch b && b.Else == failing) is >= 0 and var i) {
             var (store, passed) = Keep(((Branch)steps[i]).Condition);
             var between = steps.GetRange(i + 1, steps.Count - i - 1);
             steps.RemoveRange(i, steps.Count - i);
             steps.Add(store);
-            steps.AddRange(between.Cast<Store>().Select(s => new Declare(s.Place.Root)));
+            between = Within(steps, between);
             between.Add(new Store(passed.Place, condition));
             steps.Add(new Branch(passed, between.ToArray(), Seq<Statement>.Empty));
             condition = passed;
@@ -186,9 +216,10 @@ public sealed partial class Checker {
     }
 
     /// <summary>Binds what may not run: behind a condition, or once a turn. What it needs before itself goes with it, and an access in it is proved.</summary>
-    T Behind<T>(Func<T> bind) {
+    /// <param name="turn">Where what it does goes, for <see cref="InTurn"/>; null where it stays in its place.</param>
+    T Behind<T>(Func<T> bind, List<Statement>? turn = null) {
         var saved = (ahead, failing, fallback);
-        (ahead, failing, fallback) = (null, null, null);
+        (ahead, failing, fallback) = (turn, null, null);
         behind++;
         var made = bind();
         behind--;
