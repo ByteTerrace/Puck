@@ -89,31 +89,3 @@ allocation, protection or registration failed. Status 101 means the code pool co
 The node waits out GPU use before retiring the plan. Once workers have passed its epoch (`abi.md` §6), delete
 registered unwind rows (`RtlDeleteFunctionTable`), decommit and return the extents, release cell storage and
 drop object views. Never `MEM_RELEASE` a subrange of the reserved pool.
-
-## 8. Ahead-of-time linking
-
-Open: without `maps code`, switch only among bindings linked into the executable. Refuse missing code (`PKM25`).
-
-## Refusals
-
-| Code | Text |
-|---|---|
-| `PKM02` | `magic is not PUCKPKM version 2; rebuild the image with the current compiler` |
-| `PKM04` | `{rva} is {value} but the layout gives {expected}: const starts at the page after text and binding at the page after const; rebuild the image` |
-| `PKM05` | `export {i} has ordinal {ordinal}; ordinals are dense from 0 in the interface's order, so renumber them` |
-| `PKM06` | `export {i} at offset {offset} (size {size}) is not a 16-aligned function inside text; rebuild the image` |
-| `PKM07` | `import {i} has kind {kind}; kinds are 1 (function), 2 (data cell) and 3 (platform thunk)` |
-| `PKM08` | `data-cell import {i} has a non-zero interface, signature or ordinal; a data cell names nothing, so zero them` |
-| `PKM10` | `{what} is not zero; padding and reserved bytes are always zero` |
-| `PKM11` | `the image has {n} bytes after its const section; nothing follows const, so remove them` |
-| `PKM12` | `the image's mapped extent {extent} is not below 2^31 - 4096, so rip-relative references would not reach; split the module` |
-| `PKM13` | `platform import {i} names its System V thunk at {sysv} and its Win64 thunk at {win64}, which are not two 16-aligned functions inside text, or it names an interface or no signature; rebuild the image` |
-| `PKM22` | `slot {slot} of code entry {entry} imports interface {want} but its target has interface {got}; recompose against the locked interface` |
-| `PKM23` | `slot {slot} of code entry {entry} expects signature {want} but export {ordinal} has {got}; recompile the importer against the interface` |
-| `PKM24` | `world code entry {entry} is raw; use views and recompose` |
-
-## Example of a leaf
-
-An x86-64 function returning 42 has six text bytes, `b8 2a 00 00 00 c3`. Export 0 starts at RVA 0 and
-covers all six bytes. With no constants, imports or unwind rows, const RVA, binding RVA and mapped
-extent are all 4,096. The last two sections take no pages.
