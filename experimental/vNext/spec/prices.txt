@@ -21,17 +21,17 @@ Boots.switches               4.3
 Boots.switches_of            4.6
 Boxes.around                 4.0
 Boxes.around3                6.0
-Boxes.crossed                57.7
-Boxes.crossed3               58.0
+Boxes.crossed                49.7
+Boxes.crossed3               49.1
 Boxes.cut                    2.9
 Boxes.cut3                   4.6
 Boxes.grown                  4.0
 Boxes.grown3                 5.7
-Boxes.holds                  3.1
+Boxes.holds                  2.3
 Boxes.holds3                 4.3
-Boxes.holds_box              3.7
+Boxes.holds_box              2.6
 Boxes.holds_box3             4.6
-Boxes.is_empty               2.0
+Boxes.is_empty               1.4
 Boxes.is_empty3              1.7
 Boxes.joined                 2.6
 Boxes.joined3                4.3
@@ -70,10 +70,10 @@ Identities.is_recording      8.3
 Identities.is_recording_of   1269.7 + 728.7 each
 Identities.is_world          2515.7 + 1455.6 each
 Identities.world             2506.3 + 1455.6 each
-Noise.slope                  52.0
-Noise.slope3                 109.4
-Noise.value                  54.3
-Noise.value3                 111.7
+Noise.slope                  41.4
+Noise.slope3                 64.6
+Noise.value                  43.7
+Noise.value3                 66.9
 P384.check_signature         16.6
 P384.on_curve                289.4
 P384.verify                  630353.1 + 618.9 each
@@ -98,7 +98,7 @@ Rates.step2                  18.6
 Rates.step3                  25.4
 Rates.turn                   18.6
 Rotations.about              114.3
-Rotations.between            307.7
+Rotations.between            308.9
 Rotations.inverse            2.0
 Rotations.join               25.7
 Rotations.turn               27.4
@@ -114,9 +114,9 @@ Sha384.finish                367.4 + 309.5 each
 Sha384.hash                  736.6 + 618.9 each
 Sha384.update                362.6 + 309.6 each
 Sorts.by_key                 848.9 + 15.0 each
-Springs.follow               165.7
-Springs.follow2              185.7
-Springs.follow3              205.1
+Springs.follow               164.0
+Springs.follow2              182.0
+Springs.follow3              200.9
 Texts.follows                13.4 + 1.1 each
 Texts.number                 35.7
 Texts.put                    9.1 + 1.2 each
@@ -129,15 +129,15 @@ Texts.word                   2.3
 Texts.written                1.7
 Vectors.cross                5.1
 Vectors.cross3               12.9
-Vectors.distance             42.0
-Vectors.distance3            43.1
+Vectors.distance             41.1
+Vectors.distance3            42.3
 Vectors.dot                  5.1
 Vectors.dot3                 6.9
 Vectors.dot4                 7.7
-Vectors.magnitude            40.0
-Vectors.magnitude3           40.9
-Vectors.mix                  10.6
-Vectors.mix3                 14.0
+Vectors.magnitude            39.1
+Vectors.magnitude3           40.0
+Vectors.mix                  9.4
+Vectors.mix3                 12.6
 Vectors.unit                 38.6
 Vectors.unit3                42.9
 Vectors.unit4                52.3
@@ -163,9 +163,9 @@ Zorder.level3                2.3
 Zorder.next2                 17.1
 Zorder.next3                 16.3
 world cells                  5935.4
-world court                  364.0
+world court                  312.6
 world marks                  7.7
 world moon                   30.6
-world shoal                  162.3
-world slice                  18.6
-world stroll                 395.1
+world shoal                  159.4
+world slice                  16.6
+world stroll                 391.7

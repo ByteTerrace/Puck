@@ -299,13 +299,22 @@ public sealed partial class Selector {
     internal static Cmp Mirrored(Cmp c) => c switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => c };
     static Cmp Inverse(Cmp c) => c switch { Cmp.Eq => Cmp.Ne, Cmp.Ne => Cmp.Eq, Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, _ => Cmp.Lt };
 
-    /// <summary>A compare's operands and what holds of them, a constant on the right where there is one.</summary>
-    (Operand[] Uses, Cmp Cmp) Compared(Compare c) {
+    /// <summary>A compare's operands, what holds of them and their kind, a constant on the right where there is one. The sign of 128 bits is their upper word's.</summary>
+    (Operand[] Uses, Cmp Cmp, Kind Kind) Compared(Compare c) {
         if (tested.TryGetValue(c.Result.Name, out var packed)) {
-            return ([One(packed), Operand.Const(0)], c.Op);
+            return ([One(packed), Operand.Const(0)], c.Op, packed.Type.Kind);
         }
         var (x, y) = (Of(c.A), Of(c.B));
-        return x[0].IsConstant && x.Length == 1 && c.A.Type.Kind != Kind.Float32 ? ([.. y, .. x], Mirrored(c.Op)) : ([.. x, .. y], c.Op);
+        var kind = c.A.Type.Kind;
+        if (Wide(kind)) {
+            // Two numbers that each fit a word are compared as words.
+            var (p, q) = (Bound(c.A), Bound(c.B));
+            if ((p.Low >= 0 && q.Low >= 0 && p.High <= ulong.MaxValue && q.High <= ulong.MaxValue ? Kind.U64 : p.Within(SignedWord) && q.Within(SignedWord) ? Kind.I64 : kind) is var word && word != kind) {
+                return x[0].IsConstant ? ([y[0], x[0]], Mirrored(c.Op), word) : ([x[0], y[0]], c.Op, word);
+            }
+        }
+        return kind == Kind.I128 && c.Op is Cmp.Lt or Cmp.Ge && Constant(c.B) == 0 ? ([x[1], Operand.Const(0)], c.Op, Kind.I64)
+            : x[0].IsConstant && x.Length == 1 && kind != Kind.Float32 ? ([.. y, .. x], Mirrored(c.Op), kind) : ([.. x, .. y], c.Op, kind);
     }
 
     /// <summary>
@@ -323,8 +332,8 @@ public sealed partial class Selector {
                 break;
             }
             case Compare c: {
-                var (uses, cmp) = Compared(c);
-                Add(new Operation(Code.JumpUnless, [], uses) { Cmp = when ? Inverse(cmp) : cmp, Kind = c.A.Type.Kind, Number = label });
+                var (uses, cmp, kind) = Compared(c);
+                Add(new Operation(Code.JumpUnless, [], uses) { Cmp = when ? Inverse(cmp) : cmp, Kind = kind, Number = label });
                 break;
             }
             case Unary n:
@@ -364,7 +373,7 @@ public sealed partial class Selector {
                 case Binary { Result.Type: { Kind: Kind.Bool, IsVector: false }, Op: Arith.And or Arith.Or } b: made[b.Result.Name] = b; break;
                 case Unary { Result.Type: { Kind: Kind.Bool, IsVector: false }, Op: UnaryOp.Not } n: made[n.Result.Name] = n; break;
                 case If x: jumps.Push(x.Cond.Name); break;
-                case Select s when IsMove(s) && !IsBit(s) && made.GetValueOrDefault(s.Cond.Name) is Compare { A.Type.Kind: not (Kind.Float32 or Kind.I128 or Kind.U128) } && useCounts[s.Cond.Name] == 1:
+                case Select s when IsMove(s) && !IsBit(s) && made.GetValueOrDefault(s.Cond.Name) is Compare { A.Type.Kind: not Kind.Float32 } && useCounts[s.Cond.Name] == 1:
                     conditions.Add(s.Cond.Name);
                     break;
                 case Loop l when ((Next)l.Body.Body[^1]).While is { } w:
@@ -559,8 +568,8 @@ public sealed partial class Selector {
                 break;
             }
             case Compare c: {
-                var (uses, cmp) = Compared(c);
-                Add(new Operation(Code.Compare, [Define(c.Result)[0].Register], uses) { Cmp = cmp, Kind = c.A.Type.Kind });
+                var (uses, cmp, kind) = Compared(c);
+                Add(new Operation(Code.Compare, [Define(c.Result)[0].Register], uses) { Cmp = cmp, Kind = kind });
                 break;
             }
             case Select s when IsBit(s):
@@ -568,7 +577,7 @@ public sealed partial class Selector {
                 break;
             case Select s: {
                 var (x, y, d) = (Of(s.A), Of(s.B), Define(s.Result));
-                var (uses, cmp, kind) = deferred.GetValueOrDefault(s.Cond.Name) is Compare c && Compared(c) is var held ? (held.Uses, held.Cmp, c.A.Type.Kind) : ([One(s.Cond), Operand.Const(0)], Cmp.Ne, Kind.Bool);
+                var (uses, cmp, kind) = deferred.GetValueOrDefault(s.Cond.Name) is Compare c ? Compared(c) : ([One(s.Cond), Operand.Const(0)], Cmp.Ne, Kind.Bool);
                 for (var k = 0; k < d.Length; k++) {
                     Add(new Operation(Code.Select, [d[k].Register], [.. uses, x[k], y[k]]) { Cmp = cmp, From = kind, Kind = Part(s.Result.Type.Kind) });
                 }

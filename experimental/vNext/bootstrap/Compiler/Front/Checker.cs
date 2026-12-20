@@ -1109,7 +1109,9 @@ public sealed partial class Checker {
         if (type is Ty.Enum { Holds: true } e) {
             return Worded(e, [.. e.WordTypes.Select(_ => numbers.Dequeue())]);
         }
-        var held = type.Held!;
+        if (type.Held is not { } held) {
+            return UnknownValue;  // refused where it is named, and without a number
+        }
         var lanes = Enumerable.Range(0, held.Lanes).Select(_ => numbers.Dequeue()).ToArray();
         var literal = new Literal(type, lanes);
         return held.IsFloat || held.Kind == Kind.Bool ? literal : literal with { Range = lanes.Select(v => Range.Exactly(Literals.Value(held.Element, v))).Aggregate((a, b) => a.Join(b)) };
