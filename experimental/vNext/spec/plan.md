@@ -172,9 +172,13 @@ Each op begins with a `u8` opcode and three zero bytes.
 | 10 `put` | `u32 to, u32 length, bytes` | writes the bytes into the new arena |
 | 11 `repeat` | `u32 count, u32 from_stride, u32 to_stride, u32 ops` | runs the next `ops` ops `count` times, each a stride further in both arenas. None of them is a `repeat`, and no `unless` skips past its end |
 
-Derive steps per block (`layout.md` §7). Emit any required `call` after that block's derived writes and handle
-clearing. A different arena digest without a migration entry fails at prepare (`PLN10`).
+Derive steps per block (`layout.md` §7). Where a block's layout changes and its module has a `migrate` that is not
+done, emit its `call` after that block's derived writes and handle clearing. A different arena digest without a migration entry fails at prepare (`PLN10`).
 For node arena reuse see [ABI §6](abi.md).
+
+An entry without ops whose `from` is `SHA-256(tag("puck.migrated.v1") ‖ str block key ‖ the migrate's tokens, a space
+between each two)` says that the block is done with this `migrate`: it went through it, or began after it. Every plan
+has one for each block whose module's text has a `migrate`. Only the composer reads it.
 
 The zero-digest entry lists all `begin` functions in block order. It supplies
 the ordinals for mapping and the list for tick 1. A predecessor entry lists

@@ -115,6 +115,9 @@ public sealed partial class Checker {
             return beyond with { Wide = Settled(beyond.Wide, span) };
         }
         if (e.Type is Ty.Maybe maybe) {
+            if (failing is null && current.Result.IsBroken) {
+                return UnknownValue;  // a return may give it, where the function gives what may be none
+            }
             if (failing is null) {
                 var fix = fallback is { } site ? Stand(Span.At(site.End), $" else {{ {Exit(site.Result)} }}") : Stand(span, Zero(maybe.Of));
                 return Bad("T032", span, "this may be none; put it in a let or assignment with an else that leaves", fix);
@@ -491,7 +494,7 @@ public sealed partial class Checker {
         var type = args[0].Value;
         var writes = type.Kind == SyntaxKind.Unary && type.Nodes.Count > 0;
         if (Made(writes ? type.Nodes[0] : type) is not (var element, null)) {
-            return diagnostics.Any ? UnknownValue : Bad("T001", type.Span, "claim names what lies at an address as a view, [T] or &[T], and then says how many", Replace(type.Span, "[u8]"));
+            return Bad("T001", type.Span, "claim names what lies at an address as a view, [T] or &[T], and then says how many", Replace(type.Span, "[u8]"));
         }
         Node(s.Span, "it says what lies at an address");
         var at = Unwrapped(() => Coerce(Bind(args[1].Value, Ty.Ptr), Ty.Ptr, args[1].Value.Span));
@@ -513,7 +516,7 @@ public sealed partial class Checker {
         var element = (Ty?)named;
         if (named is null) {
             if (Made(first) is not (var made, { } written)) {
-                return diagnostics.Any ? UnknownValue : Bad("T016", first.Span, "a buffer says how many it holds, [T; 64]", Stand(first.Span, first.Text.Replace("]", "; 64]", StringComparison.Ordinal)));
+                return Bad("T016", first.Span, "a buffer says how many it holds, [T; 64]", Stand(first.Span, first.Text.Replace("]", "; 64]", StringComparison.Ordinal)));
             }
             if (Whole(written, "a buffer's length") is not { } n) {
                 return UnknownValue;
@@ -615,6 +618,10 @@ public sealed partial class Checker {
     Statement? Copied(Expr target, Syntax left, Syntax right) {
         if (Entire(target) is { Writes: false } || target is MemoryRead { Only: true }) {
             Error("N011", left.Span, $"'{left.Text}' only reads; take &[...] to write", Stand(new Span(left.Span.Start, right.Span.End), ""));
+            return null;
+        }
+        if (target is not MemoryRead { Type: Ty.Record } && Entire(target) is null) {
+            Error("T011", left.Span, $"'{left.Text}' is {target.Type}, which names a place and is not assigned; assign its parts", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
         if (Arrays(target, type => Like(Bind(right, type), type, right.Span, Stand(new Span(left.Span.Start, right.Span.End), "")), new(left.Span.Start, right.Span.End), false) is not var (code, to, from, bytes)) {

@@ -10,11 +10,12 @@ sealed partial class Flow {
     readonly Dictionary<(Variable Root, int Leaf), Range> ranges = [];
     readonly HashSet<Variable> assigned = [];
     public bool Dead { get; set; }
-    /// <summary>Whether something on the way here could not be told, so that a range may be wider than it would be.</summary>
-    public bool Unsure { get; set; }
+    /// <summary>The variables of which less may be known than there would be, since something on the way here could not be told.</summary>
+    public HashSet<Variable> InDoubt { get; } = [];
 
     public Flow Clone() {
-        var f = new Flow { Dead = Dead, Unsure = Unsure };
+        var f = new Flow { Dead = Dead };
+        f.InDoubt.UnionWith(InDoubt);
         foreach (var (k, v) in ranges) {
             f.ranges.Add(k, v);
         }
@@ -58,7 +59,9 @@ sealed partial class Flow {
         if (a.Dead || b.Dead) {
             return (a.Dead ? b : a).Clone();
         }
-        var f = new Flow { Unsure = a.Unsure || b.Unsure };
+        var f = new Flow();
+        f.InDoubt.UnionWith(a.InDoubt);
+        f.InDoubt.UnionWith(b.InDoubt);
         foreach (var (k, v) in a.ranges) {
             if (b.ranges.TryGetValue(k, out var w)) {
                 f.ranges.Add(k, v.Join(w));
@@ -88,7 +91,6 @@ public sealed partial class Checker {
         if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // a name was asked when it was made, and a struct in memory is asked by its members
             Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
         }
-        flow.Unsure |= e.Type.IsUnknown;
         e = Settled(e, s.Span);
         return e.Type is Ty.Plain { Limits: not null } ? e with { Type = e.Type.Bare } : e;
     }
@@ -173,6 +175,10 @@ public sealed partial class Checker {
 
     /// <summary>A value, or the place in memory that a member, an element, an assignment or a reference goes on from.</summary>
     Expr BindPlace(Syntax s, Ty? want, bool writable = false) {
+        if (Lost(s.Span)) {
+            untold.Add(s.Span);
+            return UnknownValue;
+        }
         // Only the state root can acquire write access. Indices and other arguments have their own contexts.
         var saved = writing;
         if (where == Where.Tick && (writable || want is Ty.View { Writes: true }) && RootOf(s, slices: true) is { Kind: SyntaxKind.Name } root
@@ -185,6 +191,7 @@ public sealed partial class Checker {
         var value = Expression(s, want);
         if (writing != saved) Turned(s, Uses.Writes);
         writing = saved;
+        Untold(value.Type, s.Span);
         if (value.Type == Ty.Ptr) {
             NeedsRaw(s.Span);
         }
@@ -270,6 +277,12 @@ public sealed partial class Checker {
         ? s.Nodes.SelectMany(Factors) : [s];
 
     Expr Number(Syntax s, Ty? want, bool negative, string? told = null) {
+        if (want is { IsUnknown: true }) {
+            if (Refused || IsBeside) {
+                return UnknownValue;
+            }
+            want = null;
+        }
         var written = told ?? s.Text;
         var digitsEnd = Lexer.DigitsOf(written);
         var (text, said) = (written[..digitsEnd], Plains.GetValueOrDefault(written[digitsEnd..]));
@@ -332,13 +345,14 @@ public sealed partial class Checker {
     /// <summary>A scalar constant from its value (an integer, a fixed's raw value, a bool's 0 or 1).</summary>
     static Literal Constant(Ty type, BigInteger value) => new(type, new[] { Literals.Bits(type.Scalar!, value) }) { Range = Range.Exactly(value) };
 
-    /// <summary>The address of a text's bytes, kept once for the module; an empty text has none.</summary>
+    /// <summary>The address of a text's bytes, kept once for the module; an empty text has none. What it says names it, so that another text changes nothing of what uses this one.</summary>
     Expr Text(string text) {
         if (text.Length == 0) { return Constant(Ty.Ptr, 0); }
         if (!strings.TryGetValue(text, out var name)) {
-            name = $"{FunctionSymbol.Made}text{strings.Count}";
+            var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+            name = $"{FunctionSymbol.Made}text{Digest.Of(bytes).ToString()[..16]}";
             strings.Add(text, name);
-            module.Tables.Add(new Table(name, PType.Of(Kind.U8), System.Text.Encoding.UTF8.GetBytes(text).Select(b => (UInt128)b).ToArray()));
+            module.Tables.Add(new Table(name, PType.Of(Kind.U8), bytes.Select(b => (UInt128)b).ToArray()));
         }
         return new SymbolAddress(name);
     }
@@ -356,13 +370,25 @@ public sealed partial class Checker {
     /// <summary>Node code: raw memory, the host, foreign calls. A tick or shader may hold none of it.</summary>
     void Node(Span span, string what, bool beyond = false) {
         if (where is Where.Tick or Where.Migrate) {
+            Outermost("E002", span);
             Error("E002", span, $"{what}, and simulation cannot reach raw memory, the host or foreign code", Stand(span, "0"));
         } else if (where == Where.Shader) {
+            Outermost("E003", span);
             Error("E003", span, $"{what}, and shaders reach no memory; show it from state", Stand(span, "0"));
         }
         current.Node ??= what;
         current.Beyond ??= beyond ? (span, what) : null;
     }
+
+    /// <summary>An address is refused with what it is for: where that is told, what was told of a part of it goes.</summary>
+    void Outermost(string code, Span span) {
+        if (node is { } told && told != span && span.Start <= told.Start && told.End <= span.End) {
+            diagnostics.Retract(code, source, told);
+            untold.RemoveAll(u => told.Start <= u.Start && u.End <= told.End);
+        }
+        node = span;
+    }
+    Span? node;
 
     /// <summary>
     /// What the type of a value says of the code that holds it, which every name and every expression passes: simulation has no floats, and a
@@ -575,6 +601,9 @@ public sealed partial class Checker {
         if (name == HostHash || constants.ContainsKey(name)) {
             var value = name == HostHash ? UnknownValue : Constant(name, s.Span);
             Noted(s.Span, name == HostHash ? null : "", name, null, Uses.Reads);
+            if (want is { IsBroken: true }) {
+                return UnknownValue;
+            }
             return name == HostHash || tables.ContainsKey(name) || wide.ContainsKey(name)
                 ? Bad("T011", s.Span, $"'{name}' is a table; read one element", StandAt(s.Span.End, "[0]"))
                 : where == Where.Shader && !unshown && !value.Type.IsUnknown && !Fits(value.Type) ? Unseen(s, value.Type) : value;
@@ -587,6 +616,9 @@ public sealed partial class Checker {
             return UnknownValue;  // the place it goes to is refused already
         }
         if (name == "none") {
+            if (want is { IsBroken: true } || current.Result.IsBroken) {
+                return UnknownValue;  // what it stands for was refused, and that may have been a T?
+            }
             return Bad("N001", s.Span, "nothing here may be none; it is what a T? begins as, and it stands after return. Whether a call has an answer says 'if let x = f() { ... }', or 'let x = f() else { ... }'", Stand(s.Span, "0"));
         }
         return Bad("N001", s.Span, $"nothing is named '{name}' here" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "0") : Replace(s.Span, near));
@@ -982,7 +1014,10 @@ public sealed partial class Checker {
     }
 
     /// <summary>Whether what should be a place or a type rests on something refused, here or in the module it is of: that is told once.</summary>
-    bool Unsaid(Syntax s) => s.Kind == SyntaxKind.Name ? locals.TryGetValue(s.Text, out var v) && v.Type.IsUnknown : Unwrapped(() => BindPlace(s, null)).Type.IsUnknown;
+    bool Unsaid(Syntax s) => s.Kind == SyntaxKind.Name && (declared.ContainsKey(s.Text) || Find(s.Text) is not null) ? locals.TryGetValue(s.Text, out var v) && v.Type.IsUnknown : Unwrapped(() => BindPlace(s, null)).Type.IsUnknown;
+
+    /// <summary>Whether a place begins with a name that is nothing here, which is told then and not what the place should be.</summary>
+    bool Nothing(Syntax s) => RootOf(s) is { Kind: SyntaxKind.Name } root && Find(root.Text) is null && !declared.ContainsKey(root.Text) && Unwrapped(() => Bind(root, null)).Type.IsUnknown;
 
     T Unwrapped<T>(Func<T> bind) => WithWrapping(false, bind);
     T WithWrapping<T>(bool wrap, Func<T> bind) {
@@ -1050,7 +1085,7 @@ public sealed partial class Checker {
             if (IsOwnState(s)) {
                 return Bad("T036", s.Span, "&state is this module's own state, given to a function that takes &State", Stand(s.Span, "0"));
             }
-            return Unsaid(inner) || diagnostics.Any ? UnknownValue : Bad("T026", s.Span, "'&' refers to a struct in memory: a reference, one of its struct members, or a struct over an address", Stand(s.Span, inner.Text));
+            return Unsaid(inner) ? UnknownValue : Bad("T026", s.Span, "'&' refers to a struct in memory: a reference, one of its struct members, or a struct over an address", Stand(s.Span, inner.Text));
         }
         if (op.Kind == TokenKind.Minus && inner.Kind == SyntaxKind.Number) {
             return Number(inner, want, true);
@@ -1167,6 +1202,7 @@ public sealed partial class Checker {
         }
         var and = s.Has("and") || op.Kind == TokenKind.Ampersand;
         var left = Coerce(Bind(l, Ty.Bool), Ty.Bool, l.Span);
+        Doubt(l);
         var saved = flow;
         flow = flow.Clone();
         Narrow(left, and);
@@ -1472,6 +1508,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         var condition = Unwrapped(() => Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span));
+        Doubt(s.Nodes[0]);
         Expr Arm(Syntax arm, bool truth, Ty? type) {
             var saved = flow;
             flow = flow.Clone();

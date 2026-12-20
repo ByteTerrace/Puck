@@ -53,13 +53,17 @@ Bound members follow the same type conversions.
 output directory to check `old` against its plan and layout.
 Rename a field with `level: fixed64 = 0 from height` and drop one with `retired total`.
 A name taken again is the same field again ([lineage](layout.md#5-field-identity-and-lineage)).
-A `migrate` block applies to one transition. Once that is done `F004` says so, and
-the module is built and runs without it.
+A `migrate` block runs once, at the change of layout that brings it into a running world.
+The [plan](plan.md#6-migration-programs) remembers it by its tokens, and `F004` says when it does not run.
+Leave it standing until every save that matters has gone through it. Without it an older save
+comes across by what is derived, and nothing says so. A new world begins at its defaults.
 
-Read previous state through `old`. Assign each field without arrays once. What a
-`return` leaves unassigned keeps its derived value, or its default where none is derived.
-Write array elements in place. Stores override [derived values](layout.md#7-zeroing-and-what-migrations-derive)
-in order. Match old enums by their old names.
+Read previous state through `old`. It runs over the [derived values](layout.md#7-zeroing-and-what-migrations-derive),
+so assign what you work out anew, as in `area = old.w * old.h`, and what nothing derives (`A002`).
+The rest keeps its derived value or its default. Assign a field without arrays at most once, and
+write array elements in place. Match old enums by their old names.
+
+A new unit alone changes no layout, so it takes a new name: `cm: fixed64 = 0 from m` with `cm = old.m * 100`.
 
 ## 3. Ports
 
@@ -537,3 +541,8 @@ and build keys unchanged and allow live updates.
 applies only meaning-preserving edits, skipping proposals marked
 `standIn`. With both flags each line describes a remaining diagnostic
 in the edited file. Composer errors retain their format codes.
+
+One mistake is told once, where it is. What rests on it is told after
+it is mended, so an empty list is the only proof that nothing else is
+wrong. `also` lists the other places of the same missing name. A
+`remark` stops nothing.
