@@ -4,21 +4,22 @@ using Puck.Formats;
 
 namespace Puck.Channel;
 
-/// <summary>A response read whole: its head and its body.</summary>
+/// <summary>Represents a complete HTTP response with parsed headers and body bytes.</summary>
 public sealed record Response(HttpMessage Head, byte[] Body) {
     public int Status => Head.Status;
     public string Text => Encoding.ASCII.GetString(Body);
     public string? ETag => Head.Header("ETag");
 }
 
-/// <summary>What fetching an object did (the codes of host.fetch, spec/abi.md §5; a network failure throws).</summary>
+/// <summary>Reports the outcome of fetching an object (matching <c>host.fetch</c> return codes).</summary>
 public enum FetchResult { Present = 0, Absent = 1, Mismatch = 2 }
 
 /// <summary>
-/// A client of one channel server over one persistent HTTP/1.1 connection (spec/channel.md), reconnecting after a
-/// failure. It trusts nothing it is given: objects are kept only if they hash to their names, and the publisher and the
-/// node verify manifests themselves (spec/release.md §3).
+/// Connects to one channel server over a persistent HTTP/1.1 connection, reconnecting after errors.
 /// </summary>
+/// <remarks>
+/// Treats the server as untrusted: objects are persisted only when their SHA-256 matches the requested digest.
+/// </remarks>
 public sealed class ChannelClient(string host, int port) : IAsyncDisposable {
     TcpClient? tcp;
     HttpConnection? connection;
@@ -30,8 +31,7 @@ public sealed class ChannelClient(string host, int port) : IAsyncDisposable {
 
     public async Task<Response> SendAsync(HttpMessage request, CancellationToken cancel = default) {
         var c = await Open(cancel);
-        // The answer may come while the body is going out. One that closes the connection wants no more of it: stop, and take
-        // the answer (RFC 9112 §9.5). A send that fails ends the read too, unless the answer came first.
+        // A response with Connection: close may arrive before the request body finishes sending (RFC 9112 §9.5); read it instead of failing the write.
         var sending = c.WriteAsync(request, cancel);
         try {
             var head = await c.ReadHeadAsync(cancel) ?? throw new IOException($"{Authority} closed the connection");
@@ -53,8 +53,7 @@ public sealed class ChannelClient(string host, int port) : IAsyncDisposable {
     public Task<Response> SendAsync(string method, string target, IEnumerable<(string, string)>? headers = null, byte[]? body = null, CancellationToken cancel = default) =>
         SendAsync(Request(method, target, headers, body), cancel);
 
-    /// <summary>Fetches an object into <paramref name="store"/>, hashing it as it streams in; bytes that do not hash to
-    /// <paramref name="name"/> are never stored.</summary>
+    /// <summary>Streams object <paramref name="name"/> into <paramref name="store"/>, storing it only if its SHA-256 matches <paramref name="name"/>.</summary>
     public async Task<FetchResult> FetchAsync(Digest name, Store store, CancellationToken cancel = default) {
         if (store.Has(name)) {
             return FetchResult.Present;

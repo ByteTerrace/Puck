@@ -9,22 +9,20 @@ using Puck.Formats;
 namespace Puck.Channel;
 
 /// <summary>
-/// The channel server (spec/channel.md, choice 15): HTTP/1.1 over System.Net.Sockets, for developer machines only. It
-/// holds a <see cref="Store"/> and serves its objects by hash (GET with ranges, HEAD, PUT re-hashed), each channel's
-/// head (a long-poll by If-None-Match and Prefer: wait, RFC 9110 §13 and RFC 7240 §4.3; a compare-and-swap by If-Match,
-/// RFC 9110 §13.1.1), signed build associations and reports. It is not trusted: nodes verify what it serves. It still
-/// refuses to make a head of any manifest that does not parse, is not its parent's successor, names products it lacks or
-/// fails release.md §3 step 2 under <paramref name="root"/>, so a channel's history holds only verifiable releases. A
-/// channel's head is the record heads/<channel> (the manifest's name; the manifest is an object), a build association
-/// builds/<build_key>, report n reports/<channel>/n, each written atomically.
+/// Serves a content-addressed <see cref="Store"/> over HTTP/1.1 for local development and publishing.
 /// </summary>
+/// <remarks>
+/// Supports objects (<c>GET</c> with byte ranges, <c>HEAD</c>, re-hashed <c>PUT</c>), channel heads (long-polling via
+/// <c>If-None-Match</c>/<c>Prefer: wait</c>, RFC 9110 §13 and RFC 7240 §4.3; CAS via <c>If-Match</c>, RFC 9110 §13.1.1),
+/// immutable build associations, and reports. Verifies manifests against <paramref name="root"/> before advancing a head.
+/// </remarks>
 public sealed partial class ChannelServer(Store store, string root, Func<ulong> now, long maxObject = 1L << 32) : IAsyncDisposable {
-    /// <summary>The largest text body (manifest, association, report) the server reads.</summary>
+    /// <summary>Gets the maximum text payload size in bytes accepted for manifests, build associations, and reports.</summary>
     public const int MaxText = 1 << 20;
-    /// <summary>The longest wait a long-poll is held, in seconds (spec/channel.md §2).</summary>
+    /// <summary>Gets the maximum long-poll wait duration, in seconds.</summary>
     public const int MaxWait = 25;
 
-    /// <summary>How long a connection the server ends is still read, so that its last answer arrives (spec/channel.md §1).</summary>
+    /// <summary>Grace period for draining unread client bytes after shutdown so the final response is delivered.</summary>
     static readonly TimeSpan Linger = TimeSpan.FromSeconds(5);
 
     static readonly (string, string) Closing = ("Connection", "close");
@@ -83,7 +81,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
                 }
             }
         } catch (Refusal r) when (r.Code.StartsWith("CHN", StringComparison.Ordinal)) {
-            // The message itself is refused: answer, then close, since its framing can no longer be trusted.
+            // Framing can no longer be trusted after a CHN error; reply and close.
             var status = r.Code switch {
                 "CHN07" => 431,
                 "CHN04" => c.LastHead.Contains("\r\ntransfer-encoding:", StringComparison.OrdinalIgnoreCase) ? 501 : 411,
@@ -91,19 +89,18 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
             };
             await Quietly(Text(c, status, r.Message, Closing));
         } catch (Exception) {
-            return;  // The peer went away or the server stopped: the connection ends.
+            return;  // Peer disconnected or server stopped.
         }
         await Quietly(End(client));
     }
 
     /// <summary>
-    /// Ends a connection in stages (RFC 9112 §9.6): closing it over bytes not read sends a reset, which can destroy the
-    /// answer before the peer reads it. So the server closes its own side, and reads on until the peer closes or the time is up.
+    /// Performs a graceful half-close (RFC 9112 §9.6): shuts down the send side and drains incoming bytes so closing does not reset the final response.
     /// </summary>
     async Task End(TcpClient client) {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         limit.CancelAfter(Linger);
-        var stream = client.GetStream();  // before the shutdown: after it the client counts as disconnected and gives none
+        var stream = client.GetStream();  // Acquire stream before shutdown marks client disconnected.
         client.Client.Shutdown(SocketShutdown.Send);
         await stream.CopyToAsync(Stream.Null, limit.Token);
     }
@@ -112,11 +109,10 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
         try {
             await send;
         } catch (Exception) {
-            // the peer may already have gone
         }
     }
 
-    /// <summary>Answers one request; false when the connection must close (a body left unread).</summary>
+    /// <summary>Handles one request; returns <see langword="false"/> if the connection must close (unread body remaining).</summary>
     async Task<bool> Handle(HttpConnection c, HttpMessage request) {
         var length = request.ContentLength ?? 0;
         if (!request.IsRequest) {
@@ -145,7 +141,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
         return keep && !string.Equals(request.Header("Connection"), "close", StringComparison.OrdinalIgnoreCase);
     }
 
-    // §2: the head, and its long-poll.
+    // Head retrieval and long-poll.
     async Task<bool> GetHead(HttpConnection c, HttpMessage request, string channel, long length) {
         await Discard(c, length);
         var tag = request.Header("If-None-Match");
@@ -172,7 +168,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
         }
     }
 
-    // §3: publishing a head by compare-and-swap.
+    // Head publication via compare-and-swap.
     async Task<bool> PutHead(HttpConnection c, HttpMessage request, string channel, long length) {
         if (await TextBody(c, length) is not { } body) {
             return false;
@@ -221,10 +217,10 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
             await store.PutAsync(body, stop.Token);
             store.WriteRecord($"heads/{channel}", Ascii($"{m.Name}\n"), replace: true);
             SignalOf(heads, channel).Fire();
-            await Reply(c, current is null ? 201 : 200, [("ETag", Tag(m.Name))]);  // a first head is created (RFC 9110 §9.3.4)
+            await Reply(c, current is null ? 201 : 200, [("ETag", Tag(m.Name))]);  // Return 201 for initial head creation (RFC 9110 §9.3.4).
             return true;
         } catch (Refusal r) when (r.Code.StartsWith("REL", StringComparison.Ordinal)) {
-            // Parsing, the parent walk (REL15/REL16) and signature checks all refuse the submitted manifest.
+            // Parsing, parent chain (REL15/REL16), and signature verification all throw REL* refusals.
             await Text(c, 422, r.Message);
             return true;
         } finally {
@@ -232,7 +228,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
         }
     }
 
-    // §4: objects by hash.
+    // Content-addressed object transfer.
     async Task<bool> Object(HttpConnection c, HttpMessage request, Digest name, long length) {
         if (request.Method == "PUT") {
             if (length > maxObject) {
@@ -272,7 +268,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
         return true;
     }
 
-    // §5: build associations, immutable.
+    // Immutable build associations.
     async Task<bool> Build(HttpConnection c, HttpMessage request, Digest key, long length) {
         var record = $"builds/{key}";
         if (request.Method == "GET") {
@@ -316,7 +312,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
         return true;
     }
 
-    // §6: reports, numbered in arrival order.
+    // Arrival-ordered release reports.
     async Task<bool> Reports(HttpConnection c, HttpMessage request, string channel, long length) {
         var rest = request.Target[(3 + channel.Length)..];
         if (request.Method == "POST") {
@@ -386,7 +382,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
 
     string Missing(IEnumerable<Digest> names) => string.Concat(names.Where(n => !store.Has(n)).Select(n => n.ToString()).Distinct().Order(StringComparer.Ordinal).Select(n => n + "\n"));
 
-    /// <summary>The applied wait of a Prefer header's wait preference (RFC 7240 §4.3), at most <see cref="MaxWait"/>.</summary>
+    /// <summary>Parses a <c>Prefer: wait=N</c> header (RFC 7240 §4.3), clamped to <see cref="MaxWait"/> seconds.</summary>
     static int Wait(HttpMessage request) {
         foreach (var part in (request.Header("Prefer") ?? "").Split([',', ';'], StringSplitOptions.TrimEntries)) {
             if (part.StartsWith("wait=", StringComparison.OrdinalIgnoreCase) && int.TryParse(part[5..], NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)) {
@@ -399,7 +395,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
     [GeneratedRegex("^bytes=([0-9]{1,18})-([0-9]{0,18})$")]
     private static partial Regex RangePattern();
 
-    /// <summary>One byte range (RFC 9110 §14.1.2), or none: a range the channel does not serve is ignored, as §14.2 allows.</summary>
+    /// <summary>Parses a single byte range (RFC 9110 §14.1.2), returning <see langword="null"/> if absent or unsupported (per §14.2).</summary>
     static (long First, long? Last)? RangeOf(string? header) {
         if (header is null || RangePattern().Match(header) is not { Success: true } m) {
             return null;
@@ -429,7 +425,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
     Task Text(HttpConnection c, int status, string text, params (string, string)[] headers) =>
         Reply(c, status, [Plain, .. headers], Ascii(text.EndsWith('\n') ? text : text + "\n"));
 
-    /// <summary>A 204 or 304, which carry no Content-Length (RFC 9110 §8.6).</summary>
+    /// <summary>Sends a 204 or 304 response without <c>Content-Length</c> (RFC 9110 §8.6).</summary>
     Task Bare(HttpConnection c, int status, (string, string)[] headers) =>
         c.WriteAsync(new HttpMessage($"HTTP/1.1 {status} {Reasons[status]}", headers, []), stop.Token);
 
@@ -446,7 +442,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
         }
     }
 
-    /// <summary>Wakes every waiter at once: each takes <see cref="Next"/> before it checks, so no change is missed.</summary>
+    /// <summary>Broadcasts wake-ups to all waiters; callers read <see cref="Next"/> before checking state to avoid missed updates.</summary>
     sealed class Signal {
         TaskCompletionSource next = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task Next => Volatile.Read(ref next).Task;

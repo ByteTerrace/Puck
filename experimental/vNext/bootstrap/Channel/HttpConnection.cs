@@ -4,19 +4,20 @@ using Puck.Formats;
 namespace Puck.Channel;
 
 /// <summary>
-/// One HTTP/1.1 connection (spec/channel.md §1, RFC 9112), for the server and the client alike. Each message's head is
-/// parsed by <see cref="HttpMessage.DecodeHead"/> (bootstrap/Formats/Http.cs, the one reader).
-/// The body then follows by its Content-Length, read into memory for texts or streamed for objects.
+/// Manages one persistent HTTP/1.1 connection shared by channel client and server (RFC 9112).
 /// </summary>
+/// <remarks>
+/// Parses headers with <see cref="HttpMessage.DecodeHead"/> and reads bodies strictly by <c>Content-Length</c> (in memory or streamed).
+/// </remarks>
 public sealed class HttpConnection(Stream stream) : IAsyncDisposable {
     readonly byte[] buffer = new byte[1 << 16];
     int start;
     int end;
 
-    /// <summary>The bytes of the last head read, decoded or refused.</summary>
+    /// <summary>Gets the raw ASCII text of the most recent header block read (accepted or rejected).</summary>
     public string LastHead { get; private set; } = "";
 
-    /// <summary>The next message's head, or null when the peer closed the connection between messages.</summary>
+    /// <summary>Reads the next HTTP header block, returning <see langword="null"/> on a clean EOF between messages.</summary>
     public async Task<HttpMessage?> ReadHeadAsync(CancellationToken cancel) {
         while (true) {
             var at = buffer.AsSpan(start, end - start).IndexOf("\r\n\r\n"u8);
@@ -62,14 +63,14 @@ public sealed class HttpConnection(Stream stream) : IAsyncDisposable {
         for (var at = 0; at < body.Length;) {
             var n = await ReadAsync(body.AsMemory(at), cancel);
             if (n == 0) {
-                throw new Refusal("CHN01", "the message ends inside its body; read until the blank line and then Content-Length bytes");
+                throw new Refusal("CHN01", $"The HTTP body ended after {at} {(at == 1 ? "byte" : "bytes")}, before the declared Content-Length of {length} {(length == 1 ? "byte" : "bytes")}.");
             }
             at += n;
         }
         return body;
     }
 
-    /// <summary>The next <paramref name="length"/> bytes as a stream, for an object's body.</summary>
+    /// <summary>Returns a stream that reads exactly the next <paramref name="length"/> bytes from the connection.</summary>
     public Stream Body(long length) => new BodyStream(this, length);
 
     public async Task WriteAsync(HttpMessage message, CancellationToken cancel) {
@@ -77,7 +78,7 @@ public sealed class HttpConnection(Stream stream) : IAsyncDisposable {
         await stream.FlushAsync(cancel);
     }
 
-    /// <summary>Writes a head whose body is the next <paramref name="length"/> bytes of <paramref name="source"/>.</summary>
+    /// <summary>Writes <paramref name="head"/> followed by exactly <paramref name="length"/> bytes streamed from <paramref name="source"/>.</summary>
     public async Task WriteAsync(HttpMessage head, Stream source, long length, CancellationToken cancel) {
         await stream.WriteAsync(head.Encode(), cancel);
         var chunk = new byte[1 << 16];

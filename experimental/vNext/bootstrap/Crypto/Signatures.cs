@@ -3,8 +3,7 @@ using Puck.Formats;
 
 namespace Puck.Crypto;
 
-/// <summary>spec/release.md §2–§3, spec/channel.md §5 and spec/input.md §4 and §6.
-/// All roles use the same signature format. Each record determines which key must verify it.</summary>
+/// <summary>Signs and verifies release manifests, certificates, build associations, and node input records using ECDSA P-384.</summary>
 public static class Signatures {
     public static string PublicKey(ReadOnlySpan<byte> secret) => Convert.ToHexStringLower(EcdsaP384.PublicKey(secret));
     public static Digest NodeId(ReadOnlySpan<byte> publicKey) => Digest.Of(publicKey);
@@ -47,14 +46,14 @@ public static class Signatures {
 
     static void Signed(string kind, string key, string text, string signature) {
         var verified = EcdsaP384.Verify(Convert.FromHexString(key), Encoding.ASCII.GetBytes(text), Convert.FromHexString(signature));
-        Require.That(verified, "REL14", $"the {kind}'s signature does not verify under the {P384Signature.Scheme} key {key[..16]}...; it was altered or signed by another key, so fetch it again");
+        Require.That(verified, "REL14", $"Signature verification failed for {kind} under {P384Signature.Scheme} key {key[..16]}... Fetch the {kind} again or verify the signing key.");
     }
 
     public static TaggedSignature SignRecord(ReadOnlySpan<byte> body, ReadOnlySpan<byte> secret) =>
         new(P384Signature.Scheme, EcdsaP384.Sign(secret, body));
 
     public static void VerifyRecord(ReadOnlySpan<byte> body, TaggedSignature signature, Digest signer, ReadOnlySpan<byte> publicKey) {
-        Require.That(signature.Scheme == P384Signature.Scheme, "INP17", $"the record's signature must be {P384Signature.Scheme} with 96 bytes");
+        Require.That(signature.Scheme == P384Signature.Scheme, "INP17", $"Record signature scheme must be '{P384Signature.Scheme}' (found '{signature.Scheme}').");
         VerifyInput(body, signature.Bytes, signer, publicKey);
     }
 
@@ -65,7 +64,7 @@ public static class Signatures {
 
     static void VerifyInput(ReadOnlySpan<byte> body, ReadOnlySpan<byte> signature, Digest signer, ReadOnlySpan<byte> publicKey) =>
         Require.That(NodeId(publicKey) == signer && EcdsaP384.Verify(publicKey, body, signature, inputRecord: true),
-            "INP18", "the signature does not verify under the named key. Check the signer and fetch the record again");
+            "INP18", "Record signature failed verification against the declared signer key. Check the signer and fetch the record again.");
 
     static void Check(bool ok, string what) {
         if (!ok) {

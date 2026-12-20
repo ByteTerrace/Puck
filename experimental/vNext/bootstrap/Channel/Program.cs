@@ -8,7 +8,7 @@ using Puck.Formats;
 
 namespace Puck.Channel;
 
-/// <summary>puck-channel: the channel server and the publisher, for developer machines (spec/channel.md).</summary>
+/// <summary>Implements the <c>puck-channel</c> CLI for running a channel server, signing releases, and publishing artifacts.</summary>
 public static class Program {
     const string Usage = """
         puck-channel serve <store directory> <root public key, 194 hex> [<address:port>, default 127.0.0.1:7311]
@@ -122,7 +122,7 @@ public static class Program {
         return 0;
     }
 
-    /// <summary>Signs each program in place, once it is known to say what it is and to carry no test root; one that cannot be signed is left as it was.</summary>
+    /// <summary>Signs each Windows program in place after verifying its identity and rejecting the public test root.</summary>
     static int SignPrograms(SigningSettings settings, string[] programs) {
         foreach (var path in programs) {
             var bytes = File.ReadAllBytes(path);
@@ -165,37 +165,36 @@ public static class Program {
     }
 
 
-    /// <summary>Refuses a stub that carries the public test root (REL22): a stub trusts the root compiled into it.</summary>
+    /// <summary>Refuses stubs containing the public test root (<c>REL22</c>) or Windows stubs missing version/manifest identity (<c>REL24</c>).</summary>
     public static void CheckStub(string platform, byte[] stub) {
-        Require.That(stub.AsSpan().IndexOf(EcdsaP384.TestRoot) < 0, "REL22", $"stub {platform} carries the public test root, which trusts anyone who reads spec/release.md; link it with the owner's root, src/stub/root.puck");
-        Require.That(platform != "win" || PeIdentity.Read(stub) is not null, "REL24", $"stub {platform} does not say what it is: it has no manifest and version as puckc writes them; link it with --product, --company and --version");
+        Require.That(stub.AsSpan().IndexOf(EcdsaP384.TestRoot) < 0, "REL22", $"Stub '{platform}' embeds the public test root key. Link it with the owner's root key (`src/stub/root.puck`).");
+        Require.That(platform != "win" || PeIdentity.Read(stub) is not null, "REL24", $"Cannot read the Windows launcher manifest and version for stub '{platform}'. Link it with `--product`, `--company`, and `--version`.");
     }
 
     /// <summary>
-    /// The identity a release gives its Windows stub (spec/release.md §5): the version is the sequence's high and low 16 bits
-    /// under 0.0, and its text the sequence and its parent, since a manifest names its stubs and so no stub can name its manifest.
+    /// Stamps a Windows stub identity for a release sequence, encoding sequence bits under <c>0.0.&lt;hi16&gt;.&lt;lo16&gt;</c>
+    /// and sequence/parent prefix in <see cref="ProgramIdentity.VersionText"/>.
     /// </summary>
     public static ProgramIdentity Stamped(ProgramIdentity identity, ulong sequence, Digest parent) {
-        Require.That(sequence <= uint.MaxValue, "REL25", $"sequence {sequence} is past 4294967295, the last a Windows version holds; start a new channel");
+        Require.That(sequence <= uint.MaxValue, "REL25", $"Release sequence {sequence} exceeds the Windows version limit of {uint.MaxValue}. Start a new channel.");
         return identity with { Version = string.Create(CultureInfo.InvariantCulture, $"0.0.{sequence >> 16}.{sequence & 0xFFFF}"), VersionText = string.Create(CultureInfo.InvariantCulture, $"sequence {sequence}, parent {parent.ToString()[..16]}") };
     }
 
     /// <summary>
-    /// The Windows stub of the release after <paramref name="parent"/>: the parent's own where only its version and signature
-    /// differ, for a stub that changes restarts every player (spec/release.md §5), else this one with the release's version,
-    /// signed. A parent's stub that is unsigned, or whose signature Windows no longer trusts, is not kept by a release that signs.
+    /// Returns the Windows stub for the release after <paramref name="parent"/>, reusing the prior stub when only version and signature differ.
     /// </summary>
+    /// <remarks>Changing stub bytes forces every player launcher to restart. Signed releases never reuse an unsigned or untrusted prior stub.</remarks>
     static async Task<byte[]> StubFor(ChannelClient client, Manifest? parent, byte[] stub, SigningSettings? signing) {
         var mine = PeIdentity.Read(stub)!;
         if (parent?.Stubs.FirstOrDefault(s => s.Platform == "win") is { } last) {
             var held = await client.SendAsync("GET", $"/o/{last.Hash}");
-            Require.That(held.Status == 200 && Digest.Of(held.Body) == last.Hash, "REL26", $"the channel does not give the last release's stub win {last.Hash} (it answered {held.Head.StartLine}), so whether this one changed is unknown; restore it, then release again");
+            Require.That(held.Status == 200 && Digest.Of(held.Body) == last.Hash, "REL26", $"Cannot fetch prior Windows stub {last.Hash} from the channel (server answered '{held.Head.StartLine}'). Restore that object and release again.");
             var signed = PeSignature.Has(held.Body);
             if (PeIdentity.Read(held.Body) is { } kept && PeIdentity.Stamp(stub, mine with { Version = kept.Version, VersionText = kept.VersionText }).AsSpan().SequenceEqual(PeSignature.Remove(held.Body))
                 && (signing is null || signed && Authenticode.Trust(held.Body) == 0)) {
                 return held.Body;
             }
-            Require.That(signing is not null || !signed, "REL30", "stub win is not signed and the last release's is, so every player's stub would refuse it; give signing=<signing settings>");
+            Require.That(signing is not null || !signed, "REL30", "Refusing to replace a signed Windows stub with an unsigned one. Provide `signing=<settings file>`.");
         }
         var stamped = PeIdentity.Stamp(stub, Stamped(mine, (parent?.Sequence ?? 0) + 1, parent?.Name ?? Digest.Zero));
         return signing is null ? stamped : Authenticode.Sign("stub win", stamped, signing);

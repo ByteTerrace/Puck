@@ -5,16 +5,16 @@ using Puck.Formats;
 
 namespace Puck.Channel;
 
-/// <summary>What <see cref="Store.PutAsync"/> did with the bytes it was given.</summary>
+/// <summary>Reports the outcome of <see cref="Store.PutAsync(Digest, Stream, long, CancellationToken)"/>.</summary>
 public enum PutResult { Stored, Present, Mismatch }
 
 /// <summary>
-/// A content-addressed store on disk (spec/channel.md §4, spec/abi.md §5 fetch): objects/<hash> holds the bytes whose
-/// SHA-256 is <hash>, and nothing else ever does. An object streams into tmp/ while it is hashed; it is kept only if
-/// the hash equals its name, flushed to the disk (FlushFileBuffers on Windows, fsync on Linux), then renamed into
-/// place, so a reader never sees a partial or wrong object. Small named records (a channel's head, a build
-/// association, a report) are written the same way and renamed over their old file.
+/// Stores content-addressed objects (by SHA-256) and atomically updated named records on disk.
 /// </summary>
+/// <remarks>
+/// Incoming streams write to <c>tmp/</c>, verify SHA-256, flush to disk (<c>FlushFileBuffers</c> on Windows, <c>fsync</c> on Linux),
+/// and rename into <c>objects/&lt;digest&gt;</c> so readers never observe partial or mismatched files.
+/// </remarks>
 public sealed class Store {
     readonly string objects;
     readonly string tmp;
@@ -35,8 +35,7 @@ public sealed class Store {
     public FileStream? Open(Digest name) => Has(name) ? new FileStream(PathOf(name), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16, FileOptions.Asynchronous) : null;
     public byte[]? Read(Digest name) => Has(name) ? File.ReadAllBytes(PathOf(name)) : null;
 
-    /// <summary>Reads exactly <paramref name="length"/> bytes from <paramref name="source"/> and keeps them as
-    /// <paramref name="name"/> only if they hash to it.</summary>
+    /// <summary>Reads exactly <paramref name="length"/> bytes from <paramref name="source"/> and stores them under <paramref name="name"/> only if their SHA-256 matches.</summary>
     public async Task<PutResult> PutAsync(Digest name, Stream source, long length, CancellationToken cancel = default) {
         var temporary = Path.Combine(tmp, Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)));
         try {
@@ -70,8 +69,7 @@ public sealed class Store {
         return PutAsync(Digest.Of(bytes.Span), stream, bytes.Length, cancel);
     }
 
-    /// <summary>Writes a named record (relative to the root) by temporary file, flush and rename; with
-    /// <paramref name="replace"/> false, an existing record is kept and false returned.</summary>
+    /// <summary>Atomically writes a named record relative to <see cref="Root"/> via temp file, flush, and rename. When <paramref name="replace"/> is <see langword="false"/>, preserves any existing file and returns <see langword="false"/>.</summary>
     public bool WriteRecord(string relative, ReadOnlySpan<byte> bytes, bool replace) {
         var path = Path.Combine(Root, relative);
         CreateDirectory(Path.GetDirectoryName(path)!);
@@ -95,7 +93,7 @@ public sealed class Store {
             SyncDirectory(Path.GetDirectoryName(path)!);
             return false;
         }
-        // Outside the catch: a failed flush must never look like an existing object.
+        // Keep fsync outside catch so a directory-flush failure never masquerades as Present.
         SyncDirectory(Path.GetDirectoryName(path)!);
         SyncDirectory(tmp);
         return true;
@@ -106,14 +104,14 @@ public sealed class Store {
             Directory.CreateDirectory(path);
             return;
         }
-        // Make newly created parents durable too, including reports/<channel> on its first write.
+        // Persist newly created parent directories (for example reports/<channel> on first write).
         var parent = Directory.GetParent(path)!.FullName;
         CreateDirectory(parent);
         Directory.CreateDirectory(path);
         SyncDirectory(parent);
     }
 
-    // Linux fsync(2): flushing a file does not persist its directory entry.
+    // On Linux, flushing a file does not make its directory entry durable without fsync(2) on the directory.
     static void SyncDirectory(string path) {
         if (!OperatingSystem.IsLinux()) {
             return;

@@ -7,12 +7,15 @@ using Puck.Formats;
 namespace Puck.Channel;
 
 /// <summary>
-/// How a release's Windows programs are signed (spec/release.md §5), read from a settings file: SignTool, and what it signs with:
-/// Artifact Signing's library and account, a certificate in this user's store by its thumbprint, or a certificate file, which is for tests.
+/// Stores Windows Authenticode signing settings loaded from a configuration file.
 /// </summary>
+/// <remarks>
+/// Supports Artifact Signing (<see cref="Library"/> and <see cref="Metadata"/>), a user-store certificate (<see cref="Thumbprint"/>),
+/// or a certificate file for testing (<see cref="CertificateFile"/>).
+/// </remarks>
 public sealed record SigningSettings(string Tool, string? Library, string? Metadata, string? Thumbprint, string? CertificateFile, string? Timestamp) {
     public static SigningSettings Read(string path) {
-        static void Good(bool ok, string path, string why) => Require.That(ok, "REL29", $"the signing settings {path}: {why}");
+        static void Good(bool ok, string path, string why) => Require.That(ok, "REL29", $"Invalid signing settings file '{path}': {why}.");
         Good(File.Exists(path), path, "there is no such file");
         var lines = File.ReadAllLines(path).Where(l => l.Length > 0 && l[0] != '#').ToArray();
         Good(lines.Length > 0 && lines[0] == "puck-signing 1", path, "the first line must be 'puck-signing 1'");
@@ -37,12 +40,12 @@ public sealed record SigningSettings(string Tool, string? Library, string? Metad
         Good(given.ContainsKey("library") == given.ContainsKey("metadata"), path, "library and metadata go together");
         Good(new[] { "library", "thumbprint", "certificate" }.Count(given.ContainsKey) == 1, path, "it must name one signer: library and metadata, or thumbprint, or certificate");
         Good(Value("thumbprint") is not { } t || t.Length == 40 && t.All(char.IsAsciiHexDigit), path, "a thumbprint is 40 hex digits");
-        // Artifact Signing's certificates last three days: without a time stamp the signature would end with them.
+        // Artifact Signing certificates expire after three days; timestamping keeps signatures valid past expiration.
         Good(given.ContainsKey("timestamp") || given.ContainsKey("certificate"), path, "it names no timestamp server; without one the signature ends with its certificate");
         return new(Existing("tool")!, Existing("library"), Existing("metadata"), Value("thumbprint"), Existing("certificate"), Value("timestamp"));
     }
 
-    /// <summary>SignTool's arguments, as Microsoft documents them for each signer.</summary>
+    /// <summary>Returns SignTool command-line arguments for the configured signer and <paramref name="program"/>.</summary>
     public IEnumerable<string> Arguments(string program) => [
         "sign", "/v", "/fd", "SHA256",
         .. Timestamp is null ? Array.Empty<string>() : ["/tr", Timestamp, "/td", "SHA256"],
@@ -51,12 +54,12 @@ public sealed record SigningSettings(string Tool, string? Library, string? Metad
     ];
 }
 
-/// <summary>Signs programs with SignTool, and asks Windows what it thinks of a signature.</summary>
+/// <summary>Signs Windows executables with SignTool and verifies Authenticode trust via <c>WinVerifyTrust</c>.</summary>
 public static class Authenticode {
     /// <summary>
-    /// Windows checks the signature before anyone is given the signed program. SignTool ends with 2 when
-    /// the time stamp failed, which is a failure here; and the signed file must be the given one and a signature, nothing else.
+    /// Signs <paramref name="program"/> in a temporary directory and verifies that only the Authenticode signature was added and that Windows trusts it.
     /// </summary>
+    /// <remarks>Treats any non-zero SignTool exit code (including exit 2, such as a failed time stamp) as a failure (<c>REL28</c>).</remarks>
     public static byte[] Sign(string name, byte[] program, SigningSettings settings) {
         var dir = Directory.CreateTempSubdirectory("puck-sign-").FullName;
         try {
@@ -71,18 +74,18 @@ public static class Authenticode {
             var said = p.StandardOutput.ReadToEnd();
             said += errors.GetAwaiter().GetResult();
             p.WaitForExit();
-            Require.That(p.ExitCode == 0, "REL28", $"{name} was not signed: signtool ended with {p.ExitCode}{(p.ExitCode == 2 ? ", a warning, which a failed time stamp is" : "")}; it said: {said.Trim()}");
+            Require.That(p.ExitCode == 0, "REL28", $"SignTool returned {p.ExitCode}{(p.ExitCode == 2 ? " (warning, such as a failed time stamp)" : "")} for '{name}'. Publication stopped. Review the SignTool output below:\n{said.Trim()}");
             var signed = File.ReadAllBytes(path);
-            Require.That(PeSignature.Has(signed) && PeSignature.Remove(signed) is { } body && body.AsSpan().SequenceEqual(program), "REL28", $"{name} was not signed: signtool ended with 0, but its file is not the given program and a signature");
+            Require.That(PeSignature.Has(signed) && PeSignature.Remove(signed) is { } body && body.AsSpan().SequenceEqual(program), "REL28", $"SignTool exited with 0 for '{name}', but the output file does not match the input program plus an Authenticode signature. Publication stopped.");
             var status = Trust(path);
-            Require.That(status == 0, "REL27", $"{name}'s signature is not trusted by this Windows (0x{status:x8}: {Marshal.GetPInvokeErrorMessage(unchecked((int)status))}); sign it with a certificate players' Windows trusts");
+            Require.That(status == 0, "REL27", $"Windows does not trust the signature on '{name}' (0x{status:x8}: {Marshal.GetPInvokeErrorMessage(unchecked((int)status))}). Sign it with a certificate trusted by Windows.");
             return signed;
         } finally {
             Directory.Delete(dir, recursive: true);
         }
     }
 
-    /// <summary>What Windows says of bytes' signature, written where it can read them.</summary>
+    /// <summary>Writes <paramref name="program"/> to a temporary file and returns its <c>WinVerifyTrust</c> status code (0 means trusted).</summary>
     public static uint Trust(byte[] program) {
         var dir = Directory.CreateTempSubdirectory("puck-trust-").FullName;
         try {
@@ -95,8 +98,7 @@ public static class Authenticode {
     }
 
     /// <summary>
-    /// WinVerifyTrust's answer for a file under WINTRUST_ACTION_GENERIC_VERIFY_V2, with no window: 0 for a signature that is whole and
-    /// chains to a root this Windows trusts, the whole chain's revocation asked about.
+    /// Calls <c>WinVerifyTrust</c> (<c>WINTRUST_ACTION_GENERIC_VERIFY_V2</c>) with no UI and full-chain revocation checking, returning <c>0</c> if trusted.
     /// </summary>
     public static uint Trust(string path) {
         if (!OperatingSystem.IsWindows()) {
