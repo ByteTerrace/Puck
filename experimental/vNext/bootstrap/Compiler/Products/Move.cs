@@ -32,11 +32,10 @@ public sealed partial class ReferencePages {
             return 1;
         }
         if (made.Only(asked, say) is not { } f) return 1;
-        if (list.Trim() is not ['(', .., ')'] || Parted(list.Trim()[1..^1]).Any(p => p.IndexOf(':') <= 0)) {
+        if (list.Trim() is not ['(', .., ')'] || Parted(list.Trim()[1..^1]) is not { } now) {
             say("Write the parameters as in the declaration, for example `(a: u32, b: fixed64 = 0)`. No files changed.");
             return 1;
         }
-        var now = Parted(list.Trim()[1..^1]).Select(p => (Name: p[..p.IndexOf(':')].Trim(), Head: (p.IndexOf('=') is >= 0 and var e ? p[..e] : p).Trim(), Value: p.IndexOf('=') is >= 0 and var v ? p[(v + 1)..].Trim() : null)).ToList();
         var pages = made.pages.Values.Where(p => p == f.Page || p.Symbol?.Implements is { } i && (i == f.Page.Name || i == f.Page.Symbol?.Implements) || p.Name == f.Page.Symbol?.Implements).ToList();
         var was = f.Item.Child(SyntaxKind.Parameters)!.Value.All(SyntaxKind.Parameter).Select(p => Checker.NameOf(p, 0)!).ToList();
         if (made.Head(f.Item).SequenceEqual(now.Select(n => n.Head))) {
@@ -95,17 +94,29 @@ public sealed partial class ReferencePages {
 
     IEnumerable<string> Head(Syntax function) => function.Child(SyntaxKind.Parameters)!.Value.All(SyntaxKind.Parameter).Select(p => p.Text);
 
-    /// <summary>Splits a comma-separated string at top-level commas outside brackets.</summary>
-    static IEnumerable<string> Parted(string list) {
-        var (depth, from) = (0, 0);
-        for (var i = 0; i <= list.Length; i++) {
-            if (i == list.Length || list[i] == ',' && depth == 0) {
-                if (list[from..i].Trim().Length > 0) yield return list[from..i];
-                from = i + 1;
-            } else {
-                depth += "([{".Contains(list[i]) ? 1 : ")]}".Contains(list[i]) ? -1 : 0;
+    /// <summary>Splits parameters and call-site defaults at top-level punctuation.</summary>
+    static List<(string Name, string Head, string? Value)>? Parted(string list) {
+        var errors = new Diagnostics();
+        var tokens = Lexer.Scan(new Source("parameters", list), errors);
+        if (errors.Any) return null;
+        var parts = new List<(string, string, string?)>();
+        var (depth, from, colon, equal) = (0, 0, -1, -1);
+        foreach (var t in tokens) {
+            if (t.Kind is TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.OpenBrace) depth++;
+            if (t.Kind is TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.CloseBrace) depth--;
+            if (depth < 0) return null;
+            if (depth != 0) continue;
+            if (t.Kind == TokenKind.Colon && colon < 0) colon = t.Start;
+            if (t.Kind == TokenKind.Assign && equal < 0) equal = t.Start;
+            if (t.Kind is not (TokenKind.Comma or TokenKind.End)) continue;
+            var end = equal < 0 ? t.Start : equal;
+            if (list.AsSpan(from, t.Start - from).Trim().Length > 0) {
+                if (colon <= from || colon >= end) return null;
+                parts.Add((list[from..colon].Trim(), list[from..end].Trim(), equal < 0 ? null : list[(equal + 1)..t.Start].Trim()));
             }
+            (from, colon, equal) = (t.End, -1, -1);
         }
+        return depth == 0 ? parts : null;
     }
 
     Syntax? Call(Page p, Span callee) {

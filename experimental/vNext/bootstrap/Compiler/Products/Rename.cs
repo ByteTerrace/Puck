@@ -176,7 +176,8 @@ public sealed partial class ReferencePages {
             foreach (Match comment in Regex.Matches(trivia, "//[^\n]*")) {
                 foreach (Match code in Regex.Matches(comment.Value, "`[^`]*`")) {
                     foreach (var path in paths) {
-                        foreach (Match m in Regex.Matches(code.Value, $@"(?<![\w.]){Regex.Escape(path)}(?!\w)")) {
+                        foreach (Match m in Regex.Matches(code.Value, Words.Quoted + $@"|(?<![\w.])(?<name>{Regex.Escape(path)})(?!\w)")) {
+                            if (!m.Groups["name"].Success) continue;
                             var end = t.Start - t.Trivia + comment.Index + code.Index + m.Index + m.Length;
                             Edit(tree.Source, new(end - path.Split('.')[^1].Length, end), now);
                         }
