@@ -2,6 +2,7 @@
 /// pieces.
 module Sha256
 import Cpu
+import Primes
 import Views
 
 /// A hash being made.
@@ -14,22 +15,6 @@ export struct Hash {
 
 // Its constants were chosen by nobody: the first 32 bits behind the point of the cube roots of the first 64 primes, and of
 // the square roots of the first 8 (FIPS 180-4, 4.2.2 and 5.3.3).
-fn is_prime(n: u32) -> bool {
-  for d in 2..18 {
-    if d * d > n { break }
-    if n % d == 0 { return false }
-  }
-  return n > 1
-}
-const is_one: [bool; 312] = [for n in 0..312 { is_prime(n = n) }]
-fn prime(nth: u32) -> u32 {
-  var left = nth
-  for n in 0..312 {
-    if is_one[n] and left == 0 { return n }
-    if is_one[n] { left = sat(left - 1) }
-  }
-  return 0
-}
 
 // The greatest root whose power is not above p, in parts of 2^32. It has at most 3 bits before the point.
 fn fraction(p: u32, cube: bool) -> u32 {
@@ -41,8 +26,8 @@ fn fraction(p: u32, cube: bool) -> u32 {
   }
   return wrap(u32(root))
 }
-const k: [u32; 64] = [for i in 0..64 { fraction(p = prime(nth = i), cube = true) }]
-const initial: [u32; 8] = [for i in 0..8 { fraction(p = prime(nth = i), cube = false) }]
+const k: [u32; 64] = [for i in 0..64 { fraction(p = Primes.nth(rank = i), cube = true) }]
+const initial: [u32; 8] = [for i in 0..8 { fraction(p = Primes.nth(rank = i), cube = false) }]
 
 /// Takes the whole blocks of 64 bytes that `data` begins with into the hash's words, and gives what is over.
 export fn compress(words: &[u32; 8], data: [u8]) -> [u8] {

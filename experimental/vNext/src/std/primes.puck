@@ -108,7 +108,7 @@ example {
   not is_prime(n = 18446744073709551615)
 }
 
-// The widest way from one prime below 2^64 to the next (Nicely and Nyman, 2014).
+// The widest way from one prime below 2^64 to the next (found by Nyman, 2014).
 const widest: u32 = 1550
 
 /// The first prime after `n`, or none where that does not fit a u64.
@@ -135,7 +135,7 @@ example {
   a == 2
   let b = next_prime(n = 2) else { return }
   b == 3
-  // The widest way.
+  // After this one comes the widest way.
   let c = next_prime(n = 18361375334787046697) else { return }
   c == 18361375334787048247
 }
@@ -182,15 +182,15 @@ fn apart(a: u64, b: u64) -> u64 { return wrap(max(a, b) - min(a, b)) }
 
 // A divisor of an odd composite n, not 1 and not n: the row x, x * x + c, ... modulo n comes round modulo a divisor long before it does
 // modulo n (Pollard, 1975), and one number waits while the other runs twice as far (Brent, 1980). Of 128 differences the product is asked
-// at once.
+// at once. The least divisor is below 2^32, for which 2^18 steps are four times what chance asks, and another c tries again.
 fn divisor(n: u64) -> u64 {
   let inverse = inverse_of(n = n)
   let one = wrap(0 - n) % max(n, 1)
-  for c in u64(1)..64 {
+  for c in u64(1)..9 {
     var (waits, runs, kept) = (u64(2), u64(2), u64(2))
     var all = one
     var mark: u64 = 1
-    for i in u64(1)..1048576 {
+    for i in u64(1)..=262144 {
       runs = wrap(times(a = runs, b = runs, n = n, inverse = inverse) + c) % max(n, 1)
       all = times(a = all, b = apart(a = waits, b = runs), n = n, inverse = inverse)
       if i & 127 == 0 or i == mark {
