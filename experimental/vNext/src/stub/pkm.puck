@@ -22,7 +22,7 @@ export enum Refusal: u32 {
 }
 
 /// What a slot of the image asks for.
-export enum Kind: u32 { function = 1 cell = 2 platform = 3 }
+export enum Kind: u32 { none = 0 function = 1 cell = 2 platform = 3 }
 
 /// An image, whose views lie in its file, and whose places count from where it is mapped.
 export struct Image {
@@ -55,7 +55,7 @@ export fn next_import(r: &Texts.Cursor, import: &Import) -> bool {
   r.rest = rest[80..]
   import.interface = row[0..32]
   import.signature = row[32..64]
-  import.kind = load(Kind, row[64..])
+  import.kind = Kind(load(u32, row[64..])) else .none
   import.ordinal = load(u32, row[68..])
   import.win64 = load(u32, row[72..])
   return true
@@ -72,24 +72,24 @@ export fn export_at(image: &Image, ordinal: u32, export: &Export) -> bool {
 
 /// Takes `file` apart into `image`, refusing what does not hold together.
 export fn read(file: [u8], image: &Image) -> Refusal {
-  let magic = load(u64, file) else { return Refusal.short }
-  if magic != 0x024D4B504B435550 { return Refusal.magic }
-  let head = file[0..96] else { return Refusal.short }
+  let magic = load(u64, file) else { return .short }
+  if magic != 0x024D4B504B435550 { return .magic }
+  let head = file[0..96] else { return .short }
   if load(u32, head[8..]) != 96
       or load(u32, head[12..]) > 1
       or load(u32, head[16..]) != 1
       or load(u32, head[20..]) != 4096 {
-    return Refusal.header
+    return .header
   }
-  if load(u64, head[88..]) != 0 { return Refusal.padding }
+  if load(u64, head[88..]) != 0 { return .padding }
   let text = u64(load(u32, head[56..]))
   let constants = u64(load(u32, head[64..]))
   let slots = load(u32, head[72..])
   let constants_at = pages(n = text)
   let slots_at = wrap(constants_at + pages(n = constants))
-  if u64(load(u32, head[60..])) != constants_at or u64(load(u32, head[68..])) != slots_at { return Refusal.layout }
+  if u64(load(u32, head[60..])) != constants_at or u64(load(u32, head[68..])) != slots_at { return .layout }
   let extent = wrap(slots_at + pages(n = u64(slots) * 8))
-  if extent >= 2147479552 { return Refusal.extent }
+  if extent >= 2147479552 { return .extent }
   image.raw = load(u32, head[12..]) == 1
   image.interface = head[24..56]
   image.slots = slots
@@ -100,16 +100,16 @@ export fn read(file: [u8], image: &Image) -> Refusal {
   image.unwind = load(u32, head[84..])
   let r = stack(Texts.Cursor)
   r.rest = file[96..]
-  image.imports = Texts.take(r = &r, count = u64(slots) * 80) else { return Refusal.short }
-  image.exports = Texts.take(r = &r, count = u64(load(u32, head[76..])) * 48) else { return Refusal.short }
+  image.imports = Texts.take(r = &r, count = u64(slots) * 80) else { return .short }
+  image.exports = Texts.take(r = &r, count = u64(load(u32, head[76..])) * 48) else { return .short }
   let refused = tables(image = &image, text = text)
-  if refused != Refusal.none { return refused }
-  image.text = Texts.take(r = &r, count = text) else { return Refusal.short }
-  let padding = Texts.take(r = &r, count = (16 - text % 16) % 16) else { return Refusal.short }
-  if not Views.blank(of = padding) { return Refusal.padding }
-  image.constants = Texts.take(r = &r, count = constants) else { return Refusal.short }
-  if length(r.rest) > 0 { return Refusal.trailing }
-  return if unwinds(image = &image) then Refusal.none else Refusal.unwind
+  if refused != .none { return refused }
+  image.text = Texts.take(r = &r, count = text) else { return .short }
+  let padding = Texts.take(r = &r, count = (16 - text % 16) % 16) else { return .short }
+  if not Views.blank(of = padding) { return .padding }
+  image.constants = Texts.take(r = &r, count = constants) else { return .short }
+  if length(r.rest) > 0 { return .trailing }
+  return if unwinds(image = &image) then .none else .unwind
 }
 
 fn tables(image: &Image, text: u64) -> Refusal {
@@ -118,7 +118,7 @@ fn tables(image: &Image, text: u64) -> Refusal {
   while length(r.rest) > 0 bound 4294967295 {
     let rest = r.rest
     let last = load(u32, rest[76..]) else { break }
-    if last != 0 { return Refusal.padding }
+    if last != 0 { return .padding }
     let import = stack(Import)
     if not next_import(r = &r, import = &import) { break }
     let unnamed = Views.blank(of = import.interface)
@@ -127,11 +127,11 @@ fn tables(image: &Image, text: u64) -> Refusal {
     let second = u64(import.win64)
     match import.kind {
       function {
-        if second != 0 { return Refusal.padding }
+        if second != 0 { return .padding }
       }
       cell {
-        if not unnamed or not unsigned or first != 0 { return Refusal.cell }
-        if second != 0 { return Refusal.padding }
+        if not unnamed or not unsigned or first != 0 { return .cell }
+        if second != 0 { return .padding }
       }
       platform {
         if not unnamed
@@ -141,10 +141,10 @@ fn tables(image: &Image, text: u64) -> Refusal {
             or first >= text
             or second >= text
             or first == second {
-          return Refusal.thunk
+          return .thunk
         }
       }
-      else { return Refusal.kind }
+      none { return .kind }
     }
   }
   var rest = image.exports
@@ -152,14 +152,14 @@ fn tables(image: &Image, text: u64) -> Refusal {
   while length(rest) > 0 bound 4294967295 {
     let row = rest[0..48] else { break }
     rest = rest[48..]
-    if u64(load(u32, row)) != ordinal { return Refusal.ordinal }
-    if load(u32, row[4..]) != 1 { return Refusal.header }
+    if u64(load(u32, row)) != ordinal { return .ordinal }
+    if load(u32, row[4..]) != 1 { return .header }
     let at = u64(load(u32, row[8..]))
     let count = u64(load(u32, row[12..]))
-    if at % 16 != 0 or count == 0 or at + count > text { return Refusal.function }
+    if at % 16 != 0 or count == 0 or at + count > text { return .function }
     ordinal = wrap(ordinal + 1)
   }
-  return Refusal.none
+  return .none
 }
 
 // The rows that Windows finds a function's frame by: in order, apart, inside the text, and each naming a place in the constants.

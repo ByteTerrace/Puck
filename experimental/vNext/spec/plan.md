@@ -148,6 +148,9 @@ Each op begins with a `u8` opcode and three zero bytes.
 | 6 `seed` | `u32 to, str instance_key, str field_path` | seeds a newly added stream (`spec/arithmetic.md` §4) |
 | 7 `call` | `u32 new_block, u32 old_offset, u32 old_size` | calls `migrate(old, new, env)`; return 1 refuses the switch (`PLN20`) |
 | 8 `begin` | `u32 new_block, u32 ordinal` | the block's instance begins in this tick, by the function at `ordinal` of its image |
+| 9 `unless` | `u32 from, u32 size, u64 number, u32 ops` | skips the next `ops` ops unless the old arena has this number in `1, 2, 4, 8` bytes at `from` |
+| 10 `put` | `u32 to, u32 length, bytes` | writes the bytes into the new arena |
+| 11 `repeat` | `u32 count, u32 from_stride, u32 to_stride, u32 ops` | runs the next `ops` ops `count` times, each a stride further in both arenas. None of them is a `repeat`, and no `unless` skips past its end |
 
 Derive steps per block (`layout.md` §7). Emit any required `call` after that block's derived writes and handle
 clearing. A different arena digest without a migration entry fails at prepare (`PLN10`).

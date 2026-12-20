@@ -12,6 +12,11 @@ public abstract record MigrationOp {
     public sealed record Call(uint Block, uint OldOffset, uint OldSize) : MigrationOp;
     /// <summary>The instance begins, by the function of its image at the ordinal: before the world's first tick, or before its own where an edit adds it.</summary>
     public sealed record Begin(uint Block, uint Ordinal) : MigrationOp;
+    /// <summary>The next ops are skipped unless the old arena has this number of so many bytes here: an enum's name.</summary>
+    public sealed record Unless(uint From, uint Size, ulong Number, uint Skip) : MigrationOp;
+    public sealed record Put(uint To, Seq<byte> Bytes) : MigrationOp;
+    /// <summary>The next ops run so many times, each time a stride further in both arenas: an array's elements. None of them is another repeat.</summary>
+    public sealed record Repeat(uint Count, uint FromStride, uint ToStride, uint Ops) : MigrationOp;
 
     public static void Write(ByteWriter w, Seq<MigrationOp> program) {
         w.U32(program.Count);
@@ -22,6 +27,9 @@ public abstract record MigrationOp {
                 case Shrink s: w.U8(4).Zeros(3).U32(s.Pool).U32(s.OldCapacity).U32(s.NewCapacity); break;
                 case NullHandles n: w.U8(5).Zeros(3).U32(n.First).U32(n.Count).U32(n.Stride).U32(n.Limit); break;
                 case Seed s: w.U8(6).Zeros(3).U32(s.To).Str(s.Instance).Str(s.Path); break;
+                case Unless u: w.U8(9).Zeros(3).U32(u.From).U32(u.Size).U64(u.Number).U32(u.Skip); break;
+                case Put p: w.U8(10).Zeros(3).U32(p.To).U32(p.Bytes.Count).Bytes(p.Bytes.ToArray()); break;
+                case Repeat a: w.U8(11).Zeros(3).U32(a.Count).U32(a.FromStride).U32(a.ToStride).U32(a.Ops); break;
                 case Begin b: w.U8(8).Zeros(3).U32(b.Block).U32(b.Ordinal); break;
                 case Call c: w.U8(7).Zeros(3).U32(c.Block).U32(c.OldOffset).U32(c.OldSize); break;
             }
@@ -42,6 +50,9 @@ public abstract record MigrationOp {
                 5 => new NullHandles(r.U32("nullh first"), r.U32("nullh count"), r.U32("nullh stride"), r.U32("nullh limit")),
                 6 => new Seed(r.U32("seed to"), r.Str("seed instance", "PLN11"), r.Str("seed path", "PLN11")),
                 7 => new Call(r.U32("call block"), r.U32("call old offset"), r.U32("call old size")),
+                9 => new Unless(r.U32("unless from"), r.U32("unless size"), r.U64("unless number"), r.U32("unless skip")),
+                10 => new Put(r.U32("put to"), r.Bytes(checked((int)Math.Min(r.U32("put length"), int.MaxValue)), "put bytes").ToArray()),
+                11 => new Repeat(r.U32("repeat count"), r.U32("repeat from stride"), r.U32("repeat to stride"), r.U32("repeat ops")),
                 8 => new Begin(r.U32("begin block"), r.U32("begin ordinal")),
                 _ => throw new Refusal("PLN11", $"migration op {i} is {code}, which is not an op or has bytes outside an arena; recompose the plan"),
             });
@@ -55,21 +66,31 @@ public abstract record MigrationOp {
         return e;
     }
 
-    /// <summary>The structural checks a plan makes on its programs (PLN11): writes inside the new arena, sizes sane.</summary>
+    /// <summary>The structural checks a plan makes on its programs (PLN11): writes inside the new arena, sizes sane, and what is skipped or repeated in one piece.</summary>
     public static void Check(Seq<MigrationOp> program, Plan plan) {
+        var (repeats, reach) = (0, 0UL);
         for (var i = 0; i < program.Count; i++) {
             var op = program[i];
+            if (i >= repeats) reach = 0;
+            bool Within(uint to, ulong bytes) => to + reach + bytes <= plan.ArenaSize;
+            bool Holds(uint ops) => ops > 0 && (ulong)i + ops < (ulong)program.Count && (i >= repeats || (ulong)i + ops < (ulong)repeats);
             var ok = op switch {
-                CopyBytes c => (ulong)c.To + c.Length <= plan.ArenaSize,
-                Extend e => e.FromSize is 1 or 2 or 4 or 8 && e.ToSize is 2 or 4 or 8 or 16 && e.FromSize < e.ToSize && (ulong)e.To + (ulong)e.Count * e.ToSize <= plan.ArenaSize,
+                CopyBytes c => Within(c.To, c.Length),
+                Extend e => e.FromSize is 1 or 2 or 4 or 8 && e.ToSize is 2 or 4 or 8 or 16 && e.FromSize < e.ToSize && Within(e.To, (ulong)e.Count * e.ToSize),
                 Shrink s => s.NewCapacity < s.OldCapacity,
-                NullHandles n => n.Stride >= 8 && (ulong)n.First + (n.Count == 0 ? 0 : (ulong)(n.Count - 1) * n.Stride + 8) <= plan.ArenaSize,
-                Seed s => (ulong)s.To + 16 <= plan.ArenaSize,
+                NullHandles n => n.Stride >= 8 && Within(n.First, n.Count == 0 ? 0 : (ulong)(n.Count - 1) * n.Stride + 8),
+                Seed s => Within(s.To, 16),
                 Begin b => b.Block > 0 && b.Block < plan.Blocks.Count,
                 Call c => c.Block < plan.Blocks.Count && plan.Blocks[(int)c.Block].Migrate != Block.None,
+                Unless u => u.Size is 1 or 2 or 4 or 8 && Holds(u.Skip),
+                Put p => Within(p.To, (ulong)p.Bytes.Count),
+                Repeat a => i >= repeats && a.Count > 0 && Holds(a.Ops),
                 _ => false,
             };
             Require.That(ok, "PLN11", $"migration op {i} is {op}, which is not an op or has bytes outside an arena; recompose the plan");
+            if (op is Repeat r) {
+                (repeats, reach) = (i + 1 + (int)r.Ops, (ulong)(r.Count - 1) * r.ToStride);
+            }
         }
     }
 }
@@ -145,24 +166,51 @@ public static class Arena {
         Digest world, ulong tick, Func<uint, byte[], byte[], string?>? call = null) {
         MigrationOp.Check(program, next);
         // Validate every source before touching staging or invoking an authored migration.
-        foreach (var op in program) {
-            switch (op) {
-                case MigrationOp.CopyBytes c: In(old, c.From, c.Length); break;
-                case MigrationOp.Extend e: In(old, e.From, (ulong)e.Count * e.FromSize); break;
+        var (repeats, reach) = (0, 0UL);
+        for (var i = 0; i < program.Count; i++) {
+            if (i >= repeats) reach = 0;
+            switch (program[i]) {
+                case MigrationOp.CopyBytes c: In(old, c.From + reach, c.Length); break;
+                case MigrationOp.Extend e: In(old, e.From + reach, (ulong)e.Count * e.FromSize); break;
+                case MigrationOp.Unless u: In(old, u.From + reach, u.Size); break;
+                case MigrationOp.Repeat a: (repeats, reach) = (i + 1 + (int)a.Ops, (ulong)(a.Count - 1) * a.FromStride); break;
                 case MigrationOp.Shrink s: In(old, s.Pool, 8 * ((s.OldCapacity + 63UL) / 64)); break;
                 case MigrationOp.Call c: In(old, c.OldOffset, c.OldSize); break;
             }
         }
         var arena = Defaults(next, layouts);
-        foreach (var op in program) {
-            switch (op) {
+        // Where an op stands, and the repeat it stands in: its first op, how many turns are left, and how far this one lies on.
+        var (first, last, turns, from, to) = (0, -1, 0u, 0, 0);
+        var (fromStride, toStride) = (0, 0);
+        for (var here = 0; here < program.Count || here == last; here++) {
+            if (here == last) {
+                if (--turns > 0) {
+                    (here, from, to) = (first, from + fromStride, to + toStride);
+                } else {
+                    (last, from, to) = (-1, 0, 0);
+                    if (here == program.Count) break;
+                }
+            }
+            switch (program[here]) {
+                case MigrationOp.Repeat a:
+                    (first, last, turns, fromStride, toStride) = (here + 1, here + 1 + (int)a.Ops, a.Count, (int)a.FromStride, (int)a.ToStride);
+                    break;
+                case MigrationOp.Unless u: {
+                    var number = 0UL;
+                    for (var i = (int)u.Size - 1; i >= 0; i--) number = number << 8 | old[(int)u.From + from + i];
+                    here += number == u.Number ? 0 : (int)u.Skip;
+                    break;
+                }
+                case MigrationOp.Put p:
+                    p.Bytes.ToArray().CopyTo(arena, (int)p.To + to);
+                    break;
                 case MigrationOp.CopyBytes c:
-                    old.Slice((int)c.From, (int)c.Length).CopyTo(arena.AsSpan((int)c.To));
+                    old.Slice((int)c.From + from, (int)c.Length).CopyTo(arena.AsSpan((int)c.To + to));
                     break;
                 case MigrationOp.Extend e:
                     for (var i = 0; i < e.Count; i++) {
-                        var src = old.Slice((int)(e.From + i * e.FromSize), e.FromSize);
-                        var dst = arena.AsSpan((int)(e.To + i * e.ToSize), e.ToSize);
+                        var src = old.Slice((int)(e.From + i * e.FromSize) + from, e.FromSize);
+                        var dst = arena.AsSpan((int)(e.To + i * e.ToSize) + to, e.ToSize);
                         src.CopyTo(dst);
                         dst[e.FromSize..].Fill(e.Signed && src[^1] >= 0x80 ? (byte)0xFF : (byte)0);  // little-endian: the sign is in the last byte
                     }
@@ -345,9 +393,23 @@ public static class Derive {
                 return;
             }
             switch (o, n) {
-                case (ScalarType or EnumType, ScalarType or EnumType) when Numbers(o, oAt, n, nAt, 1, path):
+                case (EnumType { Set: false } oe, EnumType { Set: false } ne):
+                    Names(oe, oAt, ne, nAt, path);
                     return;
-                case (ArrayType { Element: EnumType or ScalarType } oa, ArrayType { Element: EnumType or ScalarType } na) when na.Count >= oa.Count && (oa.Element, na.Element) is not (ScalarType, ScalarType)
+                case (ArrayType oa, ArrayType na) when na.Count >= oa.Count && oa.Count > 1 && oa.Element != na.Element && !repeating && Changes(oa.Element, na.Element): {
+                    var ((os, oal), (ns, nal)) = (Measure.Of(oa.Element, rule), Measure.Of(na.Element, rule));
+                    var start = ops.Count;
+                    ops.Add(null!);
+                    repeating = true;
+                    Value(oa.Element, oAt, na.Element, nAt, path, dropped);
+                    repeating = false;
+                    ops[start] = new MigrationOp.Repeat((uint)oa.Count, (uint)Measure.Round(os, oal), (uint)Measure.Round(ns, nal), (uint)(ops.Count - start - 1));
+                    if (ops.Count == start + 1) ops.RemoveAt(start);
+                    return;
+                }
+                case (ScalarType or EnumType { Set: true }, ScalarType or EnumType { Set: true }) when Numbers(o, oAt, n, nAt, 1, path):
+                    return;
+                case (ArrayType { Element: EnumType { Set: true } or ScalarType } oa, ArrayType { Element: EnumType { Set: true } or ScalarType } na) when na.Count >= oa.Count && (oa.Element, na.Element) is not (ScalarType, ScalarType)
                     && Numbers(oa.Element, oAt, na.Element, nAt, oa.Count, path):
                     return;
                 case (VecType ov, VecType nv) when ov.Count == nv.Count && Numbers(ov.Lane, oAt, nv.Lane, nAt, ov.Count, path):
@@ -394,6 +456,32 @@ public static class Derive {
             }
             var whole = $"{instance}/{path}";
             throw new Refusal("LAY08", $"'{whole}' changes from {o} to {n}, which cannot be derived; keep the type, or add a migrate that assigns it") { Path = whole };
+        }
+
+        /// <summary>Whether the elements of an array are told in a repeat, and not in a piece of it: one is in no other.</summary>
+        bool repeating;
+        static bool Changes(LType o, LType n) => (o, n) is (EnumType { Set: false }, EnumType { Set: false }) or (StructType, StructType);
+
+        /// <summary>Each name that the old enum had, as the one that has its key now, or says that it came from it (spec/layout.md §7): two may become one.</summary>
+        void Names(EnumType o, int oAt, EnumType n, int nAt, string path) {
+            var now = new List<(Int128 Old, Int128 New)>();
+            foreach (var v in o.Values.Concat(o.Retired)) {
+                var heir = n.Values.FirstOrDefault(x => x.Key == v.Key || x.Was.Contains(v.Key));
+                Lineage(heir is not null, $"{instance}/{Join(path, v.Key)}", v.Key, $"'{Join(path, v.Key)}' is gone, and the world that runs may hold it; say what it is now, 'from {v.Key}' behind the name that takes its place");
+                foreach (var alias in v.Was.Where(w => !heir!.Was.Contains(w))) {
+                    Lineage(false, $"{instance}/{Join(path, heir!.Key)}", alias, $"'{Join(path, heir.Key)}' lost the earlier name '{alias}'; keep it behind 'from'");
+                }
+                now.Add((v.Number, heir!.Number));
+            }
+            if (now.All(x => x.Old == x.New) && o.Whole == n.Whole) {
+                ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)n.Whole.Size));
+                return;
+            }
+            foreach (var (was, becomes) in now) {
+                var (size, number) = (o.Whole.Size, (ulong)(was & ulong.MaxValue));
+                ops.Add(new MigrationOp.Unless((uint)oAt, (uint)size, size == 8 ? number : number & ((1UL << (8 * size)) - 1), 1));
+                ops.Add(new MigrationOp.Put((uint)nAt, Enumerable.Range(0, n.Whole.Size).Select(i => (byte)(becomes >> (8 * i) & 255)).ToArray()));
+            }
         }
 
         /// <summary>

@@ -42,8 +42,8 @@ export fn take(ring: &Ring, state: &Pads) -> bool {
   var closing = false
   while ring.read != ring.written bound 1024 else { return closing } {
     let event = &ring.events[ring.read & 1023]
-    if event.kind == Kind.window and event.code == u16(Told.close) { closing = true }
-    if event.kind == Kind.axis or event.kind == Kind.button { turn(state = &state, event = &event) }
+    if event.kind == .window and event.code == u16(Told.close) { closing = true }
+    if event.kind == .axis or event.kind == .button { turn(state = &state, event = &event) }
     ring.read = wrap(ring.read + 1)
   }
   return closing
@@ -59,7 +59,7 @@ fn turn(state: &Pads, event: &Event) {
     }
     if pad.device != event.device { continue }
     let code = u32(event.code)
-    if event.kind == Kind.axis {
+    if event.kind == .axis {
       // One deflection has one encoding, and none is -32768 (spec/arithmetic.md §2).
       let axis = i16(clamp(event.value, -32767, 32767))
       if code == 0 { pad.x = axis }
@@ -82,9 +82,9 @@ const stick: [u8; 32] = [
 export fn reaches(p: &Plans.Plan) -> Refusals.Why {
   let seats = p.seats
   for i in 0..length(seats) {
-    if not Views.equal(a = Plans.name(p = &p, at = seats[i].layout), b = stick) { return Refusals.Why.seat }
+    if not Views.equal(a = Plans.name(p = &p, at = seats[i].layout), b = stick) { return .seat }
   }
-  return Refusals.Why.none
+  return .none
 }
 
 /// Writes the commands of an input, how many they are first. Seat n takes pad n, and one at rest is left out (INP05).

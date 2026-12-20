@@ -100,18 +100,19 @@ public static class FlowLaws {
                         sb.Append("}\n");
                         break;
                     case Match m:
-                        sb.Append("match Six(u8((n >> 3) & 7)) {\n");
+                        sb.Append($"if let i{counters} = Six(u8((n >> 3) & 7)) {{\nmatch i{counters++} {{\n");
                         for (var a = 0; a < m.Arms.Length; a++) {
                             sb.Append($"{string.Join(", ", m.Arms[a].Select(x => $"k{x}"))} {{\n");
                             Write(sb, m.Bodies[a], counter);
                             sb.Append("}\n");
                         }
+                        sb.Append("}\n}");
                         if (m.Other is { } other) {
-                            sb.Append("else {\n");
+                            sb.Append(" else {\n");
                             Write(sb, other, counter);
-                            sb.Append("}\n");
+                            sb.Append('}');
                         }
-                        sb.Append("}\n");
+                        sb.Append('\n');
                         break;
                     case Go g: sb.Append(g.How == "return" ? "return n\n" : $"{g.How}\n"); break;
                     case Part: sb.Append("n = part(p = p, start = n)\n"); break;

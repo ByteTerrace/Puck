@@ -98,7 +98,7 @@ foreign win64 "ws2_32.dll" {
 export enum Platform: u32 { windows = 1 linux = 2 }
 
 /// The system that this module is for.
-export fn platform() -> Platform { return Platform.windows }
+export fn platform() -> Platform { return .windows }
 
 // The zero-terminated text in UTF-16 at to, which has room for that many units; to itself, or null when it is no UTF-8 or does not fit.
 fn wide(text: ptr, to: ptr, room: i32) -> ptr {
@@ -610,13 +610,13 @@ export enum Waited: u32 {
 /// Waits while the u32 at an address holds `expected`, for `timeout` nanoseconds at most; 0xFFFFFFFFFFFFFFFF for no
 /// end.
 export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
-  if load(u32, at) != expected { return Waited.differed }
+  if load(u32, at) != expected { return .differed }
   let compare = stack(8)
   store(u32, compare, expected)
   let milliseconds: u32 = if timeout == 18446744073709551615 then 0xFFFFFFFF
       else u32(min(sat(timeout + 999999) / 1000000, 0xFFFFFFFE))
-  if WaitOnAddress(at = at, compare = compare, size = 4, milliseconds = milliseconds) != 0 { return Waited.woken }
-  return if GetLastError() == 1460 then Waited.late else Waited.woken
+  if WaitOnAddress(at = at, compare = compare, size = 4, milliseconds = milliseconds) != 0 { return .woken }
+  return if GetLastError() == 1460 then .late else .woken
 }
 
 /// Runs the program at `path` with this one's standard streams, and waits for it. Each of `arguments` ends with a zero.
