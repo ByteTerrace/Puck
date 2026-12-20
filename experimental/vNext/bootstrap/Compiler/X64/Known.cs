@@ -1,0 +1,180 @@
+using System.Collections.Immutable;
+
+namespace Puck.Compiler.X64;
+
+/// <summary>A value as far as it is known: so far past something that nobody knows, or a number, which is past <see cref="Number"/>.</summary>
+public readonly record struct Past(long Of, long By) {
+    public const long Number = 0;
+    public bool IsNumber => Of == Number;
+    public static implicit operator Past(long number) => new(Number, number);
+}
+
+/// <summary>A compare that stands in the flags, and where a jump asks for it.</summary>
+public readonly record struct Compared(Past Left, Past Right, bool Wide) {
+    /// <summary>Whether the condition of an opcode holds; null where that is not known.</summary>
+    public bool? Holds(int opcode) {
+        if (Left.Of != Right.Of) {
+            return null;
+        }
+        var order = Left.IsNumber && !Wide ? ((int)Left.By).CompareTo((int)Right.By) : Left.By.CompareTo(Right.By);
+        var below = Left.IsNumber ? ((ulong)Left.By).CompareTo((ulong)Right.By) : order;
+        bool? holds = (Cc)(opcode & 14) switch {
+            Cc.Below => below < 0, Cc.Equal => order == 0, Cc.BelowEqual => below <= 0, Cc.Less => order < 0, Cc.LessEqual => order <= 0, _ => null,
+        };
+        return holds ^ (opcode & 1) != 0;
+    }
+}
+
+/// <summary>
+/// What the registers and the words of the stack hold on the way through machine code, as far as constants, copies and steps tell it: so one
+/// address is told from another, and a loop's turns are counted by the length that a caller gave.
+/// </summary>
+public sealed class Known {
+    const int Rsp = (int)Gpr.Rsp;
+    const long Stack = 1 + Rsp, Words = 1L << 40;
+    readonly Past[] registers;
+    ImmutableDictionary<long, Past> words;
+    /// <summary>Shared by all ways, so that none names two things alike.</summary>
+    readonly long[] names;
+    public Compared? Flags { get; private set; }
+
+    public Known() => (registers, words, names) = ([.. Enumerable.Range(1, 16).Select(r => new Past(r, 0))], ImmutableDictionary<long, Past>.Empty, [17]);
+    Known(Known o) => (registers, words, names, Flags) = ([.. o.registers], o.words, o.names, o.Flags);
+    public Known Copy() => new(this);
+    public Past this[int register] => registers[register];
+    Past Nobody() => new(names[0]++, 0);
+
+    /// <summary>Keeps only what both ways know alike.</summary>
+    public void Meet(Known o) {
+        for (var r = 0; r < 16; r++) {
+            registers[r] = registers[r] == o.registers[r] ? registers[r] : Nobody();
+        }
+        if (words != o.words) {
+            words = words.RemoveRange(words.Where(w => !o.words.TryGetValue(w.Key, out var other) || other != w.Value).Select(w => w.Key).ToList());
+        }
+        Flags = Flags == o.Flags ? Flags : null;
+    }
+
+    /// <summary>What a call of something that nobody sees leaves: the registers that it may not change.</summary>
+    public void Return() {
+        foreach (var r in (ReadOnlySpan<Gpr>)[Gpr.Rax, Gpr.Rcx, Gpr.Rdx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9, Gpr.R10, Gpr.R11]) {
+            registers[(int)r] = Nobody();
+        }
+        (registers[Rsp], Flags) = (registers[Rsp] with { By = registers[Rsp].By + 8 }, null);
+    }
+
+    /// <summary>The numbers that a callee takes in registers, by which its time is known again.</summary>
+    public (Past, Past, Past, Past, Past, Past) Arguments {
+        get {
+            Past Of(Gpr r) => registers[(int)r] is { IsNumber: true } n ? n : new(-1, 0);
+            return (Of(Gpr.Rdi), Of(Gpr.Rsi), Of(Gpr.Rdx), Of(Gpr.Rcx), Of(Gpr.R8), Of(Gpr.R9));
+        }
+    }
+
+    /// <summary>
+    /// What a loop's turn changed since its start is from now on a name of its own, so that the turns to come are gone through as any other
+    /// would be. Gives each name with what it stood for.
+    /// </summary>
+    public Dictionary<long, (long Cell, Past First)> Loosen(Known start) {
+        var changed = new Dictionary<long, (long, Past)>();
+        Past New(long cell, Past had) {
+            var name = Nobody();
+            changed.Add(name.Of, (cell, had));
+            return name;
+        }
+        for (var r = 0; r < 16; r++) {
+            if (registers[r] != start.registers[r]) {
+                registers[r] = New(r, registers[r]);
+            }
+        }
+        foreach (var (at, value) in words) {
+            if (start.words.TryGetValue(at, out var had) && had != value) {
+                words = words.SetItem(at, New(Words + at, value));
+            }
+        }
+        Flags = null;
+        return changed;
+    }
+
+    /// <summary>What a register or a word of the stack holds, by the cell that <see cref="Loosen"/> gave.</summary>
+    public Past? Cell(long cell) => cell < 16 ? registers[cell] : words.TryGetValue(cell - Words, out var v) ? v : null;
+
+    /// <summary>Where an instruction's memory lies: past what, by which unknown index, and how far.</summary>
+    public (long Of, long Index, long At) Address(in Instruction i) {
+        var from = i.Base < 0 ? new(-1, 0) : registers[i.Base];
+        var by = i.Index < 0 ? 0 : registers[i.Index];
+        return (from.Of, by.IsNumber ? -1 : by.Of << 4 | (uint)i.Scale, from.By + i.Disp + by.By * i.Scale);
+    }
+
+    /// <summary>Takes one instruction's effect. <paramref name="f"/> says what it writes.</summary>
+    public void Run(Instruction i, Uses uses) {
+        var (wide, map, opcode) = (i.Wide, i.Map, i.Opcode);
+        var general = !uses.HasFlag(Uses.RmVector);
+        var at = i.Memory && Address(i) is { Of: Stack, Index: -1, At: var a } ? a : (long?)null;
+        Past Cut(Past v) => !wide && v.IsNumber ? (uint)v.By : v;
+        Past Source() => !i.Memory ? general ? registers[i.Rm] : Nobody() : at is { } w && i.Size >= 4 && words.TryGetValue(w, out var v) ? v : Nobody();
+        Past Sum(Past x, Past y) => y.IsNumber ? Cut(new(x.Of, x.By + y.By)) : x.IsNumber ? Cut(new(y.Of, x.By + y.By)) : Nobody();
+        Past Less(Past x, Past y) => y.IsNumber ? Cut(new(x.Of, x.By - y.By)) : x.Of == y.Of ? Cut(x.By - y.By) : Nobody();
+        void Put(Past v) {
+            if (!i.Memory) {
+                registers[i.Rm] = v;
+            } else if (at is { } w) {
+                words = i.Size is 4 or 8 ? words.SetItem(w, v) : words.RemoveRange(Enumerable.Range(0, (i.Size + 7) / 8).Select(k => (w & -8) + 8 * k));
+            }
+        }
+        if (map == 0 && opcode is >= 0x50 and < 0x60 or 0xE8 or 0xC3 || map == 0 && opcode == 0xFF) {
+            var (push, top) = (opcode is < 0x58 or 0xE8 or 0xFF, registers[Rsp]);
+            if (push) {
+                words = words.SetItem(top.By - 8, opcode < 0x58 ? registers[i.Rm] : Nobody());
+            } else if (opcode != 0xC3) {
+                registers[i.Rm] = words.TryGetValue(top.By, out var v) ? v : Nobody();
+            }
+            registers[Rsp] = top with { By = top.By + (push ? -8 : 8) };
+            return;
+        }
+        var number = new Past(Past.Number, i.Immediate);
+        if (map == 0 && opcode is 0x8B or 0x88 or 0x89 or 0xC7 or 0x8D || map == 0 && opcode is >= 0xB8 and < 0xC0) {
+            switch (opcode) {
+                case 0x8B: registers[i.Reg] = Source(); break;
+                case 0x88 or 0x89: Put(registers[i.Reg]); break;
+                case 0x8D when i.Base < 0: registers[i.Reg] = Nobody(); break;
+                case 0x8D: registers[i.Reg] = i.Index < 0 ? Sum(registers[i.Base], i.Disp) : i.Scale == 1 || registers[i.Index].IsNumber ? Sum(Sum(registers[i.Base], registers[i.Index] with { By = registers[i.Index].By * i.Scale }), i.Disp) : Nobody(); break;
+                default: Put(opcode == 0xC7 || wide ? number : (uint)i.Immediate); break;
+            }
+            return;
+        }
+        var op = map != 0 ? -1 : opcode < 0x40 ? opcode >> 3 : opcode is 0x80 or 0x81 or 0x83 ? i.Extension : -1;
+        if (op >= 0) {
+            var (immediate, into) = (opcode >= 0x80, (opcode & 2) != 0);
+            var (x, y) = immediate ? (Source(), number) : into ? (registers[i.Reg], Source()) : (Source(), registers[i.Reg]);
+            Flags = op is 5 or 7 ? new(x, Cut(y), wide) : null;
+            if (op == 7) {
+                return;
+            }
+            var made = op switch { 0 => Sum(x, y), 5 => Less(x, y), 6 when !i.Memory && !immediate && i.Reg == i.Rm => 0, _ => Nobody() };
+            if (into && !immediate) {
+                registers[i.Reg] = made;
+            } else {
+                Put(made);
+            }
+            return;
+        }
+        if (map == 0 && opcode == 0x85) {
+            Flags = !i.Memory && i.Reg == i.Rm ? new(registers[i.Rm], 0, wide) : null;
+            return;
+        }
+        if (map == 0 && opcode == 0xC1 && !i.Memory && registers[i.Rm] is { IsNumber: true } n && i.Extension is 4 or 5) {
+            registers[i.Rm] = Cut(i.Extension == 4 ? n.By << (int)i.Immediate : (long)((ulong)n.By >> (int)i.Immediate));
+            Flags = null;
+            return;
+        }
+        if ((uses & Uses.Sets) != 0) {
+            Flags = null;
+        }
+        if (uses.HasFlag(Uses.RegOut) && !uses.HasFlag(Uses.RegVector)) registers[i.Reg] = Nobody();
+        if (uses.HasFlag(Uses.FirstOut) && !uses.HasFlag(Uses.Vectors)) registers[i.First] = Nobody();
+        if (uses.HasFlag(Uses.RmOut) && (i.Memory || general)) Put(Nobody());
+        if (uses.HasFlag(Uses.AxOut)) registers[0] = Nobody();
+        if (uses.HasFlag(Uses.DxOut)) registers[2] = Nobody();
+    }
+}
