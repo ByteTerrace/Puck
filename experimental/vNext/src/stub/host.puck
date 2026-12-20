@@ -28,7 +28,7 @@ struct State {
   handles: ptr         // 256 times Handle
   pools: u64           // a bit for each pool that the node has reserved
   sealed: bool         // the node has started
-  last: ptr            // how many bytes the last line of the log had, and those
+  last: ptr            // how many bytes the last line had, and those: read after run has ended, when nobody writes one
 }
 cell state
 
