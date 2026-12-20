@@ -51,7 +51,8 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
     internal Digest AsideKey { get; init; }
     /// <summary>Every product's bytes by their hash: the image, the interface, the layouts, the shaders.</summary>
     public IReadOnlyDictionary<Digest, byte[]> Bytes { get; init; } = new Dictionary<Digest, byte[]>();
-    /// <summary>Its functions. Their marks are places in the text that they were lowered from, which a comment may have moved since: nobody asks a product for a line.</summary>
+    /// <summary>Its functions. Their marks, and the machine code's lines, are places in the text that they were lowered from. In a session that lives on a comment may have
+    /// moved them since: only <c>ask</c> reads them, which compiles once.</summary>
     public Module? Pir { get; init; }
     /// <summary>The image, or null for a module that imports from the OS: only a program does that (spec/image.md §1), so
     /// such a module has an interface and PIR to link, and no image.</summary>

@@ -424,6 +424,17 @@ public sealed class Assembler {
     public void Convert(Xmm d, Gpr s) => Op(0xF3, true, 1, 0x2A, (int)d, s);
     public void Sqrt(Xmm d, Xmm s) => Op(0xF3, false, 1, 0x51, (int)d, (Gpr)s);
 
+    // Only an estimate. The scale is supplied as binary64 bits.
+    public void EstimateReciprocalRoot(Gpr d, Gpr input, Gpr scale) {
+        const int x = (int)Xmm.X15, y = (int)Xmm.X14;
+        Zero(Xmm.X15);
+        Op(0xF2, true, 1, 0x2A, x, input);
+        Op(0xF2, false, 1, 0x51, x, (Gpr)x);
+        MoveWord(Xmm.X14, scale);
+        Op(0xF2, false, 1, 0x5E, y, (Gpr)x);
+        Op(0xF2, true, 1, 0x2C, (int)d, (Gpr)y);
+    }
+
     // cvtsi2sd, mulsd, sqrtsd, cvttsd2si. The result is only an estimate.
     public void EstimateRoot(Gpr d, Gpr input, Xmm scale) {
         const int x = (int)Xmm.X15;

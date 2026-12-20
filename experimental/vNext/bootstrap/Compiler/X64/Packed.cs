@@ -145,6 +145,10 @@ public sealed partial class Selector {
                     Give(b.Result, shift ? Pack(kind, op, (int)One(b.B).Constant, Whole(b.A)) : Pack(kind, op, 0, Whole(b.A), Whole(b.B)));
                     return true;
                 }
+                if (b.Op is Arith.Div or Arith.Rem) {
+                    Give(b.Result, Pack(kind, PackedOp.Build, 0, Divide(b)));
+                    return true;
+                }
                 var (x, y) = (Scalars(b.A), Scalars(b.B));
                 ByLane(b.Result, k => new(Code.Arith, [made.New(kind)], [Lane(x, k), Lane(y, k)]) { Arith = b.Op, Mode = b.Mode, Kind = kind });
                 return true;

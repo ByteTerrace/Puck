@@ -39,7 +39,7 @@ public readonly record struct Operand(int Register, ulong Constant) {
 
 public enum Code : byte {
     Label, Jump, JumpUnless, Turn, Moves, Parameters, Return, Call,
-    Arith, Unary, Compare, Select, Convert, Load, Store, Update, Atomic, Address, AddressOf, Buffer, MultiplyWide, MultiplyCarryless, Checksum, Carry, Packed, Xcr0, Fault,
+    Arith, Unary, Compare, Select, Convert, Load, Store, Update, Atomic, Address, AddressOf, Buffer, Divide, MultiplyWide, MultiplyCarryless, Checksum, Carry, Packed, Xcr0, Fault, Accumulate,
 }
 
 /// <summary>
@@ -79,7 +79,7 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public int At { get; set; }
     /// <summary>A load or store of the bytes in the other order (movbe).</summary>
     public bool Swapped { get; init; }
-    /// <summary>A label's number, a buffer's, or an instruction's immediate. The emitter sends a jump on to where the jump it would come to goes.</summary>
+    /// <summary>A label's number, a buffer's, an instruction's immediate, or a bit for each result of a <see cref="Code.Divide"/> that nothing reads. The emitter sends a jump on to where the jump it would come to goes.</summary>
     public int Number { get; set; }
     public Symbol Symbol { get; init; }
     public CallShape? Call { get; init; }
@@ -411,6 +411,7 @@ public sealed partial class Selector {
     // ---- instructions
 
     void Region(Region r) {
+        var known = divided.Count;
         foreach (var i in r.Body) {
             if (!i.IsTerminator) {
                 Instruction(i);
@@ -420,6 +421,7 @@ public sealed partial class Selector {
                 Add(new Operation(Code.Return, [], [.. ret.Values.SelectMany(Scalars)]) { Call = new CallShape(null, false, null, [], Places.Results(shape, stack)) });
             }
         }
+        divided.RemoveRange(known, divided.Count - known);
     }
 
     void Lanes(Value result, Func<int, Operation> make) {
@@ -494,9 +496,21 @@ public sealed partial class Selector {
                 ranges[p.Result.Name] = new(p.Low, p.High);
                 values[p.Result.Name] = Of(p.A);
                 break;
+            case Binary { Op: Arith.Div or Arith.Rem, Result.Type.IsInt: true } b:
+                values[b.Result.Name] = Divide(b);
+                break;
             case Binary b when Wide(b.Result.Type.Kind):
                 PerWide(b.Result, k => wide.Arithmetic(b.Op, b.Mode, b.Result.Type.Kind, WideLane(b.A, k), WideLane(b.B, k)));
                 break;
+            case Unary { Op: UnaryOp.Direction } u: {
+                var lanes = u.A.Type.Lanes;
+                var places = Direction.Places(lanes);
+                made.MakesCalls = true;
+                Add(new Operation(Code.Call, [.. Define(u.Result).Select(r => r.Register)], Of(u.A)) {
+                    Call = new CallShape(Routines.Symbol(Direction.Name(lanes)), false, null, places, places),
+                });
+                break;
+            }
             case Unary u when Wide(u.Result.Type.Kind):
                 PerWide(u.Result, k => wide.Unary(u.Op, WideLane(u.A, k)));
                 break;
@@ -506,7 +520,8 @@ public sealed partial class Selector {
                 break;
             }
             case Conversion c when Wide(c.A.Type.Kind) || Wide(c.Result.Type.Kind):
-                PerWide(c.Result, k => wide.Convert(c.Op, c.A.Type.Kind, c.Result.Type.Kind, Wide(c.A.Type.Kind) ? WideLane(c.A, k) : [Of(c.A)[k]]));
+                var range = Wide(c.A.Type.Kind) && !Wide(c.Result.Type.Kind) ? Bound(c.A) : (Range?)null;
+                PerWide(c.Result, k => wide.Convert(c.Op, c.A.Type.Kind, c.Result.Type.Kind, Wide(c.A.Type.Kind) ? WideLane(c.A, k) : [Of(c.A)[k]], range));
                 break;
             case Xcr0 x:
                 Add(new Operation(Code.Xcr0, [Define(x.Result)[0].Register], []) { Kind = Kind.U64 });
@@ -692,8 +707,9 @@ public sealed partial class Selector {
     /// <summary>A widening keeps its register, and so does a number that the other type has too: every value is already extended to 64 bits.</summary>
     void Conversion(Conversion c) {
         var (from, to, x) = (c.A.Type.Kind, c.Result.Type.Kind, Of(c.A));
-        var same = c.Op == ConvertOp.Raw && (to != Kind.Fixed64 || RangeOf(c.A).Low > long.MinValue) || c.Op == ConvertOp.Convert && ((c.A.Type.IsInt && c.Result.Type.IsInt) || (from, to) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr))
-            || c.Op == ConvertOp.Wrap && c is { A.Type.IsInt: true, Result.Type: { IsInt: true, IsVector: false } } && RangeOf(c.A).Within(Range.Of(c.Result.Type));
+        var same = c.Op == ConvertOp.Raw && (to != Kind.Fixed64 || Bound(c.A).Low > long.MinValue) || c.Op == ConvertOp.Convert && ((c.A.Type.IsInt && c.Result.Type.IsInt) || (from, to) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr))
+            || c.Op == ConvertOp.Wrap && c is { A.Type.IsInt: true, Result.Type: { IsInt: true, IsVector: false } }
+                && (to.Size == 8 || RangeOf(c.A).Within(Range.Of(c.Result.Type)));
         if (same) {
             values[c.Result.Name] = x;
             return;
@@ -944,11 +960,13 @@ public sealed partial class Selector {
     /// to a test at the bottom. An arm that always leaves stands after the loop, so that what stays runs straight through.
     /// </summary>
     void Ending(Region r, Value? goesOn, Outcome outcome, Queue<Action> leaving, Action<Instr> end) {
+        var known = divided.Count;
         if (Split(r, goesOn, outcome) is not var (at, x)) {
             foreach (var i in r.Body.Take(r.Body.Count - 1)) {
                 Instruction(i);
             }
             end(r.Body[^1]);
+            divided.RemoveRange(known, divided.Count - known);
             return;
         }
         foreach (var i in r.Body.Take(at)) {
@@ -984,5 +1002,6 @@ public sealed partial class Selector {
         } else {
             Other();
         }
+        divided.RemoveRange(known, divided.Count - known);
     }
 }
