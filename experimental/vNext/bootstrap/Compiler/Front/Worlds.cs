@@ -6,11 +6,11 @@ namespace Puck.Compiler;
 public sealed record SeatSymbol(string Name, Ty Type, Span Span);
 public sealed record PortSymbol(string Name, Ty Type, string World, string Export, Span Span);
 public sealed record ExportSymbol(string Name, Ty Type, string Seat, Span Span);
-/// <summary>An instance: its key, its module, its earlier keys, and what each of the module's inputs is bound to, in input order.</summary>
-/// <param name="Given">What it is given for each number of its module; null where the module's own word holds.</param>
+/// <summary>Checked module instance inside a world or node, binding inputs and optional instance parameters.</summary>
+/// <param name="Given">Values supplied for each module parameter, or null to use the module default.</param>
 public sealed record InstanceSymbol(string Key, string Module, Seq<string> Was, Seq<string> Inputs, Seq<Seq<UInt128>?> Given, Span Span);
 
-/// <summary>A checked world or node: what the composer turns into a plan.</summary>
+/// <summary>Checked world or node declaration consumed by the composer.</summary>
 public sealed class WorldSymbol(string name, Syntax syntax) {
     public string Name { get; } = name;
     public Syntax Syntax { get; } = syntax;
@@ -25,13 +25,13 @@ public sealed class WorldSymbol(string name, Syntax syntax) {
     public ulong Bake { get; set; }
     public List<TimeTarget> Targets { get; } = [];
     public Span BudgetSpan { get; set; }
-    /// <summary>What makes it a node and not a world, when it is one.</summary>
+    /// <summary>Node metadata when this declaration is a <c>node</c>, or null for a <c>world</c>.</summary>
     public NodeSymbol? Node { get; set; }
-    /// <summary>A world's or a node's instances as written, a node's entry among them.</summary>
+    /// <summary>Returns all instance syntax nodes, including a node's <c>entry</c> instance.</summary>
     public static IEnumerable<Syntax> Placed(Syntax s) => s.All(SyntaxKind.NodeEntry).SelectMany(e => e.All(SyntaxKind.Instance)).Concat(s.All(SyntaxKind.Instance));
 }
 
-/// <summary>Checks a world against the modules it instances and the worlds its ports listen to (spec/lang.md, spec/plan.md §7).</summary>
+/// <summary>Checks a world or node declaration against instantiated modules and referenced worlds (<c>spec/lang.md</c>, <c>spec/plan.md §7</c>).</summary>
 public sealed partial class WorldChecker {
     readonly Diagnostics diagnostics;
     readonly Syntax syntax;
@@ -45,7 +45,7 @@ public sealed partial class WorldChecker {
         world = new WorldSymbol(Checker.NameOf(syntax, 1) ?? "Main", syntax);
     }
 
-    /// <summary>A module whose interface is null failed its own check; what rests on it is left unsaid.</summary>
+    /// <summary>Modules whose interface is null failed to check; dependent diagnostics are suppressed.</summary>
     public static WorldSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface?> modules, IReadOnlyDictionary<string, Syntax> worlds) {
         var c = new WorldChecker(syntax, diagnostics, modules, worlds);
         if (syntax.Kind == SyntaxKind.Node) {
@@ -56,7 +56,7 @@ public sealed partial class WorldChecker {
         return c.world;
     }
 
-    /// <summary>Where the parser was lost nothing is told, and nothing is missed that may be written there.</summary>
+    /// <summary>Suppresses diagnostics inside regions where parser recovery lost sync.</summary>
     void Error(string code, Span span, Message message, params Edit[] fix) {
         if (!syntax.Tree.Lost.Any(l => l.Start <= syntax.Span.End && syntax.Span.Start <= l.End && (code is "W001" or "W003" or "W005" or "W006" || l.Start <= span.End && span.Start <= l.End))) {
             diagnostics.Add(code, syntax.Tree.Source, span, message, fix);
@@ -66,13 +66,13 @@ public sealed partial class WorldChecker {
     static Edit Replace(Span span, string text) => new(span, text);
     static Edit Stand(Span span, string text) => new(span, text, Trust.Placeholder);
     static Edit Insert(int at, string text) => new(Span.At(at), text);
-    /// <summary>What a diagnostic calls the thing it checks.</summary>
+    /// <summary>Kind name (<c>world</c> or <c>node</c>) used in diagnostics.</summary>
     string What => syntax.Kind == SyntaxKind.Node ? "node" : "world";
     int End => syntax.Span.End - (syntax.Text.EndsWith('}') ? 1 : 0);
 
     bool Declare(string name, string what, Span span) {
         if (declared.TryGetValue(name, out var other)) {
-            Error("N002", span, $"'{name}' already names {other} in this {What}; names are distinct", Replace(span, Enumerable.Range(2, 1000).Select(n => name + n).First(n => !declared.ContainsKey(n))));
+            Error("N002", span, new($"Name `{name}` already declares {other} in this {What}") { Help = "Choose a distinct name." }, Stand(span, Enumerable.Range(2, 1000).Select(n => name + n).First(n => !declared.ContainsKey(n))));
             return false;
         }
         declared.Add(name, what);
@@ -96,7 +96,7 @@ public sealed partial class WorldChecker {
             Instance(i);
         }
         if (!diagnostics.Any && idle.Count > 0) {
-            Error("W003", idle[0].Said, $"no instance takes '{idle[0].Name}', so nothing says what it gives; bind it to an input, as in Board(pad = {idle[0].Name})", Stand(idle[0].Said, ""));
+            Error("W003", idle[0].Said, new($"Nothing binds `{idle[0].Name}`, so its type cannot be inferred") { Help = $"Bind `{idle[0].Name}` to an instance input, such as `Board(pad = {idle[0].Name})`." }, Stand(idle[0].Said, ""));
         }
         Budget();
     }
@@ -104,24 +104,24 @@ public sealed partial class WorldChecker {
     void Rate() {
         var rates = syntax.All(SyntaxKind.Rate).ToList();
         if (rates.Count == 0) {
-            Error("W001", syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, $"a {What} states its ticks per second", Insert(syntax.Token(TokenKind.OpenBrace)?.End ?? End, " rate 60"));
+            Error("W001", syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, new($"Missing `rate` declaration in {What}") { Help = "Add a tick rate in ticks per second, such as `rate 60`." }, Stand(Span.At(syntax.Token(TokenKind.OpenBrace)?.End ?? End), " rate 60"));
             return;
         }
         foreach (var extra in rates.Skip(1)) {
-            Error("N003", extra.Span, $"a {What} has one rate, and this one already has it", Stand(extra.Span, ""));
+            Error("N003", extra.Span, new($"Duplicate `rate` declaration in {What}") { Places = [(rates[0].Span, "first `rate` declared here")], Help = "Keep only one `rate` declaration." }, Stand(extra.Span, ""));
         }
         if (rates[0].Token(TokenKind.Number) is not { } n) {
             return;
         }
         if (!uint.TryParse(rates[0].TextOf(n), NumberStyles.None, CultureInfo.InvariantCulture, out var rate) || rate == 0 || 50400 % rate != 0) {
             var near = Enumerable.Range(1, 50400).Where(r => 50400 % r == 0).MinBy(r => Math.Abs((long)r - rate));
-            if (!Told(n.Span)) Error("W002", n.Span, $"rate {rates[0].TextOf(n)} does not divide 50400; choose a rate such as 30, 60 or 120", Replace(n.Span, near.ToString(CultureInfo.InvariantCulture)));
+            if (!Told(n.Span)) Error("W002", n.Span, new($"Tick rate `{rates[0].TextOf(n)}` does not divide 50400") { Help = "Choose a divisor such as `30`, `60`, or `120`." }, Stand(n.Span, near.ToString(CultureInfo.InvariantCulture)));
             return;
         }
         world.Rate = rate;
     }
 
-    /// <summary>The record that a seat or a port of a world gives: what the first input takes that is bound to it.</summary>
+    /// <summary>Returns the record type of a seat or port from the first instance input bound to it.</summary>
     Ty? Taken(Syntax of, string source) {
         foreach (var i in of.All(SyntaxKind.Instance)) {
             var face = Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1) is { } module ? modules.GetValueOrDefault(module) : null;
@@ -142,7 +142,7 @@ public sealed partial class WorldChecker {
         return type ?? Ty.Unknown;
     }
 
-    /// <summary>The seats and ports that no input takes, so that nothing says what they give.</summary>
+    /// <summary>Seats and ports not bound to any instance input.</summary>
     readonly List<(string Name, Span Said)> idle = [];
 
     void Port(Syntax p) {
@@ -155,19 +155,19 @@ public sealed partial class WorldChecker {
         var (sender, name) = (p.TextOf(from), p.TextOf(export));
         if (!worlds.TryGetValue(sender, out var other)) {
             var near = Nearest.To(sender, worlds.Keys);
-            Error("N001", from.Span, new($"no world is named '{sender}'" + (near is null ? "" : $"; did you mean '{near}'?")) { Name = sender }, near is null ? Replace(p.Span, $"seat {p.TextOf(n)}") : Replace(from.Span, near));
+            Error("N001", from.Span, new($"Unknown world `{sender}`") { Name = sender, Help = near is null ? null : $"Did you mean `{near}`?" }, near is null ? Stand(p.Span, $"seat {p.TextOf(n)}") : Replace(from.Span, near));
             return;
         }
         var exports = other.All(SyntaxKind.Export).Select(e => Checker.NameOf(e, 1)).OfType<string>().ToList();
         if (!exports.Contains(name)) {
             var near = Nearest.To(name, exports);
-            Error("N010", export.Span, new($"world '{sender}' exports no '{name}'" + (exports.Count == 0 ? "" : $"; it has {string.Join(", ", exports)}")) { Name = name }, exports.Count == 0 ? Replace(p.Span, $"seat {p.TextOf(n)}") : Replace(export.Span, near ?? exports[0]));
+            Error("N010", export.Span, new($"World `{sender}` has no export `{name}`") { Name = name, Note = exports.Count == 0 ? null : $"Available exports: {string.Join(", ", exports.Select(e => $"`{e}`"))}.", Help = near is null ? null : $"Did you mean `{near}`?" }, exports.Count == 0 ? Stand(p.Span, $"seat {p.TextOf(n)}") : near is not null ? Replace(export.Span, near) : Stand(export.Span, exports[0]));
             return;
         }
         var type = Given(p.TextOf(n), p);
         var sent = Taken(other, other.All(SyntaxKind.Export).First(e => Checker.NameOf(e, 1) == name).Nodes[^1].Text);
         if (!type.IsUnknown && sent is not null && sent != type) {
-            Error("T009", n.Span, $"'{p.TextOf(n)}' is taken as {type}, and '{sender}.{name}' gives {sent}", Stand(p.Span, $"seat {p.TextOf(n)}"));
+            Error("T009", n.Span, new($"Port `{p.TextOf(n)}` expects `{type}`, but `{sender}.{name}` provides `{sent}`"), Stand(p.Span, $"seat {p.TextOf(n)}"));
         }
         world.Ports.Add(new PortSymbol(p.TextOf(n), type, sender, name, n.Span));
     }
@@ -180,7 +180,7 @@ public sealed partial class WorldChecker {
         var seat = value.Text;
         if (world.Seats.All(s => s.Name != seat)) {
             var near = Nearest.To(seat, world.Seats.Select(s => s.Name)) ?? world.Seats.FirstOrDefault()?.Name;
-            Error("W003", value.Span, "a world exports a seat of its own", near is null ? Replace(e.Span, $"seat {(declared.ContainsKey("pad") ? "pad2" : "pad")}") : Replace(value.Span, near));
+            Error("W003", value.Span, new($"`{seat}` is not a seat of this world") { Note = "A world can export only its own seats." }, near is null ? Stand(e.Span, $"seat {(declared.ContainsKey("pad") ? "pad2" : "pad")}") : Replace(value.Span, near));
             return;
         }
         world.Exports.Add(new ExportSymbol(e.TextOf(n), world.Seats.First(s => s.Name == seat).Type, seat, n.Span));
@@ -194,12 +194,12 @@ public sealed partial class WorldChecker {
         var module = i.TextOf(moduleToken);
         if (!modules.TryGetValue(module, out var face)) {
             var near = Nearest.To(module, modules.Keys);
-            Error("N004", moduleToken.Span, new($"no module is named '{module}'" + (near is null ? Checker.Further : $"; did you mean '{near}'?")) { Name = module }, near is null ? Stand(i.Span, "") : Replace(moduleToken.Span, near));
+            Error("N004", moduleToken.Span, new($"Unknown module `{module}`") { Name = module, Help = near is null ? Checker.Further : $"Did you mean `{near}`?" }, near is null ? Stand(i.Span, "") : Replace(moduleToken.Span, near));
             return;
         }
         if (declared.ContainsKey(i.TextOf(key)) && !aliased) {
             var fresh = Enumerable.Range(2, 1000).Select(n => i.TextOf(key) + n).First(n => !declared.ContainsKey(n));
-            Error("N002", key.Span, $"'{i.TextOf(key)}' already names {declared[i.TextOf(key)]} in this world; name this instance", Insert(key.Start, $"{fresh}: "));
+            Error("N002", key.Span, new($"Name `{i.TextOf(key)}` already declares {declared[i.TextOf(key)]} in this world") { Help = "Give this instance an explicit name, such as `name: Module()`." }, Stand(Span.At(key.Start), $"{fresh}: "));
             return;
         }
         if (!Declare(i.TextOf(key), "an instance", key.Span) || face is null) {
@@ -216,13 +216,13 @@ public sealed partial class WorldChecker {
             if (name is not { } n || !takes.Contains(a.TextOf(n))) {
                 var given = name is { } g ? a.TextOf(g) : "";
                 var near = name is null ? takes.FirstOrDefault(x => !bound.ContainsKey(x)) : Nearest.To(given, takes) ?? takes.FirstOrDefault();
-                Error("W004", a.Span, new(name is null ? $"'{module}' takes its inputs by name" : $"'{module}' has no input '{given}'") { Name = name is null ? null : given },
-                    near is null ? Replace(list!.Value.Span, "()") : name is { } wrong ? Replace(wrong.Span, near) : Insert(a.Span.Start, $"{near} = "));
+                Error("W004", a.Span, new(name is null ? $"Module `{module}` requires named input bindings" : $"Module `{module}` has no input `{given}`") { Name = name is null ? null : given, Help = near is null ? null : $"Did you mean `{near}`?" },
+                    near is null ? Stand(list!.Value.Span, "()") : name is { } wrong ? Replace(wrong.Span, near) : Stand(Span.At(a.Span.Start), $"{near} = "));
                 continue;
             }
             if (face.Numbers.FirstOrDefault(x => x.Name == a.TextOf(n)) is { } number) {
                 if (!bound.TryAdd(number.Name, value.Text)) {
-                    Error("T021", a.Span, $"'{number.Name}' is given twice", Replace(list!.Value.Span, $"({string.Join(", ", bound.Select(b => $"{b.Key} = {b.Value}"))})"));
+                    Error("T021", a.Span, new($"Input `{number.Name}` is bound more than once"), Stand(list!.Value.Span, $"({string.Join(", ", bound.Select(b => $"{b.Key} = {b.Value}"))})"));
                 } else {
                     numbers.Add(number.Name, Checker.NumberOf(value, number.Type, number.Name, modules.Where(m => m.Value is not null).ToDictionary(m => m.Key, m => m.Value!), diagnostics));
                 }
@@ -231,27 +231,27 @@ public sealed partial class WorldChecker {
             var asked = face.Inputs.First(x => x.Name == a.TextOf(n)).Type;
             if (asked is Ty.Owner owner) {
                 if (Owner(i, a.TextOf(n), owner.Module, value) && !bound.TryAdd(a.TextOf(n), value.Text)) {
-                    Error("T021", a.Span, $"'{a.TextOf(n)}' is given twice", Replace(list!.Value.Span, $"({string.Join(", ", bound.Select(b => $"{b.Key} = {b.Value}"))})"));
+                    Error("T021", a.Span, new($"Input `{a.TextOf(n)}` is bound more than once"), Stand(list!.Value.Span, $"({string.Join(", ", bound.Select(b => $"{b.Key} = {b.Value}"))})"));
                 }
                 continue;
             }
             if (!sources.Contains(value.Text)) {
                 var near = Nearest.To(value.Text, sources) ?? sources.FirstOrDefault();
                 if (near is null) {
-                    Error("W003", value.Span, $"'{value.Text}' is not a seat or port of this world", Insert(i.Span.Start, $"seat {(Parser.Reserved.Contains(value.Text) || value.Kind != SyntaxKind.Name ? "pad" : value.Text)}\n  "));
+                    Error("W003", value.Span, new($"Unknown seat or port `{value.Text}` in this world"), Stand(Span.At(i.Span.Start), $"seat {(Parser.Reserved.Contains(value.Text) || value.Kind != SyntaxKind.Name ? "pad" : value.Text)}\n  "));
                 } else {
-                    Error("W003", value.Span, $"'{value.Text}' is not a seat or port of this world", Replace(value.Span, near));
+                    Error("W003", value.Span, new($"Unknown seat or port `{value.Text}` in this world") { Help = $"Did you mean `{near}`?" }, Replace(value.Span, near));
                 }
                 continue;
             }
             var given_ = world.Seats.FirstOrDefault(s => s.Name == value.Text)?.Type ?? world.Ports.First(p => p.Name == value.Text).Type;
             if (asked != given_ && !given_.IsUnknown) {
                 var fresh = Enumerable.Range(2, 1000).Select(k => value.Text + k).First(k => !declared.ContainsKey(k));
-                Error("T009", value.Span, $"'{a.TextOf(n)}' of '{module}' takes {asked}, and '{value.Text}' gives {given_} to another instance", Insert(i.Span.Start, $"seat {fresh}\n  "), Replace(value.Span, fresh));
+                Error("T009", value.Span, new($"Input `{a.TextOf(n)}` of `{module}` expects `{asked}`, but `{value.Text}` provides `{given_}`"), Stand(Span.At(i.Span.Start), $"seat {fresh}\n  "), Stand(value.Span, fresh));
                 continue;
             }
             if (!bound.TryAdd(a.TextOf(n), value.Text)) {
-                Error("T021", a.Span, $"'{a.TextOf(n)}' is given twice", Replace(list!.Value.Span, $"({string.Join(", ", bound.Select(b => $"{b.Key} = {b.Value}"))})"));
+                Error("T021", a.Span, new($"Input `{a.TextOf(n)}` is bound more than once"), Stand(list!.Value.Span, $"({string.Join(", ", bound.Select(b => $"{b.Key} = {b.Value}"))})"));
             }
         }
         var unbound = takes.Where(x => !bound.ContainsKey(x) && face.Numbers.FirstOrDefault(f => f.Name == x)?.Values.Count is null or 0).ToList();
@@ -261,52 +261,53 @@ public sealed partial class WorldChecker {
                 string? Asks(string u) => face.Numbers.FirstOrDefault(x => x.Name == u) is { } number ? Checker.Zero(number.Type)
                     : face.Inputs.First(x => x.Name == u).Type is Ty.Owner { Module: var owner } ? world.Instances.FirstOrDefault(x => x.Module == owner)?.Key ?? owner : null;
                 var text = string.Join(", ", bound.Select(b => $"{b.Key} = {b.Value}").Concat(unbound.Select(u => $"{u} = {Asks(u) ?? source ?? "pad"}")));
-                Error("W005", i.Span, $"input {string.Join(", ", unbound.Select(u => $"'{u}'"))} of '{module}' is bound to nothing; bind it to {(unbound.All(u => face.Numbers.Any(x => x.Name == u)) ? $"a value of {string.Join(" and ", unbound.Select(u => face.Numbers.First(x => x.Name == u).Type))}" : unbound.All(u => Asks(u) is not null) ? "an instance above" : "a seat or port")}",
-                    source is null && unbound.Any(u => Asks(u) is null) ? [Insert(i.Span.Start, "seat pad\n  "), Replace(list!.Value.Span, $"({text})")] : [Replace(list!.Value.Span, $"({text})")]);
+                Error("W005", i.Span, new($"Unbound {(unbound.Count == 1 ? "input" : "inputs")} {string.Join(", ", unbound.Select(u => $"`{u}`"))} on module `{module}`") { Help = $"Bind to {(unbound.All(u => face.Numbers.Any(x => x.Name == u)) ? $"a value of {string.Join(" and ", unbound.Select(u => $"`{face.Numbers.First(x => x.Name == u).Type}`"))}" : unbound.All(u => Asks(u) is not null) ? "an earlier instance" : "a seat or port")}." },
+                    source is null && unbound.Any(u => Asks(u) is null) ? [Stand(Span.At(i.Span.Start), "seat pad\n  "), Stand(list!.Value.Span, $"({text})")] : [Stand(list!.Value.Span, $"({text})")]);
             }
             return;
         }
         var was = i.Child(SyntaxKind.Lineage) is { } l ? l.All(SyntaxKind.Name).Select(x => x.Text).Where(x => x.Length > 0).ToArray() : [];
         foreach (var w in was.Where(w => declared.TryGetValue(w, out _))) {
-            Error("F001", i.Child(SyntaxKind.Lineage)!.Value.Span, $"'{w}' names {declared[w]} in this world, so it cannot also be an earlier name", Stand(i.Child(SyntaxKind.Lineage)!.Value.Span, ""));
+            Error("F001", i.Child(SyntaxKind.Lineage)!.Value.Span, new($"Previous name `{w}` already declares {declared[w]} in this world"), Stand(i.Child(SyntaxKind.Lineage)!.Value.Span, ""));
         }
         world.Instances.Add(new InstanceSymbol(i.TextOf(key), module, was, face.Inputs.Select(x => bound[x.Name]).ToArray(), face.Numbers.Select(x => numbers.GetValueOrDefault(x.Name)).ToArray(), key.Span));
     }
 
-    /// <summary>The instance that another asks: one of its module, and above it, for the block is the order of time.</summary>
+    /// <summary>Validates an owner input binding: the target must be an earlier instance of the required module.</summary>
     bool Owner(Syntax i, string input, string module, Syntax value) {
         if (world.Instances.FirstOrDefault(x => x.Key == value.Text) is { } above) {
             if (above.Module == module) {
                 return true;
             }
-            Error("W014", value.Span, $"'{value.Text}' is a {above.Module}, and '{input}' asks a {module}", world.Instances.FirstOrDefault(x => x.Module == module) is { } right ? Replace(value.Span, right.Key) : Stand(i.Span, ""));
+            Error("W014", value.Span, new($"Instance `{value.Text}` has module `{above.Module}`, but input `{input}` expects `{module}`"), world.Instances.FirstOrDefault(x => x.Module == module) is { } right ? Replace(value.Span, right.Key) : Stand(i.Span, ""));
             return false;
         }
         var below = syntax.All(SyntaxKind.Instance).Where(x => x.Span.Start > i.Span.Start && Checker.NameOf(x, 0) == value.Text).Select(x => (Syntax?)x).FirstOrDefault();
         if (below is { } late) {
             var key = Checker.NameOf(i, 0);
             var circle = late.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument).Any(a => a.Nodes[^1].Text == key) == true;
-            Error("W014", value.Span, circle ? $"'{key}' and '{value.Text}' ask each other; one asks only what stands above it, so move what both need into a module above them"
-                : $"'{value.Text}' stands below '{key}' and ticks after it; one asks only what stands above it",
+            Error("W014", value.Span, circle
+                ? new($"Circular owner input between `{key}` and `{value.Text}`") { Places = [(late.Span, $"`{value.Text}` declared here")], Help = "Move shared state into an earlier instance that both depend on." }
+                : new($"Instance `{value.Text}` is declared after `{key}`") { Places = [(late.Span, $"`{value.Text}` declared here")], Note = "Owner inputs must reference an earlier instance because instances tick in declaration order.", Help = $"Move `{value.Text}` above `{key}`." },
                 circle ? [Stand(i.Span, "")] : [Replace(late.Span, ""), Insert(i.Span.Start, $"{late.Text}\n  ")]);
             return false;
         }
         if (value.Text == Checker.NameOf(i, 0)) {
-            Error("W014", value.Span, $"'{value.Text}' asks itself; its tick has its own state", Stand(i.Span, ""));
+            Error("W014", value.Span, new($"Instance `{value.Text}` cannot bind an owner input to itself"), Stand(i.Span, ""));
             return false;
         }
         var near = world.Instances.FirstOrDefault(x => x.Module == module)?.Key;
-        Error("W014", value.Span, $"no instance above is named '{value.Text}'; '{input}' asks a {module}", near is null ? Insert(i.Span.Start, $"{(value.Text == module || value.Kind != SyntaxKind.Name ? "" : $"{value.Text}: ")}{module}()\n  ") : Replace(value.Span, near));
+        Error("W014", value.Span, new($"No earlier instance named `{value.Text}` for input `{input}`") { Note = $"Input `{input}` expects an instance of `{module}`." }, near is null ? Stand(Span.At(i.Span.Start), $"{(value.Text == module || value.Kind != SyntaxKind.Name ? "" : $"{value.Text}: ")}{module}()\n  ") : Replace(value.Span, near));
         return false;
     }
 
     void Budget() {
         var budgets = syntax.All(SyntaxKind.Budget).ToList();
         foreach (var extra in budgets.Skip(1)) {
-            Error("N003", extra.Span, "a world has one budget, and this one already has it", Stand(extra.Span, ""));
+            Error("N003", extra.Span, new("Duplicate `budget` declaration in world") { Places = [(budgets[0].Span, "first `budget` declared here")], Help = "Keep only one `budget` block." }, Stand(extra.Span, ""));
         }
         if (budgets.Count == 0) {
-            Error("W006", syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, "a world declares its memory, which the composer proves it keeps", Insert(End, " budget { cpu 64 KiB, gpu 1 MiB } "));
+            Error("W006", syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, new("Missing `budget` declaration in world") { Help = "Declare memory limits, such as `budget { cpu 64 KiB, gpu 1 MiB }`." }, Stand(Span.At(End), " budget { cpu 64 KiB, gpu 1 MiB } "));
             return;
         }
         world.BudgetSpan = budgets[0].Span;
@@ -318,7 +319,7 @@ public sealed partial class WorldChecker {
             }
             var name = b.TextOf(n);
             if (name is not ("cpu" or "gpu" or "bake" or "tick" or "frame")) {
-                Error("W007", n.Span, $"'{name}' is not a budget; they are cpu, gpu, bake, tick and frame", Replace(n.Span, Nearest.To(name, ["cpu", "gpu", "bake", "tick", "frame"]) ?? "cpu"));
+                Error("W007", n.Span, new($"Unknown budget item `{name}`") { Note = "Valid budgets are `cpu`, `gpu`, `bake`, `tick`, and `frame`.", Help = Nearest.To(name, ["cpu", "gpu", "bake", "tick", "frame"]) is { } near ? $"Did you mean `{near}`?" : null }, Nearest.To(name, ["cpu", "gpu", "bake", "tick", "frame"]) is { } guess ? Replace(n.Span, guess) : Stand(n.Span, "cpu"));
                 continue;
             }
             var timed = name is "tick" or "frame";
@@ -331,14 +332,16 @@ public sealed partial class WorldChecker {
             };
             if (scale == 0 || timed != profiled || !ulong.TryParse(b.TextOf(amount), NumberStyles.None, CultureInfo.InvariantCulture, out var count) || count > ulong.MaxValue / scale) {
                 var whole = new string([.. b.TextOf(amount).TakeWhile(char.IsAsciiDigit)]);
-                Error("W007", b.Span, timed ? $"{name} is a whole number of ns, us or ms on a device profile, such as '{name} 20 us @ deck'" : $"{name} is a whole number of B, KiB, MiB or GiB",
-                    Replace(b.Span, timed ? $"{name} {(whole.Length is 0 or > 9 ? "20" : whole)} {(unit is "ns" or "us" or "ms" ? unit : "us")} @ {(profiled && b.Token(TokenKind.Name, unit.Length > 0 ? 2 : 1) is { } p ? b.TextOf(p) : "deck")}"
+                Error("W007", b.Span, timed
+                    ? new($"Invalid `{name}` budget syntax") { Help = $"Use an integer in `ns`, `us`, or `ms` with a device profile, such as `{name} 20 us @ deck`." }
+                    : new($"Invalid `{name}` budget syntax") { Help = "Use an integer followed by `B`, `KiB`, `MiB`, or `GiB`." },
+                    Stand(b.Span, timed ? $"{name} {(whole.Length is 0 or > 9 ? "20" : whole)} {(unit is "ns" or "us" or "ms" ? unit : "us")} @ {(profiled && b.Token(TokenKind.Name, unit.Length > 0 ? 2 : 1) is { } p ? b.TextOf(p) : "deck")}"
                         : $"{name} {(whole.Length is 0 or > 9 ? "64" : whole)} {(unit is "B" or "KiB" or "MiB" or "GiB" ? unit : "KiB")}"));
                 continue;
             }
             var profile = timed && b.Token(TokenKind.Name, 2) is { } at ? b.TextOf(at) : "";
             if (!seen.Add($"{name}@{profile}")) {
-                Error("N002", n.Span, $"'{name}' is declared twice", Replace(b.Span, $"{name}2"));
+                Error("N002", n.Span, new($"Duplicate `{name}` budget entry"), Stand(b.Span, $"{name}2"));
                 continue;
             }
             var value = count * scale;
@@ -355,7 +358,7 @@ public sealed partial class WorldChecker {
         foreach (var missing in new[] { ("cpu", "64 KiB"), ("gpu", "1 MiB") }.Where(m => !seen.Contains($"{m.Item1}@"))) {
             if (!Told(budgets[0].Span)) {
                 var some = budgets[0].All(SyntaxKind.BudgetItem).Any();
-                Error("W006", budgets[0].Span, $"the budget states no {missing.Item1}", Insert(budgets[0].Token(TokenKind.OpenBrace)?.End ?? budgets[0].Span.End, $" {missing.Item1} {missing.Item2}{(some ? "," : "")}"));
+                Error("W006", budgets[0].Span, new($"Missing `{missing.Item1}` budget entry"), Stand(Span.At(budgets[0].Token(TokenKind.OpenBrace)?.End ?? budgets[0].Span.End), $" {missing.Item1} {missing.Item2}{(some ? "," : "")}"));
             }
         }
         world.Targets.AddRange(times.OrderBy(t => t.Key, StringComparer.Ordinal).Select(t => new TimeTarget(t.Key, t.Value.Tick, t.Value.Frame)));
