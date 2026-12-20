@@ -1,5 +1,6 @@
 module shape
-input steer: Stick
+import Pads
+input steer: Pads.Stick
 state {
   pos: fixed64x2 = (0, 0)
   vel: fixed64x2 = (0, 0)
@@ -23,7 +24,7 @@ pass draw: graphics(screen, clear = (0.05, 0.05, 0.08, 1)) {
 
 world slice {
   rate 60
-  seat pad: Stick
+  seat pad
   shape(steer = pad)
   budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
 }

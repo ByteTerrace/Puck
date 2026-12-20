@@ -81,6 +81,18 @@ public sealed class Parser {
     int AfterPrevious => at == 0 ? 0 : tokens[at - 1].End;
 
     /// <summary>Reports at most one syntax error per token.</summary>
+    /// <summary>What a world's seat gives is said by the input that it is bound to, and nowhere else.</summary>
+    void Untyped(string what) {
+        if (Kind != TokenKind.Colon) {
+            return;
+        }
+        var from = tokens[at].Start;
+        Take();
+        Type();
+        var said = new Span(from, tokens[at - 1].End);
+        diagnostics.Add("S002", source, said, $"{what} has no type here: it gives what the input takes that it is bound to", new Edit(said, ""));
+    }
+
     void Report(string code, Span span, string problem, params Edit[] fix) {
         if (lastError != at) {
             lastError = at;
@@ -619,15 +631,13 @@ public sealed class Parser {
                 case "seat" when !node:
                     Take();
                     DeclaredName("the seat", "pad");
-                    Expect(TokenKind.Colon, ":");
-                    Type();
+                    Untyped("a seat");
                     Close(p, SyntaxKind.Seat);
                     break;
                 case "port" when !node:
                     Take();
                     DeclaredName("the port", "link");
-                    Expect(TokenKind.Colon, ":");
-                    Type();
+                    Untyped("a port");
                     Keyword("from");
                     DeclaredName("the sending world", "World");
                     Expect(TokenKind.Dot, ".");
@@ -637,8 +647,7 @@ public sealed class Parser {
                 case "export" when !node:
                     Take();
                     DeclaredName("the export", "drive");
-                    Expect(TokenKind.Colon, ":");
-                    Type();
+                    Untyped("an export");
                     Expect(TokenKind.Assign, "=");
                     Expression();
                     Close(p, SyntaxKind.Export);

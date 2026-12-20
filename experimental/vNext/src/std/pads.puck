@@ -1,0 +1,11 @@
+/// What a gamepad gives. A world takes it from a seat, and the node fills it from a pad.
+module Pads
+
+/// One pad's left stick and buttons, as they stood when the tick began. A seat for several is `[Stick?; 4]`, none where
+/// nobody sits.
+export struct Stick {
+  /// How far it is pushed, right and down.
+  dir: fixed64x2 in -1..=1
+  /// Bit n is button 0x130 + n of input-event-codes.h: 0 south, 1 east, 3 north, 4 west.
+  buttons: u16
+}

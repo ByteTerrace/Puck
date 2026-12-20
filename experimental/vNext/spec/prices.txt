@@ -167,5 +167,5 @@ world court                  312.6
 world marks                  7.7
 world moon                   30.6
 world shoal                  159.4
-world slice                  16.6
-world stroll                 391.7
+world slice                  13.1
+world stroll                 375.4
