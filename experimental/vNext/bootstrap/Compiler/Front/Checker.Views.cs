@@ -20,7 +20,7 @@ public sealed partial class Checker {
     /// </summary>
     bool asked;
 
-    /// <summary>Returns whether <paramref name="e"/> always produces a value without faulting for any input.</summary>
+    /// <summary>Recognizes expressions that need no local failure branch. Calls are checked only through their arguments.</summary>
     static bool Gives(Expr e) => e switch {
         Literal or Read => true,
         Operate o => Gives(o.A) && Gives(o.B) && (o.Op is Arith.And or Arith.Or or Arith.Xor or Arith.Min or Arith.Max
@@ -54,7 +54,7 @@ public sealed partial class Checker {
             if (Whole(length, "a view's length") is not { } n) return Ty.Unknown;
             if (n > view.Lengths.High) {
                 Error("R008", length.Span, new($"View length {n} exceeds the maximum of {view.Lengths.High} elements for `{element}`") {
-                    Note = $"Each element is {Many(Range.Exactly(view.Stride), "byte")}, and a view holds at most 2^32 - 1 bytes.",
+                    Note = $"Each element is {Many(Range.Exactly(view.Stride), "byte")}, and a view holds at most 4294967295 bytes.",
                 }, Stand(length.Span, $"{view.Lengths.High}"));
                 return Ty.Unknown;
             }
@@ -65,13 +65,13 @@ public sealed partial class Checker {
 
     Ty OutOfPlace(Ty type, Span span) {
         Error("T026", span, type is Ty.View { Count: not null } ? new($"Fixed-length view `{type}` cannot be stored here") {
-                Note = "Fixed-length views are allowed only as parameters.",
-                Help = $"Use unsized view `{((Ty.View)type) with { Count = null }}` instead.",
+                Note = "Fixed-length views can be parameters or inferred `let` bindings.",
+                Help = "Use an unsized view for storage if the element type contains no views.",
             }
             : new($"Type `{type}` cannot be stored here") {
                 Note = $"`{type}` is pinned to a single storage location.",
                 Help = "Use it only as a parameter or an inferred `let` binding.",
-            }, Replace(span, type is Ty.View v && !v.Element.HoldsView ? $"{v with { Count = null }}" : "ptr"));
+            }, Stand(span, type is Ty.View v && !v.Element.HoldsView ? $"{v with { Count = null }}" : "ptr"));
         return Ty.Unknown;
     }
 
@@ -142,12 +142,12 @@ public sealed partial class Checker {
         if (e.Type is Ty.Maybe maybe) {
             asked = true;
             if (failing is null && current.Result.IsBroken) {
-                return UnknownValue;  // Allowed when returning from a function with an optional return type.
+                return UnknownValue;  // The result type is already broken. Suppress the secondary error.
             }
             if (failing is null) {
                 var fix = fallback is { } site ? Stand(Span.At(site.End), $" else {{ {Exit(site.Result)} }}") : Stand(span, Zero(maybe.Of));
                 return Bad("T032", span, new($"Optional value {Quoted(Text(span), "here")} of type `{maybe}` can be `none`") {
-                    Help = "Use `if let`, or add an `else` branch that exits to this `let` or assignment.",
+                    Help = "Unwrap the value with `if let` before use, or bind it with `let` and an `else` branch that exits.",
                 }, fix);
             }
             var (store, name) = Keep(e);
@@ -167,7 +167,7 @@ public sealed partial class Checker {
         return read;
     }
 
-    /// <summary>Splits an optional value into its presence flag and payload value.</summary>
+    /// <summary>Tests presence and extracts the value. An absent view uses <c>u64</c> maximum as its length instead of a separate flag.</summary>
     (Expr There, Expr Value) Answer(Read name, Ty.Maybe maybe) {
         if (maybe.Of is not Ty.View of) {
             return (Part(name, Ty.Bool, maybe.Of.Leaves.Count(), 1, -1), Part(name, maybe.Of, 0, maybe.Of.Leaves.Count(), -1));
@@ -181,7 +181,7 @@ public sealed partial class Checker {
     void Fail(Expr condition) {
         Narrow(condition, true);
         var steps = ahead!;
-        // Repeat simple exits at each check; wrap multi-statement `else` blocks in a single branch.
+        // Repeat simple exits. Share a larger failure branch and run intervening stores only if earlier checks passed.
         if (failing is not ([Break or Continue or Leave { Value: null or { Eager: true } }])
             && steps.FindLastIndex(s => s is Branch) is >= 0 and var i) {
             var (store, passed) = Keep(((Branch)steps[i]).Condition);
@@ -275,7 +275,7 @@ public sealed partial class Checker {
         };
     }
 
-    /// <summary>Derives upper bounds for <c>(x * y) &gt;&gt; n</c> when one factor is proved below <c>2^n</c>.</summary>
+    /// <summary>For nonnegative factors with <c>x &lt; 2^n</c>, bounds <c>(x * y) &gt;&gt; n</c> strictly below positive y, or at zero for y = 0.</summary>
     static IEnumerable<(Expr, BigInteger)> Scaled(Operate shift) {
         if (shift is not { A: Operate { Op: Arith.Mul, Mode: Mode.Proved } of, B: Literal by } || of.A.Range.Low < 0 || of.B.Range.Low < 0) {
             return [];
@@ -352,18 +352,19 @@ public sealed partial class Checker {
             ahead!.Add(store);
             e = name;
         }
-        if (t.IsSigned && e.Range.Low < 0 && !Inside(Constant(e.Type, 0), 0, e, "R011", s.Span, () => e.Range.High < 0 ? new($"{Said(e)} is negative, and an index counts from 0") { Note = e.Range.Low == e.Range.High ? null : "Every value that it can have is negative." }
-            : new($"Cannot prove that {Quoted(s.Text, "this number")} is not negative") { Note = $"It can be {Said(e)}, and an index counts from 0.", Help = Guard(s.Text, ">=", "0", e) }, fix)) {
+        if (t.IsSigned && e.Range.Low < 0 && !Inside(Constant(e.Type, 0), 0, e, "R011", s.Span, () => e.Range.High < 0 ? new($"Negative view index or length {Said(e)}") { Note = e.Range.Low == e.Range.High ? null : "Every value that it can have is negative." }
+            : new($"Cannot prove that {Quoted(s.Text, "this number")} is not negative") { Note = $"It can be {Said(e)}, and indices and lengths start at zero.", Help = Guard(s.Text, ">=", "0", e) }, fix)) {
             return null;
         }
         var most = (BigInteger)ulong.MaxValue;
-        if (e.Range.High > most && !Inside(e, 0, Constant(e.Type, most), "R011", s.Span, () => new($"Cannot prove that {Quoted(s.Text, "this number")} fits `u64`") { Note = $"It can be {Said(e)}, and no view has so many elements.", Help = Guard(s.Text, "<=", $"{most}", e) }, fix)) {
+        if (e.Range.High > most && !Inside(e, 0, Constant(e.Type, most), "R011", s.Span, () => e.Range.Low > most ? new($"{Said(e)} exceeds the maximum `u64` value `{most}`")
+            : new($"Cannot prove that {Quoted(s.Text, "this number")} fits `u64`") { Note = $"It can be {Said(e)}, and no view has so many elements.", Help = Guard(s.Text, "<=", $"{most}", e) }, fix)) {
             return null;
         }
         return Counted(e);
     }
 
-    /// <summary>Widens an integer proved to fit in <c>u64</c> to <c>u64</c>.</summary>
+    /// <summary>Converts an integer proved to fit in <c>u64</c> to <c>u64</c>.</summary>
     static Expr Counted(Expr e) => e is Literal ? Number(BigInteger.Max(0, e.Range.Low)) : In(e with { Range = e.Range.Through(n => BigInteger.Clamp(n, 0, ulong.MaxValue)) }, Ty.U64);
 
     /// <summary>Requires <c>a + k &lt;= b</c> (<c>k</c> is 0 or 1), via proof, active <c>else</c>, or diagnostic.</summary>
@@ -398,7 +399,7 @@ public sealed partial class Checker {
         return facts.Length == 0 ? at : new Vouched(at, facts);
     }
 
-    /// <summary>Returns whether <paramref name="e"/> is pure and cheap enough to re-evaluate without repeating calls.</summary>
+    /// <summary>Recognizes bounds expressions that can be repeated without repeating calls. Memory reads are allowed.</summary>
     static bool Again(Expr e) => e switch {
         Literal or Read => true, Operate o => Again(o.A) && Again(o.B), Cast c => Again(c.A), Pick p => Again(p.From), MemoryRead m => Again(m.At), Advance a => Again(a.From) && Again(a.By), Retyped r => Again(r.A),
         Vouched v => Again(v.At), _ => false,
@@ -420,21 +421,20 @@ public sealed partial class Checker {
         if (!at.Range.IsEmpty && at.Range.Low + more > length.Range.High) {
             return new($"{what} {Said(at)} is outside `{view}`") { Note = $"{has}{(more == 1 && length.Range.High > 0 ? ", counted from 0" : "")}." };
         }
-        return new($"Cannot prove that {what.ToLowerInvariant()} {Quoted(text, "here")} is inside `{view}`") {
+        return new($"Cannot prove that {what.ToLowerInvariant()} {Quoted(text, "here")} is within the bounds of {Quoted(view, "the view")}") {
             Note = at.Range.Low == at.Range.High ? $"{has}." : $"It can be {Said(at)}, and {has}.", Help = Guard(text, more == 1 ? "<" : "<=", $"length({view})", at),
         };
     }
 
     /// <summary>
-    /// Returns the help for a comparison that has to hold. What was asked of a place in memory, or of a product, is not known when it is read again,
-    /// so the author has to give it a name first.
+    /// Suggests a guard, binding unstable reads and expressions the range solver cannot track directly.
     /// </summary>
     static string Guard(string a, string op, string b, params Expr[] of) {
         static bool InMemory(Expr e) => e is MemoryRead { Holds: null } || e is Cast c && InMemory(c.A);
         var bind = of.Any(InMemory) ? "Bind the value to a name with `let`, since memory may change between two reads. Then check"
             : of.Any(e => Linear(e) is null) ? "Bind the value to a name with `let`, then check" : "Check";
         var test = a.Length + b.Length <= 60 && !$"{a}{b}".Contains('\n') ? $" `{a} {op} {b}`" : " it";
-        return $"{bind}{test} with `if` before this line, or add `else` to the `let` or the assignment.";
+        return $"{bind}{test} before use.{(bind != "Check" ? " Use the bound names in both places." : b.StartsWith("length(", StringComparison.Ordinal) ? " Bind the view first if it comes from memory or a call." : "")}";
     }
 
     /// <summary>Checks <c>v[i]</c> with a proved or <c>else</c>-guarded index.</summary>
@@ -484,7 +484,7 @@ public sealed partial class Checker {
 
     static bool Counts(Ty type) => type is Ty.Plain { Type: { IsVector: false, IsFloat: false, Kind: not Kind.Bool } };
 
-    /// <summary>Computes a trackable <see cref="Spot"/> for an address, or null in raw modules or for dynamic expressions.</summary>
+    /// <summary>Tracks addresses based on names and linear indices. Raw modules can have concurrent writers, so they return null.</summary>
     Spot? SpotOf(Expr at) => module.Raw ? null : at switch {
         Read { Place: { Lane: < 0, Count: 1 } p } => new(p.Root, p.Leaf, 0, Seq<(Term, int)>.Empty),
         StateAddress s => new(s.Field, 0, 0, Seq<(Term, int)>.Empty),
@@ -531,7 +531,10 @@ public sealed partial class Checker {
             }
         }
         if (!Inside(a, 0, b, s.Nodes.Count > 2 ? "R012" : "R011", s.Nodes[1].Span, () => s.Nodes.Count > 2
-            ? new("Cannot prove that this slice ends at or after its start") { Note = $"The start can be {Said(a)}, and the end can be {Said(b)}.", Help = Guard(s.Nodes[1].Text, "<=", s.Nodes[2].Text, a, b) }
+            ? new(a.Range.Low > b.Range.High ? "Slice starts past its exclusive end" : "Cannot prove that this slice starts at or before its exclusive end") {
+                Note = $"The start is in {Said(a)}. The exclusive end is in {Said(b)}.",
+                Help = a.Range.Low > b.Range.High ? "Change the bounds so the start is at most the exclusive end." : Guard(s.Nodes[1].Text, "<=", s.Nodes[2].Text, a, b),
+            }
             : Outside("Start", a, s.Nodes[1].Text, 0, v.Length, s.Nodes[0].Text), empty)) {
             return UnknownValue;
         }
@@ -592,25 +595,30 @@ public sealed partial class Checker {
     static Expr Scaled(Expr count, int stride) => stride == 1 ? count : count is Literal l ? Number(l.Range.Low * stride)
         : new Operate(Ty.U64, Arith.Mul, Mode.Proved, count, Number(stride)) { Range = count.Range.Through(n => n * stride) };
 
-    /// <summary>Checks <c>claim([T], p, n)</c>, which constructs a view over a raw pointer after checking only byte size.</summary>
+    /// <summary>Checks the length and size of <c>claim([T], p, n)</c>. The caller guarantees address, alignment, contents and lifetime.</summary>
     Expr Claimed(Syntax s) {
         var args = ArgumentsOf(s);
         var type = args[0].Value;
         var writes = type.Kind == SyntaxKind.Unary && type.Nodes.Count > 0;
         if (Made(writes ? type.Nodes[0] : type) is not (var element, null)) {
-            return Bad("T001", type.Span, new("`claim` expects a view type `[T]` or `&[T]` as its first argument"), Replace(type.Span, "[u8]"));
+            return Bad("T001", type.Span, new("`claim` expects a view type `[T]` or `&[T]` as its first argument"), Stand(type.Span, "[u8]"));
         }
-        Node(s.Span, "it says what lies at an address");
+        Node(s.Span, "it constructs a view from a raw address");
         var at = Unwrapped(() => Coerce(Bind(args[1].Value, Ty.Ptr), Ty.Ptr, args[1].Value.Span));
         if (at.Type.IsUnknown || AsCount(args[2].Value, Stand(args[2].Value.Span, "0")) is not { } n) {
             return UnknownValue;
         }
         var view = new Ty.View(element, writes);
-        return Inside(n, 0, Number(view.Lengths.High), "R011", args[2].Value.Span, () => new($"Cannot prove that this length is at most {view.Lengths.High}") { Note = $"It can be {Said(n)}, and a view holds at most 2^32 - 1 bytes. Each element has {Many(Range.Exactly(view.Stride), "byte")}.", Help = Guard(args[2].Value.Text, "<=", $"{view.Lengths.High}", n) }, Stand(args[2].Value.Span, $"min({args[2].Value.Text}, {view.Lengths.High})"))
+        return Inside(n, 0, Number(view.Lengths.High), "R011", args[2].Value.Span, () => new(n.Range.Low > view.Lengths.High
+            ? $"View length {Said(n)} exceeds the limit of `{view.Lengths.High}` for `{element}`"
+            : $"Cannot prove that the view length is at most `{view.Lengths.High}`") {
+            Note = $"A view holds at most 4294967295 bytes at a stride of {Many(Range.Exactly(view.Stride), "byte")}.",
+            Help = n.Range.Low > view.Lengths.High ? "Use a shorter view or split the data across views." : Guard(args[2].Value.Text, "<=", $"{view.Lengths.High}", n),
+        }, Stand(args[2].Value.Span, $"min({args[2].Value.Text}, {view.Lengths.High})"))
             ? View(view, Vouch(at), n.Range.High <= view.Lengths.High ? n : n with { Range = new(n.Range.Low, BigInteger.Max(n.Range.Low, view.Lengths.High), n.Range.NotZero) }) : UnknownValue;
     }
 
-    /// <summary>Checks <c>stack([T; N])</c> and <c>stack(Struct)</c>; returns null for untyped byte buffers like <c>stack(64)</c>.</summary>
+    /// <summary>Checks zeroed storage local to the function for <c>stack([T; N])</c> and <c>stack(Struct)</c>. Returns null for untyped byte buffers.</summary>
     Expr? Buffered(Syntax s, Syntax first) {
         var named = first.Kind is SyntaxKind.Name or SyntaxKind.Select ? TypeNamed(first) as Ty.Record : null;
         if (named is null && first.Kind is not (SyntaxKind.ViewType or SyntaxKind.ArrayType)) {
@@ -638,12 +646,12 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         if (!element.CanStart || element.BeginsApart) {
-            return Bad("A003", first.Span, new($"Stack buffer element type `{element}` cannot be zero-initialized") {
+            return Bad("A003", first.Span, new($"Stack buffer element type `{element}` is incompatible with zero-filled storage") {
                 Note = "`stack` initializes every byte to zero.",
-                Help = "Use a type valid at zero, or keep it in `state` or a local binding.",
+                Help = "Use a type that accepts zero and has no nonzero member defaults.",
             }, Stand(s.Span, "0"));
         }
-        // As in state, check every member, even inside nested arrays.
+        // Arrays without addresses or floats can stay in simulation. A struct buffer yields a reference.
         if (named is null && where != Where.Shader && element.Parts.All(p => !p.IsFloat && p.Kind != Kind.Ptr)) {
             current.Effect |= Effect.Sim;
         } else {
@@ -651,8 +659,8 @@ public sealed partial class Checker {
         }
         var bytes = count * new Ty.View(element, true).Stride;
         if (bytes > 1 << 20) {
-            return Bad("R008", first.Span, new($"Stack buffer size {bytes} bytes exceeds the 1,048,576-byte limit") {
-                Help = "Allocate larger storage from a memory pool instead.",
+            return Bad("R008", first.Span, new($"Stack buffer size {bytes} bytes exceeds the 1048576-byte limit") {
+                Help = "Use a smaller buffer or pass in storage from the caller.",
             }, Stand(s.Span, "0"));
         }
         var buffer = new Buffer((int)bytes);
@@ -666,16 +674,16 @@ public sealed partial class Checker {
         MemoryRead { Type: Ty.Array a, Only: var only } => new(a.Element, !only, (uint)a.Count), { Type: Ty.View { Count: not null } v } => v, _ => null,
     };
 
-    /// <summary>Returns whether values of <paramref name="type"/> can be compared byte-for-byte with no padding, floats, vectors, or pointers.</summary>
+    /// <summary>Checks bytewise equality support. Outside enums, rejects padding, floats, vectors and pointers.</summary>
     static bool Bitwise(Ty type) => type switch {
         Ty.Array a => Bitwise(a.Element), Ty.Record r => r.Members.All(m => Bitwise(m.Type)) && r.Members.Sum(m => Bytes(m.Type)) == Bytes(r),
-        Ty.Enum => true,  // Unused tag bytes are zeroed.
+        Ty.Enum => true,  // Unused payload bytes are zeroed.
         _ => type.Held is { IsFloat: false, IsVector: false, Kind: not Kind.Ptr },
     };
 
     static long Bytes(Ty type) => Measure.Of(type.InMemory(), LayoutRule.State).Size;
 
-    /// <summary>Returns whether values of <paramref name="type"/> can be copied byte-for-byte (no streams or views).</summary>
+    /// <summary>Rejects byte copies of streams, which would duplicate draws, and views, which may outlive their buffers.</summary>
     static bool Copies(Ty type) => type switch { Ty.Array a => Copies(a.Element), Ty.Record r => r.Members.All(m => Copies(m.Type)), Ty.Enum => true, _ => type != Ty.Stream && type.Held is not null };
 
     /// <summary>Returns whether <paramref name="e"/> is copied or compared in place as an array or array-containing struct.</summary>
@@ -683,7 +691,7 @@ public sealed partial class Checker {
 
     /// <summary>Checks the right-hand side of a whole-array copy or comparison.</summary>
     Expr Like(Expr b, Ty type, Span at, Edit stand) =>
-        type is Ty.Record && b.Type.Held is not null ? Bad("T001", at, $"Expected `{type}`, but this is `{b.Type}`", stand) : Coerce(b, type, at);
+        type is Ty.Record && b.Type.Held is not null ? Bad("T001", at, $"Expected `{type}`, but {Quoted(Text(at), "the right operand")} is `{b.Type}`", stand) : Coerce(b, type, at);
 
     /// <summary>Byte size threshold above which copies and comparisons emit a loop instead of unrolled operations.</summary>
     const int Unrolled = 128;
@@ -695,7 +703,7 @@ public sealed partial class Checker {
         var held = record ?? ((Ty.View)type).Element;
         if (compared ? !Bitwise(held) : !Copies(held)) {
             Error("T011", span, compared ? new($"Cannot compare `{held}` whole") {
-                    Note = $"`{held}` contains a floating-point number, pointer, vector, or padding.",
+                    Note = "Whole comparisons exclude views, streams, floating-point numbers, pointers, vectors and padding outside enum storage.",
                     Help = "Compare its members or elements individually.",
                 }
                 : new($"Cannot copy `{held}` whole") {
@@ -719,7 +727,7 @@ public sealed partial class Checker {
         return ([first, second], from, to, (long)((Ty.View)type).Stride * ((Ty.View)type).Count!.Value);
     }
 
-    /// <summary>Decomposes byte range <c>[at, end)</c> into maximal aligned-size word chunks up to <paramref name="most"/> bytes.</summary>
+    /// <summary>Decomposes byte range <c>[at, end)</c> into the largest available chunks up to <paramref name="most"/> bytes.</summary>
     static IEnumerable<(Ty Type, long At)> Words(long at, long end, int most) {
         foreach (var (type, size) in new[] { (Ty.Words, 16), (Ty.U64, 8), (Ty.U32, 4), (new Ty.Plain(PType.Of(Kind.U16)), 2), (Byte, 1) }) {
             for (; size <= most && end - at >= size; at += size) {
@@ -734,7 +742,7 @@ public sealed partial class Checker {
         return Whole(counter);
     }
 
-    /// <summary>Emits a whole-array or in-place struct copy in chunks up to 16 bytes.</summary>
+    /// <summary>Emits a whole-array or in-place struct copy in increasing address order in chunks up to 16 bytes.</summary>
     Statement? Copied(Expr target, Syntax left, Syntax right) {
         if (Entire(target) is { Writes: false } || target is MemoryRead { Only: true }) {
             Error("N011", left.Span, new($"Cannot assign to read-only target `{left.Text}`") {
@@ -795,21 +803,22 @@ public sealed partial class Checker {
     bool Start(Ty type, Seen bytes, Syntax s, Syntax named, Edit fix) {
         if (bytes.Type.Element is not Ty.Plain { Limits: null, Type: { IsInt: true, IsVector: false } }) {
             Error("T001", s.Span, new($"Cannot load or store from view `{bytes.Type}`") {
-                Note = "Byte-level `load` and `store` require a view of integers.",
+                Note = "Byte-level `load` and `store` require a view of scalar integers without a declared range.",
                 Help = "Index an element directly instead.",
             }, Stand(s.Span, "null"));
             return false;
         }
         if (!type.IsTotal) {
             Error("T031", named.Span, new($"Cannot load or store `{type}` directly as raw bytes") {
-                Note = $"Not every byte pattern is a valid `{type}`.",
-                Help = "Load an integer first and convert it explicitly.",
+                Note = "Through a view, `load` and `store` accept unrestricted integers, flag sets and aggregates of those.",
+                Help = "Read or write the integer representation and handle the conversion explicitly.",
             }, Stand(named.Span, "u32"));
             return false;
         }
         var size = Measure.Of(type.InMemory(), LayoutRule.State).Size;
-        return Inside(Number((size + bytes.Type.Stride - 1) / bytes.Type.Stride), 0, bytes.Length, "R011", s.Span, () => new($"Cannot prove that this view has {Many(Range.Exactly(size), "byte")}") {
-            Note = $"It has {Many(bytes.Length.Range, bytes.Type.Stride == 1 ? "byte" : "element")}{(bytes.Type.Stride == 1 ? "" : $" of {bytes.Type.Stride} bytes each")}.", Help = "Check its `length` with `if` before this line, or add `else` to the `let` or the assignment.",
+        return Inside(Number((size + bytes.Type.Stride - 1) / bytes.Type.Stride), 0, bytes.Length, "R011", s.Span, () => new(bytes.Length.Range.High * bytes.Type.Stride < size
+            ? $"View is too short for a {size}-byte access" : $"Cannot prove that this view has at least {Many(Range.Exactly(size), "byte")}") {
+            Note = $"It has {Many(bytes.Length.Range, bytes.Type.Stride == 1 ? "byte" : "element")}{(bytes.Type.Stride == 1 ? "" : $" of {bytes.Type.Stride} bytes each")}.", Help = bytes.Length.Range.High * bytes.Type.Stride < size ? "Use a larger view or a smaller access." : $"Check `length` for at least {Many(Range.Exactly((size + bytes.Type.Stride - 1) / bytes.Type.Stride))} before this access.",
         }, fix);
     }
 
@@ -834,11 +843,14 @@ public sealed partial class Checker {
         }
         if (to.Writes && !v.Type.Writes) {
             return Bad("N011", span, new($"Cannot pass read-only `{v.Type}` as writable `{to}`") {
-                Help = $"Declare the source as writable (`{to}`) to allow writes.",
+                Help = "Pass writable storage or change the parameter to read-only if the function only reads it.",
             }, Stand(span, "0"));
         }
         if (to.Count is { } n && !(v.Length.Range.Low == n && v.Length.Range.High == n)) {
-            Message Other() => new($"Expected {Many(Range.Exactly(n))}, but this view has {Many(v.Length.Range)}") { Help = $"Check its `length` with `if`, or take a slice of {Many(Range.Exactly(n))}, such as `v[a..a + {n}]`." };
+            Message Other() => new(v.Length.Range.High < n || v.Length.Range.Low > n
+                ? $"View length {Said(v.Length)} cannot match the required length `{n}`" : $"Cannot prove that this view has exactly {Many(Range.Exactly(n))}") {
+                Help = v.Length.Range.High < n ? "Pass a longer view." : v.Length.Range.Low > n ? $"Pass a slice of {Many(Range.Exactly(n))}." : $"Check that `length` equals `{n}` before passing the view.",
+            };
             if (!Inside(Number(n), 0, v.Length, "R011", span, Other, Stand(span, "0")) || !Inside(v.Length, 0, Number(n), "R011", span, Other, Stand(span, "0"))) {
                 return UnknownValue;
             }

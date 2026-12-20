@@ -28,7 +28,7 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>Runs <paramref name="read"/> with isolated local, flow, and declaration state (used for constant calls and generic instantiations).</summary>
+    /// <summary>Hides local, input and state field names while checking another body. A constant call or a late specialization must see only its own scope.</summary>
     void Aside(Action read) {
         var own = (chosen, open, showing, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping);
         var seen = locals.Values.Concat(module.Fields.Select(f => f.Variable)).Concat(module.Inputs).Where(v => declared.TryGetValue(v.Name, out var d) && d.Span == v.Span).Select(v => (v.Name, Was: declared[v.Name])).ToList();
@@ -71,9 +71,9 @@ public sealed partial class Checker {
         module.Entry = f;
         if (f.Parameters.Count != 1 || f.Parameters[0].Type != Ty.Ptr && !f.Parameters[0].Type.IsUnknown || f.Result != Ty.U32 && !f.Result.IsUnknown) {
             var end = s.Child(SyntaxKind.Block)?.Span.Start ?? s.Span.End;
-            Error("T017", s.Operator!.Value.Span, new("`entry` must have signature `entry(start: ptr) -> u32`") {
+            Error("T017", s.Operator!.Value.Span, new("`entry` requires one `ptr` parameter and a `u32` result") {
                 Note = "`entry` receives the platform start value and returns the exit code.",
-            }, Replace(new Span(s.Span.Start, end), "entry(start: ptr) -> u32 "));
+            }, Stand(new Span(s.Span.Start, end), "entry(start: ptr) -> u32 "));
             return;
         }
         if (s.Child(SyntaxKind.Block) is { } b) {
@@ -83,7 +83,7 @@ public sealed partial class Checker {
 
     bool settled;
 
-    /// <summary>Checks a <c>migrate</c> block, requiring non-array fields not derived automatically to be assigned once.</summary>
+    /// <summary>Checks migration between layouts. On fallthrough, underived value fields need definite assignment and in-place fields must be mentioned.</summary>
     void Migrate(Syntax s) {
         if (settled || module.Previous is { } running && module.State is { } same && running.Root == same.Root) {
             return;
@@ -103,10 +103,10 @@ public sealed partial class Checker {
         var missing = module.Fields.Where(x => open.Contains(x.Variable.Name) && !x.Variable.Type.IsUnknown && !(x.Variable.Type.InPlace ? Says(b, x.Variable.Name) : last.Assigned(x.Variable))).ToList();
         if (missing.Count > 0) {
             var text = string.Concat(missing.SelectMany(m => Carries(m, previous)).Select(line => $" {line}"));
-            Error("A002", s.Operator!.Value.Span, new($"`migrate` does not assign {string.Join(", ", missing.Select(m => $"`{m.Variable.Name}`"))}") {
+            Error("A002", s.Operator!.Value.Span, new($"`migrate` does not cover {string.Join(", ", missing.Select(m => $"`{m.Variable.Name}`"))}") {
                 Note = $"No automatic migration derives {(missing.Count == 1 ? "this field" : "these fields")} from the running state.",
                 Help = $"Assign {(missing.Count == 1 ? "it" : "each field")} in this `migrate` block.",
-            }, Insert(b.Span.End - (b.Text.EndsWith('}') ? 1 : 0), text + " "));
+            }, StandAt(b.Span.End - (b.Text.EndsWith('}') ? 1 : 0), text + " "));
         }
     }
 
@@ -164,7 +164,7 @@ public sealed partial class Checker {
     /// <summary>Returns whether migrating between <paramref name="from"/> and <paramref name="to"/> requires a <c>match</c> over enum payloads.</summary>
     static bool Told(Ty from, Ty to) => (from, to) is (Ty.Enum a, Ty.Enum b) && a.Optional == b.Optional && (a.Holds || b.Holds) && !Same(a, b);
 
-    /// <summary>Builds a placeholder <c>migrate</c> block edit for author review.</summary>
+    /// <summary>Builds or replaces a migration as a placeholder. The author must choose how to convert live state.</summary>
     internal static Edit SuggestMigration(ModuleSymbol symbol, LayoutDescriptor previous) {
         var open = Derive.Open(previous, symbol.State!);
         var text = $"migrate {{\n{string.Join('\n', symbol.Fields.Where(f => open.Contains(f.Variable.Name)).SelectMany(f => Carries(f, previous)).Select(line => "  " + line))}\n}}";
@@ -228,11 +228,11 @@ public sealed partial class Checker {
         f.Body = Statements(block, f.Result);
         if (f.Effect.HasFlag(Effect.Sim) || f.Body.Count > 0 && said.Count > 0) {
             Escapes.Check(f, (at, problem) => Error("E011", said.TryGetValue(at, out var span) ? span : block.Span, at switch {
-                Leave => new("Cannot return a view referencing a local `stack` buffer") {
+                Leave => new("Returned value may contain a view of a local `stack` buffer") {
                     Note = "Stack buffers are freed when this function returns.",
                     Help = "Use caller-provided storage instead.",
                 },
-                MemoryWrite => new("Cannot store a view referencing a local `stack` buffer into longer-lived storage") {
+                MemoryWrite => new("A view of a local `stack` buffer may reach longer-lived storage") {
                     Note = "Stack buffers are freed when this function returns.",
                     Help = "Store the view only in storage local to this function, or use caller-provided storage.",
                 },
@@ -243,13 +243,13 @@ public sealed partial class Checker {
             }, Stand(said.TryGetValue(at, out var where) ? where : block.Span, "")));
         }
         if (ends) {
-            HeldPlaces.Check(f, (span, place, name) => Error("E014", span, name.Length == 0 ? new($"Call aliases payload reference from `{place.Text}` with a writable argument") {
-                    Note = "A write to the enclosing enum type can invalidate the payload bytes.",
+            HeldPlaces.Check(f, (span, place, name) => Error("E014", span, name.Length == 0 ? new($"Call may alias payload reference from `{place.Text}` with a writable argument") {
+                    Note = "The checker treats writes to the same enum or optional type as possible changes of variant.",
                     Places = place.Span.Length > 0 ? [(place.Span, "bound here")] : [],
-                    Help = "Pass only one of the two arguments.",
+                    Help = "Separate the operations so the call does not receive both references.",
                 }
                 : new($"Reference `{name.Trim('\'')}` into `{place.Text}` may be invalid after a write") {
-                    Note = "A write to the enclosing enum type can change its active variant.",
+                    Note = "A write to the same enum or optional type can change the variant. The check ignores indices.",
                     Places = place.Span.Length > 0 ? [(place.Span, "bound here")] : [],
                     Help = $"Use `{name.Trim('\'')}` before the write, or bind it again with `if let` or `match`.",
                 }, place.Text.Length == 0 ? [] : [Stand(place.Span, place.Text)]));
@@ -308,7 +308,7 @@ public sealed partial class Checker {
             var first = list.Count;
             if (showing) {
                 if (source.Position(s.Span.Start).Line == previous) {
-                    Error("X001", s.Span, new("Each statement in an `example` block must start on its own line"), new Edit(Span.At(s.Span.Start), "\n  ", Trust: Trust.Fix));
+                    Error("X001", s.Span, new("Start each `example` or `every` statement on a new line"), new Edit(Span.At(s.Span.Start), "\n  ", Trust: Trust.Fix));
                 }
                 previous = source.Position(s.Span.End).Line;
                 list.Add(Report(ExampleReport.Line, Line(s)));
@@ -316,8 +316,8 @@ public sealed partial class Checker {
             if (flow.Dead && !told && s.Kind != SyntaxKind.Error) {
                 told = true;
                 Error("A006", s.Span, new("Unreachable statement") {
-                    Note = "The preceding statement always exits this block.",
-                }, Replace(new Span(s.Span.Start, block.Nodes[^1].Span.End), ""));
+                    Note = "Control cannot reach this statement through the preceding code.",
+                }, Stand(new Span(s.Span.Start, block.Nodes[^1].Span.End), ""));
             }
             if (!showing && s.Kind == SyntaxKind.Match) {
                 list.AddRange(Match(s, result));
@@ -369,11 +369,11 @@ public sealed partial class Checker {
         var made = s.Kind == SyntaxKind.Assign ? Assign(s) : Local(s, mine);
         if (s.Child(SyntaxKind.Block) is { } idle && !asked && said == diagnostics.All.Count && made is Store { Value: var value } && Gives(value) && ahead!.All(x => x is Store kept && Gives(kept.Value))) {
             var fixedSum = value is Operate { Type.Pir.IsFixed: true } && ahead!.Count == 0 ? value.Type : null;
-            Error("T032", idle.Span, fixedSum is null ? new("Unreachable `else`: this expression always produces a value") {
+            Error("T032", idle.Span, fixedSum is null ? new("This expression has no check that can branch to `else`") {
                     Help = "Remove the `else` branch.",
                 }
-                : new($"Unreachable `else`: `{fixedSum}` arithmetic saturates and always produces a value") {
-                    Help = "Check the condition with `if` first (for example `if abs(b - a) > far`), or remove the `else` branch.",
+                : new($"`{fixedSum}` arithmetic here cannot branch to `else` on overflow") {
+                    Help = "Test the inputs with `if` if you need a separate case, or remove the `else` branch.",
                 },
                 Stand(new Span(Right(s)!.Value.Span.End, idle.Span.End), ""));
         }
@@ -389,7 +389,7 @@ public sealed partial class Checker {
     /// <summary>Returns the value expression of a <c>let</c>, <c>var</c>, or assignment statement.</summary>
     static Syntax? Right(Syntax s) => s.Nodes.Where(x => !IsType(x.Kind) && x.Kind is not (SyntaxKind.Block or SyntaxKind.Bindings)).Skip(s.Kind == SyntaxKind.Assign ? 1 : 0).Select(x => (Syntax?)x).LastOrDefault();
 
-    /// <summary>Checks an <c>else</c> branch that must exit on every path, invalidating tracked state if the guarded call may write <c>&amp;state</c>.</summary>
+    /// <summary>Requires the failure branch to exit. A call given <c>&amp;state</c> can change fields even when its result is absent.</summary>
     Seq<Statement> Otherwise(Syntax block, Ty result, bool written = false) {
         var saved = flow;
         flow = flow.Clone();
@@ -400,8 +400,8 @@ public sealed partial class Checker {
         var otherwise = Statements(block, result);
         otherwises--;
         if (!flow.Dead) {
-            Error("A011", block.Span, new("This `else` branch must exit before the missing value is used") {
-                Help = $"End the branch with `return`, `break`, or `continue`.",
+            Error("A011", block.Span, new("This `else` branch must exit on every path") {
+                Help = showing ? "Return a boolean to report success or failure." : loops > 0 ? "End the branch with `return`, `break` or `continue`." : "End the branch with `return`, including a value if required.",
             }, Stand(Span.At(block.Span.End - 1), $" {Exit(result)} "));
         }
         flow = saved;
@@ -414,7 +414,7 @@ public sealed partial class Checker {
     int otherwises;
 
     /// <summary>
-    /// Checks all <c>example</c> and <c>every</c> blocks in the module, rejecting calls that depend on host or raw-module operations.
+    /// Checks examples and properties for operations that need a host, special hardware or other unavailable code, following local calls.
     /// </summary>
     void Examples(List<Syntax> items) {
         static bool Asks(Syntax s) => s.Kind == SyntaxKind.Example && s.Child(SyntaxKind.Parameters) is not null;
@@ -432,7 +432,7 @@ public sealed partial class Checker {
                     continue;  // Preceding item failed to parse.
                 }
                 Error("X001", s.Operator!.Value.Span, every ? new("`every` block must directly follow its function, `tick`, or `begin` (before `example`)")
-                    : new("`example` block must directly follow its function, `tick`, or `begin`"), Stand(s.Span, ""));
+                    : new("`example` block must follow its function, `tick`, `begin` or their `every` block"), Stand(s.Span, ""));
                 continue;
             }
             if (every && generics.TryGetValue(s.TextOf(n), out var several)) {
@@ -462,8 +462,8 @@ public sealed partial class Checker {
         if (every) {
             Header(f);
             foreach (var (p, at) in f.Parameters.Select((p, at) => (p, at)).Where(x => !x.p.Type.IsUnknown && !Edges.Makes(x.p.Type)).ToList()) {
-                Error("X003", p.Span, new($"Parameter `{p.Name}` of `every` cannot have type `{p.Type}`") {
-                    Note = "`every` supports numbers, vectors, `bool`, enums, structs, optionals of these, or read-only views of numbers.",
+                Error("X003", p.Span, new($"`every` cannot generate `{p.Type}` values for parameter `{p.Name}`") {
+                    Note = "Use integers, fixed-point numbers, `bool`, payload-free enums, supported vectors or structs, or unsized read-only views of scalar integers or fixed-point numbers.",
                     Help = "Use an explicit `example` block for this case.",
                 }, Stand(s.Span, ""));
                 f.Parameters[at] = new Variable(p.Name, Ty.Unknown, VariableKind.Parameter, p.Span, at);
@@ -479,16 +479,16 @@ public sealed partial class Checker {
         f.Result = Ty.U32;
         f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 0))).ToArray();
         if (Beyond(f, []) is { } far) {
-            Error("X002", far.At, new(far.In == f ? $"Example cannot perform this operation: {far.In.Beyond!.Value.Why}"
-                    : $"Example cannot call `{far.In.Name}`: {far.In.Beyond!.Value.Why}") {
-                Note = "Examples must run standalone without host or raw-module access.",
+            Error("X002", far.At, new(far.In == f ? "This operation cannot run in an example"
+                    : $"Example reaches an unsupported operation in {FunctionSymbol.Said(far.In.Name)}") {
+                Note = $"Examples run in isolation. Here {far.In.Beyond!.Value.Why}.",
             }, Stand(block.Nodes.First(l => l.Span.Start <= far.At.Start && far.At.End <= l.Span.End).Span, ""));
         }
         chosen = saved;
         return f;
     }
 
-    /// <summary>Returns the first function reachable from <paramref name="f"/> that requires host or raw-module access, plus the call site.</summary>
+    /// <summary>Finds an operation unavailable to examples and the first call on the path from <paramref name="f"/>, or the operation itself for a direct use.</summary>
     static (FunctionSymbol In, Span At)? Beyond(FunctionSymbol f, HashSet<FunctionSymbol> seen) =>
         f.Beyond is { } reason ? (f, reason.At)
             : f.Calls.Where(c => seen.Add(c.Callee)).Select(c => Beyond(c.Callee, seen) is { } far ? (far.In, c.Span) : ((FunctionSymbol, Span)?)null).FirstOrDefault(x => x is not null);
@@ -543,13 +543,13 @@ public sealed partial class Checker {
 
     MemoryWrite Report(int offset, Expr value) => new(value.Type, Past(new Read(Whole(current.Parameters[^1])), offset), value);
 
-    /// <summary>Returns the 1-based line number of <paramref name="s"/> relative to the start of its example block.</summary>
+    /// <summary>Returns the 1-based line number of <paramref name="s"/> relative to its example block so moving it leaves the generated code unchanged.</summary>
     Expr Line(Syntax s) => Constant(Ty.U32, source.Position(s.Span.Start).Line - source.Position(current.Syntax.Span.Start).Line + 1);
 
     Statement? Statement(Syntax s, Ty result, List<Variable> mine) {
         if (showing && s.Kind is not (SyntaxKind.Let or SyntaxKind.Assign)) {
             if (otherwises > 0 && s.Kind == SyntaxKind.Return) {
-                // Inside an `else`, a false return marks the example as failing unless the guard evaluates true.
+                // A bare return or false reports this line as the failure. Only true reports success.
                 var so = s.Nodes.Count == 0 ? null : Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
                 flow.Dead = true;
                 return new Leave(so is null || so.Type.IsUnknown ? Line(s) : new Choose(Ty.U32, so, Constant(Ty.U32, 0), Line(s)));
@@ -560,7 +560,7 @@ public sealed partial class Checker {
             if (s.Kind == SyntaxKind.For) {
                 return For(s, result);
             }
-            Error("X001", s.Span, new("Unsupported statement in `example` block") {
+            Error("X001", s.Span, new("Unsupported statement in `example` or `every`") {
                 Note = "Allowed statements are boolean assertions, `let`, assignments, void calls, and `for` loops over them.",
             }, Stand(s.Span, ""));
             return null;
@@ -599,12 +599,12 @@ public sealed partial class Checker {
         if (count < 2 || names.Count != count) {
             if (!value.Type.IsUnknown) {
                 Error("T004", group.Span, count < 2 ? new($"Cannot destructure `{value.Type}`") {
-                        Note = "Destructuring requires a vector or a struct without arrays.",
+                        Note = "Use a vector or a struct with at least two members and no arrays or streams.",
                     }
                     : new($"`{value.Type}` has {count} values, but {names.Count} names were given") {
                         Help = "Match the count, or use `_` to ignore a value.",
                     },
-                    count > names.Count ? Insert(group.Span.End - 1, string.Concat(Enumerable.Repeat(", _", count - names.Count))) : Stand(group.Span, names[0].Text));
+                    count > names.Count ? StandAt(group.Span.End - 1, string.Concat(Enumerable.Repeat(", _", count - names.Count))) : Stand(group.Span, names[0].Text));
             }
             foreach (var n in names.Where(n => n.Text is not ("_" or ""))) {
                 var refused = new Variable(n.Text, Ty.Unknown, VariableKind.Local, n.Span) { Mutable = s.Kind == SyntaxKind.Var };
@@ -643,13 +643,13 @@ public sealed partial class Checker {
         var type = typed is { } t ? Type(t) : null;
         if (type is Ty.Table) {
             Error("T011", typed!.Value.Span, new("Cannot bind a table as a local variable") {
-                Help = "Declare it with `const` instead.",
+                Help = "For a constant table use module-level `const`. For a view use `[T]`.",
             }, Stand(typed!.Value.Span, "u32"));
             type = Ty.Unknown;
         } else if (type is { InPlace: true }) {
             Error("T011", typed!.Value.Span, new($"`{type}` cannot be bound by value") {
                 Note = $"`{type}` contains an array or random stream and must stay in place.",
-                Help = "Use `next` for streams, or index arrays in place.",
+                Help = "Access members or elements in place. Draw from a stream with `next` in `tick` or `begin`.",
             }, Stand(typed!.Value.Span, "u32"));
             type = Ty.Unknown;
         }
@@ -671,7 +671,7 @@ public sealed partial class Checker {
         if (value is { Type: { InPlace: true } whole }) {
             Error("T011", valueNode!.Value.Span, new($"`{whole}` cannot be copied by value") {
                 Note = $"`{whole}` contains an array or random stream and must stay in place.",
-                Help = "Use `next` for streams, or index arrays in place.",
+                Help = "Access members or elements in place. Draw from a stream with `next` in `tick` or `begin`.",
             }, Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
         } else if (value is { Type: { IsPlace: true } place } && s.Kind == SyntaxKind.Var && !(type is Ty.View { IsPlace: false })) {
@@ -718,7 +718,7 @@ public sealed partial class Checker {
         return value.Type.IsUnknown || variable.Type.IsUnknown ? null : Written(Whole(variable), value);
     }
 
-    /// <summary>Binds a shader <c>shown(...)</c> struct or optional enum place using <c>let</c> (or <c>if let</c>).</summary>
+    /// <summary>Binds a shown struct or enum to its sampled location for a shader <c>let</c> or <c>if let</c>.</summary>
     Statement? NameShown(Syntax s, Syntax value, Sampled? name, ShownPlace place, List<Variable> mine) {
         var n = s.Token(TokenKind.Name, 1);
         if (s.Kind == SyntaxKind.Var || n is null) {
@@ -822,7 +822,7 @@ public sealed partial class Checker {
                 Error("A002", s.Nodes[0].Span, new(flow.Assigned(p.Root) ? $"`migrate` assigns state field `{p.Root.Name}` more than once"
                         : loops > 0 ? $"`migrate` cannot assign state field `{p.Root.Name}` inside a loop"
                         : $"`migrate` must assign state field `{p.Root.Name}` whole, not in part") {
-                    Note = "Each non-array state field is assigned once as a whole in `migrate`.",
+                    Note = "Assign a value field at most once, as a whole and outside loops.",
                 }, Stand(s.Span, ""));
                 return null;
             }
@@ -849,7 +849,7 @@ public sealed partial class Checker {
         }
         if (place.Type == Ty.Stream) {
             Error("T011", left.Span, new("Cannot assign to a random stream") {
-                Help = "Advance the stream with `next` instead, or give each stream its own state field.",
+                Help = "Give each stream its own field and advance it with `next` in `tick` or `begin`.",
             }, Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
@@ -872,7 +872,7 @@ public sealed partial class Checker {
         return write;
     }
 
-    /// <summary>Resolves the writable variable or member target of an assignment (state field in tick/migrate, or <c>var</c>).</summary>
+    /// <summary>Resolves the writable variable or member target of an assignment (state field in begin, tick or migrate, or <c>var</c>).</summary>
     Place? Target(Syntax s, Syntax statement) {
         var chain = new List<Token>();
         var root = s;
@@ -898,8 +898,8 @@ public sealed partial class Checker {
             var near = Nearest.To(name, locals.Values.Where(x => x.Mutable).Select(x => x.Name).Concat(where is Where.Tick or Where.Migrate ? module.Fields.Select(f => f.Variable.Name) : []));
             Error("N001", root.Span, new($"Cannot find `{name}` in this scope") {
                 Name = name,
-                Help = near is null ? "Declare it with `var` before assigning." : $"Did you mean `{near}`?",
-            }, near is null ? Insert(statement.Span.Start, "var ") : Replace(root.Span, near));
+                Help = near is null ? "Check the target name and declare it before assigning." : $"Did you mean `{near}`?",
+            }, near is null ? StandAt(statement.Span.Start, "var ") : Stand(root.Span, near));
             return null;
         }
         Local(v, root.Span);
@@ -909,7 +909,7 @@ public sealed partial class Checker {
         if (v.Kind == VariableKind.State ? where is not (Where.Tick or Where.Migrate) : !v.Mutable) {
             Edit fix;
             if (v.Kind == VariableKind.Local && Text(new Span(Math.Max(0, v.Span.Start - 4), v.Span.Start)) == "let ") {
-                fix = Replace(new Span(v.Span.Start - 4, v.Span.Start - 1), "var");
+                fix = Stand(new Span(v.Span.Start - 4, v.Span.Start - 1), "var");
             } else {
                 fix = Stand(statement.Span, "");
             }
@@ -923,8 +923,8 @@ public sealed partial class Checker {
                 _ => $"Cannot assign to `{name}`",
             }) {
                 Note = v.Kind switch {
-                    VariableKind.State => "State fields can only be assigned in `tick` or `migrate`.",
-                    VariableKind.Local when taken.Contains(v) => "Payload bindings are copies of the matched variant's value.",
+                    VariableKind.State => "State fields can only be assigned in `begin`, `tick` or `migrate`.",
+                    VariableKind.Local when taken.Contains(v) => "A payload binding cannot be reassigned, even when it refers to a struct in storage.",
                     VariableKind.Input when v.Type is Ty.Owner o => $"Only `{o.Module}` can modify its own state.",
                     VariableKind.Number => "Module number inputs are fixed by the world.",
                     VariableKind.Input => "Inputs are read-only.",
@@ -932,8 +932,8 @@ public sealed partial class Checker {
                 },
                 Places = v.Span.Length > 0 ? [(v.Span, "declared here")] : [],
                 Help = v.Kind switch {
-                    VariableKind.Local when !taken.Contains(v) => $"Declare `{name}` with `var` if it needs to change.",
-                    VariableKind.Local => "Assign a new value to the enclosing enum variable instead.",
+                    VariableKind.Local when !taken.Contains(v) => "Use a separate `var` for a mutable copy of a value.",
+                    VariableKind.Local => "Update the enclosing enum if it is writable.",
                     VariableKind.Input when v.Type is Ty.Owner => "Call one of the owner module's functions to update its state.",
                     VariableKind.Number => "Store mutable values in `state`.",
                     _ => null,
@@ -964,7 +964,7 @@ public sealed partial class Checker {
                     Owner = $"{place.Type}",
                     Name = part,
                     Note = names.Count == 0 ? null : $"Available {(place.Type is Ty.Record ? "members" : "lanes")} are {string.Join(", ", names.Select(x => $"`{x}`"))}.",
-                }, names.Count == 0 ? Stand(new Span(m.Start - 1, m.End), "") : Replace(m.Span, Nearest.To(part, names) ?? names[0]));
+                }, names.Count == 0 ? Stand(new Span(m.Start - 1, m.End), "") : Stand(m.Span, Nearest.To(part, names) ?? names[0]));
                 return null;
             }
         }
@@ -1023,7 +1023,7 @@ public sealed partial class Checker {
         var steps = ahead;
         (ahead, failing) = (null, null);
         if (steps.OfType<Branch>().All(b => !Misses(b)) && kept is not null) {
-            Error("T032", s.Nodes[0].Span, new("Unreachable `if let`: this expression always produces a value") {
+            Error("T032", s.Nodes[0].Span, new("This `if let` binding has no check that can fail") {
                 Help = "Bind it with `let` before this block.",
             }, Stand(s.Nodes[0].Span, "true"));
         }
@@ -1051,14 +1051,14 @@ public sealed partial class Checker {
     /// Checks that every variant of the matched enum appears in exactly one arm.
     /// </summary>
     /// <remarks>
-    /// Evaluates the subject once. An <c>else</c> arm is invalid (A012); converting an unknown integer to a
+    /// Evaluates the subject once. An <c>else</c> arm is invalid (A012); converting an integer with no matching variant to a
     /// numbered enum returns <c>none</c>, which the caller handles before matching.
     /// </remarks>
     Seq<Statement> Match(Syntax s, Ty result) {
         if (s.Nodes.Count == 0) {
             return Seq<Statement>.Empty;
         }
-        // For `match &enum[i]`, bind payload names as references into the enum storage.
+        // For `match &enum[i]`, bind struct payloads as references into the enum storage.
         var (asked, lies) = (s.Nodes[0], (MemoryRead?)null);
         if (asked is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Ampersand, Nodes: [var inner] }
             && Unwrapped(() => BindPlace(inner, null, writable: true)) is MemoryRead { Only: false, Type: Ty.Enum { Holds: true, Optional: false } } there) {
@@ -1164,7 +1164,7 @@ public sealed partial class Checker {
         if (of is not null && of.Values.Where(v => !seen.Contains(v.Name)).Select(v => v.Name).ToList() is { Count: > 0 } missed) {
             var at = others.Count > 0 ? others[0].Span.Start : s.Token(TokenKind.CloseBrace)?.Start ?? s.Span.End;
             Error("A010", s.Operator!.Value.Span, new($"`match` on `{of}` is missing {string.Join(", ", missed.Take(4).Select(m => $"`{m}`"))}{(missed.Count > 4 ? $" and {missed.Count - 4} more" : "")}") {
-                Help = "Add a match arm for every variant.",
+                Help = "Add the missing variants to the match arms.",
             }, StandAt(at, $" {string.Join(", ", missed)} {{ }} "));
         }
         if (others.Count > 0) {
@@ -1178,16 +1178,16 @@ public sealed partial class Checker {
         return made.Concat(of is null || arms.Count == 0 ? Seq<Statement>.Empty : Arms(subject, (Ty.Enum)subject.Type, arms)).ToArray();
     }
 
-    /// <summary>Local variables introduced by <c>match</c> payload bindings (immutable copies).</summary>
+    /// <summary>Local variables introduced by <c>match</c> payload bindings (immutable bindings, including struct references).</summary>
     readonly HashSet<Variable> taken = [];
 
     /// <summary>Maximum number of enum variants lowered as linear branches before switching to binary search.</summary>
     const int Tried = 16;
 
-    /// <summary>Lowers <c>match</c> arms into linear branches (up to <see cref="Tried"/> variants) or a sorted binary search.</summary>
+    /// <summary>Tests up to <see cref="Tried"/> variants in arm order. For larger matches, binary searches map sorted tags to arm indices and indices to bodies.</summary>
     static Seq<Statement> Arms(Expr subject, Ty.Enum of, List<(List<BigInteger> Numbers, Seq<Statement> Body)> arms) {
         if (of.Holds) {
-            // Extract the leading tag so payload enums dispatch like plain enums.
+            // Extract the first byte so payload enums dispatch like plain enums.
             var bare = of.Bared;
             var name = Whole(new Variable("name", bare, VariableKind.Local, default));
             return Arms(new Read(name), bare, arms).Prepend(new Store(name, new Taken(bare, subject, null))).ToArray();
@@ -1269,11 +1269,11 @@ public sealed partial class Checker {
         if (where == Where.Shader) {
             Error("E003", s.Nodes[^2].Span, new("Shader loop is not proved to finish within its iteration limit") {
                 Note = "Shaders cannot fault when a loop exceeds its limit.",
-                Help = "Add an `else` branch specifying what to do when the limit is reached.",
+                Help = "Add an `else` branch that exits if another iteration would exceed the limit.",
             }, StandAt(s.Nodes[^2].Span.End, $" else {{ return {Zero(result)} }}"));
         }
         current.Effect |= Effect.Sim;
-        current.OutsideGpu ??= (s.Span, "a loop that its bound may end");
+        current.OutsideGpu ??= (s.Span, "a loop that may fault at its iteration limit");
         return new Statement[] { new Fault(Text(Nameless.Value ? "a loop\0" : $"{module.Name}.{current.Name} loop {nth}\0")) };
     }
 
@@ -1291,7 +1291,7 @@ public sealed partial class Checker {
         if (typed is { } annotation && type is { IsUnknown: false } && type.Scalar?.IsInt != true) {
             Error("T001", annotation.Span, new($"Loop counter expects an integer type, but `{type}` was declared") {
                 Help = "Use an integer type, or omit the annotation to infer it from the bounds.",
-            }, Replace(new Span(n.End, annotation.Span.End), ""));
+            }, Stand(new Span(n.End, annotation.Span.End), ""));
             return null;
         }
         Expr first, end;
@@ -1335,15 +1335,15 @@ public sealed partial class Checker {
         if (parts.Count > 2) {
             bound = Whole(parts[2], "a loop's bound") ?? 1;
             if (s.Nodes[^2].Kind != SyntaxKind.Block && first is Literal && end is Literal && trips > bound) {
-                Error("R009", parts[2].Span, new($"Loop runs {trips} iterations, exceeding `bound {bound}`") {
-                    Help = $"Increase `bound` to at least {trips}, or add an `else` branch.",
-                }, Replace(parts[2].Span, $"{trips}"));
+                Error("R009", parts[2].Span, new($"Loop range spans {trips} iterations, exceeding `bound {bound}`") {
+                    Help = "Shorten the range or add an `else` branch that exits before the loop runs.",
+                }, Stand(parts[2].Span, $"{trips}"));
                 return Refused(first.Type);
             }
         } else if (trips > 1 << 20 && !(IsLength(parts[1]) && trips <= uint.MaxValue)) {  // View lengths are bounded at creation.
-            Error("R009", parts[1].Span, new($"Cannot prove this loop runs at most 1,048,576 iterations") {
+            Error("R009", parts[1].Span, new(first is Literal && end is Literal ? $"Loop range exceeds 1048576 iterations without `bound`" : "Cannot prove that this loop stays within 1048576 iterations") {
                 Note = $"Inferred maximum is {trips} iterations.",
-                Help = "Add an explicit `bound` clause (and `else` if exceeding it should not fault).",
+                Help = "Add `bound` with an iteration limit in `1..=4294967295` and an `else` branch to handle excess work.",
             }, StandAt(parts[1].Span.End, " bound 1024"));
             return Refused(first.Type);
         } else {
@@ -1362,7 +1362,7 @@ public sealed partial class Checker {
         } else if (s.Nodes[^2].Kind == SyntaxKind.Block) {
             Otherwise(s.Nodes[^2], result);
         }
-        // Capture the loop bound once before entry so mutations inside the body cannot affect it.
+        // Capture the range endpoint once before entry so mutations inside the body cannot affect it.
         var stop = new Variable("stop", end.Type, VariableKind.Local, n.Span);
         Become(Whole(stop), end);
         // For non-negative x / per, record stop * per <= x (negative division rounds toward zero, above x / per).
@@ -1408,8 +1408,8 @@ public sealed partial class Checker {
             const string why = "it can wait indefinitely in an unbounded loop";
             if (where != Where.Function) {
                 Error(where == Where.Shader ? "E003" : "E002", s.Nodes[1].Span, new($"`unbounded` loops are not allowed in {(where == Where.Shader ? "shaders" : "simulation")}") {
-                    Note = $"{(where == Where.Shader ? "Shaders" : "Ticks and `migrate` blocks")} must terminate.",
-                    Help = "Specify a `bound` iteration limit instead.",
+                    Note = $"{(where == Where.Shader ? "Shaders" : "`begin`, `tick` and `migrate`")} must terminate.",
+                    Help = "Specify a `bound` iteration limit and an `else` branch to handle excess work.",
                 }, Stand(s.Nodes[1].Span, "bound 64"));
             }
             current.Node ??= why;
@@ -1422,11 +1422,11 @@ public sealed partial class Checker {
         Narrow(condition, true);
         var statements = Loop(body, result);
         flow = before;
-        Havoc(body);  // Also clear facts invalidated by variables mentioned in the condition.
+        Havoc(body);  // Forget facts the loop body could have invalidated on a previous iteration.
         if (condition.Type.IsUnknown || bound == 0) {
             return condition.Type.IsUnknown ? null : new Repeat(condition, 0, statements);
         }
-        // Count iterations and trigger the over-limit path once turns equals bound.
+        // The limit is exceeded only if the condition still holds after the last permitted iteration.
         var turns = new Read(Whole(new Variable("turns", Ty.U32, VariableKind.Local, s.Span)));
         var over = new Read(Whole(new Variable("over", Ty.Bool, VariableKind.Local, s.Span)));
         var (past, leaves) = (Past(s, nth, result), s.Nodes[^2].Kind == SyntaxKind.Block);
@@ -1447,7 +1447,7 @@ public sealed partial class Checker {
     /// <summary>Returns whether a callee's symbolic return bound satisfies the current function's return bound.</summary>
     bool Passes((int More, Expr End) known) => Proves(known.End, current.End!.Value.More - known.More, EndOf(current.End.Value));
 
-    /// <summary>Checks that a return value satisfies the function's symbolic upper bound (clamping automatically for short <c>clamp</c>).</summary>
+    /// <summary>Checks the symbolic upper bound after the constant lower bound. Short <c>clamp</c> needs proof that the range is nonempty.</summary>
     Expr AtEnd(Expr value, Ty result, Syntax node) {
         if (value.Type.IsUnknown || current.End is not { } end) return value;
         var stop = EndOf(end);
@@ -1464,8 +1464,8 @@ public sealed partial class Checker {
         var name = current.Parameters[end.Parameter].Name;
         var last = (end.Length ? $"length({name})" : name) + (end.More == 0 ? "" : " - 1");
         return Bad("R015", node.Span, new($"Cannot prove that {Quoted(node.Text, "this result")} is in the range `{low}..={last}`") {
-                Note = $"It can be {Said(value)}.{(room ? "" : " The range can be empty.")}",
-                Help = room ? "Use `clamp(...)` to hold it in the range, or return it only where an `if` has checked it." : "Return another result where the range is empty, and check that with `if` first.",
+                Note = $"It can be {Said(value)}.{(room ? "" : " The checker cannot rule out an empty range.")}",
+                Help = room ? "Use `clamp(...)` to hold it in the range, or return it only where an `if` has checked it." : "Ensure the range is nonempty, or make the result optional and return `none` for an empty range.",
             },
             room ? Stand(node.Span, $"clamp({node.Text})") : current.Result is Ty.Maybe ? Stand(node.Span, "none") : Stand(ResultNode(current.Syntax)!.Value.Span, $"{new Ty.Plain(result.Pir!)}"));
     }
@@ -1487,8 +1487,8 @@ public sealed partial class Checker {
                     return passes;
                 }
                 if (answer is { Type: Ty.Maybe } && Same(answer.Type, maybe)) {
-                    Error("R015", node.Span, new($"Callee does not guarantee the return range bound required by `{current.Name}`") {
-                        Help = "Bind the result with `let` and check it with `if` before returning.",
+                    Error("R015", node.Span, new($"Callee does not guarantee the return range bound required by {FunctionSymbol.Said(current.Name)}") {
+                        Help = "Use `if let` to unwrap the result and check its range before returning it.",
                     }, Stand(node.Span, "none"));
                     return null;
                 }
@@ -1502,7 +1502,7 @@ public sealed partial class Checker {
                 return gives;
             }
             if (result == Ty.None) {
-                Error("T022", node.Span, new($"`{current.Name}` does not return a value"), Stand(node.Span, ""));
+                Error("T022", node.Span, new($"{FunctionSymbol.Said(current.Name)} does not return a value"), Stand(node.Span, ""));
                 return null;
             }
             value = Bind(node, result);
@@ -1510,7 +1510,7 @@ public sealed partial class Checker {
             value = AtEnd(value, result, node);
         } else if (result != Ty.None && !result.IsUnknown) {
             Error("A007", s.Span, new($"`return` is missing a value of type `{result}`") {
-                Note = $"`{current.Name}` returns `{result}`.",
+                Note = $"{FunctionSymbol.Said(current.Name)} returns `{result}`.",
             }, StandAt(s.Span.End, " " + Zero(result)));
         }
         flow.Dead = true;
@@ -1527,7 +1527,7 @@ public sealed partial class Checker {
         if (result == Ty.None || loops > 0 || s.Nodes.Count == 0 || s.Nodes[^1].Kind is SyntaxKind.Invoke or SyntaxKind.Missing or SyntaxKind.Error) {
             return CallStatement(s);
         }
-        Error("T022", s.Span, new($"Missing `return` for `{current.Name}` result"), Insert(s.Span.Start, "return "));
+        Error("T022", s.Span, new($"Missing `return` for {FunctionSymbol.Said(current.Name)} result"), Insert(s.Span.Start, "return "));
         return Give(s, result);
     }
 
@@ -1560,7 +1560,7 @@ public sealed partial class Checker {
             if (See(at) is { } bytes) {
                 if (!bytes.Type.Writes) {
                     Error("N011", args[1].Value.Span, new($"`store` requires a writable view, but found `{bytes.Type}`") {
-                        Help = "Use `&[u8]` for the destination.",
+                        Help = "Pass a writable view of unrestricted integers as the destination.",
                     }, Stand(call.Span, ""));
                     return null;
                 }
@@ -1574,7 +1574,7 @@ public sealed partial class Checker {
             if (where is Where.Tick or Where.Migrate or Where.Shader) {
                 Outermost(where == Where.Shader ? "E003" : "E002", call.Span);
                 Error(where == Where.Shader ? "E003" : "E002", call.Span, new($"Cannot call `store` on a raw pointer in {(where == Where.Shader ? "a shader" : "simulation")}") {
-                    Help = "Assign to a state field instead.",
+                    Help = where == Where.Shader ? "Write a shader output or move the store out of the pass." : "Use a writable integer view or update state directly.",
                 }, Stand(call.Span, ""));
                 return null;
             }
@@ -1629,7 +1629,7 @@ public sealed partial class Checker {
         (where, current) = (Where.Shader, new FunctionSymbol(pass.Name, s));
         foreach (var d in s.All(SyntaxKind.Draw)) {
             int Count(int nth, string what) => d.Nodes.Count > nth && Whole(d.Nodes[nth], what) is { } n ? (int)Math.Min(n, int.MaxValue) : 1;
-            (pass.Draw, pass.Instances) = (Count(0, "what draw takes"), Count(1, "how many instances"));
+            (pass.Draw, pass.Instances) = (Count(0, "the `draw` vertex count"), Count(1, "the `draw` instance count"));
             if (d.Token(TokenKind.Name, 1) is { } name && d.TextOf(name) != "instances") {
                 Error("N005", name.Span, new($"Unknown `draw` keyword `{d.TextOf(name)}`") {
                     Help = "Use `instances`.",
@@ -1645,7 +1645,7 @@ public sealed partial class Checker {
     void Required(Syntax pass, SyntaxKind kind, string what, string text) {
         var all = pass.All(kind).ToList();
         if (all.Count == 0) {
-            Error("N012", pass.Token(TokenKind.Name, 1)!.Value.Span, new($"Graphics pass is missing `{what}`"), Insert(pass.Span.End - (pass.Text.EndsWith('}') ? 1 : 0), text));
+            Error("N012", pass.Token(TokenKind.Name, 1)!.Value.Span, new($"Graphics pass is missing `{what}`"), StandAt(pass.Span.End - (pass.Text.EndsWith('}') ? 1 : 0), text));
         }
         foreach (var extra in all.Skip(1)) {
             Error("N003", extra.Span, new($"Duplicate `{what}` in graphics pass") {
@@ -1659,8 +1659,8 @@ public sealed partial class Checker {
         var list = s.Child(SyntaxKind.Arguments)?.Span ?? Span.At(passBodyAt);
         if (args.Count == 0 || args[0].Name is not null || args[0].Value.Text != "screen") {
             Error("T018", list, new("Graphics pass requires `screen` as its first argument") {
-                Help = "Write `graphics(screen, clear = (0, 0, 0, 1))`.",
-            }, Replace(list, "(screen, clear = (0, 0, 0, 1))"));
+                Help = "Put `screen` first, as in `graphics(screen)`.",
+            }, Stand(list, "(screen, clear = (0, 0, 0, 1))"));
             return;
         }
         foreach (var (name, value) in args.Skip(1).Select(a => (a.Name, a.Value))) {
@@ -1674,8 +1674,8 @@ public sealed partial class Checker {
                 case "clear":
                     if (pass != module.Passes[0]) {
                         Error("T018", value.Span, new($"Only the first pass can use `clear`") {
-                            Note = $"`{module.Passes[0].Name}` already defines the clear color; later passes draw over it.",
-                        }, Replace(list, "(screen)"));
+                            Note = $"Only `{module.Passes[0].Name}` can set the clear color, even if it omits `clear`.",
+                        }, Stand(list, "(screen)"));
                     }
                     if (ConstantExpression(value, Position, "the clear colour") is Literal { Type.IsUnknown: false } c) {
                         pass.Clear = [.. c.Lanes.Select(l => BitConverter.Int32BitsToSingle((int)l))];
@@ -1684,7 +1684,7 @@ public sealed partial class Checker {
                 default:
                     Error("T018", value.Span, new("Unknown graphics pass option") {
                         Note = "Valid options after `screen` are `clear = (r, g, b, a)`, `depth`, and `blend = over` or `add`.",
-                    }, Replace(list, "(screen)"));
+                    }, Stand(list, "(screen)"));
                     break;
             }
         }
@@ -1710,7 +1710,7 @@ public sealed partial class Checker {
                 Error("N005", place.Span, new($"Expected `position` as second `fragment` output, but found `{s.TextOf(place)}`"), Replace(place.Span, "position"));
             } else if (!symbol.Depth) {
                 Error("T018", place.Span, new("Fragment `position` output requires `depth` on the pass") {
-                    Help = "Add `depth` to `graphics(screen, depth)`.",
+                    Help = "Enable depth on the pass with `graphics(screen, depth)`.",
                 }, Stand(place.Span, "position"));
             }
         }
@@ -1741,7 +1741,7 @@ public sealed partial class Checker {
             if (p.Nodes[0].Text is not ("vertex_index" or "instance_index")) {
                 Error("N005", p.Nodes[0].Span, new($"Invalid vertex input `{p.Nodes[0].Text}`") {
                     Help = "Use `vertex_index` or `instance_index`.",
-                }, Replace(p.Nodes[0].Span, "vertex_index"));
+                }, Stand(p.Nodes[0].Span, "vertex_index"));
                 f.Parameters.Add(new Variable(p.TextOf(n), Ty.Unknown, VariableKind.Parameter, n.Span, 0));
                 continue;
             }
@@ -1764,7 +1764,7 @@ public sealed partial class Checker {
         return Ty.Unknown;
     }
 
-    /// <summary>Internal synthetic struct name for vertex stage outputs.</summary>
+    /// <summary>Internal synthetic struct name for multi-value shader stage outputs.</summary>
     const string Given = "a vertex's values";
 
     /// <summary>Checks a shader stage body with vertex and instance indices bounded by the draw counts.</summary>

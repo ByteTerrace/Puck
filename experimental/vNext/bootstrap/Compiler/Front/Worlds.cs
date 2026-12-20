@@ -194,7 +194,10 @@ public sealed partial class WorldChecker {
         var module = i.TextOf(moduleToken);
         if (!modules.TryGetValue(module, out var face)) {
             var near = Nearest.To(module, modules.Keys);
-            Error("N004", moduleToken.Span, new($"no module is named '{module}'" + (near is null ? Checker.Further : $"; did you mean '{near}'?")) { Name = module }, near is null ? Stand(i.Span, "") : Replace(moduleToken.Span, near));
+            Error("N004", moduleToken.Span, new($"Cannot find module `{module}` in the supplied sources") {
+                Name = module,
+                Help = near is null ? Checker.Further : $"Did you mean `{near}`?",
+            }, near is null ? Stand(i.Span, "") : Replace(moduleToken.Span, near));
             return;
         }
         if (declared.ContainsKey(i.TextOf(key)) && !aliased) {

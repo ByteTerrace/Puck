@@ -13,7 +13,7 @@ public sealed class GenericSymbol(string name, string type, Syntax syntax, Synta
     public string Type { get; } = type;
     public Syntax Syntax { get; } = syntax;
     public Syntax Group { get; } = group;
-    /// <summary>Gets the allowed concrete kinds in language order.</summary>
+    /// <summary>Gets the allowed concrete kinds in group or explicit list order.</summary>
     public IReadOnlyList<Kind> Kinds { get; internal set; } = [];
     /// <summary>Maps each valid kind to its concrete parameter and return types; null until checked.</summary>
     internal Dictionary<Kind, (Ty[] Parameters, Ty Result)>? Heads { get; set; }
@@ -53,7 +53,7 @@ public sealed partial class Checker {
         var type = s.TextOf(typed);
         if (Language.Contains(type) || declared.ContainsKey(type)) {
             var free = new[] { "T", "N", "U", "V" }.FirstOrDefault(n => !declared.ContainsKey(n)) ?? Fresh("T");
-            Error("N002", typed.Span, new($"Type parameter `{type}` is already declared") {
+            Error("N002", typed.Span, new($"Type parameter `{type}` conflicts with an existing name") {
                 Note = declared.TryGetValue(type, out var other) ? $"`{type}` already names {other.What}." : $"`{type}` is a built-in language name.",
                 Places = declared.TryGetValue(type, out var first) && first.Span.Length > 0 ? [(first.Span, "first declared here")] : [],
                 Help = $"Rename the type parameter, for example to `{free}`.",
@@ -63,7 +63,7 @@ public sealed partial class Checker {
         if (s.Exported && module.Raw) {
             Error("T040", s.Operator!.Value.Span, new($"A `raw` module cannot export generic function `{name}`") {
                 Note = "Generic function bodies are instantiated in callers, while a `raw` module keeps its code private.",
-                Help = "Remove `export` or move the function to a non-`raw` module.",
+                Help = "Remove `export` or move the function to a module whose code can travel to callers.",
             }, Stand(new Span(s.Span.Start, s.Token(TokenKind.Name, 1)!.Value.Start), ""));
         }
         var parameters = s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Where(p => p.Nodes.Count > 0).Select(p => p.Nodes[^1]).ToList() ?? [];
@@ -76,7 +76,7 @@ public sealed partial class Checker {
         }
         var kinds = new List<Kind>();
         if (group.Nodes is [var only] && Groups.TryGetValue(only.Text, out var all)) {
-            // Range constraints do not apply to floats, so exclude float32 when a parameter is ranged.
+            // A range on a parameter involving the type variable excludes float32 from the group.
             var ranged = parameters.Any(n => Ranged(n, type));
             kinds.AddRange(all.Where(k => !ranged || k != Kind.Float32));
         } else {
@@ -88,10 +88,10 @@ public sealed partial class Checker {
                         : Groups.ContainsKey(n.Text) ? new($"Type group `{n.Text}` cannot be combined with other types in `where`") { Help = "Use a single group name or list individual numeric types." }
                         : new($"Unknown type or group `{n.Text}` in `where` clause") {
                             Help = near is null ? "Use `whole`, `unsigned`, `fraction`, or a list of supported numeric types." : $"Did you mean `{near}`?",
-                            Note = near is null ? $"Supported numeric types are {Listed(Choosable)}." : null,
+                            Note = near is null ? $"Supported numeric types are {string.Join(", ", Choosable.Select(k => $"`{k.Name}`"))}." : null,
                         },
                         at >= 0 || near is null || Groups.ContainsKey(n.Text) ? Stand(group.Nodes.Count == 1 ? n.Span : group.Nodes[0] == n ? new Span(n.Span.Start, group.Nodes[1].Span.Start) : new Span(group.Nodes[group.Nodes.IndexOf(n) - 1].Span.End, n.Span.End), group.Nodes.Count == 1 ? "whole" : "")
-                            : Replace(n.Span, near));
+                            : Stand(n.Span, near));
                 } else {
                     kinds.Add(Choosable[at]);
                 }
@@ -125,8 +125,8 @@ public sealed partial class Checker {
             Error("T040", span, new($"`{what}({of})` is not defined for `{of}`") {
                 Note = what switch {
                     "unit" => "`unit` supports `fixed64`, `unit64`, and `float32`.",
-                    "wide" => "`wide` supports 8- to 64-bit integers.",
-                    _ => $"`{what}` supports integers.",
+                    "wide" => "Use an 8-, 16-, 32- or 64-bit scalar integer type without a range.",
+                    _ => $"`{what}` takes a scalar integer type without a range.",
                 },
             }, Stand(span, of.ToString()!));
             return Ty.Unknown;
@@ -153,7 +153,7 @@ public sealed partial class Checker {
     // ---- Checking
 
     /// <summary>
-    /// Checks a generic function once for every kind in its <c>where</c> group, merging identical diagnostics per span.
+    /// Checks a generic function once for every kind in its <c>where</c> group, merging diagnostics with the same code and start offset.
     /// </summary>
     /// <remarks>
     /// Runs during constant evaluation or before regular function bodies are checked, while state fields are out of scope.
@@ -184,7 +184,7 @@ public sealed partial class Checker {
         var twins = g.Heads.GroupBy(h => g.Heads.First(o => Takes(o.Value.Result, h.Value.Result) && o.Value.Parameters.Zip(h.Value.Parameters).All(p => Takes(p.First, p.Second))).Key, h => h.Key).ToList();
         if (g.Problems.Count == 0 && twins.FirstOrDefault(t => t.Count() > 1) is { } same) {
             var at = new Span(g.Group.Nodes[0].Span.Start, g.Group.Nodes[^1].Span.End);
-            g.Problems = [new Diagnostic("T040", source, at, new($"`{g.Name}` has identical signatures for {string.Join(" and ", same.Select(k => $"`{k.Name}`"))}") {
+            g.Problems = [new Diagnostic("T040", source, at, new($"`{g.Name}` has indistinguishable signatures for {string.Join(" and ", same.Select(k => $"`{k.Name}`"))}") {
                 Note = "Calls cannot distinguish between these type arguments.",
                 Help = "Differentiate the signatures or remove one of the choices.",
             }, [Stand(at, Grouped([.. twins.Select(t => t.Key)]))])];
@@ -224,8 +224,8 @@ public sealed partial class Checker {
             var failing = same.Select(f => f.Kind).ToList();
             var first = same.First().Of;
             var message = failing.Count == kinds.Count && same.All(f => f.Of.Problem == first.Problem) ? first.Message : first.Message with { For = (chosenName(group), [.. failing.Select(k => k.Name)], failing.Count == kinds.Count) };
-            // If every failing edit differs only by the type name, rewrite it in terms of T.
-            // Otherwise, if some types succeed, suggest narrowing the `where` clause to them.
+            // Keep a common edit in terms of T if it preserves meaning or no kind succeeded.
+            // Otherwise offer the successful kinds as a placeholder, or fall back to the first edit.
             var written = same.Select(f => f.Of.Fix.Select(e => e with { Text = Renamed(e.Text, f.Kind.Name, chosenName(group)) }).ToList()).ToList();
             IReadOnlyList<Edit> fix = written.All(w => w.SequenceEqual(written[0])) && (left.Count == 0 || first.Trust == Trust.Fix) ? written[0]
                 : left.Count > 0 ? [Stand(new Span(group.Nodes[0].Span.Start, group.Nodes[^1].Span.End), Grouped(left))] : first.Fix;
@@ -234,7 +234,7 @@ public sealed partial class Checker {
         string chosenName(Syntax where) => where.TextOf(where.Declared!.Value);
     }
 
-    /// <summary>Replaces standalone occurrences of <paramref name="word"/> (excluding vector suffixes) with <paramref name="with"/>.</summary>
+    /// <summary>Replaces standalone occurrences of <paramref name="word"/> (retaining any vector suffix) with <paramref name="with"/>.</summary>
     static string Renamed(string text, string word, string with) {
         for (var at = 0; (at = text.IndexOf(word, at, StringComparison.Ordinal)) >= 0;) {
             var end = at + word.Length;
@@ -340,7 +340,7 @@ public sealed partial class Checker {
                 wrong ??= (args[i].Value, given);
             }
         }
-        // A scalar result matching a vector context adopts the vector's lane type.
+        // If the result is still ambiguous, try the expected type and then its lane type.
         foreach (var to in want is { IsUnknown: false } ? new[] { want, ElementOf(want) } : []) {
             if (left.Count > 1 && left.Where(k => Takes(to, heads[k].Result)).ToList() is { Count: > 0 } wanted) {
                 left = wanted;
@@ -350,10 +350,10 @@ public sealed partial class Checker {
             return left[0];  // Argument mismatches are reported by the normal call check.
         }
         if (wrong is { } bad) {
-            Error("T041", bad.At.Span, new($"`{bad.Type}` does not satisfy `{type}` in `{name}`") {
+            Error("T041", bad.At.Span, new($"Argument of type `{bad.Type}` fits no remaining choice of `{type}` in `{name}`") {
                 Note = $"Allowed types for `{type}` are `{Grouped([.. heads.Keys])}`.",
             },
-                bad.Type.Scalar is { IsInt: true } && heads.ContainsKey(Kind.Fixed64) ? Replace(bad.At.Span, $"fixed64({bad.At.Text})") : Stand(bad.At.Span, "0"));
+                bad.Type.Scalar is { IsInt: true } && heads.ContainsKey(Kind.Fixed64) ? Stand(bad.At.Span, $"fixed64({bad.At.Text})") : Stand(bad.At.Span, "0"));
             return null;
         }
         var told = diagnostics.All.Count;
@@ -363,24 +363,24 @@ public sealed partial class Checker {
         if (diagnostics.All.Count > told) {
             return null;
         }
-        // Pick a common default type that accepts the untyped numeric arguments for the placeholder edit.
+        // Prefer a common type that accepts the literals. The last candidate is a fallback even if none fit.
         var usual = new[] { Kind.U32, Kind.I32, Kind.U64, Kind.I64, Kind.Fixed64 }.Concat(left).First(k => left.Contains(k)
             && args.Select((a, i) => (a.Value, Type: heads[k].Parameters[i])).All(x => !Flexible(x.Value) || Quiet() is var q && q.Coerce(q.Bind(x.Value, x.Type), x.Type, default) is { Type.IsUnknown: false } && !q.diagnostics.Any || k == left[^1]));
-        // Add a suffix to the first untyped numeric argument that fixes T across all arguments.
+        // A literal in an argument typed directly as T can carry a suffix to resolve the call.
         var bare = args.Where((a, i) => Flexible(a.Value) && heads.All(h => h.Value.Parameters[i] is Ty.Plain p && p.Type.Kind == h.Key)).SelectMany(a => BareNumbers(a.Value)).ToList();
         var missed = want is { IsUnknown: false } && left.All(k => !Takes(want, heads[k].Result));
-        Error("T041", s.Span, missed ? new($"Expected `{want}`, which `{name}` cannot return for `{type}`") {
+        Error("T041", s.Span, missed ? new($"No remaining choice of `{type}` makes `{name}` return `{want}`") {
                 Note = $"Candidate types for `{type}` are {string.Join(", ", left.Select(k => $"`{k.Name}`"))}."
             }
             : new($"Cannot infer `{type}` in call to `{name}`") {
                 Note = $"Candidate types are {string.Join(", ", left.Select(k => $"`{k.Name}`"))}.",
-                Help = bare.Count > 0 ? $"Add a type suffix such as `{bare[0].Text}{usual.Name}`." : "Add a type annotation or convert an argument.",
+                Help = bare.Count > 0 ? "Give a literal of the generic type a matching suffix." : "Specify the result type if it depends on the type parameter, or type an argument that does.",
             },
-            bare.Count > 0 ? new Edit(Span.At(bare[0].Span.End), usual.Name) : Stand(s.Span, $"{heads[usual].Result.Scalar?.ToString() ?? usual.Name}({s.Text})"));
+            bare.Count > 0 ? StandAt(bare[0].Span.End, usual.Name) : Stand(s.Span, $"{heads[usual].Result.Scalar?.ToString() ?? usual.Name}({s.Text})"));
         return null;
     }
 
-    /// <summary>Returns whether a value of type <paramref name="given"/> matches parameter type <paramref name="to"/>, ignoring ranges.</summary>
+    /// <summary>Matches types for generic inference, ignoring numeric ranges and view length and writability.</summary>
     static bool Takes(Ty to, Ty given) => (to, given) switch {
         (Ty.Plain a, Ty.Plain b) => a.Type == b.Type,
         (Ty.View a, Ty.View b) => Takes(a.Element, b.Element),

@@ -79,7 +79,7 @@ sealed class HeldPlaces {
             case MemoryWrite w:
                 Look(w.At);
                 Look(w.Value);
-                Look(w.At);  // Evaluate destination again when the write commits.
+                Look(w.At);  // The value may have invalidated the destination before the store.
                 Written(w.Type);
                 break;
         }

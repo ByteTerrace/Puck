@@ -29,7 +29,7 @@ public sealed partial class Checker {
         Noted(at, home, name, member, use);
     }
 
-    /// <summary>Updates the recorded use of the innermost non-type name in <paramref name="place"/> to a write or address-of use.</summary>
+    /// <summary>Marks the last recorded non-type name on the path to <paramref name="place"/> as written or addressed, skipping indices and lanes.</summary>
     void Turned(Syntax place, Uses use) {
         for (var s = place; ; s = s.Nodes[0]) {
             var at = s.Kind == SyntaxKind.Select && s.Token(TokenKind.Name) is { } member ? member.Span : s.Span;

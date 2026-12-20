@@ -4,8 +4,8 @@ using Puck.Formats;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Represents a <c>u64</c> term tracked by the range solver: a variable, a view's length, or (when <see cref="Leaf"/> is
-/// negative) a positive integer multiple of a variable such as a block-loop index. A null <see cref="Root"/> represents zero.
+/// Tracks a variable, lane, view length or multiple of a variable in a range proof.
+/// A negative <see cref="Leaf"/> encodes the negated multiplier on leaf zero. A null <see cref="Root"/> means zero.
 /// </summary>
 readonly record struct Term(Variable? Root, int Leaf, int Lane = -1);
 
@@ -16,8 +16,8 @@ readonly record struct Spot(Variable Root, int Leaf, BigInteger Past, Seq<(Term 
 /// Tracks difference constraints <c>a + k &lt;= b</c> with exact integer offsets <c>k</c>.
 /// </summary>
 /// <remarks>
-/// Implements the inequality graph from Bodík, Gupta, and Sarkar (ABCD, PLDI 2000). Queries are resolved by
-/// deterministic graph search rather than an external solver so every compiler produces the same result.
+/// Uses the π-node inequality graph of Bodík, Gupta and Sarkar (ABCD, PLDI 2000).
+/// A chain of inequalities and range bounds proves the sum of its offsets.
 /// </remarks>
 sealed partial class Flow {
     readonly Dictionary<(Term A, Term B), BigInteger> facts = [];
@@ -63,7 +63,7 @@ sealed partial class Flow {
         return this;
     }
 
-    /// <summary>Invalidates memory locations and removes all difference constraints involving <paramref name="v"/> (or only <paramref name="leaf"/>).</summary>
+    /// <summary>Drops all places based on or indexed by <paramref name="v"/>. A leaf limits which facts are dropped, except for multiples.</summary>
     void Drop(Variable v, int? leaf = null) {
         End(p => p.Root == v || p.By.Any(b => b.Of.Root == v));
         bool Is(Term t) => t.Root == v && (leaf is null || t.Leaf == leaf || t.Leaf < 0);
@@ -76,12 +76,12 @@ sealed partial class Flow {
     /// Returns whether the constraints prove <c>a + k &lt;= b</c>.
     /// </summary>
     /// <remarks>
-    /// Uses Bellman-Ford relaxation. If weights still improve after <c>n + 2</c> rounds, the constraints are
-    /// contradictory (unreachable path), so every query holds.
+    /// Bellman-Ford relaxes edges for up to n + 2 rounds for n nonzero terms plus the zero vertex.
+    /// An improvement in the last round implies a contradiction, so every query holds.
     /// </remarks>
     public bool Proves(Term a, BigInteger k, Term b) => Most(a, b) is var (known, most) && (!known || most >= k);
 
-    /// <summary>Returns the proved range of <c>a - b</c> from difference constraints, or null if either term is unconstrained.</summary>
+    /// <summary>Returns the proved range of <c>a - b</c> from difference constraints, or null for equal terms or a term absent from the graph.</summary>
     public Range? Apart(Term a, Term b) {
         if (a == b || !facts.Keys.Any(f => f.A == a || f.B == a) || !facts.Keys.Any(f => f.A == b || f.B == b)) {
             return null;

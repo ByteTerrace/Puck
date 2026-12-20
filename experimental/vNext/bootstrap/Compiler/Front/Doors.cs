@@ -44,7 +44,7 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
 
     void Ask(string module, string name) => asked.TryAdd((module, name), Answer(module, name, imports, modules, below));
 
-    /// <summary>Returns a <see cref="Door"/> to imported module <paramref name="module"/>, or null if it is absent or failed to check.</summary>
+    /// <summary>Returns a <see cref="Door"/> to imported module <paramref name="module"/>, or null if no interface is available.</summary>
     public Door? To(string module) {
         Ask(module, Itself);
         return imports.TryGetValue(module, out var face) ? new Door(this, module, face) : null;
@@ -64,7 +64,7 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
         return Code(module) is { } code ? Bodies.Linked(code, [function], Code) : null;
     }
 
-    /// <summary>Links and returns the PIR for a function in the current module together with the imported functions in <paramref name="calls"/>.</summary>
+    /// <summary>Links a local function and its callees, returning null if any module in <paramref name="calls"/> lacks available code.</summary>
     public Module? Runs(Module own, string function, IReadOnlyList<(string Module, string Function)> calls) {
         foreach (var (module, name) in calls) {
             Ask(module, name + Body);
@@ -72,7 +72,7 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
         return calls.All(c => Code(c.Module) is not null) ? Bodies.Linked(own, [function], Code) : null;
     }
 
-    /// <summary>Captures the initial state layout, inputs, module-number defaults, and optional <c>begin</c> function for instantiating a module.</summary>
+    /// <summary>Records the layout with defaults, inputs in order, which number inputs have defaults, and any <c>begin</c> function.</summary>
     public readonly record struct Start(LayoutDescriptor State, IReadOnlyList<(string Name, Ty Type)> Inputs, IReadOnlyList<(string Name, bool HasDefault)> Numbers, FunctionSymbol? Begin);
 
     /// <summary>Returns initialization metadata for <paramref name="module"/> for examples, or null if its code does not travel.</summary>
@@ -84,11 +84,11 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
     /// <summary>Returns whether <paramref name="module"/> keeps its function bodies behind its interface (used for diagnostics).</summary>
     public bool Keeps(string module) => below?.GetValueOrDefault(module) is { Travels: false };
 
-    /// <summary>Returns the closest module name matching <paramref name="name"/> for diagnostics (untracked).</summary>
+    /// <summary>Returns the closest module name matching <paramref name="name"/> for diagnostics (untracked because failed checks are not cached).</summary>
     public string? Near(string name, Func<string, bool>? which = null) => Nearest.To(name, modules.Where(which ?? (_ => true)));
     /// <summary>Returns the closest imported module name matching <paramref name="name"/> for diagnostics (untracked).</summary>
     public string? NearImport(string name) => Nearest.To(name, imports.Keys);
-    /// <summary>Enumerates doors to every imported module; inspecting them records whole-interface queries.</summary>
+    /// <summary>Enumerates imported modules without recording a query. Each lookup through a door tracks its own dependencies.</summary>
     public IEnumerable<Door> Every => imports.Select(i => new Door(this, i.Key, i.Value));
 
     /// <summary>Provides tracked access to one imported module's interface.</summary>

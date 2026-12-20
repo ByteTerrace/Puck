@@ -22,7 +22,7 @@ internal readonly record struct Step(BigInteger N, BigInteger D) {
         return c > 0 || c == 0 && !q.IsEven ? q + r.Sign : q;
     }
 
-    // The rounding boundary between q and q+1 is (2q+1)^2 / 4; the result fits in 63 bits.
+    // Search 63 bits of the floor, then round at (2q+1)^2 / 4, ties to even. Negative inputs give zero.
     public BigInteger Root(BigInteger x) {
         BigInteger q = 0;
         var n = BigInteger.Max(0, x * N);
@@ -144,7 +144,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
         return made;
     }
 
-    // Partitioning or polynomial bounding helps only when both operands read variables.
+    // Skip refinement unless both operands are nonliteral. A shared variable can then correlate their ranges.
     Formula Tight() {
         if ((Asked.Value ?? PieceCount) is not (> 1 and var most) || Bounds.IsEmpty || Parts is not [{ Op: not Form.Number }, { Op: not Form.Number }]) {
             return this;
@@ -208,7 +208,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
             })]);
         }
         if (op == Arith.Mul) {
-            // Check after constant folding; a product of locals stays a variable divisor even for singletons.
+            // Reduce coefficients only after the constant test. Even singleton locals must keep a product divisor variable.
             (a, b) = (a.Coefficient(), b.Coefficient());
             if (a.Op == Form.Number) (a, b) = (b, a);
             // Keep lane products separate so one lane's coefficient does not widen another.
@@ -275,19 +275,21 @@ public sealed partial class Checker {
     Expr NamePart(Span part, Ty type, string why, string code = "R016") {
         var name = Fresh("part");
         var text = Text(part);
-        var hint = $"{why}. Round it first with 'let {name}: {type} = {text.ReplaceLineEndings(" ")}'";
+        var hint = $"{(code == "R017" ? $"Cannot prove that the formula is an exact `{type}` value" : why == "a decimal in a formula has at most nine places" ? "A decimal in an exact formula exceeds 9 fractional digits" : "Cannot fit this calculation in 192 bits")}. Round a part first in a typed `const` where possible";
         if (statementStart is { } at && at <= part.Start && where != Where.Constant) {
             return Bad(code, part, new(code == "R017" ? $"Cannot prove that formula is an exact `{type}` value"
                 : why == "a decimal in a formula has at most nine places" ? $"Decimal literal {Quoted(text, "here")} has more than 9 fractional digits"
-                : why == "this formula needs more than 192 bits" ? "Exact formula exceeds 192 bits of intermediate precision"
-                : why == "this quotient needs more than 192 bits" ? "Exact quotient exceeds 192 bits of intermediate precision"
-                : why == "this comparison needs more than 192 bits" ? "Exact comparison exceeds 192 bits of intermediate precision"
-                : why == "this root needs more than 192 bits" ? "Exact `sqrt` exceeds 192 bits of intermediate precision"
-                : why == "this conversion needs more than 192 bits" ? "Exact conversion exceeds 192 bits of intermediate precision"
-                : why.StartsWith("this ", StringComparison.Ordinal) ? $"Exact {why[5..].Replace("needs more than 192 bits", "exceeds 192 bits of intermediate precision", StringComparison.Ordinal)}"
+                : why == "this formula needs more than 192 bits" ? "Cannot fit the inferred bounds of this formula in 192 bits"
+                : why == "this quotient needs more than 192 bits" ? "Cannot fit the inferred bounds of this quotient in 192 bits"
+                : why == "this comparison needs more than 192 bits" ? "Cannot fit the operands of this exact comparison in 192 bits"
+                : why == "this root needs more than 192 bits" ? "Cannot fit the inferred bounds for `sqrt` in 192 bits"
+                : why == "this conversion needs more than 192 bits" ? "Cannot fit the inferred bounds of this conversion in 192 bits"
+                : why.StartsWith("this ", StringComparison.Ordinal) ? $"Cannot fit the inferred bounds for `{why.Split(' ')[1]}` in 192 bits"
                 : hint) {
                 Note = code == "R017" ? $"The other operand is a stored `{type}` value." : why == "a decimal in a formula has at most nine places" ? "Exact formulas allow at most 9 fractional digits." : null,
-                Help = $"To round this subexpression first, bind it with `let {name}: {type} = {text.ReplaceLineEndings(" ")}`.",
+                Help = code == "R017" || why == "a decimal in a formula has at most nine places"
+                    ? $"To round first, bind `let {name}: {type} = {text.ReplaceLineEndings(" ")}` and use `{name}`."
+                    : "Narrow the operand ranges or round an intermediate result first with a typed `let`.",
             }, StandAt(at, $"let {name}: {type} = {text}\n  "), Stand(part, name));
         }
         return Bad(code, part, hint, Stand(part, Zero(type)));
@@ -346,10 +348,10 @@ public sealed partial class Checker {
     }
 
     /// <summary>
-    /// Lifts an integer paired with a fixed-point operand into an exact formula (so <c>speed * i</c> needs no cast).
-    /// Leaves operands unchanged outside <c>fixed64</c> range or in shaders, where arithmetic rounds.
+    /// Lifts an integer beside a fixed-point number into a formula, converting wider nonliteral integers first.
+    /// Skips shaders and integers outside the supported range unless a failure branch can guard the conversion.
     /// </summary>
-    /// <param name="asItIs">Whether the sides are sums that are worked out as they are. Before an else one that a fixed64 does not hold goes there.</param>
+    /// <param name="asItIs">Allows an active failure branch to handle scalar integers outside the open interval (−2^47, 2^47).</param>
     (Expr A, Expr B) Numbered(Expr a, Expr b, Span left, Span right, Ty? want = null, bool asItIs = false) {
         if (where == Where.Shader || a.Type.Pir is not { } ta || b.Type.Pir is not { } tb || !(ta.IsInt && tb.IsFixed || ta.IsFixed && tb.IsInt)) {
             return (a, b);
@@ -386,18 +388,18 @@ public sealed partial class Checker {
         return Remainderless(e, to.Element, at) ?? (e is Literal && !t.IsVector ? Constant(type, range.Low) : new Cast(type, ConvertOp.Convert, e) { Range = range });
     }
 
-    /// <summary>Reports an error if integer division appears where a fixed-point value is expected; otherwise returns null.</summary>
+    /// <summary>Reports an error for unacknowledged integer division in a fractional expression; otherwise returns null.</summary>
     /// <param name="bare">Enclosing literal expression to wrap in a conversion for the placeholder edit.</param>
     Expr? Remainderless(Expr e, PType beside, Span at, Syntax? bare = null) {
         if (!Divides(e)) return null;
         var (parts, to) = (Text(at), beside.IsFloat ? "float32" : "fixed64");
-        return Bad("T001", at, new($"Expected `{beside}`, but {Quoted(parts, "this")} is integer division") {
+        return Bad("T001", at, new($"Expected `{beside}`, but {Quoted(parts, "this")} contains integer division") {
             Note = "Integer division drops the remainder.",
             Help = $"Convert the dividend with `{to}(...)` to keep the fraction{(bare is null ? ", or convert the quotient to drop it" : "")}.",
         },
             bare is not { } b ? Stand(at, $"{to}({parts})") : b.Span == at ? Stand(at, "0") : Stand(b.Span, $"{to}({b.Text})"));
 
-        // Catch uncast integer division such as 1 / 2 where a fixed-point value is expected.
+        // A name acknowledges the integer result. Look through unbound arithmetic, including 1 / 2.
         static bool Divides(Expr e) => e switch {
             Operate o => o.Op == Arith.Div || Divides(o.A) || Divides(o.B), Cast c => Divides(c.A), Apply a => Divides(a.A), Sequence q => Divides(q.Then),
             Choose c => Divides(c.A) || Divides(c.B), _ => false,
