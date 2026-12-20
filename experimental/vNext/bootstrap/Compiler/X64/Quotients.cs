@@ -60,7 +60,7 @@ public sealed partial class Selector {
             MultiplyWide { Carryless: false } m => Exact(Range.Arith(Arith.Mul, Of(m.A), Of(m.B))),
             Binary b when b.Result.Type.IsInt => b.Mode == Mode.Sat ? Range.Arith(b.Op, Of(b.A), Of(b.B)).Saturate(all) : Exact(Range.Arith(b.Op, Of(b.A), Of(b.B))),
             Select s => Of(s.A).Join(Of(s.B)),
-            Clamp c when c.Result.Type.IsInt => Range.Arith(Arith.Min, Range.Arith(Arith.Max, Of(c.X), Of(c.Lo)), Of(c.Hi)),
+            Clamp c when c.Result.Type.IsInt || c.Result.Type.IsFixed => Range.Arith(Arith.Min, Range.Arith(Arith.Max, Of(c.X), Of(c.Lo)), Of(c.Hi)),
             Pir.Unary { Op: UnaryOp.Lzcnt or UnaryOp.Tzcnt or UnaryOp.Popcount } u => new(0, u.A.Type.Width),
             Pir.Unary { Op: UnaryOp.Sqrt, A.Type.Kind: Kind.U128 } => new(0, long.MaxValue),
             Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap or ConvertOp.Narrow, A.Type.IsInt: true, Result.Type.IsInt: true } c => Of(c.A) is var r && c.Op == ConvertOp.Narrow ? r.Saturate(all) : Exact(r),

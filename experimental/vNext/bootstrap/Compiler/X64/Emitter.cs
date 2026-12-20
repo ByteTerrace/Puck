@@ -1452,6 +1452,11 @@ public sealed partial class Emitter {
             case ConvertOp.Convert when from == Kind.Unit64: {
                 var bits = o.ConvertOp == ConvertOp.Round ? Fixed.Bits(from) : 46;
                 Into(Rax, x);
+                if (o.Fits == Operation.FixedFit.Result) {
+                    RoundHalfToEven(Rax, bits);
+                    a.Shifted(Shift.ArithmeticRight, Rax, bits);
+                    break;
+                }
                 a.Move(Rdx, Rax);
                 a.Shifted(Shift.ArithmeticRight, Rax, bits);
                 a.Shifted(Shift.Left, Rdx, 64 - bits);

@@ -790,7 +790,9 @@ public sealed partial class Selector {
             return;
         }
         var d = Define(c.Result);
-        var exact = from == Kind.Fixed64 && to == Kind.Unit64 && RangeOf(c.A).Within(new Range(-131072, 131071));
+        // A fixed64 that a unit64 holds, or a number that the half may be added to before it is cut.
+        var exact = from == Kind.Fixed64 && to == Kind.Unit64 && RangeOf(c.A).Within(new Range(-131072, 131071))
+            || c.Op == ConvertOp.Round && from.IsFixed && Bound(c.A).High <= long.MaxValue - (BigInteger.One << (Fixed.Bits(from) - 1));
         Lanes(c.Result, k => new Operation(Code.Convert, [d[k].Register], [x[k]]) { ConvertOp = c.Op, From = from, Kind = to, Fits = exact ? Operation.FixedFit.Result : Operation.FixedFit.Check });
     }
 
