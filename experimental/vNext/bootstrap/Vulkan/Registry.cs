@@ -6,19 +6,18 @@ using System.Xml.Linq;
 
 namespace Puck.Vulkan;
 
-/// <summary>What the registry or the list has wrong, in a sentence that says where.</summary>
+/// <summary>Thrown when the binding tool cannot locate or interpret its inputs.</summary>
 public sealed class BindingFailure(string message) : Exception(message);
 
-/// <summary>A member of a structure or a parameter of a command: its C type taken apart.</summary>
-/// <param name="Pointers">How many times its type is pointed to.</param>
-/// <param name="Constant">Whether what it points to is only read.</param>
-/// <param name="Length">What counts it where it is an array behind a pointer, or null.</param>
-/// <param name="Values">The one value the registry gives it: a structure's type.</param>
+/// <summary>Describes a parsed C struct member or command parameter declaration from <c>vk.xml</c>.</summary>
+/// <param name="Pointers">Pointer indirection depth.</param>
+/// <param name="Constant">Whether the pointed-to value is <c>const</c>-qualified.</param>
+/// <param name="Length">Optional length attribute for pointer arrays, or <see langword="null"/>.</param>
+/// <param name="Values">Optional required enumerant value (for example <c>sType</c>).</param>
 public sealed record Declared(string Name, string Type, int Pointers, bool Constant, int? Count, string? Length, string? Values);
 
 /// <summary>
-/// Khronos's registry of the Vulkan API (vk.xml, https://github.com/KhronosGroup/Vulkan-Docs/blob/main/xml/vk.xml), read for the desktop API: its
-/// types as C lays them out on a 64-bit machine, its enums with what features and extensions add, its constants and its commands.
+/// Parses Khronos's Vulkan registry (https://github.com/KhronosGroup/Vulkan-Docs/blob/main/xml/vk.xml) for 64-bit desktop layouts, enums, extensions, constants, and commands.
 /// </summary>
 public sealed partial class Registry {
     readonly Dictionary<string, XElement> types = new(StringComparer.Ordinal), commands = new(StringComparer.Ordinal);
@@ -27,7 +26,7 @@ public sealed partial class Registry {
     readonly Dictionary<string, string> constants = new(StringComparer.Ordinal);
     readonly HashSet<string> wide = new(StringComparer.Ordinal), extensions = new(StringComparer.Ordinal);
 
-    /// <summary>The version of the headers the registry makes, as 1.4.363.</summary>
+    /// <summary>Gets the Vulkan header version string (for example <c>1.4.363</c>).</summary>
     public string Version { get; }
 
     [GeneratedRegex(@"VK_MAKE_API_VERSION\s*\(\s*0\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+|VK_HEADER_VERSION)\s*\)")] private static partial Regex Made();
@@ -72,12 +71,12 @@ public sealed partial class Registry {
     static string ReadVersion(Dictionary<string, XElement> defines) {
         if (!defines.TryGetValue("VK_HEADER_VERSION_COMPLETE", out var complete) || !defines.TryGetValue("VK_HEADER_VERSION", out var version)
             || Made().Match(complete.Value) is not { Success: true } m || !uint.TryParse(version.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[^1], out var patch)) {
-            throw new BindingFailure("cannot read VK_HEADER_VERSION and VK_HEADER_VERSION_COMPLETE in vk.xml");
+            throw new BindingFailure("Cannot read `VK_HEADER_VERSION` or `VK_HEADER_VERSION_COMPLETE` from `vk.xml`");
         }
         return $"{m.Groups[1].Value}.{m.Groups[2].Value}.{patch}";
     }
 
-    /// <summary>Read just the version defines, before interpreting anything that might differ in another registry.</summary>
+    /// <summary>Scans for both header version defines from <paramref name="path"/> without loading the full registry.</summary>
     public static string HeaderVersion(string path) {
         using var xml = XmlReader.Create(path);
         var defines = new Dictionary<string, XElement>(StringComparer.Ordinal);
@@ -99,11 +98,11 @@ public sealed partial class Registry {
 
     static string NameOf(XElement t) => t.Attribute("name")?.Value ?? t.Element("name")?.Value ?? t.Element("proto")?.Element("name")?.Value ?? "";
 
-    /// <summary>An enum's value: stated, a bit's place, or an extension's, numbered from its own thousand (vk.xml, "Assigning extension token values").</summary>
+    /// <summary>Registers an enum value from a literal, bit position, or extension offset (<c>1000000000 + (ext - 1) * 1000 + offset</c>, negated when <c>dir</c> is present).</summary>
     void Add(string group, XElement v, int extension) {
         var name = v.Attribute("name")!.Value;
         if (v.Attribute("alias") is not null || values.ContainsKey(name)) {
-            return;                                  // another name of one that stands, or the same one again in another extension
+            return;                                  // Ignore aliases and duplicate definitions across extensions.
         }
         var number = v.Attribute("bitpos") is { } bit ? BigInteger.One << int.Parse(bit.Value, CultureInfo.InvariantCulture)
             : v.Attribute("offset") is { } offset ? (1000000000 + ((extension - 1) * 1000) + int.Parse(offset.Value, CultureInfo.InvariantCulture)) * (v.Attribute("dir") is null ? 1 : -1)
@@ -120,17 +119,17 @@ public sealed partial class Registry {
 
     public bool HasExtension(string name) => extensions.Contains(name);
 
-    /// <summary>The enum or the bits a value is of, and its number.</summary>
-    public (string Group, BigInteger Number) Value(string name) => values.TryGetValue(name, out var v) ? v : throw new BindingFailure($"the registry has no value {name}");
-    /// <summary>The name a number has in an enum, or null.</summary>
+    /// <summary>Returns the owning group name and numeric value for enum/flag constant <paramref name="name"/>.</summary>
+    public (string Group, BigInteger Number) Value(string name) => values.TryGetValue(name, out var v) ? v : throw new BindingFailure($"Unknown Vulkan value `{name}`. Check the registry version and use a non-alias name.");
+    /// <summary>Returns the first enumerant name matching <paramref name="number"/> in <paramref name="group"/>, or <see langword="null"/>.</summary>
     public string? Named(string group, BigInteger number) => groups.GetValueOrDefault(group)?.Where(v => v.Number == number).Select(v => v.Name).FirstOrDefault();
 
-    /// <summary>A constant: how many bits it has, and its number.</summary>
+    /// <summary>Returns the bit width and numeric value of API constant <paramref name="name"/>.</summary>
     public (int Bits, BigInteger Number) Constant(string name) {
         try {
             return ReadConstant(name);
         } catch (FormatException) {
-            throw new BindingFailure($"{name} is not a supported integer constant");
+            throw new BindingFailure($"Cannot parse Vulkan constant `{name}` as a supported integer");
         }
     }
 
@@ -139,25 +138,25 @@ public sealed partial class Registry {
             return (32, (BigInteger.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) << 22) | (BigInteger.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) << 12) | BigInteger.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture));
         }
         return constants.GetValueOrDefault(name) switch {
-            null => throw new BindingFailure($"the registry has no constant {name}"),
+            null => throw new BindingFailure($"Unknown Vulkan constant `{name}`"),
             "(~0U)" => (32, uint.MaxValue), "(~0ULL)" => (64, ulong.MaxValue),
             var text when text.StartsWith("VK_", StringComparison.Ordinal) => Constant(text),
             var text => (32, Number(text)),
         };
     }
 
-    XElement Type(string name) => types.TryGetValue(name, out var t) ? t : throw new BindingFailure($"the registry has no type {name}");
+    XElement Type(string name) => types.TryGetValue(name, out var t) ? t : throw new BindingFailure($"Unknown Vulkan type `{name}`");
     public string Category(string name) => Type(name).Attribute("category")?.Value ?? "base";
 
-    /// <summary>Whether only the driver fills a structure.</summary>
+    /// <summary>Returns whether a struct is populated exclusively by the driver (<c>returnedonly="true"</c>).</summary>
     public bool Returned(string name) => Type(name).Attribute("returnedonly")?.Value == "true";
 
-    /// <summary>A type under the name that stands, where this one is another for it.</summary>
+    /// <summary>Resolves type aliases to their canonical name.</summary>
     public string Settled(string name) => Type(name).Attribute("alias")?.Value is { } a ? Settled(a) : name;
 
-    /// <summary>What names the bits of a set's type, VkAccessFlagBits2 for VkAccessFlags2 and for itself; null for a type of flags that has none yet.</summary>
+    /// <summary>Returns the flag-bits enum name associated with a bitmask type (for example <c>VkAccessFlagBits2</c>), or <see langword="null"/>.</summary>
     public string? Bits(string flags) => Category(flags) == "enum" ? flags : Type(flags).Attribute("requires")?.Value ?? Type(flags).Attribute("bitvalues")?.Value;
-    /// <summary>The type that holds bits together: VkAccessFlags2 for VkAccessFlagBits2.</summary>
+    /// <summary>Returns the bitmask wrapper type for a flag-bits enum (for example <c>VkAccessFlags2</c>).</summary>
     public string Flags(string bits) => types.Where(t => t.Value.Attribute("alias") is null && (t.Value.Attribute("requires")?.Value == bits || t.Value.Attribute("bitvalues")?.Value == bits)).Select(t => t.Key).Single();
     public bool IsBits(string name) => Category(name) == "bitmask" || (Category(name) == "enum" && types.Values.Any(t => t.Attribute("category")?.Value == "bitmask" && (t.Attribute("requires")?.Value == name || t.Attribute("bitvalues")?.Value == name)));
     public bool IsWide(string flags) => Bits(flags) is { } bits && wide.Contains(bits) || Type(flags).Element("type")?.Value == "VkFlags64";
@@ -165,13 +164,13 @@ public sealed partial class Registry {
 
     public IReadOnlyList<Declared> Members(string name) {
         var t = Type(name);
-        return t.Attribute("category")?.Value is "struct" or "union" ? [.. t.Elements("member").Where(Ours).Select(Declare)] : throw new BindingFailure($"{name} is no structure");
+        return t.Attribute("category")?.Value is "struct" or "union" ? [.. t.Elements("member").Where(Ours).Select(Declare)] : throw new BindingFailure($"Expected a Vulkan struct or union, found `{name}`");
     }
 
-    /// <summary>A command's parameters, and the type it gives.</summary>
+    /// <summary>Returns the return type and parsed parameters for Vulkan command <paramref name="name"/>.</summary>
     public (string Result, IReadOnlyList<Declared> Parameters) Command(string name) {
         if (!commands.TryGetValue(name, out var c)) {
-            throw new BindingFailure($"the registry has no command {name}");
+            throw new BindingFailure($"Unknown Vulkan command `{name}`");
         }
         return c.Attribute("alias")?.Value is { } a ? Command(a) : (c.Element("proto")!.Element("type")!.Value, [.. c.Elements("param").Where(Ours).Select(Declare)]);
     }
@@ -183,13 +182,13 @@ public sealed partial class Registry {
         var type = e.Element("type")!;
         var between = string.Concat(type.NodesAfterSelf().TakeWhile(n => n != name).OfType<XText>().Select(x => x.Value));
         if (after.Length != 0 && Bracket().Match(after).Length != after.Length) {
-            throw new BindingFailure($"{e.Parent!.Attribute("name")?.Value}.{name.Value} has an unsupported bit field or array declarator '{after}'");
+            throw new BindingFailure($"{e.Parent!.Attribute("name")?.Value}.{name.Value} has unsupported declarator `{after}`");
         }
         int? count = Bracket().Match(after) is { Success: true } m ? (int)(char.IsDigit(m.Groups[1].Value[0]) ? Number(m.Groups[1].Value) : Constant(m.Groups[1].Value).Number) : null;
         return new(name.Value, type.Value, between.Count(c => c == '*'), string.Concat(type.NodesBeforeSelf().OfType<XText>().Select(x => x.Value)).Contains("const", StringComparison.Ordinal), count, e.Attribute("len")?.Value, e.Attribute("values")?.Value);
     }
 
-    /// <summary>The size and alignment C gives a type on a 64-bit machine.</summary>
+    /// <summary>Returns the 64-bit C byte size and alignment of <paramref name="type"/>.</summary>
     public (int Size, int Align) Layout(string type) {
         if (Scalars.TryGetValue(type, out var known)) {
             return (known, known);
@@ -209,7 +208,7 @@ public sealed partial class Registry {
                 }
                 return ((size + align - 1) / align * align, align);
             }
-            case var other: throw new BindingFailure($"{type} is of category {other}, which has no layout");
+            case var other: throw new BindingFailure($"Cannot compute the layout of `{type}` in Vulkan category `{other}`");
         }
     }
 

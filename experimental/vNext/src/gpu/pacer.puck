@@ -1,73 +1,73 @@
-/// When each frame starts (spec/frame.md §6), from times alone on the clock that the host gives: when the display last
-/// refreshed, and when a wait for a present came back. The frame thread runs all of it and writes every field.
+/// Computes frame start times (`spec/frame.md` §6) on the host monotonic clock (ns) using display refresh timestamps
+/// and present-wait completions. Owned and written exclusively by the frame thread.
 raw module Pacer
 
-/// The longest that the frame thread waits for one thing: 100 ms.
+/// Maximum wait timeout for a single frame operation (100 ms, in ns).
 export const timeout: u64 = 100000000
-/// How late a wait of the host ends at most: 1 ms.
+/// Upper bound on host wait wake-up lateness (1 ms, in ns).
 export const wait_slack: u64 = 1000000
-const late_step: u64 = 1000000                // how much longer the lead is after a frame that came too late for its refresh
-const behind_panel: u64 = 300000              // how far over the shortest cycle a variable display's frames start
-const epoch: u64 = 64                         // the presents whose least lag counts as lately
-const doubts: u32 = 3                         // how many returns in a row must come late before one is believed
+const late_step: u64 = 1000000                // Lead increment (ns) after a missed refresh.
+const behind_panel: u64 = 300000              // Margin (ns) added to minimum cycle on variable-refresh displays.
+const epoch: u64 = 64                         // Number of presents per minimum-lag window.
+const doubts: u32 = 3                         // Consecutive late completions required before adjusting lead.
 
-/// The display's last refresh and its cycle, as the platform says them.
+/// Last observed display refresh and cycle interval reported by the platform (monotonic ns).
 export struct Refresh {
-  at: u64                // when it last refreshed
-  cycle: u64             // ns between refreshes, the shortest where they vary; 0 when the system does not say, and then nothing here counts
-  varies: u64            // whether they vary, 0 or 1
+  at: u64                // Timestamp of the last refresh, ns.
+  cycle: u64             // Refresh period (ns), or shortest period for VRR; 0 if unreported, then nothing is paced.
+  varies: u64            // 1 for variable-refresh displays, 0 for fixed-rate.
 }
 
-/// What one present cost the frame thread, part by part.
+/// Per-stage timing breakdown (ns) for a single presented frame.
 export struct Record {
-  id: u64                // the present's
-  began: u64             // when its frame began
-  slot: u32              // ns: waiting for the frame slot's fence,
-  acquire: u32           // in acquire,
-  record: u32            // from there to present (recording, and the caller's own),
-  submit: u32            // ending the commands and submitting,
-  present: u32           // in the call that presents,
-  wait: u32              // in the wait for an earlier present,
-  release: u32           // releasing swapchains,
-  handover: u32          // and in the swapchain's handover
-  waited: i32            // that wait's result, 0 when the present took effect
-  gate: u32              // ns: waiting for a destroyed swapchain
-  start: u64             // when it was to start, the moment it was drawn for
-  holds: u64             // the refresh it is believed to be seen at, 0 where none is known
-  refresh: u64           // the display's last refresh when its start was chosen
-  world: u64             // the world's time it showed, in 1/65536ths of a tick, 0 with no slot
-  between: u64           // ns: outside begin_frame to present since the last one: the wait for its start, and the caller's own
-  lost: u64              // ns: in tries since then that had no image to draw
-  tries: u32             // how many of them
-  moved: bool            // whether holds is no longer the refresh it aimed at
-  presented: u64         // when it had been presented
+  id: u64                // Present ID.
+  began: u64             // Frame start timestamp, ns.
+  slot: u32              // Wait for frame-slot fence, ns.
+  acquire: u32           // Image acquire duration, ns.
+  record: u32            // Command recording duration (including caller work), ns.
+  submit: u32            // Command buffer end and queue submit, ns.
+  present: u32           // Queue present call duration, ns.
+  wait: u32              // Wait for earlier present completion, ns.
+  release: u32           // Swapchain retirement release check, ns.
+  handover: u32          // Swapchain worker handover duration, ns.
+  waited: i32            // Present-wait VkResult (0 when completed).
+  gate: u32              // Wait for swapchain destruction gate, ns.
+  start: u64             // Target frame start timestamp, ns.
+  holds: u64             // Predicted display refresh timestamp (ns), or 0 if unknown.
+  refresh: u64           // Display refresh timestamp observed when choosing start, ns.
+  world: u64             // World time sampled in 1/65,536-tick units, or 0 without a slot.
+  between: u64           // Time outside begin_frame..present since the prior present, ns.
+  lost: u64              // Time spent in failed acquire attempts since the prior present, ns.
+  tries: u32             // Failed acquire attempt count since the prior present.
+  moved: bool            // True if holds was shifted past its originally targeted refresh.
+  presented: u64         // Timestamp when present returned, ns.
 }
 
-/// What is known of the display and of the last 64 presents.
+/// Display refresh state and ring buffer of the last 64 present records.
 export struct Block {
   display: Refresh
-  presented: u64         // the last present's id
-  first: u64             // the first id of the swapchain presented to
-  seen: u64              // the newest present known to have taken effect,
-  asked: u64             // and when the one after it was last found not to have
-  start: u64             // when the next frame is to start,
-  holds: u64             // and the refresh it is believed to be seen at,
-  moved: bool            // whether that is not the one it aims at
-  lead: u64              // how long before a refresh a frame starts
-  least: u64             // the least lag from a refresh to the return that says a present was seen there, of the last epoch,
-  lately: u64            // and of this one; both plus 1, 0 with none
-  doubted: u32           // how many of the last returns in a row came late,
-  doubt: u64             // and the least number of refreshes any of them did
-  left: u64              // when the last frame or try ended, 0 before the first
-  between: u64           // since the last present, what its record's between, lost and tries will say
-  lost: u64
-  tries: u32
-  quiet: u32             // always 0: what the frame thread sleeps on
-  waits: bool            // whether it can be waited for that a present takes effect; set at open
-  records: [Record; 64]  // present n's at n mod 64
+  presented: u64         // Latest assigned present ID.
+  first: u64             // First present ID on the active swapchain.
+  seen: u64              // Highest present ID whose present wait completed.
+  asked: u64             // Timestamp when seen + 1 was last polled incomplete, ns.
+  start: u64             // Scheduled start timestamp for the next frame, ns.
+  holds: u64             // Predicted refresh timestamp for the next frame, ns.
+  moved: bool            // True if holds shifted past its original target refresh.
+  lead: u64              // Lead time before a target refresh to begin rendering, ns.
+  least: u64             // Minimum observed refresh-to-completion lag (+1 ns, 0 if none) in prior epoch.
+  lately: u64            // Minimum observed lag (+1 ns, 0 if none) in current epoch.
+  doubted: u32           // Consecutive late present-wait completions observed.
+  doubt: u64             // Minimum refresh slip count across those late completions.
+  left: u64              // Timestamp when the previous frame or retry ended, ns (0 initially).
+  between: u64           // Accumulated idle/caller time since the prior present, ns.
+  lost: u64              // Accumulated failed acquire time since the prior present, ns.
+  tries: u32             // Failed acquire attempts since the prior present.
+  quiet: u32             // Always 0; futex word used for pacing sleeps.
+  waits: bool            // True when present-wait2 is supported (set at open).
+  records: [Record; 64]  // Ring buffer indexed by present ID mod 64.
 }
 
-/// Says that frames go to another swapchain from here on.
+/// Resets pacing and lag-tracking state when switching to a new swapchain.
 export fn switch_to(p: &Block) {
   p.first = wrap(p.presented + 1)
   p.seen = p.presented
@@ -77,9 +77,9 @@ export fn switch_to(p: &Block) {
   p.lately = 0
 }
 
-// ---- the records
+// Frame record lifecycle.
 
-/// Begins a frame's record.
+/// Initializes the timing record for the upcoming frame at timestamp `began` (ns).
 export fn begin_record(p: &Block, began: u64) {
   if p.left != 0 { p.between = wrap(p.between + sat(began - p.left)) }
   let r = wrap(p.presented + 1) & 63
@@ -95,14 +95,14 @@ export fn begin_record(p: &Block, began: u64) {
   p.records[r].refresh = p.display.at
 }
 
-/// Says that the frame had no image to draw to.
+/// Accumulates elapsed time for a frame attempt that obtained no swapchain image.
 export fn no_image(p: &Block, began: u64, now: u64) {
   p.left = now
   p.lost = wrap(p.lost + sat(now - began))
   p.tries = wrap(p.tries + 1)
 }
 
-/// Ends the record of a frame that was presented, once its waits are over.
+/// Finalizes pacing accumulators after a presented frame finishes waiting at timestamp `now` (ns).
 export fn end_record(p: &Block, now: u64) {
   p.left = now
   p.between = 0
@@ -110,14 +110,14 @@ export fn end_record(p: &Block, now: u64) {
   p.tries = 0
 }
 
-// ---- the next start
+// Next-frame scheduling.
 
-/// The next frame's start: a lead before the first refresh that it can still make and that no earlier present holds.
-// On a variable display, a little over the shortest cycle after the last. At once where the system says nothing of the display: the present
-// waited for then paces (waits_for). However wrong what it was told, a frame waits two cycles and no longer.
+/// Returns the target start timestamp (ns) for the next frame, placed `Block.lead` before the earliest unclaimed
+/// refresh. On variable-refresh displays, targets `Refresh.cycle` + `behind_panel` after the previous start. Returns
+/// `now` when the refresh cycle is unknown. Clamps total wait to at most two refresh cycles.
 export fn next_start(p: &Block, now: u64) -> u64 {
   let cycle = p.display.cycle
-  // what it follows: the last present, or a try since that got no image, whose start is not given again
+  // Anchor to the last failed retry when tries != 0 so start timestamps advance past skipped attempts.
   let start = if p.tries != 0 then p.start else p.records[p.presented & 63].start
   let holds = if p.tries != 0 then p.holds else p.records[p.presented & 63].holds
   p.start = now
@@ -128,18 +128,18 @@ export fn next_start(p: &Block, now: u64) -> u64 {
     p.start = max(now, min(wrap(start + cycle + behind_panel), wrap(now + 2 * cycle)))
     return p.start
   }
-  // Half a cycle, and more after each frame that came too late for its refresh. What was added halves in 47 s at 60 Hz, so frames that need
-  // more than half a cycle still miss one now and then: the GPU's own time (two timestamps in a frame's commands) belongs here as the least lead.
+  // Start at half a cycle and grow after missed refreshes. Excess lead halves every ~47 s at 60 Hz, so frames needing
+  // over half a cycle occasionally slip until GPU timestamps supply a floor.
   p.lead = min(max(p.lead, cycle / 2), cycle)
   let made = wrap(now + p.lead)
   let next = refresh_after(refreshed = p.display.at, cycle = cycle, at = made)
-  // No more than one further: a queue is two presents at most (waits_for), and what is believed may be wrong.
+  // Advance at most one refresh ahead (queue depth is bounded to two presents by waits_for).
   p.holds = if wrap(holds + cycle / 2) > next then wrap(next + cycle) else next
   p.start = wrap(p.holds - p.lead)
   return p.start
 }
 
-// The first refresh at or after a time, of a display that refreshed then and each cycle since or before.
+// Returns the first refresh timestamp >= at for a periodic display anchored at refreshed.
 fn refresh_after(refreshed: u64, cycle: u64, at: u64) -> u64 {
   if cycle == 0 { return at }
   return wrap(at + (cycle - 1 - wrap(at - refreshed + cycle - 1) % cycle))
@@ -151,8 +151,8 @@ example {
   refresh_after(refreshed = 1000, cycle = 100, at = 1001) == 1100
 }
 
-/// Takes in what a wait for the present after the newest seen said: that it had taken effect by `now`, or had not.
-// One that had already when it was asked did so since it was last found not to have, or was presented.
+/// Updates completion tracking after polling present `id` from `from` to `now` (ns). Immediate completions are
+/// attributed to the interval since the previous incomplete poll or present call.
 export fn waited(p: &Block, id: u64, from: u64, now: u64, done: bool) {
   if not done {
     p.asked = now
@@ -164,10 +164,9 @@ export fn waited(p: &Block, id: u64, from: u64, now: u64, done: bool) {
   p.asked = 0
 }
 
-// Present id took effect. One that did before the refresh it is for was handed over and not seen: KWin's XWayland says
-// that for some frames on end, DWM did for all of them on an RTX 2060, and nothing follows from it. How long after its
-// refresh another comes is the system's own (KWin: 10.7 ms of 16.7), so it is judged by the least lag seen lately: one
-// later by cycles, from two thirds of one, seems seen that many refreshes after the one it was believed to hold.
+// Ignore completions reported before the target refresh: KWin XWayland reports this intermittently and DWM did so on
+// every frame on an RTX 2060. Reporting lag varies by compositor (KWin: 10.7 ms of 16.7 ms), so judge slips relative
+// to the recent minimum; deviations of 2/3 cycle or more count as slipped refreshes.
 fn took_effect(p: &Block, id: u64, since: u64, at: u64) {
   let cycle = p.display.cycle
   let r = id & 63
@@ -179,12 +178,12 @@ fn took_effect(p: &Block, id: u64, since: u64, at: u64) {
     return
   }
   let lag = wrap(at - p.records[r].holds + 1)
-  // one whose belief was moved already says nothing of the lag
+  // Ignore records whose predicted refresh was already adjusted.
   if not p.records[r].moved {
     p.lately = if p.lately == 0 then lag else min(p.lately, lag)
     p.least = if p.least == 0 then lag else min(p.least, lag)
   }
-  // One late return may be the compositor's own. A frame that was late leaves those behind it late too, until it is made up for.
+  // Require doubts consecutive late completions to ignore compositor jitter.
   let seems = if p.least == 0 then 0 else wrap(sat(lag - wrap(p.least + wrap(at - since))) + cycle / 3) / max(cycle, 1)
   p.doubted = if seems == 0 then 0 else wrap(p.doubted + 1)
   p.doubt = if p.doubted <= 1 then seems else min(p.doubt, seems)
@@ -201,7 +200,7 @@ fn took_effect(p: &Block, id: u64, since: u64, at: u64) {
         move(r = &p.records[after & 63], holds = held)
       }
     }
-    // and the one that waits for its start is seen a refresh later than it aims at
+    // Shift the queued next frame's predicted refresh as well.
     if wrap(p.records[p.presented & 63].holds + cycle / 2) > p.holds {
       p.holds = wrap(p.holds + cycle)
       p.moved = true
@@ -214,7 +213,7 @@ fn move(r: &Record, holds: u64) {
   r.moved = true
 }
 
-/// Says that a frame was presented as `id`, `now`: no refresh before that shows it.
+/// Records present `id` submitted at `now` (ns), adjusting lead and predicted refresh if it missed its target.
 export fn presented(p: &Block, id: u64, now: u64) {
   p.presented = id
   p.records[id & 63].presented = now
@@ -233,9 +232,10 @@ export fn presented(p: &Block, id: u64, now: u64) {
   }
 }
 
-/// The present to wait for after the last one, which bounds the queue; 0 for none.
-// A swapchain's first four are waited for themselves, so that the queue is empty and a lag seen that is no late frame's; then the one two
-// before it, and as many more as the lag has cycles, or the one before it where that wait is all that paces.
+/// Returns the earlier present ID to wait on to bound the queue, or `0` if no wait is required. The first four presents
+/// of a swapchain are waited for themselves, so the queue is empty and the lag observed is not that of a late frame.
+/// After that it is the present 2 before the last plus the lag in whole cycles (at most 4), or the one before the last
+/// when the display cycle is unknown.
 export fn waits_for(p: &Block) -> u64 {
   let back: u64 = if p.presented < wrap(p.first + 4) then 0
       else if p.display.cycle == 0 then 1
@@ -244,7 +244,7 @@ export fn waits_for(p: &Block) -> u64 {
   return if p.waits and id >= p.first then id else 0
 }
 
-/// Sleeps until a frame's start.
+/// Sleeps until `wait_slack` before timestamp `at` (ns) using the host wait primitive.
 export fn sleep(host: Host, p: &Block, at: u64) {
   for i in 0..4 {
     let left = sat(at - host.now_ns())

@@ -58,7 +58,7 @@ public sealed record Draw(Expr At) : Expr(Ty.U32) { public override bool Eager =
 public sealed record Operate(Ty Type, Arith Op, Mode Mode, Expr A, Expr B) : Expr(Type) {
     public override bool Eager => A.Eager && B.Eager && Op is not (Arith.Div or Arith.Rem)
         && !(Type.Pir is { IsFixed: true } && Op is Arith.Add or Arith.Sub or Arith.Mul)
-        && !(Type.Pir is { IsInt: true } && Mode != Mode.Wrap && Op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl or Arith.Shr);
+        && !(Type.Pir is { IsInt: true } && Mode != Mode.Wrap && (Op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl || Op == Arith.Shr && B is not Literal));  // a shift right by a number that is written is defined for all
 }
 public sealed record Apply(Ty Type, UnaryOp Op, Expr A) : Expr(Type) { public override bool Eager => A.Eager && Op != UnaryOp.Sqrt && !(Op == UnaryOp.Abs && Type.Pir is { IsInt: true }); }
 public sealed record Comparison(Cmp Op, Expr A, Expr B) : Expr(Ty.Bool) { public override bool Eager => A.Eager && B.Eager; }
@@ -168,7 +168,17 @@ public abstract record Statement {
 /// <summary>A <c>var</c> without a first value: it holds zeros, which definite assignment keeps anyone from reading.</summary>
 public sealed record Declare(Variable Variable) : Statement;
 public sealed record Store(Place Place, Expr Value) : Statement;
-public sealed record Branch(Expr Condition, Seq<Statement> Then, Seq<Statement> Else) : Statement;
+public sealed record Branch(Expr Condition, Seq<Statement> Then, Seq<Statement> Else) : Statement {
+    /// <summary>The program chooses here by its data, so that the processor may guess the way wrong; where a check fails or a value is missing, it learns the answer.</summary>
+    public bool Guessed { get; init; }
+    /// <summary>Whether a condition goes either way by the data: an order does, and so do single bits. That two numbers are equal is seldom so.</summary>
+    public static bool ByData(Expr condition) => condition switch {
+        Comparison { Op: Cmp.Eq or Cmp.Ne } c => c.A is Operate { Op: Arith.And or Arith.Rem } || c.B is Operate { Op: Arith.And or Arith.Rem },
+        Logic l => ByData(l.A) || ByData(l.B),
+        Apply { Op: UnaryOp.Not } n => ByData(n.A),
+        _ => true,
+    };
+}
 /// <summary>From <see cref="First"/> while below <see cref="Last"/>, which is at most <see cref="Bound"/> times: proved, or asked before it.</summary>
 public sealed record Count(Variable Counter, Expr First, Expr Last, long Bound, Seq<Statement> Body, bool Inclusive = false) : Statement;
 /// <summary>While its condition holds, which is at most <see cref="Bound"/> times, as its body sees to; 0 where nothing bounds it.</summary>
@@ -237,8 +247,8 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public (Span Span, string Type)? OutsideGpu { get; set; }
     /// <summary>What follows the name of a function's sentence for every input, and of its example.</summary>
     public const string Every = Made + "every", Example = Made + "example";
-    /// <summary>A name as a message has it: what nobody wrote is not shown.</summary>
-    public static string Said(string name) => name.Split(Made[0]) is [.., "example" or "every"] ? "an example" : $"'{name.Split(Made[0])[0]}'";
+    /// <summary>Quotes the source name without generated suffixes. Examples and <c>every</c> blocks have no source name.</summary>
+    public static string Said(string name) => name.Split(Made[0]) is [.., "example" or "every"] ? "an example" : $"`{name.Split(Made[0])[0]}`";
     /// <summary>What the lets of an <c>every</c> are, in the order in which its report has them.</summary>
     public List<Variable> Lets { get; } = [];
     public List<(FunctionSymbol Callee, Span Span)> Calls { get; } = [];

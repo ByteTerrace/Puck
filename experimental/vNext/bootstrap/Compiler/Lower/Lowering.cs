@@ -369,10 +369,25 @@ public sealed partial class Lowering {
 
         public void Run(Seq<Statement> list) => Run(list, 0);
 
+        /// <summary>
+        /// What statements give that only give one of several values, as a choice. Of numbers that is made without a jump, which would go by data.
+        /// A bool, or what may be none, stays with its jumps: the caller asks it by one of its own, and then the early way out is the shorter.
+        /// </summary>
+        static Expr? Given(Seq<Statement> list, int from) => list[from] switch {
+            Leave { Value: { } last } when from == list.Count - 1 => last,
+            Branch { Then: [Leave { Value: { } one }], Else: [] } b when from + 1 < list.Count && Given(list, from + 1) is { } other => new Choose(one.Type, b.Condition, one, other),
+            _ => null,
+        };
+
         void Run(Seq<Statement> list, int from) {
             for (var i = from; i < list.Count; i++) {
                 var outside = at;
                 at = list[i].Start > 0 ? list[i].Start : at;
+                if (list[i] is Branch && Given(list, i) is Choose { Type.Held: { IsInt: true } or { IsFixed: true } } chosen && Early(chosen.A) && Early(chosen.B)) {
+                    Statement(new Leave(chosen));
+                    at = outside;
+                    return;
+                }
                 Statement(list[i]);
                 at = outside;
                 if (i + 1 < list.Count && MayLeave(list[i])) {
@@ -385,7 +400,7 @@ public sealed partial class Lowering {
         }
 
         /// <summary>An if: both arms give the merged variables' values, which become its results.</summary>
-        void Either(Value condition, List<Variable> merged, Action then, Action otherwise) {
+        void Either(Value condition, List<Variable> merged, Action then, Action otherwise, Answers answers = default) {
             var before = now;
             Region Arm(Action body) {
                 now = new Dictionary<Variable, Value[]>(before);
@@ -399,7 +414,7 @@ public sealed partial class Lowering {
             var b = Arm(otherwise);
             now = before;
             var results = merged.Select(v => now[v].Select(x => new Value(Fresh(v.Name), x.Type)).ToArray()).ToList();
-            Add(new If(results.SelectMany(r => r).ToArray(), condition, a, results.Count == 0 && b.Body.Count == 1 ? null : b));
+            Add(new If(results.SelectMany(r => r).ToArray(), condition, a, results.Count == 0 && b.Body.Count == 1 ? null : b) { Answers = answers });
             for (var i = 0; i < merged.Count; i++) {
                 now[merged[i]] = results[i];
             }
@@ -415,7 +430,7 @@ public sealed partial class Lowering {
                     break;
                 case Branch b: {
                     var condition = One(b.Condition);
-                    Either(condition, Merged(b.Then.Concat(b.Else)), () => Run(b.Then), () => Run(b.Else));
+                    Either(condition, Merged(b.Then.Concat(b.Else)), () => Run(b.Then), () => Run(b.Else), b.Guessed ? Answers.Guessed : default);
                     break;
                 }
                 case Count c:
@@ -590,7 +605,7 @@ public sealed partial class Lowering {
 
         /// <summary>Whether it can be made at any time: a sum too that is proved only where its condition holds, since before that it wraps.</summary>
         static bool Ready(Expr e) => e.Eager || e switch {
-            Operate { Op: Arith.Add or Arith.Sub, Mode: Mode.Proved, Type.Pir.IsInt: true } o => Ready(o.A) && Ready(o.B),
+            Operate { Op: Arith.Add or Arith.Sub or Arith.Min or Arith.Max, Mode: Mode.Proved, Type.Pir.IsInt: true } o => Ready(o.A) && Ready(o.B),
             Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, Type.Pir.IsInt: true, A.Type.Pir.IsInt: true } c => Ready(c.A),
             Comparison c => Ready(c.A) && Ready(c.B),
             Choose c => Ready(c.Condition) && Ready(c.A) && Ready(c.B),
@@ -733,7 +748,7 @@ public sealed partial class Lowering {
                         var (a, b) = (Sooner(c.A), Sooner(c.B));
                         return [.. a.Zip(b, (x, y) => Emit(v => new Pir.Select(v, condition, x, y), "t", x.Type))];
                     }
-                    return Chosen(condition, c.Type, () => Eval(c.A), () => Eval(c.B));
+                    return Chosen(condition, c.Type, () => Eval(c.A), () => Eval(c.B), Branch.ByData(c.Condition) ? Answers.Guessed : default);
                 }
                 case Limit l: {
                     var (x, lo, hi) = (One(l.X), One(l.Low), One(l.High));
@@ -1138,10 +1153,10 @@ public sealed partial class Lowering {
 
         Value Lane(Value v, int lane) => Emit(x => new Extract(x, v, lane), "t", v.Type.Element);
 
-        Value[] Chosen(Value condition, Ty type, Func<Value[]> a, Func<Value[]> b) {
+        Value[] Chosen(Value condition, Ty type, Func<Value[]> a, Func<Value[]> b, Answers answers = default) {
             var chosen = new Variable("t", type, VariableKind.Local, default);
             now[chosen] = Zeros(type);
-            Either(condition, [chosen], () => now[chosen] = a(), () => now[chosen] = b());
+            Either(condition, [chosen], () => now[chosen] = a(), () => now[chosen] = b(), answers);
             var values = now[chosen];
             now.Remove(chosen);
             return values;

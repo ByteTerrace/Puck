@@ -3,8 +3,10 @@ using Puck.Formats;
 
 namespace Puck.Crypto;
 
-/// <summary>ECDSA P-384 with SHA-384 (FIPS 186-5) through .NET's platform provider.
-/// Private files contain one 48-byte big-endian scalar. Public bytes follow spec/release.md.</summary>
+/// <summary>
+/// Implements ECDSA P-384 with SHA-384 (FIPS 186-5) using .NET's platform cryptographic provider.
+/// </summary>
+/// <remarks>Private keys are 48-byte big-endian scalars; public keys use uncompressed SEC1 encoding (97 bytes).</remarks>
 public static class EcdsaP384 {
     const DSASignatureFormat Format = DSASignatureFormat.IeeeP1363FixedFieldConcatenation;
 
@@ -13,7 +15,7 @@ public static class EcdsaP384 {
         return key.ExportParameters(true).D!;
     }
 
-    /// <summary>The public test root (spec/release.md, Vectors): its secret is SHA-384(tag("puck.test.root.ecdsa")).</summary>
+    /// <summary>Gets the public test root key derived from <c>SHA-384(tag("puck.test.root.ecdsa"))</c>.</summary>
     public static byte[] TestRoot { get; } = PublicKey(SHA384.HashData(Hash.Tag("puck.test.root.ecdsa")));
 
     public static byte[] PublicKey(ReadOnlySpan<byte> secret) {
@@ -29,7 +31,7 @@ public static class EcdsaP384 {
         return signature;
     }
 
-    /// <summary>Checks encoding before invoking the provider. Use the input record's refusal family for §4 and §6.</summary>
+    /// <summary>Validates signature encoding before calling the provider, using <c>INP*</c> codes when <paramref name="inputRecord"/> is <see langword="true"/>.</summary>
     public static bool Verify(ReadOnlySpan<byte> point, ReadOnlySpan<byte> message, ReadOnlySpan<byte> signature, bool inputRecord = false) {
         if (inputRecord) {
             P384Signature.CheckInput(signature);
@@ -42,7 +44,7 @@ public static class EcdsaP384 {
 
     static ECDsa Import(ReadOnlySpan<byte> secret) {
         if (secret.Length != P384Signature.ScalarSize) {
-            throw new ArgumentException("a P-384 secret is 48 bytes");
+            throw new ArgumentException("Expected a 48-byte P-384 private key");
         }
         return ECDsa.Create(new ECParameters { Curve = ECCurve.NamedCurves.nistP384, D = secret.ToArray() });
     }

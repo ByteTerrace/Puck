@@ -5,16 +5,15 @@ Floats stay outside simulation and state hashes. See [GPU precision](pir.md#6-lo
 
 ## 1. Notation
 
-- `raw(x)` is the stored two's-complement integer; `value(x) = raw(x) / S` with `S = 2^62` for `unit64` and `2^16` for `fixed64` and `fixed32`.
+- `raw(x)` is the stored two's-complement integer. Use `value(x) = raw(x) / S` with `S = 2^62` for `unit64` and `2^16` for `fixed64` and `fixed32`.
 - `RNE(n / d)` rounds the exact quotient to the nearest integer. For negative divisors negate both operands first.
   Ties go to the even integer (`RNE(-7 / 2) = -4`, `RNE(-5 / 2) = -2`).
 - `S_k(n)` saturates to `[-2^k + 1, 2^k - 1]` for the metre types. `unit64` includes the additional negative endpoint.
 
-Range endpoints are constants in the lane type. Subtract one raw step from an
-exclusive upper end, which may itself be one step past the maximum (`u8 in 0..256`).
-Check stored lanes after rounding and saturation. For `a: fixed64 in 0..10`,
-`a * 0.25 + 7.5` can round to 10. A [destination clamp](lang.md#built-ins)
-uses stored endpoints, so clamping before or after rounding once agrees.
+For [declared ranges](lang.md#ranges), subtract one raw step from an exclusive
+upper end, which may exceed the lane maximum by one step (`u8 in 0..256`).
+Check stored lanes after rounding and saturation. A [destination clamp](lang.md#built-ins)
+uses stored endpoints. Clamping before or after one rounding gives the same result.
 
 ## 2. Fixed point
 
@@ -27,18 +26,18 @@ uses stored endpoints, so clamping before or after rounding once agrees.
 ### Fixed formulas
 
 Each lane stays exact through sums, products, negation, `abs`, `min`,
-`max`, `clamp`, either arm of `if` and division by a constant.
+`max`, `clamp`, either branch of `if` and division by a constant.
 Decimal literals allow nine fractional digits. Intermediates including
 rounding must fit 192 bits at the finest shared step, using the largest
 magnitude the ranges permit, and the number 1 too for `floor` and `round`
 (`R016`).
 
-A whole number beside a fixed one, in `+ - * /`, `min`, `max`, the ends of `clamp` and a comparison, is
-the number that it is: `speed * i`, `rise / steps` and `x < count` convert and round nothing.
-Its range has to lie within ±(2^47 - 1), as that of everything up to 32 bits does.
-A part made of whole numbers alone keeps their rules, so its quotient has to be converted (`T001`).
+In `+ - * /`, `min`, `max`, comparisons and the limits of `clamp`, an integer
+operand in a fixed-point formula contributes its exact value. Its range
+must fit within ±(2^47 − 1). Integer subexpressions follow [§3](#3-integers).
+See [implicit conversions](lang.md#types-and-literals).
 
-Round at names (including constants), fields (including extracted lanes),
+Round at names (including constants), state fields, members, extracted lanes,
 arguments, results and indices. Apply RNE, then saturate. A `unit64`
 `wrap` keeps the low 64 bits instead.
 
@@ -68,7 +67,7 @@ by `unit64` is forbidden. Use k = 31 for `fixed32`,
 | `mul a b` | `S_k(RNE(raw a × raw b / S))` |
 | `div a b` | `S_k(RNE(raw a × S / raw b))`; `b = 0` is refused (`FIX02`) |
 | `unit64 × fixed64` in either order | `fixed64` with raw `S_63(RNE(raw a × raw b / 2^62))` |
-| `wrap(a + b)`, `wrap(a - b)` on `unit64` | Keep the low 64 bits of the raw sum or difference. Crossing ±2 changes the value by four whole turns. |
+| `wrap(a + b)`, `wrap(a - b)` on `unit64` | Keep the low 64 bits of the raw sum or difference. Crossing ±2 changes the value by four turns. |
 | `min a b`, `max a b` | the smaller, the larger |
 | `clamp x lo hi` | `min(max(x, lo), hi)`; `lo > hi` is refused (`FIX04`) |
 | `eq lt le gt ge ne` | scalar comparison of raw values, a `bool` |
@@ -126,10 +125,14 @@ Use [unit normalization](#vectors) before passing arbitrary quaternions to
 ## 3. Integers
 
 Signed and unsigned integers have width w of 8, 16, 32, 64 or 128 bits.
-In a comparison, an index or an end of a slice `+ - * / % >> &` give the exact result, in up to
-128 bits. Elsewhere, for `add`, `sub` and `mul`, plain requires proof of an exact result
-in `[MIN, MAX]` (`FIX06`), `wrap` reduces modulo 2^w and `sat` clamps
-to `[MIN, MAX]`.
+In comparisons, indices and slice endpoints, `+ - * / % >> &` accept mixed
+integer types and compute exactly in up to 128 bits. Shaders must prove
+each intermediate fits its type. See [checked arithmetic](lang.md#failure)
+for expressions before `else`.
+
+Ordinary `add`, `sub` and `mul` require proof that the exact result fits
+`[MIN, MAX]` (`FIX06`). `wrap` reduces modulo 2^w and `sat` saturates to
+`[MIN, MAX]`.
 
 | Operation | Result |
 |---|---|
@@ -162,7 +165,7 @@ r     = u32(old >> 59)
 next  = (x >> r) | (x << ((32 - r) & 31))    -- rotate on u32
 ```
 
-Seed the field once, at genesis or on addition by migration. Use the path in `layout.md` §5 and compute
+Seed each stream at genesis or when migration adds it. Use the [field path](layout.md#5-field-identity-and-lineage) in
 `d = SHA-256(tag("puck.stream.v1") ‖ world[32] ‖ str(instance key) ‖ str(field path))`, `initstate = u64le(d[0..8])`,
 `initseq = u64le(d[8..16])`:
 

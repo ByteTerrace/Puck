@@ -1,20 +1,19 @@
-/// The selector (`spec/release.md` §4): the one program that the system starts. It reads the install record, checks the
-/// launcher against its hash there, tries a staged one once with --trial, rolls it back unless it promoted itself, and
-/// otherwise runs the active one. A launcher that ends with 2 has staged a new one, so the record is read again. No
-/// step leaves the machine without a launcher that starts. Bare addresses, for paths and arguments go to the system.
+/// Release selector (`spec/release.md` §4): reads the install record, verifies the launcher digest, tries any staged
+/// trial once with --trial (rolling back unless promoted), and otherwise runs the active launcher. Exit code 2 means a
+/// new launcher was staged and the record is re-read. No step may leave the machine without a launcher that starts.
+/// Uses raw pointers for OS paths and argument buffers.
 ///
 ///     selector [<store> [<server>]]
 ///
-/// starts the game, from the selector's own folder and the record's server unless others are given (a shortcut carries
-/// none),
+/// Launches the game from the selector's directory and the record's server unless overridden.
 ///
 ///     selector install <store> <server> <channel> <digest>
 ///
-/// is the first install, from a launcher's digest that the player was given, and
+/// Performs an initial install from a pinned launcher digest.
 ///
 ///     selector setup <dir> <server> <channel> <digest>
 ///
-/// is a player's whole install: this selector put into a folder, then the first install there.
+/// Copies this selector into <dir>, then performs an initial install there.
 raw module Selector takes Bytes, Cas, Cpu, Gates, Http, Identities, Os, Records, Terminal
 import Os
 import Bytes
@@ -25,10 +24,10 @@ import Terminal
 import Texts
 import Views
 
-// The most bytes a program the selector places or fetches may have.
+// Maximum size in bytes of a program placed or fetched by the selector.
 const program_most: u64 = 268435456
 
-// A refusal of the store's, with what it noted.
+// Reports a store refusal and returns exit code 1.
 fn refused(text: [u8]) -> u32 {
   Terminal.say_failure(text = text, after = "\n")
   return 1
@@ -42,12 +41,12 @@ fn is_named(path: ptr, name: [u8; 32]) -> bool {
   return same
 }
 
-// Whether the stub of that name is where it starts from, its bytes its name. One that is missing or damaged (a disk, or a first install killed
-// before it placed it) is placed again from the store's object, which comes from the channel when it is missing or damaged itself.
+// Ensures the stub matching `name` exists on disk and hashes to `name`. If missing or corrupt, places it again from the
+// store's object, which is fetched from the channel if it is missing or corrupt itself.
 fn ready_stub(root: ptr, server: ptr, r: &Records.Record, name: [u8; 32]) -> bool {
   let path = Cas.stub_path(root = root, name = name, out = stack([u8; 1024]))
   if is_named(path = path, name = name) {
-    // Its bytes do not say that it may be executed: a copy of the store may have lost that, or a selector from before write_program left it so.
+    // Re-apply execute permission even when bytes match; a copy or older selector may have dropped it.
     let _ = Os.make_executable(path = path)
     return true
   }
@@ -63,23 +62,25 @@ fn ready_stub(root: ptr, server: ptr, r: &Records.Record, name: [u8; 32]) -> boo
   return true
 }
 
-// What a program is started with: its arguments, each with a zero behind it. A root has 512 bytes at most and an argument 1,023, so all fit.
+// Appends a NUL-terminated argument. Store roots are at most 512 bytes and arguments 1,023 bytes, so all fit.
 const zero: [u8; 1] = [0]
 fn put_argument(w: &Texts.Writer, text: ptr) {
   Texts.put(w = &w, text = Bytes.given(p = text))
   Texts.put(w = &w, text = zero)
 }
 
-// Runs a stub: run <store> [<server>] [--trial] --selected <its name>. Whether it started, and in code what it ended with.
-fn run_stub(root: ptr, server: ptr, trial: bool, name: [u8; 32], code: &[u32; 1]) -> bool {
-  let path = Cas.stub_path(root = root, name = name, out = stack([u8; 1024]))
+// Starts the stub `program` with: run <store> [<server>] [--trial] --selected <name>. Returns true if spawned, writing
+// its exit code to `code[0]`. `name` is the active stub of the install record, also if `program` runs in its place:
+// a stub that is given another name asks for a restart.
+fn run_stub(root: ptr, server: ptr, trial: bool, program: [u8; 32], name: [u8; 32], code: &[u32; 1]) -> bool {
+  let path = Cas.stub_path(root = root, name = program, out = stack([u8; 1024]))
   let w = stack(Texts.Writer)
   w.to = stack([u8; 2048])
   put_argument(w = &w, text = "run")
   put_argument(w = &w, text = root)
   if server != null { put_argument(w = &w, text = server) }
   if trial { put_argument(w = &w, text = "--trial") }
-  // A different selector may promote between this read and the child's own read.
+  // Guards against another selector promoting between this read and the child's own read.
   put_argument(w = &w, text = "--selected")
   Texts.put_hex(w = &w, bytes = name)
   Texts.put(w = &w, text = zero)
@@ -96,7 +97,7 @@ fn run_stub(root: ptr, server: ptr, trial: bool, name: [u8; 32], code: &[u32; 1]
     )
     return false
   }
-  // What was refused before it ran did not keep it from running, and what it refused it has told itself.
+  // Prior pre-launch refusals did not block execution; any stub refusal is reported by the stub itself.
   Terminal.forget()
   let ended = stack(Texts.Writer)
   ended.to = stack([u8; 64])
@@ -116,7 +117,7 @@ entry(start: ptr) -> u32 {
 }
 
 fn begin(start: ptr) -> u32 {
-  // No arguments: the store is the selector's own directory, and the stub takes the record's server.
+  // With no arguments, use the selector's own directory as the store and the record's server.
   if not Terminal.given(start = start, index = 1) {
     let own = stack([u8; 1024])
     if not own_directory(to = own) {
@@ -145,7 +146,7 @@ fn refuse_server() -> u32 {
   return 1
 }
 
-// alone: this program goes into the folder first, so that its copy there needs no argument from then on.
+// When `alone` is true, copies this selector into the target directory before installing.
 fn first_install(start: ptr, alone: bool) -> u32 {
   let root = stack([u8; 1024])
   let server = stack([u8; 1024])
@@ -181,7 +182,7 @@ fn usage() -> u32 {
   return 2
 }
 
-// Writes the folder this program is in to to, with a zero behind it.
+// Writes the directory containing this executable as a NUL-terminated path into `to`.
 fn own_directory(to: &[u8; 1024]) -> bool {
   let own = Os.own_path(to = &to) else { return false }
   for back in 1..length(own) bound 1024 {
@@ -196,7 +197,7 @@ fn own_directory(to: &[u8; 1024]) -> bool {
   return false
 }
 
-// Copies this program into the folder as selector(.exe).
+// Copies this executable into `dir` as selector (Linux) or selector.exe (Windows).
 fn place_self(dir: ptr) -> bool {
   let own = Os.own_path(to = stack([u8; 1024])) else {
     Terminal.say(text = "refused: the selector cannot find its own program\n")
@@ -219,20 +220,19 @@ fn place_self(dir: ptr) -> bool {
   return placed
 }
 
-// A refusal to change the record, and what follows: the active stub runs, for a record that cannot be written (a full disk, another
-// program that holds it) is no reason to run nothing. The trial stays as it is for a launch that can write.
+// Reports a record-update failure and falls back to the active stub without clearing the trial entry.
 fn kept_record() -> Next {
   Records.refuse_change(consequence = "; running the active stub\n")
   return .run_active
 }
 
-// What a trial leads to: read the record again and go on from it, run the active stub as the record stands, or end with the trial's code.
+// Outcome of a trial attempt: re-read the record, run the active stub, or exit with the trial's code.
 enum Next { again run_active ended }
 
-// A stub's exit code when another copy of the game runs every world it would have run (spec/release.md §4).
+// Stub exit code when another instance already owns every world it would run (spec/release.md §4).
 const no_world_free: u32 = 3
 
-// The record's trial: its launch when none of it has begun, else the end of it.
+// Runs the staged trial stub if attempts remain; otherwise clears and rolls back the trial.
 fn try_stub(root: ptr, server: ptr, r: &Records.Record, code: &[u32; 1]) -> Next {
   let staged = stack([u8; 32])
   staged = r.trial
@@ -242,13 +242,13 @@ fn try_stub(root: ptr, server: ptr, r: &Records.Record, code: &[u32; 1]) -> Next
       Terminal.say(text = "could not place the trial stub; running the active stub\n")
       return .run_active
     }
-    // Marked before it starts, so nothing can hold every launch: 1, and the stub makes it 2 as it begins. A 1 found here is a start that was
-    // cut short before that, so it starts once more, marked 2. A refusal to start gives the attempt back.
+    // Persist 1 before launch so a crash before startup still advances; the stub sets 2 on start. Finding 1 allows one
+    // retry marked 2. Failure to spawn preserves the attempt.
     r.attempts = if r.attempts == 0 then 1 else 2
     let marked = Records.replace(root = root, r = &r)
     if marked == .changed { return .again }
     if marked != .kept { return kept_record() }
-    let started = run_stub(root = root, server = server, trial = true, name = staged, code = &code)
+    let started = run_stub(root = root, server = server, trial = true, program = staged, name = staged, code = &code)
     let full = code[0] == no_world_free
     if not Records.read(root = root, to = &r) {
       code[0] = Records.refuse(root = root)
@@ -256,7 +256,7 @@ fn try_stub(root: ptr, server: ptr, r: &Records.Record, code: &[u32; 1]) -> Next
     }
     if r.active == staged { return if code[0] == 2 then .again else .ended }
     if r.trial != staged { return .again }
-    // A trial that never started, or found another copy of the game running every world, has run nothing: it keeps its one attempt.
+    // If spawning failed or every world was busy (`no_world_free`), the trial did not execute; keep its attempt.
     clear = started and not full
     if full {
       r.attempts = 0
@@ -274,8 +274,8 @@ fn try_stub(root: ptr, server: ptr, r: &Records.Record, code: &[u32; 1]) -> Next
   return .again
 }
 
-// try_stub, by one copy of the game at a time: <store>/trial, which the system lets go of when its holder ends, is held for as long as the
-// trial runs. The trial of another copy is neither made twice nor rolled back under it.
+// Runs `try_stub` while holding <store>/trial, an OS file lock released automatically on exit, so concurrent instances
+// neither double-run nor roll back another instance's trial.
 fn try_alone(root: ptr, server: ptr, r: &Records.Record, code: &[u32; 1]) -> Next {
   let lock = Cas.take_trial(root = root)
   if lock == 0 {
@@ -290,7 +290,7 @@ fn try_alone(root: ptr, server: ptr, r: &Records.Record, code: &[u32; 1]) -> Nex
   return next
 }
 
-// The launch loop: a trial once, then the active stub; a stub's exit 2 sends it round again.
+// Launch loop: runs any trial once, then the active stub; exit code 2 re-reads the record up to 16 rounds.
 fn launch(root: ptr, server: ptr) -> u32 {
   if not Terminal.enter(root = root, create = false, who = "the selector") { return 1 }
   let r = stack(Records.Record)
@@ -301,15 +301,17 @@ fn launch(root: ptr, server: ptr) -> u32 {
       code[0] = 1
       let next = try_alone(root = root, server = server, r = &r, code = &code)
       if next == .ended {
-        // A trial says nothing to the player, for another launcher may go on.
+        // A launcher on trial shows the player nothing, because another one may still run, so its end is reported here.
         if code[0] != 0 { Terminal.tell_end(code = code[0]) }
         return code[0]
       }
       if next == .again { continue }
     }
-    if not ready_stub(root = root, server = server, r = &r, name = r.active) {
-      let other = not Views.blank(of = r.previous)
-          and ready_stub(root = root, server = server, r = &r, name = r.previous)
+    let program = stack([u8; 32])
+    program = r.active
+    if not ready_stub(root = root, server = server, r = &r, name = program) {
+      program = r.previous
+      let other = not Views.blank(of = r.previous) and ready_stub(root = root, server = server, r = &r, name = program)
       Terminal.say_name(
         before = if other then "the active stub " else "refused: the active stub ",
         name = r.active,
@@ -321,7 +323,9 @@ fn launch(root: ptr, server: ptr) -> u32 {
         return 1
       }
     }
-    if not run_stub(root = root, server = server, trial = false, name = r.active, code = &code) { return 1 }
+    if not run_stub(root = root, server = server, trial = false, program = program, name = r.active, code = &code) {
+      return 1
+    }
     if Terminal.crashed(code = code[0]) { Terminal.tell_end(code = code[0]) }
     if code[0] != 2 { return code[0] }
   }
@@ -335,8 +339,8 @@ fn not_accepted(path: ptr) -> u32 {
   return 1
 }
 
-// The first install: the stub of the pinned digest fetched and checked, run once from <store>/tmp to accept the channel's
-// head and write the record, and kept under stubs/<digest>/ only then. A refusal writes no record and no stub.
+// Initial install: fetches and verifies the pinned stub, runs it once from <store>/tmp to accept the channel head and
+// write the record, and places it under stubs/<digest>/ only after exit 0. Refusal leaves no record or stub.
 fn install(root: ptr, server: ptr, channel: ptr, name: [u8; 32]) -> u32 {
   let code = Http.object(server = Bytes.given(p = server), root = root, name = name, most = program_most)
   if code == .wrong {

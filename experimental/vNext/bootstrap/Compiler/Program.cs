@@ -16,8 +16,8 @@ public static class Program {
         puckc ask <name> [<path>... [--and <path>...]...]
                                                   say what a name is, what is said of it, what it calls and what uses it, by line: Bytes.copy, copy, a type, a
                                                   field, a module; over all of src and worlds where no path is given
-        puckc prices [--keep]                     say what each function of std and each world's tick takes on the Steam Deck, and what became
-                                                  dearer or cheaper than on the board in spec/prices.txt, which --keep replaces
+        puckc prices [--keep]                     say what each function of std and each world's tick takes on the Steam Deck, usually and at the longest,
+                                                  and what became dearer or cheaper than on the board in spec/prices.txt, which --keep replaces
         puckc rename <name> <new> [<path>... [--and <path>...]...]
                                                   give a module, a function, a type, a field, a constant or a parameter (Bytes.copy.count) another name, or a
                                                   local (File.puck:12:7), wherever it stands; nothing is written where the machine code would change
@@ -182,9 +182,9 @@ public static class Program {
         }
         foreach (var w in result.Worlds) {
             Console.WriteLine(w.Plan.Kind == Formats.PlanKind.Node ? $"node {w.World} plan {w.Plan.Hash} os {w.Plan.Os.ToString().ToLowerInvariant()}, stack {w.Plan.Budget.StackBytes}, pools {string.Join(", ", w.Plan.Budget.Pools.Select(p => $"{p.Name} {p.Bytes}"))}"
-                : $"world {w.World} plan {w.Plan.Hash} sim {w.Plan.SimPlan} cpu {w.Plan.Budget.CpuNeed} of {w.Plan.Budget.CpuDeclared}, tick {w.Plan.Budget.TickTime / 1000} ns, stack {w.Plan.Budget.StackBytes}");
+                : $"world {w.World} plan {w.Plan.Hash} sim {w.Plan.SimPlan} cpu {w.Plan.Budget.CpuNeed} of {w.Plan.Budget.CpuDeclared}, tick at the longest {w.Plan.Budget.TickTime / 1000} ns, stack {w.Plan.Budget.StackBytes}");
             foreach (var (key, module, time) in w.Ticks) {
-                Console.WriteLine($"  {module}{(key == module ? "" : $" of {key}")}: tick {time / 1000.0:0.0} ns");
+                Console.WriteLine($"  {module}{(key == module ? "" : $" of {key}")}: tick at the longest {time / 1000.0:0.0} ns");
             }
             foreach (var d in w.Dropped) {
                 Console.WriteLine($"  a switch drops {d}");

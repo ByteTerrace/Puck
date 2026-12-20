@@ -2,13 +2,15 @@ using System.Text;
 
 namespace Puck.Formats;
 
-/// <summary>The conventions a call can take (spec/abi.md §2). <see cref="C"/> is the platform's C convention: an image holds
-/// a System V and a Win64 thunk for each such signature and the map selects the platform's (spec/image.md §2, kind 3).</summary>
+/// <summary>Identifies a calling convention for a function signature.</summary>
+/// <remarks>
+/// <see cref="C"/> represents the host platform's C convention; images carry both System V and Win64 thunks, and the loader selects the matching one.
+/// </remarks>
 public enum Convention { Puck, Win64, SysV, C }
 
-/// <summary>A function signature in spec/abi.md §4's text form, with its hash.</summary>
+/// <summary>Represents a canonical function signature and its domain-separated SHA-256 hash.</summary>
 public sealed record Signature(Convention Convention, Seq<Kind> Args, Kind? Result, bool Variadic = false) {
-    /// <summary>Remaining lanes, a view's length or an optional's presence flag, in ABI order.</summary>
+    /// <summary>Gets extra return components (remaining vector lanes, view length, or optional presence flag) in ABI order.</summary>
     public Seq<Kind> More { get; init; } = Seq<Kind>.Empty;
 
     public static Signature Of(IReadOnlyList<Kind> args, IReadOnlyList<Kind> results) => new(Convention.Puck, args.ToArray(), results.Count > 0 ? results[0] : null) { More = results.Skip(1).ToArray() };
@@ -38,11 +40,11 @@ public sealed record Signature(Convention Convention, Seq<Kind> Args, Kind? Resu
 
     public override string ToString() => Text;
 
-    /// <summary>A <c>c</c> signature on a platform: the same signature in that platform's convention.</summary>
+    /// <summary>Returns this signature specialized to <paramref name="platform"/> if its convention is <see cref="Convention.C"/>.</summary>
     public Signature On(Convention platform) => Convention == Convention.C ? this with { Convention = platform } : this;
 
     public static Signature Parse(string text) {
-        Refusal Bad() => new("ABI02", $"signature '{text}' is not in the signature grammar (fn(types)->type, types i8..u64, bool, float32, ptr); write it as spec/abi.md §4 does");
+        Refusal Bad() => new("ABI02", $"Invalid ABI signature `{text}`. Use the canonical form in `spec/abi.md` §4, for example `fn(ptr)->u32`.");
         var conv = Convention.Puck;
         var rest = text;
         if (rest.StartsWith("win64 ", StringComparison.Ordinal)) {
@@ -88,22 +90,21 @@ public sealed record Signature(Convention Convention, Seq<Kind> Args, Kind? Resu
         return sig;
     }
 
-    /// <summary>The types a signature can hold (spec/abi.md §4).</summary>
+    /// <summary>Returns the scalar <see cref="Kind"/> allowed in signatures, or <see langword="null"/> otherwise.</summary>
     static Kind? Type(string s) => Kinds.Named(s) is { } k && (k.IsInt ? k.Size <= 8 : k is Kind.Bool or Kind.Float32 or Kind.Ptr) ? k : null;
 }
 
-/// <summary>Where each argument and the result live, for each convention (spec/abi.md §1, §2).</summary>
+/// <summary>Maps calling-convention arguments, results, and gate classes to ABI locations.</summary>
 public static class Abi {
     static readonly string[] PuckInts = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
     static readonly string[] Win64Ints = ["rcx", "rdx", "r8", "r9"];
 
     /// <summary>
-    /// The locations of the arguments on entry to the callee (a register, or <c>[rsp+N]</c> with the return address
-    /// at <c>[rsp]</c>), and the result's register (<c>-</c> for none).
+    /// Returns callee-entry argument locations (register or <c>[rsp+N]</c> with return address at <c>[rsp]</c>) and the result register (<c>-</c> for void).
     /// </summary>
     public static (string[] Args, string Result) Locate(Convention c, IReadOnlyList<Kind> args, Kind? result) {
         if (c == Convention.C) {
-            throw new ArgumentException("c names the platform's convention, which has no locations of its own; locate On(platform)");
+            throw new ArgumentException("Resolve `c` to `win64` or `sysv` with `On(platform)` before locating arguments");
         }
         var locs = new string[args.Count];
         if (c == Convention.Win64) {
@@ -128,28 +129,28 @@ public static class Abi {
         return (locs, r);
     }
 
-    /// <summary>The value a System V variadic call puts in <c>al</c>: the number of xmm registers used.</summary>
+    /// <summary>Returns the <c>al</c> value for a System V variadic call: the count of <c>xmm</c> registers used (capped at 8).</summary>
     public static int VectorRegisters(IReadOnlyList<Kind> args) => Math.Min(8, args.Count(a => a == Kind.Float32));
 
-    /// <summary>A gate class (spec/abi.md §6): bits 0-3 the argument count, bit 8 a result.</summary>
+    /// <summary>Encodes a gate class word: argument count in bits 0–3, return flag in bit 8.</summary>
     public static uint GateClass(int args, bool result) {
         var gate = (uint)args | (result ? 0x100u : 0);
         if (args is < 0 or > 6) {
-            throw new Refusal("ABI04", $"gate class 0x{gate:x} has {args} arguments but gates take at most 6 integers or pointers; pack the arguments behind a pointer");
+            throw new Refusal("ABI04", $"Gate class `0x{gate:x}` has argument count `{args}` outside `0..=6`");
         }
         return gate;
     }
 }
 
-/// <summary>The HostTable v1 (spec/abi.md §5).</summary>
+/// <summary>Defines the HostTable v1 layout, entries, and interface digest.</summary>
 public static class HostTable {
     public const int Version = 1;
-    /// <summary>hash[32], u32 version, u32 platform, u32 isa, u32 page, u32 capabilities, u32 count.</summary>
+    /// <summary>Header size in bytes: <c>hash[32]</c>, <c>u32 version</c>, <c>platform</c>, <c>isa</c>, <c>page</c>, <c>capabilities</c>, and <c>count</c>.</summary>
     public const int HeaderSize = 56;
-    /// <summary>Capability bit 0: map can make code executable at run time (spec/abi.md §5).</summary>
+    /// <summary>Capability flag indicating that <c>map</c> can make code executable at run time.</summary>
     public const uint MapsCode = 1;
 
-    /// <summary>Each entry, with what a call names its arguments. The names are the language's: no table and no hash holds them.</summary>
+    /// <summary>Gets each HostTable entry with its signature and parameter names. Only parameter names are excluded from the table and its digest.</summary>
     public static IReadOnlyList<(string Name, string Signature, string Names)> Entries { get; } = [
         ("log", "fn(ptr,u64)->()", "text length"),
         ("now_ns", "fn()->u64", ""),
@@ -187,10 +188,10 @@ public static class HostTable {
     public static int Offset(int entry) => HeaderSize + 8 * entry;
     public static int Size => HeaderSize + 8 * Entries.Count;
 
-    /// <summary>The node's check before it touches any entry (ABI01).</summary>
+    /// <summary>Validates that <paramref name="got"/> matches <see cref="InterfaceHash"/> before calling any entry, throwing <c>ABI01</c> otherwise.</summary>
     public static void Check(Digest got) {
         if (got != InterfaceHash) {
-            throw new Refusal("ABI01", $"the HostTable's hash is {got} but this node was compiled against {InterfaceHash}; the stub and node disagree on the ABI, so restart into a stub of the same release");
+            throw new Refusal("ABI01", $"HostTable digest mismatch: found {got}, expected {InterfaceHash}. Restart using a stub and node from the same release.");
         }
     }
 }

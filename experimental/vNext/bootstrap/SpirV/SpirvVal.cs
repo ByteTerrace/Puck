@@ -4,12 +4,10 @@ using Puck.Formats;
 namespace Puck.SpirV;
 
 /// <summary>
-/// The Khronos validator, <c>spirv-val</c> from SPIRV-Tools, as the gate spec/frame.md §2 puts on every blob until our
-/// own checker covers its rules: <c>spirv-val --target-env vulkan1.3</c>, and <c>FRM08</c> when it refuses. It runs on
-/// developer and publishing machines only; nothing here runs on a player's.
+/// Runs Khronos <c>spirv-val --target-env vulkan1.3</c> on assembled shader modules (developer and publishing machines only).
 /// </summary>
 public static class SpirvVal {
-    /// <summary>The validator's path: on PATH, else under the Vulkan SDK's bin directory; null when neither has it.</summary>
+    /// <summary>Gets the resolved path to <c>spirv-val</c> from <c>PATH</c> or <c>VULKAN_SDK</c>, or <see langword="null"/> if absent.</summary>
     public static string? Tool { get; } = Find();
 
     static string? Find() {
@@ -22,9 +20,9 @@ public static class SpirvVal {
         return dirs.Select(d => Path.Combine(d, name)).FirstOrDefault(File.Exists);
     }
 
-    /// <summary>Validates <paramref name="blob"/>; throws <c>FRM08</c> with the validator's message when it fails.</summary>
+    /// <summary>Validates <paramref name="blob"/> with <c>spirv-val</c>; throws <c>FRM08</c> with the validator output on nonzero exit.</summary>
     public static void Check(ReadOnlySpan<byte> blob) {
-        var tool = Tool ?? throw new InvalidOperationException("spirv-val is not on PATH or under VULKAN_SDK; install SPIRV-Tools (the Vulkan SDK, or spirv-tools on Arch and SteamOS)");
+        var tool = Tool ?? throw new InvalidOperationException("Cannot find `spirv-val`. Install SPIRV-Tools and check `PATH` or `VULKAN_SDK`.");
         var file = Path.Combine(Path.GetTempPath(), $"puck-{Guid.NewGuid():N}.spv");
         File.WriteAllBytes(file, blob.ToArray());
         try {
@@ -38,7 +36,7 @@ public static class SpirvVal {
             p.WaitForExit();
             if (p.ExitCode != 0) {
                 var message = (stderr + stdout.Result).Replace(file, "<blob>", StringComparison.Ordinal).Trim();
-                throw new Refusal("FRM08", $"SPIR-V {Digest.Of(blob)} fails spirv-val: {message}; the back end emitted an invalid module, so fix the emitter, not the shader");
+                throw new Refusal("FRM08", $"`spirv-val` failed for shader `{Digest.Of(blob)}`\nInclude the validator output in the compiler report.\n{message}");
             }
         } finally {
             File.Delete(file);

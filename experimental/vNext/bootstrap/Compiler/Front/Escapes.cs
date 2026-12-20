@@ -4,18 +4,21 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// A function's own buffers end with it, so no view of one outlives it (spec/lang.md §11): none is returned, stored in a place that is not the function's, or
-/// given to a call that could store it in one. It follows which buffers each name may point into and which each buffer holds views of, whatever the
-/// order of the statements (Andersen's inclusion of sets, 1994, inside one function). A place has one origin (<see cref="Ty.IsPlace"/>), so a store through it
-/// reaches what it says; and a call is taken to store whatever it is given wherever it may, so nothing about this stands in an interface.
+/// Checks that views pointing into a function's local stack buffers do not escape that function.
 /// </summary>
+/// <remarks>
+/// Uses flow-insensitive inclusion-based points-to analysis within one function (Andersen, 1994) to track
+/// which local buffers each variable and buffer may reference. Because each place has a single origin
+/// (<see cref="Ty.IsPlace"/>), stores update the targeted origins directly, and calls are assumed to store
+/// any passed view into any writable view-containing argument so no escape summary is needed in interfaces.
+/// </remarks>
 sealed class Escapes {
-    /// <summary>What an address may point into: buffers of the function, each by itself and never by its size, and whether anything else.</summary>
+    /// <summary>Set of local buffers an expression may point into, distinguished by instance rather than size, plus whether it may point outside.</summary>
     sealed class Origin {
         public HashSet<Buffer> Own { get; } = new(ReferenceEqualityComparer.Instance);
         public bool Out { get; set; }
 
-        /// <summary>Takes in another, and says whether that was news.</summary>
+        /// <summary>Merges <paramref name="o"/> into this origin and returns whether the set grew.</summary>
         public bool Add(Origin o) {
             var before = (Own.Count, Out);
             Own.UnionWith(o.Own);
@@ -31,7 +34,7 @@ sealed class Escapes {
 
     Escapes(Action<object, string> refuse) => this.refuse = refuse;
 
-    /// <param name="refuse">Told the statement or the call at which a view of a buffer gets out, and how.</param>
+    /// <param name="refuse">Callback invoked with the offending statement or call node and reason when a local buffer view escapes.</param>
     public static void Check(FunctionSymbol f, Action<object, string> refuse) {
         var e = new Escapes(refuse);
         foreach (var p in f.Parameters) {
@@ -93,7 +96,7 @@ sealed class Escapes {
         }
     }
 
-    /// <summary>Stores views where an address points: what is the function's own goes only into what is.</summary>
+    /// <summary>Records views stored at <paramref name="where"/>, reporting an escape if local views reach caller-visible storage.</summary>
     void Put(Origin what, Origin where, object at, string problem) {
         if (checking && what.Own.Count > 0 && where.Out) {
             refuse(at, problem);
@@ -105,7 +108,7 @@ sealed class Escapes {
 
     static bool Views(Ty type) => type.HoldsView || type is Ty.Ref or Ty.Maybe { Of.HoldsView: true };
 
-    /// <summary>Every call in an expression: each may store what it is given in every writable place it is given.</summary>
+    /// <summary>Checks every call in <paramref name="e"/> under the assumption that each call may store passed views into its writable arguments.</summary>
     void Calls(Expr e) {
         foreach (var child in Children(e)) {
             Calls(child);
@@ -121,14 +124,14 @@ sealed class Escapes {
         }
     }
 
-    /// <summary>What a call may store or give back: the views it is given, the arrays in the places it is given, and what those places hold.</summary>
-    /// <param name="writes">Whether it is stored where only views that write stand. One that only reads never becomes such a view.</param>
+    /// <summary>Returns the union of origins a call may return or store: passed views, arrays inside passed places, and views stored in those buffers.</summary>
+    /// <param name="writes">True when the destination accepts only writable views, excluding read-only view arguments.</param>
     Origin Given(Invoke call, bool writes = false) {
         var all = new Origin();
         foreach (var a in call.Args.Where(a => Views(a.Type))) {
             var origin = Points(a);
             var element = a.Type is Ty.Ref r ? r.Target : (a.Type as Ty.View)?.Element;
-            // A view of plain elements is kept as it is. Of a place that holds views, only an array in it gives a view that can be.
+            // A plain-element view keeps its own origin; a view-containing place can only expose an array inside it.
             if (!(writes && a.Type is Ty.View { Writes: false }) && (element is null || !element.HoldsView && a.Type is Ty.View || Arrays(element))) {
                 all.Add(origin);
             }

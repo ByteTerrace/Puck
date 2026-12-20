@@ -80,6 +80,8 @@ public sealed record Message(string Problem) {
     public string? Help { get; init; }
     /// <summary>The name that cannot be found or is taken. Diagnostics with the same name are one mistake and are reported once.</summary>
     public string? Name { get; init; }
+    /// <summary>The type in which a member called <see cref="Name"/> was looked for.</summary>
+    public string? Owner { get; init; }
     /// <summary>Other places in the same source that explain the problem, each with its label, such as "declared here".</summary>
     public IReadOnlyList<(Span Span, string Label)> Places { get; init; } = [];
     /// <summary>In a generic function: the type parameter and the types that have the problem. For <c>All</c> of them the message is worded for the first.</summary>
@@ -118,13 +120,13 @@ public sealed record Diagnostic(string Code, Source Source, Span Span, Message M
             Excerpt.Show(text, Source, span);
         }
         if (Message.For is { } of) {
-            text.Append(of.All ? $"\n  note: every type that `{of.Parameter}` can be has this problem; this is `{of.Types[0]}`" : $"\n  note: this happens where `{of.Parameter}` is {string.Join(", ", of.Types.Select(t => $"`{t}`"))}");
+            text.Append(of.All ? $"\n  note: Every type that `{of.Parameter}` can be has this problem. It is shown for `{of.Types[0]}`." : $"\n  note: This happens where `{of.Parameter}` is {string.Join(", ", of.Types.Select(t => $"`{t}`"))}.");
         }
         if (Message.Note is { } note) {
             text.Append($"\n  note: {note}");
         }
         if (Also.Count > 0) {
-            text.Append("\n  note: also at ").AppendJoin(", ", Also.Take(Listed).Select(d => d.Source.Position(d.Span.Start) is var (l, c) && d.Source == Source ? $"{l}:{c}" : $"{d.Source.Path}:{l}:{c}")).Append(Also.Count > Listed ? $" and {Also.Count - Listed} more" : "");
+            text.Append("\n  note: Also at ").AppendJoin(", ", Also.Take(Listed).Select(d => d.Source.Position(d.Span.Start) is var (l, c) && d.Source == Source ? $"{l}:{c}" : $"{d.Source.Path}:{l}:{c}")).Append(Also.Count > Listed ? $" and {Also.Count - Listed} more" : "");
         }
         if (Message.Help is { } help) {
             text.Append($"\n  help: {help}");
