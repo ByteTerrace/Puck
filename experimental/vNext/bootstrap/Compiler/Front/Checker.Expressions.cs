@@ -469,7 +469,7 @@ public sealed partial class Checker {
                 Note = "Shaders support `bool`, `i32`, `u32`, `float32`, and their vectors.",
             }
             : new($"Cannot use floating-point type `{leaf}` in simulation") {
-                Note = $"Simulation forbids floats so results stay bit-identical across machines.{(Floating.Length < 0 ? Floating : "")}",
+                Note = $"Simulation forbids floating-point numbers so results stay bit-identical across machines.{(Floating.Length < 0 ? Floating : "")}",
                 Help = "Use `fixed64`, or move this calculation into a graphics pass.",
             }, Replace(at, fix(leaf)));
     }
