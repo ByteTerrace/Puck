@@ -196,7 +196,7 @@ public sealed partial class Checker {
             case SyntaxKind.Text: return String(s, want);
             case SyntaxKind.Name: return Named(s, want);
             case SyntaxKind.ArrayType or SyntaxKind.ViewType: return Bad("T011", s.Span, "this is a type where a value is needed", Stand(s.Span, "0"));
-            case SyntaxKind.List: return want is null ? Bad("T011", s.Span, "an array is a constant's value, const table: [u32; 2] = [1, 2]; read its elements", Stand(s.Span, "0"))
+            case SyntaxKind.List: return want is { IsUnknown: true } ? UnknownValue : want is null ? Bad("T011", s.Span, "an array is a constant's value, const table: [u32; 2] = [1, 2]; read its elements", Stand(s.Span, "0"))
                 : Bad("T011", s.Span, $"an array is a constant's value, and this is a {want}{(want.Pir is { IsVector: true } ? "; parentheses make a vector" : "")}", Stand(s.Span, want.Pir is { IsVector: true } ? $"({s.Text[1..^1]})" : Zero(want)));
             case SyntaxKind.Group: return s.Nodes.Count == 1 ? Bind(s.Nodes[0], want) : Tuple(s, want);
             case SyntaxKind.Unary: return Unary(s, want);
@@ -394,11 +394,14 @@ public sealed partial class Checker {
         var element = want?.Pir is { } t && (t.IsVector || t.IsNumeric) ? new Ty.Plain(t.Element) : null;
         if (element is null) {
             // Nothing outside says: the first part that is not a bare number does.
-            foreach (var n in s.Nodes.Where(n => !Flexible(n))) {
-                if (Own(n)?.Pir is { } p) {
+            foreach (var n in s.Nodes) {
+                var own = Own(n);
+                if (own?.Pir is { } p) {
                     element = new Ty.Plain(p.Element);
                     break;
                 }
+                // What is refused already says none, and the others are not told of it.
+                if (own is { IsUnknown: true }) want = own;
             }
             element ??= (Ty.Plain)(want is null ? Unsettled(s.Nodes) : InFloats ? Ty.Float32 : Ty.Fixed64);
         }
@@ -1328,10 +1331,10 @@ public sealed partial class Checker {
         Expr a, b;
         if ((left || l.Kind == SyntaxKind.Text) && !right && r.Kind != SyntaxKind.Text) {
             b = Arm(r, false, want);
-            a = Arm(l, true, b.Type.IsUnknown ? want : b.Type);
+            a = Arm(l, true, b.Type.IsUnknown ? want ?? b.Type : b.Type);
         } else {
             a = Arm(l, true, want);
-            b = Arm(r, false, (right || r.Kind == SyntaxKind.Text) && !a.Type.IsUnknown ? a.Type : want);
+            b = Arm(r, false, (right || r.Kind == SyntaxKind.Text) && !(a.Type.IsUnknown && want is not null) ? a.Type : want);
         }
         if (condition.Type.IsUnknown || a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
