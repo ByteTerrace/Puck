@@ -28,7 +28,7 @@ export fn is_empty(of: Box) -> bool { return is_empty3(of = flat(of = of)) }
 
 /// Returns `true` if 3D box `of` is empty (any minimum coordinate exceeds its maximum).
 export fn is_empty3(of: Box3) -> bool {
-  return of.least.x > of.greatest.x or of.least.y > of.greatest.y or of.least.z > of.greatest.z
+  return any(of.least > of.greatest)
 }
 
 /// Returns `true` if 2D boxes `a` and `b` share at least one point (inclusive of boundaries).
@@ -92,12 +92,7 @@ export fn holds_box(of: Box, inner: Box) -> bool { return holds_box3(of = flat(o
 
 /// Tests `of.least <= inner.least` and `inner.greatest <= of.greatest` on all three axes, even for empty boxes.
 export fn holds_box3(of: Box3, inner: Box3) -> bool {
-  return of.least.x <= inner.least.x
-      and of.least.y <= inner.least.y
-      and of.least.z <= inner.least.z
-      and inner.greatest.x <= of.greatest.x
-      and inner.greatest.y <= of.greatest.y
-      and inner.greatest.z <= of.greatest.z
+  return all(of.least <= inner.least) and all(inner.greatest <= of.greatest)
 }
 
 /// Returns the 2D box with the smaller minimum and larger maximum on each axis, even for empty inputs.

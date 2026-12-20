@@ -4,7 +4,7 @@ module Vectors
 const tolerance: unit64 = 0.000000000001
 
 /// Returns the 2D dot product of `a` and `b`, rounded once.
-export fn dot(a: Tx2, b: Tx2) -> T where T in fraction { return a.x * b.x + a.y * b.y }
+export fn dot(a: Tx2, b: Tx2) -> T where T in fraction { return sum(a * b) }
 
 example {
   dot(a = (1, 2), b = (3, 4)) == 11
@@ -12,7 +12,7 @@ example {
 }
 
 /// Returns the 3D dot product of `a` and `b`, rounded once.
-export fn dot3(a: Tx3, b: Tx3) -> T where T in fraction { return a.x * b.x + a.y * b.y + a.z * b.z }
+export fn dot3(a: Tx3, b: Tx3) -> T where T in fraction { return sum(a * b) }
 
 example {
   dot3(a = (1, 2, 3), b = (4, 5, 6)) == 32
@@ -20,7 +20,7 @@ example {
 }
 
 /// Returns the 4D dot product of `a` and `b`, rounded once.
-export fn dot4(a: Tx4, b: Tx4) -> T where T in fraction { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w }
+export fn dot4(a: Tx4, b: Tx4) -> T where T in fraction { return sum(a * b) }
 
 example {
   dot4(a = (1, 2, 3, 4), b = (1, 1, 1, 1)) == 10
@@ -45,7 +45,7 @@ example {
 }
 
 /// Returns the length of 3D vector `v`, rounded once.
-export fn magnitude3(v: Tx3) -> T where T in fraction { return sqrt(v.x * v.x + v.y * v.y + v.z * v.z) }
+export fn magnitude3(v: Tx3) -> T where T in fraction { return sqrt(sum(v * v)) }
 
 every(v: fixed64x3) {
   let m = magnitude3(v = v)
@@ -58,7 +58,7 @@ example {
 }
 
 /// Returns the length of 2D vector `v`, rounded once.
-export fn magnitude(v: Tx2) -> T where T in fraction { return sqrt(v.x * v.x + v.y * v.y) }
+export fn magnitude(v: Tx2) -> T where T in fraction { return sqrt(sum(v * v)) }
 
 example {
   magnitude(v = (3, 4)) == 5
@@ -69,7 +69,7 @@ example {
 /// `magnitude` on `shown(b - a)` to subtract before conversion.
 export fn distance(a: Tx2, b: Tx2) -> T where T in fraction {
   let d = b - a
-  return sqrt(d.x * d.x + d.y * d.y)
+  return sqrt(sum(d * d))
 }
 
 example {
@@ -80,7 +80,7 @@ example {
 /// `magnitude3` on `shown(b - a)` to subtract before conversion.
 export fn distance3(a: Tx3, b: Tx3) -> T where T in fraction {
   let d = b - a
-  return sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
+  return sqrt(sum(d * d))
 }
 
 example {
@@ -90,9 +90,9 @@ example {
 /// Returns `true` if 3D points `a` and `b` are at most `r` apart, without taking a square root.
 export fn within3(a: Tx3, b: Tx3, r: T) -> bool where T in fraction {
   // Reject negative r and components exceeding r before binding d so b - a stays within its type.
-  if abs(b.x - a.x) > r or abs(b.y - a.y) > r or abs(b.z - a.z) > r { return false }
+  if any(abs(b - a) > r) { return false }
   let d = b - a
-  return d.x * d.x + d.y * d.y + d.z * d.z <= r * r
+  return sum(d * d) <= r * r
 }
 
 example {
@@ -102,9 +102,9 @@ example {
 /// Returns `true` if 2D points `a` and `b` are at most `r` apart, without taking a square root.
 export fn within(a: Tx2, b: Tx2, r: T) -> bool where T in fraction {
   // Reject negative r and components exceeding r before binding d so b - a stays within its type.
-  if abs(b.x - a.x) > r or abs(b.y - a.y) > r { return false }
+  if any(abs(b - a) > r) { return false }
   let d = b - a
-  return d.x * d.x + d.y * d.y <= r * r
+  return sum(d * d) <= r * r
 }
 
 example {
@@ -114,7 +114,7 @@ example {
 
 /// Normalizes 4D vector `v` to unit length, or returns `none` if `v` is zero.
 export fn unit4(v: unit64x4) -> unit64x4? {
-  if v.x == 0 and v.y == 0 and v.z == 0 and v.w == 0 { return none }
+  if all(v == 0) { return none }
   return unit_vector(v)
 }
 
@@ -133,15 +133,15 @@ export fn unit4(v: float32x4) -> float32x4? {
 
 /// Returns a unit vector along 3D vector `v`, or `none` if `v` is zero.
 export fn unit3(v: fixed64x3) -> unit64x3? {
-  if v.x == 0 and v.y == 0 and v.z == 0 { return none }
+  if all(v == 0) { return none }
   return unit_vector(v)
 }
 
 every(v: fixed64x3) {
-  let d = unit3(v = v) else { return v.x == 0 and v.y == 0 and v.z == 0 }
+  let d = unit3(v = v) else { return all(v == 0) }
   let m = magnitude3(v = v)
   let again: fixed64x3 = d * m
-  abs(d.x * d.x + d.y * d.y + d.z * d.z - 1) < tolerance
+  abs(sum(d * d) - 1) < tolerance
   m > 100000000000000 or distance3(a = again, b = v) < 0.0001
 }
 
@@ -154,7 +154,7 @@ export fn unit3(v: float32x3) -> float32x3? {
 
 /// Returns a unit vector along 2D vector `v`, or `none` if `v` is zero.
 export fn unit(v: fixed64x2) -> unit64x2? {
-  if v.x == 0 and v.y == 0 { return none }
+  if all(v == 0) { return none }
   return unit_vector(v)
 }
 
@@ -179,9 +179,9 @@ export fn mix(a: Tx2, b: Tx2, t: T) -> Tx2 where T in fraction {
 
 every(a: fixed64x2, b: fixed64x2, t: fixed64) {
   let p = mix(a = a, b = b, t = t)
-  p.x >= min(a.x, b.x) and p.x <= max(a.x, b.x)
-  t > 0 or (p.x == a.x and p.y == a.y)
-  t < 1 or (p.x == b.x and p.y == b.y)
+  all(p >= min(a, b)) and all(p <= max(a, b))
+  t > 0 or all(p == a)
+  t < 1 or all(p == b)
 }
 
 example {

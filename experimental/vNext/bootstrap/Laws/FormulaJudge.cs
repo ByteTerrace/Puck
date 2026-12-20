@@ -50,10 +50,11 @@ public readonly record struct Exact {
 }
 
 public enum Shape {
-    Name, Number, Add, Sub, Neg, Mul, Div, Abs, Min, Max, Clamp, If, Lanes,   // exact except division by a non-constant
+    Name, Number, Add, Sub, Neg, Mul, Div, Abs, Min, Max, Clamp, If, Lanes, Sum,   // exact except division by a non-constant
     Root, Convert, FromRaw, Wrap, Field,                                       // stored precision (FromRaw uses raw steps)
     Floor, Round, Raw,                                                         // integer result
     Less, AtMost, Same, Other, And, Or, Not,
+    All, Any,                                                                  // of one comparison, lane by lane
 }
 
 /// <summary>AST node for a generated fixed-point formula, its scalar type, lane count, and operands.</summary>
@@ -88,6 +89,7 @@ public sealed record Formula(Shape Shape, Kind Type, int Lanes, Formula[] Of, st
             Shape.Or => (1, $"{In(0, 3)} or {In(1, 3)}"),
             Shape.Not => (2, $"not {In(0, 3)}"),
             Shape.Lanes => (9, $"({string.Join(", ", Of.Select(f => f.Print()))})"),
+            Shape.All or Shape.Any => (9, $"{(Shape == Shape.All ? "all" : "any")}({In(0, 4)} {Text} {In(1, 4)})"),
             _ => (9, $"{Shape.ToString().ToLowerInvariant()}({string.Join(", ", Of.Select(f => f.Print()))})"),
         };
         return level < within ? $"({text})" : text;
@@ -128,9 +130,10 @@ public sealed class FormulaJudge(IReadOnlyDictionary<string, Exact[]> names) {
             Shape.Name => ((Exact)high(f.Text), (BigInteger)unit),
             Shape.Number => (f.Worth.Abs, f.Worth.D),
             Shape.Add or Shape.Sub => (parts[0].High + parts[1].High, Shared()),
+            Shape.Sum => (parts[0].High * f.Of[0].Lanes, parts[0].Per),
             Shape.Mul => (parts[0].High * parts[1].High, parts[0].Per * parts[1].Per),
             Shape.Div when f.Of[1] is { Shape: Shape.Number, Worth: var by } => (parts[0].High / by.Abs, parts[0].Per * by.Abs.N),
-            Shape.Neg or Shape.Abs or Shape.Min or Shape.Max or Shape.Clamp or Shape.If or Shape.Lanes or Shape.Less or Shape.AtMost or Shape.Same or Shape.Other => (Widest(), Shared()),
+            Shape.Neg or Shape.Abs or Shape.Min or Shape.Max or Shape.Clamp or Shape.If or Shape.Lanes or Shape.Less or Shape.AtMost or Shape.Same or Shape.Other or Shape.All or Shape.Any => (Widest(), Shared()),
             Shape.Field or Shape.Root => (Widest().Compare(1) > 0 ? Widest() : 1, unit),
             _ => (f.Type.IsFixed ? Most(f.Type) / Steps(f.Type) : (Exact)(BigInteger)long.MaxValue, unit),
         };
@@ -151,6 +154,15 @@ public sealed class FormulaJudge(IReadOnlyDictionary<string, Exact[]> names) {
             case Shape.Name: return names[f.Text][f.Lanes == 1 ? 0 : lane];
             case Shape.Number: return f.Worth;
             case Shape.Lanes: return Of(f.Of[lane], 0);
+            case Shape.Sum: return Enumerable.Range(0, f.Of[0].Lanes).Aggregate((Exact)0, (sum, l) => sum + Of(f.Of[0], l));
+            case Shape.All or Shape.Any: {
+                var held = Enumerable.Range(0, f.Of.Max(g => g.Lanes)).Select(l => {
+                    var (a, b) = (Of(f.Of[0], f.Of[0].Lanes == 1 ? 0 : l), Of(f.Of[1], f.Of[1].Lanes == 1 ? 0 : l));
+                    Turns.Add((a - b) * Steps(f.Of[0].Type));
+                    return a.Compare(b) is var c && f.Text switch { "<" => c < 0, "<=" => c <= 0, ">" => c > 0, _ => c >= 0 };
+                }).ToList();
+                return (f.Shape == Shape.All ? held.TrueForAll(h => h) : held.Contains(true)) ? 1 : 0;
+            }
             case Shape.Add: return Part(0) + Part(1);
             case Shape.Sub: return Part(0) - Part(1);
             case Shape.Neg: return 0 - Part(0);

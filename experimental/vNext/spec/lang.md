@@ -189,7 +189,8 @@ facts survive. An empty range makes a path unreachable and proves everything the
   the lower end of `a`. Other comparisons work likewise. `==` intersects
   ranges. `!=` trims one value from an end or excludes zero.
   A true `and` establishes both operands, a false `or` both negations.
-  `not` reverses the condition.
+  `not` reverses the condition. A true `all` and a false `any` bound the
+  whole vector and tell of each lane what its own comparison would.
 - For unsigned names, `b <= a` proves `a - b >= 0` and `b < a` proves
   `a - b >= 1`. See also [relations between names](#proofs-and-lifetimes).
 - Comparing `a - b` or `abs(a - b)` for two names bounds both `a - b`
@@ -276,6 +277,7 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in whole {
 `fraction` and `number` exclude `float32` if a `T` parameter has a declared range.
 Typed arguments and the expected result select a version before the
 checker tests bare numbers, as in `ceil_divide(a = 10u32, b = 4)`.
+A bare decimal then rules out the integers.
 If they leave a choice, the place narrows it: shaders have no fixed-point
 types, and ticks, migrations, examples and constants no `float32`.
 Between `fixed64` and `unit64`, bare numbers alone take `fixed64`.
@@ -325,6 +327,16 @@ two take `a`, `b` and a boolean `carry` or `borrow`. They return `sum` and
 parameter, result or conversion target. Without a narrower range, an
 integer type supplies its limits. A result bounded by a parameter or
 view length requires proof that the range is nonempty.
+
+Three functions read all lanes of a vector. A module may still use their
+names for its own functions and variables.
+
+- `sum(v)` adds the lanes. Inside a formula it is part of it, so `sum(a * b)`
+  rounds once, as `a.x * b.x + a.y * b.y` does. For integers, `wrap` and
+  `sat` apply to the whole sum.
+- `all(a <= b)` holds if the comparison holds in every lane, `any(a <= b)`
+  if it holds in at least one. A single number stands for each lane, as in
+  `any(v != 0)`. A comparison of vectors is allowed only here.
 
 Constants can call local simulation functions and imports whose
 [bodies travel](plan.md#1-products-and-their-keys). Each call allows
