@@ -120,7 +120,7 @@ public sealed partial class Checker {
 
     /// <summary>What does not check. Where a module this one imports did not, nothing is said of a range past the first thing that could not be told.</summary>
     void Error(string code, Span span, string problem, params Edit[] fix) {
-        if (!flow.Unsure || broken.Count == 0 || code is not ("R001" or "R002" or "R003" or "R004" or "R005" or "R006" or "R007" or "R009" or "R011" or "R012" or "R014")) {
+        if (!flow.Unsure || broken.Count == 0 || code is not ("R001" or "R002" or "R003" or "R004" or "R005" or "R006" or "R007" or "R009" or "R011" or "R012" or "R014" or "T037")) {
             diagnostics.Add(code, source, span, problem, fix);
         }
     }
@@ -388,6 +388,10 @@ public sealed partial class Checker {
     Ty.Enum Numbered(Syntax s, string name) {
         var set = s.TextOf(s.Token(TokenKind.Name, s.Exported ? 1 : 0)!.Value) == "set";
         var (word, whole) = (set ? "set" : "enum", PType.U32);
+        var numbered = set || ResultNode(s) is not null;
+        if (!numbered) {
+            return Closed(s, name);
+        }
         if (ResultNode(s) is { } typed) {
             var type = Type(typed);
             if (type is Ty.Plain { Limits: null } && type.Scalar is { IsInt: true, Width: <= 64 } w) {
@@ -411,6 +415,10 @@ public sealed partial class Checker {
                 continue;
             }
             var text = v.TextOf(n);
+            if (retired && !set) {
+                Gone(v, text);
+                continue;
+            }
             if (!retired && values.Any(x => x.Name == text)) {
                 Error("N002", n.Span, $"'{text}' already names a value of '{name}'; names are distinct", Replace(n.Span, text + "2"));
                 continue;
@@ -425,7 +433,7 @@ public sealed partial class Checker {
                     }
                 }
             } else {
-                Error("A003", n.Span, $"'{text}' needs its number, which memory and other modules hold for it", Insert(n.End, $" = {Free()}"));
+                Error("A003", n.Span, set ? $"'{text}' needs its number, which memory and other modules hold for it" : $"'{text}' needs its number, for '{name}' is made of numbers from outside; an enum without a type has none", Insert(n.End, $" = {Free()}"));
             }
             var value = new Ty.Value(text, stated ?? Free(), EarlierNames(v));
             holders.TryAdd(value.Number, text);
@@ -437,8 +445,43 @@ public sealed partial class Checker {
         }
         Lineages(s, SyntaxKind.EnumValue, values.Select(v => v.Name), "a value");
         static Seq<Ty.Value> Sorted(List<Ty.Value> list) => list.OrderBy(v => v.Number).ToArray();
-        return new Ty.Enum(name, whole, set, Sorted(values), Sorted(gone), "");
+        return new Ty.Enum(name, whole, set, Sorted(values), Sorted(gone), "") { Numbered = !set };
     }
+
+    /// <summary><c>enum At { shelf body deck }</c>: names and no numbers. In memory each is its place in the list, in one byte, which an edit of the list carries over.</summary>
+    Ty.Enum Closed(Syntax s, string name) {
+        var values = new List<Ty.Value>();
+        foreach (var v in s.Nodes.Where(v => v.Kind is SyntaxKind.EnumValue or SyntaxKind.Retired)) {
+            if (v.Token(TokenKind.Name, v.Kind == SyntaxKind.Retired ? 1 : 0) is not { } n) {
+                continue;
+            }
+            var text = v.TextOf(n);
+            if (v.Kind == SyntaxKind.Retired) {
+                Gone(v, text);
+                continue;
+            }
+            if (v.Nodes.Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault() is { } number) {
+                Error("T028", number.Span, $"the names of '{name}' have no numbers; where something outside gives them, say their type, 'enum {name}: u32'", Stand(new Span(n.End, number.Span.End), ""));
+            }
+            if (values.Any(x => x.Name == text)) {
+                Error("N002", n.Span, $"'{text}' already names a value of '{name}'; names are distinct", Replace(n.Span, text + "2"));
+            } else if (values.Count == 256) {
+                Error("T010", n.Span, $"enum '{name}' has more than 256 names", Stand(v.Span, ""));
+                break;
+            } else {
+                values.Add(new Ty.Value(text, values.Count, EarlierNames(v)));
+            }
+        }
+        if (values.Count == 0) {
+            Error("T010", s.Declared!.Value.Span, $"enum '{name}' has no names", Insert(s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End, " none "));
+            values.Add(new Ty.Value("none", 0, Seq<string>.Empty));
+        }
+        Lineages(s, SyntaxKind.EnumValue, values.Select(v => v.Name), "a value");
+        return new Ty.Enum(name, PType.Of(Kind.U8), false, values.ToArray(), Seq<Ty.Value>.Empty, "");
+    }
+
+    /// <summary>A name that an enum no longer has: what holds it has to be something.</summary>
+    void Gone(Syntax v, string text) => Error("F002", v.Span, $"an enum has only the names that stand in it, and what is '{text}' in a running world has to be another one; say which, as in 'other from {text}'", Stand(v.Span, ""));
 
     // ---- what other modules see, and what this one sees of them
 
@@ -1082,7 +1125,7 @@ public sealed partial class Checker {
         Ty.Plain { Type.Kind: Kind.Bool } => "false",
         Ty.Plain { Type.Kind: Kind.Ptr } => "null",
         _ when type.InPlace => "0",
-        Ty.Enum e => $"{e}.{(e.Values.FirstOrDefault(v => v.Number.IsZero) ?? e.Values[0]).Name}",
+        Ty.Enum e => $".{(e.Values.FirstOrDefault(v => v.Number.IsZero) ?? e.Values[0]).Name}",
         Ty.Maybe => "none",
         Ty.View { Writes: false, Count: null, Element: Ty.Plain { Type.Kind: Kind.U8 } } => "\"\"",
         Ty.View v => $"stack([{v.Element}; {v.Count ?? 1}])",
@@ -1129,7 +1172,13 @@ public sealed partial class Checker {
         Syntax? value = s.Nodes.Skip(1).Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault();
         Seq<UInt128>[] defaults;
         Seq<UInt128>[][]? elements = null;
-        if (type.InPlace && !type.CanStart && value is not { Kind: SyntaxKind.List }) {
+        // An enum has no zero that goes without saying: each says which of its names it begins as.
+        var filled = type is Ty.Array { Element: Ty.Enum { Set: false } };
+        if (filled && value is null && (!module.Raw || !type.CanStart)) {
+            Error("A003", n.Span, $"state field '{name}' needs a default, the name that each element begins as", Insert(typeNode.Span.End, $" = {Zero(((Ty.Array)type).Element)}"));
+        } else if (type.InPlace && !filled && !module.Raw && Unsaid(type) is var (owner, member, names)) {
+            Error("A003", n.Span, $"'{member}' of {owner} says nothing of what it begins as; give it a default there, '{member}: {names} = {Zero(names)}'", Stand(typeNode.Span, "u32"));
+        } else if (type.InPlace && !filled && !type.CanStart && value is not { Kind: SyntaxKind.List }) {
             Error("A003", typeNode.Span, $"{type} would start outside its range; include zero or give the member a default", Stand(typeNode.Span, "u32"));
         }
         if (value is not { } v) {
@@ -1145,6 +1194,8 @@ public sealed partial class Checker {
                 if (!diagnostics.Any && (elements.Length > array.Count || elements.Length < array.Count && !element.Begins)) {
                     Error("T016", v.Span, $"'{name}' has {array.Count} elements, and {elements.Length} are written" + (elements.Length > array.Count ? "" : $"; write them all{(element is Ty.Record ? $", or let {element} say what each of its members begins as" : "")}"), Stand(v.Span, "0"));
                 }
+            } else if (filled && type is Ty.Array { Element: var each } all) {
+                elements = [.. Enumerable.Repeat<Seq<UInt128>[]>(Constants(ConstantExpression(v, each, $"the default of '{name}'"), each), all.Count)];
             } else if (v.Text != "0") {
                 Error("A004", v.Span, $"{type} begins as 0, every byte of it zero, {(type is Ty.Array { Element.InPlace: false } ? "or as [a, b, ...] says" : "or as its struct says where the default is left out")}", Stand(v.Span, "0"));
             } else if (type.BeginsApart) {
@@ -1158,6 +1209,13 @@ public sealed partial class Checker {
             module.Fields.Add(new FieldSymbol(new Variable(name, type, VariableKind.State, n.Span, module.Fields.Count) { Mutable = true }, EarlierNames(s), defaults, n.Span, typeNode.Span, s.Span) { Elements = elements });
         }
     }
+
+    /// <summary>A member of an enum that says nothing of what it begins as, in a struct or in what lies in it.</summary>
+    static (Ty.Record Of, string Name, Ty.Enum Names)? Unsaid(Ty type) => type switch {
+        Ty.Array a => Unsaid(a.Element),
+        Ty.Record r => r.Members.Where(m => m.Start is null).Select(m => m.Type is Ty.Enum { Set: false } e ? (r, m.Name, e) : Unsaid(m.Type)).FirstOrDefault(x => x is not null),
+        _ => null,
+    };
 
     static string FixedFor(Ty type) => type is Ty.Plain { Type: { IsVector: true } v } ? $"fixed64x{v.Lanes}" : "fixed64";
 

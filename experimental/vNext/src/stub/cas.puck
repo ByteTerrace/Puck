@@ -13,30 +13,30 @@ import Sha256
 import Texts
 
 /// Where a file of the store lies: what the channel publishes, or what this machine made.
-export enum Folder: u32 { objects = 0 saves = 1 }
+export enum Folder { objects saves }
 
 /// What became of a file that was to be read or kept; `refused` is the system's answer, and `failure` has its words.
-export enum Result: u32 {
-  good = 0
-  absent = 1
-  wrong = 2            /// its bytes do not hash to its name, or are more than were asked for
-  refused = 3
-  cut = 4              /// the disk does not give all its bytes
+export enum Result {
+  good
+  absent
+  wrong            /// its bytes do not hash to its name, or are more than were asked for
+  refused
+  cut              /// the disk does not give all its bytes
 }
 
 /// What became of bytes of this machine's own.
-export enum Own: u32 {
-  refused = 0
-  there = 1            /// a file had their name, whole or damaged, so it may be someone else's as well
-  made = 2
+export enum Own {
+  refused
+  there            /// a file had their name, whole or damaged, so it may be someone else's as well
+  made
 }
 
 /// Whether a world is this program's to run.
-export enum Taken: u32 {
-  taken = 0
-  busy = 1             /// another program runs it
-  unasked = 2          /// the store could not be asked
-  full = 3             /// and there is no room to remember that
+export enum Taken {
+  taken
+  busy             /// another program runs it
+  unasked          /// the store could not be asked
+  full             /// and there is no room to remember that
 }
 
 /// A file that is being written.
@@ -94,7 +94,7 @@ export fn path_of(root: ptr, after: [u8], name: [u8], out: &[u8; 1024]) -> ptr {
 }
 
 fn object_path(root: ptr, folder: Folder, name: [u8; 32], out: &[u8; 1024]) -> ptr {
-  let after: ptr = if folder == Folder.saves then "/saves/" else "/objects/"
+  let after: ptr = if folder == .saves then "/saves/" else "/objects/"
   return path_of(root = root, after = Bytes.given(p = after), name = name, out = &out)
 }
 
@@ -138,22 +138,22 @@ fn temporary_name(name: ptr) -> bool {
   let length = Bytes.length(text = name, limit = 74)
   let scratch = stack(32)
   if length == 37 { return Bytes.unhex(to = scratch, from = name + 5, count = 16) }
-  let program = if Os.platform() == Os.Platform.linux then length == 69
+  let program = if Os.platform() == .linux then length == 69
       else length == 73 and Bytes.equal(a = name + 69, b = ".exe", count = 4)
   return program and Bytes.unhex(to = scratch, from = name + 5, count = 32)
 }
 
 /// What became of joining a store: its disk cannot keep a save through a power cut, or cannot lock a file.
-export enum Entered: u32 { good = 0 unsynced = 1 unlocked = 2 }
+export enum Entered { good unsynced unlocked }
 
 /// Joins the store at `root`, made first with `create`, for as long as this program runs.
 export fn enter(root: ptr, create: bool) -> Entered {
   // Even when another launch holds open, this one must be able to sync the directory. Try it before creating a lock file.
   let fresh = create and Os.create_dir(path = root)
   let unsynced = not Os.sync_dir(path = root) and Os.no_directory_sync()
-  if not unsynced and join(root = root) { return Entered.good }
+  if not unsynced and join(root = root) { return .good }
   if fresh { let _ = Os.remove_dir(path = root) }
-  return if unsynced then Entered.unsynced else Entered.unlocked
+  return if unsynced then .unsynced else .unlocked
 }
 
 // An exclusive lock must exclude both another exclusive lock and a writer's shared one.
@@ -200,15 +200,15 @@ cell unlocked
 /// program that runs it is waited for until `until`.
 export fn take_world(root: ptr, id: [u8; 32], until: u64) -> Taken {
   let result = lock_world(root = root, id = id, until = until)
-  if result != Taken.unasked { return result }
+  if result != .unasked { return result }
   if load(ptr, address(unlocked)) == null { store(ptr, address(unlocked), Os.reserve(bytes = size(Unlocked))) }
-  if load(ptr, address(unlocked)) == null { return Taken.full }
+  if load(ptr, address(unlocked)) == null { return .full }
   let list = &Unlocked(load(ptr, address(unlocked)))
   let n = list.count
-  if n >= 127 { return Taken.full }
+  if n >= 127 { return .full }
   list.worlds[n] = id
   list.count = n + 1
-  return Taken.unasked
+  return .unasked
 }
 
 /// Whether the world is this program's alone to save, asking again for a lock that it lacks. Two copies at one tick can
@@ -219,7 +219,7 @@ export fn can_save(root: ptr, id: [u8; 32]) -> bool {
   let n = min(list.count, 127)
   for i in 0..n bound 127 {
     if list.worlds[i] != id { continue }
-    if lock_world(root = root, id = id, until = waits_until()) != Taken.taken { return false }
+    if lock_world(root = root, id = id, until = waits_until()) != .taken { return false }
     let last = min(wrap(n - 1), 126)
     list.worlds[i] = list.worlds[last]
     list.count = last
@@ -229,14 +229,14 @@ export fn can_save(root: ptr, id: [u8; 32]) -> bool {
 }
 
 fn lock_world(root: ptr, id: [u8; 32], until: u64) -> Taken {
-  if not make_folder(root = root, after = "/worlds", name = "") { return Taken.unasked }
+  if not make_folder(root = root, after = "/worlds", name = "") { return .unasked }
   let path = path_of(root = root, after = "/worlds/", name = id, out = stack([u8; 1024]))
   var held = Os.lock_file(path = path)
   while held == 0 and again(until = until) unbounded { held = Os.lock_file(path = path) }
-  if held != 0 { return Taken.taken }
+  if held != 0 { return .taken }
   let busy = Os.in_use()
   let _ = note(what = "lock", path = path)
-  return if busy then Taken.busy else Taken.unasked
+  return if busy then .busy else .unasked
 }
 
 /// The lock on the install record's trial, 0 when another program has it. The selector holds it for as long as a trial
@@ -274,10 +274,10 @@ export fn has(root: ptr, folder: Folder, name: [u8; 32]) -> bool {
 export fn open_object(root: ptr, folder: Folder, name: [u8; 32], to: &Texts.Cursor) -> Result {
   let path = object_path(root = root, folder = folder, name = name, out = stack([u8; 1024]))
   let result = read_file(path = path, most = 0xFFFFFFFF, to = &to)
-  if result == Result.cut { return Result.wrong }
-  if result != Result.good or hashes(bytes = to.rest, name = name) { return result }
+  if result == .cut { return .wrong }
+  if result != .good or hashes(bytes = to.rest, name = name) { return result }
   drop(view = address(to.rest))
-  return Result.wrong
+  return .wrong
 }
 
 /// Whether the bytes hash to `name`.
@@ -291,9 +291,9 @@ export fn hashes(bytes: [u8], name: [u8; 32]) -> bool {
 export fn read_file(path: ptr, most: u64, to: &Texts.Cursor) -> Result {
   let file = open_file(path = path)
   if file == 0 {
-    if Os.absent() { return Result.absent }
+    if Os.absent() { return .absent }
     let _ = note(what = "open", path = path)
-    return Result.refused
+    return .refused
   }
   let result = read_open(file = file, path = path, most = most, to = &to)
   Os.close(file = file)
@@ -303,13 +303,13 @@ export fn read_file(path: ptr, most: u64, to: &Texts.Cursor) -> Result {
 fn read_open(file: u64, path: ptr, most: u64, to: &Texts.Cursor) -> Result {
   let size = Os.file_size(file = file) else {
     let _ = note(what = "size", path = path)
-    return Result.refused
+    return .refused
   }
-  if size > min(most, 0xFFFFFFFF) { return Result.wrong }
+  if size > min(most, 0xFFFFFFFF) { return .wrong }
   let pages = Os.reserve(bytes = max(size, 1))
   if pages == null {
     let _ = note(what = "reserve for", path = path)
-    return Result.refused
+    return .refused
   }
   let until = waits_until()
   var result = Result.good
@@ -317,27 +317,27 @@ fn read_open(file: u64, path: ptr, most: u64, to: &Texts.Cursor) -> Result {
   while at < size unbounded {
     let got = Os.read(file = file, to = claim(&[u8], pages + at, min(wrap(size - at), 1048576))) else {
       if again(until = until) { continue }
-      result = if Os.in_use() then Result.refused else Result.cut
+      result = if Os.in_use() then .refused else .cut
       break
     }
     if got == 0 {
-      result = Result.cut
+      result = .cut
       break
     }
     at = wrap(at + got)
   }
-  if result != Result.good {
+  if result != .good {
     let _ = note(what = "read", path = path)
     Os.release(at = pages)
     return result
   }
   to.rest = claim([u8], pages, min(size, 0xFFFFFFFF))
-  return Result.good
+  return .good
 }
 
 /// Whether the system lets the program of this name follow the one that runs; where not, `failure` says why.
 export fn may_follow(root: ptr, name: [u8; 32]) -> bool {
-  let path = object_path(root = root, folder = Folder.objects, name = name, out = stack([u8; 1024]))
+  let path = object_path(root = root, folder = .objects, name = name, out = stack([u8; 1024]))
   let status = Os.unfit_to_follow(path = path) else { return true }
   let code = stack([u8; 4])
   for i in 0..4 { code[i] = u8((status >> (24 - u32(i) * 8)) & 0xFF) }
@@ -377,9 +377,9 @@ export fn finish(w: &Writer, root: ptr, name: [u8; 32]) -> Result {
   Sha256.finish(h = &w.hash, out = digest)
   let same = digest == name
   let durable = flushed(w = &w)
-  if same and durable { return install(w = &w, root = root, folder = Folder.objects, name = name) }
+  if same and durable { return install(w = &w, root = root, folder = .objects, name = name) }
   let _ = Os.remove(path = address(w.path))
-  return if same then Result.refused else Result.wrong
+  return if same then .refused else .wrong
 }
 
 fn flushed(w: &Writer) -> bool {
@@ -403,19 +403,19 @@ fn install(w: &Writer, root: ptr, folder: Folder, name: [u8; 32]) -> Result {
   // and what is missing or damaged is replaced. Another copy that puts the same bytes there meanwhile has done as well.
   let there = stack(Texts.Cursor)
   let existing = open_object(root = root, folder = folder, name = name, to = &there)
-  if existing == Result.good {
+  if existing == .good {
     drop(view = address(there.rest))
     let _ = Os.remove(path = temporary)
   } else {
     // The name can already be ours even when the flush after the rename failed. Reading it back cannot prove durability.
-    if existing == Result.refused or not publish(temporary = temporary, path = path) {
+    if existing == .refused or not publish(temporary = temporary, path = path) {
       let _ = Os.remove(path = temporary)
-      return Result.refused
+      return .refused
     }
-    w.made = existing == Result.absent
+    w.made = existing == .absent
   }
   // Even a duplicate may have been renamed by a writer killed before the directory sync.
-  return if sync_move(root = root, path = path) then Result.good else Result.refused
+  return if sync_move(root = root, path = path) then .good else .refused
 }
 
 // fsync(2) after rename: the source directory and the destination from its leaf through the store root.
@@ -452,25 +452,25 @@ fn wrote(root: ptr, w: &Writer, bytes: [u8]) -> bool {
 /// Keeps `bytes` that are published, where they hash to `name`.
 export fn put(root: ptr, name: [u8; 32], bytes: [u8]) -> Result {
   let w = stack(Writer)
-  return if wrote(root = root, w = &w, bytes = bytes) then finish(w = &w, root = root, name = name) else Result.refused
+  return if wrote(root = root, w = &w, bytes = bytes) then finish(w = &w, root = root, name = name) else .refused
 }
 
 /// Keeps `bytes` of this machine's own among the saves, under their hash, which goes to `name`.
 export fn put_own(root: ptr, bytes: [u8], name: &[u8; 32]) -> Own {
   let w = stack(Writer)
-  if not wrote(root = root, w = &w, bytes = bytes) { return Own.refused }
+  if not wrote(root = root, w = &w, bytes = bytes) { return .refused }
   Sha256.finish(h = &w.hash, out = name)
   if not flushed(w = &w) {
     let _ = Os.remove(path = address(w.path))
-    return Own.refused
+    return .refused
   }
-  if install(w = &w, root = root, folder = Folder.saves, name = name) != Result.good { return Own.refused }
-  return if w.made then Own.made else Own.there
+  if install(w = &w, root = root, folder = .saves, name = name) != .good { return .refused }
+  return if w.made then .made else .there
 }
 
 /// Removes a save; true when there is none of that name after.
 export fn remove_save(root: ptr, name: [u8; 32]) -> bool {
-  return Os.remove(path = object_path(root = root, folder = Folder.saves, name = name, out = stack([u8; 1024])))
+  return Os.remove(path = object_path(root = root, folder = .saves, name = name, out = stack([u8; 1024])))
       or Os.absent()
 }
 
@@ -490,7 +490,7 @@ export fn write_program(root: ptr, path: ptr, program: [u8]) -> bool {
 /// Writes the path that the launcher of this name starts from to `out`.
 export fn stub_path(root: ptr, name: [u8; 32], out: &[u8; 1024]) -> ptr {
   let path = path_of(root = root, after = "/stubs/", name = name, out = &out)
-  let program: ptr = if Os.platform() == Os.Platform.linux then "/puck" else "/puck.exe"
+  let program: ptr = if Os.platform() == .linux then "/puck" else "/puck.exe"
   Bytes.append(to = path, at = u32(min(Bytes.length(text = path, limit = 1000), 1000)), text = program)
   return path
 }

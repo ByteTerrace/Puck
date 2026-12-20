@@ -96,7 +96,12 @@ public static class Restore {
                 break;
             }
             case EnumType e:
-                Cover(covered, at, e.Whole.Size);  // any number: one without a name is a value too
+                Cover(covered, at, e.Whole.Size);
+                // Any bits are a set. An enum has only the names that it has, and an older one those that it had retired.
+                if (!e.Set) {
+                    var number = new System.Numerics.BigInteger(b.Slice(at, e.Whole.Size), !Int.Signed(e.Whole));
+                    if (!e.Values.Concat(e.Retired).Any(v => v.Number == (Int128)number)) Fail(at, $"{number} is no name of {e}");
+                }
                 break;
             case HandleType:
                 Cover(covered, at, 8);

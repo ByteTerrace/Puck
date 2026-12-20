@@ -33,12 +33,12 @@ struct Pass {
 enum Blend: u32 { none = 0 over = 1 add = 2 }
 
 /// What an image is used for, before or after a transition.
-export enum Access: u32 {
-  acquired = 0                       // about to be drawn over, once colour output has waited for its acquire
-  color_write = 1
-  present = 2
-  depth_before = 3                   // the frame before wrote its depth, and none of it is kept
-  depth_test = 4
+export enum Access {
+  acquired                       // about to be drawn over, once colour output has waited for its acquire
+  color_write
+  present
+  depth_before                   // the frame before wrote its depth, and none of it is kept
+  depth_test
 }
 
 // ---- what is kept
@@ -115,35 +115,23 @@ fn scope_of(a: Access) -> Scope {
   let output = Vk.PipelineStageFlags2.color_attachment_output
   let tests = Vk.PipelineStageFlags2.early_fragment_tests | Vk.PipelineStageFlags2.late_fragment_tests
   match a {
-    acquired { return Scope(stage = output, access = Vk.AccessFlags2.none, layout = Vk.ImageLayout.undefined) }
+    acquired { return Scope(stage = output, access = .none, layout = .undefined) }
     color_write {
-      return Scope(
-        stage = output,
-        access = Vk.AccessFlags2.color_attachment_write,
-        layout = Vk.ImageLayout.color_attachment_optimal,
-      )
+      return Scope(stage = output, access = .color_attachment_write, layout = .color_attachment_optimal)
     }
     depth_before {
-      return Scope(
-        stage = tests,
-        access = Vk.AccessFlags2.depth_stencil_attachment_write,
-        layout = Vk.ImageLayout.undefined,
-      )
+      return Scope(stage = tests, access = .depth_stencil_attachment_write, layout = .undefined)
     }
     depth_test {
       return Scope(
         stage = tests,
-        access = Vk.AccessFlags2.depth_stencil_attachment_read | Vk.AccessFlags2.depth_stencil_attachment_write,
-        layout = Vk.ImageLayout.depth_attachment_optimal,
+        access = .depth_stencil_attachment_read | .depth_stencil_attachment_write,
+        layout = .depth_attachment_optimal,
       )
     }
     present { }
   }
-  return Scope(
-    stage = Vk.PipelineStageFlags2.none,
-    access = Vk.AccessFlags2.none,
-    layout = Vk.ImageLayout.present_src_khr,
-  )
+  return Scope(stage = .none, access = .none, layout = .present_src_khr)
 }
 
 struct ImageBarrier { dependency: Vk.DependencyInfo barrier: Vk.ImageMemoryBarrier2 }
@@ -156,7 +144,7 @@ export fn transition(d: &Device.Block, commands: ptr, image: u64, before: Access
     image = image,
     before = scope_of(a = before),
     after = scope_of(a = after),
-    aspect = if after == Access.depth_test then Vk.ImageAspectFlags.depth else Vk.ImageAspectFlags.color,
+    aspect = if after == .depth_test then .depth else .color,
     a = &ImageBarrier(stack(size(ImageBarrier))),
   )
 }
@@ -192,14 +180,14 @@ fn barrier(
 // ---- prepare: pipelines
 
 /// How preparing a frame program ended.
-export enum Outcome: u32 {
-  ready = 0
-  absent = 1                         // the store gave nothing
-  spills = 2                         // FRM02
-  truncated = 4                      // FRM04
-  not_a_program = 5                  // FRM05
-  unsupported = 6                    // more passes than there is room for
-  refused = 7                        // a shader is missing, or the driver made no pipeline or buffer
+export enum Outcome {
+  ready
+  absent                         // the store gave nothing
+  spills                         // FRM02
+  truncated                      // FRM04
+  not_a_program                  // FRM05
+  unsupported                    // more passes than there is room for
+  refused                        // a shader is missing, or the driver made no pipeline or buffer
 }
 
 // What is pushed to each pass (spec/frame.md §3): the words of the buffer where what it shows begins, and how far the
@@ -210,15 +198,15 @@ struct Pushed { now: u32 before: u32 between: float32 width: float32 height: flo
 fn make_layout(d: &Device.Block, w: &Block) -> bool {
   if w.layout != 0 { return true }
   let binding = stack(size(Vk.DescriptorSetLayoutBinding))
-  Vk.DescriptorSetLayoutBinding(binding).descriptorType = Vk.DescriptorType.storage_buffer
+  Vk.DescriptorSetLayoutBinding(binding).descriptorType = .storage_buffer
   Vk.DescriptorSetLayoutBinding(binding).descriptorCount = 1
-  Vk.DescriptorSetLayoutBinding(binding).stageFlags = Vk.ShaderStageFlags.vertex | Vk.ShaderStageFlags.fragment
+  Vk.DescriptorSetLayoutBinding(binding).stageFlags = .vertex | .fragment
   let one = stack(size(Vk.DescriptorSetLayoutCreateInfo))
   Vk.startDescriptorSetLayoutCreateInfo(s = &Vk.DescriptorSetLayoutCreateInfo(one))
   Vk.DescriptorSetLayoutCreateInfo(one).bindingCount = 1
   Vk.DescriptorSetLayoutCreateInfo(one).pBindings = binding
   let count = stack(size(Vk.DescriptorPoolSize))
-  Vk.DescriptorPoolSize(count).type = Vk.DescriptorType.storage_buffer
+  Vk.DescriptorPoolSize(count).type = .storage_buffer
   Vk.DescriptorPoolSize(count).descriptorCount = 2
   let pool = stack(size(Vk.DescriptorPoolCreateInfo))
   Vk.startDescriptorPoolCreateInfo(s = &Vk.DescriptorPoolCreateInfo(pool))
@@ -259,14 +247,14 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
       d = &d.vk,
       pAllocateInfo = &Vk.DescriptorSetAllocateInfo(wanted),
       pDescriptorSets = address(w.sets),
-    ) != Vk.Result.success {
+    ) != .success {
       Vk.destroyDescriptorPool(d = &d.vk, descriptorPool = w.pool)
       w.pool = 0
       return false
     }
   }
   let range = stack(size(Vk.PushConstantRange))
-  Vk.PushConstantRange(range).stageFlags = Vk.ShaderStageFlags.vertex | Vk.ShaderStageFlags.fragment
+  Vk.PushConstantRange(range).stageFlags = .vertex | .fragment
   Vk.PushConstantRange(range).size = u32(size(Pushed))
   let info = stack(size(Vk.PipelineLayoutCreateInfo))
   Vk.startPipelineLayoutCreateInfo(s = &Vk.PipelineLayoutCreateInfo(info))
@@ -294,7 +282,7 @@ fn make_buffer(d: &Device.Block, w: &Block, which: u32, s: &Prepared) -> bool {
   let info = stack(size(Vk.BufferCreateInfo))
   Vk.startBufferCreateInfo(s = &Vk.BufferCreateInfo(info))
   Vk.BufferCreateInfo(info).size = wrap(shown_room(fields = s.fields) * frames)
-  Vk.BufferCreateInfo(info).usage = Vk.BufferUsageFlags.storage_buffer
+  Vk.BufferCreateInfo(info).usage = .storage_buffer
   if not Device.created(
     result = Vk.createBuffer(d = &d.vk, pCreateInfo = &Vk.BufferCreateInfo(info), pBuffer = address(s.buffer)),
     out = address(s.buffer),
@@ -307,11 +295,11 @@ fn make_buffer(d: &Device.Block, w: &Block, which: u32, s: &Prepared) -> bool {
   if not Device.allocate(
     d = &d,
     needs = &Vk.MemoryRequirements(needs),
-    wants = Vk.MemoryPropertyFlags.host_visible | Vk.MemoryPropertyFlags.host_coherent,
-    rather_not = Vk.MemoryPropertyFlags.device_local,
+    wants = .host_visible | .host_coherent,
+    rather_not = .device_local,
     out = address(s.memory),
   )
-      or Vk.bindBufferMemory(d = &d.vk, buffer = s.buffer, memory = s.memory, memoryOffset = 0) != Vk.Result.success
+      or Vk.bindBufferMemory(d = &d.vk, buffer = s.buffer, memory = s.memory, memoryOffset = 0) != .success
       or Vk.mapMemory(
         d = &d.vk,
         memory = s.memory,
@@ -319,7 +307,7 @@ fn make_buffer(d: &Device.Block, w: &Block, which: u32, s: &Prepared) -> bool {
         size = 0xFFFFFFFFFFFFFFFF,
         flags = 0,
         ppData = address(s.bytes),
-      ) != Vk.Result.success {
+      ) != .success {
     return false
   }
   let whole = stack(size(Vk.DescriptorBufferInfo))
@@ -329,7 +317,7 @@ fn make_buffer(d: &Device.Block, w: &Block, which: u32, s: &Prepared) -> bool {
   Vk.startWriteDescriptorSet(s = &Vk.WriteDescriptorSet(write))
   Vk.WriteDescriptorSet(write).dstSet = w.sets[which & 1]
   Vk.WriteDescriptorSet(write).descriptorCount = 1
-  Vk.WriteDescriptorSet(write).descriptorType = Vk.DescriptorType.storage_buffer
+  Vk.WriteDescriptorSet(write).descriptorType = .storage_buffer
   Vk.WriteDescriptorSet(write).pBufferInfo = whole
   Vk.updateDescriptorSets(
     d = &d.vk,
@@ -359,7 +347,7 @@ fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
   Vk.ShaderModuleCreateInfo(info).pCode = code
   let made = Vk.createShaderModule(d = &d.vk, pCreateInfo = &Vk.ShaderModuleCreateInfo(info), pShaderModule = out)
   host.release(object = code)
-  return made == Vk.Result.success
+  return made == .success
 }
 
 // What one vkCreateGraphicsPipelines is given.
@@ -396,7 +384,7 @@ fn pipeline_for(
   if find(among = &w.made, pass = &pass, how = how, out = &out)
       or find(among = &w.programs[0].uses, pass = &pass, how = how, out = &out)
       or find(among = &w.programs[1].uses, pass = &pass, how = how, out = &out) {
-    return Outcome.ready
+    return .ready
   }
   let made = stack(8)
   if not make_pipeline(
@@ -408,7 +396,7 @@ fn pipeline_for(
     out = made,
     a = &PipelineCall(stack(size(PipelineCall))),
   ) {
-    return Outcome.refused
+    return .refused
   }
   if d.statistics
       and spilled(
@@ -419,13 +407,13 @@ fn pipeline_for(
         a = &StatisticsCall(stack(size(StatisticsCall))),
       ) {
     Vk.destroyPipeline(d = &d.vk, pipeline = load(u64, made))
-    return Outcome.spills
+    return .spills
   }
   out.vertex = pass.vertex
   out.fragment = pass.fragment
   out.how = how
   out.handle = load(u64, made)
-  return Outcome.ready
+  return .ready
 }
 
 fn find(among: &Pipelines, pass: &Pass, how: u64, out: &Pipeline) -> bool {
@@ -476,8 +464,8 @@ fn make_pipeline(
     Vk.destroyShaderModule(d = &d.vk, shaderModule = a.modules[0])
     return false
   }
-  use_module(s = &a.stages[0], stage = Vk.ShaderStageFlags.vertex, code = a.modules[0])
-  use_module(s = &a.stages[1], stage = Vk.ShaderStageFlags.fragment, code = a.modules[1])
+  use_module(s = &a.stages[0], stage = .vertex, code = a.modules[0])
+  use_module(s = &a.stages[1], stage = .fragment, code = a.modules[1])
   fixed_state(a = &a)
   meeting(a = &a, pass = &pass)
   a.format = d.format
@@ -488,7 +476,7 @@ fn make_pipeline(
   if deep { a.rendering.depthAttachmentFormat = Device.depth_format }
   Vk.startGraphicsPipelineCreateInfo(s = &a.info)
   a.info.pNext = address(a.rendering)
-  if d.statistics { a.info.flags = Vk.PipelineCreateFlags.capture_statistics_khr }
+  if d.statistics { a.info.flags = .capture_statistics_khr }
   a.info.stageCount = 2
   a.info.pStages = address(a.stages)
   a.info.pVertexInputState = address(a.vertex_input)
@@ -510,7 +498,7 @@ fn make_pipeline(
   )
   Vk.destroyShaderModule(d = &d.vk, shaderModule = a.modules[0])
   Vk.destroyShaderModule(d = &d.vk, shaderModule = a.modules[1])
-  return made == Vk.Result.success
+  return made == .success
 }
 
 fn use_module(s: &Vk.PipelineShaderStageCreateInfo, stage: Vk.ShaderStageFlags, code: u64) {
@@ -525,23 +513,20 @@ fn use_module(s: &Vk.PipelineShaderStageCreateInfo, stage: Vk.ShaderStageFlags, 
 fn fixed_state(a: &PipelineCall) {
   Vk.startPipelineVertexInputStateCreateInfo(s = &a.vertex_input)
   Vk.startPipelineInputAssemblyStateCreateInfo(s = &a.assembly)
-  a.assembly.topology = Vk.PrimitiveTopology.triangle_list
+  a.assembly.topology = .triangle_list
   Vk.startPipelineViewportStateCreateInfo(s = &a.viewport)
   a.viewport.viewportCount = 1
   a.viewport.scissorCount = 1
   Vk.startPipelineRasterizationStateCreateInfo(s = &a.raster)
   a.raster.lineWidth = 1.0
   Vk.startPipelineMultisampleStateCreateInfo(s = &a.multisample)
-  a.multisample.rasterizationSamples = Vk.SampleCountFlags.count_1
-  a.attachment.colorWriteMask = Vk.ColorComponentFlags.r
-      | Vk.ColorComponentFlags.g
-      | Vk.ColorComponentFlags.b
-      | Vk.ColorComponentFlags.a
+  a.multisample.rasterizationSamples = .count_1
+  a.attachment.colorWriteMask = .r | .g | .b | .a
   Vk.startPipelineColorBlendStateCreateInfo(s = &a.blend)
   a.blend.attachmentCount = 1
   a.blend.pAttachments = address(a.attachment)
-  a.states[0] = Vk.DynamicState.viewport
-  a.states[1] = Vk.DynamicState.scissor
+  a.states[0] = .viewport
+  a.states[1] = .scissor
   Vk.startPipelineDynamicStateCreateInfo(s = &a.dynamic)
   a.dynamic.dynamicStateCount = 2
   a.dynamic.pDynamicStates = address(a.states)
@@ -553,15 +538,15 @@ fn meeting(a: &PipelineCall, pass: &Pass) {
   Vk.startPipelineDepthStencilStateCreateInfo(s = &a.depth)
   if pass.depth != 0 {
     a.depth.depthTestEnable = 1
-    a.depth.depthWriteEnable = if pass.blend == Blend.none then 1 else 0
-    a.depth.depthCompareOp = Vk.CompareOp.greater_or_equal
+    a.depth.depthWriteEnable = if pass.blend == .none then 1 else 0
+    a.depth.depthCompareOp = .greater_or_equal
   }
-  if pass.blend == Blend.none { return }
-  let behind = if pass.blend == Blend.over then Vk.BlendFactor.one_minus_src_alpha else Vk.BlendFactor.one
+  if pass.blend == .none { return }
+  let behind = if pass.blend == .over then Vk.BlendFactor.one_minus_src_alpha else Vk.BlendFactor.one
   a.attachment.blendEnable = 1
-  a.attachment.srcColorBlendFactor = Vk.BlendFactor.one
+  a.attachment.srcColorBlendFactor = .one
   a.attachment.dstColorBlendFactor = behind
-  a.attachment.srcAlphaBlendFactor = Vk.BlendFactor.one
+  a.attachment.srcAlphaBlendFactor = .one
   a.attachment.dstAlphaBlendFactor = behind
 }
 
@@ -632,8 +617,8 @@ fn refused_statistics(host: Host, statistics: ptr, n: u32, pass: u32, named: ptr
 fn refused_statistic(host: Host, s: &Vk.PipelineExecutableStatisticKHR, pass: u32, named: ptr) -> bool {
   // The value by its format: a BOOL32 is its low 32 bits; a FLOAT64 is not zero when any bit but the sign's is set, and is logged as its bits.
   var value = s.value.u64
-  let floats = s.format == Vk.PipelineExecutableStatisticFormatKHR.float64
-  if s.format == Vk.PipelineExecutableStatisticFormatKHR.bool32 { value = value & 0xFFFFFFFF }
+  let floats = s.format == i32(Vk.PipelineExecutableStatisticFormatKHR.float64)
+  if s.format == i32(Vk.PipelineExecutableStatisticFormatKHR.bool32) { value = value & 0xFFFFFFFF }
   if floats { value = value & 0x7FFFFFFFFFFFFFFF }
   if value == 0 or not spill_statistic(name = address(s.name)) { return false }
   let line = stack(512)
@@ -686,9 +671,9 @@ export fn prepare(
         present = present,
         schema = schema,
       )
-  w.programs[which & 1].program = if made == Outcome.ready then program else null
+  w.programs[which & 1].program = if made == .ready then program else null
   take_pipelines(d = &d, w = &w, which = which)
-  if made != Outcome.ready {
+  if made != .ready {
     take_pipelines(d = &d, w = &w, which = which)    // what this one had begun goes too: the slot is empty
     free_buffer(d = &d, s = &w.programs[which & 1])
     say_refused(host = host, why = made)
@@ -728,23 +713,23 @@ fn prepare_into(
   present: u32,
   schema: ptr,
 ) -> Outcome {
-  if length < size(Program) { return Outcome.truncated }
+  if length < size(Program) { return .truncated }
   if Program(program).puck != magic_puck or Program(program).frame != magic_frame or Program(program).target != 1 {
-    return Outcome.not_a_program
+    return .not_a_program
   }
-  if Program(program).passes > most_passes { return Outcome.unsupported }
+  if Program(program).passes > most_passes { return .unsupported }
   s.fields = present
   Bytes.copy(to = address(s.schema), from = schema, count = 32)
   let n = min(Program(program).passes, most_passes)
-  if length < size(Program) + u64(n) * size(Pass) { return Outcome.truncated }
+  if length < size(Program) + u64(n) * size(Pass) { return .truncated }
   if not make_layout(d = &d, w = &w) or (present != 0 and not make_buffer(d = &d, w = &w, which = which, s = &s)) {
-    return Outcome.refused
+    return .refused
   }
   s.depth = false
   for i in 0..n bound 16 {
     let pass = pass_at(program = program, i = i)
-    if Pass(pass).shown != nothing and Pass(pass).shown >= present { return Outcome.not_a_program }
-    if Pass(pass).depth > 1 or u32(Pass(pass).blend) > 2 { return Outcome.not_a_program }
+    if Pass(pass).shown != nothing and Pass(pass).shown >= present { return .not_a_program }
+    if Pass(pass).depth > 1 or u32(Pass(pass).blend) > 2 { return .not_a_program }
     if Pass(pass).depth != 0 { s.depth = true }
   }
   for i in 0..n bound 16 {
@@ -757,10 +742,10 @@ fn prepare_into(
       number = i,
       out = &w.made.of[i],
     )
-    if made != Outcome.ready { return made }
+    if made != .ready { return made }
   }
   s.passes = n
-  return Outcome.ready
+  return .ready
 }
 
 fn pass_at(program: ptr, i: u32) -> ptr { return program + size(Program) + u64(i) * size(Pass) }
@@ -769,17 +754,17 @@ fn pass_at(program: ptr, i: u32) -> ptr { return program + size(Program) + u64(i
 
 // What was read of the present slots (spec/layout.md §10): its bytes are in the frame's room of the buffer.
 struct Slot { read: Read previous: bool tick: u64 }
-enum Read: u32 {
-  nothing = 0
-  whole = 1
-  mismatched = 2                     // its schema is not the plan's
+enum Read {
+  nothing
+  whole
+  mismatched                     // its schema is not the plan's
 }
 
 // Reads the present slot that at, a time of the world's in 1/65536ths of a tick, falls in: tick t's slot holds the
 // world from t - 1 to t and serves t to t + 1. That is the newest, or the one before it when a tick was published just
 // now.
 fn snapshot(s: &Prepared, region: ptr, at: u64, into: ptr, copy: &Slot) {
-  copy.read = Read.nothing
+  copy.read = .nothing
   copy.tick = 0
   if region == null or into == null { return }
   for attempt in 0..3 {
@@ -787,7 +772,7 @@ fn snapshot(s: &Prepared, region: ptr, at: u64, into: ptr, copy: &Slot) {
     let n = latest >> 2
     if n == 0 { return }
     copy.read = read_slot(s = &s, region = region, i = latest & 3, n = n, into = into, copy = &copy)
-    if copy.read == Read.whole and at >> 16 < copy.tick {
+    if copy.read == .whole and at >> 16 < copy.tick {
       // Of the other two slots one holds the publication before, unless the next tick is being written over it.
       for k in 1..3 {
         if read_slot(
@@ -797,19 +782,19 @@ fn snapshot(s: &Prepared, region: ptr, at: u64, into: ptr, copy: &Slot) {
           n = wrap(n - 1),
           into = into,
           copy = &copy,
-        ) == Read.whole {
+        ) == .whole {
           break
         }
       }
     }
-    if copy.read != Read.nothing { return }
+    if copy.read != .nothing { return }
   }
 }
 
 // Copies slot i, pinned while read, if it holds publication n; nothing is copied unless it is read whole.
 fn read_slot(s: &Prepared, region: ptr, i: u64, n: u64, into: ptr, copy: &Slot) -> Read {
   let slot = Presents.hold(region = region, i = i, n = n, count = s.fields)
-  if slot == null { return Read.nothing }
+  if slot == null { return .nothing }
   let same = Presents.Slot(slot).schema == s.schema
   if same {
     let halves = Presents.halves(slot = slot, count = s.fields)
@@ -818,17 +803,17 @@ fn read_slot(s: &Prepared, region: ptr, i: u64, n: u64, into: ptr, copy: &Slot) 
     copy.tick = Presents.Slot(slot).tick
   }
   Presents.unpin(slot = slot)
-  return if same then Read.whole else Read.mismatched
+  return if same then .whole else .mismatched
 }
 
 // ---- execute: recording
 
 /// What recording a frame program came to.
-export enum Drawn: u32 {
-  whole = 0
-  no_commands = 1                    // no view is being recorded
-  mismatched = 3                     // FRM09: drawn without the present fields
-  no_program = 4
+export enum Drawn {
+  whole
+  no_commands                    // no view is being recorded
+  mismatched                     // FRM09: drawn without the present fields
+  no_program
 }
 
 // What a program's calls are given.
@@ -845,8 +830,8 @@ struct FrameCall {
 /// Records the program of slot `which` into a view: the image cleared, then each pass over those before it, from the
 /// world at the time `at`. A pass that shows something draws nothing until a tick is published.
 export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32, region: ptr, at: u64) -> Drawn {
-  if v.commands == null { return Drawn.no_commands }
-  if w.programs[which & 1].program == null { return Drawn.no_program }
+  if v.commands == null { return .no_commands }
+  if w.programs[which & 1].program == null { return .no_program }
   return record(
     host = host,
     d = &d,
@@ -876,8 +861,8 @@ fn record(
   // Of the slot this frame read, whatever has been published since.
   let from = wrap(a.copy.tick << 16)
   let alpha = u32(min(sat(at - from), 65536))
-  v.shown = if a.copy.read == Read.whole then wrap(from + u64(alpha)) else 0
-  if a.copy.read == Read.mismatched {
+  v.shown = if a.copy.read == .whole then wrap(from + u64(alpha)) else 0
+  if a.copy.read == .mismatched {
     if w.mismatched == 0 {
       let text: ptr = "FRM09: the present slot's schema is not the frame program's plan's; this frame draws no present fields: publish with the plan's present schema, or switch to its plan"
       host.log(text = text, length = Bytes.length(text = text, limit = 255))
@@ -885,16 +870,16 @@ fn record(
     w.mismatched = wrap(w.mismatched + 1)
   }
   // Its swapchain had one before this program could be drawn.
-  if s.depth and v.depth == 0 { return Drawn.no_program }
+  if s.depth and v.depth == 0 { return .no_program }
   if s.depth {
-    transition(d = &d, commands = v.commands, image = v.depth, before = Access.depth_before, after = Access.depth_test)
+    transition(d = &d, commands = v.commands, image = v.depth, before = .depth_before, after = .depth_test)
   }
   begin_rendering(d = &d, v = &v, deep = s.depth, program = s.program, a = &a)
   if s.buffer != 0 {
     Vk.cmdBindDescriptorSets(
       d = &d.vk,
       commandBuffer = v.commands,
-      pipelineBindPoint = Vk.PipelineBindPoint.graphics,
+      pipelineBindPoint = .graphics,
       layout = w.layout,
       firstSet = 0,
       descriptorSetCount = 1,
@@ -909,7 +894,7 @@ fn record(
   for i in 0..min(s.passes, most_passes) bound 16 {
     let pass = pass_at(program = s.program, i = i)
     if Pass(pass).shown != nothing {
-      if a.copy.read != Read.whole { continue }
+      if a.copy.read != .whole { continue }
       let now = wrap(room + Presents.half(count = s.fields) + u64(Pass(pass).shown))
       a.push.now = wrap(u32(now / 4))
       a.push.before = wrap(u32(wrap(now - half) / 4))
@@ -918,16 +903,16 @@ fn record(
     draw(d = &d, w = &w, commands = v.commands, pass = &Pass(pass), through = &s.uses.of[i], a = &a)
   }
   Vk.cmdEndRendering(d = &d.vk, commandBuffer = v.commands)
-  return if a.copy.read == Read.mismatched then Drawn.mismatched else Drawn.whole
+  return if a.copy.read == .mismatched then .mismatched else .whole
 }
 
 // Begins rendering to all of a view's image, cleared as the program says.
 fn begin_rendering(d: &Device.Block, v: &View, deep: bool, program: ptr, a: &FrameCall) {
   Vk.startRenderingAttachmentInfo(s = &a.color)
   a.color.imageView = v.view
-  a.color.imageLayout = Vk.ImageLayout.color_attachment_optimal
-  a.color.loadOp = Vk.AttachmentLoadOp.clear
-  a.color.storeOp = Vk.AttachmentStoreOp.store
+  a.color.imageLayout = .color_attachment_optimal
+  a.color.loadOp = .clear
+  a.color.storeOp = .store
   for c in 0..4 { a.color.clearValue.color.float32[c] = Program(program).clear[c] }
   Vk.startRenderingInfo(s = &a.rendering)
   a.rendering.renderArea.extent.width = v.width
@@ -939,9 +924,9 @@ fn begin_rendering(d: &Device.Block, v: &View, deep: bool, program: ptr, a: &Fra
   if deep {
     Vk.startRenderingAttachmentInfo(s = &a.depth)
     a.depth.imageView = v.depth_view
-    a.depth.imageLayout = Vk.ImageLayout.depth_attachment_optimal
-    a.depth.loadOp = Vk.AttachmentLoadOp.clear
-    a.depth.storeOp = Vk.AttachmentStoreOp.dont_care
+    a.depth.imageLayout = .depth_attachment_optimal
+    a.depth.loadOp = .clear
+    a.depth.storeOp = .dont_care
     a.rendering.pDepthAttachment = address(a.depth)
   }
   Vk.cmdBeginRendering(d = &d.vk, commandBuffer = v.commands, pRenderingInfo = &a.rendering)
@@ -966,17 +951,12 @@ fn begin_rendering(d: &Device.Block, v: &View, deep: bool, program: ptr, a: &Fra
 }
 
 fn draw(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &Pipeline, a: &FrameCall) {
-  Vk.cmdBindPipeline(
-    d = &d.vk,
-    commandBuffer = commands,
-    pipelineBindPoint = Vk.PipelineBindPoint.graphics,
-    pipeline = through.handle,
-  )
+  Vk.cmdBindPipeline(d = &d.vk, commandBuffer = commands, pipelineBindPoint = .graphics, pipeline = through.handle)
   Vk.cmdPushConstants(
     d = &d.vk,
     commandBuffer = commands,
     layout = w.layout,
-    stageFlags = Vk.ShaderStageFlags.vertex | Vk.ShaderStageFlags.fragment,
+    stageFlags = .vertex | .fragment,
     offset = 0,
     size = u32(size(Pushed)),
     pValues = address(a.push),
@@ -994,14 +974,14 @@ fn draw(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &Pipel
 /// Begins recording a command buffer that is submitted once.
 export fn begin_commands(d: &Device.Block, commands: ptr) -> bool {
   let info = stack(size(Vk.CommandBufferBeginInfo))
-  if Vk.resetCommandBuffer(d = &d.vk, commandBuffer = commands, flags = 0) != Vk.Result.success { return false }
+  if Vk.resetCommandBuffer(d = &d.vk, commandBuffer = commands, flags = 0) != .success { return false }
   Vk.startCommandBufferBeginInfo(s = &Vk.CommandBufferBeginInfo(info))
-  Vk.CommandBufferBeginInfo(info).flags = Vk.CommandBufferUsageFlags.one_time_submit
+  Vk.CommandBufferBeginInfo(info).flags = .one_time_submit
   return Vk.beginCommandBuffer(
     d = &d.vk,
     commandBuffer = commands,
     pBeginInfo = &Vk.CommandBufferBeginInfo(info),
-  ) == Vk.Result.success
+  ) == .success
 }
 
 // ---- the end

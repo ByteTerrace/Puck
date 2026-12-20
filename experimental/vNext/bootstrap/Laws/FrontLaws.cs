@@ -90,18 +90,17 @@ public static partial class FrontLaws {
     const string Kinds = """
         module Main
         import Kinds
-        enum Phase: u32 { idle = 0 busy = 1 from working retired gone = 3 }
+        enum Phase { idle busy from working }
         struct Row { phase: Phase shape: Kinds.Shape uses: Kinds.Use size2: u64 from width retired old_size }
-        state { row: Row = Row(phase = Phase.idle, shape = Kinds.Shape(side = 1), uses = Kinds.Use.read, size2 = 0) count: u32 = 0 }
+        state { row: Row = Row(phase = .idle, shape = Kinds.Shape(side = 1), uses = .read, size2 = 0) count: u32 = 0 }
         export fn run(m: &State, p: &Kinds.Shape) -> u32 {
           p.side = Kinds.most
-          m.row.uses = m.row.uses | Kinds.Use.write
+          m.row.uses = m.row.uses | .write
           match m.row.phase {
-            idle { m.row.phase = Phase.busy }
-            busy { m.row.phase = Phase.idle }
-            else { return 1 }
+            idle { m.row.phase = .busy }
+            busy { m.row.phase = .idle }
           }
-          if m.row.phase == Phase.busy { m.count = u32(m.row.uses) & 3 }
+          if m.row.phase == .busy { m.count = u32(m.row.uses) & 3 }
           return Kinds.grow(s = &p) & Kinds.sizes[1]
         }
         raw module Kinds
@@ -169,15 +168,16 @@ public static partial class FrontLaws {
         ("T015", Lift, "const stride: fixed64 = 0.01", "const stride: ptr = 0.01"), ("T016", Lift, "[2, 3, 5]", "[2, 3]"), ("T016", Lift, "[2, 3, 5]", "(2, 3, 5)"), ("S010", Lift, "height + step", "height + (if on or on and on then step else 0)"), ("T018", Lift, ", -1, 1)\n", ", -1)\n"),
         ("N001", Lift, "height + step", "wide(height) + step"), ("T019", Stub, "return sum & 255", "return abs(sum) & 255"), ("T020", Lift, "height + step", "height[0] + step"), ("T021", Lift, "height = clamp", "let p = Pair(a = 1) height = clamp"), ("T022", Lift, "height = clamp", "height height = clamp"), ("T022", Lift, "{ return x * 2 }", "{ x * 2 }"), ("T022", Stub, "sum = wrap(sum + table[i]) }", "sum = wrap(sum + table[i]) sum }"),
         ("T024", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) exchange(i32, buffer, 7)"), ("T018", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) swap_if(u32, buffer, 7)"),
-        ("T027", Kinds, "enum Phase: u32", "enum Phase: fixed64"), ("T027", Kinds, "set Use: u32", "set Use: u128"), ("T028", Kinds, "busy = 1", "busy = 0"), ("T028", Kinds, "write = 2", "write = 1"), ("A003", Kinds, "busy = 1", "busy"), ("T010", Kinds, "{ left = 0 right = 1 }", "{ }"),
-        ("T002", Kinds, "right = 1", "right = 256"), ("N002", Kinds, "right = 1", "left = 1"), ("F001", Kinds, "from working", "from idle"), ("F002", Kinds, "retired gone = 3", "retired idle = 3"), ("T028", Kinds, "retired gone = 3", "retired gone = 1"),
+        ("T027", Kinds, "enum Place: u8", "enum Place: fixed64"), ("T027", Kinds, "set Use: u32", "set Use: u128"), ("T028", Kinds, "right = 1", "right = 0"), ("T028", Kinds, "{ idle busy", "{ idle = 0 busy"), ("T028", Kinds, "write = 2", "write = 1"), ("A003", Kinds, "right = 1", "right"), ("T010", Kinds, "{ left = 0 right = 1 }", "{ }"),
+        ("T002", Kinds, "right = 1", "right = 256"), ("N002", Kinds, "right = 1", "left = 1"), ("F001", Kinds, "from working", "from idle"), ("F002", Kinds, "from working", "from working retired gone"),
         ("F001", Kinds, "from width", "from phase"), ("F002", Kinds, "retired old_size", "retired shape"), ("N006", Kinds, "size2: u64 from", "again: Row size2: u64 from"), ("N006", Kinds, "right = 1", "right = u8(Place.left) + 1"),
-        ("T029", Kinds, "export struct Shape", "struct Inner { x: u32 }\nexport struct Wrap { inner: [Inner; 2] }\nexport struct Shape"), ("T029", Kinds, "export fn grow(s: &Shape) -> u32", "enum Tone: u32 { low = 0 }\nexport fn tone() -> Tone { return Tone.low }\nexport fn grow(s: &Shape) -> u32"),
-        ("T029", Kinds, "export const most", "enum Tone: u32 { low = 0 }\nexport const tone: Tone = Tone.low\nexport const most"),
-        ("T030", Kinds, "match m.row.phase {", "match m.count { idle { } }\n  match m.row.phase {"), ("T030", Kinds, "match m.row.phase {", "match m.row.uses { read { } }\n  match m.row.phase {"), ("A010", Kinds, "    busy { m.row.phase = Phase.idle }\n", ""), ("N010", Kinds, "    busy {", "    bussy {"), ("N002", Kinds, "    busy {", "    idle { } busy {"), ("N003", Kinds, "    else {", "    else { } else {"),
-        ("N001", Kinds, "import Kinds\n", ""), ("N010", Kinds, "&Kinds.Shape)", "&Kinds.Shpe)"), ("N010", Kinds, "Kinds.most", "Kinds.mots"), ("N010", Kinds, "Phase.busy }", "Phase.bsy }"), ("N008", Kinds, "Kinds.most", "Kinds.Shape"), ("N008", Kinds, "Kinds.most", "Kinds.grow"), ("N008", Kinds, "Kinds.most", "Kinds.most()"), ("T011", Kinds, "Kinds.most", "Kinds.sizes"), ("R005", Kinds, "sizes[1]", "sizes[2]"),
-        ("N001", Kinds, "&Kinds.Shape)", "&Kind.Shape)"), ("T001", Kinds, "Kinds.grow(s = &p)", "Kinds.grow(s = &m.row)"), ("T001", Kinds, "Kinds.grow(s = &p)", "Kinds.grow(s = address(p.side))"), ("T001", Kinds, "Kinds.Use.write", "2"), ("T001", Kinds, "== Phase.busy", "== 1"), ("T001", Kinds, "== Phase.busy", "== Kinds.Place.left"), ("T007", Kinds, "== Phase.busy", "> Phase.idle"), ("T006", Kinds, "= Phase.busy }", "= Phase.busy + 1 }"),
-        ("N008", Kinds, "p.side = Kinds.most", "store(Kinds.Shape, address(p), 1) p.side = Kinds.most"), ("T024", Kinds, "p.side = Kinds.most", "add(Phase, address(p), Phase.busy) p.side = Kinds.most"), ("S001", Kinds, "match m.row.phase {", "match m.row.phase"), ("S003", Kinds, "const most", "const match"), ("S002", Kinds, "read = 1 write", "read = 1, write"),
+        ("T029", Kinds, "export struct Shape", "struct Inner { x: u32 }\nexport struct Wrap { inner: [Inner; 2] }\nexport struct Shape"), ("T029", Kinds, "export fn grow(s: &Shape) -> u32", "enum Tone { low }\nexport fn tone() -> Tone { return .low }\nexport fn grow(s: &Shape) -> u32"),
+        ("T029", Kinds, "export const most", "enum Tone { low }\nexport const tone: Tone = .low\nexport const most"),
+        ("T030", Kinds, "match m.row.phase {", "match m.count { idle { } }\n  match m.row.phase {"), ("T030", Kinds, "match m.row.phase {", "match m.row.uses { read { } }\n  match m.row.phase {"), ("A010", Kinds, "    busy { m.row.phase = .idle }\n", ""), ("N010", Kinds, "    busy {", "    bussy {"), ("N002", Kinds, "    busy {", "    idle { } busy {"), ("A012", Kinds, "    busy {", "    else { } busy {"),
+        ("N001", Kinds, "import Kinds\n", ""), ("N010", Kinds, "&Kinds.Shape)", "&Kinds.Shpe)"), ("N010", Kinds, "Kinds.most", "Kinds.mots"), ("N010", Kinds, ".busy }", ".bsy }"), ("N008", Kinds, "Kinds.most", "Kinds.Shape"), ("N008", Kinds, "Kinds.most", "Kinds.grow"), ("N008", Kinds, "Kinds.most", "Kinds.most()"), ("T011", Kinds, "Kinds.most", "Kinds.sizes"), ("R005", Kinds, "sizes[1]", "sizes[2]"),
+        ("N001", Kinds, "&Kinds.Shape)", "&Kind.Shape)"), ("T001", Kinds, "Kinds.grow(s = &p)", "Kinds.grow(s = &m.row)"), ("T001", Kinds, "Kinds.grow(s = &p)", "Kinds.grow(s = address(p.side))"), ("T001", Kinds, "| .write", "| 2"), ("T001", Kinds, "== .busy", "== 1"), ("T001", Kinds, "== .busy", "== Kinds.Place.left"), ("T007", Kinds, "== .busy", "> .idle"), ("T006", Kinds, "= .busy }", "= .busy + 1 }"),
+        ("T037", Kinds, "== .busy", "== Phase.busy"), ("T037", Kinds, "match m.row.phase", "let it = .busy match m.row.phase"), ("T038", Kinds, "== .busy", "== .busy and u32(m.row.phase) == 1"), ("T038", Kinds, "= .busy }", "= Phase(1) }"),
+        ("N008", Kinds, "p.side = Kinds.most", "store(Kinds.Shape, address(p), 1) p.side = Kinds.most"), ("T024", Kinds, "p.side = Kinds.most", "add(Phase, address(p), .busy) p.side = Kinds.most"), ("S001", Kinds, "match m.row.phase {", "match m.row.phase"), ("S003", Kinds, "const most", "const match"), ("S002", Kinds, "read = 1 write", "read = 1, write"),
         ("W001", Node, "  rate 60\n", ""), ("W002", Node, "rate 60", "rate 11"), ("N002", Node, "node Linux", "node Windows"), ("N003", Node, "  rate 60\n", "  rate 60\n  rate 30\n"), ("N004", Node, "entry sched()", "entry shced()"),
         ("W009", Node, "  os windows\n", ""), ("W009", Node, "os windows", "os window"), ("W010", Node, "  entry sched()\n", ""), ("W010", Node, "entry sched()", "entry os()"),
         ("W010", Node, "boot: ptr) -> u32 {", "boot: ptr, more: u32) -> u32 {"), ("W010", Node, "  entry sched()\n", "  entry sched()\n  watch()\n}\nmodule watch tick { }\nnode Third {\n  os linux\n  rate 60\n  worlds 1\n  retiring 1\n  entry sched()\n"),
@@ -190,10 +190,10 @@ public static partial class FrontLaws {
         ("T026", Desk, "raise(seat = &desk.seats[min(at, 2)]", "raise(seat = &both"), ("T026", Desk, "let both = desk.pair", "let both: &Pair = desk.pair"), ("T026", Desk, "rounds: u32 = 0", "rounds: u32 = 0 one: &Pair = 0"), ("T026", Desk, "&desk.seats[min(at, 2)]", "&desk.rounds"),
         ("T001", Desk, "raise(seat = &desk.seats[min(at, 2)]", "raise(seat = desk.seats[min(at, 2)]"), ("T008", Desk, "name: [u8; 4]", "name: [ptr; 4]"), ("T001", Desk, "desk.rounds = 1", "desk = 1"), ("N001", Desk, "&State", "&Stat"),
         ("E001", Lift, "offset: fixed64", "offset: float32"), ("E001", Lift, "let step =", "let step: float32 ="), ("E001", Lift, "height + step", "shown(height) + step"),
-        ("T033", Kinds, "uses = Kinds.Use.read, size2 = 0", "size2 = 0, uses = Kinds.Use.read"), ("T033", Lift, "height = clamp", "let p = Pair(b = 1, a = i32(round(twice(x = step)))) height = clamp"),
+        ("T033", Kinds, "uses = .read, size2 = 0", "size2 = 0, uses = .read"), ("T033", Lift, "height = clamp", "let p = Pair(b = 1, a = i32(round(twice(x = step)))) height = clamp"),
         ("X001", Kinds, "export const most", "example { true }\nexport const most"), ("X001", Kinds, "{ return s.side }", "{ return s.side }\nexample { let a = most return }"),
         ("X002", Kinds, "{ return s.side }", "{ return s.side }\ncell box\nfn far() -> ptr { return address(box) }\nexample { far() == null }"),
-        ("D001", Kinds, "enum Phase: u32", "/// What a row does.\nenum Phase: u32"), ("D002", Kinds, "export fn grow(s:", "/// The side of `t`.\nexport fn grow(s:"),
+        ("D001", Kinds, "enum Phase {", "/// What a row does.\nenum Phase {"), ("D002", Kinds, "export fn grow(s:", "/// The side of `t`.\nexport fn grow(s:"),
         ("D002", Kinds, "export fn grow(s:", "/// What `Shape.sid` has, or `s.side`.\nexport fn grow(s:"), ("D003", Kinds, "export const most", "/// As old_size had it.\nexport const most"),
         ("E002", Lift, "height = clamp", "add(u32, null, 1) height = clamp"), ("E004", Lift, "return x * 2", "return twice(x)"),
         ("E003", Lift, "shown(height)), 0, 1)", "shown(height)), float32((i - 5) % 3), 1)"), ("E003", Lift, "shown(height)), 0, 1)", "shown(height)), float32(sat(i * 2147483647)), 1)"),
@@ -245,7 +245,7 @@ public static partial class FrontLaws {
         ("T008", View, "BODY", "state { seen: [u8] = \"\" }\nexport fn f(desk: &State, text: [u8]) { desk.seen = text }"), ("T012", View, "BODY", "foreign puck { fn run(text: [u8]) -> u32 }\nexport fn f(entry: ptr, text: [u8]) -> u32 { return run(at = entry, text = text) }"),
         ("T017", View, "BODY", "export struct Two { a: [u8] b: [u8] }\nexport fn f(v: [u8]) -> Two { return Two(a = v, b = v) }"), ("T020", View, "BODY", "export fn f(n: u32) -> u64 { return length(n[1..3]) }"),
         ("T011", View, "BODY", "fn f() -> [u8; 4]? { return none }"), ("T011", View, "BODY", "struct Arr { a: [u8; 4] }\nfn f() -> Arr? { return none }"),
-        ("T029", View, "BODY", "struct Hidden { x: u32 }\nexport fn f(v: [Hidden]) -> u64 { return length(v) }"), ("T029", View, "BODY", "enum Hidden: u32 { a = 0 }\nexport fn f() -> Hidden? { return none }"),
+        ("T029", View, "BODY", "struct Hidden { x: u32 }\nexport fn f(v: [Hidden]) -> u64 { return length(v) }"), ("T029", View, "BODY", "enum Hidden { a }\nexport fn f() -> Hidden? { return none }"),
         // what outlives the function that its buffer ends with
         ("E011", View, "BODY", "export fn f() -> [u8] { let buffer = stack([u8; 64]) return buffer[0..8] }"), ("E011", View, "BODY", "fn f(box: &Box) { box.view = stack([u8; 64]) }"),
         ("E011", View, "BODY", "export fn f(all: &[[u8]]) { if length(all) > 0 { all[0] = stack([u8; 64]) } }"), ("E011", View, "BODY", "fn put(box: &Box, text: [u8]) { box.view = text }\nfn f(box: &Box) { put(box = &box, text = stack([u8; 64])) }"),

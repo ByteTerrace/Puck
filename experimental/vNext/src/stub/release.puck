@@ -38,21 +38,21 @@ export const worlds_most: u32 = 48
 // Whether every byte may be there and every line has something on it and no space at its end. What follows can go by lines then.
 fn written(text: [u8]) -> Refusal {
   for i in 0..length(text) {
-    if text[i] > 126 or (text[i] < 32 and text[i] != 10) { return Refusal.byte }
+    if text[i] > 126 or (text[i] < 32 and text[i] != 10) { return .byte }
   }
-  if length(text) == 0 or text[length(text) - 1] != 10 { return Refusal.ended }
+  if length(text) == 0 or text[length(text) - 1] != 10 { return .ended }
   var previous: u8 = 10
   for i in 0..length(text) {
-    if text[i] == 10 and (previous == 10 or previous == 32) { return Refusal.byte }
+    if text[i] == 10 and (previous == 10 or previous == 32) { return .byte }
     previous = text[i]
   }
-  return Refusal.none
+  return .none
 }
 
 // Takes the next line, which begins with key, and leaves what follows that in fields.
 fn take(r: &Texts.Cursor, key: [u8], fields: &Texts.Cursor) -> Refusal {
-  fields.rest = Texts.until(r = &r, stop = 10) else { return Refusal.ended }
-  return if Texts.follows(r = &fields, start = key) then Refusal.none else Refusal.form
+  fields.rest = Texts.until(r = &r, stop = 10) else { return .ended }
+  return if Texts.follows(r = &fields, start = key) then .none else .form
 }
 
 // Whether the next line begins with key.
@@ -86,23 +86,22 @@ fn unhex(text: [u8], to: &[u8]) -> bool {
 
 // A key or a signature: its scheme, then its bytes.
 fn signing(fields: &Texts.Cursor, to: &[u8]) -> Refusal {
-  let scheme = Texts.until(r = &fields, stop = 32) else { return Refusal.form }
-  let text = last(fields = &fields) else { return Refusal.form }
-  if not Views.equal(a = scheme, b = "ecdsa-p384-sha384") { return Refusal.scheme }
-  return if unhex(text = text, to = to) then Refusal.none else Refusal.hash
+  let scheme = Texts.until(r = &fields, stop = 32) else { return .form }
+  let text = last(fields = &fields) else { return .form }
+  if not Views.equal(a = scheme, b = "ecdsa-p384-sha384") { return .scheme }
+  return if unhex(text = text, to = to) then .none else .hash
 }
 
 // The signature's line. What was read before it is what was signed.
 fn signature(r: &Texts.Cursor, to: &[u8; 96]) -> Refusal {
   let fields = stack(Texts.Cursor)
   var refused = take(r = &r, key = "signature ", fields = &fields)
-  if refused == Refusal.none { refused = signing(fields = &fields, to = to) }
-  if refused != Refusal.none { return refused }
+  if refused == .none { refused = signing(fields = &fields, to = to) }
+  if refused != .none { return refused }
   match P384.check_signature(signature = to) {
-    good { return Refusal.none }
-    outside { return Refusal.range }
-    high { return Refusal.high }
-    else { return Refusal.range }
+    good { return .none }
+    outside { return .range }
+    high { return .high }
   }
 }
 
@@ -110,17 +109,17 @@ fn signature(r: &Texts.Cursor, to: &[u8; 96]) -> Refusal {
 fn public_key(r: &Texts.Cursor, named: [u8], to: &[u8; 97]) -> Refusal {
   let fields = stack(Texts.Cursor)
   var refused = take(r = &r, key = named, fields = &fields)
-  if refused == Refusal.none { refused = signing(fields = &fields, to = to) }
-  if refused != Refusal.none { return refused }
-  return if P384.on_curve(key = to) then Refusal.none else Refusal.key
+  if refused == .none { refused = signing(fields = &fields, to = to) }
+  if refused != .none { return refused }
+  return if P384.on_curve(key = to) then .none else .key
 }
 
 // A line with one field.
 fn one(r: &Texts.Cursor, key: [u8], to: &Texts.Cursor) -> Refusal {
   let refused = take(r = &r, key = key, fields = &to)
-  if refused != Refusal.none { return refused }
-  let only = last(fields = &to) else { return Refusal.form }
-  return Refusal.none
+  if refused != .none { return refused }
+  let only = last(fields = &to) else { return .form }
+  return .none
 }
 
 // The lines of a kind, 'key name hash size', sorted by name, into m where they are this platform's.
@@ -132,18 +131,18 @@ fn roles(r: &Texts.Cursor, key: [u8], platform: [u8], m: &Manifest) -> Refusal {
   var n: u32 = 0
   while at(r = &r, key = key) bound 65536 {
     let refused = take(r = &r, key = key, fields = &fields)
-    if refused != Refusal.none { return refused }
-    let name = Texts.until(r = &fields, stop = 32) else { return Refusal.form }
-    let digits = Texts.until(r = &fields, stop = 32) else { return Refusal.form }
-    let size = last(fields = &fields) else { return Refusal.form }
+    if refused != .none { return refused }
+    let name = Texts.until(r = &fields, stop = 32) else { return .form }
+    let digits = Texts.until(r = &fields, stop = 32) else { return .form }
+    let size = last(fields = &fields) else { return .form }
     if worlds {
-      if length(name) == 0 or length(name) > 64 { return Refusal.form }
+      if length(name) == 0 or length(name) > 64 { return .form }
     } else if not Views.equal(a = name, b = "win") and not Views.equal(a = name, b = "linux") {
-      return Refusal.platform
+      return .platform
     }
-    if not unhex(text = digits, to = hash) { return Refusal.hash }
-    let bytes = Texts.number(text = size) else { return Refusal.number }
-    if not sorted(a = previous, b = name) { return Refusal.unsorted }
+    if not unhex(text = digits, to = hash) { return .hash }
+    let bytes = Texts.number(text = size) else { return .number }
+    if not sorted(a = previous, b = name) { return .unsorted }
     previous = name
     n = wrap(n + 1)
     if Views.equal(a = key, b = "stub ") and Views.equal(a = name, b = platform) {
@@ -151,7 +150,7 @@ fn roles(r: &Texts.Cursor, key: [u8], platform: [u8], m: &Manifest) -> Refusal {
       m.has_stub = true
     }
   }
-  return if worlds and n > worlds_most then Refusal.worlds else Refusal.none
+  return if worlds and n > worlds_most then .worlds else .none
 }
 
 // The object lines, 'object hash size', sorted by hash. None of them is also what one of the lines before has.
@@ -162,12 +161,12 @@ fn objects(r: &Texts.Cursor, roled: [u8]) -> Refusal {
   var previous: [u8] = ""
   while at(r = &r, key = "object ") bound 1048576 {
     let refused = take(r = &r, key = "object ", fields = &fields)
-    if refused != Refusal.none { return refused }
-    let digits = Texts.until(r = &fields, stop = 32) else { return Refusal.form }
-    let size = last(fields = &fields) else { return Refusal.form }
-    if not unhex(text = digits, to = hash) { return Refusal.hash }
-    let bytes = Texts.number(text = size) else { return Refusal.number }
-    if not sorted(a = previous, b = digits) { return Refusal.unsorted }
+    if refused != .none { return refused }
+    let digits = Texts.until(r = &fields, stop = 32) else { return .form }
+    let size = last(fields = &fields) else { return .form }
+    if not unhex(text = digits, to = hash) { return .hash }
+    let bytes = Texts.number(text = size) else { return .number }
+    if not sorted(a = previous, b = digits) { return .unsorted }
     previous = digits
   }
   let line = stack(Texts.Cursor)
@@ -181,85 +180,85 @@ fn objects(r: &Texts.Cursor, roled: [u8]) -> Refusal {
     let wanted = Texts.until(r = &fields, stop = 32) else { break }
     line.rest = start
     while Texts.follows(r = &line, start = "object ") bound 1048576 {
-      if Texts.follows(r = &line, start = wanted) { return Refusal.unsorted }
+      if Texts.follows(r = &line, start = wanted) { return .unsorted }
       let rest = Texts.until(r = &line, stop = 10) else { break }
     }
   }
-  return Refusal.none
+  return .none
 }
 
 /// Reads a manifest. What `m` then has are parts of `text`. `platform` is "win" or "linux".
 export fn manifest(text: [u8], platform: [u8], m: &Manifest) -> Refusal {
   var refused = written(text = text)
-  if refused != Refusal.none { return refused }
+  if refused != .none { return refused }
   let r = stack(Texts.Cursor)
   let field = stack(Texts.Cursor)
   r.rest = text
-  let title = Texts.until(r = &r, stop = 10) else { return Refusal.ended }
-  if not Views.equal(a = title, b = "puck-release 1") { return Refusal.form }
+  let title = Texts.until(r = &r, stop = 10) else { return .ended }
+  if not Views.equal(a = title, b = "puck-release 1") { return .form }
   refused = one(r = &r, key = "channel ", to = &field)
-  if refused != Refusal.none { return refused }
+  if refused != .none { return refused }
   m.channel = field.rest
-  if not Http.is_channel(text = m.channel) { return Refusal.channel }
+  if not Http.is_channel(text = m.channel) { return .channel }
   refused = one(r = &r, key = "sequence ", to = &field)
-  if refused != Refusal.none { return refused }
-  let sequence = Texts.number(text = field.rest) else { return Refusal.number }
+  if refused != .none { return refused }
+  let sequence = Texts.number(text = field.rest) else { return .number }
   m.sequence = sequence
   refused = one(r = &r, key = "parent ", to = &field)
-  if refused != Refusal.none { return refused }
-  if not unhex(text = field.rest, to = m.parent) { return Refusal.hash }
-  if sequence == 0 or (sequence == 1) != Views.blank(of = m.parent) { return Refusal.parent }
+  if refused != .none { return refused }
+  if not unhex(text = field.rest, to = m.parent) { return .hash }
+  if sequence == 0 or (sequence == 1) != Views.blank(of = m.parent) { return .parent }
   let lines = r.rest
   m.has_stub = false
   refused = roles(r = &r, key = "stub ", platform = platform, m = &m)
-  if refused == Refusal.none { refused = roles(r = &r, key = "node ", platform = platform, m = &m) }
-  if refused == Refusal.none { refused = roles(r = &r, key = "world ", platform = platform, m = &m) }
-  if refused == Refusal.none { refused = objects(r = &r, roled = before(whole = lines, rest = r.rest)) }
-  if refused != Refusal.none { return refused }
+  if refused == .none { refused = roles(r = &r, key = "node ", platform = platform, m = &m) }
+  if refused == .none { refused = roles(r = &r, key = "world ", platform = platform, m = &m) }
+  if refused == .none { refused = objects(r = &r, roled = before(whole = lines, rest = r.rest)) }
+  if refused != .none { return refused }
   m.listed = before(whole = lines, rest = r.rest)
   refused = one(r = &r, key = "signer ", to = &field)
-  if refused != Refusal.none { return refused }
-  if not unhex(text = field.rest, to = m.signer) { return Refusal.hash }
+  if refused != .none { return refused }
+  if not unhex(text = field.rest, to = m.signer) { return .hash }
   m.signed = before(whole = text, rest = r.rest)
   refused = signature(r = &r, to = m.signature)
-  if refused != Refusal.none { return refused }
-  return if length(r.rest) == 0 then Refusal.none else Refusal.form
+  if refused != .none { return refused }
+  return if length(r.rest) == 0 then .none else .form
 }
 
 /// Reads a certificate. What `c` then has are parts of `text`.
 export fn certificate(text: [u8], c: &Certificate) -> Refusal {
   var refused = written(text = text)
-  if refused != Refusal.none { return refused }
+  if refused != .none { return refused }
   let r = stack(Texts.Cursor)
   let field = stack(Texts.Cursor)
   r.rest = text
-  let title = Texts.until(r = &r, stop = 10) else { return Refusal.ended }
-  if not Views.equal(a = title, b = "puck-cert 1") { return Refusal.form }
+  let title = Texts.until(r = &r, stop = 10) else { return .ended }
+  if not Views.equal(a = title, b = "puck-cert 1") { return .form }
   refused = public_key(r = &r, named = "key ", to = c.key)
-  if refused != Refusal.none { return refused }
+  if refused != .none { return refused }
   refused = one(r = &r, key = "channels ", to = &field)
-  if refused != Refusal.none { return refused }
+  if refused != .none { return refused }
   c.channels = field.rest
   var previous: [u8] = ""
   while true bound 4294967295 {
     let channel = next_channel(r = &field)
-    if not Http.is_channel(text = channel) { return Refusal.channel }
-    if not sorted(a = previous, b = channel) { return Refusal.unsorted }
+    if not Http.is_channel(text = channel) { return .channel }
+    if not sorted(a = previous, b = channel) { return .unsorted }
     previous = channel
     if length(field.rest) == 0 { break }
   }
   let channels = c.channels
-  if length(channels) > 0 and channels[length(channels) - 1] == 44 { return Refusal.channel }
+  if length(channels) > 0 and channels[length(channels) - 1] == 44 { return .channel }
   refused = one(r = &r, key = "not-after ", to = &field)
-  if refused != Refusal.none { return refused }
-  let not_after = Texts.number(text = field.rest) else { return Refusal.number }
+  if refused != .none { return refused }
+  let not_after = Texts.number(text = field.rest) else { return .number }
   c.not_after = not_after
   refused = public_key(r = &r, named = "root ", to = c.root)
-  if refused != Refusal.none { return refused }
+  if refused != .none { return refused }
   c.signed = before(whole = text, rest = r.rest)
   refused = signature(r = &r, to = c.signature)
-  if refused != Refusal.none { return refused }
-  return if length(r.rest) == 0 then Refusal.none else Refusal.form
+  if refused != .none { return refused }
+  return if length(r.rest) == 0 then .none else .form
 }
 
 // The next of the channels, which commas part.
