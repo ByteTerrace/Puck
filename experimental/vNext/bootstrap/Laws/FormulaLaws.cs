@@ -50,7 +50,39 @@ public static class FormulaLaws {
         T One<T>(params T[] of) => of[rng.Next(of.Length)];
         static Formula F(Shape shape, Kind k, int lanes, params Formula[] of) => new(shape, k, lanes, of);
 
-        public Formula Literal(Kind k) {
+        /// <summary>Constants that have a type, declared in every module. A conversion, a lane or a limit of one is a constant too.</summary>
+        public const string Declared = "const few: i64 = 3 const less: i32 = -2 const many: u32 = 7 const thin: fixed32 = 0.3 const pair: fixed64x2 = (0.7, -2.5)";
+
+        static Exact Steps(BigInteger steps) => new(steps, 65536);
+        static Exact Near(Exact x) => Steps(Exact.Nearest(x * 65536));
+
+        /// <summary>Returns a <c>fixed64</c> constant built from one that already has a type.</summary>
+        Formula Typed() {
+            var (name, text) = One(constants);
+            var (named, n) = (Known(name, text).Worth, rng.Next(1, 10));
+            var (text2, worth) = rng.Next(14) switch {
+                0 or 1 => One(("fixed64(few)", (Exact)3), ("fixed64(less)", -2), ("fixed64(many)", 7)),
+                2 or 3 => ($"fixed64({One("u32", "i32", "i64", "u8")}({n}))", n),
+                4 => ($"fixed64(raw({name}))", (named * 65536).N),
+                5 => ($"from_raw(raw({name}))", named),
+                6 => One(("from_raw(few)", Steps(3)), ("from_raw(i64(many))", Steps(7))),
+                7 => ("fixed64(thin)", Near(new(3, 10))),
+                8 => ($"fixed64(fixed32(0.{n}))", Near(new(n, 10))),
+                9 => One(("pair.x", Near(new(7, 10))), ("pair.y", new(-5, 2))),
+                10 => ("abs(pair.y)", new(5, 2)),
+                11 => ($"min(fixed64(many), 0.{n})", new(n, 10)),
+                12 => ("clamp(fixed64(few), -1, 2.5)", new(5, 2)),
+                _ => ("max(fixed64(less), pair.x)", Near(new(7, 10))),
+            };
+            return new(Shape.Number, Kind.Fixed64, 1, [], text2, worth);
+        }
+
+        /// <summary>Returns <paramref name="plain"/>, or now and then a constant with a type that <paramref name="fits"/> accepts.</summary>
+        Formula Or(Formula plain, Func<Exact, bool> fits, int oneIn = 4) => plain.Type == Kind.Fixed64 && rng.Next(oneIn) == 0 && Typed() is var typed && fits(typed.Worth) ? typed : plain;
+
+        public Formula Literal(Kind k) => Or(Plain(k), _ => true);
+
+        Formula Plain(Kind k) {
             var text = rng.Next(6) switch {
                 0 => One("0", "1", "2", "-1"), 1 => One("0.5", "0.25", "-0.5", "1.5"), 2 => One("0.1", "0.3", "-0.7", "0.01"),
                 3 => $"{rng.Next(2)}.{rng.Next(1, 1_000_000_000):D9}".TrimEnd('0'), 4 => $"{rng.Next(1, 1000)}", _ => $"{(rng.Next(2) == 0 ? "-" : "")}{rng.Next(2)}.{rng.Next(1, 100):D2}".TrimEnd('0'),
@@ -65,7 +97,7 @@ public static class FormulaLaws {
 
         public static readonly Formula[] Units = [.. new[] { ("tilt", "0.3"), ("whole", "1"), ("back", "-1.5") }.Select(u => new Formula(Shape.Number, Kind.Unit64, 1, [], u.Item1, new Exact(Exact.Nearest(Number(Kind.Unit64, u.Item2).Worth * FormulaJudge.Steps(Kind.Unit64)), FormulaJudge.Steps(Kind.Unit64).N)))];
 
-        static bool Typed(Formula f) => f.Shape is Shape.Convert or Shape.FromRaw || f.Shape == Shape.Name && f.Type.IsFixed || f.Text is [>= 'a', ..] || (f.Shape == Shape.If ? f.Of.Skip(1) : f.Of).Any(Typed);
+        static bool HasType(Formula f) => f.Shape is Shape.Convert or Shape.FromRaw || f.Shape == Shape.Name && f.Type.IsFixed || f.Text is [>= 'a', ..] || (f.Shape == Shape.If ? f.Of.Skip(1) : f.Of).Any(HasType);
 
         /// <summary>Generates a sub-formula without contextual typing so an internal node must supply its type.</summary>
         Formula Alone(Kind k, int lanes, int size) {
@@ -73,14 +105,14 @@ public static class FormulaLaws {
             expected = false;
             var f = Make(k, lanes, size);
             expected = was;
-            return Typed(f) ? f : lanes == 1 ? Stored(k) : F(Shape.Lanes, k, lanes, [.. Enumerable.Range(0, lanes).Select(_ => Stored(k))]);
+            return HasType(f) ? f : lanes == 1 ? Stored(k) : F(Shape.Lanes, k, lanes, [.. Enumerable.Range(0, lanes).Select(_ => Stored(k))]);
         }
 
         public static Formula Known(string name, string text) => new(Shape.Number, Kind.Fixed64, 1, [], name, new Exact(Exact.Nearest(Number(Kind.Fixed64, text).Worth * 65536), 65536));
 
         Formula NotZero() {
             var f = rng.Next(4) == 0 ? Named() : Literal(Kind.Fixed64);
-            return f.Worth.N.IsZero ? Number(Kind.Fixed64, One("3", "7", "0.3", "-10")) : f;
+            return Or(f.Worth.N.IsZero ? Number(Kind.Fixed64, One("3", "7", "0.3", "-10")) : f, x => !x.N.IsZero, 2);
         }
 
         Formula Leaf(Kind k, int lanes) {
@@ -99,26 +131,26 @@ public static class FormulaLaws {
         /// <summary>Checks local typing constraints on integer operands, including conversions and products under <c>raw</c>.</summary>
         public static bool Beside(Formula f) => f.Shape == Shape.Raw && f.Of[0].Type == Kind.Unit64 && All(f.Of[0]).Any(g => g.Shape == Shape.Mul && g.Type == Kind.Unit64 && g.Of.Any(IsWhole)) ? false  // raw wants a fixed64
             : f.Shape is not (Shape.Add or Shape.Sub or Shape.Mul or Shape.Div or Shape.Min or Shape.Max or Shape.Less or Shape.AtMost or Shape.If or Shape.Lanes) ? f.Shape == Shape.Convert || !f.Of.Any(IsWhole)
-            : !f.Of.Any(IsWhole) || f.Of.Any(g => g.Type.IsFixed && Typed(g));
-        static bool IsWhole(Formula f) => f.Shape == Shape.Name && f.Type.IsInt;
+            : !f.Of.Any(IsWhole) || f.Of.Any(g => g.Type.IsFixed && HasType(g));
+        static bool IsWhole(Formula f) => f.Shape is Shape.Name or Shape.Number && f.Type.IsInt;
 
         /// <summary>Generates a formula of roughly <paramref name="size"/> nodes, mixing integer operands where a typed fixed-point operand is present.</summary>
         public Formula Make(Kind k, int lanes, int size) {
             var f = Parted(k, lanes, size);
             // Mix integers into unit64 products only with an expected type. A fixed64 context can change the result type.
             if (f.Of is [var a, var b] && f.Type == k && (k != Kind.Unit64 || expected || f.Shape != Shape.Mul) && rng.Next(5) == 0) {
-                var n = new Formula(Shape.Name, Kind.I32, 1, [], "n");
-                var m = new Formula(Shape.Name, Kind.U32, 1, [], "m");
-                if (f.Shape is Shape.Add or Shape.Sub or Shape.Mul or Shape.Min or Shape.Max or Shape.Div && a.Type == k && a.Lanes == lanes && Typed(a) && rng.Next(2) == 0) {
+                var n = One(new Formula(Shape.Name, Kind.I32, 1, [], "n"), new(Shape.Number, Kind.I32, 1, [], "less", -2));
+                var m = One(new Formula(Shape.Name, Kind.U32, 1, [], "m"), new(Shape.Number, Kind.U32, 1, [], "many", 7), new(Shape.Number, Kind.I64, 1, [], "few", 3));
+                if (f.Shape is Shape.Add or Shape.Sub or Shape.Mul or Shape.Min or Shape.Max or Shape.Div && a.Type == k && a.Lanes == lanes && HasType(a) && rng.Next(2) == 0) {
                     return f with { Of = [a, f.Shape == Shape.Div || rng.Next(2) == 0 ? m : n] };
                 }
-                if (f.Shape is Shape.Add or Shape.Sub or Shape.Mul or Shape.Min or Shape.Max or Shape.Div && b.Type == k && b.Lanes == lanes && Typed(b)) {
+                if (f.Shape is Shape.Add or Shape.Sub or Shape.Mul or Shape.Min or Shape.Max or Shape.Div && b.Type == k && b.Lanes == lanes && HasType(b)) {
                     return f with { Of = [rng.Next(2) == 0 ? m : n, b] };
                 }
             }
             // Branches and vector lanes widen integers to fixed64 when a typed fixed64 sibling is present.
             if (f.Shape is Shape.If or Shape.Lanes && k == Kind.Fixed64 && rng.Next(3) == 0) {
-                var places = Enumerable.Range(0, f.Of.Length).Where(i => f.Of[i] is { Lanes: 1, Type: Kind.Fixed64 } && f.Of.Where((g, j) => j != i).Any(g => g.Type == k && Typed(g))).ToArray();
+                var places = Enumerable.Range(0, f.Of.Length).Where(i => f.Of[i] is { Lanes: 1, Type: Kind.Fixed64 } && f.Of.Where((g, j) => j != i).Any(g => g.Type == k && HasType(g))).ToArray();
                 if (places.Length > 0) {
                     var at = One(places);
                     return f with { Of = [.. f.Of.Select((g, i) => i != at ? g : new(Shape.Name, rng.Next(2) == 0 ? Kind.I32 : Kind.U32, 1, [], "n")).Select(g => IsWhole(g) && g.Type == Kind.U32 ? g with { Text = "m" } : g)] };
@@ -152,7 +184,7 @@ public static class FormulaLaws {
                 case 10 or 11: return F(Shape.Wrap, k, lanes, Any(rest, false));
                 case 12: return rng.Next(3) == 0 ? F(Shape.Neg, k, lanes, Any(rest, false)) : F(Shape.Abs, k, lanes, Any(rest, false));
                 case 13: return Two(One(Shape.Min, Shape.Max));
-                case 14: return F(Shape.Clamp, k, lanes, Any(rest, false), Number(k, One("-1", "-0.3", "0")), Number(k, One("0.1", "1", "1.7")));
+                case 14: return F(Shape.Clamp, k, lanes, Any(rest, false), Or(Number(k, One("-1", "-0.3", "0")), x => x.N.Sign <= 0), Or(Number(k, One("0.1", "1", "1.7")), x => x.N.Sign > 0));
                 case 15: return F(Shape.If, k, lanes, Truth(rest / 3), Any(rest / 3, false), Any(rest / 3, false));
                 default: return lanes > 1 ? F(Shape.Lanes, k, lanes, [.. Enumerable.Range(0, lanes).Select(_ => Make(k, 1, rest / lanes))]) : rng.Next(k == Kind.Unit64 ? 1 : 4) switch {
                     0 => F(Shape.Root, k, 1, Positive(k, rest)),
@@ -261,8 +293,30 @@ public static class FormulaLaws {
             return free ? new(least, most, "") : rng.Next(4) == 0 ? new(low * one, most, $" in {low}..") : low < high && rng.Next(3) == 0 ? new(low * one, (high * one) - 1, $" in {low}..{high}") : new(low * one, high * one, $" in {low}..={high}");
         }
 
+        /// <summary>
+        /// Returns a quotient by a constant with a type, scaled afterwards. A compiler that takes the divisor for a variable rounds the
+        /// quotient first, and the scale makes that visible.
+        /// </summary>
+        Formula Scaled(int lanes, int size) {
+            var by = Typed();
+            while (by.Worth.N.IsZero) by = Typed();
+            var quotient = F(Shape.Div, Kind.Fixed64, lanes, Make(Kind.Fixed64, lanes, size), by);
+            return rng.Next(3) == 0 ? F(Shape.Div, Kind.Fixed64, lanes, quotient, Number(Kind.Fixed64, One("0.3", "0.07", "2"))) : F(Shape.Mul, Kind.Fixed64, lanes, quotient, rng.Next(2) == 0 ? Stored(Kind.Fixed64) : Number(Kind.Fixed64, One("3", "0.5", "100")));
+        }
+
+        int functions;
+
         public Case Function() {
-            var (k, lanes) = One((Kind.Fixed64, 1), (Kind.Fixed64, 1), (Kind.Fixed64, 2), (Kind.Fixed64, 3), (Kind.Unit64, 1), (Kind.Unit64, 2), (Kind.Fixed32, 1), (Kind.Bool, 1), (Kind.I64, 1));
+            var scaled = functions++ % 5 == 0;
+            while (true) {
+                if (Drawn(scaled) is { } drawn) {
+                    return drawn;
+                }
+            }
+        }
+
+        Case? Drawn(bool scaled) {
+            var (k, lanes) = scaled ? (Kind.Fixed64, rng.Next(1, 4)) : One((Kind.Fixed64, 1), (Kind.Fixed64, 1), (Kind.Fixed64, 2), (Kind.Fixed64, 3), (Kind.Unit64, 1), (Kind.Unit64, 2), (Kind.Fixed32, 1), (Kind.Bool, 1), (Kind.I64, 1));
             var size = rng.Next(2, 14);
             expected = true;
             List<(string, Formula)> named = [];
@@ -274,12 +328,12 @@ public static class FormulaLaws {
             }
             free = rng.Next(3) == 0;
             Span[] ranges = [.. Names.Select(n => Range(n.Name, n.Type))];
-            var gives = k switch { Kind.Fixed32 => F(Shape.Convert, k, 1, Alone(Kind.Fixed64, 1, size)), Kind.Bool => Truth(size), Kind.I64 => Whole(size), _ => Make(k, lanes, size) };
+            var gives = k switch { Kind.Fixed32 => F(Shape.Convert, k, 1, Alone(Kind.Fixed64, 1, size)), Kind.Bool => Truth(size), Kind.I64 => Whole(size), _ => scaled ? Scaled(lanes, rng.Next(1, 5)) : Make(k, lanes, size) };
             if (!All(gives).Concat(named.SelectMany(l => All(l.Item2))).All(g => Asked(g) && Beside(g))) {
-                return Function();
+                return null;
             }
             if (Bits(ranges, [.. named], gives) > 192) {
-                return Function();
+                return null;
             }
             return new(ranges, [.. named], gives, rng.Next(5));
         }
@@ -311,7 +365,7 @@ public static class FormulaLaws {
                 };
                 if (made is { } m) {
                     var next = c with { Gives = Put(c.Gives, f, m.Now), Lets = m.How == "a coefficient by a name" ? [.. c.Lets, ("c", f)] : c.Lets };
-                    if (Bits(next.Ranges, next.Lets, next.Gives) <= 192 && All(next.Gives).All(g => Guarded(g) && Beside(g) && (m.How is "a constant by its name" or "a coefficient by a name" || g.Shape != Shape.Mul || g.Of.All(Typed)))) {
+                    if (Bits(next.Ranges, next.Lets, next.Gives) <= 192 && All(next.Gives).All(g => Guarded(g) && Beside(g) && (m.How is "a constant by its name" or "a coefficient by a name" || g.Shape != Shape.Mul || g.Of.All(HasType)))) {
                         return (next, true, m.How);
                     }
                     continue;
@@ -365,7 +419,7 @@ public static class FormulaLaws {
 
     /// <summary>Emits a line per case and a constant check for lane 0 of each case.</summary>
     static string Source((string Name, string Text)[] constants, IReadOnlyList<Case> cases, IReadOnlyList<BigInteger[]> folded) {
-        var text = new StringBuilder($"module Formulas struct Holds {{ x: fixed64 }} fn given(x: fixed64) -> fixed64 {{ return x }} {string.Join(" ", constants.Select(k => $"const {k.Name}: fixed64 = {k.Text}"))} const tilt: unit64 = 0.3 const whole: unit64 = 1 const back: unit64 = -1.5\n");
+        var text = new StringBuilder($"module Formulas struct Holds {{ x: fixed64 }} fn given(x: fixed64) -> fixed64 {{ return x }} {string.Join(" ", constants.Select(k => $"const {k.Name}: fixed64 = {k.Text}"))} const tilt: unit64 = 0.3 const whole: unit64 = 1 const back: unit64 = -1.5 {Maker.Declared}\n");
         for (var i = 0; i < cases.Count; i++) {
             text.Append(Print(cases[i], i)).Append('\n');
         }
