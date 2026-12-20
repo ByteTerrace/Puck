@@ -37,7 +37,8 @@ fn pcg3d_four(a: u32x4, b: u32x4, c: u32x4) -> u32x4 {
   return wrap(x + y * z)
 }
 
-/// Returns an integer from zero through `n - 1` from one random draw. Across all draws the bucket counts differ by at most one.
+/// Returns an integer from zero through `n - 1` from one random draw. Across all draws the bucket counts differ by at
+/// most one.
 export fn below(draw: u32, n: u32 in 1..) -> u32 in 0..n { return u32((u64(draw) * u64(n)) >> 32) }
 
 example {

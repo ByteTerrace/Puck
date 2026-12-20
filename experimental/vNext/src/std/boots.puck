@@ -1,5 +1,5 @@
-/// Defines and validates the boot header, world entries and scheduled switches.
-/// The stub passes the node a pointer to the record (spec/abi.md §1). It stays read-only until the node returns.
+/// Defines and validates the boot header, world entries and scheduled switches. The stub passes the node a pointer to
+/// the record (spec/abi.md §1). It stays read-only until the node returns.
 raw module Boots
 import Identities
 import Views

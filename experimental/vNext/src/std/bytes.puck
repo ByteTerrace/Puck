@@ -125,8 +125,8 @@ fn nibble(c: u8) -> u32 {
   return 16
 }
 
-/// Decodes lowercase hexadecimal digits and writes all `count` bytes to `to` even on an invalid digit.
-/// Reads `2 * count` digits at `from`. Discard the result on `false`.
+/// Decodes lowercase hexadecimal digits and writes all `count` bytes to `to` even on an invalid digit. Reads `2 *
+/// count` digits at `from`. Discard the result on `false`.
 export fn unhex(to: ptr, from: ptr, count: u32) -> bool {
   var good = true
   for i in 0..count bound most {
