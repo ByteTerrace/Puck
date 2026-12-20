@@ -329,6 +329,7 @@ public sealed partial class Checker {
     static Bare Numbers(Syntax s) => s.Kind switch {
         SyntaxKind.Number => s.Text.Contains('.') ? Bare.Fraction : Bare.Whole,
         SyntaxKind.Dotted => Bare.Whole,
+        SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0].Kind == SyntaxKind.Dotted => Bare.Whole,
         SyntaxKind.Group when s.Nodes.Count > 1 => s.Nodes.Max(Numbers) == Bare.Typed ? Bare.Typed : Bare.Fraction,
         SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary when s.Nodes.Count > 0 && !s.Has("not") => s.Nodes.Max(Numbers),
         SyntaxKind.Conditional when s.Nodes.Count == 3 => s.Nodes.Skip(1).Max(Numbers),
@@ -614,7 +615,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Whether an expression is a name with its enum before it, as <c>At.shelf</c>: where the other side says the type, it goes without.</summary>
-    bool Lengthy(Syntax s) => s.Kind == SyntaxKind.Select && s.Nodes.Count == 1 && TypeNamed(s.Nodes[0]) is Ty.Enum;
+    bool Lengthy(Syntax s) => s.Kind == SyntaxKind.Select && s.Nodes.Count == 1 && TypeNamed(s.Nodes[0]) is Ty.Enum || s.Kind == SyntaxKind.Invoke && s.Nodes.Count > 0 && Lengthy(s.Nodes[0]);
 
     /// <summary>The value of an enum or a set that a name stands for.</summary>
     Expr ValueOf(Ty type, string name, Span span, Span all) {
@@ -623,6 +624,12 @@ public sealed partial class Checker {
         }
         if (e.Find(name) is { } value) {
             Noted(span, e, name, Uses.Reads);
+            if (value.Of is { } of) {
+                return Bad("T039", all, $"'{name}' holds {of}; write what, as in .{name}({Zero(of)}), or ask with match", Stand(Span.At(all.End), $"({Zero(of)})"));
+            }
+            if (e.Holds) {
+                return Worded(e, e.Worded(value, []));
+            }
             return new Literal(e, new[] { Literals.Bits(e.Whole, value.Number) }) { Range = Range.Exactly(value.Number) };
         }
         var near = Nearest.To(name, e.Values.Select(v => v.Name));
@@ -791,6 +798,7 @@ public sealed partial class Checker {
                 Ty.Record r => new Build(r, r.Members.Select(m => Whole(m.Type)).ToArray()),
                 Ty.Plain { Type.IsVector: true } v => Enumerable.Range(0, v.Type.Lanes).Select(_ => Number(v.Lane)).ToArray() is var lanes
                     ? new Build(v, lanes) { Range = v.Type.IsFloat ? default : lanes.Select(l => l.Range).Aggregate((a, b) => a.Join(b)) } : UnknownValue,
+                Ty.Enum { Held: null } e => new Build(e, e.WordTypes.Select(w => Number(new Ty.Plain(w))).ToArray()),
                 _ => Number(type),
             };
             return Whole(table.Element);
@@ -1008,7 +1016,7 @@ public sealed partial class Checker {
             if (cmp is not (Cmp.Eq or Cmp.Ne)) {
                 return Bad("T007", s.Operator!.Value.Span, $"{e} has no order; compare with == or !=, or compare the numbers, {e.Whole}(...)", Stand(s.Operator!.Value.Span, "=="));
             }
-            return !showing && a is Literal x1 && b is Literal y1 ? Constant(Ty.Bool, x1.Lanes[0] == y1.Lanes[0] == (cmp == Cmp.Eq) ? 1 : 0) : new Comparison(cmp, a, b);
+            return !showing && !e.Holds && a is Literal x1 && b is Literal y1 ? Constant(Ty.Bool, x1.Lanes[0] == y1.Lanes[0] == (cmp == Cmp.Eq) ? 1 : 0) : new Comparison(cmp, a, b);
         }
         if (a.Type.Pir is not { IsVector: false } t) {
             return Bad("T007", s.Span, a.Type is Ty.View ? $"views compare whole where both types say one length, and these are {a.Type}; compare their lengths and then their elements" : $"only single values compare, and these are {a.Type}; compare their members", a.Type.Pir is null ? Stand(s.Span, "false") : Stand(s.Span, $"{Wrap(l)}.x {s.TextOf(s.Operator!.Value)} {Wrap(r)}.x"));
@@ -1340,7 +1348,8 @@ public sealed partial class Checker {
         || (a is Ty.Record x && b is Ty.Record y && (Old(x.Name, x.Home) || Old(y.Name, y.Home))
         && x.Members.Count == y.Members.Count && x.Members.Zip(y.Members).All(p => p.First.Name == p.Second.Name && Same(p.First.Type, p.Second.Type)))
         || (a is Ty.Enum e && b is Ty.Enum f && Old(e.Name, e.Home) && e.Whole == f.Whole && e.Set == f.Set
-            && e.Values.All(v => f.Successor(v.Name) is not { } w || w.Number == v.Number));
+            && e.Values.All(v => f.Successor(v.Name) is not { } w || w.Number == v.Number && (v.Of is null ? w.Of is null : w.Of is not null && Same(v.Of, w.Of)))
+            && e.Placed == f.Placed);
     static bool Old(string name, string? home) => name == "old" && home is null;
 
     Expr Coerce(Expr e, Ty want, Span span) {

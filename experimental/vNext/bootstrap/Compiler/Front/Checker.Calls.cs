@@ -37,6 +37,15 @@ public sealed partial class Checker {
 
     Expr Call(Syntax s, Ty? want) {
         var callee = s.Nodes[0];
+        if (callee.Kind == SyntaxKind.Dotted) {
+            return want is Ty.Enum known ? Filling(s, known, callee.Token(TokenKind.Name)!.Value.Span, want) : Dotted(callee, want);
+        }
+        if (Lengthy(callee) && TypeNamed(callee.Nodes[0]) is Ty.Enum long_ && callee.Token(TokenKind.Name) is { } said) {
+            if (want == long_) {
+                diagnostics.Rewrite("T037", source, callee.Span, $"this is {long_} here, so its name stands alone: .{callee.TextOf(said)}", Replace(callee.Span, $".{callee.TextOf(said)}"));
+            }
+            return Filling(s, long_, said.Span, want);
+        }
         if (callee.Kind == SyntaxKind.Select) {
             return MemberCall(s, callee);
         }
@@ -58,6 +67,27 @@ public sealed partial class Checker {
         }
         var near = Nearest.To(name, functions.Keys.Concat(externals.Keys).Concat(BuiltIns.Keys).Concat(Conversions).Concat(module.Declarations.Keys));
         return Bad("N001", callee.Span, $"no function is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "0") : Replace(callee.Span, near));
+    }
+
+    /// <summary><c>.body(me)</c>: a name of an enum with what it holds.</summary>
+    Expr Filling(Syntax s, Ty.Enum e, Span name, Ty? want) {
+        var text = Text(name);
+        if (e.Find(text) is not { } value) {
+            return ValueOf(e, text, name, s.Span);
+        }
+        Noted(name, e, text, Uses.Reads);
+        var args = ArgumentsOf(s);
+        if (value.Of is not { } of) {
+            return Bad("T039", s.Span, $"'{text}' holds nothing", Replace(s.Span, Text(new Span(s.Span.Start, name.End))));
+        }
+        if (args.Count == 0 && value.Begins) {
+            return Worded(e, e.Worded(value, value.Start));
+        }
+        if (args is not [{ Name: null } only]) {
+            return Bad("T039", s.Span, $"'{text}' holds one value, {of}", Stand(s.Child(SyntaxKind.Arguments)!.Value.Span, $"({Zero(of)})"));
+        }
+        var holds = Unwrapped(() => Coerce(Bind(only.Value, of), of, only.Value.Span));
+        return holds.Type.IsUnknown ? UnknownValue : IsConstant(holds) && !showing ? Worded(e, e.Worded(value, Constants(holds, of))) : new Filled(e, value, holds);
     }
 
     /// <summary>A type's name with arguments: a struct at an address or from its members, or an enum's value from a number.</summary>
@@ -477,6 +507,7 @@ public sealed partial class Checker {
 
     /// <summary>The constant that a type begins as.</summary>
     static Expr Began(Ty type, Queue<Seq<UInt128>> leaves) => type is Ty.Record r ? new Build(r, r.Members.Select(m => Began(m.Type, leaves)).ToArray())
+        : type is Ty.Enum { Holds: true } e ? Worded(e, [.. e.WordTypes.Select(_ => leaves.Dequeue()[0])])
         : leaves.Dequeue() is var lanes ? new Literal(type, lanes) { Range = lanes.Select(l => Range.Exactly(Literals.Value(type.Held!.Element, l))).Aggregate((a, b) => a.Join(b)) } : null!;
 
     Expr BuiltIn(Syntax s, string name, Ty? want) {
@@ -1102,6 +1133,9 @@ public sealed partial class Checker {
         }
         var leaf = Path(inner);
         if (leaf.IsUnknown) return UnknownValue;
+        if (leaf is Ty.Enum { Holds: true }) {
+            return Bad("E007", inner.Span, $"a name of {leaf} holds a value, which a shader does not take out yet; keep what it shows in a field of its own", Stand(call.Span, "0"));
+        }
         if (leaf.Held is not { } stored || !stored.IsFixed && stored.Width > 32) {
             return Bad("E007", inner.Span, $"a {leaf} cannot be shown; show a fixed number, a bool, an integer of at most 32 bits or a vector of them", Stand(call.Span, "0"));
         }

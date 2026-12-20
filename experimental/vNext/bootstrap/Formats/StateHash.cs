@@ -97,6 +97,16 @@ public static class Restore {
             }
             case EnumType e:
                 Cover(covered, at, e.Whole.Size);
+                // What a present name holds is one of its values, and what it does not use of the room stays uncovered, so zero.
+                if (e.Holds) {
+                    var present = b[at];
+                    if (e.Values.FirstOrDefault(v => v.Number == present) is not { } name) {
+                        Fail(at, $"{present} is no name of {e}");
+                    } else if (name.Of is { } of) {
+                        Walk(rule, of, b, at + Measure.Named(e, rule).Room, covered, defaults);
+                    }
+                    break;
+                }
                 // Any bits are a set. An enum has only the names that it has, and an older one those that it had retired.
                 if (!e.Set) {
                     var number = new System.Numerics.BigInteger(b.Slice(at, e.Whole.Size), !Int.Signed(e.Whole));
