@@ -8,11 +8,12 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>A compile's stages and the time each took, in the order they first ran.</summary>
-public sealed class Stages {
+public sealed class Stages(CancellationToken stop = default) {
     readonly OrderedDictionary<string, TimeSpan> times = new(StringComparer.Ordinal);
     public IEnumerable<(string Name, TimeSpan Time)> All => times.Select(t => (t.Key, t.Value));
 
     public T Run<T>(string stage, Func<T> work) {
+        stop.ThrowIfCancellationRequested();
         var start = Stopwatch.GetTimestamp();
         try {
             return work();
