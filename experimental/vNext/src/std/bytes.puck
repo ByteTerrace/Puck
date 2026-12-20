@@ -1,4 +1,5 @@
-/// Unchecked byte ops on raw pointers. Use Views and Texts when lengths are known. Counts are in bytes.
+/// Unchecked operations on raw pointers. Use Views and Texts for known lengths. Counts are in bytes.
+/// Keep each loop within 2^32 - 1 iterations, including byte scans in `length` and `order`.
 raw module Bytes
 
 // Max loop iteration limit and broadcast byte mask 0x0101010101010101.
@@ -102,8 +103,8 @@ export fn length(text: ptr, limit: u64) -> u64 in 0..=limit {
   return limit
 }
 
-/// Copies up to 65,536 bytes of `text` to `to` + `at` and adds a zero byte, returning its offset. Obey `copy`'s overlap
-/// rule and leave space for the terminator.
+/// Copies `text` to `to + at` until zero or 65,536 bytes. Appends zero and returns its offset from `to`.
+/// Allow room for the terminator and follow `copy`'s overlap rule.
 export fn append(to: ptr, at: u32, text: ptr) -> u64 {
   let n = length(text = text, limit = 65536)
   copy(to = to + u64(at), from = text, count = n)
@@ -124,7 +125,8 @@ fn nibble(c: u8) -> u32 {
   return 16
 }
 
-/// Decodes 2 * `count` lowercase hex digits at `from` into `to`. Always writes `count` bytes; discard them on `false`.
+/// Decodes `2 * count` lowercase hex digits at `from` into `to`. Writes all `count` bytes even on an invalid digit.
+/// Discard the result on `false`.
 export fn unhex(to: ptr, from: ptr, count: u32) -> bool {
   var good = true
   for i in 0..count bound most {
@@ -166,7 +168,7 @@ example {
   decimal(to = text, value = 0) == 1
 }
 
-/// Returns a view of up to 65,536 bytes before the first zero at `p`, or an empty view if `p` is `null`.
+/// Borrows bytes at `p` up to the first zero or 65,536 bytes, whichever comes first. Null gives an empty view.
 export fn given(p: ptr) -> [u8] {
   if u64(p) == 0 { return "" }
   var n: u64 = 0

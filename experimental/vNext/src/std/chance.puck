@@ -1,8 +1,8 @@
 /// Deterministic sampling helpers for caller-supplied random draws and seeded 2D/3D lattice hashes.
 module Chance
 
-// PCG3D (Jarzynski and Olano, "Hash Functions for GPU Rendering", 2020): one LCG step per lane followed by cross-lane
-// mixing. Only the first lane is computed in the final round.
+// PCG3D (Jarzynski and Olano, "Hash Functions for GPU Rendering", 2020). Each lane takes one Numerical Recipes
+// LCG step before mixing. Only the first update of the last round contributes to x.
 const factor: u32 = 1664525
 const summand: u32 = 1013904223
 fn pcg3d(a: u32, b: u32, c: u32) -> u32 {
@@ -32,7 +32,7 @@ fn pcg3d_four(a: u32x4, b: u32x4, c: u32x4) -> u32x4 {
   return wrap(x + y * z)
 }
 
-/// Returns a uniform integer in `0..n` scaled from `draw`, with bucket counts differing by at most 1.
+/// Scales `draw` into `0..n`. Across all draws the bucket counts differ by at most one.
 export fn below(draw: u32, n: u32 in 1..) -> u32 in 0..n { return u32((u64(draw) * u64(n)) >> 32) }
 
 example {
@@ -41,7 +41,7 @@ example {
 }
 
 // Lemire's multiply-high scaling without rejection; bucket counts differ by at most 1.
-/// Returns a uniform integer in `low..high` scaled from `draw`, or `low` if `high <= low`.
+/// Scales `draw` into `low..high` with bucket counts differing by at most one. Returns `low` if `high <= low`.
 export fn between(draw: u32, low: i32, high: i32) -> i32 {
   if high <= low { return low }
   let width = wrap(u32(high - low))

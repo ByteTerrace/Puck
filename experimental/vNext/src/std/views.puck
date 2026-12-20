@@ -111,7 +111,7 @@ example {
 export fn equal(a: [u8], b: [u8]) -> bool {
   let n = length(a)
   if n != length(b) { return false }
-  // Compare overlapping first and last chunks for n <= 32.
+  // For short views the first and last chunks can overlap, avoiding a separate tail loop.
   if n > 32 { return long_equal(a = a, b = b) }
   if n > 16 {
     let first = (load(u64, a) ^ load(u64, b)) | (load(u64, a[8..16]) ^ load(u64, b[8..16]))
@@ -130,7 +130,7 @@ example {
   not equal(a = "a", b = "ab")
 }
 
-// Equal-length views > 32 bytes: 64-byte chunks plus an overlapping tail.
+// For equal lengths above 32, finish with 64 bytes or two 32-byte chunks that can overlap.
 fn long_equal(a: [u8], b: [u8]) -> bool {
   let n = length(a)
   if n <= 32 or n != length(b) { return false }
@@ -206,7 +206,7 @@ fn long_before(a: [u8], b: [u8]) -> bool {
   return last_before(a = a, b = b)
 }
 
-// Compare the final 8 overlapping bytes of the common prefix, then fall back to lengths.
+// Compare the last eight bytes up to the shorter length, including any already checked, then compare lengths.
 fn last_before(a: [u8], b: [u8]) -> bool {
   let n = min(length(a), length(b))
   if n < 8 { return false }

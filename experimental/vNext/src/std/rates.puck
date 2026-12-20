@@ -1,5 +1,5 @@
-/// Fixed-rate accumulators that divide a per-second rate across ticks without rounding drift. Keep one `Rate` per
-/// tracked quantity, starting at zero.
+/// Divide per-second changes across ticks at a constant tick rate. Start each accumulator at zero.
+/// Truncate the raw step toward zero and carry the signed remainder to avoid drift.
 module Rates
 
 export struct Rate {
@@ -32,7 +32,7 @@ export fn step(rate: Rate, per_second: fixed64, hz: u32 in 1..) -> Rate {
 }
 
 every(per_second: fixed64, hz: u32 in 1..) {
-  // Conservation law: hz * step + rest equals per_second in raw units.
+  // Starting from zero, hz * step + rest equals per_second in raw units.
   let a = step(rate = Rate(), per_second = per_second, hz = hz)
   i128(raw(a.step)) * i128(hz) + i128(a.rest) == i128(raw(per_second))
 }
@@ -73,8 +73,8 @@ example {
   a.rest.x == 2 and a.rest.y == 0 and a.rest.z == -1
 }
 
-/// Advances angular `rate` by one tick at `hz` ticks per second for angular velocity `per_second` (in turns). Store the
-/// returned `Turn` and add its `step`.
+/// Advances `rate` one tick at `hz` ticks per second and `per_second` turns per second.
+/// Keep the returned `Turn` and add its `step` with `wrap`.
 export fn turn(rate: Turn, per_second: unit64, hz: u32 in 1..) -> Turn {
   let s = share(units = raw(per_second), hz = hz, rest = rate.rest)
   return Turn(step = unit_raw(s.whole), rest = s.rest)

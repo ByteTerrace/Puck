@@ -5,9 +5,8 @@ import Rotations
 /// A local 3D coordinate frame with origin `at` and orientation `turn` in its parent frame (defaults to identity).
 export struct Place { at: fixed64x3 = (0, 0, 0) turn: unit64x4 = (0, 0, 0, 1) }
 
-/// Converts point `v` from local frame `p` to parent coordinates by rotating by `p.turn` and adding `p.at`. For vectors
-/// without position (such as velocity), call `Rotations.turn` alone. In shaders, subtract the camera origin from `p.at`
-/// before adding to keep `float32` precision near the camera.
+/// Rotates local point `v` by `p.turn` and adds `p.at` to get parent coordinates. Use `Rotations.turn` alone
+/// for velocities. In shaders, use `shown(p.at - eye)` to subtract the camera origin before conversion to `float32`.
 export fn point_out(p: Place, v: fixed64x3) -> fixed64x3 { return Rotations.turn(q = p.turn, v = v) + p.at }
 
 /// Converts point `v` from parent coordinates to local frame `p` by subtracting `p.at` and applying the inverse of

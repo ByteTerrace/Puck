@@ -9,8 +9,8 @@ const accel: fixed64 = 0.004  // per tick at full stick
 const drag: fixed64 = 0.9
 const unit: fixed64 = 0.0000152587890625  // 2^-16, smallest fixed64 representable step
 tick {
-  // Drag rounds to nearest, so multiplying speeds < 5 steps by 0.9 leaves them unchanged; subtract 1 step toward 0 so
-  // velocity reaches exact 0 after release.
+  // Drag alone rounds components under five steps in magnitude back to themselves. With the stick released,
+  // one extra step toward zero before rounding brings each component to rest (played/run).
   vel = vel * drag + steer.dir * accel - clamp(vel, (-unit, -unit), (unit, unit))
   pos = clamp(pos + vel, (-1, -1), (1, 1))
 }

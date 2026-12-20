@@ -1,9 +1,9 @@
 /// Stable ascending LSD radix sort for `u64` keys with parallel `u32` payload indices.
 module Sorts
 
-// Threshold below which insertion sort outperforms radix passes.
+// Always use insertion sort through this many keys.
 const few: u64 = 16
-// Extra element margin per active bit before switching from insertion sort to radix sort.
+// Allow this many keys plus one per deciding bit before switching to radix sort.
 const few_beside_bits: u64 = 10
 const most_inserted: u64 = few_beside_bits + 64
 
@@ -25,9 +25,8 @@ fn insert(keys: &[u64], ids: &[u32]) -> bool {
   return true
 }
 
-// Finds bit positions that affect key order: bits that vary across keys and do not strictly track (equal or inverted)
-// the bit 1, 2, or 3 places above them. Skips redundant sign-extension bits in small signed integers and interleaved
-// Z-order keys.
+// Keep varying bits unless they match or invert a bit one, two or three places higher. Any difference in such a
+// bit is already decided higher up. This skips repeated sign bits even in 2D and 3D Morton keys.
 fn deciding(keys: [u64]) -> u64 {
   let n = length(keys)
   if n < 4 { return 0xFFFFFFFFFFFFFFFF }
@@ -44,7 +43,7 @@ fn deciding(keys: [u64]) -> u64 {
     two = two | (x ^ (x >> 2))
     three = three | (x ^ (x >> 3))
   }
-  // Reduce lanes after scanning all keys; a bit may vary in one lane while remaining constant in another.
+  // Combine each mask across lanes before intersecting. Different lanes can rule out different redundancies.
   return joined(of = differ) & joined(of = one) & joined(of = two) & joined(of = three)
 }
 
@@ -82,13 +81,12 @@ fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], first: u64 in 0.
   return true
 }
 
-/// Sorts `keys` in ascending order and applies the same permutation to `ids`, preserving the relative order of equal
-/// keys. Both views must have equal length; for more than 16 elements, scratch views `room` and `room_ids` must each
-/// have at least `length(keys)` elements. Returns `true` on success, or `false` without modifying buffers if view
-/// lengths are invalid.
+/// Sorts `keys` in ascending order and moves `ids` with them, preserving ties. Use disjoint views.
+/// `keys` and `ids` need equal lengths. Above 16 keys, `room` and `room_ids` each need at least that many
+/// elements. Returns `false` before writing on a length mismatch, `true` on success.
 ///
-/// Uses insertion sort for small inputs or few active bits, and an 8-bit LSD radix pass over each active bit group
-/// otherwise.
+/// Uses insertion sort through `max(16, 10 + deciding bits)` keys. Each radix pass counts then scatters
+/// on eight bits starting at the lowest remaining deciding bit.
 export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
   let n = length(keys)
   if n != length(ids) { return false }
@@ -115,7 +113,7 @@ export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> b
   return true
 }
 
-// Sorts 40 alternating 0/1 keys and verifies that even indices precede odd indices in original order.
+// Check the first and last indices of each stable group for 40 alternating 0/1 keys.
 fn evens_first() -> bool {
   let keys = stack([u64; 40])
   let ids = stack([u32; 40])

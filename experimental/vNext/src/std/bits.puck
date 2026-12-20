@@ -12,7 +12,7 @@ example {
   fermat(k = 5) == 0xFFFFFFFF
 }
 
-// 3 does not divide 64, so the highest selected block may be truncated.
+// A word holds a whole number of blocks, but the last group of three is incomplete.
 fn third(k: u32 in 0..=5) -> u64 {
   var bits: u64 = 0
   for i in 0..64 { if (i >> k) % 3 == 0 { bits = bits | (u64(1) << u64(i)) } }
@@ -75,8 +75,8 @@ export fn above(x: u64, y: u64) -> bool { return (y & ~x) > x }
 
 every(x: u64, y: u64) { above(x = x, y = y) == (lzcnt(y) < lzcnt(x)) }
 
-/// Returns the prefix-XOR of `marks`, filling spans from each odd set bit up to the next set bit (or bit 63 if
-/// unmatched).
+/// Returns the prefix XOR from bit 0 upward. Include each opening set bit, exclude the closing one,
+/// and fill through bit 63 if unpaired.
 export fn between(marks: u64) -> u64 { return wrap(u64(clmul(marks, all))) }
 
 every(marks: u64) {
@@ -116,7 +116,7 @@ every(x: T) {
   if x == 0 then bit == 0 else popcount(bit) == 1 and x & bit == bit and x & wrap(bit - 1) == 0
 }
 
-/// Rounds `x` up to the next power of two, returning `0` if `x` is `0` or exceeds the largest power of two in `T`.
+/// Returns the least power of two at least `x`, or `0` for zero or overflow.
 export fn ceil_power(x: T) -> T where T in unsigned {
   let most = T(1) << T(bits(T) - 1)
   if x == 0 or x > most { return 0 }

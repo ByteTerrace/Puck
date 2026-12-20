@@ -1,15 +1,15 @@
-/// World identities, checkpoint headers, and recording headers. None embeds WorldId alongside its identity, preventing
-/// self-contradiction.
+/// World identities, checkpoints and recording headers (spec/input.md). Derive WorldId from the stored identity
+/// so the two cannot disagree.
 module Identities
 import Sha256
 import Views
 
-/// Permanent 144-byte world identity whose SHA-256 content digest forms WorldId.
+/// Permanent 144-byte identity. WorldId hashes `"puck.world.v2\0"` followed by these bytes.
 export struct Identity {
   federation: [u8; 32]  /// SHA-256 content digest of the federation root key
   maker: [u8; 32]      /// author identifier (zeros when unassigned)
-  family: [u8; 64]     /// NUL-padded UTF-8 world family name
-  nonce: [u8; 16]      /// random value drawn at genesis
+  family: [u8; 64]     /// 1..=64 UTF-8 bytes without spaces, padded with zeros
+  nonce: [u8; 16]      /// nonce drawn at genesis or supplied by the caller
 }
 /// 288-byte checkpoint record after a tick; references the arena snapshot by SHA-256 content digest.
 export struct Checkpoint {
@@ -52,37 +52,37 @@ export fn before(a: &Identity, b: &Identity) -> bool {
       else Views.before(a = a.family, b = b.family)
 }
 
-/// Sets `to.tag` and `to.identity` from `of`; caller fills the other fields.
+/// Sets the v3 checkpoint tag and copies `of` to `to.identity`. The caller fills the other fields.
 export fn begin_checkpoint(to: &Checkpoint, of: &Identity) {
   to.tag = "puck.checkpoint.v3\0\0"
   to.identity = of
 }
 
-/// Sets `to.tag` and `to.identity` from `of` for a new recording header.
+/// Sets the v2 recording tag and copies `of` to `to.identity`.
 export fn begin_recording(to: &Recorded, of: &Identity) {
   to.tag = "puck.recording.v2\0"
   to.identity = of
 }
 
-/// Returns `true` if `bytes` is a complete v3 checkpoint matching WorldId `id`.
+/// Checks only the checkpoint size, v3 tag and WorldId `id` in `bytes`.
 export fn is_checkpoint(bytes: [u8], id: [u8; 32]) -> bool {
   return length(bytes) == size(Checkpoint)
       and Views.equal(a = bytes[0..20], b = "puck.checkpoint.v3\0\0")
       and names(identity = bytes[32..176], id = id)
 }
 
-/// Returns `true` if `bytes` begins with a valid v2 recording header.
+/// Checks that `bytes` starts with the v2 recording tag and has room for the identity.
 export fn is_recording(bytes: [u8]) -> bool {
   return length(bytes) >= size(Recorded) and Views.equal(a = bytes[0..18], b = "puck.recording.v2\0")
 }
 
-/// Returns `true` if `bytes` is a v2 recording for WorldId `id`.
+/// Checks the v2 recording header and WorldId `id` in `bytes`, leaving tick inputs unchecked.
 export fn is_recording_of(bytes: [u8], id: [u8; 32]) -> bool {
   let identity = bytes[18..162] else { return false }
   return is_recording(bytes = bytes) and names(identity = identity, id = id)
 }
 
-// Verifies raw identity bytes from a file hash to id.
+// Hash the tagged identity directly from the file to compare with id.
 fn names(identity: [u8], id: [u8; 32]) -> bool {
   let own = stack([u8; 32])
   let h = stack(Sha256.Hash)

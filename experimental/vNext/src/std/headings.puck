@@ -1,11 +1,11 @@
-/// 2D unit directions and planar rotations represented as unit vectors (cos, sin) counterclockwise from positive x.
+/// 2D unit directions and planar rotations as (cos, sin), measured from positive x toward positive y.
 module Headings
 import Angles
 import Vectors
 
 const tolerance: unit64 = 0.000000000001
 
-/// Returns the unit heading at `turns` full turns counterclockwise from positive x.
+/// Returns the unit heading `turns` turns from positive x toward positive y.
 export fn about(turns: unit64) -> unit64x2 { return (Angles.cos(turns = turns), Angles.sin(turns = turns)) }
 
 example {
@@ -13,7 +13,7 @@ example {
   h.x == 0 and h.y == 1
 }
 
-/// Returns the unit heading at `turns` full turns counterclockwise from positive x, for shaders.
+/// Returns the shader heading `turns` turns from positive x toward positive y.
 export fn about(turns: float32) -> float32x2 { return (Angles.cos(turns = turns), Angles.sin(turns = turns)) }
 
 /// Returns the inverse rotation of unit heading `h`.
@@ -69,8 +69,7 @@ example {
   h.x == 0 and h.y == 1
 }
 
-/// Returns the unit heading rotating the direction of `a` to the direction of `b` for shaders, or `none` if either
-/// vector is zero.
+/// Returns the shader heading rotating `a` toward `b`, or `none` if either squared length is zero.
 export fn between(a: float32x2, b: float32x2) -> float32x2? {
   let from = Vectors.unit(v = a) else { return none }
   let to = Vectors.unit(v = b) else { return none }

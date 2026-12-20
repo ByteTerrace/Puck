@@ -4,10 +4,10 @@ import Sorts
 import Zorder
 
 const count: u32 = 256
-const across: fixed64 = 32       // half-width of cell grid, in cells
+const across: fixed64 = 32       // cells per unit from center to edge
 const slow: fixed64 = 0.005      // max mote speed per component, per tick
 
-// Motes drift in [-1, 1]^2. Each tick sorts by 2D Z-order key and maps rank to color so nearby motes share hues.
+// Motes drift in [-1, 1]^2. Color by Z-order rank so nearby ranks have similar hues.
 struct Mote { pos: fixed64x2 in -1..=1 way: fixed64x2 in -0.01..=0.01 rank: u32 in 0..count }
 state {
   sea: stream
@@ -18,7 +18,7 @@ state {
   room_ids: [u32; count]
 }
 fn drawn(word: u32) -> fixed64 in -1..=1 { return clamp(fixed64(word >> 15) / 65536 - 1, -1, 1) }
-// Shift from bottom-left corner so cell coordinates are nonnegative, keeping Z-order keys small for radix sorting.
+// Counting from (-1, -1) gives cells 0..=64. High Morton bits stay constant, so radix sort can skip them.
 fn cell_at(x: fixed64 in -1..=1) -> i32 { return i32(floor((x + 1) * across)) }
 
 begin {

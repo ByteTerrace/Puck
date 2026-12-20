@@ -1,4 +1,4 @@
-/// Vector operations in 2D, in 3D (suffix 3), and in 4D (suffix 4).
+/// Vector operations in 2D, 3D (suffix 3) and 4D (suffix 4). Fixed-point results saturate after rounding.
 module Vectors
 
 const tolerance: unit64 = 0.000000000001
@@ -88,7 +88,7 @@ example {
 /// Returns the length of 2D vector `v`, for shaders.
 export fn magnitude(v: float32x2) -> float32 { return sqrt(dot(a = v, b = v)) }
 
-/// Returns the 2D distance between points `a` and `b`.
+/// Returns the 2D distance between `a` and `b`, rounded once and saturated to `fixed64`.
 export fn distance(a: fixed64x2, b: fixed64x2) -> fixed64 {
   let d = b - a
   return sqrt(d.x * d.x + d.y * d.y)
@@ -98,10 +98,10 @@ example {
   distance(a = (1, 2), b = (4, 6)) == 5
 }
 
-/// Returns the 2D distance between `a` and `b` for shaders. For far points, pass `shown` diff to `magnitude`.
+/// Returns 2D shader distance. Far from the origin, use `magnitude` on `shown(b - a)` to subtract before conversion.
 export fn distance(a: float32x2, b: float32x2) -> float32 { return magnitude(v = b - a) }
 
-/// Returns the 3D distance between points `a` and `b`.
+/// Returns the 3D distance between `a` and `b`, rounded once and saturated to `fixed64`.
 export fn distance3(a: fixed64x3, b: fixed64x3) -> fixed64 {
   let d = b - a
   return sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
@@ -111,7 +111,7 @@ example {
   distance3(a = (1, 2, 3), b = (3, 5, 9)) == 7
 }
 
-/// Returns the 3D distance between `a` and `b` for shaders. For far points, pass `shown` diff to `magnitude3`.
+/// Returns 3D shader distance. Far from the origin, use `magnitude3` on `shown(b - a)` to subtract before conversion.
 export fn distance3(a: float32x3, b: float32x3) -> float32 { return magnitude3(v = b - a) }
 
 /// Returns `true` if 3D points `a` and `b` are at most `r` apart, without taking a square root.

@@ -1,5 +1,4 @@
-/// Second-order damped springs that smoothly track a target and settle on it exactly. A spring initialized with equal
-/// position and target stays at rest.
+/// Damped springs track a changing target. Start at rest with `place = target` and zero `drift` and `rest`.
 module Springs
 import Angles
 
@@ -9,7 +8,7 @@ export struct Spring {
   place: fixed64 = 0
   /// Target value from the previous tick.
   target: fixed64 = 0
-  /// Residual velocity state, scaled by 65,536 (raw fixed-point steps).
+  /// Motion per radian of spring phase, scaled by 65,536.
   drift: fixed64 = 0
   /// Sub-step position remainder, scaled by 65,536.
   rest: fixed64 = 0
@@ -44,15 +43,15 @@ fn part(n: u32 in 2..=17) -> u64 {
 }
 // Horner coefficients 1/13! .. 1/2! for e^-u (u <= 1/4); truncation error < 2^-60.
 const decay: [u64; 12] = [for i in 0..12 { part(n = 13 - i) }]
-// Horner coefficients for cos(v) (1/16! .. 1/2!) and sin(v)/v (1/17! .. 1/3!) in t = v^2 <= 1/4; error < 2^-70.
+// At t = v^2 <= 1/4, the first omitted terms of cos(v) and sin(v)/v are below 2^-70.
 const wave: [u64; 8] = [for i in 0..8 { part(n = 16 - 2 * i) }]
 const swing: [u64; 8] = [for i in 0..8 { part(n = 17 - 2 * i) }]
 
 // Converts a 2^64-scaled fraction <= 1 to unit64 (2^62 scale).
 fn parts(of: u64) -> unit64 { return unit_raw(wrap(i64(of >> 2))) }
 
-// Computes q in e^-x = 1 - x + x^2*q for x in 0..=2. Evaluates at x/8 via Taylor series, then doubles three times using
-// ((1 - u*q)^2 + 2*q) / 4 to avoid cancellation for small x.
+// For e^-x = 1 - x + x^2*q start at u = x/8. Each doubling takes q to ((1 - u*q)^2 + 2*q)/4,
+// shrinking errors in q without subtracting nearly equal numbers for small x.
 fn bend(x: unit64) -> unit64 {
   var u = wrap(u64(raw(x))) >> 1
   var q: u64 = 0
@@ -65,11 +64,11 @@ fn bend(x: unit64) -> unit64 {
   return parts(of = q)
 }
 
-// Holds sin(v)/v and the reduced remainders even, odd in cos(v) = 1 - v^2*even and sin(v)/v = 1 - v^2*odd for
-// v^2 = 16*t (t <= 1/4).
+// For v^2 = 16*t, store sin(v)/v and the remainders in cos(v) = 1 - v^2*even and sin(v)/v = 1 - v^2*odd.
 struct Swing { sine: unit64 even: unit64 odd: unit64 }
 
-// Evaluates at v/4 via Taylor series, then applies double-angle identities twice.
+// Start at v/4 with t scaled by 2^64. Each doubling takes sine = sin(u)/u to sine*cos(u),
+// even to sine^2/2 and odd to (odd + sine*even)/4.
 fn swung(t: u64) -> Swing {
   var even: u64 = 0
   var odd: u64 = 0
@@ -91,13 +90,13 @@ fn swung(t: u64) -> Swing {
   )
 }
 
-// Solves x' = y, y' = -x - 2*calm*y over angular step a = 2*pi*speed/hz with damping ratio calm = 1 - bounce and
-// frequency w = sqrt(1 - calm^2). Computes 1 - way as a sum of nonnegative terms so small angles never lose precision
-// or diverge.
+// For position error x and motion y per radian, x' = y and y' = -x - 2*calm*y. Over angle a the response
+// decays by exp(-calm*a) and oscillates through a*sqrt(1 - calm^2). Sum nonnegative terms for 1 - way
+// to avoid cancellation at small angles.
 fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1..) -> Tick {
   let calm = 1 - bounce
   let drag = calm + calm
-  // Angular step 2*pi*speed/hz, clamped to [0.01, ~2] radians.
+  // Use at least 0.01 Hz. Truncate radians / hz before multiplying. The step saturates just below 2 radians.
   let a = unit_raw(sat(raw(max(speed, 0.01)) * (radians / i64(hz))))
   let x = calm * a
   let q = bend(x = x)
@@ -108,7 +107,7 @@ fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1
   // (w*a)^2 / 16 scaled by 2^64, with a and w^2 scaled by 2^63.
   let angle = wrap(u64(raw(a))) << 1
   let turned = swung(t = upper(a = wrap(u64(raw(w2))) << 1, b = upper(a = angle, b = angle)) >> 1)
-  // e^-x * (1 + x) = 1 - x^2 * (near - q); oscillation subtracts w^2 * a^2 * (even + x * odd).
+  // exp(-x)*(1+x) = 1 - x^2*(near-q). Oscillation subtracts fade*w^2*a^2*(even + x*odd).
   let both = turned.even + x * turned.odd
   let shared = w2 * fade
   let gone = a * (calm2 * (near - q) + shared * both)
@@ -125,12 +124,12 @@ fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1
   )
 }
 
-/// Advances 1D spring `s` toward `target` by one tick at `hz` ticks per second. Store the returned `Spring` for the
-/// next tick. The spring may overshoot `target` or initially move away depending on `bounce` and `eager`.
+/// Advances `s` one tick at `hz` ticks per second. Keep the result. Controls can change every tick.
+/// `speed` sets frequency in Hz, with a minimum of 0.01 and a step capped just below 2 radians.
+/// `eager` responds to target changes. `0` starts gently, `1` starts faster and negative values can pull back.
 ///
-/// `speed` sets responsiveness (at `bounce = 0`, about 1/70 remains after 1 / `speed` seconds; clamped below 0.01 and
-/// capped by `hz`). `bounce` controls overshoot (`0` none, `0.5` ~1/6, `0.9` ~3/4). `eager` controls initial velocity
-/// response (`0` gentle, `1` immediate, negative pulls back first). All three parameters may vary each tick.
+/// For a step from rest with `eager = 0`, ideal overshoot at `bounce` 0, 0.5 and 0.9 is about 0, 1/6 and 3/4.
+/// With no bounce or speed limiting, about 1/70 of the gap remains after `1 / speed` seconds.
 export fn follow(
   s: Spring,
   target: fixed64,
@@ -174,9 +173,8 @@ example {
   d.place > 7.8 and d.place < 8
 }
 
-/// Advances 2D spring `s` toward `target` by one tick at `hz` ticks per second. Store the returned `Spring2` for the
-/// next tick. `speed` (min 0.01, capped by `hz`), `bounce` (`0` = no overshoot to `0.9` ≈ 3/4), and `eager` (`0`
-/// gentle, `1` immediate, negative pulls back first) match `follow` and may vary each tick.
+/// Advances 2D spring `s` one tick at `hz` ticks per second. Keep the result. `speed` in Hz has a minimum of 0.01
+/// and a limit just below 2 radians per tick. `bounce` reduces damping. Negative `eager` can cause initial pullback.
 export fn follow2(
   s: Spring2,
   target: fixed64x2,
@@ -205,9 +203,8 @@ example {
   b.place.x > 3.3 and b.place.y > 4.4
 }
 
-/// Advances 3D spring `s` toward `target` by one tick at `hz` ticks per second. Store the returned `Spring3` for the
-/// next tick. `speed` (min 0.01, capped by `hz`), `bounce` (`0` = no overshoot to `0.9` ≈ 3/4), and `eager` (`0`
-/// gentle, `1` immediate, negative pulls back first) match `follow` and may vary each tick.
+/// Advances 3D spring `s` one tick at `hz` ticks per second. Keep the result. `speed` in Hz has a minimum of 0.01
+/// and a limit just below 2 radians per tick. `bounce` reduces damping. Negative `eager` can cause initial pullback.
 export fn follow3(
   s: Spring3,
   target: fixed64x3,

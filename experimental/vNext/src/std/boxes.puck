@@ -13,12 +13,12 @@ export struct Span { enters: unit64 leaves: unit64 }
 // Lifts a 2D box into 3D at z = 0.
 fn flat(of: Box) -> Box3 { return Box3(least = (of.least, 0), greatest = (of.greatest, 0)) }
 
-/// Returns the 2D box centered at `center` with half-extents `half` (empty if any half-extent is negative).
+/// Returns the 2D box from `center - half` to `center + half`, saturating corners. A negative extent makes it empty.
 export fn around(center: fixed64x2, half: fixed64x2) -> Box {
   return Box(least = center - half, greatest = center + half)
 }
 
-/// Returns the 3D box centered at `center` with half-extents `half` (empty if any half-extent is negative).
+/// Returns the 3D box from `center - half` to `center + half`, saturating corners. A negative extent makes it empty.
 export fn around3(center: fixed64x3, half: fixed64x3) -> Box3 {
   return Box3(least = center - half, greatest = center + half)
 }
@@ -87,10 +87,10 @@ export fn holds3(of: Box3, point: fixed64x3) -> bool {
   return holds_box3(of = of, inner = Box3(least = point, greatest = point))
 }
 
-/// Returns `true` if 2D box `of` contains `inner` by direct corner comparison (inclusive of boundaries).
+/// Tests `of.least <= inner.least` and `inner.greatest <= of.greatest` on both axes, even for empty boxes.
 export fn holds_box(of: Box, inner: Box) -> bool { return holds_box3(of = flat(of = of), inner = flat(of = inner)) }
 
-/// Returns `true` if 3D box `of` contains `inner` by direct corner comparison (inclusive of boundaries).
+/// Tests `of.least <= inner.least` and `inner.greatest <= of.greatest` on all three axes, even for empty boxes.
 export fn holds_box3(of: Box3, inner: Box3) -> bool {
   return of.least.x <= inner.least.x
       and of.least.y <= inner.least.y
@@ -100,7 +100,7 @@ export fn holds_box3(of: Box3, inner: Box3) -> bool {
       and inner.greatest.z <= of.greatest.z
 }
 
-/// Returns the smallest 2D box containing the corners of both `a` and `b`.
+/// Returns the 2D box with the smaller `least` and larger `greatest` on each axis, even for empty inputs.
 export fn joined(a: Box, b: Box) -> Box {
   return Box(least = min(a.least, b.least), greatest = max(a.greatest, b.greatest))
 }
@@ -116,7 +116,7 @@ example {
   both.greatest.x == 5 and both.greatest.y == 3
 }
 
-/// Returns the smallest 3D box containing the corners of both `a` and `b`.
+/// Returns the 3D box with the smaller `least` and larger `greatest` on each axis, even for empty inputs.
 export fn joined3(a: Box3, b: Box3) -> Box3 {
   return Box3(least = min(a.least, b.least), greatest = max(a.greatest, b.greatest))
 }
@@ -129,10 +129,10 @@ export fn grown3(of: Box3, by: fixed64) -> Box3 { return Box3(least = of.least -
 
 // ---- segment-box intersection
 
-// Exact rational interval [a/b, c/d] inside all axes checked so far; denominators are at most 2^63.
+// Exact bounds a/b and c/d across axes so far. All four terms fit in 63 bits. Crossed bounds mean a miss.
 struct Inside { a: u64 b: u64 c: u64 d: u64 }
 
-// Intersects so_far with the slab [least, greatest] along one axis, or returns none if disjoint.
+// Reject a miss on this axis alone. Defer the test for disjoint axis intervals until all axes are clipped.
 fn narrowed(so_far: Inside, least: fixed64, greatest: fixed64, from: fixed64, by: fixed64) -> Inside? {
   let ahead = i128(raw(least)) - i128(raw(from))
   let behind = i128(raw(greatest)) - i128(raw(from))
@@ -157,9 +157,9 @@ fn narrowed(so_far: Inside, least: fixed64, greatest: fixed64, from: fixed64, by
 // Converts exact fraction a / b <= 1 to unit64, rounding down.
 fn part(a: u64, b: u64) -> unit64 { return unit_raw(wrap(i64((u128(a) << 62) / max(u128(b), 1)))) }
 
-/// Returns the parametric interval of the 2D segment from `from` to `from + by` inside `of`, or `none` if it misses.
-/// Boundaries count as inside; a zero-length segment inside `of` returns `(0, 1)`. Endpoints round down to 2^-62. For a
-/// ray, pass a displacement that leaves the world.
+/// Returns the part of the 2D segment `from` to `from + by` inside `of`, including edges, or `none` on a miss.
+/// Both fractions round down to multiples of 2^-62. A stationary point inside gives the full span `0..=1`.
+/// For a ray, pass a displacement that leaves the world.
 export fn crossed(of: Box, from: fixed64x2, by: fixed64x2) -> Span? {
   return crossed3(of = flat(of = of), from = (from, 0), by = (by, 0))
 }
@@ -187,9 +187,9 @@ example {
   still.enters == 0 and still.leaves == 1
 }
 
-/// Returns the parametric interval of the 3D segment from `from` to `from + by` inside `of`, or `none` if it misses.
-/// Boundaries count as inside; a zero-length segment inside `of` returns `(0, 1)`. Endpoints round down to 2^-62. For a
-/// ray, pass a displacement that leaves the world.
+/// Returns the part of the 3D segment `from` to `from + by` inside `of`, including faces, or `none` on a miss.
+/// Both fractions round down to multiples of 2^-62. A stationary point inside gives the full span `0..=1`.
+/// For a ray, pass a displacement that leaves the world.
 export fn crossed3(of: Box3, from: fixed64x3, by: fixed64x3) -> Span? {
   let all = Inside(a = 0, b = 1, c = 1, d = 1)
   let x = narrowed(so_far = all, least = of.least.x, greatest = of.greatest.x, from = from.x, by = by.x) else {

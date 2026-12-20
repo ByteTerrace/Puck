@@ -91,7 +91,7 @@ export fn begin(h: &Hash) {
   h.used = 0
 }
 
-/// Feeds `data` into `h`.
+/// Feeds `data` into `h`. Keep the total below 2^64 bytes so the byte count fits in `u64`.
 export fn update(h: &Hash, data: [u8]) {
   h.length = wrap(h.length + length(data))
   var rest = data

@@ -45,7 +45,7 @@ export fn align_down(x: T, to: T in 1..) -> T in 0..=x where T in unsigned { ret
 /// Returns the smallest multiple of `to` that is at least `x`. If that exceeds `T`'s maximum, returns the largest
 /// multiple of `to` in `T` (which is less than `x`).
 export fn align_up(x: T, to: T in 1..) -> T where T in unsigned {
-  // Above max(T) - to, x + (to - 1) overflows T; clamp to the largest multiple of to in T.
+  // Above 2^bits(T) - to, x + (to - 1) overflows. Only the last multiple in T can still be high enough.
   if x > wrap(0 - to) { return align_down(x = ~T(0), to = to) }
   return align_down(x = wrap(x + (to - 1)), to = to)
 }
@@ -68,8 +68,8 @@ example {
 export fn gcd(a: T, b: T) -> T where T in unsigned {
   if a == 0 { return b }
   if b == 0 { return a }
-  // Binary GCD (Stein, 1967): each iteration at least halves x + y. tzcnt(y - x) == tzcnt(x - y), so count trailing
-  // zeros before branching (Lemire, 2013).
+  // The difference of odd numbers is even, so each step at least halves x + y (Stein, 1967).
+  // Both differences have the same trailing zero count, independent of the comparison (Lemire, 2013).
   var x = odd(x = a)
   var y = odd(x = b)
   while x != y bound bits(T) {
@@ -108,8 +108,8 @@ every(a: T in 1.., b: T in 1..) {
   m / a == b / d
 }
 
-/// Returns the modular multiplicative inverse of odd `n` modulo 2^`bits(T)`, so `wrap(n * inverse(n = n)) == 1`.
-/// Multiplying by this inverse performs exact division for multiples of `n`.
+/// Returns the inverse of odd `n` modulo `2^bits(T)`. For a multiple `x` of `n`,
+/// `wrap(x * inverse(n = n))` is the exact quotient.
 export fn inverse(n: T) -> T where T in unsigned {
   // Seed is accurate to 5 bits (Montgomery); each Newton-Hurchalla step doubles the accurate bits by squaring the error
   // term (Hurchalla, 2022).

@@ -1,5 +1,5 @@
-/// Smooth 2D and 3D lattice value noise in -1..=1. Ticks and shaders share exact values at integer grid points;
-/// interpolated values between grid points can differ between fixed-point and floating-point arithmetic.
+/// Smooth 2D and 3D value noise. For the same seed and lattice indices, ticks and shaders agree at corners.
+/// Interpolation can differ. Both wrap the cell sum, but only shader offsets saturate to `i32` after flooring.
 module Noise
 import Chance
 
@@ -12,11 +12,11 @@ fn rise(t: float32) -> float32 {
   return p * p * 30
 }
 
-// Maps the upper 16 hash bits to [-1, 1] identically in fixed64 and float32.
+// Both types represent the high 16 bits scaled to -1..1 exactly. The largest value is 1 - 2^-15.
 fn fixed_of(word: u32) -> fixed64 in -1..=1 { return from_raw(2 * i64(word >> 16) - 65536) }
 fn float_of(word: u32) -> float32 { return float32(word >> 16) / 32768 - 1 }
 
-// Bilinearly interpolates corner values (0,0), (1,0), (0,1), (1,1) and returns (value, d/dx, d/dy).
+// Blend corners (0,0), (1,0), (0,1), (1,1) bilinearly in the faded coordinates. Return (value, d/dx, d/dy).
 fn blend(of: fixed64x4 in -1..=1, t: fixed64x2 in 0..=1) -> fixed64x3 in -16..=16 {
   let u = fade(t = t.x)
   let v = fade(t = t.y)
@@ -50,8 +50,7 @@ fn words(seed: u32, x: i32, y: i32) -> u32x4 {
 fn whole(x: fixed64) -> i32 { return wrap(i32(floor(x))) }
 fn part(x: fixed64) -> fixed64 in 0..1 { return from_raw(raw(x) & 0xFFFF) }
 
-/// Returns 2D noise and its partial derivatives (value, d/dx, d/dy) at `cell` + `at` for `seed`. Splitting integer
-/// `cell` from `at` matches the shader overload to preserve precision far from the origin.
+/// Returns (noise, d/dx, d/dy) at `cell + at` for `seed`. Whole coordinates wrap to `i32`.
 export fn slope(seed: u32, cell: i32x2, at: fixed64x2) -> fixed64x3 {
   let w = words(seed = seed, x = wrap(cell.x + whole(x = at.x)), y = wrap(cell.y + whole(x = at.y)))
   return blend(
@@ -67,8 +66,7 @@ example {
   s.y == 0 and s.z == 0
 }
 
-/// Returns 2D noise and its partial derivatives (value, d/dx, d/dy) at `cell` + `at` for `seed`, for shaders. Pass the
-/// camera's integer `cell` and a small `at` to keep `float32` precision far from the origin.
+/// Returns shader (noise, d/dx, d/dy) at `cell + at`. Keep `at` small for precision. Its floor saturates to `i32`.
 export fn slope(seed: u32, cell: i32x2, at: float32x2) -> float32x3 {
   let x: i32 = sat(floor(at.x))
   let y: i32 = sat(floor(at.y))
@@ -88,7 +86,7 @@ example {
   value(seed = 0, cell = (0, 0), at = (-3.25, 7.5)) == value(seed = 0, cell = (-4, 7), at = (0.75, 0.5))
 }
 
-/// Returns 2D lattice noise in `-1..=1` at `cell` + `at` for `seed`, for shaders.
+/// Returns 2D shader noise at `cell + at` for `seed`. Keep `at` small. Interpolation is unclamped.
 export fn value(seed: u32, cell: i32x2, at: float32x2) -> float32 { return slope(seed = seed, cell = cell, at = at).x }
 
 fn words3(seed: u32, x: i32, y: i32, z: i32) -> u32x4 {
@@ -100,7 +98,7 @@ fn words3(seed: u32, x: i32, y: i32, z: i32) -> u32x4 {
   return Chance.hash3_four(seed = seed, x = (w, e, w, e), y = (s, s, n, n), z = (u, u, u, u))
 }
 
-/// Returns 3D noise and its partial derivatives (value, d/dx, d/dy, d/dz) at `cell` + `at` for `seed`.
+/// Returns (noise, d/dx, d/dy, d/dz) at `cell + at` for `seed`. Whole coordinates wrap to `i32`.
 export fn slope3(seed: u32, cell: i32x3, at: fixed64x3) -> fixed64x4 {
   let cx = wrap(cell.x + whole(x = at.x))
   let cy = wrap(cell.y + whole(x = at.y))
@@ -126,7 +124,7 @@ example {
   s.y == 0 and s.z == 0 and s.w == 0
 }
 
-/// Returns 3D noise and its partial derivatives (value, d/dx, d/dy, d/dz) at `cell` + `at` for `seed`, for shaders.
+/// Returns shader (noise, d/dx, d/dy, d/dz) at `cell + at`. The floor of `at` saturates to `i32`.
 export fn slope3(seed: u32, cell: i32x3, at: float32x3) -> float32x4 {
   let x: i32 = sat(floor(at.x))
   let y: i32 = sat(floor(at.y))
@@ -155,7 +153,7 @@ example {
   value3(seed = 9, cell = (1, 2, 3), at = (0.5, 0.5, 0.5)) == value3(seed = 9, cell = (0, 0, 0), at = (1.5, 2.5, 3.5))
 }
 
-/// Returns 3D lattice noise in `-1..=1` at `cell` + `at` for `seed`, for shaders.
+/// Returns 3D shader noise at `cell + at` for `seed`. Keep `at` small. Interpolation is unclamped.
 export fn value3(seed: u32, cell: i32x3, at: float32x3) -> float32 {
   return slope3(seed = seed, cell = cell, at = at).x
 }

@@ -1,5 +1,5 @@
-/// ECDSA verification on NIST P-384 with SHA-384 (FIPS 186-5). Public inputs only (not constant-time). Keys: 97-byte
-/// SEC1 uncompressed (0x04 || x || y). Signatures: 96-byte big-endian (r || s).
+/// ECDSA verification on P-384 with SHA-384 (FIPS 186-5). Variable time, public inputs only.
+/// Keys use 97-byte SEC1 `04 ‖ x ‖ y`, signatures 96-byte `r ‖ s`. Each integer is 48 bytes, big-endian.
 module P384
 import Sha384
 
@@ -10,7 +10,8 @@ export enum Signature {
   high             /// s > n / 2 (malleable high-S twin)
 }
 
-// 384-bit little-endian limbs. Curve constants are in Montgomery form (times 2^384 mod p or n).
+// Six 64-bit words per number, least significant first. With R = 2^384, b and G use Montgomery form mod p.
+// Each modulus p and n has constants for R and R^2 reduced modulo it.
 const p_words: [u64; 6] = [
   0x00000000ffffffff, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff
 ]
@@ -42,7 +43,7 @@ fn less_two(word: u64, i: u32) -> u64 { return wrap(word - (if i == 0 then 2 els
 const p_minus2: [u64; 6] = [for i in 0..6 { less_two(word = p_words[i], i = i) }]
 const n_minus2: [u64; 6] = [for i in 0..6 { less_two(word = n_words[i], i = i) }]
 const unit: [u64; 6] = [1, 0, 0, 0, 0, 0]
-// Computes -m^-1 mod 2^64 via Newton's method (doubling valid bits each iteration).
+// Newton doubles the correct bits of the inverse each round. Its negative cancels the low word in mont.
 fn minus_inverse(of: u64) -> u64 {
   var x: u64 = 1
   for i in 0..6 { x = wrap(x * (2 - of * x)) }
@@ -229,7 +230,7 @@ fn join(a: &Point, b: &Point, out: &Point) {
   take(a = s2, b = s1, out = r)
   add(a = r, b = r, out = r)
   if zero(a = h) {
-    // Addition is undefined for P + P and P + (-P); handle doubling and infinity explicitly.
+    // For equal x coordinates, handle doubling and opposite points separately from the general addition formula.
     if zero(a = r) {
       double(p = &a, out = &out)
     } else {
@@ -298,8 +299,7 @@ export fn check_signature(signature: [u8; 96]) -> Signature {
   return if below(a = n_half, b = s) then .high else .good
 }
 
-/// Returns `true` if `signature` is a valid P-384 signature of `message` under `key`. Calls `check_signature` and
-/// `on_curve`.
+/// Verifies a low-S P-384 signature of `message` with SHA-384. Returns `false` for an invalid key or signature.
 export fn verify(message: [u8], signature: [u8; 96], key: [u8; 97]) -> bool {
   let q = stack(Point)
   if check_signature(signature = signature) != .good or not point(key = key, out = &q) { return false }
@@ -320,7 +320,7 @@ export fn verify(message: [u8], signature: [u8; 96], key: [u8; 97]) -> bool {
   power(a = w, e = n_minus2, out = w, m = n_words, inverse = n_inverse, one = n_one)
   mont(a = e, b = w, out = u1, m = n_words, inverse = n_inverse)
   mont(a = r, b = w, out = u2, m = n_words, inverse = n_inverse)
-  // u1*G + u2*Q in one 384-bit pass (Shamir's trick).
+  // Shamir's trick for u1*G + u2*Q. Double once per bit pair, then add G, Q, their sum or nothing.
   let g = stack(Point)
   let both = stack(Point)
   let at = stack(Point)

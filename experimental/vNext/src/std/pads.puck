@@ -1,7 +1,7 @@
 /// Gamepad input records supplied by the node to world seats.
 module Pads
 
-/// Left stick and buttons at tick start. Multi-player seats use `[Stick?; 4]`, with `none` for empty seats.
+/// Left stick and buttons at tick start. `[Stick?; n]` covers `1..=4` slots. Only empty slots give `none`.
 export struct Stick {
   /// Stick deflection in -1..=1 (+x right, +y down).
   dir: fixed64x2 in -1..=1

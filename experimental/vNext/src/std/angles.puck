@@ -5,12 +5,12 @@ const tolerance: unit64 = 0.000000000001
 
 // ---- compile-time lookup tables
 
-// Fixed-point constants scaled by 2^80 (finer than unit64's 2^62) so each table entry rounds once at the end.
+// Use 80 fractional bits for intermediate arithmetic before rounding to the table's scale.
 const half: i128 = pi_bits / 2
 const spare: i128 = pi_bits - 62
 const fine: i128 = 1 << pi_bits
 
-// Split 128-bit fixed-point multiply and divide (scale 2^80) into two 40-bit halves to avoid overflow.
+// Apply the 80-bit scale in two 40-bit steps so the products fit in i128.
 fn times(a: i128, b: i128) -> i128 {
   let low = b & ((1 << half) - 1)
   return wrap(((a * low) >> half) + a * (b >> half)) >> half
@@ -21,7 +21,7 @@ fn over(a: i128, b: i128 in 1..=8 * fine) -> i128 {
 }
 fn rounded(x: i128) -> unit64 { return unit_raw(wrap(i64((x + (1 << (spare - 1))) >> spare))) }
 
-// Computes arctan(1/n) in radians (scale 2^80) via Gregory's series. At n = 2, 40 terms leave error < 2^-80.
+// Gregory's series for arctan(1/n) in radians. At n = 2 the tail after 40 terms is below 2^-80.
 fn arctan_of_one_over(n: i128 in 2..=239) -> i128 {
   var power = fine / n
   var sum: i128 = 0
@@ -38,8 +38,8 @@ export const pi: i128 = 4 * (4 * arctan_of_one_over(n = 5) - arctan_of_one_over(
 /// Number of fractional bits in `pi`.
 export const pi_bits: i128 = 80
 
-// Computes sin(k/64 * pi/2) scaled by 2^63 via Taylor series. 14 terms leave error < 2^-80; clamping to 2^63 - 1 is
-// absorbed by the final shift.
+// Store sin(k*pi/128) at scale 2^63. The Taylor tail after 14 terms is below 2^-80.
+// The final rounding to unit64 restores 1 from the i64 maximum.
 fn arc_sine(k: i128 in 0..=64) -> i64 {
   let x = pi * k / 128
   var term = x
@@ -53,7 +53,7 @@ fn arc_sine(k: i128 in 0..=64) -> i64 {
 }
 const arc: [i64; 65] = [for k in 0..65 { arc_sine(k = i128(k)) }]
 
-// Taylor series coefficients (1/3! .. 1/7!) and 2*pi scaled to the widest bit precision each term allows.
+// Scale 1/3! through 1/7! for their product shifts. The full turn is 2*pi scaled by 2^60.
 const full: i64 = wrap(i64(pi >> (pi_bits - 61)))
 const third: u64 = wrap(u64((i128(1) << 66) / 6))
 const fourth: u64 = wrap(u64((i128(1) << 68) / 24))
@@ -61,8 +61,8 @@ const fifth: u64 = wrap(u64((i128(1) << 70) / 120))
 const sixth: u64 = (1 << 60) / 720
 const seventh: u64 = (1 << 62) / 5040
 
-// Computes arctan(k/64) in turns (scale 2^65). Shifts by the nearest of 0, 1/2, or 1 so |t| <= 1/4, where 20 terms
-// leave error < 2^-80.
+// Store arctan(k/64) in turns scaled by 2^65. Subtract the angle of the nearest slope among 0, 1/2 and 1.
+// The residual slope has magnitude at most 1/4, so the series tail after 20 terms is below 2^-80.
 fn arc_angle(k: i128 in 0..=64) -> i64 {
   let low = k <= 16
   let high = k >= 48
@@ -80,7 +80,7 @@ fn arc_angle(k: i128 in 0..=64) -> i64 {
   return wrap(i64((over(a = sum, b = 2 * pi) + (1 << (pi_bits - 66))) >> (pi_bits - 65)))
 }
 const slope: [i64; 65] = [for k in 0..65 { arc_angle(k = i128(k)) }]
-// Coefficients for arctan(t) = t - t^3/3 + t^5/5 - t^7/7 and 1 / (2*pi) to convert radians to turns.
+// Approximate arctan(t) by t - t^3/3 + t^5/5 - t^7/7 and multiply by 1/(2*pi) for turns.
 const slope_third: u64 = wrap(u64((i128(1) << 65) / 3))
 const slope_fifth: u64 = wrap(u64((i128(1) << 66) / 5))
 const slope_seventh: u64 = (1 << 58) / 7
@@ -94,8 +94,8 @@ const turn: i64 = raw(unit64(1))
 fn upper(a: u64, b: u64) -> u64 { return u64(mul_wide(a, b) >> 64) }
 fn upper_signed(a: i64, b: i64) -> i64 { return i64(mul_wide(a, b) >> 64) }
 
-// Computes (sin, cos) for an angle in turns scaled by 2^64. Reduces to the nearest 64th of a quarter turn so
-// |x| < pi/256, where three Taylor terms suffice.
+// At 2^-64 turns per step the nearest table angle a leaves a residual x of at most pi/256 radians in magnitude.
+// Use sin(a+x) = sin(a)cos(x) + cos(a)sin(x) and cos(a+x) = cos(a)cos(x) - sin(a)sin(x).
 fn circle(angle: u64) -> unit64x2 {
   let quarter = angle >> 62
   let forth = angle & ((1 << 62) - 1)
@@ -182,14 +182,14 @@ export fn sincos_half(turns: float32) -> float32x2 { return sincos(turns = fract
 
 // ---- vector angle
 
-// Computes arctan(y/x) in turns for 0 <= y <= x and x > 0. Looks up the nearest 64th and evaluates the residual slope
-// (64*y - near*x) / (64*x + near*y) < 1/100.
+// For 0 <= y <= x and x > 0, estimate the nearest 64th of y/x from the high words. The residual slope
+// (64*y - near*x) / (64*x + near*y) has magnitude below 1/100.
 fn octant(y: u64, x: u64) -> unit64 {
   let room = lzcnt(x) & 63
   let long = x << room
   let wide = y << room
   let near = min(((wide >> 32) * 128 / max(long >> 32, 1) + 1) >> 1, 64)
-  // Numerator is < x/2 (fits in 64 bits); denominator is shifted down 8 bits to stay within u64.
+  // High bits cancel in the numerator. Drop eight low bits per denominator input so the sum fits in u64.
   let top = wrap(i64((wide << 6) - near * long))
   let bottom = ((long >> 8) << 6) + near * (wide >> 8)
   // t has 68 fractional bits; square has 72.

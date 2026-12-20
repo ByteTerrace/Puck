@@ -27,7 +27,7 @@ fn odd_prime(before: u32) -> u64 {
 const small: [u64; many] = [for i in 0..many { odd_prime(before = i) }]
 const inverses: [u64; many] = [for i in 0..many { Wholes.inverse(n = odd_prime(before = i)) }]
 const greatest: [u64; many] = [for i in 0..many { 0xFFFFFFFFFFFFFFFF / max(odd_prime(before = i), 1) }]
-// Smallest prime omitted from the table; any integer < 61^2 with no small divisor is prime.
+// An odd n > 1 below 61^2 is prime if none of the tabulated primes divides it.
 const first_left: u64 = 61
 
 // Returns the smallest odd prime <= 59 dividing n, or none.
@@ -40,7 +40,7 @@ fn small_divisor(n: u64) -> u64? {
 
 // ---- Montgomery multiplication
 
-// Montgomery product a * b * 2^-64 mod odd n without division (Montgomery, 1985).
+// Store residues times 2^64 mod odd n. Montgomery's product returns a*b/2^64 mod n without division (1985).
 fn times(a: u64, b: u64, n: u64, inverse: u64) -> u64 {
   let whole = mul_wide(a, b)
   let over = wrap(u64(mul_wide(wrap(u64(whole) * inverse), n) >> 64))
@@ -51,12 +51,13 @@ fn times(a: u64, b: u64, n: u64, inverse: u64) -> u64 {
 
 // ---- primality testing
 
-// Deterministic Miller-Rabin bases for all u64: 3 bases suffice below 4,759,123,141 (Jaeschke, 1993), and 7 bases cover
-// all u64 (Feitsma; Sinclair, 2011).
+// Below 4,759,123,141 use the first three bases (Jaeschke, 1993). Sinclair's seven (2011) cover all u64:
+// each composite on Feitsma's list of base-2 strong pseudoprimes fails at least one.
 const bases: [u64; 10] = [2, 7, 61, 2, 325, 9375, 28178, 450775, 9780504, 1795265022]
 const three_suffice: u64 = 4759123141
 
-// Strong probable prime test for odd n and base (Miller, 1976; Rabin, 1980).
+// For odd n, accept a zero base mod n or test for 1 at the odd exponent or -1 before the final square
+// (Miller, 1976 and Rabin, 1980).
 fn passes(n: u64, base: u64, inverse: u64) -> bool {
   let one = wrap(0 - n) % max(n, 1)
   let minus_one = wrap(n - one)
@@ -180,14 +181,14 @@ fn next(x: u64, c: u64, n: u64, inverse: u64) -> u64 {
   return if square >= left then wrap(square - left) else wrap(square + c)
 }
 
-// Finds a nontrivial divisor of odd composite n using Pollard's rho (1975) with Brent's cycle detection (1980), batching
-// 128 differences per GCD.
+// Pollard's rho (1975) with Brent's cycle detection (1980). Test 128 differences per GCD for a repeat modulo
+// a factor. Return n if all eight attempts fail.
 fn divisor(n: u64) -> u64 {
   let inverse = Wholes.inverse(n = n)
   let one = wrap(0 - n) % max(n, 1)
   for c in u64(1)..9 {
     var (waits, runs, kept) = (u64(2), u64(2), u64(2))
-    // Smallest factor is < 2^32, so 2^18 steps exceed expected length 4x; retry with another c on failure.
+    // The least factor is below 2^32. Budget 2^18 steps per c, four times the 2^16 square-root scale.
     for i in 0..2048 {
       kept = runs
       var all = one
@@ -198,7 +199,7 @@ fn divisor(n: u64) -> u64 {
       if common(a = all, b = n) != 1 { break }
       if popcount(i + 1) == 1 { waits = runs }
     }
-    // Backtrack across the last batch of 128 steps to isolate the factor.
+    // Replay the saved batch one step at a time to isolate a factor.
     for k in 0..128 {
       kept = next(x = kept, c = c, n = n, inverse = inverse)
       let found = common(a = apart(a = waits, b = kept), b = n)
@@ -211,14 +212,14 @@ fn divisor(n: u64) -> u64 {
   return n
 }
 
-/// Returns a prime divisor of `n` (the smallest if below 61), or `none` for `0` and `1`. Divide `n` by the result and
-/// repeat to factor completely.
+/// Returns `none` for `0` or `1`. Otherwise seeks a prime divisor, taking the least if below 61.
+/// If `divisor` exhausts its retries, the result is `1`. Check before dividing and repeating.
 export fn factor(n: u64) -> u64? {
   if n < 2 { return none }
   if n & 1 == 0 { return 2 }
   if let d = small_divisor(n = n) { return d }
   var rest = n
-  // Every remaining prime factor is >= 61 (>= 6 bits), and taking min(d, rest/d) halves bit length each round.
+  // Prime factors are at least 61. Keeping the smaller factor at most halves the remaining bit length, rounded up.
   for i in 0..4 {
     if is_prime(n = rest) { return rest }
     let d = divisor(n = rest)

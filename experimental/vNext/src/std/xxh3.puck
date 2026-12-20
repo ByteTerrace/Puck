@@ -1,7 +1,8 @@
-/// XXH3-128 with seed 0 and default secret (xxHash v0.8.3, doc/xxhash_spec.md) for fast fingerprinting.
-/// Non-cryptographic: use Sha256 or Sha384 for untrusted input, content digests, or signatures.
+/// XXH3-128 with seed 0 and default secret (xxHash v0.8.3, doc/xxhash_spec.md). For trusted input only.
+/// Use Sha256 for content digests and Sha384 for P-384 signatures.
 ///
-/// `hash` for one view, or `begin`, `update`, and `finish` for chunks. Big-endian output (matches xxh128sum), mod 2^64.
+/// Use `hash` for one view or `begin`, `update` and `finish` for chunks. Lanes wrap modulo 2^64.
+/// The 16 output bytes are big-endian, as printed by xxh128sum.
 module Xxh3
 
 const most: u32 = 0xFFFFFFFF  // max loop iteration limit
@@ -14,7 +15,7 @@ export struct Hash {
   sums: Sums
   length: u64          /// total input bytes
   used: u64            /// buffered bytes in `held` from offset 64 (<= 256)
-  /// Prior 64 bytes (0..64) plus up to 256 buffered bytes (64..320) so the final 64 stay contiguous.
+  /// Up to 256 bytes at offset 64, with room before them to keep the final 64 bytes contiguous.
   held: [u8; 320]
 }
 
@@ -177,7 +178,7 @@ fn middle(data: [u8], out: &[u8; 16]) {
   ended(sums = sums, count = count, out = out)
 }
 
-// ---- long inputs (> 240 bytes): 8 lanes over 64-byte stripes, scrambled every 16 stripes
+// ---- above 240 bytes, scramble after each 16 stripes of 64 bytes only if more input follows
 
 fn stir(sum: u64x4, data: u64x4, under: u64x4) -> u64x4 {
   let m = data ^ under
@@ -270,7 +271,7 @@ fn copy(to: &[u8], from: [u8]) {
   for i in 0..min(length(to), length(from)) bound 256 { to[i] = from[i] }
 }
 
-/// Feeds `data` into `h`, keeping the last 64 bytes for `finish`.
+/// Feeds `data` into `h`. Only consumes whole stripes followed by more input, reserving the end for `finish`.
 export fn update(h: &Hash, data: [u8]) {
   h.length = wrap(h.length + length(data))
   let used = min(h.used, 256)
