@@ -8,8 +8,11 @@ public static unsafe class GpuEdits {
 
     static nint Region(GpuStandIn s) {
         var r = s.Room(64 + (3 * 128));
-        for (var k = 0; k < 3; k++) World.Plan.PresentSchema.Bytes.CopyTo(new Span<byte>((void*)(r + 64 + (128 * k) + 16), 32));
+        Name(r, World.Plan.PresentSchema);
         return r;
+    }
+    static void Name(nint region, Digest schema) {
+        for (var k = 0; k < 3; k++) schema.Bytes.CopyTo(new Span<byte>((void*)(region + 64 + (128 * k) + 16), 32));
     }
 
     // Publishes tick t: the place it moves from, and to.
@@ -38,6 +41,10 @@ public static unsafe class GpuEdits {
         Publish(region, 1);
         Assert.Equal(0L, s.Call("Frames", "open", s.Table, area, 0) & 0xFFFF, "the window opens, and Refusals.Why is none");
         ulong Drawn(int scene, nint program) {
+            // A plan's schema names its frame program.
+            var named = Digest.Of(new ReadOnlySpan<byte>((void*)program, 32));
+            Name(region, named);
+            named.Bytes.CopyTo(new Span<byte>((void*)schema, 32));
             for (var f = 0; f < 6; f++) {
                 s.Call("Frames", "frame", s.Table, area, scene, region, schema, program, 16, 60, 0);
                 s.Apart(() => s.Call("Frames", "swapchain", s.Table, area));
