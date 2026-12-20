@@ -41,6 +41,15 @@ sealed class WideSelector(MachineFunction made) {
     /// <summary>A word's sign, spread over a word.</summary>
     Operand Sign(Operand high) => Word(Arith.Shr, Kind.I64, high, Operand.Const(63));
 
+    /// <summary>The upper words that are only the sign of the lower.</summary>
+    readonly HashSet<(Operand Low, Operand High)> signs = [];
+
+    Operand[] Extended(Operand word) {
+        var sign = Sign(word);
+        signs.Add((word, sign));
+        return [word, sign];
+    }
+
     Operand[] Both(Arith op, Mode mode, Kind kind, params Operand[] uses) {
         var (low, high) = (New(), New());
         made.Operations.Add(new Operation(Code.Arith, [low.Register, high.Register], uses) { Arith = op, Mode = mode, Kind = kind });
@@ -95,13 +104,21 @@ sealed class WideSelector(MachineFunction made) {
             return x;
         }
         if (n < 64) {
-            return Both(op, Mode.Proved, kind, x[0], x[1], Operand.Const((ulong)n));
+            // A word's shifts and an or. On Zen 2 shld and shrd take three cycles, in which nothing else shifts.
+            var (signed, sign) = (Selector.Signed(kind), signs.Contains((x[0], x[1])));
+            Operand By(Arith way, Operand word, int by, bool keeps = false) => Word(way, keeps ? Kind.I64 : Kind.U64, word, Operand.Const((ulong)by));
+            if (op == Arith.Shl) {
+                var crossed = By(Arith.Shr, x[0], 64 - n, sign);
+                return [By(Arith.Shl, x[0], n), sign ? crossed : Word(Arith.Or, Kind.U64, By(Arith.Shl, x[1], n), crossed)];
+            }
+            return sign && signed ? [By(Arith.Shr, x[0], n, true), x[1]]
+                : [Word(Arith.Or, Kind.U64, By(Arith.Shr, x[0], n), By(Arith.Shl, x[1], 64 - n)), By(Arith.Shr, x[1], n, signed)];
         }
         if (op == Arith.Shl) {
             return [Zero, Word(Arith.Shl, Kind.U64, x[0], Operand.Const((ulong)(n - 64)))];
         }
-        var signed = Selector.Signed(kind);
-        return [Word(Arith.Shr, signed ? Kind.I64 : Kind.U64, x[1], Operand.Const((ulong)(n - 64))), signed ? Sign(x[1]) : Zero];
+        var negative = Selector.Signed(kind);
+        return [Word(Arith.Shr, negative ? Kind.I64 : Kind.U64, x[1], Operand.Const((ulong)(n - 64))), negative ? Sign(x[1]) : Zero];
     }
 
     public Operand[] Unary(UnaryOp op, Operand[] x) {
@@ -127,6 +144,11 @@ sealed class WideSelector(MachineFunction made) {
 
     /// <summary>A value held in another type's range, so its low word is that type's value. An end that it is proved not to pass costs nothing.</summary>
     Operand[] Held(Kind from, Kind to, Operand[] x, Range of) {
+        if ((from, to) == (Kind.I128, Kind.I64) && !of.Within(Range.Of(PType.Of(to)))) {
+            var d = New(to);
+            made.Operations.Add(new Operation(Code.Convert, [d.Register], x) { ConvertOp = ConvertOp.Narrow, From = from, Kind = to });
+            return [d];
+        }
         if (of.Low < Int.MinOf(to)) {
             x = Arithmetic(Arith.Max, Mode.Proved, from, x, Literal(Int.MinOf(to)));
         }
@@ -138,12 +160,12 @@ sealed class WideSelector(MachineFunction made) {
         if (!Selector.Wide(from)) {
             if (from.IsFixed) {
                 var whole = Converted(op, from, Kind.I64, x[0]);
-                return [whole, Sign(whole)];
+                return Extended(whole);
             }
             if (!Selector.Signed(from)) {
                 return [x[0], Zero];
             }
-            return op == ConvertOp.Narrow && to == Kind.U128 ? [Word(Arith.Max, Kind.I64, x[0], Zero), Zero] : [x[0], Sign(x[0])];
+            return op == ConvertOp.Narrow && to == Kind.U128 ? [Word(Arith.Max, Kind.I64, x[0], Zero), Zero] : Extended(x[0]);
         }
         if (Selector.Wide(to)) {
             return op == ConvertOp.Wrap ? x : to == Kind.U128 ? Arithmetic(Arith.Max, Mode.Proved, Kind.I128, x, [Zero, Zero])
