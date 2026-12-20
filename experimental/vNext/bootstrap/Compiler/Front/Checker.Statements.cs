@@ -122,19 +122,33 @@ public sealed partial class Checker {
         return ConvertText(type, to, read);
     }
 
+    /// <summary>Whether one enum becomes another and a name of either holds something, which a match says and no expression.</summary>
+    static bool Told(Ty from, Ty to) => (from, to) is (Ty.Enum a, Ty.Enum b) && (a.Holds || b.Holds) && !Same(a, b);
+
     /// <summary>Keep the new types and their uses together. The author must approve any conversion of live state.</summary>
     internal static Edit SuggestMigration(ModuleSymbol symbol, LayoutDescriptor previous) {
         var after = symbol.Tick?.Syntax ?? symbol.Syntax.Child(SyntaxKind.State)!.Value;
         IEnumerable<string> InPlace(Ty to, Ty from, string target, string read, int depth) {
             if (Same(from, to)) yield break;
+            if (Told(from, to)) {
+                // What a name holds is taken out in its arm.
+                var (now, arms) = ((Ty.Enum)to, new List<string>());
+                foreach (var v in ((Ty.Enum)from).Values) {
+                    var heir = now.Successor(v.Name) ?? now.Values[0];
+                    var carried = heir.Of is null ? "" : $"({(v.Of is null || heir.Bare.Contains(v.Name) ? Zero(heir.Of) : Carry(v.Of, heir.Of, "was"))})";
+                    arms.Add($"{v.Name}{(carried.Contains("was", StringComparison.Ordinal) ? "(was)" : "")} {{ {target} = .{heir.Name}{carried} }}");
+                }
+                yield return $"match {read} {{ {string.Join(' ', arms)} }}";
+                yield break;
+            }
             if (to is Ty.Array a && from is Ty.Array b) {
                 var i = depth == 0 ? "i" : $"i{depth}";
                 foreach (var line in InPlace(a.Element, b.Element, $"{target}[{i}]", $"{read}[{i}]", depth + 1))
                     yield return $"for {i} in 0..{Math.Min(a.Count, b.Count)} {{ {line} }}";
-            } else if (to is Ty.Record r && from is Ty.Record old && r.InPlace) {
+            } else if (to is Ty.Record r && from is Ty.Record old && (r.InPlace || depth > 0 && old.Members.Any(o => r.Members.Any(m => (m.Name == o.Name || m.Was.Contains(o.Name)) && Told(o.Type, m.Type))))) {
                 foreach (var m in r.Members) {
                     if (old.Members.FirstOrDefault(o => o.Name == m.Name || m.Was.Contains(o.Name)) is { } o)
-                        foreach (var line in InPlace(m.Type, o.Type, $"{target}.{m.Name}", $"{read}.{o.Name}", depth)) yield return line;
+                        foreach (var line in Same(o.Type, m.Type) && !r.InPlace ? [$"{target}.{m.Name} = {read}.{o.Name}"] : InPlace(m.Type, o.Type, $"{target}.{m.Name}", $"{read}.{o.Name}", depth)) yield return line;
                 }
             } else if (!to.InPlace) {
                 yield return $"{target} = {Carry(from, to, read)}";
@@ -143,8 +157,9 @@ public sealed partial class Checker {
         var lines = new List<string>();
         foreach (var f in symbol.Fields) {
             var name = f.Variable.Name;
-            if (!f.Variable.Type.InPlace) lines.Add($"  {name} = {Carried(f, symbol, previous)}");
-            else if (previous.Root.Fields.FirstOrDefault(x => x.Key == name || f.Was.Contains(x.Key)) is { } old)
+            var was = previous.Root.Fields.FirstOrDefault(x => x.Key == name || f.Was.Contains(x.Key));
+            if (!f.Variable.Type.InPlace && !(was is not null && Told(Ty.FromLayout(was.Type), f.Variable.Type))) lines.Add($"  {name} = {Carried(f, symbol, previous)}");
+            else if (was is { } old)
                 lines.AddRange(InPlace(f.Variable.Type, Ty.FromLayout(old.Type), name, $"old.{old.Key}", 0).Select(line => "  " + line));
         }
         return new Edit(Span.At(after.Span.End), "\nmigrate {\n" + string.Join('\n', lines) + "\n}\n", StandIn: true);
@@ -348,7 +363,8 @@ public sealed partial class Checker {
         }
         var holds = Coerce(Bind(said, Ty.Bool), Ty.Bool, said.Span);
         Narrow(holds, true);
-        if (holds is Comparison { Op: Cmp.Eq, A.Exact: null, B.Exact: null } eq) {
+        // What a name holds is shown by no number, so only its line tells of it.
+        if (holds is Comparison { Op: Cmp.Eq, A: { Exact: null, Type: not Ty.Enum { Holds: true } }, B.Exact: null } eq) {
             // An operand may call or read memory. Save its value once, in evaluation order, before testing it.
             var (left, a) = Keep(eq.A);
             var (right, b) = Keep(eq.B);
@@ -772,9 +788,22 @@ public sealed partial class Checker {
             subject = new Read(Whole(held));
         }
         var (before, after) = (flow, (Flow?)null);
-        Seq<Statement> Arm(Syntax arm) {
+        Seq<Statement> Arm(Syntax arm, Ty.Value? value = null) {
             flow = before.Clone();
+            Variable? holds = null;
+            Statement? first = null;
+            if (arm.Child(SyntaxKind.Bindings)?.Token(TokenKind.Name) is { } named && Text(named.Span) is { Length: > 0 } text && text != "_") {
+                // Where what is asked is already refused, its name stands all the same, and nothing more is said of it.
+                holds = new Variable(text, value?.Of ?? Ty.Unknown, VariableKind.Local, named.Span);
+                Introduce(holds);
+                flow.Assign(holds);
+                first = value?.Of is { } of ? Written(Whole(holds), new Taken(of, subject, value)) : null;
+            }
             var body = arm.Child(SyntaxKind.Block) is { } block ? Statements(block, result) : Seq<Statement>.Empty;
+            if (holds is not null) {
+                Retire(holds);
+                body = first is null ? body : body.Prepend(first).ToArray();
+            }
             after = after is null ? flow : Flow.Join(after, flow);
             return body;
         }
@@ -795,7 +824,11 @@ public sealed partial class Checker {
                     numbers.Add(value.Number);
                 }
             }
-            var body = Arm(arm);
+            var only = numbers.Count == 1 ? of!.Values.First(v => v.Number == numbers[0]) : null;
+            if (arm.Child(SyntaxKind.Bindings) is { } taken && numbers.Count > 0 && only?.Of is null) {
+                Error("T039", taken.Span, only is null ? "an arm that takes what a name holds has that one name" : $"'{only.Name}' holds nothing", Stand(taken.Span, ""));
+            }
+            var body = Arm(arm, only);
             if (numbers.Count > 0) {
                 arms.Add((numbers, body));
             }
@@ -818,6 +851,12 @@ public sealed partial class Checker {
 
     /// <summary>A match's arms as ifs: in their order where they are few, or else the arm's place found among the numbers, sorted, and then the arm by its place.</summary>
     static Seq<Statement> Arms(Expr subject, Ty.Enum of, List<(List<BigInteger> Numbers, Seq<Statement> Body)> arms) {
+        if (of.Holds) {
+            // The number stands in the first byte, and is asked for as an enum's that holds nothing.
+            var bare = of with { Values = of.Values.Select(v => v with { Of = null }).ToArray() };
+            var name = Whole(new Variable("name", bare, VariableKind.Local, default));
+            return Arms(new Read(name), bare, arms).Prepend(new Store(name, new Taken(bare, subject, null))).ToArray();
+        }
         Comparison Is(BigInteger n) => new(Cmp.Eq, subject, new Literal(of, new[] { Literals.Bits(of.Whole, n) }));
         var all = arms.SelectMany((a, i) => a.Numbers.Select(n => (Number: n, Arm: i))).OrderBy(x => x.Number).ToList();
         if (all.Count <= Tried) {

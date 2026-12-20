@@ -138,6 +138,7 @@ public sealed class Formatter {
         || a.Node is null && Kind(a.First) is TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.Dot or TokenKind.Range or TokenKind.Inclusive
         || Kind(b.First) == TokenKind.Dot && b.Node is null  // a member's, for .shelf is a node of its own
         || b.Node?.Kind is SyntaxKind.Arguments or SyntaxKind.Parameters
+        || within is SyntaxKind.EnumValue or SyntaxKind.Lineage or SyntaxKind.Arm && Kind(b.First) == TokenKind.OpenParen
         || within is SyntaxKind.ReferenceType or SyntaxKind.Element or SyntaxKind.Part || within == SyntaxKind.Unary && Kind(a.First) != TokenKind.Name
         || within == SyntaxKind.NamedType && Kind(a.First) != TokenKind.Comma ? null : Space;
 
