@@ -78,6 +78,9 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public bool Seldom { get; init; }
     /// <summary>Loop iteration limit, <c>ulong.MaxValue</c> for unbounded loops and zero for other labels.</summary>
     public ulong Turns { get; init; }
+    /// <summary>For a loop's label: the turns that the cases of a `usual` block took. For a jump: the share of runs that take it. Only the estimate reads them.</summary>
+    public double? Usual { get; init; }
+    public double? Taken { get; init; }
     /// <summary>Statement start in UTF-16 code units, or zero if unknown.</summary>
     public int At { get; set; }
     /// <summary>True for byte-swapped loads and stores (<c>movbe</c>).</summary>
@@ -94,7 +97,7 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     /// <summary>Rebuilds the operation with new uses and optional comparison, test or arithmetic changes. Drops source, loop and carry-preservation metadata.</summary>
     public Operation With(Operand[] uses, Cmp? cmp = null, Kind? tests = null, Arith? arith = null) => new(Code, Defines, uses) {
         Kind = Code == Code.Select ? Kind : tests ?? Kind, From = Code == Code.Select ? tests ?? From : From, Arith = arith ?? Arith, Mode = Mode, Fits = Fits, UnaryOp = UnaryOp, Cmp = cmp ?? Cmp, ConvertOp = ConvertOp,
-        AtomicOp = AtomicOp, PackedOp = PackedOp, ByFlag = ByFlag, Swapped = Swapped, Number = Number, Symbol = Symbol, Call = Call, Tests = Tests || tests is not null, Guessed = Guessed,
+        AtomicOp = AtomicOp, PackedOp = PackedOp, ByFlag = ByFlag, Swapped = Swapped, Number = Number, Symbol = Symbol, Call = Call, Tests = Tests || tests is not null, Guessed = Guessed, Taken = Taken,
     };
 }
 
@@ -358,7 +361,10 @@ public sealed partial class Selector {
     /// consuming deferred comparisons directly from flags.
     /// </summary>
     /// <param name="guessed">Whether a program's own question decides it (<see cref="Operation.Guessed"/>): one question is one guess, so only its last jump is said to be.</param>
-    void Branch(Value condition, bool when, int label, bool guessed = false) {
+    /// <param name="holds">The share of runs in which <paramref name="condition"/> holds, where the cases of a `usual` block say it.</param>
+    void Branch(Value condition, bool when, int label, bool guessed = false, double? holds = null) {
+        // A jump is taken where the condition equals `when`. Where an `and` or `or` makes several jumps of one question, no share is given.
+        var taken = holds is { } h ? when ? h : 1 - h : (double?)null;
         switch (deferred.GetValueOrDefault(condition.Name)) {
             case Compare c when when && c.A.Type.Kind == Kind.Float32: {
                 // With NaN, opposite ordered relations can both be false. Reverse the branch on the original comparison.
@@ -370,25 +376,31 @@ public sealed partial class Selector {
             }
             case Compare c: {
                 var (uses, cmp, kind) = Compared(c);
-                Add(new Operation(Code.JumpUnless, [], uses) { Cmp = when ? Inverse(cmp) : cmp, Kind = kind, Number = label, Guessed = guessed });
+                // A part of a question that `and` or `or` split has a share of its own.
+                var own = taken ?? (c.Holds is { } ch ? when ? ch : 1 - ch : null);
+                Add(new Operation(Code.JumpUnless, [], uses) { Cmp = when ? Inverse(cmp) : cmp, Kind = kind, Number = label, Guessed = guessed, Taken = own });
                 break;
             }
             case Unary n:
-                Branch(n.A, !when, label, guessed);
+                Branch(n.A, !when, label, guessed, 1 - holds);
                 break;
-            case Binary b when b.Op == Arith.Or == when:
-                Branch(b.A, when, label);
-                Branch(b.B, when, label, guessed);
+            // Where the whole question never jumps, or always, each part does the same, and says so: a part holds as `when` asks, or never.
+            case Binary b when b.Op == Arith.Or == when: {
+                var part = taken == 0 ? (when ? 0.0 : 1.0) : (double?)null;
+                Branch(b.A, when, label, false, part);
+                Branch(b.B, when, label, guessed, part);
                 break;
+            }
             case Binary b: {
                 var past = Label();
-                Branch(b.A, !when, past);
-                Branch(b.B, when, label, guessed);
+                var part = taken == 1 ? (when ? 1.0 : 0.0) : (double?)null;
+                Branch(b.A, !when, past, false, part);
+                Branch(b.B, when, label, guessed, part);
                 Mark(past);
                 break;
             }
             default:
-                Add(new Operation(Code.JumpUnless, [], [One(condition), Operand.Const(0)]) { Cmp = when ? Cmp.Eq : Cmp.Ne, Kind = Kind.Bool, Number = label, Guessed = guessed });
+                Add(new Operation(Code.JumpUnless, [], [One(condition), Operand.Const(0)]) { Cmp = when ? Cmp.Eq : Cmp.Ne, Kind = Kind.Bool, Number = label, Guessed = guessed, Taken = taken });
                 break;
         }
     }
@@ -897,7 +909,7 @@ public sealed partial class Selector {
             return;
         }
         var (otherwise, end) = (Label(), Label());
-        Branch(i.Cond, false, otherwise, i.Answers == Answers.Guessed);
+        Branch(i.Cond, false, otherwise, i.Answers == Answers.Guessed, i.Holds);
         var results = i.Results.Select(Define).ToList();
         void Arm(Region? r) {
             if (r is null) {
@@ -945,7 +957,7 @@ public sealed partial class Selector {
         var leaving = new Queue<Action>();
         var turns = new List<(int At, List<Operand> Given)>();
         if (!once) {
-            Add(new Operation(Code.Label, [], []) { Number = head, Loops = !Rewrite.All(l.Body).Any(i => i is Loop), Turns = l.Bound == 0 ? ulong.MaxValue : (ulong)l.Bound });
+            Add(new Operation(Code.Label, [], []) { Number = head, Loops = !Rewrite.All(l.Body).Any(i => i is Loop), Turns = l.Bound == 0 ? ulong.MaxValue : (ulong)l.Bound, Usual = l.Usual });
         }
         var goesOn = ((Next)l.Body.Body[^1]).While;
         Ending(l.Body, goesOn, Deciding(goesOn), leaving, last => {
@@ -1129,7 +1141,7 @@ public sealed partial class Selector {
         var away = Label();
         var turned = Leaves(x.Then) && !Leaves(x.Else!);
         var (first, second) = turned ? (x.Else!, x.Then) : (x.Then, x.Else!);
-        Branch(x.Cond, turned, away, x.Answers == Answers.Guessed);
+        Branch(x.Cond, turned, away, x.Answers == Answers.Guessed, x.Holds);
         Arm(first);
         void Other() {
             Mark(away, !turned && x.Answers == Answers.Mostly);

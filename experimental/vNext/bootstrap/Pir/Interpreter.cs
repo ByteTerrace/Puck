@@ -20,6 +20,14 @@ public sealed class Interpreter(Module module, byte[] memory) {
     public int MemoryBase { get; init; }
     /// <summary>Gets an optional callback invoked before checking each <see cref="Prove"/> instruction and its live lane array.</summary>
     public Action<Prove, BigInteger[]>? Tried { get; init; }
+    /// <summary>Told of each instruction that gives one value, and the value.</summary>
+    public Action<Instr, BigInteger[]>? Valued { get; init; }
+    /// <summary>Told of every call and its arguments before it runs.</summary>
+    public Action<string, BigInteger[][]>? Calling { get; init; }
+    /// <summary>Told of every `if` that runs and whether its condition held.</summary>
+    public Action<If, bool>? Chose { get; init; }
+    /// <summary>Told of every loop that ends and how many turns it took.</summary>
+    public Action<Loop, long>? Turned { get; init; }
 
     /// <summary>Gets or sets the remaining instruction budget before throwing.</summary>
     public long Steps { get; set; } = long.MaxValue;
@@ -35,6 +43,15 @@ public sealed class Interpreter(Module module, byte[] memory) {
     readonly Dictionary<string, int> symbols = new(StringComparer.Ordinal);
     byte[] frames = [];
     int top;
+
+    /// <summary>The live `stack` buffers, to hand to another interpreter that reads them through the addresses this one gave out.</summary>
+    public (byte[] Bytes, int Top) Stacked {
+        get => ([.. frames.AsSpan(0, top)], top);
+        set {
+            frames = [.. value.Bytes];
+            top = value.Top;
+        }
+    }
     /// <summary>Maps each active <c>stack</c> instruction name to its frame byte offset, reused on each loop iteration.</summary>
     Dictionary<string, int> buffers = new(StringComparer.Ordinal);
 
@@ -82,6 +99,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 default:
                     if (Single(i, env) is { } one) {
                         env[one.To.Name] = one.Lane;
+                        Valued?.Invoke(i, one.Lane);
                     } else {
                         Step(i, env);
                     }
@@ -302,6 +320,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             }
             case Puck.Pir.Call c: {
+                Calling?.Invoke(c.Callee, [.. c.Args.Select(V)]);
                 var results = Call(c.Callee, [.. c.Args.Select(V)]);
                 for (var k = 0; k < c.Results.Count; k++) {
                     Set(c.Results[k], results[k]);
@@ -309,7 +328,9 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             }
             case If i: {
-                var region = V(i.Cond)[0] != 0 ? i.Then : i.Else;
+                var holds = V(i.Cond)[0] != 0;
+                Chose?.Invoke(i, holds);
+                var region = holds ? i.Then : i.Else;
                 if (region is null) {
                     break;
                 }
@@ -328,7 +349,9 @@ public sealed class Interpreter(Module module, byte[] memory) {
             }
             case Loop l: {
                 var carried = l.Inits.Select(V).ToArray();
+                long turns = 0;
                 for (long iteration = 0; l.Bound == 0 || iteration < l.Bound; iteration++) {
+                    turns = iteration + 1;
                     var ps = l.Body.Params;
                     var at = 0;
                     if (l.Index) {
@@ -347,6 +370,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                         throw new Refusal("PIR07", $"Loop with `ends` requested another iteration at its limit of `{l.Bound}`");
                     }
                 }
+                Turned?.Invoke(l, turns);
                 for (var k = 0; k < l.Results.Count; k++) {
                     Set(l.Results[k], carried[k]);
                 }

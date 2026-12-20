@@ -422,11 +422,15 @@ public sealed partial class Checker {
     /// Checks examples and properties for operations that need a host, special hardware or other unavailable code, following local calls.
     /// </summary>
     void Examples(List<Syntax> items) {
-        static bool Asks(Syntax s) => s.Kind == SyntaxKind.Example && s.Child(SyntaxKind.Parameters) is not null;
-        foreach (var (s, i) in items.Select((s, i) => (s, i)).Where(x => x.s.Kind == SyntaxKind.Example)) {
+        static bool Asks(Syntax s) => s.Kind == SyntaxKind.Example && s.Child(SyntaxKind.Parameters) is not null && !IsUsual(s);
+        Usuals(items);
+        // `usual` blocks stand among a function's other blocks; the others look past them.
+        int Back(int k) { while (k >= 0 && IsUsual(items[k])) k--; return k; }
+        foreach (var (s, i) in items.Select((s, i) => (s, i)).Where(x => x.s.Kind == SyntaxKind.Example && !IsUsual(x.s))) {
             var every = Asks(s);
             // An `example` may invoke the `every` block immediately preceding it.
-            var of = !every && i > 1 && Asks(items[i - 1]) ? i - 2 : i - 1;
+            var before = Back(i - 1);
+            var of = !every && before >= 1 && Asks(items[before]) ? Back(before - 1) : before;
             var block = s.Child(SyntaxKind.Block);
             if (of >= 0 && items[of].Kind is SyntaxKind.Tick or SyntaxKind.Begin && block is { } played) {
                 Sentences(s, items[of].Kind == SyntaxKind.Tick ? "tick" : "begin", every, played);
@@ -553,6 +557,9 @@ public sealed partial class Checker {
     Expr Line(Syntax s) => Constant(Ty.U32, source.Position(s.Span.Start).Line - source.Position(current.Syntax.Span.Start).Line + 1);
 
     Statement? Statement(Syntax s, Ty result, List<Variable> mine) {
+        if (showing && usual is { } last && s.Span == last.Call && s.Kind is SyntaxKind.Call or SyntaxKind.Value or SyntaxKind.Let) {
+            return UsualCall(s);
+        }
         if (showing && s.Kind is not (SyntaxKind.Let or SyntaxKind.Assign)) {
             if (otherwises > 0 && s.Kind == SyntaxKind.Return) {
                 // A bare return or false reports this line as the failure. Only true reports success.

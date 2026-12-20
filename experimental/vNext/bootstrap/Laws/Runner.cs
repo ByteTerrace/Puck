@@ -15,6 +15,7 @@ public static class Runner {
         new("front/ranges", RangeLaws.Promises, seed => RangeLaws.Check(seed, 40), Within: 180),
         new("front/range-arith", RangeLaws.Arithmetic, RangeLaws.Arithmetic),
         new("front/accepted", AcceptedLaws.Kept),
+        new("front/usual", UsualLaws.Usual),
         new("front/decimals", DecimalLaws.Kept),
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(30, seed)),
         new("abi/calls", AbiLaws.Calls),

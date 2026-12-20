@@ -41,6 +41,15 @@ correct predictions, then adds 30% of the extra cycles for mispredicting
 all unresolved [`guessed` branches](pir.md#3-instructions-and-the-text-form)
 except loop exits that a count decides. It charges 2/7 ns per cycle and saturates at `u64.MAX`.
 
+Each [`usual` block](lang.md#what-a-function-usually-gets) is priced alone, on a
+line of its own beside the function's lines, as the copy that a caller gets with
+the numbers written in the call. Versions and calls that no block describes keep
+their price, and a block over a view keeps the function's longest per element. Its 1,000 cases run in the interpreter first, from a seed of the block's
+name. They give each question the share in which it held, each loop its turns,
+and `none` and redraws their shares, printed beside the price. The usual
+estimate takes a question's more frequent way, charges its other share as wrong
+guesses of 23 cycles, and adds that share of what the other way costs.
+
 `puckc prices` compares usual times with [prices.txt](prices.txt) and
 lists changes to the longest alone separately. Only the landing updates
 the file with `puckc prices --keep`. See [best.txt](best.txt) for comparisons.
