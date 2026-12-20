@@ -107,7 +107,7 @@ public static class Runner {
             laws = laws.Distinct().ToList();
         }
         foreach (var prefix in required) {
-            Assert.True(laws.Any(l => l.Name.StartsWith(prefix, StringComparison.Ordinal)), $"no selected law starts with '{prefix}'");
+            Assert.True(laws.Any(l => l.Name.StartsWith(prefix, StringComparison.Ordinal)), $"no selected law matches required prefix '{prefix}'");
         }
         if (list) {
             foreach (var law in laws) Console.WriteLine(law.Name);
@@ -141,7 +141,6 @@ public static class Runner {
     }
 }
 
-// Assertions that fail with the reason in words.
 public static class Assert {
     public static void True(bool condition, string because) {
         if (!condition) throw new LawFailure(because);
@@ -159,7 +158,7 @@ public static class Assert {
     }
 }
 
-// Where vNext's files are, found from the running assembly.
+// Root of the experimental/vNext tree, located from the running assembly directory.
 public static class Paths {
     public static string Root { get; } = FindRoot();
     public static string Vectors => Path.Combine(Root, "spec", "vectors");

@@ -5,18 +5,21 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Works out, before any body is put in place, each call that is given only constants: by the reference interpreter, so the answer is the one that the
-/// call would give at each tick. Where a function is given some constants and one of its own calls then has nothing else, the caller gets a version of it
-/// with those inside (constant propagation over calls: Callahan, Cooper, Kennedy and Torczon, 1986). So a spring whose speed is written down finds its
-/// factors done.
+/// Evaluates constant simulation calls before inlining using the reference interpreter, and specializes partially constant callees.
 /// </summary>
+/// <remarks>
+/// The interpreter supplies simulation arithmetic. When constant arguments enable folding a nested call,
+/// the caller receives a specialized version (interprocedural constant propagation and specialization: Callahan, Cooper, Kennedy, and
+/// Torczon, 1986), so spring routines with constant speeds precompute their coefficients. Only calls compatible with <see cref="Effect.Sim"/>
+/// are evaluated because node functions may query the processor.
+/// </remarks>
 public sealed class WorkedOut {
-    /// <summary>How many instructions are run for one call. What takes longer stays a call, as does what faults or comes to memory.</summary>
+    /// <summary>Interpreter step budget per call. A refusal or invalid operation leaves the call in place.</summary>
     const long Patience = 1 << 16;
 
     readonly Dictionary<string, Function> functions;
     readonly Interpreter interpreter;
-    /// <summary>What each function came to with the constants that it was given: a version, or null where none of its calls was worked out by them.</summary>
+    /// <summary>Cached specialized versions keyed by callee name and constant arguments; <see langword="null"/> when specialization folds nothing.</summary>
     readonly Dictionary<string, Function?> versions = new(StringComparer.Ordinal);
     readonly List<Function> made = [];
 
@@ -31,7 +34,7 @@ public sealed class WorkedOut {
         return m with { Functions = own.Concat(all.made).ToArray() };
     }
 
-    /// <summary>The version of a function that has these constants inside, or null where that works nothing out.</summary>
+    /// <summary>Returns a copy of <paramref name="f"/> specialized with the constant arguments in <paramref name="given"/>, or <see langword="null"/> if no call folds.</summary>
     Function? Version(Function f, BigInteger[]?[] given) {
         var key = $"{f.Name}({string.Join(", ", given.Select(g => g is null ? "_" : string.Join(' ', g)))})";
         if (versions.TryGetValue(key, out var known)) {
@@ -65,7 +68,7 @@ public sealed class WorkedOut {
 
     sealed class Body(WorkedOut owner) {
         readonly Dictionary<string, BigInteger[]> known = new(StringComparer.Ordinal);
-        /// <summary>How many calls were worked out.</summary>
+        /// <summary>Number of calls folded or specialized while rewriting this function body.</summary>
         public int Count { get; private set; }
 
         public Function Run(Function f) => Region(f.Body) is var body && Count == 0 ? f : f with { Body = body };

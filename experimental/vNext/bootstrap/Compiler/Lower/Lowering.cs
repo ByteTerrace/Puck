@@ -603,7 +603,7 @@ public sealed partial class Lowering {
         /// <summary>Whether an expression may be evaluated before its turn, where the beliefs about it are not being checked.</summary>
         bool Early(Expr e) => owner.beliefs is null && Ready(e);
 
-        /// <summary>Whether it can be made at any time: a sum too that is proved only where its condition holds, since before that it wraps.</summary>
+        /// <summary>Tests whether an expression can run even if its guard is false. Proved integer sums and differences then use wrapping arithmetic.</summary>
         static bool Ready(Expr e) => e.Eager || e switch {
             Operate { Op: Arith.Add or Arith.Sub or Arith.Min or Arith.Max, Mode: Mode.Proved, Type.Pir.IsInt: true } o => Ready(o.A) && Ready(o.B),
             Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, Type.Pir.IsInt: true, A.Type.Pir.IsInt: true } c => Ready(c.A),
@@ -612,10 +612,10 @@ public sealed partial class Lowering {
             _ => false,
         };
 
-        /// <summary>Whether what is evaluated stands behind a condition that may not hold: then nothing is said or made of its ranges, which may rest on that.</summary>
+        /// <summary>True while lowering an expression without assuming its guard holds. Suppress range proofs that may depend on that guard.</summary>
         bool sooner;
 
-        /// <summary>A formula to make code of. Each way of working one out goes by its ranges, so one that runs sooner has only those that hold without its condition.</summary>
+        /// <summary>Returns the formula for <paramref name="e"/>. During eager evaluation, recomputes bounds from the full type domain of each read.</summary>
         Formula FormulaOf(Expr e) => sooner ? Formula.Of(e).Unasked() : Formula.Of(e);
 
         Value[] Sooner(Expr e) {

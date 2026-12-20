@@ -36,7 +36,7 @@ public static class Restore {
     }
 
     static void Fail(int at, string reason) =>
-        throw new Refusal("LAY10", $"Layout mismatch at byte {at}, {reason}. Check the bytes against the layout.");
+        throw new Refusal("LAY10", $"Layout mismatch at byte {at}, {reason}. Check the bytes against the layout.") { At = (at, reason) };
 
     static void Walk(LayoutRule rule, LType t, ReadOnlySpan<byte> b, int at, bool[] covered, bool defaults) {
         switch (t) {
@@ -66,7 +66,7 @@ public static class Restore {
                     try {
                         Walk(rule, field.Type, b, at + offsets[i], covered, defaults);
                     } catch (Refusal r) when (r.Code == "LAY10") {
-                        throw new Refusal(r.Code, $"Field `{field.Name}`: {r.Text}") { Path = r.Path is null ? field.Key : $"{field.Key}/{r.Path}" };
+                        throw new Refusal(r.Code, $"Field `{field.Name}`: {r.Text}") { Path = r.Path is null ? field.Key : $"{field.Key}/{r.Path}", At = r.At };
                     }
                 }
                 break;

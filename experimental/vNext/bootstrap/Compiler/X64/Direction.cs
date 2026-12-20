@@ -3,10 +3,12 @@ using static Puck.Compiler.X64.Gpr;
 namespace Puck.Compiler.X64;
 
 /// <summary>
-/// A single reciprocal length for all lanes, with a full integer midpoint
-/// comparison only where the error bound straddles one.
-/// The private routine receives and returns its lanes in the same volatile registers.
+/// Emits a private vector-normalization helper using one reciprocal length for all lanes,
+/// checking integer midpoints within 2^-29 of a tie (combined error below 2^-34 of a raw step).
 /// </summary>
+/// <remarks>
+/// Receives and returns lanes in the same volatile registers (<c>rdi</c>, <c>rsi</c>, <c>r8</c>, <c>r9</c>).
+/// </remarks>
 static class Direction {
     static readonly Gpr[] Components = [Rdi, Rsi, R8, R9];
     static readonly Gpr[] Saved = [Rbx, R12, R13, R14, R15];

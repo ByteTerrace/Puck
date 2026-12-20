@@ -3,13 +3,14 @@ using Puck.Pir;
 namespace Puck.Compiler.X64;
 
 /// <summary>
-/// Puts operations in another order where a function has more values alive than there are registers: each result is made whole, with all that only it
-/// needs, before the next one begins. A vector's step is one operation for each lane, so its lanes come out side by side, and a long formula
-/// holds what it works on for all of them at once; lane after lane it holds one lane's (the depth first order of Sethi and Ullman, 1970, over
-/// the graph that a stretch without jumps is). The processor runs what is ready in either order.
+/// Schedules straight-line operations depth-first (Sethi and Ullman, 1970) to reduce register pressure after spilling.
 /// </summary>
+/// <remarks>
+/// Scalarized vectors can keep all lanes live across long formulas. Depth-first scheduling groups work by result,
+/// subject to register dependencies and memory-read order in node code.
+/// </remarks>
 static class Order {
-    /// <summary>The operations in that order, or null where it is the one they have.</summary>
+    /// <summary>Returns a reordered copy of <paramref name="f"/>'s operations, or <see langword="null"/> if the order is unchanged.</summary>
     public static List<Operation>? Run(MachineFunction f) {
         var made = new List<Operation>(f.Operations.Count);
         var moved = false;
@@ -31,13 +32,13 @@ static class Order {
         return moved ? made : null;
     }
 
-    /// <summary>Whether an operation only gives registers from registers and from what memory holds: no jump, no write, and no flag that another one waits for.</summary>
+    /// <summary>Tests for a result-producing operation with no control transfer, write or carry dependency. Loads still obey ordering constraints.</summary>
     static bool Moves(Operation o) => !o.KeepCarry && o.Defines.Length > 0
         && o.Code is Code.Arith or Code.Unary or Code.Compare or Code.Select or Code.Convert or Code.Load or Code.Address or Code.AddressOf or Code.Divide or Code.MultiplyWide or Code.MultiplyCarryless or Code.Checksum or Code.Packed;
 
     static bool Stretch(MachineFunction f, int from, int to, List<Operation> made) {
         var ops = f.Operations;
-        // Choices by one condition stay together, for only the first of them compares. Each piece of the stretch begins here.
+        // Keep adjacent selects with matching comparisons together so the emitter can reuse flags when safe.
         var starts = new List<int>();
         for (var i = from; i < to; i++) {
             if (i == from || !Together(ops[i - 1], ops[i])) {
@@ -64,7 +65,7 @@ static class Order {
                         readers.Add(n);
                     }
                 }
-                // In node code other threads can see in which order memory is read (spec/pir.md §3.4).
+                // Preserve memory-read order in node code where other threads may observe it (spec/pir.md §3.4).
                 if (f.Ordered && (ops[i].Code == Code.Load || ops[i].Uses.Any(u => u.IsMemory))) {
                     if (looked is { } before && before != n) {
                         mine.Add(before);
@@ -72,7 +73,7 @@ static class Order {
                     looked = n;
                 }
                 foreach (var d in ops[i].Defines) {
-                    // What it overwrites was made and read before.
+                    // Preserve WAW and WAR register dependencies against prior writers and readers.
                     if (gave.TryGetValue(d, out var by) && by != n) {
                         mine.Add(by);
                     }
@@ -86,7 +87,7 @@ static class Order {
         }
         var (done, moved, open) = (new bool[count], false, new Stack<(int Piece, IEnumerator<int> Needs)>());
         var next = 0;
-        // First what nothing here reads, each with all it needs; then what is left, which only gives way to what came later.
+        // Visit pieces with no local consumers first, following all dependencies, then check for unvisited pieces.
         foreach (var root in Enumerable.Range(0, count).Where(n => !wanted[n]).Concat(Enumerable.Range(0, count)).ToArray()) {
             if (!done[root]) {
                 done[root] = true;

@@ -6,8 +6,7 @@ namespace Puck.Compiler;
 
 public sealed partial class Lowering {
     sealed partial class Body {
-        // A signed integer, in the smallest PIR type that holds it. For three words
-        // the low word is unsigned and the other two are one signed i128.
+        // Integer held in 64, 128 or 192 bits. The 192-bit form combines a u64 low word with a signed i128 high pair.
         readonly record struct Number(Value Low, Value? High = null) {
             public int Bits => High is null ? Low.Type.Width : 192;
             public Value[] Words => High is null ? [Low] : [Low, High];
@@ -40,7 +39,7 @@ public sealed partial class Lowering {
         Number Sum(Number a, Number b, bool sub = false, Mode mode = Mode.Wrap) {
             var op = sub ? Arith.Sub : Arith.Add;
             if (a.High is null) return new(Op(op, a.Low, b.Low, mode));
-            // Keep the three words together so Flags can pass both carries in CF.
+            // Emit a three-word carry chain so Flags can pass both carries in CF.
             Value Top(Value pair) => As(Op(Arith.Shr, pair, 64), U64);
             var (x, y) = (a.High, b.High!);
             var (xm, ym, xh, yh) = (As(x, U64), As(y, U64), Top(x), Top(y));
@@ -63,8 +62,7 @@ public sealed partial class Lowering {
             }
             if (a.Bits < b.Bits) (a, b) = (b, a);
             if (a.Bits <= 128 && b.Bits == 64) {
-                // (h B + l) s, B = 2^64. The unsigned low product has an
-                // extra l B exactly when s is negative. Subtract l upstairs.
+                // (h B + l) s, B = 2^64. Unsigned low product adds an extra l B when s < 0; subtract l from the upper pair.
                 var pair = Resize(a, 128).Low;
                 var low = As(pair, U64);
                 var high = As(Op(Arith.Shr, pair, 64), I64);
@@ -83,7 +81,7 @@ public sealed partial class Lowering {
         Number Scale(Number a, BigInteger n, int bits) {
             if (n.IsOne) return Resize(a, bits);
             if (n.IsPowerOfTwo && bits <= 128 && n.GetBitLength() <= bits) return new(Op(Arith.Shl, Resize(a, bits).Low, (int)n.GetBitLength() - 1));
-            // A left shift of at least one word leaves zero below a shifted pair.
+            // Shifting a 128-bit value left by 64..191 bits leaves zero in the low u64 word.
             if (n.IsPowerOfTwo && bits == 192 && n.GetBitLength() is > 64 and <= 192) {
                 return new(Integer(U64, 0), Op(Arith.Shl, Resize(a, 128).Low, (int)n.GetBitLength() - 65));
             }
@@ -102,11 +100,11 @@ public sealed partial class Lowering {
         Number Magnitude(Number a, Value negative) => SelectNumber(negative, Negative(a), a);
         Value BelowZero(Number a) => Test(Cmp.Lt, a.High ?? a.Low, Integer((a.High ?? a.Low).Type, 0));
 
-        // Evaluate a whole vector at a time: a broadcast, a call or a guarded arm must run only once.
+        // Evaluate a whole vector at once so broadcasts, calls, and guarded branches run once.
         Number[] Numerators(Formula f, bool finalAdd = false, bool unsignedPair = false, int modulo = 0) {
-            // A nonnegative final sum may use all 128 bits when its consumer reads them unsigned.
+            // A nonnegative final sum may use all 128 bits when read unsigned by its consumer.
             var bits = unsignedPair && f.Op is Form.Add or Form.Sub ? 128 : Size(f.Bits);
-            // Where only the lower bits are asked for, sums and products need no more of their parts.
+            // When only the low `modulo` bits are needed, sums and products truncate inputs to that width.
             var truncate = modulo > 0 && bits > modulo && f.Op is Form.Add or Form.Sub or Form.Product;
             if (truncate) bits = modulo;
             if (finalAdd && bits == 192 && f is { Op: Form.Add or Form.Sub, Lanes: 1,
@@ -125,7 +123,7 @@ public sealed partial class Lowering {
                 }
                 case Form.Product: {
                     var (left, right) = (Numerators(f.A, modulo: truncate ? modulo : 0), Numerators(f.B, modulo: truncate ? modulo : 0));
-                    // A word that is never below zero goes into a pair with a zero above it, and a quarter of the product is none.
+                    // A nonnegative word has a zero high half, so its high half times the other low half vanishes.
                     Number Widened(Number n, Formula of) => bits == 128 && n.Bits == 64 && left[0].Bits + right[0].Bits > 128 && of.Bounds.Low >= 0 ? new(As(As(n.Low, U64), I128)) : n;
                     return Pairs(left, right, (a, b) =>
                         f.A.Zero || f.B.Zero ? Num(0, bits) : f.A.Op == Form.Number ? Resize(f.A.Bounds.Low < 0 ? Negative(Resize(b, bits)) : b, bits)
@@ -150,8 +148,7 @@ public sealed partial class Lowering {
                     return [.. Enumerable.Range(0, lanes).Select(i => bits == 192 ? new Number(words[2*i], words[2*i+1]) : new Number(words[i]))];
                 }
             }
-            // Only the *last* addition may signal overflow in place of a third word.
-            // Its sign then determines the held answer, even after the final shift.
+            // Only the final add or subtract may saturate to i128. Overflow still selects the same endpoint after the shift.
             var overflow = finalAdd && bits == 192 && f.Op is Form.Add or Form.Sub
                 && Formula.Width(f.A.At(f.Unit)) <= 128 && Formula.Width(f.B.At(f.Unit)) <= 128;
             if (overflow) bits = 128;
@@ -162,9 +159,8 @@ public sealed partial class Lowering {
             Number[] Aligned(Formula part) => [.. Numerators(part, modulo: truncate ? modulo : 0).Select(n => Scale(n, part.Count(f.Unit), bits))];
         }
 
-        // Split a four-term sum into two signed pairs. Even two full-width unit
-        // products may exceed i128 by one (MIN * MIN twice). Transfer a constant
-        // between the halves if necessary. Only the final operation may saturate.
+        // Split a four-term sum into two signed i128 pairs. Two full-width unit products can exceed i128 by 1 (MIN * MIN twice);
+        // shift a bias between pairs if needed. Only the final addition or subtraction saturates.
         Number? Balanced(Formula f) {
             var (left, c, d) = (f.A.A, f.A.B, f.B);
             var subtract = f.A.Op == Form.Sub;
@@ -194,8 +190,8 @@ public sealed partial class Lowering {
         Value ExactComparison(Comparison c) {
             var (x, y) = (FormulaOf(c.A), FormulaOf(c.B));
             var unit = x.With(y);
-            // A difference of signed words can miss a signed word by one bit.
-            // Subtract the smaller from the larger modulo 2^64 to keep every bit of its magnitude.
+            // Difference of two signed i64 values can overflow i64 by 1 bit.
+            // Computing max(a, b) - min(a, b) modulo 2^64 preserves the full unsigned magnitude.
             if (x is { Op: Form.Abs, A.Op: Form.Sub } && x.Unit == unit && y.Unit == unit
                 && x.A.Bits == 65 && y.Bits <= 64 && c.Op is Cmp.Gt or Cmp.Le
                 && Formula.Width(x.A.A.At(unit)) <= 64 && Formula.Width(x.A.B.At(unit)) <= 64) {
@@ -211,20 +207,20 @@ public sealed partial class Lowering {
                 Value Pair(Formula f) => As(Scale(Numerators(f, unsignedPair: true)[0], f.Count(unit), 128).Low, U128);
                 return Test(c.Op, Pair(x), Pair(y));
             }
-            // A word against another times a power of two: the first one shifted down says the same, and stays a word.
+            // Rewrite `a` vs `b * 2^s` as an arithmetic shift of `a` to keep the comparison within 64 bits.
             var (one, many, op) = x.Count(unit).IsOne ? (x, y, c.Op) : (y, x, c.Op switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, var same => same });
             if (bits > 64 && op is not (Cmp.Eq or Cmp.Ne) && one.Count(unit).IsOne && many.Count(unit) is { IsPowerOfTwo: true } count && count.GetBitLength() is > 1 and < 64
                 && one.Bits <= 64 && many.Bits <= 64 && one.Bounds.Within(Range.Of(I64)) && many.Bounds.Within(Range.Of(I64)) && (op is Cmp.Lt or Cmp.Ge || one.Bounds.Low > long.MinValue)) {
-                var (first, second) = (Resize(Numerators(x)[0], 64).Low, Resize(Numerators(y)[0], 64).Low);  // in the order they are written
+                var (first, second) = (Resize(Numerators(x)[0], 64).Low, Resize(Numerators(y)[0], 64).Low);  // Evaluate in source order.
                 var (a, b) = ReferenceEquals(one, x) ? (first, second) : (second, first);
-                // a > b 2^s is a - 1 >= b 2^s, and so with the two turned.
+                // `a > b * 2^s` is equivalent to `a - 1 >= b * 2^s`, and likewise for `<=`.
                 return Test(op switch { Cmp.Gt => Cmp.Ge, Cmp.Le => Cmp.Lt, _ => op }, Op(Arith.Shr, op is Cmp.Gt or Cmp.Le ? Op(Arith.Sub, a, 1) : a, (int)count.GetBitLength() - 1), b);
             }
             Number Of(Formula f) => Scale(Numerators(f)[0], f.Count(unit), bits);
             return CompareNumbers(c.Op, Of(x), Of(y));
         }
 
-        // A sum of one word, shifted: by a bias where even the biased sum fits, and else with the carry added after the shift.
+        // Round-to-nearest-even right shift of a 64-bit value: add bias directly if it fits in i64, otherwise add carry after shifting.
         Value WordShifted(Value n, int shift, bool biasFits) {
             var half = 1L << (shift - 1);
             var q = Op(Arith.Shr, n, shift);
@@ -233,8 +229,8 @@ public sealed partial class Lowering {
                 : Op(Arith.Add, q, Op(Arith.Shr, Op(Arith.Add, Op(Arith.Add, Op(Arith.And, n, 2 * half - 1), half - 1), odd), shift), Mode.Wrap);
         }
 
-        // Quotient and remainder of magnitudes, by a divisor of at most `most`. Three words by one are two divisions, the remainder of the
-        // upper words before the lower (Knuth, TAOCP 2, 4.3.1, exercise 16). Only three by more than one need a loop.
+        // Unsigned quotient and remainder for divisor <= `most`. Three words by one use two divisions, carrying the upper remainder
+        // into the lower (Knuth, TAOCP vol. 2, §4.3.1, exercise 16). Three words by a multi-word divisor fall back to a bit-by-bit loop.
         (Number Q, Number R) Divide(Number n, Number d, BigInteger? divisor, BigInteger most) {
             (Value Q, Value R) Of(Value a, Value b) {
                 var q = Op(Arith.Div, a, b);
@@ -287,21 +283,21 @@ public sealed partial class Lowering {
             return new(low, Op(Arith.Shr, n.High, shift));
         }
 
-        // n * N / D for a constant N / D below 1 and an n whose range spans at most one word, or null. One product with the fraction to 64
-        // or 128 bits has the quotient above and what is left of it below (Granlund and Montgomery, "Division by Invariant Integers using
-        // Multiplication", 1994). The least of the range is taken off first, so nothing has a sign, and comes back in the constant that
-        // adds the half. Every error is upward and smaller than any fraction of D, so a tie is what leaves less than that.
+        // Compute floor or nearest-even n*N/D for N < D, or return null. For 0 <= n - least < 2^64 use N/D rounded up to 64 or 128 fractional bits
+        // (Granlund and Montgomery, "Division by Invariant Integers using Multiplication", 1994). In units of 2^-64 the upward error
+        // is below span + 2, or below 3 with 128 bits (one extra unit offsets truncation). The chosen threshold is below 2^64/(2D),
+        // a lower bound on the distance of a nonintegral result from an integer in these units. With even D and half added, a smaller low word means a tie.
         Number? ByFraction(Number n, Range of, Step step, bool floor) {
             var (one, least) = (BigInteger.One << 64, of.Low < 0 ? of.Low : 0);
             var span = of.High - least;
             if (step.N >= step.D || span >= one) return null;
-            // The answer is one word: what may round past its ends goes the long way, which holds it there.
+            // Fall back if the quotient could round past signed i64 bounds and need saturation.
             if (of.High * step.N / step.D >= long.MaxValue || of.Low * step.N / step.D <= long.MinValue) return null;
             static BigInteger Up(BigInteger a, BigInteger b) => (a + (a.Sign > 0 ? b - 1 : 0)) / b;
             var gap = one / (2 * step.D);
             var single = span + 2 < gap;
             if (!single && gap <= 3) return null;
-            // The half, and the least of the range times N / D, in 64ths of a word below the point.
+            // Round up least*N/D plus half (zero for floor) in units of 2^-64. Compensate for truncation in the two-product path.
             var rest = Up(((floor ? 0 : step.D) + 2 * least * step.N) * one, 2 * step.D) + (single ? 0 : 1);
             var u = Op(Arith.Sub, As(Resize(n, 64).Low, U64), least & ulong.MaxValue);
             Value product;
@@ -318,8 +314,8 @@ public sealed partial class Lowering {
             return new(Op(Arith.Sub, q, Op(Arith.And, q, Bit(tie, I64))));
         }
 
-        // n / D for a constant D and a pair n, or null where the range leaves no room. An even number of D and the half are added first, so
-        // nothing has a sign, the quotient stays as odd as it is, and a tie is what leaves no rest.
+        // Compute floor or nearest-even n/D for a pair, or return null if D exceeds u64 or the biased sum exceeds u128.
+        // An even multiple of D removes the sign without changing parity. For rounding, add floor(D/2) too. With even D, ties then leave zero remainder.
         Number? ByPair(Number n, Range of, BigInteger d, bool floor) {
             var twice = of.Low < 0 ? (-of.Low + 2 * d - 1) / (2 * d) : 0;
             var add = 2 * twice * d + (floor ? 0 : d / 2);
@@ -328,7 +324,7 @@ public sealed partial class Lowering {
             var u = Emit(v => new Prove(v, sum, 0, of.High + add, false), "above", U128);
             var q = Op(Arith.Div, u, d);
             if (!floor && d.IsEven) {
-                var tie = Test(Cmp.Eq, As(u, U64), Op(Arith.Mul, As(q, U64), d));  // the rest fits a word, so the lower ones tell
+                var tie = Test(Cmp.Eq, As(u, U64), Op(Arith.Mul, As(q, U64), d));  // Remainder < d <= u64::MAX, so low 64 bits suffice.
                 q = Op(Arith.Xor, q, As(Op(Arith.And, As(q, U64), Bit(tie, U64)), U128));
             }
             return new(As(Op(Arith.Sub, q, 2 * twice), I128));
@@ -347,7 +343,7 @@ public sealed partial class Lowering {
             return Rounded(q, r, neg);
 
             Number Rounded(Number whole, Number rest, Value sign) {
-                // The divisor may be 2^63 or 2^127, which a signed word has below 0.
+                // Divisor may be 2^63 or 2^127, which appears negative in a signed type.
                 Number Above0(Number n) => n.High is null ? new(As(n.Low, n.Bits == 64 ? U64 : U128)) : n;
                 var (more, over) = (Above0(Sum(d, rest, true)), Above0(rest));
                 var odd = Test(Cmp.Ne, Op(Arith.And, whole.Low, 1), Integer(whole.Low.Type, 0));
@@ -358,7 +354,7 @@ public sealed partial class Lowering {
             }
         }
 
-        /// <summary>What PIR has for one or two widths, for any unsigned number: from a wider word, or from two.</summary>
+        /// <summary>Lowers unsigned bit counts outside the native 32- and 64-bit widths and integer square roots outside 64 bits.</summary>
         Value OfAnyWidth(UnaryOp op, Value x) {
             var t = x.Type;
             Value Of(Value a) => Emit(v => new Pir.Unary(v, op, a), "t", a.Type);
@@ -369,7 +365,7 @@ public sealed partial class Lowering {
                 var word = As(x, PType.Of(Kind.U32));
                 return As(op switch {
                     UnaryOp.Lzcnt => Op(Arith.Sub, Of(word), 32 - t.Width),
-                    UnaryOp.Tzcnt => Of(Op(Arith.Or, word, BigInteger.One << t.Width)),  // a one just above it ends the count
+                    UnaryOp.Tzcnt => Of(Op(Arith.Or, word, BigInteger.One << t.Width)),  // Sentinel bit at width stops the count on zero.
                     _ => Of(word),
                 }, t, ConvertOp.Wrap);
             }
@@ -383,8 +379,8 @@ public sealed partial class Lowering {
 
         static bool Unsigned(Range bounds) => bounds.Low >= 0 && bounds.High <= UInt128.MaxValue;
 
-        // Floor root of a pair. Dropping 2k bits leaves 63 or 64. The upper estimate misses by at most 2^k, so one Newton
-        // step leaves at most one to subtract, and at most one more than 64 bits hold.
+        // Floor sqrt of a u128. Dropping 2k bits leaves 63 or 64; the upper estimate overshoots by at most 2^k, so one Newton
+        // step leaves at most 1 to subtract and at most 2^64 (requiring u128 before narrowing).
         Value FloorRoot(Value square) {
             Value Unary(UnaryOp op, Value a) => Emit(v => new Pir.Unary(v, op, a), "root", U64);
             var high = As(Op(Arith.Shr, square, 64), U64);
@@ -405,8 +401,7 @@ public sealed partial class Lowering {
                 () => [Unary(UnaryOp.Isqrt, As(square, U64))], () => [Large()], Answers.Mostly)[0];
         }
 
-        // Rounding sqrt(floor(N/D)) already gives the answer unless the fraction
-        // crosses (q + 1/2)², which requires exactly q(q+1) in the whole part.
+        // For q = rounded sqrt(floor(N/D)), only floor(N/D) = q(q+1) can reach the midpoint squared. At exactly 1/4 more, round to even.
         Number Root(Number n, BigInteger divisor, BigInteger most) {
             var (whole, rest) = divisor.IsOne ? (n, default) : Divide(n, Num(divisor, n.Bits), divisor, divisor);
             var square = As(Resize(whole, 128).Low, U128);
@@ -441,9 +436,8 @@ public sealed partial class Lowering {
             var by = divisor is null ? null : divisor.Exact is { WholeLeaf: not null } whole ? whole : Formula.Stored(divisor);
             var step = f.To(root || by is { WholeLeaf: null } ? scale * scale : scale);
             var wrap = conversion == ConvertOp.Wrap;
-            // In a multiply-add with an integral offset, only the low bit of the
-            // offset affects the rounding of the product. Postpone the addition
-            // until the answer is one word if even the two tie choices fit.
+            // In a multiply-add with an integer offset, only the offset's low bit affects tie breaking of the product.
+            // Defer the add until after rounding to one word when both tie choices fit.
             if (!root && divisor is null && type == Ty.Unit64.Pir &&
                 f is { Op: Form.Add or Form.Sub, A.Op: Form.Product, B.Op: Form.Read }
                 && f.A.To(scale) == new Step(1, scale) && f.B.To(scale) == new Step(1, 1)
@@ -454,8 +448,7 @@ public sealed partial class Lowering {
                 var word = RoundedPair(p, 62, false, false, parity);
                 return Op(f.Op == Form.Add ? Arith.Add : Arith.Sub, As(word, type, ConvertOp.Raw), add, wrap ? Mode.Wrap : Mode.Proved);
             }
-            // Translating by whole steps commutes with rounding except at a tie.
-            // A fractional constant then needs no run-time division.
+            // Adding a multiple of whole steps commutes with rounding except at exact half-way ties (D == 2), avoiding runtime division.
             if (t.IsFixed && !root && divisor is null && f.Op is Form.Add or Form.Sub
                 && f.A is { Op: Form.Read, Leaf.Type.Pir: var from } && from == type && f.B.Op == Form.Number) {
                 var offset = f.B.To(scale);
@@ -470,7 +463,7 @@ public sealed partial class Lowering {
             var fast = !root && !wrap && divisor is null && t.IsFixed && (shift is > 0 and < 63 || shift == 63 && f.Bits > 64);
             var unsignedPair = root && step.D <= UInt128.MaxValue && f.Bits > 128 && Unsigned(Formula.Times(f.Bounds, step.N));
             var moduloPair = wrap && t.IsFixed && !root && divisor is null && shift is > 0 and < 63;
-            // A sum that is never below zero may fill the sign's bit too.
+            // A nonnegative sum can use all 64 unsigned bits (including the sign bit) before shifting.
             var unsignedWord = !root && !wrap && !floor && divisor is null && t.Kind == Kind.Fixed64 && step.D.IsPowerOfTwo && step.D.GetBitLength() is > 1 and <= 64
                 && f.EndBits(step) > 64 && f.Bounds.Low >= 0 && f.Bounds.High * step.N + step.D / 2 <= ulong.MaxValue;
             var terms = Numerators(f, fast && !unsignedWord, unsignedPair, unsignedWord ? 64 : moduloPair ? 128 : 0);
@@ -499,7 +492,7 @@ public sealed partial class Lowering {
                 }
                 if (moduloPair) return FixedWord(RoundedPair(Resize(n, 128).Low, shift, false, false));
                 if (!root && divisor is null && !floor && t.IsFixed && shift is > 64 and < 127 && n.High is not null) {
-                    // Once a whole word is discarded, it only breaks ties.
+                    // Any nonzero discarded low word acts purely as a sticky bit for tie breaking.
                     return FixedWord(RoundedPair(n.High, shift - 64, !wrap && !f.Rounded(scale).Within(Range.Of(t)), false, sticky: n.Low));
                 }
                 if (fast && (bits <= 128 || n.Bits == 128 && f.Bits > 128)) {
@@ -547,22 +540,22 @@ public sealed partial class Lowering {
             return Emit(v => new Construct(v, lanes), "vector", type);
         }
 
-        // Most sums of places fit one word when they are biased, and then one shift is all.
+        // Fast path for 128-bit sums whose biased value usually fits in signed i64, falling back to the full shift on overflow.
         Value MostlyWord(Value pair, int shift, bool saturated, PType type) {
             var biased = Biased(pair, shift, Mode.Wrap);
             var word = As(biased, I64);
-            // A unit64 may be any word, and a fixed number every one but the least.
+            // unit64 permits all 64-bit patterns; fixed64 excludes long.MinValue.
             var unit = type.Kind == Kind.Unit64;
             Value Held(Value raw) => unit ? raw : As(raw, PType.Fixed64, ConvertOp.Raw);
             return Chosen(Test(Cmp.Eq, As(Op(Arith.Shr, biased, 64), I64), Op(Arith.Shr, word, 63)), unit ? Ty.I64 : Ty.Fixed64, () => [Held(Op(Arith.Shr, word, shift))], () => {
                 var cut = As(Op(Arith.Shr, biased, shift), I64, ConvertOp.Narrow);
-                // The bias may carry a pair out that is held at its greatest.
+                // Bias addition can wrap a saturated pair past i128::MAX; clamp back to long.MaxValue.
                 return [Held(saturated ? Take(Test(Cmp.Lt, biased, pair), Integer(I64, long.MaxValue), cut) : cut)];
             }, Answers.Mostly)[0];
         }
 
         Value RoundedPair(Value pair, int shift, bool held, bool saturate, Value? parity = null, Value? sticky = null) =>
-            // A carry out of the pair already puts the answer past the positive end.
+            // Signed overflow when biasing i128 already puts the shifted result above the positive limit.
             As(Op(Arith.Shr, Biased(pair, shift, saturate ? Mode.Sat : Mode.Wrap, parity, sticky), shift), I64, held ? ConvertOp.Narrow : ConvertOp.Wrap);
 
         Value Biased(Value pair, int shift, Mode mode, Value? parity = null, Value? sticky = null) {

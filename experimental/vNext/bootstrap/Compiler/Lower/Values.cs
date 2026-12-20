@@ -5,41 +5,42 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Makes each pure value once, and each address from as little as it can. The back end runs it on a function it is about to
-/// select, so what the budget counts is the code before it.
-/// <list type="bullet">
-/// <item>Value numbering down the dominator tree (Briggs, Cooper and Simpson, <i>Value Numbering</i>, SP&amp;E 1997): an expression over
-/// the same operands as one that is visible is that one. In structured SSA what dominates a block is what encloses it, so the
-/// tables are the open regions'. A load is never such an expression: another thread may write between two (spec/pir.md §3.4).</item>
-/// <item>What a whole number may be is followed from what the checker proved, what a conversion and a mask leave, and constants. A comparison that this
-/// settles has its answer, so what a copied function asks for every caller costs nothing where its caller knows.</item>
-/// <item>In the arms of an <c>if</c> its condition has an answer, so another <c>if</c> that asks the same there is one of its arms.</item>
-/// <item>Every address is a base, a count, a scale and a constant, modulo 2^64. What adds or multiplies by a constant goes into
-/// the last two, through a 32-bit sum only where the checker proved that it does not wrap.</item>
-/// <item>In a loop, a count that steps by a constant and is scaled by what no instruction scales by becomes an address that the loop
-/// carries and moves (Cocke and Kennedy, <i>An Algorithm for Reduction of Operator Strength</i>, CACM 1977).</item>
-/// </list>
+/// Performs dominator-based global value numbering, range propagation, algebraic simplification, address canonicalization,
+/// and loop strength reduction on PIR before instruction selection.
 /// </summary>
+/// <remarks>
+/// The back end runs this pass right before selection, so cost budgets measure the pre-pass IR.
+/// <list type="bullet">
+/// <item>Value numbering down the dominator tree (Briggs, Cooper, and Simpson, <i>Value Numbering</i>, SP&amp;E 1997): in structured SSA,
+/// enclosing regions dominate inner ones, so scope tables mirror open regions. Loads are never numbered because another thread may write
+/// between them (spec/pir.md §3.4).</item>
+/// <item>Integer range tracking combines checker proofs, conversions, masks, and constants to fold comparisons and simplify inlined code.</item>
+/// <item>Branch conditions substitute as boolean constants inside their <c>if</c> arms, folding nested identical checks.</item>
+/// <item>Addresses canonicalize to <c>Base + Count * Scale + Past</c> mod 2^64, absorbing 32-bit sums only when proved non-wrapping.</item>
+/// <item>Loop induction variables scaled by non-addressing strides become loop-carried pointers (strength reduction: Cocke and Kennedy,
+/// <i>An Algorithm for Reduction of Operator Strength</i>, CACM 1977).</item>
+/// </list>
+/// </remarks>
 public sealed partial class Values {
-    /// <summary>The addresses one loop may carry for its counters: each holds a register while the loop runs. A further one is scaled each time.</summary>
+    /// <summary>Maximum pointers introduced per loop by strength reduction. Each adds a live value for the allocator.</summary>
     const int Carried = 3;
-    /// <summary>How far past a register an address may lie: a displacement is 32 bits, and what is added to it later stays inside them.</summary>
+    /// <summary>Maximum constant offset folded into a base address, leaving headroom inside a signed 32-bit displacement for later adjustments.</summary>
     const long Far = 1 << 30;
 
-    /// <summary>What a pointer or a word's register holds: <c>Base + Count × Scale + Past</c>, modulo 2^64.</summary>
+    /// <summary>Affine address or integer expression representing <c>Base + Count × Scale + Past</c> modulo 2^64.</summary>
     readonly record struct Line(Value? Base, Value? Count, ulong Scale, ulong Past);
 
-    /// <summary>An operation and what it works on, by their classes: two with equal keys give equal results.</summary>
+    /// <summary>Canonical value-numbering key over congruence classes; equal keys produce equal results.</summary>
     readonly record struct Key(string Op, PType Type, string A = "", string B = "", string C = "", long Detail = 0);
 
-    /// <summary>A region being made: how many loops are around its code, and what is known in it.</summary>
+    /// <summary>Open region scope holding loop nesting depth, emitted instructions, and visible value-number entries.</summary>
     sealed class Block(int level) {
         public int Level { get; } = level;
         public List<Instr> Made { get; } = [];
         public Dictionary<Key, Value[]> Known { get; } = [];
     }
 
-    /// <summary>A loop being walked: the place before it, the values that step by a constant, and the addresses made to move with them.</summary>
+    /// <summary>Active loop metadata: preheader block index, constant-step induction variables, and strength-reduced pointers.</summary>
     sealed class Walk(int before) {
         public int Before { get; } = before;
         public Dictionary<string, (Line Start, ulong Step)> Counters { get; } = new(StringComparer.Ordinal);
@@ -48,23 +49,23 @@ public sealed partial class Values {
 
     readonly Module module;
     readonly List<Block> blocks = [];
-    /// <summary>The loops the code being made is in, outermost first: one of level n is the n-th.</summary>
+    /// <summary>Enclosing loops ordered outermost-first (nesting level <c>n</c> is at index <c>n - 1</c>).</summary>
     readonly List<Walk> walks = [];
     readonly Dictionary<string, Value> now = new(StringComparer.Ordinal);
-    /// <summary>The value whose number and register a proved or widened one shares.</summary>
+    /// <summary>Congruence-class representative for proved or widened values that share a register.</summary>
     readonly Dictionary<string, string> classes = new(StringComparer.Ordinal);
     readonly Dictionary<string, Line> lines = new(StringComparer.Ordinal);
     readonly Dictionary<string, BigInteger> constants = new(StringComparer.Ordinal);
     readonly Dictionary<string, Select> choices = new(StringComparer.Ordinal);
-    /// <summary>The comparisons, masks and shifts that gave a value, for what goes on from them.</summary>
+    /// <summary>Defining comparisons, masks, shifts, and conversions inspected by peephole simplifications.</summary>
     readonly Dictionary<string, Instr> makers = new(StringComparer.Ordinal);
-    /// <summary>What a whole number lies in, where that is less than its type holds.</summary>
+    /// <summary>Tracked integer ranges strictly narrower than the value's type.</summary>
     readonly Dictionary<string, Range> within = new(StringComparer.Ordinal);
-    /// <summary>What was masked by which constant.</summary>
+    /// <summary>Base operand and constant mask for each bitwise AND tracked for <c>x - (x &amp; mask)</c> folding.</summary>
     readonly Dictionary<string, (Value Of, BigInteger By)> masks = new(StringComparer.Ordinal);
-    /// <summary>How many loops are around a value's definition; a parameter of the function has none.</summary>
+    /// <summary>Loop nesting depth where each value is defined (0 for function parameters).</summary>
     readonly Dictionary<string, int> levels = new(StringComparer.Ordinal);
-    /// <summary>What a condition is in the arm being made, as the constant it is there.</summary>
+    /// <summary>Boolean constant substitutions for conditions known inside the current <c>if</c> branch.</summary>
     readonly Dictionary<string, Value> answers = new(StringComparer.Ordinal);
     int fresh;
 
@@ -83,7 +84,7 @@ public sealed partial class Values {
     BigInteger? Constant(Value v) => constants.TryGetValue(v.Name, out var c) ? c : null;
     int Level(Value v) => levels.GetValueOrDefault(v.Name);
 
-    /// <summary>An integer one register holds, extended to 64 bits by its type.</summary>
+    /// <summary>Returns whether <paramref name="t"/> is a scalar integer fitting in one 64-bit register.</summary>
     static bool Word(PType t) => t is { IsVector: false, IsInt: true, Width: <= 64 };
 
     Line LineOf(Value v) => lines.TryGetValue(v.Name, out var line) ? line
@@ -96,7 +97,7 @@ public sealed partial class Values {
 
     // ---- regions
 
-    /// <summary>An arm of an <c>if</c>, in which the condition is known.</summary>
+    /// <summary>Lowers an <c>if</c> branch with <paramref name="condition"/> assumed equal to <paramref name="holds"/>.</summary>
     Region Arm(Region r, Value condition, bool holds) {
         if (Constant(condition) is not null) {
             return Make(r, Here.Level);
@@ -182,7 +183,7 @@ public sealed partial class Values {
                 lines[p.Result.Name] = LineOf(p.A);
                 break;
             case Conversion { Op: ConvertOp.Convert } c when Word(c.A.Type) && Word(c.Result.Type):
-                // Every word is held extended to 64 bits, so a wider type has the same number and the same register.
+                // Scalar integers up to 64 bits are already extended to register width, so widening preserves the value number.
                 if (c.A.Type == c.Result.Type) {
                     now[c.Result.Name] = c.A;
                     return;
@@ -191,7 +192,7 @@ public sealed partial class Values {
                 lines[c.Result.Name] = LineOf(c.A);
                 break;
             case Conversion { Op: ConvertOp.Wrap } c when Word(c.A.Type) && Word(c.Result.Type) && c.Result.Type.Width == 64:
-                lines[c.Result.Name] = LineOf(c.A);  // the same register, though not the same number
+                lines[c.Result.Name] = LineOf(c.A);  // Same register bits, though not the same value number.
                 break;
             case Binary b when Word(b.Result.Type) && Sum(b) is { } line:
                 lines[b.Result.Name] = line;
@@ -203,7 +204,7 @@ public sealed partial class Values {
                 next = new Const(m.Result, new UInt128[] { 0 });
                 break;
             case AddressOf a:
-                // It is the same wherever it is asked for, so it stands before everything, and a loop's addresses start from it.
+                // Symbol addresses are function-invariant; hoist to entry block so loop-carried addresses can reference them.
                 Number(a, 0);
                 return;
         }
@@ -237,7 +238,7 @@ public sealed partial class Values {
         }
         var range = next.Defines.FirstOrDefault() is { } result && Word(result.Type) ? Followed(next) : null;
         if (Number(next) is [var own, ..] && Word(own.Type)) {
-            // An equal one was made by what was known there, which need not hold here.
+            // A reused value number was proved under its defining scope's range, which may not hold here.
             Lies(own, own == next.Defines.First() ? range ?? Full(own.Type) : In(own).Join(range ?? Full(own.Type)));
         }
     }
@@ -252,7 +253,7 @@ public sealed partial class Values {
 
     void Lies(Value v, Range r) {
         var full = Full(v.Type);
-        // Where no number is left no run comes, and nothing needs to be known.
+        // Empty ranges mark unreachable code; drop tracking when nothing tighter than the type remains.
         if (r.IsEmpty || full.Within(r) && !r.NotZero) {
             within.Remove(v.Name);
         } else {
@@ -260,7 +261,7 @@ public sealed partial class Values {
         }
     }
 
-    /// <summary>What an instruction leaves of what its operands lie in; null where that is all its type holds.</summary>
+    /// <summary>Returns an inferred range for the result of <paramref name="i"/>, or <see langword="null"/> if none is inferred.</summary>
     Range? Followed(Instr i) {
         switch (i) {
             case Prove p:
@@ -271,7 +272,7 @@ public sealed partial class Values {
                 return IsKnown(s.A) && IsKnown(s.B) ? In(s.A).Join(In(s.B)) : null;
             case Binary b when Word(b.A.Type) && Word(b.B.Type) && (IsKnown(b.A) || IsKnown(b.B)): {
                 var (all, full) = (Range.Arith(b.Op, In(b.A), In(b.B)), Full(b.Result.Type));
-                // A shift loses what passes the type's end, so only of these three does a proof say that nothing does.
+                // Shifts discard out-of-range bits, so only Add/Sub/Mul proofs guarantee no bits were lost.
                 return all.Within(full) ? all : b is { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub or Arith.Mul } ? all.Meet(full) : b.Mode == Mode.Sat ? all.Saturate(full) : null;
             }
             default:
@@ -279,7 +280,7 @@ public sealed partial class Values {
         }
     }
 
-    /// <summary>The answer of a comparison that what its two sides lie in settles.</summary>
+    /// <summary>Returns the constant outcome of <paramref name="c"/> when inferred operand ranges decide it, or <see langword="null"/>.</summary>
     bool? Settled(Compare c) {
         if (!Word(c.A.Type) || !Word(c.B.Type) || !IsKnown(c.A) && !IsKnown(c.B)) {
             return null;
@@ -292,13 +293,13 @@ public sealed partial class Values {
         };
     }
 
-    /// <summary>A limit that is never met, and a number less what a mask left of it, which is the mask's other bits.</summary>
+    /// <summary>Rewrites unsigned <c>x - (x &amp; mask)</c> as <c>x &amp; ~mask</c> and folds redundant <c>min</c>/<c>max</c> operations using inferred ranges.</summary>
     (Instr? Instead, Value? Value)? Settled(Binary b) {
         if (!Word(b.Result.Type) || !Word(b.A.Type) || !Word(b.B.Type)) {
             return null;
         }
         if (b.Op == Arith.Sub && b.Mode != Mode.Sat && masks.TryGetValue(b.B.Name, out var mask) && Class(mask.Of) == Class(b.A) && !b.Result.Type.IsSigned
-            && mask.By <= int.MaxValue) {  // what is left fits an instruction
+            && mask.By <= int.MaxValue) {  // Keeps the inverted mask inside a signed 32-bit immediate.
             return (new Binary(b.Result, Arith.And, Mode.Proved, b.A, Literal(b.Result.Type, Full(b.Result.Type).High - mask.By, blocks.Count - 1)), null);
         }
         if (b.Op is not (Arith.Min or Arith.Max) || !IsKnown(b.A) && !IsKnown(b.B)) {
@@ -312,7 +313,7 @@ public sealed partial class Values {
         };
     }
 
-    /// <summary>Adds an instruction that stands where it is written.</summary>
+    /// <summary>Appends an instruction to the current region without value numbering.</summary>
     void Put(Instr i) {
         foreach (var d in i.Defines) {
             levels[d.Name] = Here.Level;
@@ -324,7 +325,7 @@ public sealed partial class Values {
 
     Value[] Number(Instr i) => Number(i, blocks.Count - 1);
 
-    /// <summary>The values an expression gives: those of an equal one that is visible, or its own, made in the block given.</summary>
+    /// <summary>Returns the values of a matching visible expression, or emits <paramref name="i"/> in <paramref name="block"/> and records its key.</summary>
     Value[] Number(Instr i, int block) {
         var key = KeyOf(i);
         Value[]? given = null;
@@ -351,10 +352,10 @@ public sealed partial class Values {
         return given;
     }
 
-    /// <summary>Whether an instruction only computes: it has no effect and reads nothing that may change, so it may be done elsewhere or again.</summary>
+    /// <summary>Tests for an expression without side effects or mutable reads. Moving it must preserve its operand and range proofs.</summary>
     public static bool IsExpression(Instr i) => i is Const or Binary or Unary or MultiplyWide or Checksum or Carry or Compare or Select or Clamp or Conversion or Prove or Construct or Extract or Insert or Lookup or AddressOf or Offset or Indexed;
 
-    /// <summary>What makes an expression equal to another, or null for what is no expression: it has an effect, or reads what may change.</summary>
+    /// <summary>Returns a key for supported expressions and pure calls with results, or <see langword="null"/> otherwise.</summary>
     Key? KeyOf(Instr i) {
         switch (i) {
             case Const c: return new("const", c.Result.Type, string.Join(' ', c.Lanes));
@@ -364,7 +365,7 @@ public sealed partial class Values {
                 if (swaps && b.A.Type == b.B.Type && string.CompareOrdinal(x, y) > 0) {
                     (x, y) = (y, x);
                 }
-                // Proved integers can share wrapped results. Plain fixed addition saturates.
+                // Proved integer arithmetic shares wrapped results; default fixed-point arithmetic saturates.
                 return new("binary", b.Result.Type, x, y, b.A.Type.IsVector == b.B.Type.IsVector ? "" : b.A.Type.IsVector ? "a" : "b", (int)b.Op | (b.Mode == Mode.Sat || b.Result.Type.IsFixed && b.Mode != Mode.Wrap ? 256 : 0));
             }
             case Unary u: return new("unary", u.Result.Type, Class(u.A), Detail: (int)u.Op);
@@ -386,14 +387,14 @@ public sealed partial class Values {
             case AddressOf a: return new("address", a.Result.Type, a.Symbol);
             case Offset o: return new("offset", o.Result.Type, Class(o.Address), Detail: o.Bytes);
             case Indexed x: return new("index", x.Result.Type, Class(x.Address), Class(x.Count), Detail: x.Stride);
-            // A function that only computes gives the same for the same: sin(t) beside cos(t) runs their one function once.
+            // The inlined `sin` and `cos` wrappers can share an identical pure call to `sincos`.
             case Call c when c.Results.Count > 0 && module.Functions.FirstOrDefault(f => f.Name == c.Callee)?.Effect == Effect.Pure:
                 return new("call", c.Results[0].Type, c.Callee, string.Join(' ', c.Args.Select(Class)));
             default: return null;
         }
     }
 
-    /// <summary>Which of two constants a choice gave is what chose: <c>(if c then 3 else 0) == 3</c> is <c>c</c>.</summary>
+    /// <summary>Simplifies <c>(if c then a else b) == k</c> to <c>c</c> or <c>!c</c> when constants <c>a</c> and <c>b</c> differ with respect to <c>k</c>.</summary>
     (Instr? Instead, Value? Value)? Chosen(Compare c) {
         if (c.Op is not (Cmp.Eq or Cmp.Ne) || Constant(c.B) is not { } by || !choices.TryGetValue(c.A.Name, out var s) || Constant(s.A) is not { } a || Constant(s.B) is not { } b || (a == by) == (b == by)) {
             return null;
@@ -401,7 +402,7 @@ public sealed partial class Values {
         return a == by == (c.Op == Cmp.Eq) ? (null, s.Cond) : (new Unary(c.Result, UnaryOp.Not, s.Cond), null);
     }
 
-    /// <summary>The numbers a comparison with a constant lets through, as raw ones; null for any other.</summary>
+    /// <summary>Returns the operand and accepted raw range for an ordered comparison against a constant, or <see langword="null"/> otherwise.</summary>
     (Value X, Range Lets)? Lets(Value condition) {
         if (makers.GetValueOrDefault(condition.Name) is not Compare c || c.A.Type is not { IsVector: false } t || !(Word(t) || t.Kind is Kind.Fixed64 or Kind.Unit64)) {
             return null;
@@ -418,14 +419,14 @@ public sealed partial class Values {
         };
     }
 
-    /// <summary>Whether a number lies between two constants, or outside them, is one comparison: how far it is above the lower one, without a sign.</summary>
+    /// <summary>Tests the inclusive interval with unsigned <c>(x - lo) &lt;= (hi - lo)</c> and its complement with <c>&gt;</c>.</summary>
     (Instr? Instead, Value? Value)? Between(Binary b) {
         if (b.Op is not (Arith.And or Arith.Or) || Lets(b.A) is not var (x, p) || Lets(b.B) is not var (y, q) || Class(x) != Class(y) || x.Type != y.Type) {
             return null;
         }
         var all = Word(x.Type) ? Range.Of(x.Type) : new(long.MinValue, long.MaxValue);
         if (b.Op == Arith.Or) {
-            // What neither side lets through lies between.
+            // Complement both outside ranges so their intersection is the excluded interval.
             static Range Rest(Range r, Range all) => r.Low == all.Low ? new(r.High + 1, all.High) : new(all.Low, r.Low - 1);
             (p, q) = (Rest(p, all), Rest(q, all));
         }
@@ -441,7 +442,7 @@ public sealed partial class Values {
         return (new Compare(b.Result, b.Op == Arith.And ? Cmp.Le : Cmp.Gt, above, Literal(word.Type, high - low, block)), null);
     }
 
-    /// <summary>A limit at the end of a type holds nothing back.</summary>
+    /// <summary>Removes <c>clamp</c> bounds that reach or exceed the ends of the result integer type.</summary>
     (Instr? Instead, Value? Value)? Held(Clamp c) {
         if (!Word(c.Result.Type)) {
             return null;
@@ -455,7 +456,7 @@ public sealed partial class Values {
         };
     }
 
-    /// <summary>x | x &lt;&lt; k, where x has only bits of a mask that do not meet themselves k places up, is a sum: x times 3, 5 or 9 in one address.</summary>
+    /// <summary>Rewrites <c>x | (x &lt;&lt; k)</c> (<c>k</c> in 1..=3) as <c>x * (1 + 2^k)</c> when the mask guarantees disjoint bits, matching <c>lea</c>.</summary>
     (Instr? Instead, Value? Value)? Spread(Binary b) {
         if (b.Op != Arith.Or || b.Result.Type is not { Kind: Kind.U64, IsVector: false }) {
             return null;
@@ -469,11 +470,11 @@ public sealed partial class Values {
         return null;
     }
 
-    /// <summary>The whole number of at most 32 bits that these raw steps are the fixed number of.</summary>
+    /// <summary>Returns the &lt;=32-bit integer underlying a raw-bit <c>fixed64</c> conversion, or <see langword="null"/> otherwise.</summary>
     Value? Whole(Value raw) => makers.GetValueOrDefault(raw.Name) is Conversion { Op: ConvertOp.Raw, A: { Type: { Kind: Kind.Fixed64, IsVector: false } } of }
         && makers.GetValueOrDefault(of.Name) is Conversion { Op: ConvertOp.Convert, A: { Type: { IsInt: true, IsVector: false, Width: <= 32 } } number } ? number : null;
 
-    /// <summary>An operation with a constant that a cheaper one does, or that leaves its other operand as it is.</summary>
+    /// <summary>Applies algebraic identities and strength reductions for binary operations with a constant operand.</summary>
     (Instr? Instead, Value? Value)? Simpler(Binary b, int block) {
         var type = b.Result.Type;
         if (type.IsVector || !type.IsInt && !type.IsFixed && type.Kind != Kind.Bool) {
@@ -487,7 +488,7 @@ public sealed partial class Values {
             return null;
         }
         if (type.IsFixed) {
-            // No fixed number is the least of its bits, so none of these saturates or rounds (spec/arithmetic.md §2).
+            // Adding or subtracting zero and multiplying or dividing by one preserve every fixed-point value, including the unit64 minimum.
             var same = x.Type == type && b.A.Type == b.B.Type;
             return same && (by.IsZero && b.Op is Arith.Add or Arith.Sub || by == BigInteger.One << Fixed.Bits(type.Kind) && b.Op is Arith.Mul or Arith.Div) ? (null, x)
                 : by.IsZero && b.Op == Arith.Mul ? (null, Literal(type, 0, block)) : null;
@@ -504,7 +505,7 @@ public sealed partial class Values {
             return (new Binary(b.Result, Arith.Sub, Mode.Proved, x, product), null);
         }
         if (b.Op == Arith.Shr && Whole(x) is { } number && by.Sign > 0 && by <= Fixed.Bits(Kind.Fixed64)) {
-            // A fixed number made of a whole one of 32 bits, shifted down: the whole one, shifted up by what is left.
+            // A fixed64 widened from a <=32-bit integer shifted right becomes a left shift of that integer.
             var left = Fixed.Bits(Kind.Fixed64) - (int)by;
             var word = Number(new Conversion(Fresh(type), ConvertOp.Convert, number), block)[0];
             return left == 0 ? (null, word) : (new Binary(b.Result, Arith.Shl, Mode.Proved, word, Literal(type, left, block)), null);
@@ -523,7 +524,7 @@ public sealed partial class Values {
 
     // ---- addresses
 
-    /// <summary>What a sum or a product with a constant holds, where it is that modulo 2^64: a 64-bit word's, or one proved not to leave its type.</summary>
+    /// <summary>Returns the affine <see cref="Line"/> for a 64-bit or proved non-wrapping integer expression, or <see langword="null"/>.</summary>
     Line? Sum(Binary b) {
         if (b.Mode != Mode.Proved && !(b.Mode == Mode.Wrap && b.Result.Type.Width == 64) || b.Op == Arith.Shl && b.Result.Type.Width != 64) {
             return null;
@@ -559,11 +560,11 @@ public sealed partial class Values {
         if (at.Count is null) {
             return new(at.Base, count.Count, scale, past);
         }
-        // A second count goes on from the address the first one gives.
+        // With two distinct indices, materialize the first address as the new base.
         return Class(at.Count) == Class(count.Count) ? at with { Scale = at.Scale + scale, Past = past } : new(x.Address, count.Count, scale, count.Past * (ulong)x.Stride);
     }
 
-    /// <summary>A pointer that is wanted as a value, or only as the address of loads and stores, which then take its parts.</summary>
+    /// <summary>Records <paramref name="line"/> for <paramref name="result"/>, replacing it with a hoisted offset when encodable or emitting <paramref name="written"/> otherwise.</summary>
     void Pointer(Value result, Line line, Instr written) {
         if (line.Count is not null && line.Scale == 0) {
             line = line with { Count = null };
@@ -577,13 +578,13 @@ public sealed partial class Values {
         }
     }
 
-    /// <summary>A load's or a store's address and offset, from its address's parts.</summary>
+    /// <summary>Decomposes an address plus byte offset into an encodable base and displacement, falling back to the original pair.</summary>
     (Value At, int Past) Place(Value address, int offset) {
         var line = LineOf(address);
         return Parts(line with { Past = line.Past + (ulong)(long)offset }) ?? (address, offset);
     }
 
-    /// <summary>The block that computes from these values: this one, or the one outside the loops that none of them changes in.</summary>
+    /// <summary>Finds the nearest block outside loops deeper than the deepest operand definition.</summary>
     int Hoisted(params Value[] from) {
         var level = from.Max(Level);
         var block = blocks.Count - 1;
@@ -593,7 +594,7 @@ public sealed partial class Values {
         return block;
     }
 
-    /// <summary>A line as an address some instruction takes with a displacement: a base, or a base and a count it can scale. Null where that is not so.</summary>
+    /// <summary>Converts <paramref name="line"/> to a base/scaled-index operand and signed displacement, or <see langword="null"/> if unencodable.</summary>
     (Value At, int Past)? Parts(Line line) {
         if ((long)line.Past is < -Far or > Far || line.Base is not { } from) {
             return null;
@@ -624,7 +625,7 @@ public sealed partial class Values {
 
     // ---- loops
 
-    /// <summary>The address a loop carries for a count of its own from a base that stays, or null where it has none and may have no more.</summary>
+    /// <summary>Reuses or creates a carried pointer for an invariant base and constant-step counter, or returns null if the start, step or pointer count prevents it.</summary>
     Value? Moving(Value from, Value count, ulong scale) {
         var level = Level(count);
         if (level == 0 || Level(from) >= level || walks[level - 1] is not { } walk || !walk.Counters.TryGetValue(count.Name, out var counter)) {
@@ -639,7 +640,7 @@ public sealed partial class Values {
         if (walk.Moving.Count == Carried || step is < -Far or > Far) {
             return null;
         }
-        // Where the loop begins: the same line with the counter's first value, made before the loop.
+        // Emit the pointer's initial address in the loop's preheader block.
         var inner = blocks[walk.Before..];
         var deeper = walks[(level - 1)..];
         blocks.RemoveRange(walk.Before + 1, blocks.Count - walk.Before - 1);
@@ -671,7 +672,7 @@ public sealed partial class Values {
         var inits = l.Inits.Select(Of).ToArray();
         var next = (Next)l.Body.Body[^1];
         for (var k = 0; k < inits.Length; k++) {
-            // The body's own sum of the parameter and a constant is where it steps.
+            // Detect induction variables updated directly by adding or subtracting a constant.
             if (l.Bound > 1 && Word(ps[first + k].Type) && Step(l.Body, ps[first + k], next.Values[k]) is { } step) {
                 walk.Counters.Add(ps[first + k].Name, (LineOf(inits[k]), step));
             }
@@ -682,26 +683,26 @@ public sealed partial class Values {
         var body = Make(l.Body, level);
         facts.RemoveRange(known, facts.Count - known);
         if (l.Ends && ((Next)body.Body[^1]) is { While: { } goes } last && Always(goes, body)) {
-            // It is proved to end, and never would: no run comes here, since what the branches around it say cannot all hold.
+            // Loop is proved to terminate but its guard is always true: enclosing branch facts are contradictory (dead path).
             body = body with { Body = More(body.Body.Take(body.Body.Count - 1), [last with { While = Literal(PType.Bool, 0, blocks.Count - 1) }]) };
         }
         walks.RemoveAt(walks.Count - 1);
         if (walk.Moving.Count == 0) {
             return l with { Inits = inits, Body = body };
         }
-        // Each moves once in a turn, after everything that reads it; what it ends as, nothing reads.
+        // Advance each pointer after its last use in the iteration. The final update is never dereferenced.
         var end = (Next)body.Body[^1];
         var moves = walk.Moving.Select(m => new Offset(Fresh(PType.Ptr), m.At, m.Step)).ToArray();
         return new Loop(More(l.Results, walk.Moving.Select(_ => Fresh(PType.Ptr))), l.Index, l.Bound, More(inits, walk.Moving.Select(m => m.Start)),
             new Region(More(ps, walk.Moving.Select(m => m.At)), More(body.Body.Take(body.Body.Count - 1), moves.Append<Instr>(end with { Values = More(end.Values, moves.Select(m => m.Result)) }))), l.Ends);
     }
 
-    /// <summary>Whether a condition holds on every way through the region that gives it.</summary>
+    /// <summary>Returns whether <paramref name="condition"/> evaluates to <see langword="true"/> on every branch path yielding it in <paramref name="r"/>.</summary>
     bool Always(Value condition, Region r) => Constant(condition) is { } known ? !known.IsZero
         : r.Body.OfType<If>().FirstOrDefault(i => i.Results.Contains(condition)) is { Else: { } other } x && x.Results.ToList().IndexOf(condition) is var k
             && Always(((Yield)x.Then.Body[^1]).Values[k], x.Then) && Always(((Yield)other.Body[^1]).Values[k], other);
 
-    /// <summary>What a turn adds to a parameter, as a constant modulo 2^64, when its next value is the body's own sum of the two.</summary>
+    /// <summary>Returns the constant per-iteration delta modulo 2^64 when <paramref name="next"/> is <c>p + c</c> or <c>p - c</c>, or <see langword="null"/>.</summary>
     ulong? Step(Region body, Value p, Value next) {
         if (body.Body.FirstOrDefault(i => i.Defines.Any(d => d.Name == next.Name)) is not Binary { Op: Arith.Add or Arith.Sub, Mode: not Mode.Sat } b
             || b.Mode == Mode.Wrap && p.Type.Width != 64 || b.A.Name != p.Name) {
@@ -713,8 +714,7 @@ public sealed partial class Values {
 }
 
 /// <summary>
-/// Removes what nothing reads, in one walk from the end: an instruction that only gives results, such as the load of a field a tick never
-/// reads, an arm's result, and a value a loop carries only for itself.
+/// Removes unused results and side-effect-free instructions by walking backward, revisiting loop bodies until the live carried values stabilize.
 /// </summary>
 public static class Optimizer {
     public static Module Run(Module m) => m with { Functions = m.Functions.Select(Clean).ToArray() };
@@ -730,7 +730,7 @@ public static class Optimizer {
             switch (i) {
                 case If x: {
                     var results = Wanted(x.Results, used);
-                    // An arm reads nothing the other makes, so one set serves both.
+                    // Sibling branches cannot read each other's definitions, so one live set serves both.
                     var other = x.Else is null ? null : Of(Ending(x.Else, results), used);
                     var then = Of(Ending(x.Then, results), used);
                     i = x with { Results = Pick(x.Results, results), Then = then, Else = other is not null && results.Length == 0 && other.Body.Count == 1 ? null : other };
@@ -753,7 +753,7 @@ public static class Optimizer {
         var first = l.Index ? 1 : 0;
         var wanted = Wanted(l.Results, used).ToHashSet();
         while (true) {
-            // What a carried value's next one needs counts only once something else reads the value; then the body is read again.
+            // A carried value's update expression is live only once the value itself becomes live; iterate to a fixed point.
             var inside = new HashSet<string>(used, StringComparer.Ordinal);
             var order = wanted.Order().ToArray();
             var ps = l.Body.Params;
@@ -770,11 +770,11 @@ public static class Optimizer {
     static int[] Wanted(Seq<Value> results, HashSet<string> used) => [.. Enumerable.Range(0, results.Count).Where(k => used.Contains(results[k].Name))];
     static Seq<Value> Pick(Seq<Value> all, int[] which) => which.Length == all.Count ? all : which.Select(k => all[k]).ToArray();
 
-    /// <summary>A region whose terminator gives only these of its values.</summary>
+    /// <summary>Returns <paramref name="r"/> with its terminator trimmed to the result indices in <paramref name="which"/>.</summary>
     static Region Ending(Region r, int[] which) => r with {
         Body = new Seq<Instr>([.. r.Body.Take(r.Body.Count - 1), r.Body[^1] switch { Yield y => new Yield(Pick(y.Values, which)), Next n => n with { Values = Pick(n.Values, which) }, var other => other }]),
     };
 
-    /// <summary>An instruction whose only effect is its results; an atomic's is also its write and its order. A proved division cannot trap.</summary>
+    /// <summary>Returns whether <paramref name="i"/> has no observable side effects (atomics order memory, and proved divisions cannot trap).</summary>
     static bool Pure(Instr i) => !i.IsTerminator && i is not (Pir.Store or Atomic or Pir.Call or CallPointer or Discard or Pir.Fault) && i.Regions.All(r => r.Body.All(x => x.IsTerminator || Pure(x)));
 }

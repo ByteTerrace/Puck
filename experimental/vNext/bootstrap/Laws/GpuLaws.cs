@@ -42,7 +42,7 @@ public static unsafe partial class GpuLaws {
         Gpu.Check(((delegate* unmanaged<nint, CommandAllocateInfo*, nint*, int>)gpu.D("vkAllocateCommandBuffers"))(gpu.Device, aci, &cmd), "vkAllocateCommandBuffers");
         var bi = gpu.Alloc<BeginInfo>();
         bi->SType = 42;
-        bi->Flags = 1;                          // ONE_TIME_SUBMIT
+        bi->Flags = 1;                          // VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
         Gpu.Check(((delegate* unmanaged<nint, BeginInfo*, int>)gpu.D("vkBeginCommandBuffer"))(cmd, bi), "vkBeginCommandBuffer");
         return cmd;
     }

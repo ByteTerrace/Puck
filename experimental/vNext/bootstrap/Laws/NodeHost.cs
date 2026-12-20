@@ -6,13 +6,12 @@ using Puck.Formats;
 
 namespace Puck.Laws;
 
-// Entering Puck code from C#, through the compiler's own inbound thunk.
+// Calls Puck functions from C# via the compiler's generated inbound thunk.
 public static class Enter {
     static readonly Lazy<Native> Trampoline = new(() => Native.Load(
         "module t\n\nfn @call(%f: ptr, %a: u64, %b: u64, %c: u64, %d: u64, %e: u64, %g: u64) -> (u64) effect node {\n  %r = callptr puck %f(%a, %b, %c, %d, %e, %g) -> (u64)\n  return %r\n}\n", ["call"]));
 
-    // A call must give what the function takes: the callee reads a missing argument from its register or stack slot all the same, and so
-    // computes something, differently each time. What calls by name checks the count here, since an address says nothing of it.
+    // Check named calls before the trampoline pads missing arguments with zeros. A function pointer carries no arity.
     public static void Fits(string function, int takes, int given) {
         if (takes != given) throw new LawFailure($"{function} takes {takes} arguments, and this call gives {given}; give each one");
     }
@@ -24,7 +23,7 @@ public static class Enter {
     }
 }
 
-// The platform thread's side of the device ring (spec/input.md §7).
+// Platform-thread producer for the device input ring (spec/input.md §7).
 public static unsafe class DeviceRing {
     public static bool Put(nint ring, int kind, int code, uint device, int value) {
         var written = *(ulong*)(ring + 8);
@@ -38,24 +37,23 @@ public static unsafe class DeviceRing {
 
 }
 
-// The stub (src/stub), linked as its program is and entered without its process: its store, its two-phase map and its
-// HostTable, which the laws run the node through.
+// Links src/stub in-process to supply its object store, two-phase map, and HostTable without spawning a child process.
 public sealed unsafe class StubCode : IDisposable {
     static readonly Lazy<IReadOnlyList<Pir.Module>> Modules = new(() => Compiled(f => Files.Read(Path.Combine(Paths.Root, "src"), f)));
     static readonly Lazy<Func<Native>> Plain = new(() => Linked(Modules.Value));
-    // The same with each step that changes the disk given to a law first (StubLaws.WatchedOs).
+    // Variant instrumented with StubLaws.WatchedOs to intercept disk operations.
     static readonly Lazy<Func<Native>> Watched = new(() => Linked(Compiled(f => Path.GetFileName(f) == "os.puck" ? new Source("stub/os.puck", StubLaws.WatchedOs()) : Files.Read(Path.Combine(Paths.Root, "src"), f))));
 
     static IReadOnlyList<Pir.Module> Compiled(Func<string, Source> read) {
         var c = new Session().Compile([.. StubLaws.Sources.Select(read)], false);
-        Assert.True(c.Succeeded, $"the stub compiles:\n{string.Join("\n", c.Diagnostics)}");
+        Assert.True(c.Succeeded, $"stub failed to compile:\n{string.Join("\n", c.Diagnostics)}");
         return [c.Modules["Host"].Pir!, .. c.Modules.Values.Where(m => m.Name != "Host" && m.Name != "Stub" && m.Pir is not null).Select(m => m.Pir!)];
     }
 
     static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Saves.set_boot", "Pool.init", "Os.release"]);
     readonly Native code;
     readonly nint directory;
-    // The HostTable as the stub makes it, read-only, over a store directory.
+    // Read-only HostTable constructed by the stub for the store directory.
     public nint Table { get; }
 
     public StubCode(string store, ulong codePool, nint watcher) {
@@ -63,16 +61,16 @@ public sealed unsafe class StubCode : IDisposable {
         if (watcher != 0) *(nint*)code.Cell("Os.watcher") = watcher;
         directory = Marshal.StringToHGlobalAnsi(store.Replace('\\', '/'));
         Table = (nint)Call("table", directory);
-        Assert.True(Table != 0, "the stub makes its HostTable");
+        Assert.True(Table != 0, "stub failed to construct HostTable");
         HostTable.Check(new Digest(new ReadOnlySpan<byte>((void*)Table, 32)));
-        Assert.True((Call("Pool.init", (long)codePool) & 1) == 1, "the stub reserves its image pool");
+        Assert.True((Call("Pool.init", (long)codePool) & 1) == 1, "stub failed to initialize image pool");
     }
 
     public ulong Call(string function, params long[] args) => code.Puck(function, args);
-    // An entry of its table, by name.
+    // Returns the function pointer for a HostTable entry by name.
     public nint Entry(string name) => *(nint*)(Table + HostTable.Offset(HostTable.Entries.ToList().FindIndex(e => e.Name == name)));
 
-    // An entry of its table, called.
+    // Invokes a HostTable entry by name after checking arity.
     public ulong Host(string name, params long[] args) {
         Enter.Fits($"host.{name}", Signature.Parse(HostTable.Entries.First(e => e.Name == name).Signature).Args.Count, args.Length);
         return Enter.Puck(Entry(name), args);
@@ -85,11 +83,11 @@ public sealed unsafe class StubCode : IDisposable {
     }
 }
 
-// A store directory as the stub and bootstrap/Channel lay it out, removed at the end.
+// Temporary store directory matching the stub and bootstrap/Channel layout; deleted on Dispose.
 public sealed class StoreDirectory : IDisposable {
     public string Path { get; } = Directory.CreateTempSubdirectory("node-").FullName;
     string In(string folder, Digest name) => System.IO.Path.Combine(Directory.CreateDirectory(System.IO.Path.Combine(Path, folder)).FullName, name.ToString());
-    // Where an object lies: what this machine made among its saves, what is published among the objects.
+    // Prefer saves/ when the digest exists there, otherwise look in objects/.
     public string At(Digest name) => In("saves", name) is var own && File.Exists(own) ? own : In("objects", name);
 
     static Digest Into(string file, Digest name, byte[] bytes) {
@@ -103,23 +101,20 @@ public sealed class StoreDirectory : IDisposable {
     public void Put(IEnumerable<KeyValuePair<Digest, byte[]>> products) {
         foreach (var (_, bytes) in products) Put(bytes);
     }
-    // Puts bytes with their first one changed under their own name, as a failing disk would.
+    // Writes bytes with bit 0 of the first byte flipped to simulate corruption.
     public void Corrupt(Digest name, byte[] bytes) => File.WriteAllBytes(At(name), [(byte)(bytes[0] ^ 1), .. bytes[1..]]);
 
     public bool Has(Digest name) => File.Exists(At(name));
-    // Like Os.open_read, allow a writer that has renamed the object and still has it open for the final flush.
-    public byte[] Get(Digest name) => InstallRecord.Bytes(At(name)) ?? throw new LawFailure($"{name} is in the store");
+    // Allow reading an object that was renamed into place while the writer still holds it open for flushing.
+    public byte[] Get(Digest name) => InstallRecord.Bytes(At(name)) ?? throw new LawFailure($"{name} was not found in the store");
     public void Dispose() => Directory.Delete(Path, true);
 }
 
-// Runs a node plan behind the stub's HostTable. The store, the map, the pools' pages and every object are the stub's, and
-// the laws count what the node holds of each. What is the laws' own is time, and what waits on it: threads, wait, wake and
-// the clock; and the log, kept to be read. Time is virtual: it stands still while any thread of the
-// node can run, and when all of them wait it goes to the first deadline, so a run is the same every time and takes as long
-// as its work.
+// The stub owns storage, mappings and pool pages. NodeHost tracks handles, views and reservations,
+// keeps log lines in enqueue order and replaces thread, clock and wait/wake calls. Time advances
+// while all node threads wait. Runnable threads still race under the OS scheduler.
 public sealed unsafe class NodeHost : IDisposable {
-    // The native callbacks have no host argument. Bind it where each thread enters this node,
-    // including the frame reader, which can start before the node itself.
+    // Bind the host per thread for native callbacks, even on a frame reader that starts before run.
     [ThreadStatic] static NodeHost? current;
     static readonly Lazy<Native> Doors = new(MakeDoors);
 
@@ -137,21 +132,20 @@ public sealed unsafe class NodeHost : IDisposable {
     readonly LayoutDescriptor layout;
     readonly ConcurrentDictionary<string, (nint At, LType Type)> places = new(StringComparer.Ordinal);
     readonly List<Thread> threads = [];
-    // The node's log, in order.
     public IReadOnlyList<string> Log => [.. lines];
-    // Called with the gate held each time every thread waits, before time moves: where a law looks, or acts as a device or a channel.
+    // Invoked under gate whenever all threads wait, before virtual time advances.
     public Action? Between { get; set; }
-    // Observe a line on the thread that wrote it, before the host returns to the node.
+    // Invoked synchronously on the logging thread before Host.log returns.
     public Action<string>? Logged { get; set; }
 
-    // Delay the next wake in virtual time, while all threads wait in Between.
+    // Advances virtual time while all threads wait inside Between.
     public void Delay(ulong nanoseconds) {
-        Assert.True(Monitor.IsEntered(gate), "only delay a virtual wake between turns");
+        Assert.True(Monitor.IsEntered(gate), "Delay must be called while holding gate inside Between");
         clock += nanoseconds;
     }
 
-    /// <param name="store">The store another node had, which stays when this one ends; a new one unless given.</param>
-    /// <param name="disk">Asked before each step of the stub's that changes the disk (StubLaws.WatchedOs): what it is, and its paths.</param>
+    /// <param name="store">Existing store to reuse across runs (not disposed); creates a temporary store if null.</param>
+    /// <param name="disk">Optional watcher for disk steps and stdout. Receives the operation, path or output, and rename target.</param>
     public NodeHost(WorldProduct product, IEnumerable<KeyValuePair<Digest, byte[]>> products, StoreDirectory? store = null, Func<string, string, string, uint>? disk = null) {
         (Store, lent, this.disk) = (store ?? new(), store is not null, disk);
         plan = product.Plan;
@@ -160,7 +154,7 @@ public sealed unsafe class NodeHost : IDisposable {
         var name = Store.Put(plan.Encode()).Bytes.ToArray();
         fixed (byte* n = name) {
             ulong handle = 0;
-            Assert.Equal(0UL, stub.Host("map", (nint)n, (nint)(&handle)), "the stub maps the node plan: its PKM number");
+            Assert.Equal(0UL, stub.Host("map", (nint)n, (nint)(&handle)), "stub failed to map node plan (PKM status)");
             mapping = handle;
         }
         layout = product.Layout(plan.Blocks[(int)plan.EntryBlock].Layout);
@@ -176,8 +170,7 @@ public sealed unsafe class NodeHost : IDisposable {
 
     nint Export(uint ordinal) => (nint)stub.Host("export", (long)mapping, plan.EntryBlock, ordinal);
 
-    // Asks the node to end as the OS asks the stub (spec/abi.md §5): the stub's quit word, then the bell the node
-    // gave it, rung through the laws' own wake.
+    // Signals shutdown via the stub quit cell (spec/abi.md §5) and wakes the node's wait address.
     public void Quit() {
         var cell = (nint)stub.Host("quit");
         Volatile.Write(ref *(uint*)cell, 1);
@@ -191,12 +184,12 @@ public sealed unsafe class NodeHost : IDisposable {
     uint PoolNumber(string name) => (uint)plan.Budget.Pools.ToList().FindIndex(p => p.Name == name);
 
     // ---- the node's state, by its descriptor
-    // The entry instance's block, which run is given.
+    // Entry instance's state block pointer passed to run.
     public nint Block => arena + (nint)plan.Blocks[(int)plan.EntryBlock].Offset;
-    // Where a place in the node's state lies: worlds[0]/chain.
+    // Resolves a slash-separated, indexed state path (e.g. "worlds[0]/chain") to its pointer and layout type.
     public (nint At, LType Type) Place(string path) => places.GetOrAdd(path, static (p, host) => host.Locate(p), this);
 
-    // This host's block and descriptor are fixed. Keep the location and read the live bytes on every tick.
+    // Block base and layout descriptor are immutable for this host, so cached addresses stay valid across ticks.
     (nint At, LType Type) Locate(string path) {
         var at = Block;
         LType t = layout.Root;
@@ -226,13 +219,13 @@ public sealed unsafe class NodeHost : IDisposable {
 
     public Digest Digest(string path) => new(Bytes(path));
     public Fingerprint Fingerprint(string path) => Formats.Fingerprint.Read(Bytes(path));
-    // An address in a pool, from the offset the node keeps.
+    // Converts a pool-relative byte offset into a live pointer.
     public nint In(string pool, ulong offset) => pools[PoolNumber(pool)].At + (nint)offset;
 
-    // Calls an export of the node's entry image, as another thread of the node would.
+    // Calls an export of the node's entry image directly, as another node thread would.
     public ulong Call(ModuleProduct entry, string export, params long[] args) {
         var ordinal = entry.Interface.Exports.ToList().FindIndex(e => e.Name == export);
-        Assert.True(ordinal >= 0, $"{entry.Name} exports {export}");
+        Assert.True(ordinal >= 0, $"module {entry.Name} does not export {export}");
         Enter.Fits($"{entry.Name}.{export}", entry.Interface.Exports[ordinal].Signature.Args.Count, args.Length);
         var outer = current;
         current = this;
@@ -250,7 +243,7 @@ public sealed unsafe class NodeHost : IDisposable {
     Thread? main;
     uint result;
 
-    // Starts run with a boot record, on a thread of its own.
+    // Launches run with the given boot record on a dedicated background thread.
     public void Start(Boot boot) {
         var record = boot.Encode();
         var at = Marshal.AllocHGlobal(record.Length + 8);
@@ -264,14 +257,14 @@ public sealed unsafe class NodeHost : IDisposable {
         main.Start();
     }
 
-    // Waits for run and the node's threads to end, and gives what run returned.
+    // Join run and its workers, check that non-data cells remain zero, then return run's exit code.
     public uint Finish() {
         const int seconds = 60;
         foreach (var t in new[] { main! }.Concat(threads)) {
-            Assert.True(t.Join(TimeSpan.FromSeconds(seconds)), $"the node ends within {seconds} s; its log:\n{string.Join('\n', Log)}");
+            Assert.True(t.Join(TimeSpan.FromSeconds(seconds)), $"node thread did not exit within {seconds} s; log:\n{string.Join('\n', Log)}");
         }
         Check();
-        // The map reserves a page-rounded 64 bytes per import. Only data imports have writable cells (abi §7).
+        // The entry image reserves 64 bytes per import, rounding the total up to a page (spec/abi.md §7).
         var code = plan.Code[(int)plan.Blocks[(int)plan.EntryBlock].Code];
         var slots = code.Slots;
         var image = Pkm.Decode(Store.Get(code.Image));
@@ -279,7 +272,7 @@ public sealed unsafe class NodeHost : IDisposable {
         var cells = *(byte**)(Export(plan.RunOrdinal) - (nint)image.Exports[(int)plan.RunOrdinal].Offset + (nint)image.BindingRva + 8 * data) - 64 * data;
         for (var i = 0; i < Measure.Round(slots.Count, 64); i++) {
             if (i >= slots.Count || slots[i] != CodeSlot.DataCell) {
-                Assert.True(!new ReadOnlySpan<byte>(cells + 64 * i, 64).ContainsAnyExcept((byte)0), $"the node wrote outside its data cells at slot {i} of {slots.Count}");
+                Assert.True(!new ReadOnlySpan<byte>(cells + 64 * i, 64).ContainsAnyExcept((byte)0), $"expected zero bytes outside DataCell slots, found nonzero data at slot {i} ({slots.Count} imports)");
             }
         }
         return result;
@@ -339,7 +332,7 @@ public sealed unsafe class NodeHost : IDisposable {
         }
     }
 
-    // Every thread waits: the law looks, and then time goes to the first deadline.
+    // After Between, advance to the first finite deadline only if no waiter has woken.
     void Advance() {
         Guard(() => Between?.Invoke());
         if (waiters.Any(w => w.Done)) return;
@@ -367,7 +360,7 @@ public sealed unsafe class NodeHost : IDisposable {
         }
     }
 
-    // ---- the HostTable's entries that are the laws' own, or that they count
+    // HostTable overrides instrumented or virtualized by NodeHost.
 
     static readonly Lazy<Dictionary<string, nint>> Given = new(() => new() {
         ["log"] = (nint)(delegate* unmanaged<nint, ulong, void>)&OnLog, ["now_ns"] = (nint)(delegate* unmanaged<ulong>)&OnNow,
@@ -381,13 +374,13 @@ public sealed unsafe class NodeHost : IDisposable {
         ["sym"] = (nint)(delegate* unmanaged<nint, nint, nint>)&OnSym,
         ["step"] = (nint)(delegate* unmanaged<nint, nint, nint, ulong, uint>)&OnStep,
     });
-    // A step of the stub's watched os module.
+    // Forward watched disk steps and stdout to the current host. Allow the call when no host is bound.
     [UnmanagedCallersOnly] static uint OnStep(nint what, nint path, nint to, ulong count) => current is null ? 0 : Try(h => {
         static string Text(nint p) => p == 0 ? "" : Marshal.PtrToStringUTF8(p)!;
         return h.disk!(Text(what), count == 0 ? Text(path) : Encoding.UTF8.GetString((byte*)path, (int)count), Text(to));
     }, 1u);
 
-    // For each given entry, a Puck function of its signature that calls C# through the platform's convention; and for the watcher's step.
+    // Generates native thunks matching each overridden HostTable entry signature plus the watcher step callback.
     static Native MakeDoors() {
         var conv = Native.Platform == Convention.Win64 ? "win64" : "sysv";
         var (externs, functions) = (new StringBuilder(), new StringBuilder());
@@ -435,7 +428,7 @@ public sealed unsafe class NodeHost : IDisposable {
     }, 4u);
 
     [UnmanagedCallersOnly] static void OnRelease(nint view) => Try(h => {
-        lock (h.views) Assert.True(h.views.Remove(view, out var n) && n == 1, "the node releases a view it holds, once");
+        lock (h.views) Assert.True(h.views.Remove(view, out var n) && n == 1, $"released view {view:x} was not held exactly once");
         h.stub.Host("release", view);
         return 0;
     }, 0);
@@ -443,26 +436,26 @@ public sealed unsafe class NodeHost : IDisposable {
     [UnmanagedCallersOnly] static uint OnMap(nint digest, nint handle) => Try(h => {
         var refusal = (uint)h.stub.Host("map", digest, handle);
         if (refusal == 0) {
-            lock (h.gate) Assert.True(h.plans.Add(*(ulong*)handle), "a handle names one plan");
+            lock (h.gate) Assert.True(h.plans.Add(*(ulong*)handle), "duplicate plan handle returned by stub map");
         }
         return refusal;
     }, 20u);
 
     [UnmanagedCallersOnly] static void OnUnmap(ulong handle) => Try(h => {
-        lock (h.gate) Assert.True(h.plans.Remove(handle), $"the node gives up a plan it has ({handle:x})");
+        lock (h.gate) Assert.True(h.plans.Remove(handle), $"unmap called for unknown plan handle {handle:x}");
         return h.stub.Host("unmap", (long)handle);
     }, 0UL);
 
     [UnmanagedCallersOnly] static nint OnReserve(uint number, ulong bytes) => Try(h => {
-        Assert.True(number < h.plan.Budget.Pools.Count && bytes == h.plan.Budget.Pools[(int)number].Bytes, $"pool {number} with {bytes} bytes is the node plan's");
+        Assert.True(number < h.plan.Budget.Pools.Count && bytes == h.plan.Budget.Pools[(int)number].Bytes, $"reserve for pool {number} ({bytes} bytes) does not match node plan budget");
         var at = (nint)h.stub.Host("reserve", number, (long)bytes);
-        if (at != 0) Assert.True(h.pools.TryAdd(number, (at, bytes)), $"pool {number} is reserved once");
+        if (at != 0) Assert.True(h.pools.TryAdd(number, (at, bytes)), $"pool {number} reserved more than once");
         return at;
     }, (nint)0);
 
     void Pages(nint at, ulong count) {
-        Assert.True(pools.Values.Any(p => at >= p.At && (ulong)(at - p.At) + count <= p.Bytes), $"{count} bytes at {at:x} lie in a pool");
-        Assert.True(at % 4096 == 0 && count % 4096 == 0, "only whole pages can be committed or decommitted");
+        Assert.True(pools.Values.Any(p => at >= p.At && (ulong)(at - p.At) + count <= p.Bytes), $"range {at:x}+{count} lies outside all reserved pools");
+        Assert.True(at % 4096 == 0 && count % 4096 == 0, $"commit/decommit must be 4096-byte aligned ({at:x}+{count})");
     }
 
     [UnmanagedCallersOnly] static uint OnCommit(nint at, ulong count) => Try(h => {
@@ -474,15 +467,15 @@ public sealed unsafe class NodeHost : IDisposable {
         h.Pages(at, count);
         return h.stub.Host("decommit", at, (long)count);
     }, 0UL);
-    // No library is found: the node a law runs has no window (its os module's open says no), so frames never touch its time.
+    // Reject symbol lookups. The headless OS module itself declines to open a display.
     [UnmanagedCallersOnly] static nint OnSym(nint library, nint name) => 0;
 
     [UnmanagedCallersOnly] static uint OnThread(uint ordinal, ulong arg, ulong stack) => Try(h => {
         lock (h.gate) {
             var body = h.Export(ordinal);
-            Assert.True(body != 0, $"the node's entry image has the export {ordinal} it asks a thread of");
+            Assert.True(body != 0, $"node entry image does not export ordinal {ordinal} requested for thread");
             var t = new Thread(() => {
-                h.Guard(() => Assert.Equal(0u, (uint)Enter.Puck(body, h.table, h.Block, (long)arg), "a worker ends with 0: nothing asks it to park"));
+                h.Guard(() => Assert.Equal(0u, (uint)Enter.Puck(body, h.table, h.Block, (long)arg), "worker thread must return 0"));
                 h.Ended();
             }, (int)Math.Min(stack + (256 << 10), 16 << 20)) { IsBackground = true };
             h.live++;

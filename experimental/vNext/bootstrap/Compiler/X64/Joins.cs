@@ -4,18 +4,20 @@ using Puck.Pir;
 namespace Puck.Compiler.X64;
 
 /// <summary>
-/// Joins operations that one instruction does, before registers are chosen: a load into the operation that takes its value, an
-/// <c>and</c> into the test of its bits, and a load, an operation and a store of one place into one instruction on memory (the folding
-/// of Davidson and Fraser's peephole optimizer, <i>Code Selection through Object Code Optimization</i>, TOPLAS 1984, on whole operations).
-/// A load only ever moves down, to the one operation that reads its value, and only past what cannot tell:
-/// <list type="bullet">
-/// <item>never past a write, a call or an atomic, which may be of the same place through another address;</item>
-/// <item>in node code not past a read either, whose order other threads can see (spec/pir.md §3.4);</item>
-/// <item>not past a label, nor past what gives its address's registers another value.</item>
-/// </list>
+/// Combines nearby machine operations before register allocation to exploit x86-64 instruction forms.
 /// </summary>
+/// <remarks>
+/// Folds loads into consuming operands, <c>and</c> into flag tests, and load-op-store sequences into read-modify-write memory ops
+/// (Davidson and Fraser, <i>Code Selection through Object Code Optimization</i>, TOPLAS 1984). Loads sink only to their sole use.
+/// A load without a table lookup proof cannot cross any of the following.
+/// <list type="bullet">
+/// <item>stores, calls, or atomics that could alias the address;</item>
+/// <item>in node code, other loads whose order other threads can observe (spec/pir.md §3.4);</item>
+/// <item>labels, or writes to any register forming the load's address.</item>
+/// </list>
+/// </remarks>
 static class Joins {
-    /// <summary>How many operations a load may move past: what is further has been given its register for good reason, and the search stays linear.</summary>
+    /// <summary>Maximum backward scan window for folding a defining operation into its consumer, keeping analysis linear.</summary>
     const int Reach = 48;
 
     public static void Run(MachineFunction f, bool ordered) {
@@ -30,7 +32,7 @@ static class Joins {
         }
         var gone = new HashSet<Operation>();
         Unread(ops, uses, gone);
-        // From the end: a load below has already moved down to its use when one above is asked whether it may pass.
+        // Scan backward so a load already sinks to its use before earlier loads test whether they may cross it.
         for (var at = ops.Count - 1; at >= 0; at--) {
             if (gone.Contains(ops[at])) {
                 continue;
@@ -48,7 +50,7 @@ static class Joins {
         }
         ops.RemoveAll(gone.Contains);
 
-        // The operation above that gives a register only this one reads, with nothing between that gives it or jumps in.
+        // Find the single-use producer within `Reach`, stopping at labels, unconditional jumps, returns and faults.
         int? Giver(int at, Operand o) {
             if (!o.IsRegister || uses[o.Register] != 1) {
                 return null;
@@ -67,7 +69,7 @@ static class Joins {
             return null;
         }
 
-        // Whether the read at one place may be made at a later one. The other operation to leave out is one that goes with it.
+        // Check register and memory dependencies from `from` to `to`. Ignore `but` only for memory ordering.
         bool Passes(int from, int to, int but = -1) {
             var (registers, changes) = (Registers(ops[from]), Reads(ops[from]));
             for (var i = from + 1; i < to; i++) {
@@ -96,8 +98,7 @@ static class Joins {
             ops[at] = o.With([x, y, .. o.Uses[2..]], tests: and.Kind);
         }
 
-        // Adding half minus one and the retained bit to a pair takes bt and two
-        // adcs. An odd offset reverses the bit, so subtract with borrow instead.
+        // Fold rounding bias + retained tie bit into `bt` + two `adc`s. An odd offset inverts the bit, emitted as `sbb`.
         void Round(int at) {
             RoundWord(at);
             var pair = ops[at];
@@ -120,7 +121,7 @@ static class Joins {
             ops[at].Number = (int)count.Constant * (invert ? -1 : 1);
         }
 
-        // The same in one word takes bt and one adc.
+        // Fold 64-bit rounding bias + retained tie bit into `bt` + one `adc`.
         void RoundWord(int at) {
             var sum = ops[at];
             if (sum is not { Code: Code.Arith, Kind: Kind.I64 or Kind.U64, Arith: Arith.Add, Mode: not Mode.Sat }
@@ -137,8 +138,7 @@ static class Joins {
             ops[at].Number = (int)count.Constant;
         }
 
-        // Consume both words straight from rdx:rax. The multiply immediately
-        // precedes its sole use, before either operation has folded a load.
+        // Fuse a signed 64×64 product with its sole add/sub use before folding loads so the sum reads rdx:rax directly.
         void Accumulate(int at) {
             if (at == 0 || ops[at] is not { Code: Code.Arith, Kind: Kind.I128, Arith: Arith.Add or Arith.Sub,
                     Mode: not Mode.Sat, Number: 0, Uses.Length: 4 } sum
@@ -175,7 +175,7 @@ static class Joins {
             }
         }
 
-        // What gives 32 bits of its own reads the lower halves alone, whatever lies above them: no word is cut or extended for it first.
+        // 32-bit operations ignore upper register bits, so strip redundant truncating conversions and widen wrapped i32 feeds.
         void Halved(int at) {
             static bool Adds(Operation o) => o is { Code: Code.Arith, Mode: not Mode.Sat, Arith: Arith.Add or Arith.Sub or Arith.Mul or Arith.And or Arith.Or or Arith.Xor };
             static bool Half(Kind k) => k is Kind.U32 or Kind.I32;
@@ -199,7 +199,7 @@ static class Joins {
             }
         }
 
-        // A shift counts by the low bits of its count alone, so no mask has to leave them.
+        // x86 shifts mask their count to 5 bits (32-bit) or 6 bits (64-bit); drop redundant masks.
         void Counted(int at) {
             if (ops[at] is { Code: Code.Arith, Arith: Arith.Shl or Arith.Shr } o && (o.Kind.Size == 8 || o.Kind == Kind.U32) && Giver(at, o.Uses[1]) is { } i
                 && ops[i] is { Code: Code.Arith, Arith: Arith.And, Number: 0, Uses: [{ IsRegister: true } count, { IsConstant: true, Constant: var mask }] } && mask == (o.Kind.Size == 8 ? 63UL : 31)
@@ -209,7 +209,7 @@ static class Joins {
             }
         }
 
-        // What one word has and another has not is one instruction, andn.
+        // Fold `~a & b` into BMI1 `andn`.
         void Without(int at) {
             if (ops[at] is not { Code: Code.Arith, Arith: Arith.And, Number: 0, Kind: Kind.U64 or Kind.I64 or Kind.U32 } and || and.Uses.Any(u => u.IsConstant || u.IsMemory)) {
                 return;
@@ -246,7 +246,7 @@ static class Joins {
         }
     }
 
-    /// <summary>Leaves out what makes values nothing reads: where each arm of a loop's end is selected for itself, some of what follows it is not asked.</summary>
+    /// <summary>Removes operations whose defined registers have zero remaining uses and trims unread outputs from multi-result ops.</summary>
     static void Unread(List<Operation> ops, int[] uses, HashSet<Operation> gone) {
         for (var at = ops.Count - 1; at >= 0; at--) {
             var o = ops[at];
@@ -280,17 +280,17 @@ static class Joins {
         }
     }
 
-    /// <summary>The registers an operation's address is made of.</summary>
+    /// <summary>Returns the set of virtual registers read by <paramref name="o"/>.</summary>
     static HashSet<int> Registers(Operation o) => [.. o.Uses.Where(u => u.IsRegister).Select(u => u.Register)];
 
     static bool Writes(Operation o) => o.Code is Code.Store or Code.Update or Code.Atomic or Code.Call or Code.Buffer || o is { Code: Code.Packed, PackedOp: PackedOp.Store };
 
-    /// <summary>A lookup stays within a constant table. A raw index from its address can reach any byte.</summary>
+    /// <summary>Tests for non-table reads. Only <c>lookup</c> proves the whole read stays in a constant table. A raw table address can reach other memory.</summary>
     static bool Reads(Operation o) => o.Uses.Any(u => u.IsMemory && !u.IsLookup);
 
     /// <summary>
-    /// The uses that may be memory, those the emitter reads last first, and whether the operand must change places with the other to be one.
-    /// Where the other is a constant, a load and an instruction with an immediate do as well.
+    /// Returns foldable memory-operand slots for <paramref name="o"/> (highest slot first) and whether operands must swap to fold.
+    /// For ordinary integer ALU operations beside a constant, prefer a separate load and an immediate.
     /// </summary>
     static (int Slot, bool Swap)[] Slots(Operation o) {
         var full = o.Kind.Size == 8 && o.Kind != Kind.Bool || o.Kind == Kind.U32;

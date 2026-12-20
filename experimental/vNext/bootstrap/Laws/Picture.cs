@@ -2,9 +2,9 @@ using System.Runtime.InteropServices;
 
 namespace Puck.Laws;
 
-/// <summary>What a program's window shows on the screen, read from outside it. The slice's shape in it is an orange triangle on a dark ground (worlds/slice).</summary>
+/// <summary>Captured client-area pixels of a node window; <c>worlds/slice</c> draws an orange triangle on a dark background.</summary>
 public sealed unsafe partial record Picture(int Width, int Height, uint[] Rgb) {
-    /// <summary>The middle of the shape's pixels, or null when there are none.</summary>
+    /// <summary>Returns the centroid of orange shape pixels, or null if none are found.</summary>
     public (double X, double Y)? Shape {
         get {
             double x = 0, y = 0;
@@ -19,14 +19,15 @@ public sealed unsafe partial record Picture(int Width, int Height, uint[] Rgb) {
         }
     }
 
-    /// <summary>The middle of the pixels the slice draws with its shape at a position: size 0.1, corners (-0.5, -0.5), (0, 0.5), (0.5, -0.5) of it.</summary>
+    /// <summary>Returns the mean of covered pixel centers in pixels, or null if none are covered.
+    /// In normalized device coordinates the vertices are (atX, atY) plus 0.1 times (-0.5, -0.5), (0, 0.5), (0.5, -0.5).</summary>
     public static (double X, double Y)? Drawn(double atX, double atY, int width, int height) {
         double x = 0, y = 0;
         var n = 0;
         int Column(double ndc) => Math.Clamp((int)((ndc + 1) / 2 * width), 0, width);
         int Row(double ndc) => Math.Clamp((int)((ndc + 1) / 2 * height), 0, height);
         for (var row = Row(atY - 0.05); row < Math.Min(Row(atY + 0.05) + 1, height); row++) {
-            // the triangle's width falls from its base at -0.05 to its point at +0.05
+            // Triangle width tapers linearly from base at atY - 0.05 to apex at atY + 0.05.
             var up = (((row + 0.5) / height * 2) - 1 - (atY - 0.05)) / 0.1;
             if (up is < 0 or > 1) {
                 continue;
@@ -41,7 +42,7 @@ public sealed unsafe partial record Picture(int Width, int Height, uint[] Rgb) {
         return n == 0 ? null : (x / n, y / n);
     }
 
-    /// <summary>The client of a window on this desktop, in its own pixels.</summary>
+    /// <summary>Requests per-monitor DPI awareness, flushes DWM and captures client pixels with PrintWindow. Returns null if sizing or capture fails.</summary>
     public static Picture? OfWindow(nint window) {
         _ = SetThreadDpiAwarenessContext(-4);
         _ = DwmFlush();

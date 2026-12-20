@@ -4,23 +4,25 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Writes out loops whose turns are few, and takes two turns at once where a turn is short (loop unrolling, Dongarra and Hinds,
-/// <i>Unrolling Loops in FORTRAN</i>, SP&amp;E 1979). Only a loop that runs to its bound has a known number of turns. Written out, an index
-/// is a constant in every address, and a carry goes from one word to the next in the flag; taken two at once, a loop pays half as
-/// often for counting and for the jump back, which a processor takes once a cycle at most. It comes before the other passes, which
-/// then have constants to work with.
+/// Fully unrolls small fixed-trip loops and unrolls short even-trip loops by a factor of two (Dongarra and Hinds,
+/// <i>Unrolling Loops in FORTRAN</i>, SP&amp;E 1979).
 /// </summary>
+/// <remarks>
+/// This pass requires a loop without a <c>while</c> guard. Full unrolling makes indices constant and can keep carries in flags.
+/// Unrolling by two halves the number of back-edge tests (the Zen 2 model allows one taken branch per cycle).
+/// Running before value numbering exposes constant operands to subsequent passes.
+/// </remarks>
 public sealed class Unroll {
-    /// <summary>The turns that are written out, and the operations they may come to together.</summary>
+    /// <summary>Maximum trip count and total operation cost for full unrolling, with a higher cost limit when the loop contains a table lookup.</summary>
     const int Turns = 12, Written = 96, WithLookup = 384;
-    /// <summary>The operations of a turn that is taken twice, and the turns from which that is worth a second copy.</summary>
+    /// <summary>Maximum per-iteration operation cost and minimum trip count for 2x unrolling.</summary>
     const int Short = 16, Many = 16;
 
     int copies;
 
     public static Function Run(Function f) => Rewrite.All(f.Body).Any(i => i is Loop) ? f with { Body = new Unroll().Of(f.Body, new(StringComparer.Ordinal)) } : f;
 
-    /// <summary>A region with its loops unrolled, the innermost first, over values that stand for those <paramref name="now"/> names.</summary>
+    /// <summary>Returns <paramref name="r"/> with loops unrolled innermost-first, substituting values from <paramref name="now"/>.</summary>
     Region Of(Region r, Dictionary<string, Value> now) {
         var made = new List<Instr>();
         Value Use(Value v) => now.GetValueOrDefault(v.Name, v);
@@ -50,7 +52,7 @@ public sealed class Unroll {
         return r with { Body = made.ToArray() };
     }
 
-    /// <summary>One turn's instructions under names of their own, and the values it gives the next.</summary>
+    /// <summary>Appends one unrolled iteration of <paramref name="l"/> with fresh value names and returns the carried values for the next iteration.</summary>
     Value[] Turn(Loop l, Value index, Value[] given, List<Instr> made) {
         var suffix = $"^{++copies}";
         var now = new Dictionary<string, Value>(StringComparer.Ordinal);
@@ -61,7 +63,7 @@ public sealed class Unroll {
         return [.. ((Next)l.Body.Body[^1]).Values.Select(v => now.GetValueOrDefault(v.Name, v))];
     }
 
-    /// <summary>The loop with half the turns, each two of its own: an index is then carried, and steps by two.</summary>
+    /// <summary>Emits <paramref name="l"/> unrolled 2x with half the trip count, carrying an explicit index incremented by 2 when indexed.</summary>
     void Twice(Loop l, List<Instr> made) {
         var body = new List<Instr>();
         Value Named(string name) => new($"{name}^{++copies}", PType.U32);
@@ -89,10 +91,10 @@ public sealed class Unroll {
         made.Add(new Loop(l.Results.Prepend(Named("turn")).ToArray(), false, l.Bound / 2, l.Inits.Prepend(Constant(0, made)).ToArray(), new Region(ps.Prepend(index).ToArray(), body.ToArray())));
     }
 
-    /// <summary>The operations of a turn, or null where it holds a loop, a call or a buffer, whose cost is not its length.</summary>
+    /// <summary>Returns the operation cost of one iteration, or <see langword="null"/> if it contains a nested loop, call, or stack buffer.</summary>
     static int? Size(Region r) => Rewrite.All(r).Any(i => i is Loop or Call or CallPointer or Stack) ? null : Rewrite.All(r).Sum(i => i switch {
         If => 1,
-        Conversion { Op: ConvertOp.Convert, A.Type.IsInt: true, Result.Type.IsInt: true } or Offset or Indexed => 0,  // a wider word is the same register, and an address an operand
+        Conversion { Op: ConvertOp.Convert, A.Type.IsInt: true, Result.Type.IsInt: true } or Offset or Indexed => 0,  // Assume a free widening and foldable addressing for this estimate.
         _ => (int)Cost.Own(i),
     });
 }

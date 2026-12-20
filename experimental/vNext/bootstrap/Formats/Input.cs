@@ -141,8 +141,8 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
     static void Value(LayoutDescriptor layout, byte[] bytes, string what) {
         try {
             Restore.Check(layout, bytes);
-        } catch (Refusal r) when (r.Code == "LAY10") {
-            throw new Refusal("INP14", $"Invalid value for {what} ({r.Text[..r.Text.IndexOf(". ", StringComparison.Ordinal)]}). Encode the input according to its layout.");
+        } catch (Refusal r) when (r.At is { } at) {
+            throw new Refusal("INP14", $"Invalid value for {what} ({(r.Path is { } path ? $"field `{path}`, " : "")}offset {at.Offset}: {at.Reason}). Encode the input according to its layout.");
         }
     }
 

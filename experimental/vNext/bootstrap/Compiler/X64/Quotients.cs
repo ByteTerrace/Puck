@@ -5,26 +5,29 @@ using Puck.Pir;
 namespace Puck.Compiler.X64;
 
 /// <summary>
-/// Division: a quotient and its rest are one operation, at every width. By a constant it is a multiplication, and where the ranges prove that
-/// the divisor fits a word it is the processor's own, 128 bits by 64. Only a divisor that may need more calls <see cref="Routines"/>.
+/// Computes integer quotient and remainder together at every width.
 /// </summary>
+/// <remarks>
+/// Handles nonzero constants with shifts or reciprocal multiplication. Variable divisors up to one word use hardware division,
+/// and wider variable divisors call <see cref="Routines"/>.
+/// </remarks>
 public sealed partial class Selector {
     static readonly BigInteger WordMost = ulong.MaxValue;
     static readonly Range SignedWord = new(long.MinValue, long.MaxValue);
     static readonly Operand None = Operand.Const(0);
 
-    /// <summary>The divisions made on the way to here, by their operands: the other half of one is there already.</summary>
+    /// <summary>Cached divisions in scope so paired <c>div</c> and <c>rem</c> share one computation.</summary>
     readonly List<(Kind Kind, Operand[] X, Operand[] Y, Operand[] Quotient, Operand[] Over)> divided = [];
-    /// <summary>What makes each value. It is gathered once a division asks for a range.</summary>
+    /// <summary>Defining instructions indexed lazily on the first range query for division.</summary>
     Dictionary<string, Instr>? makers;
 
-    /// <summary>At the end of a region: what was made in it is not there after it.</summary>
+    /// <summary>Discards division and broadcast caches created inside the exited region.</summary>
     void Forget((int Divided, int Spread) known) {
         divided.RemoveRange(known.Divided, divided.Count - known.Divided);
         spread.RemoveRange(known.Spread, spread.Count - known.Spread);
     }
 
-    /// <summary>A quotient or a rest, lane by lane; the lanes of four words together are taken out of their register first.</summary>
+    /// <summary>Returns quotient or remainder operands for <paramref name="b"/>, scalarizing packed vectors lane by lane.</summary>
     Operand[] Divide(Binary b) {
         var (kind, parts) = (b.Result.Type.Kind, Parts(b.Result.Type.Kind));
         var (p, q) = (Of(b.A), Of(b.B));
@@ -39,7 +42,7 @@ public sealed partial class Selector {
         return b.Op == Arith.Div ? divided[at].Quotient : divided[at].Over;
     }
 
-    /// <summary>A range that holds a value, from what makes it as far as a few steps tell.</summary>
+    /// <summary>Infers a range for <paramref name="v"/> by following definitions up to <paramref name="steps"/> levels deep.</summary>
     Range Bound(Value v, int steps = 8) {
         var all = Range.Of(v.Type);
         if (constants.ContainsKey(v.Name) || steps == 0 || v.Type.IsVector) {
@@ -77,7 +80,7 @@ public sealed partial class Selector {
         if (!y.IsConstant && by.Low == by.High) {
             y = Operand.Const((ulong)(long)(by.Low > long.MaxValue ? by.Low - (BigInteger.One << 64) : by.Low));
         }
-        // A constant zero stands only where nothing comes, and the processor says so if that is wrong.
+        // Constant zero occurs only on dead paths; hardware div traps if ever reached.
         if (y is { IsConstant: true, Constant: not 0 }) {
             var q = Operand.Reg(made.New(kind));
             Add(new Operation(Code.Arith, [q.Register], [x, y]) { Arith = Arith.Div, Kind = kind });
@@ -105,7 +108,7 @@ public sealed partial class Selector {
             }
             quotient = Turned(quotient, turned, most / c);
             if (c <= (signed ? long.MaxValue : WordMost)) {
-                // The rest fits a word, so the low words alone give it.
+                // Remainder fits in 64 bits, so only the low words are needed.
                 var low = wide.Word(Arith.Sub, Kind.U64, x[0], wide.Word(Arith.Mul, Kind.U64, quotient[0], Operand.Const((ulong)(long)(by.Low > long.MaxValue ? by.Low - (BigInteger.One << 64) : by.Low))));
                 rest = [low, of.Low >= 0 ? None : wide.Word(Arith.Shr, Kind.I64, low, Operand.Const(63))];
             } else {
@@ -131,7 +134,7 @@ public sealed partial class Selector {
 
     Operand Sign(Operand quotient, Range of, Range by) => Range.Arith(Arith.Div, of, by).Low >= 0 ? None : wide.Word(Arith.Shr, Kind.I64, quotient, Operand.Const(63));
 
-    /// <summary>A number without its sign, and the sign spread over a word: zero where there is none.</summary>
+    /// <summary>Returns the unsigned magnitude of <paramref name="x"/> and a word-wide sign mask (0 if nonnegative).</summary>
     (Operand[] Magnitude, Operand Sign) Magnitude(Operand[] x, Range of) {
         if (of.Low >= 0) {
             return (of.High <= WordMost ? [x[0], None] : x, None);
@@ -140,7 +143,7 @@ public sealed partial class Selector {
         return (Turned(x, sign, Most(of), true), sign);
     }
 
-    /// <summary>A magnitude of at most <paramref name="most"/> with a sign, or the other way round: (x ^ sign) - sign.</summary>
+    /// <summary>Applies or strips two's-complement sign mask <paramref name="sign"/> via <c>(x ^ sign) - sign</c> for values up to <paramref name="most"/>.</summary>
     Operand[] Turned(Operand[] x, Operand sign, BigInteger most, bool magnitude = false) {
         if (sign == None) {
             return x;
@@ -154,8 +157,8 @@ public sealed partial class Selector {
     }
 
     /// <summary>
-    /// x / c for an x of at most <paramref name="most"/>, by the reciprocal in 128 bits (Granlund and Montgomery, "Division by Invariant Integers
-    /// using Multiplication", 1994): m = ⌈2^(128 + s) / c⌉ serves while its excess, times x, stays below 2^(128 + s).
+    /// Computes floor(x/c) for unsigned x ≤ most. For scale = 2^(128+s), m = ⌈scale/c⌉ gives floor(x*m/scale) = floor(x/c)
+    /// if (m*c − scale)*most &lt; scale (Granlund and Montgomery, <i>Division by Invariant Integers using Multiplication</i>, 1994).
     /// </summary>
     Operand[] ByConstant(Operand[] x, BigInteger most, BigInteger c) {
         if (c > most) {
@@ -180,7 +183,7 @@ public sealed partial class Selector {
         if (c.IsEven) {
             return ByConstant(Right(x, 1), most >> 1, c >> 1);
         }
-        // m has one bit more, which counts x itself: the mean of x and the rest's product cannot overflow.
+        // 129-bit multiplier: the implicit top bit contributes `x`, and the overflow-free mean `(x - p)/2 + p` avoids carry out.
         var shift = (int)c.GetBitLength();
         var product = High(x, (UInt128)(((BigInteger.One << (128 + shift)) + c - 1) / c - (BigInteger.One << 128)));
         var mean = wide.Arithmetic(Arith.Add, Mode.Wrap, Kind.U128, Right(wide.Arithmetic(Arith.Sub, Mode.Wrap, Kind.U128, x, product), 1), product);
@@ -189,7 +192,7 @@ public sealed partial class Selector {
 
     Operand[] Right(Operand[] x, int n) => x[1] == None ? [n < 64 ? wide.Word(Arith.Shr, Kind.U64, x[0], Operand.Const((ulong)n)) : None, None] : wide.Arithmetic(Arith.Shr, Mode.Proved, Kind.U128, x, [Operand.Const((ulong)n), None]);
 
-    /// <summary>The upper 128 bits of x × m, whose four parts are added so that no sum overflows.</summary>
+    /// <summary>Returns the upper 128 bits of <c>x × m</c>, accumulating partial products without overflow.</summary>
     Operand[] High(Operand[] x, UInt128 m) {
         var by = WideSelector.Constant(m);
         Operand[] Product(Operand a, Operand b) => wide.Arithmetic(Arith.Mul, Mode.Proved, Kind.U128, [a, None], [b, None]);
@@ -202,9 +205,12 @@ public sealed partial class Selector {
 
 public sealed partial class Emitter {
     /// <summary>
-    /// A quotient and its rest, those that something reads: a word by a word, or 128 bits by a word. The processor faults where the quotient of
-    /// the latter needs more than a word, so then the upper word is divided first. The proofs rule out a zero divisor and MIN / -1 (PIR13).
+    /// Emits 32- or 64-bit hardware division, including 128-by-64, and writes back only the requested results.
     /// </summary>
+    /// <remarks>
+    /// Splits 128-by-64 division into two steps when the high word is &gt;= the divisor so <c>div</c> cannot fault.
+    /// Prior proofs exclude zero divisors and <c>MIN / -1</c> (PIR13).
+    /// </remarks>
     void Quotient(Operation o) {
         var by = Read(o.Uses[^1], R10);
         Into(Rax, o.Uses[0]);
@@ -235,7 +241,7 @@ public sealed partial class Emitter {
                     a.Move(Rax, Rdx);
                     a.Zero(Rdx);
                     a.Divide(by, false, Zen2.WholeQuotient);
-                    a.Arith(Alu.Xor, Rax, R11);  // the upper word is done and goes to r11, and the lower comes back
+                    a.Arith(Alu.Xor, Rax, R11);  // Swap high quotient into r11 and restore low dividend into rax.
                     a.Arith(Alu.Xor, R11, Rax);
                     a.Arith(Alu.Xor, Rax, R11);
                     a.Divide(by, false, Zen2.LongQuotient);

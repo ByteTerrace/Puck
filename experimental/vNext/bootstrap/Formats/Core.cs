@@ -17,6 +17,10 @@ public sealed class Refusal(string code, string message) : Exception($"{code}: {
     public string? Path { get; init; }
     /// <summary>Gets the missing key at <see cref="Path"/>, or <see langword="null"/>.</summary>
     public string? Key { get; init; }
+    /// <summary>The byte offset of an invalid value and the reason, for callers that report it in their own message.</summary>
+    public (int Offset, string Reason)? At { get; init; }
+    /// <summary>The HTTP methods that the requested path accepts, if the request used another one.</summary>
+    public Seq<string>? Allowed { get; init; }
 }
 
 /// <summary>Represents a 32-byte SHA-256 content digest, compared by value and formatted as 64 lowercase hex digits.</summary>

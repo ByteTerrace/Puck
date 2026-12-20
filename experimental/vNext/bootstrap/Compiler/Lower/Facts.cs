@@ -5,29 +5,31 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// What the branches around a place say of the numbers there: a comparison they decide is not made again. Each fact is that one number and a gap
-/// are at most another, and a comparison holds where a way through the facts leads from its one side to the other (Bodik, Gupta and Sarkar,
-/// <i>ABCD: Eliminating Array Bounds Checks on Demand</i>, PLDI 2000). Numbers are what they are, not modulo 2^64: no sum that may wrap is a fact.
+/// Tracks difference constraints and range facts established by enclosing branches and monotonic loops to fold redundant comparisons.
 /// </summary>
+/// <remarks>
+/// Each fact encodes <c>low + gap &lt;= high</c> over mathematical integers (Bodik, Gupta, and Sarkar,
+/// <i>ABCD: Eliminating Array Bounds Checks on Demand</i>, PLDI 2000). Only non-wrapping sums give affine equalities. A wrapped sum may still give a one-sided bound.
+/// </remarks>
 public sealed partial class Values {
-    /// <summary>A number: a value's, and a constant more. The constants have no value.</summary>
+    /// <summary>An affine term representing <c>Of + Plus</c>, or a constant when <see cref="Of"/> is empty.</summary>
     readonly record struct Term(string Of, BigInteger Plus);
 
-    /// <summary>How many facts a way may take.</summary>
+    /// <summary>Search depth from the lower term. The upper term expands separately to at most this many terms.</summary>
     const int Ways = 12;
-    /// <summary>How many steps a question about a loop's next value may take. Each choice before it is asked both ways, so many in a row would take for ever; past this nothing is known.</summary>
+    /// <summary>Maximum recursion steps when analyzing a loop's next-iteration expression across branches; exceeding this yields no fact.</summary>
     const int Steps = 500;
 
-    /// <summary>What the branches around this place say: a value and the gap are at most the other.</summary>
+    /// <summary>Active branch constraints of the form <c>Low + Gap &lt;= High</c>.</summary>
     readonly List<(string Low, string High, BigInteger Gap)> facts = [];
     readonly Dictionary<string, Instr> tests = new(StringComparer.Ordinal);
-    /// <summary>What a value never exceeds, wherever it is, and what it is the sum of.</summary>
+    /// <summary>Global upper bounds for values. The separate sums table records exact affine offsets.</summary>
     readonly Dictionary<string, Term> tops = new(StringComparer.Ordinal);
     readonly Dictionary<string, Term> sums = new(StringComparer.Ordinal);
 
     Term TermOf(Value v) => Constant(v) is { } c ? new("", c) : new(Class(v), 0);
 
-    /// <summary>Remembers what an instruction says of its result.</summary>
+    /// <summary>Records the comparison, boolean connective, or non-wrapping affine relation defined by <paramref name="i"/>.</summary>
     void Describe(Instr i) {
         switch (i) {
             case Compare { A.Type: var t } c when Word(t):
@@ -95,7 +97,7 @@ public sealed partial class Values {
         };
     }
 
-    /// <summary>Whether the facts say that one number and a gap are at most another. Numbers without a sign are at least zero.</summary>
+    /// <summary>Returns whether active facts imply <c>from + gap &lt;= to</c>; when <paramref name="plain"/> is true, unsigned values are also bounded below by zero.</summary>
     bool Reaches(Term from, Term to, BigInteger gap, bool plain) {
         var ends = new List<(string Of, BigInteger Less)> { (to.Of, gap - to.Plus) };
         while (sums.TryGetValue(ends[^1].Of, out var sum) && ends.Count < Ways) {
@@ -107,7 +109,7 @@ public sealed partial class Values {
         var (seen, found) = (new Dictionary<string, BigInteger>(StringComparer.Ordinal), new Dictionary<string, BigInteger>(StringComparer.Ordinal));
         return Go(from.Of, -from.Plus, Ways);
 
-        // The first number is at most this one less so much.
+        // The whole term `from.Of + from.Plus` is at most `at - less`.
         bool Go(string at, BigInteger less, int left) {
             if (!On(at, less, left)) {
                 return false;
@@ -147,8 +149,8 @@ public sealed partial class Values {
     // ---- loops
 
     /// <summary>
-    /// Learns what holds in each turn of a loop: a value that only falls is at most what it began as, and one that only rises at least that;
-    /// and what the loop asks of a next value before it goes on holds of the value, if it held of the first.
+    /// Infers loop-invariant bounds for carried values: monotonically decreasing values never exceed their initial value,
+    /// monotonically increasing values stay at or above it, and inductive <c>while</c> guards hold on entry if true initially.
     /// </summary>
     void Turning(Loop l, Value[] inits) {
         var given = new Dictionary<string, Instr>(StringComparer.Ordinal);
@@ -197,7 +199,7 @@ public sealed partial class Values {
         bool Stops() => next.While is { } w && (Number(w) ?? (given.GetValueOrDefault(In(w).Name) is { } test
             && Exits.Folded(test, v => Number(v) is { } n ? [n] : null) is [[var whole]] ? whole : null)) is { IsZero: true };
 
-        // What one arm of a choice in the loop says, with its values for the choice's.
+        // Evaluate `says` with `x`'s result values bound to `r`'s yielded values.
         T Along<T>(If x, Region r, Func<T> says) {
             foreach (var (result, v) in x.Results.Zip(r.Body[^1].Uses)) {
                 arm[result.Name] = v;
@@ -209,7 +211,8 @@ public sealed partial class Values {
             return said;
         }
 
-        // What every way that goes on has asked of the next value, or of the next index: with no limit where no way goes on.
+        // Find a comparison on the next `value` (or `index + 1` for null) required to continue on every path.
+        // A null `Limit` marks a path that exits immediately and imposes no constraint.
         (Cmp Op, Value? Limit)? Asked(Value goes, Value? value) {
             if (left-- <= 0) {
                 return null;
@@ -230,20 +233,20 @@ public sealed partial class Values {
             }
         }
 
-        // By how much at least a value is below the parameter, or above it, on each way that goes on: null where nothing says so.
+        // Return a lower bound on the per-iteration delta from `p` (toward `up`), or null if unknown.
         BigInteger? By(Value value, Value p, bool up) {
             if (left-- <= 0) {
                 return null;
             }
             if (Stops()) {
-                return uint.MaxValue;  // what ends the loop is no next value, whatever it is
+                return uint.MaxValue;  // An exiting path never carries a value into the next iteration.
             }
             value = In(value);
             if (value == p) {
                 return 0;
             }
             switch (given.GetValueOrDefault(value.Name)) {
-                // A sum that wraps is below what it would be.
+                // Adding a nonnegative constant that wraps can only produce a result <= the mathematical sum.
                 case Binary { Op: Arith.Add } b when (b.Mode == Mode.Proved || !up && b.Mode == Mode.Wrap) && Number(b.B) is { Sign: >= 0 } by:
                     return By(b.A, p, up) + (up ? by : -by);
                 case Binary { Op: Arith.Sub, Mode: Mode.Proved } b when Number(b.B) is { Sign: >= 0 } by:

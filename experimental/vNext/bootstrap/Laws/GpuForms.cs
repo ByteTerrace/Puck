@@ -5,15 +5,15 @@ using Puck.SpirV;
 
 namespace Puck.Laws;
 
-// Every form an instruction of the GPU subset has: each operation, mode, scalar kind, number of lanes and broadcast that both the verifier
-// and the back end take, found by asking them. One form is one program of GpuPrograms's shape, so the same laws judge it.
+// Enumerate arithmetic, conversion, comparison, select, clamp and vector templates for 1..=4 lanes.
+// GpuValueLaws checks those accepted by Verifier and SpirV.Backend. Control flow and calls use GpuPrograms.
 public static class GpuForms {
-    // A form by its name, and the line of PIR that is it: %r = ... over the operands it names.
+    // One instruction form and its PIR template (%r = ...) over named operands.
     sealed record Form(string Name, PType Result, string Line, (string Name, PType Type, string How)[] Operands);
 
     static readonly Kind[] Scalars = [.. Enum.GetValues<Kind>().Where(k => k != Kind.Ptr)];
     static string Word(Enum e) => e.ToString().ToLowerInvariant();
-    // The operand types an operation on this many lanes may have: both whole, or either a scalar.
+    // Valid operand shapes for lanes: vector-vector, vector-scalar, and scalar-vector (scalar-scalar for lanes == 1).
     static IEnumerable<(PType A, PType B)> Shapes(Kind k, int lanes) =>
         lanes == 1 ? [(PType.Of(k), PType.Of(k))] : [(PType.Vec(k, lanes), PType.Vec(k, lanes)), (PType.Vec(k, lanes), PType.Of(k)), (PType.Of(k), PType.Vec(k, lanes))];
 
@@ -25,7 +25,7 @@ public static class GpuForms {
                     foreach (var mode in Enum.GetValues<Mode>()) {
                         foreach (var (a, b) in Shapes(k, lanes)) {
                             var word = Word(op) + (mode == Mode.Proved ? "" : "." + Word(mode));
-                            // A plain sum's operands are small enough to be exact, and a least value's twin is kept away.
+                            // Limit proved operands to 15 bits, except the u32 minuend, which must be at least 32768.
                             var small = mode == Mode.Proved && op is Arith.Add or Arith.Sub or Arith.Mul && k is Kind.I32 or Kind.U32;
                             string[] ways = op is Arith.Shl or Arith.Shr ? ["0", "1", "31"] : op is Arith.Div or Arith.Rem && t.IsInt ? t.IsSigned ? ["3", "-2", "2147483647", "-2147483648"] : ["1", "3", "65536", "4294967295"] : [""];
                             foreach (var way in ways) {
@@ -60,7 +60,7 @@ public static class GpuForms {
         }
     }
 
-    // The form as a program: its operands from the parameters, and its result in the lanes of its kind.
+    // Wraps a single instruction form into a @p{number} function matching GpuPrograms's signature.
     static string Program(Form f, int number) {
         var sb = new StringBuilder($"\nfn @p{number}({GpuPrograms.Parameters}) -> {GpuPrograms.Results} effect gpu {{\n");
         var next = 0;
@@ -71,7 +71,7 @@ public static class GpuForms {
         foreach (var ((name, type, how), place) in f.Operands.Select((o, i) => (o, i))) {
             var e = type.Element;
             if (how.Length > 0 && (char.IsDigit(how[0]) || how[0] == '-')) {
-                // A vector's lanes are told apart where they can be.
+                // Vary constant vector lanes when distinct test values make sense.
                 var others = how[0] == '-' ? new[] { how, "-3", "-65536", "-7" } : how == "0" ? ["0", "5", "16", "30"] : how == "31" ? ["31", "8", "0", "1"] : [how, "7", "2", "10"];
                 sb.Append($"  %{name} = const {type} {(type.IsVector ? $"({string.Join(", ", others.Take(type.Lanes))})" : how)}\n");
                 continue;
@@ -102,7 +102,7 @@ public static class GpuForms {
         sb.Append($"  return {words}, {integers}, {reals}\n");
         return sb.Append("}\n").ToString();
     }
-    // The forms that stand, as programs numbered from 0, and how many the verifier takes for gpu code that the back end refuses.
+    // Accepted forms numbered from 0, plus forms Verifier allows as gpu effect but SpirV.Backend rejects with PIR11.
     public static (IReadOnlyList<(int Number, string Text)> Programs, IReadOnlyList<string> Names, IReadOnlyList<string> Refused) Standing { get; } = Find();
 
     static (IReadOnlyList<(int, string)>, IReadOnlyList<string>, IReadOnlyList<string>) Find() {
@@ -110,13 +110,13 @@ public static class GpuForms {
         foreach (var f in All()) {
             string text;
             try {
-                // The line itself, over parameters of its own types: what the verifier says of it as gpu code.
+                // Verify the standalone instruction as gpu-effect PIR.
                 var only = $"module form\nfn @f({string.Join(", ", f.Operands.Select(o => $"%{o.Name}0: {o.Type}"))}) -> ({f.Result}) effect gpu {{\n" +
                     string.Concat(f.Operands.Select(o => char.IsDigit(o.How.FirstOrDefault()) || o.How.StartsWith('-') ? $"  %{o.Name} = const {o.Type} {(o.Type.IsVector ? $"({string.Join(", ", Enumerable.Repeat(o.How, o.Type.Lanes))})" : o.How)}\n"
                         : $"  %c{o.Name} = const bool true\n  %{o.Name} = select %c{o.Name}, %{o.Name}0, %{o.Name}0\n")) + $"  %r = {f.Line}\n  return %r\n}}\n";
                 Verifier.Verify(Parser.Parse(only));
             } catch (Refusal) {
-                continue;  // not an instruction of the subset
+                continue;  // not accepted in the GPU subset
             }
             try {
                 text = Program(f, programs.Count);
