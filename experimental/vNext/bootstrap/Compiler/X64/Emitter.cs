@@ -1228,6 +1228,16 @@ public sealed partial class Emitter {
                     });
                 }
                 break;
+            case Arith.Mul when x == Operand.Const(1UL << (bits - 1)) || y == Operand.Const(1UL << (bits - 1)):
+                // Half a stored value: add one to the floor only for an odd tie.
+                // Form the bias after shifting so even MAX cannot overflow.
+                Into(Rax, x == Operand.Const(1UL << (bits - 1)) ? y : x);
+                a.Move(R10, Rax);
+                a.And32(R10, 1);
+                a.Shifted(Shift.ArithmeticRight, Rax, 1);
+                a.Arith(Alu.And, R10, Rax);
+                a.Arith(Alu.Add, Rax, R10);
+                break;
             case Arith.Mul when narrow || o.Fits == Operation.FixedFit.Product: {
                 var d = Target(o.Defines[0], Rax);
                 if (!y.IsConstant || !ByConstant(o, d, x, y.Constant, true)) {
@@ -1271,7 +1281,7 @@ public sealed partial class Emitter {
                 break;
             }
             default:
-                FixedDivide(x, y, narrow, unit, bits);
+                FixedDivide(x, y, narrow, unit, bits, o.Fits == Operation.FixedFit.PositiveDivisor);
                 break;
         }
         Write(o.Defines[0], Rax);
@@ -1291,14 +1301,14 @@ public sealed partial class Emitter {
     /// RNE(x × scale / y) by magnitudes: an unsigned 128 by 64 division whose quotient is known to fit, rounded by
     /// comparing twice the remainder with the divisor, then given its sign.
     /// </summary>
-    void FixedDivide(Operand x, Operand y, bool narrow, bool unit, int bits) {
+    void FixedDivide(Operand x, Operand y, bool narrow, bool unit, int bits, bool positive) {
         Into(R11, y);
         Into(Rax, x);
         a.Move(R10, Rax);
-        a.Arith(Alu.Xor, R10, R11);
+        if (!positive) a.Arith(Alu.Xor, R10, R11);
         a.Shifted(Shift.ArithmeticRight, R10, 63);     // r10 = the quotient's sign, spread
         Magnitude(Rax);
-        Magnitude(R11);
+        if (!positive) Magnitude(R11);
         var (over, done) = (a.NewLabel(), a.NewLabel());
         if (narrow) {
             a.Shifted(Shift.Left, Rax, 16);
