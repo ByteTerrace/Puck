@@ -47,13 +47,13 @@ every(x: u64) { spread2(x = gather2(x = x)) == x & fermat(k = 0) }
 
 /// Spreads the low 21 bits of `x` into bits 0, 3, ..., 60 of a `u64`, discarding upper bits.
 export fn spread3(x: u32) -> u64 {
-  // Move the top 5 of the 21 bits into position for the first 16-bit spread step.
-  var v = u64(x & 0xFFFF) | ((u64(x) << 32) & 0x1F000000000000)
-  for i in 1..5 {
+  // Block n moves to 3 * n, for blocks of 16 bits down to 1. Bits above 21 are shifted out, the last mask drops bit 21.
+  var v = u64(x)
+  for i in 0..5 {
     let k = 4 - i
     v = (v | (v << u64(2 << k))) & triad(k = k)
   }
-  return v
+  return v & (triad(k = 0) >> 3)
 }
 
 example {

@@ -97,10 +97,10 @@ Presents.pin                    36.6                36.6
 Presents.publish                8.6                 16.3
 Presents.room                   2.6                 2.6
 Presents.unpin                  6.0                 6.0
-Primes.factor                   51009680.6          51084946.6
-Primes.is_prime                 4372.9              4488.9
-Primes.next_prime               3406156.9           3498678.3
-Primes.nth                      17965540.9          18481501.7
+Primes.factor                   50792378.0          50999067.4
+Primes.is_prime                 4410.6              4515.1
+Primes.next_prime               3397332.6           3481428.9
+Primes.nth                      18054907.1          18492029.1
 Rates.step                      8.3                 16.6
 Rates.step2                     13.7                30.0
 Rates.step3                     20.0                44.3
