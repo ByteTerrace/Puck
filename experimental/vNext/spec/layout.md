@@ -107,7 +107,8 @@ A world's arena holds values and handles only, sized to a multiple of 4096 bytes
 
 Padding, gaps, free slots and unused occupancy bits are zero at tick boundaries. Derive migrations (`plan.md` §6)
 by matching each new instance and field to its old key, directly or through `was`.
-- Copy unchanged values even when moved. Additions keep defaults and seed streams. Record each dropped block or
+- Copy unchanged values even when moved. Additions keep defaults and seed streams. What a save gets for a field that it
+  does not have is the default of the text that it meets first. Record each dropped block or
   field path once in `Derive.Result.Dropped`. Removed fields must retire all keys (`LAY07`) except in `_world`.
 - Carry a range into any containing range. Narrowing requires an authored migration (`LAY08`).
 - Widen integers through 128 bits, preserving signedness or going unsigned to wider signed. Sign-extend `fixed32`

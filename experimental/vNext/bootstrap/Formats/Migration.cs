@@ -492,6 +492,7 @@ public static class Derive {
                 }
                 var (to, bare) = (heir!, heir!.Bare.Contains(v.Key));
                 if (v.Of is not null && to.Of is null) {
+                    // Under the same name a save could not tell the value that went from one that the name is given again later.
                     Said(to.Key != v.Key, to, $"{v.Key}!", $"'{Join(path, v.Key)}' holds nothing now, and the world that runs may hold a value in it; give it a new name, which says that the value goes: 'from {v.Key}()'");
                     Said(bare, to, $"{v.Key}()", $"'{Join(path, to.Key)}' holds nothing, and '{v.Key}' held {v.Of}; write 'from {v.Key}()' where that may go");
                 }
