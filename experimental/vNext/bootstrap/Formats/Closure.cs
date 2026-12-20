@@ -1,10 +1,11 @@
 namespace Puck.Formats;
 
 /// <summary>
-/// A release's closure (spec/release.md §1): every product a listed plan names, transitively: the images of its code
-/// table, the layout descriptors of its blocks, seats, ports and exports, its frame programs, and what each frame program
-/// names (shaders). A stub names nothing.
+/// Computes the transitive set of content digests referenced by a collection of plans.
 /// </summary>
+/// <remarks>
+/// Collects code images, layout descriptors (blocks, seats, ports, exports), frame programs, and the shader digests named inside each frame program.
+/// </remarks>
 public static class Closure {
     public static IReadOnlyList<Digest> Of(IEnumerable<Plan> plans, Func<Digest, byte[]> product) {
         var names = new SortedSet<Digest>(Comparer<Digest>.Create((a, b) => string.CompareOrdinal(a.ToString(), b.ToString())));

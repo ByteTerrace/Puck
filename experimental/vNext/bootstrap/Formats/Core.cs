@@ -5,19 +5,21 @@ using System.Text;
 namespace Puck.Formats;
 
 /// <summary>
-/// A refusal: bytes or a request a spec rule rejects. <see cref="Code"/> is the rule's code (spec/README.md,
-/// "Refusals"); the message states the problem and its fix.
+/// Represents a refusal of bytes or a request that fails a format or specification rule.
 /// </summary>
+/// <remarks>
+/// <see cref="Code"/> identifies the violated rule; <see cref="Text"/> states the failure and next action.
+/// </remarks>
 public sealed class Refusal(string code, string message) : Exception($"{code}: {message}") {
     public string Code { get; } = code;
     public string Text { get; } = message;
-    /// <summary>What the rule was applied to, as data for a tool's fix: an <c>instance/field</c> path, where there is one.</summary>
+    /// <summary>Gets the target path for a tool fix (for example <c>instance/field</c>), or <see langword="null"/>.</summary>
     public string? Path { get; init; }
-    /// <summary>The key the rule misses there, where there is one.</summary>
+    /// <summary>Gets the missing key at <see cref="Path"/>, or <see langword="null"/>.</summary>
     public string? Key { get; init; }
 }
 
-/// <summary>A SHA-256 digest: 32 bytes, compared by value, printed as 64 lowercase hex digits.</summary>
+/// <summary>Represents a 32-byte SHA-256 content digest, compared by value and formatted as 64 lowercase hex digits.</summary>
 public readonly struct Digest : IEquatable<Digest>, IComparable<Digest> {
     public const int Size = 32;
     readonly byte[]? bytes;
@@ -35,10 +37,10 @@ public readonly struct Digest : IEquatable<Digest>, IComparable<Digest> {
 
     public static Digest Of(ReadOnlySpan<byte> data) => new(SHA256.HashData(data));
 
-    /// <summary>Parses 64 lowercase hex digits; anything else is refused with <paramref name="code"/>.</summary>
+    /// <summary>Parses 64 lowercase hex digits into a <see cref="Digest"/>, throwing <see cref="Refusal"/> with <paramref name="code"/> otherwise.</summary>
     public static Digest Parse(string hex, string code, string what) {
         if (hex.Length != 2 * Size || !Hex.IsLower(hex)) {
-            throw new Refusal(code, $"{what} '{Clip(hex)}' is not 64 lowercase hex digits; write the SHA-256 as 64 characters 0-9a-f");
+            throw new Refusal(code, $"Expected 64 lowercase hex digits for {what}, found '{Clip(hex)}'. Provide a lowercase SHA-256 digest (0-9, a-f).");
         }
         return new Digest(Convert.FromHexString(hex));
     }
@@ -54,10 +56,12 @@ public readonly struct Digest : IEquatable<Digest>, IComparable<Digest> {
 }
 
 /// <summary>
-/// What XXH3 gives for some bytes: 16 bytes in canonical order, compared by value, printed as 32 lowercase hex digits. It says whether two
-/// machines of ours hold the same bytes, and it is no <see cref="Digest"/>: whoever chooses the bytes can make two with one fingerprint, so
-/// nothing is named, fetched or signed by one.
+/// Represents a 16-byte XXH3-128 fingerprint in big-endian canonical order, formatted as 32 lowercase hex digits.
 /// </summary>
+/// <remarks>
+/// Used only to compare bytes between cooperating machines. It is not collision-resistant and must not replace
+/// <see cref="Digest"/> for naming, fetching, or signing.
+/// </remarks>
 public readonly record struct Fingerprint(ulong High, ulong Low) {
     public const int Size = 16;
 
@@ -87,7 +91,7 @@ public static class Hex {
     }
 }
 
-/// <summary>Hashing as the spec writes it: SHA-256 over concatenated fields, each domain tag ASCII then one zero byte.</summary>
+/// <summary>Computes domain-separated SHA-256 digests with an ASCII tag terminated by one zero byte.</summary>
 public static class Hash {
     public static byte[] Tag(string domain) {
         var bytes = new byte[domain.Length + 1];
@@ -95,7 +99,7 @@ public static class Hash {
         return bytes;
     }
 
-    /// <summary>SHA-256 of <c>tag(domain) ‖ body</c>.</summary>
+    /// <summary>Returns the SHA-256 digest of <c>tag(domain) ‖ body</c>.</summary>
     public static Digest Tagged(string domain, ReadOnlySpan<byte> body) {
         var w = new ByteWriter();
         w.Bytes(Tag(domain));
@@ -104,7 +108,7 @@ public static class Hash {
     }
 }
 
-/// <summary>Little-endian writer for the spec's binary formats.</summary>
+/// <summary>Writes binary format fields in little-endian byte order.</summary>
 public sealed class ByteWriter {
     readonly List<byte> buffer = [];
     public int Length => buffer.Count;
@@ -123,7 +127,7 @@ public sealed class ByteWriter {
     public ByteWriter Bytes(ReadOnlySpan<byte> b) { buffer.AddRange(b); return this; }
     public ByteWriter Ascii(string s) => Bytes(Encoding.ASCII.GetBytes(s));
 
-    /// <summary>A string as the binary formats hold it: u16 byte length, then UTF-8, no terminator.</summary>
+    /// <summary>Writes a UTF-8 string prefixed by its <c>u16</c> byte length, with no null terminator.</summary>
     public ByteWriter Str(string s) {
         var b = Encoding.UTF8.GetBytes(s);
         U16(b.Length);
@@ -133,7 +137,7 @@ public sealed class ByteWriter {
     public ByteWriter AlignTo(int alignment) => Zeros(Pad(buffer.Count, alignment));
     public static int Pad(int at, int alignment) => (alignment - at % alignment) % alignment;
 
-    /// <summary>Overwrites four bytes already written (a size or offset known only later).</summary>
+    /// <summary>Overwrites a previously written 4-byte little-endian <see cref="uint"/> at byte offset <paramref name="at"/>.</summary>
     public void PatchU32(int at, uint v) {
         Span<byte> b = stackalloc byte[4];
         BinaryPrimitives.WriteUInt32LittleEndian(b, v);
@@ -146,8 +150,7 @@ public sealed class ByteWriter {
 }
 
 /// <summary>
-/// Little-endian reader. Every read past the end is refused with the format's truncation code; every check a
-/// format makes (reserved zero, sorted, in range) is refused with its own code through <see cref="Require"/>.
+/// Reads binary format fields in little-endian byte order and throws <see cref="Refusal"/> on truncation or invalid bytes.
 /// </summary>
 public ref struct ByteReader(ReadOnlySpan<byte> data, string truncatedCode, string format) {
     readonly ReadOnlySpan<byte> data = data;
@@ -158,7 +161,7 @@ public ref struct ByteReader(ReadOnlySpan<byte> data, string truncatedCode, stri
 
     ReadOnlySpan<byte> Take(int n, string what) {
         if (n < 0 || n > data.Length - Position) {
-            throw new Refusal(truncatedCode, $"{format} ends inside {what} at byte {Position} of {data.Length}; the bytes are truncated or a count is wrong: rewrite them with the format's writer");
+            throw new Refusal(truncatedCode, $"Cannot read {what} in {format} at byte {Position} of {data.Length}: byte count {n} is negative or exceeds the remaining bytes. Rewrite the data with the format writer.");
         }
         var s = data.Slice(Position, n);
         Position += n;
@@ -176,22 +179,22 @@ public ref struct ByteReader(ReadOnlySpan<byte> data, string truncatedCode, stri
     public Fingerprint F(string what) => Fingerprint.Read(Take(Fingerprint.Size, what));
     public ReadOnlySpan<byte> Bytes(int n, string what) => Take(n, what);
 
-    /// <summary>Reads a u16-length UTF-8 string; invalid UTF-8 is refused with <paramref name="code"/>.</summary>
+    /// <summary>Reads a <c>u16</c>-length UTF-8 string, refusing invalid UTF-8 with <paramref name="code"/>.</summary>
     public string Str(string what, string code) {
         var n = U16(what);
         var b = Take(n, what);
         try {
             return new UTF8Encoding(false, true).GetString(b);
         } catch (DecoderFallbackException) {
-            throw new Refusal(code, $"{what} is not valid UTF-8; write names as UTF-8");
+            throw new Refusal(code, $"Field {what} is not valid UTF-8. Encode it as UTF-8.");
         }
     }
 
-    /// <summary>Requires <paramref name="n"/> zero bytes (padding or reserved).</summary>
+    /// <summary>Reads <paramref name="n"/> bytes and refuses any non-zero byte with <paramref name="code"/>.</summary>
     public void Zeros(int n, string what, string code) {
         var s = Take(n, what);
         if (s.IndexOfAnyExcept((byte)0) >= 0) {
-            throw new Refusal(code, $"{what} at byte {Position - n} must be zero; reserved and padding bytes are always zero, so write zeros there");
+            throw new Refusal(code, $"Reserved or padding field {what} at byte {Position - n} contains non-zero bytes. Set all {n} {(n == 1 ? "byte" : "bytes")} to zero.");
         }
     }
 
@@ -199,7 +202,7 @@ public ref struct ByteReader(ReadOnlySpan<byte> data, string truncatedCode, stri
 
     public readonly void End(string code) {
         if (Position != data.Length) {
-            throw new Refusal(code, $"{format} has {data.Length - Position} bytes after its end at byte {Position}; nothing may follow the last table, so remove them");
+            throw new Refusal(code, $"Unexpected trailing data in {format}: {data.Length - Position} {(data.Length - Position == 1 ? "byte remains" : "bytes remain")} after byte {Position}. Remove the trailing {(data.Length - Position == 1 ? "byte" : "bytes")}.");
         }
     }
 }

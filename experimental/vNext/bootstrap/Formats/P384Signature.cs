@@ -3,18 +3,18 @@ using System.Security.Cryptography;
 
 namespace Puck.Formats;
 
-/// <summary>SEC1 uncompressed points and IEEE P1363 signatures, spec/release.md.</summary>
+/// <summary>Validates and normalizes SEC1 uncompressed P-384 public keys and IEEE P1363 signatures.</summary>
 public static class P384Signature {
     public const string Scheme = "ecdsa-p384-sha384";
     public const int ScalarSize = 48, Size = 2 * ScalarSize, PublicKeySize = 1 + 2 * ScalarSize;
 
-    // P-384 subgroup order (RFC 5903 §3.2), distinct from the prime of the field.
+    // P-384 subgroup order n (RFC 5903 §3.2), distinct from the field prime.
     static readonly BigInteger Order = new(Convert.FromHexString(
         "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973"),
         isUnsigned: true, isBigEndian: true);
     static readonly BigInteger HalfOrder = Order / 2;
 
-    // r = s = 1 for an unsigned model that goes through the format reader before signing.
+    // Dummy r = s = 1 used before signing so unsigned structures pass format validation.
     public static byte[] Placeholder() {
         var bytes = new byte[Size];
         bytes[ScalarSize - 1] = bytes[^1] = 1;
@@ -25,7 +25,7 @@ public static class P384Signature {
 
     static BigInteger Scalar(ReadOnlySpan<byte> bytes) => new(bytes, isUnsigned: true, isBigEndian: true);
 
-    /// <summary>Only for signing. Keep leading zeros in the fixed-width field.</summary>
+    /// <summary>Replaces <c>s</c> with <c>n - s</c> when <c>s &gt; n / 2</c> (low-S form), preserving leading zeros. Call only when signing.</summary>
     public static void Normalize(Span<byte> signature) {
         var field = signature[ScalarSize..];
         var s = Scalar(field);
@@ -41,14 +41,14 @@ public static class P384Signature {
     public static void CheckInput(ReadOnlySpan<byte> bytes) => Check(bytes, "INP17", "INP20", "INP19");
 
     static void Check(ReadOnlySpan<byte> bytes, string length, string range, string high) {
-        Require.That(bytes.Length == Size, length, "a P-384 signature must be 96 bytes");
+        Require.That(bytes.Length == Size, length, $"Expected a {Size}-byte P-384 signature, found {bytes.Length} {(bytes.Length == 1 ? "byte" : "bytes")}. Provide a raw IEEE P1363 signature.");
         var r = Scalar(bytes[..ScalarSize]);
         var s = Scalar(bytes[ScalarSize..]);
-        Require.That(r > 0 && r < Order && s > 0 && s < Order, range, "the P-384 signature needs r and s in [1, n - 1]");
-        Require.That(s <= HalfOrder, high, "the P-384 signature has high S. Fetch the canonical signed bytes");
+        Require.That(r > 0 && r < Order && s > 0 && s < Order, range, "P-384 signature scalars `r` and `s` must lie in 1..=(n - 1). Re-sign with a valid signature.");
+        Require.That(s <= HalfOrder, high, "P-384 signature uses high-S form (`s > n / 2`). Fetch the canonical low-S signed bytes.");
     }
 
-    /// <summary>The provider checks curve membership on import. Only uncompressed SEC1 is a Puck key.</summary>
+    /// <summary>Opens an uncompressed SEC1 P-384 public key point, returning <see langword="null"/> if malformed or off-curve.</summary>
     public static ECDsa? OpenKey(ReadOnlySpan<byte> point) {
         if (point.Length != PublicKeySize || point[0] != 4) {
             return null;
@@ -66,6 +66,6 @@ public static class P384Signature {
 
     public static void CheckPoint(ReadOnlySpan<byte> point) {
         using var key = OpenKey(point);
-        Require.That(key != null, "REL21", "the key must be an uncompressed point on P-384");
+        Require.That(key != null, "REL21", "Expected an uncompressed SEC1 point (97 bytes starting with 0x04) on curve P-384. Provide a valid uncompressed P-384 public key.");
     }
 }
