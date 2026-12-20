@@ -249,8 +249,8 @@ public sealed partial class Checker {
     /// <summary>The type a number takes when nothing around it says.</summary>
     Ty Default(bool whole) => whole ? Ty.I32 : floats ? Ty.Float32 : Ty.Fixed64;
 
-    Expr Number(Syntax s, Ty? want, bool negative) {
-        var text = s.Text;
+    Expr Number(Syntax s, Ty? want, bool negative, string? said = null) {
+        var text = said ?? s.Text;
         var hex = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
         if (!hex) {
             var end = text.AsSpan().IndexOfAnyExcept("0123456789.");
@@ -365,7 +365,7 @@ public sealed partial class Checker {
     static Bare Numbers(Syntax s) => s.Kind switch {
         SyntaxKind.Number => s.Text.Contains('.') ? Bare.Fraction : Bare.Whole,
         SyntaxKind.Dotted => Bare.Whole,
-        SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0].Kind == SyntaxKind.Dotted => Bare.Whole,
+        SyntaxKind.Invoke when s.Nodes.Count > 0 && (s.Nodes[0].Kind == SyntaxKind.Dotted || s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "bits" }) => Bare.Whole,
         SyntaxKind.Group when s.Nodes.Count > 1 => s.Nodes.Max(Numbers) == Bare.Typed ? Bare.Typed : Bare.Fraction,
         SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary when s.Nodes.Count > 0 && !s.Has("not") => s.Nodes.Max(Numbers),
         SyntaxKind.Conditional when s.Nodes.Count == 3 => s.Nodes.Skip(1).Max(Numbers),
@@ -438,9 +438,9 @@ public sealed partial class Checker {
     Expr Quietly(Syntax s, Ty? want) => Quiet().Bind(s, want);
 
     /// <summary>A checker that knows what this one does and reports to no one.</summary>
-    Checker Quiet() {
-        var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous, null, broken, known) {
-            where = where, floats = floats, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs,
+    Checker Quiet(Diagnostics? to = null) {
+        var quiet = new Checker(module.Syntax, to ?? new Diagnostics(), imports, module.Previous, null, broken, known) {
+            where = where, floats = floats, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen,
             ahead = failing is null ? null : [], failing = failing,
         };
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }
@@ -453,10 +453,12 @@ public sealed partial class Checker {
         foreach (var (k, v) in tableTypes) { quiet.tableTypes[k] = v; }
         foreach (var (k, v) in wide) { quiet.wide[k] = v; }
         foreach (var (k, v) in functions) { quiet.functions[k] = v; }
+        foreach (var (k, v) in generics) { quiet.generics[k] = v; }
         foreach (var (k, v) in externals) { quiet.externals[k] = v; }
         foreach (var (k, v) in locals) { quiet.locals[k] = v; }
         quiet.module.Fields.AddRange(module.Fields);
         quiet.module.Inputs.AddRange(module.Inputs);
+        quiet.module.Cells.AddRange(module.Cells);
         return quiet;
     }
 

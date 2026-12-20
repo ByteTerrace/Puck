@@ -312,12 +312,35 @@ public sealed partial class Lowering {
             }
         }
 
+        /// <summary>What PIR has for one or two widths, for any unsigned number: from a wider word, or from two.</summary>
+        Value OfAnyWidth(UnaryOp op, Value x) {
+            var t = x.Type;
+            Value Of(Value a) => Emit(v => new Pir.Unary(v, op, a), "t", a.Type);
+            if (op == UnaryOp.Isqrt) {
+                return t.Width == 128 ? As(FloorRoot(x, true), t) : As(Of(As(x, U64)), t, ConvertOp.Wrap);
+            }
+            if (t.Width < 32) {
+                var word = As(x, PType.Of(Kind.U32));
+                return As(op switch {
+                    UnaryOp.Lzcnt => Op(Arith.Sub, Of(word), 32 - t.Width),
+                    UnaryOp.Tzcnt => Of(Op(Arith.Or, word, BigInteger.One << t.Width)),  // a one just above it ends the count
+                    _ => Of(word),
+                }, t, ConvertOp.Wrap);
+            }
+            var (low, high) = (As(x, U64, ConvertOp.Wrap), As(Op(Arith.Shr, x, 64), U64, ConvertOp.Wrap));
+            if (op == UnaryOp.Popcount) {
+                return As(Op(Arith.Add, Of(low), Of(high)), t);
+            }
+            var (first, then) = op == UnaryOp.Lzcnt ? (high, low) : (low, high);
+            return As(Take(Test(Cmp.Eq, first, Integer(U64, 0)), Op(Arith.Add, Of(then), 64), Of(first)), t);
+        }
+
         static bool Unsigned(Range bounds) => bounds.Low >= 0 && bounds.High <= UInt128.MaxValue;
 
         // Floor root of a pair, capped at the largest representable result.
         // Dropping 2k bits leaves 63 or 64. The upper estimate misses by at most 2^k, so
-        // one Newton step leaves at most one to subtract.
-        Value FloorRoot(Value square) {
+        // one Newton step leaves at most one to subtract. A whole root has all 64 bits, and the step may give one more.
+        Value FloorRoot(Value square, bool whole = false) {
             Value Unary(UnaryOp op, Value a) => Emit(v => new Pir.Unary(v, op, a), "root", U64);
             var high = As(Op(Arith.Shr, square, 64), U64);
             Value Large() {
@@ -330,7 +353,7 @@ public sealed partial class Lowering {
                 var estimate = Op(Arith.Shl, As(Op(Arith.Add, Unary(UnaryOp.Isqrt, top), 1), U128), k);
                 var upper = Emit(v => new Prove(v, estimate, 1, BigInteger.One << 64, false), "upper", U128);
                 var mean = Op(Arith.Shr, Op(Arith.Add, upper, Op(Arith.Div, square, upper)), 1);
-                var q = As(As(mean, I64, ConvertOp.Narrow), U64);
+                var q = whole ? As(mean, U64, ConvertOp.Narrow) : As(As(mean, I64, ConvertOp.Narrow), U64);
                 return Take(Test(Cmp.Gt, Wide(q, q), square), Op(Arith.Sub, q, 1), q);
             }
             return Chosen(Test(Cmp.Eq, high, Integer(U64, 0)), Ty.U64,

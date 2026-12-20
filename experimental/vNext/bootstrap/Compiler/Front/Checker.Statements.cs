@@ -14,8 +14,40 @@ public sealed partial class Checker {
 
     void Function(FunctionSymbol f) {
         if (f.Syntax.Child(SyntaxKind.Block) is { } b && read.Add(f)) {
-            Code(f, b, Where.Function);
+            Alone(() => {
+                chosen = f.Chosen;
+                Code(f, b, Where.Function);
+            });
         }
+    }
+
+    /// <summary>
+    /// Reads a function's body while nothing of what is being read is in its sight: a constant in one body may call another function, and a version
+    /// is read after the tick, whose fields have names that any function may have for its own.
+    /// </summary>
+    void Alone(Action read) {
+        var own = (chosen, floats, showing, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping);
+        var seen = locals.Values.Concat(module.Fields.Select(f => f.Variable)).Concat(module.Inputs).Where(v => declared.TryGetValue(v.Name, out var d) && d.Span == v.Span).Select(v => (v.Name, Was: declared[v.Name])).ToList();
+        var (inside, told, shown) = (locals.ToList(), said.ToList(), proved.ToList());
+        foreach (var (name, _) in seen) {
+            declared.Remove(name);
+        }
+        locals.Clear();
+        said.Clear();
+        proved.Clear();
+        (chosen, floats, showing, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, wrapping) = (null, false, false, 0, 0, null, null, null, null, Span.At(-1), null, null, null, false);
+        read();
+        (chosen, floats, showing, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping) = own;
+        foreach (var (name, was) in seen) {
+            declared[name] = was;
+        }
+        foreach (var (name, v) in inside) {
+            locals[name] = v;
+        }
+        foreach (var (at, span) in told) {
+            said[at] = span;
+        }
+        proved.AddRange(shown);
     }
 
     /// <summary>A module's tick, or its begin, which runs once before the first one and sees what a tick sees.</summary>
@@ -334,27 +366,50 @@ public sealed partial class Checker {
                 Error("X001", s.Operator!.Value.Span, every ? "an every stands directly after the function it is of, before an example" : "an example stands directly after the function it is of", Stand(s.Span, ""));
                 continue;
             }
-            var f = new FunctionSymbol(s.TextOf(n) + (every ? FunctionSymbol.Every : FunctionSymbol.Example), s) { Node = "it writes an example report" };
-            if (every) {
-                Header(f);
-                foreach (var (p, at) in f.Parameters.Select((p, at) => (p, at)).Where(x => !x.p.Type.IsUnknown && !Edges.Makes(x.p.Type)).ToList()) {
-                    Error("X003", p.Span, $"an every takes what can be made from nothing: numbers, vectors, bools, enums, structs and T? of these, or a view of numbers that it only reads; {p.Type} is none", Stand(s.Span, ""));
-                    f.Parameters[at] = new Variable(p.Name, Ty.Unknown, VariableKind.Parameter, p.Span, at);
-                }
-                functions[f.Name] = f;
-            } else {
-                module.Functions.Add(f);
-            }
-            f.Parameters.Add(new Variable("example.report", Ty.Ptr, VariableKind.Parameter, s.Span, f.Parameters.Count));
-            showing = true;
-            Code(f, block, Where.Function);
-            showing = false;
-            f.Result = Ty.U32;
-            f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 0))).ToArray();
-            if (Beyond(f, []) is { } far) {
-                Error("X002", far.At, $"an example runs alone, and {(far.In == f ? "" : $"'{far.In.Name}' does not: ")}{far.In.Beyond!.Value.Why}", Stand(block.Nodes.First(l => l.Span.Start <= far.At.Start && far.At.End <= l.Span.End).Span, ""));
+            if (every && generics.TryGetValue(s.TextOf(n), out var several)) {
+                Everies(s, several, block);
+            } else if (!every || items[of].Child(SyntaxKind.Where) is null) {
+                Sentences(s, s.TextOf(n), every, block);
             }
         }
+    }
+
+    /// <summary>An every for each type of its function's group, with T as that: a float's is not tried, since each driver rounds it its own way.</summary>
+    void Everies(Syntax s, GenericSymbol g, Syntax block) {
+        var kinds = g.Kinds.Where(k => g.Fit.Contains(k) && k != Kind.Float32).ToList();
+        var all = kinds.Select(k => (Kind: k, By: Apart(new Diagnostics { Rewritten = diagnostics.Rewritten }), Version: (FunctionSymbol)null!)).ToList();
+        diagnostics.AddRange(Together(s, g.Group, all, f => f.By.Sentences(s, g.NameOf(f.Kind), true, block, new Chosen(g.Type, f.Kind)), out var fit));
+        everies[g.Name] = fit.ToDictionary(k => k, k => Sentences(s, g.NameOf(k), true, block, new Chosen(g.Type, k)));
+    }
+
+    /// <summary>By the name of a function for several types, its every for each.</summary>
+    readonly Dictionary<string, Dictionary<Kind, FunctionSymbol>> everies = new(StringComparer.Ordinal);
+
+    FunctionSymbol Sentences(Syntax s, string name, bool every, Syntax block, Chosen? type = null) {
+        var saved = chosen;
+        chosen = type;
+        var f = new FunctionSymbol(name + (every ? FunctionSymbol.Every : FunctionSymbol.Example), s) { Node = "it writes an example report", Chosen = type };
+        if (every) {
+            Header(f);
+            foreach (var (p, at) in f.Parameters.Select((p, at) => (p, at)).Where(x => !x.p.Type.IsUnknown && !Edges.Makes(x.p.Type)).ToList()) {
+                Error("X003", p.Span, $"an every takes what can be made from nothing: numbers, vectors, bools, enums, structs and T? of these, or a view of numbers that it only reads; {p.Type} is none", Stand(s.Span, ""));
+                f.Parameters[at] = new Variable(p.Name, Ty.Unknown, VariableKind.Parameter, p.Span, at);
+            }
+            functions[f.Name] = f;
+        } else {
+            module.Functions.Add(f);
+        }
+        f.Parameters.Add(new Variable("example.report", Ty.Ptr, VariableKind.Parameter, s.Span, f.Parameters.Count));
+        showing = true;
+        Code(f, block, Where.Function);
+        showing = false;
+        f.Result = Ty.U32;
+        f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 0))).ToArray();
+        if (Beyond(f, []) is { } far) {
+            Error("X002", far.At, $"an example runs alone, and {(far.In == f ? "" : $"'{far.In.Name}' does not: ")}{far.In.Beyond!.Value.Why}", Stand(block.Nodes.First(l => l.Span.Start <= far.At.Start && far.At.End <= l.Span.End).Span, ""));
+        }
+        chosen = saved;
+        return f;
     }
 
     /// <summary>The first function an example reaches that goes beyond its module, and where the example calls on the way to it.</summary>
@@ -387,7 +442,16 @@ public sealed partial class Checker {
 
     /// <summary><c>every(x = 1)</c> in an example: the sentence before it has to hold for this input.</summary>
     Statement? Asked(Syntax s, Syntax call) {
-        if (!functions.TryGetValue(current.Name[..^FunctionSymbol.Example.Length] + FunctionSymbol.Every, out var f)) {
+        var name = current.Name[..^FunctionSymbol.Example.Length];
+        FunctionSymbol? f;
+        if (everies.TryGetValue(name, out var several)) {
+            static (Ty[], Ty) Head(FunctionSymbol f) => ([.. f.Parameters.SkipLast(1).Select(p => p.Type)], f.Result);
+            if (several.Count == 0 || !Counted(call, "every", several.First().Value.Parameters.Count - 1)
+                || Found(call, "every", generics[name].Group, several.ToDictionary(e => e.Key, e => Head(e.Value)), several.First().Value.Syntax, null) is not { } kind) {
+                return null;
+            }
+            f = several[kind];
+        } else if (!functions.TryGetValue(name + FunctionSymbol.Every, out f)) {
             Error("X001", call.Span, "no every stands before this example", Stand(s.Span, ""));
             return null;
         }

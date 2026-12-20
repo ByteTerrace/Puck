@@ -660,6 +660,9 @@ public sealed partial class Lowering {
                     if (a.Op == UnaryOp.Direction && x.Type.Kind == Kind.Fixed64)
                         x = As(As(x, PType.Vec(Kind.I64, x.Type.Lanes), ConvertOp.Raw), a.Type.Held!, ConvertOp.Raw);
                     if (a.Op == UnaryOp.Sqrt && x.Type.IsFixed) x = Proved(x, a.A, true);
+                    if (a.Op is UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt && x.Type.Kind is not (Kind.U32 or Kind.U64) || a.Op == UnaryOp.Isqrt && x.Type.Kind != Kind.U64) {
+                        return [OfAnyWidth(a.Op, x)];
+                    }
                     return [Emit(v => new Pir.Unary(v, a.Op, x), "t", a.Type.Held!)];
                 }
                 case Comparison c: {

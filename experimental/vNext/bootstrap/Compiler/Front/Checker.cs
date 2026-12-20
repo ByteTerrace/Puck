@@ -187,6 +187,10 @@ public sealed partial class Checker {
             Constant(name, constants[name].Span);
         }
         State(items);
+        foreach (var g in generics.Values) {
+            Checked(g);
+            diagnostics.AddRange(g.Problems);
+        }
         // Keep fields and inputs in Find for out-of-reach diagnostics, but reserve their names only where they are in scope.
         foreach (var field in module.Fields.Select(f => f.Variable).Concat(module.Inputs)) {
             declared.Remove(field.Name);
@@ -215,6 +219,7 @@ public sealed partial class Checker {
         foreach (var pass in items.Where(i => i.Kind == SyntaxKind.Pass)) {
             Pass(pass);
         }
+        Versions();
         Exports();
         Effects();
     }
@@ -274,6 +279,10 @@ public sealed partial class Checker {
                         Error("T033", again.Span, $"this is the float form of '{first.Name}', so a call has to fit both: it takes {string.Join(", ", first.Parameters.Select(p => p.Name))}", Stand(s.Span, ""));
                     }
                 } else if (s.Declared is { } n && !Taken(s.TextOf(n), n.Span) && Declare(s.TextOf(n), "a function", n.Span)) {
+                    if (s.Child(SyntaxKind.Where) is { } group) {
+                        Generic(s, group, s.TextOf(n));
+                        break;
+                    }
                     Header(new FunctionSymbol(s.TextOf(n), s) { Exported = s.Exported });
                 }
                 break;
@@ -289,6 +298,9 @@ public sealed partial class Checker {
 
     /// <summary>A type of the language's or of this module's, by its name alone; one declared and not yet made is made now.</summary>
     Ty? Own(string name, Span use) {
+        if (ChosenBy(name) is { } version) {
+            return version;
+        }
         if (types.TryGetValue(name, out var made)) {
             return made;
         }
@@ -899,7 +911,7 @@ public sealed partial class Checker {
                 if (ConstantExpression(stop, lane, "a range end") is not Literal { Type.IsUnknown: false } end) return Ty.Unknown;
                 high = end.Range.High - (open is null ? 0 : 1);
             }
-            var limits = new Bounds(low, high) { Written = $" in {first?.Text}{(open is null ? "..=" : "..")}{last?.Text}" };
+            var limits = new Bounds(low, high) { Written = chosen is { } c && s.Nodes.Skip(1).Any(n => Names(n, c.Name)) ? null : $" in {first?.Text}{(open is null ? "..=" : "..")}{last?.Text}" };
             if (limits.Low > limits.High) {
                 Error("R015", s.Span, "this range contains no numbers", open is { } dots && limits.Low == limits.High + 1 ? Insert(dots.End, "=") : Stand(s.Span, baseType.Text));
                 return Ty.Unknown;
@@ -943,6 +955,9 @@ public sealed partial class Checker {
             return Ty.Unknown;
         }
         var name = s.TextOf(n);
+        if (s.Token(TokenKind.OpenParen) is not null && s.Nodes is [var beside]) {
+            return StandingBeside(name, Type(beside), s.Token(TokenKind.Name, 1) is { } more ? s.TextOf(more) : "", s.Span);
+        }
         if (s.Token(TokenKind.Dot) is not null) {
             if (Imported(name, n.Span, Stand(s.Span, "ptr")) is not { } face || s.Token(TokenKind.Name, 1) is not { } member) {
                 return Ty.Unknown;
