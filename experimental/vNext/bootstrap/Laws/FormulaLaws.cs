@@ -184,7 +184,9 @@ public static class FormulaLaws {
                 case 3: return Sum(Two(Shape.Mul, x, Again(x)), Two(Shape.Mul, y, Again(y)));
                 case 4 when k == Kind.Fixed64 && lanes == 1: return Two(Shape.Mul, Two(Shape.Mul, held, held), Two(Shape.Sub, Lit("3"), Two(Shape.Mul, Lit("2"), held)));
                 case 5 when k == Kind.Fixed64: var odd = (2 * rng.Next(-3, 3)) + 1; return Sum(x, new(Shape.Number, k, 1, [], $"(from_raw({odd}) * 0.5)", new Exact(odd, 131072)));
-                case 6 when lanes == 1: return F(Shape.If, k, 1, F(One(Shape.Less, Shape.AtMost), Kind.Bool, 1, x, rng.Next(2) == 0 ? Alone(k, 1, 3) : Two(Shape.Mul, y, Lit("0.1", "0.3"))), Two(Shape.Mul, x, Lit("1", "0.5")), rng.Next(3) == 0 ? Again(x) : Lit("0"));
+                case 6 when lanes == 1: return F(Shape.If, k, 1, F(One(Shape.Less, Shape.AtMost), Kind.Bool, 1, x, rng.Next(2) == 0 ? Alone(k, 1, 3) : Two(Shape.Mul, y, Lit("0.1", "0.3"))), 
+                        // An arm that only chooses is worked out before its condition is asked, where what the condition says of x may be false.
+                        rng.Next(2) == 0 ? Two(Shape.Mul, x, Lit("1", "0.5")) : Two(One(Shape.Min, Shape.Max), x, Lit("0.3", "0.7", "0.1")), rng.Next(3) == 0 ? Again(x) : Lit("0"));
                 default: return lanes == 1 ? Sum(F(Shape.Mul, k, 1, Stored(k), Stored(k)), Stored(k)) : Sum(Two(Shape.Mul, x, y), Again(x));
             }
         }
@@ -476,29 +478,36 @@ public static class FormulaLaws {
         return null;
     }
 
-    /// <summary>The compiled module, three ways.</summary>
+    /// <summary>
+    /// The compiled module, four ways. What the processor runs is interpreted too, where each Prove is put to its value: an arm that is worked out
+    /// before its condition is asked may say nothing of it, and only there that shows.
+    /// </summary>
     sealed class Ran : IDisposable {
         readonly Native native;
-        readonly Interpreter believed;
+        readonly Interpreter believed, proved;
 
         public Ran(Compiled made, int count) {
             var product = made.Modules["Formulas"];
             string[] roots = [.. Enumerable.Range(0, count).SelectMany(i => new[] { $"g{i}", $"h{i}" })];
-            native = Native.Load(Compiler.Inliner.Run(product.Pir!, roots), roots);
+            var run = Compiler.Inliner.Run(product.Pir!, roots);
+            native = Native.Load(run, roots);
+            proved = new(run, []);
             believed = new(Lowering.Believed(product.Symbol!).Module, []);
         }
 
         public string? Differs(int i, BigInteger[] args, int lane, BigInteger right, bool folded = true) {
             var code = native.Call($"g{i}", [.. args.Select(v => (long)v), lane]);
-            string read;
-            try {
-                read = $"{believed.Call($"g{i}", [.. args.Select(v => new[] { v }), [lane]])[0][0]}";
-            } catch (Refusal r) {
-                read = $"a refusal, {r.Message}";
+            string Read(Interpreter by) {
+                try {
+                    return $"{by.Call($"g{i}", [.. args.Select(v => new[] { v }), [lane]])[0][0]}";
+                } catch (Refusal r) {
+                    return $"a refusal, {r.Message}";
+                }
             }
+            var (read, held) = (Read(believed), Read(proved));
             var constant = folded && lane == 0 ? native.Call($"h{i}") : (long)right;
-            return code == right && read == $"{right}" && constant == right ? null
-                : $"lane {lane} is {right} by the page; the code gives {code}, the interpreter {read}{(folded && lane == 0 ? $", a constant {constant}" : "")}";
+            return code == right && read == $"{right}" && held == read && constant == right ? null
+                : $"lane {lane} is {right} by the page; the code gives {code}, the interpreter {read}, and {held} for what the processor runs{(folded && lane == 0 ? $", a constant {constant}" : "")}";
         }
 
         public void Dispose() => native.Dispose();

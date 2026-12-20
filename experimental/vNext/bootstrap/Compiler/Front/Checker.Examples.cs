@@ -179,7 +179,7 @@ public sealed partial class Checker {
         var (kept, at) = Keep(new Retyped(Ty.Ptr, own));
         first.Add(kept);
         var env = Env([.. module.Inputs.Select(i => (i.Name, i.Type))], given, first);
-        return new Sequence(first.ToArray(), Told(new Invoke(new Callee.Local(f), new Expr[] { at, env }), s));
+        return new Sequence(first.ToArray(), Told(new Invoke(new Callee.Local(f), new Expr[] { at, env }) { Writes = state }, s));
 
         // What an input is given: a seat's struct by its value, and places for several and an owner by where they are.
         Expr Put(Syntax value, Ty type) {

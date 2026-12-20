@@ -94,7 +94,8 @@ a literal or a whole number paired with `unit64` takes `fixed64`, so `0.5 * u` b
 Where a fixed-point number is expected, a whole number whose range the type holds converts
 implicitly, for nothing is rounded: a result, an argument, a field, an arm of `if`, a lane.
 For `fixed64` that is every whole number up to 32 bits. `float32` and shaders convert explicitly.
-A quotient of whole numbers does too (`T001`), for it has dropped its remainder.
+A quotient of whole numbers does too (`T001`), for it has dropped its remainder. Of bare
+numbers only one with a remainder is refused: `8 / 2` is 4, and `7 / 2` is written `7.0 / 2` or `3.5`.
 Without context, whole numbers default to `i32`. Decimals and vectors need a type.
 
 What bare whole numbers make is a number, the same wherever it stands: `7 << 45` is

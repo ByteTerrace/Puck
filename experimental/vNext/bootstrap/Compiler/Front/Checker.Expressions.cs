@@ -203,9 +203,16 @@ public sealed partial class Checker {
             return Sample(s, s, from) is { } part ? ShownAt(s.Span, s.Span, part) : UnknownValue;
         }
         // What bare whole numbers make is a number, wherever it stands: only where it goes into a type, that has to hold it.
-        if (s.Kind is SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary or SyntaxKind.Invoke && want?.Pir is not { IsFixed: true } and not { IsFloat: true } && Numbers(s) == Bare.Whole
+        if (s.Kind is SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary or SyntaxKind.Invoke && Numbers(s) == Bare.Whole
             && Ungroup(s) is not ({ Kind: SyntaxKind.Number } or { Kind: SyntaxKind.Unary, Nodes: [{ Kind: SyntaxKind.Number }] }) && Exactly(s) is { } made) {
+            if (want?.Pir is { } to && (to.IsFixed || to.IsFloat) && Inexact(s, to.Element) is { } lost) return lost;
             return Number(s, want, made.Sign < 0, BigInteger.Abs(made).ToString(CultureInfo.InvariantCulture));
+        }
+        // Where a condition decides which number it is, it is worked out among whole numbers and then meets the type.
+        if (want?.Pir is { } goes && (goes.IsFixed || goes.IsFloat) && s is { Kind: SyntaxKind.Binary, Operator: { } by } && Numbers(s) == Bare.Whole
+            && ArithOf(by.Kind) is { } of0 && of0 is not (Arith.Add or Arith.Sub or Arith.Mul)) {
+            var e = Bind(s, null);
+            return e.Type.IsUnknown ? e : Remainderless(e, goes.Element, s.Span, of0 == Arith.Div ? s.Nodes[0] : s) ?? AsNumber(e, goes.Element, s.Span);
         }
         if (where == Where.Shader && s.Kind is SyntaxKind.Select or SyntaxKind.Element && Asking(RootOf(s)) is { } input) {
             return Bad("E005", s.Span, $"a shader reads state only as it was shown; '{input.Name}' is live state", Replace(s.Span, $"shown({s.Text})"));
@@ -1221,9 +1228,8 @@ public sealed partial class Checker {
                 var ends = Range.Exactly(x).Join(Range.Exactly(y));
                 hint = ends.Within(Range.Of(hint.Pir!)) ? hint : Wider(hint.Pir!.Kind.IsSigned, ends) ?? hint;
             }
-            if (operation is Arith.Mul or Arith.Div && hint.Pir?.Kind == Kind.Unit64 && s.Kind == SyntaxKind.Number
-                && s.Text.Length <= 38 && BigInteger.TryParse(s.Text, out var n) && n >= 2)
-                return Constant(Ty.Unit64, long.MaxValue) with { Exact = Formula.Number(n, 1) };
+            if (operation is Arith.Mul or Arith.Div && hint.Pir?.Kind == Kind.Unit64 && Exactly(s) is { } n && (n >= 2 || n < -2) && BigInteger.Abs(n) < BigInteger.One << 127)
+                return Inexact(s, hint.Pir.Element) ?? Constant(Ty.Unit64, n.Sign < 0 ? long.MinValue : long.MaxValue) with { Exact = Formula.Number(n, 1) };
             var saved = met;
             // A product takes a fixed64 beside a unit64, so there the number itself is written as one.
             met = product ? s : other;
@@ -1293,6 +1299,19 @@ public sealed partial class Checker {
         var type = want?.Pir is { IsInt: true } t ? t.Element.ToString() : "u64";
         var number = BareNumbers(s).First();
         return Bad("T039", s.Span, $"{what} depends on a type, and no number here has one; write it behind one of them, as {number.Text}{type}", Insert(number.Span.End, type));
+    }
+
+    /// <summary>The refusal of a quotient among bare whole numbers that drops a remainder where a fixed or floating number is expected, or null.</summary>
+    Expr? Inexact(Syntax s, PType expected) {
+        if (s is { Kind: SyntaxKind.Binary, Operator.Kind: TokenKind.Slash, Nodes: [var l, var r] } && Exactly(l) is { } a && Exactly(r) is { IsZero: false } b && !(a % b).IsZero) {
+            static bool Plain(Syntax x) => x.Kind == SyntaxKind.Number && !x.Text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+            var cure = expected.Kind == Kind.Unit64 ? Stand(l.Span, $"fixed64({l.Text})") : Plain(l) ? Insert(l.Span.End, ".0") : Plain(r) ? Insert(r.Span.End, ".0") : Replace(l.Span, $"{(expected.IsFloat ? "float32" : "fixed64")}({l.Text})");
+            return Bad("T001", s.Span, $"expected {expected}, found the quotient of whole numbers '{s.Text}': whole-number division gives {BigInteger.Divide(a, b)} and drops the remainder {a % b}; write one of the numbers as a decimal to keep the fraction", cure);
+        }
+        foreach (var part in s.Nodes) {
+            if (Inexact(part, expected) is { } lost) return lost;
+        }
+        return null;
     }
 
     /// <summary>The number that bare whole numbers make, whatever type they would need; null where a condition decides it, or where they make none.</summary>
