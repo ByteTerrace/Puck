@@ -1,4 +1,5 @@
 # How far each function of std is from the best known way: cycles of one call less the loop, each call waiting for the one before, 256 inputs.
+# The processor learns 256 inputs by heart, so a jump that other data makes it guess wrong costs nothing here.
 # Ours and the best on the Steam Machine (AMD family 25 model 124, no Zen 2), then both on the Steam Deck. "-" was not timed.
 # The probes are on the branch best-known, in experimental/vNext/design/best; the sizes are those named. Behind is more than a tenth and half a cycle.
 # Those of Bytes and Texts hold 4 to 10 of loop, and P384, Primes and Sorts are whole calls.
@@ -78,7 +79,7 @@ Identities.is_recording            -        -     -     -  the engine's own step
 Identities.is_recording_of         -        -     -     -  the engine's own step
 Identities.is_world                -        -     -     -  the engine's own step
 Identities.world                   -        -     -     -  the engine's own step
-Noise.slope                       66     58.5     -    66  by hand, best.s: four hashes at once; behind: two of its numbers go over the stack for want of registers
+Noise.slope                       66     58.5     -    66  by hand, best.s: four hashes at once; behind: 226 instructions against 162, with 53 moves between registers against 14 and 20 products against 12
 Noise.slope3                       -        -     -     -  as the flat one
 Noise.value                       67       56     -    66  by hand, best.s: four hashes at once; behind: as Noise.slope, whose slopes it makes too
 Noise.value3                       -        -     -     -  as the flat one
@@ -89,8 +90,8 @@ Places.inverse                  70.9        -     -     -  none beside it
 Places.join                      143        -     -     -  none beside it
 Places.point_in                 67.7        -     -     -  as Rotations.turn
 Places.point_out                  67        -     -     -  as Rotations.turn
-Places.way_in                     59        -     -     -  as Places.way_out
-Places.way_out                  57.7     46.1     -    48  by hand, best.s: the same formula; behind: its sums of 128 bits go over the stack for want of registers
+Places.way_in                     51        -     -     -  as Places.way_out
+Places.way_out                    50       51     -     -  by hand, the same formula held at the same ends
 Presents.after                     -        -     -     -  the engine's own step
 Presents.before                    -        -     -     -  the engine's own step
 Presents.half                      -        -     -     -  the engine's own step
@@ -149,7 +150,7 @@ Vectors.dot4                    12.9     18.1     -  20.5  LLVM 22 for znver2
 Vectors.magnitude               43.2        -     -     -  as Vectors.magnitude3
 Vectors.magnitude3                45       45     -    45  by hand, best.s: sqrtsd and one correction
 Vectors.mix                       21     21.5  24.8  25.4  LLVM 22 for znver2
-Vectors.mix3                    27.6       29    35  30.9  LLVM 22 for znver2; behind: the Deck: its words go over the stack for want of registers
+Vectors.mix3                    27.6       29    35  30.9  LLVM 22 for znver2; behind: the Deck: 36 moves between registers against 14
 Vectors.unit                    95.3     94.5     -    99  by hand, best.s: sqrtsd, divsd and one correction
 Vectors.unit3                    102      101     -   108  by hand, best.s: the same
 Vectors.unit4                    106      110     -   117  by hand, best.s: the same
@@ -180,5 +181,5 @@ Zorder.key2                     15.9       14  17.2  15.8  LLVM 22 for znver2, p
 Zorder.key3                     32.5     27.2  37.6  31.5  LLVM 22 for znver2; behind: three calls of Bits.spread3 where LLVM has them in place
 Zorder.level2                    4.1      5.1   4.1   5.2  LLVM 22 for znver2, lzcnt
 Zorder.level3                      9     10.4   9.5  10.2  LLVM 22 for znver2, lzcnt
-Zorder.next2                    29.2       26     -    31  lzcnt for each axis, LLVM 22 for znver2; behind: a choice by a jump and two masks that go over the stack
+Zorder.next2                    29.2       26     -    31  lzcnt for each axis, LLVM 22 for znver2; behind: 142 instructions against 112, with 12 jumps against 3 and 10 constants of 64 bits against 1
 Zorder.next3                    39.4       32     -     -  lzcnt for each axis, LLVM 22 for znver2; behind: as Zorder.next2, with a third axis
