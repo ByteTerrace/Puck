@@ -11,8 +11,8 @@ or tick to see its [estimated time](../../spec/budget.md) and five costliest lin
 
 ## Playing one world
 
-`puckc run <path>` includes [std](../../src/std/README.md) automatically.
-Give it one world and its other modules. The default store is
+Give `puckc run <path>` one world and its modules. Every command finds the
+[standard modules](../../src/std/README.md) that they import by itself. The default store is
 `out/run/<world>`. Use `--out <dir>` to keep independent saves for worlds
 with the same name. See [the ferry](../../spec/author.md#change-speed-during-a-crossing)
 for live edits, starting over and playing a fixed number of ticks.

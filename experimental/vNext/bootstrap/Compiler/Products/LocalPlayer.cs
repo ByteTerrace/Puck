@@ -69,9 +69,9 @@ public static class LocalPlayer {
         var home = Programs.Home() ?? Programs.Home(AppContext.BaseDirectory) ?? throw new IOException("run from the vNext checkout so puckc can build the launcher and node");
         var files = Files.Find(paths);
         var sourceRoot = Files.Root(files);
-        var sources = files.Select(f => Files.Read(sourceRoot, f)).ToArray();
+        var snapshot = files.ToDictionary(f => f, f => Files.Read(sourceRoot, f), StringComparer.Ordinal);
         var errors = new Diagnostics();
-        var names = sources.SelectMany(s => Parser.Parse(s, errors).Root.All(SyntaxKind.World))
+        var names = snapshot.Values.SelectMany(s => Parser.Parse(s, errors).Root.All(SyntaxKind.World))
             .Select(s => s.Token(TokenKind.Name, 1) is { } t ? s.TextOf(t) : "").ToArray();
         if (errors.Any) {
             foreach (var d in errors.All) Console.Error.WriteLine(d);
@@ -92,10 +92,6 @@ public static class LocalPlayer {
         var objects = Path.Combine(root, "objects");
         var session = new Session();
         if (saved != null) session.Accept(Files.LoadPlan(objects, family, saved.Plan.ToString()));
-        paths.Add(Path.Combine(home, "src", "std"));
-        var all = Files.Find(paths);
-        var common = Files.Root(all);
-        var snapshot = all.ToDictionary(f => f, f => Files.Read(common, f), StringComparer.Ordinal);
         var initial = session.Compile([.. snapshot.Values], true);
         if (initial.All.Count != 0) {
             foreach (var d in initial.All) Console.Error.WriteLine(d);
