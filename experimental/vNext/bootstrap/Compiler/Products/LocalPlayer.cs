@@ -99,7 +99,7 @@ public static class LocalPlayer {
         var world = initial.Worlds.Single(w => w.World == family);
         // The node's plan is the first of its products.
         var nodeSources = NodeSources(home, ticks != 0);
-        var node = shelf.Whole("node", nodeSources, () => {
+        var node = shelf.Whole(Windows ? "node for Windows" : "node for Linux", nodeSources, () => {
             var made = new Session(shelf).Compile(nodeSources, true);
             if (!made.Succeeded) throw new IOException(string.Join('\n', made.Diagnostics));
             return made.Products.Select(p => p.Value).Prepend(made.Worlds.Single(w => w.World == (Windows ? "Windows" : "Linux")).Plan.Encode());
