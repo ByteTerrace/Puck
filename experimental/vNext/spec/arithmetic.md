@@ -13,6 +13,8 @@ is IEEE 754 `roundTiesToEven` on exact rationals; streams are O'Neill's PCG32-XS
   Ties go to the even integer (`RNE(-7 / 2) = -4`, `RNE(-5 / 2) = -2`).
 - `S_k(n)` saturates to `[-2^k + 1, 2^k - 1]` for the metre types. `unit64` includes the additional negative endpoint.
 
+A declared range bounds each stored lane. Evaluate both constant ends in the lane type and exclude an open upper end by subtracting one raw step. An exclusive end may name the first step past the maximum, as in `u8 in 0..256`. Arithmetic still uses the full type's overflow and rounding rules. A proof that a fixed product and its rounding bias fit a word lets the processor use one word.
+
 ## 2. Fixed point
 
 | Type | Storage | Raw range | Value range | One ulp |

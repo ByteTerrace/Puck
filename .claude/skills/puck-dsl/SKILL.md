@@ -17,6 +17,10 @@ For exact per-second motion use [Rates](../../../experimental/vNext/src/std/rate
 Use `wrap(turns + step)` to accumulate a phase. Multiply a `unit64` direction by a `fixed64` length to get a displacement. Use `Vectors.within` for a radius check without a root.
 `Vectors.unit`, `Angles.of`, `Rotations.about` and `Rotations.between` give optional results. Use `let … else { return }` to handle zero directions.
 
+Use `leader: u32 in 0..8` for an index into eight elements and `speed: fixed64x3 in -300..=300` for a bound on each lane.
+A result may promise a range too. Prove each write, use `clamp`, or give the assignment an `else` that leaves.
+Loops and slices include the last element with `..=`. Give Rates and Springs a positive `hz` and keep `bounce` in `0..=0.9`.
+
 In a tick, index
 `[T; N]` state directly or pass `field[..]` to `[T]` for reads or `&[T]` for writes.
 Use `stack([T; N])` for zeroed scratch local to a tick or helper.
