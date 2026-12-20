@@ -1362,6 +1362,26 @@ public sealed partial class Emitter {
             return;
         }
         var d = o.ConvertOp is ConvertOp.Floor or ConvertOp.Wrap or ConvertOp.Narrow ? Target(o.Defines[0], Rax) : Rax;
+        if (Selector.Wide(from)) {
+            // It fits where the upper word is only the lower one's sign. Nearly all do, so what does not waits apart.
+            var (high, over, back) = (o.Uses[1], a.NewLabel(), a.NewLabel());
+            Into(R11, x);
+            a.Shifted(Shift.ArithmeticRight, R11, 63);
+            With(Alu.Cmp, R11, high, R10);
+            a.Jump(Cc.NotEqual, over);
+            Into(d, x);
+            a.Bind(back);
+            Later(() => {
+                a.Bind(over);
+                Into(d, high);
+                a.Shifted(Shift.ArithmeticRight, d, 63);
+                a.Move(R10, long.MaxValue);
+                a.Arith(Alu.Xor, d, R10);
+                a.Jump(back);
+            });
+            Write(o.Defines[0], d);
+            return;
+        }
         switch (o.ConvertOp) {
             case ConvertOp.Raw:
                 Into(Rax, x);

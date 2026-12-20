@@ -2,7 +2,10 @@ using System.Numerics;
 
 namespace Puck.Compiler;
 
-/// <summary>A u64 that code has a name for: a variable, or the length of one that is a view. Without a variable it is nothing, which is zero.</summary>
+/// <summary>
+/// A u64 that code has a name for: a variable, or the length of one that is a view; or, where <see cref="Leaf"/> is below zero, so many times a
+/// variable, as a loop over blocks counts. Without a variable it is nothing, which is zero.
+/// </summary>
 readonly record struct Term(Variable? Root, int Leaf);
 
 /// <summary>
@@ -32,7 +35,7 @@ sealed partial class Flow {
 
     /// <summary>Drops what was known of one number, or of all that a variable holds, which are others now.</summary>
     void Drop(Variable v, int? leaf = null) {
-        bool Is(Term t) => t.Root == v && (leaf is null || t.Leaf == leaf);
+        bool Is(Term t) => t.Root == v && (leaf is null || t.Leaf == leaf || t.Leaf < 0);
         foreach (var k in facts.Keys.Where(k => Is(k.A) || Is(k.B)).ToList()) {
             facts.Remove(k);
         }
@@ -47,7 +50,9 @@ sealed partial class Flow {
         var names = facts.Keys.SelectMany(f => new[] { f.A, f.B }).Append(a).Append(b).Where(t => t.Root is not null).Distinct().ToList();
         var steps = facts.Select(f => (f.Key.A, f.Key.B, f.Value)).ToList();
         foreach (var t in names) {
-            var range = ranges.TryGetValue((t.Root!, t.Leaf), out var r) ? r : Unproved(t.Root!, t.Leaf);
+            var (leaf, times) = t.Leaf < 0 ? (0, -t.Leaf) : (t.Leaf, 1);
+            var one = ranges.TryGetValue((t.Root!, leaf), out var r) ? r : Unproved(t.Root!, leaf);
+            var range = new Range(one.Low * times, one.High * times);
             steps.Add((default, t, range.Low));
             steps.Add((t, default, -range.High));
         }

@@ -94,7 +94,10 @@ public sealed partial class ReferencePages {
             if (Words.Said(n.Item) is { Length: > 0 } words) say($"  {words.ReplaceLineEndings("\n  ")}");
             var name = n.Path.Length > 1 ? n.Path[1] : null;
             if (n.Path.Length == 2 && n.Item.Child(SyntaxKind.Where) is not null && n.Page.Symbol is { } several) {
-                var versions = several.Functions.Where(f => f.Of?.Name == name).ToList();
+                // An exported one has a version for each type, whoever calls it.
+                var called = several.Functions.Append(several.Tick).Append(several.Begin).OfType<FunctionSymbol>().SelectMany(f => f.Calls).Select(c => c.Callee.Name)
+                    .Concat(made.pages.Values.SelectMany(p => p.Symbol?.Externals ?? []).Where(e => e.Library == several.Name).Select(e => e.Symbol)).ToHashSet();
+                var versions = several.Functions.Where(f => f.Of?.Name == name && called.Contains(f.Name)).ToList();
                 say(versions.Count == 0 ? "  Nothing calls it for any type." : $"  It is called for {string.Join(", ", versions.Select(f => f.Effect.HasFlag(Pir.Effect.Gpu) || made.Priced(n.Page, f.Name) is not { IsUnknown: false } cost ? f.Chosen!.Value.Kind.Name
                     : $"{f.Chosen!.Value.Kind.Name} ({Told(cost.Time(f.Name))})"))}.");
             }

@@ -18,8 +18,6 @@ public sealed partial class Values {
 
     /// <summary>What the branches around this place say: a value and the gap are at most the other.</summary>
     readonly List<(string Low, string High, BigInteger Gap)> facts = [];
-    /// <summary>The conditions that the branches around this place have asked.</summary>
-    readonly Dictionary<string, bool> truths = new(StringComparer.Ordinal);
     readonly Dictionary<string, Instr> tests = new(StringComparer.Ordinal);
     /// <summary>What a value never exceeds, wherever it is, and what it is the sum of.</summary>
     readonly Dictionary<string, Term[]> tops = new(StringComparer.Ordinal);
@@ -69,20 +67,7 @@ public sealed partial class Values {
         }
     }
 
-    /// <summary>Makes a region where a condition has been found to hold, or not to.</summary>
-    Region Within(Value condition, bool held, Region r) {
-        var (known, asked) = (facts.Count, truths.Keys.ToArray());
-        Learn(condition, held);
-        var made = Make(r, Here.Level);
-        facts.RemoveRange(known, facts.Count - known);
-        foreach (var name in truths.Keys.Except(asked).ToArray()) {
-            truths.Remove(name);
-        }
-        return made;
-    }
-
     void Learn(Value condition, bool held) {
-        truths.TryAdd(condition.Name, held);
         switch (tests.GetValueOrDefault(condition.Name)) {
             case Compare c:
                 Learn(held ? c.Op : X64.Selector.Inverse(c.Op), TermOf(c.A), TermOf(c.B));
@@ -106,8 +91,6 @@ public sealed partial class Values {
             AtMost(b, a, op == Cmp.Gt ? 1 : 0);
         }
     }
-
-    bool? Truth(Value condition) => Constant(condition) is { } c ? !c.IsZero : truths.TryGetValue(condition.Name, out var held) ? held : null;
 
     bool? Decided(Compare c) => !Word(c.A.Type) ? null : Decided(c.Op, TermOf(c.A), TermOf(c.B), !c.A.Type.IsSigned);
 

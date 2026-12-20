@@ -184,6 +184,7 @@ public sealed partial class Checker {
         Literal l => (default, l.Range.Low),
         Read { Place: { Lane: < 0, Count: 1, Root: { Kind: not VariableKind.Old } root } p } => (new Term(root, p.Leaf), 0),
         Sequence q => Linear(q.Then),
+        Operate { Mode: Mode.Proved, Op: Arith.Mul, A: Read { Place: { Lane: < 0, Leaf: 0, Count: 1, Root: { Kind: not VariableKind.Old } root } }, B: Literal by } when by.Range.Low > 1 && by.Range.Low <= int.MaxValue => (new Term(root, -(int)by.Range.Low), 0),
         Operate { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub, B: Literal by } o when Linear(o.A) is var (x, p) => (x, o.Op == Arith.Add ? p + by.Range.Low : p - by.Range.Low),
         Operate { Mode: Mode.Proved, Op: Arith.Add, A: Literal by } o when Linear(o.B) is var (x, p) => (x, p + by.Range.Low),
         _ => null,

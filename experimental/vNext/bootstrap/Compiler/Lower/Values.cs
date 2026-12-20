@@ -11,6 +11,7 @@ namespace Puck.Compiler;
 /// <item>Value numbering down the dominator tree (Briggs, Cooper and Simpson, <i>Value Numbering</i>, SP&amp;E 1997): an expression over
 /// the same operands as one that is visible is that one. In structured SSA what dominates a block is what encloses it, so the
 /// tables are the open regions'. A load is never such an expression: another thread may write between two (spec/pir.md §3.4).</item>
+/// <item>In the arms of an <c>if</c> its condition has an answer, so another <c>if</c> that asks the same there is one of its arms.</item>
 /// <item>Every address is a base, a count, a scale and a constant, modulo 2^64. What adds or multiplies by a constant goes into
 /// the last two, through a 32-bit sum only where the checker proved that it does not wrap.</item>
 /// <item>In a loop, a count that steps by a constant and is scaled by what no instruction scales by becomes an address that the loop
@@ -55,6 +56,8 @@ public sealed partial class Values {
     readonly Dictionary<string, Select> choices = new(StringComparer.Ordinal);
     /// <summary>How many loops are around a value's definition; a parameter of the function has none.</summary>
     readonly Dictionary<string, int> levels = new(StringComparer.Ordinal);
+    /// <summary>What a condition is in the arm being made, as the constant it is there.</summary>
+    readonly Dictionary<string, Value> answers = new(StringComparer.Ordinal);
     int fresh;
 
     Values(Module module) => this.module = module;
@@ -67,7 +70,7 @@ public sealed partial class Values {
     // ---- what is known of a value
 
     Block Here => blocks[^1];
-    Value Of(Value v) => now.GetValueOrDefault(v.Name, v);
+    Value Of(Value v) => now.GetValueOrDefault(v.Name, v) is var made && answers.TryGetValue(made.Name, out var answer) ? answer : made;
     string Class(Value v) => classes.GetValueOrDefault(v.Name, v.Name);
     BigInteger? Constant(Value v) => constants.TryGetValue(v.Name, out var c) ? c : null;
     int Level(Value v) => levels.GetValueOrDefault(v.Name);
@@ -85,8 +88,22 @@ public sealed partial class Values {
 
     // ---- regions
 
-    Region Make(Region r, int level) {
+    /// <summary>An arm of an <c>if</c>, in which the condition is known.</summary>
+    Region Arm(Region r, Value condition, bool holds) {
+        if (Constant(condition) is not null) {
+            return Make(r, Here.Level);
+        }
+        var known = facts.Count;
+        Learn(condition, holds);
+        var made = Make(r, Here.Level, () => answers[condition.Name] = Literal(PType.Bool, holds ? 1 : 0, blocks.Count - 1));
+        facts.RemoveRange(known, facts.Count - known);
+        answers.Remove(condition.Name);
+        return made;
+    }
+
+    Region Make(Region r, int level, Action? begin = null) {
         blocks.Add(new Block(level));
+        begin?.Invoke();
         foreach (var p in r.Params) {
             levels[p.Name] = level;
         }
@@ -100,23 +117,26 @@ public sealed partial class Values {
 
     void Add(Instr i) {
         switch (i) {
-            case If x:
-                var condition = Of(x.Cond);
-                if (Truth(condition) is { } truth && (truth ? x.Then : x.Else) is var taken && taken?.Body[^1] is null or Yield) {
-                    foreach (var inner in taken?.Body.Take(taken.Body.Count - 1) ?? []) {
-                        Add(inner);
+            case If x when Constant(Of(x.Cond)) is { } known: {
+                if ((known.IsZero ? x.Else : x.Then) is { } chosen) {
+                    foreach (var one in chosen.Body.Take(chosen.Body.Count - 1)) {
+                        Add(one);
                     }
-                    foreach (var (result, given) in x.Results.Zip(taken?.Body[^1].Uses ?? [])) {
-                        now[result.Name] = Of(given);
+                    foreach (var (r, v) in x.Results.Zip(chosen.Body[^1].Uses)) {
+                        now[r.Name] = Of(v);
                     }
-                    return;
                 }
-                var (then, other) = (Within(condition, true, x.Then), x.Else is null ? null : Within(condition, false, x.Else));
+                return;
+            }
+            case If x: {
+                var condition = Of(x.Cond);
+                var (then, other) = (Arm(x.Then, condition, true), x.Else is null ? null : Arm(x.Else, condition, false));
                 if (other is not null) {
                     Join(x.Results, then, other);
                 }
                 Put(x with { Cond = condition, Then = then, Else = other });
                 return;
+            }
             case Loop l:
                 Put(Walked(l));
                 return;
@@ -483,6 +503,10 @@ public sealed partial class Values {
         Turning(l, inits);
         var body = Make(l.Body, level);
         facts.RemoveRange(known, facts.Count - known);
+        if (l.Ends && ((Next)body.Body[^1]) is { While: { } goes } last && Always(goes, body)) {
+            // It is proved to end, and never would: no run comes here, since what the branches around it say cannot all hold.
+            body = body with { Body = More(body.Body.Take(body.Body.Count - 1), [last with { While = Literal(PType.Bool, 0, blocks.Count - 1) }]) };
+        }
         Join(l.Results, body);
         walks.RemoveAt(walks.Count - 1);
         if (walk.Moving.Count == 0) {
@@ -494,6 +518,11 @@ public sealed partial class Values {
         return new Loop(More(l.Results, walk.Moving.Select(_ => Fresh(PType.Ptr))), l.Index, l.Bound, More(inits, walk.Moving.Select(m => m.Start)),
             new Region(More(ps, walk.Moving.Select(m => m.At)), More(body.Body.Take(body.Body.Count - 1), moves.Append<Instr>(end with { Values = More(end.Values, moves.Select(m => m.Result)) }))), l.Ends);
     }
+
+    /// <summary>Whether a condition holds on every way through the region that gives it.</summary>
+    bool Always(Value condition, Region r) => Constant(condition) is { } known ? !known.IsZero
+        : r.Body.OfType<If>().FirstOrDefault(i => i.Results.Contains(condition)) is { Else: { } other } x && x.Results.ToList().IndexOf(condition) is var k
+            && Always(((Yield)x.Then.Body[^1]).Values[k], x.Then) && Always(((Yield)other.Body[^1]).Values[k], other);
 
     /// <summary>What a turn adds to a parameter, as a constant modulo 2^64, when its next value is the body's own sum of the two.</summary>
     ulong? Step(Region body, Value p, Value next) {
