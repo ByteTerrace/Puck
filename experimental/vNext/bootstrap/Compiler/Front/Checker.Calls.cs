@@ -1207,8 +1207,18 @@ public sealed partial class Checker {
         if (where != Where.Function || showing || given.Any(t => t?.Pir is { IsFixed: true }) || !given.Contains(null)) {
             return false;
         }
-        return want is not null ? want.Pir is { IsFloat: true }
-            : Unsettled([.. telling.Select(a => a.First)], telling[given.IndexOf(null)].Second).Pir is { IsFloat: true };
+        if (want is not null) {
+            return want.Pir is { IsFloat: true };
+        }
+        // One number with a type settles the form. A decimal is asked first, for the type of its own parameter, and for the float one where a number here is too large for the other.
+        static Ty Number(Ty parameter) => parameter.Pir is { IsNumeric: true } t ? new Ty.Plain(t.Element) : Ty.Fixed64;
+        var bare = telling.Where(a => Flexible(a.First)).ToList();
+        if (bare.Count == 0) {
+            return Unsettled([.. telling.Select(a => a.First)], Number(telling[given.IndexOf(null)].Second)).Pir is { IsFloat: true };
+        }
+        var fits = bare.All(a => Quiet() is var quiet && !quiet.Bind(a.First, Number(a.Second)).Type.IsUnknown && !quiet.diagnostics.Any);
+        var asked = bare[Math.Max(0, bare.FindIndex(a => BareNumbers(a.First).Any(n => n.Text.Contains('.'))))];
+        return Unsettled([asked.First], Number(fits ? asked.Second : asked.Third)).Pir is { IsFloat: true };
     }
 
     /// <summary>A conversion by its type's name: <c>u8(x)</c>, <c>fixed64(n)</c>, <c>float32(i)</c>.</summary>
