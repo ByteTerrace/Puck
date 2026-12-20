@@ -255,6 +255,8 @@ Worlds and nodes share a namespace. A world declares a rate dividing 50,400,
 seats, instances and a [budget](budget.md). Bind each input by name.
 Name repeated instances separately, as in `left: Lift(lever = pad)`.
 A renamed instance preserves identity with `Elevator(lever = pad) from Lift`.
+Without `from` an edit that takes out one instance and puts in another of its module is refused (`LAY07`).
+Taking one out by itself drops its state.
 Instances tick in the order the block lists them ([plan §4](plan.md#4-one-tick-in-order)).
 
 `begin { ... }` sets a module up. It sees what a tick sees and runs once for each instance, in the order of the block:

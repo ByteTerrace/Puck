@@ -137,7 +137,16 @@ public static class Files {
         var plan = Plan.Decode(Object(name));
         var layouts = plan.Blocks.Select(b => b.Layout).Concat(plan.Seats.Select(s => s.Layout)).Concat(plan.Ports.Select(p => p.Layout)).Concat(plan.Exports.Select(e => e.Layout)).Distinct()
             .ToDictionary(d => d, d => LayoutDescriptor.Decode(Object(d.ToString())));
-        return new WorldProduct(world, plan, null, new Dictionary<Digest, byte[]>(), layouts);
+        // An image names its interface, which begins with its module's name.
+        string? Module(Block b) {
+            try {
+                return ModuleInterface.NameIn(Object(Pkm.Decode(Object(plan.Code[(int)b.Code].Image.ToString())).Interface.ToString()));
+            } catch (Exception e) when (e is IOException or Refusal) {
+                return null;
+            }
+        }
+        var modules = plan.Blocks.Skip(1).Where(b => b.Code != Block.None).Select(b => (b.Key, Name: Module(b))).Where(x => x.Name is not null).ToDictionary(x => x.Key, x => x.Name!, StringComparer.Ordinal);
+        return new WorldProduct(world, plan, null, new Dictionary<Digest, byte[]>(), layouts) { Modules = modules };
     }
 }
 
