@@ -49,7 +49,7 @@ public static partial class FrontLaws {
             right.CopyTo(arena, (int)plan.Seats[0].Offset);
             var ferry = plan.Blocks[1];
             var x = (int)ferry.Offset + world.Layouts[ferry.Layout].Locate("x").Offset;
-            BinaryPrimitives.WriteInt64LittleEndian(arena.AsSpan(x), Fixed.Literal(Kind.Fixed64, positions[t - 1]));
+            BinaryPrimitives.WriteInt64LittleEndian(arena.AsSpan(x), Formats.Fixed.Literal(Kind.Fixed64, positions[t - 1]));
             var sealedInput = t == 3 ? input with { Switch = plan.Hash } : input;
             chain = Chain.Next(chain, Slice.World, 0, t, plan.Hash, sealedInput.Encode());
             expected.Add($"world slice {id}: tick {t} chain {chain} state {StateHash.Compute(Slice.World, t, plan.SimPlan, arena)}");
