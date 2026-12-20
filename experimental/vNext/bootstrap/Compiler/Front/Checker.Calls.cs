@@ -31,7 +31,7 @@ public sealed partial class Checker {
         ["shown"] = 1, ["shown_now"] = 1, ["shown_before"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["shade_sin"] = 1, ["shade_cos"] = 1, ["shade_angle"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
-        ["next"] = 1, ["rotl"] = 2, ["rotr"] = 2, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
+        ["next"] = 1, ["rotl"] = 2, ["rotr"] = 2, ["bits"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
         ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["claim"] = 3,
     };
 
@@ -47,25 +47,36 @@ public sealed partial class Checker {
             return Filling(s, long_, said.Span, want);
         }
         if (callee.Kind == SyntaxKind.Select) {
-            return MemberCall(s, callee);
+            return MemberCall(s, callee, want);
+        }
+        if (callee.Kind == SyntaxKind.Invoke) {
+            var to = BesideIn(callee);
+            return to is { IsUnknown: true } ? UnknownValue : to is not null && ConversionOf(s) is { } made ? BuiltIn(s, made, want)
+                : Bad("N001", callee.Span, $"no type that converts stands here; {string.Join(", ", Beside.Select(b => $"{b}(T)"))} of a number's type do", Stand(s.Span, "0"));
         }
         var name = callee.Text;
+        if (generics.TryGetValue(name, out var g)) {
+            return GenericCall(s, g, want);
+        }
         if (functions.TryGetValue(name, out var f)) {
-            return FunctionCall(s, f);
+            return FunctionCall(s, f, want);
         }
         if (externals.TryGetValue(name, out var e)) {
             return ForeignCall(s, e);
         }
-        if (TypeNoted(callee.Span, Own(name, callee.Span)) is { } type) {
-            return TypeCall(s, type);
+        if (ConversionOf(s) is { } number) {
+            return BuiltIn(s, number, want);
         }
-        if (Conversions.Contains(name) || BuiltIns.ContainsKey(name)) {
+        if (TypeNoted(callee.Span, Own(name, callee.Span)) is { } type) {
+            return type is Ty.Plain ? Bad("T001", callee.Span, $"no conversion is named {name}; a lane's type converts each lane of a vector", Replace(callee.Span, chosen?.Name ?? name)) : TypeCall(s, type);
+        }
+        if (BuiltIns.ContainsKey(name)) {
             return BuiltIn(s, name, want);
         }
         if (declared.TryGetValue(name, out var other) || locals.ContainsKey(name)) {
             return Bad("N008", callee.Span, $"'{name}' is {(other.What is null ? "a value" : other.What)}, not a function", Replace(s.Span, name));
         }
-        var near = Nearest.To(name, functions.Keys.Concat(externals.Keys).Concat(BuiltIns.Keys).Concat(Conversions).Concat(module.Declarations.Keys));
+        var near = Nearest.To(name, functions.Keys.Where(k => !k.Contains('.')).Concat(generics.Keys).Concat(externals.Keys).Concat(BuiltIns.Keys).Concat(Conversions).Concat(module.Declarations.Keys));
         return Bad("N001", callee.Span, $"no function is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "0") : Replace(callee.Span, near));
     }
 
@@ -76,6 +87,9 @@ public sealed partial class Checker {
             return ValueOf(e, text, name, s.Span);
         }
         Noted(name, e, text, Uses.Reads);
+        if (where == Where.Shader) {
+            return Bad("E007", s.Span, "a shader asks with match what a name holds, and compares it there", Stand(s.Span, $".{text}"));
+        }
         var args = ArgumentsOf(s);
         if (value.Of is not { } of) {
             return Bad("T039", s.Span, $"'{text}' holds nothing", Replace(s.Span, Text(new Span(s.Span.Start, name.End))));
@@ -156,7 +170,8 @@ public sealed partial class Checker {
         }
         var list = s.Child(SyntaxKind.Arguments)!.Value;
         var kept = args.Take(need).Select(a => a.Node.Text).Concat(Enumerable.Range(args.Count, Math.Max(0, need - args.Count)).Select(i => (names?[i] is { Length: > 0 } label ? $"{label} = " : "") + (names is not null && names[i] is null ? "u32" : types is null ? "0" : Zero(types[i]))));
-        Error("T018", s.Span, $"'{name}' takes {need} argument{(need == 1 ? "" : "s")}, but this call gives {args.Count}", Stand(list.Span, $"({string.Join(", ", kept)})"));
+        var count = name == "clamp" ? "one or three" : need.ToString();
+        Error("T018", s.Span, $"'{name}' takes {count} argument{(need == 1 ? "" : "s")}, but this call gives {args.Count}", Stand(list.Span, $"({string.Join(", ", kept)})"));
         return false;
     }
 
@@ -197,8 +212,8 @@ public sealed partial class Checker {
         return right;
     }
 
-    Expr FunctionCall(Syntax s, FunctionSymbol f) {
-        f = functions.TryGetValue(f.Name + FunctionSymbol.Float, out var twin) && Floated(s) ? twin : f;
+    Expr FunctionCall(Syntax s, FunctionSymbol f, Ty? want) {
+        f = functions.TryGetValue(f.Name + FunctionSymbol.Float, out var twin) && Floated(s, want, [.. f.Parameters.Select(p => p.Type)], [.. twin.Parameters.Select(p => p.Type)]) ? twin : f;
         if (f.Inbound != Convention.Puck) {
             return Bad("N008", s.Span, $"'{f.Name}' is entered by foreign code, not called; its address is address({f.Name})", Replace(s.Span, $"address({f.Name})"));
         }
@@ -206,7 +221,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         var args = Arguments(s, f.Parameters.Select(p => p.Type).ToList());
-        Noted(s.Nodes[0].Span, "", f.Name, null, Uses.Calls);
+        Noted(s.Nodes[0].Span, "", f.Of?.Name ?? f.Name, null, Uses.Calls);
         if (where == Where.Constant) {
             return args is null || f.Result.IsUnknown || diagnostics.Any ? UnknownValue : Known(s, f, args);
         }
@@ -218,66 +233,104 @@ public sealed partial class Checker {
     const long Patience = 1 << 22;
 
     /// <summary>The functions that constants have called, each with all that it comes to, ready to run again: a table calls one for every element.</summary>
-    readonly Dictionary<FunctionSymbol, Interpreter> ran = [];
+    readonly Dictionary<string, (Interpreter Run, Digest Body)> ran = new(StringComparer.Ordinal);
+    IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answered;
 
-    /// <summary>What a function of this module gives a constant: the compiler runs it, by the interpreter that the language is defined by.</summary>
-    Expr Known(Syntax s, FunctionSymbol f, Seq<Expr> args) {
-        Expr No(string why) => Bad("A004", s.Span, why, Stand(s.Span, Zero(f.Result)));
-        if (f.Result.InPlace || f.Result is Ty.Maybe || !f.Result.Leaves.Any() || f.Result.Leaves.Any(l => l.IsFloat || l.Kind == Kind.Ptr)) {
-            return No($"a constant is a number, bool, vector or struct of these without floats, and '{f.Name}' gives {f.Result}");
+    /// <summary>What a function of another module gives a constant.</summary>
+    Expr Known(Syntax s, string home, InterfaceExport export, Seq<Expr> args) => Known(s, $"{home}.{export.Name}", export.Result, args,
+        () => Bars(home, export.Name, export.Effect) is { } why ? (null, why) : (doors.Runs(home, export.Name), null));
+
+    /// <summary>Why the compiler cannot run a function of another module, or null.</summary>
+    string? Bars(string home, string function, Effect effect) => !Effect.Sim.HasFlag(effect) ? $"'{home}.{function}' {(effect == Effect.Node ? "is node code" : "uses floats")}"
+        : interfaces?.ContainsKey(home) == true ? $"'{home}' is an interface, and the plan chooses the module behind it"
+        : doors.Keeps(home) ? $"'{home}' is raw or calls what is, and it runs only what is not" : null;
+
+    /// <summary>What a function of this module gives a constant.</summary>
+    Expr Known(Syntax s, FunctionSymbol f, Seq<Expr> args) => Known(s, f.Name, f.Result, args, () => {
+        // All that it may come to: the constants first, since none may wait for another while a body is read.
+        var (all, named) = (new List<FunctionSymbol>(), new HashSet<string>(StringComparer.Ordinal));
+        void Reach(FunctionSymbol g) {
+            all.Add(g);
+            Named(g.Syntax);
+        }
+        void Named(Syntax of) {
+            foreach (var name in Names(of).Where(named.Add).ToList()) {
+                if (constants.ContainsKey(name)) {
+                    Constant(name, s.Span);
+                } else if (functions.TryGetValue(name, out var next) && !all.Contains(next)) {
+                    Reach(next);
+                } else if (generics.TryGetValue(name, out var several)) {
+                    Named(several.Syntax);  // its versions are known when what calls them is read
+                }
+            }
+        }
+        static IEnumerable<string> Names(Syntax n) => n.Kind == SyntaxKind.Name ? [n.Text] : n.Nodes.SelectMany(Names);
+        var outside = (wrapping, counting);
+        (wrapping, counting) = (false, null);
+        Reach(f);
+        for (var i = 0; i < all.Count; i++) {
+            Function(all[i]);
+            all.AddRange(all[i].Calls.Select(c => c.Callee).Distinct().Where(c => c.Of is not null && !all.Contains(c)).ToList());
+        }
+        (wrapping, counting) = outside;
+        if (diagnostics.Any) {
+            return (null, null);
+        }
+        if (all.FirstOrDefault(g => g.Node is not null || !Effect.Sim.HasFlag(g.Effect)) is { } bad) {
+            return (null, $"'{bad.Name}' {(bad.Node is { } why ? $"is node code: {why}" : "uses floats")}");
+        }
+        var calls = all.SelectMany(g => g.OutsideCalls).Select(c => c.Callee).Distinct().ToList();
+        if (calls.Select(c => Bars(c.Library!, c.Symbol, c.Effect)).FirstOrDefault(w => w is not null) is { } bar) {
+            return (null, bar);
+        }
+        return (doors.Runs(Lowering.Only(module, all), f.Name, [.. calls.Select(c => (c.Library!, c.Symbol))]), null);
+    });
+
+    /// <summary>
+    /// What a function gives a constant: the compiler runs it, by the interpreter that the language is defined by. <paramref name="find"/> gives its code
+    /// with all that it comes to, or why there is none, or neither where that was said already.
+    /// </summary>
+    Expr Known(Syntax s, string called, Ty result, Seq<Expr> args, Func<(Module? Code, string? Why)> find) {
+        Expr No(string why) => Bad("A004", s.Span, why, Stand(s.Span, Zero(result)));
+        if (result.InPlace || result is Ty.Maybe || !result.Leaves.Any() || result.Leaves.Any(l => l.IsFloat || l.Kind == Kind.Ptr)) {
+            return No($"a constant is a number, bool, vector or struct of these without floats, and '{called}' gives {result}");
         }
         if (args.Any(a => !IsConstant(a))) {
-            return No($"a constant is worked out when the module compiles, so what '{f.Name}' is given has to be known then");
+            return No($"a constant is worked out when the module compiles, so what '{called}' is given has to be known then");
         }
-        if (!ran.TryGetValue(f, out var run)) {
-            // All that it may come to: the constants first, since none may wait for another while a body is read.
-            var (all, named) = (new List<FunctionSymbol>(), new HashSet<string>(StringComparer.Ordinal));
-            void Reach(FunctionSymbol g) {
-                all.Add(g);
-                foreach (var name in Names(g.Syntax).Where(named.Add).ToList()) {
-                    if (constants.ContainsKey(name)) {
-                        Constant(name, s.Span);
-                    } else if (functions.TryGetValue(name, out var next) && !all.Contains(next)) {
-                        Reach(next);
-                    }
-                }
+        var function = called[(called.IndexOf('.') + 1)..];
+        if (!ran.TryGetValue(called, out var code)) {
+            var (found, why) = find();
+            if (found is null) {
+                return why is null ? UnknownValue : No($"the compiler cannot work this constant out: {why}");
             }
-            static IEnumerable<string> Names(Syntax n) => n.Kind == SyntaxKind.Name ? [n.Text] : n.Nodes.SelectMany(Names);
-            var outside = (wrapping, counting);
-            (wrapping, counting) = (false, null);
-            Reach(f);
-            foreach (var g in all) {
-                Function(g);
-            }
-            (wrapping, counting) = outside;
-            if (diagnostics.Any) {
-                return UnknownValue;
-            }
-            foreach (var g in all) {
-                if (g.OutsideCalls.Count > 0 || g.Node is not null || !Effect.Sim.HasFlag(g.Effect)) {
-                    return No($"a constant is worked out from this module alone, and '{g.Name}' {(g.OutsideCalls is [var (far, _), ..] ? $"calls '{far.Name}'" : g.Node is { } why ? $"is node code: {why}" : "uses floats")}");
-                }
-            }
-            ran.Add(f, run = new Interpreter(Lowering.Only(module, all), new byte[16]));
+            ran.Add(called, code = (new Interpreter(found, new byte[16]), Bodies.Of(found, _ => null)[function]));
         }
-        static IEnumerable<BigInteger[]> Given(Expr e) => e switch {
+        static IEnumerable<BigInteger[]> Lanes(Expr e) => e switch {
             Literal l => [[.. l.Lanes.Select(x => Literals.Value(e.Type.Held!.Element, x))]],
-            Build { Type: Ty.Record } b => b.Parts.SelectMany(Given),
-            Build b => [[.. b.Parts.SelectMany(Given).SelectMany(x => x)]],
+            Build { Type: Ty.Record } b => b.Parts.SelectMany(Lanes),
+            Build b => [[.. b.Parts.SelectMany(Lanes).SelectMany(x => x)]],
             _ => throw new InvalidOperationException($"{e.GetType().Name} is no constant"),
         };
+        BigInteger[][] given = [.. args.SelectMany(Lanes)];
+        var key = (code.Body, string.Join(',', given.Select(lanes => string.Join(' ', lanes))));
         try {
-            return Ran(run, f, [.. args.SelectMany(Given)]);
+            if (!module.Answers.TryGetValue(key, out var answer)) {
+                module.Answers.Add(key, answer = answered?.GetValueOrDefault(key) ?? Ran(code.Run, function, given));
+            }
+            return Spoken(result, answer);
         } catch (Exception e) when (e is Refusal or InvalidOperationException) {
-            return No($"the compiler cannot work this constant out by '{f.Name}': {e.Message}");
+            return No($"the compiler cannot work this constant out by '{called}': {e.Message}");
         }
     }
 
-    /// <summary>What a run of a function gives, as a constant.</summary>
-    static Expr Ran(Interpreter run, FunctionSymbol f, BigInteger[][] args) {
+    static BigInteger[][] Ran(Interpreter run, string function, BigInteger[][] args) {
         run.Steps = Patience;
-        return Rebuilt(f.Result, new(run.Call(f.Name, args).Zip(f.Result.Leaves).SelectMany(x => x.First.Select(v => Literals.Bits(x.Second.Element, v)))));
+        return run.Call(function, args);
     }
+
+    /// <summary>What a run of a function gave, as a constant.</summary>
+    static Expr Spoken(Ty result, BigInteger[][] answer) => Rebuilt(result, new(answer.Zip(result.Leaves).SelectMany(x => x.First.Select(v => Literals.Bits(x.Second.Element, v)))));
 
     /// <summary>An expression over constants alone, as the constant it comes to; null where something in it is none.</summary>
     Expr? Folded(Expr e) {
@@ -287,7 +340,7 @@ public sealed partial class Checker {
         }
         var f = new FunctionSymbol("constant", module.Syntax) { Result = e.Type, Body = new Statement[] { new Leave(e) } };
         try {
-            return Ran(new Interpreter(Lowering.Only(module, [f]), new byte[16]), f, []);
+            return Spoken(f.Result, Ran(new Interpreter(Lowering.Only(module, [f]), new byte[16]), f.Name, []));
         } catch (Exception x) when (x is Refusal or InvalidOperationException) {
             return null;
         }
@@ -381,7 +434,7 @@ public sealed partial class Checker {
     }
 
     /// <summary><c>Module.function(...)</c> or <c>host.entry(...)</c>.</summary>
-    Expr MemberCall(Syntax s, Syntax callee) {
+    Expr MemberCall(Syntax s, Syntax callee, Ty? want) {
         if (callee.Nodes.Count == 0 || callee.Token(TokenKind.Name) is not { } member) {
             return UnknownValue;
         }
@@ -394,11 +447,11 @@ public sealed partial class Checker {
             if (Imported(left.Text, left.Span, Stand(s.Span, "0")) is not { } import) {
                 return UnknownValue;
             }
-            return Elsewhere(s, callee, member, import, left.Text, null);
+            return Elsewhere(s, callee, member, import, left.Text, null, want);
         }
         var host = Bind(left, null);
         if (host.Type is Ty.Owner owner) {
-            return imports.GetValueOrDefault(owner.Module) is { } asked ? Elsewhere(s, callee, member, asked, owner.Module, host) : UnknownValue;
+            return doors.To(owner.Module) is { } asked ? Elsewhere(s, callee, member, asked, owner.Module, host, want) : UnknownValue;
         }
         if (host.Type != Ty.Host) {
             return host.Type.IsUnknown ? host : Bad("N010", member.Span, $"{host.Type} has no function '{name}'", Replace(s.Span, left.Text));
@@ -410,9 +463,9 @@ public sealed partial class Checker {
             return Bad("N010", member.Span, $"the host has no entry '{name}'; did you mean '{near}'?", Replace(member.Span, near));
         }
         var signature = Formats.Signature.Parse(entries[i].Signature);
-        var want = signature.Args.Select(TypeOf).ToList();
+        var takes = signature.Args.Select(TypeOf).ToList();
         var names = entries[i].Names.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (!Counted(s, $"host.{name}", want.Count, want, names: names) || !ByName(s, $"host.{name}", names)) {
+        if (!Counted(s, $"host.{name}", takes.Count, takes, names: names) || !ByName(s, $"host.{name}", names)) {
             return UnknownValue;
         }
         if (name == "sym" && !reachesOs) {
@@ -420,14 +473,14 @@ public sealed partial class Checker {
         }
         Node(s.Span, "it calls the host", true);
         Noted(member.Span, "host", name, null, Uses.Calls);
-        var given = Arguments(s, want);
+        var given = Arguments(s, takes);
         return given is null ? UnknownValue : new Invoke(new Callee.HostEntry(i, signature.Result is { } result ? TypeOf(result) : Ty.None), given.Prepend(host).ToArray());
     }
 
     /// <summary>A call of a function that another module exports; one that is asked takes the state of the instance <paramref name="own"/> first.</summary>
-    Expr Elsewhere(Syntax s, Syntax callee, Token member, ModuleInterface import, string from, Expr? own) {
+    Expr Elsewhere(Syntax s, Syntax callee, Token member, Doors.Door import, string from, Expr? own, Ty? want) {
         var name = callee.TextOf(member);
-        var export = import.Exports.FirstOrDefault(x => x.Name == name + FunctionSymbol.Float) is { } twin && Floated(s) ? twin : import.Exports.FirstOrDefault(x => x.Name == name);
+        var export = import.FloatForm(name) is { } twin && import.Function(name) is { } fix && Floated(s, want, fix.Parameters, twin.Parameters) ? twin : import.Function(name);
         if (export is null || name is "tick") {
             return import.Constant(name) is null ? NotExported(import, name, member.Span, "function", Stand(s.Span, "0")) : Bad("N008", callee.Span, $"'{callee.Text}' is a constant, not a function", Replace(s.Span, callee.Text));
         }
@@ -446,7 +499,11 @@ public sealed partial class Checker {
         if (asks && args is { } given) {
             args = new Seq<Expr>(given.Prepend(own!));
         }
-        var symbol = new ExternalSymbol($"{from}.{export.Name}", Convention.Puck, from, export.Name, null, export.Parameters, export.Result, false, export.Effect, default);
+        if (where == Where.Constant && !asks && args is not null && !export.Result.IsUnknown && !diagnostics.Any) {
+            Noted(member.Span, from, name, null, Uses.Calls);
+            return Known(s, from, export, args);
+        }
+        var symbol = new ExternalSymbol($"{from}.{export.Name}", Convention.Puck, from, export.Name, null, export.Parameters, export.Result, false, export.Effect, default) { OutsideGpu = export.OutsideGpu };
         Use(symbol);
         Noted(member.Span, from, name, null, Uses.Calls);
         current.OutsideCalls.Add((symbol, s.Span));
@@ -511,7 +568,8 @@ public sealed partial class Checker {
         : leaves.Dequeue() is var lanes ? new Literal(type, lanes) { Range = lanes.Select(l => Range.Exactly(Literals.Value(type.Held!.Element, l))).Aggregate((a, b) => a.Join(b)) } : null!;
 
     Expr BuiltIn(Syntax s, string name, Ty? want) {
-        var need = BuiltIns.GetValueOrDefault(name, 1);
+        var args = ArgumentsOf(s);
+        var need = name == "clamp" && args.Count == 1 ? 1 : BuiltIns.GetValueOrDefault(name, 1);
         var argumentNames = ArgumentNames.GetValueOrDefault(name);
         if (!Counted(s, name, need, ArgumentTypes.GetValueOrDefault(name), names: name == "swap_if" ? (string?[])[null, .. argumentNames!] : argumentNames) || !ByName(s, name, argumentNames, name == "swap_if" ? 1 : 0)) {
             return UnknownValue;
@@ -520,7 +578,6 @@ public sealed partial class Checker {
             Node(s.Span, "it asks which processor state the OS enables", true);
             return new ReadXcr0();
         }
-        var args = ArgumentsOf(s);
         var first = args[0].Value;
         switch (name) {
             case "next": {
@@ -545,7 +602,7 @@ public sealed partial class Checker {
                 var allowed = name == "wrap" ? "whole numbers or unit64" : "whole numbers";
                 return Bad("T019", s.Span, $"{name} needs {allowed}, but this expression gives {value.Type}", Replace(s.Span, $"({first.Text})"));
             }
-            case "clamp": return Unwrapped(() => Clamped(s, args, want));
+            case "clamp": return Unwrapped(() => args.Count == 1 ? ClampTo(s, first, want) : Clamped(s, args, want));
             case "min" or "max": {
                 var (a, b) = Unwrapped(() => Pair(first, args[1].Value, want));
                 return Least(s, name == "min" ? Arith.Min : Arith.Max, a, b, first, args[1].Value);
@@ -558,7 +615,7 @@ public sealed partial class Checker {
                     return Bad("T001", first.Span, $"{name} takes {(name == "raw" ? "fixed64 or unit64" : "i64")}, and this is {a.Type}", Stand(first.Span, "0"));
                 BigInteger Clip(BigInteger x) => to == Ty.Fixed64 ? BigInteger.Max(-long.MaxValue, x) : x;
                 return a is Literal ? Constant(to, Clip(a.Range.Low)) :
-                    new Cast(to, ConvertOp.Raw, a) { Range = new Range(Clip(a.Range.Low), Clip(a.Range.High), a.Range.ExcludesZero) };
+                    new Cast(to, ConvertOp.Raw, a) { Range = a.Range.Through(Clip, a.Range.ExcludesZero) };
             }
             case "unit_vector": {
                 var a = Unwrapped(() => Bind(first, null));
@@ -572,12 +629,12 @@ public sealed partial class Checker {
             }
             case "sqrt" or "isqrt": {
                 var whole = name == "isqrt";
-                var hint = whole ? Ty.U64 : want?.Pir is { IsFixed: true } or { IsFloat: true } ? want : Default(whole: false);
+                var hint = whole ? Unsigned(want) ? want : Ty.U64 : want?.Pir is { IsFixed: true } or { IsFloat: true } ? want : Flexible(first) ? Unsettled([first]) : null;
                 var a = Unwrapped(() => Bind(first, hint));
                 if (a.Type.IsUnknown) return a;
                 if (!whole && a.Type.Pir is { IsFloat: true }) return new Apply(a.Type, UnaryOp.Sqrt, a);
-                if (whole ? a.Type != Ty.U64 : a.Type.Pir is not { IsFixed: true }) {
-                    return Bad("T001", first.Span, $"{name} takes {(whole ? "a u64" : "a fixed or floating number")}, and this is {a.Type}", Replace(s.Span, first.Text));
+                if (whole ? !Unsigned(a.Type) : a.Type.Pir is not { IsFixed: true }) {
+                    return Bad("T001", first.Span, $"{name} takes {(whole ? "an unsigned number" : "a fixed or floating number")}, and this is {a.Type}", Replace(s.Span, first.Text));
                 }
                 if (!whole && LongNumber(a) is { } error) return error;
                 if ((a.Exact?.Bounds.Low ?? a.Range.Low) < 0) {
@@ -590,10 +647,10 @@ public sealed partial class Checker {
                     return a is Literal && !a.Type.Pir.IsVector ? Constant(a.Type, result.Low)
                         : new Apply(a.Type, UnaryOp.Sqrt, a) { Range = result };
                 }
-                BigInteger Root(BigInteger n) => whole ? Int.Isqrt((ulong)n) : Formats.Fixed.Sqrt(a.Type.Pir!.Kind, (long)n);
+                BigInteger Root(BigInteger n) => whole ? Int.Isqrt((UInt128)n) : Formats.Fixed.Sqrt(a.Type.Pir!.Kind, (long)n);
                 if (a is Literal && a.Type.Scalar is not null) return Constant(a.Type, Root(a.Range.Low));
                 return new Apply(a.Type, whole ? UnaryOp.Isqrt : UnaryOp.Sqrt, a) {
-                    Range = new Range(Root(a.Range.Low), Root(a.Range.High), a.Range.ExcludesZero),
+                    Range = a.Range.Through(Root, a.Range.ExcludesZero),
                 };
             }
             case "abs": return Absolute(Unwrapped(() => Bind(first, want)), s, first);
@@ -653,7 +710,9 @@ public sealed partial class Checker {
                 Node(s.Span, "it asks which processor this is", true);
                 return asked.Any(x => x.Type.IsUnknown) ? UnknownValue : new ProcessorQuery(asked[0], asked[1]);
             }
-            case "bswap" or "popcount" or "lzcnt" or "tzcnt": return Counted(s, name, Unwrapped(() => Bind(first, Word(want, Flexible(first)))), first);
+            case "bits": return NumberNamed(first) is { Type: { IsNumeric: true, IsVector: false } counts } ? Number(s, want, false, counts.Width.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                : Bad("T001", first.Span, "bits says how wide a number's type is, as in bits(u32)", Stand(first.Span, "u32"));
+            case "bswap" or "popcount" or "lzcnt" or "tzcnt": return Counted(s, name, Unwrapped(() => Bind(first, name != "bswap" && Unsigned(want) ? want : Word(want, Flexible(first)))), first);
             case "round" or "floor": return Rounded(s, name, first, want, Mode.Proved);
             case "shown" or "shown_now" or "shown_before": return ShownValue(s, name, first);
             case "corner": {
@@ -708,7 +767,7 @@ public sealed partial class Checker {
                 goto case "size";
             }
             case "size": {
-                var type = first.Kind == SyntaxKind.ArrayType ? Stored(first) : TypeNamed(first) is { } named ? named
+                var type = first.Kind == SyntaxKind.ArrayType ? Stored(first) : TypeNamed(first) is { } named ? named : BesideIn(first) is { } beside ? beside
                     : first.Kind == SyntaxKind.Name && Plains.TryGetValue(first.Text, out var plain) && plain != Ty.Host ? plain : PlaceOf(first)?.Type;
                 return type is null || type.IsBroken ? diagnostics.Any || type is not null || Unsaid(first) ? UnknownValue : Bad("T026", first.Span, "size counts the bytes of a type, or of a place in memory", Stand(first.Span, "u32"))
                     : Constant(Ty.U64, Measure.Of(type.InMemory(), LayoutRule.State).Size);
@@ -754,9 +813,10 @@ public sealed partial class Checker {
     }
 
     /// <summary>The word whose bits are asked for: the one the place wants, or a u32 when only bare numbers say.</summary>
+    static bool Unsigned(Ty? type) => type?.Scalar is { IsInt: true, IsSigned: false };
     static Ty? Word(Ty? want, bool bare) => want is not null && (want == Ty.U32 || want == Ty.U64) ? want : bare ? Ty.U32 : null;
 
-    Expr NoWord(Syntax s, string name, Expr a, Syntax first) => Bad("T001", first.Span, $"{name} reads the bits of a u32 or a u64{(name == "bswap" ? ", or a u16" : "")}, and this is {a.Type}",
+    Expr NoWord(Syntax s, string name, Expr a, Syntax first) => Bad("T001", first.Span, $"{name} reads the bits of {(name is "rotl" or "rotr" ? "a u32 or a u64" : name == "bswap" ? "a u32 or a u64, or a u16" : "an unsigned number")}, and this is {a.Type}",
         a.Type.Scalar is { IsInt: true } t ? Convert(first.Span, a.Type, t.Width <= 32 ? Ty.U32 : Ty.U64, first.Text) : Stand(s.Span, "0"));
 
     /// <summary>An operation on one word's bits, with what it proves: a count is from 0 to the width, and less where a one is known to be there.</summary>
@@ -767,7 +827,7 @@ public sealed partial class Checker {
         if (name == "bswap" && a.Type == Ty.Words && where != Where.Shader) {
             return new Apply(a.Type, UnaryOp.Bswap, a);
         }
-        if (a.Type != Ty.U32 && a.Type != Ty.U64 && !(name == "bswap" && a.Type.Scalar is { Kind: Kind.U16 })) {
+        if (a.Type != Ty.U32 && a.Type != Ty.U64 && !(name == "bswap" && a.Type.Scalar is { Kind: Kind.U16 }) && (name == "bswap" || !Unsigned(a.Type))) {
             return NoWord(s, name, a, first);
         }
         var t = Range.IntOf(a.Type.Scalar!);
@@ -779,7 +839,7 @@ public sealed partial class Checker {
         var (width, some) = (Int.Width(t), a.Range.ExcludesZero);
         var (least, most) = ((int)BigInteger.Max(a.Range.Low, some ? 1 : 0).GetBitLength(), (int)a.Range.High.GetBitLength());
         return new Apply(a.Type, op, a) {
-            Range = op switch {
+            Range = a.Range.IsEmpty ? Range.Nothing : op switch {
                 UnaryOp.Bswap => Range.Of(a.Type.Scalar!) with { NotZero = some },
                 UnaryOp.Popcount => new(some ? 1 : 0, most),
                 UnaryOp.Lzcnt => new(width - most, width - least),
@@ -792,7 +852,7 @@ public sealed partial class Checker {
         if (s.Kind == SyntaxKind.NamedType) {
             return Type(s) is { IsUnknown: false } vector ? vector : null;
         }
-        if (s.Kind == SyntaxKind.Name && Plains.TryGetValue(s.Text, out var t) && t.Pir is not null && t != Ty.Host) {
+        if (NumberNamed(s) is { } t) {
             return t;
         }
         if (TypeNamed(s) is { } named) {
@@ -826,8 +886,8 @@ public sealed partial class Checker {
                 }
                 return made;
             }
-            if (inner.Kind == SyntaxKind.Invoke && inner.Nodes[0].Kind == SyntaxKind.Name && ArgumentsOf(inner) is [var only]) {
-                var name = inner.Nodes[0].Text;
+            if (inner.Kind == SyntaxKind.Invoke && (inner.Nodes[0].Kind == SyntaxKind.Name || ConversionOf(inner) is not null) && ArgumentsOf(inner) is [var only]) {
+                var name = ConversionOf(inner) ?? inner.Nodes[0].Text;
                 if (name is "abs" or "round" or "floor" || Conversions.Contains(name)) {
                     ByName(inner, name, null);
                     var x = only.Value;
@@ -839,11 +899,49 @@ public sealed partial class Checker {
         });
     }
 
+    static bool ShortClamp(Syntax s) => s is {
+        Kind: SyntaxKind.Invoke, Nodes: [{ Kind: SyntaxKind.Name, Text: "clamp" }, { Kind: SyntaxKind.Arguments, Nodes.Count: 1 }],
+    };
+
+    static Syntax Ungroup(Syntax s) {
+        while (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) s = s.Nodes[0];
+        return s;
+    }
+
+    Expr ClampTo(Syntax s, Syntax x, Ty? want) {
+        if (want is not Ty.Plain p || p.Limits is null && !p.Type.IsInt)
+            return Bad("R018", s.Span, "nothing here gives clamp its bounds — declare a range or a whole-number type, or write clamp(value, low, high)", Stand(s.Span, $"({x.Text})"));
+
+        // A whole literal may be wider than the place that is to receive it.
+        x = Ungroup(x);
+        if (p.Type.IsInt && x.Kind == SyntaxKind.Group && Flexible(x)) return Tuple(x, p, clamp: true);
+        var value = !p.Type.IsInt ? Bind(x, p.Bare)
+            : x.Kind == SyntaxKind.Number ? Number(x, Ty.U128, false)
+            : x is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Minus, Nodes: [{ Kind: SyntaxKind.Number } n] } ? Number(n, Ty.I128, true)
+            : Bind(x, Flexible(x) ? p.Bare : null);
+        if (value.Type.IsUnknown) return value;
+        if (value.Type.Pir is not { } t || t.Kind != p.Type.Kind && !(t.IsInt && p.Type.IsInt))
+            return Coerce(value, p.Bare, x.Span);
+        var type = new Ty.Plain(p.Type with { Lanes = t.Lanes });
+        if (t.Kind != p.Type.Kind) {
+            if (value is Literal literal)
+                return Vectorized(type, literal.Lanes.Select(bits => Constant(type.Lane, BigInteger.Clamp(Literals.Value(t.Element, bits), p.Domain.Low, p.Domain.High))));
+            value = Converted(type, value, Mode.Sat, s.Span, x);
+        }
+        if (value.Range.Within(p.Domain)) return value;
+
+        // The ends are stored lane values. Rounding once commutes with clamping to
+        // these steps, so even a full-width formula needs no extra precision here.
+        Literal End(BigInteger n) => new(type, Enumerable.Repeat(Literals.Bits(type.Type.Element, n), t.Lanes).ToArray()) { Range = Range.Exactly(n) };
+        var (low, high) = (End(p.Domain.Low), End(p.Domain.High));
+        return value is Literal v ? FoldLimits(type, v, low, high)
+            : new Limit(type, value, low, high) { Range = value.Range.Saturate(p.Domain) };
+    }
+
     Expr Clamped(Syntax s, List<Argument> args, Ty? want) {
         var (x, lo, hi) = (args[0].Value, args[1].Value, args[2].Value);
         if (Flexible(x)) {
-            Syntax? typed = !Flexible(lo) ? lo : !Flexible(hi) ? hi : null;
-            want = typed is null ? want ?? BareType(x, lo, hi) : ElementOf(Probe(typed.Value));
+            want = (Own(lo) ?? Own(hi)) is { } bound ? ElementOf(bound) : want ?? Alone(x, lo, hi);
         }
         var value = Bind(x, want);
         if (value.Type.IsUnknown) {
@@ -866,16 +964,19 @@ public sealed partial class Checker {
             var (a, b) = (Formula.Of(low), Formula.Of(high));
             if (!a.AtMost(b))
                 return Bad("R006", s.Span, "clamp's lower bound is not proved at or below its upper bound", Replace(s.Span, $"min(max({x.Text}, {lo.Text}), {hi.Text})"));
+            var formula = Formula.Of(value);
+            if (a.Constant && b.Constant && a.AtMost(formula) && formula.AtMost(b)) return value;
             return Exact(new Limit(value.Type, value, low, high),
-                Formula.Binary(Arith.Min, Formula.Binary(Arith.Max, Formula.Of(value), a), b), x.Span, value.Type);
+                Formula.Binary(Arith.Min, Formula.Binary(Arith.Max, formula, a), b), x.Span, value.Type);
         }
-        if (!t.IsFloat && low.Range.High > high.Range.Low) {
+        if (!t.IsFloat && !low.Range.IsEmpty && !high.Range.IsEmpty && low.Range.High > high.Range.Low) {
             var laned = low is Literal a && high is Literal b && t.IsVector && a.Lanes.Zip(b.Lanes).All(p => Literals.Value(t.Element, p.First) <= Literals.Value(t.Element, p.Second));
             if (!laned) {
                 return Bad("R006", s.Span, low is Literal && high is Literal ? "clamp's lower bound is above its upper bound" : "clamp's lower bound is not proved at or below its upper bound",
-                    low is Literal && high is Literal ? [Replace(lo.Span, hi.Text), Replace(hi.Span, lo.Text)] : [Replace(s.Span, $"min(max({x.Text}, {lo.Text}), {hi.Text})")]);
+                    !t.IsVector && low is Literal && high is Literal ? [Stand(lo.Span, hi.Text), Stand(hi.Span, lo.Text)] : [Stand(s.Span, $"min(max({x.Text}, {lo.Text}), {hi.Text})")]);
             }
         }
+        if (!t.IsFloat && low is Literal && high is Literal && value.Range.Within(new(low.Range.High, high.Range.Low))) return value;  // no work where it is proved
         if (where == Where.Constant && !t.IsFloat && value is Literal v && low is Literal l && high is Literal h)
             return FoldLimits((Ty.Plain)value.Type, v, l, h);
         var limited = new Limit(value.Type, value, low, high);
@@ -905,6 +1006,10 @@ public sealed partial class Checker {
         if (ta.IsFixed) return LongNumber(a, b) ?? FixedArithmetic(op, type, a, b, l.Span, r.Span);
         if (where == Where.Constant && !ta.IsFloat && a is Literal x && b is Literal y)
             return FoldLimits(type, x, op == Arith.Max ? y : null, op == Arith.Min ? y : null);
+        // A limit that is proved never to be passed is no work.
+        bool Idle(Expr x, Expr limit) => !ta.IsFloat && limit is Literal && x.Type == type && (op == Arith.Min ? x.Range.High <= limit.Range.Low : x.Range.Low >= limit.Range.High);
+        if (Idle(a, b)) return a;
+        if (Idle(b, a)) return b;
         var value = new Operate(type, op, Mode.Proved, a, b);
         return ta.IsFloat ? value : value with { Range = Range.Arith(op, a.Range, b.Range) };
     }
@@ -925,7 +1030,7 @@ public sealed partial class Checker {
         if (t.IsFixed) return LongNumber(a) ?? Exact(value, Formula.Of(a).Unary(true), inner.Span, a.Type);
         if (t.IsFloat) return value;
         var (low, high) = (BigInteger.Abs(a.Range.Low), BigInteger.Abs(a.Range.High));
-        return value with { Range = new Range(a.Range.Low <= 0 && a.Range.High >= 0 ? 0 : BigInteger.Min(low, high), BigInteger.Max(low, high), a.Range.ExcludesZero).Saturate(full) };
+        return value with { Range = a.Range.IsEmpty ? Range.Nothing : new Range(a.Range.Low <= 0 && a.Range.High >= 0 ? 0 : BigInteger.Min(low, high), BigInteger.Max(low, high), a.Range.ExcludesZero).Saturate(full) };
     }
 
     /// <summary><c>round</c> and <c>floor</c>: a fixed value to a whole number, i64 unless the place wants another.</summary>
@@ -946,7 +1051,7 @@ public sealed partial class Checker {
         var ft = t.Kind;
         BigInteger To(BigInteger raw) => name == "round" ? Formats.Fixed.RoundToInt(ft, (long)raw) : Formats.Fixed.FloorToInt(ft, (long)raw);
         if (LongNumber(a) is { } error) return error;
-        var range = a.Exact?.Rounded(1, floor: name == "floor") ?? new Range(To(a.Range.Low), To(a.Range.High));
+        var range = a.Exact?.Rounded(1, floor: name == "floor") ?? a.Range.Through(To);
         var wide = new Ty.Plain(t with { Kind = Kind.I64 });
         var target = want?.Pir is { IsInt: true } w ? w.Element : wide.Type.Element;
         var op = name == "round" ? ConvertOp.Round : ConvertOp.Floor;
@@ -977,8 +1082,7 @@ public sealed partial class Checker {
     /// <summary>What a shader computes over a float32, or lane by lane over a vector of them (spec/lang.md §5).</summary>
     Expr Shaded(Syntax s, string name, List<Argument> args, Ty? want) {
         // A bare number takes the type that the others have; where all are bare, the one the place wants.
-        var types = args.Select(a => (Type: Unwrapped(() => Quiet().Bind(a.Value, null)).Type, Bare: Flexible(a.Value)))
-            .Select(a => !a.Bare ? a.Type : a.Type.Pir is { IsVector: true } lanes ? new Ty.Plain(lanes with { Kind = Kind.Float32 }) : null).OfType<Ty>().ToList();
+        var types = args.Select(a => Own(a.Value) ?? (Unwrapped(() => Quietly(a.Value, null)).Type.Pir is { IsVector: true } lanes ? new Ty.Plain(lanes with { Kind = Kind.Float32 }) : null)).OfType<Ty>().ToList();
         var type = types.FirstOrDefault(t => t.IsUnknown) ?? types.MaxBy(t => t.Pir?.Lanes ?? 0) ?? (want?.Pir is { Kind: Kind.Float32 } ? want : Ty.Float32);
         if (!type.IsUnknown && (type.Pir is not { Kind: Kind.Float32 } t || name == "shade_angle" && t.Lanes != 2)) {
             return Bad("T001", s.Span, $"{name} takes {(name == "shade_angle" ? "a float32x2" : "a float32 or a vector of them")}, as a shader has them, and this is {type}", Stand(s.Span, "0"));
@@ -989,23 +1093,37 @@ public sealed partial class Checker {
         return values.Any(v => v.Type.IsUnknown) ? UnknownValue : new Shading(name == "shade_angle" ? Ty.Float32 : type, name, values);
     }
 
-    /// <summary>Whether a call takes the float form of a function that has one: every call in a shader does, any with a float, and in a function over floats any without a fixed number.</summary>
-    bool Floated(Syntax s) {
+    /// <summary>
+    /// Whether a call takes the float form of a function that has one. In a shader only that one runs, and in a tick, an example or a constant only the
+    /// other. A function may be either's: there what the call is given says it, or else what it goes to, as for a number.
+    /// </summary>
+    bool Floated(Syntax s, Ty? want, IReadOnlyList<Ty> first, IReadOnlyList<Ty> second) {
         if (where == Where.Shader) {
             return true;
         }
-        var given = ArgumentsOf(s).Where(a => !Flexible(a.Value)).Select(a => Unwrapped(() => Quiet().Bind(a.Value, null)).Type.Pir).OfType<PType>().ToList();
-        return given.Any(t => t.IsFloat) || floats && !given.Any(t => t.IsFixed);
+        // The arguments that tell the forms apart.
+        var telling = ArgumentsOf(s).Select(a => a.Value).Zip(first, second).Where(a => a.Second != a.Third).ToList();
+        var given = telling.Select(a => Own(a.First)).ToList();
+        if (given.Any(t => t?.Pir is { IsFloat: true })) {
+            return true;
+        }
+        if (where != Where.Function || showing || given.Any(t => t?.Pir is { IsFixed: true }) || !given.Contains(null)) {
+            return false;
+        }
+        return want is not null ? want.Pir is { IsFloat: true }
+            : Unsettled([.. telling.Select(a => a.First)], telling[given.IndexOf(null)].Second).Pir is { IsFloat: true };
     }
 
     /// <summary>A conversion by its type's name: <c>u8(x)</c>, <c>fixed64(n)</c>, <c>float32(i)</c>.</summary>
     Expr Conversion(Syntax s, string name, Syntax inner, Mode mode) {
         var scalar = Plains[name].Pir!;
+        if (scalar.IsInt && ShortClamp(Ungroup(inner))) return Bind(inner, new Ty.Plain(scalar));
         if (Flexible(inner)) {
             var literal = Bind(inner, new Ty.Plain(scalar));
             return scalar.IsFixed ? Stored(literal) : literal;
         }
-        var a = Bind(inner, null);
+        // Where nothing else says what a call of a function for several types is for, what it is made into does.
+        var a = Bind(inner, inner.Kind == SyntaxKind.Invoke && generics.ContainsKey(inner.Nodes[0].Text) ? new Ty.Plain(scalar) : null);
         if (a.Type.IsUnknown) {
             return a;
         }
@@ -1058,13 +1176,13 @@ public sealed partial class Checker {
                 }
                 long Scale(BigInteger x) => Formats.Fixed.Rescale(from.Kind, t.Kind, (long)x);
                 return a is Literal l0 ? Fixeds(to, l0.Lanes.Select(x => Scale(Literals.Value(from.Element, x))))
-                    : new Cast(to, ConvertOp.Convert, a) { Range = new Range(Scale(a.Range.Low), Scale(a.Range.High)) };
+                    : new Cast(to, ConvertOp.Convert, a) { Range = a.Range.Through(n => Scale(n)) };
             }
             if (from.Kind == Kind.Unit64 || t.Kind == Kind.Unit64)
                 return Bad("T005", inner.Span, "go through fixed64 to convert between fixed32 and unit64", Replace(inner.Span, $"fixed64({inner.Text})"));
             return t.Kind == Kind.Fixed64 ? new Cast(to, ConvertOp.Convert, a) { Range = a.Range }
                 : a is Literal c ? Fixeds(to, c.Lanes.Select(x => Formats.Fixed.ToFixed32((long)Literals.Value(from.Element, x))))
-                : new Cast(to, ConvertOp.Narrow, a) { Range = new Range(Formats.Fixed.ToFixed32((long)a.Range.Low), Formats.Fixed.ToFixed32((long)a.Range.High)) };
+                : new Cast(to, ConvertOp.Narrow, a) { Range = a.Range.Through(n => Formats.Fixed.ToFixed32((long)n)) };
         }
         if (t.IsFixed) {
             var ft = t.Kind;
@@ -1072,7 +1190,7 @@ public sealed partial class Checker {
                 return Bad("R001", inner.Span, "unit64 holds -2 to just below 2, so no whole number past 1; prove the range or clamp it",
                     from.IsVector ? Stand(inner.Span, "0") : Stand(inner.Span, from.IsSigned ? $"clamp({inner.Text}, -2, 1)" : $"min({inner.Text}, 1)"));
             }
-            return new Cast(to, ConvertOp.Convert, a) { Range = new Range(Formats.Fixed.FromInt(ft, a.Range.Low), Formats.Fixed.FromInt(ft, a.Range.High), a.Range.ExcludesZero) };
+            return new Cast(to, ConvertOp.Convert, a) { Range = a.Range.Through(n => Formats.Fixed.FromInt(ft, n), a.Range.ExcludesZero) };
         }
         var full = Range.Of(t.Element);
         if (a is Literal l && a.Range.Within(full)) {
@@ -1099,13 +1217,15 @@ public sealed partial class Checker {
 
     // Keep the storage layout separate from the shader's arithmetic. Only the indices
     // are shader expressions, so neither a live state read nor a CPU address enters one.
-    Expr Sample(Syntax call, Syntax inner, Variable field) {
-        var offset = 0;
-        var indices = new List<(Expr, int)>();
+    ShownPlace? Sample(Syntax call, Syntax inner, ShownPlace root) {
+        var offset = root.Offset;
+        var indices = root.Indices.ToList();
         Ty Path(Syntax part) {
             if (part.Kind == SyntaxKind.Name) {
-                Noted(part.Span, "", "state", field.Name, Uses.Reads);
-                return field.Type;
+                if (!shownAs.ContainsValue(root)) {
+                    Noted(part.Span, "", "state", root.Field.Name, Uses.Reads);
+                }
+                return root.Type;
             }
             var from = Path(part.Nodes[0]);
             if (from.IsUnknown) return from;
@@ -1128,31 +1248,71 @@ public sealed partial class Checker {
                     return ((Ty.Plain)from).Lane;
                 }
             }
-            Error("E007", part.Span, $"this does not select an element or member of {from}", Stand(call.Span, "0"));
+            if (from is Ty.Enum { Optional: true }) {
+                Error("T032", part.Span, $"this is {from}, and may be none; take it out first, as in 'if let x = {(shownAs.ContainsValue(root) ? part.Nodes[0].Text : $"shown({part.Nodes[0].Text})")} {{ ... }}'", Stand(call.Span, "0"));
+                return Ty.Unknown;
+            }
+            Error("E007", part.Span, $"this does not select an element or member of {from}{(from is Ty.Record known ? $"; it has {string.Join(", ", known.Members.Select(m => m.Name))}" : "")}", Stand(call.Span, "0"));
             return Ty.Unknown;
         }
-        var leaf = Path(inner);
-        if (leaf.IsUnknown) return UnknownValue;
-        if (leaf is Ty.Enum { Holds: true }) {
-            return Bad("E007", inner.Span, $"a name of {leaf} holds a value, which a shader does not take out yet; keep what it shows in a field of its own", Stand(call.Span, "0"));
-        }
-        if (leaf.Held is not { } stored || !stored.IsFixed && stored.Width > 32) {
-            return Bad("E007", inner.Span, $"a {leaf} cannot be shown; show a fixed number, a bool, an integer of at most 32 bits or a vector of them", Stand(call.Span, "0"));
+        var type = Path(inner);
+        return type.IsUnknown ? null : root with { Offset = offset, Indices = indices.ToArray(), Type = type };
+    }
+
+    /// <summary>What a shader reads at a place. Of an enum it is the number of its name, always of one tick: no name lies between two.</summary>
+    Expr ShownAt(Span call, Span part, ShownPlace place) {
+        var (leaf, named) = (place.Type, place.Type as Ty.Enum is { Set: false } e ? e : null);
+        if ((named is null ? leaf.Held : named.Whole) is not { } stored || !stored.IsFixed && stored.Width > 32) {
+            return Bad("E007", part, $"a {leaf} cannot be shown; show a fixed number, a bool, an integer of at most 32 bits, a vector of them or an enum", Stand(call, "0"));
         }
         var kind = stored.IsFixed ? Kind.Float32 : stored.IsInt ? stored.IsSigned ? Kind.I32 : Kind.U32 : stored.Kind;
-        var read = new Sampled(field, offset, indices.ToArray(), stored, new Ty.Plain(stored with { Kind = kind }), call.Span) {
-            Range = stored.IsFixed ? Range.Any : leaf.Domain,
+        Ty type = named is null ? new Ty.Plain(stored with { Kind = kind })
+            : named with { Whole = PType.Of(kind), Optional = false, Values = named.Values.Select(v => new Ty.Value(v.Name, v.Number, v.Was)).ToArray() };
+        var read = new Sampled(place.Field, place.Offset, place.Indices, stored, type, call) {
+            Range = stored.IsFixed ? Range.Any : named is null ? leaf.Domain : named.Numbers, At = named is not null && place.At == Moment.Between ? Moment.Now : place.At,
+            Place = named is null ? null : place,
         };
         drawn?.Samples.Add(read);
         return read;
     }
 
+    /// <summary>What a name of an enum holds, as a place of its own, behind the name.</summary>
+    static ShownPlace Inside(ShownPlace place, Ty.Value name) => place with { Offset = place.Offset + ((Ty.Enum)place.Type).Placed.Room, Type = name.Of!, At = place.At == Moment.Between ? Moment.Now : place.At };
+
+    /// <summary>The names in a pass that stand for a place of state: a let of an enum, and what an arm or an <c>if let</c> takes out. What is read of them is read there.</summary>
+    readonly Dictionary<Variable, ShownPlace> shownAs = [];
+
+    /// <summary>A place that a name may stand for: its indices are kept, since what they were made of may change.</summary>
+    ShownPlace Steady(ShownPlace place, List<Statement> steps) => place with {
+        Indices = place.Indices.Select(i => {
+            if (i.Index is Literal) {
+                return i;
+            }
+            var (store, name) = Keep(i.Index);
+            steps.Add(store);
+            return ((Expr)name, i.Stride);
+        }).ToArray(),
+    };
+
+    /// <summary>Gives a place a name, as far as the block goes.</summary>
+    Variable NameFor(string text, Span span, ShownPlace place) {
+        var name = new Variable(text, Ty.U32, VariableKind.Local, span);
+        Introduce(name);
+        flow.Assign(name);
+        shownAs[name] = place;
+        return name;
+    }
+
+    /// <summary>Whether a <c>T?</c> that is shown is there.</summary>
+    static Expr Present(Sampled name) => new Comparison(Cmp.Ne, name, new Literal(name.Type, new UInt128[] { 0 }) { Range = Range.Exactly(0) });
+
     Expr ShownValue(Syntax s, string name, Syntax inner) {
         if (where != Where.Shader) {
             return Bad("E001", s.Span, $"{name} gives a shader a float, and nothing else shows state; {Floating}", Replace(s.Span, inner.Text));
         }
+        var moment = name switch { "shown_now" => Moment.Now, "shown_before" => Moment.Before, _ => Moment.Between };
         Expr One(Syntax place) => RootOf(place) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field
-            ? Sample(s, place, field) is Sampled read ? read with { At = name switch { "shown_now" => Moment.Now, "shown_before" => Moment.Before, _ => Moment.Between } } : UnknownValue
+            ? Sample(s, place, new ShownPlace(field, 0, Seq<(Expr, int)>.Empty, field.Type, moment)) is { } found ? ShownAt(s.Span, place.Span, found) : UnknownValue
             : Bad("E007", place.Span, $"{name} takes a state field or a part of one, or one less another; compute with what it gives", Stand(s.Span, "0"));
         if (inner.Kind != SyntaxKind.Binary || inner.Operator is not { Kind: TokenKind.Minus } || inner.Nodes.Count != 2) {
             return One(inner);

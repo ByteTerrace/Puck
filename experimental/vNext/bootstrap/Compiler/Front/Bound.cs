@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -37,7 +38,12 @@ public abstract record Expr(Ty Type) {
 
 /// <summary>A constant, one entry per lane, as PIR holds its bits.</summary>
 public sealed record Literal(Ty Type, Seq<UInt128> Lanes) : Expr(Type);
-public sealed record Read(Place Place) : Expr(Place.Type);
+public sealed record Read(Place Place) : Expr(Place.Type) {
+    /// <summary>Where the source names it, for a reference.</summary>
+    public Span? At { get; init; }
+}
+/// <summary>The address of the struct that a name of an enum holds, and where the source takes it: a reference to it ends where another name may be written.</summary>
+public sealed record HeldPlace(Ty.Ref To, Expr Address, Ty.Enum Of, string Text, Span Span) : Expr(To) { public override bool Eager => Address.Eager; }
 /// <summary>The start of a field held in place, in the tick's block or either side of a migration.</summary>
 public sealed record StateAddress(Variable Field) : Expr(Ty.Ptr);
 /// <summary><c>&amp;state</c>: a tick's own state, given to a function of its module. The fields that the tick keeps as values are in memory for the call, and read again after it.</summary>
@@ -109,11 +115,15 @@ public enum Moment { Between, Now, Before }
 /// Stored is the original scalar or vector. Type is the value after extraction. A fixed number lies between the last two ticks
 /// unless one of them is asked for; another value is what the last one left.</summary>
 public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, PType Stored, Ty Type, Span Span) : Expr(Type) {
+    /// <summary>Where it lies, for an enum: the number of its name is what is read, and a match goes on to what that holds.</summary>
+    public ShownPlace? Place { get; init; }
     /// <summary>The place taken from this one, in whole numbers before either is a float; null where there is none.</summary>
     public Sampled? Less { get; init; }
     public Moment At { get; init; }
     public override bool Eager => false;
 }
+/// <summary>A place in a state field as a shader reaches it, by its type: a part of a field, or what a name of an enum holds there.</summary>
+public sealed record ShownPlace(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, Ty Type, Moment At);
 /// <summary>What a shader computes over floats by the name that the source has for it.</summary>
 public sealed record Shading(Ty Type, string Name, Seq<Expr> Args) : Expr(Type) { public override bool Eager => Args.All(a => a.Eager); }
 public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result) { public override bool Eager => false; }
@@ -151,7 +161,10 @@ public sealed record Fault(Expr At) : Statement;
 public sealed record Break : Statement;
 public sealed record Continue : Statement;
 /// <summary>What is run for its effect: a call, or an atomic whose word nobody wants.</summary>
-public sealed record Do(Expr Call) : Statement;
+public sealed record Do(Expr Call) : Statement {
+    /// <summary>The type of what a copy writes word by word.</summary>
+    public Ty? Overwrites { get; init; }
+}
 public sealed record MemoryWrite(Ty Type, Expr At, Expr Value) : Statement;
 
 // ---- a module
@@ -168,7 +181,12 @@ public readonly record struct ResultEnd(byte Parameter, bool Length, byte More);
 
 public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>What follows the name of a function's float form: the second body under one name, which a shader gets (spec/lang.md §5).</summary>
-    public const string Float = ".float";
+    public const string Float = Made + "float";
+    /// <summary>
+    /// What a name has in it that the compiler made of one that was written: a function's float form, its example, a column of a table. No source can
+    /// write it (spec/lang.md), so a made name never meets a written one; and a dot stands only between a module and what it has.
+    /// </summary>
+    public const string Made = "'";
     public string Name { get; } = name;
     public Syntax Syntax { get; } = syntax;
     public List<Variable> Parameters { get; } = [];
@@ -178,6 +196,9 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>What a call names its arguments, in their order; null where it gives them by their places.</summary>
     public Seq<string>? Names => Syntax.Positional ? (Seq<string>?)null : Parameters.Select(p => p.Name).ToArray();
     public bool Exported { get; init; }
+    /// <summary>The function for several types that it is a version of, and what T is in it.</summary>
+    public GenericSymbol? Of { get; init; }
+    public Chosen? Chosen { get; init; }
     public Convention Inbound { get; set; } = Convention.Puck;
     public Seq<Statement> Body { get; set; } = Seq<Statement>.Empty;
     /// <summary>How many loops of its own have been read, which is the name of the last.</summary>
@@ -191,7 +212,9 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>Where it uses a type outside the GPU subset, when it does.</summary>
     public (Span Span, string Type)? OutsideGpu { get; set; }
     /// <summary>What follows the name of a function's sentence for every input, and of its example.</summary>
-    public const string Every = ".every", Example = ".example";
+    public const string Every = Made + "every", Example = Made + "example";
+    /// <summary>A name as a message has it: what nobody wrote is not shown.</summary>
+    public static string Said(string name) => name.Split(Made[0]) is [.., "example" or "every"] ? "an example" : $"'{name.Split(Made[0])[0]}'";
     /// <summary>What the lets of an <c>every</c> are, in the order in which its report has them.</summary>
     public List<Variable> Lets { get; } = [];
     public List<(FunctionSymbol Callee, Span Span)> Calls { get; } = [];
@@ -204,6 +227,8 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
 public sealed record ExternalSymbol(string Name, Convention Convention, string? Library, string Symbol, string? Version, Seq<Ty> Parameters, Ty Result, bool Variadic, Effect Effect, Span Span) {
     /// <summary>What a call names its arguments, as <see cref="FunctionSymbol.Names"/> does.</summary>
     public Seq<string>? Names { get; init; }
+    /// <summary>What it uses that no shader has, or null.</summary>
+    public string? OutsideGpu { get; init; }
 }
 
 public sealed record FieldSymbol(Variable Variable, Seq<string> Was, Seq<UInt128>[] Default, Span Name, Span Type, Span All) {
@@ -255,9 +280,17 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public List<string> Cells { get; } = [];
     public List<ExternalSymbol> Externals { get; } = [];
     public List<string> Imports { get; } = [];
+    /// <summary>What its constants were worked out to, by the hash of the function that was run and what it was given: the next check asks here first.</summary>
+    public Dictionary<(Digest Body, string Given), BigInteger[][]> Answers { get; set; } = [];
+    /// <summary>The type that each decimal of its text was given, by where it stands.</summary>
+    public Dictionary<Span, Ty> Decimals { get; } = [];
+    /// <summary>What its check asked of other modules, each with the answer (<see cref="Doors"/>).</summary>
+    public IReadOnlyList<(string Question, Digest Answer)> Asked { get; set; } = [];
     public FunctionSymbol? Begin { get; set; }
     public FunctionSymbol? Tick { get; set; }
     public FunctionSymbol? Migrate { get; set; }
+    /// <summary>What is said of a migrate whose work is done: the module is built without it.</summary>
+    public Diagnostic? Spent { get; set; }
     public FunctionSymbol? Entry { get; set; }
     /// <summary>Each name in its code that an item, an import or the host declares.</summary>
     public IReadOnlyList<Reference> References { get; set; } = [];

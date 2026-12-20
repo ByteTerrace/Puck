@@ -14,8 +14,40 @@ public sealed partial class Checker {
 
     void Function(FunctionSymbol f) {
         if (f.Syntax.Child(SyntaxKind.Block) is { } b && read.Add(f)) {
-            Code(f, b, Where.Function);
+            Aside(() => {
+                chosen = f.Chosen;
+                Code(f, b, Where.Function);
+            });
         }
+    }
+
+    /// <summary>
+    /// Reads a function's body while nothing of what is being read is in its sight: a constant in one body may call another function, and a version
+    /// is read after the tick, whose fields have names that any function may have for its own.
+    /// </summary>
+    void Aside(Action read) {
+        var own = (chosen, open, showing, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping);
+        var seen = locals.Values.Concat(module.Fields.Select(f => f.Variable)).Concat(module.Inputs).Where(v => declared.TryGetValue(v.Name, out var d) && d.Span == v.Span).Select(v => (v.Name, Was: declared[v.Name])).ToList();
+        var (inside, told, shown) = (locals.ToList(), said.ToList(), proved.ToList());
+        foreach (var (name, _) in seen) {
+            declared.Remove(name);
+        }
+        locals.Clear();
+        said.Clear();
+        proved.Clear();
+        (chosen, open, showing, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, wrapping) = (null, false, false, 0, 0, null, null, null, null, Span.At(-1), null, null, null, false);
+        read();
+        (chosen, open, showing, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping) = own;
+        foreach (var (name, was) in seen) {
+            declared[name] = was;
+        }
+        foreach (var (name, v) in inside) {
+            locals[name] = v;
+        }
+        foreach (var (at, span) in told) {
+            said[at] = span;
+        }
+        proved.AddRange(shown);
     }
 
     /// <summary>A module's tick, or its begin, which runs once before the first one and sees what a tick sees.</summary>
@@ -45,13 +77,13 @@ public sealed partial class Checker {
 
     /// <summary>A migrate assigns value fields once and may write elements in place (spec/lang.md §6).</summary>
     void Migrate(Syntax s) {
+        if (module.Previous is { } previous && module.State is { } state && previous.Root == state.Root) {
+            module.Spent = new Diagnostic("F004", source, s.Span, "this migrate is done: the state that runs already has this layout; remove it", [Replace(s.Span, "")]);
+            return;
+        }
         var f = new FunctionSymbol("migrate", s) { Effect = Effect.Sim };
         module.Migrate = f;
         if (s.Child(SyntaxKind.Block) is not { } b) {
-            return;
-        }
-        if (module.Previous is { } previous && module.State is { } state && previous.Root == state.Root) {
-            Error("F004", s.Span, "this migrate never runs: the state that runs already has this layout; remove it", Replace(s.Span, ""));
             return;
         }
         Code(f, b, Where.Migrate);
@@ -86,8 +118,8 @@ public sealed partial class Checker {
             return Carry(type, kept.Some.Of!, read);
         }
         if (to is Ty.Plain p) {
-            if (type.Pir == p.Type) return type.Domain.Within(p.Domain) ? read : p.Clamp(read);
-            if (p.Limits is not null) return p.Clamp(Carry(type, p.Bare, read));
+            if (type.Pir == p.Type) return type.Domain.Within(p.Domain) ? read : $"clamp({read})";
+            if (p.Limits is not null) return $"clamp({Carry(type, p.Bare, read)})";
         }
         if (Same(type, to)) {
             return read;
@@ -181,13 +213,17 @@ public sealed partial class Checker {
     void Code(FunctionSymbol f, Syntax block, Where place) {
         var (savedWhere, savedCurrent, savedFlow) = (where, current, flow);
         (where, current, flow) = (place, f, new Flow());
-        floats = place == Where.Function && InFloats(f);
         foreach (var p in f.Parameters) {
             Introduce(p);
         }
         f.Body = Statements(block, f.Result);
         if (f.Effect.HasFlag(Effect.Sim) || f.Body.Count > 0 && said.Count > 0) {
             Escapes.Check(f, (at, problem) => Error("E011", said.TryGetValue(at, out var span) ? span : block.Span, problem, Stand(said.TryGetValue(at, out var where) ? where : block.Span, "")));
+        }
+        if (ends) {
+            HeldPlaces.Check(f, (span, place, name) => Error("E014", span, name.Length == 0 ? $"this names what '{place.Text}' holds, and the call is given that place to write as well; give it one of the two"
+                : $"{name} names what '{place.Text}' held, and that may be another now; take it again, or use it before", place.Text.Length == 0 ? [] : [Stand(place.Span, place.Text)]));
+            ends = false;
         }
         said.Clear();
         if (!flow.Dead && f.Result != Ty.None) {
@@ -202,7 +238,6 @@ public sealed partial class Checker {
             Retire(p);
         }
         last = flow;
-        floats = false;
         (where, current, flow) = (savedWhere, savedCurrent, savedFlow);
     }
 
@@ -240,7 +275,7 @@ public sealed partial class Checker {
             var first = list.Count;
             if (showing) {
                 if (source.Position(s.Span.Start).Line == previous) {
-                    Error("X001", s.Span, "each statement of an example starts on its own line", Insert(s.Span.Start, "\n  "));
+                    Error("X001", s.Span, "each statement of an example starts on its own line", new Edit(Span.At(s.Span.Start), "\n  ", StandIn: false));
                 }
                 previous = source.Position(s.Span.End).Line;
                 list.Add(Report(ExampleReport.Line, Line(s)));
@@ -334,27 +369,51 @@ public sealed partial class Checker {
                 Error("X001", s.Operator!.Value.Span, every ? "an every stands directly after the function it is of, before an example" : "an example stands directly after the function it is of", Stand(s.Span, ""));
                 continue;
             }
-            var f = new FunctionSymbol(s.TextOf(n) + (every ? FunctionSymbol.Every : FunctionSymbol.Example), s) { Node = "it writes an example report" };
-            if (every) {
-                Header(f);
-                foreach (var (p, at) in f.Parameters.Select((p, at) => (p, at)).Where(x => !x.p.Type.IsUnknown && !Edges.Makes(x.p.Type)).ToList()) {
-                    Error("X003", p.Span, $"an every takes what can be made from nothing: numbers, vectors, bools, enums, structs and T? of these, or a view of numbers that it only reads; {p.Type} is none", Stand(s.Span, ""));
-                    f.Parameters[at] = new Variable(p.Name, Ty.Unknown, VariableKind.Parameter, p.Span, at);
-                }
-                functions[f.Name] = f;
-            } else {
-                module.Functions.Add(f);
-            }
-            f.Parameters.Add(new Variable("example.report", Ty.Ptr, VariableKind.Parameter, s.Span, f.Parameters.Count));
-            showing = true;
-            Code(f, block, Where.Function);
-            showing = false;
-            f.Result = Ty.U32;
-            f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 0))).ToArray();
-            if (Beyond(f, []) is { } far) {
-                Error("X002", far.At, $"an example runs alone, and {(far.In == f ? "" : $"'{far.In.Name}' does not: ")}{far.In.Beyond!.Value.Why}", Stand(block.Nodes.First(l => l.Span.Start <= far.At.Start && far.At.End <= l.Span.End).Span, ""));
+            if (every && generics.TryGetValue(s.TextOf(n), out var several)) {
+                Everies(s, several, block);
+            } else if (!every || items[of].Child(SyntaxKind.Where) is null) {
+                // Of two functions with one name each has its own, and so has what stands behind it.
+                Sentences(s, module.Functions.FirstOrDefault(x => x.Syntax == items[of])?.Name ?? s.TextOf(n), every, block);
             }
         }
+    }
+
+    /// <summary>An every for each type of its function's group, with T as that: a float's is not tried, since each driver rounds it its own way.</summary>
+    void Everies(Syntax s, GenericSymbol g, Syntax block) {
+        var kinds = g.Kinds.Where(k => g.Fit.Contains(k) && k != Kind.Float32).ToList();
+        var all = kinds.Select(k => (Kind: k, By: Apart(new Diagnostics { Rewritten = diagnostics.Rewritten }), Version: (FunctionSymbol)null!)).ToList();
+        diagnostics.AddRange(Together(s, g.Group, all, f => f.By.Sentences(s, g.NameOf(f.Kind), true, block, new Chosen(g.Type, f.Kind)), out var fit));
+        everies[g.Name] = fit.ToDictionary(k => k, k => Sentences(s, g.NameOf(k), true, block, new Chosen(g.Type, k)));
+    }
+
+    /// <summary>By the name of a function for several types, its every for each.</summary>
+    readonly Dictionary<string, Dictionary<Kind, FunctionSymbol>> everies = new(StringComparer.Ordinal);
+
+    FunctionSymbol Sentences(Syntax s, string name, bool every, Syntax block, Chosen? type = null) {
+        var saved = chosen;
+        chosen = type;
+        var f = new FunctionSymbol(name + (every ? FunctionSymbol.Every : FunctionSymbol.Example), s) { Node = "it writes an example report", Chosen = type };
+        if (every) {
+            Header(f);
+            foreach (var (p, at) in f.Parameters.Select((p, at) => (p, at)).Where(x => !x.p.Type.IsUnknown && !Edges.Makes(x.p.Type)).ToList()) {
+                Error("X003", p.Span, $"an every takes what can be made from nothing: numbers, vectors, bools, enums, structs and T? of these, or a view of numbers that it only reads; {p.Type} is none", Stand(s.Span, ""));
+                f.Parameters[at] = new Variable(p.Name, Ty.Unknown, VariableKind.Parameter, p.Span, at);
+            }
+            functions[f.Name] = f;
+        } else {
+            module.Functions.Add(f);
+        }
+        f.Parameters.Add(new Variable("example.report", Ty.Ptr, VariableKind.Parameter, s.Span, f.Parameters.Count));
+        showing = true;
+        Code(f, block, Where.Function);
+        showing = false;
+        f.Result = Ty.U32;
+        f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 0))).ToArray();
+        if (Beyond(f, []) is { } far) {
+            Error("X002", far.At, $"an example runs alone, and {(far.In == f ? "" : $"'{far.In.Name}' does not: ")}{far.In.Beyond!.Value.Why}", Stand(block.Nodes.First(l => l.Span.Start <= far.At.Start && far.At.End <= l.Span.End).Span, ""));
+        }
+        chosen = saved;
+        return f;
     }
 
     /// <summary>The first function an example reaches that goes beyond its module, and where the example calls on the way to it.</summary>
@@ -387,7 +446,16 @@ public sealed partial class Checker {
 
     /// <summary><c>every(x = 1)</c> in an example: the sentence before it has to hold for this input.</summary>
     Statement? Asked(Syntax s, Syntax call) {
-        if (!functions.TryGetValue(current.Name[..^FunctionSymbol.Example.Length] + FunctionSymbol.Every, out var f)) {
+        var name = current.Name[..^FunctionSymbol.Example.Length];
+        FunctionSymbol? f;
+        if (everies.TryGetValue(name, out var several)) {
+            static (Ty[], Ty) Head(FunctionSymbol f) => ([.. f.Parameters.SkipLast(1).Select(p => p.Type)], f.Result);
+            if (several.Count == 0 || !Counted(call, "every", several.First().Value.Parameters.Count - 1)
+                || Found(call, "every", generics[name].Group, several.ToDictionary(e => e.Key, e => Head(e.Value)), several.First().Value.Syntax, null) is not { } kind) {
+                return null;
+            }
+            f = several[kind];
+        } else if (!functions.TryGetValue(name + FunctionSymbol.Every, out f)) {
             Error("X001", call.Span, "no every stands before this example", Stand(s.Span, ""));
             return null;
         }
@@ -509,6 +577,9 @@ public sealed partial class Checker {
             Error("T026", valueNode!.Value.Span, $"a {place} must keep referring to the same place; use let", Replace(new Span(s.Span.Start, s.Span.Start + 3), "let"));
             value = UnknownValue;
         }
+        if (value is Sampled { Place: { } shownPlace } named) {
+            return NameShown(s, valueNode!.Value, named, shownPlace, mine);
+        }
         if (value is { Type: var none } && none == Ty.None) {
             Error("T022", valueNode!.Value.Span, "this call gives no value", Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
@@ -539,6 +610,27 @@ public sealed partial class Checker {
         }
         flow.Assign(variable);
         return value.Type.IsUnknown || variable.Type.IsUnknown ? null : Written(Whole(variable), value);
+    }
+
+    /// <summary><c>let at = shown(key.at)</c>, and <c>if let b = shown(brick[i])</c>: a name for a place, of what is there where that may be none.</summary>
+    Statement? NameShown(Syntax s, Syntax value, Sampled name, ShownPlace place, List<Variable> mine) {
+        if (s.Kind == SyntaxKind.Var || s.Token(TokenKind.Name, 1) is not { } n) {
+            Error("E007", value.Span, "an enum that is shown has one name, by let, and is asked by match", s.Kind == SyntaxKind.Var ? Replace(new Span(s.Span.Start, s.Span.Start + 3), "let") : Stand(value.Span, "0"));
+            return null;
+        }
+        var steps = new List<Statement>();
+        place = Steady(place, ahead ?? steps);
+        if (place.Type is Ty.Enum { Optional: true } perhaps) {
+            if (failing is null) {
+                Error("T032", value.Span, "this may be none; ask with 'if let', or put an else that leaves behind the let", StandAt(value.Span.End, $" else {{ return {Zero(current.Result)} }}"));
+                return null;
+            }
+            Fail(Present(name with { Indices = place.Indices }));
+            place = Inside(place, perhaps.Some);
+        }
+        mine.Add(NameFor(s.TextOf(n), n.Span, place));
+        // What is kept first goes before what is kept last, in one statement.
+        return steps.Count == 0 ? null : steps is [.. var before, Store last] && before.Count > 0 ? last with { Value = new Sequence(before.ToArray(), last.Value) } : steps[0];
     }
 
     /// <summary>A number has this value now, and is at most what that is.</summary>
@@ -589,7 +681,7 @@ public sealed partial class Checker {
             return Remember(memory, left, right);
         }
         if (left.Kind != SyntaxKind.Name && InMemory(left) && Unsaid(left)) {
-            Bind(right, null);
+            Bind(right, Ty.Unknown);
             return null;  // what is wrong with the place is told, and it is not that it cannot be assigned
         }
         if (left.Kind == SyntaxKind.Name && locals.TryGetValue(left.Text, out var buffer) && buffer.Type is Ty.View { Count: not null } or Ty.Ref) {
@@ -597,7 +689,7 @@ public sealed partial class Checker {
             return destination is MemoryRead place ? Remember(place, left, right) : Copied(destination, left, right);
         }
         var target = Target(left, s);
-        var value = Bind(right, target?.Type);
+        var value = Bind(right, target?.Type ?? Ty.Unknown);
         if (target is not { } p) {
             return null;
         }
@@ -681,6 +773,7 @@ public sealed partial class Checker {
             }
             Error("N011", root.Span, v.Kind switch {
                 VariableKind.State => $"'{name}' is state, which only the tick and migrate assign",
+                VariableKind.Local when taken.Contains(v) => $"'{name}' is what its arm took out, by its value; assign the whole that was asked, with another value in it",
                 VariableKind.Local => $"'{name}' is a let, which keeps its value; declare it with var",
                 VariableKind.Input when v.Type is Ty.Owner o => $"only '{o.Module}' writes its state; ask one of its functions",
                 VariableKind.Input => $"'{name}' is an input, which the tick reads and never assigns",
@@ -789,15 +882,37 @@ public sealed partial class Checker {
         if (s.Nodes.Count == 0) {
             return Seq<Statement>.Empty;
         }
-        var subject = Bind(s.Nodes[0], null);
-        var of = subject.Type as Ty.Enum;
+        // match &key[k].at { ... }: an arm names the struct that is there, where it stands.
+        var (asked, lies) = (s.Nodes[0], (MemoryRead?)null);
+        if (asked is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Ampersand, Nodes: [var inner] }
+            && Unwrapped(() => BindPlace(inner, null, writable: true)) is MemoryRead { Only: false, Type: Ty.Enum { Holds: true, Optional: false } } there) {
+            (asked, lies) = (inner, there);
+            Turned(inner, Uses.Addresses);
+        }
+        var subject = lies ?? Bind(asked, null);
+        // In a pass it stands where it is shown, and what a name holds is read there.
+        var place = (subject as Sampled)?.Place;
+        var of = (place?.Type ?? subject.Type) as Ty.Enum;
+        if (of is { Optional: true }) {
+            Error("T032", s.Nodes[0].Span, $"this is {of}, and may be none; ask with 'if let'", Stand(s.Span, ""));
+            return Seq<Statement>.Empty;
+        }
         if (!subject.Type.IsUnknown && of is not { Set: false }) {
             Error("T030", s.Nodes[0].Span, of is null ? $"match takes an enum, and this is {subject.Type}; tell its values apart with if" : $"match takes an enum, and {of} is a set, whose values join several names; test each with &", Stand(s.Span, ""));
             of = null;
         }
         var made = new List<Statement>();
+        if (lies is not null) {
+            // Where it lies is kept, and the number that stands there first.
+            var (store, at) = Keep(lies.At);
+            made.Add(store);
+            lies = lies with { At = at };
+            subject = lies with { Type = of!.Bared };
+        }
         if (subject is not Read && of is not null) {
-            var held = new Variable("match", of, VariableKind.Local, s.Nodes[0].Span);
+            place = place is null ? null : Steady(place, made);
+            subject = place is null ? subject : ((Sampled)subject) with { Indices = place.Indices };
+            var held = new Variable("match", subject.Type, VariableKind.Local, s.Nodes[0].Span);
             made.Add(new Store(Whole(held), subject));
             subject = new Read(Whole(held));
         }
@@ -808,10 +923,16 @@ public sealed partial class Checker {
             Statement? first = null;
             if (arm.Child(SyntaxKind.Bindings)?.Token(TokenKind.Name) is { } named && Text(named.Span) is { Length: > 0 } text && text != "_") {
                 // Where what is asked is already refused, its name stands all the same, and nothing more is said of it.
-                holds = new Variable(text, value?.Of ?? Ty.Unknown, VariableKind.Local, named.Span);
-                Introduce(holds);
-                flow.Assign(holds);
-                first = value?.Of is { } of ? Written(Whole(holds), new Taken(of, subject, value)) : null;
+                var struct_ = lies is not null ? value?.Of as Ty.Record : null;
+                holds = place is not null && value?.Of is not null ? NameFor(text, named.Span, Inside(place, value))
+                    : new Variable(text, struct_ is not null ? new Ty.Ref(struct_) : value?.Of ?? Ty.Unknown, VariableKind.Local, named.Span);
+                if (!shownAs.ContainsKey(holds)) {
+                    Introduce(holds);
+                    flow.Assign(holds);
+                    taken.Add(holds);
+                }
+                first = place is null && value?.Of is { } of_ ? Written(Whole(holds), lies is null ? new Taken(of_, subject, value)
+                    : struct_ is not null ? Held(lies.At, of!, value, s.Nodes[0].Span, asked.Text) : lies with { Type = of_, At = Past(lies.At, of!.Placed.Room) }) : null;
             }
             var body = arm.Child(SyntaxKind.Block) is { } block ? Statements(block, result) : Seq<Statement>.Empty;
             if (holds is not null) {
@@ -857,8 +978,11 @@ public sealed partial class Checker {
             Arm(others[0]);
         }
         flow = after ?? before;
-        return made.Concat(of is null || arms.Count == 0 ? Seq<Statement>.Empty : Arms(subject, of, arms)).ToArray();
+        return made.Concat(of is null || arms.Count == 0 ? Seq<Statement>.Empty : Arms(subject, (Ty.Enum)subject.Type, arms)).ToArray();
     }
+
+    /// <summary>The names that arms have given to what they took out.</summary>
+    readonly HashSet<Variable> taken = [];
 
     /// <summary>The names a match tries one after another. Past them it searches, which takes a step for each doubling and nests no deeper.</summary>
     const int Tried = 16;
@@ -867,7 +991,7 @@ public sealed partial class Checker {
     static Seq<Statement> Arms(Expr subject, Ty.Enum of, List<(List<BigInteger> Numbers, Seq<Statement> Body)> arms) {
         if (of.Holds) {
             // The number stands in the first byte, and is asked for as an enum's that holds nothing.
-            var bare = of with { Values = of.Values.Select(v => v with { Of = null }).ToArray() };
+            var bare = of.Bared;
             var name = Whole(new Variable("name", bare, VariableKind.Local, default));
             return Arms(new Read(name), bare, arms).Prepend(new Store(name, new Taken(bare, subject, null))).ToArray();
         }
@@ -984,12 +1108,12 @@ public sealed partial class Checker {
             return null;
         }
         var extra = s.Token(TokenKind.Inclusive) is null ? 0 : 1;
-        var trips = end.Range.High - first.Range.Low + extra;
+        var trips = first.Range.IsEmpty || end.Range.IsEmpty ? 0 : end.Range.High - first.Range.Low + extra;
         long bound;
         if (parts.Count > 2) {
             bound = Whole(parts[2], "a loop's bound") ?? 1;
-            if (s.Nodes[^2].Kind != SyntaxKind.Block && end.Range.Low - first.Range.High + extra is var least && least > bound) {
-                Error("R009", parts[2].Span, $"this loop runs {least} times or more, which is past its bound", Replace(parts[2].Span, $"{trips}"));
+            if (s.Nodes[^2].Kind != SyntaxKind.Block && first is Literal && end is Literal && trips > bound) {
+                Error("R009", parts[2].Span, $"this loop runs {trips} times, which is past its bound", Replace(parts[2].Span, $"{trips}"));
                 return null;
             }
         } else if (trips > 1 << 20 && !(IsLength(parts[1]) && trips <= uint.MaxValue)) {  // a view's length is known where it is made
@@ -1019,8 +1143,7 @@ public sealed partial class Checker {
         var before = flow;
         flow = before.Clone();
         flow.Assign(counter);
-        var span = new Range(first.Range.Low, BigInteger.Min(end.Range.High + extra, first.Range.High + bound) - 1);
-        flow.Know(Whole(counter), span.IsEmpty ? first.Range : span);
+        flow.Know(Whole(counter), trips <= 0 ? Range.Nothing : new Range(first.Range.Low, BigInteger.Min(end.Range.High + extra, first.Range.High + bound) - 1));
         Learn(new Read(Whole(counter)), 1 - extra, new Read(Whole(stop)));
         var statements = Loop(body, result);
         flow = before;
@@ -1071,19 +1194,30 @@ public sealed partial class Checker {
     }
 
     /// <summary>The parameter, or its length, that this function's result ends at.</summary>
-    Expr EndOf(ResultEnd end) => current.Parameters[end.Parameter] is var p && end.Length ? new Read(new Place(p, 1, 1, -1, Ty.U64)) : new Read(Whole(p));
+    Expr EndOf(ResultEnd end) => ReadPlace(current.Parameters[end.Parameter] is var p && end.Length ? new Place(p, 1, 1, -1, Ty.U64) : Whole(p));
 
     /// <summary>Whether what another function promises of its answer is what this one does: the same end, or one before it.</summary>
     bool Passes((int More, Expr End) known) => Proves(known.End, current.End!.Value.More - known.More, EndOf(current.End.Value));
 
-    /// <summary>Asks that what a function gives lies before the end that it says.</summary>
-    bool Ends(Expr value, Span span) {
-        if (current.End is not { } end || Proves(value, end.More, EndOf(end))) {
-            return true;
+    /// <summary>The constant end has already been checked. A parameter can
+    /// supply the other end only where there is at least one value to give.</summary>
+    Expr AtEnd(Expr value, Ty result, Syntax node) {
+        if (value.Type.IsUnknown || current.End is not { } end) return value;
+        var stop = EndOf(end);
+        if (Proves(value, end.More, stop)) return value;
+        var low = result.Domain.Low;
+        var room = Proves(Number(low), end.More, stop);
+        if (room && ShortClamp(Ungroup(node))) {
+            var high = end.More == 0 ? stop : new Operate(Ty.U64, Arith.Sub, Mode.Proved, stop, Number(1)) {
+                Range = new(low, stop.Range.High - 1),
+            };
+            return new Operate(Ty.U64, Arith.Min, Mode.Proved, value, high) { Range = Range.Arith(Arith.Min, value.Range, high.Range) };
         }
         var name = current.Parameters[end.Parameter].Name;
-        Error("R015", span, $"this is not proved to lie {(end.More > 0 ? "before" : "at or before")} {(end.Length ? $"length({name})" : name)}, which '{current.Name}' says of its result; ask with an if first", Stand(span, "0"));
-        return false;
+        var last = (end.Length ? $"length({name})" : name) + (end.More == 0 ? "" : " - 1");
+        var advice = room ? "use clamp(...) or guard the return with if and else" : "the range may be empty, guard the return with if and else first";
+        return Bad("R015", node.Span, $"this result is not proved to fit (proved: {value.Range.Low} to {value.Range.High}, promised: {low} to {last}) — {advice}",
+            room ? Stand(node.Span, $"clamp({node.Text})") : current.Result is Ty.Maybe ? Stand(node.Span, "none") : Stand(ResultNode(current.Syntax)!.Value.Span, "u64"));
     }
 
     Statement? Give(Syntax s, Ty result) {
@@ -1107,7 +1241,8 @@ public sealed partial class Checker {
                     return null;
                 }
                 var given = Coerce(answer is null or { Type: Ty.Maybe } ? Bind(node, maybe.Of) : answer, maybe.Of, node.Span);
-                if (given.Type.IsUnknown || !Ends(given, node.Span)) {
+                given = AtEnd(given, maybe.Of, node);
+                if (given.Type.IsUnknown) {
                     return null;
                 }
                 var gives = new Leave(new Build(maybe, maybe.Of is Ty.View ? new[] { given } : [given, Constant(Ty.Bool, 1)]));
@@ -1120,11 +1255,12 @@ public sealed partial class Checker {
             }
             value = Bind(node, result);
             value = value.Type == Ty.None ? Bad("T022", node.Span, "this call gives no value", Stand(node.Span, Zero(result))) : Coerce(value, result, node.Span);
+            value = AtEnd(value, result, node);
         } else if (result != Ty.None && !result.IsUnknown) {
             Error("A007", s.Span, $"'{current.Name}' gives {result}, and this return gives nothing", StandAt(s.Span.End, " " + Zero(result)));
         }
         flow.Dead = true;
-        if (value is { Type.IsUnknown: true } || value is not null && !Ends(value, s.Nodes[^1].Span)) {
+        if (value is { Type.IsUnknown: true }) {
             return null;
         }
         var leave = new Leave(value);
@@ -1211,7 +1347,7 @@ public sealed partial class Checker {
         }
         passBodyAt = s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End;
         Settings(s, pass);
-        (where, current, floats) = (Where.Shader, new FunctionSymbol(pass.Name, s), true);
+        (where, current) = (Where.Shader, new FunctionSymbol(pass.Name, s));
         foreach (var d in s.All(SyntaxKind.Draw)) {
             int Count(int nth, string what) => d.Nodes.Count > nth && Whole(d.Nodes[nth], what) is { } n ? (int)Math.Min(n, int.MaxValue) : 1;
             (pass.Draw, pass.Instances) = (Count(0, "what draw takes"), Count(1, "how many instances"));
@@ -1222,7 +1358,7 @@ public sealed partial class Checker {
         Required(s, SyntaxKind.Draw, "draw", " draw 3 ");
         Stage(s, SyntaxKind.Vertex, "position", "(0, 0, 0, 1)", f => pass.Vertex = f, pass);
         Stage(s, SyntaxKind.Fragment, "color0", "(1, 1, 1, 1)", f => pass.Fragment = f, pass);
-        (where, floats) = (Where.Constant, false);
+        where = Where.Constant;
     }
 
     void Required(Syntax pass, SyntaxKind kind, string what, string text) {
@@ -1287,7 +1423,7 @@ public sealed partial class Checker {
                 Error("T018", place.Span, "a fragment's position says only how near it is, and nothing asks that in a pass without depth: graphics(screen, depth)", Stand(place.Span, "position"));
             }
         }
-        var f = new FunctionSymbol($"{symbol.Name}_{word}", s) {
+        var f = new FunctionSymbol($"{symbol.Name}{FunctionSymbol.Made}{word}", s) {
             Effect = Effect.Gpu, Result = kind == SyntaxKind.Fragment ? symbol.Placed ? new Ty.Record(Given, [("color0", Position), ("position", Position)]) : Position : symbol.Between.Count == 0 ? Position : new Ty.Record(Given, [("position", Position), .. symbol.Between.Select(v => (v.Name, v.Type))]),
         };
         set(f);

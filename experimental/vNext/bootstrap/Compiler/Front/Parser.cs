@@ -81,6 +81,18 @@ public sealed class Parser {
     int AfterPrevious => at == 0 ? 0 : tokens[at - 1].End;
 
     /// <summary>Reports at most one syntax error per token.</summary>
+    /// <summary>What a world's seat gives is said by the input that it is bound to, and nowhere else.</summary>
+    void Untyped(string what) {
+        if (Kind != TokenKind.Colon) {
+            return;
+        }
+        var from = tokens[at].Start;
+        Take();
+        Type();
+        var said = new Span(from, tokens[at - 1].End);
+        diagnostics.Add("S002", source, said, $"{what} has no type here: it gives what the input takes that it is bound to", new Edit(said, ""));
+    }
+
     void Report(string code, Span span, string problem, params Edit[] fix) {
         if (lastError != at) {
             lastError = at;
@@ -94,11 +106,17 @@ public sealed class Parser {
     void Missing(string expected, string insert) {
         var tight = insert is ")" or "]" or "," or ":" or ">" or ".";
         var place = AfterPrevious;
-        Report("S001", Kind == TokenKind.End ? Span.At(place) : tokens[at].Span, $"expected {expected} but found {Found}", new Edit(Span.At(place), tight ? insert : " " + insert));
+        Report("S001", Kind == TokenKind.End ? Span.At(place) : tokens[at].Span, $"expected {expected} but found {Found}",
+            new Edit(Span.At(place), tight ? insert : " " + insert, StandIn: !(tight || insert is "(" or "[" or "{" or "}" or "=" or "->" or ";")));
     }
 
     bool Expect(TokenKind kind, string text) {
         if (Kind == kind) {
+            // What is no expression has numbers without a type: a rate, a bound, bytes of a budget.
+            if (kind == TokenKind.Number && source.Slice(tokens[at].Span) is var number && Lexer.DigitsOf(number) is var digits && digits < number.Length) {
+                var behind = new Span(tokens[at].Span.Start + digits, tokens[at].Span.End);
+                Report("L002", behind, $"this number has no type; '{number[digits..]}' goes", new Edit(behind, ""));
+            }
             Take();
             return true;
         }
@@ -336,10 +354,26 @@ public sealed class Parser {
                 Fn("the function", "f");
                 Parameters();
                 Result();
+                if (StartsWhere) {
+                    Where();
+                }
                 Block();
                 Close(m, SyntaxKind.Function);
                 break;
         }
+    }
+
+    /// <summary>Not a word that is reserved: only where a function's result has ended, and before a name, is it this.</summary>
+    bool StartsWhere => Is("where") && KindAt(1) == TokenKind.Name;
+
+    /// <summary><c>where T in whole</c>, or <c>where T in u32, u64</c>: the types that a call may choose for T.</summary>
+    void Where() {
+        var m = Mark();
+        Take();
+        DeclaredName("the type", "T");
+        Keyword("in");
+        NameList("a type or a group of them");
+        Close(m, SyntaxKind.Where);
     }
 
     /// <summary><c>fn name</c>, or <c>positional fn name</c> of one that is called by its arguments' places.</summary>
@@ -619,15 +653,13 @@ public sealed class Parser {
                 case "seat" when !node:
                     Take();
                     DeclaredName("the seat", "pad");
-                    Expect(TokenKind.Colon, ":");
-                    Type();
+                    Untyped("a seat");
                     Close(p, SyntaxKind.Seat);
                     break;
                 case "port" when !node:
                     Take();
                     DeclaredName("the port", "link");
-                    Expect(TokenKind.Colon, ":");
-                    Type();
+                    Untyped("a port");
                     Keyword("from");
                     DeclaredName("the sending world", "World");
                     Expect(TokenKind.Dot, ".");
@@ -637,8 +669,7 @@ public sealed class Parser {
                 case "export" when !node:
                     Take();
                     DeclaredName("the export", "drive");
-                    Expect(TokenKind.Colon, ":");
-                    Type();
+                    Untyped("an export");
                     Expect(TokenKind.Assign, "=");
                     Expression();
                     Close(p, SyntaxKind.Export);
@@ -730,8 +761,16 @@ public sealed class Parser {
             Missing("a type", "fixed64");
             Close(m, SyntaxKind.Missing);
         } else {
+            var beside = Checker.Beside.Contains(Word);
             Take();
-            if (Accept(TokenKind.Dot)) {
+            if (beside && Accept(TokenKind.OpenParen)) {
+                // unit(T)x2: a type that stands beside another, and a vector of it.
+                Type();
+                Expect(TokenKind.CloseParen, ")");
+                if (Kind == TokenKind.Name && Word is "x2" or "x3" or "x4") {
+                    Take();
+                }
+            } else if (Accept(TokenKind.Dot)) {
                 DeclaredName("the module's type", "Type");
             } else if (Accept(TokenKind.Less)) {
                 do {
@@ -752,7 +791,7 @@ public sealed class Parser {
                 if (lower) Expression();
                 var inclusive = Accept(TokenKind.Inclusive);
                 if (!inclusive) Expect(TokenKind.Range, "..");
-                if (!lower || inclusive || StartsExpression && !(Kind == TokenKind.Name && KindAt(1) == TokenKind.Colon)) Expression();
+                if (!lower || inclusive || StartsExpression && !StartsWhere && !(Kind == TokenKind.Name && KindAt(1) == TokenKind.Colon)) Expression();
                 Close(m, SyntaxKind.RangedType);
             }
         }
@@ -1097,7 +1136,7 @@ public sealed class Parser {
             if (doubled) {
                 var word = Kind == TokenKind.Ampersand ? "and" : "or";
                 var both = Span.Between(tokens[at].Span, tokens[at + 1].Span);
-                Report("S007", both, $"write '{word}', not '{source.Slice(both)}'", new Edit(both, word));
+                Report("S007", both, $"write '{word}', not '{source.Slice(both)}'", new Edit(both, $" {word} ", StandIn: false));
                 Take();
             }
             if (p == Compares) {
@@ -1165,6 +1204,7 @@ public sealed class Parser {
     void Postfix() {
         var m = Mark();
         var callable = Kind == TokenKind.Name;
+        var beside = false;
         var claim = Is("claim");
         switch (Kind) {
             case TokenKind.Number:
@@ -1183,6 +1223,7 @@ public sealed class Parser {
                 Close(m, SyntaxKind.Dotted);
                 break;
             case TokenKind.Name when StartsExpression && !Is("if"):
+                beside = Checker.Beside.Contains(Word);
                 Take();
                 Close(m, SyntaxKind.Name);
                 break;
@@ -1237,7 +1278,8 @@ public sealed class Parser {
             } else if (Kind == TokenKind.OpenParen && callable && !OnNewLine) {
                 Arguments(claim);
                 Close(m, SyntaxKind.Invoke);
-                callable = false;
+                // wide(T)(x): the type that a name gives converts as a type's name does.
+                (callable, beside) = (beside, false);
             } else if (Kind == TokenKind.OpenBracket && !OnNewLine) {
                 Take();
                 if (Kind != TokenKind.Range || KindAt(1) != TokenKind.CloseBracket) {

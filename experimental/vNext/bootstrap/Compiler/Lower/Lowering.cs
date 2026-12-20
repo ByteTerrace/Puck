@@ -44,8 +44,11 @@ public sealed partial class Lowering {
     /// <summary>Some functions of a module that is still being checked, for the compiler to run.</summary>
     internal static Module Only(ModuleSymbol module, IReadOnlyList<FunctionSymbol> functions) {
         var l = new Lowering(module);
-        return new Module(module.Name, Seq<PushBlock>.Empty, functions.Select(l.Plain).ToArray()) { Tables = module.Tables.ToArray() };
+        return new Module(module.Name, Seq<PushBlock>.Empty, functions.Select(l.Plain).ToArray()) { Tables = module.Tables.ToArray(), Externals = l.Externals() };
     }
+
+    External[] Externals() => [.. module.Externals.Select(e => new External(e.Name, e.Convention, e.Library ?? "", e.Symbol, e.Version,
+        e.Parameters.SelectMany(p => p.Leaves).ToArray(), e.Result.Leaves.ToArray(), e.Variadic, e.Effect))];
 
     Module Module() {
         var all = new List<Function>();
@@ -75,8 +78,7 @@ public sealed partial class Lowering {
         return new Module(module.Name, pushes.ToArray(), all.ToArray()) {
             Tables = module.Tables.ToArray(),
             Cells = module.Cells.ToArray(),
-            Externals = module.Externals.Select(e => new External(e.Name, e.Convention, e.Library ?? "", e.Symbol, e.Version,
-                e.Parameters.SelectMany(p => p.Leaves).ToArray(), e.Result.Leaves.ToArray(), e.Variadic, e.Effect)).ToArray(),
+            Externals = Externals(),
         };
     }
 
@@ -133,7 +135,7 @@ public sealed partial class Lowering {
         var b = new Body(this, f);
         foreach (var p in f.Parameters) {
             var leaves = p.Type.Leaves.ToList();
-            b.Set(p, [.. leaves.Select((t, i) => b.Parameter(leaves.Count == 1 ? p.Name : $"{p.Name}_{i}", t))]);
+            b.Set(p, [.. leaves.Select((t, i) => b.Parameter(leaves.Count == 1 ? p.Name : $"{p.Name}{FunctionSymbol.Made}{i}", t))]);
         }
         var results = f.Result.Leaves.ToArray();
         b.Run(f.Body);
@@ -244,11 +246,10 @@ public sealed partial class Lowering {
 
         /// <summary>Every leaf of a field (or, at -1, of the whole block) from memory.</summary>
         public Value[] LoadAll(LayoutDescriptor layout, int field, Ty type, Value at) => [.. type.Leaves.Select((t, i) =>
-            Emit(v => new Load(v, at, field < 0 ? RecordOffset(layout, i) : ModuleSymbol.OffsetOf(layout, field, i)), field < 0 ? layout.Root.Fields[i].Key : layout.Root.Fields[field].Key, t))];
+            Emit(v => new Load(v, at, field < 0 ? ModuleSymbol.LeafOffset(layout.Root, i, layout.Rule, out _) : ModuleSymbol.OffsetOf(layout, field, i)), field < 0 ? "given" : layout.Root.Fields[field].Key, t))];
 
         sealed record Evaluated(Ty Type, Value[] Values) : Expr(Type);
 
-        static int RecordOffset(LayoutDescriptor layout, int leaf) => ModuleSymbol.OffsetOf(layout, leaf, 0);
 
         public void StoreAll(LayoutDescriptor layout, int field, Value[] values, Value at) {
             for (var i = 0; i < values.Length; i++) {
@@ -602,8 +603,12 @@ public sealed partial class Lowering {
             var made = Made(e);
             if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Held is { } t && (t.IsInt || t.IsFixed) && !Unmet(made[0], e)) {
                 // Observe the value without replacing it. A later guard can contradict this range on an unreachable arm.
-                Proved(made[0], e, true);
-                beliefs.Add((Prove)regions.Peek().Instrs[^1], e);
+                if (e.Range.IsEmpty) {
+                    Unreached(made[0]);
+                } else {
+                    Proved(made[0], e, true);
+                    beliefs.Add((Prove)regions.Peek().Instrs[^1], e);
+                }
             }
             return made;
         }
@@ -660,6 +665,9 @@ public sealed partial class Lowering {
                     if (a.Op == UnaryOp.Direction && x.Type.Kind == Kind.Fixed64)
                         x = As(As(x, PType.Vec(Kind.I64, x.Type.Lanes), ConvertOp.Raw), a.Type.Held!, ConvertOp.Raw);
                     if (a.Op == UnaryOp.Sqrt && x.Type.IsFixed) x = Proved(x, a.A, true);
+                    if (a.Op is UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt && x.Type.Kind is not (Kind.U32 or Kind.U64) || a.Op == UnaryOp.Isqrt && x.Type.Kind != Kind.U64) {
+                        return [OfAnyWidth(a.Op, x)];
+                    }
                     return [Emit(v => new Pir.Unary(v, a.Op, x), "t", a.Type.Held!)];
                 }
                 case Comparison c: {
@@ -710,7 +718,7 @@ public sealed partial class Lowering {
                     return p.Lane >= 0 ? [Lane(values[p.Leaf], p.Lane)] : values[p.Leaf..(p.Leaf + p.Count)];
                 }
                 case TableRead t: {
-                    var at = Proved(One(t.At), t.At, true);
+                    var at = t.At.Range.IsEmpty ? Constant(t.At.Type.Held!, 0) : Proved(One(t.At), t.At, true);
                     return [Emit(v => new Lookup(v, t.Table, at), "t", t.Type.Held!)];
                 }
                 case Vouched v:
@@ -749,6 +757,8 @@ public sealed partial class Lowering {
                 }
                 case Retyped r:
                     return Eval(r.A);
+                case HeldPlace h:
+                    return Eval(h.Address);
                 case AtomicUpdate x: {
                     var at = One(x.At);
                     var expected = x.Expected is { } e2 ? One(e2) : null;
@@ -979,12 +989,24 @@ public sealed partial class Lowering {
         bool Unmet(Value v, Expr e) => regions.SelectMany(r => r.Constants).FirstOrDefault(c => c.Value == v).Key.Item2 is { Count: > 0 } lanes
             && lanes.Select(l => Literals.Value(v.Type.Element, l)).Any(l => l < e.Range.Low || l > e.Range.High || e.Range.ExcludesZero && l == 0);
 
+        /// <summary>Says for the laws that no run comes here: that one less than nothing is not below zero.</summary>
+        void Unreached(Value v) {
+            if (v.Type.IsVector || v.Type.Kind is not (Kind.Fixed64 or Kind.Unit64) && !v.Type.IsInt) return;
+            var word = v.Type.IsFixed ? Emit(x => new Conversion(x, ConvertOp.Raw, v), "word", I64) : v;
+            var none = Emit(x => new Binary(x, Arith.Sub, Mode.Wrap, word, word), "none", word.Type);
+            var wide = PType.Of(Kind.I128);
+            var all = word.Type == wide ? none : Emit(x => new Conversion(x, word.Type.Kind == Kind.U128 ? ConvertOp.Wrap : ConvertOp.Convert, none), "all", wide);
+            var less = Emit(x => new Binary(x, Arith.Sub, Mode.Wrap, all, Constant(wide, 1)), "less", wide);
+            Emit(x => new Prove(x, less, 0, BigInteger.One << 66, false), "less", wide);
+        }
+
         /// <summary>The value with what the checker proved of it; only where it says something, unless it must.</summary>
         Value Proved(Value v, Expr e, bool always) {
-            if (e is Literal || (!always && (sooner || e.Range.Low <= Range.Of(v.Type.Element).Low && e.Range.High >= Range.Of(v.Type.Element).High))) {
+            if (e is Literal || (!always && (sooner || e.Range.IsEmpty || e.Range.Low <= Range.Of(v.Type.Element).Low && e.Range.High >= Range.Of(v.Type.Element).High))) {
                 return v;
             }
-            if (Unmet(v, e)) {
+            // Where no number is left, 1 will do as well: it divides, and it has a root.
+            if (e.Range.IsEmpty || Unmet(v, e)) {
                 return Constant(v.Type, Literals.Bits(v.Type.Element, e.Range.High != 0 ? e.Range.High : e.Range.Low));
             }
             return Emit(x => new Prove(x, v, e.Range.Low, e.Range.High, e.Range.ExcludesZero && e.Range.Low <= 0 && e.Range.High >= 0), v.Name.Split('.')[0], v.Type);
@@ -1020,7 +1042,7 @@ public sealed partial class Lowering {
                 var plain = UIntOf(type.Kind.Size);
                 // A bool as 1 or 0, a fixed number as its raw one, and a signed one as its bits.
                 x = type.Kind == Kind.Bool ? Emit(v => new Pir.Select(v, x, Constant(plain, 1), Constant(plain, 0)), "t", plain)
-                    : As(type.IsFixed ? As(As(x, type.Kind == Kind.Fixed32 ? PType.Fixed64 : type, ConvertOp.Convert), PType.Of(Kind.I64), ConvertOp.Raw) : type.Kind == Kind.Snorm16 ? As(x, PType.Of(Kind.I16), ConvertOp.Raw) : x, plain, ConvertOp.Wrap);
+                    : As(type.IsFixed ? As(As(x, type.Kind == Kind.Fixed32 ? PType.Fixed64 : type, ConvertOp.Convert), PType.Of(Kind.I64), ConvertOp.Raw) : x, plain, ConvertOp.Wrap);
                 Join(at, type.Width == 128 ? As(x, PType.Of(Kind.U64), ConvertOp.Wrap) : x);
                 if (type.Width == 128) {
                     Join(at + 8, As(Emit(v => new Binary(v, Arith.Shr, Mode.Proved, x, Constant(plain, 64)), "t", plain), PType.Of(Kind.U64), ConvertOp.Wrap));
@@ -1049,9 +1071,6 @@ public sealed partial class Lowering {
                 if (type.Kind == Kind.Bool) {
                     var bit = Bits(at, PType.Of(Kind.U8));
                     return Emit(v => new Compare(v, Cmp.Ne, bit, Constant(bit.Type, 0)), "t", PType.Bool);
-                }
-                if (type.Kind == Kind.Snorm16) {
-                    return As(Bits(at, PType.Of(Kind.I16)), type, ConvertOp.Raw);
                 }
                 if (!type.IsFixed) {
                     return Bits(at, type);

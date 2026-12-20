@@ -190,11 +190,26 @@ public static class Lexer {
             i++;
         }
         var meant = c switch { '!' => "not ", '\u2212' or '\u2013' => "-", '\u00D7' => "*", '\u201C' or '\u201D' => "\"", _ => "" };
-        diagnostics.Add("L001", source, new Span(start, i), $"'{s[start..i]}' is not part of the language", new Edit(new Span(start, i), meant));
+        diagnostics.Add("L001", source, new Span(start, i), $"'{s[start..i]}' is not part of the language", new Edit(new Span(start, i), meant, StandIn: meant.Length == 0));
         return TokenKind.Unknown;
     }
 
-    /// <summary>Digits, or digits '.' digits; hexadecimal after 0x. A suffix is refused: context gives the type.</summary>
+    /// <summary>The types that a number may have written behind it, by their whole names: <c>0.1fixed64</c>, <c>5u8</c>.</summary>
+    static readonly HashSet<string> Suffixes = ["u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "i128", "fixed32", "fixed64", "unit64", "float32"];
+
+    /// <summary>Where a number's digits end and its type begins, or its length where it has none.</summary>
+    public static int DigitsOf(ReadOnlySpan<char> number) {
+        // The type is looked for first: its f is a hexadecimal digit too.
+        foreach (var type in Suffixes) {
+            if (number.EndsWith(type, StringComparison.Ordinal)) return number.Length - type.Length;
+        }
+        var hex = number.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+        var at = hex ? 2 : 0;
+        while (at < number.Length && (hex ? char.IsAsciiHexDigit(number[at]) : char.IsAsciiDigit(number[at]) || number[at] == '.')) { at++; }
+        return at;
+    }
+
+    /// <summary>Digits, or digits '.' digits; hexadecimal after 0x. Then, where nothing around it says the type, that.</summary>
     static void Number(Source source, string s, ref int i, int start, Diagnostics diagnostics) {
         if (s[start] == '0' && i < s.Length && s[i] is 'x' or 'X' && i + 1 < s.Length && char.IsAsciiHexDigit(s[i + 1])) {
             i++;
@@ -206,10 +221,12 @@ public static class Lexer {
                 while (i < s.Length && char.IsAsciiDigit(s[i])) { i++; }
             }
         }
-        var body = i;
         while (i < s.Length && (char.IsAsciiLetterOrDigit(s[i]) || s[i] == '_')) { i++; }
-        if (i > body) {
-            diagnostics.Add("L002", source, new Span(start, i), $"'{s[start..i]}' has a suffix; numbers have none, and context gives the type", new Edit(new Span(body, i), ""));
+        var body = start + DigitsOf(s.AsSpan(start, i - start));
+        if (i > body && !Suffixes.Contains(s[body..i])) {
+            if (s[body - 1] == 'f' && Nearest.To(s[(body - 1)..i], Suffixes) is not null) body--;
+            var near = s[body..i] is "f" ? "float32" : Nearest.To(s[body..i], Suffixes);
+            diagnostics.Add("L002", source, new Span(start, i), $"'{s[body..i]}' behind a number is no type" + (near is null ? "; write its whole name there, as 0.5fixed64, or nothing where the place says it" : $"; did you mean '{near}'?"), new Edit(new Span(body, i), near ?? ""));
         }
     }
 }

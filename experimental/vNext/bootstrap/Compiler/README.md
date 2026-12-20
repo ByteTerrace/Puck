@@ -41,8 +41,8 @@ Windows thunk saves at displacements of 1 MiB or more need `UWOP_SAVE_XMM128_FAR
 Reserve xmm0 for SHA steps. In functions using ymm registers use VEX encodings
 and clear upper halves at call boundaries.
 
-Inline across modules only with final bindings. An image's imports can be rebound by
-a plan. Keep entry frames and unwind data. Charge the code that actually runs.
+Inline across modules only what [travels](../../spec/plan.md#1-products-and-their-keys). An image's other imports
+can be rebound by a plan. Keep entry frames and unwind data. Charge the code that actually runs.
 Keep stack buffers in the frame whose return ends their lifetime.
 
 For [fixed formulas](../../spec/arithmetic.md#fixed-formulas) keep
@@ -66,6 +66,8 @@ The source limit is 1,048,576 UTF-16 units. A compile reports at most
   and addresses before selecting the second.
 - **Comparisons.** Reverse the branch on the original result. Opposite
   ordered relations are both false for NaN.
+- **Constants.** [A call that is given only constants](Lower/WorkedOut.cs) is run by the interpreter while the module compiles. Only
+  simulation code is: node code may ask the processor. A call that faults or takes 65,536 steps stays a call.
 - **Addresses.** Fold narrower arithmetic into a 64-bit address only
   when it cannot wrap. Views may overlap. Preserve [load order](X64/Joins.cs)
   and the width of each read. Only `lookup` proves a read stays in an

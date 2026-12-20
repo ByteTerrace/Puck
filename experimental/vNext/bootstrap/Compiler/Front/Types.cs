@@ -21,14 +21,6 @@ public abstract record Ty {
     public sealed record Plain(PType Type, Bounds? Limits = null) : Ty {
         public override string ToString() => Type.ToString() + Limits?.Text(Type.Kind);
         public Plain Lane => new(Type.Element, Limits);
-        public string Limit(string value, Range range) {
-            if (Type.IsInt && Limits is { } b) {
-                if (range.Low >= b.Low) return $"min({value}, {b.High})";
-                if (range.High <= b.High) return $"max({value}, {b.Low})";
-            }
-            return Clamp(value);
-        }
-        public string Clamp(string value) => Limits is { } b ? $"clamp({value}, {Bounds.Spell(Type.Kind, b.Low)}, {Bounds.Spell(Type.Kind, b.High)})" : value;
     }
     public Ty Bare => this is Plain { Limits: not null } p ? new Plain(p.Type) : this;
     public Range Domain => this is Plain { Limits: { } b } ? new(b.Low, b.High) : Held is { } t ? Range.Of(t.Element) : default;
@@ -106,6 +98,8 @@ public abstract record Ty {
         public bool Optional { get; init; }
         public static Enum Perhaps(Ty of) => new("?", PType.Of(Kind.U8), false, new Value[] { new("none", 0, Seq<string>.Empty), new("some", 1, Seq<string>.Empty) { Of = of, Start = of.Starts.ToArray(), Begins = of.Begins } }, Seq<Value>.Empty, null) { Optional = true };
         public Value Some => Values[1];
+        /// <summary>Its names alone, as the number that stands first in a value of it.</summary>
+        public Enum Bared => this with { Optional = false, Values = Values.Select(v => new Value(v.Name, v.Number, v.Was)).ToArray() };
         /// <summary>Whether a name of it holds something. Then a value of it is words: its number in the first byte, and what it holds behind it.</summary>
         public bool Holds => Values.Any(v => v.Of is not null);
         static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Enum, int[]> Measured = [];
@@ -158,20 +152,16 @@ public abstract record Ty {
         Ref r => new Ref((Record)r.Target.Homed(module)),
         View v => v with { Element = v.Element.Homed(module) },
         Maybe m => new Maybe(m.Of.Homed(module)),
+        // How a range was written is for its own module's messages. Another sees its ends, which are all that the interface has.
+        Plain { Limits: { Written: not null } b } p => p with { Limits = b with { Written = null } },
         _ => this,
     };
 
-    /// <summary>std.input's Stick (spec/layout.md's `stick` vector): what a seat's command holds in the slice.</summary>
-    public static readonly Record Stick = new("Stick", [
-        ("x", new Plain(PType.Of(Kind.Snorm16))), ("y", new Plain(PType.Of(Kind.Snorm16))), ("buttons", new Plain(PType.Of(Kind.U16))),
-    ]);
+    /// <summary>Whether a name of an enum can hold it, or a <c>T?</c> be it.</summary>
+    public bool IsKept => !InPlace && !HoldsView && !IsPlace && this is not Maybe && !Parts.Any(l => l.IsFloat || l.Kind == Kind.Ptr);
 
-    /// <summary>The most places that a seat has: the pads that a node knows (spec/input.md §7).</summary>
-    public const int MostPlaces = 4;
-    /// <summary>A seat with places, <c>[Stick?; 4]</c>: one is none while nobody sits there.</summary>
-    public static Array Places(int count) => new(Enum.Perhaps(Stick), count);
-    /// <summary>Whether a device can fill it: a stick, or places for several.</summary>
-    public bool IsSeat => this == Stick || this is Array { Count: >= 1 and <= MostPlaces } a && a == Places(a.Count);
+    /// <summary>Whether a seat can give it: a struct without arrays that is zeros at rest, or places for several, <c>[T?; n]</c>, of which one is none while nobody sits there.</summary>
+    public bool IsSeat => this is Record ? IsKept && CanStart && !BeginsApart : this is Array { Element: Enum { Optional: true, Some.Of: Record } };
     /// <summary>The layout of a seat's command, which names it in a plan. What is no struct lies alone in one.</summary>
     public LayoutDescriptor SeatLayout => new(LayoutRule.State, ToLayout() as StructType ?? new StructType(new Field("places", ToLayout())));
 
@@ -295,27 +285,33 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
 
     public static Kind IntOf(PType t) => t.Kind;
 
+    /// <summary>No number at all: what is proved where no run comes. All that is made of it is nothing too, and it fits everywhere, so that knowing more of a name never refuses.</summary>
+    public static readonly Range Nothing = new(1, 0);
+    static Range Some(Range r) => r.Low > r.High ? Nothing : r;
+
     public bool ExcludesZero => NotZero || Low > 0 || High < 0;
-    public bool Within(Range r) => Low >= r.Low && High <= r.High;
+    public bool Within(Range r) => IsEmpty || Low >= r.Low && High <= r.High;
     public bool IsEmpty => Low > High;
 
-    public Range Join(Range o) => new(BigInteger.Min(Low, o.Low), BigInteger.Max(High, o.High), ExcludesZero && o.ExcludesZero);
-    public Range Meet(Range o) => new(BigInteger.Max(Low, o.Low), BigInteger.Min(High, o.High), NotZero || o.NotZero);
+    public Range Join(Range o) => IsEmpty ? o : o.IsEmpty ? this : new(BigInteger.Min(Low, o.Low), BigInteger.Max(High, o.High), ExcludesZero && o.ExcludesZero);
+    public Range Meet(Range o) => Some(new(BigInteger.Max(Low, o.Low), BigInteger.Min(High, o.High), NotZero || o.NotZero));
+    /// <summary>The range of what gives more for more.</summary>
+    public Range Through(Func<BigInteger, BigInteger> f, bool notZero = false) => IsEmpty ? Nothing : new(f(Low), f(High), notZero);
 
-    /// <summary>Saturation clamps both ends. A nonzero input can become zero at an unsigned type's lower limit.</summary>
-    public Range Saturate(Range limits) => new(
+    /// <summary>A nonzero input can become zero at either end of a declared range.</summary>
+    public Range Saturate(Range limits) => IsEmpty ? Nothing : new(
         BigInteger.Clamp(Low, limits.Low, limits.High),
         BigInteger.Clamp(High, limits.Low, limits.High),
-        NotZero && (Low >= 0 || limits.Low < 0));
+        NotZero && (Low >= 0 || limits.Low < 0) && (High <= 0 || limits.High > 0));
 
     /// <summary>A product without carries: its highest one stands where the two highest ones come together, so it is zero only where one of them is.</summary>
     public static Range Carryless(Range a, Range b) {
         static BigInteger Over(BigInteger x, BigInteger y) => x.IsZero || y.IsZero ? 0 : BigInteger.One << (int)(x.GetBitLength() + y.GetBitLength() - 2);
-        return new(Over(a.Low, b.Low), BigInteger.Max(0, (2 * Over(a.High, b.High)) - 1), a.ExcludesZero && b.ExcludesZero);
+        return a.IsEmpty || b.IsEmpty ? Nothing : new(Over(a.Low, b.Low), BigInteger.Max(0, (2 * Over(a.High, b.High)) - 1), a.ExcludesZero && b.ExcludesZero);
     }
 
     /// <summary>The range with a zero at either end cut off, once zero is excluded.</summary>
-    public Range Without0() => Low == 0 ? new(1, High, true) : High == 0 ? new(Low, -1, true) : this with { NotZero = true };
+    public Range Without0() => IsEmpty ? this : Some(Low == 0 ? new(1, High, true) : High == 0 ? new(Low, -1, true) : this with { NotZero = true });
 
     static Range Corners(Range a, Range b, Func<BigInteger, BigInteger, BigInteger> f) {
         var (w, x, y, z) = (f(a.Low, b.Low), f(a.Low, b.High), f(a.High, b.Low), f(a.High, b.High));
@@ -323,7 +319,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
     }
 
     /// <summary>The exact results of an integer operation, before any wrap or saturation.</summary>
-    public static Range Arith(Arith op, Range a, Range b) => op switch {
+    public static Range Arith(Arith op, Range a, Range b) => a.IsEmpty || b.IsEmpty ? Nothing : op switch {
         Pir.Arith.Add => new(a.Low + b.Low, a.High + b.High),
         Pir.Arith.Sub => new(a.Low - b.High, a.High - b.Low),
         Pir.Arith.Mul => Corners(a, b, (x, y) => x * y) with { NotZero = a.ExcludesZero && b.ExcludesZero },

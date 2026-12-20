@@ -16,6 +16,11 @@ exclusive upper end, which may itself be one step past the maximum (`u8 in 0..25
 Check each stored lane after rounding and saturation. With `a: fixed64 in 0..10`,
 `a * 0.25 + 7.5` can round to 10.
 
+An explicit [one-argument clamp](lang.md#built-ins) uses the stored endpoints.
+Rounding once and then clamping to those steps gives the same answer as
+clamping the exact formula to them and rounding once. When the rounded
+range already fits, the compiler omits the clamp.
+
 ## 2. Fixed point
 
 | Type | Storage | Raw range | Value range | One ulp |
@@ -29,13 +34,21 @@ Check each stored lane after rounding and saturation. With `a: fixed64 in 0..10`
 Keep each lane exact through sums, products, negation, `abs`, `min`, `max`,
 `clamp`, either arm of `if` and division by a constant. Regrouping or
 factoring pure expressions preserves the result within a rounding interval
-if the types stay the same and intermediates fit.
+if the types stay the same and intermediates fit. What names nothing is one
+exact number, so `1 / 3 * 3` is 1.
 
 Round at a name (including a constant), field, argument, result, index or
-variable divisor. Apply RNE, then saturate. For `wrap` on `unit64` keep the
+variable divisor. A lane taken out of a formula is a field: `(v * 0.5).x` rounds.
+A root, a conversion, `floor`, `round`, `wrap`, `raw` and a quotient by a
+variable are results and round there. A `const` is a constant divisor. A `let`
+is a variable one, whatever it holds. Apply RNE, then saturate. For `wrap` on `unit64` keep the
 low 64 bits instead. A decimal such as `0.1` is exact until stored (6554
 steps in `fixed64`). Formula literals allow nine fractional digits.
-Intermediates including rounding must fit 192 bits.
+Intermediates including rounding must fit 192 bits (`R016`): the greatest
+magnitude that the ranges allow, counted in the finest step that the parts share.
+
+A bare number has the type of what it meets. In `x * (3 - 2 * u)` with a
+`unit64` u the 3 meets a `unit64` and does not fit: name the part as a `fixed64` first.
 
 A variable divisor must be nonzero after rounding. The numerator stays
 exact until the quotient rounds. `floor`, `round`, conversions and `sqrt`
@@ -47,7 +60,8 @@ stored nonconstant, the other side must provably fall on whole raw steps.
 
 ### Operations on stored values
 
-Use k = 31 for `fixed32`, 63 otherwise. The excluded metre minimum gives
+Only `fixed64` and `unit64` have operators. Convert a `fixed32` first, and the
+divisor of a `fixed64` may not be a `unit64`. Use k = 31 for `fixed32`, 63 otherwise. The excluded metre minimum gives
 `FIX01` or `LAY10`.
 
 | Operation | Exact result, as a raw value |
@@ -73,7 +87,7 @@ broadcasting a scalar operand across lanes; comparisons (`eq` through `ne`) take
 |---|---|
 | `raw` / `from_raw` | `fixed64` to `i64` unchanged / `i64` to `fixed64` with `S_63` |
 | `raw` / `unit_raw` | `unit64` ↔ `i64` unchanged |
-| `fixed64` → `unit64` / reverse | Prove `−131072 ≤ raw ≤ 131071` and shift left 46 / `RNE(raw / 2^46)` |
+| stored `fixed64` → `unit64` / reverse | Prove `−131072 ≤ raw ≤ 131071` and shift left 46 / `RNE(raw / 2^46)` |
 | integer `i` → `unit64` | Clamp `i × 2^62` to signed 64 bits |
 | `fixed32` → `fixed64` / `fixed64` → `fixed32` | sign-extension (exact) / `S_31(raw)` |
 | integer `i` (any width) → `fixed64` / `fixed32` | `S_63(i × 2^16)` / `S_31(i × 2^16)` |
@@ -82,8 +96,8 @@ broadcasting a scalar operand across lanes; comparisons (`eq` through `ne`) take
 | decimal literal `d` (`-?[0-9]+(\.[0-9]+)?`) → fixed point | `RNE(d × S)` on the exact decimal; out of range is refused (`FIX03`) |
 | fixed point, integer or `snorm16` → `float32` | nearest `float32` to `value` (`max(v / 32767, -1)` for `snorm16`); non-`sim` only, never hashed |
 
-Device axes are quantized to `snorm16` in `[-32767, 32767]` at the tick boundary: `-32768` is never recorded (`INP14`)
-or restored (`LAY10`).
+Device axes are whole numbers in `[-32767, 32767]`. The node makes each a `fixed64` by the rule of `snorm16` at the tick
+boundary. A stored `snorm16` is never `-32768` (`INP14`, `LAY10`).
 
 ### Turns
 
@@ -135,9 +149,9 @@ Use [unit normalization](#vectors) before passing arbitrary quaternions to
 | `and or xor not` | bitwise (or logical on `bool`) |
 | `shl a n`, `shr a n` | low `w` bits of `a × 2^n`, and arithmetic (signed) or logical (unsigned) right shift; `n ∈ [0, w - 1]` proved (`FIX08`) |
 | `rotl a n`, `rotr a n` | For scalar `u32` or `u64` operands of one type, let `m = n mod w`. Left rotation gives the low `w` bits of `a × 2^m` plus `floor(a / 2^(w − m))`. Right rotation rotates left by `w − m`. |
-| `isqrt a` | on `u64`, the greatest integer `r` with `r² ≤ a`, also a `u64` |
+| `isqrt a` | on any unsigned integer, the greatest integer `r` with `r² ≤ a`, of the same type |
 | `bswap a` | on `u16`, `u32`, `u64`, and CPU `u32x4` (lane by lane): reverses each element's bytes |
-| `popcount a`, `lzcnt a`, `tzcnt a` | on scalar `u32` or `u64`: one-bit count, leading zeros, trailing zeros (zero has no one bits and `w` leading and trailing zeros) |
+| `popcount a`, `lzcnt a`, `tzcnt a` | on any unsigned integer, with a result of the same type: one-bit count, leading zeros, trailing zeros (zero has no one bits and `w` leading and trailing zeros) |
 | `eq ne lt le gt ge` | scalar comparison (`bool`), signed or unsigned by type |
 | `mul.wide a b` | exact `u64 × u64 → u128` or `i64 × i64 → i128` |
 | `clmul a b` | carryless product `u64 × u64 → u128` (XOR of `a × 2^i` over set bits `i` of `b`, `< 2^127`) |

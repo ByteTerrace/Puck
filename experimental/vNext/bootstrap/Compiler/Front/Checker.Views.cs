@@ -108,6 +108,9 @@ public sealed partial class Checker {
 
     /// <summary>A value where an <c>else</c> stands after it: what reads, calls or may have no answer happens now, in the order it is written.</summary>
     Expr Settled(Expr e, Span span) {
+        if (e is Sampled { Place: not null }) {
+            return e;  // a match or a let goes on from its place
+        }
         if (e.Type is Ty.Maybe maybe) {
             if (failing is null) {
                 var fix = fallback is { } site ? Stand(Span.At(site.End), $" else {{ {Exit(site.Result)} }}") : Stand(span, Zero(maybe.Of));
@@ -196,7 +199,7 @@ public sealed partial class Checker {
     /// <summary>Whether <c>a + k &lt;= b</c> is proved, by the two ranges alone or by what is known of their names. What has no name is at most the end of its range.</summary>
     bool Proves(Expr a, BigInteger k, Expr b) {
         var (y, q) = Linear(b) ?? (default, b.Range.Low);
-        return a.Range.High + k <= b.Range.Low || Over(a).Any(o => (Linear(o) ?? (default, o.Range.High)) is var (x, p) && flow.Proves(x, k + p - q, y));
+        return a.Range.IsEmpty || b.Range.IsEmpty || a.Range.High + k <= b.Range.Low || Over(a).Any(o => (Linear(o) ?? (default, o.Range.High)) is var (x, p) && flow.Proves(x, k + p - q, y));
     }
 
     /// <summary>Learns <c>a + k &lt;= b</c> from code that was gone past where it holds.</summary>
@@ -238,8 +241,7 @@ public sealed partial class Checker {
         if (t.IsSigned && e.Range.Low < 0 && !Inside(Constant(e.Type, 0), 0, e, "R011", s.Span, () => $"this is proved only to lie from {e.Range.Low}, and a view has nothing before its start", Stand(s.Span, $"max({s.Text}, 0)"))) {
             return null;
         }
-        var (low, high) = (BigInteger.Max(0, e.Range.Low), BigInteger.Max(0, e.Range.High));
-        return e.Type == Ty.U64 ? e : e is Literal ? Number(low) : new Cast(Ty.U64, t.IsSigned ? ConvertOp.Wrap : ConvertOp.Convert, e) { Range = new Range(low, high) };
+        return e.Type == Ty.U64 ? e : e is Literal ? Number(BigInteger.Max(0, e.Range.Low)) : new Cast(Ty.U64, t.IsSigned ? ConvertOp.Wrap : ConvertOp.Convert, e) { Range = e.Range.Through(n => BigInteger.Max(0, n)) };
     }
 
     /// <summary>Asks that <c>a + k &lt;= b</c>, of a k that is 0 or 1: proved, or checked by the <c>else</c> that stands after it, or refused.</summary>
@@ -327,8 +329,7 @@ public sealed partial class Checker {
         if (only) {
             type = ReadOnly(type);
         }
-        var read = new MemoryRead(type, at) { Only = only, Viewed = true };
-        return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed64, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : read;
+        return new MemoryRead(type, at) { Only = only, Viewed = true };
     }
 
     /// <summary><c>v[a..b]</c> and <c>v[a..]</c>.</summary>
@@ -359,7 +360,7 @@ public sealed partial class Checker {
             }
             if (inclusive) {
                 b = b is Literal ? Number(b.Range.Low + 1) : new Operate(Ty.U64, Arith.Add, Mode.Proved, b, Number(1)) {
-                    Range = new(b.Range.Low + 1, BigInteger.Min(b.Range.High + 1, v.Length.Range.High))
+                    Range = b.Range.Through(n => n + 1).Meet(new(0, v.Length.Range.High))
                 };
             }
         }
@@ -413,7 +414,7 @@ public sealed partial class Checker {
     static readonly Ty Byte = new Ty.Plain(PType.Of(Kind.U8));
 
     static Expr Scaled(Expr count, int stride) => stride == 1 ? count : count is Literal l ? Number(l.Range.Low * stride)
-        : new Operate(Ty.U64, Arith.Mul, Mode.Proved, count, Number(stride)) { Range = new(count.Range.Low * stride, count.Range.High * stride) };
+        : new Operate(Ty.U64, Arith.Mul, Mode.Proved, count, Number(stride)) { Range = count.Range.Through(n => n * stride) };
 
     /// <summary><c>claim([T], p, n)</c>: the author's word for what lies at an address, which no one checks but its size.</summary>
     Expr Claimed(Syntax s) {
@@ -482,13 +483,15 @@ public sealed partial class Checker {
 
     /// <summary>Whether two values of a type are the same where their bytes are, and every byte is one of theirs.</summary>
     static bool Bitwise(Ty type) => type switch {
-        Ty.Array a => Bitwise(a.Element), Ty.Record r => r.Members.All(m => Bitwise(m.Type)) && r.Members.Sum(m => Bytes(m.Type)) == Bytes(r), _ => type.Held is { IsFloat: false, IsVector: false, Kind: not Kind.Ptr },
+        Ty.Array a => Bitwise(a.Element), Ty.Record r => r.Members.All(m => Bitwise(m.Type)) && r.Members.Sum(m => Bytes(m.Type)) == Bytes(r),
+        Ty.Enum => true,  // what a name does not use of its room is zero
+        _ => type.Held is { IsFloat: false, IsVector: false, Kind: not Kind.Ptr },
     };
 
     static long Bytes(Ty type) => Measure.Of(type.InMemory(), LayoutRule.State).Size;
 
     /// <summary>Whether a copy of its bytes is as good as it: not a stream, which two would draw from, and no view, whose buffer may end.</summary>
-    static bool Copies(Ty type) => type switch { Ty.Array a => Copies(a.Element), Ty.Record r => r.Members.All(m => Copies(m.Type)), _ => type != Ty.Stream && type.Held is not null };
+    static bool Copies(Ty type) => type switch { Ty.Array a => Copies(a.Element), Ty.Record r => r.Members.All(m => Copies(m.Type)), Ty.Enum => true, _ => type != Ty.Stream && type.Held is not null };
 
     /// <summary>What is copied or compared as a whole where it lies: an array, or a struct that holds one.</summary>
     static bool Lies(Expr e) => Entire(e) is not null || e is MemoryRead { Type: Ty.Record { InPlace: true } };
@@ -554,7 +557,7 @@ public sealed partial class Checker {
             code.Add(new Count(at.Root, Constant(Ty.U32, 0), Constant(Ty.U32, looped / 16), looped / 16, new[] { new MemoryWrite(Ty.Words, new Advance(to, new Read(at), 16), new MemoryRead(Ty.Words, new Advance(from, new Read(at), 16))) }));
         }
         code.AddRange(Words(looped, bytes, 16).Select(w => new MemoryWrite(w.Type, Past(to, w.At), new MemoryRead(w.Type, Past(from, w.At)))));
-        return new Do(new Sequence(code.ToArray(), Constant(Ty.U32, 0)));
+        return new Do(new Sequence(code.ToArray(), Constant(Ty.U32, 0))) { Overwrites = (target as MemoryRead)?.Type ?? Entire(target) };
     }
 
     /// <summary><c>a == b</c> and <c>a != b</c> for arrays, by eight bytes.</summary>

@@ -61,7 +61,7 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public (int Size, bool Signed) Takes => (Code is Code.Convert or Code.Select ? From : Kind) is var k && Selector.Wide(k) ? (8, false) : (k.Size, Selector.Signed(k));
     public Arith Arith { get; init; }
     public Mode Mode { get; init; }
-    public enum FixedFit { Check, Result, Product }
+    public enum FixedFit { Check, Result, Product, PositiveDivisor }
     public FixedFit Fits { get; init; }
     public UnaryOp UnaryOp { get; init; }
     public Cmp Cmp { get; init; }
@@ -173,6 +173,7 @@ public sealed partial class Selector {
     /// <summary>Conditions that only a jump or a choice takes, which are its flags and never a value.</summary>
     readonly Dictionary<string, Instr> deferred = new(StringComparer.Ordinal);
     readonly HashSet<string> conditions = new(StringComparer.Ordinal);
+    readonly Dictionary<string, Value> squares = new(StringComparer.Ordinal);
     readonly Dictionary<string, Range> ranges = new(StringComparer.Ordinal);
     readonly Dictionary<string, BigInteger[]> constants = new(StringComparer.Ordinal);
     readonly Function function;
@@ -369,6 +370,13 @@ public sealed partial class Selector {
         var jumps = new Stack<string>();
         foreach (var i in Rewrite.All(body)) {
             switch (i) {
+                case Unary { Op: UnaryOp.Sqrt, A.Type.Kind: Kind.U128 } u when useCounts.GetValueOrDefault(u.Result.Name) == 1:
+                    squares[u.Result.Name] = u.A;
+                    break;
+                case Conversion { Op: ConvertOp.Raw, Result.Type.Kind: Kind.Fixed64 or Kind.Unit64 } c
+                    when squares.TryGetValue(c.A.Name, out var n) && useCounts.GetValueOrDefault(c.Result.Name) == 1:
+                    squares[c.Result.Name] = n;
+                    break;
                 case Compare c: made[c.Result.Name] = c; break;
                 case Binary { Result.Type: { Kind: Kind.Bool, IsVector: false }, Op: Arith.And or Arith.Or } b: made[b.Result.Name] = b; break;
                 case Unary { Result.Type: { Kind: Kind.Bool, IsVector: false }, Op: UnaryOp.Not } n: made[n.Result.Name] = n; break;
@@ -491,8 +499,44 @@ public sealed partial class Selector {
 
     static Operand Lane(Operand[] v, int k) => v[v.Length == 1 ? 0 : k];
 
+    // For positive r, a rounded length is below r iff n < (r - 1/2)²,
+    // i.e. n <= r(r-1) in whole steps. Holding at MAX preserves this test.
+    bool RootComparison(Compare c) {
+        var (op, radius) = (c.Op, c.B);
+        if (!squares.TryGetValue(c.A.Name, out var n)) {
+            if (!squares.TryGetValue(c.B.Name, out n)) return false;
+            (op, radius) = (Mirrored(op), c.A);
+        }
+        if (op is not (Cmp.Lt or Cmp.Ge)) return false;
+        var below = op == Cmp.Lt;
+        var r = One(radius);
+        Operand[] edge;
+        if (r.IsConstant) {
+            if ((long)r.Constant <= 0) {
+                values[c.Result.Name] = [Operand.Const(below ? 0UL : 1UL)];
+                return true;
+            }
+            edge = WideSelector.Constant((UInt128)r.Constant * (r.Constant - 1));
+        } else {
+            var less = wide.Word(Arith.Sub, Kind.I64, r, Operand.Const(1));
+            edge = New(2);
+            Add(new Operation(Code.MultiplyWide, [edge[0].Register, edge[1].Register], [r, less]) { Kind = Kind.U64 });
+        }
+        var test = made.New(Kind.Bool);
+        Add(new Operation(Code.Compare, [test], [.. Of(n), .. edge]) { Kind = Kind.U128, Cmp = below ? Cmp.Le : Cmp.Gt });
+        if (RangeOf(radius).Low > 0) {
+            values[c.Result.Name] = [Operand.Reg(test)];
+        } else {
+            var sign = made.New(Kind.Bool);
+            Add(new Operation(Code.Compare, [sign], [r, Operand.Const(0)]) { Kind = Kind.I64, Cmp = below ? Cmp.Gt : Cmp.Le });
+            values[c.Result.Name] = [wide.Word(below ? Arith.And : Arith.Or, Kind.Bool, Operand.Reg(test), Operand.Reg(sign))];
+        }
+        return true;
+    }
+
     void Instruction(Instr instr) {
         statement = instr.Mark.At > 0 ? instr.Mark.At : statement;
+        if (instr is Compare comparison && squares.Count != 0 && RootComparison(comparison)) return;
         if (instr is Compare or Binary or Unary && conditions.Contains(instr.Defines.First().Name)) {
             deferred[instr.Defines.First().Name] = instr;
             return;
@@ -520,6 +564,13 @@ public sealed partial class Selector {
                 made.MakesCalls = true;
                 Add(new Operation(Code.Call, [.. Define(u.Result).Select(r => r.Register)], Of(u.A)) {
                     Call = new CallShape(Routines.Symbol(Direction.Name(lanes)), false, null, places, places),
+                });
+                break;
+            }
+            case Unary { Op: UnaryOp.Sqrt, A.Type.Kind: Kind.U128 } u: {
+                var shortRoot = RangeOf(u.A).High <= long.MaxValue;
+                Add(new Operation(Code.Unary, [Define(u.Result)[0].Register], shortRoot ? [One(u.A)] : Of(u.A)) {
+                    UnaryOp = u.Op, Kind = Kind.I64, From = Kind.U128,
                 });
                 break;
             }
@@ -554,6 +605,7 @@ public sealed partial class Selector {
             case Binary b: {
                 var (x, y, d) = (Of(b.A), Of(b.B), Define(b.Result));
                 var fits = Fits(b, RangeOf);
+                if (b.Op == Arith.Div && b.Result.Type.IsFixed && Bound(b.B).Low >= 0) fits = Operation.FixedFit.PositiveDivisor;
                 Lanes(b.Result, k => new Operation(Code.Arith, [d[k].Register], [Lane(x, k), Lane(y, k)]) { Arith = b.Op, Mode = b.Mode, Fits = fits, From = Types.Mixed(b.A.Type, b.B.Type) ? Kind.Unit64 : b.Result.Type.Kind, Kind = b.Result.Type.Kind });
                 break;
             }

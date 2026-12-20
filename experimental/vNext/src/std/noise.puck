@@ -4,9 +4,9 @@ module Noise
 import Chance
 
 // Perlin's fade, and its slope.
-fn fade(t: fixed64 in 0..=1) -> fixed64 in 0..=1.2 { return t * t * t * (t * (t * 6 - 15) + 10) }
+fn fade(t: fixed64 in 0..=1) -> fixed64 in 0..=1 { return clamp(t * t * t * (t * (t * 6 - 15) + 10)) }
 fn fade(t: float32) -> float32 { return t * t * t * (t * (t * 6 - 15) + 10) }
-fn rise(t: fixed64 in 0..=1) -> fixed64 in 0..=2 { return 30 * t * t * (1 - t) * (1 - t) }
+fn rise(t: fixed64 in 0..=1) -> fixed64 in 0..=2 { return clamp(30 * t * t * (1 - t) * (1 - t)) }
 fn rise(t: float32) -> float32 {
   let p = t * (1 - t)
   return p * p * 30
@@ -62,7 +62,7 @@ export fn slope(seed: u32, cell: i32x2, at: fixed64x2) -> fixed64x3 {
 
 example {
   let s = slope(seed = 0, cell = (0, 0), at = (0, 0))
-  let corner_value = 0.216278076171875
+  let corner_value = 0.216278076171875fixed64
   s.x == corner_value
   s.y == 0 and s.z == 0
 }

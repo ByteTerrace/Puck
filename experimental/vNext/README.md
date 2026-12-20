@@ -29,7 +29,7 @@ Use `--require gpu/` to fail on a missing device.
 | GPU executor and shader results | `gpu/edits` and `gpu/values` |
 | The game as a player runs it: window, stick, refreshes, save, quit, resume | `played/run` (opens a window, 18 s) |
 | Hashes, signatures or fixed-point literals | `xxh3/`, `std/` and `fixed/` against [reference answers](spec/vectors/README.md) |
-| Fixed formulas, from the checker to the machine code | `front/formulas`, against big integers written from [the page](spec/arithmetic.md#fixed-formulas) |
+| Fixed formulas, from the checker to the machine code | `front/formulas`, against big integers written from [the page](spec/arithmetic.md#fixed-formulas); functions for several types against the same written for each |
 | Random inputs | Each `-new` law prints a fresh seed and the command to repeat it, for example `--again x86/programs 7` |
 
 The root and standalone `global.json` pin the same SDK. A different SDK patch may change a compiler's code

@@ -2,6 +2,7 @@
 /// thread takes them at each tick and keeps each pad's newest state, and a seat's command is made of that. How a device
 /// reaches a seat is the node's to say, and no platform's.
 module Devices
+import Pads
 import Plans
 import Refusals
 import Texts
@@ -25,7 +26,7 @@ export struct Event {
 /// The platform writes `written` and the events, and the tick thread `read`.
 export struct Ring { capacity: u32 zero: u32 written: u64 read: u64 rest: [u64; 5] events: [Event; 1024] }
 /// Pads by number, each a device's as long as that is there.
-export struct Pads { entries: [Pad; 4] }
+export struct Connected { entries: [Pad; 4] }
 export struct Pad { x: i16 y: i16 buttons: u16 assigned: u16 device: u32 }
 
 /// Says in the ring how many events it has room for.
@@ -40,7 +41,7 @@ export fn put(ring: &Ring, kind: Kind, code: u16, device: u32, value: i32, time:
 }
 
 /// Takes every event from the ring into the pads, and says whether the window asked to close.
-export fn take(ring: &Ring, state: &Pads) -> bool {
+export fn take(ring: &Ring, state: &Connected) -> bool {
   var closing = false
   while ring.read != ring.written bound 1024 else { return closing } {
     let event = &ring.events[ring.read & 1023]
@@ -52,7 +53,7 @@ export fn take(ring: &Ring, state: &Pads) -> bool {
 }
 
 // Gives an event to the pad its device has, or to the first that none has. A fifth device has none.
-fn turn(state: &Pads, event: &Event) {
+fn turn(state: &Connected, event: &Event) {
   var free: u32 = 4
   for i in 0..4 {
     let pad = &state.entries[i]
@@ -72,7 +73,7 @@ fn turn(state: &Pads, event: &Event) {
 }
 
 example {
-  let pads = stack([Pads; 1])
+  let pads = stack([Connected; 1])
   let ring = stack([Ring; 1])
   put(ring = &ring[0], kind = .pad, code = 0, device = 7, value = 1, time = 0)
   put(ring = &ring[0], kind = .pad, code = 0, device = 8, value = 1, time = 0)
@@ -108,26 +109,21 @@ fn changed(pad: &Pad, event: &Event) {
   }
 }
 
-// The names of the layouts that pads fill: of a Stick, and of 1 to 4 places, [Stick?; n].
-const filled: [u8; 160] = [
-  0xdd, 0xbd, 0x11, 0xf0, 0x76, 0x0b, 0x91, 0x5d, 0x4a, 0x2a, 0xd5, 0xf3, 0x2d, 0x43, 0xc8, 0xaa, 0x06, 0x91, 0xbd,
-  0xab, 0xcf, 0x40, 0x02, 0xd8, 0xf6, 0x5d, 0x25, 0x23, 0xbd, 0x6b, 0x68, 0x72, 0x14, 0xe7, 0xba, 0x34, 0xdc, 0xee,
-  0x23, 0x01, 0xdc, 0x54, 0xb4, 0x6f, 0xe0, 0x81, 0xe7, 0xbc, 0xe3, 0x67, 0x39, 0xcc, 0xa5, 0x26, 0xe1, 0xee, 0x11,
-  0x28, 0xd2, 0xaf, 0x25, 0xc5, 0xab, 0xe0, 0x12, 0x9d, 0xd0, 0xa3, 0x93, 0x59, 0x51, 0x00, 0xcb, 0x1a, 0xbc, 0xce,
-  0x7e, 0xe1, 0xfa, 0x58, 0x95, 0x44, 0xb2, 0x33, 0x3b, 0x77, 0x08, 0xb8, 0xce, 0xf3, 0xb9, 0x80, 0x18, 0x01, 0x56,
-  0x8a, 0x36, 0x93, 0xec, 0x77, 0xc5, 0xbe, 0xa7, 0x7d, 0xd6, 0xce, 0x53, 0xb4, 0x3e, 0x79, 0x3d, 0x9c, 0xfe, 0x8c,
-  0x5d, 0xdb, 0xc9, 0x74, 0x95, 0x93, 0x64, 0xad, 0xe2, 0x55, 0xac, 0x93, 0x92, 0xbf, 0xde, 0x0f, 0x29, 0x24, 0x0b,
-  0x02, 0xbc, 0x0d, 0x2d, 0xea, 0x2f, 0xcd, 0xc7, 0xcd, 0x2b, 0x3c, 0xa6, 0xc2, 0xcc, 0x29, 0x70, 0x14, 0x9e, 0x65,
-  0x0f, 0x27, 0xe9, 0xc1, 0xc9, 0xa6, 0xc7, 0x0a
-]
+// The names that a plan has for what pads fill: a Stick, or 1 to 4 places for one.
+const one: [u8; 32] = layout(Pads.Stick)
+const places1: [u8; 32] = layout([Pads.Stick?; 1])
+const places2: [u8; 32] = layout([Pads.Stick?; 2])
+const places3: [u8; 32] = layout([Pads.Stick?; 3])
+const places4: [u8; 32] = layout([Pads.Stick?; 4])
 
 // How many places a seat has, where a device reaches it; 0 is a Stick.
 fn places(p: &Plans.Plan, layout: u32) -> u32 in 0..=4? {
   let name = Plans.name(p = &p, at = layout)
-  for n in 0..5 {
-    let from = filled[n * 32..]
-    if Views.equal(a = name, b = from[0..32]) { return u32(n) }
-  }
+  if Views.equal(a = name, b = one[..]) { return 0 }
+  if Views.equal(a = name, b = places1[..]) { return 1 }
+  if Views.equal(a = name, b = places2[..]) { return 2 }
+  if Views.equal(a = name, b = places3[..]) { return 3 }
+  if Views.equal(a = name, b = places4[..]) { return 4 }
   return none
 }
 
@@ -140,7 +136,7 @@ export fn reaches(p: &Plans.Plan) -> Refusals.Why {
 
 /// Writes the commands of an input, how many they are first. The seats take the pads in their order, a Stick one and a
 /// seat with places as many as it has. A seat at rest, or without anybody, is left out (INP05).
-export fn commands(w: &Texts.Writer, state: &Pads, p: &Plans.Plan) {
+export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
   let seats = p.seats
   let before = w.used
   Texts.put_low(w = &w, value = 0, count = 2)
@@ -158,20 +154,24 @@ export fn commands(w: &Texts.Writer, state: &Pads, p: &Plans.Plan) {
     if told {
       count = wrap(count + 1)
       Texts.put_low(w = &w, value = i, count = 2)
-      Texts.put_low(w = &w, value = if has == 0 then 6 else u64(has * 8), count = 2)
+      let bytes = if has == 0 then size(Pads.Stick) else size([Pads.Stick?; 1]) * u64(has)
+      Texts.put_low(w = &w, value = bytes, count = 2)
       for k in 0..max(has, 1) bound 4 {
         let pad = &state.entries[min(first + k, 3)]
         let there = pad.assigned != 0 and first + k < 4
-        // A place is the byte that says whether somebody sits there, at two bytes' alignment, and then the Stick.
-        if has != 0 { Texts.put_low(w = &w, value = if there then 1 else 0, count = 2) }
-        Texts.put_low(w = &w, value = if there then wrap(u64(pad.x)) else 0, count = 2)
-        Texts.put_low(w = &w, value = if there then wrap(u64(pad.y)) else 0, count = 2)
-        Texts.put_low(w = &w, value = if there then u64(pad.buttons) else 0, count = 2)
+        // A place is the byte that says whether somebody sits there, room up to the Stick, and the Stick.
+        if has != 0 { Texts.put_low(w = &w, value = if there then 1 else 0, count = 8) }
+        Texts.put_low(w = &w, value = if there then pushed(axis = pad.x) else 0, count = 8)
+        Texts.put_low(w = &w, value = if there then pushed(axis = pad.y) else 0, count = 8)
+        Texts.put_low(w = &w, value = if there then u64(pad.buttons) else 0, count = 8)
       }
     }
     first = end
   }
   w.to[before] = u8(min(count, 4)) else { return }
 }
+
+// How far an axis is pushed, -1 to 1, as the bytes of a fixed64 (spec/arithmetic.md §2).
+fn pushed(axis: i16) -> u64 { return wrap(u64(raw(fixed64(axis) / 32767))) }
 
 fn moved(pad: &Pad) -> bool { return pad.x != 0 or pad.y != 0 or pad.buttons != 0 }
