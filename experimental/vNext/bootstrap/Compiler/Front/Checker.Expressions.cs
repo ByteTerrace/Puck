@@ -537,8 +537,11 @@ public sealed partial class Checker {
         _ => null,
     };
 
+    /// <summary>Like <see cref="Alike"/>, and for <c>sum</c> the vector whose lanes it adds.</summary>
+    IEnumerable<Syntax>? Summands(Syntax s) => CalleeOf(s) == Called.Sum ? ArgumentsOf(s).Select(a => a.Value) : Alike(s);
+
     /// <summary>Looks for a product of a typed expression and an integer or untyped factor.</summary>
-    bool Scales(Syntax s) => Alike(s)?.ToList() is { } parts
+    bool Scales(Syntax s) => Summands(s)?.ToList() is { } parts
         && (s is { Kind: SyntaxKind.Binary, Operator.Kind: TokenKind.Star } && !parts.All(Flexible) && parts.Any(p => Flexible(p) || Counts(p)) || parts.Any(Scales));
 
     /// <summary>Tests for at least one typed integer and only integers or untyped numbers among like operands.</summary>
@@ -548,7 +551,7 @@ public sealed partial class Checker {
     /// <summary>Returns whether an expression contains a <c>fixed64</c> operand.</summary>
     bool HoldsFixed64(Syntax s) {
         if (Flexible(s)) return false;
-        if (Alike(s) is not { } parts) return Own(s)?.Pir?.Kind == Kind.Fixed64;
+        if (Summands(s) is not { } parts) return Own(s)?.Pir?.Kind == Kind.Fixed64;
         if (s.Kind != SyntaxKind.Conditional) return parts.Any(HoldsFixed64);
         // Narrow flow per branch because an arm may depend on its condition.
         var (condition, saved) = (Quietly(s.Nodes[0], Ty.Bool), flow);
