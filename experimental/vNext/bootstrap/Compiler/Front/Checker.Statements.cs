@@ -173,8 +173,12 @@ public sealed partial class Checker {
 
     /// <summary>What a migrate says for a field that nothing derives, as plainly as it can.</summary>
     static IEnumerable<string> Carries(FieldSymbol f, LayoutDescriptor previous) {
-        IEnumerable<string> InPlace(Ty to, Ty from, string target, string read, int depth) {
-            if (Same(from, to)) yield break;
+        // Of what nothing derives. An array that is shorter now has nothing derived, whatever it holds.
+        IEnumerable<string> InPlace(Ty to, Ty from, string target, string read, int depth, bool all = false) {
+            if (Same(from, to) && (!all || !to.InPlace)) {
+                if (all) yield return $"{target} = {read}";
+                yield break;
+            }
             if ((from, to) is (Ty.Enum { Optional: true } there, Ty.Enum { Optional: true } here)) {
                 var held = Told(there.Some.Of!, here.Some.Of!) ? $"if let held = {read} {{ {InPlace(here.Some.Of!, there.Some.Of!, target, "held", depth).Single()} }}"
                     : $"if let was = {read} {{ {target} = {Carry(there.Some.Of!, here.Some.Of!, "was")} }}";
@@ -194,12 +198,12 @@ public sealed partial class Checker {
             }
             if (to is Ty.Array a && from is Ty.Array b) {
                 var i = depth == 0 ? "i" : $"i{depth}";
-                foreach (var line in InPlace(a.Element, b.Element, $"{target}[{i}]", $"{read}[{i}]", depth + 1))
+                foreach (var line in InPlace(a.Element, b.Element, $"{target}[{i}]", $"{read}[{i}]", depth + 1, all || a.Count < b.Count))
                     yield return $"for {i} in 0..{Math.Min(a.Count, b.Count)} {{ {line} }}";
             } else if (to is Ty.Record r && from is Ty.Record old && (r.InPlace || depth > 0 && old.Members.Any(o => r.Members.Any(m => (m.Name == o.Name || m.Was.Contains(o.Name)) && Told(o.Type, m.Type))))) {
                 foreach (var m in r.Members) {
                     if (old.Members.FirstOrDefault(o => o.Name == m.Name || m.Was.Contains(o.Name)) is { } o)
-                        foreach (var line in Same(o.Type, m.Type) && !r.InPlace ? [$"{target}.{m.Name} = {read}.{o.Name}"] : InPlace(m.Type, o.Type, $"{target}.{m.Name}", $"{read}.{o.Name}", depth)) yield return line;
+                        foreach (var line in Same(o.Type, m.Type) && !r.InPlace ? [$"{target}.{m.Name} = {read}.{o.Name}"] : InPlace(m.Type, o.Type, $"{target}.{m.Name}", $"{read}.{o.Name}", depth, all)) yield return line;
                 }
             } else if (!to.InPlace) {
                 yield return $"{target} = {Carry(from, to, read)}";

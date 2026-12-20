@@ -57,6 +57,9 @@ public sealed class Session(Shelf? shelf = null) {
     public IReadOnlyDictionary<string, WorldProduct> Running => running;
     public void Accept(WorldProduct world) => running[world.World] = world;
 
+    /// <summary>Whether a world's switch cuts what is smaller now and says so, as where authors play their own. A release refuses such a plan.</summary>
+    public bool Cuts { get; init; }
+
     /// <summary>Check a draft without requiring a previous layout for an authored migrate.</summary>
     public Compiled Check(IReadOnlyList<Source> sources) => Compile(sources, false, null, true);
 
@@ -192,7 +195,7 @@ public sealed class Session(Shelf? shelf = null) {
             var world = stages.Run("check", () => WorldChecker.Check(syntax, d, faces, worlds));
             if (compose && !errors.Any && !d.Any) {
                 var old = running.TryGetValue(name, out var r) ? new[] { r } : [];
-                if (stages.Run("compose", () => Composer.Compose(world, products, old, d)) is { } plan) {
+                if (stages.Run("compose", () => Composer.Compose(world, products, old, d, Cuts)) is { } plan) {
                     planned.Add(plan);
                 }
             }

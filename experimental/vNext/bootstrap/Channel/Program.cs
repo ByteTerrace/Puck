@@ -240,7 +240,10 @@ public static class Program {
         if (stubs.Any(s => s.Item1 == "win") && unsigned == signing is not null) {
             return Fail("a release with a Windows stub says one of signing=<signing settings>, to sign it, and unsigned, for a channel no player uses", 2);
         }
-        var plans = nodes.Concat(worlds).Select(p => Plan.Decode(p.Item2));
+        var plans = nodes.Concat(worlds).Select(p => Plan.Decode(p.Item2)).ToList();
+        if (plans.FirstOrDefault(p => p.Migrations.Any(m => MigrationOp.Cuts(m.Program))) is { } cuts) {
+            return Fail($"the plan of '{cuts.Family}' cuts or holds what a state has too much of, as 'puckc run' makes it for an author alone; compose the world for its players", 1);
+        }
         var objects = Closure.Of(plans, Product).Select(Product).ToList();
         await using var client = new ChannelClient(host, port);
         var m = await new Publisher(client, channel, certificate, Secret(secretFile)).PublishAsync(async parent => {

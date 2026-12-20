@@ -7,7 +7,8 @@ namespace Puck.Compiler;
 /// <summary>The command line: <c>puckc run | check | convert | format | ask | rename | change | move | reference | build | compose | serve | link</c>.</summary>
 public static class Program {
     const string Usage = """
-        puckc run <path>... [--fresh] [--ticks n] play one world, watching edits, or print its state after n headless ticks
+        puckc run <path>... [--fresh] [--ticks n] play one world, watching edits, or print its state after n headless ticks. It speaks of the frames
+                  [--frames]                      where they come badly, and with --frames every 300 of them
         puckc check <path>... [--fix] [--json]    check the sources, run examples and try each every. --fix applies only edits that preserve meaning
         puckc convert <path>...                   write each old form of the language in the sources as it is now
         puckc format <path>... [--check]          write the sources in their one form, or name those that are not in it
@@ -44,10 +45,11 @@ public static class Program {
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
         ulong ticks = 0;
-        var fresh = false;
+        var (fresh, frames) = (false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--fresh" when args[0] == "run": fresh = true; break;
+                case "--frames" when args[0] == "run": frames = true; break;
                 case "--ticks" when args[0] == "run":
                     if (++i >= args.Length || !ulong.TryParse(args[i], out ticks) || ticks == 0) {
                         Console.Error.WriteLine("puckc: --ticks needs a positive whole number");
@@ -98,7 +100,7 @@ public static class Program {
         if (args[0] != "format") Ahead.Start();
         var shelf = Shelf.Of(output);
         try {
-            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, ticks, shelf);
+            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, ticks, frames, shelf);
             if (args[0] == "ask") {
                 return Report(ReferencePages.Ask(programs, asked[0], Console.WriteLine), false);
             }

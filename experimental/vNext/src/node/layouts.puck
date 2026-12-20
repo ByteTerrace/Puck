@@ -458,8 +458,9 @@ fn is_name(v: &Layout, one: &Type, value: [u8]) -> bool {
 
 fn signed_number(kind: u32) -> bool { return kind & 1 != 0 or kind == 10 }
 
-// Compare from the highest byte, flipping the sign bit for signed numbers.
-fn ordered(a: [u8], b: [u8], signed: bool) -> bool {
+/// Whether one number lies no higher than another of as many bytes.
+export fn ordered(a: [u8], b: [u8], signed: bool) -> bool {
+  // From the highest byte, with the sign bit flipped where there is a sign.
   for i in 0..length(a) bound 16 {
     let j = wrap(length(a) - 1 - i)
     let sign: u8 = if signed and i == 0 then 128 else 0

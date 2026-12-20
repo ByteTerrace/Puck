@@ -20,8 +20,9 @@ public static class Composer {
     /// Composes a world, or reports why not. <paramref name="predecessors"/> are the plans it may be switched from; the
     /// running one is enough.
     /// </summary>
-    public static WorldProduct? Compose(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<WorldProduct> predecessors, Diagnostics diagnostics) {
-        var made = Make(world, modules, predecessors, diagnostics);
+    /// <param name="cuts">Whether a switch cuts what is smaller now, as where authors play their own world.</param>
+    public static WorldProduct? Compose(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<WorldProduct> predecessors, Diagnostics diagnostics, bool cuts = false) {
+        var made = Make(world, modules, predecessors, diagnostics, cuts);
         if (made is null) return null;
         var plan = made.Plan;
         plan.Validate();
@@ -53,7 +54,7 @@ public static class Composer {
         return (new LayoutDescriptor(LayoutRule.State, new StructType(fields.ToArray())), seats, ports);
     }
 
-    static WorldProduct? Make(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<WorldProduct> predecessors, Diagnostics diagnostics) {
+    static WorldProduct? Make(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<WorldProduct> predecessors, Diagnostics diagnostics, bool cuts) {
         var layouts = new Dictionary<Digest, LayoutDescriptor>();
         var bytes = new Dictionary<Digest, byte[]>();
         Digest Keep(LayoutDescriptor d) {
@@ -199,7 +200,7 @@ public static class Composer {
                 return null;
             }
             try {
-                var derived = Derive.Program(old.Plan, plan, d => all[d]);
+                var derived = Derive.Program(old.Plan, plan, d => all[d], cuts);
                 migrations.Add(new MigrationEntry(old.Plan.ArenaDigest, derived.Program));
                 dropped.AddRange(derived.Dropped.Except(dropped));
             } catch (Refusal r) when (r.Code is "LAY07" or "LAY08") {
