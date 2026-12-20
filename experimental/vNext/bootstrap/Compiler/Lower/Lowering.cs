@@ -630,8 +630,8 @@ public sealed partial class Lowering {
                     return [End(f, t0, c.Op, mode: c.ResultMode)];
                 case Apply { Op: UnaryOp.Sqrt, A.Exact: { } f } a:
                     return [End(f, a.Type.Held!, root: true)];
-                case Operate { Op: Arith.Div, A.Exact: { } f, Exact: null } o:
-                    return [End(f, o.Type.Held!, divisor: o.B)];
+                case Operate { Op: Arith.Div, Exact: null } o when o.A.Exact is not null || o.B.Exact?.WholeLeaf is not null:
+                    return [End(Formula.Of(o.A), o.Type.Held!, divisor: o.B)];
                 case Literal { Type.IsUnknown: true }:
                     throw new InvalidOperationException("the checker passed a value that it gave no type");
                 case Literal l when l.Type == Ty.Ptr:

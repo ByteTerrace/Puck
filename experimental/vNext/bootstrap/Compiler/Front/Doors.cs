@@ -10,7 +10,7 @@ namespace Puck.Compiler;
 /// </summary>
 public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyCollection<string> modules, IReadOnlyDictionary<string, ModuleProduct>? below = null) {
     // No name in a source is one of these.
-    const string Whole = "*", Itself = "", Exists = "?", Body = "()";
+    const string Whole = "*", Itself = "", Exists = "?", Body = "()", Begin = "begin";
     static readonly Digest Yes = Bodies.Hash(Exists);
 
     readonly OrderedDictionary<(string Module, string Name), Digest> asked = [];
@@ -25,6 +25,7 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
 
     static Digest Answer(string module, string name, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyCollection<string> modules, IReadOnlyDictionary<string, ModuleProduct>? below) =>
         name == Exists ? modules.Contains(module) ? Yes : Digest.Zero
+        : name == Begin ? below?.GetValueOrDefault(module) is { } p ? Bodies.Hash($"{p.State.Hash} {p.Interface.Hash} {p.Bodies.GetValueOrDefault(Begin)}") : Digest.Zero
         : name.EndsWith(Body, StringComparison.Ordinal) ? Called(module, name[..^Body.Length], imports, below)
         : !imports.TryGetValue(module, out var face) ? Digest.Zero : name == Whole ? face.Hash : face.HashOf(name);
 
@@ -66,6 +67,15 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
             Ask(module, name + Body);
         }
         return calls.All(c => Code(c.Module) is not null) ? Bodies.Linked(own, [function], Code) : null;
+    }
+
+    /// <summary>What a world begins an instance from: its layout with the defaults, its inputs in their order, and its begin, if it has one.</summary>
+    public readonly record struct Start(LayoutDescriptor State, IReadOnlyList<(string Name, Ty Type)> Inputs, FunctionSymbol? Begin);
+
+    /// <summary>The same of another module, for an example; null where it has no code here (<see cref="Runs(string, string)"/>).</summary>
+    public Start? Begins(string module) {
+        Ask(module, Begin);
+        return below?.GetValueOrDefault(module) is { Travels: true } p ? new(p.State, p.Interface.Inputs, p.Symbol?.Begin) : null;
     }
 
     /// <summary>Whether a module keeps its functions behind its interface: for a refusal.</summary>

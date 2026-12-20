@@ -17,7 +17,7 @@ fn mark(grid: &[[u8; 16]; 16], pos: fixed64x2) {
 tick {
   for i in 0..8 {
     if fish[i].speed.x == 0 {
-      let n = fixed64(i) + fixed64(next(sea) >> 16) / 65536
+      let n = i + fixed64(next(sea) >> 16) / 65536
       fish[i].speed = (0.013 + n * 0.002, 0.021 - n * 0.001)
     }
     fish[i].pos = fish[i].pos + fish[i].speed

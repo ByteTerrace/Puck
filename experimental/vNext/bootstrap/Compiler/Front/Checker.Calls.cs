@@ -76,6 +76,9 @@ public sealed partial class Checker {
         if (BuiltIns.ContainsKey(name)) {
             return BuiltIn(s, name, want);
         }
+        if (name is "tick" or "begin") {
+            return showing ? Played(s, name) : Bad("N001", callee.Span, $"a world runs each module's {name}, and besides it only an example does", Stand(s.Span, "0"));
+        }
         if (declared.TryGetValue(name, out var other) && other.What == "a function") {
             return UnknownValue;  // its head was refused, and that is told there
         }
@@ -524,7 +527,8 @@ public sealed partial class Checker {
         // The input stands for the state that the function takes first.
         var asks = !module.Raw && export.Parameters.FirstOrDefault() == new Ty.Owner(from);
         if (asks != (own is not null)) {
-            return Bad("T036", callee.Span, asks ? $"'{from}.{name}' is asked of an instance; take it as an input, 'input {from.ToLowerInvariant()}: {from}', and write {from.ToLowerInvariant()}.{name}(...)"
+            return Bad("T036", callee.Span, asks && showing ? $"'{from}.{name}' is asked of a state: let {from.ToLowerInvariant()} = stack({from}.State), and then {from.ToLowerInvariant()}.{name}(...)"
+                : asks ? $"'{from}.{name}' is asked of an instance; take it as an input, 'input {from.ToLowerInvariant()}: {from}', and write {from.ToLowerInvariant()}.{name}(...)"
                 : $"'{name}' takes no state of '{from}'; call it as {from}.{name}(...)", asks ? Stand(s.Span, Zero(export.Result)) : Replace(callee.Nodes[0].Span, from));
         }
         var types = export.Parameters.Skip(asks ? 1 : 0).ToList();
@@ -809,7 +813,7 @@ public sealed partial class Checker {
                 var op = name switch { "exchange" => AtomicOp.Exchange, "add" => AtomicOp.Add, _ => AtomicOp.SwapIf };
                 return new AtomicUpdate(type, op, operands[0], op == AtomicOp.SwapIf ? operands[1] : null, operands[^1]);
             }
-            case "stack" when first is { Kind: SyntaxKind.Name, Text: "State" } && !module.Declarations.ContainsKey("State"): return Beginning(s, first);
+            case "stack" when StateOf(first) is { } of: return Beginning(s, first, of);
             case "stack" when Buffered(s, first) is { } buffer: return buffer;
             case "stack": {
                 var bytes = Whole(first, "a buffer's size");
@@ -1015,6 +1019,7 @@ public sealed partial class Checker {
         }
         Expr Edge(Syntax e) {
             var edge = Bind(e, Flexible(e) ? new Ty.Plain(t.Element) : want);
+            if (t.IsFixed) edge = Numbered(value, edge, x.Span, e.Span).B;
             if (edge.Type.Pir != t.Element || !t.IsVector) return Coerce(edge, value.Type, e.Span);
             return t.IsFixed ? edge : Once(edge, one => Vector(new Ty.Plain(t), [.. Enumerable.Repeat(one, t.Lanes)]) with { Range = edge.Range });
         }
@@ -1058,8 +1063,9 @@ public sealed partial class Checker {
     /// <summary>The least or the greatest of several, one after the other; what has a type by itself gives it to the bare numbers.</summary>
     Expr Least(Syntax s, Arith op, Seq<Syntax> of, Ty? want) {
         want = Shared(want, of);
-        var typed = of.FirstOrDefault(x => !Flexible(x) && !Open(x));
-        var type = typed.Tree is null ? want ?? Alone([.. of]) : Own(typed) is { } own ? ElementOf(own) : want;
+        var typed = of.Where(x => !Flexible(x) && !Open(x)).Select(Own).OfType<Ty>().ToList();
+        // Beside a fixed number a whole one is a number too.
+        var type = of.All(x => Flexible(x) || Open(x)) ? want ?? Alone([.. of]) : (typed.FirstOrDefault(t => t.Pir is { IsFixed: true }) ?? typed.FirstOrDefault()) is { } own ? ElementOf(own) : want;
         var values = of.Select(x => Bind(x, Flexible(x) || Open(x) ? type : want)).ToList();
         var least = values[0];
         for (var i = 1; i < values.Count && !least.Type.IsUnknown; i++) {
@@ -1075,6 +1081,9 @@ public sealed partial class Checker {
         if (a.Type.Pir is not { IsNumeric: true } ta) {
             return Bad("T006", l.Span, $"{(op == Arith.Min ? "min" : "max")} takes numbers, and this is {a.Type}", Stand(s.Span, l.Text));
         }
+        (a, b) = Numbered(a, b, l.Span, r.Span);
+        if (a.Type.IsUnknown || b.Type.IsUnknown) return UnknownValue;
+        ta = a.Type.Pir!;
         if (a.Type != b.Type && !(b.Type.Pir is { } tb && tb.Element == ta.Element && (tb.IsVector != ta.IsVector))) {
             return Mismatch(a.Type, b.Type, l, r);
         }

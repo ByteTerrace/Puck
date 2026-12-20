@@ -92,9 +92,9 @@ A type suffix (`0.1fixed64`) leaves the literal exact. A conversion
 or destination (including a parameter or result) supplies the type.
 It propagates through `+ - *`, `min`, `max`, `clamp`, `if` arms and vector
 lanes within the expression. In a product expected to give `fixed64`,
-a literal paired with `unit64` takes `fixed64`, so `0.5 * u` beside a
-`fixed64` is one, as in `q > 0.5 * u`. Without context,
-whole numbers default to `i32`. Decimals and vectors need a type.
+a literal or a whole number paired with `unit64` takes `fixed64`, so `0.5 * u` beside a
+`fixed64` is one, as in `q > 0.5 * u`. So is a decimal beside a whole number, as in `n * 0.5`.
+Without context, whole numbers default to `i32`. Decimals and vectors need a type.
 
 ### Ranges
 
@@ -115,8 +115,9 @@ Writable views and references require identical bounds. Atomics, `load` and
 Bind a memory read to narrow it further. Prove the inputs to fixed `sqrt`
 nonnegative, divisors nonzero, shifts valid and integer results in range.
 A comparison, an index and an end of a slice work whole numbers out as they are, in up to
-128 bits: `gold + price > 100` and `v[i - 1]` need no proof that the sum fits its type.
-Only what takes a number has to hold it. A shader has no wider numbers and proves each sum.
+128 bits and whatever their types: `gold + price > 100`, `v[i - 1]` and, with a `u32`,
+`if i < length(v)` need no proof that a sum fits and no conversion. Only what takes a number
+has to hold it. A shader has no wider numbers and proves each sum.
 `wrap` covers its expression, `sat` one integer operation. At the signed
 minimum, `sat(-x)` and `sat(abs(x))` give the maximum and `wrap` the minimum. Only `unit64`
 also accepts wrapping fixed sums and differences.
@@ -447,8 +448,8 @@ can pass to an unsized view. `length(v)` counts elements as `u64`.
 `size(v)` counts bytes, at most 2³² − 1.
 
 Slice a table or array with `v[..]`, `v[a..b]`, `v[a..=b]` or `v[a..]`.
-Write zero for a prefix. Indices and ends are nonnegative integers up
-to 64 bits. A slice reads unless a writable view is requested.
+Write zero for a prefix. Indices and ends are whole numbers, proved
+or checked not to be below zero. A slice reads unless a writable view is requested.
 `&v[..]` requests writing explicitly. `&v[i]` refers to a struct element.
 Overlapping views observe writes in statement order.
 
@@ -484,7 +485,7 @@ conditions and operands behind `and`, `or` or `then` require proof.
 
 In addition to [ranges](#ranges), the checker tracks `a + k <= b` between
 names of whole numbers, including lengths of named views. A conversion that
-keeps the value keeps the name: `if u64(i) < length(v)` proves `v[i]`. Bind memory
+keeps the value keeps the name: `if i < length(v)` proves `v[i]`. Bind memory
 reads, products, calls and lanes before comparing them.
 
 - Comparisons establish both branches. After `let x = y + k`, `x` is
@@ -532,14 +533,19 @@ exported struct, enum or state. Elsewhere it is a remark, which `--fix` mends.
 Backtick names must resolve locally, in an import or in the language.
 Use backticks for names containing underscores. Capitals are exempt.
 
-After a function put its `every`, then its `example`, if present.
-Each runs alone. Write one condition, assignment, void call or `let`
+After a function, `begin` or `tick` put its `every`, then its `example`, if present.
+Each runs alone. Write one condition, assignment, void call, `let` or `for`
 per line. Continue inside brackets or before `and` or `or`.
 On failure, `else { return }` fails the example and
 `else { return x == 0 }` tests the condition instead.
 In both, `let own = stack(State)` makes a state of this module as a world begins it:
 its defaults, seeded streams, and what `begin` does with every input at rest.
-A `begin` that reads an owner does not run. Pass it on as `&own`.
+`let keys = stack(Keys.State)` does the same for an owner. Then
+`tick(own = &own, keys = &keys, pad = Pads.Stick(dir = (1, 0), buttons = 0))` runs this
+module’s own tick once. An input that is left out is at rest; an owner that the tick
+reads must be given. A `begin` that reads an owner waits for `begin(own = &own, keys = &keys)`,
+and a remark (`X005`) says where it did not run. An example that calls `begin` runs it only there.
+Other modules’ ticks need a world.
 Calls may reach concrete modules in the same sources, excluding
 host, foreign code, cells, interface bindings and optional CPU instructions.
 

@@ -454,6 +454,9 @@ public sealed partial class Checker {
         _ => Bare.Typed,
     };
 
+    /// <summary>Whether a decimal stands among bare numbers: a vector of whole ones has none.</summary>
+    static bool Divided(Syntax s) => s.Kind == SyntaxKind.Number ? Numbers(s) == Bare.Fraction : Numbers(s) == Bare.Fraction && s.Nodes.Any(Divided);
+
     static bool Flexible(Syntax s) => Numbers(s) != Bare.Typed;
 
     /// <summary>The parts of an expression that have one number type with it, or null where it has none but its own.</summary>
@@ -465,9 +468,13 @@ public sealed partial class Checker {
         _ => null,
     };
 
-    /// <summary>Whether a bare number multiplies what has a type: then the product of it and a unit64 is a fixed64 where one is wanted.</summary>
-    static bool Scales(Syntax s) => Alike(s)?.ToList() is { } parts
-        && (s is { Kind: SyntaxKind.Binary, Operator.Kind: TokenKind.Star } && parts.Any(Flexible) && !parts.All(Flexible) || parts.Any(Scales));
+    /// <summary>Whether a bare or a whole number multiplies what has another type: then the product of it and a unit64 is a fixed64 where one is wanted.</summary>
+    bool Scales(Syntax s) => Alike(s)?.ToList() is { } parts
+        && (s is { Kind: SyntaxKind.Binary, Operator.Kind: TokenKind.Star } && !parts.All(Flexible) && parts.Any(p => Flexible(p) || Counts(p)) || parts.Any(Scales));
+
+    /// <summary>Whether an expression is a whole number by its names.</summary>
+    bool Counts(Syntax s) => s.Kind == SyntaxKind.Name ? (Find(s.Text)?.Type ?? Own(s))?.Pir is { IsInt: true }
+        : Alike(s)?.ToList() is { } parts ? parts.Any(Counts) && parts.All(p => Flexible(p) || Counts(p)) : !Flexible(s) && Own(s)?.Pir is { IsInt: true };
 
     /// <summary>Whether something in an expression is a fixed64, which makes all of it one.</summary>
     bool HoldsFixed64(Syntax s) {
@@ -1034,9 +1041,9 @@ public sealed partial class Checker {
         if (!at.Range.Within(new Range(0, last))) {
             var text = s.Nodes[1].Text;
             return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{s.Nodes[0].Text}' has elements 0 to {last}",
-                Stand(s.Nodes[1].Span, at is Beyond ? "0" : t.IsSigned ? $"clamp({text}, 0, {last})" : $"min({text}, {last})"));
+                Stand(s.Nodes[1].Span, at.Type.Pir!.Width > 32 || s.Nodes[1].Kind == SyntaxKind.Binary ? "0" : t.IsSigned ? $"clamp({text}, 0, {last})" : $"min({text}, {last})"));
         }
-        return at is Beyond ? In(at, Ty.U64) : at;
+        return t.Width > 64 ? In(at, Ty.U64) : at;
     }
 
     /// <summary>A place in memory that a name or a struct over an address begins, for what takes the place and not its value.</summary>
@@ -1186,6 +1193,7 @@ public sealed partial class Checker {
         var product = operation == Arith.Mul;
         Ty Hint(Ty t) => product && t.Pir?.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? Ty.Fixed64 : ElementOf(t);
         var (left, right) = (Numbers(l), Numbers(r));
+        var wanted = want;
         if (!product) want = Shared(want, l, r);
         if (Lengthy(l) != Lengthy(r) && left == Bare.Typed && right == Bare.Typed) {
             var (said, name) = Lengthy(r) ? (l, r) : (r, l);
@@ -1202,6 +1210,9 @@ public sealed partial class Checker {
         Expr Factor(Syntax s, Ty hint, Syntax? other = null) {
             // A whole coefficient need not fit the unit interval. It is never stored by itself.
             while (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) s = s.Nodes[0];
+            // Beside a whole number 0.5 is none, but a fixed one.
+            if (hint.Pir is { IsInt: true } && Divided(s) && where != Where.Shader && !InFloats && (wanted is null || wanted.Pir is { IsFixed: true }))
+                hint = wanted is null ? Ty.Fixed64 : ElementOf(wanted);
             if (operation is Arith.Mul or Arith.Div && hint.Pir?.Kind == Kind.Unit64 && s.Kind == SyntaxKind.Number
                 && s.Text.Length <= 38 && BigInteger.TryParse(s.Text, out var n) && n >= 2)
                 return Constant(Ty.Unit64, long.MaxValue) with { Exact = Formula.Number(n, 1) };
@@ -1234,7 +1245,7 @@ public sealed partial class Checker {
         var (l, r) = (s.Nodes[0], s.Nodes[^1]);
         if (ArithOf(op.Kind) is { } arith && !(s.Has("and") || s.Has("or")) && !Doubled(s)) {
             var (a, b) = Pair(l, r, want, arith);
-            return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode, asItIs.Contains(s));
+            return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode, asItIs.Contains(s), arith == Arith.Mul ? want : null);
         }
         if (CompareOf(op.Kind) is { } cmp) {
             if (where == Where.Shader && (IsNone(l) || IsNone(r)) && cmp is (Cmp.Eq or Cmp.Ne) && Unwrapped(() => Bind(IsNone(l) ? r : l, null)) is Sampled { Place.Type: Ty.Enum { Optional: true } } asked) {
@@ -1276,15 +1287,18 @@ public sealed partial class Checker {
         return s;
     }
 
-    /// <summary>The least type of 64 or 128 bits that holds all of these, or null.</summary>
-    static Ty? Wider(params ReadOnlySpan<Range> all) {
+    /// <summary>The least type of 64 or 128 bits that holds all of these, or null. What has a sign keeps it where it can.</summary>
+    static Ty? Wider(bool signed, params ReadOnlySpan<Range> all) {
         var whole = all[0];
         foreach (var r in all) whole = whole.Join(r);
-        return new[] { Ty.U64, Ty.I64, Ty.U128, Ty.I128 }.FirstOrDefault(t => whole.Within(Range.Of(t.Pir!)));
+        return (signed ? new[] { Ty.I64, Ty.U64, Ty.I128, Ty.U128 } : [Ty.U64, Ty.I64, Ty.U128, Ty.I128]).FirstOrDefault(t => whole.Within(Range.Of(t.Pir!)));
     }
 
-    /// <summary>A whole number in a wider type, which holds it.</summary>
-    static Expr In(Expr e, Ty type) => e is Beyond b ? In(b.Wide with { Range = e.Range }, type) : e.Type == type ? e : e is Literal ? Constant(type, e.Range.Low)
+    /// <summary>The type that two whole numbers meet in: one of theirs where it holds both, else a wider one, or null.</summary>
+    static Ty? Meeting(Expr a, Expr b) => a.Type == b.Type || b.Range.Within(Range.Of(a.Type.Pir!)) ? a.Type : a.Range.Within(Range.Of(b.Type.Pir!)) ? b.Type : Wider(a.Type.Pir!.Kind.IsSigned && b.Type.Pir!.Kind.IsSigned, a.Range, b.Range);
+
+    /// <summary>A whole number in a type that holds it.</summary>
+    static Expr In(Expr e, Ty type) => e.Type == type ? e : e is Literal ? Constant(type, e.Range.Low)
         : new Cast(type, e.Type.Pir!.Kind.IsSigned && !type.Pir!.Kind.IsSigned || e.Type.Pir.Width >= type.Pir!.Width ? ConvertOp.Wrap : ConvertOp.Convert, e) { Range = e.Range };
 
     /// <summary>A doubled <c>&amp;&amp;</c> or <c>||</c>, already reported: it meant the word.</summary>
@@ -1297,6 +1311,17 @@ public sealed partial class Checker {
         if (Lies(a) && cmp is (Cmp.Eq or Cmp.Ne)) {
             return Alike(cmp == Cmp.Eq, a, b, s);
         }
+        if (a.Type is Ty.Plain { IsWhole: true } && b.Type is Ty.Plain { IsWhole: true } && a.Type != b.Type) {
+            if (Meeting(a, b) is not { } both) {
+                return Bad("R001", s.Span, $"these lie from {BigInteger.Min(a.Range.Low, b.Range.Low)} to {BigInteger.Max(a.Range.High, b.Range.High)}, and 128 bits hold no such range; prove it smaller, or write wrap(...) or sat(...)", Stand(s.Span, "false"));
+            }
+            if (both != a.Type && both != b.Type) {
+                Outside(s.Span, "number that is wide enough for both of these", Stand(s.Span, "false"));
+            }
+            (a, b) = (In(a, both), In(b, both));
+        }
+        (a, b) = Numbered(a, b, l.Span, r.Span);
+        if (a.Type.IsUnknown || b.Type.IsUnknown) return UnknownValue;
         if (a.Type != b.Type) {
             return Mismatch(a.Type, b.Type, l, r);
         }
@@ -1337,12 +1362,6 @@ public sealed partial class Checker {
             if (where == Where.Constant && a is Literal && b is Literal)
                 return CompareNumbers(x1.At(step).Low, y1.At(step).Low);
             if (a.Exact is not null || b.Exact is not null) return new Comparison(cmp, a, b);
-        }
-        if (a is Beyond || b is Beyond) {
-            if (Wider(a.Range, b.Range) is not { } wide) {
-                return Bad("R001", s.Span, $"these lie from {BigInteger.Min(a.Range.Low, b.Range.Low)} to {BigInteger.Max(a.Range.High, b.Range.High)}, and 128 bits hold no such range; prove it smaller, or write wrap(...) or sat(...)", Stand(s.Span, "false"));
-            }
-            (a, b, t) = (In(a, wide), In(b, wide), wide.Pir!);
         }
         if (!showing && a is Literal x && b is Literal y && !t.IsFloat) {
             return CompareNumbers(Literals.Value(t, x.Lanes[0]), Literals.Value(t, y.Lanes[0]));
@@ -1433,7 +1452,7 @@ public sealed partial class Checker {
         };
     }
 
-    Expr Arithmetic(Arith op, Expr a, Expr b, Span left, Span right, Span all, Mode mode, bool asItIs = false) {
+    Expr Arithmetic(Arith op, Expr a, Expr b, Span left, Span right, Span all, Mode mode, bool asItIs = false, Ty? want = null) {
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
@@ -1463,6 +1482,16 @@ public sealed partial class Checker {
                 return Bad("T005", span, "widen a fixed32 before arithmetic, so the sum is kept in full", Replace(span, $"fixed64({Text(span)})"));
             }
         }
+        if (asItIs && a.Type is Ty.Plain { IsWhole: true } && b.Type is Ty.Plain { IsWhole: true }) {
+            if (Meeting(a, b) is not { } both) {
+                return TooWide(a, b, Range.Arith(op, a.Range, b.Range), all);
+            }
+            (a, b) = (In(a, both), In(b, both));
+        }
+        if (op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div) {
+            (a, b) = Numbered(a, b, left, right, want);
+            if (a.Type.IsUnknown || b.Type.IsUnknown) return UnknownValue;
+        }
         var (ta, tb) = (a.Type.Pir!, b.Type.Pir!);
         if ((ta.Element != tb.Element && !(op == Arith.Mul && Types.Mixed(ta, tb))) || (ta.IsVector && tb.IsVector && ta.Lanes != tb.Lanes)) {
             var other = ta.Element != tb.Element ? (A: new Ty.Plain(tb.Element with { Lanes = ta.Lanes }), B: new Ty.Plain(ta.Element with { Lanes = tb.Lanes })) : (A: b.Type, B: a.Type);
@@ -1489,6 +1518,8 @@ public sealed partial class Checker {
             : IntegerArithmetic(op, type, a, b, left, right, all, mode, asItIs);
     }
 
+    Expr TooWide(Expr a, Expr b, Range exact, Span all) => Bad("R001", all, $"this lies from {exact.Low} to {exact.High}, made of what lies from {BigInteger.Min(a.Range.Low, b.Range.Low)} to {BigInteger.Max(a.Range.High, b.Range.High)}, and no 128 bits hold all that; prove it smaller, or write wrap(...) or sat(...)", Stand(all, "0"));
+
     static string Nonzero(PType t) => "(" + string.Join(", ", Enumerable.Repeat("1", t.Lanes)) + ")";
 
     Expr IntegerArithmetic(Arith op, Ty.Plain type, Expr a, Expr b, Span left, Span right, Span all, Mode mode, bool asItIs = false) {
@@ -1500,7 +1531,7 @@ public sealed partial class Checker {
         }
         asItIs &= !wrapping && !type.Type.IsVector && mode == Mode.Proved;
         var flips = op is Arith.Div or Arith.Rem && t.IsSigned && a.Range.Low == full.Low && b.Range.Low <= -1 && b.Range.High >= -1;
-        if (flips && !(asItIs && Wider(a.Range, b.Range, Range.Exactly(-full.Low)) is not null)) {
+        if (flips && !(asItIs && Wider(true, a.Range, b.Range, Range.Exactly(-full.Low)) is not null)) {
             return Bad("R003", left, $"{t}'s least value over -1 has no {t} answer, and neither is ruled out", Stand(left, $"max({Text(left)}, {full.Low + 1})"));
         }
         var exact = Range.Arith(op, a.Range, b.Range);
@@ -1510,16 +1541,16 @@ public sealed partial class Checker {
             if (exact is { Low.Sign: 0, High.Sign: > 0 } && Proves(b, 1, a)) exact = exact with { Low = 1 };
         }
         if (asItIs && op == Arith.And && a.Range.Low < 0 && b.Range.Low < 0) {
-            exact = Range.Of((Wider(a.Range, b.Range) ?? Ty.I128).Pir!);
+            exact = Range.Of((Wider(true, a.Range, b.Range) ?? Ty.I128).Pir!);
         }
-        if (asItIs && (flips || a is Beyond || b is Beyond || !exact.Within(full))) {
-            if (Wider(a.Range, b.Range, flips ? exact.Join(Range.Exactly(-full.Low)) : exact) is not { } wide) {
-                return Bad("R001", all, $"this lies from {exact.Low} to {exact.High}, made of what lies from {BigInteger.Min(a.Range.Low, b.Range.Low)} to {BigInteger.Max(a.Range.High, b.Range.High)}, and no 128 bits hold all that; prove it smaller, or write wrap(...) or sat(...)", Stand(all, "0"));
+        if (asItIs && (flips || !exact.Within(full))) {
+            if (Wider(t.IsSigned, a.Range, b.Range, flips ? exact.Join(Range.Exactly(-full.Low)) : exact) is not { } wide) {
+                return TooWide(a, b, exact, all);
             }
             Outside(all, "whole number past its type", Stand(all, $"wrap({Text(all)})"));
             var (p, q) = (In(a, wide), In(b, wide));
             var made = p is Literal && q is Literal ? IntegerArithmetic(op, (Ty.Plain)wide, p, q, left, right, all, mode) : new Operate(wide, op, Mode.Proved, p, q) { Range = exact };
-            return exact.Within(full) ? In(made, type) : new Beyond(type, made) { Range = made.Range };
+            return exact.Within(full) ? In(made, type) : made;
         }
         var checkedOp = op is Arith.Add or Arith.Sub or Arith.Mul;
         if (checkedOp && mode == Mode.Proved) {
