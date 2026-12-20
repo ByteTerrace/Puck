@@ -399,6 +399,17 @@ public sealed partial class Checker {
             Declaration(i);
         }
         foreach (var name in module.Declarations.Keys) {
+            if (LanesOfStruct(name, module.Declarations[name]) is { } laned) {
+                foreach (var k in laned.Counts) {
+                    if (Instance(name, module.Declarations[name], laned.Span, k) is Ty.Record one) {
+                        module.Structs[one.Name] = one;
+                    }
+                }
+                continue;
+            }
+            if (module.Declarations[name].Kind == SyntaxKind.Struct && module.Declarations[name].Child(SyntaxKind.Where) is not null) {
+                continue;  // The clause was refused.
+            }
             if (Own(name, default) is Ty.Record r) {
                 module.Structs[name] = r;
             }
@@ -577,6 +588,13 @@ public sealed partial class Checker {
         }
         if (!module.Declarations.TryGetValue(name, out var s)) {
             return null;
+        }
+        if (LanesOfStruct(name, s) is { } laned) {
+            var first = $"{name}({laned.Counts[0]})";
+            Error("T040", use, new($"`{name}` has a number of lanes") {
+                Help = $"Write `{first}`, or `{name}({laned.Span})` in a function over `{laned.Span}`.",
+            }, Stand(use, first));
+            return Ty.Unknown;
         }
         if (!making.Add(name)) {
             Error("N006", use, new($"Type `{name}` depends on its own definition") {
@@ -862,6 +880,20 @@ public sealed partial class Checker {
     /// <summary>Validates exported types, state, constants, and functions, requiring referenced types to be exported too.</summary>
     void Exports() {
         foreach (var (name, s) in module.Declarations.Where(d => d.Value.Exported)) {
+            if (LanesOfStruct(name, s) is { } laned) {
+                foreach (var k in laned.Counts) {
+                    if (Instance(name, s, laned.Span, k) is { IsUnknown: false } one) {
+                        var saved = chosen;
+                        chosen = new Chosen("", Kind.Fixed64, laned.Span, k);
+                        foreach (var m in s.All(SyntaxKind.Member).Where(m => m.Nodes.Count > 0)) {
+                            Rests(Stored(m.Nodes[0], field: true), m.Nodes[0].Span, $"member `{name}({k}).{NameOf(m, 0)}`");
+                        }
+                        chosen = saved;
+                        module.Types[$"{name}({k})"] = one.Homed(module.Name);
+                    }
+                }
+                continue;
+            }
             if (types.GetValueOrDefault(name) is not { IsUnknown: false } made) {
                 continue;
             }
@@ -1375,6 +1407,9 @@ public sealed partial class Checker {
             return Ty.Unknown;
         }
         var name = s.TextOf(n);
+        if (s.Token(TokenKind.OpenParen) is not null && s.Nodes is [_] && !Beside.Contains(name)) {
+            return LanedType(s, n, name);
+        }
         if (s.Token(TokenKind.OpenParen) is not null && s.Nodes is [var beside]) {
             return StandingBeside(name, Type(beside), s.Token(TokenKind.Name, 1) is { } more ? s.TextOf(more) : "", s.Span);
         }

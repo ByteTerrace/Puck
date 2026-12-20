@@ -136,6 +136,9 @@ public sealed partial class Checker {
                 Note = $"Only a world or an `example` block can run `{name}`.",
             }, Stand(s.Span, "0"));
         }
+        if (module.Declarations.TryGetValue(name, out var declaredStruct) && LanesOfStruct(name, declaredStruct) is { } laned) {
+            return LanedBuilt(s, name, declaredStruct, laned, want);
+        }
         if (TypeNoted(callee.Span, Own(name, callee.Span)) is { } type) {
             return type is Ty.Plain ? Bad("T001", callee.Span, new($"Unknown conversion `{name}`") {
                 Note = "Use a scalar element type name to convert every lane of a vector.",

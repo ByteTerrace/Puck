@@ -53,25 +53,29 @@ The numbered names go. The machine code of each version must be what the hand-wr
 
 ## A struct with lanes
 
-`Boxes` and `Springs` hold their vectors in a struct: `Box` and `Box3`, `Spring`, `Spring2` and `Spring3`. A struct may have a number of lanes, and
+`Boxes` and `Springs` hold their vectors in a struct: `Box(2)` and `Box(3)`, `Spring(1)` to `Spring(3)`. A struct may have a number of lanes, and
 nothing else open (the owner, 12-20, 09:36).
 
 ```puck
 export struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3
 
 state { room: Box(3) }
-export fn grown(of: Box(N), by: fixed64) -> Box(N) where N in 2..=3 {
+export fn grown(of: Box(N), by: fixed64xN) -> Box(N) where N in 2..=3 {
   return Box(least = of.least - by, greatest = of.greatest + by)
 }
 ```
 
-A layout says `Box(3)`, and each number of lanes is a struct of its own, so saves and edits work as with any other: from `Box(2)` to `Box(3)` a field
-changes its type. Written as a value, `Box(least = ...)` takes its lanes from its members. A struct for any type `T` stays out.
+Each number of lanes is a struct of its own, named `Box(3)` in interfaces, so saves and edits work as with any other: from `Box(2)` to `Box(3)` a
+field changes its type. A layout holds the members, not the name, so `Box` becoming `Box(2)` moved no layout. Written as a value, `Box(least = ...)`
+takes its lanes from its members or from the type expected. A struct for any type `T` stays out.
+
+`Boxes.crossed` stays two functions, `crossed` for `Box(2)` and `crossed3` for `Box(3)`: it narrows the span axis by axis, and nothing reads a lane
+by a counter.
 
 ## How it is built
 
 1. Built: `sum`, `all` and `any` for plain vectors, in ticks and shaders. `Boxes` and `Vectors` use them.
 2. Built: `TxN` in functions. `Vectors` has 9 functions.
-3. Structs with lanes. `Boxes` and `Springs` become one of each.
+3. Built: structs with lanes. `Boxes` has 10 functions and `Springs` one `follow`. `Chance` has one `hash2` and one `hash3` for one lane and four.
 
 The law on formulas draws `sum` beside the lanes written out, and `TxN` beside each number of lanes. Planted once: `sum` that rounds each product.

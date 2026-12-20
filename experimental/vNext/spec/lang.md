@@ -311,6 +311,11 @@ fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fraction, N in 1..=4 {
   theirs, so `(1, 2, 3)` has three lanes. The arguments must agree.
 - In the body `N` is a whole number without a type. `sum`, `all` and `any`
   take a single number there too, for `N` may be 1.
+- A struct may have lanes and nothing else open, as in
+  `struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3`.
+  Each number is a struct of its own, written `Box(3)`, or `Box(N)` in a
+  function over `N`. `Box(least = ...)` takes its lanes from its members
+  or from the type expected.
 - A shader overload may have lanes of its own, as in
   `fn unit(v: float32xN) -> float32xN? where N in 2..=4`. The function
   before it then lists its fixed-point types.
