@@ -364,12 +364,14 @@ sealed class Lowering {
         bodyEnd.Exit = new Jump(cont);
         var values = next.Take(carried.Count).ToList();
         var more = next.Count > carried.Count ? next[^1] : null;
-        // The u32 cap cuts a 2^32-iteration loop short by one even if its while condition still holds.
+        // Continue target: i + 1 < bound, and the loop's own condition. After 2^32 iterations i + 1 wraps to 0, and no
+        // 32-bit bound can express that count, so that loop tests i + 1 != 0.
         current = cont;
         var one = cfg.Constant(PType.U32, [1]);
-        var bound = cfg.Constant(PType.U32, [(ulong)Math.Min(l.Bound, uint.MaxValue)]);
+        var all = l.Bound > uint.MaxValue;
+        var bound = cfg.Constant(PType.U32, [all ? 0 : (ulong)l.Bound]);
         var i1 = Emit(PType.U32, Ops.IAdd, index.Result, one);
-        var inBound = Emit(PType.Bool, Ops.ULessThan, i1, bound);
+        var inBound = Emit(PType.Bool, all ? Ops.INotEqual : Ops.ULessThan, i1, bound);
         var go = more is null ? inBound : Emit(PType.Bool, Ops.LogicalAnd, inBound, more);
         cont.Exit = new Branch(go, header, merge);
         index.Incoming.Add((cfg.Constant(PType.U32, [0]), pre));

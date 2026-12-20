@@ -125,8 +125,8 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
             route = ChannelRoute.Of(request);
         } catch (Refusal r) {
             await Discard(c, length);
-            if (r.Code == "CHN06") {
-                await Text(c, 405, r.Message, ("Allow", r.Text[(r.Text.LastIndexOf("; use ", StringComparison.Ordinal) + 6)..]));
+            if (r.Allowed is { } allowed) {
+                await Text(c, 405, r.Message, ("Allow", string.Join(", ", allowed)));
             } else {
                 await Text(c, 404, r.Message);
             }
@@ -317,11 +317,6 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
     async Task<bool> Reports(HttpConnection c, HttpMessage request, string channel, long length) {
         var rest = request.Target[(3 + channel.Length)..];
         if (request.Method == "POST") {
-            if (rest.Length > 0) {
-                await Discard(c, length);
-                await Text(c, 405, $"`POST` requires the channel report collection. Use `GET` to read `{request.Target}`.", ("Allow", "GET"));
-                return true;
-            }
             if (await TextBody(c, length) is not { } body) {
                 return false;
             }
