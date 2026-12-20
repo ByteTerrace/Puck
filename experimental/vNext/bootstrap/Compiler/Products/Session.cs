@@ -10,7 +10,7 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
     public required IReadOnlyList<Diagnostic> Words { get; init; }
     public IReadOnlyList<Diagnostic> All => [.. Diagnostics, .. Words];
 
-    /// <summary>What may go from the sources and is wrong nowhere: a migrate whose work is done. It is said, and stops nothing.</summary>
+    /// <summary>What is wrong nowhere: a migrate whose work is done, or a comment for others where nobody else sees it. It is said, and stops nothing.</summary>
     public required IReadOnlyList<Diagnostic> Remarks { get; init; }
     public IReadOnlyList<Diagnostic> Said => [.. All, .. Remarks];
 
@@ -212,7 +212,7 @@ public sealed class Session(Shelf? shelf = null) {
         }
         static Diagnostic[] Placed(Diagnostics d) => [.. d.All.OrderBy(e => e.Source.Path, StringComparer.Ordinal).ThenBy(e => e.Span.Start)];
         var said = Diagnostic.Once(Placed(errors).Concat(Placed(words))).ToLookup(d => errors.All.Contains(d with { Also = [] }));
-        return new Compiled([.. said[true]], products, planned, rebuilt, stages) { Words = [.. said[false]], Remarks = [.. products.Values.Select(p => p.Remark).OfType<Diagnostic>()] };
+        return new Compiled([.. said[true]], products, planned, rebuilt, stages) { Words = [.. said[false].Where(d => !d.Remark)], Remarks = [.. said[false].Where(d => d.Remark), .. products.Values.Select(p => p.Remark).OfType<Diagnostic>()] };
     }
 
     /// <summary>How each module is made again with other numbers, as the last compile saw it.</summary>

@@ -194,7 +194,7 @@ public sealed partial class WorldChecker {
         var module = i.TextOf(moduleToken);
         if (!modules.TryGetValue(module, out var face)) {
             var near = Nearest.To(module, modules.Keys);
-            Error("N004", moduleToken.Span, $"no module is named '{module}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(i.Span, "") : Replace(moduleToken.Span, near));
+            Error("N004", moduleToken.Span, $"no module is named '{module}'" + (near is null ? Checker.Further : $"; did you mean '{near}'?"), near is null ? Stand(i.Span, "") : Replace(moduleToken.Span, near));
             return;
         }
         if (declared.ContainsKey(i.TextOf(key)) && !aliased) {

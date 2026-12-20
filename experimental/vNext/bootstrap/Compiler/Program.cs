@@ -229,17 +229,17 @@ public static class Program {
         var session = new Session(shelf);
         var result = session.Check(sources);
         // What checks is then run: its examples, and each every at its edges.
-        IReadOnlyList<Diagnostic> Wrong() => result.All.Count > 0 ? result.All : new Trials().Try(result);
+        Diagnostic[] Wrong() => [.. result.All.Count > 0 ? result.All : new Trials().Try(result), .. result.Remarks];
         if (!fix) {
             var wrong = Wrong();
-            if (wrong.Count == 0) {
+            if (wrong.Length == 0) {
                 shelf.Keep("clean", all, () => []);
             }
             return Report(wrong, json);
         }
         // One fix can uncover the next, so check again until nothing is left or nothing changes.
-        for (var round = 0; round < 20 && result.All.Count > 0; round++) {
-            var next = sources.Select(s => new Source(s.Path, Diagnostics.Apply(s, result.All, false))).ToList();
+        for (var round = 0; round < 20 && result.Said.Count > 0; round++) {
+            var next = sources.Select(s => new Source(s.Path, Diagnostics.Apply(s, result.Said, false))).ToList();
             if (next.Zip(sources).All(p => p.First.Text == p.Second.Text)) {
                 break;
             }
@@ -255,7 +255,7 @@ public static class Program {
         return Report(Wrong(), json);
     }
 
-    /// <summary>Prints diagnostics for a person, or with --json one object per line for a tool; 1 when there are any.</summary>
+    /// <summary>Prints diagnostics for a person, or with --json one object per line for a tool; 1 when any is more than a remark.</summary>
     static int Report(IReadOnlyList<Diagnostic> diagnostics, bool json) {
         foreach (var d in diagnostics) {
             if (!json) {
@@ -295,7 +295,7 @@ public static class Program {
             }
             Console.WriteLine(Encoding.UTF8.GetString(stream.ToArray()));
         }
-        return diagnostics.Count == 0 ? 0 : 1;
+        return diagnostics.All(d => d.Remark) ? 0 : 1;
     }
 
     static void Where(Utf8JsonWriter w, Source source, Span span) {

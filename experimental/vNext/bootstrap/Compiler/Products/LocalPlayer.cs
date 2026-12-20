@@ -88,7 +88,11 @@ public static partial class LocalPlayer {
             foreach (var d in errors.All) Console.Error.WriteLine(d);
             return 1;
         }
-        if (names.Length != 1 || names[0].Length is 0 or > 64) throw new IOException("give run one world with a name of 1 to 64 characters");
+        if (names.Length != 1) {
+            throw new IOException(names.Length == 0 ? "run plays a world, and none is in what was given"
+                : $"run plays one world, and these are {names.Length}: {string.Join(", ", names.Take(8))}{(names.Length > 8 ? " and more" : "")}; give the file or the folder of one, and those of the modules it uses");
+        }
+        if (names[0].Length is 0 or > 64) throw new IOException("a world's name has 1 to 64 characters");
         var family = names[0];
         var root = Directory.CreateDirectory(Path.Combine(output, "run", family)).FullName;
         using var exclusive = new FileStream(Path.Combine(root, "running"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
