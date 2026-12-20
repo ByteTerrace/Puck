@@ -34,10 +34,12 @@ export fn copy(to: ptr, from: ptr, count: u64) {
 every(n: u32 in 0..=50) {
   let some = stack(80)
   // Every distance of `to` below `from` up to one more than the widest step, the same place included.
-  for down in 0..=17 {
-    for i in 0..80 { store(u8, some + i, u8(i)) }
-    copy(to = some + 8, from = some + 8 + down, count = u64(n))
-    for i in 0..80 { load(u8, some + i) == u8(if i >= 8 and i < 8 + n then i + down else i) }
+  // Each bit of each byte is copied once as 1 and once as 0.
+  for down in 0..=35 {
+    let flip = u8(if down % 2 == 0 then 0 else 255)
+    for i in 0..80 { store(u8, some + i, u8(i) ^ flip) }
+    copy(to = some + 8, from = some + 8 + down / 2, count = u64(n))
+    for i in 0..80 { load(u8, some + i) == (u8(if i >= 8 and i < 8 + n then i + down / 2 else i) ^ flip) }
   }
 }
 
@@ -80,8 +82,10 @@ every(n: u32 in 0..=40) {
   let b = stack(40)
   equal(a = a, b = b, count = u64(n))
   for i in 0..40 {
-    store(u8, b + i, u8(1 << (i % 8)))
-    equal(a = a, b = b, count = u64(n)) == (i >= n)
+    for bit in 0..8 {
+      store(u8, b + i, u8(1 << bit))
+      equal(a = a, b = b, count = u64(n)) == (i >= n)
+    }
     store(u8, b + i, 0)
   }
 }
@@ -102,8 +106,10 @@ every(n: u32 in 0..=40) {
   let some = stack(40)
   blank(from = some, count = u64(n))
   for i in 0..40 {
-    store(u8, some + i, u8(1 << (i % 8)))
-    blank(from = some, count = u64(n)) == (i >= n)
+    for bit in 0..8 {
+      store(u8, some + i, u8(1 << bit))
+      blank(from = some, count = u64(n)) == (i >= n)
+    }
     store(u8, some + i, 0)
   }
 }

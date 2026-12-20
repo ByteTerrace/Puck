@@ -35,12 +35,24 @@ export fn copy(to: &[u8], from: [u8]) {
   }
 }
 
-every(n: u32 in 0..=200) {
-  let from = stack([u8; 200])
-  let to = stack([u8; 201])
-  for i in 0..200 { from[i] = u8(i + 1) }
+// Every length past two turns of the widest step. Each bit of each byte is copied once as 1 and once as 0.
+every(n: u32 in 0..=140) {
+  let from = stack([u8; 140])
+  let to = stack([u8; 141])
+  for i in 0..140 { from[i] = u8(i + 1) }
   copy(to = to, from = from[0..n])
-  for i in 0..201 { to[i] == (if i < n then u8(i + 1) else 0) }
+  for i in 0..141 { to[i] == (if i < n then u8(i + 1) else 0) }
+  for i in 0..140 { from[i] = ~u8(i + 1) }
+  copy(to = to, from = from[0..n])
+  for i in 0..141 { to[i] == (if i < n then ~u8(i + 1) else 0) }
+  // `to` below `from` by every distance up to one more than the widest step, the same place included.
+  let some = stack([u8; 206])
+  for down in 0..=65 {
+    for i in 0..206 { some[i] = u8(i) }
+    let above = some[down..]
+    copy(to = &some[0..n], from = above[0..n])
+    for i in 0..206 { some[i] == u8(if i < n then i + down else i) }
+  }
 }
 
 // For > 32 bytes; loads trailing chunks first to preserve overlaps.
@@ -130,14 +142,16 @@ export fn equal(a: [u8], b: [u8]) -> bool {
   return n == 0 or a[0] == b[0]
 }
 
-// One bit that differs decides at each place within the length and at none past it.
-every(n: u32 in 0..=200) {
-  let a = stack([u8; 200])
-  let b = stack([u8; 200])
+// Each bit of each byte that differs by itself decides within the length and does not one place past it.
+every(n: u32 in 0..=140) {
+  let a = stack([u8; 140])
+  let b = stack([u8; 141])
   equal(a = a[0..n], b = b[0..n])
-  for i in 0..200 {
-    b[i] = u8(1 << (i % 8))
-    equal(a = a[0..n], b = b[0..n]) == (i >= n)
+  for i in 0..n + 1 bound 141 {
+    for bit in 0..8 {
+      b[i] = u8(1 << bit)
+      equal(a = a[0..n], b = b[0..n]) == (i >= n)
+    }
     b[i] = 0
   }
 }
@@ -266,12 +280,15 @@ export fn blank(of: [u8]) -> bool {
   return n == 0 or of[0] == 0
 }
 
-every(n: u32 in 0..=200) {
-  let of = stack([u8; 200])
+// Each bit of each byte that is set by itself decides within the length and does not one place past it.
+every(n: u32 in 0..=140) {
+  let of = stack([u8; 141])
   blank(of = of[0..n])
-  for i in 0..200 {
-    of[i] = u8(1 << (i % 8))
-    blank(of = of[0..n]) == (i >= n)
+  for i in 0..n + 1 bound 141 {
+    for bit in 0..8 {
+      of[i] = u8(1 << bit)
+      blank(of = of[0..n]) == (i >= n)
+    }
     of[i] = 0
   }
 }
