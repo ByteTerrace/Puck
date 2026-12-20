@@ -274,6 +274,13 @@ public sealed partial class Emitter {
         Into(Rax, o.Uses[2]);
         MultiplyRax(o.Uses[3]);
         var (lo, hi) = (Target(o.Defines[0], R10), Target(o.Defines[1], R11));
+        if (add && !(Is(x, lo) && Is(y, hi))) {
+            // Not in place: the product takes the sum instead, and no word is copied before.
+            With(Alu.Add, Rax, x);
+            With(Alu.Adc, Rdx, y);
+            WritePair(o, Rax, Rdx);
+            return;
+        }
         if (Is(y, lo)) lo = R10;
         Into(lo, x);
         a.Arith(add ? Alu.Add : Alu.Sub, lo, Rax);
