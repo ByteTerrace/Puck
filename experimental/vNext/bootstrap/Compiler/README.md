@@ -2,8 +2,8 @@
 
 Run `puckc` without arguments for syntax. Use `puckc ask Bytes.copy` for
 a declaration and its uses, or `puckc reference src/std` for a directory.
-Separate complete programs with `--and`. For a refusal use
-[`puckc explain`](../../spec/lang.md#diagnostics).
+Separate complete programs with `--and`. See [diagnostics](../../spec/lang.md#diagnostics)
+for checking and applying fixes.
 
 ## Changing several files
 
