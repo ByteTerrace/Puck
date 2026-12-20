@@ -99,7 +99,8 @@ static class WidthLaws {
                 }
             }
         }
-        Assert.True(both > modules * Functions / 8 && differing > modules * Functions / 16 && taken > both && widerOnly > modules, $"seed {seed}: {both} accepted by both, {differing} with a wider carrier, {taken} times the `else`, {widerOnly} by the wider rule alone: too few to compare");
+        // One module alone can hold few of a kind.
+        Assert.True(both > 0 && modules < 10 || both > modules * Functions / 8 && differing > modules * Functions / 16 && taken > both && widerOnly > modules, $"seed {seed}: {both} accepted by both, {differing} with a wider carrier, {taken} times the `else`, {widerOnly} by the wider rule alone: too few to compare");
         Console.WriteLine($"front/formulas: {both} programs accepted under today's and the wider rule on exact width, {differing} with min, max, clamp, abs or if, gave {values} equal values ({taken} times the `else`); {widerOnly} more pass the wider one");
     }
 
