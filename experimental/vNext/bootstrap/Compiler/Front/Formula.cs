@@ -50,6 +50,9 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
             var lane = e.Type.Pir.Element;
             return Pack([.. l.Lanes.Select(x => Number(Literals.Value(lane, x), scale))]);
         }
+        // A converted integer that cannot saturate counts whole numbers, so that `fixed64(n) / 32768` needs no rounding.
+        // Wider ones stay: before a guard narrows them they may span their type and exceed formula precision.
+        if (e is Cast { Op: ConvertOp.Convert, A: { Type.Pir: { IsInt: true, Width: <= 32 } } n } && Times(n.Range, scale).Within(Range.Of(e.Type.Pir.Element))) return Whole(n);
         return new(Form.Read, new(1, scale), e.Range, e);
     }
     public static Formula Of(Expr e) => e.Exact ?? Stored(e);

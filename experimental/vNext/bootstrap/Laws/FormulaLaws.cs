@@ -141,6 +141,12 @@ public static class FormulaLaws {
 
         /// <summary>Generates a formula of roughly <paramref name="size"/> nodes, mixing integer operands where a typed fixed-point operand is present.</summary>
         public Formula Make(Kind k, int lanes, int size) {
+            // An integer often lies outside unit64 and fixed32, where it may saturate only after the constant is added.
+            if (lanes == 1 && rng.Next(12) == 0) {
+                var whole = rng.Next(2) == 0 ? new Formula(Shape.Name, Kind.I32, 1, [], "n") : new(Shape.Name, Kind.U32, 1, [], "m");
+                var part = k == Kind.Unit64 ? One(Units) : Named();
+                return F(One(Shape.Add, Shape.Add, Shape.Sub, Shape.Min, Shape.Max), k, 1, rng.Next(4) == 0 ? [part, whole] : [whole, part]);
+            }
             var f = Parted(k, lanes, size);
             // Mix integers into unit64 products only with an expected type. A fixed64 context can change the result type.
             if (f.Of is [var a, var b] && f.Type == k && (k != Kind.Unit64 || expected || f.Shape != Shape.Mul) && rng.Next(5) == 0) {
@@ -658,11 +664,11 @@ public static class FormulaLaws {
         return (c, args, wrong.Words);
     }
 
-    static LawFailure Failure(int seed, (string Name, string Text)[] constants, Case c, BigInteger[] args, string words) {
+    static LawFailure Failure(int seed, int formula, (string Name, string Text)[] constants, Case c, BigInteger[] args, string words) {
         var said = Said(c);
         var at = 0;
         var given = string.Join(", ", Names.SelectMany(n => Enumerable.Range(0, n.Lanes).Select(l => (n.Name, Text: $"{n.Name}{(n.Lanes > 1 ? l : "")} = {args[at++]}"))).Where(x => said.Contains(x.Name)).Select(x => x.Text));
-        return new($"seed {seed}: {words}\n{string.Join(" ", constants.Where(k => said.Contains(k.Name)).Select(k => $"const {k.Name}: fixed64 = {k.Text}"))}\n{Print(c, 0)}\nraw arguments: {given}");
+        return new($"seed {seed}, formula {formula}: {words}\n{string.Join(" ", constants.Where(k => said.Contains(k.Name)).Select(k => $"const {k.Name}: fixed64 = {k.Text}"))}\n{Print(c, 0)}\nraw arguments: {given}");
     }
 
     public static void Formulas() => Check(Random.Shared.Next(1_000_000), 1);
@@ -692,7 +698,7 @@ public static class FormulaLaws {
                 } catch (Exception e) when (e is not LawFailure) {
                     var bad = Enumerable.Range(0, cases.Count).Select(i => (i, Wrong: Wrong(constants, cases[i], folded[i]))).First(x => x.Wrong is not null);
                     var (c, args, words) = Smallest(constants, cases[bad.i], folded[bad.i], bad.Wrong!.Value);
-                    throw Failure(seed, constants, c, args, words);
+                    throw Failure(seed, (m * 2 * Pairs) + bad.i + 1, constants, c, args, words);
                 }
                 if (made.Succeeded) {
                     break;
@@ -705,7 +711,7 @@ public static class FormulaLaws {
                 }
                 if (first.Code is not ("R016" or "R017")) {
                     var (c, args, words) = Smallest(constants, cases[line], folded[line], (first.Code, first.Problem));
-                    throw Failure(seed, constants, c, args, words);
+                    throw Failure(seed, (m * 2 * Pairs) + line + 1, constants, c, args, words);
                 }
                 refused++;
                 cases[line] = cases[line] with { Lets = [], Gives = new(Shape.Name, Kind.Fixed64, 1, [], "a") };
@@ -723,7 +729,7 @@ public static class FormulaLaws {
                         asked++;
                         if (ran.Differs(i, args, lane, right[lane], run == 0) is { } words) {
                             var (c, at, why) = Smallest(constants, cases[i], args, ("differs", words));
-                            throw Failure(seed, constants, c, at, why);
+                            throw Failure(seed, (m * 2 * Pairs) + i + 1, constants, c, at, why);
                         }
                     }
                     if (i % 2 == 1 && twins[i / 2] is var (same, how) && how != "refused") {

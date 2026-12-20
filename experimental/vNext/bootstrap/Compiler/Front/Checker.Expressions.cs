@@ -651,7 +651,7 @@ public sealed partial class Checker {
     Checker Quiet(Diagnostics? to = null) {
         var quiet = new Checker(module.Syntax, to ?? new Diagnostics(), doors, module.Previous, null, broken) {
             where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen,
-            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, ownState = ownState,
+            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, ownState = ownState, tried = showing || tried,
         };
         // The same signature, for it says whether a decimal is a float, but a function of its own, for calls and effects are recorded there.
         quiet.current.Result = current.Result;

@@ -274,6 +274,11 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in whole {
 `fraction` excludes `float32` if a `T` parameter has a declared range.
 Typed arguments and the expected result select a version before the
 checker tests bare numbers, as in `ceil_divide(a = 10u32, b = 4)`.
+If they leave a choice, the place decides: a shader takes `float32`, and
+ticks, migrations, examples and constants take a fixed-point type.
+A call of bare numbers alone takes `fixed64` rather than `unit64`.
+In a plain function it needs an expected type, as in
+`if within(a = (1, 2), b = (4, 6), r = 5)`, and takes `fixed64` there too.
 `every` runs for each type except `float32`.
 
 - `bits(T)` gives the width as a bare integer, including in ranges.

@@ -24,21 +24,19 @@ example {
 
 /// Returns a right-handed shader rotation of `turns` turns about `axis`, or `none` for zero squared axis length.
 export fn about(axis: float32x3, turns: float32) -> float32x4? {
+  // A body of its own: normalizing once more would correct less than a `float32` rounds.
   let d = Vectors.unit3(v = axis) else { return none }
   let sc = Angles.sincos_half(turns = turns)
   return (d * sc.x, sc.y)
 }
 
 /// Returns the inverse of unit quaternion `q`.
-export fn inverse(q: unit64x4) -> unit64x4 { return (-q.x, -q.y, -q.z, q.w) }
+export fn inverse(q: Tx4) -> Tx4 where T in unit64, float32 { return (-q.x, -q.y, -q.z, q.w) }
 
 example {
   let back = inverse(q = (0, 1, 0, 0))
   back.y == -1
 }
-
-/// Returns the inverse of unit quaternion `q`, for shaders.
-export fn inverse(q: float32x4) -> float32x4 { return (-q.x, -q.y, -q.z, q.w) }
 
 // Hamilton product b*a. Each component rounds once.
 fn hamilton(a: unit64x4, b: unit64x4) -> unit64x4 {
@@ -65,6 +63,7 @@ example {
 
 /// Composes shader rotations `a` then `b`, returning identity if the product's squared length is zero.
 export fn join(a: float32x4, b: float32x4) -> float32x4 {
+  // A body of its own: no range is proved for a `float32`, and one Newton step needs one.
   let q = (
     Vectors.dot4(a = b, b = (a.w, a.z, -a.y, a.x)),
     Vectors.dot4(a = b, b = (-a.z, a.w, a.x, a.y)),
@@ -102,6 +101,7 @@ example {
 
 /// Rotates `v` by unit quaternion `q`, for shaders.
 export fn turn(q: float32x4, v: float32x3) -> float32x3 {
+  // A body of its own: rounding once per coordinate would cost a `float32` more and gain nothing.
   let axis = (q.x, q.y, q.z)
   return v + 2 * Vectors.cross3(a = axis, b = Vectors.cross3(a = axis, b = v) + v * q.w)
 }
@@ -114,6 +114,7 @@ fn opposite(u: unit64x3) -> unit64x4 {
   return normalized(q = (axis.x, axis.y, axis.z, 0))
 }
 
+// A cross product costs a shader less than `hamilton`, as in `between`.
 fn opposite(u: float32x3) -> float32x4 {
   let a = abs(u)
   let basis: float32x3 = if a.x <= min(a.y, a.z) then (1, 0, 0) else if a.y <= a.z then (0, 1, 0) else (0, 0, 1)
@@ -146,6 +147,7 @@ example {
 
 /// Returns the shortest shader rotation from `a` toward `b`, or `none` if either squared length is zero.
 export fn between(a: float32x3, b: float32x3) -> float32x4? {
+  // A body of its own: the one above takes more than half as much code again in a shader.
   let u = Vectors.unit3(v = a) else { return none }
   let v = Vectors.unit3(v = b) else { return none }
   let sum = u + v

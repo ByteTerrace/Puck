@@ -3,6 +3,7 @@
 module Noise
 import Chance
 
+// `fade`, `rise` and `blend` have two bodies, since only fixed-point numbers have ranges to declare and to keep short.
 // Perlin's quintic fade 6t^5 - 15t^4 + 10t^3 and its derivative.
 fn fade(t: fixed64 in 0..=1) -> fixed64 in 0..=1 { return clamp(t * t * t * (t * (t * 6 - 15) + 10)) }
 fn fade(t: float32) -> float32 { return t * t * t * (t * (t * 6 - 15) + 10) }
@@ -11,10 +12,6 @@ fn rise(t: float32) -> float32 {
   let p = t * (1 - t)
   return p * p * 30
 }
-
-// Both types represent the high 16 bits scaled to -1..1 exactly. The largest value is 1 - 2^-15.
-fn fixed_of(word: u32) -> fixed64 in -1..=1 { return from_raw(2 * i64(word >> 16) - 65536) }
-fn float_of(word: u32) -> float32 { return float32(word >> 16) / 32768 - 1 }
 
 // Blend corners (0,0), (1,0), (0,1), (1,1) bilinearly in the faded coordinates. Return (value, d/dx, d/dy).
 fn blend(of: fixed64x4 in -1..=1, t: fixed64x2 in 0..=1) -> fixed64x3 in -16..=16 {
@@ -46,17 +43,19 @@ fn words(seed: u32, x: i32, y: i32) -> u32x4 {
   return Chance.hash2_four(seed = seed, x = (w, e, w, e), y = (s, s, n, n))
 }
 
-// Splits a fixed64 coordinate into its integer floor (wrapping i32) and fractional part in 0..1.
+// Splits a coordinate into its integer floor and fractional part in 0..1. The floor of a `fixed64` wraps to `i32`, and
+// that of a `float32` saturates.
 fn whole(x: fixed64) -> i32 { return wrap(i32(floor(x))) }
+fn whole(x: float32) -> i32 { return sat(floor(x)) }
 fn part(x: fixed64) -> fixed64 in 0..1 { return from_raw(raw(x) & 0xFFFF) }
+fn part(x: float32) -> float32 { return fract(x) }
 
-/// Returns (noise, d/dx, d/dy) at `cell + at` for `seed`. Whole coordinates wrap to `i32`.
-export fn slope(seed: u32, cell: i32x2, at: fixed64x2) -> fixed64x3 {
+/// Returns (noise, d/dx, d/dy) at `cell + at` for `seed`. Whole coordinates wrap to `i32`. In shaders keep `at` small
+/// for precision.
+export fn slope(seed: u32, cell: i32x2, at: Tx2) -> Tx3 where T in fixed64, float32 {
   let w = words(seed = seed, x = wrap(cell.x + whole(x = at.x)), y = wrap(cell.y + whole(x = at.y)))
-  return blend(
-    of = (fixed_of(word = w.x), fixed_of(word = w.y), fixed_of(word = w.z), fixed_of(word = w.w)),
-    t = (part(x = at.x), part(x = at.y)),
-  )
+  // The high 16 bits of a word, scaled to -1..1, are exact in both types. The largest value is 1 - 2^-15.
+  return blend(of = T(w >> 16) / 32768 - 1, t = (part(x = at.x), part(x = at.y)))
 }
 
 example {
@@ -66,28 +65,17 @@ example {
   s.y == 0 and s.z == 0
 }
 
-/// Returns shader (noise, d/dx, d/dy) at `cell + at`. Keep `at` small for precision. Its floor saturates to `i32`.
-export fn slope(seed: u32, cell: i32x2, at: float32x2) -> float32x3 {
-  let x: i32 = sat(floor(at.x))
-  let y: i32 = sat(floor(at.y))
-  let w = words(seed = seed, x = wrap(cell.x + x), y = wrap(cell.y + y))
-  return blend(
-    of = (float_of(word = w.x), float_of(word = w.y), float_of(word = w.z), float_of(word = w.w)),
-    t = fract(at),
-  )
+/// Returns 2D lattice noise in `-1..=1` at `cell` + `at` for `seed`. In shaders keep `at` small, and expect rounding to
+/// pass the ends.
+export fn value(seed: u32, cell: i32x2, at: Tx2) -> T where T in fixed64, float32 {
+  return slope(seed = seed, cell = cell, at = at).x
 }
-
-/// Returns 2D lattice noise in `-1..=1` at `cell` + `at` for `seed`.
-export fn value(seed: u32, cell: i32x2, at: fixed64x2) -> fixed64 { return slope(seed = seed, cell = cell, at = at).x }
 
 every(seed: u32, cell: i32x2, at: fixed64x2) { abs(value(seed = seed, cell = cell, at = at)) <= 1 }
 
 example {
   value(seed = 0, cell = (0, 0), at = (-3.25, 7.5)) == value(seed = 0, cell = (-4, 7), at = (0.75, 0.5))
 }
-
-/// Returns 2D shader noise at `cell + at` for `seed`. Keep `at` small. Interpolation is unclamped.
-export fn value(seed: u32, cell: i32x2, at: float32x2) -> float32 { return slope(seed = seed, cell = cell, at = at).x }
 
 fn words3(seed: u32, x: i32, y: i32, z: i32) -> u32x4 {
   let w = wrap(u32(x))
@@ -98,8 +86,9 @@ fn words3(seed: u32, x: i32, y: i32, z: i32) -> u32x4 {
   return Chance.hash3_four(seed = seed, x = (w, e, w, e), y = (s, s, n, n), z = (u, u, u, u))
 }
 
-/// Returns (noise, d/dx, d/dy, d/dz) at `cell + at` for `seed`. Whole coordinates wrap to `i32`.
-export fn slope3(seed: u32, cell: i32x3, at: fixed64x3) -> fixed64x4 {
+/// Returns (noise, d/dx, d/dy, d/dz) at `cell + at` for `seed`. Whole coordinates wrap to `i32`. In shaders keep `at`
+/// small for precision.
+export fn slope3(seed: u32, cell: i32x3, at: Tx3) -> Tx4 where T in fixed64, float32 {
   let cx = wrap(cell.x + whole(x = at.x))
   let cy = wrap(cell.y + whole(x = at.y))
   let cz = wrap(cell.z + whole(x = at.z))
@@ -107,14 +96,8 @@ export fn slope3(seed: u32, cell: i32x3, at: fixed64x3) -> fixed64x4 {
   let b = words3(seed = seed, x = cx, y = cy, z = wrap(cz + 1))
   let x = part(x = at.x)
   let y = part(x = at.y)
-  let low = blend(
-    of = (fixed_of(word = a.x), fixed_of(word = a.y), fixed_of(word = a.z), fixed_of(word = a.w)),
-    t = (x, y),
-  )
-  let high = blend(
-    of = (fixed_of(word = b.x), fixed_of(word = b.y), fixed_of(word = b.z), fixed_of(word = b.w)),
-    t = (x, y),
-  )
+  let low = blend(of = T(a >> 16) / 32768 - 1, t = (x, y))
+  let high = blend(of = T(b >> 16) / 32768 - 1, t = (x, y))
   let up = part(x = at.z)
   return (low + (high - low) * fade(t = up), rise(t = up) * (high.x - low.x))
 }
@@ -124,36 +107,12 @@ example {
   s.y == 0 and s.z == 0 and s.w == 0
 }
 
-/// Returns shader (noise, d/dx, d/dy, d/dz) at `cell + at`. The floor of `at` saturates to `i32`.
-export fn slope3(seed: u32, cell: i32x3, at: float32x3) -> float32x4 {
-  let x: i32 = sat(floor(at.x))
-  let y: i32 = sat(floor(at.y))
-  let z: i32 = sat(floor(at.z))
-  let cz = wrap(cell.z + z)
-  let a = words3(seed = seed, x = wrap(cell.x + x), y = wrap(cell.y + y), z = cz)
-  let b = words3(seed = seed, x = wrap(cell.x + x), y = wrap(cell.y + y), z = wrap(cz + 1))
-  let t = fract(at)
-  let low = blend(
-    of = (float_of(word = a.x), float_of(word = a.y), float_of(word = a.z), float_of(word = a.w)),
-    t = (t.x, t.y),
-  )
-  let high = blend(
-    of = (float_of(word = b.x), float_of(word = b.y), float_of(word = b.z), float_of(word = b.w)),
-    t = (t.x, t.y),
-  )
-  return (low + (high - low) * fade(t = t.z), rise(t = t.z) * (high.x - low.x))
-}
-
-/// Returns 3D lattice noise in `-1..=1` at `cell` + `at` for `seed`.
-export fn value3(seed: u32, cell: i32x3, at: fixed64x3) -> fixed64 {
+/// Returns 3D lattice noise in `-1..=1` at `cell` + `at` for `seed`. In shaders keep `at` small, and expect rounding to
+/// pass the ends.
+export fn value3(seed: u32, cell: i32x3, at: Tx3) -> T where T in fixed64, float32 {
   return slope3(seed = seed, cell = cell, at = at).x
 }
 
 example {
   value3(seed = 9, cell = (1, 2, 3), at = (0.5, 0.5, 0.5)) == value3(seed = 9, cell = (0, 0, 0), at = (1.5, 2.5, 3.5))
-}
-
-/// Returns 3D shader noise at `cell + at` for `seed`. Keep `at` small. Interpolation is unclamped.
-export fn value3(seed: u32, cell: i32x3, at: float32x3) -> float32 {
-  return slope3(seed = seed, cell = cell, at = at).x
 }
