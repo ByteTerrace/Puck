@@ -25,15 +25,18 @@ example {
   back.x == 2 and back.y == 0 and back.z == 1
 }
 
+// No coordinate of a direction's product with a unit, nor of the direction turned, comes near the 2 where a unit64 ends: so nothing is held back.
 fn cross(a: unit64x3, b: unit64x3) -> unit64x3 {
-  return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+  return (wrap(a.y * b.z - a.z * b.y), wrap(a.z * b.x - a.x * b.z), wrap(a.x * b.y - a.y * b.x))
 }
 
 /// A direction of the thing, as what holds it has it.
 export fn way_out(p: Place, d: unit64x3) -> unit64x3 {
   let q = (p.turn.x, p.turn.y, p.turn.z)
   let side = cross(a = q, b = d)
-  return d + 2 * (side * p.turn.w + cross(a = q, b = side))
+  let bend = cross(a = q, b = side)
+  let along: unit64x3 = wrap(2 * side * p.turn.w)
+  return wrap(d + bend + bend + along)
 }
 
 /// A direction of what holds the thing, as the thing has it.
