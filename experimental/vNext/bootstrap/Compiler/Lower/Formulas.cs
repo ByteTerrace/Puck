@@ -39,16 +39,39 @@ public sealed partial class Lowering {
 
         Number Sum(Number a, Number b, bool sub = false, Mode mode = Mode.Wrap) {
             var op = sub ? Arith.Sub : Arith.Add;
-            var lo = Op(op, a.Low, b.Low, mode);
-            if (a.High is null) return new(lo);
-            var carry = sub ? Test(Cmp.Lt, a.Low, b.Low) : Test(Cmp.Lt, lo, a.Low);
-            return new(lo, Op(op, Op(op, a.High, b.High!), Bit(carry, I128)));
+            if (a.High is null) return new(Op(op, a.Low, b.Low, mode));
+            // Keep the three words together so Flags can pass both carries in CF.
+            Value Top(Value pair) => As(Op(Arith.Shr, pair, 64), U64);
+            var (x, y) = (a.High, b.High!);
+            var (xm, ym, xh, yh) = (As(x, U64), As(y, U64), Top(x), Top(y));
+            var carry = Constant(PType.Bool, 0);
+            Value Word(Value left, Value right) {
+                var word = new Value(Fresh("word"), U64);
+                var next = new Value(Fresh(sub ? "borrow" : "carry"), PType.Bool);
+                Add(new Carry(word, next, sub, left, right, carry));
+                carry = next;
+                return word;
+            }
+            var (lo, mid, hi) = (Word(a.Low, b.Low), Word(xm, ym), Word(xh, yh));
+            return new(lo, Op(Arith.Or, As(mid, I128), Op(Arith.Shl, As(hi, I128), 64)));
         }
 
         Number Product(Number a, Number b, int bits) {
             if (bits <= 128) {
                 if (bits > 64 && a.Bits == 64 && b.Bits == 64) return new(Wide(a.Low, b.Low));
                 return new(Op(Arith.Mul, Resize(a, bits).Low, Resize(b, bits).Low));
+            }
+            if (a.Bits < b.Bits) (a, b) = (b, a);
+            if (a.Bits <= 128 && b.Bits == 64) {
+                // (h B + l) s, B = 2^64. The unsigned low product has an
+                // extra l B exactly when s is negative. Subtract l upstairs.
+                var pair = Resize(a, 128).Low;
+                var low = As(pair, U64);
+                var high = As(Op(Arith.Shr, pair, 64), I64);
+                var p = Wide(low, As(b.Low, U64));
+                var correction = Op(Arith.And, low, As(Op(Arith.Shr, b.Low, 63), U64));
+                var upper = Op(Arith.Sub, As(Op(Arith.Shr, p, 64), I128), As(correction, I128));
+                return new(As(p, U64), Op(Arith.Add, Wide(high, b.Low), upper));
             }
             var (x, y) = (Resize(a, 192), Resize(b, 192));
             var both = Wide(x.Low, y.Low);
@@ -76,9 +99,13 @@ public sealed partial class Lowering {
         Value BelowZero(Number a) => Test(Cmp.Lt, a.High ?? a.Low, Integer((a.High ?? a.Low).Type, 0));
 
         // Evaluate a whole vector at a time: a broadcast, a call or a guarded arm must run only once.
-        Number[] Numerators(Formula f, bool finalAdd = false, bool unsignedPair = false) {
+        Number[] Numerators(Formula f, bool finalAdd = false, bool unsignedPair = false, bool moduloPair = false) {
             // A nonnegative final sum may use all 128 bits when its consumer reads them unsigned.
             var bits = unsignedPair && f.Op is Form.Add or Form.Sub ? 128 : Size(f.Bits);
+            // A wrapped result needs only the retained bits and the bits below.
+            // Addition and subtraction preserve congruence modulo 2^128.
+            var truncate = moduloPair && f.Op is Form.Add or Form.Sub;
+            if (truncate) bits = Math.Min(bits, 128);
             if (finalAdd && bits == 192 && f is { Op: Form.Add or Form.Sub, Lanes: 1,
                     A: { Op: Form.Add or Form.Sub, A.Op: Form.Add or Form.Sub } }
                 && Balanced(f) is { } sum) return [sum];
@@ -126,7 +153,7 @@ public sealed partial class Lowering {
                 ? Sum(a, b, f.Op == Form.Sub, overflow ? Mode.Sat : Mode.Wrap)
                 : SelectNumber(CompareNumbers(f.Op == Form.Min ? Cmp.Lt : Cmp.Gt, a, b), a, b));
 
-            Number[] Aligned(Formula part) => [.. Numerators(part).Select(n => Scale(n, part.Count(f.Unit), bits))];
+            Number[] Aligned(Formula part) => [.. Numerators(part, moduloPair: truncate).Select(n => Scale(n, part.Count(f.Unit), bits))];
         }
 
         // Split a four-term sum into two signed pairs. Even two full-width unit
@@ -355,7 +382,8 @@ public sealed partial class Lowering {
             var shift = step.N.IsOne && step.D.IsPowerOfTwo ? (int)step.D.GetBitLength() - 1 : -1;
             var fast = !root && !wrap && divisor is null && t.IsFixed && shift is > 0 and < 63;
             var unsignedPair = root && step.D <= UInt128.MaxValue && f.Bits > 128 && Unsigned(Formula.Times(f.Bounds, step.N));
-            var terms = Numerators(f, fast, unsignedPair);
+            var moduloPair = wrap && t.IsFixed && !root && divisor is null && shift is > 0 and < 63;
+            var terms = Numerators(f, fast, unsignedPair, moduloPair);
             var divisors = divisor is null ? null : Numerators(Formula.Stored(divisor));
             var bits = Size(f.EndBits(step));
             if (divisor is not null) bits = Math.Max(bits, Size(Formula.Width(Formula.Times(divisor.Range, step.D))));
@@ -363,6 +391,12 @@ public sealed partial class Lowering {
                 var n = terms[i % terms.Length];
                 Value FixedWord(Value word) => t.Kind == Kind.Fixed32
                     ? As(As(word, PType.Fixed64, ConvertOp.Raw), t, ConvertOp.Narrow) : As(word, t, ConvertOp.Raw);
+                if (moduloPair) return FixedWord(RoundedPair(Resize(n, 128).Low, shift, false, false));
+                if (!root && divisor is null && !floor && t.IsFixed && shift is > 64 and < 127 && n.High is not null) {
+                    // Once a whole word is discarded, it only breaks ties.
+                    var sticky = Bit(Test(Cmp.Ne, n.Low, Integer(U64, 0)), U64);
+                    return FixedWord(RoundedPair(n.High, shift - 64, !wrap && !f.Rounded(scale).Within(Range.Of(t)), false, sticky: sticky));
+                }
                 if (fast && (bits <= 128 || n.Bits == 128 && f.Bits > 128)) {
                     var held = !f.Rounded(scale).Within(Range.Of(t));
                     if (n.Bits == 128 && (shift >= 32 || !held)) {
@@ -409,8 +443,9 @@ public sealed partial class Lowering {
             return Emit(v => new Construct(v, lanes), "vector", type);
         }
 
-        Value RoundedPair(Value pair, int shift, bool held, bool saturate, Value? parity = null) {
+        Value RoundedPair(Value pair, int shift, bool held, bool saturate, Value? parity = null, Value? sticky = null) {
             var odd = Op(Arith.And, Op(Arith.Shr, As(pair, U64), shift), 1);
+            if (sticky is not null) odd = Op(Arith.Or, odd, sticky);
             if (parity is not null) odd = Op(Arith.Xor, odd, parity);
             var bias = Op(Arith.Add, odd, (1L << (shift - 1)) - 1);
             // A carry out of the pair already puts the answer past the positive end.
