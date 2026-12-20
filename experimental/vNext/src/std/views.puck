@@ -8,6 +8,14 @@ export const most: u32 = 0xFFFFFFFF
 export fn copy(to: &[u8], from: [u8]) {
   var out = to
   var rest = from
+  while length(rest) >= 64 and length(out) >= 64 bound most {
+    let low = load(u64x4, rest)
+    let high = load(u64x4, rest[32..])
+    store(u64x4, out, low)
+    store(u64x4, out[32..], high)
+    out = out[64..]
+    rest = rest[64..]
+  }
   while length(rest) >= 16 and length(out) >= 16 bound most {
     store(u32x4, out, load(u32x4, rest))
     out = out[16..]
@@ -33,7 +41,12 @@ every(from: [u8]) {
 /// Writes zeros.
 export fn clear(of: &[u8]) {
   var rest = of
-  while length(rest) >= 8 bound most {
+  while length(rest) >= 64 bound most {
+    store(u64x4, rest, (0, 0, 0, 0))
+    store(u64x4, rest[32..], (0, 0, 0, 0))
+    rest = rest[64..]
+  }
+  while length(rest) >= 8 bound 8 {
     store(u64, rest, 0)
     rest = rest[8..]
   }
@@ -85,7 +98,13 @@ example {
 /// Whether every byte is zero: a name that names nothing.
 export fn blank(of: [u8]) -> bool {
   var rest = of
-  while length(rest) >= 8 bound most {
+  while length(rest) >= 64 bound most {
+    let all = load(u64x4, rest) | load(u64x4, rest[32..])
+    let half = all | (all.z, all.w, all.x, all.y)
+    if half.x | half.y != 0 { return false }
+    rest = rest[64..]
+  }
+  while length(rest) >= 8 bound 8 {
     if load(u64, rest) != 0 { return false }
     rest = rest[8..]
   }
