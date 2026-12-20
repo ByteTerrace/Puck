@@ -1158,7 +1158,8 @@ public sealed partial class Checker {
     }
 
     /// <summary>The fix that converts a value, or stands in for it where no conversion exists.</summary>
-    static Edit Convert(Span span, Ty from, Ty to, string text) => ConvertText(from, to, text) is var made && (made.Contains(text, StringComparison.Ordinal) && !made.Contains("clamp(", StringComparison.Ordinal) || Named(to, text) is not null) ? Replace(span, made) : Stand(span, made);
+    static Edit Convert(Span span, Ty from, Ty to, string text) => Named(to, text) is { } name
+        ? new Edit(span, name, StandIn: false) : Stand(span, ConvertText(from, to, text));
 
     /// <summary>What stands for a bare number where an enum is needed: the name it has there.</summary>
     static string? Named(Ty to, string text) {

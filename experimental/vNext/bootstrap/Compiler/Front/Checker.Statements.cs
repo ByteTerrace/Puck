@@ -245,7 +245,7 @@ public sealed partial class Checker {
             var first = list.Count;
             if (showing) {
                 if (source.Position(s.Span.Start).Line == previous) {
-                    Error("X001", s.Span, "each statement of an example starts on its own line", Insert(s.Span.Start, "\n  "));
+                    Error("X001", s.Span, "each statement of an example starts on its own line", new Edit(Span.At(s.Span.Start), "\n  ", StandIn: false));
                 }
                 previous = source.Position(s.Span.End).Line;
                 list.Add(Report(ExampleReport.Line, Line(s)));
