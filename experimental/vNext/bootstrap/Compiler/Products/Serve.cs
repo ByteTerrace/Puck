@@ -127,8 +127,11 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         try {
             Rebuild(0);
             log($"watching {files.Count} file{(files.Count == 1 ? "" : "s")} under {root}");
-            foreach (var seen in changes.GetConsumingEnumerable(stop)) {
-                Rebuild(seen);
+            // A mounted source tree can miss change notifications (notably WSL's Windows drives).
+            // Still watch for immediate edits, but reconcile the snapshot even after a lost wake-up.
+            while (!stop.IsCancellationRequested) {
+                var notified = changes.TryTake(out var seen, OperatingSystem.IsLinux() ? 500 : Timeout.Infinite, stop);
+                Rebuild(notified ? seen : Stopwatch.GetTimestamp());
             }
         } catch (OperationCanceledException) {
         } finally {
