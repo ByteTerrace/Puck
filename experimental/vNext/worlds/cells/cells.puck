@@ -12,7 +12,6 @@ const slow: fixed64 = 0.005      // the fastest a mote drifts in a tick
 struct Mote { pos: fixed64x2 in -1..=1 way: fixed64x2 in -0.01..=0.01 rank: u32 in 0..count }
 state {
   sea: stream
-  begun: bool = false
   motes: [Mote; count]
   keys: [u64; count]
   ids: [u32; count]
@@ -23,14 +22,14 @@ fn drawn(word: u32) -> fixed64 in -1..=1 { return clamp(fixed64(word >> 15) / 65
 // Counted from the corner: numbers that are never below zero make the shortest keys to sort.
 fn cell_at(x: fixed64 in -1..=1) -> i32 { return i32(floor((x + 1) * across)) }
 
-tick {
-  if not begun {
-    for i in 0..count {
-      motes[i].pos = (drawn(word = next(sea)), drawn(word = next(sea)))
-      motes[i].way = (drawn(word = next(sea)) * slow, drawn(word = next(sea)) * slow)
-    }
-    begun = true
+begin {
+  for i in 0..count {
+    motes[i].pos = (drawn(word = next(sea)), drawn(word = next(sea)))
+    motes[i].way = (drawn(word = next(sea)) * slow, drawn(word = next(sea)) * slow)
   }
+}
+
+tick {
   for i in 0..count {
     let at = motes[i].pos + motes[i].way
     if abs(at.x) > 1 { motes[i].way.x = -motes[i].way.x }

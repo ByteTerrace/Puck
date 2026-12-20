@@ -189,6 +189,12 @@ public sealed partial class WorldChecker {
                     near is null ? Replace(list!.Value.Span, "()") : name is { } wrong ? Replace(wrong.Span, near) : Insert(a.Span.Start, $"{near} = "));
                 continue;
             }
+            if (face.Inputs.First(x => x.Name == a.TextOf(n)).Owner is { Length: > 0 } owner) {
+                if (Owner(i, a.TextOf(n), owner, value) && !bound.TryAdd(a.TextOf(n), value.Text)) {
+                    Error("T021", a.Span, $"'{a.TextOf(n)}' is given twice", Replace(list!.Value.Span, $"({string.Join(", ", bound.Select(b => $"{b.Key} = {b.Value}"))})"));
+                }
+                continue;
+            }
             if (!sources.Contains(value.Text)) {
                 var near = Nearest.To(value.Text, sources) ?? sources.FirstOrDefault();
                 if (near is null) {
@@ -206,9 +212,10 @@ public sealed partial class WorldChecker {
         if (unbound.Count > 0) {
             if (!diagnostics.Any) {
                 var source = sources.FirstOrDefault();
-                var text = string.Join(", ", bound.Select(b => $"{b.Key} = {b.Value}").Concat(unbound.Select(u => $"{u} = {source ?? "pad"}")));
-                Error("W005", i.Span, $"input {string.Join(", ", unbound.Select(u => $"'{u}'"))} of '{module}' is bound to nothing; bind it to a seat or port",
-                    source is null ? [Insert(i.Span.Start, "seat pad: Stick\n  "), Replace(list!.Value.Span, $"({text})")] : [Replace(list!.Value.Span, $"({text})")]);
+                string? Asks(string u) => face.Inputs.First(x => x.Name == u).Owner is { Length: > 0 } owner ? world.Instances.FirstOrDefault(x => x.Module == owner)?.Key ?? owner : null;
+                var text = string.Join(", ", bound.Select(b => $"{b.Key} = {b.Value}").Concat(unbound.Select(u => $"{u} = {Asks(u) ?? source ?? "pad"}")));
+                Error("W005", i.Span, $"input {string.Join(", ", unbound.Select(u => $"'{u}'"))} of '{module}' is bound to nothing; bind it to {(unbound.All(u => Asks(u) is not null) ? "an instance above" : "a seat or port")}",
+                    source is null && unbound.Any(u => Asks(u) is null) ? [Insert(i.Span.Start, "seat pad: Stick\n  "), Replace(list!.Value.Span, $"({text})")] : [Replace(list!.Value.Span, $"({text})")]);
             }
             return;
         }
@@ -217,6 +224,33 @@ public sealed partial class WorldChecker {
             Error("F001", i.Child(SyntaxKind.Lineage)!.Value.Span, $"'{w}' names {declared[w]} in this world, so it cannot also be an earlier name", Stand(i.Child(SyntaxKind.Lineage)!.Value.Span, ""));
         }
         world.Instances.Add(new InstanceSymbol(i.TextOf(key), module, was, face.Inputs.Select(x => bound[x.Name]).ToArray(), key.Span));
+    }
+
+    /// <summary>The instance that another asks: one of its module, and above it, for the block is the order of time.</summary>
+    bool Owner(Syntax i, string input, string module, Syntax value) {
+        if (world.Instances.FirstOrDefault(x => x.Key == value.Text) is { } above) {
+            if (above.Module == module) {
+                return true;
+            }
+            Error("W014", value.Span, $"'{value.Text}' is a {above.Module}, and '{input}' asks a {module}", world.Instances.FirstOrDefault(x => x.Module == module) is { } right ? Replace(value.Span, right.Key) : Stand(i.Span, ""));
+            return false;
+        }
+        var below = syntax.All(SyntaxKind.Instance).Where(x => x.Span.Start > i.Span.Start && Checker.NameOf(x, 0) == value.Text).Select(x => (Syntax?)x).FirstOrDefault();
+        if (below is { } late) {
+            var key = Checker.NameOf(i, 0);
+            var circle = late.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument).Any(a => a.Nodes[^1].Text == key) == true;
+            Error("W014", value.Span, circle ? $"'{key}' and '{value.Text}' ask each other; one asks only what stands above it, so move what both need into a module above them"
+                : $"'{value.Text}' stands below '{key}' and ticks after it; one asks only what stands above it",
+                circle ? [Stand(i.Span, "")] : [Replace(late.Span, ""), Insert(i.Span.Start, $"{late.Text}\n  ")]);
+            return false;
+        }
+        if (value.Text == Checker.NameOf(i, 0)) {
+            Error("W014", value.Span, $"'{value.Text}' asks itself; its tick has its own state", Stand(i.Span, ""));
+            return false;
+        }
+        var near = world.Instances.FirstOrDefault(x => x.Module == module)?.Key;
+        Error("W014", value.Span, $"no instance above is named '{value.Text}'; '{input}' asks a {module}", near is null ? Insert(i.Span.Start, $"{(value.Text == module || value.Kind != SyntaxKind.Name ? "" : $"{value.Text}: ")}{module}()\n  ") : Replace(value.Span, near));
+        return false;
     }
 
     void Budget() {

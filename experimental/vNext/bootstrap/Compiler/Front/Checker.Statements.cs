@@ -18,12 +18,13 @@ public sealed partial class Checker {
         }
     }
 
-    void Tick(Syntax s) {
-        var f = new FunctionSymbol("tick", s) { Effect = Effect.Sim };
-        module.Tick = f;
+    /// <summary>A module's tick, or its begin, which runs once before the first one and sees what a tick sees.</summary>
+    FunctionSymbol Simulated(Syntax s, string name) {
+        var f = new FunctionSymbol(name, s) { Effect = Effect.Sim };
         if (s.Child(SyntaxKind.Block) is { } b) {
             Code(f, b, Where.Tick);
         }
+        return f;
     }
 
     void Entry(Syntax s) {
@@ -44,13 +45,13 @@ public sealed partial class Checker {
 
     /// <summary>A migrate assigns value fields once and may write elements in place (spec/lang.md §6).</summary>
     void Migrate(Syntax s) {
+        if (module.Previous is { } previous && module.State is { } state && previous.Root == state.Root) {
+            module.Spent = new Diagnostic("F004", source, s.Span, "this migrate is done: the state that runs already has this layout; remove it", [Replace(s.Span, "")]);
+            return;
+        }
         var f = new FunctionSymbol("migrate", s) { Effect = Effect.Sim };
         module.Migrate = f;
         if (s.Child(SyntaxKind.Block) is not { } b) {
-            return;
-        }
-        if (module.Previous is { } previous && module.State is { } state && previous.Root == state.Root) {
-            Error("F004", s.Span, "this migrate never runs: the state that runs already has this layout; remove it", Replace(s.Span, ""));
             return;
         }
         Code(f, b, Where.Migrate);
@@ -652,6 +653,7 @@ public sealed partial class Checker {
             Error("N011", root.Span, v.Kind switch {
                 VariableKind.State => $"'{name}' is state, which only the tick and migrate assign",
                 VariableKind.Local => $"'{name}' is a let, which keeps its value; declare it with var",
+                VariableKind.Input when v.Type is Ty.Owner o => $"only '{o.Module}' writes its state; ask one of its functions",
                 VariableKind.Input => $"'{name}' is an input, which the tick reads and never assigns",
                 _ => $"'{name}' is {declared[name].What}, which keeps its value",
             }, fix);
@@ -855,6 +857,9 @@ public sealed partial class Checker {
                 if (Find(root.Text) is { } v) {
                     flow.Forget(v);
                 }
+            }
+            if (IsOwnState(n)) {
+                module.Fields.ForEach(f => flow.Forget(f.Variable));
             }
             Havoc(n);
         }

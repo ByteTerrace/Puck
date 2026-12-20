@@ -6,6 +6,8 @@ namespace Puck.Compiler;
 public sealed record WorldProduct(string World, Plan Plan, FrameProgram? Frame, IReadOnlyDictionary<Digest, byte[]> Bytes, IReadOnlyDictionary<Digest, LayoutDescriptor> Layouts) {
     /// <summary>What a migration from each predecessor drops, for the switch's report (spec/layout.md §7).</summary>
     public IReadOnlyList<string> Dropped { get; init; } = [];
+    /// <summary>The module of each instance by its key, where that is known: a plan names images and no modules.</summary>
+    public IReadOnlyDictionary<string, string> Modules { get; init; } = new Dictionary<string, string>();
     public LayoutDescriptor Layout(Digest hash) => Layouts.TryGetValue(hash, out var d) ? d : throw new KeyNotFoundException($"the plan of '{World}' names no layout {hash}");
 }
 
@@ -150,7 +152,7 @@ public static class Composer {
             }
             return entered[m.Name] = (uint)at;
         }
-        uint Input(string source) => seats.FindIndex(s => s.Name == source) is >= 0 and var i ? (uint)block.Locate($"seat_{seats[i].Name}").Offset
+        uint Input(string source) => blocks.Skip(1).FirstOrDefault(b => b.Key == source) is { } owner ? owner.Offset : seats.FindIndex(s => s.Name == source) is >= 0 and var i ? (uint)block.Locate($"seat_{seats[i].Name}").Offset
             : (uint)block.Locate($"port_{source}/record").Offset;  // a sampled read points at the record (spec/plan.md §3)
         var end = Math.Max((uint)block.Size, 1);  // an instance never shares the world block's offset, even when that block is empty
         foreach (var i in world.Instances) {
@@ -158,6 +160,10 @@ public static class Composer {
             var offset = Align(end, 64);
             blocks.Add(new Block(i.Key, i.Was, Keep(m.State), offset, (uint)m.State.Size, Entry(m), m.Tick, m.Migrate, i.Inputs.Select(Input).ToArray(), Seq<uint>.Empty));
             end = offset + (uint)m.State.Size;
+        }
+        if (world.Node is not null && world.Instances.FirstOrDefault(i => modules[i.Module].Begin != Block.None) is { } begun) {
+            diagnostics.Add("W010", world.Source, begun.Span, $"'{begun.Module}' has a begin, which only a world gives; instance it in a world", new Edit(begun.Span, "", StandIn: true));
+            return null;
         }
         if (unbound) {
             return null;
@@ -181,13 +187,20 @@ public static class Composer {
                 world.Instances.Select(i => modules[i.Module]).SelectMany(m => m.Machine!.Functions.Select(f => Stack(m, f))).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()) {
                 MaxWorlds = node?.Worlds ?? 0, MaxRetiring = node?.Retiring ?? 0, Pools = node?.Pools.ToArray() ?? Seq<NodePool>.Empty,
             });
+        var begins = world.Instances.Select((x, i) => (MigrationOp)new MigrationOp.Begin((uint)i + 1, modules[x.Module].Begin)).Where(b => ((MigrationOp.Begin)b).Ordinal != Block.None).ToArray();
+        if (begins.Length > 0) {
+            plan = plan with { Migrations = new[] { new MigrationEntry(Digest.Zero, begins) } };
+        }
         var all = new Dictionary<Digest, LayoutDescriptor>(layouts);
         foreach (var (d, l) in predecessors.SelectMany(p => p.Layouts)) {
             all[d] = l;
         }
-        var migrations = new List<MigrationEntry>();
+        var migrations = plan.Migrations.ToList();
         var dropped = new List<string>();
         foreach (var old in predecessors.Where(p => p.Plan.ArenaDigest != plan.ArenaDigest).DistinctBy(p => p.Plan.ArenaDigest)) {
+            if (Replaced(world, modules, blocks, old, diagnostics)) {
+                return null;
+            }
             try {
                 var derived = Derive.Program(old.Plan, plan, d => all[d]);
                 migrations.Add(new MigrationEntry(old.Plan.ArenaDigest, derived.Program));
@@ -205,7 +218,7 @@ public static class Composer {
         // A node's memory is its arena and its pools, which it declares whole (spec/budget.md §5): it has no need to derive.
         plan = node is not null ? plan : plan with { Budget = plan.Budget with { CpuNeed = Budgets.CpuNeed(plan, predecessors.Select(p => p.Plan), d => all[d]), GpuNeed = Budgets.GpuNeed(plan) } };
         bytes[plan.Hash] = plan.Encode();
-        return new WorldProduct(world.Name, plan, frame, bytes, layouts) { Dropped = dropped };
+        return new WorldProduct(world.Name, plan, frame, bytes, layouts) { Dropped = dropped, Modules = world.Instances.ToDictionary(i => i.Key, i => i.Module, StringComparer.Ordinal) };
     }
 
     /// <summary>The module, among these and those they call, that has no image because it imports from the OS. One whose types or constants alone are used is in no image.</summary>
@@ -322,6 +335,28 @@ public static class Composer {
         var numbered = at.Held is EnumType held && held.Values.Concat(held.Retired).FirstOrDefault(v => v.Key == name) is { } former ? $" = {former.Number}" : "";
         diagnostics.Add(r.Code, at.Module.Source, at.Holder.Kind == SyntaxKind.State ? at.Holder.Token(TokenKind.Name)!.Value.Span : at.Holder.Declared!.Value.Span, r.Text,
             new Edit(Span.At(at.Holder.Span.End - 1), $"  retired {name}{numbered}\n"));
+    }
+
+    /// <summary>
+    /// Refuses an edit that takes one instance out and puts another of its module in: a new name would lose its state unsaid. One whose module is
+    /// gone too counts where its state has the same layout, for then the module has a new name.
+    /// </summary>
+    static bool Replaced(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, List<Block> blocks, WorldProduct old, Diagnostics diagnostics) {
+        bool Same(Block was, Block now) => now.Key == was.Key || now.Was.Contains(was.Key);
+        var gone = old.Plan.Blocks.Skip(1).Where(o => !blocks.Any(b => Same(o, b))).ToList();
+        var found = false;
+        foreach (var (instance, block) in world.Instances.Zip(blocks.Skip(1)).Where(x => !old.Plan.Blocks.Any(o => Same(o, x.Second)))) {
+            var could = gone.Where(o => old.Modules.GetValueOrDefault(o.Key) is { } module && (module == instance.Module || !modules.ContainsKey(module) && o.Layout == block.Layout && o.Size > 0)).ToList();
+            if (could.Count == 0) {
+                continue;
+            }
+            var node = WorldSymbol.Placed(world.Syntax).First(i => Checker.NameOf(i, 0) == instance.Key);
+            diagnostics.Add("LAY07", world.Source, instance.Span, $"'{instance.Key}' is new and '{could[0].Key}' is gone, with all its state; say 'from {could[0].Key}' where it is the same one renamed. "
+                + $"For one that begins anew, save once without '{could[0].Key}' first", new Edit(Span.At(node.Span.End), instance.Was.Count == 0 ? $" from {could[0].Key}" : $", {could[0].Key}", StandIn: could.Count > 1));
+            gone.Remove(could[0]);
+            found = true;
+        }
+        return found;
     }
 
     /// <summary>A migrate the derived program never calls would be code that looks as if it ran (spec/plan.md §6).</summary>

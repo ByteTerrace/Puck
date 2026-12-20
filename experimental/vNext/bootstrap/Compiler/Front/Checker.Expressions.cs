@@ -175,13 +175,13 @@ public sealed partial class Checker {
     // ---- literals
 
     /// <summary>
-    /// Whether a decimal that nothing around it gives a type is a float here: in a pass, in a function that only passes call, and in one that
-    /// takes or gives floats and no fixed number.
+    /// Whether a decimal that nothing around it gives a type is a float here: in a pass, and in a function that takes or gives floats and no fixed
+    /// number. Who calls a function never settles what it means.
     /// </summary>
     bool floats;
 
-    bool InFloats(FunctionSymbol f) => ForPasses.Contains(f.Name)
-        || f.Parameters.Select(p => p.Type).Append(f.Result).SelectMany(Numbers).ToList() is var all && all.Contains(Kind.Float32) && !all.Any(k => PType.Of(k).IsFixed);
+    bool InFloats(FunctionSymbol f) =>
+        f.Parameters.Select(p => p.Type).Append(f.Result).SelectMany(Numbers).ToList() is var all && all.Contains(Kind.Float32) && !all.Any(k => PType.Of(k).IsFixed);
 
     static IEnumerable<Kind> Numbers(Ty t) => t switch {
         Ty.View v => Numbers(v.Element),
@@ -190,21 +190,6 @@ public sealed partial class Checker {
         Ty.Maybe m => Numbers(m.Of),
         _ => t.Pir is { } p ? [p.Kind] : [],
     };
-
-    HashSet<string>? forPasses;
-    /// <summary>The functions that nothing but a pass reaches, by the names that each item's text has.</summary>
-    HashSet<string> ForPasses => forPasses ??= OnlyPasses(module.Syntax);
-
-    static HashSet<string> OnlyPasses(Syntax module) {
-        static IEnumerable<string> Named(Syntax s) => s.Kind == SyntaxKind.Name ? [s.Text] : s.Nodes.SelectMany(Named);
-        var items = module.Nodes.Select(i => (i.Kind, Own: i.Kind == SyntaxKind.Function && !i.Has("export") && i.Declared is { } n ? i.TextOf(n) : null, Names: Named(i).ToHashSet())).ToList();
-        var reached = items.Where(i => i.Kind == SyntaxKind.Pass).SelectMany(i => i.Names).ToHashSet();
-        var mine = items.Where(i => i.Own is not null).ToList();
-        while (mine.Where(i => reached.Contains(i.Own!)).SelectMany(i => i.Names).Count(reached.Add) > 0) { }
-        reached.IntersectWith(mine.Select(i => i.Own!));
-        while (items.Where(i => i.Kind != SyntaxKind.Pass && (i.Own is null || !reached.Contains(i.Own))).SelectMany(i => i.Names).Count(reached.Remove) > 0) { }
-        return reached;
-    }
 
     /// <summary>The type a number takes when nothing around it says.</summary>
     Ty Default(bool whole) => whole ? Ty.I32 : floats ? Ty.Float32 : Ty.Fixed64;
@@ -644,6 +629,13 @@ public sealed partial class Checker {
         if (from.Type.IsUnknown) {
             return from;
         }
+        if (from.Type is Ty.Owner o) {
+            if (imports.GetValueOrDefault(o.Module) is not { } face) {
+                return UnknownValue;
+            }
+            return face.Type("State") is Ty.Record shown ? Member(Through(shown, from, true), name, span, all)
+                : Bad("N010", span, $"'{o.Module}' does not show its state; ask one of its functions, or write 'export state' there", Stand(all, "0"));
+        }
         if (from.Type is Ty.Record r) {
             if (r.Find(name) >= 0) {
                 Noted(span, r, name, Uses.Reads);
@@ -847,6 +839,9 @@ public sealed partial class Checker {
             }
             if (held is { Type: Ty.Record { InPlace: false } }) {
                 return Bad("T026", s.Span, $"'{inner.Text}' is passed by its value, and a function gives the new one back: {held.Name} = ...; only what lies in an array, or has one in it, is changed where it stands", Stand(s.Span, inner.Text));
+            }
+            if (IsOwnState(s)) {
+                return Bad("T036", s.Span, "&state is this module's own state, given to a function that takes &State", Stand(s.Span, "0"));
             }
             return Unsaid(inner) || diagnostics.Any ? UnknownValue : Bad("T026", s.Span, "'&' refers to a struct in memory: a reference, one of its struct members, or a struct over an address", Stand(s.Span, inner.Text));
         }

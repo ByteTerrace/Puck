@@ -40,7 +40,8 @@ public static class Linker {
     public static Module Merge(IReadOnlyList<Module> modules, bool stages = false) {
         Module Own(Module m, int index) {
             string Named(string name) => index == 0 ? name : $"{m.Name}.{name}";
-            string Shared(string table) => table.Contains('.', StringComparison.Ordinal) ? table : Named(table);
+            // A table of another module is called Module.t here already. The columns of one of vectors are t.0 and t.1, and they are the module's own.
+            string Shared(string table) => table.IndexOf('.') is >= 0 and var dot && !char.IsAsciiDigit(table[dot + 1]) ? table : Named(table);
             var exports = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var e in m.Externals.Where(e => e.Convention == Convention.Puck)) {
                 if (Enumerable.Range(0, modules.Count).FirstOrDefault(i => modules[i].Name == e.Library, -1) is >= 0 and var i) {

@@ -160,8 +160,8 @@ Zorder.level2                1.4
 Zorder.level3                2.3
 Zorder.next2                 412.6
 Zorder.next3                 410.0
-world cells                  8810.0
-world court                  400.0
+world cells                  6147.4
+world court                  357.1
 world marks                  7.7
 world moon                   58.6
 world shoal                  177.7

@@ -92,6 +92,9 @@ public sealed record Plan(
 
     public Digest Hash => Digest.Of(Encode());
 
+    /// <summary>The instances that begin, as the program from nothing lists them: that from the zero digest, which is no arena's.</summary>
+    public IEnumerable<MigrationOp.Begin> Begins => Migrations.FirstOrDefault(m => m.From == Digest.Zero)?.Program.OfType<MigrationOp.Begin>() ?? [];
+
     public Digest SimPlan => Formats.Hash.Tagged("puck.simplan.v1", new ByteWriter().U32((uint)Kind).U32((uint)Os).Bytes(SimSection()).ToArray());
 
     public Digest PresentSchema => Formats.Hash.Tagged("puck.present.v1", PresentSection());

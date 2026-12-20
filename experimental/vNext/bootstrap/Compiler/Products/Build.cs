@@ -47,8 +47,11 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
     public Digest BuildKey { get; init; }
     /// <summary>The key of its check: the same without the bodies of others and the interfaces that its image binds to.</summary>
     internal Digest CheckKey { get; init; }
+    /// <summary>What its examples ask of other modules.</summary>
+    internal Digest AsideKey { get; init; }
     /// <summary>Every product's bytes by their hash: the image, the interface, the layouts, the shaders.</summary>
     public IReadOnlyDictionary<Digest, byte[]> Bytes { get; init; } = new Dictionary<Digest, byte[]>();
+    /// <summary>Its functions. Their marks are places in the text that they were lowered from, which a comment may have moved since: nobody asks a product for a line.</summary>
     public Module? Pir { get; init; }
     /// <summary>The image, or null for a module that imports from the OS: only a program does that (spec/image.md §1), so
     /// such a module has an interface and PIR to link, and no image.</summary>
@@ -59,6 +62,8 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
     public ModuleSymbol? Examples { get; init; }
     /// <summary>What is wrong with the examples.</summary>
     public IReadOnlyList<Diagnostic> Aside { get; init; } = [];
+    /// <summary>The ordinal of its begin in the image.</summary>
+    public uint Begin { get; init; } = Block.None;
     public bool Migrates => Migrate != Block.None;
     /// <summary>The declared interface this module implements, or null: it binds by the declared hash.</summary>
     public string? Implements { get; init; }
@@ -128,7 +133,9 @@ public static class Builder {
         var bodies = stages.Run("hash", () => Bodies.Of(pir, e => BodyOf(e, below)));
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
-        string[] roots = [.. exported, .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
+        // The composer's alone, behind the exports: no importer sees a begin, or a migrate, which stands between two versions of one module.
+        string[] hidden = [.. symbol.Begin is null ? Array.Empty<string>() : ["begin"], .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
+        string[] roots = [.. exported, .. hidden];
         // An export keeps its place in the image. One that is a shader's has no code there, and nothing that the checker lets pass calls it.
         var hollow = pir with { Functions = pir.Functions.Select(f => f.Effect == Effect.Gpu && f.Stage == Stage.None ? Hollow(f) : f).ToArray() };
         // What a module that does not travel does changes no code here: it stays a call through a slot.
@@ -159,7 +166,6 @@ public static class Builder {
                 return d;
             }
             bytes[face.Hash] = face.Encode();
-            // A migrate stands between two versions of one module, so no importer sees it: it is last, and not in the interface.
             var exports = roots.Select(r => (r, Linker.SignatureOf(pir.Functions.First(f => f.Name == r)))).ToList();
             var image = pir.Externals.Any(e => e.Convention != Convention.Puck) ? null : Linker.Image(code, face.BindingHash, exports, e => {
                 var target = imports[e.Library];
@@ -171,6 +177,7 @@ public static class Builder {
             var last = (uint)(exports.Count - 1);
             return new ModuleProduct(symbol.Name, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, passes,
                 symbol.Imports.ToArray()) {
+                Begin = symbol.Begin is null ? Block.None : (uint)exported.Count,
                 Bytes = bytes, Pir = pir, Code = image, Machine = code, MachineKey = machineKey, Shaders = shaders, Bodies = bodies, Symbol = symbol,
                 Travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below)), Implements = implemented?.Name,
                 Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
@@ -191,13 +198,16 @@ public static class Builder {
     /// <summary>A checked module's interface, which no code is needed for.</summary>
     public static ModuleInterface FaceOf(ModuleSymbol symbol, DeclaredInterface? implemented = null) =>
         implemented?.Face.ForImplementation(symbol.Raw) ?? new ModuleInterface(symbol.Name,
-            symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
+            InputsOf(symbol),
             ExportsOf(symbol).Select(e => symbol.Functions.FirstOrDefault(f => f.Name == e) is { } f
                 ? new InterfaceExport(e, Checker.SignatureOf(f.Parameters.Select(p => symbol.Outward(p.Type)), symbol.Outward(f.Result)),
                     f.Parameters.Select(p => symbol.Outward(p.Type)).ToArray(), symbol.Outward(f.Result), f.Effect) { Names = f.Names, End = f.End, OutsideGpu = f.OutsideGpu?.Type }
                 // A tick takes its state and its TickEnv (spec/abi.md §1).
                 : new InterfaceExport(e, Signature.Of([Kind.Ptr, Kind.Ptr], []), new Ty[] { Ty.Ptr, Ty.Ptr }, Ty.None, Effect.Sim) { Names = Seq<string>.Empty }).ToArray(),
             symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw);
+
+    static Seq<(string, Digest, string)> InputsOf(ModuleSymbol symbol) => symbol.Inputs.Select(i => i.Type is Ty.Owner o ? (i.Name, Digest.Zero, o.Module)
+        : (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash, "")).ToArray();
 
     static List<string> ExportsOf(ModuleSymbol symbol) => [.. symbol.Tick is null ? Array.Empty<string>() : ["tick"], .. symbol.Functions.Where(f => f.Exported).Select(f => f.Name)];
 

@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace Puck.Compiler;
 
 public enum SyntaxKind : byte {
-    File, Module, Raw, Takes, Import, Input, State, Field, Lineage, Retired, Constant, Struct, Member, Enum, EnumValue, Tick, Migrate,
+    File, Module, Raw, Takes, Import, Input, State, Field, Lineage, Retired, Constant, Struct, Member, Enum, EnumValue, Begin, Tick, Migrate,
     Function, Parameters, Parameter, Foreign, ForeignFunction, Cell, Entry,
     Pass, Vertex, Fragment, Draw,
     World, Rate, Seat, Port, Export, Instance, Budget, BudgetItem, Node, Platform, Limit, NodeEntry,

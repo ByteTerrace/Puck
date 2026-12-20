@@ -43,7 +43,7 @@ public sealed partial class Checker {
     /// <summary>The names with the item each stands in, in the order of the source.</summary>
     Reference[] Owned() {
         var items = module.Syntax.Nodes.SelectMany(n => n.Kind == SyntaxKind.Foreign ? n.Nodes : [n]).Select(n => (n.Span, Name: n.Kind switch {
-            SyntaxKind.Tick => "tick", SyntaxKind.Migrate => "migrate", SyntaxKind.Entry => "entry", SyntaxKind.State => "state",
+            SyntaxKind.Begin => "begin", SyntaxKind.Tick => "tick", SyntaxKind.Migrate => "migrate", SyntaxKind.Entry => "entry", SyntaxKind.State => "state",
             _ => n.Declared is { } d ? n.TextOf(d) : "",
         })).ToArray();
         var at = 0;

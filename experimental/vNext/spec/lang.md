@@ -47,7 +47,8 @@ for geometry, bindings and storage.
 For composition keep the previous plan and layout in the same output directory.
 Use [lineage](layout.md#5-field-identity-and-lineage) for renames and removals
 (`level: fixed64 = 0 from height`, `retired total`). For incompatible edits,
-put a `migrate` block in the module for that transition. Remove it on the next edit.
+put a `migrate` block in the module for that transition. Remove it on the next edit:
+once its work is done, `F004` says so and the module is built without it.
 
 Read previous state through `old`. Assign each field without arrays once.
 Write array elements in place. Stores override [derived values](layout.md#7-zeroing-and-what-migrations-derive)
@@ -74,8 +75,8 @@ A literal has no suffix. Context supplies the lane type in either operand order.
 A decimal requires a fractional type. When a product must give `fixed64`,
 a literal paired with `unit64` takes `fixed64`. Otherwise untyped whole numbers
 default to `i32`. A decimal or vector among bare operands selects the fractional
-default, `fixed64`. Use `float32` in a pass, a shader-only helper or a function
-with floats and no fixed numbers in its signature.
+default, `fixed64`, and `float32` in a pass or in a function with floats and no
+fixed numbers in its signature. Who calls a function does not change it.
 
 ### Ranges
 
@@ -105,7 +106,7 @@ fixed sums and differences.
 ### Bindings and calls
 
 Module declarations are visible throughout their module. Names are distinct.
-A function cannot read state fields by name and may reuse their names locally.
+A function cannot read state fields or inputs by name and may reuse their names locally.
 A tick, migration or pass reserves them.
 
 - `let` binds once. `var` allows reassignment. Supply a type or initial value.
@@ -255,7 +256,40 @@ Worlds and nodes share a namespace. A world declares a rate dividing 50,400,
 seats, instances and a [budget](budget.md). Bind each input by name.
 Name repeated instances separately, as in `left: Lift(lever = pad)`.
 A renamed instance preserves identity with `Elevator(lever = pad) from Lift`.
+Without `from` an edit that takes out one instance and puts in another of its module is refused (`LAY07`).
+Taking one out by itself drops its state.
 Instances tick in the order the block lists them ([plan §4](plan.md#4-one-tick-in-order)).
+
+`begin { ... }` sets a module up. It sees what a tick sees and runs once for each instance, in the order of the block:
+before any module's first tick, or before its own where an edit adds the instance. A load, a rename with `from` and a
+`begin` or a field added to an instance that already runs do not start it. Where a round begins again, put the work in a
+function and call it from both, as in `begin { deal(own = &state) }`.
+
+**Owners.** Only a module writes its state. Another asks it through an input named after the module,
+and the world binds an instance that stands above the one that asks.
+
+```puck
+module Keys
+export state { holder: [u8 in 0..=4; 4] }
+export fn take(own: &State, key: u32 in 0..4, by: u8 in 1..=4) -> bool {
+  if own.holder[key] != 0 { return false }
+  own.holder[key] = by
+  return true
+}
+
+module Doors
+input keys: Keys
+state { open: bool = false }
+tick { open = keys.take(key = 1, by = 2) or keys.holder[1] == 2 }
+```
+
+- The input brings the module in, so it needs no import. `export state` lets others read the fields in place.
+  Without it they can only call the functions that take `&State` first. The input stands for that argument.
+- A request runs at once. Of two in one tick the first gets its answer first. The answer is a value and never a view.
+- In its own tick a module passes `own = &state`. The fields are written before the call and read after it, so
+  such a call cannot stand behind `and`, `or`, `then` or `else`.
+- A function can take an instance too, as in `fn near(keys: Keys)`.
+- A pass shows only its own module's state.
 
 ## 9. Interfaces
 
