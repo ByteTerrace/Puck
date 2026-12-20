@@ -1,5 +1,5 @@
-/// Whether a channel's head is taken (spec/release.md §3): whose it is, that it comes after what this install has, and
-/// that all it needs is here.
+/// Verifies a release channel head (`spec/release.md` §3): signer chain, monotonic sequence continuity from the
+/// installed manifest, and presence of all platform-required objects in the local store.
 raw module Heads
 import Os
 import Cas
@@ -11,38 +11,38 @@ import Sha256
 import Texts
 import Views
 
-/// What became of a head, by the number of the REL code where it is refused with one.
+/// Verification outcome for a channel head. Values below 100 are the numeric REL code of the refusal.
 export enum Verdict: u32 {
   accepted = 0
-  /// Those of `Release.Refusal`.
+  /// Manifest or certificate parse/validation errors matching `Release.Refusal`.
   form = 1 ended = 2 hash = 3 number = 4 channel = 5 unsorted = 6 platform = 7 parent = 8 byte = 9 scheme = 18 high = 19
   range = 20 key = 21 worlds = 32
-  /// Its signer is of another root, or none of this channel's, or has expired; or a signature does not hold.
+  /// Signer certificate has wrong root key, is unauthorized for the channel, expired, or failed signature verification.
   other_root = 11 no_signer = 12 expired = 13 unsigned = 14
-  /// It does not follow what this install has, or is no newer, or is another channel's.
+  /// Head does not descend from the installed manifest, is not newer, or targets a different channel.
   unfollowed = 15 older = 16 other_channel = 31
-  /// The bytes of something it needs do not hash to their name, or are not as many as it says (PKM20).
+  /// Required object bytes failed SHA-256 verification or did not match the manifest size (PKM20).
   damaged = 120
-  /// The channel did not give something that it needs.
+  /// Channel did not supply a required object.
   missing = 200
-  /// The store could not keep or read it, and `Cas.failure` says why.
+  /// Local store could not read or store a required object; inspect `Cas.failure`.
   store = 211
-  /// Its stub is not the one a first install asks for.
+  /// First-install manifest stub digest does not match the pinned launcher digest.
   other_stub = 230
-  /// It is the manifest that this install has.
+  /// Head digest matches the manifest already installed.
   known = 255
 }
 
-/// Writes the name of this launcher's federation, the SHA-256 of its root key.
+/// Writes the federation identifier (SHA-256 of the embedded root public key) to `to`.
 export fn federation(to: &[u8; 32]) { Sha256.hash(data = claim([u8], Root.point(), 97), out = to) }
 
-/// "linux" or "win", as a manifest writes it.
+/// Returns the manifest platform name for this OS: `"linux"` or `"win"`.
 export fn platform() -> [u8] {
   if Os.platform() == .linux { return "linux" }
   return "win"
 }
 
-// Opens an object, fetched unless the store has it whole. Cas.drop ends it.
+// Opens object name from the store or fetches it from server. Caller releases to.rest with Cas.drop.
 fn present(root: ptr, server: [u8], name: [u8; 32], most: u64, to: &Texts.Cursor) -> Verdict {
   let code = Http.open(server = server, root = root, name = name, most = most, to = &to)
   if code == .got { return .accepted }
@@ -50,7 +50,7 @@ fn present(root: ptr, server: [u8], name: [u8; 32], most: u64, to: &Texts.Cursor
   return if code == .store then .store else .missing
 }
 
-// The signer: a certificate of this stub's root (REL11) for the channel (REL12) that has not expired (REL13), and both signatures hold (REL14).
+// Verifies the signer certificate against Root.point() (REL11), channel (REL12), expiry (REL13), and both P-384 signatures (REL14).
 fn check_signer(root: ptr, server: [u8], m: &Release.Manifest) -> Verdict {
   let text = stack(Texts.Cursor)
   let fetched = present(root = root, server = server, name = m.signer, most = Http.text_most, to = &text)
@@ -73,9 +73,9 @@ fn check_signer(root: ptr, server: [u8], m: &Release.Manifest) -> Verdict {
   return refused
 }
 
-/// Reads `head`, the channel's answer, into `m`, and gets what it needs into the store at `root`. `last` is the
-/// manifest this install has and `sequence` its number. On a first install there is none, and `pinned` is the stub that
-/// the player asked for: nothing at any other time.
+/// Parses `head` into `m`, verifies its channel, signer, lineage, and fetches all required objects into `root`. `last`
+/// and `sequence` identify the currently installed manifest and are ignored on first install (when `pinned` is
+/// non-empty). On first install, `pinned` must match the manifest's stub digest for this platform.
 export fn accept(
   root: ptr,
   server: [u8],
@@ -88,10 +88,10 @@ export fn accept(
 ) -> Verdict {
   let refused = Release.manifest(text = head, platform = platform(), m = &m)
   if refused != .none { return Verdict(u32(refused)) else .form }
-  // A server may answer with another channel's head, rightly signed (REL31).
+  // Reject a validly signed head served for a different channel (REL31).
   if not Views.equal(a = m.channel, b = channel) { return .other_channel }
   let first = length(pinned) > 0
-  // Before anything is fetched.
+  // Check the pinned launcher digest before downloading any objects.
   if first and not (m.has_stub and Views.equal(a = m.stub, b = pinned)) { return .other_stub }
   let signer = check_signer(root = root, server = server, m = &m)
   if signer != .accepted { return signer }
@@ -105,8 +105,8 @@ export fn accept(
   return closure(root = root, server = server, m = &m)
 }
 
-// Whether the head comes after the last manifest (REL15): its parents, each named by the hash in the one after it, lead back there. The head's
-// signature vouches for them all. Their own signers are not asked, for a certificate that was good when it signed may have expired since.
+// Walks up to 65,536 parent links from m to last (REL15). Ancestor certificates are not rechecked because a valid
+// certificate at signing time may have expired since, and the signed head hash-commits the parent chain.
 fn follows(root: ptr, server: [u8], m: &Release.Manifest, last: [u8; 32], sequence: u64) -> bool {
   let parent = stack([u8; 32])
   for i in 0..32 { parent[i] = m.parent[i] }
@@ -126,7 +126,7 @@ fn follows(root: ptr, server: [u8], m: &Release.Manifest, last: [u8; 32], sequen
   return false
 }
 
-// Gets every object that this machine needs of it, each of the size its line says.
+// Ensures every object listed in m for this platform is present and matches its declared byte size.
 fn closure(root: ptr, server: [u8], m: &Release.Manifest) -> Verdict {
   let r = stack(Texts.Cursor)
   r.rest = m.listed

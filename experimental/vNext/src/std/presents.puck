@@ -1,63 +1,64 @@
-/// The present region (spec/layout.md §10): three slots, the newest named by one word. The tick thread writes one that
-/// nobody reads, and the frame thread pins the newest and reads it, so neither waits for the other. A world's memory
-/// has it at an address, and both threads change its words at once.
+/// Three slots let tick and frame threads work without waiting (spec/layout.md §10). Keep the byte count per half
+/// fixed.
 raw module Presents
 import Wholes
 
-/// The region's head; its slots follow.
+/// Region header; three slots follow.
 export struct Region {
-  latest: u64          /// the newest publication's number, times 4, and its slot
+  latest: u64          /// publication number in bits `2..=63`, slot in `0..=1`, initially zero
   reserved: [u64; 7]
 }
-/// A slot's head; the present block as it was before its tick and as it is after follow.
+/// Slot header; pre-tick and post-tick presentation blocks follow.
 export struct Slot {
-  publication: u64     // the tick thread clears it before it asks for pins, and sets it when the rest is written
+  publication: u64     // cleared before checking pins; set once slot data is written
   tick: u64 schema: [u8; 32]
-  pins: u32            // readers add themselves and take themselves away
-  flags: u32           /// bit 0: the first half is the tick before, under the same schema
+  pins: u32            // active frame-thread readers
+  flags: u32           /// bit 0: pre-tick half is prior tick under same schema
   zero: u64
 }
 
-/// How many bytes a present block takes up to the next of the slot's halves.
+/// Returns the offset in bytes from pre-tick to post-tick data, rounding `count` up to a multiple of 8.
 export fn half(count: u32) -> u64 { return Wholes.align_up(x = u64(count), to = 8) }
 
 fn stride(count: u32) -> u64 {
   return Wholes.align_up(x = wrap(size(Slot) + half(count = count) + u64(count)), to = 64)
 }
 
-/// How many bytes a region takes for a present block of that many.
+/// Returns the region size in bytes for three slots with `count` bytes per half, including headers and padding.
 export fn room(count: u32) -> u64 { return wrap(size(Region) + stride(count = count) * 3) }
 
 fn at(region: ptr, i: u64, count: u32) -> ptr { return region + size(Region) + wrap(i * stride(count = count)) }
 
-/// The slot's present block before its tick.
+/// Returns `slot`'s `count` pre-tick bytes. Write between `open` and `publish` on the tick thread. Pin for reading.
 export fn before(slot: ptr, count: u32) -> &[u8] { return claim(&[u8], slot + size(Slot), count) }
 
-/// Both halves as they lie, one behind the other.
+/// Returns both `count`-byte halves of pinned `slot` with intervening padding, capped at 2^32 - 1 bytes total. Check
+/// the schema first. Release the pin after reading.
 export fn halves(slot: ptr, count: u32) -> [u8] {
   return claim([u8], slot + size(Slot), min(wrap(half(count = count) + u64(count)), 0xFFFFFFFF))
 }
 
-/// And after it.
+/// Returns `slot`'s `count` post-tick bytes. Write between `open` and `publish` on the tick thread. Pin for reading.
 export fn after(slot: ptr, count: u32) -> &[u8] {
   return claim(&[u8], slot + size(Slot) + half(count = count), count)
 }
 
-// ---- the tick thread
+// ---- tick thread
 
-/// A slot to write, which is not the newest and which no reader holds, or null: then this tick goes unpublished.
+/// Claims an unpinned slot other than the newest for the tick thread, or returns `null` to skip publication. Clears
+/// each candidate's publication before checking pins, even if busy.
 export fn open(region: ptr, count: u32) -> ptr {
   let newest = Region(region).latest & 3
   for k in 1..3 {
     let slot = at(region = region, i = (newest + u64(k)) % 3, count = count)
-    // One order for both threads: whoever pins after this sees that the slot is closed, and whoever pinned before is seen.
+    // The exchange and pin have one order. Either the writer sees the pin or the reader misses the old publication.
     let was = exchange(u64, address(Slot(slot).publication), 0)
     if load(u32, address(Slot(slot).pins)) == 0 { return slot }
   }
   return null
 }
 
-/// Names a written slot the newest.
+/// Publishes written `slot` in `region` as newest for tick `t`, `schema`, and `flags`.
 export fn publish(region: ptr, slot: ptr, count: u32, t: u64, schema: [u8; 32], flags: u32) {
   let next = wrap((Region(region).latest >> 2) + 1)
   Slot(slot).tick = t
@@ -68,10 +69,9 @@ export fn publish(region: ptr, slot: ptr, count: u32, t: u64, schema: [u8; 32], 
       | ((wrap(u64(slot) - u64(region) - size(Region)) / max(stride(count = count), 1)) & 3)
 }
 
-// ---- the frame thread
+// ---- frame thread
 
-/// Pins slot `i` and gives it where it holds publication `n`, or null: it was overtaken, or there is no such one. Its
-/// halves stay as they are until `unpin`.
+/// Pins slot `i` modulo 3 for nonzero publication `n`, or returns `null`. Both halves stay unchanged until `unpin`.
 export fn hold(region: ptr, i: u64, n: u64, count: u32) -> ptr {
   let slot = at(region = region, i = i % 3, count = count)
   let others = add(u32, address(Slot(slot).pins), 1)
@@ -80,8 +80,7 @@ export fn hold(region: ptr, i: u64, n: u64, count: u32) -> ptr {
   return null
 }
 
-/// Pins the newest slot and gives it, or null when nothing is published, or when it was overtaken three times: the
-/// frame then draws what it has.
+/// Pins a slot seen as newest. Call `unpin` after reading. Returns `null` before publication or after three misses.
 export fn pin(region: ptr, count: u32) -> ptr {
   for attempt in 0..3 {
     let newest = Region(region).latest
@@ -92,5 +91,5 @@ export fn pin(region: ptr, count: u32) -> ptr {
   return null
 }
 
-/// Lets a slot go.
+/// Releases one reader pin held on `slot`.
 export fn unpin(slot: ptr) { let others = add(u32, address(Slot(slot).pins), 0xffffffff) }

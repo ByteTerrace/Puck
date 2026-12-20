@@ -1,22 +1,22 @@
-/// Reads a format's fields in order. At the first that its bytes do not hold the cursor is cut and has nothing left,
-/// and each field after that is zero or empty: one question after a record answers for all of it.
+/// Sequential little-endian binary reader. Reading past the end sets `Cursor.cut`, empties `Cursor.rest`, and returns
+/// zero or empty for all subsequent reads so callers can check `Cursor.cut` once per record.
 module Reader
 
 export struct Cursor {
-  rest: [u8]           /// what is still to be read
-  cut: bool            /// a field went past the end
+  rest: [u8]           /// unread remaining bytes
+  cut: bool            /// true after any read attempted past the end of input
 }
 
-// What the example reads: a text of two bytes, then one more.
+// Fixture for the example below: a 2-byte string "ab" followed by byte 99.
 const shown_bytes: [u8; 5] = [2, 0, 97, 98, 99]
 
-/// Begins at the start of `from`.
+/// Initializes `r` at the start of `from` with `r.cut` cleared.
 export fn open(r: &Cursor, from: [u8]) {
   r.rest = from
   r.cut = false
 }
 
-/// The next `count` bytes.
+/// Returns the next `count` bytes and advances `r`, or sets `r.cut` and returns an empty slice if fewer remain.
 export fn take(r: &Cursor, count: u64) -> [u8] {
   let rest = r.rest
   if count > length(rest) {
@@ -28,40 +28,40 @@ export fn take(r: &Cursor, count: u64) -> [u8] {
   return rest[0..count]
 }
 
-/// Goes past the next `count` bytes.
+/// Advances `r` past `count` bytes, setting `r.cut` if fewer remain.
 export fn skip(r: &Cursor, count: u64) { let _ = take(r = &r, count = count) }
 
-/// The next byte as a number.
+/// Reads the next unsigned byte (`u8`) widened to `u32`, or `0` if truncated.
 export fn byte(r: &Cursor) -> u32 in 0..=255 {
   let n = load(u8, take(r = &r, count = 1)) else { return 0 }
   return u32(n)
 }
 
-/// The next two bytes as a number.
+/// Reads the next little-endian `u16` widened to `u32`, or `0` if truncated.
 export fn half(r: &Cursor) -> u32 in 0..=65535 {
   let n = load(u16, take(r = &r, count = 2)) else { return 0 }
   return u32(n)
 }
 
-/// The next four bytes as a number.
+/// Reads the next little-endian `u32`, or `0` if truncated.
 export fn word(r: &Cursor) -> u32 {
   let n = load(u32, take(r = &r, count = 4)) else { return 0 }
   return n
 }
 
-/// The next eight bytes as a number.
+/// Reads the next little-endian `u64`, or `0` if truncated.
 export fn long(r: &Cursor) -> u64 {
   let n = load(u64, take(r = &r, count = 8)) else { return 0 }
   return n
 }
 
-/// The next text: two bytes say its length.
+/// Reads a `u16` length-prefixed byte slice from `r`.
 export fn string(r: &Cursor) -> [u8] { return take(r = &r, count = u64(half(r = &r))) }
 
-/// Goes past the next text.
+/// Skips a `u16` length-prefixed byte slice in `r`.
 export fn skip_string(r: &Cursor) { skip(r = &r, count = u64(half(r = &r))) }
 
-/// How many entries follow. Each takes a byte at least, so more than the bytes left cuts the cursor here already.
+/// Reads a `u32` entry count. Sets `r.cut` and returns `0` immediately if the count exceeds remaining bytes.
 export fn entries(r: &Cursor) -> u32 {
   let n = word(r = &r)
   if u64(n) <= length(r.rest) { return n }

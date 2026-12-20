@@ -1,22 +1,21 @@
-/// XXH3's 128-bit form with seed 0 and the default secret, from its specification (xxHash v0.8.3, doc/xxhash_spec.md):
-/// whether two machines of ours hold the same bytes, at memory's pace. It resists no one who chooses the bytes, so what
-/// is named, fetched or signed takes Sha256 or Sha384.
+/// XXH3-128 with seed 0 and default secret (xxHash v0.8.3, doc/xxhash_spec.md). For trusted input only. Use Sha256 for
+/// content digests and Sha384 for P-384 signatures.
 ///
-/// `hash` for bytes that lie together, or `begin`, `update` and `finish` for those that come in pieces. The 16 bytes
-/// are in canonical order, as xxh128sum prints them. Arithmetic is modulo 2^64.
+/// Use `hash` for one view or `begin`, `update` and `finish` for chunks. Lanes wrap modulo 2^64. The 16 output bytes
+/// are big-endian, as printed by xxh128sum.
 module Xxh3
 
-const most: u32 = 0xFFFFFFFF  // turns of a loop
+const most: u32 = 0xFFFFFFFF  // max loop iteration limit
 
-/// The eight lanes of a long input, and the stripes of 64 bytes its block of sixteen has had.
+/// Eight 64-bit accumulator lanes and the 64-byte stripe count within the 16-stripe block.
 export struct Sums { low: u64x4 high: u64x4 taken: u64 }
 
-/// A hash being made.
+/// Incremental XXH3-128 state.
 export struct Hash {
   sums: Sums
-  length: u64          /// bytes so far
-  used: u64            /// bytes held back, at most 256
-  /// those from 64 on, and before them what came before them, so that the last 64 always lie together
+  length: u64          /// total input bytes
+  used: u64            /// buffered bytes in `held` from offset 64 (<= 256)
+  /// Up to 256 bytes at offset 64, with room before them to keep the final 64 bytes contiguous.
   held: [u8; 320]
 }
 
@@ -44,10 +43,10 @@ const prime64_5: u64 = 0x27d4eb2f165667c5
 const prime_mx1: u64 = 0x165667919e3779f9
 const prime_mx2: u64 = 0x9fb21c651e98df25
 
-// Two of the secret's words, one over the other.
+// XOR of two consecutive 64-bit secret words.
 fn key(words: [u8; 16]) -> u64 { return load(u64, words) ^ load(u64, words[8..]) }
 
-// A whole product's two halves, one over the other.
+// XOR of the low and high 64-bit halves of a * b.
 fn fold(a: u64, b: u64) -> u64 {
   let product = mul_wide(a, b)
   return wrap(u64(product)) ^ u64(product >> 64)
@@ -58,7 +57,7 @@ fn avalanche(value: u64) -> u64 {
   return x ^ (x >> 32)
 }
 
-// XXH64's, which the shortest inputs take.
+// XXH64 avalanche for inputs <= 3 bytes.
 fn avalanche_64(value: u64) -> u64 {
   let x = wrap((value ^ (value >> 33)) * prime64_2)
   let y = wrap((x ^ (x >> 29)) * prime64_3)
@@ -67,9 +66,9 @@ fn avalanche_64(value: u64) -> u64 {
 
 fn put(out: &[u8; 16], low: u64, high: u64) { store(u64x2, out, (bswap(high), bswap(low))) }
 
-// ---- 0 to 240 bytes, which lie together
+// ---- short inputs (0..=240 bytes)
 
-// A function for each, so that the shortest save no registers but their own.
+// Split by size to keep register pressure low on short inputs.
 fn short(data: [u8], out: &[u8; 16]) {
   if length(data) <= 16 {
     tiny(data = data, out = out)
@@ -123,7 +122,7 @@ fn tiny(data: [u8], out: &[u8; 16]) {
   }
 }
 
-// Mixes one chunk of 16 bytes into a sum, and crosses it with the other.
+// Mixes one 16-byte chunk into an accumulator and cross-combines with the paired chunk.
 fn half(sum: u64, one: [u8; 16], other: [u8; 16], under: [u8; 16]) -> u64 {
   let a = load(u64, one) ^ load(u64, under)
   let b = load(u64, one[8..]) ^ load(u64, under[8..])
@@ -141,7 +140,7 @@ fn ended(sums: u64x2, count: u64, out: &[u8; 16]) {
   put(out = out, low = avalanche(value = wrap(sums.x + sums.y)), high = wrap(0 - avalanche(value = high)))
 }
 
-// 17 to 128: pairs from both ends, the innermost first.
+// 17..=128 bytes: symmetric 16-byte pairs from inside out.
 fn pairs(data: [u8], out: &[u8; 16]) {
   let count = length(data)
   if count < 17 or count > 128 { return }
@@ -159,7 +158,6 @@ fn pairs(data: [u8], out: &[u8; 16]) {
   ended(sums = sums, count = count, out = out)
 }
 
-// 129 to 240.
 fn middle(data: [u8], out: &[u8; 16]) {
   let count = length(data)
   if count < 129 { return }
@@ -180,7 +178,7 @@ fn middle(data: [u8], out: &[u8; 16]) {
   ended(sums = sums, count = count, out = out)
 }
 
-// ---- more than 240 bytes: eight lanes over stripes of 64 bytes, scrambled after each block of sixteen that more input follows
+// ---- above 240 bytes, scramble after each 16 stripes of 64 bytes only if more input follows
 
 fn stir(sum: u64x4, data: u64x4, under: u64x4) -> u64x4 {
   let m = data ^ under
@@ -192,7 +190,7 @@ fn scrambled(sum: u64x4, under: u64x4) -> u64x4 {
   return wrap((x & 0xffffffff) * prime32_1 + (((x >> 32) * prime32_1) << 32))
 }
 
-// Takes stripes while at least `least` bytes are there, and gives what is over.
+// Consumes 64-byte stripes while >= max(least, 64) bytes remain; returns the tail.
 fn consume(sums: &Sums, data: [u8], least: u64) -> [u8] {
   var low = sums.low
   var high = sums.high
@@ -228,7 +226,7 @@ fn merge(low: u64x4, high: u64x4, start: u64, under: [u8; 64]) -> u64 {
   )
 }
 
-// The last 64 bytes, whatever they share with the stripe before them, and the two halves.
+// Finalizes over the last 64 bytes (may overlap the prior stripe) and writes both halves.
 fn close(sums: &Sums, last: [u8; 64], count: u64, out: &[u8; 16]) {
   let low = stir(sum = sums.low, data = load(u64x4, last), under = load(u64x4, secret[121..]))
   let high = stir(sum = sums.high, data = load(u64x4, last[32..]), under = load(u64x4, secret[153..]))
@@ -245,9 +243,9 @@ fn clear(sums: &Sums) {
   sums.taken = 0
 }
 
-// ---- whole, and in parts
+// ---- public API
 
-/// Hashes `data` into `out`.
+/// Computes the 16-byte XXH3-128 hash of `data` into `out`.
 export fn hash(data: [u8], out: &[u8; 16]) {
   if length(data) <= 240 { short(data = data, out = out) } else { long(data = data, out = out) }
 }
@@ -261,19 +259,19 @@ fn long(data: [u8], out: &[u8; 16]) {
   close(sums = &sums, last = data[count - 64..count], count = count, out = out)
 }
 
-/// Makes `h` the hash of nothing yet.
+/// Initializes `h` for a new XXH3-128 hash.
 export fn begin(h: &Hash) {
   clear(sums = &h.sums)
   h.length = 0
   h.used = 0
 }
 
-// As much of `from` as `to` has room for.
+// Copies up to min(length(to), length(from)) bytes (<= 256).
 fn copy(to: &[u8], from: [u8]) {
   for i in 0..min(length(to), length(from)) bound 256 { to[i] = from[i] }
 }
 
-/// Adds the next bytes. What is held is taken only when more follows it, so `finish` always has the last to take.
+/// Feeds `data` into `h`. Only consumes whole stripes followed by more input, reserving the end for `finish`.
 export fn update(h: &Hash, data: [u8]) {
   h.length = wrap(h.length + length(data))
   let used = min(h.used, 256)
@@ -292,7 +290,7 @@ export fn update(h: &Hash, data: [u8]) {
   h.used = left
 }
 
-/// Ends the hash: its 16 bytes go to `out`, and `h` is used up.
+/// Writes the 16-byte hash of `h` to `out`. Call `begin` before reusing `h`.
 export fn finish(h: &Hash, out: &[u8; 16]) {
   let used = min(h.used, 256)
   let held = h.held[64..64 + used]
