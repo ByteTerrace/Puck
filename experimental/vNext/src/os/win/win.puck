@@ -41,6 +41,7 @@ foreign win64 {
   fn dispatch(msg: ptr) -> u64
   fn set_capture(window: ptr) -> ptr
   fn release_capture() -> i32
+  fn key_state(code: i32) -> i16
   fn set_timer(window: ptr, id: u64, ms: u32, callback: ptr) -> u64
   fn kill_timer(window: ptr, id: u64) -> i32
   fn class_word(window: ptr, index: i32) -> u16
@@ -63,7 +64,7 @@ foreign c {
 
 // What Windows calls windows with (winuser.h), as far as it is heard.
 enum Message: u32 {
-  size = 0x5 focus_lost = 0x8 close = 0x10 display_changed = 0x7E creating = 0x81
+  size = 0x5 focus_got = 0x7 focus_lost = 0x8 close = 0x10 display_changed = 0x7E creating = 0x81
   key_down = 0x100 key_up = 0x101 character = 0x102 system_key_down = 0x104 system_key_up = 0x105
   command = 0x112 timer = 0x113
   mouse_moved = 0x200 left_down = 0x201 left_up = 0x202 right_down = 0x204 right_up = 0x205 middle_down = 0x207
@@ -77,6 +78,7 @@ struct Class {
 struct Posted { window: ptr message: u32 wide: u64 long: u64 time: u32 x: i32 y: i32 }
 const style: u32 = 0x00CF0000                  // WS_OVERLAPPEDWINDOW
 const default_place: i32 = -2147483648         // CW_USEDEFAULT
+const mouse_flags: [u64; 5] = [0x1, 0x2, 0x10, 0x20, 0x40]         // MK_LBUTTON to MK_XBUTTON2: the buttons a mouse's message says are held
 const own_data: i32 = -21                      // GWLP_USERDATA
 const own_class: i32 = -32                     // GCW_ATOM
 const per_monitor: u64 = 0xFFFFFFFFFFFFFFFC    // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
@@ -124,7 +126,10 @@ struct Block {
   started: u32           // the milliseconds at open
   high: u16              // the first half of a surrogate pair whose second is not here yet, or 0
   buttons: u32           // the pointer buttons held, bit n for button n
+  taken: u32             // of them those held as another window took the mouse
   keys: [u64; 4]         // the keys held, by virtual key
+  focused: bool          // whether the keyboard is the window's
+  read_keys: bool        // whether it came or went since the keys were read
   next_scan: u32         // when to look for new pads again
   slots: [Slot; 4]
   fn_peek: ptr           // what the platform thread calls, resolved once at open
@@ -132,6 +137,7 @@ struct Block {
   fn_dispatch: ptr
   fn_capture: ptr
   fn_release: ptr
+  fn_key_state: ptr
   fn_set_timer: ptr
   fn_kill_timer: ptr
   fn_class_word: ptr
@@ -226,6 +232,7 @@ export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]
   s.fn_dispatch = user(host = host, symbol = "DispatchMessageW")
   s.fn_capture = user(host = host, symbol = "SetCapture")
   s.fn_release = user(host = host, symbol = "ReleaseCapture")
+  s.fn_key_state = user(host = host, symbol = "GetAsyncKeyState")
   s.fn_set_timer = user(host = host, symbol = "SetTimer")
   s.fn_kill_timer = user(host = host, symbol = "KillTimer")
   s.fn_class_word = user(host = host, symbol = "GetClassWord")
@@ -328,6 +335,7 @@ export fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool {
     if not next(s = &s, msg = &msg, window = only, remove = 1) { break }
     dispatch_one(s = &s, msg = &msg)
   }
+  if s.read_keys { read_keys(s = &s) }
   follow_display(host = host, s = &s)
   ask_varies(s = &s)
   poll_pads(s = &s)
@@ -419,14 +427,23 @@ fn character(s: &Block, unit: u16) {
   if not pair and s.high == 0 { tell_character(s = &s, units = units[1..]) }
 }
 
-// A key goes down once however long it repeats, and comes up once: when it does, or when the keyboard goes to another window,
-// which will be told of the release instead.
+// A key goes down once however long it repeats, and comes up once.
 fn key(s: &Block, code: u32, down: bool) {
   let word = (code >> 6) & 3
   let bit = u64(1) << u64(code & 63)
   if down == (s.keys[word] & bit != 0) { return }
   s.keys[word] = s.keys[word] ^ bit
   tell(s = &s, kind = Devices.Kind.key, code = u16(code & 0xFF), value = if down then 1 else 0)
+}
+
+// When the keyboard went to another window, which is told of what happens there, all keys are let go. When it came back, those that are
+// still held go down again, for Windows repeats only the last one pressed. A change there and back between two pumps changes nothing.
+fn read_keys(s: &Block) {
+  s.read_keys = false
+  for code in 8..256 {
+    if code >= 0xA0 and code <= 0xA5 { continue }      // left and right Shift, Ctrl and Alt: messages name them without a side
+    key(s = &s, code = u32(code), down = s.focused and key_state(at = s.fn_key_state, code = i32(code)) < 0)
+  }
 }
 
 // The window keeps the mouse while a button is held, so a button let go over another window or the frame comes up here.
@@ -474,7 +491,10 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
     }
     key_down, system_key_down { key(s = &s, code = u32(wide & 0xFF), down = true) }
     key_up, system_key_up { key(s = &s, code = u32(wide & 0xFF), down = false) }
-    focus_lost { for code in 0..256 { key(s = &s, code = u32(code), down = false) } }
+    focus_got, focus_lost {
+      s.focused = message == Message.focus_got
+      s.read_keys = true
+    }
     display_changed { s.monitor = null }
     // Alt or F10 alone would open the window's menu, whose loop keeps this thread until the next key or click.
     command { if wide & 0xFFF0 == 0xF100 { return 0 } }
@@ -492,7 +512,14 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
       character(s = &s, unit = u16(wide & 0xFFFF))
       return 0
     }
-    mouse_moved { tell(s = &s, kind = Devices.Kind.pointer, code = 0, value = wrap(i32(long))) }
+    mouse_moved {
+      tell(s = &s, kind = Devices.Kind.pointer, code = 0, value = wrap(i32(long)))
+      for n in 1..6 {
+        let again = (s.taken >> u32(n)) & 1 != 0 and wide & mouse_flags[n - 1] != 0
+        if again { button(s = &s, window = window, n = u32(n), down = true) }
+      }
+      s.taken = 0
+    }
     wheel { tell(s = &s, kind = Devices.Kind.pointer, code = 1, value = wrap(i32(i16(wide >> 16)))) }
     wheel_across { tell(s = &s, kind = Devices.Kind.pointer, code = 2, value = wrap(i32(i16(wide >> 16)))) }
     left_down { button(s = &s, window = window, n = 1, down = true) }
@@ -501,7 +528,10 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
     right_up { button(s = &s, window = window, n = 2, down = false) }
     middle_down { button(s = &s, window = window, n = 3, down = true) }
     middle_up { button(s = &s, window = window, n = 3, down = false) }
-    mouse_lost { for n in 1..6 { button(s = &s, window = window, n = u32(n), down = false) } }
+    mouse_lost {
+      s.taken = s.buttons
+      for n in 1..6 { button(s = &s, window = window, n = u32(n), down = false) }
+    }
     extra_down, extra_up {
       button(s = &s, window = window, n = u32(3 + ((wide >> 16) & 3)), down = message == Message.extra_down)
       return 1
