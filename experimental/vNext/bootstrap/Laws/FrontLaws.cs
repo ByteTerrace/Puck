@@ -118,6 +118,18 @@ public static partial class FrontLaws {
     static readonly string Node = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Compiler", "fixtures", "node", "node.puck")).ReplaceLineEndings("\n");
 
     static readonly (string Code, string Base, string From, string To)[] Cases = [
+        ("L003", View, "BODY", "const x = 'a\nconst y = 1\nfn f() -> u8 { return y }"),
+        ("L003", View, "BODY", "const x = '\\"),
+        ("L008", View, "BODY", "const x = '\\\"'"),
+        ("L008", View, "BODY", "fn f() -> [u8] { return \"don\\'t\" }"),
+        ("L009", View, "BODY", "fn f() -> [u8] { return 'é' }"),
+        ("L009", View, "BODY", "fn f() -> [u8] { return '\\u{80}' }"),
+        ("L010", View, "BODY", "fn f() -> [u8] { return '' }"),
+        ("L010", View, "BODY", "fn f() -> [u8] { return 'abc' }"),
+        ("L011", View, "BODY", "const x = '\t'"),
+        ("L002", View, "BODY", "const x: u8 = '0'u8"),
+        ("T039", View, "BODY", "fn f() -> u8 { return ~'0' }"),
+        ("T041", View, "BODY", "fn f(a: T) -> T where T in whole { return a }\nfn g() { let x = f(a = '0') }"),
         ("R002", View, "BODY", "fn f(x: fixed64) -> fixed64 { if x < from_raw(1) * 0.5 { return 1 / x } return 0 }"),
         ("R002", View, "BODY", "fn f(x: fixed64, y: fixed64) -> fixed64 { if x == y * 0.5 + 0.5 * y { return 1 / x } return 0 }"),
         ("R002", View, "BODY", "fn f() -> fixed64 { return 1 / (from_raw(1) * 0.5) }"),
@@ -337,7 +349,11 @@ public static partial class FrontLaws {
                 $"{text}\nexpected {code}, got:\n{string.Join('\n', c.All)}");
             Assert.True(c.All.All(d => d.Fix.Count > 0), $"diagnostic missing edit:\n{string.Join('\n', c.All)}");
             Assert.True(c.All.All(d => !d.Problem.Contains('\n') && !d.Problem.EndsWith('.')), "diagnostic problem must be one line without a trailing period");
-            if (code is "S007" or "S010" || to == "height + twice(step)") {
+            if (code == "L003" && program == View) Assert.Equal(1, c.All.Count, "a missing quote should cost one message");
+            if (code is "T039" or "T041" && to.Contains("'0'")) Assert.True(c.All.Single().Message.Help!.Contains("u8('0')"), "give a letter a width by conversion");
+            if (code == "L009") Assert.True(c.All.Single() is { Trust: Trust.Placeholder, Message.Help: { } help } && help.Contains("Views.equal"), "show how to compare bytes without suggesting a byte-to-text comparison");
+            if (code == "L010") Assert.True(c.All.Single().Trust == Trust.Suggestion, "only suggest text for a letter of the wrong length");
+            if (code is "S007" or "S010" or "L008" || to == "height + twice(step)") {
                 Assert.True(text != Diagnostics.Apply(c.All[0].Source, c.All, false), $"--fix should apply meaning-preserving edit for: {to}");
             }
             if (code is "R001" or "R006" or "R007" or "R009" or "R015" or "R018" or "S005" or "S008" or "T021" or "W001" or "W002" or "W006" || to == "count = height height = clamp") {

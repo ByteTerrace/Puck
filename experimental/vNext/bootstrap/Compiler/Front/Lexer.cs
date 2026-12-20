@@ -64,8 +64,11 @@ public static class Lexer {
         var quote = s[i++];
         var letter = quote == '\'';
         var before = diagnostics.All.Count;
+        var close = -1;
         var text = new StringBuilder();
         while (i < s.Length && s[i] != quote && s[i] is not ('\n' or '\r')) {
+            // Remember the end of the first character or escape in case its closing quote is missing.
+            if (letter && close < 0 && text.Length > 0 && !char.IsLowSurrogate(s[i])) close = i;
             var c = s[i++];
             if (c != '\\' || i == s.Length || s[i] is '\n' or '\r') {
                 if (letter && (c < ' ' || c == 127)) {
@@ -103,16 +106,10 @@ public static class Lexer {
             if (letter) return Letter(source, start, ref i, text.ToString(), diagnostics, before);
         } else if (letter) {
             foreach (var d in diagnostics.All.Skip(before).ToArray()) diagnostics.Retract(d.Code, source, d.Span);
-            // Suggest closing after one character, before any trailing punctuation on this line.
-            var close = Math.Min(i, start + 2);
-            var slash = close == start + 2 && s[start + 1] == '\\';
-            if (slash && close < i) {
-                close++;
-                if (s[close - 1] == 'u' && close < i && s[close] == '{' && s.IndexOf('}', close, i - close) is >= 0 and var brace) close = brace + 1;
-            }
+            if (close < 0) close = i;
             diagnostics.Add("L003", source, new Span(start, i), new("Missing closing quote on a letter") {
                 Help = "Close the letter with `'` on the same line.",
-            }, new Edit(Span.At(close), slash && close == start + 2 ? "\\'" : "'"));
+            }, new Edit(Span.At(close), close == start + 2 && s[start + 1] == '\\' ? "\\'" : "'"));
             return "";
         } else {
             // A missing opening quote could make earlier L001 or L002 errors on this line spurious.
@@ -135,11 +132,11 @@ public static class Lexer {
                 diagnostics.Add("L010", source, span, new(text.Length == 0 ? "Empty letter" : "More than one character in a letter") {
                     Help = "Write one ASCII character, or use double quotes for text.",
                 }, new Edit(span, asText));
-            } else if (text[0] > 127) {
+            } else {
                 diagnostics.Add("L009", source, span, new("Letter outside ASCII") {
                     Note = "Text stores this character as more than one UTF-8 byte.",
                     Help = $"Compare a byte slice with the text, as in `Views.equal(a = bytes, b = {asText})`.",
-                }, new Edit(span, asText));
+                }, new Edit(span, asText, Trust.Placeholder));
             }
         }
         var end = i;
