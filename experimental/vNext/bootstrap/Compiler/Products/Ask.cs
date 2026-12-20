@@ -73,6 +73,30 @@ public sealed partial class ReferencePages {
         return cost;
     }
 
+    (Cost Cost, string Time) Estimate(Page page, string name) {
+        var cost = Priced(page, name);
+        ulong Time(bool longest) => cost.Time(name, longest);
+        var time = Told(Time(false), Time(true));
+        if (cost.IsUnknown) {
+            (cost, var more) = (Priced(page, name, 100), Priced(page, name, 200));
+            ulong Each(bool longest) => (more.Time(name, longest) - Time(longest)) / 100;
+            ulong Call(bool longest) => Time(longest) - Math.Min(100 * Each(longest), Time(longest));
+            time = Each(true) > 0 ? $"{Told(Call(false), Call(true))}, plus {Told(Each(false), Each(true))} per element" : Told(Time(false), Time(true));
+        }
+        return (cost, time);
+    }
+
+    IEnumerable<(FunctionSymbol Function, bool Called)> Versions(string name, ModuleSymbol several) {
+        var called = several.Functions.Append(several.Tick).Append(several.Begin).OfType<FunctionSymbol>().SelectMany(f => f.Calls).Select(c => c.Callee.Name)
+            .Concat(pages.Values.SelectMany(p => p.Symbol?.Externals ?? []).Where(e => e.Library == several.Name).Select(e => e.Symbol)).ToHashSet();
+        return several.Functions.Where(f => f.Of?.Name == name).Select(f => (f, called.Contains(f.Name)));
+    }
+
+    string Version(Page page, FunctionSymbol f) {
+        var kind = f.Chosen!.Value.Kind.Name;
+        return f.Effect.HasFlag(Pir.Effect.Gpu) ? kind : $"{kind} ({Estimate(page, f.Name).Time})";
+    }
+
     static string Told(ulong usual, ulong longest) => $"{Told(usual)}, longest {Told(Math.Max(usual, longest))}";
     static string Told(ulong picoseconds) => picoseconds switch { ulong.MaxValue => "unbounded time", < 1_000_000 => $"{picoseconds / 1e3:0.#} ns", < 1_000_000_000 => $"{picoseconds / 1e6:0.#} us", < 1_000_000_000_000 => $"{picoseconds / 1e9:0.#} ms", _ => $"{picoseconds / 1e12:0.#} s" };
 
@@ -130,7 +154,7 @@ public sealed partial class ReferencePages {
         if (found.Count == 0 && told.Count == 0) {
             say($"No symbol named `{asked}`" + (Nearest.To(asked, all.Select(n => string.Join('.', n.Path[^Math.Min(path.Length, n.Path.Length)..])).Distinct()) is { } near ? $"; did you mean `{near}`?" : ""));
         }
-        string Where(Page p, int at) => $"{Path.GetRelativePath(Environment.CurrentDirectory, Path.Combine(root, p.File)).Replace('\\', '/')}:{p.Syntax.Tree.Source.Position(at).Line}";
+        string Where(Page p, int at) => $"{Relative(Environment.CurrentDirectory, Path.Combine(root, p.File))}:{p.Line(at)}";
         foreach (var forms in found.GroupBy(n => (n.Page, n.Text))) {
             var n = forms.First();
             var head = n.Item.Child(SyntaxKind.Block) is { } body ? n.Item.Tree.Source.Slice(new Span(n.Item.Span.Start, body.Span.Start)) : n.Path.Length == 1 ? $"module {n.Text}" : n.Item.Text;
@@ -142,28 +166,16 @@ public sealed partial class ReferencePages {
             if (Words.Said(n.Item) is { Length: > 0 } words) say($"  {words.ReplaceLineEndings("\n  ")}");
             var name = n.Path.Length > 1 ? n.Path[1] : null;
             if (n.Path.Length == 2 && n.Item.Child(SyntaxKind.Where) is not null && n.Page.Symbol is { } several) {
-                // Exported generics compile every allowed type; list only called ones.
-                var called = several.Functions.Append(several.Tick).Append(several.Begin).OfType<FunctionSymbol>().SelectMany(f => f.Calls).Select(c => c.Callee.Name)
-                    .Concat(made.pages.Values.SelectMany(p => p.Symbol?.Externals ?? []).Where(e => e.Library == several.Name).Select(e => e.Symbol)).ToHashSet();
-                var versions = several.Functions.Where(f => f.Of?.Name == name && called.Contains(f.Name)).ToList();
-                say(versions.Count == 0 ? "  No callers instantiate this generic function." : $"  Instantiated for {string.Join(", ", versions.Select(f => f.Effect.HasFlag(Pir.Effect.Gpu) || made.Priced(n.Page, f.Name) is not { IsUnknown: false } cost ? f.Chosen!.Value.Kind.Name
-                    : $"{f.Chosen!.Value.Kind.Name} ({Told(cost.Time(f.Name, false), cost.Time(f.Name, true))})"))}.");
+                var versions = made.Versions(name!, several).Where(v => v.Called).ToList();
+                say(versions.Count == 0 ? "  No callers instantiate this generic function." : $"  Instantiated for {string.Join(", ", versions.Select(v => made.Version(n.Page, v.Function)))}.");
             }
             if (n.Path.Length == 2 && n.Page.Symbol?.Functions.Append(n.Page.Symbol.Tick).Append(n.Page.Symbol.Begin).FirstOrDefault(f => f?.Name == name) is { } function) {
                 say($"  This function {Does(function.Effect)}.");
                 var calls = n.Page.Out.Where(o => o.Name.Owner == name && o.Name.Use == Uses.Calls).Select(o => o.To == n.Page ? o.Name.Name : $"{o.To.Name}.{o.Name.Name}").Distinct().ToList();
                 if (calls.Count > 0) say($"  Calls: {string.Join(", ", calls)}.");
                 if (!function.Effect.HasFlag(Pir.Effect.Gpu)) {
-                    var cost = made.Priced(n.Page, name!);
+                    var (cost, time) = made.Estimate(n.Page, name!);
                     var of = n.Page.Syntax.Tree.Source;
-                    ulong Time(bool longest) => cost.Time(name!, longest);
-                    var time = Told(Time(false), Time(true));
-                    if (cost.IsUnknown) {
-                        (cost, var more) = (made.Priced(n.Page, name!, 100), made.Priced(n.Page, name!, 200));
-                        ulong Each(bool longest) => (more.Time(name!, longest) - Time(longest)) / 100;
-                        ulong Call(bool longest) => Time(longest) - Math.Min(100 * Each(longest), Time(longest));
-                        time = Each(true) > 0 ? $"{Told(Call(false), Call(true))}, plus {Told(Each(false), Each(true))} per element" : Told(Time(false), Time(true));
-                    }
                     if (n.Page.Symbol.Numbers.Count > 0 && name is "tick" or "begin") time += " (using default module numbers; run `puckc compose` for per-instance estimates)";
                     say($"  Estimated Steam Deck time (spec/budget.md §2): {time}. Top lines by estimated time:");
                     var lines = cost.Lines(name!);

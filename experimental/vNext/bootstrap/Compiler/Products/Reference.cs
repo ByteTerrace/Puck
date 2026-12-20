@@ -11,6 +11,10 @@ public sealed partial class ReferencePages {
         public string File { get; } = file;
         public Syntax Syntax { get; } = syntax;
         public string Name { get; } = Checker.NameOf(syntax, 1) ?? "";
+        public string Folder => Path.GetDirectoryName(File)?.Replace('\\', '/') is { Length: > 0 } folder ? folder : ".";
+        public string PathName => Path.Combine(Folder, $"{Name}.md");
+        public string Label { get; set; } = Checker.NameOf(syntax, 1) ?? "";
+        public int Line(int at) => Syntax.Tree.Source.Position(at).Line;
         public ModuleInterface? Face { get; set; }
         public ModuleSymbol? Symbol { get; set; }
         public X64.MachineCode? Machine { get; set; }
@@ -32,14 +36,24 @@ public sealed partial class ReferencePages {
     /// <summary>Writes module and interface pages after checking all programs. Returns the first failing program’s errors. Write failures can leave partial output.</summary>
     public static IReadOnlyList<Diagnostic> Write(IReadOnlyList<IReadOnlyList<string>> programs, string directory, bool places, Action<string> wrote) {
         var made = new ReferencePages(places);
-        if (made.Load(programs, out _) is { Count: > 0 } wrong) {
+        if (made.Load(programs, out var root) is { Count: > 0 } wrong) {
             return wrong;
         }
-        foreach (var p in made.pages.Values) {
-            var path = Path.Combine(directory, Path.GetDirectoryName(p.File)!, $"{p.Name}.md");
+        void Save(string file, string content) {
+            var path = Path.Combine(directory, file);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, made.Text(p), new UTF8Encoding(false));
+            File.WriteAllText(path, content, new UTF8Encoding(false));
             wrote(path);
+        }
+        foreach (var group in made.pages.Values.GroupBy(p => p.Name).Where(g => g.Count() > 1)) {
+            foreach (var p in group) p.Label = $"{p.Folder}/{p.Name}";
+        }
+        var entries = made.pages.Values.SelectMany(Entries).ToList();
+        Save("index.md", made.Index(entries));
+        Save("types.md", Types(entries));
+        var byPage = entries.ToLookup(e => e.Page);
+        foreach (var p in made.pages.Values) {
+            Save(p.PathName, made.Text(p, byPage[p].ToList(), directory, root));
         }
         return [];
     }
@@ -77,7 +91,7 @@ public sealed partial class ReferencePages {
                 if (!pages.TryGetValue(key, out var page)) {
                     pages.Add(key, page = new Page(key.Path, top));
                 }
-                page.Face ??= faces.GetValueOrDefault(page.Name);
+                page.Face ??= top.Kind == SyntaxKind.Interface ? InterfaceChecker.Check(top, new Diagnostics())?.Face : faces.GetValueOrDefault(page.Name);
                 names.TryAdd(page.Name, []);
                 names[page.Name].Add(page);
                 if (c.Modules.GetValueOrDefault(page.Name)?.Symbol is { } symbol) {
@@ -118,8 +132,125 @@ public sealed partial class ReferencePages {
     static string Does(Effect effect) => effect.HasFlag(Effect.Node) ? "is node code (cannot be called from ticks or shaders)" : effect.HasFlag(Effect.Floats) ? "has a floating-point effect (cannot be called from ticks)"
         : effect.HasFlag(Effect.Sim) ? "has a simulation effect (callable from ticks)" : "is pure (callable from ticks)";
 
-    string Text(Page p) {
-        var (text, items) = (new StringBuilder($"# {p.Name}\n"), Words.Seen(p.Syntax).ToList());
+    static string Relative(string from, string to) => Path.GetRelativePath(from, to).Replace('\\', '/');
+    static string Url(string path) => string.Join('/', path.Replace('\\', '/').Split('/').Select(Uri.EscapeDataString));
+    static string Summary(Syntax item) => First(Words.Said(item)).Replace("|", "\\|", StringComparison.Ordinal);
+
+    sealed record Entry(Page Page, Syntax Item, string Name, bool Shader) {
+        public Marks Evidence { get; init; }
+        public string Form => Shader ? Name + FunctionSymbol.Float : Name;
+        public string Heading => Shader ? $"{Name} (shader)" : Name;
+        public string Anchor => "#" + Name.ToLowerInvariant() + (Shader ? "-shader" : "");
+        public string Link => $"{Url(Page.PathName)}{Anchor}";
+    }
+
+    static IEnumerable<Entry> Entries(Page page) {
+        var seen = new HashSet<string>();
+        foreach (var item in Words.Seen(page.Syntax)) {
+            var name = NameOf(item);
+            yield return new(page, item, name, !seen.Add(name));
+        }
+    }
+
+    string Index(List<Entry> entries) {
+        var text = new StringBuilder("# Puck reference\n\n[Modules](#modules) · [Names](#names) · [Inputs and results](types.md)\n\n## Modules\n");
+        foreach (var folder in pages.Values.GroupBy(p => p.Folder).OrderBy(g => g.Key, StringComparer.Ordinal)) {
+            text.Append($"\n### {folder.Key}\n\n");
+            foreach (var p in folder.OrderBy(p => p.Name, StringComparer.Ordinal)) {
+                text.Append($"- [{p.Name}]({Url(p.PathName)}) {First(Words.Said(p.Syntax))}\n");
+            }
+        }
+        text.Append("\n## Names\n\n");
+        var letters = entries.OrderBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Page.Name, StringComparer.Ordinal)
+            .GroupBy(e => char.ToUpperInvariant(e.Name[0])).ToList();
+        text.AppendJoin(" · ", letters.Select(g => $"[{g.Key}](#{char.ToLowerInvariant(g.Key)})")).Append('\n');
+        foreach (var letter in letters) {
+            text.Append($"\n### {letter.Key}\n\n| Name | Module | Description |\n|---|---|---|\n");
+            foreach (var e in letter) {
+                text.Append($"| [`{e.Heading}`]({e.Link}) | {e.Page.Label} | {Summary(e.Item)} |\n");
+            }
+        }
+        return text.ToString();
+    }
+
+    static string Types(List<Entry> entries) {
+        var uses = new List<(string Type, string Direction, string Link)>();
+        foreach (var e in entries.Where(e => e.Item.Kind is SyntaxKind.Function or SyntaxKind.InterfaceFunction)) {
+            if (e.Page.Face is not { } face) continue;
+            var forms = face.Generics.FirstOrDefault(g => g.Name == e.Name)?.Versions.Select(v => v.As)
+                ?? face.Exports.Where(f => f.Name == e.Form);
+            foreach (var f in forms) {
+                string Type(Ty t) => t.Bare.Homed(e.Page.Name).ToString()!;
+                var link = $"[`{e.Page.Label}.{e.Heading}`]({e.Link})";
+                foreach (var group in f.Parameters.GroupBy(Type)) {
+                    uses.Add((group.Key, "Takes", group.Count() == 1 ? link : $"{link} ×{group.Count()}"));
+                }
+                if (f.Result != Ty.None) uses.Add((Type(f.Result), "Gives", link));
+            }
+        }
+        var text = new StringBuilder("# Inputs and results\n\n[Reference](index.md) · ×2 means two parameters of this type.\n");
+        foreach (var type in uses.Distinct().GroupBy(u => u.Type).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)) {
+            text.Append($"\n## `{type.Key}`\n");
+            foreach (var group in type.GroupBy(u => u.Direction).OrderByDescending(g => g.Key, StringComparer.Ordinal)) {
+                text.Append($"\n**{group.Key}** ").AppendJoin(", ", group.Select(u => u.Link).Order(StringComparer.OrdinalIgnoreCase)).Append('\n');
+            }
+        }
+        return text.ToString();
+    }
+
+    static Page? Declaring(Page page, string[] path) => path.Length == 1 ? page : page.Out.Select(o => o.To).FirstOrDefault(o => o.Name == path[0]);
+
+    static string Signature(Entry e) {
+        var item = e.Item;
+        var end = item.Child(SyntaxKind.Block)?.Span.Start ?? item.Span.End;
+        var source = item.Tree.Source;
+        var start = item.Span.Start;
+        var head = source.Slice(new Span(start, end)).TrimEnd();
+        if (item.Kind is not (SyntaxKind.Function or SyntaxKind.InterfaceFunction)) {
+            if (item.Kind == SyntaxKind.Constant && e.Page.Face?.Constant(e.Name) is { Values.Count: > 16 }) head = head.Split('=')[0].TrimEnd();
+            return $"```puck\n{head}\n```";
+        }
+        static IEnumerable<Syntax> NamesIn(Syntax n) => n.Kind == SyntaxKind.NamedType ? [n] : n.Nodes.SelectMany(NamesIn);
+        var text = new StringBuilder();
+        foreach (var type in item.Nodes.Where(n => n.Kind != SyntaxKind.Block).SelectMany(NamesIn)) {
+            var path = type.Text.Split('.');
+            if (Declaring(e.Page, path) is not { } to || !Words.Seen(to.Syntax).Any(t => NameOf(t) == path[^1])) continue;
+            var file = to == e.Page ? "" : Url(Relative(e.Page.Folder, to.PathName));
+            text.Append($"`{source.Slice(new Span(start, type.Span.Start))}`[`{type.Text}`]({file}#{path[^1].ToLowerInvariant()})");
+            start = type.Span.End;
+        }
+        if (start < item.Span.Start + head.Length) text.Append($"`{head[(start - item.Span.Start)..]}`");
+        return text.ToString();
+    }
+
+    static string Value(Entry e) {
+        if (e.Item.Kind != SyntaxKind.Constant || e.Page.Face?.Constant(e.Name) is not { Values.Count: > 0 and <= 16 } c) return "";
+        var element = c.Type is Ty.Table table ? table.Element : c.Type;
+        if (element.Held is not { } held) return "";
+        var values = string.Join(", ", c.Values.Select(v => Literals.Print(held.Element, v)));
+        return values == e.Item.Text.Split('=').Last().Trim() ? "" : $"Value: `{(c.Type is Ty.Table ? $"[{values}]" : values)}`.";
+    }
+
+    string Price(Entry e) {
+        if (e.Page.Symbol is not { } symbol || e.Item.Kind != SyntaxKind.Function) return "";
+        const string label = "Estimated Steam Deck time (usual, longest)";
+        if (e.Item.Child(SyntaxKind.Where) is not null) {
+            var versions = Versions(e.Name, symbol).Select(v => v.Function).Where(f => !f.Effect.HasFlag(Effect.Gpu));
+            var times = string.Join("; ", versions.Select(f => Version(e.Page, f)));
+            return times.Length == 0 ? "" : $"{label}: {times}.";
+        }
+        return symbol.Functions.FirstOrDefault(f => f.Name == e.Form) is { } function && !function.Effect.HasFlag(Effect.Gpu)
+            ? $"{label}: {Estimate(e.Page, e.Form).Time}." : "";
+    }
+
+    [Flags]
+    enum Marks { None = 0, Proved = 1, Checked = 2, Timed = 4 }
+
+    string Text(Page p, List<Entry> items, string directory, string root) {
+        var text = new StringBuilder($"# Module {p.Name}\n");
+        var back = Url(Relative(p.Folder, "."));
+        var source = Url(Relative(Path.Combine(directory, p.Folder), Path.Combine(root, p.File)));
+        text.Append($"\n[Reference]({back}/index.md) · [Inputs and results]({back}/types.md)\n");
         void Say(string words) => text.Append(words.Length == 0 ? "" : $"\n{words}\n");
         Say(Words.Said(p.Syntax));
         var effects = p.Face?.Exports.ToDictionary(e => e.Name, e => Does(e.Effect), StringComparer.Ordinal) ?? [];
@@ -128,25 +259,27 @@ public sealed partial class ReferencePages {
             effects[g.Name] = does is [var one] ? one.Key : string.Join("; ", does.Select(d => $"for {string.Join(" and ", d)} {d.Key}"));
         }
         var alike = effects.Values.Distinct().Count() == 1 && effects.Count > 1;
-        Say(alike ? $"Every listed export with effect information {effects.Values.First()}." : "");
         if (p.Syntax.Child(SyntaxKind.Entry) is not null) {
             Say($"A program. Its entry calls {Counted(p.Out.Where(o => o.Name.Owner == "entry" && o.Name.Use == Uses.Calls).Select(o => (o.To, o.Name.Name)))}.");
         }
         if (items.Count > 0) {
-            text.Append("\n| Name | |\n|---|---|\n").Append(string.Concat(items.Select(i => $"| [`{NameOf(i)}`](#{NameOf(i).ToLowerInvariant()}) | {First(Words.Said(i)).Replace("|", "\\|", StringComparison.Ordinal)} |\n")));
+            text.Append("\n| Name | Description |\n|---|---|\n");
+            foreach (var e in items) text.Append($"| [`{e.Heading}`]({e.Anchor}) | {Summary(e.Item)} |\n");
         }
-        foreach (var item in items) {
-            var name = NameOf(item);
-            var head = item.Child(SyntaxKind.Block) is { } body ? item.Tree.Source.Slice(new Span(item.Span.Start, body.Span.Start)).TrimEnd() : item.Text;
-            text.Append($"\n## {name}\n\n```puck\n{head}\n```\n");
+        foreach (var e in items) {
+            var (item, name) = (e.Item, e.Name);
+            var line = p.Line(item.Span.Start);
+            text.Append($"\n## {e.Heading}\n\n[{p.File}:{line}]({source}#L{line})\n");
+            Say(Signature(e));
+            Say(Value(e));
             Say(Words.Said(item));
             Say(Given(p, item));
             foreach (var example in p.Syntax.Nodes.SkipWhile(n => n.First < item.End).TakeWhile(n => n.Kind == SyntaxKind.Example)) {
                 Say($"```puck\n{example.Text}\n```");
             }
-            // The second declaration sharing a name is its float overload for shaders.
-            var form = items.First(i => NameOf(i) == name).First == item.First ? name : name + FunctionSymbol.Float;
-            Say(alike || !effects.TryGetValue(form, out var does) ? "" : $"It {does}.");
+            Say(Price(e));
+            if (e.Evidence != Marks.None) Say(e.Evidence.ToString().ToLowerInvariant());
+            Say(alike || !effects.TryGetValue(e.Form, out var does) ? "" : $"It {does}.");
             Say(string.Join("\n\n", Links(p, item, name).Where(l => l.Length > 0)));
         }
         return text.ToString();
@@ -161,7 +294,7 @@ public sealed partial class ReferencePages {
             return "";
         }
         var path = result.Text.Split('.');
-        var of = path.Length == 1 ? p : p.Out.Select(o => o.To).FirstOrDefault(o => o.Name == path[0]);
+        var of = Declaring(p, path);
         return of?.Syntax.Nodes.FirstOrDefault(n => n.Kind == SyntaxKind.Enum && n.Declared is { } d && n.TextOf(d) == path[^1]) is { Tree: not null } given
             ? string.Join('\n', given.All(SyntaxKind.EnumValue).Select(v => $"- `{path[^1]}.{Checker.NameOf(v, 0)}`{(Words.Said(v) is { Length: > 0 } said ? $": {said}" : "")}")) : "";
     }
@@ -178,9 +311,6 @@ public sealed partial class ReferencePages {
         yield return Line(function ? "Called by" : "Used by", mine.Where(u => function ? u.Name.Use == Uses.Calls : u.Name.Use != Uses.Mentions).Select(u => (u.From, u.Name.Owner, u.Name, u.From)), true);
         yield return Line("Address taken by", mine.Where(u => function && u.Name.Use == Uses.Addresses).Select(u => (u.From, u.Name.Owner, u.Name, u.From)), function);
         yield return Line("Mentioned by", mine.Where(u => u.Name.Use == Uses.Mentions).Select(u => (u.From, u.Name.Owner, u.Name, u.From)), true);
-        if (mine.Count == 0 && entered.Length == 0) {
-            yield return "No references from other named items were recorded.";
-        }
     }
 
     string Line(string what, IEnumerable<(Page Module, string Item, Reference Name, Page In)> links, bool wanted) {
