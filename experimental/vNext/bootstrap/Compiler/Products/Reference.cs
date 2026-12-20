@@ -136,7 +136,15 @@ public sealed partial class ReferencePages {
 
     static string Relative(string from, string to) => Path.GetRelativePath(from, to).Replace('\\', '/');
     static string Url(string path) => string.Join('/', path.Replace('\\', '/').Split('/').Select(Uri.EscapeDataString));
-    static string Summary(Syntax item) => First(Words.Said(item)).Replace("|", "\\|", StringComparison.Ordinal);
+    static string Summary(Syntax item) {
+        if (First(Words.Said(item)) is { Length: > 0 } words) return words.Replace("|", "\\|", StringComparison.Ordinal);
+        if (item.Kind is SyntaxKind.Function or SyntaxKind.InterfaceFunction) {
+            var inputs = item.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Select(p => p.Nodes[^1].Text) ?? [];
+            var result = item.Nodes.FirstOrDefault(n => n.Kind is not (SyntaxKind.Parameters or SyntaxKind.Block or SyntaxKind.Where));
+            return $"`({string.Join(", ", inputs)}){(result.Tree is null ? "" : $" -> {result.Text}")}`".Replace("|", "\\|", StringComparison.Ordinal);
+        }
+        return item.Kind == SyntaxKind.Constant ? $"Constant of type `{item.Nodes[0].Text}`." : item.Kind.ToString();
+    }
 
     sealed record Entry(Page Page, Syntax Item, string Name, bool Shader) {
         public Marks Evidence { get; init; }
@@ -159,7 +167,9 @@ public sealed partial class ReferencePages {
         foreach (var folder in pages.Values.GroupBy(p => p.Folder).OrderBy(g => g.Key, StringComparer.Ordinal)) {
             text.Append($"\n### {folder.Key}\n\n");
             foreach (var p in folder.OrderBy(p => p.Name, StringComparer.Ordinal)) {
-                text.Append($"- [{p.Name}]({Url(p.PathName)}) {First(Words.Said(p.Syntax))}\n");
+                var summary = First(Words.Said(p.Syntax));
+                if (summary.Length == 0) summary = $"Defined in `{p.File}`.";
+                text.Append($"- [{p.Name}]({Url(p.PathName)}) {summary}\n");
             }
         }
         text.Append("\n## Names\n\n");
@@ -235,7 +245,7 @@ public sealed partial class ReferencePages {
 
     string Price(Entry e) {
         if (e.Page.Symbol is not { } symbol || e.Item.Kind != SyntaxKind.Function) return "";
-        const string label = "Estimated Steam Deck time (usual, longest)";
+        const string label = "Estimated Steam Deck time (usual first)";
         if (e.Item.Child(SyntaxKind.Where) is not null) {
             var versions = Versions(e.Name, symbol).Select(v => v.Function).Where(f => !f.Effect.HasFlag(Effect.Gpu));
             var times = string.Join("; ", versions.Select(f => Version(e.Page, f)));

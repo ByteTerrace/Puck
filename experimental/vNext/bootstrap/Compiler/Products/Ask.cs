@@ -61,13 +61,29 @@ public sealed partial class ReferencePages {
 
     readonly Dictionary<(Page, string, ulong?), Cost> priced = [];
 
+    readonly Dictionary<(Cost, string, bool), ulong> times = [];
+    readonly Dictionary<(Page, string), X64.MachineCode> separate = [];
+
+    ulong Time(Cost cost, string name, bool longest) {
+        var key = (cost, name, longest);
+        if (!times.TryGetValue(key, out var time)) times.Add(key, time = cost.Time(name, longest));
+        return time;
+    }
+
     /// <summary>Returns a cached estimator that selects the slowest implementation of each imported interface function by usual time.</summary>
     /// <param name="elements">Iterations for unknown loops, or null to keep their limits.</param>
     Cost Priced(Page page, string function, ulong? elements = null) {
         if (!priced.TryGetValue((page, function, elements), out var cost)) {
             // Compile separately if the image omits this function, e.g. after inlining.
-            priced.Add((page, function, elements), cost = new(page.Machine is { } image && image.Functions.Any(f => f.Name == function) ? image : X64.Linker.Compile(Inliner.Run(Lowering.Lower(page.Symbol!), [function]), [function], false)) {
-                Elements = elements, Others = e => page.Imports.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Select(p => Priced(p, e.Symbol, elements)).MaxBy(c => c.Time(e.Symbol, false)),
+            var image = page.Machine;
+            if (image is null || !image.Functions.Any(f => f.Name == function)) {
+                if (!separate.TryGetValue((page, function), out image)) {
+                    image = X64.Linker.Compile(Inliner.Run(Lowering.Lower(page.Symbol!), [function]), [function], false);
+                    separate.Add((page, function), image);
+                }
+            }
+            priced.Add((page, function, elements), cost = new(image) {
+                Elements = elements, Others = e => page.Imports.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Select(p => Priced(p, e.Symbol, elements)).MaxBy(c => Time(c, e.Symbol, false)),
             });
         }
         return cost;
@@ -75,13 +91,13 @@ public sealed partial class ReferencePages {
 
     (Cost Cost, string Time) Estimate(Page page, string name) {
         var cost = Priced(page, name);
-        ulong Time(bool longest) => cost.Time(name, longest);
-        var time = Told(Time(false), Time(true));
+        ulong At(bool longest) => Time(cost, name, longest);
+        var time = Told(At(false), At(true));
         if (cost.IsUnknown) {
             (cost, var more) = (Priced(page, name, 100), Priced(page, name, 200));
-            ulong Each(bool longest) => (more.Time(name, longest) - Time(longest)) / 100;
-            ulong Call(bool longest) => Time(longest) - Math.Min(100 * Each(longest), Time(longest));
-            time = Each(true) > 0 ? $"{Told(Call(false), Call(true))}, plus {Told(Each(false), Each(true))} per element" : Told(Time(false), Time(true));
+            ulong Each(bool longest) => (Time(more, name, longest) - At(longest)) / 100;
+            ulong Call(bool longest) => At(longest) - Math.Min(100 * Each(longest), At(longest));
+            time = Each(true) > 0 ? $"{Told(Call(false), Call(true))}, plus {Told(Each(false), Each(true))} per element" : Told(At(false), At(true));
         }
         return (cost, time);
     }
