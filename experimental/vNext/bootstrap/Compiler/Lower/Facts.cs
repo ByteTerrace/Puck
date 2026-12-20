@@ -20,10 +20,8 @@ public sealed partial class Values {
     readonly List<(string Low, string High, BigInteger Gap)> facts = [];
     readonly Dictionary<string, Instr> tests = new(StringComparer.Ordinal);
     /// <summary>What a value never exceeds, wherever it is, and what it is the sum of.</summary>
-    readonly Dictionary<string, Term[]> tops = new(StringComparer.Ordinal);
+    readonly Dictionary<string, Term> tops = new(StringComparer.Ordinal);
     readonly Dictionary<string, Term> sums = new(StringComparer.Ordinal);
-    /// <summary>What a value is one of: what the arms of a choice give, or the last turn of a loop.</summary>
-    readonly Dictionary<string, Term[]> joins = new(StringComparer.Ordinal);
 
     Term TermOf(Value v) => Constant(v) is { } c ? new("", c) : new(Class(v), 0);
 
@@ -45,24 +43,10 @@ public sealed partial class Values {
                     if (y.Of == "") {
                         sums[b.Result.Name] = new(x.Of, x.Plus - y.Plus);
                     } else if (plain) {
-                        tops[b.Result.Name] = [x];
+                        tops[b.Result.Name] = x;
                     }
-                } else if (b.Op == Arith.Min || plain && b.Op == Arith.And) {
-                    tops[b.Result.Name] = [x, y];
-                } else if (plain && b.Op is Arith.Shr or Arith.Div) {
-                    tops[b.Result.Name] = [x];
-                } else if (plain && b.Op == Arith.Rem) {
-                    tops[b.Result.Name] = [x, y with { Plus = y.Plus - 1 }];
                 }
                 break;
-            }
-        }
-    }
-
-    void Join(Seq<Value> results, params Region[] from) {
-        for (var k = 0; k < results.Count; k++) {
-            if (Word(results[k].Type) && from.All(r => r.Body[^1] is Yield or Next)) {
-                joins[results[k].Name] = [.. from.Select(r => TermOf(r.Body[^1].Uses.ElementAt(k)))];
             }
         }
     }
@@ -95,7 +79,7 @@ public sealed partial class Values {
     bool? Decided(Compare c) => !Word(c.A.Type) ? null : Decided(c.Op, TermOf(c.A), TermOf(c.B), !c.A.Type.IsSigned);
 
     bool? Decided(Cmp op, Term a, Term b, bool plain) {
-        if (a.Of != b.Of && facts.Count == 0 && tops.Count == 0 && joins.Count == 0) {
+        if (a.Of != b.Of && facts.Count == 0 && tops.Count == 0) {
             return null;
         }
         bool Below(int gap) => Reaches(a, b, gap, plain);
@@ -146,12 +130,7 @@ public sealed partial class Values {
             if (sums.TryGetValue(at, out var sum) && Go(sum.Of, less - sum.Plus, left - 1)) {
                 return true;
             }
-            foreach (var top in tops.GetValueOrDefault(at, [])) {
-                if (Go(top.Of, less - top.Plus, left - 1)) {
-                    return true;
-                }
-            }
-            if (joins.TryGetValue(at, out var all) && all.All(one => Go(one.Of, less - one.Plus, left - 1))) {
+            if (tops.TryGetValue(at, out var top) && Go(top.Of, less - top.Plus, left - 1)) {
                 return true;
             }
             foreach (var (low, high, more) in facts) {
@@ -166,9 +145,8 @@ public sealed partial class Values {
     // ---- loops
 
     /// <summary>
-    /// Learns what holds in each turn of a loop: a value that only falls is at most what it began as, and one that only rises at least that; one
-    /// that rises by one while another falls has risen by no more than the other had; and what the loop asks of a next value before it goes on
-    /// holds of the value, if it held of the first.
+    /// Learns what holds in each turn of a loop: a value that only falls is at most what it began as, and one that only rises at least that;
+    /// and what the loop asks of a next value before it goes on holds of the value, if it held of the first.
     /// </summary>
     void Turning(Loop l, Value[] inits) {
         var given = new Dictionary<string, Instr>(StringComparer.Ordinal);
@@ -181,30 +159,16 @@ public sealed partial class Values {
         var first = l.Index ? 1 : 0;
         var next = (Next)l.Body.Body[^1];
         var arm = new Dictionary<string, Value>(StringComparer.Ordinal);
-        Term? most = null;
-        var rising = new List<int>();
         for (var k = 0; k < inits.Length; k++) {
             var p = ps[first + k];
             if (!Word(p.Type) || next.Values[k] == p) {
                 continue;
             }
-            if (By(next.Values[k], p, false) is { } falls) {
-                if (falls >= 0) {
-                    tops[p.Name] = [TermOf(inits[k])];
-                } else if (falls == -1 && Constant(inits[k]) is not null) {
-                    rising.Add(k);
-                }
-                if (falls > 0 && !p.Type.IsSigned) {
-                    most ??= TermOf(inits[k]);
-                }
+            if (By(next.Values[k], p, false) is { Sign: >= 0 }) {
+                tops[p.Name] = TermOf(inits[k]);
             }
             if (By(next.Values[k], p, true) is { Sign: >= 0 }) {
                 Learn(Cmp.Le, TermOf(inits[k]), new(p.Name, 0));
-            }
-        }
-        if (most is { } turns) {
-            foreach (var k in rising) {
-                tops[ps[first + k].Name] = [turns with { Plus = turns.Plus + Constant(inits[k])!.Value }];
             }
         }
         if (next.While is { } goes) {

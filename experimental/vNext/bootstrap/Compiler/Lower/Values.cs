@@ -130,11 +130,7 @@ public sealed partial class Values {
             }
             case If x: {
                 var condition = Of(x.Cond);
-                var (then, other) = (Arm(x.Then, condition, true), x.Else is null ? null : Arm(x.Else, condition, false));
-                if (other is not null) {
-                    Join(x.Results, then, other);
-                }
-                Put(x with { Cond = condition, Then = then, Else = other });
+                Put(x with { Cond = condition, Then = Arm(x.Then, condition, true), Else = x.Else is null ? null : Arm(x.Else, condition, false) });
                 return;
             }
             case Loop l:
@@ -507,7 +503,6 @@ public sealed partial class Values {
             // It is proved to end, and never would: no run comes here, since what the branches around it say cannot all hold.
             body = body with { Body = More(body.Body.Take(body.Body.Count - 1), [last with { While = Literal(PType.Bool, 0, blocks.Count - 1) }]) };
         }
-        Join(l.Results, body);
         walks.RemoveAt(walks.Count - 1);
         if (walk.Moving.Count == 0) {
             return l with { Inits = inits, Body = body };
