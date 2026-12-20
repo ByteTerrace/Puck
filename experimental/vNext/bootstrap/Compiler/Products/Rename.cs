@@ -135,6 +135,14 @@ public sealed partial class ReferencePages {
                     }
                 }
             }
+        } else if (n.Item.Kind == SyntaxKind.Input) {
+            // Where a world or a node binds it.
+            foreach (var i in tops.SelectMany(t => t.All(SyntaxKind.Instance).Concat(t.All(SyntaxKind.NodeEntry).SelectMany(e => e.All(SyntaxKind.Instance))))) {
+                if (Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1) != n.Page.Name) continue;
+                foreach (var a in i.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument) ?? []) {
+                    if (a.Token(TokenKind.Name) is { } name && a.TextOf(name) == old) Edit(i.Tree.Source, name.Span, now);
+                }
+            }
         } else if (n.Path.Length == 3 && Saved(n)) {
             Edit(source, Span.At(n.Item.Child(SyntaxKind.Lineage)?.Span.End ?? n.Item.Span.End), Lineage(n.Item, old));
         } else if (n.Item.Kind == SyntaxKind.ForeignFunction && !n.Item.Has("as") && Parent(n.Page.Syntax, n.Item).Token(TokenKind.String) is not null) {
