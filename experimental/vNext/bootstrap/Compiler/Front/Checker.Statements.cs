@@ -797,11 +797,12 @@ public sealed partial class Checker {
             }
             return null;
         }
-        var trips = end.Range.High - first.Range.Low;
+        var extra = s.Token(TokenKind.Inclusive) is null ? 0 : 1;
+        var trips = end.Range.High - first.Range.Low + extra;
         long bound;
         if (parts.Count > 2) {
             bound = Whole(parts[2], "a loop's bound") ?? 1;
-            if (s.Nodes[^2].Kind != SyntaxKind.Block && end.Range.Low - first.Range.High is var least && least > bound) {
+            if (s.Nodes[^2].Kind != SyntaxKind.Block && end.Range.Low - first.Range.High + extra is var least && least > bound) {
                 Error("R009", parts[2].Span, $"this loop runs {least} times or more, which is past its bound", Replace(parts[2].Span, $"{trips}"));
                 return null;
             }
@@ -819,7 +820,7 @@ public sealed partial class Checker {
             var wide = first.Type.Scalar is { IsSigned: true, Width: < 64 };
             Expr As(Expr e) => wide ? new Cast(Ty.I64, ConvertOp.Convert, e) : e;
             asked = [one, other];
-            asked.Add(new Branch(new Comparison(Cmp.Gt, As(end), new Operate(As(first).Type, Arith.Add, Mode.Sat, As(first), Constant(As(first).Type, bound))), Past(s, nth, result), Seq<Statement>.Empty));
+            asked.Add(new Branch(new Comparison(Cmp.Gt, As(end), new Operate(As(first).Type, Arith.Add, Mode.Sat, As(first), Constant(As(first).Type, bound - extra))), Past(s, nth, result), Seq<Statement>.Empty));
         } else if (s.Nodes[^2].Kind == SyntaxKind.Block) {
             Otherwise(s.Nodes[^2], result);
         }
@@ -832,14 +833,14 @@ public sealed partial class Checker {
         var before = flow;
         flow = before.Clone();
         flow.Assign(counter);
-        var span = new Range(first.Range.Low, BigInteger.Min(end.Range.High, first.Range.High + bound) - 1);
+        var span = new Range(first.Range.Low, BigInteger.Min(end.Range.High + extra, first.Range.High + bound) - 1);
         flow.Know(Whole(counter), span.IsEmpty ? first.Range : span);
-        Learn(new Read(Whole(counter)), 1, new Read(Whole(stop)));
+        Learn(new Read(Whole(counter)), 1 - extra, new Read(Whole(stop)));
         var statements = Loop(body, result);
         flow = before;
         Retire(counter);
         this.before = asked;
-        return new Count(counter, first, end, bound, statements);
+        return new Count(counter, first, end, bound, statements, extra != 0);
     }
 
     Statement? While(Syntax s, Ty result) {

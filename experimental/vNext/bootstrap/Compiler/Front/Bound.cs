@@ -126,7 +126,7 @@ public sealed record Declare(Variable Variable) : Statement;
 public sealed record Store(Place Place, Expr Value) : Statement;
 public sealed record Branch(Expr Condition, Seq<Statement> Then, Seq<Statement> Else) : Statement;
 /// <summary>From <see cref="First"/> while below <see cref="Last"/>, which is at most <see cref="Bound"/> times: proved, or asked before it.</summary>
-public sealed record Count(Variable Counter, Expr First, Expr Last, long Bound, Seq<Statement> Body) : Statement;
+public sealed record Count(Variable Counter, Expr First, Expr Last, long Bound, Seq<Statement> Body, bool Inclusive = false) : Statement;
 /// <summary>While its condition holds, which is at most <see cref="Bound"/> times, as its body sees to; 0 where nothing bounds it.</summary>
 public sealed record Repeat(Expr Condition, long Bound, Seq<Statement> Body) : Statement;
 public sealed record Leave(Expr? Value) : Statement {

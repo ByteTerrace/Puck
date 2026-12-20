@@ -20,7 +20,7 @@ public sealed partial class Checker {
     /// <summary>A view as its two numbers. What gives both is kept in <see cref="First"/>, which runs before either.</summary>
     readonly record struct Seen(Ty.View Type, Expr At, Expr Length, Statement? First);
 
-    static bool IsType(SyntaxKind k) => k is SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ViewType or SyntaxKind.ReferenceType or SyntaxKind.MaybeType;
+    static bool IsType(SyntaxKind k) => k is SyntaxKind.RangedType or SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ViewType or SyntaxKind.ReferenceType or SyntaxKind.MaybeType;
 
     // ---- types
 
@@ -332,8 +332,14 @@ public sealed partial class Checker {
                 return UnknownValue;
             }
             b = end;
-            if (!Inside(b, 0, v.Length, "R011", s.Nodes[2].Span, () => $"this end is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(b)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else", empty)) {
+            var inclusive = s.Token(TokenKind.Inclusive) is not null;
+            if (!Inside(b, inclusive ? 1 : 0, v.Length, "R011", s.Nodes[2].Span, () => $"this end is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(b)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else", empty)) {
                 return UnknownValue;
+            }
+            if (inclusive) {
+                b = b is Literal ? Number(b.Range.Low + 1) : new Operate(Ty.U64, Arith.Add, Mode.Proved, b, Number(1)) {
+                    Range = new(b.Range.Low + 1, BigInteger.Min(b.Range.High + 1, v.Length.Range.High))
+                };
             }
         }
         if (!Inside(a, 0, b, s.Nodes.Count > 2 ? "R012" : "R011", s.Nodes[1].Span, () => s.Nodes.Count > 2 ? $"this part may end before it begins: it begins at {Said(a)} and ends at {Said(b)}"

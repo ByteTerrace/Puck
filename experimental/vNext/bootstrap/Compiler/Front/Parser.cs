@@ -700,7 +700,7 @@ public sealed class Parser {
 
     // ---- types
 
-    void Type() {
+    void Type(bool counter = false) {
         var m = Mark();
         if (++depth > MaxDepth) {
             TooDeep();
@@ -740,6 +740,13 @@ public sealed class Parser {
                 Expect(TokenKind.Greater, ">");
             }
             Close(m, SyntaxKind.NamedType);
+            if (!counter && Is("in")) {
+                Take();
+                Expression();
+                if (!Accept(TokenKind.Inclusive)) Expect(TokenKind.Range, "..");
+                Expression();
+                Close(m, SyntaxKind.RangedType);
+            }
         }
         if (Accept(TokenKind.Question)) {
             Close(m, SyntaxKind.MaybeType);
@@ -812,11 +819,11 @@ public sealed class Parser {
                 Take();
                 DeclaredName("the loop's counter", "i");
                 if (Accept(TokenKind.Colon)) {
-                    Type();
+                    Type(counter: true);
                 }
                 Keyword("in");
                 Expression();
-                Expect(TokenKind.Range, "..");
+                if (!Accept(TokenKind.Inclusive)) Expect(TokenKind.Range, "..");
                 Expression();
                 if (Is("bound")) {
                     Bound();
@@ -1181,8 +1188,9 @@ public sealed class Parser {
                 if (Kind != TokenKind.Range || KindAt(1) != TokenKind.CloseBracket) {
                     Expression();
                 }
-                if (Accept(TokenKind.Range)) {
-                    if (Kind != TokenKind.CloseBracket) {
+                var inclusive = Accept(TokenKind.Inclusive);
+                if (inclusive || Accept(TokenKind.Range)) {
+                    if (inclusive || Kind != TokenKind.CloseBracket) {
                         Expression();
                     }
                     Expect(TokenKind.CloseBracket, "]");
