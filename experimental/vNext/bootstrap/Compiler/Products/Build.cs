@@ -153,12 +153,8 @@ public static class Builder {
                 return d;
             }
             bytes[face.Hash] = face.Encode();
-            var signatures = pir.Functions.ToDictionary(f => f.Name, Linker.SignatureOf, StringComparer.Ordinal);
-            var exports = exported.Select(e => (e, signatures[e])).ToList();
-            if (symbol.Migrate is not null) {
-                // A migrate stands between two versions of one module, so no importer sees it: it is last, and not in the interface.
-                exports.Add(("migrate", signatures["migrate"]));
-            }
+            // A migrate stands between two versions of one module, so no importer sees it: it is last, and not in the interface.
+            var exports = roots.Select(r => (r, Linker.SignatureOf(pir.Functions.First(f => f.Name == r)))).ToList();
             var image = pir.Externals.Any(e => e.Convention != Convention.Puck) ? null : Linker.Image(code, face.BindingHash, exports, e => {
                 var target = imports[e.Library];
                 return (target.BindingHash, (uint)target.Exports.ToList().FindIndex(x => x.Name == e.Symbol));

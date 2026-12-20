@@ -60,9 +60,9 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
     public static Digest HashOf(IEnumerable<Ty> types) => new ModuleInterface("", Seq<(string, Digest)>.Empty, new[] { new InterfaceExport("", Signature.Of([], []), types.ToArray(), Ty.None, Effect.Sim) }, Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, false).Hash;
 
     readonly Dictionary<string, Digest> declared = new(StringComparer.Ordinal);
-    /// <summary>The hash of how one of its names is declared, with all the types that this rests on.</summary>
+    /// <summary>The hash of how one of its names is declared, a function with its float form, and with all the types that this rests on.</summary>
     public Digest HashOf(string name) => declared.TryGetValue(name, out var known) ? known : declared[name] = new ModuleInterface(module, Seq<(string, Digest)>.Empty,
-        exports.Where(e => e.Name == name).ToArray(), Type(name) is { } type ? new[] { type } : Seq<Ty>.Empty, Constant(name) is { } constant ? new[] { constant } : Seq<InterfaceConstant>.Empty, raw).Hash;
+        exports.Where(e => e.Name == name || e.Name == name + FunctionSymbol.Float).ToArray(), Type(name) is { } type ? new[] { type } : Seq<Ty>.Empty, Constant(name) is { } constant ? new[] { constant } : Seq<InterfaceConstant>.Empty, raw).Hash;
 
     public byte[] Encode() {
         var (table, index) = (new ByteWriter(), new Dictionary<Ty, int>());
