@@ -17,6 +17,11 @@ view `[u8]`, or a zero-terminated address when a raw module expects `ptr`.
   line after zero or more spaces. Strip that many spaces from each
   intervening line and join with LF. Empty lines may stand bare.
 
+A letter is a bare whole number. Write one printable ASCII character in
+single quotes or use a single-line escape for ASCII (escape `'` instead
+of `"`). Escape control characters. For a width, use a conversion such as
+`u8('0')`, which gives 48.
+
 ### Passes
 
 Only a module’s first graphics pass may set `clear`. Draw opaque passes
