@@ -51,8 +51,8 @@ Windows thunk saves at displacements of 1 MiB or more need `UWOP_SAVE_XMM128_FAR
 Reserve xmm0 for SHA steps. In functions using ymm registers use VEX encodings
 and clear upper halves at call boundaries.
 
-Inline across modules only with final bindings. An image's imports can be rebound by
-a plan. Keep entry frames and unwind data. Charge the code that actually runs.
+Inline across modules only what [travels](../../spec/plan.md#1-products-and-their-keys). An image's other imports
+can be rebound by a plan. Keep entry frames and unwind data. Charge the code that actually runs.
 Keep stack buffers in the frame whose return ends their lifetime.
 
 For [fixed formulas](../../spec/arithmetic.md#fixed-formulas), `Front/Formula.cs` records the rational step

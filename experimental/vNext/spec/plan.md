@@ -25,14 +25,18 @@ options     = ""   (v1)
      declared: the interface of that module with this one name in it. A function's float form goes with it. So a new export builds nobody again.
   2. `implements <Interface>`, or `implements platform <Interface>` for an OS implementation, with the declared interface's hash.
   3. `old` with the predecessor's layout hash when compiling against old state.
-  4. For each function of another module that it calls, `binds <Module>` with the interface hash to which its image binds, and
-     `body <Module.name>` with that function's hash, which is zero for one of a declared interface.
+  4. For each function of another module that it calls, `body <Module.name>` with that function's hash. Where the body does not travel,
+     `binds <Module>` stands before it with the interface hash to which its image binds, and the body of a declared interface's function is zero.
 
   A session looks for a checked module by the first three alone. The bodies tell it then whether the products stand too.
 - **A function's hash** is over its module's name and its PIR ([text form](pir.md)), followed by each function and table that it uses, by name and hash, in the
   order of their first use. No function calls itself and no imports go round, so each callee has its hash first. A shader is made again when its
   stage's hash changes, code when an export's does, and an example or `every` is tried again when its own does.
   [Bodies](../bootstrap/Compiler/Products/Bodies.cs) has it. What is made may depend on nothing else: functions and tables lie in the order in which they are reached.
+- **Bodies travel.** An image has the code of all that its exports reach in other modules, as a program has, so it binds to none of them. A module
+  keeps its functions behind its interface if it is raw, implements a declared interface, has a cell, calls foreign code or calls a module
+  that keeps its own. The images that call it bind to it. Copying is done on PIR, where each formula has its rounding already, so a copied body
+  gives what the call gave.
 - [Build associations](channel.md) record image, interface and shader digests. No product embeds `source_hash` or
   `compiler_id`. The cache key identifies the build inputs independently of the resulting bytes.
 - **Interfaces** (`PUCKIFC` version 9) hash the module name followed by a byte for raw status. Zero means ordinary,

@@ -65,6 +65,12 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
     public IReadOnlySet<string> Takes { get; init; } = new HashSet<string>();
     public bool Allows(ModuleProduct m) => !m.Interface.Raw || m.Name == Name || Takes.Contains(m.Name);
 
+    /// <summary>
+    /// Whether its functions may be put into another module's image: what they do is all in their PIR. A raw module's stay where the composer and
+    /// the launcher find them by its mark, and a cell is one for all who reach it.
+    /// </summary>
+    internal bool Travels { get; init; }
+
     /// <summary>Each module once, in the order its code is first reached through imports.</summary>
     internal static List<ModuleProduct> Reach(IEnumerable<string> roots, Func<string, ModuleProduct?> find) {
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -117,7 +123,7 @@ public static class Builder {
         return told.Append('\n').ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
-    public static ModuleProduct Build(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyList<Module> reached, Func<External, Digest?> elsewhere, ModuleProduct? before) {
+    public static ModuleProduct Build(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyList<Module> reached, IReadOnlyDictionary<string, ModuleProduct> travels, Func<External, Digest?> elsewhere, ModuleProduct? before) {
         var pir = before?.Symbol == symbol ? before.Pir! : stages.Run("lower", () => Lowering.Lower(symbol));
         var bodies = stages.Run("hash", () => Bodies.Of(pir, elsewhere));
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
@@ -125,12 +131,12 @@ public static class Builder {
         string[] roots = [.. exported, .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
         // An export keeps its place in the image. One that is a shader's has no code there, and nothing that the checker lets pass calls it.
         var hollow = pir with { Functions = pir.Functions.Select(f => f.Effect == Effect.Gpu && f.Stage == Stage.None ? Hollow(f) : f).ToArray() };
-        // An import stays a call through a slot, so what it does changes no code here.
-        var alone = stages.Run("hash", () => Bodies.Of(hollow, _ => null));
+        // What a module that does not travel does changes no code here: it stays a call through a slot.
+        var alone = stages.Run("hash", () => Bodies.Of(hollow, e => travels.ContainsKey(e.Library) ? elsewhere(e) : null));
         var machineKey = Bodies.Hash(string.Join('\n', roots.Select(r => $"{r} {alone[r]}")));
         var code = before is not null && before.MachineKey == machineKey ? before.Machine! : Machine();
         MachineCode Machine() {
-            var cpu = stages.Run("inline", () => Inliner.Run(Bodies.Ordered(hollow, roots), roots));
+            var cpu = stages.Run("inline", () => Inliner.Run(Bodies.Ordered(travels.Count == 0 ? hollow : Linker.Merge([hollow, .. travels.Values.Select(p => p.Pir!)]), roots), roots));
             Inliner.Refuse(cpu);
             return stages.Run("x86-64", () => Linker.Compile(cpu, roots, false));
         }
@@ -169,15 +175,17 @@ public static class Builder {
             var last = (uint)(exports.Count - 1);
             return new ModuleProduct(symbol.Name, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, passes,
                 symbol.Imports.ToArray()) {
-                Bytes = bytes, Pir = pir, Code = image, Machine = code, MachineKey = machineKey, Shaders = shaders, Bodies = bodies, Symbol = symbol, Implements = implemented?.Name,
+                Bytes = bytes, Pir = pir, Code = image, Machine = code, MachineKey = machineKey, Shaders = shaders, Bodies = bodies, Symbol = symbol,
+                Travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => travels.ContainsKey(e.Library)), Implements = implemented?.Name,
                 Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
             };
         });
     }
 
-    /// <summary>What a product was made from that its text does not say: each function of others that it calls, and the interface that its image binds to for it.</summary>
-    public static IEnumerable<(string Name, Digest Of)> Below(Module pir, IReadOnlyDictionary<string, ModuleInterface> imports, Func<External, Digest?> elsewhere) =>
-        pir.Externals.Where(e => e.Convention == Convention.Puck).SelectMany(e => new[] { ($"binds {e.Library}", imports[e.Library].BindingHash), ($"body {e.Name}", elsewhere(e) ?? Digest.Zero) });
+    /// <summary>What a product was made from that its text does not say: each function of others that it calls, and the interface that its image binds to for one whose body does not travel.</summary>
+    public static IEnumerable<(string Name, Digest Of)> Below(Module pir, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct> travels, Func<External, Digest?> elsewhere) =>
+        pir.Externals.Where(e => e.Convention == Convention.Puck).SelectMany(e => travels.ContainsKey(e.Library) ? new[] { ($"body {e.Name}", elsewhere(e)!.Value) }
+            : [($"binds {e.Library}", imports[e.Library].BindingHash), ($"body {e.Name}", elsewhere(e) ?? Digest.Zero)]);
 
     /// <summary>A checked module's interface, which no code is needed for.</summary>
     public static ModuleInterface FaceOf(ModuleSymbol symbol, DeclaredInterface? implemented = null) =>

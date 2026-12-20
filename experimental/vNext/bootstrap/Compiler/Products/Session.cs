@@ -254,9 +254,10 @@ public sealed class Session {
             // Only a platform implementation may reach the OS. The callable interface alone cannot tell us that.
             ordered.Add(((implemented.Platform ? "implements platform " : "implements ") + implemented.Name, implemented.Face.Hash));
         }
-        // A shader has the code of what it calls.
-        var reached = syntax.Child(SyntaxKind.Pass) is null ? []
-            : ModuleProduct.Reach(Checker.ImportsOf(syntax).Select(i => i.Name), products.GetValueOrDefault).Select(p => p.Pir!).ToList();
+        // An image and a shader have the code of what they call, but for a module whose functions stay behind its interface.
+        var below = ModuleProduct.Reach(Checker.ImportsOf(syntax).Select(i => i.Name), products.GetValueOrDefault);
+        var reached = syntax.Child(SyntaxKind.Pass) is null ? [] : below.Select(p => p.Pir!).ToList();
+        var travels = below.Where(p => p.Travels).ToDictionary(p => p.Name, StringComparer.Ordinal);
         Digest? Elsewhere(Pir.External e) => products.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null;
         var platforms = declared.ToDictionary(x => x.Key, x => x.Value.Platform, StringComparer.Ordinal);
         var migrates = syntax.Child(SyntaxKind.Migrate) is not null;
@@ -313,12 +314,12 @@ public sealed class Session {
         }
         return Used(Shown(product));
 
-        Digest Full(ModuleProduct p) => Builder.Key(compiler, text, ordered.Concat(Builder.Below(p.Pir!, imports, Elsewhere)));
+        Digest Full(ModuleProduct p) => Builder.Key(compiler, text, ordered.Concat(Builder.Below(p.Pir!, imports, travels, Elsewhere)));
 
         // What was made before stands wherever the functions that it was made from do.
         ModuleProduct? Made(ModuleSymbol of, Digest check, ModuleProduct? before) {
             try {
-                var made = Builder.Build(of, imports, stages, implemented, reached, Elsewhere, before);
+                var made = Builder.Build(of, imports, stages, implemented, reached, travels, Elsewhere, before);
                 made = made with { CheckKey = check, BuildKey = Full(made) };
                 if (before is null || !made.Bytes.Keys.ToHashSet().SetEquals(before.Bytes.Keys)) {
                     rebuilt.Add(name);
