@@ -24,7 +24,7 @@ public readonly record struct Place(Variable Root, int Leaf, int Count, int Lane
 // ---- expressions, typed, with what is proved of their value
 
 public abstract record Expr(Ty Type) {
-    public Range Range { get; init; } = Type.Held is { } t ? Range.Of(t) : default;
+    public Range Range { get; init; } = Type.Domain;
     /// <summary>
     /// Whether it may be evaluated before its turn comes: it reads no memory, has no effect, and rests on no range that
     /// only a condition around it proves: a plain + past its range has no meaning (spec/arithmetic.md §3), and a fact about an

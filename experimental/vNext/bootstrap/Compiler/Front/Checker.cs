@@ -34,7 +34,7 @@ public sealed partial class Checker {
     readonly Dictionary<string, Expr?> constantValues = new(StringComparer.Ordinal);
     readonly Dictionary<string, Table> tables = new(StringComparer.Ordinal);
     /// <summary>What a table's element is, where it is an enum's value and not the number PIR has.</summary>
-    readonly Dictionary<string, Ty.Enum> tableTypes = new(StringComparer.Ordinal);
+    readonly Dictionary<string, Ty> tableTypes = new(StringComparer.Ordinal);
     readonly Dictionary<string, FunctionSymbol> functions = new(StringComparer.Ordinal);
     readonly Dictionary<string, ExternalSymbol> externals = new(StringComparer.Ordinal);
     readonly Dictionary<string, string> strings = new(StringComparer.Ordinal);
@@ -717,7 +717,29 @@ public sealed partial class Checker {
         return ownState = new Ty.Record("State", members, "");
     }
 
+    readonly Dictionary<Ty, int> openEnds = new(ReferenceEqualityComparer.Instance);
+
     Ty Type(Syntax s) {
+        if (s.Kind == SyntaxKind.RangedType && s.Nodes is [var named, var first, var last]) {
+            var type = Type(named);
+            if (type.IsUnknown) return type;
+            if (type is not Ty.Plain p || !(p.Type.IsInt || p.Type.IsFixed)) {
+                Error("T035", s.Span, "only whole and fixed numbers take a range", Replace(s.Span, named.Text));
+                return Ty.Unknown;
+            }
+            var lane = p.Lane;
+            if (ConstantExpression(first, lane, "a range end") is not Literal { Type.IsUnknown: false } low
+                || ConstantExpression(last, lane, "a range end") is not Literal { Type.IsUnknown: false } high) return Ty.Unknown;
+            var open = s.Token(TokenKind.Range);
+            var limits = new Bounds(low.Range.Low, high.Range.High - (open is null ? 0 : 1));
+            if (limits.Low > limits.High) {
+                Error("R015", s.Span, "this range contains no numbers", open is { } dots && limits.Low == limits.High + 1 ? Insert(dots.End, "=") : Stand(s.Span, named.Text));
+                return Ty.Unknown;
+            }
+            var ranged = p with { Limits = limits };
+            if (open is { } at) openEnds[ranged] = at.End;
+            return ranged;
+        }
         if (Viewed(s, false) is { } view) {
             return view;
         }
@@ -857,9 +879,7 @@ public sealed partial class Checker {
         }
         tables.Add(name, new Table(name, t.Element.Held!, values.Length == 0 ? [0] : values));
         module.Tables.Add(tables[name]);
-        if (t.Element is Ty.Enum e) {
-            tableTypes.Add(name, e);
-        }
+        tableTypes.Add(name, t.Element);
     }
 
     /// <summary>A table another module exports, by value: this module's code has it as its own, under the name <c>Module.table</c>.</summary>
@@ -871,15 +891,15 @@ public sealed partial class Checker {
         if (!tables.TryGetValue(name, out var table)) {
             tables.Add(name, table = new Table(name, type.Element.Held!, c.Values));
             module.Tables.Add(table);
-            if (type.Element is Ty.Enum e) {
-                tableTypes.Add(name, e);
-            }
+            tableTypes.Add(name, type.Element);
         }
         return table;
     }
 
     /// <summary>The zero of a type as the source writes it: what a fix puts where any value will do.</summary>
     internal static string Zero(Ty type) => type switch {
+        Ty.Plain { Limits: { } b } p when type.Domain.ExcludesZero => p.Type.IsVector
+            ? $"({string.Join(", ", Enumerable.Repeat(Zero(p.Lane), p.Type.Lanes))})" : Bounds.Spell(p.Type.Kind, b.Low),
         Ty.Plain { Type: { IsVector: true } v } => "(" + string.Join(", ", Enumerable.Repeat(v.Kind == Kind.Bool ? "false" : "0", v.Lanes)) + ")",
         Ty.Plain { Type.Kind: Kind.Bool } => "false",
         Ty.Plain { Type.Kind: Kind.Ptr } => "null",
@@ -930,6 +950,9 @@ public sealed partial class Checker {
         }
         Syntax? value = s.Nodes.Skip(1).Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault();
         Seq<UInt128>[] defaults;
+        if (type.InPlace && !type.CanStart) {
+            Error("A003", typeNode.Span, $"{type} would start outside its range; include zero or give the member a default", Stand(typeNode.Span, "u32"));
+        }
         if (value is not { } v) {
             if (!type.IsUnknown && !type.InPlace && !type.Begins) {
                 Error("A003", n.Span, $"state field '{name}' needs a default, which a new world and an added field start at", Insert(typeNode.Span.End, $" = {Zero(type)}"));

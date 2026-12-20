@@ -72,6 +72,7 @@ public sealed partial class Checker {
         }
         var type = Ty.FromLayout(old.Type);
         var read = $"old.{old.Key}";
+        if (f.Variable.Type is Ty.Plain p && type.Pir == p.Type) return type.Domain.Within(p.Domain) ? read : p.Clamp(read);
         if (Same(type, f.Variable.Type)) {
             return read;
         }
@@ -586,7 +587,7 @@ public sealed partial class Checker {
                 Noted(m.Span, r, part, Uses.Reads);
                 place = new Place(v, place.Leaf + r.Members.Take(i).Sum(x => x.Type.Leaves.Count()), r.Members[i].Type.Leaves.Count(), -1, r.Members[i].Type);
             } else if (place.Type.Pir is { IsVector: true } vec && part.Length == 1 && "xyzw".IndexOf(part[0]) is >= 0 and var lane && lane < vec.Lanes) {
-                place = new Place(v, place.Leaf, 1, lane, new Ty.Plain(vec.Element));
+                place = new Place(v, place.Leaf, 1, lane, ((Ty.Plain)place.Type).Lane);
             } else {
                 var names = place.Type is Ty.Record q ? q.Members.Select(x => x.Name).ToList() : place.Type.Pir is { IsVector: true } w ? [.. "xyzw"[..w.Lanes].Select(c => c.ToString())] : [];
                 Error("N010", m.Span, $"{place.Type} has no member '{part}'" + (names.Count == 0 ? "" : $"; it has {string.Join(", ", names)}"), names.Count == 0 ? Stand(new Span(m.Start - 1, m.End), "") : Replace(m.Span, Nearest.To(part, names) ?? names[0]));

@@ -29,7 +29,7 @@ sealed partial class Flow {
     public void Assign(Variable v) => assigned.Add(v);
 
     public Range Of(Place p) => p.Type.Scalar is { } t
-        ? p.Lane < 0 ? ranges.TryGetValue((p.Root, p.Leaf), out var r) ? r : p.Count == 1 ? Unproved(p.Root, p.Leaf) : Range.Of(t) : Range.Of(t)
+        ? p.Lane < 0 ? ranges.TryGetValue((p.Root, p.Leaf), out var r) ? r : p.Count == 1 ? Unproved(p.Root, p.Leaf) : p.Type.Domain : p.Type.Domain
         : default;
 
     public void Know(Place p, Range r) {
@@ -80,12 +80,13 @@ public sealed partial class Checker {
 
     /// <summary>A value. Where an else stands after it, what it reads or calls is settled here, in order.</summary>
     Expr Bind(Syntax s, Ty? want) {
-        var e = Quick(BindPlace(s, want), s);
+        var e = Quick(BindPlace(s, want?.Bare), s);
         if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // a name was asked when it was made, and a struct in memory is asked by its members
             Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
         }
         flow.Unsure |= e.Type.IsUnknown;
-        return Settled(e, s.Span);
+        e = Settled(e, s.Span);
+        return e.Type is Ty.Plain { Limits: not null } ? e with { Type = e.Type.Bare } : e;
     }
 
     /// <summary>An operation on a <c>u64x4</c>, where the processor does it to all four at once; of no other is it said as if it did.</summary>
@@ -658,8 +659,9 @@ public sealed partial class Checker {
             if (lane < 0 || lane >= v.Lanes) {
                 return Bad("N010", span, $"{from.Type} has no member '{name}'; it has {string.Join(", ", "xyzw"[..v.Lanes].ToCharArray())}", Replace(span, "x"));
             }
-            return from is MemoryRead vector ? vector.Viewed ? Through(new Ty.Plain(v.Element), Past(vector.At, lane * Measure.Of(new Ty.Plain(v.Element).InMemory(), LayoutRule.State).Size), vector.Only) : Remembered(new Ty.Plain(v.Element), Past(vector.At, lane * Measure.Of(new Ty.Plain(v.Element).InMemory(), LayoutRule.State).Size), span)
-                : Part(from, new Ty.Plain(v.Element), 0, 1, lane);
+            var scalar = ((Ty.Plain)from.Type).Lane;
+            return from is MemoryRead vector ? vector.Viewed ? Through(scalar, Past(vector.At, lane * Measure.Of(scalar.InMemory(), LayoutRule.State).Size), vector.Only) : Remembered(scalar, Past(vector.At, lane * Measure.Of(scalar.InMemory(), LayoutRule.State).Size), span)
+                : Part(from, scalar, 0, 1, lane);
         }
         if (from.Type == Ty.Host) {
             return Bad("N008", all, "a host entry is called, not read", Insert(all.End, "()"));
@@ -1195,6 +1197,21 @@ public sealed partial class Checker {
     Expr Coerce(Expr e, Ty want, Span span) {
         if (e.Type.IsUnknown || want.IsUnknown) {
             return UnknownValue;
+        }
+        if (want is Ty.Plain { Limits: { } b } p && e.Type.Pir == p.Type) {
+            if (e.Range.Within(p.Domain)) return e;
+            if (failing is null) {
+                var fix = e.Range.Low >= b.Low && e.Range.High == b.High + 1 && openEnds.TryGetValue(p, out var at)
+                    ? Insert(at, "=") : Replace(span, p.Clamp(Text(span)));
+                return Bad("R015", span, $"this value is not proved to fit {p}; clamp it or give the assignment an else", fix);
+            }
+            var lane = p.Lane.Bare;
+            for (var i = 0; i < p.Type.Lanes; i++) {
+                var x = p.Type.IsVector ? Part(e, lane, 0, 1, i) : e;
+                if (e.Range.Low < b.Low) Fail(new Comparison(Cmp.Ge, x, Constant(lane, b.Low)));
+                if (e.Range.High > b.High) Fail(new Comparison(Cmp.Le, x, Constant(lane, b.High)));
+            }
+            return e with { Range = p.Domain };
         }
         if (Same(e.Type, want)) {
             return e;

@@ -18,7 +18,19 @@ public abstract record Ty {
 
     public static readonly Ty Stream = new Special("stream");
 
-    public sealed record Plain(PType Type) : Ty { public override string ToString() => Type.ToString(); }
+    public sealed record Plain(PType Type, Bounds? Limits = null) : Ty {
+        public override string ToString() => Type.ToString() + Limits?.Text(Type.Kind);
+        public Plain Lane => new(Type.Element, Limits);
+        public string Clamp(string value) => Limits is { } b ? $"clamp({value}, {Bounds.Spell(Type.Kind, b.Low)}, {Bounds.Spell(Type.Kind, b.High)})" : value;
+    }
+    public Ty Bare => this is Plain { Limits: not null } p ? new Plain(p.Type) : this;
+    public Range Domain => this is Plain { Limits: { } b } ? new(b.Low, b.High) : Held is { } t ? Range.Of(t.Element) : default;
+    public bool CanStart => this switch {
+        Plain { Limits: not null } => !Domain.ExcludesZero,
+        Record r => r.Members.All(m => m.Start is not null || m.Type.CanStart),
+        Array a => a.Element.CanStart,
+        _ => true,
+    };
     public sealed record Special(string Name) : Ty { public override string ToString() => Name; }
     public sealed record Table(Ty Element, int Count) : Ty { public override string ToString() => $"[{Element}; {Count}]"; }
 
@@ -142,7 +154,7 @@ public abstract record Ty {
 
     /// <summary>Whether every pattern of bits is one of its values, so that bytes may become it.</summary>
     public bool IsTotal => this switch {
-        Plain p => p.Type.IsInt, Enum => true, Array a => a.Element.IsTotal, Record r => r.Members.All(m => m.Type.IsTotal), _ => false,
+        Plain p => p.Limits is null && p.Type.IsInt, Enum => true, Array a => a.Element.IsTotal, Record r => r.Members.All(m => m.Type.IsTotal), _ => false,
     };
 
     /// <summary>Whether some part of it was already refused, so it has no layout.</summary>
@@ -158,6 +170,7 @@ public abstract record Ty {
     /// <summary>The layout of a type that state or a command holds (spec/layout.md §2).</summary>
     public LType ToLayout() => this switch {
         _ when this == Stream => new StreamType(),
+        Plain { Limits: { } b } p => p.Type.IsVector ? new VecType(p.Type.Kind, p.Type.Lanes, b) : new ScalarType(p.Type.Kind, b),
         Plain p => Verifier.ToLayout(p.Type),
         Enum e => new EnumType(e.Whole.Kind, e.Set, Laid(e.Values), Laid(e.Retired)),
         Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Name, m.Type.ToLayout(), m.Was)).ToArray(), r.Retired),
@@ -180,8 +193,8 @@ public abstract record Ty {
     public static Ty FromLayout(LType t) => t switch {
         StreamType => Stream,
         ArrayType a => new Array(FromLayout(a.Element), a.Count),
-        ScalarType s => new Plain(PType.Of(s.Kind)),
-        VecType v => new Plain(PType.Vec(v.Element, v.Count)),
+        ScalarType s => new Plain(PType.Of(s.Kind), s.Limits),
+        VecType v => new Plain(PType.Vec(v.Element, v.Count), v.Limits),
         EnumType e => new Enum("old", PType.Of(e.Whole), e.Set, Named(e.Values), Named(e.Retired), null),
         StructType st => new Record("old", st.Fields.Select(f => (f.Key, FromLayout(f.Type))).ToArray()),
         _ => Unknown,

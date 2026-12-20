@@ -435,7 +435,7 @@ public sealed partial class Checker {
         if (element.IsBroken) {
             return UnknownValue;
         }
-        if (element.BeginsApart) {
+        if (!element.CanStart || element.BeginsApart) {
             return Bad("A003", first.Span, $"a buffer is zeros, and {element} begins otherwise; keep it in state, or as a value", Stand(s.Span, "0"));
         }
         // As in state, check every member, even inside nested arrays.
@@ -568,7 +568,7 @@ public sealed partial class Checker {
 
     /// <summary>Whether a view of bytes, or of whole numbers, which are bytes too, holds a number of this type at its start.</summary>
     bool Start(Ty type, Seen bytes, Syntax s, Syntax named, Edit fix) {
-        if (bytes.Type.Element.Scalar is not { IsInt: true }) {
+        if (bytes.Type.Element is not Ty.Plain { Limits: null, Type: { IsInt: true, IsVector: false } }) {
             Error("T001", s.Span, $"a number is read from bytes or whole numbers, and this is {bytes.Type}; name an element", Stand(s.Span, "null"));
             return false;
         }
@@ -596,7 +596,7 @@ public sealed partial class Checker {
         if (e.Type is Ty.Record rx && want is Ty.Record ry && (rx.Home, rx.Name) == (ry.Home, ry.Name) && rx != ry) {
             return Writable(ry) ? Bad("N011", span, $"this was reached through a view that only reads, and {ry} writes", Stand(span, Zero(ry))) : new Retyped(ry, e);
         }
-        if (want is not Ty.View to || See(e) is not { } v || !Same(v.Type.Element, to.Element)) {
+        if (want is not Ty.View to || See(e) is not { } v || !(Same(v.Type.Element, to.Element) || !to.Writes && v.Type.Element is Ty.Plain a && to.Element is Ty.Plain b && a.Type == b.Type && a.Domain.Within(b.Domain))) {
             return null;
         }
         if (to.Writes && !v.Type.Writes) {
