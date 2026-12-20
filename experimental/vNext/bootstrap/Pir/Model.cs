@@ -101,7 +101,7 @@ public sealed record Carry(Value Result, Value Out, bool Borrow, Value A, Value 
 }
 
 /// <summary>The last four read a word as bits: its bytes in the other order, its ones, and the zeros above and below them (spec/arithmetic.md §3).</summary>
-public enum UnaryOp { Neg, Abs, Sqrt, Isqrt, Not, Bswap, Popcount, Lzcnt, Tzcnt }
+public enum UnaryOp { Neg, Abs, Sqrt, Isqrt, Not, Bswap, Popcount, Lzcnt, Tzcnt, Direction }
 
 /// <summary>What only a shader computes, over floats: bits that each device may round its own way (spec/pir.md §6). Floor and nearest give the whole number, the last that there is for one past it.</summary>
 public enum ShadeOp { Sqrt, Sin, Cos, Atan2, Pow, Exp, Fract, SmoothStep, Floor, Nearest }

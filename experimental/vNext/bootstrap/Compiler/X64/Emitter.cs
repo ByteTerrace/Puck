@@ -567,6 +567,9 @@ public sealed partial class Emitter {
             case Code.MultiplyWide:
                 MultiplyWide(o);
                 break;
+            case Code.Accumulate:
+                Accumulate(o);
+                break;
             case Code.Checksum:
                 Checksum(o);
                 break;

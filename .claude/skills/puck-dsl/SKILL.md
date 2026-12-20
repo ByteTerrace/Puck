@@ -14,11 +14,13 @@ For `experimental/vNext` use [its language spec](../../../experimental/vNext/spe
 [bootstrap compiler](../../../experimental/vNext/bootstrap/Compiler/README.md). For roots use `isqrt` on `u64` or `sqrt(max(x, 0))` on fixed values. See [Angles](../../../experimental/vNext/src/std/angles.puck) for `unit64` turns,
 [Vectors](../../../experimental/vNext/src/std/vectors.puck) for the plane (append `3` for space) and
 [Rotations](../../../experimental/vNext/src/std/rotations.puck) for `unit64x4` quaternions.
+Keep [rotations](../../../experimental/vNext/spec/arithmetic.md#rotations) at unit length. Use `Vectors.unit4` on an arbitrary quaternion before turning or joining.
 Use `let (s, c) = Angles.sincos(turns = angle)` for both lanes, `_` to skip one.
 For exact per-second motion use [Rates](../../../experimental/vNext/src/std/rates.puck): keep a `Rate` (`Rate2`, `Rate3` or `Turn`) in state and assign the result of `step` (`step2`, `step3` or `turn`).
 For damped motion use [Springs](../../../experimental/vNext/src/std/springs.puck). Other world maths live in `Boxes`, `Headings`, `Places` and `Noise` under `experimental/vNext/src/std/`.
 Use `wrap(turns + step)` to accumulate a phase. Multiply a `unit64` direction by a `fixed64` length to get a displacement. Use `Vectors.within` for a radius check without a root.
 `Vectors.unit`, `Angles.of`, `Rotations.about` and `Rotations.between` give optional results. Use `let … else { return }` to handle zero directions.
+Use `unit_vector(v)` for a [direction](../../../experimental/vNext/spec/lang.md#types-and-literals) when zero should stay zero.
 
 Use `leader: u32 in 0..8` for an index into eight elements and `speed: fixed64x3 in -300..=300` for a bound on each lane.
 A result may promise a range too. Prove each write, use `clamp`, or give the assignment an `else` that leaves.

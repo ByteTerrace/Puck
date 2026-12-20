@@ -16,6 +16,7 @@ sealed class WideSelector(MachineFunction made) {
 
     /// <summary>One 64-bit operation; with constants that leave nothing to do, none.</summary>
     public Operand Word(Arith op, Kind kind, Operand x, Operand y) {
+        if (x == Zero && op is Arith.Or or Arith.Xor) return y;
         if (y is { IsConstant: true, Constant: 0 } && op is Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr || y is { IsConstant: true, Constant: ulong.MaxValue } && op == Arith.And) {
             return x;
         }
@@ -232,16 +233,32 @@ public sealed partial class Emitter {
     void MultiplyRax(Operand y) {
         if (y.IsMemory) {
             a.MultiplyWide(At(y), true);
+        } else if (y.IsRegister && !Held(y)) {
+            a.MultiplyWide(Slot(HomeOf(y).Number), true);
         } else {
             a.MultiplyWide(Read(y, R11), true);
         }
+    }
+
+    void Accumulate(Operation o) {
+        var (x, y, add) = (o.Uses[0], o.Uses[1], o.Arith == Arith.Add);
+        Into(Rax, o.Uses[2]);
+        MultiplyRax(o.Uses[3]);
+        var (lo, hi) = (Target(o.Defines[0], R10), Target(o.Defines[1], R11));
+        if (Is(y, lo)) lo = R10;
+        Into(lo, x);
+        a.Arith(add ? Alu.Add : Alu.Sub, lo, Rax);
+        Into(hi, y);
+        a.Arith(add ? Alu.Adc : Alu.Sbb, hi, Rdx);
+        WritePair(o, lo, hi);
     }
 
     void MultiplyWide(Operation o) {
         var (x, y) = (o.Uses[0], o.Uses[1]);
         if (Selector.Signed(o.Kind)) {
             Into(Rax, x);
-            MultiplyRax(y);
+            if (x == y) a.MultiplyWide(Rax, true);
+            else MultiplyRax(y);
             WritePair(o, Rax, Rdx);
             return;
         }
@@ -252,6 +269,8 @@ public sealed partial class Emitter {
         var (low, high) = (Target(o.Defines[0], Rax), Target(o.Defines[1], R10));
         if (y.IsMemory) {
             a.MultiplyWide(high, low, At(y));
+        } else if (y.IsRegister && !Held(y)) {
+            a.MultiplyWide(high, low, Slot(HomeOf(y).Number));
         } else {
             a.MultiplyWide(high, low, Read(y, R11));
         }

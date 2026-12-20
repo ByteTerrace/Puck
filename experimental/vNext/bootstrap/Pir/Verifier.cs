@@ -397,6 +397,10 @@ public static class Verifier {
                     break;
                 case Unary u:
                     Is(u.Result.Type == u.A.Type, $"must return the operand type {u.A.Type}");
+                    if (u.Op == UnaryOp.Direction) {
+                        Is(u.A.Type is { Kind: Kind.Unit64, IsVector: true }, $"direction takes a unit64 vector, not {u.A.Type}");
+                        break;
+                    }
                     if (u.Op is UnaryOp.Sqrt or UnaryOp.Isqrt) {
                         Is(u.Op == UnaryOp.Sqrt ? u.A.Type.IsFixed || u.A.Type.Kind == Kind.Float32 : u.A.Type == PType.Of(Kind.U64), $"is not defined on {u.A.Type}");
                         break;

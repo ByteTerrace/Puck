@@ -37,6 +37,7 @@ static class Joins {
             }
             Test(at);
             Round(at);
+            Accumulate(at);
             Update(at);
             foreach (var (slot, swap) in Slots(ops[at])) {
                 Take(at, slot, swap);
@@ -113,6 +114,23 @@ static class Joins {
             gone.Add(shift);
             ops[at] = pair.With([pair.Uses[0], pair.Uses[1], bias.Uses[1], Operand.Const(0)]);
             ops[at].Number = (int)count.Constant * (invert ? -1 : 1);
+        }
+
+        // Consume both words straight from rdx:rax. The multiply immediately
+        // precedes its sole use, before either operation has folded a load.
+        void Accumulate(int at) {
+            if (at == 0 || ops[at] is not { Code: Code.Arith, Kind: Kind.I128, Arith: Arith.Add or Arith.Sub,
+                    Mode: not Mode.Sat, Number: 0, Uses.Length: 4 } sum
+                || ops[at - 1] is not { Code: Code.MultiplyWide, Kind: Kind.I64 } product
+                || gone.Contains(product)) return;
+            var (lo, hi) = (product.Defines[0], product.Defines[1]);
+            if (uses[lo] != 1 || uses[hi] != 1) return;
+            var p = sum.Uses[2] == Operand.Reg(lo) ? 2 : 0;
+            if (sum.Uses[p] != Operand.Reg(lo) || sum.Uses[p + 1] != Operand.Reg(hi) || p == 0 && sum.Arith == Arith.Sub) return;
+            gone.Add(product);
+            ops[at] = new Operation(Code.Accumulate, sum.Defines, [sum.Uses[2 - p], sum.Uses[3 - p], .. product.Uses]) {
+                Kind = sum.Kind, Arith = sum.Arith, At = sum.At,
+            };
         }
 
         void Update(int at) {
