@@ -269,9 +269,30 @@ public static class Program {
                 w.WriteString("path", d.Source.Path);
                 Where(w, d.Source, d.Span);
                 w.WriteString("problem", d.Problem);
-                if (d.Remark) {
-                    w.WriteBoolean("remark", true);
+                if (d.Message.For is { } of) {
+                    w.WriteStartArray("types");
+                    foreach (var type in of.Types) {
+                        w.WriteStringValue(type);
+                    }
+                    w.WriteEndArray();
                 }
+                if (d.Message.Note is { } note) {
+                    w.WriteString("note", note);
+                }
+                if (d.Message.Help is { } help) {
+                    w.WriteString("help", help);
+                }
+                if (d.Message.Places.Count > 0) {
+                    w.WriteStartArray("places");
+                    foreach (var (at, label) in d.Message.Places) {
+                        w.WriteStartObject();
+                        Where(w, d.Source, at);
+                        w.WriteString("label", label);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                }
+                w.WriteString("severity", d.Remark ? "info" : "error");
                 if (d.Also.Count > 0) {
                     w.WriteStartArray("also");
                     foreach (var a in d.Also) {
@@ -282,7 +303,7 @@ public static class Program {
                     }
                     w.WriteEndArray();
                 }
-                w.WriteBoolean("standIn", d.StandIn);
+                w.WriteString("trust", d.Trust switch { Trust.Fix => "fix", Trust.Suggestion => "suggestion", _ => "placeholder" });
                 w.WriteStartArray("fix");
                 foreach (var e in d.Fix) {
                     w.WriteStartObject();
