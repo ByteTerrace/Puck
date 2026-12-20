@@ -474,6 +474,7 @@ interface, implemented once per platform by its os module.
 ```puck
 interface Os platform {
   fn vulkan(host: Host) -> ptr
+  fn open(host: Host, own: &[u8; 4096], title: [u8]) -> u64?
   fn scale(x: u64) -> u64 pure
   cost { operations 65536, stack 256 KiB }
 }
@@ -483,6 +484,7 @@ foreign sysv {
   fn create(instance: ptr, info: ptr, alloc: ptr, out: ptr) -> i32
 }
 export fn vulkan(host: Host) -> ptr { return host.sym(library = "libvulkan.so.1", symbol = "vkGetInstanceProcAddr") }
+export fn open(host: Host, own: &[u8; 4096], title: [u8]) -> u64? { return none }
 export fn scale(x: u64) -> u64 { return wrap(x * 2) }
 
 raw module Gpu
@@ -490,7 +492,8 @@ import Os
 export fn loader(host: Host) -> ptr { return Os.vulkan(host = host) }
 ```
 
-- Its functions pass numbers, bools, `ptr` and `Host`, and neither it nor what implements it exports a type or a constant.
+- Its functions take and give what any export may (§11), but no struct or enum: neither it nor what implements it has a type or a constant
+  that others see.
 - Unless it says `pure`, a function is node code. A pure implementation may use scratch. Floats require a float in its signature.
 - `cost` bounds every function's proved operations and stack.
 - An implementation exports exactly the interface's functions, in its order, with its signatures, an effect it allows and

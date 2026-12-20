@@ -7,13 +7,15 @@ import Refusals
 import Texts
 import Views
 
-/// What an event tells.
-export enum Kind: u16 { axis = 1 button = 2 window = 7 }
+/// What an event tells (spec/input.md §7).
+export enum Kind: u16 { axis = 1 button = 2 key = 3 text = 4 pointer = 5 pointer_button = 6 window = 7 }
+/// What a window tells, the code of its events.
+export enum Told: u16 { size = 1 close = 2 }
 
 /// What happened at a device.
 export struct Event {
   kind: Kind
-  code: u16            /// an axis: 0 x, 1 y; a button: its evdev key, from 0x130; the window: 2 asks to close
+  code: u16            /// an axis: 0 x, 1 y; a button: its evdev key, from 0x130; the window: Told
   device: u32          /// the platform's name for the device, any number
   value: i32           /// an axis: -32767 to 32767; a button: 1 down, 0 up
   time: u32            /// milliseconds, which only figures on latency read
@@ -27,12 +29,20 @@ export struct Pad { x: i16 y: i16 buttons: u16 assigned: u16 device: u32 }
 /// Says in the ring how many events it has room for.
 export fn open(ring: &Ring) { ring.capacity = 1024 }
 
+/// Puts an event in the ring, or says false where it has no room. Only the platform's thread may.
+export fn put(ring: &Ring, kind: Kind, code: u16, device: u32, value: i32, time: u32) -> bool {
+  if wrap(ring.written - ring.read) >= 1024 { return false }
+  ring.events[ring.written & 1023] = Event(kind = kind, code = code, device = device, value = value, time = time)
+  ring.written = wrap(ring.written + 1)
+  return true
+}
+
 /// Takes every event from the ring into the pads, and says whether the window asked to close.
 export fn take(ring: &Ring, state: &Pads) -> bool {
   var closing = false
   while ring.read != ring.written bound 1024 else { return closing } {
     let event = &ring.events[ring.read & 1023]
-    if event.kind == Kind.window and event.code == 2 { closing = true }
+    if event.kind == Kind.window and event.code == u16(Told.close) { closing = true }
     if event.kind == Kind.axis or event.kind == Kind.button { turn(state = &state, event = &event) }
     ring.read = wrap(ring.read + 1)
   }

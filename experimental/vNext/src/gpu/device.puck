@@ -21,7 +21,7 @@ export struct Block {
   waits: bool                        // VK_KHR_present_id2 and VK_KHR_present_wait2, on the surface too
   depth: bool                        // whether a swapchain has a depth image too: from the first program on that wants one, the worker's
   statistics: bool                   // VK_KHR_pipeline_executable_properties
-  os: ptr                            // window of the platform thread, valid until the worker ends
+  os: ptr                            // the platform's 4,096 bytes for the window, there until the worker ends
   surface: u64                       // worker after open, read only during swapchain builds and teardown
   format: Vk.Format                  // the swapchains'
   name: [u8; 256]                    // the device's
@@ -43,7 +43,7 @@ struct Extensions { count: u32 of: [Vk.ExtensionProperties; most_extensions] }
 
 /// Opens Vulkan on the platform's window.
 // Opened.no_device is that none of Vulkan 1.3 has a graphics queue that presents, no_objects that the one found could not be opened.
-export fn open(host: Host, d: &Block, os: ptr) -> Opened {
+export fn open(host: Host, d: &Block, os: &[u8; 4096]) -> Opened {
   d.instance.getInstanceProcAddr = Os.vulkan(host = host)
   if d.instance.getInstanceProcAddr == null { return Opened.no_loader }
   let found = stack(size(Extensions))
@@ -51,7 +51,7 @@ export fn open(host: Host, d: &Block, os: ptr) -> Opened {
     d.instance.handle = null
     return Opened.no_instance
   }
-  d.os = os
+  d.os = address(os)
   if not new_surface(host = host, d = &d) { return Opened.no_surface }
   if not choose(host = host, d = &d, a = &Candidates(stack(size(Candidates)))) { return Opened.no_device }
   Extensions(found).count = most_extensions
@@ -72,8 +72,16 @@ export fn open(host: Host, d: &Block, os: ptr) -> Opened {
 
 /// The same window on a fresh Vulkan surface, at open or after VK_ERROR_SURFACE_LOST_KHR.
 export fn new_surface(host: Host, d: &Block) -> bool {
-  d.surface = Os.surface(host = host, os = d.os, instance = d.instance.handle, gipa = d.instance.getInstanceProcAddr)
-  if d.surface == 0 { return false }
+  d.surface = 0
+  let i = &d.instance
+  d.surface = Os.surface(
+    host = host,
+    os = claim(&[u8], d.os, 4096),
+    instance = i.handle,
+    gipa = i.getInstanceProcAddr,
+  ) else {
+    return false
+  }
   if d.vk.handle == null or compatible(d = &d, a = &Formats(stack(size(Formats)))) { return true }
   Vk.destroySurfaceKHR(i = &d.instance, surface = d.surface)
   d.surface = 0
