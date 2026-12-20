@@ -289,6 +289,51 @@ public sealed partial class Lowering {
             return new(low, Op(Arith.Shr, n.High, shift));
         }
 
+        // n * N / D for a constant N / D below 1 and an n whose range spans at most one word, or null. One product with the fraction to 64
+        // or 128 bits has the quotient above and what is left of it below (Granlund and Montgomery, "Division by Invariant Integers using
+        // Multiplication", 1994). The least of the range is taken off first, so nothing has a sign, and comes back in the constant that
+        // adds the half. Every error is upward and smaller than any fraction of D, so a tie is what leaves less than that.
+        Number? ByFraction(Number n, Range of, Step step, bool floor) {
+            var (one, least) = (BigInteger.One << 64, of.Low < 0 ? of.Low : 0);
+            var span = of.High - least;
+            if (step.N >= step.D || span >= one) return null;
+            static BigInteger Up(BigInteger a, BigInteger b) => (a + (a.Sign > 0 ? b - 1 : 0)) / b;
+            var gap = one / (2 * step.D);
+            var single = span + 2 < gap;
+            if (!single && gap <= 3) return null;
+            // The half, and the least of the range times N / D, in 64ths of a word below the point.
+            var rest = Up(((floor ? 0 : step.D) + 2 * least * step.N) * one, 2 * step.D) + (single ? 0 : 1);
+            var u = Op(Arith.Sub, As(Resize(n, 64).Low, U64), least & ulong.MaxValue);
+            Value product;
+            if (single) {
+                product = Wide(u, Integer(U64, Up(step.N * one, step.D)));
+            } else {
+                var by = Up(step.N * one * one, step.D);
+                product = Op(Arith.Add, Wide(u, Integer(U64, by >> 64)), Op(Arith.Shr, Wide(u, Integer(U64, by & ulong.MaxValue)), 64));
+            }
+            if (!rest.IsZero) product = Op(Arith.Add, product, rest & UInt128.MaxValue);
+            var q = As(As(Op(Arith.Shr, product, 64), U64), I64);
+            if (floor || !step.D.IsEven) return new(q);
+            var tie = Test(Cmp.Lt, As(product, U64), Integer(U64, single ? span + 2 : 3));
+            return new(Op(Arith.Sub, q, Op(Arith.And, q, Bit(tie, I64))));
+        }
+
+        // n / D for a constant D and a pair n, or null where the range leaves no room. An even number of D and the half are added first, so
+        // nothing has a sign, the quotient stays as odd as it is, and a tie is what leaves no rest.
+        Number? ByPair(Number n, Range of, BigInteger d, bool floor) {
+            var twice = of.Low < 0 ? (-of.Low + 2 * d - 1) / (2 * d) : 0;
+            var add = 2 * twice * d + (floor ? 0 : d / 2);
+            if (d > ulong.MaxValue || of.High + add > UInt128.MaxValue) return null;
+            var sum = Op(Arith.Add, As(n.Low, U128), add);
+            var u = Emit(v => new Prove(v, sum, 0, of.High + add, false), "above", U128);
+            var q = Op(Arith.Div, u, d);
+            if (!floor && d.IsEven) {
+                var tie = Test(Cmp.Eq, As(u, U64), Op(Arith.Mul, As(q, U64), d));  // the rest fits a word, so the lower ones tell
+                q = Op(Arith.Xor, q, As(Op(Arith.And, As(q, U64), Bit(tie, U64)), U128));
+            }
+            return new(As(Op(Arith.Sub, q, 2 * twice), I128));
+        }
+
         Number Quotient(Number n, Number d, BigInteger? divisor, BigInteger most, bool floor) {
             var neg = BelowZero(n);
             if (divisor is null) {
@@ -464,9 +509,13 @@ public sealed partial class Lowering {
                     }
                     return FixedWord(ShiftToWord(n.Low, shift, held, bits == 64));
                 }
-                n = Scale(n, step.N, unsignedPair ? 128 : bits);
+                var constant = !root && divisors is null && !step.D.IsPowerOfTwo;
+                var quick = constant ? ByFraction(n, f.Bounds, step, floor) : null;
+                if (quick is null) n = Scale(n, step.N, unsignedPair ? 128 : bits);
+                if (constant && bits == 128) quick ??= ByPair(n, Formula.Times(f.Bounds, step.N), step.D, floor);
                 Number result;
-                if (root) result = Root(n, step.D, f.Bounds.High * step.N / step.D);
+                if (quick is { } whole) result = whole;
+                else if (root) result = Root(n, step.D, f.Bounds.High * step.N / step.D);
                 else if (divisors is not null) result = Quotient(n, Scale(divisors[i % divisors.Length], step.D, bits), null, most, false);
                 else if (step.D.IsPowerOfTwo) result = Shift(n, (int)step.D.GetBitLength() - 1, floor);
                 else result = Quotient(n, Num(step.D, bits), step.D, step.D, floor);
@@ -506,11 +555,7 @@ public sealed partial class Lowering {
             var bias = Op(Arith.Add, odd, (1L << (shift - 1)) - 1);
             // A carry out of the pair already puts the answer past the positive end.
             var biased = Op(Arith.Add, pair, As(bias, I128), saturate ? Mode.Sat : Mode.Wrap);
-            var high = As(Op(Arith.Shr, biased, 64), I64);
-            var low = Op(Arith.Or, As(Op(Arith.Shr, As(biased, U64), shift), I64), Op(Arith.Shl, high, 64 - shift));
-            if (!held) return low;
-            var fits = Test(Cmp.Eq, Op(Arith.Shr, high, shift - 1), Op(Arith.Shr, high, 63));
-            return Take(fits, low, Op(Arith.Xor, Op(Arith.Shr, high, 63), long.MaxValue));
+            return As(Op(Arith.Shr, biased, shift), I64, held ? ConvertOp.Narrow : ConvertOp.Wrap);
         }
     }
 }

@@ -27,17 +27,27 @@ public abstract record Ty {
     public Ty Bare => this is Plain { Limits: not null } p ? new Plain(p.Type) : this;
     public Range Domain => this is Plain { Limits: { } b } ? new(b.Low, b.High) : Held is { } t ? Range.Of(t.Element) : default;
     public bool CanStart => this switch {
-        Plain { Limits: not null } => !Domain.ExcludesZero,
         Record r => r.Members.All(m => m.Start is not null || m.Type.CanStart),
         Array a => a.Element.CanStart,
-        Enum { Set: false } e => e.Values.Any(v => v.Number.IsZero),
+        _ => HasZero,
+    };
+    /// <summary>Whether zeros are one of its values, so that a room of them is one: of an enum too, what its name for 0 holds.</summary>
+    bool HasZero => this switch {
+        Plain { Limits: not null } => !Domain.ExcludesZero,
+        Record r => r.Members.All(m => m.Type.HasZero),
+        Array a => a.Element.HasZero,
+        Enum { Set: false } e => e.Values.Any(v => v.Number.IsZero && v.Of?.HasZero != false),
         _ => true,
     };
     public sealed record Special(string Name) : Ty { public override string ToString() => Name; }
     public sealed record Table(Ty Element, int Count) : Ty { public override string ToString() => $"[{Element}; {Count}]"; }
 
     /// <summary>An array that state or a struct in memory holds (spec/lang.md §6): reached in place, never a value.</summary>
-    public sealed record Array(Ty Element, int Count) : Ty { public override string ToString() => $"[{Element}; {Count}]"; }
+    public sealed record Array(Ty Element, int Count) : Ty {
+        public override string ToString() => $"[{Element}; {Count}]";
+        /// <summary>What lies in it and in the arrays in it, and how many of that: they lie one behind the other.</summary>
+        public (Ty Element, int Count) Flat => Element is Array inner && inner.Flat is var (element, count) ? (element, checked(count * Count)) : (Element, Count);
+    }
     /// <summary>A parameter that names a struct in memory: its address, in an ABI and in PIR.</summary>
     public sealed record Ref(Record Target) : Ty { public override string ToString() => $"&{Target}"; }
 

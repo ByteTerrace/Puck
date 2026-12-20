@@ -1248,9 +1248,10 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
         Seq<UInt128>[] defaults;
         Seq<UInt128>[][]? elements = null;
         // An enum has no zero that goes without saying: each says which of its names it begins as.
-        var filled = type is Ty.Array { Element: Ty.Enum { Set: false } each0 } && (!each0.Optional || value is not null and not { Kind: SyntaxKind.List });
+        var (within, whole) = type is Ty.Array some ? some.Flat : (type, 1);
+        var filled = type is Ty.Array && within is Ty.Enum { Set: false } each0 && (!each0.Optional || value is not null and not { Kind: SyntaxKind.List });
         if (filled && value is null && (!module.Raw || !type.CanStart)) {
-            Error("A003", n.Span, $"state field '{name}' needs a default, the name that each element begins as", Insert(typeNode.Span.End, $" = {Zero(((Ty.Array)type).Element)}"));
+            Error("A003", n.Span, $"state field '{name}' needs a default, the name that each element begins as", Insert(typeNode.Span.End, $" = {Zero(within)}"));
         } else if (type.InPlace && !filled && !module.Raw && Unsaid(type) is var (owner, member, names)) {
             Error("A003", n.Span, $"'{member}' of {owner} says nothing of what it begins as; give it a default there, '{member}: {names} = {Zero(names)}'", Stand(typeNode.Span, "u32"));
         } else if (type.InPlace && !filled && !type.CanStart && value is not { Kind: SyntaxKind.List }) {
@@ -1269,8 +1270,8 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
                 if (!diagnostics.Any && (elements.Length > array.Count || elements.Length < array.Count && !element.Begins)) {
                     Error("T016", v.Span, $"'{name}' has {array.Count} elements, and {elements.Length} are written" + (elements.Length > array.Count ? "" : $"; write them all{(element is Ty.Record ? $", or let {element} say what each of its members begins as" : "")}"), Stand(v.Span, "0"));
                 }
-            } else if (filled && type is Ty.Array { Element: var each } all) {
-                elements = [.. Enumerable.Repeat<Seq<UInt128>[]>(Constants(ConstantExpression(v, each, $"the default of '{name}'"), each), all.Count)];
+            } else if (filled) {
+                elements = [.. Enumerable.Repeat<Seq<UInt128>[]>(Constants(ConstantExpression(v, within, $"the default of '{name}'"), within), whole)];
             } else if (v.Text != "0") {
                 Error("A004", v.Span, $"{type} begins as 0, every byte of it zero, {(type is Ty.Array { Element.InPlace: false } ? "or as [a, b, ...] says" : "or as its struct says where the default is left out")}", Stand(v.Span, "0"));
             } else if (type.BeginsApart) {
@@ -1335,9 +1336,10 @@ Error("T009", s.Nodes[^1].Span, $"an input is a module to ask, or what a seat gi
                 Begin(placed, starts[i]);
             }
             if (module.Fields[i] is { Elements: { } elements, Variable.Type: Ty.Array array }) {
-                var (size, align) = Measure.Of(array.Element.ToLayout(), LayoutRule.State);
+                var element = array.Flat.Element;
+                var (size, align) = Measure.Of(element.ToLayout(), LayoutRule.State);
                 for (var k = 0; k < elements.Length; k++) {
-                    Ty.Image(array.Element, elements[k]).CopyTo(image, starts[i] + (k * Measure.Round(size, align)));
+                    Ty.Image(element, elements[k]).CopyTo(image, starts[i] + (k * Measure.Round(size, align)));
                 }
             }
             if (module.Fields[i].Variable.Type is { InPlace: false } type) {
