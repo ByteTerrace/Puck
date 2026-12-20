@@ -96,7 +96,7 @@ export fn recorded(tape: [u8], world: [u8; 32], p: &Plans.Plan) -> Refusals.Why 
   Reader.open(r = &r, from = ticks)
   var t: u64 = 0
   while length(r.rest) > 0 bound 4294967295 {
-    t = wrap(t + 1)
+    t = t + 1
     let why = read(r = &r, t = t, p = &p, alone = true)
     if why != .none { return why }
   }

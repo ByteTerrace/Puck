@@ -357,7 +357,7 @@ fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
   var switches: u32 = 0
   for i in 0..count {
     l.rows[i].first = switches
-    switches = wrap(switches + min(l.rows[i].switches, 16))
+    switches = switches + min(l.rows[i].switches, 16)
   }
   let bytes = size(Boots.Boot) + u64(count) * size(Boots.Entry) + u64(min(switches, 768)) * size(Boots.Scheduled)
   let record = Os.reserve(bytes = bytes)

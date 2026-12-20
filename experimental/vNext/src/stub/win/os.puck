@@ -511,7 +511,7 @@ export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
       if (c == 32 or c == 9) and not quoted { break }
       var slashes: u64 = 0
       while which != 0 and c == 92 bound 32768 {
-        slashes = wrap(slashes + 1)
+        slashes = slashes + 1
         at = wrap(at + 2)
         c = load(u16, line + at)
       }

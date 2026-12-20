@@ -395,7 +395,7 @@ fn sealable(p: &Plan) -> bool {
       }
       if ready {
         codes[i].sealed = 1
-        sealed = wrap(sealed + 1)
+        sealed = sealed + 1
       }
     }
     if sealed == 0 { break }
@@ -521,7 +521,7 @@ export fn accepts(p: &Plan, seat: u32, command: [u8]) -> Refusals.Why {
 export fn input_most(p: &Plan) -> u64 {
   let seats = p.seats
   var most: u64 = 51
-  for i in 0..length(seats) { most = wrap(most + 4 + u64(seats[i].bytes)) }
+  for i in 0..length(seats) { most = most + 4 + u64(seats[i].bytes) }
   return most
 }
 
@@ -583,7 +583,7 @@ export fn surroundings(p: &Plan) -> u64 {
   let blocks = p.blocks
   var total: u64 = 0
   for i in 1..length(blocks) {
-    total = wrap(total + size(Env) + (u64(blocks[i].read_count) + u64(blocks[i].write_count)) * 8)
+    total = total + size(Env) + (u64(blocks[i].read_count) + u64(blocks[i].write_count)) * 8
   }
   return total
 }

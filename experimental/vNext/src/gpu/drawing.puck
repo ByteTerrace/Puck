@@ -604,7 +604,7 @@ fn refused_statistics(host: Host, statistics: ptr, n: u32, pass: u32, named: ptr
   for i in 0..min(n, most_statistics) bound 48 {
     let at = statistics + u64(i) * size(Vk.PipelineExecutableStatisticKHR)
     if refused_statistic(host = host, s = &Vk.PipelineExecutableStatisticKHR(at), pass = pass, named = named) {
-      refused = wrap(refused + 1)
+      refused = refused + 1
     }
   }
   return refused

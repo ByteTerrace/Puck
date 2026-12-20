@@ -432,7 +432,7 @@ fn sync_move(root: ptr, path: ptr) -> bool {
   let n = Bytes.length(text = root, limit = 513)
   var at = Bytes.length(text = path, limit = 1024)
   while at > n bound 1024 {
-    at = wrap(at - 1)
+    at = at - 1
     if load(u8, path + at) == 47 {
       store(u8, path + at, 0)
       let synced = Os.sync_dir(path = path) or note(what = "fsync directory", path = path)
