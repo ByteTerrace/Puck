@@ -2,15 +2,18 @@
 /// in the order they had.
 module Sorts
 
-// Up to this many a walk for each thing is faster than one for each byte.
-const few: u64 = 16
+// Up to this many, putting each thing in its place among those before it is faster than any walk over all.
+const few: u64 = 24
+// And up to this many more than the bits that decide: a walk for eight bits takes as long as eight things more do.
+const few_beside_bits: u64 = 16
+const most_inserted: u64 = few_beside_bits + 64
 
 fn insert(keys: &[u64], ids: &[u32]) -> bool {
-  for i in 1..length(keys) bound few {
+  for i in 1..length(keys) bound most_inserted {
     let key = keys[i]
     let id = ids[i] else { return false }
     var j = i
-    while j > 0 bound few {
+    while j > 0 bound most_inserted {
       let left = keys[j - 1] else { return false }
       if left <= key { break }
       keys[j] = left else { return false }
@@ -81,9 +84,9 @@ fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], first: u64 in 0.
 }
 
 /// Sorts `keys` from the least to the greatest and takes `ids` along, the numbers of the things that the keys are of.
-/// Above 16 of them it needs `room` and `room_ids` as long as they are. False, and perhaps half done, where a view is
-/// too short. It walks twice for every eight bits that decide, so small whole numbers sort fastest, and it costs the
-/// same however disordered they are.
+/// Above 24 of them it needs `room` and `room_ids` as long as they are. False, and perhaps half done, where a view is
+/// too short. It walks twice for every eight bits that decide, so small whole numbers sort fastest. Many cost the same
+/// however disordered they are, and few cost least where they are nearly in order.
 export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
   let n = length(keys)
   if n != length(ids) { return false }
@@ -91,6 +94,7 @@ export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> b
   let other = room[0..n] else { return false }
   let other_ids = room_ids[0..n] else { return false }
   var left = deciding(keys = keys)
+  if n <= few_beside_bits + popcount(left) { return insert(keys = keys, ids = ids) }
   var away = false
   while left != 0 bound 8 {
     let first = tzcnt(left) & 63
@@ -109,21 +113,21 @@ export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> b
   return true
 }
 
-// Twenty things with the numbers 0 and 1 by turns: the even ones come first, each half in the order it had.
+// Forty things with the numbers 0 and 1 by turns: the even ones come first, each half in the order it had.
 fn evens_first() -> bool {
-  let keys = stack([u64; 20])
-  let ids = stack([u32; 20])
-  let room = stack([u64; 20])
-  let room_ids = stack([u32; 20])
-  for i in 0..20 {
+  let keys = stack([u64; 40])
+  let ids = stack([u32; 40])
+  let room = stack([u64; 40])
+  let room_ids = stack([u32; 40])
+  for i in 0..40 {
     keys[i] = u64(i & 1)
     ids[i] = i
   }
   return by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
       and ids[0] == 0
-      and ids[9] == 18
-      and ids[10] == 1
-      and ids[19] == 19
+      and ids[19] == 38
+      and ids[20] == 1
+      and ids[39] == 39
 }
 
 example {
