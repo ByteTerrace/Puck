@@ -93,6 +93,11 @@ a literal paired with `unit64` takes `fixed64`, so `0.5 * u` beside a
 `fixed64` is one, as in `q > 0.5 * u`. Without context,
 whole numbers default to `i32`. Decimals and vectors need a type.
 
+What bare whole numbers make is a number, the same wherever it stands: `7 << 45` is
+246290604621824 and `1 - 2` is -1. Only a type that it goes into or meets has to hold it.
+What `~`, `wrap` and `sat` make depends on a type, so one number in them has to have one:
+`~0u32`, `wrap(5u8 - 6)`.
+
 ### Ranges
 
 A whole or fixed field, member, array element, parameter, result or local
@@ -112,9 +117,9 @@ Writable views and references require identical bounds. Atomics, `load` and
 Bind a memory read to narrow it further. Prove the inputs to fixed `sqrt`
 nonnegative, divisors nonzero, shifts valid and integer results in range.
 A comparison, an index and an end of a slice work whole numbers out as they are, in up to
-128 bits and whatever their types: `gold + price > 100`, `v[i - 1]` and, with a `u32`,
-`if i < length(v)` need no proof that a sum fits and no conversion. Only what takes a number
-has to hold it. A shader has no wider numbers and proves each sum.
+128 bits and whatever their types: `gold + price > 100`, `v[i - 1]`, `level + 300 > x` with a
+`u8` and, with a `u32`, `if i < length(v)` need no proof that a sum fits and no conversion. Only
+what takes a number has to hold it. A shader has no wider numbers and proves each sum.
 `wrap` covers its expression, `sat` one integer operation. At the signed
 minimum, `sat(-x)` and `sat(abs(x))` give the maximum and `wrap` the minimum. Only `unit64`
 also accepts wrapping fixed sums and differences.
