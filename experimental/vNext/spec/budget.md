@@ -1,7 +1,6 @@
 # Budget
 
-A world declares resource ceilings. The composer checks the CPU bytes needed across a switch and records
-times and stack sizes. The reference arithmetic is `bootstrap/Formats/Budget.cs`.
+[Budget.cs](../bootstrap/Formats/Budget.cs) implements the admission formulas.
 
 ## 1. What a world declares
 
@@ -37,24 +36,22 @@ u32  n, pools[n]         node plans: {str name, u64 bytes}, sorted by name; worl
 Node plans set `cpu`, `gpu`, `bake`, needs and `targets` to zero; where the entry's state declares `worlds: [T; N]`,
 `N` equals `max worlds` (`W011`). World plans with node limits or pools are refused (`BUD06`).
 
-**Tick time.** Run the tick's machine code through a [model of the Deck's
-Zen 2](../bootstrap/Compiler/X64/Zen2.cs) in whole cycles of 2/7 ns. Where ways
-meet, the later goes on. A compare whose sides are known takes its one way. A loop
-[runs](../bootstrap/Compiler/Products/Cost.cs) until its turns take alike, then its
-count is multiplied: the length its caller gave, or its bound. Calls run through,
-into other modules as the plan binds them. Foreign and indirect calls charge only
-the call. Saturate at `u64.MAX`. The model assumes memory in the first cache and
-jumps guessed right. It cannot refuse a plan.
+**Tick time.** The [Deck model](../bootstrap/Compiler/X64/Zen2.cs)
+estimates [worst-path time](../bootstrap/Compiler/Products/Cost.cs) at
+2/7 ns per cycle with L1 hits and predicted branches. Follow the plan's
+bindings and use the caller's view length or the loop bound. Charge
+foreign and indirect calls for the call alone. Saturate at `u64.MAX`.
+Time estimates never block admission.
 
-`puckc prices` says it for each function that std exports and each world's tick. [The board](prices.txt) has
-the nanoseconds of the last landing, and the command names what became dearer since. A view's length is its
-caller's, so such a function has a price for the call and one for each element. Whoever lands a change writes
-the board anew with `--keep`, so branches never meet in it.
+Compare with [the last landing](prices.txt) using `puckc prices`.
+View costs split into a call and a per-element charge. Update the baseline
+with `puckc prices --keep` only when landing.
 
-**Frame operations.** Count five commands per pass (begin, bind, push, draw, end).
-**Stack.** Add each frame (including return address and saved `rbp`) to its deepest callee, into
-other modules as the plan binds them. Charge foreign and indirect calls 8 MiB, what Linux gives a thread, since a driver
-may compile a pipeline there. A thread's stack is reserved, and is memory only as far as it was used.
+**Frame operations.** Count five per pass (begin, bind, push, draw, end).
+
+**Stack.** Add each frame, including return address and saved `rbp`,
+to its deepest callee under the plan's bindings. Charge foreign and
+indirect calls 8 MiB to allow for driver compilation.
 
 ## 3. The CPU need
 
@@ -77,8 +74,7 @@ max TickInput(B) = 8 + 1 + 32 + 2 + 34 × (event ports) + 2 + Σ seats (4 + comm
 ```
 
 Here `P_X` is the present payload size. A ticks until the switch. If B's ring and environments fit in A's allocation,
-B takes it over at the switch. Otherwise both allocations must stand together. The one-second ring holds sealed inputs. The node
-can store a separate command recording (§2 of `input.md`). The composer refuses a need above `cpu declared` (`BUD01`).
+B takes it over at the switch. Otherwise both allocations must stand together.
 
 ## 4. The GPU need and the driver's check
 

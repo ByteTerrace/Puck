@@ -1,8 +1,6 @@
 # PIR
 
-PIR is the compiler's structured-SSA intermediate form, shared by the x86-64 and SPIR-V back ends. **The C# records and
-text form in `bootstrap/Pir` are the definition** (`Model.cs`, `Text.cs`, `Parser.cs`, `Verifier.cs`); this file states
-their semantics. Regions have explicit merges so the same control flow maps to SPIR-V structured control flow.
+[PIR](../bootstrap/Pir) is the structured SSA form shared by x86-64 and SPIR-V.
 
 ## 1. Modules, functions, regions
 
@@ -69,7 +67,7 @@ value or bits; vectors write `(a, b)`.
 | `%x = neg %a`, `abs`, `not` | `Unary` | negation, absolute value, bitwise or logical complement |
 | `%x = sqrt %a` | `Unary` | nearest fixed square root with every lane proved nonnegative (`PIR13`), or `float32` square root (GLSL.std.450 Sqrt on the GPU) |
 | `%x = isqrt %a` | `Unary` | floor square root on scalar `u64` |
-| `%x = direction %a` | `Unary` | [unit direction](arithmetic.md#vectors) of a `unit64` vector, zero for zero. A common raw scale cancels, so metre inputs can use the same instruction. |
+| `%x = direction %a` | `Unary` | [unit direction](arithmetic.md#vectors) of a `unit64` vector. Metre vectors use the same raw lanes. |
 | `%x = bswap %a`, `popcount`, `lzcnt`, `tzcnt` | `Unary` | byte swap (`u16`, `u32`, `u64`, and CPU `u32x4` by lane) and bit counts (`u32`, `u64`) (`spec/arithmetic.md` §3) |
 | `%c = eq %a, %b` (`ne lt le gt ge`) | `Compare` | scalar comparison returning `bool` (excluding `ptr`; SPIR-V target 1 refuses ordering on `bool`, `PIR11`) |
 | `%x = select %c, %a, %b` | `Select` | `%a` if scalar `bool` `%c`, else `%b` |
@@ -161,11 +159,9 @@ never across an atomic. The compiler keeps source order and may drop unused load
 
 ### 3.5 Integers of 128 bits, and longer ones
 
-`mul.wide`, `clmul`, `crc32`, `add.carry` and `sub.borrow` are allowed in every effect except `gpu`. ISA 1 holds `i128` and
-`u128` in two registers, low word first: `mul.wide` lowers to `mulx`/`imul`, `clmul` to `pclmulqdq`, `crc32` to SSE4.2's, `+`/`-` and
-chains of `add.carry`/`sub.borrow` thread carry flags through `add`/`adc` and `sub`/`sbb` across flag-preserving moves,
-loads, stores, `lea` and `mulx`, and 128-bit division calls an in-image helper over hardware 128-by-64 division.
-When an intervening operation changes the flags, preserve the carry as an ordinary `bool`.
+`mul.wide`, `clmul`, `crc32`, `add.carry` and `sub.borrow` are allowed in every effect except `gpu`. See
+[integer results](arithmetic.md#3-integers). Preserve the carry as a
+`bool` across operations that overwrite flags.
 
 ### 3.6 Steps not every processor has
 
@@ -183,8 +179,8 @@ Callers guard `sha256.*` with CPUID leaf 7, `ebx` bit 29. All operands and resul
 
 ## 4. Effects and the verifier
 
-A function's effect is the set of what it and what it calls do, inferred by the front end, and **a function may call one whose effect its own
-holds**. An export's effect is in its module's interface, so what stands behind an import is held to the same rule.
+A caller's effect must include each callee's effect, including through
+imports. The front end infers effects and records exports' effects in the interface.
 
 | Effect | Holds | Types | Memory |
 |---|---|---|---|
@@ -198,8 +194,7 @@ holds**. An export's effect is in its module's interface, so what stands behind 
 A foreign external's effect is `node`. A `gpu` function's calls are inlined, so it calls nothing outside its module, and what it
 reaches keeps to its row at every depth.
 
-Require one definition per value and dominance of every use by an earlier definition
-in the same or an enclosing region. Check operand and result types and counts,
+Check operand and result types and counts,
 including terminators. Each region ends at its only terminator.
 Forbid recursion and calls to entries or inbound functions.
 Keep push names unique. Functions and externals share one namespace.

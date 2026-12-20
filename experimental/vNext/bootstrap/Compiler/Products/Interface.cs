@@ -23,13 +23,13 @@ public sealed record InterfaceConstant(string Name, Ty Type, Seq<UInt128> Values
 
 /// <summary>
 /// A module's interface product (spec/plan.md §1): what importers and the composer see. Its bytes are the compiler's
-/// own: <c>PUCKIFC 0B</c>, the module's name and raw flag, every type its exports rest on, each once and after the types it holds, with
+/// own: <c>PUCKIFC 0C</c>, the module's name and raw flag, every type its exports rest on, each once and after the types it holds, with
 /// the module that declares it; its inputs in order with their layout hashes; its exports in ordinal order; then the types and
 /// the constants it exports, by name. So a struct's layout is in the interface of every module whose exports name it,
 /// whichever declares it, and in no other's. What a body costs is not in it: an edit to a body changes no interface.
 /// </summary>
 public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layout, string Owner)> inputs, Seq<InterfaceExport> exports, Seq<Ty> types, Seq<InterfaceConstant> constants, bool raw) {
-    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x0B];
+    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x0C];
 
     Dictionary<string, Ty>? typesByName;
     Dictionary<string, InterfaceConstant>? constantsByName;
@@ -96,11 +96,19 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
                     break;
                 }
                 case Ty.Enum e:
-                    table.U8(4).Str(e.Home ?? "").Str(e.Name).U8((int)e.Whole.Kind).U8(e.Set ? 1 : e.Numbered ? 2 : 0);
+                    var holds = e.Holds || e.Values.Any(v => v.Bare.Count > 0) ? e.Values.Select(v => v.Of is null ? 0 : Of(v.Of) + 1).ToArray() : null;
+                    table.U8(4).Str(e.Home ?? "").Str(e.Name).U8((int)e.Whole.Kind).U8(e.Set ? 1 : e.Numbered ? 2 : holds is not null ? 3 : 0);
                     foreach (var list in new[] { e.Values, e.Retired }) {
                         table.U32(list.Count);
-                        foreach (var v in list) {
+                        foreach (var (v, at) in list.Select((v, i) => (v, i))) {
                             WriteNames(table.Str(v.Name).U64((ulong)(v.Number & ulong.MaxValue)), v.Was);
+                            if (holds is not null && list == e.Values) {
+                                WriteNames(table, v.Bare);
+                                table.U32(holds[at]).U8(v.Begins ? 1 : 0);
+                                foreach (var lane in v.Start.SelectMany(l => l)) {
+                                    table.U64((ulong)lane).U64((ulong)(lane >> 64));
+                                }
+                            }
                         }
                     }
                     break;
@@ -160,7 +168,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
 
     public static ModuleInterface Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "PLN01", "interface");
-        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 11; this is not an interface, or it is from a newer compiler");
+        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 12; this is not an interface, or it is from a newer compiler");
         r.Position = 8;
         var module = r.Str("module", "PLN99");
         var raw = r.U8("raw");
@@ -233,16 +241,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
                 for (var n = r.U32("member count"); n > 0; n--) {
                     var member = new Ty.Member(r.Str("member's name", "PLN99"), At(ref r, table), ReadNames(ref r));
                     if (form == 10 && r.U8("whether a member has a default") == 1) {
-                        var start = new List<Seq<UInt128>>();
-                        foreach (var leaf in member.Type.Leaves) {
-                            var lanes = new UInt128[leaf.Lanes];
-                            for (var k = 0; k < lanes.Length; k++) {
-                                var low = r.U64("a default");
-                                lanes[k] = new UInt128(r.U64("a default"), low);
-                            }
-                            start.Add(lanes);
-                        }
-                        member = member with { Start = start.ToArray() };
+                        member = member with { Start = ReadLeaves(ref r, member.Type) };
                     }
                     members.Add(member);
                 }
@@ -251,7 +250,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
             case 4: {
                 var (home, name) = (Home(r.Str("enum's module", "PLN99")), r.Str("enum's name", "PLN99"));
                 var (whole, form2) = (PType.Of((Kind)r.U8("enum's type")), r.U8("enum's form"));
-                var values = ReadValues(ref r, whole);
+                var values = ReadValues(ref r, whole, form2 == 3 ? table : null);
                 return new Ty.Enum(name, whole, form2 == 1, values, ReadValues(ref r, whole), home) { Numbered = form2 == 2 };
             }
             case 5: return new Ty.Array(At(ref r, table), (int)r.U32("array length"));
@@ -264,11 +263,34 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
         }
     }
 
-    static Seq<Ty.Value> ReadValues(ref ByteReader r, PType whole) {
+    /// <summary>A value of a type, leaf by leaf.</summary>
+    static Seq<Seq<UInt128>> ReadLeaves(ref ByteReader r, Ty type) {
+        var leaves = new List<Seq<UInt128>>();
+        foreach (var leaf in type.Leaves) {
+            var lanes = new UInt128[leaf.Lanes];
+            for (var k = 0; k < lanes.Length; k++) {
+                var low = r.U64("a default");
+                lanes[k] = new UInt128(r.U64("a default"), low);
+            }
+            leaves.Add(lanes);
+        }
+        return leaves.ToArray();
+    }
+
+    static Seq<Ty.Value> ReadValues(ref ByteReader r, PType whole, List<Ty>? holds = null) {
         var values = new List<Ty.Value>();
         for (var n = r.U32("value count"); n > 0; n--) {
             var (name, bits) = (r.Str("value's name", "PLN99"), r.U64("value's number"));
-            values.Add(new Ty.Value(name, whole.IsSigned ? (BigInteger)unchecked((long)bits) : bits, ReadNames(ref r)));
+            var value = new Ty.Value(name, whole.IsSigned ? (BigInteger)unchecked((long)bits) : bits, ReadNames(ref r));
+            if (holds is not null) {
+                value = value with { Bare = ReadNames(ref r) };
+                var (type, begins) = (r.U32("what a name holds"), r.U8("whether it begins") != 0);
+                Require.That(type <= holds.Count, "PLN99", $"what '{name}' holds is none of the types before it; compile the module again");
+                if (type > 0) {
+                    value = value with { Of = holds[(int)type - 1], Begins = begins, Start = ReadLeaves(ref r, holds[(int)type - 1]) };
+                }
+            }
+            values.Add(value);
         }
         return values.ToArray();
     }

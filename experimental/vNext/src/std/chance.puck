@@ -18,6 +18,20 @@ fn pcg3d(a: u32, b: u32, c: u32) -> u32 {
   return wrap(x + y * z)
 }
 
+// Four at once.
+fn pcg3d_four(a: u32x4, b: u32x4, c: u32x4) -> u32x4 {
+  var x = wrap(a * factor + summand)
+  var y = wrap(b * factor + summand)
+  var z = wrap(c * factor + summand)
+  x = wrap(x + y * z)
+  y = wrap(y + z * x)
+  z = wrap(z + x * y)
+  x = x ^ (x >> 16)
+  y = y ^ (y >> 16)
+  z = z ^ (z >> 16)
+  return wrap(x + y * z)
+}
+
 /// Scales a uniform draw into n buckets with counts differing by at most one, giving zero for no buckets.
 export fn below(draw: u32, n: u32) -> u32 { return u32((u64(draw) * u64(n)) >> 32) }
 
@@ -86,9 +100,19 @@ example {
   hash3(seed = 3, x = -1, y = 2, z = 4) == 316431373
 }
 
+/// The same for four lattice points, whose coordinates are given as words.
+export fn hash3_four(seed: u32, x: u32x4, y: u32x4, z: u32x4) -> u32x4 {
+  return pcg3d_four(a = x ^ seed, b = y ^ (seed ^ y_salt), c = z ^ (seed ^ z_salt))
+}
+
 /// Gives the same unsigned word at a two-dimensional lattice point for each visit with this seed.
 export fn hash2(seed: u32, x: i32, y: i32) -> u32 {
   return pcg3d(a = wrap(u32(x)), b = wrap(u32(y)), c = seed)
+}
+
+/// The same for four lattice points, whose coordinates are given as words.
+export fn hash2_four(seed: u32, x: u32x4, y: u32x4) -> u32x4 {
+  return pcg3d_four(a = x, b = y, c = (seed, seed, seed, seed))
 }
 
 example {

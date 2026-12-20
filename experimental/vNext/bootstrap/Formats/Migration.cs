@@ -394,7 +394,7 @@ public static class Derive {
             }
             switch (o, n) {
                 case (EnumType { Set: false } oe, EnumType { Set: false } ne):
-                    Names(oe, oAt, ne, nAt, path);
+                    Names(oe, oAt, ne, nAt, path, dropped);
                     return;
                 case (ArrayType oa, ArrayType na) when na.Count >= oa.Count && oa.Count > 1 && oa.Element != na.Element && !repeating && Changes(oa.Element, na.Element): {
                     var ((os, oal), (ns, nal)) = (Measure.Of(oa.Element, rule), Measure.Of(na.Element, rule));
@@ -462,25 +462,61 @@ public static class Derive {
         bool repeating;
         static bool Changes(LType o, LType n) => (o, n) is (EnumType { Set: false }, EnumType { Set: false }) or (StructType, StructType);
 
-        /// <summary>Each name that the old enum had, as the one that has its key now, or says that it came from it (spec/layout.md §7): two may become one.</summary>
-        void Names(EnumType o, int oAt, EnumType n, int nAt, string path) {
-            var now = new List<(Int128 Old, Int128 New)>();
+        /// <summary>
+        /// Each name that the old enum had, as the one that has its key now, or says that it came from it (spec/layout.md §7): two may become
+        /// one. What it held goes along unless the text says <c>from deck()</c>, and says so for good: then an old save goes the same way at
+        /// once as through every edit between.
+        /// </summary>
+        void Names(EnumType o, int oAt, EnumType n, int nAt, string path, List<string> dropped) {
+            var now = new List<(EnumValue Old, EnumValue New)>();
+            void Said(bool ok, EnumValue at, string key, string text) {
+                if (!ok) {
+                    throw new Refusal("LAY08", text) { Path = $"{instance}/{Join(path, at.Key)}", Key = key };
+                }
+            }
             foreach (var v in o.Values.Concat(o.Retired)) {
                 var heir = n.Values.FirstOrDefault(x => x.Key == v.Key || x.Was.Contains(v.Key));
                 Lineage(heir is not null, $"{instance}/{Join(path, v.Key)}", v.Key, $"'{Join(path, v.Key)}' is gone, and the world that runs may hold it; say what it is now, 'from {v.Key}' behind the name that takes its place");
                 foreach (var alias in v.Was.Where(w => !heir!.Was.Contains(w))) {
                     Lineage(false, $"{instance}/{Join(path, heir!.Key)}", alias, $"'{Join(path, heir.Key)}' lost the earlier name '{alias}'; keep it behind 'from'");
                 }
-                now.Add((v.Number, heir!.Number));
+                var (to, bare) = (heir!, heir!.Bare.Contains(v.Key));
+                if (v.Of is not null && to.Of is null) {
+                    Said(to.Key != v.Key, to, $"{v.Key}!", $"'{Join(path, v.Key)}' holds nothing now, and the world that runs may hold a value in it; give it a new name, which says that the value goes: 'from {v.Key}()'");
+                    Said(bare, to, $"{v.Key}()", $"'{Join(path, to.Key)}' holds nothing, and '{v.Key}' held {v.Of}; write 'from {v.Key}()' where that may go");
+                }
+                foreach (var alias in v.Was) {
+                    var without = bare || v.Bare.Contains(alias);
+                    Said(without == to.Bare.Contains(alias), to, without ? $"{alias}()" : alias, without ? $"what '{alias}' held went when it became '{v.Key}'; write '{alias}()' behind 'from', so that an older save goes the same way"
+                        : $"'{v.Key}' has what '{alias}' held; write '{alias}' behind 'from', without brackets");
+                }
+                if (to.Of is not null && (v.Of is null || bare)) {
+                    NeedsCall |= authored && !to.Begins;  // the instance's migrate says it
+                    Said(to.Begins || authored, to, "=", $"'{Join(path, to.Key)}' holds {to.Of} now, and '{v.Key}' {(bare ? "goes without what it held" : "held nothing")}; say what it begins as, as in {to.Key}(... = 1)");
+                }
+                if (v.Of is not null && bare && $"{instance}/{Join(path, v.Key)}" is var gone && !dropped.Contains(gone)) {
+                    dropped.Add(gone);
+                }
+                now.Add((v, to));
             }
-            if (now.All(x => x.Old == x.New) && o.Whole == n.Whole) {
-                ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)n.Whole.Size));
+            var ((_, _, oRoom), (size, _, nRoom)) = (Measure.Named(o, rule), Measure.Named(n, rule));
+            if (!o.Holds && !n.Holds && now.All(x => x.Old.Number == x.New.Number) && o.Whole == n.Whole) {
+                ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)size));
                 return;
             }
             foreach (var (was, becomes) in now) {
-                var (size, number) = (o.Whole.Size, (ulong)(was & ulong.MaxValue));
-                ops.Add(new MigrationOp.Unless((uint)oAt, (uint)size, size == 8 ? number : number & ((1UL << (8 * size)) - 1), 1));
-                ops.Add(new MigrationOp.Put((uint)nAt, Enumerable.Range(0, n.Whole.Size).Select(i => (byte)(becomes >> (8 * i) & 255)).ToArray()));
+                var (bytes, number) = (o.Whole.Size, (ulong)(was.Number & ulong.MaxValue));
+                var start = ops.Count;
+                ops.Add(null!);
+                // The whole room, since the new arena begins with what the default holds; then what the old one had, over what a value of it begins as.
+                var all = new byte[size];
+                for (var i = 0; i < n.Whole.Size; i++) all[i] = (byte)(becomes.Number >> (8 * i) & 255);
+                becomes.Start.ToArray().CopyTo(all, nRoom);
+                ops.Add(new MigrationOp.Put((uint)nAt, all));
+                if (was.Of is { } held && becomes.Of is { } holds && !becomes.Bare.Contains(was.Key)) {
+                    Value(held, oAt + oRoom, holds, nAt + nRoom, Join(path, becomes.Key), dropped);
+                }
+                ops[start] = new MigrationOp.Unless((uint)oAt, (uint)bytes, bytes == 8 ? number : number & ((1UL << (8 * bytes)) - 1), (uint)(ops.Count - start - 1));
             }
         }
 

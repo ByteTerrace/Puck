@@ -31,7 +31,7 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
     /// <summary>The door to a module that this one imports, or null where that did not check or is not there.</summary>
     public Door? To(string module) {
         Ask(module, Itself);
-        return imports.TryGetValue(module, out var face) ? new Door(this, face) : null;
+        return imports.TryGetValue(module, out var face) ? new Door(this, module, face) : null;
     }
 
     /// <summary>Whether the sources have a module of a name, imported or not.</summary>
@@ -45,18 +45,19 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
     /// <summary>The same among those that this one imports.</summary>
     public string? NearImport(string name) => Nearest.To(name, imports.Keys);
     /// <summary>The doors to all that it imports: whoever looks through them asks each for everything.</summary>
-    public IEnumerable<Door> Every => imports.Values.Select(face => new Door(this, face));
+    public IEnumerable<Door> Every => imports.Select(i => new Door(this, i.Key, i.Value));
 
     /// <summary>What one module shows.</summary>
     public sealed class Door {
         readonly Doors doors;
         readonly ModuleInterface face;
-        internal Door(Doors doors, ModuleInterface face) => (this.doors, this.face) = (doors, face);
+        internal Door(Doors doors, string module, ModuleInterface face) => (this.doors, Module, this.face) = (doors, module, face);
 
-        public string Module => face.Module;
+        /// <summary>The name by which it was asked for. The interface behind it may be one that it implements and have another.</summary>
+        public string Module { get; }
 
         ModuleInterface For(string name) {
-            doors.Ask(face.Module, name);
+            doors.Ask(Module, name);
             return face;
         }
 
@@ -69,6 +70,6 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
         /// <summary>What its exports are near to.</summary>
         public IEnumerable<string> Names => For(Whole).Names.Where(n => n != "tick" && !n.EndsWith(FunctionSymbol.Float, StringComparison.Ordinal));
         /// <summary>Whether an instance of it can be asked: it shows its state, or has a function that takes that.</summary>
-        public bool IsOwner => Type("State") is not null || For(Whole).Exports.Any(e => e.Parameters.FirstOrDefault() == new Ty.Owner(face.Module));
+        public bool IsOwner => Type("State") is not null || For(Whole).Exports.Any(e => e.Parameters.FirstOrDefault() == new Ty.Owner(Module));
     }
 }
