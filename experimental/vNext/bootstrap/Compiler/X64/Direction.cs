@@ -4,7 +4,7 @@ namespace Puck.Compiler.X64;
 
 /// <summary>
 /// A single reciprocal length for all lanes, with a full integer midpoint
-/// comparison only where the error bound straddles one. See spec/arithmetic.md.
+/// comparison only where the error bound straddles one.
 /// The private routine receives and returns its lanes in the same volatile registers.
 /// </summary>
 static class Direction {
@@ -81,6 +81,10 @@ static class Direction {
 
     // R approximates 2^126 / sqrt(N) from below. The scale is 2^93.5
     // biased down by about 2^-50, including at the signed conversion limit.
+    // Truncating N / 2^65 loses < 2^-61 relatively. Conversion, root and
+    // division each round within 2^-53, so the bias keeps R below 2^63
+    // with relative shortfall e < 2^-49. One Newton step leaves
+    // e²(3 - e)/2 < 2^-97, or < 2^-35 of a raw output step.
     static void Reciprocal(Assembler a) {
         a.Move(Rax, High);
         a.Shifted(Shift.Right, Rax, 1);
@@ -127,7 +131,11 @@ static class Direction {
         a.Arith(Alu.Add, Rcx, Rax);
         a.Arith(Alu.Adc, R11, 0);
 
-        // Distance to a midpoint after adding half, signed modulo one.
+        // The top-pair error costs < 3 * 2^-124 in the residual. Keeping
+        // 110 fractional bits there, 47 in Correction and the high word of
+        // x * Correction costs < 2^-45 step in total. The combined error
+        // is < 2^-34 step. Recheck within 2^-29 of a midpoint (the signed
+        // fraction after adding half).
         var sign = a.NewLabel();
         a.Move(Rax, Rcx);
         a.Shifted(Shift.ArithmeticRight, Rax, 32);

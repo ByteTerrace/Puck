@@ -10,11 +10,11 @@ WorldId  = SHA-256(tag("puck.world.v2") ‖ identity)
 NodeId   = SHA-256(97-byte SEC1 P-384 public key)
 ```
 
-`federation` is the SHA-256 of its 97-byte root public key (`spec/release.md` §0), and says where the world is played. `maker` is who
-made it, and zero while nobody has a key. `family` is 1 to 64 UTF-8 bytes without spaces and zeros after them. `nonce` is 16 random
-bytes drawn once at genesis. The install record (`spec/release.md` §4), the boot record, a recording (§2) and a checkpoint (§4) carry the
-identity and never the `WorldId` beside it, so none can contradict itself and each names its world alone. Each world counts ticks
-independently from 1.
+`federation` names the [root key](release.md#0-signatures-and-names).
+`maker` identifies the author (zero if unassigned). `family` is 1 to 64
+UTF-8 bytes without spaces, padded with zeros. Draw the 16-byte random
+`nonce` once at genesis. Install records, boot records, recordings and
+checkpoints store the identity alone. Each world counts ticks from 1.
 
 ## 2. `TickInput`
 
@@ -78,9 +78,10 @@ Only the previous holder signs epoch `e + 1`, naming its last checkpoint, previo
 A checkpoint made as the world plays has the snapshot `tag("puck.save.v1") ‖ world[32] ‖ u64 tick ‖ arena`, so that no other world, tick or quit
 has its name and it can be removed. Its length, 53 bytes over the arena's, tells the two apart. `state` covers the arena alone.
 
-**Resume:** on clean exit a node persists each ticked world's checkpoint and arena snapshot (`spec/release.md` §4).
-Booted with a checkpoint (`spec/abi.md` §1), it maps `plan`, restores `snapshot` (`LAY10` and `state` match, `NOD17`),
-adopts `chain` and `epoch`, and sequences `tick + 1` next, never falling back to genesis:
+**Resume.** Given a [boot checkpoint](abi.md#entry-points), map its plan,
+restore its snapshot, adopt its chain and epoch and continue at `tick + 1`.
+Never fall back to genesis.
+
 - If the newer checkpoint or snapshot is missing, damaged, for another world (`NOD16`), fails `LAY10` or `state` match
   (`NOD17`), or its plan is refused, the node logs the failure and resumes from `older` (refusing to start the world if
   `older` also fails).
@@ -152,8 +153,7 @@ outcome accepted <tick>          or: outcome refused <tick, or 'prepare'> <reaso
 signature ecdsa-p384-sha384 <192 hex>
 ```
 
-The bootstrap libraries implement the signed formats. The node stores unsigned bodies locally with zero node ID.
-The local node uses unsigned acknowledgements and reports with node zero.
+The local node uses unsigned prepare and report bodies with node ID zero.
 
 ## 7. Device events
 
@@ -174,8 +174,8 @@ Write the event before releasing `written`. Acquire that count before reading an
 | 6 pointer button | `1` left, `2` right, `3` middle, `4` X1, `5` X2 | `1` down, `0` up |
 | 7 window | `1` size; `2` close | `width × 2^16 + height`; `0` |
 
-Windows releases keys on focus loss and presses those still held when the focus returns. It releases pad controls on
-disconnect, polls during drags and retries pending close and size events. Linux sends window events, four axes and buttons `0x130..0x13f` from one evdev pad, preferring
+See [Windows event handling](../src/os/win/README.md#events).
+Linux sends window events, four axes and buttons `0x130..0x13f` from one evdev pad, preferring
 Steam Input `28de:11ff`. The node numbers up to four pads in first-seen order. Seat `n` takes pad `n`'s left axes
 and buttons `0x130..0x13f` (bit `code − 0x130`) as a `Stick`. Other events have no seat mapping.
 
