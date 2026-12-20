@@ -137,10 +137,12 @@ public sealed partial class ReferencePages {
             text.Append($"\n## {name}\n\n```puck\n{head}\n```\n");
             Say(Words.Said(item));
             Say(Given(p, item));
-            if (p.Syntax.Nodes.SkipWhile(n => n.First < item.End).FirstOrDefault() is { Tree: not null, Kind: SyntaxKind.Example } example) {
+            foreach (var example in p.Syntax.Nodes.SkipWhile(n => n.First < item.End).TakeWhile(n => n.Kind == SyntaxKind.Example)) {
                 Say($"```puck\n{example.Text}\n```");
             }
-            Say(alike || !effects.TryGetValue(name, out var does) ? "" : $"It {does}.");
+            // The second of one name is its float form, which a shader calls.
+            var form = items.First(i => NameOf(i) == name).First == item.First ? name : name + FunctionSymbol.Float;
+            Say(alike || !effects.TryGetValue(form, out var does) ? "" : $"It {does}.");
             Say(string.Join("\n\n", Links(p, item, name).Where(l => l.Length > 0)));
         }
         return text.ToString();
@@ -163,7 +165,8 @@ public sealed partial class ReferencePages {
     IEnumerable<string> Links(Page p, Syntax item, string name) {
         var function = item.Kind is SyntaxKind.Function or SyntaxKind.InterfaceFunction;
         string[] takes = [.. item.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Select(x => x.Nodes[^1].Text) ?? []];
-        var mine = p.In.Where(u => u.Name.Name == name && (u.From != p || u.Name.Owner != name)).ToList();
+        // What an example asks is no use of it, and has no name to give.
+        var mine = p.In.Where(u => u.Name.Name == name && (u.From != p || u.Name.Owner != name) && u.Name.Owner != "").ToList();
         var entered = p.Entered.Contains(name) ? "The stub enters a node here." : mine.Count == 0 && takes is ["Host", "ptr" or "&State", "u64"] ? "A thread starts here (`host.thread`)." : "";
         yield return entered;
         yield return Line("Calls", p.Out.Where(o => o.Name.Owner == name && o.Name.Use == Uses.Calls).Select(o => (o.To, o.Name.Name, o.Name, p)), function);

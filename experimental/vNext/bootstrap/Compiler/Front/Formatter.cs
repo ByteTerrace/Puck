@@ -167,13 +167,14 @@ public sealed class Formatter {
             }
             case SyntaxKind.Binary: return new Group(Operators(s), Commented(parts[0].First, parts[^1].Last));
             case SyntaxKind.Conditional: return new Group(Join(Of(parts[0]), Space, Of(parts[1]), new Inner(4, Choice(parts))), Commented(parts[0].First, parts[^1].Last));
+            case SyntaxKind.Instead: return new Group(Join(Of(parts[0]), new Inner(4, Join(Between, Of(parts[1]), Space, Of(parts[2])))), Commented(parts[0].First, parts[^1].Last));
             case SyntaxKind.Arguments when parts.Count == 3 && parts[1].Node is { Nodes.Count: 1 } only && only.Token(TokenKind.Assign) is null:
                 return Join(Of(parts[0]), Of(parts[1]), Of(parts[2]));  // wrap(x) and Slot(p) are no calls
             case SyntaxKind.Arguments or SyntaxKind.Parameters: return Several(parts, true, false);
             // A singleton with a comma cannot turn into a view type in claim.
             case SyntaxKind.List when parts.Count == 4 && Kind(parts[2].First) == TokenKind.Comma:
                 return new Group(Join(Of(parts[0]), new Inner(2, Join(End, Of(parts[1]), Of(parts[2]))), End, Of(parts[3])), Commented(parts[0].First, parts[3].First));
-            case SyntaxKind.List: return Several(parts, false, true);
+            case SyntaxKind.List: return Several(parts, false, !s.Nodes.Any(n => n.Kind == SyntaxKind.Invoke));  // numbers fill their lines, and structs have one each
             case SyntaxKind.Group: return parts.Count == 3 ? Join(Of(parts[0]), Of(parts[1]), Of(parts[2])) : Several(parts, false, false);
         }
         if (parts.FindIndex(p => p.Node is null && Kind(p.First) == TokenKind.OpenBrace) is >= 0 and var open) {

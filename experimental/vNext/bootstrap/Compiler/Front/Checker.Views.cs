@@ -115,14 +115,12 @@ public sealed partial class Checker {
             }
             var (store, name) = Keep(e);
             ahead!.Add(store);
-            if (maybe.Of is Ty.View of) {
-                var length = new Read(new Place(name.Place.Root, 1, 1, -1, Ty.U64));
-                Fail(new Comparison(Cmp.Ne, length, Number(ulong.MaxValue)));
-                flow.Know(length.Place, of.Lengths);
-            } else {
-                Fail(Part(name, Ty.Bool, maybe.Of.Leaves.Count(), 1, -1));
+            var (there, answer) = Answer(name, maybe);
+            Fail(there);
+            if (ending.TryGetValue(e, out var end)) {
+                Learn(answer, end.More, end.End);
             }
-            return Part(name, maybe.Of, 0, maybe.Of.Leaves.Count(), -1);
+            return answer;
         }
         if (failing is null || e.Eager || e.Type.IsUnknown || e.Type == Ty.None || e.Type.InPlace) {
             return e;
@@ -130,6 +128,16 @@ public sealed partial class Checker {
         var (kept, read) = Keep(e);
         ahead!.Add(kept);
         return read;
+    }
+
+    /// <summary>Of a result that may be none: whether it is there, and what it is then.</summary>
+    (Expr There, Expr Value) Answer(Read name, Ty.Maybe maybe) {
+        if (maybe.Of is not Ty.View of) {
+            return (Part(name, Ty.Bool, maybe.Of.Leaves.Count(), 1, -1), Part(name, maybe.Of, 0, maybe.Of.Leaves.Count(), -1));
+        }
+        var length = new Read(new Place(name.Place.Root, 1, 1, -1, Ty.U64));
+        flow.Know(length.Place, of.Lengths);
+        return (new Comparison(Cmp.Ne, length, Number(ulong.MaxValue)), Part(name, maybe.Of, 0, maybe.Of.Leaves.Count(), -1));
     }
 
     /// <summary>Goes to the <c>else</c> where this does not hold, and knows from then on that it does.</summary>
@@ -268,6 +276,14 @@ public sealed partial class Checker {
 
     string Said(Expr e) => e.Range.Low == e.Range.High ? $"{e.Range.Low}" : $"from {e.Range.Low} to {e.Range.High}";
 
+    /// <summary>How an author proves what this number is. What was asked of a place in memory is not known at the next look: only a name keeps it.</summary>
+    static string Asks(Expr e) {
+        while (e is Cast c) {
+            e = c.A;
+        }
+        return e is MemoryRead ? "take it out by a let and ask that with an if, or say its range where it is declared" : "ask with an if";
+    }
+
     /// <summary><c>v[i]</c>, by an index proved inside or checked.</summary>
     Expr ElementOf(Syntax s, Seen v) {
         if (v.First is not null && failing is not null) {
@@ -275,7 +291,7 @@ public sealed partial class Checker {
             v = v with { First = null };
         }
         if (AsCount(s.Nodes[1]) is not { } i
-            || !Inside(i, 1, v.Length, "R011", s.Nodes[1].Span, () => $"this index is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(i)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else", Stand(s.Span, Zero(v.Type.Element)))) {
+            || !Inside(i, 1, v.Length, "R011", s.Nodes[1].Span, () => $"this index is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(i)}, and the view has {Said(v.Length)} elements; {Asks(i)}, or give the let or the assignment an else", Stand(s.Span, Zero(v.Type.Element)))) {
             return UnknownValue;
         }
         return Through(v.Type.Element, After(v.First, Vouch(new Advance(v.At, i, v.Type.Stride))), !v.Type.Writes);
@@ -333,7 +349,7 @@ public sealed partial class Checker {
             }
             b = end;
             var inclusive = s.Token(TokenKind.Inclusive) is not null;
-            if (!Inside(b, inclusive ? 1 : 0, v.Length, "R011", s.Nodes[2].Span, () => $"this end is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(b)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else", empty)) {
+            if (!Inside(b, inclusive ? 1 : 0, v.Length, "R011", s.Nodes[2].Span, () => $"this end is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(b)}, and the view has {Said(v.Length)} elements; {Asks(b)}, or give the let or the assignment an else", empty)) {
                 return UnknownValue;
             }
             if (inclusive) {
@@ -343,7 +359,7 @@ public sealed partial class Checker {
             }
         }
         if (!Inside(a, 0, b, s.Nodes.Count > 2 ? "R012" : "R011", s.Nodes[1].Span, () => s.Nodes.Count > 2 ? $"this part may end before it begins: it begins at {Said(a)} and ends at {Said(b)}"
-            : $"this start is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(a)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else", empty)) {
+            : $"this start is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(a)}, and the view has {Said(v.Length)} elements; {Asks(a)}, or give the let or the assignment an else", empty)) {
             return UnknownValue;
         }
         // The start gives both the address and the length. Read it once, after the source and before the end.
@@ -382,7 +398,7 @@ public sealed partial class Checker {
         if (s.Kind is not (SyntaxKind.Name or SyntaxKind.Select) || s.Kind == SyntaxKind.Name && locals.ContainsKey(s.Text) || (s.Kind == SyntaxKind.Name ? ResolveTable(s.Text, s.Span) : ImportedTable(s)) is not { } table) {
             return null;
         }
-        var element = Tabled(s, table, s.Span);
+        var element = Tabled(s, table.Name, s.Span);
         current.Effect |= Effect.Sim;
         return new(new Ty.View(element, false), new SymbolAddress(table.Name), Number(table.Values.Count), null);
     }

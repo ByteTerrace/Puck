@@ -3,7 +3,9 @@
 module Zorder
 import Bits
 
-fn pair(x: i32) -> u64 { return Bits.spread2(x = wrap(u32(x)) ^ 0x80000000) }
+// The sign's bit turned over puts the numbers below zero before the others.
+const sign: u32 = 1 << 31
+fn pair(x: i32) -> u64 { return Bits.spread2(x = wrap(u32(x)) ^ sign) }
 
 /// The key of a cell in the plane.
 export fn key2(cell: i32x2) -> u64 { return pair(x = cell.x) | (pair(x = cell.y) << 1) }
@@ -16,7 +18,12 @@ example {
 
 /// The cell that a key in the plane is of.
 export fn cell2(key: u64) -> i32x2 {
-  return (wrap(i32(Bits.gather2(x = key) ^ 0x80000000)), wrap(i32(Bits.gather2(x = key >> 1) ^ 0x80000000)))
+  return (wrap(i32(Bits.gather2(x = key) ^ sign)), wrap(i32(Bits.gather2(x = key >> 1) ^ sign)))
+}
+
+every(cell: i32x2) {
+  let back = cell2(key = key2(cell = cell))
+  back.x == cell.x and back.y == cell.y
 }
 
 example {
@@ -24,12 +31,17 @@ example {
   c.x == -20 and c.y == 6
 }
 
+// Three axes of 21 bits each fill 63: so cells in space lie from -2^20 to 2^20 along each, and a key has its highest bit free.
+const bits: u32 = 21
+const side: i32 = 1 << i32(bits - 1)
+const last: u64 = (u64(1) << u64(3 * bits)) - 1
+
 /// The key of a cell in space, which has 2,097,152 cells along each axis.
-export fn key3(cell: i32x3 in -1048576..1048576) -> u64 in 0..=0x7FFFFFFFFFFFFFFF {
-  let x = Bits.spread3(x = u32(cell.x + 1048576))
-  let y = Bits.spread3(x = u32(cell.y + 1048576))
-  let z = Bits.spread3(x = u32(cell.z + 1048576))
-  return (x | (y << 1) | (z << 2)) & 0x7FFFFFFFFFFFFFFF
+export fn key3(cell: i32x3 in -side..side) -> u64 in 0..=last {
+  let x = Bits.spread3(x = u32(cell.x + side))
+  let y = Bits.spread3(x = u32(cell.y + side))
+  let z = Bits.spread3(x = u32(cell.z + side))
+  return (x | (y << 1) | (z << 2)) & last
 }
 
 example {
@@ -37,11 +49,16 @@ example {
 }
 
 /// The cell that a key in space is of.
-export fn cell3(key: u64 in 0..=0x7FFFFFFFFFFFFFFF) -> i32x3 in -1048576..1048576 {
-  let x = i32(Bits.gather3(x = key) & 0x1FFFFF) - 1048576
-  let y = i32(Bits.gather3(x = key >> 1) & 0x1FFFFF) - 1048576
-  let z = i32(Bits.gather3(x = key >> 2) & 0x1FFFFF) - 1048576
+export fn cell3(key: u64 in 0..=last) -> i32x3 in -side..side {
+  let x = i32(Bits.gather3(x = key) & ((1 << bits) - 1)) - side
+  let y = i32(Bits.gather3(x = key >> 1) & ((1 << bits) - 1)) - side
+  let z = i32(Bits.gather3(x = key >> 2) & ((1 << bits) - 1)) - side
   return (x, y, z)
+}
+
+every(cell: i32x3 in -side..side) {
+  let back = cell3(key = key3(cell = cell))
+  back.x == cell.x and back.y == cell.y and back.z == cell.z
 }
 
 example {
@@ -55,6 +72,12 @@ fn apart(a: fixed64, b: fixed64) -> u64 { return wrap(u64(raw(a) ^ raw(b))) }
 export fn before2(a: fixed64x2, b: fixed64x2) -> bool {
   // The axis whose difference has the highest bit decides; at the same bit the one that lies higher in a key.
   return if Bits.above(x = apart(a = a.y, b = b.y), y = apart(a = a.x, b = b.x)) then a.x < b.x else a.y < b.y
+}
+
+every(a: i32x2, b: i32x2) {
+  let p = (fixed64(a.x), fixed64(a.y))
+  let q = (fixed64(b.x), fixed64(b.y))
+  before2(a = p, b = q) == (key2(cell = a) < key2(cell = b))
 }
 
 example {
@@ -86,7 +109,7 @@ example {
 }
 
 /// The same for cubes in space.
-export fn level3(a: u64 in 0..=0x7FFFFFFFFFFFFFFF, b: u64 in 0..=0x7FFFFFFFFFFFFFFF) -> u32 in 0..=22 {
+export fn level3(a: u64 in 0..=last, b: u64 in 0..=last) -> u32 in 0..=22 {
   return u32((66 - lzcnt(a ^ b)) / 3)
 }
 
@@ -113,7 +136,7 @@ fn next(key: u64, low: u64, high: u64, mask: u64, axes: u64 in 2..=3) -> u64? {
       if lo & bit != 0 { return lo }
       if hi & bit != 0 {
         best = (lo & ~below) | bit
-        hi = (hi & ~bit) | below
+        hi = hi | below
       }
     } else {
       if hi & bit == 0 { break }
@@ -127,8 +150,21 @@ fn next(key: u64, low: u64, high: u64, mask: u64, axes: u64 in 2..=3) -> u64? {
 /// The first key after `key` of a cell in a rectangle, which is given by the keys of its least and greatest cell. So a
 /// search through sorted keys leaps over all that lies outside.
 export fn next2(key: u64, low: u64, high: u64) -> u64? {
-  let found = next(key = key, low = low, high = high, mask = 0x5555555555555555, axes = 2) else { return none }
-  return found
+  return next(key = key, low = low, high = high, mask = Bits.fermat(k = 0), axes = 2)
+}
+
+// Nothing in the rectangle lies between: no cell of it, whichever is asked, has a key after `from` and before the one found.
+every(from: i32x2 in -8..8, a: i32x2 in -8..8, b: i32x2 in -8..8, other: i32x2 in -8..8) {
+  let low = min(a, b)
+  let high = max(a, b)
+  let key = key2(cell = from)
+  let found = next2(key = key, low = key2(cell = low), high = key2(cell = high)) else {
+    return key >= key2(cell = high)
+  }
+  let cell = cell2(key = found)
+  found > key and cell.x >= low.x and cell.x <= high.x and cell.y >= low.y and cell.y <= high.y
+  let one = key2(cell = min(max(other, low), high))
+  one <= key or one >= found
 }
 
 example {
@@ -137,13 +173,8 @@ example {
 }
 
 /// The same for a box in space.
-export fn next3(
-  key: u64 in 0..=0x7FFFFFFFFFFFFFFF,
-  low: u64 in 0..=0x7FFFFFFFFFFFFFFF,
-  high: u64 in 0..=0x7FFFFFFFFFFFFFFF,
-) -> u64? {
-  let found = next(key = key, low = low, high = high, mask = 0x1249249249249249, axes = 3) else { return none }
-  return found
+export fn next3(key: u64 in 0..=last, low: u64 in 0..=last, high: u64 in 0..=last) -> u64? {
+  return next(key = key, low = low, high = high, mask = Bits.triad(k = 0) & last, axes = 3)
 }
 
 example {

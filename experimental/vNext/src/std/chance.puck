@@ -1,11 +1,14 @@
 /// Choices made from a word that the caller draws, and words that belong to a place and a seed.
 module Chance
 
-// Jarzynski and Olano, PCG3D. Only the first lane of the last round contributes to X.
+// Jarzynski and Olano, PCG3D, "Hash Functions for GPU Rendering", 2020: a step of the generator of Numerical Recipes in each
+// lane, then the lanes into each other. Only the first lane of the last round contributes to X.
+const factor: u32 = 1664525
+const summand: u32 = 1013904223
 fn pcg3d(a: u32, b: u32, c: u32) -> u32 {
-  var x = wrap(a * 1664525 + 1013904223)
-  var y = wrap(b * 1664525 + 1013904223)
-  var z = wrap(c * 1664525 + 1013904223)
+  var x = wrap(a * factor + summand)
+  var y = wrap(b * factor + summand)
+  var z = wrap(c * factor + summand)
   x = wrap(x + y * z)
   y = wrap(y + z * x)
   z = wrap(z + x * y)
@@ -17,6 +20,8 @@ fn pcg3d(a: u32, b: u32, c: u32) -> u32 {
 
 /// Scales a uniform draw into n buckets with counts differing by at most one, giving zero for no buckets.
 export fn below(draw: u32, n: u32) -> u32 { return u32((u64(draw) * u64(n)) >> 32) }
+
+every(draw: u32, n: u32) { n == 0 or below(draw = draw, n = n) < n }
 
 example {
   below(draw = 0xFFFFFFFF, n = 7) == 6
@@ -32,15 +37,22 @@ export fn between(draw: u32, low: i32, high: i32) -> i32 {
   return wrap(low + i32(offset))
 }
 
+every(draw: u32, low: i32, high: i32) {
+  let n = between(draw = draw, low = low, high = high)
+  n == low or (n > low and n < high)
+}
+
 example {
   between(draw = 0, low = -2, high = 3) == -2
   between(draw = 0xFFFFFFFF, low = -2, high = 3) == 2
 }
 
+const sixteen_bits: fixed64 = 65536  // 2^16
+
 // Inverse transform for a Bernoulli draw. The high 16 bits cover every Q48.16 fraction equally often.
 /// Succeeds with probability p for a uniform draw, clamping p to the unit interval.
 export fn chance(draw: u32, p: fixed64) -> bool {
-  return fixed64(draw >> 16) < p * 65536
+  return fixed64(draw >> 16) < p * sixteen_bits
 }
 
 example {
@@ -49,9 +61,24 @@ example {
   chance(draw = 0xFFFFFFFF, p = 1)
 }
 
+// What tells the axes apart: the part of 2^32 that the golden ratio cuts off, which neighbours in Fibonacci's row near, and a prime
+// of xxHash.
+fn golden() -> u32 {
+  var a: u128 = 1
+  var b: u128 = 1
+  for i in 0..80 {
+    let next = wrap(a + b)
+    a = b
+    b = next
+  }
+  return wrap(u32((a << 32) / max(b, 1)))
+}
+const y_salt: u32 = golden()
+const z_salt: u32 = 0x85EBCA77
+
 /// Hashes a three-dimensional lattice point using the axis salts of Puck's terrain noise.
 export fn hash3(seed: u32, x: i32, y: i32, z: i32) -> u32 {
-  return pcg3d(a = wrap(u32(x)) ^ seed, b = wrap(u32(y)) ^ seed ^ 0x9E3779B9, c = wrap(u32(z)) ^ seed ^ 0x85EBCA77)
+  return pcg3d(a = wrap(u32(x)) ^ seed, b = wrap(u32(y)) ^ seed ^ y_salt, c = wrap(u32(z)) ^ seed ^ z_salt)
 }
 
 example {

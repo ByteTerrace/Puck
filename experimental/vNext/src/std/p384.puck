@@ -19,20 +19,17 @@ const p_words: [u64; 6] = [
 const n_words: [u64; 6] = [
   0xecec196accc52973, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff
 ]
-const n_half: [u64; 6] = [
-  0x76760cb5666294b9, 0xac0d06d9245853bd, 0xe3b1a6c0fa1b96ef, 0xffffffffffffffff, 0xffffffffffffffff, 0x7fffffffffffffff
-]
+// n / 2, and 2^384 less p and n, which is 1 in the two forms.
+fn half_word(i: u32 in 0..6) -> u64 { return (n_words[i] >> 1) | (if i < 5 then n_words[min(i + 1, 5)] << 63 else 0) }
+fn negative(word: u64, i: u32) -> u64 { return wrap(~word + (if i == 0 then 1 else 0)) }
+const n_half: [u64; 6] = [for i in 0..6 { half_word(i = i) }]
+const p_one: [u64; 6] = [for i in 0..6 { negative(word = p_words[i], i = i) }]
+const n_one: [u64; 6] = [for i in 0..6 { negative(word = n_words[i], i = i) }]
 const p_r2: [u64; 6] = [
   0xfffffffe00000001, 0x0000000200000000, 0xfffffffe00000000, 0x0000000200000000, 0x0000000000000001, 0x0000000000000000
 ]
 const n_r2: [u64; 6] = [
   0x2d319b2419b409a9, 0xff3d81e5df1aa419, 0xbc3e483afcb82947, 0xd40d49174aab1cc5, 0x3fb05b7a28266895, 0x0c84ee012b39bf21
-]
-const p_one: [u64; 6] = [
-  0xffffffff00000001, 0x00000000ffffffff, 0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000
-]
-const n_one: [u64; 6] = [
-  0x1313e695333ad68d, 0xa7e5f24db74f5885, 0x389cb27e0bc8d220, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000
 ]
 const b_m: [u64; 6] = [
   0x081188719d412dcc, 0xf729add87a4c32ec, 0x77f2209b1920022e, 0xe3374bee94938ae2, 0xb62b21f41f022094, 0xcd08114b604fbff9
@@ -43,16 +40,18 @@ const gx_m: [u64; 6] = [
 const gy_m: [u64; 6] = [
   0x23043dad4b03a4fe, 0xa1bfa8bf7bb4a9ac, 0x8bade7562e83b050, 0xc6c3521968f4ffd9, 0xdd8002263969a840, 0x2b78abc25a15c5e9
 ]
-const p_minus2: [u64; 6] = [
-  0x00000000fffffffd, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff
-]
-const n_minus2: [u64; 6] = [
-  0xecec196accc52971, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff
-]
+fn less_two(word: u64, i: u32) -> u64 { return wrap(word - (if i == 0 then 2 else 0)) }
+const p_minus2: [u64; 6] = [for i in 0..6 { less_two(word = p_words[i], i = i) }]
+const n_minus2: [u64; 6] = [for i in 0..6 { less_two(word = n_words[i], i = i) }]
 const unit: [u64; 6] = [1, 0, 0, 0, 0, 0]
-// What makes the low word of a product zero: -1 over the number, modulo 2^64.
-const p_inverse: u64 = 0x100000001
-const n_inverse: u64 = 0x6ed46089e88fdc45
+// What makes the low word of a product zero: -1 over the number, modulo 2^64. Each round has twice the right bits of the last (Newton).
+fn minus_inverse(of: u64) -> u64 {
+  var x: u64 = 1
+  for i in 0..6 { x = wrap(x * (2 - of * x)) }
+  return wrap(0 - x)
+}
+const p_inverse: u64 = minus_inverse(of = p_words[0])
+const n_inverse: u64 = minus_inverse(of = n_words[0])
 
 fn copy(to: &[u64; 6], from: [u64; 6]) {
   for i in 0..6 { to[i] = from[i] }
@@ -137,7 +136,7 @@ fn add(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) {
 }
 
 fn take(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) {
-  if subtract(a = a, b = b, out = out) { sum(a = out, b = p_words, out = out) }
+  if subtract(a = a, b = b, out = out) { let _ = sum(a = out, b = p_words, out = out) }
 }
 
 // a to the power e, from its highest bit down.

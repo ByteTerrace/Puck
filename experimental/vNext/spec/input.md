@@ -50,7 +50,6 @@ With `puck run --record`, a device world starting at genesis records commands on
 that fits in 16 MiB. If allocation succeeds the node stores the recording at exit and logs `recorded <n> ticks as <hash>`.
 Playback substitutes record `t` for device commands and stops after the last record. For one authority at epoch 0
 without ports, the same genesis plan and separately sealed switches reproduce each tick's chain and state hash.
-Open: replay sealed inputs across port deliveries and authority epochs.
 
 ## 3. The chain
 
@@ -74,7 +73,7 @@ Sign the body alone and hash the entire signed record. Follow `release.md` §0. 
 `INP17`, wrong signer or failed verification `INP18`, high S `INP19` and out-of-range scalars `INP20`.
 The owner signs epoch 0 from tick 1 with zero checkpoint and previous lease. The checkpoint names the plan,
 chain, state fingerprint and SHA-256 of the raw arena after its tick. Another version is refused (`INP01`, `NOD16`).
-Open: verify lease succession at transfer. Only the previous holder signs epoch `e + 1`, naming its last checkpoint, the previous lease and the next tick.
+Only the previous holder signs epoch `e + 1`, naming its last checkpoint, previous lease and next tick.
 
 A checkpoint made as the world plays has the snapshot `tag("puck.save.v1") ‖ world[32] ‖ u64 tick ‖ arena`, so that no other world, tick or quit
 has its name and it can be removed. Its length, 53 bytes over the arena's, tells the two apart. `state` covers the arena alone.
@@ -123,7 +122,8 @@ Event inbound (kind 2), size 48 + c × e
    source (`INP16`) and consecutive numbers from `floor + 1` (`INP08`).
 5. Require `acked < floor < next_seq` for each ack (`INP09`). Zero entries `acked + 1 … floor` and set `acked = floor`.
 
-Open: emit in schedule then call order, refuse full queues, retry pending events and acknowledge only committed ticks. Distinguish route generations before reusing sequence numbers for crossing.
+Event order is schedule order then call order. Refuse full queues, retry pending events
+and acknowledge only committed ticks. Distinguish route generations before reusing sequence numbers.
 
 ## 6. Prepare, switch and report
 
@@ -153,7 +153,7 @@ signature ecdsa-p384-sha384 <192 hex>
 ```
 
 The bootstrap libraries implement the signed formats. The node stores unsigned bodies locally with zero node ID.
-Open: sign and send acknowledgements and reports from the node.
+The local node uses unsigned acknowledgements and reports with node zero.
 
 ## 7. Device events
 
@@ -179,24 +179,6 @@ disconnect, polls during drags and retries pending close and size events. Linux 
 Steam Input `28de:11ff`. The node numbers up to four pads in first-seen order. Seat `n` takes pad `n`'s left axes
 and buttons `0x130..0x13f` (bit `code − 0x130`) as a `Stick`. Other events have no seat mapping.
 
-## Refusals
-
-| Code | Text |
-|---|---|
-| `INP02` | `TickInput flags are {flags}; only bit 0 (switch) is defined, so clear the others` |
-| `INP04` | `seat {seat} has {length} command bytes but its layout is {size}; quantize the command to the seat's type` |
-| `INP05` | `seat {seat}'s command is all zero bytes, which is the absent command; omit it` |
-| `INP07` | `port {port}'s sample has {length} bytes but its record is {size}; record the whole export record` |
-| `INP08` | `port {port}'s event seq {seq} does not follow {floor}, or exceeds the capacity {capacity}, or has {length} bytes over {max}; record only the next events, in order` |
-| `INP09` | `port {port}'s acknowledgement {floor} is not above {acked} and below {next}; record only new floors` |
-| `INP10` | `TickInput has {n} bytes after its end; nothing follows the acknowledgements` |
-| `INP11` | `the stream's tick {tick} does not follow {previous}; ticks are consecutive from 1` |
-| `INP13` | `prepare status {status} must be 1 (ready, with no reason) or 2 (refused, with a reason); write the prepare as spec/input.md §6 does` |
-| `INP14` | `{what} is not a value of its type ({reason}); quantize it to the type (an axis to [-32767, 32767]) before recording it` |
-| `INP15` | `port {port} changes destination with {n} events pending; wait for their acknowledgement before re-routing` |
-| `INP16` | `port {port}'s event comes from {sender}, not its source {source}; record events from the port's source only` |
-| `INP21` | `the recording's tick {tick} holds {what}; a recording holds commands only, so record the seats and let the authority seal the rest` |
-
 ## Example of the first tick
 
 Take a federation of 32 bytes of `0x01`, no maker, family `slice` and a nonce of 16 zero bytes.
@@ -210,6 +192,3 @@ At tick 1 seat 0 pushes right. With no ports or switch, the 29 bytes of `TickInp
 
 With epoch 0 and genesis plan `67fc35c1e2d4bdf56532467c27ac78d6318d02deb71764d1bed0744cfdfa5eb7`,
 §3 gives `chain_1 = 3ff203287c8bbb187cb667f7983df5e147c54993c8304c9fef40f12b5060d55d`.
-
-For a route change, suppose port 0 has accepted sequence 3. Switching its source at tick 9 resets
-the floor to zero before delivery, so sequence 1 from the new source can arrive on tick 9.

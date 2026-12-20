@@ -51,7 +51,7 @@ public sealed partial class ReferencePages {
             var old = n.Item.Child(SyntaxKind.Parameters)!.Value;
             // A float form and what implements an interface keep their own types.
             string Of((string Name, string Head, string? Value) p) => n.Item == f.Item || n.Page != f.Page && was.IndexOf(p.Name) is >= 0 and var i && old.All(SyntaxKind.Parameter).Any(x => x.Text == $"{p.Name}: {types[i]}") ? p.Head : old.All(SyntaxKind.Parameter).FirstOrDefault(x => Checker.NameOf(x, 0) == p.Name) is { Tree: not null } there ? there.Text
-                : f.Page == n.Page ? p.Head.Replace("fixed64", "float32", StringComparison.Ordinal).Replace("fixed32", "float32", StringComparison.Ordinal) : p.Head;
+                : f.Page == n.Page ? p.Head.Replace("fixed64", "float32", StringComparison.Ordinal).Replace("fixed32", "float32", StringComparison.Ordinal).Replace("unit64", "float32", StringComparison.Ordinal) : p.Head;
             made.Edit(old.Tree.Source, old.Span, $"({string.Join(", ", now.Select(Of))})");
         }
         var uses = pages.SelectMany(p => p.In).Where(u => u.Name.Name == f.Path[1] && u.Name.Member is null).Distinct().ToList();

@@ -4,6 +4,9 @@ raw module Win implements Os
 import Devices
 
 foreign win64 {
+  fn open_input(path: ptr, access: u32, share: u32, security: ptr, mode: u32, flags: u32, template: ptr) -> ptr
+  fn read_input(file: ptr, bytes: ptr, count: u32, got: ptr, overlapped: ptr) -> i32
+  fn close_input(file: ptr) -> i32
   fn module_handle(name: ptr) -> ptr
   fn to_wide(page: u32, flags: u32, text: ptr, n: i32, out: ptr, capacity: i32) -> i32
   fn to_bytes(page: u32, flags: u32, text: ptr, n: i32, out: ptr, capacity: i32, replacement: ptr, used: ptr) -> i32
@@ -553,17 +556,23 @@ fn changes(s: &Block, device: u32, slot: &Slot, now: &Pad) {
     if now.axes[a] == slot.last.axes[a] { continue }
     let axis = max(i32(now.axes[a]), -32767)
     let code = u16(if a >= 2 then a + 1 else a)
-    put(s = &s, kind = Devices.Kind.axis, code = code, device = device, value = if a & 1 == 0 then axis else -axis)
+    let _ = put(
+      s = &s,
+      kind = Devices.Kind.axis,
+      code = code,
+      device = device,
+      value = if a & 1 == 0 then axis else -axis,
+    )
   }
   for t in 0..2 {
     if now.triggers[t] == slot.last.triggers[t] { continue }
     let pulled = i32(now.triggers[t]) * 32767 / 255
-    put(s = &s, kind = Devices.Kind.axis, code = if t == 0 then 2 else 5, device = device, value = pulled)
+    let _ = put(s = &s, kind = Devices.Kind.axis, code = if t == 0 then 2 else 5, device = device, value = pulled)
   }
   for b in 0..16 {
     let held = (now.buttons >> u16(b)) & 1
     if pad_buttons[b] == 0 or held == (slot.last.buttons >> u16(b)) & 1 { continue }
-    put(s = &s, kind = Devices.Kind.button, code = pad_buttons[b], device = device, value = i32(held))
+    let _ = put(s = &s, kind = Devices.Kind.button, code = pad_buttons[b], device = device, value = i32(held))
   }
 }
 
@@ -728,4 +737,29 @@ export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool {
   out[1] = cycle
   out[2] = s.varies
   return true
+}
+
+export fn read_file(host: Host, path: ptr, to: &[u8]) -> bool {
+  let file = open_input(
+    at = kernel(host = host, symbol = "CreateFileA"),
+    path = path,
+    access = 0x80000000,
+    share = 7,
+    security = null,
+    mode = 3,
+    flags = 0,
+    template = null,
+  )
+  if u64(file) == 0xFFFFFFFFFFFFFFFF { return false }
+  let got = stack(4)
+  let ok = read_input(
+    at = kernel(host = host, symbol = "ReadFile"),
+    file = file,
+    bytes = address(to),
+    count = u32(length(to)),
+    got = got,
+    overlapped = null,
+  )
+  close_input(at = kernel(host = host, symbol = "CloseHandle"), file = file)
+  return ok != 0 and u64(load(u32, got)) == length(to)
 }

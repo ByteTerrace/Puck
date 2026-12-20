@@ -19,7 +19,7 @@ export struct Writer {
 /// byte.
 export fn until(r: &Cursor, stop: u8) -> [u8]? {
   let text = r.rest
-  for i in 0..length(text) bound 4294967295 {
+  for i in 0..length(text) bound Views.most {
     if text[i] == stop {
       r.rest = text[i + 1..]
       return text[0..i]
@@ -65,9 +65,21 @@ export fn number(text: [u8]) -> u64? {
   return v
 }
 
-example {
-  let some = number(text = "1204") else { return }
-  some == 1204
+every(n: u64, text: [u8]) {
+  // What is written is read again.
+  let w = stack(Writer)
+  w.to = stack([u8; 24])
+  put_number(w = &w, value = n)
+  let wrote = written(w = &w) else { return false }
+  let back = number(text = wrote) else { return length(wrote) == 20 }
+  back == n
+  // What is read is what would be written.
+  let read = number(text = text) else { return true }
+  length(text) < 20
+  w.used = 0
+  put_number(w = &w, value = read)
+  let same = written(w = &w) else { return false }
+  Views.equal(a = same, b = text)
 }
 
 /// Adds `text` whole or not at all.
@@ -114,7 +126,7 @@ export fn put_number(w: &Writer, value: u64) {
 
 /// Adds bytes in lowercase hex.
 export fn put_hex(w: &Writer, bytes: [u8]) {
-  for i in 0..length(bytes) bound 4294967295 {
+  for i in 0..length(bytes) bound Views.most {
     let b = bytes[i]
     add(w = &w, c = digits[b >> 4])
     add(w = &w, c = digits[b & 15])

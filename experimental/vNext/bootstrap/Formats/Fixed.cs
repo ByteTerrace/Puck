@@ -36,7 +36,8 @@ public static class Fixed {
         if (d <= 0) {
             throw new ArgumentOutOfRangeException(nameof(d), "RNE takes a positive divisor");
         }
-        var q = Int128.DivRem(n, d) is var (tq, tr) && tr < 0 ? tq - 1 : tq;  // floor
+        // The floor of the quotient. Most divisors are a scale, and then it is a shift.
+        var q = Int128.IsPow2(d) ? n >> (int)Int128.TrailingZeroCount(d) : Int128.DivRem(n, d) is var (tq, tr) && tr < 0 ? tq - 1 : tq;
         var r = n - q * d;                                                   // 0 <= r < d
         var twice = 2 * r;
         if (twice > d || (twice == d && !Int128.IsEvenInteger(q))) {
@@ -218,8 +219,10 @@ public static class Int {
 
     public static int Width(Kind t) => t.Size * 8;
     public static bool Signed(Kind t) => t.IsSigned || t.IsFixed;
-    public static BigInteger MinOf(Kind t) => Signed(t) ? -((BigInteger)1 << (Width(t) - 1)) : 0;
-    public static BigInteger MaxOf(Kind t) => Signed(t) ? ((BigInteger)1 << (Width(t) - 1)) - 1 : ((BigInteger)1 << Width(t)) - 1;
+    public static BigInteger MinOf(Kind t) => Ends[(int)t].Min;
+    public static BigInteger MaxOf(Kind t) => Ends[(int)t].Max;
+    static readonly (BigInteger Min, BigInteger Max)[] Ends = [.. Enumerable.Range(0, Enum.GetValues<Kind>().Max(k => (int)k) + 1).Select(k => (Kind)k).Select(t =>
+        Signed(t) ? (-((BigInteger)1 << (Width(t) - 1)), ((BigInteger)1 << (Width(t) - 1)) - 1) : (0, ((BigInteger)1 << Width(t)) - 1))];
 
     static BigInteger In(Kind t, BigInteger v) {
         if (v < MinOf(t) || v > MaxOf(t)) {
@@ -229,6 +232,9 @@ public static class Int {
     }
 
     public static BigInteger Wrap(Kind t, BigInteger n) {
+        if (n >= MinOf(t) && n <= MaxOf(t)) {
+            return n;
+        }
         var w = Width(t);
         var mask = ((BigInteger)1 << w) - 1;
         var low = n & mask;

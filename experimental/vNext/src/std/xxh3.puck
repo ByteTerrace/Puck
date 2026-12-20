@@ -6,6 +6,8 @@
 /// are in canonical order, as xxh128sum prints them. Arithmetic is modulo 2^64.
 module Xxh3
 
+const most: u32 = 0xFFFFFFFF  // turns of a loop
+
 /// The eight lanes of a long input, and the stripes of 64 bytes its block of sixteen has had.
 export struct Sums { low: u64x4 high: u64x4 taken: u64 }
 
@@ -192,7 +194,7 @@ fn consume(sums: &Sums, data: [u8], least: u64) -> [u8] {
   var high = sums.high
   var taken = sums.taken
   var rest = data
-  while length(rest) >= max(least, 64) bound 4294967295 {
+  while length(rest) >= max(least, 64) bound most {
     let at = (taken & 15) * 8
     let under = secret[at..at + 64]
     low = stir(sum = low, data = load(u64x4, rest), under = load(u64x4, under))

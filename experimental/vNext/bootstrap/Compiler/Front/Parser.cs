@@ -12,7 +12,7 @@ public sealed class Parser {
         "true", "false", "null", "not", "and", "or", "old", "match",
     };
 
-    internal static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example"];
+    internal static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example", "every"];
     static readonly string[] Tops = ["module", "interface", "world", "node"];
     static readonly string[] WorldItems = ["rate", "seat", "port", "export", "budget"];
     static readonly string[] NodeItems = ["os", "rate", "worlds", "retiring", "entry", "budget"];
@@ -292,9 +292,13 @@ public sealed class Parser {
                 case "const" or "struct" or "enum" or "set" or "fn" or "positional" or "export":
                     Exportable(m);
                     break;
-                case "tick" or "migrate" or "example":
+                case "tick" or "migrate" or "example" or "every":
                     var block = Is("tick") ? SyntaxKind.Tick : Is("migrate") ? SyntaxKind.Migrate : SyntaxKind.Example;
+                    var every = Is("every");
                     Take();
+                    if (every) {
+                        Parameters();
+                    }
                     Block();
                     Close(m, block);
                     break;
@@ -407,7 +411,7 @@ public sealed class Parser {
 
     /// <summary>An item's word where a block continues: the block's closing brace is missing.</summary>
     bool StartsItem() => Kind == TokenKind.Name && (Items.Contains(Word) || StartsTop)
-        && (KindAt(1) == TokenKind.Name && Word != "example" || (KindAt(1) == TokenKind.OpenBrace && Word is "state" or "tick" or "migrate" or "example"));
+        && (KindAt(1) == TokenKind.Name && Word is not ("example" or "every") || KindAt(1) == TokenKind.OpenBrace && Word is "state" or "tick" or "migrate" or "example");
 
     void Fields(int m, bool state) {
         Take();
@@ -569,11 +573,11 @@ public sealed class Parser {
                     break;
                 case "draw":
                     Take();
-                    Expect(TokenKind.Number, "3");
+                    Expression();
                     if (Accept(TokenKind.Comma)) {
                         DeclaredName("how many of it", "instances");
                         Expect(TokenKind.Assign, "=");
-                        Expect(TokenKind.Number, "8");
+                        Expression();
                     }
                     Close(p, SyntaxKind.Draw);
                     break;
@@ -793,43 +797,13 @@ public sealed class Parser {
         }
         switch (Word) {
             case "let" or "var":
-                var isLet = Is("let");
-                Take();
-                var names = Mark();
-                var split = Accept(TokenKind.OpenParen);
-                if (split) {
-                    NameList("a lane");
-                    Expect(TokenKind.CloseParen, ")");
-                    Close(names, SyntaxKind.Bindings);
-                } else {
-                    DeclaredName("the value", "x");
-                }
-                if (Accept(TokenKind.Colon)) {
-                    Type();
-                }
-                if (isLet || split) {
-                    Expect(TokenKind.Assign, "=");
-                    Expression();
-                    Failing();
-                } else if (Accept(TokenKind.Assign)) {
-                    Expression();
-                    Failing();
-                }
-                Close(m, isLet ? SyntaxKind.Let : SyntaxKind.Var);
+                Local(m, true);
                 break;
             case "if":
                 If(m);
                 break;
             case "for":
-                Take();
-                DeclaredName("the loop's counter", "i");
-                if (Accept(TokenKind.Colon)) {
-                    Type(counter: true);
-                }
-                Keyword("in");
-                Expression();
-                if (!Accept(TokenKind.Inclusive)) Expect(TokenKind.Range, "..");
-                Expression();
+                Counted();
                 if (Is("bound")) {
                     Bound();
                 }
@@ -858,7 +832,7 @@ public sealed class Parser {
             case "return":
                 Take();
                 if (Kind is not (TokenKind.CloseBrace or TokenKind.End)) {
-                    Expression();
+                    Given();
                 }
                 Close(m, SyntaxKind.Return);
                 break;
@@ -884,10 +858,61 @@ public sealed class Parser {
         depth--;
     }
 
+    /// <summary><c>let x = value</c> or <c>var x = value</c>; what it does where the value is not there follows unless an <c>if</c> asks that.</summary>
+    void Local(int m, bool answers) {
+        var isLet = Is("let");
+        Take();
+        var names = Mark();
+        var split = Accept(TokenKind.OpenParen);
+        if (split) {
+            NameList("a lane");
+            Expect(TokenKind.CloseParen, ")");
+            Close(names, SyntaxKind.Bindings);
+        } else {
+            DeclaredName("the value", "x");
+        }
+        if (Accept(TokenKind.Colon)) {
+            Type();
+        }
+        if (isLet || split ? Expect(TokenKind.Assign, "=") | true : Accept(TokenKind.Assign)) {
+            if (answers) {
+                Given();
+                Failing();
+            } else {
+                Expression();
+            }
+        }
+        Close(m, isLet ? SyntaxKind.Let : SyntaxKind.Var);
+    }
+
+    /// <summary>A value, and what is taken where a call gives none: <c>below(at) else above(at)</c>.</summary>
+    void Given() {
+        var m = Mark();
+        Expression();
+        while (Is("else") && KindAt(1) != TokenKind.OpenBrace && !(KindAt(1) == TokenKind.Name && source.Slice(tokens[at + 1].Span) is "return" or "break" or "continue")) {
+            Take();
+            Expression();
+            Close(m, SyntaxKind.Instead);
+        }
+    }
+
+    /// <summary><c>for i in a..b</c>.</summary>
+    void Counted() {
+        Take();
+        DeclaredName("the loop's counter", "i");
+        if (Accept(TokenKind.Colon)) {
+            Type(counter: true);
+        }
+        Keyword("in");
+        Expression();
+        if (!Accept(TokenKind.Inclusive)) Expect(TokenKind.Range, "..");
+        Expression();
+    }
+
     /// <summary>After an expression at a statement's start: an assignment, a block's value, or a call.</summary>
     void EndStatement(int m) {
         if (Accept(TokenKind.Assign)) {
-            Expression();
+            Given();
             Failing();
             Close(m, SyntaxKind.Assign);
         } else {
@@ -905,7 +930,11 @@ public sealed class Parser {
 
     void If(int m) {
         Take();
-        Expression();
+        if (Is("let")) {
+            Local(Mark(), false);
+        } else {
+            Expression();
+        }
         if (Is("then")) {
             ThenElse(m);
             EndStatement(m);
@@ -1159,6 +1188,12 @@ public sealed class Parser {
                 break;
             case TokenKind.OpenBracket:
                 Take();
+                if (Is("for")) {
+                    var each = Mark();
+                    Counted();
+                    Block();
+                    Close(each, SyntaxKind.For);
+                }
                 while (Kind is not (TokenKind.CloseBracket or TokenKind.End)) {
                     Expression();
                     if (!Accept(TokenKind.Comma)) {

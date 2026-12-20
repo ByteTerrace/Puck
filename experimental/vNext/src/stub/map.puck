@@ -187,8 +187,7 @@ export fn export_instance(mapping: ptr, instance: u32, ordinal: u32) -> ptr {
 /// The bytes of a pool that the node may reserve (`Plan.pool_bytes`).
 export fn pool_bytes(mapping: ptr, pool: u32) -> u64? {
   let mappings = claim(&[Mapping], mapping, 1)
-  let bytes = Plan.pool_bytes(plan = &mappings[0].plan, index = pool) else { return none }
-  return bytes
+  return Plan.pool_bytes(plan = &mappings[0].plan, index = pool)
 }
 
 /// Takes all of a mapping away, with the plan's file that it kept.
@@ -198,7 +197,7 @@ export fn unmap(mapping: ptr) {
   let entries = claim(&[Entry], mapping + size(Mapping), min(m.plan.codes, 4096))
   for i in 0..length(entries) bound 4096 {
     let e = &entries[i]
-    if e.unwinds { Os.remove_unwind(rows = e.at + u64(e.image.unwind_at)) }
+    if e.unwinds { let _ = Os.remove_unwind(rows = e.at + u64(e.image.unwind_at)) }
     if u64(e.at) != 0 { Pool.give(at = e.at, bytes = e.image.extent) }
     if u64(e.cells) != 0 { Os.release(at = e.cells) }
     if length(e.file) > 0 { Cas.drop(view = address(e.file)) }

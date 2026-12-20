@@ -39,6 +39,9 @@ example {
 /// The rotation that undoes `q`, in a shader.
 export fn inverse(q: float32x4) -> float32x4 { return (-q.x, -q.y, -q.z, q.w) }
 
+// 1 as unit64 holds it, with 62 bits behind the point.
+const one: i128 = i128(raw(unit64(1)))
+
 // Sums of products of unit quaternions fit with three bits to spare.
 fn products(a: unit64x4, b: unit64x4) -> i128 {
   let xy = wrap(mul_wide(raw(a.x), raw(b.x)) + mul_wide(raw(a.y), raw(b.y)))
@@ -48,7 +51,7 @@ fn products(a: unit64x4, b: unit64x4) -> i128 {
 
 fn dot(a: unit64x4, b: unit64x4) -> unit64 {
   let sum = products(a = a, b = b)
-  return unit_raw(wrap(i64((sum + 2305843009213693951 + ((sum >> 62) & 1)) >> 62)))
+  return unit_raw(wrap(i64((sum + one / 2 - 1 + ((sum >> 62) & 1)) >> 62)))
 }
 
 // Hamilton product b*a. Each component rounds once.
@@ -89,7 +92,7 @@ fn coordinate(q: unit64x4, v: fixed64x3, norm: i128) -> fixed64 {
   let xx = products(a = q, b = (q.x, -q.y, -q.z, q.w))
   let xy = products(a = q, b = (q.y, q.x, -q.w, -q.z))
   let xz = products(a = q, b = (q.z, q.w, q.x, q.y))
-  let mask: i128 = 4611686018427387903
+  let mask = one - 1
   let low = wrap(mul_wide(i64(xx & mask), raw(v.x))
       + mul_wide(i64(xy & mask), raw(v.y))
       + mul_wide(i64(xz & mask), raw(v.z)))
@@ -118,6 +121,12 @@ export fn turn(q: unit64x4, v: fixed64x3) -> fixed64x3 {
     coordinate(q = (q.y, q.z, q.x, q.w), v = (v.y, v.z, v.x), norm = norm),
     coordinate(q = (q.z, q.x, q.y, q.w), v = (v.z, v.x, v.y), norm = norm)
   )
+}
+
+every(axis: fixed64x3, turns: unit64, v: fixed64x3 in -1000000000..=1000000000) {
+  let q = about(axis = axis, turns = turns) else { return Vectors.magnitude3(v = axis) == 0 }
+  let back = turn(q = inverse(q = q), v = turn(q = q, v = v))
+  Vectors.distance3(a = back, b = v) < 0.001
 }
 
 example {

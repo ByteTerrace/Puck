@@ -148,8 +148,13 @@ public sealed record MemoryWrite(Ty Type, Expr At, Expr Value) : Statement;
 
 /// <summary>The example runner supplies this buffer. A line is marked before it runs, and a failed equality gives both operands, up to 128 bits each.</summary>
 public static class ExampleReport {
-    public const int Line = 0, Type = 4, Left = 16, Right = 32, Size = 48;
+    public const int Line = 0, Type = 4, Left = 16, Right = 32, Lets = 64;
+    /// <summary>Room for the first lets of an <c>every</c>, each a vector at most.</summary>
+    public const int Let = 64, MostLets = 7, Size = Lets + Let * MostLets;
 }
+
+/// <summary>What a function's u64 ends at: a parameter, or the length of one that is a view. So many more than the result are at most that: 1 below it, 0 up to it.</summary>
+public readonly record struct ResultEnd(byte Parameter, bool Length, byte More);
 
 public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>What follows the name of a function's float form: the second body under one name, which a shader gets (spec/lang.md §5).</summary>
@@ -158,6 +163,8 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public Syntax Syntax { get; } = syntax;
     public List<Variable> Parameters { get; } = [];
     public Ty Result { get; set; } = Ty.None;
+    /// <summary>The parameter that its result is proved to end at, where it says one.</summary>
+    public ResultEnd? End { get; set; }
     /// <summary>What a call names its arguments, in their order; null where it gives them by their places.</summary>
     public Seq<string>? Names => Syntax.Positional ? (Seq<string>?)null : Parameters.Select(p => p.Name).ToArray();
     public bool Exported { get; init; }
@@ -173,6 +180,10 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public (Span Span, string Name)? Shades { get; set; }
     /// <summary>Where it uses a type outside the GPU subset, when it does.</summary>
     public (Span Span, string Type)? OutsideGpu { get; set; }
+    /// <summary>What follows the name of a function's sentence for every input, and of its example.</summary>
+    public const string Every = ".every", Example = ".example";
+    /// <summary>What the lets of an <c>every</c> are, in the order in which its report has them.</summary>
+    public List<Variable> Lets { get; } = [];
     public List<(FunctionSymbol Callee, Span Span)> Calls { get; } = [];
     public List<(ExternalSymbol Callee, Span Span)> OutsideCalls { get; } = [];
     /// <summary>What its signature, its body and what it calls do.</summary>
@@ -185,7 +196,10 @@ public sealed record ExternalSymbol(string Name, Convention Convention, string? 
     public Seq<string>? Names { get; init; }
 }
 
-public sealed record FieldSymbol(Variable Variable, Seq<string> Was, Seq<UInt128>[] Default, Span Name, Span Type, Span All);
+public sealed record FieldSymbol(Variable Variable, Seq<string> Was, Seq<UInt128>[] Default, Span Name, Span Type, Span All) {
+    /// <summary>What the first elements of an array begin as, leaf by leaf, where the state block writes them out.</summary>
+    public Seq<UInt128>[][]? Elements { get; init; }
+}
 
 public sealed class PassSymbol(string name) {
     public string Name { get; } = name;

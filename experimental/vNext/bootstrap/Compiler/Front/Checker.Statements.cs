@@ -9,9 +9,11 @@ public sealed partial class Checker {
 
     // ---- the blocks that hold code
 
+    /// <summary>The functions whose bodies are read: a constant that calls one has it read before the others.</summary>
+    readonly HashSet<FunctionSymbol> read = [];
+
     void Function(FunctionSymbol f) {
-        var body = f.Syntax.Child(SyntaxKind.Block);
-        if (body is { } b) {
+        if (f.Syntax.Child(SyntaxKind.Block) is { } b && read.Add(f)) {
             Code(f, b, Where.Function);
         }
     }
@@ -221,6 +223,7 @@ public sealed partial class Checker {
             if (!showing && s.Kind == SyntaxKind.Match) {
                 list.AddRange(Match(s, result));
             } else {
+                var kept = mine.Count;
                 var made = Statement(s, result, mine);
                 if (before is { } checks) {
                     list.AddRange(checks);
@@ -228,6 +231,10 @@ public sealed partial class Checker {
                 }
                 if (made is not null) {
                     list.Add(made);
+                }
+                foreach (var v in mine.Skip(showing && otherwises == 0 && current.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) ? kept : mine.Count).Where(v => v.Type.Held is { Kind: not (Kind.Ptr or Kind.Bool) }).Take(ExampleReport.MostLets - current.Lets.Count)) {
+                    list.Add(Report(ExampleReport.Lets + ExampleReport.Let * current.Lets.Count, new Read(Whole(v))));
+                    current.Lets.Add(v);
                 }
             }
             list.Skip(first).ToList().ForEach(x => x.Start = s.Span.Start);
@@ -276,29 +283,42 @@ public sealed partial class Checker {
         return otherwise;
     }
 
-    /// <summary>The examples being checked: each is a function that gives 0, or the line of what is not true.</summary>
+    /// <summary>The examples being checked: each is a function that gives 0, or the line of what is not true, counted from 1 where it begins.</summary>
     bool showing;
     /// <summary>How many else blocks of a let or an assignment are around what is checked.</summary>
     int otherwises;
 
     /// <summary>
-    /// Each example line is a bool that has to be true, a let, or a call without a result.
+    /// Each example line is a bool that has to be true, a let, an assignment, or a call without a result. An <c>every</c> has the same lines, and parameters.
     /// Walk local calls for operations that need a host or special hardware. Imports must be pure.
     /// </summary>
     void Examples(List<Syntax> items) {
+        static bool Asks(Syntax s) => s.Kind == SyntaxKind.Example && s.Child(SyntaxKind.Parameters) is not null;
         foreach (var (s, i) in items.Select((s, i) => (s, i)).Where(x => x.s.Kind == SyntaxKind.Example)) {
-            if (i == 0 || items[i - 1].Kind != SyntaxKind.Function || items[i - 1].Declared is not { } n || s.Child(SyntaxKind.Block) is not { } block) {
-                Error("X001", s.Operator!.Value.Span, "an example stands directly after the function it is of", Stand(s.Span, ""));
+            var every = Asks(s);
+            // An example may put a question to the every before it.
+            var of = !every && i > 1 && Asks(items[i - 1]) ? i - 2 : i - 1;
+            if (of < 0 || items[of].Kind != SyntaxKind.Function || items[of].Declared is not { } n || s.Child(SyntaxKind.Block) is not { } block) {
+                Error("X001", s.Operator!.Value.Span, every ? "an every stands directly after the function it is of, before an example" : "an example stands directly after the function it is of", Stand(s.Span, ""));
                 continue;
             }
-            var f = new FunctionSymbol($"{s.TextOf(n)}.example", s) { Node = "it writes an example report" };
-            f.Parameters.Add(new Variable("example.report", Ty.Ptr, VariableKind.Parameter, s.Span));
+            var f = new FunctionSymbol(s.TextOf(n) + (every ? FunctionSymbol.Every : FunctionSymbol.Example), s) { Node = "it writes an example report" };
+            if (every) {
+                Header(f);
+                foreach (var (p, at) in f.Parameters.Select((p, at) => (p, at)).Where(x => !x.p.Type.IsUnknown && !Edges.Makes(x.p.Type)).ToList()) {
+                    Error("X003", p.Span, $"an every takes what can be made from nothing: numbers, vectors, bools, enums, structs and T? of these, or a view of numbers that it only reads; {p.Type} is none", Stand(s.Span, ""));
+                    f.Parameters[at] = new Variable(p.Name, Ty.Unknown, VariableKind.Parameter, p.Span, at);
+                }
+                functions[f.Name] = f;
+            } else {
+                module.Functions.Add(f);
+            }
+            f.Parameters.Add(new Variable("example.report", Ty.Ptr, VariableKind.Parameter, s.Span, f.Parameters.Count));
             showing = true;
             Code(f, block, Where.Function);
             showing = false;
             f.Result = Ty.U32;
             f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 0))).ToArray();
-            module.Functions.Add(f);
             if (Beyond(f, []) is { } far) {
                 Error("X002", far.At, $"an example runs alone, and {(far.In == f ? "" : $"'{far.In.Name}' does not: ")}{far.In.Beyond!.Value.Why}", Stand(block.Nodes.First(l => l.Span.Start <= far.At.Start && far.At.End <= l.Span.End).Span, ""));
             }
@@ -313,6 +333,9 @@ public sealed partial class Checker {
     /// <summary>A line of an example that is no let.</summary>
     Statement? Claim(Syntax s) {
         var said = s.Nodes[^1];
+        if (said.Kind == SyntaxKind.Invoke && said.Nodes[0].Text == "every" && current.Name.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal)) {
+            return Asked(s, said);
+        }
         if (said.Kind == SyntaxKind.Invoke && (said.Nodes[0].Text == "store" || Quietly(said, null).Type == Ty.None)) {
             return CallStatement(s);
         }
@@ -329,20 +352,39 @@ public sealed partial class Checker {
         return holds.Type.IsUnknown ? null : new Branch(holds, Seq<Statement>.Empty, new Statement[] { new Leave(Line(s)) });
     }
 
-    MemoryWrite Report(int offset, Expr value) => new(value.Type, Past(new Read(Whole(current.Parameters[0])), offset), value);
+    /// <summary><c>every(x = 1)</c> in an example: the sentence before it has to hold for this input.</summary>
+    Statement? Asked(Syntax s, Syntax call) {
+        if (!functions.TryGetValue(current.Name[..^FunctionSymbol.Example.Length] + FunctionSymbol.Every, out var f)) {
+            Error("X001", call.Span, "no every stands before this example", Stand(s.Span, ""));
+            return null;
+        }
+        var types = f.Parameters.SkipLast(1).Select(p => p.Type).ToList();
+        if (!Counted(call, "every", types.Count, types, names: f.Parameters.SkipLast(1).Select(p => p.Name).ToArray()) || !ByName(call, "every", f.Parameters.SkipLast(1).Select(p => p.Name).ToArray())
+            || Arguments(call, types) is not { } args) {
+            return null;
+        }
+        current.Calls.Add((f, call.Span));
+        var gives = Told(new Invoke(new Callee.Local(f), args.Append(new Read(Whole(current.Parameters[^1]))).ToArray()), call);
+        return new Branch(new Comparison(Cmp.Eq, gives, Constant(Ty.U32, 0)), Seq<Statement>.Empty, new Statement[] { new Leave(Line(s)) });
+    }
 
-    Expr Line(Syntax s) => Constant(Ty.U32, source.Position(s.Span.Start).Line);
+    MemoryWrite Report(int offset, Expr value) => new(value.Type, Past(new Read(Whole(current.Parameters[^1])), offset), value);
+
+    /// <summary>The line of a statement in its example, counted from 1, so that an example moved as it is stays the same code.</summary>
+    Expr Line(Syntax s) => Constant(Ty.U32, source.Position(s.Span.Start).Line - source.Position(current.Syntax.Span.Start).Line + 1);
 
     Statement? Statement(Syntax s, Ty result, List<Variable> mine) {
-        if (showing && s.Kind != SyntaxKind.Let) {
-            if (otherwises > 0 && s.Kind == SyntaxKind.Return && s.Nodes.Count == 0) {
+        if (showing && s.Kind is not (SyntaxKind.Let or SyntaxKind.Assign)) {
+            if (otherwises > 0 && s.Kind == SyntaxKind.Return) {
+                // A let without its value: the example does not hold, unless what is said here does.
+                var so = s.Nodes.Count == 0 ? null : Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
                 flow.Dead = true;
-                return new Leave(Line(s));  // a let without its value: the example does not hold
+                return new Leave(so is null || so.Type.IsUnknown ? Line(s) : new Choose(Ty.U32, so, Constant(Ty.U32, 0), Line(s)));
             }
             if (s.Kind is SyntaxKind.Call or SyntaxKind.Value) {
                 return Claim(s);
             }
-            Error("X001", s.Span, "a line of an example is a bool that has to be true, a let, or a call without a result", Stand(s.Span, ""));
+            Error("X001", s.Span, "a line of an example is a bool that has to be true, a let, an assignment, or a call without a result", Stand(s.Span, ""));
             return null;
         }
         switch (s.Kind) {
@@ -454,8 +496,11 @@ public sealed partial class Checker {
         if (typed is { } spelled) {
             declaredTypes[variable] = spelled.Span.End;
         }
-        Introduce(variable);
-        mine.Add(variable);
+        // `let _ = f()` runs f and keeps nothing, however often.
+        if (variable.Name != "_") {
+            Introduce(variable);
+            mine.Add(variable);
+        }
         if (value is null) {
             return variable.Type.IsUnknown ? null : new Declare(variable);
         }
@@ -634,6 +679,9 @@ public sealed partial class Checker {
         if (s.Nodes.Count < 2) {
             return null;
         }
+        if (s.Nodes[0].Kind == SyntaxKind.Let) {
+            return IfThere(s, result);
+        }
         var condition = Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
         var before = flow;
         flow = before.Clone();
@@ -644,10 +692,55 @@ public sealed partial class Checker {
         Narrow(condition, false);
         var otherwise = Seq<Statement>.Empty;
         if (s.Nodes.Count > 2) {
-            otherwise = s.Nodes[2].Kind == SyntaxKind.If ? If(s.Nodes[2], result) is { } nested ? new[] { nested } : Seq<Statement>.Empty : Statements(s.Nodes[2], result);
+            otherwise = Else(s.Nodes[2], result);
         }
         flow = Flow.Join(afterThen, flow);
         return condition.Type.IsUnknown ? null : new Branch(condition, then, otherwise);
+    }
+
+    /// <summary>An else: a block, or one more if, with what that runs before itself.</summary>
+    Seq<Statement> Else(Syntax s, Ty result) {
+        if (s.Kind != SyntaxKind.If) {
+            return Statements(s, result);
+        }
+        var made = If(s, result);
+        var all = made is null ? before ?? [] : [.. before ?? [], made];
+        before = null;
+        return all.ToArray();
+    }
+
+    /// <summary><c>if let k = f() { ... } else { ... }</c>: the block has the value where it is there, or where every access it needs lies inside.</summary>
+    Statement? IfThere(Syntax s, Ty result) {
+        var (whole, mine) = (flow, new List<Variable>());
+        flow = whole.Clone();
+        // Every check goes to this mark, and the checks nest: past the last one the block runs.
+        var missing = new Break();
+        bool Misses(Branch b) => b.Else is [var only] && ReferenceEquals(only, missing);
+        (ahead, failing) = ([], new Statement[] { missing });
+        var kept = Local(s.Nodes[0], mine);
+        var steps = ahead;
+        (ahead, failing) = (null, null);
+        if (steps.OfType<Branch>().All(b => !Misses(b)) && kept is not null) {
+            Error("T032", s.Nodes[0].Span, "this always has a value, so there is nothing to ask; write the let before the block", Stand(s.Nodes[0].Span, "true"));
+        }
+        var then = Statements(s.Nodes[1], result);
+        foreach (var v in mine) {
+            Retire(v);
+        }
+        var afterThen = flow;
+        flow = whole.Clone();
+        var otherwise = s.Nodes.Count < 3 ? Seq<Statement>.Empty : Else(s.Nodes[2], result);
+        flow = Flow.Join(afterThen, flow);
+        var all = kept is null ? steps : [.. steps, kept];
+        // With one check the else stands at it. With more, a flag says whether all held, so that neither block is written twice.
+        var checks = all.Count(x => x is Branch b && Misses(b));
+        var there = new Read(Whole(new Variable("there", Ty.Bool, VariableKind.Local, s.Span)));
+        var inside = checks > 1 ? new Statement[] { new Store(there.Place, Constant(Ty.Bool, 1)) } : then;
+        for (var i = all.Count - 1; i >= 0; i--) {
+            inside = all[i] is Branch b && Misses(b) ? new Statement[] { b with { Then = inside, Else = checks > 1 ? Seq<Statement>.Empty : otherwise } } : inside.Prepend(all[i]).ToArray();
+        }
+        before = checks > 1 ? [.. all.OfType<Store>().Select(x => new Declare(x.Place.Root)), new Store(there.Place, Constant(Ty.Bool, 0)), .. inside] : [.. inside];
+        return checks > 1 ? new Branch(there, then, otherwise) : null;
     }
 
     /// <summary>
@@ -917,6 +1010,22 @@ public sealed partial class Checker {
         return new Branch(over, past, Seq<Statement>.Empty);
     }
 
+    /// <summary>The parameter, or its length, that this function's result ends at.</summary>
+    Expr EndOf(ResultEnd end) => current.Parameters[end.Parameter] is var p && end.Length ? new Read(new Place(p, 1, 1, -1, Ty.U64)) : new Read(Whole(p));
+
+    /// <summary>Whether what another function promises of its answer is what this one does: the same end, or one before it.</summary>
+    bool Passes((int More, Expr End) known) => Proves(known.End, current.End!.Value.More - known.More, EndOf(current.End.Value));
+
+    /// <summary>Asks that what a function gives lies before the end that it says.</summary>
+    bool Ends(Expr value, Span span) {
+        if (current.End is not { } end || Proves(value, end.More, EndOf(end))) {
+            return true;
+        }
+        var name = current.Parameters[end.Parameter].Name;
+        Error("R015", span, $"this is not proved to lie {(end.More > 0 ? "before" : "at or before")} {(end.Length ? $"length({name})" : name)}, which '{current.Name}' says of its result; ask with an if first", Stand(span, "0"));
+        return false;
+    }
+
     Statement? Give(Syntax s, Ty result) {
         Expr? value = null;
         if (s.Nodes.Count > 0) {
@@ -927,8 +1036,18 @@ public sealed partial class Checker {
                     return new Leave(maybe.Of is Ty.View ? new Build(maybe, new Expr[] { Constant(Ty.Ptr, 0), Number(ulong.MaxValue) })
                         : new Build(maybe, maybe.Leaves.Select(l => (Expr)new Literal(new Ty.Plain(l), Enumerable.Repeat(UInt128.Zero, l.Lanes).ToArray())).ToArray()));
                 }
-                var given = Coerce(Bind(node, maybe.Of), maybe.Of, node.Span);
-                if (given.Type.IsUnknown) {
+                var answer = node.Kind is SyntaxKind.Invoke or SyntaxKind.Instead ? BindPlace(node, maybe.Of) : null;
+                if (answer is { Type: Ty.Maybe } && Same(answer.Type, maybe) && (current.End is null || ending.TryGetValue(answer, out var known) && Passes(known))) {
+                    var passes = new Leave(answer);  // what it calls may give none, and then so does this
+                    said[passes] = node.Span;
+                    return passes;
+                }
+                if (answer is { Type: Ty.Maybe } && Same(answer.Type, maybe)) {
+                    Error("R015", node.Span, $"this call does not say of its answer what '{current.Name}' says of its own; take it out by a let, and ask with an if", Stand(node.Span, "none"));
+                    return null;
+                }
+                var given = Coerce(answer is null or { Type: Ty.Maybe } ? Bind(node, maybe.Of) : answer, maybe.Of, node.Span);
+                if (given.Type.IsUnknown || !Ends(given, node.Span)) {
                     return null;
                 }
                 var gives = new Leave(new Build(maybe, maybe.Of is Ty.View ? new[] { given } : [given, Constant(Ty.Bool, 1)]));
@@ -945,7 +1064,7 @@ public sealed partial class Checker {
             Error("A007", s.Span, $"'{current.Name}' gives {result}, and this return gives nothing", StandAt(s.Span.End, " " + Zero(result)));
         }
         flow.Dead = true;
-        if (value is { Type.IsUnknown: true }) {
+        if (value is { Type.IsUnknown: true } || value is not null && !Ends(value, s.Nodes[^1].Span)) {
             return null;
         }
         var leave = new Leave(value);
@@ -1000,6 +1119,9 @@ public sealed partial class Checker {
             return at.Type.IsUnknown || value.Type.IsUnknown ? null : new MemoryWrite(type!, at, value);
         }
         var bound = Bind(call, null);
+        if (bound is Invoke { Type: var answer, Callee: not Callee.Outside { External.Convention: not Convention.Puck } } && answer == Ty.Bool) {
+            Error("T022", call.Span, $"'{call.Nodes[0].Text}' answers with a bool, and nothing asks it; ask, or write let _ = to pass over it", Stand(Span.At(call.Span.Start), "let _ = "));
+        }
         if (bound is Invoke or AtomicUpdate) {
             return new Do(bound);
         }
@@ -1031,14 +1153,8 @@ public sealed partial class Checker {
         Settings(s, pass);
         (where, current, floats) = (Where.Shader, new FunctionSymbol(pass.Name, s), true);
         foreach (var d in s.All(SyntaxKind.Draw)) {
-            int Count(int nth, string what) {
-                if (d.Token(TokenKind.Number, nth) is not { } n || int.TryParse(d.TextOf(n), out var count) && count > 0) {
-                    return d.Token(TokenKind.Number, nth) is { } given ? int.Parse(d.TextOf(given), System.Globalization.CultureInfo.InvariantCulture) : 1;
-                }
-                Error("R008", n.Span, $"draw takes a whole number of {what}, at least 1", Stand(n.Span, "3"));
-                return 1;
-            }
-            (pass.Draw, pass.Instances) = (Count(0, "vertices"), Count(1, "instances"));
+            int Count(int nth, string what) => d.Nodes.Count > nth && Whole(d.Nodes[nth], what) is { } n ? (int)Math.Min(n, int.MaxValue) : 1;
+            (pass.Draw, pass.Instances) = (Count(0, "what draw takes"), Count(1, "how many instances"));
             if (d.Token(TokenKind.Name, 1) is { } name && d.TextOf(name) != "instances") {
                 Error("N005", name.Span, $"draw takes instances, not '{d.TextOf(name)}'", Replace(name.Span, "instances"));
             }
