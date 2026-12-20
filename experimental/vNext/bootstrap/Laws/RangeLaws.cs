@@ -40,7 +40,7 @@ public static class RangeLaws {
         "max" => new(Greater(a.Low, b.Low), Greater(a.High, b.High)),
         "/" when b.Low.N.Sign > 0 || b.High.N.Sign < 0 => Four(a, b, (x, y) => Toward0(x / y)),
         "/" => new(a.Low.N.Sign >= 0 && b.Low.N.Sign >= 0 ? 0 : 0 - Most(a), Most(a)),
-        "%" => Lesser(Most(b) - 1, Most(a)) is var m ? new(a.Low.N.Sign < 0 ? 0 - m : 0, a.High.N.Sign > 0 ? m : 0) : default,
+        "%" => Most(b) - 1 is var m ? new(Lesser(0, Greater(0 - m, a.Low)), Greater(0, Lesser(m, a.High))) : default,
         "&" => new(0, a.Low.N.Sign < 0 ? b.High : b.Low.N.Sign < 0 ? a.High : Lesser(a.High, b.High)),
         "|" or "^" => new(0, Ones(Greater(a.High, b.High))),
         ">>" => Four(a, b, (x, n) => Exact.Floor(x / (BigInteger.One << (int)n.N))),
@@ -143,7 +143,7 @@ public static class RangeLaws {
                 case 10: {
                     var by = rng.Next(1, 8);
                     var shifted = Two(Any("<<", ">>"), a, new($"{by}", type, Ends.Of(by)));
-                    return shifted.Text.Contains("<<") && (a.Ends.Low.N.Sign < 0 || !shifted.Ends.Within(all)) ? shifted with { Ends = all } : shifted;
+                    return shifted.Text.Contains("<<") && !shifted.Ends.Within(all) ? shifted with { Ends = all } : shifted;
                 }
                 case 11: return Two(Any("min", "max"), a, b);
                 case 12: {
