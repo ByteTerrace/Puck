@@ -43,9 +43,9 @@ public sealed record Bounds(BigInteger Low, BigInteger High) {
     public static Bounds Full(Kind k) => k.IsFixed ? new(Fixed.Least(k), Fixed.Max(k)) : new(Int.MinOf(k), Int.MaxOf(k));
     public bool Contains(Bounds other) => Low <= other.Low && other.High <= High;
     public static string Spell(Kind k, BigInteger n) => k.IsFixed ? Fixed.Shortest(k, (long)n) : n.ToString();
-    /// <summary>Formats an inclusive range for diagnostics: <c>`8`</c>, <c>`0..=7`</c>, or <c>any `u64`</c> when it covers the full type.</summary>
+    /// <summary>Formats an inclusive range for diagnostics: <c>`8`</c>, <c>`0..=7`</c>, or <c>any `u64`</c> for the full type. Integers past the type keep their ends.</summary>
     public static string Show(Kind k, BigInteger low, BigInteger high) => low == high ? $"`{Spell(k, low)}`"
-        : new Bounds(low, high).Contains(Full(k)) ? $"any `{k.Name}`" : $"`{Spell(k, low)}..={Spell(k, high)}`";
+        : (k.IsFixed ? new Bounds(low, high).Contains(Full(k)) : new Bounds(low, high) == Full(k)) ? $"any `{k.Name}`" : $"`{Spell(k, low)}..={Spell(k, high)}`";
     public string Text(Kind k) => Written ?? $" in {Spell(k, Low)}..={Spell(k, High)}";
     public void Write(ByteWriter w, Kind k) {
         foreach (var end in new[] { Low, High }) {

@@ -273,7 +273,7 @@ public sealed partial class Checker {
 
     /// <summary>Checks independent subexpressions (unresolved names and malformed calls) skipped beside an earlier error.</summary>
     void Missed(Syntax s) {
-        foreach (var n in s.Nodes.Where(n => n.Kind is not (SyntaxKind.Block or SyntaxKind.For or SyntaxKind.Conditional))) {
+        foreach (var n in s.Nodes.Where(n => n.Kind is not (SyntaxKind.Block or SyntaxKind.For or SyntaxKind.Conditional or SyntaxKind.Arm))) {
             if (n.Kind is SyntaxKind.Name ? !naming.Contains(n.Span.Start) && Find(n.Text) is null && !declared.ContainsKey(n.Text) && !(s.Kind == SyntaxKind.Invoke && n.First == s.First) && !Language.Contains(n.Text)
                 : n.Kind == SyntaxKind.Invoke && (n.Nodes[0] is { Kind: SyntaxKind.Name } callee ? functions.GetValueOrDefault(callee.Text)?.Result
                     : n.Nodes[0] is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Name } from] } far && module.Imports.Contains(from.Text) ? doors.To(from.Text)?.Function(NameOf(far, 0) ?? "")?.Result : null) is not (null or Ty.Maybe)) {
@@ -1695,6 +1695,7 @@ public sealed partial class Checker {
         if (filled && value is null && (!module.Raw || !type.CanStart)) {
             Error("A003", n.Span, new($"State field `{name}` requires a default variant") {
                 Note = "Each array element starts as that variant.",
+                Help = $"Write one after the type, as in `= {Zero(within!)}`.",
             }, StandAt(typeNode.Span.End, $" = {Zero(within!)}"));
         } else if (type.InPlace && !filled && Unsaid(type) is var (of, never) && never.Type is Ty.Array inner && Begins(inner) is null) {
             Error("A003", n.Span, new($"Member `{never.Name}` of `{of}` has no valid default") {

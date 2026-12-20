@@ -741,6 +741,15 @@ public sealed partial class Checker {
     static string Enclosed(Syntax s) => s.Kind is SyntaxKind.Conditional or SyntaxKind.Binary or SyntaxKind.Unary ? $"({s.Text})" : s.Text;
 
     Expr BuiltIn(Syntax s, string name, Ty? want) {
+        // Names the vector function when `length` is asked for a distance.
+        Message Uncounted(Syntax of) {
+            var message = new Message("`length` expects a view, array, table, or string literal");
+            if (Quietly(of, null).Type is not Ty.Plain { Type: { IsVector: true, Lanes: 2 or 3 } vector } type || vector.Element.Kind is not (Kind.Fixed64 or Kind.Float32)) {
+                return message;
+            }
+            var call = $"`Vectors.magnitude{(vector.Lanes == 3 ? "3" : "")}(v = {(Quoted(of.Text, "") is "" ? "..." : of.Text)})`";
+            return message with { Note = $"`length` counts elements, and this value is `{type}`.", Help = $"{(IsImport("Vectors") ? "Use" : "Import `Vectors` and use")} {call} for the length of a vector." };
+        }
         var args = ArgumentsOf(s);
         var need = name == "clamp" && args.Count == 1 ? 1 : BuiltIns.GetValueOrDefault(name, 1);
         var argumentNames = ArgumentNames.GetValueOrDefault(name);
@@ -1005,7 +1014,7 @@ public sealed partial class Checker {
             case "length" when ResolveWide(first) is var (listed, rows): Tabled(first, listed, s.Span); return Number(rows.Count);
             case "length" when first.Kind != SyntaxKind.Text && Lengths(first) is { } counted: return After(counted.First, counted.Length);
             case "sqrt" or "shade_sin" or "shade_cos" or "shade_angle" or "fract" or "smoothstep" or "pow" or "exp": return Shaded(s, name, args, want);
-            case "length": return first.Kind != SyntaxKind.Text ? Unsaid(first) ? UnknownValue : Bad("T001", first.Span, new("`length` expects a view, array, table, or string literal"), Stand(s.Span, "0"))
+            case "length": return first.Kind != SyntaxKind.Text ? Unsaid(first) ? UnknownValue : Bad("T001", first.Span, Uncounted(first), Stand(s.Span, "0"))
                 : Constant(Ty.U64, System.Text.Encoding.UTF8.GetByteCount(first.Tree.TokenAt(first.First).Value!));
             default: return Conversion(s, name, first, wrapping ? Mode.Wrap : Mode.Proved);
         }

@@ -323,6 +323,8 @@ public sealed partial class Checker {
 
     /// <summary>Peer expression providing contextual type for an untyped literal.</summary>
     Syntax? met;
+    /// <summary>The other operand of an untyped literal.</summary>
+    Syntax? facing;
 
     /// <summary>Proposes widening a unit64 expression. A fixed64 factor preserves the exact product until storage.</summary>
     static Edit Wider(Syntax s) => Factors(s).Where(f => f.Kind == SyntaxKind.Number && Flexible(f)).ToList() is [var bare, ..]
@@ -387,7 +389,9 @@ public sealed partial class Checker {
         if (!whole) {
             var rounded = Math.Round(decimal.TryParse(text, CultureInfo.InvariantCulture, out var d) ? d : 0).ToString(CultureInfo.InvariantCulture);
             return Bad("T003", s.Span, new($"Expected an integer literal for `{ty}`, but found `{text}`") {
-                Help = "Use a fixed-point type if the fractional part matters.",
+                Help = facing is { } peer && Quoted(peer.Text, "") is { Length: > 0 }
+                    ? $"Convert the other operand, as in `{(where == Where.Shader ? "float32" : "fixed64")}({(peer.Kind == SyntaxKind.Group ? peer.Text[1..^1] : peer.Text)})`, if the fractional part matters."
+                    : $"Use a {(where == Where.Shader ? "floating-point" : "fixed-point")} type if the fractional part matters.",
             }, Stand(s.Span, rounded.TrimStart('-')));
         }
         var range = Range.Of(type);
@@ -814,12 +818,13 @@ public sealed partial class Checker {
                     Help = v.Type.InPlace ? "Pass a scalar or member with `shown(...)`." : $"Wrap it in `shown({v.Name})`.",
                 }, v.Type.InPlace ? Stand(span, "0") : Replace(span, $"shown({v.Name})"));
             case Where.Function: {
-                var name = Fresh(v.Name);
                 var open = current.Syntax.Child(SyntaxKind.Parameters)?.Token(TokenKind.OpenParen);
                 if (open is { } o && v.Type is not Ty.Record) {
                     return Bad("N009", span, new($"Function cannot access {(v.Kind == VariableKind.State ? "state field" : "input")} `{v.Name}` directly") {
-                        Help = $"Pass `{v.Name}` as a parameter.",
-                    }, StandAt(o.End, $"{name}: {v.Type}{(current.Parameters.Count > 0 ? ", " : "")}"), Stand(span, name));
+                        Name = $"{v.Name} in {current.Name}",
+                        Help = v.Type is Ty.Array ? $"Add the parameter `{v.Name}: {v.Type}` and pass `{v.Name} = {v.Name}`. To change elements, write `&{v.Type}` and pass `&{v.Name}`."
+                            : $"Add the parameter `{v.Name}: {v.Type}` and pass `{v.Name} = {v.Name}`.{(v.Kind == VariableKind.State ? " To change the field, return its new value." : "")}",
+                    }, StandAt(o.End, $"{v.Name}: {v.Type}{(current.Parameters.Count > 0 ? ", " : "")}"));
                 }
                 break;
             }
@@ -1393,11 +1398,11 @@ public sealed partial class Checker {
             }
             if (operation is Arith.Mul or Arith.Div && hint.Pir?.Kind == Kind.Unit64 && Exactly(s) is { } n && (n >= 2 || n < -2) && BigInteger.Abs(n) < BigInteger.One << 127)
                 return Inexact(s, hint.Pir.Element) ?? Constant(Ty.Unit64, n.Sign < 0 ? long.MinValue : long.MaxValue) with { Exact = Formula.Number(n, 1) };
-            var saved = met;
+            var (saved, faced) = (met, facing);
             // Products accept fixed64 alongside unit64, so widen the literal factor directly.
-            met = product ? s : other;
+            (met, facing) = (product ? s : other, other);
             var value = Bind(s, hint);
-            met = saved;
+            (met, facing) = (saved, faced);
             return value;
         }
         if (left != Bare.Typed && right != Bare.Typed) {
@@ -1684,9 +1689,21 @@ public sealed partial class Checker {
     Expr Mismatch(Ty a, Ty b, Syntax l, Syntax r) {
         // Convert a raw number to an enum variant name rather than casting the enum away.
         if (a is Ty.Enum || b is Ty.Enum ? a is not Ty.Enum : Narrower(a, b)) {
-            return Bad(a.Pir?.Kind == Kind.Fixed32 ? "T005" : "T001", l.Span, new($"Mismatched operand types: `{a}` and `{b}`"), Convert(l.Span, a, b, l.Text));
+            return Bad(a.Pir?.Kind == Kind.Fixed32 ? "T005" : "T001", l.Span, Mismatched(a, l.Text, b, r.Text), Convert(l.Span, a, b, l.Text));
         }
-        return Bad(b.Pir?.Kind == Kind.Fixed32 ? "T005" : "T001", r.Span, new($"Mismatched operand types: `{b}` and `{a}`"), Convert(r.Span, b, a, r.Text));
+        return Bad(b.Pir?.Kind == Kind.Fixed32 ? "T005" : "T001", r.Span, Mismatched(b, r.Text, a, l.Text), Convert(r.Span, b, a, r.Text));
+    }
+
+    /// <summary>Names the operand of each type and the conversions that make an integer operand match.</summary>
+    static Message Mismatched(Ty a, string first, Ty b, string second) {
+        var message = new Message($"Mismatched operand types: `{a}` and `{b}`");
+        if (Quoted(first, "") is not { Length: > 0 } x || Quoted(second, "") is not { Length: > 0 } y) {
+            return message;
+        }
+        string[] ways = [.. new[] { (From: a, To: b, Of: first), (From: b, To: a, Of: second) }
+            .Where(w => w.From is Ty.Plain { IsWhole: true, Type.IsVector: false } && w.To is Ty.Plain { Type.IsNumeric: true, Type.IsVector: false })
+            .Select(w => $"`{w.To.Pir!.Element.Kind.Name}({(w.Of is ['(', .., ')'] && w.Of.Count(c => c == '(') == 1 ? w.Of[1..^1] : w.Of)})`")];
+        return message with { Note = $"{x} is `{a}` and {y} is `{b}`.", Help = ways.Length == 0 ? null : $"Convert one operand, as in {string.Join(" or ", ways)}." };
     }
 
     static bool Narrower(Ty a, Ty b) {
@@ -1808,8 +1825,8 @@ public sealed partial class Checker {
         if ((ta.Element != tb.Element && !(op == Arith.Mul && Types.Mixed(ta, tb))) || (ta.IsVector && tb.IsVector && ta.Lanes != tb.Lanes)) {
             var other = ta.Element != tb.Element ? (A: new Ty.Plain(tb.Element with { Lanes = ta.Lanes }), B: new Ty.Plain(ta.Element with { Lanes = tb.Lanes })) : (A: b.Type, B: a.Type);
             return Narrower(a.Type, b.Type)
-                ? Bad("T001", left, new($"Mismatched operand types: `{a.Type}` and `{b.Type}`"), Convert(left, a.Type, other.A, Text(left)))
-                : Bad("T001", right, new($"Mismatched operand types: `{b.Type}` and `{a.Type}`"), Convert(right, b.Type, other.B, Text(right)));
+                ? Bad("T001", left, Mismatched(a.Type, Text(left), b.Type, Text(right)), Convert(left, a.Type, other.A, Text(left)))
+                : Bad("T001", right, Mismatched(b.Type, Text(right), a.Type, Text(left)), Convert(right, b.Type, other.B, Text(right)));
         }
         var type = new Ty.Plain(Types.Broadcast(ta, tb));
         var t = type.Type.Element;
@@ -1891,7 +1908,9 @@ public sealed partial class Checker {
                 }
                 return Bad("R001", all, new(exact.Low > full.High || exact.High < full.Low ? $"The {word} is outside the range of `{t}`" : $"Cannot prove that {Quoted(Text(all), $"this {word}")} fits `{t}`") {
                     Note = $"The inferred {word} is {Bounds.Show(kind, exact.Low, exact.High)}, and `{t}` holds `{full.Low}..={full.High}`.",
-                    Help = where == Where.Shader ? "Narrow the operands or use `wrap(...)` if wrapping is intended." : "Narrow the operands or choose how to handle overflow with `sat(...)` or `wrap(...)`.",
+                    Help = where == Where.Shader ? "Narrow the operands or use `wrap(...)` if wrapping is intended."
+                        : t.IsFixed || Quoted(Text(all), "") is "" ? "Narrow the operands or choose how to handle overflow with `sat(...)` or `wrap(...)`."
+                        : $"Use `wrap({Text(all)})` to continue from {(exact.Low >= full.Low ? $"`{full.Low}`" : "the other limit")}, `sat({Text(all)})` to stop at {(exact.Low >= full.Low ? $"`{full.High}`" : "the nearest limit")}, or narrow the operands.",
                 }, Stand(all, $"wrap({Text(all)})"));
             }
         }
