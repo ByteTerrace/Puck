@@ -1,9 +1,9 @@
-/// Division, multiples and divisors of whole numbers of any type.
+/// Integer division, rounding to multiples, divisors, and modular inverses.
 module Wholes
 
 // ---- division
 
-/// `a / b`, rounded up: how many `b` it takes to hold `a`.
+/// Returns `a / b` rounded up toward positive infinity for nonnegative `a` and positive `b`.
 export fn ceil_divide(a: T in 0.., b: T in 1..) -> T in 0..=a where T in whole {
   if a == 0 { return 0 }
   let before = (a - 1) / b
@@ -14,7 +14,7 @@ every(a: T in 0.., b: T in 1..) {
   ceil_divide(a = a, b = b) == wrap(a / b + (if a % b == 0 then 0 else 1))
 }
 
-/// `a / b`, rounded down, also below zero, where `/` goes toward zero.
+/// Returns `a / b` rounded down toward negative infinity (including for negative `a`, where `/` truncates toward zero).
 export fn floor_divide(a: T, b: T in 1..) -> T where T in whole {
   let q = a / b
   return if a % b < 0 then wrap(q - 1) else q
@@ -22,7 +22,7 @@ export fn floor_divide(a: T, b: T in 1..) -> T where T in whole {
 
 example { floor_divide(a = -7i32, b = 2) == -4 }
 
-/// What `floor_divide` leaves: from 0 to `b - 1`, also below zero, so -1 of 24 hours is 23.
+/// Returns the floored remainder of `a` divided by `b` in `0..b` (matching `floor_divide`, so `-1` mod `24` is `23`).
 export fn floor_modulo(a: T, b: T in 1..) -> T in 0..b where T in whole {
   let r = a % b
   if r >= 0 { return r }
@@ -39,13 +39,13 @@ every(a: T, b: T in 1..) {
 
 // ---- multiples
 
-/// The last multiple of `to` up to `x`.
+/// Returns the largest multiple of `to` that is at most `x`.
 export fn align_down(x: T, to: T in 1..) -> T in 0..=x where T in unsigned { return x - x % to }
 
-/// The first multiple of `to` from `x` on: 64 for 60 to 8. Where that is beyond `T`, the last one in it, which is below
-/// `x`.
+/// Returns the smallest multiple of `to` that is at least `x`. If that exceeds `T`'s maximum, returns the largest
+/// multiple of `to` in `T` (which is less than `x`).
 export fn align_up(x: T, to: T in 1..) -> T where T in unsigned {
-  // Past 2^bits - to, x + (to - 1) is no T, and the last multiple in T is the next one or there is none.
+  // Above max(T) - to, x + (to - 1) overflows T; clamp to the largest multiple of to in T.
   if x > wrap(0 - to) { return align_down(x = ~T(0), to = to) }
   return align_down(x = wrap(x + (to - 1)), to = to)
 }
@@ -64,12 +64,12 @@ example {
 
 // ---- divisors
 
-/// The greatest number that divides both, or the other where one is 0.
+/// Returns the greatest common divisor of `a` and `b`, or the other argument if one is `0` (`0` if both are `0`).
 export fn gcd(a: T, b: T) -> T where T in unsigned {
   if a == 0 { return b }
   if b == 0 { return a }
-  // The difference of two odd numbers is even and can lose a 2, so each round at least halves the sum of both (Stein, 1967).
-  // The twos are the same in y - x and in x - y, so they are counted while the two are compared (Lemire, 2013).
+  // Binary GCD (Stein, 1967): each iteration at least halves x + y. tzcnt(y - x) == tzcnt(x - y), so count trailing
+  // zeros before branching (Lemire, 2013).
   var x = odd(x = a)
   var y = odd(x = b)
   while x != y bound bits(T) {
@@ -81,7 +81,7 @@ export fn gcd(a: T, b: T) -> T where T in unsigned {
   return x << T(tzcnt(a | b) & (bits(T) - 1))
 }
 
-// A number without its factors of two.
+// Strips all factors of 2 from x.
 fn odd(x: T) -> T where T in unsigned { return x >> T(tzcnt(x) & (bits(T) - 1)) }
 
 every(a: T, b: T) {
@@ -93,7 +93,7 @@ every(a: T, b: T) {
 
 example { gcd(a = 12u32, b = 18) == 6 }
 
-/// The least number that both divide, 0 where one is 0, or none where it is beyond `T`.
+/// Returns the least common multiple of `a` and `b`, `0` if either is `0`, or `none` if the result exceeds `T`.
 export fn lcm(a: T, b: T) -> T? where T in unsigned {
   if a == 0 or b == 0 { return 0 }
   let times = a / max(gcd(a = a, b = b), 1)
@@ -108,10 +108,11 @@ every(a: T in 1.., b: T in 1..) {
   m / a == b / d
 }
 
-/// The number that gives 1 with an odd `n`, where a product wraps. What `n` divides is divided by one product with it.
+/// Returns the modular multiplicative inverse of odd `n` modulo 2^`bits(T)`, so `wrap(n * inverse(n = n)) == 1`.
+/// Multiplying by this inverse performs exact division for multiples of `n`.
 export fn inverse(n: T) -> T where T in unsigned {
-  // This much is right in 5 bits (Montgomery), and each round has twice as many: what is wrong is squared beside the
-  // product that takes it off (Hurchalla, 2022).
+  // Seed is accurate to 5 bits (Montgomery); each Newton-Hurchalla step doubles the accurate bits by squaring the error
+  // term (Hurchalla, 2022).
   var x: T = wrap(3 * n) ^ 2
   var wrong: T = wrap(1 - n * x)
   for i in 0..tzcnt(bits(T)) - 2 {

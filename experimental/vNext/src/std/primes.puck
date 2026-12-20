@@ -1,11 +1,11 @@
-/// Prime numbers: whether a number is one, the next one, one that divides it, and the first of them by their rank.
+/// Deterministic 64-bit primality testing, prime generation, and integer factorization.
 module Primes
 import Wholes
 
-// ---- small divisors
+// ---- small trial divisors
 
-// The odd primes up to 59. A multiple of d times the inverse of d, modulo 2^64, is the quotient, so at most the greatest
-// u64 over d, and any other number gives more: no division asks it (Granlund and Montgomery, 1994).
+// Odd primes up to 59. Using Granlund-Montgomery multiplicative inverses (1994), d divides n iff
+// wrap(n * inv(d)) <= floor((2^64 - 1) / d), avoiding division.
 const many: u32 = 16
 fn is_small(n: u64) -> bool {
   for d in 2..8 {
@@ -27,10 +27,10 @@ fn odd_prime(before: u32) -> u64 {
 const small: [u64; many] = [for i in 0..many { odd_prime(before = i) }]
 const inverses: [u64; many] = [for i in 0..many { Wholes.inverse(n = odd_prime(before = i)) }]
 const greatest: [u64; many] = [for i in 0..many { 0xFFFFFFFFFFFFFFFF / max(odd_prime(before = i), 1) }]
-// The first prime that is not among them. What none of them divides is a prime below its square.
+// Smallest prime omitted from the table; any integer < 61^2 with no small divisor is prime.
 const first_left: u64 = 61
 
-// Which of the odd primes up to 59 divides `n`, or none.
+// Returns the smallest odd prime <= 59 dividing n, or none.
 fn small_divisor(n: u64) -> u64? {
   for i in 0..many {
     if wrap(n * inverses[i]) <= greatest[i] { return small[i] }
@@ -38,10 +38,9 @@ fn small_divisor(n: u64) -> u64? {
   return none
 }
 
-// ---- products modulo an odd number
+// ---- Montgomery multiplication
 
-// Such a number is kept times 2^64. A product then comes back below n by two more products and without a division
-// (Montgomery, 1985).
+// Montgomery product a * b * 2^-64 mod odd n without division (Montgomery, 1985).
 fn times(a: u64, b: u64, n: u64, inverse: u64) -> u64 {
   let whole = mul_wide(a, b)
   let over = wrap(u64(mul_wide(wrap(u64(whole) * inverse), n) >> 64))
@@ -50,15 +49,14 @@ fn times(a: u64, b: u64, n: u64, inverse: u64) -> u64 {
   return if high >= over then less else wrap(less + n)
 }
 
-// ---- whether a number is a prime
+// ---- primality testing
 
-// Seven bases are a proof for every u64: Feitsma listed all composites below 2^64 that pass by base 2, and Sinclair (2011) found these seven, by
-// one of which each of them fails. Below 4,759,123,141 the three before them are enough (Jaeschke, 1993).
+// Deterministic Miller-Rabin bases for all u64: 3 bases suffice below 4,759,123,141 (Jaeschke, 1993), and 7 bases cover
+// all u64 (Feitsma; Sinclair, 2011).
 const bases: [u64; 10] = [2, 7, 61, 2, 325, 9375, 28178, 450775, 9780504, 1795265022]
 const three_suffice: u64 = 4759123141
 
-// Whether an odd n passes for a prime by a base: the base to the n - 1 is 1, and where a square on the way there is 1, it is of 1 or of
-// -1 (Miller, 1976; Rabin, 1980).
+// Strong probable prime test for odd n and base (Miller, 1976; Rabin, 1980).
 fn passes(n: u64, base: u64, inverse: u64) -> bool {
   let one = wrap(0 - n) % max(n, 1)
   let minus_one = wrap(n - one)
@@ -70,7 +68,7 @@ fn passes(n: u64, base: u64, inverse: u64) -> bool {
   for i in lzcnt(power)..64 bound 64 {
     let bit = 63 - i
     if bit < twos {
-      // All but the last squares: here -1 may come.
+      // Check intermediate squares for -1 mod n.
       if x == minus_one { return true }
     }
     x = times(a = x, b = x, n = n, inverse = inverse)
@@ -80,7 +78,7 @@ fn passes(n: u64, base: u64, inverse: u64) -> bool {
   return false
 }
 
-/// Whether `n` is a prime: exact for every u64.
+/// Returns `true` if `n` is prime (exact for all `u64` values).
 export fn is_prime(n: u64) -> bool {
   if n & 1 == 0 { return n == 2 }
   if let d = small_divisor(n = n) { return n == d }
@@ -97,21 +95,21 @@ example {
   not is_prime(n = 0) and not is_prime(n = 1)
   is_prime(n = 2) and is_prime(n = 59) and is_prime(n = 61)
   not is_prime(n = 3721)
-  // The least composite that passes by the first four bases that are primes.
+  // Smallest composite strong pseudoprime to bases 2, 3, 5, and 7.
   not is_prime(n = 3215031751)
   is_prime(n = 18446744073709551557)
   not is_prime(n = 18446744073709551615)
 }
 
-// The widest way from one prime below 2^64 to the next (found by Nyman, 2014).
+// Largest gap between consecutive primes below 2^64 (Nyman, 2014).
 const widest: u32 = 1550
 
-/// The first prime after `n`, or none where that does not fit a u64.
+/// Returns the smallest prime strictly greater than `n`, or `none` if none fits in `u64`.
 export fn next_prime(n: u64) -> u64? {
   if n < 2 { return 2 }
   var at = wrap(n + 1 + (n & 1))
   for i in 0..=widest / 2 {
-    // Past the last u64 it begins again at 0.
+    // Detect wrap-around past u64 max.
     if at < n { return none }
     if is_prime(n = at) { return at }
     at = wrap(at + 2)
@@ -120,7 +118,7 @@ export fn next_prime(n: u64) -> u64? {
 }
 
 every(n: u64) {
-  // The last prime that fits a u64.
+  // Largest prime fitting in u64.
   let p = next_prime(n = n) else { return n >= 18446744073709551557 }
   p > n and is_prime(n = p)
 }
@@ -130,12 +128,12 @@ example {
   a == 2
   let b = next_prime(n = 2) else { return }
   b == 3
-  // After this one comes the widest way.
+  // Start of the widest prime gap below 2^64.
   let c = next_prime(n = 18361375334787046697) else { return }
   c == 18361375334787048247
 }
 
-/// The prime that has `rank` primes before it: 2, 3, 5 and so on.
+/// Returns the 0-based `rank`-th prime (`0` -> `2`, `1` -> `3`, ..., `1023` -> `8161`).
 export fn nth(rank: u32 in 0..1024) -> u32 {
   if rank == 0 { return 2 }
   var left = rank
@@ -154,10 +152,10 @@ example {
   nth(rank = 1023) == 8161
 }
 
-// ---- what divides a number
+// ---- factorization
 
 fn common(a: u64, b: u64) -> u64 {
-  // The greatest common divisor of any a and an odd b, by halves and differences (Stein, 1967).
+  // Binary GCD for arbitrary a and odd b (Stein, 1967).
   if a == 0 { return b }
   var x = a >> min(tzcnt(a), 63)
   var y = b
@@ -175,21 +173,21 @@ fn common(a: u64, b: u64) -> u64 {
 
 fn apart(a: u64, b: u64) -> u64 { return wrap(max(a, b) - min(a, b)) }
 
-// The next number of the row: x * x + c modulo n.
+// Pollard rho step: (x^2 + c) mod n in Montgomery form.
 fn next(x: u64, c: u64, n: u64, inverse: u64) -> u64 {
   let square = times(a = x, b = x, n = n, inverse = inverse)
   let left = wrap(n - c)
   return if square >= left then wrap(square - left) else wrap(square + c)
 }
 
-// A divisor of an odd composite n, not 1 and not n: the row comes round modulo a divisor long before it does modulo n (Pollard, 1975), and one
-// number waits while the other runs twice as far (Brent, 1980). Of 128 differences the product is asked at once.
+// Finds a nontrivial divisor of odd composite n using Pollard's rho (1975) with Brent's cycle detection (1980), batching
+// 128 differences per GCD.
 fn divisor(n: u64) -> u64 {
   let inverse = Wholes.inverse(n = n)
   let one = wrap(0 - n) % max(n, 1)
   for c in u64(1)..9 {
     var (waits, runs, kept) = (u64(2), u64(2), u64(2))
-    // The least divisor is below 2^32, for which these 2^18 steps are four times what chance asks, and another c tries again.
+    // Smallest factor is < 2^32, so 2^18 steps exceed expected length 4x; retry with another c on failure.
     for i in 0..2048 {
       kept = runs
       var all = one
@@ -200,7 +198,7 @@ fn divisor(n: u64) -> u64 {
       if common(a = all, b = n) != 1 { break }
       if popcount(i + 1) == 1 { waits = runs }
     }
-    // It lies among the last 128: ask one by one.
+    // Backtrack across the last batch of 128 steps to isolate the factor.
     for k in 0..128 {
       kept = next(x = kept, c = c, n = n, inverse = inverse)
       let found = common(a = apart(a = waits, b = kept), b = n)
@@ -213,14 +211,14 @@ fn divisor(n: u64) -> u64 {
   return n
 }
 
-/// A prime that divides `n`, the least where that is below 61, or none for 0 and 1. Divide by it and ask again for the
-/// rest.
+/// Returns a prime divisor of `n` (the smallest if below 61), or `none` for `0` and `1`. Divide `n` by the result and
+/// repeat to factor completely.
 export fn factor(n: u64) -> u64? {
   if n < 2 { return none }
   if n & 1 == 0 { return 2 }
   if let d = small_divisor(n = n) { return d }
   var rest = n
-  // Each of its primes has 6 bits or more, and each round halves the bits that are left.
+  // Every remaining prime factor is >= 61 (>= 6 bits), and taking min(d, rest/d) halves bit length each round.
   for i in 0..4 {
     if is_prime(n = rest) { return rest }
     let d = divisor(n = rest)
@@ -237,7 +235,6 @@ every(n: u64) {
 example {
   let a = factor(n = 91) else { return }
   a == 7
-  // Two primes of 32 bits.
   let b = factor(n = 18446743979220271189) else { return }
   b == 4294967279 or b == 4294967291
 }
