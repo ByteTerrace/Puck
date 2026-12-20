@@ -573,11 +573,11 @@ public sealed class Parser {
                     break;
                 case "draw":
                     Take();
-                    Expect(TokenKind.Number, "3");
+                    Expression();
                     if (Accept(TokenKind.Comma)) {
                         DeclaredName("how many of it", "instances");
                         Expect(TokenKind.Assign, "=");
-                        Expect(TokenKind.Number, "8");
+                        Expression();
                     }
                     Close(p, SyntaxKind.Draw);
                     break;
