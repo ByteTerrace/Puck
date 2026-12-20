@@ -378,8 +378,8 @@ public sealed partial class Checker {
         return Constant(ty, n);
     }
 
-    Expr Bad(string code, Span span, string problem, params Edit[] fix) {
-        Error(code, span, problem, fix);
+    Expr Bad(string code, Span span, Message message, params Edit[] fix) {
+        Error(code, span, message, fix);
         return UnknownValue;
     }
 
@@ -680,7 +680,7 @@ public sealed partial class Checker {
             }
             return Bad("N001", s.Span, "nothing here may be none; it is what a T? begins as, and it stands after return. Whether a call has an answer says 'if let x = f() { ... }', or 'let x = f() else { ... }'", Stand(s.Span, "0"));
         }
-        return Bad("N001", s.Span, $"nothing is named '{name}' here" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "0") : Replace(s.Span, near));
+        return Bad("N001", s.Span, new($"nothing is named '{name}' here" + (near is null ? "" : $"; did you mean '{near}'?")) { Name = name }, near is null ? Stand(s.Span, "0") : Replace(s.Span, near));
     }
 
     const string PictureSize = "screen_size";
@@ -840,7 +840,7 @@ public sealed partial class Checker {
         var could = module.Declarations.Keys.Select(k => (Text: k, Type: Own(k, s.Span))).Concat(doors.Every.SelectMany(i => i.Types.Select(t => (Text: $"{t}", Type: (Ty?)t))))
             .Where(x => x.Type is Ty.Enum of && of.Find(s.TextOf(name)) is not null).Select(x => x.Text).Distinct().ToList();
         return Bad("T037", s.Span, want is null or Ty.Plain { Type.IsNumeric: true } ? $"nothing here says whose name {s.Text} is; write its enum before the dot" : $"{s.Text} is a name of an enum, and this is {want}",
-            want?.Pir is { IsNumeric: false } || could.Count == 0 ? Stand(s.Span, want is null ? "0" : Zero(want)) : new Edit(Span.At(s.Span.Start), could[0], could.Count > 1));
+            want?.Pir is { IsNumeric: false } || could.Count == 0 ? Stand(s.Span, want is null ? "0" : Zero(want)) : new Edit(Span.At(s.Span.Start), could[0], could.Count > 1 ? Trust.Suggestion : Trust.Fix));
     }
 
     /// <summary>Whether an expression is a name with its enum before it, as <c>At.shelf</c>: where the other side says the type, it goes without.</summary>
@@ -862,7 +862,7 @@ public sealed partial class Checker {
             return new Literal(e, new[] { Literals.Bits(e.Whole, value.Number) }) { Range = Range.Exactly(value.Number) };
         }
         var near = Nearest.To(name, e.Values.Select(v => v.Name));
-        return Bad("N010", span, $"{e} has no '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(all, Zero(e)) : Replace(span, near));
+        return Bad("N010", span, new($"{e} has no '{name}'" + (near is null ? "" : $"; did you mean '{near}'?")) { Name = name }, near is null ? Stand(all, Zero(e)) : Replace(span, near));
     }
 
     /// <summary>A constant another module exports: its value, as if it stood here.</summary>
@@ -887,7 +887,7 @@ public sealed partial class Checker {
         if (i < 0) {
             var renamed = module.Fields.FirstOrDefault(f => f.Variable.Name == name)?.Was.FirstOrDefault(w => fields.Any(f => f.Key == w));
             var near = renamed ?? Nearest.To(name, fields.Select(f => f.Key));
-            return Bad("N001", span, $"the previous state has no field '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(new Span(span.Start - 4, span.End), "0") : Replace(span, near));
+            return Bad("N001", span, new($"the previous state has no field '{name}'" + (near is null ? "" : $"; did you mean '{near}'?")) { Name = name }, near is null ? Stand(new Span(span.Start - 4, span.End), "0") : Replace(span, near));
         }
         Noted(span, "", "state", name, Uses.Reads);
         var v = new Variable(name, Ty.FromLayout(fields[i].Type), VariableKind.Old, span, i);
@@ -932,7 +932,7 @@ public sealed partial class Checker {
             if (i < 0) {
                 var names = r.Members.Select(m => m.Name).ToList();
                 var near = Nearest.To(name, names);
-                return Bad("N010", span, $"{r.Name} has no member '{name}'; it has {string.Join(", ", names)}",
+                return Bad("N010", span, new($"{r.Name} has no member '{name}'; it has {string.Join(", ", names)}") { Name = name },
                     near is not null ? Replace(span, near) : names.Count > 0 ? Stand(span, names[0]) : Stand(all, "0"));
             }
             var leaf = r.Members.Take(i).Sum(m => m.Type.Leaves.Count());
@@ -942,7 +942,7 @@ public sealed partial class Checker {
         if (from.Type.Pir is { IsVector: true } v) {
             var lane = name is "x" or "y" or "z" or "w" ? "xyzw".IndexOf(name[0]) : -1;
             if (lane < 0 || lane >= v.Lanes) {
-                return Bad("N010", span, $"{from.Type} has no member '{name}'; it has {string.Join(", ", "xyzw"[..v.Lanes].ToCharArray())}", Replace(span, "x"));
+                return Bad("N010", span, new($"{from.Type} has no member '{name}'; it has {string.Join(", ", "xyzw"[..v.Lanes].ToCharArray())}") { Name = name }, Replace(span, "x"));
             }
             var scalar = ((Ty.Plain)from.Type).Lane;
             return from is MemoryRead vector ? vector.Viewed ? Through(scalar, Past(vector.At, lane * Measure.Of(scalar.InMemory(), LayoutRule.State).Size), vector.Only) : Remembered(scalar, Past(vector.At, lane * Measure.Of(scalar.InMemory(), LayoutRule.State).Size), span)
@@ -1217,10 +1217,14 @@ public sealed partial class Checker {
     /// that records nothing, and both are bound in the order in which they run.
     /// </summary>
     (Expr A, Expr B) Backwards(Syntax second, Ty? want, Func<Ty, Expr> first) {
-        var early = failing is null || quietly;
-        var b = early ? Bind(second, want) : Quietly(second, want);
-        var a = b.Type.IsUnknown ? UnknownValue : first(b.Type);
-        return (a, early ? b : Bind(second, want));
+        if (failing is null || quietly) {
+            var known = Bind(second, want);
+            return (known.Type.IsUnknown ? UnknownValue : first(known.Type), known);
+        }
+        var quiet = Quiet();
+        quiet.asItIs = new(asItIs);
+        var type = quiet.Bind(second, want).Type;
+        return (type.IsUnknown ? UnknownValue : first(type), Bind(second, want));
     }
 
     (Expr A, Expr B) Pair(Syntax l, Syntax r, Ty? want, Arith? operation = null, bool asItIs = false) {
@@ -1302,8 +1306,8 @@ public sealed partial class Checker {
                 if (!quiet.asItIs.ContainsKey(s)) {
                     return Made();
                 }
-                quiet.Binary(s, want, mode);
-                if (quiet.asItIs[s] == Ty.Unknown) {
+                // Of a fixed formula every whole number in it is the number that it is, so there several types are none too many.
+                if (quiet.Binary(s, want, mode).Type.Pir is not { IsFixed: true } && quiet.asItIs[s] == Ty.Unknown) {
                     return Made();
                 }
             }
@@ -1314,7 +1318,7 @@ public sealed partial class Checker {
             var made = Made();
             var of = asItIs.GetValueOrDefault(s);
             asItIs = outer;
-            return quietly && of == Ty.Unknown ? Made() : of is Ty.Plain { IsWhole: true } to && made.Type is Ty.Plain { IsWhole: true } ? Held(made, to.Bare) : made;
+            return quietly && of == Ty.Unknown && made.Type.Pir is not { IsFixed: true } ? Made() : of is Ty.Plain { IsWhole: true } to && made.Type is Ty.Plain { IsWhole: true } ? Held(made, to.Bare) : made;
         }
         if (CompareOf(op.Kind) is { } cmp) {
             if (where == Where.Shader && (IsNone(l) || IsNone(r)) && cmp is (Cmp.Eq or Cmp.Ne) && Unwrapped(() => Bind(IsNone(l) ? r : l, null)) is Sampled { Place.Type: Ty.Enum { Optional: true } } asked) {
@@ -1348,16 +1352,18 @@ public sealed partial class Checker {
     Ty? Said(Syntax s, Expr e) => s is { Kind: SyntaxKind.Group, Nodes.Count: 1 } ? Said(s.Nodes[0], e) : asItIs.TryGetValue(s, out var known) ? known : Numbers(s) == Bare.Typed ? (e.Type as Ty.Plain)?.Bare ?? e.Type : null;
 
     /// <summary>A whole number in this type where that holds it; the else is taken where it does not.</summary>
-    Expr Held(Expr e, Ty type) {
-        var full = Range.Of(type.Pir!);
-        if (!e.Range.Within(full)) {
-            var (store, name) = Keep(e);
-            ahead!.Add(store);
-            if (e.Range.Low < full.Low) Fail(new Comparison(Cmp.Ge, name, Constant(e.Type, full.Low)));
-            if (e.Range.High > full.High) Fail(new Comparison(Cmp.Le, name, Constant(e.Type, full.High)));
-            e = ReadPlace(name.Place);
+    Expr Held(Expr e, Ty type) => In(Within(e, Range.Of(type.Pir!)), type);
+
+    /// <summary>A whole number where it lies between these ends; the else is taken where it does not.</summary>
+    Expr Within(Expr e, Range ends) {
+        if (e.Range.Within(ends)) {
+            return e;
         }
-        return In(e, type);
+        var (store, name) = Keep(e);
+        ahead!.Add(store);
+        if (e.Range.Low < ends.Low) Fail(new Comparison(Cmp.Ge, name, Constant(e.Type, ends.Low)));
+        if (e.Range.High > ends.High) Fail(new Comparison(Cmp.Le, name, Constant(e.Type, ends.High)));
+        return ReadPlace(name.Place);
     }
 
     /// <summary>Refuses what only a type gives a meaning where no operand has one; null where one does, or where these are the names of an enum.</summary>
@@ -1530,10 +1536,10 @@ public sealed partial class Checker {
     }
 
     /// <summary>The fix that converts a value, or stands in for it where no conversion exists.</summary>
-    Edit Cured(Span span, Ty from, Ty to, ref string problem) {
+    Edit Cured(Span span, Ty from, Ty to, ref Message message) {
         var name = Text(span);
         if (Find(name) is { } v && counters.TryGetValue(v, out var at) && to.Scalar is { IsInt: true } && v.Type.Pir is { } has && has != to.Pir) {
-            problem += $"; a loop counts in what its counter is, as in 'for {name}: {to} in'";
+            message = message with { Help = $"The counter of a loop can have a type: `for {name}: {to} in ...`." };
             return Insert(at, $": {to}");
         }
         return Convert(span, from, to, name);
@@ -1543,7 +1549,7 @@ public sealed partial class Checker {
     readonly Dictionary<Variable, int> counters = [];
 
     static Edit Convert(Span span, Ty from, Ty to, string text) => Named(to, text) is { } name
-        ? new Edit(span, name, StandIn: false) : Stand(span, ConvertText(from, to, text));
+        ? new Edit(span, name, Trust: Trust.Fix) : Stand(span, ConvertText(from, to, text));
 
     /// <summary>What stands for a bare number where an enum is needed: the name it has there.</summary>
     static string? Named(Ty to, string text) {
@@ -1628,7 +1634,7 @@ public sealed partial class Checker {
             (a, b) = (In(a, both), In(b, both));
         }
         if (op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div) {
-            (a, b) = Numbered(a, b, left, right, want);
+            (a, b) = Numbered(a, b, left, right, want, asItIs);
             if (a.Type.IsUnknown || b.Type.IsUnknown) return UnknownValue;
         }
         var (ta, tb) = (a.Type.Pir!, b.Type.Pir!);
@@ -1697,11 +1703,18 @@ public sealed partial class Checker {
             mode = wrapping ? Mode.Wrap : Mode.Proved;
             if (mode == Mode.Proved && !exact.Within(full)) {
                 var word = op switch { Arith.Add => "sum", Arith.Sub => "difference", _ => "product" };
-                // Below nothing there is nothing, as a timer wants it; what a number does past its other end only its author knows.
+                var (kind, vector) = (t.Element.Kind, type.Type.IsVector);
+                // Stopping at 0 is what a timer needs. Past the other end only the author knows what should happen.
                 if (op == Arith.Sub && !t.IsSigned && exact.High <= full.High) {
-                    return Bad("R001", all, $"this difference may be {exact.Low}, and {t} has nothing below 0; sat(...) stops there{(type.Type.IsVector ? "" : $", or {Asks(a, b)}, or give the let or the assignment an else")}", Replace(all, $"sat({Text(all)})"));
+                    return Bad("R001", all, new($"Cannot prove that {Quoted(Text(all), "this difference")} is not negative") {
+                        Note = $"It can be as low as `{exact.Low}`, and `{t}` starts at 0.",
+                        Help = $"Use `sat(...)` to stop at 0.{(vector ? "" : $" Otherwise: {Guard(Text(left), ">=", Text(right), a, b)}")}",
+                    }, Replace(all, $"sat({Text(all)})"));
                 }
-                return Bad("R001", all, $"this {word} lies from {exact.Low} to {exact.High}, and {t} holds {full.Low} to {full.High}; prove it smaller, {(type.Type.IsVector ? "" : "give the let or the assignment an else, ")}or write wrap(...) or sat(...)", Stand(all, $"wrap({Text(all)})"));
+                return Bad("R001", all, new($"Cannot prove that {Quoted(Text(all), $"this {word}")} fits `{t}`") {
+                    Note = $"This {word} can be {Bounds.Show(kind, exact.Low, exact.High)}, and `{t}` holds `{full.Low}..={full.High}`.",
+                    Help = $"Give the operands smaller ranges{(vector ? "" : ", add `else` to the `let` or the assignment")}, or choose what happens past the end with `sat(...)` or `wrap(...)`.",
+                }, Stand(all, $"wrap({Text(all)})"));
             }
         }
         if (exact.Within(full)) {
@@ -1900,8 +1913,12 @@ public sealed partial class Checker {
             asked = true;
             if (e.Range.Within(p.Domain)) return e;
             if (failing is null) {
-                string Show(Range r) => $"{Bounds.Spell(p.Type.Kind, r.Low)} to {Bounds.Spell(p.Type.Kind, r.High)}";
-                return Bad("R015", span, $"this value is not proved to fit {p.Type} (proved: {Show(e.Range)}, promised: {Show(p.Domain)}) — use clamp(...) or handle failure with else on a let or assignment",
+                string Show(Range r) => Bounds.Show(p.Type.Kind, r.Low, r.High);
+                var never = !e.Range.IsEmpty && (e.Range.Low > b.High || e.Range.High < b.Low);
+                return Bad("R015", span, never ? new($"{(e.Range.Low == e.Range.High ? Show(e.Range) : Quoted(Text(span), "This value"))} is outside the range {Show(p.Domain)}") { Note = e.Range.Low == e.Range.High ? null : $"It can be {Show(e.Range)}." }
+                    : new($"Cannot prove that {Quoted(Text(span), "this value")} is in the range {Show(p.Domain)}") {
+                        Note = $"It can be {Show(e.Range)}.", Help = "Use `clamp(...)` to hold it in the range, or add `else` to the `let` or the assignment.",
+                    },
                     Stand(span, $"clamp({Text(span)})"));
             }
             // An assignment's else tests what will actually be stored. Keep it once,
@@ -1937,11 +1954,11 @@ public sealed partial class Checker {
             return new Retyped(Ty.Ptr, e);
         }
         if (want is Ty.Ref && e is MemoryRead { Type: Ty.Record named } && named == ((Ty.Ref)want).Target) {
-            return Bad("T001", span, $"this is the {named} itself, and {want} is needed here", Insert(span.Start, "&"));
+            return Bad("T001", span, new($"Expected `{want}`, but {Quoted(Text(span), "this")} is the `{named}` itself") { Help = "Write `&` before it to pass a reference." }, Insert(span.Start, "&"));
         }
         var code = (e.Type.Pir?.Kind, want.Pir?.Kind) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Fixed64, Kind.Fixed32) ? "T005" : "T001";
-        var problem = $"this is {e.Type}, and {want} is needed here";
-        var cure = Cured(span, e.Type, want, ref problem);
-        return Bad(code, span, problem, cure);
+        Message message = $"Expected `{want}`, but {Quoted(Text(span), "this")} is `{e.Type}`";
+        var cure = Cured(span, e.Type, want, ref message);
+        return Bad(code, span, message, cure);
     }
 }

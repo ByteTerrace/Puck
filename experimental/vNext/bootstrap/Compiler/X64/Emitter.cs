@@ -1447,11 +1447,31 @@ public sealed partial class Emitter {
         if (Selector.Wide(from)) {
             // It fits where the upper word is only the lower one's sign. Nearly all do, so what does not waits apart.
             var (high, over, back) = (o.Uses[1], a.NewLabel(), a.NewLabel());
-            Into(R11, x);
-            a.Shifted(Shift.ArithmeticRight, R11, 63);
-            With(Alu.Cmp, R11, high, R10);
-            a.Jump(Cc.NotEqual, over);
-            Into(d, x);
+            if (o.Uses is [_, _, { IsConstant: true, Constant: var cut }, ..]) {
+                // A shift and its check at once. What is left fits where the bits of the upper word that leave it are all its sign.
+                var (up, stay) = (Read(high, R10), 64 - (int)cut);
+                d = d == up ? Rax : d;
+                Into(d, x);
+                a.Shifted(Shift.Right, d, (int)cut);
+                a.Move(R11, up);
+                a.Shifted(Shift.ArithmeticRight, R11, 63 - stay);
+                a.Arith(Alu.Add, R11, 1);
+                a.Arith(Alu.Cmp, R11, 1);
+                a.Jump(Cc.Above, over);
+                if (stay <= 3) {
+                    a.Address(d, new Mem(d, 0, up, (byte)(1 << stay)));
+                } else {
+                    a.Move(R11, up);
+                    a.Shifted(Shift.Left, R11, stay);
+                    a.Arith(Alu.Or, d, R11);
+                }
+            } else {
+                Into(R11, x);
+                a.Shifted(Shift.ArithmeticRight, R11, 63);
+                With(Alu.Cmp, R11, high, R10);
+                a.Jump(Cc.NotEqual, over);
+                Into(d, x);
+            }
             a.Bind(back);
             Later(() => {
                 a.Bind(over);

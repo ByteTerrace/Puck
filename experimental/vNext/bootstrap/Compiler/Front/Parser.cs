@@ -138,15 +138,20 @@ public sealed class Parser {
 
     bool Again(int i) => i > 0 && i < tokens.Length && tokens[i].Kind == tokens[i - 1].Kind && !BeginsLine(i) && source.Slice(tokens[i].Span) == source.Slice(tokens[i - 1].Span);
 
-    /// <summary>Passes over the token here, which is there twice. It becomes a part of what is open, which has the parts that it would have without it.</summary>
-    void Drop() {
-        Tell("S002", tokens[at].Span, $"{Found} is written twice", new Edit(tokens[at].Span, ""));
+    /// <summary>Passes over the token here, which is there twice. Of two that close something the opening one may be missing, so what they close is in question.</summary>
+    void Drop(bool sure = false) {
+        Action<string, Span, string, Edit[]> tell = !sure && Kind is TokenKind.CloseParen or TokenKind.CloseBracket ? Report : Tell;
+        tell("S002", tokens[at].Span, $"{Found} is written twice", [new Edit(tokens[at].Span, "")]);
+        tree.Doubled.Add(at);
         Take();
     }
 
     /// <summary>Where a word of the language is written twice, passes over the first.</summary>
     void Once() {
-        if (Kind == TokenKind.Name && Again(at + 1) && KindAt(2) != TokenKind.End && !BeginsLine(at + 2) && KindAt(2) is TokenKind.Name or TokenKind.OpenBrace or TokenKind.OpenParen or TokenKind.Number) {
+        if (Kind == TokenKind.Name && Again(at + 1) && Reserved.Contains(Word)) {
+            Drop();
+            unit = at;
+        } else if (Kind == TokenKind.Name && Again(at + 1) && KindAt(2) != TokenKind.End && !BeginsLine(at + 2) && KindAt(2) is TokenKind.Name or TokenKind.OpenBrace or TokenKind.OpenParen or TokenKind.Number) {
             Drop();
             unit = at;
         }
@@ -168,6 +173,9 @@ public sealed class Parser {
         // What the lexer could not read says nothing of what stands beside it.
         if (wrong.Count > 0 && !Lost && (Kind == TokenKind.Unknown || Kind == TokenKind.String) && wrong.Contains(tokens[at].Start)) {
             Lose(Questioned());
+        }
+        if (wrong.Count > 0 && Kind == TokenKind.Number && wrong.Contains(tokens[at].Start)) {
+            tree.Lost.Add(tokens[at].Span);
         }
         if (Kind != TokenKind.End) {
             pending.Add(at++);
@@ -235,7 +243,7 @@ public sealed class Parser {
         var tight = insert is ")" or "]" or "," or ":" or ">" or ".";
         var place = AfterPrevious;
         Report("S001", Kind == TokenKind.End ? Span.At(place) : tokens[at].Span, $"expected {expected} but found {Found}",
-            new Edit(Span.At(place), tight ? insert : " " + insert, StandIn: !(tight || insert is "(" or "[" or "{" or "}" or "=" or "->" or ";")));
+            new Edit(Span.At(place), tight ? insert : " " + insert, Trust: !(tight || insert is "(" or "[" or "{" or "}" or "=" or "->" or ";") ? Trust.Suggestion : Trust.Fix));
     }
 
     bool Expect(TokenKind kind, string text) {
@@ -246,6 +254,10 @@ public sealed class Parser {
                 Tell("L002", behind, $"this number has no type; '{number[digits..]}' goes", new Edit(behind, ""));
             }
             Take();
+            if (kind == TokenKind.OpenBrace && Kind == kind && Again(at)) {
+                Drop();
+                skew--;
+            }
             return true;
         }
         // One stray token before the expected one: delete it.
@@ -284,6 +296,13 @@ public sealed class Parser {
 
     /// <summary>A declared name: a direct token of the declaration.</summary>
     void DeclaredName(string what, string example) {
+        OneName(what, example);
+        if (Kind == TokenKind.Name && Again(at)) {
+            Drop();
+        }
+    }
+
+    void OneName(string what, string example) {
         if (Again(at) && KindAt(1) == TokenKind.Name && !BeginsLine(at + 1)) {
             Drop();
         }
@@ -411,7 +430,9 @@ public sealed class Parser {
     void ModuleItems() {
         while (Kind != TokenKind.End && !StartsTop) {
             if (!Items.Contains(Word) && BeginsLine(at) && Column(at) == 0 && (KindAt(1) is TokenKind.Name or TokenKind.OpenBrace || KindAt(1) == TokenKind.OpenParen && Nearest.To(Word, ["every"]) is not null) && !BeginsLine(at + 1)) {
-                Slip("an item (input, state, const, tick, pass, fn, ...)", [.. Items, .. Tops]);
+                // An export and an import are near to each other, and what follows says which it is.
+                var exports = source.Slice(tokens[at + 1].Span) is "const" or "struct" or "enum" or "set" or "state" or "fn" or "positional";
+                Slip("an item (input, state, const, tick, pass, fn, ...)", [.. Items.Where(i => i != (exports ? "import" : "export")), .. Tops]);
                 if (StartsTop) {
                     break;
                 }
@@ -470,7 +491,12 @@ public sealed class Parser {
                     Pass();
                     break;
                 default:
+                    // What goes on in the line of an item that ends without a brace was to be a part of it.
+                    var goes = !Lost && at > 0 && !BeginsLine(at) && tokens[at - 1].Kind != TokenKind.CloseBrace;
                     Skip("an item (input, state, const, tick, pass, fn, ...)", [.. Items, .. Tops], () => Items.Contains(Word) || StartsTop);
+                    if (goes) {
+                        lostFrom = Math.Min(lostFrom, tokens[item].Start);
+                    }
                     if (Kind == TokenKind.CloseBrace) {
                         Stray("an item");
                     }
@@ -568,8 +594,11 @@ public sealed class Parser {
     void NameList(string what, bool brackets = false) {
         do {
             var n = Mark();
-            DeclaredName(what, "name");
+            OneName(what, "name");
             Close(n, SyntaxKind.Name);
+            if (Kind == TokenKind.Name && Again(at)) {
+                Drop();
+            }
             if (brackets && Kind == TokenKind.OpenParen && !OnNewLine) {
                 Take();
                 Expect(TokenKind.CloseParen, ")");
@@ -683,6 +712,9 @@ public sealed class Parser {
             }
         }
         Expect(TokenKind.CloseParen, ")");
+        if (Kind == TokenKind.CloseParen && Again(at)) {
+            Drop(sure: true);
+        }
         Close(m, SyntaxKind.Parameters);
     }
 
@@ -1223,6 +1255,9 @@ public sealed class Parser {
         }
         if (Accept(TokenKind.Colon)) {
             Type();
+            if (Kind == TokenKind.Name && Again(at)) {
+                Drop();
+            }
         }
         if (isLet || split || !BeginsLine(at) && Kind is TokenKind.Number or TokenKind.String or TokenKind.Minus or TokenKind.Dot ? Expect(TokenKind.Assign, "=") | true : Accept(TokenKind.Assign)) {
             if (answers) {
@@ -1341,6 +1376,7 @@ public sealed class Parser {
                     }
                     Block();
                     Close(a, SyntaxKind.Arm);
+                    Extra();
                 } else {
                     Stray("a name of the enum, or else");
                 }
@@ -1353,7 +1389,7 @@ public sealed class Parser {
     // ---- expressions
 
     bool StartsExpression => Kind switch {
-        TokenKind.Name => !Reserved.Contains(Word) || Word is "if" or "true" or "false" or "null" or "not" or "old",
+        TokenKind.Name => !Reserved.Contains(Word) && !BeginsItem(at) || Word is "if" or "true" or "false" or "null" or "not" or "old",
         TokenKind.Dot => KindAt(1) == TokenKind.Name,
         TokenKind.Number or TokenKind.String or TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.Minus or TokenKind.Tilde or TokenKind.Ampersand => true,
         _ => false,
@@ -1382,7 +1418,15 @@ public sealed class Parser {
         Close(m, SyntaxKind.Error);
     }
 
+    /// <summary>Passes over a sign before a value that is there twice.</summary>
+    void Twice() {
+        if (Again(at) && !StartsExpression && Kind is not (TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.CloseBrace or TokenKind.OpenBrace)) {
+            Drop();
+        }
+    }
+
     void Expression() {
+        Twice();
         var outermost = expressionStart < 0;
         if (outermost) {
             expressionStart = at;
@@ -1472,7 +1516,7 @@ public sealed class Parser {
             if (doubled) {
                 var word = Kind == TokenKind.Ampersand ? "and" : "or";
                 var both = Span.Between(tokens[at].Span, tokens[at + 1].Span);
-                Tell("S007", both, $"write '{word}', not '{source.Slice(both)}'", new Edit(both, $" {word} ", StandIn: false));
+                Tell("S007", both, $"write '{word}', not '{source.Slice(both)}'", new Edit(both, $" {word} ", Trust: Trust.Fix));
                 Take();
             }
             if (p == Compares) {
@@ -1482,6 +1526,7 @@ public sealed class Parser {
                 compared = true;
             }
             Take();
+            Twice();
             var start = tokens[at].Start;
             var operand = Climb(p + 1);
             right = new Span(Math.Min(start, AfterPrevious), AfterPrevious);
@@ -1596,11 +1641,6 @@ public sealed class Parser {
                 Close(m, SyntaxKind.List);
                 break;
             default:
-                if (Again(at) && Kind is not (TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.CloseBrace or TokenKind.OpenBrace)) {
-                    Drop();
-                    Prefix();
-                    return;
-                }
                 Missing("a value", "0");
                 Close(m, SyntaxKind.Missing);
                 return;

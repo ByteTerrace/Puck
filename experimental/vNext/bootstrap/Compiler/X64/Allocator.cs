@@ -350,8 +350,13 @@ public static class Allocator {
                     }
                 }
                 break;
-            case Code.Arith or Code.Unary or Code.Convert or Code.Packed when op.Defines.Length > 0 && op.Uses.Length > 0 && op.Uses[0].IsRegister:
-                intervals[op.Defines[0]].Copies.Add(op.Uses[0].Register);
+            case Code.Arith or Code.Accumulate or Code.Unary or Code.Convert or Code.Packed:
+                // Each word of a result where that word of the first operand was: two operands of one word have one, and two pairs two.
+                for (var i = 0; i < op.Defines.Length && (i == 0 || op.Uses.Length == 4); i++) {
+                    if (i < op.Uses.Length && op.Uses[i].IsRegister) {
+                        intervals[op.Defines[i]].Copies.Add(op.Uses[i].Register);
+                    }
+                }
                 break;
         }
     }

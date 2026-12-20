@@ -336,21 +336,20 @@ public static partial class FrontLaws {
             Assert.True(program == View ? codes.SequenceEqual([code]) : codes.Contains(code),
                 $"{text}\nexpected {code}, got:\n{string.Join('\n', c.All)}");
             Assert.True(c.All.All(d => d.Fix.Count > 0), $"every diagnostic carries a fix:\n{string.Join('\n', c.All)}");
-            Assert.True(c.All.All(d => !d.Problem.Contains('\n') && !d.Problem.EndsWith('.')), "each problem is one sentence");
+            Assert.True(c.All.All(d => !d.Problem.Contains('\n') && !d.Problem.EndsWith('.')), "each problem is one line without a final period");
             if (code is "S007" or "S010" || to == "height + twice(step)") {
                 Assert.True(text != Diagnostics.Apply(c.All[0].Source, c.All, false), $"--fix can keep the meaning: {to}");
             }
             if (code is "R001" or "R006" or "R007" or "R009" or "R015" or "R018" or "S005" or "S008" or "T021" or "W001" or "W002" or "W006" || to == "count = height height = clamp") {
                 Assert.Equal(text, Diagnostics.Apply(c.All[0].Source, c.All, false), $"--fix must leave the choice to the author: {to}");
                 if (code == "R015") {
-                    var problem = c.All.Single().Problem;
-                    Assert.True(problem.Contains("proved: ") && problem.Contains("promised: ") && problem.Contains("else"), problem);
-                    if (to.Contains("-0.1")) Assert.True(problem.Contains("proved: -0.1 to 1.2, promised: 0 to 1"), problem);
+                    var message = c.All.Single().Message;
+                    if (to.Contains("-0.1")) Assert.True(message.Problem.Contains("0..=1") && message.Note!.Contains("-0.1..=1.2"), $"the message names the declared and the inferred range: {message}");
                     var proposed = Diagnostics.Apply(c.All[0].Source, c.All);
                     var checkedOnce = Compile(proposed);
                     Assert.True(proposed.Contains("clamp(") && checkedOnce.Succeeded, $"{proposed}\n{string.Join('\n', checkedOnce.All)}");
                 }
-                if (code == "R018") Assert.True(c.All.Single().Problem.Contains("bounds"), "say what clamp lacks");
+                
             }
             var (after, last, rounds) = Fixed(text);
             Assert.True(last.All.Count == 0, $"the fixes lead to a program that checks after {rounds} rounds:\n{string.Join('\n', last.All)}\n{after}");

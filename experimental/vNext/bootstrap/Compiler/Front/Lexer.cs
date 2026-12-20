@@ -195,7 +195,7 @@ public static class Lexer {
             i++;
         }
         var meant = c switch { '!' => Between(s, start) ? "!=" : "not ", '\u2212' or '\u2013' => "-", '\u00D7' => "*", '\u201C' or '\u201D' => "\"", _ => "" };
-        diagnostics.Add("L001", source, new Span(start, i), $"'{s[start..i]}' is not part of the language", new Edit(new Span(start, i), meant, StandIn: meant.Length == 0));
+        diagnostics.Add("L001", source, new Span(start, i), $"'{s[start..i]}' is not part of the language", new Edit(new Span(start, i), meant, Trust: meant is "" or "!=" ? Trust.Suggestion : Trust.Fix));
         return TokenKind.Unknown;
     }
 

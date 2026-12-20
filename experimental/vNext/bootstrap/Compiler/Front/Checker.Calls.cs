@@ -86,7 +86,7 @@ public sealed partial class Checker {
             return Bad("N008", callee.Span, $"'{name}' is {(other.What is null ? "a value" : other.What)}, not a function", Replace(s.Span, name));
         }
         var near = Nearest.To(name, functions.Keys.Where(k => !k.Contains('.')).Concat(generics.Keys).Concat(externals.Keys).Concat(BuiltIns.Keys).Concat(Conversions).Concat(module.Declarations.Keys));
-        return Bad("N001", callee.Span, $"no function is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "0") : Replace(callee.Span, near));
+        return Bad("N001", callee.Span, new($"no function is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?")) { Name = name }, near is null ? Stand(s.Span, "0") : Replace(callee.Span, near));
     }
 
     /// <summary><c>.body(me)</c>: a name of an enum with what it holds.</summary>
@@ -180,10 +180,12 @@ public sealed partial class Checker {
         }
         var list = s.Child(SyntaxKind.Arguments)!.Value;
         if (names is not null && args.Count > need && args.All(a => a.Name is not null) && args.FirstOrDefault(a => !names.Contains(a.Name)) is { Name: { } surplus } over) {
-            Error("T033", over.Node.Span, $"'{name}' has no '{surplus}'", Stand(list.Span, $"({string.Join(", ", args.Where(a => a.Node != over.Node).Select(a => a.Node.Text))})"));
+            Error("T033", over.Node.Span, new($"'{name}' has no '{surplus}'") { Name = surplus }, Stand(list.Span, $"({string.Join(", ", args.Where(a => a.Node != over.Node).Select(a => a.Node.Text))})"));
             return false;
         }
-        var kept = args.Take(need).Select(a => a.Node.Text).Concat(Enumerable.Range(args.Count, Math.Max(0, need - args.Count)).Select(i => (names?[i] is { Length: > 0 } label ? $"{label} = " : "") + (names is not null && names[i] is null ? "u32" : types is null ? "0" : Zero(types[i]))));
+        // A named argument keeps its parameter, so what is missing is found by name.
+        var missing = Enumerable.Range(0, need).Where(i => names?[i] is not { Length: > 0 } label ? i >= args.Count : args.All(a => a.Name != label)).TakeLast(Math.Max(0, need - args.Count));
+        var kept = args.Take(need).Select(a => a.Node.Text).Concat(missing.Select(i => (names?[i] is { Length: > 0 } label ? $"{label} = " : "") + (names is not null && names[i] is null ? "u32" : types is null ? "0" : Zero(types[i]))));
         var count = name switch { "clamp" => "one or three", "min" or "max" => "two or more", _ => need.ToString() };
         Error("T018", s.Span, $"'{name}' takes {count} argument{(need == 1 ? "" : "s")}, but this call gives {args.Count}", Stand(list.Span, $"({string.Join(", ", kept)})"));
         return false;
@@ -197,7 +199,7 @@ public sealed partial class Checker {
         var args = ArgumentsOf(s);
         var right = true;
         var each = args.Skip(skip).ToLookup(x => x.Name);
-        if (names is not null && unlike.ContainsKey(callee)) {
+        if (names is not null && unlike.ContainsKey(callee.Split(FunctionSymbol.Float)[0])) {
             return false;  // its two forms differ in them, which is told there
         }
         foreach (var (a, i) in args.Select((a, i) => (a, i - skip))) {
@@ -207,13 +209,13 @@ public sealed partial class Checker {
                 }
             } else if (a.Name is null) {
                 if (each[names[i]].Any()) {
-                    Error("T033", a.Node.Span, $"'{callee}' takes '{names[i]}' here and has it elsewhere; its arguments stand in the order it declares: {string.Join(", ", names)}", new Edit(Span.At(a.Node.Span.Start), $"{names[i]} = ", true));
+                    Error("T033", a.Node.Span, $"'{callee}' takes '{names[i]}' here and has it elsewhere; its arguments stand in the order it declares: {string.Join(", ", names)}", new Edit(Span.At(a.Node.Span.Start), $"{names[i]} = "));
                     right = false;
                     break;
                 }
                 if (Signless(a.Value, names[i]) is { } sign) {
                     naming.Add(a.Value.Span.Start);
-                    Error("T033", a.Node.Span, $"one '=' names this argument of '{callee}': {names[i]} = ...", Stand(sign, " = "));
+                    Error("T033", a.Node.Span, $"one '=' names this argument of '{callee}': {names[i]} = ...", Replace(sign, " = "));
                     right = false;
                     break;
                 }
@@ -227,7 +229,7 @@ public sealed partial class Checker {
                 Edit[] fix = reordered
                     ? Sorted([.. args.Skip(skip)], names.Select(n => each[n].Single()))
                     : [names.Contains(a.Name) ? Stand(a.Node.Token(TokenKind.Name)!.Value.Span, names[i]) : Replace(a.Node.Token(TokenKind.Name)!.Value.Span, names[i])];
-                Error("T033", a.Node.Span, problem, fix);
+                Error("T033", a.Node.Span, new(problem) { Name = names.Contains(a.Name) ? null : a.Name }, fix);
                 right = false;
                 break;
             }
@@ -527,13 +529,13 @@ public sealed partial class Checker {
             return doors.To(owner.Module) is { } asked ? Elsewhere(s, callee, member, asked, owner.Module, host, want) : UnknownValue;
         }
         if (host.Type != Ty.Host) {
-            return host.Type.IsUnknown ? host : Bad("N010", member.Span, $"{host.Type} has no function '{name}'", Replace(s.Span, left.Text));
+            return host.Type.IsUnknown ? host : Bad("N010", member.Span, new($"{host.Type} has no function '{name}'") { Name = name }, Replace(s.Span, left.Text));
         }
         var entries = HostTable.Entries;
         var i = Enumerable.Range(0, entries.Count).FirstOrDefault(k => entries[k].Name == name, -1);
         if (i < 0) {
             var near = Nearest.To(name, entries.Select(x => x.Name)) ?? "log";
-            return Bad("N010", member.Span, $"the host has no entry '{name}'; did you mean '{near}'?", Replace(member.Span, near));
+            return Bad("N010", member.Span, new($"the host has no entry '{name}'; did you mean '{near}'?") { Name = name }, Replace(member.Span, near));
         }
         var signature = Formats.Signature.Parse(entries[i].Signature);
         var takes = signature.Args.Select(TypeOf).ToList();
@@ -604,7 +606,7 @@ public sealed partial class Checker {
     /// <summary>The same arguments in another order: a stand-in where one of them does something, since something else runs first then.</summary>
     Edit[] Sorted(List<Argument> args, IEnumerable<Argument> order) {
         var acts = args.Any(a => Acts(a.Value));
-        return [.. args.Zip(order).Where(p => p.First.Node.Span != p.Second.Node.Span).Select(p => new Edit(p.First.Node.Span, p.Second.Node.Text, acts))];
+        return [.. args.Zip(order).Where(p => p.First.Node.Span != p.Second.Node.Span).Select(p => new Edit(p.First.Node.Span, p.Second.Node.Text, acts ? Trust.Suggestion : Trust.Fix))];
     }
 
     /// <summary>Whether an expression calls a function, advances a stream or updates shared memory.</summary>
@@ -621,8 +623,8 @@ public sealed partial class Checker {
         foreach (var a in args) {
             var i = a.Name is null ? -1 : r.Find(a.Name);
             if (i < 0 || parts[i] is not null) {
-                return Bad("T021", a.Node.Span, a.Name is null ? $"a {r} names its members: {string.Join(", ", r.Members.Select(m => $"{m.Name} = ..."))}"
-                    : i < 0 ? $"{r} has no member '{a.Name}'" : $"'{a.Name}' is given twice", Stand(s.Span, Zero(r)));
+                return Bad("T021", a.Node.Span, new(a.Name is null ? $"a {r} names its members: {string.Join(", ", r.Members.Select(m => $"{m.Name} = ..."))}"
+                    : i < 0 ? $"{r} has no member '{a.Name}'" : $"'{a.Name}' is given twice") { Name = i < 0 ? a.Name : null }, Stand(s.Span, Zero(r)));
             }
             Noted(a.Node.Token(TokenKind.Name)!.Value.Span, r, a.Name, Uses.Writes);
             parts[i] = Unwrapped(() => Coerce(Bind(a.Value, r.Members[i].Type), r.Members[i].Type, a.Value.Span));
@@ -966,7 +968,7 @@ public sealed partial class Checker {
             return null;
         }
         var near = s.Kind == SyntaxKind.Name ? Nearest.To(s.Text, Plains.Keys.Where(k => k != "Host")) : null;
-        Error("N001", s.Span, "memory is read and written by a type's name, such as u32, first", Replace(s.Span, near ?? "u32"));
+        Error("N001", s.Span, new("memory is read and written by a type's name, such as u32, first") { Name = IsNothing(s) ? s.Text : null }, Replace(s.Span, near ?? "u32"));
         return null;
     }
 
@@ -1367,7 +1369,7 @@ public sealed partial class Checker {
             return inside;
         }
         if (part.Kind == SyntaxKind.Select && part.Token(TokenKind.Name) is { } absent && outer.Type is Ty.Record of) {
-            Error("N010", absent.Span, $"{of} has no member '{part.TextOf(absent)}'; it has {string.Join(", ", of.Members.Select(m => m.Name))}", Stand(call.Span, "0"));
+            Error("N010", absent.Span, new($"{of} has no member '{part.TextOf(absent)}'; it has {string.Join(", ", of.Members.Select(m => m.Name))}") { Name = part.TextOf(absent) }, Stand(call.Span, "0"));
             return null;
         }
         if (outer.Type is Ty.Enum { Optional: true }) {
@@ -1409,7 +1411,7 @@ public sealed partial class Checker {
         var i = state.Find(name);
         if (i < 0) {
             var near = Nearest.To(name, state.Members.Select(m => m.Name));
-            Error("N010", member.Span, $"the state of '{owner}' has no field '{name}'; it has {string.Join(", ", state.Members.Select(m => m.Name))}", near is null ? Stand(s.Span, "0") : Replace(member.Span, near));
+            Error("N010", member.Span, new($"the state of '{owner}' has no field '{name}'; it has {string.Join(", ", state.Members.Select(m => m.Name))}") { Name = name }, near is null ? Stand(s.Span, "0") : Replace(member.Span, near));
             return null;
         }
         Noted(member.Span, state, name, Uses.Reads);

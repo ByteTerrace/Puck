@@ -31,6 +31,8 @@ public sealed class Tree(Source source, Token[] tokens) {
     internal readonly Dictionary<int, string> Meant = [];
     /// <summary>Where code stands that cannot be meant as it is written: of what is wrong in one of these only the first is told.</summary>
     internal readonly List<Span> Muddled = [];
+    /// <summary>The tokens that are there twice: a node has them in its text and says nothing of them.</summary>
+    internal readonly HashSet<int> Doubled = [];
     public IReadOnlyList<Token> Tokens => tokens;
     internal Token TokenAt(int i) => tokens[i];
     public Syntax Root => new(this, Nodes.Count - 1);
@@ -99,7 +101,7 @@ public readonly record struct Syntax(Tree Tree, int Id) {
     /// <summary>The <paramref name="nth"/> token of a kind among the direct children.</summary>
     public Token? Token(TokenKind kind, int nth = 0) {
         foreach (var c in ChildIds) {
-            if (c >= 0 && Tree.TokenAt(c).Kind == kind && nth-- == 0) {
+            if (c >= 0 && Tree.TokenAt(c).Kind == kind && !Tree.Doubled.Contains(c) && nth-- == 0) {
                 return Tree.TokenAt(c);
             }
         }
@@ -110,7 +112,7 @@ public readonly record struct Syntax(Tree Tree, int Id) {
     public Token? Operator {
         get {
             foreach (var c in ChildIds) {
-                if (c >= 0) {
+                if (c >= 0 && !Tree.Doubled.Contains(c)) {
                     return Tree.TokenAt(c);
                 }
             }
