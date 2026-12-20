@@ -1,22 +1,22 @@
 namespace Puck.Compiler;
 
-/// <summary>A stretch of one source file, in UTF-16 units.</summary>
+/// <summary>A half-open range of one source file, measured in UTF-16 code units.</summary>
 public readonly record struct Span(int Start, int End) {
     public int Length => End - Start;
     public static Span Between(Span a, Span b) => new(Math.Min(a.Start, b.Start), Math.Max(a.End, b.End));
     public static Span At(int position) => new(position, position);
 }
 
-/// <summary>A source file: its path as the module names it (relative, <c>/</c>-separated) and its text. Two that say the same are the same one.</summary>
+/// <summary>A source file identified by its relative, <c>/</c>-separated path, standard-library flag, and text.</summary>
 public sealed class Source : IEquatable<Source> {
-    /// <summary>The longest source, in characters: every stage's memory follows from it.</summary>
+    /// <summary>The maximum source length in UTF-16 characters; bounds memory usage across compiler stages.</summary>
     public const int MostCharacters = 1 << 20;
 
     readonly int[] lines;
 
     internal static void CheckLength(string path, int length) {
         if (length > MostCharacters) {
-            throw new Formats.Refusal("S009", $"'{path}' exceeds the limit of {MostCharacters} characters per source; split it into modules of their own files");
+            throw new Formats.Refusal("S009", $"Source file `{path}` exceeds the {MostCharacters}-character limit; split it into separate module files");
         }
     }
 
@@ -34,7 +34,7 @@ public sealed class Source : IEquatable<Source> {
     }
 
     public string Path { get; }
-    /// <summary>Whether it is one of the language's own modules (src/std).</summary>
+    /// <summary>Gets whether this file is a standard-library module under <c>src/std</c>.</summary>
     public bool Standard { get; init; }
     public string Text { get; }
     public string Slice(Span s) => Text[s.Start..s.End];
@@ -45,12 +45,12 @@ public sealed class Source : IEquatable<Source> {
     public static bool operator ==(Source? a, Source? b) => a is null ? b is null : a.Equals(b);
     public static bool operator !=(Source? a, Source? b) => !(a == b);
 
-    /// <summary>The position at which a line, counted from 1, starts.</summary>
+    /// <summary>Returns the UTF-16 offset where 1-based <paramref name="line"/> begins.</summary>
     public int StartOf(int line) => lines[line - 1];
-    /// <summary>The text of a line, counted from 1, without its end.</summary>
+    /// <summary>Returns the text of 1-based <paramref name="line"/> without its line ending.</summary>
     public string Line(int line) => Text[lines[line - 1]..(line < lines.Length ? lines[line] - 1 : Text.Length)].TrimEnd('\r');
 
-    /// <summary>The line and column of a position, both from 1.</summary>
+    /// <summary>Returns the 1-based line and column of UTF-16 offset <paramref name="at"/>.</summary>
     public (int Line, int Column) Position(int at) {
         var i = Array.BinarySearch(lines, at);
         var line = i >= 0 ? i : ~i - 1;
@@ -58,56 +58,54 @@ public sealed class Source : IEquatable<Source> {
     }
 }
 
-/// <summary>How far the author of a message vouches for an edit.</summary>
+/// <summary>Specifies how strongly a diagnostic vouches for an edit.</summary>
 public enum Trust {
-    /// <summary>The edit only makes the program check, for example by writing 0 for a value that only the author knows. It is never shown to a person.</summary>
+    /// <summary>Satisfies the checker with an arbitrary value; never displayed to users.</summary>
     Placeholder,
-    /// <summary>The edit is probably what was meant, and changes what the program does.</summary>
+    /// <summary>Likely matches the author's intent, but changes program behavior.</summary>
     Suggestion,
-    /// <summary>The edit keeps the meaning of the program, so <c>--fix</c> applies it.</summary>
+    /// <summary>Preserves program meaning and is applied by <c>--fix</c>.</summary>
     Fix,
 }
 
-/// <summary>Replaces a span with a text.</summary>
+/// <summary>Replaces <paramref name="Span"/> with <paramref name="Text"/> at the given confidence level.</summary>
 public readonly record struct Edit(Span Span, string Text, Trust Trust = Trust.Suggestion);
 
-/// <summary>What a diagnostic says. A string converts to a message that has only a problem.</summary>
-/// <param name="Problem">What is wrong at the span, in one line without a final period.</param>
+/// <summary>Structured text for a diagnostic. A string implicitly converts to a <see cref="Message"/> with only <paramref name="Problem"/>.</summary>
+/// <param name="Problem">Single-line summary of the error at the primary span, without a final period.</param>
 public sealed record Message(string Problem) {
-    /// <summary>The fact or the rule behind the problem, if the first line does not say it.</summary>
+    /// <summary>Evidence, governing rule, or consequence behind the problem.</summary>
     public string? Note { get; init; }
-    /// <summary>What the author can do.</summary>
+    /// <summary>Recommended action or choice for the author.</summary>
     public string? Help { get; init; }
-    /// <summary>The name that cannot be found or is taken. Diagnostics with the same name are one mistake and are reported once.</summary>
+    /// <summary>Missing or duplicate identifier used to group related diagnostics into one report.</summary>
     public string? Name { get; init; }
-    /// <summary>Other places in the same source that explain the problem, each with its label, such as "declared here".</summary>
+    /// <summary>Additional labeled spans in the same source file, such as <c>declared here</c>.</summary>
     public IReadOnlyList<(Span Span, string Label)> Places { get; init; } = [];
-    /// <summary>In a generic function: the type parameter and the types that have the problem. For <c>All</c> of them the message is worded for the first.</summary>
+    /// <summary>In a generic function, names the type parameter and failing types; when <c>All</c> is true, the message uses the first type.</summary>
     public (string Parameter, IReadOnlyList<string> Types, bool All)? For { get; init; }
 
     public static implicit operator Message(string problem) => new(problem);
 }
 
-/// <summary>
-/// One mistake in a source (spec/lang.md): its code, its span, what it says, and the edits that a tool can apply.
-/// </summary>
+/// <summary>Represents a diagnostic in a source file with its code, span, message, and optional edits.</summary>
 public sealed record Diagnostic(string Code, Source Source, Span Span, Message Message, IReadOnlyList<Edit> Fix) {
     public string Problem => Message.Problem;
 
-    /// <summary>The least that any of the edits is trusted.</summary>
+    /// <summary>Gets the lowest <see cref="Compiler.Trust"/> level among <see cref="Fix"/>, or <see cref="Trust.Placeholder"/> if empty.</summary>
     public Trust Trust => Fix.Count == 0 ? Trust.Placeholder : Fix.Min(e => e.Trust);
 
-    /// <summary>The same mistake's other places, each with its own edits.</summary>
+    /// <summary>Gets other occurrences grouped under this diagnostic, each with its own edits.</summary>
     public IReadOnlyList<Diagnostic> Also { get; init; } = [];
-    /// <summary>Whether the diagnostic is information, which does not fail a check.</summary>
+    /// <summary>Gets whether this diagnostic is informational and does not fail a check.</summary>
     public bool Remark { get; init; }
     const int Listed = 8;
 
-    /// <summary>Reports each mistake once: diagnostics about the same name are joined to the first of them.</summary>
+    /// <summary>Groups diagnostics that share <see cref="Message.Name"/> under the first occurrence.</summary>
     public static IEnumerable<Diagnostic> Once(IEnumerable<Diagnostic> all) => all.GroupBy(d => d.Message.Name is { } name ? (d.Code == "N002", name) : (object)d, (_, same) => (Of: same.First(), Others: same.Skip(1).ToList()))
         .Select(g => g.Others.Count == 0 ? g.Of : g.Of with { Also = g.Others });
 
-    /// <summary>The diagnostic as a terminal shows it. The first line has the form that editors recognize, <c>path:line:column: error CODE: problem</c>.</summary>
+    /// <summary>Formats the diagnostic for terminal output, starting with <c>path:line:column: error CODE: problem</c>.</summary>
     public override string ToString() {
         var (line, column) = Source.Position(Span.Start);
         var text = new System.Text.StringBuilder($"{Source.Path}:{line}:{column}: {(Remark ? "info" : "error")} {Code}: {Problem}");
@@ -118,13 +116,13 @@ public sealed record Diagnostic(string Code, Source Source, Span Span, Message M
             Excerpt.Show(text, Source, span);
         }
         if (Message.For is { } of) {
-            text.Append(of.All ? $"\n  note: every type that `{of.Parameter}` can be has this problem; this is `{of.Types[0]}`" : $"\n  note: this happens where `{of.Parameter}` is {string.Join(", ", of.Types.Select(t => $"`{t}`"))}");
+            text.Append(of.All ? $"\n  note: Every type allowed for `{of.Parameter}` has this problem; shown for `{of.Types[0]}`." : $"\n  note: Occurs when `{of.Parameter}` is {string.Join(", ", of.Types.Select(t => $"`{t}`"))}.");
         }
         if (Message.Note is { } note) {
             text.Append($"\n  note: {note}");
         }
         if (Also.Count > 0) {
-            text.Append("\n  note: also at ").AppendJoin(", ", Also.Take(Listed).Select(d => d.Source.Position(d.Span.Start) is var (l, c) && d.Source == Source ? $"{l}:{c}" : $"{d.Source.Path}:{l}:{c}")).Append(Also.Count > Listed ? $" and {Also.Count - Listed} more" : "");
+            text.Append("\n  note: Also at ").AppendJoin(", ", Also.Take(Listed).Select(d => d.Source.Position(d.Span.Start) is var (l, c) && d.Source == Source ? $"{l}:{c}" : $"{d.Source.Path}:{l}:{c}")).Append(Also.Count > Listed ? $" and {Also.Count - Listed} more." : ".");
         }
         if (Message.Help is { } help) {
             text.Append($"\n  help: {help}");
@@ -137,11 +135,11 @@ public sealed record Diagnostic(string Code, Source Source, Span Span, Message M
     }
 }
 
-/// <summary>Lines of a source as a message shows them, with their numbers.</summary>
+/// <summary>Formats numbered source excerpts and edit previews for diagnostics.</summary>
 static class Excerpt {
     const int MostLines = 6, Columns = 120;
 
-    /// <summary>Appends the first line of a span and marks the span under it.</summary>
+    /// <summary>Appends the first line of <paramref name="span"/> with caret markers underneath.</summary>
     public static void Show(System.Text.StringBuilder to, Source source, Span span) {
         var (line, column) = source.Position(span.Start);
         var text = source.Line(line);
@@ -150,7 +148,7 @@ static class Excerpt {
         to.Append($"\n{line,5} | {Cut(text, from)}\n      | {new string(' ', column - 1 - from + (from > 0 ? 1 : 0))}{new string('^', Math.Min(length, Columns))}");
     }
 
-    /// <summary>Appends the lines that the edits change, as they are afterwards.</summary>
+    /// <summary>Appends the lines affected by <paramref name="edits"/> as they appear after applying them.</summary>
     public static void Show(System.Text.StringBuilder to, Source source, IReadOnlyList<Edit> edits) {
         var (first, last) = (source.Position(edits.Min(e => e.Span.Start)).Line, source.Position(edits.Max(e => e.Span.End)).Line);
         if (last - first >= MostLines) {
@@ -171,15 +169,12 @@ static class Excerpt {
         }
     }
 
-    /// <summary>Where the part of a long line begins that shows the column.</summary>
+    /// <summary>Returns the start offset within a long line so <paramref name="column"/> stays visible.</summary>
     static int Start(string line, int column, int length) => line.Length <= Columns || column + length <= Columns ? 0 : Math.Max(0, Math.Min(column - Columns / 3, line.Length - Columns));
     static string Cut(string line, int from) => ((from > 0 ? "…" : "") + (line.Length - from > Columns ? line.Substring(from, Columns) + "…" : line[from..])).Replace('\t', ' ').TrimEnd();
 }
 
-/// <summary>
-/// Collects diagnostics, at most one per code and place, and at most <see cref="Most"/>: each may quote the code it
-/// replaces, and a reader mends the first ones first.
-/// </summary>
+/// <summary>Collects up to <see cref="Most"/> diagnostics, deduplicated by code, source, and start offset.</summary>
 public sealed class Diagnostics {
     public const int Most = 200;
     readonly List<Diagnostic> all = [];
@@ -189,10 +184,10 @@ public sealed class Diagnostics {
     public bool Any => all.Count > 0;
     public bool Full => all.Count == Most;
 
-    /// <summary>Where the old forms of the language go that <c>puckc convert</c> writes anew; null for every other compile, which refuses them.</summary>
+    /// <summary>Collects rewrites for <c>puckc convert</c>; null during normal compiles, which reject deprecated forms.</summary>
     internal Dictionary<(Source Source, Span Of, string Code), Edit[]>? Rewritten { get; init; }
 
-    /// <summary>An old form, whose fix is the new one: refused, or written anew. Either way the code means what it did.</summary>
+    /// <summary>Reports a deprecated form with a meaning-preserving replacement, or records it during <c>puckc convert</c>.</summary>
     internal void Rewrite(string code, Source source, Span span, Message message, params Edit[] fix) {
         if (Rewritten is null) {
             Add(code, source, span, message, [.. fix.Select(e => e with { Trust = Trust.Fix })]);
@@ -201,7 +196,7 @@ public sealed class Diagnostics {
         }
     }
 
-    /// <summary>What is wrong nowhere and is better written in another way that means the same.</summary>
+    /// <summary>Records a non-blocking informational diagnostic with a meaning-preserving replacement.</summary>
     internal void Remark(string code, Source source, Span span, Message message, params Edit[] fix) {
         Rewrite(code, source, span, message, fix);
         if (Rewritten is null && all.Count > 0 && all[^1] is { } last && last.Code == code && last.Span == span) {
@@ -226,18 +221,15 @@ public sealed class Diagnostics {
         }
     }
 
-    /// <summary>Takes back what another says better.</summary>
+    /// <summary>Removes a previously recorded diagnostic when superseded by a better one.</summary>
     public void Retract(string code, Source source, Span span) {
         if (all.RemoveAll(d => d.Code == code && d.Source == source && d.Span == span) > 0) {
             seen.Remove((code, source, span.Start));
         }
     }
 
-    /// <summary>
-    /// Applies the fixes of <paramref name="source"/>'s diagnostics to its text, in order of place; a fix that overlaps
-    /// one already taken waits for the next round. Without <paramref name="standIns"/> only
-    /// meaning-preserving edits apply.
-    /// </summary>
+    /// <summary>Applies non-overlapping diagnostic edits for <paramref name="source"/> in start-offset order.</summary>
+    /// <remarks>Overlapping edits are skipped for a later pass. When <paramref name="standIns"/> is false, only <see cref="Trust.Fix"/> edits apply.</remarks>
     public static string Apply(Source source, IEnumerable<Diagnostic> diagnostics, bool standIns = true) {
         var taken = new List<Edit>();
         foreach (var d in diagnostics.SelectMany(d => d.Also.Prepend(d)).Where(d => d.Source == source && d.Fix.Count > 0 && (standIns || d.Trust == Trust.Fix)).OrderBy(d => d.Span.Start)) {
@@ -253,9 +245,9 @@ public sealed class Diagnostics {
     }
 }
 
-/// <summary>"Did you mean" by edit distance, two letters swapped counting as one slip (Damerau 1964).</summary>
+/// <summary>Suggests the closest identifier using Damerau-Levenshtein distance (Damerau 1964), counting transpositions as one edit.</summary>
 public static class Nearest {
-    /// <summary>What other languages, and this one once, call what has one name here. No slip of a letter leads from one to the other.</summary>
+    /// <summary>Maps common names from other languages to their Puck equivalents when edit distance alone would miss them.</summary>
     static readonly Dictionary<string, string> Habits = new(StringComparer.Ordinal) {
         ["int"] = "i32", ["uint"] = "u32", ["byte"] = "u8", ["float"] = "fixed64", ["fixed"] = "fixed64", ["f32"] = "float32", ["wide"] = "fixed64", ["narrow"] = "fixed32",
         ["vec2"] = "fixed64x2", ["vec3"] = "fixed64x3", ["vec4"] = "fixed64x4", ["f32x2"] = "float32x2", ["f32x3"] = "float32x3", ["f32x4"] = "float32x4",
