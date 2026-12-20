@@ -25,8 +25,14 @@ All multi-byte values are little-endian. Scalars have natural size equal to alig
 | struct | fields in declaration order at `round(previous end, field alignment)`; size `round(end, alignment)` | largest field alignment (1 if empty) |
 | `pool<T, N>` (state only) | §3 | `max(8, a)` |
 | `handle<pool>` (state only) | 8 (`u32 index`, `u32 generation`) | 4 |
+| enum with values (state only) | below | below |
 | enum or set (state only) | its underlying integer type (`u8`..`i64`) | its underlying integer type |
 | `stream` (state only; forbidden inside arrays or pools, `LAY14`) | 16 (`u64 state`, `u64 inc`, `spec/arithmetic.md` §4) | 8 |
+
+An enum with values is one byte, the number of the name, then room for the largest value a name holds, at the largest
+alignment among them. Its size is 1, 2, 4 or 8 bytes, whichever first holds both, and its alignment that size, or more
+where a value asks for more. Past 8 bytes it is a multiple of its alignment, which is at least 8. What the present name
+does not use is zero. So code compares and copies it in whole words.
 
 ## 3. Pools, handles, generations
 
@@ -68,7 +74,8 @@ Each type record begins with `u8 kind` and three zero bytes except for kind 26 (
 - `16` `TxN`, `17` `[T; N]`, `19` `pool<T, N>`: `u32 element`, `u32 N`.
 - `18` struct: `u32 F`, `F` fields `{str key, str name, u32 type, u32 offset, u16 was_count, str was[]}`, `u16 retired_count, str retired[]`.
 - `20` `handle`: `str pool` (field path in this block).
-- `24` enum or set: `u32 element` (type index for `u8`..`i64`), `u32 form` (0 enum, 1 set), then two lists, live first, each `u32 count, {str key, u64 number, u16 was_count, str was[]}[]` (signed values sign-extended). An enum without numbers is over `u8`, and its names count up from 0. Enums retire nothing: only older ones have a second list.
+- `24` enum or set: `u32 element` (type index for `u8`..`i64`), `u32 form` (0 enum, 1 set, 2 enum with values), then two lists, live first, each `u32 count, {str key, u64 number, u16 was_count, str was[]}[]` (signed values sign-extended). An enum without numbers is over `u8`, and its names count up from 0. Enums retire nothing: only older ones have a second list.
+  In form 2 each live entry goes on with `u32 type` of what the name holds, or 0xFFFFFFFF. A type is followed by `u32` 1 where what it holds may be left out, `u32 length` and the bytes that it begins as, with length 0 for zeros. Then come `u16 bare_count, str bare[]`, those of `was` that are meant without what they held (`LAY06` for another). A list without types has form 2 only where an entry has a bare name.
 
 Start with a zero block. Default runs give the sorted maximal stretches of nonzero bytes inside it (`LAY12`).
 An array of more than one element, all alike and not all zero, has its first element's runs, with a count and a stride. Arrays of arrays count as one array. An array inside such an
@@ -106,7 +113,11 @@ by matching each new instance and field to its old key, directly or through `was
 - Widen integers through 128 bits, preserving signedness or going unsigned to wider signed. Sign-extend `fixed32`
   to `fixed64`. Recurse through structs, equal-width vectors, nonshrinking arrays and pools (§3).
 - Between two enums, each name that the old one has or had retired becomes the one that has its key or names it in
-  `was`, whatever the numbers, and two may become one. A name that becomes none is `LAY07`. Between an enum and a
+  `was`, whatever the numbers, and two may become one. A name that becomes none is `LAY07`. What it held goes along by
+  these rules, over what a value of the new name begins as, unless the new name has it in `bare`. Refuse with `LAY08` what
+  would make an old save end otherwise at once than through each edit between: a name that held something and holds
+  nothing under the same key, a held value that goes without a bare name, a name of `was` that is bare in one of the two
+  and not in the other though the name that had it is not bare, and a new value that does not say what it begins as. Between an enum and a
   number nothing is derived (`LAY08`).
 - Between an integer and a set, copy or widen the number. Between two sets also preserve each value by key or alias,
   or retire it. Lost lineage is `LAY07`. Retired numbers stay reserved because live state can hold them. A changed
@@ -115,7 +126,7 @@ by matching each new instance and field to its old key, directly or through `was
 ## 8. Restore
 
 Check every lane against its bounds before use at genesis, restore and migration (`LAY10`). Commands and sampled inputs must also fit, including during replay (`INP14`). A seat must accept the all-zero command. A `bool` is 0 or 1, `fixed64` and `fixed32` exclude `MIN`, `unit64` admits every bit pattern and `snorm16` excludes
-−32768. An enum holds the number of a name that its record has, live or retired, and a set any number. Unused occupancy bits, free slots and padding (including
+−32768. An enum holds the number of a name that its record has, live or retired, and a set any number. Check what the present name holds, and take the rest of the room for padding. Unused occupancy bits, free slots and padding (including
 inside live slots) must be zero. Live streams require odd `inc` and occupied slots require nonzero generation.
 The state word of a live stream may be zero. Only an unseeded default has two zero words.
 

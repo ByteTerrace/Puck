@@ -217,8 +217,9 @@ public sealed class Session {
                     continue;  // the checker says so
                 }
                 if (state.GetValueOrDefault(import) == 1) {
-                    var node = modules[name].All(SyntaxKind.Import).First(i => Checker.NameOf(i, 1) == import);
-                    errors.Add("N013", modules[name].Tree.Source, span, $"'{name}' and '{import}' import each other; move what both use into a third module", new Edit(node.Span, ""));
+                    var node = modules[name].Nodes.First(n => n.Kind is SyntaxKind.Import or SyntaxKind.Input && n.Span.Start <= span.Start && span.End <= n.Span.End);
+                    errors.Add("N013", modules[name].Tree.Source, span, name == import ? $"'{name}' is this module; what is its own it has by name, without asking"
+                        : $"'{name}' and '{import}' {(node.Kind == SyntaxKind.Import ? "import" : "ask")} each other; move what both use into a third module", new Edit(node.Span, ""));
                     flawed.Add(name);
                     flawed.Add(import);
                 } else if (state.GetValueOrDefault(import) == 0) {

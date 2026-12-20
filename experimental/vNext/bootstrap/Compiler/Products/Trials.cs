@@ -21,7 +21,7 @@ static class Edges {
 
     public static bool Makes(Ty t) => t switch {
         Ty.Plain { Type: var p } => p.IsInt || p.IsFixed || p.Kind is Kind.Bool or Kind.Snorm16,
-        Ty.Enum => true,
+        Ty.Enum e => !e.Holds,
         Ty.Record { InPlace: false } r => r.Members.All(m => Makes(m.Type)),
         Ty.Maybe m => m.Of is not Ty.View && Makes(m.Of),
         Ty.View { Writes: false, Count: null, Element: Ty.Plain { Type: { IsVector: false } e } } => e.IsInt || e.IsFixed,
