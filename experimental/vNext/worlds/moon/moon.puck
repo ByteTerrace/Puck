@@ -1,7 +1,7 @@
 module Fall
 import Rates
 
-// Millimetres make lunar gravity exact. The speed halfway through a tick gives its mean.
+// Millimetres with constant 1620 mm/s^2 gravity (27 mm/s per tick at 60 Hz) and midpoint velocity integration.
 state {
   height: fixed64 = 81000
   speed: fixed64 = 0
