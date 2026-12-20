@@ -24,8 +24,7 @@ public sealed record InterfaceConstant(string Name, Ty Type, Seq<UInt128> Values
 /// own: <c>PUCKIFC 08</c>, the module's name and raw flag, every type its exports rest on, each once and after the types it holds, with
 /// the module that declares it; its inputs in order with their layout hashes; its exports in ordinal order; then the types and
 /// the constants it exports, by name. So a struct's layout is in the interface of every module whose exports name it,
-/// whichever declares it, and in no other's. Costs are held as the power of two above them, a sound bound that a small body
-/// edit leaves alone, so such an edit changes no interface hash and rebuilds no importer.
+/// whichever declares it, and in no other's. What a body costs is not in it: an edit to a body changes no interface.
 /// </summary>
 public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layout)> inputs, Seq<InterfaceExport> exports, Seq<Ty> types, Seq<InterfaceConstant> constants, bool raw) {
     static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x08];
