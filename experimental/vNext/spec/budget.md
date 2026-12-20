@@ -34,7 +34,8 @@ estimates [worst-path time](../bootstrap/Compiler/Products/Cost.cs) at
 bindings and use the caller's view length or the loop bound. Charge
 foreign and indirect calls for the call alone. Saturate at `u64.MAX`.
 
-Run `puckc prices` to compare with [the last landing](prices.txt).
+Run `puckc prices` to compare with [the last landing](prices.txt). How far each function is
+from the best known way, and why, stands in [best.txt](best.txt).
 Only the landing updates it with `puckc prices --keep`.
 
 **Frame operations.** Count five per pass (begin, bind, push, draw, end).

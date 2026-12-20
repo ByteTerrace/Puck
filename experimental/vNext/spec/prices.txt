@@ -103,7 +103,7 @@ Primes.nth                   13952364.6
 Rates.step                   10.6
 Rates.step2                  16.9
 Rates.step3                  24.0
-Rates.turn                   16.9
+Rates.turn                   9.7
 Rotations.about              109.7
 Rotations.between            277.7
 Rotations.inverse            1.1
@@ -120,10 +120,10 @@ Sha384.begin                 2.9
 Sha384.finish                378.9 + 301.0 each
 Sha384.hash                  447.4 + 611.0 each
 Sha384.update                402.6 + 299.7 each
-Sorts.by_key                 3461.4 + 2.2 each
-Springs.follow               77.1
-Springs.follow2              88.9
-Springs.follow3              101.1
+Sorts.by_key                 3462.0 + 2.2 each
+Springs.follow               78.3
+Springs.follow2              87.4
+Springs.follow3              100.9
 Texts.follows                5.4 + 0.9 each
 Texts.number                 35.4
 Texts.put                    3.4 + 0.6 each
@@ -134,13 +134,13 @@ Texts.take                   1.4
 Texts.until                  2.0 + 0.3 each
 Texts.word                   2.3
 Texts.written                1.7
-Vectors.cross                4.9
-Vectors.cross3               11.4
+Vectors.cross                4.6
+Vectors.cross3               9.7
 Vectors.distance             24.3
 Vectors.distance3            25.7
 Vectors.dot                  4.9
-Vectors.dot3                 6.6
-Vectors.dot4                 7.4
+Vectors.dot3                 6.3
+Vectors.dot4                 7.1
 Vectors.magnitude            22.6
 Vectors.magnitude3           23.1
 Vectors.mix                  7.7
@@ -180,7 +180,7 @@ Zorder.next3                 13.7
 world cells                  5310.0
 world court                  181.1
 world marks                  6.3
-world moon                   13.7
+world moon                   12.3
 world shoal                  80.9
 world slice                  11.7
-world stroll                 46.0
+world stroll                 46.3
