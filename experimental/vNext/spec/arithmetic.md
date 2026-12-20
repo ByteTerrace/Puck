@@ -91,8 +91,8 @@ broadcasting a scalar operand across lanes; comparisons (`eq` through `ne`) take
 | decimal literal `d` (`-?[0-9]+(\.[0-9]+)?`) → fixed point | `RNE(d × S)` on the exact decimal; out of range is refused (`FIX03`) |
 | fixed point, integer or `snorm16` → `float32` | nearest `float32` to `value` (`max(v / 32767, -1)` for `snorm16`); non-`sim` only, never hashed |
 
-Device axes are quantized to `snorm16` in `[-32767, 32767]` at the tick boundary: `-32768` is never recorded (`INP14`)
-or restored (`LAY10`).
+Device axes are whole numbers in `[-32767, 32767]`. The node makes each a `fixed64` by the rule of `snorm16` at the tick
+boundary. A stored `snorm16` is never `-32768` (`INP14`, `LAY10`).
 
 ### Turns
 

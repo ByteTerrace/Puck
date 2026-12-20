@@ -181,21 +181,23 @@ Linux sends window events, and of up to four evdev pads four axes and buttons `0
 `28de:11ff` are there, only those count. inotify on `/dev/input` tells which come and go.
 
 The node numbers up to four pads. One that comes takes the first free number and keeps it until it leaves. Seats take
-the pads in the plan's order. A `Stick` takes one, its left axes and buttons `0x130..0x13f` (bit `code − 0x130`), and
-its command is left out at rest. A seat `[Stick?; n]` with 1 to 4 places takes n, and a place is `none` while its pad is
-not there. Its command is left out while all are. The plan names that seat's layout as a struct of one field `places`.
-Other events have no seat mapping.
+the pads in the plan's order. A [`Pads.Stick`](../src/std/pads.puck) takes one, its left axes and buttons
+`0x130..0x13f` (bit `code − 0x130`), and its command is left out at rest. A seat `[Pads.Stick?; n]` with 1 to 4 places
+takes n, and a place is `none` while its pad is not there. Its command is left out while all are. The plan names that
+seat's layout as a struct of one field `places`. The node refuses a plan with another record (`NOD03`), but for a world
+that plays a recording. Other events have no seat mapping.
 
 ## Example of the first tick
 
 Take a federation of 32 bytes of `0x01`, no maker, family `slice` and a nonce of 16 zero bytes.
 `WorldId` is `394082cb82369eadc429c5c0e1edd8c80bd83ed6f2529b503934a522d6e58b8a`.
-At tick 1 seat 0 pushes right. With no ports or switch, the 29 bytes of `TickInput` are
+At tick 1 seat 0, a `Pads.Stick`, pushes right. With no ports or switch, the 47 bytes of `TickInput` are
 
 ```text
-01 00 00 00 00 00 00 00 00 00 00 01 00 00 00 06
-00 ff 7f 00 00 00 00 00 00 00 00 00 00
+01 00 00 00 00 00 00 00 00 00 00 01 00 00 00 18
+00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 ```
 
 With epoch 0 and genesis plan `67fc35c1e2d4bdf56532467c27ac78d6318d02deb71764d1bed0744cfdfa5eb7`,
-§3 gives `chain_1 = 3ff203287c8bbb187cb667f7983df5e147c54993c8304c9fef40f12b5060d55d`.
+§3 gives `chain_1 = 35f63900d773c9d486e4b4fe9c0bfeb168fcaba12f6bfce1c4921768326ce1aa`.

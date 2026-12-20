@@ -3,7 +3,7 @@ using Puck.Formats;
 
 namespace Puck.Compiler;
 
-public sealed record SeatSymbol(string Name, Ty Type, Span Span, Span Typed);
+public sealed record SeatSymbol(string Name, Ty Type, Span Span);
 public sealed record PortSymbol(string Name, Ty Type, string World, string Export, Span Span);
 public sealed record ExportSymbol(string Name, Ty Type, string Seat, Span Span);
 /// <summary>An instance: its key, its module, its earlier keys, and what each of the module's inputs is bound to, in input order.</summary>
@@ -76,7 +76,7 @@ public sealed partial class WorldChecker {
         Rate();
         foreach (var s in syntax.All(SyntaxKind.Seat)) {
             if (s.Token(TokenKind.Name, 1) is { } n && Declare(s.TextOf(n), "a seat", n.Span)) {
-                world.Seats.Add(new SeatSymbol(s.TextOf(n), SeatType(s), n.Span, Checker.ResultNode(s)?.Span ?? n.Span));
+                world.Seats.Add(new SeatSymbol(s.TextOf(n), Given(s.TextOf(n), s), n.Span));
             }
         }
         foreach (var p in syntax.All(SyntaxKind.Port)) {
@@ -87,6 +87,9 @@ public sealed partial class WorldChecker {
         }
         foreach (var i in syntax.All(SyntaxKind.Instance)) {
             Instance(i);
+        }
+        if (!diagnostics.Any && idle.Count > 0) {
+            Error("W003", idle[0].Said, $"no instance takes '{idle[0].Name}', so nothing says what it gives; bind it to an input, as in Board(pad = {idle[0].Name})", Stand(idle[0].Said, ""));
         }
         Budget();
     }
@@ -111,69 +114,69 @@ public sealed partial class WorldChecker {
         world.Rate = rate;
     }
 
-    /// <summary>What a seat takes: a stick, or places for several, of which one is none while nobody sits there.</summary>
-    Ty SeatType(Syntax s) {
-        if (Checker.ResultNode(s) is { Kind: SyntaxKind.ArrayType, Nodes: [{ Kind: SyntaxKind.MaybeType, Nodes: [{ Text: "Stick" }] }, var count] } t) {
-            if (int.TryParse(count.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var places) && places is >= 1 and <= Ty.MostPlaces) {
-                return Ty.Places(places);
+    /// <summary>The record that a seat or a port of a world gives: what the first input takes that is bound to it.</summary>
+    Ty? Taken(Syntax of, string source) {
+        foreach (var i in of.All(SyntaxKind.Instance)) {
+            var face = Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1) is { } module ? modules.GetValueOrDefault(module) : null;
+            foreach (var a in i.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument).Where(a => a.Nodes[^1].Text == source) ?? []) {
+                if (face?.Inputs.FirstOrDefault(x => x.Name == Checker.NameOf(a, 0)).Type is { } type and not Ty.Owner) {
+                    return type;
+                }
             }
-            Error("T009", t.Span, $"a seat has 1 to {Ty.MostPlaces} places", Replace(count.Span, $"{Ty.MostPlaces}"));
-            return Ty.Places(Ty.MostPlaces);
         }
-        return Record(s, $"a seat takes a Stick, or has places for several, [Stick?; {Ty.MostPlaces}] at most,");
+        return null;
     }
 
-    /// <summary>The record a port or export carries: v1 knows the stick.</summary>
-    Ty Record(Syntax s, string what = "a port or export carries a Stick,") {
-        if (Checker.ResultNode(s) is { } t && t.Text != "Stick") {
-            Error("T009", t.Span, $"{what} and this declares {t.Text}", Replace(t.Span, "Stick"));
+    Ty Given(string source, Syntax said) {
+        var type = Taken(syntax, source);
+        if (type is null && modules.Values.All(m => m is not null)) {
+            idle.Add((source, said.Span));
         }
-        return Ty.Stick;
+        return type ?? Ty.Unknown;
     }
 
-    /// <summary>The type of an input, from the layout that a module's interface names.</summary>
-    static Ty Asked(Digest layout) => Enumerable.Range(1, Ty.MostPlaces).Select(n => (Ty)Ty.Places(n)).FirstOrDefault(t => t.SeatLayout.Hash == layout) ?? Ty.Stick;
+    /// <summary>The seats and ports that no input takes, so that nothing says what they give.</summary>
+    readonly List<(string Name, Span Said)> idle = [];
 
     void Port(Syntax p) {
         if (p.Token(TokenKind.Name, 1) is not { } n || !Declare(p.TextOf(n), "a port", n.Span)) {
             return;
         }
-        Record(p);
         if (p.Token(TokenKind.Name, 3) is not { } from || p.Token(TokenKind.Name, 4) is not { } export) {
             return;
         }
         var (sender, name) = (p.TextOf(from), p.TextOf(export));
         if (!worlds.TryGetValue(sender, out var other)) {
             var near = Nearest.To(sender, worlds.Keys);
-            Error("N001", from.Span, $"no world is named '{sender}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Replace(p.Span, $"seat {p.TextOf(n)}: Stick") : Replace(from.Span, near));
+            Error("N001", from.Span, $"no world is named '{sender}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Replace(p.Span, $"seat {p.TextOf(n)}") : Replace(from.Span, near));
             return;
         }
         var exports = other.All(SyntaxKind.Export).Select(e => Checker.NameOf(e, 1)).OfType<string>().ToList();
         if (!exports.Contains(name)) {
             var near = Nearest.To(name, exports);
-            Error("N010", export.Span, $"world '{sender}' exports no '{name}'" + (exports.Count == 0 ? "" : $"; it has {string.Join(", ", exports)}"), exports.Count == 0 ? Replace(p.Span, $"seat {p.TextOf(n)}: Stick") : Replace(export.Span, near ?? exports[0]));
+            Error("N010", export.Span, $"world '{sender}' exports no '{name}'" + (exports.Count == 0 ? "" : $"; it has {string.Join(", ", exports)}"), exports.Count == 0 ? Replace(p.Span, $"seat {p.TextOf(n)}") : Replace(export.Span, near ?? exports[0]));
             return;
         }
-        world.Ports.Add(new PortSymbol(p.TextOf(n), Ty.Stick, sender, name, n.Span));
+        var type = Given(p.TextOf(n), p);
+        var sent = Taken(other, other.All(SyntaxKind.Export).First(e => Checker.NameOf(e, 1) == name).Nodes[^1].Text);
+        if (!type.IsUnknown && sent is not null && sent != type) {
+            Error("T009", n.Span, $"'{p.TextOf(n)}' is taken as {type}, and '{sender}.{name}' gives {sent}", Stand(p.Span, $"seat {p.TextOf(n)}"));
+        }
+        world.Ports.Add(new PortSymbol(p.TextOf(n), type, sender, name, n.Span));
     }
 
     void Export(Syntax e) {
         if (e.Token(TokenKind.Name, 1) is not { } n || !Declare(e.TextOf(n), "an export", n.Span)) {
             return;
         }
-        Record(e);
         var value = e.Nodes[^1];
         var seat = value.Text;
         if (world.Seats.All(s => s.Name != seat)) {
             var near = Nearest.To(seat, world.Seats.Select(s => s.Name)) ?? world.Seats.FirstOrDefault()?.Name;
-            Error("W003", value.Span, "a world exports a seat of its own", near is null ? Replace(e.Span, $"seat {(declared.ContainsKey("pad") ? "pad2" : "pad")}: Stick") : Replace(value.Span, near));
+            Error("W003", value.Span, "a world exports a seat of its own", near is null ? Replace(e.Span, $"seat {(declared.ContainsKey("pad") ? "pad2" : "pad")}") : Replace(value.Span, near));
             return;
         }
-        if (world.Seats.First(s => s.Name == seat) is { } own && own.Type != Ty.Stick) {
-            Error("T009", value.Span, $"a world exports one Stick, and '{seat}' is {own.Type}", Stand(e.Span, ""));
-            return;
-        }
-        world.Exports.Add(new ExportSymbol(e.TextOf(n), Ty.Stick, seat, n.Span));
+        world.Exports.Add(new ExportSymbol(e.TextOf(n), world.Seats.First(s => s.Name == seat).Type, seat, n.Span));
     }
 
     void Instance(Syntax i) {
@@ -208,8 +211,9 @@ public sealed partial class WorldChecker {
                     near is null ? Replace(list!.Value.Span, "()") : name is { } wrong ? Replace(wrong.Span, near) : Insert(a.Span.Start, $"{near} = "));
                 continue;
             }
-            if (face.Inputs.First(x => x.Name == a.TextOf(n)).Owner is { Length: > 0 } owner) {
-                if (Owner(i, a.TextOf(n), owner, value) && !bound.TryAdd(a.TextOf(n), value.Text)) {
+            var asked = face.Inputs.First(x => x.Name == a.TextOf(n)).Type;
+            if (asked is Ty.Owner owner) {
+                if (Owner(i, a.TextOf(n), owner.Module, value) && !bound.TryAdd(a.TextOf(n), value.Text)) {
                     Error("T021", a.Span, $"'{a.TextOf(n)}' is given twice", Replace(list!.Value.Span, $"({string.Join(", ", bound.Select(b => $"{b.Key} = {b.Value}"))})"));
                 }
                 continue;
@@ -217,15 +221,16 @@ public sealed partial class WorldChecker {
             if (!sources.Contains(value.Text)) {
                 var near = Nearest.To(value.Text, sources) ?? sources.FirstOrDefault();
                 if (near is null) {
-                    Error("W003", value.Span, $"'{value.Text}' is not a seat or port of this world", Insert(i.Span.Start, $"seat {(Parser.Reserved.Contains(value.Text) || value.Kind != SyntaxKind.Name ? "pad" : value.Text)}: Stick\n  "));
+                    Error("W003", value.Span, $"'{value.Text}' is not a seat or port of this world", Insert(i.Span.Start, $"seat {(Parser.Reserved.Contains(value.Text) || value.Kind != SyntaxKind.Name ? "pad" : value.Text)}\n  "));
                 } else {
                     Error("W003", value.Span, $"'{value.Text}' is not a seat or port of this world", Replace(value.Span, near));
                 }
                 continue;
             }
-            var (asked, seated) = (Asked(face.Inputs.First(x => x.Name == a.TextOf(n)).Layout), world.Seats.FirstOrDefault(s => s.Name == value.Text));
-            if (asked != (seated?.Type ?? Ty.Stick)) {
-                Error("T009", value.Span, $"'{a.TextOf(n)}' of '{module}' is {asked}, and '{value.Text}' is {seated?.Type ?? Ty.Stick}", seated is null ? Stand(i.Span, "") : Replace(seated.Typed, $"{asked}"));
+            var given_ = world.Seats.FirstOrDefault(s => s.Name == value.Text)?.Type ?? world.Ports.First(p => p.Name == value.Text).Type;
+            if (asked != given_ && !given_.IsUnknown) {
+                var fresh = Enumerable.Range(2, 1000).Select(k => value.Text + k).First(k => !declared.ContainsKey(k));
+                Error("T009", value.Span, $"'{a.TextOf(n)}' of '{module}' takes {asked}, and '{value.Text}' gives {given_} to another instance", Insert(i.Span.Start, $"seat {fresh}\n  "), Replace(value.Span, fresh));
                 continue;
             }
             if (!bound.TryAdd(a.TextOf(n), value.Text)) {
@@ -236,10 +241,10 @@ public sealed partial class WorldChecker {
         if (unbound.Count > 0) {
             if (!diagnostics.Any) {
                 var source = sources.FirstOrDefault();
-                string? Asks(string u) => face.Inputs.First(x => x.Name == u).Owner is { Length: > 0 } owner ? world.Instances.FirstOrDefault(x => x.Module == owner)?.Key ?? owner : null;
+                string? Asks(string u) => face.Inputs.First(x => x.Name == u).Type is Ty.Owner { Module: var owner } ? world.Instances.FirstOrDefault(x => x.Module == owner)?.Key ?? owner : null;
                 var text = string.Join(", ", bound.Select(b => $"{b.Key} = {b.Value}").Concat(unbound.Select(u => $"{u} = {Asks(u) ?? source ?? "pad"}")));
                 Error("W005", i.Span, $"input {string.Join(", ", unbound.Select(u => $"'{u}'"))} of '{module}' is bound to nothing; bind it to {(unbound.All(u => Asks(u) is not null) ? "an instance above" : "a seat or port")}",
-                    source is null && unbound.Any(u => Asks(u) is null) ? [Insert(i.Span.Start, $"seat pad: {Asked(face.Inputs.First(x => x.Name == unbound.First(u => Asks(u) is null)).Layout)}\n  "), Replace(list!.Value.Span, $"({text})")] : [Replace(list!.Value.Span, $"({text})")]);
+                    source is null && unbound.Any(u => Asks(u) is null) ? [Insert(i.Span.Start, "seat pad\n  "), Replace(list!.Value.Span, $"({text})")] : [Replace(list!.Value.Span, $"({text})")]);
             }
             return;
         }

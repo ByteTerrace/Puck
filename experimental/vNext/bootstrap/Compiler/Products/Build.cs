@@ -165,8 +165,7 @@ public static class Builder {
                     Enumerable.Repeat((Ty)Ty.Ptr, 1 + symbol.Inputs.Count).ToArray(), Ty.None, Effect.Sim)).ToArray(),
             symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw);
 
-    static Seq<(string, Digest, string)> InputsOf(ModuleSymbol symbol) => symbol.Inputs.Select(i => i.Type is Ty.Owner o ? (i.Name, Digest.Zero, o.Module)
-        : (i.Name, i.Type.SeatLayout.Hash, "")).ToArray();
+    static Seq<(string, Ty)> InputsOf(ModuleSymbol symbol) => symbol.Inputs.Select(i => (i.Name, i.Type.Homed(symbol.Name))).ToArray();
 
     /// <summary>An export's types as importers check them: what it declares, or for a tick the addresses it takes.</summary>
     static (Seq<Ty> Parameters, Ty Result) TypesOf(ModuleSymbol symbol, string export, Function f) =>

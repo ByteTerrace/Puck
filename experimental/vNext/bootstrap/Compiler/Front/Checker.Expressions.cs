@@ -260,7 +260,7 @@ public sealed partial class Checker {
             text = end < 0 ? text : text[..end];
         }
         var whole = hex || !text.Contains('.');
-        var type = want?.Pir is { } w && (w.IsNumeric || w.Kind == Kind.Snorm16) ? w.Element : Default(whole).Pir!;
+        var type = want?.Pir is { } w && w.IsNumeric ? w.Element : Default(whole).Pir!;
         if (hex) {
             var digits = new string([.. text.Skip(2).TakeWhile(char.IsAsciiHexDigit)]);
             text = UInt128.TryParse(digits, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var h) ? h.ToString(CultureInfo.InvariantCulture) : new string('9', 40);
@@ -562,8 +562,7 @@ public sealed partial class Checker {
     /// <summary>A place in memory, as the expression that reads it.</summary>
     Expr Remembered(Ty type, Expr at, Span span) {
         Node(span, "it reads memory");
-        var read = new MemoryRead(type, at);
-        return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed64, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : read;
+        return new MemoryRead(type, at);
     }
 
     static Expr Past(Expr at, long bytes) => bytes == 0 ? at : new Advance(at, Constant(Ty.U64, bytes));
@@ -571,9 +570,7 @@ public sealed partial class Checker {
     Expr ReadPlace(Place p) {
         var range = flow.Of(p);
         var read = new Read(p);
-        // A stick's axis is a snorm16 in the record and a number from -1 to 1 in the language (spec/arithmetic.md §2).
-        return p.Type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed64, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) }
-            : p.Type.Pir is null ? read : read with { Range = range };
+        return p.Type.Pir is null ? read : read with { Range = range };
     }
 
     /// <summary>State and inputs belong to the tick; each other place has its own way to them.</summary>
@@ -732,10 +729,6 @@ public sealed partial class Checker {
             if (r.Find(name) >= 0) {
                 Noted(span, r, name, Uses.Reads);
             }
-            if (r == Ty.Stick && name == "dir") {
-                Expr Both(Expr stick) => new Build(Ty.Vec2, new[] { Member(stick, "x", span, all), Member(stick, "y", span, all) });
-                return from is MemoryRead m ? Once(m.At, at => Both(m with { At = at })) : Once(from, Both);
-            }
             if (from is MemoryRead place) {
                 if (!placements.TryGetValue(r, out var members)) {
                     var (_, _, offsets) = Measure.Struct((StructType)r.InMemory(), LayoutRule.State);
@@ -748,9 +741,6 @@ public sealed partial class Checker {
             var i = r.Find(name);
             if (i < 0) {
                 var names = r.Members.Select(m => m.Name).ToList();
-                if (r == Ty.Stick) {
-                    names.Add("dir");
-                }
                 var near = Nearest.To(name, names);
                 return Bad("N010", span, $"{r.Name} has no member '{name}'; it has {string.Join(", ", names)}",
                     near is not null ? Replace(span, near) : names.Count > 0 ? Stand(span, names[0]) : Stand(all, "0"));
@@ -785,8 +775,7 @@ public sealed partial class Checker {
             return new Literal(type, new[] { l.Lanes[lane] }) { Range = Known(type, l.Lanes[lane]) };
         }
         var pick = new Pick(type, from, leaf, count, lane);
-        if (lane >= 0) return pick with { Range = from.Range };
-        return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed64, ConvertOp.Convert, pick) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : pick;
+        return lane >= 0 ? pick with { Range = from.Range } : pick;
     }
 
     static Range Known(Ty type, UInt128 bits) => type.Scalar is { IsFloat: false } t ? Range.Exactly(Literals.Value(t, bits)) : default;
