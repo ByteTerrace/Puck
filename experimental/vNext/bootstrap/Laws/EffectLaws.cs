@@ -1,11 +1,12 @@
 namespace Puck.Laws;
 
-// What code of each effect holds and calls (spec/pir.md §4, spec/lang.md §5 and §9), asked of every case there is.
+// Exhaustively checks effect inference across 0-to-2-hop call chains (Here, Import, Pure, Interface)
+// invoked from tick, migrate, and shader callers (spec/pir.md §4, spec/lang.md §5 and §9).
 public static class EffectLaws {
     [Flags]
     enum Fact { None = 0, Floats = 1, Node = 2, Wide = 4, Views = 8 }
 
-    // A number from a number, and what it does beside.
+    // Expressions returning an integer, paired with the effects they require.
     static readonly (string Of, Fact Does)[] Does = [
         ("$ & 7", Fact.None), ("if float32($) > 0.5 then 1 else 0", Fact.Floats), ("if float32(3) > 0.5 then $ else 0", Fact.Floats), ("i32(i64($) & 1)", Fact.Wide), ("i32(clmul(3, 5) & 1)", Fact.Wide), ("i32(crc32(3, 5) & 1)", Fact.Wide), ("i32(load(u32, four) & 1)", Fact.Views), ("i32(load(u32, null) & 1)", Fact.Node),
         ("i32(load(u32, stack(16)) & 1)", Fact.Node), ("i32(load(u32x4, null).x & 1)", Fact.Node), ("i32(cpuid(leaf = 0, subleaf = 0).x & 1)", Fact.Node), ("i32(wrap(u32(xcr0())) & 1)", Fact.Node),
@@ -13,7 +14,7 @@ public static class EffectLaws {
         ("if float32($) > 0.5 then i32(load(u32, null) & 1) else 0", Fact.Floats | Fact.Node),
     ];
 
-    // How one function reaches the next: in its module, through an import, or through an interface that says pure or does not.
+    // Call edge kind: same module, imported module, interface marked pure, or unmarked interface.
     enum Hop { Here, Import, Pure, Interface }
 
     static readonly (string Name, string Argument, string Text)[] Callers = [
@@ -21,8 +22,8 @@ public static class EffectLaws {
         ("shader", "i", "pass p: graphics(screen, clear = (0, 0, 0, 1)) {\n  vertex(i: vertex_index) -> position { (corner(i), 0, float32($)) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3\n}"),
     ];
 
-    // Whatever a tick, a migrate or a shader reaches, at once or through functions, modules and interfaces, it is refused for what it may not
-    // do and for nothing else, and the fix offered makes a program that checks.
+    // Verifies that each caller rejects only the effects it forbids and that offered edits produce valid code
+    // unless the failure is an interface effect mismatch (E010).
     public static void Inferred() {
         IEnumerable<Hop[]> chains = [[], .. Enum.GetValues<Hop>().Select(h => new[] { h }), .. Enum.GetValues<Hop>().SelectMany(a => Enum.GetValues<Hop>().Select(b => new[] { a, b }))];
         foreach (var chain in chains) {
@@ -31,13 +32,13 @@ public static class EffectLaws {
                     var (program, reached, outside, wider) = Program(chain, of, does);
                     program += $"state {{ n: i32 = 0 }}\n{text.Replace("$", Reached(chain, of, argument), StringComparison.Ordinal)}\n";
                     var (floats, node) = (reached.HasFlag(Fact.Floats), reached.HasFlag(Fact.Node));
-                    // Its own code is told of both, a call of the worse.
+                    // Direct code reports both violations; an indirect call reports only the stricter one.
                     var want = caller == "shader" ? outside || node || (reached & (Fact.Wide | Fact.Views)) != 0 ? "E003" : ""
                         : floats && node && chain.Length == 0 ? "E001 E002" : node ? "E002" : floats ? "E001" : "";
                     want = wider ? $"E010 {want}".Trim() : want;
                     var c = FrontLaws.Compile(program);
                     Assert.Equal(want, string.Join(' ', c.Diagnostics.Select(d => d.Code).Distinct()), $"{program}\n{string.Join("\n", c.Diagnostics)}");
-                    Assert.True(wider || FrontLaws.Fixed(program).Last.Succeeded, $"the fix makes a program that checks:\n{program}");
+                    Assert.True(wider || FrontLaws.Fixed(program).Last.Succeeded, $"offered fixes did not yield a valid program:\n{program}");
                 }
             }
         }
@@ -50,7 +51,8 @@ public static class EffectLaws {
         return last < 0 ? of.Replace("$", argument, StringComparison.Ordinal) : $"{chain[last] switch { Hop.Here => "", Hop.Import => $"M{last}.", _ => $"I{last}." }}f{last}(a = {argument})";
     }
 
-    // The functions of a chain, from the one that does something to the module that the caller goes in; what the caller reaches by them, and whether an interface says less.
+    // Builds the module chain from the effectful leaf to Main, returning reached effects, whether an interface
+    // boundary was crossed, and whether a pure interface hides forbidden effects.
     static (string Program, Fact Reached, bool Outside, bool Wider) Program(Hop[] chain, string of, Fact does) {
         var (done, imports, module, outside, wider) = ("", "", "", false, false);
         for (var i = 0; i < chain.Length; i++) {

@@ -8,11 +8,11 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// The examples beside the functions of src: each line holds in the interpreter, within a bound on steps, and as machine code.
+// Runs every example block in src/ in both the bounded PIR interpreter and native x86-64 code.
 public static class ExampleLaws {
     const long Most = 10_000_000;
 
-    // An argument with an effect, where the compiler has a use for its value more than once: p counts how often it ran.
+    // Effectful arguments referenced multiple times by lowering; p counts evaluations.
     const string Once = """
         raw module Once
         fn clamped(p: ptr) -> i64 {
@@ -49,20 +49,20 @@ public static class ExampleLaws {
         """;
 
     public static void Hold() {
-        Assert.Equal("F.puck:5 (2 == 3) F.puck:5 (2 == 3)", string.Join(' ', Run([new Source("F.puck", "module F\nfn f(x: u32) -> u32 { return x }\nexample {\n  f(x = 1) == 1\n  f(x = 2) == 3\n}\n")], out _, [])), "a line that does not hold is said by both");
-        Assert.Equal("", string.Join(' ', Run([new Source("Once.puck", Once)], out _, [])), "an argument with an effect is evaluated once");
+        Assert.Equal("F.puck:5 (2 == 3) F.puck:5 (2 == 3)", string.Join(' ', Run([new Source("F.puck", "module F\nfn f(x: u32) -> u32 { return x }\nexample {\n  f(x = 1) == 1\n  f(x = 2) == 3\n}\n")], out _, [])), "failing example must be reported by both interpreter and native code");
+        Assert.Equal("", string.Join(' ', Run([new Source("Once.puck", Once)], out _, [])), "effectful argument must be evaluated once");
         string[] system = [.. Directory.GetFiles(Path.Combine(Paths.Root, "src", "stub"), "*.puck"), $"src/stub/{(OperatingSystem.IsWindows() ? "win" : "linux")}", "src/stub/test-root", "src/std"];
         var count = 0;
         var ran = new HashSet<string>();
         foreach (var sources in new[] { MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu"), MappedModules.Sources(system) }) {
             var wrong = Run(sources, out var some, ran);
-            Assert.Equal("", string.Join(' ', wrong), "examples that do not hold");
+            Assert.Equal("", string.Join(' ', wrong), "one or more example assertions failed");
             count += some;
         }
         Console.WriteLine($"examples: {count} held, each in the interpreter and as machine code");
     }
 
-    // The lines that do not hold, as the interpreter has them and as the machine does.
+    // Returns failing example locations from both the interpreter and native execution.
     static List<string> Run(Source[] sources, out int count, HashSet<string> ran) {
         var c = new Session().Compile(sources, false);
         Assert.True(c.All.Count == 0, string.Join('\n', c.All));
@@ -87,7 +87,7 @@ public static class ExampleLaws {
         return wrong;
     }
 
-    // `path` ends in the line where the example begins, and the report counts from there.
+    // path ends with the example's starting line; report stores the offset relative to it.
     static string Failure(string path, byte[] report) {
         var begins = path.LastIndexOf(':');
         var where = $"{path[..begins]}:{int.Parse(path[(begins + 1)..]) - 1 + BinaryPrimitives.ReadUInt32LittleEndian(report.AsSpan(ExampleReport.Line))}";
@@ -97,8 +97,8 @@ public static class ExampleLaws {
         return $"{where} ({Value(ExampleReport.Left)} == {Value(ExampleReport.Right)})";
     }
 
-    // A raw memory access may trap only on the machine. A separate process leaves the line in the shared report
-    // even when the OS ends the call. Only the example's own code goes across, with no world, host or other imports.
+    // Run native code in a child process so a raw-memory trap leaves the failing line in the mapped report.
+    // Only the example's reachable PIR is passed across, with no world, host, or external imports.
     static string? NativeFailure(Module pir, string name, string path) {
         var directory = Scratch.Fresh("example");
         File.WriteAllText(Path.Combine(directory, "code"), Printer.Print(Inliner.Reached(pir, [name])));
@@ -129,8 +129,8 @@ public static class ExampleLaws {
         if ((left -= count) < 0) Environment.Exit(2);
     }
 
-    // A region executes every instruction it contains once per entry, including its terminator. Nested regions
-    // are charged on entry in turn. This bounds the actual path even if a pointer comparison differs between runs.
+    // Charge every instruction in a region (including its terminator) on region entry, bounding native execution
+    // even if pointer comparisons diverge across runs.
     internal static unsafe int Machine(string name, string directory) {
         var module = Pir.Parser.Parse(File.ReadAllText(Path.Combine(directory, "code")));
         Verifier.Verify(module);

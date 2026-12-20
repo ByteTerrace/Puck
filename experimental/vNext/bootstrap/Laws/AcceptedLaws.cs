@@ -4,15 +4,19 @@ using Puck.Compiler;
 namespace Puck.Laws;
 
 /// <summary>
-/// What a compiler once accepted, every later one accepts. Two thousand small programs from fixed seeds each promise what is true of them, and
-/// seldom what the page proves; spec/accepted.txt has a bit for each that has been accepted. Change nothing in how they are made, or every bit
-/// speaks of another program; where the language is spelled anew, only their text follows.
+/// Checks that no compiler change rejects a program that an earlier compiler accepted.
 /// </summary>
+/// <remarks>
+/// Generator: <see cref="Maker"/> builds 2,000 single-expression <c>i32</c> and <c>fixed64</c> functions from seeds 0..1999,
+/// with declared ranges padded around grid-sampled extrema. Judge: <see cref="Session.Check"/> compared with the bitmask in
+/// <c>spec/accepted.txt</c>. Excludes loops, mutable state, views, vectors, structs, enums, and ranges tighter than the padding.
+/// Keep generation deterministic so each bit keeps referring to the same program; update text only when syntax changes.
+/// </remarks>
 public static class AcceptedLaws {
     const int Programs = 2000, Together = 100;
     static string Board => Path.Combine(Paths.Root, "spec", "accepted.txt");
 
-    /// <summary>Code, and what it gives for what its names hold.</summary>
+    /// <summary>Source text of an expression and its exact reference evaluator over parameter values.</summary>
     sealed record Code(string Text, Func<decimal[], decimal> Of);
 
     sealed class Maker(int seed) {
@@ -43,7 +47,7 @@ public static class AcceptedLaws {
             }
         }
 
-        /// <summary>A function in one line. What it says of its answer is true wherever it was looked at, and a little wider.</summary>
+        /// <summary>Returns a single-expression function whose declared range pads the grid-sampled extrema.</summary>
         public string Function(string name) {
             var whole = rng.Next(4) == 0;
             var names = rng.Next(3) == 0 ? 2 : 1;
@@ -67,18 +71,18 @@ public static class AcceptedLaws {
         }
     }
 
-    /// <summary>Each program, and what is wrong with it.</summary>
+    /// <summary>Generates all <see cref="Programs"/> functions, checks them in batches, and records any refusal message.</summary>
     static (string Text, string? Wrong)[] Asked() {
         var made = Enumerable.Range(0, Programs).Select(n => (Text: new Maker(n).Function($"f{n}"), Wrong: (string?)null)).ToArray();
         Parallel.For(0, Programs / Together, part => {
             var at = part * Together;
             var head = $"module Accepted const few: [i32; 16] = [{string.Join(", ", Enumerable.Range(0, 16))}]\n";
             var found = new Session().Check([new Source("accepted.puck", head + string.Join('\n', made[at..(at + Together)].Select(m => m.Text)) + "\n")]).Diagnostics;
-            Assert.True(found.Count < Diagnostics.Most, "more may be wrong than is told");
+            Assert.True(found.Count < Diagnostics.Most, $"batch hit diagnostic limit ({Diagnostics.Most}); some refusals may be dropped");
             foreach (var d in found) {
                 var line = d.Source.Position(d.Span.Start).Line - 2;
-                // A refusal of another kind is of a program that is no program.
-                Assert.True(line >= 0 && d.Code[0] == 'R', $"{d}\n{(line < 0 ? "" : made[at + line].Text)}");
+                // Any non-range diagnostic means the generator produced invalid source.
+                Assert.True(line >= 0 && d.Code[0] == 'R', $"unexpected non-range diagnostic:\n{d}\n{(line < 0 ? "" : made[at + line].Text)}");
                 made[at + line].Wrong = $"{d.Code} {d.Problem}";
             }
         });
@@ -89,22 +93,22 @@ public static class AcceptedLaws {
         : [.. File.ReadLines(Board).Where(l => !l.StartsWith('#')).SelectMany(l => l).SelectMany(c => Enumerable.Range(0, 4).Select(k => (Convert.ToInt32($"{c}", 16) >> k & 1) != 0))];
 
     public static void Kept() => Compare(false);
-    /// <summary>Writes in what is newly accepted. What was accepted stays.</summary>
+    /// <summary>Records newly accepted programs in <c>spec/accepted.txt</c> while keeping previously accepted bits set.</summary>
     public static void Keep() => Compare(true);
 
     static void Compare(bool keep) {
         var (was, now) = (Read(), Asked());
-        Assert.Equal(Programs, was.Length, "spec/accepted.txt has a bit for each program");
+        Assert.Equal(Programs, was.Length, "spec/accepted.txt bit count does not match Programs");
         var lost = now.Index().Where(p => was[p.Index] && p.Item.Wrong is not null).ToArray();
-        Assert.True(lost.Length == 0, $"{lost.Length} programs that were accepted are refused now: {string.Join('\n', lost.Take(5).Select(p => $"{p.Item.Wrong}\n  {p.Item.Text}"))}");
+        Assert.True(lost.Length == 0, $"{lost.Length} previously accepted programs are now refused:\n{string.Join('\n', lost.Take(5).Select(p => $"{p.Item.Wrong}\n  {p.Item.Text}"))}");
         var found = now.Index().Where(p => !was[p.Index] && p.Item.Wrong is null).ToArray();
         if (found.Length == 0) return;
         if (!keep) {
-            Console.WriteLine($"front/accepted: {found.Length} programs more are accepted; who lands this keeps them with 'dotnet run --project bootstrap/Laws -c Release -- --keep'");
+            Console.WriteLine($"front/accepted: {found.Length} more programs accepted; record them with 'dotnet run --project bootstrap/Laws -c Release -- --keep'");
             return;
         }
         var bits = now.Select((p, k) => was[k] || p.Wrong is null).Chunk(4).Select(c => c.Select((b, k) => b ? 1 << k : 0).Sum().ToString("x")).Chunk(100).Select(l => string.Concat(l));
         File.WriteAllText(Board, $"# Which of the {Programs} programs of bootstrap/Laws/AcceptedLaws.cs have been accepted, four to a digit, the first lowest.\n{string.Join('\n', bits)}\n");
-        Console.WriteLine($"{found.Length} programs more are kept, {was.Count(b => b) + found.Length} of {Programs} in all");
+        Console.WriteLine($"recorded {found.Length} more accepted programs ({was.Count(b => b) + found.Length} of {Programs} total)");
     }
 }
