@@ -79,6 +79,12 @@ public sealed partial class Checker {
     }
 
     static string Carry(Ty type, Ty to, string read) {
+        if (type is Ty.Enum { Optional: true } && !Same(type, to)) {
+            return $"{read} else {Zero(to)}";
+        }
+        if (to is Ty.Enum { Optional: true } kept && !Same(type, to)) {
+            return Carry(type, kept.Some.Of!, read);
+        }
         if (to is Ty.Plain p) {
             if (type.Pir == p.Type) return type.Domain.Within(p.Domain) ? read : p.Clamp(read);
             if (p.Limits is not null) return p.Clamp(Carry(type, p.Bare, read));
@@ -123,13 +129,17 @@ public sealed partial class Checker {
     }
 
     /// <summary>Whether one enum becomes another and a name of either holds something, which a match says and no expression.</summary>
-    static bool Told(Ty from, Ty to) => (from, to) is (Ty.Enum a, Ty.Enum b) && (a.Holds || b.Holds) && !Same(a, b);
+    static bool Told(Ty from, Ty to) => (from, to) is (Ty.Enum a, Ty.Enum b) && a.Optional == b.Optional && (a.Holds || b.Holds) && !Same(a, b);
 
     /// <summary>Keep the new types and their uses together. The author must approve any conversion of live state.</summary>
     internal static Edit SuggestMigration(ModuleSymbol symbol, LayoutDescriptor previous) {
         var after = symbol.Tick?.Syntax ?? symbol.Syntax.Child(SyntaxKind.State)!.Value;
         IEnumerable<string> InPlace(Ty to, Ty from, string target, string read, int depth) {
             if (Same(from, to)) yield break;
+            if ((from, to) is (Ty.Enum { Optional: true } there, Ty.Enum { Optional: true } here)) {
+                yield return $"if let was = {read} {{ {target} = {Carry(there.Some.Of!, here.Some.Of!, "was")} }} else {{ {target} = none }}";
+                yield break;
+            }
             if (Told(from, to)) {
                 // What a name holds is taken out in its arm.
                 var (now, arms) = ((Ty.Enum)to, new List<string>());
@@ -692,6 +702,10 @@ public sealed partial class Checker {
             } else if (place.Type.Pir is { IsVector: true } vec && part.Length == 1 && "xyzw".IndexOf(part[0]) is >= 0 and var lane && lane < vec.Lanes) {
                 place = new Place(v, place.Leaf, 1, lane, ((Ty.Plain)place.Type).Lane);
             } else {
+                if (place.Type is Ty.Enum { Optional: true } kept) {
+                    Error("T032", m.Span, $"this is {kept}, and may be none; take it out first with 'if let', and assign the whole", Stand(new Span(m.Start - 1, m.End), ""));
+                    return null;
+                }
                 var names = place.Type is Ty.Record q ? q.Members.Select(x => x.Name).ToList() : place.Type.Pir is { IsVector: true } w ? [.. "xyzw"[..w.Lanes].Select(c => c.ToString())] : [];
                 Error("N010", m.Span, $"{place.Type} has no member '{part}'" + (names.Count == 0 ? "" : $"; it has {string.Join(", ", names)}"), names.Count == 0 ? Stand(new Span(m.Start - 1, m.End), "") : Replace(m.Span, Nearest.To(part, names) ?? names[0]));
                 return null;
@@ -1084,7 +1098,7 @@ public sealed partial class Checker {
                     return new Leave(maybe.Of is Ty.View ? new Build(maybe, new Expr[] { Constant(Ty.Ptr, 0), Number(ulong.MaxValue) })
                         : new Build(maybe, maybe.Leaves.Select(l => (Expr)new Literal(new Ty.Plain(l), Enumerable.Repeat(UInt128.Zero, l.Lanes).ToArray())).ToArray()));
                 }
-                var answer = node.Kind is SyntaxKind.Invoke or SyntaxKind.Instead ? BindPlace(node, maybe.Of) : null;
+                var answer = node.Kind is SyntaxKind.Invoke or SyntaxKind.Instead || KeptIn(node) is not null ? Opened(BindPlace(node, maybe.Of)) : null;
                 if (answer is { Type: Ty.Maybe } && Same(answer.Type, maybe) && (current.End is null || ending.TryGetValue(answer, out var known) && Passes(known))) {
                     var passes = new Leave(answer);  // what it calls may give none, and then so does this
                     said[passes] = node.Span;

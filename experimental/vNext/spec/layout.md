@@ -74,8 +74,8 @@ Each type record begins with `u8 kind` and three zero bytes except for kind 26 (
 - `16` `TxN`, `17` `[T; N]`, `19` `pool<T, N>`: `u32 element`, `u32 N`.
 - `18` struct: `u32 F`, `F` fields `{str key, str name, u32 type, u32 offset, u16 was_count, str was[]}`, `u16 retired_count, str retired[]`.
 - `20` `handle`: `str pool` (field path in this block).
-- `24` enum or set: `u32 element` (type index for `u8`..`i64`), `u32 form` (0 enum, 1 set, 2 enum with values), then two lists, live first, each `u32 count, {str key, u64 number, u16 was_count, str was[]}[]` (signed values sign-extended). An enum without numbers is over `u8`, and its names count up from 0. Enums retire nothing: only older ones have a second list.
-  In form 2 each live entry goes on with `u32 type` of what the name holds, or 0xFFFFFFFF. A type is followed by `u32` 1 where what it holds may be left out, `u32 length` and the bytes that it begins as, with length 0 for zeros. Then come `u16 bare_count, str bare[]`, those of `was` that are meant without what they held (`LAY06` for another). A list without types has form 2 only where an entry has a bare name.
+- `24` enum or set: `u32 element` (type index for `u8`..`i64`), `u32 form` (0 enum, 1 set, 2 enum with values, 3 `T?`), then two lists, live first, each `u32 count, {str key, u64 number, u16 was_count, str was[]}[]` (signed values sign-extended). An enum without numbers is over `u8`, and its names count up from 0. Enums retire nothing: only older ones have a second list.
+  In form 2 each live entry goes on with `u32 type` of what the name holds, or 0xFFFFFFFF. A type is followed by `u32` 1 where what it holds may be left out, `u32 length` and the bytes that it begins as, with length 0 for zeros. Then come `u16 bare_count, str bare[]`, those of `was` that are meant without what they held (`LAY06` for another). A list without types has form 2 only where an entry has a bare name. Form 3 is written as form 2, with the names `none`, which holds nothing, and `some`, which holds the T.
 
 Start with a zero block. Default runs give the sorted maximal stretches of nonzero bytes inside it (`LAY12`).
 An array of more than one element, all alike and not all zero, has its first element's runs, with a count and a stride, and a run before it ends where it begins. Arrays of arrays count as one array. An array inside such an
@@ -107,11 +107,14 @@ A world's arena holds values and handles only, sized to a multiple of 4096 bytes
 
 Padding, gaps, free slots and unused occupancy bits are zero at tick boundaries. Derive migrations (`plan.md` §6)
 by matching each new instance and field to its old key, directly or through `was`.
-- Copy unchanged values even when moved. Additions keep defaults and seed streams. Record each dropped block or
+- Copy unchanged values even when moved. Additions keep defaults and seed streams. What a save gets for a field that it
+  does not have is the default of the text that it meets first. Record each dropped block or
   field path once in `Derive.Result.Dropped`. Removed fields must retire all keys (`LAY07`) except in `_world`.
 - Carry a range into any containing range. Narrowing requires an authored migration (`LAY08`).
 - Widen integers through 128 bits, preserving signedness or going unsigned to wider signed. Sign-extend `fixed32`
   to `fixed64`. Recurse through structs, equal-width vectors, nonshrinking arrays and pools (§3).
+- A seat whose type changed begins empty, since each tick brings its command.
+- `T` becomes `T?` as a value that is there, over what a value of it begins as. The other way is authored (`LAY08`).
 - Between two enums, each name that the old one has or had retired becomes the one that has its key or names it in
   `was`, whatever the numbers, and two may become one. A name that becomes none is `LAY07`. What it held goes along by
   these rules, over what a value of the new name begins as, unless the new name has it in `bare`. Refuse with `LAY08` what

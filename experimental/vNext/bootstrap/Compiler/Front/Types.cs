@@ -102,6 +102,10 @@ public abstract record Ty {
     public sealed record Enum(string Name, PType Whole, bool Set, Seq<Value> Values, Seq<Value> Retired, string? Home) : Ty {
         /// <summary>Whether its source gives the numbers, because something outside has them: only then do they turn into names and back.</summary>
         public bool Numbered { get; init; }
+        /// <summary>Whether it is <c>T?</c> where that is kept: <c>none</c>, or a T under a name that nobody writes.</summary>
+        public bool Optional { get; init; }
+        public static Enum Perhaps(Ty of) => new("?", PType.Of(Kind.U8), false, new Value[] { new("none", 0, Seq<string>.Empty), new("some", 1, Seq<string>.Empty) { Of = of, Start = of.Starts.ToArray(), Begins = of.Begins } }, Seq<Value>.Empty, null) { Optional = true };
+        public Value Some => Values[1];
         /// <summary>Whether a name of it holds something. Then a value of it is words: its number in the first byte, and what it holds behind it.</summary>
         public bool Holds => Values.Any(v => v.Of is not null);
         static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Enum, int[]> Measured = [];
@@ -117,7 +121,7 @@ public abstract record Ty {
             }
             return [.. bytes.Chunk(Math.Min(8, bytes.Length)).Select(c => c.Reverse().Aggregate(UInt128.Zero, (n, b) => n << 8 | b))];
         }
-        public override string ToString() => Spell(Home, Name);
+        public override string ToString() => Optional ? $"{Some.Of}?" : Spell(Home, Name);
         public Value? Find(string name) => Values.FirstOrDefault(v => v.Name == name);
         public Value? Successor(string key) => Values.FirstOrDefault(v => v.Name == key || v.Was.Contains(key));
         public Ty Number => new Plain(Whole);
@@ -147,6 +151,7 @@ public abstract record Ty {
     /// <summary>The type as other modules see it: what this module declares has its name for a home.</summary>
     public Ty Homed(string module) => this switch {
         Record { Home: "" } r => r with { Home = module, Members = r.Members.Select(m => m with { Type = m.Type.Homed(module) }).ToArray() },
+        Enum { Optional: true } e => Enum.Perhaps(e.Some.Of!.Homed(module)),
         Enum { Home: "" } e => e with { Home = module, Values = e.Values.Select(v => v with { Of = v.Of?.Homed(module) }).ToArray() },
         Array a => a with { Element = a.Element.Homed(module) },
         Table t => t with { Element = t.Element.Homed(module) },
@@ -162,6 +167,15 @@ public abstract record Ty {
     public static readonly Record Stick = new("Stick", [
         ("x", new Plain(PType.Of(Kind.Snorm16))), ("y", new Plain(PType.Of(Kind.Snorm16))), ("buttons", new Plain(PType.Of(Kind.U16))),
     ]);
+
+    /// <summary>The most places that a seat has: the pads that a node knows (spec/input.md §7).</summary>
+    public const int MostPlaces = 4;
+    /// <summary>A seat with places, <c>[Stick?; 4]</c>: one is none while nobody sits there.</summary>
+    public static Array Places(int count) => new(Enum.Perhaps(Stick), count);
+    /// <summary>Whether a device can fill it: a stick, or places for several.</summary>
+    public bool IsSeat => this == Stick || this is Array { Count: >= 1 and <= MostPlaces } a && a == Places(a.Count);
+    /// <summary>The layout of a seat's command, which names it in a plan. What is no struct lies alone in one.</summary>
+    public LayoutDescriptor SeatLayout => new(LayoutRule.State, ToLayout() as StructType ?? new StructType(new Field("places", ToLayout())));
 
     /// <summary>What one step of a long sum gives, and of a long difference (spec/lang.md §4): the word, and whether it carries on.</summary>
     public static readonly Record AddCarry = new("AddCarry", [("sum", U64), ("carry", Bool)]);
@@ -189,7 +203,7 @@ public abstract record Ty {
     };
 
     /// <summary>Whether a value of it may be left out, since each part says what it begins as.</summary>
-    public bool Begins => this is Plain { Limits: not null } ? CanStart : this is Record r && r.Members.All(m => m.Start is not null || m.Type.Begins);
+    public bool Begins => this is Plain { Limits: not null } ? CanStart : this is Enum { Optional: true } || this is Record r && r.Members.All(m => m.Start is not null || m.Type.Begins);
     /// <summary>Whether it begins as anything but zeros.</summary>
     public bool BeginsApart => this is Record r ? r.Members.Any(m => m.Start is { } s ? s.Any(l => l.Any(x => x != 0)) : m.Type.BeginsApart) : this is Array a && a.Element.BeginsApart;
     /// <summary>What a value of it begins as, leaf by leaf: what its members say, and zero where nothing does.</summary>
@@ -228,7 +242,7 @@ public abstract record Ty {
         _ when this == Stream => new StreamType(),
         Plain { Limits: { } b } p => p.Type.IsVector ? new VecType(p.Type.Kind, p.Type.Lanes, b) : new ScalarType(p.Type.Kind, b),
         Plain p => Verifier.ToLayout(p.Type),
-        Enum e => new EnumType(e.Whole.Kind, e.Set, Laid(e.Values), Laid(e.Retired)),
+        Enum e => new EnumType(e.Whole.Kind, e.Set, Laid(e.Values), Laid(e.Retired)) { Optional = e.Optional },
         Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Name, m.Type.ToLayout(), m.Was)).ToArray(), r.Retired),
         Array a => new ArrayType(a.Element.ToLayout(), a.Count),
         _ => throw new InvalidOperationException($"{this} has no layout"),
@@ -253,6 +267,7 @@ public abstract record Ty {
         ArrayType a => new Array(FromLayout(a.Element), a.Count),
         ScalarType s => new Plain(PType.Of(s.Kind), s.Limits),
         VecType v => new Plain(PType.Vec(v.Element, v.Count), v.Limits),
+        EnumType { Optional: true } e => Enum.Perhaps(FromLayout(e.Values[1].Of!)),
         EnumType e => new Enum("old", PType.Of(e.Whole), e.Set, Named(e.Values), Named(e.Retired), null) { Numbered = !e.Holds },
         StructType st => new Record("old", st.Fields.Select(f => (f.Key, FromLayout(f.Type))).ToArray()),
         _ => Unknown,
