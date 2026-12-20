@@ -17,7 +17,6 @@ function puckc { dotnet bootstrap/Compiler/bin/Release/net11.0/puckc.dll @args }
 
 In a Linux shell use `puckc() { dotnet bootstrap/Compiler/bin/Release/net11.0/puckc.dll "$@"; }`.
 Make a folder called `out/ferry` here. Keep it separate from the other worlds.
-The name `slice` belongs to this copy of the world.
 
 ## Give the ferry a position
 
@@ -34,7 +33,7 @@ tick {
   x = clamp(x + helm.x * stride, -0.75, 0.75)
 }
 
-world slice {
+world ferry {
   rate 60
   seat pad: Stick
   Ferry(helm = pad)
@@ -103,7 +102,7 @@ before adding one.
 
 ## Draw the ferry
 
-Insert this before `world slice` and run the same check and compose commands.
+Insert this before `world ferry` and run the same check and compose commands.
 
 ```puck
 pass paint: graphics(screen, clear = (0.02, 0.12, 0.25, 1)) {
@@ -162,10 +161,26 @@ the rule and its caller.
 
 ## Change speed during a crossing
 
-Start `puckc serve out/ferry --out out/crossing`. Change `stride` from
-`0.125` to `0.25` and save. The watcher prepares a new plan.
-A rejected edit leaves the last good plan in place. Stop watching with Ctrl+C.
+Run `puckc run out/ferry`. Nudge the stick to the right and release it.
+Leave the window open. Change `stride` from `0.125` to `0.25` and save.
+At the next tick after the new plan is ready, the same push moves the ferry
+twice as far. Try the misspelling `Helm` again. The terminal shows the
+mistake and the ferry keeps moving under the last good rule. Put `helm` back.
 
-When a running world takes the edit, the next full push moves twice as far.
-The ferry keeps its position. A starting value only applies when the field
-first appears. See [migration](lang.md#2-migration) for converting saved values.
+Close the window to save and stop. Run the same command to pick up where
+you left off. Puck keeps the save under `out/run/ferry`, named for the
+world. Add `--fresh` to start again. Changing a starting value only affects
+a new field or a fresh start. See [migration](lang.md#2-migration) for
+converting saved values.
+
+### Without a screen or controller
+
+Set `stride` back to `0.125`. The stick rests at zero without a controller,
+so change `by = helm.x * stride` to `by = stride` to cross on your own.
+
+1. Run `puckc run out/ferry --fresh --ticks 2`. Two steps from zero give
+   `Ferry.x = 0.25`.
+2. Change `stride` to `0.25` and save. Run `puckc run out/ferry --ticks 2`.
+   Two more steps take you to the bank at `Ferry.x = 0.75`.
+
+Restore `by = helm.x * stride` to steer again.
