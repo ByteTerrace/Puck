@@ -361,16 +361,16 @@ public sealed class Session(Shelf? shelf = null) {
 
         // Examples that were right, and held where they are tried, are so while the module, their text and all that they ask are the same.
         ModuleProduct Shown(ModuleProduct p) {
-            var wrong = new Diagnostics();
-            var right = Builder.Key(p.BuildKey, Builder.Source(syntax, name, true), []);
+            p = p with { Examples = null, Held = null, ExamplesAsked = [], Aside = Spent() };
             if (syntax.Child(SyntaxKind.Example) is null) {
-                return p with { Aside = Spent() };
+                return p;
             }
+            var (wrong, right) = (new Diagnostics(), Builder.Key(p.BuildKey, Builder.Source(syntax, name, true), []));
             if (shelf?.Take("right", right) is { } kept && Right(kept) is { } asked) {
-                return p with { Examples = null, Held = null, ExamplesAsked = asked, Aside = Spent() };
+                return p with { ExamplesAsked = asked };
             }
             var examples = Examples(wrong, p.Answers);
-            p = p with { Examples = examples, Held = null, ExamplesAsked = examples!.Asked, Aside = [.. Spent(), .. wrong.All] };
+            p = p with { Examples = examples, ExamplesAsked = examples!.Asked, Aside = [.. p.Aside, .. wrong.All] };
             if (wrong.Any || shelf is null) {
                 return p;
             }
