@@ -4,22 +4,20 @@ using Puck.Pir;
 
 namespace Puck.Compiler;
 
-/// <summary>
-/// The one key (spec/plan.md §1). A function is the hash of its PIR, where each function and table that it uses stands by its own hash and not by
-/// its name: Unison's way. What is made of some functions has their hashes as its key, so it is made again when one of them changed, however far
-/// below, and not when anything else did. The hash is taken before a body is put anywhere, no function calls itself (<c>E004</c>) and no imports go
-/// round (<c>N013</c>), so each callee has its hash first.
-/// </summary>
+/// <summary>Computes content-addressed function hashes over PIR (<c>spec/plan.md §1</c>).</summary>
+/// <remarks>
+/// Each referenced function and table is represented by its own hash rather than its name (Unison's approach), so
+/// dependents rebuild when any transitive callee changes. Because recursion (<c>E004</c>) and import cycles (<c>N013</c>)
+/// are forbidden, every callee is hashed before its callers.
+/// </remarks>
 public static class Bodies {
     internal static Digest Hash(string text) => Digest.Of(Encoding.UTF8.GetBytes(text));
 
     static IEnumerable<string> Uses(Function f) =>
         Rewrite.All(f.Body).Select(i => i switch { Call c => c.Callee, Lookup l => l.Table, AddressOf a => a.Symbol, _ => null }).OfType<string>().Distinct();
 
-    /// <summary>
-    /// The hash of every function of a module. <paramref name="elsewhere"/> has those of the functions it imports; where it has none, the import
-    /// stands by its name and signature.
-    /// </summary>
+    /// <summary>Computes the content digest of every function in <paramref name="m"/>.</summary>
+    /// <param name="elsewhere">Returns the digest of an imported function, or null to fall back to its name and signature.</param>
     public static Dictionary<string, Digest> Of(Module m, Func<External, Digest?> elsewhere) {
         var bodies = new Dictionary<string, Digest>(StringComparer.Ordinal);
         var functions = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
@@ -35,7 +33,7 @@ public static class Bodies {
             if (bodies.TryGetValue(f.Name, out var known)) {
                 return known;
             }
-            // Its own name is in it, for a loop that its bound ends says it (spec/pir.md §3.1).
+            // Include the module name because loop-bound fault messages embed it (spec/pir.md §3.1).
             var text = new StringBuilder(m.Name).Append('\n').Append(Printer.Print(bare with {
                 Functions = new[] { f }, PushBlocks = m.PushBlocks.Where(p => p.Name == f.Push).ToArray(),
             }));
@@ -50,10 +48,7 @@ public static class Bodies {
         return bodies;
     }
 
-    /// <summary>
-    /// What the roots reach, in the order in which they come to it. What is made of it then depends on their hashes alone, and not on where a
-    /// function stands in its source.
-    /// </summary>
+    /// <summary>Returns a module containing only items reachable from <paramref name="roots"/>, ordered by first reach so output does not depend on source order.</summary>
     public static Module Ordered(Module m, IEnumerable<string> roots) {
         var places = new Dictionary<string, int>(StringComparer.Ordinal);
         var functions = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
@@ -72,7 +67,7 @@ public static class Bodies {
         };
     }
 
-    /// <summary>What the roots reach, with the functions of others that they come to as far as <paramref name="find"/> has their modules; with <paramref name="stages"/> a shader's too.</summary>
+    /// <summary>Links items reachable from <paramref name="roots"/> together with imported modules returned by <paramref name="find"/>; includes shader stages when <paramref name="stages"/> is true.</summary>
     public static Module Linked(Module m, IReadOnlyList<string> roots, Func<string, Module?> find, bool stages = false) {
         m = Ordered(m, roots);
         var others = new Dictionary<string, Module>(StringComparer.Ordinal);

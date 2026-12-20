@@ -4,40 +4,46 @@ using Puck.Executables;
 
 namespace Puck.Compiler;
 
-/// <summary>The command line: <c>puckc run | check | convert | format | ask | rename | change | move | reference | build | compose | serve | link</c>.</summary>
+/// <summary>Command-line entry point for <c>puckc</c>.</summary>
 public static class Program {
     const string Usage = """
-        puckc run <path>... [--fresh] [--ticks n] play one world, watching edits, or print its state after n headless ticks. --fresh begins anew, and with
-                  [--dice d] [--frames]           the dice that run said it begins the same world again. It speaks of the frames where they come badly, and with
-                                                  --frames of every 300
-        puckc check <path>... [--fix] [--json]    check the sources, run examples and try each every. --fix applies only edits that preserve meaning
-        puckc convert <path>...                   write each old form of the language in the sources as it is now
-        puckc format <path>... [--check]          write the sources in their one form, or name those that are not in it
+        puckc run <path>... [--fresh] [--ticks n] [--dice d] [--frames]
+                                                  Play one world watching edits (writes to <dir>/run/<world>), or run n
+                                                  headless ticks and print final state. --fresh starts a new world; --dice
+                                                  replays a seed reported by run. Prints frame summaries when degraded, or
+                                                  every 300 frames with --frames.
+        puckc check <path>... [--fix] [--json]    Check sources, run examples, and test every properties. --fix applies
+                                                  meaning-preserving edits in place; --json emits JSON Lines.
+        puckc convert <path>...                   Rewrite deprecated syntax in place.
+        puckc format <path>... [--check]          Format .puck files in place, or list unformatted files with --check
+                                                  without changing them.
         puckc ask <name> [<path>... [--and <path>...]...]
-                                                  say what a name is, what is said of it, what it calls and what uses it, by line: Bytes.copy, copy, a type, a
-                                                  field, a module; over all of src and worlds where no path is given
-        puckc prices [--keep]                     say what each function of std and each world's tick takes on the Steam Deck, and what became
-                                                  dearer or cheaper than on the board in spec/prices.txt, which --keep replaces
+                                                  Describe a symbol, its doc comment, calls, and references (reads src and
+                                                  worlds when no paths are given; modifies no files).
+        puckc prices [--keep]                     Report estimated worst-case times on Steam Deck compared with
+                                                  spec/prices.txt. --keep replaces spec/prices.txt.
         puckc rename <name> <new> [<path>... [--and <path>...]...]
-                                                  give a module, a function, a type, a field, a constant or a parameter (Bytes.copy.count) another name, or a
-                                                  local (File.puck:12:7), wherever it stands; nothing is written where the machine code would change
+                                                  Rename a module, declaration, parameter (Bytes.copy.count), or local
+                                                  (File.puck:12:7) in place. Writes nothing if machine code would change.
         puckc change <function> <parameters> [<path>... [--and <path>...]...]
-                                                  give a function these parameters, "(to: &[u8], count: u64 = 4)", and its calls with it: a new one its value, one
-                                                  that is not there goes
+                                                  Change a function's parameters (for example "(to: &[u8], count: u64 = 4)")
+                                                  and update call sites in place. New parameters require values; omitted
+                                                  parameters are removed.
         puckc move <Module.name>... <Module> [<path>... [--and <path>...]...]
-                                                  take an item to another module with its words, its examples and what only it uses, and follow its uses
+                                                  Move declarations, doc comments, examples, and exclusive helpers to
+                                                  another module and update imports and references in place.
         puckc reference <path>... [--and <path>...]... [--out <dir>] [--all]
-                                                  write a page for each module of these programs: what it exports, what is said of it and what uses it;
-                                                  with --all the file and line of each use
-        puckc build <path>... [--out <dir>]       compile the modules to images, interfaces and shaders, by hash
-        puckc compose <path>... [--out <dir>]     build, then plan each world; a plan already in <dir> is migrated from
-        puckc serve <path>... [--out <dir>]       stay, watch the sources, and compose on every save
-        puckc link <path>... --platform <p>       link the module with an entry, and what it imports, into a program for
-                     [--out <file>]               windows or linux
-                     [--subsystem gui|console]    a windows program's kind; console unless given
-                     [--product <name> --company <name> --version <a.b.c.d> [--version-text <text>] [--description <text>]]
-                                                  a windows program's manifest and version; none unless given
-        A path is a .puck file or a directory of them; <dir> is 'out' unless given.
+                                                  Write Markdown reference pages into <dir>. --all includes file and line
+                                                  for every reference.
+        puckc build <path>... [--out <dir>]       Compile modules to <dir>/o/ (images, interfaces, layouts, and shaders).
+        puckc compose <path>... [--out <dir>]     Build modules and compose world/node plans into <dir>/o/ and <dir>/w/,
+                                                  migrating from existing plans in <dir>.
+        puckc serve <path>... [--out <dir>]       Watch sources and recompose into <dir> on every save.
+        puckc link <path>... --platform <p> [--out <file>] [--subsystem gui|console]
+                   [--product <name> --company <name> --version <a.b.c.d> [--version-text <text>] [--description <text>]]
+                                                  Link an entry module and its imports into a Windows or Linux executable.
+                                                  --subsystem and identity flags apply only to --platform windows.
+        A path is a .puck file or a directory of them; <dir> defaults to 'out'.
         """;
 
     public static int Main(string[] args) {
@@ -53,14 +59,14 @@ public static class Program {
                 case "--frames" when args[0] == "run": frames = true; break;
                 case "--dice" when args[0] == "run":
                     if (++i >= args.Length || args[i].Length is 0 or > 32 || !args[i].All(char.IsAsciiHexDigit)) {
-                        Console.Error.WriteLine("puckc: --dice needs 1 to 32 digits of 0-9 and a-f, as run says them");
+                        Console.Error.WriteLine("puckc: --dice requires 1 to 32 hexadecimal digits (0-9, a-f)");
                         return 2;
                     }
                     dice = args[i].ToLowerInvariant();
                     break;
                 case "--ticks" when args[0] == "run":
                     if (++i >= args.Length || !ulong.TryParse(args[i], out ticks) || ticks == 0) {
-                        Console.Error.WriteLine("puckc: --ticks needs a positive whole number");
+                        Console.Error.WriteLine("puckc: --ticks requires a positive integer");
                         return 2;
                     }
                     break;
@@ -75,7 +81,7 @@ public static class Program {
                 case "--keep" when args[0] == "prices": fix = true; break;
                 case "--json" when args[0] == "check": json = true; break;
                 case var option when option.StartsWith("--", StringComparison.Ordinal):
-                    Console.Error.WriteLine($"puckc: '{option}' is not an option of {args[0]}\n{Usage}");
+                    Console.Error.WriteLine($"puckc: unknown option '{option}' for '{args[0]}'\n{Usage}");
                     return 2;
                 default: paths.Add(args[i]); break;
             }
@@ -87,22 +93,22 @@ public static class Program {
             paths = [.. programs[0]];
         }
         if (args is ["prices", ..] && paths.Count == 0) {
-            return Programs.Home() is { } at ? Report(Prices.Say(at, fix, Console.WriteLine), false) : throw new IOException("run from the vNext checkout, whose functions these are");
+            return Programs.Home() is { } at ? Report(Prices.Say(at, fix, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
         }
         if (args.Length == 0 || args[0] is not ("run" or "ask" or "rename" or "change" or "move" or "check" or "convert" or "format" or "reference" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
             Console.Error.WriteLine(Usage);
             return 2;
         }
         if (subsystem != "" && (platform != "windows" || subsystem is not ("gui" or "console"))) {
-            Console.Error.WriteLine(platform != "windows" ? $"puckc: --subsystem is for --platform windows; a {platform} program has none, so leave it out" : $"puckc: --subsystem is gui or console, not '{subsystem}'");
+            Console.Error.WriteLine(platform != "windows" ? $"puckc: --subsystem applies only to --platform windows (not {platform})" : $"puckc: --subsystem must be 'gui' or 'console', not '{subsystem}'");
             return 2;
         }
         if (identity.Count > 0 && (platform != "windows" || !(identity.ContainsKey("--product") && identity.ContainsKey("--company") && identity.ContainsKey("--version")))) {
-            Console.Error.WriteLine(platform != "windows" ? $"puckc: {identity.Keys.First()} is for --platform windows; a {platform} program carries no version, so leave it out" : "puckc: a program's identity is --product, --company and --version together; give all three");
+            Console.Error.WriteLine(platform != "windows" ? $"puckc: {identity.Keys.First()} applies only to --platform windows (not {platform})" : "puckc: --product, --company, and --version must be specified together");
             return 2;
         }
         if (programs.SelectMany(p => p).FirstOrDefault(p => !File.Exists(p) && !Directory.Exists(p)) is { } missing) {
-            Console.Error.WriteLine($"puckc: there is no '{missing}'");
+            Console.Error.WriteLine($"puckc: path not found: '{missing}'");
             return 2;
         }
         if (args[0] != "format") Ahead.Start();
@@ -151,7 +157,7 @@ public static class Program {
                 wrong.AddRange(d.All);
                 if (!d.Any && Formatter.Format(tree) is var now && now != s.Text) {
                     other = true;
-                    Console.WriteLine($"{(fix ? "formatted" : "not in its form:")} {s.Path}");
+                    Console.WriteLine($"{(fix ? "formatted" : "needs formatting:")} {s.Path}");
                     if (fix) {
                         File.WriteAllText(Path.Combine(root, s.Path), now, new UTF8Encoding(false));
                     }
@@ -178,7 +184,7 @@ public static class Program {
         }
         Files.Write(output, result);
         foreach (var m in result.Modules.Values) {
-            Console.WriteLine($"module {m.Name} {(m.Code is null ? "no image (it imports from the OS, so it links into a program)" : $"image {m.Image}")} interface {m.Interface.Hash} build {m.BuildKey}");
+            Console.WriteLine($"module {m.Name} {(m.Code is null ? "no image (imports OS libraries; link as an executable)" : $"image {m.Image}")} interface {m.Interface.Hash} build {m.BuildKey}");
         }
         foreach (var w in result.Worlds) {
             Console.WriteLine(w.Plan.Kind == Formats.PlanKind.Node ? $"node {w.World} plan {w.Plan.Hash} os {w.Plan.Os.ToString().ToLowerInvariant()}, stack {w.Plan.Budget.StackBytes}, pools {string.Join(", ", w.Plan.Budget.Pools.Select(p => $"{p.Name} {p.Bytes}"))}"
@@ -187,7 +193,7 @@ public static class Program {
                 Console.WriteLine($"  {module}{(key == module ? "" : $" of {key}")}: tick {time / 1000.0:0.0} ns");
             }
             foreach (var d in w.Dropped) {
-                Console.WriteLine($"  a switch drops {d}");
+                Console.WriteLine($"  switching to this plan will drop {d}");
             }
         }
         Console.WriteLine($"{result.Stages} ms");
@@ -201,7 +207,7 @@ public static class Program {
         }
         var programs = result.Modules.Values.Where(m => m.Symbol!.Entry is not null).ToList();
         if (programs.Count != 1) {
-            Console.Error.WriteLine($"puckc: a program has one entry, and these sources have {programs.Count}{(programs.Count == 0 ? "" : $", in {string.Join(", ", programs.Select(p => p.Name))}")}");
+            Console.Error.WriteLine($"puckc: expected 1 program entry point, found {programs.Count}{(programs.Count == 0 ? "" : $" ({string.Join(", ", programs.Select(p => p.Name))})")}");
             return 1;
         }
         try {
@@ -228,7 +234,7 @@ public static class Program {
         }
         var session = new Session(shelf);
         var result = session.Check(sources);
-        // What checks is then run: its examples, and each every at its edges.
+        // Run examples and property tests once the sources type-check.
         Diagnostic[] Wrong() => [.. result.All.Count > 0 ? result.All : new Trials().Try(result), .. result.Remarks];
         if (!fix) {
             var wrong = Wrong();
@@ -237,7 +243,7 @@ public static class Program {
             }
             return Report(wrong, json);
         }
-        // One fix can uncover the next, so check again until nothing is left or nothing changes.
+        // Re-check until fixed point or round limit because one fix can expose another.
         for (var round = 0; round < 20 && result.Said.Count > 0; round++) {
             var next = sources.Select(s => new Source(s.Path, Diagnostics.Apply(s, result.Said, false))).ToList();
             if (next.Zip(sources).All(p => p.First.Text == p.Second.Text)) {
@@ -255,7 +261,7 @@ public static class Program {
         return Report(Wrong(), json);
     }
 
-    /// <summary>Prints diagnostics for a person, or with --json one object per line for a tool; 1 when any is more than a remark.</summary>
+    /// <summary>Prints diagnostics for humans, or one JSON object per line with <c>--json</c>. Returns 1 if any diagnostic is an error.</summary>
     static int Report(IReadOnlyList<Diagnostic> diagnostics, bool json) {
         foreach (var d in diagnostics) {
             if (!json) {
