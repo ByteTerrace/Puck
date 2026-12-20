@@ -93,6 +93,13 @@ export fn clear(of: &[u8]) {
   }
 }
 
+every(n: u32 in 0..=200) {
+  let some = stack([u8; 202])
+  for i in 0..202 { some[i] = 255 }
+  clear(of = &some[1..n + 1])
+  for i in 0..202 { some[i] == (if i >= 1 and i <= n then 0 else 255) }
+}
+
 example {
   let some = stack([u8; 100])
   some[0] = 1
@@ -186,11 +193,22 @@ export fn before(a: [u8], b: [u8]) -> bool {
   return length(a) < length(b)
 }
 
-every(a: [u8], b: [u8]) {
-  let less = before(a = a, b = b)
-  let more = before(a = b, b = a)
-  equal(a = a, b = b) == (not less and not more)
-  not (less and more)
+// The first byte that differs decides, whatever follows, and without one the shorter view comes first.
+every(n: u32 in 0..=150) {
+  let a = stack([u8; 150])
+  let b = stack([u8; 150])
+  before(a = a[0..n], b = b) == (n < 150)
+  for k in 0..150 {
+    let i = 149 - k
+    a[i] = 127
+    b[i] = 128
+    before(a = a[0..n], b = b[0..n]) == (i < n)
+    not before(a = b[0..n], b = a[0..n])
+    before(a = a[0..n], b = b) and not before(a = b, b = a[0..n])
+    before(a = b[0..n], b = a) == (i >= n and n < 150)
+    a[i] = 255
+    b[i] = 0
+  }
 }
 
 example {

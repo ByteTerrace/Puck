@@ -31,6 +31,16 @@ export fn copy(to: ptr, from: ptr, count: u64) {
   }
 }
 
+every(n: u32 in 0..=50) {
+  let some = stack(80)
+  // Every distance of `to` below `from` up to one more than the widest step, the same place included.
+  for down in 0..=17 {
+    for i in 0..80 { store(u8, some + i, u8(i)) }
+    copy(to = some + 8, from = some + 8 + down, count = u64(n))
+    for i in 0..80 { load(u8, some + i) == u8(if i >= 8 and i < 8 + n then i + down else i) }
+  }
+}
+
 example {
   let to = stack(40)
   copy(to = to, from = "thirty-three bytes to be copied..", count = 33)
@@ -47,6 +57,12 @@ export fn fill(to: ptr, value: u8, count: u64) {
   for i in words * 8..count bound 8 { store(u8, to + i, value) }
 }
 
+every(n: u32 in 0..=100) {
+  let some = stack(104)
+  fill(to = some + 1, value = 7, count = u64(n))
+  for i in 0..104 { load(u8, some + i) == (if i >= 1 and i <= n then 7 else 0) }
+}
+
 /// Returns `true` if `count` bytes at `a` and `b` match.
 export fn equal(a: ptr, b: ptr, count: u64) -> bool {
   let words = count / 8
@@ -59,6 +75,17 @@ export fn equal(a: ptr, b: ptr, count: u64) -> bool {
   return true
 }
 
+every(n: u32 in 0..=40) {
+  let a = stack(40)
+  let b = stack(40)
+  equal(a = a, b = b, count = u64(n))
+  for i in 0..40 {
+    store(u8, b + i, u8(1 << (i % 8)))
+    equal(a = a, b = b, count = u64(n)) == (i >= n)
+    store(u8, b + i, 0)
+  }
+}
+
 /// Returns `true` if `count` bytes at `from` are all zero.
 export fn blank(from: ptr, count: u64) -> bool {
   let words = count / 8
@@ -69,6 +96,16 @@ export fn blank(from: ptr, count: u64) -> bool {
     if load(u8, from + i) != 0 { return false }
   }
   return true
+}
+
+every(n: u32 in 0..=40) {
+  let some = stack(40)
+  blank(from = some, count = u64(n))
+  for i in 0..40 {
+    store(u8, some + i, u8(1 << (i % 8)))
+    blank(from = some, count = u64(n)) == (i >= n)
+    store(u8, some + i, 0)
+  }
 }
 
 example {
@@ -89,6 +126,22 @@ export fn order(a: ptr, a_count: u64, b: ptr, b_count: u64) -> i32 in -1..=1 {
   return if a_count == b_count then 0 else if a_count < b_count then -1 else 1
 }
 
+// The first byte that differs decides, whatever follows, and without one the count does.
+every(n: u32 in 0..=20) {
+  let a = stack(20)
+  let b = stack(20)
+  for k in 0..20 {
+    let i = 19 - k
+    store(u8, a + i, 127)
+    store(u8, b + i, 128)
+    order(a = a, a_count = u64(n), b = b, b_count = 20) == (if n < 20 or i < n then -1 else 0)
+    order(a = b, a_count = 20, b = a, b_count = u64(n)) == (if n < 20 or i < n then 1 else 0)
+    order(a = b, a_count = u64(n), b = a, b_count = 20) == (if i < n then 1 else if n < 20 then -1 else 0)
+    store(u8, a + i, 255)
+    store(u8, b + i, 0)
+  }
+}
+
 example {
   order(a = "ab", a_count = 2, b = "abc", b_count = 3) == -1
   order(a = "b", a_count = 1, b = "abc", b_count = 3) == 1
@@ -101,6 +154,14 @@ export fn length(text: ptr, limit: u64) -> u64 in 0..=limit {
     if load(u8, text + i) == 0 { return i }
   }
   return limit
+}
+
+every(n: u32 in 0..=40) {
+  let text = stack(41)
+  for i in 0..40 { store(u8, text + i, u8(255 - i)) }
+  for limit in 0..=40 { length(text = text, limit = u64(limit)) == u64(limit) }
+  store(u8, text + n, 0)
+  for limit in 0..=41 { length(text = text, limit = u64(limit)) == u64(min(limit, n)) }
 }
 
 /// Copies `text` to `to + at` until zero or 65,536 bytes. Appends zero and returns its offset from `to`. Allow room for
@@ -138,6 +199,21 @@ export fn unhex(to: ptr, from: ptr, count: u32) -> bool {
   return good
 }
 
+every(c: u8) {
+  let text = stack(4)
+  let bytes = stack(3)
+  store(u8, text, c)
+  store(u8, text + 1, 48)
+  store(u8, text + 2, 48)
+  store(u8, text + 3, c)
+  let digit = if c >= 48 and c <= 57 then c - 48 else if c >= 97 and c <= 102 then c - 87 else 16
+  unhex(to = bytes, from = text, count = 1) == (digit < 16)
+  unhex(to = bytes + 1, from = text + 2, count = 1) == (digit < 16)
+  unhex(to = bytes, from = text, count = 2) == (digit < 16)
+  digit == 16 or (load(u8, bytes) == digit * 16 and load(u8, bytes + 1) == digit)
+  load(u8, bytes + 2) == 0
+}
+
 example {
   let bytes = stack(4)
   unhex(to = bytes, from = "507563", count = 3)
@@ -161,6 +237,19 @@ export fn decimal(to: ptr, value: u64) -> u64 in 0..=20 {
   return n
 }
 
+every(value: u64) {
+  let text = stack(24)
+  let n = decimal(to = text, value = value)
+  let back = stack(8)
+  for i in 0..n bound 20 {
+    let digit = load(u8, text + i)
+    digit >= 48 and digit <= 57
+    store(u64, back, wrap(load(u64, back) * 10 + u64(digit & 15)))
+  }
+  load(u64, back) == value and load(u8, text + n) == 0
+  n == 1 or (n > 1 and load(u8, text) != 48)
+}
+
 example {
   let text = stack(24)
   decimal(to = text, value = 18446744073709551615) == 20
@@ -174,6 +263,16 @@ export fn given(p: ptr) -> [u8] {
   var n: u64 = 0
   while n < 65536 and load(u8, p + n) != 0 bound 65536 { n += 1 }
   return claim([u8], p, min(n, 65536))
+}
+
+every(n: u32 in 0..=40) {
+  let text = stack(42)
+  for i in 0..n bound 40 { store(u8, text + i, u8(255 - i)) }
+  let some = given(p = text)
+  address(some) == text
+  let all = some[0..n] else { return false }
+  let more = some[0..n + 1] else { return true }
+  false
 }
 
 example {
