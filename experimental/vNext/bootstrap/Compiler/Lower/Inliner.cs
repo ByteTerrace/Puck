@@ -29,7 +29,7 @@ public sealed class Inliner {
     readonly Dictionary<string, Function> functions;
     readonly Dictionary<string, int> sites = new(StringComparer.Ordinal);
     readonly HashSet<string> kept;
-    readonly Dictionary<string, (Function Function, int Size)> made = new(StringComparer.Ordinal);
+    readonly Dictionary<string, (Function Function, int Size, bool Leaf)> made = new(StringComparer.Ordinal);
 
     Inliner(Module m, IEnumerable<string> roots) {
         functions = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
@@ -86,10 +86,13 @@ public sealed class Inliner {
         };
     }
 
-    (Function Function, int Size) Make(string name) {
+    /// <summary>A function with its calls inlined, its operations, and whether it is a leaf. One whose loops are all written out later counts as it is then.</summary>
+    (Function Function, int Size, bool Leaf) Make(string name) {
         if (!made.TryGetValue(name, out var f)) {
             var body = new Body(this, functions[name]).Run();
-            made.Add(name, f = (body, Size(body.Body)));
+            var whole = Unroll.Run(body).Body;
+            var leaf = !Rewrite.All(whole).Any(i => i is Loop or Call or CallPointer);
+            made.Add(name, f = (body, Size(leaf ? whole : body.Body), leaf));
         }
         return f;
     }
@@ -102,13 +105,13 @@ public sealed class Inliner {
         if (!functions.TryGetValue(callee, out var f) || Rewrite.All(f.Body).Any(i => i is Pir.Stack)) {
             return false;  // An import, or a frame's buffer: that one keeps a frame of its own, so no caller holds it longer.
         }
-        var (body, size) = Make(callee);
+        var (_, size, leaf) = Make(callee);
         if (InParts(f)) {
             return caller + size <= Whole;
         }
         // A function the image is entered by stays whatever its calls do, so each of them adds a copy.
         var added = sites.GetValueOrDefault(callee) - (kept.Contains(callee) ? 0 : 1);
-        var leaf = size <= InLoop && !Rewrite.All(body.Body).Any(i => i is Loop or Call or CallPointer);
+        leaf &= size <= InLoop;
         return size <= Always || caller + size <= Whole && (innermost && leaf || !thin && size <= Largest && size * added <= (leaf ? Leaves : Growth));
     }
 
