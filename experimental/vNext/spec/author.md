@@ -268,14 +268,13 @@ tick {
 }
 
 fn spot(bed: u32) -> float32x2 {
-  return (float32(bed % wide) * 0.15 - 0.82, float32(bed / wide) * 0.2 - 0.7)
+  return ((bed % wide) * 0.15 - 0.82, float32(bed / wide) * 0.2 - 0.7)
 }
 
 pass ground: graphics(screen, clear = (0.1, 0.07, 0.05, 1)) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
-    let bed = u32(n)
-    let green = float32(shown(grass[bed])) / 10
-    ((corner(i) * 0.06 + spot(bed = bed), 0, 1), (0.2, 0.2 + green * 0.5, 0.1))
+    let green = shown(grass[n]) / 10.0
+    ((corner(i) * 0.06 + spot(bed = n), 0, 1), (0.2, 0.2 + green * 0.5, 0.1))
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
   draw 3, instances = count
@@ -295,7 +294,8 @@ excludes `count`, so `for` visits `grass[0]` through `grass[95]`.
 the grass grows twice a second.
 
 `instances = count` draws one triangle per bed. `spot` turns its number
-`n` into a row and column. `float32(...)` converts integers for drawing.
+`n` into a row and column. Dividing two integers drops the rest, and
+`float32(...)` around `bed / wide` says that this is meant.
 The vertex block returns a pair, the position and a colour called `ink`.
 The fragment block receives `ink` by name.
 
@@ -415,10 +415,10 @@ tick {
 
 pass glow: graphics(screen, clear = (0, 0, 0, 1)) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
-    let x = u32(n) % wide
-    let y = u32(n) / wide
-    let at = (float32(x) * 0.12 - 0.9, float32(y) * 0.18 - 0.8)
-    ((corner(i) * 0.08 + at, 0, 1), (1, 0.8, 0.4) * (float32(shown(light[y][x])) / 15))
+    let x = n % wide
+    let y = n / wide
+    let at = (x * 0.12 - 0.9, y * 0.18 - 0.8)
+    ((corner(i) * 0.08 + at, 0, 1), (1, 0.8, 0.4) * (shown(light[y][x]) / 15.0))
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
   draw 3, instances = wide * tall

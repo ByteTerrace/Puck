@@ -174,23 +174,26 @@ every(
   at_b: fixed64x3 in -8..=8,
   exponent: fixed64 in 2..=8,
   look: fixed64x3 in -1..=1,
+  grid: bool,
 ) {
+  // Half of the pairs stand upright on a grid, where cores often touch in a point, an edge or a face.
+  let upright: fixed64x3 = (0, 0, 0)
   let a = built(
     kind = kind_a,
-    size = size_a,
+    size = if grid then floor(size_a) else size_a,
     radius = radius_a,
-    axis = axis_a,
+    axis = if grid then upright else axis_a,
     turns = turns_a,
-    at = at_a,
+    at = if grid then floor(at_a) else at_a,
     exponent = exponent,
   )
   let b = built(
     kind = kind_b,
-    size = size_b,
+    size = if grid then floor(size_b) else size_b,
     radius = radius_b,
-    axis = axis_b,
+    axis = if grid then upright else axis_b,
     turns = turns_b,
-    at = at_b,
+    at = if grid then floor(at_b) else at_b,
     exponent = exponent,
   )
   let g = gap(a = a, b = b) else { return false }
@@ -242,6 +245,16 @@ example {
   let speck = Solid(core = .point, radius = 0, place = Places.Place(at = (0.25, 0.875, -0.5), turn = still))
   let sunk = gap(a = a, b = speck) else { return false }
   sunk.apart == -0.125 and sunk.on_a == (0.25, 1, -0.5) and sunk.on_b == speck.place.at
+  // Balls centered on a corner, an edge and a side of a cube: a radius along the normal is far enough, either way round.
+  for i in 0..3 {
+    let place: fixed64x3 = (1, if i < 2 then 1 else 0.25, if i < 1 then 1 else 0.25)
+    let on = Solid(core = .point, radius = 1, place = Places.Place(at = place, turn = still))
+    let there = gap(a = a, b = on) else { return false }
+    let back = gap(a = on, b = a) else { return false }
+    there.apart == -1 and parted(a = a, b = on, way = there.normal) >= -1 - from_raw(16)
+    back.apart == -1 and parted(a = on, b = a, way = back.normal) >= -1 - from_raw(16)
+    there.on_a == place and back.on_b == place
+  }
   // A ball centered on the rim of a disc without height: along the disc's axis its radius is far enough.
   let disc = Supports.Core.cylinder(Supports.Cylinder(radius = 0.5, half = 0))
   let edge_on = gap(
@@ -654,15 +667,6 @@ fn triple(n: i64x3 in -across..=across, p: i64x3 in -point..=point, q: i64x3 in 
   return n.x * x + n.y * y + n.z * z
 }
 
-fn dot(p: i64x3 in -point..=point, q: i64x3 in -point..=point) -> i128 in -(3 << 56)..=3 << 56 {
-  return p.x * q.x + p.y * q.y + p.z * q.z
-}
-fn size_of(p: i64x3 in -point..=point) -> i128 in 0..=3 << 56 {
-  let x = abs(p.x)
-  let y = abs(p.y)
-  let z = abs(p.z)
-  return x * x + y * y + z * z
-}
 fn dot_edge(p: i64x3 in -edge..=edge, q: i64x3 in -edge..=edge) -> i128 in -(3 << 58)..=3 << 58 {
   return p.x * q.x + p.y * q.y + p.z * q.z
 }

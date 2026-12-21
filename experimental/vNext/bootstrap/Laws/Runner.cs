@@ -11,7 +11,7 @@ public sealed class LawFailure(string message) : Exception(message) {
 public static class Runner {
     static readonly Law[] Quick = [
         new("front/one-lane", OneLaneLaws.Check),
-        new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed), Within: 180),
+        new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed), Within: 180),  // whole random programs: 23 s alone
         new("front/formulas", FormulaLaws.Formulas, seed => FormulaLaws.Check(seed, 40), Within: 180),
         new("front/formulas-wide", FormulaLaws.Wide, seed => FormulaLaws.Check(seed, 10, 192), Within: 180),
         new("front/wide-integers", WideLaws.Check, seed => WideLaws.Check(seed, 10), Within: 180),
@@ -43,8 +43,8 @@ public static class Runner {
         new("x86/cores", CoreLaws.Rows, Within: 180),  // estimates every row on both cores at every dispatch slot: 10 s alone, exceeds 60 s in parallel
         new("build/callee-edits", EditLaws.Callees, Within: 180),
         new("build/relied", ReliedLaws.Kept),
-        new("build/one-function", PiecesLaws.Kept, Within: 180),
-        new("front/one-declaration", PiecesLaws.Checks, PiecesLaws.Checks, Within: 180),
+        new("build/one-function", PiecesLaws.Kept, Within: 180),  // compares each edit with two builds from nothing: 51 s alone
+        new("front/one-declaration", PiecesLaws.Checks, PiecesLaws.Checks, Within: 180),  // edits each body and declaration of std and the worlds, a quarter of them a run: 23 s alone
         new("x86/programs", X64Programs.Programs, seed => X64Programs.Differ(40, seed), Within: 180),
         new("x86/forms", X64Forms.Forms, seed => X64Forms.Run(seed, 2), Within: 180),
         new("x86/members", MemberLaws.Members, MemberLaws.Run, Within: 180),
@@ -172,8 +172,18 @@ public static class Runner {
         var (passed, failed, absent) = (0, 0, 0);
         // Retry tests that hit their timeout under parallel load once sequentially.
         var late = new System.Collections.Concurrent.ConcurrentQueue<(Law Law, Task Task, Stopwatch Timer)>();
-        async ValueTask Check(Law law, bool beside) =>
-            await Finish(law, Task.Factory.StartNew(law.Check, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default), Stopwatch.StartNew(), beside);
+        async ValueTask Check(Law law, bool beside) {
+            // The time is the law's own: one that is late beside others ends long before it is looked at again.
+            var timer = Stopwatch.StartNew();
+            void Timed() {
+                try {
+                    law.Check();
+                } finally {
+                    timer.Stop();
+                }
+            }
+            await Finish(law, Task.Factory.StartNew(Timed, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default), timer, beside);
+        }
         async ValueTask Finish(Law law, Task task, Stopwatch timer, bool beside) {
             string Line() => $"{law.Name} ({timer.Elapsed.TotalMilliseconds:0.0} ms)";
             try {

@@ -939,10 +939,12 @@ distinguishes `every` tests tried on all inputs from those tried on drawn
 inputs. `build`, `compose` and `link` check without running.
 
 `puckc plant` asks what the blocks would miss. It plants one simple mistake at a
-time in the functions they reach: a comparison moved by one or turned, a sum for
-a difference, `min` for `max`, a number one off, a branch taken the other way. It
-tells each that no block notices, with an input for which the function then
-answers otherwise. Write the sentence that says which answer is right. A mistake
+time in the constants and functions of a module: a comparison moved by one or
+turned, a sum for a difference, `min` for `max`, a number one off, a branch taken
+the other way. It tells each that no block notices, with an input for which the
+function then answers otherwise, and names the functions that no block reaches.
+Private functions that only the blocks call are left as they are.
+Write the sentence that says which answer is right. A mistake
 for which no input shows a difference may be none, and is only counted.
 So is one that shows only for inputs which the sentences about the function pass
 over, as `n % 2 == 0 or ...` does: there the author promises nothing.
