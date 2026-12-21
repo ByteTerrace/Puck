@@ -27,6 +27,7 @@
 
 - `const file_a = set_of(that = (column, _) { column == 0 })` cannot hand over a behaviour (`T046`).
 - `previous_prime(n = 3) == 2` cannot compare an optional with a value (`T032`).
+- In a function over `where T in any` that returns `T?`, `return room[0] else none` is refused (`N001`). Bind it with `let` first.
 - `any`, `all`, `sum`, `min` and `max` cannot take a view, so each needs a loop.
 - The `else` of `Span(low = a, high = b)` lacks the fact `b < a`.
 - Writing `w.to[w.used] = b` through a byte view loses the bound for `w.used += 1`, even for a `u32` counter.
@@ -90,5 +91,6 @@
 - On the baseline target `a & ~b` on `u64x4` takes three instructions.
 - On the upper target `(a & b) ^ c[0]` loads `c[0]` separately from `vpternlogq`.
 - `x ^ u64x4(18446744073709551615)` loads a constant from memory on both targets.
+- `(at + 1) & mask` over `u64` adds with a carry into a second word, since `&` is exact. Write `wrap(at + 1) & mask`.
 - Squaring `u128(abs(x))` still uses a wide product even for `x: i64 in -1000..1000`.
 - The [Ryzen 9 5950X](../spec/vectors/cpuid.txt) gets the baseline expansion of `deposit` despite its fast `pdep`.
