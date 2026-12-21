@@ -149,9 +149,43 @@ public static unsafe class CoresLaws {
 
     public static void Run(int seed, int runs) {
         var rng = new Random(seed);
+        Drawn(rng, 25 * runs);
         foreach (var name in new[] { "fill", "sums", "lanes", "counted", "later", "numbered", "scratch", "left", "found", "flood", "smoke", "wrong" }) {
             Assert.True(Differs(Source, name, rng, runs) is null, Differs(Source, name, new Random(seed), runs) ?? $"`{name}` differs in some run of seed {seed}");
         }
+    }
+
+    /// <summary>
+    /// Splits each loop of <c>front/apart</c>'s that is free, drawn with indices of any kind, carried values, early ends and views that overlap now and then, and runs its ranges in a drawn order
+    /// against the loop as written. Where the views do overlap, the check in front has to find it.
+    /// </summary>
+    static void Drawn(Random rng, int loops) {
+        var split = 0;
+        for (var k = 0; k < loops; k++) {
+            var text = ApartLaws.Drawn(rng);
+            var written = Pir.Parser.Parse(text);
+            var (ranged, all) = Compiler.Split.Run(written, (f, l) => Apart.Of(written, f, l, faults: true) is Apart.Free free ? (free, 1) : null);
+            if (!all.Any(l => l.Steps is not null)) continue;
+            Verifier.Verify(ranged);
+            split++;
+            foreach (var shift in new[] { 0, rng.Next(-40, 41), 200 }) {
+                BigInteger[][] args = [[1024], [1024 + 4 * shift]];
+                var memory = ApartLaws.Memory(rng);
+                var (plain, parted) = ((byte[])memory.Clone(), (byte[])memory.Clone());
+                var want = new Interpreter(written, plain).Call("f", args);
+                var grain = rng.Next(1, 5);
+                var got = new Interpreter(ranged, parted) { Ranges = (count, _) => Shuffled(rng, count, grain) }.Call("f", args);
+                Assert.True(want[0][0] == got[0][0] && plain.AsSpan().SequenceEqual(parted), $"with b {shift} numbers from a and {grain} steps in a range the loop gives {want[0][0]}, and its ranges {got[0][0]}:\n{text}\n{Printer.Print(ranged)}");
+            }
+        }
+        Assert.True(split > loops / 10, $"only {split} of {loops} drawn loops were split");
+        Console.WriteLine($"cores/ranges: {split} of {loops} drawn loops split, each run on three memories");
+    }
+
+    static IEnumerable<(uint, uint, uint)> Shuffled(Random rng, uint count, int grain) {
+        var ranges = Enumerable.Range(0, (int)(count + grain - 1) / grain).Select(k => ((uint)(k * grain), (uint)Math.Min(count, (k + 1) * grain), (uint)rng.Next(Pir.Split.Places))).ToArray();
+        rng.Shuffle(ranges);
+        return ranges;
     }
 
     internal static Module Compiled(string source) {
@@ -181,12 +215,7 @@ public static unsafe class CoresLaws {
             var pointers = 0;
             BigInteger[][] args = [.. takes.Select(p => new BigInteger[] { p.Type == PType.Ptr ? 800 * pointers++ + 16 : rng.Next(201) })];
             var grain = rng.Next(1, rng.Next(2, 220));
-            IEnumerable<(uint, uint, uint)> Drawn(uint count, int _) {
-                var ranges = Enumerable.Range(0, (int)(count + grain - 1) / grain).Select(k => ((uint)(k * grain), (uint)Math.Min(count, (k + 1) * grain), (uint)rng.Next(Pir.Split.Places))).ToArray();
-                rng.Shuffle(ranges);
-                return ranges;
-            }
-            var (want, got) = (Said(new Interpreter(written, (byte[])memory.Clone()) { MemoryBase = 16 }), Said(new Interpreter(split, (byte[])memory.Clone()) { MemoryBase = 16, Ranges = Drawn }));
+            var (want, got) = (Said(new Interpreter(written, (byte[])memory.Clone()) { MemoryBase = 16 }), Said(new Interpreter(split, (byte[])memory.Clone()) { MemoryBase = 16, Ranges = (count, _) => Shuffled(rng, count, grain) }));
             if (want.Said != got.Said) return $"`{name}`, run {run} with {grain} steps in a range: as written {want.Said}, in ranges {got.Said}\n{Printer.Print(split)}";
             // A fault ends the world, so nobody reads what the steps before it wrote.
             if (!want.Said.StartsWith("fault", StringComparison.Ordinal) && want.Memory.AsSpan().CommonPrefixLength(got.Memory) is var at && at < memory.Length) return $"`{name}`, run {run} with {grain} steps in a range: byte {at} is {want.Memory[at]} as written and {got.Memory[at]} in ranges\n{Printer.Print(split)}";
