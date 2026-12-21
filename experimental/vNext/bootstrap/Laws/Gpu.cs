@@ -3,9 +3,9 @@ using System.Text;
 
 namespace Puck.Laws;
 
-// Choose the first Vulkan 1.3+ device with a graphics+compute queue, then request dynamic rendering and
-// synchronization2 (spec/frame.md §1). Resolve commands through the loader's vkGetInstanceProcAddr and
-// vkGetDeviceProcAddr. Missing loader or candidate means "not run". Device creation errors fail the law.
+// Chooses the first Vulkan 1.3+ device with a graphics+compute queue and requests dynamic rendering and
+// synchronization2 (spec/frame.md §1). Resolves commands via `vkGetInstanceProcAddr` and
+// `vkGetDeviceProcAddr`. Missing loader or candidate throws `"not run: ..."`; device creation errors fail the test.
 public sealed unsafe class Gpu : IDisposable {
     readonly Mutex turn;
     readonly nint instance;
