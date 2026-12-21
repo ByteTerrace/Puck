@@ -48,11 +48,14 @@ public static class Usuals {
     }
 
     /// <summary>Prices every <c>usual</c> block of <paramref name="module"/>, each alone.</summary>
-    public static List<Priced> Price(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.Core core) {
+    /// <param name="woven">False keeps every call of the copy a call (<see cref="Inliner.Run"/>'s <c>keep</c>), so that each function the block reaches
+    /// is priced as its own body, called: the sum of its parts on the same cases, against which the woven copy is judged (<c>puckc prices --weave</c>).</param>
+    public static List<Priced> Price(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.Core core, bool woven = true) {
         if (module.Examples is not { } examples || !examples.Functions.Any(f => IsBlock(f.Name))) return [];
         var pir = Lowering.Lower(examples);
         Module Linked(string root) => Bodies.Linked(pir, [root], n => modules.GetValueOrDefault(n)?.Pir);
-        var all = examples.Functions.Where(f => IsBlock(f.Name)).Select(f => One(f, Linked(f.Name), Inliner.Run(WorkedOut.In(Linked(f.Name + FunctionSymbol.Copy)), [f.Name + FunctionSymbol.Copy]), modules, core)).ToList();
+        var all = examples.Functions.Where(f => IsBlock(f.Name)).Select(f => One(f, Linked(f.Name),
+            Inliner.Run(WorkedOut.In(Linked(f.Name + FunctionSymbol.Copy)), [f.Name + FunctionSymbol.Copy], woven ? null : _ => true), modules, core)).ToList();
         if (!Plants.Has(Plants.Blended)) return all;
         // Planted: one price for all the blocks of a function, as a law must notice.
         return [.. all.GroupBy(p => p.Function).SelectMany(g => g.Select(p => p with { Usual = (ulong)g.Average(o => (double)o.Usual) }))];

@@ -25,6 +25,8 @@ public static class Program {
                                                   records say it runs.
         puckc prices [--keep]                     Print the estimated usual and longest Steam Deck times of standard functions
                                                   and world ticks, and compare them with spec/prices.txt. --keep replaces it.
+        puckc prices --weave [<Module>...]        Price each `usual` block woven and with every call kept a call, on Zen 2 and
+                                                  Zen 4, and print the gap: what weaving its functions together gives.
         puckc rename <name> <new> [<path>... [--and <path>...]...]
                                                   Rename a declaration, parameter (Bytes.copy.count) or local
                                                   (File.puck:12:7) in place. A module rename can rename its file.
@@ -63,7 +65,7 @@ public static class Program {
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
         ulong ticks = 0;
-        var (fresh, frames, dice, listing) = (false, false, (string?)null, false);
+        var (fresh, frames, dice, listing, weave) = (false, false, (string?)null, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--fresh" when args[0] == "run": fresh = true; break;
@@ -90,6 +92,7 @@ public static class Program {
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--keep" when args[0] == "prices": fix = true; break;
+                case "--weave" when args[0] == "prices": weave = true; break;
                 case "--json" when args[0] == "check": json = true; break;
                 case var option when option.StartsWith("--", StringComparison.Ordinal):
                     Console.Error.WriteLine($"puckc: unknown or incomplete option `{option}` for `{args[0]}`\n{Usage}");
@@ -102,6 +105,9 @@ public static class Program {
         if ((asked.Count > 0 || args is ["reference", ..]) && programs[0].Count == 0 && Programs.Home() is { } home) {
             programs = [.. Programs.All(home).Select(p => p.ToList())];
             paths = [.. programs[0]];
+        }
+        if (args is ["prices", ..] && weave) {
+            return Programs.Home() is { } at ? Report(Prices.Weave(at, paths, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
         }
         if (args is ["prices", ..] && paths.Count == 0) {
             return Programs.Home() is { } at ? Report(Prices.Say(at, fix, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
