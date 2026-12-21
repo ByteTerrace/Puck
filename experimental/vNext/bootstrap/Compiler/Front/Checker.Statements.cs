@@ -1962,7 +1962,12 @@ public sealed partial class Checker {
                     return new Leave(maybe.Of is Ty.View ? new Build(maybe, new Expr[] { Constant(Ty.Ptr, 0), Number(ulong.MaxValue) })
                         : new Build(maybe, maybe.Leaves.Select(l => (Expr)new Literal(new Ty.Plain(l), Enumerable.Repeat(UInt128.Zero, l.Lanes).ToArray())).ToArray()));
                 }
-                var answer = node.Kind is SyntaxKind.Invoke or SyntaxKind.Instead || KeptIn(node) is not null ? Opened(BindPlace(node, maybe.Of)) : null;
+                // `return if x > 0 then x else none`: a choice with `none` on one side is a value that may be missing. It is bound
+                // as a local of the result's type would take it, so that the type reaches both sides, and given as that local would be.
+                bool Misses(Syntax arm) => Ungroup(arm) is var inner && (inner is { Kind: SyntaxKind.Name, Text: "none" } && Find("none") is null
+                    || inner is { Kind: SyntaxKind.Conditional, Nodes.Count: 3 } && inner.Nodes.Skip(1).Any(Misses));
+                var answer = node.Kind is SyntaxKind.Invoke or SyntaxKind.Instead || KeptIn(node) is not null ? Opened(BindPlace(node, maybe.Of))
+                    : Ungroup(node) is { Kind: SyntaxKind.Conditional } choice && Misses(node) && maybe.Of.IsKept ? Opened(Perhaps(choice, Ty.Enum.Perhaps(maybe.Of))) : null;
                 if (answer is { Type: Ty.Maybe } && Same(answer.Type, maybe) && Passes(answer, maybe.Of)) {
                     var passes = new Leave(answer);  // Propagates `none` directly from the callee.
                     said[passes] = node.Span;
