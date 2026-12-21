@@ -411,7 +411,7 @@ public sealed class Trials {
     static Found Explained(Module code, MachineTrials.Block b, BigInteger[][] input) {
         var one = new Runner(code, b.Name, b.Takes);
         return one.Fails(input) is null ? new(input, 0, Differs, new byte[ExampleReport.Size])
-            : one.Fails(Edges.Smaller(b.Parts, input, now => one.Fails(now) is not null))!;
+            : one.Fails(one.Smaller(b.Parts, input, now => one.Fails(now) is not null))!;
     }
 
     /// <summary>What the interpreter says of a block that ended its process, at the drawn case <paramref name="at"/> or, if that is -1, among all inputs.</summary>
@@ -432,7 +432,7 @@ public sealed class Trials {
         }, _ => { });
         if (found.LowestBreakIteration is not { } first) return new(null, count, b.All);
         var one = new Runner(code, b.Name, b.Takes);
-        return new(one.Fails(Edges.Smaller(b.Parts, Input((int)first), now => one.Fails(now) is not null)), count, b.All);
+        return new(one.Fails(one.Smaller(b.Parts, Input((int)first), now => one.Fails(now) is not null)), count, b.All);
     }
 
     static void Tell(Diagnostics wrong, FunctionSymbol f, Found found) {
@@ -511,6 +511,15 @@ public sealed class Trials {
 
         /// <summary>The input as the last call left it: what it wrote through references and views is new.</summary>
         public BigInteger[][] Left() => arguments.Read(Registers(), Peek)!;
+
+        /// <summary>The steps after which an input is made no smaller: a test that runs long would take minutes to its smallest.</summary>
+        const long SmallerSteps = 5_000_000;
+
+        /// <summary>A smaller input for which <paramref name="fails"/>, which asks this runner, still holds.</summary>
+        public BigInteger[][] Smaller(IReadOnlyList<Edges.Part> parts, BigInteger[][] input, Func<BigInteger[][], bool> fails) {
+            var until = Spent + SmallerSteps;
+            return Edges.Smaller(parts, input, now => Spent < until && fails(now));
+        }
 
         /// <summary>One number in the memory of the code that runs.</summary>
         public BigInteger Peek(PType t, int at) => interpreter.Peek(t, (ulong)at)[0];
