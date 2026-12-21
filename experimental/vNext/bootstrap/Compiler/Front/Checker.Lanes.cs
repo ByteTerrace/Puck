@@ -5,25 +5,25 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Checks <c>sum</c>, <c>all</c> and <c>any</c>, which add up the lanes of a vector or ask about them.
+/// Checks <c>sum</c>, <c>all</c>, and <c>any</c> over vector lanes.
 /// </summary>
 /// <remarks>
-/// Each rebuilds its argument lane by lane, so that proofs, rounding and code are those of the lanes written out. What is not a name,
-/// a number or an operation on lanes is evaluated once, ahead of the lanes.
+/// Each operator rebuilds its argument lane by lane so proofs, rounding, and lowered code match explicit scalar code.
+/// Subexpressions that are not reads, literals, or lane operations are evaluated once ahead of the lanes.
 /// </remarks>
 public sealed partial class Checker {
     /// <summary>
-    /// True in a comparison inside <c>all</c> or <c>any</c>, and in the argument of <c>sum</c> before an <c>else</c>: integer sums, differences and
-    /// products need not fit, because their lanes are rebuilt at exact width, as in a comparison or a sum that is written out.
+    /// True inside comparisons under <c>all</c>/<c>any</c> and inside <c>sum</c> before an <c>else</c>, deferring
+    /// integer overflow checks until lanes are rebuilt at exact width.
     /// </summary>
     bool lanesLater;
 
-    /// <summary>Adds the lanes of a vector. In a fixed-point formula the sum stays exact.</summary>
-    /// <param name="saturates">Holds an integer sum at the ends of its type, for <c>sat</c>.</param>
+    /// <summary>Adds the lanes of a vector, keeping fixed-point formulas exact.</summary>
+    /// <param name="saturates">Saturates an integer sum at the limits of its element type for <c>sat</c>.</param>
     Expr Summed(Syntax s, Syntax inner, Ty? want, bool saturates = false) {
-        // What a product of `unit64` gives depends on the type that is wanted, so the lanes are asked for it too.
+        // A `unit64` product's result type depends on context, so request the inferred lane count when probing.
         var lanes = Flexible(inner) ? LanesOf(inner) : want is { Pir.Kind: Kind.Fixed64 } && Unwrapped(() => Own(inner))?.Pir is { Kind: Kind.Unit64 } unit && Unwrapped(() => Quietly(inner, Lanes(Kind.Fixed64, unit.Lanes))).Type.Pir is { Kind: Kind.Fixed64 } ? unit.Lanes : 0;
-        // In a comparison, and in a sum before an `else`, only what is compared or stored has to fit.
+        // In a comparison or before `else`, only the final result must fit.
         var (later, compared, alone) = (lanesLater, asItIs.ContainsKey(s), failing is not null && whole == s);
         var exacts = (later || compared || alone) && !wrapping && where != Where.Shader;
         var of = WithWrapping(wrapping, () => {
@@ -44,7 +44,7 @@ public sealed partial class Checker {
         var first = new List<Statement>();
         of = Steadied(of, first);
         if (later && t.IsInt && !saturates) {
-            // Nothing is proved yet: the comparison or the sum around this one rebuilds it at exact width. What runs first stays before it.
+            // Defer overflow proof until the enclosing comparison or sum rebuilds this at exact width; preserve side effects first.
             var parts = Enumerable.Range(0, t.Lanes).Select(i => LaneOf(of, i, inner)).ToList();
             var waiting = parts.Skip(1).Aggregate(parts[0], (x, y) => x.Type.IsUnknown || y.Type.IsUnknown ? UnknownValue : new Operate(x.Type, Arith.Add, Mode.Proved, x, y) { Range = Range.Arith(Arith.Add, x.Range, y.Range) });
             return waiting.Type.IsUnknown ? waiting : Afterwards(first, waiting);
@@ -55,7 +55,7 @@ public sealed partial class Checker {
         return made;
 
         Expr Added() {
-        // Only the whole sum has to fit under `sat` and before an `else`, as in a sum that is written out.
+        // Under `sat` or before `else`, only the final sum must fit.
         var exact = t.IsInt && where != Where.Shader && (saturates || exacts);
         var total = LaneOf(of, 0, inner);
         for (var i = 1; i < t.Lanes && !total.Type.IsUnknown; i++) {
@@ -85,7 +85,7 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>Asks whether a comparison holds in every lane, or in one.</summary>
+    /// <summary>Checks whether a comparison holds in every lane (<c>all</c>) or at least one lane (<c>any</c>).</summary>
     Expr AskedOfLanes(Syntax s, string name, Syntax inner, bool every) {
         var asked = Ungroup(inner);
         if (asked is not { Kind: SyntaxKind.Binary, Nodes.Count: >= 2, Operator: { } op } || CompareOf(op.Kind) is not { } cmp) {
@@ -94,7 +94,7 @@ public sealed partial class Checker {
             }, Stand(s.Span, "true"));
         }
         var (l, r) = (asked.Nodes[0], asked.Nodes[^1]);
-        // As in a comparison of two numbers, a bare number keeps its value and the lanes meet it, exact as they are.
+        // Keep bare numbers exact and widen lanes to match, as in scalar comparisons.
         var (a, b) = Unwrapped(() => {
             lanesLater = where != Where.Shader;
             return Pair(l, r, null, null, where != Where.Shader);
@@ -120,7 +120,7 @@ public sealed partial class Checker {
         return first.Count == 0 ? whole : new Sequence(first.ToArray(), whole);
     }
 
-    /// <summary>Puts <paramref name="first"/> ahead of <paramref name="e"/>. In a formula it goes into the first part that is evaluated, so that the formula stays whole.</summary>
+    /// <summary>Sequences <paramref name="first"/> ahead of <paramref name="e"/>, attaching it to the first formula leaf so the formula stays exact.</summary>
     static Expr Afterwards(List<Statement> first, Expr e) {
         if (first.Count == 0) {
             return e;
@@ -137,10 +137,10 @@ public sealed partial class Checker {
             }
             return null;
         }
-        // Lowering computes a value that has a plan from the plan alone, so what runs first must stand in one of its leaves.
+        // Lowering evaluates exact expressions from their formula plan, so sequenced statements must attach to a leaf.
         return new Sequence(all, e) { Range = e.Range, Exact = e.Exact is { } plan ? Put(plan) ?? Carried(plan) : null };
 
-        // A plan whose names all folded to numbers has no leaf to carry what runs first: a whole zero added to it does, and leaves its value.
+        // Constant-folded plans have no leaf; adding a zero leaf carries the sequenced statements without changing the value.
         Formula Carried(Formula plan) =>
             Formula.Binary(Arith.Add, plan, Formula.Whole(new Sequence(all, Constant(Ty.U32, 0)) { Range = Range.Exactly(0) }));
     }
@@ -148,15 +148,15 @@ public sealed partial class Checker {
     /// <summary>Returns whether evaluating <paramref name="e"/> can change memory that another part of the expression reads.</summary>
     static bool Disturbs(Expr e) => e is Invoke or Draw or AtomicUpdate or Sequence || Escapes.Children(e).Any(Disturbs);
 
-    /// <summary>Returns <paramref name="e"/> with every part that is no operation on lanes kept in a name, in the order of the source.</summary>
-    /// <param name="all">Keeps memory reads too, because something else in the expression can write there.</param>
+    /// <summary>Extracts subexpressions that are not pure lane operations into temporaries in source order.</summary>
+    /// <param name="all">Also extracts memory reads when another subexpression may write to memory.</param>
     Expr Steadied(Expr e, List<Statement> first, bool? all = null) {
         var keeps = all ?? Disturbs(e);
         Expr Go(Expr x, List<Statement> to) {
             switch (x) {
                 case Literal or Read:
                     return x;
-                // What was put before a value goes first, whatever it is, and the value stays whole: a name for it could round a `sum`.
+                // Preserve prior sequenced statements without binding the expression to a temporary that could round `sum`.
                 case Sequence q:
                     to.AddRange(q.First);
                     return Go(q.Then, to);
@@ -187,8 +187,8 @@ public sealed partial class Checker {
                     return c with { Condition = condition, A = a, B = b };
                 }
                 default: {
-                    // A lane keeps its value as written: `sum`, `all` and `any` are exact, so a name of the checker's own here must not round.
-                    // Elsewhere a name stands for a typed place (a typed `let`, a conversion, a destructured part), which rounds by the language.
+                    // `sum`, `all`, and `any` remain exact, so compiler temporaries must never introduce rounding.
+                    // Explicit typed bindings and conversions handle rounding according to language rules.
                     if (Rounds(x)) {
                         throw new InvalidOperationException($"{x.GetType().Name} of type `{x.Type}` would be rounded by a name the lanes keep.");
                     }
@@ -201,7 +201,7 @@ public sealed partial class Checker {
         return Go(e, first);
     }
 
-    /// <summary>Rebuilds one lane of a steadied vector expression. A single number stands for each lane.</summary>
+    /// <summary>Rebuilds one lane of a steadied vector expression, broadcasting scalars to every lane.</summary>
     Expr LaneOf(Expr e, int lane, Syntax s) {
         var several = e.Type.Pir!.IsVector;
         var type = several ? ((Ty.Plain)e.Type).Lane : e.Type;
@@ -209,10 +209,10 @@ public sealed partial class Checker {
             case Literal l:
                 return !several ? l : new Literal(type, new[] { l.Lanes[lane] }) { Range = Known(type, l.Lanes[lane]), Exact = l.Exact?.Numbers is { } each ? each[each.Length == 1 ? 0 : lane] : null };
             case Read:
-                // What was known where the vector was read, in the arm of an `if` for one, holds for each of its lanes.
+                // Propagate facts narrowed on the whole vector (for example, inside an `if` branch) to each lane.
                 return several ? Part(e, type, 0, 1, lane) is var read && read.Type.IsUnknown ? read : read with { Range = read.Range.Meet(e.Range) } : e;
             case MemoryRead m:
-                // Each place in the code reads by itself.
+                // Emit a separate read at each lane access site.
                 return several ? LaneRead(m, type, lane, s.Span) is var one && one.Type.IsUnknown ? one : one with { Range = one.Range.Meet(m.Range) } : m with { };
             case Operate { Op: Arith.Min or Arith.Max } o:
                 return Least(s, o.Op, Met(LaneOf(o.A, lane, s), LaneOf(o.B, lane, s)), s);
@@ -227,7 +227,7 @@ public sealed partial class Checker {
             }
             case Limit l: {
                 var (x, low, high) = (LaneOf(l.X, lane, s), LaneOf(l.Low, lane, s), LaneOf(l.High, lane, s));
-                // An exact lane may come out wider than its neighbours: all meet in a type that holds them.
+                // Exact-width lanes may have different integer widths; widen all three to a common type.
                 if (type.Pir is { IsInt: true } && Whole(x, low, high) && (x.Type != low.Type || x.Type != high.Type || x.Type != type) && Meeting(x, low) is { } part && Meeting(In(x, part), high) is { } all) {
                     (x, low, high, type) = (In(x, all), In(low, all), In(high, all), all);
                 }
@@ -236,7 +236,7 @@ public sealed partial class Checker {
             }
             case Choose c: {
                 var (a, b) = (LaneOf(c.A, lane, s), LaneOf(c.B, lane, s));
-                // An exact arm may come out wider than the other: both meet in a type that holds them.
+                // Exact-width branch arms may have different integer widths; widen both to a common type.
                 if (type.Pir is { IsInt: true } && Whole(a, b) && (a.Type != b.Type || a.Type != type) && Meeting(a, b) is { } both) {
                     (a, b, type) = (In(a, both), In(b, both), both);
                 }
@@ -261,13 +261,13 @@ public sealed partial class Checker {
         throw new InvalidOperationException($"{e.GetType().Name} of type `{e.Type}` was not kept before its lanes were taken.");
     }
 
-    /// <summary>The smaller or larger of two lanes, which an exact one may have made of two widths: they meet in one type first.</summary>
+    /// <summary>Applies <c>min</c> or <c>max</c> to two lanes after widening mixed integer widths to a common type.</summary>
     Expr Least(Syntax s, Arith op, (Expr A, Expr B) both, Syntax at) =>
         Least(s, op, both.A, both.B, at, at);
 
     static (Expr, Expr) Met(Expr a, Expr b) => Whole(a, b) && a.Type != b.Type && Meeting(a, b) is { } both ? (In(a, both), In(b, both)) : (a, b);
 
-    /// <summary>Whether every part is a single whole number, so that they can meet in one type. A refused part has none.</summary>
+    /// <summary>Returns whether every expression has a known scalar integer type.</summary>
     static bool Whole(params ReadOnlySpan<Expr> all) {
         foreach (var e in all) {
             if (e.Type is not Ty.Plain { IsWhole: true, Type.IsVector: false }) {
