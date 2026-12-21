@@ -220,6 +220,9 @@ public abstract record Statement {
 public sealed record Declare(Variable Variable) : Statement;
 public sealed record Store(Place Place, Expr Value) : Statement;
 public sealed record Branch(Expr Condition, Seq<Statement> Then, Seq<Statement> Else) : Statement {
+    /// <summary>Whether only a script that runs comes here, and whether a script comes here from a <c>wait</c>, before which nothing of its source has run.</summary>
+    public bool Guards { get; init; }
+    public bool Resumes { get; init; }
     /// <summary>The author's test in a wait, distinct from the dispatch to that wait.</summary>
     public bool ChecksWait { get; init; }
     /// <summary>Gets whether the branch condition depends on program data and may mispredict; bounds checks and optional checks are treated as predictable.</summary>

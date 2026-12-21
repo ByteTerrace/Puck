@@ -74,6 +74,8 @@ static class AbreastLaws {
         (true, "var one = false for i in 0..k { if a[i] != 0 { one = true break } } if one { own[0] = 1 }"),
         (true, "for i in 0..190 { if a[i] > b[i + 10] and a[i] < n { return i } }"),
         (true, "var at: u32 = 999 for i in 0..k { if a[i] == 0 { at = i break } } own[0] = wrap(at) own[1] = wrap(at / 256)"),
+        // A second count that a step may leave by.
+        (false, "var at: u32 in 0..=63 = 0 for i in 0..200 { if a[i] == n { break } if at == 63 { break } at += 1 } own[0] = u8(at)"),
         // Light that spreads from four neighbours, and none behind a wall.
         (true, "let from = stack([[u8; 40]; 5]) let to = stack([[u8; 40]; 5]) for y in 0..5 { for x in 0..40 { from[y][x] = a[y * 40 + x] } } for y in 0..5 { for x in 0..40 { if from[y][x] < 9 { to[y][x] = 0 continue } var best = from[y][x] for i in 0..4 { let there = from[y + side[i].y][x + side[i].x] else 0 best = max(best, there) } to[y][x] = max(best - 1, 0) } } for y in 0..5 { for x in 0..40 { own[y * 40 + x] = to[y][x] } }"),
         // Whether the place lies in `a` depends on both loops, and lanes ask about one.
@@ -89,6 +91,77 @@ static class AbreastLaws {
         (false, "for i in 0..100 { own[i] = wrap(i) }"),
         (false, "for i in 0..90 { if a[i] > 99 { own[i] = a[i + 100] a[i] = max(own[i], own[i + 90]) } else { own[i] = 1 a[i] = 2 } }"),
     ];
+
+    /// <summary>
+    /// The same for <c>v</c> and <c>w</c>, two views of any length. A lane may read ahead, or write back, only what the length says is there: by itself, through a call that
+    /// stands in the function, or by what the code asks before the loop.
+    /// </summary>
+    static readonly (bool Turned, string Text)[] Views = [
+        (true, "for i in 0..length(v) { if v[i] == n { return i } } return 999"),
+        (true, "for i in 0..length(v) { if v[i] == n { v[i] = 1 } } return 0"),
+        (true, "var s: u32 = 0 for i in 0..length(w) { if w[i] > n { s = wrap(s + 1) } } return s"),
+        (true, "if length(v) != length(w) { return 9 } for i in 0..length(w) { if w[i] > n { v[i] = w[i] } } return 0"),
+        (true, "if k > length(v) { return 9 } for i in 0..k { if v[i] == n { return i } } return 999"),
+        (true, "if k < length(v) and m <= length(v) - k { for i in 0..m { if v[k + i] == n { return i } } } return 999"),
+        (true, "return first(of = v, that = n)"),
+        (true, "if k > length(v) { return 9 } return first_from(of = v[k..], that = n)"),
+        (true, "if k > m or m > length(v) { return 9 } return first_part(of = v[k..m], that = n)"),
+        (true, "return any_first(of = v, that = n)"),
+        // What is proved of the second count holds only for steps that the loop reaches, and lanes run ahead.
+        (false, "if length(v) < 64 { return 9 } var at: u32 in 0..=63 = 0 for i in 0..200 { if v[at] == n { break } if at == 63 { break } at += 1 } return at"),
+        (true, "var at: u32 = m for i in 0..length(v) { if v[i] == n { return at } at = wrap(at - 1) } return 999"),
+        (false, "var at: u32 = m for i in 0..length(v) { let x = w[at] else { return i } if x == n { return at } at = wrap(at - 1) } return 999"),
+        (false, "var at: u32 = 0 for i in 0..length(v) { if v[i] == n { return at } if at >= length(w) { break } if w[at] > 200 { return i } at += 1 } return 999"),
+        // A view that gets shorter, and places and lengths that a step reads.
+        (false, "var rest = w for i in 0..200 { let x = rest[0] else { break } if x == n { return i } rest = rest[1..] } return 999"),
+        (false, "for i in 0..length(v) { let at = v[i] let x = w[at] else { break } if x == n { return i } } return 999"),
+        (true, "for i in 0..min(k, length(v)) { let few = v[i] if few > length(w) { return 7 } for j in 0..few { if w[j] == n { return i * 256 + j } } } return 999"),
+        // The check that `i` lies in `w` is made at each step, and the loop goes on behind it.
+        (false, "for i in 0..length(v) { if i < length(w) { if w[i] == n { return i } } } return 999"),
+        (false, "if k > length(v) + 1 { return 9 } for i in 0..k { let x = v[i] else { return 7 } if x == n { return i } } return 999"),
+    ];
+
+    /// <summary>Runs <see cref="Views"/> where nothing lies behind a view, or nothing before it.</summary>
+    static int OfAnyLength(Random rng) {
+        var made = new Session().Compile([new Source("views.puck", $$"""
+            raw module V
+            {{string.Concat(new[] { "first", "first_from", "first_part" }.Select(f => $"fn {f}(of: [u8], that: u8) -> u32 {{ for i in 0..length(of) {{ if of[i] == that {{ return i }} }} return 999 }}\n"))}}
+            fn any_first(of: [T], that: T) -> u32 where T in any { for i in 0..length(of) { if of[i] == that { return i } } return 999 }
+            {{string.Concat(Views.Select((p, k) => $"export fn f{k}(v: &[u8], w: [u8], n: u8, m: u32 in 0..={Size}, k: u32 in 0..={Size}) -> u32 {{ {p.Text} }}\n"))}}
+            """)], false);
+        Assert.True(made.Succeeded, string.Join('\n', made.All.Take(3)));
+        // Each is called once, so it stands in the function that calls it.
+        string[] roots = [.. Views.Select((_, k) => $"f{k}")];
+        var module = Inliner.Run(made.Modules["V"].Pir!, roots);
+        using var native = Native.Load(module, roots);
+        var runs = 0;
+        foreach (var ((turned, body), root) in Views.Zip(roots)) {
+            var alone = module with { Functions = new[] { module.Functions.First(f => f.Name == root) } };
+            var ready = Selector.Passes.TakeWhile(p => p.Name != "Abreast").Aggregate(alone.Functions[0], (f, p) => p.Run(module, f, new Asking(Tier.Low)));
+            Assert.True(turned != ReferenceEquals(Abreast.Run(module, ready), ready), $"`{body}` is {(turned ? "not " : "")}turned\n{Printer.Print(alone)}");
+            var passes = new Passes(alone);
+            foreach (var length in new[] { 0, 1, 31, 32, 33, 64, 65, rng.Next(Size), Size }) {
+                foreach (var last in new[] { true, false }) {
+                    var other = rng.Next(3) == 0 ? rng.Next(Size) : length;
+                    var (v, w) = last ? (Room - length, 0) : (0, Room - other);
+                    var memory = new byte[Room];
+                    var few = rng.Next(2) == 0 ? 256 : 12;
+                    for (var i = 0; i < Size; i++) (memory[i], memory[^(i + 1)]) = ((byte)rng.Next(few), (byte)rng.Next(few));
+                    var (n, m, k) = (rng.Next(few), rng.Next(length + 1), rng.Next(3) == 0 ? rng.Next(Size) : rng.Next(length + 1));
+                    var after = (byte[])memory.Clone();
+                    BigInteger[][] args = [[v], [length], [w], [other], [n], [m], [k]];
+                    var where = $"`{body}`, v at {v} of {length}, w at {w} of {other}, n = {n}, m = {m}, k = {k}";
+                    var result = new Interpreter(alone, after).Call(root, args)[0][0];
+                    if (passes.Differs(root, memory, args, after, result) is { } wrong) throw new LawFailure($"{where}: {wrong}");
+                    long got;
+                    unsafe { fixed (byte* p = memory) got = native.Call(root, (long)p + v, length, (long)p + w, other, n, m, k); }
+                    Assert.True((uint)got == (uint)result && memory.AsSpan().SequenceEqual(after), $"{where}: the machine code leaves other bytes, or returns {(uint)got} and not {result}");
+                    runs++;
+                }
+            }
+        }
+        return runs;
+    }
 
     /// <summary>
     /// Whether a load that only some lanes make can be made for all: how far from <c>%p</c> each of 40 steps loads, in a parameter that holds 100 bytes, in a <c>stack</c> of
@@ -197,6 +270,7 @@ static class AbreastLaws {
         AtTheEdge();
         UnderAMask();
         var rng = new Random(seed);
+        var ofViews = OfAnyLength(rng);
         string Of(string body, int k) => $$"""
             export fn f{{k}}(a: &[u8; {{Size}}], b: [u8; {{Size}}], n: u8, m: u32 in 0..=8, k: u32 in 0..={{Size}}) -> u32 {
               let own = stack([u8; {{Size}}])
@@ -276,7 +350,7 @@ static class AbreastLaws {
             }
         }
         Assert.True(turned > Drawn / 3, $"seed {seed}: only {turned} loops are turned");
-        Console.WriteLine($"x86/abreast: seed {seed}, {turned} of {programs.Count} loops turned, {runs} runs; together they take {isNow / 1000} ns, and {was / 1000} ns step by step");
+        Console.WriteLine($"x86/abreast: seed {seed}, {turned} of {programs.Count} loops turned, {runs} runs and {ofViews} over views; together they take {isNow / 1000} ns, and {was / 1000} ns step by step");
     }
 
     /// <summary>A loop of up to 70 steps or over rows, whose steps work out a byte in a way that lanes may follow.</summary>

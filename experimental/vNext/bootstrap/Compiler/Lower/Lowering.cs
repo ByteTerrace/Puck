@@ -154,8 +154,8 @@ public sealed partial class Lowering {
             b.Set(given, [env]);
             b.Run(f.After);
         }
-        return b.Finish(f.Name, Seq<PType>.Empty, Effect.Sim, []) with { Holds = layout is null ? Seq<int>.Empty
-            : new[] { Formats.Measure.Of(layout.Root, layout.Rule).Size, 0 }.Concat(f.Parameters.Select(p => p.Type is Ty.Ref of ? Formats.Measure.Of(of.Target.InMemory(), LayoutRule.State).Size : 0)).ToArray() };
+        return b.Finish(f.Name, Seq<PType>.Empty, Effect.Sim, []) with { Holds = layout is null ? []
+            : new[] { Formats.Measure.Of(layout.Root, layout.Rule).Size, 0 }.Concat(f.Parameters.Select(p => p.Type is Ty.Ref of ? Formats.Measure.Of(of.Target.InMemory(), LayoutRule.State).Size : 0)).Select(n => new Extent(n)).ToArray() };
     }
 
     /// <summary>Lowers <c>migrate(old, new, env) -&gt; u32</c> to update the initialized <c>new</c> block and return 0 to accept.</summary>
@@ -183,16 +183,16 @@ public sealed partial class Lowering {
             var leaves = p.Type.Leaves.ToList();
             b.Set(p, [.. leaves.Select((t, i) => b.Parameter(leaves.Count == 1 ? p.Name : $"{p.Name}{FunctionSymbol.Made}{i}", t))]);
         }
+        var holds = f.Parameters.SelectMany(p => p.Type.Leaves.Select((t, i) => i > 0 || t != PType.Ptr ? default : p.Type is Ty.View { Count: null } v ? new Extent(v.Element.IsOpen ? 0 : v.Stride, b.Get(p)[1]) : new(Held(p.Type)))).ToArray();
         var results = f.Result.Leaves.ToArray();
         b.Run(f.Body);
-        var holds = f.Parameters.SelectMany(p => p.Type.Leaves.Select((t, i) => i == 0 && t == PType.Ptr ? Held(p.Type) : 0)).ToArray();
-        return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Takes = Taken(f), Holds = holds.Any(h => h > 0) ? holds : Seq<int>.Empty, Behind = f.Any is null ? [] : Behind(f) };
+        return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Takes = Taken(f), Holds = holds.Any(h => h != default) ? holds : [], Behind = f.Any is null ? [] : Behind(f) };
     }
 
     /// <summary>What lies behind each parameter that is an address of something with a type left open, for <see cref="Function.Holds"/> of a version.</summary>
     static Seq<Shape?> Behind(FunctionSymbol f) {
         var all = f.Parameters.SelectMany(p => p.Type.Leaves.Select((_, i) => i > 0 ? null : p.Type switch {
-            Ty.Ref { Target: { IsOpen: true } of } => of.Shape, Ty.View { Count: { } n, Element: { IsOpen: true } of } => new Shape.Many(of.Shape, (int)n), _ => null,
+            Ty.Ref { Target: { IsOpen: true } of } => of.Shape, Ty.View { Element: { IsOpen: true } of, Count: var n } => new Shape.Many(of.Shape, (int)(n ?? 1)), _ => null,
         })).ToArray();
         return all.Any(s => s is not null) ? all : [];
     }

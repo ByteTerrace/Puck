@@ -31,7 +31,7 @@ public sealed partial class Checker {
 
     /// <summary>Hides local, input and state field names while checking another body. A constant call or a late specialization must see only its own scope.</summary>
     void Aside(Action read) {
-        var own = (chosen, leftOpen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping);
+        var own = (chosen, leftOpen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping, nobody);
         var seen = locals.Values.Concat(module.Fields.Select(f => f.Variable)).Concat(module.Inputs).Where(v => declared.TryGetValue(v.Name, out var d) && d.Span == v.Span).Select(v => (v.Name, Was: declared[v.Name])).ToList();
         var (inside, told, shown, script) = (locals.ToList(), said.ToList(), proved.ToList(), scripting);
         scripting = null;
@@ -41,10 +41,10 @@ public sealed partial class Checker {
         locals.Clear();
         said.Clear();
         proved.Clear();
-        (chosen, leftOpen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, wrapping) = (null, null, false, false, false, 0, 0, null, null, null, null, Span.At(-1), null, null, null, false);
+        (chosen, leftOpen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, wrapping, nobody) = (null, null, false, false, false, 0, 0, null, null, null, null, Span.At(-1), null, null, null, false, null);
         read();
         scripting = script;
-        (chosen, leftOpen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping) = own;
+        (chosen, leftOpen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping, nobody) = own;
         foreach (var (name, was) in seen) {
             if (declared.TryGetValue(name, out var function)) beside[name] = function;
             declared[name] = was;
@@ -190,7 +190,7 @@ public sealed partial class Checker {
                 yield break;
             }
             // Two layouts of a script are alike to `Same`, which passes over a variant that is gone.
-            static bool Scripted(Ty t) => t is Ty.Record r && (ScriptSymbol.Is(r) || r.Members.Any(m => Scripted(m.Type))) || t is Ty.Array a && Scripted(a.Element);
+            static bool Scripted(Ty t) => t is Ty.Record r && (ScriptSymbol.Is(r) || r.Members.Any(m => Scripted(m.Type))) || t is Ty.Array a && Scripted(a.Element) || t is Ty.Population p && Scripted(p.Element);
             var stops = Scripted(to) && to.ToLayout() != from.ToLayout();
             if (Same(from, to) && !stops && (!all || !to.InPlace)) {
                 if (all) yield return $"{target} = {read}";
@@ -211,6 +211,12 @@ public sealed partial class Checker {
                     arms.Add($"{v.Name}{(carried.Contains("was", StringComparison.Ordinal) ? "(was)" : "")} {{ {target} = .{heir.Name}{carried} }}");
                 }
                 yield return $"match {read} {{ {string.Join(' ', arms)} }}";
+                yield break;
+            }
+            if (to is Ty.Population of && from is Ty.Population was0 && stops) {
+                // Each member that lived is there already, and only what the script holds is gone.
+                var lines = InPlace(of.Element, was0.Element, "one", "was", depth + 1).ToList();
+                yield return lines.Exists(l => l.Contains("was", StringComparison.Ordinal)) ? $"for (id, was) in {read} {{ if let one = &{target}[id] {{ {string.Join(' ', lines)} }} }}" : $"for (id, one) in &{target} {{ {string.Join(' ', lines)} }}";
                 yield break;
             }
             if (to is Ty.Population crowd) {
@@ -407,7 +413,7 @@ public sealed partial class Checker {
             }
             list.Skip(first).ToList().ForEach(x => x.Start = s.Span.Start);
             if (within && list.Count > first) {
-                var entered = new Branch(new Logic(false, Running, StandsIn(s)), list.Skip(first).ToArray(), Seq<Statement>.Empty) { Start = s.Span.Start };
+                var entered = new Branch(new Logic(false, Running, StandsIn(s)), list.Skip(first).ToArray(), Seq<Statement>.Empty) { Start = s.Span.Start, Guards = true };
                 list.RemoveRange(first, list.Count - first);
                 list.Add(entered);
                 guarded = list.Count;
@@ -987,6 +993,7 @@ public sealed partial class Checker {
     }
 
     Store Written(Place p, Expr value) {
+        if (value.Type is Ty.Ref or Ty.View { One: true }) refers[p.Root] = value;
         if (p.Type.Pir is { IsFloat: false }) {
             Become(p, value);
         } else if (p.Type is Ty.View { Count: null } && p.Count == 2) {
@@ -1156,10 +1163,10 @@ public sealed partial class Checker {
         }
         if (!place.Viewed) Node(left.Span, "it writes memory");
         if (Lies(place)) {
-            if (Afresh(place, left, right) is (true, var made)) return made;
+            if (Afresh(place, left, right) is (true, var made)) return Stirring(made, place);
             var (within, moved) = (place.Of is null ? null : sought, Moves);
             var copied = Copied(place, left, right);
-            if (within is not var (_, _, crowd, _) || copied is null || !Changed(crowd, moved)) return copied;
+            if (within is not var (_, _, crowd, _) || copied is null || !Changed(crowd, moved)) return Stirring(copied, place);
             Error("E014", right.Span, new($"`{left.Text}` may be gone when this is copied into it: finding what to copy may remove members") {
                 Help = "Find it first, with a `let`, and copy it then.",
             }, Stand(new Span(left.Span.Start, right.Span.End), ""));
@@ -1187,7 +1194,7 @@ public sealed partial class Checker {
         }
         var write = new MemoryWrite(place.Type, place.At, value) { Holds = held };
         said[write] = right.Span;
-        return write;
+        return Stirring(write, place);
     }
 
     /// <summary>Resolves the writable variable or member target of an assignment (state field in begin, tick or migrate, or <c>var</c>).</summary>
@@ -2000,6 +2007,10 @@ public sealed partial class Checker {
             return done is Sequence { First: var steps } ? new Do(new Sequence(steps, Constant(Ty.U32, 0))) : null;
         }
         var bound = Bind(call, null);
+        if (bound is Sequence { First: var called0, Then: Build } && bound.Type == Ty.None) {
+            return new Do(new Sequence(called0, Constant(Ty.U32, 0)));
+        }
+        bound = answers.GetValueOrDefault(bound) ?? bound;
         if (bound is Invoke { Type: var answer } && answer != Ty.None) {
             if (answer == current.Result && current.Syntax.Child(SyntaxKind.Block)?.Nodes is [.., var end] && end == s) {
                 Error("T022", s.Span, new($"Missing `return` for {FunctionSymbol.Said(current.Name)} result") {

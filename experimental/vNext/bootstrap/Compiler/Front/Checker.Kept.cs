@@ -252,6 +252,8 @@ public sealed partial class Checker {
                 Read(s);
             }
             key.Append(module.State?.Hash).Append(' ').Append(module.Previous?.Hash).Append(' ').AppendJoin(' ', scripts.Keys).Append(ShowsLeft).Append(scripts.Count > 0 && Restarts).Append('\n');
+            // Which populations hold the struct of each script follows from the types of the fields, and where the reference to it ends hangs on that.
+            foreach (var s in scripts.Values) key.Append(s.Many).Append(' ').Append(s.Comes).Append(' ').AppendJoin(' ', s.Crowds.Select(f => f.Variable.Name)).Append('\n');
         }
         if (kind == "script" && text.Any(Seconds) && !Means(key, ScriptSymbol.Rate)) {
             return null;
@@ -322,6 +324,9 @@ public sealed partial class Checker {
                 if (!Spell(to.Append(' '), p)) return false;
             }
         }
+        if (scripts.TryGetValue(n, out var script)) {
+            to.Append("script ").Append(script.Of).Append(' ').Append(string.Join(" and ", script.Facts)).Append('\n');
+        }
         if (constants.ContainsKey(n)) {
             if (tableTypes.TryGetValue(n, out var element)) {
                 if (miscounted.Contains(n) || !Spell(to.Append("table "), element)) return false;
@@ -349,6 +354,7 @@ public sealed partial class Checker {
         }
         foreach (var f in module.Fields.Where(x => x.Variable.Name == n)) {
             if (!Spell(to.Append("field ").Append(f.Variable.Index).Append(' '), f.Variable.Type)) return false;
+            if (f.Variable.Type is Ty.Population { Home: "" } crowd) to.Append(" rows ").Append(ToRows(crowd));
         }
         foreach (var i in module.Inputs.Where(x => x.Name == n)) {
             if (!Spell(to.Append("input ").Append(i.Index).Append(' '), i.Type)) return false;

@@ -155,11 +155,6 @@ public static class Builder {
     /// <summary>Computes a module build key from its compiler, source, and recorded dependencies (<see cref="Doors.Asked"/> and called functions).</summary>
     public static Digest Key(Digest compiler, Digest source, IEnumerable<(string Name, Digest Of)> from) => BuildKey.Of(source, compiler, BuildKey.Target, "", from);
 
-    static Function Hollow(Function f) => f with {
-        ParamBindings = Seq<Puck.Pir.Binding?>.Empty, Results = Seq<PType>.Empty, ResultBindings = Seq<Puck.Pir.Binding?>.Empty, Effect = Effect.Present,
-        Body = new Region(Seq<Value>.Empty, new Instr[] { new Return(Seq<Value>.Empty) }),
-    };
-
     internal static string Tokens(Syntax s) => string.Join(' ', Enumerable.Range(s.First, s.End - s.First).Select(i => s.TextOf(s.Tree.TokenAt(i))));
 
     static string Told(Syntax module, bool all) {
@@ -278,7 +273,7 @@ public static class Builder {
     }
 
     // Keep export ordinal slots stable while stubbing GPU-only helpers out of CPU images.
-    static Module Hollowed(Module pir) => pir with { Functions = pir.Functions.Select(f => f.Effect == Effect.Gpu && f.Stage == Stage.None ? Hollow(f) : f).ToArray() };
+    static Module Hollowed(Module pir) => pir with { Functions = pir.Functions.Select(f => f.Effect == Effect.Gpu && f.Stage == Stage.None ? Versions.Hollow(f) : f).ToArray() };
 
     static Module Folded(Module hollow, IReadOnlyList<string> roots, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages) {
         var linked = stages.Run("optimize", () => Bodies.Linked(hollow, roots, name => below.GetValueOrDefault(name) is { Travels: true } p ? p.Pir : null));
