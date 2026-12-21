@@ -1,0 +1,226 @@
+using System.Collections.Concurrent;
+using Puck.Compiler;
+using Puck.Compiler.X64;
+
+namespace Puck.Laws;
+
+// Every register an operation's bytes write is one it may write: the home of a definition, a register its form takes (rdx where
+// TakesRdx says, what a call clobbers, what a return restores), a scratch register the emitter keeps for itself today (xmm0 too where
+// the allocator keeps it for SHA rounds), or one the same span saves and restores (cpuid's rbx and rcx, a shift's rcx). The bytes are
+// the main span and every cold fragment the operation deferred, decoded here with a write table of the law's own: an opcode missing
+// from it fails the law, never guesses. Also: rsp changes only in calls and returns, vzeroupper only there, and a callee-saved
+// register is written only when the prologue saved it or the span restores it. The programs and forms compiled here also run
+// natively against the interpreter. Restoring is read along the span in order, ignoring its branches.
+//
+// Scratch is the allowlist the allocator end state empties: the law reports, form by form, which scratch registers each form writes,
+// and the end state removes a register from Scratch once no form needs it. Two omissions must fail: without r10 among the scratch
+// registers, and without TakesRdx.
+public static class X64Declared {
+    static readonly Gpr[] Scratch = [Gpr.Rax, Gpr.R10, Gpr.R11];
+    static readonly int[] ScratchVectors = [14, 15];
+    static readonly Gpr[] Kept = [Gpr.Rbx, Gpr.Rbp, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15];
+    static readonly Gpr[] Clobbered = [Gpr.Rax, Gpr.Rcx, Gpr.Rdx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9, Gpr.R10, Gpr.R11];
+
+    /// <summary>Registers an instruction writes: general registers and vector registers as bit masks, whether it moves rsp, and
+    /// whether it clears the upper lanes of every vector register.</summary>
+    public readonly record struct Writes(int Gprs, int Vectors, bool Stack, bool Uppers, bool Call);
+
+    public static void Declared() => Run(5, 40);
+
+    public static void Run(int seed, int programs) {
+        var seen = new ConcurrentBag<Emitter.Emitted>();
+        Emitter.Watch.Value = seen.Add;
+        try {
+            foreach (var sources in new[] {
+                MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu"),
+                MappedModules.Sources([.. Directory.GetFiles(Path.Combine(Paths.Root, "src", "stub"), "*.puck"), $"src/stub/{(OperatingSystem.IsWindows() ? "win" : "linux")}", "src/stub/test-root", "src/std"]),
+                MappedModules.Sources("worlds", "src/std"),
+            }) {
+                var c = new Session().Compile(sources, true);
+                Assert.True(c.All.Count == 0, string.Join('\n', c.All.Take(5)));
+            }
+            X64Programs.Differ(programs, seed);
+            X64Forms.Run(seed, 1);
+        } finally {
+            Emitter.Watch.Value = null;
+        }
+        var all = seen.ToArray();
+        Assert.True(all.Length > 500, $"only {all.Length} functions were emitted, so the law judged too little");
+
+        var faults = Judge(all, Scratch, true, out var forms, out var spans, out var cold);
+        Assert.True(faults.Count == 0, $"{faults.Count} writes nobody declared, the first: {string.Join("\n", faults.Take(8))}");
+        Assert.True(Judge(all, [.. Scratch.Where(r => r != Gpr.R10)], true, out _, out _, out _).Count > 0, "with r10 left out of the scratch registers, no write was found: the law sees too little");
+        Assert.True(Judge(all, Scratch, false, out _, out _, out _).Count > 0, "with TakesRdx left out, no write was found: the law sees too little");
+        var writing = forms.Where(f => f.Value != 0).OrderBy(f => f.Key, StringComparer.Ordinal).ToList();
+        Console.WriteLine($"x86/declared: {all.Length} functions, {spans} spans of which {cold} cold, {forms.Count} forms; {writing.Count} forms write scratch registers (the end state's list):");
+        foreach (var (form, mask) in writing) {
+            Console.WriteLine($"  {form}: {Named(mask)}");
+        }
+    }
+
+    static string Named(int mask) => string.Join(" ", Enumerable.Range(0, 32).Where(k => (mask >> k & 1) != 0).Select(k => k < 16 ? ((Gpr)k).ToString().ToLowerInvariant() : $"xmm{k - 16}"));
+
+    static string Form(Operation o) => o.Code switch {
+        Code.Unary => $"Unary.{o.UnaryOp}",
+        Code.Convert => $"Convert.{o.ConvertOp}",
+        Code.Atomic => $"Atomic.{o.AtomicOp}",
+        Code.Packed => $"Packed.{o.PackedOp}",
+        _ => $"{o.Code}",
+    } + $" {o.Kind}";
+
+    static List<string> Judge(Emitter.Emitted[] all, Gpr[] scratch, bool rdx, out Dictionary<string, int> forms, out int spans, out int cold) {
+        var faults = new List<string>();
+        forms = [];
+        (spans, cold) = (0, 0);
+        foreach (var e in all) {
+            var (f, homes, code) = (e.Function, e.Homes, e.Code.Code);
+            foreach (var (i, from, to) in e.Spans) {
+                spans++;
+                cold += from >= e.Body ? 1 : 0;
+                var o = f.Operations[i];
+                var (gprs, vectors) = (0, 0);
+                foreach (var d in o.Defines) {
+                    if (homes.Homes[d] is { InRegister: true } h) {
+                        if (f.IsFloat[d]) vectors |= 1 << h.Number; else gprs |= 1 << h.Number;
+                    }
+                }
+                var mayStack = o.Code is Code.Call or Code.Return;
+                if (o.Code == Code.Call) {
+                    gprs |= Clobbered.Aggregate(0, (m, r) => m | 1 << (int)r);
+                    vectors = 0xFFFF;
+                }
+                if (o.Code == Code.Return) {
+                    gprs |= homes.Saved.Aggregate(1 << (int)Gpr.Rbp, (m, r) => m | 1 << (int)r);
+                    foreach (var p in o.Call!.Results) {
+                        if (p.Kind == PlaceKind.Gpr) gprs |= 1 << p.Number; else if (p.Kind == PlaceKind.Xmm) vectors |= 1 << p.Number;
+                    }
+                }
+                if (rdx && Emitter.TakesRdx(o)) gprs |= 1 << (int)Gpr.Rdx;
+                // xmm0 is kept for SHA rounds whenever the function holds packed vectors (Allocator), so it is scratch there.
+                var scratchVectors = f.Slots.Exists(w => w > 1) ? [0, .. ScratchVectors] : ScratchVectors;
+                var taken = 0;
+                // What each register holds: its own value at the start (0..15 general, 16..31 vector), a copy of another's, or a new one.
+                var holds = Enumerable.Range(0, 32).ToArray();
+                var fresh = 32;
+                var later = new List<(Instruction Step, int Register)>();
+                for (var at = from; at < to;) {
+                    Instruction step;
+                    Writes w;
+                    try {
+                        step = Instruction.Read(code, at);
+                        w = Of(code, step);
+                    } catch (Exception x) when (x is InvalidOperationException or IndexOutOfRangeException or ArgumentOutOfRangeException) {
+                        faults.Add($"{f.Name} op {i} ({Form(o)}) at {at}: {x.Message}");
+                        break;
+                    }
+                    at = step.Next;
+                    var copied = step is { Map: 0, Opcode: 0x8B or 0x89, Memory: false, Wide: true } ? holds[step.Opcode == 0x8B ? step.Rm : step.Reg] : -1;
+                    for (var r = 0; r < 32; r++) {
+                        if (((r < 16 ? w.Gprs >> r : w.Vectors >> (r - 16)) & 1) == 0) continue;
+                        holds[r] = copied >= 0 ? copied : fresh++;
+                        later.Add((step, r));
+                    }
+                    if (w.Stack && !mayStack) {
+                        faults.Add($"{f.Name} op {i} ({Form(o)}) at {step.At}: moves rsp");
+                    }
+                    if (w.Uppers && !mayStack) {
+                        faults.Add($"{f.Name} op {i} ({Form(o)}) at {step.At}: clears the upper lanes of every vector register");
+                    }
+                    if (w.Call && o.Code != Code.Call) {
+                        faults.Add($"{f.Name} op {i} ({Form(o)}) at {step.At}: calls, which only a call may");
+                    }
+                }
+                // A register written and holding its own value again at the end of the span was saved and restored: allowed, and named in the
+                // form's list, since the end state declares it instead.
+                foreach (var (step, r) in later) {
+                    var (declared, scratching, restored) = r < 16
+                        ? ((gprs >> r & 1) != 0, scratch.Contains((Gpr)r), holds[r] == r)
+                        : ((vectors >> (r - 16) & 1) != 0, scratchVectors.Contains(r - 16), holds[r] == r);
+                    var named = r < 16 ? ((Gpr)r).ToString() : $"xmm{r - 16}";
+                    if (!declared && (scratching || restored)) {
+                        taken |= 1 << r;
+                    } else if (!declared && !(r == (int)Gpr.Rsp && mayStack)) {
+                        faults.Add($"{f.Name} op {i} ({Form(o)}) at {step.At}: writes {named}, which it does not declare [{Convert.ToHexString(code, step.At, step.Next - step.At)}]");
+                    }
+                    if (r < 16 && Kept.Contains((Gpr)r) && !homes.Saved.Contains((Gpr)r) && o.Code != Code.Return && !restored) {
+                        faults.Add($"{f.Name} op {i} ({Form(o)}) at {step.At}: writes callee-saved {named}, which the prologue did not save");
+                    }
+                }
+                forms[Form(o)] = forms.GetValueOrDefault(Form(o)) | taken;
+            }
+        }
+        return faults;
+    }
+
+    // The law's own table of what each emitted opcode writes (Intel SDM Vol. 2). Memory operands write no register.
+    public static Writes Of(ReadOnlySpan<byte> code, Instruction step) {
+        var i = step;
+        var p = i.At;
+        while (code[p] is 0x66 or 0xF2 or 0xF3 or 0xF0) p++;
+        var vex = code[p] == 0xC4;
+        int G(int r) => 1 << r;
+        var rm = i.Memory ? 0 : G(i.Rm);
+        var vrm = i.Memory ? 0 : G(i.Rm);
+        Writes R(int gprs) => new(gprs, 0, false, false, false);
+        Writes V(int vectors) => new(0, vectors, false, false, false);
+        var ext = i.Reg & 7;
+        Writes Unknown() => throw new InvalidOperationException($"x86/declared has no row for opcode {i.Map}/0x{i.Opcode:x2} /{ext} (prefix 0x{i.Prefix:x2}{(vex ? ", VEX" : "")})");
+        return (i.Map, i.Opcode) switch {
+            (0, < 0x40) when (i.Opcode & 7) < 4 => (i.Opcode >> 3) == 7 ? R(0) : R((i.Opcode & 2) != 0 ? G(i.Reg) : rm),
+            (0, >= 0x50 and < 0x58) => new(0, 0, true, false, false),
+            (0, >= 0x58 and < 0x60) => new(G(i.Rm), 0, true, false, false),
+            (0, 0x63 or 0x69 or 0x6B or 0x8B or 0x8D) => R(G(i.Reg)),
+            (0, 0x80 or 0x81 or 0x83) => R(ext == 7 ? 0 : rm),
+            (0, 0x84 or 0x85) => R(0),
+            (0, 0x87) => R(G(i.Reg) | rm),
+            (0, 0x88 or 0x89 or 0xC1 or 0xD3 or 0xC7) when i.Opcode != 0xC7 || ext == 0 => R(rm),
+            (0, 0x99) => R(G((int)Gpr.Rdx)),
+            (0, >= 0xB8 and < 0xC0) => R(G(i.Rm)),
+            (0, 0xF6 or 0xF7) => ext switch {
+                0 or 1 => R(0),
+                2 or 3 => R(rm),
+                _ => R(G((int)Gpr.Rax) | (i.Opcode == 0xF7 ? G((int)Gpr.Rdx) : 0)),
+            },
+            (0, 0xFF) => ext switch {
+                0 or 1 => R(rm),
+                2 => new(0, 0, false, false, true),
+                4 => R(0),
+                6 => new(0, 0, true, false, false),
+                _ => Unknown(),
+            },
+            (0, 0xE8) => new(0, 0, false, false, true),
+            (0, 0xC3 or 0xE9 or 0xEB or 0x90 or 0xCC or 0xF9) or (0, >= 0x70 and < 0x80) or (1, >= 0x80 and < 0x90) or (1, 0x1F or 0xB9) => R(0),
+            (1, 0x01) when code[i.Next - 1] == 0xD0 => R(G((int)Gpr.Rax) | G((int)Gpr.Rdx)),
+            (1, 0xA2) => R(G((int)Gpr.Rax) | G((int)Gpr.Rbx) | G((int)Gpr.Rcx) | G((int)Gpr.Rdx)),
+            (1, 0xAE) => R(0),
+            (1, 0xA4 or 0xAC) => R(rm),
+            (1, 0xAF or 0xB6 or 0xB7 or 0xBE or 0xBF or 0xB8 or 0xBC or 0xBD) or (1, >= 0x40 and < 0x50) => R(G(i.Reg)),
+            (1, 0xB1) => R(G((int)Gpr.Rax) | rm),
+            (1, 0xC1) => R(G(i.Reg) | rm),
+            (1, 0xBA) => R(ext == 4 ? 0 : rm),
+            (1, >= 0x90 and < 0xA0) or (1, >= 0xC8 and < 0xD0) => R(rm),
+            (1, 0x77) => new(0, 0, false, true, false),
+            (1, 0x10 or 0x28 or 0x6F or 0x6E or 0x2A or 0x51 or 0x57 or 0x58 or 0x59 or 0x5C or 0x5D or 0x5E or 0x5F) => V(G(i.Reg)),
+            (1, 0xDB or 0xEB or 0xEF or 0xD4 or 0xFA or 0xFE or 0x76 or 0xF4 or 0x62 or 0x6C or 0xC6 or 0x70) => V(G(i.Reg)),
+            (1, 0x11 or 0x29 or 0x7F) => V(vrm),
+            (1, 0x7E) when i.Prefix == 0xF3 => V(G(i.Reg)),
+            (1, 0x7E) => R(rm),
+            (1, 0x2C or 0x2D) => R(G(i.Reg)),
+            (1, 0x2E) => R(0),
+            // The shifts by an immediate write vvvv under VEX, r/m otherwise.
+            (1, 0x72 or 0x73) => V(vex ? G(i.First) : vrm),
+            (2, 0xF0 or 0xF1) when i.Prefix == 0xF2 => R(G(i.Reg)),
+            (2, 0xF0) => R(G(i.Reg)),
+            (2, 0xF1) => R(rm),
+            (2, 0xF6) => R(G(i.Reg) | G(i.First)),
+            (2, 0xF2 or 0xF7) => R(G(i.Reg)),
+            (2, 0x17) => R(0),
+            (2, 0x00 or 0x40 or 0x59 or 0xCB or 0xCC or 0xCD) or (2, >= 0x38 and < 0x40) => V(G(i.Reg)),
+            (3, 0x00 or 0x0F or 0x22 or 0x38 or 0x44) => V(G(i.Reg)),
+            (3, 0x16) => R(rm),
+            (3, 0x39) => V(vrm),
+            (3, 0xF0) => R(G(i.Reg)),
+            _ => Unknown(),
+        };
+    }
+}
