@@ -262,6 +262,8 @@ Ticks, migrations and passes reserve them.
   gives written there, exact where exact width holds, wrapped to T where
   `wrap` is active, and otherwise required to fit T. Its type is T. With an
   `else`, such a `let` says its type. See design/lets.md.
+  T is not what a comparison sees: for `n: u32 in 0..=9`, `let d = n - 9`
+  has type `u32`, and `d < 0` still compares the exact value, down to −9.
 - `x += e` assigns `x + (e)`. Like `-=`, `*=` and `/=`, it evaluates the
   place once, reads its old value, then evaluates `e`. None yields a value.
 - Name struct members and call arguments in declaration order. `positional fn`
