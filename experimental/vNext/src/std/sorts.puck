@@ -65,7 +65,7 @@ fn rank(keys: &[u64], ids: &[u32], to: &[u64], to_ids: &[u32]) -> bool {
       places[j] = wrap(places[j] + less)
       later += less
     }
-    places[i] = u32(i) - later
+    places[i] = i - later
   }
   for i in 0..n {
     to[places[i]] = keys[i] else { return false }

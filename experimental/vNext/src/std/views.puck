@@ -59,7 +59,7 @@ every(n: u32 in 0..=140) {
   for i in 0..141 { to[i] == (if i < n then i + 1 else 0) }
   for i in 0..140 { from[i] = ~u8(i + 1) }
   copy(to = to, from = from[0..n])
-  for i in 0..141 { to[i] == (if i < n then ~(i + 1) else 0) }
+  for i in 0..141 { to[i] == (if i < n then ~u8(i + 1) else 0) }
   // Checks overlapping copies with `to` at or below `from` for every offset 0..=65 (past one 64-byte iteration).
   let some = stack([u8; 206])
   for down in 0..=65 {

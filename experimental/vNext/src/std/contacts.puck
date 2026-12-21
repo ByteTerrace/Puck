@@ -563,18 +563,9 @@ fn blend(
   let c: i128 in 0..=1 << 60 = sr >> down else { return p }
   let total = a + b + c
   if total == 0 { return p }
-  let x: i128 in -point..=point = Wholes.nearest_divide(
-    a = a * p.x + b * q.x + c * r.x,
-    b = total,
-  ) else { return p }
-  let y: i128 in -point..=point = Wholes.nearest_divide(
-    a = a * p.y + b * q.y + c * r.y,
-    b = total,
-  ) else { return p }
-  let z: i128 in -point..=point = Wholes.nearest_divide(
-    a = a * p.z + b * q.z + c * r.z,
-    b = total,
-  ) else { return p }
+  let x: i128 in -point..=point = Wholes.nearest_divide(a = a * p.x + b * q.x + c * r.x, b = total) else { return p }
+  let y: i128 in -point..=point = Wholes.nearest_divide(a = a * p.y + b * q.y + c * r.y, b = total) else { return p }
+  let z: i128 in -point..=point = Wholes.nearest_divide(a = a * p.z + b * q.z + c * r.z, b = total) else { return p }
   return (x, y, z)
 }
 
@@ -601,11 +592,7 @@ fn beside(
 }
 
 fn cross(p: i64x3 in -edge..=edge, q: i64x3 in -edge..=edge) -> i64x3 in -across..=across {
-  return (
-    i128(p.y) * q.z - i128(p.z) * q.y,
-    i128(p.z) * q.x - i128(p.x) * q.z,
-    i128(p.x) * q.y - i128(p.y) * q.x
-  )
+  return (p.y * q.z - p.z * q.y, p.z * q.x - p.x * q.z, p.x * q.y - p.y * q.x)
 }
 
 fn triple(n: i64x3 in -across..=across, p: i64x3 in -point..=point, q: i64x3 in -point..=point) -> i128 in -(1
@@ -613,7 +600,7 @@ fn triple(n: i64x3 in -across..=across, p: i64x3 in -point..=point, q: i64x3 in 
   let x = i128(p.y) * i128(q.z) - i128(p.z) * i128(q.y)
   let y = i128(p.z) * i128(q.x) - i128(p.x) * i128(q.z)
   let z = i128(p.x) * i128(q.y) - i128(p.y) * i128(q.x)
-  return i128(n.x) * x + i128(n.y) * y + i128(n.z) * z
+  return n.x * x + n.y * y + n.z * z
 }
 
 fn dot(p: i64x3 in -point..=point, q: i64x3 in -point..=point) -> i128 in -(3 << 56)..=3 << 56 {
@@ -626,26 +613,26 @@ fn size_of(p: i64x3 in -point..=point) -> i128 in 0..=3 << 56 {
   return x * x + y * y + z * z
 }
 fn dot_edge(p: i64x3 in -edge..=edge, q: i64x3 in -edge..=edge) -> i128 in -(3 << 58)..=3 << 58 {
-  return i128(p.x) * q.x + i128(p.y) * q.y + i128(p.z) * q.z
+  return p.x * q.x + p.y * q.y + p.z * q.z
 }
 fn dot_point_edge(p: i64x3 in -point..=point, q: i64x3 in -edge..=edge) -> i128 in -(3 << 57)..=3 << 57 {
-  return i128(p.x) * q.x + i128(p.y) * q.y + i128(p.z) * q.z
+  return p.x * q.x + p.y * q.y + p.z * q.z
 }
 fn dot_far(p: i64x3 in -cut..=cut, q: i64x3 in -point..=point) -> i128 in -(3 << 68)..=3 << 68 {
   return p.x * q.x + p.y * q.y + p.z * q.z
 }
 fn square_length(m: i64x3 in -cut..=cut) -> u128 in 0..=3 << 80 {
-  let x = u128(abs(m.x))
-  let y = u128(abs(m.y))
-  let z = u128(abs(m.z))
+  let x = abs(m.x)
+  let y = abs(m.y)
+  let z = abs(m.z)
   return x * x + y * y + z * z
 }
 
 // Rounds `v * n / d` per lane for `0 < n < d` (result stays within `v`'s range).
 fn over(v: i64x3 in -edge..=edge, n: i128 in 1..=3 << 58, d: i128 in 1..=3 << 58) -> i64x3 in -edge..=edge {
-  let x: i128 in -edge..=edge = Wholes.nearest_divide(a = i128(v.x) * n, b = d) else { return i64x3(0) }
-  let y: i128 in -edge..=edge = Wholes.nearest_divide(a = i128(v.y) * n, b = d) else { return i64x3(0) }
-  let z: i128 in -edge..=edge = Wholes.nearest_divide(a = i128(v.z) * n, b = d) else { return i64x3(0) }
+  let x: i128 in -edge..=edge = Wholes.nearest_divide(a = v.x * n, b = d) else { return i64x3(0) }
+  let y: i128 in -edge..=edge = Wholes.nearest_divide(a = v.y * n, b = d) else { return i64x3(0) }
+  let z: i128 in -edge..=edge = Wholes.nearest_divide(a = v.z * n, b = d) else { return i64x3(0) }
   return (x, y, z)
 }
 
@@ -709,9 +696,9 @@ fn coarse(v: i64x3 in -fine_point..=fine_point) -> i64x3 in -point..=point {
 }
 
 fn size_fine(p: i64x3 in -fine_point..=fine_point) -> i128 in 0..=3 << 88 {
-  let x = u128(abs(p.x))
-  let y = u128(abs(p.y))
-  let z = u128(abs(p.z))
+  let x = abs(p.x)
+  let y = abs(p.y)
+  let z = abs(p.z)
   return x * x + y * y + z * z
 }
 fn dot_fine(p: i64x3 in -fine_point..=fine_point, q: i64x3 in -point..=point) -> i128 in -(3 << 72)..=3 << 72 {

@@ -235,7 +235,7 @@ export fn decimal(to: ptr, value: u64) -> u64 in 0..=20 {
   for i in 0..20 {
     store(u8, scratch + i, '0' + v % 10)
     v /= 10
-    n = u64(i) + 1
+    n = i + 1
     if v == 0 { break }
   }
   for i in 0..n bound 20 { store(u8, to + i, load(u8, scratch + (n - 1 - i))) }

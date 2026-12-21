@@ -307,7 +307,7 @@ export fn put_fixed(w: &Writer, value: fixed64) {
     text[21 - i] = '0' + tail % 10
     tail /= 10
   }
-  let end: u32 in 16..=22 = if fraction.count == 0 then 22 else 21 - fraction.count
+  let end: u32 = if fraction.count == 0 then 22 else 21 - fraction.count
   if fraction.count > 0 { text[21 - fraction.count] = '.' }
   var rest = size >> 16
   var first: u32 in 1..22 = end - 1
