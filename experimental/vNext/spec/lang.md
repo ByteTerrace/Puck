@@ -784,9 +784,11 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
   when it began and still do when their turn comes. What the body adds is not visited.
 - A loop costs what the living cost, and a look at one word for each 64 places. A loop that adds members notes their names first.
 - After a removal no reference to a member of that population is used any more (`E014`), since it can be the one that went.
+- Members can have [scripts](#scripts), as in `flock[id].graze(bites = 3)`.
 - A member can hold arrays, such as `orders: Queues.Queue(Order)`. `add(Unit(side = 1))` makes it in its place, and
   `add(other)` copies one that lies elsewhere. It is not a value then: `for u in units` and `if let u = units[id]` name it where
-  it lies, to read, and with `&` to write. So it ends with a removal like any reference.
+  it lies, to read, and with `&` to write. So it ends with a removal like any reference,
+  and with a call through the input of the module that has it.
 - A population has at most 131,072 members, and no views or populations in them. It cannot yet be a local
   or a part of a struct.
 - A function takes the population itself, by the name of its field: `fn nearest(of: flock) -> flock.Id?` to read, and
@@ -870,6 +872,8 @@ script knock(at: u32 in 0..4) {
 tick { if pressed and not knock.running { knock(at = 2) } }
 ```
 
+- What a `where` says of the parameters is proved at each start and known until the first `wait`, as in
+  `script pay(bag: u32, taken: u32) where taken <= bag`. A script that was started before an edit of its `where`, and breaks it, does not begin.
 - `wait n` goes on `n` ticks later, for `n` proved at least 1. `wait n seconds` takes the nearest number of ticks at the world's
   rate, at least one. `n` may be a fraction. In an `example`, which has no world, a second has 60 ticks.
 - `wait until c` asks `c` in the next tick for the first time, and then in each tick until it holds. Every `wait` ends the tick.
@@ -879,7 +883,7 @@ tick { if pressed and not knock.running { knock(at = 2) } }
 - After the `tick` block, even if that returned early, the scripts that are due go on, in the order of their declaration. A script that
   starts one declared before it starts it in the next tick.
 - `knock.stop()` ends it where it stands, and `return` ends it from within. A script that starts or stops itself, also through a
-  function, is refused (`E016`).
+  function, is refused (`E016`), but for the members of a population.
 - `knock.running` says whether it runs. `knock.left` is the number of ticks until it goes on, or 0. A function can ask only `running`,
   since `left` needs the world's tick. A pass reads `shown(knock.running)` and `shown(knock.left)`.
 
@@ -902,8 +906,36 @@ tick { if not cars[0].ride.running { cars[0].ride(to = 3) } }
 
 Start it, stop it and ask it on the struct that is meant: `cars[i].ride.left`, or `car.ride(to = 1)` in a function with `car: &Car`. They
 go on in the order of the array. Each draws words of its own with `next`. The script is part of its struct: writing a new
-value, as in `cars[i] = Car()`, stops it, and a copy goes on where the first one stood. The struct lies in arrays of its own module, not in an
-optional value, an enum or a population, and cannot be passed to another world.
+value, as in `cars[i] = Car()`, stops it, and a copy goes on where the first one stood. The struct lies in arrays and populations of its own
+module, not in an optional value or an enum, and cannot be passed to another world.
+
+**One for each member.** Members of a [population](#populations) have scripts in the same way. The first parameter can be the name of the
+member, as in `for (id, sheep) in &flock`, if each `Sheep` with the script lies in `flock`. No start gives it.
+
+```puck
+struct Sheep { at: i32 = 0 fed: u32 = 0 }
+state { flock: [Sheep; ..=200] }
+script graze(id: flock.Id, sheep: &Sheep, bites: u32 in 0..=40) {
+  for i in 0..bites {
+    wait 1 second
+    sheep.fed = sat(sheep.fed + 1)
+    if i == 20 { if let lamb = flock.add(Sheep(at = sheep.at)) { flock[lamb].graze(bites = bites) } }
+  }
+  flock.remove(id)
+}
+tick { if flock.count == 0 { if let first = flock.add(Sheep()) { flock[first].graze(bites = 40) } } }
+```
+
+- `flock[id].graze(bites = 3)` needs no `else`. Nobody has a script that runs: to start or stop the one of a member that is gone does nothing,
+  its `running` is `false` and its `left` 0. So `wait until not flock[boss].fight.running` also ends when the boss is gone.
+- With the member goes its script. A script that removes its own member runs on to its next `wait` or its end, without the member
+  (`E014`), and no further.
+- They go on in the order of places: those that were due when the first of them went on, and still are when their turn comes. What
+  one of them adds, or starts where nothing was due, begins in the next tick, whatever place it has.
+- A script can start itself for another member. If that was its own after all, it runs on to its next `wait`, and starts over in the next tick.
+- A tick does not look at a member that waits for a time: for each 64 places the state holds a word that says when the first is due, and
+  only these are read. A member that waits `until` something is asked in each tick.
+- A struct with a script lies in a member itself, not in an array that the member holds.
 
 **What is kept.** One script runs once at a time. The tick at which it goes on, the `wait` at which it stands and the locals that it reads
 later are state: saved, hashed and replayed. So a local that is read after a `wait` declares its type (`A013`), and it cannot be a view
@@ -1215,7 +1247,7 @@ and exported types’ members, variants and state fields. Backtick names
 must resolve locally, in an import or in the language. Use backticks for
 names containing underscores. Capitals are exempt.
 
-Any number of `every` and `example` blocks may follow a function, `script`, `begin` or `tick`
+Any number of `every` and `example` blocks may follow a function, constant, `script`, `begin` or `tick`
 in any order, with a function’s `usual` blocks last.
 Each test runs alone. In an `example`, `every(...)` calls the nearest preceding
 `every` of the same declaration. Write one condition, assignment, void call, `let` or `for` per line.

@@ -233,13 +233,19 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         });
         (errors, words) = Tried(errors, words);
         var planned = new List<WorldProduct>();
+        // A world can read what another one exports, so all of them are checked before any is composed.
+        var checkedWorlds = new List<(string Name, WorldSymbol World)>();
         foreach (var (name, syntax) in worlds) {
             if (errors.Full) {
                 break;
             }
             var d = new Diagnostics();
-            var world = stages.Run("check", () => WorldChecker.Check(syntax, d, faces, worlds));
-            if (compose && !errors.Any && !d.Any) {
+            checkedWorlds.Add((name, stages.Run("check", () => WorldChecker.Check(syntax, d, faces, worlds))));
+            errors.AddRange(d.All);
+        }
+        if (compose && !errors.Any) {
+            foreach (var (name, world) in checkedWorlds) {
+                var d = new Diagnostics();
                 var old = running.TryGetValue(name, out var r) ? new[] { r } : [];
                 // Specialize each instance with its world-supplied numeric parameters.
                 var made = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
@@ -253,8 +259,8 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 if (!d.Any && stages.Run("link", () => Composer.Compose(world, products, made, old, d, Cuts)) is { } plan) {
                     planned.Add(plan);
                 }
+                errors.AddRange(d.All);
             }
-            errors.AddRange(d.All);
         }
 
         // Checks the comments of a tree, or says again what was found while its imports offered the same. A comment can name nothing else elsewhere.
@@ -413,6 +419,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         }
         // Follow transitive dependencies because images and shaders can include imported bodies.
         var below = ModuleProduct.Reach(Checker.ImportsOf(syntax).Select(i => i.Name), products.GetValueOrDefault).ToDictionary(p => p.Name, StringComparer.Ordinal);
+        if (below.ContainsKey(Checker.PlacesIn) && faces.GetValueOrDefault(Checker.PlacesIn) is { } places) imports.TryAdd(Checker.PlacesIn, places);
         var platforms = declared.ToDictionary(x => x.Key, x => x.Value.Platform, StringComparer.Ordinal);
         var migrate = syntax.Child(SyntaxKind.Migrate);
         var text = Builder.Source(syntax, name);

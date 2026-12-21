@@ -168,7 +168,7 @@ public static partial class FrontLaws {
         // Scripts. A fact about state does not outlive a `wait`, not even of a field that the script never writes.
         ("R001", Waiting, "  shut = sat(shut + far)", "  if shut > 5 { return }\n  wait 1\n  shut += 1"), ("R001", Waiting, "  stock -= 1", "  wait 1\n  stock -= 1"),
         ("R011", Waiting, "  shut = sat(shut + far)", "  if shut > 3 { return }\n  items[shut] = 1\n  wait 1\n  items[shut] = 0"),
-        ("N009", Riding, "cars[1].ride(to = 2)", "ride(to = 2)"), ("T026", Riding, "cars: [Car; 2]", "cars: [Car?; 2]"), ("T026", Riding, "cars: [Car; 2]", "cars: Car"), ("T026", Riding, "  cars: [Car; 2]\n", ""),
+        ("N011", Riding, "cars[1].ride(to = 2)", "let car = cars[1]\n    car.ride(to = 2)"), ("N009", Riding, "cars[1].ride(to = 2)", "ride(to = 2)"), ("T026", Riding, "cars: [Car; 2]", "cars: [Car?; 2]"), ("T026", Riding, "cars: [Car; 2]", "cars: Car"), ("T026", Riding, "  cars: [Car; 2]\n", ""),
         ("T026", Riding, "car: &Car", "car: &State"), ("N002", Riding, "floor: u32 = 0", "ride: u32 = 0"), ("E005", Riding, "next(noise)", "draw(noise, 1)"), ("E005", Riding, "[Car; 2]", "[Car; 70000]"),
         ("E016", Riding, "  car.floor = to", "  cars[0].ride(to = 1)\n  car.floor = to"), ("A013", Riding, "  wait 2 seconds", "  let other = &cars[0]\n  wait 2 seconds\n  other.floor = 1"),
         ("A013", Waiting, "let far: u32 = stock", "let far = stock"), ("A013", Waiting, "let far: u32 = stock", "let far: u32 = stock\n  let v = &items\n  wait 1\n  v[0] = 0"),
@@ -191,6 +191,7 @@ public static partial class FrontLaws {
         ("R021", View, "BODY", "struct Bounds { least: fixed64x2 greatest: fixed64x2 } where all(least <= greatest)\nfn f(b: &Bounds, to: fixed64) { if to <= b.greatest.y { b.least.x = to } }"),
         ("E015", Waiting, "own.knock(at = 1)", "wait 1"), ("E015", Waiting, "  // more", "  wait until shut > 1"), ("E015", Waiting, "let far: u32 = stock", "let far: u32 = stock - 1 else { wait 1 return }"),
         ("E015", Waiting, "  shut = sat(shut + far)\n", "  each(do = (i) { shut = i wait 1 })\n  shut = sat(shut + far)\n"),
+        ("R020", Waiting, "script knock(at: u32 in 0..4)", "script knock(at: u32 in 0..4) where at > 1"), ("T047", Waiting, "script knock(at: u32 in 0..4)", "script knock(at: u32 in 0..4) where at > 5"),
         ("E016", Waiting, "  shut = sat", "  knock.stop()\n  shut = sat"), ("E016", Waiting, "  shut = sat", "  close(own = &state)\n  shut = sat"),
         ("R009", Waiting, "while true { wait 1 if", "while true { if shut == 3 { continue } wait 1 if"), ("R009", Waiting, "while true { wait 1 if", "while shut < 9 { if shut == 3 { wait 1 } if"),
         ("T022", Waiting, "  // more", "  let r = knock(at = 1)\n  shut = r"), ("N010", Waiting, "knock.left == 0", "knock.lefts == 0"), ("N011", Waiting, "  // more", "  knock.due = 3"),
@@ -462,6 +463,12 @@ public static partial class FrontLaws {
             var order = Compile("module Test\nfn f(x: u8) -> u8 { return x }\nusual" + gap + "(x: u8) { f(x = x) }\nexample { true }\n");
             Assert.True(order.All is [{ Code: "X001", Message.Help: { } move }] && move.Contains("`usual`"), $"A test after `usual` needs a placement error.\n{string.Join('\n', order.All)}");
         }
+        // A world whose port reads an export that has an error is not composed.
+        var worlds = new Session().Compile([
+            new Source("reader.puck", "module Reader\nimport Sender\ninput level: u32?\nworld reader { rate 60 port level from sender.level Reader(level = level) budget { cpu 64 KiB, gpu 1 MiB } }\n"),
+            new Source("sender.puck", "module Sender\nstate { level: u32 = 1 }\nworld sender { rate 60 Sender() export level = Sender.level budget { cpu 64 KiB, gpu 1 MiB } }\n"),
+        ], true);
+        Assert.True(worlds.All.Any(e => e.Code == "N010") && worlds.Worlds.Count == 0, $"A module that does not export its state needs N010, and no world:\n{string.Join('\n', worlds.All)}");
         var kernels = Compile(GpuLaws.Kernels);
         Assert.True(kernels.Succeeded, string.Join('\n', kernels.Diagnostics));
         const string beacons = """

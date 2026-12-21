@@ -333,6 +333,11 @@ public static partial class Scripts {
     public const string Due = "due", At = "at", Idle = "none", Begins = "start";
     /// <summary>The field in which a module keeps the tick for its passes, if one of them shows how long a script still waits. It comes and goes with that pass.</summary>
     public const string Clock = "_clock";
+    /// <summary>
+    /// The field in which a module keeps, for each 64 places of a population whose members have scripts, a tick that none of these goes on before, and a bit for each
+    /// place that was given since the last tick looked. No edit carries it over: it begins as 0, at which all are looked at.
+    /// </summary>
+    public const string Rows = "_due";
     /// <summary>What <see cref="Refusal.Key"/> says of a script that can stand at a place that is gone.</summary>
     public const string Stops = "stop()";
 
@@ -436,7 +441,7 @@ public static class Derive {
             var used = new HashSet<int>();
             for (var i = 0; i < n.Fields.Count; i++) {
                 var f = n.Fields[i];
-                var j = Enumerable.Range(0, o.Fields.Count).FirstOrDefault(k => o.Fields[k].Key == f.Key || f.Was.Contains(o.Fields[k].Key), -1);
+                var j = f.Key == Scripts.Rows ? -1 : Enumerable.Range(0, o.Fields.Count).FirstOrDefault(k => o.Fields[k].Key == f.Key || f.Was.Contains(o.Fields[k].Key), -1);
                 if (j < 0) {
                     // A new field keeps its default bytes, which a pool's member states apart.
                     var size = Measure.Of(f.Type, rule).Size;
@@ -456,7 +461,7 @@ public static class Derive {
             }
             for (var j = 0; j < o.Fields.Count; j++) {
                 var key = o.Fields[j].Key;
-                if (used.Contains(j) || key == Scripts.Clock) {
+                if (used.Contains(j) || key is Scripts.Clock or Scripts.Rows) {
                     continue;
                 }
                 foreach (var k in o.Fields[j].Was.Prepend(key))

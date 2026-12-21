@@ -112,6 +112,9 @@ public sealed class Parser {
     /// <summary>Takes the bytes that a parameter says lie behind its pointer, or the shape of what lies there while a type of it is open, or gives 0.</summary>
     (int Bytes, Shape? Of) Held(PType of) => of != PType.Ptr ? (0, null) : Accept("of") ? (0, Shape()) : (Peek.Kind == T.Number ? Int("the bytes behind it") : 0, null);
 
+    /// <summary>Takes the length that the bytes behind a pointer count for, if one is named.</summary>
+    Token? Times() => Accept("by") ? Take(T.Value, "a length, %name") : null;
+
     Module Module() {
         Expect("module");
         var name = Take(T.Word, "the module's name").Text;
@@ -140,6 +143,7 @@ public sealed class Parser {
                     Expect(":");
                     ps.Add(Type());
                     Held(ps[^1]);
+                    Times();
                     SkipBinding();
                 }
                 Expect("->");
@@ -316,14 +320,15 @@ public sealed class Parser {
         Expect("(");
         var ps = new List<Value>();
         var pb = new List<Binding?>();
-        var holds = new List<(int Bytes, Shape? Of)>();
+        var holds = new List<(int Bytes, Shape? Of, Token? Times)>();
         while (!Accept(")")) {
             if (ps.Count > 0) { Expect(","); }
             var v = Take(T.Value, "a parameter, %name");
             Expect(":");
             var value = Define(v, Type());
             ps.Add(value);
-            holds.Add(Held(value.Type));
+            var (bytes, of) = Held(value.Type);
+            holds.Add((bytes, of, Times()));
             pb.Add(Binding());
         }
         Expect("->");
@@ -373,7 +378,7 @@ public sealed class Parser {
         }
         Expect("{");
         var body = Body();
-        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray()) { Inbound = inbound, Takes = takes.ToArray(), Holds = holds.Exists(h => h.Bytes > 0) ? holds.Select(h => h.Bytes).ToArray() : Seq<int>.Empty, Behind = holds.Exists(h => h.Of is not null) ? holds.Select(h => h.Of).ToArray() : [] };
+        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray()) { Inbound = inbound, Takes = takes.ToArray(), Holds = holds.Exists(h => h.Bytes > 0 || h.Times is not null) ? holds.Select(h => new Extent(h.Bytes, h.Times is { } n ? ps.Find(p => p.Name == n.Text[1..]) ?? throw Bad(n.Line, n.Column, "a parameter of this function", n.Text) : null)).ToArray() : [], Behind = holds.Exists(h => h.Of is not null) ? holds.Select(h => h.Of).ToArray() : [] };
     }
 
     Value Define(Token t, PType type) {
@@ -667,7 +672,7 @@ public sealed class Parser {
             case "offset": {
                 var a = Use();
                 Expect("+");
-                return new Offset(One(PType.Ptr), a, Int("a byte offset")) { Past = Past() };
+                return new Offset(One(PType.Ptr), a, Int("a byte offset")) { Past = Past(), Holds = Accept("holds") ? new(Int("the bytes behind it"), Accept("by") ? Use("a length") : null) : default };
             }
             case "push": {
                 var block = Take(T.Word, "a push block's name").Text;

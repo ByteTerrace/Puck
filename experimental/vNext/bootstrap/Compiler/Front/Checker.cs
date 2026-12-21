@@ -567,6 +567,8 @@ public sealed partial class Checker {
                 if (asked is { } owner && !declared.ContainsKey(owner.Name)) {
                     declared.Add(owner.Name, ("an import", owner.Span));
                     module.Imports.Add(owner.Name);
+                    // Who looks at the members of another module's population asks the same places.
+                    if (doors.To(owner.Name)?.Type("State") is { } state && PopulationsIn(state).Any() && !module.Imports.Contains(PlacesIn)) module.Imports.Add(PlacesIn);
                 }
                 var type = asked is not null ? Asked(s.Nodes[0]) : AsksFor(s.Nodes.FirstOrDefault()) is { } line ? line : s.Nodes.Count > 0 ? Shown(s.Nodes[0]) ?? Stored(s.Nodes[0]) : Ty.Unknown;
                 if (type is Ty.Plain { IsUnknown: false } or Ty.Enum { Holds: false, Optional: false }) {
@@ -1461,6 +1463,7 @@ public sealed partial class Checker {
         Shapes();
         var members = (block?.All(SyntaxKind.Field) ?? []).Where(f => f.Token(TokenKind.Name) is not null && f.Nodes.Count > 0).Select(f => (NameOf(f, 0)!, quiet.InState(f)))
             .Concat(scripts.Values.Where(s => s.Of is null).Select(s => (s.Name, (Ty)s.Type!))).Concat(ShowsLeft ? [(Scripts.Clock, Ty.U32)] : []).DistinctBy(m => m.Item1).ToArray();
+        if (RowsOf(members.Select(m => m.Item2)) is { } rows) members = [.. members, (Scripts.Rows, rows)];
         return ownState = new Ty.Record("State", members, "");
     }
 
@@ -1993,8 +1996,14 @@ public sealed partial class Checker {
         Shapes();
         foreach (var s in scripts.Values) {
             var at = s.Syntax.Declared!.Value.Span;
-            foreach (var p in (s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Skip(s.Of is null ? 0 : 1).Where(p => p.Nodes.Count > 0)) {
+            foreach (var p in (s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Skip(s.Skips).Where(p => p.Nodes.Count > 0)) {
                 Stored(p.Nodes[^1], field: true);  // Says what is wrong with a type, which working out the scripts leaves out.
+            }
+            if (s.Syntax.Child(SyntaxKind.Fact) is not null && s.Parameters.All(p => !p.Type.IsBroken)) {
+                var head = new FunctionSymbol(s.Name, s.Syntax);
+                head.Parameters.AddRange(s.Parameters.Select(p => new Variable(p.Name, p.Type, VariableKind.Parameter, p.At)));
+                FactsOf(head);
+                s.Facts = head.Facts;
             }
             if (s.Of is { } of) {
                 Shared(s, of);
@@ -2005,6 +2014,9 @@ public sealed partial class Checker {
         }
         if (ShowsLeft) {
             module.Fields.Add(new FieldSymbol(new Variable(Scripts.Clock, Ty.U32, VariableKind.State, default, module.Fields.Count), Seq<string>.Empty, [.. Ty.U32.Starts], default, default, default));
+        }
+        if (RowsOf(module.Fields.Select(f => f.Variable.Type)) is { } rows) {
+            module.Fields.Add(new FieldSymbol(new Variable(Scripts.Rows, rows, VariableKind.State, default, module.Fields.Count), Seq<string>.Empty, Constants(UnknownValue, rows), default, default, default));
         }
         module.Retired.AddRange(blocks.Count == 0 ? [] : Lineages(blocks[0], SyntaxKind.Field, module.Fields.Select(f => f.Variable.Name), "a state field"));
         if (!diagnostics.Any && module.Fields.All(f => !f.Variable.Type.IsBroken)) {

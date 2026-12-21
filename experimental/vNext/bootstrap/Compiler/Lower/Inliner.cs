@@ -313,6 +313,14 @@ public sealed class Inliner {
                 suffix = $".i{++copies}";
             } while (names.Any(n => n.EndsWith(suffix, StringComparison.Ordinal)));
             var given = callee.Function.Params.Zip(c.Args).ToDictionary(p => p.First.Name, p => Of(p.Second), StringComparer.Ordinal);
+            // What the callee knows to lie behind its pointers, a loop of it can ask here too.
+            if (Rewrite.All(callee.Function.Body).Any(i => i is Loop)) {
+                foreach (var (p, holds) in callee.Function.Params.Zip(callee.Function.Holds).Where(p => p.Second.Bytes > 0).ToArray()) {
+                    var known = new Value(p.Name + suffix, PType.Ptr);
+                    Add(new Offset(known, given[p.Name], 0) { Holds = holds with { Times = holds.Times is { } n ? given[n.Name] : null } });
+                    given[p.Name] = known;
+                }
+            }
             var outside = within;
             within ??= c.Mark;
             Splice(callee.Function.Body.Body.Select(i => Rewrite.Renamed(i, given, suffix)).ToArray(), c.Results);

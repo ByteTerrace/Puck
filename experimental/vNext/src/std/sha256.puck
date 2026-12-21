@@ -12,20 +12,10 @@ export struct Hash {
   held: [u8; 64]
 }
 
-// First 32 fractional bits of cube roots of the first 64 primes and square roots of the first 8 (FIPS 180-4, 4.2.2, 5.3.3).
-
-// Keep the low 32 bits of the scaled root. Three integer bits suffice for these primes.
-fn fraction(p: u32, cube: bool) -> u32 {
-  let most = u128(p) << (if cube then 96 else 64)
-  var root: u128 = 0
-  for i in 0..35 {
-    let next = root | (1 << u128(34 - i))
-    if wrap(next * next * (if cube then next else 1)) <= most { root = next }
-  }
-  return wrap(root)
-}
-const k: [u32; 64] = [for i in 0..64 { fraction(p = Primes.nth(rank = i), cube = true) }]
-const initial: [u32; 8] = [for i in 0..8 { fraction(p = Primes.nth(rank = i), cube = false) }]
+// The first 32 bits after the point of the cube roots of the first 64 primes, and of the square roots of the first 8
+// (FIPS 180-4, 4.2.2 and 5.3.3).
+const k: [u32; 64] = [for i in 0..64 { Primes.root_fraction(rank = i, cube = true) >> 32 }]
+const initial: [u32; 8] = [for i in 0..8 { Primes.root_fraction(rank = i, cube = false) >> 32 }]
 
 /// Compresses complete 64-byte blocks of `data` into `words` and returns the tail (< 64 bytes). Uses SHA extensions if
 /// present.

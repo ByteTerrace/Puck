@@ -6,14 +6,13 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 // Checks `bits.deposit` and `bits.extract` against `Int.Deposit` and `Int.Extract`.
-// - Constant masks: verifies `Lower/Deposits.cs` output in PIR and native code; multiplicative extracts must
-//   avoid colliding partial products below the operand width and land all mask bits in the result.
+// - Constant masks: verifies every form that `Lower/Deposits.cs` has for a mask, chosen or not, in PIR, and the chosen one in native code.
 // - Variable masks: Zen 4 (`Tier.Upper`) keeps `pdep`/`pext`; Zen 2 (`Tier.Low`) lowers to a bit loop with neither.
 public static class DepositLaws {
     static readonly ulong[] Shapes = [
         0, ulong.MaxValue, 0x5555555555555555, 0xAAAAAAAAAAAAAAAA, 1, 1UL << 63, 0xFF, 0xFFFF0000, 0x0F0F0F0F0F0F0F0F, 0x8040201008040201,
         0x000101010101017E, 0x7E80808080808000, 0x0040201008040200, 0x9249249249249249, 0xFFFFFFFF00000000, 0x00FF00FF00FF00FF,
-        0x0001010101010100, 0x0102040810204080, 0x8040201008040201,
+        0x0001010101010100, 0x0102040810204080, 0x1249249249249249, 0x6DB6DB6DB6DB6DB6, 0x1084210842108421, 0x00F8FCF8,
     ];
 
     public static void Deposits() => Run(1, 24);
@@ -29,7 +28,7 @@ public static class DepositLaws {
             for (var n = rng.Next(2, 9); n > 0 && at < 64; n--, at += stride) m |= 1UL << at;
             return m;
         }
-        var multiplied = 0;
+        var forms = new SortedDictionary<string, int>(StringComparer.Ordinal);
         var masks = Shapes.Concat(Enumerable.Range(0, drawn).Select(i => (i % 4) switch {
             0 => Word() & Word() & Word(),
             1 => Word() | Word(),
@@ -79,24 +78,27 @@ public static class DepositLaws {
                     if (Rewrite.All(lowered.Functions[0].Body).Any(i => i is Deposit)) {
                         wrong.Add($"{op} {type} under {m:X} is not lowered");
                     }
-                    // Multiplicative extracts must avoid overlapping partial products below `width` and place every mask bit into the shifted window.
-                    var body = Rewrite.All(lowered.Functions[0].Body).ToList();
-                    var constant = body.OfType<Const>().ToDictionary(c => c.Result.Name, c => (ulong)c.Lanes[0], StringComparer.Ordinal);
-                    if (body.OfType<Binary>().FirstOrDefault(b => b.Op == Arith.Mul) is { } times) {
-                        multiplied++;
-                        var by = constant.TryGetValue(times.B.Name, out var mb) ? mb : constant[times.A.Name];
-                        var shift = body.OfType<Binary>().Where(b => b.Op == Arith.Shr && constant.ContainsKey(b.B.Name)).Select(b => (int)constant[b.B.Name]).Single();
-                        var (count, met, landed) = (BitOperations.PopCount(m), new HashSet<int>(), 0);
-                        var clean = extracts;
-                        for (var a = 0; a < width; a++) {
-                            for (var b = 0; b < width; b++) {
-                                if ((m >> a & 1) == 0 || (by >> b & 1) == 0 || a + b >= width) continue;
-                                clean &= met.Add(a + b);
-                                landed += a + b >= shift && a + b < shift + count ? 1 : 0;
+                    if (m != 0) {
+                        // A source of which nothing is known, one that has only the bits that are taken, and one that has a few beside them.
+                        foreach (var given in extracts ? new[] { all, m, m | m << 1 & all } : [all, Low(m), Low(m) << 3 & all | 7]) {
+                            var held = module.Functions[0].Body.Body.OfType<Deposit>().Single();
+                            foreach (var wanted in new[] { all, 0xFFFFFFUL }) {
+                                foreach (var (form, made) in Compiler.Deposits.Forms(held, m, given, wanted)) {
+                                    forms[form] = forms.GetValueOrDefault(form) + 1;
+                                    if (Wrong(module, made, width, extracts, m, given, wanted, x => Meant(extracts, x, m)) is { } why) {
+                                        wrong.Add($"{op} {type} under {m:X} as {form}, for a source within {given:X} and readers of {wanted:X}: {why}");
+                                    }
+                                }
                             }
                         }
-                        if (!clean || landed != count) {
-                            wrong.Add($"{op} {type} under {m:X} multiplies by {by:X} and shifts {shift}, where partial products meet or land among the result's bits");
+                    }
+                    if (extracts && BitOperations.PopCount(m) is > 0 and < 32 and var kept) {
+                        // As `u32(extract(x, m))` comes out of the checker: the claim that it fits stands before the conversion.
+                        var narrow = Pir.Parser.Parse($"module n\nfn @f(%x: {type}) -> (u16) effect node {{\n  %m = const {type} {m}\n  %r = {op} %x, %m\n  %p = prove %r, 0, {(1UL << kept) - 1}\n  %w = wrap u16, %p\n  return %w\n}}\n");
+                        var plain = narrow with { Functions = narrow.Functions.Select(Compiler.Deposits.Run).ToArray() };
+                        Verifier.Verify(plain);
+                        foreach (var x in Inputs()) {
+                            if (new Interpreter(plain, new byte[8]).Call("f", [x])[0][0] is var got && got != (Meant(true, x, m) & 0xFFFF)) wrong.Add($"{op} {type} {x:X} mask {m:X}, claimed to fit and wrapped: got {got:X}");
                         }
                     }
                     using var native = Native.Load(module, ["f"]);
@@ -113,6 +115,33 @@ public static class DepositLaws {
             }
         }
         Assert.True(wrong.Count == 0, $"{wrong.Count} wrong:\n{string.Join("\n", wrong.Take(12))}");
-        Console.WriteLine($"x86/deposits: {masks.Length} masks (deposit/extract, u32/u64) matched on Zen 2 loop and Zen 4 pdep/pext; {multiplied} constant-mask extracts multiply cleanly");
+        Console.WriteLine($"x86/deposits: {masks.Length} masks (deposit/extract, u32/u64) matched on Zen 2 loop and Zen 4 pdep/pext; for constant masks {string.Join(", ", forms.Select(f => $"{f.Value} {f.Key}"))}, each proved bit by bit");
+    }
+
+    static ulong Low(ulong mask) => BitOperations.PopCount(mask) is var n && n == 64 ? ulong.MaxValue : (1UL << n) - 1;
+
+    /// <summary>
+    /// Returns what is wrong with one form, or null. Shifts, <c>and</c> and <c>or</c> do to each bit of the source the same whatever the others are, so running each bit alone proves
+    /// them for every source. A multiplication does so too if no two of its partial products meet, which is asked beside it.
+    /// </summary>
+    static string? Wrong(Module module, List<Instr> made, int width, bool extracts, ulong mask, ulong given, ulong wanted, Func<ulong, BigInteger> meant) {
+        var f = module.Functions[0];
+        var body = f.Body.Body.SelectMany(i => i is Deposit ? made : [i]).ToArray();
+        var alone = module with { Functions = new[] { f with { Body = f.Body with { Body = body } } } };
+        Verifier.Verify(alone);
+        if (body.FirstOrDefault(i => i is not (Const or Conversion or Return or MultiplyWide { Carryless: true } or Binary { Op: Arith.Shl or Arith.Shr or Arith.And or Arith.Or or Arith.Mul })) is { } other) return $"it has a {other.GetType().Name}";
+        for (var b = 0; b < width; b++) {
+            var x = given & 1UL << b;
+            if ((new Interpreter(alone, new byte[8]).Call("f", [x])[0][0] & wanted) is var got && got != (meant(x) & wanted)) return $"{x:X} gives {got:X}, not {meant(x):X}";
+        }
+        if (body.OfType<Binary>().FirstOrDefault(b => b.Op == Arith.Mul) is not { } times) return null;
+        var by = (ulong)body.OfType<Const>().Single(c => c.Result == times.B).Lanes[0];
+        var (source, met) = (extracts ? mask & given : Low(mask) & given, new HashSet<int>());
+        for (var a = 0; a < width; a++) {
+            for (var b = 0; b < width; b++) {
+                if ((source >> a & 1) != 0 && (by >> b & 1) != 0 && a + b < width && !met.Add(a + b)) return $"two partial products of the multiplication by {by:X} meet at bit {a + b}";
+            }
+        }
+        return null;
     }
 }

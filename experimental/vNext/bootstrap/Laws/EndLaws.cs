@@ -35,7 +35,17 @@ public static unsafe class EndLaws {
         export fn key(a: u64, b: u64) -> u64 {
           return Zorder.key2(cell = (wrap(i32(wrap(u32(a)))), wrap(i32(wrap(u32(b))))))
         }
-        export fn rook(a: u64, b: u64) -> u64 { return Boards.rook_kindergarten(square = wrap(u32(a)) % 64, occupied = b) }
+        export fn rook(a: u64, b: u64) -> u64 { return Boards.rook_attacks(square = wrap(u32(a)) % 64, occupied = b) }
+        export fn shifted(a: u64, b: u64) -> u64 {
+          let (c, d) = (wrap(i64(a)), wrap(i64(b)))
+          let signed = ((c >> 40) >> 20) ^ ((d >> 40) >> 30)
+          return ((a >> 40) >> 20) ^ (((b >> 40) >> 23) << 8) ^ (((a >> 40) >> 24) << 16) ^ wrap(u64(signed))
+        }
+        export fn masked(a: u64, b: u64) -> u64 {
+          let five = extract(a, 0xF000000000000001)
+          let placed = deposit(b, 0x71)
+          return (five & 31) ^ ((five & 15) << 8) ^ ((placed & 0x7F) << 16) ^ ((placed & 0x70) << 24) ^ (((a >> 58) & 63) << 32) ^ (((b >> 57) & 63) << 40)
+        }
         export fn looped(a: u64, b: u64) -> u64 {
           var (x, y) = (a, b)
           for i in 0..24 {
@@ -90,7 +100,7 @@ public static unsafe class EndLaws {
 
     static void Check(int seed, int drawn) {
         if (Wrong(seed, drawn, m => m) is { } wrong) throw new LawFailure(wrong);
-        Console.WriteLine($"x86/ends: 10 functions on {Edges.Length * Edges.Length + drawn} inputs agree with the interpreter at both targets{Unrun}");
+        Console.WriteLine($"x86/ends: 12 functions on {Edges.Length * Edges.Length + drawn} inputs agree with the interpreter at both targets{Unrun}");
     }
 
     /// <summary>Makes every mask of a deposit or extract lose its top bit.</summary>

@@ -32,7 +32,8 @@ member as a byte offset followed by `name: type`, without separators.
 Write `fn @name`, parenthesized parameters, `->`, parenthesized results,
 then `effect`, optional `stage` (including `local(x, y, z)` for compute),
 optional `push` and optional `takes` (§3.7). Name parameters. Results are positional.
-A number after a parameter's `ptr` says how many bytes lie behind it: `%own: ptr 777`. So does one after the `ptr` that a `load` gives: `load ptr 777, %c + 8`.
+A number after a parameter's `ptr` says how many bytes lie behind it: `%own: ptr 777`. `%of: ptr 8 by %n` says 8 bytes for each of `%n`, a `u64` parameter below 2^32: so a view names
+its length. `%q = offset %p + 0 holds 8 by %n` says the same of `%q` wherever it runs, and a number after the `ptr` that a `load` gives says it of that: `load ptr 777, %c + 8`.
 In the function of a `split`, `load ptr 777 buffer 2, %c + 8` also says that what the function writes through it, and through pointers into other numbered buffers, does not overlap.
 Bindings follow types. Enclose the body in braces.
 
