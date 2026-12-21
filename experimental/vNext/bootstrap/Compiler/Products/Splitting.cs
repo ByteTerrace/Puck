@@ -68,7 +68,7 @@ public static class Splitting {
         var grains = new Dictionary<Loop, int>(ReferenceEqualityComparer.Instance);
         var cpu = tried.Loops.Any(l => l.Steps is not null) ? Inliner.Run(tried.Made, roots, pieces: pieces) : m;
         foreach (var (loop, steps, why) in tried.Loops) {
-            var time = steps is null ? 0 : Time(cpu, steps, stages, pieces);
+            var time = steps is null ? 0 : Time(cpu, steps, loop.Bound, stages, pieces);
             if (steps is not null && time < Least) continue;
             if (steps is not null) grains[loop] = (int)Math.Max(1, (Range * (ulong)loop.Bound + time - 1) / time);
             decisions.Add(new(free[loop].Function, loop, grains.GetValueOrDefault(loop), time, why, loop));
@@ -86,10 +86,16 @@ public static class Splitting {
         }));
     }
 
-    static ulong Time(Module cpu, string steps, Stages stages, Pieces? pieces) {
+    /// <summary>The usual picoseconds of all <paramref name="count"/> steps, as one call that says how many there are. A loop inside a step counts for its limit, unless that says nothing.</summary>
+    static ulong Time(Module cpu, string steps, long count, Stages stages, Pieces? pieces) {
+        var name = steps + FunctionSymbol.Made + "all";
+        Value context = new("context", PType.Ptr), zero = new("zero", PType.U32), end = new("end", PType.U32), left = new("left", PType.U32);
+        var all = new Function(name, new Pir.Binding?[] { null }, Pir.Split.Results, new Pir.Binding?[] { null }, cpu.Functions.First(f => f.Name == steps).Effect, Stage.None, null, new(new[] { context }, new Instr[] {
+            new Const(zero, new UInt128[] { 0 }), new Const(end, new[] { (UInt128)count }), new Call(new[] { left }, steps, new[] { context, zero, end, zero }), new Return(new[] { left }),
+        }), Seq<int>.Empty);
         // Both images split the same loops, so that they have the same functions: the end that every processor has decides.
-        var code = Linker.Both(cpu, [steps], stages, pieces).Low;
-        ulong Priced() => new Cost(code, Zen2.Core).About(steps);
+        var code = Linker.Both(cpu with { Functions = cpu.Functions.Append(all).ToArray() }, [name], stages, pieces).Low;
+        ulong Priced() => new Cost(code, Zen2.Core) { Elements = Cost.Few }.About(name);
         return pieces is null ? Priced() : pieces.Price(Digest.Of(Records.Of(new Tiered<MachineCode>(code))), Priced);
     }
 }
