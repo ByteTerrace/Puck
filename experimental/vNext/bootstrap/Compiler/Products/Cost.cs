@@ -36,8 +36,11 @@ public sealed class Cost(MachineCode code, Core core) {
     readonly record struct Test(int Block, Compared Compared, int Opcode, bool Leaves, bool Faults);
     sealed record Graph(PlacedFunction Function, Dictionary<int, Block> Blocks, List<int> Order, Dictionary<int, Loop> Loops, HashSet<int> Guessed, HashSet<int> Seldom, Dictionary<int, double> Taken);
 
-    /// <summary>Path carrying pipeline state, cycle log, longest flag, and the jump of a `usual` block's cases it sends the less usual way, or -1.</summary>
-    sealed record Way(Pipeline At, Spent? Spent, bool Longest, int Flipped = -1) {
+    /// <summary>
+    /// Path carrying pipeline state, cycle log, longest flag, the jump of a `usual` block's cases it sends the less usual way or -1, and whether
+    /// it logs its cycles: only <see cref="Lines"/> reads the log, which holds a record for every instruction that took a cycle.
+    /// </summary>
+    sealed record Way(Pipeline At, Spent? Spent, bool Longest, int Flipped = -1, bool Logs = false) {
         public Way Copy() => this with { At = At.Copy() };
         public static Way Join(Way? a, Way b) {
             if (a is null) return b;
@@ -117,8 +120,8 @@ public sealed class Cost(MachineCode code, Core core) {
     }
     PlacedFunction Function(string name) => code.Function(name);
 
-    Way Run(string function, bool longest, bool fooled, int slot, int flipped = -1) =>
-        Run(GraphOf(Function(function).Offset), new(new(Core, slot) { Fooled = fooled }, null, longest, flipped), null);
+    Way Run(string function, bool longest, bool fooled, int slot, int flipped = -1, bool logs = false) =>
+        Run(GraphOf(Function(function).Offset), new(new(Core, slot) { Fooled = fooled }, null, longest, flipped, logs), null);
 
     /// <summary>The cost of an import, resolved once by <see cref="Others"/>.</summary>
     Cost? Resolved(External e) => resolved.TryGetValue(e.Name, out var other) ? other : resolved.GetOrAdd(e.Name, _ => Others(e));
@@ -148,8 +151,8 @@ public sealed class Cost(MachineCode code, Core core) {
             }
         }
         for (var slot = 0; slot < Core.Dispatch; slot++) {
-            Sum(Run(function, false, false, slot).Spent, null, (1 - Wrong / 100.0) / Core.Dispatch);
-            Sum(Run(function, false, true, slot).Spent, null, Wrong / 100.0 / Core.Dispatch);
+            Sum(Run(function, false, false, slot, logs: true).Spent, null, (1 - Wrong / 100.0) / Core.Dispatch);
+            Sum(Run(function, false, true, slot, logs: true).Spent, null, Wrong / 100.0 / Core.Dispatch);
         }
         return lines;
     }
@@ -293,13 +296,13 @@ public sealed class Cost(MachineCode code, Core core) {
     }
 
     /// <summary>
-    /// Walks a loop's turns. Only the last turn's ways out of the loop leave it, so a turn between the second and the last (<see cref="Rounds"/>)
-    /// drops a way out at a branch it cannot decide, uncopied. If such a turn ends the loop after all, the loop is walked again from where it
-    /// began, keeping every way out, and with the calls that the first walk priced forgotten.
+    /// Walks a loop's turns. Only the last turn's ways out of the loop leave it, so a turn that begins before the last (<see cref="Rounds"/>) drops
+    /// a way out at a branch it cannot decide, uncopied. If such a turn ends the loop after all, with no way back or as the count settled after
+    /// the second turn makes it the last, the loop is walked again from where it began, keeping every way out, with the calls priced forgotten.
     /// </summary>
     void Turn(Graph g, Loop loop, Way way, Dictionary<int, Way> left, int? line) {
-        // The count of turns only falls, so a loop of 3 or fewer has none between.
-        if (loop.Turns <= 3) {
+        // The count of turns only falls, so a loop of one turn has none before the last.
+        if (loop.Turns <= 1) {
             Rounds(g, loop, way, left, line, false);
             return;
         }
@@ -339,8 +342,8 @@ public sealed class Cost(MachineCode code, Core core) {
             foreach (var w in left.Values) w.At.Spend();
             left.Clear();
             var (start, tests) = (way.At.Known.Copy(), new List<Test>());
-            // The count of turns is settled after the second, so a turn after it and before the last is known not to be the last.
-            if (Walk(g, loop, loop.Head, way, left, line, tests, !(dropping && turn > 2 && turn < turns), out var dropped) is not { } back) {
+            // A turn that begins before the last drops its ways out; if it ends the loop all the same, it says so.
+            if (Walk(g, loop, loop.Head, way, left, line, tests, !(dropping && turn < turns), out var dropped) is not { } back) {
                 return !dropped;
             }
             if (data && turn >= turns) {
@@ -363,7 +366,7 @@ public sealed class Cost(MachineCode code, Core core) {
                 }
             }
             if (turn >= turns) {
-                return true;
+                return !dropped;
             }
             way = back;
             if (turn == 1) {
@@ -382,7 +385,9 @@ public sealed class Cost(MachineCode code, Core core) {
             if (period > 0 && turns > turn + 1 && (turns - turn - 1) / (ulong)period is > 0 and var more) {
                 var took = ends[^1].Cycles - ends[^(1 + period)].Cycles;
                 way.At.Past = took != 0 && more > ulong.MaxValue / took ? ulong.MaxValue : Pipeline.Saturated(way.At.Past, more * took);
-                way = way with { Spent = new(way.Spent, 0, 0, ends[^(1 + period)].Spent, more) };
+                if (way.Logs) {
+                    way = way with { Spent = new(way.Spent, 0, 0, ends[^(1 + period)].Spent, more) };
+                }
                 turn += more * (ulong)period;
                 passed = true;
             }
@@ -433,11 +438,11 @@ public sealed class Cost(MachineCode code, Core core) {
             ref var step = ref b.Steps[i];
             var before = way.At.Cycles;
             way.At.Run(step, (way.Longest ? b.Forms : b.Usual)[i]);
-            var place = line ?? LineOf(g, step.At);
+            var place = way.Logs ? line ?? LineOf(g, step.At) : 0;
             if (step.IsCall) {
                 way = Call(step, way, place);
             }
-            if (way.At.Cycles != before) {
+            if (way.Logs && way.At.Cycles != before) {
                 way = way with { Spent = new(way.Spent, place, way.At.Cycles - before) };
             }
         }
@@ -471,7 +476,7 @@ public sealed class Cost(MachineCode code, Core core) {
             return way;
         }
         var before = way.At.Cycles;
-        way = Run(GraphOf(offset), way with { Spent = null }, line) with { Spent = way.Spent };
+        way = way.Logs ? Run(GraphOf(offset), way with { Spent = null }, line) with { Spent = way.Spent } : Run(GraphOf(offset), way, line);
         if (way.At.Cycles - before > Long) {
             known[key] = way.At.Cycles - before;
             if (keeping > 0) {
