@@ -124,14 +124,21 @@ static class WidthLaws {
             + "fn held(p: T) -> T where T in whole { return clamp(p, 3, 90) }\nfn held_lanes(p: Tx3) -> Tx3 where T in whole { return clamp(p, 3, 90) }\n";
         for (var m = 0; m < modules; m++) {
             var maker = new Maker(rng);
-            var cases = new List<(string[] Forms, (BigInteger, BigInteger)[] Ends)>();
+            var cases = new List<(string[] Forms, (BigInteger, BigInteger)[] Ends, bool Else)>();
             for (var n = 0; n < Functions / 2; n++) {
                 var (_, kind, ends) = maker.Function(n);
                 var type = kind.Name;
                 var signed = PType.Of(kind).IsSigned;
                 var lanes = rng.Next(3) == 0;
                 string V(string x) => lanes ? System.Text.RegularExpressions.Regex.Replace(x, @"\b([abc])\b", "v$1") : x;
-                var (x, y) = (V(maker.Expression(rng.Next(2, 4), type)), V(maker.Expression(1, type)));
+                // A part that reads no parameter has nothing to take an `else`, so it says nothing of where an exact result meets its type.
+                string Reads(int size) {
+                    while (true) {
+                        var made = maker.Expression(size, type);
+                        if (System.Text.RegularExpressions.Regex.IsMatch(made, @"\b[abc]\b")) return made;
+                    }
+                }
+                var (x, y) = (V(Reads(rng.Next(2, 4))), V(maker.Expression(1, type)));
                 var carrier = rng.Next(signed ? 4 : 3);
                 var tail = lanes ? "_lanes" : "";
                 string[] forms = carrier switch {
@@ -145,8 +152,10 @@ static class WidthLaws {
                 var before = rng.Next(2) == 0;  // One context for all three forms.
                 string Body(string form) => lanes ? $"{vectors}return if all({form} < {V("b")} + 1) then 1 else 0"
                     : before ? $"let t: {type} = {form} else {{ return 77 }} return t" : $"return if {form} < {y} + 1 then 1 else 0";
+                // An `if` takes one condition, so over lanes it has no form of its own: there the built-in stands twice.
+                if (lanes) forms[1] = forms[0];
                 var bodies = forms.Select(Body).ToArray();
-                cases.Add(([.. bodies.Select((b, k) => $"export fn f{3 * n + k}({takes}) -> {type} {{ {b} }}")], ends));
+                cases.Add(([.. bodies.Select((b, k) => $"export fn f{3 * n + k}({takes}) -> {type} {{ {b} }}")], ends, !lanes && before));
             }
             string[] all = [.. cases.SelectMany(c => c.Forms)];
             var made = new Session().Compile([new Source("meet.puck", $"module W\n{string.Join('\n', all)}\n{Helpers}")], false);
@@ -167,7 +176,8 @@ static class WidthLaws {
                     long[] args = [.. cases[n].Ends.Select(e => (long)Any(rng, e, run))];
                     var value = native!.Call($"f{3 * n}", args);
                     Assert.True(native.Call($"f{3 * n + 1}", args) == value, $"seed {seed}: for a, b, c = {string.Join(", ", args)} the built-in and the same `if` differ:\n{all[3 * n]}\n{all[3 * n + 1]}");
-                    Assert.True(!called || native.Call($"f{3 * n + 2}", args) == value, $"seed {seed}: for a, b, c = {string.Join(", ", args)} the generic function and the built-in differ:\n{all[3 * n + 2]}");
+                    // Before an `else`, an argument that does not fit its parameter takes the branch: the function is a place.
+                    Assert.True(!called || native.Call($"f{3 * n + 2}", args) is var through && (through == value || cases[n].Else && through == 77), $"seed {seed}: for a, b, c = {string.Join(", ", args)} the generic function and the built-in differ:\n{all[3 * n + 2]}");
                     ran++;
                 }
             }

@@ -252,7 +252,7 @@ public sealed partial class Checker {
             case Operate o:
                 return Arithmetic(o.Op, LaneOf(o.A, lane, s), LaneOf(o.B, lane, s), s.Span, s.Span, s.Span, o.Mode, o.Type.Pir!.IsInt && where != Where.Shader);
             case Apply { Op: UnaryOp.Abs } a:
-                return Absolute(LaneOf(a.A, lane, s), s, s);
+                return Absolute(Magnitude(LaneOf(a.A, lane, s)), s, s);
             case Apply a: {
                 var x = LaneOf(a.A, lane, s);
                 var value = new Apply(type, a.Op, x);
@@ -306,7 +306,7 @@ public sealed partial class Checker {
             case Operate { Op: Arith.Min or Arith.Max } o when !Older.Value:
                 return Least(s, o.Op, Met(Exacted(o.A, s), Exacted(o.B, s)), s);
             case Apply { Op: UnaryOp.Abs } a when !Older.Value:
-                return Absolute(Exacted(a.A, s), s, s);
+                return Absolute(Magnitude(Exacted(a.A, s)), s, s);
             case Limit l when !Older.Value: {
                 var (x, low, high, type) = (Exacted(l.X, s), Exacted(l.Low, s), Exacted(l.High, s), l.Type);
                 if (Whole(x, low, high) && (x.Type != low.Type || x.Type != high.Type || x.Type != type) && Meeting(x, low) is { } part && Meeting(In(x, part), high) is { } all) {

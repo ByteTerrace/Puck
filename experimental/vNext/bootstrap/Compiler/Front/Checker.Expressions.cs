@@ -1360,6 +1360,10 @@ public sealed partial class Checker {
         if (op.Kind == TokenKind.Minus && inner.Kind == SyntaxKind.Number) {
             return Number(inner, want, true);
         }
+        // Before an `else` the negation is the whole value, and only it may leave its type.
+        if (!saturate && op.Kind == TokenKind.Minus && BeforeElse(s, () => Unary(s, want)) is { } exact) {
+            return exact;
+        }
         if (op.Kind == TokenKind.Tilde && Typeless(s, "~", want) is { } none) {
             return none;
         }
@@ -1382,7 +1386,10 @@ public sealed partial class Checker {
         if (t.IsInt) {
             var zero = Constant(new Ty.Plain(t.Element), 0);
             if (saturate && !t.IsSigned) return Least(s, Arith.Min, a, zero, inner, inner);
-            return Arithmetic(Arith.Sub, zero, saturate ? Symmetric(a, inner) : a, inner.Span, inner.Span, s.Span, Mode.Proved);
+            if (!saturate && asItIs.ContainsKey(s)) {
+                asItIs[s] = Said(inner, a);  // The type it is held in where it is the whole value, as an operator's.
+            }
+            return Arithmetic(Arith.Sub, zero, saturate ? Symmetric(a, inner) : a, inner.Span, inner.Span, s.Span, Mode.Proved, !saturate && asItIs.ContainsKey(s));
         }
         var neg = new Apply(a.Type, UnaryOp.Neg, a);
         return t.IsFixed ? LongNumber(a) ?? Exact(neg, Formula.Of(a).Unary(false), inner.Span, a.Type) : neg;
@@ -1617,6 +1624,7 @@ public sealed partial class Checker {
     /// <summary>For laws, which compare both: the narrower rule of before, in which <c>min</c>, <c>max</c>, <c>clamp</c>, <c>abs</c> and <c>if</c> do not carry.</summary>
     internal static readonly AsyncLocal<bool> Older = new();
     bool Widens(Syntax s) => s.Kind == SyntaxKind.Conditional ? s.Nodes.Count == 3
+        : s.Kind == SyntaxKind.Unary ? s is { Nodes.Count: 1, Operator.Kind: TokenKind.Minus } && !s.Has("not")
         : CalleeOf(s) == Called.BuiltIn && (s.Nodes[0].Text, ArgumentsOf(s).Count) is ("min" or "max", 2) or ("clamp", 3) or ("abs", 1);
 
     /// <summary>Checks <paramref name="s"/> at exact width where it is the whole value before an <c>else</c>, which is taken if the result does not fit. Null elsewhere.</summary>
@@ -2086,13 +2094,18 @@ public sealed partial class Checker {
         want = Shared(want, s);
         if (left && right) want ??= Alone(l, r);
         Expr a, b;
+        // Where the `if` is exact, a bare whole arm keeps its own value and meets the other below, as an operand of `min` does.
+        var meets = asItIs.ContainsKey(s) && !Older.Value;
         if ((left || l.Kind == SyntaxKind.Text) && !right && r.Kind != SyntaxKind.Text) {
             b = Arm(r, false, want);
-            a = Arm(l, true, b.Type.IsUnknown ? want ?? b.Type : Beside(l, b.Type));
+            a = Arm(l, true, b.Type.IsUnknown ? want ?? b.Type : Own(l, b.Type));
         } else {
             a = Arm(l, true, want);
-            b = Arm(r, false, (right || r.Kind == SyntaxKind.Text) && !(a.Type.IsUnknown && want is not null) ? Beside(r, a.Type) : want);
+            b = Arm(r, false, (right || r.Kind == SyntaxKind.Text) && !(a.Type.IsUnknown && want is not null) ? Own(r, a.Type) : want);
         }
+        // Where the `if` is exact, a bare whole arm that the other's type cannot hold keeps its own value, and they meet below as `min`'s do.
+        Ty? Own(Syntax bare, Ty t) => meets && t.Pir is { IsInt: true } it && (bare.Kind != SyntaxKind.Text) && !Divided(bare)
+            && Quietly(bare, null) is { Type.IsUnknown: false } alone && !alone.Range.Within(Range.Of(it.Element)) ? null : Beside(bare, t);
         // A decimal arm beside an integer can take its type from a fixed-point result.
         Ty Beside(Syntax bare, Ty t) => t.Pir is { IsInt: true } && where != Where.Shader && !InFloats && Divided(bare) ? want?.Pir is { IsFixed: true } ? want : Ty.Fixed64 : t;
         if (condition.Type.IsUnknown || a.Type.IsUnknown || b.Type.IsUnknown) {

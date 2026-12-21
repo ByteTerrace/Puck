@@ -917,7 +917,7 @@ public sealed partial class Checker {
                 // Under `wrap`, negating the minimum signed integer wraps to itself.
                 return wraps && inside.Type.Pir is { IsInt: true, IsSigned: true } sign && inside.Range.Low == Range.Of(sign.Element).Low
                     ? Once(inside, x => Least(s, Arith.Max, x, IntegerArithmetic(Arith.Sub, (Ty.Plain)x.Type, Constant(new Ty.Plain(sign.Element), 0), x, first.Span, first.Span, s.Span, Mode.Wrap), first, first))
-                    : Absolute(inside, s, first);
+                    : Absolute(asItIs.ContainsKey(s) || lanesLater ? Magnitude(inside) : inside, s, first);
             case "mul_wide": {
                 var (a, b) = Unwrapped(() => Pair(first, args[1].Value, Flexible(first) && Flexible(args[1].Value) ? Ty.U64 : null));
                 if (a.Type.IsUnknown || b.Type.IsUnknown) {
@@ -1335,6 +1335,10 @@ public sealed partial class Checker {
         var value = new Operate(type, op, Mode.Proved, a, b);
         return ta.IsFloat ? value : value with { Range = Range.Arith(op, a.Range, b.Range) };
     }
+
+    /// <summary>Where `abs` carries exact width, an operand that may be its type's minimum moves to a wider signed type, as `-x` does there.</summary>
+    Expr Magnitude(Expr x) => !Older.Value && x.Type.Pir is { IsInt: true, IsSigned: true, IsVector: false } signed && x.Range.Low == Range.Of(signed.Element).Low
+        && Wider(true, x.Range, Range.Exactly(-x.Range.Low)) is { } wide ? In(x, wide) : x;
 
     Expr Absolute(Expr a, Syntax s, Syntax inner) {
         if (a.Type.IsUnknown) return a;
