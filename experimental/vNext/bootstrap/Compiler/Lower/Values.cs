@@ -64,6 +64,7 @@ public sealed partial class Values {
     readonly Dictionary<string, Range> within = new(StringComparer.Ordinal);
     /// <summary>Base operand and constant mask for each bitwise AND tracked for <c>x - (x &amp; mask)</c> folding.</summary>
     readonly Dictionary<string, (Value Of, BigInteger By)> masks = new(StringComparer.Ordinal);
+    readonly Dictionary<string, (Value Of, int By)> shifts = new(StringComparer.Ordinal);
     /// <summary>Loop nesting depth where each value is defined (0 for function parameters).</summary>
     readonly Dictionary<string, int> levels = new(StringComparer.Ordinal);
     /// <summary>Boolean constant substitutions for conditions known inside the current <c>if</c> branch.</summary>
@@ -249,6 +250,9 @@ public sealed partial class Values {
         if (next is Binary { Op: Arith.And } mask && Word(mask.Result.Type) && Constant(mask.B) is { } bits) {
             masks[mask.Result.Name] = (mask.A, bits);
         }
+        if (next is Binary { Op: Arith.Shr } shift && Word(shift.Result.Type) && Constant(shift.B) is { } places) {
+            shifts[shift.Result.Name] = (shift.A, (int)places);
+        }
         var range = next.Defines.FirstOrDefault() is { } result && Word(result.Type) ? Followed(next) : null;
         if (Number(next) is [var own, ..] && Word(own.Type)) {
             // A reused value number was proved under its defining scope's range, which may not hold here.
@@ -281,6 +285,9 @@ public sealed partial class Values {
                 return In(p.A).Meet(new(p.Low, p.High, p.NotZero));
             case Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap } c when Word(c.A.Type):
                 return In(c.A) is var from && from.Within(Full(c.Result.Type)) ? from : null;
+            case Deposit d when Constant(d.Mask) is { } mask && mask.Sign >= 0:
+                // An extract has one bit for each bit of its mask, and a deposit has no bit outside its mask.
+                return new(0, d.Extracts ? (BigInteger.One << (int)BigInteger.PopCount(mask)) - 1 : mask, false);
             case Select s:
                 return IsKnown(s.A) && IsKnown(s.B) ? In(s.A).Join(In(s.B)) : null;
             case Binary b when Word(b.A.Type) && Word(b.B.Type) && (IsKnown(b.A) || IsKnown(b.B)): {
@@ -520,6 +527,16 @@ public sealed partial class Values {
             // Two masks in a row are one.
             var both = first.By & by;
             return both == first.By ? (null, x) : (new Binary(b.Result, Arith.And, Mode.Proved, first.Of, Literal(type, both, block)), null);
+        }
+        if (b.Op == Arith.And && Word(type) && In(x) is { Low.Sign: >= 0 } held && ((BigInteger.One << (int)held.High.GetBitLength()) - 1 & ~by).IsZero) {
+            // The mask keeps every bit that the value can have.
+            return (null, x);
+        }
+        if (b.Op == Arith.Shr && shifts.TryGetValue(x.Name, out var before) && before.Of.Type == type) {
+            // Two shifts in a row are one.
+            var places = before.By + (int)by;
+            return places < type.Width ? (new Binary(b.Result, Arith.Shr, b.Mode, before.Of, Literal(type, places, block)), null)
+                : !type.IsSigned ? (null, Literal(type, 0, block)) : null;
         }
         if (b.Op == Arith.Rem && type is { IsInt: true, Width: <= 64 } && !by.IsZero && (type.IsSigned || !by.IsPowerOfTwo)) {
             // Share the quotient with a division of the same operands, as in decimal output.
