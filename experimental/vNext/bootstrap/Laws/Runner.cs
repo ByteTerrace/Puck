@@ -37,6 +37,7 @@ public static class Runner {
         new("front/wide-integers", WideLaws.Check, seed => WideLaws.Check(seed, 10), Within: 180),
         new("front/wide-plants", WideLaws.Planted),
         new("front/long-integers", LongLaws.Hold),
+        new("std/big-integers", BigLaws.Check, BigLaws.Check),  // BigIntegers against BigInteger, natively
         new("node/long-integers", LongLaws.Loads, LongLaws.Loads),
         new("front/lets-plants", LetsLaws.Planted, LetsLaws.Planted, Within: 180),
         new("front/lets-chains", LetsLaws.Chained),
