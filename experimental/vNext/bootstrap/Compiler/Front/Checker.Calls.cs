@@ -169,7 +169,7 @@ public sealed partial class Checker {
         var near = Nearest.To(name, Callable);
         return Bad("N001", callee.Span, new($"Cannot find function `{name}`") {
             Name = name,
-            Help = near is null || Conversions.Contains(near) || !module.Raw && near is "claim" or "address" or "exchange" or "add" or "swap_if"
+            Help = name == "State" ? $"The start value of a state can only be assigned to it. {Instead()}" : near is null || Conversions.Contains(near) || !module.Raw && near is "claim" or "address" or "exchange" or "add" or "swap_if"
                 ? "Check the function name and qualify imported functions with their module." : $"Did you mean `{near}`?",
         }, near is null ? Stand(s.Span, "0") : (Conversions.Contains(near) || !module.Raw && near is "claim" or "address" or "exchange" or "add" or "swap_if" ? Stand(callee.Span, near) : Replace(callee.Span, near)));
     }

@@ -171,6 +171,8 @@ public sealed class Split {
             return null;
         }
         if (Counted(l) is not { } steps) return Not("it does not count its steps as `for` does");
+        // The loop's own number stays below its limit in every step. A count beside it is proved to stay in its range only because an earlier step would have left.
+        if (free.Leaves && free.Counts.Any(c => c.Step != 0 && c.Carry != steps.Counter)) return Not("a step can leave it, and a value counts on beside the number of the step");
         // A loop with an index can end by a second condition on it, which is no step's leaving: then its limit is not the number of its steps.
         if (steps.Counter < 0 && next.While is not null && !free.Leaves) return Not("it ends by another condition on its count than its limit");
         // The ranges after the step that left have added to the sums, and may have written.

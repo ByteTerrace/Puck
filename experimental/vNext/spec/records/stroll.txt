@@ -3,7 +3,7 @@
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, `divide` lines the bits of all quotients/divisions,
 # at relative source offsets, one after the other where several stand at one offset.
-world stroll, code 9e72fe5c3b7441cf8ee9fd0b2df2c316b7cdcf0cc76b1d0d8526842a335f9b26
+world stroll, code fbe46aea542602058b197d4bcaefdc2dba37d73bdf095a6b9190f27d992a9249
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Springs.bend 2.00 a tick, 1200 calls (x)
@@ -133,14 +133,14 @@ Bytes.fill 0.05 a tick, 32 calls (value, count) written value
   0, 2388 × 1
   0, 240 × 1
   0, 37088 × 1
-  0, 400 × 1
+  0, 424 × 1
   0, 5312 × 1
   0, 7724 × 1
   0, 8192 × 1
   0, 96 × 1
   ask 102: 0 / 32, 19 / 32
   ask 167: 0 / 32, 4 / 32
-  loop 102: 8992 / 19
+  loop 102: 8995 / 19
   loop 167: 16 / 4
 Cpu.features 7.05 a tick, 4230 calls ()
    × 4230
@@ -853,13 +853,13 @@ Wholes.align_down'u64 5.03 a tick, 3020 calls (x, to) written to
   1327, 8 × 2
   15, 16 × 2
   1687, 8 × 2
-  2031738851552, 4096 × 2
   2327, 8 × 2
-  2031738814464, 4096 × 1
-  2031738859275, 16 × 1
-  2031906062336, 4096 × 1
-  2031906067648, 4096 × 1
-  2031973171200, 4096 × 1
+  2557871231200, 4096 × 2
+  2557871194112, 4096 × 1
+  2557871238923, 16 × 1
+  2566189088768, 4096 × 1
+  2566189094080, 4096 × 1
+  2566256197632, 4096 × 1
   37088, 4096 × 1
   41183, 4096 × 1
   8255, 4096 × 1
@@ -870,21 +870,21 @@ Wholes.align_up'u64 0.21 a tick, 127 calls (x, to) written to
   20, 8 × 2
   24, 8 × 2
   48, 8 × 2
-  2031738851552, 4096 × 1
-  2031738853940, 4096 × 1
-  2031738859276, 4096 × 1
-  2031906067648, 4096 × 1
-  2031906072556, 4096 × 1
-  2031973179392, 4096 × 1
   216, 8 × 1
+  2557871231200, 4096 × 1
+  2557871233588, 4096 × 1
+  2557871238924, 4096 × 1
+  2566189094080, 4096 × 1
+  2566189098988, 4096 × 1
+  2566256205824, 4096 × 1
   37088, 64 × 1
   39476, 4096 × 1
-  400, 8 × 1
+  420, 8 × 1
   5312, 64 × 1
   96, 8 × 1
-  ask 0: 9 / 127, 9 / 9
-  ask 89: 118 / 127
-  ask 140: 0 / 9
+  ask 0: 10 / 127, 10 / 10
+  ask 89: 117 / 127
+  ask 140: 0 / 10
 Xxh3.avalanche 4.01 a tick, 2404 calls (value)
   16997685421223999852 × 601
   2378644303448228560 × 601

@@ -1,0 +1,129 @@
+/// A fight in rounds. When one side has nobody left, the field stands still for a while, and then the whole state
+/// starts over in one line, but for the wins and the number of the round.
+module Rounds
+
+const room: u32 = 70
+
+struct Fighter {
+  red: bool = false
+  hp: u32 in 0..=9 = 9
+  foe: ring.Id                       // whom it goes for
+}
+
+// A side with a drum that beats while the round goes on.
+struct Side {
+  cheers: [u8; 5] = 7
+  beats: u32 = 0
+}
+
+state {
+  ring: [Fighter; ..=room]
+  sides: [Side; 2]
+  champion: ring.Id
+  order: [u8; 40] = 3
+  best: u32 in 1..=9 = 4
+  round: u32 = 1
+  wins: [u32; 2]
+  over: bool = false
+}
+
+script drum(side: &Side) {
+  while true {
+    wait 2 ticks
+    side.beats = wrap(side.beats + 1)
+  }
+}
+
+script clock(least: u32 in 1..=9) {
+  while true {
+    wait 1 tick
+    order[0] = u8(min(best, least))
+  }
+}
+
+// It ends with the round that it closes, at its next `wait`: the new one has a `rest` of its own.
+script rest() {
+  over = true
+  wait 3 ticks
+  state = State(round = wrap(round + 1), wins = wins[0])
+  enter(own = &state)
+  wait 1 tick
+  round = 1000
+}
+
+fn enter(own: &State) {
+  for i in 0..room {
+    let id = own.ring.add(Fighter(red = i % 2 == 0)) else { return }
+    if i == 3 { own.champion = id }
+  }
+}
+
+begin {
+  enter(own = &state)
+  for i in 0..2 { sides[i].drum() }
+  clock(least = 5)
+}
+
+tick {
+  var red: u32 = 0
+  for f in ring { if f.red { red = wrap(red + 1) } }
+  if red == 0 and not over {
+    wins[0] = wrap(wins[0] + 1)
+    rest()
+  }
+}
+
+fn beaten(own: &State) { for (id, f) in own.ring { if f.red { own.ring.remove(id) } } }
+
+// Whoever is met when the state starts over is the last one that the loop meets, also when others enter at once.
+fn met(own: &State) -> u32 {
+  var n: u32 = 0
+  for f in own.ring {
+    n = wrap(n + 1)
+    own = State()
+    enter(own = &own)
+  }
+  return n
+}
+
+fn fresh(own: &State) -> bool {
+  for i in 0..2 {
+    if own.sides[i].beats != 0
+        or own.sides[i].cheers[0] != 7
+        or own.sides[i].cheers[4] != 7
+        or own.sides[i].drum.running {
+      return false
+    }
+  }
+  for i in 0..40 { if own.order[i] != 3 { return false } }
+  return own.best == 4 and not own.over and own.champion == none and not own.clock.running
+}
+
+example {
+  let own = stack(State)
+  own.best = 9
+  for i in 0..7 { tick(own = &own) }
+  own.ring.count == room and own.sides[1].beats == 3 and own.order[0] == 5
+  let first = own.champion
+  beaten(own = &own)
+  for i in 0..3 { tick(own = &own) }
+  own.over and own.rest.running and own.round == 1
+  tick(own = &own)
+  own.round == 2 and own.wins[0] == 1 and own.ring.count == room
+  not own.over and not own.rest.running and own.best == 4
+  own.ring[first] == none
+  own.ring[own.champion] != none
+  for i in 0..9 { tick(own = &own) }
+  own.round == 2
+  own.sides[1].beats == 0
+}
+
+example {
+  let own = stack(State)
+  own.order[39] = 0
+  met(own = &own) == 1
+  own.ring.count == room
+  own = State()
+  fresh(own = &own)
+  own.ring.count == 0 and own.round == 1
+}

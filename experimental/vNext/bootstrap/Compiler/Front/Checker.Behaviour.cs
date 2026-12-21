@@ -91,6 +91,10 @@ public sealed partial class Checker {
         var writes = types.Any(t => t is Ty.Ref || Writable(t));
         var before = flow.Clone();
         var told = Moves;
+        // Any block of the call can run before any other, so each is bound with what all of them may change forgotten.
+        foreach (var block in args.Select(x => x.Value).Where(v => v.Kind == SyntaxKind.Handed).Select(v => v.Child(SyntaxKind.Block)).OfType<Syntax>()) {
+            Changed(block);
+        }
         foreach (var (a, i) in args.Select((a, i) => (a, i)).Where(x => types[x.i] is Ty.Behaviour)) {
             values[i] = GivenFor(a.Value, (Ty.Behaviour)types[i], a.Name ?? "", s, writes);
             if (types.SelectMany(PopulationsIn).FirstOrDefault(p => Changed(p, told)) is not { } gone) continue;

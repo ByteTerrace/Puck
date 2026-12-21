@@ -309,6 +309,11 @@ static class PopulationLaws {
         ("E014", "if let s = &flock[leader] { each(count = 2, do = (i) { flock.remove(leader) }) s.mark = 1 }"),
         ("E014", "if let s = &flock[leader] { each(count = 2, do = (i) { s.mark = i flock.remove(leader) }) }"),
         ("E014", "for (id, s) in &flock { each(count = 2, do = (i) { flock.remove(id) }) s.mark = 1 }"),
+        ("E014", "if let s = &flock[leader] { both(a = () { s.mark = 1 }, b = () { flock.remove(leader) }) }"),
+        ("E014", "if let s = &flock[leader] { both(a = () { flock.remove(leader) }, b = () { s.mark = 1 }) }"),
+        ("E014", "if let s = &flock[leader] { asks(a = () { true }, b = () { flock.remove(leader) s.mark = 1 }) }"),
+        ("E014", "if let s = &flock[leader] { asks(a = () { s.mark == 1 }, b = () { flock.remove(leader) }) }"),
+        (null, "if let s = &flock[leader] { asks(a = () { s.mark == 1 }, b = () { s.mark = 2 }) s.mark = 3 }"),
         (null, "for (id, s) in &flock { each(count = 2, do = (i) { s.mark = wrap(s.mark + i) flock.add(Sheep(mark = i)) }) s.mark = 1 }"),
     ];
 
@@ -322,7 +327,7 @@ static class PopulationLaws {
         }
         Assert.True(new Trials().Try(cases).FirstOrDefault() is not { } first, new Trials().Try(cases).FirstOrDefault()?.ToString() ?? "");
         foreach (var (code, body) in Blocks) {
-            var made = new Session().Check([new Source("meadow.puck", $"module Meadow struct Sheep {{ mark: u32 = 0 }} state {{ flock: [Sheep; ..=8] leader: flock.Id }} fn each(count: u32 in 0..=9, do: fn(i: u32)) {{ for i in 0..count {{ do(i = i) }} }} tick {{ {body} }}"),
+            var made = new Session().Check([new Source("meadow.puck", $"module Meadow struct Sheep {{ mark: u32 = 0 }} state {{ flock: [Sheep; ..=8] leader: flock.Id }} fn both(a: fn(), b: fn()) {{ b() a() }} fn asks(a: fn() -> bool, b: fn()) {{ if a() {{ b() }} }} fn each(count: u32 in 0..=9, do: fn(i: u32)) {{ for i in 0..count {{ do(i = i) }} }} tick {{ {body} }}"),
                 Standard("populations"), Standard("views")]);
             Assert.Equal(code ?? "", string.Join(' ', made.Diagnostics.Select(d => d.Code).Distinct()), body);
         }
