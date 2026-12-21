@@ -2,7 +2,7 @@
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, at relative source offsets.
-world marks, code c33db12fdaeecec9079df8c8e547a2da36231b0b562f434a8c7a653ca686bf5e
+world marks, code 6dacd8b96d54f6eaaff4f79881ab89f661f1df75213c2d5358e3913aefc837ff
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Bits.between 1.00 a tick, 600 calls (marks)
@@ -204,7 +204,7 @@ Presents.open 1.00 a tick, 600 calls (count, region[0])
   0, 869 ~ 17
   0, 924 ~ 17
   ask 0: 0 / 600
-  ask 370: 600 / 600
+  ask 369: 600 / 600
   loop 92: 600 / 600
 Presents.publish 1.00 a tick, 600 calls (count, t, flags, region[0], schema[0], schema[16])
   0, 1, 1, 0, (2151000421 1583466934 1494925666 986879719), (726641417 3200902948 1891954017 1478981776) × 1
@@ -703,10 +703,10 @@ Views.blank 1.04 a tick, 621 calls (of.length)
   loop 75: 62 / 1
 Views.clear 0.00 a tick, 1 calls (of.length)
   32 × 1
-  ask 112: 1 / 2
-  ask 128: 0 / 0
-  ask 305: 0 / 0
-  loop 128: 0 / 0
+  ask 138: 1 / 2
+  ask 154: 0 / 0
+  ask 331: 0 / 0
+  loop 154: 0 / 0
 Views.copy 18.12 a tick, 10869 calls (to.length, from.length)
   64, 14 × 1204
   64, 0 × 606
@@ -812,12 +812,12 @@ Wholes.align_down'u64 5.03 a tick, 3015 calls (x, to) written to
   7, 8 × 1801
   127, 64 × 1201
   1367, 8 × 2
-  2184208290016, 4096 × 2
+  2633032372448, 4096 × 2
   487, 8 × 2
-  2184208252928, 4096 × 1
-  2184275034112, 4096 × 1
-  2184275038464, 4096 × 1
-  2184342142976, 4096 × 1
+  2633032335360, 4096 × 1
+  2633099182080, 4096 × 1
+  2633099186432, 4096 × 1
+  2633166290944, 4096 × 1
   37088, 4096 × 1
   41183, 4096 × 1
   8255, 4096 × 1
@@ -828,13 +828,13 @@ Wholes.align_up'u64 0.21 a tick, 123 calls (x, to) written to
   160, 8 × 2
   48, 8 × 2
   51, 8 × 2
-  2184208290016, 4096 × 1
-  2184208291912, 4096 × 1
-  2184208293808, 4096 × 1
-  2184275038464, 4096 × 1
-  2184275041564, 4096 × 1
-  2184342151168, 4096 × 1
   240, 8 × 1
+  2633032372448, 4096 × 1
+  2633032374344, 4096 × 1
+  2633032376240, 4096 × 1
+  2633099186432, 4096 × 1
+  2633099189532, 4096 × 1
+  2633166299136, 4096 × 1
   320, 8 × 1
   37088, 64 × 1
   38984, 4096 × 1

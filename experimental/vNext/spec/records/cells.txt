@@ -2,7 +2,7 @@
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, at relative source offsets.
-world cells, code 4c4feaf44a5e90bf0977c546e6f9dda7cf9f2cab9aae5d4c1c37399b7f6457d9
+world cells, code 692dcdbc2e0cf24537b9db32beca60803416ca2cff69391ed3e954994c6e7b5e
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Bits.spread2 512.00 a tick, 307200 calls (x)
@@ -309,7 +309,7 @@ Zorder.pair 512.00 a tick, 307200 calls (x)
   59 ~ 4363
 by NodeHost, running the native node, 600 ticks
 Boots.entries 0.01 a tick, 3 calls (boot[88])
-Boots.follow 4.02 a tick, 2409 calls (boot[92])
+Boots.follow 4.01 a tick, 2408 calls (boot[92])
   0 × 2290
 Boots.good 0.00 a tick, 1 calls (boot[0], boot[4], boot[8], boot[88], boot[92])
   ask 0: 3 / 3
@@ -426,7 +426,7 @@ Presents.open 1.00 a tick, 600 calls (count, region[0])
   10240, 850 ~ 16
   10240, 917 ~ 16
   ask 0: 0 / 600
-  ask 370: 600 / 600
+  ask 369: 600 / 600
   loop 92: 600 / 600
 Presents.publish 1.00 a tick, 600 calls (count, t, flags, region[0], schema[0], schema[16])
   10240, 100, 1, 396, (789891666 3808877306 852110554 2419806771), (3504622867 21044257 1416253424 112162350) × 1
@@ -893,10 +893,10 @@ Views.blank 7.00 a tick, 4197 calls (of.length)
   ask 767: 3077 / 3077
   loop 75: 62 / 1
 Views.clear 0.00 a tick, 1 calls (of.length)
-  ask 112: 1 / 2
-  ask 128: 0 / 0
-  ask 305: 0 / 0
-  loop 128: 0 / 0
+  ask 138: 1 / 2
+  ask 154: 0 / 0
+  ask 331: 0 / 0
+  loop 154: 0 / 0
 Views.copy 20.12 a tick, 12070 calls (to.length, from.length)
   64, 14 × 1146
   10240, 10240 × 1145
