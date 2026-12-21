@@ -14,10 +14,40 @@ namespace Puck.Laws;
 /// </summary>
 public static unsafe class RecursionLaws {
     public static void Hold() {
+        OwnAddress();
         Limits();
         Priced();
         Edited();
         Run(1, 60);
+    }
+
+    /// <summary>
+    /// A function that takes its own address does not call itself: it compiles without a depth, from PIR and from a source, and gives an address.
+    /// A function that does call itself without one is refused as before, so the rule counts calls and not nothing.
+    /// </summary>
+    static void OwnAddress() {
+        Verifier.Verify(Pir.Parser.Parse("""
+            module points
+            fn @here() -> (ptr) effect node {
+              %at = address @here
+              return %at
+            }
+            """));
+        try {
+            Verifier.Verify(Pir.Parser.Parse("""
+                module again
+                fn @again(%x: u32) -> (u32) effect pure {
+                  %r = call @again(%x) -> (u32)
+                  return %r
+                }
+                """));
+            throw new LawFailure("a function that calls itself without a depth passed the verifier");
+        } catch (Refusal r) when (r.Code == "PIR09") {
+        }
+        var made = new Session().Compile([new Source("self.puck", "raw module Self\nexport fn here() -> ptr { return address(here) }\n")], false);
+        Assert.True(made.Succeeded, $"a function that returns its own address: {string.Join('\n', made.Diagnostics.Take(3))}");
+        using var native = Native.Load(made.Modules["Self"].Pir!, ["here"]);
+        Assert.True(native.Call("here") != 0, "a function gave no address for itself");
     }
 
     // ---- one function
