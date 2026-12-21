@@ -60,6 +60,7 @@ probe whose bytes changed.
 | d, integer Select | 36 functions | | lim1000 −1.5, lim1000000 −1.2, dot3_1000 −0.9 | next3 +1.2 |
 | return values hinted | 13 functions | | follow_eager0 −9.4, follow_calm −3.1, value3 −2.5, r_about −2.3, slope −1.1 | p_join +5.3, r_join +1.1, sincos_half +0.9 |
 | d, carry-less product, deposit, extract, CRC-32C | 4 functions | 4 | none (key2 +0.8) | none |
+| d, every vector form | 3 functions | | slope3 −5.0, value3 −3.4 | hash2_four +1.5 (10 instructions fewer) |
 
 From the k-word rows on, all 228 probes of steam-tip were timed for each step, and the "Probes changed" column counts changed functions.
 `t_follow` is not in the table and judges no step: it takes about 273 or about 288 cycles, and the code of `follow` and the rest of the image
