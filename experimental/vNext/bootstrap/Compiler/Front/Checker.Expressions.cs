@@ -1579,7 +1579,10 @@ public sealed partial class Checker {
     Dictionary<Syntax, Ty?> asItIs = [];
 
     /// <summary>Returns the operand type contributed by <paramref name="s"/> (null for untyped literals).</summary>
-    Ty? Said(Syntax s, Expr e) => s is { Kind: SyntaxKind.Group, Nodes.Count: 1 } ? Said(s.Nodes[0], e) : asItIs.TryGetValue(s, out var known) ? known : Numbers(s) == Bare.Typed ? (e.Type as Ty.Plain)?.Bare ?? e.Type : null;
+    Ty? Said(Syntax s, Expr e) => s is { Kind: SyntaxKind.Group, Nodes.Count: 1 } ? Said(s.Nodes[0], e)
+        // A `let` that stands for its expression says its operands' type W, whatever width its value is worked out in (design/lets.md).
+        : s.Kind == SyntaxKind.Name && Find(s.Text) is { } v && stands.TryGetValue(v, out var stood) ? stood.Type.Bare
+        : asItIs.TryGetValue(s, out var known) ? known : Numbers(s) == Bare.Typed ? (e.Type as Ty.Plain)?.Bare ?? e.Type : null;
 
     /// <summary>Checks that integer <paramref name="e"/> fits <paramref name="type"/> and converts it, branching to the active <c>else</c> if it does not fit.</summary>
     Expr Held(Expr e, Ty type) => In(Within(e, Range.Of(type.Pir!)), type);
@@ -1796,14 +1799,20 @@ public sealed partial class Checker {
                     && !(n.Has("and") || n.Has("or")) && !Doubled(n):
                     return Of(n.Nodes[0]) is { } x && Of(n.Nodes[^1]) is { } y ? Range.Arith(ArithOf(op.Kind)!.Value, x, y) : null;
                 case SyntaxKind.Name when Find(n.Text) is { Kind: VariableKind.Local or VariableKind.Parameter } v && (!v.Mutable || LetsPlant.Value == 5)
-                    && v.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && (type is null || type == v.Type.Bare || LetsPlant.Value == 4):
-                    type = v.Type.Bare;
+                    && v.Type is Ty.Plain { IsWhole: true } && Joined(v.Type.Bare) is { } joined:
+                    type = joined;
                     reads[n.Text] = v;
                     return stands.TryGetValue(v, out var inner) ? inner.Bounds : ReadOf(v, n.Span).Range;
+                case SyntaxKind.Name when Find(n.Text) is null:
+                    // A name of one known number (a constant, or a generic's number of lanes) is a literal.
+                    return Literal(n) is { } known ? Range.Exactly(known) : null;
                 default:
                     return null;
             }
         }
+        // One element type: a single number may meet vectors of its own element, and then the tree is of the vector type.
+        Ty? Joined(Ty t) => type is null || type == t || LetsPlant.Value == 4 ? type is null || LetsPlant.Value == 4 && type != t && type.Pir!.Lanes >= t.Pir!.Lanes ? (type ?? t) : t
+            : type.Pir!.Element == t.Pir!.Element ? (type.Pir.Lanes >= t.Pir.Lanes ? type : t) : null;
         if (Of(init) is not { } bounds || type is null) return null;
         // A literal takes the type and must fit it.
         if (Literals(init).Any(k => !Range.Exactly(k).Within(Range.Of(type.Pir!)))) return null;

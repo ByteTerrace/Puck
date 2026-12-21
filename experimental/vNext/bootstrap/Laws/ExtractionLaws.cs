@@ -88,7 +88,7 @@ static class ExtractionLaws {
             Judge([.. made.Select((f, i) => (System.Text.RegularExpressions.Regex.Replace(f.Text, @"^export fn f\d+\(", $"fn f{i}("), (Func<int, long[]>)(run => [.. f.Ends.Select(e => (long)Any(rng, e, run))])))], "", "width");
         }
         Assert.True(modules < 10 || splits > modules * 10 && same > modules, $"seed {seed}: {splits} splits and {same} accepted alike: too few to judge");
-        Console.WriteLine($"front/formulas: {splits} parts moved into a `let`, {same} gave the same values on every case and {refused} were refused; ring parts grew by at most {grown} instructions");
+        Console.WriteLine($"front/formulas: {splits} parts moved into a `let`, {same} gave the same values on every case and {refused} were refused; standing parts grew by at most {grown} instructions");
 
         void Judge(List<(string Text, Func<int, long[]> Cases)> functions, string helpers, string from) {
             var all = new List<(string Text, int Of, string Moved)>();
@@ -100,12 +100,29 @@ static class ExtractionLaws {
             // Name each function by its line, so that a refused one can be left out by its line.
             string[] lines = [.. all.Select((f, i) => System.Text.RegularExpressions.Regex.Replace(f.Text, @"^fn f\d+\(", $"fn g{i}("))];
             var fit = Enumerable.Range(0, lines.Length).ToHashSet();
+            var why = new Dictionary<int, string>();
             Compiled c;
-            while (!(c = new Session().Compile([new Source("split.puck", $"raw module X\n{string.Join('\n', lines.Select((l, i) => fit.Contains(i) ? l : ""))}\n{helpers}")], false)).Succeeded) {
+            Compiled Made(HashSet<int> of, bool unstood = false) {
+                try {
+                    return new Session { Unstood = unstood }.Compile([new Source("split.puck", $"raw module X\n{string.Join('\n', lines.Select((l, i) => of.Contains(i) ? l : ""))}\n{helpers}")], false);
+                } catch (Exception e) when (e is not LawFailure) {
+                    // Name the program: compile each line alone until one throws.
+                    var bad = of.Order().FirstOrDefault(i => { try { new Session().Compile([new Source("one.puck", $"raw module X\n{lines[i]}\n{helpers}")], false); return false; } catch (Exception) { return true; } });
+                    throw new LawFailure($"seed {seed}: the compiler throws ({e.Message}) on:\n{lines[bad]}");
+                }
+            }
+            // Which lines today's rule refuses (design/lets.md): a split accepted now and refused then stands for its expression.
+            var today = Enumerable.Range(0, lines.Length).ToHashSet();
+            Compiled t;
+            while (!(t = Made(today, true)).Succeeded) {
+                foreach (var d in t.All) today.Remove(d.Source.Position(d.Span.Start).Line - 2);
+            }
+            while (!(c = Made(fit)).Succeeded) {
                 foreach (var d in c.All) {
                     var line = d.Source.Position(d.Span.Start).Line - 2;
                     Assert.True(line >= 0 && line < lines.Length, $"seed {seed}: a problem outside the {from} functions: {d}");
                     fit.Remove(line);
+                    why.TryAdd(line, d.Code);
                 }
             }
             string[] roots = [.. fit.Order().Select(i => $"g{i}")];
@@ -118,10 +135,11 @@ static class ExtractionLaws {
                 var of = all[i].Of;
                 // A ring part (+ - * over names and numbers) stands for itself in a `let`: where the one piece is accepted, so is the split.
                 var ring = Ring(all[i].Moved);
-                Assert.True(fit.Contains(i) || !fit.Contains(of) || !ring, $"seed {seed}: moved into a `let`, a ring part the one piece accepts is refused:\n{lines[of]}\n{lines[i]}");
+                // Moving the only part that could fail out of a value before `else` leaves the `else` idle (T032): that refusal is the split's own.
+                Assert.True(fit.Contains(i) || !fit.Contains(of) || !ring || why.GetValueOrDefault(i) == "T032", $"seed {seed}: moved into a `let`, a ring part the one piece accepts is refused ({why.GetValueOrDefault(i)}):\n{lines[of]}\n{lines[i]}");
                 if (!fit.Contains(i)) { refused++; continue; }
                 if (!fit.Contains(of)) continue;  // A split may answer where the one piece is refused: it adds an answer and changes none.
-                if (ring && native.Code is { } code && code.Functions.Any(f => f.Name == $"g{of}") && code.Functions.Any(f => f.Name == $"g{i}")) {
+                if (ring && !today.Contains(i) && native.Code is { } code && code.Functions.Any(f => f.Name == $"g{of}") && code.Functions.Any(f => f.Name == $"g{i}")) {
                     var (a, b) = (Size(code, $"g{of}"), Size(code, $"g{i}"));
                     Assert.True(b.Count <= a.Count + Slack && b.Spills <= a.Spills, $"seed {seed}: moved into a `let`, a ring part costs more: {b.Count} instructions and {b.Spills} stack accesses split, {a.Count} and {a.Spills} in one piece:\n{lines[of]}\n{lines[i]}");
                     grown = Math.Max(grown, b.Count - a.Count);
@@ -142,7 +160,12 @@ static class ExtractionLaws {
 
     /// <summary>Whether the part a split moved is a ring tree: <c>+ - *</c> and parentheses over names and numbers, no call.</summary>
     static bool Ring(string moved) => System.Text.RegularExpressions.Regex.IsMatch(moved, @"^[\sA-Za-z0-9_()+\-*]+$")
-        && !System.Text.RegularExpressions.Regex.IsMatch(moved, @"[A-Za-z0-9_]\s*\(") && System.Text.RegularExpressions.Regex.IsMatch(moved, @"[+\-*]");
+        && !System.Text.RegularExpressions.Regex.IsMatch(moved, @"[A-Za-z0-9_]\s*\(") && System.Text.RegularExpressions.Regex.IsMatch(moved, @"[+\-*]")
+        && System.Text.RegularExpressions.Regex.IsMatch(moved, @"\b[A-Za-z_]\w*\b")
+        // Of one type (design/lets.md): the twins' parameters by name; the width law's functions take a, b and c of one type.
+        && System.Text.RegularExpressions.Regex.Matches(moved, @"\b[A-Za-z_]\w*\b").Select(m => TwinTypes.GetValueOrDefault(m.Value, "one")).Distinct().Count() <= 1;
+
+    static readonly Dictionary<string, string> TwinTypes = new() { ["n"] = "u32", ["big"] = "u32", ["far"] = "u64", ["s"] = "i32", ["p"] = "fixed64" };
 
     /// <summary>The instruction count of a function's code and its accesses to the stack (spills and reloads).</summary>
     static (int Count, int Spills) Size(Puck.Compiler.X64.MachineCode code, string name) {
