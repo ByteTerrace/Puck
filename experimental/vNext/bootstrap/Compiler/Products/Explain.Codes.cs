@@ -1746,6 +1746,23 @@ public static partial class Explain {
             state { flock: [Sheep; ..=8] leader: flock.Id mark: u32 = 0 }
             tick { if let first = flock[leader] { mark = first.mark } }
             """),
+        new("T049", "Code that leaves a type open with `where T in any` can move a `T`, keep it, hand it on and compare it with `==`. It knows no member, no order and no size.",
+            """
+            module Lists
+            fn least(of: [T]) -> T? where T in any {
+              var found = of[0] else { return none }
+              for i in 1..length(of) { if of[i].rank < found.rank { found = of[i] } }
+              return found
+            }
+            """,
+            """
+            module Lists
+            fn least(of: [T], before: fn(a: T, b: T) -> bool) -> T? where T in any {
+              var found = of[0] else { return none }
+              for i in 1..length(of) { if before(a = of[i], b = found) { found = of[i] } }
+              return found
+            }
+            """),
         new("W001", "A world or node states its tick rate with `rate`.",
             """
             module Tank

@@ -22,6 +22,7 @@ public sealed partial class Checker {
             reading.Add(f);
             Aside(() => Body(f, "function", () => {
                 chosen = f.Chosen;
+                leftOpen = f.Any is { } any ? (any, new Ty.Open(any)) : null;
                 Code(f, b, Where.Function);
             }));
             reading.Remove(f);
@@ -30,7 +31,7 @@ public sealed partial class Checker {
 
     /// <summary>Hides local, input and state field names while checking another body. A constant call or a late specialization must see only its own scope.</summary>
     void Aside(Action read) {
-        var own = (chosen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping);
+        var own = (chosen, leftOpen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping);
         var seen = locals.Values.Concat(module.Fields.Select(f => f.Variable)).Concat(module.Inputs).Where(v => declared.TryGetValue(v.Name, out var d) && d.Span == v.Span).Select(v => (v.Name, Was: declared[v.Name])).ToList();
         var (inside, told, shown, script) = (locals.ToList(), said.ToList(), proved.ToList(), scripting);
         scripting = null;
@@ -40,10 +41,10 @@ public sealed partial class Checker {
         locals.Clear();
         said.Clear();
         proved.Clear();
-        (chosen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, wrapping) = (null, false, false, false, 0, 0, null, null, null, null, Span.At(-1), null, null, null, false);
+        (chosen, leftOpen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, wrapping) = (null, null, false, false, false, 0, 0, null, null, null, null, Span.At(-1), null, null, null, false);
         read();
         scripting = script;
-        (chosen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping) = own;
+        (chosen, leftOpen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping) = own;
         foreach (var (name, was) in seen) {
             if (declared.TryGetValue(name, out var function)) beside[name] = function;
             declared[name] = was;
@@ -512,9 +513,13 @@ public sealed partial class Checker {
             }
             if (every && generics.TryGetValue(fn.TextOf(n), out var several)) {
                 Everies(s, several, number, block.Value);
-            } else if (!every || fn.Child(SyntaxKind.Where) is null) {
+            } else if (!every || fn.Child(SyntaxKind.Where) is null || AnyOf(fn) is not null) {
+                // A body that only moves and compares values of a type cannot tell one type from another, so that one type speaks for all of
+                // them (Bernardy, Jansson and Claessen, "Testing Polymorphic Properties", ESOP 2010).
+                leftOpen = AnyOf(fn) is { } any ? (any, Ty.U32) : null;
                 // Match overloaded declarations by syntax node rather than by name alone.
                 Sentences(s, module.Functions.FirstOrDefault(x => x.Syntax == fn && x.Of is null)?.Name ?? fn.TextOf(n), every, number, block.Value);
+                leftOpen = null;
             }
         }
     }
@@ -1519,7 +1524,7 @@ public sealed partial class Checker {
                     flow.Wrote();
                 }
             }
-            if (n.Kind == SyntaxKind.Invoke && !(n.Nodes[0].Kind == SyntaxKind.Name && (TypeNamed(n.Nodes[0]) is Ty.Plain || n.Nodes[0].Text is "min" or "max" or "clamp" or "abs" or "wrap" or "sat" or "length"))) {
+            if (n.Kind == SyntaxKind.Invoke && !(n.Nodes[0].Kind == SyntaxKind.Name && (TypeCalled(n.Nodes[0]) is Ty.Plain || n.Nodes[0].Text is "min" or "max" or "clamp" or "abs" or "wrap" or "sat" or "length"))) {
                 flow.Wrote();
             }
             if (IsOwnState(n)) {

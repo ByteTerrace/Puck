@@ -230,7 +230,7 @@ public sealed partial class Checker {
         var simulates = kind is "tick" or "begin" or "script";
         var shows = kind is "every" or "example" or "usual" || kind.StartsWith("versions", StringComparison.Ordinal);
         var key = new StringBuilder("puck.check.v1\n").Append(module.Name).Append(' ').Append(module.Raw).Append(' ').Append(reachesOs).Append(' ').Append(Plants.Now).Append(' ').Append(Nameless.Value)
-            .Append('\n').Append(kind).Append(' ').Append(name).Append(' ').Append(chosen).Append('\n');
+            .Append('\n').Append(kind).Append(' ').Append(name).Append(' ').Append(chosen).Append(' ').Append(leftOpen).Append('\n');
         var names = new SortedSet<string>(StringComparer.Ordinal);
         void Read(Syntax s) {
             key.Append(source.Slice(s.Span)).Append('\n');
@@ -336,7 +336,7 @@ public sealed partial class Checker {
         }
         if (module.Declarations.TryGetValue(n, out var type)) {
             to.Append(Builder.Tokens(type));
-            List<Ty?> forms = LanesOfStruct(n, type) is { } laned ? [.. laned.Counts.Select(k => Instance(n, type, laned.Span, k))] : [Own(n, default)];
+            List<Ty?> forms = AnyOf(type) is { } any ? [OpenStruct(n, type, any)] : LanesOfStruct(n, type) is { } laned ? [.. laned.Counts.Select(k => Instance(n, type, laned.Span, k))] : [Own(n, default)];
             foreach (var one in forms) {
                 if (one is null || !Spell(to.Append('\n'), one)) return false;
             }
@@ -402,6 +402,9 @@ public sealed partial class Checker {
                 to.Append(p.Type);
                 if (p.Limits is { } b) to.Append(" in ").Append(b.Low).Append("..=").Append(b.High);
                 return true;
+            case Ty.Open o:
+                to.Append("any ").Append(o.Name);
+                return true;
             case Ty.Special s:
                 to.Append(s.Name);
                 return !s.IsUnknown;
@@ -422,7 +425,9 @@ public sealed partial class Checker {
                 return h.Takes.All(x => Spell(to.Append(x.Name).Append(": "), x.Type)) && (h.Gives == Ty.None || Spell(to.Append(" -> "), h.Gives));
             case Ty.Record r:
                 if (r.Facts.Count > 0) to.Append(" where ").Append(string.Join(" and ", r.Facts)).Append(' ');
-                to.Append("struct ").Append(r.Home).Append('.').Append(r.Name).Append(" {");
+                to.Append("struct ").Append(r.Home).Append('.').Append(r.Name);
+                if (r.Of is { } given && !Spell(to.Append('('), given)) return false;
+                to.Append(" {");
                 foreach (var m in r.Members) {
                     if (!Spell(to.Append(m.Name).Append(' ').AppendJoin('|', m.Was).Append(": "), m.Type) || !Starts(m.Start)) return false;
                     to.Append("; ");

@@ -31,6 +31,7 @@ public sealed class Versions {
 
     /// <summary>Returns <paramref name="m"/> with a version for each call that hands something over. Calls of functions that are not in it stay.</summary>
     public static Module Made(Module m) {
+        m = Closed.Made(m);
         if (!m.Functions.Any(f => f.IsOpen)) {
             return m;
         }

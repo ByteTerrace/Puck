@@ -361,6 +361,7 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in whole {
 | `fraction` | `fixed64`, `unit64`, `float32` |
 | `number` | `whole` and `fraction` |
 | `where T in u32, u64` | the types listed |
+| `any` | [every type of value](#a-type-left-open), with rules of its own |
 
 `fraction` and `number` exclude `float32` if a `T` parameter has a declared range.
 The types of the arguments select a version, then the expected result, then
@@ -444,6 +445,50 @@ fn total(count: u32 in 0..=9) -> u32 {
   [bodies travel](plan.md#1-products-and-their-keys). A `raw` module cannot export one.
 - `every` and `example` call such a function with a block, like other code.
   Its time is that of its `usual` block, since it has none without one.
+
+### A type left open
+
+`where T in any` says that a function or a struct does not care what `T` is.
+
+```puck
+export fn place(of: [T], that: fn(it: T) -> bool) -> u32? where T in any {
+  for i in 0..length(of) { if that(it = of[i]) { return i } }
+  return none
+}
+
+let slot = Lists.place(of = units, that = (it) { it.owner == 0 }) else { return }
+```
+
+- The body can move a `T`, keep it, return it, hand it on and compare it with
+  `==` and `!=`. It knows no member, no order and no size (`T049`): take a
+  rule as a [behaviour](#behaviour-handed-to-a-function), and room as `room: &[T]`.
+- `T` stands for numbers, vectors, `bool`, enums, names of members and structs
+  of these. A struct that holds an array stays in its place (`T011`): pass a
+  view of indices, and read the elements in the block.
+- A call finds `T` from its arguments. What a view, a reference or a struct
+  holds decides, then the values, which must agree, then the expected result.
+  A bare number says nothing (`T041`).
+- Only a result can be `T?` in such a function. In a struct a member can be one,
+  but a function that leaves `T` open cannot read it.
+- The function is checked once, where it stands, so its callers never see a
+  mistake inside it. An `every` draws `u32` for `T`, since code that only moves and
+  compares values treats all types alike.
+- One type parameter, and no other clause beside it but [facts](#facts).
+- Types that lie in memory alike share one copy of the code. It is the code
+  of the function written out for that type, in shaders too.
+
+A struct can leave a type open too, and is then a struct for each type:
+
+```puck
+export struct Queue { items: [T; 32] first: u32 in 0..32 = 0 count: u32 in 0..=32 = 0 } where T in any
+export fn push(to: &Queue(T), it: T) -> bool where T in any { ... }
+
+state { orders: Queues.Queue(Order) }
+```
+
+`Queue(Order)` is as any other struct in state, saves, edits and exports. Written as
+`Queue(count = 1, ...)` it takes its type from the place it goes into, or
+from its members. A `raw` module cannot export functions that leave a type open.
 
 ### Operators and loops
 

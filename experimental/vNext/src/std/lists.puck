@@ -1,0 +1,183 @@
+/// Questions and small changes over a view of anything: numbers, enums, or structs of your own.
+///
+/// The type comes from the view that you pass, and a rule is a block beside it:
+///
+///     let slot = Lists.place(of = units, that = (it) { it.owner == 0 }) else { return }
+///
+/// A rule sees one element at a time. An element that holds an array stays in place: pass a view of indices, and read
+/// the elements in the block.
+module Lists
+import Chance
+
+/// Returns the place of the first element that the rule picks, or `none`.
+export fn place(of: [T], that: fn(it: T) -> bool) -> u32? where T in any {
+  for i in 0..length(of) { if that(it = of[i]) { return i } }
+  return none
+}
+
+every(of: [T], one: T) {
+  let at = place(of = of, that = (it) { it == one }) else { return count(of = of, that = (it) { it == one }) == 0 }
+  let found = of[at] else { return false }
+  found == one
+  let before = of[0..at] else { return false }
+  not holds(of = before, one = one)
+}
+
+/// Returns the first element that the rule picks, or `none`.
+export fn first(of: [T], that: fn(it: T) -> bool) -> T? where T in any {
+  for i in 0..length(of) {
+    let it = of[i]
+    if that(it = it) { return it }
+  }
+  return none
+}
+
+every(of: [T], one: T) {
+  let found = first(of = of, that = (it) { it != one }) else {
+    return count(of = of, that = (it) { it == one }) == length(of)
+  }
+  found != one
+  let at = place(of = of, that = (it) { it != one }) else { return false }
+  let same = of[at] else { return false }
+  found == same
+}
+
+/// Returns how many elements the rule picks.
+export fn count(of: [T], that: fn(it: T) -> bool) -> u32 where T in any {
+  var many: u32 = 0
+  for i in 0..length(of) { if that(it = of[i]) { many = wrap(many + 1) } }  // A view holds fewer than 2^32 elements.
+  return many
+}
+
+every(of: [T], one: T) {
+  count(of = of, that = (it) { it == one }) + count(of = of, that = (it) { it != one }) == length(of)
+}
+
+/// Returns whether one of the elements is `one`.
+export fn holds(of: [T], one: T) -> bool where T in any {
+  for i in 0..length(of) { if of[i] == one { return true } }
+  return false
+}
+
+every(of: [T], one: T) { holds(of = of, one = one) == (count(of = of, that = (it) { it == one }) > 0) }
+
+/// Of the elements that the rule `that` picks, returns the one that comes before all others by the rule `before`, or
+/// `none` if it picks none. Of equals it is the first.
+///
+///     let target = Lists.best(
+///       of = cities,
+///       that = (it) { it.owner != mine },
+///       before = (a, b) { apart(a = at, b = a.cell) < apart(a = at, b = b.cell) },
+///     ) else { return }
+export fn best(of: [T], that: fn(it: T) -> bool, before: fn(a: T, b: T) -> bool) -> T? where T in any {
+  let at = place(of = of, that = that) else { return none }
+  var found = of[at] else { return none }
+  for i in u64(at) + 1..length(of) {
+    let it = of[i]
+    if that(it = it) and before(a = it, b = found) { found = it }
+  }
+  return found
+}
+
+every(of: [u32]) {
+  let least = best(of = of, that = (it) { it % 3 != 0 }, before = (a, b) { a < b }) else {
+    return count(of = of, that = (it) { it % 3 != 0 }) == 0
+  }
+  least % 3 != 0 and holds(of = of, one = least)
+  not (count(of = of, that = (it) { it % 3 != 0 and it < least }) > 0)
+}
+
+// Of equals the first is taken: these have a rank and a number of their own.
+example {
+  let all = stack([u8x2; 4])
+  all[0] = (3, 1)
+  all[1] = (2, 2)
+  all[2] = (2, 3)
+  all[3] = (1, 4)
+  let two = best(of = all, that = (it) { it.x > 1 }, before = (a, b) { a.x < b.x }) else { return }
+  two.y == 2
+}
+
+// The turn of a court in Hearthlight: its warriors make for the nearest city of another that it has seen, and a unit that it
+// trains takes the first free place.
+struct City { cell: u16 owner: u8 in 0..=4 }
+
+fn target(cities: [City], seen: [bool], mine: u8 in 1..=4, at: u16) -> City? {
+  return best(
+    of = cities,
+    that = (it) { it.owner != 0 and it.owner != mine and it.cell < length(seen) and seen[it.cell] },
+    before = (a, b) { apart(a = a.cell, b = at) < apart(a = b.cell, b = at) },
+  )
+}
+
+fn apart(a: u16, b: u16) -> u32 { return abs(a - b) }
+
+example {
+  let cities = stack([City; 5])
+  cities[0] = City(cell = 10, owner = 1)
+  cities[1] = City(cell = 90, owner = 2)
+  cities[2] = City(cell = 40, owner = 3)
+  cities[3] = City(cell = 13, owner = 2)
+  let seen = stack([bool; 100])
+  seen[40] = true
+  seen[90] = true
+  let city = target(cities = cities, seen = seen, mine = 1, at = 12) else { return }
+  city.cell == 40
+  let free = place(of = cities, that = (it) { it.owner == 0 }) else { return }
+  free == 4
+}
+
+/// Turns the order of the elements around.
+export fn reverse(of: &[T]) where T in any {
+  let n = length(of)
+  for i in 0..n / 2 bound 2147483647 {
+    let it = of[i]
+    of[i] = of[n - 1 - i]
+    of[n - 1 - i] = it
+  }
+}
+
+every(of: [T]) {
+  let n = min(length(of), 32)
+  let turned = stack([T; 32])
+  for i in 0..n { turned[i] = of[i] }
+  reverse(of = turned[0..n])
+  for i in 0..n { turned[i] == of[n - 1 - i] }
+}
+
+/// Puts the elements in a random order, each order as likely as any other (Fisher and Yates, as in Durstenfeld, 1964).
+/// `seed` decides which: draw it, or part of it, from a random source.
+export fn shuffle(of: &[T], seed: u32x2) where T in any {
+  let n = min(length(of), 4294967295)
+  for i in 1..n bound 4294967295 {
+    let last = n - i
+    let word = Chance.philox(counter = (last, 0, 0, 0), key = seed)
+    let other = Chance.below(draw = word.x, n = last + 1)
+    let it = of[last]
+    of[last] = of[other]
+    of[other] = it
+  }
+}
+
+// Every element is still there, as often as before.
+every(of: [T], seed: u32x2, one: T) {
+  let n = min(length(of), 32)
+  let mixed = stack([T; 32])
+  for i in 0..n { mixed[i] = of[i] }
+  shuffle(of = mixed[0..n], seed = seed)
+  count(of = mixed[0..n], that = (it) { it == one }) == count(of = of[0..n], that = (it) { it == one })
+  for i in 0..n {
+    count(of = mixed[0..n], that = (it) { it == mixed[i] }) == count(of = of[0..n], that = (it) { it == mixed[i] })
+  }
+}
+
+example {
+  let order = stack([u8; 6])
+  for i in 0..6 { order[i] = i }
+  shuffle(of = order, seed = (1, 2))
+  // Another seed gives another order.
+  let other = stack([u8; 6])
+  for i in 0..6 { other[i] = i }
+  shuffle(of = other, seed = (1, 3))
+  order != other
+}

@@ -510,8 +510,15 @@ public sealed partial class Checker {
             || !Inside(i, 1, v.Length, "R011", s.Nodes[1].Span, () => Outside("Index", i, s.Nodes[1].Text, 1, v.Length, s.Nodes[0].Text), fix)) {
             return UnknownValue;
         }
-        return Through(v.Type.Element, After(v.First, Vouch(new Advance(v.At, i, v.Type.Stride))), !v.Type.Writes);
+        if (v.Type.Element is { Packs: true, InPlace: false }) {
+            Packed(v.Type.Element, s.Span);
+            return UnknownValue;
+        }
+        return Through(v.Type.Element, After(v.First, Vouch(Stepped(v.At, i, v.Type))), !v.Type.Writes);
     }
+
+    /// <summary>The address of element <paramref name="nth"/> of a view at <paramref name="at"/>.</summary>
+    static Advance Stepped(Expr at, Expr nth, Ty.View view) => new(at, nth, view.Stride) { Over = view.Element.IsOpen ? view.Element : null };
 
     /// <summary>Returns <paramref name="type"/> with write permission removed from all nested views.</summary>
     static Ty ReadOnly(Ty type) => type switch {
@@ -631,7 +638,7 @@ public sealed partial class Checker {
         var length = many ?? (none ? (b.Range.High <= high ? b : b with { Range = new(b.Range.Low, BigInteger.Max(b.Range.Low, high), b.Range.NotZero) })
             : a is Literal from && b is Literal to ? Number(BigInteger.Max(0, to.Range.Low - from.Range.Low))
             : new Operate(Ty.U64, Arith.Sub, Mode.Proved, b, a) { Range = new(low, BigInteger.Max(low, high - a.Range.Low)) });
-        var part = View(v.Type with { Count = null }, Vouch(none ? v.At : new Advance(v.At, a, v.Type.Stride)), length);
+        var part = View(v.Type with { Count = null }, Vouch(none ? v.At : Stepped(v.At, a, v.Type)), length);
         return After(before, After(start, part));
     }
 
@@ -682,6 +689,9 @@ public sealed partial class Checker {
         if (Made(writes ? type.Nodes[0] : type) is not (var element, null)) {
             return Bad("T001", type.Span, new("`claim` requires a view type `[T]` or `&[T]` as its first argument") { Help = "Write `[T]` for a read-only view or `&[T]` for a writable view, such as `claim([u8], p, n)`." }, Stand(type.Span, "[u8]"));
         }
+        if (element.IsOpen) {
+            return Unsized(element, type.Span, s.Span);
+        }
         Node(s.Span, "it constructs a view from a raw address");
         var at = Unwrapped(() => Fit(args[1].Value, Ty.Ptr));
         if (at.Type.IsUnknown || AsCount(args[2].Value, Stand(args[2].Value.Span, "0")) is not { } n) {
@@ -703,7 +713,7 @@ public sealed partial class Checker {
     /// <summary>Checks zeroed storage local to the function for <c>stack([T; N])</c> and <c>stack(Struct)</c>. Returns null for untyped byte buffers.</summary>
     Expr? Buffered(Syntax s, Syntax first) {
         var asks = AsksFor(first);
-        var named = first.Kind is SyntaxKind.Name or SyntaxKind.Select ? TypeNamed(first) as Ty.Record ?? asks as Ty.Record : null;
+        var named = first.Kind is SyntaxKind.Name or SyntaxKind.Select ? TypeNamed(first) as Ty.Record ?? asks as Ty.Record : first.Kind == SyntaxKind.Invoke ? GivenStruct(first) as Ty.Record : null;
         if (named is null && first.Kind is not (SyntaxKind.ViewType or SyntaxKind.ArrayType)) {
             return null;
         }
@@ -731,6 +741,12 @@ public sealed partial class Checker {
         }
         if (element!.IsBroken) {
             return UnknownValue;
+        }
+        if (element.IsOpen) {
+            return Bad("T049", first.Span, new($"Cannot make room for `{element}` here") {
+                Note = $"`{Letter([element])}` stands for every type, and not each one has a value to start with.",
+                Help = "Take the room as a parameter, such as `room: &[T]`, or keep indices.",
+            }, Stand(s.Span, "0"));
         }
         if (!element.CanStart || element is { BeginsApart: true, InPlace: true }) {
             return Bad("A003", first.Span, new($"Stack buffer element type `{element}` has nothing to start with") {
@@ -815,6 +831,13 @@ public sealed partial class Checker {
         var record = a.Type as Ty.Record;
         var type = record ?? (Ty)(Entire(a)! with { Writes = false });
         var held = record ?? ((Ty.View)type).Element;
+        if (held.IsOpen) {
+            Error("T049", span, new($"Cannot {(compared ? "compare" : "copy")} `{held}` whole here") {
+                Note = $"The size of `{Letter([held])}` is not known in this function.",
+                Help = $"{(compared ? "Compare" : "Assign")} the elements in a loop.",
+            }, Stand(span, compared ? "false" : ""));
+            return null;
+        }
         if (compared ? !Bitwise(held) : !Copies(held)) {
             Error("T011", span, compared ? new($"Cannot compare `{held}` whole") {
                     Note = "Whole comparisons exclude views, floating-point numbers, pointers, vectors and padding outside enum storage.",

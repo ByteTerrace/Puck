@@ -143,10 +143,15 @@ public sealed partial class Checker {
             case Called.Type or Called.Unknown: break;
             default: throw new UnreachableException($"`{kind}` names no callee");
         }
+        if (OpenNamed(callee) is var (leaves, _, at)) {
+            Noted(at, "", name, null, Uses.Types);
+            return leaves is Ty.Record left ? OpenBuilt(s, left, name, want) : UnknownValue;
+        }
         if (module.Declarations.TryGetValue(name, out var declaredStruct) && LanesOfStruct(name, declaredStruct) is { } laned) {
             return LanedBuilt(s, name, declaredStruct, laned, want);
         }
         if (TypeNoted(callee.Span, Own(name, callee.Span)) is { } type) {
+            if (type is Ty.Open letter) return Unsaid(letter, callee.Span, $"Nothing can be made into a `{letter}` here", s.Span);
             return type is Ty.Plain ? Bad("T001", callee.Span, new($"Unknown conversion `{name}`") {
                 Note = "Use a scalar element type name to convert every lane of a vector.",
                 Help = "Convert using the scalar element type name, such as `u32(v)`.",
@@ -407,14 +412,21 @@ public sealed partial class Checker {
         if (!Counted(s, f.Name, f.Parameters.Count, f.Parameters.Select(p => p.Type).ToList(), names: f.Names) || !ByName(s, f.Name, f.Names)) {
             return UnknownValue;
         }
-        var args = Arguments(s, f.Parameters.Select(p => p.Type).ToList());
         Noted(s.Nodes[0].Span, "", f.Of?.Name ?? f.Name, null, Uses.Calls);
-        if (args is not null && !Satisfies(s, f.Of?.Name ?? f.Name, f.Facts, args)) return UnknownValue;
+        var types = f.Parameters.Select(p => p.Type).ToList();
+        Ty? with = null;
+        if (f.Any is not null) {
+            if (FilledIn(s, f.Name, types, f.Result, want) is not var (closed, given)) return UnknownValue;
+            (types, with) = (closed, given);
+        }
+        var args = Arguments(s, types);
+        var facts = with is null ? f.Facts : Ty.Closed(f.Facts, [.. f.Parameters.Select(p => p.Type)], f.Result, with);
+        if (args is not null && !Satisfies(s, f.Of?.Name ?? f.Name, facts, args)) return UnknownValue;
         if (where == Where.Constant) {
             return args is null || f.Result.IsUnknown || Refused ? UnknownValue : Known(s, f, args);
         }
         current.Calls.Add((f, s.Span));
-        return args is null || f.Result.IsUnknown ? UnknownValue : Ending(Told(new Invoke(new Callee.Local(f), args), s), f.Facts, args);
+        return args is null || f.Result.IsUnknown ? UnknownValue : Ending(Told(new Invoke(new Callee.Local(f, with), args), s), facts, args);
     }
 
     /// <summary>Maximum interpreter instructions allowed when evaluating a single constant call.</summary>
@@ -659,6 +671,10 @@ public sealed partial class Checker {
         }
         var name = callee.TextOf(member);
         var left = callee.Nodes[0];
+        if (OpenNamed(callee) is (Ty.Record leaves, var called, var at)) {
+            Noted(at, left.Text, name, null, Uses.Types);
+            return OpenBuilt(s, leaves, called, want);
+        }
         if (TypeNamed(callee) is { } type) {
             return TypeCall(s, type);
         }
@@ -755,17 +771,26 @@ public sealed partial class Checker {
             export = several.Versions.First(v => v.Choice == k).As;
             types = Own(export).ToList();
         }
+        Ty? with = null;
+        if (types.Any(t => t.IsOpen)) {
+            if (FilledIn(s, callee.Text, types, export.Result, want) is not var (closed, gives)) {
+                Noted(member.Span, from, name, null, Uses.Calls);
+                return UnknownValue;
+            }
+            (types, with) = (closed, gives);
+        }
         var args = Arguments(s, types);
         if (asks && args is { } given) {
             args = new Seq<Expr>(given.Prepend(own!));
         }
-        if (args is not null && !Satisfies(s, $"{from}.{name}", export.Facts, args)) return UnknownValue;
+        var facts = with is null ? export.Facts : Ty.Closed(export.Facts, export.Parameters, export.Result, with);
+        if (args is not null && !Satisfies(s, $"{from}.{name}", facts, args)) return UnknownValue;
         if (where == Where.Constant && !asks && args is not null && !export.Result.IsUnknown && !Refused) {
             Noted(member.Span, from, name, null, Uses.Calls);
             return Known(s, from, export, args);
         }
         var symbol = Elsewhere(from, export, member.Span, s.Span);
-        return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol), args), s), export.Facts, args);
+        return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol, with), args), s), facts, args);
     }
 
     /// <summary>Records a call of another module's function, written as <paramref name="name"/>.</summary>
@@ -1118,17 +1143,18 @@ public sealed partial class Checker {
             }
             case "size" when first.Kind is not SyntaxKind.Name || Find(first.Text) is not null: {
                 if (Lengths(first) is { } of) {
+                    if (of.Type.IsOpen) return Unsized(of.Type.Element, first.Span, s.Span);
                     return After(of.First, Scaled(of.Length, of.Type.Stride));
                 }
                 goto case "size";
             }
             case "size": {
-                var type = first.Kind == SyntaxKind.ArrayType ? Stored(first) : TypeNamed(first) is { } named ? named : BesideIn(first) is { } beside ? beside
+                var type = first.Kind == SyntaxKind.ArrayType ? Stored(first) : TypeNamed(first) is { } named ? named : GivenStruct(first) is { } given ? given : BesideIn(first) is { } beside ? beside
                     : first.Kind == SyntaxKind.Name && Plains.TryGetValue(first.Text, out var plain) && plain != Ty.Host ? plain : PlaceOf(first)?.Type;
                 return type is null || type.IsBroken ? type is not null || Unsaid(first) ? UnknownValue : Bad("T026", first.Span, new("`size` expects a type or a memory location") {
                         Help = "Pass a type name, array, view, or memory-backed place.",
                     }, Stand(first.Span, "u32"))
-                    : Constant(Ty.U64, Measure.Of(type.InMemory(), LayoutRule.State).Size);
+                    : type.IsOpen ? Unsized(type, first.Span, s.Span) : Constant(Ty.U64, Measure.Of(type.InMemory(), LayoutRule.State).Size);
             }
             case "address" when Lengths(first) is { } whole: {
                 Node(s.Span, "it takes an address");
@@ -1231,6 +1257,10 @@ public sealed partial class Checker {
             return t;
         }
         if (TypeNamed(s) is { } named) {
+            if (named.IsOpen) {
+                Unsized(named, s.Span, s.Span);
+                return null;
+            }
             if (named is Ty.Record r) {
                 Error("N008", s.Span, new($"Cannot load or store struct `{r}` directly") {
                     Help = r.HoldsView ? "Access members through a typed view." : $"With a valid pointer `p` in raw code, access members through `{r}(p)`.",
