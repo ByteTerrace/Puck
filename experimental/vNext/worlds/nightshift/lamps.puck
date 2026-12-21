@@ -7,11 +7,11 @@ random storm
 
 /// Returns the lamp tile for a house numbered in row order.
 export fn tile(i: u32 in 0..6) -> Greenhouse.Tile {
-  return Greenhouse.Tile(x = i32(i % 3) * 12 + 6, y = i32(i / 3) * 10 + 5)
+  return Greenhouse.Tile(x = (i % 3) * 12 + 6, y = (i / 3) * 10 + 5)
 }
 
 export state {
-  /// A change invalidates the light left by a lamp that just failed.
+  /// Number of lamps knocked out by surges this shift.
   outages: u32 = 0
   /// Cells already installed in each socket.
   fuel: [u8 in 0..=2; 6]

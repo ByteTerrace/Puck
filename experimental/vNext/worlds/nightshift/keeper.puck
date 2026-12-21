@@ -58,7 +58,7 @@ fn pilot(own: &State, rounds: u32) -> Pads.Stick {
 fn temperature(heat: u16 in 0..=warmth, glow: u8 in 0..=Light.power, guarding: bool) -> u16 in 0..=warmth {
   let change = if glow >= 4 then 6 else -1
   let cost = if guarding then 2 else 0
-  return u16(clamp(i32(heat) + change - cost, 0, warmth))
+  return clamp(heat + change - cost, 0, warmth)
 }
 
 every(heat: u16 in 0..=warmth) {
@@ -85,9 +85,7 @@ tick {
   if let pad = pads[0] {
     manual = true
     stick = pad
-  } else {
-    if not manual { stick = pilot(own = &state, rounds = shift.rounds) }
-  }
+  } else if not manual { stick = pilot(own = &state, rounds = shift.rounds) }
   shield = (stick.buttons & 1) != 0
   let burn = (stick.buttons & 2) != 0
   if burn and not burns and heat < warmth and bag > 0 {
@@ -107,7 +105,7 @@ tick {
         bag -= 1
         broken = sat(broken + 1)
       }
-      heat = u16(max(i32(heat) - 180, 0))
+      heat = max(heat - 180, 0)
       stun = 30
     }
   }
@@ -159,7 +157,7 @@ pass flock: graphics(screen) {
     return (screen_point(at = (p.x, p.y) + corner(i) * 0.24, size = screen_size), 0, 1)
   }
   fragment -> color0 { (1, 0.95, 0.8, 1) }
-  draw 3, instances = 256
+  draw 3, instances = Moths.count
 }
 
 // The four bars below the floor show heat, cells, moths in shelter and time until the next surge.
@@ -184,7 +182,7 @@ pass pieces: graphics(screen) {
       let size = 0.1 + float32(shown(stores.stock[k - 12])) * 0.06
       half = (size, size)
     } else if k >= 16 {
-      var fraction = float32(shown(heat)) / 900
+      var fraction = float32(shown(heat)) / warmth
       color = (1, 0.22, 0.08)
       if k == 17 { fraction = float32(shown(bag)) / 4 color = (0.8, 0.2, 1) }
       if k == 18 {

@@ -47,9 +47,12 @@ fn seek(glow: [[u8 in 0..=Light.power; width]; height], p: fixed64x3, roll: u32)
     let c = Greenhouse.center(of = at)
     return (c.y - p.y, p.x - c.x, 0)
   }
-  if x == 0 or x + 1 >= width or y == 0 or y + 1 >= height { return (0, 0, 0) }
-  let dx = i32(glow[y][x + 1]) - i32(glow[y][x - 1])
-  let dy = i32(glow[y + 1][x]) - i32(glow[y - 1][x])
+  let west = glow[y][x - 1] else 0
+  let east = glow[y][x + 1] else 0
+  let north = glow[y - 1][x] else 0
+  let south = glow[y + 1][x] else 0
+  let dx: i32 = east - west
+  let dy: i32 = south - north
   return (dx, dy, 0)
 }
 
@@ -89,7 +92,7 @@ fn steer(own: &State, glow: [[u8 in 0..=Light.power; width]; height], seed: u32)
       width = sight,
       excluded = i,
       budget = 24,
-      ordinal = u64(own.turns) + u64(i),
+      ordinal = own.turns + i,
       placed = placed,
       cells = cells[0..used],
       found = found,

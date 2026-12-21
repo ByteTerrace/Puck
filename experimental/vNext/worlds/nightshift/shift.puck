@@ -34,7 +34,8 @@ export fn finish(own: &State, success: bool) {
   own.rounds = sat(own.rounds + 1)
   if success {
     own.wins = sat(own.wins + 1)
-    if let time = own.best { own.best = min(time, own.age) } else { own.best = own.age }
+    let best = own.best else own.age
+    own.best = min(best, own.age)
   } else {
     own.losses = sat(own.losses + 1)
   }
