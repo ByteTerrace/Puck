@@ -128,9 +128,6 @@ public static unsafe class Front {
     /// <summary>The keywords of <c>src/compiler/grammar.puck</c> that have one of the roles in <paramref name="role"/> (the bits of its <c>Role</c>), in the table's order.</summary>
     public static string[] Keywords(uint role) => [.. made.Value.Keywords.Where((_, id) => (made.Value.Roles[id] & role) != 0)];
 
-    /// <summary>The spelling of the keyword with the number <paramref name="id"/> in that table.</summary>
-    public static string Keyword(uint id) => made.Value.Keywords[id];
-
     /// <summary>One value that sources write: how often, and each spelling of it with how often that one is written.</summary>
     public sealed record Number(ulong Value, int Count, IReadOnlyList<(string Spelling, int Count)> Ways);
 
@@ -286,27 +283,16 @@ public static unsafe class Front {
                 void Tell(byte* list, uint count, bool lexer) {
                     for (var i = 0; i < count; i++) {
                         var d = list + Diag * i;
-                        var told = new Reported(source, tokens, Codes[d[0]], d[1], new(At(*(uint*)(d + 4)), At(*(uint*)(d + 8))), *(uint*)(d + 12), *(uint*)(d + 16), At);
-                        // What the mistake says is written in Puck (Said.Message); until every message is, the table in C# says the rest.
+                        var (code, span) = (Codes[d[0]], new Span(At(*(uint*)(d + 4)), At(*(uint*)(d + 8))));
+                        // What the mistake says is written in Puck (Said.Message): the lexer's messages first, then the parser's.
                         var said = memory + messages + SaidMessage * ((lexer ? 0 : Count(204)) + i);
-                        if (Words(said, 0) is not { } problemSaid) {
-                            var (old, fixes) = lexer ? Told.Lexer(told) : Told.Parser(told);
-                            diagnostics.Add(told.Code, source, told.Span, old, fixes);
-                            continue;
-                        }
-                        var problem = new Message(problemSaid) { Note = Words(said, 1), Help = Words(said, 2), Name = Words(said, 3) };
+                        var problem = new Message(Words(said, 0) ?? throw new InvalidOperationException($"the front end has no words for {code}.{d[1]}")) { Note = Words(said, 1), Help = Words(said, 2), Name = Words(said, 3) };
                         var fix = new Edit[*(uint*)(said + 36)];
                         for (var k = 0; k < fix.Length; k++) {
                             var e = memory + edits + SaidEdit * (*(uint*)(said + 32) + k);
                             fix[k] = new(new(At(*(uint*)e), At(*(uint*)(e + 4))), Encoding.UTF8.GetString(memory + words + *(uint*)(e + 8), (int)*(uint*)(e + 12)), (Trust)e[16]);
                         }
-                        if (Environment.GetEnvironmentVariable("PUCK_TOLD_CHECK") == "1") {
-                            var (old, fixes) = lexer ? Told.Lexer(told) : Told.Parser(told);
-                            if (old != problem || !fixes.SequenceEqual(fix)) {
-                                throw new InvalidOperationException($"{told.Code}.{told.What} at {told.Span.Start}: Puck says `{problem.Problem}` note `{problem.Note}` help `{problem.Help}` name `{problem.Name}` {string.Join(" ", fix.Select(e => $"[{e.Span.Start}..{e.Span.End} `{e.Text}` {e.Trust}]"))}, and C# `{old.Problem}` note `{old.Note}` help `{old.Help}` name `{old.Name}` {string.Join(" ", fixes.Select(e => $"[{e.Span.Start}..{e.Span.End} `{e.Text}` {e.Trust}]"))}");
-                            }
-                        }
-                        diagnostics.Add(told.Code, source, told.Span, problem, fix);
+                        diagnostics.Add(code, source, span, problem, fix);
                     }
                 }
                 Tell(Buffer(2), Count(204), true);
