@@ -4,7 +4,13 @@ using System.Text.RegularExpressions;
 
 namespace Puck.Formats;
 
+/// <summary>Makes a <see cref="Seq{T}"/> of a collection expression.</summary>
+public static class Seqs {
+    public static Seq<T> Of<T>(ReadOnlySpan<T> items) => new(items.ToArray());
+}
+
 /// <summary>Represents a sequence compared element-by-element for structural record equality.</summary>
+[System.Runtime.CompilerServices.CollectionBuilder(typeof(Seqs), nameof(Seqs.Of))]
 public sealed class Seq<T> : IEquatable<Seq<T>>, IReadOnlyList<T> {
     readonly T[] items;
     public Seq(IEnumerable<T> items) => this.items = [.. items];

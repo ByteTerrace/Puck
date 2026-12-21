@@ -15,7 +15,7 @@ namespace Puck.Pir;
 /// <c>float32</c> follows .NET IEEE-754 round-to-nearest; <c>min</c>/<c>max</c> return the second operand on unordered inputs (matching <c>minss</c>/<c>maxss</c>).
 /// </remarks>
 public sealed class Interpreter(Module module, byte[] memory) {
-    readonly Dictionary<string, Function> functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
+    readonly Dictionary<string, Function> functions = Versions.Made(module).Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
     public byte[] Memory { get; } = memory;
     /// <summary>Gets the lowest address backed by <see cref="Memory"/> (allows leaving null unmapped).</summary>
     public int MemoryBase { get; init; }
@@ -37,6 +37,8 @@ public sealed class Interpreter(Module module, byte[] memory) {
     public Func<Loop, long, Func<Value, BigInteger[]>, BigInteger[][], BigInteger[][]>? Handing { get; init; }
     /// <summary>Reports the bytes in use of each buffer whose length is known only when the code runs.</summary>
     public Action<Stack, long>? Cleared { get; init; }
+    /// <summary>Observes instruction entry and completion with live SSA values. Terminators only enter.</summary>
+    public Action<Instr, IReadOnlyDictionary<string, BigInteger[]>, bool>? Observe { get; set; }
 
     /// <summary>Gets or sets the remaining instruction budget before throwing.</summary>
     public long Steps { get; set; } = long.MaxValue;
@@ -79,7 +81,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
         foreach (var u in i.Uses) {
             env[u.Name] = operand(u);
         }
-        new Interpreter(new Module("", Seq<PushBlock>.Empty, Seq<Function>.Empty), []).Step(i, env);
+        new Interpreter(new Module("", Seq<PushBlock>.Empty, Seq<Function>.Empty), []).Step<Ordinary>(i, env);
         return [.. i.Defines.Select(d => env[d.Name])];
     }
 
@@ -94,13 +96,24 @@ public sealed class Interpreter(Module module, byte[] memory) {
         return left.Values.Count == 0 ? [] : values;
     }
 
+    // Pick the observation mode once on entry. Specialize both methods on that choice, so the
+    // ordinary instruction loop, stores and nested regions need no tests for replay callbacks.
+    Instr Run(Seq<Instr> body, Dictionary<string, BigInteger[]> env, out BigInteger[][] values) =>
+        Observe != null ? Run<Observed>(body, env, out values) :
+        Reached != null ? Run<Accesses>(body, env, out values) : Run<Ordinary>(body, env, out values);
+
+    readonly struct Ordinary;
+    readonly struct Accesses;
+    readonly struct Observed;
+
     /// <summary>Executes a region. Because SSA names are unique per function, all regions share one environment table.</summary>
-    Instr Run(Seq<Instr> body, Dictionary<string, BigInteger[]> env, out BigInteger[][] values) {
+    Instr Run<T>(Seq<Instr> body, Dictionary<string, BigInteger[]> env, out BigInteger[][] values) where T : struct {
         foreach (var i in body) {
             // Count terminators as well, so even a loop containing only next consumes its budget.
             if (--Steps < 0) {
                 throw new InvalidOperationException("PIR execution exceeded the instruction limit");
             }
+            if (typeof(T) == typeof(Observed)) Observe!(i, env, true);
             switch (i) {
                 case Yield y: values = [.. y.Values.Select(v => env[v.Name])]; return y;
                 case Next n: values = [.. n.Values.Select(v => env[v.Name]), .. (n.While is { } w ? [env[w.Name]] : Array.Empty<BigInteger[]>())]; return n;
@@ -110,8 +123,9 @@ public sealed class Interpreter(Module module, byte[] memory) {
                         env[one.To.Name] = one.Lane;
                         Valued?.Invoke(i, one.Lane);
                     } else {
-                        Step(i, env);
+                        Step<T>(i, env);
                     }
+                    if (typeof(T) == typeof(Observed)) Observe!(i, env, false);
                     break;
             }
         }
@@ -150,7 +164,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
 
     readonly Dictionary<Const, BigInteger[]> constants = new(ReferenceEqualityComparer.Instance);
 
-    void Step(Instr instr, Dictionary<string, BigInteger[]> env) {
+    void Step<T>(Instr instr, Dictionary<string, BigInteger[]> env) where T : struct {
         BigInteger[] V(Value v) => env[v.Name];
         void Set(Value v, BigInteger[] x) => env[v.Name] = x;
         // Wrap address arithmetic to 64 bits before converting to the interpreter's int index.
@@ -171,6 +185,12 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             case Deposit d:
                 Set(d.Result, [d.Extracts ? Int.Extract(d.Result.Type.Kind, V(d.Bits)[0], V(d.Mask)[0]) : Int.Deposit(d.Result.Type.Kind, V(d.Bits)[0], V(d.Mask)[0])]);
+                break;
+            case MatchLanes m:
+                Set(m.Result, [.. V(m.A).Zip(V(m.B), (a, b) => a == b ? 255 : BigInteger.Zero)]);
+                break;
+            case BlendLanes b:
+                Set(b.Result, [.. V(b.Mask).Zip(V(b.A), V(b.B)).Select(x => x.First == 255 ? x.Second : x.First.IsZero ? x.Third : throw new Refusal("PIR07", "A lane of a mask has some bits set and some not"))]);
                 break;
             case Checksum c:
                 Set(c.Result, [Int.Crc32(V(c.State)[0], V(c.Word)[0])]);
@@ -268,7 +288,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 var at = At(l.Address, l.Offset);
                 var t = l.Result.Type;
                 var size = Size(t.Element);
-                Reached?.Invoke(l, at, t.Lanes * size);
+                if (typeof(T) != typeof(Ordinary)) Reached?.Invoke(l, at, t.Lanes * size);
                 Set(l.Result, [.. Enumerable.Range(0, t.Lanes).Select(k => Read(t.Element, at + k * size))]);
                 break;
             }
@@ -277,7 +297,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 var t = s.Stored.Type;
                 var size = Size(t.Element);
                 var v = V(s.Stored);
-                Reached?.Invoke(s, at, t.Lanes * size);
+                if (typeof(T) != typeof(Ordinary)) Reached?.Invoke(s, at, t.Lanes * size);
                 for (var k = 0; k < t.Lanes; k++) {
                     Write(t.Element, at + k * size, v[k]);
                 }
@@ -315,7 +335,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                     top += (s.Bytes + 15) / 16 * 16;
                     Array.Resize(ref frames, Math.Max(frames.Length, top));
                 }
-                Reached?.Invoke(s, Frames + at, s.Bytes);
+                if (typeof(T) != typeof(Ordinary)) Reached?.Invoke(s, Frames + at, s.Bytes);
                 // What is not in use holds something else, so that a program that reads it is found out.
                 frames.AsSpan(at, s.Bytes).Fill(s.Used is null ? (byte)0 : (byte)0xCD);
                 if (s.Used is not null) {
@@ -359,7 +379,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 if (region is null) {
                     break;
                 }
-                Run(region.Body, env, out var ys);
+                Run<T>(region.Body, env, out var ys);
                 for (var k = 0; k < i.Results.Count; k++) {
                     Set(i.Results[k], ys[k]);
                 }
@@ -387,7 +407,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                     for (var k = 0; k < carried.Length; k++) {
                         env[ps[at + k].Name] = carried[k];
                     }
-                    var next = (Next)Run(l.Body.Body, env, out var vs);
+                    var next = (Next)Run<T>(l.Body.Body, env, out var vs);
                     carried = vs[..carried.Length];
                     if (next.While is not null && vs[^1][0] == 0) {
                         break;

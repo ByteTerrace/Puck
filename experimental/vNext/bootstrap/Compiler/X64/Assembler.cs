@@ -643,6 +643,9 @@ public sealed class Assembler {
         }
     }
     public void Broadcast(Xmm d, Xmm s) => Whole(0x3859, d, 0, s);
+    public void BroadcastByte(Xmm d, Xmm s) => Whole(0x3878, d, 0, s);
+    /// <summary>Takes each byte of <paramref name="x"/> where the top bit of the byte in <paramref name="mask"/> is set, and of <paramref name="y"/> elsewhere (<c>vpblendvb</c>).</summary>
+    public void Blend(Xmm d, Xmm mask, Xmm x, Xmm y) => Whole(0x3A, 0x4C, (int)d, (int)y, x, (int)mask << 4);
     public void UpperHalf(Xmm d, Xmm s) => Whole(0x3A, 0x39, (int)s, 0, d, 1);
     public void Join(Xmm d, Xmm low, Xmm high) => Whole(0x3A, 0x38, (int)d, (int)low, high, 1);
     /// <summary>Emits <c>vzeroupper</c> to avoid SSE transition penalties in callers/callees while upper YMM lanes are dirty.</summary>

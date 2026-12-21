@@ -15,9 +15,11 @@ public static unsafe partial class GpuLaws {
         return memory;
     }
 
-    static ulong Layout(Gpu gpu, PushRange* range) {
+    static ulong Layout(Gpu gpu, PushRange* range, ulong* set = null) {
         var info = gpu.Alloc<LayoutInfo>();
         info->SType = 30;
+        info->SetCount = set is null ? 0u : 1u;
+        info->Sets = set;
         info->RangeCount = range is null ? 0u : 1u;
         info->Ranges = range;
         ulong layout;

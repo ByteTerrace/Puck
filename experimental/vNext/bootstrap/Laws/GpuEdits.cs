@@ -70,5 +70,16 @@ public static unsafe class GpuEdits {
             Assert.Equal(1, s.Lines.Count(l => l.StartsWith("log FRM10: ", StringComparison.Ordinal) && l.Contains(why, StringComparison.Ordinal)), $"expected one FRM10 log containing '{why}'");
         }
         Assert.Equal(44UL, Drawn(44, Edited(44)), "valid edit 44 must resume drawing");
+        byte[] wide = [.. fragment];
+        BitConverter.GetBytes(0x00020011u).CopyTo(wide, 28);
+        BitConverter.GetBytes(11u).CopyTo(wide, 32);
+        s.Serve(wide);
+        nint With(params FramePass[] passes) => s.Serve((World.Frame! with { Passes = passes }).Encode());
+        Assert.Equal(44UL, Drawn(45, With(pass with { Fragment = Digest.Of(wide) })), "missing shaderInt64 must retain the active program");
+        Assert.True(s.Lines.Any(l => l.Contains("FRM10") && l.Contains("shaderInt64")), "name the missing device feature");
+        s.Serve(fragment);
+        var kernel = new FramePass(pass.Vertex, Digest.Zero, 777, 1, FramePass.Nothing);
+        Assert.Equal(46UL, Drawn(46, With(kernel, kernel, pass)), "compute followed by compute and draw");
+        Assert.True(s.Dispatches >= 2, "both dispatches must be recorded");
     }
 }

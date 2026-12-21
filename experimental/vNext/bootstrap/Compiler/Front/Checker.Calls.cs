@@ -29,7 +29,7 @@ public sealed partial class Checker {
     static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
         ["unit_vector"] = 1,
         ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["sqrt"] = 1, ["isqrt"] = 1, ["raw"] = 1, ["from_raw"] = 1, ["unit_raw"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
-        ["shown"] = 1, ["shown_now"] = 1, ["shown_before"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
+        ["latest"] = 1, ["shown"] = 1, ["shown_now"] = 1, ["shown_before"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["shade_sin"] = 1, ["shade_cos"] = 1, ["shade_angle"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
         ["next"] = 1, ["draw"] = 2, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
@@ -122,6 +122,7 @@ public sealed partial class Checker {
         if (Headless.Contains(name)) {
             return UnknownValue;
         }
+        if (BehaviourIn(name) is var (given, behaviour)) return BehaviourCall(s, given, behaviour);
         var kind = CalleeOf(s);
         switch (kind) {
             case Called.Generic: return GenericCall(s, generics[name], want);
@@ -561,6 +562,8 @@ public sealed partial class Checker {
     }
 
     Seq<Expr>? Arguments(Syntax s, IReadOnlyList<Ty> types) => Unwrapped(() => {
+        atCall = null;
+        if (types.Any(t => t is Ty.Behaviour)) return Handing(s, types);
         var args = ArgumentsOf(s);
         var values = args.Select((a, i) => i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Fit(a.Value, types[i]) : Bind(a.Value, null)).ToArray();
         return values.Any(v => v.Type.IsUnknown) ? null : new Seq<Expr>(values);
@@ -757,16 +760,22 @@ public sealed partial class Checker {
             Noted(member.Span, from, name, null, Uses.Calls);
             return Known(s, from, export, args);
         }
+        var symbol = Elsewhere(from, export, member.Span, s.Span);
+        return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol), args), s), export.Facts, args);
+    }
+
+    /// <summary>Records a call of another module's function, written as <paramref name="name"/>.</summary>
+    ExternalSymbol Elsewhere(string from, InterfaceExport export, Span name, Span call) {
         var symbol = new ExternalSymbol($"{from}.{export.Name}", Convention.Puck, from, export.Name, null, export.Parameters, export.Result, false, export.Effect, default) { OutsideGpu = export.OutsideGpu };
         Use(symbol);
-        Noted(member.Span, from, name, null, Uses.Calls);
-        current.OutsideCalls.Add((symbol, s.Span));
+        Noted(name, from, export.Name.Split(FunctionSymbol.Made)[0], null, Uses.Calls);
+        current.OutsideCalls.Add((symbol, call));
         current.Effect |= export.Effect;
         current.Node ??= export.Effect == Effect.Node ? $"it calls {FunctionSymbol.Said(symbol.Name)}, which is node code" : null;
         if (!Effect.Sim.HasFlag(export.Effect)) {
-            current.Beyond ??= (s.Span, $"{FunctionSymbol.Said(symbol.Name)} cannot run in simulation");
+            current.Beyond ??= (call, $"{FunctionSymbol.Said(symbol.Name)} cannot run in simulation");
         }
-        return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol), args), s), export.Facts, args);
+        return symbol;
     }
 
     static Ty TypeOf(Kind t) => new Ty.Plain(PType.Of(t));
@@ -981,12 +990,15 @@ public sealed partial class Checker {
                 if (Arguments(s, [Ty.U64, Ty.U64]) is not [var a, var b]) {
                     return UnknownValue;
                 }
-                return a is Literal && b is Literal ? Constant(Ty.U128, Int.Carryless(a.Range.Low, b.Range.Low)) : new WideProduct(Ty.U128, a, b, true) { Range = Range.Carryless(a.Range, b.Range) };
+                if (a is Literal && b is Literal) return Constant(Ty.U128, Int.Carryless(a.Range.Low, b.Range.Low));
+                Outside(s.Span, "carryless multiplication with variable operands", Stand(s.Span, "u128(0)"));
+                return new WideProduct(Ty.U128, a, b, true) { Range = Range.Carryless(a.Range, b.Range) };
             }
             case "crc32": {
-                Held(Ty.U64, s.Span, s.Span, _ => "0");  // Default type hint for an untyped word literal.
-                return Arguments(s, [Ty.U32, Ty.U64]) is not [var state, var word] ? UnknownValue
-                    : state is Literal && word is Literal ? Constant(Ty.U32, Int.Crc32(state.Range.Low, word.Range.Low)) : new ChecksumStep(state, word);
+                if (Arguments(s, [Ty.U32, Ty.U64]) is not [var state, var word]) return UnknownValue;
+                if (state is Literal && word is Literal) return Constant(Ty.U32, Int.Crc32(state.Range.Low, word.Range.Low));
+                Outside(s.Span, "CRC32 with variable operands", Stand(s.Span, "u32(0)"));
+                return new ChecksumStep(state, word);
             }
             case "add_carry" or "sub_borrow": {
                 var operands = args.Select((a, i) => (Ty: i < 2 ? Ty.U64 : Ty.Bool, a.Value)).Select(a => Unwrapped(() => Fit(a.Value, a.Ty))).ToList();
@@ -1044,7 +1056,7 @@ public sealed partial class Checker {
                 }, Stand(first.Span, "u32"));
             case "bswap" or "popcount" or "lzcnt" or "tzcnt": return Counted(s, name, Unwrapped(() => Bind(first, name != "bswap" && Unsigned(want) ? want : Word(want, Flexible(first)))), first);
             case "round" or "floor": return Rounded(s, name, first, want, Mode.Proved);
-            case "shown" or "shown_now" or "shown_before": return ShownValue(s, name, first);
+            case "latest" or "shown" or "shown_now" or "shown_before": return ShownValue(s, name, first);
             case "corner": {
                 var a = Unwrapped(() => Fit(first, Ty.I32));
                 return where != Where.Shader ? Bad("E006", s.Span, new("Cannot call `corner` outside a shader") {
@@ -1250,11 +1262,7 @@ public sealed partial class Checker {
         return Unwrapped(() => {
             if (inner.Kind == SyntaxKind.Unary && inner.Operator is { Kind: TokenKind.Minus }) return Unary(inner, want, true);
             if (inner.Kind == SyntaxKind.Binary && inner.Operator is { Kind: TokenKind.Plus or TokenKind.Minus or TokenKind.Star }) {
-                var made = Binary(inner, want, Mode.Sat);
-                if (made is Operate { Mode: Mode.Sat }) {
-                    Outside(s.Span, "saturating integer addition, subtraction or multiplication", Stand(s.Span, $"wrap({inner.Text})"));
-                }
-                return made;
+                return Binary(inner, want, Mode.Sat);
             }
             if (inner.Kind == SyntaxKind.Invoke && (inner.Nodes[0].Kind == SyntaxKind.Name || ConversionOf(inner) is not null) && ArgumentsOf(inner) is [var only]) {
                 var name = ConversionOf(inner) ?? inner.Nodes[0].Text;
@@ -1540,15 +1548,13 @@ public sealed partial class Checker {
 
     /// <summary>Selects the floating-point overload in shaders or for floating-point arguments. In functions, the expected result can resolve untyped arguments.</summary>
     bool Floated(Syntax s, Ty? want, IReadOnlyList<Ty> first, IReadOnlyList<Ty> second) {
-        if (where == Where.Shader) {
-            return true;
-        }
         // Parameters whose types differ between the fixed-point and float32 overloads.
         var telling = ArgumentsOf(s).Select(a => a.Value).Zip(first, second).Where(a => a.Second != a.Third).ToList();
         var given = telling.Select(a => Unwrapped(() => Own(a.First))).ToList();
         if (given.Any(t => t?.Pir is { IsFloat: true })) {
             return true;
         }
+        if (where == Where.Shader) return !given.Any(t => t?.Pir is { IsFixed: true }) && want?.Pir is not { IsFixed: true };
         if (where != Where.Function || showing || given.Any(t => t?.Pir is { IsFixed: true }) || !given.Contains(null)) {
             return false;
         }
@@ -1827,9 +1833,9 @@ public sealed partial class Checker {
         return place.Indices.Count == 0 ? all[0] : Once(place.Indices[0].Index, i => Of(i, 0, all.Length));
     }
 
-    /// <summary>Converts one constant lane to its shader representation (<c>float32</c> for fixed-point, 32-bit for integers).</summary>
+    /// <summary>Converts one constant lane to its shader representation according to the requested snapshot type.</summary>
     internal static UInt128 AsShown(PType stored, PType held, UInt128 bits) =>
-        stored.IsFixed ? BitConverter.SingleToUInt32Bits((float)((double)Literals.Value(stored.Element, bits) / (double)Formats.Fixed.Scale(stored.Kind)))
+        stored.IsFixed && held.IsFloat ? BitConverter.SingleToUInt32Bits((float)((double)Literals.Value(stored.Element, bits) / (double)Formats.Fixed.Scale(stored.Kind)))
             : stored.IsInt ? Literals.Bits(held.Element, Literals.Value(stored.Element, bits)) : bits;
 
     /// <summary>Builds the shader read for a <c>shown</c> place (enums always read from one tick, never interpolated).</summary>
@@ -1838,12 +1844,13 @@ public sealed partial class Checker {
             return new ShownStruct(place);
         }
         var (leaf, named) = (place.Type, place.Type as Ty.Enum is { Set: false } e ? e : null);
-        if ((named is null ? leaf.Held : named.Whole) is not { } stored || !stored.IsFixed && stored.Width > 32) {
+        var exact = place.At == Moment.Latest && named is null;
+        if ((named is null ? leaf.Held : named.Whole) is not { } stored || !stored.IsFixed && stored.Width > (exact ? 64 : 32)) {
             return Bad("E007", part, new($"Cannot pass `{leaf}` to `shown`") {
-                Note = "Use fixed-point lanes or lanes up to 32 bits. Enum tags and flag sets must also fit in 32 bits.",
+                Note = "Use `latest` for a 64-bit integer. Enum tags and flag sets must fit in 32 bits.",
             }, Stand(call, "0"));
         }
-        var kind = stored.IsFixed ? Kind.Float32 : stored.IsInt ? stored.IsSigned ? Kind.I32 : Kind.U32 : stored.Kind;
+        var kind = exact && stored.Width == 64 ? stored.Kind : stored.IsFixed ? Kind.Float32 : stored.IsInt ? stored.IsSigned ? Kind.I32 : Kind.U32 : stored.Kind;
         Ty type = named is null ? new Ty.Plain(stored with { Kind = kind })
             : named with { Whole = PType.Of(kind), Optional = false, Values = named.Values.Select(v => new Ty.Value(v.Name, v.Number, v.Was)).ToArray() };
         if (place.Rows is not null && named is { Holds: true }) {
@@ -1855,14 +1862,14 @@ public sealed partial class Checker {
             var one = number.Type is Ty.Plain { Type.IsVector: true } && !stored.IsVector ? place.Offset : -1;
             var all = one < 0 ? type : new Ty.Plain(((Ty.Plain)number.Type).Type with { Kind = kind });
             return new Read(new Place(new Variable(number.Name, all, VariableKind.Number, number.Span, number.Index) { Of = number }, 0, 1, one, type)) {
-                Range = stored.IsFixed ? Range.Any : named is null ? leaf.Domain : named.Numbers,
+                Range = stored.IsFixed && kind == Kind.Float32 ? Range.Any : named is null ? leaf.Domain : named.Numbers,
             };
         }
         if (place.Rows is not null) {
             return Among(call, place, stored, type);
         }
         var read = new Sampled(place.Field, place.Offset, place.Indices, stored, type, call) {
-            Range = stored.IsFixed ? Range.Any : named is null ? leaf.Domain : named.Numbers, At = named is not null && place.At == Moment.Between ? Moment.Now : place.At,
+            Range = stored.IsFixed && kind == Kind.Float32 ? Range.Any : named is null ? leaf.Domain : named.Numbers, At = named is not null && place.At == Moment.Between ? Moment.Now : place.At,
             Place = named is null ? null : place,
         };
         drawn?.Samples.Add(read);
@@ -1906,7 +1913,7 @@ public sealed partial class Checker {
                 Help = "Move the display calculation into a pass. In a tick, read local state directly.",
             }, Stand(s.Span, inner.Text));
         }
-        var moment = name switch { "shown_now" => Moment.Now, "shown_before" => Moment.Before, _ => Moment.Between };
+        var moment = name switch { "latest" => Moment.Latest, "shown_now" => Moment.Now, "shown_before" => Moment.Before, _ => Moment.Between };
         Expr One(Syntax place) => RootOf(place) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field
             ? Sample(s, place, new ShownPlace(field, 0, Seq<(Expr, int)>.Empty, field.Type, moment)) is { } found ? ShownAt(s.Span, place.Span, found) : UnknownValue
             : Held(place);
@@ -1916,7 +1923,7 @@ public sealed partial class Checker {
                     return Owned(p, input, moment) is { } field && Sample(s, place, field, p) is { } there ? ShownAt(s.Span, place.Span, there) : UnknownValue;
                 }
                 if (Constants(p) is { } root) {
-                    return Sample(s, place, root, p) is { } found ? ShownAt(s.Span, place.Span, found) : UnknownValue;
+                    return Sample(s, place, moment == Moment.Latest ? root with { At = moment } : root, p) is { } found ? ShownAt(s.Span, place.Span, found) : UnknownValue;
                 }
                 if (p.Kind is not (SyntaxKind.Select or SyntaxKind.Element)) {
                     if (Nothing(place) || p.Kind == SyntaxKind.Name && (IsImport(p.Text) && doors.To(p.Text) is null || Find(p.Text) is { Type.IsUnknown: true })) {
@@ -1934,7 +1941,7 @@ public sealed partial class Checker {
                 }
             }
         }
-        if (inner.Kind != SyntaxKind.Binary || inner.Operator is not { Kind: TokenKind.Minus } || inner.Nodes.Count != 2) {
+        if (moment == Moment.Latest || inner.Kind != SyntaxKind.Binary || inner.Operator is not { Kind: TokenKind.Minus } || inner.Nodes.Count != 2) {
             return One(inner);
         }
         var (from, less) = (One(inner.Nodes[0]), One(inner.Nodes[1]));

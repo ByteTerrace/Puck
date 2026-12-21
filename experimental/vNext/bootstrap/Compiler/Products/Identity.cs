@@ -28,7 +28,7 @@ public static class CompilerIdentity {
 
     static readonly Lazy<Digest> own = new(() => {
         try {
-            return Of(AppContext.BaseDirectory, typeof(CompilerIdentity).Assembly.GetName().Name!, loaded.Value) ?? Running;
+            return Of(AppContext.BaseDirectory) ?? Running;
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or BadImageFormatException) {
             return Running;  // A concurrent build may have replaced a file.
         }
@@ -40,9 +40,22 @@ public static class CompilerIdentity {
     /// <summary>Gets the normalized compiler digest, falling back to <see cref="Running"/> on assembly mismatch, read failure or invalid image.</summary>
     public static Digest Own => own.Value;
 
-    /// <summary>Computes the identity digest of <paramref name="program"/> and its Puck dependencies in <paramref name="directory"/>, returning null on MVid mismatch.</summary>
+    /// <summary>Computes the identity digest of the running program and its Puck dependencies in <paramref name="directory"/>, or null as <see cref="Images"/>.</summary>
     /// <remarks>Hashes libraries by name in ordinal order after clearing build-specific bytes (see <see cref="Code"/>).</remarks>
-    static Digest? Of(string directory, string program, SortedDictionary<string, Guid> ids) {
+    static Digest? Of(string directory) {
+        if (Images(directory) is not { } images) return null;
+        var w = new ByteWriter().U32(images.Count);
+        foreach (var (name, image) in images) {
+            using var pe = new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(image));
+            var code = Code(image, pe, pe.GetMetadataReader());
+            w.Str(name).U64((ulong)code.Length).Bytes(code);
+        }
+        return Hash.Tagged("puck.compiler.v1", w.ToArray());
+    }
+
+    /// <summary>Reads the running program and its Puck dependencies from <paramref name="directory"/>, by name in ordinal order. Null if a build has replaced one since it was loaded.</summary>
+    internal static SortedDictionary<string, byte[]>? Images(string directory) {
+        var (program, ids) = (typeof(CompilerIdentity).Assembly.GetName().Name!, loaded.Value);
         var libraries = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
         var next = new Stack<string>([program]);
         while (next.TryPop(out var name)) {
@@ -59,18 +72,14 @@ public static class CompilerIdentity {
             if (!ids.TryGetValue(name, out var id) || id != metadata.GetGuid(metadata.GetModuleDefinition().Mvid)) {
                 return null;
             }
-            libraries.Add(name, Code(image, pe, metadata));
+            libraries.Add(name, image);
             foreach (var r in metadata.AssemblyReferences) {
                 if (metadata.GetString(metadata.GetAssemblyReference(r).Name) is var reference && reference.StartsWith("Puck.", StringComparison.Ordinal)) {
                     next.Push(reference);
                 }
             }
         }
-        var w = new ByteWriter().U32(libraries.Count);
-        foreach (var (name, code) in libraries) {
-            w.Str(name).U64((ulong)code.Length).Bytes(code);
-        }
-        return Hash.Tagged("puck.compiler.v1", w.ToArray());
+        return libraries;
     }
 
     /// <summary>Copies the image and clears debug entries and their data, the COFF timestamp and the MVID. All can reflect PDB changes from comments alone.</summary>

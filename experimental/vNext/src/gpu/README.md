@@ -15,7 +15,7 @@ the next acquire. The handoff can outlast the frame gate.
 
 ## Program slots
 
-A program slot owns the buffer of what it shows, made and freed by the worker while no frame draws from that slot. Each frame in flight has its own
+A program slot owns the buffers for shown fields and computed elements. The worker allocates and releases them while no frame draws from that slot. Each frame in flight has its own
 room in it, which the frame thread writes after the slot's fence.
 The worker fills the spare program slot after `Frames.spare_free`. It publishes the slot number before the scene number in
 `Frames.ready`. The frame thread leaves the requested digest, schema and size intact until the worker answers. If a newer

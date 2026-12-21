@@ -50,6 +50,16 @@ public static class PiecesLaws {
         /// Twice `base`.
         export fn uses() -> u32 { return base() * 2 }
 
+        /// Runs `do` for each number below `n`.
+        export fn each(n: u32 in 0..=9, do: fn(i: u32 in 0..9)) { for i in 0..n { do(i = i) } }
+
+        /// Sums with a block.
+        export fn summed(n: u32 in 0..=9) -> u32 {
+          var all: u32 = 0
+          each(n = n, do = (i) { all = wrap(all * 3 + i) })
+          return all
+        }
+
         """;
 
     const string Tells = """
@@ -59,6 +69,56 @@ public static class PiecesLaws {
 
         /// Calls `Grows.one` and `Grows.known`.
         export fn told(x: u64) -> u64 { return wrap(Grows.one(x = x) + Grows.known(x = x) + 1) }
+
+        /// Counts with a block of its own what `Grows.each` runs.
+        export fn counted(n: u32 in 0..=9) -> u32 {
+          var all: u32 = 0
+          Grows.each(n = n, do = (i) { if i % 2 == 0 { all = wrap(all + i) } })
+          return all
+        }
+
+        """;
+
+    /// <summary>Behaviour in all its places: called, given as a block that writes and reads around it, in a block, and handed on.</summary>
+    const string Handed = """
+        /// Rules and loops for others.
+        module Handed
+
+        struct Pair { a: u32 b: u32 in 0..=20 }
+        const most = 9
+
+        /// Runs `do` for each number below `n`.
+        export fn each(n: u32 in 0..=most, do: fn(i: u32 in 0..9)) { for i in 0..n { do(i = i) } }
+
+        /// Hands on what it is given.
+        export fn twice(n: u32 in 0..=most, do: fn(i: u32)) {
+          each(n = n, do = do)
+          each(n = n, do = (i) { do(i = i + 1) })
+        }
+
+        /// The first number for which `test` holds, or `most`.
+        export fn first(n: u32 in 0..=most, test: fn(i: u32) -> bool) -> u32 {
+          for i in 0..n { if test(i = i) { return i } }
+          return most
+        }
+
+        /// A struct, a counter and memory in blocks.
+        export fn mixed(n: u32 in 0..=most) -> u32 {
+          let list = stack([u32; 9])
+          var pair = Pair(a = 1, b = 3)
+          twice(n = n, do = (i) {
+            pair.a = wrap(pair.a * 3 + i)
+            if pair.b < 20 { pair.b += 1 }
+            each(n = 3, do = (k) { list[k] = wrap(list[k] + pair.b) })
+          })
+          let at = first(n = n, test = (i) { list[i % 3] > pair.b * 4 })
+          return wrap(pair.a + list[0] + at)
+        }
+        fn late(i: u32) -> bool { return i > 6 }
+        /// By name.
+        export fn after(n: u32 in 0..=most) -> u32 { return first(n = n, test = late) }
+        every(n: u32 in 0..=9) { first(n = n, test = (i) { i == 4 }) == (if n > 4 then 4 else most) }
+        example { mixed(n = 0) == 10 }
 
         """;
 
@@ -83,6 +143,10 @@ public static class PiecesLaws {
         ("and no more", "grows.puck", "{ return x + 5 + (cpuid(leaf = 0, subleaf = 0).x & 0) }", "{ return x + 5 }"),
         ("a function that a comment of another module names gets another name", "grows.puck", "export fn two(", "export fn deux("),
         ("and its name again", "grows.puck", "export fn deux(", "export fn two("),
+        ("the body of a function that takes behaviour, used here and in another module", "grows.puck", "{ for i in 0..n { do(i = i) } }", "{ for i in 0..n { do(i = 8 - i) } }"),
+        ("what a block does", "tells.puck", "if i % 2 == 0 {", "if i % 2 == 1 {"),
+        ("what a behaviour takes!", "grows.puck", "do: fn(i: u32 in 0..9))", "do: fn(i: u32 in 0..9, more: u32))"),
+        ("and again what it took", "grows.puck", "do: fn(i: u32 in 0..9, more: u32))", "do: fn(i: u32 in 0..9))"),
         ("the second call goes again", "grows.puck", "export fn two(x: u64) -> u64 { return wrap(mid(x = x, n = 3) + x) }", "export fn two(x: u64) -> u64 { return x }"),
     ];
 
@@ -184,7 +248,8 @@ public static class PiecesLaws {
     /// </summary>
     /// <param name="seed">Chooses which one of <see cref="Shares"/> parts of the edits is made.</param>
     public static void Checks(int seed) {
-        var std = new Session().Compile(MappedModules.Sources("src/std"), false);
+        var std = new Session().Compile([.. MappedModules.Sources("src/std"), new("handed.puck", Handed)], false);
+        Assert.True(std.Succeeded, $"std or the program with behaviour is refused: {string.Join('\n', std.Diagnostics.Take(3))}");
         var worlds = new Session().Compile(MappedModules.Sources("worlds", "src/std"), false);
         var (edits, checked_, taken) = (0, 0, 0);
         var wrong = new System.Collections.Concurrent.ConcurrentQueue<string>();

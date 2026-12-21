@@ -20,6 +20,14 @@ public sealed partial class Lowering {
 
     /// <summary>Maps the extra <see cref="Prove"/> observations in <see cref="Believed"/> to expressions. Null in ordinary lowering.</summary>
     Dictionary<Prove, Expr>? beliefs;
+    bool explaining;
+
+    /// <summary>Keep each source assignment visible to the interpreter, including equal and repeated writes.</summary>
+    internal static Module Explained(ModuleSymbol module, Seq<Seq<UInt128>>? given) {
+        var made = new Lowering(module, given) { explaining = true }.Module();
+        Verifier.Verify(made);
+        return made;
+    }
 
     /// <summary>Lowers without optimization so interpreter tests can check inferred integer and fixed-point ranges (<c>spec/pir.md</c> §3.3).</summary>
     /// <remarks>Keeps unused values and disables speculation because a range can depend on its guard. Skips literals and contradictory constants.</remarks>
@@ -47,7 +55,7 @@ public sealed partial class Lowering {
     /// <summary>Lowers selected functions from a module mid-check for compile-time evaluation.</summary>
     internal static Module Only(ModuleSymbol module, IReadOnlyList<FunctionSymbol> functions) {
         var l = new Lowering(module);
-        return new Module(module.Name, Seq<PushBlock>.Empty, functions.Select(l.Called).ToArray()) { Tables = module.Tables.ToArray(), Externals = l.Externals() };
+        return new Module(module.Name, Seq<PushBlock>.Empty, functions.Select(l.Called).SelectMany(Beside).ToArray()) { Tables = module.Tables.ToArray(), Externals = l.Externals() };
     }
 
     External[] Externals() => [.. module.Externals.Select(e => new External(e.Name, e.Convention, e.Library ?? "", e.Symbol, e.Version,
@@ -59,10 +67,10 @@ public sealed partial class Lowering {
             return lower(this, f);
         }
         // The body names the variables of the module it was checked in.
-        Function There() => lower(kept.Module == module ? this : new Lowering(kept.Module, numbers) { beliefs = beliefs }, kept.Symbol);
-        var made = beliefs is null ? kept.Lowered(numbers, There) : There();
+        Function There() => lower(kept.Module == module ? this : new Lowering(kept.Module, numbers) { beliefs = beliefs, explaining = explaining }, kept.Symbol);
+        var made = beliefs is null && !explaining ? kept.Lowered(numbers, There) : There();
         var by = f.Syntax.Span.Start - kept.Symbol.Syntax.Span.Start;
-        return by == 0 ? made : made with { Body = Moved(made.Body) };
+        return by == 0 ? made : made with { Body = Moved(made.Body), Blocks = made.Blocks.Select(b => b with { Body = Moved(b.Body) }).ToArray() };
         Region Moved(Region r) => r with { Body = r.Body.Select(i => Rewrite.Map(i, v => v, v => v, Moved) with { Mark = i.Mark.At > 0 ? new(i.Mark.At + by) : i.Mark }).ToArray() };
     }
 
@@ -86,15 +94,15 @@ public sealed partial class Lowering {
         var pushes = new List<PushBlock>();
         foreach (var pass in module.Passes) {
             if (Pushes(pass) && pushes.Count == 0) {
-                pushes.Add(Frame);
+                pushes.Add(module.Passes.Any(p => p.Kernel is not null) ? Work : Frame);
             }
-            foreach (var (f, stage) in new[] { (pass.Vertex, Stage.Vertex), (pass.Fragment, Stage.Fragment) }) {
+            foreach (var (f, stage) in new[] { (pass.Kernel, Stage.Compute), (pass.Vertex, Stage.Vertex), (pass.Fragment, Stage.Fragment) }) {
                 if (f is not null) {
                     all.Add(Shader(f, stage, pass));
                 }
             }
         }
-        return new Module(module.Name, pushes.ToArray(), all.ToArray()) {
+        return new Module(module.Name, pushes.ToArray(), all.SelectMany(Beside).ToArray()) {
             Tables = module.Tables.ToArray(),
             Cells = module.Cells.ToArray(),
             Externals = Externals(),
@@ -105,7 +113,8 @@ public sealed partial class Lowering {
     static readonly PushBlock Frame = new("frame", 20, new PushMember[] {
         new(0, "now", PType.U32), new(4, "before", PType.U32), new(8, "between", PType.Float32), new(12, "width", PType.Float32), new(16, "height", PType.Float32),
     });
-    bool Pushes(PassSymbol pass) => pass.Sized || pass.Shown(module.State).Size > 0;
+    static readonly PushBlock Work = new("frame", 24, Frame.Members.Append(new PushMember(20, "work", PType.U32)).ToArray());
+    bool Pushes(PassSymbol pass) => pass.FirstWord != 0 || pass.Kernel is not null || pass.Sized || pass.Shown(module.State).Size > 0;
 
     /// <summary>Byte offset of <paramref name="field"/> in the pass snapshot.</summary>
     int ShownAt(Variable field) => drawn!.Shown(module.State).Fields.First(f => (f.Input, f.Field) == (field.Of?.Index ?? -1, field.Index)).Offset;
@@ -134,7 +143,7 @@ public sealed partial class Lowering {
         foreach (var field in module.Fields.Where(x => b.Writes(f.Body, x.Variable))) {
             b.StoreAll(layout!, field.Variable.Index, b.Get(field.Variable), self);
         }
-        return b.Finish(f.Name, Seq<PType>.Empty, Effect.Sim, []);
+        return b.Finish(f.Name, Seq<PType>.Empty, Effect.Sim, []) with { Holds = layout is null ? Seq<int>.Empty : new[] { Formats.Measure.Of(layout.Root, layout.Rule).Size, 0 } };
     }
 
     /// <summary>Lowers <c>migrate(old, new, env) -&gt; u32</c> to update the initialized <c>new</c> block and return 0 to accept.</summary>
@@ -164,8 +173,16 @@ public sealed partial class Lowering {
         }
         var results = f.Result.Leaves.ToArray();
         b.Run(f.Body);
-        return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound };
+        var holds = f.Parameters.SelectMany(p => p.Type.Leaves.Select((t, i) => i == 0 && t == PType.Ptr ? Held(p.Type) : 0)).ToArray();
+        return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Takes = Taken(f), Holds = holds.Any(h => h > 0) ? holds : Seq<int>.Empty };
     }
+
+    /// <summary>The bytes behind a pointer of type <paramref name="t"/>, or 0 where the type does not say.</summary>
+    static int Held(Ty t) => t switch {
+        Ty.Ref r => Formats.Measure.Of(r.Target.InMemory(), LayoutRule.State).Size,
+        Ty.View { Count: { } n } v when n * (long)v.Stride <= int.MaxValue => (int)n * v.Stride,
+        _ => 0,
+    };
 
     PassSymbol? drawn;
 
@@ -174,6 +191,11 @@ public sealed partial class Lowering {
         var b = new Body(this, f);
         var bindings = new List<Binding?>();
         foreach (var p in f.Parameters) {
+            if (stage == Stage.Compute) {
+                b.ElementIndex(p);
+                bindings.Add(new Binding("global_id"));
+                continue;
+            }
             b.Set(p, [b.Parameter(p.Name, p.Type.Held!)]);
             bindings.Add(stage == Stage.Fragment ? Binding.At(p.Index) : new Binding(p.Index == 0 ? "vertex_index" : "instance_index"));
         }
@@ -186,7 +208,8 @@ public sealed partial class Lowering {
         }
         return b.Finish(f.Name, types, Effect.Gpu, gives) with {
             ParamBindings = bindings.ToArray(),
-            ResultBindings = stage == Stage.Vertex ? [new Binding("position"), .. pass.Between.Select((_, i) => Binding.At(i))] : types.Select((_, i) => i == 0 ? Binding.At(0) : new Binding("frag_depth")).ToArray(),
+            LocalSize = stage == Stage.Compute ? new[] { FramePass.Group, 1, 1 } : Seq<int>.Empty,
+            ResultBindings = stage == Stage.Compute ? new Binding?[] { new("element", pass.Elements) } : stage == Stage.Vertex ? [new Binding("position"), .. pass.Between.Select((_, i) => Binding.At(i))] : types.Select((_, i) => i == 0 ? Binding.At(0) : new Binding("frag_depth")).ToArray(),
             Stage = stage,
             Push = Pushes(pass) ? Frame.Name : null,
         };
@@ -285,6 +308,7 @@ public sealed partial class Lowering {
 
 
         public void StoreAll(LayoutDescriptor layout, int field, Value[] values, Value at) {
+            if (owner.explaining) return; // Already stored at the source assignment.
             for (var i = 0; i < values.Length; i++) {
                 Add(new Pir.Store(values[i], at, ModuleSymbol.OffsetOf(layout, field, i)));
             }
@@ -304,12 +328,17 @@ public sealed partial class Lowering {
             return Of(Arith.Max, Of(Arith.Min, near, Lane(own, 2)), Constant(PType.Float32, 0));
         }
 
+        public void ElementIndex(Variable p) {
+            var id = Parameter(p.Name, PType.Vec(Kind.U32, 3));
+            Set(p, [As(Lane(id, 0), PType.I32)]);
+        }
+
         public Value[] Returned() => function.Result == Ty.None ? [] : now[result];
 
         public Function Finish(string name, Seq<PType> results, Effect effect, Value[] returned) {
             Add(new Return(returned));
             return new Function(name, Unbound(parameters.Count), results, Unbound(results.Count), effect, Stage.None, null,
-                new Region(parameters.ToArray(), regions.Pop().Instrs.ToArray()), Seq<int>.Empty);
+                new Region(parameters.ToArray(), regions.Pop().Instrs.ToArray()), Seq<int>.Empty) { Blocks = blocks.ToArray() };
         }
 
         // ---- statements
@@ -376,6 +405,7 @@ public sealed partial class Lowering {
                 foreach (var x in Inside(s).Concat(Expressions(s).SelectMany(Firsts))) {
                     Visit(x);
                 }
+                set.UnionWith(Expressions(s).SelectMany(ChangedIn));
             }
             foreach (var s in list) {
                 Visit(s);
@@ -415,7 +445,7 @@ public sealed partial class Lowering {
                 at = outside;
                 if (i + 1 < list.Count && MayLeave(list[i])) {
                     var rest = list.Skip(i + 1).ToArray();
-                    var here = Emit(v => new Compare(v, Cmp.Eq, now[left][0], Constant(PType.U32, 0)), "here", PType.Bool);
+                    var here = Emit(v => new Compare(v, Cmp.Eq, now[left][0], Constant(PType.U32, 0)), owner.explaining ? "'here" : "here", PType.Bool);
                     Either(here, Merged(rest), () => Run(rest, 0), () => { });
                     return;
                 }
@@ -470,7 +500,7 @@ public sealed partial class Lowering {
                         now[discarded] = [Constant(PType.Bool, 1)];
                     }
                     if (l.Value is { } value) {
-                        now[result] = Eval(value);
+                        now[result] = Named(Eval(value), "return");
                     }
                     Flag(Returns);
                     break;
@@ -506,8 +536,36 @@ public sealed partial class Lowering {
             }
         }
 
+        // A binding or return can reuse a constant, a load or a parameter without emitting any
+        // instruction. Give its value a name and the source mark in the explanation copy alone.
+        Value[] Named(Value[] values, string name) {
+            if (!owner.explaining) return values;
+            var bound = (Value[])values.Clone();
+            for (var i = 0; i < values.Length; i++) {
+                var value = values[i];
+                if (value.Type.Kind == Kind.Ptr) continue;
+                var yes = Constant(PType.Bool, 1);
+                var label = values.Length == 1 ? name : $"{name}'{i}";
+                bound[i] = Emit(v => new Select(v, yes, value, value), "'why'" + label, value.Type);
+            }
+            return bound;
+        }
+
         void Store(Place p, Value[] values) {
             var all = now.TryGetValue(p.Root, out var known) ? (Value[])known.Clone() : Zeros(p.Root.Type);
+            if (owner.explaining && values.Length == 1 && p.Root is { Kind: VariableKind.Local, Span.Length: > 0 }
+                && p.Root.Span != function.Syntax.Span && !p.Root.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal))
+                values = Named(values, p.Root.Name);
+            if (owner.explaining && p.Root.Kind == VariableKind.State) {
+                // A borrowed &state sees the same bytes. Reload so a later read follows this assignment,
+                // even when the assigned value was a constant shared by several statements.
+                values = (Value[])values.Clone();
+                for (var i = 0; i < values.Length; i++) {
+                    int offset = ModuleSymbol.OffsetOf(owner.module.State!, p.Root.Index, p.Leaf + i, p.Lane);
+                    Add(new Pir.Store(values[i], State!, offset));
+                    values[i] = Emit(v => new Load(v, State!, offset), p.Root.Name, values[i].Type);
+                }
+            }
             if (p.Lane >= 0) {
                 all[p.Leaf] = Emit(v => new Insert(v, all[p.Leaf], p.Lane, values[0]), p.Root.Name, all[p.Leaf].Type);
             } else {
@@ -621,7 +679,7 @@ public sealed partial class Lowering {
         public Value One(Expr e) => Eval(e)[0];
 
         /// <summary>Gets whether <paramref name="e"/> may be evaluated speculatively before its guard (disabled during <c>Believed</c>).</summary>
-        bool Early(Expr e) => owner.beliefs is null && Ready(e);
+        bool Early(Expr e) => owner.beliefs is null && !owner.explaining && Ready(e);
 
         /// <summary>Accepts eager expressions. Recurses through proved integer add/sub/min/max, integer convert/wrap, comparisons and choices.</summary>
         static bool Ready(Expr e) => e.Eager || e switch {
@@ -908,6 +966,14 @@ public sealed partial class Lowering {
                     var sides = new[] { "width", "height" }.Select(n => Emit(v => new PushLoad(v, Frame.Name, n), n, PType.Float32)).ToArray();
                     return [Emit(v => new Construct(v, sides), "size", PType.Vec(Kind.Float32, 2))];
                 }
+                case ElementRead read: {
+                    // Only the distance between passes is known until the composer orders instances.
+                    var start = Emit(v => new PushLoad(v, Frame.Name, "work"), "work", PType.U32);
+                    var index = As(One(read.Index), PType.U32);
+                    var fromHere = owner.drawn!.FirstWord - read.Source.FirstWord;
+                    var word = Op(Arith.Add, Op(Arith.Sub, start, fromHere), Op(Arith.Mul, index, read.Source.Words));
+                    return [Emit(v => new ShownLoad(v, word, true), "element", read.Type.Held!)];
+                }
                 case Sampled s: {
                     var from = Placed(s);
                     return [ShownAs(s.Stored, s.At, from.At, from.Past, s.Less is { } less ? Placed(less) : null)];
@@ -995,6 +1061,14 @@ public sealed partial class Lowering {
                 return (Load(word, 0), Load(word, 1));
             }
             Value From(string when, int lane) {
+                if (moment == Moment.Latest && size == 8) {
+                    var (lo, hi) = Words(when, lane, at, past);
+                    var u = PType.Of(Kind.U64);
+                    var bits = Of(Arith.Or, As(lo, u, ConvertOp.Convert), Of(Arith.Shl, As(hi, u, ConvertOp.Convert), Constant(u, 32), u), u);
+                    if (kind == Kind.U64) return bits;
+                    var signed = As(bits, PType.Of(Kind.I64), ConvertOp.Wrap);
+                    return t.IsFixed ? As(signed, t.Element, ConvertOp.Raw) : signed;
+                }
                 if (kind is Kind.Fixed64 or Kind.Unit64) {
                     var (first, second) = Words(when, lane, at, past);
                     return kind == Kind.Fixed64 ? Metres(first, second) : Turns(first, second);
@@ -1211,6 +1285,7 @@ public sealed partial class Lowering {
         }
 
         Value[] Call(Invoke i) {
+            if (i.Callee is Callee.Given || i.Args.Any(a => a is Handed)) return Giving(i);
             // Pass scalar int/fixed range proofs so inlining keeps caller bounds.
             var args = i.Args.SelectMany(a => a.Type is Ty.Plain { IsWhole: true } || a.Type.Held is { IsFixed: true, IsVector: false } ? [Proved(One(a), a, false)] : Eval(a)).ToList();
             Value[] Results(IEnumerable<PType> types) => [.. types.Select(t => new Value(Fresh("r"), t))];

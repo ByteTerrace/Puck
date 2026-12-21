@@ -60,6 +60,17 @@ public static class GpuValueLaws {
                 for (var w = 0; w < words.Length; w++) {
                     words[w] = w > 0 && rng.Next(4) == 0 ? words[rng.Next(w)] + (uint)(rng.Next(6) == 0 ? 1 : 0) : GpuPrograms.Word(rng);  // bias toward equal and adjacent operands
                 }
+                if (i % Programs == 0 && i / Programs < 4) {
+                    // Half steps on either side of zero with both parities.
+                    var raw = new long[] { 1, -1, 3, -3 }[i / Programs];
+                    (words[0], words[1], words[4], words[5]) = ((uint)raw, (uint)(raw >> 32), 32768u, 0u);
+                }
+                if (i % Programs == 2 && i / Programs >= Cases - 2) {
+                    // Two non-overflowing u64 sums from the 4070, with and without a low-word carry.
+                    (words[0], words[1], words[4], words[5]) = i / Programs == Cases - 2
+                        ? (16u, 2086946829u, 512u, 85921594u)
+                        : (uint.MaxValue, 1048575u, 2147483649u, 54428495u);
+                }
                 Buffer.BlockCopy(words, 0, Instances, (i * GpuLaws.Stride) + 16, 48);
             }
         }
@@ -119,7 +130,7 @@ public static class GpuValueLaws {
     }
 
     static Trial Make(int seed, int batch) =>
-        new([.. Enumerable.Range(batch * Programs, Programs).Select(n => (n, GpuPrograms.Program(seed, n)))], (seed * 7919) + batch, batch % 4 == 3);
+        new([.. Enumerable.Range(batch * Programs, Programs).Select(n => (n, n % Programs < 4 ? GpuPrograms.Wide(n) : GpuPrograms.Program(seed, n)))], (seed * 7919) + batch, batch % 4 == 3);
 
     // Tracks fraction of known lanes and float32 interval width distribution.
     sealed class Reach {
@@ -167,9 +178,11 @@ public static class GpuValueLaws {
     }
 
     // Runs batches on a Vulkan 1.3 device (with NoContraction added) and reports the first mismatch per batch.
-    static ((int Instance, string How)?[] Wrong, string Device) FirstWrongOnDevice(IReadOnlyList<Trial> trials) {
-        var (pixels, device) = GpuLaws.Values([.. trials.Select(t => new GpuLaws.Batch(SpirVMeaning.Precise(t.Vertex), SpirVMeaning.Precise(t.Fragment), t.Push, t.Instances))], Columns, Rows);
-        return ([.. trials.Select((t, b) => Wrong(t, pixels[b]))], device);
+    static ((int Instance, string How)?[] Wrong, string Device) FirstWrongOnDevice(IReadOnlyList<Trial> trials, bool checkKernels = false) {
+        var (pixels, device, computed) = GpuLaws.Values([.. trials.Select(t => new GpuLaws.Batch(SpirVMeaning.Precise(t.Vertex), SpirVMeaning.Precise(t.Fragment), t.Push, t.Instances))], Columns, Rows, checkKernels);
+        var wrong = trials.Select((t, b) => Wrong(t, pixels[b])).ToArray();
+        if (computed is not null && wrong.All(w => w is null)) GpuLaws.CheckElements(computed);
+        return (wrong, device);
     }
 
     static (int Instance, string How)? Wrong(Trial t, byte[][] pixels) {
@@ -209,13 +222,16 @@ public static class GpuValueLaws {
 
     public static void EmittedValues() {
         var trials = Judged(5, 4);
+        GpuLaws.EmittedKernels();
         if (SpirvVal.Tool is null) {
             Console.WriteLine("spirv/values: spirv-val unavailable; skipping validation");
             return;
         }
-        // Validate generated shaders and shaders emitted for worlds/slice and worlds/shoal.
+        // Night Shift exercises both storage bindings in the same stage.
         var worlds = new Puck.Compiler.Session().Compile([.. MappedModules.Sources("worlds/slice"), .. MappedModules.Sources("worlds/shoal")], true).Products.Select(p => p.Value);
-        byte[][] shaders = [.. trials.SelectMany(t => new[] { t.Vertex, t.Fragment }), .. worlds.Where(b => b.AsSpan().StartsWith("\x03\x02\x23\x07"u8))];
+        var night = new Puck.Compiler.Session().Compile(MappedModules.Sources("worlds/nightshift"), true);
+        Assert.True(night.Succeeded, string.Join('\n', night.Diagnostics));
+        byte[][] shaders = [.. trials.SelectMany(t => new[] { t.Vertex, t.Fragment }), .. worlds.Concat(night.Products.Select(p => p.Value)).Where(b => b.AsSpan().StartsWith("\x03\x02\x23\x07"u8))];
         Parallel.ForEach(shaders, b => SpirvVal.Check(b));
         Console.WriteLine($"spirv/values: {shaders.Length} shaders passed spirv-val");
     }
@@ -242,7 +258,7 @@ public static class GpuValueLaws {
         var clock = Stopwatch.StartNew();
         var trials = Enumerable.Range(0, batches).Select(b => Make(seed, b)).ToList();
         var made = clock.ElapsedMilliseconds;
-        var (wrong, device) = FirstWrongOnDevice(trials);
+        var (wrong, device) = FirstWrongOnDevice(trials, true);
         for (var b = 0; b < batches; b++) {
             if (wrong[b] is { } w) {
                 var t = trials[b];
