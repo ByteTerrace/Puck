@@ -228,7 +228,7 @@ public sealed partial class Emitter {
             } else {
                 a.Zero(Rdx);
             }
-            a.Divide(by, signed, whole ? Zen2.WholeQuotient : Zen2.HalfQuotient, whole);
+            a.Divide(by, signed, whole ? Assembler.WholeQuotient : Assembler.HalfQuotient, whole);
             if (signed && !whole) {
                 foreach (var (d, r) in Results()) {
                     a.Extend(r, r, 4, true);
@@ -247,15 +247,15 @@ public sealed partial class Emitter {
                     a.Move(R11, Rax);
                     a.Move(Rax, Rdx);
                     a.Zero(Rdx);
-                    a.Divide(by, false, Zen2.WholeQuotient);
+                    a.Divide(by, false, Assembler.WholeQuotient);
                     a.Arith(Alu.Xor, Rax, R11);  // Swap high quotient into r11 and restore low dividend into rax.
                     a.Arith(Alu.Xor, R11, Rax);
                     a.Arith(Alu.Xor, Rax, R11);
-                    a.Divide(by, false, Zen2.LongQuotient);
+                    a.Divide(by, false, Assembler.LongQuotient);
                     a.Jump(done);
                 });
             }
-            a.Divide(by, false, Zen2.LongQuotient);
+            a.Divide(by, false, Assembler.LongQuotient);
             a.Bind(done);
         }
         ParallelMove.Emit(a, Results().Select(p => (SpotOf(p.Into), Spot.Of(p.From))));

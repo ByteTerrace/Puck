@@ -1417,7 +1417,7 @@ public sealed partial class Emitter {
     // For 2^31 <= sqrt(n) < MAX, estimate error < 2 + sqrt(n)*2^-49, so Newton excess (g - sqrt(n))^2/(2g) < 1/2;
     // rounding the mean half-up gives nearest or nearest + 1.
     void Newton() {
-        a.Divide(R11, false, Zen2.WholeQuotient + Fixed.FractionBits);
+        a.Divide(R11, false, Assembler.WholeQuotient + Fixed.FractionBits);
         a.Address(R11, new Mem(Rax, 1, R11));
         a.Shifted(Shift.Right, R11, 1);
     }

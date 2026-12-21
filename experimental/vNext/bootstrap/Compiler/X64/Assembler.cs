@@ -372,6 +372,13 @@ public sealed class Assembler {
     /// <summary>Multiplies <c>rax</c> by <paramref name="s"/>, writing the 128-bit product to <c>rdx:rax</c>.</summary>
     public void MultiplyWide(Gpr s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
     public void MultiplyWide(Mem s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
+    /// <summary>Usual quotient bits for 32-bit, 64-bit, and 128/64-bit divisions: what the operands usually are, which a core prices (<see cref="Core.Divided"/>).</summary>
+    /// <remarks>
+    /// Assuming independent uniform operand bit lengths gives roughly 1/6 of the width for the quotient (5, 10).
+    /// <see cref="LongQuotient"/> (32) matches Deck measurements of std divisions.
+    /// </remarks>
+    public const int HalfQuotient = 5, WholeQuotient = 10, LongQuotient = 32;
+
     /// <summary>Divides <c>rdx:rax</c> by <paramref name="s"/>, leaving quotient in <c>rax</c> and remainder in <c>rdx</c>. The 32-bit form uses <c>edx:eax</c>.</summary>
     /// <param name="bits">The usual size of the quotient in bits, which determines the estimated time.</param>
     public void Divide(Gpr s, bool signed, int bits, bool wide = true) {

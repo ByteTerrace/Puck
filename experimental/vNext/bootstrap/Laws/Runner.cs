@@ -45,6 +45,7 @@ public static class Runner {
             new("front/refused", FrontLaws.Refused),
             new("front/examples", ExampleLaws.Hold),
             new("usual/records", CallRecordLaws.Hold, Within: 180),
+            new("prices/board", PriceLaws.Board, Within: 180),
             new("stub/copies-record", StubLaws.CopiesRecord),
             new("stub/way-back", StubLaws.WayBack),
             new("stub/record-every-byte", StubLaws.RecordEveryByte, Within: 180),
