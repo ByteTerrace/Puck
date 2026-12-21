@@ -1,7 +1,7 @@
 // Missing: `floor(x * x * x * x)` into an `i256` has to fit `i128` first.
 module Powers
 fn fourth(x: fixed64) -> i256 {
-  // says R007 placeholder
+  // says R007 no edit
   let p: i256 = floor(x * x * x * x)
   return p
 }

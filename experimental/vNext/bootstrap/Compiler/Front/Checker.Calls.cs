@@ -1627,11 +1627,21 @@ public sealed partial class Checker {
         return value with { Range = a.Range.IsEmpty ? Range.Nothing : new Range(a.Range.Low <= 0 && a.Range.High >= 0 ? 0 : BigInteger.Min(low, high), BigInteger.Max(low, high), a.Range.ExcludesZero).Saturate(full) };
     }
 
+    /// <summary>The place of 256 bits that a rounding is on its way into while it is rounded to 128 bits, or <see langword="null"/>.</summary>
+    Ty? throughWide;
+
     /// <summary>Checks <c>round</c> and <c>floor</c>. Fixed-point inputs default to <c>i64</c>, floating-point inputs to <c>i32</c>.</summary>
     Expr Rounded(Syntax s, string name, Syntax inner, Ty? want, Mode mode) {
         if (want is Ty.Plain { Type.IsWide: true } place) {
             // Rounded to 128 bits, which it has to fit, and then taken into the place.
-            var (all, made) = (Range.Of(place.Type), WithWrapping(false, () => Rounded(s, name, inner, Ty.I128, Mode.Proved)));
+            var all = Range.Of(place.Type);
+            throughWide = place.Bare;
+            Expr made;
+            try {
+                made = WithWrapping(false, () => Rounded(s, name, inner, Ty.I128, Mode.Proved));
+            } finally {
+                throughWide = null;
+            }
             if (made.Type.IsUnknown || made.Type.Pir!.IsVector || made.Range.Within(all)) return made.Type.IsUnknown || made.Type.Pir!.IsVector ? made : In(made, place.Bare);
             if (mode == Mode.Proved && !wrapping) {
                 return Bad("R007", s.Span, new($"Cannot prove that `{name}` result fits `{place.Bare}`") {
@@ -1669,6 +1679,13 @@ public sealed partial class Checker {
             return new Cast(new Ty.Plain(target with { Lanes = t.Lanes }), op, a) { Range = range };
         }
         mode = mode == Mode.Proved && wrapping ? Mode.Wrap : mode;
+        if (mode == Mode.Proved && throughWide is { } wider) {
+            // `sat` would stop at the ends of 128 bits and not at those of the place, so it is not offered.
+            return Bad("R007", s.Span, new($"Cannot prove that `{name}` result fits `{target}`, through which it goes into `{wider}`") {
+                Note = $"The inferred range is `{range.Low}..={range.High}`, and `{target}` holds `{Range.Of(target).Low}..={Range.Of(target).High}`.",
+                Help = "Narrow the input range.",
+            });
+        }
         if (mode == Mode.Proved) {
             return Bad("R007", s.Span, new(range.Low > Range.Of(target).High || range.High < Range.Of(target).Low ? $"`{name}` result is outside `{target}` range" : $"Cannot prove that `{name}` result fits `{target}`") {
                 Note = $"The inferred range is `{range.Low}..={range.High}`, and `{target}` holds `{Range.Of(target).Low}..={Range.Of(target).High}`.",
