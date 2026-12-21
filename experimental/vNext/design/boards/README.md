@@ -45,10 +45,11 @@ Run from `experimental/vNext`.
 
 - At the low end the extracted forms take the loop, and lose to every other form, as the Deck's numbers say they must.
 - At the upper end the rook's table of 800 KB does not fit the L2 of 256 KB: a drawn square and occupancy miss it, and kindergarten wins.
-  The bishop's 45 KB fits, and `pext` wins. Zen 4 has 1 MB of L2, so the Steam Machine may judge the rook differently.
-- Kindergarten's rook at the low end is 56 instructions because the file's `extract` under a constant mask is lowered by halving steps.
-  One multiplication gathers those six bits in order with no two partial products meeting (multiplier bits 15, 22, 29, 36, 43 and 50); a
-  fourth lowering form for constant masks, chosen where such a multiplier exists, would make it three operations.
+  The bishop's 45 KB fits, and `pext` wins. Zen 4's 1 MB of L2 holds the rook's table (below).
+- Kindergarten's rook at the low end was 56 instructions while the file's `extract` under a constant mask took halving steps. One
+  multiplication gathers those six bits in order with no two partial products meeting (multiplier bits 15, 22, 29, 36, 43 and 50), and
+  with that form (desktop-2060-extract) it is 29 instructions, 4.9 ns in the model: on the i5-8400 4.03 ns a round (was 4.88), eight
+  pieces 14.74 (was 24.45). The upper end keeps `pext`.
 
 ## Eight pieces a round, on the i5-8400
 
@@ -85,6 +86,22 @@ The verdict is the i5-8400's, kindergarten for the rook (2×) and `pext` for the
 table fits the 1 MB L2, but misses L1 every round and hits L2, about 14 cycles on the chain, and 0.33 L1 TLB misses a round come from its
 200 pages of 4 KB. On 2 MB pages `pext` took the rook from 37.1 to 30.8 cycles, still behind kindergarten's 21.4. The probe waits for each
 lookup, so latency decides; the eight-piece probe above asks whether overlapped lookups turn the rook to `pext` on Zen 4.
+
+Eight pieces a round (`d2f3847797`, one core, two runs; the upper end also on 2 MB pages):
+
+| ns a round (eight pieces) | low end | upper end | upper, 2 MB pages |
+|---|---:|---:|---:|
+| rooks8_extracted | 130.8 to 133.6 | 11.82 to 12.31 | 11.61 to 12.03 |
+| rooks8_kindergarten | 24.73 | 13.76 | 13.75 |
+| rooks8_filled | 6.14 | 6.13 | 6.14 |
+| bishops8_extracted | 75.04 to 75.45 | 5.84 to 5.86 | 5.88 to 5.95 |
+| bishops8_kindergarten | 25.14 to 25.20 | 25.04 to 25.20 | 24.95 to 25.11 |
+| bishops8_filled | 6.61 | 6.61 | 6.61 |
+
+Overlapped, the table turns the rook to `pext` on Zen 4 (1.5 ns a piece, against 7.0 waited for), about 13% ahead of kindergarten, where
+the i5-8400's L2 keeps kindergarten ahead; 2 MB pages change nothing beyond noise. Filling all eight at once is twice as fast as either. The
+bishop stays `pext`, 12% ahead of filled, where the i5-8400 has filled ahead. So on Zen 4: the rook filled for many sliders and
+kindergarten for one, the bishop `pext` either way.
 
 ## The magic form
 
