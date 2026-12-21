@@ -1485,6 +1485,10 @@ public sealed partial class Checker {
         flow.Assign(counter);
         flow.Know(Whole(counter), trips <= 0 ? Range.Nothing : new Range(first.Range.Low, BigInteger.Min(end.Range.High + extra, first.Range.High + bound) - 1));
         Learn(new Read(Whole(counter)), 1 - extra, new Read(Whole(stop)));
+        // The body runs only past the start, so an end that names what cannot change is past it there too: `for i in 0..n` gives `n >= 1`.
+        if (trips > 0 && FactsPlant.Value != 2 && Named(blocks) is { Root.Mutable: false }) {
+            Refine(blocks, new(first.Range.Low + 1 - extra, Range.Any.High));
+        }
         if (block > 0) {
             flow.Learn(new Term(counter, -block), block * (1 - extra), new Term(stop, -block));
         }
