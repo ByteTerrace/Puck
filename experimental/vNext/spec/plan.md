@@ -15,8 +15,9 @@ options     = ""   (v1)
 
 **Module text.** From `module` through the last item, separate tokens with
 one LF where a line begins and one space elsewhere. End with LF. Normalize
-CRLF inside tokens to LF. Omit comments and examples. If either side of a
-skipped example had a line break, keep one LF between the remaining tokens.
+CRLF inside tokens to LF. Omit comments and `example`, `every` and `usual`
+blocks. If either side of a skipped block had a line break, keep one LF between
+the remaining tokens.
 
 **Compiler identity.** Include `puckc` and all transitively referenced
 `Puck.*` assemblies, sorted by ordinal name without `.dll`. Hash all file
@@ -31,7 +32,7 @@ each range it points to zeroed. A missing assembly prevents identification.
    against old state. Use `migrated` with a zero digest for a completed
    migration or a build without a predecessor.
 3. Each distinct [checker query](../bootstrap/Compiler/Front/Doors.cs)
-   in first-use order, excluding examples. `Module.name` hashes the interface
+   in first-use order, excluding `example`, `every` and `usual` blocks. `Module.name` hashes the interface
    restricted to that name, including a function’s floating-point overload.
    `Module.` selects the module alone, `Module.*` its entire interface and
    `Module.?` its presence (SHA-256 of ASCII `?` if present, zero otherwise).
@@ -67,8 +68,8 @@ contract, 4 raw contract, 8 number inputs, 16 lane parameters). Include dependen
 their defining modules, inputs, ordered signatures, effects, shader
 restrictions and exported constants. Number inputs come last with their
 defaults. Export position gives the ordinal. [Functions for several types](lang.md#functions-for-several-types)
-have a group and per-type signatures and effects instead of an ordinal.
-With flag 16 each adds the name of its lane parameter and the lanes of each version.
+record a type parameter name and per-version signatures and effects instead of an ordinal.
+With flag 16, each also records its lane parameter name and each version’s lane count.
 
 An implementation has its own inputs but binds by the declared interface
 hash, including the interface name. Match function order, signatures and
