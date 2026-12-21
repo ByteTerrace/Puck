@@ -51,7 +51,7 @@ If a claim cannot be proved or a plant survives, say which case failed and why.
 
 ## A worked module
 
-Modeled on `experimental/vNext/src/std/wholes.puck` and `experimental/vNext/src/std/boxes.puck`:
+Modeled on `experimental/vNext/src/std/integers.puck` and `experimental/vNext/src/std/boxes.puck`:
 
 ```puck
 /// Small integer and box helpers.
@@ -116,7 +116,7 @@ Use `puckc ask Chance` for signatures and summaries in file order. A lowercase q
 | Writing `&&`, `||`, `!`, `a < b < c` | Use `and`, `or`, `not`, and join comparisons with `and` (`S007`, `S008`). |
 | Implicit vector broadcast or `v < w` | Construct explicitly (`fixed64x3(x)`). `v == w` and `v != w` compare whole vectors; ask about an order with `all(...)` or `any(...)` (`T007`). |
 | A callback, a closure in a variable, `return` from a block | A parameter `do: fn(i: u32)` takes a block, `do = (i) { ... }`, or a function's name. It exists while compiling: call it or hand it on (`T045`). The block's last expression is its value, and nothing leaves it early (`T044`). |
-| `fn first<T>(items)`, an interface for `T`, a copy for each struct | `fn first(of: [T], that: fn(it: T) -> bool) -> T? where T in any`. The rule is a block of the caller (`T049`). See `Lists`, `Queues`, `Sorts.order`. |
+| `fn first<T>(items)`, an interface for `T`, a copy for each struct | `fn first(of: [T], that: fn(it: T) -> bool) -> T? where T in any`. The rule is a block of the caller (`T049`). See `Lists`, `Queues`, `Sorts.sort`. |
 | `match` with `else` or on `T?` | Cover every variant with no `else` (`A010`, `A012`). Unwrap `T?` with `else`/`if let` (`T032`). |
 | Recursion as it comes, or a stack of frames by hand | Say how deep in the header: `fn best(..., left: u32 in 0..=4) -> i32 depth left + 1` is proved and counts nothing; `depth 64 bound 4096` counts levels and all calls, and a call past them takes its `else` or is a fault (`E004`, `E017`). |
 | Counting a timer down, flags for what comes next | `script knock(at: u32 in 0..4) { ... wait 2 seconds ... wait until c }` (or one for each struct or member: `cars[i].ride(...)`, `flock[id].graze(...)`); ask `knock.running`/`knock.left`. Traps: locals read after `wait` must declare their type (`A013`), state facts do not survive `wait`, only a `script` may `wait` (`E015`) and cannot start/stop itself (`E016`). See `experimental/vNext/spec/lang.md` §Scripts. |
@@ -147,7 +147,7 @@ All codes, `R011`/`R012`/`R017`/`T002`/`T019`, `X001`–`X010`, and source citat
 
 | Need | Start from (`experimental/vNext/src/std/`) |
 |---|---|
-| Integer division, modulo, alignment, `gcd`, `inverse` | `wholes.puck` |
+| Integer division, modulo, alignment, `gcd`, `inverse` | `integers.puck` |
 | Bit masks, Morton spread/gather, `low_mask`, `ceil_power` | `bits.puck` |
 | Vectors, dot/cross, `within`, `unit`, `mix` + shader overloads | `vectors.puck` |
 | Axis-aligned boxes, `crossed`/`crossed3`, `nearest`, `workload` | `boxes.puck` |

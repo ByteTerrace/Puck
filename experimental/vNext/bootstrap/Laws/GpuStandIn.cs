@@ -209,7 +209,7 @@ internal sealed unsafe partial class GpuStandIn {
             }
             case "vkDestroySwapchainKHR": {
                 var chain = Swapchain(H(1));
-                if (chain.Presents.Count > 0 && chain.Presents[^1].Flip > Clock) {
+                if (chain.PresentSlots.Count > 0 && chain.Presents[^1].Flip > Clock) {
                     throw new LawFailure($"swapchain {chain.Number} is destroyed while its last present waits");
                 }
                 chain.Gone = true;
@@ -283,7 +283,7 @@ internal sealed unsafe partial class GpuStandIn {
             case "vkQueuePresentKHR": return Present(P(1));
             case "vkWaitForPresent2KHR": {
                 var (id, timeout) = (*(ulong*)(P(2) + 16), *(ulong*)(P(2) + 24));
-                var p = Swapchain(H(1)).Presents.SingleOrDefault(p => p.Id == id) ?? throw new LawFailure($"present {id} is waited for on a swapchain it did not go to");
+                var p = Swapchain(H(1)).PresentSlots.SingleOrDefault(p => p.Id == id) ?? throw new LawFailure($"present {id} is waited for on a swapchain it did not go to");
                 if (p.Flip > Clock && p.Flip - Clock > timeout) {
                     Clock += timeout;
                     return 2;
@@ -335,7 +335,7 @@ internal sealed unsafe partial class GpuStandIn {
 
     // An image becomes free once fewer than (imageCount - 1) presents wait behind the one on screen.
     void Acquire(Chain chain, uint* index) {
-        var held = chain.Presents.Count - 2;
+        var held = chain.PresentSlots.Count - 2;
         if (held >= 0 && chain.Presents[held].Flip > Clock) Clock = chain.Presents[held].Flip;
         *index = (uint)(chain.Acquired++ % 3);
     }
@@ -351,7 +351,7 @@ internal sealed unsafe partial class GpuStandIn {
         }
         var ready = Math.Max(Math.Max(Clock, drawn), lastFlip + 1);
         p.Flip = lastFlip = (ready + Refresh - 1) / Refresh * Refresh;
-        chain.Presents.Add(p);
+        chain.PresentSlots.Add(p);
         return 0;
     }
 }

@@ -14,7 +14,7 @@ namespace Puck.Compiler;
 /// and uses <see cref="Hints.Widths"/>: the usual quotient of a division and set bits of a deposit's mask.
 /// Usual assumes the iteration count supplied by <see cref="Turns"/> for data-dependent loops and charges one misprediction on loop exit.
 /// Against the Steam Deck clock (fresh inputs each pass), 195 of 228 functions/formulas match usual within 10% and 211 within 15%, with <c>gcd</c> and <c>lcm</c> using the
-/// iteration counts of the Steam Deck cases. <c>Zorder.next2</c>, <c>before3</c> and <c>Chance.between</c> mispredict less than average.
+/// iteration counts of the Steam Deck cases. <c>Morton.next_in_box2</c>, <c>before3</c> and <c>Chance.uniform</c> mispredict less than average.
 /// Half the <c>isqrt</c> inputs were ≥ 2^63, a case marked rare. A 64-bit quotient of 10 bits is narrower than the Steam Deck cases of <c>align_down</c> and
 /// <c>ceil_divide</c> (about 30% low).
 /// </remarks>
@@ -90,7 +90,7 @@ public sealed class Cost(MachineCode code, Core core) {
     /// <see cref="Many"/>, or an imported estimator reports an unknown count.</summary>
     public bool IsUnknown { get; private set; }
 
-    /// <summary>Usual iteration count for a data-dependent loop such as Stein's loop in <c>Wholes.gcd</c>; null charges its limit.</summary>
+    /// <summary>Usual iteration count for a data-dependent loop such as Stein's loop in <c>Integers.gcd</c>; null charges its limit.</summary>
     /// <remarks>Such a count depends on the workload. Measured on the Steam Deck, <c>gcd</c> took 12.6 iterations over numbers below 2^20 and 43.7 over any <c>u64</c>,
     /// against its limit of 64.</remarks>
     public double? Turns { get; init; }
@@ -104,7 +104,7 @@ public sealed class Cost(MachineCode code, Core core) {
     /// <summary>Returns estimated picoseconds at the core's clock, or <c>ulong.MaxValue</c> on conversion overflow.</summary>
     /// <remarks>
     /// Code can start at any slot of a dispatch group depending on prior instructions, shifting execution across shared units: on Zen 2, one multiplier
-    /// estimated <c>Rotations.turn</c> at 78 cycles from one slot and 84 from another. Averages full runs across all dispatch slots in parallel, adds
+    /// estimated <c>Rotations.rotate_vector</c> at 78 cycles from one slot and 84 from another. Averages full runs across all dispatch slots in parallel, adds
     /// <see cref="Wrong"/>% of any extra cycles with all guesses wrong, and truncates the share, clock ratio, and mean.
     /// </remarks>
     public ulong Time(string function, bool longest) {

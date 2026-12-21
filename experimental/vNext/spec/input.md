@@ -289,10 +289,10 @@ Linux reports window events and up to four evdev pads (four axes and buttons
 Assign each pad the first free slot of four until disconnect. Seats consume
 slots in plan order. Only recordings admit other records (`NOD03`).
 
-- [`Pads.Stick`](../src/std/pads.puck) takes one slot. At each tick convert
+- [`Gamepads.Gamepad`](../src/std/gamepads.puck) takes one slot. At each tick convert
   the left axes to `fixed64` by [`snorm16`](arithmetic.md#conversions)
   and map buttons `0x130..0x13f` to bits `code − 0x130`. Omit a resting stick.
-- `[Pads.Stick?; n]` takes n slots (1 to 4). The struct’s only
+- `[Gamepads.Gamepad?; n]` takes n slots (1 to 4). The struct’s only
   member is `places`. An empty slot gives `none`. A connected pad at rest is
   present. Omit the command only when all places are empty.
 
@@ -300,7 +300,7 @@ slots in plan order. Only recordings admit other records (`NOD03`).
 
 Take a federation of 32 bytes of `0x01`, no maker, family `slice` and a nonce of 16 zero bytes.
 `WorldId` is `394082cb82369eadc429c5c0e1edd8c80bd83ed6f2529b503934a522d6e58b8a`.
-At tick 1 seat 0, a `Pads.Stick`, pushes right. With no ports or switch, the 49 bytes of `TickInput` are
+At tick 1 seat 0, a `Gamepads.Gamepad`, pushes right. With no ports or switch, the 49 bytes of `TickInput` are
 
 ```text
 01 00 00 00 00 00 00 00 00 00 00 01 00 00 00 18

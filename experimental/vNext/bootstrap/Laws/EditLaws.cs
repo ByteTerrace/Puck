@@ -14,7 +14,7 @@ public static class EditLaws {
             import Primes
 
             /// Returns a prime that is found while the program runs.
-            export fn prime(rank: u32 in 0..1024) -> u32 { return Primes.nth(rank = rank) }
+            export fn prime(rank: u32 in 0..1024) -> u32 { return Primes.nth(index = rank) }
 
             """)];
         // `Sha256` calls `nth`, which calls `is_prime`; each step specifies expected indices into `Cubes`/`Squares`.

@@ -17,7 +17,7 @@ static class ReachedLaws {
             var made = new List<(string Text, int Lanes, (int Low, int High) V, (int Low, int High) N, (int Low, int High) R)>();
             for (var i = 0; i < Functions; i++) {
                 var lanes = rng.Next(2, 5);
-                var whole = Wholes[rng.Next(Wholes.Length)];
+                var whole = Wholes[rng.Next(Integers.Length)];
                 var v = rng.Next(-100, 50) is var vl ? (vl, vl + rng.Next(0, 200)) : default;
                 var n = rng.Next(whole[0] == 'u' ? 0 : -50, 50) is var nl ? (nl, nl + rng.Next(0, 100)) : default;
                 var r = rng.Next(-100, 50) is var rl ? (rl, rl + rng.Next(0, 150)) : default;

@@ -522,7 +522,7 @@ export fn place(of: [T], that: fn(it: T) -> bool) -> u32? where T in any {
   return none
 }
 
-let slot = Lists.place(of = units, that = (it) { it.owner == 0 }) else { return }
+let slot = Lists.find_index(items = units, predicate = (it) { it.owner == 0 }) else { return }
 ```
 
 - The body can move a `T`, keep it, return it, hand it on and compare it with
@@ -549,7 +549,7 @@ A struct can leave a type open too, and is then a struct for each type:
 export struct Queue { items: [T; 32] first: u32 in 0..32 = 0 count: u32 in 0..=32 = 0 } where T in any
 export fn push(to: &Queue(T), it: T) -> bool where T in any { ... }
 
-state { orders: Queues.Queue(Order) }
+state { Queues.Queue(s.Queue(Order) }
 ```
 
 `Queue(Order)` is as any other struct in state, saves, edits and exports. Written as
@@ -696,7 +696,7 @@ random sea
 random land timeless
 random spray from foam
 state { die: u32 = 1 }
-tick { die = Chance.below(draw = next_random(sea), n = 6) + 1 }
+tick Chance.below(e.below(draw = next_random(sea), n = 6) + 1 }
 ```
 
 - `next_random(sea)` returns a uniform `u32`. Each run of `begin` or `tick` counts
@@ -712,7 +712,7 @@ tick { die = Chance.below(draw = next_random(sea), n = 6) + 1 }
   the nth event.
 - A module draws from each source either by `next` or by `draw` (`T042`).
 - Draws stand only in `begin`, `tick` and [scripts](#scripts) (`E005`), each of which counts its own. Functions take drawn
-  words as arguments, as `Chance.below` does. `migrate` draws nothing.
+  words as argumenChance.belowce.below` does. `migrate` draws nothing.
 - Rename a source with `from`, oldest name first. Its draws use the oldest
   name, so a rename keeps every word. Adding, removing or reordering one
   source’s draws changes no other source’s words.
@@ -767,7 +767,7 @@ Worlds admit none.
 - Follow the [feature checks](pir.md#36-steps-not-every-processor-has)
   for `cpuid`, `xcr0` and the SHA steps, and the
   [HostTable check](abi.md#5-the-hosttable-v1) before host calls.
-  `layout(Pads.Stick)` gives the seat layout hash as `[u8; 32]`.
+  Gamepads.Gamepadds.Stick)` gives the seat layout hash as `[u8; 32]`.
 
 ### Foreign calls
 
@@ -852,7 +852,7 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 - A loop costs what the living cost, and a look at one word for each 64 places. A loop that adds members notes their names first.
 - After a removal no reference to a member of that population is used any more (`E014`), since it can be the one that went.
 - Members can have [scripts](#scripts), as in `flock[id].graze(bites = 3)`.
-- A member can hold arrays, such as `orders: Queues.Queue(Order)`. `add(Unit(side = 1))` makes it in its place, and
+- A member can hold arrays, such as `Queues.Queue(s.Queue(Order)`. `add(Unit(side = 1))` makes it in its place, and
   `add(other)` copies one that lies elsewhere. It is not a value then: `for u in units` and `if let u = units[id]` name it where
   it lies, to read, and with `&` to write. So it ends with a removal like any reference,
   and with a call through the input of the module that has it.

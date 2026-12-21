@@ -70,10 +70,10 @@
 - `twice(do = (i) { n = random_at(sea, i) })` passes even if `twice` supplies `1` twice.
 - `puckc plant . --only go` skips `script go()` even when a tick example runs it.
 - `size(Pair(T))` reports an extra `N001` after `T049`.
-- `puckc ask Sorts.order` estimates zero. `puckc ask Queues.push --code` shows only `ret`. Neither shows a specialization.
+- `puckc ask Sorts.sort` estimates zero. `puckc ask Queues.push --code` shows only `ret`. Neither shows a specialization.
 - `puckc ask Flocks.step --code --upper` uses [baseline code](../bootstrap/Compiler/Products/CodeListing.cs) to estimate calls into other modules.
 - [Night Shift’s longest tick estimate](../spec/prices.txt) exceeds an hour even with `kept = 8` in `Moths.steer`.
-- `Flocks.step` fills a temporary `found` buffer via `Neighborhoods.query`. `nearest` accepts a block.
+- `Flocks.step` fills a temporary `found` buffer via `SpatialGrid.query`. `nearest` accepts a block.
 - A [fault in the first iteration](../src/stub/team.puck) of a split loop stops all worlds in the process.
 - Independent module instances such as two consoles tick in sequence.
 - With `cars: [Car; 4096]`, every tick checks all 4,096 scripts even if only one runs.
@@ -85,7 +85,7 @@
 - `n / d` with a divisor of more than 64 bits divides a `u256` bit by bit.
 - `if hit { changed = true }` prevents splitting a loop.
 - `ok = false break` prevents splitting even if `if ok { copy(...) }` guards the only later read.
-- Both targets increment 64 bytes in two groups of 32. Loops over wider elements stay scalar, `Lists.count` and `a[i] = wrap(a[i] + 1)` over `u32` among them.
+- Both targets increment 64 bytes in two groups of 32. Loops over wider elements stay scalar, `Lists.count_where` and `a[i] = wrap(a[i] + 1)` over `u32` among them.
 - `Boards.bishop_attacks` loads one 64-bit constant four times.
 - On the baseline target `a & ~b` on `u64x4` takes three instructions.
 - On the upper target `(a & b) ^ c[0]` loads `c[0]` separately from `vpternlogq`.

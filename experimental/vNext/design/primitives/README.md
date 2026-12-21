@@ -6,8 +6,8 @@
 
 | Area | Open work |
 |---|---|
-| Closest points (piece 1) | `Segments.inside_cylinder` (capsule core inside a cylinder). `Boxes.inside` and `Segments.inside_box` exist; rim chamfers remain intentionally omitted. |
-| GJK and EPA (piece 4) | Add oracle `property` checks to `Contacts.gap` against `Boxes.nearest` and `Segments.nearest_box`; verify `on_a` and `on_b` lie on their solids; add targeted cases for coplanar tetrahedron and origin-on-face; write fast versions of `Powers` (table and polynomial) and `Contacts` after hardware timing. |
+| Closest points (piece 1) | `Segments.inside_cylinder` (capsule core inside a cylinder). `Boxes.shortest_exit` and `Segments.shortest_exit_from_box` exist; rim chamfers remain intentionally omitted. |
+| GJK and EPA (piece 4) | Add oracle `property` checks to `Contacts.gap` against `Boxes.closest_point` and `Segments.closest_to_box`; verify `on_a` and `on_b` lie on their solids; add targeted cases for coplanar tetrahedron and origin-on-face; write fast versions of `Powers` (table and polynomial) and `Contacts` after hardware timing. |
 | Unbuilt pieces (5–8) | 15-axis box-box test; inertia (symmetric 3×3 inverse, parallel axis, gyroscopic step); sequential impulses with union-find islands; XPBD nets. |
 | Unverified guards in `src/` | 47 remaining `wrap`/`sat`/`max(..., 1)` guards check without the guard but change emitted code (list and tools in `design/clock/guards` on branch `steam-clock-zen4`). |
 | Pending `std` cleanup | Narrow `Boxes.Span` (`src/std/boxes.puck`) to `unit64 in 0..=1` and remove the two `clamp` workarounds in `src/std/sweeps.puck` (struct member ranges already work). |
@@ -16,7 +16,7 @@
 
 Each item still reproduces against `bootstrap/Compiler/` (verified statically; live `puckc check` execution was skipped while the sandbox denies reading `NuGet.Config`).
 
-1. **Two-term inequalities (`R001` / `R015`).** `Facts.cs` tracks only difference constraints `a + k <= b`, not `r + r >= b` (`Wholes.nearest_divide`) or `s + ahead >= whole` (`Sweeps.sweep`).
+1. **Two-term inequalities (`R001` / `R015`).** `Facts.cs` tracks only difference constraints `a + k <= b`, not `r + r >= b` (`Integers.nearest_divide`) or `s + ahead >= whole` (`Sweeps.sweep`).
 
    ```puck
    fn f(a: i32, b: i32 in 1..) -> i32 {
@@ -27,7 +27,7 @@ Each item still reproduces against `bootstrap/Compiler/` (verified statically; l
    }
    ```
 
-2. **Cross-line implications (`R002`).** `Flow` does not carry `s_top != 0 => det > 0` across statements (`Segments.nearest`).
+2. **Cross-line implications (`R002`).** `Flow` does not carry `s_top != 0 => det > 0` across statements (`Segments.closest_points`).
 
    ```puck
    fn f(det: i64 in 0..=10, a: i64 in 0..=10) -> i64 {
@@ -47,7 +47,7 @@ Each item still reproduces against `bootstrap/Compiler/` (verified statically; l
    }
    ```
 
-4. **Input-dependent return ranges (`R001`).** `Checker.cs` `Ended` tracks only a single symbolic upper bound against a parameter, so `Wholes.floor_divide` returns full `T`, `Segments` keeps `sat` around `Wholes.nearest_divide`, and returned struct members cannot express call-site bounds (`Segments.beyond_root`).
+4. **Input-dependent return ranges (`R001`).** `Checker.cs` `Ended` tracks only a single symbolic upper bound against a parameter, so `Integers.floor_divide` returns full `T`, `Segments` keeps `sat` around `Integers.nearest_divide`, and returned struct members cannot express call-site bounds (`Segments.beyond_root`).
 
    ```puck
    struct Wide { high: u128 low: u128 }
@@ -92,7 +92,7 @@ Each item still reproduces against `bootstrap/Compiler/` (verified statically; l
    }
    ```
 
-8. **Bitwise `|` widens disjoint shifted fields (`R015`).** `Types.cs` bounds `a | b` by `2^k - 1` where `+` is exact (`Crowds.cell_key`).
+8. **Bitwise `|` widens disjoint shifted fields (`R015`).** `Types.cs` bounds `a | b` by `2^k - 1` where `+` is exact (`BroadPhase.cell_key`).
 
    ```puck
    fn pack(y: u64 in 0..=3, z: u64 in 0..=3) -> u64 in 0..=(3 << 4) + 3 {
@@ -110,7 +110,7 @@ Each item still reproduces against `bootstrap/Compiler/` (verified statically; l
    }
    ```
 
-10. **No lane-wise reducer or lane index (`N010`).** `Boxes.inside` stays on `Box(3)` alone because `N = 2` rejects `.z`.
+10. **No lane-wise reducer or lane index (`N010`).** `Boxes.shortest_exit` stays on `Box(3)` alone because `N = 2` rejects `.z`.
 
     ```puck
     fn least(v: fixed64xN) -> fixed64 where N in 2..=3 {
@@ -125,7 +125,7 @@ Each item still reproduces against `bootstrap/Compiler/` (verified statically; l
     example { maybe(x = 0) == none }  // T032
     ```
 
-12. **One `property` and one `example` per function (`X001`).** `Checker.Statements.cs` rejects a second `property` or `example` (`Crowds.pairs`, `Powers.power`).
+12. **One `property` and one `example` per function (`X001`).** `Checker.Statements.cs` rejects a second `property` or `example` (`BroadPhase.pairs`, `Powers.pow`).
 
     ```puck
     fn id(x: i32) -> i32 { return x }

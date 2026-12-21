@@ -63,7 +63,7 @@ public static class X64Demands {
                     Assert.True(given.Length == own.Temps + own.VectorTemps, $"{e.Function.Name}: operation {i} has {given.Length} temps, not {own.Temps + own.VectorTemps}");
                     Assert.True(given[..own.Temps].Distinct().Count() == own.Temps && given[own.Temps..].Distinct().Count() == own.VectorTemps, $"{e.Function.Name}: operation {i} has a temp twice");
                 }
-                foreach (var r in Gprs.Where(r => (d.Held & Demand.Bit(r)) != 0 && Abi.Preserved.Select(Places.Register).Contains(r))) {
+                foreach (var r in Gprs.Where(r => (d.Held & Demand.Bit(r)) != 0 && Abi.Preserved.Select(Transforms.Register).Contains(r))) {
                     Assert.True(e.Homes.Saved.Contains(r), $"{e.Function.Name}: operation {i} holds {r}, which is not saved");
                 }
                 if (d.Late is not { } late) continue;

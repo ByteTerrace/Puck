@@ -8,7 +8,7 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 
 | Module | Exports | Use for |
 |---|---|---|
-| `wholes.puck` | `ceil_divide`, `floor_divide`, `nearest_divide`, `floor_modulo`, `align_down`, `align_up`, `gcd`, `lcm`, `inverse` | Rounding division, floored modulo, alignment, Stein GCD/LCM, odd modular inverse (`where T in integer`/`unsigned`/`signed`). |
+| `integers.puck` | `ceil_divide`, `floor_divide`, `nearest_divide`, `floor_modulo`, `align_down`, `align_up`, `gcd`, `lcm`, `inverse` | Rounding division, floored modulo, alignment, Stein GCD/LCM, odd modular inverse (`where T in integer`/`unsigned`/`signed`). |
 | `bits.puck` | `fermat`, `triad`, `spread2`, `gather2`, `spread3`, `gather3`, `above`, `between`, `low_mask`, `bit_length`, `lowest_bit`, `ceil_power`, `reverse` | Bit masks, carryless Morton interleave/deinterleave, span fill, bit length, lowest set bit, power-of-two rounding. |
 | `primes.puck` | `is_prime`, `next_prime`, `nth`, `factor` | Deterministic 64-bit primality test, prime lookup/generation, factorization. |
 
@@ -20,7 +20,7 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 | `angles.puck` | `pi`, `pi_bits`, `sin`, `cos`, `sincos`, `sincos_half`, `of` | Turns in `unit64` (exact quarter turns, < 2 steps error) with `float32` shader overloads. |
 | `headings.puck` | `about`, `inverse`, `join`, `turn`, `between` | 2D unit directions as `(cos, sin)`. |
 | `rotations.puck` | `about`, `inverse`, `join`, `turn`, `between` | 3D right-handed `unit64x4` quaternions (with `float32` shader overloads). Keep inputs unit length (`Vectors.unit`). |
-| `places.puck` | `Place`, `point_out`, `point_in`, `way_out`, `way_in`, `join`, `inverse` | 3D rigid local coordinate frames (translation + quaternion). |
+| `transforms.puck` | `Place`, `point_out`, `point_in`, `way_out`, `way_in`, `join`, `inverse` | 3D rigid local coordinate frames (translation + quaternion). |
 
 ### Geometry, collision, and spatial keys
 
@@ -29,12 +29,12 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 | `boxes.puck` | `Box`, `Span`, `around`, `is_empty`, `overlap`, `cut`, `holds`, `holds_box`, `joined`, `grown`, `crossed`, `crossed3`, `nearest` | 2D/3D axis-aligned boxes (`Box(2)`, `Box(3)`), segment-box clip, nearest point. |
 | `segments.puck` | `Near`, `nearest_box`, `nearest`, `nearest_cylinder`, `inside_box` | Exact closest points of a segment and a box, a cylinder or a segment, rounded once per lane; a segment's way out of a box by six axes. |
 | `cylinders.puck` | `nearest`, `inside`, `onto` | Exact closest point and way out of an upright cylinder; `onto` carries a point onto a circle, rounded once. |
-| `sweeps.puck` | `Solid`, `Swept`, `Stop`, `sweep` | A capsule or sphere swept against a box, cylinder or capsule by conservative advancement, `Boxes.crossed3` first. |
-| `crowds.puck` | `Ball`, `Grid`, `Pair`, `Found`, `build`, `pairs`, `query` | A sorted-sweep broad phase over bounding balls: pairs under a budget and a box's balls, built again from the last order. |
+| `sweeps.puck` | `Solid`, `Swept`, `Stop`, `sweep` | A capsule or sphere swept against a box, cylinder or capsule by conservative advancement, `Boxes.clip_segment3` first. |
+| `broadphase.puck` | `Ball`, `Grid`, `Pair`, `Found`, `build`, `pairs`, `query` | A sorted-sweep broad phase over bounding balls: pairs under a budget and a box's balls, built again from the last order. |
 | `powers.puck` | `log2`, `exp2`, `power` | Base-2 logarithms of shares in steps of 2^-56, powers of two, and a share to a fractional power from 0 to 64. |
 | `supports.puck` | `support`, `Core` | The farthest point of a point, box, rod, cylinder or superellipsoid core along a way. |
 | `contacts.puck` | `gap`, `Solid`, `Gap` | GJK and EPA: the gap or depth of two placed, rounded convex solids, with exact steering predicates. |
-| `zorder.puck` | `key2`, `cell2`, `key3`, `cell3`, `before2`, `before3`, `level2`, `level3`, `next2`, `next3` | 2D/3D Morton keys, range stepping, and spatial cell order. |
+| `morton.puck` | `key2`, `cell2`, `key3`, `cell3`, `before2`, `before3`, `level2`, `level3`, `next2`, `next3` | 2D/3D Morton keys, range stepping, and spatial cell order. |
 
 ### Motion, ticks, randomness, and noise
 
@@ -69,25 +69,25 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 
 | Module | Exports | Use for |
 |---|---|---|
-| `pads.puck` | `Stick` | Standard gamepad seat record (`dir`, `buttons`). |
+| `gamepads.puck` | `Stick` | Standard gamepad seat record (`dir`, `buttons`). |
 | `identities.puck` | `Identity`, `Checkpoint`, `Recorded`, `world`, `is_world`, `family`, `before`, `begin_checkpoint`, `begin_recording`, `is_checkpoint`, `is_recording`, `is_recording_of` | World IDs, checkpoint headers, and recording headers (`experimental/vNext/spec/input.md`). |
 | `boots.puck` | `version`, `recording`, `following`, `Boot`, `Entry`, `Scheduled`, `entries`, `switches`, `switches_of`, `good`, `record`, `follow` | Boot record parsing and validation (`experimental/vNext/spec/abi.md` §1). |
-| `presents.puck` | `Region`, `Slot`, `half`, `room`, `before`, `halves`, `after`, `open`, `publish`, `hold`, `pin`, `unpin` | Triple-slot tick-to-frame handoff (`experimental/vNext/spec/layout.md` §10). |
+| `presentslots.puck` | `Region`, `Slot`, `half`, `room`, `before`, `halves`, `after`, `open`, `publish`, `hold`, `pin`, `unpin` | Triple-slot tick-to-frame handoff (`experimental/vNext/spec/layout.md` §10). |
 | `cpu.puck` | `Features`, `features`, `lacks` | `raw module`: cached `cpuid`/`xcr0` feature checks (`avx512` stays unset on this branch). |
 
 ## 2. Copy by language pattern
 
 | Pattern you need | Example to read |
 |---|---|
-| Generic numeric functions (`where T in integer`, `unsigned`, `signed`) | `experimental/vNext/src/std/wholes.puck` (`ceil_divide`, `floor_modulo`, `align_up`) |
+| Generic numeric functions (`where T in integer`, `unsigned`, `signed`) | `experimental/vNext/src/std/integers.puck` (`ceil_divide`, `floor_modulo`, `align_up`) |
 | Lane-generic struct and functions (`where N in 2..=3`) | `experimental/vNext/src/std/boxes.puck` (`Box`, `around`, `overlap`, `nearest`) |
 | Dual fixed-point + `float32` shader overloads | `experimental/vNext/src/std/vectors.puck` (`unit`), `experimental/vNext/src/std/rotations.puck` (`about`, `join`, `turn`) |
 | Compile-time lookup table (`[for k in 0..N { ... }]`) | `experimental/vNext/src/std/angles.puck` (`arc`, `slope`), `experimental/vNext/src/std/bits.puck` (`halves`, `thirds`) |
 | Exact `i128` solve with raw conversion (`raw`/`from_raw`) | `experimental/vNext/src/std/segments.puck` (`nearest_box`, `lane`) |
 | Strong `property` with symmetry + convexity checks | `experimental/vNext/src/std/segments.puck` (`nearest_box`), `experimental/vNext/src/std/boxes.puck` (`crossed`, `cut`) |
-| `property` checking the `none` branch via `else { return ... }` | `experimental/vNext/src/std/wholes.puck` (`align_up`, `lcm`), `experimental/vNext/src/std/vectors.puck` (`unit`) |
-| `workload` block with `Gallery model, not recorded` | `experimental/vNext/src/std/boxes.puck` (`is_empty`, `overlap`, `crossed3`), `experimental/vNext/src/std/wholes.puck` (`floor_modulo`) |
-| `workload` block matching recorded world lengths | `experimental/vNext/src/std/views.puck` (`copy`), `experimental/vNext/src/std/wholes.puck` (`align_down`) |
+| `property` checking the `none` branch via `else { return ... }` | `experimental/vNext/src/std/integers.puck` (`align_up`, `lcm`), `experimental/vNext/src/std/vectors.puck` (`unit`) |
+| `workload` block with `Gallery model, not recorded` | `experimental/vNext/src/std/boxes.puck` (`is_empty`, `overlap`, `crossed3`), `experimental/vNext/src/std/integers.puck` (`floor_modulo`) |
+| `workload` block matching recorded world lengths | `experimental/vNext/src/std/views.puck` (`copy`), `experimental/vNext/src/std/integers.puck` (`align_down`) |
 | `u64x4` SIMD loop on byte/integer views | `experimental/vNext/src/std/views.puck` (`long_copy`, `clear`), `experimental/vNext/src/std/sorts.puck` (`deciding`) |
 | `raw module` with `cell` cache and `cpuid`/`xcr0` | `experimental/vNext/src/std/cpu.puck` |
 | Minimal world (`state`, `tick`, `pass`, `example`, owner input) | `experimental/vNext/spec/author.md` (ferry & meadow), `experimental/vNext/worlds/shoal/shoal.puck`, `experimental/vNext/worlds/marks/marks.puck` |

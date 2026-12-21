@@ -51,7 +51,7 @@ public sealed unsafe class StubCode : IDisposable {
         return [c.Modules["Host"].Pir!, .. c.Modules.Values.Where(m => m.Name != "Host" && m.Name != "Stub" && m.Pir is not null).Select(m => m.Pir!)];
     }
 
-    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Saves.set_boot", "Pool.init", "Os.release", "Cpu.isa", "Cpu.hold_low", "Os.hear_faults"]);
+    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Saves.set_boot", "Pool.init", "Os.release", "Cpu.isa_level", "Cpu.force_baseline", "Os.hear_faults"]);
     readonly Native code;
     readonly nint directory;
     readonly bool hearsFaults;
@@ -60,14 +60,14 @@ public sealed unsafe class StubCode : IDisposable {
     public nint Table { get; }
 
     /// <summary>The instruction set whose images this stub maps (spec/abi.md §1).</summary>
-    public uint Isa => (uint)Call("Cpu.isa");
+    public uint Isa => (uint)Call("Cpu.isa_level");
 
     /// <param name="low">Whether to map the images for ISA 1 on any processor, as the launcher does with `--end low`.</param>
     /// <param name="hearsFaults">Whether to install the stub's handler for exceptions. Nothing removes a handler, so the code of this stub stays mapped.</param>
     public StubCode(string store, ulong codePool, nint watcher, bool low = false, bool hearsFaults = false) {
         this.hearsFaults = hearsFaults;
         code = (watcher == 0 ? Plain : Watched).Value();
-        if (low) Call("Cpu.hold_low");
+        if (low) Call("Cpu.force_baseline");
         if (watcher != 0) *(nint*)code.Cell("Os.watcher") = watcher;
         directory = Marshal.StringToHGlobalAnsi(store.Replace('\\', '/'));
         Table = (nint)Call("table", directory);

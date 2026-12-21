@@ -82,7 +82,7 @@ outputs come on steam-clock-zen4:
 Eleven others are level. way_in and way_out gain on the Deck and lose there; whether the order of their moves explains it is open.
 
 In the slower rows:
-- p_join's +5.3 at the return hint takes two functions: with Rotations.join alone from the new image it is 1.9 slower, with
+- p_join's +5.3 at the return hint takes two functions: with Rotations.compose alone from the new image it is 1.9 slower, with
   Rotations.hamilton alone 0.4, with both 5.6 (deck-clock, `design/clock/kword/given.py`). Neither spills more nor is longer.
 - gcd64's code is identical apart from a rip-relative offset, so its change is layout.
 - follow_eager0 does the same instructions in another register. Its two `cmp [slot],imm` now fold, but they sit before its loop: folding
@@ -107,10 +107,10 @@ In the slower rows:
 5. **A cmovbe/cmova probe.** On the Deck, two independent cmovbe take 2.09 cycles a group (about one a cycle), and a whole product
    beside them adds 0.4 to 0.8. Zen 2 may want its own entry for them.
 6. **Probes the price model asks of the Deck:**
-   - P2: Rotations.join then Rotations.turn back to back on independent inputs, as Places.join calls them. The model overlaps the two calls
+   - P2: Rotations.compose then Rotations.rotate_vector back to back on independent inputs, as Transforms.compose calls them. The model overlaps the two calls
      by about 13 cycles, the Deck by about 1. No buffer of the core explains it: with 112 or 160 in the reorder buffer, 60 to 140 renames
-     or queues 8 to 14 deep, Places.join comes to at most 156 of the Deck's 162, and what brings it there prices other functions dearer.
-   - P3, if P2 leaves Rotations.join short: its two halves, the Hamilton product and the normalization (rotations.puck lines 55 and 56).
+     or queues 8 to 14 deep, Transforms.compose comes to at most 156 of the Deck's 162, and what brings it there prices other functions dearer.
+   - P3, if P2 leaves Rotations.compose short: its two halves, the Hamilton product and the normalization (rotations.puck lines 55 and 56).
 7. **The calling convention on both ends, after the allocator.** Stage 1: i32x4 and i64x4 held whole, the u64x4 forcing rule and R013
    dropped, vzeroupper moved to the thunks, PUCKIFC 14. Then stage 2.
 

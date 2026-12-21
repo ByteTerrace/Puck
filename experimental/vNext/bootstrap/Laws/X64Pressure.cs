@@ -5,7 +5,7 @@ namespace Puck.Laws;
 
 // Tests register spilling under heavy pressure by narrowing allocatable registers (`Allocator.Narrow`) and
 // adding random register-only operand demands (`Emitter.Asked`). Verifies native results still match the
-// interpreter across loops and calls, including vector `ptest` reloads in `Bytes.blank` and `Views.blank`.
+// interpreter across loops and calls, including vector `ptest` reloads in `Bytes.is_zero` and `Views.is_zero`.
 public static class X64Pressure {
     static readonly Gpr[] Gprs = [Gpr.Rax, Gpr.Rcx, Gpr.Rdx, Gpr.Rbx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9, Gpr.R10, Gpr.R11, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15];
 
@@ -35,8 +35,8 @@ public static class X64Pressure {
                 Array.Clear(memory);
                 if (at >= 0) memory[at] = (byte)rng.Next(1, 256);
                 var want = at < 0 ? 1 : 0;
-                Assert.Equal(want, (int)bytes.Call("blank", (long)m, n), $"Bytes.blank of {n} bytes with byte {at} set");
-                Assert.Equal(want, (int)views.Call("blank", (long)m, n), $"Views.blank of {n} bytes with byte {at} set");
+                Assert.Equal(want, (int)bytes.Call("blank", (long)m, n), $"Bytes.is_zero of {n} bytes with byte {at} set");
+                Assert.Equal(want, (int)views.Call("blank", (long)m, n), $"Views.is_zero of {n} bytes with byte {at} set");
             }
         }
     }
@@ -90,6 +90,6 @@ public static class X64Pressure {
             Emitter.Asked.Value = null;
         }
         Assert.True(loaded > 0 && stored > 0 && again > 0, $"insufficient spilling: {loaded} reloads, {stored} stores in {functions} functions, {again} reallocated");
-        Console.WriteLine($"x86/pressure: {sets} sets of {programs} programs plus `Bytes.blank`/`Views.blank`, masks {string.Join(", ", shown)}; {loaded} reloads, {stored} stores in {functions} functions, {again} reallocated (seed {seed})");
+        Console.WriteLine($"x86/pressure: {sets} sets of {programs} programs plus `Bytes.is_zero`/`Views.is_zero`, masks {string.Join(", ", shown)}; {loaded} reloads, {stored} stores in {functions} functions, {again} reallocated (seed {seed})");
     }
 }

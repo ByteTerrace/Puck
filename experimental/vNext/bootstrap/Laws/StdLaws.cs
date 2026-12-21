@@ -17,8 +17,8 @@ public static class StdLaws {
         fn say(digest: [u8; 48]) {
           let w = stack(Texts.Writer)
           w.to = stack([u8; 97])
-          Texts.put_hex(w = &w, bytes = digest)
-          Texts.put(w = &w, text = "\n")
+          Texts.write_hex(w = &w, bytes = digest)
+          Texts.write(w = &w, text = "\n")
           let line = w.to[0..w.used] else { return }
           let _ = Os.out(text = line)
         }
@@ -44,7 +44,7 @@ public static class StdLaws {
             say(digest = out)
             return 0
           }
-          let h = stack(Sha384.Hash)
+          let h = stack(Sha384.Hasher)
           for n in 0..min(size, 4096) + 1 bound 4097 {
             Sha384.begin(h = &h)
             var done: u64 = 0

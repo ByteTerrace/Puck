@@ -4,7 +4,7 @@ namespace Puck.Laws;
 
 // Checks `puckc ask --code` disassembly formatting (`Listing`): every instruction in the node, `x86/forms`,
 // and `Families` prints by mnemonic, reference bytes match Intel SDM vol. 2, `Bits.spread2` targets Zen 2,
-// and `Zorder.key2` emits `pdep` only with `--upper` (Zen 4).
+// and `Morton.encode2` emits `pdep` only with `--upper` (Zen 4).
 public static class PrintLaws {
     static readonly (byte[] Bytes, string Text)[] Written = [
         ([0x33, 0xC0], "xor eax, eax"),
@@ -146,13 +146,13 @@ public static class PrintLaws {
             || !listed.Any(l => l.StartsWith("\nsrc/std/bits.puck:", StringComparison.Ordinal)) || listed.Any(l => System.Text.RegularExpressions.Regex.IsMatch(l, "^  [0-9a-f]{4}  \\("))) {
             wrong.Add($"puckc ask Bits.spread2 --code lists:\n{string.Join("\n", listed)}");
         }
-        // `--upper`: `Zorder.key2` emits `pdep` on Zen 4 and plain operations on Zen 2.
+        // `--upper`: `Morton.encode2` emits `pdep` on Zen 4 and plain operations on Zen 2.
         foreach (var upper in new[] { false, true }) {
             var key = new List<string>();
-            Compiler.CodeListing.Say(Paths.Root, "Zorder.key2", upper, key.Add);
+            Compiler.CodeListing.Say(Paths.Root, "Morton.encode2", upper, key.Add);
             var (end, deposits) = (upper ? "for the upper target (Zen 4" : "for the baseline target (Zen 2", key.Any(l => System.Text.RegularExpressions.Regex.IsMatch(l, "^  [0-9a-f]{4}  pdep ")));
             if (key.Count == 0 || !key[0].Contains(end, StringComparison.Ordinal) || deposits != upper) {
-                wrong.Add($"puckc ask Zorder.key2 --code{(upper ? " --upper" : "")} lists:\n{string.Join("\n", key)}");
+                wrong.Add($"puckc ask Morton.encode2 --code{(upper ? " --upper" : "")} lists:\n{string.Join("\n", key)}");
             }
         }
         Assert.True(wrong.Count == 0, $"{wrong.Count} wrong:\n{string.Join("\n", wrong.Take(12))}");

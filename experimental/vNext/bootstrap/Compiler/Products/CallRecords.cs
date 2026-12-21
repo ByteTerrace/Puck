@@ -271,7 +271,7 @@ public static class CallRecords {
     /// <summary>
     /// Integer view parameters of <paramref name="f"/> with each view's pointer parameter index and element type.
     /// </summary>
-    /// <remarks>Branches may inspect view contents (for example, <c>Sorts.by_key</c> picks insertion vs. radix sort based on sortedness and key bit span), which zeroed replay buffers would distort.</remarks>
+    /// <remarks>Branches may inspect view contents (for example, <c>Sorts.sort_by_key</c> picks insertion vs. radix sort based on sortedness and key bit span), which zeroed replay buffers would distort.</remarks>
     public static IReadOnlyList<(string Name, int Param, PType Element)> Contents(Function f, FunctionSymbol? source) {
         if (source is null) return [];
         var found = new List<(string, int, PType)>();

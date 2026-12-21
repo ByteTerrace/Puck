@@ -20,7 +20,7 @@ public static unsafe class EndLaws {
         module Forms
         import Bits
         import Boards
-        import Zorder
+        import Morton
 
         const lanes: [u64; 4] = [0x8000000000000001, 0x5555555555555555, 0xFFFF0000FFFF0000, 0]
 
@@ -33,7 +33,7 @@ public static unsafe class EndLaws {
         }
         export fn spread(a: u64, b: u64) -> u64 { return Bits.spread2(x = wrap(u32(a))) | (Bits.spread2(x = wrap(u32(b))) << 1) }
         export fn key(a: u64, b: u64) -> u64 {
-          return Zorder.key2(cell = (wrap(i32(wrap(u32(a)))), wrap(i32(wrap(u32(b))))))
+          return Morton.encode2(cell = (wrap(i32(wrap(u32(a)))), wrap(i32(wrap(u32(b))))))
         }
         export fn rook(a: u64, b: u64) -> u64 { return Boards.rook_attacks(square = wrap(u32(a)) % 64, occupied = b) }
         export fn shifted(a: u64, b: u64) -> u64 {

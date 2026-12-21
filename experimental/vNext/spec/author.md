@@ -22,8 +22,8 @@ Make a folder called `out/ferry`. Save this as plain UTF-8 text in
 
 ```puck
 module Ferry
-import Pads
-input helm: Pads.Stick
+import Gamepads
+input helm: Gamepads.Gamepad
 state {
   x: fixed64 in -0.75..=0.75 = 0
 }
@@ -84,7 +84,7 @@ The **state field** `x` holds the position, initially zero at midstream.
 Its **declared range** `-0.75..=0.75` includes both banks. Without the
 `=` in `..=`, the right bank would be out of reach.
 
-`import Pads` lets us use [`Pads.Stick`](../src/std/pads.puck).
+`import Gamepads` lets us use [`Gamepads.Gamepad`](../src/std/gamepads.puck).
 Its **member** `dir` holds the stick’s direction. Push halfway right
 and `helm.dir.x` is about 0.5. Multiply by `stride` to move about 0.0625.
 From 0.7 that would overshoot. `clamp` stops the ferry at 0.75 using
@@ -154,7 +154,7 @@ example {
 }
 ```
 
-In `ferry.puck`, add `input keys: Keys` below `input helm: Pads.Stick`.
+In `ferry.puck`, add `input keys: Keys` below `input helm: Gamepads.Gamepad`.
 This **owner input** names the module instance that owns the key and brings
 in `Keys` without an `import`. Inside `state`, add `driving: bool = false`
 and `trips: u32 = 0`.
@@ -194,7 +194,7 @@ example {
   let keys = stack(Keys.State)
   begin(own = &ferry, keys = &keys)
   ferry.crossing.running
-  tick(own = &ferry, helm = Pads.Stick(dir = (1, 0), buttons = 0))
+  tick(own = &ferry, helm = Gamepads.Gamepad(left_stick = (1, 0), buttons = 0))
   ferry.x == stride
 }
 ```
@@ -354,7 +354,7 @@ tick {
   clock = (clock + 1) % 30
   if clock != 0 { return }
   for i in 0..count {
-    if Chance.chance(draw = next_random(luck), p = 0.5) { grass[i] = clamp(grass[i] + 1) }
+Chance.bernoulli(chance(draw = next_random(luck), probability = 0.5) { grass[i] = clamp(grass[i] + 1) }
   }
 }
 
@@ -450,8 +450,7 @@ fn graze(rabbit: &Rabbit, grass: &[u8 in 0..=10; count], draw: u32) {
   if grass[rabbit.bed] >= 4 {
     grass[rabbit.bed] = eat(grass = grass[rabbit.bed], bite = 4)
     rabbit.meals = sat(rabbit.meals + 1)
-  }
-  rabbit.bed = Chance.below(draw = draw, n = count)
+  Chance.below(d = Chance.below(draw = draw, n = count)
 }
 
 begin {
@@ -463,7 +462,7 @@ begin {
 ```
 
 `&` lets `graze` change the caller’s rabbit and grass. `sat` stops `meals`
-at the largest `u32`, where `wrap` returns to zero. `Chance.below` returns
+at the largest `u32`, where `wrap` rChance.belowro. `Chance.below` returns
 a `u32` below 96, which fits `bed: u8`. `rabbits.add` returns `rabbits.Id?`
 (`none` when full).
 
@@ -473,8 +472,7 @@ Replace `tick` with:
 tick {
   clock = (clock + 1) % 30
   if clock == 0 {
-    for i in 0..count {
-      if Chance.chance(draw = next_random(luck), p = 0.5) { grass[i] = clamp(grass[i] + 1) }
+    for i in 0..Chance.bernoulli(if Chance.chance(draw = next_random(luck), probability = 0.5) { grass[i] = clamp(grass[i] + 1) }
     }
   }
   for (id, rabbit) in &rabbits {
@@ -486,10 +484,8 @@ tick {
   for rabbit in rabbits {
     if n < room {
       seen[n] = rabbit
-      n += 1
-    }
-  }
-  if let top = Lists.best(of = seen[0..n], that = (it) { it.meals > 0 }, before = (a, b) { a.meals > b.meals }) {
+      n += Lists.min_where(
+  if let top = Lists.best(items = seen[0..n], predicate = (it) { it.meals > 0 }, less = (a, b) { a.meals > b.meals }) {
     best_meals = top.meals
   }
 }
@@ -510,7 +506,7 @@ example {
 }
 ```
 
-To pick the best-fed rabbit, we hand two rules to
+To pick the best-feLists.min_wherewe hand two rules to
 [`Lists.best`](../src/std/lists.puck): `that` chooses which rabbits
 qualify, and `before` orders them. Their blocks exist at compile time, so
 they carry no runtime overhead. You could pick the nearest or oldest rabbit
