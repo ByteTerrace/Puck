@@ -37,7 +37,7 @@ public static class Rewrite {
             ShownLoad x => x with { Result = define(x.Result), Index = use(x.Index) },
             Lookup x => x with { Index = use(x.Index), Result = define(x.Result) },
             AddressOf x => x with { Result = define(x.Result) },
-            Stack x => x with { Result = define(x.Result) },
+            Stack x => x with { Used = x.Used is null ? null : use(x.Used), Result = define(x.Result) },
             Indexed x => x with { Address = use(x.Address), Count = use(x.Count), Result = define(x.Result) },
             Call x => x with { Args = Uses(x.Args), Results = Defines(x.Results) },
             CallPointer x => x with { Target = use(x.Target), Args = Uses(x.Args), Results = Defines(x.Results) },

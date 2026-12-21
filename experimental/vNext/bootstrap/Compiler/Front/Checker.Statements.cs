@@ -20,10 +20,10 @@ public sealed partial class Checker {
             f.Calls.Clear();
             f.OutsideCalls.Clear();
             reading.Add(f);
-            Aside(() => {
+            Aside(() => Body(f, "function", () => {
                 chosen = f.Chosen;
                 Code(f, b, Where.Function);
-            });
+            }));
             reading.Remove(f);
         }
     }
@@ -59,8 +59,10 @@ public sealed partial class Checker {
     FunctionSymbol Simulated(Syntax s, string name) {
         var f = new FunctionSymbol(name, s) { Effect = Effect.Sim };
         if (s.Child(SyntaxKind.Block) is { } b) {
-            Code(f, b, Where.Tick);
-            Drawn(f);
+            Body(f, name, () => {
+                Code(f, b, Where.Tick);
+                Drawn(f);
+            });
         }
         return f;
     }
@@ -80,7 +82,7 @@ public sealed partial class Checker {
             return;
         }
         if (s.Child(SyntaxKind.Block) is { } b) {
-            Code(f, b, Where.Function);
+            Body(f, "entry", () => Code(f, b, Where.Function));
         }
     }
 
@@ -472,8 +474,11 @@ public sealed partial class Checker {
     void Everies(Syntax s, GenericSymbol g, Syntax block) {
         var form = g.Forms[0];
         var choices = form.Choices.Where(k => g.Fit.Contains(k) && k.Kind != Kind.Float32).ToList();
-        var all = choices.Select(k => (Choice: k, By: Apart(new Diagnostics()), Version: (FunctionSymbol)null!)).ToList();
-        diagnostics.AddRange(Together(s, form, all, f => f.By.Sentences(s, g.NameOf(f.Choice), true, block, form.Of(f.Choice)), out var fit));
+        var fit = Fitting(s, g, choices, () => {
+            var all = choices.Select(k => (Choice: k, By: Apart(new Diagnostics()), Version: (FunctionSymbol)null!)).ToList();
+            diagnostics.AddRange(Together(s, form, all, f => f.By.Sentences(s, g.NameOf(f.Choice), true, block, form.Of(f.Choice)), out var held));
+            return held;
+        });
         everies[g.Name] = fit.ToDictionary(k => k, k => Sentences(s, g.NameOf(k), true, block, form.Of(k)));
     }
 
@@ -498,16 +503,18 @@ public sealed partial class Checker {
             module.Functions.Add(f);
         }
         f.Parameters.Add(new Variable("example.report", Ty.Ptr, VariableKind.Parameter, s.Span, f.Parameters.Count));
-        showing = true;
-        ticks = null;
-        Code(f, block, Where.Function);
-        if (ticks is { } count) {
-            f.Body = f.Body.Prepend(new Store(Whole(count), Constant(Ty.U64, 1))).ToArray();
+        Body(f, every ? "every" : "example", () => {
+            showing = true;
             ticks = null;
-        }
-        showing = false;
+            Code(f, block, Where.Function);
+            if (ticks is { } count) {
+                f.Body = f.Body.Prepend(new Store(Whole(count), Constant(Ty.U64, 1))).ToArray();
+                ticks = null;
+            }
+            showing = false;
+            f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 0))).ToArray();
+        });
         f.Result = Ty.U32;
-        f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 0))).ToArray();
         if (Beyond(f, []) is { } far) {
             Error("X002", far.At, new(far.In == f ? $"This operation cannot run in an example because {far.In.Beyond!.Value.Why}"
                     : $"Example cannot run {FunctionSymbol.Said(far.In.Name)} because {far.In.Beyond!.Value.Why}") {

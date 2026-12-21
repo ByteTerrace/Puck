@@ -132,7 +132,7 @@ Flocks.mean usual                             25.2                85.8  jumps 0.
 Flocks.planar                                 116.3               215.4
 Flocks.planar by the worlds                   133.8               215.4  354.53 a tick
 Flocks.planar usual                           133.8               214.2  jumps 0.00 1.00 0.00 0.00 0.00 0.00 1.00 0.49 0.00 0.26 0.00 0.50 0.00
-Flocks.step                                   0.0 + 160977.8 each  0.0 + 222250.4 each
+Flocks.step                                   0.0 + 2446660.5 each  0.0 + 3276975.6 each
 Headings.about for unit64                     14.3                14.3
 Headings.between for fixed64                  42.7                73.6
 Headings.inverse for unit64                   0.7                 0.7
@@ -143,16 +143,16 @@ Identities.begin_checkpoint                   3.4                 3.4
 Identities.begin_checkpoint by the worlds     3.4                 3.4  0.00 a tick
 Identities.begin_recording                    3.4                 3.4
 Identities.family                             19.8                19.8
-Identities.is_checkpoint                      1092.3 + 584.3 each  1092.3 + 584.3 each
+Identities.is_checkpoint                      836.6 + 593.0 each  836.6 + 593.0 each
 Identities.is_recording                       4.3                 4.3
-Identities.is_recording_of                    1092.3 + 584.3 each  1092.3 + 584.3 each
-Identities.is_world                           2115.8 + 1170.5 each  2115.8 + 1170.5 each
-Identities.world                              2108.3 + 1170.5 each  2108.3 + 1170.5 each
-Identities.world by the worlds                2358.6              2108.3 + 1170.5 each  0.00 a tick
+Identities.is_recording_of                    836.6 + 593.0 each  836.6 + 593.0 each
+Identities.is_world                           1784.6 + 1183.9 each  1784.6 + 1183.9 each
+Identities.world                              1777.2 + 1183.9 each  1777.2 + 1183.9 each
+Identities.world by the worlds                2391.5              1777.2 + 1183.9 each  0.00 a tick
 Neighborhoods.query                           0.0 + 373.6 each    0.0 + 389.1 each
 Neighborhoods.query usual                     1082.2              0.0 + 389.1 each  jumps 0.00 1.00 0.00 1.00 0.00 1.00 0.56 0.00 1.00 0.60 0.40 0.50 0.50 1.00 0.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.50 0.50 0.80 0.20 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.50 1.00 1.00 0.32 0.68 0.84 0.96 0.00 1.00 1.00 1.00 0.12 0.88 1.00 1.00 0.88 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00, none 0.00, turns 3.0 3.0 1.0 0.0 1.1 32.0 6.3
-Neighborhoods.rebuild                         4081.4 + 66.9 each  4170.5 + 89.2 each
-Neighborhoods.rebuild usual                   1299.2              4170.5 + 89.2 each  jumps 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.50 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.98 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.02 0.98 1.00 1.00 0.98 0.00 1.00 0.00, none 0.00, turns 64.0 64.0 64.0 64.0 2.0 63.0 64.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+Neighborhoods.rebuild                         92637.5 + 44.4 each  187484.9 + 44.4 each
+Neighborhoods.rebuild usual                   1300.9              187484.9 + 44.4 each  jumps 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.50 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.98 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.02 0.98 1.00 1.00 0.98 0.00 1.00 0.00, none 0.00, turns 64.0 64.0 64.0 64.0 2.0 63.0 64.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Noise.slope for fixed64                       22.2                22.2
 Noise.slope3 for fixed64                      53.7                53.7
 Noise.value for fixed64                       20.9                20.9
@@ -199,7 +199,7 @@ Rates.step2 by the worlds                     12.7                30.0  1.00 a t
 Rates.step3                                   20.3                44.1
 Rates.turn                                    7.7                 15.7
 Rotations.about                               70.5                107.0
-Rotations.between                             181.3               283.3
+Rotations.between                             182.4               279.0
 Rotations.inverse for unit64                  1.1                 1.1
 Rotations.inverse for unit64 by the worlds    1.1                 1.1  0.10 a tick
 Rotations.join                                23.3                23.3
@@ -218,23 +218,23 @@ Sha256.begin                                  2.9                 2.9
 Sha256.begin by the worlds                    2.9                 2.9  1.01 a tick
 Sha256.by_instruction                         4.4 + 36.9 each     4.4 + 36.9 each
 Sha256.by_instruction by the worlds           40.1                4.4 + 36.9 each  7.05 a tick
-Sha256.by_word                                23.3 + 194.0 each   23.3 + 194.0 each
-Sha256.compress                               90.6 + 193.8 each   90.6 + 193.8 each
-Sha256.finish                                 358.3 + 195.1 each  358.3 + 195.1 each
-Sha256.finish by the worlds                   415.1               358.3 + 195.1 each  1.01 a tick
-Sha256.hash                                   712.5 + 390.2 each  712.5 + 390.2 each
-Sha256.update                                 354.3 + 195.1 each  354.3 + 195.1 each
-Sha256.update by the worlds                   109.5               354.3 + 195.1 each  8.07 a tick
+Sha256.by_word                                20.6 + 194.6 each   20.6 + 194.6 each
+Sha256.compress                               80.2 + 195.0 each   80.2 + 195.0 each
+Sha256.finish                                 293.8 + 197.3 each  293.8 + 197.3 each
+Sha256.finish by the worlds                   423.9               293.8 + 197.3 each  1.01 a tick
+Sha256.hash                                   583.6 + 394.5 each  583.6 + 394.5 each
+Sha256.update                                 289.8 + 197.3 each  289.8 + 197.3 each
+Sha256.update by the worlds                   112.1               289.8 + 197.3 each  8.07 a tick
 Sha384.begin                                  2.9                 2.9
 Sha384.finish                                 297.0 + 302.0 each  297.0 + 302.0 each
 Sha384.hash                                   707.0 + 603.3 each  707.0 + 603.3 each
 Sha384.update                                 333.7 + 301.5 each  333.7 + 301.5 each
 Sorts.by_key                                  4127.2 + 44.6 each  4127.2 + 44.6 each
 Sorts.by_key by the worlds                    1066.9              4127.2 + 44.6 each  0.58 a tick
-Springs.follow for 1 lanes                    71.0                83.4
-Springs.follow for 2 lanes                    79.2                92.2
-Springs.follow for 2 lanes by the worlds      83.8                92.2  2.00 a tick, 16.6 with `speed`, `bounce`, `eager`, `hz` written in
-Springs.follow for 3 lanes                    88.7                103.3
+Springs.follow for 1 lanes                    69.9                81.7
+Springs.follow for 2 lanes                    77.7                90.3
+Springs.follow for 2 lanes by the worlds      82.3                90.3  2.00 a tick, 16.6 with `speed`, `bounce`, `eager`, `hz` written in
+Springs.follow for 3 lanes                    87.5                101.7
 Supports.support                              2336.9              2475.7
 Supports.support by the worlds                7.7                 2475.7  0.10 a tick
 Supports.support usual                        2057.9              2483.9  jumps 0.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 0.55 0.49 1.00 1.00 1.00 1.00 1.00 0.67 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.80 0.41 1.00 1.00 1.00 1.00 0.25 0.75 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 0.00 1.00 0.80 0.41 1.00 1.00 1.00 1.00 0.00 1.00 0.41, turns 57.0 56.0

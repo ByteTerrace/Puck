@@ -113,21 +113,31 @@ How one function's facts reach another's code, and what keys them:
 ### Pieces of a function
 
 A [session](../bootstrap/Compiler/Products/Session.cs) keeps [three pieces](../bootstrap/Compiler/Products/Pieces.cs) of each
-function between builds, each under a key over everything its pass reads. A module rebuilt after an edit takes every
-piece whose key is unchanged, so only the functions whose own text, callees or context changed are remade. The module
-is still checked whole, and its layout, linking and image stay whole-module work. Keys hold no source positions except
-lowering's.
+function between builds, each under a key over everything its pass reads. An edit therefore checks and makes again only
+the functions that it can reach. Passes and `migrate` are checked at every build of their module. Declarations, layout,
+linking and the image remain work on the whole module. No key holds a source position. A kept piece moves with its text.
 
 | Piece | Key |
 |---|---|
-| PIR as lowered | the function's tokens, place and sentence, its [relied record](#what-a-function-relies-on), and what the module declares around its functions: items that are no function, constant and table values, layouts, imported answers other than function sentences and bodies, numbers. A callee reaches it only through its sentence, so a body edit re-lowers that function alone and a sentence edit the functions that call it |
+| [checked body](../bootstrap/Compiler/Front/Checker.Kept.cs), with the PIR lowered from it | where the body stands, its text, and what each name written in it means in the module: a function's signature without its effect, a constant's value, a type with all it holds, or nothing. The answers that the check got from other modules are asked again. `begin` and `tick` add the state, the inputs and the random sources |
 | PIR after inlining | the module name and the function's own PIR. A kept piece is taken only if its decisions come out the same when replayed: each callee made has the same digest, and is called as often and stays emitted as before. The inliner then counts the calls it replaced as a fresh run would |
 | machine code | the target, the function's PIR after inlining, and of each name in it: an external's declaration, a table's element and values, a cell, or a function's inbound convention and effect. Kept code takes the statement marks of the new PIR |
 
-A session keeps at most 32,768 of each, then drops that kind. [`build/one-function`](../bootstrap/Laws/PiecesLaws.cs)
-edits one function at a time in one session. Every image must be byte for byte what a build from nothing makes. Each of
-three plants must fail it: inlining replayed without call counts, an emission key without table values, and a lowering
-key without the relied record and the module around the function.
+A body is a function, one version of a generic function, `begin`, `tick`, or an `example`, `every` or `usual` block. A
+declaration reaches a body only by its name, so an edit of a function's body checks that function alone, and an edit of
+its signature also checks each body that names it. Three rules keep every message true:
+
+- A body with a message is not kept, so each message is found again at every build, at its present place.
+- A body that ran a function to work out a constant is not kept, because its result depends on that function's body.
+- Effects, recursion and what an example may run follow from the bodies of callees. They are worked out after all bodies.
+
+A module's checked bodies are dropped once its last 8 builds did not take them. A session keeps at most 32,768 of each
+other piece, then drops that kind.
+
+| Law | What it holds |
+|---|---|
+| [`build/one-function`](../bootstrap/Laws/PiecesLaws.cs) | After each of a row of edits in one session, every message, key and image is what a build from nothing gives. Three plants must each fail it: inlining replayed without call counts, an emission key without table values, and the key of a checked body without what its names mean |
+| [`front/one-declaration`](../bootstrap/Laws/PiecesLaws.cs) | With each body of std and the worlds touched, each declaration removed and each declared number raised in turn, the check says and makes what a check from nothing does |
 
 ## 2. The plan's bytes
 

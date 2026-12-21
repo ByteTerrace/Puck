@@ -5,6 +5,9 @@ module Rotations
 import Angles
 import Vectors
 
+// How far from 1 the squared length of a rotation may lie.
+const tolerance: unit64 = 0.000000000000001
+
 fn normalized(q: unit64x4) -> unit64x4 {
   let result = Vectors.unit(v = q) else { return (0, 0, 0, 1) }
   return result
@@ -56,9 +59,23 @@ export fn join(a: unit64x4, b: unit64x4) -> unit64x4 {
   return q * (1.5 - sum(q * q) * 0.5)
 }
 
+// Turning by both at once is turning by one and then the other.
+every(p: fixed64x3, s: unit64, q: fixed64x3, t: unit64, v: fixed64x3 in -1000..=1000) {
+  let a = about(axis = p, turns = s) else { return Vectors.magnitude(v = p) == 0 }
+  let b = about(axis = q, turns = t) else { return Vectors.magnitude(v = q) == 0 }
+  let c = join(a = a, b = b)
+  abs(sum(c * c) - 1) < tolerance
+  Vectors.distance(a = turn(q = c, v = v), b = turn(q = b, v = turn(q = a, v = v))) < 0.0001
+  // A rotation whose length is a little off comes out right.
+  let again = join(a = a * 0.999999, b = b)
+  abs(sum(again * again) - 1) < 0.000000001
+}
+
 example {
   let q = join(a = (1, 0, 0, 0), b = (0, 1, 0, 0))
   q.z == -1
+  // Neither is a rotation: their product leaves `unit64`.
+  all(join(a = (1.5, 0, 0, 0), b = (1.5, 0, 0, 0)) == (0, 0, 0, 1))
 }
 
 /// Composes shader rotations `a` then `b`, returning identity if the product's squared length is zero.
@@ -106,18 +123,18 @@ export fn turn(q: float32x4, v: float32x3) -> float32x3 {
   return v + 2 * Vectors.cross3(a = axis, b = Vectors.cross3(a = axis, b = v) + v * q.w)
 }
 
-// At a half turn any perpendicular axis works. Use the coordinate least aligned with u.
+// At a half turn any perpendicular axis works. Of x and y, the one less aligned with u makes at least 45 degrees with it.
 fn opposite(u: unit64x3) -> unit64x4 {
   let a = abs(u)
-  let basis: unit64x4 = if a.x <= min(a.y, a.z) then (1, 0, 0, 0) else if a.y <= a.z then (0, 1, 0, 0) else (0, 0, 1, 0)
-  let axis = hamilton(a = basis, b = (u, 0))
-  return normalized(q = (axis.x, axis.y, axis.z, 0))
+  // The cross product of u and x or y.
+  let axis: unit64x3 = if a.x <= a.y then (0, u.z, -u.y) else (-u.z, 0, u.x)
+  return normalized(q = (axis, 0))
 }
 
 // A cross product is cheaper than `hamilton` in shaders, matching `between`.
 fn opposite(u: float32x3) -> float32x4 {
   let a = abs(u)
-  let basis: float32x3 = if a.x <= min(a.y, a.z) then (1, 0, 0) else if a.y <= a.z then (0, 1, 0) else (0, 0, 1)
+  let basis: float32x3 = if a.x <= a.y then (1, 0, 0) else (0, 1, 0)
   let axis = Vectors.unit(v = Vectors.cross3(a = u, b = basis)) else { return (1, 0, 0, 0) }
   return (axis, 0)
 }
@@ -137,6 +154,19 @@ export fn between(a: fixed64x3, b: fixed64x3) -> unit64x4? {
   let c = sum((mid.x, mid.y, mid.z) * both) * 0.5
   let s = sqrt(max(1 - c * c, 0))
   return normalized(q = (axis.x * s, axis.y * s, axis.z * s, c))
+}
+
+// It takes the way of a to that of b by at most half a turn, about an axis at right angles to both, and a to its opposite by just that.
+every(a: fixed64x3, b: fixed64x3) {
+  let u = Vectors.unit(v = a) else { return Vectors.magnitude(v = a) == 0 }
+  let v = Vectors.unit(v = b) else { return Vectors.magnitude(v = b) == 0 }
+  let q = between(a = a, b = b) else { return false }
+  q.w >= 0 and abs(sum(q * q) - 1) < tolerance
+  Vectors.distance(a = turn(q = q, v = u * 1000), b = v * 1000) < 0.001
+  abs(sum((q.x, q.y, q.z) * u)) < 0.000001 and abs(sum((q.x, q.y, q.z) * v)) < 0.000001
+  let half = between(a = a, b = -a) else { return false }
+  half.w == 0
+  Vectors.distance(a = turn(q = half, v = u * 1000), b = u * -1000) < 0.001
 }
 
 example {

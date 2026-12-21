@@ -861,7 +861,7 @@ public sealed partial class Selector {
             }
             case Pir.Stack s:
                 made.Buffers.Add(Frame.Aligned(s.Bytes));
-                Add(new Operation(Code.Buffer, [], []) { Number = made.Buffers.Count - 1 });
+                Add(new Operation(Code.Buffer, [], s.Used is null ? [] : [One(s.Used)]) { Number = made.Buffers.Count - 1, Usual = s.Usual });
                 values[s.Result.Name] = [Operand.Buffer(made.Buffers.Count - 1)];
                 break;
             case Pir.Call c:

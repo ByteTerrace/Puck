@@ -55,7 +55,9 @@ public sealed partial class Checker {
                 Help = "Use only `next` or only `draw` on this source, or declare a second random source.",
             }, Stand(s.Span, "0"));
         }
-        drawnBy.TryAdd(source, (counted, s.Span));
+        if (drawnBy.TryAdd(source, (counted, s.Span))) {
+            Did(new KeptBody.Deed.Drew(source.Name, counted, s.Span));
+        }
         if (counted) {
             if (!counts.TryGetValue(source, out var count)) {
                 counts[source] = count = new Variable($"{source.Name}{FunctionSymbol.Made}count", Ty.U32, VariableKind.Local, source.Span) { Mutable = true };

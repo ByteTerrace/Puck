@@ -600,7 +600,7 @@ public sealed class Parser {
             case "address":
                 return new AddressOf(One(PType.Ptr), Take(T.Func, "a table, cell or CPU function, @name").Text[1..]);
             case "stack":
-                return new Stack(One(PType.Ptr), Int("a number of bytes"));
+                return new Stack(One(PType.Ptr), Int("a number of bytes"), Accept(",") ? Use() : null);
             case "index": {
                 var a = Use();
                 Expect(",");

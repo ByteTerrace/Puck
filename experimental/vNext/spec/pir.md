@@ -105,6 +105,7 @@ Module items appear after push blocks and before functions in this order:
 | `%q = index %p, %i, s` | memory effects | `%p + %i × s` modulo 2^64 (`s ≥ 1`) |
 | `%p = address @k` | `node`; a table's, memory effects | address of a table, cell or CPU function (inbound thunk when `inbound`) |
 | `%p = stack N` | memory effects | `N` zeroed bytes in the frame, 16-aligned, cleared on each execution |
+| `%p = stack N, %u` | memory effects | the same with only the first `%u` bytes cleared (`u64`, proved at most `N`), the rest never read |
 | `fault %p` | memory effects | terminates execution. `%p` points to the zero-terminated fault location, addressed by `ud1` on x86-64 |
 | `%n = convert u64, %p` / `%p = convert ptr, %n` | `node` | pointer-to-`u64` bit identity and back |
 | `%w = atomic.exchange u64, %p + off, %x`, `atomic.add`, `atomic.swap_if u64, %p + off, %e, %x` | `node` | atomic read-modify-write (§3.4) |

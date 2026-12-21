@@ -1,5 +1,6 @@
 using System.Numerics;
 using Puck.Formats;
+using Puck.Pir;
 
 namespace Puck.Compiler;
 
@@ -47,16 +48,47 @@ sealed partial class Flow {
     Dictionary<Seq<(Term Of, BigInteger Times)>, Range> sums = [];
 
     public bool KnowsSums => sums.Count > 0;
-    public Range? Sum(Seq<(Term Of, BigInteger Times)> names) => sums.TryGetValue(names, out var known) ? known : null;
-    public void Know(Seq<(Term Of, BigInteger Times)> names, Range r) => sums[names] = Sum(names) is { } known ? known.Meet(r) : r;
+    public Range? Sum(Seq<(Term Of, BigInteger Times)> names) {
+        Range? known = sums.TryGetValue(names, out var said) ? said : null;
+        if (names is not [var (x, times), var (y, same)] || x == y || times != same || !BigInteger.Abs(times).IsOne) return known;
+        // Of `x + z` at most 4 and `y <= z` follows `x + y` at most 4.
+        var both = known is { } own && times.Sign < 0 ? new Range(-own.High, -own.Low) : known ?? Range.Any;
+        foreach (var (of, range) in sums) {
+            if (of is not [var (a, one), var (b, two)] || !one.IsOne || !two.IsOne) continue;
+            foreach (var (shared, rest, other) in new[] { (a, b, y), (b, a, y), (a, b, x), (b, a, x) }) {
+                if (shared != (other == y ? x : y)) continue;
+                both = rest == other ? both.Meet(range) : Apart(other, rest) is { IsEmpty: false } apart
+                    ? both.Meet(new(range.Low + apart.Low, range.High + apart.High)) : both;
+            }
+        }
+        return both == Range.Any ? known : times.Sign > 0 ? both : new(-both.High, -both.Low);
+    }
+    public void Know(Seq<(Term Of, BigInteger Times)> names, Range r) => sums[names] = sums.TryGetValue(names, out var known) ? known.Meet(r) : r;
 
     static BigInteger SizeOf(Ty t) => Measure.Of(t.InMemory(), LayoutRule.State).Size;
 
     public Variable In(Spot s, Ty type) => places.TryGetValue(s, out var known) && known.Type == type ? known : places[s] = new Variable("place", type, VariableKind.Place, default);
 
     /// <summary>Invalidates tracked memory locations that may alias the write at <paramref name="at"/>, or all locations if the target is unknown.</summary>
-    public void Wrote(Spot? at = null, Ty? type = null) => End(p => at is not { } s || type is null || !(p.Root != s.Root && p.Root.Kind == VariableKind.State && s.Root.Kind == VariableKind.State
-        || p.Root == s.Root && p.Leaf == s.Leaf && p.By == s.By && (p.Past + SizeOf(places[p].Type) <= s.Past || s.Past + SizeOf(type) <= p.Past)));
+    public void Wrote(Spot? at = null, Ty? type = null) => End(p => at is not { } s || type is null || !Apart(p, SizeOf(places[p].Type), s, SizeOf(type)));
+
+    /// <summary>
+    /// Whether two spots share no byte: in different state fields, or behind one base where the ranges of the indices that they do not have in common
+    /// keep them apart, as those of <c>own.pending</c> and <c>own.tiles[i]</c>.
+    /// </summary>
+    bool Apart(Spot a, BigInteger size, Spot b, BigInteger other) {
+        if (a.Root != b.Root) return a.Root.Kind == VariableKind.State && b.Root.Kind == VariableKind.State;
+        if (a.Leaf != b.Leaf) return false;
+        var between = Range.Exactly(a.Past - b.Past);
+        foreach (var by in a.By.Concat(b.By.Select(x => (x.Of, Stride: -x.Stride))).GroupBy(x => x.Of, x => (BigInteger)x.Stride)) {
+            var stride = by.Aggregate(BigInteger.Add);
+            if (stride.IsZero) continue;
+            if (by.Key is not { Root: { } root, Leaf: >= 0 and var leaf, Lane: < 0 }) return false;
+            var index = ranges.TryGetValue((root, leaf), out var known) ? known : Unproved(root, leaf);
+            between = Range.Arith(Arith.Add, between, Range.Arith(Arith.Mul, index, Range.Exactly(stride)));
+        }
+        return (Plants.Has(Plants.WriteShort) ? between.Low : between.High) + size <= 0 || between.Low >= other;
+    }
 
     public void End(Func<Spot, bool> which) {
         foreach (var p in places.Keys.Where(which).ToList()) {

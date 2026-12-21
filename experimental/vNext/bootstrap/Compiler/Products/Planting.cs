@@ -216,15 +216,15 @@ static partial class Planting {
     /// <summary>The name a function was written with: that of a version, or of an entry the compiler made of it, without what it added.</summary>
     static string Written(string name) => name.Split(FunctionSymbol.Made)[0];
 
-    /// <summary>Plants every mistake in <paramref name="module"/> and says what nobody notices. Returns how many those are.</summary>
-    public static int Say(IReadOnlyList<Source> sources, Source at, string? only, bool all, Action<string> log) {
+    /// <summary>Plants every mistake in the module of <paramref name="at"/> and says what nobody notices. Returns how many places those are, or null where no `every` and no `example` asks anything.</summary>
+    public static int? Say(IReadOnlyList<Source> sources, Source at, string? only, bool all, Action<string> log) {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         MachineTrials.Expect();
         var needed = Needed(sources, at);
         var first = new Session { Kept = 1 };
         var start = first.Check(needed);
         if (start.All.Count > 0 || new Trials().Try(start) is { Count: > 0 }) throw new IOException($"{at.Path} does not pass `puckc check`, so no mistake can be told from those it has");
-        if (start.Modules.Values.FirstOrDefault(m => m.Source! == at) is not { Examples: not null } product) throw new IOException($"{at.Path} has no `every` and no `example`");
+        if (start.Modules.Values.FirstOrDefault(m => m.Source! == at) is not { Examples: not null } product) return null;
         var home = new Made(start, product.Name);
         // By declaration and not by name: the float32 overload of a function has its name, and only shaders call it.
         var reached = home.Blocks.SelectMany(b => home.Linked(b.Name).Functions.Select(f => f.Name)).ToHashSet(StringComparer.Ordinal);

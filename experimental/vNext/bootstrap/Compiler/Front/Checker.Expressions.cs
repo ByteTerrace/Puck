@@ -478,6 +478,7 @@ public sealed partial class Checker {
     /// <summary>Interns a UTF-8 string literal in a content-addressed module table (empty strings yield null pointer).</summary>
     Expr Text(string text) {
         if (text.Length == 0) { return Constant(Ty.Ptr, 0); }
+        Did(new KeptBody.Deed.Interned(text));
         if (!strings.TryGetValue(text, out var name)) {
             var bytes = System.Text.Encoding.UTF8.GetBytes(text);
             name = $"{FunctionSymbol.Made}text{Digest.Of(bytes).ToString()[..16]}";
@@ -651,7 +652,8 @@ public sealed partial class Checker {
         var lanes = 0;
         foreach (var n in s.Nodes) {
             var lane = want is Ty.Plain { Limits: not null } ranged ? ranged.Lane : element;
-            var e = clamp ? ClampTo(s, n, lane) : Bind(n, lane);
+            // A lane is a place of the vector's type, and may be given several lanes at once.
+            var e = clamp ? ClampTo(s, n, lane) : TakesWhole(lane) && !(Own(n)?.Pir is { IsVector: true }) ? Fit(n, lane.Bare) : Bind(n, lane);
             if (e.Type.IsUnknown) {
                 return UnknownValue;
             }
@@ -709,7 +711,7 @@ public sealed partial class Checker {
         // Share signature so decimal inference knows whether `float32` is in scope, but use a fresh function object to isolate calls and effects.
         quiet.current.Result = current.Result;
         quiet.current.Parameters.AddRange(current.Parameters);
-        (quiet.module.Answers, quiet.answered) = (module.Answers, answered);
+        (quiet.module.Answers, quiet.answered, quiet.recorder) = (module.Answers, answered, recorder);
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }
         foreach (var (k, v) in beside) { quiet.beside[k] = v; }
         foreach (var (k, v) in types) { quiet.types[k] = v; }
@@ -2706,8 +2708,10 @@ public sealed partial class Checker {
         }
         if (Named(e) is { } p) {
             flow.Know(p, flow.Of(p).Meet(r));
-            // What is learned of a `let` that cannot change is learned of what it was made from, where that cannot have changed either.
-            if (p is { Leaf: 0, Lane: < 0, Count: 1 } && derived.TryGetValue(p.Root, out var made) && depth < MostDerived && Lasting(made)) {
+            // What is learned of a `let` that cannot change is learned of what it was made from, where that cannot have changed either or has not:
+            // a store to the number that it was read from ends what is known of the two.
+            if (p is { Leaf: 0, Lane: < 0, Count: 1 } && derived.TryGetValue(p.Root, out var made) && depth < MostDerived
+                && (Lasting(made) || TermOf(made) is { } from && flow.Apart(new(p.Root, 0), from) is { Low.IsZero: true, High.IsZero: true })) {
                 Refine(made, r, depth + 1);
             }
         } else if (Unled(e) is Operate { Op: Arith.Rem, Mode: Mode.Proved, A: var whole, B: var by0 } && Unled(by0) is Literal { Range.Low: { Sign: > 0 } per } && whole.Range.Low.Sign >= 0
@@ -2800,12 +2804,15 @@ public sealed partial class Checker {
         };
     }
 
+    /// <summary>Whether a place of this type takes a single whole number of any whole type that is proved to fit.</summary>
+    bool TakesWhole(Ty type) => type is Ty.Plain { IsWhole: true, Type.IsVector: false } && where is not (Where.Shader or Where.Constant) && !wrapping && !lanesLater;
+
     /// <summary>
     /// Binds a value for a place of type <paramref name="type"/>. A whole number is worked out exactly there, as in a comparison, and goes in if it is
     /// proved to fit, whatever whole types it is made from: neither the parts nor the order of a sum matter, only the result.
     /// </summary>
     Expr Fit(Syntax s, Ty type) {
-        if (type is not Ty.Plain { IsWhole: true, Type.IsVector: false } || where is Where.Shader or Where.Constant || wrapping || lanesLater) {
+        if (!TakesWhole(type)) {
             return Coerce(Attempt(s, type), type, s.Span);
         }
         // Of `a else b` each stands in the place itself: `b` is taken where `a` does not fit.
@@ -2829,7 +2836,12 @@ public sealed partial class Checker {
             if (failing is not null) return Coerce(Held(made, to.Bare), type, s.Span);
             if (made.Range.Within(Range.Of(to.Type))) return Coerce(In(made, to.Bare), type, s.Span);
             // What does not fit is told of the operation that first leaves the type.
-            if (said is { } before && diagnostics.All.Count == before) made = Bind(s, type);
+            if (said is { } before) {
+                // Operands of different types are told of as that only where no value could go in.
+                var quiet = Quiet();
+                quiet.Bind(s, type);
+                if (diagnostics.All.Count == before && quiet.diagnostics.All.All(d => d.Code != "T001")) made = Bind(s, type);
+            }
             if (Other(made)) {
                 var text = Text(s.Span);
                 return Bad("R001", s.Span, new($"Cannot prove that {Quoted(text, "this value")} fits `{to.Bare}`") {
