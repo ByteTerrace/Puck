@@ -478,16 +478,22 @@ public static class Program {
         Diagnostic[] Wrong() => [.. result.All.Count > 0 ? result.All : trials.Try(result), .. result.Remarks];
         int Told(Diagnostic[] wrong) {
             var exit = Report(wrong, json);
+            // The code of every module is made before the program is called good, not only what the tests run.
+            if (exit == 0 && result.All.Count == 0 && Cases.Unmade(result) is { Count: > 0 } unmade) {
+                foreach (var line in unmade) Console.Error.WriteLine(line);
+                return 1;
+            }
             if (!json && exit == 0) Console.WriteLine(trials.Passed(result) + Untested(sources, root));
             else if (!json && trials.Said() is { } said) Console.WriteLine(said);
             return exit;
         }
         if (!fix) {
             var wrong = Wrong();
-            if (wrong.Length == 0) {
+            var told = Told(wrong);
+            if (wrong.Length == 0 && told == 0) {
                 shelf.Keep("clean", all, () => []);
             }
-            return Told(wrong);
+            return told;
         }
         // Re-check until fixed point or round limit because one fix can expose another.
         for (var round = 0; round < 20 && result.Said.Count > 0; round++) {
