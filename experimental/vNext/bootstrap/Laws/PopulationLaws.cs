@@ -254,7 +254,7 @@ static class PopulationLaws {
         ("T011", "tick { cells = [] }"),
     ];
 
-    static Source Standard(string name, Func<string, string>? edit = null) {
+    internal static Source Standard(string name, Func<string, string>? edit = null) {
         var text = File.ReadAllText(Path.Combine(Paths.Root, "src", "std", $"{name}.puck")).Replace("\r\n", "\n");
         return new Source($"std/{name}.puck", edit?.Invoke(text) ?? text) { Standard = true };
     }

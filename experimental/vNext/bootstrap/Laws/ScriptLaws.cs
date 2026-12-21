@@ -469,6 +469,26 @@ static unsafe class ScriptLaws {
 
         """;
 
+    /// <summary>The same for the script of the second of two members of a population.</summary>
+    const string EditedMember = """
+        module M
+        struct Unit { n: u32 = 0 }
+        state { units: [Unit; ..=ROOM] }
+        script go(id: units.Id, u: &Unit, p: u32 in 0..=6) {
+          u.n = p
+          BODY
+          u.n = 9
+        }
+        begin { units.add(Unit()) units.add(Unit()) }
+        tick { for (id, u) in &units { if id.place == 1 and u.n == 0 { u.go(p = 3) } } }
+        LAST
+        world w { rate 30 M() budget { cpu 1 MiB, gpu 1 MiB } }
+
+        """;
+
+    /// <summary>A program beside what a population takes from std.</summary>
+    static Source[] With(string path, string text) => [new Source(path, text), PopulationLaws.Standard("populations"), PopulationLaws.Standard("views")];
+
     /// <summary>
     /// Plays a script to a <c>wait</c>, changes its source and migrates its state: it goes on at the same <c>wait</c> when that is still there, whatever its time
     /// is now, and else it stops. A plan that is not an author's run is refused then, with an edit that stops the script itself.
@@ -488,21 +508,28 @@ static unsafe class ScriptLaws {
             ("let m: u32 = n\n  for i in 0..=m { wait 60 }", "let m: u32 = n\n  for i in 0..m { wait 60 }", null),
             ("let k: u32 = n\n  wait 60\n  n = k", "let k: u64 = n\n  wait 60\n  n = min(k, 9)", null),
         ];
-        foreach (var ((before0, after0, at), each) in edits.SelectMany(e => new[] { (e, false), (e, true) })) {
+        // Where the script lies: in the state, in a struct of an array, or in a member of a population with room for so many before and after.
+        (string Where, int Before, int After)[] homes = [("the state", 0, 0), ("a struct", 0, 0), ("a member", 2, 2), ("a member with more room", 2, 70), ("a member with less room", 70, 3)];
+        Parallel.ForEach(edits.SelectMany(e => homes.Select(h => (Edit: e, Home: h))), new() { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, one => {
+            var ((before0, after0, key), home) = one;
+            var (each, member) = (home.Where != "the state", home.Before > 0);
+            var at = each ? key?.Replace("until_n", "until_u_n") : key;
             string Mine(string body) => each ? System.Text.RegularExpressions.Regex.Replace(body, @"\bn\b", "u.n") : body;
-            var (from, to, program0) = (Mine(before0), Mine(after0), each ? EditedEach : Edited);
-            var which = $"from `{from.Replace("\n", ";")}` to `{to.Replace("\n", ";")}`{(each ? " in a struct" : "")}";
+            var (from, to, program0) = (Mine(before0), Mine(after0), member ? EditedMember.Replace("ROOM", $"{home.After}") : each ? EditedEach : Edited);
+            var which = $"from `{from.Replace("\n", ";")}` to `{to.Replace("\n", ";")}` in {home.Where}";
             Compiled Made(Session of, string body, string last = "") {
-                var made = of.Compile([new Source("edited.puck", program0.Replace("BODY", body).Replace("LAST", last))], true);
+                var made = of.Compile(With("edited.puck", program0.Replace("BODY", body).Replace("LAST", last)), true);
                 Assert.True(made.Succeeded, $"{which}: {string.Join('\n', made.Diagnostics)}");
                 return made;
             }
             var author = new Session { Cuts = true };
+            if (member) program0 = EditedMember.Replace("ROOM", $"{home.Before}");
             var first = Made(author, from);
+            if (member) program0 = EditedMember.Replace("ROOM", $"{home.After}");
             var old = first.Worlds.Single();
             author.Accept(old);
             const ulong Played = 20;
-            var arena = CallRecords.Play(first.Modules, old, Philox.ExampleWorld, Played, (_, m, roots, memory) => new Interpreter(Bodies.Linked(m.Pir!, roots, _ => null), memory) { MemoryBase = CallRecords.Begins });
+            var arena = CallRecords.Play(first.Modules, old, Philox.ExampleWorld, Played, (_, m, roots, memory) => new Interpreter(Bodies.Linked(m.Pir!, roots, n => first.Modules.GetValueOrDefault(n)?.Pir), memory) { MemoryBase = CallRecords.Begins });
             var made = Made(author, to);
             var now = made.Worlds.Single();
             (ulong Due, byte At, uint K) Stood(WorldProduct w, byte[] of) {
@@ -510,9 +537,11 @@ static unsafe class ScriptLaws {
                 if (w == old) state = first.Modules["M"].State;
                 var field = (int)block.Offset + state.Locate(each ? "units" : "go").Offset;
                 if (each) {
-                    var unit = (StructType)((ArrayType)state.Root.Fields[0].Type).Element;
+                    var unit = Unit(state.Root.Fields[0].Type);
                     var (size, align, places) = Measure.Struct(unit, LayoutRule.State);
                     field += Measure.Round(size, align) + places[1];
+                    // A bit and a count for each place, and the number of the population, stand before the members.
+                    if (state.Root.Fields[0].Type is PoolType { Capacity: var room }) field += Measure.Round((8 * ((room + 63) / 64)) + (4 * room) + 4, align);
                 }
                 return (BinaryPrimitives.ReadUInt64LittleEndian(of.AsSpan(field)), of[field + 8], BinaryPrimitives.ReadUInt32LittleEndian(of.AsSpan(field + 12)));
             }
@@ -520,12 +549,12 @@ static unsafe class ScriptLaws {
             Assert.True(before.At == 2, $"{which}: the script stands at its first wait");
             if (now.Plan.ArenaDigest == old.Plan.ArenaDigest) {
                 Assert.True(at is not null, $"{which}: the layout stands, and the script should stop");
-                continue;
+                return;
             }
             var program = now.Plan.MigrationFrom(old.Plan.ArenaDigest)!;
             var after = Stood(now, Arena.Migrate(program, arena, now.Plan, d => old.Layouts.TryGetValue(d, out var l) ? l : now.Layouts[d], Played));
             var root = made.Modules["M"].State.Root;
-            var places = (EnumType)((StructType)(each ? (StructType)((ArrayType)root.Fields[0].Type).Element : root).Fields.Single(f => f.Key == "go").Type).Fields[1].Type;
+            var places = (EnumType)((StructType)(each ? Unit(root.Fields[0].Type) : root).Fields.Single(f => f.Key == "go").Type).Fields[1].Type;
             Assert.Equal(at ?? Scripts.Idle, places.Values[after.At].Key, $"{which}: where the script stands");
             Assert.Equal(at is null ? 0 : before.Due, after.Due, $"{which}: when it goes on");
             if (at == "ticks_1_of_1") Assert.Equal(before.K, after.K, $"{which}: the local that it keeps");
@@ -533,15 +562,16 @@ static unsafe class ScriptLaws {
             // A plan for players.
             var strict = new Session();
             strict.Accept(old);
-            var released = strict.Compile([new Source("edited.puck", program0.Replace("BODY", to).Replace("LAST", ""))], true);
+            var released = strict.Compile(With("edited.puck", program0.Replace("BODY", to).Replace("LAST", "")), true);
             Assert.Equal(at is not null, released.Succeeded, $"{which}: whether a release takes the edit\n{string.Join('\n', released.Diagnostics)}");
             if (at is null) {
                 Assert.True(released.Diagnostics is [{ Code: "LAY07" } only] && only.Problem.Contains("go`"), $"{which}: {string.Join('\n', released.Diagnostics)}");
-                var mended = strict.Compile([new Source("edited.puck", Diagnostics.Apply(released.Diagnostics[0].Source, released.Diagnostics))], true);
+                var mended = strict.Compile(With("edited.puck", Diagnostics.Apply(released.Diagnostics[0].Source, released.Diagnostics)), true);
                 Assert.True(mended.Succeeded, $"{which}: the edit that the message offers\n{Diagnostics.Apply(released.Diagnostics[0].Source, released.Diagnostics)}\n{string.Join('\n', mended.Diagnostics)}");
             }
-        }
-        Console.WriteLine($"front/scripts-edited: {2 * edits.Length} edits of a script that waits");
+        });
+        Console.WriteLine($"front/scripts-edited: {homes.Length * edits.Length} edits of a script that waits");
+        static StructType Unit(LType units) => (StructType)(units is PoolType pool ? pool.Element : ((ArrayType)units).Element);
     }
 
     /// <summary>

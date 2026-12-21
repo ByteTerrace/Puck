@@ -190,7 +190,7 @@ public sealed partial class Checker {
                 yield break;
             }
             // Two layouts of a script are alike to `Same`, which passes over a variant that is gone.
-            static bool Scripted(Ty t) => t is Ty.Record r && (ScriptSymbol.Is(r) || r.Members.Any(m => Scripted(m.Type))) || t is Ty.Array a && Scripted(a.Element);
+            static bool Scripted(Ty t) => t is Ty.Record r && (ScriptSymbol.Is(r) || r.Members.Any(m => Scripted(m.Type))) || t is Ty.Array a && Scripted(a.Element) || t is Ty.Population p && Scripted(p.Element);
             var stops = Scripted(to) && to.ToLayout() != from.ToLayout();
             if (Same(from, to) && !stops && (!all || !to.InPlace)) {
                 if (all) yield return $"{target} = {read}";
@@ -211,6 +211,12 @@ public sealed partial class Checker {
                     arms.Add($"{v.Name}{(carried.Contains("was", StringComparison.Ordinal) ? "(was)" : "")} {{ {target} = .{heir.Name}{carried} }}");
                 }
                 yield return $"match {read} {{ {string.Join(' ', arms)} }}";
+                yield break;
+            }
+            if (to is Ty.Population of && from is Ty.Population was0 && stops) {
+                // Each member that lived is there already, and only what the script holds is gone.
+                var lines = InPlace(of.Element, was0.Element, "one", "was", depth + 1).ToList();
+                yield return lines.Exists(l => l.Contains("was", StringComparison.Ordinal)) ? $"for (id, was) in {read} {{ if let one = &{target}[id] {{ {string.Join(' ', lines)} }} }}" : $"for (id, one) in &{target} {{ {string.Join(' ', lines)} }}";
                 yield break;
             }
             if (to is Ty.Population crowd) {
