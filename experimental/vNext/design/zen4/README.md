@@ -60,18 +60,18 @@ overlapped. A plant found it (an imul in the divider's place read 0.57, not 3); 
   The 256-bit multiply shows the cost: [wide.txt](wide.txt) holds 14 cycles a pass from one chain to eight, where the Deck falls from
   13.7 to 11.1.
 - **How far the model is.** The table above that compares the model with the machine predates these numbers.
-- **Zen 2 dispatches 5 a cycle, or 6.** On their probes' cases the model prices `Rotations.turn` and three of the `Places` functions 10%
-  to 12% over the Deck, which timed them at 23d3ca67b2 (branch deck-kword-spills, 899ecd2c94), and both joins under it. `vary` prices them
-  with one part of the core changed at a time (`dotnet run --project design/zen4/vary -c Release -- . [best.txt]`, 40 s):
+- **Zen 2 dispatches 5 a cycle, or 6.** On their probes' cases the model prices `Rotations.turn` and three of the `Places` functions 12%
+  to 13% over the Deck, which timed them at 23d3ca67b2, and both joins under it. The table is of the tree at ed66fe7c04; `vary` prices it,
+  one part of the core changed at a time (`dotnet run --project design/zen4/vary -c Release -- . [best.txt]`, 40 s):
 
   | Zen 2 | turn | point_out | point_in | inverse | `Rotations.join` | `Places.join` | all 81: mean, within 15% |
   |---|---:|---:|---:|---:|---:|---:|---:|
   | the Deck, cycles | 75.0 | 76.3 | 78.9 | 79.7 | 88.9 | 162 | |
-  | as it is | +10% | +12% | +11% | +11% | −6% | −4% | 10.87%, 62 |
-  | dispatches 6 | −1% | +1% | +1% | +1% | −11% | −12% | 10.11%, 64 |
-  | the high half takes no ALU | +6% | +8% | +8% | +8% | −15% | −10% | 10.66%, 63 |
-  | a constant takes no ALU | +10% | +9% | +9% | +9% | −10% | −7% | 10.89%, 63 |
-  | dispatches 6, products hold 2 | +24% | +25% | +24% | +24% | +7% | +12% | 11.89%, 60 |
+  | as it is | +12% | +13% | +13% | +13% | −7% | −7% | 10.77%, 64 |
+  | dispatches 6 | 0% | +3% | +2% | +2% | −9% | −12% | 9.95%, 64 |
+  | the high half takes no ALU | +9% | +8% | +8% | +8% | −14% | −10% | 10.25%, 66 |
+  | a constant takes no ALU | +11% | +11% | +11% | +11% | −10% | −6% | 10.74%, 64 |
+  | dispatches 6, products hold 2 | +23% | +25% | +22% | +22% | +7% | +10% | 11.49%, 59 |
 
   Six a cycle is the one change that brings the four home, and it takes the joins further off, so nothing is changed yet. The Deck's probe
   P1 decides `Core.Dispatch`: groups of independent adds and eliminated movs, 4 and 2, 4 and 1, 0 and 6, 3 and 3. At 5 a cycle a group of
