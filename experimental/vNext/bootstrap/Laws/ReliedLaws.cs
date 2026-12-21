@@ -3,9 +3,9 @@ using Puck.Compiler;
 namespace Puck.Laws;
 
 /// <summary>
-/// Edits one callee and requires the build key of every image whose functions relied on what changed to change, and no
-/// other (spec/plan.md §1, "What a function relies on"). Three plants must each make it fail, and none may reach a flow
-/// compiling beside it.
+/// Checks that editing a callee invalidates the build key of every dependent image and no other
+/// (spec/plan.md §1, "What a function relies on"), and that 3 injected faults each fail without
+/// leaking into a concurrent build.
 /// </summary>
 public static class ReliedLaws {
     const string Gives = """
@@ -51,7 +51,7 @@ public static class ReliedLaws {
             """),
     ];
 
-    /// <summary>The edits, and the modules whose keys must change with each, from the step before.</summary>
+    /// <summary>Edits and the modules whose build keys must change relative to the previous step.</summary>
     static readonly (string What, string Was, string Now, string[] Moved)[] Steps = [
         ("`small` says less of its result and keeps its bytes", "-> u32 in 0..20", "-> u32 in 0..30", ["Gives", "Leans"]),
         ("`small`'s every says less", "small(x = x) >= 5", "small(x = x) >= 4", []),
@@ -59,29 +59,29 @@ public static class ReliedLaws {
     ];
 
     public static void Kept() {
-        Assert.Equal(null, Run(), "the law as it is");
+        Assert.Equal(null, Run(), "baseline run");
         (string Plant, Action Set)[] plants = [
             ("the key forgets `small`'s sentence", () => Relied.Unkeyed = new HashSet<string> { "Gives.small" }),
             ("the key forgets `small`'s body", () => Relied.Unkeyed = new HashSet<string> { "Gives.small()" }),
             ("`lean`'s record forgets `small`'s sentence", () => Relied.Forgotten = new HashSet<string> { "Gives.small" }),
         ];
         foreach (var (plant, set) in plants) {
-            // A flow started before the plant compiles beside it and must not see it.
+            // A concurrent build started before fault injection must not observe the fault.
             using var go = new ManualResetEventSlim();
             var beside = Task.Run(() => { go.Wait(); return Run(); });
             set();
             try {
                 go.Set();
                 var why = Run();
-                Assert.True(why is not null, $"{plant}: the law passes");
-                Assert.Equal(null, beside.Result, $"{plant}: a flow beside the plant");
+                Assert.True(why is not null, $"{plant}: test passed unexpectedly");
+                Assert.Equal(null, beside.Result, $"{plant}: concurrent build observed injected fault");
                 Console.WriteLine($"  {plant}: {why!.ReplaceLineEndings(" ")}");
             } finally {
                 go.Set();
                 (Relied.Unkeyed, Relied.Forgotten) = (new HashSet<string>(), new HashSet<string>());
             }
         }
-        Console.WriteLine($"build/relied: {Steps.Length} edits move exactly the keys that relied on them; {plants.Length} plants each fail the law");
+        Console.WriteLine($"build/relied: {Steps.Length} edits invalidated only dependent keys; {plants.Length} injected faults caught");
     }
 
     /// <summary>What went wrong, or null.</summary>
@@ -113,7 +113,7 @@ public static class ReliedLaws {
 
     static string Once(string text, string was, string now) {
         var at = text.IndexOf(was, StringComparison.Ordinal);
-        Assert.True(at >= 0 && text.IndexOf(was, at + 1, StringComparison.Ordinal) < 0, $"`{was}` once in the callee");
+        Assert.True(at >= 0 && text.IndexOf(was, at + 1, StringComparison.Ordinal) < 0, $"`{was}` must appear exactly once in callee");
         return string.Concat(text.AsSpan(0, at), now, text.AsSpan(at + was.Length));
     }
 

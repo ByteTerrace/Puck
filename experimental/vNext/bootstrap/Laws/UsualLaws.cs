@@ -2,10 +2,10 @@ using Puck.Compiler;
 
 namespace Puck.Laws;
 
-// `usual` blocks (spec/lang.md, "Documentation"): each block is priced alone, from the cases it keeps, with the numbers written in its call compiled in
-// and its drawn values passed, and a loop's turns counted by the cases. Three faults are planted once each, and the law must notice every one.
+// Verifies `usual` block timing (spec/lang.md, "Documentation"): constant call arguments are inlined,
+// drawn parameters stay dynamic, and loop iterations follow sampled cases. Each of 3 injected faults must fail.
 public static class UsualLaws {
-    // `apart` divides by `to`, unless `to` is a number written in the call that the compiler turns into a mask. `near` has a question whose share the cases set, and a loop in one arm, so that it stays a jump.
+    // `apart` divides by `to` unless a constant `to` folds to a mask. `near` pairs a sampled branch condition with a loop so it stays a jump.
     const string Text = """
         module U
         import Sorts
@@ -77,16 +77,16 @@ public static class UsualLaws {
     static string Wrong() {
         var all = Priced();
         var (written, drawn, near) = (all["apart written"], all["apart drawn"], all["near"]);
-        // A drawn value is passed, so `apart drawn` divides. One range that leaves a single value does not make it written.
+        // Drawn parameters remain dynamic even for a single-value range, so `apart drawn` must still divide.
         if (drawn.Usual < 3 * written.Usual) return $"a drawn `to` was compiled in: {drawn.Usual} ps against {written.Usual} ps for the written one";
         if (near.Refused is { } why) return $"the block of `near` was refused: {why}";
         if (Math.Abs(near.Redraws - 0.4) > 0.05) return $"four draws in ten are returned from, and {near.Redraws:P0} were said";
-        // Lowering may ask the question twice, once the other way round: each answer holds in half.
+        // Lowering may invert and emit the branch condition twice; each branch must still hold in half of kept cases.
         if (near.Jumps.Count == 0 || near.Jumps.Any(holds => Math.Abs(holds - 0.5) > 0.05)) return $"the question of `near` holds in half of the cases kept, and {string.Join(", ", near.Jumps)} was said";
-        // The cases count the turns; the share of the loop's exit must not keep the walk inside it, or the divisions after it go unpriced.
+        // Loop exit probabilities must not trap the walk inside the loop and skip estimating the trailing divisions.
         var (one, sixteen) = (all["total one"], all["total sixteen"]);
         if (sixteen.Usual <= one.Usual) return $"sixteen turns of `total` cost {sixteen.Usual} ps, no more than {one.Usual} ps for one";
-        // Loops that the cases never reach do not turn to the limit of their views' length.
+        // Unreached loops must not be estimated using their view-length upper bound.
         if (all["sorted"].Usual > 100_000_000) return $"Sorts.by_key on 25 keys in order cost {all["sorted"].Usual} ps";
         return "";
     }
@@ -96,11 +96,11 @@ public static class UsualLaws {
         foreach (var plant in new[] { Plants.DrawnAsWritten, Plants.RedrawAsCase, Plants.Blended }) {
             Plants.Now = plant;
             try {
-                Assert.True(Wrong() != "", $"the law did not notice the planted fault: {plant}");
+                Assert.True(Wrong() != "", $"test did not catch injected fault: {plant}");
             } finally {
                 Plants.Now = null;
             }
         }
-        Console.WriteLine($"front/usual: 6 blocks priced alone, and the 3 planted faults noticed");
+        Console.WriteLine($"front/usual: 6 blocks estimated independently; 3 injected faults caught");
     }
 }

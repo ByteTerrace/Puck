@@ -8,16 +8,16 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// A lowering error can fool both PIR and native code. Compare both with Walker on 16 inputs per program
-// (spec/lang.md §4). Writer budgets 40 statement choices each for part and main, plus exits. Smaller shrinks
-// failures. The final variable and memory word hash steps and side effects, so different paths can collide.
-// Covers bounded loops and local calls, excluding view bounds exits and cross-module calls.
+// Compares both PIR and native code against `Walker` on 16 inputs per generated program (spec/lang.md §4)
+// to catch lowering bugs that could fool both backends. `Writer` budgets 40 statement choices per function
+// plus exits; `Smaller` shrinks failures. The final variable and memory word hash steps and side effects.
+// Covers bounded loops and local calls; excludes view-bounds exits and cross-module calls.
 public static class FlowLaws {
     abstract record Node;
-    // Updates n = wrap(n * 31 + k). Counter substitutes the innermost for index when available.
+    // Updates `n = wrap(n * 31 + k)`. `Counter` substitutes the innermost `for` index when available.
     sealed record Step(int K, bool Counter) : Node;
     sealed record If(Ask When, Node[] Then, Node[] Else) : Node;
-    // Visit From up to but excluding To (default n & 7 at entry). If the count exceeds Most, return n before iterating.
+    // Iterates `From` up to (excluding) `To` (default `n & 7` at entry). Returns `n` if count exceeds `Most`.
     sealed record For(int From, int? To, int Most, Node[] Body) : Node;
     sealed record While(Ask When, int Most, Node[] Body) : Node;
     sealed record Match(int[][] Arms, Node[][] Bodies, Node[]? Other) : Node;
@@ -25,7 +25,7 @@ public static class FlowLaws {
     sealed record Part : Node;
     // Add count(p, a) to n with wrap or XOR n with count(p, b). Only the selected call runs.
     sealed record Either(Ask When, int A, int B) : Node;
-    // `two[put(A) & 1] += put(B)`. Each call writes both elements, so a repeated call or a late read of the old value shows.
+    // `two[put(A) & 1] += put(B)`. Each call writes both elements so repeated calls or late reads are detected.
     sealed record Add(int A, int B) : Node;
 
     abstract record Ask;
@@ -194,7 +194,7 @@ public static class FlowLaws {
 
     public static void Flow() => Run(60, 1);
 
-    // Generates ASTs that are one statement smaller or replace a compound statement with one of its sub-blocks.
+    // Generates programs one statement smaller or replaces a compound statement with one of its sub-blocks.
     static IEnumerable<Node[]> Smaller(Node[] list) {
         for (var at = 0; at < list.Length; at++) {
             Node[] With(params Node[] there) => [.. list[..at], .. there, .. list[(at + 1)..]];

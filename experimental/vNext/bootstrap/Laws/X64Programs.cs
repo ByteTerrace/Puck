@@ -832,7 +832,7 @@ public static class X64Programs {
                 Line($"store %{Def(t, $"div %{dividend}, %{divisor}")}, %self + 480");
                 Line($"store %{Def(t, $"rem %{dividend}, %{divisor}")}, %self + 488");
 
-                // A multiply by a power of two that loses bits can give less than the least product. Who takes it for proved folds the test.
+                // Wrapping multiply by a power of 2 can drop high bits and return less than `least << up`.
                 var u = Pick("u8", "u16", "u32", "u64");
                 var width = Int.Width(Kinds.Named(u)!.Value);
                 var up = rng.Next(1, width);
@@ -850,7 +850,7 @@ public static class X64Programs {
 
     public static unsafe void Programs() => Console.WriteLine($"x86/programs: {Differ(200, 7)} two-way pointer merges generated");
 
-    // Count generated Ways patterns, including the two-way pointer merge that exposed a displacement bug.
+    // Counts generated `Ways` patterns (two-way pointer merges).
     public static int Differ(int programs, int seed) {
         var crossings = 0;
         for (var p = 0; p < programs; p++) {

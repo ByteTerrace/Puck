@@ -6,21 +6,22 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 /// <summary>
-/// front/wide-integers: integer sums, differences and products compared past 128 bits (spec/lang.md §4, "Exact width"), each answer judged
-/// by BigInteger. A comparison's operands are exact through <c>+ - *</c> to Formula.MostBits (256) bits; past that the checker refuses (R001).
+/// Checks integer sums, differences, and products compared past 128 bits (spec/lang.md §4, "Exact width") against
+/// <see cref="BigInteger"/>. Comparison operands stay exact through <c>+ - *</c> up to <c>Formula.MostBits</c> (256) bits;
+/// wider expressions fail with <c>R001</c>.
 /// </summary>
 /// <remarks>
-/// Generator: one comparison a function, of two trees of <c>+ - *</c> over six parameters of one integer type (i32, i64 or u64, at full or narrow
-/// ranges) and small numbers, products of three or four parameters among them, and comparisons of a u128 with an i128. Native code on 24 inputs,
-/// many at the ends. A refusal must be R001; one in eight accepted must pass 128 bits or the law says it saw too few.
+/// Generates one comparison per function using two <c>+ - *</c> trees over 6 parameters (<c>i32</c>, <c>i64</c>, or <c>u64</c>)
+/// and small literals, plus <c>u128</c>/<c>i128</c> comparisons. Runs native code on 24 inputs biased toward endpoints.
+/// Every refusal must be <c>R001</c>, and at least 1/8 of accepted comparisons must exceed 128 bits.
 /// </remarks>
 static class WideLaws {
     const int Functions = 40, Runs = 24;
 
-    /// <summary>An expression, its value, its bounds by intervals from the parameters' ends, and the most bits any part of it needs.</summary>
+    /// <summary>An expression, its value, interval bounds from parameter endpoints, and peak bit width across subexpressions.</summary>
     sealed record Tree(string Text, Func<BigInteger[], BigInteger> Value, BigInteger Low, BigInteger High, int Bits);
 
-    /// <summary>Bits with a sign, as the checker counts them (Formula.Width).</summary>
+    /// <summary>Signed bit width matching <c>Formula.Width</c>.</summary>
     static int Width(BigInteger low, BigInteger high) => (int)Math.Max(low.GetBitLength(), high.GetBitLength()) + 1;
 
     static Tree Of(string text, Func<BigInteger[], BigInteger> value, BigInteger[] ends, Tree x, Tree y) {
@@ -30,15 +31,14 @@ static class WideLaws {
 
     public static void Check() => Check(Random.Shared.Next(1_000_000), 1);
 
-    /// <summary>Fixed cases: a factor that becomes the formula's unit (seed 230959 of front/formulas, which lowering met at 257 bits).</summary>
+    /// <summary>Regression cases where a factor becomes the formula's unit and triggers 257-bit overflow.</summary>
     static readonly (string Text, bool Accepted)[] Fixed = [
         ("fn f(s: i128) -> bool { return s >= (s * (s * 2)) }", false),
         ("fn f(s: i128) -> bool { return s >= s * s * 2 }", false),
         ("fn f(s: i128 in -85070591730234615865843651857942052864..=85070591730234615865843651857942052863) -> bool { return s >= (s * (s * 2)) }", true),
     ];
 
-    /// <summary>Fixed answers: a literal factor is the formula's unit, and its range in whole numbers decides whether a value is past 128
-    /// bits (seed 919691, where `67` times a product near 2^124 was taken as an i128 and wrapped).</summary>
+    /// <summary>Regression cases where a literal factor sets the formula's unit and its integer range crosses 128 bits.</summary>
     static readonly (string Body, Func<BigInteger[], bool> Holds)[] Answers = [
         ("((67 * ((c * e) * (b * d))) - (f * f)) > (d - 62)", x => 67 * (x[2] * x[4] * (x[1] * x[3])) - x[5] * x[5] > x[3] - 62),
         ("67 * ((c * e) * (b * d)) - 5 > 0", x => 67 * (x[2] * x[4] * (x[1] * x[3])) - 5 > 0),
@@ -48,7 +48,7 @@ static class WideLaws {
     static readonly long[][] Ends = [[2147483647, 2147483647, 2147483647, 2046790124, -2147483648, 256244188], [-2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648],
         [2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647], [1, 2147483647, -2147483648, 2147483647, 2147483647, 0], [1, 2, 3, 4, -5, 6], [0, 0, 0, 0, 0, 0]];
 
-    /// <summary>Whether every fixed answer is BigInteger's, the first wrong one otherwise.</summary>
+    /// <summary>Returns null if all fixed answers match <see cref="BigInteger"/>; otherwise returns the first mismatch.</summary>
     static string? Answered() {
         var text = "module A\n" + string.Concat(Answers.Select((f, i) => $"export fn f{i}(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) -> i32 {{ return if {f.Body} then 1 else 0 }}\n"));
         var made = new Session().Compile([new Source("answers.puck", text)], false);
@@ -64,15 +64,15 @@ static class WideLaws {
         return null;
     }
 
-    /// <summary>front/wide-plants: the fixed answers go wrong with each planted mistake, so the law is not blind to them.</summary>
+    /// <summary>Checks that a widened product range counted in steps of its unit causes a fixed-answer mismatch.</summary>
     public static void Planted() {
         Plants.Now = Plants.InSteps;
         try {
-            Assert.True(Answered() is not null, "with the range of a widened product taken in steps of its unit, every fixed answer is still right");
+            Assert.True(Answered() is not null, "a widened product range counted in steps of its unit must fail at least one fixed answer");
         } finally {
             Plants.Now = null;
         }
-        Console.WriteLine("front/wide-plants: the fixed answers go wrong with a widened product's range in steps of its unit");
+        Console.WriteLine("front/wide-plants: fixed answers catch a widened product range counted in steps of its unit");
     }
 
     sealed record Case(string Text, (BigInteger Low, BigInteger High)[] Ends, Func<BigInteger[], bool> Holds, int Bits);
@@ -133,11 +133,11 @@ static class WideLaws {
                 foreach (var d in made.All) {
                     var line = d.Source.Position(d.Span.Start).Line - 2;
                     Assert.True(line >= 0 && line < all.Length && d.Code == "R001", $"seed {seed}: expected only R001 past 256 bits:\n{d}\n{(line >= 0 && line < all.Length ? all[line] : "")}");
-                    // Bounds by intervals are never narrower than the checker's, so what they hold in 256 bits it must accept.
-                    Assert.True(cases[line].Bits > 256, $"seed {seed}: refused, though each part needs at most {cases[line].Bits} bits:\n{d}\n{all[line]}");
+                    // Interval bounds are never narrower than the checker's, so expressions fitting in 256 bits must pass.
+                    Assert.True(cases[line].Bits > 256, $"seed {seed}: refused even though each part fits in {cases[line].Bits} bits:\n{d}\n{all[line]}");
                     if (fit.Remove(line)) refused++;
                 }
-                Assert.True(made.All.Count > 0, $"seed {seed}: the module is refused with nothing said");
+                Assert.True(made.All.Count > 0, $"seed {seed}: module rejected with no diagnostics");
             }
             string[] roots = [.. fit.Order().Select(i => $"f{i}")];
             if (roots.Length == 0) continue;
@@ -154,7 +154,7 @@ static class WideLaws {
                 past += cases[i].Bits > 129 ? 1 : 0;
             }
         }
-        Assert.True(past * 8 >= accepted && past > 0, $"seed {seed}: {past} of {accepted} accepted comparisons reach past 128 bits: too few to judge");
+        Assert.True(past * 8 >= accepted && past > 0, $"seed {seed}: only {past} of {accepted} accepted comparisons exceed 128 bits; too few to verify");
         Console.WriteLine($"front/wide-integers: seed {seed}, {accepted} comparisons accepted ({past} past 128 bits), {values} answers matched BigInteger; {refused} refused past 256 bits (R001)");
     }
 }
