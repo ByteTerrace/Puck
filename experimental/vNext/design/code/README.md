@@ -10,9 +10,10 @@ puckc ask "Wholes.align_up'u64" --code     # a version of a function for several
 
 ## What is built
 
-- **The printer** (`bootstrap/Compiler/X64/Listing.cs`) prints from `Instruction.Read`, the decoder the price model already uses, through a
-  table of 330 forms. It was made by pairing each instruction of the node, the stub, the seven worlds and every x86/forms form with
-  llvm-objdump 23.1's text at the same offset. A form the table lacks prints as its bytes.
+- **The printer** (`bootstrap/Compiler/X64/Listing.cs`) prints from `Instruction.Read`, the decoder the price model already uses, through
+  its forms: each family the emitter picks among by a parameter (a condition, an operation of a group, a register, a width, a register or
+  memory), generated whole, and a table of the rest. They were made by pairing each instruction of the node, the stub, the seven worlds and
+  every x86/forms form with llvm-objdump 23.1's text at the same offset. A form neither has prints as its bytes.
 - **The verb** (`bootstrap/Compiler/Products/CodeListing.cs`), wired into `puckc ask` as `--code`:
   - The first line names the tier: today always the low end (Zen 2, the Steam Deck). It gives the board's own usual and longest prices
     (`Prices.Priced`).
