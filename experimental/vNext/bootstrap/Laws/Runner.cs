@@ -25,7 +25,7 @@ public static class Runner {
         new("x86/faults", X64Faults.Faults),
         new("x86/pure", PureLaws.Emission),
         new("x86/lengths", DecodeLaws.Lengths),
-        new("x86/printed", PrintLaws.Printed),
+        new("x86/printed", PrintLaws.Printed, Within: 180),  // drives the assembler through every family member: 18 to 48 s in landings (12-20)
         new("x86/model", ModelLaws.Model),
         new("x86/cores", CoreLaws.Rows),
         new("build/callee-edits", EditLaws.Callees, Within: 180),
