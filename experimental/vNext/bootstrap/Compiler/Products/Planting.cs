@@ -174,9 +174,9 @@ static partial class Planting {
             }
         }
 
-        /// <summary>The sentences right after <paramref name="f"/> that take what it takes, by the same names.</summary>
+        /// <summary>The sentences right after <paramref name="f"/> that take what it takes, by the same names. A number may be of a narrower range there.</summary>
         public Sentences Sentences(FunctionSymbol f) => new(this, f, [.. Blocks.Where(b => b.Name == f.Name + FunctionSymbol.Every
-            && f.Parameters.All(p => b.Parameters.Any(q => q.Name == p.Name && q.Type == p.Type)))]);
+            && f.Parameters.All(p => b.Parameters.Any(q => q.Name == p.Name && (q.Type == p.Type || (q.Type is Ty.Plain && q.Type.Pir == p.Type.Pir)))))]);
     }
 
     /// <summary>The sentences about one function that are drawn from the inputs it takes, and so can pass over some of them.</summary>
@@ -187,7 +187,8 @@ static partial class Planting {
         /// <summary>
         /// Whether an author has said of this input that nothing is promised for it: every sentence takes the function's arguments, and for these it
         /// ends without calling the function, as `n % 2 == 0 or wrap(n * inverse(n = n)) == 1` does for even numbers. A sentence that asks the function
-        /// of something else instead, such as `n | 1`, has not said so. Nor has anyone where no sentence takes the arguments.
+        /// of something else instead, such as `n | 1`, has not said so, nor one whose range leaves this input out: it may have been too slow to try.
+        /// Nor has anyone where no sentence takes the arguments.
         /// </summary>
         public bool PassOver(BigInteger[][] input) {
             if (all.Count == 0) return false;
@@ -201,9 +202,11 @@ static partial class Planting {
                     var drawn = block.Input(n);
                     var at = 0;
                     foreach (var p in s.Parameters.SkipLast(1)) {
-                        var count = Edges.Parts([p.Type], []).Count;
+                        var parts = Edges.Parts([p.Type], []);
+                        var count = parts.Count;
                         if (f.Parameters.FindIndex(q => q.Name == p.Name) is >= 0 and var place) {
                             Array.Copy(input, f.Parameters.Take(place).Sum(q => Edges.Parts([q.Type], []).Count), drawn, at, count);
+                            if (parts.Where((q, k) => q is Edges.Number { Domain: var d } && (drawn[at + k][0] < d.Low || drawn[at + k][0] > d.High)).Any()) return false;
                         }
                         at += count;
                     }
