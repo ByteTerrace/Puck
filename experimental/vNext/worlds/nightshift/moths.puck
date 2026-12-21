@@ -56,20 +56,9 @@ fn seek(glow: [[u8 in 0..=Light.power; width]; height], p: fixed64x3, roll: u32)
 fn steer(own: &State, glow: [[u8 in 0..=Light.power; width]; height], seed: u32) -> bool {
   let placed = stack([Neighborhoods.Placed; count])
   let cells = stack([Neighborhoods.Cell; count])
-  let keys = stack([u64; count])
-  let ids = stack([u32; count])
-  let room = stack([u64; count])
-  let slots = stack([u32; count])
-  let used = Neighborhoods.rebuild(
-    points = own.swarm[..],
-    width = sight,
-    placed = placed,
-    cells = cells,
-    keys = keys,
-    ids = ids,
-    room = room,
-    room_ids = slots,
-  ) else { return false }
+  let used = Neighborhoods.rebuild(points = own.swarm[..], width = sight, placed = placed, cells = cells) else {
+    return false
+  }
   let found = stack([Neighborhoods.Near; kept])
   let neighbors = stack([Flocks.Neighbor; kept])
   let next = stack([fixed64x3; count])

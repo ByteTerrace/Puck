@@ -890,7 +890,8 @@ public sealed partial class Lowering {
                 case SymbolAddress s:
                     return [Emit(v => new AddressOf(v, s.Symbol), "p", PType.Ptr)];
                 case Buffer b:
-                    return [Emit(v => new Pir.Stack(v, b.Bytes), "p", PType.Ptr)];
+                    var used = b.Used is null ? null : One(b.Used);
+                    return [Emit(v => new Pir.Stack(v, b.Bytes, used), "p", PType.Ptr)];
                 case Corner c: {
                     // shape.pir corner at vertex i: ((i - 1) * 0.5, i == 1 ? 0.5 : -0.5).
                     var i = One(c.At);

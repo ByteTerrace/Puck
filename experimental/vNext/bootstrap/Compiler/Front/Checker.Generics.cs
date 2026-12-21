@@ -544,6 +544,10 @@ public sealed partial class Checker {
             typed = true;
             if (left.Where(k => Takes(heads[k].Parameters[i], given)).ToList() is { Count: > 0 } fit) {
                 left = fit;
+            } else if (given is Ty.Plain { IsWhole: true, Type.IsVector: false } && heads.Values.Select(h => h.Parameters[i].Pir?.Kind).Distinct().Count() == 1
+                && left.Where(k => TakesWhole(heads[k].Parameters[i])).ToList() is { Count: > 0 } single) {
+                // A parameter of one type, of which only the lanes are open, is a typed place: a single number says that it is one lane.
+                left = single;
             } else {
                 wrong ??= (args[i].Value, given, i);
             }

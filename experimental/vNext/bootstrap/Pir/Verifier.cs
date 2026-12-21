@@ -500,6 +500,7 @@ public static class Verifier {
                     break;
                 case Stack s:
                     Is(s.Bytes >= 1, "requires a buffer of at least one byte");
+                    Is(s.Used is null || s.Used.Type == PType.Of(Kind.U64), "requires the number of bytes in use as a `u64`");
                     break;
                 case Indexed x:
                     Is(x.Address.Type == PType.Ptr && x.Count.Type is { IsInt: true, IsVector: false } && x.Stride >= 1, "requires a `ptr`, a scalar integer index and a positive byte stride");

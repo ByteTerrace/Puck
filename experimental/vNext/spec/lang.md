@@ -369,8 +369,8 @@ numbers and over lanes alike. Any other operator needs operands that fit their
 types. Shaders have no exact width.
 
 A place that says its type is a result, an argument, a member, the target of an
-assignment, a typed `let` or `var`, or an end of a loop whose counter says its
-type. A single integer of any integer type goes in if it is proved to fit, so
+assignment, a typed `let` or `var`, a lane of a typed vector, or an end of a
+loop whose counter says its type. A single integer of any integer type goes in if it is proved to fit, so
 only the result has to: with `heat: u8`, `heat = max(heat - 180, 0)` stands as
 written. What is not proved takes the `else` or is refused (`R001`), and never
 changes its value. A call's result has the type that it declares, and an
@@ -763,7 +763,11 @@ integers. A slice is read-only unless a writable view is requested,
 explicitly with `&v[..]` or by context. `&v[i]` refers to a struct element.
 Overlapping views observe writes in statement order.
 
-`stack([T; N])` gives a zeroed writable buffer up to 1 MiB. Use state
+`stack([T; N])` gives a zeroed writable buffer up to 1 MiB. Its length may be
+known only when the code runs, as in `stack([u64; length(items)])` after
+`if length(items) > 1024 { return false }`: the frame has room for the proved
+limit, and only the part in use is cleared. So a function makes its own
+scratch room and its caller need not know of it. Use state
 element types in simulation. `stack(Cursor)` gives a struct in place. Pass it on as `&cursor`.
 Raw `claim([T], p, n)` and its writable form check the byte count.
 The caller guarantees address, alignment, contents and lifetime.
@@ -795,7 +799,8 @@ Lanes of a vector still require proof, except inside `sum`.
   Stored optional values and calls returning them work likewise.
 - In a binding, assignment or return, `a else b` gives `b` where a check of
   `a` fails that a block would guard: `map[y][x - 1] else 0`,
-  `coins - price else 0`, `find(k = a) else find(k = b) else 0`. Each is
+  `coins - price else 0`, `find(k = a) else find(k = b) else 0`. In brackets
+  it stands wherever a value does, as in `half(v = (map[y][x] else 0))`. Each is
   worked out only if the one before it gave no value.
 
 ### Proofs and lifetimes
