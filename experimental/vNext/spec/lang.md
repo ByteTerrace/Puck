@@ -451,6 +451,10 @@ each over its range, and ignores conditions. `draw(sea, 4 * i)` beside
 is refused, since both take index 1, at `i = 1` and at `i = 0`. An index of
 another form is the author’s to keep apart.
 
+A block holds four words. Draws whose indices read as `4 * x + k` share the
+block of `x`, so `draw(sea, 4 * i + k)` for `k` in `0..4` costs one block, as
+do four `next(sea)` before any loop or branch. Other draws cost a block each.
+
 In `example` and `every` blocks the world is the example world. `begin`
 draws at tick 1, and the calls to `tick` draw at ticks 1, 2, 3 and so on.
 
