@@ -35,6 +35,12 @@ static class Standby {
     /// <summary>The name of the process for a checkout: all that an answer depends on beside the command line, the working directory and the files.</summary>
     internal static string Name(string home) => $"puckc-{Digest.Of(new ByteWriter().D(CompilerIdentity.Running).Str(home).Str(CallRecords.FolderOf(home)).ToArray()).ToString()[..32]}";
 
+    /// <summary>
+    /// The pipe of the process with that name. On Linux it is a socket, by default in the folder that `TMPDIR` names. The path of a socket has at most 107 bytes,
+    /// and two commands can have different folders there, so this one names its place itself.
+    /// </summary>
+    static string Pipe(string name) => OperatingSystem.IsWindows() ? name : $"/tmp/{name}";
+
     /// <summary>Whether a process stays for a checkout. It may not be ready yet, or at work.</summary>
     internal static bool Stands(string name) {
         if (!Mutex.TryOpenExisting(name, out var one)) return false;
@@ -48,7 +54,7 @@ static class Standby {
     public static int? Answer(string[] args, string directory, TextWriter output, TextWriter error) {
         if (!Takes(args) || Programs.Home(directory) is not { } home || Name(home) is var name && !Stands(name)) return null;
         try {
-            using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.CurrentUserOnly);
+            using var pipe = new NamedPipeClientStream(".", Pipe(name), PipeDirection.InOut, PipeOptions.CurrentUserOnly);
             pipe.Connect(0);
             var (to, from) = (new BinaryWriter(new BufferedStream(pipe)), new BinaryReader(pipe));
             to.Write(directory);
@@ -126,7 +132,7 @@ static class Standby {
         // The standard library is found once in a process, from the working directory.
         Environment.CurrentDirectory = directory;
         Ahead.Finish(paths, Shelf.Of(""), pieces);
-        using var pipe = new NamedPipeServerStream(Name(home), PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var pipe = new NamedPipeServerStream(Pipe(Name(home)), PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         while (true) {
             // A working directory in the checkout would keep Windows from deleting it.
             Environment.CurrentDirectory = AppContext.BaseDirectory;

@@ -206,6 +206,7 @@ const saved_first: u64 = 64          // Arena offset in the saves pool, after th
 // Healthy uptime (ns) required before calling ready when every boot world lacks a valid save (`spec/release.md` §4).
 const proof: u64 = 5000000000
 const never: u64 = 0xffffffffffffffff
+const most_late: u64 = 250000000   // Nanoseconds that a world may be behind before the worlds stop catching up.
 const nowhere: u64 = 0xffffffffffffffff
 
 // Pool offsets and addressing helpers.
@@ -1592,7 +1593,34 @@ fn paced(w: &World, g: &Generation, at: u64, t: u64) {
   w.origin = wrap(at - (t + 1) * 1000000000 / max(u64(g.rate), 1))
 }
 
-// Activates the worlds of this boot at one instant, once each has its first plan or has failed and `agree` let them. A
+// Returns true if w has its first plan and has not been activated yet.
+fn starts(w: &World) -> bool { return w.state == .preparing and w.candidate.state == .ready }
+
+// Returns the tick rate of the plan that w starts with.
+fn rate_of(w: &World) -> u64 in 1..=4294967295 { return max(w.generations[w.candidate.generation].rate, 1) }
+
+// Returns when the next tick of w is due, in nanoseconds after it has played that many seconds.
+fn past_seconds(w: &World, seconds: u64) -> u64 {
+  let rate = rate_of(w = &w)
+  return wrap(wrap(w.tick - wrap(seconds * rate)) * 1000000000) / rate
+}
+
+// Returns true if the saves of the worlds that start can be of one instant: the last tick of each came before the next
+// tick of every other one. Tick t + 1 of a world is due t / rate seconds after its beginning.
+fn saved_together(node: &State) -> bool {
+  for i in 0..worlds_most {
+    let a = &node.worlds[i]
+    if not starts(w = &a) or a.tick == 0 { continue }
+    for k in 0..worlds_most {
+      let b = &node.worlds[k]
+      if starts(w = &b) and u128(sat(a.tick - 1)) * rate_of(w = &b) >= u128(b.tick) * rate_of(w = &a) { return false }
+    }
+  }
+  return true
+}
+
+// Activates the worlds of this boot at one instant, once each has its first plan or has failed and `agree` let them.
+// Worlds that resume from saves of one instant are due as far apart as they were when they were saved. A
 // world that retries a busy file (`start_patience`) delays no other and joins later. Returns true while the first tick
 // must wait.
 fn starts_together(host: Host, node: &State, now: u64) -> bool {
@@ -1602,10 +1630,29 @@ fn starts_together(host: Host, node: &State, now: u64) -> bool {
     if w.state == .active and w.tick != w.resumed { ticked = true }
   }
   if node.agreed == 0 { return true }
+  let one_instant = saved_together(node = &node)
+  if not one_instant {
+    log(host = host, text = "the saves of the worlds are not of one instant; all worlds tick now")
+  }
+  var seconds = never      // Whole seconds that every world had played.
   for i in 0..worlds_most {
     let w = &node.worlds[i]
-    if w.state == .preparing and w.candidate.state == .ready {
-      activate(host = host, node = &node, w = &w, now = now)
+    if starts(w = &w) { seconds = min(seconds, w.tick / rate_of(w = &w)) }
+  }
+  var first = never        // When the next tick of any world is due, in nanoseconds after those seconds.
+  for i in 0..worlds_most {
+    let w = &node.worlds[i]
+    if starts(w = &w) { first = min(first, past_seconds(w = &w, seconds = seconds)) }
+  }
+  for i in 0..worlds_most {
+    let w = &node.worlds[i]
+    if not starts(w = &w) { continue }
+    let apart = if one_instant then wrap(past_seconds(w = &w, seconds = seconds) - first) else 0
+    activate(host = host, node = &node, w = &w, now = now, at = wrap(now + apart))
+    if one_instant {
+      // Worlds that are due together get equal times only if each time is rounded from the same second.
+      w.began = wrap(now - first)
+      w.since = wrap(seconds * rate_of(w = &w))
     }
   }
   for i in 0..worlds_most {
@@ -1629,7 +1676,7 @@ fn next_instant(node: &State) -> u64 {
 
 // Runs the due ticks of all worlds in the order of their times, up to 8 instants per turn to prevent starvation. Seals
 // every input of an instant before any of its ticks, because ports read the other worlds' arenas (`spec/input.md` §5).
-// Re-anchors a world that is more than 250 ms behind. Returns the host timestamp (ns) of the next instant, or never.
+// Delays all worlds if one is more than `most_late` behind. Returns the host timestamp (ns) of the next instant, or never.
 fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
   if starts_together(host = host, node = &node, now = now) { return never }
   let ticks = counted()
@@ -1662,11 +1709,13 @@ fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
     }
   }
   if ticks != 0 { return 0 }
-  for i in 0..worlds_most {
-    let w = &node.worlds[i]
-    let next = next_due(node = &node, w = &w)
-    if next < now and wrap(now - next) > 250000000 {
-      paced(w = &w, g = &w.generations[w.current], at = now, t = w.tick)
+  let late = sat(now - next_instant(node = &node))
+  if late > most_late {
+    // All worlds are delayed by the same time, so that they stay as far apart as they are.
+    for i in 0..worlds_most {
+      let w = &node.worlds[i]
+      w.began = wrap(w.began + late)
+      w.origin = wrap(w.origin + late)
     }
   }
   return next_instant(node = &node)
@@ -1697,12 +1746,13 @@ fn waits(node: &State, w: &World) -> bool {
       and (w.tick == w.resumed or length(tape(w = &w, node = &node)) != 0)
 }
 
-// Activates a prepared first plan and schedules its first periodic save.
-fn activate(host: Host, node: &State, w: &World, now: u64) {
+// Activates a prepared first plan, whose first tick is due at host timestamp `at` (ns), and schedules its first periodic
+// save.
+fn activate(host: Host, node: &State, w: &World, now: u64, at: u64) {
   let first = w.candidate.generation
   w.current = first
   w.generations[first].state = .running
-  paced(w = &w, g = &w.generations[first], at = now, t = w.tick)
+  paced(w = &w, g = &w.generations[first], at = at, t = w.tick)
   let was = exchange(u64, address(w.shown), (w.generations[first].number << 2) | u64(first))
   w.save_at = sat(now + save_every)
   w.state = .active

@@ -310,6 +310,28 @@ public sealed record Checkpoint(Identity Of, uint Epoch, ulong Tick, Digest Chai
     }
 }
 
+/// <summary>When worlds of one node tick, counted in steps that every tick rate divides (<c>spec/input.md §4</c>).</summary>
+public static class Instants {
+    /// <summary>The steps of a second. A tick rate divides it (<c>PLN04</c>).</summary>
+    public const uint PerSecond = 50_400;
+
+    /// <summary>
+    /// Returns when the next tick of each world is due after a resume, or 0 for each if their saves are not of one instant: then all of them tick at once.
+    /// Tick <c>t + 1</c> of a world is due <c>t / rate</c> seconds after its beginning.
+    /// </summary>
+    public static UInt128[] Due(IReadOnlyList<(ulong Tick, uint Rate)> saved) {
+        static UInt128 Step(uint rate) => PerSecond / rate;
+        var together = saved.All(a => a.Tick == 0 || saved.All(b => (a.Tick - 1) * Step(a.Rate) < b.Tick * Step(b.Rate)));
+        return [.. saved.Select(s => together ? s.Tick * Step(s.Rate) : 0)];
+    }
+
+    /// <summary>Returns how many ticks each world plays, whose first is due at <paramref name="due"/>, until one of them has played <paramref name="ticks"/>.</summary>
+    public static ulong[] Played(IReadOnlyList<UInt128> due, IReadOnlyList<uint> rates, ulong ticks) {
+        var end = due.Zip(rates, (at, rate) => at + ((UInt128)(ticks - 1) * (PerSecond / rate))).Min();
+        return [.. due.Zip(rates, (at, rate) => at > end ? 0 : (ulong)((end - at) / (PerSecond / rate)) + 1)];
+    }
+}
+
 /// <summary>Prefixes an in-play snapshot with its world and tick so identical arenas at different ticks hash different inputs.</summary>
 public static class PlaySnapshot {
     static byte[] Tag => Hash.Tag("puck.save.v1");
