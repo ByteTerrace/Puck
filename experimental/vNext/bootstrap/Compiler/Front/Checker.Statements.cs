@@ -276,7 +276,11 @@ public sealed partial class Checker {
             }, Stand(said.TryGetValue(at, out var where) ? where : block.Span, "")));
         }
         if (ends) {
-            HeldPlaces.Check(f, (span, place, name) => Error("E014", span, name.Length == 0 ? new($"Call may alias payload reference from `{place.Text}` with a writable argument") {
+            HeldPlaces.Check(f, (span, place, name) => Error("E014", span, name.Length == 0 && place.Of is Ty.Population ? new($"`{place.Text.TrimStart('&')}` may be gone when the call runs: what else it is given may remove members") {
+                    Note = "The check does not know which member goes.",
+                    Help = "Work the other argument out first, with a `let`, and take the reference then.",
+                }
+                : name.Length == 0 ? new($"Call may alias payload reference from `{place.Text}` with a writable argument") {
                     Note = "The checker treats writes to the same enum or optional type as possible changes of variant.",
                     Places = place.Span.Length > 0 ? [(place.Span, "bound here")] : [],
                     Help = "Separate the operations so the call does not receive both references.",
@@ -1140,9 +1144,17 @@ public sealed partial class Checker {
             return Afresh(place, left, right) is (true, var made) ? made : Copied(place, left, right);
         }
         var spot = SpotOf(place.At);  // Capture spot before RHS evaluation can invalidate it.
+        var (member, since) = (place.Of is null ? null : sought, Moves);
         var value = Fit(right, place.Type);
         if (value.Type.IsUnknown || !Keeps(left, value)) {
             return null;
+        }
+        if (member is var (asked, population, of, id) && Changed(of, since)) {
+            // Working out the value may have removed the member, or given its place to another.
+            var (store, kept) = Keep(value);
+            ahead!.Add(store);
+            value = kept;
+            Fail(Lives(asked, population, of, id));
         }
         flow.Wrote(spot, place.Type);
         var held = spot is { } at && Counts(place.Type) && !GivesState(right) ? flow.In(at, place.Type) : null;

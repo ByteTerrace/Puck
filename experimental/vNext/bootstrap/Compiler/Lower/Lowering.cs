@@ -806,8 +806,8 @@ public sealed partial class Lowering {
                         if (o.Mode == Mode.Sat || t.IsFixed && o.Op is Arith.Add or Arith.Sub or Arith.Mul) {
                             (a, b) = (Proved(a, o.A, false), Proved(b, o.B, false));
                         }
-                        if (o.Op == Arith.Mul && t is { Kind: Kind.U64, Lanes: 4 }) {
-                            // Masks tell the backend both operands fit 32 bits per lane, so vpmuludq can bypass them.
+                        if (o.Op == Arith.Mul && t is { Kind: Kind.U64, Lanes: 4 } && o.A.Range.High <= uint.MaxValue && o.B.Range.High <= uint.MaxValue) {
+                            // Only proved half-width operands can use vpmuludq. Shader lanes may need all 64 bits.
                             Value Half(Value of) => Emit(v => new Binary(v, Arith.And, Mode.Proved, of, Constant(PType.Of(Kind.U64), uint.MaxValue)), "half", of.Type);
                             (a, b) = (Half(a), Half(b));
                         }

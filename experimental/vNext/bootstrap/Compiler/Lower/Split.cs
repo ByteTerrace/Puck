@@ -171,6 +171,8 @@ public sealed class Split {
             return null;
         }
         if (Counted(l) is not { } steps) return Not("it does not count its steps as `for` does");
+        // A loop with an index can end by a second condition on it, which is no step's leaving: then its limit is not the number of its steps.
+        if (steps.Counter < 0 && next.While is not null && !free.Leaves) return Not("it ends by another condition on its count than its limit");
         // The ranges after the step that left have added to the sums, and may have written.
         if (free.Leaves && free.Sums.Count > 0) return Not("a step can leave the loop, and the steps after it would have been added up");
         if (free.Leaves && !Unread(l, steps, free.Writes, here)) return Not("a step can leave the loop, and what the steps after it write can still be read. Write into a `stack` buffer, and copy that after the loop");

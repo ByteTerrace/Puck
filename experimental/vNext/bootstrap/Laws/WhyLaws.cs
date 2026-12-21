@@ -351,6 +351,95 @@ public static class WhyLaws {
         Includes(Ask(handed, "Purse.balance", 1), "Purse.balance = 5", "case.puck:3", "where taken <= bag", "taken = 7", "bag = 12");
     }
 
+    public static void Operands() {
+        var port = World("""
+            module Port
+            struct Bag { slots: u32x2 }
+            state { left: u32 = 0 gold: Bag = Bag(slots = (0, 0)) price: u32 = 6 }
+            fn trade(bag: Bag, price: u32) -> u32 where price <= bag.slots.y {
+              return bag.slots.y - price
+            }
+            tick {
+              gold = Bag(slots = (2, 17))
+              left = trade(bag = gold, price = price) else 0
+            }
+            world shop { rate 30 Port() budget { cpu 64 KiB, gpu 1 MiB } }
+            """);
+        var answer = Ask(port, "Port.left", 1);
+        Includes(answer, "Port.left = 11", "bag.slots.y = 17", "price = 6", "6 <= 17 was true");
+        Assert.True(!answer.Contains("proved at compile time", StringComparison.Ordinal), answer);
+    }
+
+    public static void Closed() {
+        var cards = World("""
+            module Market
+            struct Card { suit: u32 rank: u32 }
+            state { paid: u32 = 0 offer: Card = Card(suit = 0, rank = 0) }
+            fn trade(it: T, purse: u32, price: u32, take: fn(item: T) -> bool) -> u32 where T in any where price <= purse {
+              if take(item = it) { return purse - price }
+              return purse
+            }
+            tick {
+              offer = Card(suit = 2, rank = 9)
+              paid = trade(it = offer, purse = 17, price = 6, take = (item) { item.rank > 4 })
+            }
+            world shop { rate 30 Market() budget { cpu 64 KiB, gpu 1 MiB } }
+            """);
+        Includes(Ask(cards, "Market.paid", 1), "Market.paid = 11", "trade returned 11", "where price <= purse", "purse = 17", "price = 6");
+
+        var nested = World("""
+            module Market
+            struct Card { suit: u32 rank: u32 }
+            struct Offer { card: T price: u32 } where T in any
+            state { paid: u32 = 0 offer: Card = Card(suit = 0, rank = 0) }
+            fn trade(it: Offer(T), purse: u32) -> u32 where T in any where it.price <= purse {
+              return purse - it.price
+            }
+            tick {
+              offer = Card(suit = 2, rank = 9)
+              paid = trade(it = Offer(card = offer, price = 6), purse = 17)
+            }
+            world shop { rate 30 Market() budget { cpu 64 KiB, gpu 1 MiB } }
+            """);
+        Includes(Ask(nested, "Market.paid", 1), "Market.paid = 11", "trade returned 11", "where it.price <= purse", "it.price = 6", "purse = 17");
+    }
+
+    public static void Scripts() {
+        var lift = World("""
+            module Lift
+            state { age: u32 = 0 light: u32 = 0 floor: u32 = 0 }
+            script ride(to: u32) {
+              wait 2
+              light = 1
+              wait until age >= 5
+              floor = to
+            }
+            begin { ride(to = 7) }
+            tick { age = sat(age + 1) }
+            pass lamps: compute(2) {
+              kernel(n: element_index) -> u32 { max(shown(ride.left), u32(n)) }
+            }
+            world foyer { rate 30 Lift() budget { cpu 64 KiB, gpu 1 MiB } }
+            """);
+        Includes(Ask(lift, "Lift.floor", 5), "Lift.floor = 7", "wait until age >= 5", "since tick 3", "5 >= 5 was true", "tick 5");
+        Includes(Ask(lift, "Lift.light", 3), "wait 2", "since tick 1", "due at tick 3");
+
+        var pair = World("""
+            module Lifts
+            struct Car { floor: u32 = 0 }
+            state { cars: [Car; 2] }
+            script ride(car: &Car, to: u32) {
+              wait 0.5 seconds
+              car.floor = to
+              wait 2
+              car.floor = 0
+            }
+            begin { cars[1].ride(to = 7) }
+            world foyer { rate 30 Lifts() budget { cpu 64 KiB, gpu 1 MiB } }
+            """);
+        Includes(Ask(pair, "Lifts.cars[1].floor", 16), "Lifts.cars[1].floor = 7", "wait 0.5 seconds", "since tick 1", "due at tick 16");
+    }
+
     public static void Scalar() {
         var game = World("""
             module Door

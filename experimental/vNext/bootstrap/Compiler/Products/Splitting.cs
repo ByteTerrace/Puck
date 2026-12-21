@@ -12,6 +12,8 @@ namespace Puck.Compiler;
 public static class Splitting {
     /// <summary>The time in picoseconds that a loop takes on one core before several are worth waking, and that of one range.</summary>
     public const ulong Least = 40_000_000, Range = 5_000_000;
+    /// <summary>The most ranges of a loop. Claiming one takes a core some 100 ns, which this holds to a few microseconds however far the price is off, and 64 still leave eight for each of eight cores.</summary>
+    const long Ranges = 64;
     /// <summary>A loop that allows more steps than this has a limit that says nothing, such as the greatest length of a view.</summary>
     public const long Most = 1 << 20;
     /// <summary>
@@ -78,7 +80,7 @@ public static class Splitting {
         foreach (var (loop, steps, why) in tried.Loops) {
             var time = steps is null ? 0 : Time(cpu, steps, loop, stages, pieces);
             if (steps is not null && time < Least) continue;
-            if (steps is not null) grains[loop] = (int)Math.Max(1, (Range * (ulong)loop.Bound + time - 1) / time);
+            if (steps is not null) grains[loop] = (int)Math.Max((loop.Bound + Ranges - 1) / Ranges, (long)((Range * (ulong)loop.Bound + time - 1) / time));
             decisions.Add(new(free[loop].Function, loop, grains.GetValueOrDefault(loop), time, why, loop));
         }
         return (grains.Count == 0 ? m : Split.Run(m, (f, l) => grains.TryGetValue(l, out var grain) ? (free[l].Free, grain) : null).Made, decisions);

@@ -117,8 +117,10 @@ sealed class HeldPlaces {
     void Look(Expr e) {
         switch (e) {
             case Read { Place.Root: var v, At: var at } when ended?.Contains(v) == true:
-                if (told.Add(at ?? default)) {
-                    refuse(at ?? default, holds[v].First(), $"`{v.Name}`");
+                // A name that the compiler keeps something under stands nowhere in the source.
+                var held = holds[v].First();
+                if (told.Add(at ?? held.Span)) {
+                    refuse(at ?? held.Span, held, at is null ? "" : $"`{v.Name}`");
                 }
                 return;
             case Sequence q:

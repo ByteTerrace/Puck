@@ -28,9 +28,13 @@ public sealed partial class Checker {
                 locals[v.Name] = v;
                 flow.Assign(v);
             }
+            // A fact is read and never worked out, so its formulas stay whole where all others are cut apart (front/examples).
+            var apart = Scattered.Value;
+            Scattered.Value = false;
             foreach (var clause in all) {
                 Collect(Fit(clause.Nodes[0], Ty.Bool), clause.Nodes[0]);
             }
+            Scattered.Value = apart;
             // They are names here only: a state field called the same must be found again.
             locals.Clear();
             (where, current, flow) = outer;

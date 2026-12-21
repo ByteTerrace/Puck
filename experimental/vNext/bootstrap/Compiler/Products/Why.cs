@@ -268,7 +268,19 @@ internal static partial class Why {
         ulong startTick;
         readonly CallRecords.Playback play;
         readonly Dictionary<Interpreter, Module> linked = [];
-        readonly Dictionary<Function, Function?> origins = new(ReferenceEqualityComparer.Instance);
+        readonly Dictionary<Function, Origin> origins = new(ReferenceEqualityComparer.Instance);
+
+        // Closing T can turn one source leaf into a whole record. Closing behaviour then
+        // appends captures. Keep both the original numbering and the end of the real results.
+        void Track(Function version, Function? source, Seq<Shape> types) {
+            if (source is null) origins[version] = default;
+            else if (types.Count == 0) origins[version] = origins.GetValueOrDefault(source, new Origin(source));
+            else {
+                var widths = types.Select(t => t.Leaves.Count()).ToArray();
+                int[] Map(IEnumerable<PType> leaves) => [.. leaves.SelectMany((t, k) => Enumerable.Repeat(k, t.IsOpen ? widths[t.At] : 1))];
+                origins[version] = new(source.Name, version.Results.Count, Map(source.Params.Select(v => v.Type)), Map(source.Results));
+            }
+        }
         ulong now;
         Slice? slice;
         public byte[] Memory => play.Memory;
@@ -293,7 +305,7 @@ internal static partial class Why {
                 return body;
             }
             play = CallRecords.Wire(made.Modules, world, identity.World, (block, m, roots, memory) => {
-                var code = Bodies.Linked(Body(m), roots, n => made.Modules.TryGetValue(n, out var p) ? Body(p) : null, origin: origins.Add);
+                var code = Bodies.Linked(Body(m), roots, n => made.Modules.TryGetValue(n, out var p) ? Body(p) : null, origin: Track);
                 var interpreter = new Interpreter(code, memory) {
                     MemoryBase = CallRecords.Begins,
                     Reached = (i, address, size) => { if (i is Pir.Store) Written((int)address, size); },
