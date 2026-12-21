@@ -12,6 +12,7 @@ and what the language refused on the way stands below with its smallest form.
 | `camps.puck` | camps with queues, units and a map, put back in one line | structs open in a type, start values in place |
 | `rounds.puck` | a fight in rounds, started over whole by one of its own scripts | `state = State()`, scripts that stop themselves so, names that lead to nobody |
 | `four.puck` | four in a row against an opponent that looks four moves ahead | functions that call themselves, `property` against a plain search |
+| `moved.puck` | a write whose right side changes the index that it goes to | behaviour, facts about places |
 
 ## Refused, though right
 
