@@ -54,6 +54,16 @@ costs 6 cycles in the chain against 10 to 13 through the remainder, and nothing 
 Signed `x` tests `(x · c⁻¹ + q) mod 2^64 ≤ 2q` with `q = ⌊(2^63 − 1) / c⌋` (Warren, *Hacker's Delight*, §10-17; checked over the whole i64 range against Python's integers for c from 3 to 2^63 − 25). The selector already sees `rem` against a
 constant beside a comparison with zero, so this is a selector rule plus a law case in `x86/programs`.
 
+What the judges asked of it, now part of the rule:
+- **Edge divisors.** `|c| = 1` is always divisible, so the test is a constant. A power of two `2^k` tests the low k bits with an `and`,
+  which is cheaper still. A negative `c` tests `|c|`.
+- **A signed even divisor `2^k · o`.** The low k bits must be zero, and the signed test above applies to the odd part. A rotate is not
+  enough when `x` is negative.
+- **Widths.** Below 64 bits the test runs in 32-bit `imul` and `cmp`. At 128 bits the inverse is taken mod 2^128, and the low product
+  costs three multiplies. That is still below the quotient path, but measure it before it lands.
+- **A remainder used beyond the test.** Where the remainder's value is also read, it keeps today's path. The test only replaces a remainder
+  whose single use is the comparison with zero.
+
 ## 2. A divisor fixed at load
 
 These divide every tick by a value that does not change for the run:
@@ -63,7 +73,35 @@ These divide every tick by a value that does not change for the run:
   `% length(lookToyPiers)`. Its authors hoisted `2π · Hz / rateHz` by hand.
 
 When the value can be a module `input`, it already divides by multiplying. When it cannot, because it is a length of load-time data, a
-value worked out in `begin`, or an argument, there are three ways to go. I recommend the first; the third would be its lowering later.
+value worked out in `begin`, or an argument, there are three ways to go. The judges split between A and C. The lead asked that a
+measurement settle it, not a vote.
+
+**The measurement.** A loop of N divisions by one divisor, below 2^16 so that the quotients are long, timed three ways:
+[invariant.py](zen4/invariant.py) on the Deck's clock, checked against Python's integers, with a planted generator mistake caught. The
+three ways:
+- **P:** `div` in the loop, as today.
+- **C:** libdivide's branch-free generator at the loop's entry (`lzcnt`, one 128/64 `div`), then a multiply in the loop.
+- **A:** the reciprocal made before the call and loaded at entry.
+
+Cycles of one call on Zen 4 ([invariant-zen4.txt](zen4/invariant-zen4.txt)), chain and flood alike:
+
+| N | P (div) | C (made at entry) | A (loaded) |
+|---:|---:|---:|---:|
+| 1 | 7.97 | 12.15 | 3.35 |
+| 2 | 15.91 | 13.58 | 5.56 |
+| 4 | 31.80 | 21.41 | 10.23 |
+| 16 | 127.18 | 67.98 | 40.17 |
+| 64 | 508.61 | 179.98 | 166.72 |
+
+What it shows:
+- The multiply costs 2.6 to 2.8 cycles a division in the loop, against 8 for `div`. The Deck's `div` takes 44.
+- C pays about 9 to 13 cycles at the loop's entry, so it wins from the second division of each entry.
+- A wins at every N. It gains over C only that entry cost, which matters only where each entry divides once.
+
+**The verdict.** C and A cover different code, so both are wanted, in this order:
+- **C first:** a loop within a call. It is automatic, and it takes the gain wherever a loop divides twice or more.
+- **A next:** a divisor fixed across calls, where there is no loop to hoist from, such as `rates.share`'s `/ hz` once a tick.
+- **B** waits for A to have users.
 
 **A. A divisor value in std (recommended).**
 - `let per = Wholes.divisor(hz)` builds `Divisor { d: u64 in 1.., m: u64, shift: u8, add: bool }`. It uses the generator of
@@ -79,9 +117,9 @@ value worked out in `begin`, or an argument, there are three ways to go. I recom
 **B. The same as a built-in.** Writing `x / per` would read better, and the checker would know `per`'s range: nonzero, and the quotient's
 bounds from `d`'s. It is worth it if A reads badly in the gallery's code. It is a language change, so it waits until A has users.
 
-**C. The compiler hoists by itself.** A counted loop that divides by a name whose value does not change inside it could build the
-reciprocal before the loop, when the price model says the loop turns often enough. That needs no author action. It needs invariance
-facts (`Lower/Facts.cs` has bounds only) and a price threshold, and it would emit A's code.
+**C. The compiler hoists by itself.** A counted loop that divides by a name whose value does not change inside it builds the
+reciprocal before the loop, when the loop turns at least twice for each entry (measured above), or when the price model says so.
+That needs no author action. It needs invariance facts (`Lower/Facts.cs` has bounds only), and it emits A's code.
 
 Fixed point: a variable divisor rounds first, and the numerator stays exact to 192 bits ([arithmetic.md](../spec/arithmetic.md)). RNE
 needs the remainder, which is one `imul` and a compare more than the quotient. A's 2-by-1 form covers numerators up to 128 bits, and
@@ -101,10 +139,22 @@ The proposal: price from that bound, and keep the fixed width only where a range
 that the board prices low (`align_down`, `floor_divide`, `floor_modulo`, [zen4](zen4/README.md)). It changes prices, not code. The
 board law will move, and `spec/prices.txt` with it.
 
+What the judges asked, now part of it:
+- **The longest** takes the full quotient the ranges allow.
+- **The usual** takes the bound, capped by it.
+- **Where a `usual` block runs:** Usuals records the mean quotient bits of its cases, and the usual price takes those in place of the
+  fixed 5, 10 and 32.
+- **Narrower divisions:** 8- and 16-bit divisions and `isqrt`'s Newton step get widths of their own, not the 32-bit row's.
+- **The cores' fits:** 9 + bits / 8 for Zen 4 and 13.5 + bits / 2 for Zen 2 go in with this, both measured.
+
 ## Laws
 
-- **1:** cases in `x86/programs` for `x % c == 0` and `!= 0` at both signs and every width, against BigInteger. The plant is an inverse
-  off by one bit, which fails them.
+- **1:** cases in `x86/programs` for `x % c == 0` and `!= 0` at both signs and every width, against BigInteger.
+  - Divisors: ±1, powers of two, signed even ones, and the extremes of each width.
+  - Adversarial dividends: multiples of c and their neighbours, the minimum, and the maximum.
+  - The plant is an inverse off by one bit, which fails them.
+- **2C:** a loop with an invariant divisor gives `div`'s answers, at every divisor 1 to 2^16 and at the extremes. The plant is the
+  generator's dropped `+ 1`, which invariant.py's check already catches.
 - **2A:** a std law. `divide` and `modulo` must agree with `/` and `%` for every divisor 1 to 2^16, at powers of two and their
   neighbours, and at 2^64 − 1, over seeded random numerators, with the u128 form beside them. The plant is `m − 1`: in the probe's
   check, 19,878 of 200,000 quotients by 10 go wrong.
@@ -114,4 +164,5 @@ board law will move, and `spec/prices.txt` with it.
 
 - Zen 2's `Divide` stays (12, 2, 2) until proposal 3: the Deck's fit, 13.5 + bits / 2, goes in with it.
 - The 2-by-1 reciprocal (A's 128-bit form) is not measured.
-- B and C are sketched, not costed.
+- C is measured on Zen 4 only. The Deck runs invariant.py unchanged.
+- The 128-bit inverse test is not measured. B is sketched.
