@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using Puck.Executables;
 using Puck.Formats;
 using Puck.Pir;
@@ -96,16 +97,18 @@ public static class Linker {
         var platforms = new List<Signature>();
         var order = new List<string>();
         var waiting = new Queue<string>(roots);
+        // What the roots reach is made side by side, as no function needs another's code. A test that watches the emitter is told of one after the other.
+        var ahead = Emitter.Watch.Value is null ? stages.Run("emit", () => Ahead([.. Bodies.Reached(waiting, functions)], Make)) : [];
         while (waiting.TryDequeue(out var name)) {
             if (made.ContainsKey(name)) {
                 continue;
             }
-            var code = stages.Run("emit", () => Make(name));
+            var code = ahead.TryGetValue(name, out var one) ? one() : stages.Run("emit", () => Make(name));
             made.Add(name, code);
             order.Add(name);
             // Enqueue every function referenced by a direct call or address fixup.
-            foreach (var next in code.Fixups.Where(x => x.Target.Kind == SymbolKind.Function)) {
-                waiting.Enqueue(next.Target.Name);
+            foreach (var called in code.Fixups.Where(x => x.Target.Kind == SymbolKind.Function)) {
+                waiting.Enqueue(called.Target.Name);
             }
             // Platform slot signatures require both SysV and Win64 outbound thunks.
             foreach (var slot in code.Fixups.Where(x => x.Target.Kind == SymbolKind.Import && x.Target.Name.StartsWith("c ", StringComparison.Ordinal))) {
@@ -210,6 +213,21 @@ public static class Linker {
             }
             return stacks[name] = (frame + deepest, outside);
         }
+    }
+
+    /// <summary>Makes the code of each name on several threads. Asking for one that failed throws what it threw; one that nobody asks for fails silently.</summary>
+    static Dictionary<string, Func<FunctionCode>> Ahead(string[] names, Func<string, FunctionCode> make) {
+        var made = new Func<FunctionCode>[names.Length];
+        Parallel.For(0, names.Length, i => {
+            try {
+                var code = make(names[i]);
+                made[i] = () => code;
+            } catch (Exception e) {
+                var wrong = ExceptionDispatchInfo.Capture(e);
+                made[i] = () => { wrong.Throw(); return null!; };
+            }
+        });
+        return names.Zip(made).ToDictionary(StringComparer.Ordinal);
     }
 
     /// <summary>Returns the ABI signature for an exported function or inbound thunk.</summary>

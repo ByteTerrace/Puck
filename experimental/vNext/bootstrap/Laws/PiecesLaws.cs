@@ -34,6 +34,19 @@ public static class PiecesLaws {
         /// A number the checker may work out where it is called.
         fn base() -> u32 in 0..=100 { return 7 }
 
+        /// A number that takes a loop too long to unroll.
+        fn stirred(n: u64 in 0..=4000) -> u64 {
+          var s: u64 = 5
+          for i in 0..n { s = wrap(s * 5 + i) ^ (s >> 9) }
+          return s
+        }
+
+        /// A product with that number.
+        fn times(x: u64, n: u64 in 0..=4000) -> u64 { return wrap(x * stirred(n = n)) }
+
+        /// With `n` known, the loop in `times` becomes a number.
+        export fn known(x: u64) -> u64 { return times(x = x, n = 1000) }
+
         /// Twice `base`.
         export fn uses() -> u32 { return base() * 2 }
 
@@ -44,8 +57,8 @@ public static class PiecesLaws {
         module Tells
         import Grows
 
-        /// Calls `Grows.one`.
-        export fn told(x: u64) -> u64 { return Grows.one(x = x) }
+        /// Calls `Grows.one` and `Grows.known`.
+        export fn told(x: u64) -> u64 { return wrap(Grows.one(x = x) + Grows.known(x = x) + 1) }
 
         """;
 
@@ -54,6 +67,7 @@ public static class PiecesLaws {
         ("one std function's body", "segments.puck", "return a.p * b.q > b.p * a.q", "return a.p * b.q >= b.p * a.q"),
         ("a second call of `mid`, in another function", "grows.puck", "export fn two(x: u64) -> u64 { return x }", "export fn two(x: u64) -> u64 { return wrap(mid(x = x, n = 3) + x) }"),
         ("`small` says less of its result and keeps its body", "grows.puck", "-> u32 in 0..20 {", "-> u32 in 0..30 {"),
+        ("the body of a function that calls another module", "tells.puck", "Grows.known(x = x) + 1", "Grows.known(x = x) + 2"),
         ("text moves above every function of a std module", "segments.puck", "fn past(", "\n\nfn past("),
         ("a std function the checker runs to fill Sha256's tables", "primes.puck", "if rank == 0 { return 2 }", "if rank == 0 { return 3 }"),
         ("the body of a function called with nothing unknown", "grows.puck", "fn base() -> u32 in 0..=100 { return 7 }", "fn base() -> u32 in 0..=100 { return 8 }"),
@@ -80,8 +94,10 @@ public static class PiecesLaws {
             ("the inliner takes a kept body without asking how often each callee is called", on => Pieces.Unsited = on),
             ("the emitter's key forgets a table's values", on => Pieces.Tableless = on),
             ("the key of a checked body holds its text and not what the names in it mean", on => Pieces.Alone = on),
+            ("a function is looked at once for calls that fold", on => Pieces.Unfolded = on),
             ("what is said of comments stays, whatever the imported modules offer", on => Pieces.Faceless = on),
         ];
+        Reverified();
         // Limit fault-injection runs to affected modules so concurrent sessions stay within the shared test heap limit.
         var reached = Reached(MappedModules.Sources("src/std"), "Segments", "Sweeps", "Primes", "Sha256");
         // A flow started before the plants compiles the same edits beside them and must see none.
@@ -98,6 +114,20 @@ public static class PiecesLaws {
         }
         Assert.Equal(null, beside.Result, "concurrent build observed an injected fault");
         Console.WriteLine($"build/one-function: {Steps.Length} incremental edits matched clean builds (reused {kept.KeptChecked} checked, {kept.KeptInlined} inlined, {kept.KeptEmitted} emitted; rebuilt {kept.Checks}, {kept.Inlined}, {kept.Emitted}); {plants.Length} injected faults caught");
+    }
+
+    /// <summary>A function that was found right is refused beside a callee of the same name that takes something else.</summary>
+    static void Reverified() {
+        Puck.Pir.Module Of(string type) => Puck.Pir.Parser.Parse($"module M\n\nfn @g(%x: {type}) -> () effect pure {{\n  return\n}}\n\nfn @f(%x: u32) -> () effect pure {{\n  call @g(%x)\n  return\n}}\n");
+        var (right, other) = (Of("u32"), Of("u64"));
+        Puck.Pir.Verifier.Verify(right);
+        var mixed = right with { Functions = new[] { other.Functions[0], right.Functions[1] } };
+        try {
+            Puck.Pir.Verifier.Verify(mixed);
+        } catch (Formats.Refusal r) when (r.Code == "PIR06") {
+            return;
+        }
+        throw new LawFailure("a function verified before was not verified again beside a callee with another signature");
     }
 
     /// <summary>The named modules of <paramref name="all"/> and every module they import.</summary>
@@ -126,7 +156,7 @@ public static class PiecesLaws {
             var found = sources.Count(s => Path.GetFileName(s.Path) == file && s.Text.Contains(was, StringComparison.Ordinal));
             Assert.Equal(1, found, $"{what}: expected exactly 1 source containing `{was}`");
             sources = [.. sources.Select(s => Path.GetFileName(s.Path) == file ? new Source(s.Path, s.Text.Replace(was, now, StringComparison.Ordinal)) : s)];
-            var (again, fresh) = (session.Compile(sources, false), new Session().Compile(sources, false));
+            var (again, fresh) = (session.Compile(sources, false), new Session { InOrder = true }.Compile(sources, false));
             if (differs is not null) return ($"{what}: {differs}", session.FunctionPieces);
             if (Said([.. again.Diagnostics, .. again.Words, .. again.Remarks]) is var said && Said([.. fresh.Diagnostics, .. fresh.Words, .. fresh.Remarks]) is var told && said != told) {
                 return ($"{what}: the messages are\n{said}\nand from nothing\n{told}", session.FunctionPieces);
