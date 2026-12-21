@@ -496,6 +496,8 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
     public BigInteger[][] Call(ModuleSymbol module, FunctionSymbol f, BigInteger[][][] args, Ty? with = null) {
         // A reused body names the parameters and fields of the check that made it.
         if (f.Kept is { } kept) (module, f) = (kept.Module, kept.Symbol);
+        // How many words a value of an open type has is known only once its versions are made, after the checker.
+        if (f.Any is not null) throw new Uncovered("a function that leaves its type open");
         var (outer, block) = (at, giving);
         var frame = at = new Frame(module, f) { With = with };
         giving = null;

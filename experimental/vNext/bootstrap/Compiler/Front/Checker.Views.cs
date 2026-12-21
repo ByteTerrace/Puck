@@ -297,6 +297,9 @@ public sealed partial class Checker {
         if (e is Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type: Ty.Plain { IsWhole: true } } c && c.A.Range.Within(Range.Of(c.Type.Pir!))) {
             return Over(c.A);
         }
+        if (e is Limit { Type: Ty.Plain { IsWhole: true } } l) {
+            return [.. all, .. Over(l.High)];
+        }
         if (e is not Operate { Type: Ty.Plain { IsWhole: true } } o) {
             return all;
         }
@@ -330,6 +333,7 @@ public sealed partial class Checker {
         // What is added and stopped at the end of the type is at least what it was added to.
         Operate { Type: Ty.Plain { IsWhole: true }, Mode: Mode.Sat, Op: Arith.Add } o => [(o, 0), .. o.B.Range.Low >= 0 ? new[] { (o.A, BigInteger.Zero) } : [], .. o.A.Range.Low >= 0 ? new[] { (o.B, BigInteger.Zero) } : []],
         Operate { Type: Ty.Plain { IsWhole: true }, Op: Arith.Max } o => [(o, 0), .. Under(o.A), .. Under(o.B)],
+        Limit { Type: Ty.Plain { IsWhole: true } } l => [(l, 0), .. Under(l.Low)],  // Its lower end is proved to be at most its upper one.
         _ => [(e, 0)],
     };
 
@@ -341,6 +345,10 @@ public sealed partial class Checker {
         // max(x, y) <= b holds only if both operands are <= b.
         if (Unled(a) is Operate { Op: Arith.Max } m) {
             return Proves(m.A, k, b) && Proves(m.B, k, b);
+        }
+        // What lies under both sides lies under the lesser, and what lies under a number and its upper stop lies under it once it is stopped there.
+        if (Unled(b) is Operate { Op: Arith.Min } n && Proves(a, k, n.A) && Proves(a, k, n.B) || Unled(b) is Limit stopped && Proves(a, k, stopped.X) && Proves(a, k, stopped.High)) {
+            return true;
         }
         if (Middle(a) is var (_, high, less) && Proves(high, k - less, b) || Middle(b) is var (low, _, _) && Proves(a, k, low)) {
             return true;
