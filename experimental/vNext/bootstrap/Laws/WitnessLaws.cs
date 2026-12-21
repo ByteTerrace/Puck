@@ -88,6 +88,7 @@ static class WitnessLaws {
         }
 
         public IEnumerable<BigInteger[]> Leaves(Ty t) => t switch {
+            Ty.Plain { Type: { IsWide: true } wide } p => Literals.Words(wide, Number(p.Domain, 1)).Select(word => new BigInteger[] { word }),
             Ty.Plain p => [[.. Enumerable.Range(0, p.Type.Lanes).Select(_ => Number(p.Domain, p.Type.IsFixed ? FormulaJudge.Steps(p.Type.Kind).N : 1))]],
             Ty.Enum { Holds: true } e => Words(e),
             Ty.Enum { Set: false } e => [[e.Values[rng.Next(e.Values.Count)].Number]],

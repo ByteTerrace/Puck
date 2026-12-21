@@ -525,7 +525,7 @@ public sealed partial class Lowering {
                         now[discarded] = [Constant(PType.Bool, 1)];
                     }
                     if (l.Value is { } value) {
-                        now[result] = Named(Eval(value), "return");
+                        now[result] = Named(Eval(value), "return", value.Type);
                     }
                     Flag(Returns);
                     break;
@@ -563,14 +563,16 @@ public sealed partial class Lowering {
 
         // A binding or return can reuse a constant, a load or a parameter without emitting any
         // instruction. Give its value a name and the source mark in the explanation copy alone.
-        Value[] Named(Value[] values, string name) {
+        Value[] Named(Value[] values, string name, Ty type) {
             if (!owner.explaining) return values;
             var bound = (Value[])values.Clone();
+            // A word of a longer number says of which, so that the explanation shows that number.
+            var words = type.WordOf.ToArray();
             for (var i = 0; i < values.Length; i++) {
                 var value = values[i];
                 if (value.Type.Kind == Kind.Ptr) continue;
                 var yes = Constant(PType.Bool, 1);
-                var label = values.Length == 1 ? name : $"{name}'{i}";
+                var label = values.Length == 1 ? name : i < words.Length && words[i] is var (of, word) ? $"{name}'{i - word}'{of.Name}'{word}" : $"{name}'{i}";
                 bound[i] = Emit(v => new Select(v, yes, value, value), "'why'" + label, value.Type);
             }
             return bound;
@@ -578,10 +580,10 @@ public sealed partial class Lowering {
 
         void Store(Place p, Value[] values) {
             var all = now.TryGetValue(p.Root, out var known) ? (Value[])known.Clone() : Zeros(p.Root.Type);
-            if (owner.explaining && values.Length == 1 && p.Root is { Kind: VariableKind.Local, Span.Length: > 0 }
+            if (owner.explaining && (values.Length == 1 || p.Root.Type is Ty.Plain { Type.IsWide: true }) && p.Root is { Kind: VariableKind.Local, Span.Length: > 0 }
                 && p.Root.Span != function.Syntax.Span && !p.Root.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal)
                 && (!function.Steps || owner.module.Source.Slice(p.Root.Span) == p.Root.Name))
-                values = Named(values, p.Root.Name);
+                values = Named(values, p.Root.Name, p.Root.Type);
             if (owner.explaining && p.Root.Kind == VariableKind.State) {
                 // A borrowed &state sees the same bytes. Reload so a later read follows this assignment,
                 // even when the assigned value was a constant shared by several statements.
@@ -702,7 +704,7 @@ public sealed partial class Lowering {
 
         // ---- expressions
 
-        public Value One(Expr e) => Eval(e)[0];
+        public Value One(Expr e) => !IsWide(e) ? Eval(e)[0] : throw new UnreachableException($"an integer of {WideBits} bits is no single value");
 
         /// <summary>Gets whether <paramref name="e"/> may be evaluated speculatively before its guard (disabled during <c>Believed</c>).</summary>
         bool Early(Expr e) => owner.beliefs is null && !owner.explaining && Ready(e);
@@ -752,7 +754,7 @@ public sealed partial class Lowering {
                 throw new InvalidOperationException($"{e.GetType().Name} of type `{e.Type}` would be evaluated twice in `{function.Name}`; bind its value first.");
             }
             var made = Made(e);
-            if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Held is { } t && (t.IsInt || t.IsFixed) && !Unmet(made[0], e)) {
+            if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Held is { IsWide: false } t && (t.IsInt || t.IsFixed) && !Unmet(made[0], e)) {
                 // Observe the value without replacing it. A later guard can contradict this range on an unreachable arm.
                 if (e.Range.IsEmpty) {
                     Unreached(made[0]);
@@ -770,6 +772,7 @@ public sealed partial class Lowering {
                 or Apply { A.Exact: null } or Choose)) {
                 return [End(FormulaOf(e), e.Type.Held!)];
             }
+            if (!(e is Comparison { A.Exact: not null } or Comparison { B.Exact: not null }) && WideValue(e) is { } wideWords) return wideWords;
             switch (e) {
                 case Comparison c when c.A.Exact is not null || c.B.Exact is not null:
                     return [ExactComparison(c)];
@@ -884,7 +887,7 @@ public sealed partial class Lowering {
                     return Packed(f);
                 case Taken t:
                     return Unpacked(t);
-                case Build b when b.Type is Ty.Record or Ty.View or Ty.Maybe or Ty.Enum:
+                case Build b when b.Type is Ty.Record or Ty.View or Ty.Maybe or Ty.Enum || IsWide(b):
                     return [.. b.Parts.SelectMany(Eval)];
                 case Build b: {
                     var lanes = b.Parts.Select(One).ToList().SelectMany(v => v.Type.IsVector ? Enumerable.Range(0, v.Type.Lanes).Select(i => Lane(v, i)) : [v]).ToArray();
@@ -928,7 +931,7 @@ public sealed partial class Lowering {
                 case Retyped r:
                     return Eval(r.A);
                 case Limbs l:
-                    return Resize(Numerators(FormulaOf(l.Of))[0], MostBits).Words;
+                    return Resize(Numerators(FormulaOf(l.Of))[0], Formula.ComparedBits).Words;
                 case HeldPlace h:
                     return Eval(h.Address);
                 case AtomicUpdate x: {
@@ -1119,7 +1122,7 @@ public sealed partial class Lowering {
                     Kind.Fixed32 => Scaled(Float(Signed(low)), 1f / 65536),
                     Kind.I32 => Signed(low),
                     Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.Snorm16 or Kind.Float16 or Kind.Float32
-                        or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 or Kind.Open or Kind.Ptr => low,
+                        or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 or Kind.U256 or Kind.I256 or Kind.Open or Kind.Ptr => low,
                     Kind.Fixed64 or Kind.Unit64 => throw new UnreachableException($"`{kind}` is read as two words above"),
                 };
             }
@@ -1334,7 +1337,7 @@ public sealed partial class Lowering {
         Value[] Call(Invoke i) {
             if (i.Callee is Callee.Given || i.Args.Any(a => a is Handed)) return Giving(i);
             // Pass scalar int/fixed range proofs so inlining keeps caller bounds.
-            var args = i.Args.SelectMany(a => a.Type is Ty.Plain { IsWhole: true } || a.Type.Held is { IsFixed: true, IsVector: false } ? [Proved(One(a), a, false)] : Eval(a)).ToList();
+            var args = i.Args.SelectMany(a => a.Type is Ty.Plain { IsWhole: true, Type.IsWide: false } || a.Type.Held is { IsFixed: true, IsVector: false } ? [Proved(One(a), a, false)] : Eval(a)).ToList();
             Value[] Results(IEnumerable<PType> types) => [.. types.Select(t => new Value(Fresh("r"), t))];
             var results = Results(i.Type.Leaves);
             switch (i.Callee) {

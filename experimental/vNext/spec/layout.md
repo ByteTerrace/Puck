@@ -15,7 +15,7 @@ The layout hash is the [content digest](README.md#conventions) of a block’s `P
 
 Scalar size and alignment are 1 (`bool` `0` or `1`, `u8`, `i8`),
 2 (`u16`, `i16`, `snorm16`, `float16`), 4 (`u32`, `i32`, `fixed32`, `float32`), 8 (`u64`, `i64`, `fixed64`, `unit64`), and 16 (`u128`,
-`i128`, low word first). With element size `s`, alignment `a`, and `round(x, a)` rounding up to a multiple of `a`:
+`i128`, low word first). `u256` and `i256` are 32 bytes, four words with the lowest first, aligned to 8 as each word is. With element size `s`, alignment `a`, and `round(x, a)` rounding up to a multiple of `a`:
 
 | Type | Size | Alignment |
 |---|---|---|
@@ -81,9 +81,9 @@ off  size  field
 ```
 
 Each type record begins with `u8 kind` and three zero bytes except for kind 26 (`LAY01` on truncation).
-- `1..14`: `bool u8 i8 u16 i16 u32 i32 u64 i64 fixed64 fixed32 snorm16 float16 float32` (no payload); `22, 23`: `u128`, `i128`; `25`: `unit64`.
+- `1..14`: `bool u8 i8 u16 i16 u32 i32 u64 i64 fixed64 fixed32 snorm16 float16 float32` (no payload); `22, 23`: `u128`, `i128`; `25`: `unit64`; `28, 29`: `u256`, `i256`.
 - `26` bounded scalar replaces the header with `u8 26, u8 kind, u16 0`, then inclusive low and high in the integer or fixed-point representation. Declared ranges apply per lane and change layout and interface hashes without changing size or alignment. Interface form 11 uses form 1’s kind and lane count followed by both bounds.
-- `16` `TxN`, `17` `[T; N]`: `u32 element`, `u32 N`.
+- `16` `TxN`, `17` `[T; N]`: `u32 element`, `u32 N`. A lane has at most 128 bits.
 - `19` `pool<T, N>`: `u32 element`, `u32 N`, `u32 length`, `bytes[length]`: what a member begins as, length 0 for all
   zeros. The default runs know no members, and a migration that adds a part to those that live takes its value from here.
 - `18` struct: `u32 F`, `F` members `{str key, str name, u32 type, u32 offset, u16 was_count, str was[]}`, `u16 retired_count, str retired[]`.

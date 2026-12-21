@@ -941,7 +941,7 @@ public sealed partial class Checker {
 
     /// <summary>Updates the flow range and difference constraints of <paramref name="p"/> to equal <paramref name="value"/>.</summary>
     void Become(Place p, Expr value) {
-        if (p is { Leaf: 0, Lane: < 0, Count: 1, Root: { Mutable: false, Kind: VariableKind.Local } } && value.Type.Scalar is { IsInt: true, IsVector: false }) {
+        if (IsWhole(p) && p.Root is { Mutable: false, Kind: VariableKind.Local } && value.Type.Scalar is { IsInt: true, IsVector: false }) {
             derived[p.Root] = value;
         }
         if (Linear(value) is var (itself, by) && itself.Root == p.Root && TermOf(new Read(p)) == itself) {
@@ -1720,6 +1720,14 @@ public sealed partial class Checker {
                 }, Stand(parts[0].Span, "0"), Stand(parts[1].Span, "1"));
             }
             return Refused(Ty.Unknown);
+        }
+        if (first.Type.Pir!.IsWide) {
+            var said = typed is { } wide ? wide.Span : new Span(parts[0].Span.Start, parts[1].Span.End);
+            Error("T001", said, new($"A loop cannot count in `{first.Type.Bare}`") {
+                Note = "A loop counter has at most 128 bits.",
+                Help = $"Count in `u64`, and make the number from it, as in `{first.Type.Bare}({s.TextOf(n)})`.",
+            }, Stand(said, typed is null ? "0..1" : "u64"));
+            return Refused(first.Type);
         }
         var extra = s.Token(TokenKind.Inclusive) is null ? 0 : 1;
         var trips = first.Range.IsEmpty || end.Range.IsEmpty ? 0 : end.Range.High - first.Range.Low + extra;

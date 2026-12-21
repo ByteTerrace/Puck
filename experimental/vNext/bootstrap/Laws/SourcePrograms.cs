@@ -15,7 +15,7 @@ public static class SourcePrograms {
     sealed record Names(string Whole, (string Name, BigInteger Number)[] Values, bool Said = true);
 
     sealed class Generator(Random rng, bool walks) {
-        static readonly string[] Whole = ["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128"];
+        static readonly string[] Whole = ["i8", "i16", "i32", "i64", "i128", "i256", "u8", "u16", "u32", "u64", "u128", "u256"];
         static readonly string[] Types = [.. Whole, "i32", "u32", "i64", "u64", "fixed64", "fixed64", "fixed32", "bool", "fixed64x2", "u64x4", "Pair", "Hue", "Hue", "Phase", "Mask", "Duo"];
         // Enums and flag set by name: Phase is local to Fuzz; Hue and Mask live in Kit.
         public Dictionary<string, Names> Named { get; } = [];
@@ -102,7 +102,8 @@ public static class SourcePrograms {
                     "u32" => Pick("0", "1", "3", "31", "4000000000"), "u64" => Pick("0", "1", "63", "18446744073709551615"),
                     "Hue" or "Phase" or "Mask" => Any(type), "Duo" => $"{Said("Duo")}(hue = {Any("Hue")}, n = {Pick("0", "-1", "7")}, mask = {Any("Mask")})",
                     "fixed64x2" => Pick("(0.5, -2)", "(0, 0)", "(3.25, 1000)"), "u64x4" => Pick("(0, 1, 2, 18446744073709551615)", "(4294967295, 5, 4294967295, 7)"), "Pair" => Pick("Pair(n = 1, f = 0.5, w = 3)", "Pair(n = -1, f = 0, w = 0)"),
-                    "u128" => Pick("0", "1", "64", "18446744073709551616", "340282366920938463463374607431768211455"), "i128" => Pick("0", "-1", "64", "-18446744073709551616", "170141183460469231731687303715884105727"), _ => Pick("0", "1", "-1", "5", "-2147483647", "2147483647"),
+                    "u128" => Pick("0", "1", "64", "18446744073709551616", "340282366920938463463374607431768211455"), "i128" => Pick("0", "-1", "64", "-18446744073709551616", "170141183460469231731687303715884105727"),
+                    "u256" => Pick("0", "1", "192", "340282366920938463463374607431768211456", $"{Int.MaxOf(Kind.U256)}"), "i256" => Pick("0", "-1", "192", "-340282366920938463463374607431768211456", $"{Int.MaxOf(Kind.I256)}", $"{Int.MinOf(Kind.I256)}"), _ => Pick("0", "1", "-1", "5", "-2147483647", "2147483647"),
                 };
             }
             string V(string t) => Value(t, deep - 1);
@@ -430,7 +431,7 @@ public static class SourcePrograms {
         }
     }
 
-    static readonly (string Name, string Type)[] Fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed64"), ("y", "fixed64"), ("w", "u128"), ("v", "i128"), ("on", "bool"), ("h", "i16"), ("g", "fixed32"), ("s", "fixed64x2"), ("l", "u64x4"), ("q", "Pair"),
+    static readonly (string Name, string Type)[] Fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed64"), ("y", "fixed64"), ("w", "u128"), ("v", "i128"), ("far", "u256"), ("deep", "i256"), ("on", "bool"), ("h", "i16"), ("g", "fixed32"), ("s", "fixed64x2"), ("l", "u64x4"), ("q", "Pair"),
         ("hue", "Hue"), ("phase", "Phase"), ("mask", "Mask"), ("duo", "Duo"), ("odd", "bool")];
 
     // Enumerate scalar leaves of Fields and the Room arrays, with variant values for enums. Skip state arrays.
@@ -457,7 +458,7 @@ public static class SourcePrograms {
         var v = rng.Next(5) switch {
             0 => low, 1 => high,
             2 or 3 when said.Count > 0 => (said[rng.Next(said.Count)] * (t.IsFixed ? 65536 : 1)) + rng.Next(-1, 2),
-            _ => ((new BigInteger(rng.NextInt64()) << 64) + rng.NextInt64()) * (rng.Next(2) == 0 ? 1 : -1) >> rng.Next(128 - Math.Min(127, t.Width), 128),
+            _ => ((new BigInteger(rng.NextInt64()) << 64) + rng.NextInt64()) * (rng.Next(2) == 0 ? 1 : -1) >> rng.Next(128 - Math.Min(127, t.Width), 128) << rng.Next(Math.Max(1, t.Width - 127)),
         };
         return BigInteger.Min(BigInteger.Max(v, low), high);
     }
@@ -543,9 +544,8 @@ public static class SourcePrograms {
                 rng.NextBytes(memory);  // array fields hold raw integers, so any byte pattern is valid
             }
             foreach (var (at, t, names) in leaves) {
-                var bits = names is not null ? Literals.Bits(t, names.Values[run == 0 ? 0 : rng.Next(names.Values.Length)].Number)
-                    : run == 0 || at == odd ? 0 : Literals.Bits(t, Start(rng, t, said));
-                for (var i = 0; i < t.Width / 8; i++) memory[at + i] = (byte)(bits >> (8 * i));
+                var value = names is not null ? names.Values[run == 0 ? 0 : rng.Next(names.Values.Length)].Number : run == 0 || at == odd ? 0 : Start(rng, t, said);
+                for (var i = 0; i < t.Width / 8; i++) memory[at + i] = (byte)(value >> (8 * i) & byte.MaxValue);
             }
             // tick takes (self, env), with env zero here. work takes a Room pointer and run takes a state pointer.
             BigInteger Meaning(Module pir, byte[] over, Action<Prove, BigInteger[]>? tried = null) =>

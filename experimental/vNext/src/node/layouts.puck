@@ -34,13 +34,17 @@ export struct Type {
 /// Layout descriptor type tag. Unsigned integers use an "n" prefix, signed integers an "s" prefix, then bit width.
 export enum Kind: u32 {
   truth = 1 n8 = 2 s8 = 3 n16 = 4 s16 = 5 n32 = 6 s32 = 7 n64 = 8 s64 = 9 n128 = 22 s128 = 23 unit64 = 25
+  n256 = 28 s256 = 29
   float16 = 13 float32 = 14 fixed64 = 10 fixed32 = 11 snorm16 = 12 vector = 16 array = 17 record = 18 pool = 19
   handle = 20
   named = 24           /// enum or flag set
 }
 
-// Scalar byte size (equal to alignment); 0 for composite types and floats (disallowed in state).
-const widths: [u8] = [0, 1, 1, 1, 2, 2, 4, 4, 8, 8, 8, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 16, 0, 8]
+// Scalar byte size; 0 for composite types and floats (disallowed in state).
+const widths: [u8] = [0, 1, 1, 1, 2, 2, 4, 4, 8, 8, 8, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 16, 0, 8, 0, 0, 32, 32]
+/// Bytes of the widest number.
+export const widest: u32 = 32
+const most_align: u32 = 16         // A number is aligned to its size. A wider one is words of 8 bytes, and aligned as they are.
 const deepest: u32 = 16
 
 /// Returns the upper-bound memory size (in bytes) required to open a layout descriptor of `length` bytes, a multiple of
@@ -57,7 +61,7 @@ fn ages(slots: u32 in 0..=most_slots) -> u32 in 0..=1 << 23 {
 // Bytes of a pool before its slots.
 fn heads(slots: u32 in 0..=most_slots) -> u32 { return ages(slots = slots) + 4 }
 const handle_bytes: u32 = 12       // Slot, generation, and the number of the pool.
-fn width(kind: u32) -> u32 { return if kind < 26 then widths[kind] else 0 }
+fn width(kind: u32) -> u32 { return if kind < length(widths) then widths[kind] else 0 }
 fn rounded(n: u64, align: u32) -> u64 { return wrap(wrap(n + align - 1) / max(align, 1) * align) }
 
 /// Parses layout descriptor `text` into `v` using `types` (at least `length(text) / 4` elements).
@@ -156,9 +160,9 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
   one.facts = 0
   one.zeros = true
   if bounded {
-    if (kind < 2 or kind > 11) and kind != 22 and kind != 23 and kind != 25 { return .type_kind }
-    one.bounds = wrap(length(v.text) - length(r.rest))
     let n = width(kind = kind)
+    if n == 0 or known == .truth or known == .snorm16 { return .type_kind }
+    one.bounds = wrap(length(v.text) - length(r.rest))
     let low = Reader.take(r = &r, count = n)
     let high = Reader.take(r = &r, count = n)
     if r.cut { return .layout_cut }
@@ -166,7 +170,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     if not allowed(kind = known, number = low) or not ordered(a = low, b = high, signed = signed) {
       return .type_kind
     }
-    let zero = stack([u8; 16])
+    let zero = stack([u8; widest])
     let z = zero[0..n] else { return .type_size }
     if not ordered(a = low, b = z, signed = signed) or not ordered(a = z, b = high, signed = signed) {
       one.zeros = false
@@ -175,7 +179,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
   one.kind = known
   one.depth = 0
   one.bytes = width(kind = kind)
-  one.align = one.bytes
+  one.align = if one.bytes > most_align then 8 else one.bytes
   if one.bytes != 0 { return .none }
   if one.kind == .vector or one.kind == .array {
     one.of = Reader.word(r = &r)
@@ -184,7 +188,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     let of = &types[one.of]
     if one.kind == .array {
       one.depth = wrap(of.depth + 1)
-    } else if one.count < 2 or one.count > 4 or width(kind = u32(of.kind)) == 0 {
+    } else if one.count < 2 or one.count > 4 or width(kind = u32(of.kind)) == 0 or of.bytes > most_align {
       return .type_size
     }
     let total = wrap(one.count * rounded(n = of.bytes, align = of.align))
@@ -625,7 +629,7 @@ fn signed_number(kind: u32) -> bool { return kind & 1 != 0 or kind == 10 }
 /// handling).
 export fn ordered(a: [u8], b: [u8], signed: bool) -> bool {
   // Compare from the most significant byte downward, flipping the sign bit for signed comparisons.
-  for i in 0..length(a) bound 16 {
+  for i in 0..length(a) bound widest {
     let j = wrap(length(a) - 1 - i)
     let sign: u8 = if signed and i == 0 then 128 else 0
     let x = a[j] ^ sign

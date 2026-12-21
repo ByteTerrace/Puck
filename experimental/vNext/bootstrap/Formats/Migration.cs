@@ -131,7 +131,7 @@ public abstract record MigrationOp {
             bool Holds(uint ops) => ops > 0 && (ulong)i + ops < (ulong)program.Count && (i >= repeats || (ulong)i + ops < (ulong)repeats);
             var ok = op switch {
                 CopyBytes c => Within(c.To, c.Length),
-                Extend e => e.FromSize is 1 or 2 or 4 or 8 && e.ToSize is 2 or 4 or 8 or 16 && e.FromSize < e.ToSize && Within(e.To, (ulong)e.Count * e.ToSize),
+                Extend e => e.FromSize is 1 or 2 or 4 or 8 or 16 && e.ToSize is 2 or 4 or 8 or 16 or 32 && e.FromSize < e.ToSize && Within(e.To, (ulong)e.Count * e.ToSize),
                 Shrink s => s.NewCapacity < s.OldCapacity,
                 NullHandles n => n.Block < plan.Blocks.Count,
                 Begin b => b.Block > 0 && b.Block < plan.Blocks.Count,
@@ -277,8 +277,7 @@ public static class Arena {
                 case MigrationOp.Hold h:
                     for (var i = 0; i < h.Count; i++) {
                         var lane = arena.AsSpan((int)h.To + to + (i * h.Kind.Size), h.Kind.Size);
-                        var n = BigInteger.Clamp(new BigInteger(lane, !h.Signed), h.Within.Low, h.Within.High);
-                        for (var k = 0; k < lane.Length; k++) lane[k] = (byte)((n >> (8 * k)) & 255);
+                        Int.Write(h.Kind, BigInteger.Clamp(Int.Read(h.Kind, lane), h.Within.Low, h.Within.High), lane);
                     }
                     break;
                 case MigrationOp.Mend m: {

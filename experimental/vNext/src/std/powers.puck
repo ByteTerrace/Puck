@@ -135,8 +135,8 @@ every(x: unit64 in 0..=1, a: u32 in 1..=3, b: u32 in 0..=2, p: fixed64 in 0..=32
   let t = slack(r = r, p = ratio)
   let m = min(a, n)
   let target = raised(x = raw(x), count = a, grids = n - m)
-  not above(a = raised(x = sat(r - t), count = n, grids = a - m), b = target)
-  not above(a = target, b = raised(x = r + t, count = n, grids = a - m))
+  raised(x = sat(r - t), count = n, grids = a - m) <= target
+  target <= raised(x = r + t, count = n, grids = a - m)
   // power(x, p + q) matches power(x, p) * power(x, q) within twice the slack plus 2 steps.
   let at_p = raw(power(x = x, p = p))
   let at_q = raw(power(x = x, p = q))
@@ -175,30 +175,9 @@ fn slack(r: u64 in 0..=whole, p: fixed64 in 0..=64) -> u64 in 1..=4225 {
   return ((r * (raw(p) + 131072)) >> 72) + 1
 }
 
-// Unsigned 256-bit integer in four 64-bit limbs, least significant first.
-struct Big { a: u64 b: u64 c: u64 d: u64 }
-
-// Returns n * k; callers must keep the product below 2^256.
-fn times(n: Big, k: u64) -> Big {
-  let p0 = mul_wide(n.a, k)
-  let p1 = mul_wide(n.b, k) + (p0 >> 64)
-  let p2 = mul_wide(n.c, k) + (p1 >> 64)
-  let p3 = mul_wide(n.d, k) + (p2 >> 64)
-  let low = ~u64(0)
-  return Big(a = p0 & low, b = p1 & low, c = p2 & low, d = p3 & low)
-}
-
-// Returns x^count * (2^62)^grids.
-fn raised(x: u64, count: u32 in 0..=4, grids: u32 in 0..=3) -> Big {
-  var n = Big(a = 1, b = 0, c = 0, d = 0)
-  for _ in 0..count { n = times(n = n, k = x) }
-  for _ in 0..grids { n = times(n = n, k = whole) }
-  return n
-}
-
-fn above(a: Big, b: Big) -> bool {
-  if a.d != b.d { return a.d > b.d }
-  if a.c != b.c { return a.c > b.c }
-  if a.b != b.b { return a.b > b.b }
-  return a.a > b.a
+// Returns x^count * (2^62)^grids. Callers keep count + grids at 4 or less, so that it fits.
+fn raised(x: u64, count: u32 in 0..=4, grids: u32 in 0..=3) -> u256 {
+  var n: u256 = 1
+  for _ in 0..count { n = wrap(n * x) }
+  return wrap(n << (62 * grids))
 }

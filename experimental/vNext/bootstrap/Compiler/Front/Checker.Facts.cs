@@ -288,10 +288,13 @@ public sealed partial class Checker {
         _ => null,
     };
 
+    /// <summary>The first of the signed types that holds all of these, or the widest.</summary>
+    static Ty Holding(params Range[] all) => new[] { Ty.I64, Ty.I128 }.FirstOrDefault(t => all.All(r => r.Within(Range.Of(t.Pir!)))) ?? Ty.I256;
+
     /// <summary>An operation in a type that holds its result, whatever the operands.</summary>
     static Operate Exactly(Arith op, Expr a, Expr b) {
         var range = Range.Arith(op, a.Range, b.Range);
-        var type = new[] { a.Range, b.Range, range }.All(r => r.Within(Range.Of(PType.Of(Kind.I64)))) ? Ty.I64 : Ty.I128;
+        var type = Holding(a.Range, b.Range, range);
         return new(type, op, Mode.Proved, In(a, type), In(b, type)) { Range = range };
     }
 
@@ -349,7 +352,7 @@ public sealed partial class Checker {
 
         static Comparison Over(Expr a, BigInteger plus, Expr b) {
             var more = plus.IsZero ? a : Exactly(Arith.Add, a, Constant(Ty.I128, plus));
-            var type = more.Range.Within(Range.Of(PType.Of(Kind.I64))) && b.Range.Within(Range.Of(PType.Of(Kind.I64))) ? Ty.I64 : Ty.I128;
+            var type = Holding(more.Range, b.Range);
             return new(Cmp.Le, In(more, type), In(b, type));
         }
     }

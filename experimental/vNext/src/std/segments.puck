@@ -619,52 +619,11 @@ fn near_cylinder(
   return Near(on = on, gap = on - Cylinders.nearest(radius = radius, half = half, point = on))
 }
 
-// Unsigned 256-bit integer: `high * 2^128 + low`.
-struct Wide { high: u128 low: u128 }
-
-const low_half = 0xFFFFFFFFFFFFFFFF
-
-// Exact 256-bit product of two `u128` values using four 64x64 multiplies.
-fn product(x: u128, y: u128) -> Wide {
-  let x0 = u64(x & low_half)
-  let x1 = u64(x >> 64)
-  let y0 = u64(y & low_half)
-  let y1 = u64(y >> 64)
-  let first = mul_wide(x0, y0)
-  let across = mul_wide(x0, y1)
-  let down = mul_wide(x1, y0)
-  let middle = (first >> 64) + (across & low_half) + (down & low_half)
-  // Cannot wrap: the product of two 128-bit integers fits in 256 bits.
-  let high = mul_wide(x1, y1) + (across >> 64) + (down >> 64) + (middle >> 64)
-  return Wide(high = high, low = (first & low_half) | ((middle & low_half) << 64))
-}
-
-every(x: u128, y: u128 in 0..0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF) {
-  let n = product(x = x, y = y)
-  n.low == wrap(x * y)
-  let m = product(x = y, y = x)
-  n.low == m.low and n.high == m.high
-  // Distributivity check: `x * (y + 1) == x * y + x` with carry.
-  let o = product(x = x, y = y + 1)
-  let low = wrap(n.low + x)
-  o.low == low and o.high == (n.high + (if low < n.low then 1 else 0))
-}
-
-example {
-  let n = product(x = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF, y = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF)
-  n.high == 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFE and n.low == 1
-}
-
-// Exact sign of `s * a^2 - c^2` (equivalent to `sqrt(s) * a - c`); intermediates reach 243 bits.
+// Exact sign of `s * a^2 - c^2` (equivalent to `sqrt(s) * a - c`). Both terms stay below 2^243.
 fn beyond_root(s: u128 in 0..=1 << 97, a: u128 in 0..=1 << 73, c: u128 in 0..=1 << 119) -> i32 in -1..=1 {
-  let square = product(x = a, y = a)
-  let low = product(x = s, y = square.low)
-  // Cannot wrap: `square.high < 2^18` and `s <= 2^97`, so total value stays below 2^243.
-  let high = wrap(low.high + (s * square.high))
-  let other = product(x = c, y = c)
-  if high != other.high { return if high > other.high then 1 else -1 }
-  if low.low != other.low { return if low.low > other.low then 1 else -1 }
-  return 0
+  let left: u256 = s * a * a
+  let right: u256 = c * c
+  return if left > right then 1 else if left < right then -1 else 0
 }
 
 every(
@@ -690,11 +649,7 @@ every(
 struct Way { n: u128 in 0..=1 << 48 s: u128 in 1..=1 << 48 }
 
 // Exact comparison `u.n^2 * v.s > v.n^2 * u.s` (up to 2^145) without square roots or rounding.
-fn deeper(u: Way, v: Way) -> bool {
-  let left = product(x = u.n * u.n, y = v.s)
-  let right = product(x = v.n * v.n, y = u.s)
-  return left.high > right.high or (left.high == right.high and left.low > right.low)
-}
+fn deeper(u: Way, v: Way) -> bool { return u.n * u.n * v.s > v.n * v.n * u.s }
 
 // Minimum overlap depth along a face axis for segment span `[p, q]` against box `[-h, h]` (negative if disjoint).
 fn face(h: i64 in 0..=about_raw, p: i64 in -about_raw..=about_raw, q: i64 in -beyond_raw..=beyond_raw) -> i64 in -(1
@@ -735,12 +690,8 @@ fn outward(
 // or the odd hypotenuse of a primitive Pythagorean triple, so `n / sqrt(s)` has an odd denominator.
 fn root_depth(n: u128 in 0..=1 << 48, s: u128 in 1..=1 << 48) -> fixed64 {
   let k = min(isqrt(n * n / s), n)
-  // Rounds up when `4 * n^2 > (2k + 1)^2 * s`.
   let odd = 2 * k + 1
-  let half_way = product(x = odd * odd, y = s)
-  let goal = 4 * n * n
-  let up = half_way.high == 0 and goal > half_way.low
-  return from_raw(i64(if up then k + 1 else k))
+  return from_raw(i64(if 4 * n * n > odd * odd * s then k + 1 else k))
 }
 
 // Unit normal along `(cu, cv)` (oriented by `out`), rounded once per lane.

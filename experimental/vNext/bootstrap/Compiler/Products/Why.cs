@@ -243,8 +243,9 @@ internal static partial class Why {
         return new(offset, type, tags, population);
     }
 
-    static string Name(WorldProduct world, int offset, bool scalar, out bool kept) {
-        kept = false;
+    /// <param name="wide">The type of the number of several words that lies there, and how many of its bytes come before.</param>
+    static string Name(WorldProduct world, int offset, bool scalar, out bool kept, out (Kind Kind, int Past)? wide) {
+        (kept, wide) = (false, null);
         foreach (var b in world.Plan.Blocks) {
             if (offset < b.Offset || offset >= b.Offset + b.Size) continue;
             var name = b.Key;
@@ -287,6 +288,7 @@ internal static partial class Why {
             }
             if (scalar && type is VecType vector && offset / vector.Element.Size is var lane && lane < Lanes.Length)
                 name += "." + Lanes[lane];
+            if (type is ScalarType { Kind: { IsWide: true } number }) wide = (number, offset);
             return name;
         }
         return "input";

@@ -252,7 +252,7 @@ public sealed partial class Checker {
 
     /// <summary>Returns the solver term for a scalar read or vector lane, or null if untracked.</summary>
     static Term? TermOf(Expr e, int lane = -1) => Unled(e) switch {
-        Read { Place: { Count: 1, Root: { Kind: not VariableKind.Old } root } p } r when r.Type.Pir is { IsVector: var several } && several == lane >= 0 => new(root, p.Leaf, several ? lane : p.Lane),
+        Read { Place: { Root: { Kind: not VariableKind.Old } root } p } r when r.Type.Pir is { IsVector: var several } single && several == lane >= 0 && (p.Count == 1 || single.IsWide) => new(root, p.Leaf, several ? lane : p.Lane),
         MemoryRead { Holds: { } held } => new(held, 0),
         Sampled { Holds: { } held } => new(held, 0),
         // The steps of a fixed-point number go by its name.
@@ -284,7 +284,7 @@ public sealed partial class Checker {
         Literal l => (default, l.Range.Low),
         Read or MemoryRead or Sampled or Cast { Op: ConvertOp.Raw } => TermOf(e) is { } name ? (name, 0) : null,
         Cast { Op: ConvertOp.Convert or ConvertOp.Wrap } c when c.A.Range.Within(Range.Of(c.Type.Pir!)) => Linear(c.A),
-        Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.A) is Read { Place: { Lane: < 0, Leaf: 0, Count: 1, Root: { Kind: not VariableKind.Old } root } } && Unled(m.B) is Literal by && by.Range.Low > 1 && by.Range.Low <= int.MaxValue => (new Term(root, -(int)by.Range.Low), 0),
+        Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.A) is Read { Place: { Root: { Kind: not VariableKind.Old } root } times } && IsWhole(times) && Unled(m.B) is Literal by && by.Range.Low > 1 && by.Range.Low <= int.MaxValue => (new Term(root, -(int)by.Range.Low), 0),
         Operate { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub } o when Unled(o.B) is Literal by && Linear(o.A) is var (x, p) => (x, o.Op == Arith.Add ? p + by.Range.Low : p - by.Range.Low),
         Operate { Mode: Mode.Proved, Op: Arith.Add } o when Unled(o.A) is Literal by && Linear(o.B) is var (x, p) => (x, p + by.Range.Low),
         _ => null,

@@ -92,6 +92,13 @@ sealed class WideSelector(MachineFunction made) {
                 })];
             case Arith.Mul when mode == Mode.Sat:
                 return Call(signed ? "mul_sat_i128" : "mul_sat_u128", [.. x, .. y], In(Gpr.Rax), In(Gpr.Rdx));
+            case Arith.Mul when x[1] == Zero || y[1] == Zero: {
+                // One factor has a single word: x * y = x0 * y0 + (x1 * y0 << 64).
+                if (x[1] == Zero) (x, y) = (y, x);
+                var (low, high) = (New(), New());
+                made.Operations.Add(new Operation(Code.MultiplyWide, [low.Register, high.Register], [x[0], y[0]]) { Kind = Kind.U64 });
+                return [low, Word(Arith.Add, Kind.U64, high, Word(Arith.Mul, Kind.U64, x[1], y[0]))];
+            }
             case Arith.Shl or Arith.Shr when y[0].IsConstant:
                 return Shifted(op, kind, x, (int)y[0].Constant);
             case Arith.Shl or Arith.Shr:

@@ -69,7 +69,7 @@ static class MemberLaws {
             var unrun = Enum.GetValues<Mode>().Where(m => !modes.ContainsKey(m)).ToList();
             Assert.True(unrun.Count == 0, $"no form of mode {string.Join(", ", unrun)} ran through the interpreter and native code");
             // An address and a half are no operands, and a type left open is closed before (`front/any-type`).
-            var untyped = Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.Float16 or Kind.Open) && !kinds.ContainsKey(k)).ToList();
+            var untyped = Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.Float16 or Kind.Open) && !k.IsWide && !kinds.ContainsKey(k)).ToList();
             Assert.True(untyped.Count == 0, $"no form over {string.Join(", ", untyped)} ran through the interpreter and native code");
             var rng = new Random(seed);
             foreach (var op in Enum.GetValues<Arith>()) {

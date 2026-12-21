@@ -258,7 +258,7 @@ public static class Lexer {
     }
 
     /// <summary>Full numeric type suffixes accepted on literals, such as <c>0.1fixed64</c> or <c>5u8</c>.</summary>
-    static readonly HashSet<string> Suffixes = ["u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "i128", "fixed32", "fixed64", "unit64", "float32"];
+    static readonly HashSet<string> Suffixes = ["u8", "u16", "u32", "u64", "u128", "u256", "i8", "i16", "i32", "i64", "i128", "i256", "fixed32", "fixed64", "unit64", "float32"];
 
     /// <summary>Returns the numeric prefix length, including any <c>0x</c> or decimal point but excluding the type suffix.</summary>
     public static int DigitsOf(ReadOnlySpan<char> number) {

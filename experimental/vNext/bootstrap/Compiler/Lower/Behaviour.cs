@@ -32,7 +32,7 @@ public sealed partial class Lowering {
 
         /// <summary>Lowers a call that gives behaviour, and one of a behaviour that this function was given.</summary>
         Value[] Giving(Invoke i) {
-            var args = i.Args.Where(a => a is not Handed).SelectMany(a => a.Type is Ty.Plain { IsWhole: true } || a.Type.Held is { IsFixed: true, IsVector: false } ? [Proved(One(a), a, false)] : Eval(a)).ToArray();
+            var args = i.Args.Where(a => a is not Handed).SelectMany(a => a.Type is Ty.Plain { IsWhole: true, Type.IsWide: false } || a.Type.Held is { IsFixed: true, IsVector: false } ? [Proved(One(a), a, false)] : Eval(a)).ToArray();
             Value[] results = [.. i.Type.Leaves.Select(t => new Value(Fresh("r"), t))];
             if (i.Callee is Callee.Given(var given)) {
                 Add(new Pir.Call(results, Called(Outermost.function.Name, given), args));

@@ -514,7 +514,8 @@ public sealed partial class Checker {
             ran.Add(called, code = (new Interpreter(found, new byte[16]), Bodies.Of(found, _ => null)[function]));
         }
         static IEnumerable<BigInteger[]> Lanes(Expr e) => e switch {
-            Literal l => [[.. l.Lanes.Select(x => Literals.Value(e.Type.Held!.Element, x))]],
+            Literal { Type.Pir.IsWide: true } l => l.Lanes.Select(word => new BigInteger[] { word }),
+            Literal l => [[.. l.Numbers]],
             Build { Type: Ty.Record or Ty.Enum } b => b.Parts.SelectMany(Lanes),
             Build b => [[.. b.Parts.SelectMany(Lanes).SelectMany(x => x)]],
             _ => throw new InvalidOperationException($"{e.GetType().Name} is no constant"),
@@ -895,7 +896,7 @@ public sealed partial class Checker {
     /// <summary>Builds a constant expression from a type's default leaf values.</summary>
     static Expr Began(Ty type, Queue<Seq<UInt128>> leaves) => type is Ty.Record r ? new Build(r, r.Members.Select(m => Began(m.Type, leaves)).ToArray())
         : type is Ty.Enum { Holds: true } e ? Worded(e, [.. e.WordTypes.Select(_ => leaves.Dequeue()[0])])
-        : leaves.Dequeue() is var lanes ? new Literal(type, lanes) { Range = lanes.Select(l => Range.Exactly(Literals.Value(type.Held!.Element, l))).Aggregate((a, b) => a.Join(b)) } : null!;
+        : Literally(type, type.Pir is { IsWide: true } ? type.Leaves.Select(_ => leaves.Dequeue()[0]).ToArray() : leaves.Dequeue());
 
     /// <summary>Wraps <paramref name="s"/> in parentheses when needed to preserve precedence inside a larger expression.</summary>
     static string Enclosed(Syntax s) => s.Kind is SyntaxKind.Conditional or SyntaxKind.Binary or SyntaxKind.Unary ? $"({s.Text})" : s.Text;
@@ -993,7 +994,7 @@ public sealed partial class Checker {
                     return a is Literal && !a.Type.Pir.IsVector ? Constant(a.Type, result.Low)
                         : new Apply(a.Type, UnaryOp.Sqrt, a) { Range = result };
                 }
-                BigInteger Root(BigInteger n) => whole ? Int.Isqrt((UInt128)n) : Formats.Fixed.Sqrt(a.Type.Pir!.Kind, (long)n);
+                BigInteger Root(BigInteger n) => whole ? Int.Isqrt(n) : Formats.Fixed.Sqrt(a.Type.Pir!.Kind, (long)n);
                 if (a is Literal && a.Type.Scalar is not null) return Constant(a.Type, Root(a.Range.Low));
                 return new Apply(a.Type, whole ? UnaryOp.Isqrt : UnaryOp.Sqrt, a) {
                     Range = a.Range.Through(Root, a.Range.ExcludesZero),
@@ -1018,13 +1019,17 @@ public sealed partial class Checker {
                 // An untyped literal inherits the other operand's type, so blame the typed operand.
                 var operands = new[] { (a, b, first), (b, a, args[1].Value) };
                 foreach (var (e, other, at) in Flexible(first) ? operands.Reverse() : operands) {
-                    if (e.Type != Ty.U64 && e.Type != Ty.I64) {
+                    if (e.Type != Ty.U64 && e.Type != Ty.I64 && e.Type != Ty.U128 && e.Type != Ty.I128) {
                         var word = other.Type == Ty.I64 || e.Type.Scalar is { IsSigned: true } ? Ty.I64 : Ty.U64;
-                        return Bad("T001", at.Span, new($"`mul_wide` expects two `u64` or two `i64` arguments, but found `{e.Type}`"), Convert(at.Span, e.Type, word, at.Text));
+                        return Bad("T001", at.Span, new($"`mul_wide` expects two numbers of 64 or of 128 bits, but found `{e.Type}`"), Convert(at.Span, e.Type, word, at.Text));
                     }
                 }
                 if (a.Type != b.Type) {
                     return Mismatch(a.Type, b.Type, first, args[1].Value);
+                }
+                if (a.Type.Pir!.Width == 128) {
+                    var product = a.Type == Ty.U128 ? Ty.U256 : Ty.I256;
+                    return IntegerArithmetic(Arith.Mul, (Ty.Plain)product, In(a, product), In(b, product), first.Span, args[1].Value.Span, s.Span, Mode.Proved);
                 }
                 var type = a.Type == Ty.U64 ? Ty.U128 : Ty.I128;
                 return a is Literal && b is Literal ? Constant(type, a.Range.Low * b.Range.Low) : new WideProduct(type, a, b) { Range = Range.Arith(Arith.Mul, a.Range, b.Range) };
@@ -1053,11 +1058,12 @@ public sealed partial class Checker {
                 if (a.Type.IsUnknown || n.Type.IsUnknown) {
                     return UnknownValue;
                 }
-                if (a.Type != Ty.U32 && a.Type != Ty.U64) {
+                if (a.Type != Ty.U32 && a.Type != Ty.U64 && a.Type != Ty.U256) {
                     return NoWord(s, name, a, first);
                 }
                 var op = name == "rotl" ? Arith.Rotl : Arith.Rotr;
-                n = Coerce(n, a.Type, count.Span);  // Match the rotation count to the value's type.
+                // Match the rotation count to the value's type. A long number takes the low bits of any count.
+                if (!(a.Type == Ty.U256 && n.Type is Ty.Plain { IsWhole: true })) n = Coerce(n, a.Type, count.Span);
                 return n.Type.IsUnknown ? n
                     : a is Literal && n is Literal ? Constant(a.Type, Int.Rotate(Range.IntOf(a.Type.Scalar!), a.Range.Low, n.Range.Low, op == Arith.Rotr)) : new Operate(a.Type, op, Mode.Proved, a, n);
             }
@@ -1237,7 +1243,7 @@ public sealed partial class Checker {
 
     /// <summary>Returns whether <paramref name="type"/> is an unsigned integer scalar.</summary>
     static bool Unsigned(Ty? type) => type?.Scalar is { IsInt: true, IsSigned: false };
-    static Ty? Word(Ty? want, bool bare) => want is not null && (want == Ty.U32 || want == Ty.U64) ? want : bare ? Ty.U32 : null;
+    static Ty? Word(Ty? want, bool bare) => want is not null && (want == Ty.U32 || want == Ty.U64 || want == Ty.U256) ? want : bare ? Ty.U32 : null;
 
     Expr NoWord(Syntax s, string name, Expr a, Syntax first) => Bad("T001", first.Span, new($"`{name}` expects {(name is "rotl" or "rotr" ? "`u32` or `u64`" : name == "bswap" ? where == Where.Shader ? "`u16`, `u32` or `u64`" : "`u16`, `u32`, `u64` or `u32x4`" : "an unsigned integer")}, but found `{a.Type}`"),
         a.Type.Scalar is { IsInt: true } t ? Convert(first.Span, a.Type, t.Width <= 32 ? Ty.U32 : Ty.U64, first.Text) : Stand(s.Span, "0"));
@@ -1250,7 +1256,7 @@ public sealed partial class Checker {
         if (name == "bswap" && a.Type == Ty.Words && where != Where.Shader) {
             return new Apply(a.Type, UnaryOp.Bswap, a);
         }
-        if (a.Type != Ty.U32 && a.Type != Ty.U64 && !(name == "bswap" && a.Type.Scalar is { Kind: Kind.U16 }) && (name == "bswap" || !Unsigned(a.Type))) {
+        if (a.Type != Ty.U32 && a.Type != Ty.U64 && a.Type != Ty.U256 && !(name == "bswap" && a.Type.Scalar is { Kind: Kind.U16 }) && (name == "bswap" || !Unsigned(a.Type))) {
             return NoWord(s, name, a, first);
         }
         var t = Range.IntOf(a.Type.Scalar!);
@@ -1382,13 +1388,13 @@ public sealed partial class Checker {
         var type = new Ty.Plain(p.Type with { Lanes = t.Lanes });
         if (t.Kind != p.Type.Kind) {
             if (value is Literal literal)
-                return Vectorized(type, literal.Lanes.Select(bits => Constant(type.Lane, BigInteger.Clamp(Literals.Value(t.Element, bits), p.Domain.Low, p.Domain.High))));
+                return Vectorized(type, literal.Numbers.Select(n => Constant(type.Lane, BigInteger.Clamp(n, p.Domain.Low, p.Domain.High))));
             value = Converted(type, value, Mode.Sat, s.Span, x);
         }
         if (value.Range.Within(p.Domain)) return value;
 
         // Rounding commutes with clamping to representable steps, so even a full-width formula needs no extra bits.
-        Literal End(BigInteger n) => new(type, Enumerable.Repeat(Literals.Bits(type.Type.Element, n), t.Lanes).ToArray()) { Range = Range.Exactly(n) };
+        Literal End(BigInteger n) => new(type, Enumerable.Repeat(Literals.Words(type.Type.Element, n), t.Lanes).SelectMany(l => l).ToArray()) { Range = Range.Exactly(n) };
         var (low, high) = (End(p.Domain.Low), End(p.Domain.High));
         return value is Literal v ? FoldLimits(type, v, low, high)
             : new Limit(type, value, low, high) { Range = value.Range.Saturate(p.Domain) };
@@ -1414,7 +1420,7 @@ public sealed partial class Checker {
         Expr Edge(Syntax e) {
             var exact = asItIs.ContainsKey(s) && t is { IsInt: true, IsVector: false };
             // Where the value is exact its ends are too: a bare one keeps its number, and all three meet below.
-            if (exact && Exactly(e) is { } number) return Constant(Range.Exactly(number).Within(Range.Of(t)) ? value.Type : Wider(true, Range.Exactly(number)) ?? value.Type, number);
+            if (exact && Exactly(e) is { } number) return Constant(Range.Exactly(number).Within(Range.Of(t)) ? value.Type : Wider(true, Room(t), Range.Exactly(number)) ?? value.Type, number);
             var edge = Bind(e, Flexible(e) ? new Ty.Plain(t.Element) : want);
             if (exact && edge.Type is Ty.Plain { IsWhole: true, Type.IsVector: false }) return edge;
             // The wider of the two types is the type of the value from here on.
@@ -1450,7 +1456,7 @@ public sealed partial class Checker {
                 Formula.Binary(Arith.Min, Formula.Binary(Arith.Max, formula, a), b), x.Span, value.Type);
         }
         if (!t.IsFloat && !low.Range.IsEmpty && !high.Range.IsEmpty && low.Range.High > high.Range.Low && !Proves(low, 0, high)) {
-            var laned = low is Literal a && high is Literal b && t.IsVector && a.Lanes.Zip(b.Lanes).All(p => Literals.Value(t.Element, p.First) <= Literals.Value(t.Element, p.Second));
+            var laned = low is Literal a && high is Literal b && t.IsVector && a.Numbers.Zip(b.Numbers).All(p => p.First <= p.Second);
             if (!laned) {
                 return Bad("R006", s.Span, low.Range.Low > high.Range.High || low is Literal && high is Literal ? new("Lower bound of `clamp` exceeds upper bound") {
                         Help = "Put the smaller bound first.",
@@ -1470,11 +1476,11 @@ public sealed partial class Checker {
 
     static Literal FoldLimits(Ty.Plain type, Literal value, Literal? low, Literal? high) {
         var t = type.Type.Element;
-        BigInteger At(Literal x, int i) => Literals.Value(t, x.Lanes[x.Lanes.Count == 1 ? 0 : i]);
+        BigInteger At(Literal x, int i) => x.Numbers.ElementAt(x.Numbers.Count() == 1 ? 0 : i);
         var full = type.Domain;
         var values = Enumerable.Range(0, type.Type.Lanes).Select(i => BigInteger.Clamp(At(value, i),
             low is null ? full.Low : At(low, i), high is null ? full.High : At(high, i))).ToArray();
-        return new Literal(type, values.Select(n => Literals.Bits(t, n)).ToArray()) { Range = new(values.Min(), values.Max()) };
+        return new Literal(type, values.SelectMany(n => Literals.Words(t, n)).ToArray()) { Range = new(values.Min(), values.Max()) };
     }
 
     /// <summary>Checks variadic <c>min</c> or <c>max</c>; typed operands determine the type of untyped literals.</summary>
@@ -1519,7 +1525,7 @@ public sealed partial class Checker {
 
     /// <summary>Widens an exact-width signed <c>abs</c> operand whose range includes its type's minimum, matching unary <c>-</c>.</summary>
     Expr Magnitude(Expr x) => x.Type.Pir is { IsInt: true, IsSigned: true, IsVector: false } signed && x.Range.Low == Range.Of(signed.Element).Low
-        && Wider(true, x.Range, Range.Exactly(-x.Range.Low)) is { } wide ? In(x, wide) : x;
+        && Wider(true, Room(signed), x.Range, Range.Exactly(-x.Range.Low)) is { } wide ? In(x, wide) : x;
 
     Expr Absolute(Expr a, Syntax s, Syntax inner) {
         if (a.Type.IsUnknown) return a;
@@ -1548,6 +1554,18 @@ public sealed partial class Checker {
 
     /// <summary>Checks <c>round</c> and <c>floor</c>. Fixed-point inputs default to <c>i64</c>, floating-point inputs to <c>i32</c>.</summary>
     Expr Rounded(Syntax s, string name, Syntax inner, Ty? want, Mode mode) {
+        if (want is Ty.Plain { Type.IsWide: true } place) {
+            // Rounded to 128 bits, which it has to fit, and then taken into the place.
+            var (all, made) = (Range.Of(place.Type), WithWrapping(false, () => Rounded(s, name, inner, Ty.I128, Mode.Proved)));
+            if (made.Type.IsUnknown || made.Type.Pir!.IsVector || made.Range.Within(all)) return made.Type.IsUnknown || made.Type.Pir!.IsVector ? made : In(made, place.Bare);
+            if (mode == Mode.Proved && !wrapping) {
+                return Bad("R007", s.Span, new($"Cannot prove that `{name}` result fits `{place.Bare}`") {
+                    Note = $"The inferred range is `{made.Range.Low}..={made.Range.High}`.",
+                    Help = "Narrow the input range, or use `sat(...)` to saturate at the type limits.",
+                }, Stand(s.Span, $"sat({s.Text})"));
+            }
+            return mode == Mode.Sat ? new Cast(place.Bare, ConvertOp.Narrow, made) { Range = made.Range.Saturate(all) } : new Cast(place.Bare, ConvertOp.Wrap, made) { Range = all };
+        }
         var a = Unwrapped(() => Bind(inner, null));
         if (a.Type.IsUnknown) {
             return a;
@@ -1731,12 +1749,12 @@ public sealed partial class Checker {
                     from.IsVector ? Stand(inner.Span, "0") : Stand(inner.Span, from.IsSigned ? $"clamp({inner.Text}, -2, 1)" : $"min({inner.Text}, 1)"));
             }
             // Preserve constant status so a subsequent division by this value does not round early.
-            if (a is Literal whole) return Fixeds(to, whole.Lanes.Select(x => (long)Formats.Fixed.FromInt(ft, Literals.Value(from.Element, x))));
+            if (a is Literal whole) return Fixeds(to, whole.Numbers.Select(x => (long)Formats.Fixed.FromInt(ft, x)));
             return new Cast(to, ConvertOp.Convert, a) { Range = a.Range.Through(n => Formats.Fixed.FromInt(ft, n), a.Range.ExcludesZero) };
         }
         var full = Range.Of(t.Element);
         if (a is Literal l && a.Range.Within(full)) {
-            return Vectorized(to, l.Lanes.Select(x => Constant(new Ty.Plain(t.Element), Literals.Value(from.Element, x))));
+            return Vectorized(to, l.Numbers.Select(x => Constant(new Ty.Plain(t.Element), x)));
         }
         var exact = (from.IsSigned == t.IsSigned && Int.Width(Range.IntOf(from.Element)) <= Int.Width(Range.IntOf(t.Element))) || (!from.IsSigned && Int.Width(Range.IntOf(from.Element)) < Int.Width(Range.IntOf(t.Element)));
         if (exact) {

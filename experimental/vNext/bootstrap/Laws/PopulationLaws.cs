@@ -598,11 +598,10 @@ static class PopulationLaws {
         }
         """;
 
-    /// <summary>Spoils the numbers of a state whose structs say something, and asks the node and the compiler whether it can be loaded.</summary>
-    static void Loads(string says) {
-        var session = new Session();
+    /// <summary>The node's own check of a state: 1 if a block of the layout that the text describes can be loaded, else 0, and 10 more if zeros are a value of it. 2 or 3 where the text is no layout.</summary>
+    internal static Func<byte[], byte[], uint> Judge() {
         Source Own(string folder, string name) => new($"{folder}/{name}.puck", File.ReadAllText(Path.Combine(Paths.Root, "src", folder, $"{name}.puck")).ReplaceLineEndings("\n")) { Standard = folder == "std" };
-        var judge = session.Check([new Source("judge.puck", """
+        var judge = new Session().Check([new Source("judge.puck", """
             raw module Judge
             import Layouts
             export fn loads(text: [u8], block: [u8], room: &[u8]) -> u32 {
@@ -616,6 +615,29 @@ static class PopulationLaws {
             .. new[] { "views", "wholes", "texts", "sha256", "cpu", "primes" }.Select(n => Own("std", n))]);
         Assert.True(judge.All.Count == 0, $"the judge is refused: {string.Join('\n', judge.All.Take(3))}");
         var linked = judge.Linked(Lowering.Lower(judge.Modules["Judge"].Symbol!), ["loads"]);
+        return (text, block) => {
+            const int home = 4096, room = 4096;
+            var (first, whole) = (Measure.Round(text.Length, 8), Measure.Round(block.Length, 8));
+            var memory = new byte[first + whole + room];
+            text.CopyTo(memory, 0);
+            block.CopyTo(memory, first);
+            return (uint)new Interpreter(linked, memory) { MemoryBase = home }.Call("loads", [home], [text.Length], [home + first], [block.Length], [home + first + whole], [room])[0][0];
+        };
+    }
+
+    /// <summary>Whether the compiler loads a block of a layout: 1 or 0, as the node says it.</summary>
+    internal static uint Loaded(LayoutDescriptor layout, byte[] block) {
+        try {
+            Restore.Check(layout, block);
+            return 1;
+        } catch (Refusal r) when (r.Code == "LAY10") {
+            return 0;
+        }
+    }
+
+    /// <summary>Spoils the numbers of a state whose structs say something, and asks the node and the compiler whether it can be loaded.</summary>
+    static void Loads(string says) {
+        var (session, judge) = (new Session(), Judge());
         var herd = session.Compile([new Source("herd.puck", Herded(says, 40)), Standard("populations"), Standard("views")], true).Worlds.Single();
         var layout = herd.Layouts.Single(l => l.Key == herd.Plan.Blocks[1].Layout).Value;
         var row = Measure.Struct(layout.Root, LayoutRule.State).Offsets[layout.Root.Fields.ToList().FindIndex(f => f.Key == "row")];
@@ -629,14 +651,9 @@ static class PopulationLaws {
             var (at, low) = (row + (rng.Next(5) * Measure.Round(Measure.Struct(part, LayoutRule.State).Size, Measure.Struct(part, LayoutRule.State).Align)), rng.Next(-40, 36));
             BitConverter.TryWriteBytes(block.AsSpan(at + offsets[1]), low);
             BitConverter.TryWriteBytes(block.AsSpan(at + offsets[2]), (long)(low + rng.Next(3, 8)));
-            var want = 1U;
-            try {
-                Restore.Check(layout, block);
-            } catch (Refusal r) when (r.Code == "LAY10") {
-                want = 0;
-            }
+            var want = Loaded(layout, block);
             seen[want]++;
-            var got = Asked(text, block) % 10;
+            var got = judge(text, block) % 10;
             Assert.True(got == want, $"a span {low} is {(want == 1 ? "loaded" : "refused")} by the compiler, and the node says {got}");
         }
         Assert.True(seen.All(n => n > 50), $"of the states, {seen[0]} are refused and {seen[1]} loaded");
@@ -647,14 +664,9 @@ static class PopulationLaws {
             var type = (StructType)Any(0);
             var zeros = new byte[Measure.Struct(type, LayoutRule.State).Size];
             var one = new LayoutDescriptor(LayoutRule.State, type);
-            var want = 11U;
-            try {
-                Restore.Check(one, zeros);
-            } catch (Refusal r) when (r.Code == "LAY10") {
-                want = 0;
-            }
+            var want = 11 * Loaded(one, zeros);
             seen[want & 1]++;
-            var got = Asked(LayoutDescriptor.Decode(one.Encode()).Encode(), zeros);
+            var got = judge(LayoutDescriptor.Decode(one.Encode()).Encode(), zeros);
             Assert.True(got == want, $"zeros are {(want == 11 ? "a" : "no")} value of {type}, and the node says {got}");
         }
         Assert.True(seen.All(n => n > 50), $"of the types, zeros are a value of {seen[1]} and none of {seen[0]}");
@@ -675,19 +687,10 @@ static class PopulationLaws {
             var bare = new StructType(new Field("low", LType.Of(Kind.I32)), new Field("high", LType.Of(Kind.I64)), new Field("held", Any(deep + 1)), new Field("more", Any(deep + 1)));
             return rng.Next(2) == 0 ? bare : bare with { Facts = new LayoutFact[] { new(new LayoutTerm[] { new(0, Kind.I32, 1), new(8, Kind.I64, -1) }, rng.Next(-1, 2)) } };
         }
-
-        uint Asked(byte[] text, byte[] block) {
-            const int home = 4096, room = 4096;
-            var (first, whole) = (Measure.Round(text.Length, 8), Measure.Round(block.Length, 8));
-            var memory = new byte[first + whole + room];
-            text.CopyTo(memory, 0);
-            block.CopyTo(memory, first);
-            return (uint)new Interpreter(linked, memory) { MemoryBase = home }.Call("loads", [home], [text.Length], [home + first], [block.Length], [home + first + whole], [room])[0][0];
-        }
     }
 
     /// <summary>Plays the editions of a world one after the other, in the node and by the interpreter, and compares the state of each tick.</summary>
-    static void Played(string[] editions, Action<ulong>? moves) {
+    internal static void Played(string[] editions, Action<ulong>? moves) {
         var session = new Session { Cuts = moves is null };  // As an author's run, which holds and mends where a plan for players is refused.
         using var store = new StoreDirectory();
         var (node, stub) = MappedModules.Headless.Value;

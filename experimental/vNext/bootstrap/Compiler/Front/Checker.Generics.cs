@@ -54,7 +54,7 @@ public sealed partial class Checker {
     /// <summary>Gets the active type-parameter binding for the specialization currently being checked.</summary>
     Chosen? chosen;
 
-    static readonly Kind[] Wholes = [Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128, Kind.U8, Kind.U16, Kind.U32, Kind.U64, Kind.U128];
+    static readonly Kind[] Wholes = [Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128, Kind.I256, Kind.U8, Kind.U16, Kind.U32, Kind.U64, Kind.U128, Kind.U256];
     static readonly Kind[] Fractions = [Kind.Fixed64, Kind.Unit64, Kind.Float32];
     static readonly Kind[] Choosable = [.. Wholes, .. Fractions];
     static readonly Dictionary<string, Kind[]> Groups = new(StringComparer.Ordinal) {
@@ -180,7 +180,9 @@ public sealed partial class Checker {
         if (group.Nodes is [var only] && Groups.TryGetValue(only.Text, out var all)) {
             // A range on a parameter involving the type variable excludes float32 from the group.
             var ranged = parameters.Any(n => Ranged(n, type, span));
-            kinds.AddRange(all.Where(k => !ranged || k != Kind.Float32));
+            // There are no vectors of 256-bit integers, so a function that has vectors of the type is not for them.
+            var vectors = module.Syntax.Nodes.Where(n => n.Span.Start <= group.Span.Start && group.Span.End <= n.Span.End).Any(n => Vectors(n, type, span));
+            kinds.AddRange(all.Where(k => (!ranged || k != Kind.Float32) && !(vectors && k.IsWide)));
         } else {
             foreach (var n in group.Nodes) {
                 var at = Array.FindIndex(Choosable, k => k.Name == n.Text);
@@ -207,6 +209,8 @@ public sealed partial class Checker {
     /// <summary>Returns whether a type syntax node mentions the lane parameter, as <c>TxN</c>, <c>fixed64xN</c> or <c>unit(T)xN</c>.</summary>
     static bool Spans(Syntax s, string span) => s.Kind == SyntaxKind.NamedType && Enumerable.Range(0, 2).Any(i => s.Token(TokenKind.Name, i) is { } n && s.TextOf(n).EndsWith("x" + span, StringComparison.Ordinal))
         || s.Kind == SyntaxKind.Name && s.Text == span || s.Nodes.Any(n => Spans(n, span));
+    /// <summary>Returns whether a type syntax node mentions a vector of <paramref name="type"/>.</summary>
+    static bool Vectors(Syntax s, string type, string span) => type.Length > 0 && (s.Kind is SyntaxKind.NamedType or SyntaxKind.Name && NameOf(s, 0) is { } n && LanesOf(n, type, span, 2) > 1 || s.Nodes.Any(n => Vectors(n, type, span)));
     static bool Ranged(Syntax s, string type, string span) => s.Kind == SyntaxKind.RangedType && Names(s.Nodes[0], type, span) || s.Nodes.Any(n => Ranged(n, type, span));
     /// <summary>Returns the lane count of <paramref name="type"/>, <c>{type}x2..4</c> or <c>{type}x{span}</c>, or 0 otherwise.</summary>
     static int LanesOf(string name, string type, string span, int lanes) => type.Length == 0 || !name.StartsWith(type, StringComparison.Ordinal) ? 0 : name.Length == type.Length ? 1
@@ -245,6 +249,7 @@ public sealed partial class Checker {
             return null;
         }
         if (LanesOf(name, c.Name, c.Span, c.Lanes) is > 0 and var lanes) {
+            if (lanes > 1 && c.Kind.IsWide) return null;
             return Lanes(c.Kind, lanes);
         }
         return c.Span.Length > 0 && name.EndsWith("x" + c.Span, StringComparison.Ordinal) && Plains.GetValueOrDefault(name[..^(c.Span.Length + 1)]) is Ty.Plain { Limits: null, Type: { IsVector: false, IsNumeric: true } t } ? Lanes(t.Kind, c.Lanes) : null;
@@ -266,7 +271,7 @@ public sealed partial class Checker {
             Error("T040", span, new($"`{what}({of})` is not defined for `{of}`") {
                 Note = what switch {
                     "unit" => "`unit` supports `fixed64`, `unit64`, and `float32`.",
-                    "wide" => "`wide` supports 8-, 16-, 32-, and 64-bit scalar integer types without a declared range.",
+                    "wide" => "`wide` supports scalar integer types of 8 to 128 bits without a declared range.",
                     _ => $"`{what}` supports scalar integer types without a declared range.",
                 },
                 Help = "Pass a supported numeric type to the type operator.",
@@ -276,7 +281,7 @@ public sealed partial class Checker {
         if (lanes.Length == 0) {
             return new Ty.Plain(PType.Of(found));
         }
-        if (LanesOf("T" + lanes, "T", chosen?.Span ?? "", chosen?.Lanes ?? 0) is > 0 and var count) {
+        if (LanesOf("T" + lanes, "T", chosen?.Span ?? "", chosen?.Lanes ?? 0) is > 0 and var count && !(count > 1 && found.IsWide)) {
             return Lanes(found, count);
         }
         Error("T040", span, new($"Invalid lane suffix `{lanes}`") { Help = "Use `x2`, `x3` or `x4`, or `xN` with `N` from a `where` clause." }, Stand(span, $"{what}({of})"));

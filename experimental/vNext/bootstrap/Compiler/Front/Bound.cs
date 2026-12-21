@@ -46,8 +46,11 @@ public abstract record Expr(Ty Type) {
     public virtual bool Eager => true;
 }
 
-/// <summary>A constant value stored as one <see cref="UInt128"/> bit pattern per lane.</summary>
-public sealed record Literal(Ty Type, Seq<UInt128> Lanes) : Expr(Type);
+/// <summary>A constant value stored as one <see cref="UInt128"/> bit pattern per lane, or as the <see cref="Literals.Words"/> of a long number.</summary>
+public sealed record Literal(Ty Type, Seq<UInt128> Lanes) : Expr(Type) {
+    /// <summary>The number of each lane.</summary>
+    public IEnumerable<BigInteger> Numbers => Literals.Numbers(Type.Held!, Lanes);
+}
 public sealed record Read(Place Place) : Expr(Place.Type) {
     /// <summary>Source span of the identifier for reference tracking.</summary>
     public Span? At { get; init; }
@@ -277,7 +280,7 @@ public sealed record MemoryWrite(Ty Type, Expr At, Expr Value) : Statement {
 
 /// <summary>Byte offsets in the example runner’s buffer. Each line records its 1-based relative number before execution, and failed equalities can record two 128-bit operands.</summary>
 public static class ExampleReport {
-    public const int Line = 0, Type = 4, Left = 16, Right = 32, Lets = 64;
+    public const int Line = 0, Type = 4, Left = 32, Right = 64, Lets = 128;
     /// <summary>Slot size in bytes, slot count for captured bindings and loop counters, and total report size in bytes.</summary>
     public const int Let = 64, MostLets = 7, Size = Lets + Let * MostLets;
 }
@@ -494,5 +497,5 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
         }
     }
 
-    static int Leaves(LType t) => t is StructType st ? st.Fields.Sum(f => Leaves(f.Type)) : t is EnumType { Holds: true } e ? Math.Max(1, Measure.Named(e, LayoutRule.State).Size / 8) : t is HandleType ? 3 : 1;
+    static int Leaves(LType t) => t is StructType st ? st.Fields.Sum(f => Leaves(f.Type)) : t is EnumType { Holds: true } e ? Math.Max(1, Measure.Named(e, LayoutRule.State).Size / 8) : t is ScalarType { Kind.IsWide: true } ? PType.WideWords : t is HandleType ? 3 : 1;
 }

@@ -54,8 +54,10 @@ public sealed record Bounds(BigInteger Low, BigInteger High) {
         : (k.IsFixed ? new Bounds(low, high).Contains(Full(k)) : new Bounds(low, high) == Full(k)) ? $"any `{k.Name}`" : $"`{Spell(k, low)}..={Spell(k, high)}`";
     public string Text(Kind k) => Written ?? $" in {Spell(k, Low)}..={Spell(k, High)}";
     public void Write(ByteWriter w, Kind k) {
+        Span<byte> bytes = stackalloc byte[k.Size];
         foreach (var end in new[] { Low, High }) {
-            for (var i = 0; i < k.Size; i++) w.U8((byte)((end >> (8 * i)) & 255));
+            Int.Write(k, end, bytes);
+            w.Bytes(bytes);
         }
     }
     public static Bounds Read(ref ByteReader r, Kind k) {
@@ -124,7 +126,7 @@ public sealed record LayoutFact(Seq<LayoutTerm> Terms, Int128 Plus) {
 
     public bool Holds(ReadOnlySpan<byte> value) {
         BigInteger sum = Plus;
-        foreach (var t in Terms) sum += t.Times * new BigInteger(value.Slice((int)t.At, t.Kind.Size), !t.Signed);
+        foreach (var t in Terms) sum += t.Times * Int.Read(t.Kind, value[(int)t.At..]);
         return sum <= 0;
     }
 
@@ -198,7 +200,7 @@ public static class Measure {
     public static int Round(int x, int a) => (x + a - 1) / a * a;
 
     public static (int Size, int Align) Of(LType t, LayoutRule rule) => t switch {
-        ScalarType s => (s.Kind.Size, s.Kind.Size),
+        ScalarType s => (s.Kind.Size, s.Kind.Align),
         VecType v => Vec(v, rule),
         ArrayType a => ArraySize(a, rule),
         EnumType e => Named(e, rule) is var (size, align, _) ? (size, align) : default,
@@ -370,7 +372,7 @@ static partial class LayoutCheck {
                 Allowed(rule, s.Kind, t);
                 break;
             case VecType v:
-                Require.That(v.Count is >= 2 and <= 4, "LAY05", $"Invalid vector lane count {v.Count}; expected 2, 3, or 4. Rebuild the layout descriptor.");
+                Require.That(v.Count is >= 2 and <= 4 && !v.Element.IsWide, "LAY05", $"Invalid vector `{v}`: it has 2, 3 or 4 lanes, of at most 128 bits each. Rebuild the layout descriptor.");
                 Allowed(rule, v.Element, t);
                 break;
             case ArrayType a:
@@ -432,7 +434,7 @@ static partial class LayoutCheck {
             Kind.I8 => ((Int128)sbyte.MinValue, (Int128)sbyte.MaxValue), Kind.I16 => (short.MinValue, short.MaxValue), Kind.I32 => (int.MinValue, int.MaxValue), Kind.I64 => (long.MinValue, long.MaxValue),
             Kind.U8 => (0, byte.MaxValue), Kind.U16 => (0, ushort.MaxValue), Kind.U32 => (0, uint.MaxValue), Kind.U64 => (0, ulong.MaxValue),
             // Only an integer word backs an enum: no number fits any other.
-            Kind.Bool or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Open or Kind.Ptr => (1, 0),
+            Kind.Bool or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.U256 or Kind.I256 or Kind.Unit64 or Kind.Open or Kind.Ptr => (1, 0),
         };
         var (keys, numbers) = (new HashSet<string>(StringComparer.Ordinal), new HashSet<Int128>());
         foreach (var v in e.Values.Concat(e.Retired)) {
@@ -625,7 +627,7 @@ static class LayoutCodec {
             var bounded = kind == 26 ? (Kind)r.U8("bounded kind") : default;
             r.Zeros(kind == 26 ? 2 : 3, "type record's reserved bytes", "LAY99");
             LType t = kind switch {
-                >= 1 and <= 14 or 22 or 23 or 25 => LType.Of((Kind)kind),
+                _ when Enum.IsDefined((Kind)kind) && (Kind)kind is not (Kind.Open or Kind.Ptr) => LType.Of((Kind)kind),
                 26 => new ScalarType(bounded, Bounds.Read(ref r, bounded)),
                 16 => Vector(Ref(r.U32("vector element"), "vector element"), (int)r.U32("vector width")),
                 17 => new ArrayType(Ref(r.U32("array element"), "array element"), (int)r.U32("array length")),

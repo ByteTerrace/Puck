@@ -8,7 +8,7 @@ namespace Puck.Compiler;
 public abstract record Ty {
     public static readonly Ty Bool = new Plain(PType.Bool), Fixed64 = new Plain(PType.Fixed64), Unit64 = new Plain(PType.Of(Kind.Unit64)), Fixed32 = new Plain(PType.Of(Kind.Fixed32)),
         Float32 = new Plain(PType.Float32), Ptr = new Plain(PType.Ptr), U32 = new Plain(PType.U32), I32 = new Plain(PType.I32),
-        I64 = new Plain(PType.Of(Kind.I64)), U64 = new Plain(PType.Of(Kind.U64)), I128 = new Plain(PType.Of(Kind.I128)), U128 = new Plain(PType.Of(Kind.U128)), Vec2 = new Plain(PType.Vec(Kind.Fixed64, 2)), Words = new Plain(PType.Vec(Kind.U32, 4));
+        I64 = new Plain(PType.Of(Kind.I64)), U64 = new Plain(PType.Of(Kind.U64)), I128 = new Plain(PType.Of(Kind.I128)), U128 = new Plain(PType.Of(Kind.U128)), I256 = new Plain(PType.Of(Kind.I256)), U256 = new Plain(PType.Of(Kind.U256)), Vec2 = new Plain(PType.Vec(Kind.Fixed64, 2)), Words = new Plain(PType.Vec(Kind.U32, 4));
     /// <summary>Unit type returned by functions without a return value.</summary>
     public static readonly Ty None = new Special("nothing");
     /// <summary>Sentinel for an already-reported or unresolved type; compatible with any type to avoid cascading errors.</summary>
@@ -313,6 +313,7 @@ public abstract record Ty {
     /// <summary>Gets how this type lies in memory, for code that does not know its names or leaves it open.</summary>
     public Shape Shape => this switch {
         Open => new Shape.Leaf(PType.Open(0)),
+        Plain { Type.IsWide: true } => new Shape.Parts(Leaves.Select(word => (Shape)new Shape.Leaf(word)).ToArray()),
         Plain p => new Shape.Leaf(p.Type),
         Enum { Holds: false } e => new Shape.Leaf(e.Whole),
         Enum { IsOpen: false } e => new Shape.Parts(e.WordTypes.Select(w => (Shape)new Shape.Leaf(w)).ToArray(), Measure.Of(e.ToLayout(), LayoutRule.State).Align),
@@ -354,7 +355,7 @@ public abstract record Ty {
     public static readonly Record AddCarry = new("AddCarry", [("sum", U64), ("carry", Bool)]);
     public static readonly Record SubBorrow = new("SubBorrow", [("difference", U64), ("borrow", Bool)]);
     /// <summary>Internal record holding limbs of an integer formula wider than 128 bits, low word first.</summary>
-    internal static readonly Record Limbs = new("Limbs", [.. Enumerable.Range(0, Formula.MostBits / 64).Select(i => ($"word{i}", (Ty)U64))]);
+    internal static readonly Record Limbs = new("Limbs", [.. Enumerable.Range(0, Formula.ComparedBits / 64).Select(i => ($"word{i}", (Ty)U64))]);
 
     /// <summary>Gets the PIR type for primitives, vectors, and addresses, or null for enums and aggregates.</summary>
     public PType? Pir => this is Plain p ? p.Type : this == Host || this is Ref or Owner ? PType.Ptr : null;
@@ -365,6 +366,7 @@ public abstract record Ty {
 
     /// <summary>Gets the ordered scalar and vector leaves that compose this type in PIR.</summary>
     public IEnumerable<PType> Leaves => this switch {
+        Plain { Type.IsWide: true } => Enumerable.Repeat(PType.Of(Kind.U64), PType.WideWords),
         Plain p => [p.Type],
         Enum e => e.Holds ? e.WordTypes : [e.Whole],
         Record r => r.Members.SelectMany(m => m.Type.Leaves),
@@ -376,6 +378,12 @@ public abstract record Ty {
         Maybe { Of: View { Count: null } } m => m.Of.Leaves,
         Maybe m => [.. m.Of.Leaves, PType.Bool],
         _ => [],
+    };
+
+    /// <summary>Gets for each of <see cref="Leaves"/> which word of which number it is, if that has several, or null.</summary>
+    public IEnumerable<(Kind Of, int Word)?> WordOf => this switch {
+        Record r => r.Members.SelectMany(m => m.Type.WordOf), Maybe m => [.. m.Of.WordOf, null],
+        Plain { Type: { IsWide: true } t } => Enumerable.Range(0, PType.WideWords).Select(k => ((Kind, int)?)(t.Kind, k)), _ => Leaves.Select(_ => ((Kind, int)?)null),
     };
 
     /// <summary>Gets whether an initializer may be omitted because every part has a default.</summary>
@@ -471,8 +479,8 @@ public abstract record Ty {
 /// </remarks>
 public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZero = false) {
     public static Range Exactly(BigInteger v) => new(v, v, v != 0);
-    /// <summary>Fallback interval from -2^256 to 2^256, wide enough for a product of two <c>u128</c> values.</summary>
-    public static readonly Range Any = new(-(BigInteger.One << 256), BigInteger.One << 256);
+    /// <summary>Fallback interval from -2^512 to 2^512, wide enough for a product of two <c>u256</c> values.</summary>
+    public static readonly Range Any = new(-(BigInteger.One << 512), BigInteger.One << 512);
 
     /// <summary>Returns the scalar range for <paramref name="t"/>, or <see cref="Any"/> for a float.</summary>
     public static Range Of(PType t) => t.Kind switch {
@@ -480,7 +488,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         Kind.Fixed64 or Kind.Fixed32 or Kind.Unit64 => new(Formats.Fixed.Least(t.Kind), Formats.Fixed.Max(t.Kind)),
         Kind.Snorm16 => new(short.MinValue, short.MaxValue),
         Kind.Ptr => new(0, ulong.MaxValue),
-        Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 => new(Int.MinOf(IntOf(t)), Int.MaxOf(IntOf(t))),
+        Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 or Kind.U256 or Kind.I256 => new(Int.MinOf(IntOf(t)), Int.MaxOf(IntOf(t))),
         Kind.Float16 or Kind.Float32 or Kind.Open => Any,
     };
 
@@ -536,15 +544,18 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         // Two's complement numbers in `-2^k..2^k` keep AND and XOR there, and AND keeps no more than the larger operand.
         Pir.Arith.And when Covering(a, b) is { } k => new(-k, BigInteger.Max(a.High, b.High)),
         Pir.Arith.Xor when Covering(a, b) is { } k => new(-k, k - 1),
-        Pir.Arith.Shr when b.Low >= 0 && b.High < 128 => Corners(a, b, (x, n) => x >> (int)n),
-        Pir.Arith.Shl when b.Low >= 0 && b.High < 128 => Corners(a, b, (x, n) => x << (int)n) with { NotZero = a.ExcludesZero },
+        Pir.Arith.Shr when b.Low >= 0 && b.High < MostWidth => Corners(a, b, (x, n) => x >> (int)n),
+        Pir.Arith.Shl when b.Low >= 0 && b.High < MostWidth => Corners(a, b, (x, n) => x << (int)n) with { NotZero = a.ExcludesZero },
         Pir.Arith.And or Pir.Arith.Xor or Pir.Arith.Shr or Pir.Arith.Shl or Pir.Arith.Rotl or Pir.Arith.Rotr => Any,
     };
 
-    /// <summary>Returns the smallest power of two <c>2^k</c> whose signed span <c>-2^k..2^k</c> covers both ranges, or null past 128 bits.</summary>
+    /// <summary>The bits of the widest integer type.</summary>
+    internal const int MostWidth = 256;
+
+    /// <summary>Returns the smallest power of two <c>2^k</c> whose signed span <c>-2^k..2^k</c> covers both ranges, or null past the widest type.</summary>
     static BigInteger? Covering(Range a, Range b) {
         var (low, high) = (BigInteger.Min(a.Low, b.Low), BigInteger.Max(a.High, b.High));
-        for (var k = BigInteger.One; k <= BigInteger.One << 127; k <<= 1) {
+        for (var k = BigInteger.One; k <= BigInteger.One << (MostWidth - 1); k <<= 1) {
             if (-k <= low && high < k) {
                 return k;
             }

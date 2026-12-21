@@ -198,13 +198,13 @@ example {
 /// functions take their constants from these numbers.
 export fn root_fraction(rank: u32 in 0..1024, cube: bool) -> u64 {
   let prime = nth(rank = rank)
-  let steps: u128 = 1 << 64
   // The root in steps of 2^-64, found from its highest bit down. No root of a prime is a whole number of these steps.
+  let goal: u256 = u256(prime) << (if cube then 192 else 128)
   var root: u128 in 0..1 << 71 = 0
   for i in 0..71 {
     let next = root | (1 << u128(70 - i))
-    let fits = if cube then next * next * next < prime * steps * steps * steps else next * next < prime * steps * steps
-    if fits { root = next }
+    let raised: u256 = if cube then next * next * next else next * next
+    if raised < goal { root = next }
   }
   return wrap(root)
 }
