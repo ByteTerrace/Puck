@@ -1146,6 +1146,9 @@ public sealed partial class Checker {
                 }
                 var symbol = first.Kind == SyntaxKind.Name ? first.Text : "";
                 if (Find(symbol) is null && functions.TryGetValue(symbol, out var g)) {
+                    if (g.Facts.Any(f => !f.OfResult)) {
+                        return Bad("T047", first.Span, new($"Cannot take the address of `{symbol}`, which says facts of its parameters") { Help = "A call through an address proves nothing. Check the arguments in the body instead." }, Stand(s.Span, "null"));
+                    }
                     if (g.Parameters.Any(p => !p.Type.IsBroken && AbiOf(p.Type) is null) || g.Result != Ty.None && !g.Result.IsBroken && AbiOf(g.Result) is null) {
                         return Bad("T012", first.Span, new("Cannot take address of function with a type outside the scalar ABI") {
                             Help = "Check that each parameter and the result fit the foreign calling convention.",

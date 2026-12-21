@@ -254,6 +254,8 @@ public sealed partial class Checker {
     static Term? TermOf(Expr e, int lane = -1) => Unled(e) switch {
         Read { Place: { Count: 1, Root: { Kind: not VariableKind.Old } root } p } r when r.Type.Pir is { IsVector: var several } && several == lane >= 0 => new(root, p.Leaf, several ? lane : p.Lane),
         MemoryRead { Holds: { } held } => new(held, 0),
+        // The steps of a fixed-point number go by its name.
+        Cast { Op: ConvertOp.Raw, A: { Type.Pir: { IsFixed: true, IsVector: false } } of } when lane < 0 => TermOf(of),
         _ => null,
     };
 
@@ -279,7 +281,7 @@ public sealed partial class Checker {
     /// <summary>Extracts <c>term + constant</c> from a checked (non-wrapping, non-saturating) integer expression.</summary>
     static (Term Name, BigInteger Plus)? Linear(Expr e) => e.Type is not Ty.Plain { IsWhole: true } ? null : Unled(e) switch {
         Literal l => (default, l.Range.Low),
-        Read or MemoryRead => TermOf(e) is { } name ? (name, 0) : null,
+        Read or MemoryRead or Cast { Op: ConvertOp.Raw } => TermOf(e) is { } name ? (name, 0) : null,
         Cast { Op: ConvertOp.Convert or ConvertOp.Wrap } c when c.A.Range.Within(Range.Of(c.Type.Pir!)) => Linear(c.A),
         Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.A) is Read { Place: { Lane: < 0, Leaf: 0, Count: 1, Root: { Kind: not VariableKind.Old } root } } && Unled(m.B) is Literal by && by.Range.Low > 1 && by.Range.Low <= int.MaxValue => (new Term(root, -(int)by.Range.Low), 0),
         Operate { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub } o when Unled(o.B) is Literal by && Linear(o.A) is var (x, p) => (x, o.Op == Arith.Add ? p + by.Range.Low : p - by.Range.Low),
@@ -305,7 +307,7 @@ public sealed partial class Checker {
             Arith.Shr when a.Low >= 0 => [.. all, .. Less(o.A, a.Low >= 1 && b.Low >= 1 ? 1 : 0), .. Scaled(o)],
             Arith.Rem when b.Low >= 1 => [.. all, .. Less(o.B, 1), .. a.Low >= 0 ? Over(o.A) : []],
             Arith.And => [.. all, .. a.Low >= 0 ? Over(o.A) : [], .. b.Low >= 0 ? Over(o.B) : []],
-            Arith.Sub when o.Mode == Mode.Sat && b.Low >= 0 && a.Low >= 0 => [.. all, .. Over(o.A)],
+            Arith.Sub when o.Mode == Mode.Sat && b.Low >= 0 => [.. all, .. Over(o.A)],
             Arith.Sub when o.Mode == Mode.Proved && b.Low >= 0 => [.. all, .. Less(o.A, b.Low)],
             Arith.Add when o.Mode == Mode.Proved => [.. all, .. b.High <= 0 || Unled(o.B) is Literal ? Less(o.A, -b.High) : [], .. a.High <= 0 || Unled(o.A) is Literal ? Less(o.B, -a.High) : []],
             Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.Max or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr => all,
@@ -559,7 +561,7 @@ public sealed partial class Checker {
     /// <summary>Reads an index as a sum of names, each times a constant, and a constant, in the order written: <c>y * 16 + x + 1</c>.</summary>
     static ((Term Of, BigInteger Times)[] Names, BigInteger Plus)? Terms(Expr e) => e.Type is not Ty.Plain { IsWhole: true } ? null : Unled(e) switch {
         Literal l => ([], l.Range.Low),
-        Read or MemoryRead => TermOf(e) is { } name ? ([(name, 1)], 0) : null,
+        Read or MemoryRead or Cast { Op: ConvertOp.Raw } => TermOf(e) is { } name ? ([(name, 1)], 0) : null,
         Cast { Op: ConvertOp.Convert or ConvertOp.Wrap } c when c.A.Range.Within(Range.Of(c.Type.Pir!)) => Terms(c.A),
         Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.B) is Literal by && Terms(m.A) is var (names, plus) => ([.. names.Select(n => (n.Of, n.Times * by.Range.Low))], plus * by.Range.Low),
         Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.A) is Literal by && Terms(m.B) is var (names, plus) => ([.. names.Select(n => (n.Of, n.Times * by.Range.Low))], plus * by.Range.Low),

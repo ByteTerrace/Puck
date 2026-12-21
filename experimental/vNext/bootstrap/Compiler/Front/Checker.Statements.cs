@@ -879,6 +879,12 @@ public sealed partial class Checker {
         flow.Become(p, value.Range);
         Learn(new Read(p), 0, value);
         Learn(value, 0, new Read(p));
+        // A fixed-point number that is exactly what it was made from stands beside it in steps, lane by lane.
+        if (p.Type is Ty.Plain { Type: { IsFixed: true } own }) {
+            for (var lane = own.IsVector ? 0 : -1; lane < (own.IsVector ? own.Lanes : 0); lane++) {
+                if (LaneOf(value, lane) is { } from && LaneOf(new Read(p), lane) is { } to && InSteps(to, from, true) is var (x, y)) Compare(Cmp.Eq, x, y);
+            }
+        }
     }
 
     /// <summary>

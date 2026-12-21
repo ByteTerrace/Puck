@@ -2818,6 +2818,7 @@ public sealed partial class Checker {
         void Compared(Cmp op, Expr x, Expr y) {
             op = truth ? op : op.Inverse;
             if (x.Type.Pir!.IsFixed || y.Type.Pir!.IsFixed) {
+                if (InSteps(x, y) is var (one, other)) Compare(op, one, other);
                 NarrowExact(op, x, y);
                 return;
             }

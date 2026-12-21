@@ -105,6 +105,12 @@ static class ExtractionLaws {
         ("fn some(n: u32) -> u32 where result < n + 1 { return n } fn f(n: u32 in 0..=9) -> u32 { return n - some(n = n) }", n => 0),
         ("fn some(n: u32) -> u32 where result < n + 1 { return n + 1 } fn f(n: u32 in 0..=9) -> u32 { return n }", null),
         ("fn at(v: [u8], n: u8) -> u64? where result < length(v) { for i in 0..length(v) bound 99 { if v[i] == n { return i } } return none } fn f(n: u32 in 0..=9) -> u8 { let v = stack([u8; 5]) for i in 0..5 { v[i] = i + 3 } let k = at(v = v[0..5], n = u8(n)) else { return 0 } return v[k] }", n => n is >= 3 and <= 7 ? n : 0),
+        ("fn left(bag: u32, taken: u32) -> u32 where taken <= bag { return bag - taken } const taken: u32 = 4 fn f(n: u32 in 0..=9) -> u32 { return n }", null),
+        ("fn left(room: u32, used: u32) -> u32 where used <= room { return room - used } fn f(n: u32 in 0..=9) -> u32 { return used }", null),
+        ("struct In { x: u32 = 0 } struct Out { a: In = In() b: u32 = 0 } where a.x <= b fn f(n: u32 in 0..=9) -> u32 { return n }", null),
+        ("struct Some { n: u32 } fn g(s: &Some, i: u32) -> u32 where i < s.n { return i } fn f(n: u32 in 0..=9) -> u32 { return n }", null),
+        ("fn g(a: u64, b: u64) -> u64 where a * 18446744073709551615 <= b { return a } fn f(n: u32 in 0..=9) -> u32 { return n }", null),
+        ("struct Some { n: u32 } fn g(s: Some, i: u32) -> u32 where i < s.n { return s.n - i } fn f(n: u32 in 0..=9) -> u32 { return g(s = Some(n = 10), i = n) }", n => 10 - n),
         ("fn no(n: u32 in 0..=3) where n > 5 { } fn f(n: u32 in 0..=9) -> u32 { return n }", null),
         // A name written from itself: in the value it means what it was, so nothing cancels.
         ("fn f(n: u32 in 0..=9) -> u32 { var v: u32 = 3 v = v + n let z: u32 in 0..=1 = n + 1 return z }", null),
@@ -134,6 +140,13 @@ static class ExtractionLaws {
         ("struct Span { low: i32 = 0 high: i32 = 0 } where low <= high fn f(n: u32 in 0..=9) -> i32 { var s = Span(low = 1, high = 9) s = Span(low = n - 5, high = n) return s.high - s.low }", n => 5),
         ("struct Span { low: i32 = 1 high: i32 = 0 } where low <= high fn f(n: u32 in 0..=9) -> u32 { return n }", null),
         ("struct Span { low: i32 = 0 high: i32 = 0 } where low < high fn f(n: u32 in 0..=9) -> u32 { return n }", null),
+        // Fixed-point numbers in steps, lane by lane; what is stored stops at the ends of its type.
+        ("struct Box { least: fixed64x2 greatest: fixed64x2 } where all(least <= greatest) fn wide(b: Box) -> fixed64 in 0.. { return b.greatest.x - b.least.x } fn f(n: u32 in 0..=9) -> i64 { return floor(wide(b = Box(least = (n, 0), greatest = (9, 1)))) }", n => 9 - n),
+        ("struct Box { least: fixed64x2 greatest: fixed64x2 } where all(least <= greatest) fn wide(b: Box) -> fixed64 in 0.. { return b.greatest.x - b.least.x } fn f(n: u32 in 0..=9) -> i64 { return floor(wide(b = Box(least = (n, 0), greatest = (8, 1)))) }", null),
+        ("struct Box { least: fixed64x2 greatest: fixed64x2 } where all(least <= greatest) fn wide(b: Box) -> fixed64 in 0.. { return b.greatest.x - b.least.x } fn f(n: u32 in 0..=9) -> i64 { let at: fixed64x2 = (n, n) let half: fixed64x2 = (0.5, 1) return floor(wide(b = Box(least = at - half, greatest = at + half))) }", n => 1),
+        ("struct Box { least: fixed64x2 greatest: fixed64x2 } where all(least <= greatest) fn wide(b: Box) -> fixed64 in 0.. { return b.greatest.x - b.least.x } fn f(n: u32 in 0..=9) -> i64 { let at: fixed64x2 = (n, n) return floor(wide(b = Box(least = at, greatest = at - (0, 0.5)))) }", null),
+        ("fn left(bag: fixed64, taken: fixed64) -> fixed64 where taken + 0.5 <= bag and result >= 0.5 { return bag - taken } fn f(n: u32 in 0..=9) -> i64 { return floor(left(bag = 9.5, taken = n)) }", n => 9 - n),
+        ("fn left(bag: fixed64, taken: fixed64) -> fixed64 where taken + 0.5 <= bag { return bag - taken } fn f(n: u32 in 0..=9) -> i64 { return floor(left(bag = 9.25, taken = n)) }", null),
         // Relations that one turn of a loop leaves standing hold in every turn, and after it; a middle lies below its upper end.
         ("fn first(keys: [u8], key: u8) -> u64 where result <= length(keys) { var low: u64 = 0 var high = length(keys) while low < high bound 64 { let middle = low + (high - low) / 2 if keys[middle] < key { low = middle + 1 } else { high = middle } } return low } fn f(n: u32 in 0..=9) -> u64 { let v = stack([u8; 7]) for i in 0..7 { v[i] = i + 1 } return first(keys = v, key = u8(n)) }", n => n == 0 ? 0 : Math.Min(n - 1, 7)),
         ("fn f(n: u32 in 0..=9) -> u32 { var low: u32 = 0 var high = n while low < high bound 64 { let middle = (low + high) / 2 if middle < 4 { low = middle + 1 } else { high = middle } } return high - low + low }", n => Math.Min(n, 4)),

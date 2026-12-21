@@ -233,7 +233,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         w.U8(facts.Count);
         foreach (var fact in facts) {
             w.Str(fact.Said).Str(fact.Plus.ToString(CultureInfo.InvariantCulture)).U8(fact.Names.Count);
-            foreach (var n in fact.Names) w.U8(n.Of + 1).U32((uint)n.Leaf).Str(n.Times.ToString(CultureInfo.InvariantCulture));
+            foreach (var n in fact.Names) w.U8(n.Of + 1).U32((uint)n.Leaf).Str(n.Times.ToString(CultureInfo.InvariantCulture)).U8(n.Lane + 1);
         }
     }
 
@@ -242,7 +242,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         for (var k = 0; k < facts.Length; k++) {
             var (said, plus) = (r.Str("fact", "PLN99"), BigInteger.Parse(r.Str("fact", "PLN99"), CultureInfo.InvariantCulture));
             var of = new FactName[r.U8("fact name count")];
-            for (var i = 0; i < of.Length; i++) of[i] = new(r.U8("fact name") - 1, (int)r.U32("fact leaf"), long.Parse(r.Str("fact factor", "PLN99"), CultureInfo.InvariantCulture));
+            for (var i = 0; i < of.Length; i++) of[i] = new(r.U8("fact name") - 1, (int)r.U32("fact leaf"), long.Parse(r.Str("fact factor", "PLN99"), CultureInfo.InvariantCulture), r.U8("fact lane") - 1);
             facts[k] = new(of, plus, said);
         }
         return facts;

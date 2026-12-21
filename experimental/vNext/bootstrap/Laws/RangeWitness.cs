@@ -99,7 +99,7 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
     /// <summary>What a struct says of its members that these do not satisfy, if anything.</summary>
     public static Fact? Broken(Ty.Record r, BigInteger[][] made) {
         int Leaf(FactName n) => r.Members.Take(n.Of).Sum(m => m.Type.Leaves.Count()) + n.Leaf;
-        return r.Facts.FirstOrDefault(f => f.Names.Aggregate(f.Plus, (sum, n) => sum + n.Times * made[Leaf(n)][0]) > 0);
+        return r.Facts.FirstOrDefault(f => f.Names.Aggregate(f.Plus, (sum, n) => sum + n.Times * made[Leaf(n)][Math.Max(0, n.Lane)]) > 0);
     }
 
     /// <summary>Writes a value where nothing is checked, as the caller of a function would have made it.</summary>
@@ -491,7 +491,7 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
         handed = [];
         try {
             for (var i = 0; i < args.Length; i++) frame.Now[f.Parameters[i]] = Given(f.Parameters[i].Type, args[i], () => $"`{f.Parameters[i].Name}` of `{f.Name}`");
-            void Hold(Fact fact) => Claim(fact.Names.Aggregate(fact.Plus, (sum, n) => sum + n.Times * (n.Of < 0 ? frame.Result : args[n.Of])[n.Leaf][0]) <= 0, () => $"`{fact.Said}` of `{f.Name}` does not hold");
+            void Hold(Fact fact) => Claim(fact.Names.Aggregate(fact.Plus, (sum, n) => sum + n.Times * (n.Of < 0 ? frame.Result : args[n.Of])[n.Leaf][Math.Max(0, n.Lane)]) <= 0, () => $"`{fact.Said}` of `{f.Name}` does not hold");
             foreach (var fact in f.Facts.Where(x => !x.OfResult)) Hold(fact);
             Run(f.Body);
             if (f.Result is not Ty.Maybe || !frame.Result[^1][0].IsZero) {

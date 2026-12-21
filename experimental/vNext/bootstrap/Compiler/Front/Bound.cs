@@ -256,8 +256,8 @@ public static class ExampleReport {
     public const int Let = 64, MostLets = 7, Size = Lets + Let * MostLets;
 }
 
-/// <summary>A name in a <see cref="Fact"/>: parameter <paramref name="Of"/>, or the result as −1, and which of its leaves, such as the length of a view.</summary>
-public readonly record struct FactName(int Of, int Leaf, long Times);
+/// <summary>A name in a <see cref="Fact"/>: parameter <paramref name="Of"/>, or the result as −1, which of its leaves, such as the length of a view, and which lane of a vector. A fixed-point number counts its steps.</summary>
+public readonly record struct FactName(int Of, int Leaf, long Times, int Lane = -1);
 
 /// <summary>What a function says of its parameters and its result beside each other: the names, each times a number, and <paramref name="Plus"/> add up to at most 0.</summary>
 /// <param name="Said">The comparison as it is written, for messages.</param>
