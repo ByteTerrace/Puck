@@ -1,8 +1,6 @@
-/// Swept discs and passive impacts against round posts and straight rails in a plane.
+/// Rails in a plane, and a disc cast against them.
 module Cushions
 import Sweeps
-import Segments
-import Vectors
 
 /// A segment with a circular cross section. Equal ends make a post.
 export struct Rail {
@@ -14,137 +12,14 @@ export struct Rail {
   radius: fixed64 in 0..=16
 }
 
-/// Returns the vector from the closest point on the segment to the disc centre.
-export fn offset(rail: Rail, at: fixed64x2 in -64..=64) -> fixed64x2 {
-  let d = rail.b - rail.a
-  let g = Segments.nearest(a = (at.x, at.y, 0), a_by = (0, 0, 0), b = (rail.a.x, rail.a.y, 0), b_by = (d.x, d.y, 0)).gap
-  return (g.x, g.y)
-}
-
-every(p: fixed64x2 in -32..=32, q: fixed64x2 in -32..=32, at: fixed64x2 in -64..=64) {
-  offset(rail = Rail(a = p, b = q, radius = 0), at = at) == offset(rail = Rail(a = q, b = p, radius = 0), at = at)
-  offset(rail = Rail(a = p, b = p, radius = 1), at = at) == at - p
-}
-
-/// Returns the safe fraction of a straight move, including any prefix found before the sweep runs out of steps. A disc
-/// already touching can slide or leave. An overlap stops at zero. The caller resolves inward motion and retries the
-/// remaining time.
-export fn travel(
+/// Sweeps a disc against a rail that stands still.
+export fn cast(
   rail: Rail,
   at: fixed64x2 in -64..=64,
   by: fixed64x2 in -64..=64,
   radius: fixed64 in 0..=16,
-) -> unit64 {
-  let r = fixed64x2(radius + rail.radius)
-  if any(min(at, at + by) > max(rail.a, rail.b) + r) or any(max(at, at + by) < min(rail.a, rail.b) - r) { return 1 }
+) -> Sweeps.Swept {
   let d = rail.b - rail.a
   let rod = Sweeps.Rod(from = (rail.a.x, rail.a.y, 0), by = (d.x, d.y, 0), radius = rail.radius)
-  let hit = Sweeps.sweep(
-    solid = .capsule(rod),
-    at = (at.x, at.y, 0),
-    core = (0, 0, 0),
-    radius = radius,
-    by = (by.x, by.y, 0),
-    tolerance = 0.0001,
-    budget = 16,
-  )
-  // The nearest tangent separates the entire convex obstacle from a departing ray.
-  if hit.share == 1 { return 1 }
-  let gap = offset(rail = rail, at = at)
-  if sum(gap * gap) < (radius + rail.radius) * (radius + rail.radius) { return 0 }
-  if sum(gap * by) >= 0 { return 1 }
-  if hit.stop == .spent {
-    // A short advance proves a safe prefix, not an impact. Check the full
-    // centre path. One raw step exceeds the rounding error of a planar gap.
-    let g = Segments.nearest(a = (at.x, at.y, 0), a_by = (by.x, by.y, 0), b = rod.from, b_by = rod.by).gap
-    let reach = rail.radius + radius + from_raw(1)
-    if sum(g * g) > reach * reach { return 1 }
-  }
-  return hit.share
-}
-
-every(x: fixed64 in -32..=32, y: fixed64 in 1..=32, speed: fixed64 in 0..=64) {
-  let floor = Rail(a = (-32, 0), b = (32, 0), radius = 0.25)
-  let t = travel(rail = floor, at = (x, y), by = (0, -speed), radius = 0.75)
-  t >= 0 and t <= 1
-  y - t * speed >= 0.99998
-  t == 1 or y - t * speed <= 1.0002
-  travel(rail = floor, at = (x, y), by = (0, speed), radius = 0.75) == 1
-}
-
-example {
-  let post = Rail(a = (0, 0), b = (0, 0), radius = 1)
-  travel(rail = post, at = (-4, 0), by = (8, 0), radius = 1) == 0.25
-  travel(rail = post, at = (-2, 0), by = (0, 1), radius = 1) == 1
-}
-
-// The planar shortcut must agree with a sphere sweep against a vertical post,
-// including a tangent at the edge of the broad phase and a short iteration budget.
-every(y: fixed64 in -2..=2, x: fixed64 in 2..=10) {
-  let post = Rail(a = (0, 0), b = (0, 0), radius = 1)
-  let rod = Sweeps.Rod(from = (0, 0, -1), by = (0, 0, 2), radius = 1)
-  let hit = Sweeps.sweep(
-    solid = .capsule(rod),
-    at = (x, y, 0),
-    core = (0, 0, 0),
-    radius = 1,
-    by = (-12, 0, 0),
-    tolerance = 0.0001,
-    budget = 16,
-  )
-  travel(rail = post, at = (x, y), by = (-12, 0), radius = 1) == hit.share
-}
-
-example {
-  every(y = 2, x = 4)
-  every(y = -2, x = 4)
-  let dot = Rail(a = (0, from_raw(1)), b = (0, from_raw(1)), radius = 0)
-  travel(rail = dot, at = (0, 0), by = (0, from_raw(1)), radius = 0) == 1
-}
-
-// A glancing miss must not fire a powered rail, even when the separation
-// is small enough to use up the conservative advancement budget.
-example {
-  let post = Rail(a = (-6, -9), b = (-6, -9), radius = 2)
-  // The perpendicular is (3, 4) / 5. Its projection stays at 2.751 throughout.
-  travel(rail = post, at = (-5.9494, -5.5992), by = (3.2, -2.4), radius = 0.75) == 1
-  // Exact tangencies at either scale still count.
-  travel(rail = post, at = (-8, -6.25), by = (4, 0), radius = 0.75) < 1
-  let pin = Rail(a = (0, 0), b = (0, 0), radius = 0.25)
-  travel(rail = pin, at = (-2, 1), by = (4, 0), radius = 0.75) < 1
-  // A new pose can already overlap a moving disc. Resolve this before
-  // letting it drift away. Exact contact is free to separate.
-  travel(rail = pin, at = (0, 0.9), by = (0, 1), radius = 0.75) == 0
-  travel(rail = pin, at = (0, 1), by = (0, 1), radius = 0.75) == 1
-}
-
-/// Returns velocity after reflecting the inward normal component with the given restitution. The surface is at rest in
-/// this frame. A zero normal or separating velocity has no effect.
-export fn bounce(v: fixed64x2 in -64..=64, normal: fixed64x2, restitution: fixed64 in 0..=1) -> fixed64x2 {
-  let n = Vectors.unit(v = normal) else { return v }
-  if sum(n * v) >= 0 { return v }
-  let w = v - n * ((1 + restitution) * sum(n * v))
-  if sum(w * w) <= sum(v * v) { return w }
-  // Rounding each lane to nearest can increase the squared speed. Moving each
-  // nonzero lane one step toward zero bounds it by its unrounded magnitude.
-  let step = fixed64x2(from_raw(1))
-  return w - clamp(w, -step, step)
-}
-
-every(v: fixed64x2 in -64..=64, normal: fixed64x2 in -64..=64, e: fixed64 in 0..=1) {
-  let w = bounce(v = v, normal = normal, restitution = e)
-  sum(w * w) <= sum(v * v)
-  sum(v * normal) < 0 or w == v
-  let n = Vectors.unit(v = normal) else { return w == v }
-  abs(sum(w * n) - max(sum(v * n), -e * sum(v * n))) < 0.0001
-  abs((v.x - w.x) * n.y - (v.y - w.y) * n.x) < 0.0001
-}
-
-example {
-  every(v = (0, from_raw(-2)), normal = (from_raw(2), from_raw(1)), e = 0)
-  bounce(v = (0, from_raw(-2)), normal = (2, 1), restitution = 0) == (0, from_raw(-1))
-  bounce(v = (2, 3), normal = (0, -1), restitution = 1) == (2, -3)
-  every(v = (-2, 0), normal = (1, 2), e = 1)
-  bounce(v = (2, 3), normal = (0, -1), restitution = 0.5) == (2, -1.5)
-  bounce(v = (0, 0), normal = (1, 2), restitution = 1) == 0
+  return Sweeps.sweep(solid = .capsule(rod), at = (at, 0), core = (0, 0, 0), radius = radius, by = (by, 0))
 }
