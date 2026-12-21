@@ -84,8 +84,7 @@ every(which: u32 in 0..400) {
   count <= n and Views.equal(a = r.rest, b = text[count..n])
 }
 
-/// Reads and advances `r` past a little-endian `u32`, or returns `none` without advancing if fewer than 4 bytes
-/// remain.
+/// Reads and advances `r` past a little-endian `u32`, or returns `none` without advancing if fewer than 4 bytes remain.
 export fn word(r: &Cursor) -> u32? {
   let rest = r.rest
   let next = load(u32, rest) else { return none }
@@ -294,9 +293,9 @@ every(block: u32 in 0..8) {
   for i in 0..8192 { fewest(part = u64(block) * 8192 + u64(i)) }
 }
 
-/// Appends the shortest decimal that rounds back to `value` as a literal does, with `-` for negative values and at
-/// most 5 fractional digits (omitting the point when whole; nearest value, ties to even). Sets `w.full` and writes
-/// nothing if it does not fit.
+/// Appends the shortest decimal that rounds back to `value` as a literal does, with `-` for negative values and at most
+/// 5 fractional digits (omitting the point when whole; nearest value, ties to even). Sets `w.full` and writes nothing
+/// if it does not fit.
 export fn put_fixed(w: &Writer, value: fixed64) {
   let r = raw(value)
   let size = u64(abs(r))

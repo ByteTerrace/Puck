@@ -394,8 +394,8 @@ fn is_whole(name: [u8; 32], world: [u8; 32]) -> bool {
   return true
 }
 
-/// Opens a local save or recording identified by `name` into `to` without querying the network. Call `Cas.drop` on
-/// the address of `to.rest` when finished.
+/// Opens a local save or recording identified by `name` into `to` without querying the network. Call `Cas.drop` on the
+/// address of `to.rest` when finished.
 export fn open(name: [u8; 32], to: &Texts.Cursor) -> Cas.Result {
   return Cas.open_object(root = State(address(state)).root, folder = .saves, name = name, to = &to)
 }

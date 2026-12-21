@@ -102,8 +102,8 @@ example {
   before3(a = (1, 1, -1), b = (-1, -1, 1))
 }
 
-/// Returns k in `0..=32` for the smallest aligned square of side 2^k (aligned from -2^31 on each axis) containing
-/// the cells of `a` and `b`. Equal keys return `0`.
+/// Returns k in `0..=32` for the smallest aligned square of side 2^k (aligned from -2^31 on each axis) containing the
+/// cells of `a` and `b`. Equal keys return `0`.
 export fn level2(a: u64, b: u64) -> u32 in 0..=32 { return u32((65 - lzcnt(a ^ b)) / 2) }
 
 example {

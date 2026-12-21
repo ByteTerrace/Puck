@@ -39,8 +39,8 @@ export fn enter(index: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u
 }
 
 /// Configures and opens gate `index` on `target` with fallback value `closed`. `class` encodes argument count in bits
-/// 0..=3 (at most 6) and return-value presence in bit 8 (`0x100`); all other bits must be 0. Returns `false` for
-/// `index > 63` (ABI05) or an invalid `class` (ABI04).
+/// 0..=3 (at most 6) and return-value presence in bit 8 (`0x100`); all other bits must be 0. Returns `false` for `index
+/// > 63` (ABI05) or an invalid `class` (ABI04).
 export fn set(index: u32, class: u32, target: ptr, closed: u64) -> bool {
   if index > 63 or class & 15 > 6 or class & 0xFFFFFEF0 != 0 { return false }
   let gate = &Gate(gate_at(index = index))
