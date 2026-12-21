@@ -117,10 +117,11 @@ example {
 // The eight working words of a block (FIPS 180-4, 6.2.2).
 struct Working { a: u32 b: u32 c: u32 d: u32 e: u32 f: u32 g: u32 h: u32 }
 
-// One round under constant `root` and schedule word `word` (FIPS 180-4, 6.2.2, step 3).
+// One round under constant `root` and schedule word `word` (FIPS 180-4, 6.2.2, step 3). Maj takes four operations as
+// ((a ^ b) & c) ^ (a & b).
 fn round(s: Working, root: u32, word: u32) -> Working {
   let t1 = wrap(s.h + (rotr(s.e, 6) ^ rotr(s.e, 11) ^ rotr(s.e, 25)) + ((s.e & s.f) ^ (~s.e & s.g)) + root + word)
-  let t2 = wrap((rotr(s.a, 2) ^ rotr(s.a, 13) ^ rotr(s.a, 22)) + ((s.a & s.b) ^ (s.a & s.c) ^ (s.b & s.c)))
+  let t2 = wrap((rotr(s.a, 2) ^ rotr(s.a, 13) ^ rotr(s.a, 22)) + (((s.a ^ s.b) & s.c) ^ (s.a & s.b)))
   return Working(a = wrap(t1 + t2), b = s.a, c = s.b, d = s.c, e = wrap(s.d + t1), f = s.e, g = s.f, h = s.g)
 }
 
