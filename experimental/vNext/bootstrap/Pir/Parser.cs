@@ -339,7 +339,7 @@ public sealed class Parser {
         }
         Expect("{");
         var body = Body();
-        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray()) { Inbound = inbound, Holds = holds.Exists(h => h > 0) ? holds.ToArray() : Seq<int>.Empty };
+        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray()) { Inbound = inbound, Takes = takes.ToArray(), Holds = holds.Exists(h => h > 0) ? holds.ToArray() : Seq<int>.Empty };
     }
 
     Value Define(Token t, PType type) {
