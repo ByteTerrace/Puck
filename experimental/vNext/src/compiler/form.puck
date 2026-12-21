@@ -811,7 +811,7 @@ positional fn emit_above(fm: &Formatter, cstart: u32, count: u32, trail_blank: b
         if nx.blank or not is_doc_line(nxl) { break }
         end = wrap(end + 1)
       }
-      let cnt = end - i else 0
+      let cnt = end - i
       let ov = stack([bool; 1])
       ov[0] = fm.overflow
       let wrote = fill_doc(fm.source, comments, wrap(cstart + i), cnt, by, tmp, 0, ov)
@@ -1608,7 +1608,7 @@ positional fn render_block_text(fm: &Formatter, start: u32, indent: u32) {
     var e = p
     while e < vn and val[e] != '\n' bound Views.most { e = wrap(e + 1) }
     wr_byte(&fm, '\n')
-    let part = val[p..e] else ""
+    let part = val[p..e]
     if length(part) > 0 {
       wr_spaces(&fm, indent)
       wr_raw(&fm, part)

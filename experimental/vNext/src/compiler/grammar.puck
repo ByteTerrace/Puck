@@ -538,7 +538,7 @@ positional fn col(p: &Parser, i: u32) -> i32 {
     pos = pos - 1
     let b = p.source[pos] else { break }
     if b == '\n' {
-      let d = t.start - wrap(pos + 1) else 0
+      let d = t.start - wrap(pos + 1)
       return to_i32(d)
     }
   }
