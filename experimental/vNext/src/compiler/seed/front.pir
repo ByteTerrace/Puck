@@ -799,6 +799,8 @@ fn @tally(%t: ptr) -> (i64) effect node {
     %t.21 = convert u64, %t.3
     %t.22 = load ptr, %t + 48
     %t.23 = convert u64, %t.4
+    %p = offset %t + 76
+    %c.6 = const u64 5
     %written'0.i1 = offset %t.10 + 0 holds 24 by %t.11
     %keys'0.i1 = offset %t.12 + 0 holds 8 by %t.13
     %ids'0.i1 = offset %t.14 + 0 holds 4 by %t.15
@@ -806,6 +808,7 @@ fn @tally(%t: ptr) -> (i64) effect node {
     %room_ids'0.i1 = offset %t.18 + 0 holds 4 by %t.19
     %rows'0.i1 = offset %t.20 + 0 holds 24 by %t.21
     %ways'0.i1 = offset %t.22 + 0 holds 12 by %t.23
+    %by_shape'0.i1 = offset %p + 0 holds 4 by %c.6
     %c.i1 = const u32 0
     %c.2.i1 = const bool false
     %c.3.i1 = const u64 0
@@ -945,6 +948,49 @@ fn @tally(%t: ptr) -> (i64) effect node {
                       store %c.i1, %p.9.i1 + 8
                       store %way_count.i1, %p.9.i1 + 12
                       store %c.i1, %p.9.i1 + 16
+                      %c.i1.i1 = const u32 0
+                      %c.2.i1.i1 = const u8 0
+                      %c.3.i1.i1 = const u64 0
+                      %t.i1.i1 = eq %t.20.i1, %c.3.i1.i1
+                      %left.i1.i1, %result.i1.i1 = if %t.i1.i1 -> (u32, u8) {
+                        %c.4.i1.i1 = const u32 3
+                        yield %c.4.i1.i1, %c.2.i1.i1
+                      } else {
+                        yield %c.i1.i1, %c.2.i1.i1
+                      }
+                      %here.i1.i1 = eq %left.i1.i1, %c.i1.i1
+                      %result.4.i1.i1 = if %here.i1.i1 -> (u8) {
+                        %c.5.i1.i1 = const u64 1
+                        %t.2.i1.i1 = eq %t.20.i1, %c.5.i1.i1
+                        %left.2.i1.i1, %result.2.i1.i1 = if %t.2.i1.i1 -> (u32, u8) {
+                          %c.6.i1.i1 = const u8 1
+                          %c.7.i1.i1 = const u32 3
+                          yield %c.7.i1.i1, %c.6.i1.i1
+                        } else {
+                          yield %left.i1.i1, %result.i1.i1
+                        }
+                        %here.2.i1.i1 = eq %left.2.i1.i1, %c.i1.i1
+                        %result.3.i1.i1 = if %here.2.i1.i1 -> (u8) {
+                          %t.3.i1.i1 = sub %t.20.i1, %c.5.i1.i1
+                          %t.4.i1.i1 = and %t.20.i1, %t.3.i1.i1
+                          %t.5.i1.i1 = eq %t.4.i1.i1, %c.3.i1.i1
+                          %c.8.i1.i1 = const u8 2
+                          %t.6.i1.i1 = add.wrap %t.20.i1, %c.5.i1.i1
+                          %t.7.i1.i1 = and %t.20.i1, %t.6.i1.i1
+                          %t.8.i1.i1 = eq %t.7.i1.i1, %c.3.i1.i1
+                          %c.9.i1.i1 = const u8 3
+                          %c.10.i1.i1 = const u8 4
+                          %t.9.i1.i1 = select %t.8.i1.i1, %c.9.i1.i1, %c.10.i1.i1
+                          %t.10.i1.i1 = select %t.5.i1.i1, %c.8.i1.i1, %t.9.i1.i1
+                          yield %t.10.i1.i1
+                        } else {
+                          yield %result.2.i1.i1
+                        }
+                        yield %result.3.i1.i1
+                      } else {
+                        yield %result.i1.i1
+                      }
+                      store %result.4.i1.i1, %p.9.i1 + 20
                       %c.18.i1 = const u32 1
                       %t.30.i1 = add %row_count.i1, %c.18.i1
                       yield %t.30.i1
@@ -1082,6 +1128,19 @@ fn @tally(%t: ptr) -> (i64) effect node {
                               %t.65.i1 = load u32, %p.13.i1 + 8
                               %t.66.i1 = add.wrap %t.65.i1, %c.31.i1
                               store %t.66.i1, %p.13.i1 + 8
+                              %t.67.i1 = load u8, %p.12.i1 + 20
+                              %t.68.i1 = convert u64, %t.67.i1
+                              %t.69.i1 = lt %t.68.i1, %c.6
+                              if guessed %t.69.i1 {
+                                %t.70.i1 = convert u64, %t.67.i1
+                                %p.14.i1 = index %by_shape'0.i1, %t.70.i1, 4
+                                %t.71.i1 = convert u64, %t.67.i1
+                                %p.15.i1 = index %by_shape'0.i1, %t.71.i1, 4
+                                %t.72.i1 = load u32, %p.15.i1 + 0
+                                %t.73.i1 = add.wrap %t.72.i1, %c.31.i1
+                                store %t.73.i1, %p.14.i1 + 0
+                                yield
+                              }
                               yield %t.20.i1, %t.21.i1
                             } else {
                               yield %last_value.i1, %last_spelling.i1
@@ -1110,11 +1169,11 @@ fn @tally(%t: ptr) -> (i64) effect node {
                 } else {
                   yield %left.10.i1, %result.28.i1, %result.29.i1, %result.30.i1, %row_count.i1, %way_count.i1, %last_value.i1, %last_spelling.i1
                 }
-                %c.34.i1 = const u32 2
-                %stays.2.i1 = lt %left.28.i1, %c.34.i1
+                %c.35.i1 = const u32 2
+                %stays.2.i1 = lt %left.28.i1, %c.35.i1
                 %more.5.i1, %i.11.i1, %result.85.i1, %result.86.i1, %result.87.i1, %row_count.5.i1, %way_count.6.i1, %last_value.9.i1, %last_spelling.9.i1 = if %stays.2.i1 -> (bool, u64, u32, u32, bool, u32, u32, u64, u64) {
-                  %c.35.i1 = const u64 1
-                  %i.10.i1 = add %i.9.i1, %c.35.i1
+                  %c.36.i1 = const u64 1
+                  %i.10.i1 = add %i.9.i1, %c.36.i1
                   %more.4.i1 = lt %i.10.i1, %t.11
                   yield %more.4.i1, %i.10.i1, %result.82.i1, %result.83.i1, %result.84.i1, %row_count.4.i1, %way_count.5.i1, %last_value.8.i1, %last_spelling.8.i1
                 } else {
@@ -1130,56 +1189,56 @@ fn @tally(%t: ptr) -> (i64) effect node {
             %left.31.i1 = select %returned.2.i1, %c.13.i1, %c.i1
             %here.17.i1 = eq %left.31.i1, %c.i1
             %result.124.i1, %result.125.i1, %result.126.i1 = if %here.17.i1 -> (u32, u32, bool) {
-              %t.67.i1 = convert u64, %row_count.7.i1
-              %t.68.i1 = le %t.67.i1, %t.13
-              %left.32.i1, %result.94.i1, %result.95.i1, %result.96.i1 = if %t.68.i1 -> (u32, u32, u32, bool) {
+              %t.74.i1 = convert u64, %row_count.7.i1
+              %t.75.i1 = le %t.74.i1, %t.13
+              %left.32.i1, %result.94.i1, %result.95.i1, %result.96.i1 = if %t.75.i1 -> (u32, u32, u32, bool) {
                 yield %left.31.i1, %result.91.i1, %result.92.i1, %result.93.i1
               } else {
-                %c.36.i1 = const bool true
-                yield %c.13.i1, %row_count.7.i1, %way_count.8.i1, %c.36.i1
+                %c.37.i1 = const bool true
+                yield %c.13.i1, %row_count.7.i1, %way_count.8.i1, %c.37.i1
               }
               %here.18.i1 = eq %left.32.i1, %c.i1
               %result.121.i1, %result.122.i1, %result.123.i1 = if %here.18.i1 -> (u32, u32, bool) {
-                %t.69.i1 = convert u64, %row_count.7.i1
-                %t.70.i1 = convert u64, %row_count.7.i1
+                %t.76.i1 = convert u64, %row_count.7.i1
+                %t.77.i1 = convert u64, %row_count.7.i1
                 %any.4.i1 = lt %c.i1, %row_count.7.i1
                 %left.36.i1, %result.109.i1, %result.110.i1, %result.111.i1 = if %any.4.i1 -> (u32, u32, u32, bool) {
-                  %r.6.i1, %left.35.i1, %result.106.i1, %result.107.i1, %result.108.i1 = loop bound 178956970 ends carry(%r.3.i1: u32 = %c.i1, %left.33.i1: u32 = %left.32.i1, %result.97.i1: u32 = %result.94.i1, %result.98.i1: u32 = %result.95.i1, %result.99.i1: bool = %result.96.i1) -> (u32, u32, u32, u32, bool) {
-                    %t.71.i1 = convert u64, %r.3.i1
-                    %t.72.i1 = lt %t.71.i1, %t.21
-                    %left.34.i1, %result.100.i1, %result.101.i1, %result.102.i1 = if %t.72.i1 -> (u32, u32, u32, bool) {
+                  %r.7.i1, %left.35.i1, %result.106.i1, %result.107.i1, %result.108.i1 = loop bound 178956970 ends carry(%r.4.i1: u32 = %c.i1, %left.33.i1: u32 = %left.32.i1, %result.97.i1: u32 = %result.94.i1, %result.98.i1: u32 = %result.95.i1, %result.99.i1: bool = %result.96.i1) -> (u32, u32, u32, u32, bool) {
+                    %t.78.i1 = convert u64, %r.4.i1
+                    %t.79.i1 = lt %t.78.i1, %t.21
+                    %left.34.i1, %result.100.i1, %result.101.i1, %result.102.i1 = if %t.79.i1 -> (u32, u32, u32, bool) {
                       yield %c.i1, %result.97.i1, %result.98.i1, %result.99.i1
                     } else {
-                      %c.38.i1 = const bool true
-                      yield %c.13.i1, %row_count.7.i1, %way_count.8.i1, %c.38.i1
+                      %c.39.i1 = const bool true
+                      yield %c.13.i1, %row_count.7.i1, %way_count.8.i1, %c.39.i1
                     }
                     %here.19.i1 = eq %left.34.i1, %c.i1
                     if %here.19.i1 {
-                      %t.73.i1 = convert u64, %r.3.i1
-                      %p.14.i1 = index %rows'0.i1, %t.73.i1, 24
-                      %t.75.i1 = load u32, %p.14.i1 + 8
-                      %t.78.i1 = convert u64, %r.3.i1
-                      %p.15.i1 = index %keys'0.i1, %t.78.i1, 8
-                      %c.39.i1 = const u32 4294967295
-                      %t.79.i1 = sub %c.39.i1, %t.75.i1
-                      %t.80.i1 = convert u64, %t.79.i1
-                      store %t.80.i1, %p.15.i1 + 0
-                      %t.81.i1 = convert u64, %r.3.i1
-                      %p.16.i1 = index %ids'0.i1, %t.81.i1, 4
-                      store %r.3.i1, %p.16.i1 + 0
+                      %t.80.i1 = convert u64, %r.4.i1
+                      %p.16.i1 = index %rows'0.i1, %t.80.i1, 24
+                      %t.82.i1 = load u32, %p.16.i1 + 8
+                      %t.86.i1 = convert u64, %r.4.i1
+                      %p.17.i1 = index %keys'0.i1, %t.86.i1, 8
+                      %c.41.i1 = const u32 4294967295
+                      %t.87.i1 = sub %c.41.i1, %t.82.i1
+                      %t.88.i1 = convert u64, %t.87.i1
+                      store %t.88.i1, %p.17.i1 + 0
+                      %t.89.i1 = convert u64, %r.4.i1
+                      %p.18.i1 = index %ids'0.i1, %t.89.i1, 4
+                      store %r.4.i1, %p.18.i1 + 0
                       yield
                     }
-                    %c.40.i1 = const u32 2
-                    %stays.3.i1 = lt %left.34.i1, %c.40.i1
-                    %more.7.i1, %r.5.i1, %result.103.i1, %result.104.i1, %result.105.i1 = if %stays.3.i1 -> (bool, u32, u32, u32, bool) {
-                      %c.41.i1 = const u32 1
-                      %r.4.i1 = add %r.3.i1, %c.41.i1
-                      %more.6.i1 = lt %r.4.i1, %row_count.7.i1
-                      yield %more.6.i1, %r.4.i1, %result.100.i1, %result.101.i1, %result.102.i1
+                    %c.42.i1 = const u32 2
+                    %stays.3.i1 = lt %left.34.i1, %c.42.i1
+                    %more.7.i1, %r.6.i1, %result.103.i1, %result.104.i1, %result.105.i1 = if %stays.3.i1 -> (bool, u32, u32, u32, bool) {
+                      %c.43.i1 = const u32 1
+                      %r.5.i1 = add %r.4.i1, %c.43.i1
+                      %more.6.i1 = lt %r.5.i1, %row_count.7.i1
+                      yield %more.6.i1, %r.5.i1, %result.100.i1, %result.101.i1, %result.102.i1
                     } else {
-                      yield %c.2.i1, %r.3.i1, %result.100.i1, %result.101.i1, %result.102.i1
+                      yield %c.2.i1, %r.4.i1, %result.100.i1, %result.101.i1, %result.102.i1
                     }
-                    next %r.5.i1, %left.34.i1, %result.103.i1, %result.104.i1, %result.105.i1 while %more.7.i1
+                    next %r.6.i1, %left.34.i1, %result.103.i1, %result.104.i1, %result.105.i1 while %more.7.i1
                   }
                   yield %left.35.i1, %result.106.i1, %result.107.i1, %result.108.i1
                 } else {
@@ -1189,11 +1248,11 @@ fn @tally(%t: ptr) -> (i64) effect node {
                 %left.37.i1 = select %returned.3.i1, %c.13.i1, %c.i1
                 %here.20.i1 = eq %left.37.i1, %c.i1
                 %result.118.i1, %result.119.i1, %result.120.i1 = if %here.20.i1 -> (u32, u32, bool) {
-                  %r.7.i1 = call @Sorts.sort_by_key(%keys'0.i1, %t.69.i1, %ids'0.i1, %t.70.i1, %room'0.i1, %t.17, %room_ids'0.i1, %t.19) -> (bool)
-                  %t.82.i1 = not %r.7.i1
-                  %left.38.i1, %result.112.i1, %result.113.i1, %result.114.i1 = if guessed %t.82.i1 -> (u32, u32, u32, bool) {
-                    %c.42.i1 = const bool true
-                    yield %c.13.i1, %row_count.7.i1, %way_count.8.i1, %c.42.i1
+                  %r.8.i1 = call @Sorts.sort_by_key(%keys'0.i1, %t.76.i1, %ids'0.i1, %t.77.i1, %room'0.i1, %t.17, %room_ids'0.i1, %t.19) -> (bool)
+                  %t.90.i1 = not %r.8.i1
+                  %left.38.i1, %result.112.i1, %result.113.i1, %result.114.i1 = if guessed %t.90.i1 -> (u32, u32, u32, bool) {
+                    %c.44.i1 = const bool true
+                    yield %c.13.i1, %row_count.7.i1, %way_count.8.i1, %c.44.i1
                   } else {
                     yield %left.37.i1, %result.109.i1, %result.110.i1, %result.111.i1
                   }
@@ -1233,8 +1292,8 @@ fn @tally(%t: ptr) -> (i64) effect node {
     }
     store %result.136.i1, %t + 68
     store %result.137.i1, %t + 72
-    %c.7 = const i64 -3
-    %t.24 = select %result.138.i1, %c.7, %c.2
+    %c.8 = const i64 -3
+    %t.24 = select %result.138.i1, %c.8, %c.2
     yield %t.24
   } else {
     yield %result

@@ -133,7 +133,8 @@ public static unsafe class Front {
     public sealed record Number(ulong Value, int Count, IReadOnlyList<(string Spelling, int Count)> Ways);
 
     /// <summary>The numbers that sources write, from the most written value on, with how many have a fraction and how many whole ones 64 bits do not hold; neither is among the rows.</summary>
-    public sealed record Numbers(IReadOnlyList<Number> Rows, int Written, int Fractions, int Wide);
+    /// <param name="Shapes">How many of the numbers are 0, are 1, are another single bit, are every bit below one, and are none of these, in that order.</param>
+    public sealed record Numbers(IReadOnlyList<Number> Rows, int Written, int Fractions, int Wide, IReadOnlyList<int> Shapes);
 
     /// <summary>
     /// Counts the numbers that <paramref name="sources"/> write by what they are worth, so that <c>64</c>, <c>0x40</c> and <c>1 &lt;&lt; 6</c> are one number written
@@ -186,7 +187,7 @@ public static unsafe class Front {
                 }
                 found.Add(new(*(ulong*)row, (int)*(uint*)(row + 8), [.. spelt.OrderByDescending(s => s.Item2).ThenBy(s => s.Item1, StringComparer.Ordinal)]));
             }
-            return new(found, (int)used, (int)fractions, (int)wide);
+            return new(found, (int)used, (int)fractions, (int)wide, [.. Enumerable.Range(0, 5).Select(k => (int)*(uint*)(scratch + 76 + 4 * k))]);
         } finally {
             NativeMemory.Free(list);
             NativeMemory.Free(pool);

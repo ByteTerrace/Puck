@@ -167,6 +167,7 @@ export fn tally(t: ptr) -> i64 {
     room_ids = view_from_pointer(&[u32], load(ptr, t + 32), n),
     rows = view_from_pointer(&[Numbers.Row], load(ptr, t + 40), row_room),
     ways = view_from_pointer(&[Numbers.Way], load(ptr, t + 48), way_room),
+    by_shape = view_from_pointer(&[u32], t + 76, Numbers.shapes),
   )
   store(u32, t + 68, counted.rows)
   store(u32, t + 72, counted.ways)
