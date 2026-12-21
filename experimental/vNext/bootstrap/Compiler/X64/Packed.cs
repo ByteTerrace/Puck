@@ -31,9 +31,28 @@ public sealed partial class Selector {
     /// <summary>Count of each extracted lane's uses absorbed directly by a shuffle or zero test.</summary>
     readonly Dictionary<string, int> shuffled = new(StringComparer.Ordinal);
 
-    void FindShuffles(Region r) {
+    /// <summary>
+    /// Packed parameters and packed vectors made from scalars whose every use takes a lane or returns them. They stay in their
+    /// lanes and never enter a vector register: packing them would only be undone.
+    /// </summary>
+    readonly HashSet<string> loose = new(StringComparer.Ordinal);
+
+    void FindLoose(Region r) {
+        var bound = new Dictionary<string, bool>(StringComparer.Ordinal);
         foreach (var i in Rewrite.All(r)) {
-            if (i is Extract e && Packed(e.Vector.Type)) {
+            foreach (var u in i.Uses.Where(u => Packed(u.Type))) {
+                bound[u.Name] = bound.GetValueOrDefault(u.Name, true) && i is Extract or Return;
+            }
+        }
+        bool Free(Value v) => bound.GetValueOrDefault(v.Name, true);
+        loose.UnionWith(function.Params.Where(p => Packed(p.Type) && Free(p)).Select(p => p.Name));
+        loose.UnionWith(Rewrite.All(r).OfType<Construct>().Where(c => Packed(c.Result.Type) && c.Parts.All(p => !p.Type.IsVector) && Free(c.Result)).Select(c => c.Result.Name));
+    }
+
+    void FindShuffles(Region r) {
+        FindLoose(r);
+        foreach (var i in Rewrite.All(r)) {
+            if (i is Extract e && Packed(e.Vector.Type) && !loose.Contains(e.Vector.Name)) {
                 taken.Add(e.Result.Name, (e.Vector, e.Lane));
             }
             if (i is Binary { B.Type.IsVector: false } b && b.Op is Arith.And or Arith.Shr) {
@@ -135,7 +154,7 @@ public sealed partial class Selector {
     }
 
     /// <summary>Returns <paramref name="v"/> as individual scalar lane operands (extracting from packed vectors for calls, returns, or scalar fallback ops).</summary>
-    Operand[] Scalars(Value v) => Packed(v.Type) ? [.. Enumerable.Range(0, 4).Select(k => LaneOf(v.Type.Kind, One(v), k))] : Of(v);
+    Operand[] Scalars(Value v) => Packed(v.Type) && !loose.Contains(v.Name) ? [.. Enumerable.Range(0, 4).Select(k => LaneOf(v.Type.Kind, One(v), k))] : Of(v);
 
     /// <summary>Cached scalar-to-vector broadcasts in scope.</summary>
     readonly List<(Kind Kind, Operand Scalar, Operand Whole)> spread = [];
@@ -235,11 +254,11 @@ public sealed partial class Selector {
                 values[c.Result.Name] = Packed(c.Result.Type) ? [Pack(to.Kind, PackedOp.Build, 0, [.. lanes])] : [.. lanes];
                 return true;
             }
-            case Construct c when Packed(c.Result.Type):
+            case Construct c when Packed(c.Result.Type) && !loose.Contains(c.Result.Name):
                 Give(c.Result, ShuffleOf(c) is not { } how ? Pack(c.Result.Type.Kind, PackedOp.Build, 0, [.. c.Parts.Select(One)])
                     : how is (PackedOp.Shuffle, 0b11_10_01_00, _, _) ? One(how.A) : Pack(c.Result.Type.Kind, how.Op, how.Immediate, how.B is null ? [One(how.A)] : [One(how.A), One(how.B)]));
                 return true;
-            case Extract e when Packed(e.Vector.Type):
+            case Extract e when Packed(e.Vector.Type) && !loose.Contains(e.Vector.Name):
                 if (shuffled.GetValueOrDefault(e.Result.Name) < useCounts.GetValueOrDefault(e.Result.Name)) {
                     values[e.Result.Name] = [LaneOf(e.Vector.Type.Kind, One(e.Vector), e.Lane)];
                 }

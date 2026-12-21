@@ -220,11 +220,12 @@ public sealed partial class Selector {
 
     /// <summary>PIR passes that <see cref="Select"/> runs over each function, in this order. Each result is PIR that the interpreter can run.</summary>
     public static readonly (string Name, Func<Module, Function, Function> Run)[] Passes = [
-        ("Unroll", (_, f) => Unroll.Run(f)), ("Exits", (_, f) => Exits.Run(f)), ("Deposits", (_, f) => Deposits.Run(f)), ("Values", Values.Run),
+        ("Carried", (_, f) => Carried.Run(f)), ("Unroll", (_, f) => Unroll.Run(f)), ("Exits", (_, f) => Exits.Run(f)), ("Deposits", (_, f) => Deposits.Run(f)), ("Values", Values.Run),
+        ("Height", (_, f) => Height.Run(f)),
     ];
 
     /// <summary>
-    /// Runs unrolling, jump threading, value numbering, instruction selection, peephole folding, and carry-flag threading on <paramref name="f"/>.
+    /// Runs lane carrying, unrolling, jump threading, value numbering, regrouping, instruction selection, peephole folding, and carry-flag threading on <paramref name="f"/>.
     /// </summary>
     /// <param name="executable">Executables use the <paramref name="platform"/> ABI for <c>c</c> calls. Images dispatch <c>c</c> function pointers through platform slots.</param>
     public static MachineFunction Select(Module module, Function f, bool executable, Convention platform, Tier tier = Tier.Low) {
@@ -484,7 +485,7 @@ public sealed partial class Selector {
                 return Define(v);
             }
             var lanes = Enumerable.Range(0, 4).Select(_ => Operand.Reg(made.New(v.Type.Kind))).ToArray();
-            packs.Add(() => values[v.Name] = [Pack(v.Type.Kind, PackedOp.Build, 0, lanes)]);
+            packs.Add(() => values[v.Name] = loose.Contains(v.Name) ? lanes : [Pack(v.Type.Kind, PackedOp.Build, 0, lanes)]);
             return lanes;
         }).Select(o => o.Register).ToArray();
         return (defines, () => packs.ForEach(p => p()));
