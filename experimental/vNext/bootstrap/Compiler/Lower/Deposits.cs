@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -9,10 +10,13 @@ namespace Puck.Compiler;
 /// (design/deposit). The upper end keeps the instructions.
 /// </summary>
 /// <remarks>
-/// Under a constant mask, three forms, the one with the fewest operations taken:
+/// Under a constant mask, four forms, the one with the fewest operations taken, a multiplication counted as three for its latency:
 /// <list type="bullet">
 /// <item>a mask of alternate bits from bit 0 deposits as the carry-less square of the low half, as <c>Bits.spread2</c> does;</item>
 /// <item>each run of set bits moves by one shift and one mask;</item>
+/// <item>an extract multiplies the mask's bits by a constant with a bit for each run, which moves the run to its place at the top in order,
+/// where no two partial products meet below the width, so nothing carries and the wanted, which fill the result's bits, are alone there:
+/// the product's top bits are the extract (the kindergarten multiplications of chess programs);</item>
 /// <item>bits move by halving distances, with the masks of each step worked out here from the constant (Warren, <i>Hacker's Delight</i>,
 /// 2nd ed., §7-4 and §7-5).</item>
 /// </list>
@@ -103,6 +107,9 @@ public static class Deposits {
             var steps = Steps(mask, width);
             var halving = 1 + 4 * steps.Count(s => s != 0);
             var running = Math.Max(1, 3 * runs.Count - 1);
+            var product = d.Extracts && mask != 0 && mask != all ? Product(runs, width) : null;
+            // and, the multiplication, a shift down, and a mask where the result does not reach the top
+            var multiplying = product is { } p ? 5 + (p.Shift + BitOperations.PopCount(mask) < width ? 1 : 0) : int.MaxValue;
             Value result;
             if (mask == 0) {
                 result = Constant(0);
@@ -110,6 +117,8 @@ public static class Deposits {
                 result = d.Bits;
             } else if (!d.Extracts && mask == (0x5555555555555555UL & all)) {
                 result = Square();
+            } else if (product is { } q && multiplying < Math.Min(running, halving)) {
+                result = ExtractProduct(mask, q.Multiplier, q.Shift);
             } else if (running <= halving) {
                 result = d.Extracts ? ExtractRuns(runs) : DepositRuns(runs);
             } else {
@@ -138,6 +147,46 @@ public static class Deposits {
                 runs.Add((start, i - start));
             }
             return runs;
+        }
+
+        /// <summary>
+        /// A multiplier with a bit for each run that moves the run to its place in the extract, the lowest run lowest, with the result's bits
+        /// from <c>Shift</c> up, the highest shift that has one; or null where none has. A shift has one where every partial product below the
+        /// width, each run times each bit, has bits of its own, so nothing carries; a run times its own bit fills the result's bits, so no other
+        /// lands there.
+        /// </summary>
+        static (ulong Multiplier, int Shift)? Product(IReadOnlyList<(int Start, int Length)> runs, int width) {
+            var count = runs.Sum(r => r.Length);
+            if (runs.Count < 2) {
+                return null;
+            }
+            // Run k moves from its start to shift + the bits below it: a multiplier bit at that distance, which must not be negative.
+            var (lowest, below) = (0, 0);
+            foreach (var (start, length) in runs) {
+                lowest = Math.Max(lowest, start - below);
+                below += length;
+            }
+            for (var shift = width - count; shift >= lowest; shift--) {
+                var moves = new int[runs.Count];
+                below = 0;
+                for (var k = 0; k < runs.Count; k++) {
+                    moves[k] = shift + below - runs[k].Start;
+                    below += runs[k].Length;
+                }
+                var (taken, clean) = (new bool[width], true);
+                for (var k = 0; k < runs.Count && clean; k++) {
+                    for (var j = 0; j < runs.Count && clean; j++) {
+                        for (var b = runs[k].Start + moves[j]; b < runs[k].Start + runs[k].Length + moves[j] && b < width && clean; b++) {
+                            clean = !taken[b];
+                            taken[b] = true;
+                        }
+                    }
+                }
+                if (clean) {
+                    return (moves.Aggregate(0UL, (m, s) => m | 1UL << s), shift);
+                }
+            }
+            return null;
         }
 
         /// <summary>The bits each halving step moves by 2^i, from the mask alone (Hacker's Delight §7-4). Zero where a step moves nothing.</summary>
@@ -218,6 +267,13 @@ public static class Deposits {
                 below += length;
             }
             return r!;
+        }
+
+        /// <summary>Keep the mask's bits, multiply them to their places at the top (<see cref="Product"/>), and shift the result down.</summary>
+        Value ExtractProduct(ulong mask, ulong multiplier, int shift) {
+            var x = Op(Arith.Shr, Op(Arith.Mul, Op(Arith.And, d.Bits, mask), Constant(multiplier), Mode.Wrap), (ulong)shift);
+            var count = BitOperations.PopCount(mask);
+            return shift + count < width ? Op(Arith.And, x, (1UL << count) - 1) : x;
         }
 
         /// <summary>Hacker's Delight §7-4: keep the mask's bits, then move each down by the distances whose bit it has, largest last.</summary>

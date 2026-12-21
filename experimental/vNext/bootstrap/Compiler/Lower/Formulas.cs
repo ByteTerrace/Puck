@@ -241,19 +241,24 @@ public sealed partial class Lowering {
         }
 
         /// <summary>
-        /// Both operands of <paramref name="f"/>, the one with more operations made first (Sethi and Ullman, 1970): the lighter one's words
-        /// are then made after the heavier one's, and need no register while it is made. Only where every leaf of both is eager: a leaf
+        /// Both operands of <paramref name="f"/>, the one that needs more registers made first (Sethi and Ullman, 1970): the other's words
+        /// are then made after it, and need no register while it is made. A tie keeps the written order. Only where every leaf of both is eager: a leaf
         /// that stores or loads (a kept view, a read of memory) is made in the order it is written.
         /// </summary>
         static (Number[] A, Number[] B) Heavier(Formula f, Func<Formula, Number[]> made) {
-            if (Weight(f.B) <= Weight(f.A) || !Pure(f.A) || !Pure(f.B)) {
+            if (Need(f.B) <= Need(f.A) || !Pure(f.A) || !Pure(f.B)) {
                 var a = made(f.A);
                 return (a, made(f.B));
             }
             var b = made(f.B);
             return (made(f.A), b);
         }
-        static int Weight(Formula f) => f.Op is Form.Number or Form.Read ? 0 : 1 + f.Parts.Sum(Weight);
+        static int Need(Formula f) {
+            if (f.Op == Form.Number) return 0;
+            if (!f.Parts.Any()) return 1;
+            var needs = f.Parts.Select(Need).OrderDescending().ToArray();
+            return Math.Max(1, needs.Select((n, i) => n + i).Max());
+        }
         static bool Pure(Formula f) => (f.Leaf?.Eager ?? true) && f.Parts.All(Pure);
 
         // Split a four-term sum into two signed i128 pairs. Two full-width unit products can exceed i128 by 1 (MIN * MIN twice);

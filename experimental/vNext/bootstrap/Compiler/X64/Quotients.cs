@@ -35,7 +35,7 @@ public sealed partial class Selector {
         if (at < 0) {
             var (x, y) = (Scalars(b.A).ToArray(), Scalars(b.B).ToArray());
             Operand[] Part(Operand[] v, int k) => v.Length == parts ? v : v[(k * parts)..((k + 1) * parts)];
-            var lanes = Enumerable.Range(0, b.Result.Type.Lanes).Select(k => parts == 2 ? WideQuotient(kind, Part(x, k), Part(y, k), Bound(b.A), Bound(b.B)) : Quotient(kind, Part(x, k)[0], Part(y, k)[0], Bound(b.B))).ToList();
+            var lanes = Enumerable.Range(0, b.Result.Type.Lanes).Select(k => parts == 2 ? WideQuotient(kind, Part(x, k), Part(y, k), Bound(b.A), Bound(b.B), b.Bits) : Quotient(kind, Part(x, k)[0], Part(y, k)[0], Bound(b.B), b.Bits)).ToList();
             at = divided.Count;
             divided.Add((kind, p, q, [.. lanes.SelectMany(l => l.Quotient)], [.. lanes.SelectMany(l => l.Over)]));
         }
@@ -76,7 +76,8 @@ public sealed partial class Selector {
 
     Operand[] New(int count) => [.. Enumerable.Range(0, count).Select(_ => Operand.Reg(made.New(Kind.U64)))];
 
-    (Operand[] Quotient, Operand[] Over) Quotient(Kind kind, Operand x, Operand y, Range by) {
+    /// <param name="bits">The bits of the quotient on average, from the cases of a `usual` block, if they say (<see cref="Binary.Bits"/>).</param>
+    (Operand[] Quotient, Operand[] Over) Quotient(Kind kind, Operand x, Operand y, Range by, int? bits = null) {
         if (!y.IsConstant && by.Low == by.High) {
             y = Operand.Const((ulong)(long)(by.Low > long.MaxValue ? by.Low - (BigInteger.One << 64) : by.Low));
         }
@@ -94,14 +95,15 @@ public sealed partial class Selector {
             Add(new Operation(Code.Compare, [rest], [y, x]) { Kind = kind, Cmp = Cmp.Ne });
             return ([Operand.Reg(quotient)], [Operand.Reg(rest)]);
         }
-        Add(new Operation(Code.Divide, [quotient, rest], [x, y]) { Kind = kind });
+        Add(new Operation(Code.Divide, [quotient, rest], [x, y]) { Kind = kind, Bits = bits });
         return ([Operand.Reg(quotient)], [Operand.Reg(rest)]);
     }
 
-    (Operand[] Quotient, Operand[] Over) WideQuotient(Kind kind, Operand[] x, Operand[] y, Range of, Range by) {
+    /// <param name="bits">The bits of the quotient on average, from the cases of a `usual` block, if they say (<see cref="Binary.Bits"/>).</param>
+    (Operand[] Quotient, Operand[] Over) WideQuotient(Kind kind, Operand[] x, Operand[] y, Range of, Range by, int? bits = null) {
         var signed = Signed(kind);
         if (signed && of.Within(SignedWord) && by.Within(SignedWord) && (of.Low > long.MinValue || by.Low > -1 || by.High < -1)) {
-            var (q, r) = Quotient(Kind.I64, x[0], y[0], by);
+            var (q, r) = Quotient(Kind.I64, x[0], y[0], by, bits);
             return ([q[0], Sign(q[0], of, by)], [r[0], of.Low >= 0 ? None : wide.Word(Arith.Shr, Kind.I64, r[0], Operand.Const(63))]);
         }
         var (most, least) = (Most(of), by.Low > 0 ? by.Low : by.High < 0 ? -by.High : 1);
@@ -128,12 +130,12 @@ public sealed partial class Selector {
             var made = wide.Divide([.. a, .. d]);
             (quotient, rest) = (made[..2], made[2..]);
         } else if (most <= WordMost) {
-            (quotient, rest) = Quotient(Kind.U64, a[0], d[0], Range.Of(PType.Of(Kind.U64)));
+            (quotient, rest) = Quotient(Kind.U64, a[0], d[0], Range.Of(PType.Of(Kind.U64)), bits);
             (quotient, rest) = ([quotient[0], None], [rest[0], None]);
         } else {
             var fits = most / least <= WordMost;
             var all = New(3);
-            Add(new Operation(Code.Divide, [.. all.Select(o => o.Register)], [a[0], a[1], d[0]]) { Kind = Kind.U64, Mode = fits ? Mode.Proved : Mode.Wrap });
+            Add(new Operation(Code.Divide, [.. all.Select(o => o.Register)], [a[0], a[1], d[0]]) { Kind = Kind.U64, Mode = fits ? Mode.Proved : Mode.Wrap, Bits = bits });
             (quotient, rest) = ([all[0], fits ? None : all[2]], [all[1], None]);
         }
         return (Turned(quotient, wide.Word(Arith.Xor, Kind.U64, turned, other), most / least), Turned(rest, turned, BigInteger.Min(most, Most(by) - 1)));
@@ -228,7 +230,8 @@ public sealed partial class Emitter {
             } else {
                 a.Zero(Rdx);
             }
-            a.Divide(by, signed, whole ? Assembler.WholeQuotient : Assembler.HalfQuotient, whole);
+            // The quotient's width sets the time: what the cases of a `usual` block made, or what operands usually make.
+            a.Divide(by, signed, o.Bits ?? (whole ? Assembler.WholeQuotient : Assembler.HalfQuotient), whole);
             if (signed && !whole) {
                 foreach (var (d, r) in Results()) {
                     a.Extend(r, r, 4, true);
@@ -255,7 +258,7 @@ public sealed partial class Emitter {
                     a.Jump(done);
                 });
             }
-            a.Divide(by, false, Assembler.LongQuotient);
+            a.Divide(by, false, o.Bits ?? Assembler.LongQuotient);
             a.Bind(done);
         }
         ParallelMove.Emit(a, Results().Select(p => (SpotOf(p.Into), Spot.Of(p.From))));

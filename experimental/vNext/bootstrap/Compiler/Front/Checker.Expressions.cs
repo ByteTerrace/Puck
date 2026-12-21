@@ -1653,6 +1653,8 @@ public sealed partial class Checker {
     internal static readonly AsyncLocal<bool> Unstood = new();
     /// <summary>For the law's test of itself: a mistake planted in standing lets, by number (design/lets.md, "Plants"); 0 for none.</summary>
     internal static readonly AsyncLocal<int> LetsPlant = new();
+    /// <summary>For the law's test of itself: a mistake planted in arithmetic past 128 bits, by number; 0 for none.</summary>
+    internal static readonly AsyncLocal<int> WidePlant = new();
     bool Widens(Syntax s) => s.Kind == SyntaxKind.Conditional ? s.Nodes.Count == 3
         : s.Kind == SyntaxKind.Unary ? s is { Nodes.Count: 1, Operator.Kind: TokenKind.Minus } && !s.Has("not")
         : CalleeOf(s) == Called.BuiltIn && (s.Nodes[0].Text, ArgumentsOf(s).Count) is ("min" or "max", 2) or ("clamp", 3) or ("abs", 1);
@@ -1769,7 +1771,9 @@ public sealed partial class Checker {
             }, Stand(all, "0"));
         }
         Outside(all, "arithmetic past 128 bits", Stand(all, $"wrap({Text(all)})"));
-        return new Operate(Ty.I128, op, Mode.Proved, a, b) { Exact = plan, Range = plan.Bounds };
+        // Bounds count steps of the plan's unit (a factor such as 67 is its unit), so the range is theirs times the unit, in whole numbers:
+        // `PastWide` reads it, and a range in steps would take a value past 128 bits for one that fits.
+        return new Operate(Ty.I128, op, Mode.Proved, a, b) { Exact = plan, Range = WidePlant.Value == 1 ? plan.Bounds : plan.At(new Step(1, 1)) };
     }
 
     /// <summary>An untyped `let` that stands for its expression: the ring tree, its type W, its bounds by intervals where it was made,
@@ -1787,8 +1791,15 @@ public sealed partial class Checker {
         if (LetsPlant.Value == 8 && failing is not null && !ring.Bounds.Within(Range.Of(ring.Type.Pir!))) return ring;
         var quiet = Quiet();
         if (quiet.Bind(init, null) is var today && !quiet.diagnostics.Any && !today.Type.IsUnknown) return null;
-        if (quiet.diagnostics.All.Any(d => d.Code != "R001")) return null;
+        // A constant part of the tree that leaves the type, as `32 - 72` in `u32`, is T002 today; standing, it is exact as the rest
+        // is, and as it is written where a value is taken before `else`.
+        var constants = Constants(init).ToList();
+        if (quiet.diagnostics.All.Any(d => d.Code != "R001" && !(d.Code == "T002" && LetsPlant.Value != 10 && constants.Any(c => c.Start <= d.Span.Start && d.Span.End <= c.End)))) return null;
         return ring;
+
+        // The parts of a ring tree that read no name.
+        static IEnumerable<Span> Constants(Syntax n) => n.Kind is SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary && !Named(n) ? [n.Span] : n.Nodes.SelectMany(Constants);
+        static bool Named(Syntax n) => n.Kind == SyntaxKind.Name || n.Nodes.Any(Named);
     }
 
     /// <summary>A ring tree of one whole-number type over literals and names that cannot change, with its bounds by intervals; null otherwise.</summary>

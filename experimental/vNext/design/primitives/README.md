@@ -418,6 +418,12 @@ Each line names the code that showed it.
   `clamp(n.on, -2 * about, 2 * about)` to `Cylinders.nearest`.
 - Sentences, examples and a `usual` belong to the function before them. A private helper that a sentence calls must
   stand after the `usual`: placed between, `Cylinders.rounded` took it (`X008`).
+- A big constant table is rebuilt in every compile of its module: the extraction tables of `Extracted` (design/boards, 107,648
+  entries) take 17 s, and kept in std they ran the fast set out of memory and 13 laws past their limits. A constant is not kept
+  between compiles as the module's machine code is.
+- A constant is filled by a comprehension, one index at a time, so a table whose order a hash decides cannot be written: a
+  magic table would need each index to search for an occupancy that hashes to it, about 200 million trials for the rook. A
+  constant that a function fills by writing to it, as a sort or a scatter would, is missing (design/boards, "The magic form").
 - `every` draws a vector's lanes together, so a way with a lane at zero never comes by chance. The sentence of
   `nearest_cylinder` takes `upright` and `flat` booleans to ask for ways along the axis and flat across it.
 - `puckc format` breaks a long result range at an operator before it breaks the parameters:
@@ -460,5 +466,6 @@ Open in this list:
 - A private function's name taking the name of a local, and decimals past 9 places refused in comparisons but taken as
   arguments, are rules of the language. They wait for a note with both, its prior art and its cases, and its judges.
 - Of the wraps, sats and `max(..., 1)` divisors that check without their guard, 87 are gone from std, each leaving every
-  image the same. 47 more across `src` check without theirs but change some image, so each is read before it goes.
+  image the same. 47 more across `src` check without theirs but change some image, so each is read before it goes. The
+  list and the tools are in design/clock/guards on the branch steam-clock-zen4.
 - Two-term facts, as `r >= b - r` and `det > 0` above, are not kept.

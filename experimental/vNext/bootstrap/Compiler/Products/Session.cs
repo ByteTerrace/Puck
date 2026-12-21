@@ -41,6 +41,8 @@ public sealed class Session(Shelf? shelf = null) {
     public int LetsPlant { get; init; }
     /// <summary>For the law's test of itself: a fact of the friction notes taken back, by number (front/ranges); 0 for none.</summary>
     public int FactsPlant { get; init; }
+    /// <summary>For the law's test of itself: a mistake planted in arithmetic past 128 bits (front/wide-integers); 0 for none.</summary>
+    public int WidePlant { get; init; }
     /// <summary>For laws: every part of a formula is bound with something run before it, as lowering does, and must keep its value.</summary>
     public bool Scattered { get; init; }
 
@@ -104,6 +106,7 @@ public sealed class Session(Shelf? shelf = null) {
         Checker.Unstood.Value = Unstood;
         Checker.LetsPlant.Value = LetsPlant;
         Checker.FactsPlant.Value = FactsPlant;
+        Checker.WidePlant.Value = WidePlant;
         Checker.Scattered.Value = Scattered;
         stages ??= new Stages();
         var errors = new Diagnostics();
