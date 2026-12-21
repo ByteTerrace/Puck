@@ -18,7 +18,7 @@ public sealed partial class Checker {
     /// </summary>
     (bool Taken, Statement? Made) Afresh(MemoryRead place, Syntax left, Syntax right) {
         var held = place.Type is Ty.Array array ? array.Flat.Element : place.Type;
-        if (place.Type is not (Ty.Array or Ty.Record) || held.IsBroken || !(Made(right, held) || place.Type is Ty.Array && !held.InPlace && One(right, held))) {
+        if (place.Type is not (Ty.Array or Ty.Record) || held.IsBroken || !(Makes(right, held) || place.Type is Ty.Array && !held.InPlace && One(right, held))) {
             return (false, null);
         }
         if (place.Type.IsOpen) {
@@ -27,9 +27,15 @@ public sealed partial class Checker {
         }
         var (store, at) = Keep(new Retyped(Ty.Ptr, place.At));
         var code = new List<Statement> { store };
-        var said = wrongs;
+        var (said, member, since) = (wrongs, place.Of is null ? null : sought, Moves);
         if (Started(right, place.Type, code) is not { } writes || wrongs != said) {
             return (true, null);
+        }
+        if (member is var (asked, population, of, id) && Changed(of, since)) {
+            // Working out what the line gives may have removed the member.
+            ahead!.AddRange(code);
+            code.Clear();
+            Fail(Lives(asked, population, of, id));
         }
         flow.Wrote(SpotOf(place.At), place.Type);
         code.AddRange(Zeroed(at, Bytes(place.Type)));
@@ -38,12 +44,13 @@ public sealed partial class Checker {
         removes.Add(place.Type);
         return (true, new Do(new Sequence(code.ToArray(), Constant(Ty.U32, 0))) { Overwrites = place.Type });
 
-        // A struct made by its name, with its members or with none.
-        bool Made(Syntax s, Ty type) => type is Ty.Record r && s is { Kind: SyntaxKind.Invoke, Nodes: [var callee, ..] } && !(ArgumentsOf(s) is [{ Name: null }])
-            && (OpenNamed(callee) is (Ty.Record open, _, _) ? open.Name == r.Name && open.Home == r.Home : callee.Kind is SyntaxKind.Name or SyntaxKind.Select && Quiet().TypeCalled(callee) == type);
         // One value that fits an element, and is no view or list of them.
         bool One(Syntax s, Ty type) => s.Kind is not (SyntaxKind.List or SyntaxKind.Text) && Quiet() is var quiet && quiet.Fit(s, type) is { Type.IsUnknown: false } && !quiet.diagnostics.Any;
     }
+
+    /// <summary>Whether <paramref name="s"/> makes a struct by its name, with its members or with none.</summary>
+    bool Makes(Syntax s, Ty type) => type is Ty.Record r && s is { Kind: SyntaxKind.Invoke, Nodes: [var callee, ..] } && !(ArgumentsOf(s) is [{ Name: null }])
+        && (OpenNamed(callee) is (Ty.Record open, _, _) ? open.Name == r.Name && open.Home == r.Home : callee.Kind is SyntaxKind.Name or SyntaxKind.Select && Quiet().TypeCalled(callee) == type);
 
     /// <summary>Clears <paramref name="bytes"/> bytes.</summary>
     IEnumerable<Statement> Zeroed(Expr at, long bytes) {

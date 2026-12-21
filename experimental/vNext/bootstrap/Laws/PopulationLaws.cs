@@ -14,9 +14,12 @@ static class PopulationLaws {
     static readonly int[] Sizes = [1, 2, 63, 64, 65, 130];
     const int Names = 16;
 
-    static string Program(int size) => $$"""
+    /// <summary>What each cell has beside its mark in every other program: a row, so that it is made and read in its place.</summary>
+    const int Row = 5, RowBegins = 7;
+
+    static string Program(int size, bool rows) => $$"""
         module Cells
-        struct Cell { mark: u32 next: cells.Id }
+        struct Cell { mark: u32 next: cells.Id {{(rows ? $"row: [u16; {Row}] = {RowBegins}" : "")}} }
         state {
           cells: [Cell; ..={{size}}]
           kept: [cells.Id; {{Names}}]
@@ -40,13 +43,18 @@ static class PopulationLaws {
           if step == 2 { say(own = &own, what = if own.cells.remove(own.kept[k]) then 1 else 0) }
           if step == 3 {
             if let c = own.cells[own.kept[k]] {
+              // What takes the whole state may remove who is at hand, so what is said of it is read first.
+              let next = c.next
+              var row: u32 = 0
+              {{(rows ? "for i in 0..length(c.row) { row = wrap(row * 31 + c.row[i]) }" : "")}}
               say(own = &own, what = c.mark)
-              if let d = own.cells[c.next] { say(own = &own, what = d.mark) }
+              say(own = &own, what = row)
+              if let d = own.cells[next] { say(own = &own, what = d.mark) }
             } else {
               say(own = &own, what = 77)
             }
           }
-          if step == 4 { if let c = &own.cells[own.kept[k]] { c.mark = wrap(c.mark * 3 + 1) } }
+          if step == 4 { if let c = &own.cells[own.kept[k]] { c.mark = wrap(c.mark * 3 + 1) {{(rows ? $"c.row[which % {Row}] = which" : "")}} } }
           if step == 7 and which % 8 == 0 { own.cells.clear() }
           if step == 5 {
             var seen: u32 = 0
@@ -59,12 +67,13 @@ static class PopulationLaws {
           if step == 6 {
             var seen: u32 = 0
             for (id, c) in own.cells {
-              seen = wrap(seen * 31 + c.mark + id.place)
-              if c.mark & 1 == which & 1 {
+              let mark = c.mark
+              seen = wrap(seen * 31 + mark + id.place)
+              if mark & 1 == which & 1 {
                 own.cells.remove(id)
-                twice(do = (i) { own.cells.add(Cell(mark = c.mark / 2 + i, next = id)) })
+                twice(do = (i) { own.cells.add(Cell(mark = mark / 2 + i, next = id)) })
               }
-              if c.mark == 60 { break }
+              if mark == 60 { break }
             }
             say(own = &own, what = seen)
           }
@@ -77,8 +86,8 @@ static class PopulationLaws {
         """;
 
     /// <summary>What a population is, without any thought of words and bits.</summary>
-    sealed class Model(int size) {
-        readonly (uint Mark, (uint Place, uint Age) Next)?[] cells = new (uint, (uint, uint))?[size];
+    sealed class Model(int size, bool rows) {
+        readonly (uint Mark, (uint Place, uint Age) Next, ushort[] Row)?[] cells = new (uint, (uint, uint), ushort[])?[size];
         readonly uint[] ages = new uint[size];
         readonly (uint Place, uint Age)[] kept = new (uint, uint)[Names];
         public ulong Log;
@@ -87,7 +96,7 @@ static class PopulationLaws {
         (uint Place, uint Age)? Add(uint mark, (uint, uint) next) {
             var free = Array.FindIndex(cells, c => c is null);
             if (free < 0) return null;
-            cells[free] = (mark, next);
+            cells[free] = (mark, next, [.. Enumerable.Repeat((ushort)RowBegins, rows ? Row : 0)]);
             return ((uint)free, ++ages[free]);
         }
         bool Remove((uint Place, uint Age) id) {
@@ -114,13 +123,18 @@ static class PopulationLaws {
                     if (Lives(kept[k])) {
                         var c = cells[kept[k].Place]!.Value;
                         Say(c.Mark);
+                        Say(c.Row.Aggregate(0u, (sum, n) => unchecked((sum * 31) + n)));
                         if (Lives(c.Next)) Say(cells[c.Next.Place]!.Value.Mark);
                     } else {
                         Say(77);
                     }
                     break;
                 case 4:
-                    if (Lives(kept[k])) cells[kept[k].Place] = cells[kept[k].Place]!.Value is var old ? (unchecked((old.Mark * 3) + 1), old.Next) : null;
+                    if (Lives(kept[k])) {
+                        var old = cells[kept[k].Place]!.Value;
+                        cells[kept[k].Place] = (unchecked((old.Mark * 3) + 1), old.Next, old.Row);
+                        if (rows) old.Row[which % Row] = which;
+                    }
                     break;
                 case 7:
                     if (which % 8 == 0) Array.Clear(cells);
@@ -264,7 +278,7 @@ static class PopulationLaws {
     }
 
     /// <summary>Runs drawn lists at one size, and returns the first difference from the model, or null.</summary>
-    static string? Differs(int size, int seed, int lists, Func<string, string>? edit = null) {
+    static string? Differs(int size, bool rows, int seed, int lists, Func<string, string>? edit = null) {
         var rng = new Random(seed);
         var all = Enumerable.Range(0, lists).Select(_ => {
             var todo = new byte[2 * rng.Next(1, 5 + (3 * Math.Min(size, 70)))];
@@ -272,11 +286,11 @@ static class PopulationLaws {
             for (var i = 0; i < todo.Length; i++) todo[i] = (byte)rng.Next('#', '\\');
             // Most lists fill the population first.
             if (rng.Next(3) > 0) for (var i = 0; i < todo.Length * 2 / 3; i += 2) todo[i] = (byte)'#';
-            var model = new Model(size);
+            var model = new Model(size, rows);
             for (var i = 0; i < todo.Length; i += 2) model.One(todo[i], todo[i + 1]);
             return (Todo: todo, model.Log);
         }).ToList();
-        var text = Program(size) + "\n" + string.Join('\n', all.Select(x => $"example {{\n  let own = stack(State)\n  run(own = &own, todo = \"{string.Concat(x.Todo.Select(b => (char)b))}\") == {x.Log}\n}}")) + "\n";
+        var text = Program(size, rows) + "\n" + string.Join('\n', all.Select(x => $"example {{\n  let own = stack(State)\n  run(own = &own, todo = \"{string.Concat(x.Todo.Select(b => (char)b))}\") == {x.Log}\n}}")) + "\n";
         var made = new Session().Check([new Source("cells.puck", text), Standard("populations", edit), Standard("views")]);
         Assert.True(made.All.Count == 0, $"the program at size {size} is refused: {string.Join('\n', made.All.Take(3))}");
         // As machine code, where the interpreter explains a failure.
@@ -331,7 +345,10 @@ static class PopulationLaws {
                 Standard("populations"), Standard("views")]);
             Assert.Equal(code ?? "", string.Join(' ', made.Diagnostics.Select(d => d.Code).Distinct()), body);
         }
-        Parallel.ForEach(Sizes, size => Assert.True(Differs(size, seed * 100 + size, 24) is not { } wrong, Differs(size, seed * 100 + size, 24) ?? ""));
+        Parallel.ForEach(Sizes.SelectMany(size => new[] { (size, false), (size, true) }), x => {
+            var (size, rows) = x;
+            if (Differs(size, rows, (seed * 100) + size, 16) is { } wrong) throw new LawFailure($"{wrong}{(rows ? ", with a row in each" : "")}");
+        });
         // Each fault in how places are kept shows in one of three ways.
         foreach (var (what, was, now) in new[] {
             ("a name is asked for its place alone", "!= 0 and now == of", "!= 0"),
@@ -339,7 +356,7 @@ static class PopulationLaws {
             ("who leaves stays in the bytes", "  Views.clear(of = bytes)\n", ""),
         }) {
             string Planted(string text) => text.Contains(was, StringComparison.Ordinal) ? text.Replace(was, now, StringComparison.Ordinal) : throw new InvalidOperationException($"`{was}` is not in populations.puck");
-            Assert.True(Sizes.Any(size => Differs(size, seed * 100 + size, 24, Planted) is not null), $"nobody notices that {what}");
+            Assert.True(Sizes.Any(size => Differs(size, size % 2 == 0, (seed * 100) + size, 16, Planted) is not null), $"nobody notices that {what}");
         }
     }
 
@@ -353,7 +370,7 @@ static class PopulationLaws {
     /// </summary>
     static string Herd(string flock, int size, string wool, string from) => $$"""
         module Herd
-        struct Sheep { mark: u32 {{wool}}likes: {{flock}}.Id? }
+        struct Sheep { mark: u32 {{wool}}likes: {{flock}}.Id? trail: [u16; 6] = 3 }
         state {
           {{flock}}: [Sheep; ..={{size}}]{{from}}
           leader: {{flock}}.Id
@@ -371,6 +388,7 @@ static class PopulationLaws {
                 {{flock}}.remove(id)
                 continue
               }
+              s.trail[s.mark % 6] = wrap(u16(wrap(s.mark)))
               s.mark = wrap(s.mark * 5 + 4)
             }
           }
@@ -419,8 +437,8 @@ static class PopulationLaws {
         var (node, stub) = MappedModules.Headless.Value;
         store.Put(node.Products);
         var legs = new[] {
-            Herd("flock", Few, "", ""), Herd("herd", Many, "wool: u32 in 1..=4 = 2 ", " from flock"), Herd("herd", Few, "wool: u32 in 1..=4 = 2 ", " from flock"),
-            Herd("herd", Many, "wool: u32 in 1..=4 = 2 ", " from flock"),
+            Herd("flock", Few, "", ""), Herd("herd", Many, "wool: u32 in 1..=4 = 2 coat: [u8 in 1..=9; 5] = 4 ", " from flock"), Herd("herd", Few, "wool: u32 in 1..=4 = 2 coat: [u8 in 1..=9; 5] = 4 ", " from flock"),
+            Herd("herd", Many, "wool: u32 in 1..=4 = 2 coat: [u8 in 1..=9; 5] = 4 ", " from flock"),
         }.Select(text => {
             var c = session.Compile([new Source("herd.puck", text), Standard("populations"), Standard("views")], true);
             Assert.True(c.Succeeded, $"the herd is refused:\n{string.Join('\n', c.Diagnostics)}");
