@@ -1,6 +1,6 @@
 # Standard library index (`experimental/vNext/src/std/`)
 
-All 30 modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc` loads the module and its imports automatically (`experimental/vNext/src/std/README.md`). Run `puckc reference experimental/vNext/src/std` or `puckc ask Name.fn` for full signatures and examples.
+All 32 modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc` loads the module and its imports automatically (`experimental/vNext/src/std/README.md`). Run `puckc reference experimental/vNext/src/std` or `puckc ask Name.fn` for full signatures and examples.
 
 ## 1. By need
 
@@ -30,6 +30,8 @@ All 30 modules under `experimental/vNext/src/std/`. Write `import Name` and `puc
 | `segments.puck` | `Near`, `nearest_box`, `nearest`, `nearest_cylinder`, `inside_box` | Exact closest points of a segment and a box, a cylinder or a segment, rounded once per lane; a segment's way out of a box by six axes. |
 | `cylinders.puck` | `nearest`, `inside`, `onto` | Exact closest point and way out of an upright cylinder; `onto` carries a point onto a circle, rounded once. |
 | `sweeps.puck` | `Solid`, `Swept`, `Stop`, `sweep` | A capsule or sphere swept against a box, cylinder or capsule by conservative advancement, `Boxes.crossed3` first. |
+| `crowds.puck` | `Ball`, `Grid`, `Pair`, `Found`, `build`, `pairs`, `query` | A sorted-sweep broad phase over bounding balls: pairs under a budget and a box's balls, built again from the last order. |
+| `powers.puck` | `log2`, `exp2`, `power` | Base-2 logarithms of shares in steps of 2^-56, powers of two, and a share to a fractional power from 0 to 64. |
 | `zorder.puck` | `key2`, `cell2`, `key3`, `cell3`, `before2`, `before3`, `level2`, `level3`, `next2`, `next3` | 2D/3D Morton keys, range stepping, and spatial cell order. |
 
 ### Motion, ticks, randomness, and noise

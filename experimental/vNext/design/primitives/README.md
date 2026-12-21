@@ -10,8 +10,8 @@ fits, with an `every` sentence, and is timed on the Steam Deck against the best 
 |---|---|---|
 | 1. Closest points: box, capsule, cylinder | about 25 % | box, segment and cylinder done, and a point inside each |
 | 2. Sliced sweeps by conservative advancement, `Boxes.crossed3` as the pre-test | | a capsule or sphere against a box, cylinder or capsule; a core's way out of a box |
-| 3. A sorted-sweep broad phase: X sorted, a Y/Z hash grid, small nearly sorted sorts | | |
-| 4. GJK and EPA, with fixed `log2` and `exp2` for superellipsoid supports | | |
+| 3. A sorted-sweep broad phase: X sorted, a Y/Z hash grid, small nearly sorted sorts | | pairs and a box's balls over a sorted grid, built again from the last order |
+| 4. GJK and EPA, with fixed `log2` and `exp2` for superellipsoid supports | | `log2`, `exp2` and a share's power; GJK and EPA next |
 | 5. The 15-axis box-box test | | |
 | 6. Inertia: a symmetric 3x3 inverse, the parallel axis, the gyroscopic step | | |
 | 7. Sequential impulses with islands (a union-find) | | |
@@ -226,6 +226,110 @@ step of 2^-62 past it. Each moves the answer by less than a raw step, which the 
 Not timed: this machine does no timing. The `usual` blocks model the gallery's visitor capsule, so `puckc prices` can
 price both functions.
 
+## 3. Broad phase
+
+[`Crowds`](../../src/std/crowds.puck) finds which bounding balls of a crowd may touch, and which may meet a box, as the
+old `FixedSweepGrid` does. `build` sorts the balls along x by their least x and then slot, and sorts them again into a
+grid over y and z. `pairs` and `query` answer from those two orders. Every answer is a function of the balls alone.
+
+- **A sorted grid, not a hash.** The old grid kept its cells in a `Dictionary` keyed by cell. Here a cell's key is
+  exact: its y coordinate above its z, each in 32 bits. The grid is the sweep's ordinals sorted by that key with
+  `Sorts.by_key`, so a cell is a run found by binary search, and each run is in sweep order because the sort is stable.
+  No two cells share a key, and the cells come in a fixed order.
+- **The sweep key carries the slot.** A key is the least x, moved up by 2^37 raw steps, above a 24-bit slot. Keys are
+  distinct, their order is the sweep's, and a slot comes back from its low bits, so no separate list of slots is kept.
+  Centres and radii lie within 2^20 m, and a crowd holds up to 2^24 balls.
+- **Built again.** The caller keeps the keys from the last tick. Building `again` takes the balls in that order, so
+  the keys are nearly sorted where the balls moved little, and `Sorts.by_key` sorts them by insertion. A slot held twice
+  gives the same key twice, side by side once sorted, so `build` refuses it.
+- **Pairs.** A cell is at least twice the largest radius wide, so two balls whose boxes meet have centres in the same
+  or neighbouring cells. For each ball in sweep order, `pairs` merges the later members of the nine cells about it by
+  sweep order, and stops where their least x passes its greatest x. Two balls that both rest are skipped, as the old
+  `activeOnly` search does. A pair whose boxes do not meet costs no budget, as in the old grid. Where the budget runs
+  out with a candidate still in reach, the answer says `limited`; where the view for pairs runs out, `full`.
+- **A box's balls.** `query` grows the box by the largest radius and looks at the cells under it. Where there are more
+  of those cells than balls, it walks all the balls in the grid's order, which gives the same answer. Within a cell,
+  a binary search skips the balls whose least x lies more than two of the largest radii before the box, as the old
+  partition point does.
+
+The sentence draws up to 40 balls, centred within 0.25 to 16 m of the origin and up to 2 m round, one in four at
+rest, and holds:
+
+- the sweep holds each slot once, in order of least x and then slot;
+- the grid holds each ordinal under its ball's cell, in order of cell and then sweep;
+- the pairs are exactly those of one ball at a time over all later balls in sweep order, with the same budget and
+  `limited`, and with budget to spare, as many as all the pairs whose boxes meet;
+- a drawn box's balls are exactly those whose boxes meet it, in the grid's order;
+- built again from the sweep reversed, the image is the same.
+
+A second sentence holds that a cell is the floor of a lane over the width, below zero too. The example adds a face
+shared at x = 1, a budget of one, too little room for the pairs, and an order that holds a slot twice.
+
+Planted mistakes, all 23 caught:
+
+- a row or a column of the nine cells lost, the y and z of the grid swapped, cells one radius wide;
+- the merge stopping a step early, reaching one radius, taking the ball itself, or skipping a candidate;
+- a pair skipped where one ball rests, no cull, the budget one over, `limited` never said;
+- cells rounded toward zero, the slot left out of the key, a slot held twice let through, the last order ignored, a
+  lower bound searched as an upper;
+- the query reaching back one radius, stopping a step early, its cells not grown, either way of walking without the
+  cull, and always walking by cells.
+
+Three passed at first. The merge stopping a step early and the query stopping a step early were caught once the
+example had a face shared exactly at x = 1, and a query box touching a ball by its face. Cells rounded toward zero were
+caught by the sentence of `cell`. Always walking by cells is caught only by the step limit: an empty crowd and a wide
+box walk 2^24 cells a lane.
+
+Not timed: this machine does no timing. The `usual` blocks model a body and the colliders near it in the gallery, 32
+within 4 m and up to 0.7 m round, so `puckc prices` can price building again and finding the pairs.
+
+## 4. GJK and EPA
+
+### Powers
+
+A superellipsoid's support takes each lane's weight to a fractional power. [`Powers`](../../src/std/powers.puck)
+gives `log2` and `exp2` for that, and `power`, a share to a power from 0 to 64. The old engine has `FixedQ4816.Log2`,
+`Exp2` and `Pow` on the Q16 grid. Those use a 128-interval table and a polynomial, work at 56 to 62 fraction bits
+inside, and have exact paths for whole powers.
+
+- **On shares, at 2^-56.** A superellipsoid's weights and their powers lie from 0 to 1, so here every value is a share
+  on the 2^-62 grid. A logarithm is an `i64` in steps of 2^-56, from -62 to 0. A power then carries a relative error
+  of `(p + 2) 2^-56` and a step. On the Q16 grid, a log good to 2^-16 moves a 1 m support by a raw step.
+- **Plain, with no constants.** `log2` squares the mantissa once for each bit of the answer, 57 times, and rounds
+  the last bit away. Errors made at step k shrink by 2^-k, so the answer is within about half a step. `exp2` multiplies
+  together one root of one half, 2^(-2^-j), for each bit of the fraction, on the 2^-63 grid. The roots come from
+  repeated square roots of one half, worked out when the module is compiled, each rounded to nearest. There are no
+  magic numbers to get wrong. This is the plain version. The fast version, a table and a polynomial as in the old
+  engine, comes once the desktop has timed it.
+- **One true tie.** 2 to a whole power is exact, and 2^-63 is half a step: it ties to 0, the even neighbour, as the
+  old `Exp2` ties 2^-17. No other power of two lands on a half step, for 2^y is irrational where y is not whole.
+- `power` answers 1 at a power of 0, `x` itself at a power of 1, and 0 where the power falls below 2^-64.
+
+The sentences:
+
+- halving a share with its low bits clear moves its `log2` by exactly one, and squaring it doubles it within three
+  steps;
+- `exp2` is exact at whole powers, undoes `log2` within a relative 2^-55, and its square is the `exp2` of twice the
+  power;
+- each root is the nearest to the square root of the one before;
+- at a power a/n, for n of 1, 2 or 4 and a up to 3, the answer to the power n against `x` to the power a, both exact in
+  256 bits, is within the contract's slack;
+- the power of a sum is the product of the powers.
+
+Planted mistakes, 19, of which 17 are caught:
+
+- the roots truncated, started from a third, or one fewer;
+- the log's bits reversed, not rounded, its whole part off, its halving wrong, or the log of 1 not 0;
+- exp2's fraction bit off by one, not rounded at the end, its tie to 1, its whole part taken twice;
+- the power's exponent truncated, by half, the power of 0 or at 0 wrong, the underflow early.
+
+Four of them the range checker catches. Truncated roots passed until the sentence on the roots. Two pass: the log's
+squares truncated, and exp2's products truncated. Each moves an answer by under a step of 2^-62 a multiply, which the
+contract's slack takes in.
+
+Not timed: this machine does no timing. The `usual` block models the gallery's superellipsoids, of exponents 2, 3, 4
+and 8, so `puckc prices` can price the plain `power`.
+
 ## Where the language got in the way
 
 Each line names the code that showed it.
@@ -285,3 +389,14 @@ Each line names the code that showed it.
 - `match` is a statement, so a value chosen by variant is a `var` set in every arm, as `gap` in `Sweeps.apart`.
 - Integers of different widths never meet without a conversion: `Segments.edge_depth` writes `i128(...)` around each
   of its six operands.
+- A function takes one `example`. The cases of `Crowds.pairs`, a face shared at x = 1 among them, sit in one block, the
+  second crowd's views named `touch_sweep`, `touch_cells` and so on beside the first's.
+- A loop's condition does not carry into its body. In the binary searches of `Crowds`, `while low < high` does not
+  keep `low + (high - low) / 2` within `u64`, and `low` and `high` take the range of the crowd to prove it.
+- `|` of two packed fields is not proved where `+` is: `(u64(y + bias) << 32) | u64(z + bias)` was refused against the
+  return range of `cell_key`, and the same with `+` holds.
+- A loop counter is `i32` unless typed: `for dy in -1..=1` beside an `i64` cell needs `for dy: i64 in -1..=1`.
+- A function takes one `every`. The sentence of `Powers.power` over rational powers and the one over sums share their
+  block, with the second's locals renamed `at_p` and `at_q` away from the first's parameters.
+- A `<<` of an unbounded value is any `u64`. Setting a bit in `log2` needs `bits | (u64(1) << (56 - i))` and a ranged
+  `let` after the loop, because the checker cannot count the 57 passes.
