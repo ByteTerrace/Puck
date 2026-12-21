@@ -473,9 +473,13 @@ public sealed partial class Checker {
             }
             if (every && generics.TryGetValue(fn.TextOf(n), out var several)) {
                 Everies(s, several, number, block.Value);
-            } else if (!every || fn.Child(SyntaxKind.Where) is null) {
+            } else if (!every || fn.Child(SyntaxKind.Where) is null || AnyOf(fn) is not null) {
+                // A body that only moves and compares values of a type cannot tell one type from another, so that one type speaks for all of
+                // them (Bernardy, Jansson and Claessen, "Testing Polymorphic Properties", ESOP 2010).
+                leftOpen = AnyOf(fn) is { } any ? (any, Ty.U32) : null;
                 // Match overloaded declarations by syntax node rather than by name alone.
                 Sentences(s, module.Functions.FirstOrDefault(x => x.Syntax == fn && x.Of is null)?.Name ?? fn.TextOf(n), every, number, block.Value);
+                leftOpen = null;
             }
         }
     }
