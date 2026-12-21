@@ -26,8 +26,16 @@ forms. Each form declares what it takes (`Demand`), and the laws check that the 
   - Each scratch register such a form names maps to its next declared temp (`Emitter.Fresh`). Naming more than it declared throws, so
     the laws catch a short declaration.
   - A register a value lives in goes through `Emitter.Through`, never through `Fresh`.
-  - A comparison or test of a value against an immediate leaves the value where it lives: a spilled one is compared in its slot
-    (`cmp [slot],imm`, `test [slot],imm`), not reloaded first.
+  - A comparison or test of a value against an immediate leaves the value where it lives at the low end (`Operation.Folds`): a spilled
+    one is compared in its slot (`cmp [slot],imm`, `test [slot],imm`), not reloaded first. Never a vector, which `ptest` reads only in a
+    register. The upper end (Zen 4) renames only a `mov` reload and pays a folded load about 6 cycles, so it reloads.
+  - The k-word chains: `Carry`, `MultiplyWide` and `Accumulate` write their words in place in the registers they are given.
+  - `Load`, `Store`, `Update` and `Address`; integer `Unary` (neg, abs, not, bswap, popcnt, lzcnt, tzcnt); a two-word add or subtract
+    that wraps (`Emitter.Summing`).
+- **Hints.** A carry step's word shares its input's register. A commutative operation's result is hinted to its second input too, at the
+  low end only (`Operation.Folds`): there it reads a spilled first input in its slot, where Zen 4 pays the folded load.
+- **Formulas make first the operand that needs more registers** (Sethi and Ullman's label; a tie keeps the written order), only where
+  every leaf is eager.
 
 Measured on the Deck (processor 3; `alloc.py` in design/clock on deck-clock). Each step was timed against the step before it, on every
 probe whose bytes changed.
@@ -39,6 +47,16 @@ probe whose bytes changed.
 | d, arithmetic | 150 | 144 | 4: sin −2.9, cos −2.2, p_join −3.1, r_about −1.4 | gcd64 +4.6, follow_eager0 +0.9 |
 | d, comparisons | 104 | 94 | 9, by 1.0 to 3.0 | follow_eager0 +2.5 |
 | d, `cmp [slot],imm` | 21 | 21 | 0 | 0 |
+| d, Carry, MultiplyWide, Accumulate | 47 functions | | p_join −4.5, follow_known −4.8, p_inverse −3.5, r_turn −2.4, and 4 more | follow_calm +4.5, r_join +2.4, follow_eager0 +2.2, dot3_1000000 +2.1 |
+| heavier operand first | 5 functions | | follow_calm −14.0, follow_eager0 −6.2, p_join −2.0, slope −1.9 | follow_known +3.7 |
+| d, Load, Store, Update, Address | 158 functions | | r_join −2.0, r_turn −1.2, way_out −0.9 | r_about +1.4 |
+| d, integer Unary | 27 functions | | follow_eager0 −2.0, r_between −5.0 | none |
+| second-input hint | 70 functions | | p_join −3.3, r_join −1.8, floor_modulo −1.4 | slope +1.4, times11 +1.1 (one mov fewer each: layout) |
+| Sethi–Ullman label | 3 functions | | follow_eager0 −4.8, follow_known −5.0 | follow_calm +5.2 |
+| d, two-word add and subtract | 45 functions | | follow −11.1, dot3_1000000 −2.3, r_join −1.9, p_join −1.9, crossed −1.8 | follow_eager0 +3.7 |
+
+From the k-word rows on, all 228 probes of steam-tip were timed for each step, and the "Probes changed" column counts changed functions.
+The follow probes swing both ways at every change to `Springs.follow`.
 
 In the slower rows:
 - gcd64's code is identical apart from a rip-relative offset, so its change is layout.
@@ -51,17 +69,32 @@ In the slower rows:
    - x86/declared lists those forms and the scratch registers each writes.
    - Each form declares as register-only (`Demand.Inputs` and `Outputs`) only the operands with no memory form. A slot that folds into
      the instruction must stay a slot: reloading it costs (measured in step c, up to 5.8 cycles).
-   - Next: Load, Store, Select, Convert and Unary, then the rest. When no form names a register of `Scratch`, `Spare.Kept` and `Scratch`
-     go away.
+   - Next: `Convert`, then `Select`, the saturating two-word sums, two-word multiply, min, max and shifts, then the rest. When no form
+     names a register of `Scratch`, `Spare.Kept` and `Scratch` go away.
+   - `Convert` first: a two-word value narrowed to one (`Selector.Wide(o.From)`, Floor, Wrap or Narrow) still clobbers r10 and r11, so a
+     word living across it cannot be in them. Places.way_out copies each product's high word out of r10 for that. Its demand: the
+     result in a register; one temp for the test of the words cut off, which also holds the bound in the cold block; shifted, the high
+     word in a register (or a temp) and `Late` for it, since the result is written before it is read; unshifted, a temp for a high word
+     that is no value.
 2. **Return values hinted to rax.** Measure with the 2060's dictionary tool before and after: `mov rax,x` before `ret` was 4.9% of hot
    instructions, and preserved push/pop sat in 103 leaf functions. Then split ranges around calls and hot loops before claiming speed.
 3. **A constant kept in a register across its uses.** Zorder.key2 at the upper end rebuilds a mask with `movabs r11` before each `pdep`;
-   Sha256 rebuilds its pshufb mask four times a block.
+   Sha256 rebuilds its pshufb mask four times a block. lim1000000's loop stages its two bounds 24 times an iteration: each clamp loads
+   the same constant once for `cmp` and again for `cmov`. A loop is entered by falling through from its first `Moves` into its head
+   (`Selector.Loop`), so a wide constant that an innermost loop's arithmetic, comparisons and selects use can be made there once as a
+   value, left to the allocator. Not a constant a form reads as one: a divisor, a shift count, a mask that `Deposit` or `Extract` unrolls.
 4. **Rattle's other ideas:** spill-slot packing, slots 1 KiB apart (store forwarding), vzeroupper by flow, shrink-wrapped saves, and a
    small validator run after allocation (check_alloc).
 5. **A cmovbe/cmova probe.** On the Deck, two independent cmovbe take 2.09 cycles a group (about one a cycle), and a whole product
    beside them adds 0.4 to 0.8. Zen 2 may want its own entry for them.
-6. **The calling convention on both ends, after the allocator.** Stage 1: i32x4 and i64x4 held whole, the u64x4 forcing rule and R013
+6. **Probes the price model asks of the Deck** (the 2060's Zen 2 model reads Rotations.turn and the Places of a turn 7% to 14% dear):
+   - P1, dispatch width: a loop of 16 unrolled groups with no dependencies, cycles a group. G1: four `add r,1` and two eliminated movs;
+     G2: G1 with one mov; G3: six eliminated movs among r8–r15, rbx, rdi; G4: three adds and three movs. At 5 a cycle G1, G3 and G4 take
+     1.2 and G2 1.0; at 6 all take 1.0.
+   - P2: Rotations.join on the tip (best.txt's 88.9 is from before the k-word steps), and Rotations.join then Rotations.turn back to
+     back on independent inputs, as Places.join calls them (the model overlaps the two calls by about 9 cycles).
+   - P3, if P2 leaves Rotations.join short: its two halves, the Hamilton product and the normalization (rotations.puck lines 55 and 56).
+7. **The calling convention on both ends, after the allocator.** Stage 1: i32x4 and i64x4 held whole, the u64x4 forcing rule and R013
    dropped, vzeroupper moved to the thunks, PUCKIFC 14. Then stage 2.
 
 On the Deck, x86/pure (from the tip) holds alone in 15 s but ran past its 60 s inside the parallel quick set.
