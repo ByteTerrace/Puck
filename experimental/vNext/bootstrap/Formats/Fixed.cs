@@ -347,6 +347,28 @@ public static class Int {
         return r;
     }
 
+    /// <summary>Deposits the low bits of <paramref name="x"/> at the set bits of <paramref name="mask"/>, lowest first (x86 <c>PDEP</c>).</summary>
+    public static BigInteger Deposit(Kind t, BigInteger x, BigInteger mask) {
+        var (a, m, r, k) = (Word(t, x), Word(t, mask), 0UL, 0);
+        for (var i = 0; i < Width(t); i++) {
+            if ((m >> i & 1) != 0) {
+                r |= (a >> k++ & 1) << i;
+            }
+        }
+        return r;
+    }
+
+    /// <summary>Gathers the bits of <paramref name="x"/> under the set bits of <paramref name="mask"/> into the low bits, lowest first (x86 <c>PEXT</c>).</summary>
+    public static BigInteger Extract(Kind t, BigInteger x, BigInteger mask) {
+        var (a, m, r, k) = (Word(t, x), Word(t, mask), 0UL, 0);
+        for (var i = 0; i < Width(t); i++) {
+            if ((m >> i & 1) != 0) {
+                r |= (a >> i & 1) << k++;
+            }
+        }
+        return r;
+    }
+
     /// <summary>Updates raw CRC-32C state <paramref name="h"/> with 8 little-endian bytes <paramref name="x"/> without pre- or post-inversion, using reflected polynomial <c>0x82F63B78</c> (<c>0x1EDC6F41</c>).</summary>
     public static BigInteger Crc32(BigInteger h, BigInteger x) {
         var r = Word(Kind.U64, x) ^ Word(Kind.U32, h);

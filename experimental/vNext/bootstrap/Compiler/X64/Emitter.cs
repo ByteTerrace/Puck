@@ -510,7 +510,7 @@ public sealed partial class Emitter {
     public static bool TakesRdx(Operation o) => o.Code switch {
         Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call => false,
         Code.Unary when o.UnaryOp == UnaryOp.Sqrt && (o.Kind == Kind.Unit64 || o.From == Kind.U128 && o.Uses.Length == 2) => true,
-        Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry or Code.MultiplyCarryless or Code.Checksum or Code.Fault => false,
+        Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry or Code.MultiplyCarryless or Code.Checksum or Code.Deposit or Code.Extract or Code.Fault => false,
         Code.Arith when !Selector.Wide(o.Kind) => o.Arith is Arith.Div or Arith.Rem || o.Arith == Arith.Mul && (o.Mode == Mode.Sat || o.Kind.IsFixed),
         Code.Compare => o.Kind == Kind.Float32,
         Code.Convert => o.ConvertOp is ConvertOp.Convert or ConvertOp.Round,
@@ -685,6 +685,9 @@ public sealed partial class Emitter {
                 break;
             case Code.Checksum:
                 Checksum(o);
+                break;
+            case Code.Deposit or Code.Extract:
+                Deposit(o);
                 break;
             case Code.MultiplyCarryless:
                 MultiplyCarryless(o);

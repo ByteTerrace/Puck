@@ -43,9 +43,9 @@ public sealed unsafe partial class Native : IDisposable {
     }
 
     // Compiles and maps a module, generating inbound thunks for the functions listed in called.
-    public static Native Load(Module module, string[] called, IReadOnlyDictionary<string, nint>? imports = null) {
+    public static Native Load(Module module, string[] called, IReadOnlyDictionary<string, nint>? imports = null, Tier tier = Tier.Low) {
         var entered = module with { Functions = module.Functions.Select(f => called.Contains(f.Name) ? f with { Inbound = Platform } : f).ToArray() };
-        return new Native(Takes(module), Linker.Compile(entered, called.Select(c => Thunks.Inbound(c).Name), true), imports ?? new Dictionary<string, nint>());
+        return new Native(Takes(module), Linker.Compile(entered, called.Select(c => Thunks.Inbound(c).Name), true, tier: tier), imports ?? new Dictionary<string, nint>());
     }
 
     public static Native Load(string pir, string[] called, IReadOnlyDictionary<string, nint>? imports = null) {

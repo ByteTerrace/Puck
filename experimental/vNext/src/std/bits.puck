@@ -28,8 +28,8 @@ example {
   triad(k = 4) == 0xFFFF00000000FFFF
 }
 
-/// Spreads the 32 bits of `x` into the even bits of a `u64` via carry-less squaring.
-export fn spread2(x: u32) -> u64 { return wrap(u64(clmul(u64(x), u64(x)))) }
+/// Spreads the 32 bits of `x` into the even bits of a `u64`. Where PDEP is slow, it is the carry-less square of `x`.
+export fn spread2(x: u32) -> u64 { return deposit(u64(x), 0x5555555555555555) }
 
 example {
   spread2(x = 7) == 21
@@ -44,6 +44,35 @@ export fn gather2(x: u64) -> u32 {
 }
 
 every(x: u64) { spread2(x = gather2(x = x)) == x & fermat(k = 0) }
+
+// What `deposit` and `extract` mean, one bit at a time: the low bits of `x` go to the set bits of `mask`, lowest first, and back.
+fn deposited(x: u64, mask: u64) -> u64 {
+  var r: u64 = 0
+  var k: u64 = 0
+  for i in 0..64 {
+    if (mask >> u64(i)) & 1 == 1 {
+      r = r | (((x >> (k & 63)) & 1) << u64(i))
+      k = k + 1
+    }
+  }
+  return r
+}
+
+every(x: u64, mask: u64) { deposit(x, mask) == deposited(x = x, mask = mask) }
+
+fn extracted(x: u64, mask: u64) -> u64 {
+  var r: u64 = 0
+  var k: u64 = 0
+  for i in 0..64 {
+    if (mask >> u64(i)) & 1 == 1 {
+      r = r | (((x >> u64(i)) & 1) << (k & 63))
+      k = k + 1
+    }
+  }
+  return r
+}
+
+every(x: u64, mask: u64) { extract(x, mask) == extracted(x = x, mask = mask) }
 
 /// Spreads the low 21 bits of `x` into bits 0, 3, ..., 60 of a `u64`, discarding upper bits.
 export fn spread3(x: u32) -> u64 {

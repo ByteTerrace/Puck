@@ -41,7 +41,7 @@ public sealed class Exits {
     /// instructions, or when the interpreter raises a <see cref="Refusal"/> (which marks a dead path whose constants violate a proof).
     /// </remarks>
     public static BigInteger[][]? Folded(Instr i, Func<Value, BigInteger[]?> known) {
-        if (i is not (Binary or MultiplyWide or Checksum or Carry or Unary or Compare or Select or Clamp or Conversion or Prove or Construct or Extract or Insert) || i.Uses.Any(u => known(u) is null) || i.Defines.Any(d => d.Type.IsFloat || d.Type.Kind is Kind.Ptr or Kind.Snorm16)) {
+        if (i is not (Binary or MultiplyWide or Checksum or Deposit or Carry or Unary or Compare or Select or Clamp or Conversion or Prove or Construct or Extract or Insert) || i.Uses.Any(u => known(u) is null) || i.Defines.Any(d => d.Type.IsFloat || d.Type.Kind is Kind.Ptr or Kind.Snorm16)) {
             return null;
         }
         try {

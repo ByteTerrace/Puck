@@ -39,7 +39,7 @@ public readonly record struct Operand(int Register, ulong Constant) {
 
 public enum Code : byte {
     Label, Jump, JumpUnless, Turn, Moves, Parameters, Return, Call,
-    Arith, Unary, Compare, Select, Convert, Load, Store, Update, Atomic, Address, AddressOf, Buffer, Divide, MultiplyWide, MultiplyCarryless, Checksum, Carry, Packed, Xcr0, Fault, Accumulate,
+    Arith, Unary, Compare, Select, Convert, Load, Store, Update, Atomic, Address, AddressOf, Buffer, Divide, MultiplyWide, MultiplyCarryless, Checksum, Deposit, Extract, Carry, Packed, Xcr0, Fault, Accumulate,
 }
 
 /// <summary>
@@ -216,16 +216,19 @@ public sealed partial class Selector {
 
     /// <summary>PIR passes that <see cref="Select"/> runs over each function, in this order. Each result is PIR that the interpreter can run.</summary>
     public static readonly (string Name, Func<Module, Function, Function> Run)[] Passes = [
-        ("Unroll", (_, f) => Unroll.Run(f)), ("Exits", (_, f) => Exits.Run(f)), ("Values", Values.Run),
+        ("Unroll", (_, f) => Unroll.Run(f)), ("Exits", (_, f) => Exits.Run(f)), ("Deposits", (_, f) => Deposits.Run(f)), ("Values", Values.Run),
     ];
 
     /// <summary>
     /// Runs unrolling, jump threading, value numbering, instruction selection, peephole folding, and carry-flag threading on <paramref name="f"/>.
     /// </summary>
     /// <param name="executable">Executables use the <paramref name="platform"/> ABI for <c>c</c> calls. Images dispatch <c>c</c> function pointers through platform slots.</param>
-    public static MachineFunction Select(Module module, Function f, bool executable, Convention platform) {
-        foreach (var (_, pass) in Passes) {
-            f = pass(module, f);
+    public static MachineFunction Select(Module module, Function f, bool executable, Convention platform, Tier tier = Tier.Low) {
+        foreach (var (name, pass) in Passes) {
+            // The upper end keeps pdep and pext.
+            if (name != "Deposits" || tier == Tier.Low) {
+                f = pass(module, f);
+            }
         }
         var s = new Selector(module, f, executable, platform);
         s.Parameters();
@@ -675,6 +678,9 @@ public sealed partial class Selector {
                 Add(new Operation(m.Carryless ? Code.MultiplyCarryless : Code.MultiplyWide, [d[0].Register, d[1].Register], [One(m.A), One(m.B)]) { Kind = m.A.Type.Kind });
                 break;
             }
+            case Deposit d:
+                Add(new Operation(d.Extracts ? Code.Extract : Code.Deposit, [Define(d.Result)[0].Register], [One(d.Bits), One(d.Mask)]) { Kind = d.Result.Type.Kind });
+                break;
             case Checksum c:
                 Add(new Operation(Code.Checksum, [Define(c.Result)[0].Register], [One(c.State), One(c.Word)]) { Kind = Kind.U64 });
                 break;

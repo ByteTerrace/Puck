@@ -419,6 +419,8 @@ public sealed class Assembler {
     public void CountOnes(Gpr d, Gpr s, int size) => Op(0xF3, size == 8, 1, 0xB8, (int)d, s);
 
     /// <summary>Computes <c>d = ~a &amp; b</c> (BMI1 <c>andn</c>).</summary>
+    /// <summary>BMI2 <c>pdep</c> or, with <paramref name="extracts"/>, <c>pext</c>: <paramref name="d"/> from <paramref name="bits"/> under <paramref name="mask"/>.</summary>
+    public void Deposit(Gpr d, Gpr bits, Gpr mask, bool extracts, bool wide) => Vex(extracts ? 0xF3 : 0xF2, wide, 0x38, 0xF5, (int)d, (int)bits, mask);
     public void AndNot(Gpr d, Gpr a, Gpr b, bool wide = true) => Vex(0, wide, 0x38, 0xF2, (int)d, (int)a, b);
     public void AndNot(Gpr d, Gpr a, Mem b, bool wide = true) => Vex(0, wide, 0x38, 0xF2, (int)d, (int)a, b);
 

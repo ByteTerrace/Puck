@@ -225,7 +225,7 @@ static class Flags {
 
     /// <summary>Tests whether the emitter can preserve CF across <paramref name="o"/> during carry threading.</summary>
     static bool Keeps(Operation o) => o.Code switch {
-        Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Address or Code.MultiplyCarryless or Code.Checksum => true,
+        Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Address or Code.MultiplyCarryless or Code.Checksum or Code.Deposit or Code.Extract => true,
         Code.MultiplyWide => o.Kind == Kind.U64,
         _ => false,
     };
@@ -340,6 +340,14 @@ public sealed partial class Emitter {
         a.MoveWord(low, Xmm.X14);
         a.HighWord(high, Xmm.X14);
         WritePair(o, low, high);
+    }
+
+    /// <summary>Emits <c>pdep</c> or <c>pext</c>, which take the bits and the mask from registers and write a third, leaving the flags.</summary>
+    void Deposit(Operation o) {
+        var d = Target(o.Defines[0], Rax);
+        var (bits, mask) = (Read(o.Uses[0], R10), Read(o.Uses[1], R11));
+        a.Deposit(d, bits, mask, o.Code == Code.Extract, o.Kind == Kind.U64);
+        Write(o.Defines[0], d);
     }
 
     /// <summary>Emits one CRC-32C step, copying the state to the working register before the destructive update.</summary>

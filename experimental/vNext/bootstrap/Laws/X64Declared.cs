@@ -214,6 +214,7 @@ public static class X64Declared {
             (2, 0xF1) => R(rm),
             (2, 0xF6) => R(G(i.Reg) | G(i.First)),
             (2, 0xF2 or 0xF7) => R(G(i.Reg)),
+            (2, 0xF5) => R(G(i.Reg)),  // bzhi, and pdep and pext (prefix F2, F3), write only their destination.
             (2, 0x17) => R(0),
             (2, 0x00 or 0x40 or 0x59 or 0xCB or 0xCC or 0xCD) or (2, >= 0x38 and < 0x40) => V(G(i.Reg)),
             (3, 0x00 or 0x0F or 0x22 or 0x38 or 0x44) => V(G(i.Reg)),

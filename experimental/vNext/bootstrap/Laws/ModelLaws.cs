@@ -42,7 +42,14 @@ public static class ModelLaws {
         // A 32-bit compare sees the low halves: after rcx = 2^32, cmp ecx, 1 finds ecx below 1, so jb is taken.
         var compared = Ran([0x48, 0xB9, 0, 0, 0, 0, 1, 0, 0, 0], [0x83, 0xF9, 0x01]);
         Check(compared.Flags?.Holds(0x72) == true, $"cmp ecx, 1 after rcx = 2^32 says jb {compared.Flags?.Holds(0x72)}");
+        // pdep rax, rcx, rdx and pext rax, rcx, rdx read the bits from vvvv (rcx) and the mask from r/m (rdx), write rax without reading it, and run in
+        // microcode on Zen 2.
+        foreach (var (bytes, name, uops) in new[] { (new byte[] { 0xC4, 0xE2, 0xF3, 0xF5, 0xC2 }, "pdep", 6), (new byte[] { 0xC4, 0xE2, 0xF2, 0xF5, 0xC2 }, "pext", 7) }) {
+            var (i, t) = (Read(bytes), Zen2.Of(Read(bytes)));
+            Check((i.Reg, i.First, i.Rm) == (0, 1, 2) && t.Uses.HasFlag(Uses.RmIn | Uses.FirstIn | Uses.RegOut) && !t.Uses.HasFlag(Uses.RegIn) && (t.Latency, t.Holds, t.Counts) == (18, 19, uops),
+                $"{name} rax, rcx, rdx reads reg {i.Reg}, first {i.First}, rm {i.Rm}, uses {t.Uses}, takes {t.Latency}, holds {t.Holds}, counts {t.Counts}");
+        }
         Assert.True(wrong.Count == 0, $"{wrong.Count} misreadings:\n{string.Join("\n", wrong)}");
-        Console.WriteLine("x86/model: VEX sources, zero idioms, sha256rnds2's xmm0, movsxd's 4-byte load and 32-bit writes and compares read right");
+        Console.WriteLine("x86/model: VEX sources, zero idioms, sha256rnds2's xmm0, pdep and pext, movsxd's 4-byte load and 32-bit writes and compares read right");
     }
 }
