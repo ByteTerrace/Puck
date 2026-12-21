@@ -3,14 +3,14 @@ using Puck.Pir;
 
 namespace Puck.Compiler;
 
-// Behaviour handed to a function (spec/pir.md §3.5). A block becomes a function of its own: first its own parameters, then the values around it
-// that a block of this call changes, then those that one reads. It gives its value and the changed ones. `Behaviours` puts it into the callee.
+// Behaviour handed to a function (spec/pir.md §3.7). A block becomes a function of its own: first its own parameters, then the values around it
+// that a block of this call changes, then those that one reads. It gives its value and the changed ones. `Pir.Versions` puts it into the callee.
 public sealed partial class Lowering {
     /// <summary>The name under which <paramref name="f"/> calls what it is given for <paramref name="parameter"/>.</summary>
     static string Called(string f, Variable parameter) => $"{f}{FunctionSymbol.Made}takes{FunctionSymbol.Made}{parameter.Name}";
 
-    static Seq<Behaviour> Taken(FunctionSymbol f) => f.Parameters.Where(p => p.Type is Ty.Behaviour).Select(p => (p, (Ty.Behaviour)p.Type)).Select(x =>
-        new Behaviour(Called(f.Name, x.p), x.Item2.Takes.SelectMany(t => t.Type.Leaves).ToArray(), x.Item2.Gives.Leaves.ToArray())).ToArray();
+    static Seq<Opening> Taken(FunctionSymbol f) => f.Parameters.Where(p => p.Type is Ty.Behaviour).Select(p => (p, (Ty.Behaviour)p.Type)).Select(x =>
+        (Opening)new Behaviour(Called(f.Name, x.p), x.Item2.Takes.SelectMany(t => t.Type.Leaves).ToArray(), x.Item2.Gives.Leaves.ToArray())).ToArray();
 
     /// <summary>The function and the blocks written in it, which run with its effect.</summary>
     static IEnumerable<Function> Beside(Function f) => f.Blocks.Count == 0 ? [f] : [f with { Blocks = Seq<Function>.Empty }, .. f.Blocks.Select(b => b with { Effect = f.Effect, Push = f.Push })];
@@ -42,7 +42,7 @@ public sealed partial class Lowering {
             var made = handed.Where(h => h.On is null).Select(h => Block(h, changed, seen)).ToList();
             var used = made.Select(m => m.Used).Aggregate(new HashSet<int>(), (all, u) => [.. all, .. u]);
             var next = 0;
-            var with = handed.Select(h => h.On is { } on ? Called(Outermost.function.Name, on) : made[next++].Close(used)).ToArray();
+            Filler[] with = [.. handed.Select(h => new Filler.Function(h.On is { } on ? Called(Outermost.function.Name, on) : made[next++].Close(used)))];
             Value[] carried = [.. changed.SelectMany(v => now[v])], shared = [.. Around(seen).Where((_, k) => used.Contains(k))];
             var after = changed.Select(v => now[v].Select(x => new Value(Fresh(v.Name), x.Type)).ToArray()).ToList();
             Add(new Pir.Call([.. results, .. after.SelectMany(v => v)], i.Callee switch { Callee.Local l => l.Function.Name, Callee.Outside o => o.External.Name, _ => throw new InvalidOperationException("Only a function takes behaviour.") }, args) {

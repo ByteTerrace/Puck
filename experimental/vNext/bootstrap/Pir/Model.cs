@@ -270,18 +270,37 @@ public sealed record ShownLoad(Value Result, Value Index) : Instr {
 }
 
 public sealed record Call(Seq<Value> Results, string Callee, Seq<Value> Args) : Instr {
-    /// <summary>Gets the functions given to the callee for its <see cref="Function.Takes"/>, in their order.</summary>
-    public Seq<string> With { get; init; } = Seq<string>.Empty;
-    /// <summary>Gets the values that the given functions change. Their last values follow the callee's own results.</summary>
+    /// <summary>Gets what fills the callee's <see cref="Function.Takes"/>, in their order.</summary>
+    public Seq<Filler> With { get; init; } = [];
+    /// <summary>Gets whether this call hands anything over, of whatever kind.</summary>
+    public bool Hands => With.Count > 0;
+    /// <summary>Gets the values that the functions among <see cref="With"/> change. Their last values follow the callee's own results.</summary>
     public Seq<Value> Carried { get; init; } = Seq<Value>.Empty;
-    /// <summary>Gets the values that the given functions only read.</summary>
+    /// <summary>Gets the values that these functions only read.</summary>
     public Seq<Value> Shared { get; init; } = Seq<Value>.Empty;
     public override IEnumerable<Value> Defines => Results;
-    public override IEnumerable<Value> Uses => With.Count == 0 ? Args : [.. Args, .. Carried, .. Shared];
+    public override IEnumerable<Value> Uses => !Hands ? Args : [.. Args, .. Carried, .. Shared];
 }
 
-/// <summary>What a function is given to call: its body calls it by <paramref name="Name"/>, until <see cref="Behaviours"/> puts the given function there.</summary>
-public sealed record Behaviour(string Name, Seq<PType> Params, Seq<PType> Results);
+/// <summary>What a function leaves open, for each call to fill. Its body uses it by <paramref name="Name"/> until <see cref="Versions"/> makes a version for what a call hands over.</summary>
+public abstract record Opening(string Name) {
+    public Opening Renamed(Func<string, string> name) => this with { Name = name(Name) };
+}
+/// <summary>A function that the body calls.</summary>
+public sealed record Behaviour(string Name, Seq<PType> Params, Seq<PType> Results) : Opening(Name);
+
+/// <summary>What a call hands over for one <see cref="Opening"/> of its callee.</summary>
+public abstract record Filler {
+    /// <summary>Gets the names that it uses.</summary>
+    public abstract IEnumerable<string> Symbols { get; }
+    public abstract Filler Renamed(Func<string, string> name);
+
+    /// <summary>A function, or the <see cref="Behaviour"/> of that name that the caller leaves open itself.</summary>
+    public sealed record Function(string Name) : Filler {
+        public override IEnumerable<string> Symbols => [Name];
+        public override Filler Renamed(Func<string, string> name) => new Function(name(Name));
+    }
+}
 
 /// <summary>How predictable the condition of an <see cref="If"/> is. It affects only the estimated time, never the result.</summary>
 public enum Answers {
@@ -391,8 +410,10 @@ public sealed record Function(
     public Seq<Value> Params => Body.Params;
     /// <summary>Gets the entry calling convention (non-Puck for OS or driver callbacks whose address is taken by <see cref="AddressOf"/>).</summary>
     public Convention Inbound { get; init; } = Convention.Puck;
-    /// <summary>Gets what this function is given to call. With any, it has no machine code of its own.</summary>
-    public Seq<Behaviour> Takes { get; init; } = Seq<Behaviour>.Empty;
+    /// <summary>Gets what this function leaves open. With any, it has no machine code of its own.</summary>
+    public Seq<Opening> Takes { get; init; } = [];
+    /// <summary>Gets whether this function leaves anything open, of whatever kind.</summary>
+    public bool IsOpen => Takes.Count > 0;
     /// <summary>Gets the blocks written in this function, until they stand beside it in their module.</summary>
     public Seq<Function> Blocks { get; init; } = Seq<Function>.Empty;
 }

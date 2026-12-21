@@ -3,15 +3,15 @@ using Puck.Formats;
 namespace Puck.Pir;
 
 /// <summary>
-/// Puts behaviour that was handed to a function into it (<c>spec/pir.md</c> §3.5). For each call with given functions it makes a version
-/// of the callee that calls them directly, takes the values that they use and hands back those that they change.
+/// Makes a version of a function for what each of its calls hands over (<c>spec/pir.md</c> §3.7). For a function handed over, the version calls
+/// it directly, takes the values that it uses and hands back those that it changes.
 /// </summary>
 /// <remarks>
 /// A PIR function leaves only at its end, so a changed value is carried through the regions around each call as a loop carries its own.
-/// Values keep their names, and an instruction that has nothing to do with the given functions stays the same object. Afterwards no call
+/// Values keep their names, and an instruction that has nothing to do with what is handed over stays the same object. Afterwards no call
 /// has <see cref="Call.With"/>, and what remains of a function with <see cref="Function.Takes"/> is an empty one of its name.
 /// </remarks>
-public sealed class Behaviours {
+public sealed class Versions {
     /// <summary>What stands for each behaviour in one version, and the types of the values that all of them change and share.</summary>
     sealed record Given(IReadOnlyDictionary<string, string> Into, Seq<PType> Carried, Seq<PType> Shared) {
         public static readonly Given Nothing = new(new Dictionary<string, string>(), Seq<PType>.Empty, Seq<PType>.Empty);
@@ -24,25 +24,25 @@ public sealed class Behaviours {
     readonly List<Function> made = [];
     readonly Dictionary<string, bool> open = new(StringComparer.Ordinal);
 
-    Behaviours(Module m) {
+    Versions(Module m) {
         functions = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
-        names = [.. m.Functions.SelectMany(f => f.Takes).Select(t => t.Name)];
+        names = [.. m.Functions.SelectMany(f => f.Takes).OfType<Behaviour>().Select(t => t.Name)];
     }
 
-    /// <summary>Returns <paramref name="m"/> with a version of its own for each call that gives functions. Calls of functions that are not in it stay.</summary>
-    public static Module Placed(Module m) {
-        if (m.Functions.All(f => f.Takes.Count == 0)) {
+    /// <summary>Returns <paramref name="m"/> with a version for each call that hands something over. Calls of functions that are not in it stay.</summary>
+    public static Module Made(Module m) {
+        if (!m.Functions.Any(f => f.IsOpen)) {
             return m;
         }
-        var b = new Behaviours(m);
-        var own = m.Functions.Where(f => f.Takes.Count > 0 || !b.Open(f)).Select(f => f.Takes.Count > 0 ? Hollow(f) : b.In(f, f.Name, Given.Nothing)).ToList();
+        var b = new Versions(m);
+        var own = m.Functions.Where(f => f.IsOpen || !b.Open(f)).Select(f => f.IsOpen ? Hollow(f) : b.In(f, f.Name, Given.Nothing)).ToList();
         return m with { Functions = [.. own, .. b.made] };
     }
 
     /// <summary>Returns an empty function in the place of <paramref name="f"/>, for one that has no machine code of its own but a place among the exports.</summary>
     public static Function Hollow(Function f) => f with {
         ParamBindings = Seq<Binding?>.Empty, Results = Seq<PType>.Empty, ResultBindings = Seq<Binding?>.Empty, Effect = Effect.Present,
-        Body = new Region(Seq<Value>.Empty, new Instr[] { new Return(Seq<Value>.Empty) }), Takes = Seq<Behaviour>.Empty,
+        Body = new Region(Seq<Value>.Empty, new Instr[] { new Return(Seq<Value>.Empty) }), Takes = [],
     };
 
     /// <summary>Whether <paramref name="f"/> calls or hands on what the function around it is given.</summary>
@@ -53,7 +53,7 @@ public sealed class Behaviours {
         return found;
     }
 
-    bool Asks(Call c) => names.Contains(c.Callee) || c.With.Any(w => names.Contains(w) || functions.TryGetValue(w, out var g) && Open(g));
+    bool Asks(Call c) => names.Contains(c.Callee) || c.With.SelectMany(w => w.Symbols).Any(w => names.Contains(w) || functions.TryGetValue(w, out var g) && Open(g));
 
     /// <summary>Makes the function <paramref name="name"/> once, and returns its name.</summary>
     string Once(string name, Func<Function> make) {
@@ -69,7 +69,7 @@ public sealed class Behaviours {
     /// <summary>Returns the version of <paramref name="f"/> in which <paramref name="given"/> stands for what it calls.</summary>
     /// <param name="own">For a block, how many of its parameters are its own, and how many of the rest it changes: the values of the function around go after each kind.</param>
     Function In(Function f, string name, Given given, (int Own, int Carried)? own = null) {
-        if (given == Given.Nothing && !Rewrite.All(f.Body).Any(i => i is Call { With.Count: > 0 })) {
+        if (given == Given.Nothing && !Rewrite.All(f.Body).Any(i => i is Call { Hands: true })) {
             return f;
         }
         var version = new Version(this, f, given);
@@ -81,7 +81,7 @@ public sealed class Behaviours {
         Seq<PType> results = [.. f.Results, .. given.Carried];
         return f with {
             Name = name, ParamBindings = f.Stage != Stage.None ? f.ParamBindings : new Binding?[parameters.Length], Results = results, ResultBindings = f.Stage != Stage.None ? f.ResultBindings : new Binding?[results.Count],
-            Effect = Effects(f.Effect, given), Body = new Region(parameters, body), Takes = Seq<Behaviour>.Empty,
+            Effect = Effects(f.Effect, given), Body = new Region(parameters, body), Takes = [],
         };
     }
 
@@ -102,7 +102,7 @@ public sealed class Behaviours {
     }
 
     /// <summary>One version while it is made.</summary>
-    sealed class Version(Behaviours all, Function f, Given given) {
+    sealed class Version(Versions all, Function f, Given given) {
         readonly HashSet<string> taken = [.. f.Params.Select(p => p.Name), .. Rewrite.All(f.Body).SelectMany(i => i.Defines.Concat(i.Regions.SelectMany(r => r.Params))).Select(v => v.Name)];
         int count;
 
@@ -117,7 +117,7 @@ public sealed class Behaviours {
         }
 
         bool Asks(Region r) => Rewrite.All(r).Any(i => i is Call c && all.Asks(c));
-        static bool Gives(Region r) => Rewrite.All(r).Any(i => i is Call { With.Count: > 0 });
+        static bool Gives(Region r) => Rewrite.All(r).Any(i => i is Call { Hands: true });
 
         /// <summary>Rewrites a region's instructions, where the changed values are <paramref name="now"/>, and returns the last ones. A terminator hands them on if <paramref name="carries"/>.</summary>
         public (Seq<Instr> Body, Value[] Last) Thread(Seq<Instr> body, Value[] now, bool carries) {
@@ -131,15 +131,18 @@ public sealed class Behaviours {
                         now = next;
                         break;
                     }
-                    case Call { With.Count: > 0 } c when all.functions.TryGetValue(c.Callee, out var callee): {
+                    case Call { Hands: true } c when all.functions.TryGetValue(c.Callee, out var callee): {
+                        // A kind that is closed by itself, before functions are put in, is worked out here: it leaves a call and a callee without it.
                         // What this function is given may run inside the callee too. Then the callee carries its values as well.
                         var asks = all.Asks(c);
                         var (next, more, seen) = asks ? (Next(), now, Shared) : ([], [], Seq<Value>.Empty);
                         Seq<PType> Types(IEnumerable<Value> values) => [.. values.Select(v => v.Type)];
-                        var with = c.With.Select((w, k) => !asks ? w
-                            : given.Into.TryGetValue(w, out var target) ? all.Beside(target, callee.Takes[k], Types(c.Carried), given.Carried, Types(c.Shared), given.Shared)
-                            : all.Once($"{w}'{given.Name}", () => all.In(all.functions[w], $"{w}'{given.Name}", given, (callee.Takes[k].Params.Count, c.Carried.Count)))).ToArray();
-                        var inner = new Given(callee.Takes.Zip(with).ToDictionary(p => p.First.Name, p => p.Second, StringComparer.Ordinal), Types(c.Carried.Concat(more)), Types(c.Shared.Concat(seen)));
+                        string Filled(string w, Behaviour takes) => !asks ? w
+                            : given.Into.TryGetValue(w, out var target) ? all.Beside(target, takes, Types(c.Carried), given.Carried, Types(c.Shared), given.Shared)
+                            : all.Once($"{w}'{given.Name}", () => all.In(all.functions[w], $"{w}'{given.Name}", given, (takes.Params.Count, c.Carried.Count)));
+                        var with = c.With.Zip(callee.Takes).ToDictionary(p => p.Second.Name, p => (p.First, p.Second) is (Filler.Function w, Behaviour takes) ? Filled(w.Name, takes)
+                            : throw new InvalidOperationException($"No version for `{p.Second.GetType().Name}`"), StringComparer.Ordinal);
+                        var inner = new Given(with, Types(c.Carried.Concat(more)), Types(c.Shared.Concat(seen)));
                         var version = all.Once($"{c.Callee}'{inner.Name}", () => all.In(callee, $"{c.Callee}'{inner.Name}", inner));
                         list.Add(new Call([.. c.Results, .. next], version, [.. c.Args, .. c.Carried, .. more, .. c.Shared, .. seen]) { Mark = c.Mark });
                         now = asks ? next : now;
