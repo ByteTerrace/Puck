@@ -9,6 +9,10 @@ const area = Greenhouse.area
 const power = 12
 
 export state {
+  /// The floor mask lets the renderer and simulation share the same obstacle data.
+  walls: [bool; area]
+  /// Number of outages reflected in this grid.
+  outages: u32 = 0
   /// Remaining light in each tile. Twelve is the brightness of a lamp.
   glow: [u8 in 0..=power; area]
   /// Number of tiles reached on the last step of propagation.
@@ -58,8 +62,13 @@ example {
   own.glow[2 * width + 12] == 0
 }
 
+begin {
+  for i: i32 in 0..area { walls[i] = Greenhouse.solid(i = i) }
+}
+
 tick {
-  if shift.age == 0 {
+  if shift.age == 0 or lamps.outages != outages {
+    outages = lamps.outages
     pending = 0
     for i in 0..area { glow[i] = 0 }
   }

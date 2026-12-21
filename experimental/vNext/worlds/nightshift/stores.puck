@@ -18,6 +18,8 @@ export state {
 tick {
   if shift.age == 0 {
     for i in 0..3 { stock[i] = 5 }
+  } else if shift.phase == .working and shift.age % 1350 == 0 {
+    for i in 0..3 { stock[i] = clamp(stock[i] + 1) }
   }
 }
 

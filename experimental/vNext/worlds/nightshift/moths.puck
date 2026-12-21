@@ -55,25 +55,60 @@ fn steer(own: &State, glow: [u8 in 0..=12; Greenhouse.area], seed: u32) -> bool 
   let ids = stack([u32; count])
   let room = stack([u64; count])
   let slots = stack([u32; count])
-  let used = Neighborhoods.rebuild(points = own.swarm[..], width = sight, placed = placed, cells = cells,
-    keys = keys, ids = ids, room = room, room_ids = slots) else { return false }
+  let used = Neighborhoods.rebuild(
+    points = own.swarm[..],
+    width = sight,
+    placed = placed,
+    cells = cells,
+    keys = keys,
+    ids = ids,
+    room = room,
+    room_ids = slots,
+  ) else { return false }
   let found = stack([Neighborhoods.Near; kept])
   let neighbors = stack([Flocks.Neighbor; kept])
   let next = stack([fixed64x3; count])
-  let weights = Flocks.Weights(radius = 0.7, separation = 1, alignment = 0.25, cohesion = 0.1, goal = 0.45, inertia = 0.4)
+  let weights = Flocks.Weights(
+    radius = 0.7,
+    separation = 1,
+    alignment = 0.25,
+    cohesion = 0.1,
+    goal = 0.45,
+    inertia = 0.4,
+  )
   for i in 0..count {
     let p = own.swarm[i].position
-    let work = Neighborhoods.query(origin = p, radius = sight, width = sight, excluded = i, budget = 24,
-      ordinal = u64(own.turns) + u64(i), placed = placed, cells = cells[0..used], found = found) else { return false }
+    let work = Neighborhoods.query(
+      origin = p,
+      radius = sight,
+      width = sight,
+      excluded = i,
+      budget = 24,
+      ordinal = u64(own.turns) + u64(i),
+      placed = placed,
+      cells = cells[0..used],
+      found = found,
+    ) else { return false }
     let n: u32 in 0..=kept = work.written else { return false }
     for k in 0..n {
       let j: u32 in 0..count = found[k].index else { return false }
-      neighbors[k] = Flocks.Neighbor(index = j, offset = own.swarm[j].position - p, velocity = own.velocity[j],
-        cohesion = 1, alignment = 1)
+      neighbors[k] = Flocks.Neighbor(
+        index = j,
+        offset = own.swarm[j].position - p,
+        velocity = own.velocity[j],
+        cohesion = 1,
+        alignment = 1,
+      )
     }
     let target = seek(glow = glow, p = p, roll = Chance.hash2(seed = seed, x = i32(i), y = 0))
-    let steering = Flocks.evaluate(own = i, velocity = own.velocity[i], goal = target, plane = (0, 0, 1),
-      neighbors = neighbors[0..n], weights = weights)
+    let steering = Flocks.evaluate(
+      own = i,
+      velocity = own.velocity[i],
+      goal = target,
+      plane = (0, 0, 1),
+      neighbors = neighbors[0..n],
+      weights = weights,
+    )
     next[i] = steering.desired * 1.5
   }
   own.velocity = next

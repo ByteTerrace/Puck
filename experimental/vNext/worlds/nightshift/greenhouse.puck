@@ -58,8 +58,15 @@ fn slide(at: fixed64x2 in 0..=37, by: fixed64x2 in -0.5..=0.5) -> fixed64x2 in 0
       let offset = at - center(i = i)
       let face = Boxes.nearest(of = Boxes.around(center = (0, 0), half = (0.5, 0.5)), point = offset)
       if sum((offset - face) * by) >= 0 { continue }
-      let hit = Sweeps.sweep(solid = .box((0.5, 0.5, 0.5)), at = (offset.x, 0, offset.y),
-        core = (0, 0, 0), radius = radius, by = (by.x, 0, by.y), tolerance = 0, budget = 12)
+      let hit = Sweeps.sweep(
+        solid = .box((0.5, 0.5, 0.5)),
+        at = (offset.x, 0, offset.y),
+        core = (0, 0, 0),
+        radius = radius,
+        by = (by.x, 0, by.y),
+        tolerance = 0,
+        budget = 12,
+      )
       share = min(share, hit.share)
     }
   }
@@ -82,13 +89,20 @@ example {
 export fn reaches(at: fixed64x2, crate: fixed64x2) -> bool {
   let a = Places.Place(at = (at.x, 0, at.y), turn = (0, 0, 0, 1))
   let b = Places.Place(at = (crate.x, 0, crate.y), turn = (0, 0, 0, 1))
-  let contact = Contacts.gap(a = Contacts.Solid(core = .point, radius = radius, place = a),
-    b = Contacts.Solid(core = .box((0.375, 0.375, 0.375)), radius = 0, place = b)) else { return false }
+  let contact = Contacts.gap(
+    a = Contacts.Solid(core = .point, radius = radius, place = a),
+    b = Contacts.Solid(core = .box((0.375, 0.375, 0.375)), radius = 0, place = b),
+  ) else { return false }
   return contact.apart <= 0
 }
 
 /// Checks a moving beetle against the keeper's path, including the ends.
-export fn bitten(at: fixed64x2 in 0..=37, to: fixed64x2 in 0..=37, bug: fixed64x2 in 0..=37, was: fixed64x2 in 0..=37) -> bool {
+export fn bitten(
+  at: fixed64x2 in 0..=37,
+  to: fixed64x2 in 0..=37,
+  bug: fixed64x2 in 0..=37,
+  was: fixed64x2 in 0..=37,
+) -> bool {
   let start = at - was
   let by = (to - at) - (bug - was)
   let near = Segments.nearest(a = (start.x, 0, start.y), a_by = (by.x, 0, by.y), b = (0, 0, 0), b_by = (0, 0, 0))
