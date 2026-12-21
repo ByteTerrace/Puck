@@ -648,8 +648,9 @@ public sealed partial class Checker {
                     number += Counted(f.Variable.Type, s.Of);
                 }
             }
-            list.Skip(before).ToList().ForEach(x => x.Start = s.Syntax.Span.Start);
-            tick.Calls.Add((s.Step, s.Syntax.Declared?.Span ?? s.Syntax.Span));
+            // Marked at the tick itself: a kept body moves all its places along with its own text.
+            list.Skip(before).ToList().ForEach(x => x.Start = tick.Syntax.Span.Start);
+            tick.Calls.Add((s.Step, Span.At(tick.Syntax.Span.Start)));
         }
 
         // Goes on with the script that lies at an address, if it is due.
