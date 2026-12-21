@@ -2,12 +2,12 @@ using Puck.Compiler;
 
 namespace Puck.Laws;
 
-/// <summary>Edits functions that other modules call, in a constant and while they run, and requires every image built from them to follow.</summary>
+/// <summary>Checks edits to callees used in constants and at runtime, ensuring dependent module images update.</summary>
 public static class EditLaws {
     // The round and initial words of SHA-256 for the primes 2, 3 and 5 (FIPS 180-4).
     static readonly uint[] Cubes = [0x428a2f98, 0x71374491, 0xb5c0fbcf], Squares = [0x6a09e667, 0xbb67ae85, 0x3c6ef372];
 
-    /// <summary>Builds std as it is, edited and restored, in one session, through products kept on disk, and from nothing.</summary>
+    /// <summary>Builds `std` before, during, and after callee edits across a fresh session, an incremental session, and the disk build cache.</summary>
     public static void Callees() {
         Source[] plain = [.. MappedModules.Sources("src/std"), new("ranks.puck", """
             module Ranks
@@ -17,7 +17,7 @@ public static class EditLaws {
             export fn prime(rank: u32 in 0..1024) -> u32 { return Primes.nth(rank = rank) }
 
             """)];
-        // `Sha256` calls `nth`, and `nth` calls `is_prime`. Each edit gives the first two primes, as indices into the words above.
+        // `Sha256` calls `nth`, which calls `is_prime`; each step gives expected indices into `Cubes`/`Squares`.
         (string What, Source[] Sources, int First, int Second)[] steps = [
             ("as it is", plain, 0, 1),
             ("`nth` begins at 3", Edited("if rank == 0 { return 2 }", "if rank == 0 { return 3 }"), 1, 1),
@@ -37,10 +37,10 @@ public static class EditLaws {
             var (again, shelved) = (Built(session, sources, what), Built(new Session(shelf), sources, what));
             shelf.Write();
             foreach (var name in new[] { "Sha256", "Ranks" }) {
-                Assert.Equal(fresh[name].Image, again[name].Image, $"{what}: the image of `{name}` in a session that built it before");
-                Assert.Equal(fresh[name].Image, shelved[name].Image, $"{what}: the image of `{name}` with products kept on disk");
+                Assert.Equal(fresh[name].Image, again[name].Image, $"{what}: image of `{name}` differs in incremental session");
+                Assert.Equal(fresh[name].Image, shelved[name].Image, $"{what}: image of `{name}` differs with disk build cache");
             }
-            Assert.Equal(ReferenceEquals(sources, plain), fresh["Ranks"].Image == (whole ??= fresh["Ranks"].Image), $"{what}: whether `Ranks` has the image of the sources as they are");
+            Assert.Equal(ReferenceEquals(sources, plain), fresh["Ranks"].Image == (whole ??= fresh["Ranks"].Image), $"{what}: `Ranks` image equality with unedited sources");
         }
 
         Source[] Edited(string was, string now) {

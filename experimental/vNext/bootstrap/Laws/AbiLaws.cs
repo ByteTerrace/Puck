@@ -48,7 +48,7 @@ public static class AbiLaws {
         }
     }
 
-    /// <summary>Links the node with each called image in turn as a compiler with the former rule wrote it, whose hashes named no locations.</summary>
+    /// <summary>Links the node with each called image using the previous signature hash format (without register/stack locations).</summary>
     static void Mixed() {
         var (node, product) = MappedModules.Headless.Value;
         var modules = node.Modules.Values.DistinctBy(m => m.Image).ToDictionary(m => m.Image);
@@ -56,7 +56,7 @@ public static class AbiLaws {
         Binding.Check(plan, d => modules[d].Code!);
         var called = plan.Code.SelectMany(e => modules[e.Image].Code!.Imports.Zip(e.Slots))
             .Where(x => x.First.Kind == ImportKind.Function).Select(x => plan.Code[(int)x.Second.Target].Image).Distinct().ToList();
-        Assert.True(called.Count > 0, "The node plan must hold calls between images");
+        Assert.True(called.Count > 0, "node plan must contain cross-image calls");
         foreach (var callee in called) {
             var m = modules[callee];
             var former = m.Code! with {

@@ -11,23 +11,14 @@ using Range = Puck.Compiler.Range;
 namespace Puck.Laws;
 
 /// <summary>
-/// Every member of <see cref="Arith"/>, <see cref="UnaryOp"/>, <see cref="Cmp"/>, <see cref="ConvertOp"/>, <see cref="Mode"/>,
-/// <see cref="Kind"/>, <see cref="Code"/> and <see cref="PackedOp"/> runs through the interpreter, the range pass and the emitter where
-/// each applies, so that an operation cannot land wired into some of them only; and a value of those enums that names no member is
-/// refused by each stage with a thrown error, never computed as some other operation.
+/// Verifies every member of <see cref="Arith"/>, <see cref="UnaryOp"/>, <see cref="Cmp"/>, <see cref="ConvertOp"/>,
+/// <see cref="Mode"/>, <see cref="Kind"/>, <see cref="Code"/>, and <see cref="PackedOp"/> runs through the interpreter,
+/// range pass, and emitter where applicable, and that out-of-range enum values throw instead of aliasing another operation.
 /// </summary>
 /// <remarks>
-/// Each operation is accepted on some type and, on every type the verifier accepts, the interpreter and native code agree (the forms of
-/// <c>x86/forms</c> that start with its word). Each mode runs in some form, and so does each kind but <see cref="Kind.Ptr"/> (an address:
-/// every load and store of the compiled modules below takes one) and <see cref="Kind.Float16"/> (the GPU's; the interpreter and x86 take
-/// none). Each two-operand operation also runs over proved operand ranges, so that the range pass (<see cref="Values"/> and
-/// <see cref="Range.Arith"/>) meets it: the range holds what the interpreter computes and native code agrees. Each mode runs over operand
-/// ranges that leave the result's type, where the range pass decides the range by the mode. Each comparison runs over operand ranges
-/// that decide it, leave it open or touch, with a constant on either side, under a branch on each comparison (the facts a branch
-/// teaches) and joined with each comparison into one interval test, and native code agrees with the interpreter in each. Each machine
-/// code and each packed operation is emitted at least once while the node, the stub, the worlds and those forms compile. A switch over
-/// these enums names every member, so the build refuses one that a new member misses (CS8509); this law covers the switch statements,
-/// whose <c>default</c> throws, and the paths behind them.
+/// Exhaustive switches already fail compilation on missing members (CS8509); this test covers switch statements
+/// with throwing <c>default</c> arms and runtime paths. Excludes <see cref="Kind.Ptr"/> (covered by loads/stores)
+/// and <see cref="Kind.Float16"/> (GPU-only).
 /// </remarks>
 static class MemberLaws {
     public static void Members() => Run(7);
@@ -96,7 +87,7 @@ static class MemberLaws {
                 var c = new Session().Compile(sources, true);
                 Assert.True(c.All.Count == 0, string.Join('\n', c.All.Take(5)));
             }
-            // pdep and pext belong to the upper end: the low end lowers every deposit and extract to plain operations (Lower/Deposits.cs).
+            // `pdep` and `pext` target Zen 4 (`Tier.Upper`); Zen 2 lowers deposit/extract to plain operations (`Lower/Deposits.cs`).
             foreach (var op in new[] { "bits.deposit", "bits.extract" }) {
                 var upper = Parser.Parse($"module upper\nfn @g(%x: u64, %m: u64) -> (u64) effect node {{\n  %r = {op} %x, %m\n  return %r\n}}\n");
                 Linker.Compile(upper, ["g"], false, tier: Tier.Upper);
@@ -146,7 +137,7 @@ static class MemberLaws {
             BigInteger Pick(Range r) => i switch { 0 => r.Low, 1 => r.High, _ => r.Low + rng.NextInt64((long)(r.High - r.Low + 1)) };
             var (a, b) = (Pick(x), Pick(y));
             var want = new Interpreter(module, new byte[64]).Call("f", [a], [b])[0][0];
-            Assert.True(Range.Exactly(want).Within(bound), $"{op} of {a} and {b} gives {want}, outside the range pass's {bound.Low}..={bound.High}");
+            Assert.True(Range.Exactly(want).Within(bound), $"{op}({a}, {b}) returned {want}, outside inferred range {bound.Low}..={bound.High}");
             var got = native.Call("f", (long)(ulong)(a & ulong.MaxValue), (long)(ulong)(b & ulong.MaxValue));
             Assert.Equal((long)(ulong)(want & ulong.MaxValue), got, $"{op} of {a} and {b} natively");
         }
@@ -296,7 +287,7 @@ static class MemberLaws {
         }
     }
 
-    /// <summary>A value past the last member of each enum is refused by the verifier, the interpreter, the range pass and the emitter.</summary>
+    /// Checks that values past the last enum member throw in the verifier, interpreter, range pass, and emitter.
     static void Unnamed() {
         var arith = (Arith)Enum.GetValues<Arith>().Length;
         var unary = (UnaryOp)Enum.GetValues<UnaryOp>().Length;
