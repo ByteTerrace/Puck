@@ -191,6 +191,7 @@ public static class HostTable {
         ("checkpoint", "fn(ptr,ptr,ptr)->u32", "world from to"),
         ("save", "fn(ptr,ptr,ptr,u64,ptr,ptr)->u32", "checkpoint from snapshot length wanted out"),
         ("saved", "fn(ptr,ptr,ptr)->u32", "digest view length"),
+        ("edit", "fn(ptr,ptr)->u32", "view length"),
     ];
 
     public static string Text => string.Concat(Entries.Select((e, i) => $"{i} {e.Name} {e.Signature}\n"));

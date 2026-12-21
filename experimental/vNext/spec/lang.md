@@ -690,7 +690,16 @@ A world has one open question for each function. To try both sides in an
 [`example`](#documentation), take `let net = stack(Tide.cast)` and pass `net = &net`.
 See [what crosses between worlds](input.md#5-ports).
 
-`puckc run` plays the worlds of its paths [together](../bootstrap/Compiler/README.md#playing-worlds).
+**Edits.** `puckc run` plays the worlds of its paths [together](../bootstrap/Compiler/README.md#playing-worlds)
+and takes edits while they run. Change an export and the worlds that use it in the same save. If one of them does
+not fit, the compiler says so and all worlds keep running as they were. Otherwise all of them switch between two
+ticks, and answers already decided arrive first.
+
+- A state field that changed is read anew from the next tick on.
+- If the parameters or the result of a function changed, a question that was not decided yet is
+  withdrawn: `net.waits` is false, no answer comes, and the world can ask again.
+- Rename the export of a function with `export fish = Tide.cast from cast`. Otherwise its worlds would lose their
+  numbers.
 
 ## 9. Interfaces
 

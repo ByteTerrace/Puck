@@ -298,7 +298,7 @@ public static class Derive {
             var od = layouts(ob.Layout);
             var ctx = new Ctx(ops, nb.Key, nb.Migrate != Block.None, nd.Rule, bi == 0) { Cuts = cuts && nb.Migrate == Block.None, Begins = (od.Defaults, (int)ob.Offset) };
             // World-block fields represent seats, ports, and prev shadows; removed ones are retired automatically.
-            var mine = bi == 0 ? nd.Root with { Retired = od.Root.Fields.Select(f => f.Key).Except(nd.Root.Fields.Select(f => f.Key)).ToArray() } : nd.Root;
+            var mine = bi == 0 ? nd.Root with { Retired = od.Root.Fields.SelectMany(f => f.Was.Prepend(f.Key)).Except(nd.Root.Fields.SelectMany(f => f.Was.Prepend(f.Key))).ToArray() } : nd.Root;
             ctx.Struct(od.Root, (int)ob.Offset, mine, (int)nb.Offset, "", dropped);
             ctx.NullHandles(nd.Root, (int)nb.Offset, 1, 8);
             if (nb.Migrate != Block.None) {
@@ -350,10 +350,10 @@ public static class Derive {
                     continue;  // A new field keeps its default bytes.
                 }
                 used.Add(j);
-                if (world && f.Type != o.Fields[j].Type && f.Key.StartsWith("seat_", StringComparison.Ordinal)) {
-                    continue;  // Seat commands arrive each tick, so changed seat layouts start empty.
+                if (world && path.Length == 0 && f.Type != o.Fields[j].Type && InFlight(o.Fields[j].Type, oAt + oOff[j], f, nAt + nOff[i])) {
+                    continue;
                 }
-                foreach (var alias in o.Fields[j].Was)
+                foreach (var alias in world && path.Length == 0 ? Seq<string>.Empty : o.Fields[j].Was)
                     Lineage(f.Key == alias || f.Was.Contains(alias), $"{instance}/{Join(path, f.Key)}", alias, n.Fields.Any(x => x.Key == alias) ? Taken(alias, Join(path, f.Key)) : $"Field `{Join(path, f.Key)}` lost prior key `{alias}`. Keep the key in `from`.");
                 Value(o.Fields[j].Type, oAt + oOff[j], f.Type, nAt + nOff[i], Join(path, f.Key), dropped);
             }
@@ -364,9 +364,44 @@ public static class Derive {
                 var key = o.Fields[j].Key;
                 foreach (var k in o.Fields[j].Was.Prepend(key))
                     Lineage(n.Retired.Contains(k) || k != key && Again(k), $"{instance}/{Join(path, k)}", k, $"Removed field key `{Join(path, k)}` is unaccounted for. Keep the field or mark `{k}` as retired.");
-                var removed = $"{instance}/{Join(path, key)}";
+                var removed = world && path.Length == 0 ? $"{(key.StartsWith("answer_", StringComparison.Ordinal) ? "export" : key.StartsWith("seat_", StringComparison.Ordinal) ? "seat" : "port")} `{o.Fields[j].Name}`" : $"{instance}/{Join(path, key)}";
                 if (!dropped.Contains(removed)) dropped.Add(removed);
             }
+        }
+
+        /// <summary>Migrates a seat, port, ask or answer of <c>_world</c> whose type changed (<c>spec/layout.md §7</c>). Returns false for any other field.</summary>
+        /// <remarks>
+        /// None of them holds state of a module, so none can refuse an edit. Seats and ports start empty and are filled by the next input. An ask keeps its world
+        /// and forgets an open question. The rows of an answer keep their worlds and what was decided last, and lose the answer only if its type changed.
+        /// Rows of worlds are lost only in an author's run, which says so.
+        /// </remarks>
+        bool InFlight(LType o, int oAt, Field f, int nAt) {
+            if (f.Key.StartsWith("seat_", StringComparison.Ordinal) || f.Key.StartsWith("port_", StringComparison.Ordinal)) {
+                return true;
+            }
+            if (f.Key.StartsWith("ask_", StringComparison.Ordinal)) {
+                var (from, to) = ((uint)oAt + Ask.RecordAt, (uint)nAt + Ask.RecordAt);
+                ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, Ask.RecordAt));
+                ops.Add(new MigrationOp.CopyBytes(from + Ask.AnsweredAt, to + Ask.AskedAt, 8));
+                ops.Add(new MigrationOp.CopyBytes(from + Ask.AnsweredAt, to + Ask.AnsweredAt, 8));
+                return true;
+            }
+            if (!f.Key.StartsWith("answer_", StringComparison.Ordinal) || o is not ArrayType was || f.Type is not ArrayType now) {
+                return false;
+            }
+            uint Stride(LType row) => Measure.Of(row, rule) is var (size, align) ? (uint)Measure.Round(size, align) : 0;
+            var (count, stride) = ((uint)Math.Min(was.Count, now.Count), Stride(was.Element));
+            if (was.Element == now.Element) {
+                ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, count * stride));
+            } else {
+                ops.Add(new MigrationOp.Repeat(count, stride, Stride(now.Element), 1));
+                ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, Answer.AnswerFrom));
+            }
+            if (now.Count < was.Count) {
+                Require.That(Cuts, "LAY08", $"Function `{f.Name}` is answered for {now.Count} worlds, and earlier saves hold {was.Count}. Keep the range of its `asker` parameter at {was.Count} or more.");
+                ops.Add(new MigrationOp.Gone((uint)oAt + (count * stride), (uint)was.Count - count, count, $"the worlds that ask for `{f.Name}`", new byte[stride]));
+            }
+            return true;
         }
 
         /// <summary>Emits <c>NullHandles</c> instructions for handles into shrunken pools in structs, arrays and single-level pools.</summary>

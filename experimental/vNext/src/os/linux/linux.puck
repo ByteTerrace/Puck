@@ -876,11 +876,3 @@ example {
   decimal(text = "42\n") == 42
   decimal(text = "") == 0
 }
-
-export fn read_file(host: Host, path: ptr, to: &[u8]) -> bool {
-  let fd = libc_open(at = libc(host = host, symbol = "open"), path = path, flags = 0)
-  if fd < 0 { return false }
-  let got = libc_read(at = libc(host = host, symbol = "read"), fd = fd, buf = address(to), count = length(to))
-  libc_close(at = libc(host = host, symbol = "close"), fd = fd)
-  return got == i64(length(to))
-}

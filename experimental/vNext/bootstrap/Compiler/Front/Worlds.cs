@@ -9,9 +9,10 @@ public sealed record PortSymbol(string Name, Ty Type, string World, string Expor
 /// <summary>A state field of an instance that other worlds can read, with its type.</summary>
 public sealed record ExportSymbol(string Name, Ty Type, string Instance, string Field, Span Span);
 /// <summary>A function of another world that this one asks for. <paramref name="Record"/> is the input's record (<see cref="ModuleInterface.Asks"/>).</summary>
-public sealed record AskSymbol(string Name, Ty.Record Record, string World, string Export, Span Span);
+/// <param name="Was">Earlier names of the export, which its world declares.</param>
+public sealed record AskSymbol(string Name, Ty.Record Record, string World, string Export, Seq<string> Was, Span Span);
 /// <summary>A function of an instance that other worlds can ask for, by up to <paramref name="Worlds"/> of them.</summary>
-public sealed record AnswerSymbol(string Name, Ty.Record Record, string Instance, string Function, uint Worlds, Span Span);
+public sealed record AnswerSymbol(string Name, Ty.Record Record, string Instance, string Function, uint Worlds, Seq<string> Was, Span Span);
 /// <summary>A module instance with its key, earlier keys (<paramref name="Was"/>), and bindings in module input order.</summary>
 /// <param name="Given">Number inputs in declaration order, with null for each omitted override.</param>
 public sealed record InstanceSymbol(string Key, string Module, Seq<string> Was, Seq<string> Inputs, Seq<Seq<UInt128>?> Given, Span Span);
@@ -172,7 +173,7 @@ public sealed partial class WorldChecker {
                 if (world.Asks.FirstOrDefault(a => a.World == sender && a.Export == name) is { } same) {
                     Error("N002", p.Span, new($"Port `{p.TextOf(n)}` asks for `{sender}.{name}`, as port `{same.Name}` does") { Places = [(same.Span, "first port declared here")], Note = "A world has one open question for each function.", Help = $"Bind `{same.Name}` instead." }, Stand(p.Span, ""));
                 }
-                world.Asks.Add(new AskSymbol(p.TextOf(n), record, sender, name, n.Span));
+                world.Asks.Add(new AskSymbol(p.TextOf(n), record, sender, name, Earlier(worlds[sender].All(SyntaxKind.Export).First(e => Checker.NameOf(e, 1) == name)), n.Span));
             } else {
                 world.Ports.Add(new PortSymbol(p.TextOf(n), type, sender, name, n.Span));
             }
@@ -195,7 +196,7 @@ public sealed partial class WorldChecker {
 
     /// <summary>Returns the type of what <paramref name="export"/> of world <paramref name="of"/> names, or null, reporting why if <paramref name="report"/>. A function gives the record of an input that asks for it.</summary>
     Ty? Field(Syntax of, Syntax export, bool report = false) {
-        var value = export.Nodes[^1];
+        var value = ValueOf(export);
         var instances = of.All(SyntaxKind.Instance).ToList();
         if (value is not { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Name } key] } || value.Token(TokenKind.Name) is not { } member || instances.All(i => Checker.NameOf(i, 0) != key.Text)) {
             if (report) {
@@ -235,18 +236,29 @@ public sealed partial class WorldChecker {
         return type;
     }
 
+    /// <summary>Returns the value <c>Instance.name</c> of an export.</summary>
+    internal static Syntax ValueOf(Syntax export) => export.Nodes.Last(n => n.Kind != SyntaxKind.Lineage);
+    static Seq<string> Earlier(Syntax export) => export.Child(SyntaxKind.Lineage) is { } l ? l.All(SyntaxKind.Name).Select(x => x.Text).Where(x => x.Length > 0).ToArray() : Seq<string>.Empty;
+
     static string ModuleOf(Syntax of, string instance) => of.All(SyntaxKind.Instance).First(i => Checker.NameOf(i, 0) == instance) is var i ? Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1)! : "";
 
     void Export(Syntax e) {
         if (e.Token(TokenKind.Name, 1) is not { } n || !Declare(e.TextOf(n), "an export", n.Span) || Field(syntax, e, report: true) is not { } type) {
             return;
         }
-        var value = e.Nodes[^1];
+        var value = ValueOf(e);
+        var was = Earlier(e);
+        foreach (var w in was.Where(w => syntax.All(SyntaxKind.Export).Any(x => Checker.NameOf(x, 1) == w))) {
+            Error("F001", e.Child(SyntaxKind.Lineage)!.Value.Span, new($"Previous name `{w}` already declares an export in this world") { Help = $"Remove `from {w}`, or rename the export `{w}`." }, Stand(e.Child(SyntaxKind.Lineage)!.Value.Span, ""));
+        }
         if (type is Ty.Record { Asks: true } record) {
             var (instance, function) = (value.Nodes[0].Text, value.TextOf(value.Token(TokenKind.Name)!.Value));
             var asked = modules[ModuleOf(syntax, instance)]!.Exports.First(x => x.Name == function);
-            world.Answers.Add(new AnswerSymbol(e.TextOf(n), record, instance, function, (uint)((Ty.Plain)asked.Parameters[asked.Asker!.Value]).Limits!.High + 1, n.Span));
+            world.Answers.Add(new AnswerSymbol(e.TextOf(n), record, instance, function, (uint)((Ty.Plain)asked.Parameters[asked.Asker!.Value]).Limits!.High + 1, was, n.Span));
             return;
+        }
+        if (was.Count > 0) {
+            Error("F001", e.Child(SyntaxKind.Lineage)!.Value.Span, new($"Export `{e.TextOf(n)}` of a state field has no use for an earlier name") { Note = "An earlier name keeps the numbers of the worlds that ask for a function.", Help = "Remove `from`. Worlds that read the field read it under its new name." }, Replace(e.Child(SyntaxKind.Lineage)!.Value.Span, ""));
         }
         world.Exports.Add(new ExportSymbol(e.TextOf(n), type, value.Nodes[0].Text, value.TextOf(value.Token(TokenKind.Name)!.Value), n.Span));
     }

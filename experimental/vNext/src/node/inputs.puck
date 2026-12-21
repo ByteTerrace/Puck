@@ -90,9 +90,8 @@ export fn check(input: [u8], t: u64, p: &Plans.Plan) -> Refusals.Why {
   return if why == .none and length(r.rest) != 0 then .input_rest else why
 }
 
-/// Zero-fills every seat region in `arena` according to `p`, and the answers that the last tick saw (`spec/input.md`
-/// §5).
-export fn neutral(p: &Plans.Plan, arena: &[u8]) {
+// Zero-fills every seat region in `arena` according to `p`, and the answers that the last tick saw (`spec/input.md` §5).
+fn neutral(p: &Plans.Plan, arena: &[u8]) {
   let seats = p.seats
   for i in 0..length(seats) {
     let rest = arena[seats[i].offset..] else { return }
@@ -155,9 +154,10 @@ export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
     let number = Reader.long(r = &r)
     let answer = Reader.take(r = &r, count = u64(Reader.word(r = &r)))
     let record = arena[u64(ask.offset) + Plans.record_at..] else { return }
-    if length(record) < 9 { return }
+    if length(record) < Plans.ask_head { return }
     if record[Plans.waits_at] == 0 or load(u64, record) != number { continue }
     record[Plans.waits_at] = 0
+    store(u64, record[Plans.answered_at..], number)
     let place = record[ask.answer_at..] else { return }
     Views.copy(to = place, from = answer)
   }
@@ -199,8 +199,9 @@ export fn decide(input: [u8], p: &Plans.Plan, arena: &[u8], room: &[u8]) {
 
 // Recording validation and extraction (`spec/input.md` §2).
 
-/// Validates recording `tape` header, world identity `world`, and every tick record against `p`.
-export fn recorded(tape: [u8], world: [u8; 32], p: &Plans.Plan) -> Refusals.Why {
+/// Validates recording `tape` header, world identity `world`, and every record after tick `after` and before tick
+/// `until` against `p`, which plays them. Other ticks belong to the plans of other switches.
+export fn recorded(tape: [u8], world: [u8; 32], p: &Plans.Plan, after: u64, until: u64) -> Refusals.Why {
   if not Identities.is_recording(bytes = tape) { return .input_cut }
   if not Identities.is_recording_of(bytes = tape, id = world) { return .recording }
   let ticks = tape[first..] else { return .input_cut }
@@ -209,6 +210,12 @@ export fn recorded(tape: [u8], world: [u8; 32], p: &Plans.Plan) -> Refusals.Why 
   var t: u64 = 0
   while length(r.rest) > 0 bound 4294967295 {
     t += 1
+    if t >= until { break }
+    if t <= after {
+      let rest = r.rest[wrap(length(lists(tape = r.rest)) + head)..] else { return .input_cut }
+      r.rest = rest
+      continue
+    }
     let why = read(r = &r, t = t, p = &p, alone = true)
     if why != .none { return why }
   }
