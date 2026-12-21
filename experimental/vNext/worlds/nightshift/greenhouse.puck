@@ -96,11 +96,7 @@ fn slide(
         radius = radius,
         by = (by.x, 0, by.y),
       )
-      match found {
-        clear { }
-        contact(touch) { share = min(share, touch.share) }
-        spent(far) { share = min(share, far) }
-      }
+      share = min(share, Sweeps.until(of = found))
     }
   }
   return clamp(at + by * share, fixed64x2(1 + radius), (width - 1 - radius, height - 1 - radius))
