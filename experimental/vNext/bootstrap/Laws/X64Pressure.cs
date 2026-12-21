@@ -8,7 +8,7 @@ namespace Puck.Laws;
 // inputs and outputs only in registers (Demand.Inputs and Outputs, drawn through Emitter.Asked), so the allocator must find registers for
 // their reloads and stores, reserving them in later rounds where none is free.
 public static class X64Pressure {
-    static readonly Gpr[] Gprs = [Gpr.Rcx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9, Gpr.Rdx, Gpr.Rbx, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15];
+    static readonly Gpr[] Gprs = [Gpr.Rax, Gpr.Rcx, Gpr.Rdx, Gpr.Rbx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9, Gpr.R10, Gpr.R11, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15];
 
     public static void Pressure() => Run(17, 4, 25);
 
@@ -42,7 +42,7 @@ public static class X64Pressure {
             for (var k = 0; k < sets; k++) {
                 var mask = 0UL;
                 foreach (var r in Gprs.OrderBy(_ => rng.Next()).Take(rng.Next(1, 4))) mask |= Demand.Bit(r);
-                foreach (var x in Enumerable.Range(0, 14).OrderBy(_ => rng.Next()).Take(rng.Next(1, 3))) mask |= Demand.Bit((Xmm)x);
+                foreach (var x in Enumerable.Range(0, 16).OrderBy(_ => rng.Next()).Take(rng.Next(1, 3))) mask |= Demand.Bit((Xmm)x);
                 Allocator.Narrow.Value = mask;
                 shown.Add($"{mask:X}");
                 try {

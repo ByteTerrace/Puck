@@ -168,7 +168,8 @@ public static class ParallelMove {
     /// <remarks>
     /// Breaks cycles and stages memory copies and wide constants through a register of <paramref name="spare"/> that no move names. A cycle of
     /// general registers with none free is broken by <c>xchg</c>, any other cycle by holding a value in <see cref="Spare.Slot"/>. Staging with
-    /// none free saves one register of the class that no move names in the slot, uses it for the whole batch, and restores it at its end.
+    /// none free saves one register of the class in the slot, uses it for the rest of the batch, and restores it at its end: one no move names
+    /// if there is one, else one that no move still to come reads, writes or addresses (a value copied out already, or one that stays).
     /// So at most one register of each class is borrowed and one value of each class held. Never <c>push</c> or <c>pop</c> (an unwinder needs a
     /// constant <c>rsp</c>), never <c>xchg</c> with memory (it locks). Zeroing uses <c>xor</c> only when <paramref name="flagsDead"/> is true.
     /// </remarks>
@@ -197,13 +198,19 @@ public static class ParallelMove {
         Gpr? borrowed = null;
         Xmm? borrowedVector = null;
         bool Busy(Spot s) => named.Contains(s) || pending.Exists(m => m.To == s || m.From == s);
+        (Spot To, Spot From)? current = null;
+        static bool Mentions(Spot s, Spot r) => s == r || s.Kind is 2 or 4 or 5 or 6 && (s.Memory.Symbol is null && Spot.Of(s.Memory.Base) == r || s.Memory.Index is { } i && Spot.Of(i) == r);
+        // Free to borrow for the rest of the batch: no move still to come, nor the one being made, nor the slot names it.
+        bool Done(Spot r) => !(spare.Slot is { } at && (Spot.Of(at.Base) == r || at.Index is { } i && Spot.Of(i) == r))
+            && !pending.Exists(m => Mentions(m.To, r) || Mentions(m.From, r)) && !(current is { } c && (Mentions(c.To, r) || Mentions(c.From, r)));
         Gpr General(Gpr[] order) {
             foreach (var r in order) {
                 if (!Busy(Spot.Of(r))) return r;
             }
             if (borrowed is { } b) return b;
             var slot = spare.Slot ?? throw new InvalidOperationException("parallel moves need a register and no slot was given");
-            borrowed = Enum.GetValues<Gpr>().First(r => r != Gpr.Rsp && !Busy(Spot.Of(r)));
+            var others = Enum.GetValues<Gpr>().Where(r => r != Gpr.Rsp).ToList();
+            borrowed = others.Where(r => !Busy(Spot.Of(r))).Concat(others.Where(r => Done(Spot.Of(r)))).First();
             a.Store(slot, borrowed.Value, 8);
             return borrowed.Value;
         }
@@ -213,7 +220,8 @@ public static class ParallelMove {
             }
             if (borrowedVector is { } b) return b;
             var slot = spare.Slot ?? throw new InvalidOperationException("parallel moves need a vector register and no slot was given");
-            borrowedVector = Enumerable.Range(0, 16).Select(x => (Xmm)x).First(x => !Busy(Spot.Of(x)));
+            var vectors = Enumerable.Range(0, 16).Select(x => (Xmm)x).ToList();
+            borrowedVector = vectors.Where(x => !Busy(Spot.Of(x))).Concat(vectors.Where(x => Done(Spot.Of(x)))).First();
             Save(a, slot with { Disp = slot.Disp + Spare.BorrowedVector }, borrowedVector.Value, true);
             return borrowedVector.Value;
         }
@@ -222,7 +230,9 @@ public static class ParallelMove {
             if (ready >= 0) {
                 var (to, from) = pending[ready];
                 pending.RemoveAt(ready);
+                current = (to, from);
                 One(a, to, from, () => General(spare.Staging), () => Vector(spare.VectorStaging), flagsDead);
+                current = null;
                 continue;
             }
             var held = pending[0].To;
@@ -244,7 +254,9 @@ public static class ParallelMove {
                 hold = !vector ? Spot.At(room with { Disp = room.Disp + Spare.Held })
                     : held.Kind == 4 || held.Kind == 1 && !a.Wide ? Spot.AllOf(room with { Disp = room.Disp + Spare.HeldVector }) : Spot.WholeOf(room with { Disp = room.Disp + Spare.HeldVector });
             }
+            current = (hold.Value, held);
             One(a, hold.Value, held, () => General(spare.Staging), () => Vector(spare.VectorStaging));
+            current = null;
             for (var i = 0; i < pending.Count; i++) {
                 if (pending[i].From == held) {
                     pending[i] = (pending[i].To, hold.Value);
@@ -667,8 +679,7 @@ public sealed partial class Emitter {
             if (bit < Demand.Vectors) {
                 a.Move((Gpr)bit, mark);
             } else {
-                a.Move(R11, mark);
-                a.Move((Xmm)(bit - Demand.Vectors), R11);
+                a.Ones((Xmm)(bit - Demand.Vectors));
             }
         }
         if (after || !homes.Temps.TryGetValue(doing, out var temps)) {
@@ -678,12 +689,20 @@ public sealed partial class Emitter {
             a.Move((Gpr)temps[k], mark);
         }
         for (var k = d.Temps + more.Temps + d.VectorTemps; k < temps.Length; k++) {
-            a.Move(R11, mark);
-            a.Move((Xmm)temps[k], R11);
+            a.Ones((Xmm)temps[k]);
         }
     }
 
+    /// <summary>Registers the forms not yet given temps take for themselves (<see cref="Spare.Kept"/>, <c>Into</c>'s staging and the rest).</summary>
+    public static readonly ulong Scratch = Demand.Of(Rax, R10, R11) | Demand.Bit(Xmm.X14) | Demand.Bit(Xmm.X15);
+
     static Demand Declared(Operation o) {
+        var d = Formed(o);
+        // Copies, calls, returns and parameters stage through what the allocator left free (Allocator.Result.Free); the rest still use Scratch.
+        return o.Code is Code.Label or Code.Jump or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call ? d : d with { Clobbered = d.Clobbered | Scratch };
+    }
+
+    static Demand Formed(Operation o) {
         var rdx = TakesRdx(o) ? Demand.Bit(Gpr.Rdx) : 0;
         return o.Code switch {
             // cpuid writes eax, ebx, ecx and edx; rbx is callee-saved, so the function saves it.
@@ -844,13 +863,13 @@ public sealed partial class Emitter {
                 break;
             }
             case Code.Moves:
-                ParallelMove.Emit(a, o.Defines.Zip(o.Uses, (d, u) => (SpotOf(d), SpotOf(u))), flagsDead: !o.KeepCarry);
+                ParallelMove.Emit(a, o.Defines.Zip(o.Uses, (d, u) => (SpotOf(d), SpotOf(u))), flagsDead: !o.KeepCarry, Loose());
                 break;
             case Code.Parameters:
-                ParallelMove.Emit(a, o.Defines.Zip(o.Call!.Arguments, (d, p) => (SpotOf(d), Spot.Of(p, true))));
+                ParallelMove.Emit(a, o.Defines.Zip(o.Call!.Arguments, (d, p) => (SpotOf(d), Spot.Of(p, true))), spare: Loose());
                 break;
             case Code.Return:
-                ParallelMove.Emit(a, o.Uses.Zip(o.Call!.Results, (u, p) => (Spot.Of(p, true), SpotOf(u))), flagsDead: true);
+                ParallelMove.Emit(a, o.Uses.Zip(o.Call!.Results, (u, p) => (Spot.Of(p, true), SpotOf(u))), flagsDead: true, Loose());
                 Epilogue();
                 break;
             case Code.Call:
@@ -1018,7 +1037,7 @@ public sealed partial class Emitter {
         if (o.Uses.Length > call.Arguments.Length) {
             moves.Add((Spot.Of(R11), SpotOf(o.Uses[^1])));
         }
-        ParallelMove.Emit(a, moves, flagsDead: true);
+        ParallelMove.Emit(a, moves, flagsDead: true, Loose());
         if (a.Wide) {
             a.ClearUppers();
         }
@@ -1036,7 +1055,15 @@ public sealed partial class Emitter {
             a.Call(target);
             callees.Add(target.Name);
         }
-        ParallelMove.Emit(a, o.Defines.Zip(call.Results, (d, p) => (SpotOf(d), Spot.Of(p, false))));
+        ParallelMove.Emit(a, o.Defines.Zip(call.Results, (d, p) => (SpotOf(d), Spot.Of(p, false))), spare: Loose());
+    }
+
+    /// <summary>What the copy being emitted may stage through: the registers no value holds there, and the parking slots if the allocator kept them.</summary>
+    Spare Loose() {
+        var free = doing < homes.Free.Length ? homes.Free[doing] : 0;
+        Gpr[] general = [.. Enumerable.Range(0, Demand.Vectors).Where(r => (free >> r & 1) != 0).Select(r => (Gpr)r)];
+        Xmm[] vector = [.. Enumerable.Range(0, 16).Where(x => (free >> Demand.Vectors + x & 1) != 0).Select(x => (Xmm)x)];
+        return new(general, general, vector, vector, homes.Parked >= 0 ? Slot(homes.Parked + Allocator.ParkSlots - 1) : null);
     }
 
     /// <summary>Zero-initializes a stack buffer on entry to its declaration point.</summary>
