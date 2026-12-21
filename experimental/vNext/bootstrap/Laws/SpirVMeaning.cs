@@ -200,8 +200,7 @@ public sealed class SpirVMeaning {
                 whole[i.W[4]] = a[0];
                 return whole;
             }
-            case 111: return Lanes(k => a[k].Known ? May.Real32((int)Low(a[k])) : May.Nothing);   // OpConvertSToF
-            case 112: return Lanes(k => a[k].Known ? May.Real32(Low(a[k])) : May.Nothing);        // OpConvertUToF
+            case 111 or 112: return Lanes(k => a[k].Known ? May.Real32(a[k].Whole) : May.Nothing); // OpConvertSToF, OpConvertUToF
             case 124: return Lanes(k => Bits(k, x => x));                                 // OpBitcast, between whole numbers
             case 126: return Lanes(k => Bits(k, x => 0 - x));                             // OpSNegate
             case 127: return Lanes(k => -a[k]);                                           // OpFNegate

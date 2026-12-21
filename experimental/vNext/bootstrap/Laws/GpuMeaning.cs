@@ -53,7 +53,7 @@ public sealed class GpuMeaning(Module module) {
                 env[c.Result.Name] = Lanes(c.Result, k => May.Least(May.Greatest(At(c.X, k), At(c.Lo, k)), At(c.Hi, k)));
                 break;
             case Conversion { Result.Type.IsFloat: true } c:
-                env[c.Result.Name] = Lanes(c.Result, k => At(c.A, k) is { Known: true } a ? May.Real32(a.Whole) : May.Nothing);
+                env[c.Result.Name] = Lanes(c.Result, k => At(c.A, k) is { Known: true } a ? May.Real32(a.Whole) * May.Exactly(c.A.Type.IsFixed ? 1f / Fixed.Scale(c.A.Type.Kind) : 1f) : May.Nothing);
                 break;
             case Binary { Op: Arith.And or Arith.Or, A.Type.Kind: Kind.Bool } b:
                 env[b.Result.Name] = Lanes(b.Result, k => b.Op == Arith.And ? May.Both(At(b.A, k), At(b.B, k)) : May.Any(At(b.A, k), At(b.B, k)));
