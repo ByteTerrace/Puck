@@ -31,7 +31,7 @@ public static class Composer {
         plan.CheckLayouts(composed.Layout);
         try {
             if (world.Node is null) {
-                Budgets.CheckCpu(world.Name, plan, predecessors.Select(p => p.Plan), d => predecessors.Prepend(composed).First(p => p.Layouts.ContainsKey(d)).Layout(d));
+                Budgets.CheckCpu(world.Name, plan, predecessors.Select(p => p.Plan).Where(p => p.Hash != plan.Hash), d => predecessors.Prepend(composed).First(p => p.Layouts.ContainsKey(d)).Layout(d));
                 Budgets.CheckGpu(world.Name, plan);
             }
         } catch (Refusal r) when (r.Code is "BUD01" or "BUD02") {
@@ -46,15 +46,26 @@ public static class Composer {
 
     static uint Align(uint x, uint a) => (x + a - 1) / a * a;
 
-    /// <summary>Builds the world arena block (<c>spec/layout.md §6</c>): seats, then ports, each sorted by name.</summary>
-    static (LayoutDescriptor Layout, List<SeatSymbol> Seats, List<PortSymbol> Ports) WorldBlock(WorldSymbol w) {
+    /// <summary>Builds the world arena block (<c>spec/layout.md §6</c>): seats, ports, asks, then answers, each sorted by name.</summary>
+    static (LayoutDescriptor Layout, List<SeatSymbol> Seats, List<PortSymbol> Ports, List<AskSymbol> Asks, List<AnswerSymbol> Answers) WorldBlock(WorldSymbol w) {
         var seats = w.Seats.OrderBy(s => s.Name, StringComparer.Ordinal).ToList();
         var ports = w.Ports.OrderBy(p => p.Name, StringComparer.Ordinal).ToList();
+        var asks = w.Asks.OrderBy(a => a.Name, StringComparer.Ordinal).ToList();
+        var answers = w.Answers.OrderBy(a => a.Name, StringComparer.Ordinal).ToList();
+        Field World() => new("world", new ArrayType(LType.Of(Kind.U8), 32));
+        Field[] Answered(AnswerSymbol a) => a.Record.Find("answer") is >= 0 and var i ? [new Field("answer", a.Record.Members[i].Type.ToLayout())] : [];
         var fields = seats.Select(s => new Field($"seat_{s.Name}", s.Name, s.Type.ToLayout(), Seq<string>.Empty))
             .Concat(ports.Select(p => new Field($"port_{p.Name}", p.Name, new StructType(
-                new Field("sender", new ArrayType(LType.Of(Kind.U8), 32)), new Field("sender_tick", LType.Of(Kind.U64)), new Field("record", Ty.Enum.Perhaps(p.Type).ToLayout())), Seq<string>.Empty)));
-        return (new LayoutDescriptor(LayoutRule.State, new StructType(fields.ToArray())), seats, ports);
+                new Field("sender", new ArrayType(LType.Of(Kind.U8), 32)), new Field("sender_tick", LType.Of(Kind.U64)), new Field("record", Ty.Enum.Perhaps(p.Type).ToLayout())), Seq<string>.Empty)))
+            .Concat(asks.Select(a => new Field($"ask_{a.Name}", a.Name, new StructType(World(), new Field("record", a.Record.ToLayout())), Seq<string>.Empty)))
+            .Concat(answers.Select(a => new Field($"answer_{a.Name}", a.Name, new ArrayType(new StructType([World(), new Field("number", LType.Of(Kind.U64)), .. Answered(a)]), (int)a.Worlds), Seq<string>.Empty)));
+        return (new LayoutDescriptor(LayoutRule.State, new StructType(fields.ToArray())), seats, ports, asks, answers);
     }
+
+    /// <summary>Returns the layout of the optional question or answer in an ask's record, or an empty struct if the function has none.</summary>
+    static LayoutDescriptor Carried(Ty.Record record, string member) => record.Find(member) is >= 0 and var i ? record.Members[i].Type.InputLayout : new LayoutDescriptor(LayoutRule.State, new StructType());
+
+    static uint CarriedAt(Ty.Record record, string member) => record.Find(member) is >= 0 and var i ? (uint)Measure.Struct((StructType)record.ToLayout(), LayoutRule.State).Offsets[i] : 0;
 
     static WorldProduct? Make(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyDictionary<string, ModuleProduct> made, IReadOnlyList<WorldProduct> predecessors, Diagnostics diagnostics, bool cuts, Stages stages) {
         var layouts = new Dictionary<Digest, LayoutDescriptor>();
@@ -66,9 +77,9 @@ public static class Composer {
             bytes[hash] = encoded;
             return hash;
         }
-        var (block, seats, ports) = WorldBlock(world);
+        var (block, seats, ports, asks, answers) = WorldBlock(world);
         var blocks = new List<Block> {
-            new("_world", Seq<string>.Empty, Keep(block), 0, (uint)block.Size, Block.None, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
+            new("_world", Seq<string>.Empty, Keep(block), 0, (uint)block.Size, Block.None, Block.None, Block.None, Seq<uint>.Empty),
         };
         if (world.Node is { } owner && world.Instances.FirstOrDefault(i => i.Key == owner.Entry) is { } entry
             && modules[entry.Module].State.Root.Fields.FirstOrDefault(f => f.Key == "worlds")?.Type is ArrayType table && table.Count != owner.Worlds) {
@@ -135,8 +146,11 @@ public static class Composer {
             var costs = timed.TryGetValue(core, out var known) ? known : timed[core] = new(ReferenceEqualityComparer.Instance);
             return costs.TryGetValue(m, out var cost) ? cost : costs[m] = new(m.Machine!, core) { Others = e => Bound(m, e) is { } x ? Timed(x, core) : null };
         }
-        ulong Ticking(X64.Core core, bool longest) => ticked.TryGetValue((core, longest), out var known) ? known : ticked[(core, longest)] = stages.Run("price", () =>
-            world.Instances.Aggregate(0UL, (sum, i) => made[i.Key] is { Tick: not Block.None } m ? X64.Pipeline.Saturated(sum, Timed(m, core).Time("tick", longest)) : sum));
+        ulong Ticking(X64.Core core, bool longest) => ticked.TryGetValue((core, longest), out var known) ? known : ticked[(core, longest)] = stages.Run("price", () => {
+            var ticks = world.Instances.Aggregate(0UL, (sum, i) => made[i.Key] is { Tick: not Block.None } m ? X64.Pipeline.Saturated(sum, Timed(m, core).Time("tick", longest)) : sum);
+            // The longest tick decides a question of every world that can ask, the usual one none.
+            return !longest ? ticks : answers.Aggregate(ticks, (sum, a) => X64.Pipeline.Saturated(sum, (ulong)UInt128.Min((UInt128)Timed(made[a.Instance], core).Time(a.Function + FunctionSymbol.Asked, longest) * a.Worlds, ulong.MaxValue)));
+        });
         var stacks = new Dictionary<X64.PlacedFunction, ulong>(ReferenceEqualityComparer.Instance);
         ulong Stack(ModuleProduct m, X64.PlacedFunction f) => stacks.TryGetValue(f, out var known) ? known
             : stacks[f] = f.Outside.Select(o => o.Value + (Bound(m, o.Key) is { } x ? Stack(x, x.Machine!.Function(o.Key.Symbol)) : X64.Linker.ForeignStack)).Append(f.Stack).Max();
@@ -157,7 +171,7 @@ public static class Composer {
             return entered[m] = (uint)at;
         }
         uint Input(string source) => blocks.Skip(1).FirstOrDefault(b => b.Key == source) is { } owner ? owner.Offset : seats.FindIndex(s => s.Name == source) is >= 0 and var i ? (uint)block.Locate($"seat_{seats[i].Name}").Offset
-            : (uint)block.Locate($"port_{source}/record").Offset;  // Sampled port reads point at the record field (spec/plan.md §3).
+            : (uint)block.Locate($"{(asks.Any(a => a.Name == source) ? "ask" : "port")}_{source}/record").Offset;  // Inputs from ports point at the record (spec/plan.md §3).
         var end = Math.Max((uint)block.Size, 1);  // Keep instance offsets distinct from the world block even when empty.
         foreach (var i in world.Instances) {
             var m = made[i.Key];
@@ -165,7 +179,7 @@ public static class Composer {
                 bytes[hash] = b;
             }
             var offset = Align(end, 64);
-            blocks.Add(new Block(i.Key, i.Was, Keep(m.State), offset, (uint)m.State.Size, Entry(m), m.Tick, m.Migrate, i.Inputs.Select(Input).ToArray(), Seq<uint>.Empty));
+            blocks.Add(new Block(i.Key, i.Was, Keep(m.State), offset, (uint)m.State.Size, Entry(m), m.Tick, m.Migrate, i.Inputs.Select(Input).ToArray()));
             end = offset + (uint)m.State.Size;
         }
         if (world.Node is not null && world.Instances.FirstOrDefault(i => modules[i.Module].Begin != Block.None) is { } begun) {
@@ -186,14 +200,24 @@ public static class Composer {
             node is null ? Block.None : (uint)blocks.FindIndex(b => b.Key == node.Entry), node?.RunOrdinal ?? Block.None,
             code.ToArray(), blocks.ToArray(), schedule, Seq<Copy>.Empty,
             seats.Select(s => new Seat(s.Name, Keep(s.Type.InputLayout), (uint)block.Locate($"seat_{s.Name}").Offset)).ToArray(),
-            ports.Select(p => new Port(p.Name, PortKind.SampledIn, Keep(p.Type.InputLayout), (uint)block.Locate($"port_{p.Name}").Offset, 1, (uint)p.Type.InputLayout.Size, $"{p.World}.{p.Export}")).ToArray(),
-            world.Exports.OrderBy(e => e.Name, StringComparer.Ordinal).Select(e => new PlanExport(e.Name, ExportKind.Sampled, Keep(e.Type.InputLayout), blocks.First(b => b.Key == e.Instance).Offset + (uint)made[e.Instance].State.Locate(e.Field).Offset, (uint)e.Type.InputLayout.Size)).ToArray(),
+            ports.Select(p => new Port(p.Name, Keep(p.Type.InputLayout), (uint)block.Locate($"port_{p.Name}").Offset, (uint)p.Type.InputLayout.Size, $"{p.World}.{p.Export}")).ToArray(),
+            world.Exports.OrderBy(e => e.Name, StringComparer.Ordinal).Select(e => new PlanExport(e.Name, Keep(e.Type.InputLayout), blocks.First(b => b.Key == e.Instance).Offset + (uint)made[e.Instance].State.Locate(e.Field).Offset, (uint)e.Type.InputLayout.Size)).ToArray(),
             Seq<MigrationEntry>.Empty, presentSize, present, frame is null ? Seq<TargetProgram>.Empty : new[] { new TargetProgram(TargetProgram.SpirV, frame.Hash) },
             new Budget(world.Cpu, 0, world.Gpu, 0,
                 Ticking(X64.Zen2.Core, true), 5UL * (ulong)(frame?.Passes.Count ?? 0),
                 made.Values.SelectMany(m => m.Machine!.Functions.Select(f => Stack(m, f))).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()) {
                 MaxWorlds = node?.Worlds ?? 0, MaxRetiring = node?.Retiring ?? 0, Pools = node?.Pools.ToArray() ?? Seq<NodePool>.Empty,
-            });
+            }) {
+            Asks = asks.Select(a => new Ask(a.Name, Keep(Carried(a.Record, "question")), Keep(Carried(a.Record, "answer")), (uint)block.Locate($"ask_{a.Name}").Offset, CarriedAt(a.Record, "question"), CarriedAt(a.Record, "answer"), $"{a.World}.{a.Export}")).ToArray(),
+            Answers = answers.Select(Answering).ToArray(),
+        };
+        Answer Answering(AnswerSymbol a) {
+            var (at, rows) = block.Locate($"answer_{a.Name}");
+            var (row, m) = ((StructType)((ArrayType)rows).Element, made[a.Instance]);
+            var (size, align, offsets) = Measure.Struct(row, LayoutRule.State);
+            var ordinal = m.Interface.Exports.Count + m.Interface.Askable.ToList().FindIndex(x => x.Name == a.Function);
+            return new Answer(a.Name, Keep(Carried(a.Record, "question")), Keep(Carried(a.Record, "answer")), (uint)blocks.FindIndex(b => b.Key == a.Instance), (uint)ordinal, a.Worlds, (uint)at, (uint)Measure.Round(size, align), offsets.Length > 2 ? (uint)offsets[2] : (uint)size);
+        }
         var begins = world.Instances.Select((x, i) => (MigrationOp)new MigrationOp.Begin((uint)i + 1, modules[x.Module].Begin)).Where(b => ((MigrationOp.Begin)b).Ordinal != Block.None).ToArray();
         if (begins.Length > 0) {
             plan = plan with { Migrations = new[] { new MigrationEntry(Digest.Zero, begins) } };
@@ -223,6 +247,7 @@ public static class Composer {
         plan = plan with { Migrations = migrations.OrderBy(m => m.From.ToString(), StringComparer.Ordinal).ToArray() };
         // Nodes declare fixed pools upfront (spec/budget.md §5), so no derived CPU/GPU need is computed.
         plan = node is not null ? plan : plan with { Budget = plan.Budget with { CpuNeed = Budgets.CpuNeed(plan, predecessors.Select(p => p.Plan), d => all[d]), GpuNeed = Budgets.GpuNeed(plan) } };
+        plan = predecessors.Select(p => p.Plan).FirstOrDefault(p => Alone(p).Hash == Alone(plan).Hash) ?? plan;
         bytes[plan.Hash] = plan.Encode();
         return new WorldProduct(world.Name, plan, frame, bytes, layouts) {
             Dropped = dropped, Modules = world.Instances.ToDictionary(i => i.Key, i => i.Module, StringComparer.Ordinal),
@@ -230,6 +255,9 @@ public static class Composer {
             Tick = Ticking,
         };
     }
+
+    /// <summary>Returns a plan without what its predecessors add: the memory beside them and the migrations from them. An unchanged world keeps its plan, so that a node has nothing to switch to.</summary>
+    static Plan Alone(Plan plan) => plan with { Budget = plan.Budget with { CpuNeed = 0 }, Migrations = plan.Migrations.Where(m => m.From == Digest.Zero || m.Program.Count == 0).ToArray() };
 
     /// <summary>Returns the first module without a loadable image along PIR external references. Type-only imports are excluded.</summary>
     static string? Native(ModuleProduct m, IReadOnlyDictionary<string, ModuleProduct> modules) =>
@@ -246,7 +274,7 @@ public static class Composer {
         for (var b = 1; b < blocks.Count; b++) {
             var m = made[world.Instances[b - 1].Key];
             // Arena byte offset of a field in this instance or its bound owner.
-            uint At(int input, int field) => (input < 0 ? blocks[b].Offset : blocks[b].Reads[input])
+            uint At(int input, int field) => (input < 0 ? blocks[b].Offset : blocks[b].Inputs[input])
                 + (uint)Measure.Struct((input < 0 ? m : modules[((Ty.Owner)m.Interface.Inputs[input].Type).Module]).State.Root, LayoutRule.State).Offsets[field];
             foreach (var pass in m.Passes) {
                 var from = Align(end, 16);

@@ -1,7 +1,0 @@
-adcx rsi,r8 ; adox rdi,r8 (two chains)             0.979 a group
-adcx ; adox + 2 cmovbe                             1.001 a group
-adcx ; adox + 2 shl                                1.369 a group
-adc rsi,r8 + 2 cmovbe (cmov reads the flags adc writes)   1.039 a group
-adcx ; adox + mulx                                 0.970 a group
-adcx ; adox ; adcx ; adox + mulx                   2.387 a group
-mulx + 2 add (plant: as before, 1.96)              1.942 a group

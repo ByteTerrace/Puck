@@ -32,6 +32,14 @@ public static class Closure {
             foreach (var e in p.Exports) {
                 Add(e.Layout);
             }
+            foreach (var a in p.Asks) {
+                Add(a.Question);
+                Add(a.Answer);
+            }
+            foreach (var a in p.Answers) {
+                Add(a.Question);
+                Add(a.Reply);
+            }
             foreach (var f in p.FramePrograms) {
                 Add(f.Program);
                 foreach (var pass in FrameProgram.Decode(product(f.Program)).Passes) {

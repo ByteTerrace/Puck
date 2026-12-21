@@ -253,6 +253,7 @@ fn apart(
   return from_raw(sat(i64(Wholes.nearest_divide(a = i128(r) * s.d + i128(u) * s.s - i128(v) * s.t, b = s.d))))
 }
 
+// Degree-5 intermediate products require the 128 m domain bound to stay within i128.
 /// Returns the closest point on segment `a` to `a + a_by` relative to segment `b` to `b + b_by`, with each coordinate
 /// of the point and gap rounded once per lane. On ties (such as parallel segments), selects the pair closest to `a`.
 export fn nearest(
@@ -431,6 +432,7 @@ fn rounds_by(
   return (s >= 0) == (by > 0)
 }
 
+// Past the cylinder rim the nearest share is a quartic root with no closed form; half-step search rounds once.
 // Binary-searches `[low, high]` for the smallest `k` satisfying `rounds_by` (the lane rounded once).
 fn lane_near(
   c: Pillar,

@@ -10,7 +10,7 @@ chose. A simulation gives the same bits at both ends: in simulation code an uppe
 says the results are equal.
 
 The text for authors is [proposed here](text.md), for the language reference once it is built. Nothing here is built beyond
-what [deposit and extract](../deposit/README.md) landed: `Tier.Low` and `Tier.Upper` in the emitter, and `puckc ask --code --upper`.
+`Lower/Deposits.cs`, `Tier.Low` and `Tier.Upper` in the emitter, and `puckc ask --code --upper`.
 
 ## What the author writes
 

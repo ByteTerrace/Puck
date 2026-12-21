@@ -64,12 +64,13 @@ record image, interface and shader digests. Products embed neither
 
 **[Interface](../bootstrap/Compiler/Products/Interface.cs).** In `PUCKIFC`
 version 13 the module name precedes a flags byte (1 raw, 2 implements a
-contract, 4 raw contract, 8 number inputs, 16 lane parameters). Include dependent types and
+contract, 4 raw contract, 8 number inputs, 16 lane parameters, 32 `asker` parameters). Include dependent types and
 their defining modules, inputs, ordered signatures, effects, shader
 restrictions and exported constants. Number inputs come last with their
 defaults. Export position gives the ordinal. [Functions for several types](lang.md#functions-for-several-types)
 record a type parameter name and per-version signatures and effects instead of an ordinal.
 With flag 16, each also records its lane parameter name and each version’s lane count.
+With flag 32, each function records the index of its `asker` parameter plus 1, or 0.
 
 An implementation has its own inputs but binds by the declared interface
 hash, including the interface name. Match function order, signatures and
@@ -166,13 +167,16 @@ u32 n   code table          n mapped bindings (spec/image.md §4; acyclic, PLN06
           u32 m, {u32 target, u32 ordinal}[m]   per import: code index, 0xFFFFFFFF/0 cell, or 0xFFFFFFFE/0 platform
 u32 n   blocks              block 0 '_world' at offset 0 (no code or exports), then module instances at 64-aligned offsets:
           str key, u16 w, str was[w], D layout, u32 offset, u32 size, u32 code, u32 tick, u32 migrate,
-          u32 r, u32 read[r] (TickEnv.read offsets), u32 w, u32 write[w] (TickEnv.write offsets)
+          u32 n, u32 input[n] (TickEnv.input offsets)
 u32 n   schedule            each module instance block index once, in tick order (§4, PLN07)
 u32 n   prev copies         {u32 from, u32 to, u32 length}: arena copies into '_world' before each tick
 u32 n   seats               {str key, D command layout, u32 offset in '_world'}, sorted by key
-u32 n   ports               {str key, u32 kind (1 sampled in, 2 event in, 3 event out), D record layout,
-                             u32 offset, u32 capacity, u32 max bytes, str source}, sorted by key (PLN16)
-u32 n   exports             {str key, u32 kind (1 sampled, 2 event), D record layout, u32 offset, u32 size}, sorted
+u32 n   ports               {str key, D record layout, u32 offset, u32 size, str source}, sorted by key
+u32 n   exports             {str key, D record layout, u32 offset, u32 size}, sorted by key
+u32 n   asks                {str key, D question layout, D answer layout, u32 offset, u32 question at, u32 answer at,
+                             str source}, sorted by key; the last two offsets count from the record
+u32 n   answers             {str key, D question layout, D answer layout, u32 block, u32 ordinal, u32 worlds, u32 offset,
+                             u32 stride, u32 answer at}, sorted by key; one row of `stride` bytes for each world (PLN16)
 u32 n   migrations          {D from (predecessor arena digest), u32 n, ops[n] (§6)}, sorted by 'from'
 ```
 
@@ -198,17 +202,20 @@ arena digest = SHA-256(tag("puck.arena.v1") ‖ u32 arena size ‖ u32 n ‖ (st
 ```
 
 Hash blocks in plan order. Equal digests allow an identity copy.
-Block sizes match their layouts. Read and write tables list arena offsets
-in interface order. Reads must land in `_world` or an earlier scheduled
+Block sizes match their layouts. Input tables list arena offsets
+in interface order. Inputs must land in `_world` or an earlier scheduled
 block (`PLN07`, `PLN08`).
 
-Seats and complete [port states](input.md#5-ports) including padding must
-fit `_world`. Seat lengths fit `u16`. Exports fit the arena. Sampled ports
-have capacity one and a descriptor of the exported type `T`, not of `T?`.
-A number, vector or enum stands in a struct whose only member is `value`.
-Event ports require positive capacity (`PLN16`). A read of a sampled port
-points to its optional record, of an event port to its header. Writes point
-to outbound headers.
+Seats, [ports, asks and rows of answers](input.md#5-ports) including padding must
+fit `_world`. Seat lengths fit `u16`. Exports fit the arena. A port and its export have
+the layout of the exported type `T`, not of `T?`. An ask and its answer have the layouts
+of the optional question and answer. A type that is no struct stands in a struct whose only
+member is `value`. `source` is `World.export`. The input of a port points to its optional
+record, and that of an ask to the record after the world.
+
+An answer's `ordinal` names an entry `fn(ptr,ptr,ptr,u32)` that the compiler adds after the
+exports of a module, one for each function with an `asker` parameter. It takes the state of
+the block, the question, the place of the answer and the row, and runs the function.
 
 ## 4. One tick, in order
 
@@ -219,8 +226,9 @@ Use the running plan’s schedule for each tick, including replay.
 2. Save the previous present half from the chosen arena. Stage each `prev` copy from the chosen arena into a copy of `_world`. Check the result against the world layout before committing it.
 3. Apply the sealed input to `_world` (`input.md` §5), or neutral input on refusal.
 4. In schedule order call `begin(self, env)` for the module instances named by §6
-   at tick 1 or on a successful switch. Then call each available `tick(self, env)`
-   in schedule order. The schedule follows world declaration order.
+   at tick 1 or on a successful switch. Decide the questions of the input. Then call
+   each available `tick(self, env)` in schedule order. The schedule follows world
+   declaration order.
 5. Hash the arena and extend the chain with the plan that ran and the original sealed input, even on refusal.
 6. Publish the current present half with the previous half (`layout.md` §10).
 
@@ -252,6 +260,9 @@ Each op begins with a `u8` opcode and three zero bytes.
 Opcode 6 is unused. Only `puckc run` emits `hold` and `gone`. After a switch, log each path
 with clamped values or discarded nondefault elements. `puck-channel release`
 refuses both operations.
+
+A world that is composed again without a change keeps its plan, although a new one would name
+the memory beside its predecessor. Nothing then switches on a resume or after an edit of comments.
 
 For each block, [derive writes](layout.md#7-zeroing-and-what-migrations-derive)
 and clear handles before `call`. Emit `call` only for a layout change with

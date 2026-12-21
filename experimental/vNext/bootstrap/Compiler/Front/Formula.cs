@@ -25,7 +25,7 @@ internal readonly record struct Step(BigInteger N, BigInteger D) {
         return c > 0 || c == 0 && !q.IsEven ? q + r.Sign : q;
     }
 
-    // Search 63 bits of the floor, then round at (2q+1)^2 / 4, ties to even. Negative inputs give zero.
+    // Search 63 bits of the floor, then round at (2q+1)^2 / 4, ties to even. Negative inputs return zero.
     public BigInteger Root(BigInteger x) {
         BigInteger q = 0;
         var n = BigInteger.Max(0, x * N);
@@ -39,15 +39,17 @@ internal readonly record struct Step(BigInteger N, BigInteger D) {
 }
 
 /// <summary>
-/// A formula's least and greatest value, counted in steps of its unit (<see cref="Formula.Unit"/>): `x * 67` counts 67s. A type of its own, so that
-/// it cannot pass for a <see cref="Range"/>, which counts whole numbers or a type's raw steps. Only <see cref="Formula.At"/> and
-/// <see cref="Formula.Rounded"/>, which know the unit, give a Range.
+/// Holds the inclusive minimum and maximum value of a formula, counted in steps of <see cref="Formula.Unit"/>.
 /// </summary>
+/// <remarks>
+/// Kept distinct from <see cref="Range"/> (which counts integers or raw fixed-point steps). Only
+/// <see cref="Formula.At"/> and <see cref="Formula.Rounded"/> convert back to a <see cref="Range"/>.
+/// </remarks>
 internal readonly record struct StepRange(BigInteger Low, BigInteger High, bool NotZero = false) {
     public static readonly StepRange Nothing = new(Range.Nothing);
     public static StepRange Exactly(BigInteger n) => new(Range.Exactly(n));
 
-    /// <summary>The counts whose values lie in <paramref name="values"/>, where one step is worth <paramref name="worth"/> of what that range counts.</summary>
+    /// <summary>Returns step counts whose values lie in <paramref name="values"/>, where one step equals <paramref name="worth"/>.</summary>
     public static StepRange Of(Range values, Step worth) => values.IsEmpty ? Nothing
         : new(-worth.Inverse.Floor(-values.Low), worth.Inverse.Floor(values.High), values.NotZero);
 
@@ -56,9 +58,9 @@ internal readonly record struct StepRange(BigInteger Low, BigInteger High, bool 
 
     public bool IsEmpty => Counts.IsEmpty;
     public bool ExcludesZero => Counts.ExcludesZero;
-    /// <summary>The bits, with a sign, of the longest count.</summary>
+    /// <summary>Gets the signed bit width for both step bounds.</summary>
     public int Width => Formula.Width(Counts);
-    /// <summary>Whether a machine word of type <paramref name="t"/> holds every count.</summary>
+    /// <summary>Returns whether a machine word of type <paramref name="t"/> holds every count.</summary>
     public bool Fits(PType t) => Counts.Within(Range.Of(t));
 
     public StepRange Join(StepRange o) => new(Counts.Join(o.Counts));
@@ -72,15 +74,16 @@ internal enum Form { Number, Read, Add, Sub, Product, Neg, Abs, Min, Max, If, Ve
 
 // Bounds count unrounded integer steps before rounding or clamping.
 internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf = null, params Formula[] Parts) {
-    /// <summary>The most bits an exact formula's intermediates may take (spec/arithmetic.md, "Fixed formulas").</summary>
+    /// <summary>Maximum bit width for intermediates in an exact fixed-point formula (<c>spec/arithmetic.md</c>, "Fixed formulas").</summary>
     public const int MostBits = 256;
     public bool Constant => Op == Form.Number || Op == Form.Vector && Parts.All(p => p.Constant);
 
     /// <summary>
-    /// The <c>min</c> or <c>max</c> this formula stands for where the ranges prove that it never crosses the limit, or null. Lowering takes this
-    /// formula; the polynomial rule also bounds the min or max as it was written, so that knowing a name better never changes how a bound is
-    /// reckoned in a way that widens it.
+    /// Gets the unsimplified <c>min</c> or <c>max</c> expression replaced by this formula when ranges prove it never crosses the limit, or null.
     /// </summary>
+    /// <remarks>
+    /// Lowering emits this simplified formula; polynomial bounding also bounds the original so tighter ranges never widen the result.
+    /// </remarks>
     public Formula? Folded { get; init; }
 
     public static Formula Number(BigInteger n, BigInteger d) =>
@@ -92,18 +95,18 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
             var lane = e.Type.Pir!.Element;
             return Pack([.. l.Lanes.Select(x => Number(Literals.Value(lane, x), scale))]);
         }
-        // A converted integer that cannot saturate counts whole numbers, so that `fixed64(n) / 32768` needs no rounding.
-        // Wider ones stay: before a guard narrows them they may span their type and exceed formula precision.
-        // What lowering runs first stays with the leaf, and the proof reads through it.
+        // A converted integer that cannot saturate counts whole units so `fixed64(n) / 32768` avoids rounding.
+        // Wider conversions stay stored because unguarded ranges can exceed formula precision.
+        // Prerequisite statements stay attached to the leaf while proofs inspect the inner expression.
         if (Checker.Unled(e) is Cast { Op: ConvertOp.Convert, A: { Type.Pir: { IsInt: true, Width: <= 32 } } n } && n.Range.Through(x => x * scale).Within(Range.Of(e.Type.Pir!.Element))) return Whole(Led(e, n));
         return new(Form.Read, new(1, scale), StepRange.Of(e.Range, Step.One), e);
     }
     public static Formula Of(Expr e) => e.Exact ?? Stored(e);
 
-    /// <summary>Raw steps of one whole: 2^16 or 2^62 for fixed-point numbers, 1 for an integer, which `all(v <= n)` hands over as it is.</summary>
+    /// <summary>Returns raw steps per whole unit: 2^16 or 2^62 for fixed-point types, or 1 for integers.</summary>
     internal static BigInteger ScaleOf(PType t) => t.IsFixed ? Fixed.Scale(t.Kind) : 1;
 
-    /// <summary>Puts <paramref name="inner"/> behind the statements that run before <paramref name="e"/>.</summary>
+    /// <summary>Places <paramref name="inner"/> after any statements sequenced ahead of <paramref name="e"/>.</summary>
     static Expr Led(Expr e, Expr inner) => e is Sequence q ? q with { Then = Led(q.Then, inner), Range = inner.Range, Exact = null } : inner;
 
     /// <summary>Returns an exact integer formula without rounding.</summary>
@@ -133,7 +136,7 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
         return StepRange.Arith(ArithOf(Op), left, right).Meet(Bounds);
     }
 
-    /// <summary>Returns the arithmetic that a two-part form applies.</summary>
+    /// <summary>Returns the arithmetic operation applied by a binary formula node.</summary>
     static Arith ArithOf(Form op) => op switch {
         Form.Add => Arith.Add, Form.Sub => Arith.Sub, Form.Product => Arith.Mul, Form.Min => Arith.Min, Form.Max => Arith.Max,
         Form.Number or Form.Read or Form.Neg or Form.Abs or Form.If or Form.Vector => throw new UnreachableException($"`{op}` applies no arithmetic"),
@@ -155,7 +158,7 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
     // Splitting the range at power-of-two boundaries tightens bounds monotonically: narrower ranges
     // or more pieces refine the same grid, so knowing more never proves less.
     const int PieceCount = 64;
-    /// <summary>Overrides the partition count for testing; 1 also leaves out the polynomial rule (spec/lang.md, "How the checker infers ranges").</summary>
+    /// <summary>Overrides the partition count for testing; <c>1</c> disables polynomial bounding (<c>spec/lang.md</c>, "How the checker infers ranges").</summary>
     internal static readonly AsyncLocal<int?> Asked = new();
 
     internal readonly record struct Grid(BigInteger First, int Bits, int Count) {
@@ -173,7 +176,8 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
 
     (Grid Grid, StepRange[] Pieces)? cut;
 
-    /// <summary>Returns the tracked place that this formula reads, or null if it is not a plain read. An <c>If</c> keeps its condition in <c>Leaf</c>, so the form is checked first.</summary>
+    /// <summary>Returns the tracked place read by <paramref name="f"/>, or null if <paramref name="f"/> is not a plain read.</summary>
+    /// <remarks>An <c>If</c> node stores its condition in <see cref="Leaf"/>, so <see cref="Op"/> is checked first.</remarks>
     internal static Place? Reads(Formula f) => f.Op == Form.Read ? Checker.Named(f.Leaf!) : null;
 
     // The sole variable read (when all non-constant leaves refer to it) and the union of its ranges.
@@ -220,9 +224,9 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
     public bool Zero => Op == Form.Number && Bounds.Low == 0;
     public Step With(Formula b) => Zero ? b.Unit : b.Zero ? Unit : Unit.Common(b.Unit);
     public BigInteger Count(Step step) => Zero ? 0 : Unit.Count(step);
-    /// <summary>The bounds counted in <paramref name="step"/>, which this unit is a multiple of.</summary>
+    /// <summary>Returns the bounds expressed in <paramref name="step"/> units (must divide <see cref="Unit"/>).</summary>
     public StepRange In(Step step) => Bounds.Times(Count(step));
-    /// <summary>The least range that holds the exact values, in a type of <paramref name="scale"/> raw steps to one: 1 for whole numbers.</summary>
+    /// <summary>Returns the narrowest range holding the exact values at <paramref name="scale"/> raw steps per unit (1 for integers).</summary>
     public Range At(BigInteger scale) {
         var worth = To(scale);
         return Bounds.IsEmpty ? Range.Nothing : new(worth.Floor(Bounds.Low), -worth.Floor(-Bounds.High), Bounds.ExcludesZero);
@@ -421,7 +425,8 @@ public sealed partial class Checker {
         return SecondFirst(a, b) ? Exact(value, plan, right, b.Type) : Exact(value, plan, left, a.Type);
     }
 
-    /// <summary>Which of two sides to round first where both together are too long: one that is a formula yet, since a name is rounded, and of two the longer.</summary>
+    /// <summary>Returns whether the second operand should be rounded before the first when their combined formula exceeds 256 bits.</summary>
+    /// <remarks>Prefers rounding an unrounded formula over an already-rounded value, and the wider formula of two.</remarks>
     static bool SecondFirst(Expr a, Expr b) => b.Exact is not null && (a.Exact is null || Formula.Of(b).Bits > Formula.Of(a).Bits);
 
     /// <summary>
@@ -442,8 +447,7 @@ public sealed partial class Checker {
                 e = Within(e, new(1 - most, most - 1));
             }
             if (Remainderless(e, beside.Element, at) is { } lost) return lost;
-            // Before a guard narrows it, a >32-bit local may span its full type and exceed formula precision. One whose range is known to
-            // fit 32 bits lifts as an `i32` does (Gemini: `unit64 * i64` beside `unit64 * i32`).
+            // Unguarded >32-bit locals may span their full type and exceed formula precision; those proved to fit 32 bits lift like `i32`.
             if (e.Type.Pir!.Width > 32 && e is not Literal && !e.Range.Within(new(int.MinValue, int.MaxValue))) return AsNumber(e, beside.Element, at);
             var t = beside.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? PType.Fixed64 : beside.Element;
             var type = new Ty.Plain(t with { Lanes = e.Type.Pir!.Lanes });

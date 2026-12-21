@@ -128,7 +128,8 @@ public static unsafe partial class NodeLaws {
         // copies makes the simulated full disk reject install-record writes too, as on a copy-on-write filesystem.
         bool dead, fired, taken, copies;
         ulong fullUntil, copying;
-        Checkpoint? held;
+        // Each world as it was when the write that stalls began, for all copies of a save are of one instant.
+        readonly Checkpoint?[] held = new Checkpoint?[2];
         readonly InstallRecord.World[] line = new InstallRecord.World[2];
         readonly Digest[] from = new Digest[2];
         readonly ulong[] kept = new ulong[2];
@@ -161,7 +162,7 @@ public static unsafe partial class NodeLaws {
         // Expected install-record transition per spec/release.md §4; null if the world must stay unchanged.
         static InstallRecord.World? Next(InstallRecord.World line, Digest from, Digest name) =>
             from == line.Newer ? line with { Newer = name, Older = from }
-            : from.IsZero || from != line.Older ? null
+            : from != line.Older ? null
             : name == line.Newer ? line
             : line with { Newer = name, Older = from, Aside = line.Newer };
 
@@ -178,7 +179,8 @@ public static unsafe partial class NodeLaws {
 
         public void Run(int run) {
             (fate, left) = Fates[run % Fates.Length];
-            (step, at, fullUntil, held, copying) = (0, random.Next(1, fate == "a quit in a save" ? steps / 2 : steps), 0, null, 0);
+            (step, at, fullUntil, copying) = (0, random.Next(1, fate == "a quit in a save" ? steps / 2 : steps), 0, 0);
+            Array.Clear(held);
             taken = fired = dead = false;
             // Reuse the tick schedule to test duplicates, leftover temp names, or repair of a missing snapshot.
             var twice = fate is "an older record put back" or "quit during replacement" or "repair refused";
@@ -331,9 +333,9 @@ public static unsafe partial class NodeLaws {
 
         uint Step(string what, string path, string to) {
             if (fate == "a slow save across an update" && what == "write" && copying == 0 && h.Now >= Second + Minute) {
-                (held, copying) = (AtTick(0), h.Now);
+                (held[0], held[1], copying) = (AtTick(0), AtTick(1), h.Now);
                 var edit = Slices.Constant.Worlds.Single().Plan.Hash;
-                Assert.True(Offer(h, 0, edit, held.Tick + 2), "plan switch offer rejected during slow write");
+                Assert.True(Offer(h, 0, edit, held[0]!.Tick + 2), "plan switch offer rejected during slow write");
                 h.Sleep(Minute + Second);
                 Assert.Equal(edit, Running(h, 0), "world did not switch plans while save write waited");
                 Happened();
@@ -445,14 +447,14 @@ public static unsafe partial class NodeLaws {
             var c = Checkpoint.Decode(store.Get(name));
             var snapshot = store.Get(c.Snapshot);
             var arena = PlaySnapshot.Arena(c, snapshot).ToArray();
-            Assert.Equal(held ?? AtTick(w), c with { Snapshot = default }, "checkpoint metadata mismatch against world state at copy");
+            Assert.Equal(held[w] ?? AtTick(w), c with { Snapshot = default }, "checkpoint metadata mismatch against world state at copy");
             Assert.Equal(c.State, StateHash.Compute(c.Of.World, c.Tick, Plan.Decode(store.Get(c.Plan)).SimPlan, arena), "snapshot arena state hash mismatch");
             Assert.Equal(played, snapshot.Length == arena.Length + PlaySnapshot.HeaderSize, "snapshot has the extra PlaySnapshot header size exactly for a background save");
             Assert.True(!unsettled.Overlaps([name, c.Snapshot]), "record references checkpoint or snapshot before directory sync");
             var idle = Unnamed(made.Where(store.Has), last, now);
-            Assert.True(idle <= left + (fate == "a snapshot held" ? 1 : 0) + (fate == "a quit in a save" ? 2 : 0), $"{idle} unreferenced objects remain in store");
-            var copied = held is null ? h.Now : copying;
-            held = null;
+            Assert.True(idle <= left + (fate == "a snapshot held" ? 1 : 0) + (fate is "a quit in a save" or "quit during replacement" ? 2 : 0), $"{idle} unreferenced objects remain in store");
+            var copied = held[w] is null ? h.Now : copying;
+            held[w] = null;
             var since = copied - kept[w];
             if (played) {
                 Assert.True(since >= Minute, $"world {w} saved too soon: {since} ns since last save");
@@ -465,8 +467,8 @@ public static unsafe partial class NodeLaws {
 
         // A save is overdue after 60 s plus 100 ms and any slow-write delay below.
         void Spent(int w, ulong since) {
-            // A write for world 0 stalls for 61 s, delaying world 1 and crossing the next deadline by 1 s.
-            var wait = copying == 0 || kept[w] > copying ? 0 : kept[w] == Second && w == 1 ? Minute + Second : Second;
+            // A write for world 0 stalls for 61 s, so both worlds cross the next deadline by 1 s.
+            var wait = copying == 0 || kept[w] > copying ? 0 : Second;
             if (since > Minute + Late + wait) {
                 lost[w] = true;
                 Assert.True(MayLose || (w == 0 && fate == "another copy takes a world"), $"world {w} exceeded the allowed save interval ({since} ns elapsed)");

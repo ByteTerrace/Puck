@@ -81,6 +81,7 @@ export fn exp2(y: i64 in ..=0) -> unit64 in 0..=1 {
   let depth = u64(-i128(y))
   let wholes = depth >> 56
   // 2^-63 is half a step (ties to even yield 0); smaller values round to 0.
+  // 2^y is irrational for non-integer y, so no other exact half-step tie occurs.
   if wholes >= 63 { return 0 }
   // Compute 2^-f on the 2^-63 grid by multiplying halves[j] for each set bit of fraction f; each multiply rounds to
   // nearest (relative error <= 2^-62 per factor plus the table entry's rounding).

@@ -43,6 +43,8 @@ See [implicit conversions](lang.md#types-and-literals).
 Round at names (except [untyped constants](lang.md#types-and-literals)),
 state fields, members, extracted lanes, arguments, results and indices
 with RNE, then saturate. A `unit64` `wrap` keeps the low 64 bits instead.
+When porting code that rounds intermediate products separately, bind each
+intermediate with a typed `let` so it rounds before the surrounding expression.
 
 - A divisor made of constants stays constant through `raw` and conversions.
   A `let` divisor is variable even when initialized with a literal.
