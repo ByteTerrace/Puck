@@ -5,8 +5,9 @@ namespace Puck.Compiler.X64;
 /// Each row is Zen 2's (<see cref="Zen2"/>), whose numbers the Deck measured where it could, moved by what uops.info measured apart between
 /// the two cores (Abel and Reineke, instructions.xml of 2026-03-29, ZEN2 and ZEN4 measurements, AMD's documented ports where the
 /// measurement has none). Widths, buffers, forwarding and misses from Agner Fog's <i>The microarchitecture of Intel, AMD and VIA CPUs</i>
-/// (§3.13, §22–24), sizes he does not give from AMD's published figures. Not yet calibrated on the Steam Machine (family 25 model 124): the
-/// misses, the divider, forwarding and the share guessed wrong are first estimates, and design/zen4 holds the probes that will settle them.
+/// (§3.13, §22–24), sizes he does not give from AMD's published figures. The Steam Machine (family 25 model 124) settled the divider,
+/// forwarding, the vector load, a wrong guess's cost and the share guessed wrong, and moved five rows (design/zen4); a wrong guess's Again is
+/// still Agner's.
 /// </remarks>
 public static class Zen4 {
     // ALU0–3 take the ALU queues; three loads, two stores and two branch units (Agner §24.9); FP0–3 (FP0 and FP3 multiply, FP1 and FP2
@@ -32,19 +33,24 @@ public static class Zen4 {
         Stores = Stores,
         Jumps = Jumps,
         Kept = 64,
-        // Four cycles from L1, one more through a scaled index (Agner §24.16); a vector load one more than Zen 2's (uops.info, MOVUPS: 8 against 7).
-        Load = (4, 5, 8),
-        // Agner §24.17: a store and the load it forwards to take 8 cycles together (9 for vectors), and a partial overlap about 11 more,
-        // against 6–7 on Zen 2, so Zen 2's 20 and 4. Mirroring memory operands has returned (§24.18), so a covering store with the same
-        // address forwards at once as on Zen 2.
-        Forward = (24, 8, 8, 9),
-        // uops.info: a 64-bit division takes 9 to 19 cycles, a 32-bit one 9 to 14, one each 7 and 6 cycles at the least: 10 cycles and one
-        // more each 8 bits of quotient, holding its unit 3 cycles less than that.
-        Divide = (10, 8, -3),
+        // Four cycles from L1, one more through a scaled index (Agner §24.16), as the Steam Machine measures. A vector load and movq out of it
+        // take 9 there (design/zen4), so with movq out at 3 a vector load takes 6.
+        Load = (4, 5, 6),
+        // The Steam Machine (design/zen4): a store and the load it forwards to take 8.8 cycles together, 9 for vectors, and a load that
+        // covers only part of the store 19. Mirroring memory operands has returned (Agner §24.18), so a covering store with the same address
+        // forwards at once as on Zen 2.
+        Forward = (19, 8, 9, 9),
+        // The Steam Machine (design/zen4): 9 cycles, and one more each 8 bits of quotient (r64: 9 for 1 bit, 15 for 62, 17 for a quotient of
+        // 64 from rdx:rax; r32: 12 for 31). One starts every 7 to 9 cycles with rdx zero and every 12 at 128/64, so it holds its unit 5 less.
+        Divide = (9, 8, -5),
+        // The Steam Machine (design/zen4): mul and mulx start every cycle alone, but every 2 beside one or two cmovs (ALU0 and ALU3) and
+        // every 1.08 beside one shl (ALU1 and ALU2); beside k cmovs every (k + 2) / 2. So the high half holds ALU0 or ALU3 two cycles.
+        High = (Ends, 2),
+        // The Steam Machine charges a wrong guess 18.5 to 18.8 cycles in all (design/zen4); Again stays Agner's estimate (§3.13: 15–18).
+        // Fresh cases guess as often wrong here as on the Deck, probe by probe (jumps.py), so the share stays the Deck's.
+        Miss = (18, 19, 30),
         // uops.info: pdep and pext one µop of 3 cycles, one each cycle, whatever the mask.
         Scatter = (3, 0, -2),
-        // Agner §3.13: a wrong guess costs 15–18 cycles on Zen 4 against about 18 on Zen 1–3, so the Deck's 20 and 23 less 2.
-        Miss = (18, 21, 30),
         Rows = Rows,
         Fuses = Fuses,
     };
@@ -111,7 +117,8 @@ public static class Zen4 {
         (1, 0x11 or 0x29 or 0x7F) => new(0, 0, Uses.RegIn | Uses.RmOut | Uses.Vectors),
         // uops.info: a move between a general and a vector register takes a cycle more than on Zen 2, and two µops into a vector one.
         (1, 0x6E) => new(4, F3, Into | Uses.RegVector, 1, 2),
-        (1, 0x7E) => new(4, F2, Uses.RegIn | Uses.RmOut | Uses.RegVector),
+        // The Steam Machine: in and out again take 7, not 8 (design/zen4). The chains fix only the sum; the two µops in take the 4.
+        (1, 0x7E) => new(3, F2, Uses.RegIn | Uses.RmOut | Uses.RegVector),
         // uops.info: cvtsi2sd a cycle less than on Zen 2 (8 against 9).
         (1, 0x2A) => new(6, F3, Into | Uses.RegVector, 1, 2),
         (1, 0x2C or 0x2D) => new(6, F3, Into | Uses.RmVector, 1, 2),
@@ -143,23 +150,23 @@ public static class Zen4 {
         (2, 0xF2) => new(1, Alu, Into | Uses.FirstIn | Uses.Sets),
         // uops.info: bextr, shlx, sarx and shrx on ALU1 or ALU2.
         (2, 0xF7) => new(1, One | Two, Into | Uses.FirstIn),
-        // uops.info: ptest 8 against Zen 2's 5, two µops.
-        (2, 0x17) => new(6, F12, Uses.RegIn | Uses.RmIn | Uses.Vectors | Set, 1, 2),
+        // The Steam Machine: movq in, ptest and cmovz take 10 (design/zen4), so ptest 5; two µops (uops.info).
+        (2, 0x17) => new(5, F12, Uses.RegIn | Uses.RmIn | Uses.Vectors | Set, 1, 2),
         // uops.info: pshufb 2 cycles.
         (2, 0x00) => new(2, F12, Packs),
         // uops.info: pmulld 3 cycles on FP0 or FP3, one each half cycle.
         (2, 0x40) => new(3, F03, Packs),
         (2, 0x38 or 0x3A or 0x3B or 0x3C or 0x3E or 0x3F or 0x39 or 0x3D) => new(1, Float, Packs),
         (2, 0x59) => new(1, F12, Into | Uses.Vectors),
-        // uops.info: sha256rnds2 one each cycle, against 2 on Zen 2; sha256msg1 3 cycles, sha256msg2 5.
+        // uops.info: sha256rnds2 one each cycle, against 2 on Zen 2; sha256msg1 3 cycles, sha256msg2 4 (the Steam Machine; uops.info 5).
         (2, 0xCB) => new(4, F01, Packs | Uses.FirstIn, 2),  // sha256rnds2 also reads xmm0: First is 0 without VEX.
         (2, 0xCC) => new(3, F01, Packs, 1, 2),
-        (2, 0xCD) => new(5, F01, Packs, 4, 4),
+        (2, 0xCD) => new(4, F01, Packs, 4, 4),
         // uops.info: vpermq one µop of 4 cycles, one each half cycle.
         (3, 0x00) => new(4, F12, Into | Uses.Vectors),
         (3, 0x0F) => new(2, F12, Packs),
-        // uops.info: pextrd a cycle more than on Zen 2 (7 against 6).
-        (3, 0x16) => new(5, F2, Uses.RegIn | Uses.RmOut | Uses.RegVector, 2, 2),
+        // The Steam Machine: pinsrq and pextrq take 8 together (design/zen4), so each 4.
+        (3, 0x16) => new(4, F2, Uses.RegIn | Uses.RmOut | Uses.RegVector, 2, 2),
         (3, 0x22) => new(4, F12, Both | Uses.RegVector, 2, 2),
         // uops.info: vinserti128 and vextracti128 a cycle, more than one a cycle.
         (3, 0x38) => new(1, F12, Packs),
