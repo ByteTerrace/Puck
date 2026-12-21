@@ -18,7 +18,7 @@ internal static partial class Why {
         public Cause[] Parents { get; } = parents;
         public (ulong Tick, int Offset)? Earlier { get; init; }
         public Series? Group { get; init; }
-        public Branches? Tests { get; set; }
+        public If? Test { get; set; }
         public Site? Where { get; init; }
         public bool? Held { get; set; }
         public bool FromPeer { get; init; }
@@ -182,7 +182,9 @@ internal static partial class Why {
                 if (!byAddress.TryGetValue(address, out group))
                     byAddress.Add(address, group = new Series(Writes.GetValueOrDefault(address)));
                 group.Count++;
-                group.Conditions = guard?.Tests;
+                // A surrounding loop can guard the whole invocation. Its individual
+                // decision still led here, but its other turns are not this loop's misses.
+                group.Conditions = guard?.Test is { } test ? loop.Conditions.GetValueOrDefault(test) : null;
                 group.OnTrue = guard?.Held == true;
             }
             var name = InArena(address) ? Name(world, address - CallRecords.Begins, type.Lanes == 1) + " " : "";
@@ -267,7 +269,7 @@ internal static partial class Why {
                             if (!turns.Conditions.TryGetValue(b, out var branches)) turns.Conditions.Add(b, branches = new());
                             if (held) { branches.Yes++; branches.FirstYes ??= guard; }
                             else { branches.No++; branches.FirstNo ??= guard; }
-                            guard.Tests = branches;
+                            guard.Test = b;
                         }
                         break;
                     case Loop l:
