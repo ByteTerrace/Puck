@@ -143,7 +143,8 @@ public sealed class FormulaJudge(IReadOnlyDictionary<string, Exact[]> names) {
             Shape.Div when f.Of[1] is { Shape: Shape.Number, Worth: var by } => (parts[0].High / by.Abs, parts[0].Per * by.Abs.N),
             Shape.Neg or Shape.Abs or Shape.Min or Shape.Max or Shape.Clamp or Shape.If or Shape.Lanes or Shape.Less or Shape.AtMost or Shape.Same or Shape.Other or Shape.All or Shape.Any => (Widest(), Shared()),
             Shape.Field or Shape.Root => (Widest().Compare(1) > 0 ? Widest() : 1, unit),
-            Shape.Convert or Shape.FromRaw or Shape.Wrap or Shape.Floor or Shape.Round or Shape.Raw or Shape.And or Shape.Or or Shape.Not
+            // A quotient by a variable divisor is bounded only by its type.
+            Shape.Div or Shape.Convert or Shape.FromRaw or Shape.Wrap or Shape.Floor or Shape.Round or Shape.Raw or Shape.And or Shape.Or or Shape.Not
                 => (f.Type.IsFixed ? Most(f.Type) / Steps(f.Type) : (Exact)(BigInteger)long.MaxValue, unit),
         };
         return (m, per, Math.Max((int)Exact.Floor(m * per).GetBitLength() + 1, parts.Select(p => p.Bits).DefaultIfEmpty().Max()));

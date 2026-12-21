@@ -1982,7 +1982,7 @@ public sealed partial class Emitter {
                 break;
             }
             case ConvertOp.Round:
-            case ConvertOp.Convert when from == Kind.Unit64: {
+            case ConvertOp.Convert: {  // from unit64: every other source is taken above
                 var bits = o.ConvertOp == ConvertOp.Round ? Fixed.Bits(from) : 46;
                 Into(Rax, x);
                 if (o.Fits == Operation.FixedFit.Result) {

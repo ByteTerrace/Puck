@@ -56,8 +56,12 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public Kind Compares => Code == Code.Select ? From : Kind;
     /// <summary>True when the condition tests bitwise overlap (<c>test</c>) instead of ordering/equality (<c>cmp</c>).</summary>
     public bool Tests { get; init; }
-    /// <summary>Size in bytes and signedness of a folded load. A 128-bit operand uses two unsigned 8-byte loads.</summary>
-    public (int Size, bool Signed) Takes => (Code is Code.Convert or Code.Select ? From : Kind) is var k && Selector.Wide(k) ? (8, false) : (k.Size, Selector.Signed(k));
+    /// <summary>
+    /// Size in bytes and signedness of a folded load. A 128-bit operand uses two unsigned 8-byte loads; an operation without a kind (a label,
+    /// a jump, a move) folds none.
+    /// </summary>
+    public (int Size, bool Signed) Takes => (Code is Code.Convert or Code.Select ? From : Kind) is var k && k == default ? (0, false)
+        : Selector.Wide(k) ? (8, false) : (k.Size, Selector.Signed(k));
     public Arith Arith { get; init; }
     public Mode Mode { get; init; }
     public enum FixedFit { Check, Result, Product, PositiveDivisor }
