@@ -3,6 +3,23 @@
 The pieces of std that collision and physics are built from, one at a time. Each section says what the piece does, what
 it decides, how it is checked, and where the language or the compiler got in the way.
 
+Each piece reads the old engine's version and its rulings first, is written as std would want it, over lanes where it
+fits, with an `every` sentence, and is timed on the Steam Deck against the best known code. No world uses them yet.
+
+| Piece | Share of the gallery's tick | State |
+|---|---|---|
+| 1. Closest points: box, capsule, cylinder | about 25 % | box and segment done; cylinder open |
+| 2. Sliced sweeps by conservative advancement, `Boxes.crossed3` as the pre-test | | |
+| 3. A sorted-sweep broad phase: X sorted, a Y/Z hash grid, small nearly sorted sorts | | |
+| 4. GJK and EPA, with fixed `log2` and `exp2` for superellipsoid supports | | |
+| 5. The 15-axis box-box test | | |
+| 6. Inertia: a symmetric 3x3 inverse, the parallel axis, the gyroscopic step | | |
+| 7. Sequential impulses with islands (a union-find) | | |
+| 8. XPBD nets | | |
+
+Catmull-Rom, smoothstep, `pdep` and `pext` come when a caller does. `pdep` and `pext` are microcode on Zen 2, so a
+software form is timed first. The shares are guesses from the gallery's reading.
+
 ## 1. Closest points
 
 [`Boxes.nearest`](../../src/std/boxes.puck) clamps a point into a box over 2 or 3 lanes.
@@ -41,7 +58,21 @@ sign in the share. One plant passes: a share one part in 2^40 off, which no roun
 Dropping one face got past 400 cases over 1,000 m, and two of the six faces got past them over a few metres. The
 sentence on the slope's sign and the one on symmetry caught them all. Two examples keep the cases that showed it.
 
-A cylinder comes next. Its nearest point needs a square root, so it cannot be exact in the same way.
+### The cylinder, not started
+
+The old engine's `FixedCylinderContact` takes a point against the profile, with a chamfer and a radius, and a tilted
+capsule by a bounded line search. The plan:
+
+- The solid cylinder about the y axis, radius `r` and half height `h`, is a disk times an interval, so its nearest
+  point to a point is the nearest of each: `y` clamped, and `(x, z)` scaled by `r / |(x, z)|` where it lies outside the
+  disk. A rounded cylinder is the core cylinder and a radius, as a capsule is a segment and a radius.
+- Rounded once without a square root's error: take an estimate `k` of `x r / |(x, z)|`, then fix it by exact integer
+  comparisons of `(2k +- 1)^2 (x^2 + z^2)` with `4 x^2 r^2`. In a declared range of about 2^10 m every product fits
+  `i128`.
+- A segment against it: the squared distance is convex along the segment, and the sign of its slope at a share can be
+  decided exactly, by comparing squares in the same way. A bisection on that sign, bounded by the bits of a share,
+  finds the point. Whether the answer can be the exact point rounded once, or only within a step, is to be found.
+- Its sentence as the box's: on the segment, the slope zero or leading away, mirrored and turned answers matching.
 
 ### Where the language got in the way
 
