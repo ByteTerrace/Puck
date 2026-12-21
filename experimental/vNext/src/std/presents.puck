@@ -35,7 +35,7 @@ export fn before(slot: ptr, count: u32) -> &[u8] { return claim(&[u8], slot + si
 /// Returns both `count`-byte halves of pinned `slot` with intervening padding, capped at 2^32 - 1 bytes total. Check
 /// the schema first. Release the pin after reading.
 export fn halves(slot: ptr, count: u32) -> [u8] {
-  return claim([u8], slot + size(Slot), min(half(count = count) + u64(count), 0xFFFFFFFF))
+  return claim([u8], slot + size(Slot), min(half(count = count) + count, 0xFFFFFFFF))
 }
 
 /// Returns `slot`'s `count` post-tick bytes. Write between `open` and `publish` on the tick thread. Pin for reading.

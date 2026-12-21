@@ -520,7 +520,7 @@ fn drawn(seed: u32, count: u32 in 0..=40, spread: fixed64 in 0.25..=16, size: fi
         spot(draw = h.y, spread = spread),
         spot(draw = h.z, spread = spread)
       ),
-      radius = from_raw((i64(h.w >> 2) * raw(size)) >> 30),
+      radius = from_raw(((h.w >> 2) * raw(size)) >> 30),
       active = (h.w & 3) != 0,
     )
   }
