@@ -6,10 +6,10 @@ namespace Puck.Compiler.X64;
 public sealed class Pipeline {
     /// <summary>The units a core may have: the busy table keeps a cycle's units in its low bits and the cycle above them.</summary>
     public const int Units = 24;
-    const int Carry = 32, Flags = 33, Window = 512;
+    const int Carry = 32, Flags = 33, Window = 512, Least = 32;
 
     /// <summary>The slot of the first dispatch group that the code began at; a copy keeps it.</summary>
-    public int Slot { get; }
+    public int Slot { get; private set; }
     /// <summary>The core this pipeline runs.</summary>
     public Core Core { get; }
     /// <summary>The core's ALUs, the lowest bits of a row's units.</summary>
@@ -18,9 +18,18 @@ public sealed class Pipeline {
     public ulong Past;
     long now, retired, judged, taken = -1;
     int started, order, writes, stores;
-    readonly long[] ready = new long[34], ended, wrote, queue, busy = new long[Window];
+    readonly long[] ready = new long[34], ended, wrote, queue;
+    /// <summary>
+    /// The units each cycle holds, at the cycle modulo the table's length, with the cycle above them: a cycle that finds another there is free.
+    /// The table spans <see cref="Window"/> cycles, but no cycle before <see cref="Low"/> is asked for again, so it holds the cycles from there
+    /// through <see cref="top"/> (at least <see cref="Least"/>), and grows when a unit is taken further on; a copy keeps only those. Below
+    /// <see cref="Window"/> no two cycles it holds meet; at it they meet as in a table of <see cref="Window"/>.
+    /// </summary>
+    long[] busy = new long[Least];
+    /// <summary>The latest cycle a unit was taken for.</summary>
+    long top;
     /// <summary>Symbolic registers and stack slots for address disambiguation and loop bounds.</summary>
-    public Known Known { get; private init; } = new();
+    public Known Known { get; private set; } = new();
     /// <summary>Last-write sequence per GPR, detecting identical address defs for store-to-load forwarding.</summary>
     readonly long[] wroteTo = [.. Enumerable.Range(1, 16).Select(r => (long)-r)];
     readonly record struct Place((long Of, long Index, long At) Where, int Size, (long Base, long Index) By, long Disp);
@@ -43,17 +52,93 @@ public sealed class Pipeline {
     }
 
     Pipeline(Pipeline o) {
-        (Core, Slot, alu, Known, Fooled, taken, judged, Past, now, retired, started, order, writes, stores, owed) = (o.Core, o.Slot, o.alu, o.Known.Copy(), o.Fooled, o.taken, o.judged, o.Past, o.now, o.retired, o.started, o.order, o.writes, o.stores, o.owed);
-        (ready, ended, wrote, queue, busy, wroteTo, kept) = ([.. o.ready], [.. o.ended], [.. o.wrote], [.. o.queue], [.. o.busy], [.. o.wroteTo], [.. o.kept]);
+        (Core, alu) = (o.Core, o.alu);
+        (ended, wrote, queue, kept) = (new long[o.ended.Length], new long[o.wrote.Length], new long[o.queue.Length], new (Place, long)[o.kept.Length]);
+        Fill(o);
     }
 
-    public Pipeline Copy() => new(this);
+    /// <summary>Makes this pipeline, of the same core, a copy of <paramref name="o"/>.</summary>
+    void Fill(Pipeline o) {
+        (Slot, Known, fooled, taken, judged, Past, now, retired, started, order, writes, stores, owed, top, copied) =
+            (o.Slot, o.Known.Copy(), o.fooled, o.taken, o.judged, o.Past, o.now, o.retired, o.started, o.order, o.writes, o.stores, o.owed, o.top, true);
+        o.ready.CopyTo(ready);
+        o.ended.CopyTo(ended);
+        o.wrote.CopyTo(wrote);
+        o.queue.CopyTo(queue);
+        o.wroteTo.CopyTo(wroteTo);
+        o.kept.CopyTo(kept);
+        busy = o.Live(o.top, busy);
+    }
+
+    /// <summary>The earliest cycle a unit can be asked for from now on: dispatch only moves on, but a call drains it back to retirement.</summary>
+    long Low => Math.Min(now, retired);
+
+    /// <summary>
+    /// The busy table, as long as the cycles from <see cref="Low"/> through <paramref name="last"/> need, in <paramref name="into"/> if it is as
+    /// long and not this pipeline's own table.
+    /// </summary>
+    long[] Live(long last, long[]? into = null) {
+        var (low, length) = (Low, Least);
+        while (length < Window && length <= last - low) {
+            length <<= 1;
+        }
+        var live = into?.Length == length && into != busy ? into : new long[length];
+        if (length == busy.Length) {
+            busy.CopyTo(live);
+            return live;
+        }
+        Array.Clear(live);
+        foreach (var had in busy) {
+            if (had >> Units >= low) {
+                live[(had >> Units) & (length - 1)] = had;
+            }
+        }
+        return live;
+    }
+
+    /// <summary>
+    /// Copies that joins let go of on this thread, which the next copies fill in place of new ones: a run makes a copy at every branch it cannot
+    /// decide, and drops one of the two at the join where they meet.
+    /// </summary>
+    [ThreadStatic] static Stack<Pipeline>? spare;
+    const int Spares = 16;
+    /// <summary>True if this pipeline is a copy, which a join may let go of; the pipeline a run begins with is never let go of.</summary>
+    bool copied;
+
+    /// <summary>Lets go of this pipeline, if it is a copy, for a later <see cref="Copy"/> to fill: nothing may use it after.</summary>
+    public void Spend() {
+        if (copied && (spare ??= new()).Count < Spares) {
+            spare.Push(this);
+        }
+    }
+
+    /// <summary>Lets go of no copy that this thread let go of before: each is in use again, or spent for good.</summary>
+    public static void Forget() => spare?.Clear();
+
+    /// <summary>Makes this pipeline again what <paramref name="o"/>, a copy of it, holds; it stays a copy or not as it was.</summary>
+    public void Restore(Pipeline o) {
+        var was = copied;
+        Fill(o);
+        copied = was;
+    }
+
+    public Pipeline Copy() {
+        if (spare is { Count: > 0 } s && ReferenceEquals(s.Peek().Core, Core)) {
+            var p = s.Pop();
+            p.Fill(this);
+            return p;
+        }
+        return new(this);
+    }
 
     /// <summary>Cycles through the latest retirement, saturated at <c>ulong.MaxValue</c>.</summary>
     public ulong Cycles => Saturated(Past, (ulong)retired);
     public static ulong Saturated(ulong a, ulong b) => a + b < a ? ulong.MaxValue : a + b;
 
-    /// <summary>Updates and returns the slower path (first on ties), merging register and flag readiness and retaining shared facts.</summary>
+    /// <summary>
+    /// Updates and returns the slower path (first on ties), merging register and flag readiness and retaining shared facts. The faster is spent:
+    /// a copy is let go of, to be filled again by a later <see cref="Copy"/>, so nothing may use either path after the join but the one returned.
+    /// </summary>
     public static Pipeline Join(Pipeline a, Pipeline b) {
         if (b.Cycles > a.Cycles) {
             (a, b) = (b, a);
@@ -63,6 +148,9 @@ public sealed class Pipeline {
             a.ready[r] = Math.Max(a.ready[r], apart < long.MaxValue ? b.ready[r] - (long)apart : 0);
         }
         a.Known.Meet(b.Known);
+        if (b != a) {
+            b.Spend();
+        }
         return a;
     }
 
@@ -83,14 +171,18 @@ public sealed class Pipeline {
                 }
                 var free = true;
                 for (var k = 0; free && k < holds; k++) {
-                    var had = busy[(at + k) % Window];
+                    var had = busy[(at + k) & (busy.Length - 1)];
                     free = had >> Units != at + k || (had & one) == 0;
                 }
                 if (free) {
+                    if (at + holds - 1 - Low >= busy.Length && busy.Length < Window) {
+                        busy = Live(at + holds - 1);
+                    }
                     for (var k = 0; k < holds; k++) {
-                        ref var had = ref busy[(at + k) % Window];
+                        ref var had = ref busy[(at + k) & (busy.Length - 1)];
                         had = (had >> Units == at + k ? had : at + k << Units) | (long)one;
                     }
+                    top = Math.Max(top, at + holds - 1);
                     return at;
                 }
             }
@@ -230,11 +322,12 @@ public sealed class Pipeline {
     }
 
     /// <summary>Models every <see cref="Guess"/> as wrong when true and correct when false.</summary>
-    public bool Fooled { get; init; }
+    public bool Fooled { get => fooled; init => fooled = value; }
+    bool fooled;
 
     /// <summary>When <see cref="Fooled"/>, stalls dispatch until the core's <see cref="Core.Miss"/> cycles after the branch resolves.</summary>
     public void Guess() {
-        if (Fooled) {
+        if (fooled) {
             Held(judged + Core.Miss.Again, 0);
         }
     }
