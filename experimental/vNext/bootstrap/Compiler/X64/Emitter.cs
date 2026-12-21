@@ -7,10 +7,11 @@ namespace Puck.Compiler.X64;
 /// <summary>Byte offsets that <see cref="Cost"/> needs to estimate a function's time.</summary>
 /// <param name="Guessed">Branches that the program's own data decides, so that the processor may mispredict them.</param>
 /// <param name="Seldom">Starts of code that seldom runs.</param>
-/// <param name="Quotients">Divisions, each with the usual size of its quotient in bits.</param>
+/// <param name="Widths">Instructions whose time their operands set, each with the usual bits that do: a division's quotient, the set bits of a
+/// deposit's or extract's mask (<see cref="Core.Sized"/>).</param>
 /// <param name="Taken">Jumps with the share of runs that take them, from the cases of a `usual` block.</param>
 /// <param name="Turns">Loop heads with the turns that the cases of a `usual` block took on average.</param>
-public sealed record Hints(IReadOnlyList<int> Guessed, IReadOnlyList<int> Seldom, IReadOnlyList<(int At, int Bits)> Quotients,
+public sealed record Hints(IReadOnlyList<int> Guessed, IReadOnlyList<int> Seldom, IReadOnlyList<(int At, int Bits)> Widths,
     IReadOnlyList<(int At, double Share)>? Taken = null, IReadOnlyList<(int At, double Turns)>? Turns = null) {
     public static readonly Hints None = new([], [], []);
 }
@@ -841,7 +842,7 @@ public sealed partial class Emitter {
     static bool TakesRdx(Operation o) => o.Code switch {
         Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call => false,
         Code.Unary when o.UnaryOp == UnaryOp.Sqrt && (o.Kind == Kind.Unit64 || o.From == Kind.U128 && o.Uses.Length == 2) => true,
-        Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry or Code.MultiplyCarryless or Code.Checksum or Code.Fault => false,
+        Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry or Code.MultiplyCarryless or Code.Checksum or Code.Deposit or Code.Extract or Code.Fault => false,
         Code.Arith when !Selector.Wide(o.Kind) => o.Arith is Arith.Div or Arith.Rem || o.Arith == Arith.Mul && (o.Mode == Mode.Sat || o.Kind.IsFixed),
         Code.Compare => o.Kind == Kind.Float32,
         Code.Convert => o.ConvertOp is ConvertOp.Convert or ConvertOp.Round,
@@ -1062,6 +1063,9 @@ public sealed partial class Emitter {
                 break;
             case Code.Checksum:
                 Checksum(o);
+                break;
+            case Code.Deposit or Code.Extract:
+                Deposit(o);
                 break;
             case Code.MultiplyCarryless:
                 MultiplyCarryless(o);

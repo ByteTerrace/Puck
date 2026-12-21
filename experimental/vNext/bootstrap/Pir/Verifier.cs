@@ -391,6 +391,10 @@ public static class Verifier {
                     Is(!m.Carryless || m.A.Type == PType.Of(Kind.U64), "requires two `u64` operands for carry-less multiplication");
                     Is(m.A.Type == m.B.Type && (m.A.Type.Kind, m.Result.Type.Kind) is (Kind.U64, Kind.U128) or (Kind.I64, Kind.I128) && !m.A.Type.IsVector && !m.Result.Type.IsVector, $"has invalid product types `{m.A.Type}`, `{m.B.Type}` to `{m.Result.Type}`. Multiply two `u64` into `u128` or two `i64` into `i128`.");
                     break;
+                case Deposit d:
+                    Is(d.Bits.Type == d.Mask.Type && d.Result.Type == d.Bits.Type && d.Bits.Type is { Kind: Kind.U32 or Kind.U64, IsVector: false }, $"expects one `u32` or `u64` type for bits, mask and result, found `({d.Bits.Type}, {d.Mask.Type}) -> {d.Result.Type}`");
+                    Is(f.Effect != Effect.Gpu, "cannot deposit or extract bits in `gpu` code");
+                    break;
                 case Checksum c:
                     Is(c.State.Type == PType.Of(Kind.U32) && c.Word.Type == PType.Of(Kind.U64) && c.Result.Type == c.State.Type, $"expects `(u32, u64) -> u32`, found `({c.State.Type}, {c.Word.Type}) -> {c.Result.Type}`");
                     break;

@@ -109,6 +109,8 @@ public sealed record Buffer(int Bytes) : Expr(Ty.Ptr) { public override bool Eag
 /// <summary>Full-width product of two integers (or carryless product when <paramref name="Carryless"/> is true).</summary>
 public sealed record WideProduct(Ty Type, Expr A, Expr B, bool Carryless = false) : Expr(Type) { public override bool Eager => A.Eager && B.Eager; }
 /// <summary>Extends a CRC-32C checksum with an 8-byte word.</summary>
+/// <summary>`deposit(bits, mask)` or `extract(bits, mask)` over one `u32` or `u64` type (PIR `bits.deposit`, `bits.extract`).</summary>
+public sealed record DepositStep(Ty Type, Expr Bits, Expr Mask, bool Extracts) : Expr(Type) { public override bool Eager => Bits.Eager && Mask.Eager; }
 public sealed record ChecksumStep(Expr State, Expr Word) : Expr(Ty.U32) { public override bool Eager => State.Eager && Word.Eager; }
 /// <summary>Hardware SHA-256 instruction step; restricted to node code because support varies by CPU.</summary>
 public sealed record ShaStep(Sha256Op Op, Seq<Expr> Words) : Expr(Ty.Words) { public override bool Eager => false; }

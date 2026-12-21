@@ -61,7 +61,7 @@ public sealed class Assembler {
     readonly List<int> guessed = [], seldom = [];
     readonly List<(int Branch, double Share)> taken = [];
     readonly List<(int Label, double Turns)> usual = [];
-    readonly List<(int At, int Branches, int Bits)> quotients = [];
+    readonly List<(int At, int Branches, int Bits)> widths = [];
     /// <summary>Final byte offsets of loop-entry labels paired with their iteration limits.</summary>
     public IReadOnlyList<(int At, ulong Turns)> Loops { get; private set; } = [];
     public Hints Hints { get; private set; } = Hints.None;
@@ -382,7 +382,7 @@ public sealed class Assembler {
     /// <summary>Divides <c>rdx:rax</c> by <paramref name="s"/>, leaving quotient in <c>rax</c> and remainder in <c>rdx</c>. The 32-bit form uses <c>edx:eax</c>.</summary>
     /// <param name="bits">The usual size of the quotient in bits, which determines the estimated time.</param>
     public void Divide(Gpr s, bool signed, int bits, bool wide = true) {
-        quotients.Add((code.Count, branches.Count, bits));
+        widths.Add((code.Count, branches.Count, bits));
         Op(0, wide, 0, 0xF7, signed ? 7 : 6, s);
     }
     public void Negate(Gpr d) => Op(0, true, 0, 0xF7, 3, d);
@@ -428,6 +428,12 @@ public sealed class Assembler {
     public void CountOnes(Gpr d, Gpr s, int size) => Op(0xF3, size == 8, 1, 0xB8, (int)d, s);
 
     /// <summary>Computes <c>d = ~a &amp; b</c> (BMI1 <c>andn</c>).</summary>
+    /// <summary>BMI2 <c>pdep</c> or, with <paramref name="extracts"/>, <c>pext</c>: <paramref name="d"/> from <paramref name="bits"/> under <paramref name="mask"/>.</summary>
+    /// <param name="ones">The usual set bits of the mask, which set the time where the processor runs it in microcode.</param>
+    public void Deposit(Gpr d, Gpr bits, Gpr mask, bool extracts, bool wide, int ones) {
+        widths.Add((code.Count, branches.Count, ones));
+        Vex(extracts ? 0xF3 : 0xF2, wide, 0x38, 0xF5, (int)d, (int)bits, mask);
+    }
     public void AndNot(Gpr d, Gpr a, Gpr b, bool wide = true) => Vex(0, wide, 0x38, 0xF2, (int)d, (int)a, b);
     public void AndNot(Gpr d, Gpr a, Mem b, bool wide = true) => Vex(0, wide, 0x38, 0xF2, (int)d, (int)a, b);
 
@@ -686,7 +692,7 @@ public sealed class Assembler {
         int Target(int i) => Where(branches[i].Target);
         int Where(int label) => labels[label] < 0 ? throw new InvalidOperationException("a branch's label was never bound") : labels[label] + starts[branchesBefore[label]];
         Loops = [.. loops.Select(l => (Where(l.Label), l.Turns))];
-        Hints = new([.. guessed.Select(i => branches[i].At + starts[i])], [.. seldom.Select(Where)], [.. quotients.Select(q => (q.At + starts[q.Branches], q.Bits))],
+        Hints = new([.. guessed.Select(i => branches[i].At + starts[i])], [.. seldom.Select(Where)], [.. widths.Select(q => (q.At + starts[q.Branches], q.Bits))],
             [.. taken.Select(t => (branches[t.Branch].At + starts[t.Branch], t.Share))], [.. usual.Select(u => (Where(u.Label), u.Turns))]);
         Line = Enumerable.Range(0, branches.Count).Any(i => branches[i].Target == ToLine && Short(i) > 0) ? 64 : 16;
         var output = new List<byte>(code.Count + starts[^1]);
