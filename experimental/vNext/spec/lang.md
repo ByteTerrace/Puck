@@ -374,8 +374,8 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in whole {
 
 | Group | Types |
 |---|---|
-| `unsigned` | `u8`, `u16`, `u32`, `u64`, `u128` |
-| `signed` | `i8`, `i16`, `i32`, `i64`, `i128` |
+| `unsigned` | `u8`, `u16`, `u32`, `u64`, `u128`, `u256` |
+| `signed` | `i8`, `i16`, `i32`, `i64`, `i128`, `i256` |
 | `whole` | both groups above |
 | `fraction` | `fixed64`, `unit64`, `float32` |
 | `number` | `whole` and `fraction` |
@@ -383,6 +383,7 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in whole {
 | `any` | [every type of value](#a-type-left-open), with rules of its own |
 
 `fraction` and `number` exclude `float32` if a `T` parameter has a declared range.
+A group leaves out `u256` and `i256` for a function that has vectors of `T`, since there are none of these two.
 The types of the arguments select a version, then the expected result, then
 bare numbers, as in `ceil_divide(a = 10u32, b = 4)`. A range never does:
 arguments that say different types for `T` are refused (`T001`), and one that
@@ -520,7 +521,8 @@ bitwise operators with arithmetic or one another. `and`, `or` and
 slice, stands before an `else` or goes into a place,
 `+ - * / % & >>`, unary `-`, `sum`, `min`, `max`, `clamp`, `abs` and `if` are
 exact up to 128 bits, in parentheses and inside one another too, on single
-numbers and over lanes alike. Any other operator needs operands that fit their
+numbers and over lanes alike. Into a place of [256 bits](#integers-of-256-bits), or beside a number
+that has them, they are exact up to 256. Any other operator needs operands that fit their
 types. Shaders have no exact width, but a place in them too takes a single
 integer of any integer type that is proved to fit.
 
@@ -542,8 +544,9 @@ shift's count may be of any integer type, and says nothing of the number that
 is shifted: into a `u64`, `1 << n` is a `u64`.
 
 A comparison's operands are exact further: through `+`, `-` and `*` and parentheses, a sum, difference or product
-may pass 128 bits, to 256 (`R001` past that), and two integers of types that no 128-bit type holds together
-compare by value. Such a value stands only there: anywhere else past 128 bits it is refused.
+may have up to 512 bits (`R001` past that), and two integers of types that no type holds together compare by value.
+So `a * b < c * d` holds for any four integers. The same goes for the value before an `else`, which is compared with
+the ends of its place: `let area: u256 = w * h else { ... }`. Such a value stands only there: anywhere else it is refused.
 
 - `sat` holds the result of the one operation directly inside it at the ends
   of its type: `+`, `-`, `*`, `sum`, unary `-`, `abs`, a conversion such as
@@ -566,6 +569,15 @@ omit it for a proved maximum of 2²⁰ iterations, or 2³² − 1 when ending at
 when a `while` would continue. An explicit exit like `bound 64 else { return none }`
 handles that case. Its `break` or `continue` targets the enclosing loop.
 
+#### Integers of 256 bits
+
+`u256` and `i256` are integers as the others are, with the same operators, built-ins and conversions. An author asks for
+them: an expression of smaller types never becomes one by itself. The whole product of two `u128` takes
+a place that says so, as in `let n: u256 = a * b`. `mul_wide` gives a `u256` or `i256` for two numbers of 128 bits.
+
+They have no vectors, and are not in shaders. A loop does not count in them, an enum is not
+numbered by them, and a fact in a `where` does not speak of them.
+
 ### Built-ins
 
 Type names convert values. A vector type given a single number puts it in
@@ -574,8 +586,8 @@ the lanes of a function over lanes. Function calls never broadcast a scalar to a
 vector automatically.
 See [arithmetic](arithmetic.md) for numeric operations, including
 [`unit_vector`](arithmetic.md#vectors).
-Spell the wide operations `mul_wide`, `add_carry` and `sub_borrow`. The last
-two take `a`, `b` and a boolean `carry` or `borrow`. They return `sum` and
+Spell the wide operations `mul_wide`, `add_carry` and `sub_borrow`. `mul_wide` takes two integers of 64 or
+of 128 bits. The other two take `a`, `b` and a boolean `carry` or `borrow`. They return `sum` and
 `carry` or `difference` and `borrow`.
 
 `clamp(x)` uses the destination’s inclusive lane bounds, including a

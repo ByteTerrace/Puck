@@ -139,7 +139,8 @@ Use [unit normalization](#vectors) before passing arbitrary quaternions to
 
 ## 3. Integers
 
-Signed and unsigned integers have width w of 8, 16, 32, 64 or 128 bits.
+Signed and unsigned integers have width w of 8, 16, 32, 64, 128 or 256 bits. Those of 256 follow the same rules,
+and are [worked out from 64-bit words](pir.md#35-integers-of-128-bits-and-longer-ones).
 In comparisons, indices and slice endpoints, the operators of
 [exact width](lang.md#operators-and-loops) also accept mixed integer types.
 Shaders must prove each intermediate fits its type. See

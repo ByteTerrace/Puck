@@ -171,6 +171,9 @@ Code that needs such words in order uses them as something besides vector lanes.
 
 ### 3.5 Integers of 128 bits, and longer ones
 
+No value has more than 128 bits. An integer of 256 bits is four `u64`, the lowest first, from the front end on
+([WideIntegers](../bootstrap/Compiler/Lower/WideIntegers.cs)), and one in memory is read and written as four.
+
 `mul.wide`, `clmul`, `crc32`, `bits.deposit`, `bits.extract`, `add.carry` and `sub.borrow` are allowed in every effect except `gpu`.
 ISA 1 runs `bits.deposit` and `bits.extract` as `pdep` and `pext`, and the upper target compiles them so. Zen 1 and 2 run those in microcode,
 so for the baseline target the compiler turns one under a constant mask into plain operations, and one under any other mask into a loop over its

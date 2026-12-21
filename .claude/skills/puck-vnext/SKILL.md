@@ -130,7 +130,7 @@ Full table and active checker gaps (including what `raw`/`from_raw` *do* now sup
 
 | Code | Cause | Right fix | Wrong fix to avoid |
 |---|---|---|---|
-| `R001` | Cannot prove value fits its type (or > 128 bits, or `abs(MIN)`) | Guard the condition, widen operands, or bind `let x: T = expr else { ... }` | Blind `sat(...)` or `wrap(...)` that hides real overflow or underflow |
+| `R001` | Cannot prove value fits its type (or > 128 bits outside a `u256`/`i256` place, or `abs(MIN)`) | Guard the condition, widen operands, or bind `let x: T = expr else { ... }` | Blind `sat(...)` or `wrap(...)` that hides real overflow or underflow |
 | `R015` | Value outside declared range `in a..b` or return bound | Fix the math, guard the write, or check caller contract | Widening the declared range or adding silent `clamp(...)` |
 | `R002` | Divisor may be zero | Require `in 1..` or bind divisor and handle `== 0` first | Silent `max(d, 1)` or `if d == 0 then 1 else d` |
 | `R016` | Fixed formula > 256 bits or decimal > 9 digits | Narrow ranges or round one intermediate with a typed `let` | Dropping precision everywhere or switching to `float32` |
