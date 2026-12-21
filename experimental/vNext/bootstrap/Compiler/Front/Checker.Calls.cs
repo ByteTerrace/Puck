@@ -823,30 +823,16 @@ public sealed partial class Checker {
         var args = ArgumentsOf(s);
         if (r.InPlace) {
             return Bad("T011", s.Span, new($"Cannot construct `{r}` by value because it contains an array") {
-                Help = "Assign its members in state or memory instead.",
+                Help = $"Assign it to a place, as in `camps[i] = {r with { Of = null }}()`, which writes its start value there.",
             }, Stand(s.Span, $"{r}(null)"));
         }
         var parts = new Expr?[r.Members.Count];
         var bad = false;
-        foreach (var a in args) {
-            var i = a.Name is null ? -1 : r.Find(a.Name);
-            if (i < 0 || parts[i] is not null) {
-                return Bad("T021", a.Node.Span, a.Name is null ? new($"Struct `{r}` requires named member initializers") {
-                        Note = $"Members are {string.Join(", ", r.Members.Select(m => $"`{m.Name}`"))}.",
-                        Help = "Name each member initializer as `member = value`.",
-                    }
-                    : i < 0 ? new($"`{r}` has no member `{a.Name}`") {
-                        Name = a.Name,
-                        Note = $"Members are {string.Join(", ", r.Members.Select(m => $"`{m.Name}`"))}.",
-                        Help = "Check the member name.",
-                    }
-                    : new($"Member `{a.Name}` is initialized twice in `{r}`") {
-                        Help = $"Remove the duplicate initializer for `{a.Name}`.",
-                    }, Stand(s.Span, Zero(r)));
-            }
-            Noted(a.Node.Token(TokenKind.Name)!.Value.Span, r, a.Name, Uses.Writes);
+        if (!Members(s, r, (_, i) => parts[i] is null, (a, i) => {
             parts[i] = Unwrapped(() => Fit(a.Value, r.Members[i].Type));
             bad |= parts[i]!.Type.IsUnknown;
+        })) {
+            return UnknownValue;
         }
         for (var i = 0; i < parts.Length; i++) {
             if (parts[i] is null && (r.Members[i].Start is not null || r.Members[i].Type.Begins)) {
@@ -861,13 +847,6 @@ public sealed partial class Checker {
             },
                 StandAt(list.Span.End - 1, (args.Count > 0 ? ", " : "") + string.Join(", ", missing.Select(m => $"{m.Name} = {Zero(m.Type)}"))));
         }
-        if (args.Zip(r.Members.Where(m => args.Any(a => a.Name == m.Name))).FirstOrDefault(p => p.First.Name != p.Second.Name) is { First.Name: not null } wrong) {
-            return Bad("T033", wrong.First.Node.Span, new($"Initializers for `{r}` are out of order") {
-                Note = $"Expected `{wrong.Second.Name}` before `{wrong.First.Name}`; declared order is {string.Join(", ", r.Members.Select(m => $"`{m.Name}`"))}.",
-                Help = args.Any(a => Acts(a.Value)) ? "Preserve evaluation order when reordering expressions with side effects." : null,
-            },
-                Sorted(args, args.OrderBy(a => r.Find(a.Name!))));
-        }
         if (bad || parts.Contains(null)) return UnknownValue;
         var whole = new Build(r, parts.Select(p => p!).ToArray());
         foreach (var fact in r.Facts) {
@@ -876,6 +855,40 @@ public sealed partial class Checker {
             return Broken(s.Span, r, fact, null, Stand(s.Span, Zero(r)));
         }
         return whole;
+    }
+
+    /// <summary>Goes over the members that a call names to make a struct: each is there, once and in order. Returns false after a message.</summary>
+    bool Members(Syntax s, Ty.Record r, Func<Argument, int, bool> free, Action<Argument, int> give) {
+        var args = ArgumentsOf(s);
+        foreach (var a in args) {
+            var i = a.Name is null ? -1 : r.Find(a.Name);
+            if (i < 0 || !free(a, i)) {
+                Error("T021", a.Node.Span, a.Name is null ? new($"Struct `{r}` requires named member initializers") {
+                        Note = $"Members are {string.Join(", ", r.Members.Select(m => $"`{m.Name}`"))}.",
+                        Help = "Name each member initializer as `member = value`.",
+                    }
+                    : i < 0 ? new($"`{r}` has no member `{a.Name}`") {
+                        Name = a.Name,
+                        Note = $"Members are {string.Join(", ", r.Members.Select(m => $"`{m.Name}`"))}.",
+                        Help = "Check the member name.",
+                    }
+                    : new($"Member `{a.Name}` is initialized twice in `{r}`") {
+                        Help = $"Remove the duplicate initializer for `{a.Name}`.",
+                    }, Stand(s.Span, Zero(r)));
+                return false;
+            }
+            Noted(a.Node.Token(TokenKind.Name)!.Value.Span, r, a.Name, Uses.Writes);
+            give(a, i);
+        }
+        if (args.Zip(r.Members.Where(m => args.Any(a => a.Name == m.Name))).FirstOrDefault(p => p.First.Name != p.Second.Name) is { First.Name: not null } wrong) {
+            Error("T033", wrong.First.Node.Span, new($"Initializers for `{r}` are out of order") {
+                Note = $"Expected `{wrong.Second.Name}` before `{wrong.First.Name}`; declared order is {string.Join(", ", r.Members.Select(m => $"`{m.Name}`"))}.",
+                Help = args.Any(a => Acts(a.Value)) ? "Preserve evaluation order when reordering expressions with side effects." : null,
+            },
+                Sorted(args, args.OrderBy(a => r.Find(a.Name!))));
+            return false;
+        }
+        return true;
     }
 
     /// <summary>Builds a constant expression from a type's default leaf values.</summary>

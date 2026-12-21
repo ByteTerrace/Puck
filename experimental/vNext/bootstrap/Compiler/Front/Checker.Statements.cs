@@ -1141,7 +1141,7 @@ public sealed partial class Checker {
         }
         if (!place.Viewed) Node(left.Span, "it writes memory");
         if (Lies(place)) {
-            return Copied(place, left, right);
+            return Afresh(place, left, right) is (true, var made) ? made : Copied(place, left, right);
         }
         var spot = SpotOf(place.At);  // Capture spot before RHS evaluation can invalidate it.
         var (member, since) = (place.Of is null ? null : sought, Moves);

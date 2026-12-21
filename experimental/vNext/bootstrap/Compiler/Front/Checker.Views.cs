@@ -756,10 +756,10 @@ public sealed partial class Checker {
                 Help = "Take the room as a parameter, such as `room: &[T]`, or keep indices.",
             }, Stand(s.Span, "0"));
         }
-        if (!element.CanStart || element is { BeginsApart: true, InPlace: true }) {
+        if (!element.CanStart) {
             return Bad("A003", first.Span, new($"Stack buffer element type `{element}` has nothing to start with") {
                 Note = "`stack` starts every member with its default, or with zero.",
-                Help = element.InPlace ? "Use elements whose arrays start with zeros." : "Give each member that cannot be zero a default.",
+                Help = "Give each member that cannot be zero a default.",
             }, Stand(s.Span, "0"));
         }
         // Arrays without addresses or floats can stay in simulation. A struct buffer yields a reference.
@@ -799,10 +799,7 @@ public sealed partial class Checker {
         var i = new Variable("i", Ty.U64, VariableKind.Local, default);
         var most = (long)count.Range.High;
         var nth = new Read(Whole(i)) { Range = new(0, Math.Max(most - 1, 0)) };
-        var each = new MemoryWrite(element, new Advance(at, nth, new Ty.View(element, true).Stride), Rebuilt(element, new(Begins(element).SelectMany(x => x))));
-        return new Sequence(new[] { store, new Count(i, Constant(Ty.U64, 0), count, most, new Statement[] { each }) }, As(at));
-
-        static IEnumerable<Seq<UInt128>> Begins(Ty t) => t is Ty.Record r ? r.Members.SelectMany(m => m.Start ?? Begins(m.Type)) : t.Leaves.Select(l => new Seq<UInt128>(new UInt128[l.Lanes]));
+        return new Sequence(new[] { store, new Count(i, Constant(Ty.U64, 0), count, most, Beginning(element, null)(Stepped(at, nth, new Ty.View(element, true))).ToArray()) }, As(at));
     }
 
     // ---- Whole-array copy and compare

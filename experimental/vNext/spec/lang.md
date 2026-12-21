@@ -719,6 +719,11 @@ read as `map[y][x]`. See [a map](author.md#a-map).
   containing arrays, even through references. Embedded views prevent
   copying. Equality also excludes floating-point numbers, vectors,
   addresses and padding gaps.
+- `camps[i] = Camp()` gives a struct that holds arrays its start value where it
+  lies, without a copy beside it: members begin with their defaults, else
+  with zero, scripts in it stop, and names lead to nobody. Members can be given,
+  as in `Camp(gold = 9)`, and are worked out before anything is written.
+- One value fills an array, as in `camps = Camp()` or `grid = 0`.
 
 A parameter `w: &World` refers directly to a struct. A tick may pass a
 state struct by reference only if it contains an array or lies in one
