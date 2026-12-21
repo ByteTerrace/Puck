@@ -49,7 +49,7 @@ public static class Verifier {
                 if (needs is not null) right.AddOrUpdate(f, needs);
             }
         }
-        Acyclic(m, functions);
+        Recursive(m, functions);
         // Re-check every helper reachable from GPU code under GPU effect rules (once per helper).
         var seen = new HashSet<string>(StringComparer.Ordinal);
         void AsGpu(Function caller) {
@@ -65,7 +65,7 @@ public static class Verifier {
         // All that a function's check reads of the module besides the function itself, found by the names in it.
         string Needs(Function f) {
             var text = new StringBuilder();
-            foreach (var name in Named.GetValue(f, NamesIn)) {
+            foreach (var name in NamesIn(f)) {
                 text.Append(name).Append(' ');
                 if (externals.TryGetValue(name, out var e)) text.Append("external ").Append(e.Convention).Append(' ').Append(e.Effect).Append(e.Variadic ? " variadic " : " ").AppendJoin(',', e.Params).Append(" -> ").AppendJoin(',', e.Results);
                 if (functions.TryGetValue(name, out var g)) text.Append("function ").Append(g.Stage).Append(' ').Append(g.Inbound).Append(' ').Append(g.Effect).Append(' ').AppendJoin(',', g.Params.Select(p => p.Type)).Append(" -> ").AppendJoin(',', g.Results);
@@ -83,7 +83,8 @@ public static class Verifier {
     static readonly ConditionalWeakTable<Function, string> right = [];
     /// <summary>The symbols that each function names.</summary>
     static readonly ConditionalWeakTable<Function, string[]> Named = [];
-    static string[] NamesIn(Function f) => [.. Rewrite.All(f.Body).SelectMany(i => i switch { Call c => [c.Callee, .. c.With.SelectMany(w => w.Symbols)], Lookup l => [l.Table], AddressOf a => [a.Symbol], Split s => [s.Body], _ => Array.Empty<string>() }).Distinct()];
+    internal static string[] NamesIn(Function f) => Named.GetValue(f, Names);
+    static string[] Names(Function f) => [.. Rewrite.All(f.Body).SelectMany(i => i switch { Call c => [c.Callee, .. c.With.SelectMany(w => w.Symbols)], Lookup l => [l.Table], AddressOf a => [a.Symbol], Split s => [s.Body], _ => Array.Empty<string>() }).Distinct()];
 
     static void CheckPushLayout(PushBlock p) {
         var fields = p.Members.Select(x => new Field(x.Name, ToLayout(x.Type))).ToArray();
@@ -122,27 +123,39 @@ public static class Verifier {
         }
     }
 
-    static void Acyclic(Module m, Dictionary<string, Function> functions) {
-        var state = new Dictionary<string, int>(StringComparer.Ordinal);
-        void Visit(string name, List<string> path) {
-            if (state.GetValueOrDefault(name) == 2) {
-                return;
-            }
-            if (state.GetValueOrDefault(name) == 1) {
-                throw new Refusal("PIR09", $"Call cycle detected involving `@{name}`: `{string.Join(" -> ", path.Append(name).Select(n => "@" + n))}`. Replace recursion with a bounded loop.");
-            }
-            state[name] = 1;
-            path.Add(name);
-            foreach (var c in Named.GetValue(functions[name], NamesIn)) {
-                if (functions.ContainsKey(c)) {
-                    Visit(c, path);
+    /// <summary>Requires every cycle of calls to have a known depth (<c>PIR09</c>), and shaders to have none.</summary>
+    static void Recursive(Module m, Dictionary<string, Function> functions) {
+        var recursion = Recursion.Of(m);
+        if (recursion.IsEmpty) return;
+        foreach (var f in m.Functions.Where(f => recursion.Cycle(f.Name) != 0)) {
+            var proved = recursion.Proved(f.Name);
+            Require.That(proved == 0 || f.Depth > 0, "PIR09", $"Call cycle through `@{f.Name}` has no known depth: `{Path(f, g => recursion.Proved(g.Name) == proved && !g.Counted)}`. State `depth N calls M` on each function of the cycle, or `depth N counted calls M` on one of them.");
+            Require.That(f.Effect != Effect.Gpu, "PIR11", $"Call cycle through `@{f.Name}`, which is `gpu` code: `{Path(f, g => recursion.Cycle(g.Name) == recursion.Cycle(f.Name))}`. SPIR-V allows no cycle of calls. Use a bounded loop.");
+        }
+        foreach (var f in m.Functions.Where(f => recursion.Cycle(f.Name) != 0)) {
+            var split = Rewrite.All(f.Body).OfType<Split>().FirstOrDefault(s => recursion.Cycle(s.Body) == recursion.Cycle(f.Name));
+            Require.That(split is null, "PIR09", $"The steps `@{split?.Body}` of a `split` in `@{f.Name}` call that function again. Its open calls would lie on several threads. Keep the loop as it is.");
+        }
+        var together = m.Functions.Where(f => f.Counted && recursion.Cycle(f.Name) != 0).GroupBy(f => recursion.Cycle(f.Name)).Concat(m.Functions.Where(f => recursion.Proved(f.Name) != 0).GroupBy(f => recursion.Proved(f.Name)));
+        if (together.FirstOrDefault(c => c.Any(f => (f.Depth, f.Calls) != (c.First().Depth, c.First().Calls))) is { } cycle) {
+            throw new Refusal("PIR09", $"Functions of one call cycle state different limits: {string.Join(", ", cycle.Select(f => $"`@{f.Name}` depth {f.Depth} calls {f.Calls}"))}. Their calls add up, so state the same on each.");
+        }
+
+        // The shortest way from a function back to itself.
+        string Path(Function from, Func<Function, bool> within) {
+            var (before, waiting) = (new Dictionary<string, string>(StringComparer.Ordinal), new Queue<string>([from.Name]));
+            while (waiting.TryDequeue(out var name)) {
+                foreach (var next in NamesIn(functions[name]).Where(n => functions.TryGetValue(n, out var g) && within(g) && before.TryAdd(n, name))) {
+                    if (next != from.Name) {
+                        waiting.Enqueue(next);
+                        continue;
+                    }
+                    List<string> path = [next];
+                    do path.Add(before[path[^1]]); while (path[^1] != from.Name);
+                    return string.Join(" -> ", Enumerable.Reverse(path).Select(n => "@" + n));
                 }
             }
-            path.RemoveAt(path.Count - 1);
-            state[name] = 2;
-        }
-        foreach (var f in m.Functions) {
-            Visit(f.Name, []);
+            return "@" + from.Name;
         }
     }
 

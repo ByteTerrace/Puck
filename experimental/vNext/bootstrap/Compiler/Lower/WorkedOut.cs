@@ -50,6 +50,9 @@ public sealed class WorkedOut {
 
     /// <summary>Returns a copy of <paramref name="f"/> specialized with the constant arguments in <paramref name="given"/>, or <see langword="null"/> if no call folds.</summary>
     Function? Version(Function f, BigInteger[]?[] given) {
+        if (f.Depth > 0) {
+            return null;  // A recursive call with other constants would need another version at each level.
+        }
         var key = $"{f.Name}({string.Join(", ", given.Select(g => g is null ? "_" : string.Join(' ', g)))})";
         if (versions.TryGetValue(key, out var known)) {
             return known;

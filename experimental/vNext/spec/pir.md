@@ -31,7 +31,7 @@ member as a byte offset followed by `name: type`, without separators.
 
 Write `fn @name`, parenthesized parameters, `->`, parenthesized results,
 then `effect`, optional `stage` (including `local(x, y, z)` for compute),
-optional `push` and optional `takes` (§3.7). Name parameters. Results are positional.
+optional `push`, optional `depth` (§3.10) and optional `takes` (§3.7). Name parameters. Results are positional.
 A number after a parameter's `ptr` says how many bytes lie behind it: `%own: ptr 777`. So does one after the `ptr` that a `load` gives: `load ptr 777, %c + 8`.
 In the function of a `split`, `load ptr 777 buffer 2, %c + 8` also says that what the function writes through it, and through pointers into other numbered buffers, does not overlap.
 Bindings follow types. Enclose the body in braces.
@@ -258,6 +258,23 @@ Only a pass of the compiler ([Split](../bootstrap/Compiler/Lower/Split.cs)) make
 or what it wrote itself, so the ranges give the bits that the loop as written gives, whatever their size and the number of cores. The law
 `cores/ranges` interprets both.
 
+### 3.10 Functions that call themselves
+
+`fn @f(…) -> (…) effect sim depth 200 counted calls 4097 { … }` states the limits of a function on a cycle of calls.
+
+- `depth N counted`: at most N calls of the counted functions of the cycle are open at once. They count while the code runs.
+- `depth N` alone: the front end proved it. At most N calls of these functions of the cycle are open at once, from one call of a
+  counted function to the next.
+- `calls M`: one call from outside leads to at most M calls of functions on the cycle. The [longest time](budget.md#2-the-plans-budget-section) is that of M calls.
+
+Without the calls of counted functions, each function that still lies on a cycle has a depth, and those on one cycle have the same
+(`PIR09`). A `gpu` function lies on none (`PIR11`), and the steps of a `split` do not call the function around them. The back end
+trusts the numbers, and works out the stack from them ([Linker](../bootstrap/Compiler/X64/Linker.cs)). The interpreter counts, and refuses a call past them.
+
+[Lowering](../bootstrap/Compiler/Lower/Lowering.cs) makes two functions of one whose calls are counted. `@f` has the signature of
+the source and begins the counts. `@f'recursive` also takes how many levels are left and the address of how many calls are, and
+the functions of the cycle call that one.
+
 ## 4. Effects and the verifier
 
 Each inferred effect includes all callees’ effects, even across imports.
@@ -275,7 +292,7 @@ The interface records exported functions’ effects.
 Foreign externals require `node`. All code reachable from `gpu` must satisfy the GPU restrictions after inlining.
 
 The verifier checks operand and result types and counts, including
-terminators. It [rejects](../bootstrap/Pir/fixtures/refuse) recursion,
+terminators. It [rejects](../bootstrap/Pir/fixtures/refuse) cycles of calls [without a depth](#310-functions-that-call-themselves),
 calls to entries or inbound functions and duplicate push names.
 Functions and externals share one namespace. Tables, cells and CPU
 functions share another.

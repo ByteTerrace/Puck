@@ -12,6 +12,8 @@ public sealed record PlacedFunction(string Name, int Offset, int Size, byte[]? U
     /// <summary>Imported Puck callees mapped to maximum stack bytes already in use at the call.</summary>
     public IReadOnlyDictionary<External, ulong> Outside { get; init; } = new Dictionary<External, ulong>();
     public IReadOnlyList<(int At, ulong Turns)> Loops { get; init; } = [];
+    /// <summary>The number of the cycle of calls on which the function lies, or 0, and the most calls of that cycle from one call from outside.</summary>
+    public (int Number, ulong Calls) Cycle { get; init; }
     public Hints Hints { get; init; } = Hints.None;
     public IReadOnlyList<(int At, int Statement)> Lines { get; init; } = [];
 }
@@ -203,6 +205,7 @@ public static class Linker {
             var fixups = new List<Fixup>();
             var offsets = new Dictionary<string, int>(StringComparer.Ordinal);
             var stacks = new Dictionary<string, (ulong Own, Dictionary<External, ulong> Outside)>(StringComparer.Ordinal);
+            var recursion = new Recursion(order, name => made[name].Callees, name => functions.TryGetValue(name, out var f) && f.Counted);
             foreach (var name in order) {
                 var code = made[name];
                 while (text.Count % code.Line != 0) {
@@ -210,7 +213,7 @@ public static class Linker {
                 }
                 offsets.Add(name, text.Count);
                 fixups.AddRange(code.Fixups.Select(x => x with { At = x.At + text.Count, Next = x.Next + text.Count }));
-                placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name).Own, code.Epilogues) { Outside = StackOf(name).Outside, Loops = code.Loops, Hints = code.Hints, Lines = code.Lines });
+                placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name).Own, code.Epilogues) { Outside = StackOf(name).Outside, Loops = code.Loops, Cycle = recursion.Cycle(name) is not 0 and var cycle ? (cycle, order.Where(g => recursion.Cycle(g) == cycle).Max(g => functions[g].Calls)) : default, Hints = code.Hints, Lines = code.Lines });
                 text.AddRange(code.Code);
             }
             // Intra-section function relocations are final once placed because sender and target move together.
@@ -246,10 +249,45 @@ public static class Linker {
                 if (stacks.TryGetValue(name, out var known)) {
                     return known;
                 }
+                if (recursion.Cycle(name) is not 0 and var cycle) {
+                    // The deepest calls out of the cycle can come at its full depth.
+                    var (open, below, beyond) = (Open(name), 0UL, new Dictionary<External, ulong>());
+                    foreach (var member in order.Where(n => recursion.Cycle(n) == cycle)) {
+                        var (own, theirs) = Under(member, open, callee => recursion.Cycle(callee) != cycle);
+                        below = Math.Max(below, own);
+                        foreach (var (e, before) in theirs) beyond[e] = Math.Max(beyond.GetValueOrDefault(e), before);
+                    }
+                    return stacks[name] = (open + below, beyond);
+                }
+                var frame = (ulong)made[name].FrameBytes;
+                var (deepest, outside) = Under(name, frame, _ => true);
+                return stacks[name] = (frame + deepest, outside);
+            }
+
+            // The most bytes of the calls that are open at once on the cycle of a function, from a call of it on.
+            ulong Open(string name) {
+                var ways = new Dictionary<string, ulong>(StringComparer.Ordinal);
+                IEnumerable<string> Inside(string f) => made[f].Callees.Where(g => recursion.Cycle(g) == recursion.Cycle(name));
+                // The most bytes until the next call of a counted function. Without those, a cycle has a proved depth.
+                ulong Way(string f) {
+                    if (ways.TryGetValue(f, out var way)) return way;
+                    var part = recursion.Proved(f);
+                    string[] members = part == 0 ? [f] : [.. order.Where(g => recursion.Proved(g) == part)];
+                    way = members.Max(g => (ulong)made[g].FrameBytes) * (part == 0 ? 1 : functions[f].Depth)
+                        + members.SelectMany(Inside).Where(g => !functions[g].Counted && (part == 0 || recursion.Proved(g) != part)).Select(Way).Append(0UL).Max();
+                    foreach (var g in members) ways[g] = way;
+                    return way;
+                }
+                var counted = order.Where(g => recursion.Cycle(g) == recursion.Cycle(name) && functions[g].Counted).ToList();
+                return Way(name) + (counted.Count == 0 ? 0 : counted.Max(Way) * (functions[counted[0]].Depth - (functions[name].Counted ? 1UL : 0)));
+            }
+
+            // The most bytes that calls of a function take, and for each import what is in use when it is called. `frame` is in use before.
+            (ulong Deepest, Dictionary<External, ulong> Outside) Under(string name, ulong frame, Func<string, bool> counts) {
                 var code = made[name];
-                var (frame, deepest, outside) = ((ulong)code.FrameBytes, 0UL, new Dictionary<External, ulong>());
+                var (deepest, outside) = (0UL, new Dictionary<External, ulong>());
                 var split = code.Fixups.Select(x => Selector.SplitBody(x.Target)).OfType<string>().Select(b => (b, SplitStack));
-                foreach (var (callee, above) in code.Callees.Where(made.ContainsKey).Select(c => (c, 0UL)).Concat(split)) {
+                foreach (var (callee, above) in code.Callees.Where(c => made.ContainsKey(c) && counts(c)).Select(c => (c, 0UL)).Concat(split)) {
                     var (own, theirs) = StackOf(callee);
                     deepest = Math.Max(deepest, above + own);
                     foreach (var (e, before) in theirs) {
@@ -265,7 +303,7 @@ public static class Linker {
                         }
                     }
                 }
-                return stacks[name] = (frame + deepest, outside);
+                return (deepest, outside);
             }
         }
     }
