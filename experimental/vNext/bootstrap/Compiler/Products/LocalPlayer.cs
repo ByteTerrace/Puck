@@ -131,8 +131,12 @@ public static partial class LocalPlayer {
         Require.That(saved.Values.All(s => (s?.Tick ?? 0) <= ulong.MaxValue - ticks), "NOD17", "Requested tick count would overflow `u64`; pass a smaller `--ticks` value");
         var objects = Path.Combine(root, "objects");
         var session = new Session(shelf) { Cuts = true };
+        var runs = new Runs();
         foreach (var (family, last) in saved) {
-            if (last != null) session.Accept(Files.LoadPlan(objects, family, last.Plan.ToString()));
+            if (last == null) continue;
+            var before = Files.LoadPlan(objects, family, last.Plan.ToString());
+            session.Accept(before);
+            runs.Know(before);
         }
         // Compile the node and launcher concurrently with the worlds. Element 0 holds the encoded node plan ahead of its artifact bytes.
         var nodeSources = NodeSources(home, headless);
@@ -161,26 +165,31 @@ public static partial class LocalPlayer {
         });
         using var stop = new CancellationTokenSource();
         using var process = new Process {
-            StartInfo = new ProcessStartInfo(launcher, ["run", root, "--follow", .. ticks == 0 ? Array.Empty<string>() : ["--ticks", $"{ticks}"]]) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = !headless && !frames },
+            StartInfo = new ProcessStartInfo(launcher, ["run", root, "--follow", .. ticks == 0 ? Array.Empty<string>() : ["--ticks", $"{ticks}"]]) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true },
             EnableRaisingEvents = true
         };
         process.Exited += (_, _) => stop.Cancel();
         // Ctrl+C reaches the launcher too, which saves the worlds and ends. Wait for that.
         Console.CancelKeyPress += (_, e) => e.Cancel = true;
-        // When filtering launcher output, forward all lines except healthy frame reports.
-        process.OutputDataReceived += (_, e) => { if (e.Data is { } line && !Smooth(line)) Console.WriteLine(line); };
+        // Forward all lines except healthy frame reports.
+        process.OutputDataReceived += (_, e) => {
+            if (e.Data is not { } line) return;
+            runs.Hear(line);
+            if (frames || !Smooth(line)) Console.WriteLine(line);
+        };
+        runs.Give(worlds);
         if (!process.Start()) throw new IOException("Failed to start the launcher executable");
         Console.WriteLine($"dice {rolled}, store {root} (same seed with --fresh --dice {rolled}, replacing the local save)");
-        if (process.StartInfo.RedirectStandardOutput) process.BeginOutputReadLine();
+        process.BeginOutputReadLine();
         shelf.Write();
         var latest = initial;
         if (ticks == 0) {
-            foreach (var w in worlds) session.Accept(w);
-            new Serve(paths, root, Console.WriteLine, shelf, session, c => {
+            new Serve(paths, root, Console.WriteLine, shelf, session, runs, c => {
                 if (!c.Worlds.Select(w => w.World).Order(StringComparer.Ordinal).SequenceEqual(families)) {
                     Console.Error.WriteLine($"Edit not published: keep {(families.Length == 1 ? "exactly one world named" : "exactly the worlds")} `{string.Join("` and `", families)}` while playing.");
                     return false;
                 }
+                runs.Give(c.Worlds);
                 Edit(root, latest = c);
                 return true;
             }).Run(stop.Token, snapshot);

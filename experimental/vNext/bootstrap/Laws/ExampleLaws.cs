@@ -162,9 +162,21 @@ public static class ExampleLaws {
             var said = Tried(text, plant);
             Assert.True(said.Contains(says, StringComparison.Ordinal), $"trials say `{said}` and not `{says}` of\n{text}");
         }
+        // Views of structs, and enums with what their variants hold.
+        const string Balls = "module T\nstruct Ball { at: fixed64x3 size: fixed64 in 0..=4 }\nenum Shape { point ball(Ball) line(u8) }\n"
+            + "fn size(of: Shape) -> fixed64 { match of { point { return 0 } ball(b) { return b.size } line(n) { return fixed64(n) } } }\nevery(of: Shape) { size(of = of) < 200 }\n"
+            + "fn full(of: [Ball]) -> bool { return length(of) >= 3 and of[2].size > 3 }\nevery(of: [Ball]) { not full(of = of) }\n";
+        foreach (var says in new[] { "`of = Shape.line(200)`", "`of = [Ball(at = (0, 0, 0), size = 0), Ball(at = (0, 0, 0), size = 0), Ball(at = (0, 0, 0), size = 3.00002)]`" }) {
+            Assert.True(Tried(Balls).Contains(says, StringComparison.Ordinal), $"trials say `{Tried(Balls)}` and not `{says}`");
+        }
+        // A function that gives nothing and writes: the mistake shows in what it left.
+        var up = new Source("T.puck", "module T\nfn up(of: &[u32]) { for i in 0..length(of) bound 100 { of[i] = wrap(of[i] + 1) } }\nexample {\n  let one = stack([u32; 1])\n  up(of = one)\n  one[0] > 0\n}\n");
+        var told = new List<string>();
+        Planting.Say([up], up, null, false, told.Add);
+        Assert.True(told.Any(t => t.Contains("`up(of = [0])` leaves `of[0]` = `1`, and with the mistake `2`", StringComparison.Ordinal)), $"mistakes in what is written are told as\n{string.Join('\n', told)}");
         // The comparison turned gives the greater number, which no block notices. `<=` for `<` gives the same answers, and is not told.
         var least = new Source("T.puck", "module T\nfn least(a: u32 in 0..=9, b: u32 in 0..=9) -> u32 { return if a < b then a else b }\nevery(a: u32 in 0..=9, b: u32 in 0..=9) { least(a = a, b = b) <= 9 }\n");
-        var told = new List<string>();
+        told.Clear();
         Planting.Say([least], least, null, false, told.Add);
         Assert.True(told is [var one, var sum] && one.Contains("nobody notices `>=` for `<` in `least`", StringComparison.Ordinal) && one.Contains("`least(a = 0, b = 1)` is `0`, and with the mistake `1`", StringComparison.Ordinal) && sum.Contains(": 0 noticed, 1 not, 1 shows no difference", StringComparison.Ordinal),
             $"planted mistakes are told as\n{string.Join('\n', told)}");

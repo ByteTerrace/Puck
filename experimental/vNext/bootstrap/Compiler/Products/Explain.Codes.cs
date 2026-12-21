@@ -1930,7 +1930,7 @@ public static partial class Explain {
             fn near(n: u32 in 0..10) -> u32 { return n + 1 }
             example { near(n = 1) == 2 }
             """),
-        new("X003", "`every` draws numbers, vectors, booleans, enums, structs of them and read-only views of numbers; build other values inside it.",
+        new("X003", "`every` draws numbers, vectors, booleans, enums, structs of them and read-only views of all these; build other values inside it.",
             """
             raw module Far
             fn same(p: ptr) -> ptr { return p }

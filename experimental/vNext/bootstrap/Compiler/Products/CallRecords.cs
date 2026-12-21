@@ -587,7 +587,7 @@ public static class CallRecords {
         var arena = Arena.Genesis(plan, d => world.Layouts[d]);
         // A module that only begins, such as one that draws a map, runs too.
         var code = plan.Blocks.Where(b => b.Code != Block.None)
-            .Select(b => (Block: b, Made: modules.Values.First(m => m.Image == plan.Code[(int)b.Code].Images[0].Image)))
+            .Select(b => (Block: b, Made: world.Made.GetValueOrDefault(b.Key) ?? modules.Values.First(m => m.Image == plan.Code[(int)b.Code].Images[0].Image)))
             .Where(c => c.Block.Tick != Block.None || c.Made.Begin != Block.None).ToList();
         var envs = (arena.Length + 7) / 8 * 8;
         var memory = new byte[envs + code.Sum(c => 40 + 8 * c.Block.Inputs.Count)];
@@ -647,6 +647,12 @@ public static class CallRecords {
             foreach (var s in steps.Where(s => s.Ticks)) {
                 s.Run.Steps = 1_000_000_000;
                 s.Run.Call("tick", [[s.Self], [s.Env]]);
+            }
+            // The node numbers a new question after the tick that asked it (spec/input.md §5). No other world answers here.
+            foreach (var a in plan.Asks) {
+                var record = memory.AsSpan((int)(a.Offset + Ask.RecordAt));
+                if (record[(int)Ask.WaitsAt] != 0 && record[(int)Ask.AskedAt..(int)Ask.AnsweredAt].SequenceEqual(record[(int)Ask.AnsweredAt..(int)Ask.WaitsAt]))
+                    BinaryPrimitives.WriteUInt64LittleEndian(record[(int)Ask.AskedAt..], t);
             }
         }
         return (tally.Part(ByInterpreter, ticks, written), memory[..arena.Length]);

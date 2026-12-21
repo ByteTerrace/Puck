@@ -203,7 +203,7 @@ public sealed partial class Checker {
 
     /// <summary>Tests presence and extracts the value. An absent view uses <c>u64</c> maximum as its length instead of a separate flag.</summary>
     (Expr There, Expr Value) Answer(Read name, Ty.Maybe maybe) {
-        if (maybe.Of is not Ty.View of) {
+        if (maybe.Of is not Ty.View { Count: null } of) {
             return (Part(name, Ty.Bool, maybe.Of.Leaves.Count(), 1, -1), Part(name, maybe.Of, 0, maybe.Of.Leaves.Count(), -1));
         }
         var length = new Read(new Place(name.Place.Root, 1, 1, -1, Ty.U64));
@@ -687,7 +687,7 @@ public sealed partial class Checker {
 
     /// <summary>Checks zeroed storage local to the function for <c>stack([T; N])</c> and <c>stack(Struct)</c>. Returns null for untyped byte buffers.</summary>
     Expr? Buffered(Syntax s, Syntax first) {
-        var named = first.Kind is SyntaxKind.Name or SyntaxKind.Select ? TypeNamed(first) as Ty.Record ?? AsksFor(first) : null;
+        var named = first.Kind is SyntaxKind.Name or SyntaxKind.Select ? TypeNamed(first) as Ty.Record ?? AsksFor(first) as Ty.Record : null;
         if (named is null && first.Kind is not (SyntaxKind.ViewType or SyntaxKind.ArrayType)) {
             return null;
         }
