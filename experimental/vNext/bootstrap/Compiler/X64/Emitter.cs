@@ -655,7 +655,8 @@ public sealed partial class Emitter {
     public static Demand Demands(Operation o) {
         var d = Declared(o);
         return Asked.Value?.Invoke(o) is { } more && more != Demand.None
-            ? new(d.Read | more.Read, d.Written | more.Written, d.Clobbered | more.Clobbered, d.Temps + more.Temps, d.VectorTemps + more.VectorTemps, d.Late ?? more.Late,
+            ? new(d.Read | more.Read, d.Written | more.Written, d.Clobbered | more.Clobbered, d.Temps + more.Temps, d.VectorTemps + more.VectorTemps,
+                d.Late is null ? more.Late : more.Late is null ? d.Late : [.. Enumerable.Range(0, Math.Max(d.Late.Length, more.Late.Length)).Select(k => d.Late.ElementAtOrDefault(k) | more.Late.ElementAtOrDefault(k))],
                 d.Inputs | more.Inputs, d.Outputs | more.Outputs)
             : d;
     }
@@ -698,11 +699,123 @@ public sealed partial class Emitter {
 
     static Demand Declared(Operation o) {
         var d = Formed(o);
-        // Copies, calls, returns and parameters stage through what the allocator left free (Allocator.Result.Free); the rest still use Scratch.
-        return o.Code is Code.Label or Code.Jump or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call ? d : d with { Clobbered = d.Clobbered | Scratch };
+        // Copies, calls, returns and parameters stage through what the allocator left free (Allocator.Result.Free), the forms below through
+        // their temps (Fresh); the rest still use Scratch.
+        return o.Code is Code.Label or Code.Jump or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call || Plain(o) || Compares(o) ? d : d with { Clobbered = d.Clobbered | Scratch };
+    }
+
+    /// <summary>Integer comparisons and branches on them that <see cref="Compared"/> emits with temps (<see cref="Comparison"/>).</summary>
+    static bool Compares(Operation o) => o.Code is Code.Compare or Code.JumpUnless && o.Kind != Kind.Float32 && !Selector.Wide(o.Compares);
+
+    /// <summary>
+    /// What <see cref="Compared"/> takes: the values an instruction with no memory form for them reads in registers, a temp for each
+    /// operand that is no value where only a register will do, and for <see cref="Code.Compare"/> its result in a register apart from every
+    /// input, since the form zeroes it before comparing.
+    /// </summary>
+    static Demand Comparison(Operation o) {
+        var (x, y, size) = (o.Uses[0], o.Uses[1], o.Compares.Size);
+        var (i, j) = (0, 1);
+        var inputs = Addressed(o);
+        var temps = AddressTemps(o);
+        void Take(Operand u, int k) {
+            if (u.IsRegister) inputs |= 1UL << k; else temps++;
+        }
+        // A vector tested against zero (ptest) is a register input as any other.
+        if (o.Tests) {
+            if (y.IsMemory) {
+                (x, y, i, j) = (y, x, j, i);
+            }
+            if (x.IsMemory) {
+                if (!(y.IsConstant && (size < 8 || Small(y.Constant)))) Take(y, j);
+            } else if (y.IsConstant && (y.Constant <= uint.MaxValue || Small(y.Constant))) {
+                Take(x, i);
+            } else {
+                Take(x, i);
+                Take(y, j);
+            }
+        } else if (x.IsMemory) {
+            if (!(y.IsConstant && (size < 8 || Small(y.Constant)))) Take(y, j);
+        } else {
+            Take(x, i);
+            // With: a constant wider than 32 bits or an address goes through a register of its own.
+            if (y.IsConstant ? size == 8 && !Small(y.Constant) : !y.IsRegister && !y.IsMemory) temps++;
+        }
+        var late = o.Code == Code.Compare ? (1UL << o.Uses.Length) - 1 | Addressed(o) : 0;
+        return new(Temps: temps, Late: late != 0 ? [late] : null, Inputs: inputs, Outputs: o.Code == Code.Compare ? 1UL : 0);
+    }
+
+    /// <summary>Integer arithmetic that <see cref="IntegerArith"/> emits with temps and registers the allocator gives (<see cref="Arithmetic"/>).</summary>
+    static bool Plain(Operation o) => o.Code == Code.Arith && !Selector.Wide(o.Kind) && o.Kind != Kind.Float32
+        && (!o.Kind.IsFixed || o.Arith is Arith.Min or Arith.Max || o.Arith is Arith.Add or Arith.Sub && (o.Mode == Mode.Wrap || o.Fits == Operation.FixedFit.Result))
+        && !(o.Mode == Mode.Sat && o.Arith is Arith.Add or Arith.Sub or Arith.Mul) && o.Arith != Arith.Div && !(o.Arith is Arith.Rotl or Arith.Rotr && !o.Uses[1].IsConstant);
+
+    /// <summary>The registers each memory operand's address takes: its base and index, where they are values.</summary>
+    static ulong Addressed(Operation o) {
+        var bits = 0UL;
+        foreach (var u in o.Uses.Where(u => u.IsMemory)) {
+            if (o.Uses[u.From].IsRegister) bits |= 1UL << u.From;
+            if (u.Index is { } i && o.Uses[i].IsRegister) bits |= 1UL << i;
+        }
+        return bits;
+    }
+
+    /// <summary>Temps the addresses of <paramref name="o"/>'s memory operands take (<see cref="At"/>): a base or index that is no value.</summary>
+    static int AddressTemps(Operation o) => o.Uses.Where(u => u.IsMemory).Sum(u => (o.Uses[u.From] is var b && !b.IsRegister && !(b.IsBuffer || b.IsSymbol && u.Index is null) ? 1 : 0)
+        + (u.Index is { } i && !o.Uses[i].IsRegister ? 1 : 0));
+
+    /// <summary>
+    /// What <see cref="IntegerArith"/> takes for a <see cref="Plain"/> operation: its result in a register, the values an address or an
+    /// instruction with no memory form reads in registers, a temp for each operand that is no value where only a register will do, and
+    /// the second operand apart from the result where the form writes the result before reading it.
+    /// </summary>
+    static Demand Arithmetic(Operation o) {
+        var (x, y) = (o.Uses[0], o.Uses[1]);
+        var inputs = Addressed(o);
+        var temps = AddressTemps(o);
+        // An operand that is no value and that an instruction cannot take as it is: a constant wider than 32 bits, or an address.
+        static bool Wide(Operand u) => u.IsConstant ? !Small(u.Constant) : !u.IsRegister && !u.IsMemory;
+        // An operand that is no value, where only a register will do.
+        static bool Loaded(Operand u) => !u.IsRegister;
+        ulong Late() => 2UL | (y.IsMemory ? 1UL << y.From | (y.Index is { } i ? 1UL << i : 0) : 0);
+        ulong late = 0;
+        switch (o.Arith) {
+            case Arith.Shl or Arith.Shr when !y.IsConstant:
+                inputs |= (x.IsRegister ? 1UL : 0) | (y.IsRegister ? 2UL : 0);
+                temps += (Loaded(x) ? 1 : 0) + (Loaded(y) ? 1 : 0);
+                break;
+            case Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr:
+                break;
+            case Arith.And when o.Number == 1:
+                inputs |= (x.IsRegister ? 1UL : 0) | (y.IsRegister ? 2UL : 0);
+                temps += (Loaded(x) ? 1 : 0) + (y.IsConstant ? 1 : 0);
+                break;
+            case Arith.Min or Arith.Max:
+                inputs |= y.IsRegister ? 2UL : 0;
+                temps += Loaded(y) ? 1 : 0;
+                late = Late();
+                break;
+            case Arith.Add when o.Number > 0:
+                temps += Wide(y) ? 1 : 0;
+                late = Late();
+                break;
+            default:
+                // A multiply with both operands constant reaches imul with the second in a register.
+                temps += Wide(x) || Wide(y) || o.Arith == Arith.Mul && x.IsConstant && y.IsConstant ? 1 : 0;
+                if (!Commutes(o.Arith) && !(o.Arith == Arith.Sub && x is { IsConstant: true, Constant: 0 } && y.IsRegister) || Commutes(o.Arith) && x.IsMemory) {
+                    late = Late();
+                }
+                break;
+        }
+        return new(Temps: temps, Late: late != 0 ? [late] : null, Inputs: inputs, Outputs: 1);
     }
 
     static Demand Formed(Operation o) {
+        if (Plain(o)) {
+            return Arithmetic(o);
+        }
+        if (Compares(o)) {
+            return Comparison(o);
+        }
         var rdx = TakesRdx(o) ? Demand.Bit(Gpr.Rdx) : 0;
         return o.Code switch {
             // cpuid writes eax, ebx, ecx and edx; rbx is callee-saved, so the function saves it.
@@ -787,13 +900,52 @@ public sealed partial class Emitter {
         if (Held(o)) {
             return (Gpr)HomeOf(o).Number;
         }
+        scratch = Fresh(scratch);
         Into(scratch, o);
         return scratch;
     }
 
+    /// <summary><paramref name="o"/>'s register, or <paramref name="o"/> loaded into <paramref name="d"/>: a register the operation holds already,
+    /// never a scratch register asked for (<see cref="Read(Operand, Gpr)"/>).</summary>
+    Gpr Through(Operand o, Gpr d) {
+        if (Held(o)) {
+            return (Gpr)HomeOf(o).Number;
+        }
+        Into(d, o);
+        return d;
+    }
+
+    /// <summary>
+    /// The register a form gets when it asks for scratch register <paramref name="r"/>: <paramref name="r"/> itself while its operation still
+    /// declares <see cref="Scratch"/>, else the next of the temps it declared, the same one each time it asks for the same register.
+    /// Asking for more than it declared throws, so a form that declares too few fails its laws instead of writing a register that holds a value.
+    /// Only a register a form names as scratch goes through here: one a value lives in goes through <see cref="Through"/>.
+    /// </summary>
+    Gpr Fresh(Gpr r) => r is Rax or R10 or R11 ? (Gpr)Fresh((int)r, false) : r;
+    Xmm Fresh(Xmm x) => x is Xmm.X14 or Xmm.X15 ? (Xmm)Fresh((int)x, true) : x;
+    int Fresh(int r, bool vector) {
+        var o = f.Operations[doing];
+        var d = Demands(o);
+        if ((d.Clobbered >> (vector ? Demand.Vectors : 0) + r & 1) != 0) {
+            return r;
+        }
+        var asked = freshened.TryGetValue(doing, out var list) ? list : freshened[doing] = [];
+        var k = asked.IndexOf((r, vector));
+        if (k < 0) {
+            k = asked.Count(x => x.Vector == vector);
+            if (k >= (vector ? d.VectorTemps : d.Temps)) {
+                throw new InvalidOperationException($"{f.Name} op {doing} ({o.Code} {o.Kind} {o.Arith}): its form takes {(vector ? "xmm" : "")}{(vector ? r.ToString() : ((Gpr)r).ToString())} and declares {(vector ? d.VectorTemps : d.Temps)} temps, taken already by {string.Join(", ", asked.Select(x => x.Vector ? $"xmm{x.Register}" : ((Gpr)x.Register).ToString()))}; uses {string.Join(", ", o.Uses)}");
+            }
+            asked.Add((r, vector));
+        }
+        return vector ? (int)VectorTemp(k) : (int)Temp(k);
+    }
+    /// <summary>Which scratch registers each operation asked <see cref="Fresh(int, bool)"/> for, in order.</summary>
+    readonly Dictionary<int, List<(int Register, bool Vector)>> freshened = [];
+
     /// <summary>Returns the physical destination register for <paramref name="define"/>, or <paramref name="scratch"/> if spilled.</summary>
-    Gpr Target(int define, Gpr scratch) => Home(define).InRegister ? (Gpr)Home(define).Number : scratch;
-    Xmm Target(int define, Xmm scratch) => Home(define).InRegister ? (Xmm)Home(define).Number : scratch;
+    Gpr Target(int define, Gpr scratch) => Home(define).InRegister ? (Gpr)Home(define).Number : Fresh(scratch);
+    Xmm Target(int define, Xmm scratch) => Home(define).InRegister ? (Xmm)Home(define).Number : Fresh(scratch);
     void Write(int define, Gpr from) => ParallelMove.Emit(a, [(SpotOf(define), Spot.Of(from))]);
     void Write(int define, Xmm from) => ParallelMove.Emit(a, [(SpotOf(define), Spot.Of(from))]);
 
@@ -802,6 +954,7 @@ public sealed partial class Emitter {
         if (o.IsConstant && (!wide || Small(o.Constant))) {
             a.Arith(op, d, (int)(long)o.Constant, wide);
         } else if (o.IsConstant) {
+            scratch = Fresh(scratch);
             a.Move(scratch, o.Constant);
             a.Arith(op, d, scratch);
         } else if (o.IsMemory) {
@@ -817,6 +970,7 @@ public sealed partial class Emitter {
         if (Held(o)) {
             return (Xmm)HomeOf(o).Number;
         }
+        scratch = Fresh(scratch);
         Into(scratch, o);
         return scratch;
     }
@@ -925,8 +1079,12 @@ public sealed partial class Emitter {
                     break;
                 }
                 var d = Target(o.Defines[0], Rax);
-                // Zeroing `d` first avoids a post-set byte extension; fall back through `rax` when `d` aliases an input.
-                if (d != Rax && !o.Uses.Any(u => In(u, d))) {
+                // Zeroing `d` first avoids a post-set byte extension; fall back through `rax` when `d` aliases an input. Comparison keeps
+                // `d` apart from every input.
+                if (Compares(o)) {
+                    a.Zero(d);
+                    a.SetByte(Compared(o), d);
+                } else if (d != Rax && !o.Uses.Any(u => In(u, d))) {
                     a.Zero(d);
                     a.SetByte(Compared(o), d);
                 } else if (d != Rax && o.Uses is [var x, var y] && !o.Tests && Held(x) && !f.IsFloat[x.Register] && (Held(y) || y.IsConstant && Small(y.Constant))) {
@@ -1159,13 +1317,13 @@ public sealed partial class Emitter {
                 a.Negate(d);
                 (o, x, y) = (o.With([y, x], arith: Arith.Add), y, x);
             } else {
-                d = Rax;  // the move out of it costs no time
+                d = Fresh(Rax);  // the move out of it costs no time
             }
         }
         if (o.Arith is Arith.Min or Arith.Max) {
             var lower = Selector.Signed(k) ? y is { IsConstant: true, Constant: 0 } ? Cc.Sign : Cc.Less : Cc.Below;
             if (lower == Cc.Sign) {
-                var of = Read(x, d);
+                var of = Through(x, d);
                 a.SignOf(of);
                 a.Move(d, of);  // it and the next leave the flags alone
             } else {
@@ -1206,7 +1364,7 @@ public sealed partial class Emitter {
         if (o.Arith == Arith.And) {
             switch (c) {
                 case byte.MaxValue or ushort.MaxValue or uint.MaxValue:
-                    a.Extend(d, Read(x, Rax), c == byte.MaxValue ? 1 : c == ushort.MaxValue ? 2 : 4, false);
+                    a.Extend(d, Source(), c == byte.MaxValue ? 1 : c == ushort.MaxValue ? 2 : 4, false);
                     return true;
                 case < uint.MaxValue:
                     Into(d, x);
@@ -1221,7 +1379,7 @@ public sealed partial class Emitter {
         if (!sum && !Small(c)) {
             return false;
         }
-        var from = Read(x, Rax);
+        var from = Source();
         if (sum) {
             a.Address(d, new Mem(from, 0, from, (byte)((c >> twos) - 1)), wide);
             if (twos > 0) {
@@ -1234,6 +1392,15 @@ public sealed partial class Emitter {
             Normalize(d, o.Kind);
         }
         return true;
+
+        // x in its register, or loaded into d, which the instruction reads before it writes.
+        Gpr Source() {
+            if (Held(x)) {
+                return (Gpr)HomeOf(x).Number;
+            }
+            Into(d, x);
+            return d;
+        }
     }
 
     /// <summary>Emits a rotate by immediate (<c>rorx</c>) or by variable count via <c>cl</c>, which <see cref="Demands"/> holds.</summary>
@@ -1242,7 +1409,9 @@ public sealed partial class Emitter {
         if (n.IsConstant) {
             var (d, width) = (Target(o.Defines[0], Rax), 8 * size);
             var by = (int)(n.Constant % (ulong)width);
-            a.RotateRight(d, Read(x, Rax), right ? by : (width - by) % width, size);
+            var from = Held(x) ? (Gpr)HomeOf(x).Number : d;
+            if (from == d) Into(d, x);
+            a.RotateRight(d, from, right ? by : (width - by) % width, size);
             Write(o.Defines[0], d);
             return;
         }
@@ -1984,7 +2153,7 @@ public sealed partial class Emitter {
                 break;
             case ConvertOp.Wrap:
                 if (to.Size < 8) {
-                    a.Extend(d, Read(x, d), to.Size, Selector.Signed(to));
+                    a.Extend(d, Through(x, d), to.Size, Selector.Signed(to));
                 } else {
                     Into(d, x);
                 }
