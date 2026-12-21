@@ -176,7 +176,7 @@ example {
 }
 
 /// Returns the 0-based `rank`-th prime (`0` -> `2`, `1` -> `3`, ..., `1023` -> `8161`).
-export fn nth(rank: u32 in 0..1024) -> u32 {
+export fn nth(rank: u32 in 0..1024) -> u32 in 2..8192 {
   if rank == 0 { return 2 }
   var left = rank
   for i in 1..4096 {
@@ -186,12 +186,34 @@ export fn nth(rank: u32 in 0..1024) -> u32 {
       if left == 0 { return n }
     }
   }
-  return 0
+  return 8161
 }
 
 example {
   nth(rank = 0) == 2 and nth(rank = 1) == 3 and nth(rank = 63) == 311
   nth(rank = 1023) == 8161
+}
+
+/// Returns the first 64 bits after the point of the square root, or of the cube root, of `nth(rank)`. The SHA-2 hash
+/// functions take their constants from these numbers.
+export fn root_fraction(rank: u32 in 0..1024, cube: bool) -> u64 {
+  let prime = nth(rank = rank)
+  let steps: u128 = 1 << 64
+  // The root in steps of 2^-64, found from its highest bit down. No root of a prime is a whole number of these steps.
+  var root: u128 in 0..1 << 71 = 0
+  for i in 0..71 {
+    let next = root | (1 << u128(70 - i))
+    let fits = if cube then next * next * next < prime * steps * steps * steps else next * next < prime * steps * steps
+    if fits { root = next }
+  }
+  return wrap(root)
+}
+
+// The first and last constant of SHA-512, and the first starting word of SHA-384 (FIPS 180-4, 4.2.3 and 5.3.4).
+example {
+  root_fraction(rank = 0, cube = true) == 0x428A2F98D728AE22
+  root_fraction(rank = 79, cube = true) == 0x6C44198C4A475817
+  root_fraction(rank = 8, cube = false) == 0xCBBB9D5DC1059ED8
 }
 
 // ---- factorization
