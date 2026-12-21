@@ -1,0 +1,69 @@
+# widths: six a cycle (Zen 2 dispatches five); four adds and two loads that nothing waits for, a group
+4 add, 2 load, a group (flood)                 model    1.0   here   1.008     1.005 to   1.012   quiet 20 of 20
+4 shl, a group (flood): ALU1 and ALU2 alone    model    2.0   here   2.007     2.005 to   2.009   quiet 20 of 20
+4 cmovbe, a group (flood): ALU0 and ALU3 alone model    2.0   here   2.006     1.997 to   2.012   quiet 20 of 20
+# rows that Zen 4 has apart from Zen 2 (uops.info), in chains through rax
+add rax,r8 (the clock itself)                  model      1   here   1.001     1.000 to   1.001   quiet 20 of 20
+lea rax,[rax+r8*8]                             model      1   here   1.000     1.000 to   1.000   quiet 20 of 20
+lea rax,[rax+r8*8+8]                           model      2   here   2.001     2.000 to   2.001   quiet 20 of 20
+lea rax,[rax+r8+8]                             model      2   here   2.000     2.000 to   2.000   quiet 20 of 20
+cmovbe rax,r8 (not taken)                      model      1   here   1.000     0.999 to   1.000   quiet 20 of 20
+tzcnt rax,rax                                  model      1   here   1.000     1.000 to   1.000   quiet 20 of 20
+shld rax,r8,3                                  model      2   here   2.000     2.000 to   2.000   quiet 20 of 20
+movq xmm0,rax ; movq rax,xmm0                  model      8   here   7.001     7.001 to   7.001   quiet 20 of 20
+movq xmm0,rax ; ptest xmm0,xmm0 ; cmovz rax,r8 model     11   here  10.000    10.000 to  10.000   quiet 20 of 20
+pinsrq xmm0,rax,1 ; pextrq rax,xmm0,1          model      9   here   8.000     7.999 to   8.001   quiet 20 of 21
+pshufb xmm0,xmm1                               model      2   here   2.000     2.000 to   2.000   quiet 20 of 20
+palignr xmm0,xmm0,1                            model      2   here   2.000     2.000 to   2.000   quiet 20 of 20
+minsd xmm0,xmm1                                model      2   here   2.000     2.000 to   2.000   quiet 20 of 20
+vpermq ymm0,ymm0,0x1b                          model      4   here   4.000     4.000 to   4.001   quiet 20 of 20
+sha256msg1 xmm0,xmm1                           model      3   here   3.000     3.000 to   3.000   quiet 20 of 20
+sha256msg2 xmm0,xmm1                           model      5   here   4.129     4.126 to   4.132   quiet 20 of 20
+sqrtsd xmm0,xmm0                               model     21   here  21.000    21.000 to  21.000   quiet 20 of 22
+divsd xmm0,xmm1                                model     13   here  13.000    13.000 to  13.000   quiet 20 of 20
+sqrtss xmm0,xmm0                               model     15   here  15.000    15.000 to  15.000   quiet 20 of 20
+divss xmm0,xmm1                                model     11   here  11.000    10.999 to  11.000   quiet 20 of 20
+# loads and stores: L1 (4, 5 through a scaled index, 8 a vector); a store and its load 8 (9 for vectors); the same address mirrored at once
+mov rax,[rax] (the cell holds its own address) model      4   here   3.969     3.966 to   3.973   quiet 20 of 20
+mov rax,[r8+rax*8]                             model      5   here   5.000     4.999 to   5.005   quiet 20 of 20
+movdqu xmm0,[r8+rax] ; movq rax,xmm0           model     12   here   9.001     9.000 to   9.001   quiet 20 of 20
+mov [r8],rax ; mov rax,[r8] (mirrored)         model      0   here   0.887     0.881 to   0.894   quiet 20 of 20
+mov [r8],rax ; mov rax,[r9] (forwarded)        model      8   here   8.795     8.778 to   8.815   quiet 20 of 20
+movq xmm0,rax ; movdqu [r8],xmm0 ; movdqu xmm1,[r9] ; movq rax,xmm1 model     17   here  16.001    16.000 to  16.002   quiet 20 of 21
+mov [r8],eax ; mov rax,[r9] (part of the load) model     24   here  19.010    19.006 to  19.014   quiet 20 of 22
+# a whole product (mulx, mul) beside k adds that nothing waits for, each add a register of its own; imul, the low half only, beside them. Cycles a group
+mulx + 0 adds (flood)                          model      1   here   1.002     1.000 to   1.003   quiet 20 of 20
+mul r8 + 0 adds (flood)                        model      1   here   0.991     0.989 to   0.998   quiet 20 of 20
+imul r9,r8 + 0 adds (flood)                    model      1   here   0.984     0.982 to   0.985   quiet 20 of 20
+mulx + 1 adds (flood)                          model      1   here   1.719     1.717 to   1.721   quiet 20 of 20
+mul r8 + 1 adds (flood)                        model      1   here   1.556     1.550 to   1.561   quiet 20 of 20
+imul r9,r8 + 1 adds (flood)                    model      1   here   0.979     0.973 to   0.986   quiet 20 of 20
+mulx + 3 adds (flood)                          model      1   here   2.000     1.998 to   2.002   quiet 20 of 21
+mul r8 + 3 adds (flood)                        model      1   here   2.000     1.999 to   2.002   quiet 20 of 21
+imul r9,r8 + 3 adds (flood)                    model      1   here   1.007     1.002 to   1.011   quiet 20 of 20
+# the divider: 9 cycles, and one more each 8 bits of quotient (Zen 2: 12, and one each 2); two cycles of and and or taken off. Every chain enters through rax: an xor of eax would let one case start before the last ends
+div r64, quotient of 1 bits                    model      9   here   9.000     8.999 to   9.001   quiet 20 of 20
+div r64, quotient of 8 bits                    model      9   here   9.000     9.000 to   9.001   quiet 20 of 20
+div r64, quotient of 16 bits                   model     10   here  10.000     9.999 to  10.001   quiet 20 of 20
+div r64, quotient of 24 bits                   model     11   here  10.999    10.999 to  10.999   quiet 20 of 20
+div r64, quotient of 32 bits                   model     12   here  12.000    11.999 to  12.000   quiet 20 of 20
+div r64, quotient of 40 bits                   model     13   here  12.999    12.999 to  13.000   quiet 20 of 20
+div r64, quotient of 48 bits                   model     14   here  13.999    13.999 to  14.000   quiet 20 of 20
+div r64, quotient of 56 bits                   model     15   here  14.999    14.999 to  14.999   quiet 20 of 20
+div r64, quotient of 62 bits                   model     16   here  14.999    14.999 to  14.999   quiet 20 of 20
+div r64, rdx:rax of 127 bits, quotient of 64 bits model     17   here  17.000    16.999 to  17.000   quiet 20 of 20
+div r32, quotient of 1 bits                    model      9   here   8.999     8.999 to   8.999   quiet 20 of 20
+div r32, quotient of 8 bits                    model      9   here   8.999     8.999 to   8.999   quiet 20 of 21
+div r32, quotient of 16 bits                   model     10   here   9.999     9.999 to   9.999   quiet 20 of 20
+div r32, quotient of 24 bits                   model     11   here  10.999    10.999 to  11.000   quiet 20 of 20
+div r32, quotient of 31 bits                   model     12   here  11.999    11.998 to  11.999   quiet 20 of 20
+# the divider again, nothing waiting: how often one starts (an imul that nothing waits for first, which takes 1)
+imul r9,r8, nothing waiting (flood)            model      1   here   0.949     0.946 to   0.954   quiet 20 of 20
+div r64 (flood), quotient of 1 bits            model      7   here   7.000     6.999 to   7.000   quiet 20 of 20
+div r64 (flood), quotient of 32 bits           model      7   here   7.000     6.999 to   7.000   quiet 20 of 20
+div r64 (flood), quotient of 48 bits           model      9   here   8.000     7.999 to   8.000   quiet 20 of 20
+div r64 (flood), quotient of 62 bits           model     10   here   9.000     8.999 to   9.000   quiet 20 of 20
+div r64 (flood), rdx:rax of 127 bits           model     12   here  12.000    11.999 to  12.000   quiet 20 of 21
+div r32 (flood), quotient of 31 bits           model      6   here   6.000     6.000 to   6.000   quiet 20 of 20
+# a wrong guess: the same 16 jumps over steady data (learned) and over fresh data (each case met once); the cycles they differ by, a wrong guess
+a wrong guess, in all                          model     21   here  18.440   steady 42.0 cycles (0.01 wrong), fresh 191.3 (8.10 wrong)   quiet 20 of 20

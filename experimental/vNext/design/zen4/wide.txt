@@ -1,0 +1,40 @@
+add                   1 chain    a pass    3.99 (  3.98 to   3.99)   each chain   3.99   quiet 20 of 20
+add                   2 chains   a pass    5.69 (  5.69 to   5.69)   each chain   2.85   quiet 20 of 20
+add                   4 chains   a pass   11.32 ( 11.31 to  11.32)   each chain   2.83   quiet 20 of 20
+add                   8 chains   a pass   22.45 ( 22.44 to  22.46)   each chain   2.81   quiet 20 of 20
+sub                   1 chain    a pass    3.99 (  3.98 to   3.99)   each chain   3.99   quiet 20 of 20
+sub                   2 chains   a pass    5.69 (  5.69 to   5.69)   each chain   2.85   quiet 20 of 20
+sub                   4 chains   a pass   11.32 ( 11.32 to  11.32)   each chain   2.83   quiet 20 of 20
+sub                   8 chains   a pass   22.44 ( 22.43 to  22.45)   each chain   2.81   quiet 20 of 20
+compare               1 chain    a pass    4.99 (  4.99 to   4.99)   each chain   4.99   quiet 20 of 20
+compare               2 chains   a pass    5.69 (  5.69 to   5.69)   each chain   2.84   quiet 20 of 20
+compare               4 chains   a pass   11.33 ( 11.33 to  11.33)   each chain   2.83   quiet 20 of 21
+compare               8 chains   a pass   22.45 ( 22.44 to  22.46)   each chain   2.81   quiet 20 of 20
+add, in registers     1 chain    a pass    3.97 (  3.96 to   3.97)   each chain   3.97   quiet 20 of 20
+add, in registers     2 chains   a pass    4.59 (  4.58 to   4.60)   each chain   2.30   quiet 20 of 20
+add, in registers     4 chains   a pass    6.03 (  6.03 to   6.04)   each chain   1.51   quiet 20 of 20
+add, in registers     8 chains   a pass   12.04 ( 12.02 to  12.06)   each chain   1.50   quiet 20 of 20
+sub, in registers     1 chain    a pass    3.97 (  3.96 to   3.97)   each chain   3.97   quiet 20 of 20
+sub, in registers     2 chains   a pass    4.60 (  4.59 to   4.60)   each chain   2.30   quiet 20 of 20
+sub, in registers     4 chains   a pass    6.03 (  6.03 to   6.04)   each chain   1.51   quiet 20 of 20
+sub, in registers     8 chains   a pass   12.03 ( 12.01 to  12.06)   each chain   1.50   quiet 20 of 20
+compare, in registers 1 chain    a pass    5.01 (  5.01 to   5.01)   each chain   5.01   quiet 20 of 21
+compare, in registers 2 chains   a pass    5.00 (  5.00 to   5.01)   each chain   2.50   quiet 20 of 20
+compare, in registers 4 chains   a pass    5.35 (  5.35 to   5.36)   each chain   1.34   quiet 20 of 20
+compare, in registers 8 chains   a pass   10.26 ( 10.24 to  10.28)   each chain   1.28   quiet 20 of 20
+mul128                1 chain    a pass    9.79 (  9.72 to   9.85)   each chain   9.79   quiet 20 of 21
+mul128                2 chains   a pass   12.91 ( 12.85 to  12.97)   each chain   6.46   quiet 20 of 20
+mul128                4 chains   a pass   27.82 ( 27.76 to  27.87)   each chain   6.95   quiet 20 of 21
+mul128                8 chains   a pass   55.64 ( 55.61 to  55.68)   each chain   6.96   quiet 20 of 21
+mul256                1 chain    a pass   13.49 ( 13.47 to  13.51)   each chain  13.49   quiet 20 of 20
+mul256                2 chains   a pass   27.96 ( 27.95 to  27.97)   each chain  13.98   quiet 20 of 21
+mul256                4 chains   a pass   55.98 ( 55.97 to  55.98)   each chain  13.99   quiet 20 of 21
+mul256                8 chains   a pass  111.98 (111.97 to 111.99)   each chain  14.00   quiet 20 of 20
+vpmadd52luq  1 chain    a pass    4.00 (  4.00 to   4.00)   each   4.00   quiet 20 of 21
+vpmadd52luq  2 chains   a pass    4.00 (  4.00 to   4.00)   each   2.00   quiet 20 of 20
+vpmadd52luq  4 chains   a pass    4.01 (  3.99 to   4.03)   each   1.00   quiet 20 of 20
+vpmadd52luq  8 chains   a pass    8.00 (  8.00 to   8.00)   each   1.00   quiet 20 of 21
+vpmadd52huq  1 chain    a pass    4.00 (  4.00 to   4.00)   each   4.00   quiet 20 of 20
+vpmadd52huq  2 chains   a pass    4.00 (  4.00 to   4.00)   each   2.00   quiet 20 of 20
+vpmadd52huq  4 chains   a pass    4.00 (  3.99 to   4.02)   each   1.00   quiet 20 of 20
+vpmadd52huq  8 chains   a pass    8.00 (  8.00 to   8.00)   each   1.00   quiet 20 of 20
