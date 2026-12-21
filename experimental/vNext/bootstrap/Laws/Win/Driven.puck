@@ -1,7 +1,7 @@
 
-// Added to the law's own copy of win.puck (step4/windows), for a machine with no pad: the arrow keys in the ring, as a person holds
-// them, are followed by the raw events of a pad's left stick pushed a thirtieth of its travel, so that the shape takes seconds to
-// cross the screen (spec/input.md §7). The node cannot tell. No node a player runs has this: keys reach no seat.
+// Test-only addition appended to a copy of win.puck (step4/windows) for machines without a gamepad.
+// Translates arrow keys in the input ring into left-stick axis events at 1/30 travel so motion takes
+// seconds across the screen (spec/input.md §7). Production nodes do not include this code.
 fn driven(s: &Block, from: u64) {
   let ring = &Devices.Ring(s.ring)
   for i in 0..min(wrap(ring.written - from), 1024) bound 1024 {
