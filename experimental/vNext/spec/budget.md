@@ -97,7 +97,9 @@ adds a line `... by the worlds`: the recorded calls, run through the function as
 its module compiles it alone, give its shares. A record also names the arguments
 that every call site writes as a constant; the line then gives the price with them
 written in as well, as each caller's copy has them, weighed by the calls. A line
-whose replay parts from the run is withdrawn, and the board says why.
+whose replay parts from the run is withdrawn, and the board says why; it keeps
+the line [prices.txt](prices.txt) has, for the replay cannot price it now, which
+says nothing of its price. Recording again brings it back.
 
 `puckc prices` compares usual times with [prices.txt](prices.txt) and
 lists changes to the longest alone separately. Only the landing updates
