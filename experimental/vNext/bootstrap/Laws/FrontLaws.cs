@@ -215,6 +215,8 @@ public static partial class FrontLaws {
         ("R015", View, "BODY", "fn f(x: u64x4) -> u32x4 in 0..8 { return u32(clamp(x)) }"),
         ("R002", View, "BODY", "fn zero(n: i32) -> i32 { if n == 0 { return 0 } let d: i32 in -10..=0 = clamp(n) return 1 / d }"),
         ("R001", View, "BODY", "fn f(a: i32x2, b: i32x2) -> bool { return all((abs(a) + a) > wrap(max(a * b, a))) }"), ("R001", View, "BODY", "fn f(a: i32x2) -> i32x2 { return abs(a) }"),
+        ("T001", View, "BODY", "fn f(n: u32) -> float32 { return n * 0.5 }"), ("T001", View, "BODY", "fn f(n: u32 in 0..9) -> float32 { return n / 3 * 0.5 }"), ("T001", View, "BODY", "fn f(n: i32 in 0..=16777217) -> float32 { return n }"),
+        ("A003", View, "BODY", "struct Card { rank: u32 in 1..=13 } fn f() -> u64 { let deck = stack([Card; 4]) return length(deck) }"),
         ("R008", View, "BODY", "fn f(v: [u32]) -> u64 { let room = stack([u32; length(v)]) return length(room) }"),
         ("R006", View, "BODY", "fn f(y: i32, mid: i32 in -9..=9) -> i32 { return clamp(y, mid + 1, mid) }"),
         ("R006", View, "BODY", "fn f(x: i32x2) -> i32x2 { return clamp(x, (1, 0), (0, 1)) }"),

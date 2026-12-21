@@ -155,7 +155,7 @@ fn walk(ticks: [u8]) -> Walk {
         var length: u32 = 0
         if part == 1 { length = half(r = &r) else { return .cut } }
         if part > 1 { length = Texts.word(r = &r) else { return .cut } }
-        let bytes = Texts.take(r = &r, count = u64(length)) else { return .cut }
+        let bytes = Texts.take(r = &r, count = length) else { return .cut }
       }
     }
   }
@@ -166,5 +166,5 @@ fn half(r: &Texts.Cursor) -> u32? {
   let rest = r.rest
   let next = load(u16, rest) else { return none }
   r.rest = rest[2..]
-  return u32(next)
+  return next
 }

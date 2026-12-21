@@ -220,7 +220,7 @@ export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]
     page = utf8,
     flags = 0,
     text = address(title),
-    n = i32(length(title)),
+    n = length(title),
     out = address(text),
     capacity = 255,
   )
@@ -273,8 +273,8 @@ export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]
 // Resizes the window so its client area has the requested pixel dimensions.
 fn request_size(host: Host, window: ptr, width: u32, height: u32) -> bool {
   let rect = stack([i32; 4])
-  rect[2] = i32(min(width, 65535))
-  rect[3] = i32(min(height, 65535))
+  rect[2] = min(width, 65535)
+  rect[3] = min(height, 65535)
   if adjust(
     at = user(host = host, symbol = "AdjustWindowRectExForDpi"),
     rect = address(rect),
@@ -341,7 +341,7 @@ export fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool {
 }
 
 export fn size(os: [u8; 4096]) -> u64 {
-  return (u64(Block(address(os)).width) << 32) | u64(Block(address(os)).height)
+  return (u64(Block(address(os)).width) << 32) | (Block(address(os)).height)
 }
 
 export fn close(host: Host, os: &[u8; 4096]) {
@@ -407,7 +407,7 @@ fn tell_character(s: &Block, units: [u16]) {
     replacement = null,
     used = null,
   )
-  if k > 0 { tell(s = &s, kind = .text, code = u16(min(k, 4)), value = load(i32, bytes)) }
+  if k > 0 { tell(s = &s, kind = .text, code = min(k, 4), value = load(i32, bytes)) }
 }
 
 // Buffers surrogate halves that may arrive across separate messages or pumps.
@@ -425,10 +425,10 @@ fn character(s: &Block, unit: u16) {
 // Deduplicates key repeats so each key emits one down and one up event.
 fn key(s: &Block, code: u32, down: bool) {
   let word = (code >> 6) & 3
-  let bit = u64(1) << u64(code & 63)
+  let bit = 1 << u64(code & 63)
   if down == (s.keys[word] & bit != 0) { return }
   s.keys[word] = s.keys[word] ^ bit
-  tell(s = &s, kind = .key, code = u16(code & 0xFF), value = if down then 1 else 0)
+  tell(s = &s, kind = .key, code = code & 0xFF, value = if down then 1 else 0)
 }
 
 // On focus loss, releases all held keys. On focus gain, re-presses keys still physically held (Windows repeats only the
@@ -437,17 +437,17 @@ fn read_keys(s: &Block) {
   s.read_keys = false
   for code in 8..256 {
     if code >= 0xA0 and code <= 0xA5 { continue }      // left and right Shift, Ctrl and Alt: messages name them without a side
-    key(s = &s, code = u32(code), down = s.focused and key_state(at = s.fn_key_state, code = i32(code)) < 0)
+    key(s = &s, code = code, down = s.focused and key_state(at = s.fn_key_state, code = code) < 0)
   }
 }
 
 // Captures the mouse while any button is held so releases outside the window are still received.
 fn button(s: &Block, window: ptr, n: u32, down: bool) {
-  let bit = u32(1) << (n & 7)
+  let bit = 1 << (n & 7)
   let held = s.buttons
   if down == (held & bit != 0) { return }
   s.buttons = held ^ bit
-  tell(s = &s, kind = .pointer_button, code = u16(n & 7), value = if down then 1 else 0)
+  tell(s = &s, kind = .pointer_button, code = n & 7, value = if down then 1 else 0)
   if held == 0 { set_capture(at = s.fn_capture, window = window) }
   if held == bit { release_capture(at = s.fn_release) }
 }
@@ -481,8 +481,8 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
       tell_close(s = &s)           // keep the window open until the node stops rendering to it
       return 0
     }
-    key_down, system_key_down { key(s = &s, code = u32(wide & 0xFF), down = true) }
-    key_up, system_key_up { key(s = &s, code = u32(wide & 0xFF), down = false) }
+    key_down, system_key_down { key(s = &s, code = wide & 0xFF, down = true) }
+    key_up, system_key_up { key(s = &s, code = wide & 0xFF, down = false) }
     focus_got, focus_lost {
       s.focused = message == .focus_got
       s.read_keys = true
@@ -500,19 +500,19 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
       }
     }
     character {
-      character(s = &s, unit = u16(wide & 0xFFFF))
+      character(s = &s, unit = wide & 0xFFFF)
       return 0
     }
     mouse_moved {
       tell(s = &s, kind = .pointer, code = 0, value = wrap(i32(long)))
       for n in 1..6 {
-        let again = (s.taken >> u32(n)) & 1 != 0 and wide & mouse_flags[n - 1] != 0
-        if again { button(s = &s, window = window, n = u32(n), down = true) }
+        let again = (s.taken >> n) & 1 != 0 and wide & mouse_flags[n - 1] != 0
+        if again { button(s = &s, window = window, n = n, down = true) }
       }
       s.taken = 0
     }
-    wheel { tell(s = &s, kind = .pointer, code = 1, value = wrap(i32(i16(wide >> 16)))) }
-    wheel_across { tell(s = &s, kind = .pointer, code = 2, value = wrap(i32(i16(wide >> 16)))) }
+    wheel { tell(s = &s, kind = .pointer, code = 1, value = wrap(i16(wide >> 16))) }
+    wheel_across { tell(s = &s, kind = .pointer, code = 2, value = wrap(i16(wide >> 16))) }
     left_down { button(s = &s, window = window, n = 1, down = true) }
     left_up { button(s = &s, window = window, n = 1, down = false) }
     right_down { button(s = &s, window = window, n = 2, down = true) }
@@ -521,10 +521,10 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
     middle_up { button(s = &s, window = window, n = 3, down = false) }
     mouse_lost {
       s.taken = s.buttons
-      for n in 1..6 { button(s = &s, window = window, n = u32(n), down = false) }
+      for n in 1..6 { button(s = &s, window = window, n = n, down = false) }
     }
     extra_down, extra_up {
-      button(s = &s, window = window, n = u32(3 + ((wide >> 16) & 3)), down = message == .extra_down)
+      button(s = &s, window = window, n = 3 + ((wide >> 16) & 3), down = message == .extra_down)
       return 1
     }
     creating { }
@@ -540,7 +540,7 @@ fn changes(s: &Block, device: u32, slot: &Slot, now: &Pad) {
   for a in 0..4 {
     if now.axes[a] == slot.last.axes[a] { continue }
     let axis = max(i32(now.axes[a]), -32767)
-    let code = u16(if a >= 2 then a + 1 else a)
+    let code = if a >= 2 then a + 1 else a
     let _ = put(s = &s, kind = .axis, code = code, device = device, value = if a & 1 == 0 then axis else -axis)
   }
   for t in 0..2 {
@@ -549,9 +549,9 @@ fn changes(s: &Block, device: u32, slot: &Slot, now: &Pad) {
     let _ = put(s = &s, kind = .axis, code = if t == 0 then 2 else 5, device = device, value = pulled)
   }
   for b in 0..16 {
-    let held = (now.buttons >> u16(b)) & 1
-    if pad_buttons[b] == 0 or held == (slot.last.buttons >> u16(b)) & 1 { continue }
-    let _ = put(s = &s, kind = .button, code = pad_buttons[b], device = device, value = i32(held))
+    let held = (now.buttons >> b) & 1
+    if pad_buttons[b] == 0 or held == (slot.last.buttons >> b) & 1 { continue }
+    let _ = put(s = &s, kind = .button, code = pad_buttons[b], device = device, value = held)
   }
 }
 
@@ -564,16 +564,16 @@ fn poll_pads(s: &Block) {
   let released = stack(PadState)
   for i in 0..4 {
     let slot = &s.slots[i]
-    if not slot.connected and scan { slot.connected = is_pad(s = &s, index = u32(i)) }
+    if not slot.connected and scan { slot.connected = is_pad(s = &s, index = i) }
     let now = stack(PadState)
-    if slot.connected and get_state(at = s.fn_pad, index = u32(i), out = address(now)) != 0 { slot.connected = false }
+    if slot.connected and get_state(at = s.fn_pad, index = i, out = address(now)) != 0 { slot.connected = false }
     if slot.connected != slot.told
-        and put(s = &s, kind = .pad, code = 0, device = u32(i), value = if slot.connected then 1 else 0) {
+        and put(s = &s, kind = .pad, code = 0, device = i, value = if slot.connected then 1 else 0) {
       slot.told = slot.connected
       slot.last = released.pad
     }
     if not slot.connected { continue }
-    changes(s = &s, device = u32(i), slot = &slot, now = &now.pad)
+    changes(s = &s, device = i, slot = &slot, now = &now.pad)
     slot.last = now.pad
   }
 }
@@ -668,7 +668,7 @@ fn find_driver(host: Host, s: &Block, device: [u16; 32]) {
   let start = nvidia_query(at = query, id = 0x0150E828)            // NvAPI_Initialize
   let find = nvidia_query(at = query, id = 0xAE457190)             // NvAPI_DISP_GetDisplayIdByDisplayName
   let text = stack([u8; 33])
-  for i in 0..32 { text[i] = u8(device[i] & 127) }
+  for i in 0..32 { text[i] = device[i] & 127 }
   if start == null or find == null or nvidia_start(at = start) != 0 { return }
   let display = stack([u32; 1])
   if nvidia_display(at = find, name = address(text), out = address(display)) != 0 { return }
@@ -685,7 +685,7 @@ fn ask_varies(s: &Block) {
   let said = stack(Varying)
   said.version = 0x10018
   let ok = nvidia_refresh(at = s.fn_varying, display = s.nvidia, out = address(said)) == 0
-  s.varies = u64(if ok then said.is & 1 else 0)
+  s.varies = if ok then said.is & 1 else 0
 }
 
 fn forget_display(host: Host, s: &Block) {
@@ -710,7 +710,7 @@ export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool {
   ask.adapter = s.adapter
   ask.source = s.source
   if adapter(at = s.fn_scan, packet = address(ask)) != 0 { return false }
-  let gone = if ask.in_blank != 0 then 0 else u64(ask.line) + u64(s.blank)
+  let gone = if ask.in_blank != 0 then 0 else ask.line + u64(s.blank)
   out[0] = wrap(host.now_ns() - wrap(min(gone, whole) * cycle) / whole)
   out[1] = cycle
   out[2] = s.varies

@@ -394,7 +394,7 @@ export struct PresentWait2InfoKHR { sType: StructureType pNext: ptr presentId: u
 // ---- starting a structure: all of it zero but its type
 
 fn clear(p: ptr, bytes: u64) {
-  for i in 0..bytes / 8 bound 128 { store(u64, p + u64(i) * 8, 0) }
+  for i in 0..bytes / 8 bound 128 { store(u64, p + i * 8, 0) }
 }
 export fn startApplicationInfo(s: &ApplicationInfo) {
   clear(p = &s, bytes = size(ApplicationInfo))

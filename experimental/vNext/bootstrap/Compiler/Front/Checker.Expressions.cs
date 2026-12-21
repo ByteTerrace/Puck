@@ -639,14 +639,14 @@ public sealed partial class Checker {
             // Prefer a fixed-point lane over an integer lane outside floating-point contexts.
             foreach (var n in s.Nodes) {
                 var own = Own(n);
-                if (own?.Pir is { } p && (element is null || p.IsFixed)) {
+                if (own?.Pir is { } p && (element is null || !p.IsInt)) {
                     element = new Ty.Plain(p.Element);
-                    if (!p.IsInt || where == Where.Shader || InFloats) break;
+                    if (!p.IsInt) break;
                 }
                 // Propagate an earlier error to suppress cascading untyped-literal errors.
                 if (own is { IsUnknown: true }) want = own;
             }
-            if (element?.Pir is { IsInt: true } && where != Where.Shader && !InFloats && s.Nodes.Any(n => Flexible(n) && Divided(n))) element = (Ty.Plain)Ty.Fixed64;
+            if (element?.Pir is { IsInt: true } && s.Nodes.Any(n => Flexible(n) && Divided(n))) element = (Ty.Plain)(InFloats ? Ty.Float32 : Ty.Fixed64);
             var lone = element is not null ? element : want is null ? Unsettled(s.Nodes) : InFloats ? Ty.Float32 : Ty.Fixed64;
             if (lone.IsUnknown) {
                 return UnknownValue;
@@ -1563,6 +1563,7 @@ public sealed partial class Checker {
             // Use the expected fixed-point type beside an integer, defaulting to fixed64.
             if (hint.Pir is { IsInt: true } && Divided(s) && where != Where.Shader && !InFloats && (wanted is null || wanted.Pir is { IsFixed: true }))
                 hint = wanted is null ? Ty.Fixed64 : ElementOf(wanted);
+            else if (hint.Pir is { IsInt: true } && Divided(s) && InFloats) hint = Ty.Float32;
             // In exact-width contexts, untyped integer constants keep their exact mathematical value.
             if (asItIs && hint is Ty.Plain { IsWhole: true } whole && Exactly(s) is { } made) {
                 var exact = Range.Exactly(made);
@@ -1589,7 +1590,9 @@ public sealed partial class Checker {
             return (Factor(l, type), Factor(r, type));
         }
         if (left != Bare.Typed) {
-            return Backwards(l, r, want, type => Factor(l, Hint(type), r));
+            // The count of a shift says nothing of the number that is shifted: in `1 << n` that takes the wider type of the place.
+            var shifted = operation == Arith.Shl && !choosing && want is Ty.Plain { IsWhole: true, Type.IsVector: false } place ? place.Bare : null;
+            return Backwards(l, r, shifted is null ? want : null, type => Factor(l, shifted is { Pir: { } wide } && type.Pir is { IsInt: true } count && wide.Width > count.Width ? shifted : Hint(type), r));
         }
         // A mixed product's result type does not determine either factor's literal type.
         if (product && right == Bare.Typed) want = null;
@@ -2499,7 +2502,7 @@ public sealed partial class Checker {
         Ty? Own(Syntax bare, Ty t) => meets && t.Pir is { IsInt: true } it && (bare.Kind != SyntaxKind.Text) && !Divided(bare)
             && Quietly(bare, null) is { Type.IsUnknown: false } alone && !alone.Range.Within(Range.Of(it.Element)) ? null : Beside(bare, t);
         // A decimal arm beside an integer can take its type from a fixed-point result.
-        Ty Beside(Syntax bare, Ty t) => t.Pir is { IsInt: true } && where != Where.Shader && !InFloats && Divided(bare) ? want?.Pir is { IsFixed: true } ? want : Ty.Fixed64 : t;
+        Ty Beside(Syntax bare, Ty t) => t.Pir is { IsInt: true } && Divided(bare) ? InFloats ? Ty.Float32 : want?.Pir is { IsFixed: true } ? want : Ty.Fixed64 : t;
         if (condition.Type.IsUnknown || a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
@@ -2886,6 +2889,32 @@ public sealed partial class Checker {
         return edits.Count == 0 ? message : message with {
             Untried = ($"`{first}` is rounded and no longer tied to {tied}.", $"Write {string.Join(" and ", lets.Select(l => $"`{l.Value.Text}` in place of `{l.Name}`"))}.", edits),
         };
+    }
+
+    /// <summary>
+    /// Binds the value of a <c>let</c> or <c>var</c> without a type. It is a place of the type that its operands have, so a whole number that fits
+    /// there once it is worked out exactly goes in: <c>abs(a - b)</c> of two <c>u32</c> is a <c>u32</c>.
+    /// </summary>
+    Expr Settling(Syntax s) {
+        var inner = Ungroup(s);
+        if (failing is not null || wrapping || lanesLater || where is Where.Shader or Where.Constant || !CarriesExact(inner)) return Attempt(s, null);
+        var plain = Quiet();
+        plain.Bind(s, null);
+        if (!plain.diagnostics.Any) return Bind(s, null);
+        var exact = Quiet();
+        var tried = exact.Exact(s);
+        return !exact.diagnostics.Any && exact.Said(inner, tried) is Ty.Plain { IsWhole: true, Type.IsVector: false } of && tried.Type is Ty.Plain { IsWhole: true, Type.IsVector: false }
+            && !PastWide(tried) && tried.Range.Within(Range.Of(of.Type)) ? In(Exact(s), of.Bare) : Bind(s, null);
+    }
+
+    /// <summary>Binds an expression whose whole numbers are exact.</summary>
+    Expr Exact(Syntax s) {
+        var outer = asItIs;
+        asItIs = new(outer);
+        var made = Bind(AsItIs(s), null);
+        // What each part was made of stays noted, for the one who asks for its type.
+        if (!quietly) asItIs = outer;
+        return made;
     }
 
     /// <summary>Whether a place of this type takes a single whole number of any whole type that is proved to fit.</summary>

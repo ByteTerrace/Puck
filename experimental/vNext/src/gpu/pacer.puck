@@ -195,7 +195,7 @@ fn took_effect(p: &Block, id: u64, since: u64, at: u64) {
     p.lead = wrap(p.lead + late_step)
     move(r = &p.records[r], holds = wrap(p.records[r].holds + late * cycle))
     for i in 1..8 {
-      let after = wrap(id + u64(i))
+      let after = wrap(id + i)
       let held = wrap(p.records[wrap(after - 1) & 63].holds + cycle)
       if after <= p.presented and wrap(p.records[after & 63].holds + cycle / 2) < held {
         move(r = &p.records[after & 63], holds = held)
