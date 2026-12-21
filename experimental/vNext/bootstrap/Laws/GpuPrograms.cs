@@ -325,7 +325,8 @@ public static class GpuPrograms {
             67 => "%whole = floor i128, %fx\n  %q = wrap u64, %whole",
             _ => $"%q = {op}.sat %x, %y",
         };
-        var distances = number % 128 == 96 ? """
+        // Use a fragment batch. Vertex batches export only the two integer results.
+        var distances = number % 128 == 64 ? """
             %ax = convert i128, %sx
             %ay = convert i128, %sy
             %dot = mul %ax, %ay
