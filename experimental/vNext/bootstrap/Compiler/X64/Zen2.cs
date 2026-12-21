@@ -15,7 +15,10 @@ public static class Zen2 {
     public static readonly Core Core = new() {
         Name = "Zen 2, the Steam Deck",
         Clock = (2000, 7),
+        // The Deck (deck-clock, design/clock/kword/width.py): 6 movs or 6 nops take 1.20 cycles, 4 movs with a fused cmp and je 1.00; 1 xchg with
+        // 4 movs, 2 with 2 and 3 alone, 6 operations each, 1.00.
         Dispatch = 5,
+        Operations = 6,
         Reorder = 224,
         Renames = 108,
         Queues = 4,

@@ -14,7 +14,7 @@ public enum Uses {
 
 /// <summary>
 /// A core's row for one instruction: latency in cycles, the units that may run it (a mask over the core's own units), operand uses, cycles it
-/// holds its unit and dispatch slots.
+/// holds its unit and operations to dispatch (0 for a jump fused with what is before it).
 /// </summary>
 public readonly record struct Timing(int Latency, int Places, Uses Uses, int Holds = 1, int Counts = 1);
 
@@ -31,8 +31,10 @@ public sealed class Core {
     public required string Name { get; init; }
     /// <summary>Picoseconds that a number of cycles take, as a ratio: (2000, 7) is 3.5 GHz.</summary>
     public required (ulong Picoseconds, ulong Cycles) Clock { get; init; }
-    /// <summary>Instructions dispatched a cycle.</summary>
+    /// <summary>Instructions dispatched a cycle; a compare fused with its jump is one.</summary>
     public required int Dispatch { get; init; }
+    /// <summary>Operations (<see cref="Timing.Counts"/>) dispatched a cycle: an instruction of two may fill what fewer instructions leave.</summary>
+    public required int Operations { get; init; }
     /// <summary>Instructions between dispatch and retirement (the reorder buffer).</summary>
     public required int Reorder { get; init; }
     /// <summary>Register writes between dispatch and retirement: the free registers to rename into.</summary>
@@ -75,7 +77,7 @@ public sealed class Core {
     /// Machine's column of spec/best.txt did. Every member is required, so one added later must be copied here.
     /// </summary>
     public Core Learned() => new() {
-        Name = Name + ", its cases learned", Clock = Clock, Dispatch = Dispatch, Reorder = Reorder, Renames = Renames, Queues = Queues, Depth = Depth,
+        Name = Name + ", its cases learned", Clock = Clock, Dispatch = Dispatch, Operations = Operations, Reorder = Reorder, Renames = Renames, Queues = Queues, Depth = Depth,
         Loads = Loads, Stores = Stores, Jumps = Jumps, Kept = Kept, Load = Load, Forward = Forward, Divide = Divide, High = High, Scatter = Scatter,
         Miss = (0, 0, 0), Rows = Rows, Fuses = Fuses,
     };

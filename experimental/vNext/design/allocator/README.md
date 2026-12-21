@@ -87,12 +87,9 @@ In the slower rows:
    small validator run after allocation (check_alloc).
 5. **A cmovbe/cmova probe.** On the Deck, two independent cmovbe take 2.09 cycles a group (about one a cycle), and a whole product
    beside them adds 0.4 to 0.8. Zen 2 may want its own entry for them.
-6. **Probes the price model asks of the Deck** (the 2060's Zen 2 model reads Rotations.turn and the Places of a turn 7% to 14% dear):
-   - P1, dispatch width: a loop of 16 unrolled groups with no dependencies, cycles a group. G1: four `add r,1` and two eliminated movs;
-     G2: G1 with one mov; G3: six eliminated movs among r8–r15, rbx, rdi; G4: three adds and three movs. At 5 a cycle G1, G3 and G4 take
-     1.2 and G2 1.0; at 6 all take 1.0.
-   - P2: Rotations.join on the tip (best.txt's 88.9 is from before the k-word steps), and Rotations.join then Rotations.turn back to
-     back on independent inputs, as Places.join calls them (the model overlaps the two calls by about 9 cycles).
+6. **Probes the price model asks of the Deck:**
+   - P2: Rotations.join then Rotations.turn back to back on independent inputs, as Places.join calls them. The model overlaps the two calls
+     by about 13 cycles, the Deck by about 1.
    - P3, if P2 leaves Rotations.join short: its two halves, the Hamilton product and the normalization (rotations.puck lines 55 and 56).
 7. **The calling convention on both ends, after the allocator.** Stage 1: i32x4 and i64x4 held whole, the u64x4 forcing rule and R013
    dropped, vzeroupper moved to the thunks, PUCKIFC 14. Then stage 2.
