@@ -21,6 +21,9 @@ static class OneLaneLaws {
     }
 
     static void Compare() {
+        var spelling = FrontLaws.Compile("raw module M\nfn f(v: i32x1) -> i32 { return v }\n");
+        Assert.True(spelling.Diagnostics.Any(d => d.Code == "N001" && d.Message.Help?.Contains("`i32`", StringComparison.Ordinal) == true),
+            "The diagnostic for `i32x1` must suggest `i32`.");
         // Count the parsed shapes. Declarations, types, punctuation and error recovery have no numeric operand.
         var syntax = Enum.GetValues<SyntaxKind>().ToHashSet();
         syntax.ExceptWith([
@@ -81,6 +84,8 @@ static class OneLaneLaws {
         Try("return S(v)", after: "fn g(v: i32) -> i32 { return S(v) }", expect: "");
         Try("return S(v)", after: "fn g(v: i32x2) -> i32 { return wrap(sum(v)) }", expect: "");
         Try("return wrap(sum((v, v)))", expect: "");
+        Try("return wrap(sum(v) + sum((v, v)))", expect: "");
+        Try("return g(x = v)", before: "fn g(x: i32xK) -> i32 where K in 1..=4 { return wrap(sum(x)) }", expect: "");
         Try("return S(v) == S(0.5)", "fixed64", "bool", expect: "");
         Try("return S(v)", "unit64", "unit64", expect: "");
         Try("return S(v + v)", "i8", "i8", expect: "R001");

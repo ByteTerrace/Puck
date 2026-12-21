@@ -201,10 +201,7 @@ public sealed partial class Checker {
         : name[type.Length] != 'x' ? 0 : name[(type.Length + 1)..] is var tail && span.Length > 0 && tail == span ? lanes : tail is ['2' or '3' or '4'] ? tail[0] - '0' : 0;
     static Ty.Plain Lanes(Kind k, int lanes) => new(new PType(k, lanes));
 
-    /// <summary>
-    /// Replaces reductions of numbers before checking the enclosing statement. Only the operand determines
-    /// whether a reduction reads a vector. For example, <c>sum((v, v))</c> adds two lanes even when <c>v</c> is a number.
-    /// </summary>
+    /// <summary>Replaces scalar reductions before checking the enclosing statement. For example, <c>sum((v, v))</c> still adds two lanes when <c>v</c> is a number.</summary>
     Syntax Reduced(Syntax s) => s.RewriteCalls(call => {
         if (call.Nodes is not [{ Kind: SyntaxKind.Name } name, ..] || !LaneWords.TryGetValue(name.Text, out var word)
             || CalleeOf(call) != word || ArgumentsOf(call) is not [{ Name: null, Value: var inner }]) return call;
@@ -221,7 +218,12 @@ public sealed partial class Checker {
             if (value is { Kind: SyntaxKind.Binary, Operator: { } op } && ArithOf(op.Kind) is not null) return value.Nodes.All(Number);
             if (Alike(value) is { } parts) return parts.All(Number);
             if (value.Kind == SyntaxKind.Invoke && ConversionOf(value) is not null && ArgumentsOf(value) is [{ Value: var arg }] && Number(arg)) return true;
-            return Quietly(value, null).Type.Scalar is { IsNumeric: true };
+            var probe = Quiet();
+            var scalar = false;
+            probe.ambiguous = (at, results) => {
+                if (at == value) scalar = results.All(t => t.Scalar is { IsNumeric: true });
+            };
+            return probe.Bind(value, null).Type.Scalar is { IsNumeric: true } || scalar;
         }
     });
 
@@ -506,6 +508,9 @@ public sealed partial class Checker {
         Where.Function or Where.Constant or Where.Tick or Where.Migrate => k.Kind != Kind.Float32,
     };
 
+    // A call can have a known width while its element type still depends on the enclosing expression.
+    Action<Syntax, IEnumerable<Ty>>? ambiguous;
+
     /// <summary>
     /// Infers the concrete type argument matching typed arguments and expected return type; returns null after
     /// reporting an error if none or multiple match.
@@ -570,6 +575,7 @@ public sealed partial class Checker {
         if (left.Count == 1) {
             return left[0];  // Argument mismatches are reported by the normal call check.
         }
+        ambiguous?.Invoke(s, left.Select(k => heads[k].Result));
         var several = left.Select(k => k.Kind).Distinct().Count() > 1;
         var open = several ? of.Type : of.Span;
         if (wrong is { } bad) {
