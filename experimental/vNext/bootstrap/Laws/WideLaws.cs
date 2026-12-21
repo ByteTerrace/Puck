@@ -48,10 +48,10 @@ static class WideLaws {
     static readonly long[][] Ends = [[2147483647, 2147483647, 2147483647, 2046790124, -2147483648, 256244188], [-2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648],
         [2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647], [1, 2147483647, -2147483648, 2147483647, 2147483647, 0], [1, 2, 3, 4, -5, 6], [0, 0, 0, 0, 0, 0]];
 
-    /// <summary>Whether every fixed answer is BigInteger's, with <paramref name="plant"/> planted in the checker; the first wrong one otherwise.</summary>
-    static string? Answered(int plant) {
+    /// <summary>Whether every fixed answer is BigInteger's, the first wrong one otherwise.</summary>
+    static string? Answered() {
         var text = "module A\n" + string.Concat(Answers.Select((f, i) => $"export fn f{i}(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) -> i32 {{ return if {f.Body} then 1 else 0 }}\n"));
-        var made = new Session { WidePlant = plant }.Compile([new Source("answers.puck", text)], false);
+        var made = new Session().Compile([new Source("answers.puck", text)], false);
         Assert.True(made.Succeeded, $"fixed answers refused: {string.Join('\n', made.All.Take(3))}");
         string[] roots = [.. Answers.Select((_, i) => $"f{i}")];
         using var native = Native.Load(Inliner.Run(made.Modules["A"].Pir!, roots), roots);
@@ -66,49 +66,64 @@ static class WideLaws {
 
     /// <summary>front/wide-plants: the fixed answers go wrong with each planted mistake, so the law is not blind to them.</summary>
     public static void Planted() {
-        Assert.True(Answered(1) is not null, "with the range of a widened product taken in steps of its unit (plant 1), every fixed answer is still right");
+        Plants.Now = Plants.InSteps;
+        try {
+            Assert.True(Answered() is not null, "with the range of a widened product taken in steps of its unit, every fixed answer is still right");
+        } finally {
+            Plants.Now = null;
+        }
         Console.WriteLine("front/wide-plants: the fixed answers go wrong with a widened product's range in steps of its unit");
     }
+
+    sealed record Case(string Text, (BigInteger Low, BigInteger High)[] Ends, Func<BigInteger[], bool> Holds, int Bits);
+
+    static List<Case> Drawn(Random rng) {
+        var cases = new List<Case>();
+        for (var n = 0; n < Functions; n++) {
+            var kind = new[] { Kind.I64, Kind.I64, Kind.U64, Kind.U64, Kind.I32 }[rng.Next(5)];
+            var full = Puck.Compiler.Range.Of(PType.Of(kind));
+            (BigInteger Low, BigInteger High)[] ends = [.. Enumerable.Range(0, 6).Select(_ => rng.Next(3) != 0 ? (full.Low, full.High)
+                : (BigInteger.Max(full.Low, -(BigInteger.One << rng.Next(8, 40))), BigInteger.Min(full.High, BigInteger.One << rng.Next(8, 40))))];
+            Tree Make(int size) {
+                if (size <= 0) {
+                    if (rng.Next(7) == 0) {
+                        var k = rng.Next(1, 100);
+                        return new($"{k}", _ => k, k, k, Width(k, k));
+                    }
+                    var i = rng.Next(6);
+                    return new("abcdef"[i].ToString(), v => v[i], ends[i].Low, ends[i].High, Width(ends[i].Low, ends[i].High));
+                }
+                var (x, y) = (Make(rng.Next(size)), Make(rng.Next(size)));
+                return rng.Next(5) switch {
+                    0 => Of($"({x.Text} + {y.Text})", v => x.Value(v) + y.Value(v), [x.Low + y.Low, x.High + y.High], x, y),
+                    1 => Of($"({x.Text} - {y.Text})", v => x.Value(v) - y.Value(v), [x.Low - y.High, x.High - y.Low], x, y),
+                    _ => Of($"({x.Text} * {y.Text})", v => x.Value(v) * y.Value(v), [x.Low * y.Low, x.Low * y.High, x.High * y.Low, x.High * y.High], x, y),
+                };
+            }
+            var (l, r) = (Make(rng.Next(2, 6)), Make(rng.Next(1, 5)));
+            var cmp = new[] { "<", "<=", ">", ">=", "==", "!=" }[rng.Next(6)];
+            Func<BigInteger[], bool> holds = v => (l.Value(v), r.Value(v)) switch {
+                var (p, q) => cmp switch { "<" => p < q, "<=" => p <= q, ">" => p > q, ">=" => p >= q, "==" => p == q, _ => p != q },
+            };
+            var takes = string.Join(", ", "abcdef".Zip(ends, (name, e) => $"{name}: {kind.Name}{(e == (full.Low, full.High) ? "" : $" in {e.Low}..={e.High}")}"));
+            cases.Add(new($"export fn f{n}({takes}) -> i32 {{ return if {l.Text} {cmp} {r.Text} then 1 else 0 }}", ends, holds, Math.Max(l.Bits, r.Bits)));
+        }
+        return cases;
+    }
+
+    /// <summary>A module of comparisons as this law draws them, one a line below the first, for front/ranges-hold.</summary>
+    internal static string[] Lines(Random rng) => ["module W", .. Drawn(rng).Select(c => c.Text)];
 
     public static void Check(int seed, int modules) {
         foreach (var (text, fits) in Fixed) {
             var made = new Session().Compile([new Source("fixed.puck", $"module F\n{text}\n")], false);
             Assert.True(made.Succeeded == fits && (fits || made.All.All(d => d.Code == "R001")), $"fixed case: expected {(fits ? "accepted" : "refused with R001")}:\n{text}\n{string.Join('\n', made.All.Take(3))}");
         }
-        Assert.True(Answered(0) is not { } wrong, $"fixed answer: {Answered(0)}");
+        Assert.True(Answered() is not { } wrong, $"fixed answer: {Answered()}");
         var rng = new Random(seed);
         var (accepted, past, refused, values) = (0, 0, 0, 0);
         for (var m = 0; m < modules; m++) {
-            var cases = new List<(string Text, Kind Type, (BigInteger Low, BigInteger High)[] Ends, Func<BigInteger[], bool> Holds, int Bits)>();
-            for (var n = 0; n < Functions; n++) {
-                var kind = new[] { Kind.I64, Kind.I64, Kind.U64, Kind.U64, Kind.I32 }[rng.Next(5)];
-                var full = Puck.Compiler.Range.Of(PType.Of(kind));
-                (BigInteger Low, BigInteger High)[] ends = [.. Enumerable.Range(0, 6).Select(_ => rng.Next(3) != 0 ? (full.Low, full.High)
-                    : (BigInteger.Max(full.Low, -(BigInteger.One << rng.Next(8, 40))), BigInteger.Min(full.High, BigInteger.One << rng.Next(8, 40))))];
-                Tree Make(int size) {
-                    if (size <= 0) {
-                        if (rng.Next(7) == 0) {
-                            var k = rng.Next(1, 100);
-                            return new($"{k}", _ => k, k, k, Width(k, k));
-                        }
-                        var i = rng.Next(6);
-                        return new("abcdef"[i].ToString(), v => v[i], ends[i].Low, ends[i].High, Width(ends[i].Low, ends[i].High));
-                    }
-                    var (x, y) = (Make(rng.Next(size)), Make(rng.Next(size)));
-                    return rng.Next(5) switch {
-                        0 => Of($"({x.Text} + {y.Text})", v => x.Value(v) + y.Value(v), [x.Low + y.Low, x.High + y.High], x, y),
-                        1 => Of($"({x.Text} - {y.Text})", v => x.Value(v) - y.Value(v), [x.Low - y.High, x.High - y.Low], x, y),
-                        _ => Of($"({x.Text} * {y.Text})", v => x.Value(v) * y.Value(v), [x.Low * y.Low, x.Low * y.High, x.High * y.Low, x.High * y.High], x, y),
-                    };
-                }
-                var (l, r) = (Make(rng.Next(2, 6)), Make(rng.Next(1, 5)));
-                var cmp = new[] { "<", "<=", ">", ">=", "==", "!=" }[rng.Next(6)];
-                Func<BigInteger[], bool> holds = v => (l.Value(v), r.Value(v)) switch {
-                    var (p, q) => cmp switch { "<" => p < q, "<=" => p <= q, ">" => p > q, ">=" => p >= q, "==" => p == q, _ => p != q },
-                };
-                var takes = string.Join(", ", "abcdef".Zip(ends, (name, e) => $"{name}: {kind.Name}{(e == (full.Low, full.High) ? "" : $" in {e.Low}..={e.High}")}"));
-                cases.Add(($"export fn f{n}({takes}) -> i32 {{ return if {l.Text} {cmp} {r.Text} then 1 else 0 }}", kind, ends, holds, Math.Max(l.Bits, r.Bits)));
-            }
+            var cases = Drawn(rng);
             string[] all = [.. cases.Select(c => c.Text)];
             var fit = Enumerable.Range(0, all.Length).ToHashSet();
             Compiled made;

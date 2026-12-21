@@ -1,97 +1,13 @@
-# Exact integers to 256 bits: one mechanism, limb chains, filters and lanes
-
-A note for judges. Nothing in it is built. Two judges have read an earlier draft, one for the language and one for the evidence; this
-draft takes in what they found, and the section "What the judges changed" says what that was.
+# Exact integers to 256 bits: limb chains, filters and lanes
 
 The measurements come from the Deck's clock: `wide.py` and `sign.py` (deck-clock), and [lanes.py](zen4/lanes.py),
 [mul256i.py](zen4/mul256i.py) and [carries.py](zen4/carries.py) here. They were taken on the Steam Machine (Zen 4, processor 2) at
 tip ae17d7e006 with `steam-zen4-probe`, and on the Deck (Zen 2, processor 3), 20 quiet rounds each. The tables are in
 [zen4](zen4/README.md).
 
-The owner, 19:40: "256 bit is normal enough today that it might be worth prioritizing performance on it in a way that hasn't
-historically been done ... multiple independent stream stuff in parallel would be huge for our gallery type work."
+For exact width and its limits see [the language reference](../spec/lang.md#operators-and-loops).
 
-**What I propose, in the order I would build it.**
-1. One exact mechanism for integer exact width and fixed formulas, to 256 bits, in the places where exact width already holds.
-2. Limb chains that suit each core: `imul` for products that feed only the top word, now; ADX only after a baseline.
-3. A filtered sign test, emitted only where `usual` cases show that it pays once wrong guesses are counted.
-4. Lanes of wide integers on the upper tier, for loops with enough independent streams.
-5. A 256-bit storage type, only when a world needs to store one.
-
-Item 1 changes the language (two ceilings move). Items 2 to 4 change machine code, and so image hashes, but no result. Item 5 changes
-formats. Nothing here may change the answer of a program accepted today; section 1 says where that takes care.
-
-## 1. One mechanism
-
-Today there are two, and they share nothing.
-
-- **Fixed formulas.** The front end builds a `Formula` (`Front/Formula.cs`). It is a tree whose nodes carry a step (`Unit`) and exact
-  BigInteger bounds, narrowed by `Tight()`: a 64-piece grid and polynomial bounds.
-  - Lowering turns it into `Number` (`Lower/Formulas.cs`): 64, 128 or 192 bits. The 192-bit form is a u64 low word and an i128 high
-    pair, which `Sum` splits into words for a three-word carry chain and puts back with `or` and `shl`.
-  - Its forms are sums, products, negation, `abs`, `min`, `max`, `if` and vectors. Division by a constant becomes an exact rational
-    (`Reciprocal`), and `Binary` refuses `/`, `%`, `&` and `>>` (Formula.cs:248).
-  - R016 refuses past 192 bits.
-- **Integer exact width.** In the places lang.md names (a comparison, an index, the end of a slice, before `else`, a function's
-  argument), the checker retypes each node to the first of i64, u64, i128 and u128 that holds it. Unsigned code tries u64 first
-  (`Checker.Expressions.cs` `Wider`).
-  - Lowering sees ordinary i128 and u128 operations.
-  - R001 ("one 128-bit integer type") refuses past 128 bits.
-
-**The proposal.** The two meet in one lowering and keep their own front-end rules.
-
-- **`Number` becomes k words, k = 1 to 4, little-endian.** `Sum`, `Product`, `Scale`, `CompareNumbers` and `Divide` loop over words.
-  The i128 pair and its reassembly go.
-  - The top word's signedness comes from the bounds, as `unsignedPair` does today. A u64 × u64 product stays one `mul.wide` and a u128
-    one pair; nothing that is one i128 or u128 operation today becomes three words.
-- **Integer exact width builds a `Formula`** of step 1 where today it retypes. That needs forms the fixed formulas lack:
-  - a truncating quotient and a remainder with C's signs, including the overflow at the signed minimum that the checker handles today;
-  - a floor shift (`>>`) and `&`.
-  - Their bounds follow lang.md's range table, which is the integer rule today.
-- **The checker's facts carry over unchanged.**
-  - `b <= a` proves `a - b >= 0` for unsigned names; `Proves`, `Apart` and `a * a` never below zero.
-- **Ceilings.** Exact width goes to 256 bits in the same places as today. A function's argument is a place and keeps its parameter's
-  type. A sign is a comparison with zero. A fixed formula's intermediates go from 192 bits to 256.
-- **What does not move.**
-  - **The ±(2^47 − 1) limit on an integer inside a fixed formula** (arithmetic.md §2) stays.
-    - Under `else`, an integer outside it takes the `else` today (Formula.cs:391-395). Lifting the limit would give a value where a
-      replay now branches.
-    - It also keeps the fixed64 cast lossless that consumers without `Exact` read (2^47 × 2^16 = 2^63).
-    - Lifting it is a separate change, with its own evidence and a re-recorded expectation.
-  - **`wrap` and `sat`** switch exact width off inside them, as now. The 256-bit carrier never enters them.
-  - **Shaders** have no exact width, and `add.carry` is refused in GPU code (pir.md §3.5).
-  - **Lanes** are rebuilt one by one through `Exacted`, as now.
-  - **A wide intermediate cannot be held** in a `let`, a parameter or a result. Long predicates are one expression until item 5.
-- **A divide over more than two words** needs a word-level divide (Knuth's algorithm D). `Divide` falls back to a bit-by-bit loop of
-  192 turns today (Formulas.cs:256-268), and the selector's i128 division (`X64/Quotients.cs`) stops at 128.
-
-**Spec text that moves:**
-- lang.md "Exact width" (128 becomes 256) and "Polynomials" (written for fixed point; it would cover integer formulas too, which
-  enlarges what every compiler must prove);
-- arithmetic.md §2 (192 becomes 256; the ±2^47 text stays, and says why);
-- pir.md §3.5, unchanged in substance, cited by the integer rule.
-
-R001, R016 and T002 move to 256. R016's message and help speak of rounding at a typed `let`, which means nothing to an integer;
-integer refusals need their own wording. R001's rewrites (Checker.Expressions.cs:2052-2061) stay.
-
-**Why one.**
-- Each improvement below lands once. A filter or a lane form written for `Number` serves comparisons of integers and of fixed point
-  alike.
-- Lowering stops having two representations of the same 128-bit value.
-- The laws are one already: `WidthLaws` runs inside `front/formulas`. Its generator must widen to meet this (see Laws).
-
-**What it costs.**
-- `Tight()` runs on every two-operand node of a formula: a 64-piece grid and up to 1,024 Bernstein coefficients. Indices and loop
-  comparisons are exact-width places, so integer formulas would run it on far more nodes than fixed ones do today. The front end's
-  compile time on the gallery's worlds and the std, before and after, is the gate. If it fails, integer formulas take only interval
-  bounds, which is what their rule asks for.
-- No regression in speed: `prices/board` and the Deck's `best.txt`, before and after, on both cores.
-
-**A 256-bit type** (`u256`, `i256`) is item 5. It needs a PIR kind, a layout and a stored form ([layout.md](../spec/layout.md)).
-None of the gallery's uses so far store one: a wide value is compared or signed and then dropped. I would wait for a world that keeps
-one.
-
-## 2. Limb chains, by core
+## Limb chains, by core
 
 | 256-bit, cycles a chain at 1 / 2 / 4 / 8 chains | Zen 4 | Zen 2 (the Deck) |
 |---|---|---|
@@ -133,7 +49,7 @@ one.
     cycles. Beside two pairs it is 2.39, past the 2 their own chains set.
   - The cause is open.
 
-## 3. Filtered exact tests
+## Filtered exact tests
 
 What the gallery asks of a wide value is mostly its sign: which side, which is nearer, whether two segments cross. `sign.py` times the
 sign of a degree-4 polynomial with x < 2^48, |c| < 2^46 and |p| < 2^241:
@@ -176,7 +92,7 @@ foresee also costs a wrong guess (`Miss`: 19 cycles on Zen 4, 23 on the Deck).
   floating point, which simulation may not use ([arithmetic.md](../spec/arithmetic.md)).
 - This is their structure in integer words: a bound known when the code is built, then the exact answer.
 
-## 4. Lanes
+## Lanes
 
 Zen 4 has AVX-512 IFMA: `vpmadd52luq` and `vpmadd52huq` multiply eight pairs of 52-bit numbers and add the low or high 52 bits of each
 product.
@@ -231,7 +147,7 @@ Today none of this is emitted:
 
 Lanes wait for the tier.
 
-## 5. Independent chains
+## Independent chains
 
 The core interleaves most of it already. `wide.py` writes its chains one after another, not interleaved, and the reorder buffer
 overlaps them: 256-bit adds go from 4 cycles a chain to 1.5 on Zen 4 and 1.8 on the Deck in registers, and to 2.8 and 3.5 from memory.
@@ -254,54 +170,11 @@ What the compiler must do is keep chains independent and within reach:
   - The price model (`Pipeline`) can be copied and run on both versions, but today it runs only on finished code (`Products/Cost.cs`).
     Using it to choose is new work.
 
-## Laws
-
-- **1:**
-  - `front/formulas` judges exact integer expressions against BigInteger to 256 bits, beside fixed ones.
-  - `WidthLaws` keeps "every program accepted today is accepted, with the same answers" (WidthLaws.cs:85). Its generator widens:
-    - today it makes i8 to i64 and u32 parameters with `long` arguments (WidthLaws.cs:46, 96), which never reach 2^64;
-    - it must also make u64, i128 and u128 inputs, mixed integer and fixed point under `else` (the ±2^47 boundary), and values at 2^127.
-  - Plants: a `Number` that drops the carry out of its third word, and one that reads an unsigned top word as signed.
-  - Compile time and `prices/board` before and after, as gates.
-- **2:**
-  - `x86/programs` gains random 3- and 4-word sums, products, compares and divides, with flag-writing instructions between carries.
-  - Plant: an `imul` placed inside a row, which destroys CF.
-  - For ADX later: an `adox` where `adcx` belongs, which wide's check already fails in 998 of 2,000.
-- **3:**
-  - A BigInteger law that E ≥ |p − p̃| over seeded polynomials, at the edges of their ranges and near zero (|p| ≤ E).
-  - Plant: E one word too small, which must give a wrong sign near zero.
-- **4:**
-  - Lanes against the scalar path, lane by lane, on the upper tier.
-  - Plants: an unnormalized limb, and a tail without its mask.
-- **Prices:** an OF register and ADX rows, and EVEX and IFMA rows for Zen 4, before `prices/board` meets them.
-
-## What the judges changed
-
-**The first judge (language).**
-- The exact-width places are lang.md's (comparison, index, slice end, before `else`, argument), not "signed or clamped".
-- Fixed formulas have no truncating `/`, `%`, `&` or `>>`: integers need new forms.
-- Lifting ±2^47 would change answers under `else`, so it stays.
-- The top word's sign comes from the bounds.
-- The checker's facts must carry over.
-- A word-level divide is needed past 128 bits.
-- `Tight()`'s cost needs measuring.
-- `front/formulas` and `WidthLaws` were one already.
-- The spec list was incomplete.
-
-**The second judge (evidence).**
-- `lanes.py`'s chain fed back the lowest limb. It now feeds the top one: 48.2 cycles, not 26.
-- The filter's break-even ignored wrong guesses: it is about half.
-- ADX had no baseline, and the price model would misread it.
-- The Deck's lane estimate left out carries.
-- Three figures came from mixed runs: 13.06 against 13.77, 25.82 and 3.23, and imul at 1, 2 and 4 chains only.
-- The gallery's shape is a polynomial in a one-word x, not mul256.
-- mul128 on Zen 4 is unexplained.
-
 ## Where this stopped
 
 - The Deck has not run `mul256i.py`, and no plain `add`/`adc` mul256 exists on either core.
 - `sign.py` has not run over fresh inputs at planted fallback shares (0, 5, 10, 25%) on either core, nor never-settling on Zen 4.
-- The gallery's polynomial in lanes, with conversion and a masked tail, is the experiment that decides item 4.
+- The gallery's polynomial in lanes, with conversion and a masked tail, is the experiment that tests the lane strategy.
 - How many of the old gallery's worlds have intermediates past 128 bits, and how many a tick, is not counted. Without it the
   whole-program gain is unknown.
 - Zen 4's mul128 is unexplained.

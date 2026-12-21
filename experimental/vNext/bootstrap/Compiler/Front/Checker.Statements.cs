@@ -34,7 +34,7 @@ public sealed partial class Checker {
         var seen = locals.Values.Concat(module.Fields.Select(f => f.Variable)).Concat(module.Inputs).Where(v => declared.TryGetValue(v.Name, out var d) && d.Span == v.Span).Select(v => (v.Name, Was: declared[v.Name])).ToList();
         var (inside, told, shown) = (locals.ToList(), said.ToList(), proved.ToList());
         foreach (var (name, _) in seen) {
-            declared.Remove(name);
+            Undeclare(name);
         }
         locals.Clear();
         said.Clear();
@@ -43,6 +43,7 @@ public sealed partial class Checker {
         read();
         (chosen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping) = own;
         foreach (var (name, was) in seen) {
+            if (declared.TryGetValue(name, out var function)) beside[name] = function;
             declared[name] = was;
         }
         foreach (var (name, v) in inside) {
@@ -283,7 +284,7 @@ public sealed partial class Checker {
 
     void Introduce(Variable v) {
         Local(v, v.Span);
-        if (!Declare(v.Name, v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span)) {
+        if (!Declare(v.Name, v.Kind == VariableKind.Parameter ? What.Parameter : What.Local, v.Span)) {
             misnamed.Add(v.Span);
         }
         locals[v.Name] = v;  // Bind the shadowing variable even if N002 was reported once.
@@ -296,8 +297,14 @@ public sealed partial class Checker {
             locals.Remove(v.Name);
         }
         if (declared.TryGetValue(v.Name, out var d) && d.Span == v.Span) {
-            declared.Remove(v.Name);
+            Undeclare(v.Name);
         }
+    }
+
+    /// <summary>Ends a name's declaration, and gives it back to the function beside it, if there is one.</summary>
+    void Undeclare(string name) {
+        if (beside.Remove(name, out var function)) declared[name] = function;
+        else declared.Remove(name);
     }
 
     // ---- Statements
@@ -459,7 +466,7 @@ public sealed partial class Checker {
     void Everies(Syntax s, GenericSymbol g, Syntax block) {
         var form = g.Forms[0];
         var choices = form.Choices.Where(k => g.Fit.Contains(k) && k.Kind != Kind.Float32).ToList();
-        var all = choices.Select(k => (Choice: k, By: Apart(new Diagnostics { Rewritten = diagnostics.Rewritten }), Version: (FunctionSymbol)null!)).ToList();
+        var all = choices.Select(k => (Choice: k, By: Apart(new Diagnostics()), Version: (FunctionSymbol)null!)).ToList();
         diagnostics.AddRange(Together(s, form, all, f => f.By.Sentences(s, g.NameOf(f.Choice), true, block, form.Of(f.Choice)), out var fit));
         everies[g.Name] = fit.ToDictionary(k => k, k => Sentences(s, g.NameOf(k), true, block, form.Of(k)));
     }
@@ -677,7 +684,7 @@ public sealed partial class Checker {
         Syntax? valueNode = s.Nodes.Where(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Block).Select(x => (Syntax?)x).LastOrDefault();
         Expr? value = null;
         // An untyped `let` of a ring tree with an `else`, whose value may leave its type, says the type the `else` guards: without the `else`
-        // it would stand for its expression, so adding one must not change what it means silently (design/lets.md).
+        // it would stand for its expression, so adding one must not change what it means silently.
         if (type is null && s.Kind == SyntaxKind.Let && failing is not null && LetsPlant.Value != 8 && valueNode is { } guarded && s.Token(TokenKind.Name, 1) is { } guard
             && s.Child(SyntaxKind.Bindings) is null && Ring(guarded) is { } held && !held.Bounds.Within(Range.Of(held.Type.Pir!))) {
             Error("R001", guarded.Span, new($"An untyped `let` with an `else` whose value may leave `{held.Type}` must say its type") {
@@ -691,7 +698,7 @@ public sealed partial class Checker {
         }
         if (type is null && s.Kind == SyntaxKind.Let && (failing is null || LetsPlant.Value == 8) && valueNode is { } ring && s.Token(TokenKind.Assign) is not null && s.Child(SyntaxKind.Bindings) is null
             && s.Token(TokenKind.Name, 1) is { } called0 && Stands(ring) is { } stood) {
-            // An untyped `let` of a ring tree whose value may leave its type stands for its expression (design/lets.md).
+            // An untyped `let` of a ring tree whose value may leave its type stands for its expression.
             var standing = new Variable(s.TextOf(called0), stood.Type, VariableKind.Local, called0.Span);
             if (standing.Name != "_") {
                 Introduce(standing);

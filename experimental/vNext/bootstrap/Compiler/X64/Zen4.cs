@@ -23,6 +23,7 @@ public static class Zen4 {
         Clock = (625, 3),
         // Six instructions or µops a cycle, a reorder buffer of 320 (Agner §24.5, §24.8).
         Dispatch = 6,
+        Operations = 6,
         Reorder = 320,
         // Zen 2's 108 with the 44 more integer registers Zen 4 has (224 against 180, Agner §22.8, §24.8).
         Renames = 152,

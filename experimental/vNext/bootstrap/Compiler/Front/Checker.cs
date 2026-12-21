@@ -23,6 +23,10 @@ public sealed partial class Checker {
     /// <summary>Built-in table of the host interface digest.</summary>
     const string HostHash = "host_interface_hash";
     static readonly Table HostHashTable = new(HostHash, PType.Of(Kind.U8), HostTable.InterfaceHash.Bytes.ToArray().Select(b => (UInt128)b).ToArray());
+    /// <summary>What a name declares, as messages say it, for the kinds that the rules of names tell apart.</summary>
+    static class What {
+        public const string Function = "a function", Foreign = "a foreign function", Local = "a local value", Parameter = "a parameter";
+    }
     readonly Dictionary<string, (string What, Span Span)> declared = new(StringComparer.Ordinal) {
         [HostHash] = ("the built-in HostTable interface hash", default),
     };
@@ -105,7 +109,7 @@ public sealed partial class Checker {
     public static IReadOnlyList<FunctionSymbol> Heads(Syntax syntax, Diagnostics diagnostics) {
         var c = new Checker(syntax, diagnostics, new Doors(new Dictionary<string, ModuleInterface>(), []), null, null, null);
         foreach (var s in syntax.All(SyntaxKind.InterfaceFunction)) {
-            if (s.Declared is { } n && c.Declare(s.TextOf(n), "a function", n.Span)) {
+            if (s.Declared is { } n && c.Declare(s.TextOf(n), What.Function, n.Span)) {
                 var f = new FunctionSymbol(s.TextOf(n), s) { Exported = true };
                 c.Header(f);
                 c.Exportable(f);
@@ -292,10 +296,19 @@ public sealed partial class Checker {
     static Edit StandAt(int at, string text) => Stand(Span.At(at), text);
     string Text(Span span) => source.Slice(span);
 
+    /// <summary>The module's functions whose names a local value or a parameter has now. A name before `(` is a function and anywhere else a value,
+    /// so both may stand (spec/lang.md, "Bindings and calls").</summary>
+    readonly Dictionary<string, (string What, Span Span)> beside = new(StringComparer.Ordinal);
+
     bool Declare(string name, string what, Span span) {
+        if (what is What.Local or What.Parameter && declared.TryGetValue(name, out var function) && function.What is What.Function or What.Foreign) {
+            beside[name] = function;
+            declared[name] = (what, span);
+            return true;
+        }
         if (declared.TryGetValue(name, out var other)) {
             Error("N002", span, new($"Name `{name}` is already declared") {
-                Name = other.What is "a local value" or "a parameter" ? null : name,
+                Name = other.What is What.Local or What.Parameter ? null : name,
                 Note = $"`{name}` already names {other.What} in this scope.",
                 Places = other.Span.Length > 0 ? [(other.Span, "first declared here")] : [],
                 Help = "Rename one of the declarations.",
@@ -563,7 +576,7 @@ public sealed partial class Checker {
                             Places = first.Syntax.Span.Length > 0 ? [(first.Syntax.Span, "first declaration here")] : [],
                         }, Stand(s.Span, ""));
                     }
-                } else if (s.Declared is { } n && !Taken(s.TextOf(n), n.Span) && Declare(s.TextOf(n), "a function", n.Span)) {
+                } else if (s.Declared is { } n && !Taken(s.TextOf(n), n.Span) && Declare(s.TextOf(n), What.Function, n.Span)) {
                     if (s.Child(SyntaxKind.Where) is not null) {
                         Generic(s, s.TextOf(n));
                         break;
@@ -1137,7 +1150,7 @@ public sealed partial class Checker {
             }, Stand(dll.Span, ""));
         }
         foreach (var f in s.All(SyntaxKind.ForeignFunction)) {
-            if (f.Declared is not { } n || !Declare(f.TextOf(n), "a foreign function", n.Span)) {
+            if (f.Declared is not { } n || !Declare(f.TextOf(n), What.Foreign, n.Span)) {
                 continue;
             }
             var symbol = new FunctionSymbol(f.TextOf(n), f) { Inbound = convention };
@@ -1425,13 +1438,6 @@ public sealed partial class Checker {
             Noted(n.Span, own, null, Uses.Types);
             return own;
         }
-        if (name == "stream") {
-            Error("T014", s.Span, new("`stream` is not a type") {
-                Note = "A random source keeps no state. Its draws depend on the world, the instance, the source, the block, the tick and the index.",
-                Help = "Declare the source beside `state`, as `random sea`, and draw with `next(sea)`.",
-            }, Stand(s.Span, "u32"));
-            return Ty.Unknown;
-        }
         if (name is "pool" or "handle" or "array") {
             Error("T014", s.Span, new($"Unknown type `{name}`") {
                 Note = "Use `[T; N]` for an array in state, or declare a struct for related values.",
@@ -1441,11 +1447,10 @@ public sealed partial class Checker {
         if (MisspelledNumber(name, n.Span)) {
             return Ty.Unknown;
         }
-        var near = Nearest.To(s.Nodes is [var of] && name is ['v', 'e', 'c', >= '2' and <= '4' and var lanes] ? $"{of.Text}x{lanes}" : name, Plains.Keys.Concat(types.Keys).Concat(module.Declarations.Keys).Where(k => k != "Host"));
+        var near = Nearest.To(name, Plains.Keys.Concat(types.Keys).Concat(module.Declarations.Keys).Where(k => k != "Host"));
         Error("N001", n.Span, new($"Unknown type `{name}`") {
             Name = name,
-            Help = s.Nodes is [var vectorElement] && name is ['v', 'e', 'c', >= '2' and <= '4' and var width] && near == $"{vectorElement.Text}x{width}"
-                ? $"Write the vector type as `{near}`." : "Check the type name and qualify imported types with their module.",
+            Help = "Check the type name and qualify imported types with their module.",
         }, near is null ? Stand(s.Span, "fixed64") : Stand(s.Span, near));
         return Ty.Unknown;
     }
@@ -1561,7 +1566,7 @@ public sealed partial class Checker {
         var parts = s.Kind is SyntaxKind.List or SyntaxKind.Group ? s.Nodes : [s];
         if (s.Kind != SyntaxKind.List) {
             var (open, close) = s.Kind == SyntaxKind.Group ? (new Span(s.Span.Start, s.Span.Start + 1), new Span(s.Span.End - 1, s.Span.End)) : (Span.At(s.Span.Start), Span.At(s.Span.End));
-            diagnostics.Rewrite("T016", source, s.Span, new("Table literal must use brackets `[1, 2, 3]`") {
+            diagnostics.Fix("T016", source, s.Span, new("Table literal must use brackets `[1, 2, 3]`") {
                 Note = "Parentheses group expressions or construct vectors.",
             }, Replace(open, "["), Replace(close, "]"));
         }

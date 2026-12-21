@@ -185,11 +185,13 @@ public sealed partial class Lowering {
                 && Balanced(f) is { } sum) return [sum];
             switch (f.Op) {
                 case Form.Number: return [Num(f.Bounds.Low, bits)];
+                case Form.Read when f.Leaf!.Type == Ty.Limbs:
+                    return [Number.Of(Eval(f.Leaf))];
                 case Form.Read: {
                     var x = One(f.Leaf!);
                     Number Raw(Value v) {
                         // An integer that i64 holds reads as one; a wider one, which a comparison past 128 bits may read, keeps its own type.
-                        if (v.Type.IsInt) return f.Bounds.Within(Range.Of(I64)) ? new(As(v, I64, v.Type.Width < 64 ? ConvertOp.Convert : ConvertOp.Wrap))
+                        if (v.Type.IsInt) return f.Bounds.Fits(I64) ? new(As(v, I64, v.Type.Width < 64 ? ConvertOp.Convert : ConvertOp.Wrap))
                             : v.Type.Width < 64 ? new(As(v, I64, ConvertOp.Convert)) : new(v);
                         if (v.Type.Kind == Kind.Fixed32) v = As(v, PType.Fixed64, ConvertOp.Convert);
                         return new(As(v, I64, ConvertOp.Raw));
@@ -230,7 +232,7 @@ public sealed partial class Lowering {
             }
             // Only the final add or subtract may saturate to i128. Overflow still selects the same endpoint after the shift.
             var overflow = finalAdd && bits > 128 && f.Op is Form.Add or Form.Sub
-                && Formula.Width(f.A.At(f.Unit)) <= 128 && Formula.Width(f.B.At(f.Unit)) <= 128;
+                && f.A.In(f.Unit).Width <= 128 && f.B.In(f.Unit).Width <= 128;
             if (overflow) bits = 128;
             var (first, second) = Heavier(f, Aligned);
             return Pairs(first, second, (a, b) => f.Op is Form.Add or Form.Sub
@@ -267,8 +269,8 @@ public sealed partial class Lowering {
             var (left, c, d) = (f.A.A, f.A.B, f.B);
             var subtract = f.A.Op == Form.Sub;
             var difference = f.Op != f.A.Op;
-            var x = left.At(f.Unit);
-            var y = Range.Arith(difference ? Arith.Sub : Arith.Add, c.At(f.Unit), d.At(f.Unit));
+            var x = left.In(f.Unit);
+            var y = StepRange.Arith(difference ? Arith.Sub : Arith.Add, c.In(f.Unit), d.In(f.Unit));
             var limits = Range.Of(I128);
             var from = limits.Low - x.Low;
             var to = limits.High - x.High;
@@ -296,7 +298,7 @@ public sealed partial class Lowering {
             // Computing max(a, b) - min(a, b) modulo 2^64 preserves the full unsigned magnitude.
             if (x is { Op: Form.Abs, A.Op: Form.Sub } && x.Unit == unit && y.Unit == unit
                 && x.A.Bits == 65 && y.Bits <= 64 && c.Op is Cmp.Gt or Cmp.Le
-                && Formula.Width(x.A.A.At(unit)) <= 64 && Formula.Width(x.A.B.At(unit)) <= 64) {
+                && x.A.A.In(unit).Width <= 64 && x.A.B.In(unit).Width <= 64) {
                 Value Word(Formula f) => Scale(Numerators(f)[0], f.Count(unit), 64).Low;
                 var (a, b, r) = (Word(x.A.A), Word(x.A.B), Word(y));
                 var gap = Op(Arith.Sub, Op(Arith.Max, a, b), Op(Arith.Min, a, b));
@@ -304,15 +306,15 @@ public sealed partial class Lowering {
                 if (y.Bounds.Low < 0) outside = Op(Arith.Or, Test(Cmp.Lt, r, Integer(I64, 0)), outside);
                 return c.Op == Cmp.Gt ? outside : Test(Cmp.Eq, outside, Integer(PType.Bool, 0));
             }
-            var bits = Size(Math.Max(Formula.Width(x.At(unit)), Formula.Width(y.At(unit))));
-            if (bits > 128 && Unsigned(x.At(unit)) && Unsigned(y.At(unit))) {
+            var bits = Size(Math.Max(x.In(unit).Width, y.In(unit).Width));
+            if (bits > 128 && Unsigned(x.In(unit)) && Unsigned(y.In(unit))) {
                 Value Pair(Formula f) => As(Scale(Numerators(f, unsignedPair: true)[0], f.Count(unit), 128).Low, U128);
                 return Test(c.Op, Pair(x), Pair(y));
             }
             // Rewrite `a` vs `b * 2^s` as an arithmetic shift of `a` to keep the comparison within 64 bits.
             var (one, many, op) = x.Count(unit).IsOne ? (x, y, c.Op) : (y, x, c.Op.Mirrored);
             if (bits > 64 && op is not (Cmp.Eq or Cmp.Ne) && one.Count(unit).IsOne && many.Count(unit) is { IsPowerOfTwo: true } count && count.GetBitLength() is > 1 and < 64
-                && one.Bits <= 64 && many.Bits <= 64 && one.Bounds.Within(Range.Of(I64)) && many.Bounds.Within(Range.Of(I64)) && (op is Cmp.Lt or Cmp.Ge || one.Bounds.Low > long.MinValue)) {
+                && one.Bits <= 64 && many.Bits <= 64 && one.Bounds.Fits(I64) && many.Bounds.Fits(I64) && (op is Cmp.Lt or Cmp.Ge || one.Bounds.Low > long.MinValue)) {
                 var (first, second) = (Resize(Numerators(x)[0], 64).Low, Resize(Numerators(y)[0], 64).Low);  // Evaluate in source order.
                 var (a, b) = ReferenceEquals(one, x) ? (first, second) : (second, first);
                 // `a > b * 2^s` is equivalent to `a - 1 >= b * 2^s`, and likewise for `<=`.
@@ -410,7 +412,7 @@ public sealed partial class Lowering {
         // (Granlund and Montgomery, "Division by Invariant Integers using Multiplication", 1994). In units of 2^-64 the upward error
         // is below span + 2, or below 3 with 128 bits (one extra unit offsets truncation). The chosen threshold is below 2^64/(2D),
         // a lower bound on the distance of a nonintegral result from an integer in these units. With even D and half added, a smaller low word means a tie.
-        Number? ByFraction(Number n, Range of, Step step, bool floor) {
+        Number? ByFraction(Number n, StepRange of, Step step, bool floor) {
             var (one, least) = (BigInteger.One << 64, of.Low < 0 ? of.Low : 0);
             var span = of.High - least;
             if (step.N >= step.D || span >= one) return null;
@@ -439,7 +441,7 @@ public sealed partial class Lowering {
 
         // Compute floor or nearest-even n/D for a pair, or return null if D exceeds u64 or the biased sum exceeds u128.
         // An even multiple of D removes the sign without changing parity. For rounding, add floor(D/2) too. With even D, ties then leave zero remainder.
-        Number? ByPair(Number n, Range of, BigInteger d, bool floor) {
+        Number? ByPair(Number n, StepRange of, BigInteger d, bool floor) {
             var twice = of.Low < 0 ? (-of.Low + 2 * d - 1) / (2 * d) : 0;
             var add = 2 * twice * d + (floor ? 0 : d / 2);
             if (d > ulong.MaxValue || of.High + add > UInt128.MaxValue) return null;
@@ -502,7 +504,7 @@ public sealed partial class Lowering {
             return As(Take(Test(Cmp.Eq, first, Integer(U64, 0)), Op(Arith.Add, Of(then), 64), Of(first)), t);
         }
 
-        static bool Unsigned(Range bounds) => bounds.Low >= 0 && bounds.High <= UInt128.MaxValue;
+        static bool Unsigned(StepRange bounds) => bounds.Low >= 0 && bounds.High <= UInt128.MaxValue;
 
         // Floor sqrt of a u128. Dropping 2k bits leaves 63 or 64; the upper estimate overshoots by at most 2^k, so one Newton
         // step leaves at most 1 to subtract and at most 2^64 (requiring u128 before narrowing).
@@ -568,7 +570,7 @@ public sealed partial class Lowering {
             if (!root && divisor is null && type == Ty.Unit64.Pir &&
                 f is { Op: Form.Add or Form.Sub, A.Op: Form.Product, B.Op: Form.Read }
                 && f.A.To(scale) == new Step(1, scale) && f.B.To(scale) == new Step(1, 1)
-                && f.A.Bounds.Within(Formula.Times(Range.Of(I64), scale))) {
+                && f.A.At(scale).Within(Range.Of(I64))) {
                 var p = Resize(Numerators(f.A)[0], 128).Low;
                 var add = One(f.B.Leaf!);
                 var parity = Op(Arith.And, As(As(add, I64, ConvertOp.Raw), U64), 1);
@@ -579,7 +581,7 @@ public sealed partial class Lowering {
             // An integer is such a multiple too, unless it saturates before the sum does.
             if (t.IsFixed && !root && divisor is null && f.Op is Form.Add or Form.Sub
                 && f.A is { Op: Form.Read, Leaf.Type.Pir: { } from } && f.B.Op == Form.Number
-                && (from == type || f.A.WholeLeaf is not null && from.Lanes == type.Lanes && Formula.Times(f.A.Bounds, scale).Within(Range.Of(t)))) {
+                && (from == type || f.A.WholeLeaf is not null && from.Lanes == type.Lanes && f.A.At(scale).Within(Range.Of(t)))) {
                 var offset = f.B.To(scale);
                 var rounded = offset.Round(f.B.Bounds.Low);
                 if (offset.D != 2 && rounded >= Fixed.Least(t.Kind) && rounded <= Fixed.Max(t.Kind)) {
@@ -590,7 +592,7 @@ public sealed partial class Lowering {
             var floor = conversion == ConvertOp.Floor;
             var shift = step.N.IsOne && step.D.IsPowerOfTwo ? (int)step.D.GetBitLength() - 1 : -1;
             var fast = !root && !wrap && divisor is null && t.IsFixed && (shift is > 0 and < 63 || shift == 63 && f.Bits > 64);
-            var unsignedPair = root && step.D <= UInt128.MaxValue && f.Bits > 128 && Unsigned(Formula.Times(f.Bounds, step.N));
+            var unsignedPair = root && step.D <= UInt128.MaxValue && f.Bits > 128 && Unsigned(f.Bounds.Times(step.N));
             var moduloPair = wrap && t.IsFixed && !root && divisor is null && shift is > 0 and < 63;
             // A nonnegative sum can use all 64 unsigned bits (including the sign bit) before shifting.
             var unsignedWord = !root && !wrap && !floor && divisor is null && t.Kind == Kind.Fixed64 && step.D.IsPowerOfTwo && step.D.GetBitLength() is > 1 and <= 64
@@ -600,8 +602,8 @@ public sealed partial class Lowering {
             var bits = Size(f.EndBits(step));
             var most = BigInteger.Zero;
             if (by is not null) {
-                var ends = Formula.Times(by.Bounds, step.D);
-                bits = Math.Max(bits, Size(Formula.Width(ends)));
+                var ends = by.Bounds.Times(step.D);
+                bits = Math.Max(bits, Size(ends.Width));
                 most = BigInteger.Max(BigInteger.Abs(ends.Low), BigInteger.Abs(ends.High));
             }
             Value LaneEnd(int i) {
@@ -636,8 +638,8 @@ public sealed partial class Lowering {
                 var quick = constant ? ByFraction(n, f.Bounds, step, floor) : null;
                 if (quick is null) n = Scale(n, step.N, unsignedPair ? 128 : bits);
                 // An integer over 3 counts 65536/3 steps. Scaled first, it needs no division either.
-                if (constant && !step.N.IsOne) quick ??= ByFraction(n, Formula.Times(f.Bounds, step.N), new(1, step.D), floor);
-                if (constant && bits == 128) quick ??= ByPair(n, Formula.Times(f.Bounds, step.N), step.D, floor);
+                if (constant && !step.N.IsOne) quick ??= ByFraction(n, f.Bounds.Times(step.N), new(1, step.D), floor);
+                if (constant && bits == 128) quick ??= ByPair(n, f.Bounds.Times(step.N), step.D, floor);
                 Number result;
                 if (quick is { } whole) result = whole;
                 else if (root) result = Root(n, step.D, f.Bounds.High * step.N / step.D);
