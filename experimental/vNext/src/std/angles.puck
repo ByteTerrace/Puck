@@ -13,13 +13,13 @@ const fine: i128 = 1 << pi_bits
 // Apply the 80-bit scale in two 40-bit steps so the products fit in i128.
 fn times(a: i128, b: i128) -> i128 {
   let low = b & ((1 << half) - 1)
-  return wrap(((a * low) >> half) + a * (b >> half)) >> half
+  return wrap((wrap(a * low) >> half) + a * (b >> half)) >> half
 }
 fn over(a: i128, b: i128 in 1..=8 * fine) -> i128 {
   let shifted = wrap(a * (1 << half))
   return wrap((shifted / b) * (1 << half) + ((shifted % b) * (1 << half)) / b)
 }
-fn rounded(x: i128) -> unit64 { return unit_raw(wrap(i64((x + (1 << (spare - 1))) >> spare))) }
+fn rounded(x: i128) -> unit64 { return unit_raw(wrap(i64(wrap(x + (1 << (spare - 1))) >> spare))) }
 
 // Gregory's series for arctan(1/n) in radians. At n = 2 the tail after 40 terms is below 2^-80.
 fn arctan_of_one_over(n: i128 in 2..=239) -> i128 {
@@ -77,7 +77,7 @@ fn arc_angle(k: i128 in 0..=64) -> i64 {
     sum = wrap(if i % 2 == 0 then sum + term else sum - term)
     power = times(a = times(a = power, b = t), b = t)
   }
-  return wrap(i64((over(a = sum, b = 2 * pi) + (1 << (pi_bits - 66))) >> (pi_bits - 65)))
+  return wrap(i64(wrap(over(a = sum, b = 2 * pi) + (1 << (pi_bits - 66))) >> (pi_bits - 65)))
 }
 const slope: [i64; 65] = [for k in 0..65 { arc_angle(k = k) }]
 // Approximate arctan(t) by t - t^3/3 + t^5/5 - t^7/7 and multiply by 1/(2*pi) for turns.

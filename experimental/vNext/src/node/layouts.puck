@@ -47,7 +47,7 @@ export fn room(length: u64 in 0..=4294967295) -> u64 {
 }
 
 fn width(kind: u32) -> u32 { return if kind < 26 then widths[kind] else 0 }
-fn rounded(n: u64, align: u32) -> u64 { return wrap((n + align - 1) / max(align, 1) * align) }
+fn rounded(n: u64, align: u32) -> u64 { return wrap(wrap(n + align - 1) / max(align, 1) * align) }
 
 /// Parses layout descriptor `text` into `v` using `types` (at least `length(text) / 4` elements).
 export fn open(v: &Layout, types: &[Type], text: [u8]) -> Refusals.Why {
