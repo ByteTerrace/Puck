@@ -86,7 +86,7 @@ public sealed class Inliner {
         var waiting = new Stack<string>(roots);
         while (waiting.TryPop(out var name)) {
             if (reached.Add(name) && all.TryGetValue(name, out var f)) {
-                foreach (var symbol in Rewrite.All(f.Body).Select(i => i switch { Call c => c.Callee, Lookup l => l.Table, AddressOf a => a.Symbol, _ => null }).OfType<string>()) {
+                foreach (var symbol in Bodies.Own.Of(f).Uses) {
                     waiting.Push(symbol);
                 }
             }
@@ -117,7 +117,7 @@ public sealed class Inliner {
         var leaf = !Rewrite.All(whole).Any(i => i is Loop or Call or CallPointer);
         made.Add(name, f = (run, Size(leaf ? whole : run.Body), leaf));
         if (pieces is not null) {
-            var digest = digests[name] = Pieces.Of(run);
+            var digest = digests[name] = Bodies.Own.Of(run).Text;
             pieces.Inline(key, new(f, digest, this.kept.Contains(name), body.Asked!), fresh: true);
         }
         return f;

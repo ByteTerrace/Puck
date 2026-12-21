@@ -158,7 +158,7 @@ every(
   w.stop != .spent or w.steps == budget
   w.steps > 0 or w.stop == .clear
   // Clear up to `w.share` (within rounding) unless starting inside: earlier fractions stay separated.
-  let other = i128(raw(radius)) + i128(padding(solid = solid))
+  let other = raw(radius) + padding(solid = solid)
   w.share == 0 or apart(solid = solid, at = at + by * (w.share * u), core = c) + slack + 1 >= other
   // Every point along the core is likewise clear, checked with each solid's point distance.
   w.share == 0 or point_apart(solid = solid, point = at + by * (w.share * u) + c * v) + slack + 1 >= other
@@ -286,7 +286,7 @@ fn length_of(gap: fixed64x3) -> i128 in 0..=1 << 64 {
   let x = u128(abs(i128(raw(gap.x))))
   let y = u128(abs(i128(raw(gap.y))))
   let z = u128(abs(i128(raw(gap.z))))
-  return i128(isqrt(x * x + y * y + z * z))
+  return isqrt(x * x + y * y + z * z)
 }
 
 // Measured distance in raw steps between a solid's core and a point, using each solid's point query.
@@ -307,7 +307,7 @@ fn lane_out(
   b: i64 in -(1 << 20)..=1 << 20,
   k: i64 in 0..=1 << 30,
 ) -> i128 in 0..=1 << 52 {
-  return max(abs((i128(a) << 30) + i128(b) * i128(k)) - (i128(h) << 30), 0)
+  return max(abs((a << 30) + b * k) - (h << 30), 0)
 }
 
 // Returns true if a sphere of `radius` at `at + by * k / 2^30` does not penetrate the box `[-half, half]`
@@ -322,6 +322,6 @@ fn sphere_out(
   let x = lane_out(h = raw(half.x), a = raw(at.x), b = raw(by.x), k = k)
   let y = lane_out(h = raw(half.y), a = raw(at.y), b = raw(by.y), k = k)
   let z = lane_out(h = raw(half.z), a = raw(at.z), b = raw(by.z), k = k)
-  let r = i128(raw(radius)) << 30
+  let r = raw(radius) << 30
   return x * x + y * y + z * z >= r * r
 }

@@ -69,7 +69,7 @@ public sealed record MigrationEntry(Digest From, Seq<MigrationOp> Program) {
 public sealed record TimeTarget(string Profile, ulong TickNs, ulong FrameNs);
 
 /// <summary>Stores declared resource limits and composer-computed requirements for a plan.</summary>
-public sealed record Budget(ulong CpuDeclared, ulong CpuNeed, ulong GpuDeclared, ulong GpuNeed, ulong TickTime, ulong FrameOps, ulong StackBytes, ulong BakeDeclared, Seq<TimeTarget> Targets) {
+public sealed record Budget(ulong CpuDeclared, ulong CpuNeed, ulong GpuDeclared, ulong GpuNeed, ulong FrameOps, ulong StackBytes, ulong BakeDeclared, Seq<TimeTarget> Targets) {
     public uint MaxWorlds { get; init; }
     public uint MaxRetiring { get; init; }
     public Seq<NodePool> Pools { get; init; } = Seq<NodePool>.Empty;
@@ -218,7 +218,7 @@ public sealed record Plan(
     byte[] BudgetSection() {
         var b = Budget;
         var w = new ByteWriter().U64(b.CpuDeclared).U64(b.CpuNeed).U64(b.GpuDeclared).U64(b.GpuNeed)
-            .U64(b.TickTime).U64(b.FrameOps).U64(b.StackBytes).U64(b.BakeDeclared).U32(b.Targets.Count);
+            .U64(b.FrameOps).U64(b.StackBytes).U64(b.BakeDeclared).U32(b.Targets.Count);
         foreach (var t in b.Targets) {
             w.Str(t.Profile).U64(t.TickNs).U64(t.FrameNs);
         }
@@ -327,7 +327,7 @@ public sealed record Plan(
             frames.Add(new TargetProgram(r.U32("gpu target"), r.D("frame program")));
         }
         Require.That(r.Position == 32 + simSize + presentSize, "PLN99", $"Present section ended at byte {r.Position}, expected {32 + simSize + presentSize}. Compose the plan again.");
-        var budget = new Budget(r.U64("cpu declared"), r.U64("cpu need"), r.U64("gpu declared"), r.U64("gpu need"), r.U64("tick ops"), r.U64("frame ops"), r.U64("stack bytes"), r.U64("bake declared"), ReadTargets(ref r)) {
+        var budget = new Budget(r.U64("cpu declared"), r.U64("cpu need"), r.U64("gpu declared"), r.U64("gpu need"), r.U64("frame ops"), r.U64("stack bytes"), r.U64("bake declared"), ReadTargets(ref r)) {
             MaxWorlds = r.U32("max worlds"),
             MaxRetiring = r.U32("max retiring"),
             Pools = ReadPools(ref r),

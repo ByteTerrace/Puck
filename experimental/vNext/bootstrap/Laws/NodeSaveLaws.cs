@@ -77,7 +77,7 @@ public static unsafe partial class NodeLaws {
             Assert.True(arena.Slice((int)block.Offset, (int)block.Size).SequenceEqual(model.AsSpan(0, (int)block.Size)), "shoal state block bytes differ from uninterrupted interpreter");
             var grid = first.Layouts[block.Layout].Locate("depth").Offset;
             Assert.Equal(8 * (int)played, model.Skip(grid).Take(256).Sum(b => (int)b), "expected one depth mark per fish per tick");
-            Console.WriteLine($"shoal: tick {played}, {running.Plan.Budget.TickTime / 1000} ns, state {c.State}");
+            Console.WriteLine($"shoal: tick {played}, state {c.State}");
             if (saved.IsZero) {
                 var tape = Digest.Parse(host.Log.Single(l => l.Contains(": recorded ", StringComparison.Ordinal)).Split(' ')[^1], "LAW", "shoal recording");
                 using var replay = new NodeHost(Product, MappedModules.Headless.Value.Node.Products, store: store);

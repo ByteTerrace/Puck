@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Puck.Formats;
 
 namespace Puck.Pir;
@@ -192,7 +193,7 @@ public static class Verifier {
         void Define(Value v) {
             Require.That(names.TryAdd(v.Name, v.Type), "PIR02", $"Function `@{f.Name}`: SSA value `{v}` is defined more than once. Rename one definition.");
             scopes[^1].Add(v.Name);
-            TypeAllowed(v.Type, v.ToString());
+            if (v.Type.IsFloat || f.Effect == Effect.Gpu) TypeAllowed(v.Type, v.ToString());
         }
 
         void Use(Value v) {
@@ -366,7 +367,13 @@ public static class Verifier {
         static string Named(Effect effect) => effect.ToString().ToLowerInvariant();
 
         void Typecheck(Instr instr) {
-            void Is(bool ok, string why) => Require.That(ok, "PIR04", $"Function `@{f.Name}`: `{Name(instr)}` {why}");
+            void Must(bool ok, string why) {
+                if (!ok) throw new Refusal("PIR04", $"Function `@{f.Name}`: `{Name(instr)}` {why}");
+            }
+            // As `Must`, for a text with values in it.
+            void Is(bool ok, [InterpolatedStringHandlerArgument(nameof(ok))] Unless why) {
+                if (!ok) Must(false, why.Text());
+            }
             switch (instr) {
                 case Const c:
                     Is(c.Lanes.Count == c.Result.Type.Lanes && (c.Result.Type.Kind != Kind.Ptr || c.Result.Type.Lanes == 1 && c.Lanes[0] == 0), $"has invalid literal data (lane count `{c.Lanes.Count}`, type `{c.Result.Type}`). Supply one literal per lane. Only scalar `null` is valid for `ptr`.");
@@ -389,16 +396,16 @@ public static class Verifier {
                         Mode.Wrap => e.IsInt && b.Op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl || e.Kind == Kind.Unit64 && b.Op is Arith.Add or Arith.Sub,
                         Mode.Sat => e.IsInt && b.Op is Arith.Add or Arith.Sub or Arith.Mul,
                     }, $"cannot use `.{b.Mode.ToString().ToLowerInvariant()}` here. Only integer `add`, `sub`, `mul`, wrapping integer `shl` and wrapping `unit64` addition or subtraction take a mode.");
-                    Is(b.Op != Arith.Rem || e.IsInt, "requires integer operands for `rem`");
+                    Must(b.Op != Arith.Rem || e.IsInt, "requires integer operands for `rem`");
                     break;
                 }
                 case MultiplyWide m:
-                    Is(!m.Carryless || m.A.Type == PType.Of(Kind.U64), "requires two `u64` operands for carry-less multiplication");
+                    Must(!m.Carryless || m.A.Type == PType.Of(Kind.U64), "requires two `u64` operands for carry-less multiplication");
                     Is(m.A.Type == m.B.Type && (m.A.Type.Kind, m.Result.Type.Kind) is (Kind.U64, Kind.U128) or (Kind.I64, Kind.I128) && !m.A.Type.IsVector && !m.Result.Type.IsVector, $"has invalid product types `{m.A.Type}`, `{m.B.Type}` to `{m.Result.Type}`. Multiply two `u64` into `u128` or two `i64` into `i128`.");
                     break;
                 case Deposit d:
                     Is(d.Bits.Type == d.Mask.Type && d.Result.Type == d.Bits.Type && d.Bits.Type is { Kind: Kind.U32 or Kind.U64, IsVector: false }, $"expects one `u32` or `u64` type for bits, mask and result, found `({d.Bits.Type}, {d.Mask.Type}) -> {d.Result.Type}`");
-                    Is(f.Effect != Effect.Gpu, "cannot deposit or extract bits in `gpu` code");
+                    Must(f.Effect != Effect.Gpu, "cannot deposit or extract bits in `gpu` code");
                     break;
                 case Checksum c:
                     Is(c.State.Type == PType.Of(Kind.U32) && c.Word.Type == PType.Of(Kind.U64) && c.Result.Type == c.State.Type, $"expects `(u32, u64) -> u32`, found `({c.State.Type}, {c.Word.Type}) -> {c.Result.Type}`");
@@ -421,21 +428,21 @@ public static class Verifier {
                         UnaryOp.Not => (u.A.Type.Element.IsInt || u.A.Type.Element.Kind == Kind.Bool, $"does not support `{u.A.Type}`"),
                         UnaryOp.Neg or UnaryOp.Abs => (u.A.Type.IsNumeric && (u.A.Type.IsSigned || u.A.Type.IsFixed || u.A.Type.IsFloat), $"does not support `{u.A.Type}`"),
                     };
-                    Is(fits, needs);
+                    Must(fits, needs);
                     break;
                 case Sha256Step h:
                     Is(h.Words.Count == Sha256Step.Takes(h.Op) && h.Words.Append(h.Result).All(w => w.Type == PType.Vec(Kind.U32, 4)), $"requires `{Sha256Step.Takes(h.Op)}` operands and one result, all `u32x4`");
                     break;
                 case Xcr0 x:
-                    Is(x.Result.Type == PType.Of(Kind.U64), "must return `u64`");
+                    Must(x.Result.Type == PType.Of(Kind.U64), "must return `u64`");
                     break;
                 case CpuId c:
-                    Is(c.Leaf.Type == PType.U32 && c.Subleaf.Type == PType.U32 && c.Result.Type == PType.Vec(Kind.U32, 4), "requires a `u32` leaf, a `u32` subleaf and a `u32x4` result");
+                    Must(c.Leaf.Type == PType.U32 && c.Subleaf.Type == PType.U32 && c.Result.Type == PType.Vec(Kind.U32, 4), "requires a `u32` leaf, a `u32` subleaf and a `u32x4` result");
                     break;
                 case Compare c:
                     // Each comparison applies to every type compared; a value that names none is refused.
                     Is(Enum.IsDefined(c.Op), $"names no comparison ({(int)c.Op})");
-                    Is(c.Result.Type == PType.Bool, "must return `bool`");
+                    Must(c.Result.Type == PType.Bool, "must return `bool`");
                     Is(c.A.Type == c.B.Type && !c.A.Type.IsVector && c.A.Type.Kind != Kind.Ptr, $"cannot compare `{c.A.Type}` with `{c.B.Type}`. Use matching non-pointer scalars.");
                     break;
                 case Select s:
@@ -474,23 +481,23 @@ public static class Verifier {
                     Is(x.Vector.Type.IsVector && x.Lane >= 0 && x.Lane < x.Vector.Type.Lanes && x.Part.Type == x.Vector.Type.Element, $"cannot fill lane `{x.Lane}` of `{x.Vector.Type}` with `{x.Part.Type}`");
                     break;
                 case Load l:
-                    Is(l.Address.Type == PType.Ptr && l.Offset >= 0, "requires a `ptr` and a nonnegative byte offset");
+                    Must(l.Address.Type == PType.Ptr && l.Offset >= 0, "requires a `ptr` and a nonnegative byte offset");
                     break;
                 case Fault x:
-                    Is(x.At.Type == PType.Ptr, "requires a `ptr` to a zero-terminated message");
+                    Must(x.At.Type == PType.Ptr, "requires a `ptr` to a zero-terminated message");
                     break;
                 case Store s:
-                    Is(s.Address.Type == PType.Ptr && s.Offset >= 0, "requires a `ptr` and a nonnegative byte offset");
+                    Must(s.Address.Type == PType.Ptr && s.Offset >= 0, "requires a `ptr` and a nonnegative byte offset");
                     break;
                 case Atomic a:
                     Is(a.Result.Type is { Kind: Kind.U32 or Kind.U64, IsVector: false }, $"requires a scalar `u32` or `u64` result, found `{a.Result.Type}`");
-                    Is(a.Address.Type == PType.Ptr && a.Offset >= 0, "requires a `ptr` and a nonnegative byte offset");
+                    Must(a.Address.Type == PType.Ptr && a.Offset >= 0, "requires a `ptr` and a nonnegative byte offset");
                     Is(a.Operand.Type == a.Result.Type && (a.Expected is null || a.Expected.Type == a.Result.Type), $"requires operands matching its result type `{a.Result.Type}`");
-                    Is((a.Expected is not null) == (a.Op == AtomicOp.SwapIf), "requires an expected word exactly when the operation is `swap_if`");
+                    Must((a.Expected is not null) == (a.Op == AtomicOp.SwapIf), "requires an expected word exactly when the operation is `swap_if`");
                     break;
                 case Offset o:
-                    Is(o.Result.Type == PType.Ptr, "must return `ptr`");
-                    Is(o.Address.Type == PType.Ptr, "requires a `ptr` address");
+                    Must(o.Result.Type == PType.Ptr, "must return `ptr`");
+                    Must(o.Address.Type == PType.Ptr, "requires a `ptr` address");
                     break;
                 case Lookup l:
                     Is(symbols.TryGetValue(l.Table, out var element) && element == l.Result.Type && l.Index.Type is { IsInt: true, IsVector: false }, $"cannot read `@{l.Table}` as `{l.Result.Type}` with index type `{l.Index.Type}`. Check the table name, element type and scalar integer index.");
@@ -499,15 +506,15 @@ public static class Verifier {
                     Is(symbols.ContainsKey(a.Symbol), $"cannot find `@{a.Symbol}` among this module's tables, cells or CPU functions");
                     break;
                 case Stack s:
-                    Is(s.Bytes >= 1, "requires a buffer of at least one byte");
-                    Is(s.Used is null || s.Used.Type == PType.Of(Kind.U64), "requires the number of bytes in use as a `u64`");
+                    Must(s.Bytes >= 1, "requires a buffer of at least one byte");
+                    Must(s.Used is null || s.Used.Type == PType.Of(Kind.U64), "requires the number of bytes in use as a `u64`");
                     break;
                 case Indexed x:
-                    Is(x.Address.Type == PType.Ptr && x.Count.Type is { IsInt: true, IsVector: false } && x.Stride >= 1, "requires a `ptr`, a scalar integer index and a positive byte stride");
+                    Must(x.Address.Type == PType.Ptr && x.Count.Type is { IsInt: true, IsVector: false } && x.Stride >= 1, "requires a `ptr`, a scalar integer index and a positive byte stride");
                     break;
                 case CallPointer c:
-                    Is(c.Target.Type == PType.Ptr && c.Args.Concat(c.Results).All(v => !v.Type.IsVector) && c.Results.Count <= 1, "requires a `ptr` target, scalar arguments and at most one scalar result");
-                    Is(c.Convention != Convention.Puck || !c.Variadic, "cannot use variadic arguments with the Puck calling convention");
+                    Must(c.Target.Type == PType.Ptr && c.Args.Concat(c.Results).All(v => !v.Type.IsVector) && c.Results.Count <= 1, "requires a `ptr` target, scalar arguments and at most one scalar result");
+                    Must(c.Convention != Convention.Puck || !c.Variadic, "cannot use variadic arguments with the Puck calling convention");
                     break;
                 case Yield or Next or Return or Call or If or Loop or PushLoad or ShownLoad:
                     break;

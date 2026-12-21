@@ -2,7 +2,7 @@
 module Bits
 
 const all: u64 = 0xFFFFFFFFFFFFFFFF
-const halves: [u64; 6] = [for k in 0..6 { all / ((u64(1) << u64(1 << k)) | 1) }]
+const halves: [u64; 6] = [for k in 0..6 { all / ((1 << u64(1 << k)) | 1) }]
 
 /// Returns a 64-bit mask selecting alternating blocks of 2^k bits starting at bit 0, for `k` in `0..=5`.
 export fn fermat(k: u32 in 0..=5) -> u64 { return halves[k] }
@@ -15,7 +15,7 @@ example {
 // A word holds a whole number of blocks, but the last group of three is incomplete.
 fn third(k: u32 in 0..=5) -> u64 {
   var bits: u64 = 0
-  for i in 0..64 { if (i >> k) % 3 == 0 { bits = bits | (u64(1) << u64(i)) } }
+  for i in 0..64 { if (i >> k) % 3 == 0 { bits = bits | (1 << u64(i)) } }
   return bits
 }
 const thirds: [u64; 6] = [for k in 0..6 { third(k = k) }]
@@ -50,7 +50,7 @@ fn deposited(x: u64, mask: u64) -> u64 {
   var r: u64 = 0
   var k: u64 = 0
   for i in 0..64 {
-    if (mask >> u64(i)) & 1 == 1 {
+    if (mask >> i) & 1 == 1 {
       r = r | (((x >> (k & 63)) & 1) << u64(i))
       k = k + 1
     }
@@ -64,7 +64,7 @@ fn extracted(x: u64, mask: u64) -> u64 {
   var r: u64 = 0
   var k: u64 = 0
   for i in 0..64 {
-    if (mask >> u64(i)) & 1 == 1 {
+    if (mask >> i) & 1 == 1 {
       r = r | (((x >> u64(i)) & 1) << (k & 63))
       k = k + 1
     }
@@ -123,7 +123,7 @@ export fn low_mask(count: u32 in 0..=bits(T)) -> T where T in unsigned {
 
 every(count: u32 in 0..=bits(T)) {
   let mask: T = low_mask(count = count)
-  u32(popcount(mask)) == count and mask & wrap(mask + 1) == 0
+  popcount(mask) == count and mask & wrap(mask + 1) == 0
 }
 
 example {
@@ -137,7 +137,7 @@ usual board(count: u32 in 0..=64) {
   let mask: u64 = low_mask(count = count)
 }
 /// Returns the minimum number of bits needed to represent `x` (`0` for `0`; `4` for `8..=15`).
-export fn bit_length(x: T) -> u32 in 0..=bits(T) where T in unsigned { return bits(T) - u32(lzcnt(x)) }
+export fn bit_length(x: T) -> u32 in 0..=bits(T) where T in unsigned { return bits(T) - lzcnt(x) }
 
 every(x: T) {
   let n = bit_length(x = x)

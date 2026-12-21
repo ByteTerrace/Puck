@@ -34,14 +34,14 @@ example {
 
 // Three 21-bit axes fill 63 bits: coordinates lie in -2^20..2^20, leaving bit 63 clear.
 const bits: u32 = 21
-const side: i32 = 1 << i32(bits - 1)
-const last: u64 = (u64(1) << u64(3 * bits)) - 1
+const side: i32 = 1 << (bits - 1)
+const last: u64 = (1 << u64(3 * bits)) - 1
 
 /// Returns the 63-bit 3D Morton key for grid `cell`, with each coordinate in `-1048576..1048576` (`-2^20..2^20`).
 export fn key3(cell: i32x3 in -side..side) -> u64 in 0..=last {
-  let x = Bits.spread3(x = u32(cell.x + side))
-  let y = Bits.spread3(x = u32(cell.y + side))
-  let z = Bits.spread3(x = u32(cell.z + side))
+  let x = Bits.spread3(x = cell.x + side)
+  let y = Bits.spread3(x = cell.y + side)
+  let z = Bits.spread3(x = cell.z + side)
   return (x | (y << 1) | (z << 2)) & last
 }
 
@@ -110,7 +110,7 @@ example {
 
 /// Returns k in `0..=32` for the smallest aligned square of side 2^k (aligned from -2^31 on each axis) containing the
 /// cells of `a` and `b`. Equal keys return `0`.
-export fn level2(a: u64, b: u64) -> u32 in 0..=32 { return u32((65 - lzcnt(a ^ b)) / 2) }
+export fn level2(a: u64, b: u64) -> u32 in 0..=32 { return (65 - lzcnt(a ^ b)) / 2 }
 
 example {
   level2(a = key2(cell = (4, 4)), b = key2(cell = (4, 4))) == 0
@@ -121,13 +121,13 @@ example {
 /// Returns k in `0..=21` for the smallest aligned cube of side 2^k (aligned from -2^20 on each axis) containing the
 /// cells of `a` and `b`. Equal keys return `0`.
 export fn level3(a: u64 in 0..=last, b: u64 in 0..=last) -> u32 in 0..=22 {
-  return u32((66 - lzcnt(a ^ b)) / 3)
+  return (66 - lzcnt(a ^ b)) / 3
 }
 
 // Cubes of side 2^k hold the keys that agree past their lowest 3 * k bits.
 every(a: u64 in 0..=last, x: u64 in 0..=last, n: u64 in 0..64) {
   let b = a ^ (x >> n)
-  let k = u64(level3(a = a, b = b))
+  let k = level3(a = a, b = b)
   k <= 21 and a >> min(3 * k, 63) == b >> min(3 * k, 63)
   k == 0 or a >> min(sat(3 * k - 3), 63) != b >> min(sat(3 * k - 3), 63)
 }
