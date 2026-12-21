@@ -20,7 +20,7 @@ public static class EditLaws {
         // `Sha256` calls `nth`, which calls `is_prime`; each step specifies expected indices into `Cubes`/`Squares`.
         (string What, Source[] Sources, int First, int Second)[] steps = [
             ("as it is", plain, 0, 1),
-            ("`nth` begins at 3", Edited("if rank == 0 { return 2 }", "if rank == 0 { return 3 }"), 1, 1),
+            ("`nth` begins at 3", Edited("if index == 0 { return 2 }", "if index == 0 { return 3 }"), 1, 1),
             ("`is_prime` denies 3", Edited("if n & 1 == 0 { return n == 2 }", "if n & 1 == 0 { return n == 2 }\n  if n == 3 { return false }"), 0, 2),
             ("restored", plain, 0, 1),
         ];

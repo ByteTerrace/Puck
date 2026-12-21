@@ -349,7 +349,7 @@ public static class SourcePrograms {
         // Emits the imported Kit module defining Hue, Mask, Duo, Case, constants, and helper functions.
         void Neighbour() {
             kit = true;
-            sb.Append("module Kit\nexport ").Append(Declared("enum", "Hue")).Append("export ").Append(Declared("set", "Mask"));
+            sb.Append("module Kit\nexport ").Append(Declared("enum", "Hue")).Append("export ").Append(Declared("flags", "Mask"));
             sb.Append($"export struct Duo {{ hue: Hue n: i32 mask: Mask }}\nexport enum Case {{ none {string.Join(' ', Cases.Select(c => $"{c.Name}({c.Type})"))} }}\nexport fn same(of: Case) -> Case {{ return of }}\nexport fn again(of: Case?) -> Case? {{ return of }}\nexport const most: u32 = 3\nexport const weights: [i16; 4] = [-5, 0, 300, 32767]\n");
             sb.Append($"export const hues: [Hue; 3] = [{Any("Hue")}, {Any("Hue")}, {Any("Hue")}]\nconst primes: [u32; 5] = [2, 3, 5, 7, 11]\nfn none(v: i32) {{ let same = v }}\n");
             if (Named["Hue"].Said) sb.Append("export ").Append(Maker("Hue"));
