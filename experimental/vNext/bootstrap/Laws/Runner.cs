@@ -73,8 +73,8 @@ public static class Runner {
                 AcceptedLaws.Keep();
                 return 0;
             }
-            if (args is ["--record"]) {
-                CallRecordLaws.Record();
+            if (args is ["--record"] or ["--record", "--anywhere"]) {
+                CallRecordLaws.Record(anywhere: args.Length == 2);
                 return 0;
             }
             _ = Scratch.Run;
