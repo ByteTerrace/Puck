@@ -67,11 +67,25 @@ public static unsafe class X64Forms {
         yield return new("crc32", "crc32 %x, %y", PType.Of(Kind.U32), [PType.Of(Kind.U32), PType.Of(Kind.U64)], Fit.Any);
     }
 
-    static bool Stands(Form f) {
+    // A function of one form: the proofs its operands need, then the form.
+    static string Text(Form f) {
         var proofs = f.Operands.Select((_, i) => Proof(f, i)).ToArray();
         var head = string.Join(", ", f.Operands.Select((o, i) => $"%{"xyz"[i]}{(proofs[i] is null ? "" : "0")}: {o}"));
+        return $"module form\nfn @f({head}) -> ({f.Type}) effect node {{\n{string.Concat(proofs)}  %r = {f.Line}\n  return %r\n}}\n";
+    }
+
+    // Each form that stands, compiled alone: x86/printed reads them.
+    internal static IEnumerable<(string Name, byte[] Code)> Compiled() {
+        foreach (var f in All().Where(Stands)) {
+            var code = Puck.Compiler.X64.Linker.Compile(Parser.Parse(Text(f)), ["f"], false);
+            var at = code.Function("f");
+            yield return (f.Name, code.Text[at.Offset..(at.Offset + at.Size)]);
+        }
+    }
+
+    static bool Stands(Form f) {
         try {
-            Verifier.Verify(Parser.Parse($"module form\nfn @f({head}) -> ({f.Type}) effect node {{\n{string.Concat(proofs)}  %r = {f.Line}\n  return %r\n}}\n"));
+            Verifier.Verify(Parser.Parse(Text(f)));
             return true;
         } catch (Refusal) {
             return false;
