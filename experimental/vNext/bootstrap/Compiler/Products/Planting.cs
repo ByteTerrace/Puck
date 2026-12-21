@@ -24,11 +24,15 @@ static partial class Planting {
     const long FirstSteps = 200_000;
     /// <summary>Drawn inputs at a time, and how many times, on which a function is held against the one with the mistake, where not all are.</summary>
     const int Compared = 4_000, Rounds = 5;
+    /// <summary>The most bytes of inputs at a time: fewer are drawn of a function that points at much.</summary>
+    const int MostBytes = 32 << 20;
     /// <summary>Inputs that show a mistake and that the sentences pass over, before all of them are taken to be such.</summary>
     const int Passed = 40;
     /// <summary>Most inputs that are gathered from the calls of the blocks to one function, and the most interpreter steps for that.</summary>
     const int MostAsked = 2_000;
     const long MostSteps = 20_000_000;
+    /// <summary>The interpreter steps after which an input that shows a mistake is made no smaller.</summary>
+    const long SmallerSteps = 5_000_000;
     /// <summary>Most sessions side by side, and how many mistakes one checks before a new one takes its place.</summary>
     const int Workers = 8, Renewed = 24;
     /// <summary>The processor time after which a block with a mistake is taken not to end, and so to notice it.</summary>
@@ -137,20 +141,22 @@ static partial class Planting {
 
         /// <summary>
         /// What the blocks call <paramref name="f"/> with, as the interpreter sees it over the cases that `check` draws: at most <see cref="MostAsked"/>
-        /// inputs, each once. Nothing for a function that takes views, whose contents the call does not say.
+        /// inputs, each once, with what their references and views point at.
         /// </summary>
-        public List<BigInteger[][]> Asked(FunctionSymbol f, List<Edges.Part> parts) {
+        public List<BigInteger[][]> Asked(FunctionSymbol f) {
             lock (asked) {
                 if (asked.TryGetValue(f.Name, out var known)) return known;
                 var (seen, all, steps) = (new HashSet<string>(StringComparer.Ordinal), new List<BigInteger[][]>(), MostSteps);
+                var takes = new Arguments(f.Parameters.Select(p => p.Type));
+                Trials.Runner? runner = null;
                 void Calling(string name, BigInteger[][] args) {
-                    if (name == f.Name && all.Count < MostAsked && seen.Add(string.Join(' ', args.SelectMany(a => a)))) all.Add([.. args.SelectMany(a => a.Select(v => new[] { v }))]);
+                    if (name == f.Name && all.Count < MostAsked && takes.Read(args, runner!.Peek) is { } input && seen.Add(string.Join(' ', input.Select(v => string.Join(',', v))))) all.Add(input);
                 }
-                foreach (var b in parts.Any(p => p.Many) ? [] : Blocks) {
+                foreach (var b in Blocks) {
                     var code = Linked(b.Name);
                     if (!code.Functions.Any(x => x.Name == f.Name)) continue;
                     var block = Trials.Block(code, b.Name, [.. b.Parameters.SkipLast(1).Select(p => p.Type)]);
-                    var runner = new Trials.Runner(code, block.Name, block.Takes, block.Parts, Calling) { Most = FirstSteps };
+                    runner = new Trials.Runner(code, block.Name, block.Takes, Calling) { Most = FirstSteps };
                     for (var n = 0; n < block.Drawn && runner.Spent < MostSteps / 8 && steps - runner.Spent > 0; n++) runner.Fails(block.Input(n));
                     steps -= runner.Spent;
                 }
@@ -180,7 +186,7 @@ static partial class Planting {
                 var takes = s.Parameters.SkipLast(1).Select(p => p.Type).ToList();
                 var block = Trials.Block(code, s.Name, takes);
                 var asks = false;
-                var runner = new Trials.Runner(code, s.Name, takes, block.Parts, (name, _) => asks |= name == f.Name) { Most = FirstSteps };
+                var runner = new Trials.Runner(code, s.Name, takes, (name, _) => asks |= name == f.Name) { Most = FirstSteps };
                 for (var n = 0; n < Draws; n++) {
                     var drawn = block.Input(n);
                     var at = 0;
@@ -310,7 +316,7 @@ static partial class Planting {
         foreach (var b in c.Reached) {
             var code = with.Linked(b.Name);
             var block = Trials.Block(code, b.Name, [.. b.Parameters.SkipLast(1).Select(p => p.Type)]);
-            var runner = new Trials.Runner(code, block.Name, block.Takes, block.Parts) { Most = FirstSteps };
+            var runner = new Trials.Runner(code, block.Name, block.Takes) { Most = FirstSteps };
             for (var n = 0; n < Math.Min(First, block.Drawn); n++) {
                 if (runner.Fails(block.Input(n)) is null) continue;
                 if (runner.Exceeded) break;
@@ -330,8 +336,6 @@ static partial class Planting {
 
     // ---- an input that shows the difference
 
-    const string Beside = "planted", Differs = "differs";
-
     /// <summary>
     /// Finds an input for which the function answers otherwise with the mistake than without. A private function without a block of its own is
     /// asked through those that call it, since nobody else can.
@@ -346,99 +350,209 @@ static partial class Planting {
         if (changed.Any(f => Written(f.Name) == c.Name)) changed.RemoveAll(f => Written(f.Name) != c.Name);
         var (hidden, compared) = (false, false);
         foreach (var f in changed) {
-            var takes = f.Parameters.Select(p => p.Type).ToList();
-            if (takes.Count == 0 || !takes.All(Edges.Makes) || !Edges.Makes(f.Result) || f.Result is Ty.View) {
+            if (!Pair.Runs(f)) {
                 hidden = true;
                 continue;
             }
             compared = true;
-            var both = Linker.Merge([home.Linked(f.Name), with.Linked(f.Name) with { Name = Beside }]);
-            both = both with { Functions = both.Functions.Append(Difference(f, takes)).ToArray() };
-            var block = Trials.Block(both, Differs, takes, Compared);
-            var runner = new Trials.Runner(both, Differs, takes, block.Parts);
+            var pair = new Pair(f, home, with);
             var sentences = home.Sentences(f);
             BigInteger[][]? input = null;
-            bool Shows(BigInteger[][] now) => runner.Fails(now) is not null && !sentences.PassOver(now);
+            bool Shows(BigInteger[][] now) => pair.Differs(now) && !sentences.PassOver(now);
             // What the blocks ask comes first: an input that they ask and whose other answer they do not notice says the most.
-            var asks = home.Asked(f, block.Parts);
+            var asks = home.Asked(f);
             for (var at = 0; at < asks.Count && input is null; at++) {
-                var from = at;
-                var how = MachineTrials.Try([(both, block with { Whole = false, Drawn = asks.Count - from, Input = n => asks[from + n] })], Silence)[0];
-                if (how.How is not (MachineTrials.Ending.Failed or MachineTrials.Ending.Stopped) || how.At < 0) break;
-                at = from + (int)how.At;
+                if (pair.First(at, asks.Count, n => asks[(int)n]) is not { } found) break;
+                at = (int)found;
                 if (Shows(asks[at])) input = asks[at];
             }
-            var passed = 0;
-            for (long at = 0, end = block.Whole ? (long)block.All! : (long)Rounds * block.Drawn; at < end && input is null && passed < Passed; at++) {
-                var from = at;
-                BigInteger[][] Nth(long n) => block.Whole ? Edges.Nth(block.Parts, n) : block.Input((int)n);
-                var how = block.Whole && from == 0 ? MachineTrials.Try([(both, block)], Silence)[0]
-                    : MachineTrials.Try([(both, block with { Whole = false, Drawn = (int)Math.Min(Compared, end - from), Input = n => Nth(from + n) })], Silence)[0];
-                if (how.How is not (MachineTrials.Ending.Failed or MachineTrials.Ending.Stopped) || how.At < 0) {
-                    if (block.Whole && from == 0) break;
-                    at = from + Compared - 1;
-                    continue;
+            // An input that differs only in what nobody can read, or that is passed over, is looked past, but not for ever.
+            var (passed, unread) = (0, 0);
+            for (long at = 0; at < pair.Count && input is null && passed + unread < Passed; at++) {
+                if (pair.First(at, pair.Count, pair.Nth) is not { } found) break;
+                at = found;
+                var one = pair.Nth(at);
+                if (!pair.Differs(one)) {
+                    unread++;
+                } else if (sentences.PassOver(one)) {
+                    (passed, c.Shown) = (passed + 1, c.Shown ?? pair.Asked(one));
+                } else {
+                    input = one;
                 }
-                at = from + how.At;
-                var one = how.Whole || !block.Whole || from > 0 ? Nth(at) : block.Input((int)how.At);
-                if (runner.Fails(one) is null) continue;
-                if (sentences.PassOver(one)) {
-                    (passed, c.Shown) = (passed + 1, c.Shown ?? $"`{Written(f.Name)}({Edges.Said(f.Parameters, one)})`");
-                    continue;
-                }
-                input = one;
             }
             if (input is null) {
                 if (passed == 0) continue;
                 c.How = End.Passed;
                 return;
             }
-            input = Edges.Smaller(block.Parts, input, Shows);
-            string Answer(string name) {
-                try {
-                    return Edges.Said([new Variable("it", f.Result, VariableKind.Local, default)], [.. runner.Call(name, input, false).SelectMany(l => l.Select(v => new[] { v }))])["it = ".Length..];
-                } catch (Exception e) when (e is Refusal or InvalidOperationException or ArithmeticException) {
-                    return "nothing: it stops";
-                }
-            }
-            var version = f.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal) ? $" as `{f.Name[(f.Name.IndexOf(FunctionSymbol.Made, StringComparison.Ordinal) + 1)..]}`" : "";
-            c.Shown = $"`{Written(f.Name)}({Edges.Said(f.Parameters, input)})`{version} is `{Answer(f.Name)}`, and with the mistake `{Answer($"{Beside}.{f.Name}")}`";
+            var until = pair.Spent + SmallerSteps;
+            c.Shown = pair.Said(Edges.Smaller(pair.Parts, input, now => pair.Spent < until && Shows(now)));
             c.How = End.Unnoticed;
             return;
         }
         c.Hidden = hidden && !compared;
     }
 
-    /// <summary>A function that calls <paramref name="f"/> and the one with the mistake, and gives 1 where their answers differ. An optional answer that is not there has no value to compare.</summary>
-    static Function Difference(FunctionSymbol f, List<Ty> takes) {
-        var (body, count) = (new List<Instr>(), 0);
-        Value New(PType type) => new($"v{count++}", type);
-        Value Add(Value v, Func<Value, Instr> made) {
-            body.Add(made(v));
-            return v;
+    /// <summary>A function beside itself with the mistake: both get the same input, each with memory of its own for what it may write.</summary>
+    sealed class Pair {
+        const string Beside = "planted", Name = "differs";
+        readonly FunctionSymbol f;
+        readonly List<Ty> takes;
+        /// <summary>The parameters through which the function may write, and the first item of each parameter in an input.</summary>
+        readonly List<int> writes;
+        readonly int[] items;
+        readonly Module both;
+        readonly Trials.Runner runner;
+        readonly Arguments all, gives;
+        readonly MachineTrials.Block drawn;
+
+        static bool Writes(Ty t) => t is Ty.Ref or Ty.View { Writes: true };
+
+        /// <summary>Whether inputs for a function can be drawn and its answers compared.</summary>
+        public static bool Runs(FunctionSymbol f) => f.Parameters.Count > 0 && f.Parameters.All(p => Edges.Draws(p.Type))
+            && (f.Result == Ty.None ? f.Parameters.Any(p => Writes(p.Type)) : f.Result is not (Ty.Ref or Ty.View) && Edges.Draws(f.Result));
+
+        public Pair(FunctionSymbol f, Made home, Made with) {
+            this.f = f;
+            takes = [.. f.Parameters.Select(p => p.Type)];
+            writes = [.. Enumerable.Range(0, takes.Count).Where(i => Writes(takes[i]))];
+            items = [.. Enumerable.Range(0, takes.Count + 1).Select(i => new Arguments(takes.Take(i)).Items.Count)];
+            List<Ty> twice = [.. takes, .. writes.Select(i => takes[i])];
+            (all, gives) = (new(twice), new(f.Result == Ty.None ? [] : [f.Result]));
+            both = Linker.Merge([home.Linked(f.Name), with.Linked(f.Name) with { Name = Beside }]);
+            runner = new Trials.Runner(both, f.Name, takes);
+            // What is written stays so from one input to the next, and then only inputs that are laid out anew will do.
+            drawn = Trials.Block(both, f.Name, takes, Compared, writes.Count == 0);
+            Count = drawn.Whole ? (long)drawn.All! : (long)Rounds * drawn.Drawn;
+            both = both with { Functions = both.Functions.Append(Difference()).ToArray() };
+            drawn = drawn with { Name = Name, Takes = twice };
         }
-        Value[] args = [.. takes.SelectMany(t => t.Leaves).Select(New)];
-        Value[] Called(string name) {
-            Value[] results = [.. f.Result.Leaves.Select(New)];
-            body.Add(new Call(results, name, args));
-            return results;
+
+        public IReadOnlyList<Edges.Part> Parts => drawn.Parts;
+        /// <summary>How many inputs the two are held against each other on, and each of them.</summary>
+        public long Count { get; }
+        public BigInteger[][] Nth(long n) => drawn.Whole ? Edges.Nth(drawn.Parts, n) : drawn.Input((int)n);
+        /// <summary>Interpreter steps so far.</summary>
+        public long Spent => runner.Spent;
+
+        /// <summary>The first place from <paramref name="from"/> on for whose input the machine code of the two differs, or null.</summary>
+        public long? First(long from, long end, Func<long, BigInteger[][]> input) {
+            // All at once where nothing has differed yet: the inputs then need not be sent.
+            if (from == 0 && drawn.Whole && end == Count) {
+                var how = MachineTrials.Try([(both, drawn)], Silence)[0];
+                return how.How is not (MachineTrials.Ending.Failed or MachineTrials.Ending.Stopped) || how.At < 0 ? null : how.Whole ? how.At : Place(drawn.Input((int)how.At));
+            }
+            var most = Math.Max(1, Math.Min(Compared, MostBytes / all.Size));
+            for (; from < end; from += most) {
+                var start = from;
+                var how = MachineTrials.Try([(both, drawn with { Whole = false, Drawn = (int)Math.Min(most, end - start), Input = n => Twice(input(start + n)) })], Silence)[0];
+                if (how.How is MachineTrials.Ending.Failed or MachineTrials.Ending.Stopped && how.At >= 0) return start + how.At;
+            }
+            return null;
         }
-        var (one, two) = (Called(f.Name), Called($"{Beside}.{f.Name}"));
-        Value And(Arith op, Value a, Value b) => Add(New(PType.Bool), v => new Binary(v, op, Mode.Proved, a, b));
-        Value Same(Value a, Value b) => !a.Type.IsVector ? Add(New(PType.Bool), v => new Compare(v, Cmp.Eq, a, b))
-            : Enumerable.Range(0, a.Type.Lanes).Select(i => Same(Add(New(a.Type.Element), v => new Extract(v, a, i)), Add(New(b.Type.Element), v => new Extract(v, b, i)))).Aggregate((x, y) => And(Arith.And, x, y));
-        var each = one.Zip(two, Same).ToList();
-        var same = each.Aggregate((x, y) => And(Arith.And, x, y));
-        if (f.Result is Ty.Maybe) {
-            // Alike where both are none.
-            var none = Add(New(PType.Bool), v => new Pir.Unary(v, UnaryOp.Not, one[^1]));
-            var rest = each.SkipLast(1).Aggregate((x, y) => And(Arith.And, x, y));
-            same = And(Arith.And, each[^1], And(Arith.Or, none, rest));
+
+        /// <summary>The place of an input among all of them.</summary>
+        long Place(BigInteger[][] input) => (long)drawn.Parts.Cast<Edges.Number>().Zip(input).Aggregate(BigInteger.Zero, (n, x) => n * x.First.Size + (x.First.Closed ? x.First.Known.ToList().IndexOf(x.Second[0]) : x.Second[0] - x.First.Domain.Low));
+
+        BigInteger[][] Twice(BigInteger[][] input) => [.. input, .. writes.SelectMany(i => input[items[i]..items[i + 1]])];
+
+        // ---- what they answer
+
+        /// <summary>What a call gave and what it left in what it may write, or nothing where it stopped.</summary>
+        sealed record Answer(bool Stops, BigInteger[][] Gives, BigInteger[][] Left);
+
+        Answer Of(bool mistaken, BigInteger[][] input) {
+            try {
+                var given = runner.Call(mistaken ? $"{Beside}.{f.Name}" : f.Name, input, false);
+                return new(false, gives.Read(given, runner.Peek)!, writes.Count == 0 ? [] : runner.Left());
+            } catch (Exception e) when (e is Refusal or InvalidOperationException or ArithmeticException or ArgumentException or IndexOutOfRangeException) {
+                return new(true, [], []);
+            }
         }
-        var (zero, line) = (Add(New(PType.U32), v => new Const(v, new UInt128[] { 0 })), Add(New(PType.U32), v => new Const(v, new UInt128[] { 1 })));
-        var gives = Add(New(PType.U32), v => new Pir.Select(v, same, zero, line));
-        body.Add(new Return(new[] { gives }));
-        Value[] all = [.. args, new Value("report", PType.Ptr)];
-        return new Function(Differs, new Pir.Binding?[all.Length], new[] { PType.U32 }, new Pir.Binding?[1], Effect.Sim, Stage.None, null, new Region(all, body.ToArray()), Seq<int>.Empty);
+
+        static bool Same(BigInteger[][] a, BigInteger[][] b) => a.Length == b.Length && a.Zip(b).All(x => x.First.AsSpan().SequenceEqual(x.Second));
+
+        /// <summary>Whether the interpreter finds that they differ, in what a program can read.</summary>
+        public bool Differs(BigInteger[][] input) {
+            var (one, two) = (Of(false, input), Of(true, input));
+            return one.Stops != two.Stops || !Same(one.Gives, two.Gives) || !Same(one.Left, two.Left);
+        }
+
+        /// <summary>The call with an input, as the language writes it.</summary>
+        public string Asked(BigInteger[][] input) => $"`{Written(f.Name)}({Edges.Said(f.Parameters, input)})`";
+
+        /// <summary>The call with an input that shows the difference, and that difference.</summary>
+        public string Said(BigInteger[][] input) {
+            const int Long = 200;
+            var version = f.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal) ? $" as `{f.Name[(f.Name.IndexOf(FunctionSymbol.Made, StringComparison.Ordinal) + 1)..]}`" : "";
+            var (one, two, asked) = (Of(false, input), Of(true, input), Asked(input) + version);
+            string Whole(Answer a) => a.Stops ? "nothing: it stops" : f.Result == Ty.None ? "done" : Edges.Said([new Variable("it", f.Result, VariableKind.Local, default)], a.Gives)["it = ".Length..];
+            string Both(string first, string second) => $"`{first}`, and with the mistake `{second}`";
+            if (one.Stops || two.Stops || !Same(one.Gives, two.Gives)) {
+                var (first, second) = (Whole(one), Whole(two));
+                return one.Stops || two.Stops || Math.Max(first.Length, second.Length) <= Long ? $"{asked} is {Both(first, second)}" : $"{asked} gives {Part("", f.Result, one.Gives, two.Gives)}";
+            }
+            var p = writes.First(i => !Same(one.Left[items[i]..items[i + 1]], two.Left[items[i]..items[i + 1]]));
+            return $"{asked} leaves {Part(f.Parameters[p].Name, takes[p], one.Left[items[p]..items[p + 1]], two.Left[items[p]..items[p + 1]])}";
+
+            // The first number in which two values differ, by its place.
+            string Part(string name, Ty t, BigInteger[][] first, BigInteger[][] second) {
+                var of = t is Ty.View { Count: null } v ? new Ty.Array(v.Element, Edges.Longest) : t;
+                var (a, b) = (first.SelectMany(x => x).ToList(), second.SelectMany(x => x).ToList());
+                var k = Enumerable.Range(0, a.Count).First(n => a[n] != b[n]);
+                var (place, leaf) = Edges.Place(of, k);
+                return $"`{name}{place}` = {Both(Edges.Said(leaf, () => a[k]), Edges.Said(leaf, () => b[k]))}";
+            }
+        }
+
+        /// <summary>
+        /// A function that calls the two and gives 1 where they differ: in an answer, or in the memory of what they may write. An optional answer that
+        /// is not there has no value to compare. Bytes that no value has may differ too, which the interpreter then tells.
+        /// </summary>
+        Function Difference() {
+            var (body, count) = (new List<Instr>(), 0);
+            Value New(PType type) => new($"v{count++}", type);
+            Value Add(Value v, Func<Value, Instr> made) {
+                body.Add(made(v));
+                return v;
+            }
+            Value[] args = [.. all.Leaves.Select(l => New(l.Type))];
+            int Register(int parameter) => takes.Take(parameter).Sum(t => t.Leaves.Count());
+            var own = Register(takes.Count);
+            var beside = args[..own];
+            var rooms = new List<(Value One, Value Two, int Bytes)>();
+            foreach (var i in writes) {
+                var (at, twin) = (Register(i), own + writes.TakeWhile(w => w != i).Sum(w => takes[w].Leaves.Count()));
+                beside[at] = args[twin];
+                rooms.Add((args[at], args[twin], takes[i] is Ty.View v ? (int)(v.Count ?? Edges.Longest) * v.Stride : new Ty.View(((Ty.Ref)takes[i]).Target, false).Stride));
+            }
+            Value[] Called(string name, Value[] with) {
+                Value[] results = [.. f.Result.Leaves.Select(New)];
+                body.Add(new Call(results, name, with));
+                return results;
+            }
+            var (one, two) = (Called(f.Name, args[..own]), Called($"{Beside}.{f.Name}", beside));
+            Value Bits(Arith op, Value a, Value b) => Add(New(a.Type), v => new Binary(v, op, Mode.Proved, a, b));
+            Value Same(Value a, Value b) => !a.Type.IsVector ? Add(New(PType.Bool), v => new Compare(v, Cmp.Eq, a, b))
+                : Enumerable.Range(0, a.Type.Lanes).Select(i => Same(Add(New(a.Type.Element), v => new Extract(v, a, i)), Add(New(b.Type.Element), v => new Extract(v, b, i)))).Aggregate((x, y) => Bits(Arith.And, x, y));
+            var each = one.Zip(two, Same).ToList();
+            if (f.Result is Ty.Maybe) {
+                // Alike where both are none.
+                var none = Add(New(PType.Bool), v => new Pir.Unary(v, UnaryOp.Not, one[^1]));
+                each = [each[^1], Bits(Arith.Or, none, each.SkipLast(1).Aggregate((x, y) => Bits(Arith.And, x, y)))];
+            }
+            var four = PType.Vec(Kind.U64, 4);
+            foreach (var (first, second, bytes) in rooms) {
+                Value Load(Value from, int at) => Add(New(four), v => new Load(v, from, at));
+                var apart = Enumerable.Range(0, (bytes + 31) / 32).Select(k => Bits(Arith.Xor, Load(first, 32 * k), Load(second, 32 * k))).Aggregate((x, y) => Bits(Arith.Or, x, y));
+                each.Add(Same(apart, Add(New(four), v => new Const(v, new UInt128[4]))));
+            }
+            var same = each.Aggregate((x, y) => Bits(Arith.And, x, y));
+            var (zero, line) = (Add(New(PType.U32), v => new Const(v, new UInt128[] { 0 })), Add(New(PType.U32), v => new Const(v, new UInt128[] { 1 })));
+            var gives = Add(New(PType.U32), v => new Pir.Select(v, same, zero, line));
+            body.Add(new Return(new[] { gives }));
+            Value[] takesAll = [.. args, new Value("report", PType.Ptr)];
+            return new Function(Name, new Pir.Binding?[takesAll.Length], new[] { PType.U32 }, new Pir.Binding?[1], Effect.Sim, Stage.None, null, new Region(takesAll, body.ToArray()), Seq<int>.Empty);
+        }
     }
 }
