@@ -7,12 +7,14 @@ Angles.sincos_half                         14.9                14.9
 Bits.above                                 0.9                 0.9
 Bits.between                               3.1                 3.1
 Bits.between by the worlds                 3.1                 3.1  1.00 a tick
+Bits.between usual board                   3.1                 3.1
 Bits.bit_length for u64                    0.6                 0.6
 Bits.ceil_power for u64                    2.9                 2.9
 Bits.fermat                                1.7                 1.7
 Bits.gather2                               4.3                 4.3
 Bits.gather3                               4.3                 4.3
 Bits.low_mask for u64                      0.6                 0.6
+Bits.low_mask usual board                  0.6                 0.6  jumps 0.02
 Bits.lowest_bit for u64                    0.6                 0.6
 Bits.reverse                               3.1                 3.1
 Bits.spread2                               2.9                 2.9
@@ -37,6 +39,7 @@ Boxes.crossed                              43.7                79.7
 Boxes.crossed by the worlds                10.6                79.7  6.00 a tick
 Boxes.crossed3                             42.6                78.9
 Boxes.crossed3 by the worlds               12.6                78.9  6.00 a tick
+Boxes.crossed3 usual sweeps                43.4                78.9  jumps 0.58 0.42 0.42 0.42 0.62 0.38 0.38 0.38 0.52 0.48 0.48 0.48 0.01 0.99, none 0.92
 Boxes.cut for 2 lanes                      4.6                 4.6
 Boxes.cut for 3 lanes                      6.3                 6.3
 Boxes.grown for 2 lanes                    1.4                 3.4
@@ -48,10 +51,14 @@ Boxes.holds_box for 2 lanes                2.6                 2.6
 Boxes.holds_box for 3 lanes                3.4                 3.4
 Boxes.is_empty for 2 lanes                 1.1                 1.1
 Boxes.is_empty for 3 lanes                 1.4                 1.4
+Boxes.is_empty usual pairs                 1.4                 1.4
 Boxes.joined for 2 lanes                   2.3                 2.3
 Boxes.joined for 3 lanes                   3.7                 3.7
+Boxes.nearest for 2 lanes                  1.7                 1.7
+Boxes.nearest for 3 lanes                  3.7                 3.7
 Boxes.overlap for 2 lanes                  3.7                 3.7
 Boxes.overlap for 3 lanes                  5.1                 5.1
+Boxes.overlap usual pairs                  5.1                 5.1
 Bytes.append                               18730.9 + 0.3 each  18730.9 + 0.3 each
 Bytes.blank                                5.4 + 0.3 each      5.4 + 0.3 each
 Bytes.copy                                 3.4 + 0.4 each      3.4 + 0.4 each
@@ -105,7 +112,9 @@ P384.verify                                690435.7 + 603.4 each  690435.7 + 603
 Places.inverse                             24.9                25.1
 Places.join                                43.4                45.7
 Places.point_in                            25.4                27.1
+Places.point_in usual pointing             25.4                27.1  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00
 Places.point_out                           24.6                26.3
+Places.point_out usual attached            24.6                26.3  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00
 Places.way_in                              18.3                20.3
 Places.way_out                             16.9                18.6
 Presents.after                             1.1                 1.1
@@ -138,6 +147,10 @@ Rotations.between                          178.6               289.4
 Rotations.inverse for unit64               0.9                 0.9
 Rotations.join                             24.0                24.0
 Rotations.turn                             24.0                24.0
+Segments.nearest                           172.3               228.3
+Segments.nearest usual                     147.1               229.4  jumps 0.00 1.00 0.00 1.00 1.00 0.51 0.42 0.51 0.49 0.31 0.69 0.53 0.47 0.40 0.60 0.85 0.00 0.82 0.00 0.84 0.00 0.72 0.00 0.72 0.00 0.72 0.00
+Segments.nearest_box                       379.7               404.0
+Segments.nearest_box usual                 24.6                404.6  jumps 0.52 0.49 0.59 0.41 0.00 1.00 0.54 0.89 0.11 0.00 1.00 0.54 0.87 0.13 0.00 1.00 0.46 0.85 0.15 0.00 1.00 0.46 0.89 0.11 0.00 1.00 0.48 0.85 0.15 0.00 1.00 0.48 0.88 0.12 0.30 0.25 0.21 0.30 0.25 0.21 0.00 1.00 0.00 1.00 0.51 0.00 0.00 1.00 0.52 0.00 0.00 1.00 0.44 0.00 0.13 0.13 0.41 0.59
 Sha256.begin                               2.9                 2.9
 Sha256.begin by the worlds                 2.9                 2.9  1.01 a tick
 Sha256.by_instruction                      9.7 + 36.9 each     9.7 + 36.9 each
@@ -193,9 +206,12 @@ Vectors.mix for fixed64x4                  9.4                 9.4
 Vectors.unit for fixed64x2                 29.1                38.6
 Vectors.unit for fixed64x3                 30.6                46.0
 Vectors.unit for fixed64x4                 31.4                50.6
+Vectors.unit usual strands                 30.3                46.0  jumps 0.00 1.00, none 0.00
 Vectors.within for fixed64x2               6.9                 6.9
 Vectors.within for fixed64x3               8.3                 8.3
 Vectors.within for fixed64x4               9.7                 9.7
+Vectors.within usual attention             7.1                 7.7  jumps 0.07 0.15 0.22 0.78
+Vectors.within usual fields                1.7                 7.7  jumps 0.94 1.00 1.00 0.00
 Views.before                               16.9 + 1.1 each     16.9 + 1.1 each
 Views.blank                                14.9 + 0.6 each     14.9 + 0.6 each
 Views.clear                                2.6 + 0.6 each      2.6 + 0.6 each
@@ -214,9 +230,11 @@ Wholes.align_up for u64 by the worlds      5.4                 15.4  0.20 a tick
 Wholes.ceil_divide for i64                 5.7                 13.4
 Wholes.floor_divide for i64                5.7                 13.4
 Wholes.floor_modulo for i64                6.0                 13.7
+Wholes.floor_modulo usual day              4.0                 4.0
 Wholes.gcd for u64                         9.7 + 1.2 a turn    85.1
 Wholes.inverse for u64                     5.7                 5.7
 Wholes.lcm for u64                         14.6 + 1.4 a turn   101.1
+Wholes.nearest_divide for i64              8.3                 16.0
 Xxh3.begin                                 2.9                 2.9
 Xxh3.begin by the worlds                   2.9                 2.9  1.00 a tick
 Xxh3.finish                                20.0 + 3.5 each     20.0 + 3.5 each
