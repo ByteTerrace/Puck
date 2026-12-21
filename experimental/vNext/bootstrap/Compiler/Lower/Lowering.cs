@@ -47,7 +47,7 @@ public sealed partial class Lowering {
     /// <summary>Lowers selected functions from a module mid-check for compile-time evaluation.</summary>
     internal static Module Only(ModuleSymbol module, IReadOnlyList<FunctionSymbol> functions) {
         var l = new Lowering(module);
-        return new Module(module.Name, Seq<PushBlock>.Empty, functions.Select(l.Called).ToArray()) { Tables = module.Tables.ToArray(), Externals = l.Externals() };
+        return new Module(module.Name, Seq<PushBlock>.Empty, functions.Select(l.Called).SelectMany(Beside).ToArray()) { Tables = module.Tables.ToArray(), Externals = l.Externals() };
     }
 
     External[] Externals() => [.. module.Externals.Select(e => new External(e.Name, e.Convention, e.Library ?? "", e.Symbol, e.Version,
@@ -62,7 +62,7 @@ public sealed partial class Lowering {
         Function There() => lower(kept.Module == module ? this : new Lowering(kept.Module, numbers) { beliefs = beliefs }, kept.Symbol);
         var made = beliefs is null ? kept.Lowered(numbers, There) : There();
         var by = f.Syntax.Span.Start - kept.Symbol.Syntax.Span.Start;
-        return by == 0 ? made : made with { Body = Moved(made.Body) };
+        return by == 0 ? made : made with { Body = Moved(made.Body), Blocks = made.Blocks.Select(b => b with { Body = Moved(b.Body) }).ToArray() };
         Region Moved(Region r) => r with { Body = r.Body.Select(i => Rewrite.Map(i, v => v, v => v, Moved) with { Mark = i.Mark.At > 0 ? new(i.Mark.At + by) : i.Mark }).ToArray() };
     }
 
@@ -94,7 +94,7 @@ public sealed partial class Lowering {
                 }
             }
         }
-        return new Module(module.Name, pushes.ToArray(), all.ToArray()) {
+        return new Module(module.Name, pushes.ToArray(), all.SelectMany(Beside).ToArray()) {
             Tables = module.Tables.ToArray(),
             Cells = module.Cells.ToArray(),
             Externals = Externals(),
@@ -165,7 +165,7 @@ public sealed partial class Lowering {
         }
         var results = f.Result.Leaves.ToArray();
         b.Run(f.Body);
-        return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound };
+        return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Takes = Taken(f) };
     }
 
     PassSymbol? drawn;
@@ -321,7 +321,7 @@ public sealed partial class Lowering {
         public Function Finish(string name, Seq<PType> results, Effect effect, Value[] returned) {
             Add(new Return(returned));
             return new Function(name, Unbound(parameters.Count), results, Unbound(results.Count), effect, Stage.None, null,
-                new Region(parameters.ToArray(), regions.Pop().Instrs.ToArray()), Seq<int>.Empty);
+                new Region(parameters.ToArray(), regions.Pop().Instrs.ToArray()), Seq<int>.Empty) { Blocks = blocks.ToArray() };
         }
 
         // ---- statements
@@ -388,6 +388,7 @@ public sealed partial class Lowering {
                 foreach (var x in Inside(s).Concat(Expressions(s).SelectMany(Firsts))) {
                     Visit(x);
                 }
+                set.UnionWith(Expressions(s).SelectMany(ChangedIn));
             }
             foreach (var s in list) {
                 Visit(s);
@@ -1239,6 +1240,7 @@ public sealed partial class Lowering {
         }
 
         Value[] Call(Invoke i) {
+            if (i.Callee is Callee.Given || i.Args.Any(a => a is Handed)) return Giving(i);
             // Pass scalar int/fixed range proofs so inlining keeps caller bounds.
             var args = i.Args.SelectMany(a => a.Type is Ty.Plain { IsWhole: true } || a.Type.Held is { IsFixed: true, IsVector: false } ? [Proved(One(a), a, false)] : Eval(a)).ToList();
             Value[] Results(IEnumerable<PType> types) => [.. types.Select(t => new Value(Fresh("r"), t))];
