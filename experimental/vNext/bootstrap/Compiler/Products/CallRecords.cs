@@ -28,10 +28,11 @@ public static class CallRecords {
 
     /// <summary>
     /// What a record is keyed by: the code images that shape the calls it holds, the world's and the node's. Not the plan, since a plan also carries
-    /// the price model's estimate of its tick, which moves when the model does while no call changes.
+    /// the price model's estimate of its tick, which moves when the model does while no call changes. The images are those of the baseline target,
+    /// which records are made for: the calls are the same at both.
     /// </summary>
     public static Digest Shaping(params Plan[] plans) => Digest.Of(Encoding.ASCII.GetBytes(string.Join("\n",
-        plans.SelectMany(p => p.Code.SelectMany(c => c.Images.Select(i => i.Image.ToString()))).Order(StringComparer.Ordinal))));
+        plans.SelectMany(p => p.Code.Select(c => c.Image.ToString())).Order(StringComparer.Ordinal))));
 
     /// <summary>
     /// Returns the source offset from which a function's branch conditions and loops are indexed (the least non-zero mark in its body).
@@ -639,7 +640,7 @@ public static class CallRecords {
         var arena = Arena.Genesis(plan, d => world.Layouts[d]);
         // A module that only begins, such as one that draws a map, runs too.
         var code = plan.Blocks.Where(b => b.Code != Block.None)
-            .Select(b => (Block: b, Made: world.Made.GetValueOrDefault(b.Key) ?? modules.Values.First(m => m.Image == plan.Code[(int)b.Code].Images[0].Image)))
+            .Select(b => (Block: b, Made: world.Made.GetValueOrDefault(b.Key) ?? modules.Values.First(m => m.Image == plan.Code[(int)b.Code].Image)))
             .Where(c => c.Block.Tick != Block.None || c.Made.Begin != Block.None).ToList();
         var envs = (arena.Length + 7) / 8 * 8;
         var memory = new byte[envs + code.Sum(c => 40 + 8 * c.Block.Inputs.Count)];

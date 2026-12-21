@@ -23,7 +23,7 @@ public static class Relied {
     /// <summary>Returns each function's questions and their answers, sorted by question, for the module's functions, tick, begin, migrate, entry and shader stages.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>> Of(ModuleSymbol m, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct> below) {
         var all = new Dictionary<string, IReadOnlyList<(string, Digest)>>(StringComparer.Ordinal);
-        foreach (var f in m.Functions.Concat(new[] { m.Tick, m.Begin, m.Migrate, m.Entry }.OfType<FunctionSymbol>()).Concat(m.Passes.SelectMany(p => new[] { p.Vertex, p.Fragment }.OfType<FunctionSymbol>()))) {
+        foreach (var f in m.Functions.Concat(new[] { m.Tick, m.Begin, m.Migrate, m.Entry }.OfType<FunctionSymbol>()).Concat(m.Passes.SelectMany(p => p.Stages))) {
             var facts = new SortedDictionary<string, Digest>(StringComparer.Ordinal);
             foreach (var (g, _) in f.Calls) {
                 if (g != f) {
@@ -44,7 +44,7 @@ public static class Relied {
 
     /// <summary>Returns a local function's signature encoded as an interface entry, including ranges, result bound, and effect.</summary>
     public static Digest Sentence(ModuleSymbol m, FunctionSymbol f) => new ModuleInterface(m.Name, Seq<(string, Ty)>.Empty,
-        new[] { new InterfaceExport(f.Name, Signature.Of([], []), f.Parameters.Select(p => m.Outward(p.Type)).ToArray(), m.Outward(f.Result), f.Effect) { Names = f.Names, End = f.End, OutsideGpu = f.OutsideGpu?.Type, Asker = f.Asker } },
+        new[] { new InterfaceExport(f.Name, Signature.Of([], []), f.Parameters.Select(p => m.Outward(p.Type)).ToArray(), m.Outward(f.Result), f.Effect) { Names = f.Names, Facts = f.Facts, OutsideGpu = f.OutsideGpu?.Type, Asker = f.Asker } },
         Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, m.Raw).Hash;
 
     /// <summary>One function's record: SHA-256(tag("puck.relied.v1") ‖ compiler_id ‖ u32 n ‖ (str question ‖ D answer)*n).</summary>

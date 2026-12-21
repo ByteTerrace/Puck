@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Numerics;
 using System.Text;
@@ -98,7 +99,8 @@ public static partial class LocalPlayer {
     /// <param name="headless">Whether to play without a window. <paramref name="ticks"/> requires it.</param>
     /// <param name="dice">Hex nonce prefix padded on the right with zeros. Null draws eight digits for a new world. On resume, any supplied prefix must reproduce the saved nonce.</param>
     /// <param name="frames">Whether to print all periodic frame reports instead of only degraded ones.</param>
-    public static int Run(List<string> paths, string output, bool fresh, string? dice, ulong ticks, bool headless, bool frames, Shelf shelf) {
+    /// <param name="low">Whether to run the images that every processor can run, also where this one has images of its own.</param>
+    public static int Run(List<string> paths, string output, bool fresh, string? dice, ulong ticks, bool headless, bool frames, bool low, Shelf shelf) {
         var home = Programs.Home() ?? Programs.Home(AppContext.BaseDirectory) ?? throw new IOException("Cannot locate the vNext checkout for the launcher and node. Run `puckc run` from the checkout.");
         var files = Files.Find(paths);
         var sourceRoot = Files.Root(files);
@@ -165,7 +167,7 @@ public static partial class LocalPlayer {
         });
         using var stop = new CancellationTokenSource();
         using var process = new Process {
-            StartInfo = new ProcessStartInfo(launcher, ["run", root, "--follow", .. ticks == 0 ? Array.Empty<string>() : ["--ticks", $"{ticks}"]]) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true },
+            StartInfo = new ProcessStartInfo(launcher, ["run", root, "--follow", .. ticks == 0 ? Array.Empty<string>() : ["--ticks", $"{ticks}"], .. low ? ["--end", "low"] : Array.Empty<string>()]) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true },
             EnableRaisingEvents = true
         };
         process.Exited += (_, _) => stop.Cancel();
@@ -246,6 +248,19 @@ public static partial class LocalPlayer {
                 var (size, align) = Measure.Of(a.Element, LayoutRule.State);
                 var stride = Measure.Round(size, align);
                 for (var i = 0; i < a.Count; i++) Print($"{name}[{i}]", a.Element, bytes[(i * stride)..]);
+                break;
+            case PoolType p:
+                var pool = Measure.Pool(p, LayoutRule.State);
+                var living = new List<int>();
+                for (var i = 0; i < p.Capacity; i++) {
+                    if ((bytes[i / 8] >> (i % 8) & 1) != 0) living.Add(i);
+                }
+                Console.WriteLine($"{name}.count = {living.Count}");
+                foreach (var i in living) Print($"{name}[{i}]", p.Element, bytes[(pool.Slots + (i * pool.Stride))..]);
+                break;
+            case HandleType h:
+                var (place, generation) = (BinaryPrimitives.ReadUInt32LittleEndian(bytes), BinaryPrimitives.ReadUInt32LittleEndian(bytes[4..]));
+                Console.WriteLine($"{name} = {(generation == 0 ? "nobody" : $"{h.Pool}[{place}], generation {generation}")}");
                 break;
             case VecType v:
                 var lanes = new string[v.Count];

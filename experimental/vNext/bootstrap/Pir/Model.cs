@@ -16,6 +16,8 @@ public sealed record PType(Kind Kind, int Lanes = 1) {
     public bool IsInt => Kind.IsInt;
     public bool IsSigned => Kind.IsSigned;
     public bool IsNumeric => IsFloat || IsFixed || IsInt || Kind == Kind.Snorm16;
+    /// <summary>True for shader values, including the two-word scalar used by exact formulas.</summary>
+    public bool OnGpu => Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.I64 or Kind.U64 or Kind.Fixed64 or Kind.Unit64 || Width == 128 && IsInt && !IsVector;
     /// <summary>Gets the width of one scalar lane, in bits.</summary>
     public int Width => Kind.Size * 8;
 
@@ -30,7 +32,7 @@ public sealed record Value(string Name, PType Type) {
 /// <summary>Describes the built-in or numbered location binding on a GPU stage entry parameter or result.</summary>
 public sealed record Binding(string Builtin, int Location = -1) {
     public static Binding At(int location) => new("location", location);
-    public override string ToString() => Location >= 0 ? $"@location({Location})" : "@" + Builtin;
+    public override string ToString() => Location >= 0 ? $"@{Builtin}({Location})" : "@" + Builtin;
 }
 
 /// <summary>
@@ -276,7 +278,7 @@ public sealed record PushLoad(Value Result, string Block, string Member) : Instr
 public sealed record Discard : Instr;
 
 /// <summary>Reads the <see cref="Index"/>-th <c>u32</c> word from the frame's shown-data buffer.</summary>
-public sealed record ShownLoad(Value Result, Value Index) : Instr {
+public sealed record ShownLoad(Value Result, Value Index, bool Computed = false) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [Index];
 }

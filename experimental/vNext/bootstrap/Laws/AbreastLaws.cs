@@ -170,7 +170,7 @@ static class AbreastLaws {
             var f = module.Functions.First(x => x.Name == roots[k]);
             var alone = module with { Functions = new[] { f } };
             var ready = f;
-            foreach (var (name, pass) in Selector.Passes.TakeWhile(p => p.Name != "Abreast")) ready = pass(module, ready);
+            foreach (var (_, pass) in Selector.Passes.TakeWhile(p => p.Name != "Abreast")) ready = pass(module, ready, new Asking(Tier.Low));
             var turns = !ReferenceEquals(Abreast.Run(module, ready), ready);
             Assert.True(want is null || want == turns, $"{what} is {(turns ? "" : "not ")}turned\n{Printer.Print(alone)}");
             if (turns) {

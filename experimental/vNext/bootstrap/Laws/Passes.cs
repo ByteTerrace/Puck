@@ -5,7 +5,10 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-/// <summary>Runs a module in the interpreter after each pass of the back end and compares results and memory with those of the module itself. Each result is verified first.</summary>
+/// <summary>
+/// Runs a module in the interpreter after each pass of the back end and compares results and memory with those of the module itself. From the first
+/// pass on that asks for the target, the passes run for both, on any processor. Each result is verified first.
+/// </summary>
 /// <remarks>
 /// The interpreter refuses a <see cref="Mode.Proved"/> operation whose exact result does not fit and a <c>prove</c> that does not hold, so a
 /// pass that claims more than its input did is found here even where the machine code still returns the right result.
@@ -14,16 +17,19 @@ public sealed class Passes {
     readonly List<(string Name, Module Made)> stages = [];
 
     public Passes(Module module) {
-        var functions = module.Functions.ToArray();
-        foreach (var (name, pass) in Selector.Passes) {
-            functions = [.. functions.Select(f => pass(module, f))];
-            var made = module with { Functions = functions };
-            try {
-                Verifier.Verify(made with { Functions = made.Functions.Select(f => f with { Body = Placed(f.Body) }).ToArray() });
-            } catch (Refusal r) {
-                throw new LawFailure($"after the pass `{name}`: {r.Message}\n{Printer.Print(made)}");
+        foreach (var tier in new[] { Tier.Low, Tier.Upper }) {
+            var (functions, asking) = (module.Functions.ToArray(), new Asking(tier));
+            foreach (var (pass, run) in Selector.Passes) {
+                functions = [.. functions.Select(f => run(module, f, asking))];
+                if (tier != Tier.Low && !asking.Asked) continue;
+                var (name, made) = (tier == Tier.Low ? pass : $"{pass} for ISA {tier.Isa}", module with { Functions = functions });
+                try {
+                    Verifier.Verify(made with { Functions = made.Functions.Select(f => f with { Body = Placed(f.Body) }).ToArray() });
+                } catch (Refusal r) {
+                    throw new LawFailure($"after the pass `{name}`: {r.Message}\n{Printer.Print(made)}");
+                }
+                stages.Add((name, made));
             }
-            stages.Add((name, made));
         }
     }
 

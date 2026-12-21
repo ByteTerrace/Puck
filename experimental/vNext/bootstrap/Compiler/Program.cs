@@ -7,7 +7,7 @@ namespace Puck.Compiler;
 /// <summary>Command-line entry point for <c>puckc</c>.</summary>
 public static class Program {
     const string Usage = """
-        puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--dice d] [--frames]
+        puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--dice d] [--frames] [--end low]
                                                   Play the worlds of these paths together and watch edits. --headless
                                                   plays without a window until Ctrl+C. --ticks n advances the fastest
                                                   world by n more ticks as fast as they compute, without a window or
@@ -15,6 +15,8 @@ public static class Program {
                                                   Resume from <dir>/run/<world>[+<world>...].
                                                   --fresh replaces that save. Use --fresh --dice d to repeat a seed
                                                   (1 to 32 hex digits). --frames includes healthy 300-frame reports.
+                                                  --end low runs the code that every processor can run,
+                                                  also where this one has code of its own.
         puckc check <path>... [--fix] [--json]    Check sources and run examples and `every` tests. --fix applies
                                                   edits marked as fixes in place, even if errors remain.
                                                   --json prints diagnostics as JSON Lines and omits file update notices.
@@ -69,15 +71,36 @@ public static class Program {
         A path is a .puck file or directory. The default output directory is out. Standard imports load automatically.
         For ask, rename, change, move and reference, separate complete programs with --and. Omitting paths selects
         the checkout's engine programs and worlds. Refactorings can edit those sources, including imported modules.
+        A command that compiles leaves a process ready that answers the next ones sooner. It ends after 5 minutes
+        without a command. Set PUCK_ALONE=1 to do without it.
         """;
 
     public static int Main(string[] args) {
+        if (args is [MachineTrials.Verb]) {
+            return MachineTrials.Serve();
+        }
+        if (args is [Standby.Verb, var original, var at, .. var checkedThere]) {
+            return Standby.Stay(original, at, checkedThere);
+        }
+        var directory = Environment.CurrentDirectory;
+        if (Standby.Answer(args, directory, Console.Out, Console.Error) is { } answered) {
+            return answered;
+        }
+        if (args is [not ("format" or "explain" or "times" or "prices"), _, ..]) Ahead.Start();
+        var exit = Run(args);
+        if (exit != Misused) Standby.Leave(args, directory);
+        return exit;
+    }
+
+    /// <summary>The exit code for a command line that means nothing.</summary>
+    const int Misused = 2;
+
+    /// <summary>Does what a command line says in this process and returns the exit code.</summary>
+    /// <param name="pieces">What is known of single functions from the commands before, and where this one leaves what it learns.</param>
+    internal static int Run(string[] args, Pieces? pieces = null) {
         if (args is ["--help" or "-h" or "help"]) {
             Console.WriteLine(Usage);
             return 0;
-        }
-        if (args is [MachineTrials.Verb]) {
-            return MachineTrials.Serve();
         }
         if (args is ["explain", .. var code] && code.Length <= 1) {
             return Explain.Say(code.FirstOrDefault(), Console.WriteLine);
@@ -89,12 +112,19 @@ public static class Program {
         ulong ticks = 0;
         string? only = null;
         var runs = Times.Runs;
-        var (fresh, frames, headless, dice, listing, upper, weave) = (false, false, false, (string?)null, false, false, false);
+        var (fresh, frames, headless, dice, listing, upper, weave, low) = (false, false, false, (string?)null, false, false, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--fresh" when args[0] == "run": fresh = true; break;
                 case "--frames" when args[0] == "run": frames = true; break;
                 case "--headless" when args[0] == "run": headless = true; break;
+                case "--end" when args[0] == "run":
+                    if (++i >= args.Length || args[i] != "low") {
+                        Console.Error.WriteLine("puckc: --end takes `low`. Without it, the launcher takes the code made for this processor.");
+                        return 2;
+                    }
+                    low = true;
+                    break;
                 case "--dice" when args[0] == "run":
                     if (++i >= args.Length || args[i].Length is 0 or > 32 || !args[i].All(char.IsAsciiHexDigit)) {
                         Console.Error.WriteLine("puckc: --dice requires 1 to 32 hexadecimal digits (0-9, a-f)");
@@ -164,11 +194,10 @@ public static class Program {
             Console.Error.WriteLine($"puckc: path not found: `{missing}`");
             return 2;
         }
-        if (args[0] != "format") Ahead.Start();
         var shelf = Shelf.Of(output);
         try {
             if (args[0] == "plant") return Plant(paths, only, weave);
-            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, headless || ticks != 0, frames, shelf);
+            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, headless || ticks != 0, frames, low, shelf);
             if (args[0] == "ask" && listing) {
                 return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
             }
@@ -190,7 +219,7 @@ public static class Program {
                 new Serve(paths, output, Console.WriteLine, shelf).Run(stop.Token);
                 return 0;
             }
-            return Compile(args[0], paths, output, platform, subsystem == "gui" ? PeSubsystem.WindowsGui : PeSubsystem.WindowsConsole, identity, fix, json, shelf);
+            return Compile(args[0], paths, output, platform, subsystem == "gui" ? PeSubsystem.WindowsGui : PeSubsystem.WindowsConsole, identity, fix, json, shelf, pieces);
         } catch (Exception r) when (r is Formats.Refusal or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) {
             Console.Error.WriteLine($"puckc: {r.Message}");
             return 1;
@@ -199,12 +228,12 @@ public static class Program {
         }
     }
 
-    static int Compile(string verb, List<string> paths, string output, string platform, PeSubsystem subsystem, Dictionary<string, string> identity, bool fix, bool json, Shelf shelf) {
+    static int Compile(string verb, List<string> paths, string output, string platform, PeSubsystem subsystem, Dictionary<string, string> identity, bool fix, bool json, Shelf shelf, Pieces? pieces) {
         var files = verb == "format" ? Files.Given(paths) : Files.Find(paths);
         var root = Files.Root(files);
         var sources = files.Select(f => Files.Read(root, f)).ToList();
         if (verb == "check") {
-            return Check(sources, root, fix, json, shelf);
+            return Check(sources, root, fix, json, shelf, pieces);
         }
         if (verb == "format") {
             var (wrong, other) = (new List<Diagnostic>(), false);
@@ -225,7 +254,7 @@ public static class Program {
         if (verb == "link") {
             return Link(sources, platform == "windows" ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, subsystem, identity, output == "out" ? null : output);
         }
-        var session = Files.Resume(output, shelf);
+        var session = Files.Resume(output, shelf, pieces);
         var result = session.Compile(sources, verb == "compose");
         Report(result.Said, json);
         if (result.All.Count > 0) {
@@ -233,7 +262,7 @@ public static class Program {
         }
         Files.Write(output, result);
         foreach (var m in result.Modules.Values) {
-            Console.WriteLine($"module {m.Name} {(m.Code is null ? "no image (non-Puck imports require executable linking)" : $"image {m.Image}")} interface {m.Interface.Hash} build {m.BuildKey}");
+            Console.WriteLine($"module {m.Name} {(m.Code is null ? "no image (non-Puck imports require executable linking)" : $"image {m.Image}{(m.UpperImage == m.Image ? "" : $" upper image {m.UpperImage}")}")} interface {m.Interface.Hash} build {m.BuildKey}");
         }
         foreach (var w in result.Worlds) {
             Console.WriteLine(w.Plan.Kind == Formats.PlanKind.Node ? $"node {w.World} plan {w.Plan.Hash} (digest in {Path.Combine(output, "w", w.World)}) os {w.Plan.Os.ToString().ToLowerInvariant()}, stack {w.Plan.Budget.StackBytes} bytes, pools (bytes) {string.Join(", ", w.Plan.Budget.Pools.Select(p => $"{p.Name} {p.Bytes}"))}"
@@ -291,7 +320,7 @@ public static class Program {
         return found == 0 ? 0 : 1;
     }
 
-    static int Check(List<Source> sources, string root, bool fix, bool json, Shelf shelf) {
+    static int Check(List<Source> sources, string root, bool fix, bool json, Shelf shelf, Pieces? pieces) {
         var all = Shelf.Of(sources);
         if (shelf.Take("clean", all) is not null) {
             if (!json) Console.WriteLine("All checks passed. Reused cached results.");
@@ -299,7 +328,7 @@ public static class Program {
         }
         // What trials need once is made while the sources are checked.
         if (sources.Any(s => s.Text.Contains("example", StringComparison.Ordinal) || s.Text.Contains("every", StringComparison.Ordinal))) MachineTrials.Expect();
-        var session = new Session(shelf);
+        var session = new Session(shelf, pieces);
         var result = session.Check(sources);
         // Run examples and property tests once the sources type-check.
         var trials = new Trials();
