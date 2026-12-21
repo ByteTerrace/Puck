@@ -10,7 +10,7 @@ import Views
 
 /// Byte offset of the first tick record in a recording, after the recording header.
 export const first: u64 = size(Identities.Recorded)
-/// Framing bytes per tick record outside its seat commands.
+/// Framing bytes per tick record outside its count-prefixed seat commands and any 32-byte switch plan digest.
 export const around: u64 = 17
 
 /// Writes the header for tick `t` into `w`, optionally carrying a 32-byte switch `plan` digest (or empty for none).
@@ -22,7 +22,7 @@ export fn begin(w: &Texts.Writer, t: u64, plan: [u8]) {
   Texts.put_low(w = &w, value = 0, count = 2)
 }
 
-/// Appends the trailing empty route, sample, event, and acknowledgement counts to finish a TickInput.
+/// Appends the trailing empty sample, event, and acknowledgement counts to finish a TickInput.
 export fn finish(w: &Texts.Writer) { Texts.put_low(w = &w, value = 0, count = 6) }
 
 /// Validates the TickInput for tick `t` at `r` against `p`'s seats (`spec/input.md`). When `alone` is `true` (replay
@@ -103,7 +103,8 @@ export fn recorded(tape: [u8], world: [u8; 32], p: &Plans.Plan) -> Refusals.Why 
   return .none
 }
 
-/// Returns the length-prefixed seat-command section of the tick record starting at `tape`.
+/// Returns the count-prefixed seat-command section of a switch-free tick record starting at `tape`, or empty if
+/// `tape` is too short.
 export fn commands(tape: [u8]) -> [u8] {
   let list = tape[11..] else { return "" }
   let r = stack(Reader.Cursor)
