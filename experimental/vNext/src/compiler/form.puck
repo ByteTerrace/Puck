@@ -3065,18 +3065,30 @@ fn format_once(source: [u8], out: &[u8]) -> FormatResult {
   let pdiags = stack([Words.Diag; 16])
   let toks = tokens[0..lex.tokens] else { return FormatResult(written = 0, overflow = true) }
   let ldiags = lex_diags[0..lex.diags] else { return FormatResult(written = 0, overflow = true) }
-  let prs = Grammar.parse(
-    source = source,
-    tokens = toks,
-    lex_diags = ldiags,
-    nodes = nodes,
-    children = children,
-    pending = pending,
-    compounds = compounds,
-    doubled = doubled,
-    lost = lost,
-    diags = pdiags,
-  )
+  let wrong = stack([u32; 32])
+  let unclear = stack([Grammar.Span; 16])
+  let pframes = stack([Grammar.Frame; 128])
+  let meant_pos = stack([u32; 16])
+  let meant_kw = stack([u8; 16])
+  let gp = stack(Grammar.Parser)
+  gp.source = source
+  gp.tokens = toks
+  gp.wrong = wrong
+  gp.unclear = unclear
+  gp.nodes = nodes
+  gp.children = children
+  gp.pending = pending
+  gp.compounds = compounds
+  gp.doubled = doubled
+  gp.lost = lost
+  gp.diags = pdiags
+  gp.frames = pframes
+  gp.meant_pos = meant_pos
+  gp.meant_kw = meant_kw
+  gp.lost_from = -1
+  gp.expr_start = -1
+  gp.view_arg = -1
+  let prs = Grammar.parse_with(p = &gp, lex_diags = ldiags)
   if prs.overflow or prs.diags > 0 { return FormatResult(written = 0, overflow = true) }
   let docs = stack([Doc; 512])
   let doc_parts = stack([u32; 1024])
