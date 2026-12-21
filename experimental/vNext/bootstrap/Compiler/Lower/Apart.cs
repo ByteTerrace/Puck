@@ -38,7 +38,8 @@ public abstract record Apart {
     public sealed record Meeting(Span A, Span B);
 
     /// <summary>Asks about <paramref name="l"/>, which stands in the body of <paramref name="f"/>. Functions that it calls are read from <paramref name="m"/>.</summary>
-    public static Apart Of(Module m, Function f, Loop l) => new Steps(m, f, l).Answer();
+    /// <param name="faults">Whether whoever runs the steps lets the fault of the earliest one stand, and drops it if a step before that one left the loop. Without that, a step that may fault is not free.</param>
+    public static Apart Of(Module m, Function f, Loop l, bool faults = false) => new Steps(m, f, l, faults).Answer();
 }
 
 /// <summary>Reads one function for <see cref="Apart"/>: where its addresses lie, what its values can be, and what a loop carries.</summary>
@@ -84,6 +85,8 @@ sealed class Steps {
     readonly Module module;
     readonly Function function;
     readonly Loop? loop;
+    /// <summary>Whether a step may stop with a fault.</summary>
+    readonly bool faults;
     readonly Dictionary<string, Summary?> summaries;
     readonly Dictionary<string, Instr> made = new(StringComparer.Ordinal);
     /// <summary>The loop and the place among its parameters of each value that a loop hands to its body.</summary>
@@ -94,10 +97,10 @@ sealed class Steps {
     /// <summary>The bases whose address goes into memory anywhere in the function: a pointer read from memory may be one of them. Null stands for one that nothing names.</summary>
     HashSet<string?>? kept;
 
-    public Steps(Module module, Function function, Loop loop) : this(module, function, loop, new(StringComparer.Ordinal)) { }
+    public Steps(Module module, Function function, Loop loop, bool faults) : this(module, function, loop, faults, new(StringComparer.Ordinal)) { }
 
-    Steps(Module module, Function function, Loop? loop, Dictionary<string, Summary?> summaries) {
-        (this.module, this.function, this.loop, this.summaries) = (module, function, loop, summaries);
+    Steps(Module module, Function function, Loop? loop, bool faults, Dictionary<string, Summary?> summaries) {
+        (this.module, this.function, this.loop, this.faults, this.summaries) = (module, function, loop, faults, summaries);
         foreach (var i in Rewrite.All(function.Body)) {
             foreach (var d in i.Defines) made[d.Name] = i;
             if (i is Loop l) {
@@ -556,7 +559,7 @@ sealed class Steps {
                 foreach (var (k, bytes) in does.Writes) Add(true, args[k], bytes);
                 return null;
             }
-            case Pir.Fault: return "a step may stop here with a fault";
+            case Pir.Fault: return faults ? null : "a step may stop here with a fault";
             case Atomic or CallPointer or CpuId or Xcr0: return "a step does this in its order";
             default: return null;
         }
@@ -590,7 +593,7 @@ sealed class Steps {
         if (module.Functions.FirstOrDefault(f => f.Name == name) is not { } f) {
             return summaries[name] = module.Externals.FirstOrDefault(e => e.Name == name) is { Effect: Effect.Pure } ? new([], [], false, false, null) : null;
         }
-        var own = new Steps(module, f, null, summaries);
+        var own = new Steps(module, f, null, faults, summaries);
         var accesses = new List<Access>();
         string? stops = null;
         foreach (var i in Rewrite.All(f.Body)) stops ??= own.Touched(i, accesses);

@@ -42,20 +42,29 @@ public static unsafe class CoresLaws {
           var least = u32x2(~0u32)
           for i in 0..200 {
             let x = from[i]
-            sum = wrap(sum + u32x3(x, i, x & 7))
-            least = min(least, u32x2(x, wrap(0 - i)))
+            sum = wrap(sum + (x, i, x & 7))
+            least = min(least, (x, 200 - i))
             to[i] = x
           }
           return wrap(sum.x + sum.y * 3 + sum.z * 5 + least.x + least.y)
         }
 
-        export fn counted(to: &[u32; 200], from: [u32; 200], first: u32 in 0..=200, n: u32 in 0..=200) -> u64 {
+        export fn counted(to: &[u32; 200], from: [u32; 200], n: u32 in 0..=200) -> u64 {
           var all: u64 = 5
-          for i in first..n {
+          for i in 0..n {
             to[i] = from[i] ^ i
             all = wrap(all + from[i])
           }
           return all
+        }
+
+        export fn later(to: &[u32; 200], first: u32 in 0..=200, n: u32 in 0..=200) -> u32 {
+          var last = 9u32
+          for i in first..n {
+            to[i] = wrap(to[i] * 3 + i)
+            last = to[i]
+          }
+          return last
         }
 
         export fn scratch(to: &[u32; 200], from: [u32; 200]) {
@@ -115,7 +124,7 @@ public static unsafe class CoresLaws {
 
     public static void Run(int seed, int runs) {
         var rng = new Random(seed);
-        foreach (var name in new[] { "fill", "sums", "lanes", "counted", "scratch", "left", "found", "wrong" }) {
+        foreach (var name in new[] { "fill", "sums", "lanes", "counted", "later", "scratch", "left", "found", "wrong" }) {
             Assert.True(Differs(Source, name, rng, runs) is null, Differs(Source, name, new Random(seed), runs) ?? $"`{name}` differs in some run of seed {seed}");
         }
     }
@@ -169,7 +178,7 @@ public static unsafe class CoresLaws {
     }
 
     /// <summary>What <see cref="Apart"/> says of a loop, which must be free.</summary>
-    static Apart.Free Asked(Module m, Function f, Loop l) => Apart.Of(m, f, l) switch {
+    static Apart.Free Asked(Module m, Function f, Loop l) => Apart.Of(m, f, l, faults: true) switch {
         Apart.Free free => free,
         Apart.Not not => throw new LawFailure($"`{f.Name}` runs on one core: {not.Why}"),
         _ => throw new LawFailure("no answer"),
@@ -182,9 +191,9 @@ public static unsafe class CoresLaws {
         string Read(string file) {
             var text = File.ReadAllText(file).ReplaceLineEndings("\n");
             if (Path.GetFileName(file) != "team.puck") return text;
-            text = Once(text, "    let left = Faults.run(", "    if place > 0 and from / l.grain % 8 == 5 { Os.sleep_ms(milliseconds = 1) }\n    let left = Faults.run(");
+            text = Once(text, "    let left = Faults.run(", "    if place > 0 and from / max(l.grain, 1) % 8 == 5 { Os.sleep_ms(milliseconds = 1) }\n    let left = Faults.run(");
             // The process goes on, and the text of the fault stands where no place writes with eight cores.
-            text = Once(text, "Os.fault(text = fault)", "store(ptr, address(begun) + 56, fault)");
+            text = Once(text, "if fault != null { Os.fault(text = fault) }", "if fault != null {\n    store(ptr, address(begun) + 56, fault)\n    return to\n  }");
             return planted is var (from, to) ? Once(text, from, to) : text;
         }
         static string Once(string text, string from, string to) {
@@ -253,7 +262,7 @@ public static unsafe class CoresLaws {
     static string? Wrong(Func<Native> stub, int seed, int runs) {
         var rng = new Random(seed);
         var written = Compiled(Source);
-        string[] names = ["fill", "sums", "lanes", "counted", "scratch", "left", "found", "wrong"];
+        string[] names = ["fill", "sums", "lanes", "counted", "later", "scratch", "left", "found", "wrong"];
         foreach (var cores in new[] { 1, 2, 4, 8 }) {
             var team = Team(stub, cores);
             foreach (var grain in new[] { 1, 13 }) {
@@ -267,21 +276,23 @@ public static unsafe class CoresLaws {
                     try {
                         Marshal.Copy(memory, 0, at, memory.Length);
                         long[] numbers = [.. takes.Select(p => p.Type == PType.Ptr ? 800 * pointers++ : rng.Next(201))];
+                        var want = new Interpreter(written, memory);
+                        BigInteger[][]? results = null;
+                        var faults = "";
+                        try {
+                            results = want.Call(name, [.. numbers.Select(n => new BigInteger[] { n })]);
+                        } catch (Refusal r) when (r.Code == "fault") {
+                            faults = r.Text;
+                        }
+                        // One core runs a loop as written, and a fault in it ends the process.
+                        if (cores == 1 && results is null) continue;
                         *(nint*)(team.Cell("begun") + 56) = 0;
                         var got = code.Call(name, [.. takes.Select((p, k) => p.Type == PType.Ptr ? at + (nint)numbers[k] : numbers[k])]);
-                        var fault = *(nint*)(team.Cell("begun") + 56);
-                        var want = new Interpreter(written, memory);
-                        var said = "";
-                        try {
-                            var results = want.Call(name, [.. numbers.Select(n => new BigInteger[] { n })]);
-                            if (results is [[var one]] && (ulong)one != (ulong)got) said = $"returned {(ulong)got} and not {one}";
-                            if (fault != 0) said = $"reported the fault `{Marshal.PtrToStringUTF8(fault)}`";
-                            var now = new byte[1600];
-                            Marshal.Copy(at, now, 0, now.Length);
-                            if (now.AsSpan().CommonPrefixLength(want.Memory) is < 1600 and var byteAt) said = $"left byte {byteAt} as {now[byteAt]} and not {want.Memory[byteAt]}";
-                        } catch (Refusal r) when (r.Code == "fault") {
-                            if (fault == 0 || Marshal.PtrToStringUTF8(fault) != r.Text) said = $"did not report the fault `{r.Text}`";
-                        }
+                        var fault = *(nint*)(team.Cell("begun") + 56) is not 0 and var text ? Marshal.PtrToStringUTF8(text)! : "";
+                        var said = fault != faults ? $"the fault `{fault}` and not `{faults}`" : results is [[var one]] && (ulong)one != (ulong)got ? $"returned {(ulong)got} and not {one}" : "";
+                        var now = new Span<byte>((void*)at, 1600);
+                        // Nobody reads what a world wrote before a fault ended it.
+                        if (results is not null && now.CommonPrefixLength(want.Memory) is < 1600 and var place) said = $"left byte {place} as {now[place]} and not {want.Memory[place]}";
                         if (said != "") return $"`{name}` on {cores} cores with {grain} steps in a range, run {run}: {said}";
                     } finally {
                         Marshal.FreeHGlobal(at);

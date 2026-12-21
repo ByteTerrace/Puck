@@ -36,7 +36,7 @@ public static class Splitting {
         // First as if each were worth it, to have the functions of their steps to price.
         var tried = Split.Run(m, (f, l) => {
             if (l.Bound is 0 or > Most || Times(Weight(l.Body), (ulong)l.Bound * Slowest) < Least) return null;
-            switch (Apart.Of(m, f, l)) {
+            switch (Apart.Of(m, f, l, faults: true)) {
                 case Apart.Free one:
                     free[l] = (f, one);
                     return (one, 1);
