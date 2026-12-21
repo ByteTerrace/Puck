@@ -5,8 +5,8 @@ import Views
 /// Read cursor holding remaining unread bytes.
 export struct Cursor { rest: [u8] }
 
-/// Writes into `to` and sets `full` when an append exceeds the remaining space. Start `used` at zero. Appends with
-/// `used > length(to)` do nothing.
+/// Writes into `to`, starting with `used` at zero. Each append writes all its bytes at `to[used..]` and advances
+/// `used`, or, where they do not all fit (as with `used > length(to)`), writes nothing, leaves `used` and sets `full`.
 export struct Writer {
   to: &[u8]
   used: u64
@@ -103,43 +103,59 @@ every(n: u32 in 0..=8, value: u32) {
   n >= 4 and Views.equal(a = r.rest, b = text[4..n])
 }
 
-/// Parses `text` as a 1-19 digit unsigned decimal integer without leading zeros (except `"0"`), or returns `none`.
+/// Parses `text` as an unsigned decimal integer of 1 to 20 digits without leading zeros (except `"0"`), or returns
+/// `none` if it is not one or exceeds `u64`.
 export fn number(text: [u8]) -> u64? {
-  if length(text) == 0 or length(text) > 19 { return none }
+  if length(text) == 0 or length(text) > 20 { return none }
   if length(text) > 1 and text[0] == '0' { return none }
   var v: u64 = 0
   for i in 0..length(text) {
     let c = text[i]
     if c < '0' or c > '9' { return none }
-    v = sat(sat(v * 10) + u64(c - '0'))
+    v = v * 10 + u64(c - '0') else { return none }
   }
   return v
 }
 
-every(n: u64, text: [u8]) {
+every(n: u64, digit: u8 in 0..10, text: [u8]) {
   let w = stack(Writer)
   w.to = stack([u8; 24])
   put_number(w = &w, value = n)
   let wrote = written(w = &w) else { return false }
-  let back = number(text = wrote) else { return length(wrote) == 20 }
+  let back = number(text = wrote) else { return false }
   back == n
+  // One digit more is read where the number fits, and never after a leading zero.
+  let one = stack([u8; 1])
+  one[0] = '0' + digit
+  put(w = &w, text = one)
+  let longer = written(w = &w) else { return false }
+  let more = number(text = longer) else { return n == 0 or n * 10 + digit > 18446744073709551615 }
+  more == n * 10 + digit
   let read = number(text = text) else { return true }
-  length(text) < 20
+  length(text) <= 20
   w.used = 0
   put_number(w = &w, value = read)
   let same = written(w = &w) else { return false }
   Views.equal(a = same, b = text)
 }
 
+example {
+  let most = number(text = "18446744073709551615") else { return }
+  most == 18446744073709551615
+}
+
 // The pieces of a sealed input, for the usual block after `put`.
 const sealed: [u64; 6] = [8, 1, 0, 2, 2, 6]
 
-/// Appends all of `text` to `w` or sets `w.full` without writing if it does not fit. The overlap rule of `Views.copy`
-/// applies. Does nothing if `w.used > length(w.to)`.
+/// Appends all of `text` to `w`, or sets `w.full` and writes nothing if it does not fit. The overlap rule of
+/// `Views.copy` applies.
 export fn put(w: &Writer, text: [u8]) {
   let to = w.to
   let used = w.used
-  let room = to[used..] else { return }
+  let room = to[used..] else {
+    w.full = true
+    return
+  }
   if length(text) > length(room) {
     w.full = true
     return
@@ -158,7 +174,7 @@ every(n: u32 in 0..=20) {
     w.used = u64(used)
     put(w = &w, text = text[0..n])
     let fits = used + n <= 20
-    w.full == (used <= 20 and not fits)
+    w.full == not fits
     w.used == u64(if fits then used + n else used)
     for i in 0..22 { to[i] == (if fits and i >= used and i < used + n then u8(i - used + 1) else 0) }
   }
@@ -445,24 +461,27 @@ example {
   unread(text = "1e5")
 }
 
-/// Appends `bytes` to `w` as pairs of lowercase hexadecimal digits. On overflow, writes the pairs that fit and sets
-/// `w.full` without advancing `w.used`. Does nothing if `w.used > length(w.to)`.
+/// Appends `bytes` to `w` as pairs of lowercase hexadecimal digits, or sets `w.full` and writes nothing if they do not
+/// all fit.
 export fn put_hex(w: &Writer, bytes: [u8]) {
   let digits = "0123456789abcdef"
   let to = w.to
   let used = w.used
-  var room = to[used..] else { return }
-  for i in 0..length(bytes) bound Views.most {
-    if length(room) < 2 {
-      w.full = true
-      return
-    }
-    let b = bytes[i]
-    room[0] = digits[b >> 4]
-    room[1] = digits[b & 15]
-    room = room[2..]
+  let room = to[used..] else {
+    w.full = true
+    return
   }
-  w.used = used + length(bytes) * 2
+  let out = room[0..length(bytes) * 2] else {
+    w.full = true
+    return
+  }
+  for k in 0..length(out) / 2 bound Views.most {
+    // Never taken: `out` holds two digits for each byte.
+    let b = bytes[k] else { return }
+    out[k * 2] = digits[b >> 4]
+    out[k * 2 + 1] = digits[b & 15]
+  }
+  w.used = used + length(out)
 }
 
 every(b: u8) {
@@ -478,12 +497,20 @@ every(b: u8) {
     let digit = (bytes[i / 2] >> (if i % 2 == 0 then 4 else 0)) & 15
     text[i] == (if digit < 10 then '0' + digit else 'a' + (digit - 10))
   }
-  // Where one pair is missing the first is written and nothing counted.
-  let room = stack([u8; 3])
-  let short = stack(Writer)
-  short.to = room
-  put_hex(w = &short, bytes = bytes)
-  short.full and short.used == 0 and Views.equal(a = room[0..2], b = text[0..2])
+  // Pairs that do not all fit leave the buffer and `used` as they were, wherever the writer stands.
+  for used in 0..=6 {
+    for n in 0..=2 {
+      let room = stack([u8; 6])
+      let short = stack(Writer)
+      short.to = &room[0..5]
+      short.used = u64(used)
+      put_hex(w = &short, bytes = bytes[0..n])
+      let fits = used + 2 * n <= 5
+      short.full == not fits
+      short.used == u64(if fits then used + 2 * n else used)
+      for i in 0..6 { room[i] == (if fits and i >= used and i < used + 2 * n then text[min(i - used, 3)] else 0) }
+    }
+  }
 }
 
 /// Returns `w.to[0..w.used]`, or `none` if `w.full` is set or the slice is out of bounds.

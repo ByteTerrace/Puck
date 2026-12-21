@@ -2,7 +2,7 @@
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 # A tuple with × is counted exactly; one with ~ is drawn from the other calls and stands for that many of them. ask and loop
 # lines say how often a question of the function's own code held and was asked, and how a loop turned, in the run itself.
-world cells, code 058c11302fde4dfcb00cafd89845eaaf4cac887bc310217c9f6e65e8d09684e1
+world cells, code 96097ec83acea1f8441c80b3cb70df33027e8b4b5ae2dce05c0c2e3092f660b8
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Bits.spread2 512.00 a tick, 307200 calls (x)
@@ -786,15 +786,16 @@ Texts.put 6.04 a tick, 3625 calls (text.length, w[0].length, w[16])
   90, 1024, 22 × 1
   ask 0: 7250 / 7250
   ask 78: 3625 / 3625
-  ask 118: 0 / 3625
+  ask 142: 0 / 3625
 Texts.put_hex 0.01 a tick, 7 calls (bytes.length, w[0].length, w[16])
   32, 256, 11 × 1
   4, 1024, 12 × 1
-  ask 0: 14 / 14
+  ask 0: 21 / 21
   ask 117: 7 / 7
-  ask 157: 343 / 343
-  ask 206: 0 / 168
-  loop 157: 168 / 7
+  ask 181: 7 / 7
+  ask 260: 343 / 343
+  ask 369: 168 / 168
+  loop 260: 168 / 7
 Texts.put_low 5.00 a tick, 3000 calls (value, count, w[0].length, w[16]) written count
   0, 1, 51, 8 × 582
   0, 2, 51, 11 × 582
