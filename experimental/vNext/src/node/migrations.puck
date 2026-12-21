@@ -207,7 +207,7 @@ fn told(env: &Env, notes: &Notes) {
     w.to = claim(&[u8], env.reason, reason_most)
     Texts.put(w = &w, text = "\nand others")
   }
-  env.length = wrap(u32(w.used))
+  env.length = wrap(w.used)
 }
 
 fn put_whole(w: &Texts.Writer, value: u64, signed: bool) {
@@ -252,5 +252,5 @@ fn shrunk(env: &Env, op: &Programs.Op, slot: u32) {
   Texts.put(w = &w, text = " but slot ")
   Texts.put_number(w = &w, value = slot)
   Texts.put(w = &w, text = " is live")
-  env.length = wrap(u32(w.used))
+  env.length = wrap(w.used)
 }

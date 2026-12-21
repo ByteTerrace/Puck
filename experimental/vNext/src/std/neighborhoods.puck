@@ -130,9 +130,9 @@ export fn rebuild(
     let key = keys[k]
     let p = points[ids[k]] else { return none }
     let at: i64x3 = (
-      wrap(least.x + i64(if x_bits == 0 then 0 else (key >> (x_at & 63)) & x_mask)),
-      wrap(least.y + i64(if y_bits == 0 then 0 else (key >> (y_at & 63)) & y_mask)),
-      wrap(least.z + i64(if z_bits == 0 then 0 else (key >> (z_at & 63)) & z_mask))
+      wrap(least.x + (if x_bits == 0 then 0 else (key >> (x_at & 63)) & x_mask)),
+      wrap(least.y + (if y_bits == 0 then 0 else (key >> (y_at & 63)) & y_mask)),
+      wrap(least.z + (if z_bits == 0 then 0 else (key >> (z_at & 63)) & z_mask))
     )
     placed[k] = Placed(cell = at, index = p.index, position = p.position)
   }
@@ -648,9 +648,9 @@ fn placed_once(points: [Point], placed: [Placed], width: fixed64 in step..=wides
       if before(a = p.cell, b = q.cell) { return false }
       if p.cell == q.cell and p.index <= q.index { return false }
     }
-    sum = wrap(sum + (mixed(x = p.index) ^ u64(raw(p.position.x))))
+    sum = wrap(sum + (mixed(x = p.index) ^ raw(p.position.x)))
     let o = points[k]
-    wanted = wrap(wanted + (mixed(x = o.index) ^ u64(raw(o.position.x))))
+    wanted = wrap(wanted + (mixed(x = o.index) ^ raw(o.position.x)))
   }
   return sum == wanted
 }

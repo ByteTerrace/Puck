@@ -107,7 +107,7 @@ fn tiny(data: [u8], out: &[u8; 16]) {
     let again = mul_wide(low, prime64_2)
     put(
       out = out,
-      low = avalanche(value = wrap(u64(again))),
+      low = avalanche(value = wrap(again)),
       high = avalanche(value = wrap(u64(again >> 64) + high * prime64_2)),
     )
   } else if count > 3 {
