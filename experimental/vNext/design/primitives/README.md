@@ -387,14 +387,11 @@ Where it stopped, and what is next:
 
 Each line names the code that showed it.
 
-- For signed division, the checker does not track the relation `|n % d| < d` or that a nonzero remainder forces
-  `d >= 2` (so `|n / d| < |n|`). Moving a quotient by one toward the nearest integer therefore needs `wrap` or a
+- For signed division, the checker does not track that a nonzero remainder forces `d >= 2` (so `|n / d| < |n|`). Moving a quotient by one toward the nearest integer therefore needs `wrap` or a
   narrower range on `n`: `return if a < 0 then wrap(q - 1) else wrap(q + 1)` in `Wholes.nearest_divide`.
 - A fixed-point formula cannot divide exactly by a variable, for the divisor rounds first. Every exact solve drops to raw
   `i128`: `from_raw(sat(i64(Wholes.nearest_divide(a = i128(a.from) * d + i128(a.by) * n, b = d))))`. The `sat` never
   clamps, but nothing proves it.
-- Only a bare name's square `x * x` is proved nonnegative, not a converted expression: `i128(a.by) * i128(a.by)`
-  needed `i128(abs(a.by)) * i128(abs(a.by))` to fit `0..=1 << 74`.
 - Packing members into a vector to unpack them joins their ranges across lanes: after `let (p, q) = (at.p, at.q)`,
   `q` was `0..=2^37` though `Share.q` is `1..=2^37`.
 - Facts implied by an earlier value do not carry across lines. `det > 0` is known where `s_top` is not 0, but the
@@ -402,8 +399,6 @@ Each line names the code that showed it.
 - An `every` cannot narrow its types, and an exact-width sentence over `i128` does not fit: `(a - q * b) * 2 <= b` is
   refused for `T = i128`. The sentence of `nearest_divide` goes through `floor_modulo` instead.
 - `every` takes 400 even draws, with no way to ask for more cases or for the rare ones (see above).
-- Neither `raw` nor `from_raw` takes vectors: `raw(half)` and `from_raw((x.from, y.from, z.from))` are both refused,
-  so callers convert lane by lane.
 - A decimal of more than 9 places is refused in an example's comparison, `try(a = 1, b = 3) == 0.111114501953125`, but
   taken as an argument, `b = (1.0000152587890625, 1, 0)`.
 - A private function's name takes the name from every local in its module. Adding `fn ends` broke `let ends` in
@@ -413,8 +408,6 @@ Each line names the code that showed it.
 - Exact width stops at 128 bits. The exact slope sign against a cylinder at 128 m needs up to 243, so
   `Segments.beyond_root` builds them from `mul_wide`. Its two `wrap`s never wrap, but a result's members carry no range,
   so the checker cannot know that `square.high` is below 2^18: `wrap(low.high + wrap(s * square.high))`.
-- `abs` forgets that a number is not zero. After `if by == 0 { return }`, `2 * abs(i128(by))` may be 0 to the checker,
-  and so may `if by < 0 then -2 * i128(by) else 2 * i128(by)`. `rounds_by` and `lane_after` take `max(..., 2)`.
 - A condition that leaves teaches nothing from `and`. After `if a >= 0 and b <= 0 { return 1 }` and its mirror,
   `a > 0` does not give `b > 0` for `u128(b)`, so `rising` nests the conditions.
 - `Wholes.floor_divide` gives its type's whole range, so a ceiling as `-floor_divide(a = -x, b = under)` cannot be
@@ -450,8 +443,8 @@ Each line names the code that showed it.
   of its six operands.
 - A function takes one `example`. The cases of `Crowds.pairs`, a face shared at x = 1 among them, sit in one block, the
   second crowd's views named `touch_sweep`, `touch_cells` and so on beside the first's.
-- A loop's condition does not carry into its body. In the binary searches of `Crowds`, `while low < high` does not
-  keep `low + (high - low) / 2` within `u64`, and `low` and `high` take the range of the crowd to prove it.
+- `low + (high - low) / 2` is proved between `low` and `high` where `low <= high` is, but `(low + high) / 2` is not: the
+  binary searches of `Crowds` write the second, and `low` and `high` take the range of the crowd to prove it.
 - `|` of two packed fields is not proved where `+` is: `(u64(y + bias) << 32) | u64(z + bias)` was refused against the
   return range of `cell_key`, and the same with `+` holds.
 - A loop counter is `i32` unless typed: `for dy in -1..=1` beside an `i64` cell needs `for dy: i64 in -1..=1`.

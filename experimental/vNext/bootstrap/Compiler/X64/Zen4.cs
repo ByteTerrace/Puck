@@ -146,7 +146,10 @@ public static class Zen4 {
         (2, 0xF0 or 0xF1) when i.Prefix == 0xF2 => new(3, One, Both),
         (2, 0xF0) => new(1, Alu, Into),
         (2, 0xF1) => new(1, Alu, Uses.RegIn | Uses.RmOut),
-        (2, 0xF6) => new(3, One, Uses.RmIn | Uses.DxIn | Uses.RegOut | Uses.FirstOut | Uses.Later, 1, 2),
+        // adcx (66) and adox (F3) add with the carry, CF or OF alone, in one ALU µop of a cycle as adc (uops.info); mulx is the VEX form.
+        (2, 0xF6) when !i.Vex && i.Prefix == 0x66 => new(1, Alu, Both | Uses.CarryIn | Uses.CarryOut),
+        (2, 0xF6) when !i.Vex && i.Prefix == 0xF3 => new(1, Alu, Both | Uses.FlagsIn | Uses.FlagsOut),
+        (2, 0xF6) when i.Vex => new(3, One, Uses.RmIn | Uses.DxIn | Uses.RegOut | Uses.FirstOut | Uses.Later, 1, 2),
         // uops.info: pdep (F2) and pext (F3) one µop of 3 cycles on ALU1, against Zen 2's microcode.
         (2, 0xF5) when i.Prefix is 0xF2 or 0xF3 => Core.Deposited(new(0, One, Into | Uses.FirstIn), i.Wide ? 64 : 32),
         (2, 0xF2) => new(1, Alu, Into | Uses.FirstIn | Uses.Sets),

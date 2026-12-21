@@ -2233,7 +2233,9 @@ public sealed partial class Checker {
             }, Stand(left, $"max({Text(left)}, {full.Low + 1})"));
         }
         var exact = Range.Arith(op, a.Range, b.Range);
-        if (op == Arith.Mul && exact.Low < 0 && a is Read && a == b) exact = exact with { Low = 0 };
+        if (op == Arith.Mul && exact.Low < 0 && a == b && Steady(a)) exact = exact with { Low = 0 };
+        // A point between two, `low + (high - low) / k` for a whole k >= 1 where low <= high, lies between them, as a binary search's midpoint does.
+        if (op == Arith.Add && FactsPlant.Value != 3 && (Midway(a, b) ?? Midway(b, a)) is { } between) exact = exact.Meet(between);
         if (op == Arith.Sub) exact = exact.Meet(Apart(a, b));
         if (op == Arith.Sub && !t.IsSigned && !type.Type.IsVector) {
             if (exact is { Low.Sign: < 0, High.Sign: >= 0 } && Proves(b, 0, a)) exact = exact with { Low = 0 };
@@ -2415,6 +2417,33 @@ public sealed partial class Checker {
     }
 
     // ---- Flow narrowing
+
+    /// <summary>
+    /// Whether an expression gives the same value each time it is evaluated in one expression: reads of names, of memory a fact tracks,
+    /// literals, and conversions and arithmetic of them. Two equal ones multiplied are a square, so `i128(x) * i128(x)` and
+    /// `i128(a.by) * i128(a.by)` are nonnegative as `x * x` is.
+    /// </summary>
+    static bool Steady(Expr e) => FactsPlant.Value == 1 ? e is Read : e switch {
+        Read or Literal => true,
+        MemoryRead { Holds: not null } => true,
+        Cast c => Steady(c.A),
+        Operate o => Steady(o.A) && Steady(o.B),
+        Apply u => Steady(u.A),
+        _ => false,
+    };
+    /// <summary>The range of `low + part` where the part is `(high - low) / k` or `(high - low) >> s` and low <= high is proved: low to high.</summary>
+    Range? Midway(Expr low, Expr part) {
+        var spread = Unled(part) switch {
+            Operate { Op: Arith.Div, B: var k } d when Unled(k) is Literal { Range.Low.Sign: > 0 } => d.A,
+            Operate { Op: Arith.Shr, B: var k } d when Unled(k) is Literal { Range.Low.Sign: >= 0 } => d.A,
+            _ => null,
+        };
+        return spread is not null && Unled(spread) is Operate { Op: Arith.Sub, A: var high, B: var from } && Unled(from) == Unled(low) && Steady(Unled(low))
+            && Steady(Unled(high)) && Proves(low, 0, high) ? new(low.Range.Low, high.Range.High) : null;
+    }
+
+    /// <summary>For the law's test of itself: a fact of the friction notes taken back, by number (front/ranges); 0 for none.</summary>
+    internal static readonly AsyncLocal<int> FactsPlant = new();
 
     /// <summary>Narrows tracked value ranges and difference constraints from a boolean condition.</summary>
     void Narrow(Expr condition, bool truth) {
