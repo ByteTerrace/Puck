@@ -74,7 +74,9 @@ static class OneLaneLaws {
         Try("return sat(S(v << 33))", expect: "T019");
         Try("return sat(S(i8xN(v)))", result: "i8", expect: "");
         Try("return S(S(v))", expect: "");
-        Try("return v", after: "fn f(v: float32) -> float32 { return v }", type: "fixed64", result: "fixed64");
+        Try("return v", "fixed64", "fixed64", after: "fn f(v: float32xK) -> float32 where K in 1..=2 { return sum(v) }", expect: "");
+        Try("return S(g(x = 1))", before: "fn g(x: T) -> T where T in i32, i64 { return x }", expect: "");
+        Try("return S(g(x = 1))", before: "fn g(x: TxK) -> TxK where T in i32, i64, K in 1..=2 { return x }", expect: "");
         Try("return wrap(S(v) + y)", before: "const x = S(0)\nconst y: i32 = S(x)", expect: "");
         Try("return S(v)", after: "fn g(v: i32) -> i32 { return S(v) }", expect: "");
         Try("return S(v)", after: "fn g(v: i32x2) -> i32 { return wrap(sum(v)) }", expect: "");
