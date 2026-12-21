@@ -687,8 +687,9 @@ public sealed partial class Values {
         Turning(l, inits);
         var body = Make(l.Body, level);
         facts.RemoveRange(known, facts.Count - known);
-        if (l.Ends && ((Next)body.Body[^1]) is { While: { } goes } last && Always(goes, body)) {
+        if (l.Ends && l.Bound != 0 && ((Next)body.Body[^1]) is { While: { } goes } last && Always(goes, body)) {
             // Loop is proved to terminate but its guard is always true: enclosing branch facts are contradictory (dead path).
+            // An unbounded loop carries `ends` without that proof (every node loop must), so its guard may stay true for ever.
             body = body with { Body = More(body.Body.Take(body.Body.Count - 1), [last with { While = Literal(PType.Bool, 0, blocks.Count - 1) }]) };
         }
         walks.RemoveAt(walks.Count - 1);
