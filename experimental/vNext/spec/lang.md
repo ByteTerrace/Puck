@@ -270,8 +270,8 @@ Ticks, migrations and passes reserve them.
   Every path must assign before reading. `let (s, c) = pair` evaluates once
   and binds lanes or members in order. Use `_` to skip one.
   Discard an unwanted result with `let _ = f()`.
-- An untyped `let` without `else` of `+`, `-`, `*` and unary `-` over names
-  and literals, all of one integer type T, whose value may leave T, stands
+- An untyped `let` without `else` of `+`, `-`, `*` and unary `-` over names,
+  their lanes, members and elements, and literals, all of one integer type T, whose value may leave T, stands
   for its expression. It works out the value once, where it is made, and each
   read gives what the expression gives written there: exact where exact
   width holds, wrapped to T where `wrap` is active, and otherwise required
@@ -369,8 +369,8 @@ numbers and over lanes alike. Any other operator needs operands that fit their
 types. Shaders have no exact width.
 
 A place that says its type is a result, an argument, a member, the target of an
-assignment, a typed `let` or `var`, a lane of a typed vector, or an end of a
-loop whose counter says its type. A single integer of any integer type goes in if it is proved to fit, so
+assignment, a typed `let`, `var` or `const`, an element of a constant, a lane
+of a typed vector, or an end of a loop whose counter says its type. A single integer of any integer type goes in if it is proved to fit, so
 only the result has to: with `heat: u8`, `heat = max(heat - 180, 0)` stands as
 written. What is not proved takes the `else` or is refused (`R001`), and never
 changes its value. A call's result has the type that it declares, and an
@@ -425,8 +425,8 @@ For vectors the same three built-ins read all the lanes.
 
 - `sum(v)` adds the lanes. Inside a fixed-point formula, `sum` stays exact,
   so `sum(a * b)` rounds once, as `a.x * b.x + a.y * b.y` does.
-- `a == b` holds if every lane is equal, and `a != b` if any lane differs. A
-  single number stands for each lane, as in `v != 0`. The other comparisons
+- `a == b` holds if every lane is equal, and `a != b` if any lane differs.
+  Two structs compare so by their members. A single number stands for each lane, as in `v != 0`. The other comparisons
   can be meant in two ways and say which: `all(a <= b)` holds if the
   comparison holds in every lane, `any(a <= b)` if it holds in at least one.
 

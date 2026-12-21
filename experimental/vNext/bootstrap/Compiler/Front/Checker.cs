@@ -1555,7 +1555,7 @@ public sealed partial class Checker {
 
     /// <summary>Evaluates an expression whose value must be known at compile time, such as a constant or default.</summary>
     Expr ConstantExpression(Syntax s, Ty type, string what) {
-        var value = InConstant(() => Coerce(Bind(Reduced(s), type), type, s.Span));
+        var value = InConstant(() => Fit(Reduced(s), type));
         if (value.Type.IsUnknown || IsConstant(value)) {
             return value;
         }
