@@ -21,8 +21,8 @@ tick {
   if shift.age == 0 {
     outages = 0
     for i in 0..6 { fuel[i] = 0 }
-  } else if shift.phase == .working and shift.age % 1350 == 0 {
-    // Every 45 seconds a surge blows one cell in a powered socket.
+  } else if shift.phase == .working and shift.age % Shift.interval == 0 {
+    // A surge blows one cell in a powered socket.
     surge(own = &state, first = Chance.below(draw = next(storm), n = 6))
   }
 }
