@@ -30,24 +30,30 @@ public static class Leaves {
     };
 
     /// Judges the bytes of `text` from `entry` against frozen PIR `f`. `ranges` gives each parameter's declared range, or null.
-    public static Verdict Judge(string name, Function f, Func<string, string, (Function F, string Module)?> callee, string module, IReadOnlyList<Bounds?> ranges, byte[] text, int entry, List<Found>? parts = null, ISet<int>? called = null, int most = 4_000_000) {
+    /// `order` places bit `i` of parameter `lane` among the variables; by default the low six bits of the second parameter (a shift
+    /// count) come first, then bits of equal weight beside each other, the highest first. `budget` is the most turns of a PIR loop.
+    public static Verdict Judge(string name, Function f, Func<string, string, (Function F, string Module)?> callee, string module, IReadOnlyList<Bounds?> ranges, byte[] text, int entry, List<Found>? parts = null, ISet<int>? called = null, int most = 4_000_000, Func<int, int, int>? order = null, int budget = 64, ISet<string>? met = null) {
         var watch = Stopwatch.StartNew(); var b = new Bdd { Most = most };
         Verdict Say(Said s, string why) => new(name, s, why, watch.Elapsed.TotalMilliseconds, b.Count);
         try {
             var n = f.Params.Count;
             if (n > Args.Length || f.Results.Count > Results.Length) throw new Unknown("arguments or results past the registers");
-            // One order for all: the low six bits of the second argument first (a shift count), then bits of equal weight beside each other, the highest first.
-            int Place(int lane, int i) => lane == 1 && i < 6 ? i : 8 + (63 - i) * Math.Max(n, 1) + lane;
+            int Place(int lane, int i) => order is { } o ? o(lane, i) : lane == 1 && i < 6 ? i : 8 + (63 - i) * Math.Max(n, 1) + lane;
             var x = new int[n][]; var given = Bdd.True;
             for (var k = 0; k < n; k++) {
                 var t = f.Params[k].Type; x[k] = [.. Enumerable.Range(0, Meaning.Width(t)).Select(i => b.Bit(Place(k, i)))];
                 if (t.Kind == Kind.Bool || k >= ranges.Count || ranges[k] is not { } r) continue;
+                // A range 0..=2^m - 1 is the same inputs as bits m and above being zero: constants, which keep every diagram smaller.
+                if (r.Low == 0 && r.High > 0 && BigInteger.IsPow2(r.High + 1) && (int)BigInteger.Log2(r.High + 1) is var m && m < x[k].Length && !t.IsSigned) {
+                    for (var i = m; i < x[k].Length; i++) x[k][i] = Bdd.False;
+                    continue;
+                }
                 var whole = t.IsSigned ? Whole.Signed(b, x[k]) : Whole.Unsigned(b, x[k]);
                 given = b.And(given, whole.Same(whole.Within(r.Low, r.High)));
             }
             foreach (var t in f.Results) Meaning.Width(t);
             if (given == Bdd.False) return Say(Said.Refused, "no input lies in the declared ranges");
-            var meaning = new Meaning(b, callee, module); var want = meaning.Run(f, x, given);
+            var meaning = new Meaning(b, callee, module, budget); var want = meaning.Run(f, x, given);
             if (b.And(meaning.Bad, given) is var bad && bad != Bdd.False) {
                 var (what, where) = meaning.Claims.First(c => b.And(c.Where, given) != Bdd.False);
                 return Say(Said.Refused, $"the PIR claims what does not hold, {what}, at {Input(b, f, x, b.And(where, given))}");
@@ -58,7 +64,7 @@ public static class Leaves {
             for (var k = 0; k < n; k++) s.R[Args[k]] = Fill(x[k], f.Params[k].Type);
             s.R[4] = Vec.Of(Sp);
             for (var i = 0; i < 8; i++) s.Mem[Sp + (ulong)i] = Vec.Of(Machine.Back >> 8 * i & 0xFF)[..8];
-            var ways = machine.Ways(text, entry, s, given, parts is not null); parts?.AddRange(machine.Parts); called?.UnionWith(machine.Called);
+            var ways = machine.Ways(text, entry, s, given, parts is not null || met is not null); parts?.AddRange(machine.Parts); called?.UnionWith(machine.Called); met?.UnionWith(machine.Met);
             if (ways.Aggregate(Bdd.False, (all, w) => b.Or(all, w.When)) != given) return Say(Said.Refused, "the ways through the bytes do not cover every input");
             var (wrong, said) = (Bdd.False, (string?)null);
             void Miss(int where, string what) { if (where == Bdd.False) return; wrong = b.Or(wrong, where); said ??= what; }
@@ -66,7 +72,12 @@ public static class Leaves {
                 for (var k = 0; k < f.Results.Count; k++) {
                     var (got, expect) = (then.R[Results[k]], Fill(want[k], f.Results[k]));
                     if (got.Any(p => p == State.Unset)) return Say(Said.Refused, $"result {k} is a register that nothing has set");
-                    Miss(b.And(when, Any(b, got.Select((p, i) => b.Xor(p, expect[i])))), k == 0 ? "the result differs" : $"result {k} differs");
+                    // Bit by bit, stopping at the first that differs: one witness names the fault, and the union of every bit's
+                    // difference can be far larger than any one of them.
+                    for (var i = 0; i < got.Length; i++) {
+                        var differs = b.And(when, b.Xor(got[i], expect[i]));
+                        if (differs != Bdd.False) { Miss(differs, k == 0 ? "the result differs" : $"result {k} differs"); break; }
+                    }
                 }
                 foreach (var r in Kept) { var l = Left(b, r); Miss(b.And(when, Any(b, then.R[r].Select((p, i) => p == State.Unset ? Bdd.True : b.Xor(p, l[i])))), $"r{r} is not kept"); }
                 if (!then.R[4].SequenceEqual(Vec.Of(Sp + 8))) Miss(when, "the stack pointer is not where it was");

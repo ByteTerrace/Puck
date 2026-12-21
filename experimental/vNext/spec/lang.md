@@ -241,11 +241,10 @@ Bernstein coefficient over the names’ ranges.
   names must give at most 1,024. Beyond either limit the ordinary bounds
   apply, with eligible parts still bounded as polynomials.
 
-A compiler may prove more to accept more programs or make them faster.
-It must accept everything a weaker compiler accepts. A refusal must follow
-from the rules above or a missing proof, never from an extra fact.
-Every later compiler accepts every previously accepted program.
-[`front/accepted`](accepted.txt) keeps a record.
+The compiler may prove more than this to accept more programs or make them
+faster. A refusal must follow from the rules above or a missing proof, never
+from an extra fact. The language may change: a rule that gets better may
+refuse a program that an earlier compiler accepted.
 
 ### Bindings and calls
 

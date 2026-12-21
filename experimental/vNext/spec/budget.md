@@ -48,7 +48,7 @@ A core begins code at any slot of a dispatch group, and a start can cascade
 through a unit that many instructions share, so every price is the mean of runs
 from each slot of the first group. The law `prices/measured` holds the model to
 the cycles [best.txt](best.txt) measured on the Deck and the Steam Machine, each
-function priced on the code and cases its probe ran ([best.puck](best.puck)): the
+function priced on its probe's source and cases ([best.puck](best.puck)), as compiled now: the
 Steam Machine's with every jump guessed right, as it learned its cases by heart.
 
 **Usual blocks.** Each [`usual` block](lang.md#what-a-function-usually-gets) is

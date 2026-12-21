@@ -32,6 +32,9 @@ public static class Program {
                                                   Price each `usual` block woven and with every call kept a call, for the low end
                                                   on Zen 2 or with --upper the upper end on Zen 4, and print the gap: what weaving
                                                   its functions together gives.
+        puckc times [--keep] [--runs n]           Time each compiler stage on std, the node and each world, cold and warm, as medians
+                                                  of n builds (7), and flag a stage slower than spec/times.txt beyond its noise.
+                                                  --keep replaces it.
         puckc rename <name> <new> [<path>... [--and <path>...]...]
                                                   Rename a declaration, parameter (Bytes.copy.count) or local
                                                   (File.puck:12:7) in place. A module rename can rename its file.
@@ -73,6 +76,7 @@ public static class Program {
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
         ulong ticks = 0;
+        var runs = Times.Runs;
         var (fresh, frames, dice, listing, upper, weave) = (false, false, (string?)null, false, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
@@ -100,8 +104,9 @@ public static class Program {
                 case "--upper" when args[0] is "ask" or "prices": upper = true; break;
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--check" when args[0] == "format": fix = false; break;
-                case "--keep" when args[0] == "prices": fix = true; break;
+                case "--keep" when args[0] is "prices" or "times": fix = true; break;
                 case "--weave" when args[0] == "prices": weave = true; break;
+                case "--runs" when args[0] == "times" && i + 1 < args.Length: runs = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
                 case "--json" when args[0] == "check": json = true; break;
                 case var option when option.StartsWith("--", StringComparison.Ordinal):
                     Console.Error.WriteLine($"puckc: unknown or incomplete option `{option}` for `{args[0]}`\n{Usage}");
@@ -121,6 +126,9 @@ public static class Program {
         }
         if (args is ["prices", ..] && weave) {
             return Programs.Home() is { } at ? Report(Prices.Weave(at, paths, upper, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
+        }
+        if (args is ["times", ..] && paths.Count == 0) {
+            return Programs.Home() is { } at ? Times.Say(at, fix, runs, Console.WriteLine) == 0 ? 0 : 1 : throw new IOException("puckc times must be run inside a Puck vNext checkout");
         }
         if (args is ["prices", ..] && paths.Count == 0) {
             return Programs.Home() is { } at ? Report(Prices.Say(at, fix, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
