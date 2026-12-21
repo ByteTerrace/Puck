@@ -6,7 +6,7 @@ namespace Puck.Laws;
 /// Edits one function at a time in a session that keeps each function's pieces, and requires every image to be byte for
 /// byte what a build from nothing makes (spec/plan.md §1, "Pieces of a function"). A kept inlining taken without asking
 /// how often each callee is called, an emitter's key without a table's values, and a lowering key without the module
-/// around the function must each fail it.
+/// around the function must each fail it, and none may reach a flow compiling the same edits beside it.
 /// </summary>
 public static class PiecesLaws {
     const string Grows = """
@@ -60,12 +60,18 @@ public static class PiecesLaws {
             ("lowering's key holds a function's tokens and nothing of its module", on => Pieces.Alone = on),
         ];
         foreach (var (plant, set) in plants) {
+            // A flow started before the plant compiles the same edits beside it and must not see it.
+            using var go = new ManualResetEventSlim();
+            var beside = Task.Run(() => { go.Wait(); return Run().Why; });
             set(true);
             try {
+                go.Set();
                 var (planted, _) = Run();
                 Assert.True(planted is not null, $"{plant}: the law passes");
+                Assert.Equal(null, beside.Result, $"{plant}: a flow beside the plant");
                 Console.WriteLine($"  {plant}: {planted}");
             } finally {
+                go.Set();
                 set(false);
             }
         }

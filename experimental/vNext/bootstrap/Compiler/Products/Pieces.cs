@@ -24,12 +24,14 @@ public sealed class Pieces {
     readonly Lock gate = new();
     /// <summary>Functions lowered, inlined and emitted afresh, and taken as kept, since the session began.</summary>
     public int Lowered, Inlined, Emitted, KeptLowered, KeptInlined, KeptEmitted;
+    // A law's plant reaches only the compiles of its own flow, never a law beside it.
+    static readonly AsyncLocal<bool> alone = new(), unsited = new(), tableless = new();
     /// <summary>For laws only: lowering's key holds the function's own tokens, and neither its relied record nor the module around it.</summary>
-    public static bool Alone { get; set; }
+    public static bool Alone { get => alone.Value; set => alone.Value = value; }
     /// <summary>For laws only: a kept inlining is taken without asking whether each callee is called as often as it was.</summary>
-    public static bool Unsited { get; set; }
+    public static bool Unsited { get => unsited.Value; set => unsited.Value = value; }
     /// <summary>For laws only: the emitter's key forgets a table's values.</summary>
-    public static bool Tableless { get; set; }
+    public static bool Tableless { get => tableless.Value; set => tableless.Value = value; }
 
     /// <summary>
     /// One question the inliner asked of a call while making a function: the digest of the callee as it was made, how often
@@ -108,7 +110,7 @@ public sealed class Pieces {
                 text.Append(context).Append(' ').Append(Relied.Sentence(m, f)).Append('\n');
                 foreach (var (q, a) in relied.GetValueOrDefault(f.Name) ?? []) text.Append(q).Append(' ').Append(a).Append('\n');
             }
-            return Bodies.Hash(text.Append($"{kind} {f.Name} {f.Chosen} {f.Inbound} {f.Syntax.Span.Start}\n{Builder.Tokens(f.Syntax)}").ToString());
+            return Bodies.Hash(text.Append($"{m.Name} {kind} {f.Name} {f.Chosen} {f.Inbound} {f.Syntax.Span.Start}\n{Builder.Tokens(f.Syntax)}").ToString());
         };
     }
 
