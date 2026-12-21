@@ -113,12 +113,18 @@ public sealed partial class Checker {
         }
         var exact = lanesLater;
         lanesLater &= CarriesExact(s);
-        var e = Opened(Quick(BindPlace(s, want), s));
+        var e = Finished(BindPlace(s, want), s);
+        lanesLater = exact;
+        return e;
+    }
+
+    /// <summary>Turns a bound value or place into the value that an operand takes: opened if it is a stored optional, and settled in source order.</summary>
+    Expr Finished(Expr e, Syntax s) {
+        e = Opened(Quick(e, s));
         if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // Locals are checked at declaration; memory structs are checked per member.
             Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
         }
         e = Settled(e, s.Span);
-        lanesLater = exact;
         e = e.Type is Ty.Plain { Limits: not null } ? e with { Type = e.Type.Bare } : e;
         return Scattered.Value ? Spread(e) : e;
     }
@@ -2470,67 +2476,36 @@ public sealed partial class Checker {
         return a.Type.Pir is null ? chosen : chosen with { Range = a.Range.Join(b.Range) };
     }
 
-    /// <summary>Checks <c>a else b</c>, evaluating <paramref name="b"/> lazily only when <paramref name="a"/> is <c>none</c>.</summary>
-    Expr Instead(Syntax s, Ty? want) {
-        if (s.Nodes.Count < 2) {
-            return UnknownValue;
-        }
-        var (l, r) = (s.Nodes[0], s.Nodes[1]);
-        // A call or a stored value gives `none` by itself; an index or arithmetic has checks that fail, as before a block.
-        if (where != Where.Shader && Alternatives(s) is var all && all.SkipLast(1).Any(a => a.Kind is SyntaxKind.Binary or SyntaxKind.Unary || a.Holds(SyntaxKind.Element))) {
-            return Rather(s, all, 0, want);
-        }
-        var first = Opened(BindPlace(l, want));
-        if (first is Sampled { Place: { Type: Ty.Enum { Optional: true } optional } at } asked) {
-            var inside = ShownAt(l.Span, l.Span, Inside(at, optional.Some));
-            if (inside is Sampled { Place: not null }) {
-                return Bad("E007", l.Span, new($"Cannot unwrap optional payload `{optional.Some.Of}` with `else` here") {
-                    Help = "Use `if let` instead.",
-                }, Stand(s.Span, "0"));
-            }
-            var instead = inside.Type.IsUnknown ? inside : Behind(() => Coerce(Bind(r, inside.Type), inside.Type, r.Span));
-            return instead.Type.IsUnknown ? UnknownValue : new Choose(inside.Type, Present(asked), inside, instead);
-        }
-        if (first.Type is not Ty.Maybe maybe) {
-            return first.Type.IsUnknown ? first : Bad("T032", s.Span, new("The left side of `else` has a non-optional type") {
-                Help = "Remove the `else` fallback.",
-            }, Replace(s.Span, l.Text));
-        }
-        var (store, name) = Keep(first);
-        var (there, value) = Answer(name, maybe);
-        var saved = flow;
-        flow = flow.Clone();
-        var other = Behind(() => BindPlace(r, maybe.Of));
-        flow = saved.Past(flow);
-        if (other.Type is Ty.Maybe && Same(other.Type, maybe)) {
-            return After(store, new Choose(maybe, there, name, other));
-        }
-        other = Coerce(other, maybe.Of, r.Span);
-        if (other.Type.IsUnknown) {
-            return UnknownValue;
-        }
-        var chosen = new Choose(maybe.Of, there, value, other);
-        return After(store, maybe.Of.Pir is null ? chosen : chosen with { Range = value.Range.Join(other.Range) });
-    }
-
     /// <summary>
-    /// Checks <c>a else b</c> where <c>a</c> has checks that may fail, such as the end of an array: they are the checks that a block after <c>else</c> would
-    /// guard, and where one fails the value is <c>b</c>. Of <c>a else b else c</c> each is tried where those before it failed.
+    /// Checks <c>a else b</c>: the value is <c>b</c> where <c>a</c> is <c>none</c>, or where a check inside it fails that a block after <c>else</c> would guard.
+    /// Of <c>a else b else c</c> each is evaluated only where those before it gave no value.
     /// </summary>
+    Expr Instead(Syntax s, Ty? want) => s.Nodes.Count < 2 ? UnknownValue : Rather(s, Alternatives(s), 0, want);
+
     Expr Rather(Syntax s, List<Syntax> all, int at, Ty? want) {
         var l = all[at];
         var missing = new Break();
         bool Misses(Statement x) => x is Branch { Else: [var only] } && ReferenceEquals(only, missing);
-        var (outer, saved) = ((ahead, failing, fallback, whole, asked), flow);
-        flow = saved.Clone();
-        (ahead, failing, fallback, whole) = ([], new Statement[] { missing }, null, l);
-        var value = Bind(l, want);
-        var steps = ahead;
-        (ahead, failing, fallback, whole, asked) = outer;
-        flow = saved.Past(flow);
+        var (outer, saved, exact) = ((ahead, failing, fallback, whole, asked), flow, lanesLater);
+        List<Statement> steps = [];
+        if (where != Where.Shader) {
+            flow = saved.Clone();
+            (ahead, failing, fallback, whole) = (steps, new Statement[] { missing }, null, l);
+            lanesLater &= CarriesExact(l);
+        }
+        var first = BindPlace(l, want);
+        // An optional value in whose operands nothing can fail needs one test, and no local that is written twice.
+        var alone = first.Type is Ty.Maybe or Ty.Enum { Optional: true } && !steps.Any(Misses);
+        var value = alone || where == Where.Shader ? Opened(first) : Finished(first, l);
+        ((ahead, failing, fallback, whole, asked), lanesLater) = (outer, exact);
         if (value.Type.IsUnknown) {
+            flow = saved.Past(flow);
             return value;
         }
+        if (alone) {
+            return Afterwards(steps, Unless(value));
+        }
+        flow = saved.Past(flow);
         if (!steps.Any(Misses)) {
             return Bad("T032", s.Span, new($"{Quoted(l.Text, "The value")} before `else` has no check that can fail") {
                 Help = "Remove the `else` and what follows it.",
@@ -2542,11 +2517,13 @@ public sealed partial class Checker {
             }, Stand(s.Span, "0"));
         }
         flow = saved.Clone();
-        var other = Behind(() => Coerce(at + 2 < all.Count ? Rather(s, all, at + 1, value.Type) : Bind(all[^1], value.Type), value.Type, all[at + 1].Span));
+        var other = Rest(value.Type);
         flow = saved.Past(flow);
         if (other.Type.IsUnknown) {
             return UnknownValue;
         }
+        // If the last alternative may be `none`, so may the whole.
+        if (other.Type is Ty.Maybe) value = new Build(other.Type, value.Type is Ty.View ? new[] { value } : [value, Constant(Ty.Bool, 1)]);
         var both = value.Type.Pir is null ? default : value.Range.Join(other.Range);
         // What can be worked out at any time is there first, and the value takes its place; anything else runs only where a check fails.
         var kept = Changing("kept", value.Type);
@@ -2558,6 +2535,50 @@ public sealed partial class Checker {
         var taken = ReadPlace(Whole(kept));
         var made = there is null ? taken : new Choose(value.Type, ReadPlace(Whole(there)), taken, other);
         return new Sequence(statements.ToArray(), value.Type.Pir is null ? made : made with { Range = both }) { Range = value.Type.Pir is null ? made.Range : both };
+
+        // The alternatives after this one: a value of `type`, or an optional one if the last may be `none`.
+        Expr Rest(Ty type) => Behind(() => {
+            var r = all[at + 1];
+            if (at + 2 < all.Count) {
+                var next = Rather(s, all, at + 1, type);
+                return next.Type is Ty.Maybe m && Same(m.Of, type) ? next : Coerce(next, type, r.Span);
+            }
+            var exact = lanesLater;
+            lanesLater &= CarriesExact(r);
+            var last = BindPlace(r, type);
+            var e = Opened(last) is { Type: Ty.Maybe maybe } open && Same(maybe.Of, type) ? open : Coerce(Finished(last, r), type, r.Span);
+            lanesLater = exact;
+            return e;
+        });
+
+        // One test decides between an optional value and the alternatives.
+        Expr Unless(Expr given) {
+            if (given is Sampled { Place: { Type: Ty.Enum { Optional: true } optional } from } stored) {
+                var inside = ShownAt(l.Span, l.Span, Inside(from, optional.Some));
+                if (inside is Sampled { Place: not null }) {
+                    return Bad("E007", l.Span, new($"Cannot unwrap optional payload `{optional.Some.Of}` with `else` here") {
+                        Help = "Use `if let` instead.",
+                    }, Stand(s.Span, "0"));
+                }
+                var instead = inside.Type.IsUnknown ? inside : Rest(inside.Type);
+                return instead.Type.IsUnknown ? UnknownValue : new Choose(inside.Type, Present(stored), inside, instead);
+            }
+            var maybe = (Ty.Maybe)given.Type;
+            var (store, name) = Keep(given);
+            var (present, answer) = Answer(name, maybe);
+            var before = flow;
+            flow = flow.Clone();
+            var rest = Rest(maybe.Of);
+            flow = before.Past(flow);
+            if (rest.Type.IsUnknown) {
+                return UnknownValue;
+            }
+            if (rest.Type is Ty.Maybe) {
+                return After(store, new Choose(maybe, present, name, rest));
+            }
+            var chosen = new Choose(maybe.Of, present, answer, rest);
+            return After(store, maybe.Of.Pir is null ? chosen : chosen with { Range = answer.Range.Join(rest.Range) });
+        }
 
         // A local that is written twice, so that nothing takes it for what it was first (`derived`).
         Variable Changing(string name, Ty type) {
