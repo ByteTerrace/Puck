@@ -6,13 +6,13 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 /// <summary>
-/// Checks that the rule on exact width gives every program that the narrower rule of before accepted its value of before.
+/// Checks that the full exact-width rule preserves results for every program accepted by <see cref="Session.Older"/>.
 /// </summary>
 /// <remarks>
-/// Before, <c>+ - * / % &amp; &gt;&gt;</c> and <c>sum</c> carried exact width to their operands (<see cref="Session.Older"/>). The rule
-/// (<c>spec/lang.md §4</c>, "Exact width") adds <c>min</c>, <c>max</c>, <c>clamp</c>, <c>abs</c> and <c>if</c>. Generator: integer expressions before an <c>else</c>
-/// and in comparisons, with parameters of small, large and full ranges. A program that both accept must give one value or take the <c>else</c> in both.
-/// Programs that only the rule accepts are counted and not compared. Values come from native code on 24 inputs, many of them at the ends.
+/// <see cref="Session.Older"/> propagates exact width through <c>+ - * / % &amp; &gt;&gt;</c> and <c>sum</c>.
+/// The full rule (<c>spec/lang.md §4</c>, "Exact width") also propagates through <c>min</c>, <c>max</c>, <c>clamp</c>,
+/// <c>abs</c>, and <c>if</c>. Programs accepted by both modes must return the same value or take <c>else</c> together
+/// across 24 native inputs biased toward endpoints.
 /// </remarks>
 static class WidthLaws {
     const int Functions = 40, Runs = 24;
@@ -39,7 +39,7 @@ static class WidthLaws {
             };
         }
 
-        /// <summary>Returns one function on one line, its parameters' ends and their type.</summary>
+        /// <summary>Returns a single-line function definition, parameter endpoints, and type.</summary>
         public (string Text, Kind Type, (BigInteger Low, BigInteger High)[] Ends) Function(int n) {
             var kind = One(Kind.I32, Kind.I32, Kind.I64, Kind.I16, Kind.U32, Kind.I8);
             type = kind.Name;
@@ -59,7 +59,7 @@ static class WidthLaws {
     static HashSet<int> Accepted(string[] all, bool older) {
         var fit = Enumerable.Range(0, all.Length).ToHashSet();
         while (true) {
-            // A line for each function keeps its number. One that is refused leaves an empty line.
+            // Keep one function per line so line numbers map directly to indices; dropped functions become blank lines.
             var made = Compile(all, fit, older);
             if (made.Succeeded) {
                 return fit;
@@ -83,7 +83,7 @@ static class WidthLaws {
             var made = Enumerable.Range(0, Functions).Select(maker.Function).ToArray();
             string[] all = [.. made.Select(f => f.Text)];
             var (today, planned) = (Accepted(all, true), Accepted(all, false));
-            Assert.True(today.IsSubsetOf(planned), $"seed {seed}: the rule refuses what the narrower one of before accepts:\n{string.Join('\n', today.Except(planned).Take(3).Select(i => all[i]))}");
+            Assert.True(today.IsSubsetOf(planned), $"seed {seed}: full exact-width rule rejected programs accepted by `Session.Older`:\n{string.Join('\n', today.Except(planned).Take(3).Select(i => all[i]))}");
             widerOnly += planned.Count - today.Count;
             if (today.Count == 0) {
                 continue;
@@ -99,21 +99,21 @@ static class WidthLaws {
                 for (var run = 0; run < Runs; run++) {
                     long[] args = [.. made[i].Ends.Select(e => (long)Any(rng, e, run))];
                     var (a, b) = (one.Call($"f{i}", args), two.Call($"f{i}", args));
-                    Assert.True(a == b, $"seed {seed}: both rules accept it, and for a, b, c = {string.Join(", ", args)} the rule of before gives {a}, the rule {b}:\n{all[i]}");
+                    Assert.True(a == b, $"seed {seed}: for a, b, c = {string.Join(", ", args)}, `Session.Older` returned {a} vs. {b}:\n{all[i]}");
                     taken += a == 77 ? 1 : 0;
                     values++;
                 }
             }
         }
         // One module alone can hold few of a kind.
-        Assert.True(both > 0 && modules < 10 || both > modules * Functions / 8 && differing > modules * Functions / 16 && taken > both && widerOnly > modules, $"seed {seed}: {both} accepted by both, {differing} with a wider carrier, {taken} times the `else`, {widerOnly} by the rule alone: too few to compare");
-        Console.WriteLine($"front/formulas: {both} programs accepted under the rule on exact width and the narrower one of before, {differing} with min, max, clamp, abs or if, gave {values} equal values ({taken} times the `else`); {widerOnly} more pass the rule alone");
+        Assert.True(both > 0 && modules < 10 || both > modules * Functions / 8 && differing > modules * Functions / 16 && taken > both && widerOnly > modules, $"seed {seed}: {both} accepted by both, {differing} with extra carriers, {taken} took `else`, {widerOnly} full-rule only; too few to compare");
+        Console.WriteLine($"front/formulas: {both} programs matched `Session.Older` ({differing} with min/max/clamp/abs/if), {values} equal results ({taken} took `else`); {widerOnly} accepted by full rule only");
     }
 
     /// <summary>
-    /// Where a widened exact result meets its type (spec/lang.md §4, "Exact width"): `min`, `max`, `clamp`, `abs` and `if` carry it, on single
-    /// numbers and over lanes alike, and a function's argument is a place that needs its type. So a built-in and the same `if` are accepted
-    /// alike and give one value, and where a generic function that does the same is accepted, the built-in is too, with that value.
+    /// Checks exact-width propagation through <c>min</c>, <c>max</c>, <c>clamp</c>, <c>abs</c>, and <c>if</c> on scalars
+    /// and vectors (spec/lang.md §4, "Exact width"). Built-ins must agree with equivalent <c>if</c> expressions, and
+    /// generic calls (whose arguments must fit their parameter type) must never accept where the built-in is rejected.
     /// </summary>
     public static void Meets(Random rng, int seed, int modules) {
         var (alike, narrowed, ran) = (0, 0, 0);
@@ -182,8 +182,8 @@ static class WidthLaws {
                 }
             }
         }
-        Assert.True(modules < 10 || alike > modules * Functions / 8 && narrowed > modules, $"seed {seed}: {alike} accepted alike, {narrowed} narrowed by a function: too few to judge");
-        Console.WriteLine($"front/formulas: {alike} built-ins and the same `if` accepted alike over single numbers and lanes, {ran} values equal; a function's argument narrowed {narrowed} of them");
+        Assert.True(modules < 10 || alike > modules * Functions / 8 && narrowed > modules, $"seed {seed}: {alike} accepted alike, {narrowed} narrowed by calls; too few to verify");
+        Console.WriteLine($"front/formulas: {alike} built-ins matched equivalent `if` expressions across scalars and vectors ({ran} equal results); calls narrowed {narrowed}");
     }
 
     static BigInteger Any(Random rng, (BigInteger Low, BigInteger High) e, int run) => run switch {
