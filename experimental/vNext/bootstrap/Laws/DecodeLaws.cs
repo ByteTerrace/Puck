@@ -2,10 +2,9 @@ using Puck.Compiler.X64;
 
 namespace Puck.Laws;
 
-// The price model reads emitted code with its own decoder (Instruction.cs, Instruction.Read). x86/lengths decodes every function that the node emits, from
-// its first byte, and holds the decoder to what the assembler fixed independently: each function ends on an instruction's end, each jump inside a
-// function lands on an instruction's start, and each fixup's field lies in an instruction that ends where the fixup says. A length read wrong sets
-// the rest of the function out of step, and one of these fails.
+// Verifies the timing model's x86-64 length decoder (`Instruction.Read`) across all emitted node functions:
+// every function ends on an instruction boundary, every internal jump lands on an instruction start, and
+// every fixup ends on an instruction end.
 public static class DecodeLaws {
     public static void Lengths() {
         var (node, _) = MappedModules.Headless.Value;
@@ -31,16 +30,16 @@ public static class DecodeLaws {
                     wrong.Add($"{m.Name}.{f.Name}: decoding failed at {at - f.Offset}: {e.Message}");
                     continue;
                 }
-                if (at != f.Offset + f.Size) wrong.Add($"{m.Name}.{f.Name}: the last instruction ends {at - f.Offset - f.Size} bytes past the function's end");
+                if (at != f.Offset + f.Size) wrong.Add($"{m.Name}.{f.Name}: last instruction ends {at - f.Offset - f.Size} bytes past function end");
                 foreach (var (from, target) in jumps.Where(j => j.Target >= f.Offset && j.Target < f.Offset + f.Size && !starts.Contains(j.Target))) {
-                    wrong.Add($"{m.Name}.{f.Name}: the jump at {from - f.Offset} lands at {target - f.Offset}, inside an instruction");
+                    wrong.Add($"{m.Name}.{f.Name}: jump at {from - f.Offset} lands mid-instruction at {target - f.Offset}");
                 }
                 foreach (var fix in code.Fixups.Where(x => x.Next > f.Offset && x.Next <= f.Offset + f.Size && !nexts.Contains(x.Next))) {
-                    wrong.Add($"{m.Name}.{f.Name}: the fixup at {fix.At - f.Offset} belongs to an instruction ending at {fix.Next - f.Offset}, which no decoded instruction does");
+                    wrong.Add($"{m.Name}.{f.Name}: fixup at {fix.At - f.Offset} ends at {fix.Next - f.Offset}, which is not an instruction boundary");
                 }
             }
         }
         Assert.True(wrong.Count == 0, $"{wrong.Count} faults in {functions} functions:\n{string.Join("\n", wrong.Take(12))}");
-        Console.WriteLine($"x86/lengths: {instructions} instructions in {functions} functions of the node decode in step");
+        Console.WriteLine($"x86/lengths: {instructions} instructions in {functions} node functions decoded on valid boundaries");
     }
 }

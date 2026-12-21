@@ -7,10 +7,9 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 /// <summary>
-/// x86/divisible: <c>x % c == 0</c> and <c>x % c != 0</c> for a constant c (Lower/Divisible.cs, design/divisors.md proposal 1) give what
-/// BigInteger gives, at every integer width to 64 bits, signed and unsigned. Divisors: ±1, powers of two, odd and even ones, signed even
-/// ones, 72, 65535, the extremes of the type, and random ones. Dividends: 0, ±1, the extremes, multiples of c and their neighbours, and
-/// random ones. The code has no division left.
+/// Checks constant-divisor tests <c>x % c == 0</c> and <c>x % c != 0</c> (<c>Lower/Divisible.cs</c>)
+/// against <see cref="BigInteger"/> across signed and unsigned integer widths up to 64 bits, verifying
+/// no division instruction remains in the emitted code.
 /// </summary>
 static class DivisibleLaws {
     public static void Check() => Check(Random.Shared.Next(1_000_000));
@@ -50,8 +49,8 @@ static class DivisibleLaws {
                 foreach (var x in xs.Where(x => x >= low && x <= high)) {
                     var divides = (x % d).IsZero;
                     var arg = (long)(ulong)(x & ulong.MaxValue);
-                    Assert.True(native.Call($"f{i}", [arg]) == (divides ? 1 : 0), $"{kind.Name}: {x} % {d} == 0 gives {native.Call($"f{i}", [arg])}, BigInteger {divides}");
-                    Assert.True(native.Call($"g{i}", [arg]) == (divides ? 0 : 1), $"{kind.Name}: {x} % {d} != 0 gives {native.Call($"g{i}", [arg])}, BigInteger {!divides}");
+                    Assert.True(native.Call($"f{i}", [arg]) == (divides ? 1 : 0), $"{kind.Name}: {x} % {d} == 0 returned {native.Call($"f{i}", [arg])}, expected {divides}");
+                    Assert.True(native.Call($"g{i}", [arg]) == (divides ? 0 : 1), $"{kind.Name}: {x} % {d} != 0 returned {native.Call($"g{i}", [arg])}, expected {!divides}");
                     answers += 2;
                 }
                 functions += 2;
@@ -60,6 +59,6 @@ static class DivisibleLaws {
         Console.WriteLine($"x86/divisible: seed {seed}, {functions} tests at eight widths, {answers} answers matched BigInteger, none divides");
     }
 
-    // A signed type's minimum is written as a difference, since its magnitude does not fit the type as a literal.
+    // Write a signed type's minimum as a difference because its magnitude overflows a literal of that type.
     static string Literal(BigInteger d, Kind k) => d == Puck.Compiler.Range.Of(PType.Of(k)).Low ? $"({d + 1}{k.Name} - 1)" : $"{d}{k.Name}";
 }
