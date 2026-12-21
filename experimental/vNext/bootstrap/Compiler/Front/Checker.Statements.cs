@@ -458,7 +458,7 @@ public sealed partial class Checker {
     void Everies(Syntax s, GenericSymbol g, Syntax block) {
         var form = g.Forms[0];
         var choices = form.Choices.Where(k => g.Fit.Contains(k) && k.Kind != Kind.Float32).ToList();
-        var all = choices.Select(k => (Choice: k, By: Apart(new Diagnostics { Rewritten = diagnostics.Rewritten }), Version: (FunctionSymbol)null!)).ToList();
+        var all = choices.Select(k => (Choice: k, By: Apart(new Diagnostics()), Version: (FunctionSymbol)null!)).ToList();
         diagnostics.AddRange(Together(s, form, all, f => f.By.Sentences(s, g.NameOf(f.Choice), true, block, form.Of(f.Choice)), out var fit));
         everies[g.Name] = fit.ToDictionary(k => k, k => Sentences(s, g.NameOf(k), true, block, form.Of(k)));
     }

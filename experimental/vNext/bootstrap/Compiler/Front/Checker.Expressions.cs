@@ -278,7 +278,7 @@ public sealed partial class Checker {
             case SyntaxKind.Instead: return Instead(s, want);
             case SyntaxKind.Dotted: return Dotted(s, want);
             case SyntaxKind.Select when want is Ty.Enum known && TypeNamed(s.Nodes[0]) is Ty.Enum named && (named == known || where == Where.Shader && (named.Name, named.Home) == (known.Name, known.Home)) && s.Token(TokenKind.Name) is { } shorter:
-                diagnostics.Rewrite("T037", source, s.Span, new($"Redundant enum qualifier `{known}`") {
+                diagnostics.Fix("T037", source, s.Span, new($"Redundant enum qualifier `{known}`") {
                     Help = $"Write `.{s.TextOf(shorter)}` instead.",
                 }, Replace(s.Span, $".{s.TextOf(shorter)}"));
                 return ValueOf(known, s.TextOf(shorter), shorter.Span, s.Span);

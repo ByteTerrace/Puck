@@ -1550,7 +1550,7 @@ public sealed partial class Checker {
         var parts = s.Kind is SyntaxKind.List or SyntaxKind.Group ? s.Nodes : [s];
         if (s.Kind != SyntaxKind.List) {
             var (open, close) = s.Kind == SyntaxKind.Group ? (new Span(s.Span.Start, s.Span.Start + 1), new Span(s.Span.End - 1, s.Span.End)) : (Span.At(s.Span.Start), Span.At(s.Span.End));
-            diagnostics.Rewrite("T016", source, s.Span, new("Table literal must use brackets `[1, 2, 3]`") {
+            diagnostics.Fix("T016", source, s.Span, new("Table literal must use brackets `[1, 2, 3]`") {
                 Note = "Parentheses group expressions or construct vectors.",
             }, Replace(open, "["), Replace(close, "]"));
         }

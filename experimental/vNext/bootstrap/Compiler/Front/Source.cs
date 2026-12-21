@@ -189,25 +189,11 @@ public sealed class Diagnostics {
     public bool Any => all.Count > 0;
     public bool Full => all.Count == Most;
 
-    /// <summary>Collects rewrites for <c>puckc convert</c>; null during normal compiles, which reject deprecated forms.</summary>
-    internal Dictionary<(Source Source, Span Of, string Code), Edit[]>? Rewritten { get; init; }
+    internal void Fix(string code, Source source, Span span, Message message, params Edit[] fix) =>
+        Add(code, source, span, message, [.. fix.Select(e => e with { Trust = Trust.Fix })]);
 
-    /// <summary>Reports a deprecated form with a meaning-preserving replacement, or records it during <c>puckc convert</c>.</summary>
-    internal void Rewrite(string code, Source source, Span span, Message message, params Edit[] fix) {
-        if (Rewritten is null) {
-            Add(code, source, span, message, [.. fix.Select(e => e with { Trust = Trust.Fix })]);
-        } else {
-            Rewritten[(source, span, code)] = fix;
-        }
-    }
-
-    /// <summary>Records a non-blocking informational diagnostic with a meaning-preserving replacement.</summary>
-    internal void Remark(string code, Source source, Span span, Message message, params Edit[] fix) {
-        Rewrite(code, source, span, message, fix);
-        if (Rewritten is null && all.Count > 0 && all[^1] is { } last && last.Code == code && last.Span == span) {
-            all[^1] = last with { Remark = true };
-        }
-    }
+    internal void Remark(string code, Source source, Span span, Message message, params Edit[] fix) =>
+        AddRange([new Diagnostic(code, source, span, message, fix) { Remark = true }]);
 
     /// <summary>Rewrites the messages reported since <paramref name="from"/>.</summary>
     internal void Amend(int from, Func<Message, Message> with) {

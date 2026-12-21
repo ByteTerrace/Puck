@@ -17,7 +17,6 @@ public static class Program {
                                                   --json prints diagnostics as JSON Lines and omits file update notices.
         puckc explain [<code>]                    Explain a diagnostic such as R001: a refused program, what puckc says of it
                                                   and its accepted twin. Without a code, list every code in a line.
-        puckc convert <path>...                   Rewrite recognized old syntax in place and report remaining errors.
         puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting
                                                   and exits with 1 if any need changes. It writes nothing.
         puckc ask <name> [<path>... [--and <path>...]...]
@@ -133,7 +132,7 @@ public static class Program {
         if (args is ["prices", ..] && paths.Count == 0) {
             return Programs.Home() is { } at ? Report(Prices.Say(at, fix, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
         }
-        if (args.Length == 0 || args[0] is not ("run" or "ask" or "rename" or "change" or "move" or "check" or "convert" or "format" or "reference" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
+        if (args.Length == 0 || args[0] is not ("run" or "ask" or "rename" or "change" or "move" or "check" or "format" or "reference" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
             Console.Error.WriteLine(Usage);
             return 2;
         }
@@ -205,14 +204,6 @@ public static class Program {
                 }
             }
             return wrong.Count > 0 ? Report(wrong, false) : other && !fix ? 1 : 0;
-        }
-        if (verb == "convert") {
-            var (converted, left) = Session.Convert(sources);
-            foreach (var (was, now) in sources.Zip(converted).Where(p => p.First.Text != p.Second.Text)) {
-                File.WriteAllText(Path.Combine(root, was.Path), now.Text, new UTF8Encoding(false));
-                Console.WriteLine($"converted {Path.Combine(root, now.Path)}");
-            }
-            return left.Count == 0 ? 0 : Report(left, false);
         }
         if (verb == "link") {
             return Link(sources, platform == "windows" ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, subsystem, identity, output == "out" ? null : output);

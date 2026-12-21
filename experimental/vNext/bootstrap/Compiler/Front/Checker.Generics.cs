@@ -276,7 +276,7 @@ public sealed partial class Checker {
         foreach (var form in g.Forms) {
             var all = new List<(Choice Choice, Checker By, FunctionSymbol Version)>();
             foreach (var k in form.Choices) {
-                var by = Apart(new Diagnostics { Rewritten = diagnostics.Rewritten });
+                var by = Apart(new Diagnostics());
                 foreach (var (word, clause) in new[] { (form.Type, form.Group), (form.Span, form.Limits) }) {
                     if (clause is { } at) {
                         by.declared.TryAdd(word, (word == form.Type ? "the type that a call chooses" : "the number of lanes that a call chooses", ParameterOf(at)!.Value.Span));

@@ -1642,7 +1642,7 @@ public sealed class Parser {
         unclear.Clear();
     }
     void Told(Span operand) =>
-        diagnostics.Rewrite("S010", source, operand, new("Parentheses are required to clarify operator precedence") { Help = "Parenthesize the subexpression you intend to evaluate first." }, new Edit(Span.At(operand.Start), "("), new Edit(Span.At(operand.End), ")"));
+        diagnostics.Fix("S010", source, operand, new("Parentheses are required to clarify operator precedence") { Help = "Parenthesize the subexpression you intend to evaluate first." }, new Edit(Span.At(operand.Start), "("), new Edit(Span.At(operand.End), ")"));
 
     /// <summary>Parses binary operators with precedence at least <paramref name="minimum"/> and returns the top operator's encoded precedence and token kind, or 0 for none.</summary>
     int Climb(int minimum) {

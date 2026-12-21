@@ -102,7 +102,7 @@ public sealed partial class Checker {
         }
         if (Lengthy(callee) && TypeNamed(callee.Nodes[0]) is Ty.Enum long_ && callee.Token(TokenKind.Name) is { } said) {
             if (want == long_) {
-                diagnostics.Rewrite("T037", source, callee.Span, new($"Redundant enum qualifier `{long_}`") {
+                diagnostics.Fix("T037", source, callee.Span, new($"Redundant enum qualifier `{long_}`") {
                     Help = $"Write `.{callee.TextOf(said)}` instead.",
                 }, Replace(callee.Span, $".{callee.TextOf(said)}"));
             }
@@ -312,7 +312,7 @@ public sealed partial class Checker {
                     right = false;
                     break;
                 }
-                diagnostics.Rewrite("T033", source, a.Node.Span, new($"Missing argument name for `{callee}`") {
+                diagnostics.Fix("T033", source, a.Node.Span, new($"Missing argument name for `{callee}`") {
                     Help = $"Write `{names[i]} = ...`.",
                 }, Insert(a.Node.Span.Start, $"{names[i]} = "));
             } else if (a.Name != names[i]) {
