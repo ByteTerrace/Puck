@@ -159,6 +159,9 @@ public static class Printer {
             case MultiplyWide m:
                 sb.Append(m.Result).Append(m.Carryless ? " = clmul " : " = mul.wide ").Append(m.A).Append(", ").Append(m.B);
                 break;
+            case Deposit d:
+                sb.Append(d.Result).Append(d.Extracts ? " = bits.extract " : " = bits.deposit ").Append(d.Bits).Append(", ").Append(d.Mask);
+                break;
             case Checksum c:
                 sb.Append(c.Result).Append(" = crc32 ").Append(c.State).Append(", ").Append(c.Word);
                 break;

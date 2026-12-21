@@ -231,6 +231,12 @@ Bernstein coefficient over the names’ ranges.
   Each other part counts as one name with its own range. Identical parts
   share a name unless they contain an `if` or a call. A vector counts as
   one name. A `let` rounds and gives its value a new, independent name.
+- A `min` or `max` with a number, where the ranges keep its other side
+  from crossing the number, is the other side. It still counts as one
+  name too: among the first four `min`s and `max`s with a number, every
+  choice of expanding or naming those that the ranges fold is bounded, and
+  the checker intersects the intervals. Narrower ranges fold more, so they
+  never widen a bound.
 - The degree in each name is at most 15. Multiplying `degree + 1` across
   names must give at most 1,024. Beyond either limit the ordinary bounds
   apply, with eligible parts still bounded as polynomials.

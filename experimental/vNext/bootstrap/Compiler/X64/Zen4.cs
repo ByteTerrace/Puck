@@ -49,6 +49,8 @@ public static class Zen4 {
         // The Steam Machine charges a wrong guess 18.5 to 18.8 cycles in all (design/zen4); Again stays Agner's estimate (§3.13: 15–18).
         // Fresh cases guess as often wrong here as on the Deck, probe by probe (jumps.py), so the share stays the Deck's.
         Miss = (18, 19, 30),
+        // uops.info: pdep and pext one µop of 3 cycles, one each cycle, whatever the mask.
+        Scatter = (3, 0, -2),
         Rows = Rows,
         Fuses = Fuses,
     };
@@ -143,6 +145,8 @@ public static class Zen4 {
         (2, 0xF0) => new(1, Alu, Into),
         (2, 0xF1) => new(1, Alu, Uses.RegIn | Uses.RmOut),
         (2, 0xF6) => new(3, One, Uses.RmIn | Uses.DxIn | Uses.RegOut | Uses.FirstOut | Uses.Later, 1, 2),
+        // uops.info: pdep (F2) and pext (F3) one µop of 3 cycles on ALU1, against Zen 2's microcode.
+        (2, 0xF5) when i.Prefix is 0xF2 or 0xF3 => Core.Deposited(new(0, One, Into | Uses.FirstIn), i.Wide ? 64 : 32),
         (2, 0xF2) => new(1, Alu, Into | Uses.FirstIn | Uses.Sets),
         // uops.info: bextr, shlx, sarx and shrx on ALU1 or ALU2.
         (2, 0xF7) => new(1, One | Two, Into | Uses.FirstIn),

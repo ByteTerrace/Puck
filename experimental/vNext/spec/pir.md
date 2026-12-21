@@ -47,6 +47,7 @@ fixed-point and floating-point literals recovering the exact bits.
 | `%x = add %a, %b` (`sub mul div rem min max and or xor shl shr`) | [integer and fixed-point arithmetic](arithmetic.md), IEEE floating-point arithmetic. Scalars broadcast. Integer `add sub mul shl` and `unit64` `add sub` take `.wrap`. Only integer `add sub mul` take `.sat`. Without either, the result is proved to fit (§3.3). |
 | `%x = mul.wide %a, %b` / `clmul %a, %b` | exact `u64×u64→u128` or `i64×i64→i128`; carryless `u64×u64→u128` (§3.5) |
 | `%x = crc32 %h, %a` | CRC-32C of a `u32` state and eight bytes more, a `u64` (§3.5) |
+| `%x = bits.deposit %a, %m` / `bits.extract %a, %m` | the low bits of `%a` placed at the set bits of `%m`, or the bits of `%a` under `%m` gathered low, lowest first; one `u32` or `u64` type (§3.5) |
 | `%s, %o = add.carry %a, %b, %c` / `sub.borrow` | `u64` word step with `bool` carry or borrow in and out (§3.5) |
 | `%x = rotl %a, %n`, `rotr %a, %n` | scalar `u32` or `u64` rotated by count of the same type modulo width |
 | `%x = neg %a`, `abs`, `not` | negation, absolute value, bitwise or logical complement |
@@ -151,7 +152,10 @@ never across an atomic. The compiler keeps source order and may drop unused load
 
 ### 3.5 Integers of 128 bits, and longer ones
 
-`mul.wide`, `clmul`, `crc32`, `add.carry` and `sub.borrow` are allowed in every effect except `gpu`. See
+`mul.wide`, `clmul`, `crc32`, `bits.deposit`, `bits.extract`, `add.carry` and `sub.borrow` are allowed in every effect except `gpu`.
+ISA 1 runs `bits.deposit` and `bits.extract` as `pdep` and `pext`, and the upper end compiles them so. Zen 1 and 2 run those in microcode,
+so for the low end the compiler turns one under a constant mask into plain operations, and one under any other mask into a loop over its
+set bits with no branch on the bits ([Deposits](../bootstrap/Compiler/Lower/Deposits.cs)). See
 [integer results](arithmetic.md#3-integers). Preserve the carry as a
 `bool` across operations that overwrite flags.
 

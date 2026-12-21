@@ -43,7 +43,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
         fi
     fi
 
-    # commit-msg refuses the trailer first. A commit made with --no-verify, commit-tree or cherry-pick never ran it.
+    # The one place the trailer rule holds: there is no commit hook, so every commit the remote lacks is read here.
     if [ "$local_sha" != "$zero" ]; then
         trailers=$(git rev-list -i -E --grep='^[[:space:]]*Co-Authored-By[[:space:]]*[:=]' --no-commit-header --format='  %h %s' "$local_sha" --not "$published") || exit 1
         if [ -n "$trailers" ]; then

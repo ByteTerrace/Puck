@@ -229,7 +229,7 @@ static class Flags {
 
     /// <summary>Tests whether the emitter can preserve CF across <paramref name="o"/> during carry threading.</summary>
     static bool Keeps(Operation o) => o.Code switch {
-        Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Address or Code.MultiplyCarryless or Code.Checksum => true,
+        Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Address or Code.MultiplyCarryless or Code.Checksum or Code.Deposit or Code.Extract => true,
         Code.MultiplyWide => o.Kind == Kind.U64,
         Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Parameters or Code.Return or Code.Call or Code.Arith or Code.Unary or Code.Compare
             or Code.Select or Code.Convert or Code.Update or Code.Atomic or Code.Buffer or Code.Divide or Code.Carry or Code.Packed or Code.Xcr0 or Code.Fault
@@ -346,6 +346,19 @@ public sealed partial class Emitter {
         a.MoveWord(low, Xmm.X14);
         a.HighWord(high, Xmm.X14);
         WritePair(o, low, high);
+    }
+
+    /// <summary>
+    /// Emits <c>pdep</c> or <c>pext</c>, which take the bits and the mask from registers and write a third, leaving the flags. A constant mask
+    /// tells its set bits; any other is taken for half its width, as independent bits would give.
+    /// </summary>
+    void Deposit(Operation o) {
+        var d = Target(o.Defines[0], Rax);
+        var (bits, mask) = (Read(o.Uses[0], R10), Read(o.Uses[1], R11));
+        var width = o.Kind == Kind.U64 ? 64 : 32;
+        var ones = o.Uses[1].IsConstant ? System.Numerics.BitOperations.PopCount(o.Uses[1].Constant & (width == 64 ? ulong.MaxValue : uint.MaxValue)) : width / 2;
+        a.Deposit(d, bits, mask, o.Code == Code.Extract, width == 64, ones);
+        Write(o.Defines[0], d);
     }
 
     /// <summary>Emits one CRC-32C step, copying the state to the working register before the destructive update.</summary>

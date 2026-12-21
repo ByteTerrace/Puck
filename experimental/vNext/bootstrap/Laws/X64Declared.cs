@@ -67,7 +67,7 @@ public static class X64Declared {
         Code.Packed => $"Packed.{o.PackedOp}",
         Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call or Code.Arith or Code.Compare or Code.Select
             or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Divide or Code.MultiplyWide or Code.MultiplyCarryless
-            or Code.Checksum or Code.Carry or Code.Xcr0 or Code.Fault or Code.Accumulate => $"{o.Code}",
+            or Code.Checksum or Code.Deposit or Code.Extract or Code.Carry or Code.Xcr0 or Code.Fault or Code.Accumulate => $"{o.Code}",
     } + $" {o.Kind}";
 
     static List<string> Judge(Emitter.Emitted[] all, Gpr[] scratch, bool rdx, out Dictionary<string, int> forms, out int spans, out int cold) {
@@ -224,6 +224,7 @@ public static class X64Declared {
             (2, 0xF1) => R(rm),
             (2, 0xF6) => R(G(i.Reg) | G(i.First)),
             (2, 0xF2 or 0xF7) => R(G(i.Reg)),
+            (2, 0xF5) => R(G(i.Reg)),  // bzhi, and pdep and pext (prefix F2, F3), write only their destination.
             (2, 0x17) => R(0),
             (2, 0x00 or 0x40 or 0x59 or 0xCB or 0xCC or 0xCD) or (2, >= 0x38 and < 0x40) => V(G(i.Reg)),
             (3, 0x00 or 0x0F or 0x22 or 0x38 or 0x44) => V(G(i.Reg)),
