@@ -260,6 +260,7 @@ public sealed partial class Selector {
             s.made.Operations.RemoveAt(at);
             s.made.Operations.InsertRange(at, p.Made);
         }
+        Shortcuts.Run(s.made);
         Joins.Run(s.made, f.Effect == Effect.Node);
         Flags.Thread(s.made);
         for (var k = 0; k < s.made.Operations.Count; k++) {
