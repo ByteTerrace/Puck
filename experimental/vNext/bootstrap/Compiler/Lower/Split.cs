@@ -90,25 +90,6 @@ public sealed class Split {
     /// </summary>
     readonly record struct Counting(int Counter, Value? Start = null, Value? End = null, bool Inclusive = false, Value? Test = null);
 
-    /// <summary>
-    /// Whether a value that a step counts, beside the number of the loop, decides that a step leaves. What is proved of such a value, that it lies in a buffer or is not zero, can rest on the
-    /// step that left, and a step after that one, which another core has begun already, must not trust it. The number of a <c>for</c> alone is proved by the count of steps.
-    /// </summary>
-    bool ByCount(Loop l, Counting steps, IReadOnlyDictionary<int, long> counts, Value[] carries) {
-        var counted = counts.Where(c => c.Value != 0).Select(c => carries[c.Key].Name).ToHashSet(StringComparer.Ordinal);
-        if (counted.Count == 0) return false;
-        if (l.Index) counted.Add(l.Body.Params[0].Name);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var work = new Stack<Value>([((Next)l.Body.Body[^1]).While!]);
-        while (work.TryPop(out var v)) {
-            if (v == steps.Test || !seen.Add(v.Name)) continue;
-            if (counted.Contains(v.Name)) return true;
-            // What a step loads says nothing of where it lay.
-            foreach (var u in Maker(v) switch { null or Load => [], If x => x.Regions.Select(r => ((Yield)r.Body[^1]).Values[At(x.Results, v)]).Append(x.Cond), Loop x => x.Inits.Concat(((Next)x.Body.Body[^1]).Uses), var i => i.Uses }) work.Push(u);
-        }
-        return false;
-    }
-
     /// <summary>Finds how a loop that <see cref="Lowering"/> made of <c>for</c> counts its steps, or <see langword="null"/> for another loop.</summary>
     Counting? Counted(Loop l) {
         if (l.Index) return l.Ends ? null : new(-1);
@@ -190,7 +171,7 @@ public sealed class Split {
             return null;
         }
         if (Counted(l) is not { } steps) return Not("it does not count its steps as `for` does");
-        // The loop's own number stays below its limit in every step. A count beside it is proved to stay in its range only because an earlier step would have left.
+        // The loop's own number stays below its limit in every step. A count beside it may be proved to stay in its range only because an earlier step would have left.
         if (free.Leaves && free.Counts.Any(c => c.Step != 0 && c.Carry != steps.Counter)) return Not("a step can leave it, and a value counts on beside the number of the step");
         // A loop with an index can end by a second condition on it, which is no step's leaving: then its limit is not the number of its steps.
         if (steps.Counter < 0 && next.While is not null && !free.Leaves) return Not("it ends by another condition on its count than its limit");
@@ -200,7 +181,6 @@ public sealed class Split {
         var name = $"{function.Name}{Suffix}{loops.Count(l => l.Steps is not null) + 1}";
         var counts = free.Counts.ToDictionary(c => c.Carry, c => c.Step);
         if (steps.Counter >= 0 && counts.GetValueOrDefault(steps.Counter) != 1) return Not("a step changes the count");
-        if (free.Leaves && ByCount(l, steps, counts, carries)) return Not("a step can leave the loop because of what it counts, and the steps after it would count on");
         var summed = free.Sums.Select(s => s.Carry).ToHashSet();
         // Of the other carried values only what the last step says matters.
         int[] lasts = [.. Enumerable.Range(0, carries.Length).Where(k => !counts.ContainsKey(k) && !summed.Contains(k))];
@@ -233,6 +213,12 @@ public sealed class Split {
         var many = Count(code);
         // A loop that turns out to have few steps runs as written. If the number is known, whoever splits it has seen that they are enough.
         var apart = steps.Start is null ? code.Number(PType.Bool, 1) : code.New("enough", PType.Bool, v => new Compare(v, Cmp.Gt, many, code.Number(PType.U32, 2L * grain)));
+        if (steps.Start is { } first) {
+            // A `while` may have asked another value than the one that counts. If that one starts past its limit, there is one step and no number of them to work out.
+            var below = code.New("below", PType.Bool, v => new Compare(v, steps.Inclusive ? Cmp.Le : Cmp.Lt, first, steps.End!));
+            var enough = apart;
+            apart = code.New("apart", PType.Bool, v => new Binary(v, Arith.And, Mode.Proved, below, enough));
+        }
         foreach (var meeting in free.Unless) {
             var (a, b) = (All(code, meeting.A), All(code, meeting.B));
             var before = code.New("before", PType.Bool, v => new Compare(v, Cmp.Le, a.End, b.Start));
@@ -254,12 +240,15 @@ public sealed class Split {
             c.Add(new If(l.Results, goes, then, new(Seq<Value>.Empty, new Instr[] { before, new Yield(before.Results) })) { Answers = Answers.Mostly });
         }
 
-        // The number of steps, which is at least one.
+        // The number of steps, which is at least one. A `while` that has more to do than its bound allows says so in the step at the bound, and nothing is proved of those after it.
         Value Count(Code c) {
             if (steps.Start is not { } start) return c.Number(PType.U32, l.Bound);
             var many = c.New("many", start.Type, v => new Binary(v, Arith.Sub, Mode.Wrap, steps.End!, start));
             if (steps.Inclusive) many = c.New("many", start.Type, v => new Binary(v, Arith.Add, Mode.Wrap, many, c.Number(start.Type, 1)));
-            return start.Type == PType.U32 ? many : c.New("many", PType.U32, v => new Conversion(v, ConvertOp.Wrap, many));
+            var plain = PType.Of(start.Type.Width > 32 ? Kind.U64 : Kind.U32);
+            if (start.Type != plain) many = c.New("many", plain, v => new Conversion(v, ConvertOp.Wrap, many));
+            many = c.New("many", plain, v => new Binary(v, Arith.Min, Mode.Proved, many, c.Number(plain, l.Bound)));
+            return plain == PType.U32 ? many : c.New("many", PType.U32, v => new Conversion(v, ConvertOp.Wrap, many));
         }
 
         // The addresses that all steps touch, for steps up or down.

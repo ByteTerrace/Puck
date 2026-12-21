@@ -281,7 +281,8 @@ bit for bit, whatever the number of cores.
   may only count, or gather whole numbers or `bool`s with `+`, `-`, `min`, `max`, `and`, `or` or `^`, or belong to the last step
   ([Apart](../bootstrap/Compiler/Lower/Apart.cs)). A `stack` buffer that every step uses anew has to stand inside the loop.
 - A loop with `return` or `break` runs so if nothing reads afterwards what the steps after that one may have written: they write into a
-  `stack` buffer, which is copied after the loop.
+  `stack` buffer, which is copied after the loop. Steps after that one have run too, so the loop may not count beside its own number: `at += 1` in a
+  `for step in 0..n` can be proved to stay in a buffer only because an earlier step left. Work `at` out from `step`.
 - **Long enough** means 40 µs or more on one core of the Steam Deck, at the usual price, for the most steps that the loop allows, and a limit of at most 2^20 steps
   ([Splitting](../bootstrap/Compiler/Products/Splitting.cs)). A range is about 5 µs of that, and at least a 64th of the steps. A loop that turns out to have no more than two ranges, or whose
   buffers overlap after all, runs as written.
