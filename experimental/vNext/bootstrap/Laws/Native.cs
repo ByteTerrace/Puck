@@ -12,7 +12,7 @@ public sealed unsafe partial class Native : IDisposable {
 
     readonly Mapped mapped;
     public nint Base => mapped.Base;
-    public MachineCode Code => mapped.Code;
+    public MachineCode Code => mapped.Code!;
     readonly IReadOnlyDictionary<string, int> takes;
 
     public static nint Whole => Mapped.Whole;

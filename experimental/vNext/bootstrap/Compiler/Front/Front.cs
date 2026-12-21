@@ -30,7 +30,7 @@ public static unsafe class Front {
     const int Diag = 20;
 
     /// <summary>The seed that this compiler was built with.</summary>
-    public static string Seed { get; } = Kept();
+    public static string Seed { get; } = Seeded();
 
     sealed record Made(Mapped Code, nint Read, string[] Keywords);
 
@@ -38,17 +38,69 @@ public static unsafe class Front {
         if (!(Avx2.IsSupported && Bmi2.X64.IsSupported && Fma.IsSupported && Lzcnt.X64.IsSupported)) {
             throw new PlatformNotSupportedException("puckc reads sources with code that needs a 64-bit x86 processor with AVX2, BMI2, FMA and LZCNT (spec/abi.md §1)");
         }
-        var code = Mapped.Of(Pir.Parser.Parse(Seed), Called);
-        var keyword = (delegate* unmanaged<long, nint, long>)code.Entry("keyword");
+        var (code, read, word) = Kept() ?? Compiled();
+        var keyword = (delegate* unmanaged<long, nint, long>)(code.Base + word);
         var words = new List<string> { "" };
         var room = stackalloc byte[16];
         for (var id = 1; keyword(id, (nint)room) is > 0 and var length; id++) {
             words.Add(Encoding.ASCII.GetString(room, (int)length));
         }
-        return new Made(code, code.Entry("read"), [.. words]);
+        return new Made(code, code.Base + read, [.. words]);
     });
 
-    static string Kept() {
+    /// <summary>What begins the file of kept machine code, and changes with its form.</summary>
+    static ReadOnlySpan<byte> Mark => "puck front 1\n"u8;
+
+    /// <summary>
+    /// Where this compiler keeps the machine code of its front end between processes, in the user's own data beside the copy of puckc that
+    /// stands ready: making it from the seed takes over a second, and a command that formats one file should not wait for that. Null for a user without such a place.
+    /// </summary>
+    static string? Place => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create) is { Length: > 0 } data
+        ? Path.Combine(data, "puckc", CompilerIdentity.Running.ToString(), "front.code") : null;
+
+    static (Mapped Code, int Read, int Keyword) Compiled() {
+        var code = Mapped.Of(Pir.Parser.Parse(Seed), Called);
+        var (read, word) = ((int)(code.Entry("read") - code.Base), (int)(code.Entry("keyword") - code.Base));
+        try {
+            if (Place is { } place && code.Code is { Imports.Count: 0, Cells.Count: 0 } linked) {
+                var file = new MemoryStream();
+                using (var to = new BinaryWriter(file, Encoding.UTF8, true)) {
+                    to.Write(Mark);
+                    to.Write(code.Text.Length);
+                    to.Write(linked.Tables.Length);
+                    to.Write(read);
+                    to.Write(word);
+                    to.Write(code.Text);
+                    to.Write(linked.Tables);
+                }
+                file.Write(System.Security.Cryptography.SHA256.HashData(file.GetBuffer().AsSpan(0, (int)file.Length)));
+                Directory.CreateDirectory(Path.GetDirectoryName(place)!);
+                Files.Whole(place, file.ToArray());
+            }
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            // The next process makes the code again.
+        }
+        return (code, read, word);
+    }
+
+    /// <summary>The code that an earlier process of this same compiler kept, if the file is whole.</summary>
+    static (Mapped Code, int Read, int Keyword)? Kept() {
+        try {
+            if (Place is not { } place || !File.Exists(place)) return null;
+            var all = File.ReadAllBytes(place);
+            var body = all.Length - 32;
+            if (body < Mark.Length + 16 || !all.AsSpan(0, Mark.Length).SequenceEqual(Mark) || !System.Security.Cryptography.SHA256.HashData(all.AsSpan(0, body)).AsSpan().SequenceEqual(all.AsSpan(body))) return null;
+            var at = Mark.Length;
+            int Next() => BitConverter.ToInt32(all, (at += 4) - 4);
+            var (text, tables, read, word) = (Next(), Next(), Next(), Next());
+            if (text < 0 || tables < 0 || (long)at + text + tables != body || read < 0 || read >= text || word < 0 || word >= text) return null;
+            return (Mapped.Settled(all.AsSpan(at, text), all.AsSpan(at + text, tables)), read, word);
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            return null;
+        }
+    }
+
+    static string Seeded() {
         using var from = typeof(Front).Assembly.GetManifestResourceStream("front.pir")
             ?? throw new InvalidOperationException("puckc was built without src/compiler/seed/front.pir");
         using var reader = new StreamReader(from, Encoding.UTF8);
