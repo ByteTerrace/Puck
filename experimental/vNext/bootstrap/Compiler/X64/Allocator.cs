@@ -577,6 +577,12 @@ public static class Allocator {
                     }
                 }
                 break;
+            case Code.Carry:
+                // A carry step adds or subtracts in place (Emitter.Carry): its word shares the first input's register, or for an add the
+                // second's, so that a chain of words runs without a move between its links where an input dies.
+                if (op.Uses[0].IsRegister) intervals[op.Defines[0]].Copies.Add(op.Uses[0].Register);
+                if (op.Arith == Pir.Arith.Add && op.Uses[1].IsRegister) intervals[op.Defines[0]].Copies.Add(op.Uses[1].Register);
+                break;
             case Code.Arith or Code.Accumulate or Code.Unary or Code.Convert or Code.Packed:
                 // Hint the first output from the first input. With four inputs, hint the second word too.
                 for (var i = 0; i < op.Defines.Length && (i == 0 || op.Uses.Length == 4); i++) {
@@ -587,7 +593,7 @@ public static class Allocator {
                 break;
             case Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Return or Code.Compare or Code.Select or Code.Load or Code.Store or Code.Update
                 or Code.Atomic or Code.Address or Code.AddressOf or Code.Buffer or Code.Divide or Code.MultiplyWide or Code.MultiplyCarryless or Code.Checksum
-                or Code.Deposit or Code.Extract or Code.Carry or Code.Xcr0 or Code.Fault:
+                or Code.Deposit or Code.Extract or Code.Xcr0 or Code.Fault:
                 break;
             default:
                 throw new UnreachableException($"`{op.Code}` has no arm");

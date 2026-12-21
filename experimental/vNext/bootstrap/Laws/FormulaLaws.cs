@@ -12,13 +12,15 @@ namespace Puck.Laws;
 /// interpreters, and constant folding.
 /// </summary>
 /// <remarks>
-/// <see cref="Maker"/> pairs 25 formulas per module with rewrites, targeting at most 192 bits. Replace R016
+/// <see cref="Maker"/> pairs 25 formulas per module with rewrites, targeting at most MostBits (256) bits. Replace R016
 /// and R017 refusals with a parameter read and limit their count. Compare 12 inputs per function, some chosen
 /// to approach boundaries, against native code, inlined PIR and PIR with inferred ranges checked at runtime.
 /// Check constant folding on lane 0 of the first input only. Shrink individual failures by category.
 /// Covers fixed-point, boolean and integer results without loops, state or floating-point numbers.
 /// </remarks>
 public static class FormulaLaws {
+    /// <summary>The most bits a formula may need: the compiler's Formula.MostBits (spec/arithmetic.md, "Fixed formulas").</summary>
+    const int MostBits = 256;
     /// <summary>Parameters available to every generated formula, in declaration order.</summary>
     static readonly (string Name, Kind Type, int Lanes)[] Names = [
         ("a", Kind.Fixed64, 1), ("b", Kind.Fixed64, 1), ("d", Kind.Fixed64, 1), ("v", Kind.Fixed64, 2), ("u", Kind.Unit64, 1), ("q", Kind.Unit64, 1), ("s", Kind.Fixed32, 1), ("n", Kind.I32, 1), ("m", Kind.U32, 1)];
@@ -39,6 +41,8 @@ public static class FormulaLaws {
     }
 
     sealed class Maker(Random rng, (string Name, string Text)[] constants) {
+        /// <summary>Formulas that need no more bits than this are drawn again: front/formulas-wide asks past 192, where a number takes four words.</summary>
+        public int Least { get; init; }
         int lets;
         /// <summary>Whether contextual typing is active so an untyped literal beside <c>unit64</c> adopts <c>unit64</c>.</summary>
         bool expected;
@@ -347,10 +351,12 @@ public static class FormulaLaws {
             free = rng.Next(3) == 0;
             Span[] ranges = [.. Names.Select(n => Range(n.Name, n.Type))];
             var gives = k switch { Kind.Fixed32 => F(Shape.Convert, k, 1, Alone(Kind.Fixed64, 1, size)), Kind.Bool => Truth(size), Kind.I64 => Whole(size), _ => scaled ? Scaled(lanes, rng.Next(1, 5)) : Make(k, lanes, size) };
+            // Past 192 bits, a whole formula over a constant that is no power of two divides four words by one.
+            if (Least > 0 && k == Kind.Fixed64 && rng.Next(3) == 0) gives = F(Shape.Div, k, lanes, gives, Number(k, One("3", "7", "0.3")));
             if (!All(gives).Concat(named.SelectMany(l => All(l.Item2))).All(g => Asked(g) && Beside(g))) {
                 return null;
             }
-            if (Bits(ranges, [.. named], gives) > 192) {
+            if (Bits(ranges, [.. named], gives) is var bits && (bits > MostBits || bits <= Least)) {
                 return null;
             }
             return new(ranges, [.. named], gives, rng.Next(5));
@@ -367,7 +373,7 @@ public static class FormulaLaws {
                 var (a, b) = f.Of.Length == 2 ? (f.Of[0], f.Of[1]) : (f, f);
                 if (c.Lets is [var (first, folded)] && rng.Next(8) == 0 && parts.Any(p => p.Shape == Shape.Name && p.Text == first)) {
                     var whole = c with { Lets = [], Gives = Folded(c.Gives, first, folded) };
-                    if (Bits(whole.Ranges, [], whole.Gives) <= 192) {
+                    if (Bits(whole.Ranges, [], whole.Gives) <= MostBits) {
                         return (whole, false, "a let folded back");
                     }
                 }
@@ -383,7 +389,7 @@ public static class FormulaLaws {
                 };
                 if (made is { } m) {
                     var next = c with { Gives = Put(c.Gives, f, m.Now), Lets = m.How == "a coefficient by a name" ? [.. c.Lets, ("c", f)] : c.Lets };
-                    if (Bits(next.Ranges, next.Lets, next.Gives) <= 192 && All(next.Gives).All(g => Guarded(g) && Beside(g) && (m.How is "a constant by its name" or "a coefficient by a name" || g.Shape != Shape.Mul || g.Of.All(HasType)))) {
+                    if (Bits(next.Ranges, next.Lets, next.Gives) <= MostBits && All(next.Gives).All(g => Guarded(g) && Beside(g) && (m.How is "a constant by its name" or "a coefficient by a name" || g.Shape != Shape.Mul || g.Of.All(HasType)))) {
                         return (next, true, m.How);
                     }
                     continue;
@@ -679,16 +685,18 @@ public static class FormulaLaws {
     }
 
     public static void Formulas() => Check(Random.Shared.Next(1_000_000), 1);
+    /// <summary>front/formulas-wide: the same, with every formula past 192 bits, where lowering holds a number in four words.</summary>
+    public static void Wide() => Check(Random.Shared.Next(1_000_000), 1, 192);
 
     /// <summary>Number of original-plus-twin function pairs generated per module.</summary>
     const int Pairs = 25;
 
-    public static void Check(int seed, int modules) {
+    public static void Check(int seed, int modules, int least = 0) {
         var (asked, moved, far, refused, lets, spreads) = (0, 0, 0, 0, 0, 0);
         for (var m = 0; m < modules; m++) {
             var rng = new Random((seed * 1009) + m);
             (string Name, string Text)[] constants = [("half", "0.5"), ("tenth", "0.1"), ("three", "3"), ("least", "0.000015259"), ("any", $"{rng.Next(-40, 40)}.{rng.Next(1, 10000):D4}"), ("one", "1")];
-            var maker = new Maker(rng, constants);
+            var maker = new Maker(rng, constants) { Least = least };
             List<Case> cases = [];
             List<(bool Same, string How)> twins = [];
             for (var i = 0; i < Pairs; i++) {
@@ -760,6 +768,10 @@ public static class FormulaLaws {
             }
         }
         var several = new Random(seed);
+        if (least > 0) {
+            Console.WriteLine($"front/formulas-wide: seed {seed}, {asked} checks past {least} bits matched FormulaJudge; {refused} of {2 * Pairs * modules} rejected (R016/R017)");
+            return;
+        }
         GenericLaws.Check(several, seed, 12 * modules);
         LaneLaws.Check(several, seed, 4 * modules);
         WidthLaws.Check(several, seed, modules);

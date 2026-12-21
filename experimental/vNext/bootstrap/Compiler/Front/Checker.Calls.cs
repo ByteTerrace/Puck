@@ -903,7 +903,7 @@ public sealed partial class Checker {
                 }
                 if (a.Exact is { } f) {
                     BigInteger scale = Formats.Fixed.Scale(a.Type.Pir!.Kind);
-                    if (f.EndBits(f.To(scale * scale)) > 192) return NamePart(first.Span, a.Type, "this root needs more than 192 bits");
+                    if (f.EndBits(f.To(scale * scale)) > Formula.MostBits) return NamePart(first.Span, a.Type, "this root");
                     var result = f.Rounded(scale, root: true).Saturate(Range.Of(a.Type.Pir.Element));
                     return a is Literal && !a.Type.Pir.IsVector ? Constant(a.Type, result.Low)
                         : new Apply(a.Type, UnaryOp.Sqrt, a) { Range = result };
@@ -1419,7 +1419,7 @@ public sealed partial class Checker {
         var ft = t.Kind;
         BigInteger To(BigInteger raw) => name == "round" ? Formats.Fixed.RoundToInt(ft, (long)raw) : Formats.Fixed.FloorToInt(ft, (long)raw);
         if (LongNumber(a) is { } error) return error;
-        if (a.Exact is { } plan && plan.EndBits(plan.To(1)) > 192) return NamePart(inner.Span, a.Type, $"this {name} needs more than 192 bits");
+        if (a.Exact is { } plan && plan.EndBits(plan.To(1)) > Formula.MostBits) return NamePart(inner.Span, a.Type, $"this {name}");
         var range = a.Exact?.Rounded(1, floor: name == "floor") ?? a.Range.Through(To);
         var wide = new Ty.Plain(t with { Kind = Kind.I64 });
         var target = want?.Pir is { IsInt: true } w ? w.Element : wide.Type.Element;
@@ -1547,7 +1547,7 @@ public sealed partial class Checker {
             if (LongNumber(a) is { } error) return error;
             if (t.IsFixed && a.Exact is { } plan && from.Kind != Kind.Fixed32 && !(from.Kind == Kind.Unit64 && t.Kind == Kind.Fixed32)) {
                 var scale = Formats.Fixed.Scale(t.Kind);
-                if (plan.EndBits(plan.To(scale)) > 192) return NamePart(inner.Span, a.Type, "this conversion needs more than 192 bits");
+                if (plan.EndBits(plan.To(scale)) > Formula.MostBits) return NamePart(inner.Span, a.Type, "this conversion");
                 var range = plan.Rounded(scale);
                 if (t.Kind == Kind.Unit64 && !range.Within(Range.Of(t.Element)))
                     return Bad("R001", inner.Span, Untied(inner.Span, new(range.Low > Range.Of(t.Element).High || range.High < Range.Of(t.Element).Low ? "Rounded value is outside `unit64` range" : $"Cannot prove that {Quoted(inner.Text, "this value")} fits `unit64`") {

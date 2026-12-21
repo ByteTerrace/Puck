@@ -15,6 +15,8 @@ public static class Program {
         puckc check <path>... [--fix] [--json]    Check sources and run examples and `every` tests. --fix applies
                                                   edits marked as fixes in place, even if errors remain.
                                                   --json prints diagnostics as JSON Lines and omits file update notices.
+        puckc explain [<code>]                    Explain a diagnostic such as R001: a refused program, what puckc says of it
+                                                  and its accepted twin. Without a code, list every code in a line.
         puckc convert <path>...                   Rewrite recognized old syntax in place and report remaining errors.
         puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting
                                                   and exits with 1 if any need changes. It writes nothing.
@@ -58,6 +60,9 @@ public static class Program {
         if (args is ["--help" or "-h" or "help"]) {
             Console.WriteLine(Usage);
             return 0;
+        }
+        if (args is ["explain", .. var code] && code.Length <= 1) {
+            return Explain.Say(code.FirstOrDefault(), Console.WriteLine);
         }
         var paths = new List<string>();
         var programs = new List<List<string>> { paths };

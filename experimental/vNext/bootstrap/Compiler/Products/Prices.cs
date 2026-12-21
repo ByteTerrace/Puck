@@ -103,7 +103,7 @@ public static class Prices {
         var (session, now) = (new Session(), new SortedDictionary<string, Price>(StringComparer.Ordinal));
         // What the cases of each `usual` block did, beside its price.
         var shares = new Dictionary<string, string>(StringComparer.Ordinal);
-        var refused = new List<Diagnostic>();
+        var refused = new Diagnostics();
         // Each function that the worlds call is priced again by their calls, as recorded (spec/budget.md §2), on a line beside its own.
         var pooled = CallRecords.Pooled(home);
         // Lines by the worlds whose replay parts from the run that recorded the calls, and why: they stay off the board until the replay is faithful.
@@ -180,10 +180,8 @@ public static class Prices {
                 // Each `usual` block is priced alone, as the copy that a caller gets, on its own line beside the function's: a block describes some
                 // calls, and the versions or calls it does not describe keep their price.
                 foreach (var b in usuals.Result) {
-                    if (b.Refused is { } why) {
-                        refusals.Add("X010", b.Block.Syntax.Tree.Source, b.Block.Syntax.Span, new($"`usual` block of `{b.Function}` is refused because {why}") {
-                            Help = "Draw from narrower ranges, so that fewer cases are returned from.",
-                        });
+                    if (b.Refusal is { } no) {
+                        refusals.AddRange([no]);
                         continue;
                     }
                     var line = $"{m.Name}.{b.Function} usual{(b.Name is null ? "" : " " + b.Name)}";
@@ -209,7 +207,7 @@ public static class Prices {
                 return (board, told, off, refusals);
             }
         }
-        return new(now, shares, withdrawn, [.. refused.Take(Diagnostics.Most)], []);
+        return new(now, shares, withdrawn, refused.All, []);
     }
 
     /// <summary>A board's lines by name: what follows each name, its price and what its cases did.</summary>

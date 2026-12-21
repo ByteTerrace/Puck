@@ -31,7 +31,7 @@ of lanes.
 Inside a formula a decimal literal allows nine fractional digits (`R016`). Stored as
 it stands, as a constant, a typed `let`, an argument or a result, it may have any
 number and rounds to the nearest step. Intermediates including
-rounding must fit 192 bits at the finest shared step, using the largest
+rounding must fit 256 bits at the finest shared step, using the largest
 magnitude the ranges permit, and the number 1 too for `floor` and `round`
 (`R016`).
 
@@ -94,6 +94,7 @@ scalar operands. Comparisons take scalars, or vectors inside
 | fixed point → integer `T`, `round` / `floor` | `RNE(raw / S)` / `floor(raw / S)`. The context supplies `T` (default `i64`). Prove the result fits (`R007` in source, `FIX06` in the evaluator) or round to `i64` before `wrap` or `narrow`. |
 | `snorm16` `v` → `fixed64` or `fixed32` | `RNE(v × 2^16 / 32767)` with `-32768` read as `-32767` (Vulkan SNORM `max(v / 32767, -1)`, so ±32767 is ±1) |
 | decimal literal `d` (`-?[0-9]+(\.[0-9]+)?`) → fixed point | `RNE(d × S)` on the exact decimal; out of range is refused (`FIX03`) |
+| `fixed64` → decimal text ([`Texts.put_fixed`](../src/std/texts.puck)) | the fewest fractional digits, at most 5, whose decimal reads back by the row above, and the nearest of them, ties to even: 2^-16 prints `0.00002`. [`Texts.fixed`](../src/std/texts.puck) reads up to 9 fractional digits by that row |
 | fixed point, integer or `snorm16` → `float32` | nearest `float32` to `value` (`max(v / 32767, -1)` for `snorm16`); non-`sim` only, never hashed |
 
 ### Turns

@@ -30,8 +30,8 @@ public sealed partial class Checker {
     Expr Untyped(string name, Syntax s) {
         var of = s.Nodes[0];
         if (Valued(of) is { } made) {
-            if (Formula.Width(Range.Exactly(made.Over)) <= 192 && Formula.Width(Range.Exactly(made.Under)) <= 192) return new Literal(made with { Text = of.Text, Cure = Cured(name, of) }, Seq<UInt128>.Empty);
-            return Bad("R016", of.Span, new($"Cannot fit the exact value of constant `{name}` in 192 bits") {
+            if (Formula.Width(Range.Exactly(made.Over)) <= Formula.MostBits && Formula.Width(Range.Exactly(made.Under)) <= Formula.MostBits) return new Literal(made with { Text = of.Text, Cure = Cured(name, of) }, Seq<UInt128>.Empty);
+            return Bad("R016", of.Span, new($"Cannot fit the exact value of constant `{name}` in {Formula.MostBits} bits") {
                 Note = "A constant without a type is kept as a quotient of two whole numbers.",
                 Help = $"To round here, give it a type, for example `const {name}: fixed64 = ...`.",
             }, Stand(of.Span, "0"));
@@ -42,6 +42,13 @@ public sealed partial class Checker {
             var value = InConstant(() => Bind(of, bare switch { Bare.Whole => Ty.I64, Bare.Fraction => Ty.Fixed64, _ => null }));
             if (value.Type.IsUnknown || value is Literal { Type: var kind } && kind == Ty.Bool && of.Kind is SyntaxKind.Name or SyntaxKind.Select) return value;
             type = value.Type;
+        }
+        // Text is a view of its bytes, which no constant holds (T015), so naming its type would only lead there.
+        if (type.HoldsView) {
+            return Bad("T015", of.Span, new($"Constant `{name}` cannot hold text") {
+                Note = "A constant holds no address or view, and text is a view of its bytes.",
+                Help = $"Return it from a function, or in a function write `let {name} = {of.Text}`.",
+            }, new Edit(s.Span, $"fn {name}() -> {type} {{ return {of.Text} }}"));
         }
         return Bad("S001", s.Token(TokenKind.Assign)!.Value.Span, new("Expected `:`, found `=`") {
             Note = "Only a number without a type, `true` or `false` can stand here without one.",
