@@ -2,7 +2,7 @@
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, at relative source offsets.
-world east, code 56872820a7d343387dcd0b337c1781d170ca0367bdc35eb7c40d4e7831982e2a
+world east, code a77a9db43f7054e67fa49f8358f201f3598064c456e3d1fadc5f198f91b571c2
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 by NodeHost, running the native node, 600 ticks
@@ -557,7 +557,7 @@ Texts.put_low 7.00 a tick, 4200 calls (value, count, w[0].length, w[16]) written
   589, 8, 179, 0 ~ 11
 Texts.put_number 0.01 a tick, 3 calls (value, w[0].length, w[16])
   600, 256, 87 × 1
-  ask 221: 3 / 5
+  ask 217: 3 / 5
   loop 127: 5 / 3
 Texts.until 1.00 a tick, 601 calls (stop, r[0].length) written stop
   46, 10 × 391
