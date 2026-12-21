@@ -743,6 +743,15 @@ public sealed class Parser {
                 }
                 return new Call(results.Select((t, i) => Define(t, types[i])).ToArray(), name, args.ToArray()) { With = with.ToArray(), Carried = carried, Shared = shared };
             }
+            case "split": {
+                var body = Take(T.Func, "a function, @name").Text[1..];
+                Expect(",");
+                var context = Use();
+                Expect(",");
+                var count = Use();
+                Expect(",");
+                return new Split(One(PType.U32), body, context, count, Int("the steps in a range"));
+            }
             case "if": {
                 var answers = Accept("guessed") ? Answers.Guessed : Accept("mostly") ? Answers.Mostly : Answers.Learnt;
                 var c = Use();

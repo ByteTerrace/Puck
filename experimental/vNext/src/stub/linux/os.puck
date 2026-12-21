@@ -3,6 +3,7 @@
 /// calls take raw addresses.
 raw module Os
 import Bytes
+import Faults
 import Gates
 import Wholes
 
@@ -510,6 +511,15 @@ export fn unix_seconds() -> u64 {
   return load(i64, time) & 0x7FFFFFFFFFFFFFFF
 }
 
+/// Returns the hardware threads that this process may use, at least 1.
+export fn processors() -> u32 {
+  let mask = stack(128)
+  let written = sys_syscall(204, 0, 128, mask)
+  var many: u32 = 0
+  for i in 0..16 { many += popcount(load(u64, mask + i * 8)) }
+  return max(many, 1)
+}
+
 /// Returns the Linux thread ID (gettid).
 export fn thread_id() -> u64 { return sys_syscall(186) & 0x7FFFFFFF }
 
@@ -536,21 +546,47 @@ fn raise_quit() {
 foreign sysv {
   // SIGTERM, SIGINT or SIGHUP, on whichever thread the kernel picks.
   fn quit_signal(signal: i32) { raise_quit() }
-  // Reports loop-bound trap instructions (ud1 eax, [rip + text]; bytes 0F B9 05) on SIGILL; rip is at ucontext_t+168.
+  // Hears loop-bound trap instructions (ud1 eax, [rip + text]; bytes 0F B9 05) on SIGILL. If the code runs in a call of
+  // `Faults`, the thread goes on after that call: rsp is at ucontext_t+160 and rip at +168. Otherwise the process ends
+  // once the fault is reported, as the instruction runs again without this handler.
   fn fault_signal(signal: i32, information: ptr, context: ptr) {
     let at = load(ptr, context + 168)
-    if load(u16, at) != 0xB90F or load(u8, at + 2) != 5 { return }
+    if load(u16, at) != 0xB90F or load(u8, at + 2) != 5 {
+      forget_faults()
+      return
+    }
     let text = at + 7 + load(i32, at + 3)
-    say_fault(text = "fault: a loop has more to do than its bound allows: ")
-    say_fault(text = text)
-    say_fault(text = "\n")
+    let call = Faults.raised(thread = thread_id(), text = text)
+    if call != null {
+      store(ptr, context + 160, Faults.Call(call).stack)
+      store(ptr, context + 168, Faults.Call(call).resume)
+      return
+    }
+    report_fault(text = text)
+    forget_faults()
   }
+}
+
+fn report_fault(text: ptr) {
+  say_fault(text = "fault: a loop has more to do than its bound allows: ")
+  say_fault(text = text)
+  say_fault(text = "\n")
+}
+
+// Gives SIGILL its default action, which ends the process.
+fn forget_faults() { sys_sigaction(signal = 4, action = stack(152), before = null) }
+
+/// Reports a fault that a call of `Faults` ended with, and ends the process as that fault would have.
+export fn fault(text: ptr) {
+  report_fault(text = text)
+  forget_faults()
+  let _ = sys_syscall(200, wrap(i64(thread_id())), 4)                  // tkill
 }
 
 fn say_fault(text: ptr) { let _ = sys_write(fd = 2, bytes = text, count = Bytes.length(text = text, limit = 300)) }
 
-/// Installs `SIGTERM`, `SIGINT`, and `SIGHUP` quit handlers (with `SA_RESTART`) and a one-shot `SIGILL` loop-bound
-/// reporter (once per process).
+/// Installs `SIGTERM`, `SIGINT`, and `SIGHUP` quit handlers (with `SA_RESTART`) and a `SIGILL` handler for loop bounds
+/// (once per process).
 export fn listen_quit() {
   if exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return }
   let action = stack(152)
@@ -560,8 +596,14 @@ export fn listen_quit() {
   sys_sigaction(signal = 15, action = action, before = null)
   sys_sigaction(signal = 2, action = action, before = null)
   sys_sigaction(signal = 1, action = action, before = null)
+  hear_faults()
+}
+
+/// Installs the `SIGILL` handler that hears faults.
+export fn hear_faults() {
+  let action = stack(152)
   store(ptr, action, address(fault_signal))
-  store(u32, action + 136, 0x80000004)
+  store(u32, action + 136, 4)                                    // SA_SIGINFO
   sys_sigaction(signal = 4, action = action, before = null)
 }
 

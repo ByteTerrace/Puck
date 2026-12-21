@@ -2,8 +2,8 @@ using System.Buffers.Binary;
 
 namespace Puck.Formats;
 
-/// <summary>Identifies a PKM image import kind: another image's function, a data cell, or a platform thunk in this image.</summary>
-public enum ImportKind : uint { Function = 1, DataCell = 2, Platform = 3 }
+/// <summary>Identifies a PKM image import kind: another image's function, a data cell, a platform thunk in this image, or the stub's function that runs a loop on several cores.</summary>
+public enum ImportKind : uint { Function = 1, DataCell = 2, Platform = 3, Split = 4 }
 
 /// <summary>
 /// Describes an import slot in a PKM image.
@@ -19,6 +19,9 @@ public sealed record PkmImport(ImportKind Kind, Digest Interface, Digest Signatu
     public static PkmImport Function(Digest iface, Digest signature, uint ordinal) => new(ImportKind.Function, iface, signature, ordinal);
     public static PkmImport Cell() => new(ImportKind.DataCell, Digest.Zero, Digest.Zero, 0);
     public static PkmImport Platform(Digest signature, uint sysv, uint win64) => new(ImportKind.Platform, Digest.Zero, signature, sysv, win64);
+
+    /// <summary>The import of the stub's <see cref="Abi.Split"/>, which has its signature so that a stub with another refuses the image.</summary>
+    public static PkmImport Split() => new(ImportKind.Split, Digest.Zero, Abi.Split.Hash, 0);
 
     /// <summary>Returns the text offset of the thunk matching <paramref name="platform"/>.</summary>
     public uint ThunkFor(Convention platform) => platform switch {
@@ -103,7 +106,10 @@ public sealed record Pkm(
             var ord = r.U32("import ordinal");
             var win64 = r.U32("import win64 thunk");
             r.Zeros(4, $"import {i}'s reserved bytes", "PKM10");
-            Require.That(kind is 1 or 2 or 3, "PKM07", $"Import {i} has invalid kind {kind}; expected 1 (function), 2 (data cell), or 3 (platform thunk). Rebuild the image.");
+            Require.That(kind is 1 or 2 or 3 or 4, "PKM07", $"Import {i} has invalid kind {kind}; expected 1 (function), 2 (data cell), 3 (platform thunk), or 4 (split). Rebuild the image.");
+            if (kind == 4) {
+                Require.That(ii.IsZero && sig == Abi.Split.Hash && ord == 0, "PKM14", $"Split import {i} has a nonzero interface or ordinal, or a signature other than `{Abi.Split.Text}`. Rebuild the image with the current compiler.");
+            }
             if (kind == 2) {
                 Require.That(ii.IsZero && sig.IsZero && ord == 0, "PKM08", $"Data-cell import {i} has a non-zero interface, signature, or ordinal. Set all three to zero.");
             }
@@ -188,6 +194,10 @@ public static class Binding {
                 var import = image.Imports[s];
                 if (import.Kind == ImportKind.Platform || slot.Target == CodeSlot.Platform) {
                     Require.That(import.Kind == ImportKind.Platform && slot.Target == CodeSlot.Platform && slot.Ordinal == 0, "PKM21", $"Code entry {e} slot {s} mismatches platform import/slot kind or ordinal ({slot.Ordinal}). Compose the plan again.");
+                    continue;
+                }
+                if (import.Kind == ImportKind.Split || slot.Target == CodeSlot.Split) {
+                    Require.That(import.Kind == ImportKind.Split && slot.Target == CodeSlot.Split && slot.Ordinal == 0, "PKM21", $"Code entry {e} slot {s} mismatches split import/slot kind or ordinal ({slot.Ordinal}). Compose the plan again.");
                     continue;
                 }
                 if (import.Kind == ImportKind.DataCell || slot.Target == CodeSlot.Cell) {

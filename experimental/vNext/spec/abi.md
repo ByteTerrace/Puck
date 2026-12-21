@@ -142,11 +142,11 @@ off        field
 40         u32  isa = 1
 44         u32  page size = 4096
 48         u32  capabilities: bit 0 'maps code'
-52         u32  n = 30
+52         u32  n = 31
 56 + 8i    ptr  entry i
 ```
 
-Hash all 30 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
+Hash all 31 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
 `log`, compare the digest to the compiler's `host_interface_hash`. On mismatch return 5 (`ABI01`).
 
 | i | Entry | Signature | Contract |
@@ -181,6 +181,7 @@ Hash all 30 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 | 27 | `save(checkpoint, from, snapshot, length, wanted, out)` | `fn(ptr,ptr,ptr,u64,ptr,ptr)->u32` | checkpoint body (288 bytes, the stub fills in the last 32), resumed-from checkpoint, snapshot, its length, `u32*` (1 wanted, 2 set by the stub as it writes the record), `out` checkpoint name → stores both and updates the names as `checkpoint` does (`spec/release.md` §4): 0 ok, 1 not kept (`REL35`, `REL23`), 2 and 3 as `checkpoint`, 5 no longer wanted |
 | 28 | `saved(digest, view, length)` | `fn(ptr,ptr,ptr)->u32` | digest, `ptr*` out view, `u64*` out length → a verified read-only view of a save or recording of this machine's own, until `release`. Never asks the network: 0 whole, 1 absent, 2 damaged, 4 not readable now |
 | 29 | `edit(view, length)` | `fn(ptr,ptr)->u32` | `ptr*` out view, `u64*` out length → a read-only view, until `release`, of the file `edit` in the store: a line `<family> <plan digest>` for each world, replaced as a whole when its objects are stored. 0 read, 1 absent, 4 not readable now or over 64 KiB |
+| 30 | `team(helpers, stack)` | `fn(u32,u64)->u32` | Before `seal`, starts up to `helpers` threads of `stack` bytes that run the steps of a loop with the thread that comes to it (§8), no more than the machine has cores to give. Returns how many help, 0 if a tick runs its loops alone. |
 
 For quit, read the bell before the quit word each turn to catch a simultaneous wake.
 Try each world’s checkpoint before returning 0.
@@ -215,9 +216,27 @@ A callback without a user-data parameter reads its context from a PKM kind-2 dat
 filled by `host.map` with the address of a stub-owned 64-byte, 64-aligned zeroed writable cell that lives until the
 mapped binding is unmapped.
 
+## 8. A loop on several cores
+
+An image whose code has a [`split`](pir.md#39-steps-on-several-cores) asks for the stub's function in a PKM kind-4 slot
+([image §2](image.md#2-layout-of-the-file)): `fn(ptr,u32,u32,u32,ptr)->u32` takes the context, the first step, the step after the last, the steps in a range
+and the function that runs a range. It returns the first step that left the loop, or the step after the last. The function of a range
+is `fn(ptr,u32,u32,u32)->u32` and takes the context, its first step, the step after its last and its place, 0 to 15.
+
+- **Ranges.** They are the same whatever the number of cores. The caller and its helpers claim them in order with an atomic add, so each core takes the next as
+  soon as it is done. A loop of at most two ranges runs on the caller alone.
+- **The end.** The call returns once every range that began has *ended*, so a save, a hash and the next world never see half a loop.
+- **One at a time.** If a loop is being worked on, whoever comes to another, or to a loop inside it, runs all of its steps alone.
+- **A step that leaves.** No range is claimed after it. The least such step is returned.
+- **A fault** ends its range only. If no earlier step left the loop, the process reports the fault of the earliest range and ends, as it does for a loop on one core.
+- **Helpers** look out for the next loop for 50 µs and then sleep. They keep no address of world code between loops, so they hold up neither `unmap` nor a
+  swap of the node.
+
+A world on one core runs the same code. A range is then the whole loop.
+
 ## Example of a fresh start
 
-The HostTable interface hash is `77b40aae2b13a372a45bbf91926933caf95f31b9bc49174912f15f8caf8fed74`.
+The HostTable interface hash is `710c81e0b301b272a647a03877e22c018f7a7f93954feb49e9c67837d3647e98`.
 
 With no worlds or switches and `run` at ordinal zero, the first 16 bytes of the fresh boot record are
 `04 00 00 00 68 00 00 00 01 00 00 00 00 00 00 00`.

@@ -357,6 +357,25 @@ public abstract record Filler {
     }
 }
 
+/// <summary>
+/// Runs steps <c>0..Count</c> of a loop whose steps do not depend on each other, in ranges that several threads may take side by side and in any order.
+/// </summary>
+/// <remarks>
+/// <see cref="Body"/> is a function <c>(context: ptr, from: u32, to: u32, place: u32) -> u32</c> that runs the steps <c>from..to</c>, of which there is at least one. It returns
+/// the first step that left the loop, or <c>to</c> if none did. The result is the least step that left, or <see cref="Count"/>. Every range before that
+/// step has run; a range after it may have. No range is still running when the instruction ends. Two ranges that run at one time have
+/// different places, each below <see cref="Places"/>, so that what a range adds up can be kept by place. A fault in a range counts only if no earlier step left.
+/// <see cref="Grain"/> is the number of steps in a range that is worth handing to a thread.
+/// </remarks>
+public sealed record Split(Value Result, string Body, Value Context, Value Count, int Grain) : Instr {
+    /// <summary>The most threads that work on one loop, with the one that began it.</summary>
+    public const int Places = 16;
+    /// <summary>The parameters and results of <see cref="Body"/>.</summary>
+    public static readonly Seq<PType> Params = new[] { PType.Ptr, PType.U32, PType.U32, PType.U32 }, Results = new[] { PType.U32 };
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [Context, Count];
+}
+
 /// <summary>How predictable the condition of an <see cref="If"/> is. It affects only the estimated time, never the result.</summary>
 public enum Answers {
     /// <summary>The processor predicts it correctly.</summary>

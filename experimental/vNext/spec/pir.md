@@ -112,8 +112,10 @@ Module items appear after push blocks and before functions in this order:
 | `%p = stack N` | memory effects | `N` zeroed bytes in the frame, 16-aligned, cleared on each execution |
 | `%p = stack N, %u` | memory effects | the same with only the first `%u` bytes cleared (`u64`, proved at most `N`), the rest never read |
 | `fault %p` | memory effects | terminates execution. `%p` points to the zero-terminated fault location, addressed by `ud1` on x86-64 |
-| `%n = convert u64, %p` / `%p = convert ptr, %n` | `node` | pointer-to-`u64` bit identity and back |
+| `%n = convert u64, %p` | memory effects | the address as a number. World code has it only from the compiler, to ask whether two buffers overlap (§3.8) |
+| `%p = convert ptr, %n` | `node` | the address back |
 | `%w = atomic.exchange u64, %p + off, %x`, `atomic.add`, `atomic.swap_if u64, %p + off, %e, %x` | `node` | atomic read-modify-write (§3.4) |
+| `%s = split @f, %c, %n, g` | `sim`, `present` | runs the steps `0..%n` of a loop in ranges on several cores (§3.9) |
 | `%r = callptr win64 [variadic] %f(%a) -> (u32)` | `node` | indirect call by convention (`puck`, `c`, `sysv`, `win64`) |
 
 ### 3.3 Proved facts
@@ -154,7 +156,8 @@ consistent (`xchg`, `lock xadd`, `lock cmpxchg` on ISA 1).
 In `node` code, plain `load` and `store` of 1, 2, 4 or 8 bytes at natural alignment are atomic and preserve x86-TSO
 ordering: loads are not reordered with loads, stores with stores, or stores before earlier loads, so aligned plain
 stores release and aligned plain loads acquire. Only a load may pass an earlier store to a different address,
-never across an atomic. The compiler keeps source order and may drop unused loads. One thread runs a world's tick.
+never across an atomic. The compiler keeps source order and may drop unused loads. One thread runs a world's tick,
+except the ranges of a `split` (§3.9), which share no memory that one of them writes.
 Lanes are the exception: four `u32` or `u64` loads of adjacent words whose values only build `u32x4` or `u64x4`
 vectors, or four stores of lanes of such vectors to adjacent words, with no access between them but other such lanes,
 may become one access of the four words, in no order among themselves ([Lanes](../bootstrap/Compiler/Lower/Lanes.cs)).
@@ -233,6 +236,22 @@ call @swap(%v, %n) with type {u32, u8} carried() shared()
 After linking and before functions are put in, [Closed](../bootstrap/Pir/Closed.cs) copies the callee for each shape:
 an open value becomes the values that hold one, and each distance a number. A copy is named after what its
 values are and where they lie, as `@swap'u32.u8`, so types of one shape share it.
+
+### 3.9 Steps on several cores
+
+`%s = split @f, %c, %n, g` runs the steps `0..%n` of a loop whose steps do not depend on each other. `@f` is
+`(ptr, u32, u32, u32) -> (u32)` and takes the context `%c`, the first step of a range, the step after its last, and a place below 16.
+It runs the steps of that range in order. It returns the first step that left the loop, or the end of the range if none did.
+The ranges cover all steps, hold at least one, and may run in any order and side by side. Two that run at one time have different places,
+so `@f` can keep a sum for each place. `g`, at least 1, is how many steps are worth handing to another core.
+
+`%s` is the least step that left, or `%n`. Every range before that step has run. A range after it may have run or not. When the instruction
+ends, no range is running. A fault in a range ends the world only if no step before that range left.
+
+Only a pass of the compiler ([Split](../bootstrap/Compiler/Lower/Split.cs)) makes `split`, for machine code, of a loop whose steps
+[Apart](../bootstrap/Compiler/Lower/Apart.cs) finds free of each other. Where only the addresses can say whether two buffers overlap, the code asks them, and runs the loop as written if they do. A step reads what was there before the loop,
+or what it wrote itself, so the ranges give the bits that the loop as written gives, whatever their size and the number of cores. The law
+`cores/ranges` interprets both.
 
 ## 4. Effects and the verifier
 
