@@ -52,3 +52,33 @@ the type is. A function that widens a hot vector shows up on `puckc prices`, and
   before its statement must give the same value on the cases, or be refused; never another answer.
 - **Width**: the type of a `let` without a type never depends on a range. The same body under narrower parameter ranges gives the
   same types.
+
+## Where this stopped, and what is open (2026-12-20, evening)
+
+This note and the extraction law are done as written; nothing of the rule itself is built. In order, for whoever picks it up:
+
+1. **This note**, to the two judges (Codex, Gemini). If they accept the type rule:
+   - Build it on the one rule's mechanism (`OneNumber`, `AsItIs`, `Said`): an untyped `let` of whole-number `+ - *` takes the next
+     width up, and a place checks the fit.
+   - Add the refusal of `/ % >>` of a widened name inside `wrap`.
+   - Extend the extraction law to the formulas of std. It covers the twins and front/formulas' integer functions now; std needs its
+     examples as cases.
+   - Add the width law: narrower parameter ranges give the same types.
+2. **A note on divisors fixed at run time**, libdivide-style: a magic multiplier made once (Granlund-Montgomery, Lemire's fastmod),
+   then a 128-bit multiply and a shift for each division. It should cover the form (a `Divisor` value with a proved range, used by `/`
+   and `%`), ranges, exact width and lanes, the cost of making one and when the compiler should choose it unasked, and how its equality
+   to plain division is proved. At most a page, for two judges.
+3. **A note on wide integers**, after the Deck's 256-bit timings. The owner wants 256-bit arithmetic as a first-class speed goal, with
+   independent chains side by side. It should cover:
+   - exact width to 256 bits where a result is only compared, or a 256-bit type;
+   - limb chains (adc/sbb, mulx with ADX's two chains) and filtered exact tests (Shewchuk, CGAL);
+   - many 256-bit lanes, and IFMA on Zen 4;
+   - interleaving independent iterations, and batching exact tests across bodies.
+4. **The one rule** (`steam-one-rule`, `steam-pages`), what I would do next:
+   - Over vectors, `if` of lanes has no form of its own; `WidthLaws.Meets` compares only the built-in and the function there.
+   - A `clamp` whose bounds depend on a name (`clamp(a + b, b - 1, b + 1)`) is refused with R006 on single numbers and lanes alike.
+     That is a relation between names, not width.
+   - `abs` of a vector lane that may be its type's minimum is still refused over lanes; single numbers widen. Widening lanes needs the
+     lane rebuild to widen per lane (`Magnitude` in `LaneOf`). It is there, but untested over vectors with the minimum.
+   - The versions of a generic share `asItIs` marks by syntax. `OneNumber` and the one-lane comparison remove or isolate theirs, but any
+     new path that marks inside a version must do the same, or the next version's `clamp` sees a mark meant for single numbers.
