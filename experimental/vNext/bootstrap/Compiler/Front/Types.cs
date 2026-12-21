@@ -252,7 +252,7 @@ public abstract record Ty {
     public bool Packs => this switch { Enum { Optional: true } e => e.Some.Of!.IsOpen, Record r => r.Members.Any(m => m.Type.Packs), Array a => a.Element.Packs, Maybe m => m.Of.Packs, _ => false };
 
     /// <summary>Gets whether this type can be stored as an enum payload or stored optional <c>T?</c>.</summary>
-    public bool IsKept => !InPlace && !HoldsView && !IsPlace && this is not (Maybe or Table) && !Parts.Any(l => l.IsFloat || l.Kind == Kind.Ptr);
+    public bool IsKept => !InPlace && !HoldsView && !IsPlace && this is not (Maybe or Table or Behaviour) && !Parts.Any(l => l.IsFloat || l.Kind == Kind.Ptr);
 
     /// <summary>Gets whether a value of this type holds the name of a member of a population, which means nothing in another world.</summary>
     public bool HoldsName => this switch {

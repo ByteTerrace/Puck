@@ -28,7 +28,9 @@ public sealed partial class Lowering {
             Value Op(Arith op, Value a, Value b, Mode mode = Mode.Proved) => Emit(v => new Binary(v, op, mode, a, b), "t", a.Type);
             Value Low(Value x) => x.Type == u32 ? x : Emit(v => new Conversion(v, ConvertOp.Wrap, x), "t", u32);
             Value Wide(Value x) => Emit(v => new Conversion(v, ConvertOp.Convert, x), "t", u64);
-            var (e0, e1, e2) = Philox.Source(draw.Source.Root, draw.Source.Timeless ? "" : function.Steps && Checker.EarlierNames(function.Syntax) is { Count: > 0 } was ? was[0] : function.Name);
+            // A block draws as the function that it is written in, and a script as the script, however its steps are cut.
+            var drawn = Outermost.function;
+            var (e0, e1, e2) = Philox.Source(draw.Source.Root, draw.Source.Timeless ? "" : drawn.Steps && Checker.EarlierNames(drawn.Syntax) is { Count: > 0 } was ? was[0] : drawn.Name);
             var k0 = Op(Arith.Xor, d0, Constant(u32, e0));
             var k1 = Op(Arith.Xor, d1, Constant(u32, e1));
             var c3 = Op(Arith.Xor, d2, Constant(u32, e2));

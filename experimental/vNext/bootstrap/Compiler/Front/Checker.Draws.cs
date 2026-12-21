@@ -157,6 +157,9 @@ public sealed partial class Checker {
         if (e is Sequence q) {
             visit(q.First);
         }
+        if (e is Handed h) {
+            visit(h.Body);
+        }
         foreach (var c in Escapes.Children(e)) {
             Firsts(c, visit);
         }
@@ -169,6 +172,11 @@ public sealed partial class Checker {
             }
             if (e is Sequence q) {
                 Sites(q.First, around, sites, lets);
+            }
+            if (e is Handed h) {
+                // What a block is given counts as a loop's counter: the function that runs it is taken to give each value once.
+                Turn[] given = [.. h.Takes.Where(v => v.Type is Ty.Plain { IsWhole: true }).Select(v => new Turn(v, v.Type.Domain.Low, v.Type.Domain.High))];
+                Sites(h.Body, [.. around, .. given.Length > 0 ? given : [new Turn(null, 0, uint.MaxValue)]], sites, lets);
             }
             foreach (var c in Escapes.Children(e)) {
                 Of(c, around);

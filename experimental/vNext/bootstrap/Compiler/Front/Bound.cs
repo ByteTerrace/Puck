@@ -184,7 +184,11 @@ public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result)
 /// What a call gives for a parameter of type <c>fn(...)</c>: a block, with a variable for each of the behaviour's parameters, or the behaviour
 /// <paramref name="On"/> that the caller was given itself. The block reads and writes the variables around it.
 /// </summary>
-public sealed record Handed(Ty.Behaviour As, Seq<Variable> Takes, Seq<Statement> Body, Variable? On = null) : Expr(As) { public override bool Eager => false; }
+public sealed record Handed(Ty.Behaviour As, Seq<Variable> Takes, Seq<Statement> Body, Variable? On = null) : Expr(As) {
+    /// <summary>The variables around the block that can hold a view.</summary>
+    public Seq<Variable> Around { get; init; } = [];
+    public override bool Eager => false;
+}
 
 /// <summary>Target of a function call.</summary>
 public abstract record Callee(Ty Result) {
