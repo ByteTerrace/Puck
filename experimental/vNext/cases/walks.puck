@@ -1,0 +1,50 @@
+/// A channel whose soundings are walked one by one: a loop and a query go over the elements of an array, a view or a
+/// table of numbers as they go over the members of a population.
+module Walks
+
+// The depths that a chart prints, in order.
+const charted: [u32; 4] = [3, 9, 4, 7]
+
+export state {
+  channel: [u32 in 0..=30; 8] = 8
+  least: u32 in 0..=31 = 0
+}
+
+/// The shallowest of `depths`, or 31 where there is none.
+export fn shallowest(depths: [u32 in 0..=30]) -> u32 in 0..=31 {
+  var least: u32 in 0..=31 = 31
+  for d in depths { if d < least { least = d } }
+  return least
+}
+
+/// Whether every sounding of `depths` reaches `required`.
+export fn passable(depths: [u32 in 0..=30], required: u32) -> bool {
+  return all(for d in depths { d >= required })
+}
+
+/// The deepest sounding that is not zero, or 0 where there is none.
+export fn deepest(depths: [u32 in 0..=30]) -> u32 {
+  let most = max(for d in depths where d > 0) else 0
+  return most
+}
+
+/// The sum of eight soundings.
+export fn total(depths: [u32 in 0..=30; 8]) -> u32 { return sum(for d in depths) }
+
+/// How many of the charted depths are deeper than `draft`.
+export fn deeper(draft: u32) -> u32 { return count(for d in charted where d > draft) }
+
+tick { least = shallowest(depths = channel) }
+
+example {
+  let own = stack(State)
+  own.channel[2] = 5
+  own.channel[6] = 12
+  shallowest(depths = own.channel) == 5
+  shallowest(depths = own.channel[0..0]) == 31
+  passable(depths = own.channel, required = 5) and not passable(depths = own.channel, required = 6)
+  deepest(depths = own.channel) == 12 and deepest(depths = own.channel[0..0]) == 0
+  total(depths = own.channel) == 8 * 6 + 5 + 12
+  deeper(draft = 4) == 2 and deeper(draft = 9) == 0
+  any(for d in own.channel where d == 12) and not any(for d in own.channel where d == 13)
+}
