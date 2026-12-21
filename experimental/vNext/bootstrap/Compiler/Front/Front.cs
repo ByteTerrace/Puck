@@ -227,13 +227,15 @@ public static unsafe class Front {
         }
         int At(uint offset) => chars is null ? (int)Math.Min(offset, (uint)text.Length) : chars[Math.Min(offset, (uint)bytes.Length)];
 
-        for (var room = Math.Min(bytes.Length * 3 + 4096, MostRoom); ; room = Math.Min(room * 4, MostRoom)) {
+        // A token has at least a byte, and few sources make more nodes than they have bytes: the room starts at the length and is
+        // made larger where the front end says that it did not do. All of it is cleared, so less room is less time.
+        for (var room = Math.Min(bytes.Length + 4096, MostRoom); ; room = Math.Min(room * 4, MostRoom)) {
             long total = Table + bytes.Length + 64;
             var places = new long[Strides.Length];
             for (var k = 0; k < Strides.Length; k++) {
                 places[k] = total;
                 var formats = k >= FirstFormats && k < FirstFormats + Formats;
-                var count = k is 2 or 5 ? MostTold * Diag : k == 18 ? MostMeant * 4 : k == 19 ? MostMeant : formats && !format ? 0 : (long)Strides[k] * room;
+                var count = k is 2 or 5 ? MostTold * Diag : k == 18 ? MostMeant * 4 : k == 19 ? MostMeant : formats && !format || tokensOnly && k > 2 ? 0 : (long)Strides[k] * room;
                 total += count + 64 & ~63L;
             }
             var memory = (byte*)NativeMemory.AllocZeroed((nuint)total);
@@ -246,7 +248,7 @@ public static unsafe class Front {
                 for (var k = 0; k < Strides.Length; k++) *(nint*)(table + 16 + 8 * k) = (nint)(memory + places[k]);
                 *(uint*)(table + 208) = tokensOnly ? 2u : format ? 1u : 0u;
                 var answer = ((delegate* unmanaged<nint, long>)made.Value.Read)((nint)table);
-                if (answer == -3 && room < MostRoom) continue;
+                if (answer is -3 or -4 && room < MostRoom) continue;
                 if (answer < 0) {
                     throw new Formats.Refusal("S009", $"Source file `{source.Path}` is too large or too deeply nested to read (the front end answered {answer})");
                 }
