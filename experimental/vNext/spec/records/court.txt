@@ -2,7 +2,7 @@
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, at relative source offsets.
-world court, code 269982afde89e3b402334c183aab62a5f8246cd6f54bcef0df5a8b1c76548bba
+world court, code 18430fb81a0be72a821d337a5f26c609d211ed75aeccec9fe15592417033fa71
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Boxes.around'fixed64x2 0.01 a tick, 6 calls (center, half) written half
@@ -228,8 +228,8 @@ Boxes.part 0.02 a tick, 10 calls (a, b)
 by NodeHost, running the native node, 600 ticks
 Boots.entries 0.01 a tick, 3 calls (boot[88])
   1 × 3
-Boots.follow 5.02 a tick, 3011 calls (boot[92])
-  0 × 3011
+Boots.follow 5.02 a tick, 3010 calls (boot[92])
+  0 × 3010
 Boots.good 0.00 a tick, 1 calls (boot[0], boot[4], boot[8], boot[88], boot[92])
   4, 384, 1, 1, 0 × 1
   ask 0: 3 / 3
@@ -709,7 +709,7 @@ Sha256.update 8.06 a tick, 4833 calls (data.length, h[0], h[4], h[8], h[12], h[1
   ask 0: 2417 / 4833
   ask 129: 6038 / 9060
   ask 216: 2416 / 4227
-Texts.put 8.04 a tick, 4824 calls (text.length, w[0].length, w[16])
+Texts.put 8.05 a tick, 4827 calls (text.length, w[0].length, w[16])
   0, 51, 9 × 600
   1, 51, 8 × 600
   2, 51, 11 × 600
@@ -722,15 +722,18 @@ Texts.put 8.04 a tick, 4824 calls (text.length, w[0].length, w[16])
   2, 1024, 20 × 2
   5, 1024, 6 × 2
   6, 1024, 0 × 2
+  1, 1024, 13 × 1
   1, 1024, 161 × 1
   1, 1024, 324 × 1
   1, 512, 9 × 1
-  10, 1024, 22 × 1
+  10, 1024, 14 × 1
   10, 1024, 314 × 1
   11, 256, 0 × 1
   12, 256, 75 × 1
   20, 1024, 0 × 1
+  24, 1024, 22 × 1
   3, 256, 87 × 1
+  5, 1024, 0 × 1
   6, 1024, 235 × 1
   6, 1024, 84 × 1
   7, 1024, 154 × 1
@@ -738,22 +741,23 @@ Texts.put 8.04 a tick, 4824 calls (text.length, w[0].length, w[16])
   9, 1024, 305 × 1
   9, 512, 0 × 1
   90, 1024, 22 × 1
-  ask 0: 9648 / 9648
-  ask 78: 4824 / 4824
-  ask 142: 0 / 4824
-Texts.put_hex 0.01 a tick, 7 calls (bytes.length, w[0].length, w[16])
+  ask 0: 9654 / 9654
+  ask 78: 4827 / 4827
+  ask 142: 0 / 4827
+Texts.put_hex 0.01 a tick, 8 calls (bytes.length, w[0].length, w[16])
   4, 1024, 12 × 2
   32, 1024, 171 × 1
   32, 1024, 20 × 1
   32, 1024, 241 × 1
   32, 1024, 90 × 1
   32, 256, 11 × 1
-  ask 0: 21 / 21
-  ask 117: 7 / 7
-  ask 181: 7 / 7
-  ask 260: 343 / 343
-  ask 369: 168 / 168
-  loop 260: 168 / 7
+  4, 1024, 5 × 1
+  ask 0: 24 / 24
+  ask 117: 8 / 8
+  ask 181: 8 / 8
+  ask 260: 352 / 352
+  ask 369: 172 / 172
+  loop 260: 172 / 8
 Texts.put_low 7.00 a tick, 4200 calls (value, count, w[0].length, w[16]) written count
   0, 1, 51, 8 × 600
   0, 2, 51, 11 × 600
@@ -846,18 +850,18 @@ Views.before 0.01 a tick, 5 calls (a.length, b.length)
   ask 761: 2 / 2
   loop 268: 0 / 0
   loop 733: 2 / 2
-Views.blank 1.07 a tick, 644 calls (of.length)
-  32 × 607
+Views.blank 1.07 a tick, 643 calls (of.length)
+  32 × 606
   0 × 33
   4 × 2
   3800 × 1
   64 × 1
-  ask 0: 778 / 1389
-  ask 59: 4 / 646
+  ask 0: 777 / 1387
+  ask 59: 4 / 645
   ask 75: 60 / 61
   ask 223: 0 / 59
   ask 288: 2 / 2
-  ask 445: 607 / 642
+  ask 445: 606 / 641
   ask 563: 0 / 35
   ask 631: 2 / 35
   ask 699: 0 / 33
@@ -869,7 +873,7 @@ Views.clear 0.00 a tick, 1 calls (of.length)
   ask 154: 0 / 0
   ask 331: 0 / 0
   loop 154: 0 / 0
-Views.copy 19.12 a tick, 11472 calls (to.length, from.length)
+Views.copy 19.13 a tick, 11475 calls (to.length, from.length)
   64, 14 × 1204
   64, 0 × 606
   18, 32 × 601
@@ -897,34 +901,33 @@ Views.copy 19.12 a tick, 11472 calls (to.length, from.length)
   64, 16 × 2
   64, 22 × 2
   10, 32 × 1
-  1002, 10 × 1
+  1002, 24 × 1
   1002, 90 × 1
+  1010, 10 × 1
+  1011, 1 × 1
   1024, 20 × 1
-  11, 11 × 1
-  169, 3 × 1
-  700, 1 ~ 7
-  181, 12 ~ 3
-  42, 32 ~ 3
-  64, 58 ~ 3
-  34, 32 ~ 2
-  42, 42 ~ 2
-  50, 16 ~ 2
+  42, 32 ~ 9
+  1024, 5 ~ 3
+  48, 8 ~ 3
+  36, 36 ~ 2
+  48, 12 ~ 2
+  50, 8 ~ 2
+  64, 58 ~ 2
+  64, 6 ~ 2
+  700, 1 ~ 2
+  870, 7 ~ 2
+  17, 5 ~ 1
   2, 8 ~ 1
-  222, 8 ~ 1
   256, 11 ~ 1
-  36, 36 ~ 1
-  48, 8 ~ 1
-  50, 64 ~ 1
-  512, 9 ~ 1
+  34, 32 ~ 1
+  42, 42 ~ 1
+  503, 1 ~ 1
   56, 5 ~ 1
-  58, 2 ~ 1
   6, 70 ~ 1
-  64, 13 ~ 1
   710, 10 ~ 1
-  789, 6 ~ 1
   862, 9 ~ 1
-  940, 6 ~ 1
-  ask 154: 10266 / 44052
+  863, 1 ~ 1
+  ask 154: 10269 / 44064
 Views.equal 0.05 a tick, 28 calls (a.length, b.length)
   6, 6 × 4
   5, 6 × 3
@@ -975,14 +978,14 @@ Views.long_copy 1.01 a tick, 607 calls (to.length, from.length, n)
 Wholes.align_down'u64 5.03 a tick, 3016 calls (x, to) written to
   7, 8 × 1801
   127, 64 × 1201
-  2125787992288, 4096 × 2
+  2188448469216, 4096 × 2
   2767, 8 × 2
   487, 8 × 2
-  2125720846336, 4096 × 1
-  2125720850688, 4096 × 1
-  2125787955200, 4096 × 1
-  2125787997663, 16 × 1
-  2125842481152, 4096 × 1
+  2188448432128, 4096 × 1
+  2188448474591, 16 × 1
+  2196595408896, 4096 × 1
+  2196595413248, 4096 × 1
+  2196662517760, 4096 × 1
   37088, 4096 × 1
   41183, 4096 × 1
   8255, 4096 × 1
@@ -992,13 +995,13 @@ Wholes.align_up'u64 0.21 a tick, 127 calls (x, to) written to
   144, 8 × 2
   16, 8 × 2
   48, 8 × 2
-  2125720850688, 4096 × 1
-  2125720853788, 4096 × 1
-  2125787992288, 4096 × 1
-  2125787994408, 4096 × 1
-  2125787997664, 4096 × 1
-  2125842489344, 4096 × 1
   216, 8 × 1
+  2188448469216, 4096 × 1
+  2188448471336, 4096 × 1
+  2188448474592, 4096 × 1
+  2196595413248, 4096 × 1
+  2196595416348, 4096 × 1
+  2196662525952, 4096 × 1
   320, 8 × 1
   37088, 64 × 1
   39208, 4096 × 1

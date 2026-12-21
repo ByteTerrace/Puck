@@ -92,8 +92,9 @@ public sealed partial class Checker {
     /// <param name="examples">True to include <c>example</c> and <c>every</c> blocks as functions (excluded from build artifacts).</param>
     /// <param name="settled">True if <c>migrate</c> is finished or has no previous state, skipping its check.</param>
     /// <param name="given">Concrete module number inputs supplied by the world; null leaves them symbolic.</param>
-    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, bool settled = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answers = null, Seq<Seq<UInt128>>? given = null) {
-        var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys], below), previous, interfaces, broken) { examples = examples, answered = answers, settled = settled, given = given };
+    /// <param name="pieces">Takes each body kept there whose text and names mean what they did, and keeps each body checked without a message.</param>
+    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, bool settled = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answers = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null) {
+        var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys], below), previous, interfaces, broken) { examples = examples, answered = answers, settled = settled, given = given, pieces = pieces };
         c.Module();
         if (!diagnostics.Any && c.untold.Count > 0 && c.lost.Count == 0 && !c.IsBeside) {
             c.module.Silent = c.unsaid ?? (() => throw new InvalidOperationException($"'{c.Text(c.untold[0])}' in {c.module.Name} was refused without a word"));
@@ -101,6 +102,9 @@ public sealed partial class Checker {
         // Draft checks still inspect `migrate`, but have no prior layout to compile it against.
         if (previous is null) c.module.Migrate = null;
         c.module.References = c.Owned();
+        if (c.took) {
+            c.module.Afresh = () => Check(syntax, new Diagnostics(), imports, previous, interfaces, broken, known, examples, settled, below, answers, given);
+        }
         c.module.Asked = [.. c.doors.Asked.Where(q => !Relied.Unkeyed.Contains(q.Question))];
         return c.module;
     }
@@ -126,7 +130,7 @@ public sealed partial class Checker {
     /// <summary>Returns a candidate owner module for an unqualified input type not defined locally or by the language.</summary>
     static (string Name, Span Span)? OwnerOf(Syntax module, Syntax input) =>
         input.Nodes.Count > 0 && input.Nodes[0] is { Kind: SyntaxKind.NamedType } t && t.Token(TokenKind.Dot) is null && t.Text is var name && !Language.Contains(name)
-            && !module.Nodes.Any(n => n.Kind is SyntaxKind.Struct or SyntaxKind.Enum && n.Declared is { } own && n.TextOf(own) == name) ? (name, t.Span) : null;
+            && !module.Nodes.Any(n => n.Kind is SyntaxKind.Struct or SyntaxKind.Enum or SyntaxKind.Function && n.Declared is { } own && n.TextOf(own) == name) ? (name, t.Span) : null;
 
     public static string? NameOf(Syntax s, int nth) => s.Token(TokenKind.Name, nth) is { } t ? s.TextOf(t) : null;
 
@@ -160,6 +164,7 @@ public sealed partial class Checker {
 
     /// <summary>Suppresses dependent errors in spans containing a failure, range checks involving uncertain variables and errors caused by recovery.</summary>
     void Error(string code, Span span, Message message, params Edit[] fix) {
+        wrongs++;
         if (code is not ("T018" or "T033" or "N002" or "N003") && Untold(span) || code[0] == 'R' && (code == "R011" || source.Slice(span).Any(char.IsAsciiLetter)) && Doubtful(Span.Between(Span.At(Math.Min(statementStart ?? span.Start, span.Start)), span)) || Lost(code, span, message) || Follows(code, span)) {
             unsaid ??= () => diagnostics.Add(code, source, span, message, fix);
             return;
@@ -237,6 +242,7 @@ public sealed partial class Checker {
     /// <summary>Source spans damaged during parsing or checker recovery.</summary>
     readonly List<Span> lost;
     void LoseLine(Span of) {
+        wrongs++;
         var end = source.Text.IndexOf('\n', of.End);
         lost.Add(new Span(of.Start, end < 0 ? source.Text.Length : end));
     }
@@ -410,6 +416,9 @@ public sealed partial class Checker {
         foreach (var i in items) {
             Declaration(i);
         }
+        foreach (var (i, type) in askingOwn) {
+            module.Inputs[i] = new Variable(module.Inputs[i].Name, AsksFor(type) ?? Ty.Unknown, VariableKind.Input, module.Inputs[i].Span, i);
+        }
         foreach (var name in module.Declarations.Keys) {
             if (LanesOfStruct(name, module.Declarations[name]) is { } laned) {
                 foreach (var k in laned.Counts) {
@@ -437,6 +446,7 @@ public sealed partial class Checker {
             }
         }
         State(items);
+        meanings.Clear();  // A constant call can ask for them before the state and its inputs are read.
         foreach (var g in generics.Values) {
             Checked(g);
             diagnostics.AddRange(g.Problems);
@@ -500,6 +510,9 @@ public sealed partial class Checker {
         }
     }
 
+    /// <summary>Inputs that ask for a function of this module, by index, with their types.</summary>
+    readonly List<(int Input, Syntax Type)> askingOwn = [];
+
     void Declaration(Syntax s) {
         Token? Name(int nth) => s.Token(TokenKind.Name, nth);
         switch (s.Kind) {
@@ -519,13 +532,19 @@ public sealed partial class Checker {
                 }
                 module.Imports.Add(s.TextOf(n));
                 break;
+            case SyntaxKind.Input when Name(1) is { } n && AsksOwn(module.Syntax, s.Nodes.FirstOrDefault()):
+                if (Declare(s.TextOf(n), "an input", n.Span)) {
+                    askingOwn.Add((module.Inputs.Count, s.Nodes[0]));  // Its function may stand further down.
+                    module.Inputs.Add(new Variable(s.TextOf(n), Ty.Unknown, VariableKind.Input, n.Span, module.Inputs.Count));
+                }
+                break;
             case SyntaxKind.Input when Name(1) is { } n: {
                 var asked = OwnerOf(module.Syntax, s);
                 if (asked is { } owner && !declared.ContainsKey(owner.Name)) {
                     declared.Add(owner.Name, ("an import", owner.Span));
                     module.Imports.Add(owner.Name);
                 }
-                var type = asked is not null ? Asked(s.Nodes[0]) : AsksFor(s.Nodes.FirstOrDefault()) is { } line ? line : s.Nodes.Count > 0 ? Stored(s.Nodes[0]) : Ty.Unknown;
+                var type = asked is not null ? Asked(s.Nodes[0]) : AsksFor(s.Nodes.FirstOrDefault()) is { } line ? line : s.Nodes.Count > 0 ? Shown(s.Nodes[0]) ?? Stored(s.Nodes[0]) : Ty.Unknown;
                 if (type is Ty.Plain { IsUnknown: false } or Ty.Enum { Holds: false, Optional: false }) {
                     if (Declare(s.TextOf(n), "an input", n.Span)) {
                         if (given is { } all) {
@@ -544,7 +563,10 @@ public sealed partial class Checker {
                 }
                 if (type is Ty.Owner) {
                 } else if (!type.IsUnknown && !type.IsSeat && !type.IsPort && type is not Ty.Record { Asks: true }) {
-                    Error("T009", s.Nodes[0].Span, new($"Invalid input type `{type}`") {
+                    Error("T009", s.Nodes[0].Span, type is Ty.Array ? new($"Invalid input type `{type}`") {
+                        Note = "A port has no value until the other world's export arrives, and a seat supplies an array of optional structs.",
+                        Help = $"Declare `{type}?` to read an array of another world.",
+                    } : new($"Invalid input type `{type}`") {
                         Note = "Use a number, vector, `bool`, payload-free enum, owner module, zero-initialized seat struct, array of optional structs or, for a port, an optional value or a function of another world.",
                         Help = "Change the input type to a supported input type.",
                     }, Stand(s.Span, ""));
@@ -1404,6 +1426,11 @@ public sealed partial class Checker {
         return p with { Limits = limits };
     }
 
+    /// <summary>Resolves the type <c>[T; n]?</c> of an input that reads an array of another world, or returns null for any other type.</summary>
+    Ty? Shown(Syntax s) => s is { Kind: SyntaxKind.MaybeType, Nodes: [{ Kind: SyntaxKind.ArrayType } many, ..] } ? Stored(many) switch {
+        Ty.Array { IsBroken: false } array => Ty.Enum.Perhaps(array), var broken => broken.IsUnknown ? broken : null,
+    } : null;
+
     Ty Typed(Syntax s) {
         if (s.Kind == SyntaxKind.RangedType && s.Nodes is [var baseType, ..]) {
             return Ranged(s, Type(baseType));
@@ -1571,7 +1598,7 @@ public sealed partial class Checker {
 
     /// <summary>Evaluates an expression whose value must be known at compile time, such as a constant or default.</summary>
     Expr ConstantExpression(Syntax s, Ty type, string what) {
-        var value = InConstant(() => Coerce(Bind(Reduced(s), type), type, s.Span));
+        var value = InConstant(() => Fit(Reduced(s), type));
         if (value.Type.IsUnknown || IsConstant(value)) {
             return value;
         }
@@ -1586,8 +1613,11 @@ public sealed partial class Checker {
 
     // Resolve both indexed reads and address(table) here. Only modules that use the ABI constant emit its bytes.
     Table? ResolveTable(string name, Span use) {
-        if (name == HostHash && tables.TryAdd(name, HostHashTable)) {
-            module.Tables.Add(HostHashTable);
+        if (name == HostHash) {
+            Did(new KeptBody.Deed.HostHashed());
+            if (tables.TryAdd(name, HostHashTable)) {
+                module.Tables.Add(HostHashTable);
+            }
         } else if (constants.ContainsKey(name)) {
             Constant(name, use);
         }
@@ -1746,6 +1776,14 @@ public sealed partial class Checker {
         }
     }
 
+    /// <summary>Records an imported table under <c>Module.table</c> where a body first uses it.</summary>
+    void Lay(string name, Ty element, InterfaceConstant from) {
+        Did(new KeptBody.Deed.Tabled(name, element, from));
+        if (!tableTypes.ContainsKey(name)) {
+            Lay(name, element, [.. from.Values.Chunk(element.Leaves.Sum(l => l.Lanes))]);
+        }
+    }
+
     /// <summary>Resolves a local or imported table of vectors or structs.</summary>
     (string Name, Wide Table)? ResolveWide(Syntax s) {
         if (s.Kind == SyntaxKind.Name && constants.ContainsKey(s.Text)) {
@@ -1755,11 +1793,8 @@ public sealed partial class Checker {
         if (Others(s) is not ({ Held: null or { IsVector: true } } element, var c, var name)) {
             return null;
         }
-        if (!wide.TryGetValue(name, out var table)) {
-            Lay(name, element, [.. c.Values.Chunk(element.Leaves.Sum(l => l.Lanes))]);
-            table = wide[name];
-        }
-        return (name, table);
+        Lay(name, element, c);
+        return (name, wide[name]);
     }
 
     /// <summary>Reconstructs a constant expression of <paramref name="type"/> from its flattened leaf values.</summary>
@@ -1816,9 +1851,7 @@ public sealed partial class Checker {
         if (Others(s) is not ({ Held.IsVector: false } element, var c, var name)) {
             return null;
         }
-        if (!tables.ContainsKey(name)) {
-            Lay(name, element, [.. c.Values.Select(v => new[] { v })]);
-        }
+        Lay(name, element, c);
         return tables[name];
     }
 

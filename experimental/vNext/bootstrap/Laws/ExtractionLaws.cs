@@ -102,6 +102,8 @@ static class ExtractionLaws {
         (Perhaps + "fn f(n: u32 in 0..=9) -> i32 { return odd(v = n) else third(v = n - 1) else n - 20 }", n => n % 2 == 1 ? n : n > 0 && (n - 1) % 3 == 0 ? (n - 1) * 10 : n - 20),
         (Perhaps + "fn f(n: u32 in 0..=9) -> u32 { let x: u32 = odd(v = odd(v = n)) else third(v = n) else { return 7 } return x }", n => n % 2 == 1 ? n : n % 3 == 0 ? n * 10 : 7),
         (Perhaps + "fn g(n: u32 in 0..=9) -> u32? { return odd(v = odd(v = n)) else third(v = n) } fn f(n: u32 in 0..=9) -> u32 { return g(n = n) else 95 }", n => n % 2 == 1 ? n : n % 3 == 0 ? n * 10 : 95),
+        // A limit of `clamp` that fits only where the whole is exact gives the number beside it no type.
+        ("const most: u32 = 3 fn f(n: u32 in 0..=9) -> u32 { return clamp(1, min(most, n - 1), n + 3) }", n => Math.Max(1, Math.Min(3, n - 1))),
         // A constant part that overflows the operand type (`32 - 72` in `u32`) is exact in the whole, which is proved to fit.
         ("fn f(n: u32 in 0..=9) -> u32 { let split = (n + 17) * (n - (32 - 72)) let t: u32 = split return t }", n => (n + 17) * (n + 40)),
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - (30 - 32) - 4 let t: u32 = d else { return 7 } return t }", n => n < 2 ? 7 : n - 2),
@@ -113,6 +115,35 @@ static class ExtractionLaws {
         ("fn f(n: u32 in 0..=9) -> i32 { let d: i32 = n - 9 var least: i8 = 0 least = d - 1 return least }", n => n - 10),
         ("fn f(n: u32 in 0..=9) -> u64 { var t: u64 = 0 for i: u8 in 0..n { t += i } return t }", n => n * (n - 1) / 2),
         ("fn f(n: u32 in 0..=9) -> u8 { return n * 50 - 100 else n - 1 else 90 }", n => n is >= 2 and <= 7 ? n * 50 - 100 : n > 0 ? n - 1 : 90),
+        // What is taken from the room left fits into it, asked in a condition, returned by a function and through a `let`.
+        ("fn f(n: u32 in 0..=9) -> u32 in 0..=9 { let more = n / 2 if more > 9 - n { return 0 } return n + more }", n => n + n / 2 <= 9 ? n + n / 2 : 0),
+        ("fn most(room: u32 in 0..=9) -> u32 in 0..=room { return min(room, 4) } fn f(n: u32 in 0..=9) -> u32 in 0..=9 { var bag: u32 in 0..=9 = n bag += most(room = 9 - bag) return bag }", n => Math.Min(n + 4, 9)),
+        // Room of a length known only here: clear each time it is made, as long as it says, and none of it past its end.
+        ("fn f(n: u32 in 0..=9) -> u32 { var seen: u32 = 0 for turn in 0..3 { let room = stack([u32; n]) for i in 0..length(room) { if room[i] != 0 { seen = wrap(seen + 1) } } for i in 0..length(room) { room[i] = 7 } } return seen }", n => 0),
+        ("fn f(n: u32 in 0..=9) -> u64 { let a = stack([u8; n]) let b = stack([u64; n + 1]) for i in 0..n { a[i] = i + 1 b[i + 1] = a[i] } return length(a) * 1000 + min(b[n], 99) * 10 + min(b[0], 9) }", n => n * 1010),
+        ("fn f(n: u32 in 0..=9) -> u32 { let room = stack([u32; n]) return room[n] }", null),
+        // A value with `else` in brackets stands wherever a value does: in an argument, a sum, a condition and a lane.
+        ("const t: [u8; 4] = [5, 6, 7, 8] fn half(v: i32 in 0..=255) -> i32 in 0..=127 { return v / 2 } fn f(n: u32 in 0..=9) -> i32 { return half(v = (t[n] else 90)) + (t[n] else 1) }", n => n < 4 ? (n + 5) / 2 + n + 5 : 46),
+        ("const t: [u8; 4] = [5, 6, 7, 8] fn f(n: u32 in 0..=9) -> u32 { if (t[n] else 0) > 6 and (t[n - 1] else 0) < 7 { return 1 } return 0 }", n => n == 2 ? 1 : 0),
+        ("const t: [u8; 4] = [5, 6, 7, 8] fn f(n: u32 in 0..=9) -> i32 { let v: i32x2 = ((t[n] else 0), n) return v.x * v.y }", n => n < 4 ? (n + 5) * n : 0),
+        // A parameter of one type whose lanes alone are open is a typed place.
+        ("fn same(x: i32xN) -> i32xN where N in 1..=4 { return x } fn f(n: u32 in 0..=9) -> i32 { return same(x = n) }", n => n),
+        // Two structs are equal if every member is, whatever kind of member differs, in a local and behind a reference.
+        ("enum At { floor shelf(u8 in 0..=9) } struct Tile { kind: u8 at: i32x2 on: bool } struct Deep { tile: Tile place: At n: i64 } fn f(n: u32 in 0..=9) -> u32 { let a = Deep(tile = Tile(kind = 1, at = (2, 3), on = true), place = .shelf(4), n = 5) let b = Deep(tile = Tile(kind = if n == 1 then 0 else 1, at = (if n == 2 then 0 else 2, if n == 3 then 0 else 3), on = n != 4), place = if n == 5 then .floor else if n == 6 then .shelf(5) else .shelf(4), n = if n == 7 then 0 else 5) let d = stack(Deep) d = b if (a == b) == (a != b) or (a == b) != (d == a) { return 9 } return if a == b then 1 else 0 }", n => n is >= 1 and <= 7 ? 0 : 1),
+        // A `let` over lanes, members and elements stands for its expression as one over names does, and keeps what it was when they change.
+        ("fn f(n: u32 in 0..=9) -> bool { let d: u32x2 = (n, 4) let x = d.x - d.y return x < 0 }", n => n < 4 ? 1 : 0),
+        ("fn f(n: u32 in 0..=9) -> bool { var d: u32x2 = (n, 4) let x = d.x - d.y d.x = 9 return x < 0 }", n => n < 4 ? 1 : 0),
+        ("struct Body { at: i32x2 heat: u32 } fn f(n: u32 in 0..=9) -> i32 { let b = Body(at = (n, 2147483647), heat = n) let x = b.at.y + b.at.x let y = b.heat - 5 if x > 2147483650 and y < 0 { return 1 } return 0 }", n => n == 4 ? 1 : 0),
+        ("fn f(n: u32 in 0..=9) -> bool { let v = stack([u32; 10]) v[n] = n let x = v[n] - 7 v[n] = 9 return x < 0 }", n => n < 7 ? 1 : 0),
+        // The elements of a constant have the range of what is written there, each lane and each member its own.
+        ("const t: [[i32x2; 5]; 2] = [for y in 0..2 { [for x in 0..5 { (x * 1000000, y - 1) }] }] fn f(n: u32 in 0..=9) -> i32 in 0..=1 { return -t[n / 5][n % 5].y }", n => 1 - n / 5),
+        // Two vectors are equal if every lane is, exact as a sum of them is, and differ if any lane does.
+        ("fn f(n: u32 in 0..=9) -> bool { let a: i32x2 = (n, 4) let b: i32x2 = (4, n) return a == b }", n => n == 4 ? 1 : 0),
+        ("fn f(n: u32 in 0..=9) -> bool { let a: i32x2 = (n, 2147483647) let b: i32x2 = (3, 2147483647) let differs = a + a != b + b return differs }", n => n != 3 ? 1 : 0),
+        ("fn f(n: u32 in 0..=9) -> bool { let v = i32x4(i32(n) - 5) return v == 0 or v != i32x4(v.x) or v == (2, 2, 2, 2) }", n => n is 5 or 7 ? 1 : 0),
+        // Limits that move together keep their order, in whole numbers and in a formula.
+        ("fn f(n: u32 in 0..=9) -> i32 { let mid = 12 - i32(n) return clamp(n * 3, mid - 4, mid + 4) }", n => Math.Clamp(n * 3, 8 - n, 16 - n)),
+        ("fn f(n: u32 in 0..=9) -> i64 { let mid: fixed64 = n * 1.5 return raw(clamp(fixed64(n) * 4, mid - 4, mid + 4)) }", n => Math.Min(n * 8, 3 * n + 8) * 32768),
         // Versions are chosen by the types of the arguments, and bare numbers join them.
         ("fn low(a: T, b: T) -> T where T in whole { return min(a, b) } fn f(n: u32 in 0..=9) -> u32 { return low(a = n, b = 5) }", n => Math.Min(n, 5)),
         ("fn low(a: T, b: T) -> T where T in whole { return min(a, b) } fn f(n: u32 in 0..=9) -> u8 { return low(a = n, b = 5u8) }", null),
@@ -151,7 +182,7 @@ static class ExtractionLaws {
             var made = Enumerable.Range(0, 20).Select(maker.Function).ToList();
             Judge([.. made.Select((f, i) => (System.Text.RegularExpressions.Regex.Replace(f.Text, @"^export fn f\d+\(", $"fn f{i}("), (Func<int, long[]>)(run => [.. f.Ends.Select(e => (long)Any(rng, e, run))])))], "", "width");
         }
-        Assert.True(parted <= whole * (1 + Dearer), $"seed {seed}: functions with a part moved into a `let` take {parted} instructions and stack accesses in total, and {whole} without");
+        Assert.True(parted <= whole + Math.Max(whole * Dearer, Few), $"seed {seed}: functions with a part moved into a `let` take {parted} instructions and stack accesses in total, and {whole} without");
         Assert.True(modules < 10 || splits > modules * 10 && same > modules, $"seed {seed}: {splits} splits and {same} matched; too few to verify");
         Console.WriteLine($"front/formulas: {splits} subexpressions moved into `let` ({same} matched, {refused} refused); {parted} instructions in total against {whole} without, at most {grown} more in one");
 
@@ -220,6 +251,9 @@ static class ExtractionLaws {
     /// it stands, before a branch that may not need it, and lives in a register until it is read, as a typed `let` does. Where registers run out it
     /// goes to the stack.</summary>
     const double Dearer = 0.02;
+
+    /// <summary>How many more a short run may take, in all: one function alone can take nine more, and a short run has some 500 in all.</summary>
+    const int Few = 20;
 
     /// <summary>Checks whether <paramref name="moved"/> is an arithmetic expression (<c>+ - *</c> and parentheses over names and numbers, no calls).</summary>
     static bool Ring(string moved) => System.Text.RegularExpressions.Regex.IsMatch(moved, @"^[\sA-Za-z0-9_()+\-*]+$")

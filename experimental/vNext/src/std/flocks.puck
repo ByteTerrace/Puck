@@ -740,11 +740,10 @@ fn swirl(k: u32 in 0..256) -> fixed64x3 {
 }
 
 /// Advances a flock by one step: rebuilds the spatial grid over `agents` with cell width `width`, queries up to
-/// `budget` candidates within `width` per agent (keeping up to `length(found)` nearest), runs `evaluate`, and writes
-/// updated positions and velocities to `moved` and `steered` using timestep `dt`. Each agent's slot must match its
-/// position in `agents`, `velocities`, and `cohesion`. `tick` advances each query's sample ordinal. Scratch buffers
-/// `placed`, `cells`, `keys`, `ids`, `room`, and `room_ids` must hold at least `length(agents)` elements, and
-/// `neighbors` at least `length(found)`. Returns `false` if any buffer is too short or grid construction fails.
+/// `budget` candidates within `width` per agent (keeping up to `kept` nearest), runs `evaluate`, and writes updated
+/// positions and velocities to `moved` and `steered` using timestep `dt`. Each agent's slot must match its position in
+/// `agents`, `velocities`, and `cohesion`. `tick` advances each query's sample ordinal. Returns `false` if there are
+/// more than `Neighborhoods.most` agents, any buffer is too short or grid construction fails.
 export fn step(
   agents: [Neighborhoods.Point],
   velocities: [fixed64x3],
@@ -758,26 +757,17 @@ export fn step(
   width: fixed64 in raw_step..=32768,
   budget: u32,
   dt: fixed64,
-  placed: &[Neighborhoods.Placed],
-  cells: &[Neighborhoods.Cell],
-  keys: &[u64],
-  ids: &[u32],
-  room: &[u64],
-  room_ids: &[u32],
-  found: &[Neighborhoods.Near],
-  neighbors: &[Neighbor],
+  kept: u32 in 1..=64,
 ) -> bool {
-  let count = Neighborhoods.rebuild(
-    points = agents,
-    width = width,
-    placed = placed,
-    cells = cells,
-    keys = keys,
-    ids = ids,
-    room = room,
-    room_ids = room_ids,
-  ) else { return false }
-  let image = placed[0..length(agents)] else { return false }
+  let n = length(agents)
+  if n > Neighborhoods.most { return false }
+  let placed = stack([Neighborhoods.Placed; n])
+  let cells = stack([Neighborhoods.Cell; n])
+  let found = stack([Neighborhoods.Near; kept])
+  let neighbors = stack([Neighbor; kept])
+  let count = Neighborhoods.rebuild(points = agents, width = width, placed = placed, cells = cells) else {
+    return false
+  }
   let occupied = cells[0..count]
   for i in 0..length(agents) {
     let fine = agent(
@@ -794,7 +784,7 @@ export fn step(
       width = width,
       budget = budget,
       dt = dt,
-      placed = image,
+      placed = placed,
       cells = occupied,
       found = found,
       neighbors = neighbors,
@@ -815,14 +805,6 @@ fn stress(count: u32 in 1..=256, steps: u32 in 0..=16, together: bool, grounded:
   let va = stack([fixed64x3; 256])
   let vb = stack([fixed64x3; 256])
   let cohesion = stack([fixed64 in 0..=1; 256])
-  let placed = stack([Neighborhoods.Placed; 256])
-  let cells = stack([Neighborhoods.Cell; 256])
-  let keys = stack([u64; 256])
-  let ids = stack([u32; 256])
-  let room = stack([u64; 256])
-  let room_ids = stack([u32; 256])
-  let found = stack([Neighborhoods.Near; 16])
-  let neighbors = stack([Neighbor; 16])
   for i in 0..count {
     let row = i / 16
     let at: fixed64x3 = if together then (0, 0, 0) else (i % 16, 0, row)
@@ -848,14 +830,7 @@ fn stress(count: u32 in 1..=256, steps: u32 in 0..=16, together: bool, grounded:
           width = 20,
           budget = 32,
           dt = dt,
-          placed = placed,
-          cells = cells,
-          keys = keys,
-          ids = ids,
-          room = room,
-          room_ids = room_ids,
-          found = found,
-          neighbors = neighbors,
+          kept = 16,
         )
         else step(
           agents = b[0..count],
@@ -870,14 +845,7 @@ fn stress(count: u32 in 1..=256, steps: u32 in 0..=16, together: bool, grounded:
           width = 20,
           budget = 32,
           dt = dt,
-          placed = placed,
-          cells = cells,
-          keys = keys,
-          ids = ids,
-          room = room,
-          room_ids = room_ids,
-          found = found,
-          neighbors = neighbors,
+          kept = 16,
         )
     if not fine { return 0 }
   }

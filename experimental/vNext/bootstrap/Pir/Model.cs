@@ -341,9 +341,15 @@ public sealed record AddressOf(Value Result, string Symbol) : Instr {
     public override IEnumerable<Value> Defines => [Result];
 }
 
-/// <summary>Allocates <see cref="Bytes"/> zero-initialized, 16-byte-aligned bytes in the function frame (sim, present or node).</summary>
-public sealed record Stack(Value Result, int Bytes) : Instr {
+/// <summary>
+/// Allocates <see cref="Bytes"/> 16-byte-aligned bytes in the function frame (sim, present or node). All are zeroed, or only the first
+/// <see cref="Used"/>, a <c>u64</c> proved to be at most <see cref="Bytes"/>; the rest must not be read.
+/// </summary>
+public sealed record Stack(Value Result, int Bytes, Value? Used = null) : Instr {
     public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => Used is null ? [] : [Used];
+    /// <summary>The steps of 16 bytes that are cleared on average, from the cases of a `usual` block. Only the estimate reads it.</summary>
+    public double? Usual { get; init; }
 }
 
 /// <summary>Computes <c>Address + Count * Stride</c> modulo <c>2^64</c>.</summary>

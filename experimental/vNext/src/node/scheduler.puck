@@ -2089,7 +2089,14 @@ fn write_report(host: Host, w: &World, plan: [u8; 32], outcome: [u8]) {
   // this result: after a failure, w.report names a missing object.
   let failed = host.store(bytes = address(text), length = length(text), digest = address(w.report))
   w.reports = wrap(w.reports + 1)
-  log_world(host = host, w = &w, text = outcome)
+  // The composer reads this line (bootstrap/Compiler/Products/Runs.cs) to compose the next edit for what runs.
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 1024])
+  Texts.put(w = &line, text = "plan ")
+  Texts.put_hex(w = &line, bytes = plan[0..4])
+  Texts.put(w = &line, text = " ")
+  Texts.put(w = &line, text = outcome)
+  log_world(host = host, w = &w, text = text_of(w = &line))
 }
 
 // Public entry points called by other node threads.

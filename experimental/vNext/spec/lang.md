@@ -207,14 +207,18 @@ facts survive. An empty range makes a path unreachable and proves everything the
 - For `n` never negative and a constant `k`, a comparison of `n % k` also
   bounds `n`: with `i in 0..256`, `i % 16 < 15` gives `i <= 254`.
 - What is learned of a `let` that cannot change is learned of the names it
-  was made from, if they cannot change either.
+  was made from, if they cannot change either, and of a number that it
+  copies until that number is written: after `let n = own.pending`, the
+  condition `n < 9` also bounds `own.pending`.
 
 **Writes.** Assignment cancels prior facts about a name. Repeated reads
 of a number in memory written the same way (`own.coins`, `v[i]`,
 `v[y * 16 + x]`) count
 as one name until a store to that place or through another reference or
 view, a call with a writable argument, or a change to `i`. Writing another
-member preserves the facts. Raw modules know nothing about repeated reads
+member preserves the facts, and so does writing an element that cannot be
+the same one: `own.tiles[i] = 1` leaves `own.coins` alone, and `w[i + 16] = x`
+leaves `w[i]`. Raw modules know nothing about repeated reads
 because other threads may write.
 
 **Loops.** In `for i in a..b`, `i` is at least the lower end of `a`
@@ -266,8 +270,8 @@ Ticks, migrations and passes reserve them.
   Every path must assign before reading. `let (s, c) = pair` evaluates once
   and binds lanes or members in order. Use `_` to skip one.
   Discard an unwanted result with `let _ = f()`.
-- An untyped `let` without `else` of `+`, `-`, `*` and unary `-` over names
-  and literals, all of one integer type T, whose value may leave T, stands
+- An untyped `let` without `else` of `+`, `-`, `*` and unary `-` over names,
+  their lanes, members and elements, and literals, all of one integer type T, whose value may leave T, stands
   for its expression. It works out the value once, where it is made, and each
   read gives what the expression gives written there: exact where exact
   width holds, wrapped to T where `wrap` is active, and otherwise required
@@ -365,8 +369,8 @@ numbers and over lanes alike. Any other operator needs operands that fit their
 types. Shaders have no exact width.
 
 A place that says its type is a result, an argument, a member, the target of an
-assignment, a typed `let` or `var`, or an end of a loop whose counter says its
-type. A single integer of any integer type goes in if it is proved to fit, so
+assignment, a typed `let`, `var` or `const`, an element of a constant, a lane
+of a typed vector, or an end of a loop whose counter says its type. A single integer of any integer type goes in if it is proved to fit, so
 only the result has to: with `heat: u8`, `heat = max(heat - 180, 0)` stands as
 written. What is not proved takes the `else` or is refused (`R001`), and never
 changes its value. A call's result has the type that it declares, and an
@@ -421,9 +425,10 @@ For vectors the same three built-ins read all the lanes.
 
 - `sum(v)` adds the lanes. Inside a fixed-point formula, `sum` stays exact,
   so `sum(a * b)` rounds once, as `a.x * b.x + a.y * b.y` does.
-- `all(a <= b)` holds if the comparison holds in every lane, `any(a <= b)`
-  if it holds in at least one. A single number stands for each lane, as in
-  `any(v != 0)`. A comparison of vectors is allowed only here.
+- `a == b` holds if every lane is equal, and `a != b` if any lane differs.
+  Two structs compare so by their members. A single number stands for each lane, as in `v != 0`. The other comparisons
+  can be meant in two ways and say which: `all(a <= b)` holds if the
+  comparison holds in every lane, `any(a <= b)` if it holds in at least one.
 
 A constant table takes the same lists: `[[u8; wide]; tall]` is a list of rows,
 `[u8; 4]` may be `"WASD"`, and `[for y in 0..3 { [for x in 0..5 { y * x }] }]`
@@ -633,12 +638,25 @@ tick {
 }
 ```
 
-The input is an optional value of the exported type, so that type is a number,
-vector, `bool`, enum or a struct of them without an array. It is `none` until the
+The input is an optional value of the exported type: a number, vector, `bool`,
+enum, a struct of them, or an array. It is `none` until the
 other world has run and its export has arrived. Then it holds that world's state
 after its last completed tick, never one of the same instant, and keeps it if the
 other world stops. A slower world gives the same value several times, and a faster
 one skips some.
+
+```puck
+input heights: [fixed64; 4]?                // port heights from boats.heights
+tick {
+  let boats = heights else { return }
+  for i in 0..4 { highest = max(highest, boats[i]) }
+}
+```
+
+An array is read where it lies, so `boats` is a read-only view of four elements. Both
+worlds declare the length, which bounds what crosses in a tick. The reading world keeps
+a second of its input, so a long array counts in its `cpu` [budget](budget.md). An array
+inside a struct cannot be exported. Make it a state field of its own.
 
 **Ask.** `export cast = Tide.cast` lets other worlds ask for a function that takes
 `&State` first and an `asker`. The world that exports it decides. It runs the function
@@ -689,6 +707,20 @@ holds a `Card?`, which is `none` if the table keeps the card:
 A world has one open question for each function. To try both sides in an
 [`example`](#documentation), take `let net = stack(Tide.cast)` and pass `net = &net`.
 See [what crosses between worlds](input.md#5-ports).
+
+**Hand over.** A module asks a second world of its own kind by naming its own function:
+`input beyond: enter`. In the [meadow](../worlds/meadow/meadow.puck) a sheep that walks
+off one strip goes on in the next.
+
+```puck
+if let taken = beyond.answer { if taken { flock[leaving] = none } }
+if at_the_edge and beyond.ask(sheep = sheep) { leaving = i }
+```
+
+Pass the thing as a parameter, let it stand still while `waits`, and drop it only when the
+answer says that it was taken. From the decision until the answer both worlds hold it, for a
+tick or two. After that exactly one does, also across saves, crashes and edits. What is still
+missing for this is listed [with the format](input.md#handing-a-thing-over).
 
 **Edits.** `puckc run` plays the worlds of its paths [together](../bootstrap/Compiler/README.md#playing-worlds)
 and takes edits while they run. Change an export and the worlds that use it in the same save. If one of them does
@@ -759,7 +791,11 @@ integers. A slice is read-only unless a writable view is requested,
 explicitly with `&v[..]` or by context. `&v[i]` refers to a struct element.
 Overlapping views observe writes in statement order.
 
-`stack([T; N])` gives a zeroed writable buffer up to 1 MiB. Use state
+`stack([T; N])` gives a zeroed writable buffer up to 1 MiB. Its length may be
+known only when the code runs, as in `stack([u64; length(items)])` after
+`if length(items) > 1024 { return false }`: the frame has room for the proved
+limit, and only the part in use is cleared. So a function makes its own
+scratch room and its caller need not know of it. Use state
 element types in simulation. `stack(Cursor)` gives a struct in place. Pass it on as `&cursor`.
 Raw `claim([T], p, n)` and its writable form check the byte count.
 The caller guarantees address, alignment, contents and lifetime.
@@ -791,7 +827,8 @@ Lanes of a vector still require proof, except inside `sum`.
   Stored optional values and calls returning them work likewise.
 - In a binding, assignment or return, `a else b` gives `b` where a check of
   `a` fails that a block would guard: `map[y][x - 1] else 0`,
-  `coins - price else 0`, `find(k = a) else find(k = b) else 0`. Each is
+  `coins - price else 0`, `find(k = a) else find(k = b) else 0`. In brackets
+  it stands wherever a value does, as in `half(v = (map[y][x] else 0))`. Each is
   worked out only if the one before it gave no value.
 
 ### Proofs and lifetimes
@@ -803,6 +840,8 @@ lanes before comparing them.
 
 - Comparisons constrain both branches. `let x = y + k` establishes
   equality. An upper bound of `min(y, z)` implies both bounds.
+- A bound against a difference bounds the sum: `taken <= 4 - bag` gives
+  `bag + taken <= 4`, also through `let space = 4 - bag` and `taken <= space`.
 - `a + b` is at least `a` plus the lower limit of `b`. For nonnegative
   `b`, the slice `v[a..a + b]` has length `b`.
 - For nonnegative `a` and `b`, `a / b`, `a % b`, `a >> n`, `a & b` and
@@ -814,6 +853,7 @@ lanes before comparing them.
   [iteration limit](#operators-and-loops) is separate.
 - `let s = v[0..n]` gives `length(s) <= n`. A slice retains a length
   bound for a constant start or two offsets from one name (`v[n - 8..n]`).
+- The limits of `clamp` may move together, as in `clamp(y, mid - 4, mid + 4)`.
 - `wrap` and `sat` establish no relations. A `for` counter retains its
   original bounds only inside the loop.
 

@@ -1,0 +1,98 @@
+/// A strip of meadow with a fence on one side and open grass on the other, where a second strip begins. A sheep that
+/// walks off the open side goes on in that strip, if there is room.
+module Meadow
+
+/// How many sheep a strip has room for.
+export const room: u32 = 8
+
+const width: fixed64 = 4       // distance from the fence to the open side
+
+export struct Sheep {
+  at: fixed64          /// distance from the fence
+  pace: fixed64        /// change of `at` in a tick
+  mark: u32            /// the number painted on its back
+}
+
+input born: u32 in 0..=room = 0      // how many sheep the strip begins with
+input beyond: enter
+
+state {
+  flock: [Sheep?; room] = none
+  leaving: u32 in 0..room = 0      // the sheep that the other strip is asked to take
+  gone: u32 = 0
+}
+
+/// Takes a sheep that walks in from the other strip. Returns whether there was room for it.
+export fn enter(own: &State, from: asker in 0..1, sheep: Sheep) -> bool {
+  for i in 0..room {
+    if own.flock[i] != none { continue }
+    own.flock[i] = sheep
+    return true
+  }
+  return false
+}
+
+example {
+  let own = stack(State)
+  enter(own = &own, from = 0, sheep = Sheep(at = 4, pace = -0.1, mark = 7))
+  own.flock[0] != none
+}
+
+begin {
+  for i in 0..born { flock[i] = Sheep(at = i * 0.5, pace = 0.02 + i * 0.01, mark = i + 1) }
+}
+
+tick {
+  if let taken = beyond.answer {
+    if taken {
+      flock[leaving] = none      // From now on it is the other strip's.
+      gone = wrap(gone + 1)
+    } else if let sheep = flock[leaving] {
+      flock[leaving] = Sheep(at = width, pace = -sheep.pace, mark = sheep.mark)
+    }
+  }
+  for i in 0..room {
+    let sheep = flock[i] else { continue }
+    if beyond.waits and leaving == i { continue }      // It stands at the edge until the answer comes.
+    let at = clamp(sheep.at + sheep.pace, 0, width)
+    let pace = if at == 0 then abs(sheep.pace) else sheep.pace
+    if at == width and pace > 0 {
+      // It enters the other strip at the same edge and walks towards that fence.
+      if beyond.ask(sheep = Sheep(at = width, pace = -pace, mark = sheep.mark)) { leaving = i }
+      continue
+    }
+    flock[i] = Sheep(at = at, pace = pace, mark = sheep.mark)
+  }
+}
+
+example {
+  let own = stack(State)
+  let beyond = stack(enter)
+  own.flock[3] = Sheep(at = 3.99, pace = 0.1, mark = 7)
+  tick(own = &own, beyond = &beyond)
+  beyond.waits
+  own.leaving == 3
+
+  // The strip beyond has taken it.
+  beyond.waits = false
+  beyond.answer = true
+  tick(own = &own, beyond = &beyond)
+  own.flock[3] == none
+  own.gone == 1
+}
+
+world west {
+  rate 60
+  port beyond from east.enter
+  Meadow(born = 6, beyond = beyond)
+  export enter = Meadow.enter
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+world east {
+  rate 60
+  port beyond from west.enter
+  Meadow(born = 0, beyond = beyond)
+  export enter = Meadow.enter
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

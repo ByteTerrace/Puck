@@ -9,9 +9,9 @@ random crawl
 /// A beetle follows its own rail and reverses at each end.
 export struct Patrol {
   /// The centre in metres at the start of this tick.
-  was: fixed64x2 in 0..=37
+  was: fixed64x2 in 0..=Greenhouse.width
   /// The centre in metres at the end of this tick.
-  pos: fixed64x2 in 0..=37
+  pos: fixed64x2 in 0..=Greenhouse.width
   /// Whether the beetle moves south.
   south: bool
   /// The remainder after dividing metres per second across ticks.
@@ -50,7 +50,7 @@ tick {
 }
 
 /// Returns whether a beetle crosses the keeper's path this tick.
-export fn crossed(own: &State, at: fixed64x2 in 0..=37, to: fixed64x2 in 0..=37) -> bool {
+export fn crossed(own: &State, at: fixed64x2 in 0..=Greenhouse.width, to: fixed64x2 in 0..=Greenhouse.width) -> bool {
   for i in 0..6 {
     let b = own.bugs[i]
     if abs(at.x - b.pos.x) > 1 or abs(at.y - b.pos.y) > 1 { continue }
