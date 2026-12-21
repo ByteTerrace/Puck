@@ -158,6 +158,10 @@ public static class Prices {
 
     static double Nanoseconds(ulong picoseconds) => picoseconds == ulong.MaxValue ? double.PositiveInfinity : picoseconds / 1e3;
 
+    /// <summary>The usual and longest times of <paramref name="function"/> in <paramref name="code"/>, as the board writes them.</summary>
+    public static (string Usual, string Longest) Priced(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.MachineCode code, string function) =>
+        Of(modules, module, code, function) is var p ? ($"{p.Usual}", $"{p.Longest}") : default;
+
     static Price Of(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.MachineCode code, string function) {
         (double Time, bool IsUnknown, bool IsTurned) Run(bool longest, ulong? elements, double? turns = null) {
             var costs = new Dictionary<string, Cost>(StringComparer.Ordinal);
