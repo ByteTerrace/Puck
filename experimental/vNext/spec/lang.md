@@ -96,7 +96,9 @@ form arrays, including `[x]` for one element.
 - A suffix (`0.1fixed64`) preserves the exact literal. A conversion
   (`fixed64(0.1)`) rounds. Otherwise the other operand or destination
   supplies the type through `+ - *`, `min`, `max`, `clamp`, `if` branches
-  and vector lanes. Without context, integers default to `i32`.
+  and vector lanes. Compared with a stored fixed-point value, a constant is
+  [the number that storing it gives](arithmetic.md#fixed-formulas), and
+  compared with a formula it is exact. Without context, integers default to `i32`.
   Decimals and vectors require a type, but shader code takes a decimal
   as `float32`.
 - Evaluate bare integer expressions before checking that the result
