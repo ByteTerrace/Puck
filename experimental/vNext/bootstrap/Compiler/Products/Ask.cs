@@ -167,6 +167,11 @@ public sealed partial class ReferencePages {
         // List exported standard-library symbols before node, launcher, and world declarations.
         static bool IsStandard(Named n) => n.Page.Syntax.Tree.Source.Standard && (n.Path.Length != 2 || n.Item.Exported);
         var found = all.Where(n => n.Ends(path)).OrderBy(n => !IsStandard(n)).ToList();
+        if (path.Length == 1 && asked == asked.ToLowerInvariant()) {
+            foreach (var module in made.pages.Values.Select(p => p.Name).Distinct().Where(m => m != asked && m.Equals(asked, StringComparison.OrdinalIgnoreCase))) {
+                say($"`{module}` is a module. Run `puckc ask {module}` to list its exports.");
+            }
+        }
         var told = path.Length == 1 ? Described(path[0]) : [];
         if (path.Length == 1 && !found.Any(IsStandard)) {
             var word = new System.Text.RegularExpressions.Regex($@"\b{System.Text.RegularExpressions.Regex.Escape(path[0])}s?\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -183,11 +188,17 @@ public sealed partial class ReferencePages {
             var n = forms.First();
             var head = n.Item.Child(SyntaxKind.Block) is { } body ? n.Item.Tree.Source.Slice(new Span(n.Item.Span.Start, body.Span.Start)) : n.Path.Length == 1 ? $"module {n.Text}" : n.Item.Text;
             say($"{Where(n.Page, n.Item.Span.Start)}  {n.Text}");
-            if (found.Count > 12) continue;
+            if (found.Count > 12 && n.Path.Length != 1) continue;
             // References are grouped by name across shader overloads.
             foreach (var form in forms.Skip(1)) say($"  {Where(form.Page, form.Item.Span.Start)}  shader overload: {Words.Said(form.Item)}");
             say($"  {head.TrimEnd().ReplaceLineEndings("\n  ")}");
             if (Words.Said(n.Item) is { Length: > 0 } words) say($"  {words.ReplaceLineEndings("\n  ")}");
+            if (n.Path.Length == 1) {
+                foreach (var item in Words.Seen(n.Item)) {
+                    say($"  {Signature(n.Page, item).ReplaceLineEndings("\n  ")}");
+                    if (First(Words.Said(item)) is { Length: > 0 } summary) say($"    {summary}");
+                }
+            }
             var name = n.Path.Length > 1 ? n.Path[1] : null;
             if (n.Path.Length == 2 && n.Item.Child(SyntaxKind.Where) is not null && n.Page.Symbol is { } several) {
                 var versions = made.Versions(name!, several).Where(v => v.Called).ToList();

@@ -28,6 +28,7 @@ public static class Program {
                                                   and exits with 1 if any need changes. It writes nothing.
         puckc ask <name> [<path>... [--and <path>...]...]
                                                   Look up a name such as Bytes.copy or copy, its docs, calls and uses.
+                                                  Use a module name such as Chance to list its exports in source order.
         puckc ask <Module.function> --code [--upper]
                                                   Print a standard function's machine code as compiled for the baseline target
                                                   (Zen 2), each instruction with its Steam Deck latency and uops under its source
