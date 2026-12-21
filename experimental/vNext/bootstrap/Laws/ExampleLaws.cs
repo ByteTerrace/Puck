@@ -174,6 +174,13 @@ public static class ExampleLaws {
         var told = new List<string>();
         Planting.Say([up], up, null, false, told.Add);
         Assert.True(told.Any(t => t.Contains("`up(of = [0])` leaves `of[0]` = `1`, and with the mistake `2`", StringComparison.Ordinal)), $"mistakes in what is written are told as\n{string.Join('\n', told)}");
+        // A constant, the function that only the constant asks, and one that nothing asks.
+        var cap = new Source("T.puck", "module T\nfn half(n: u32) -> u32 { return n / 2 }\nconst most: u32 = half(n = 9)\nexport fn cap(n: u32) -> u32 { return min(n, most) }\nevery(n: u32) { cap(n = n) <= n }\nexport fn alone(n: u32) -> u32 { return n / 3 }\n");
+        told.Clear();
+        Planting.Say([cap], cap, null, false, told.Add);
+        foreach (var says in new[] { "nobody notices `10` for `9` in `most`", "nobody notices `3` for `2` in `half`", "reaches `alone`" }) {
+            Assert.True(told.Any(t => t.Contains(says, StringComparison.Ordinal)), $"mistakes in a constant are told as\n{string.Join('\n', told)}\nand not with `{says}`");
+        }
         // The comparison turned gives the greater number, which no block notices. `<=` for `<` gives the same answers, and is not told.
         var least = new Source("T.puck", "module T\nfn least(a: u32 in 0..=9, b: u32 in 0..=9) -> u32 { return if a < b then a else b }\nevery(a: u32 in 0..=9, b: u32 in 0..=9) { least(a = a, b = b) <= 9 }\n");
         told.Clear();

@@ -28,6 +28,8 @@ sealed unsafe class MachineTrials {
     /// <summary>The stack of each thread that runs blocks: they may hold buffers of 1 MiB each.</summary>
     const int Stack = 256 << 20;
     const int Page = 4096;
+    /// <summary>The bytes of a module's cell, and their alignment.</summary>
+    const int Cell = 64;
 
     /// <summary>One block: its function in the code, the types that function takes before the address of its report, their numbers, how many inputs there are where that is a number and whether all are tried, and the drawn cases.</summary>
     public sealed record Block(string Name, IReadOnlyList<Ty> Takes, IReadOnlyList<Edges.Part> Parts, BigInteger? All, bool Whole, int Drawn, Func<int, BigInteger[][]> Input);
@@ -204,7 +206,7 @@ sealed unsafe class MachineTrials {
             // A build folds calls of constants (WorkedOut), and so does this. An example is nothing but such calls, so its own body stays.
             var own = blocks.Select(b => b.Of.Name).Where(n => n.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal)).ToHashSet(StringComparer.Ordinal);
             var written = module.Functions.Where(f => own.Contains(f.Name)).ToDictionary(f => f.Name, StringComparer.Ordinal);
-            var folded = WorkedOut.In(module);
+            var folded = WorkedOut.In(Plain(module));
             folded = folded with { Functions = folded.Functions.Select(f => written.GetValueOrDefault(f.Name) ?? f).Concat(blocks.Zip(frames, (b, f) => f.Enters(Entry(b.Of), b.Of.Name, platform))).ToArray() };
             if (Plants.Has(Plants.OtherCode)) {
                 folded = folded with { Functions = folded.Functions.Select(f => f.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal) ? f : f with { Body = f.Body with { Body = f.Body.Body.Select(i => i is Binary { Op: Arith.Add } b ? b with { Op = Arith.Sub } : i).ToArray() } }).ToArray() };
@@ -212,12 +214,17 @@ sealed unsafe class MachineTrials {
             string[] entries = [.. blocks.Select(b => Entry(b.Of))];
             var code = Linker.Compile(Inliner.Run(folded, entries), entries.Select(e => Thunks.Inbound(e).Name), true);
             Executable = (code.Text.Length + Page - 1) / Page * Page;
-            Bytes = new byte[Executable + code.Tables.Length];
+            var cells = Executable + (code.Tables.Length + Cell - 1) / Cell * Cell;
+            Bytes = new byte[cells + Cell * code.Cells.Count];
             code.Text.CopyTo(Bytes, 0);
             code.Tables.CopyTo(Bytes, Executable);
             foreach (var x in code.Fixups) {
-                if (x.Target.Kind != SymbolKind.Table) throw new InvalidOperationException($"a trial cannot reach `{x.Target.Name}`");
-                BitConverter.GetBytes(Executable + code.TableOffsets[x.Target.Name] + x.Past - x.Next).CopyTo(Bytes, x.At);
+                var target = x.Target.Kind switch {
+                    SymbolKind.Table => Executable + code.TableOffsets[x.Target.Name],
+                    SymbolKind.Cell => cells + Cell * code.Cells.ToList().IndexOf(x.Target.Name),
+                    _ => throw new InvalidOperationException($"a trial cannot reach `{x.Target.Name}`"),
+                };
+                BitConverter.GetBytes(target + x.Past - x.Next).CopyTo(Bytes, x.At);
             }
             foreach (var ((b, number), frame) in blocks.Zip(frames)) {
                 using var made = new MemoryStream();
@@ -244,6 +251,17 @@ sealed unsafe class MachineTrials {
                 Blocks.Add((number, made.ToArray()));
             }
         }
+
+        /// <summary>The code as it runs on a processor without optional instructions, which is how the interpreter runs it: so every machine takes the same way.</summary>
+        static Module Plain(Module m) {
+            static Region Over(Region r) => r with { Body = r.Body.Select(i => i switch {
+                CpuId c => new Const(c.Result, new UInt128[c.Result.Type.Lanes]),
+                Xcr0 x => new Const(x.Result, new UInt128[1]),
+                _ => i.Regions.Any() ? Rewrite.Map(i, v => v, v => v, Over) : i,
+            }).ToArray() };
+            return m with { Functions = m.Functions.Select(f => Rewrite.All(f.Body).Any(i => i is CpuId or Xcr0) ? f with { Body = Over(f.Body) } : f).ToArray() };
+        }
+
         static byte[] Sixteen(BigInteger v) => BitConverter.GetBytes((UInt128)(v & UInt128.MaxValue));
     }
 

@@ -43,8 +43,8 @@ static partial class Planting {
 
     // ---- where mistakes go, and which
 
-    /// <summary>The places in a function's body, each with the mistakes to try there in order. Types, loop limits and strings are left as they are.</summary>
-    static IEnumerable<Mistake[]> Places(Syntax function) => function.Child(SyntaxKind.Block) is { } body ? In(body) : [];
+    /// <summary>The places in a function's body or a constant's value, each with the mistakes to try there in order. Types, loop limits and strings are left as they are.</summary>
+    static IEnumerable<Mistake[]> Places(Syntax of) => of.Kind == SyntaxKind.Constant ? In(of.Nodes[^1]) : of.Child(SyntaxKind.Block) is { } body ? In(body) : [];
 
     static IEnumerable<Mistake[]> In(Syntax n) {
         switch (n.Kind) {
@@ -125,11 +125,23 @@ static partial class Planting {
         public ModuleSymbol Examples { get; }
         public Module Pir { get; }
         public Dictionary<string, Digest> Bodies { get; }
+        /// <summary>The names of the functions that are there for the blocks alone: private ones without a block of their own, which only blocks reach.</summary>
+        public HashSet<string> Helpers { get; }
 
         public Made(Compiled all, string name) {
             (All, Examples) = (all, all.Modules[name].Examples!);
             Pir = Lowering.Lower(Examples);
             Bodies = Compiler.Bodies.Of(Pir, e => all.Modules.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null);
+            var own = Blocks.Select(b => Written(b.Name)).ToHashSet(StringComparer.Ordinal);
+            var asked = Examples.Functions.Except(Blocks).Where(f => f.Syntax.Exported || own.Contains(Written(f.Name))).Select(f => f.Name).ToArray();
+            HashSet<string> Reached(IEnumerable<string> roots) => [.. Linked([.. roots]).Functions.Select(f => f.Name)];
+            Helpers = [.. Reached(Blocks.Select(b => b.Name)).Except(Reached(asked)).Intersect(Examples.Functions.Except(Blocks).Select(f => f.Name)).Select(Written)];
+        }
+
+        /// <summary>Whether <paramref name="with"/> has other code than this in a function that is not there for the blocks alone.</summary>
+        public bool Differs(Made with) {
+            var blocks = with.Blocks.Select(b => b.Name).ToHashSet(StringComparer.Ordinal);
+            return with.Bodies.Any(b => !blocks.Contains(b.Key) && !Helpers.Contains(Written(b.Key)) && Bodies.GetValueOrDefault(b.Key) != b.Value);
         }
 
         public IEnumerable<FunctionSymbol> Blocks => Examples.Functions.Where(f => f.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) || f.Name.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal));
@@ -231,9 +243,9 @@ static partial class Planting {
         if (start.Modules.Values.FirstOrDefault(m => m.Source! == at) is not { Examples: not null } product) return null;
         var home = new Made(start, product.Name);
         // By declaration and not by name: the float32 overload of a function has its name, and only shaders call it.
-        var reached = home.Blocks.SelectMany(b => home.Linked(b.Name).Functions.Select(f => f.Name)).ToHashSet(StringComparer.Ordinal);
-        var written = home.Examples.Functions.Where(f => reached.Contains(f.Name)).Select(f => f.Syntax.Span).ToHashSet();
-        var functions = product.Symbol!.Syntax.All(SyntaxKind.Function).Where(f => f.Declared is { } name && written.Contains(f.Span) && (only is null || f.TextOf(name) == only)).ToList();
+        var shaders = product.Symbol!.Functions.Where(f => f.Name.EndsWith(FunctionSymbol.Float, StringComparison.Ordinal)).Select(f => f.Syntax.Span).ToHashSet();
+        var functions = product.Symbol.Syntax.All(SyntaxKind.Function).Concat(product.Symbol.Syntax.All(SyntaxKind.Constant))
+            .Where(f => f.Declared is { } name && !shaders.Contains(f.Span) && !home.Helpers.Contains(f.TextOf(name)) && (only is null || f.TextOf(name) == only)).ToList();
         var cases = functions.SelectMany(f => Places(f).SelectMany((p, n) => p.Select(m => new Case(f, m, n)))).ToList();
 
         // Every worker keeps a session, which checks again only what a mistake changes, and takes a new one before what that keeps of all of them fills the heap.
@@ -267,9 +279,12 @@ static partial class Planting {
             var (line, column) = at.Position(c.Mistake.At.Start);
             log($"{at.Path}:{line}:{column}: {c.Mistake.Said} in `{c.Name}` {(c.How == End.Passed ? $"shows only for inputs that each `every` passes over, such as {c.Shown}" : c.Hidden ? "is not noticed, and no input can be drawn to show it" : "shows no difference on any input tried")}");
         }
+        var unreached = cases.Where(c => c.How != End.Refused).GroupBy(c => c.Function.Id).Where(g => g.All(c => c.How == End.Unreached)).Select(g => $"`{g.First().Name}`").ToList();
+        if (unreached.Count > 0) log($"no `every` and no `example` reaches {string.Join(", ", unreached)}");
         int Count(End how) => cases.Count(c => c.How == how);
+        string In(SyntaxKind kind, string name) => functions.Count(f => f.Kind == kind) is var n && kind == SyntaxKind.Constant && n == 0 ? "" : $"{(kind == SyntaxKind.Constant ? " and " : "")}{n} {name}{(n == 1 ? "" : "s")}";
         string Some(int n, string one, string many) => n == 0 ? "" : $", {n} {(n == 1 ? one : many)}";
-        log($"planted {cases.Count} {(cases.Count == 1 ? "mistake" : "mistakes")} in {functions.Count} {(functions.Count == 1 ? "function" : "functions")} of {product.Name}: {Count(End.Noticed)} noticed, {Count(End.Unnoticed)} not"
+        log($"planted {cases.Count} {(cases.Count == 1 ? "mistake" : "mistakes")} in {In(SyntaxKind.Function, "function")}{In(SyntaxKind.Constant, "constant")} of {product.Name}: {Count(End.Noticed)} noticed, {Count(End.Unnoticed)} not"
             + Some(Count(End.Refused), "refused by the checker", "refused by the checker") + Some(Count(End.Same), "leaves the code as it was", "leave the code as it was")
             + Some(Count(End.Passed), "shows only for inputs that each `every` passes over", "show only for inputs that each `every` passes over")
             + Some(cases.Count(c => c.How == End.Undecided && !c.Hidden), "shows no difference on any input tried", "show no difference on any input tried")
@@ -301,7 +316,7 @@ static partial class Planting {
             return;
         }
         var with = new Made(made, name);
-        if (!with.Bodies.Any(b => Written(b.Key) == c.Name && home.Bodies.GetValueOrDefault(b.Key) != b.Value)) {
+        if (!home.Differs(with)) {
             c.How = End.Same;
             return;
         }
@@ -407,7 +422,10 @@ static partial class Planting {
 
         /// <summary>Whether inputs for a function can be drawn and its answers compared.</summary>
         public static bool Runs(FunctionSymbol f) => f.Parameters.Count > 0 && f.Parameters.All(p => Edges.Draws(p.Type))
-            && (f.Result == Ty.None ? f.Parameters.Any(p => Writes(p.Type)) : f.Result is not (Ty.Ref or Ty.View) && Edges.Draws(f.Result));
+            && (f.Result == Ty.None ? f.Parameters.Any(p => Writes(p.Type)) : f.Result is not Ty.Ref && Edges.Draws(Held(f.Result)));
+
+        /// <summary>The view that an optional one holds, whose registers say by the length that it is not there; else the type itself.</summary>
+        static Ty Held(Ty t) => t is Ty.Maybe { Of: Ty.View v } ? v : t;
 
         public Pair(FunctionSymbol f, Made home, Made with) {
             this.f = f;
@@ -415,7 +433,7 @@ static partial class Planting {
             writes = [.. Enumerable.Range(0, takes.Count).Where(i => Writes(takes[i]))];
             items = [.. Enumerable.Range(0, takes.Count + 1).Select(i => new Arguments(takes.Take(i)).Items.Count)];
             List<Ty> twice = [.. takes, .. writes.Select(i => takes[i])];
-            (all, gives) = (new(twice), new(f.Result == Ty.None ? [] : [f.Result]));
+            (all, gives) = (new(twice), new(f.Result == Ty.None ? [] : [Held(f.Result)]));
             both = Linker.Merge([home.Linked(f.Name), with.Linked(f.Name) with { Name = Beside }]);
             runner = new Trials.Runner(both, f.Name, takes);
             // What is written stays so from one input to the next, and then only inputs that are laid out anew will do.
@@ -459,7 +477,9 @@ static partial class Planting {
         Answer Of(bool mistaken, BigInteger[][] input) {
             try {
                 var given = runner.Call(mistaken ? $"{Beside}.{f.Name}" : f.Name, input, false);
-                return new(false, gives.Read(given, runner.Peek)!, writes.Count == 0 ? [] : runner.Left());
+                // Of a view that is longer than those drawn, where it lies and its length.
+                if (f.Result is Ty.Maybe { Of: Ty.View } && given[1][0] == ulong.MaxValue) given = [];
+                return new(false, given.Length == 0 ? [] : gives.Read(given, runner.Peek) ?? given, writes.Count == 0 ? [] : runner.Left());
             } catch (Exception e) when (e is Refusal or InvalidOperationException or ArithmeticException or ArgumentException or IndexOutOfRangeException) {
                 return new(true, [], []);
             }
@@ -481,11 +501,11 @@ static partial class Planting {
             const int Long = 200;
             var version = f.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal) ? $" as `{f.Name[(f.Name.IndexOf(FunctionSymbol.Made, StringComparison.Ordinal) + 1)..]}`" : "";
             var (one, two, asked) = (Of(false, input), Of(true, input), Asked(input) + version);
-            string Whole(Answer a) => a.Stops ? "nothing: it stops" : f.Result == Ty.None ? "done" : Edges.Said([new Variable("it", f.Result, VariableKind.Local, default)], a.Gives)["it = ".Length..];
+            string Whole(Answer a) => a.Stops ? "nothing: it stops" : f.Result == Ty.None ? "done" : a.Gives.Length == 0 ? "none" : Edges.Said([new Variable("it", Held(f.Result), VariableKind.Local, default)], a.Gives)["it = ".Length..];
             string Both(string first, string second) => $"`{first}`, and with the mistake `{second}`";
             if (one.Stops || two.Stops || !Same(one.Gives, two.Gives)) {
                 var (first, second) = (Whole(one), Whole(two));
-                return one.Stops || two.Stops || Math.Max(first.Length, second.Length) <= Long ? $"{asked} is {Both(first, second)}" : $"{asked} gives {Part("", f.Result, one.Gives, two.Gives)}";
+                return one.Stops || two.Stops || Math.Max(first.Length, second.Length) <= Long ? $"{asked} is {Both(first, second)}" : $"{asked} gives {Part("", Held(f.Result), one.Gives, two.Gives)}";
             }
             var p = writes.First(i => !Same(one.Left[items[i]..items[i + 1]], two.Left[items[i]..items[i + 1]]));
             return $"{asked} leaves {Part(f.Parameters[p].Name, takes[p], one.Left[items[p]..items[p + 1]], two.Left[items[p]..items[p + 1]])}";
@@ -527,11 +547,12 @@ static partial class Planting {
                 return results;
             }
             var (one, two) = (Called(f.Name, args[..own]), Called($"{Beside}.{f.Name}", beside));
+            Value Number(Value at) => Add(New(PType.Of(Kind.U64)), v => new Conversion(v, ConvertOp.Convert, at));
             Value Bits(Arith op, Value a, Value b) => Add(New(a.Type), v => new Binary(v, op, Mode.Proved, a, b));
-            Value Same(Value a, Value b) => !a.Type.IsVector ? Add(New(PType.Bool), v => new Compare(v, Cmp.Eq, a, b))
+            Value Same(Value a, Value b) => a.Type.Kind == Kind.Ptr ? Same(Number(a), Number(b)) : !a.Type.IsVector ? Add(New(PType.Bool), v => new Compare(v, Cmp.Eq, a, b))
                 : Enumerable.Range(0, a.Type.Lanes).Select(i => Same(Add(New(a.Type.Element), v => new Extract(v, a, i)), Add(New(b.Type.Element), v => new Extract(v, b, i)))).Aggregate((x, y) => Bits(Arith.And, x, y));
             var each = one.Zip(two, Same).ToList();
-            if (f.Result is Ty.Maybe) {
+            if (f.Result is Ty.Maybe { Of: not Ty.View }) {
                 // Alike where both are none.
                 var none = Add(New(PType.Bool), v => new Pir.Unary(v, UnaryOp.Not, one[^1]));
                 each = [each[^1], Bits(Arith.Or, none, each.SkipLast(1).Aggregate((x, y) => Bits(Arith.And, x, y)))];
