@@ -715,7 +715,8 @@ usual(axis: fixed64x3 in -1..=1, turns: unit64 in -1..=1) {
   `typical` or `profile` before a block suggests `usual`.
 - Each block is timed alone. A function with more than one block must name each.
 - A block is a claim about real calls: the law `usual/records` checks it against
-  the worlds’ [recorded calls](budget.md#2-the-plans-budget-section).
+  the worlds’ [recorded calls](budget.md#2-the-plans-budget-section). A block whose comment begins
+  `Gallery model, not recorded` names the gallery code it rests on instead, and is held by reading.
 
 ## Diagnostics
 
