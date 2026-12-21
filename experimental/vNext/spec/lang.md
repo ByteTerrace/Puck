@@ -712,7 +712,7 @@ random sea
 random land timeless
 random spray from foam
 state { die: u32 = 1 }
-tick Chance.below(e.below(draw = next_random(sea), n = 6) + 1 }
+tick { die = Chance.below(draw = next_random(sea), n = 6) + 1 }
 ```
 
 - `next_random(sea)` returns a uniform `u32`. Each run of `begin` or `tick` counts
@@ -722,19 +722,19 @@ tick Chance.below(e.below(draw = next_random(sea), n = 6) + 1 }
 - `random_at(sea, j)` returns the word at index `j`, proved in `0..=4294967295`.
   Give a draw that belongs to something its own index: `random_at(sea, i)` for
   fish `i` stays the same whether or not fish 2 drew.
-- A `timeless` source leaves out the tick and the block. It takes `draw`
+- A `timeless` source leaves out the tick and the block. It takes `random_at`
   alone, with `j` proved in any `u64`, and `random_at(land, cell)` gives the same
   word in every tick, in `begin` and in `tick`. Use it for content and for
   the nth event.
-- A module draws from each source either by `next` or by `draw` (`T042`).
+- A module draws from each source either by `next_random` or by `random_at` (`T042`).
 - Draws stand only in `begin`, `tick` and [scripts](#scripts) (`E005`), each of which counts its own. Functions take drawn
-  words as argumenChance.belowce.below` does. `migrate` draws nothing.
+  words as arguments, as `Chance.below` does. `migrate` draws nothing.
 - Rename a source with `from`, oldest name first. Its draws use the oldest
   name, so a rename keeps every word. Adding, removing or reordering one
   source’s draws changes no other source’s words.
 
-The compiler refuses two `draw`s of one source in one block that can take
-the same index, and a `draw` whose index repeats in a loop (`R019`). It
+The compiler refuses two `random_at`s of one source in one block that can take
+the same index, and a `random_at` whose index repeats in a loop (`R019`). It
 reads an index, through `let` names, as a whole constant plus whole multiples
 of `for` counters, each over its range, and ignores conditions. `random_at(sea, 4 * i)` beside
 `random_at(sea, 4 * i + 1)` is accepted. `random_at(sea, i)` beside `random_at(sea, i + 1)`
@@ -783,7 +783,7 @@ Worlds admit none.
 - Follow the [feature checks](pir.md#36-steps-not-every-processor-has)
   for `cpuid`, `xcr0` and the SHA steps, and the
   [HostTable check](abi.md#5-the-hosttable-v1) before host calls.
-  Gamepads.Gamepadds.Stick)` gives the seat layout hash as `[u8; 32]`.
+  `layout(Gamepads.Gamepad)` gives the seat layout hash as `[u8; 32]`.
 
 ### Foreign calls
 
@@ -996,7 +996,7 @@ tick { if not cars[0].ride.running { cars[0].ride(to = 3) } }
 ```
 
 Start it, stop it and ask it on the struct that is meant: `cars[i].ride.ticks_left`, or `car.ride(to = 1)` in a function with `car: &Car`. They
-go on in the order of the array. Each draws words of its own with `next`. The script is part of its struct: writing a new
+go on in the order of the array. Each draws words of its own with `next_random`. The script is part of its struct: writing a new
 value, as in `cars[i] = Car()`, stops it, and a copy goes on where the first one stood. The struct lies in arrays and populations of its own
 module, not in an optional value or an enum, and cannot be passed to another world.
 
@@ -1018,7 +1018,7 @@ tick { if flock.count == 0 { if let first = flock.add(Sheep()) { flock[first].gr
 ```
 
 - `flock[id].graze(bites = 3)` needs no `else`. Nobody has a script that runs: to start or stop the one of a member that is gone does nothing,
-  its `running` is `false` and its `left` 0. So `wait until not flock[boss].fight.running` also ends when the boss is gone.
+  its `running` is `false` and its `ticks_left` 0. So `wait until not flock[boss].fight.running` also ends when the boss is gone.
 - With the member goes its script. A script that removes its own member runs on to its next `wait` or its end, without the member
   (`E014`), and no further.
 - They go on in the order of places: those that were due when the first of them went on, and still are when their turn comes. What
