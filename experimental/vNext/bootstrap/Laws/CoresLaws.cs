@@ -409,6 +409,7 @@ public static unsafe class CoresLaws {
         var stub = Stub();
         if (Wrong(stub, 1, 400) is { } wrong) throw new LawFailure(wrong);
         Assert.True(Ended(stub), "a loop on several cores returned before all of its ranges had ended");
+        Assert.True(Least(stub), "a loop on several cores ended with a step that is not the first one to leave it");
         Named(stub);
         Assert.True(Least(stub), "a loop took a later step that left it and not the first");
         Stopped(stub);
@@ -462,6 +463,56 @@ public static unsafe class CoresLaws {
             var wrote = new Span<uint>((void*)to, 200);
             if (wrote.Contains(0u)) return false;
             if (wrote.ContainsAnyExcept(1u)) helped++;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Whether a loop that every step leaves ends with step 0, in twenty runs in which a later step left before it. Step 0 waits until another place has written that it leaves at a later
+    /// one, and then goes on for long enough that this is known, so nothing hangs on which of them happens to be faster.
+    /// </summary>
+    static bool Least(Func<Native> stub) {
+        var steps = Native.Load("""
+            module least
+            fn @steps(%to: ptr, %from: u32, %end: u32, %place: u32) -> (u32) effect sim {
+              %zero = const u32 0
+              %one = const u32 1
+              %first = eq %from, %zero
+              if %first {
+                %many = const u32 1000000
+                %rest = loop bound 1000000 ends carry(%n: u32 = %many) -> (u32) {
+                  %later = load u32, %to + 0
+                  %none = eq %later, %zero
+                  %m = sub.wrap %n, %one
+                  %some = ne %m, %zero
+                  %on = and %none, %some
+                  next %m while %on
+                }
+                %few = const u32 50000
+                %spent, %taken = loop bound 50000 ends carry(%k: u32 = %few, %x: u32 = %one) -> (u32, u32) {
+                  %y = mul.wrap %x, %many
+                  %z = xor %y, %k
+                  %j = sub.wrap %k, %one
+                  %goes = ne %j, %zero
+                  next %j, %z while %goes
+                }
+                store %taken, %to + 64
+                yield
+              } else {
+                store %one, %to + 0
+                yield
+              }
+              return %from
+            }
+            """, ["steps"]);
+        kept.Add(steps);
+        var team = Team(stub, 4);
+        var to = Marshal.AllocHGlobal(128);
+        for (var (run, helped) = (0, 0); helped < 20; run++) {
+            Assert.True(run < 2000, "no helper took part in 2000 loops");
+            new Span<byte>((void*)to, 128).Clear();
+            if (Enter.Puck(Entry(team), to, 0, 200, 1, steps.Body("steps")) != 0) return false;
+            if (*(uint*)to != 0) helped++;
         }
         return true;
     }
