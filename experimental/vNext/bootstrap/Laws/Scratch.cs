@@ -1,19 +1,18 @@
 namespace Puck.Laws;
 
-// Point TMP, TEMP and TMPDIR at this run's ignored out/laws directory for libraries and child processes.
-// Cleanup on process exit is best effort. A later run retries stale directories.
+// Points TMP, TEMP, and TMPDIR at this run's ignored `out/laws` directory for libraries and child processes.
+// Cleanup on process exit is best-effort; later runs retry stale directories.
 public static class Scratch {
     static int next;
     public static string Runs { get; } = Path.Combine(Paths.Root, "out", "laws");
-    // Short name (OS letter + hex PID) to keep derived store paths brief.
+    // Short name (OS prefix character + hex PID) to keep derived store paths brief.
     public static string Run { get; } = Begin();
-    // Create a numbered subdirectory under this run's directory.
     public static string Fresh(string name) => Directory.CreateDirectory(Path.Combine(Run, $"{Interlocked.Increment(ref next):x}", name)).FullName;
 
     static string Begin() {
         var system = OperatingSystem.IsWindows() ? 'w' : 'l';
         Directory.CreateDirectory(Runs);
-        // Sweep stale directories from dead processes of the same OS prefix; shared checkouts may contain the other OS's runs.
+        // Sweep stale directories with the same OS prefix; shared checkouts may hold runs from the other OS.
         foreach (var old in Directory.GetDirectories(Runs, $"{system}*")) {
             if (int.TryParse(Path.GetFileName(old)[1..], System.Globalization.NumberStyles.HexNumber, null, out var id) && (id == Environment.ProcessId || !Alive(id))) {
                 Remove(old, 1);

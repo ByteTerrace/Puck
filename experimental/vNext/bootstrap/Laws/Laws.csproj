@@ -8,7 +8,7 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <!-- One managed heap for up to twelve laws at once, 128 MB each: 12 * 128 * 1,048,576. The largest alone need between 120 and 200 (12-21). -->
+        <!-- Managed heap limit for up to 12 concurrent tests at 128 MiB each (12 * 128 * 1,048,576 bytes). The largest tests alone need 120-200 MiB. -->
         <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="1610612736" />
     </ItemGroup>
 

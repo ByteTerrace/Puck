@@ -84,7 +84,7 @@ fn playable(root: ptr, text: [u8], play: &Play, tape: [u8], plan: &[u8; 32]) -> 
       return false
     }
     more {
-      Terminal.say(text = "refused INP21: the recording holds more than commands; name a switch with --switch\n")
+      Terminal.say(text = "refused INP21: the recording holds a switch; name it with --switch\n")
       return false
     }
   }
@@ -132,10 +132,10 @@ fn resumable(root: ptr, checkpoint: [u8; 32], of: &Identities.Identity) -> bool 
   return good
 }
 
-// more: tick record contains a switch, route, sample, event, or acknowledgement (INP21).
+// more: tick record contains a switch (INP21).
 enum Walk { whole cut more }
 
-// Walks all tick records in a recording (`spec/input.md` §2), verifying they contain only seat commands.
+// Walks all tick records in a recording (`spec/input.md` §2), verifying that none is cut and none has a switch.
 fn walk(ticks: [u8]) -> Walk {
   let r = stack(Texts.Cursor)
   r.rest = ticks
@@ -143,14 +143,19 @@ fn walk(ticks: [u8]) -> Walk {
     let head = Texts.take(r = &r, count = 9) else { return .cut }
     let switched = head[8] else { return .cut }
     if switched != 0 { return .more }
-    // Lists in order: routes, commands (part 1), samples, events, and acknowledgements, each prefixed by u16 count.
+    // Lists in order: routes, commands, samples, events, and acknowledgements, each prefixed by u16 count.
     for part in 0..5 {
       let count = half(r = &r) else { return .cut }
-      if part != 1 and count != 0 { return .more }
       for i in 0..count bound 65536 {
-        let seat = half(r = &r) else { return .cut }
-        let length = half(r = &r) else { return .cut }
-        let command = Texts.take(r = &r, count = u64(length)) else { return .cut }
+        // A route is a port and a world, an acknowledgement a port and a number. Both have a fixed size. A command is a seat
+        // and bytes after a u16 length. A sample or event is a port, a number and bytes after a u32 length.
+        let fixed = Texts.take(r = &r, count = if part == 0 then 34 else if part == 1 then 2 else 10) else {
+          return .cut
+        }
+        var length: u32 = 0
+        if part == 1 { length = half(r = &r) else { return .cut } }
+        if part == 2 or part == 3 { length = Texts.word(r = &r) else { return .cut } }
+        let bytes = Texts.take(r = &r, count = u64(length)) else { return .cut }
       }
     }
   }

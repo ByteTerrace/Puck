@@ -8,7 +8,7 @@ import Views
 export const version: u32 = 4
 /// Boot flag that enables recording of device seats.
 export const recording: u32 = 1
-/// Boot flag that lets the first world adopt composer plans.
+/// Boot flag that lets each world adopt composer plans.
 export const following: u32 = 2
 /// Boot record header.
 export struct Boot {
@@ -17,9 +17,9 @@ export struct Boot {
   ordinal: u32         /// ordinal of the node's run export
   sequence: u64 manifest: [u8; 32] plan: [u8; 32]
   worlds: u32
-  /// `recording`: record device seats; `following`: first world adopts composer plans
+  /// `recording`: record device seats; `following`: each world adopts composer plans
   flags: u32
-  ticks: u64           /// unpaced tick limit for first world, or 0 until quit
+  ticks: u64           /// unpaced tick limit for the fastest world, or 0 until quit
 }
 /// World entry following the boot header.
 export struct Entry {

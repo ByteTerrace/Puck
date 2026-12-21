@@ -322,19 +322,18 @@ public sealed partial class Checker {
         switch (e) {
             case Operate { Op: not (Arith.Min or Arith.Max or Arith.Rotl or Arith.Rotr) } o:
                 return Arithmetic(o.Op, Exacted(o.A, s), Exacted(o.B, s), s.Span, s.Span, s.Span, o.Mode, true);
-            // Under the rule `min`, `max`, `clamp`, `abs` and `if` carry exact width too, so what they hold is exact as well.
-            case Operate { Op: Arith.Min or Arith.Max } o when !Older.Value:
+            case Operate { Op: Arith.Min or Arith.Max } o:
                 return Least(s, o.Op, Met(Exacted(o.A, s), Exacted(o.B, s)), s);
-            case Apply { Op: UnaryOp.Abs } a when !Older.Value:
+            case Apply { Op: UnaryOp.Abs } a:
                 return Absolute(Magnitude(Exacted(a.A, s)), s, s);
-            case Limit l when !Older.Value: {
+            case Limit l: {
                 var (x, low, high, type) = (Exacted(l.X, s), Exacted(l.Low, s), Exacted(l.High, s), l.Type);
                 if (Whole(x, low, high) && (x.Type != low.Type || x.Type != high.Type || x.Type != type) && Meeting(x, low) is { } part && Meeting(In(x, part), high) is { } all) {
                     (x, low, high, type) = (In(x, all), In(low, all), In(high, all), all);
                 }
                 return new Limit(type, x, low, high) { Range = l.Range };
             }
-            case Choose c when !Older.Value: {
+            case Choose c: {
                 var (a, b, type) = (Exacted(c.A, s), Exacted(c.B, s), c.Type);
                 if (Whole(a, b) && (a.Type != b.Type || a.Type != type) && Meeting(a, b) is { } both) {
                     (a, b, type) = (In(a, both), In(b, both), both);

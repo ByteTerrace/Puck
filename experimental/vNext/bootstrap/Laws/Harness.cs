@@ -10,7 +10,7 @@ public static partial class FrontLaws {
 
 public static partial class StubLaws {
     internal static void Install(string root, Plan node, Plan world) =>
-        LocalPlayer.Install(root, node, world, new InstallRecord { Active = Digest.Of("the active stub"u8) });
+        LocalPlayer.Install(root, node, [world], new InstallRecord { Active = Digest.Of("the active stub"u8) });
 
     // Collects this world's tick lines and up to 8 other lines. Stops at playback completion, EOF or 20 s without a line.
     internal static (List<string> Ticks, string Said) Played(string root, string id, string[] options) {
@@ -24,7 +24,7 @@ public static partial class StubLaws {
                 if (text.Contains("its recording is played", StringComparison.Ordinal)) break;
             }
         } finally {
-            if (p.HasExited) others.Add($"(the stub exited {p.ExitCode})");
+            if (p.HasExited) others.Add($"(stub exited with code {p.ExitCode})");
             p.Kill(true);
             p.WaitForExit(10_000);
         }
@@ -47,7 +47,8 @@ public static partial class StubLaws {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path, stub.Bytes);
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-    }    // Stub OS disk-mutating functions, their failure return values, and path argument bindings.
+    }
+    // Stub OS disk-mutating functions, their failure return values, and path argument bindings.
     static readonly (string Head, string Name, string Refused, string Paths)[] Writes = [
         ("export fn open_new(path: ptr) -> u64 {", "create", "0", "path = path, to = null"), ("export fn open_over(path: ptr) -> u64 {", "over", "0", "path = path, to = null"),
         ("export fn write(file: u64, bytes: [u8]) -> bool {", "write", "false", "path = null, to = null"),
@@ -55,7 +56,7 @@ public static partial class StubLaws {
         ("export fn remove(path: ptr) -> bool {", "remove", "false", "path = path, to = null"), ("export fn create_dir(path: ptr) -> bool {", "mkdir", "false", "path = path, to = null"),
         ("export fn sync_dir(path: ptr) -> bool {", "syncdir", "false", "path = path, to = null"), ("export fn make_executable(path: ptr) -> bool {", "chmod", "false", "path = path, to = null"),
     ];
-    // Give the in-process observer a full disk and a partial write through the stub's own imports.
+    // Injects full-disk errors and partial writes through the stub's own OS imports.
     static string Failing => Windows
         ? """
           fn refuse() { SetLastError(code = 112) }
@@ -74,8 +75,8 @@ public static partial class StubLaws {
         return text.Replace(from, to, StringComparison.Ordinal);
     }
 
-    // Ask the watcher before the listed OS calls and stdout writes. Zero proceeds. Nonzero suppresses stdout
-    // as if written or fails the disk call. On write, 3 first attempts half the bytes (at most 1 MiB on Windows).
+    // Intercepts listed OS calls and stdout writes through `watcher`. Return 0 proceeds; nonzero fails disk calls
+    // or suppresses stdout as if written. On `write`, code 3 first attempts half the bytes (capped at 1 MiB on Windows).
     internal static string WatchedOs() {
         var text = OsText;
         foreach (var (head, name, refused, paths) in Writes) {
@@ -199,7 +200,7 @@ public static class MappedModules {
         var node = LocalPlayer.Node(Paths.Root, headless: true);
         Assert.True(node.Succeeded, $"headless node failed to compose:\n{string.Join("\n", node.Diagnostics)}");
         var product = node.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux"));
-        Assert.True(product.Plan.Code.Any(c => c.Image == node.Modules["Headless"].Image), "headless node plan must include the Headless module image");
+        Assert.True(product.Plan.Code.Any(c => c.Image == node.Modules["Headless"].Image), "headless node plan must include the `Headless` module image");
         return (node, product);
     });
     // Loads all source files under the given directories relative to experimental/vNext.
@@ -212,9 +213,9 @@ public static class Slice {
     public static Identity Of { get; } = new(Digest.Of(Convert.FromHexString(Releases.Root)), default, "slice", new string('0', 32));
     public static Digest World { get; } = Of.World;
 
-    // Reference fixed-point step for shape.tick: vel = vel * drag + dir * accel - clamp(vel, -unit, unit)
+    // Reference fixed-point step for `shape.tick`: `vel = vel * drag + dir * accel - clamp(vel, -unit, unit)`.
     // With no input, one raw step of friction per tick brings velocity to rest.
-    // Round and saturate vel once, then clamp pos + vel to -1..=1.
+    // Rounds and saturates `vel` once, then clamps `pos + vel` to `-1..=1`.
     public static void Tick(Span<long> pos, Span<long> vel, long right, long down, string accel) {
         var f = Kind.Fixed64;
         var a = Fixed.Literal(f, accel);

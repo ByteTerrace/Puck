@@ -1,4 +1,3 @@
-using System.Text;
 using Puck.Formats;
 
 namespace Puck.Laws;
@@ -48,7 +47,7 @@ public static class AbiLaws {
         }
     }
 
-    /// <summary>Links the node with each called image in turn as a compiler with the former rule wrote it, whose hashes named no locations.</summary>
+    /// <summary>Checks that the node plan refuses a called image whose signature hash differs from its import.</summary>
     static void Mixed() {
         var (node, product) = MappedModules.Headless.Value;
         var modules = node.Modules.Values.DistinctBy(m => m.Image).ToDictionary(m => m.Image);
@@ -56,21 +55,19 @@ public static class AbiLaws {
         Binding.Check(plan, d => modules[d].Code!);
         var called = plan.Code.SelectMany(e => modules[e.Image].Code!.Imports.Zip(e.Slots))
             .Where(x => x.First.Kind == ImportKind.Function).Select(x => plan.Code[(int)x.Second.Target].Image).Distinct().ToList();
-        Assert.True(called.Count > 0, "The node plan must hold calls between images");
+        Assert.True(called.Count > 0, "node plan must contain cross-image calls");
         foreach (var callee in called) {
             var m = modules[callee];
-            var former = m.Code! with {
-                Exports = m.Code!.Exports.Zip(m.Interface.Exports, (e, i) => e with {
-                    Signature = Hash.Tagged("puck.sig.v1", Encoding.ASCII.GetBytes(i.Signature.Text)),
-                }).ToArray(),
+            var mismatched = m.Code! with {
+                Exports = m.Code!.Exports.Select(e => e with { Signature = Digest.Zero }).ToArray(),
             };
             var code = "";
             try {
-                Binding.Check(plan, d => d == callee ? former : modules[d].Code!);
+                Binding.Check(plan, d => d == callee ? mismatched : modules[d].Code!);
             } catch (Refusal r) {
                 code = r.Code;
             }
-            Assert.Equal("PKM23", code, $"linking `{m.Name}` from a compiler with another call rule");
+            Assert.Equal("PKM23", code, $"linking `{m.Name}` with mismatched signatures");
         }
     }
 }

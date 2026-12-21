@@ -223,7 +223,7 @@ public static class SourcePrograms {
             Line("}");
         }
 
-        // Declare a variable that only steps inside loops change, so its range follows from the number of turns.
+        // Declare a variable modified only by steps inside loops so its range follows from iteration counts.
         void Counter() {
             var (name, type) = ($"n{next++}", Pick("u32", "i64", "fixed64"));
             Line($"var {name}: {type} = {Pick("0", "3")}");
@@ -468,14 +468,14 @@ public static class SourcePrograms {
 
     // Checks 2 * programs generated two-module cases for the given seed.
     public static Beliefs Check(int programs, int seed) {
-        // Each case makes its own numbers from the seed and its place, so four at a time give what one after another gives.
+        // Each case seeds RNG from (seed, index), so running 4 in parallel preserves deterministic output.
         var (tried, failed) = (new Beliefs[2 * programs], new Exception?[2 * programs]);
         Parallel.For(0, tried.Length, new ParallelOptions { MaxDegreeOfParallelism = 4 }, (n, loop) => {
             try {
                 tried[n] = Case(n / 2, n % 2 != 0, seed);
             } catch (Exception e) {
                 failed[n] = e;
-                loop.Break();  // cases before this one still run, so the first failure is always the one told
+                loop.Break();  // let earlier cases finish so the lowest-indexed failure is always reported
             }
         });
         if (failed.FirstOrDefault(e => e is not null) is { } first) {
@@ -578,7 +578,7 @@ Meaning(believed, again, (f, v) => {
             fixed (byte* m = without, w = with) {
                 (unworked, answered) = (Code(unfolded, m), Code(folded, w));
             }
-            Assert.Equal((first_, first_), (unworked, answered), $"program {p} of seed {seed}, run {run}: return value with no call folded, and with {calls}\n{text}");
+            Assert.Equal((first_, first_), (unworked, answered), $"program {p} of seed {seed}, run {run}: return value mismatch (0 folded calls vs. {calls})\n{text}");
             Assert.Bytes(without, with, $"program {p} of seed {seed}, run {run}: the state with {calls} calls folded against without\n{text}");
             Assert.Bytes(machine, without, $"program {p} of seed {seed}, run {run}: the state after folding without a step\n{text}");
             Assert.Equal((byte)0, memory[odd], $"program {p} of seed {seed}, run {run}: match arm or payload check failed against ==\n{text}");

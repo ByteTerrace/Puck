@@ -1,7 +1,7 @@
 namespace Puck.Compiler;
 
 public static partial class Explain {
-    // A world with room for small state and no passes.
+    // Minimal world with small state and no graphics passes.
     const string Bay = """
         world Bay {
           rate 60
@@ -10,7 +10,7 @@ public static partial class Explain {
         }
         """;
 
-    // A pass that draws one triangle, for the codes about shaders.
+    // Minimal graphics pass drawing one triangle, shared by shader diagnostic examples.
     const string Paint = """
         pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
           vertex(i: vertex_index) -> position {
@@ -21,7 +21,7 @@ public static partial class Explain {
         }
         """;
 
-    /// <summary>Every language diagnostic, by code. The law <c>front/explained</c> finds each code the compiler's sources name and runs its entry.</summary>
+    /// <summary>All language diagnostic explanations keyed by code. The <c>front/explained</c> test verifies each code referenced by the compiler.</summary>
     public static readonly IReadOnlyList<Entry> All = [
         new("A001", "A variable is read on a path where nothing has been assigned to it yet.",
             """
@@ -62,7 +62,7 @@ public static partial class Explain {
             migrate { millilitres = u64(old.litres) * 1000 }
             {{Bay}}
             """) { Earlier = [$"module Tank\nstate {{ litres: u32 = 0 }}\n{Bay}\n"] },
-        new("A003", "A state field, flag or array element needs a default where no value can stand for it.",
+        new("A003", "A state field, flag, or array element needs a default value when no default can be inferred.",
             """
             module Score
             state { count: i32 }
@@ -82,7 +82,7 @@ public static partial class Explain {
             struct Seat { score: i64 }
             state { seats: [Seat; 3] = 0 }
             """),
-        new("A005", "`break` and `continue` stand only inside a loop.",
+        new("A005", "`break` and `continue` are allowed only inside a loop.",
             """
             module Loop
             fn f(n: u32) -> u32 {
@@ -113,7 +113,7 @@ public static partial class Explain {
             module Once
             fn one() -> u8 { return 1 }
             """),
-        new("A007", "A function with a result returns a value on every path, and a graphics stage gives its output.",
+        new("A007", "A function with a return type must return a value on every path, and a graphics stage must return its output.",
             """
             module Sign
             fn positive(x: i32) -> i32 {
@@ -127,7 +127,7 @@ public static partial class Explain {
               return 0
             }
             """),
-        new("A008", "A binding needs a type or a first value.",
+        new("A008", "A binding requires a type or an initial value.",
             """
             module Bind
             fn f() -> u32 {
@@ -144,7 +144,7 @@ public static partial class Explain {
               return n
             }
             """),
-        new("A010", "A `match` covers every variant of its enum.",
+        new("A010", "A `match` statement must cover every variant of its enum.",
             """
             module Light
             enum Phase { idle busy }
@@ -168,7 +168,7 @@ public static partial class Explain {
               return n
             }
             """),
-        new("A011", "The `else` of a binding that can fail leaves on every path, with `return`, `break` or `continue`.",
+        new("A011", "The `else` block of a fallible binding must exit on every path with `return`, `break`, or `continue`.",
             """
             module Pick
             fn get(n: u64?) -> u64 {
@@ -183,7 +183,7 @@ public static partial class Explain {
               return m
             }
             """),
-        new("A012", "A `match` names every variant and has no `else` arm, so adding a variant shows each place that must handle it.",
+        new("A012", "A `match` statement must list every variant without an `else` arm so new variants surface every match site.",
             """
             module Light
             enum Phase { idle busy }
@@ -299,7 +299,7 @@ public static partial class Explain {
               return count
             }
             """),
-        new("E005", "A shader reads state only through `shown`, and only a `tick` draws from a random stream with `next`.",
+        new("E005", "Shaders read state only through `shown`, and random draws (`next` or `draw`) are allowed only in `begin` and `tick`.",
             """
             module Paint
             state { height: fixed64 = 0 }
@@ -316,7 +316,7 @@ public static partial class Explain {
             state { height: fixed64 = 0 }
             {{Paint}}
             """),
-        new("E006", "`corner` gives a triangle's corners to a vertex shader, and stands nowhere else.",
+        new("E006", "`corner` returns a triangle's vertices inside a vertex shader and is disallowed elsewhere.",
             """
             module Corner
             state { height: fixed64 = 0 }
@@ -411,7 +411,7 @@ public static partial class Explain {
             raw module Peek
             fn read(p: ptr) -> u32 { return load(u32, p) }
             """),
-        new("E013", "`discard` skips a pixel, so it stands only in a `fragment`.",
+        new("E013", "`discard` skips a pixel and is allowed only inside a `fragment` stage.",
             """
             module Skip
             fn f() { discard }
@@ -542,7 +542,7 @@ public static partial class Explain {
             module Odd
             fn f(a: u8, b: u8) -> bool { return a != b }
             """),
-        new("L002", "A number's suffix names a numeric type in full, as in `0.5fixed64`, and a letter takes no suffix.",
+        new("L002", "A numeric suffix must name a full numeric type (such as `0.5fixed64`), and character literals take no suffix.",
             """
             module Step
             const stride: fixed64 = 0.01f
@@ -551,7 +551,7 @@ public static partial class Explain {
             module Step
             const stride: fixed64 = 0.01
             """),
-        new("L003", "A string, a letter or a multiline string is closed where it began.",
+        new("L003", "A string, character literal, or multiline string must be closed before its boundary.",
             """
             module Name
             fn name() -> [u8] { return "ferry }
@@ -603,7 +603,7 @@ public static partial class Explain {
             module Name
             fn name() -> [u8] { return "don't" }
             """),
-        new("L009", "A letter in single quotes is one ASCII character; other text goes in double quotes, as bytes.",
+        new("L009", "A single-quoted character literal must be one ASCII character; put other text in double quotes.",
             """
             module Name
             const e = 'é'
@@ -612,7 +612,7 @@ public static partial class Explain {
             module Name
             fn e() -> [u8] { return "é" }
             """),
-        new("L010", "A letter in single quotes is exactly one character.",
+        new("L010", "A single-quoted character literal must contain exactly one character.",
             """
             module Name
             const e = 'ab'
@@ -621,7 +621,7 @@ public static partial class Explain {
             module Name
             const e = 'a'
             """),
-        new("L011", "A control character in a letter is written as an escape such as `\\t`.",
+        new("L011", "Control characters in a character literal must use an escape sequence such as `\\t`.",
             "module Name\nconst tab = '\t'\n",
             "module Name\nconst tab = '\\t'\n"),
         new("N001", "A name is not declared here, imported or built in.",
@@ -633,7 +633,7 @@ public static partial class Explain {
             module Lift
             fn up(height: fixed64) -> fixed64 { return height + 1 }
             """),
-        new("N002", "A name is declared twice in one scope; a module's private functions share that scope with its locals and parameters.",
+        new("N002", "A name is declared twice in one scope. A function and a local value or parameter may share a name: before `(` it is the function, elsewhere the value.",
             """
             module Lift
             state {
@@ -646,6 +646,11 @@ public static partial class Explain {
             state {
               height: fixed64 = 0
               offset: fixed64 = 1
+            }
+            fn half(x: fixed64) -> fixed64 { return x / 2 }
+            tick {
+              let half = half(x = offset)
+              height = half
             }
             """),
         new("N003", "A module has at most one of each block: `state`, `begin`, `tick`, `migrate`, and one of each setting in a world.",
@@ -693,7 +698,7 @@ public static partial class Explain {
             module Loop
             const stride: u32 = 1
             """),
-        new("N007", "`old` reads the previous state, and stands only in a `migrate` block with a field name.",
+        new("N007", "`old` reads previous state and is allowed only inside a `migrate` block with a field name.",
             """
             module Lift
             state { height: fixed64 = 0 }
@@ -816,7 +821,7 @@ public static partial class Explain {
             module Fair implements Dice
             export fn roll(seed: u32) -> u32 { return seed }
             """),
-        new("R001", "An integer or `unit64` result may not fit its type: the checker proves every result in range and refuses one it cannot.",
+        new("R001", "An integer or `unit64` result cannot be proved to fit its type.",
             """
             module Sum
             fn add(a: u8, b: u8) -> u8 { return a + b }
@@ -834,7 +839,7 @@ public static partial class Explain {
             module Share
             fn share(total: u32, people: u32 in 1..) -> u32 { return total / people }
             """),
-        new("R003", "A signed division may divide the least value by -1, whose quotient does not fit.",
+        new("R003", "A signed division may divide the minimum value by `-1`, whose quotient overflows.",
             """
             module Share
             fn flip(a: i32, b: i32 in -2..=-1) -> i32 { return a / b }
@@ -872,7 +877,7 @@ public static partial class Explain {
             module Bound
             fn f(x: i32) -> i32 { return clamp(x, -1, 1) }
             """),
-        new("R007", "Rounding a fixed-point or floating-point value may give an integer outside the target type.",
+        new("R007", "Rounding a fixed-point or floating-point value may exceed the target integer type.",
             """
             module Round
             fn whole(x: fixed64) -> i32 { return round(x) }
@@ -896,7 +901,7 @@ public static partial class Explain {
               return length(b)
             }
             """),
-        new("R009", "A loop may run past its `bound`, or past 1048576 turns without one.",
+        new("R009", "A loop may exceed its `bound`, or 1,048,576 iterations when no bound is specified.",
             """
             module Count
             fn total(n: u64) -> u64 {
@@ -940,7 +945,7 @@ public static partial class Explain {
               return 0
             }
             """),
-        new("R013", "A function that takes or gives `u64x4` is written into each caller, so it has no stack buffer and stays small.",
+        new("R013", "A function taking or returning `u64x4` must be inlined into callers, so it must stay small and allocate no stack buffer.",
             """
             raw module Four
             fn mixed(v: u64x4) -> u64x4 {
@@ -1012,6 +1017,27 @@ public static partial class Explain {
             module Bound
             fn f(x: i32) {
               let n = clamp(x, -10, 10)
+            }
+            """),
+        new("R019", "Two draws from the same random source at the same index produce identical words; keep draw indices distinct.",
+            """
+            module Dice
+            random luck
+            state { total: u32 = 0 }
+            tick {
+              for k in 0..2 {
+                total = wrap(total + draw(luck, k) + draw(luck, k + 1))
+              }
+            }
+            """,
+            """
+            module Dice
+            random luck
+            state { total: u32 = 0 }
+            tick {
+              for k in 0..2 {
+                total = wrap(total + draw(luck, 2 * k) + draw(luck, 2 * k + 1))
+              }
             }
             """),
         new("S001", "The parser expected one token and found another.",
@@ -1108,7 +1134,7 @@ public static partial class Explain {
             module Logic
             fn any(a: bool, b: bool, c: bool) -> bool { return a or (b and c) }
             """),
-        new("T001", "A value has a different type than its place expects, and nothing converts it unasked.",
+        new("T001", "A value does not match the expected type and no implicit conversion applies.",
             """
             module Lamp
             fn lit(level: u32) -> bool { return level }
@@ -1199,7 +1225,7 @@ public static partial class Explain {
             module Pairs
             struct Pair { a: i32 }
             """),
-        new("T011", "An array or a random stream is passed and returned by reference, never copied by value.",
+        new("T011", "An array (or struct containing one) must be passed by reference rather than copied by value.",
             """
             module Desk
             struct Seat { name: [u8; 4] score: i64 }
@@ -1223,14 +1249,14 @@ public static partial class Explain {
               fn pointer(x: u32) -> u32
             }
             """),
-        new("T014", "A type name is not declared, imported or built in, or names a type that stands only in its own place, such as `stream`.",
+        new("T014", "A type name is undeclared or cannot be used as a type here.",
             """
             module Dice
-            fn roll(s: stream) -> u32 { return 0 }
+            state { rolls: array }
             """,
             """
             module Dice
-            fn roll(seed: u32) -> u32 { return seed }
+            state { rolls: [u32; 6] }
             """),
         new("T015", "A constant is a number, a vector, `bool`, an enum, a struct of them or a table of them.",
             """
@@ -1250,7 +1276,7 @@ public static partial class Explain {
             module Primes
             const primes: [u32; 3] = [2, 3, 5]
             """),
-        new("T017", "What crosses between modules or into `entry` has a fixed layout: no view inside a returned struct, and `entry` takes one `ptr` and gives a `u32`.",
+        new("T017", "Values crossing module boundaries or `entry` must have fixed layouts: no view inside a returned struct, and `entry` takes one `ptr` and returns `u32`.",
             """
             raw module Wrong
             export struct Two { a: [u8] b: [u8] }
@@ -1261,7 +1287,7 @@ public static partial class Explain {
             export struct Two { a: [u8] b: [u8] }
             fn f(v: [u8]) -> Two { return Two(a = v, b = v) }
             """),
-        new("T018", "A call gives as many arguments as the function takes.",
+        new("T018", "A call must pass the exact number of arguments the function expects.",
             """
             module Bound
             fn f(x: i32) -> i32 { return clamp(x, -1) }
@@ -1299,7 +1325,7 @@ public static partial class Explain {
             struct Pair { a: i32 b: i32 }
             fn make() -> Pair { return Pair(a = 1, b = 2) }
             """),
-        new("T022", "An expression that gives no value stands where a value is expected.",
+        new("T022", "An expression with no value cannot be used where a value is required.",
             """
             module Quiet
             fn tell() { }
@@ -1325,7 +1351,7 @@ public static partial class Explain {
             raw module Lock
             export fn swap(p: ptr) -> u32 { return exchange(u32, p, 7) }
             """),
-        new("T025", "A module that implements an interface gives each function the interface's own parameters and result.",
+        new("T025", "Each function in an interface implementation must match the interface's parameters and return type.",
             """
             interface Dice {
               fn roll(seed: u32) -> u32
@@ -1470,7 +1496,7 @@ public static partial class Explain {
             fn bump(own: &State) { own.n = wrap(own.n + 1) }
             tick { bump(own = &state) }
             """),
-        new("T037", "A variant is written `.name` where its enum is known, and the enum's name is said only where it is not.",
+        new("T037", "Write `.name` when the enum type is known; qualify with the enum name only when it cannot be inferred.",
             """
             module Light
             enum Phase { idle busy }
@@ -1527,6 +1553,24 @@ public static partial class Explain {
               return x
             }
             """),
+        new("T042", "A module draws from a source either by count, with `next`, or by index, with `draw`; a timeless source only by index.",
+            """
+            module Dice
+            random luck
+            state { total: u32 = 0 }
+            tick {
+              total = wrap(next(luck) + draw(luck, 7))
+            }
+            """,
+            """
+            module Dice
+            random luck
+            random fate
+            state { total: u32 = 0 }
+            tick {
+              total = wrap(next(luck) + draw(fate, 7))
+            }
+            """),
         new("W001", "A world or node states its tick rate with `rate`.",
             """
             module Tank
@@ -1541,7 +1585,7 @@ public static partial class Explain {
             state { level: u8 = 0 }
             {{Bay}}
             """),
-        new("W002", "A tick rate is a whole number of ticks a second that divides 50400.",
+        new("W002", "A tick rate must be a positive integer dividing 50,400.",
             """
             module Tank
             state { level: u8 = 0 }
@@ -1962,7 +2006,7 @@ public static partial class Explain {
             usual small(x: u32 in 0..1000) { half(x = x) }
             usual large(x: u32 in 0..100000) { half(x = x) }
             """),
-        new("X010", "A `usual` block that returns from more than half of its draws describes few real calls, so it is not priced.",
+        new("X010", "A `usual` block that rejects more than half its draws represents too few calls to estimate timing.",
             """
             module Halves
             fn half(x: u32) -> u32 { return x / 2 }

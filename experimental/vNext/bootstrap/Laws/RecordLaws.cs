@@ -39,7 +39,7 @@ public static partial class StubLaws {
             File.AppendAllText(files[1], "x");
             Says(Run("run", store), 0, "release 1\n", "making a world beside an overlong copy");
             File.Delete(files[0]); // discard copy 0 and inspect the previously overlong copy alone
-            Assert.Equal("slice", InstallRecord.Of(store).Worlds.Single().Of.Family, "expected repaired copy 1 to contain the slice world");
+            Assert.Equal("slice", InstallRecord.Of(store).Worlds.Single().Of.Family, "repaired copy 1 must contain the `slice` world");
         }
         await using (var channel = new TestChannel()) {
             var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
@@ -80,7 +80,7 @@ public static partial class StubLaws {
             var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
             channel.Release(1, a.Bytes, worlds: [("slice", plan)]);
             var store = StoreAt($"copies-world-{advance}", channel, a);
-            File.Delete(Path.Combine(store, "objects", channel.Head!.Name.ToString()));       // force fetch between reading the record and creating the world
+            File.Delete(Path.Combine(store, "objects", channel.Head!.Name.ToString()));  // force fetch between record read and world creation
             channel.Requested = path => {
                 if (path.StartsWith("/o/", StringComparison.Ordinal) && InstallRecord.Of(store) is var r) (r with { Number = r.Number + advance, Worlds = new[] { theirs } }).Write(store);
             };
@@ -111,8 +111,8 @@ public static partial class StubLaws {
           }
         """;
 
-    // Flip a bit and separately delete, duplicate or truncate at sampled offsets. With one damaged copy,
-    // require the expected boot log. With both, expect exit 1, REL17 and the saves path. Preserve both files.
+    // Flip one bit, delete, duplicate, and truncate at sampled offsets. One damaged copy must still log both
+    // boot worlds; two damaged copies must fail with exit 1, REL17, and the saves path without modifying either file.
     public static void RecordEveryByte() => RecordEveryByteAsync().GetAwaiter().GetResult();
 
     static async Task RecordEveryByteAsync() {
@@ -157,7 +157,7 @@ public static partial class StubLaws {
             return ValueTask.CompletedTask;
         });
         Console.WriteLine($"stub/record-every-byte: {cases.Length} launches over {whole.Length}-byte record, {wrong.Count} failures");
-        Assert.True(wrong.IsEmpty, $"{wrong.Count} failures, first 4: {string.Join("; ", wrong.Take(4))}");
+        Assert.True(wrong.IsEmpty, $"{wrong.Count} failures (first 4): {string.Join("; ", wrong.Take(4))}");
         // With saves present, refuse two damaged copies, no record or even one newer version. Preserve the files.
         var last = stores.First().Replace('\\', '/');
         var newer = whole[..^32];

@@ -4,8 +4,8 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// Check the platform entry and direct PIR calls, excluding callptr. Restore clobbered registers on return
-// and report the last mismatch after the entry returns (spec/abi.md §1).
+// Checks callee-saved registers across the platform entry and direct PIR calls (excluding `callptr`).
+// Restores clobbered registers on return and reports the last mismatch after the entry returns (spec/abi.md §1).
 public sealed unsafe partial class Native {
     static readonly Gpr[] Kept = [Gpr.Rbx, Gpr.Rbp, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15, Gpr.Rsp];
     // Each 64-byte record saves the return address, six callee-saved registers and rsp.
@@ -75,7 +75,7 @@ public sealed unsafe partial class Native {
         return a.Finish().Code;
     }
 
-    // Report the last callee and register found to differ, including a change to rsp.
+    // Reports the last callee and register found to differ, including changes to `rsp`.
     public long CallWatched(params long[] a) {
         var state = (long*)notes;
         (state[0], state[1]) = (notes + Note, 0);

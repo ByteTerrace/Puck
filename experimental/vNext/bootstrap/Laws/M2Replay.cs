@@ -8,7 +8,7 @@ namespace Puck.Laws;
 public static class M2Replay {
     public const int Ticks = 10_000;
     // SHA-256 of (pos, vel, spin) as five little-endian i64 values per tick (spin = 0 before the field is added),
-    // computed independently in Python integer arithmetic from spec/arithmetic.md and worlds/slice/slice.puck (2026-12-19).
+    // computed independently in Python integer arithmetic from spec/arithmetic.md and worlds/slice/slice.puck.
     // Changes only if the stick recording, hot updates, or slice rules change.
     const string Right = "ba32fd13984f1af22cc3e2a46eb9fbcf3e2d116bd7693834e5fbea2d0bd1b4d9";
     // Initial slice plan and three hot updates, composed sequentially, with activation ticks.
@@ -51,8 +51,8 @@ public static class M2Replay {
         return new Recording(Slice.Of, inputs.ToArray());
     }
 
-    // Compare each logged chain and state hash with NodeLaws.Model. Independently compare the digest
-    // of the model's position, velocity and spin over all ticks with the Python reference.
+    // Compares logged chain and state hashes with `NodeLaws.Model`, and the digest of position, velocity,
+    // and spin across all ticks with the independent Python reference.
     public static void Replay() {
         var worlds = Worlds.Value;
         var legs = worlds.Select(w => w.Leg).ToArray();

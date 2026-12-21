@@ -120,7 +120,6 @@ public static unsafe partial class NodeLaws {
         readonly HashSet<Digest> bad = [];
         int saves, steps = 60;
 
-        // ---- one run's
         NodeHost h = null!;
         string fate = "", told = "";
         int at, step, left;
@@ -264,7 +263,7 @@ public static unsafe partial class NodeLaws {
             var moved = 0UL;
             var turns = 0;
             void Turn() {
-                Assert.True(++turns < 20_000, $"{told}: reached the limit of 20,000 idle turns");
+                Assert.True(++turns < 20_000, $"{told}: reached the limit of 20,000 idle iterations");
                 if (dead || end == ulong.MaxValue || h.Number("worlds[0]/state") < 2 || h.Number("worlds[1]/state") < 2) return;
                 var tick = h.Number("worlds[0]/tick");
                 if (run == 0 && tick > moved && tick % 41 == 1) {
@@ -312,7 +311,7 @@ public static unsafe partial class NodeLaws {
             if (fate == "nothing") { steps = Math.Max(steps, step); }
         }
 
-        // Request quit on an exception so the node can finish without further turns from the law.
+        // Request quit on an exception so the node exits without further test callbacks.
         void EndsWith(Action body) {
             try {
                 body();

@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 namespace Puck.Compiler;
 
 /// <summary>Pre-JITs compiler methods on background threads while initial sources are read.</summary>
-/// <remarks>In a small-world compile, roughly 6,000 methods ran once and synchronous JIT took about three quarters of the time. The three-worker cap reflects observed diminishing returns.</remarks>
+/// <remarks>A small-world compile invokes roughly 6,000 methods once; pre-JITting them hides synchronous JIT latency, with diminishing returns past three workers.</remarks>
 static class Ahead {
     const int Most = 3;
 

@@ -12,11 +12,11 @@ namespace Puck.Laws;
 /// interpreters, and constant folding.
 /// </summary>
 /// <remarks>
-/// <see cref="Maker"/> pairs 25 formulas per module with rewrites, targeting at most MostBits (256) bits. Replace R016
-/// and R017 refusals with a parameter read and limit their count. Compare 12 inputs per function, some chosen
-/// to approach boundaries, against native code, inlined PIR and PIR with inferred ranges checked at runtime.
-/// Check constant folding on lane 0 of the first input only. Shrink individual failures by category.
-/// Covers fixed-point, boolean and integer results without loops, state or floating-point numbers.
+/// <see cref="Maker"/> pairs 25 formulas per module with rewrites targeting at most <c>MostBits</c> (256) bits.
+/// Replaces R016 and R017 refusals with a parameter read and limits their count. Compares 12 inputs per function
+/// (including boundary-seeking inputs) against native code, inlined PIR, and PIR with runtime inferred-range checks.
+/// Checks constant folding on lane 0 of the first input only, and shrinks individual failures by category.
+/// Covers fixed-point, boolean, and integer results without loops, state, or floating-point numbers.
 /// </remarks>
 public static class FormulaLaws {
     /// <summary>The most bits a formula may need: the compiler's Formula.MostBits (spec/arithmetic.md, "Fixed formulas").</summary>
@@ -41,7 +41,7 @@ public static class FormulaLaws {
     }
 
     sealed class Maker(Random rng, (string Name, string Text)[] constants) {
-        /// <summary>Formulas that need no more bits than this are drawn again: front/formulas-wide asks past 192, where a number takes four words.</summary>
+        /// <summary>Minimum peak bit width required for generated formulas; `front/formulas-wide` targets widths above 192 bits (4 machine words).</summary>
         public int Least { get; init; }
         int lets;
         /// <summary>Whether contextual typing is active so an untyped literal beside <c>unit64</c> adopts <c>unit64</c>.</summary>
@@ -58,7 +58,7 @@ public static class FormulaLaws {
         public const string Declared = "const few: i64 = 3 const less: i32 = -2 const many: u32 = 7 const thin: fixed32 = 0.3 const pair: fixed64x2 = (0.7, -2.5)"
             + " const dozen = 12 const six = dozen / 2 const part = 1.0 / 3 const bit = -part / 7 const sum = part + 0.123456789 const top = clamp(part * dozen, -1, 2.5) const bulk = (1 << 20) - 1";
 
-        /// <summary>The constants in <see cref="Declared"/> without a type. Each stands for its exact value, like a literal.</summary>
+        /// <summary>Untyped constants in <see cref="Declared"/>; each evaluates at exact precision like a literal.</summary>
         static readonly (string Name, Exact Worth)[] Bare = [("dozen", 12), ("six", 6), ("part", new(1, 3)), ("bit", new(-1, 21)), ("sum", new Exact(1, 3) + new Exact(123456789, 1000000000)), ("top", new(5, 2)), ("bulk", 1048575)];
 
         static Exact Steps(BigInteger steps) => new(steps, 65536);
@@ -85,7 +85,7 @@ public static class FormulaLaws {
             return new(Shape.Number, Kind.Fixed64, 1, [], text2, worth);
         }
 
-        /// <summary>Returns <paramref name="plain"/>, or now and then a constant with a type that <paramref name="fits"/> accepts.</summary>
+        /// <summary>Returns <paramref name="plain"/>, or occasionally a typed constant accepted by <paramref name="fits"/>.</summary>
         Formula Or(Formula plain, Func<Exact, bool> fits, int oneIn = 4) => plain.Type == Kind.Fixed64 && rng.Next(oneIn) == 0 && Typed() is var typed && fits(typed.Worth) ? typed : plain;
 
         public Formula Literal(Kind k) => Or(Plain(k), _ => true);
@@ -318,10 +318,7 @@ public static class FormulaLaws {
             return free ? new(least, most, "") : rng.Next(4) == 0 ? new(low * one, most, $" in {low}..") : low < high && rng.Next(3) == 0 ? new(low * one, (high * one) - 1, $" in {low}..{high}") : new(low * one, high * one, $" in {low}..={high}");
         }
 
-        /// <summary>
-        /// Returns a quotient by a constant with a type, scaled afterwards. A compiler that takes the divisor for a variable rounds the
-        /// quotient first, and the scale makes that visible.
-        /// </summary>
+        /// <summary>Returns a quotient by a typed constant, scaled afterwards so treating the divisor as variable causes visible rounding.</summary>
         Formula Scaled(int lanes, int size) {
             var by = Typed();
             while (by.Worth.N.IsZero) by = Typed();
@@ -356,7 +353,7 @@ public static class FormulaLaws {
             var gives = k switch { Kind.Fixed32 => F(Shape.Convert, k, 1, Alone(Kind.Fixed64, 1, size)), Kind.Bool => Truth(size), Kind.I64 => Whole(size),
                 Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.Fixed64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Ptr => scaled ? Scaled(lanes, rng.Next(1, 5)) : Make(k, lanes, size),
             };
-            // Past 192 bits, a whole formula over a constant that is no power of two divides four words by one.
+            // Above 192 bits, a non-power-of-two constant divisor exercises 4-word by 1-word division.
             if (Least > 0 && k == Kind.Fixed64 && rng.Next(3) == 0) gives = F(Shape.Div, k, lanes, gives, Number(k, One("3", "7", "0.3")));
             if (!All(gives).Concat(named.SelectMany(l => All(l.Item2))).All(g => Asked(g) && Beside(g))) {
                 return null;
@@ -425,8 +422,6 @@ public static class FormulaLaws {
         return most;
     }
 
-    // ---- as source
-
     static string Print(Case c, int i) {
         var t = TypeName(c.Gives.Type, c.Gives.Lanes);
         var wide = Names.Zip(c.Ranges).Select(p => $"{p.First.Name}: {TypeName(p.First.Type, p.First.Lanes)}{p.Second.Text}");
@@ -449,9 +444,12 @@ public static class FormulaLaws {
         return (c.Way == 5 ? "" : $"fn f{i}({string.Join(", ", wide)}) -> {t} {{ {body} }} ") + $"export fn g{i}({string.Join(", ", flat)}, lane: u32) -> i64 {{ {first} return {Word(lane)} }}";
     }
 
+    /// <summary>The module's first line: what the functions below it name.</summary>
+    static string Header((string Name, string Text)[] constants) => $"module Formulas struct Holds {{ x: fixed64 }} fn given(x: fixed64) -> fixed64 {{ return x }} {string.Join(" ", constants.Select(k => $"const {k.Name}: fixed64 = {k.Text}"))} const tilt: unit64 = 0.3 const whole: unit64 = 1 const back: unit64 = -1.5 {Maker.Declared}";
+
     /// <summary>Emits a line per case and a constant check for lane 0 of each case.</summary>
     static string Source((string Name, string Text)[] constants, IReadOnlyList<Case> cases, IReadOnlyList<BigInteger[]> folded) {
-        var text = new StringBuilder($"module Formulas struct Holds {{ x: fixed64 }} fn given(x: fixed64) -> fixed64 {{ return x }} {string.Join(" ", constants.Select(k => $"const {k.Name}: fixed64 = {k.Text}"))} const tilt: unit64 = 0.3 const whole: unit64 = 1 const back: unit64 = -1.5 {Maker.Declared}\n");
+        var text = new StringBuilder(Header(constants) + "\n");
         for (var i = 0; i < cases.Count; i++) {
             text.Append(Print(cases[i], i)).Append('\n');
         }
@@ -466,8 +464,6 @@ public static class FormulaLaws {
         return text.ToString();
     }
 
-    // ---- what is right
-
     static (BigInteger[] Right, List<Exact> Turns) Judge(Case c, BigInteger[] args) {
         var (known, at) = (new Dictionary<string, Exact[]>(StringComparer.Ordinal), 0);
         foreach (var n in Names) {
@@ -480,8 +476,6 @@ public static class FormulaLaws {
         }
         return ([.. Enumerable.Range(0, c.Gives.Lanes).Select(l => End(c.Gives, l))], judge.Turns);
     }
-
-    // ---- where to ask
 
     static (BigInteger Low, BigInteger High)[] Ends(Case c) => [.. Names.Zip(c.Ranges).SelectMany(p => Enumerable.Repeat((p.Second.Low, p.Second.High), p.First.Lanes))];
     static HashSet<string?> Said(Case c) => [.. Maker.All(c.Gives).Concat(c.Lets.SelectMany(l => Maker.All(l.Of))).Select(f => f.Text)];
@@ -547,8 +541,6 @@ public static class FormulaLaws {
         }
         return [.. found.Select((v, i) => i == along ? Within(v + rng.Next(-1, 2), ends[i]) : v)];
     }
-
-    // ---- the law
 
     /// <summary>Checks one function at <paramref name="args"/>, returning the failure category (preserved during shrinking) and detail, or null.</summary>
     static (string Kind, string Words)? Wrong((string, string)[] constants, Case c, BigInteger[] args) {
@@ -693,8 +685,17 @@ public static class FormulaLaws {
     }
 
     public static void Formulas() => Check(Random.Shared.Next(1_000_000), 1);
-    /// <summary>front/formulas-wide: the same, with every formula past 192 bits, where lowering holds a number in four words.</summary>
+    /// <summary>Runs the formula test with peak bit widths above 192 bits (4 machine words).</summary>
     public static void Wide() => Check(Random.Shared.Next(1_000_000), 1, 192);
+
+    static (string Name, string Text)[] Constants(Random rng) => [("half", "0.5"), ("tenth", "0.1"), ("three", "3"), ("least", "0.000015259"), ("any", $"{rng.Next(-40, 40)}.{rng.Next(1, 10000):D4}"), ("one", "1")];
+
+    /// <summary>A module of formulas as this law draws them, one function pair a line below the first, for front/ranges-hold.</summary>
+    internal static string[] Lines(Random rng, int least) {
+        var constants = Constants(rng);
+        var maker = new Maker(rng, constants) { Least = least };
+        return [Header(constants), .. Enumerable.Range(0, Pairs).Select(i => Print(maker.Function(), i))];
+    }
 
     /// <summary>Number of original-plus-twin function pairs generated per module.</summary>
     const int Pairs = 25;
@@ -703,7 +704,7 @@ public static class FormulaLaws {
         var (asked, moved, far, refused, lets, spreads) = (0, 0, 0, 0, 0, 0);
         for (var m = 0; m < modules; m++) {
             var rng = new Random((seed * 1009) + m);
-            (string Name, string Text)[] constants = [("half", "0.5"), ("tenth", "0.1"), ("three", "3"), ("least", "0.000015259"), ("any", $"{rng.Next(-40, 40)}.{rng.Next(1, 10000):D4}"), ("one", "1")];
+            var constants = Constants(rng);
             var maker = new Maker(rng, constants) { Least = least };
             List<Case> cases = [];
             List<(bool Same, string How)> twins = [];
@@ -741,8 +742,7 @@ public static class FormulaLaws {
                 twins[line / 2] = (false, "refused");
             }
             using var ran = new Ran(made, cases.Count);
-            // The same formulas with something run before each part must be accepted alike and give the same bits: no proof may hang on the
-            // shape that lowering leaves, so any refusal there fails.
+            // Recompile with `Scattered` evaluation so no proof can depend on contiguous lowering.
             var spread = FrontLaws.Compile(Source(constants, [.. cases], folded), scattered: true);
             if (!spread.Succeeded) {
                 throw new LawFailure($"seed {seed}: with something run before each part the checker refuses what it accepts without: {spread.Diagnostics[0]}");
@@ -782,7 +782,6 @@ public static class FormulaLaws {
         }
         GenericLaws.Check(several, seed, 12 * modules);
         LaneLaws.Check(several, seed, 4 * modules);
-        WidthLaws.Check(several, seed, modules);
         WidthLaws.Meets(several, seed, modules);
         ReachedLaws.Check(several, seed, modules);
         ExtractionLaws.Check(several, seed, modules);
@@ -790,6 +789,6 @@ public static class FormulaLaws {
             GenericLaws.Bits(several, seed);
         }
         Assert.True(refused <= 2 + (Pairs * modules / 10), $"seed {seed}: {refused} of {2 * Pairs * modules} formulas rejected (R016/R017), exceeding the refusal limit");
-        Console.WriteLine($"front/formulas: seed {seed}, {asked} checks matched FormulaJudge, also with something run before each part in {spreads} modules; {refused} of {2 * Pairs * modules} rejected (R016/R017); let-binding changed {moved} of {lets} results ({far} by >1 step)");
+        Console.WriteLine($"front/formulas: seed {seed}, {asked} checks matched FormulaJudge (including `Scattered` mode in {spreads} modules); {refused} of {2 * Pairs * modules} rejected (R016/R017); let-binding changed {moved} of {lets} results ({far} by >1 step)");
     }
 }

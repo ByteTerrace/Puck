@@ -10,11 +10,10 @@ public static class Budgets {
 
     /// <summary>Returns the maximum <c>TickInput</c> size in bytes accepted by <paramref name="p"/>, using <paramref name="layouts"/> for command sizes.</summary>
     public static ulong MaxTickInput(Plan p, Func<Digest, LayoutDescriptor> layouts) {
-        var eventPorts = (ulong)p.Ports.Count(x => x.Kind is PortKind.EventIn or PortKind.EventOut);
-        ulong size = 8 + 1 + 32 + 2 + 34 * eventPorts;
+        ulong size = 8 + 1 + 32 + 2 + 34 * (ulong)p.Ports.Count;
         size += 2 + p.Seats.Aggregate(0UL, (s, seat) => s + 4 + (ulong)layouts(seat.Layout).Size);
-        size += 2 + p.Ports.Where(x => x.Kind == PortKind.SampledIn).Aggregate(0UL, (s, x) => s + 46 + x.MaxBytes);
-        size += 2 + p.Ports.Where(x => x.Kind == PortKind.EventIn).Aggregate(0UL, (s, x) => s + (ulong)x.Capacity * (46 + x.MaxBytes));
+        size += 2 + p.Ports.Where(x => x.Kind == PortKind.SampledIn).Aggregate(0UL, (s, x) => s + 14 + x.MaxBytes);
+        size += 2 + p.Ports.Where(x => x.Kind == PortKind.EventIn).Aggregate(0UL, (s, x) => s + (ulong)x.Capacity * (14 + x.MaxBytes));
         size += 2 + 10 * (ulong)p.Ports.Count(x => x.Kind == PortKind.EventOut);
         return size;
     }

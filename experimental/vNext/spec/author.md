@@ -40,7 +40,7 @@ world ferry {
 }
 ```
 
-Run `puckc check out/ferry`. Silence means it passed.
+Run `puckc check out/ferry`. No error means it passed.
 
 ## Draw the ferry
 

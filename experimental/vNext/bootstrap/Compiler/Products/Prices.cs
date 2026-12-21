@@ -12,14 +12,13 @@ namespace Puck.Compiler;
 /// <see cref="Cost"/> models mispredictions on data-dependent branches.
 /// </remarks>
 public static class Prices {
-    /// <summary>Estimated nanoseconds per call plus a rate per element fitted at 100 and 200 iterations for unknown loops, or per turn fitted at 10 and 20 for a
-    /// loop that only the data ends (<see cref="Cost.Turns"/>).</summary>
+    /// <summary>Estimated nanoseconds per call plus a per-element rate fitted at 100 and 200 iterations for unknown loops, or per-iteration rate fitted at 10 and 20 for data-dependent loops (<see cref="Cost.Turns"/>).</summary>
     readonly record struct Time(double Call, double Each, bool Turned = false) {
         const string Element = " each", Turn = " a turn";
         public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Call:0.0}") + (Each > 0 ? string.Create(CultureInfo.InvariantCulture, $" + {Each:0.0}{(Turned ? Turn : Element)}") : "");
-        /// <summary>Total ns at <paramref name="elements"/> elements or turns, used for comparisons.</summary>
+        /// <summary>Returns total nanoseconds at <paramref name="elements"/> elements or iterations, used for comparisons.</summary>
         public double For(int elements) => Call + (Turned ? Turns : elements) * Each;
-        /// <summary>Turns at which a price per turn is compared: no count is known without cases, and 10 is near what small numbers take.</summary>
+        /// <summary>Iteration count used when comparing per-iteration estimates without recorded workloads.</summary>
         const int Turns = 10;
         public static Time Of(string text) => text.Split(" + ") is var parts ? parts.Length == 1 ? new(Number(parts[0]), 0)
             : parts[1].EndsWith(Turn, StringComparison.Ordinal) ? new(Number(parts[0]), Number(parts[1][..^Turn.Length]), true) : new(Number(parts[0]), Number(parts[1][..^Element.Length])) : default;
@@ -40,19 +39,17 @@ public static class Prices {
     const int Compared = 100;
 
     /// <summary>
-    /// What the board measures on a core: each line's price, what the cases of each `usual` block did, the lines by the worlds whose replay
-    /// parts from the run that recorded the calls (and why), and the blocks refused; or the diagnostics that kept the sources from compiling.
+    /// Baseline measurement results: estimated lines, <c>usual</c> workload statistics, withdrawn world-call lines whose replay diverged (with reasons), refused blocks, and compile diagnostics.
     /// </summary>
     sealed record Measured(SortedDictionary<string, Price> Now, Dictionary<string, string> Shares, List<(string Line, IReadOnlyList<string> Why)> Withdrawn,
         IReadOnlyList<Diagnostic> Refused, IReadOnlyList<Diagnostic> Failed);
 
     /// <summary>
-    /// The board priced on <paramref name="core"/>, line by line as <c>puckc prices --keep</c> would write it: a line withdrawn now keeps the line
-    /// <paramref name="home"/>'s board has. Throws if the sources do not compile or a `usual` block is refused.
+    /// Computes timing baseline lines on <paramref name="core"/> as <c>puckc prices --keep</c> writes them, keeping stored entries for withdrawn lines. Throws on compile errors or refused <c>usual</c> blocks.
     /// </summary>
     public static SortedDictionary<string, string> Lines(string home, X64.Core core) {
         var m = Measure(home, core);
-        if (m.Failed.Concat(m.Refused).FirstOrDefault() is { } wrong) throw new InvalidOperationException($"the board cannot be priced: {wrong.Code} {wrong.Message}");
+        if (m.Failed.Concat(m.Refused).FirstOrDefault() is { } wrong) throw new InvalidOperationException($"Cannot compute timing baseline: {wrong.Code} {wrong.Message}");
         return Kept(Written(m), Stored(home), m.Withdrawn.Select(w => w.Line));
     }
 
@@ -62,21 +59,21 @@ public static class Prices {
         m.Now.ToDictionary(p => p.Key, p => $"{p.Value}{(m.Shares.TryGetValue(p.Key, out var s) && s.Length > 0 ? "  " + s : "")}", StringComparer.Ordinal);
 
     /// <summary>Prints times by name, then changes by descending percentage per group. With <paramref name="keep"/>, replaces the baseline on success.</summary>
-    /// <remarks>The board is the Steam Deck's (<see cref="X64.Zen2.Core"/>).</remarks>
+    /// <remarks>The timing baseline targets the Steam Deck (<see cref="X64.Zen2.Core"/>).</remarks>
     public static IReadOnlyList<Diagnostic> Say(string home, bool keep, Action<string> say) {
         var measured = Measure(home, X64.Zen2.Core);
         if (measured.Failed.Count > 0) return measured.Failed;
         var (now, shares, withdrawn) = (measured.Now, measured.Shares, measured.Withdrawn);
         var file = Path.Combine(home, Board);
         var stored = Stored(home);
-        // A line withdrawn now keeps the stored board's line: the replay cannot price it, which says nothing of the price.
+        // Preserve the stored baseline entry when replay diverges; inability to replay does not mean the code disappeared.
         var kept = Kept(Written(measured), stored, withdrawn.Select(w => w.Line));
         var width = kept.Keys.Max(n => n.Length);
         string Line(string name, object price) => $"{name.PadRight(width)}  {price}{(shares.TryGetValue(name, out var s) && s.Length > 0 && price is Price ? "  " + s : "")}";
         var text = Head + "\n" + string.Concat(kept.Select(p => $"{p.Key.PadRight(width)}  {p.Value}\n"));
         say(text.TrimEnd());
         var carried = withdrawn.Where(w => stored.ContainsKey(w.Line)).Select(w => w.Line).ToHashSet(StringComparer.Ordinal);
-        foreach (var (line, why) in withdrawn) say($"withdrawn: {line}, since its replay parts from the run: {string.Join("; ", why)}{(carried.Contains(line) ? "; kept as it was" : "")}");
+        foreach (var (line, why) in withdrawn) say($"withdrawn: {line} (replay diverged: {string.Join("; ", why)}){(carried.Contains(line) ? "; kept stored baseline" : "")}");
         foreach (var line in carried) now[line] = Price.Of(stored[line]);
         var was = stored.ToDictionary(p => p.Key, p => Price.Of(p.Value), StringComparer.Ordinal);
         static double Dearer(Time now, Time was) => now.For(Compared) / Math.Max(was.For(Compared), 0.1) - 1;
@@ -88,25 +85,23 @@ public static class Prices {
         if (was.Count > 0) foreach (var name in now.Keys.Except(was.Keys)) say(Line(name, $"{now[name]}, new"));
         foreach (var name in was.Keys.Except(now.Keys)) say(Line(name, $"removed, was {was[name]}"));
         var removed = was.Keys.Except(now.Keys).Count();
-        say($"{changed.Count(c => c.By > 0)} usually slower and {changed.Count(c => c.By < 0)} faster than in {Board}; {longer.Count} changed only at the longest" +
-            $"{(removed > 0 ? $"; {removed} removed" : "")}{(carried.Count > 0 ? $"; {carried.Count} withdrawn, kept as they were" : "")}");
+        say($"{changed.Count(c => c.By > 0)} slower and {changed.Count(c => c.By < 0)} faster (usual) than {Board}; {longer.Count} changed only at longest" +
+            $"{(removed > 0 ? $"; {removed} removed" : "")}{(carried.Count > 0 ? $"; {carried.Count} withdrawn, kept from baseline" : "")}");
         if (measured.Refused.Count > 0) return measured.Refused;
         if (keep) Files.Whole(file, Encoding.UTF8.GetBytes(text));
         return [];
     }
 
     /// <summary>
-    /// <c>puckc prices --weave [--upper]</c>: each `usual` block of the standard modules (or of those named), priced twice on the same cases, woven as
-    /// the board prices it and with every call kept a call, so that each function it reaches runs as its own body: for the low end on Zen 2, or with
-    /// <paramref name="upper"/> for the upper end on Zen 4. The gap between them is what weaving the functions together gives, or costs where it is
-    /// negative.
+    /// Implements <c>puckc prices --weave [--upper]</c>, estimating each <c>usual</c> block in the selected standard modules both with inlining and with every call kept separate.
     /// </summary>
+    /// <param name="upper">True to target <see cref="X64.Tier.Upper"/> on Zen 4; false for <see cref="X64.Tier.Low"/> on Zen 2.</param>
     public static IReadOnlyList<Diagnostic> Weave(string home, IReadOnlyCollection<string> named, bool upper, Action<string> say) {
         var made = new Session().Compile([.. Files.Find([Programs.Standard!]).Select(f => Files.Read(home, f))], true);
         if (made.All.Count > 0) return made.All;
-        var (tier, core, end) = upper ? (X64.Tier.Upper, X64.Zen4.Core, "upper") : (X64.Tier.Low, X64.Zen2.Core, "low");
+        var (tier, core, end) = upper ? (X64.Tier.Upper, X64.Zen4.Core, "upper target") : (X64.Tier.Low, X64.Zen2.Core, "baseline target");
         var rows = new List<string[]>();
-        rows.Add([$"block, the {end} end on {core.Name}", "woven", "alone", "gap", "alone/woven"]);
+        rows.Add([$"block ({end}, {core.Name})", "inlined", "separate", "diff", "separate/inlined"]);
         foreach (var m in made.Modules.Values.Where(m => named.Count == 0 || named.Contains(m.Name)).OrderBy(m => m.Name, StringComparer.Ordinal)) {
             var (woven, alone) = (Usuals.Price(made.Modules, m, core, tier), Usuals.Price(made.Modules, m, core, tier, woven: false));
             for (var i = 0; i < woven.Count; i++) {
@@ -121,25 +116,22 @@ public static class Prices {
     }
 
     /// <summary>
-    /// Prices every line of the board on <paramref name="core"/>: the worlds' ticks, and each standard function alone, by its `usual` blocks and by
-    /// the worlds' calls, all compiled for the low end.
+    /// Estimates every baseline entry on <paramref name="core"/> for the baseline target: world ticks, standard functions, <c>usual</c> blocks, and recorded world calls.
     /// </summary>
     static Measured Measure(string home, X64.Core core) {
         var (session, now) = (new Session(), new SortedDictionary<string, Price>(StringComparer.Ordinal));
-        // What the cases of each `usual` block did, beside its price.
+        // Workload statistics appended beside each `usual` block line.
         var shares = new Dictionary<string, string>(StringComparer.Ordinal);
         var refused = new Diagnostics();
-        // Each function that the worlds call is priced again by their calls, as recorded (spec/budget.md §2), on a line beside its own.
         var pooled = CallRecords.Pooled(home);
-        // Lines by the worlds whose replay parts from the run that recorded the calls, and why: they stay off the board until the replay is faithful.
+        // Recorded world-call lines whose replay diverged from the recorded run are omitted from the baseline.
         var withdrawn = new List<(string Line, IReadOnlyList<string> Why)>();
         foreach (var directory in Directory.GetDirectories(Path.Combine(home, "worlds")).Prepend(Programs.Standard!)) {
             var made = session.Compile([.. Files.Find([directory]).Select(f => Files.Read(home, f))], true);
             if (made.All.Count > 0) return new(now, shares, withdrawn, [], made.All);
             foreach (var w in made.Worlds) now.Add($"world {w.World}", new(new(Nanoseconds(w.Tick(core, false)), 0), new(Nanoseconds(w.Tick(core, true)), 0)));
             if (directory != Programs.Standard) continue;
-            // Each module is priced alone and side by side, for no line of one reads another's. A product makes its machine code, PIR and
-            // symbol on first touch, so each is made here first.
+            // Force lazy machine code, PIR, and symbol initialization before estimating modules in parallel.
             var modules = made.Modules.Values.ToArray();
             foreach (var m in modules) _ = (m.Machine, m.Pir, m.Symbol);
             var lots = new (SortedDictionary<string, Price> Now, Dictionary<string, string> Shares, List<(string Line, IReadOnlyList<string> Why)> Withdrawn, Diagnostics Refused)[modules.Length];
@@ -153,8 +145,7 @@ public static class Prices {
             (SortedDictionary<string, Price>, Dictionary<string, string>, List<(string Line, IReadOnlyList<string> Why)>, Diagnostics) Lot(ModuleProduct m) {
                 var (board, told, off, refusals) = (new SortedDictionary<string, Price>(StringComparer.Ordinal), new Dictionary<string, string>(StringComparer.Ordinal),
                     new List<(string Line, IReadOnlyList<string> Why)>(), new Diagnostics());
-                // Each function and each generic's widest versions are priced side by side and once, and the worlds' calls of each right after its
-                // price, beside the `usual` blocks.
+                // Estimate each function and each generic's widest versions once in parallel, then record world-call estimates alongside `usual` blocks.
                 string Line(InterfaceGeneric g, Choice choice) => $"{m.Name}.{g.Name} for {(g.Type.Length > 0 ? choice.Name : $"{choice.Lanes} lanes")}";
                 var functions = m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu)).ToArray();
                 // Price each generic standalone using its widest 64-bit-fitting type (or first), for each number of lanes.
@@ -235,13 +226,12 @@ public static class Prices {
         return new(now, shares, withdrawn, refused.All, []);
     }
 
-    /// <summary>A board's lines by name: what follows each name, its price and what its cases did.</summary>
+    /// <summary>Parses baseline lines by entry name, mapping each name to its formatted times and workload notes.</summary>
     public static Dictionary<string, string> Lines(IEnumerable<string> board) =>
         board.Where(l => !l.StartsWith('#') && l.Contains("  ")).Select(l => l.Split("  ", 2)).ToDictionary(l => l[0].TrimEnd(), l => l[1].Trim(), StringComparer.Ordinal);
 
     /// <summary>
-    /// The lines to keep: each line priced now, and each withdrawn line as <paramref name="stored"/> has it, for a withdrawn line says that the
-    /// replay cannot price the function now, not that its price is gone. A line neither priced nor withdrawn is gone.
+    /// Returns current lines merged with stored entries for withdrawn lines whose replay diverged. Lines neither estimated nor withdrawn are dropped.
     /// </summary>
     public static SortedDictionary<string, string> Kept(IReadOnlyDictionary<string, string> now, IReadOnlyDictionary<string, string> stored, IEnumerable<string> withdrawn) {
         var kept = new SortedDictionary<string, string>(now.ToDictionary(), StringComparer.Ordinal);
@@ -255,11 +245,11 @@ public static class Prices {
 
     static double Nanoseconds(ulong picoseconds) => picoseconds == ulong.MaxValue ? double.PositiveInfinity : picoseconds / 1e3;
 
-    /// <summary>The usual and longest times of <paramref name="function"/> in <paramref name="code"/>, as the board writes them.</summary>
+    /// <summary>Returns the usual and longest formatted times for <paramref name="function"/> in <paramref name="code"/>.</summary>
     public static (string Usual, string Longest) Priced(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.MachineCode code, string function, X64.Core core) =>
         Of(modules, module, code, function, core) is var p ? ($"{p.Usual}", $"{p.Longest}") : default;
 
-    /// <summary>Makes <paramref name="a"/> and <paramref name="b"/> side by side.</summary>
+    /// <summary>Runs <paramref name="a"/> and <paramref name="b"/> in parallel.</summary>
     static (T, T) Both<T>(Func<T> a, Func<T> b) {
         var later = Task.Run(b);
         var first = a();
@@ -281,14 +271,13 @@ public static class Prices {
                 var each = (two - hundred) / 100;
                 return new(Math.Max(0, hundred - 100 * each), each);
             }
-            // Only the data ends a loop: no count is known without cases, so the board gives the time of a turn.
+            // Data-dependent loop without recorded counts: report time per iteration.
             var (ten, twenty) = Both(() => Run(longest, null, 10).Time, () => Run(longest, null, 20).Time);
             var turn = (twenty - ten) / 10;
             return new(Math.Max(0, ten - 10 * turn), turn, true);
         }
-        // The usual and the longest, and each pair of runs that a count is drawn from, are priced side by side.
         var (usual, longest) = Both(() => Of(false), () => Of(true));
-        // Scheduling can save a cycle or two, so clamp call and per-element times separately. A count of turns is the usual estimate's alone: the longest takes the limit.
+        // Scheduling can save a cycle or two, so clamp call and per-element times separately. Iteration counts apply only to usual estimates; longest uses the loop bound.
         return new(usual, usual.Turned ? longest : new(Math.Max(usual.Call, longest.Call), Math.Max(usual.Each, longest.Each)));
     }
 }

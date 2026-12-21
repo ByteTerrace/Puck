@@ -119,7 +119,7 @@ public sealed partial class Lowering {
         }
         foreach (var input in module.Inputs) {
             var at = b.Emit(v => new Load(v, env, 40 + 8 * input.Index), input.Name, PType.Ptr);
-            b.Set(input, input.Type is Ty.Owner or { InPlace: true } ? [at] : b.LoadAll(new LayoutDescriptor(LayoutRule.State, (StructType)input.Type.ToLayout()), -1, input.Type, at));
+            b.Set(input, input.Type is Ty.Owner or { InPlace: true } ? [at] : b.LoadAll(input.Type.InputLayout, input.Type is Ty.Record ? -1 : 0, input.Type, at));
         }
         b.Run(f.Body);
         foreach (var field in module.Fields.Where(x => b.Writes(f.Body, x.Variable))) {
@@ -832,6 +832,8 @@ public sealed partial class Lowering {
                 }
                 case Retyped r:
                     return Eval(r.A);
+                case Limbs l:
+                    return Resize(Numerators(FormulaOf(l.Of))[0], MostBits).Words;
                 case HeldPlace h:
                     return Eval(h.Address);
                 case AtomicUpdate x: {

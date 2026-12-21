@@ -26,8 +26,7 @@ export struct Plan {
   arena: u32           /// arena size in bytes
   present: u32         /// presentation block size in bytes
   family: [u8]
-  codes: &[Code] blocks: &[Block] steps: &[Step] seats: &[Seat]
-  links: u32           /// total count of declared ports and exports
+  codes: &[Code] blocks: &[Block] steps: &[Step] seats: &[Seat] ports: &[Port] exports: &[Export]
   previous: [u8]       /// copy descriptor list applied before each tick
   shown: [u8]          /// copy descriptor list populating the presentation block
   frame: [u8]          /// 32-byte SPIR-V frame program digest, or empty when no pass exists
@@ -35,7 +34,6 @@ export struct Plan {
   worlds: u32 retiring: u32
   entry: u32 run: u32
   simulation: [u8] presentation: [u8]
-  ports: [u8] port_count: u32
   programs: [u8] program_count: u32
   pools: [u8] pool_count: u32
   spare: ptr spare_bytes: u64    // Remaining bump-allocated index storage.
@@ -67,6 +65,18 @@ export struct Seat {
   bytes: u32
   view: ptr            /// opened `Layouts.Layout` pointer, or null before `dress`
 }
+/// A sampled port and its place inside the world header block ("_world"): the 32-byte id of the world it is bound to,
+/// the `u64` tick of its last sample and an optional record (`spec/input.md` §5).
+export struct Port {
+  key: u32 layout: u32 offset: u32
+  bytes: u32           /// size of the record in bytes
+  source: u32          /// offset of the text "world.export" naming what it reads
+  tag: u32             /// arena offset of the optional record's tag, known after `dress_port`
+  value: u32           /// arena offset of the record itself
+  view: ptr            /// opened `Layouts.Layout` pointer, or null before `dress_port`
+}
+/// A record in the arena that ports of other worlds read.
+export struct Export { key: u32 layout: u32 offset: u32 bytes: u32 }
 /// Declared memory pool entry in a node plan: sorted index and capacity in bytes.
 export struct Pool { number: u32 bytes: u64 }
 
@@ -236,25 +246,37 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
     seats[i].offset = Reader.word(r = &r)
   }
 
-  p.port_count = Reader.entries(r = &r)
-  p.ports = r.rest
-  let port = stack(Port)
-  for i in 0..p.port_count bound 4294967295 { next_port(r = &r, port = &port) }
-
-  let exports = Reader.entries(r = &r)
-  p.links = sat(p.port_count + exports)
-  var last: [u8] = ""
-  for i in 0..exports bound 4294967295 {
-    let key = Reader.string(r = &r)
+  let port_count = u64(Reader.entries(r = &r))
+  let port_room = more(p = &p, count = port_count * size(Port)) else { return .room }
+  let ports = claim(&[Port], port_room, port_count) else { return .room }
+  p.ports = ports
+  for i in 0..length(ports) {
+    ports[i].key = passed_text(p = &p, r = &r)
     let kind = Reader.word(r = &r)
-    Reader.skip(r = &r, count = 32)
-    let offset = Reader.word(r = &r)
-    let count = Reader.word(r = &r)
-    if kind < 1 or kind > 2 { return .plan_rest }
-    if u64(offset) + u64(count) > u64(p.arena) { return .outside }
-    if i > 0 and not Views.before(a = last, b = key) { return .unsorted }
-    last = key
+    ports[i].layout = passed(p = &p, r = &r, count = 32)
+    ports[i].offset = Reader.word(r = &r)
+    let capacity = Reader.word(r = &r)
+    ports[i].bytes = Reader.word(r = &r)
+    ports[i].source = passed_text(p = &p, r = &r)
+    if r.cut { return .plan_cut }
+    if kind != 1 { return if kind == 2 or kind == 3 then .links else .plan_rest }
+    if capacity != 1 { return .port }
   }
+
+  let export_count = u64(Reader.entries(r = &r))
+  let export_room = more(p = &p, count = export_count * size(Export)) else { return .room }
+  let exports = claim(&[Export], export_room, export_count) else { return .room }
+  p.exports = exports
+  for i in 0..length(exports) {
+    exports[i].key = passed_text(p = &p, r = &r)
+    let kind = Reader.word(r = &r)
+    exports[i].layout = passed(p = &p, r = &r, count = 32)
+    exports[i].offset = Reader.word(r = &r)
+    exports[i].bytes = Reader.word(r = &r)
+    if r.cut { return .plan_cut }
+    if kind != 1 { return if kind == 2 then .links else .plan_rest }
+  }
+  var last: [u8] = ""
 
   p.program_count = Reader.entries(r = &r)
   p.programs = r.rest
@@ -276,18 +298,6 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
     last = origin
   }
   return .none
-}
-
-struct Port { key: [u8] kind: u32 offset: u32 capacity: u32 most: u32 }
-
-fn next_port(r: &Reader.Cursor, port: &Port) {
-  port.key = Reader.string(r = &r)
-  port.kind = Reader.word(r = &r)
-  Reader.skip(r = &r, count = 32)
-  port.offset = Reader.word(r = &r)
-  port.capacity = Reader.word(r = &r)
-  port.most = Reader.word(r = &r)
-  Reader.skip_string(r = &r)
 }
 
 fn budget(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
@@ -460,20 +470,21 @@ fn placed(p: &Plan) -> Refusals.Why {
     if not inside(r = &r, source = p.arena, to = p.present) { return .outside }
     last = to
   }
-  Reader.open(r = &r, from = p.ports)
-  let port = stack(Port)
-  var key: [u8] = ""
-  for i in 0..p.port_count bound 4294967295 {
-    next_port(r = &r, port = &port)
-    if port.kind < 1 or port.kind > 3 { return .plan_rest }
-    let sampled = port.kind == 1
-    if port.capacity == 0 or (sampled and port.capacity != 1) { return .port }
-    let entry = Wholes.align_down(x = u64(port.most) + (if sampled then 47 else 23), to = 8)
-    let begin = u64(port.offset) + (if sampled then 0 else 48)
-    if begin > u64(world) { return .outside }
-    if u64(port.capacity) > wrap(u64(world) - begin) / max(entry, 1) { return .outside }
-    if i > 0 and not Views.before(a = key, b = port.key) { return .unsorted }
-    key = port.key
+  let ports = p.ports
+  for i in 0..length(ports) {
+    if u64(ports[i].offset) + 41 + u64(ports[i].bytes) > u64(world) { return .outside }
+    if i > 0 {
+      let key = text(p = &p, at = ports[i].key)
+      if not Views.before(a = text(p = &p, at = ports[i - 1].key), b = key) { return .unsorted }
+    }
+  }
+  let exports = p.exports
+  for i in 0..length(exports) {
+    if u64(exports[i].offset) + u64(exports[i].bytes) > u64(p.arena) { return .outside }
+    if i > 0 {
+      let key = text(p = &p, at = exports[i].key)
+      if not Views.before(a = text(p = &p, at = exports[i - 1].key), b = key) { return .unsorted }
+    }
   }
   if p.kind == .world and (p.worlds != 0 or p.retiring != 0 or p.pool_count != 0) { return .budget }
   return .none
@@ -514,6 +525,33 @@ export fn dress(p: &Plan, i: u32, view: ptr, bytes: u32) -> bool {
   return bytes <= 65535 and u64(seat.offset) + u64(bytes) <= u64(world.bytes)
 }
 
+/// Attaches opened layout pointer `view` of byte size `bytes` and alignment `align` to port `i`, and places its
+/// optional record. Returns `true` if the size is the plan's and the record fits inside the world header block
+/// ("_world").
+export fn dress_port(p: &Plan, i: u32, view: ptr, bytes: u32, align: u32) -> bool {
+  let world = &p.blocks[0] else { return false }
+  let port = &p.ports[i] else { return false }
+  let tag = u64(port.offset) + (if align == 16 then 48 else 40)
+  let value = tag + u64(align)
+  if align > 16 or bytes != port.bytes or value + u64(bytes) > u64(world.bytes) { return false }
+  port.view = view
+  port.tag = wrap(u32(tag))
+  port.value = wrap(u32(value))
+  return true
+}
+
+/// Returns the export of `p` with this key and 32-byte layout digest, or `none`.
+export fn exported(p: &Plan, key: [u8], layout: [u8]) -> u32? {
+  let exports = p.exports
+  for i in 0..length(exports) {
+    if Views.equal(a = text(p = &p, at = exports[i].key), b = key)
+        and Views.equal(a = name(p = &p, at = exports[i].layout), b = layout) {
+      return wrap(u32(i))
+    }
+  }
+  return none
+}
+
 /// Validates `command` bytes against `seat`'s byte size and opened layout.
 export fn accepts(p: &Plan, seat: u32, command: [u8]) -> Refusals.Why {
   let one = &p.seats[seat] else { return .absent }
@@ -522,10 +560,20 @@ export fn accepts(p: &Plan, seat: u32, command: [u8]) -> Refusals.Why {
   return if Layouts.holds(v = &layout[0], block = command) then .none else .command_value
 }
 
-/// Returns the maximum serialized TickInput size in bytes for a port-free plan (`spec/budget.md` §3).
+/// Validates `record` bytes against `port`'s opened layout.
+export fn takes(p: &Plan, port: u32, record: [u8]) -> Refusals.Why {
+  let one = &p.ports[port] else { return .absent }
+  if length(record) != u64(one.bytes) { return .record_size }
+  let layout = claim(&[Layouts.Layout], one.view, 1)
+  return if Layouts.holds(v = &layout[0], block = record) then .none else .command_value
+}
+
+/// Returns the maximum serialized TickInput size in bytes (`spec/budget.md` §3).
 export fn input_most(p: &Plan) -> u64 {
+  let ports = p.ports
   let seats = p.seats
   var most: u64 = 51
+  for i in 0..length(ports) { most = most + 48 + u64(ports[i].bytes) }
   for i in 0..length(seats) { most = most + 4 + u64(seats[i].bytes) }
   return most
 }

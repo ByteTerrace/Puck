@@ -80,9 +80,6 @@ All inputs bound to `seat pad` share one record type, a state struct
 without arrays that admits all zeros at rest, or an array of optional
 records for several players. See [device mappings](input.md#7-device-events).
 
-`export drive = pad` publishes a seat and `port link from Pilot.drive`
-binds it like a seat, though the node refuses [ports and world exports](input.md#5-ports).
-
 ## 4. Values and control
 
 ### Types and literals
@@ -139,7 +136,7 @@ caller’s view.
   See [`wrap` and `sat`](#operators-and-loops) for integer overflow modes.
   Only `unit64` allows wrapping fixed-point sums and differences.
 
-#### What is always proved
+#### How the checker infers ranges
 
 With `state { lit: u32 in 0..=24 }`, the checker refuses `lit = lit - 1`
 in the tick. The difference ranges over `-1..=23`. Guard the subtraction.
@@ -162,7 +159,7 @@ fn recount(own: &State) {
 }
 ```
 
-Every compiler proves at least the following. A range has two inclusive
+A range has two inclusive
 ends and may exclude zero. A vector shares one range across lanes.
 [Fixed-point formulas](arithmetic.md#fixed-formulas) stay exact until
 a rounding point, which rounds both ends.
@@ -243,12 +240,13 @@ Bernstein coefficient over the names’ ranges.
 
 The compiler may prove more than this to accept more programs or make them
 faster. A refusal must follow from the rules above or a missing proof, never
-from an extra fact. The language may change: a rule that gets better may
-refuse a program that an earlier compiler accepted.
+from an extra fact.
 
 ### Bindings and calls
 
-Module declarations are visible throughout their module. Names are distinct.
+Module declarations are visible throughout their module. Names are distinct,
+but a local value or parameter may have a function’s name: before `(` a name
+is a function, anywhere else a value, as in `let slope = slope(a = x)`.
 A function cannot read state fields or inputs by name and may reuse their names locally.
 Ticks, migrations and passes reserve them.
 
@@ -261,7 +259,9 @@ Ticks, migrations and passes reserve them.
   leave T, stands for its expression: each read gives what the expression
   gives written there, exact where exact width holds, wrapped to T where
   `wrap` is active, and otherwise required to fit T. Its type is T. With an
-  `else`, such a `let` says its type. See design/lets.md.
+  `else`, such a `let` says its type.
+  T is not what a comparison sees: for `n: u32 in 0..=9`, `let d = n - 9`
+  has type `u32`, and `d < 0` still compares the exact value, down to −9.
 - `x += e` assigns `x + (e)`. Like `-=`, `*=` and `/=`, it evaluates the
   place once, reads its old value, then evaluates `e`. None yields a value.
 - Name struct members and call arguments in declaration order. `positional fn`
@@ -354,7 +354,7 @@ type it declares. Any other operator or call needs operands that fit their types
 
 A comparison's operands are exact further: through `+`, `-` and `*` and parentheses, a sum, difference or product
 may pass 128 bits, to 256 (`R001` past that), and two integers of types that no 128-bit type holds together
-compare by value. Such a value stands only there: anywhere else past 128 bits it is refused, as before.
+compare by value. Such a value stands only there: anywhere else past 128 bits it is refused.
 
 - `sat` holds the result of the one operation directly inside it at the ends
   of its type: `+`, `-`, `*`, `sum`, unary `-`, `abs`, a conversion such as
@@ -584,6 +584,29 @@ as an argument. Checking covers the full declared range, so lengths,
 ranges and constants cannot depend on it. A change takes effect with
 the next plan and leaves existing state intact.
 
+### Ports
+
+`export level = Tide.level` in a world lets other worlds read a state field of
+one of its instances. The module must `export state`. `port sea from tide.level`
+reads it in another world and binds like a seat.
+
+```puck
+input sea: fixed64?
+tick {
+  let level = sea else { return }
+  height = max(level, bed)
+}
+```
+
+The input is an optional value of the exported type, so that type is a number,
+vector, `bool`, enum or a struct of them without an array. It is `none` until the
+other world has run and its export has arrived. Then it holds that world's state
+after its last completed tick, never one of the same instant, and keeps it if the
+other world stops. A slower world gives the same value several times, and a faster
+one skips some. See [what a sample holds](input.md#5-ports).
+
+`puckc run` plays the worlds of its paths [side by side](../bootstrap/Compiler/README.md#playing-worlds).
+
 ## 9. Interfaces
 
 Import a declared interface by name. A module names it after `implements`.
@@ -680,7 +703,7 @@ Lanes of a vector still require proof, except inside `sum`.
 
 ### Proofs and lifetimes
 
-Beyond [inferred ranges](#what-is-always-proved), the checker tracks
+Beyond [inferred ranges](#how-the-checker-infers-ranges), the checker tracks
 `a + k <= b` between integer names, including lengths of named views.
 Value-preserving conversions retain the name. Bind products, calls and
 lanes before comparing them.
@@ -742,11 +765,15 @@ modules in the same sources. They exclude host, foreign code, cells,
 interface bindings and optional CPU instructions.
 
 `every` accepts numbers, vectors, booleans, enums, structs, optional
-values of these types and views of numbers. For a single number it tries
-[edges](../bootstrap/Compiler/Products/Trials.cs) first, exhausting ranges
-up to 400 values. Sampling uses 400 repeatable cases.
+values of these types and views of numbers. It tries all inputs where the
+product of their ranges is at most 65,536, as for two `u8`, unless that takes
+more than [2²⁵ steps](../bootstrap/Compiler/Products/Trials.cs) of the
+interpreter. Otherwise it draws 400 repeatable cases, and for a single number
+tries edges first.
 
-`check` runs `every` and `example`. `build`, `compose` and `link` check without running.
+`check` runs `every` and `example`. After new or changed `every` blocks hold it
+says which were tried on all inputs and which on drawn ones, as `serve` and
+`run` do. `build`, `compose` and `link` check without running.
 `serve` and `run` try affected cases after publication. With `--ticks`,
 `run` tries them at the end and exits with 1 if one fails.
 Errors confined to documentation, examples, properties or `usual` blocks leave
