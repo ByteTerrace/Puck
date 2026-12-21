@@ -25,6 +25,20 @@ convert: `u8('0')`.
 
 ### Passes
 
+A compute pass produces one value per element for the rest of this frame.
+
+```puck
+pass scaled: compute(777) {
+  kernel(i: element_index) -> u32 { u32(i) * 2 }
+}
+```
+
+The count is a constant from 1 through 4,194,240. The index is an `i32`
+in `0..777` here. Return a 32-bit or 64-bit number or vector. A later
+kernel, vertex or fragment in this module can read `scaled[n]` if it can
+prove that `n` is in range. Each module instance has its own results.
+Only the kernel writes them. They never enter simulation state.
+
 Only a module’s first graphics pass may set `clear`. Draw opaque passes
 first, then blended passes far to near. `blend = over` expects premultiplied
 colour. `blend = add` sums colours. See [drawing and blending](frame.md#3-what-a-shader-reads).

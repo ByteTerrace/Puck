@@ -8,6 +8,8 @@ public sealed record FramePass(Digest Vertex, Digest Fragment, uint Vertices, ui
     /// <summary>Gets whether the pass depth-tests against the frame depth buffer (and writes depth when blending is <see cref="Blend.None"/>).</summary>
     public bool Depth { get; init; }
     public Blend Blend { get; init; }
+    public const int Group = 64;
+    public bool Computes => Fragment.IsZero;
     public const uint Nothing = uint.MaxValue;
 }
 
@@ -24,7 +26,7 @@ public sealed record FrameProgram(Seq<float> Clear, Seq<FramePass> Passes) {
             w.F32(c);
         }
         foreach (var p in Passes) {
-            w.D(p.Vertex).D(p.Fragment).U32(p.Vertices).U32(p.Instances).U32(p.Shown).U32(p.Depth ? 1 : 0).U32((uint)p.Blend);
+            w.D(p.Vertex).D(p.Fragment).U32(p.Vertices).U32(p.Instances).U32(p.Shown).U32(p.Computes ? 2 : p.Depth ? 1 : 0).U32((uint)p.Blend);
         }
         return w.ToArray();
     }
@@ -45,8 +47,8 @@ public sealed record FrameProgram(Seq<float> Clear, Seq<FramePass> Passes) {
         for (var i = 0; i < np; i++) {
             var pass = new FramePass(r.D("vertex"), r.D("fragment"), r.U32("vertices"), r.U32("instances"), r.U32("shown"));
             var depth = r.U32("depth");
-            Require.That(depth <= 1, "FRM06", $"Pass {i} depth flag is {depth}; expected 0 or 1. Compose the plan again.");
-            passes.Add(pass with { Depth = depth != 0, Blend = (Blend)r.U32("blend") });
+            Require.That(depth <= 2 && (depth == 2) == pass.Computes, "FRM06", $"Pass {i} mode {depth} does not match its shader stages. Compose the plan again.");
+            passes.Add(pass with { Depth = depth == 1, Blend = (Blend)r.U32("blend") });
         }
         r.End("FRM99");
         var program = new FrameProgram(clear, passes.ToArray()) { Target = codeTarget };
@@ -60,7 +62,11 @@ public sealed record FrameProgram(Seq<float> Clear, Seq<FramePass> Passes) {
             var p = Passes[i];
             void Field(bool ok, string field, object value, string why) =>
                 Require.That(ok, "FRM06", $"Pass {i} field `{field}` value {value} is invalid: {why}. Compose the plan again.");
-            Field(!p.Vertex.IsZero && !p.Fragment.IsZero, "stages", "zero", "both shader digests must be nonzero");
+            Field(!p.Vertex.IsZero, "stages", "zero", "missing vertex or kernel shader");
+            if (p.Computes) {
+                Field(p.Vertices <= 65535 * FramePass.Group && p.Instances is 1 or 2 or 3 or 4 or 6 or 8 && !p.Depth && p.Blend == Blend.None,
+                    "kernel", p.Vertices, "invalid dispatch extent, element stride or graphics options");
+            }
             Field(p.Vertices > 0, "vertices", p.Vertices, "expected at least one vertex");
             Field(p.Instances > 0, "instances", p.Instances, "expected at least one instance");
             Field(p.Shown == FramePass.Nothing || (p.Shown % 16 == 0 && p.Shown < (presentSize ?? uint.MaxValue)), "shown", p.Shown, "expected `0xffffffff` or a 16-byte aligned offset in the present block");

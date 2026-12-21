@@ -1,0 +1,103 @@
+using System.Runtime.InteropServices;
+using Puck.Compiler;
+using Puck.Formats;
+
+namespace Puck.Laws;
+
+public static unsafe partial class GpuLaws {
+    internal const string Kernels = """
+        module Work
+        pass series: compute(777) {
+          kernel(i: element_index) -> u64 { sat(u64(i) + 4294967296) }
+        }
+        pass following: compute(777) {
+          kernel(i: element_index) -> u64 { sat(series[i] + 1) }
+        }
+        """;
+
+    const int Elements = 777, ResultBytes = (Elements * 2 + FramePass.Group) * sizeof(ulong);
+
+    static ModuleProduct Program() {
+        var built = new Session().Compile([new Source("work.puck", Kernels)], true);
+        Assert.True(built.Succeeded, string.Join('\n', built.Diagnostics));
+        return built.Modules["Work"];
+    }
+
+    static void CheckElements(ReadOnlySpan<ulong> actual) {
+        for (var i = 0; i < actual.Length; i++) {
+            var expected = i < 2 * Elements ? (1UL << 32) + (uint)(i % Elements + i / Elements) : 0xA5A5A5A5A5A5A5A5UL;
+            Assert.Equal(expected, actual[i], $"computed element {i} including tail sentinel");
+        }
+    }
+
+    internal static void EmittedKernels() {
+        var module = Program();
+        var push = new byte[24];
+        var words = new uint[ResultBytes / sizeof(uint)];
+        Array.Fill(words, 0xA5A5A5A5u);
+        uint offset = 0;
+        foreach (var pass in module.Passes) {
+            var code = module.Bytes[pass.Vertex];
+            if (SpirvVal.Tool is not null) SpirvVal.Check(code);
+            var shader = new SpirVMeaning(code);
+            BitConverter.GetBytes(offset).CopyTo(push, 20);
+            for (var i = 0; i < 13 * FramePass.Group; i++) {
+                shader.Run(new([], new() { [28] = [May.Of(i), May.Of(0), May.Of(0)] }, push, words));
+            }
+            offset += pass.Vertices * pass.Instances;
+        }
+        CheckElements(MemoryMarshal.Cast<uint, ulong>(words.AsSpan()));
+    }
+
+    // The guard must cover all reads as well as stores. Leave room for a complete extra
+    // workgroup and check that every word beyond the last result remains untouched.
+    static void ComputeValues(Gpu gpu, ulong buffer) {
+        var work = Program();
+        var dev = gpu.Device;
+        const uint storage = 7, compute = 0x20;
+        var binding = new SetBinding { Binding = 1, Type = storage, Count = 1, Stages = compute };
+        var description = new SetDescription { SType = 32, Count = 1, Bindings = &binding };
+        ulong setLayout;
+        Gpu.Check(((delegate* unmanaged<nint, SetDescription*, nint, ulong*, int>)gpu.D("vkCreateDescriptorSetLayout"))(dev, &description, 0, &setLayout), "vkCreateDescriptorSetLayout");
+        gpu.Destroy("vkDestroyDescriptorSetLayout", setLayout);
+        uint* size = stackalloc uint[] { storage, 1 };
+        var room = new SetPool { SType = 33, Max = 1, Count = 1, Sizes = size };
+        ulong descriptors;
+        Gpu.Check(((delegate* unmanaged<nint, SetPool*, nint, ulong*, int>)gpu.D("vkCreateDescriptorPool"))(dev, &room, 0, &descriptors), "vkCreateDescriptorPool");
+        gpu.Destroy("vkDestroyDescriptorPool", descriptors);
+        var requested = new SetAllocation { SType = 34, Pool = descriptors, Count = 1, Layouts = &setLayout };
+        ulong set;
+        Gpu.Check(((delegate* unmanaged<nint, SetAllocation*, ulong*, int>)gpu.D("vkAllocateDescriptorSets"))(dev, &requested, &set), "vkAllocateDescriptorSets");
+        ulong* whole = stackalloc ulong[] { buffer, 0, ulong.MaxValue };
+        var write = new SetWrite { SType = 35, Set = set, Binding = 1, Count = 1, Type = storage, Buffer = whole };
+        ((delegate* unmanaged<nint, uint, SetWrite*, uint, void*, void>)gpu.D("vkUpdateDescriptorSets"))(dev, 1, &write, 0, null);
+        var range = new PushRange { Stages = compute, Size = 24 };
+        var layout = Layout(gpu, &range, &setLayout);
+        var cmd = Begin(gpu, out var pool);
+        ((delegate* unmanaged<nint, uint, ulong, uint, uint, ulong*, uint, uint*, void>)gpu.D("vkCmdBindDescriptorSets"))(cmd, 1, layout, 0, 1, &set, 0, null);
+        uint offset = 0;
+        foreach (var pass in work.Passes) {
+            Assert.Equal((777u, 2u), (pass.Vertices, pass.Instances), "dispatch elements and words");
+            var stage = new StageInfo { SType = 18, Stage = compute, Module = gpu.ShaderModule(work.Bytes[pass.Vertex]), Name = gpu.Utf8("main") };
+            var info = new ComputeInfo { SType = 29, Stage = stage, Layout = layout, BaseIndex = -1 };
+            ulong pipeline;
+            Gpu.Check(((delegate* unmanaged<nint, ulong, uint, ComputeInfo*, nint, ulong*, int>)gpu.D("vkCreateComputePipelines"))(dev, 0, 1, &info, 0, &pipeline), "vkCreateComputePipelines");
+            gpu.Destroy("vkDestroyPipeline", pipeline);
+            ((delegate* unmanaged<nint, uint, ulong, void>)gpu.D("vkCmdBindPipeline"))(cmd, 1, pipeline);
+            ((delegate* unmanaged<nint, ulong, uint, uint, uint, void*, void>)gpu.D("vkCmdPushConstants"))(cmd, layout, compute, 20, 4, &offset);
+            ((delegate* unmanaged<nint, uint, uint, uint, void>)gpu.D("vkCmdDispatch"))(cmd, 13, 1, 1);
+            offset += pass.Vertices * pass.Instances;
+            var memory = new MemoryBarrier2 { SType = 1000314000, SrcStage = 0x800, SrcAccess = 0x40, DstStage = 0x800 | 0x4000, DstAccess = 0x20 | 0x2000 };
+            var dep = new Dependency { SType = 1000314003, MemoryCount = 1, Memory = &memory };
+            ((delegate* unmanaged<nint, Dependency*, void>)gpu.D("vkCmdPipelineBarrier2"))(cmd, &dep);
+        }
+        Submit(gpu, cmd, pool);
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct SetBinding { public uint Binding, Type, Count, Stages; public void* Samplers; }
+    [StructLayout(LayoutKind.Sequential)] struct SetDescription { public int SType; public void* Next; public uint Flags, Count; public SetBinding* Bindings; }
+    [StructLayout(LayoutKind.Sequential)] struct SetPool { public int SType; public void* Next; public uint Flags, Max, Count; public uint* Sizes; }
+    [StructLayout(LayoutKind.Sequential)] struct SetAllocation { public int SType; public void* Next; public ulong Pool; public uint Count; public ulong* Layouts; }
+    [StructLayout(LayoutKind.Sequential)] struct SetWrite { public int SType; public void* Next; public ulong Set; public uint Binding, Element, Count, Type; public void* Image; public ulong* Buffer; public void* View; }
+    [StructLayout(LayoutKind.Sequential)] struct ComputeInfo { public int SType; public void* Next; public uint Flags; public StageInfo Stage; public ulong Layout, Base; public int BaseIndex; }
+}

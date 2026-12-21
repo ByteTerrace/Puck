@@ -1197,6 +1197,16 @@ public sealed partial class Checker {
     static Range Known(Ty type, UInt128 bits) => type.Scalar is { IsFloat: false } t ? Range.Exactly(Literals.Value(t, bits)) : default;
 
     Expr Element(Syntax s) {
+        if (where == Where.Shader && s.Nodes is [{ Kind: SyntaxKind.Name } id, _] && !locals.ContainsKey(id.Text)
+            && module.Passes.FirstOrDefault(p => p.Name == id.Text) is { Kernel: { } kernel } sourcePass) {
+            if (sourcePass == drawn) return Bad("E003", id.Span, new($"`{id.Text}` is still being computed") {
+                Help = "Read an earlier pass or a state field with `latest`.",
+            }, Stand(s.Span, Zero(kernel.Result)));
+            var index = Index(s, sourcePass.Elements);
+            if (index.Type.IsUnknown) return UnknownValue;
+            Noted(id.Span, "", sourcePass.Name, null, Uses.Reads);
+            return new ElementRead(sourcePass, index, kernel.Result) { Range = kernel.Result.Domain };
+        }
         if (where == Where.Shader && Constants(s) is { } shown) {
             return shown.Type.IsUnknown ? UnknownValue : Fits(shown.Type) ? ShownAt(s.Span, s.Span, shown) : Unseen(s, shown.Type);
         }

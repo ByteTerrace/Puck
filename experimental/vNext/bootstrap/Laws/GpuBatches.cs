@@ -12,7 +12,7 @@ public static unsafe partial class GpuLaws {
     internal const int Stride = 64, Texel = 16;
 
     // Returns per-batch pixel buffers for the three render targets in instance order, plus the device name.
-    internal static (byte[][][] Pixels, string Device) Values(IReadOnlyList<Batch> batches, int columns, int rows) {
+    internal static (byte[][][] Pixels, string Device) Values(IReadOnlyList<Batch> batches, int columns, int rows, bool checkKernels = false) {
         uint[] formats = [107, 108, 109];       // R32G32B32A32_UINT, _SINT, _SFLOAT: mandatory color attachments (Vulkan "Required Format Support")
         var (width, height) = (columns, rows * batches.Count);
         using var gpu = Gpu.Open();
@@ -37,6 +37,14 @@ public static unsafe partial class GpuLaws {
             Gpu.Check(((delegate* unmanaged<nint, ulong, ulong, ulong, uint, void**, int>)gpu.D("vkMapMemory"))(dev, memory, 0, (ulong)size, 0, &at), "vkMapMemory");
             use((nint)at);
             ((delegate* unmanaged<nint, ulong, void>)gpu.D("vkUnmapMemory"))(dev, memory);
+        }
+
+        if (checkKernels) {
+            const int bytes = ResultBytes;
+            var results = Buffer(bytes, 0x20, out var memory);
+            Mapped(memory, bytes, at => new Span<byte>((void*)at, bytes).Fill(0xA5));
+            ComputeValues(gpu, results);
+            Mapped(memory, bytes, at => CheckElements(new ReadOnlySpan<ulong>((void*)at, bytes / sizeof(ulong))));
         }
 
         var starts = new int[batches.Count + 1];

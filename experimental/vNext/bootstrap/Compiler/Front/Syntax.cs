@@ -5,7 +5,7 @@ namespace Puck.Compiler;
 public enum SyntaxKind : byte {
     File, Module, Raw, Takes, Import, Input, State, Field, Lineage, Retired, Constant, Struct, Member, Enum, EnumValue, Dotted, Begin, Tick, Migrate,
     Function, Parameters, Parameter, Foreign, ForeignFunction, Cell, Entry, Random,
-    Pass, Vertex, Fragment, Draw,
+    Pass, Vertex, Fragment, Draw, Kernel,
     World, Rate, Seat, Port, Export, Instance, Budget, BudgetItem, Node, Platform, Limit, NodeEntry,
     Interface, InterfaceFunction, Where,
     Example, Block, Let, Var, Bindings, Assign, If, For, While, Match, Arm, Otherwise, Return, Break, Continue, Discard, Call, Value,

@@ -239,6 +239,7 @@ fn presenting(d: &Block, a: &Candidates, physical: ptr) -> u32? {
   for q in 0..min(a.families, 16) bound 16 {
     a.presents = 0
     if a.queues[q].queueFlags & .graphics != .none
+        and a.queues[q].queueFlags & .compute != .none
         and Vk.getPhysicalDeviceSurfaceSupportKHR(
           i = &d.instance,
           physicalDevice = physical,

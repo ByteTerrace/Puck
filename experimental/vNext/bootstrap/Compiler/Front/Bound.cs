@@ -146,6 +146,11 @@ public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int St
     public Moment At { get; init; }
     public override bool Eager => false;
 }
+
+/// <summary>A proved read from one earlier kernel in this module instance.</summary>
+public sealed record ElementRead(PassSymbol Source, Expr Index, Ty Type) : Expr(Type) {
+    public override bool Eager => false;
+}
 /// <summary>Describes a state field, enum payload, or constant accessed by a shader.</summary>
 public sealed record ShownPlace(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, Ty Type, Moment At) {
     /// <summary>Null for state, empty for a number input, otherwise one row per constant or table element. <c>Offset</c> counts lanes within a row.</summary>
@@ -318,6 +323,11 @@ public sealed class PassSymbol(string name) {
     public bool Sized { get; set; }
     /// <summary>Interpolated values passed from vertex stage to fragment stage, in order.</summary>
     public List<Variable> Between { get; } = [];
+    public FunctionSymbol? Kernel { get; set; }
+    public IEnumerable<FunctionSymbol> Stages => new[] { Kernel, Vertex, Fragment }.OfType<FunctionSymbol>();
+    public int FirstWord { get; set; }
+    public int Words => Kernel?.Result.Pir is { } t ? t.Lanes * (t.Width / 32) : 0;
+    public int Elements { get; set; }
     public FunctionSymbol? Vertex { get; set; }
     public FunctionSymbol? Fragment { get; set; }
     public int Draw { get; set; } = 3;

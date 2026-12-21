@@ -2100,7 +2100,7 @@ public sealed partial class Checker {
                 }
             }
         }
-        foreach (var f in module.Passes.SelectMany(p => new[] { p.Vertex, p.Fragment }).OfType<FunctionSymbol>()) {
+        foreach (var f in module.Passes.SelectMany(p => p.Stages)) {
             foreach (var (callee, span) in f.Calls.Where(c => !Effect.Gpu.HasFlag(c.Callee.Effect) || c.Callee.OutsideGpu is not null)) {
                 var why = callee.Node ?? (callee.OutsideGpu is { } o ? NoShader(o.Type) : "it uses CPU memory");
                 Error("E003", span, new($"Shader cannot call {FunctionSymbol.Said(callee.Name)}") {

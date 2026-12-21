@@ -77,5 +77,9 @@ public static unsafe class GpuEdits {
         nint With(params FramePass[] passes) => s.Serve((World.Frame! with { Passes = passes }).Encode());
         Assert.Equal(44UL, Drawn(45, With(pass with { Fragment = Digest.Of(wide) })), "missing shaderInt64 must retain the active program");
         Assert.True(s.Lines.Any(l => l.Contains("FRM10") && l.Contains("shaderInt64")), "name the missing device feature");
+        s.Serve(fragment);
+        var kernel = new FramePass(pass.Vertex, Digest.Zero, 777, 1, FramePass.Nothing);
+        Assert.Equal(46UL, Drawn(46, With(kernel, kernel, pass)), "compute followed by compute and draw");
+        Assert.True(s.Dispatches >= 2, "both dispatches must be recorded");
     }
 }

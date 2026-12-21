@@ -106,7 +106,7 @@ sealed class Emitter {
         asm.Capability(1);                      // Shader
         asm.MemoryModel(0, 1);                  // Logical GLSL450
         var inputs = iface.Inputs.Select(x => Interface(x.Binding, x.Type, Input, iface.Stage == Stage.Fragment && !x.Type.IsFloat)).ToList();
-        var outputs = iface.Outputs.Select(x => Interface(x.Binding, x.Type, Output, false)).ToList();
+        var outputs = iface.Outputs.Where(x => iface.Stage != Stage.Compute).Select(x => Interface(x.Binding, x.Type, Output, false)).ToList();
         uint pushVar = 0, pushStruct = 0;
         if (iface.Push is { } p) {
             pushStruct = asm.TypeStruct([.. p.Members.Select(m => Type(m.Type))]);
@@ -116,22 +116,24 @@ sealed class Emitter {
             }
             pushVar = asm.Variable(asm.TypePointer(PushConstant, pushStruct), PushConstant);
         }
-        uint words = 0;
         var blocks = cfg.ReversePostorder().ToList();
-        if (blocks.Any(b => b.Body.Any(n => n is LoadShown))) {
+        uint Buffer(uint binding, bool writable) {
             var array = asm.TypeRuntimeArray(Type(PType.U32));
             asm.Decorate(array, ArrayStride, 4);
             var block = asm.TypeStruct(array);
             asm.Decorate(block, BlockDecoration);
-            asm.MemberDecorate(block, 0, NonWritable);
+            if (!writable) asm.MemberDecorate(block, 0, NonWritable);
             asm.MemberDecorate(block, 0, Offset, 0);
-            words = asm.Variable(asm.TypePointer(StorageBuffer, block), StorageBuffer);
+            var words = asm.Variable(asm.TypePointer(StorageBuffer, block), StorageBuffer);
             asm.Decorate(words, DescriptorSet, 0);
-            asm.Decorate(words, BoundTo, 0);
+            asm.Decorate(words, BoundTo, binding);
+            return words;
         }
+        var words = blocks.Any(b => b.Body.Any(n => n is LoadShown { Computed: false })) ? Buffer(0, false) : 0;
+        var computed = blocks.Any(b => b.Body.Any(n => n is StoreWord or LoadShown { Computed: true })) ? Buffer(1, iface.Stage == Stage.Compute) : 0;
         var main = asm.Id();
         var (model, _) = Model(iface.Stage);
-        asm.EntryPoint(model, main, "main", [.. inputs, .. outputs, .. new[] { pushVar, words }.Where(v => v != 0)]);
+        asm.EntryPoint(model, main, "main", [.. inputs, .. outputs, .. new[] { pushVar, words, computed }.Where(v => v != 0)]);
         if (iface.Stage == Stage.Fragment) {
             asm.ExecutionMode(main, 7);         // OriginUpperLeft
             if (iface.Outputs.Any(x => x.Binding.Builtin == "frag_depth")) {
@@ -169,8 +171,13 @@ sealed class Emitter {
                         break;
                     }
                     case LoadShown l: {
-                        var at = asm.Result(Ops.AccessChain, asm.TypePointer(StorageBuffer, Type(PType.U32)), words, asm.Constant(asm.TypeInt(32, true), 0), Ref(l.Index));
+                        var at = asm.Result(Ops.AccessChain, asm.TypePointer(StorageBuffer, Type(PType.U32)), l.Computed ? computed : words, asm.Constant(asm.TypeInt(32, true), 0), Ref(l.Index));
                         asm.Code(Ops.Load, Type(l.Out.Type), Ref(l.Out), at);
+                        break;
+                    }
+                    case StoreWord s: {
+                        var at = asm.Result(Ops.AccessChain, asm.TypePointer(StorageBuffer, Type(PType.U32)), computed, asm.Constant(asm.TypeInt(32, true), 0), Ref(s.Index));
+                        asm.Code(Ops.Store, at, Ref(s.Word));
                         break;
                     }
                     case StoreOutput s:

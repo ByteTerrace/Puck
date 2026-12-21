@@ -172,8 +172,8 @@ public static class GpuValueLaws {
     }
 
     // Runs batches on a Vulkan 1.3 device (with NoContraction added) and reports the first mismatch per batch.
-    static ((int Instance, string How)?[] Wrong, string Device) FirstWrongOnDevice(IReadOnlyList<Trial> trials) {
-        var (pixels, device) = GpuLaws.Values([.. trials.Select(t => new GpuLaws.Batch(SpirVMeaning.Precise(t.Vertex), SpirVMeaning.Precise(t.Fragment), t.Push, t.Instances))], Columns, Rows);
+    static ((int Instance, string How)?[] Wrong, string Device) FirstWrongOnDevice(IReadOnlyList<Trial> trials, bool checkKernels = false) {
+        var (pixels, device) = GpuLaws.Values([.. trials.Select(t => new GpuLaws.Batch(SpirVMeaning.Precise(t.Vertex), SpirVMeaning.Precise(t.Fragment), t.Push, t.Instances))], Columns, Rows, checkKernels);
         return ([.. trials.Select((t, b) => Wrong(t, pixels[b]))], device);
     }
 
@@ -214,6 +214,7 @@ public static class GpuValueLaws {
 
     public static void EmittedValues() {
         var trials = Judged(5, 4);
+        GpuLaws.EmittedKernels();
         if (SpirvVal.Tool is null) {
             Console.WriteLine("spirv/values: spirv-val unavailable; skipping validation");
             return;
@@ -247,7 +248,7 @@ public static class GpuValueLaws {
         var clock = Stopwatch.StartNew();
         var trials = Enumerable.Range(0, batches).Select(b => Make(seed, b)).ToList();
         var made = clock.ElapsedMilliseconds;
-        var (wrong, device) = FirstWrongOnDevice(trials);
+        var (wrong, device) = FirstWrongOnDevice(trials, true);
         for (var b = 0; b < batches; b++) {
             if (wrong[b] is { } w) {
                 var t = trials[b];

@@ -35,7 +35,7 @@ sealed partial class Lowering {
             [.. entry.Params.Select((p, i) => (entry.ParamBindings[i]!, p.Type))],
             [.. entry.Results.Select((t, i) => (entry.ResultBindings[i]!, t))],
             l.push, [.. entry.LocalSize]);
-        foreach (var t in iface.Inputs.Select(x => x.Type).Concat(iface.Outputs.Select(x => x.Type)).Concat(l.push?.Members.Select(m => m.Type) ?? [])) {
+        foreach (var t in iface.Inputs.Select(x => x.Type).Concat(iface.Outputs.Where(x => entry.Stage != Stage.Compute).Select(x => x.Type)).Concat(l.push?.Members.Select(m => m.Type) ?? [])) {
             l.Subset(t, "an interface or push value");
             Require.That(t.Kind is Kind.I32 or Kind.U32 or Kind.Float32, "PIR11", $"Function `@{entry.Name}`: only 32-bit numbers can cross this shader interface or push block. Pass a `u32` instead.");
         }
@@ -45,12 +45,57 @@ sealed partial class Lowering {
             l.current.Body.Add(new LoadInput(v, i));
             env[entry.Params[i].Name] = v;
         }
+        if (entry.Stage == Stage.Compute && entry.Results.Count == 1) {
+            l.Kernel(env);
+            return (l.cfg, iface);
+        }
         var results = l.Body(entry.Body.Body, env, entry);
         for (var i = 0; i < results.Count; i++) {
             l.current.Body.Add(new StoreOutput(i, results[i]));
         }
         l.current.Exit = new Ret();
         return (l.cfg, iface);
+    }
+
+    // Keep even the first read inside the guard. The last group may be partly empty.
+    void Kernel(Dictionary<string, Val> env) {
+        var global = entry.Params.Where((_, i) => entry.ParamBindings[i]!.Builtin == "global_id").Single();
+        var index = Part(env[global.Name], 0, PType.U32);
+        var count = U32((uint)entry.ResultBindings[0]!.Location);
+        var body = cfg.NewBlock();
+        var end = cfg.NewBlock();
+        current.Merge = new SelectionMerge(end);
+        current.Exit = new Branch(Test(Ops.ULessThan, index, count), body, end);
+        current = body;
+        var result = Body(entry.Body.Body, env, entry).Single();
+        var start = cfg.NewVal(PType.U32);
+        current.Body.Add(new LoadPush(start, push!.Members.Select((m, i) => (m, i)).Single(x => x.m.Name == "work").i));
+        var stride = result.Type.Width / 32;
+        var first = Add(start, Emit(PType.U32, Ops.IMul, index, U32((uint)(result.Type.Lanes * stride))));
+        for (var lane = 0; lane < result.Type.Lanes; lane++) {
+            var value = Lane(result, lane);
+            var at = Add(first, U32((uint)(lane * stride)));
+            if (stride == 1) {
+                current.Body.Add(new StoreWord(at, Bit(value, PType.U32)));
+            } else {
+                var bits = Bit(value, U64);
+                current.Body.Add(new StoreWord(at, Resize(bits, PType.U32)));
+                current.Body.Add(new StoreWord(Add(at, U32(1)), Resize(Right(bits, 32), PType.U32)));
+            }
+        }
+        current.Exit = new Jump(end);
+        current = end;
+        current.Exit = new Ret();
+    }
+
+    Val Element(Val index, PType t) {
+        Val Read(int offset) {
+            var word = cfg.NewVal(PType.U32);
+            current.Body.Add(new LoadShown(word, Add(index, U32((uint)offset)), true));
+            return word;
+        }
+        return ByLane(t, i => Bit(t.Width == 32 ? Read(i) :
+            Or(Resize(Read(i * 2), U64), Left(Resize(Read(i * 2 + 1), U64), 32)), t.Element));
     }
 
     void Subset(PType t, string what) =>
@@ -277,6 +322,9 @@ sealed partial class Lowering {
                 env[p.Result.Name] = v;
                 break;
             }
+            case ShownLoad { Computed: true } s:
+                env[s.Result.Name] = Element(Get(s.Index), s.Result.Type);
+                break;
             case ShownLoad s: {
                 var v = cfg.NewVal(PType.U32);
                 current.Body.Add(new LoadShown(v, Get(s.Index)));

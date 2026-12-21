@@ -24,7 +24,7 @@ public sealed class SpirVMeaning {
     readonly Dictionary<uint, (uint Storage, uint Pointee)> pointers = [];
     readonly Dictionary<uint, May[]> constants = [];
     readonly Dictionary<uint, uint> variables = [];
-    readonly Dictionary<uint, uint> locations = [], builtins = [];
+    readonly Dictionary<uint, uint> locations = [], builtins = [], bindings = [];
     readonly Dictionary<(uint Type, uint Member), uint> offsets = [];
     readonly Dictionary<uint, List<Inst>> blocks = [];
     readonly uint first;
@@ -45,6 +45,7 @@ public sealed class SpirVMeaning {
                 case 43: constants[i.W[1]] = [i.W.Length == 4 ? May.Of(Literals.Value(types[i.W[0]].Lanes!, i.W[2] | ((ulong)i.W[3] << 32))) : May.FromBits(types[i.W[0]].Lanes!, i.W[2])]; break;           // OpConstant
                 case 44: constants[i.W[1]] = [.. i.W[2..].SelectMany(p => constants[p])]; break;            // OpConstantComposite
                 case 59: variables[i.W[1]] = i.W[0]; break;                                                 // OpVariable
+                case 71 when i.W[1] == 33: bindings[i.W[0]] = i.W[2]; break;
                 case 71 when i.W[1] == 30: locations[i.W[0]] = i.W[2]; break;                               // OpDecorate Location
                 case 71 when i.W[1] == 11: builtins[i.W[0]] = i.W[2]; break;                                // OpDecorate BuiltIn
                 case 72 when i.W[2] == 35: offsets[(i.W[0], i.W[1])] = i.W[3]; break;                       // OpMemberDecorate Offset
@@ -59,7 +60,7 @@ public sealed class SpirVMeaning {
     }
 
     // Entry inputs keyed by Location or BuiltIn number, plus push-constant bytes.
-    public sealed record Given(Dictionary<uint, May[]> Locations, Dictionary<uint, May[]> BuiltIns, byte[] Push);
+    public sealed record Given(Dictionary<uint, May[]> Locations, Dictionary<uint, May[]> BuiltIns, byte[] Push, uint[]? Work = null);
 
     // Returns output values by Location (position at uint.MaxValue), or null if branching exceeds the path cap.
     public Dictionary<uint, May[]>? Run(Given given) {
@@ -109,13 +110,23 @@ public sealed class SpirVMeaning {
                         case 253:                   // OpReturn
                             merged = merged is null ? outputs : merged.ToDictionary(p => p.Key, p => p.Value.Zip(outputs[p.Key], (a, b) => a.Or(b)).ToArray());
                             return;
+                        case 62 when places.TryGetValue(i.W[0], out var target) && target.Type == 0:
+                            given.Work![target.Offset] = (uint)V(i.W[1])[0].Whole;
+                            continue;
                         case 62:                    // OpStore
                             outputs[locations.TryGetValue(i.W[0], out var at) ? at : uint.MaxValue] = V(i.W[1]);
+                            continue;
+                        case 65 when bindings.GetValueOrDefault(i.W[2]) == 1:
+                            if (given.Work is null || V(i.W[3])[0].Whole != 0) throw new Undefined("missing compute buffer or invalid member");
+                            places[i.W[1]] = (0, (int)V(i.W[4])[0].Whole);
                             continue;
                         case 65:                    // OpAccessChain, into the push block
                             var block = pointers[variables[i.W[2]]].Pointee;
                             var member = (uint)V(i.W[3])[0].Whole;
                             places[i.W[1]] = (types[block].Members[member], (int)offsets[(block, member)]);
+                            continue;
+                        case 61 when places.TryGetValue(i.W[2], out var source) && source.Type == 0:
+                            values[i.W[1]] = [May.Of(given.Work![source.Offset])];
                             continue;
                         case 61: {                  // OpLoad
                             values[i.W[1]] = places.TryGetValue(i.W[2], out var place)
