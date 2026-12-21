@@ -19,11 +19,13 @@ public static class Runner {
         new("front/decimals", DecimalLaws.Kept),
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(30, seed)),
         new("abi/calls", AbiLaws.Calls),
+        new("abi/results", AbiResults.Results, seed => AbiResults.Run(seed, 30, 10)),
         new("x86/pure", PureLaws.Emission),
         new("x86/lengths", DecodeLaws.Lengths),
         new("build/callee-edits", EditLaws.Callees, Within: 180),
         new("x86/programs", X64Programs.Programs, seed => X64Programs.Differ(40, seed), Within: 180),
         new("x86/forms", X64Forms.Forms, seed => X64Forms.Run(seed, 2), Within: 180),
+        new("x86/moves", X64Moves.Moves, seed => X64Moves.Run(seed, 400)),
         new("front/effects", EffectLaws.Inferred),
         new("spirv/values", GpuValueLaws.EmittedValues, seed => GpuValueLaws.Emitted(seed, 3)),
         new("spirv/forms", GpuValueLaws.EmittedForms),
@@ -49,6 +51,7 @@ public static class Runner {
             new("std/sha384", StdLaws.Sha384),
             new("std/p384-references", StdLaws.P384References),
             .. FixedLaws.Tables(),
+            new("x86/moves-judged", X64Moves.Judged, Alone: true),
         ];
         foreach (var law in laws) {
             yield return law;
