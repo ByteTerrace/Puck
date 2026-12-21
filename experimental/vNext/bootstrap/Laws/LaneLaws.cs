@@ -149,8 +149,21 @@ static partial class LaneLaws {
         static string Names(IEnumerable<Choice> of) => string.Join(", ", of.Select(k => k.Name).Order(StringComparer.Ordinal).DefaultIfEmpty("none"));
     }
 
+    /// <summary>Comparisons past 128 bits that once parted a single number from its version of one lane (seeds 893871, 698743).</summary>
+    static readonly (string Plain, string Laned)[] Wide = [
+        ("raw module M\nfn f(a: T, b: T, s: T) -> bool where T in signed { return s >= ((b * b)) }\n",
+         "raw module M\nfn f(a: TxN, b: TxN, s: T) -> bool where T in signed, N in 1..=1 { return s >= sum((b * b)) }\n"),
+        ("raw module M\nfn f(a: T, b: T, s: T) -> bool where T in i32, i64 { return ((abs(a) + s) > ((a * a) * a)) }\n",
+         "raw module M\nfn f(a: TxN, b: TxN, s: T) -> bool where T in i32, i64, N in 1..=1 { return any((abs(a) + s) > ((a * a) * a)) }\n"),
+    ];
+
     /// <summary>Checks that a function of single numbers and its version for one lane accept and refuse the same programs, with the same codes and the same code.</summary>
     static void Single(Random rng, int seed, int functions) {
+        // Fixed: seeds 893871 and 698743, where a comparison past 128 bits was accepted for single numbers and refused for one lane.
+        foreach (var (plain0, laned0) in Wide) {
+            var (one0, two0) = (FrontLaws.Compile(plain0), FrontLaws.Compile(laned0));
+            Assert.True(one0.Succeeded && two0.Succeeded, $"one lane and a single number part past 128 bits: {string.Join('\n', one0.Diagnostics.Concat(two0.Diagnostics).Take(3))}\n{plain0}{laned0}");
+        }
         var (accepted, refused, owned) = (0, 0, 0);
         const string Types = "T in i8, i16, i32, i64, i128, fixed64, unit64, float32";
         for (var n = 0; n < functions; n++) {

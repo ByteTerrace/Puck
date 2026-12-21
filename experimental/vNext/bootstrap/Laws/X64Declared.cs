@@ -102,6 +102,10 @@ public static class X64Declared {
                     var d = Emitter.Demands(o);
                     gprs |= (int)(d.Held & 0xFFFF);
                     vectors |= (int)(d.Held >> Demand.Vectors & 0xFFFF);
+                    // Registers the allocator loaded spilled values into for the operation, or stores them from.
+                    foreach (var r in homes.Reloads.GetValueOrDefault(i) ?? []) {
+                        if (f.IsFloat[r.Value]) vectors |= 1 << r.Register; else gprs |= 1 << r.Register;
+                    }
                     if (homes.Temps.TryGetValue(i, out var given)) {
                         for (var k = 0; k < given.Length; k++) {
                             if (k < d.Temps) gprs |= 1 << given[k]; else vectors |= 1 << given[k];

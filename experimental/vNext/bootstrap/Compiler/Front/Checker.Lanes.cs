@@ -127,11 +127,13 @@ public sealed partial class Checker {
         var (l, r) = (asked.Nodes[0], asked.Nodes[^1]);
         // In a version of one lane both sides may be single numbers; they are then compared as any two numbers are, exact as far as the rule
         // carries, `min`, `max`, `clamp`, `abs` and `if` included.
-        if (OneLane && where != Where.Shader && Quiet() is var probe && Unwrapped(() => probe.Pair(probe.AsItIs(l), probe.AsItIs(r), null, null, true)) is var (p, q)
+        // Such numbers compare past 128 bits as any two numbers do (spec/lang.md, "Exact width"): the spine is marked for both.
+        if (OneLane && where != Where.Shader && Quiet() is var probe && probe.Spined(l, r) && Unwrapped(() => probe.Pair(probe.AsItIs(l), probe.AsItIs(r), null, null, true)) is var (p, q)
             && p.Type.Pir is not { IsVector: true } && q.Type.Pir is not { IsVector: true }) {  // A refused side is told as a plain one would be.
             // Its marks stay with this version: the same syntax is bound again for other numbers of lanes.
             var outer = asItIs;
             asItIs = [];
+            Spined(l, r);
             var (left, right) = Unwrapped(() => Pair(AsItIs(l), AsItIs(r), null, null, true));
             var made = left.Type.IsUnknown || right.Type.IsUnknown ? UnknownValue : Compared(cmp, left, right, l, r, asked);
             asItIs = outer;
@@ -314,7 +316,7 @@ public sealed partial class Checker {
 
     /// <summary>Rebuilds integer sums, differences and products of a single number at exact width, like <see cref="LaneOf"/> for a vector.</summary>
     Expr Exacted(Expr e, Syntax s) {
-        if (where == Where.Shader || e.Type.Pir is not { IsInt: true }) {
+        if (where == Where.Shader || e.Type.Pir is not { IsInt: true } || PastWide(e)) {
             return e;
         }
         switch (e) {

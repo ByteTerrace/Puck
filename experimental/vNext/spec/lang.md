@@ -231,6 +231,12 @@ Bernstein coefficient over the names’ ranges.
   Each other part counts as one name with its own range. Identical parts
   share a name unless they contain an `if` or a call. A vector counts as
   one name. A `let` rounds and gives its value a new, independent name.
+- A `min` or `max` with a number, where the ranges keep its other side
+  from crossing the number, is the other side. It still counts as one
+  name too: among the first four `min`s and `max`s with a number, every
+  choice of expanding or naming those that the ranges fold is bounded, and
+  the checker intersects the intervals. Narrower ranges fold more, so they
+  never widen a bound.
 - The degree in each name is at most 15. Multiplying `degree + 1` across
   names must give at most 1,024. Beyond either limit the ordinary bounds
   apply, with eligible parts still bounded as polynomials.
@@ -340,6 +346,10 @@ inside one another too, on single numbers and over lanes alike. The sum of one
 number is that number. A function's argument, of a generic one too, is a place:
 it must fit its parameter, or take the `else`, and the call's result has the
 type it declares. Any other operator or call needs operands that fit their types. Shaders have no exact width.
+
+A comparison's operands are exact further: through `+`, `-` and `*` and parentheses, a sum, difference or product
+may pass 128 bits, to 256 (`R001` past that), and two integers of types that no 128-bit type holds together
+compare by value. Such a value stands only there: anywhere else past 128 bits it is refused, as before.
 
 - `sat` holds the result of the one operation directly inside it at the ends
   of its type: `+`, `-`, `*`, `sum`, unary `-`, `abs`, a conversion such as
@@ -732,3 +742,9 @@ format error codes.
 
 `also` groups uses of a missing name. Further errors can surface after
 a correction because the checker suppresses dependent diagnostics.
+
+`puckc explain R001` says what a code means, runs a program refused with
+exactly that code to show its message, and shows the program accepted once
+mended. `puckc explain` lists every code. The law `front/explained` holds
+one [entry](../bootstrap/Compiler/Products/Explain.Codes.cs) for each code
+the compiler names, and runs both programs of each.
