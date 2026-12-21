@@ -117,7 +117,7 @@ public static partial class LocalPlayer {
         var sourceRoot = Files.Root(files);
         var snapshot = files.ToDictionary(f => f, f => Files.Read(sourceRoot, f), StringComparer.Ordinal);
         var errors = new Diagnostics();
-        var names = snapshot.Values.SelectMany(s => Parser.Parse(s, errors).Root.All(SyntaxKind.World))
+        var names = snapshot.Values.SelectMany(s => Front.Parse(s, errors).Root.All(SyntaxKind.World))
             .Select(s => s.Token(TokenKind.Name, 1) is { } t ? s.TextOf(t) : "").ToArray();
         if (errors.Any) {
             foreach (var d in errors.All) Console.Error.WriteLine(d);

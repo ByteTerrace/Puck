@@ -58,6 +58,10 @@ internal sealed class KeptBody {
         public sealed record Questioned(string Home, string Function) : Deed;
         /// <summary>Asked for the function that fills a buffer with a module's first state.</summary>
         public sealed record Begun(string Of, bool Begins) : Deed;
+        /// <summary>Looked a text up in the slots of a column of a table.</summary>
+        public sealed record Looked(string Table, int Column) : Deed;
+        /// <summary>Asked for the function that compares bytes.</summary>
+        public sealed record Matched : Deed;
         /// <summary>Asked for the function that starts this module's state over.</summary>
         public sealed record Restarted : Deed;
         /// <summary>Made the copy of a call that a <c>workload</c> block prices.</summary>
@@ -146,6 +150,8 @@ public sealed partial class Checker {
                 case KeptBody.Deed.Versioned x: Checked(generics[x.Generic]); Version(generics[x.Generic], x.Choice); break;
                 case KeptBody.Deed.Questioned x: Asking(x.Home.Length == 0 ? Line(functions[x.Function]) : doors.To(x.Home)!.Asks(x.Function)!); break;
                 case KeptBody.Deed.Begun x: Begun(x.Of, StartOf(x.Of)!.Value, x.Begins); break;
+                case KeptBody.Deed.Matched: Matching(); break;
+                case KeptBody.Deed.Looked x: SlotsOf(x.Table, x.Column); break;
                 case KeptBody.Deed.Restarted: Again(module.State!, OwnState()!); break;
                 case KeptBody.Deed.Drew x: drawnBy.TryAdd(module.Sources.First(s => s.Name == x.Source), (x.Counted, Moved(x.At))); break;
                 case KeptBody.Deed.Copied { Copy: var c }: {
@@ -333,6 +339,7 @@ public sealed partial class Checker {
             if (tableTypes.TryGetValue(n, out var element)) {
                 if (miscounted.Contains(n) || !Spell(to.Append("table "), element)) return false;
                 IEnumerable<Table> parts = wide.TryGetValue(n, out var columns) ? columns.Columns : tables.TryGetValue(n, out var only) ? [only] : [];
+                if (columns?.Pool is { } texts) parts = parts.Append(texts);
                 foreach (var t in parts) {
                     to.Append(' ').Append(t.Element).Append(' ').AppendJoin(',', t.Values);
                 }
@@ -396,6 +403,9 @@ public sealed partial class Checker {
                     to.Append("; ");
                 }
                 to.Append(')');
+                return true;
+            case SymbolAddress a:
+                to.Append(" = ").Append(a.Symbol);
                 return true;
             default:
                 return false;

@@ -24,6 +24,11 @@
     </ItemGroup>
 
     <ItemGroup>
+        <!-- The lexer, parser and formatter in Puck as the compiler before this one made them; `puckc seed` renews the file. -->
+        <EmbeddedResource Include="../../src/compiler/seed/front.pir" LogicalName="front.pir" />
+    </ItemGroup>
+
+    <ItemGroup>
         <!-- front/ranges-hold reads the bounds that the checker gives each part of a formula. -->
         <InternalsVisibleTo Include="Puck.Laws" />
     </ItemGroup>

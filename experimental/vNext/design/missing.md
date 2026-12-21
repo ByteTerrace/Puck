@@ -58,7 +58,8 @@
 - A result cannot have type `Tx(N + 1)`.
 - Even bounded recursion like `parse(i = i - 1)` needs an explicit stack.
 - Views cannot grow with `items.add(x)`.
-- Constants cannot hold `"abc"` or `["a", "b"]`.
+- `Lists.first(of = keywords, ...)` cannot take a table of structs as a view (`T011`): write the loop.
+- A table of texts that a module exports says its type: `export const keywords: [Keyword] = [...]`.
 - Functions cannot take `&local` for a local struct or `&bool` for a flag.
 - Passing a local slice `tmp[0..4]` beside `&out` can fail with `E011` even for a read-only use.
 - `g(s = s[i..] else "")` needs a separate binding.
