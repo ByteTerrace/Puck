@@ -738,3 +738,9 @@ format error codes.
 
 `also` groups uses of a missing name. Further errors can surface after
 a correction because the checker suppresses dependent diagnostics.
+
+`puckc explain R001` says what a code means, runs a program refused with
+exactly that code to show its message, and shows the program accepted once
+mended. `puckc explain` lists every code. The law `front/explained` holds
+one [entry](../bootstrap/Compiler/Products/Explain.Codes.cs) for each code
+the compiler names, and runs both programs of each.

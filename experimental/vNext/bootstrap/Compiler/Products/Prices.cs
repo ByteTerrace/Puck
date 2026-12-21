@@ -118,10 +118,8 @@ public static class Prices {
                 // calls, and the versions or calls it does not describe keep their price.
                 var blocks = Usuals.Price(made.Modules, m, core, X64.Tier.Low);
                 foreach (var b in blocks) {
-                    if (b.Refused is { } why) {
-                        refused.Add("X010", b.Block.Syntax.Tree.Source, b.Block.Syntax.Span, new($"`usual` block of `{b.Function}` is refused because {why}") {
-                            Help = "Draw from narrower ranges, so that fewer cases are returned from.",
-                        });
+                    if (b.Refusal is { } no) {
+                        refused.AddRange([no]);
                         continue;
                     }
                     var line = $"{m.Name}.{b.Function} usual{(b.Name is null ? "" : " " + b.Name)}";
