@@ -42,6 +42,7 @@ public static class Runner {
         new("spirv/forms", GpuValueLaws.EmittedForms),
         new("m2/replay", M2Replay.Replay),
         new("node/save-life", NodeLaws.SaveLife, seed => NodeLaws.SaveLife(seed, 1), Within: 180),
+        new("random/replay", NodeLaws.Draws),
     ];
 
     static IEnumerable<Law> All() {

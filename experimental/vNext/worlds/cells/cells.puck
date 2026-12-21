@@ -21,10 +21,11 @@ fn drawn(word: u32) -> fixed64 in -1..=1 { return clamp(fixed64(word >> 15) / 65
 // Counting from (-1, -1) gives cells 0..=64. High Morton bits stay constant, so radix sort can skip them.
 fn cell_at(x: fixed64 in -1..=1) -> i32 { return i32(floor((x + 1) * across)) }
 
+// Mote `i` takes words `4 * i` to `4 * i + 3`, one Philox block.
 begin {
   for i in 0..count {
-    motes[i].pos = (drawn(word = next(sea)), drawn(word = next(sea)))
-    motes[i].way = (drawn(word = next(sea)) * slow, drawn(word = next(sea)) * slow)
+    motes[i].pos = (drawn(word = draw(sea, 4 * i)), drawn(word = draw(sea, 4 * i + 1)))
+    motes[i].way = (drawn(word = draw(sea, 4 * i + 2)) * slow, drawn(word = draw(sea, 4 * i + 3)) * slow)
   }
 }
 

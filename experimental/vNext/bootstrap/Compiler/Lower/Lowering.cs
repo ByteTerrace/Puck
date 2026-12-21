@@ -98,7 +98,11 @@ public sealed partial class Lowering {
         var (self, env) = (b.Parameter("self", PType.Ptr), b.Parameter("env", PType.Ptr));
         var layout = module.State;
         b.State = self;
-        b.Env = env;
+        if (Draws(f.Body)) {
+            // One load of each word at entry, so that draws of one block share it (spec/arithmetic.md §4).
+            Value Word(int offset, PType type) => b.Emit(v => new Load(v, env, offset), "drawn", type);
+            b.Drawing = (Word(0, PType.Of(Kind.U64)), Word(16, PType.U32), Word(20, PType.U32), Word(24, PType.U32));
+        }
         foreach (var field in module.Fields.Where(x => !x.Variable.Type.InPlace)) {
             b.Set(field.Variable, b.LoadAll(layout!, field.Variable.Index, field.Variable.Type, self));
         }
@@ -187,8 +191,8 @@ public sealed partial class Lowering {
 
         public Value? Old { get; set; }
         public Value? State { get; set; }
-        /// <summary>The TickEnv of a <c>tick</c> or <c>begin</c>, which random draws read their tick and the instance's draw words from.</summary>
-        public Value? Env { get; set; }
+        /// <summary>The tick and the instance's draw words that random draws read, loaded from the TickEnv at entry, or null where nothing draws.</summary>
+        public (Value Tick, Value D0, Value D1, Value D2)? Drawing { get; set; }
 
         public Body(Lowering owner, FunctionSymbol function) {
             (this.owner, this.function, at) = (owner, function, function.Syntax.Span.Start);

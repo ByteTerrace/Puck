@@ -91,7 +91,7 @@ public sealed partial class Checker {
                     diagnostics.Add("R019", source, all[i].Draw.Span, new($"`{said}` takes one index in more than one turn of {turn}") {
                         Note = "Two draws at one index give the same word.",
                         Help = "Add the loop's counter to the index, as `draw(sea, i)`, or draw once before the loop.",
-                    });
+                    }, Stand(all[i].Draw.Span, "0"));
                     continue;
                 }
                 for (var k = 0; k < i; k++) {
@@ -103,7 +103,7 @@ public sealed partial class Checker {
                         Note = $"{Said(one, met.A)} and {Said(other, met.B)} both take index {met.Index}. Two draws at one index give the same word.",
                         Places = [(all[k].Draw.Span, "this draw takes it too")],
                         Help = "Give each draw indices of its own, as `draw(sea, 2 * i)` and `draw(sea, 2 * i + 1)`.",
-                    });
+                    }, Stand(all[i].Draw.Span, "0"));
                     break;
                 }
             }
