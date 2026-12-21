@@ -147,6 +147,15 @@ public sealed record BlendLanes(Value Result, Value Mask, Value A, Value B) : In
     public override IEnumerable<Value> Uses => [Mask, A, B];
 }
 
+/// <summary>
+/// Whether the <see cref="SizeA"/> bytes from <see cref="A"/> on and the <see cref="SizeB"/> bytes from <see cref="B"/> on have none in common. Only the compiler asks this,
+/// to choose between two bodies that leave the same results, so that no result depends on where memory lies.
+/// </summary>
+public sealed record Disjoint(Value Result, Value A, Value SizeA, Value B, Value SizeB) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [A, SizeA, B, SizeB];
+}
+
 /// <summary>Updates CRC-32C state <see cref="State"/> (<c>u32</c>) with 8 little-endian bytes from <see cref="Word"/> (<c>u64</c>).</summary>
 public sealed record Checksum(Value Result, Value State, Value Word) : Instr {
     public override IEnumerable<Value> Defines => [Result];
@@ -245,6 +254,13 @@ public sealed record Insert(Value Result, Value Vector, int Lane, Value Part) : 
 
 /// <summary>Loads a little-endian value from CPU memory at <c>Address + Offset</c>.</summary>
 public sealed record Load(Value Result, Value Address, int Offset) : Instr {
+    /// <summary>Gets the bytes that can be read through a loaded pointer for the whole call, as <see cref="Function.Holds"/> says of a parameter, or 0 where nothing says how many.</summary>
+    public int Holds { get; init; }
+    /// <summary>
+    /// Gets the number of the buffer that a loaded pointer lies in, or 0 where nothing says which. What this function reads or writes through pointers into two numbered buffers does not
+    /// overlap if either is written. <see cref="Split"/> asked before it handed the pointers over.
+    /// </summary>
+    public int Buffer { get; init; }
     /// <summary>Gets what comes on top of the offset once the types left open are known.</summary>
     public Seq<Distance> Past { get; init; } = [];
     public override IEnumerable<Value> Defines => [Result];
@@ -486,6 +502,15 @@ public sealed record Function(
     public Seq<Value> Params => Body.Params;
     /// <summary>Gets the entry calling convention (non-Puck for OS or driver callbacks whose address is taken by <see cref="AddressOf"/>).</summary>
     public Convention Inbound { get; init; } = Convention.Puck;
+    /// <summary>Gets the bytes that can be read through each parameter for the whole call, 0 where it is no pointer or nothing says how many. Empty is 0 for each.</summary>
+    public Seq<int> Holds { get; init; } = Seq<int>.Empty;
+    /// <summary>Returns this function with only the parameters at the places that <paramref name="kept"/> names, and with what is said of them.</summary>
+    public Function Keeping(Func<int, bool> kept) => this with {
+        ParamBindings = ParamBindings.Where((_, k) => kept(k)).ToArray(),
+        Body = Body with { Params = Params.Where((_, k) => kept(k)).ToArray() },
+        Holds = Holds.Where((_, k) => kept(k)).ToArray(),
+        Behind = Behind.Where((_, k) => kept(k)).ToArray(),
+    };
     /// <summary>Gets what this function leaves open. With any, it has no machine code of its own.</summary>
     public Seq<Opening> Takes { get; init; } = [];
     /// <summary>Gets whether this function leaves anything open, of whatever kind.</summary>
@@ -494,8 +519,6 @@ public sealed record Function(
     public int Types => Takes.Count(t => t is AnyType);
     /// <summary>Gets the blocks written in this function, until they stand beside it in their module.</summary>
     public Seq<Function> Blocks { get; init; } = Seq<Function>.Empty;
-    /// <summary>Gets the bytes that can be read through each parameter for the whole call, 0 where it is no pointer or nothing says how many. Empty is 0 for each.</summary>
-    public Seq<int> Holds { get; init; } = Seq<int>.Empty;
     /// <summary>Gets for each parameter the shape of what lies behind it where that hangs on a type left open, so that <see cref="Holds"/> can say its size in a version. Empty is none for each.</summary>
     public Seq<Shape?> Behind { get; init; } = [];
 }

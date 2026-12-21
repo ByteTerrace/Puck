@@ -32,7 +32,8 @@ member as a byte offset followed by `name: type`, without separators.
 Write `fn @name`, parenthesized parameters, `->`, parenthesized results,
 then `effect`, optional `stage` (including `local(x, y, z)` for compute),
 optional `push` and optional `takes` (§3.7). Name parameters. Results are positional.
-A number after a parameter's `ptr` says how many bytes lie behind it: `%own: ptr 777`.
+A number after a parameter's `ptr` says how many bytes lie behind it: `%own: ptr 777`. So does one after the `ptr` that a `load` gives: `load ptr 777, %c + 8`.
+In the function of a `split`, `load ptr 777 buffer 2, %c + 8` also says that what the function writes through it, and through pointers into other numbered buffers, does not overlap.
 Bindings follow types. Enclose the body in braces.
 
 Write values as `%name`, functions as `@name` and comments from `#` to newline.
@@ -61,6 +62,7 @@ fixed-point and floating-point literals recovering the exact bits.
 | `%x = select %c, %a, %b` | `%a` if scalar `bool` `%c`, else `%b` |
 | `%m = lanes.eq %a, %b` | CPU `u8x32`: every bit of a lane set where the two lanes are equal, else none |
 | `%x = lanes.blend %m, %a, %b` | CPU `u8x32`: the lane of `%a` where the top bit of the lane of `%m` is set, else that of `%b` |
+| `%c = disjoint %a, %n, %b, %m` | CPU: whether the `%n` bytes at `%a` and the `%m` bytes at `%b` share none. The sizes are `u64`. Only the compiler asks this, to choose between two bodies that leave the same results |
 | `%x = clamp %v, %lo, %hi` | `min(max(v, lo), hi)` per lane |
 | `%x = convert T, %a` | integer widening, `fixed32 → fixed64`, `fixed64 ↔ unit64` (saturate on overflow), `snorm16 → fixed64`, saturating integer → fixed-point, numeric or `snorm16` → floating-point (including between floating-point types) |
 | `%x = raw T, %a` | `fixed64` or `unit64` to `i64` or the reverse, clipping MIN only on entry to `fixed64`, by lane |

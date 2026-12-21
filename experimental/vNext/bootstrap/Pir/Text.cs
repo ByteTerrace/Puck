@@ -190,6 +190,9 @@ public static class Printer {
             case BlendLanes c:
                 sb.Append(c.Result).Append(" = lanes.blend ").Append(c.Mask).Append(", ").Append(c.A).Append(", ").Append(c.B);
                 break;
+            case Disjoint d:
+                sb.Append(d.Result).Append(" = disjoint ").Append(d.A).Append(", ").Append(d.SizeA).Append(", ").Append(d.B).Append(", ").Append(d.SizeB);
+                break;
             case Checksum c:
                 sb.Append(c.Result).Append(" = crc32 ").Append(c.State).Append(", ").Append(c.Word);
                 break;
@@ -237,7 +240,7 @@ public static class Printer {
                 sb.Append(x.Result).Append(" = insert ").Append(x.Vector).Append(", ").Append(x.Lane).Append(", ").Append(x.Part);
                 break;
             case Load l:
-                sb.Append(l.Result).Append(" = load ").Append(l.Result.Type).Append(", ").Append(l.Address).Append(" + ").Append(l.Offset).Append(Past(l.Past));
+                sb.Append(l.Result).Append(" = load ").Append(l.Result.Type).Append(l.Holds > 0 ? $" {l.Holds}" : "").Append(l.Buffer > 0 ? $" buffer {l.Buffer}" : "").Append(", ").Append(l.Address).Append(" + ").Append(l.Offset).Append(Past(l.Past));
                 break;
             case Store s:
                 sb.Append("store ").Append(s.Stored).Append(", ").Append(s.Address).Append(" + ").Append(s.Offset).Append(Past(s.Past));

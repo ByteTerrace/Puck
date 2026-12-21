@@ -468,6 +468,15 @@ public sealed class Parser {
                 Expect(",");
                 return new BlendLanes(One(y.Type), x, y, Use());
             }
+            case "disjoint": {
+                var (a, before) = (Use(), Sized());
+                Expect(",");
+                return new Disjoint(One(PType.Bool), a, before, Use(), Sized());
+                Value Sized() {
+                    Expect(",");
+                    return Use();
+                }
+            }
             case "clmul" or "crc32": {
                 var x = Use();
                 Expect(",");
@@ -617,10 +626,12 @@ public sealed class Parser {
             }
             case "load": {
                 var type = Type();
+                var holds = Held(type);
+                var buffer = type == PType.Ptr && Accept("buffer") ? Int("the number of a buffer") : 0;
                 Expect(",");
                 var a = Use();
                 Expect("+");
-                return new Load(One(type), a, Int("a byte offset")) { Past = Past() };
+                return new Load(One(type), a, Int("a byte offset")) { Past = Past(), Holds = holds.Bytes, Buffer = buffer };
             }
             case "discard":
                 return new Discard();

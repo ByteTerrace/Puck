@@ -1552,6 +1552,9 @@ public sealed partial class Checker {
             if (n.Kind == SyntaxKind.Invoke && !(n.Nodes[0].Kind == SyntaxKind.Name && (TypeCalled(n.Nodes[0]) is Ty.Plain || n.Nodes[0].Text is "min" or "max" or "clamp" or "abs" or "wrap" or "sat" or "length"))) {
                 flow.Wrote();
             }
+            if (scripts.Count > 0 && n.Kind == SyntaxKind.Invoke && Started(n) is var (_, at, _) && Find(RootOf(at).Text) is { Kind: VariableKind.State } own) {
+                flow.Forget(own);
+            }
             if (IsOwnState(n)) {
                 module.Fields.ForEach(f => flow.Forget(f.Variable));
             }
