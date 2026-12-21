@@ -2,7 +2,7 @@
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 # A tuple with × is counted exactly; one with ~ is drawn from the other calls and stands for that many of them. ask and loop
 # lines say how often a question of the function's own code held and was asked, and how a loop turned, in the run itself.
-world marks, code 83536003a6eca7cdab7c9b17cf5a4638e7503f4b77e27a54445b1732984f2591
+world marks, code 5feed43bca055d782eef6523b68bf5cb1a30911da83d79afe2292ee234244e45
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Bits.between 1.00 a tick, 600 calls (marks)
@@ -810,12 +810,12 @@ Wholes.align_down'u64 5.03 a tick, 3015 calls (x, to) written to
   7, 8 × 1801
   127, 64 × 1201
   1367, 8 × 2
-  1477612703872, 4096 × 2
+  1597870805120, 4096 × 2
   487, 8 × 2
-  1477612666880, 4096 × 1
-  1477717458944, 4096 × 1
-  1477717463296, 4096 × 1
-  1477784567808, 4096 × 1
+  1597870768128, 4096 × 1
+  1597925228544, 4096 × 1
+  1597925232896, 4096 × 1
+  1597992337408, 4096 × 1
   36992, 4096 × 1
   41087, 4096 × 1
   8255, 4096 × 1
@@ -826,12 +826,12 @@ Wholes.align_up'u64 0.20 a tick, 117 calls (x, to) written to
   160, 8 × 2
   48, 8 × 2
   51, 8 × 2
-  1477612703872, 4096 × 1
-  1477612705768, 4096 × 1
-  1477612707664, 4096 × 1
-  1477717463296, 4096 × 1
-  1477717466396, 4096 × 1
-  1477784576000, 4096 × 1
+  1597870805120, 4096 × 1
+  1597870807016, 4096 × 1
+  1597870808912, 4096 × 1
+  1597925232896, 4096 × 1
+  1597925235996, 4096 × 1
+  1597992345600, 4096 × 1
   240, 8 × 1
   320, 8 × 1
   36992, 64 × 1
