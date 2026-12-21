@@ -1585,7 +1585,7 @@ public sealed partial class Checker {
 
     /// <summary>Returns the operand type contributed by <paramref name="s"/> (null for untyped literals).</summary>
     Ty? Said(Syntax s, Expr e) => s is { Kind: SyntaxKind.Group, Nodes.Count: 1 } ? Said(s.Nodes[0], e)
-        // A `let` that stands for its expression says its operands' type W, whatever width its value is worked out in (design/lets.md).
+        // A `let` that stands for its expression says its operands' type W, whatever width its value is worked out in.
         : s.Kind == SyntaxKind.Name && Find(s.Text) is { } v && stands.TryGetValue(v, out var stood) ? stood.Type.Bare
         : asItIs.TryGetValue(s, out var known) ? known : Numbers(s) == Bare.Typed ? (e.Type as Ty.Plain)?.Bare ?? e.Type : null;
 
@@ -1636,16 +1636,14 @@ public sealed partial class Checker {
     /// </summary>
     bool CarriesExact(Syntax s) => Widens(s) || s.Kind switch {
         SyntaxKind.Group => s.Nodes.Count == 1,
-        // A `let` that stands for its expression carries exact width to it where it is read (design/lets.md).
+        // A `let` that stands for its expression carries exact width to it where it is read.
         SyntaxKind.Name => Find(s.Text) is { } v && stands.ContainsKey(v),
         SyntaxKind.Binary => s is { Nodes.Count: >= 2, Operator: { } op } && !s.Has("and") && !s.Has("or") && !Doubled(s)
             && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.And or Arith.Shr,
         _ => CalleeOf(s) == Called.Sum,
     };
 
-    /// <summary>For laws, which compare both: the rule before an untyped `let` could stand for its expression (design/lets.md).</summary>
-    internal static readonly AsyncLocal<bool> Unstood = new();
-    /// <summary>For the law's test of itself: a mistake planted in standing lets, by number (design/lets.md, "Plants"); 0 for none.</summary>
+    /// <summary>For the law's test of itself: a mistake planted in standing lets, by number; 0 for none.</summary>
     internal static readonly AsyncLocal<int> LetsPlant = new();
     /// <summary>For the law's test of itself: a mistake planted in arithmetic past 128 bits, by number; 0 for none.</summary>
     internal static readonly AsyncLocal<int> WidePlant = new();
@@ -1727,7 +1725,7 @@ public sealed partial class Checker {
 
     void Spine(Syntax s) {
         if (s.Kind == SyntaxKind.Name && Find(s.Text) is { } v && stands.ContainsKey(v)) {
-            // A `let` that stands for its expression hands the spine on to it where it is read (design/lets.md).
+            // A `let` that stands for its expression hands the spine on to it where it is read.
             spine.Add(s.Span);
         } else if (s.Kind == SyntaxKind.Group && s.Nodes.Count == 1) {
             Spine(s.Nodes[0]);
@@ -1771,22 +1769,20 @@ public sealed partial class Checker {
     }
 
     /// <summary>An untyped `let` that stands for its expression: the ring tree, its type W, its bounds by intervals where it was made,
-    /// and the variables its names read there (design/lets.md).</summary>
+    /// and the variables its names read there.</summary>
     internal sealed record Standing(Syntax Value, Ty Type, Range Bounds, Dictionary<string, Variable> Reads);
     readonly Dictionary<Variable, Standing> stands = [];
 
     /// <summary>
-    /// Whether the initializer of an untyped `let` stands for its expression: a ring tree (`+ - *`, unary `-`, parentheses) over literals and
-    /// names that cannot change (parameters, `let`s, and `let`s that stand), all of one whole-number scalar type, whose value today's rule
-    /// refuses because it may leave that type (R001 alone). A value that fits keeps today's meaning, and so today's bytes.
+    /// Bind a ring tree at each read only if the initializer cannot be proved to fit its type.
+    /// Other errors still belong at the binding.
     /// </summary>
     Standing? Stands(Syntax init) {
         if (Ring(init) is not { } ring) return null;
         if (LetsPlant.Value == 8 && failing is not null && !ring.Bounds.Within(Range.Of(ring.Type.Pir!))) return ring;
         var quiet = Quiet();
-        if (quiet.Bind(init, null) is var today && !quiet.diagnostics.Any && !today.Type.IsUnknown) return null;
-        // A constant part of the tree that leaves the type, as `32 - 72` in `u32`, is T002 today; standing, it is exact as the rest
-        // is, and as it is written where a value is taken before `else`.
+        if (quiet.Bind(init, null) is var bound && !quiet.diagnostics.Any && !bound.Type.IsUnknown) return null;
+        // A constant subtree such as `32 - 72` in u32 can exceed the type even though each literal fits.
         var constants = Constants(init).ToList();
         if (quiet.diagnostics.All.Any(d => d.Code != "R001" && !(d.Code == "T002" && LetsPlant.Value != 10 && constants.Any(c => c.Start <= d.Span.Start && d.Span.End <= c.End)))) return null;
         return ring;
@@ -1798,7 +1794,7 @@ public sealed partial class Checker {
 
     /// <summary>A ring tree of one whole-number type over literals and names that cannot change, with its bounds by intervals; null otherwise.</summary>
     Standing? Ring(Syntax init) {
-        if (Unstood.Value || where is Where.Shader or Where.Constant || wrapping) return null;
+        if (where is Where.Shader or Where.Constant || wrapping) return null;
         var reads = new Dictionary<string, Variable>(StringComparer.Ordinal);
         Ty? type = null;
         Range? Of(Syntax n) {
@@ -1837,7 +1833,7 @@ public sealed partial class Checker {
             }
         }
         // One element type: a single number may meet vectors of its own element, and then the tree is of the vector type.
-        Ty? Joined(Ty t) => type is null || type == t || LetsPlant.Value == 4 ? type is null || LetsPlant.Value == 4 && type != t && type.Pir!.Lanes >= t.Pir!.Lanes ? (type ?? t) : t
+        Ty? Joined(Ty t) => type is null || type == t ? t
             : type.Pir!.Element == t.Pir!.Element ? (type.Pir.Lanes >= t.Pir.Lanes ? type : t) : null;
         if (Of(init) is not { } bounds || type is null) return null;
         // A literal takes the type and must fit it.

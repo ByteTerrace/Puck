@@ -1193,7 +1193,7 @@ public sealed partial class Checker {
     Expr Saturated(Syntax s, Syntax inner, Ty? want) {
         while (inner.Kind == SyntaxKind.Group && inner.Nodes.Count == 1
             || inner.Kind == SyntaxKind.Name && Find(inner.Text) is { } named && stands.TryGetValue(named, out var stood) && stood.Reads.All(r => Find(r.Key) == r.Value)) {
-            // A `let` that stands for its expression is that expression under `sat` too (design/lets.md).
+            // A `let` that stands for its expression is that expression under `sat` too.
             inner = inner.Kind == SyntaxKind.Group ? inner.Nodes[0] : stands[Find(inner.Text)!].Value;
         }
         return Unwrapped(() => {

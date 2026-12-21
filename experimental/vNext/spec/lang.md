@@ -261,7 +261,7 @@ Ticks, migrations and passes reserve them.
   leave T, stands for its expression: each read gives what the expression
   gives written there, exact where exact width holds, wrapped to T where
   `wrap` is active, and otherwise required to fit T. Its type is T. With an
-  `else`, such a `let` says its type. See design/lets.md.
+  `else`, such a `let` says its type.
 - `x += e` assigns `x + (e)`. Like `-=`, `*=` and `/=`, it evaluates the
   place once, reads its old value, then evaluates `e`. None yields a value.
 - Name struct members and call arguments in declaration order. `positional fn`
