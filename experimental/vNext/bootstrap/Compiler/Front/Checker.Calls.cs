@@ -1765,12 +1765,12 @@ public sealed partial class Checker {
         }
         if (part.Kind == SyntaxKind.Element && part.Nodes.Count == 2 && outer.Type is Ty.Array a) {
             var index = Index(part, a.Count);
-            return index.Type.IsUnknown ? null : outer with { Indices = outer.Indices.Append((index, new Ty.View(a.Element, false).Stride)).ToArray(), Type = a.Element };
+            return index.Type.IsUnknown ? null : outer with { Indices = outer.Indices.Append((index, new Ty.View(a.Element, false).Stride)).ToArray(), Type = a.Element, MemberOf = null };
         }
         if (part.Kind == SyntaxKind.Element && part.Nodes.Count == 2 && outer.Type is Ty.Population p) {
             var index = Index(part, p.Count);
             return index.Type.IsUnknown ? null : outer with {
-                Offset = outer.Offset + (int)OffsetIn(p, MembersAt), Indices = outer.Indices.Append((index, new Ty.View(p.Element, false).Stride)).ToArray(), Type = p.Element, Home = outer,
+                Offset = outer.Offset + (int)OffsetIn(p, MembersAt), Indices = outer.Indices.Append((index, new Ty.View(p.Element, false).Stride)).ToArray(), Type = p.Element, Home = outer, MemberOf = null,
             };
         }
         if (part.Kind == SyntaxKind.Select && part.Token(TokenKind.Name) is { } member && Inside(outer, part.TextOf(member), member.Span) is { } inside) {
@@ -1796,15 +1796,44 @@ public sealed partial class Checker {
 
     /// <summary>Resolves a struct member or vector lane inside a <c>shown</c> place.</summary>
     ShownPlace? Inside(ShownPlace outer, string name, Span span) {
-        static int Numbers(Ty type) => type.Leaves.Sum(l => l.Lanes);
         if (outer.Type is Ty.Record r && r.Find(name) is >= 0 and var i) {
             Noted(span, r, name, Uses.Reads);
-            return outer with {
-                Offset = outer.Offset + (outer.Rows is null ? Measure.Struct((StructType)r.ToLayout(), LayoutRule.State).Offsets[i] : r.Members.Take(i).Sum(m => Numbers(m.Type))), Type = r.Members[i].Type,
-            };
+            return MemberIn(outer, r, i);
         }
-        return outer.Type.Pir is { IsVector: true } v && name.Length == 1 && "xyzw"[..v.Lanes].IndexOf(name[0]) is >= 0 and var lane
-            ? outer with { Offset = outer.Offset + lane * (outer.Rows is null ? v.Kind.Size : 1), Type = ((Ty.Plain)outer.Type).Lane } : null;
+        return outer.Type.Pir is { IsVector: true } v && name.Length == 1 && "xyzw"[..v.Lanes].IndexOf(name[0]) is >= 0 and var lane ? LaneIn(outer, lane) : null;
+    }
+
+    static ShownPlace MemberIn(ShownPlace outer, Ty.Record r, int member) => outer with {
+        Offset = outer.Offset + (outer.Rows is null ? Measure.Struct((StructType)r.ToLayout(), LayoutRule.State).Offsets[member] : r.Members.Take(member).Sum(m => m.Type.Leaves.Sum(l => l.Lanes))),
+        Type = r.Members[member].Type, MemberOf = (outer, member),
+    };
+
+    static ShownPlace LaneIn(ShownPlace vector, int lane) =>
+        vector with { Offset = vector.Offset + lane * (vector.Rows is null ? vector.Type.Pir!.Kind.Size : 1), Type = ((Ty.Plain)vector.Type).Lane };
+
+    /// <summary>Makes a read that only a proof uses. It is not one of the reads of the pass.</summary>
+    T Unlisted<T>(Func<T> read) {
+        var pass = drawn;
+        drawn = null;
+        var made = read();
+        drawn = pass;
+        return made;
+    }
+
+    /// <summary>The state fields of owner inputs that <c>latest</c> has read. Each read makes a variable of its own, and a proof needs the same one.</summary>
+    readonly Dictionary<(Variable Input, int Field), Variable> ownedFields = [];
+
+    /// <summary>Names the number at <paramref name="place"/> of the snapshot in range proofs, or returns null if its index is not a sum of names.</summary>
+    Variable? SnapshotName(ShownPlace place, Ty type) {
+        if (!Counts(type)) return null;
+        var field = place.Field;
+        if (field.Of is { } input && !ownedFields.TryAdd((input, field.Index), field)) field = ownedFields[(input, field.Index)];
+        var spot = new Spot(field, 0, place.Offset, Seq<(Term, int)>.Empty);
+        foreach (var (index, stride) in place.Indices) {
+            if (Terms(index) is not var (names, plus) || names.Any(n => BigInteger.Abs(n.Times * stride) > int.MaxValue)) return null;
+            spot = spot with { Past = spot.Past + plus * stride, By = spot.By.Concat(names.Select(n => (n.Of, (int)(n.Times * stride)))).ToArray() };
+        }
+        return flow.In(spot, type);
     }
 
     /// <summary>Returns the owner input variable named by <paramref name="s"/>, or null otherwise.</summary>
@@ -1926,11 +1955,24 @@ public sealed partial class Checker {
             Place = named is null ? null : place,
         };
         drawn?.Samples.Add(read);
+        if (exact) {
+            read = read with { Source = place, Holds = SnapshotName(place, type) };
+            if (read.Holds is { } name) {
+                flow.Know(Whole(name), flow.Of(Whole(name)).Meet(leaf.Domain));
+                if (place.MemberOf is var (whole, member) && whole.Type is Ty.Record { Facts.Count: > 0 } r) {
+                    // What the struct says of its members holds in the snapshot, too. The members are read here without the facts of the struct.
+                    foreach (var fact in r.Facts.Where(f => f.Names.Any(n => n.Of == member))) {
+                        Learned(fact, i => Unlisted(() => ShownAt(call, part, MemberIn(whole, r, i) with { MemberOf = null })));
+                    }
+                }
+                read = read with { Range = flow.Of(Whole(name)) };
+            }
+        }
         return place.Stayed is { } stayed && read.At == Moment.Between && stored.IsFixed ? new Choose(type, stayed, read, read with { At = Moment.Now }) : read;
     }
 
     /// <summary>Offsets <paramref name="place"/> past the enum tag to point at the payload of <paramref name="name"/>.</summary>
-    static ShownPlace Inside(ShownPlace place, Ty.Value name) => place with { Offset = place.Offset + ((Ty.Enum)place.Type).Placed.Room, Type = name.Of!, At = place.At == Moment.Between ? Moment.Now : place.At };
+    static ShownPlace Inside(ShownPlace place, Ty.Value name) => place with { Offset = place.Offset + ((Ty.Enum)place.Type).Placed.Room, Type = name.Of!, MemberOf = null, At = place.At == Moment.Between ? Moment.Now : place.At };
 
     /// <summary>Maps shader <c>let</c> bindings and <c>match</c>/<c>if let</c> payload bindings to their <c>shown</c> state places.</summary>
     readonly Dictionary<Variable, ShownPlace> shownAs = [];

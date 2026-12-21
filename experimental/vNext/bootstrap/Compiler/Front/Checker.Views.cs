@@ -254,6 +254,7 @@ public sealed partial class Checker {
     static Term? TermOf(Expr e, int lane = -1) => Unled(e) switch {
         Read { Place: { Count: 1, Root: { Kind: not VariableKind.Old } root } p } r when r.Type.Pir is { IsVector: var several } && several == lane >= 0 => new(root, p.Leaf, several ? lane : p.Lane),
         MemoryRead { Holds: { } held } => new(held, 0),
+        Sampled { Holds: { } held } => new(held, 0),
         // The steps of a fixed-point number go by its name.
         Cast { Op: ConvertOp.Raw, A: { Type.Pir: { IsFixed: true, IsVector: false } } of } when lane < 0 => TermOf(of),
         _ => null,
@@ -281,7 +282,7 @@ public sealed partial class Checker {
     /// <summary>Extracts <c>term + constant</c> from a checked (non-wrapping, non-saturating) integer expression.</summary>
     static (Term Name, BigInteger Plus)? Linear(Expr e) => e.Type is not Ty.Plain { IsWhole: true } ? null : Unled(e) switch {
         Literal l => (default, l.Range.Low),
-        Read or MemoryRead or Cast { Op: ConvertOp.Raw } => TermOf(e) is { } name ? (name, 0) : null,
+        Read or MemoryRead or Sampled or Cast { Op: ConvertOp.Raw } => TermOf(e) is { } name ? (name, 0) : null,
         Cast { Op: ConvertOp.Convert or ConvertOp.Wrap } c when c.A.Range.Within(Range.Of(c.Type.Pir!)) => Linear(c.A),
         Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.A) is Read { Place: { Lane: < 0, Leaf: 0, Count: 1, Root: { Kind: not VariableKind.Old } root } } && Unled(m.B) is Literal by && by.Range.Low > 1 && by.Range.Low <= int.MaxValue => (new Term(root, -(int)by.Range.Low), 0),
         Operate { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub } o when Unled(o.B) is Literal by && Linear(o.A) is var (x, p) => (x, o.Op == Arith.Add ? p + by.Range.Low : p - by.Range.Low),
@@ -576,7 +577,7 @@ public sealed partial class Checker {
     /// <summary>Reads an index as a sum of names, each times a constant, and a constant, in the order written: <c>y * 16 + x + 1</c>.</summary>
     static ((Term Of, BigInteger Times)[] Names, BigInteger Plus)? Terms(Expr e) => e.Type is not Ty.Plain { IsWhole: true } ? null : Unled(e) switch {
         Literal l => ([], l.Range.Low),
-        Read or MemoryRead or Cast { Op: ConvertOp.Raw } => TermOf(e) is { } name ? ([(name, 1)], 0) : null,
+        Read or MemoryRead or Sampled or Cast { Op: ConvertOp.Raw } => TermOf(e) is { } name ? ([(name, 1)], 0) : null,
         Cast { Op: ConvertOp.Convert or ConvertOp.Wrap } c when c.A.Range.Within(Range.Of(c.Type.Pir!)) => Terms(c.A),
         Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.B) is Literal by && Terms(m.A) is var (names, plus) => ([.. names.Select(n => (n.Of, n.Times * by.Range.Low))], plus * by.Range.Low),
         Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.A) is Literal by && Terms(m.B) is var (names, plus) => ([.. names.Select(n => (n.Of, n.Times * by.Range.Low))], plus * by.Range.Low),
