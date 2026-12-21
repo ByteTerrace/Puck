@@ -227,8 +227,7 @@ fn find(cells: [Cell], key: i64x3) -> u64? {
   var low: u64 = 0
   var high = length(cells)
   while low < high bound 64 else { return none } {
-    // Never wraps: below `high`.
-    let middle = wrap(low + (high - low) / 2)
+    let middle = low + (high - low) / 2
     let c = cells[middle] else { return none }
     if all(c.key == key) { return middle }
     if before(a = c.key, b = key) { low = middle + 1 } else { high = middle }

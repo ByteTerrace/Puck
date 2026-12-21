@@ -437,8 +437,8 @@ Each line names the code that showed it.
   of its six operands.
 - A function takes one `example`. The cases of `Crowds.pairs`, a face shared at x = 1 among them, sit in one block, the
   second crowd's views named `touch_sweep`, `touch_cells` and so on beside the first's.
-- A loop's condition does not carry into its body. In the binary searches of `Crowds`, `while low < high` does not
-  keep `low + (high - low) / 2` within `u64`, and `low` and `high` take the range of the crowd to prove it.
+- `low + (high - low) / 2` is proved between `low` and `high` where `low <= high` is, but `(low + high) / 2` is not: the
+  binary searches of `Crowds` write the second, and `low` and `high` take the range of the crowd to prove it.
 - `|` of two packed fields is not proved where `+` is: `(u64(y + bias) << 32) | u64(z + bias)` was refused against the
   return range of `cell_key`, and the same with `+` holds.
 - A loop counter is `i32` unless typed: `for dy in -1..=1` beside an `i64` cell needs `for dy: i64 in -1..=1`.

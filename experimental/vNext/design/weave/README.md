@@ -97,8 +97,6 @@ Each line names the code that showed it and the smallest fix.
   `for i in 0..length(v)` passes. Fix: a name bound to `length(v)` keeps that bound.
 - **A name set from the counter forgets it is no later than the counter.** `u32(k) - start` in `rebuild`'s runs needed
   a `let ... else`. Fix: keep `start <= k` for a name only ever set to an earlier counter.
-- **A binary search's midpoint needs `wrap`.** `low + (high - low) / 2` in `find` is refused though `low < high`. Fix:
-  `low < high` bounds `low + (high - low) / 2` by `high`.
 - **The checker knows nothing of roots.** `x 2^32 / round(sqrt(S 2^32))` is at most `2^16` for a lane of `S`, and
   `x 2^16 / ceil(sqrt(S))` too; `lane` and `shortened` carry a `min` and a `clamp` that never act. Fix: facts that
   `isqrt(a) * isqrt(a) <= a` and that a root of a sum of squares is at least each lane.

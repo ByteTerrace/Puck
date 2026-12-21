@@ -628,7 +628,8 @@ public static class RangeLaws {
 
     /// <summary>
     /// Facts the friction notes asked for (design/primitives, design/weave), each with a twin that stays refused, by the plant that takes the
-    /// fact back: 1, two equal operands that give one value are a square; 2, a counted loop's body knows its end is past its start.
+    /// fact back: 1, two equal operands that give one value are a square; 2, a counted loop's body knows its end is past its start; 3, a point
+    /// `low + (high - low) / k` where low <= high lies between them.
     /// </summary>
     static readonly (int Plant, string Text, bool Accepted)[] Facts = [
         (1, "fn f(a: i64) -> u128 { return u128(i128(a) * i128(a)) }", true),
@@ -640,6 +641,11 @@ public static class RangeLaws {
         (2, "struct P { x: u64 }\nfn f(points: &[P], seed: u64) -> u64 { var s: u64 = 0 for i in 0..length(points) { s = wrap(s + (i + seed) % length(points)) } return s }", true),
         (2, "fn f(m: u64) -> u64 { var n = m var s: u64 = 0 for i in 0..n bound 100 { n = 0 s = wrap(s + 7 % n) } return s }", false),
         (2, "fn f(n: u64) -> u64 { var s: u64 = 0 for i in 0..n bound 100 { s += 1 } return 7 % n }", false),
+        (3, "fn f(a: u64, b: u64) -> u64 { var low = a var high = b while low < high bound 64 { let mid = low + (high - low) / 2 high = mid } return low }", true),
+        (3, "fn f(a: u64, b: u64) -> u64 { if a > b { return 0 } return a + ((b - a) >> 1) }", true),
+        (3, "fn f(a: u64, b: u64) -> u64 { if a > b { return 0 } return (b - a) / 3 + a }", true),
+        (3, "fn f(a: u64, b: u64) -> u64 { return a + (b - a) / 2 }", false),
+        (3, "fn f(a: u64, b: u64, c: u64) -> u64 { if a > b { return 0 } return c + (b - a) / 2 }", false),
     ];
 
     static void FactsHold() {
