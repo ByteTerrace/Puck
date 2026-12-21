@@ -254,6 +254,13 @@ public sealed record Insert(Value Result, Value Vector, int Lane, Value Part) : 
 
 /// <summary>Loads a little-endian value from CPU memory at <c>Address + Offset</c>.</summary>
 public sealed record Load(Value Result, Value Address, int Offset) : Instr {
+    /// <summary>Gets the bytes that can be read through a loaded pointer for the whole call, as <see cref="Function.Holds"/> says of a parameter, or 0 where nothing says how many.</summary>
+    public int Holds { get; init; }
+    /// <summary>
+    /// Gets the number of the buffer that a loaded pointer lies in, or 0 where nothing says which. What this function reads or writes through pointers into two numbered buffers does not
+    /// overlap if either is written. <see cref="Split"/> asked before it handed the pointers over.
+    /// </summary>
+    public int Buffer { get; init; }
     /// <summary>Gets what comes on top of the offset once the types left open are known.</summary>
     public Seq<Distance> Past { get; init; } = [];
     public override IEnumerable<Value> Defines => [Result];
@@ -502,6 +509,7 @@ public sealed record Function(
         ParamBindings = ParamBindings.Where((_, k) => kept(k)).ToArray(),
         Body = Body with { Params = Params.Where((_, k) => kept(k)).ToArray() },
         Holds = Holds.Where((_, k) => kept(k)).ToArray(),
+        Behind = Behind.Where((_, k) => kept(k)).ToArray(),
     };
     /// <summary>Gets what this function leaves open. With any, it has no machine code of its own.</summary>
     public Seq<Opening> Takes { get; init; } = [];
@@ -511,6 +519,8 @@ public sealed record Function(
     public int Types => Takes.Count(t => t is AnyType);
     /// <summary>Gets the blocks written in this function, until they stand beside it in their module.</summary>
     public Seq<Function> Blocks { get; init; } = Seq<Function>.Empty;
+    /// <summary>Gets for each parameter the shape of what lies behind it where that hangs on a type left open, so that <see cref="Holds"/> can say its size in a version. Empty is none for each.</summary>
+    public Seq<Shape?> Behind { get; init; } = [];
 }
 
 /// <summary>Defines a read-only table of bit patterns, one per element, placed in the image's <c>const</c> section.</summary>

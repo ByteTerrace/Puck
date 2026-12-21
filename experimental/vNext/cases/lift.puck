@@ -1,0 +1,135 @@
+/// Two lifts between four floors, and those who wait for them. A call keeps the name of the one who made it, so a call
+/// whose rider has gone is dropped without anybody telling.
+module Lifts
+
+const floors = 4
+const cars = 2
+const room = 3          // riders in one car
+
+/// Where somebody is.
+export enum Place { floor(u32 in 0..4) car(u32 in 0..2) }
+
+/// Somebody who rides.
+export struct Rider {
+  place: Place                         /// where it stands
+  goal: u32 in 0..4                    /// the floor it wants
+  since: u32 = 0                       /// the tick of its last call
+}
+
+/// A call from a floor.
+export struct Call {
+  who: riders.Id                       /// who made it
+  floor: u32 in 0..4                   /// from where
+}
+
+/// One car.
+export struct Car {
+  floor: u32 in 0..4 = 0               /// where it is, or was last
+  still: u32 in 0..=60 = 0             /// ticks until it can leave
+  goal: u32 in 0..4 = 0                /// where it goes
+}
+
+state {
+  riders: [Rider; ..=32]
+  calls: [Call; ..=32]
+  lifts: [Car; 2]
+  now: u32 = 0
+  carried: u32 = 0
+}
+
+fn aboard(of: riders, car: u32 in 0..2) -> u32 in 0..=32 {
+  var n: u32 in 0..=32 = 0
+  for r in of { if r.place == .car(car) { n += 1 } }
+  return n
+}
+
+fn free(n: u32) -> u32 where result <= 3 { return if n >= room then 0 else room - n }
+
+/// Somebody steps up to the lifts and calls one.
+export fn wait(own: &State, floor: u32 in 0..4, goal: u32 in 0..4) -> bool {
+  if floor == goal { return false }
+  let who = own.riders.add(Rider(place = .floor(floor), goal = goal, since = own.now)) else { return false }
+  if own.calls.add(Call(who = who, floor = floor)) != none { return true }
+  own.riders.remove(who)
+  return false
+}
+
+// The first call that fits, by the tick at which it was made.
+fn first(of: calls, by: riders, fits: fn(floor: u32 in 0..4) -> bool) -> calls.Id? {
+  var best: calls.Id? = none
+  var since: u32 = 0
+  for (id, c) in of {
+    let r = by[c.who] else { continue }
+    if not fits(floor = c.floor) { continue }
+    if best != none and r.since >= since { continue }
+    best = id
+    since = r.since
+  }
+  return best
+}
+
+tick {
+  now = wrap(now + 1)
+  for (id, c) in calls { if riders[c.who] == none { calls.remove(id) } }
+  for k in 0..cars {
+    let car = &lifts[k]
+    if car.still > 0 {
+      car.still = car.still - 1
+      continue
+    }
+    if car.floor != car.goal {
+      if car.floor > car.goal { car.floor = car.floor - 1 } else if car.floor < car.goal { car.floor = car.floor + 1 }
+      car.still = 30
+      continue
+    }
+    // It stands at its goal with open doors.
+    let here = car.floor
+    for (id, r) in &riders {
+      if r.place == .car(k) and r.goal == here {
+        riders.remove(id)
+        carried = wrap(carried + 1)
+      }
+    }
+    var left = free(n = aboard(of = riders, car = k))
+    for (id, c) in calls {
+      if left == 0 { break }
+      if c.floor != here { continue }
+      if let r = &riders[c.who] { r.place = .car(k) } else { continue }
+      calls.remove(id)
+      left -= 1
+    }
+    // Where to? First whom it carries, then who waits longest.
+    var next: u32 in 0..4? = none
+    for r in riders { if r.place == .car(k) and next == none { next = r.goal } }
+    if next == none {
+      if let id = first(of = calls, by = riders, fits = (floor) { floor != here }) {
+        if let c = calls[id] { next = c.floor }
+      }
+    }
+    if let to = next {
+      car.goal = to
+      car.still = 60
+    }
+  }
+}
+
+example {
+  let own = stack(State)
+  wait(own = &own, floor = 0, goal = 3)
+  wait(own = &own, floor = 0, goal = 2)
+  wait(own = &own, floor = 2, goal = 0)
+  not wait(own = &own, floor = 2, goal = 2)
+  for i in 0..1200 { tick(own = &own) }
+  own.carried == 3
+  own.riders.count == 0
+  own.calls.count == 0
+}
+
+example {
+  let own = stack(State)
+  wait(own = &own, floor = 3, goal = 1)
+  for i in 0..20 { tick(own = &own) }
+  for (id, r) in own.riders { own.riders.remove(id) }
+  tick(own = &own)
+  own.calls.count == 0
+}

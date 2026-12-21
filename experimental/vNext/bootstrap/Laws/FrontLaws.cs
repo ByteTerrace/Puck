@@ -173,6 +173,16 @@ public static partial class FrontLaws {
         ("E016", Riding, "  car.floor = to", "  cars[0].ride(to = 1)\n  car.floor = to"), ("A013", Riding, "  wait 2 seconds", "  let other = &cars[0]\n  wait 2 seconds\n  other.floor = 1"),
         ("A013", Waiting, "let far: u32 = stock", "let far = stock"), ("A013", Waiting, "let far: u32 = stock", "let far: u32 = stock\n  let v = &items\n  wait 1\n  v[0] = 0"),
         ("A013", Waiting, "for i in 0..at", "for i in 0..u64(at)"),
+        ("A013", View, "BODY", "struct Span { low: u32 = 0 high: u32 = 0 } where low <= high\nstate { met: u32 = 0 }\nscript kept() {\n  let k: Span = Span(low = 1, high = 2)\n  wait 1\n  met = k.high\n}\nbegin { kept() }"),
+        ("T047", View, "BODY", "struct Span { low: u32 = 0 high: u32 = 0 } where low <= high\nstate { met: u32 = 0 }\nscript kept(k: Span) {\n  met = k.high\n  wait 1\n}\nbegin { kept(k = Span()) }"),
+        ("T047", View, "BODY", "struct Span { low: u32 = 0 high: u32 = 0 } where low <= high\nstate { met: [Span; 3] }"),
+        // What a struct says holds of its start values wherever it begins with them, and after a write of one lane.
+        ("R021", View, "BODY", "struct Span { low: u32 = 5 high: u32 } where low <= high\nfn f() -> u32 { let v = stack([Span; 2]) return v[0].high - v[0].low }"),
+        ("R021", View, "BODY", "struct Span { low: u32 = 5 high: u32 = 3 row: [u8; 3] } where low <= high\nfn f() -> u32 { let s = stack(Span) return s.high - s.low }"),
+        ("R021", View, "BODY", "struct Span { low: u32 = 5 high: u32 = 3 row: [u8; 3] } where low <= high\nfn f(s: &Span) { s = Span() }"),
+        ("R021", View, "BODY", "struct Span { low: u32 = 0 high: u32 = 1 } where low < high\nenum Met { full(Span) never }\nfn f() { let v = stack([Met; 2]) v[0] = Met.never }"),
+        ("R021", View, "BODY", "struct Ends { of: i32x2 = (0, 0) } where of.x <= of.y\nfn f(e: Ends, to: i32) -> Ends { var c = e c.of.x = to return c }"),
+        ("R021", View, "BODY", "struct Box { least: fixed64x2 greatest: fixed64x2 } where all(least <= greatest)\nfn f(b: &Box, to: fixed64) { if to <= b.greatest.y { b.least.x = to } }"),
         ("E015", Waiting, "own.knock(at = 1)", "wait 1"), ("E015", Waiting, "  // more", "  wait until shut > 1"), ("E015", Waiting, "let far: u32 = stock", "let far: u32 = stock - 1 else { wait 1 return }"),
         ("E015", Waiting, "  shut = sat(shut + far)\n", "  each(do = (i) { shut = i wait 1 })\n  shut = sat(shut + far)\n"),
         ("E016", Waiting, "  shut = sat", "  knock.stop()\n  shut = sat"), ("E016", Waiting, "  shut = sat", "  close(own = &state)\n  shut = sat"),
@@ -448,6 +458,23 @@ public static partial class FrontLaws {
         }
         var kernels = Compile(GpuLaws.Kernels);
         Assert.True(kernels.Succeeded, string.Join('\n', kernels.Diagnostics));
+        const string beacons = """
+            module Court
+            struct Light { ink: u32x3 power: fixed64 }
+            state { lights: [Light; 2] }
+            fn same(a: T, b: T) -> bool where T in any { return a == b }
+            pass matches: compute(2) {
+              kernel(i: element_index) -> u32 {
+                let other = if i == 0 then latest(lights[1]) else latest(lights[0])
+                let equal = same(a = latest(lights[i]), b = other)
+                return if equal and latest(lights[i]) == other then 1 else 0
+              }
+            }
+            """;
+        var same = Compile(beacons);
+        Assert.True(same.Succeeded, string.Join('\n', same.Diagnostics));
+        var blended = Compile(beacons.Replace("latest", "shown", StringComparison.Ordinal));
+        Assert.True(blended.Diagnostics.Any(d => d.Code == "E007"), "An interpolated float cannot stand for a fixed-point member.");
         foreach (var (access, code) in new[] { ("series[777]", "R005"), ("following[i]", "E003") }) {
             var bad = Compile(GpuLaws.Kernels.Replace("series[i]", access, StringComparison.Ordinal));
             Assert.True(bad.Diagnostics.Any(d => d.Code == code), $"{access} should produce {code}: {string.Join('\n', bad.Diagnostics)}");

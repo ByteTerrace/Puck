@@ -136,6 +136,14 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
         /// <summary>Returns the exported generic function <paramref name="name"/> and its checked specializations, if any.</summary>
         public InterfaceGeneric? Generic(string name) => For(name).Generics.FirstOrDefault(g => g.Name == name);
         public IEnumerable<Ty> Types => For(Whole).Types;
+        /// <summary>Returns the type of the names of members of the population <paramref name="field"/>, if anything that the module exports has one.</summary>
+        public Ty.Record? NameIn(string field) {
+            static IEnumerable<Ty.Record> In(Ty type) => type switch {
+                Ty.Record { Names: not null } r => [r], Ty.Record r => r.Members.SelectMany(m => In(m.Type)), Ty.Population p => [p.Name, .. In(p.Element)], Ty.Array a => In(a.Element),
+                Ty.Maybe m => In(m.Of), Ty.View v => In(v.Element), Ty.Ref r => In(r.Target), Ty.Enum e => e.Values.SelectMany(v => v.Of is { } of ? In(of) : []), _ => [],
+            };
+            return For(Whole).Types.Concat(face.Exports.SelectMany(e => e.Parameters.Append(e.Result))).SelectMany(In).FirstOrDefault(r => r.Names!.Value.Field == field);
+        }
         /// <summary>Gets whether the module failed to check and exposes only a partial interface.</summary>
         public bool IsPartial => face.Untold.Count > 0;
         /// <summary>Returns whether <paramref name="name"/>, or a name that starts with it, exists in the module but failed to check.</summary>

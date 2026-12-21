@@ -134,8 +134,10 @@ sealed partial class Lowering {
         return v;
     }
 
-    Val Min(Val x, Val y) => Ext(x.Type, x.Type.IsFloat ? Glsl450.FMin : x.Type.IsSigned || x.Type.IsFixed ? Glsl450.SMin : Glsl450.UMin, x, y);
-    Val Max(Val x, Val y) => Ext(x.Type, x.Type.IsFloat ? Glsl450.FMax : x.Type.IsSigned || x.Type.IsFixed ? Glsl450.SMax : Glsl450.UMax, x, y);
+    Val Min(Val x, Val y) => x.Type.Width == 128 ? PairOp(Arith.Min, x, y)
+        : Ext(x.Type, x.Type.IsFloat ? Glsl450.FMin : x.Type.IsSigned || x.Type.IsFixed ? Glsl450.SMin : Glsl450.UMin, x, y);
+    Val Max(Val x, Val y) => x.Type.Width == 128 ? PairOp(Arith.Max, x, y)
+        : Ext(x.Type, x.Type.IsFloat ? Glsl450.FMax : x.Type.IsSigned || x.Type.IsFixed ? Glsl450.SMax : Glsl450.UMax, x, y);
 
     /// <summary>Broadcasts scalar <paramref name="s"/> into a vector of <paramref name="lanes"/> elements (constant composite when <paramref name="s"/> is constant).</summary>
     Val Splat(Val s, int lanes) {

@@ -219,7 +219,7 @@ static class ApartLaws {
         _ => "",
     };
 
-    static byte[] Memory(Random rng) {
+    internal static byte[] Memory(Random rng) {
         var memory = new byte[Room];
         // Small numbers, so that a test for one of them holds now and then.
         for (var k = 0; k < Room; k += 4) memory[k] = (byte)rng.Next(rng.Next(2) == 0 ? 12 : 90);
@@ -227,7 +227,7 @@ static class ApartLaws {
     }
 
     /// <summary>A loop over the views <c>a</c> and <c>b</c> and one buffer, in PIR, with indices of any kind.</summary>
-    static string Drawn(Random rng) {
+    internal static string Drawn(Random rng) {
         var (text, names) = (new StringBuilder(), 0);
         var turns = rng.Next(1, 12);
         var carries = rng.Next(3);

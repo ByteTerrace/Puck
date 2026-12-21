@@ -22,10 +22,12 @@ public sealed class Versions {
     /// <summary>The names by which functions call what they are given.</summary>
     readonly HashSet<string> names;
     readonly List<Function> made = [];
-    readonly Action<Function, Function?>? origin;
+    /// <summary>Reports a version, its source (null for an adapter), and the types supplied at this step.</summary>
+    public delegate void Origin(Function version, Function? source, Seq<Shape> types);
+    readonly Origin? origin;
     readonly Dictionary<string, bool> open = new(StringComparer.Ordinal);
 
-    Versions(Module m, Action<Function, Function?>? origin) {
+    Versions(Module m, Origin? origin) {
         this.origin = origin;
         functions = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         names = [.. m.Functions.SelectMany(f => f.Takes).OfType<Behaviour>().Select(t => t.Name)];
@@ -33,8 +35,8 @@ public sealed class Versions {
 
     /// <summary>Returns <paramref name="m"/> with a version for each call that hands something over. Calls of functions that are not in it stay.</summary>
     /// <param name="origin">Receives each version and its original function, or null for an adapter with no source body.</param>
-    public static Module Made(Module m, Action<Function, Function?>? origin = null) {
-        m = Closed.Made(m);
+    public static Module Made(Module m, Origin? origin = null) {
+        m = Closed.Made(m, origin);
         if (!m.Functions.Any(f => f.IsOpen)) {
             return m;
         }
@@ -64,7 +66,7 @@ public sealed class Versions {
         if (!functions.ContainsKey(name)) {
             functions.Add(name, null!);  // Recursion is refused before (E004), and a version of itself would be one.
             made.Add(functions[name] = make());
-            origin?.Invoke(functions[name], original);
+            origin?.Invoke(functions[name], original, []);
         }
         return name;
     }
@@ -84,18 +86,24 @@ public sealed class Versions {
         var at = own is var (mine, changed) ? mine + changed : f.Params.Count;
         Value[] parameters = [.. f.Params.Take(at), .. carried, .. f.Params.Skip(at), .. shared];
         Seq<PType> results = [.. f.Results, .. given.Carried];
-        return f with {
+        var result = f with {
             Name = name, ParamBindings = f.Stage != Stage.None ? f.ParamBindings : new Binding?[parameters.Length], Results = results, ResultBindings = f.Stage != Stage.None ? f.ResultBindings : new Binding?[results.Count],
             Effect = Effects(f.Effect, given), Body = new Region(parameters, body), Takes = [],
             // What lies behind each pointer goes with its parameter; nothing says so of an added one.
             Holds = f.Holds.Count == 0 ? f.Holds : parameters.Select(p => f.Params.ToList().IndexOf(p) is >= 0 and var i && i < f.Holds.Count ? f.Holds[i] : 0).ToArray(),
         };
+        // A caller that supplies behaviour but takes none is rewritten under its own name.
+        if (given == Given.Nothing) origin?.Invoke(result, f, []);
+        return result;
     }
 
     /// <summary>Returns a function that stands for <paramref name="target"/> among given functions with more values: it hands back unchanged what is not the target's.</summary>
     string Beside(string target, Behaviour stands, Seq<PType> before, Seq<PType> carried, Seq<PType> beside, Seq<PType> shared) {
-        var name = $"{target}'beside.{string.Join('.', before.Prepend<object>(before.Count).Concat(beside))}";
+        // No dot: before one stands the module of a function.
+        var name = $"{target}'beside_{string.Join('_', before.Prepend<object>(before.Count).Concat(beside))}";
         return before.Count + beside.Count == 0 ? target : Once(name, null, () => {
+            // It stands where the target does.
+            var at = functions[target].Body.Body[0].Mark;
             var n = 0;
             Value[] Many(Seq<PType> types) => [.. types.Select(t => new Value($"v{n++}", t))];
             var (own, others, mine, read, seen) = (Many(stands.Params), Many(before), Many(carried), Many(beside), Many(shared));
@@ -103,7 +111,7 @@ public sealed class Versions {
             Seq<PType> results = [.. stands.Results, .. before, .. carried];
             Value[] parameters = [.. own, .. others, .. mine, .. read, .. seen];
             return new Function(name, new Binding?[parameters.Length], results, new Binding?[results.Count], functions[target].Effect, Stage.None, null, new Region(parameters, new Instr[] {
-                new Call([.. gives, .. last], target, [.. own, .. mine, .. seen]), new Return([.. gives, .. others, .. last]),
+                new Call([.. gives, .. last], target, [.. own, .. mine, .. seen]) { Mark = at }, new Return([.. gives, .. others, .. last]) { Mark = at },
             }), Seq<int>.Empty);
         });
     }

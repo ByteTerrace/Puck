@@ -1079,7 +1079,10 @@ public sealed class Parser {
                     Take();
                 }
             } else {
-                if (Accept(TokenKind.Dot)) DeclaredName("the module's type", "Type");
+                if (Accept(TokenKind.Dot)) {
+                    DeclaredName("the module's type", "Type");
+                    if (Accept(TokenKind.Dot)) DeclaredName("the type of a member's name", "Id");  // `Pond.fish.Id`
+                }
                 Laned();
             }
             Close(m, SyntaxKind.NamedType);

@@ -186,7 +186,15 @@ public sealed partial class Lowering {
         var results = f.Result.Leaves.ToArray();
         b.Run(f.Body);
         var holds = f.Parameters.SelectMany(p => p.Type.Leaves.Select((t, i) => i == 0 && t == PType.Ptr ? Held(p.Type) : 0)).ToArray();
-        return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Takes = Taken(f), Holds = holds.Any(h => h > 0) ? holds : Seq<int>.Empty };
+        return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Takes = Taken(f), Holds = holds.Any(h => h > 0) ? holds : Seq<int>.Empty, Behind = f.Any is null ? [] : Behind(f) };
+    }
+
+    /// <summary>What lies behind each parameter that is an address of something with a type left open, for <see cref="Function.Holds"/> of a version.</summary>
+    static Seq<Shape?> Behind(FunctionSymbol f) {
+        var all = f.Parameters.SelectMany(p => p.Type.Leaves.Select((_, i) => i > 0 ? null : p.Type switch {
+            Ty.Ref { Target: { IsOpen: true } of } => of.Shape, Ty.View { Count: { } n, Element: { IsOpen: true } of } => new Shape.Many(of.Shape, (int)n), _ => null,
+        })).ToArray();
+        return all.Any(s => s is not null) ? all : [];
     }
 
     /// <summary>The bytes behind a pointer of type <paramref name="t"/>, or 0 where the type does not say.</summary>
@@ -496,6 +504,10 @@ public sealed partial class Lowering {
                     break;
                 case Branch b: {
                     var condition = One(b.Condition);
+                    if (owner.explaining && b.ChecksWait) {
+                        var test = condition;
+                        condition = Emit(v => new Select(v, test, test, test), "'until", PType.Bool);
+                    }
                     Either(condition, Merged(b.Then.Concat(b.Else)), () => Run(b.Then), () => Run(b.Else), b.Guessed ? Answers.Guessed : default);
                     break;
                 }
@@ -798,8 +810,8 @@ public sealed partial class Lowering {
                         if (o.Mode == Mode.Sat || t.IsFixed && o.Op is Arith.Add or Arith.Sub or Arith.Mul) {
                             (a, b) = (Proved(a, o.A, false), Proved(b, o.B, false));
                         }
-                        if (o.Op == Arith.Mul && t is { Kind: Kind.U64, Lanes: 4 }) {
-                            // Masks tell the backend both operands fit 32 bits per lane, so vpmuludq can bypass them.
+                        if (o.Op == Arith.Mul && t is { Kind: Kind.U64, Lanes: 4 } && o.A.Range.High <= uint.MaxValue && o.B.Range.High <= uint.MaxValue) {
+                            // Only proved half-width operands can use vpmuludq. Shader lanes may need all 64 bits.
                             Value Half(Value of) => Emit(v => new Binary(v, Arith.And, Mode.Proved, of, Constant(PType.Of(Kind.U64), uint.MaxValue)), "half", of.Type);
                             (a, b) = (Half(a), Half(b));
                         }
@@ -827,7 +839,9 @@ public sealed partial class Lowering {
                 }
                 case Comparison c: {
                     // Compare all leaves to avoid a branch per test.
-                    var all = Eval(c.A).Zip(Eval(c.B)).ToList().Select(x => Emit(v => new Compare(v, c.Op, x.First, x.Second), "t", PType.Bool)).ToList();
+                    // The script's internal place and entry tag are declared at the script itself.
+                    var name = owner.explaining && function.Steps && c.A is Read { Place.Root: { Kind: VariableKind.Local } v } && v.Span == function.Syntax.Span ? "'here" : "t";
+                    var all = Eval(c.A).Zip(Eval(c.B)).ToList().Select(x => Emit(v => new Compare(v, c.Op, x.First, x.Second), name, PType.Bool)).ToList();
                     return [all.Aggregate((x, y) => Emit(v => new Binary(v, c.Op == Cmp.Eq ? Arith.And : Arith.Or, Mode.Proved, x, y), "t", PType.Bool))];
                 }
                 case Lanewise l:

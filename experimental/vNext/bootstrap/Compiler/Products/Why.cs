@@ -67,6 +67,24 @@ internal static partial class Why {
                 return;
             }
             var (time, offset) = location.Writer(replay.Memory, replay.Last);
+            if (location.Script is { } script) {
+                var at = location.Offset;
+                var since = time > 0 ? $"since tick {time}" : saved != null ? $"already in the save at tick {saved.Tick}" : "never started";
+                say($"{field} = {script.Value(replay.Memory, at, when)} after tick {when} (script state here {since})");
+                if (script.Wait(replay.Memory, at) is { } wait) {
+                    var due = script.Due(replay.Memory, at);
+                    var until = wait.Has("until");
+                    say($"  {ScriptPlace.SiteOf(wait, script.Script.Name)}  {(until ? "first check" : "due")} at tick {due}");
+                    // An unsuccessful test leaves the deadline and tag untouched. Trace
+                    // this tick's decision instead of inferring it from end-of-tick state.
+                    if (until && when >= due && when > time && when > (saved?.Tick ?? 0)) {
+                        replay.Explain(when, at, deeper, say, compared, waiting: true);
+                        return;
+                    }
+                }
+                if (time != 0) replay.Explain(time, at, deeper, say, compared);
+                return;
+            }
             var value = location.Read(replay.Memory);
             var origin = time > 0 ? $"last written at tick {time}" : saved != null ? $"already in the save at tick {saved.Tick}" : "never written";
             say($"{field} = {value} after tick {when} ({origin})");
@@ -83,7 +101,8 @@ internal static partial class Why {
         var other = Choose(edited, world.World);
         if (world.World != other.World) throw new IOException($"Compare two versions of `{world.World}`. The second world is `{other.World}`.");
         var target = Find(other, field);
-        if (target.Type != place.Type || (place.Pool?.Counted == true) != (target.Pool?.Counted == true))
+        if ((target.Type != place.Type && place.Script?.Member is not (".left" or ".running")) || target.Script?.Member != place.Script?.Member ||
+            (place.Pool?.Counted == true) != (target.Pool?.Counted == true))
             throw new IOException($"The type of `{field}` changed. Select a field with the same type in both worlds.");
         if (seed && recording != null) throw new IOException("A recording fixes the dice. Give edited sources to --against.");
         var second = new History(edited, other, seed ? LocalPlayer.IdentityOf(other.World, against.ToLowerInvariant()) : identity, tick, recording);
@@ -92,7 +111,7 @@ internal static partial class Why {
         for (ulong t = 0; ; t++) {
             history.PlayTo(t);
             second.PlayTo(t);
-            if (!place.Same(history.Memory, target, second.Memory)) {
+            if (!place.Same(history.Memory, target, second.Memory, t)) {
                 say($"{field} first difference at tick {t}");
                 say($"In {path} with dice {dice}");
                 Answer(history, place, t, seed ? null : edited);
@@ -204,6 +223,8 @@ internal static partial class Why {
             } else if (type is StructType s && Enumerable.Range(0, s.Fields.Count).FirstOrDefault(i => s.Fields[i].Name == name, -1) is >= 0 and var j) {
                 offset += Measure.Struct(s, LayoutRule.State).Offsets[j];
                 type = s.Fields[j].Type;
+                if (type is StructType record && field[at..] is "" or ".running" or ".left" && ScriptPlace.Named(world, block, name, record) is { } script)
+                    return new(offset, type) { Script = ScriptPlace.Of(script) with { Member = field[at..] } };
             } else {
                 var other = world.Plan.Blocks.FirstOrDefault(b => world.Layout(b.Layout).Root.Fields.Any(f => f.Name == name));
                 throw new IOException($"`{prefix}` has no field `{name}`." + (other is null ? "" : $" Try `{other.Key}.{name}`."));
@@ -213,7 +234,8 @@ internal static partial class Why {
         return new(offset, type, tags, population);
     }
 
-    static string Name(WorldProduct world, int offset, bool scalar) {
+    static string Name(WorldProduct world, int offset, bool scalar, out bool kept) {
+        kept = false;
         foreach (var b in world.Plan.Blocks) {
             if (offset < b.Offset || offset >= b.Offset + b.Size) continue;
             var name = b.Key;
@@ -227,6 +249,11 @@ internal static partial class Why {
                     name += "." + s.Fields[j].Name;
                     offset -= offsets[j];
                     type = s.Fields[j].Type;
+                    if (type is StructType record && ScriptPlace.Named(world, b, s.Fields[j].Name, record) is not null &&
+                        offset >= Measure.Struct(record, LayoutRule.State).Offsets[1]) {
+                        kept = true;
+                        return name;
+                    }
                 } else if (type is ArrayType a) {
                     var stride = Stride(a);
                     name += $"[{offset / stride}]";
@@ -235,7 +262,8 @@ internal static partial class Why {
                 } else if (type is PoolType pool) {
                     var layout = Measure.Pool(pool, LayoutRule.State);
                     if (offset < layout.Generations) return $"{name} (occupancy word {offset / sizeof(ulong)})";
-                    if (offset < layout.Slots) return $"{name}[{(offset - layout.Generations) / sizeof(uint)}] (generation)";
+                    if (offset < Measure.Number(pool, LayoutRule.State)) return $"{name}[{(offset - layout.Generations) / sizeof(uint)}] (generation)";
+                    if (offset < layout.Slots) return $"{name} (its number)";
                     offset -= layout.Slots;
                     name += $"[{offset / layout.Stride}]";
                     offset %= layout.Stride;
@@ -245,7 +273,7 @@ internal static partial class Why {
                     if (offset < room) return name + " (tag)";
                     offset -= room;
                     type = optional.Values[1].Of!;
-                } else if (type is HandleType) return name + (offset == 0 ? ".place" : ".generation");
+                } else if (type is HandleType) return name + (offset == 0 ? ".place" : offset == sizeof(uint) ? ".generation" : ".population");
                 else break;
             }
             if (scalar && type is VecType vector && offset / vector.Element.Size is var lane && lane < Lanes.Length)
@@ -268,7 +296,19 @@ internal static partial class Why {
         ulong startTick;
         readonly CallRecords.Playback play;
         readonly Dictionary<Interpreter, Module> linked = [];
-        readonly Dictionary<Function, Function?> origins = new(ReferenceEqualityComparer.Instance);
+        readonly Dictionary<Function, Origin> origins = new(ReferenceEqualityComparer.Instance);
+
+        // Closing T can turn one source leaf into a whole record. Closing behaviour then
+        // appends captures. Keep both the original numbering and the end of the real results.
+        void Track(Function version, Function? source, Seq<Shape> types) {
+            if (source is null) origins[version] = default;
+            else if (types.Count == 0) origins[version] = origins.GetValueOrDefault(source, new Origin(source));
+            else {
+                var widths = types.Select(t => t.Leaves.Count()).ToArray();
+                int[] Map(IEnumerable<PType> leaves) => [.. leaves.SelectMany((t, k) => Enumerable.Repeat(k, t.IsOpen ? widths[t.At] : 1))];
+                origins[version] = new(source.Name, version.Results.Count, Map(source.Params.Select(v => v.Type)), Map(source.Results));
+            }
+        }
         ulong now;
         Slice? slice;
         public byte[] Memory => play.Memory;
@@ -293,7 +333,7 @@ internal static partial class Why {
                 return body;
             }
             play = CallRecords.Wire(made.Modules, world, identity.World, (block, m, roots, memory) => {
-                var code = Bodies.Linked(Body(m), roots, n => made.Modules.TryGetValue(n, out var p) ? Body(p) : null, origin: origins.Add);
+                var code = Bodies.Linked(Body(m), roots, n => made.Modules.TryGetValue(n, out var p) ? Body(p) : null, origin: Track);
                 var interpreter = new Interpreter(code, memory) {
                     MemoryBase = CallRecords.Begins,
                     Reached = (i, address, size) => { if (i is Pir.Store) Written((int)address, size); },
@@ -392,7 +432,7 @@ internal static partial class Why {
             }
         }
 
-        public void Explain(ulong time, int offset, bool deeper, Action<string> say, Compiled? compared, Population? removed = null) {
+        public void Explain(ulong time, int offset, bool deeper, Action<string> say, Compiled? compared, Population? removed = null, bool waiting = false) {
             var pending = new Queue<(ulong Tick, int Offset)>();
             var visited = new HashSet<(ulong, int)>();
             var lines = deeper ? 80 : 18;
@@ -404,7 +444,8 @@ internal static partial class Why {
                 if (compared != null && key.Tick == time)
                     Edited(compared, trace, time, offset, deeper ? 64 : 16, say);
                 remaining--;
-                var cause = trace.Removal ?? trace.Writes.GetValueOrDefault(key.Offset + CallRecords.Begins);
+                var cause = waiting && key.Tick == time ? trace.WaitTests.GetValueOrDefault(key.Offset)
+                    : trace.Removal ?? trace.Writes.GetValueOrDefault(key.Offset + CallRecords.Begins);
                 if (cause is null)
                     throw new IOException($"Could not recover the write at tick {key.Tick}.");
                 var seen = new HashSet<Cause>();
@@ -431,10 +472,12 @@ internal static partial class Why {
                 while (lines > 0 && stack.TryPop(out var item)) {
                     var (node, depth) = item;
                     if (!seen.Add(node)) continue;
-                    if (node.Group is { Count: > 1 } series) {
-                        if (!groups.Add(series)) continue;
-                        var counts = series.Conditions is { } c ? $", condition true {c.Yes} times and false {c.No} times" : "";
-                        say($"  {series.Count} writes{counts}. Showing the last write.");
+                    // Only a final value can depend on the whole loop. An intermediate
+                    // read sees a prefix ending at the write from which it took its value.
+                    if (node.Group is { } series && !groups.Add(series)) continue;
+                    if (node.Ordinal > 1) {
+                        var counts = node == cause && node.Group?.Conditions is { } c ? $", condition true {c.Yes} times and false {c.No} times" : "";
+                        say($"  {node.Ordinal} writes{counts}. Showing the last write.");
                         lines--;
                     }
                     if (node.Text is not null && (node.Where is not { } site || shown.Add((site, node.Held)))) {
@@ -444,8 +487,8 @@ internal static partial class Why {
                     }
                     if (node.Earlier is { } previous) pending.Enqueue(previous);
                     foreach (var parent in node.Parents.Reverse()) stack.Push((parent, depth));
-                    if (node.Group is { Count: > 1 } group) {
-                        if (group.Skipped is { } missed) stack.Push((missed, depth));
+                    if (node.Ordinal > 1 && node.Group is { } group) {
+                        if (node == cause && group.Skipped is { } missed) stack.Push((missed, depth));
                         if (group.Before is { } start) stack.Push((start, depth));
                     }
                 }

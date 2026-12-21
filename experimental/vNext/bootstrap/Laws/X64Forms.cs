@@ -23,7 +23,7 @@ public static unsafe class X64Forms {
     // Precondition category required by the verifier or front end for the instruction.
     enum Fit { Any, Exact, Divisor, Count, Room, Twin, Whole }
 
-    static readonly PType[] Kinds = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.Float16)).Select(PType.Of)];
+    static readonly PType[] Kinds = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.Float16 or Kind.Open)).Select(PType.Of)];
     static string Word(Enum e) => e.ToString().ToLowerInvariant();
 
     static IEnumerable<Form> All() {
