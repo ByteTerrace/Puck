@@ -69,10 +69,78 @@ public static class ExampleLaws {
         }
         """;
 
+    /// <summary>Where a widened exact result meets its type: each mend of the one rule, with values at the ends (spec/lang.md §4, "Exact width").</summary>
+    const string Meets = """
+        raw module Meets
+        fn whole_less(a: TxN, s: T) -> T where T in i32, N in 1..=1 { let t: T = sum(abs(s)) - a else { return s } return t }
+        fn whole(a: TxN, s: T) -> T where T in i32, N in 1..=1 { let t: T = sum(abs(s)) else { return s } return t }
+        fn lanes(v: u8xN) -> u8 where N in 1..=2 { let s: u8 = sum(v) else { return 0 } return s }
+        fn pair() -> i32x2 { return (1, 2) }
+        fn below(v: i32x2) -> bool { return all(v < sum(pair())) }
+        fn under(a: u8x2, b: u8x2) -> bool { return all(a + b < 300) }
+        fn over(a: i32x2, b: i32x2 in -3..=-1) -> bool { return all(a / b > 0) }
+        fn turned(u: unit64, n: i64 in -9..=9) -> fixed64 { return u * n }
+        fn high(a: u8 in 0..=100, b: u8 in 0..=100) -> bool { return ((a + b) >> 8) == 1 }
+        fn negated(x: i8) -> bool { return -x == 128 }
+        fn held(x: i8) -> i8 { let y: i8 = -x else { return 0 } return y }
+        fn arm(c: u32) -> bool { return (if c > 5 then 6 - 12 else c) < 3 }
+        fn magnitude(a: i32, s: i32) -> i32 { let t: i32 = abs(s) - a else { return 0 } return t }
+        fn larger(a: i32x2, b: i32x2) -> bool { return all(max(a + b, b) <= b) }
+        fn never(a: i64 in 0..=1125899906842624, b: i64, c: i64 in -34359738368..=34359738368) -> i64 { let t: i64 = abs(max(c, a) + max(a, b)) else { return 77 } return t }
+        example {
+          whole_less(a = 1, s = -2147483648) == 2147483647
+          whole(a = 0, s = -2147483648) == -2147483648
+          whole(a = 0, s = -3) == 3
+          lanes(v = (200, 100)) == 0
+          lanes(v = (200, 50)) == 250
+          below(v = (1, 2)) and not below(v = (2, 3))
+          under(a = (200, 1), b = (99, 1)) and not under(a = (201, 1), b = (99, 1))
+          over(a = (-2147483648, -4), b = (-1, -2)) and not over(a = (4, 4), b = (-1, -1))
+          turned(u = 0.5, n = 4) == 2
+          not high(a = 100, b = 100)
+          negated(x = -128) and not negated(x = 127)
+          held(x = -128) == 0 and held(x = 5) == -5
+          arm(c = 9) and not arm(c = 4)
+          magnitude(a = 1, s = -2147483648) == 2147483647
+          larger(a = (-1, -1), b = (2, 2)) and not larger(a = (1, 1), b = (2, 2))
+          never(a = 0, b = 9223372036854775807, c = 1) == 77
+          never(a = 2, b = -5, c = 1) == 4
+        }
+        """;
+
+    /// <summary>What the pages say of `wrap` and `sat`, of long decimals stored as they stand, and of `raw` over lanes, with values at the ends.</summary>
+    const string Pages = """
+        raw module Pages
+        const tiny: fixed64 = 0.0000152587890625
+        fn small(v: fixed64) -> fixed64 { return v }
+        fn stored() -> fixed64 { let v: fixed64 = 0.0000152587890625 return v }
+        fn wrapped(y: i32) -> i8 { return wrap(i8(y) * 3) }
+        fn deep(y: i32) -> i8 { return wrap(i8(y * 3)) }
+        fn turned(x: i8) -> i8 { return wrap(abs(x)) }
+        fn held(x: i8) -> i8 { return sat(abs(x)) }
+        fn narrowed(y: i32) -> i8 { return sat(i8(y)) }
+        fn rounded(q: fixed64) -> i8 { return sat(round(q)) }
+        fn negated(x: i8) -> i8 { return wrap(-x) }
+        fn lanes_raw(v: fixed64x2) -> i64x2 { return raw(v) }
+        fn back(v: i64x2) -> fixed64x2 { return from_raw(v) }
+        fn units(v: i64x3) -> unit64x3 { return unit_raw(v) }
+        example {
+          raw(tiny) == 1 and raw(stored()) == 1 and raw(small(v = 0.0000152587890625)) == 1
+          wrapped(y = 300) == -124 and deep(y = 100) == 44
+          turned(x = -128) == -128 and held(x = -128) == 127
+          narrowed(y = 300) == 127 and rounded(q = 1000.5) == 127 and negated(x = -128) == -128
+          all(lanes_raw(v = (1.5, -2)) == (98304, -131072))
+          all(back(v = (65536, -32768)) == (1, -0.5))
+          all(raw(units(v = (1, 2, 3))) == (1, 2, 3))
+        }
+        """;
+
     public static void Hold() {
         Assert.Equal("F.puck:5 (2 == 3) F.puck:5 (2 == 3)", string.Join(' ', Run([new Source("F.puck", "module F\nfn f(x: u32) -> u32 { return x }\nexample {\n  f(x = 1) == 1\n  f(x = 2) == 3\n}\n")], out _, [])), "failing example must be reported by both interpreter and native code");
         Assert.Equal("", string.Join(' ', Run([new Source("Once.puck", Once)], out _, [])), "effectful argument must be evaluated once");
         Assert.Equal("", string.Join(' ', Run([new Source("Kept.puck", Kept)], out _, [])), "a call whose value folds to a number must still run");
+        Assert.Equal("", string.Join(' ', Run([new Source("Meets.puck", Meets)], out _, [])), "an exact result must meet its type in one way: single numbers, lanes, `if`, built-ins and functions");
+        Assert.Equal("", string.Join(' ', Run([new Source("Pages.puck", Pages)], out _, [])), "the pages and the code must say the same of `wrap`, `sat`, long decimals and `raw`");
         string[] system = [.. Directory.GetFiles(Path.Combine(Paths.Root, "src", "stub"), "*.puck"), $"src/stub/{(OperatingSystem.IsWindows() ? "win" : "linux")}", "src/stub/test-root", "src/std"];
         var (count, spread) = (0, 0);
         // Once as written, and once with something run before every part, as lowering may put it there: a proof must not hang on that.

@@ -33,8 +33,8 @@ public sealed class Session(Shelf? shelf = null) {
     /// <summary>Optional subdivision count for range proofs (used by laws; 1 also leaves out the polynomial rule of <c>spec/lang.md §4</c>).</summary>
     public int? Pieces { get; init; }
 
-    /// <summary>Checks under the wider rule on exact width that is planned. Used by laws only.</summary>
-    public bool Wider { get; init; }
+    /// <summary>For laws: checks under the narrower rule on exact width of before, in which <c>min</c>, <c>max</c>, <c>clamp</c>, <c>abs</c> and <c>if</c> do not carry.</summary>
+    public bool Older { get; init; }
     /// <summary>For laws: every part of a formula is bound with something run before it, as lowering does, and must keep its value.</summary>
     public bool Scattered { get; init; }
 
@@ -94,7 +94,7 @@ public sealed class Session(Shelf? shelf = null) {
 
     Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages, bool checking) {
         Formula.Asked.Value = Pieces;
-        Checker.Planned.Value = Wider;
+        Checker.Older.Value = Older;
         Checker.Scattered.Value = Scattered;
         stages ??= new Stages();
         var errors = new Diagnostics();

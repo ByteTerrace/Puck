@@ -22,6 +22,33 @@ export fn floor_divide(a: T, b: T in 1..) -> T where T in whole {
 
 example { floor_divide(a = -7i32, b = 2) == -4 }
 
+/// Returns `a / b` rounded to the nearest whole number, halves to the even one.
+export fn nearest_divide(a: T, b: T in 1..) -> T where T in signed {
+  let q = a / b
+  let r = abs(a % b)
+  let rest = b - r
+  if r < rest or (r == rest and q % 2 == 0) { return q }
+  // Never wraps: a quotient that moves away from zero is smaller than `a`, for `b` is more than 1 here.
+  return if a < 0 then wrap(q - 1) else wrap(q + 1)
+}
+
+every(a: T, b: T in 1..) {
+  let q = nearest_divide(a = a, b = b)
+  // Between the multiples of `b` around `a`, the nearer one, or the even one of two as near.
+  let below = floor_divide(a = a, b = b)
+  let past = floor_modulo(a = a, b = b)
+  let rest = b - past
+  past >= rest or q == below
+  past <= rest or q == wrap(below + 1)
+  past != rest or (q % 2 == 0 and (q == below or q == wrap(below + 1)))
+}
+
+example {
+  nearest_divide(a = 7i32, b = 2) == 4 and nearest_divide(a = 5i32, b = 2) == 2
+  nearest_divide(a = -7i32, b = 2) == -4 and nearest_divide(a = -5i32, b = 2) == -2
+  nearest_divide(a = -8i32, b = 3) == -3
+}
+
 /// Returns the floored remainder of `a` divided by `b` in `0..b` (matching `floor_divide`, so `-1` mod `24` is `23`).
 export fn floor_modulo(a: T, b: T in 1..) -> T in 0..b where T in whole {
   let r = a % b
