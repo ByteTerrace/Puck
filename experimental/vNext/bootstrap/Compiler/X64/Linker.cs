@@ -32,6 +32,9 @@ public static class Linker {
     /// </summary>
     public const ulong ForeignStack = 8 * 1024 * 1024;
 
+    /// <summary>Modules as <see cref="Merge"/> links them, without and with their shader stages. A <see cref="Module"/> never changes.</summary>
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Module, Module>[] Owned = [[], []];
+
     /// <summary>
     /// Merges modules for an executable link: module 0 keeps bare names, other modules are prefixed <c>Module.name</c>,
     /// and cross-module Puck calls become direct calls.
@@ -41,7 +44,10 @@ public static class Linker {
     /// module 0 keeps its shader entries and all modules keep non-entry functions, including GPU helpers.
     /// </remarks>
     public static Module Merge(IReadOnlyList<Module> modules, bool stages = false) {
-        Module Own(Module m, int index) {
+        // A module whose Puck imports are all linked to its imports becomes the same whatever else is linked.
+        Module Own(Module m, int index) => index > 0 && m.Externals.All(e => e.Convention != Convention.Puck || modules.Skip(1).Any(o => o.Name == e.Library))
+            ? Owned[stages ? 1 : 0].GetValue(m, _ => Over(m, index)) : Over(m, index);
+        Module Over(Module m, int index) {
             string Named(string name) => index == 0 ? name : $"{m.Name}.{name}";
             // Imported tables are already qualified as `Module.table`.
             string Shared(string table) => table.Contains('.', StringComparison.Ordinal) ? table : Named(table);
@@ -52,13 +58,13 @@ public static class Linker {
                 }
             }
             string Symbol(string name) => exports.GetValueOrDefault(name) ?? Named(name);
-            Region Over(Region r) => r with {
-                Body = r.Body.Select(i => Rewrite.Map(i, v => v, v => v, Over) switch {
+            Region Renamed(Region r) => r with {
+                Body = r.Body.Select(i => Rewrite.Map(i, v => v, v => v, Renamed) switch {
                     Call c => c with { Callee = Symbol(c.Callee) }, Lookup l => l with { Table = Shared(l.Table) }, AddressOf a => a with { Symbol = Shared(a.Symbol) }, var same => same,
                 }).ToArray(),
             };
             return m with {
-                Functions = m.Functions.Where(f => stages ? index == 0 || f.Stage == Stage.None : f.Stage == Stage.None && f.Effect != Effect.Gpu).Select(f => f with { Name = Named(f.Name), Body = Over(f.Body) }).ToArray(),
+                Functions = m.Functions.Where(f => stages ? index == 0 || f.Stage == Stage.None : f.Stage == Stage.None && f.Effect != Effect.Gpu).Select(f => f with { Name = Named(f.Name), Body = Renamed(f.Body) }).ToArray(),
                 Tables = m.Tables.Select(t => t with { Name = Shared(t.Name) }).ToArray(),
                 Cells = m.Cells.Select(Named).ToArray(),
                 // Unresolved externals remain here so Compile reports them if reachable.
