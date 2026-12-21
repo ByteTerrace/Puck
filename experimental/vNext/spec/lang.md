@@ -607,9 +607,9 @@ declares one. Bare integer endpoints give `u32`, or `i32` if either is
 negative. `while c bound N` tests before each iteration. Only node code
 permits `while c unbounded`.
 
-`bound N` sets the iteration limit (at most 2³² − 1). A counted loop may
-omit it for a proved maximum of 2²⁰ iterations, or 2³² − 1 when ending at
-`length(view)`. Exceeding the limit faults before a counted loop starts or
+`bound N` sets the iteration limit (at most 2³² − 1). A counted loop ends by
+itself and needs none, unless its range allows more iterations than that, as
+`0..n` does for any `n: u64`. Exceeding the limit faults before a counted loop starts or
 when a `while` would continue. An explicit exit like `bound 64 else { return none }`
 handles that case. Its `break` or `continue` targets the enclosing loop.
 
