@@ -7,7 +7,7 @@ import Sorts
 import Wholes
 
 // One raw fixed64 step (2^-16).
-const step: fixed64 = 0.0000152587890625
+const step: fixed64 = from_raw(1)
 // Maximum cell width: squared raw distances within radius <= widest fit in u64 (at most 2^62).
 const widest = 32768
 

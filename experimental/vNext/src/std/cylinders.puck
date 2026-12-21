@@ -3,9 +3,13 @@
 module Cylinders
 import Boxes
 
+// 1.0 in the steps that `raw` counts.
+const one_raw = 1 << 16
+example { raw(fixed64(1)) == one_raw }
+
 // Maximum distance of 2^14 m for query coordinates, cylinder radius, and cylinder half-height.
 const reach = 16384
-const most = 1073741824  // reach in raw steps, 2^30
+const most: i64 = raw(fixed64(reach))
 
 /// Returns `a * r / sqrt(a^2 + b^2)` in raw steps, rounded once: one coordinate of `(a, b)` projected onto the circle
 /// of radius `r`, or 0 when `a` and `b` are both 0. Exact half-integers cannot occur.
@@ -98,7 +102,7 @@ export fn inside(
   if square == 0 { return Boxes.Exit(depth = radius, normal = (1, 0, 0)) }
   // Round-to-nearest-even is symmetric, so subtracting the rounded length from exact radius yields a correctly rounded depth.
   let length = sqrt(point.x * point.x + point.z * point.z)
-  let normal = (from_raw(onto(a = a, b = b, r = 65536)), 0, from_raw(onto(a = b, b = a, r = 65536)))
+  let normal = (from_raw(onto(a = a, b = b, r = one_raw)), 0, from_raw(onto(a = b, b = a, r = one_raw)))
   return Boxes.Exit(depth = radius - length, normal = normal)
 }
 
@@ -128,10 +132,10 @@ every(radius: fixed64 in 0..=4, half: fixed64 in 0..=4, point: fixed64x3 in -5..
       or ((ahead == 0 or (ahead - 1) * (ahead - 1) <= 4 * square) and 4 * square <= (ahead + 1) * (ahead + 1))
   e.normal.y != 0
       or square == 0
-      or rounded(k = clamp(raw(e.normal.x), -65536, 65536), a = a, square = square, r = 65536)
+      or rounded(k = clamp(raw(e.normal.x), -one_raw, one_raw), a = a, square = square, r = one_raw)
   e.normal.y != 0
       or square == 0
-      or rounded(k = clamp(raw(e.normal.z), -65536, 65536), a = b, square = square, r = 65536)
+      or rounded(k = clamp(raw(e.normal.z), -one_raw, one_raw), a = b, square = square, r = one_raw)
   // Quarter-turn equivariance around the y axis, except on the axis where the wall exit is fixed to +x.
   let t = inside(radius = radius, half = half, point = (-point.z, point.y, point.x)) else { return false }
   t.depth == e.depth

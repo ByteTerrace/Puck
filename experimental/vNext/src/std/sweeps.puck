@@ -12,7 +12,7 @@ import Vectors
 // Body start and move are each within 64 m of the solid's center, keeping all queries within 128 m where closest points
 // are exact.
 const reach = 64
-const whole = 4611686018427387904  // unit64 value 1.0 (2^62 raw steps)
+const whole: i64 = raw(unit64(1))
 
 // Upper bound in raw steps by which a measured gap can exceed the true gap (3 * sqrt(3) / 2 <= 3 across three points).
 const slack = 3
@@ -129,7 +129,7 @@ fn padding(solid: Solid) -> i64 in 0..=1 << 20 {
 }
 
 // A direction with its largest lane between 2^29 and 2^30, so that its length is known to one part in 2^29.
-const steep = 1073741824
+const steep = 1 << 30
 fn scaled(v: i64x3 in -(1 << 32)..=1 << 32) -> i64x3 in -steep..=steep {
   let top = max(abs(v.x), max(abs(v.y), abs(v.z)))
   let up = i64(sat(30 - Bits.bit_length(x = u64(top))))
@@ -137,7 +137,7 @@ fn scaled(v: i64x3 in -(1 << 32)..=1 << 32) -> i64x3 in -steep..=steep {
   return out
 }
 // The largest lane that such a direction can have once it has been turned, rounded up.
-const turned_steep = 2147483648
+const turned_steep = 2 * steep
 
 // How far the solid's core reaches along `n`, rounded up, in raw steps times the length of `n`.
 fn reaches(solid: Solid, n: i64x3 in -turned_steep..=turned_steep) -> i64 in -(1 << 58)..=1 << 58 {
@@ -849,7 +849,7 @@ fn point_apart(solid: Solid, point: fixed64x3 in -reach..=reach) -> i128 in 0..=
 
 // Test helpers: a ball and a flipper on a hinge at (0, 5, 0), a person and a door on a hinge at the origin, and a ball and a
 // lift.
-const ten_degrees: unit64 = 0.027777778  // 10 of 360
+const ten_degrees: unit64 = 1.0 / 36  // of a turn
 fn batted(at: fixed64x3, by: fixed64x3 in -1..=1, since: unit64 in 0..=1, down: bool) -> Swept {
   let turn = Rotations.about(axis = (0, 0, 1), turns = ten_degrees) else { return .clear }
   let rest = Places.Place(at = (0, 5, 0))

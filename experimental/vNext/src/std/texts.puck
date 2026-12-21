@@ -2,6 +2,10 @@
 module Texts
 import Views
 
+// 1.0 in the steps that `raw` counts.
+const one_raw = 1 << 16
+example { raw(fixed64(1)) == one_raw }
+
 /// Read cursor holding remaining unread bytes.
 export struct Cursor { rest: [u8] }
 
@@ -255,7 +259,7 @@ fn literal(digits: u64 in 0..=100000, count: u32 in 0..=5) -> fixed64 {
 
 // Checks that `shortest` returns the nearest decimal of its length (ties to even, no trailing zero) that rounds
 // back to `part / 2^16`, and that neither adjacent decimal one digit shorter rounds back to `part / 2^16`.
-fn fewest(part: u64 in 0..65536) -> bool {
+fn fewest(part: u64 in 0..one_raw) -> bool {
   let d = shortest(part = part)
   let exact = from_raw(i64(part))
   let nearest = round(if d.count == 0 then exact
@@ -276,24 +280,24 @@ fn fewest(part: u64 in 0..65536) -> bool {
 // No decimal of at most 16 digits lies halfway between two steps (an odd multiple of 2^-17 needs 17 digits), so reading
 // back is strictly within half a step. Five digits always suffice because 10^-5 < 2^-16. With fewer than five digits,
 // a midpoint between adjacent decimals is at least 5 * 10^-5 from each (more than half a step), so neither rounds back.
-fn shortest(part: u64 in 0..65536) -> Decimal {
+fn shortest(part: u64 in 0..one_raw) -> Decimal {
   for count in 0..5 {
     let scaled = part * tens[count]
-    let value = (scaled + 32768) >> 16
-    let near = value << 16
+    let value = (scaled + one_raw / 2) / one_raw
+    let near = value * one_raw
     let off = if near >= scaled then near - scaled else scaled - near
     if off * 2 < tens[count] { return Decimal(value = value, count = count) }
   }
   let scaled = part * 100000
-  let down = scaled >> 16
-  let rest = scaled & 65535
-  return Decimal(value = if rest > 32768 or (rest == 32768 and down % 2 == 1) then down + 1 else down, count = 5)
+  let down = scaled / one_raw
+  let rest = scaled % one_raw
+  return Decimal(
+    value = if rest > one_raw / 2 or (rest == one_raw / 2 and down % 2 == 1) then down + 1 else down,
+    count = 5,
+  )
 }
 
-// Checks all 65,536 fractions in 8 batches of 8,192.
-every(block: u32 in 0..8) {
-  for i in 0..8192 { fewest(part = block * 8192 + i) }
-}
+every(part: u64 in 0..one_raw) { fewest(part = part) }
 
 /// Appends the shortest decimal that rounds back to `value` as a literal does, with `-` for negative values and at most
 /// 5 fractional digits (omitting the point when whole; nearest value, ties to even). Sets `w.full` and writes nothing
@@ -301,7 +305,7 @@ every(block: u32 in 0..8) {
 export fn put_fixed(w: &Writer, value: fixed64) {
   let r = raw(value)
   let size = u64(abs(r))
-  let fraction = shortest(part = size & 65535)
+  let fraction = shortest(part = size % one_raw)
   // At most `-`, 15 whole digits, a point and 5 fractional digits, written from the end.
   let text = stack([u8; 22])
   var tail = fraction.value
@@ -339,7 +343,7 @@ fn reads_back(value: fixed64) -> bool {
   put_fixed(w = &w, value = value)
   let text = written(w = &w) else { return false }
   let back = fixed(text = text) else { return false }
-  let d = shortest(part = (abs(raw(value))) & 65535)
+  let d = shortest(part = (abs(raw(value))) % one_raw)
   var after: u32 in 0..=5 = 0
   var digits: u64 = 0
   var point = false
