@@ -21,6 +21,7 @@ export enum DocKind: u8 {
   Note = 8
   Item = 9
   Above = 10
+  Either = 11
 }
 
 /// One node in the flat layout document arena.
@@ -141,6 +142,7 @@ const bf_instead: u8 = 10
 const bf_if: u8 = 11
 const bf_module: u8 = 12
 const bf_singleton_list: u8 = 13
+const bf_handed_args: u8 = 14
 
 const max_build_frames: u32 = 512
 const max_parts: u32 = 8192
@@ -282,6 +284,9 @@ positional fn w_inner(fm: &Formatter, by: u32, child: u32) -> u32 {
 }
 positional fn w_group(fm: &Formatter, child: u32, open: bool, shared: bool) -> u32 {
   return doc(&fm, .Group, open, shared, 0, child, 0, -1)
+}
+positional fn w_either(fm: &Formatter, first: u32, other: u32) -> u32 {
+  return doc(&fm, .Either, false, false, first, other, 0, -1)
 }
 positional fn w_item(fm: &Formatter, first: u32) -> u32 { return doc(&fm, .Item, false, false, first, 0, 0, -1) }
 positional fn w_empty(fm: &Formatter) -> u32 { return doc(&fm, .Run, false, false, fm.nparts, 0, 0, -1) }
@@ -495,6 +500,7 @@ positional fn over_closing(fm: &Formatter, has_comma: bool, comma_tok: u32, clos
 }
 positional fn gap_between(fm: &Formatter, within: Grammar.SyntaxKind, a: Part, b: Part) -> i32 {
   if within == .RangedType and tkind(&fm, a.last) == .Name and a.node < 0 { return 0 }
+  if a.node < 0 and tkind(&fm, a.first) == .Semicolon { return 0 }
   let bk = tkind(&fm, b.first)
   if bk == .Comma
       or bk == .Colon
@@ -911,9 +917,17 @@ positional fn fits(fm: &Formatter, work_len: u32, of: u32, by: u32, shared: bool
         fstk[fsp] = FitWork(flat = fw.flat, doc = cid)
         fsp = wrap(fsp + 1)
       }
-    } else if d.kind == .Inner or d.kind == .Group {
+    } else if d.kind == .Inner {
       if fsp >= length(fstk) { return false }
       fstk[fsp] = FitWork(flat = fw.flat, doc = d.len)
+      fsp = wrap(fsp + 1)
+    } else if d.kind == .Group {
+      if fsp >= length(fstk) { return false }
+      fstk[fsp] = FitWork(flat = fw.flat and not d.flag, doc = d.len)
+      fsp = wrap(fsp + 1)
+    } else if d.kind == .Either {
+      if fsp >= length(fstk) { return false }
+      fstk[fsp] = FitWork(flat = fw.flat, doc = d.start)
       fsp = wrap(fsp + 1)
     } else if d.kind == .Break {
       if fw.flat { if d.flag { left = left - 1 } } else { return true }
@@ -948,6 +962,75 @@ positional fn build_tok(fm: &Formatter, token: u32, want_above: bool) -> u32 {
   return if has_ov then w_run2(&fm, ov, main) else w_run2(&fm, main, to_u32(af))
 }
 
+positional fn arg_ends_handed(fm: &Formatter, node_id: u32) -> bool {
+  let nd = node_at(&fm, node_id)
+  if nd.count == 0 { return false }
+  let children = fm.children
+  let c = children[wrap(nd.children + nd.count - 1)] else { return false }
+  return c < 0 and node_at(&fm, to_u32(~c)).kind == .Handed
+}
+
+positional fn has_handed_arg(fm: &Formatter, ps: u32, pc: u32) -> bool {
+  for k in 0..pc bound Views.most {
+    let pp = part_at(&fm, wrap(ps + k))
+    if pp.node >= 0 and arg_ends_handed(&fm, to_u32(pp.node)) { return true }
+  }
+  return false
+}
+
+positional fn step_handed_args(fm: &Formatter, top: u32, f: BuildFrame) {
+  var cur = f
+  if cur.phase == 0 {
+    cur.before_open = fm.opened
+    cur.phase = 1
+    set_bf(&fm, top, cur)
+    var sf = mk_bf(bf_several, cur.node, cur.pstart, cur.count)
+    sf.aux = 1
+    push_bf(&fm, sf)
+  } else if cur.phase == 1 {
+    let each_doc = fm.last_doc
+    if fm.opened == cur.before_open {
+      pop_bf(&fm, top)
+      return
+    }
+    let docs = fm.docs
+    let slot = &docs[each_doc] else {
+      fm.overflow = true
+      pop_bf(&fm, top)
+      return
+    }
+    slot.flag = true
+    var last: u32 = 0
+    for k in 0..cur.count bound Views.most {
+      if part_at(&fm, wrap(cur.pstart + k)).node >= 0 { last = k }
+    }
+    cur.aux = each_doc
+    cur.aux2 = last
+    cur.before_open = fm.opened
+    cur.phase = 2
+    set_bf(&fm, top, cur)
+    push_bf(&fm, mk_bf(bf_words, cur.node, cur.pstart, last))
+  } else if cur.phase == 2 {
+    let head = fm.last_doc
+    let lp = part_at(&fm, wrap(cur.pstart + cur.aux2))
+    if fm.opened > cur.before_open or lp.node < 0 or not arg_ends_handed(&fm, to_u32(lp.node)) {
+      fm.last_doc = cur.aux
+      pop_bf(&fm, top)
+      return
+    }
+    cur.out_start = head
+    call_part(&fm, top, cur, 3, lp, true)
+  } else if cur.phase == 3 {
+    cur.idx = fm.last_doc
+    call_part(&fm, top, cur, 4, part_at(&fm, wrap(cur.pstart + cur.count - 1)), true)
+  } else {
+    let first = if cur.aux2 > 1 then w_run4(&fm, cur.out_start, w_sp(&fm), cur.idx, fm.last_doc)
+        else w_run3(&fm, cur.out_start, cur.idx, fm.last_doc)
+    fm.last_doc = w_either(&fm, first, cur.aux)
+    pop_bf(&fm, top)
+  }
+}
+
 positional fn push_node_dispatch(fm: &Formatter, f: BuildFrame, nd: Grammar.Node, ps: u32, pc: u32) {
   if nd.kind == .File {
     push_bf(&fm, mk_bf(bf_lines, f.node, ps, pc))
@@ -967,6 +1050,8 @@ positional fn push_node_dispatch(fm: &Formatter, f: BuildFrame, nd: Grammar.Node
     var nf = mk_bf(bf_words, f.node, ps, pc)
     nf.flag = true
     push_bf(&fm, nf)
+  } else if nd.kind == .Arguments and has_handed_arg(&fm, ps, pc) {
+    push_bf(&fm, mk_bf(bf_handed_args, f.node, ps, pc))
   } else if nd.kind == .Arguments or nd.kind == .Parameters {
     var nf = mk_bf(bf_several, f.node, ps, pc)
     nf.aux = 1
@@ -1029,7 +1114,10 @@ positional fn step_node(fm: &Formatter, top: u32, f: BuildFrame) {
     for k in 0..pc bound Views.most {
       let pp = part_at(&fm, wrap(ps + k))
       if open_i < 0 and pp.node < 0 and tkind(&fm, pp.first) == .OpenBrace { open_i = to_i32(k) }
-      if pp.node >= 0 and node_at(&fm, to_u32(pp.node)).kind == .Where { after_i = to_i32(k) }
+      if open_i >= 0 and after_i < 0 and pp.node >= 0 {
+        let sk = node_at(&fm, to_u32(pp.node)).kind
+        if sk == .Where or sk == .Fact { after_i = to_i32(k) }
+      }
     }
     if open_i >= 0 {
       let oi = to_u32(open_i)
@@ -1591,6 +1679,8 @@ positional fn build_root(fm: &Formatter, root_id: u32) -> u32 {
       step_cond_choice(&fm, top, f)
     } else if f.kind == bf_instead {
       step_instead(&fm, top, f)
+    } else if f.kind == bf_handed_args {
+      step_handed_args(&fm, top, f)
     } else {
       pop_bf(&fm, top)
     }
@@ -1670,9 +1760,17 @@ positional fn render(fm: &Formatter, root_doc: u32) {
         fm.overflow = true
       }
     } else if d.kind == .Group {
-      let flat = it.flat or (not d.flag and fits(&fm, wsp, d.len, it.indent, d.shared))
+      let flat = not d.flag and (it.flat or fits(&fm, wsp, d.len, it.indent, d.shared))
       if wsp < length(work) {
         work[wsp] = Work(indent = it.indent, flat = flat, doc = d.len)
+        wsp = wrap(wsp + 1)
+      } else {
+        fm.overflow = true
+      }
+    } else if d.kind == .Either {
+      let pick = if fits(&fm, wsp, d.start, it.indent, false) then d.start else d.len
+      if wsp < length(work) {
+        work[wsp] = Work(indent = it.indent, flat = it.flat, doc = pick)
         wsp = wrap(wsp + 1)
       } else {
         fm.overflow = true
@@ -1891,5 +1989,33 @@ example {
   fmt_eq(
     "module M\nfn literal(digits: u64, count: u32) -> fixed64 {\n  let d = fixed64(digits)\n  return if count == 0 then d\n      else if count == 1 then d / 10\n      else if count == 2 then d / 100\n      else if count == 3 then d / 1000\n      else if count == 4 then d / 10000\n      else d / 100000\n}\n",
     "module M\nfn literal(digits: u64, count: u32) -> fixed64 {\n  let d = fixed64(digits)\n  return if count == 0 then d\n      else if count == 1 then d / 10\n      else if count == 2 then d / 100\n      else if count == 3 then d / 1000\n      else if count == 4 then d / 10000\n      else d / 100000\n}\n",
+  )
+}
+example {
+  // Population array `[Sheep; ..=room]` and member loop `for (id, sheep) in &flock`.
+  fmt_eq(
+    "module M\nstate { flock: [Sheep;..=room] }\nfn f() {\n  for (id,sheep) in &flock { step(id=id) }\n}\n",
+    "module M\nstate { flock: [Sheep; ..=room] }\nfn f() {\n  for (id, sheep) in &flock { step(id = id) }\n}\n",
+  )
+}
+example {
+  // Behaviour parameter type, `where` facts, and struct `where` clause.
+  fmt_eq(
+    "module M\nstruct Span {\n  lo: i32\n  hi: i32\n} where lo <= hi\nfn f(of: [T], before: fn(a: T, b: T) -> bool) where T in any where length(of) <= 8 { return }\n",
+    "module M\nstruct Span {\n  lo: i32\n  hi: i32\n} where lo <= hi\nfn f(of: [T], before: fn(a: T, b: T) -> bool) where T in any where length(of) <= 8 { return }\n",
+  )
+}
+example {
+  // Handed block argument stays at the end of the call line via `Either`.
+  fmt_eq(
+    "module M\nfn f() {\n  walk(a = 1, each = (j, _) {\n    let x = j\n    return x\n  })\n}\n",
+    "module M\nfn f() {\n  walk(a = 1, each = (j, _) {\n    let x = j\n    return x\n  })\n}\n",
+  )
+}
+example {
+  // Scripts (`wait`) and compute pass kernels.
+  fmt_eq(
+    "module M\nscript rest() {\n  wait 3 seconds\n  while true { wait until ready }\n}\npass spreading: compute(n) { kernel(n: element_index) -> u32 { return n } }\n",
+    "module M\nscript rest() {\n  wait 3 seconds\n  while true { wait until ready }\n}\npass spreading: compute(n) { kernel(n: element_index) -> u32 { return n } }\n",
   )
 }
