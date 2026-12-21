@@ -1402,7 +1402,7 @@ public sealed partial class Checker {
                     flow.Wrote();
                 }
             }
-            if (n.Kind == SyntaxKind.Invoke && !(n.Nodes[0].Kind == SyntaxKind.Name && (TypeNamed(n.Nodes[0]) is Ty.Plain || n.Nodes[0].Text is "min" or "max" or "clamp" or "abs" or "wrap" or "sat" or "length"))) {
+            if (n.Kind == SyntaxKind.Invoke && !(n.Nodes[0].Kind == SyntaxKind.Name && (TypeCalled(n.Nodes[0]) is Ty.Plain || n.Nodes[0].Text is "min" or "max" or "clamp" or "abs" or "wrap" or "sat" or "length"))) {
                 flow.Wrote();
             }
             if (IsOwnState(n)) {

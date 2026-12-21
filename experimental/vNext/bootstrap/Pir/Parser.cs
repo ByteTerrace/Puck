@@ -126,7 +126,8 @@ public sealed class Parser {
                 tableTypes.TryAdd(t.Name, t.Element);
                 continue;
             }
-            if (Peek is { Kind: T.Word, Text: "fn" }) {
+            // What a function takes and what a call hands over begin with the same word.
+            if (Peek is { Kind: T.Word, Text: "fn" } && tokens[at - 1].Text is not ("takes" or "with" or ",")) {
                 at++;
                 var fname = Take(T.Func, "a function name, @name").Text[1..];
                 Expect("(");

@@ -980,6 +980,9 @@ public sealed partial class Checker {
         _ => null,
     };
 
+    /// <summary>The type that a call of <paramref name="callee"/> makes, or null if it makes none or its arguments say which: a struct with a type or lanes left open.</summary>
+    Ty? TypeCalled(Syntax callee) => callee.Kind == SyntaxKind.Name && module.Declarations.TryGetValue(callee.Text, out var s) && s.Child(SyntaxKind.Where) is not null || OpenNamed(callee) is not null ? null : TypeNamed(callee);
+
     Ty? TypeNoted(Span at, Ty? type) {
         if (type is not null) {
             Noted(at, type, null, Uses.Types);
@@ -1374,7 +1377,7 @@ public sealed partial class Checker {
 
     bool InMemory(Syntax s) {
         var root = RootOf(s);
-        return root.Kind == SyntaxKind.Name ? locals.TryGetValue(root.Text, out var v) && v.Type is Ty.Ref or Ty.View : root.Kind == SyntaxKind.Invoke && TypeNamed(root.Nodes[0]) is Ty.Record;
+        return root.Kind == SyntaxKind.Name ? locals.TryGetValue(root.Text, out var v) && v.Type is Ty.Ref or Ty.View : root.Kind == SyntaxKind.Invoke && TypeCalled(root.Nodes[0]) is Ty.Record;
     }
 
     /// <summary>Returns whether a place or type expression depends on an earlier error.</summary>
