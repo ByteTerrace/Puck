@@ -172,7 +172,7 @@ Code that needs such words in order uses them as something besides vector lanes.
 ### 3.5 Integers of 128 bits, and longer ones
 
 `mul.wide`, `clmul`, `crc32`, `bits.deposit`, `bits.extract`, `add.carry` and `sub.borrow` are allowed in every effect except `gpu`.
-ISA 1 runs `bits.deposit` and `bits.extract` as `pdep` and `pext`, and the upper target compiles them so. Zen 1 and 2 run those in microcode,
+Both targets support `pdep` and `pext`. The upper target uses them for `bits.deposit` and `bits.extract`. Zen 1 and 2 run those in microcode,
 so for the baseline target the compiler turns one under a constant mask into plain operations, and one under any other mask into a loop over its
 set bits with no branch on the bits ([Deposits](../bootstrap/Compiler/Lower/Deposits.cs)). See
 [integer results](arithmetic.md#3-integers).
@@ -239,7 +239,7 @@ call @swap(%v, %n) with type {u32, u8} carried() shared()
 - A distance that depends on an open type is `past n of S`, over n elements, or `past part n of S`, to a part. It adds to
   the byte offset of `load`, `store` and `offset`, which take any number of them. `index %p, %i, of S` steps over elements.
 
-After linking and before functions are put in, [Closed](../bootstrap/Pir/Closed.cs) copies the callee for each shape:
+After linking and before [Versions](../bootstrap/Pir/Versions.cs) substitutes behaviour, [Closed](../bootstrap/Pir/Closed.cs) copies the callee for each shape:
 an open value becomes the values that hold one, and each distance a number. A copy is named after what its
 values are and where they lie, as `@swap'u32.u8`, so types of one shape share it.
 
@@ -252,12 +252,20 @@ The ranges cover all steps, hold at least one, and may run in any order and side
 so `@f` can keep a sum for each place. `g`, at least 1, is how many steps are worth handing to another core.
 
 `%s` is the least step that left, or `%n`. Every range before that step has run. A range after it may have run or not. When the instruction
-ends, no range is running. A fault in a range ends the world only if no step before that range left.
+ends, no range is running. If no earlier iteration left the loop, the earliest fault
+[ends the process](abi.md#8-a-loop-on-several-cores).
 
 Only a pass of the compiler ([Split](../bootstrap/Compiler/Lower/Split.cs)) makes `split`, for machine code, of a loop whose steps
 [Apart](../bootstrap/Compiler/Lower/Apart.cs) finds free of each other. Where only the addresses can say whether two buffers overlap, the code asks them, and runs the loop as written if they do. A step reads what was there before the loop,
 or what it wrote itself, so the ranges give the bits that the loop as written gives, whatever their size and the number of cores. The law
 `cores/ranges` interprets both.
+
+### 3.10 Byte loops
+
+[Abreast](../bootstrap/Compiler/Lower/Abreast.cs) uses the same independence test
+to run 32 iterations at a time in `u8x32` lanes on either CPU target. For a
+search, the first set bit in the exit mask selects the iteration at which
+the scalar loop resumes. An empty mask skips the entire block.
 
 ## 4. Effects and the verifier
 
