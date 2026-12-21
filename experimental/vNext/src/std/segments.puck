@@ -163,7 +163,8 @@ example {
   all(d.on == (2, 0, 0)) and all(d.gap == (1, 0, 0))
 }
 
-// A capsule's core of up to 2 m, against a box nearby.
+// Gallery model, not recorded: a walking body's capsule against the box-like colliders near it (docs/reference/physics.md:347,
+// collision-policy.puck:7). A capsule's core of up to 2 m, against a box nearby.
 usual(half: fixed64x3 in 0.25..=4, from: fixed64x3 in -6..=6, by: fixed64x3 in -2..=2) {
   nearest_box(half = half, from = from, by = by)
 }
@@ -345,7 +346,8 @@ example {
   raw(f.on.x) == 58982 and raw(f.on.y) == 19661 and raw(f.gap.x) == -6554 and raw(f.gap.y) == 19661
 }
 
-// Two capsules' cores of up to 2 m, near each other.
+// Gallery model, not recorded: sphere and capsule pairs between bodies (docs/reference/physics.md:334). Two capsules' cores
+// of up to 2 m, near each other.
 usual(a: fixed64x3 in -2..=2, a_by: fixed64x3 in -2..=2, b: fixed64x3 in -2..=2, b_by: fixed64x3 in -2..=2) {
   nearest(a = a, a_by = a_by, b = b, b_by = b_by)
 }
