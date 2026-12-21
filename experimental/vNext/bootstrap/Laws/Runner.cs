@@ -19,6 +19,7 @@ public static class Runner {
         new("front/decimals", DecimalLaws.Kept),
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(30, seed)),
         new("abi/calls", AbiLaws.Calls),
+        new("x86/faults", X64Faults.Faults),
         new("x86/pure", PureLaws.Emission),
         new("x86/lengths", DecodeLaws.Lengths),
         new("x86/model", ModelLaws.Model),
