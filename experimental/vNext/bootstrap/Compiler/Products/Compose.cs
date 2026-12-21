@@ -12,8 +12,8 @@ public sealed record WorldProduct(string World, Plan Plan, FrameProgram? Frame, 
     public IReadOnlyDictionary<string, ModuleProduct> Made { get; init; } = new Dictionary<string, ModuleProduct>();
     /// <summary>Estimated tick time in picoseconds for each ticking instance with number inputs, including defaults.</summary>
     public IReadOnlyList<(string Key, string Module, ulong Time)> Ticks { get; init; } = [];
-    /// <summary>Gets the memoized estimated tick duration in picoseconds for a core (usual or longest); the plan stores Steam Deck longest.</summary>
-    public Func<X64.Core, bool, ulong> Tick { get; init; } = (_, _) => 0;
+    /// <summary>Gets the memoized longest tick in picoseconds for a core; the plan stores the Steam Deck's. The usual one is what a play says (<see cref="Usuals.Ticked"/>).</summary>
+    public Func<X64.Core, ulong> Longest { get; init; } = _ => 0;
     public LayoutDescriptor Layout(Digest hash) => Layouts.TryGetValue(hash, out var d) ? d : throw new KeyNotFoundException($"Plan for world `{World}` does not reference layout `{hash}`");
 }
 
@@ -146,15 +146,15 @@ public static class Composer {
         ModuleProduct? Bound(ModuleProduct m, Pir.External e) => modules.Values.FirstOrDefault(x => x.Name == e.Library || x.Implements == e.Library) is { } x ? Target(m, x.Interface.BindingHash) : null;
         // Memoize tick duration per core; the plan records Steam Deck longest (spec/budget.md §2).
         var timed = new Dictionary<X64.Core, Dictionary<ModuleProduct, Cost>>(ReferenceEqualityComparer.Instance);
-        var ticked = new Dictionary<(X64.Core, bool), ulong>();
+        var ticked = new Dictionary<X64.Core, ulong>();
         Cost Timed(ModuleProduct m, X64.Core core) {
             var costs = timed.TryGetValue(core, out var known) ? known : timed[core] = new(ReferenceEqualityComparer.Instance);
             return costs.TryGetValue(m, out var cost) ? cost : costs[m] = new(m.Machine!, core) { Others = e => Bound(m, e) is { } x ? Timed(x, core) : null };
         }
-        ulong Ticking(X64.Core core, bool longest) => ticked.TryGetValue((core, longest), out var known) ? known : ticked[(core, longest)] = stages.Run("price", () => {
-            var ticks = world.Instances.Aggregate(0UL, (sum, i) => made[i.Key] is { Tick: not Block.None } m ? X64.Pipeline.Saturated(sum, Timed(m, core).Time("tick", longest)) : sum);
-            // The longest tick decides a question of every world that can ask, the usual one none.
-            return !longest ? ticks : answers.Aggregate(ticks, (sum, a) => X64.Pipeline.Saturated(sum, (ulong)UInt128.Min((UInt128)Timed(made[a.Instance], core).Time(a.Function + FunctionSymbol.Asked, longest) * a.Worlds, ulong.MaxValue)));
+        ulong Ticking(X64.Core core) => ticked.TryGetValue(core, out var known) ? known : ticked[core] = stages.Run("price", () => {
+            var ticks = world.Instances.Aggregate(0UL, (sum, i) => made[i.Key] is { Tick: not Block.None } m ? X64.Pipeline.Saturated(sum, Timed(m, core).Time("tick", true)) : sum);
+            // The longest tick decides a question of every world that can ask.
+            return answers.Aggregate(ticks, (sum, a) => X64.Pipeline.Saturated(sum, (ulong)UInt128.Min((UInt128)Timed(made[a.Instance], core).Time(a.Function + FunctionSymbol.Asked, true) * a.Worlds, ulong.MaxValue)));
         });
         var stacks = new Dictionary<X64.PlacedFunction, ulong>(ReferenceEqualityComparer.Instance);
         ulong Stack(ModuleProduct m, X64.PlacedFunction f) => stacks.TryGetValue(f, out var known) ? known
@@ -210,7 +210,7 @@ public static class Composer {
             world.Exports.OrderBy(e => e.Name, StringComparer.Ordinal).Select(e => new PlanExport(e.Name, Keep(e.Type.InputLayout), blocks.First(b => b.Key == e.Instance).Offset + (uint)made[e.Instance].State.Locate(e.Field).Offset, (uint)e.Type.InputLayout.Size)).ToArray(),
             Seq<MigrationEntry>.Empty, presentSize, present, frame is null ? Seq<TargetProgram>.Empty : new[] { new TargetProgram(TargetProgram.SpirV, frame.Hash) },
             new Budget(world.Cpu, 0, world.Gpu, 0,
-                Ticking(X64.Zen2.Core, true), 5UL * (ulong)(frame?.Passes.Count ?? 0),
+                Ticking(X64.Zen2.Core), 5UL * (ulong)(frame?.Passes.Count ?? 0),
                 made.Values.SelectMany(m => m.Machine!.Functions.Select(f => Stack(m, f))).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()) {
                 MaxWorlds = node?.Worlds ?? 0, MaxRetiring = node?.Retiring ?? 0, Pools = node?.Pools.ToArray() ?? Seq<NodePool>.Empty,
             }) {
@@ -259,7 +259,7 @@ public static class Composer {
             Made = made,
             Dropped = dropped, Modules = world.Instances.ToDictionary(i => i.Key, i => i.Module, StringComparer.Ordinal),
             Ticks = stages.Run("price", () => world.Instances.Where(i => made[i.Key] is { Tick: not Block.None, Interface.Numbers.Count: > 0 }).Select(i => (i.Key, i.Module, Timed(made[i.Key], X64.Zen2.Core).Time("tick", true))).ToArray()),
-            Tick = Ticking,
+            Longest = Ticking,
         };
     }
 

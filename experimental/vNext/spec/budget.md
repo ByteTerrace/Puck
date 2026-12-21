@@ -80,6 +80,14 @@ the baseline target (Zen 2) with per-instruction latency, µops, per-statement
 usual cycles, and recorded world call rates; `--upper` compiles standalone for
 the upper target (Zen 4) and estimates timing on Zen 4.
 
+**A world's tick.** The plan holds the longest tick, which no play changes. For
+the usual one, `puckc prices` plays each world in the interpreter, alone and
+without input, for 600 ticks from genesis, and prices each block's tick with the
+branches, turns, quotients and cleared bytes of that play, as a `usual` block's
+copy with those of its cases. A branch inside a path that is not the usual one
+counts there at its more frequent way only. A world that cannot be played alone
+has no line, and the board says why.
+
 **Call records.** Each world’s calls to standard functions are recorded in
 `spec/records/<world>.txt`, in parts that state how they were made. The
 interpreter runs the world’s `begin` and ticks from genesis with the same arena
