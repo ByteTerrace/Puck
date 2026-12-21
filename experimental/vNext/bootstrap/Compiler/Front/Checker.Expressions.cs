@@ -1763,17 +1763,15 @@ public sealed partial class Checker {
             return null;
         }
         var plan = Formula.Binary(op, Formula.Of(a), Formula.Of(b));
-        // Bounds count steps of the plan's unit (a factor such as 2 is its unit), so the bits are counted in whole numbers.
         if (plan.EndBits(plan.To(1)) > Formula.MostBits) {
             return Bad("R001", all, new($"Cannot fit the exact range of this calculation in {Formula.MostBits} bits") {
-                Note = $"Inferred range is `{plan.Bounds.Low}..={plan.Bounds.High}`.",
+                Note = $"Inferred range is `{plan.At(1).Low}..={plan.At(1).High}`.",
                 Help = "Narrow the operands or split the comparison into smaller ones.",
             }, Stand(all, "0"));
         }
         Outside(all, "arithmetic past 128 bits", Stand(all, $"wrap({Text(all)})"));
-        // Bounds count steps of the plan's unit (a factor such as 67 is its unit), so the range is theirs times the unit, in whole numbers:
-        // `PastWide` reads it, and a range in steps would take a value past 128 bits for one that fits.
-        return new Operate(Ty.I128, op, Mode.Proved, a, b) { Exact = plan, Range = WidePlant.Value == 1 ? plan.Bounds : plan.At(new Step(1, 1)) };
+        // `PastWide` reads this range, in whole numbers.
+        return new Operate(Ty.I128, op, Mode.Proved, a, b) { Exact = plan, Range = WidePlant.Value == 1 ? new(plan.Bounds.Low, plan.Bounds.High) : plan.At(1) };
     }
 
     /// <summary>An untyped `let` that stands for its expression: the ring tree, its type W, its bounds by intervals where it was made,
@@ -1924,11 +1922,11 @@ public sealed partial class Checker {
             // Past 128 bits, or of two types that no 128-bit type holds together: the two compare as formulas of whole steps.
             var (p, q) = (Formula.Of(a), Formula.Of(b));
             var step = p.With(q);
-            if (Formula.Width(p.At(step)) > Formula.MostBits || Formula.Width(q.At(step)) > Formula.MostBits) {
+            if (p.In(step).Width > Formula.MostBits || q.In(step).Width > Formula.MostBits) {
                 return Bad("R001", s.Span, new($"Cannot compare values whose combined range exceeds {Formula.MostBits} bits"), Stand(s.Span, "false"));
             }
             if (a is Literal && b is Literal) {
-                return CompareNumbers(p.At(step).Low, q.At(step).Low);
+                return CompareNumbers(p.In(step).Low, q.In(step).Low);
             }
             // Lowering compares formulas where one side has one: give two stored values theirs, around the value itself.
             if (a.Exact is null && b.Exact is null) {
@@ -2000,10 +1998,10 @@ public sealed partial class Checker {
                 if (y1.Op == Form.Read && x1.BetweenSteps(scale)) return NamePart(l.Span, a.Type, why, "R017");
             }
             var step = x1.With(y1);
-            if (Formula.Width(x1.At(step)) > Formula.MostBits || Formula.Width(y1.At(step)) > Formula.MostBits)
+            if (x1.In(step).Width > Formula.MostBits || y1.In(step).Width > Formula.MostBits)
                 return NamePart(a.Exact is null ? r.Span : l.Span, a.Type, "this comparison");
             if (where == Where.Constant && a is Literal && b is Literal)
-                return CompareNumbers(x1.At(step).Low, y1.At(step).Low);
+                return CompareNumbers(x1.In(step).Low, y1.In(step).Low);
             if (a.Exact is not null || b.Exact is not null) return new Comparison(cmp, a, b);
         }
         if (!showing && a is Literal x && b is Literal y && !t.IsFloat) {
