@@ -126,6 +126,11 @@ Each line names the code that showed it and the smallest fix.
 - **Porting rounding is easy to get wrong.** `v - axis * along` rounds once; the old engine rounds the product first.
   Only a tie found in the DLL catches the difference. Fix: say in the arithmetic spec that a port binds each rounded
   product with a typed `let`.
+- **`puckc check` and `front/examples` prove differently.** `written + 1` after `u64(written) < length(kept)` passes
+  `puckc check` but not the law, whose modules allow longer views, and a table element `knot(i = i).position` is a
+  compile-time value only until the law puts a statement before each part. `retain` saturates a count that never
+  saturates; `placed_knot` names the element. Fix: one limit on view lengths, and constant evaluation that sees
+  through the law's statements.
 - **`every` takes structs but not views of them.** Scenes of neighbors and points are built from drawn seeds in the
   sentence. Fix: views of structs in `every`.
 - **The board slows.** Every `usual` block runs 1,000 interpreted cases. The stress grid's blocks take `puckc prices`

@@ -265,7 +265,8 @@ fn retain(kept: &[Near], written: u32, c: Near) -> u32 {
     at -= 1
   }
   kept[at] = c else { return written }
-  return if u64(written) < room then written + 1 else written
+  // Never saturates: fewer are kept than `kept` holds.
+  return if u64(written) < room then sat(written + 1) else written
 }
 
 /// Looks at up to `budget` points in the 27 cells about `origin` and keeps in `found` the nearest within `radius`,
@@ -530,12 +531,16 @@ usual(at: u32 in 0..256, ordinal: u64 in 0..65536) {
 export const stress: [Point; 256] = [for i in 0..256 { knot(i = i) }]
 
 /// `stress` as `rebuild` places it, in slot order in one cell.
-export const stress_placed: [Placed; 256] = [
-  for i in 0..256 { Placed(cell = (0, 0, 0), index = i, position = knot(i = i).position) }
-]
+export const stress_placed: [Placed; 256] = [for i in 0..256 { placed_knot(i = i) }]
 
 /// The one cell of `stress`.
 export const stress_cells: [Cell; 1] = [Cell(key = (0, 0, 0), start = 0, count = 256)]
+
+// The `i`th creature of `stress`, placed in the cell at zero.
+fn placed_knot(i: u32 in 0..256) -> Placed {
+  let k = knot(i = i)
+  return Placed(cell = (0, 0, 0), index = k.index, position = k.position)
+}
 
 // The `i`th creature of `stress`.
 fn knot(i: u32 in 0..256) -> Point {
