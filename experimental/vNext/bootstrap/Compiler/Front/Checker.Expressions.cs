@@ -504,11 +504,16 @@ public sealed partial class Checker {
     }
 
     /// <summary>Records a node-only operation (raw memory, host, or foreign calls), rejecting it in simulation and shaders.</summary>
+    /// <summary>Why code that asks for the processor stays out of simulation.</summary>
+    const string AsksWhich = "it asks which processor this is", AsksStates = "it asks which processor state the OS enables";
+    /// <summary>What an author who asks for the processor is to do instead.</summary>
+    const string AnyProcessor = "Write the plain operation. Each kind of processor gets code of its own for it, with the same result.";
+
     void Node(Span span, string what, bool beyond = false) {
         if (where is Where.Tick or Where.Migrate) {
             Outermost("E002", span);
             Error("E002", span, new($"Simulation cannot run this operation because {what}") {
-                Help = "Move this work outside simulation.",
+                Help = what is AsksWhich or AsksStates ? AnyProcessor : "Move this work outside simulation.",
             }, Stand(span, "0"));
         } else if (where == Where.Shader) {
             Outermost("E003", span);

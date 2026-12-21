@@ -164,6 +164,8 @@ public static class Plants {
     public const string OtherCode = "other code";
     /// <summary>A pass that asks for the target and does not note it, so that both targets get the code of one (x86/ends).</summary>
     public const string Unasked = "unasked";
+    /// <summary>Deposits and extracts that take the mask for the bits, in code for ISA 2 alone (front/examples).</summary>
+    public const string Swapped = "swapped";
     static readonly AsyncLocal<string?> now = new();
     public static string? Now { get => now.Value; set => now.Value = value; }
     public static bool Has(string plant) => Now == plant;

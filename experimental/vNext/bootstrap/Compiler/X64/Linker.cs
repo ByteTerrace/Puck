@@ -93,24 +93,25 @@ public static class Linker {
     }
 
     /// <summary>
-    /// Compiles and links the transitive closure of <paramref name="roots"/> for an image, once for each target. Where no function asked for its
+    /// Compiles and links the transitive closure of <paramref name="roots"/> once for each target. Where no function asked for its
     /// target, both are the same object. Imports and platform slots stand in one order at both, because a plan binds them once (<c>spec/plan.md</c> §2).
     /// </summary>
+    /// <param name="executable">Whether the code is for this process, as in <see cref="Compile"/>, and not for an image.</param>
     /// <param name="stages">Timer that counts emission under <c>emit</c>.</param>
-    /// <param name="pieces">Build cache that reuses emitted code whose inputs are unchanged.</param>
-    public static Tiered<MachineCode> Both(Module module, IReadOnlyList<string> roots, Stages stages, Pieces? pieces = null) {
+    /// <param name="pieces">Build cache for images that reuses emitted code whose inputs are unchanged.</param>
+    public static Tiered<MachineCode> Both(Module module, IReadOnlyList<string> roots, Stages stages, Pieces? pieces = null, bool executable = false) {
         var target = Host;
-        var making = new Making(module, false, target, f => pieces is null ? Ends(module, f, target) : pieces.Emit(module, f, target, () => Ends(module, f, target)), stages);
+        var making = new Making(module, executable, target, f => pieces is null ? Ends(module, f, executable, target) : pieces.Emit(module, f, target, () => Ends(module, f, executable, target)), stages);
         var low = making.Link(roots, code => code.Low);
         return making.Alike ? new(low) : new(low, making.Link(roots, code => code.Upper, low.Platforms));
     }
 
-    /// <summary>Makes a function of an image for each target, side by side, or once where nothing was asked of the target.</summary>
-    static Tiered<FunctionCode> Ends(Module module, Function f, Convention platform) {
+    /// <summary>Makes a function for each target, side by side, or once where nothing was asked of the target.</summary>
+    static Tiered<FunctionCode> Ends(Module module, Function f, bool executable, Convention platform) {
         var tier = new Asking(Tier.Low);
         var passed = Selector.Passed(module, f, tier);
-        FunctionCode Low() => Emitter.Emit(Selector.Chosen(module, passed, false, platform));
-        FunctionCode Upper() => Emitter.Emit(Selector.Select(module, f, false, platform, Tier.Upper));
+        FunctionCode Low() => Emitter.Emit(Selector.Chosen(module, passed, executable, platform));
+        FunctionCode Upper() => Emitter.Emit(Selector.Select(module, f, executable, platform, Tier.Upper));
         if (!tier.Asked) return new(Low());
         if (Emitter.Watch.Value is not null) return new(Low(), Upper());
         var upper = Task.Run(Upper);

@@ -26,7 +26,12 @@ namespace Puck.Compiler;
 /// </remarks>
 public static class Deposits {
     /// <summary>Lowers the deposits and extracts of <paramref name="f"/> unless the target has instructions for them that pay.</summary>
-    public static Function Run(Function f, Asking tier) => !Rewrite.All(f.Body).Any(i => i is Deposit) || tier.Scatters ? f : Run(f);
+    public static Function Run(Function f, Asking tier) => !Rewrite.All(f.Body).Any(i => i is Deposit) ? f : !tier.Scatters ? Run(f) : Plants.Has(Plants.Swapped) ? Swapped(f) : f;
+
+    static Function Swapped(Function f) {
+        static Region Of(Region r) => r with { Body = r.Body.Select(i => i is Deposit d ? d with { Bits = d.Mask, Mask = d.Bits } : Rewrite.Map(i, v => v, v => v, Of)).ToArray() };
+        return f with { Body = Of(f.Body) };
+    }
 
     public static Function Run(Function f) {
         var constants = Rewrite.All(f.Body).OfType<Const>().Where(c => !c.Result.Type.IsVector)
