@@ -121,7 +121,7 @@ linking and the image remain work on the whole module. No key holds a source pos
 |---|---|
 | [checked body](../bootstrap/Compiler/Front/Checker.Kept.cs), with the PIR lowered from it | where the body stands, its text, and what each name written in it means in the module: a function's signature without its effect, a constant's value, a type with all it holds, or nothing. The answers that the check got from other modules are asked again. `begin` and `tick` add the state, the inputs and the random sources |
 | PIR after inlining | the module name and the function's own PIR. A kept piece is taken only if its decisions come out the same when replayed: each callee made has the same digest, and is called as often and stays emitted as before. The inliner then counts the calls it replaced as a fresh run would |
-| machine code | the target, the function's PIR after inlining, and of each name in it: an external's declaration, a table's element and values, a cell, or a function's inbound convention and effect. Kept code takes the statement marks of the new PIR |
+| machine code for both targets | the platform's calling convention, the function's PIR after inlining, and of each name in it: an external's declaration, a table's element and values, a cell, or a function's inbound convention and effect. Kept code takes the statement marks of the new PIR |
 
 A body is a function, one version of a generic function, `begin`, `tick`, or an `example`, `every` or `usual` block. A
 declaration reaches a body only by its name, so an edit of a function's body checks that function alone, and an edit of
@@ -139,6 +139,19 @@ session builds the same sources from nothing at low priority, and the next edit 
 
 Modules are checked and lowered in the order of their imports. The machine code, image and shaders of each are made
 [beside](../bootstrap/Compiler/Products/Build.cs) the checks of those that follow, which read none of them, and the functions of a module side by side.
+
+**Both targets.** Every build, a save's too, makes each module for ISA 1 and for ISA 2 ([targets](abi.md#1-the-puck-abi)).
+Checking, lowering and inlining are done once. The passes over a function's PIR then [ask the target](../bootstrap/Compiler/X64/Tier.cs)
+where it matters. A function that did not ask is made once and serves both. One that asked is made for both side by side.
+Where the two images have the same bytes, the plan lists only the one for ISA 1. So a plan, its hash and every hash made from it say
+nothing about the machine that composed it, and a save goes on at any machine. The [launcher chooses](abi.md#1-the-puck-abi) for each
+processor, and nothing in state, input or a recording says what it chose. Reference data for prices and call records is that of ISA 1.
+
+| Law | What it holds |
+|---|---|
+| [`x86/ends`](../bootstrap/Laws/EndLaws.cs) | Both codes of a function give what the interpreter gives. The pair made for each module of std, the node and the worlds is what a build for each target alone makes. Plants: a mask that loses its top bit at ISA 2, and a pass that asks and does not say so |
+| [`stub/ends`](../bootstrap/Laws/EndLaws.cs) | The launcher's choice for [ten processors](vectors/cpuid.txt), and for each with one bit less. The bytes that it maps, held to ISA 1 too. Plants: three bits or states that it forgets |
+| [`node/ends`](../bootstrap/Laws/NodeEndLaws.cs) | What was recorded at one instruction set replays at the other to the same checkpoint, and a save made at one goes on at the other. Plant: an image for ISA 2 that is wrong in one bit |
 
 A module's checked bodies are dropped once its last 8 builds did not take them. A session keeps at most 32,768 of each
 other piece, then drops that kind.
@@ -182,7 +195,8 @@ u32     arena size          a multiple of 4096 (spec/layout.md §6)
 u32     entry block         node plans: module instance exporting 'run' and workers; world plans: 0xFFFFFFFF (PLN03)
 u32     run ordinal         node plans: ordinal of 'run' in that image; world plans: 0xFFFFFFFF (PLN03)
 u32 n   code table          n mapped bindings (spec/image.md §4; acyclic, PLN06):
-          u32 k, {u32 isa, D image}[k]          sorted by ISA (v1: ISA 1), all sharing one interface
+          u32 k, {u32 isa, D image}[k]          ISA 1, then ISA 2 where its code differs; both share one interface
+                                                and the slots below
           u32 m, {u32 target, u32 ordinal}[m]   per import: code index, 0xFFFFFFFF/0 cell, or 0xFFFFFFFE/0 platform
 u32 n   blocks              block 0 '_world' at offset 0 (no code or exports), then module instances at 64-aligned offsets:
           str key, u16 w, str was[w], D layout, u32 offset, u32 size, u32 code, u32 tick, u32 migrate,

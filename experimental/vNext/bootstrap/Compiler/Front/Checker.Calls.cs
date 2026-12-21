@@ -882,7 +882,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         if (name == "xcr0") {
-            Node(s.Span, "it asks which processor state the OS enables", true);
+            Node(s.Span, AsksStates, true);
             return new ReadXcr0();
         }
         var first = args[0].Value;
@@ -1052,7 +1052,7 @@ public sealed partial class Checker {
             }
             case "cpuid": {
                 var asked = args.Select(x => Unwrapped(() => Fit(x.Value, Ty.U32))).ToArray();
-                Node(s.Span, "it asks which processor this is", true);
+                Node(s.Span, AsksWhich, true);
                 return asked.Any(x => x.Type.IsUnknown) ? UnknownValue : new ProcessorQuery(asked[0], asked[1]);
             }
             case "bits": return NumberNamed(first) is { Type: { IsNumeric: true, IsVector: false } counts } ? Number(s, want, false, counts.Width.ToString(System.Globalization.CultureInfo.InvariantCulture))

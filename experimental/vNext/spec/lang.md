@@ -944,7 +944,9 @@ an enum comes equally often, with a payload drawn like any other value. A view
 gets up to three elements, a number of them that the code names or one more or
 less, up to 39, or as many as the view before.
 
-Both blocks run as machine code, in a process of their own. What fails there runs
+Both blocks run as machine code, in a process of their own. Where
+a module has other code for ISA 2 ([targets](abi.md#1-the-puck-abi)), they run as
+this processor runs them and as every other does. What fails there runs
 again in the interpreter, which explains it. The same source is tried on the same
 inputs and gets the same answer on every machine that runs Puck code, however
 busy. The clock decides one thing: a block that takes ten seconds of processor

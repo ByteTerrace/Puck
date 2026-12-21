@@ -2086,12 +2086,13 @@ public sealed partial class Checker {
             }
         }
         foreach (var f in new[] { module.Begin, module.Tick, module.Migrate }.OfType<FunctionSymbol>()) {
-            foreach (var (name, effect, result, node, span) in f.Calls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, c.Callee.Node, c.Span))
-                .Concat(f.OutsideCalls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, Node: (string?)"it requires node code", c.Span)))) {
+            // Of an imported function only the effect is known, and not why. All of std's `Cpu` asks for the processor.
+            foreach (var (name, effect, result, node, asks, span) in f.Calls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, c.Callee.Node, Asks: c.Callee.Node is AsksWhich or AsksStates, c.Span))
+                .Concat(f.OutsideCalls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, Node: (string?)"it requires node code", Asks: c.Callee.Library == "Cpu", c.Span)))) {
                 if (effect == Effect.Node) {
                     Error("E002", span, new($"{FunctionSymbol.Said(name)} cannot run in `{f.Name}`") {
                         Note = $"Simulation excludes node code. Here {node ?? "the call requires node code"}.",
-                        Help = "Move this work outside simulation.",
+                        Help = asks ? AnyProcessor : "Move this work outside simulation.",
                     }, Stand(span, result == Ty.None ? "" : Zero(result)));
                 } else if (effect.HasFlag(Effect.Floats)) {
                     Error("E001", span, new($"{FunctionSymbol.Said(name)} uses floating-point numbers and cannot run in `{f.Name}`") {
