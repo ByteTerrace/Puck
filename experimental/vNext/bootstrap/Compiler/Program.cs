@@ -449,7 +449,7 @@ public static class Program {
             if (Planting.Say(sources, s, only, all, Console.WriteLine) is { } places) found += places;
             else silent.Add(s.Path);
         }
-        if (silent.Count == asked.Count) throw new IOException(asked.Count == 1 ? $"{silent[0]} has no `property` and no `example`" : "none of these has an `property` or an `example`");
+        if (silent.Count == asked.Count) throw new IOException(asked.Count == 1 ? $"{silent[0]} has no `property` and no `example`" : "none of these has a `property` or an `example`");
         if (silent.Count > 0) Console.WriteLine($"{silent.Count} {(silent.Count == 1 ? "file has" : "files have")} no `property` and no `example`: {string.Join(", ", silent)}");
         return found == 0 ? 0 : 1;
     }
@@ -478,7 +478,7 @@ public static class Program {
         Diagnostic[] Wrong() => [.. result.All.Count > 0 ? result.All : trials.Try(result), .. result.Remarks];
         int Told(Diagnostic[] wrong) {
             var exit = Report(wrong, json);
-            if (!json && exit == 0) Console.WriteLine(trials.Passed(result));
+            if (!json && exit == 0) Console.WriteLine(trials.Passed(result) + Untested(sources, root));
             else if (!json && trials.Said() is { } said) Console.WriteLine(said);
             return exit;
         }
@@ -505,6 +505,15 @@ public static class Program {
             result = session.Check(sources);
         }
         return Told(Wrong());
+    }
+
+    /// <summary>Names the files given, outside the standard modules, that hold no `property` and no `example`: "All checks passed" says
+    /// nothing of what they do.</summary>
+    static string Untested(List<Source> sources, string root) {
+        var standard = Programs.Standard is { } s ? Path.GetFullPath(s) + Path.DirectorySeparatorChar : null;
+        var bare = sources.Where(s => (standard is null || !Path.GetFullPath(Path.Combine(root, s.Path)).StartsWith(standard, StringComparison.OrdinalIgnoreCase))
+            && !System.Text.RegularExpressions.Regex.IsMatch(s.Text, @"^\s*(example|property)\b", System.Text.RegularExpressions.RegexOptions.Multiline)).Select(s => $"`{s.Path.Replace('\\', '/')}`").ToList();
+        return bare.Count == 0 ? "" : $" {string.Join(", ", bare)} {(bare.Count == 1 ? "has" : "have")} no `property` and no `example`.";
     }
 
     /// <summary>Prints diagnostics as text or JSON Lines (<paramref name="json"/>), returning 1 if any diagnostic is an error and 0 otherwise.</summary>

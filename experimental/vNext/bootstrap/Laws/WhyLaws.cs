@@ -569,6 +569,22 @@ public static class WhyLaws {
         Includes(Ask(game, "Door.empty", 2, "--dice", "1"), "never written");
     }
 
+    /// <summary>A script that waits at a `wait until` that never holds is named at the end of a run, with the tick since which it waits; one
+    /// whose condition comes to hold is not.</summary>
+    public static void Waiting() {
+        foreach (var (opens, named) in new[] { ("false", true), ("ticks >= 10", false) }) {
+            var home = Scratch.Fresh("why-waiting");
+            var (sources, output) = (Directory.CreateDirectory(Path.Combine(home, "gate")).FullName, Path.Combine(home, "out"));
+            File.WriteAllText(Path.Combine(sources, "gate.puck"), $"module Gate\nstate {{ ticks: u32 = 0 open: bool = false }}\nscript pass() {{\n  wait until {opens}\n  open = true\n}}\nbegin {{ pass() }}\ntick {{ ticks = sat(ticks + 1) }}\n\nworld gate {{\n  rate 60\n  Gate()\n  budget {{ cpu 64 KiB, gpu 1 MiB }}\n}}\n");
+            var ran = StubLaws.RunProgram("dotnet", Path.Combine(AppContext.BaseDirectory, "puckc.dll"), "run", sources, "--out", output, "--fresh", "--dice", "1", "--ticks", "700");
+            var text = ran.Output.ReplaceLineEndings("\n");
+            Assert.Equal(0, ran.Exit, $"exit code of `puckc run`:\n{text}");
+            const string Told = "Gate.pass has waited at `until_";
+            Assert.True(text.Contains(Told, StringComparison.Ordinal) == named && (!named || text.Contains("since tick 2, 698 ticks", StringComparison.Ordinal)), $"`wait until {opens}`: the run {(named ? "must" : "must not")} say `{Told}...`:\n{text}");
+        }
+        Console.WriteLine("why/waiting: a `wait until` that never holds is named at the end of a run, and one that holds is not");
+    }
+
     /// <summary>
     /// Checks what an author is told when a world stops: <c>puckc run</c> and <c>puckc why</c> name the tick, the source line and the values, and an exception that the
     /// interpreter does not meet is called an error of puckc.

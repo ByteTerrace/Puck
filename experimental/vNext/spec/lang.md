@@ -574,7 +574,7 @@ let slot = Lists.find_index(items = units, predicate = (it) { it.owner == 0 }) e
 - Only a result can be `T?` in such a function. In a struct a member can be one,
   but a function that leaves `T` open cannot read it.
 - The function is checked once, where it stands, so its callers never see a
-  mistake inside it. An `property` draws `u32` for `T`, since code that only moves and
+  mistake inside it. A `property` draws `u32` for `T`, since code that only moves and
   compares values treats all types alike.
 - One type parameter, and no other clause beside it but [facts](#facts).
 - Types that lie in memory alike share one copy of the code. It is the code
