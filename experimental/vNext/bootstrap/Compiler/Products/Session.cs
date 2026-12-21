@@ -59,7 +59,13 @@ public sealed class Session(Shelf? shelf = null) {
     /// <summary>Most recent product per module name, used for incremental reuse.</summary>
     readonly Dictionary<string, ModuleProduct> latest = new(StringComparer.Ordinal);
     internal Func<Tree, IReadOnlyDictionary<string, ModuleInterface?>, Action<string, Reference>>? CheckedTree { get; init; }
-    readonly Dictionary<Source, (Tree Tree, IReadOnlyList<Diagnostic> Errors)> parsed = [];
+    sealed class Parsed(Tree tree, IReadOnlyList<Diagnostic> errors) {
+        public Tree Tree { get; } = tree;
+        public IReadOnlyList<Diagnostic> Errors { get; } = errors;
+        /// <summary>What <see cref="Words"/> says of the comments, and what the modules imported then offered.</summary>
+        public (string Offered, IReadOnlyList<Diagnostic> Said)? Comments { get; set; }
+    }
+    readonly Dictionary<Source, Parsed> parsed = [];
     readonly Dictionary<string, WorldProduct> running = new(StringComparer.Ordinal);
     /// <summary>True for standard sources alone. Mixed programs skip running standard-library examples.</summary>
     bool ours;
@@ -67,6 +73,19 @@ public sealed class Session(Shelf? shelf = null) {
     /// <summary>Gets the accepted running plans used as migration predecessors.</summary>
     public IReadOnlyDictionary<string, WorldProduct> Running => running;
     public void Accept(WorldProduct world) => running[world.World] = world;
+
+    /// <summary>Takes over the products and the pieces of <paramref name="other"/>, a session of the same options that nothing uses any more.</summary>
+    /// <remarks>Its keys are of content, so what it holds stands here too. A product from the build cache gives way to the one with its checked module.</remarks>
+    internal void Adopt(Session other) {
+        FunctionPieces.Adopt(other.FunctionPieces);
+        foreach (var (key, whole) in other.built) {
+            if (built.TryGetValue(key, out var known) && known.Source == whole.Source) {
+                // What this session said and still has to say of the module's blocks stands.
+                built[key] = whole with { Examples = known.Examples, ExamplesAsked = known.ExamplesAsked, Held = known.Held, Aside = known.Aside, Remark = known.Remark };
+                if (latest.GetValueOrDefault(whole.Name)?.TextKey == key) latest[whole.Name] = built[key];
+            }
+        }
+    }
 
     readonly HashSet<(string Path, string Code, string Of)> told = [];
     /// <summary>Returns the remarks not returned before for the same text, so that a message at every save repeats none.</summary>
@@ -105,7 +124,7 @@ public sealed class Session(Shelf? shelf = null) {
             if (errors.Full) {
                 break;
             }
-            var (tree, found) = stages.Run("parse", () => Parse(s));
+            var (tree, found) = stages.Run("parse", () => Parse(s)) is var known ? (known.Tree, known.Errors) : default;
             // A complete example has no part in the program. A missing boundary still makes the draft unsafe to publish.
             if (found.Count > 0) {
                 var blocks = tree.Root.All(SyntaxKind.Module).SelectMany(m => m.All(SyntaxKind.Example))
@@ -181,7 +200,7 @@ public sealed class Session(Shelf? shelf = null) {
         }
         stages.Run("words", () => {
             foreach (var tree in trees) {
-                Words.Check(tree, faces, words, CheckedTree?.Invoke(tree, faces));
+                Comments(tree);
             }
             foreach (var p in products.Values) {
                 words.AddRange(p.Aside);
@@ -207,11 +226,28 @@ public sealed class Session(Shelf? shelf = null) {
                         d.Add(no.Code, world.Source, i.Span, no.Text);
                     }
                 }
-                if (!d.Any && stages.Run("link", () => Composer.Compose(world, products, made, old, d, Cuts, stages)) is { } plan) {
+                if (!d.Any && stages.Run("link", () => Composer.Compose(world, products, made, old, d, Cuts)) is { } plan) {
                     planned.Add(plan);
                 }
             }
             errors.AddRange(d.All);
+        }
+
+        // Checks the comments of a tree, or says again what was found while its imports offered the same. A comment can name nothing else elsewhere.
+        void Comments(Tree tree) {
+            if (CheckedTree?.Invoke(tree, faces) is { } mention) {
+                Words.Check(tree, faces, words, mention);
+                return;
+            }
+            var known = parsed[tree.Source];
+            var offered = Compiler.Pieces.Faceless ? "" : string.Join('\n', tree.Root.Nodes.SelectMany(Checker.ImportsOf).Select(i => i.Name).Distinct()
+                .Select(i => !faces.TryGetValue(i, out var face) ? $"{i} is unknown" : face is null ? $"{i} is broken" : $"{i} {face.Hash} without {string.Join(' ', face.Untold.Order(StringComparer.Ordinal))}"));
+            if (known.Comments is not { } comments || comments.Offered != offered) {
+                var said = new Diagnostics();
+                Words.Check(tree, faces, said);
+                known.Comments = comments = (offered, said.All);
+            }
+            words.AddRange(comments.Said);
         }
 
         // Calls an edit a fix, or shows it after a syntax error, only if the edited source brings no new message.
@@ -287,10 +323,10 @@ public sealed class Session(Shelf? shelf = null) {
         return numbers.SequenceEqual(p.Interface.Numbers.Select(n => n.Values)) ? p : versions[p.Name](p, numbers, i.Key);
     }
 
-    (Tree, IReadOnlyList<Diagnostic>) Parse(Source s) {
+    Parsed Parse(Source s) {
         if (!parsed.TryGetValue(s, out var known)) {
             var d = new Diagnostics();
-            known = (Parser.Parse(s, d), d.All);
+            known = new(Parser.Parse(s, d), d.All);
             parsed.Add(s, known);
         }
         return known;

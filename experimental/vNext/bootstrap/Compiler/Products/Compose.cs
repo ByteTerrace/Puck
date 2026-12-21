@@ -8,9 +8,10 @@ public sealed record WorldProduct(string World, Plan Plan, FrameProgram? Frame, 
     public IReadOnlyList<string> Dropped { get; init; } = [];
     /// <summary>Module name for each instance key when known (plans store image hashes, not module names).</summary>
     public IReadOnlyDictionary<string, string> Modules { get; init; } = new Dictionary<string, string>();
-    /// <summary>Estimated tick time in picoseconds for each ticking instance with number inputs, including defaults.</summary>
-    public IReadOnlyList<(string Key, string Module, ulong Time)> Ticks { get; init; } = [];
-    /// <summary>Gets the memoized estimated tick duration in picoseconds for a core (usual or longest); the plan stores Steam Deck longest.</summary>
+    /// <summary>Estimates the longest tick in picoseconds of each ticking instance with number inputs, including defaults, on the Steam Deck.</summary>
+    public Func<IReadOnlyList<(string Key, string Module, ulong Time)>> Ticks { get; init; } = () => [];
+    /// <summary>Estimates the tick in picoseconds on a core, usual or longest, once for each.</summary>
+    /// <remarks>No plan holds an estimate. It takes longer than all the rest of an edit, so only a command that prints one makes it.</remarks>
     public Func<X64.Core, bool, ulong> Tick { get; init; } = (_, _) => 0;
     public LayoutDescriptor Layout(Digest hash) => Layouts.TryGetValue(hash, out var d) ? d : throw new KeyNotFoundException($"Plan for world `{World}` does not reference layout `{hash}`");
 }
@@ -22,9 +23,8 @@ public static class Composer {
     /// <param name="predecessors">Prior plans eligible for migration (typically the running plan).</param>
     /// <param name="made">Per-instance compiled modules specialized with world-supplied numeric parameters.</param>
     /// <param name="cuts">Allow local migration to truncate arrays and clamp values to narrower ranges.</param>
-    /// <param name="stages">Records tick-estimation duration under the <c>price</c> stage when provided.</param>
-    public static WorldProduct? Compose(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyDictionary<string, ModuleProduct> made, IReadOnlyList<WorldProduct> predecessors, Diagnostics diagnostics, bool cuts = false, Stages? stages = null) {
-        var composed = Make(world, modules, made, predecessors, diagnostics, cuts, stages ?? new Stages());
+    public static WorldProduct? Compose(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyDictionary<string, ModuleProduct> made, IReadOnlyList<WorldProduct> predecessors, Diagnostics diagnostics, bool cuts = false) {
+        var composed = Make(world, modules, made, predecessors, diagnostics, cuts);
         if (composed is null) return null;
         var plan = composed.Plan;
         plan.Validate();
@@ -70,7 +70,7 @@ public static class Composer {
 
     static uint CarriedAt(Ty.Record record, string member) => record.Find(member) is >= 0 and var i ? (uint)Measure.Struct((StructType)record.ToLayout(), LayoutRule.State).Offsets[i] : 0;
 
-    static WorldProduct? Make(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyDictionary<string, ModuleProduct> made, IReadOnlyList<WorldProduct> predecessors, Diagnostics diagnostics, bool cuts, Stages stages) {
+    static WorldProduct? Make(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyDictionary<string, ModuleProduct> made, IReadOnlyList<WorldProduct> predecessors, Diagnostics diagnostics, bool cuts) {
         var layouts = new Dictionary<Digest, LayoutDescriptor>();
         var bytes = new Dictionary<Digest, byte[]>();
         Digest Keep(LayoutDescriptor d) {
@@ -142,18 +142,19 @@ public static class Composer {
         }
         // Aggregate tick time and stack depth across bound callees (spec/budget.md §2).
         ModuleProduct? Bound(ModuleProduct m, Pir.External e) => modules.Values.FirstOrDefault(x => x.Name == e.Library || x.Implements == e.Library) is { } x ? Target(m, x.Interface.BindingHash) : null;
-        // Memoize tick duration per core; the plan records Steam Deck longest (spec/budget.md §2).
+        // Memoize the estimated tick per core.
         var timed = new Dictionary<X64.Core, Dictionary<ModuleProduct, Cost>>(ReferenceEqualityComparer.Instance);
         var ticked = new Dictionary<(X64.Core, bool), ulong>();
         Cost Timed(ModuleProduct m, X64.Core core) {
             var costs = timed.TryGetValue(core, out var known) ? known : timed[core] = new(ReferenceEqualityComparer.Instance);
             return costs.TryGetValue(m, out var cost) ? cost : costs[m] = new(m.Machine!, core) { Others = e => Bound(m, e) is { } x ? Timed(x, core) : null };
         }
-        ulong Ticking(X64.Core core, bool longest) => ticked.TryGetValue((core, longest), out var known) ? known : ticked[(core, longest)] = stages.Run("price", () => {
+        ulong Ticking(X64.Core core, bool longest) {
+            if (ticked.TryGetValue((core, longest), out var known)) return known;
             var ticks = world.Instances.Aggregate(0UL, (sum, i) => made[i.Key] is { Tick: not Block.None } m ? X64.Pipeline.Saturated(sum, Timed(m, core).Time("tick", longest)) : sum);
             // The longest tick decides a question of every world that can ask, the usual one none.
-            return !longest ? ticks : answers.Aggregate(ticks, (sum, a) => X64.Pipeline.Saturated(sum, (ulong)UInt128.Min((UInt128)Timed(made[a.Instance], core).Time(a.Function + FunctionSymbol.Asked, longest) * a.Worlds, ulong.MaxValue)));
-        });
+            return ticked[(core, longest)] = !longest ? ticks : answers.Aggregate(ticks, (sum, a) => X64.Pipeline.Saturated(sum, (ulong)UInt128.Min((UInt128)Timed(made[a.Instance], core).Time(a.Function + FunctionSymbol.Asked, longest) * a.Worlds, ulong.MaxValue)));
+        }
         var stacks = new Dictionary<X64.PlacedFunction, ulong>(ReferenceEqualityComparer.Instance);
         ulong Stack(ModuleProduct m, X64.PlacedFunction f) => stacks.TryGetValue(f, out var known) ? known
             : stacks[f] = f.Outside.Select(o => o.Value + (Bound(m, o.Key) is { } x ? Stack(x, x.Machine!.Function(o.Key.Symbol)) : X64.Linker.ForeignStack)).Append(f.Stack).Max();
@@ -208,7 +209,7 @@ public static class Composer {
             world.Exports.OrderBy(e => e.Name, StringComparer.Ordinal).Select(e => new PlanExport(e.Name, Keep(e.Type.InputLayout), blocks.First(b => b.Key == e.Instance).Offset + (uint)made[e.Instance].State.Locate(e.Field).Offset, (uint)e.Type.InputLayout.Size)).ToArray(),
             Seq<MigrationEntry>.Empty, presentSize, present, frame is null ? Seq<TargetProgram>.Empty : new[] { new TargetProgram(TargetProgram.SpirV, frame.Hash) },
             new Budget(world.Cpu, 0, world.Gpu, 0,
-                Ticking(X64.Zen2.Core, true), 5UL * (ulong)(frame?.Passes.Count ?? 0),
+                5UL * (ulong)(frame?.Passes.Count ?? 0),
                 made.Values.SelectMany(m => m.Machine!.Functions.Select(f => Stack(m, f))).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()) {
                 MaxWorlds = node?.Worlds ?? 0, MaxRetiring = node?.Retiring ?? 0, Pools = node?.Pools.ToArray() ?? Seq<NodePool>.Empty,
             }) {
@@ -255,7 +256,7 @@ public static class Composer {
         bytes[plan.Hash] = plan.Encode();
         return new WorldProduct(world.Name, plan, frame, bytes, layouts) {
             Dropped = dropped, Modules = world.Instances.ToDictionary(i => i.Key, i => i.Module, StringComparer.Ordinal),
-            Ticks = stages.Run("price", () => world.Instances.Where(i => made[i.Key] is { Tick: not Block.None, Interface.Numbers.Count: > 0 }).Select(i => (i.Key, i.Module, Timed(made[i.Key], X64.Zen2.Core).Time("tick", true))).ToArray()),
+            Ticks = () => world.Instances.Where(i => made[i.Key] is { Tick: not Block.None, Interface.Numbers.Count: > 0 }).Select(i => (i.Key, i.Module, Timed(made[i.Key], X64.Zen2.Core).Time("tick", true))).ToArray(),
             Tick = Ticking,
         };
     }

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using Puck.Formats;
@@ -15,16 +16,23 @@ public static class Files {
     /// <summary>Adds missing standard imports. Imports of newly loaded standard modules still resolve to standard files so the session can detect local name conflicts.</summary>
     public static List<string> Find(IEnumerable<string> paths) => Find(paths, file => Read(Programs.Standard!, file));
 
+    /// <summary>What each source imports, and the modules and interfaces it declares. A source never changes.</summary>
+    static readonly ConditionalWeakTable<Source, List<(bool Import, string Name)>> Named = [];
+    static List<(bool Import, string Name)> Names(Source source) {
+        var tokens = Lexer.Scan(source, new Diagnostics());
+        return [.. tokens.Zip(tokens.Skip(1)).Where(t => t.First.Kind == TokenKind.Name && t.Second.Kind == TokenKind.Name)
+            .Select(t => (Word: source.Slice(t.First.Span), Name: source.Slice(t.Second.Span))).Where(t => t.Word is "import" or "module" or "interface").Select(t => (t.Word is "import", t.Name))];
+    }
+
     internal static List<string> Find(IEnumerable<string> paths, Func<string, Source> read) {
         var files = Given(paths);
         if (Programs.Standard is not { } standard) return files;
         var (found, own, wanted) = (files.ToHashSet(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal), new Queue<string>());
         void Scan(string file) {
             var source = read(file);
-            var tokens = Lexer.Scan(source, new Diagnostics());
-            foreach (var (word, name) in tokens.Zip(tokens.Skip(1)).Where(t => t.First.Kind == TokenKind.Name && t.Second.Kind == TokenKind.Name)) {
-                if (source.Slice(word.Span) is "import") wanted.Enqueue(source.Slice(name.Span));
-                else if (source.Slice(word.Span) is "module" or "interface" && !source.Standard) own.Add(source.Slice(name.Span));
+            foreach (var (import, name) in Named.GetValue(source, Names)) {
+                if (import) wanted.Enqueue(name);
+                else if (!source.Standard) own.Add(name);
             }
         }
         files.ForEach(Scan);
@@ -49,28 +57,36 @@ public static class Files {
     }
 
     /// <summary>Reads UTF-8 with shared read, write and delete access. Rejects invalid encoding or an oversized source.</summary>
-    public static Source Read(string root, string file) {
-        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        var path = Path.GetRelativePath(root, file).Replace('\\', '/');
-        var text = new StringBuilder();
-        Span<byte> bytes = stackalloc byte[4096];
-        Span<char> chunk = stackalloc char[4096];
-        var left = 0;
-        while (true) {
-            var read = stream.Read(bytes[left..]);
-            var input = bytes[..(left + read)];
-            var status = System.Text.Unicode.Utf8.ToUtf16(input, chunk, out var used, out var count, replaceInvalidSequences: false, isFinalBlock: read == 0);
-            var start = stream.Position == input.Length && count > 0 && chunk[0] == '\uFEFF' ? 1 : 0;
-            Source.CheckLength(path, text.Length + count - start);
-            text.Append(chunk[start..count]);
-            if (status == System.Buffers.OperationStatus.InvalidData) {
-                var (line, column) = new Source(path, text.ToString()).Position(text.Length);
-                throw new Refusal("L007", $"{path}:{line}:{column}: invalid UTF-8 at byte {stream.Position - input.Length + used + 1}");
-            }
-            if (read == 0) { return new Source(path, text.ToString()) { Standard = Path.GetDirectoryName(file) == Programs.Standard }; }
-            input[used..].CopyTo(bytes);
-            left = input.Length - used;
+    public static Source Read(string root, string file) => Decoded(root, file, Bytes(file));
+
+    /// <summary>More bytes than the longest source has: UTF-8 takes at most 3 for a UTF-16 code unit, and 3 for a mark at the beginning.</summary>
+    const int MostBytes = 3 * (Source.MostCharacters + 1) + 1;
+
+    /// <summary>Reads a file, or the first <see cref="MostBytes"/> of a longer one.</summary>
+    internal static byte[] Bytes(string file) {
+        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1);
+        var (bytes, count) = (new byte[(int)Math.Min(stream.Length + 1, MostBytes)], 0);
+        while (stream.Read(bytes, count, bytes.Length - count) is > 0 and var read) {
+            count += read;
+            // The file grew since its length was asked.
+            if (count == bytes.Length && count < MostBytes) Array.Resize(ref bytes, Math.Min(2 * count, MostBytes));
         }
+        Array.Resize(ref bytes, count);
+        return bytes;
+    }
+
+    internal static Source Decoded(string root, string file, byte[] bytes) {
+        var path = Path.GetRelativePath(root, file).Replace('\\', '/');
+        var units = new char[bytes.Length];
+        var status = System.Text.Unicode.Utf8.ToUtf16(bytes, units, out var used, out var count, replaceInvalidSequences: false, isFinalBlock: true);
+        var start = count > 0 && units[0] == '\uFEFF' ? 1 : 0;
+        Source.CheckLength(path, count - start);
+        var text = new string(units, start, count - start);
+        if (status != System.Buffers.OperationStatus.Done) {
+            var (line, column) = new Source(path, text).Position(text.Length);
+            throw new Refusal("L007", $"{path}:{line}:{column}: invalid UTF-8 at byte {used + 1}");
+        }
+        return new Source(path, text) { Standard = Path.GetDirectoryName(file) == Programs.Standard };
     }
 
     /// <summary>Writes missing objects by digest (default <c>o/</c>, <c>spec/channel.md §4</c>), then optionally publishes plan hashes under <c>w/</c>. Each rename is atomic separately.</summary>
@@ -164,7 +180,14 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
     readonly BlockingCollection<long> changes = new(1);
     readonly CancellationTokenSource warming = new();
     Dictionary<string, Source> sources = new(StringComparer.Ordinal);
+    /// <summary>Each file as it was read last.</summary>
+    Dictionary<string, (byte[] Bytes, Source Source)> read = new(StringComparer.Ordinal);
     string root = "";
+    /// <summary>When the last scan began.</summary>
+    DateTime scanned;
+    /// <summary>Scans in a row that found a source emptied, and how many of them wait for its text, 2 ms each, before it is taken as empty.</summary>
+    int emptied;
+    const int Emptied = 50;
 
     static string Ms(double ms) => ms.ToString("0.00", CultureInfo.InvariantCulture);
 
@@ -176,7 +199,8 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
             Rebuild(0);
             var count = Math.Max(sources.Count, Files.Given(paths).Count);
             log($"Watching source changes ({count} {(count == 1 ? "file" : "files")}, paths relative to {root})");
-            if (publish is not null) new Thread(Warm) { IsBackground = true }.Start(sources.Values.ToList());
+            new Thread(Warm) { IsBackground = true }.Start(sources.Values.ToList());
+            new Thread(TryBlocks) { IsBackground = true }.Start();
             // Mounted trees (notably WSL Windows drives) can drop change notifications; poll every 500 ms on Linux.
             while (!stop.IsCancellationRequested) {
                 var notified = changes.TryTake(out var seen, OperatingSystem.IsLinux() ? 500 : Timeout.Infinite, stop);
@@ -191,18 +215,50 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         }
     }
 
-    /// <summary>Warms the JIT during play with up to three low-priority compiles without the build cache. A nonempty edit requests cancellation.</summary>
+    /// <summary>A session that has built the first sources from nothing, until <see cref="session"/> takes over what it holds.</summary>
+    Session? warmed;
+
+    /// <summary>
+    /// Builds the first sources from nothing at low priority, after they are published. That gives each function's pieces, which the build
+    /// cache does not hold, and compiles the compiler's own methods that an edit runs.
+    /// </summary>
     void Warm(object? inputs) {
         if (OperatingSystem.IsLinux()) _ = setpriority(0, 0, 10);   // Request lower priority for this Linux thread only.
         else Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
         try {
-            for (var i = 0; i < 3; i++) new Session().Compile((List<Source>)inputs!, true, new Stages(warming.Token));
+            var fresh = new Session();
+            fresh.Compile((List<Source>)inputs!, true, new Stages(warming.Token));
+            Volatile.Write(ref warmed, fresh);
         } catch (OperationCanceledException) {
         }
     }
 
     [DllImport("libc")]
     static extern int setpriority(int which, uint who, int priority);
+
+    /// <summary>How often the sources changed.</summary>
+    int edition;
+    /// <summary>A published build and the <see cref="edition"/> it was made from.</summary>
+    sealed record Published(Compiled Of, int Edition);
+    /// <summary>The last published build whose blocks nobody has begun to try, and a signal for each build.</summary>
+    Published? untried;
+    readonly SemaphoreSlim tries = new(0);
+
+    /// <summary>
+    /// Tries the examples and <c>every</c> blocks of each published build beside the next save, which waits for none of them. A build that a
+    /// later one replaces before its turn is passed over. Failures in a text that has changed since are not told: the next build tells those that stay.
+    /// </summary>
+    void TryBlocks() {
+        while (true) {
+            tries.Wait();
+            var start = Stopwatch.GetTimestamp();
+            if (Interlocked.Exchange(ref untried, null) is { } last && trials.Try(last.Of) is var wrong && Volatile.Read(ref edition) == last.Edition) {
+                foreach (var d in wrong) log(d.ToString());
+                if (trials.Tried > 0) log($"  ran {trials.Tried} {(trials.Tried == 1 ? "example" : "examples")} in {Ms(Stopwatch.GetElapsedTime(start).TotalMilliseconds)} ms{(trials.Said() is { } said ? $", {said}" : "")}");
+            }
+            shelf?.Write();
+        }
+    }
 
     FileSystemWatcher Watch(string directory) {
         var w = new FileSystemWatcher(directory, "*.puck") { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size };
@@ -221,18 +277,37 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         if (seen != 0) {
             stages.Add("wake", Stopwatch.GetElapsedTime(seen, start));
         }
-        var saved = DateTime.MinValue;
+        var (saved, before) = (DateTime.MinValue, scanned);
+        scanned = DateTime.UtcNow;
         var changed = new List<string>();
         try {
             stages.Run("read", () => {
                 // Read the whole snapshot before recording any changes. A failed read must leave
                 // edits in the earlier files visible to the next scan.
-                var files = Files.Find(paths);
-                if (sources.Count == 0) root = Files.Root(files);
-                var snapshot = files.ToDictionary(f => f, f => Files.Read(root, f), StringComparer.Ordinal);
+                var now = new Dictionary<string, (byte[] Bytes, Source Source)>(StringComparer.Ordinal);
+                // A file with the bytes it had keeps its source, and with it all that is known of that source.
+                Source Read(string file) {
+                    if (now.TryGetValue(file, out var it)) return it.Source;
+                    var bytes = Files.Bytes(file);
+                    now.Add(file, it = read.TryGetValue(file, out var was) && was.Bytes.AsSpan().SequenceEqual(bytes) ? was : (bytes, Files.Decoded(root, file, bytes)));
+                    return it.Source;
+                }
+                var files = Files.Find(paths, Read);
+                if (sources.Count == 0 && Files.Root(files) is var whole && whole != root) {
+                    root = whole;
+                    now.Clear();
+                }
+                var snapshot = files.ToDictionary(f => f, Read, StringComparer.Ordinal);
+                // An editor that saves in place empties the file first, and its text follows within moments.
+                if (snapshot.Any(s => s.Value.Text.Length == 0 && sources.TryGetValue(s.Key, out var was) && was.Text.Length > 0) && emptied++ < Emptied) {
+                    Thread.Sleep(2);
+                    changes.TryAdd(seen);
+                    return 0;
+                }
+                (emptied, read) = (0, now);
                 changed.AddRange(sources.Keys.Except(snapshot.Keys));
-                foreach (var (f, now) in snapshot) {
-                    if (!sources.TryGetValue(f, out var was) || was.Text != now.Text) {
+                foreach (var (f, text) in snapshot) {
+                    if (!sources.TryGetValue(f, out var was) || was.Text != text.Text) {
                         changed.Add(f);
                         var written = File.GetLastWriteTimeUtc(f);
                         saved = written > saved ? written : saved;
@@ -251,20 +326,13 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
             log($"Error: {r.Message}; {(session.Running.Count == 0 ? "no plans accepted yet" : "previous plans unchanged")}");
             return;
         }
-        // Ignore empty snapshots caused by observing an in-place save between truncation and write.
-        if (changed.Count == 0 || sources.Values.All(s => s.Text.Length == 0)) {
+        if (changed.Count == 0) {
             return;
         }
-        if (seen != 0) warming.Cancel();
+        Interlocked.Increment(ref edition);
+        if (Interlocked.Exchange(ref warmed, null) is { } whole) session.Adopt(whole);
         var names = string.Join(", ", changed.Select(c => Path.GetRelativePath(root, c).Replace('\\', '/')));
         var inputs = sources.Values.ToList();
-        if (seen == 0 && publish is null) {
-            log("Warming up compiler JIT...");
-            stages.Run("warm", () => {
-                for (var i = 0; i < 30; i++) new Session().Compile(inputs, true);
-                return new Trials().Try(new Session().Compile(inputs, true)).Count;
-            });
-        }
         var result = session.Compile(inputs, true, stages);
         foreach (var d in session.Unsaid(result).Concat(result.Words).Concat(result.Diagnostics)) log(d.ToString());
         if (!result.Succeeded) {
@@ -284,16 +352,13 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         }
         var total = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         var elapsed = DateTime.UtcNow - saved;
-        var sinceSave = seen == 0 || saved == DateTime.MinValue || elapsed < TimeSpan.Zero ? "" : $", {Ms(elapsed.TotalMilliseconds)} ms since save";
+        // The file system can still give the time of an earlier save.
+        var sinceSave = seen == 0 || saved <= before || elapsed < TimeSpan.Zero ? "" : $", {Ms(elapsed.TotalMilliseconds)} ms since save";
         log($"{names}: output {output}, module changes: {(result.Rebuilt.Count == 0 ? "none" : string.Join(", ", result.Rebuilt))}, {Ms(total)} ms{sinceSave} ({stages})");
         foreach (var w in result.Worlds) {
             log($"  {w.Plan.Kind.ToString().ToLowerInvariant()} {w.World} plan {w.Plan.Hash}{(w.Dropped.Count == 0 ? "" : $" (switch may drop {string.Join(", ", w.Dropped)})")}");
         }
-        // Run examples after publishing so they do not delay the running world.
-        var tried = Stopwatch.GetTimestamp();
-        var wrong = result.Words.Count == 0 ? trials.Try(result) : [];
-        foreach (var d in wrong) log(d.ToString());
-        if (result.Words.Count == 0 && trials.Tried > 0) log($"  ran {trials.Tried} {(trials.Tried == 1 ? "example" : "examples")} in {Ms(Stopwatch.GetElapsedTime(tried).TotalMilliseconds)} ms{(trials.Said() is { } said ? $", {said}" : "")}");
-        shelf?.Write();
+        if (result.Words.Count == 0) Volatile.Write(ref untried, new(result, edition));
+        tries.Release();
     }
 }

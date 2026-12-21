@@ -131,12 +131,18 @@ its signature also checks each body that names it. Three rules keep every messag
 - A body that ran a function to work out a constant is not kept, because its result depends on that function's body.
 - Effects, recursion and what an example may run follow from the bodies of callees. They are worked out after all bodies.
 
+What is said of a file's comments stands while the file and what its imports offer do. What a function's own PIR says, and an
+imported module as it is linked, are worked out once for each object, which never changes.
+
+`serve` and `run` publish the first build before anything else, from the products that an earlier process kept. Then a second
+session builds the same sources from nothing at low priority, and the next edit takes over its products and pieces.
+
 A module's checked bodies are dropped once its last 8 builds did not take them. A session keeps at most 32,768 of each
 other piece, then drops that kind.
 
 | Law | What it holds |
 |---|---|
-| [`build/one-function`](../bootstrap/Laws/PiecesLaws.cs) | After each of a row of edits in one session, every message, key and image is what a build from nothing gives. Three plants must each fail it: inlining replayed without call counts, an emission key without table values, and the key of a checked body without what its names mean |
+| [`build/one-function`](../bootstrap/Laws/PiecesLaws.cs) | After each of a row of edits in one session, every message, key and image is what a build from nothing gives. The session begins with the pieces of another one. Four plants must each fail it: inlining replayed without call counts, an emission key without table values, the key of a checked body without what its names mean, and comments kept whatever the imports offer |
 | [`front/one-declaration`](../bootstrap/Laws/PiecesLaws.cs) | With each body of std and the worlds touched, each declaration removed and each declared number raised in turn, the check says and makes what a check from nothing does |
 
 ## 2. The plan's bytes
