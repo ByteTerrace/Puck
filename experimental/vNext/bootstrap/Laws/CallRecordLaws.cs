@@ -53,7 +53,7 @@ public static class CallRecordLaws {
         var root = Files.Root(files);
         var std = new Session().Compile([.. files.Select(f => Files.Read(root, f))], false);
         foreach (var m in std.Modules.Values.OrderBy(m => m.Name, StringComparer.Ordinal)) {
-            foreach (var b in Usuals.Price(std.Modules, m, Compiler.X64.Zen2.Core).Where(b => b.Refused is null)) {
+            foreach (var b in Usuals.Price(std.Modules, m, Compiler.X64.Zen2.Core, Compiler.X64.Tier.Low).Where(b => b.Refused is null)) {
                 var full = $"{m.Name}.{b.Function}";
                 var line = $"{full} usual{(b.Name is null ? "" : " " + b.Name)}";
                 var called = records.SelectMany(r => r.Parts.SelectMany(p => p.Functions.Where(f => f.Function == full || f.Function.StartsWith(full + "'", StringComparison.Ordinal)).Select(f => (r.World, Part: p, Calls: f)))).ToList();
@@ -104,7 +104,7 @@ public static class CallRecordLaws {
         foreach (var (name, pool) in calledBy.OrderBy(p => p.Key, StringComparer.Ordinal)) {
             var dot = name.IndexOf('.');
             if (!std.Modules.TryGetValue(name[..dot], out var m) || m.Pir!.Functions.All(f => f.Name != name[(dot + 1)..]) || pool.Tuples.Count == 0) continue;
-            var departed = Usuals.Departures(m, name[(dot + 1)..], std.Modules, pool, standard, Compiler.X64.Zen2.Core);
+            var departed = Usuals.Departures(m, name[(dot + 1)..], std.Modules, pool, standard, Compiler.X64.Zen2.Core, Compiler.X64.Tier.Low);
             if (departed.Count == 0) {
                 faithful++;
                 continue;
