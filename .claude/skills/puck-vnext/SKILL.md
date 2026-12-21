@@ -2,7 +2,7 @@
 name: puck-vnext
 description: >-
   Use when writing, checking, testing, or speeding up Puck vNext .puck code
-  (experimental/vNext: std, worlds, every, example, usual, puckc). Not for the
+  (experimental/vNext: std, worlds, property, example, workload, puckc). Not for the
   current engine's .puck DSL (puck-dsl), World C# (puck-world), or compiler C#.
 ---
 
@@ -28,7 +28,7 @@ Paths starting with `spec/`, `src/`, `design/`, or `bootstrap/` are relative to 
 
 1. **Settle the contract and ranges.** Decide what is exact, how ties break (RNE for fixed point), what fails (`T?` vs clamp), and what declared ranges keep formulas in `i128` or 256 bits.
 2. **Write the plain version, its `property`, and edge `example`s first.** Follow the math directly. Run `puckc check <path>`. Exit code 0 means it passed. The summary reports what ran or came from the cache. Use `--json` for diagnostics only. Run `puckc format <path> --check` before finishing (`experimental/vNext/bootstrap/Compiler/Program.cs`).
-3. **Plant faults (required).** Break the body on purpose—drop a branch or face, flip a sign, shift rounding by half a step, or swap bounds. `puckc check` must refuse every plant with `X004` (`experimental/vNext/bootstrap/Compiler/Products/Trials.cs`). Restore the body. If a plant passes, strengthen `property` (add symmetry, inverse, or optimality laws) or add a targeted `example` (`experimental/vNext/src/std/segments.puck`, `experimental/vNext/src/std/boxes.puck`).
+3. **Plant faults (required).** Break the body on purpose—drop a branch or face, flip a sign, shift rounding by half a step, or swap bounds. `puckc check` must refuse every plant with `X004` (`experimental/vNext/bootstrap/Compiler/Products/Trials.cs`). Restore the body. `puckc plant <path>` plants one simple mistake at a time in the constants and functions of a module, tells each that no block notices and names the functions that no block reaches (`experimental/vNext/spec/lang.md` §Documentation). If a plant passes, strengthen `property` (add symmetry, inverse, or optimality laws) or add a targeted `example` (`experimental/vNext/src/std/segments.puck`, `experimental/vNext/src/std/boxes.puck`).
 4. **Write the fast version second.** Keep the same signature and `property` sentence (or check equivalence against the plain oracle). Make one speed change at a time.
 5. **Read emitted machine code.** Run `puckc ask Module.function --code` (or `"Module.fn'u64"` for a generic specialization). Check byte size, instruction count, spills, Zen 2 latency, uops, and recorded branch/loop counts (`experimental/vNext/bootstrap/Compiler/Products/CodeListing.cs`).
 6. **Check prices.** Run `puckc prices` from `experimental/vNext` to compare usual and longest Steam Deck estimates against `experimental/vNext/spec/prices.txt` (`experimental/vNext/bootstrap/Compiler/Products/Prices.cs`). Do not pass `--keep`.
@@ -107,7 +107,7 @@ Use `puckc ask Chance` for signatures and summaries in file order. A lowercase q
 | Positional or reordered call args | Name arguments and struct members in declaration order: `f(a = x, b = y)` (`T033`, `T021`). |
 | Assuming silent wrap or unchecked math | Math is proved in range. Exact width applies in comparisons, indices, slice ends, before `else`, and in every place that says its type: only the result must be proved to fit (`R001`). |
 | Converting integers at a place, `take(i = i32(i))` | Write `take(i = i)`. A result, argument, member, assignment or typed `let` takes an integer of any type that is proved to fit. |
-| An `else` that cannot happen, or a check asked again inside | Say it in the signature: `fn left(bag: u32, taken: u32) -> u32 where taken <= bag`, `where result <= length(v)`, `struct Span { low: i32 = 0 high: i32 = 0 } where low <= high`. The caller proves it, or its call takes an `else` (`R020`, `R021`). Not in `state` or `input` yet (`T047`). |
+| An `else` that cannot happen, or a check asked again inside | Say it in the signature: `fn left(bag: u32, taken: u32) -> u32 where taken <= bag`, `where result <= length(v)`, `struct Span { low: i32 = 0 high: i32 = 0 } where low <= high`. The caller proves it, or its call takes an `else` (`R020`, `R021`). A struct with facts lies in `state` and arrives through an input, and a `script` header takes a `where` as a function does. A fact speaks of numbers up to 64 bits (`T047`). |
 | Writing two members of such a struct one after the other | Write it whole: `s = Span(low = a, high = b)`. |
 | Expecting `wrap` to cut each step | `wrap` cuts only its result; what stands in it is exact. To cut in the middle, write a second `wrap` or a conversion there: `wrap(wrap(a + b) / 2)`. |
 | Using `sat` on `fixed64` or compound ops | `sat` takes one integer op only (`T019`). `wrap` takes integers or `unit64`. Fixed ops saturate after rounding. |
@@ -119,8 +119,10 @@ Use `puckc ask Chance` for signatures and summaries in file order. A lowercase q
 | `fn first<T>(items)`, an interface for `T`, a copy for each struct | `fn first(of: [T], that: fn(it: T) -> bool) -> T? where T in any`. The rule is a block of the caller (`T049`). See `Lists`, `Queues`, `Sorts.sort`. |
 | `match` with `else` or on `T?` | Cover every variant with no `else` (`A010`, `A012`). Unwrap `T?` with `else`/`if let` (`T032`). |
 | Recursion as it comes, or a stack of frames by hand | Say how deep in the header: `fn best(..., left: u32 in 0..=4) -> i32 depth left + 1` is proved and counts nothing; `depth 64 bound 4096` counts levels and all calls, and a call past them takes its `else` or is a fault (`E004`, `E017`). |
-| Counting a timer down, flags for what comes next | `script knock(at: u32 in 0..4) { ... wait 2 seconds ... wait until c }` (or one for each struct or member: `cars[i].ride(...)`, `flock[id].graze(...)`); ask `knock.running`/`knock.left`. Traps: locals read after `wait` must declare their type (`A013`), state facts do not survive `wait`, only a `script` may `wait` (`E015`) and cannot start/stop itself (`E016`). See `experimental/vNext/spec/lang.md` §Scripts. |
-| Fixed array with alive flags for things that come and go | `flock: [Sheep; ..=200]`, `flock.add(s)` -> `flock.Id?`, `flock.remove(id)`, `for (id, s) in &flock`, `flock[id]` (missing once removed, even after slot reuse); in passes use `if let s = shown(flock[n])`. Traps: no member ref after removal (`E014`), no arrays/views in elements, handed blocks cannot add/remove (`T036`). See `experimental/vNext/spec/lang.md` §Populations. |
+| Counting a timer down, flags for what comes next | `script knock(at: u32 in 0..4) { ... wait 2 seconds ... wait until c }` (or one for each struct or member: `cars[i].ride(...)`, `flock[id].graze(...)`); ask `knock.running`/`knock.ticks_left`. Traps: locals read after `wait` must declare their type (`A013`), state facts do not survive `wait`, only a `script` may `wait` (`E015`) and cannot start/stop itself (`E016`). See `experimental/vNext/spec/lang.md` §Scripts. |
+| Fixed array with alive flags for things that come and go | `flock: [Sheep; ..=200]`, `flock.add(s)` -> `flock.Id?`, `flock.remove(id)`, `for (id, s) in &flock`, `flock[id]` (missing once removed, even after slot reuse); in passes use `if let s = shown(flock[n])`. A struct in state can hold one (`camps[3].army`, names of type `Camp.army.Id`); its members have no scripts (`T048`). Traps: no member ref after removal (`E014`), no views or populations in members, handed blocks cannot add/remove (`T036`). See `experimental/vNext/spec/lang.md` §Populations. |
+| A count written beside its table, type ends by hand, text compared byte by byte | `const rails: [Rail] = [...]` counts itself: `length(rails)`. `greatest(T)` and `least(T)` give the ends of a type. A constant holds text (`const greeting = "hello"`, a `text: [u8]` member of a table row), and `==` compares two views: `keywords[i].text == w`. A constant calls a local function with a table or a block, and an `example` may follow a constant. See `experimental/vNext/spec/lang.md` §Built-ins, `experimental/vNext/cases/words.puck`, `experimental/vNext/cases/given.puck`. |
+| A product of two `u128` cut or split by hand | `let n: u256 = a * b`. `u256` and `i256` are asked for by a place that says so; they have no vectors, shaders, loop counters or facts (`experimental/vNext/spec/lang.md` §Integers of 256 bits). |
 | Doing per-element frame work on CPU or in state | `pass scaled: compute(777) { kernel(i: element_index) -> u32 { ... } }`, read later as `scaled[n]` with `n` proved in range. Traps: constant count `1..=4,194,240`, 32/64-bit number or vector return only, frame-only (never enters simulation state). See `experimental/vNext/spec/lang.md` §Passes. |
 
 Full table and active checker gaps (including what `raw`/`from_raw` *do* now support): [references/habits.md](references/habits.md).
@@ -147,18 +149,19 @@ All codes, `R011`/`R012`/`R017`/`T002`/`T019`, `X001`–`X010`, and source citat
 
 | Need | Start from (`experimental/vNext/src/std/`) |
 |---|---|
-| Integer division, modulo, alignment, `gcd`, `inverse` | `integers.puck` |
-| Bit masks, Morton spread/gather, `low_mask`, `ceil_power` | `bits.puck` |
-| Vectors, dot/cross, `within`, `unit`, `mix` + shader overloads | `vectors.puck` |
-| Axis-aligned boxes, `crossed`/`crossed3`, `nearest`, `workload` | `boxes.puck` |
+| Integer division, modulo, alignment, `gcd`, `inverse_mod_power_of_two` | `integers.puck` |
+| Bit masks, Morton spread/gather, `low_mask`, `ceil_power_of_two` | `bits.puck` |
+| Vectors, dot/cross, `within_distance`, `unit`, `mix` + shader overloads | `vectors.puck` |
+| Axis-aligned boxes, `clip_segment`/`clip_segment3`, `closest_point`, `workload` | `boxes.puck` |
 | Exact `i128` geometry, symmetry `property` sentences | `segments.puck` |
 | Quaternions, `unit64x4`, exact tie-breaking | `rotations.puck` |
 | Bounds-checked view copy/clear/equal, `u64x4` loops | `views.puck` |
-| Search, count, shuffle and sort anything by a rule | `lists.puck`, `sorts.puck` (`order`) |
+| Search, count, shuffle and sort anything by a rule | `lists.puck`, `sorts.puck` (`sort`) |
 | A queue of any struct in state | `queues.puck` |
-| Stable sort over parallel `keys`/`ids` views | `sorts.puck` |
+| A table of texts and a lookup in it | `experimental/vNext/cases/words.puck` |
+| Stable sort over parallel `keys`/`ids` views | `sorts.puck` (`sort_by_key`) |
 
-All 36 `experimental/vNext/src/std/` modules and language-pattern index: [references/std-index.md](references/std-index.md).
+All 39 `experimental/vNext/src/std/` modules and language-pattern index: [references/std-index.md](references/std-index.md).
 
 ## Where to read more
 
@@ -166,9 +169,11 @@ All 36 `experimental/vNext/src/std/` modules and language-pattern index: [refere
 |---|---|
 | Full C#/Rust/Lean habits table, ranges, formulas, generics, `property`/`workload` | [references/habits.md](references/habits.md) |
 | Full diagnostic-to-fix table ordered by frequency | [references/diagnostics.md](references/diagnostics.md) |
-| Find out why a world stopped (a loop past its `bound`, an exception): `puckc run` prints the tick, line and values, and `puckc why <path>` repeats it. | `experimental/vNext/spec/author.md` §Mend a world that stopped |
-| Trace a field, a script's current wait, `.running` or `.left` with `puckc why`. For compute passes, follow the sampled state at a tick. | `experimental/vNext/bootstrap/Compiler/README.md` §Asking why |
+| Find out why a world stopped (a loop past its `bound`, a call past its `depth`, an exception): it stops alone with the state after its last good tick, and other worlds of the run go on. `puckc run` prints the tick, line and values, and `puckc why <path>`, without a field, repeats it. | `experimental/vNext/spec/author.md` §Mend a world that stopped |
+| Trace a field, a script's current wait, `.running` or `.ticks_left` with `puckc why`. For compute passes, follow the sampled state at a tick. | `experimental/vNext/bootstrap/Compiler/README.md` §Asking why |
 | Plain→plant→fast loop, `puckc ask --code`, `puckc prices`, Zen 2 vs Zen 4 | [references/loop.md](references/loop.md) |
-| Complete index of all 36 `experimental/vNext/src/std/*.puck` modules | [references/std-index.md](references/std-index.md) |
+| Count the whole numbers that sources write, by value and spelling: `puckc numbers [paths] [--most n]` | `experimental/vNext/bootstrap/Compiler/README.md` §The numbers of a program |
+| Changing the lexer, parser or formatter (`experimental/vNext/src/compiler`): `puckc` reads sources with these modules through a seed, so after an edit run `puckc seed`, build, and `--law compiler/same` | `experimental/vNext/bootstrap/Compiler/README.md` §The front end in Puck |
+| Complete index of all 39 `experimental/vNext/src/std/*.puck` modules | [references/std-index.md](references/std-index.md) |
 | Language, arithmetic, budget, and world tutorial | `experimental/vNext/spec/lang.md`, `experimental/vNext/spec/arithmetic.md`, `experimental/vNext/spec/budget.md`, `experimental/vNext/spec/author.md` |
 | Doc/message wording and hardware comparison table | `experimental/vNext/spec/words.md`, `experimental/vNext/spec/best.txt`, `experimental/vNext/spec/budget.md` |

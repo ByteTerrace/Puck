@@ -20,6 +20,8 @@ public sealed partial class Lowering {
             I128 = PType.Of(Kind.I128), U128 = PType.Of(Kind.U128);
 
         Value Integer(PType t, BigInteger n) => Constant(t, Literals.Bits(t, n));
+        /// <summary>Whether <paramref name="v"/> is the constant zero of its type.</summary>
+        bool IsZero(Value v) => v.Type is { IsVector: false, IsFloat: false } && v == Integer(v.Type, 0);
         Value As(Value a, PType t, ConvertOp op = ConvertOp.Wrap) => a.Type == t ? a :
             Emit(v => new Conversion(v, op, a), "convert", t);
         Value Op(Arith op, Value a, Value b, Mode mode = Mode.Wrap) =>
@@ -110,6 +112,8 @@ public sealed partial class Lowering {
             for (var at = 0; at < k; at++) {
                 for (var i = 0; i < x.Length; i++) {
                     if (at - i is not (>= 0 and var j) || j >= y.Length) continue;
+                    // A word that is the number zero, as above a narrower factor, adds nothing.
+                    if (IsZero(x[i]) || IsZero(y[j]) || Plants.Has(Plants.WordSkipped) && i == x.Length - 1 && j == 0) continue;
                     if (at == k - 1) {
                         var low = Op(Arith.Mul, x[i], y[j]);
                         top = top is null ? low : Op(Arith.Add, top, low);

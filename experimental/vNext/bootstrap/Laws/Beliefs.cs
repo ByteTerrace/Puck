@@ -9,6 +9,9 @@ namespace Puck.Laws;
 // Counts endpoint hits by rule across non-singleton ranges checked at runtime (Lowering.Believed).
 // Hits at both ends may come from different expressions.
 public sealed class Beliefs {
+    /// <summary>How many programs were drawn, and how many of them the checker took as drawn, refusing neither their syntax nor a name.</summary>
+    public (int Drawn, int AsDrawn) Programs;
+
     // Rule categories tracked by range tests (Checker.Expressions.cs, Checker.Calls.cs, Types.cs).
     public static readonly string[] Rules = [
         "name", "field or counter narrowed", "add", "sub", "mul", "div", "rem", "and", "or", "xor", "shl", "shr", "rotl", "rotr", "not", "min", "max", "add.wrap", "sub.wrap", "mul.wrap", "shl.wrap", "add.sat", "sub.sat", "mul.sat",
@@ -64,7 +67,7 @@ public sealed class Beliefs {
 
     public override string ToString() {
         static string Share(long n, long all) => $"{100.0 * n / all:0.0}";
-        return $"{Folded} calls folded; {Rules.Length - Unseen.Count()} of {Rules.Length} range rules put to a value{(Unseen.Any() ? $" (not: {string.Join(", ", Unseen)})" : "")}, {Rules.Length - Unseen.Count() - Short.Count()} at both ends{(Short.Any() ? $" (not: {string.Join(", ", Short)})" : "")}; " +
+        return $"{Programs.AsDrawn} of {Programs.Drawn} drawn programs accepted; {Folded} calls folded; {Rules.Length - Unseen.Count()} of {Rules.Length} range rules put to a value{(Unseen.Any() ? $" (not: {string.Join(", ", Unseen)})" : "")}, {Rules.Length - Unseen.Count() - Short.Count()} at both ends{(Short.Any() ? $" (not: {string.Join(", ", Short)})" : "")}; " +
             "tried, and % at the low and the high end: " + string.Join(", ", rules.OrderBy(r => Array.IndexOf(Rules, r.Key)).Select(r => $"{r.Key} {r.Value.Tried} {Share(r.Value.Low, r.Value.Tried)}/{Share(r.Value.High, r.Value.Tried)}"));
     }
 }

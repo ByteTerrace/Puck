@@ -11,12 +11,44 @@ examples by case. Use `puckc explain T011.stack` for the local buffer edit.
 
 ## The front end in Puck
 
+`puckc` reads every source with code that is written in Puck.
 [Words](../../src/compiler/words.puck) scans UTF-8 bytes,
 [Grammar](../../src/compiler/grammar.puck) parses the tokens into a flat tree and
-[Form](../../src/compiler/form.puck) formats it. The caller supplies the buffers.
-[`compiler/same`](../Laws/CompilerLaws.cs) compares diagnostic codes and UTF-8
-byte spans with the C# front end that `puckc` uses. For sources that parse
-without diagnostics it also compares the formatted text.
+[Form](../../src/compiler/form.puck) formats it. [Front](../../src/compiler/front.puck)
+is the way in: the caller supplies the buffers.
+
+The rest of the compiler is C# and cannot compile those modules before it can read
+them. So `puckc` is built with a seed, [`front.pir`](../../src/compiler/seed/front.pir):
+the PIR of the four modules as the compiler before made it. [Front.cs](Front/Front.cs)
+turns the seed into machine code for the processor at hand at the first use and keeps
+that code in the user's own data, so that later processes start with it.
+
+After a change under `src/compiler`, run `puckc seed` and build again. The old seed
+reads the new sources, so a new word of the language takes two steps: accept both
+spellings and renew the seed, then write the sources with the new one.
+[`compiler/same`](../Laws/CompilerLaws.cs) fails while the seed is not what the
+sources give. It also holds that the tree gives the text back, that every mistake
+has words and lies in the text, and that formatting a file of this tree, or any
+formatted text a second time, changes nothing.
+
+A mistake comes from Puck as a code, a span, the number of its message and two
+numbers for it (`Words.Diag`). Its words and edits stand in
+[Told.Lexer.cs](Front/Told.Lexer.cs) and [Told.Parser.cs](Front/Told.Parser.cs).
+
+## The numbers of a program
+
+`puckc numbers` counts the whole numbers that sources write by what they are worth,
+so that `64`, `0x40` and `1 << 6` are one number written three ways, and lists each
+value with its spellings. Two numbers joined by one of `<< >> * + - | &` count as the
+number that they give. It reads the checkout's `src` and `worlds` unless paths are
+given; `--most n` sets how many rows each list shows. Numbers with a fraction and
+files with a mistake are left out and counted. One line says how many of the numbers
+are 0, 1, another single bit or every bit below one: the shapes for which a processor
+has a shorter instruction.
+
+The gathering and the counting are [Numbers](../../src/compiler/numbers.puck), which
+runs through the seed as the front end does. It counts what is written, not what
+runs, and it does not yet see a value that a named constant stands for.
 
 ## Playing worlds
 

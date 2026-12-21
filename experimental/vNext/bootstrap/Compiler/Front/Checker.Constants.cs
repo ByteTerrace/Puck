@@ -7,7 +7,14 @@ namespace Puck.Compiler;
 
 // Untyped constants retain their exact rational value until a use site supplies a concrete type.
 public sealed partial class Checker {
-    static bool Untyped(Syntax constant) => constant.Nodes.Count == 1 && constant.Token(TokenKind.Colon) is null;
+    static bool Untyped(Syntax constant) => constant.Nodes is [{ Kind: not SyntaxKind.List }] && constant.Token(TokenKind.Colon) is null;
+
+    /// <summary>The type of a table that a constant writes without one: that of its first element, as many times as there are elements. A bare whole number is an <c>i32</c>.</summary>
+    Ty Listing(Syntax list) {
+        if (list.Nodes is not [{ Kind: not SyntaxKind.For } first, ..]) return Ty.Unknown;
+        var element = first.Kind == SyntaxKind.List ? Listing(first) : Quiet() is var quiet && quiet.InConstant(() => quiet.Bind(first, Numbers(first) == Bare.Whole ? Ty.I32 : null)).Type is var type && type is Ty.Plain p ? new Ty.Plain(p.Type) : type;
+        return element.IsUnknown ? element : TableOf(list, element, list.Nodes.Count);
+    }
 
     /// <summary>Returns the exact value named by <paramref name="s"/> if it is a local or imported untyped constant.</summary>
     Ty.Exact? Known(Syntax s) {
@@ -41,9 +48,13 @@ public sealed partial class Checker {
             var bare = Numbers(of);
             var value = InConstant(() => Bind(of, bare switch { Bare.Whole => Ty.I64, Bare.Fraction => Ty.Fixed64, Bare.Typed => null }));
             if (value.Type.IsUnknown || value is Literal { Type: var kind } && kind == Ty.Bool && of.Kind is SyntaxKind.Name or SyntaxKind.Select) return value;
+            // A text, or a struct with one, is a constant like a number: its bytes lie in the module.
+            if (value.Type is { HoldsView: true, IsConstant: true } && IsConstant(value)) return value;
+            // A formula of typed constants alone has their type: `const stub_block = page`, `const in_page = page - 1`.
+            if (bare == Bare.Typed && value.Type is Ty.Plain { Type.IsVector: false } typed && Exactly(of) is null) return ConstantExpression(of, typed.Bare, $"constant `{name}`");
             type = value.Type;
         }
-        // String literals have byte-view type `[u8]`, which constants cannot hold (T015).
+        // Other views (T015).
         if (type.HoldsView) {
             return Bad("T015", of.Span, new($"Constant `{name}` cannot hold a string literal") {
                 Note = "A string literal has byte view type `[u8]`, and constants cannot hold addresses or views.",

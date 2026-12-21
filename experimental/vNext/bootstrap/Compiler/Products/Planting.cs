@@ -314,7 +314,7 @@ static partial class Planting {
 
     /// <summary>The source of a module and of all it imports.</summary>
     static List<Source> Needed(IReadOnlyList<Source> sources, Source at) {
-        var modules = sources.Select(s => (Source: s, Root: Parser.Parse(s, new Diagnostics()).Root)).SelectMany(t => t.Root.All(SyntaxKind.Module).Select(m => (t.Source, Module: m, Name: m.Declared is { } n ? m.TextOf(n) : ""))).ToList();
+        var modules = sources.Select(s => (Source: s, Root: Front.Parse(s, new Diagnostics()).Root)).SelectMany(t => t.Root.All(SyntaxKind.Module).Select(m => (t.Source, Module: m, Name: m.Declared is { } n ? m.TextOf(n) : ""))).ToList();
         var needed = new List<Source>();
         var waiting = new Queue<Source>([at]);
         while (waiting.TryDequeue(out var s)) {

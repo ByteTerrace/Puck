@@ -42,40 +42,28 @@ const n_half: [u64; 6] = [for i in 0..6 { half_word(i = i) }]
 // doubling 1 as often again gives the factor that brings any other number there by one multiplication.
 const bits_of_number: u32 = 384
 
-enum Number { one curve_b base_x base_y }
-
-// Returns word `i` of the number times 2^times, modulo n or modulo p.
-fn doubled(number: Number, times: u32 in 0..=2 * bits_of_number, modulo_n: bool, i: u32 in 0..6) -> u64 {
+// Returns word `i` of `number`, low word first, times 2^times modulo `m`.
+fn doubled(number: [u64; 6], times: u32 in 0..=2 * bits_of_number, m: [u64; 6], i: u32 in 0..6) -> u64 {
   let now = stack([u64; 6])
   let twice = stack([u64; 6])
-  for k in 0..6 {
-    match number {
-      one { now[k] = unit[k] }
-      curve_b { now[k] = curve_b[5 - k] }
-      base_x { now[k] = base_x[5 - k] }
-      base_y { now[k] = base_y[5 - k] }
-    }
-  }
+  for k in 0..6 { now[k] = number[k] }
   for _ in 0..times {
     let over = sum(a = now, b = now, out = twice)
-    if modulo_n {
-      reduce(t = twice, over = over, m = n_words, out = now)
-    } else {
-      reduce(t = twice, over = over, m = p_words, out = now)
-    }
+    reduce(t = twice, over = over, m = m, out = now)
   }
   return now[i]
 }
-fn into_field(number: Number, i: u32 in 0..6) -> u64 {
-  return doubled(number = number, times = bits_of_number, modulo_n = false, i = i)
-}
-const p_one: [u64; 6] = [for i in 0..6 { into_field(number = .one, i = i) }]
-const b_m: [u64; 6] = [for i in 0..6 { into_field(number = .curve_b, i = i) }]
-const gx_m: [u64; 6] = [for i in 0..6 { into_field(number = .base_x, i = i) }]
-const gy_m: [u64; 6] = [for i in 0..6 { into_field(number = .base_y, i = i) }]
-const p_r2: [u64; 6] = [for i in 0..6 { doubled(number = .one, times = 2 * bits_of_number, modulo_n = false, i = i) }]
-const n_one: [u64; 6] = [for i in 0..6 { doubled(number = .one, times = bits_of_number, modulo_n = true, i = i) }]
-const n_r2: [u64; 6] = [for i in 0..6 { doubled(number = .one, times = 2 * bits_of_number, modulo_n = true, i = i) }]
+// The numbers of the curve that the standard prints high word first, low word first.
+const b_low: [u64; 6] = [for i in 0..6 { curve_b[5 - i] }]
+const gx_low: [u64; 6] = [for i in 0..6 { base_x[5 - i] }]
+const gy_low: [u64; 6] = [for i in 0..6 { base_y[5 - i] }]
+const p_one: [u64; 6] = [for i in 0..6 { doubled(number = unit, times = bits_of_number, m = p_words, i = i) }]
+const b_m: [u64; 6] = [for i in 0..6 { doubled(number = b_low, times = bits_of_number, m = p_words, i = i) }]
+const gx_m: [u64; 6] = [for i in 0..6 { doubled(number = gx_low, times = bits_of_number, m = p_words, i = i) }]
+const gy_m: [u64; 6] = [for i in 0..6 { doubled(number = gy_low, times = bits_of_number, m = p_words, i = i) }]
+const p_r2: [u64; 6] = [for i in 0..6 { doubled(number = unit, times = 2 * bits_of_number, m = p_words, i = i) }]
+const n_one: [u64; 6] = [for i in 0..6 { doubled(number = unit, times = bits_of_number, m = n_words, i = i) }]
+const n_r2: [u64; 6] = [for i in 0..6 { doubled(number = unit, times = 2 * bits_of_number, m = n_words, i = i) }]
 
 fn less_two(word: u64, i: u32) -> u64 { return wrap(word - (if i == 0 then 2 else 0)) }
 const p_minus2: [u64; 6] = [for i in 0..6 { less_two(word = p_words[i], i = i) }]

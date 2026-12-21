@@ -318,7 +318,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             Trust Left(Source source, List<Diagnostic> fixes, Diagnostic? refused = null) {
                 var now = source.WithText(Diagnostics.Apply(source, fixes.Select(d => d with { Fix = [.. d.Fix.Select(e => e with { Trust = Trust.Fix })] }), false));
                 var (d, beside, unused) = (new Diagnostics(), new Diagnostics(), new Stages());
-                var tree = Parser.Parse(now, d);
+                var tree = Front.Parse(now, d);
                 if (New(d)) {
                     return Trust.Placeholder;
                 }
@@ -371,7 +371,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
 
     static Parsed Parse(Source s) {
         var d = new Diagnostics();
-        return new(Parser.Parse(s, d), d.All);
+        return new(Front.Parse(s, d), d.All);
     }
 
     /// <summary>Returns modules in topological dependency order and reports import cycles.</summary>

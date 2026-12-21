@@ -25,8 +25,8 @@
 
 ## Writing a library
 
-- `const file_a = set_of(that = (column, _) { column == 0 })` cannot hand over a behaviour (`T046`).
-- `previous_prime(n = 3) == 2` cannot compare an optional with a value (`T032`).
+- A constant cannot hand a table or a block to a function of another module.
+- `max(a * b * a, c) else { ... }` over `u128` refuses a product past 256 bits that `a * b * a else { ... }` takes (`R001`).
 - `any`, `all`, `sum`, `min` and `max` cannot take a view, so each needs a loop.
 - The `else` of `Span(low = a, high = b)` lacks the fact `b < a`.
 - Writing `w.to[w.used] = b` through a byte view loses the bound for `w.used += 1`, even for a `u32` counter.
@@ -57,7 +57,8 @@
 - A result cannot have type `Tx(N + 1)`.
 - Even bounded recursion like `parse(i = i - 1)` needs an explicit stack.
 - Views cannot grow with `items.add(x)`.
-- Constants cannot hold `"abc"` or `["a", "b"]`.
+- `Lists.first(of = keywords, ...)` cannot take a table of structs as a view (`T011`): write the loop.
+- A table of texts that a module exports says its type: `export const keywords: [Keyword] = [...]`.
 - Functions cannot take `&local` for a local struct or `&bool` for a flag.
 - Passing a local slice `tmp[0..4]` beside `&out` can fail with `E011` even for a read-only use.
 - `g(s = s[i..] else "")` needs a separate binding.

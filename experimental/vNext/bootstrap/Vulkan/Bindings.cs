@@ -201,8 +201,7 @@ public sealed class Bindings {
         Extensions(s);
         Commands(s);
         var d = new Diagnostics();
-        var tree = Parser.Parse(new Source("vulkan.puck", s.ToString()), d);
-        return d.Any ? throw new BindingFailure($"{d.All[0]}") : Formatter.Format(tree);
+        return Front.Format(new Source("vulkan.puck", s.ToString()), d) ?? throw new BindingFailure($"{d.All[0]}");
     }
 
     /// <summary>Returns the required <c>sType</c> enumerant name for <paramref name="structure"/>, or <see langword="null"/> if absent.</summary>

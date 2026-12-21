@@ -349,7 +349,7 @@ public static class SourcePrograms {
         // Emits the imported Kit module defining Hue, Mask, Duo, Case, constants, and helper functions.
         void Neighbour() {
             kit = true;
-            sb.Append("module Kit\nexport ").Append(Declared("enum", "Hue")).Append("export ").Append(Declared("flags", "Mask"));
+            sb.Append("module Kit\nexport ").Append(Declared("enum", "Hue")).Append("export ").Append(Declared(Planted ? "set" : "flags", "Mask"));
             sb.Append($"export struct Duo {{ hue: Hue n: i32 mask: Mask }}\nexport enum Case {{ none {string.Join(' ', Cases.Select(c => $"{c.Name}({c.Type})"))} }}\nexport fn same(of: Case) -> Case {{ return of }}\nexport fn again(of: Case?) -> Case? {{ return of }}\nexport const most: u32 = 3\nexport const weights: [i16; 4] = [-5, 0, 300, 32767]\n");
             sb.Append($"export const hues: [Hue; 3] = [{Any("Hue")}, {Any("Hue")}, {Any("Hue")}]\nconst primes: [u32; 5] = [2, 3, 5, 7, 11]\nfn none(v: i32) {{ let same = v }}\n");
             if (Named["Hue"].Said) sb.Append("export ").Append(Maker("Hue"));
@@ -465,29 +465,60 @@ public static class SourcePrograms {
 
     // Runs 200 programs (100 tick/raw-struct and 100 array-walking), iteratively repaired with compiler edits.
     // The interpreter also runs each one after every pass of the back end, which finds a pass that claims an unproved result (Passes).
-    public static void ProofsHold() => Console.WriteLine($"front/proofs-hold: {Check(100, 3)}");
+    public static void ProofsHold() {
+        var beliefs = Check(100, 3);
+        // The generator writes `set` where the language says `flags`, as it did after the rename: every program is refused as drawn.
+        Planted = true;
+        try {
+            Assert.True(Refused(() => Check(2, 3)), "front/proofs-hold: drawn programs that the checker refuses as drawn, and that its edits then mend, pass unnoticed");
+        } finally {
+            Planted = false;
+        }
+        Console.WriteLine($"front/proofs-hold: {beliefs}; a generator whose programs are all refused as drawn is noticed");
+    }
+
+    /// <summary>The mistake that `front/proofs-hold` plants in the generator: `set` in place of `flags`.</summary>
+    static bool Planted;
+
+    static bool Refused(Action check) {
+        try {
+            check();
+            return false;
+        } catch (LawFailure e) when (e.Message.Contains("is accepted as drawn", StringComparison.Ordinal)) {
+            return true;
+        }
+    }
 
     // Checks 2 * programs generated two-module cases for the given seed.
     public static Beliefs Check(int programs, int seed) {
         // Each case seeds RNG from (seed, index), so running 4 in parallel preserves deterministic output.
         var (tried, failed) = (new Beliefs[2 * programs], new Exception?[2 * programs]);
+        var drawn = new int[1];
+        var refusals = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
         Parallel.For(0, tried.Length, new ParallelOptions { MaxDegreeOfParallelism = 4 }, (n, loop) => {
             try {
-                tried[n] = Case(n / 2, n % 2 != 0, seed);
+                tried[n] = Case(n / 2, n % 2 != 0, seed, said => {
+                    if (said is null) Interlocked.Increment(ref drawn[0]);
+                    else refusals.AddOrUpdate(said, 1, (_, k) => k + 1);
+                });
             } catch (Exception e) {
                 failed[n] = e;
                 loop.Break();  // let earlier cases finish so the lowest-indexed failure is always reported
             }
         });
+        // The checker's edits mend ranges and types. A program whose syntax or names it refuses is written in words that the language
+        // lacks, and if every drawn program is one, the law tests nothing that it means to. This comes first: such programs fail later too.
+        Assert.True(drawn[0] > 0 || refusals.IsEmpty, $"seed {seed}: none of the {tried.Length} drawn programs is accepted as drawn: the checker refuses the syntax or a name of each, first {string.Join("; ", refusals.OrderByDescending(r => r.Value).Take(3).Select(r => $"{r.Value} times {r.Key}"))}");
         if (failed.FirstOrDefault(e => e is not null) is { } first) {
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(first);
         }
         var all = new Beliefs();
         foreach (var t in tried) all.Add(t);
+        all.Programs = (tried.Length, drawn[0]);
         return all;
     }
 
-    static unsafe Beliefs Case(int p, bool walks, int seed) {
+    static unsafe Beliefs Case(int p, bool walks, int seed, Action<string?> asDrawn) {
         var tried = new Beliefs();
         var generator = new Generator(new Random((seed * 100_003) + p), walks);
         var text = generator.Program();
@@ -500,6 +531,9 @@ public static class SourcePrograms {
             }
         }
         var c = Compiled();
+        // Edits mend ranges and types, as the generator expects. A refusal of its syntax or of a name says that it writes what the
+        // language does not have, as `set` after the language said `flags`: such a program is not accepted as drawn.
+        var changed = c.Diagnostics.FirstOrDefault(d => d.Code[0] is 'S' or 'L' or 'N') is { } unknown ? $"{unknown.Code} {unknown.Problem}" : null;
         for (var round = 0; round < 80 && !c.Succeeded; round++) {
             // Before each edit round, require the source to be shorter than four times its original length.
             Assert.True(text.Length < 4 * first, $"program {p} of seed {seed}: edits grew source from {first} to {text.Length} chars at {c.Diagnostics[0].Code} {c.Diagnostics[0].Problem}");
@@ -508,6 +542,7 @@ public static class SourcePrograms {
             text = next;
             c = Compiled();
         }
+        asDrawn(changed);
         Assert.True(c.Succeeded, $"program {p} of seed {seed} did not compile after edits:\n{string.Join("\n", c.Diagnostics)}\n{text}");
         var (product, kit) = (c.Modules["Fuzz"], c.Modules["Kit"]);
         var entry = walks ? "run" : product.Symbol!.Tick is null ? "work" : "tick";

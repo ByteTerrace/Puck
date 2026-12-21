@@ -145,7 +145,9 @@ form arrays, including `[x]` for one element.
 An untyped `const` stands for its parenthesized expression, typed at each
 use. `const third = 1.0 / 3` stays exact. The expression is a bare number
 or boolean built from literals, `bits(T)`, other untyped constants,
-`+ - * / % << >> & | ^`, `min`, `max`, `abs` and `clamp`.
+`+ - * / % << >> & | ^`, `min`, `max`, `abs` and `clamp`. A constant without a type
+whose formula names typed constants of one type, and no bare number alone, has that type:
+with `const page: u64 = 4096`, `const in_page = page - 1` is a `u64`.
 
 ### Ranges
 
@@ -664,11 +666,25 @@ is a view of a row where the elements are single values.
 
 A constant table may leave its count to its list, and other constants can take
 it from there: `const rails: [Rail] = [...]`, then `const arms = length(rails)`.
-Such a length reads like the number written out.
+Such a length reads like the number written out. A table that is not exported may
+leave out its type too, which its first element then says: `const all = [3, 5, 9]` is
+an `[i32; 3]`.
+
+A constant holds text, alone or as a member: `const greeting = "hello"`, and
+`struct Keyword { text: [u8] role: Role }` with `const keywords = [Keyword(text = "let", role = .local), ...]`.
+The texts of a table lie once in the module, each row holding where its own begins and how long it is, so that
+`keywords[i].text` is a view and nothing has an address before the program runs. A table of numbers is read as a view
+of them, as in `w == greeting`.
+
+Two views of the same element type are equal if they have as many elements and the same bytes: `keywords[i].text == w`.
+Their elements may not have gaps, floating-point numbers or views, as for whole arrays (`T011`). A loop over a table
+that leaves at the first row whose text is one that it was given starts at that row, found by its first eight bytes and
+its length, so that it costs as much for 70 rows as for one.
 
 Constants can call local simulation functions and imports whose
 [bodies travel](plan.md#1-products-and-their-keys). Each call allows
-4,194,304 steps. Tables and constants may hold vectors or structs.
+4,194,304 steps. A local function may take a constant table as a view, or a block, as in
+`const all = total(v = primes)` and `const even = count(n = 9, that = (i) { i % 2 == 0 })`. Tables and constants may hold vectors or structs.
 See [Angles](../src/std/angles.puck) for a table comprehension.
 
 `next_random(sea)` and `random_at(sea, j)` take [random draws](#random-draws).
@@ -696,7 +712,7 @@ random sea
 random land timeless
 random spray from foam
 state { die: u32 = 1 }
-tick Chance.below(e.below(draw = next_random(sea), n = 6) + 1 }
+tick { die = Chance.below(draw = next_random(sea), n = 6) + 1 }
 ```
 
 - `next_random(sea)` returns a uniform `u32`. Each run of `begin` or `tick` counts
@@ -706,19 +722,19 @@ tick Chance.below(e.below(draw = next_random(sea), n = 6) + 1 }
 - `random_at(sea, j)` returns the word at index `j`, proved in `0..=4294967295`.
   Give a draw that belongs to something its own index: `random_at(sea, i)` for
   fish `i` stays the same whether or not fish 2 drew.
-- A `timeless` source leaves out the tick and the block. It takes `draw`
+- A `timeless` source leaves out the tick and the block. It takes `random_at`
   alone, with `j` proved in any `u64`, and `random_at(land, cell)` gives the same
   word in every tick, in `begin` and in `tick`. Use it for content and for
   the nth event.
-- A module draws from each source either by `next` or by `draw` (`T042`).
+- A module draws from each source either by `next_random` or by `random_at` (`T042`).
 - Draws stand only in `begin`, `tick` and [scripts](#scripts) (`E005`), each of which counts its own. Functions take drawn
-  words as argumenChance.belowce.below` does. `migrate` draws nothing.
+  words as arguments, as `Chance.below` does. `migrate` draws nothing.
 - Rename a source with `from`, oldest name first. Its draws use the oldest
   name, so a rename keeps every word. Adding, removing or reordering one
   source’s draws changes no other source’s words.
 
-The compiler refuses two `draw`s of one source in one block that can take
-the same index, and a `draw` whose index repeats in a loop (`R019`). It
+The compiler refuses two `random_at`s of one source in one block that can take
+the same index, and a `random_at` whose index repeats in a loop (`R019`). It
 reads an index, through `let` names, as a whole constant plus whole multiples
 of `for` counters, each over its range, and ignores conditions. `random_at(sea, 4 * i)` beside
 `random_at(sea, 4 * i + 1)` is accepted. `random_at(sea, i)` beside `random_at(sea, i + 1)`
@@ -767,7 +783,7 @@ Worlds admit none.
 - Follow the [feature checks](pir.md#36-steps-not-every-processor-has)
   for `cpuid`, `xcr0` and the SHA steps, and the
   [HostTable check](abi.md#5-the-hosttable-v1) before host calls.
-  Gamepads.Gamepadds.Stick)` gives the seat layout hash as `[u8; 32]`.
+  `layout(Gamepads.Gamepad)` gives the seat layout hash as `[u8; 32]`.
 
 ### Foreign calls
 
@@ -980,7 +996,7 @@ tick { if not cars[0].ride.running { cars[0].ride(to = 3) } }
 ```
 
 Start it, stop it and ask it on the struct that is meant: `cars[i].ride.ticks_left`, or `car.ride(to = 1)` in a function with `car: &Car`. They
-go on in the order of the array. Each draws words of its own with `next`. The script is part of its struct: writing a new
+go on in the order of the array. Each draws words of its own with `next_random`. The script is part of its struct: writing a new
 value, as in `cars[i] = Car()`, stops it, and a copy goes on where the first one stood. The struct lies in arrays and populations of its own
 module, not in an optional value or an enum, and cannot be passed to another world.
 
@@ -1002,7 +1018,7 @@ tick { if flock.count == 0 { if let first = flock.add(Sheep()) { flock[first].gr
 ```
 
 - `flock[id].graze(bites = 3)` needs no `else`. Nobody has a script that runs: to start or stop the one of a member that is gone does nothing,
-  its `running` is `false` and its `left` 0. So `wait until not flock[boss].fight.running` also ends when the boss is gone.
+  its `running` is `false` and its `ticks_left` 0. So `wait until not flock[boss].fight.running` also ends when the boss is gone.
 - With the member goes its script. A script that removes its own member runs on to its next `wait` or its end, without the member
   (`E014`), and no further.
 - They go on in the order of places: those that were due when the first of them went on, and still are when their turn comes. What
@@ -1255,6 +1271,7 @@ Lanes of a vector still require proof, except inside `sum`.
   values of [enum payload types](#10-exports-enums-and-flag-sets).
   The default is `none`. Assign a value or `none` and test with `== none`,
   which also asks a call and a member of a [population](#populations).
+  A call whose result may be missing equals a value where it is there and equal: `previous_prime(n = 3) == 2`.
 - `if let x = v[i]` binds only on success and permits an `else` block.
   Stored optional values and calls returning them work likewise.
 - In a binding, assignment or return, `a else b` gives `b` where a check of
