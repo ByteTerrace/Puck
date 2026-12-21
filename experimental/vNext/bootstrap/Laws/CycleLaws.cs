@@ -25,29 +25,20 @@ static unsafe class CycleLaws {
           let named = view_from_pointer([Cycles.Name], load(ptr, t + 24), names)
           let called = view_from_pointer([Cycles.Call], load(ptr, t + 32), calls)
           let cycle = view_from_pointer(&[u32], load(ptr, t + 40), names)
-          let count = Cycles.number(text = text, names = named, calls = called, cycle = cycle) else { return -2 }
+          let words = load(u32, t + 12)
+          let slotted = load(u32, t + 64)
+          if words > 100000000 or slotted > 100000000 { return -1 }
+          let work = view_from_pointer(&[u32], load(ptr, t + 48), words)
+          let slots = view_from_pointer(&[u64], load(ptr, t + 56), slotted)
+          let count = Cycles.number(text = text, names = named, calls = called, cycle = cycle, work = work, slots = slots) else { return -2 }
           return i64(count)
         }
         """;
 
     public static void Check() => Check(1);
 
-    /// <summary>The stack of the thread that calls into Puck: the search keeps its lists there, some megabytes for 20,000 names, and a thread of the runner has one on Windows.</summary>
-    const int Stack = 256 << 20;
-
-    public static void Check(int seed) {
-        Exception? thrown = null;
-        var thread = new Thread(() => {
-            try {
-                Checked(seed);
-            } catch (Exception e) {
-                thrown = e;
-            }
-        }, Stack);
-        thread.Start();
-        thread.Join();
-        if (thrown is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(thrown).Throw();
-    }
+    /// <summary>The search takes its memory from the caller, so a thread of the runner calls it as it is, on Windows too, whose threads have 1 MB.</summary>
+    public static void Check(int seed) => Checked(seed);
 
     static void Checked(int seed) {
         static IEnumerable<string> Under(string folder) => Directory.GetFiles(Path.Combine(Paths.Root, folder), "*.puck", SearchOption.AllDirectories).Order(StringComparer.Ordinal);
@@ -65,6 +56,8 @@ static unsafe class CycleLaws {
         // Twice the same name is refused.
         var twice = new Graph(["f", "g", "f"], []);
         Assert.True(Run(native, name, twice).Count == -2, "a name that stands twice is taken");
+        // A word of work short is refused.
+        Assert.True(Run(native, name, Graph.Drawn(new Random(seed), 30, 90), short_: true).Count == -2, "work a word short is taken");
         var large = Graph.Drawn(new Random(seed), 20000, 60000);
         cycles += Agree(native, name, large, $"seed {seed}, the large graph");
         var (puck, sharp) = (Run(native, name, large, 20).Micros, Timed(() => Recursion.Cycles(large.Names, large.Next)));
@@ -119,7 +112,7 @@ static unsafe class CycleLaws {
     }
 
     /// <summary>Runs the Puck code once, or <paramref name="times"/> times to give the fewest microseconds that one run of it took.</summary>
-    static (long Count, uint[] Numbers, double Micros) Run(Native native, string name, Graph graph, int times = 1) {
+    static (long Count, uint[] Numbers, double Micros) Run(Native native, string name, Graph graph, int times = 1, bool short_ = false) {
         var text = new StringBuilder();
         var places = new Dictionary<string, (uint, uint)>(StringComparer.Ordinal);
         (uint, uint) Place(string s) {
@@ -138,7 +131,11 @@ static unsafe class CycleLaws {
             return p;
         }
         try {
-            var (t, source, named, called, numbers) = (Room(64), Room(bytes.Length), Room(names.Length * 8), Room(calls.Length * 16), Room(names.Length * 4));
+            var slots = 1;
+            while (slots < 2 * names.Length) slots *= 2;
+            var words = 9 * names.Length + 3 * calls.Length + 1 - (short_ ? 1 : 0);
+            var (t, source, named, called, numbers) = (Room(80), Room(bytes.Length), Room(names.Length * 8), Room(calls.Length * 16), Room(names.Length * 4));
+            var (work, slotted) = (Room(words * 4), Room(slots * 8));
             Marshal.Copy(bytes, 0, source, bytes.Length);
             for (var i = 0; i < names.Length; i++) {
                 Marshal.WriteInt32(named, i * 8, (int)names[i].Item1);
@@ -158,6 +155,10 @@ static unsafe class CycleLaws {
             Marshal.WriteIntPtr(t, 24, named);
             Marshal.WriteIntPtr(t, 32, called);
             Marshal.WriteIntPtr(t, 40, numbers);
+            Marshal.WriteInt32(t, 12, words);
+            Marshal.WriteIntPtr(t, 48, work);
+            Marshal.WriteIntPtr(t, 56, slotted);
+            Marshal.WriteInt32(t, 64, slots);
             var (count, micros) = (0L, double.MaxValue);
             for (var i = 0; i < times; i++) {
                 var clock = Stopwatch.StartNew();
