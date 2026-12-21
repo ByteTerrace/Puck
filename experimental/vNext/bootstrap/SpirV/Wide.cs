@@ -79,8 +79,15 @@ sealed partial class Lowering {
         }
         if (unsigned) {
             if (op == Arith.Sub) return Sub(Max(a, b), b);
-            var sum = Add(a, b);
-            return Pick(Test(Ops.ULessThan, sum, a), U(ulong.MaxValue), sum);
+            // On the 4070, selecting UINT64_MAX on carry can lose the high word even
+            // without overflow. Keep carry detection and both selections in 32 bits.
+            var x = Half(a, 0);
+            var y = Half(a, 1);
+            var low = Add(x, Half(b, 0));
+            var high = Add(y, Half(b, 1));
+            var top = Add(high, Pick(Test(Ops.ULessThan, low, x), U32(1), U32(0)));
+            var overflow = Emit(PType.Bool, Ops.LogicalOr, Test(Ops.ULessThan, high, y), Test(Ops.ULessThan, top, high));
+            return Halves(Pick(overflow, U32(uint.MaxValue), low), Pick(overflow, U32(uint.MaxValue), top));
         }
         a = Bit(a, I64);
         b = Bit(b, I64);
