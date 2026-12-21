@@ -81,11 +81,14 @@ struct Deep {
   depth: fixed64 in 0..=8192
   way: i64x3 in -across..=across
   a: i64x3 in -point..=point
-  steps: u32 in 0..=most_points + 2
+  steps: u32 in 0..=most_points + 3
 }
 
 /// Returns the separation gap and nearest points between `a` and `b`, or the negative penetration depth and witness
 /// points when they overlap. Returns `none` if their origins differ by more than 1024 m on any lane.
+///
+/// Distance and points are exact to a quarter of a millimeter. Curved solids can run out of steps, such as a rod in the
+/// middle of a cylinder, about as deep every way: then they are exact to a centimeter.
 export fn gap(a: Solid, b: Solid) -> Gap? {
   let offset: fixed64x3 in -apart_most..=apart_most = b.place.at - a.place.at else { return none }
   let simplex = stack([Vertex; 4])
@@ -142,7 +145,7 @@ export fn gap(a: Solid, b: Solid) -> Gap? {
       supports = steps,
     )
   }
-  let deep = depth(a = a, b = b, offset = offset, simplex = simplex, count = count)
+  let deep = depth(a = a, b = b, offset = offset, simplex = simplex, count = count, on = on)
   let normal = unit_of(v = deep.way)
   let at_a = a.place.at + from_raws(v = deep.a)
   let at_b = at_a - normal * deep.depth
@@ -191,9 +194,10 @@ every(
   )
   let g = gap(a = a, b = b) else { return false }
   // Separation distance (negative when overlapping) is the maximum over all unit axes. Check that `g.normal` achieves
-  // `g.apart` and neither a nearby axis nor a random axis exceeds it by more than 16 raw steps.
-  let slack = from_raw(16)
-  parted(a = a, b = b, way = g.normal) >= g.apart - slack
+  // `g.apart` and neither a nearby axis nor a random axis exceeds it by more than 16 raw steps, or by more than 1 cm
+  // where the steps may have run out.
+  let slack = if g.supports <= most_steps then from_raw(16) else 0.01
+  parted(a = a, b = b, way = g.normal) >= g.apart - slack  // Moving `b` by the depth along the normal separates them.
   let n: fixed64x3 = (from_raw(raw(g.normal.x) >> 46), from_raw(raw(g.normal.y) >> 46), from_raw(raw(g.normal.z) >> 46))
   let near = Vectors.unit(v = n + look / 16) else { return true }
   parted(a = a, b = b, way = near) <= g.apart + slack
@@ -202,6 +206,10 @@ every(
   // Witness points are separated by `g.apart` along `g.normal`.
   let between = g.on_b - g.on_a - g.normal * g.apart
   all(abs(between) <= (from_raw(8), from_raw(8), from_raw(8)))
+  // Each lies in its solid, where that reaches farthest toward the other or, when they overlap, into it.
+  holds(s = a, at = g.on_a, look = drawn, slack = slack) and holds(s = b, at = g.on_b, look = drawn, slack = slack)
+  along(p = g.on_a, way = g.normal) >= reaches(s = a, way = g.normal) - slack
+  along(p = g.on_b, way = -g.normal) >= reaches(s = b, way = -g.normal) - slack
 }
 
 example {
@@ -229,6 +237,19 @@ example {
   let rod = Solid(core = .rod(1), radius = 0.5, place = Places.Place(at = (0, 2.25, 0), turn = still))
   let grazed = gap(a = a, b = rod) else { return false }
   grazed.apart == -0.25 and grazed.normal == (0, 1, 0)
+  // A point in a cube, nearest to its top: the points lie above each other, wherever that is on the top.
+  let speck = Solid(core = .point, radius = 0, place = Places.Place(at = (0.25, 0.875, -0.5), turn = still))
+  let sunk = gap(a = a, b = speck) else { return false }
+  sunk.apart == -0.125 and sunk.on_a == (0.25, 1, -0.5) and sunk.on_b == speck.place.at
+  // A ball centered on the rim of a disc without height: along the disc's axis its radius is far enough.
+  let disc = Supports.Core.cylinder(Supports.Cylinder(radius = 0.5, half = 0))
+  let edge_on = gap(
+    a = ball,
+    b = Solid(core = disc, radius = 0, place = Places.Place(at = (0, 0, 0.5), turn = still)),
+  ) else {
+    return false
+  }
+  edge_on.apart == -1 and abs(edge_on.normal.y) == 1
   // A degenerate box segment inside a cylinder of radius 0.125 m: EPA returns at most the 0.125 m radial depth.
   let drum = built(
     kind = 3,
@@ -269,19 +290,27 @@ usual(at: fixed64x3 in -1..=1, e: u32 in 0..=3) {
 
 // Expands a GJK simplex containing the origin using EPA until the support plane of the closest face is within
 // `tolerance` of that face. Returns the minimum support-plane distance seen (an upper bound on depth), not the face distance.
+// With fewer than four vertices the origin lies on the simplex, at `on` of the first core. If the support plane of an
+// axis goes through it, the cores only touch, and that axis is the normal. Otherwise the vertex found joins the simplex.
 fn depth(
   a: Solid,
   b: Solid,
   offset: fixed64x3 in -apart_most..=apart_most,
   simplex: &[Vertex; 4],
   count: u32 in 1..=4,
+  on: i64x3 in -point..=point,
 ) -> Deep {
   let points = stack([Vertex; most_points])
   for i in 0..count { points[i] = simplex[i] }
   var held: u32 in 1..=most_points = count
-  var steps: u32 in 0..=most_points + 2 = 0
-  // A 1-vertex simplex containing the origin means the origin lies on the boundary, so the cores only touch.
-  if held == 1 { return Deep(depth = 0, way = (1, 0, 0), a = points[0].a, steps = 0) }
+  var steps: u32 in 0..=most_points + 3 = 0
+  if held == 1 {
+    let next = sample(a = a, b = b, offset = offset, toward = (1, 0, 0))
+    steps += 1
+    if beyond(n = (1, 0, 0), w = next.w) <= tolerance { return Deep(depth = 0, way = (1, 0, 0), a = on, steps = steps) }
+    points[1] = next
+    held = 2
+  }
   if held == 2 {
     let axis = points[1].w - points[0].w
     var aside = cross(p = axis, q = (1, 0, 0))
@@ -289,17 +318,17 @@ fn depth(
     let next = sample(a = a, b = b, offset = offset, toward = small(v = aside))
     steps += 1
     if beyond(n = aside, w = next.w) <= tolerance {
-      return Deep(depth = 0, way = aside, a = points[0].a, steps = steps)
+      return Deep(depth = 0, way = aside, a = on, steps = steps)
     }
     points[2] = next
     held = 3
   }
   if held == 3 {
     let n = cross(p = points[1].w - points[0].w, q = points[2].w - points[0].w)
-    if n == i64x3(0) { return Deep(depth = 0, way = (1, 0, 0), a = points[0].a, steps = steps) }
+    if n == i64x3(0) { return Deep(depth = 0, way = (1, 0, 0), a = on, steps = steps) }
     let next = sample(a = a, b = b, offset = offset, toward = small(v = n))
     steps += 1
-    if beyond(n = n, w = next.w) <= tolerance { return Deep(depth = 0, way = n, a = points[0].a, steps = steps) }
+    if beyond(n = n, w = next.w) <= tolerance { return Deep(depth = 0, way = n, a = on, steps = steps) }
     points[3] = next
     held = 4
   }
@@ -362,7 +391,7 @@ fn depth(
   return Deep(
     depth = from_raw(clamp(least, 0, 8192 << 16)),
     way = kept.n,
-    a = foot(p = points, f = kept),
+    a = foot(p = points, faces = faces, count = face_count, kept = kept, depth = least),
     steps = steps,
   )
 }
@@ -535,15 +564,36 @@ fn on_face(p: Vertex, q: Vertex, r: Vertex, mask: u32 in 0..=15) -> Near {
   return Near(at = at, a = on, size = size_fine(p = at), mask = mask)
 }
 
-// First-core witness point at the origin's projection onto face `f`, using barycentric weights.
-fn foot(p: &[Vertex; most_points], f: Face) -> i64x3 in -point..=point {
+// First-core witness point where the normal of `kept` leaves the polytope. That is in `kept` if its plane is the support
+// plane, at `depth`. It may still lie in another face of that plane, as the two triangles of a box side do, and once the
+// polytope has grown past `kept` it always does.
+fn foot(
+  p: &[Vertex; most_points],
+  faces: &[Face; most_faces],
+  count: u32 in 1..=most_faces,
+  kept: Face,
+  depth: i64 in -(1 << 31)..=1 << 31,
+) -> i64x3 in -point..=point {
+  if depth - kept.far <= tolerance {
+    if let a = through(p = p, f = kept, way = kept.n) { return a }
+  }
+  for i in 0..count {
+    if let a = through(p = p, f = faces[i], way = kept.n) { return a }
+  }
+  return p[kept.a].a
+}
+
+// First-core point where the ray from the origin along `way` leaves through face `f`, by barycentric weights, or `none`
+// if it passes beside it.
+fn through(p: &[Vertex; most_points], f: Face, way: i64x3 in -across..=across) -> i64x3 in -point..=point? {
   let pa = p[f.a]
   let pb = p[f.b]
   let pc = p[f.c]
-  let sa = triple(n = f.n, p = pb.w, q = pc.w)
-  let sb = triple(n = f.n, p = pc.w, q = pa.w)
-  let sc = triple(n = f.n, p = pa.w, q = pb.w)
-  return blend(p = pa.a, q = pb.a, r = pc.a, sp = max(sa, 0), sq = max(sb, 0), sr = max(sc, 0))
+  let sa = triple(n = way, p = pb.w, q = pc.w)
+  let sb = triple(n = way, p = pc.w, q = pa.w)
+  let sc = triple(n = way, p = pa.w, q = pb.w)
+  if sa < 0 or sb < 0 or sc < 0 or sa + sb + sc == 0 { return none }
+  return blend(p = pa.a, q = pb.a, r = pc.a, sp = sa, sq = sb, sr = sc)
 }
 
 // Barycentric blend `(sp*p + sq*q + sr*r) / (sp + sq + sr)` after truncating weights to 60 bits; returns `p` if all zero.
@@ -674,6 +724,25 @@ fn parted(a: Solid, b: Solid, way: unit64x3) -> fixed64 {
   return -reaches(s = b, way = -way) - reaches(s = a, way = way)
 }
 
+// Whether `at` lies in `s`, to `slack`, as far as the lanes' axes and `look` tell.
+fn holds(s: Solid, at: fixed64x3, look: unit64x3, slack: fixed64) -> bool {
+  return within(s = s, at = at, way = (1, 0, 0), slack = slack)
+      and within(s = s, at = at, way = (0, 1, 0), slack = slack)
+      and within(s = s, at = at, way = (0, 0, 1), slack = slack)
+      and within(s = s, at = at, way = look, slack = slack)
+}
+fn within(s: Solid, at: fixed64x3, way: unit64x3, slack: fixed64) -> bool {
+  let far = along(p = at, way = way)
+  return far <= reaches(s = s, way = way) + slack and far >= -reaches(s = s, way = -way) - slack
+}
+
+// Projection of `p` onto unit axis `way`, rounded down.
+fn along(p: fixed64x3, way: unit64x3) -> fixed64 {
+  let q: fixed64x3 in -2048..=2048 = p else { return 0 }
+  let sum = i128(raw(way.x)) * i128(raw(q.x)) + i128(raw(way.y)) * i128(raw(q.y)) + i128(raw(way.z)) * i128(raw(q.z))
+  return from_raw(i64(sum >> 62))
+}
+
 // Maximum projection of solid `s` (including its radius) along unit axis `way`.
 fn reaches(s: Solid, way: unit64x3) -> fixed64 {
   let d: fixed64x3 in -8192..=8192 = (
@@ -682,11 +751,7 @@ fn reaches(s: Solid, way: unit64x3) -> fixed64 {
     from_raw(raw(way.z) >> 34)
   )
   let p: fixed64x3 in -2048..=2048 = placed(solid = s, toward = d) + s.place.at else { return 0 }
-  let along = (i128(raw(way.x)) * i128(raw(p.x))
-      + i128(raw(way.y)) * i128(raw(p.y))
-      + i128(raw(way.z)) * i128(raw(p.z)))
-      >> 62
-  return from_raw(i64(along)) + s.radius
+  return along(p = p, way = way) + s.radius
 }
 
 // Shifts between raw steps and 16-bit-finer steps (`coarse` rounds half up).
