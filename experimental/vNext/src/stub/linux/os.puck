@@ -73,11 +73,11 @@ export enum Platform: u32 { windows = 1 linux = 2 }
 /// Returns the platform identifier (`Platform.linux`).
 export fn platform() -> Platform { return .linux }
 
-fn fd(of: u64) -> i32 { return i32(wrap(of - 1) & 0x7FFFFFFF) }
+fn fd(of: u64) -> i32 { return wrap(of - 1) & 0x7FFFFFFF }
 
 fn handle(descriptor: i32) -> u64 {
   if descriptor < 0 { return 0 }
-  return u64(descriptor) + 1
+  return descriptor + 1
 }
 
 fn write_all(descriptor: i32, bytes: [u8]) -> bool {
@@ -85,7 +85,7 @@ fn write_all(descriptor: i32, bytes: [u8]) -> bool {
   while length(rest) > 0 bound 4294967295 {
     let done = sys_write(fd = descriptor, bytes = address(rest), count = min(length(rest), 1048576))
     if done <= 0 { return false }
-    rest = rest[u64(done)..] else { return false }
+    rest = rest[done..] else { return false }
   }
   return true
 }
@@ -116,14 +116,14 @@ export fn open_over(path: ptr) -> u64 { return handle(descriptor = sys_open(path
 export fn file_size(file: u64) -> u64? {
   let end = sys_lseek(fd = fd(of = file), offset = 0, whence = 2)
   if end < 0 or sys_lseek(fd = fd(of = file), offset = 0, whence = 0) != 0 { return none }
-  return u64(end)
+  return end
 }
 
 /// Reads up to `min(length(to), 1048576)` bytes from `file`. Returns `0` at EOF or `none` on error.
 export fn read(file: u64, to: &[u8]) -> u64? {
   let got = sys_read(fd = fd(of = file), bytes = address(to), count = min(length(to), 1048576))
   if got < 0 { return none }
-  return u64(got)
+  return got
 }
 
 /// Writes all `bytes` to `file` in chunks of up to 1 MiB. Returns `false` on error (partial writes are possible).
@@ -215,8 +215,8 @@ export fn remove_files(path: ptr, owned: ptr) {
     if found == null { break }
     if load(u8, found + 18) == 4 or not owned_file(at = owned, name = found + 19) { continue }
     for k in 0..256 {
-      store(u8, name + n + 1 + u64(k), load(u8, found + 19 + u64(k)))
-      if load(u8, found + 19 + u64(k)) == '\0' { break }
+      store(u8, name + n + 1 + k, load(u8, found + 19 + k))
+      if load(u8, found + 19 + k) == '\0' { break }
     }
     let _ = remove(path = name)
   }
@@ -263,7 +263,7 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
   var rest = arguments
   for i in 1..65 {
     if length(rest) == 0 { break }
-    store(ptr, argv + u64(i) * 8, address(rest))
+    store(ptr, argv + i * 8, address(rest))
     rest = rest[min(Bytes.length(text = address(rest), limit = 4096), 4096) + 1..] else { break }
   }
   // Only the selector calls this, before starting any thread. The close-on-exec pipe reports an execv failure to the
@@ -299,7 +299,7 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
 export fn own_path(to: &[u8; 1024]) -> [u8]? {
   let n = sys_readlink(path = "/proc/self/exe", buffer = address(to), size = 1023)
   if n <= 0 or n >= 1023 { return none }
-  to[u64(n)] = '\0'
+  to[n] = '\0'
   return to[0..u64(n)]
 }
 
@@ -346,12 +346,12 @@ export fn connect_tcp(ipv4: u32, port: u32, patience: &Patience) -> u64 {
   if s < 0 { return 0 }
   let to = stack(16)
   store(u16, to, 2)
-  store(u8, to + 2, u8((port >> 8) & 255))
-  store(u8, to + 3, u8(port & 255))
-  store(u8, to + 4, u8(ipv4 >> 24))
-  store(u8, to + 5, u8((ipv4 >> 16) & 255))
-  store(u8, to + 6, u8((ipv4 >> 8) & 255))
-  store(u8, to + 7, u8(ipv4 & 255))
+  store(u8, to + 2, (port >> 8) & 255)
+  store(u8, to + 3, port & 255)
+  store(u8, to + 4, ipv4 >> 24)
+  store(u8, to + 5, (ipv4 >> 16) & 255)
+  store(u8, to + 6, (ipv4 >> 8) & 255)
+  store(u8, to + 7, ipv4 & 255)
   if sys_connect(s = s, address = to, length = 16) != 0 {
     let failed = stack(16)
     let length = stack(16)
@@ -380,7 +380,7 @@ fn ready(s: i32, events: u16, patience: &Patience) -> bool {
     if Quit(address(quitting)).asked != 0 or patience.left == 0 { return false }
     store(u16, one + 6, 0)
     let from = now_ns()
-    let got = sys_poll(fds = one, count = 1, timeout = i32(min(patience.left / 1000000 + 1, 50)))
+    let got = sys_poll(fds = one, count = 1, timeout = min(patience.left / 1000000 + 1, 50))
     patience.left = sat(patience.left - min(wrap(now_ns() - from), 100000000))
     if got > 0 { return true }
     if got < 0 and load(i32, sys_errno()) != 4 { return false }   // Retry on EINTR.
@@ -395,7 +395,7 @@ export fn send_all(s: u64, bytes: [u8], patience: &Patience) -> bool {
     // MSG_DONTWAIT | MSG_NOSIGNAL prevents stalled peers or broken pipes from blocking shutdown or raising SIGPIPE.
     let done = sys_send(s = fd(of = s), bytes = address(rest), count = min(length(rest), 1048576), flags = 0x4040)
     if done > 0 {
-      rest = rest[u64(done)..] else { return false }
+      rest = rest[done..] else { return false }
     } else if done == 0 or load(i32, sys_errno()) != 11 or not ready(s = fd(of = s), events = 4, patience = &patience) {
       return false       // Retry only on EAGAIN.
     }
@@ -407,7 +407,7 @@ export fn send_all(s: u64, bytes: [u8], patience: &Patience) -> bool {
 export fn receive(s: u64, to: &[u8], patience: &Patience) -> u64 {
   if not ready(s = fd(of = s), events = 1, patience = &patience) { return 0 }
   let got = sys_recv(s = fd(of = s), bytes = address(to), count = min(length(to), 1048576), flags = 0)
-  return if got > 0 then u64(got) else 0
+  return if got > 0 then got else 0
 }
 
 export fn close_socket(s: u64) { sys_close(fd = fd(of = s)) }
@@ -421,12 +421,12 @@ export fn now_ns() -> u64 {
 
 /// Fills `to` with OS cryptographic random bytes via getrandom. Returns `false` on failure or a short read.
 export fn random(to: &[u8]) -> bool {
-  return sys_getrandom(bytes = address(to), count = length(to), flags = 0) == i64(length(to))
+  return sys_getrandom(bytes = address(to), count = length(to), flags = 0) == length(to)
 }
 
 export fn sleep_ms(milliseconds: u32) {
   let time = stack(16)
-  store(i64, time, i64(milliseconds / 1000))
+  store(i64, time, milliseconds / 1000)
   store(i64, time + 8, i64(milliseconds % 1000) * 1000000)
   sys_nanosleep(time = time, rest = null)
 }
@@ -441,7 +441,7 @@ export fn symbol(library: ptr, name: ptr) -> ptr {
 /// Copies command-line argument `index` (0-based, NUL-terminated in `to`) and returns its slice without the NUL, or
 /// `none` if absent. Returns the full 1,024-byte slice without a NUL terminator if it does not fit.
 export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
-  if u64(index) >= load(u64, start) { return none }
+  if index >= load(u64, start) { return none }
   let text = load(ptr, start + 8 + u64(index) * 8)
   for i in 0..1024 {
     to[i] = load(u8, text + i)
@@ -493,8 +493,8 @@ export enum Waited: u32 {
 export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
   if load(u32, at) != expected { return .differed }
   let time = stack(16)
-  store(i64, time, i64(min(timeout / 1000000000, 0x7FFFFFFF)))
-  store(i64, time + 8, i64(timeout % 1000000000))
+  store(i64, time, min(timeout / 1000000000, 0x7FFFFFFF))
+  store(i64, time + 8, timeout % 1000000000)
   let limit = if timeout == 18446744073709551615 then null else time
   let r = sys_syscall(202, at, 128, expected, limit, 0, 0)
   if r == 0 { return .woken }
@@ -507,11 +507,11 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
 export fn unix_seconds() -> u64 {
   let time = stack(16)
   sys_clock_gettime(clock = 0, time = time)
-  return u64(load(i64, time) & 0x7FFFFFFFFFFFFFFF)
+  return load(i64, time) & 0x7FFFFFFFFFFFFFFF
 }
 
 /// Returns the Linux thread ID (gettid).
-export fn thread_id() -> u64 { return u64(sys_syscall(186) & 0x7FFFFFFF) }
+export fn thread_id() -> u64 { return sys_syscall(186) & 0x7FFFFFFF }
 
 /// Wakes up to `count` threads waiting at `at` via `FUTEX_WAKE_PRIVATE` (`0xFFFFFFFF` wakes all).
 export fn wake(at: ptr, count: u32) { let _ = sys_syscall(202, at, 129, min(count, 0x7FFFFFFF)) }
@@ -540,7 +540,7 @@ foreign sysv {
   fn fault_signal(signal: i32, information: ptr, context: ptr) {
     let at = load(ptr, context + 168)
     if load(u16, at) != 0xB90F or load(u8, at + 2) != 5 { return }
-    let text = at + 7 + i64(load(i32, at + 3))
+    let text = at + 7 + load(i32, at + 3)
     say_fault(text = "fault: a loop has more to do than its bound allows: ")
     say_fault(text = text)
     say_fault(text = "\n")
@@ -554,7 +554,7 @@ fn say_fault(text: ptr) { let _ = sys_write(fd = 2, bytes = text, count = Bytes.
 export fn listen_quit() {
   if exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return }
   let action = stack(152)
-  for i in 0..19 { store(u64, action + u64(i) * 8, 0) }
+  for i in 0..19 { store(u64, action + i * 8, 0) }
   store(ptr, action, address(quit_signal))
   store(i32, action + 136, 0x10000000)
   sys_sigaction(signal = 15, action = action, before = null)

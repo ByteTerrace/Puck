@@ -130,7 +130,7 @@ export fn created(result: Vk.Result, out: ptr) -> bool {
 /// Returns `true` if NUL-terminated strings `a` and `b` match within the first 256 bytes.
 export fn same(a: ptr, b: ptr) -> bool {
   for i in 0..256 {
-    let x = load(u8, a + u64(i))
+    let x = load(u8, a + i)
     if x != load(u8, b + u64(i)) { return false }
     if x == 0 { return true }
   }

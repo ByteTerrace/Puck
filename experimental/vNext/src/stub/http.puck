@@ -321,7 +321,7 @@ fn endpoint(server: [u8], to: &Endpoint) -> bool {
   let port = Texts.number(text = r.rest) else { return false }
   if port == 0 or port > 65535 { return false }
   to.ipv4 = ip
-  to.port = u32(port)
+  to.port = port
   return true
 }
 
