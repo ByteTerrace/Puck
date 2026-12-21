@@ -26,7 +26,7 @@ public abstract record Ty {
     public Ty Bare => this is Plain { Limits: not null } p ? new Plain(p.Type) : this;
     public Range Domain => this is Plain { Limits: { } b } ? new(b.Low, b.High) : Held is { } t ? Range.Of(t.Element) : default;
     public bool CanStart => this switch {
-        Record r => r.Members.All(m => m.Start is not null || m.Type.CanStart),
+        Record r => r.Members.All(m => m.Start is not null || m.Type.CanStart) && r.Failing(true) is null,
         Array a => a.Element.CanStart,
         Population => true,
         _ => HasZero,
@@ -34,7 +34,7 @@ public abstract record Ty {
     /// <summary>Gets whether all-zero bytes form a valid value of this type (for enums, checks the payload of variant 0).</summary>
     internal bool HasZero => this switch {
         Plain { Limits: not null } => !Domain.ExcludesZero,
-        Record r => r.Members.All(m => m.Type.HasZero),
+        Record r => r.Members.All(m => m.Type.HasZero) && r.Failing(false) is null,
         Array a => a.Element.HasZero,
         Population => true,
         Enum { Set: false } e => e.Values.Any(v => v.Number.IsZero && v.Of?.HasZero != false),
@@ -120,6 +120,10 @@ public abstract record Ty {
             : this(name, members.Select(m => new Member(m.Name, m.Type, Seq<string>.Empty)).ToArray(), Seq<string>.Empty, home) { }
         public override string ToString() => Of is null ? Spell(Home, Name) : $"{Spell(Home, Name)}({Of})";
         public int Find(string name) => Enumerable.Range(0, Members.Count).FirstOrDefault(i => Members[i].Name == name, -1);
+        /// <summary>Finds what the struct says that is not so where each member begins with its default, or with zero where it has none.</summary>
+        /// <param name="defaults">Whether the defaults count. Without them every member is zero.</param>
+        public Fact? Failing(bool defaults) => Facts.FirstOrDefault(f => !f.Holds(n => defaults && Members[n.Of] is var m && m.Start is { } start
+            ? Literals.Value(m.Type.Leaves.ElementAt(n.Leaf).Element, start[n.Leaf][Math.Max(n.Lane, 0)]) : 0));
     }
 
     /// <summary>An enum variant or a flag in a flag set.</summary>

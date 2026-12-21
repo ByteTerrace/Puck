@@ -756,6 +756,12 @@ public sealed partial class Checker {
                 Help = "Take the room as a parameter, such as `room: &[T]`, or keep indices.",
             }, Stand(s.Span, "0"));
         }
+        if (Unmet(element) is var (told, wrong, carrier)) {
+            return Bad("R021", first.Span, new($"The start values of `{told}` do not satisfy `{wrong.Said}`") {
+                Note = carrier is null ? "`stack` starts every member with its default, or with zero." : $"An enum starts with its first value, and `{carrier}` carries zeros then.",
+                Help = carrier is null ? $"Give the members of `{told}` defaults that do." : "Put a value first that carries nothing.",
+            }, Stand(s.Span, "0"));
+        }
         if (!element.CanStart) {
             return Bad("A003", first.Span, new($"Stack buffer element type `{element}` has nothing to start with") {
                 Note = "`stack` starts every member with its default, or with zero.",
