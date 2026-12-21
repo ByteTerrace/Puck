@@ -32,7 +32,8 @@ forms. Each form declares what it takes (`Demand`), and the laws check that the 
   - The k-word chains: `Carry`, `MultiplyWide` and `Accumulate` write their words in place in the registers they are given.
   - `Load`, `Store`, `Update` and `Address`; integer `Unary` (neg, abs, not, bswap, popcnt, lzcnt, tzcnt); a two-word add or subtract
     that wraps (`Emitter.Summing`); a two-word value narrowed to one (`Emitter.Narrowing`); a select of integers by a one-word
-    comparison (`Emitter.Choosing`); a carry-less product, a deposit or extract, and a CRC-32C step.
+    comparison (`Emitter.Choosing`); a carry-less product, a deposit or extract, and a CRC-32C step;
+    every vector form (`Emitter.Vectoring`).
 - **Hints.** A carry step's word shares its input's register. A commutative operation's result is hinted to its second input too, at the
   low end only (`Operation.Folds`): there it reads a spilled first input in its slot, where Zen 4 pays the folded load.
 - **Formulas make first the operand that needs more registers** (Sethi and Ullman's label; a tie keeps the written order), only where
