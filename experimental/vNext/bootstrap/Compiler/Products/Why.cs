@@ -366,8 +366,23 @@ internal static partial class Why {
             }, decisions: recording is not null || given is not null);
         }
 
+        /// <summary>Modules that a plan added to the save. They begin in its first tick.</summary>
+        readonly HashSet<Block> added = [];
+
+        /// <summary>Takes the state of a save. If the save is of the plan before, as after a first tick that failed, migrates it as the node does.</summary>
         public void Restore(Checkpoint saved, string root) {
             var arena = PlaySnapshot.Arena(saved, LocalPlayer.Save(root, saved.Snapshot));
+            if (saved.Plan != world.Plan.Hash) {
+                var before = Files.LoadPlan(Path.Combine(root, "objects"), world.World, saved.Plan.ToString());
+                if (before.Plan.ArenaDigest != world.Plan.ArenaDigest) {
+                    var program = world.Plan.MigrationFrom(before.Plan.ArenaDigest)!;
+                    arena = Arena.Migrate(program, arena, world.Plan, world.Layout, saved.Tick + 1);
+                    added.UnionWith(program.OfType<MigrationOp.Begin>().Select(b => world.Plan.Blocks[(int)b.Block]));
+                }
+                arena.CopyTo(Memory);
+                now = startTick = saved.Tick;
+                return;
+            }
             Arena.CheckRestore(world.Plan, world.Layout, arena);
             if (StateHash.Compute(saved.Of.World, saved.Tick, world.Plan.SimPlan, arena) != saved.State)
                 throw new IOException("The saved state does not match its checkpoint. Restore the save or use --dice.");
@@ -399,7 +414,7 @@ internal static partial class Why {
             var input = InputOf(now);
             if (input != null || world.Plan.Seats.Count > 0 || world.Plan.Asks.Count > 0) Input(input ?? TickInput.Empty(now));
             try {
-                play.Advance(now, slice is null ? null : Enter, input?.Questions.Count > 0 ? Decide : null);
+                play.Advance(now, slice is null ? null : Enter, input?.Questions.Count > 0 ? Decide : null, now == startTick + 1 ? added : null);
             } catch (Refusal r) when (r.Code == "fault") {
                 throw new TickFailed(now, r.Text);
             }

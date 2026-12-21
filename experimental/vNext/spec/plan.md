@@ -309,6 +309,11 @@ the plan. The world then stops after its last completed tick. The other worlds o
 whose plan changed tries at the next instant, migrated from its last completed tick. A world with the same plan tries once all worlds with a new plan
 have completed a tick on it. The other worlds find it again after its first completed tick. Without an edit a world tries again when the node starts anew.
 
+**The first tick on a new plan.** If it fails, the world goes back to the plan and the state that it had before the switch, and stops there. The new
+plan is refused. The next edit migrates from that state, so the `begin` of a module that the refused plan added has not been lost.
+
+**`migrate`** runs in a protected call too. A fault in it refuses the edit for all of its worlds, and every world goes on with its old plan.
+
 **What the node does meanwhile** is decided in one place, `ends_by_itself` in the [scheduler](../src/node/scheduler.puck):
 
 | Who runs the worlds | After a world has stopped |

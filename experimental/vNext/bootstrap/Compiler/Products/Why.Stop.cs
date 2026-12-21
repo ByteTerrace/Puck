@@ -27,28 +27,58 @@ internal static partial class Why {
     /// <summary>Returns the lines that tell an author which tick failed, at which source line, and with which values.</summary>
     /// <param name="root">Store of the run. It holds the save after the last completed tick and the input of the failed one.</param>
     internal static List<string> Explained(Compiled made, WorldProduct world, string root, Stopped stop) {
-        var record = InstallRecord.Of(root);
-        var identity = record.Worlds.Single(w => w.Of.Family == world.World).Of;
+        var identity = InstallRecord.Of(root).Worlds.Single(w => w.Of.Family == world.World).Of;
         Checkpoint? saved = null;
         for (var until = Environment.TickCount64 + (long)SavePatience.TotalMilliseconds; stop.Tick != 0; Thread.Sleep(20)) {
             saved = LocalPlayer.Last(root, InstallRecord.Of(root), world.World);
             if (saved?.Tick == stop.Tick) break;
-            if (Environment.TickCount64 >= until) return [.. Headline(stop, null)];
+            if (Environment.TickCount64 >= until) return Unplayed(made, stop);
         }
-        if (stop.Input.Length == 0) return [.. Headline(stop, null)];
+        if (stop.Input.Length == 0) return Unplayed(made, stop);
         var history = new History(made, world, identity, stop.Tick, null, TickInput.Decode(LocalPlayer.Save(root, Digest.Parse(stop.Input, "INP01", "input"))));
-        if (saved != null) history.Restore(saved, root);
+        if (saved != null) {
+            try {
+                history.Restore(saved, root);
+            } catch (NotSupportedException) {
+                return Unplayed(made, stop);  // The plan has an authored `migrate`, which only the node runs.
+            }
+        }
         return Explained(made, stop, history);
     }
 
     static List<string> Explained(Compiled made, Stopped stop, History history) {
-        var place = history.FailedAt(stop.Tick + 1);
-        var lines = Headline(stop, place).ToList();
-        if (place is { } at) lines.Add($"  {at.Where.ToString().TrimEnd('{', ' ')}{(at.Values == "" ? "" : $"      {at.Values}")}");
-        else if (InImage().Match(stop.Cause) is { Success: true, Groups: var g } && LineOf(made, g[2].Value, int.Parse(g[1].Value, System.Globalization.CultureInfo.InvariantCulture)) is { } line) lines.Add($"  {line}");
+        if (history.FailedAt(stop.Tick + 1) is { } at) return [Headline(stop), $"  {at.Where.ToString().TrimEnd('{', ' ')}{(at.Values == "" ? "" : $"      {at.Values}")}"];
         // An exception that the interpreter does not meet comes from the machine code, or from a proof that let the compiler leave a check out.
-        if (place is null) lines.Add("  puckc completes this tick when it interprets the code, so this is an error of puckc and not of your code. Report it with the sources and the saves.");
-        return lines;
+        return [.. Unplayed(made, stop), "  puckc completes this tick when it interprets the code, so this is an error of puckc and not of your code. Report it with the sources and the saves."];
+    }
+
+    /// <summary>Returns what is known of a failed tick without interpreting it: the cause, and the line without its values.</summary>
+    static List<string> Unplayed(Compiled made, Stopped stop) => LineOf(made, stop.Cause) is { } line ? [Headline(stop), $"  {line}"] : [Headline(stop)];
+
+    /// <summary>Returns the lines that tell an author why the <c>migrate</c> of an edit was refused.</summary>
+    internal static List<string> Refused(Compiled made, string world, string cause) =>
+        [$"World `{world}` keeps the code from before this edit, because its `migrate` did not end: {What(cause)}.", .. LineOf(made, cause) is { } line ? [$"  {line}"] : Array.Empty<string>()];
+
+    static string Headline(Stopped stop) => $"World `{stop.World}` stopped after tick {stop.Tick}. Tick {stop.Tick + 1} did not end: {What(stop.Cause)}.";
+
+    static string What(string cause) => InProgram().Match(cause) is { Success: true, Groups: var g }
+        ? g[2].Success ? $"a loop in `{g[1].Value}` needs more iterations than its `bound` allows" : $"`{g[1].Value}` draws from `{g[3].Value}` more often in one tick than a random source allows"
+        : InImage().Replace(cause, "");
+
+    /// <summary>Returns the source line at which a fault happened, or null if <paramref name="made"/> does not know the place.</summary>
+    static string? LineOf(Compiled made, string cause) {
+        static string Said(Source source, int at) => source.Position(at).Line is var line ? $"{Path.GetFileName(source.Path)}:{line}  {source.Line(line).Trim().TrimEnd('{', ' ')}" : "";
+        if (InImage().Match(cause) is { Success: true, Groups: var g }) return LineAt(made, g[2].Value, int.Parse(g[1].Value, System.Globalization.CultureInfo.InvariantCulture)) is var (code, statement) ? Said(code, statement) : null;
+        if (InProgram().Match(cause) is not { Success: true, Value: var name } || !made.Modules.TryGetValue(name.Split('.')[0], out var m) || m is not { Symbol: { } symbol, Source: { } source }) return null;
+        var pir = Lowering.Explained(symbol, m.Given);
+        var text = pir.Tables.FirstOrDefault(t => string.Concat(t.Values.Select(v => (char)(byte)v)) == $"{name.TrimEnd()}\0")?.Name;
+        static IEnumerable<Instr> All(Seq<Instr> body) => body.SelectMany(i => i.Regions.SelectMany(r => All(r.Body)).Prepend(i));
+        foreach (var f in pir.Functions) {
+            var all = All(f.Body.Body).ToList();
+            var named = all.OfType<AddressOf>().Where(a => a.Symbol == text).Select(a => a.Result.Name).ToHashSet(StringComparer.Ordinal);
+            if (all.OfType<Pir.Fault>().FirstOrDefault(x => named.Contains(x.At.Name)) is { } fault) return Said(source, fault.Mark.At);
+        }
+        return null;
     }
 
     /// <summary>The end of what the launcher says about an exception of the processor.</summary>
@@ -59,22 +89,13 @@ internal static partial class Why {
     [GeneratedRegex(@"^(\S+) (?:loop (\d+)|draws (\S+)) ")]
     private static partial Regex InProgram();
 
-    static IEnumerable<string> Headline(Stopped stop, Failure? place) {
-        var what = InProgram().Match(stop.Cause) is { Success: true, Groups: var g }
-            ? g[2].Success ? $"a loop in `{g[1].Value}` needs more iterations than its `bound` allows" : $"`{g[1].Value}` draws from `{g[3].Value}` more often in one tick than a random source allows"
-            : InImage().Replace(stop.Cause, "");
-        yield return $"World `{stop.World}` stopped after tick {stop.Tick}. Tick {stop.Tick + 1} did not end: {what}.";
-    }
-
-    /// <summary>Returns the source line whose machine code is at <paramref name="offset"/> of an image, or null if no module of <paramref name="made"/> has that image.</summary>
-    static string? LineOf(Compiled made, string image, int offset) {
+    /// <summary>Returns the statement whose machine code is at <paramref name="offset"/> of an image, or null if no module of <paramref name="made"/> has that image.</summary>
+    static (Source Source, int At)? LineAt(Compiled made, string image, int offset) {
         foreach (var m in made.Modules.Values) {
             var low = m.Image.ToString() == image;
             if (!low && m.UpperImage.ToString() != image || m.Machines is not { } machines || m.Source is not { } source) continue;
             var code = low ? machines.Low : machines.Upper;
-            if (code.Functions.FirstOrDefault(f => offset >= f.Offset && offset < f.Offset + f.Size) is not { } function) return null;
-            var line = source.Position(function.Lines.LastOrDefault(l => l.At <= offset).Statement).Line;
-            return $"{Path.GetFileName(source.Path)}:{line}  {source.Line(line).Trim()}";
+            return code.Functions.FirstOrDefault(f => offset >= f.Offset && offset < f.Offset + f.Size) is { } function ? (source, function.Lines.LastOrDefault(l => l.At <= offset).Statement) : null;
         }
         return null;
     }

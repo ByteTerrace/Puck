@@ -77,6 +77,10 @@ public static partial class LocalPlayer {
     [GeneratedRegex(@"^world (\S+) [0-9a-f]{8}: resumes after tick \d+ from checkpoint ([0-9a-f]{64})")]
     private static partial Regex Resumed();
 
+    /// <summary>An edit that the node did not take because of a fault: in <c>migrate</c>, or in the first tick, which the line about the stop explains.</summary>
+    [GeneratedRegex(@"^world (\S+) [0-9a-f]{8}: plan ([0-9a-f]{8}) refused \d+ its (`migrate`|first tick) failed: (.*)$")]
+    private static partial Regex Failed();
+
     /// <summary>Returns whether a frame report meets health thresholds (mean &lt;= 25 ms, max &lt;= 100 ms, refreshes &lt;= 1.1x frames).</summary>
     static bool Smooth(string line) =>
         Report().Match(line) is { Success: true, Groups: var g } && (long.Parse(g[1].Value), long.Parse(g[2].Value), long.Parse(g[3].Value), long.Parse(g[4].Value)) is var (count, mean, longest, refreshes)
@@ -206,6 +210,11 @@ public static partial class LocalPlayer {
             }
             if (Resumed().Match(line) is { Success: true, Groups: var from }) resumed[from[1].Value] = Digest.Parse(from[2].Value, "REL17", "checkpoint");
             runs.Hear(line);
+            if (Failed().Match(line) is { Success: true, Groups: var edit }) {
+                if (edit[3].Value == "first tick") return;
+                explaining.Add(Task.Run(() => Console.WriteLine(string.Join(Environment.NewLine, [.. runs.BuildOf(edit[1].Value, edit[2].Value) is var (made, _) ? Why.Refused(made, edit[1].Value, edit[4].Value) : [line], "Every world goes on as before. Save a change to try again."]))));
+                return;
+            }
             if (frames || !Smooth(line)) Console.WriteLine(line);
         };
         runs.Give(worlds);

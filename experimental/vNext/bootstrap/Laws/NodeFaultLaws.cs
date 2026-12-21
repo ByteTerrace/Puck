@@ -412,4 +412,85 @@ public static unsafe partial class NodeLaws {
         }
         Console.WriteLine($"node/edit-after-stop: `mill` goes on after an edit of its own code and after one of `door`, at the instants of the others");
     }
+
+    /// <summary>
+    /// Checks an edit whose <c>migrate</c> has a fault, which is refused while every world ticks on, and an edit whose first tick has one: the world goes back to the plan and the
+    /// state that it had before, stops, and goes on with the next edit. A module that the refused edit added begins only then.
+    /// </summary>
+    public static void EditThatFails() {
+        const ulong Offered = 50, Again = 90, End = 130;
+        const int Mill = 1, Active = 2, Stopped = 4;
+        const string Limit = "bound 99";
+        var session = new Session();
+        using var store = new StoreDirectory();
+        Compiled Compose(string mill, bool accept, params Source[] more) {
+            var c = session.Compile([.. FaultGroup.Select(s => s.Path == "mill.puck" ? new Source(s.Path, mill) : s), .. more], true);
+            Assert.True(c.Succeeded, $"the group is refused:\n{string.Join('\n', c.Diagnostics)}");
+            store.Put(c.Products);
+            if (accept) foreach (var w in c.Worlds) session.Accept(w);
+            return c;
+        }
+        static WorldProduct World(Compiled c, string name) => c.Worlds.Single(w => w.World == name);
+        var text = FaultGroup.Single(s => s.Path == "mill.puck").Text;
+        var bell = new Source("bell.puck", "module Bell\nstate { rung: u32 = 0 }\nbegin { rung = 7 }\n");
+        var ringing = text.Replace("  Mill(people = people)\n", "  Mill(people = people)\n  Bell()\n", StringComparison.Ordinal);
+        var first = Compose(text.Replace(Limit, "bound 1000", StringComparison.Ordinal), true);
+        // `usual_work` is above 30, so every tick with this limit fails.
+        var fails = Compose(ringing.Replace(Limit, "bound 30", StringComparison.Ordinal), false, bell);
+        var mended = Compose(ringing.Replace(Limit, "bound 1000", StringComparison.Ordinal), false, bell);
+        var migrates = Compose(text.Replace(Limit, "bound 1000", StringComparison.Ordinal).Replace("export state { flour: u32 = 0 ", "export state { flour: u32 = 0 counted: u32 = 0 ", StringComparison.Ordinal)
+            .Replace("\ntick {\n", "\nmigrate {\n  var done: u32 = 0\n  while done < old.flour bound 9 { done = wrap(done + 1) }\n  counted = done\n}\n\ntick {\n", StringComparison.Ordinal), false);
+        string[] families = ["door", "mill", "shop"];
+        var of = families.Select(f => LocalPlayer.IdentityOf(f, "1")).ToArray();
+
+        List<string> why = [];
+        (NodeHost Host, ulong[] Ticks) Played(params (ulong At, WorldProduct Plan)[] offers) {
+            new InstallRecord { Active = Digest.Of("the active stub"u8), Manifest = Release, Sequence = 1, Worlds = of.Select(x => new InstallRecord.World(x)).ToArray() }.Write(store.Path);
+            var host = new NodeHost(Product, MappedModules.Headless.Value.Node.Products, store: store, hearsFaults: true);
+            var next = 0;
+            host.Between = () => {
+                if (host.Number("worlds[0]/tick") >= End) host.Quit();
+                if (next == offers.Length || host.Number("worlds[0]/tick") < offers[next].At) return;
+                if (next == 1) {
+                    Assert.Equal((ulong)Stopped, host.Number($"worlds[{Mill}]/state"), $"state of `mill` before the second edit:\n{string.Join('\n', host.Log)}");
+                    // The save is of the plan before, and the failed tick of the refused one, which adds a module.
+                    why = Why.Explained(fails, World(fails, "mill"), store.Path, host.Log.Select(Why.Stopped.Read).Single(s => s is not null)!);
+                }
+                Assert.True(Offer(host, Mill, offers[next++].Plan.Plan.Hash, 0), "the offer was refused");
+            };
+            host.Start(Boot([.. of.Select(x => new BootWorld(x, World(first, x.Family).Plan.Hash, default))]) with { Record = true });
+            Assert.Equal(0u, host.Finish(), $"exit code of the node:\n{string.Join('\n', host.Log)}");
+            return (host, [.. InstallRecord.Of(store.Path).Worlds.OrderBy(w => w.Of.Family, StringComparer.Ordinal).Select(w => Checkpoint.Decode(store.Get(w.Newer)).Tick)]);
+        }
+        static string Line(NodeHost host, string about) => host.Log.FirstOrDefault(l => l.Contains(about, StringComparison.Ordinal)) ?? throw new LawFailure($"the log must say `{about}`:\n{string.Join('\n', host.Log)}");
+
+        var (refusing, ticks) = Played((Offered, World(migrates, "mill")));
+        using (refusing) {
+            var refused = Line(refusing, $"plan {World(migrates, "mill").Plan.Hash.ToString()[..8]} refused ");
+            Assert.True(refused.EndsWith(" its `migrate` failed: Mill.migrate loop 1 reached its iteration limit", StringComparison.Ordinal), $"a `migrate` with a fault is refused with `{refused}`");
+            var told = Why.Refused(migrates, "mill", refused[(refused.IndexOf(" failed: ", StringComparison.Ordinal) + " failed: ".Length)..]);
+            Assert.True(told is [var headline, var line] && headline.StartsWith("World `mill` keeps the code from before this edit", StringComparison.Ordinal) && line.EndsWith("  while done < old.flour bound 9 { done = wrap(done + 1) }", StringComparison.Ordinal), $"what an author is told:\n{string.Join('\n', told)}");
+            Assert.True(ticks.All(t => t == ticks[0]), $"all worlds must complete every tick after a refused edit, and are at {string.Join(", ", ticks)}");
+        }
+
+        var (host, ended) = Played((Offered, World(fails, "mill")), (Again, World(mended, "mill")));
+        using (host) {
+            var stop = Why.Stopped.Read(Line(host, ": stopped after tick "))!;
+            Assert.Equal(World(fails, "mill").Plan.Hash.ToString()[..8], stop.Plan, "the plan whose first tick failed");
+            Assert.True(why is [_, var place] && place.EndsWith("  while done < work bound 30      done = 30, work = 40", StringComparison.Ordinal), $"what an author is told:\n{string.Join('\n', why)}");
+            Line(host, $"plan {stop.Plan} refused {stop.Tick + 1} its first tick failed: Mill.tick loop 2 reached its iteration limit");
+            Line(host, $"plan {World(mended, "mill").Plan.Hash.ToString()[..8]} accepted {stop.Tick + 1}");
+            Assert.True(ended[0] == ended[2] && ended[Mill] > stop.Tick + 30 && ended[Mill] < ended[0], $"`door` and `shop` must complete every tick, and `mill` go on after tick {stop.Tick}; they are at {string.Join(", ", ended)}");
+            var group = new Group([World(mended, "mill")], []);
+            Assert.Equal((7u, (uint)ended[Mill] - 1), (SavedField(store, group, "mill", "Bell.rung"), SavedField(store, group, "mill", "Mill.flour")), "what `begin` of the added module wrote, and the ticks of `mill` that found somebody at the door");
+
+            var tape = Digest.Parse(Line(host, "world mill 6de18cba: recorded ").Split(' ')[7].TrimEnd(','), "LAW", "recording");
+            using var replay = new NodeHost(Product, MappedModules.Headless.Value.Node.Products, store: store, hearsFaults: true);
+            replay.Between = () => { if (replay.Number("worlds[0]/state") is not (1 or Active)) replay.Quit(); };
+            replay.Start(Boot(new BootWorld(of[Mill], World(first, "mill").Plan.Hash, tape) { Switches = new[] { new BootSwitch(stop.Tick + 1, World(mended, "mill").Plan.Hash) } }));
+            Assert.Equal(0u, replay.Finish(), $"exit code of the replay:\n{string.Join('\n', replay.Log)}");
+            Line(replay, $"checkpoint {InstallRecord.Of(store.Path).Worlds.Single(w => w.Of.Family == "mill").Newer} after tick {ended[Mill]}");
+        }
+        Console.WriteLine($"node/edit-that-fails: a `migrate` with a fault is refused, and a world whose first tick on a plan fails goes back to its last one");
+    }
 }

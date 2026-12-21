@@ -115,6 +115,7 @@ struct World {
   unsaved: u32     // 1 once the install record permanently rejects saves for this world.
   save_failed: u32  // 1 while the latest save failed and has already been logged.
   damaged: u32     // 1 once a fault overwrote the state and its copy, so that neither can be saved.
+  failed: u32 in 0..3      // Index of the generation whose tick failed. It is not the current one if that was its first tick.
   failure: [u8; fault_text]  // Why the world stopped.
   absent: u32      // 1 from the failed tick until the next completed one. The other worlds find no such world meanwhile.
   failure_length: u32  // Length of that text until the worker has logged it. The world ticks again only after that.
@@ -1464,7 +1465,7 @@ fn advance(host: Host, node: &State, w: &World) {
   let t = wrap(w.tick + 1)
   let g = &w.generations[w.current]
   if length(input) == 0 or not shadows(g = &g) {
-    stop_world(host = host, node = &node, w = &w, why = "its input or `prev` copies do not fit its plan")
+    fail_tick(host = host, node = &node, w = &w, t = t, why = "its input or `prev` copies do not fit its plan")
     return
   }
   // The generation that frames show. Only its presentation can be the first half of this tick's.
@@ -1482,9 +1483,7 @@ fn advance(host: Host, node: &State, w: &World) {
     fault = fault,
   )
   if length != 0 {
-    restore_states(host = host, node = &node, w = &w)
-    keep_failed(r = &w.kept, t = t)
-    stop_world(host = host, node = &node, w = &w, why = fault[0..min(length, fault_text)])
+    fail_tick(host = host, node = &node, w = &w, t = t, why = fault[0..min(length, fault_text)])
     return
   }
   if w.candidate.state != .moved {
@@ -1517,9 +1516,22 @@ fn published(host: Host, node: &State, w: &World, t: u64) {
   log_world(host = host, w = &w, text = text_of(w = &line))
 }
 
+// Ends tick t of w, which failed: w stops with the state of its last completed tick. If t was its first tick on a plan, w
+// goes back to the plan before. Its state there has not changed, and the next edit can still run the `begin` of a module
+// that this plan added.
+fn fail_tick(host: Host, node: &State, w: &World, t: u64, why: [u8]) {
+  w.failed = w.current
+  if w.candidate.state == .moved {
+    w.current = w.candidate.left
+    hash_state(w = &w, g = &w.generations[w.current], t = w.tick, out = w.hash)
+  }
+  restore_states(host = host, node = &node, w = &w)
+  keep_failed(r = &w.kept, t = t)
+  stop_world(host = host, node = &node, w = &w, why = why)
+}
+
 // Stops w after its last completed tick, whose state it has. why says what kept the next one from completing.
 fn stop_world(host: Host, node: &State, w: &World, why: [u8]) {
-  if w.candidate.state == .moved { w.candidate.state = .switched }
   let text = why[0..min(length(why), fault_text)]
   Views.clear(of = w.failure)
   let to = w.failure[0..length(text)]
@@ -1543,7 +1555,7 @@ fn report_stop(host: Host, node: &State, w: &World) {
   Texts.put(w = &line, text = ": tick ")
   Texts.put_number(w = &line, value = wrap(w.tick + 1))
   Texts.put(w = &line, text = " of plan ")
-  Texts.put_hex(w = &line, bytes = w.generations[w.current].plan[0..4])
+  Texts.put_hex(w = &line, bytes = w.generations[w.failed].plan[0..4])
   Texts.put(w = &line, text = " failed: ")
   Texts.put(w = &line, text = w.failure[0..min(w.failure_length, fault_text)])
   let input = claim(&[Live], live(w = &w, node = &node), 1)[0].input
@@ -1553,6 +1565,16 @@ fn report_stop(host: Host, node: &State, w: &World) {
     Texts.put_hex(w = &line, bytes = name)
   }
   log_world(host = host, w = &w, text = text_of(w = &line))
+  if w.candidate.state == .moved {
+    // The tick thread has gone back to the plan before. Refuse this one, now that its input is stored.
+    let reason = stack(Texts.Writer)
+    reason.to = w.candidate.reason
+    Texts.put(w = &reason, text = "its first tick failed: ")
+    Texts.put(w = &reason, text = w.failure[0..min(w.failure_length, fault_text)])
+    w.candidate.reason_length = u32(min(reason.used, 256))
+    w.candidate.at = wrap(w.tick + 1)
+    w.candidate.state = .refused
+  }
   let was = exchange(u32, address(w.failure_length), 0)
   ring_ticks(host = host, node = &node)
 }
@@ -1572,6 +1594,9 @@ fn try_again(node: &State, now: u64) {
   for i in 0..worlds_most {
     let w = &node.worlds[i]
     if w.state != .stopped or w.damaged != 0 { continue }
+    // A refused plan may have used the ring of this one, and wired it to its own state.
+    let g = &w.generations[w.current]
+    settle(w = &w, r = &w.rings[g.ring & 1], g = &g, fresh = false)
     pace_with(node = &node, w = &w, other = other, later = changed != worlds_most, now = now)
     w.state = .active
   }
@@ -1717,7 +1742,7 @@ fn switch_together(host: Host, node: &State, now: u64) {
   var bad: u32 in 0..=worlds_most = worlds_most
   for i in 0..worlds_most {
     let w = &node.worlds[i]
-    if bad == worlds_most and edited(w = &w) and not carried(w = &w) { bad = i }
+    if bad == worlds_most and edited(w = &w) and not carried(host = host, node = &node, w = &w) { bad = i }
   }
   for i in 0..worlds_most {
     let w = &node.worlds[i]
@@ -1747,7 +1772,7 @@ fn switch_on_time(host: Host, node: &State, w: &World) {
     // Only the tick thread transitions a ready candidate to missed.
     w.candidate.state = .missed
     ring_worker(host = host, node = &node)
-  } else if carried(w = &w) {
+  } else if carried(host = host, node = &node, w = &w) {
     move(w = &w)
   } else {
     refused(host = host, node = &node, w = &w)
@@ -1760,9 +1785,26 @@ fn refused(host: Host, node: &State, w: &World) {
   ring_worker(host = host, node = &node)
 }
 
+// A migration and what it works on (`host.attempt`).
+struct Move { kit: ptr before: [u8] after: &[u8] env: ptr done: bool }
+
+// Runs a migration, which can call the `migrate` of a module.
+fn run_migration(context: ptr) {
+  let moves = claim(&[Move], context, 1)
+  let m = &moves[0]
+  let k = claim(&[Kit], m.kit, 1)
+  m.done = Migrations.run(
+    program = k[0].program,
+    before = m.before,
+    after = m.after,
+    p = &k[0].plan,
+    env = &Migrations.Env(m.env),
+  )
+}
+
 // Fills the arena of w's candidate from its running one, which stays as it is. Returns false after writing a reason if the
-// state does not fit.
-fn carried(w: &World) -> bool {
+// state does not fit, or if the `migrate` of a module has a fault.
+fn carried(host: Host, node: &State, w: &World) -> bool {
   let a = &w.generations[w.current]
   let b = &w.generations[w.candidate.generation]
   let k = claim(&[Kit], kit(g = &b), 1)
@@ -1782,15 +1824,27 @@ fn carried(w: &World) -> bool {
     env.tick = wrap(w.tick + 1)
     env.world = address(w.id)
     env.reason = address(w.candidate.reason)
-    let done = Migrations.run(
-      program = k[0].program,
-      before = arena(g = &a),
-      after = arena(g = &b),
-      p = &k[0].plan,
-      env = &env,
+    let moves = stack(Move)
+    moves.kit = kit(g = &b)
+    moves.before = arena(g = &a)
+    moves.after = arena(g = &b)
+    moves.env = address(env)
+    let fault = stack([u8; fault_text])
+    let length = host.attempt(
+      plan = b.mapped,
+      target = address(run_migration),
+      context = address(moves),
+      text = address(fault),
     )
+    if length != 0 {
+      restore_states(host = host, node = &node, w = &w)
+      Texts.put(w = &line, text = "its `migrate` failed: ")
+      Texts.put(w = &line, text = fault[0..min(length, fault_text)])
+      w.candidate.reason_length = u32(min(line.used, 256))
+      return false
+    }
     w.candidate.reason_length = min(env.length, 256)
-    if not done { return false }
+    if not moves.done { return false }
   }
   if valid_state(g = &b) and shadows(g = &b) { return true }
   Texts.put(

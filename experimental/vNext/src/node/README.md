@@ -53,7 +53,7 @@ its last published scene stay in place. See [switch reports](../../spec/input.md
 | 1 made | the worker | a generation is whole and waits for the other worlds of the edit |
 | 2 ready | the worker | it may switch at `at`, or later for an edit |
 | 3 moved | the tick thread | the world's state is in it, and its first tick is to come |
-| 4 switched, 5 refused | the tick thread | the worker reports it, then sets 0 |
+| 4 switched, 5 refused | the tick thread, or the worker after a first tick that failed | the worker reports it, then sets 0 |
 | 6 missed deadline | the tick thread | the worker reports a late publication and discards the generation |
 
 On every wake reclaim across the whole table before [admitting offers](../../spec/budget.md).
