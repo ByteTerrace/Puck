@@ -78,7 +78,7 @@ fn long_copy(to: &[u8], from: [u8], n: u64) {
     store(u64x4, to, load(u64x4, from))
   } else {
     let near_last = load(u64x4, from[n - 64..n])
-    for k in 0..(n - 1) / 64 bound most {
+    for k in 0..(n - 1) / 64 {
       let x = from[k * 64..k * 64 + 64]
       let y = &to[k * 64..k * 64 + 64]
       let low = load(u64x4, x)
@@ -96,7 +96,7 @@ export fn clear(of: &[u8]) {
   let n = length(of)
   // Zero 64-byte chunks, then overlapping trailing chunks to avoid a byte tail loop.
   if n > 32 {
-    for k in 0..(n - 1) / 64 bound most {
+    for k in 0..(n - 1) / 64 {
       let block = &of[k * 64..k * 64 + 64]
       store(u64x4, block, (0, 0, 0, 0))
       store(u64x4, block[32..], (0, 0, 0, 0))
@@ -195,7 +195,7 @@ usual(which: u32 in 0..3) {
 fn long_equal(a: [u8], b: [u8]) -> bool {
   let n = length(a)
   if n <= 32 or n != length(b) { return false }
-  for k in 0..(n - 1) / 64 bound most {
+  for k in 0..(n - 1) / 64 {
     if differ(a = a[k * 64..k * 64 + 64], b = b[k * 64..k * 64 + 64]) { return false }
   }
   if n >= 64 { return not differ(a = a[n - 64..n], b = b[n - 64..n]) }
@@ -294,7 +294,7 @@ fn first_less(a: u64, b: u64) -> bool { return bswap(a) < bswap(b) }
 export fn blank(of: [u8]) -> bool {
   let n = length(of)
   if n > 32 {
-    for k in 0..(n - 1) / 64 bound most {
+    for k in 0..(n - 1) / 64 {
       let block = of[k * 64..k * 64 + 64]
       let all = load(u64x4, block) | load(u64x4, block[32..])
       if all.x | all.y | all.z | all.w != 0 { return false }

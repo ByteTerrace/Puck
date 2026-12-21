@@ -16,7 +16,7 @@ export struct Writer {
 /// Advances `r` past the next `stop` byte and returns the slice before it, or `none` without advancing.
 export fn until(r: &Cursor, stop: u8) -> [u8]? {
   let text = r.rest
-  for i in 0..length(text) bound Views.most {
+  for i in 0..length(text) {
     if text[i] == stop {
       r.rest = text[i + 1..]
       return text[0..i]
@@ -472,7 +472,7 @@ export fn put_hex(w: &Writer, bytes: [u8]) {
     w.full = true
     return
   }
-  for k in 0..length(out) / 2 bound Views.most {
+  for k in 0..length(out) / 2 {
     // Never taken: `out` holds two digits for each byte.
     let b = bytes[k] else { return }
     out[k * 2] = digits[b >> 4]

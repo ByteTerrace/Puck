@@ -61,7 +61,7 @@ export fn good(boot: &Boot) -> bool {
   if size(Boot) + boot.worlds * size(Entry) + length(all) * size(Scheduled) != boot.bytes { return false }
   let worlds = entries(boot = &boot)
   var total: u64 = 0
-  for i in 0..length(worlds) bound Views.most {
+  for i in 0..length(worlds) {
     let one = &worlds[i]
     if Views.blank(of = one.plan) or one.identity.family[0] == 0 or one.first != total { return false }
     if i > 0 and not Identities.before(a = &worlds[i - 1].identity, b = &one.identity) { return false }
@@ -69,7 +69,7 @@ export fn good(boot: &Boot) -> bool {
     if total > length(all) { return false }
     let own = switches_of(boot = &boot, entry = &one)
     var last: u64 = 0
-    for k in 0..length(own) bound Views.most {
+    for k in 0..length(own) {
       if own[k].at <= last or Views.blank(of = own[k].plan) { return false }
       last = own[k].at
     }

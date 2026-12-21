@@ -512,9 +512,9 @@ public sealed partial class Checker {
         var free = Passes(body);
         var trips = !usable || first.Range.IsEmpty || end.Range.IsEmpty ? 0 : end.Range.High - first.Range.Low + extra;
         long? bound = parts.Count > 2 ? Whole(parts[2], "a loop's bound") ?? 1 : null;
-        if (free && bound is null && trips > 1 << 20) {
-            Error("R009", parts[1].Span, new("Cannot prove that this loop stays within `1048576` turns in one tick") {
-                Note = $"The inferred maximum is `{trips}`, and a turn of this loop can pass without waiting.",
+        if (free && bound is null && trips > uint.MaxValue) {
+            Error("R009", parts[1].Span, new("This loop may take more than `4294967295` turns in one tick") {
+                Note = $"Its range allows `{trips}`, and a turn of this loop can pass without waiting.",
                 Help = "Give each path through the loop a `wait`, or add `bound N` for the turns of one tick.",
             }, StandAt(parts[1].Span.End, " bound 1024"));
         }

@@ -196,7 +196,7 @@ fn nibble(c: u8) -> u32 {
 /// `count` bytes; discard them when this returns `false` on an invalid digit.
 export fn unhex(to: ptr, from: ptr, count: u32) -> bool {
   var good = true
-  for i in 0..count bound most {
+  for i in 0..count {
     let high = nibble(c = load(u8, from + 2 * u64(i)))
     let low = nibble(c = load(u8, from + 2 * u64(i) + 1))
     good = good and high <= 15 and low <= 15

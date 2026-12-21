@@ -78,7 +78,7 @@ export fn open(v: &Layout, types: &[Type], text: [u8]) -> Refusals.Why {
   let all = types[0..count] else { return .layout_cut }
   v.types = all
   v.text = text
-  for i in 0..count bound 4294967295 {
+  for i in 0..count {
     let why = measured(v = &v, r = &r, i = i)
     if r.cut { return .layout_cut }
     if why != .none { return why }
@@ -88,7 +88,7 @@ export fn open(v: &Layout, types: &[Type], text: [u8]) -> Refusals.Why {
   if whole.bytes != v.bytes or whole.align != v.align { return .type_size }
   v.image = r.rest
   var end: u64 = 0
-  for i in 0..v.runs bound 4294967295 {
+  for i in 0..v.runs {
     let run = default_run(r = &r)
     if r.cut { return .layout_cut }
     let first = run.offset + length(run.text)
@@ -207,7 +207,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     var most: u32 = 0
     var align: u32 = 1
     for list in 0..2 {
-      for k in 0..Reader.entries(r = &r) bound 4294967295 {
+      for k in 0..Reader.entries(r = &r) {
         Reader.skip_string(r = &r)
         let number = Reader.long(r = &r)
         if number == 0 { one.zeros = true }
@@ -277,7 +277,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
   one.of = wrap(length(v.text) - length(r.rest))
   var end: u64 = 0
   var align: u32 = 1
-  for k in 0..one.count bound 4294967295 {
+  for k in 0..one.count {
     let part = field(r = &r)
     if r.cut or part.type >= i { return .type_index }
     let of = &types[part.type]
@@ -538,9 +538,9 @@ export fn number(types: [Type], text: [u8], block: &[u8], instance: [u8], tick: 
 export fn defaults(v: &Layout, block: &[u8]) -> bool {
   let r = stack(Reader.Cursor)
   Reader.open(r = &r, from = v.image)
-  for i in 0..v.runs bound 4294967295 {
+  for i in 0..v.runs {
     let run = default_run(r = &r)
-    for k in 0..run.count bound 4294967295 {
+    for k in 0..run.count {
       let to = block[run.offset + k * run.stride..] else { return false }
       Views.copy(to = to, from = run.text)
     }
@@ -610,7 +610,7 @@ fn is_name(v: &Layout, one: &Type, value: [u8]) -> bool {
   // Variant numbers in the descriptor are sign-extended to 8 bytes; mask to the field width.
   let all = if one.bytes >= 8 then greatest(u64) else (1 << u64((one.bytes & 7) * 8)) - 1
   for list in 0..2 {
-    for k in 0..Reader.entries(r = &r) bound 4294967295 {
+    for k in 0..Reader.entries(r = &r) {
       Reader.skip_string(r = &r)
       if Reader.long(r = &r) & all == number { return true }
       pass_names(r = &r)

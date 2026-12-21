@@ -1732,10 +1732,10 @@ public sealed partial class Checker {
                 }, Stand(parts[2].Span, $"{trips}"));
                 return Refused(first.Type);
             }
-        } else if (trips > 1 << 20 && !(IsLength(parts[1]) && trips <= uint.MaxValue)) {  // View lengths are bounded at creation.
-            Error("R009", parts[1].Span, new(first is Literal && end is Literal ? $"Loop range exceeds `1048576` iterations without `bound`" : "Cannot prove that this loop stays within `1048576` iterations") {
-                Note = $"The inferred maximum is `{trips}` iterations.",
-                Help = "Add `bound` with an iteration limit in `1..=4294967295` and an `else` branch to handle excess work.",
+        } else if (trips > uint.MaxValue) {
+            Error("R009", parts[1].Span, new("This loop may take more than `4294967295` iterations") {
+                Note = $"Its range allows `{trips}`.",
+                Help = "Give the end of the range a smaller type or a range of its own, or add `bound` with a limit and an `else` branch.",
             }, StandAt(parts[1].Span.End, " bound 1024"));
             return Refused(first.Type);
         } else {
