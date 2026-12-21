@@ -304,9 +304,215 @@ table @Numbers.'text1d390f0b8303d9a2 u8 [48, 88]
 
 table @Numbers.'text36a9e7f1c95b82ff u8 [32]
 
+table @Said.'text4921249f37878f63 u8 [83, 97, 105, 100, 46, 112, 117, 116, 95, 110, 117, 109, 98, 101, 114, 32, 108, 111, 111, 112, 32, 49, 0]
+
+table @Said.'texte9419aebb6e3fe7e u8 [83, 97, 105, 100, 46, 112, 117, 116, 95, 104, 101, 120, 32, 108, 111, 111, 112, 32, 49, 0]
+
 table @Sorts.'text654aa999cd24bad7 u8 [83, 111, 114, 116, 115, 46, 110, 101, 97, 114, 32, 108, 111, 111, 112, 32, 50, 0]
 
 table @Sorts.'text1a632b317d6cc714 u8 [83, 111, 114, 116, 115, 46, 115, 111, 114, 116, 95, 98, 121, 95, 107, 101, 121, 32, 108, 111, 111, 112, 32, 49, 0]
+
+table @ToldWords.'textc89951a24c6ca28c u8 [117, 56]
+
+table @ToldWords.'text29881aad8730c5ab u8 [117, 49, 54]
+
+table @ToldWords.'textd7649d428b9ff33d u8 [117, 51, 50]
+
+table @ToldWords.'text1506e6f44c1d6291 u8 [117, 54, 52]
+
+table @ToldWords.'textfcd03a0c417962ab u8 [117, 49, 50, 56]
+
+table @ToldWords.'text1b5759d94094368c u8 [117, 50, 53, 54]
+
+table @ToldWords.'text4c1dc1f491eb4e4e u8 [105, 56]
+
+table @ToldWords.'text7daa2b32ed44f20a u8 [105, 49, 54]
+
+table @ToldWords.'text579a6e6b342a11b9 u8 [105, 51, 50]
+
+table @ToldWords.'text1a91deb374228348 u8 [105, 54, 52]
+
+table @ToldWords.'text9cf5d67d71c2b3ec u8 [105, 49, 50, 56]
+
+table @ToldWords.'text6f419d0997e5718e u8 [105, 50, 53, 54]
+
+table @ToldWords.'text334114c0ca15215e u8 [102, 105, 120, 101, 100, 51, 50]
+
+table @ToldWords.'texte91c3bb2fce52402 u8 [102, 105, 120, 101, 100, 54, 52]
+
+table @ToldWords.'textb320d08efc79ab78 u8 [117, 110, 105, 116, 54, 52]
+
+table @ToldWords.'text6a937d727b77c219 u8 [102, 108, 111, 97, 116, 51, 50]
+
+table @ToldWords.'text6da88c34ba124c41 u8 [105, 110, 116]
+
+table @ToldWords.'textc3f2029bb0eab1c0 u8 [117, 105, 110, 116]
+
+table @ToldWords.'text1c31626f568a075d u8 [98, 121, 116, 101]
+
+table @ToldWords.'text76a7e234dc54e9c6 u8 [102, 108, 111, 97, 116]
+
+table @ToldWords.'text992a93455c71fedd u8 [102, 105, 120, 101, 100]
+
+table @ToldWords.'text16b59eeb3ff6109b u8 [102, 51, 50]
+
+table @ToldWords.'text9544c10ab3189295 u8 [84, 111, 108, 100, 87, 111, 114, 100, 115, 46, 97, 102, 116, 101, 114, 95, 118, 97, 108, 117, 101, 32, 108, 111, 111, 112, 32, 49, 0]
+
+table @ToldWords.'text8ac0c61cfd6f20df u8 [84, 111, 108, 100, 87, 111, 114, 100, 115, 46, 97, 102, 116, 101, 114, 95, 118, 97, 108, 117, 101, 32, 108, 111, 111, 112, 32, 50, 0]
+
+table @ToldWords.'text6201111b83a0cb5b u8 [97, 110, 100]
+
+table @ToldWords.'text7175517a370b5cd2 u8 [111, 114]
+
+table @ToldWords.'text254bb97b57f12e16 u8 [110, 111, 116]
+
+table @ToldWords.'text935f68319d4f227e u8 [105, 102]
+
+table @ToldWords.'text21af6f1260f927f5 u8 [116, 104, 101, 110]
+
+table @ToldWords.'text7dd530c4d36da47c u8 [101, 108, 115, 101]
+
+table @ToldWords.'text07a8750738828ffd u8 [119, 104, 105, 108, 101]
+
+table @ToldWords.'text7187f0675eb38279 u8 [114, 101, 116, 117, 114, 110]
+
+table @ToldWords.'text582967534d0f909d u8 [105, 110]
+
+table @ToldWords.'text5e1cf42878df58fe u8 [98, 111, 117, 110, 100]
+
+table @ToldWords.'text4945a70fa7f9c13f u8 [109, 97, 116, 99, 104]
+
+table @ToldWords.'text8a331fdde7032f33 u8 [34]
+
+table @ToldWords.'text265fda17a34611b1 u8 [39]
+
+table @ToldWords.'text1ad070bb285bc0fd u8 [92, 34]
+
+table @ToldWords.'text0f3ecb04c3bc54a9 u8 [84, 111, 108, 100, 87, 111, 114, 100, 115, 46, 112, 117, 116, 95, 97, 115, 95, 116, 101, 120, 116, 32, 108, 111, 111, 112, 32, 49, 0]
+
+table @ToldWords.'textafba2418d6aec23d u8 [226, 136, 146]
+
+table @ToldWords.'textd4f85d36757c12f0 u8 [226, 128, 147]
+
+table @ToldWords.'text8db71ed28b0f2f14 u8 [195, 151]
+
+table @ToldWords.'text45ca84540972d0c1 u8 [226, 128, 156]
+
+table @ToldWords.'text4b6b1bf3818d4e6c u8 [226, 128, 157]
+
+table @ToldWords.'textc8b360e45ecfd445 u8 [85, 110, 101, 120, 112, 101, 99, 116, 101, 100, 32, 99, 104, 97, 114, 97, 99, 116, 101, 114, 32, 96]
+
+table @ToldWords.'text8d33f520a3c4cef8 u8 [96]
+
+table @ToldWords.'text307c43af50f308d1 u8 [82, 101, 109, 111, 118, 101, 32, 116, 104, 105, 115, 32, 99, 104, 97, 114, 97, 99, 116, 101, 114, 46]
+
+table @ToldWords.'text4899504448a5a64d u8 [85, 115, 101, 32, 96]
+
+table @ToldWords.'text684888c0ebb17f37 u8 [42]
+
+table @ToldWords.'text3973e022e93220f9 u8 [45]
+
+table @ToldWords.'textc10987bd7cf853f6 u8 [33, 61]
+
+table @ToldWords.'textfcf12e1edf4c48f3 u8 [96, 32, 105, 110, 115, 116, 101, 97, 100, 46]
+
+table @ToldWords.'textfb8f29af1d93b736 u8 [110, 111, 116, 32]
+
+table @ToldWords.'text34b0d36c0e7bf919 u8 [84, 111, 108, 100, 87, 111, 114, 100, 115, 46, 108, 101, 116, 116, 101, 114, 95, 119, 105, 116, 104, 95, 116, 121, 112, 101, 32, 108, 111, 111, 112, 32, 49, 0]
+
+table @ToldWords.'text81c7c22774890a13 u8 [67, 104, 97, 114, 97, 99, 116, 101, 114, 32, 108, 105, 116, 101, 114, 97, 108, 32, 99, 97, 110, 110, 111, 116, 32, 104, 97, 118, 101, 32, 97, 32, 116, 121, 112, 101, 32, 115, 117, 102, 102, 105, 120]
+
+table @ToldWords.'text761c0d1342bf3351 u8 [67, 111, 110, 118, 101, 114, 116, 32, 105, 116, 32, 101, 120, 112, 108, 105, 99, 105, 116, 108, 121, 44, 32, 115, 117, 99, 104, 32, 97, 115, 32, 96]
+
+table @ToldWords.'text32ebb1abcc1c601c u8 [40]
+
+table @ToldWords.'text0de63a91f47a9634 u8 [41, 96, 46]
+
+table @ToldWords.'textba5ec51d07a4ac0e u8 [41]
+
+table @ToldWords.'text252f10c83610ebca u8 [102]
+
+table @ToldWords.'textaf4c96b6a42059e2 u8 [85, 110, 107, 110, 111, 119, 110, 32, 110, 117, 109, 101, 114, 105, 99, 32, 116, 121, 112, 101, 32, 115, 117, 102, 102, 105, 120, 32, 96]
+
+table @ToldWords.'text1f9ff0b636472bbb u8 [85, 115, 101, 32, 97, 32, 102, 117, 108, 108, 32, 116, 121, 112, 101, 32, 110, 97, 109, 101, 32, 115, 117, 99, 104, 32, 97, 115, 32, 96, 48, 46, 53, 102, 105, 120, 101, 100, 54, 52, 96, 44, 32, 111, 114, 32, 111, 109, 105, 116, 32, 116, 104, 101, 32, 115, 117, 102, 102, 105, 120, 32, 119, 104, 101, 110, 32, 116, 104, 101, 32, 99, 111, 110, 116, 101, 120, 116, 32, 100, 101, 116, 101, 114, 109, 105, 110, 101, 115, 32, 116, 104, 101, 32, 116, 121, 112, 101, 46]
+
+table @ToldWords.'text72672a994e24c05d u8 [68, 105, 100, 32, 121, 111, 117, 32, 109, 101, 97, 110, 32, 96]
+
+table @ToldWords.'text6b4174d7d65a9836 u8 [96, 63]
+
+table @ToldWords.'text6b07c14b9947363a u8 [85, 110, 116, 101, 114, 109, 105, 110, 97, 116, 101, 100, 32, 99, 104, 97, 114, 97, 99, 116, 101, 114, 32, 108, 105, 116, 101, 114, 97, 108]
+
+table @ToldWords.'text62a058bedbfd16ee u8 [67, 108, 111, 115, 101, 32, 116, 104, 101, 32, 99, 104, 97, 114, 97, 99, 116, 101, 114, 32, 108, 105, 116, 101, 114, 97, 108, 32, 119, 105, 116, 104, 32, 96, 39, 96, 32, 111, 110, 32, 116, 104, 101, 32, 115, 97, 109, 101, 32, 108, 105, 110, 101, 46]
+
+table @ToldWords.'text76702b32875e7d3a u8 [92, 39]
+
+table @ToldWords.'texta24615e83ce19010 u8 [73, 110, 118, 97, 108, 105, 100, 32, 109, 117, 108, 116, 105, 108, 105, 110, 101, 32, 115, 116, 114, 105, 110, 103, 32, 100, 101, 108, 105, 109, 105, 116, 101, 114, 115]
+
+table @ToldWords.'textb80de7b8e90208fd u8 [69, 110, 100, 32, 116, 104, 101, 32, 111, 112, 101, 110, 105, 110, 103, 32, 108, 105, 110, 101, 32, 119, 105, 116, 104, 32, 96, 34, 34, 34, 96, 32, 97, 110, 100, 32, 112, 108, 97, 99, 101, 32, 96, 34, 34, 34, 96, 32, 111, 110, 32, 97, 32, 99, 108, 111, 115, 105, 110, 103, 32, 108, 105, 110, 101, 46]
+
+table @ToldWords.'text82f6ace0b9206c32 u8 [85, 110, 116, 101, 114, 109, 105, 110, 97, 116, 101, 100, 32, 115, 116, 114, 105, 110, 103, 32, 108, 105, 116, 101, 114, 97, 108]
+
+table @ToldWords.'text17cd2dbc4c977e3b u8 [67, 104, 101, 99, 107, 32, 98, 111, 116, 104, 32, 96, 34, 96, 32, 100, 101, 108, 105, 109, 105, 116, 101, 114, 115, 32, 111, 110, 32, 116, 104, 105, 115, 32, 108, 105, 110, 101, 46]
+
+table @ToldWords.'textf6f47b1df8c1af3e u8 [73, 110, 118, 97, 108, 105, 100, 32, 85, 110, 105, 99, 111, 100, 101, 32, 101, 115, 99, 97, 112, 101, 32, 115, 101, 113, 117, 101, 110, 99, 101]
+
+table @ToldWords.'text74da483eceab9591 u8 [87, 114, 105, 116, 101, 32, 97, 32, 104, 101, 120, 97, 100, 101, 99, 105, 109, 97, 108, 32, 85, 110, 105, 99, 111, 100, 101, 32, 115, 99, 97, 108, 97, 114, 32, 118, 97, 108, 117, 101, 44, 32, 115, 117, 99, 104, 32, 97, 115, 32, 96, 92, 117, 123, 49, 66, 125, 96, 46]
+
+table @ToldWords.'text291b2f8cdb5bd2b6 u8 [85, 110, 107, 110, 111, 119, 110, 32, 101, 115, 99, 97, 112, 101, 32, 115, 101, 113, 117, 101, 110, 99, 101, 32, 96]
+
+table @ToldWords.'text78ab76918750dafa u8 [86, 97, 108, 105, 100, 32, 101, 115, 99, 97, 112, 101, 115, 32, 97, 114, 101, 32, 96, 92, 110, 96, 44, 32, 96, 92, 114, 96, 44, 32, 96, 92, 116, 96, 44, 32, 96, 92, 48, 96, 44, 32, 96, 92]
+
+table @ToldWords.'text7ef7dad0d5d9bd8d u8 [96, 44, 32, 96, 92, 92, 96, 44, 32, 97, 110, 100, 32, 96, 92, 117, 123, 46, 46, 46, 125, 96, 46]
+
+table @ToldWords.'texte2c61a6e117c639b u8 [85, 115, 101, 32, 97, 32, 118, 97, 108, 105, 100, 32, 101, 115, 99, 97, 112, 101, 32, 115, 101, 113, 117, 101, 110, 99, 101, 32, 111, 114, 32, 100, 111, 117, 98, 108, 101, 32, 116, 104, 101, 32, 98, 97, 99, 107, 115, 108, 97, 115, 104, 32, 40, 96, 92, 92, 96, 41, 32, 102, 111, 114, 32, 97, 32, 108, 105, 116, 101, 114, 97, 108, 32, 98, 97, 99, 107, 115, 108, 97, 115, 104, 46]
+
+table @ToldWords.'texta9253dc8529dd214 u8 [92]
+
+table @ToldWords.'textdf212baeef44bb7c u8 [67, 104, 97, 114, 97, 99, 116, 101, 114, 32, 108, 105, 116, 101, 114, 97, 108, 32, 105, 115, 32, 111, 117, 116, 115, 105, 100, 101, 32, 65, 83, 67, 73, 73]
+
+table @ToldWords.'text6127ecee8e9cac31 u8 [78, 111, 110, 45, 65, 83, 67, 73, 73, 32, 99, 104, 97, 114, 97, 99, 116, 101, 114, 115, 32, 116, 97, 107, 101, 32, 109, 117, 108, 116, 105, 112, 108, 101, 32, 85, 84, 70, 45, 56, 32, 98, 121, 116, 101, 115, 32, 97, 110, 100, 32, 99, 97, 110, 110, 111, 116, 32, 102, 105, 116, 32, 105, 110, 32, 97, 32, 99, 104, 97, 114, 97, 99, 116, 101, 114, 32, 108, 105, 116, 101, 114, 97, 108, 46]
+
+table @ToldWords.'textf3e7ca2dc5520d02 u8 [85, 115, 101, 32, 97, 32, 115, 116, 114, 105, 110, 103, 32, 108, 105, 116, 101, 114, 97, 108, 32, 97, 110, 100, 32, 99, 111, 109, 112, 97, 114, 101, 32, 98, 121, 116, 101, 115, 44, 32, 115, 117, 99, 104, 32, 97, 115, 32, 96, 86, 105, 101, 119, 115, 46, 101, 113, 117, 97, 108, 40, 97, 32, 61, 32, 98, 121, 116, 101, 115, 44, 32, 98, 32, 61, 32]
+
+table @ToldWords.'text2a2dd63054ad3038 u8 [69, 109, 112, 116, 121, 32, 99, 104, 97, 114, 97, 99, 116, 101, 114, 32, 108, 105, 116, 101, 114, 97, 108]
+
+table @ToldWords.'text5c7a905619a575ed u8 [67, 104, 97, 114, 97, 99, 116, 101, 114, 32, 108, 105, 116, 101, 114, 97, 108, 32, 99, 111, 110, 116, 97, 105, 110, 115, 32, 109, 111, 114, 101, 32, 116, 104, 97, 110, 32, 111, 110, 101, 32, 99, 104, 97, 114, 97, 99, 116, 101, 114]
+
+table @ToldWords.'text2633e87ff5ccc51e u8 [87, 114, 105, 116, 101, 32, 97, 32, 115, 105, 110, 103, 108, 101, 32, 65, 83, 67, 73, 73, 32, 99, 104, 97, 114, 97, 99, 116, 101, 114, 44, 32, 111, 114, 32, 117, 115, 101, 32, 100, 111, 117, 98, 108, 101, 32, 113, 117, 111, 116, 101, 115, 32, 102, 111, 114, 32, 97, 32, 115, 116, 114, 105, 110, 103, 46]
+
+table @ToldWords.'texte8c8cd7e662d7351 u8 [85, 110, 101, 115, 99, 97, 112, 101, 100, 32, 98, 105, 100, 105, 114, 101, 99, 116, 105, 111, 110, 97, 108, 32, 99, 111, 110, 116, 114, 111, 108, 32, 99, 104, 97, 114, 97, 99, 116, 101, 114, 32, 96, 85, 43]
+
+table @ToldWords.'text1e7c286afc1dc6d9 u8 [87, 114, 105, 116, 101, 32, 96, 92, 117, 123]
+
+table @ToldWords.'text9e20cd2f2ce96ddb u8 [125, 96, 32, 105, 110, 115, 105, 100, 101, 32, 97, 32, 115, 116, 114, 105, 110, 103, 32, 108, 105, 116, 101, 114, 97, 108, 32, 105, 110, 115, 116, 101, 97, 100, 46]
+
+table @ToldWords.'text88ebbd9da4dbbde3 u8 [69, 120, 112, 101, 99, 116, 101, 100, 32, 97, 32, 115, 112, 97, 99, 101, 32, 105, 110, 32, 116, 104, 101, 32, 105, 110, 100, 101, 110, 116, 97, 116, 105, 111, 110, 32, 111, 102, 32, 116, 104, 105, 115, 32, 109, 117, 108, 116, 105, 108, 105, 110, 101, 32, 115, 116, 114, 105, 110, 103]
+
+table @ToldWords.'textbb33dbdb2f216aee u8 [85, 115, 101, 32]
+
+table @ToldWords.'text3686755f7bfdfc04 u8 [32, 108, 101, 97, 100, 105, 110, 103, 32, 115, 112, 97, 99, 101]
+
+table @ToldWords.'text4fd8b9e0b61dcabf u8 [32, 108, 101, 97, 100, 105, 110, 103, 32, 115, 112, 97, 99, 101, 115]
+
+table @ToldWords.'text0cfe65db0ea01e7f u8 [32, 116, 111, 32, 109, 97, 116, 99, 104, 32, 116, 104, 101, 32, 99, 108, 111, 115, 105, 110, 103, 32, 96, 34, 34, 34, 96, 44, 32, 111, 114, 32, 108, 101, 97, 118, 101, 32, 98, 111, 100, 121, 32, 108, 105, 110, 101, 115, 32, 101, 109, 112, 116, 121, 46]
+
+table @ToldWords.'text7cea37d8d685b990 u8 [76, 111, 110, 101, 32, 85, 84, 70, 45, 49, 54, 32, 115, 117, 114, 114, 111, 103, 97, 116, 101, 32, 99, 97, 110, 110, 111, 116, 32, 98, 101, 32, 101, 110, 99, 111, 100, 101, 100, 32, 105, 110, 32, 85, 84, 70, 45, 56]
+
+table @ToldWords.'text3da091d8783e93bb u8 [82, 101, 109, 111, 118, 101, 32, 116, 104, 101, 32, 105, 110, 118, 97, 108, 105, 100, 32, 115, 117, 114, 114, 111, 103, 97, 116, 101, 32, 111, 114, 32, 114, 101, 112, 108, 97, 99, 101, 32, 105, 116, 32, 119, 105, 116, 104, 32, 97, 32, 118, 97, 108, 105, 100, 32, 85, 84, 70, 45, 56, 32, 99, 104, 97, 114, 97, 99, 116, 101, 114, 46]
+
+table @ToldWords.'text42b8a9f28504ef41 u8 [96, 34, 96, 32, 110, 101, 101, 100, 115, 32, 110, 111, 32, 101, 115, 99, 97, 112, 101, 32, 105, 110, 115, 105, 100, 101, 32, 96, 39, 96, 32, 100, 101, 108, 105, 109, 105, 116, 101, 114, 115]
+
+table @ToldWords.'text9adc12c7ccbdec22 u8 [96, 39, 96, 32, 110, 101, 101, 100, 115, 32, 110, 111, 32, 101, 115, 99, 97, 112, 101, 32, 105, 110, 115, 105, 100, 101, 32, 96, 34, 96, 32, 100, 101, 108, 105, 109, 105, 116, 101, 114, 115]
+
+table @ToldWords.'text20de2f72e0836043 u8 [82, 101, 109, 111, 118, 101, 32, 116, 104, 101, 32, 98, 97, 99, 107, 115, 108, 97, 115, 104, 46]
+
+table @ToldWords.'textde8ed05b8fc204d8 u8 [67, 111, 110, 116, 114, 111, 108, 32, 99, 104, 97, 114, 97, 99, 116, 101, 114, 32, 105, 110, 32, 99, 104, 97, 114, 97, 99, 116, 101, 114, 32, 108, 105, 116, 101, 114, 97, 108, 32, 109, 117, 115, 116, 32, 98, 101, 32, 101, 115, 99, 97, 112, 101, 100]
+
+table @ToldWords.'textefafb0475ba79276 u8 [125, 96, 32, 105, 110, 115, 116, 101, 97, 100, 46]
+
+table @ToldWords.'textcfa9772fdccccdb4 u8 [92, 117, 123]
+
+table @ToldWords.'textd10b36aa74a59bcf u8 [125]
 
 table @Words.'texta2c0574376496318 u8 [87, 111, 114, 100, 115, 46, 117, 116, 102, 56, 95, 99, 111, 108, 117, 109, 110, 115, 32, 108, 111, 111, 112, 32, 49, 0]
 
@@ -516,6 +722,14 @@ fn @read(%t: ptr) -> (i64) effect node {
                 store %c.7.i1, %p + 60
                 yield
               }
+              %p.2 = index %t.13, %i, 20
+              %t.30 = load u8, %p.2 + 0
+              %t.31 = load u8, %p.2 + 1
+              %t.32 = load u32, %p.2 + 4
+              %t.33 = load u32, %p.2 + 8
+              %t.34 = load u32, %p.2 + 12
+              %t.35 = load u32, %p.2 + 16
+              call @ToldWords.say(%p, %t.7, %t.8, %t.9, %t.16, %t.30, %t.31, %t.32, %t.33, %t.34, %t.35)
               %c.19 = const u64 1
               %i.2 = add %i, %c.19
               %more = lt %i.2, %t.19
@@ -591,45 +805,45 @@ fn @read(%t: ptr) -> (i64) effect node {
               %any.2 = lt %c.8, %t.63
               if %any.2 {
                 %i.6 = loop bound 200 ends carry(%i.4: u64 = %c.8) -> (u64) {
-                  %c.i3 = const u32 0
-                  %t.i3 = load ptr, %p + 16
-                  %t.2.i3 = load u64, %p + 24
-                  %t.3.i3 = load u32, %p + 52
-                  %t.4.i3 = convert u64, %t.3.i3
-                  %t.5.i3 = lt %t.4.i3, %t.2.i3
-                  %left.i3 = if %t.5.i3 -> (u32) {
-                    yield %c.i3
+                  %c.i2 = const u32 0
+                  %t.i2 = load ptr, %p + 16
+                  %t.2.i2 = load u64, %p + 24
+                  %t.3.i2 = load u32, %p + 52
+                  %t.4.i2 = convert u64, %t.3.i2
+                  %t.5.i2 = lt %t.4.i2, %t.2.i2
+                  %left.i2 = if %t.5.i2 -> (u32) {
+                    yield %c.i2
                   } else {
-                    %c.4.i3 = const bool true
-                    store %c.4.i3, %p + 61
-                    %c.5.i3 = const u32 3
-                    yield %c.5.i3
+                    %c.4.i2 = const bool true
+                    store %c.4.i2, %p + 61
+                    %c.5.i2 = const u32 3
+                    yield %c.5.i2
                   }
-                  %here.i3 = eq %left.i3, %c.i3
-                  if %here.i3 {
-                    %t.6.i3 = convert u64, %t.3.i3
-                    %p.i3 = index %t.i3, %t.6.i3, 40
-                    %t.7.i3 = load u32, %p + 48
-                    store %t.7.i3, %p.i3 + 0
-                    store %c.i3, %p.i3 + 4
-                    %t.8.i3 = load u32, %p + 48
-                    store %t.8.i3, %p.i3 + 8
-                    store %c.i3, %p.i3 + 12
-                    %t.9.i3 = load u32, %p + 48
-                    store %t.9.i3, %p.i3 + 16
-                    store %c.i3, %p.i3 + 20
-                    %t.10.i3 = load u32, %p + 48
-                    store %t.10.i3, %p.i3 + 24
-                    store %c.i3, %p.i3 + 28
-                    %t.11.i3 = load u32, %p + 56
-                    store %t.11.i3, %p.i3 + 32
-                    store %c.i3, %p.i3 + 36
-                    %t.12.i3 = load u32, %p + 52
-                    %c.6.i3 = const u32 1
-                    %t.13.i3 = add.wrap %t.12.i3, %c.6.i3
-                    store %t.13.i3, %p + 52
-                    %c.7.i3 = const u8 0
-                    store %c.7.i3, %p + 60
+                  %here.i2 = eq %left.i2, %c.i2
+                  if %here.i2 {
+                    %t.6.i2 = convert u64, %t.3.i2
+                    %p.i2 = index %t.i2, %t.6.i2, 40
+                    %t.7.i2 = load u32, %p + 48
+                    store %t.7.i2, %p.i2 + 0
+                    store %c.i2, %p.i2 + 4
+                    %t.8.i2 = load u32, %p + 48
+                    store %t.8.i2, %p.i2 + 8
+                    store %c.i2, %p.i2 + 12
+                    %t.9.i2 = load u32, %p + 48
+                    store %t.9.i2, %p.i2 + 16
+                    store %c.i2, %p.i2 + 20
+                    %t.10.i2 = load u32, %p + 48
+                    store %t.10.i2, %p.i2 + 24
+                    store %c.i2, %p.i2 + 28
+                    %t.11.i2 = load u32, %p + 56
+                    store %t.11.i2, %p.i2 + 32
+                    store %c.i2, %p.i2 + 36
+                    %t.12.i2 = load u32, %p + 52
+                    %c.6.i2 = const u32 1
+                    %t.13.i2 = add.wrap %t.12.i2, %c.6.i2
+                    store %t.13.i2, %p + 52
+                    %c.7.i2 = const u8 0
+                    store %c.7.i2, %p + 60
                     yield
                   }
                   %c.27 = const u64 1
@@ -32447,6 +32661,454 @@ fn @Numbers.gather(%source'0: ptr 1 by %source'1, %source'1: u64, %tokens'0: ptr
   return %result.211, %result.212, %result.213, %result.214, %result.215
 }
 
+fn @Said.turn(%b: ptr 64, %part: u8) -> () effect sim {
+  %c = const u32 0
+  %t = load u32, %b + 52
+  %t.2 = eq %t, %c
+  %left = if %t.2 -> (u32) {
+    %c.2 = const u32 3
+    yield %c.2
+  } else {
+    yield %c
+  }
+  %here = eq %left, %c
+  if %here {
+    %t.3 = load ptr, %b + 16
+    %t.4 = load u64, %b + 24
+    %c.5 = const u32 1
+    %t.5 = sub %t, %c.5
+    %t.6 = convert u64, %t.5
+    %t.7 = lt %t.6, %t.4
+    %left.2 = if %t.7 -> (u32) {
+      yield %left
+    } else {
+      %c.6 = const u32 3
+      yield %c.6
+    }
+    %here.2 = eq %left.2, %c
+    if %here.2 {
+      %t.8 = convert u64, %t.5
+      %p = index %t.3, %t.8, 40
+      %c.7 = const u8 1
+      %t.9 = eq %part, %c.7
+      if %t.9 {
+        %t.10 = load u32, %b + 48
+        store %t.10, %p + 8
+        yield
+      } else {
+        %c.8 = const u8 2
+        %t.11 = eq %part, %c.8
+        if %t.11 {
+          %t.12 = load u32, %b + 48
+          store %t.12, %p + 16
+          yield
+        } else {
+          %c.9 = const u8 3
+          %t.13 = eq %part, %c.9
+          if %t.13 {
+            %t.14 = load u32, %b + 48
+            store %t.14, %p + 24
+            yield
+          } else {
+            %c.10 = const u8 0
+            %t.15 = eq %part, %c.10
+            if %t.15 {
+              %t.16 = load u32, %b + 48
+              store %t.16, %p + 0
+              yield
+            }
+            yield
+          }
+          yield
+        }
+        yield
+      }
+      store %part, %b + 60
+      yield
+    }
+    yield
+  }
+  return
+}
+
+fn @Said.edit(%b: ptr 64, %start: u32, %end: u32, %trust: u8) -> () effect sim {
+  %c = const u32 0
+  %t = load u32, %b + 52
+  %t.2 = eq %t, %c
+  %left = if %t.2 -> (u32) {
+    %c.2 = const u32 3
+    yield %c.2
+  } else {
+    yield %c
+  }
+  %here = eq %left, %c
+  if %here {
+    %t.3 = load ptr, %b + 16
+    %t.4 = load u64, %b + 24
+    %t.5 = load ptr, %b + 32
+    %t.6 = load u64, %b + 40
+    %t.7 = load u32, %b + 56
+    %t.8 = convert u64, %t.7
+    %t.9 = lt %t.8, %t.6
+    %left.2 = if %t.9 -> (u32) {
+      yield %left
+    } else {
+      %c.5 = const bool true
+      store %c.5, %b + 61
+      %c.6 = const u32 3
+      yield %c.6
+    }
+    %here.2 = eq %left.2, %c
+    if %here.2 {
+      %t.10 = convert u64, %t.7
+      %p = index %t.5, %t.10, 20
+      store %start, %p + 0
+      store %end, %p + 4
+      %t.11 = load u32, %b + 48
+      store %t.11, %p + 8
+      store %c, %p + 12
+      store %trust, %p + 16
+      %t.12 = load u32, %b + 56
+      %c.7 = const u32 1
+      %t.13 = add.wrap %t.12, %c.7
+      store %t.13, %b + 56
+      %t.14 = load u32, %b + 52
+      %t.15 = convert i64, %t.14
+      %c.8 = const i64 1
+      %t.16 = sub %t.15, %c.8
+      %c.9 = const i64 0
+      %t.17 = le %c.9, %t.16
+      %left.3 = if %t.17 -> (u32) {
+        yield %left.2
+      } else {
+        %c.10 = const u32 3
+        yield %c.10
+      }
+      %here.3 = eq %left.3, %c
+      if %here.3 {
+        %t.18 = prove %t.16, 0, 4294967294
+        %t.19 = wrap u64, %t.18
+        %t.20 = lt %t.19, %t.4
+        %left.4 = if %t.20 -> (u32) {
+          yield %left.3
+        } else {
+          %c.11 = const u32 3
+          yield %c.11
+        }
+        %here.4 = eq %left.4, %c
+        if %here.4 {
+          %t.21 = prove %t.16, 0, 4294967294
+          %t.22 = wrap u64, %t.21
+          %p.2 = index %t.3, %t.22, 40
+          %t.23 = load u32, %p.2 + 36
+          %t.24 = add.wrap %t.23, %c.7
+          store %t.24, %p.2 + 36
+          %c.12 = const u8 4
+          store %c.12, %b + 60
+          yield
+        }
+        yield
+      }
+      yield
+    }
+    yield
+  }
+  return
+}
+
+fn @Said.put(%b: ptr 64, %text'0: ptr 1 by %text'1, %text'1: u64) -> () effect sim {
+  %c = const u32 0
+  %t = load ptr, %b + 0
+  %t.2 = load u64, %b + 8
+  %c.3 = const u64 0
+  %text'1.2 = prove %text'1, 0, 4294967295
+  %t.3 = wrap u32, %text'1.2
+  %t.4 = load u32, %b + 48
+  %t.5 = convert u64, %t.4
+  %t.6 = convert u64, %t.3
+  %t.7 = add %t.5, %t.6
+  %t.8 = gt %t.7, %t.2
+  %t.11 = if %t.8 -> (bool) {
+    %c.5 = const bool true
+    yield %c.5
+  } else {
+    %t.9 = load u32, %b + 52
+    %t.10 = eq %t.9, %c
+    yield %t.10
+  }
+  %left = if guessed %t.11 -> (u32) {
+    %c.6 = const bool true
+    store %c.6, %b + 61
+    %c.7 = const u32 3
+    yield %c.7
+  } else {
+    yield %c
+  }
+  %here = eq %left, %c
+  if %here {
+    %any = lt %c.3, %text'1
+    if %any {
+      %i.3 = loop bound 4294967295 ends carry(%i: u64 = %c.3) -> (u64) {
+        %t.12 = load u32, %b + 48
+        %t.13 = convert u64, %t.12
+        %t.14 = add %t.13, %i
+        %t.15 = lt %t.14, %t.2
+        if guessed %t.15 {
+          %p = index %t, %t.14, 1
+          %p.2 = index %text'0, %i, 1
+          %t.16 = load u8, %p.2 + 0
+          store %t.16, %p + 0
+          yield
+        }
+        %c.8 = const u64 1
+        %i.2 = add %i, %c.8
+        %more = lt %i.2, %text'1
+        next %i.2 while %more
+      }
+      yield
+    }
+    %t.17 = load u32, %b + 48
+    %t.18 = add.wrap %t.17, %t.3
+    store %t.18, %b + 48
+    %t.19 = load u8, %b + 60
+    %c.9 = const u8 4
+    %t.20 = eq %t.19, %c.9
+    %left.6 = if %t.20 -> (u32) {
+      %t.21 = load ptr, %b + 32
+      %t.22 = load u64, %b + 40
+      %t.23 = load u32, %b + 56
+      %t.24 = eq %t.23, %c
+      %left.2 = if %t.24 -> (u32) {
+        %c.10 = const u32 3
+        yield %c.10
+      } else {
+        yield %left
+      }
+      %here.2 = eq %left.2, %c
+      %left.5 = if %here.2 -> (u32) {
+        %c.11 = const u32 1
+        %t.25 = sub %t.23, %c.11
+        %t.26 = convert u64, %t.25
+        %t.27 = lt %t.26, %t.22
+        %left.3 = if %t.27 -> (u32) {
+          yield %left.2
+        } else {
+          %c.12 = const u32 3
+          yield %c.12
+        }
+        %here.3 = eq %left.3, %c
+        %left.4 = if %here.3 -> (u32) {
+          %t.28 = convert u64, %t.25
+          %p.3 = index %t.21, %t.28, 20
+          %t.29 = load u32, %p.3 + 12
+          %t.30 = add.wrap %t.29, %t.3
+          store %t.30, %p.3 + 12
+          %c.13 = const u32 3
+          yield %c.13
+        } else {
+          yield %left.3
+        }
+        yield %left.4
+      } else {
+        yield %left.2
+      }
+      yield %left.5
+    } else {
+      yield %left
+    }
+    %here.4 = eq %left.6, %c
+    if %here.4 {
+      %t.31 = load ptr, %b + 16
+      %t.32 = load u64, %b + 24
+      %t.33 = load u32, %b + 52
+      %t.34 = convert i64, %t.33
+      %c.14 = const i64 1
+      %t.35 = sub %t.34, %c.14
+      %c.15 = const i64 0
+      %t.36 = le %c.15, %t.35
+      %left.7 = if %t.36 -> (u32) {
+        yield %left.6
+      } else {
+        %c.16 = const u32 3
+        yield %c.16
+      }
+      %here.5 = eq %left.7, %c
+      if %here.5 {
+        %t.37 = prove %t.35, 0, 4294967294
+        %t.38 = wrap u64, %t.37
+        %t.39 = lt %t.38, %t.32
+        %left.8 = if %t.39 -> (u32) {
+          yield %left.7
+        } else {
+          %c.17 = const u32 3
+          yield %c.17
+        }
+        %here.6 = eq %left.8, %c
+        if %here.6 {
+          %t.40 = prove %t.35, 0, 4294967294
+          %t.41 = wrap u64, %t.40
+          %p.4 = index %t.31, %t.41, 40
+          %t.42 = load u8, %b + 60
+          %c.18 = const u8 0
+          %t.43 = eq %t.42, %c.18
+          if %t.43 {
+            %t.44 = load u32, %p.4 + 4
+            %t.45 = add.wrap %t.44, %t.3
+            store %t.45, %p.4 + 4
+            yield
+          } else {
+            %t.46 = load u8, %b + 60
+            %c.19 = const u8 1
+            %t.47 = eq %t.46, %c.19
+            if %t.47 {
+              %t.48 = load u32, %p.4 + 12
+              %t.49 = add.wrap %t.48, %t.3
+              store %t.49, %p.4 + 12
+              yield
+            } else {
+              %t.50 = load u8, %b + 60
+              %c.20 = const u8 2
+              %t.51 = eq %t.50, %c.20
+              if %t.51 {
+                %t.52 = load u32, %p.4 + 20
+                %t.53 = add.wrap %t.52, %t.3
+                store %t.53, %p.4 + 20
+                yield
+              } else {
+                %t.54 = load u32, %p.4 + 28
+                %t.55 = add.wrap %t.54, %t.3
+                store %t.55, %p.4 + 28
+                yield
+              }
+              yield
+            }
+            yield
+          }
+          yield
+        }
+        yield
+      }
+      yield
+    }
+    yield
+  }
+  return
+}
+
+fn @Said.put_number(%b: ptr 64, %n: u64) -> () effect sim {
+  %c = const u32 0
+  %p = stack 20
+  %c.3 = const u64 0
+  %c.4 = const u32 20
+  %left.6, %at.3, %turns.3 = loop bound 21 ends carry(%left.2: u64 = %n, %at: u32 = %c.4, %turns: u32 = %c) -> (u64, u32, u32) {
+    %t.2 = eq %turns, %c.4
+    if %t.2 {
+      %p.2 = address @Said.'text4921249f37878f63
+      fault %p.2
+      yield
+    }
+    %c.5 = const u32 1
+    %t.3 = add.wrap %turns, %c.5
+    %t.4 = sub %at, %c.5
+    %t.5 = convert u64, %t.4
+    %p.3 = index %p, %t.5, 1
+    %c.6 = const u8 48
+    %c.7 = const u64 10
+    %t.6 = rem %left.2, %c.7
+    %t.7 = prove %t.6, 0, 9
+    %t.8 = wrap u8, %t.7
+    %t.9 = add %c.6, %t.8
+    store %t.9, %p.3 + 0
+    %t.10 = div %left.2, %c.7
+    %t.11 = eq %t.10, %c.3
+    %left.3 = if %t.11 -> (u32) {
+      %c.8 = const u32 2
+      yield %c.8
+    } else {
+      yield %c
+    }
+    %c.9 = const u32 2
+    %stays = lt %left.3, %c.9
+    %c.10 = const bool false
+    %more, %left.4, %at.2, %turns.2 = if %stays -> (bool, u64, u32, u32) {
+      %t.12 = gt %t.4, %c
+      yield %t.12, %t.10, %t.4, %t.3
+    } else {
+      yield %c.10, %t.10, %t.4, %t.3
+    }
+    next %left.4, %at.2, %turns.2 while %more
+  }
+  %t.13 = convert u64, %at.3
+  %p.4 = index %p, %t.13, 1
+  %c.11 = const u64 20
+  %t.14 = convert u64, %at.3
+  %t.15 = sub %c.11, %t.14
+  call @Said.put(%b, %p.4, %t.15)
+  return
+}
+
+fn @Said.put_hex(%b: ptr 64, %n: u64, %least: u32) -> () effect sim {
+  %c = const u32 0
+  %p = stack 16
+  %c.3 = const u64 0
+  %c.4 = const u32 16
+  %left.6, %at.3, %turns.3 = loop bound 17 ends carry(%left.2: u64 = %n, %at: u32 = %c.4, %turns: u32 = %c) -> (u64, u32, u32) {
+    %t.2 = eq %turns, %c.4
+    if %t.2 {
+      %p.2 = address @Said.'texte9419aebb6e3fe7e
+      fault %p.2
+      yield
+    }
+    %c.5 = const u32 1
+    %t.3 = add.wrap %turns, %c.5
+    %t.4 = sub %at, %c.5
+    %c.6 = const u64 15
+    %t.5 = and %left.2, %c.6
+    %t.6 = prove %t.5, 0, 15
+    %t.7 = wrap u8, %t.6
+    %t.8 = convert u64, %t.4
+    %p.3 = index %p, %t.8, 1
+    %c.8 = const u8 10
+    %t.9 = lt %t.7, %c.8
+    %c.9 = const u8 48
+    %t.10 = add.wrap %c.9, %t.7
+    %c.10 = const u8 65
+    %t.11 = sub.wrap %t.7, %c.8
+    %t.12 = add.wrap %c.10, %t.11
+    %t.13 = select %t.9, %t.10, %t.12
+    store %t.13, %p.3 + 0
+    %c.11 = const u64 4
+    %t.14 = shr %left.2, %c.11
+    %t.15 = eq %t.14, %c.3
+    %t.16 = sub.wrap %c.4, %t.4
+    %t.17 = ge %t.16, %least
+    %t.18 = and %t.15, %t.17
+    %left.3 = if guessed %t.18 -> (u32) {
+      %c.12 = const u32 2
+      yield %c.12
+    } else {
+      yield %c
+    }
+    %c.13 = const u32 2
+    %stays = lt %left.3, %c.13
+    %c.14 = const bool false
+    %more, %left.4, %at.2, %turns.2 = if %stays -> (bool, u64, u32, u32) {
+      %t.19 = gt %t.4, %c
+      yield %t.19, %t.14, %t.4, %t.3
+    } else {
+      yield %c.14, %t.14, %t.4, %t.3
+    }
+    next %left.4, %at.2, %turns.2 while %more
+  }
+  %t.20 = convert u64, %at.3
+  %p.4 = index %p, %t.20, 1
+  %c.15 = const u64 16
+  %t.21 = convert u64, %at.3
+  %t.22 = sub %c.15, %t.21
+  call @Said.put(%b, %p.4, %t.22)
+  return
+}
+
 fn @Sorts.rank(%keys'0: ptr 8 by %keys'1, %keys'1: u64, %ids'0: ptr 4 by %ids'1, %ids'1: u64, %to'0: ptr 8 by %to'1, %to'1: u64, %to_ids'0: ptr 4 by %to_ids'1, %to_ids'1: u64) -> (bool) effect sim {
   %c = const u32 0
   %c.2 = const bool false
@@ -33289,6 +33951,3074 @@ fn @Sorts.sort_by_key(%keys'0: ptr 8 by %keys'1, %keys'1: u64, %ids'0: ptr 4 by 
     yield %result
   }
   return %result.20
+}
+
+fn @ToldWords.begins(%source'0: ptr 1 by %source'1, %source'1: u64, %at: u32, %with'0: ptr 1 by %with'1, %with'1: u64) -> (bool) effect sim {
+  %c = const u32 0
+  %c.2 = const bool false
+  %with'1.2 = prove %with'1, 0, 4294967295
+  %t = wrap u32, %with'1.2
+  %t.2 = add.wrap %at, %t
+  %t.3 = convert u64, %t.2
+  %t.4 = le %t.3, %source'1
+  %left, %result = if %t.4 -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.3 = const u32 3
+    yield %c.3, %c.2
+  }
+  %here = eq %left, %c
+  %result.4 = if %here -> (bool) {
+    %t.5 = convert u64, %at
+    %t.6 = convert u64, %t.2
+    %t.7 = le %t.5, %t.6
+    %left.2, %result.2 = if %t.7 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.4 = const u32 3
+      yield %c.4, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.3 = if %here.2 -> (bool) {
+      %t.8 = convert u64, %at
+      %p = index %source'0, %t.8, 1
+      %t.9 = convert u64, %t.2
+      %t.10 = convert u64, %at
+      %t.11 = sub %t.9, %t.10
+      %r.i1 = call @Views.equal(%p, %t.11, %with'0, %with'1) -> (bool)
+      yield %r.i1
+    } else {
+      yield %result.2
+    }
+    yield %result.3
+  } else {
+    yield %result
+  }
+  return %result.4
+}
+
+fn @ToldWords.is_suffix(%text'0: ptr 1 by %text'1, %text'1: u64) -> (bool) effect sim {
+  %c = const u32 0
+  %c.2 = const bool false
+  %left.3, %result.3 = loop %k bound 16 carry(%left: u32 = %c, %result: bool = %c.2) -> (u32, bool) {
+    %k.2 = prove %k, 0, 15
+    %c.i1 = const u32 0
+    %c.2.i1 = const ptr null
+    %c.3.i1 = const u64 0
+    %t.i1 = eq %k.2, %c.i1
+    %left.i1, %result.i1, %result.2.i1 = if %t.i1 -> (u32, ptr, u64) {
+      %p.i1 = address @ToldWords.'textc89951a24c6ca28c
+      %c.4.i1 = const u64 2
+      %c.5.i1 = const u32 3
+      yield %c.5.i1, %p.i1, %c.4.i1
+    } else {
+      yield %c.i1, %c.2.i1, %c.3.i1
+    }
+    %here.i1 = eq %left.i1, %c.i1
+    %result.63.i1, %result.64.i1 = if %here.i1 -> (ptr, u64) {
+      %c.6.i1 = const u32 1
+      %t.2.i1 = eq %k.2, %c.6.i1
+      %left.2.i1, %result.3.i1, %result.4.i1 = if %t.2.i1 -> (u32, ptr, u64) {
+        %p.2.i1 = address @ToldWords.'text29881aad8730c5ab
+        %c.7.i1 = const u64 3
+        %c.8.i1 = const u32 3
+        yield %c.8.i1, %p.2.i1, %c.7.i1
+      } else {
+        yield %left.i1, %result.i1, %result.2.i1
+      }
+      %here.2.i1 = eq %left.2.i1, %c.i1
+      %result.61.i1, %result.62.i1 = if %here.2.i1 -> (ptr, u64) {
+        %c.9.i1 = const u32 2
+        %t.3.i1 = eq %k.2, %c.9.i1
+        %left.3.i1, %result.5.i1, %result.6.i1 = if %t.3.i1 -> (u32, ptr, u64) {
+          %p.3.i1 = address @ToldWords.'textd7649d428b9ff33d
+          %c.10.i1 = const u64 3
+          %c.11.i1 = const u32 3
+          yield %c.11.i1, %p.3.i1, %c.10.i1
+        } else {
+          yield %left.2.i1, %result.3.i1, %result.4.i1
+        }
+        %here.3.i1 = eq %left.3.i1, %c.i1
+        %result.59.i1, %result.60.i1 = if %here.3.i1 -> (ptr, u64) {
+          %c.12.i1 = const u32 3
+          %t.4.i1 = eq %k.2, %c.12.i1
+          %left.4.i1, %result.7.i1, %result.8.i1 = if %t.4.i1 -> (u32, ptr, u64) {
+            %p.4.i1 = address @ToldWords.'text1506e6f44c1d6291
+            %c.13.i1 = const u64 3
+            yield %c.12.i1, %p.4.i1, %c.13.i1
+          } else {
+            yield %left.3.i1, %result.5.i1, %result.6.i1
+          }
+          %here.4.i1 = eq %left.4.i1, %c.i1
+          %result.57.i1, %result.58.i1 = if %here.4.i1 -> (ptr, u64) {
+            %c.14.i1 = const u32 4
+            %t.5.i1 = eq %k.2, %c.14.i1
+            %left.5.i1, %result.9.i1, %result.10.i1 = if %t.5.i1 -> (u32, ptr, u64) {
+              %p.5.i1 = address @ToldWords.'textfcd03a0c417962ab
+              %c.15.i1 = const u64 4
+              yield %c.12.i1, %p.5.i1, %c.15.i1
+            } else {
+              yield %left.4.i1, %result.7.i1, %result.8.i1
+            }
+            %here.5.i1 = eq %left.5.i1, %c.i1
+            %result.55.i1, %result.56.i1 = if %here.5.i1 -> (ptr, u64) {
+              %c.16.i1 = const u32 5
+              %t.6.i1 = eq %k.2, %c.16.i1
+              %left.6.i1, %result.11.i1, %result.12.i1 = if %t.6.i1 -> (u32, ptr, u64) {
+                %p.6.i1 = address @ToldWords.'text1b5759d94094368c
+                %c.17.i1 = const u64 4
+                yield %c.12.i1, %p.6.i1, %c.17.i1
+              } else {
+                yield %left.5.i1, %result.9.i1, %result.10.i1
+              }
+              %here.6.i1 = eq %left.6.i1, %c.i1
+              %result.53.i1, %result.54.i1 = if %here.6.i1 -> (ptr, u64) {
+                %c.18.i1 = const u32 6
+                %t.7.i1 = eq %k.2, %c.18.i1
+                %left.7.i1, %result.13.i1, %result.14.i1 = if %t.7.i1 -> (u32, ptr, u64) {
+                  %p.7.i1 = address @ToldWords.'text4c1dc1f491eb4e4e
+                  %c.19.i1 = const u64 2
+                  yield %c.12.i1, %p.7.i1, %c.19.i1
+                } else {
+                  yield %left.6.i1, %result.11.i1, %result.12.i1
+                }
+                %here.7.i1 = eq %left.7.i1, %c.i1
+                %result.51.i1, %result.52.i1 = if %here.7.i1 -> (ptr, u64) {
+                  %c.20.i1 = const u32 7
+                  %t.8.i1 = eq %k.2, %c.20.i1
+                  %left.8.i1, %result.15.i1, %result.16.i1 = if %t.8.i1 -> (u32, ptr, u64) {
+                    %p.8.i1 = address @ToldWords.'text7daa2b32ed44f20a
+                    %c.21.i1 = const u64 3
+                    yield %c.12.i1, %p.8.i1, %c.21.i1
+                  } else {
+                    yield %left.7.i1, %result.13.i1, %result.14.i1
+                  }
+                  %here.8.i1 = eq %left.8.i1, %c.i1
+                  %result.49.i1, %result.50.i1 = if %here.8.i1 -> (ptr, u64) {
+                    %c.22.i1 = const u32 8
+                    %t.9.i1 = eq %k.2, %c.22.i1
+                    %left.9.i1, %result.17.i1, %result.18.i1 = if %t.9.i1 -> (u32, ptr, u64) {
+                      %p.9.i1 = address @ToldWords.'text579a6e6b342a11b9
+                      %c.23.i1 = const u64 3
+                      yield %c.12.i1, %p.9.i1, %c.23.i1
+                    } else {
+                      yield %left.8.i1, %result.15.i1, %result.16.i1
+                    }
+                    %here.9.i1 = eq %left.9.i1, %c.i1
+                    %result.47.i1, %result.48.i1 = if %here.9.i1 -> (ptr, u64) {
+                      %c.24.i1 = const u32 9
+                      %t.10.i1 = eq %k.2, %c.24.i1
+                      %left.10.i1, %result.19.i1, %result.20.i1 = if %t.10.i1 -> (u32, ptr, u64) {
+                        %p.10.i1 = address @ToldWords.'text1a91deb374228348
+                        %c.25.i1 = const u64 3
+                        yield %c.12.i1, %p.10.i1, %c.25.i1
+                      } else {
+                        yield %left.9.i1, %result.17.i1, %result.18.i1
+                      }
+                      %here.10.i1 = eq %left.10.i1, %c.i1
+                      %result.45.i1, %result.46.i1 = if %here.10.i1 -> (ptr, u64) {
+                        %c.26.i1 = const u32 10
+                        %t.11.i1 = eq %k.2, %c.26.i1
+                        %left.11.i1, %result.21.i1, %result.22.i1 = if %t.11.i1 -> (u32, ptr, u64) {
+                          %p.11.i1 = address @ToldWords.'text9cf5d67d71c2b3ec
+                          %c.27.i1 = const u64 4
+                          yield %c.12.i1, %p.11.i1, %c.27.i1
+                        } else {
+                          yield %left.10.i1, %result.19.i1, %result.20.i1
+                        }
+                        %here.11.i1 = eq %left.11.i1, %c.i1
+                        %result.43.i1, %result.44.i1 = if %here.11.i1 -> (ptr, u64) {
+                          %c.28.i1 = const u32 11
+                          %t.12.i1 = eq %k.2, %c.28.i1
+                          %left.12.i1, %result.23.i1, %result.24.i1 = if %t.12.i1 -> (u32, ptr, u64) {
+                            %p.12.i1 = address @ToldWords.'text6f419d0997e5718e
+                            %c.29.i1 = const u64 4
+                            yield %c.12.i1, %p.12.i1, %c.29.i1
+                          } else {
+                            yield %left.11.i1, %result.21.i1, %result.22.i1
+                          }
+                          %here.12.i1 = eq %left.12.i1, %c.i1
+                          %result.41.i1, %result.42.i1 = if %here.12.i1 -> (ptr, u64) {
+                            %c.30.i1 = const u32 12
+                            %t.13.i1 = eq %k.2, %c.30.i1
+                            %left.13.i1, %result.25.i1, %result.26.i1 = if %t.13.i1 -> (u32, ptr, u64) {
+                              %p.13.i1 = address @ToldWords.'text334114c0ca15215e
+                              %c.31.i1 = const u64 7
+                              yield %c.12.i1, %p.13.i1, %c.31.i1
+                            } else {
+                              yield %left.12.i1, %result.23.i1, %result.24.i1
+                            }
+                            %here.13.i1 = eq %left.13.i1, %c.i1
+                            %result.39.i1, %result.40.i1 = if %here.13.i1 -> (ptr, u64) {
+                              %c.32.i1 = const u32 13
+                              %t.14.i1 = eq %k.2, %c.32.i1
+                              %left.14.i1, %result.27.i1, %result.28.i1 = if %t.14.i1 -> (u32, ptr, u64) {
+                                %p.14.i1 = address @ToldWords.'texte91c3bb2fce52402
+                                %c.33.i1 = const u64 7
+                                yield %c.12.i1, %p.14.i1, %c.33.i1
+                              } else {
+                                yield %left.13.i1, %result.25.i1, %result.26.i1
+                              }
+                              %here.14.i1 = eq %left.14.i1, %c.i1
+                              %result.37.i1, %result.38.i1 = if %here.14.i1 -> (ptr, u64) {
+                                %c.34.i1 = const u32 14
+                                %t.15.i1 = eq %k.2, %c.34.i1
+                                %left.15.i1, %result.29.i1, %result.30.i1 = if %t.15.i1 -> (u32, ptr, u64) {
+                                  %p.15.i1 = address @ToldWords.'textb320d08efc79ab78
+                                  %c.35.i1 = const u64 6
+                                  yield %c.12.i1, %p.15.i1, %c.35.i1
+                                } else {
+                                  yield %left.14.i1, %result.27.i1, %result.28.i1
+                                }
+                                %here.15.i1 = eq %left.15.i1, %c.i1
+                                %result.35.i1, %result.36.i1 = if %here.15.i1 -> (ptr, u64) {
+                                  %c.36.i1 = const u32 15
+                                  %t.16.i1 = eq %k.2, %c.36.i1
+                                  %left.16.i1, %result.31.i1, %result.32.i1 = if %t.16.i1 -> (u32, ptr, u64) {
+                                    %p.16.i1 = address @ToldWords.'text6a937d727b77c219
+                                    %c.37.i1 = const u64 7
+                                    yield %c.12.i1, %p.16.i1, %c.37.i1
+                                  } else {
+                                    yield %left.15.i1, %result.29.i1, %result.30.i1
+                                  }
+                                  %here.16.i1 = eq %left.16.i1, %c.i1
+                                  %result.33.i1, %result.34.i1 = if %here.16.i1 -> (ptr, u64) {
+                                    yield %c.2.i1, %c.3.i1
+                                  } else {
+                                    yield %result.31.i1, %result.32.i1
+                                  }
+                                  yield %result.33.i1, %result.34.i1
+                                } else {
+                                  yield %result.29.i1, %result.30.i1
+                                }
+                                yield %result.35.i1, %result.36.i1
+                              } else {
+                                yield %result.27.i1, %result.28.i1
+                              }
+                              yield %result.37.i1, %result.38.i1
+                            } else {
+                              yield %result.25.i1, %result.26.i1
+                            }
+                            yield %result.39.i1, %result.40.i1
+                          } else {
+                            yield %result.23.i1, %result.24.i1
+                          }
+                          yield %result.41.i1, %result.42.i1
+                        } else {
+                          yield %result.21.i1, %result.22.i1
+                        }
+                        yield %result.43.i1, %result.44.i1
+                      } else {
+                        yield %result.19.i1, %result.20.i1
+                      }
+                      yield %result.45.i1, %result.46.i1
+                    } else {
+                      yield %result.17.i1, %result.18.i1
+                    }
+                    yield %result.47.i1, %result.48.i1
+                  } else {
+                    yield %result.15.i1, %result.16.i1
+                  }
+                  yield %result.49.i1, %result.50.i1
+                } else {
+                  yield %result.13.i1, %result.14.i1
+                }
+                yield %result.51.i1, %result.52.i1
+              } else {
+                yield %result.11.i1, %result.12.i1
+              }
+              yield %result.53.i1, %result.54.i1
+            } else {
+              yield %result.9.i1, %result.10.i1
+            }
+            yield %result.55.i1, %result.56.i1
+          } else {
+            yield %result.7.i1, %result.8.i1
+          }
+          yield %result.57.i1, %result.58.i1
+        } else {
+          yield %result.5.i1, %result.6.i1
+        }
+        yield %result.59.i1, %result.60.i1
+      } else {
+        yield %result.3.i1, %result.4.i1
+      }
+      yield %result.61.i1, %result.62.i1
+    } else {
+      yield %result.i1, %result.2.i1
+    }
+    %r.i2 = call @Views.equal(%text'0, %text'1, %result.63.i1, %result.64.i1) -> (bool)
+    %left.2, %result.2 = if guessed %r.i2 -> (u32, bool) {
+      %c.3 = const bool true
+      %c.4 = const u32 3
+      yield %c.4, %c.3
+    } else {
+      yield %c, %result
+    }
+    %c.5 = const u32 2
+    %stays = lt %left.2, %c.5
+    next %left.2, %result.2 while %stays
+  }
+  %c.6 = const u32 3
+  %returned = eq %left.3, %c.6
+  %left.4 = select %returned, %c.6, %c
+  %here = eq %left.4, %c
+  %result.4 = if %here -> (bool) {
+    yield %c.2
+  } else {
+    yield %result.3
+  }
+  return %result.4
+}
+
+fn @ToldWords.distance(%a'0: ptr 1 by %a'1, %a'1: u64, %b'0: ptr 1 by %b'1, %b'1: u64) -> (u32) effect sim {
+  %c = const u32 0
+  %c.2 = const u64 0
+  %c.3 = const u64 10
+  %t = gt %a'1, %c.3
+  %c.4 = const u64 7
+  %t.2 = gt %b'1, %c.4
+  %t.3 = or %t, %t.2
+  %left, %result = if guessed %t.3 -> (u32, u32) {
+    %c.5 = const u32 99
+    %c.6 = const u32 3
+    yield %c.6, %c.5
+  } else {
+    yield %c, %c
+  }
+  %here = eq %left, %c
+  %result.2 = if %here -> (u32) {
+    %p = stack 352
+    %any = le %c.2, %a'1
+    if %any {
+      %i.3 = loop bound 11 ends carry(%i: u64 = %c.2) -> (u64) {
+        %any.2 = le %c.2, %b'1
+        if %any.2 {
+          %j.3 = loop bound 8 ends carry(%j: u64 = %c.2) -> (u64) {
+            %t.4 = eq %i, %c.2
+            %t.5 = eq %j, %c.2
+            %t.6 = or %t.4, %t.5
+            %v.3 = if %t.6 -> (u32) {
+              %t.7 = add %i, %j
+              %t.8 = prove %t.7, 0, 17
+              %t.9 = wrap u32, %t.8
+              yield %t.9
+            } else {
+              %c.8 = const u64 1
+              %t.10 = sub %i, %c.8
+              %c.9 = const u64 8
+              %t.11 = mul %t.10, %c.9
+              %t.12 = add %t.11, %j
+              %p.2 = index %p, %t.12, 4
+              %t.13 = load u32, %p.2 + 0
+              %t.14 = mul %i, %c.9
+              %t.15 = add %t.14, %j
+              %t.16 = sub %t.15, %c.8
+              %p.3 = index %p, %t.16, 4
+              %t.17 = load u32, %p.3 + 0
+              %t.18 = sub %i, %c.8
+              %t.19 = mul %t.18, %c.9
+              %t.20 = add %t.19, %j
+              %t.21 = sub %t.20, %c.8
+              %p.4 = index %p, %t.21, 4
+              %t.22 = load u32, %p.4 + 0
+              %t.23 = sub %i, %c.8
+              %p.5 = index %a'0, %t.23, 1
+              %t.24 = load u8, %p.5 + 0
+              %t.25 = sub %j, %c.8
+              %p.6 = index %b'0, %t.25, 1
+              %t.26 = load u8, %p.6 + 0
+              %c.11 = const u32 1
+              %t.27 = add.sat %t.13, %c.11
+              %t.28 = add.sat %t.17, %c.11
+              %t.29 = min %t.27, %t.28
+              %t.30 = eq %t.24, %t.26
+              %t.31 = select %t.30, %c, %c.11
+              %t.32 = prove %t.31, 0, 1
+              %t.33 = add.sat %t.22, %t.32
+              %t.34 = min %t.29, %t.33
+              %t.35 = gt %i, %c.8
+              %t.36 = gt %j, %c.8
+              %t.37 = and %t.35, %t.36
+              %v.2 = if %t.37 -> (u32) {
+                %c.12 = const u64 2
+                %t.38 = sub %i, %c.12
+                %p.7 = index %a'0, %t.38, 1
+                %t.39 = load u8, %p.7 + 0
+                %t.40 = sub %j, %c.12
+                %p.8 = index %b'0, %t.40, 1
+                %t.41 = load u8, %p.8 + 0
+                %t.42 = sub %i, %c.12
+                %t.43 = mul %t.42, %c.9
+                %t.44 = add %t.43, %j
+                %t.45 = sub %t.44, %c.12
+                %p.9 = index %p, %t.45, 4
+                %t.46 = load u32, %p.9 + 0
+                %t.47 = eq %t.24, %t.41
+                %t.48 = eq %t.39, %t.26
+                %t.49 = and %t.47, %t.48
+                %v = if %t.49 -> (u32) {
+                  %t.50 = add.sat %t.46, %c.11
+                  %t.51 = min %t.34, %t.50
+                  yield %t.51
+                } else {
+                  yield %t.34
+                }
+                yield %v
+              } else {
+                yield %t.34
+              }
+              yield %v.2
+            }
+            %c.13 = const u64 8
+            %t.52 = mul %i, %c.13
+            %t.53 = add %t.52, %j
+            %c.14 = const u64 88
+            %t.54 = lt %t.53, %c.14
+            if guessed %t.54 {
+              %p.10 = index %p, %t.53, 4
+              store %v.3, %p.10 + 0
+              yield
+            }
+            %c.15 = const u64 1
+            %j.2 = add.wrap %j, %c.15
+            %more = lt %j, %b'1
+            next %j.2 while %more
+          }
+          yield
+        }
+        %c.16 = const u64 1
+        %i.2 = add.wrap %i, %c.16
+        %more.2 = lt %i, %a'1
+        next %i.2 while %more.2
+      }
+      yield
+    }
+    %c.17 = const u64 8
+    %t.55 = mul %a'1, %c.17
+    %t.56 = add %t.55, %b'1
+    %p.11 = index %p, %t.56, 4
+    %t.57 = load u32, %p.11 + 0
+    yield %t.57
+  } else {
+    yield %result
+  }
+  return %result.2
+}
+
+fn @ToldWords.nearest(%name'0: ptr 1 by %name'1, %name'1: u64) -> (ptr, u64) effect sim {
+  %c = const u32 0
+  %c.2 = const ptr null
+  %c.3 = const u64 0
+  %p = address @ToldWords.'text6da88c34ba124c41
+  %c.4 = const u64 3
+  %r.i1 = call @Views.equal(%name'0, %name'1, %p, %c.4) -> (bool)
+  %left, %result, %result.2 = if guessed %r.i1 -> (u32, ptr, u64) {
+    %p.2 = address @ToldWords.'text579a6e6b342a11b9
+    %c.5 = const u32 3
+    yield %c.5, %p.2, %c.4
+  } else {
+    yield %c, %c.2, %c.3
+  }
+  %here = eq %left, %c
+  %result.19, %result.20 = if %here -> (ptr, u64) {
+    %p.3 = address @ToldWords.'textc3f2029bb0eab1c0
+    %c.6 = const u64 4
+    %r.i2 = call @Views.equal(%name'0, %name'1, %p.3, %c.6) -> (bool)
+    %left.2, %result.3, %result.4 = if guessed %r.i2 -> (u32, ptr, u64) {
+      %p.4 = address @ToldWords.'textd7649d428b9ff33d
+      %c.7 = const u32 3
+      yield %c.7, %p.4, %c.4
+    } else {
+      yield %left, %result, %result.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.17, %result.18 = if %here.2 -> (ptr, u64) {
+      %p.5 = address @ToldWords.'text1c31626f568a075d
+      %r.i3 = call @Views.equal(%name'0, %name'1, %p.5, %c.6) -> (bool)
+      %left.3, %result.5, %result.6 = if guessed %r.i3 -> (u32, ptr, u64) {
+        %p.6 = address @ToldWords.'textc89951a24c6ca28c
+        %c.8 = const u64 2
+        %c.9 = const u32 3
+        yield %c.9, %p.6, %c.8
+      } else {
+        yield %left.2, %result.3, %result.4
+      }
+      %here.3 = eq %left.3, %c
+      %result.15, %result.16 = if %here.3 -> (ptr, u64) {
+        %p.7 = address @ToldWords.'text76a7e234dc54e9c6
+        %c.10 = const u64 5
+        %r.i4 = call @Views.equal(%name'0, %name'1, %p.7, %c.10) -> (bool)
+        %c.11 = const bool false
+        %t = if %r.i4 -> (bool) {
+          %c.12 = const bool true
+          yield %c.12
+        } else {
+          %p.8 = address @ToldWords.'text992a93455c71fedd
+          %r.i5 = call @Views.equal(%name'0, %name'1, %p.8, %c.10) -> (bool)
+          yield %r.i5
+        }
+        %left.4, %result.7, %result.8 = if guessed %t -> (u32, ptr, u64) {
+          %p.9 = address @ToldWords.'texte91c3bb2fce52402
+          %c.13 = const u64 7
+          %c.14 = const u32 3
+          yield %c.14, %p.9, %c.13
+        } else {
+          yield %left.3, %result.5, %result.6
+        }
+        %here.4 = eq %left.4, %c
+        %result.13, %result.14 = if %here.4 -> (ptr, u64) {
+          %p.10 = address @ToldWords.'text16b59eeb3ff6109b
+          %r.i6 = call @Views.equal(%name'0, %name'1, %p.10, %c.4) -> (bool)
+          %left.5, %result.9, %result.10 = if guessed %r.i6 -> (u32, ptr, u64) {
+            %p.11 = address @ToldWords.'text6a937d727b77c219
+            %c.15 = const u64 7
+            %c.16 = const u32 3
+            yield %c.16, %p.11, %c.15
+          } else {
+            yield %left.4, %result.7, %result.8
+          }
+          %here.5 = eq %left.5, %c
+          %result.11, %result.12 = if %here.5 -> (ptr, u64) {
+            %c.17 = const u32 16
+            %best.4, %best_distance.4, %best_shared.4 = loop %k bound 16 carry(%best: u32 = %c.17, %best_distance: u32 = %c, %best_shared: u64 = %c.3) -> (u32, u32, u64) {
+              %k.2 = prove %k, 0, 15
+              %c.i7 = const u32 0
+              %c.2.i7 = const ptr null
+              %c.3.i7 = const u64 0
+              %t.i7 = eq %k.2, %c.i7
+              %left.i7, %result.i7, %result.2.i7 = if %t.i7 -> (u32, ptr, u64) {
+                %p.i7 = address @ToldWords.'textc89951a24c6ca28c
+                %c.4.i7 = const u64 2
+                %c.5.i7 = const u32 3
+                yield %c.5.i7, %p.i7, %c.4.i7
+              } else {
+                yield %c.i7, %c.2.i7, %c.3.i7
+              }
+              %here.i7 = eq %left.i7, %c.i7
+              %result.63.i7, %result.64.i7 = if %here.i7 -> (ptr, u64) {
+                %c.6.i7 = const u32 1
+                %t.2.i7 = eq %k.2, %c.6.i7
+                %left.2.i7, %result.3.i7, %result.4.i7 = if %t.2.i7 -> (u32, ptr, u64) {
+                  %p.2.i7 = address @ToldWords.'text29881aad8730c5ab
+                  %c.7.i7 = const u64 3
+                  %c.8.i7 = const u32 3
+                  yield %c.8.i7, %p.2.i7, %c.7.i7
+                } else {
+                  yield %left.i7, %result.i7, %result.2.i7
+                }
+                %here.2.i7 = eq %left.2.i7, %c.i7
+                %result.61.i7, %result.62.i7 = if %here.2.i7 -> (ptr, u64) {
+                  %c.9.i7 = const u32 2
+                  %t.3.i7 = eq %k.2, %c.9.i7
+                  %left.3.i7, %result.5.i7, %result.6.i7 = if %t.3.i7 -> (u32, ptr, u64) {
+                    %p.3.i7 = address @ToldWords.'textd7649d428b9ff33d
+                    %c.10.i7 = const u64 3
+                    %c.11.i7 = const u32 3
+                    yield %c.11.i7, %p.3.i7, %c.10.i7
+                  } else {
+                    yield %left.2.i7, %result.3.i7, %result.4.i7
+                  }
+                  %here.3.i7 = eq %left.3.i7, %c.i7
+                  %result.59.i7, %result.60.i7 = if %here.3.i7 -> (ptr, u64) {
+                    %c.12.i7 = const u32 3
+                    %t.4.i7 = eq %k.2, %c.12.i7
+                    %left.4.i7, %result.7.i7, %result.8.i7 = if %t.4.i7 -> (u32, ptr, u64) {
+                      %p.4.i7 = address @ToldWords.'text1506e6f44c1d6291
+                      %c.13.i7 = const u64 3
+                      yield %c.12.i7, %p.4.i7, %c.13.i7
+                    } else {
+                      yield %left.3.i7, %result.5.i7, %result.6.i7
+                    }
+                    %here.4.i7 = eq %left.4.i7, %c.i7
+                    %result.57.i7, %result.58.i7 = if %here.4.i7 -> (ptr, u64) {
+                      %c.14.i7 = const u32 4
+                      %t.5.i7 = eq %k.2, %c.14.i7
+                      %left.5.i7, %result.9.i7, %result.10.i7 = if %t.5.i7 -> (u32, ptr, u64) {
+                        %p.5.i7 = address @ToldWords.'textfcd03a0c417962ab
+                        %c.15.i7 = const u64 4
+                        yield %c.12.i7, %p.5.i7, %c.15.i7
+                      } else {
+                        yield %left.4.i7, %result.7.i7, %result.8.i7
+                      }
+                      %here.5.i7 = eq %left.5.i7, %c.i7
+                      %result.55.i7, %result.56.i7 = if %here.5.i7 -> (ptr, u64) {
+                        %c.16.i7 = const u32 5
+                        %t.6.i7 = eq %k.2, %c.16.i7
+                        %left.6.i7, %result.11.i7, %result.12.i7 = if %t.6.i7 -> (u32, ptr, u64) {
+                          %p.6.i7 = address @ToldWords.'text1b5759d94094368c
+                          %c.17.i7 = const u64 4
+                          yield %c.12.i7, %p.6.i7, %c.17.i7
+                        } else {
+                          yield %left.5.i7, %result.9.i7, %result.10.i7
+                        }
+                        %here.6.i7 = eq %left.6.i7, %c.i7
+                        %result.53.i7, %result.54.i7 = if %here.6.i7 -> (ptr, u64) {
+                          %c.18.i7 = const u32 6
+                          %t.7.i7 = eq %k.2, %c.18.i7
+                          %left.7.i7, %result.13.i7, %result.14.i7 = if %t.7.i7 -> (u32, ptr, u64) {
+                            %p.7.i7 = address @ToldWords.'text4c1dc1f491eb4e4e
+                            %c.19.i7 = const u64 2
+                            yield %c.12.i7, %p.7.i7, %c.19.i7
+                          } else {
+                            yield %left.6.i7, %result.11.i7, %result.12.i7
+                          }
+                          %here.7.i7 = eq %left.7.i7, %c.i7
+                          %result.51.i7, %result.52.i7 = if %here.7.i7 -> (ptr, u64) {
+                            %c.20.i7 = const u32 7
+                            %t.8.i7 = eq %k.2, %c.20.i7
+                            %left.8.i7, %result.15.i7, %result.16.i7 = if %t.8.i7 -> (u32, ptr, u64) {
+                              %p.8.i7 = address @ToldWords.'text7daa2b32ed44f20a
+                              %c.21.i7 = const u64 3
+                              yield %c.12.i7, %p.8.i7, %c.21.i7
+                            } else {
+                              yield %left.7.i7, %result.13.i7, %result.14.i7
+                            }
+                            %here.8.i7 = eq %left.8.i7, %c.i7
+                            %result.49.i7, %result.50.i7 = if %here.8.i7 -> (ptr, u64) {
+                              %c.22.i7 = const u32 8
+                              %t.9.i7 = eq %k.2, %c.22.i7
+                              %left.9.i7, %result.17.i7, %result.18.i7 = if %t.9.i7 -> (u32, ptr, u64) {
+                                %p.9.i7 = address @ToldWords.'text579a6e6b342a11b9
+                                %c.23.i7 = const u64 3
+                                yield %c.12.i7, %p.9.i7, %c.23.i7
+                              } else {
+                                yield %left.8.i7, %result.15.i7, %result.16.i7
+                              }
+                              %here.9.i7 = eq %left.9.i7, %c.i7
+                              %result.47.i7, %result.48.i7 = if %here.9.i7 -> (ptr, u64) {
+                                %c.24.i7 = const u32 9
+                                %t.10.i7 = eq %k.2, %c.24.i7
+                                %left.10.i7, %result.19.i7, %result.20.i7 = if %t.10.i7 -> (u32, ptr, u64) {
+                                  %p.10.i7 = address @ToldWords.'text1a91deb374228348
+                                  %c.25.i7 = const u64 3
+                                  yield %c.12.i7, %p.10.i7, %c.25.i7
+                                } else {
+                                  yield %left.9.i7, %result.17.i7, %result.18.i7
+                                }
+                                %here.10.i7 = eq %left.10.i7, %c.i7
+                                %result.45.i7, %result.46.i7 = if %here.10.i7 -> (ptr, u64) {
+                                  %c.26.i7 = const u32 10
+                                  %t.11.i7 = eq %k.2, %c.26.i7
+                                  %left.11.i7, %result.21.i7, %result.22.i7 = if %t.11.i7 -> (u32, ptr, u64) {
+                                    %p.11.i7 = address @ToldWords.'text9cf5d67d71c2b3ec
+                                    %c.27.i7 = const u64 4
+                                    yield %c.12.i7, %p.11.i7, %c.27.i7
+                                  } else {
+                                    yield %left.10.i7, %result.19.i7, %result.20.i7
+                                  }
+                                  %here.11.i7 = eq %left.11.i7, %c.i7
+                                  %result.43.i7, %result.44.i7 = if %here.11.i7 -> (ptr, u64) {
+                                    %c.28.i7 = const u32 11
+                                    %t.12.i7 = eq %k.2, %c.28.i7
+                                    %left.12.i7, %result.23.i7, %result.24.i7 = if %t.12.i7 -> (u32, ptr, u64) {
+                                      %p.12.i7 = address @ToldWords.'text6f419d0997e5718e
+                                      %c.29.i7 = const u64 4
+                                      yield %c.12.i7, %p.12.i7, %c.29.i7
+                                    } else {
+                                      yield %left.11.i7, %result.21.i7, %result.22.i7
+                                    }
+                                    %here.12.i7 = eq %left.12.i7, %c.i7
+                                    %result.41.i7, %result.42.i7 = if %here.12.i7 -> (ptr, u64) {
+                                      %c.30.i7 = const u32 12
+                                      %t.13.i7 = eq %k.2, %c.30.i7
+                                      %left.13.i7, %result.25.i7, %result.26.i7 = if %t.13.i7 -> (u32, ptr, u64) {
+                                        %p.13.i7 = address @ToldWords.'text334114c0ca15215e
+                                        %c.31.i7 = const u64 7
+                                        yield %c.12.i7, %p.13.i7, %c.31.i7
+                                      } else {
+                                        yield %left.12.i7, %result.23.i7, %result.24.i7
+                                      }
+                                      %here.13.i7 = eq %left.13.i7, %c.i7
+                                      %result.39.i7, %result.40.i7 = if %here.13.i7 -> (ptr, u64) {
+                                        %c.32.i7 = const u32 13
+                                        %t.14.i7 = eq %k.2, %c.32.i7
+                                        %left.14.i7, %result.27.i7, %result.28.i7 = if %t.14.i7 -> (u32, ptr, u64) {
+                                          %p.14.i7 = address @ToldWords.'texte91c3bb2fce52402
+                                          %c.33.i7 = const u64 7
+                                          yield %c.12.i7, %p.14.i7, %c.33.i7
+                                        } else {
+                                          yield %left.13.i7, %result.25.i7, %result.26.i7
+                                        }
+                                        %here.14.i7 = eq %left.14.i7, %c.i7
+                                        %result.37.i7, %result.38.i7 = if %here.14.i7 -> (ptr, u64) {
+                                          %c.34.i7 = const u32 14
+                                          %t.15.i7 = eq %k.2, %c.34.i7
+                                          %left.15.i7, %result.29.i7, %result.30.i7 = if %t.15.i7 -> (u32, ptr, u64) {
+                                            %p.15.i7 = address @ToldWords.'textb320d08efc79ab78
+                                            %c.35.i7 = const u64 6
+                                            yield %c.12.i7, %p.15.i7, %c.35.i7
+                                          } else {
+                                            yield %left.14.i7, %result.27.i7, %result.28.i7
+                                          }
+                                          %here.15.i7 = eq %left.15.i7, %c.i7
+                                          %result.35.i7, %result.36.i7 = if %here.15.i7 -> (ptr, u64) {
+                                            %c.36.i7 = const u32 15
+                                            %t.16.i7 = eq %k.2, %c.36.i7
+                                            %left.16.i7, %result.31.i7, %result.32.i7 = if %t.16.i7 -> (u32, ptr, u64) {
+                                              %p.16.i7 = address @ToldWords.'text6a937d727b77c219
+                                              %c.37.i7 = const u64 7
+                                              yield %c.12.i7, %p.16.i7, %c.37.i7
+                                            } else {
+                                              yield %left.15.i7, %result.29.i7, %result.30.i7
+                                            }
+                                            %here.16.i7 = eq %left.16.i7, %c.i7
+                                            %result.33.i7, %result.34.i7 = if %here.16.i7 -> (ptr, u64) {
+                                              yield %c.2.i7, %c.3.i7
+                                            } else {
+                                              yield %result.31.i7, %result.32.i7
+                                            }
+                                            yield %result.33.i7, %result.34.i7
+                                          } else {
+                                            yield %result.29.i7, %result.30.i7
+                                          }
+                                          yield %result.35.i7, %result.36.i7
+                                        } else {
+                                          yield %result.27.i7, %result.28.i7
+                                        }
+                                        yield %result.37.i7, %result.38.i7
+                                      } else {
+                                        yield %result.25.i7, %result.26.i7
+                                      }
+                                      yield %result.39.i7, %result.40.i7
+                                    } else {
+                                      yield %result.23.i7, %result.24.i7
+                                    }
+                                    yield %result.41.i7, %result.42.i7
+                                  } else {
+                                    yield %result.21.i7, %result.22.i7
+                                  }
+                                  yield %result.43.i7, %result.44.i7
+                                } else {
+                                  yield %result.19.i7, %result.20.i7
+                                }
+                                yield %result.45.i7, %result.46.i7
+                              } else {
+                                yield %result.17.i7, %result.18.i7
+                              }
+                              yield %result.47.i7, %result.48.i7
+                            } else {
+                              yield %result.15.i7, %result.16.i7
+                            }
+                            yield %result.49.i7, %result.50.i7
+                          } else {
+                            yield %result.13.i7, %result.14.i7
+                          }
+                          yield %result.51.i7, %result.52.i7
+                        } else {
+                          yield %result.11.i7, %result.12.i7
+                        }
+                        yield %result.53.i7, %result.54.i7
+                      } else {
+                        yield %result.9.i7, %result.10.i7
+                      }
+                      yield %result.55.i7, %result.56.i7
+                    } else {
+                      yield %result.7.i7, %result.8.i7
+                    }
+                    yield %result.57.i7, %result.58.i7
+                  } else {
+                    yield %result.5.i7, %result.6.i7
+                  }
+                  yield %result.59.i7, %result.60.i7
+                } else {
+                  yield %result.3.i7, %result.4.i7
+                }
+                yield %result.61.i7, %result.62.i7
+              } else {
+                yield %result.i7, %result.2.i7
+              }
+              %r.9 = call @ToldWords.distance(%name'0, %name'1, %result.63.i7, %result.64.i7) -> (u32)
+              %c.18 = const u64 1
+              %t.2 = max %name'1, %result.64.i7
+              %t.3 = div %t.2, %c.4
+              %t.4 = max %c.18, %t.3
+              %t.5 = prove %t.4, 1, 1431655765
+              %t.6 = wrap u32, %t.5
+              %t.7 = gt %r.9, %t.6
+              %left.7 = if guessed %t.7 -> (u32) {
+                %c.19 = const u32 1
+                yield %c.19
+              } else {
+                yield %c
+              }
+              %here.6 = eq %left.7, %c
+              %best.3, %best_distance.3, %best_shared.3 = if %here.6 -> (u32, u32, u64) {
+                %a'0.i8 = offset %result.63.i7 + 0 holds 1 by %result.64.i7
+                %b'0.i8 = offset %name'0 + 0 holds 1 by %name'1
+                %c.i8 = const u32 0
+                %c.2.i8 = const u64 0
+                %t.i8 = min %result.64.i7, %name'1
+                %any.i8 = lt %c.2.i8, %t.i8
+                %n.5.i8 = if %any.i8 -> (u64) {
+                  %i.4.i8, %n.4.i8 = loop bound 4294967295 ends carry(%i.i8: u64 = %c.2.i8, %n.i8: u64 = %c.2.i8) -> (u64, u64) {
+                    %p.i8 = index %a'0.i8, %i.i8, 1
+                    %t.2.i8 = load u8, %p.i8 + 0
+                    %p.2.i8 = index %b'0.i8, %i.i8, 1
+                    %t.3.i8 = load u8, %p.2.i8 + 0
+                    %t.4.i8 = ne %t.2.i8, %t.3.i8
+                    %left.2.i8 = if %t.4.i8 -> (u32) {
+                      %c.3.i8 = const u32 2
+                      yield %c.3.i8
+                    } else {
+                      yield %c.i8
+                    }
+                    %here.i8 = eq %left.2.i8, %c.i8
+                    %n.2.i8 = if %here.i8 -> (u64) {
+                      %c.4.i8 = const u64 1
+                      %t.5.i8 = add %i.i8, %c.4.i8
+                      yield %t.5.i8
+                    } else {
+                      yield %n.i8
+                    }
+                    %c.5.i8 = const u32 2
+                    %stays.i8 = lt %left.2.i8, %c.5.i8
+                    %c.6.i8 = const bool false
+                    %more.2.i8, %i.3.i8, %n.3.i8 = if %stays.i8 -> (bool, u64, u64) {
+                      %c.7.i8 = const u64 1
+                      %i.2.i8 = add %i.i8, %c.7.i8
+                      %more.i8 = lt %i.2.i8, %t.i8
+                      yield %more.i8, %i.2.i8, %n.2.i8
+                    } else {
+                      yield %c.6.i8, %i.i8, %n.2.i8
+                    }
+                    next %i.3.i8, %n.3.i8 while %more.2.i8
+                  }
+                  yield %n.4.i8
+                } else {
+                  yield %c.2.i8
+                }
+                %t.8 = eq %best, %c.17
+                %t.9 = lt %r.9, %best_distance
+                %t.10 = or %t.8, %t.9
+                %t.17 = if %t.10 -> (bool) {
+                  %c.20 = const bool true
+                  yield %c.20
+                } else {
+                  %t.11 = eq %r.9, %best_distance
+                  %t.16 = if %t.11 -> (bool) {
+                    %t.12 = gt %n.5.i8, %best_shared
+                    %t.15 = if %t.12 -> (bool) {
+                      %c.21 = const bool true
+                      yield %c.21
+                    } else {
+                      %t.13 = eq %n.5.i8, %best_shared
+                      %t.14 = if %t.13 -> (bool) {
+                        %c.i9 = const u32 0
+                        %c.2.i9 = const ptr null
+                        %c.3.i9 = const u64 0
+                        %t.i9 = eq %best, %c.i9
+                        %left.i9, %result.i9, %result.2.i9 = if %t.i9 -> (u32, ptr, u64) {
+                          %p.i9 = address @ToldWords.'textc89951a24c6ca28c
+                          %c.4.i9 = const u64 2
+                          %c.5.i9 = const u32 3
+                          yield %c.5.i9, %p.i9, %c.4.i9
+                        } else {
+                          yield %c.i9, %c.2.i9, %c.3.i9
+                        }
+                        %here.i9 = eq %left.i9, %c.i9
+                        %result.63.i9, %result.64.i9 = if %here.i9 -> (ptr, u64) {
+                          %c.6.i9 = const u32 1
+                          %t.2.i9 = eq %best, %c.6.i9
+                          %left.2.i9, %result.3.i9, %result.4.i9 = if %t.2.i9 -> (u32, ptr, u64) {
+                            %p.2.i9 = address @ToldWords.'text29881aad8730c5ab
+                            %c.7.i9 = const u64 3
+                            %c.8.i9 = const u32 3
+                            yield %c.8.i9, %p.2.i9, %c.7.i9
+                          } else {
+                            yield %left.i9, %result.i9, %result.2.i9
+                          }
+                          %here.2.i9 = eq %left.2.i9, %c.i9
+                          %result.61.i9, %result.62.i9 = if %here.2.i9 -> (ptr, u64) {
+                            %c.9.i9 = const u32 2
+                            %t.3.i9 = eq %best, %c.9.i9
+                            %left.3.i9, %result.5.i9, %result.6.i9 = if %t.3.i9 -> (u32, ptr, u64) {
+                              %p.3.i9 = address @ToldWords.'textd7649d428b9ff33d
+                              %c.10.i9 = const u64 3
+                              %c.11.i9 = const u32 3
+                              yield %c.11.i9, %p.3.i9, %c.10.i9
+                            } else {
+                              yield %left.2.i9, %result.3.i9, %result.4.i9
+                            }
+                            %here.3.i9 = eq %left.3.i9, %c.i9
+                            %result.59.i9, %result.60.i9 = if %here.3.i9 -> (ptr, u64) {
+                              %c.12.i9 = const u32 3
+                              %t.4.i9 = eq %best, %c.12.i9
+                              %left.4.i9, %result.7.i9, %result.8.i9 = if %t.4.i9 -> (u32, ptr, u64) {
+                                %p.4.i9 = address @ToldWords.'text1506e6f44c1d6291
+                                %c.13.i9 = const u64 3
+                                yield %c.12.i9, %p.4.i9, %c.13.i9
+                              } else {
+                                yield %left.3.i9, %result.5.i9, %result.6.i9
+                              }
+                              %here.4.i9 = eq %left.4.i9, %c.i9
+                              %result.57.i9, %result.58.i9 = if %here.4.i9 -> (ptr, u64) {
+                                %c.14.i9 = const u32 4
+                                %t.5.i9 = eq %best, %c.14.i9
+                                %left.5.i9, %result.9.i9, %result.10.i9 = if %t.5.i9 -> (u32, ptr, u64) {
+                                  %p.5.i9 = address @ToldWords.'textfcd03a0c417962ab
+                                  %c.15.i9 = const u64 4
+                                  yield %c.12.i9, %p.5.i9, %c.15.i9
+                                } else {
+                                  yield %left.4.i9, %result.7.i9, %result.8.i9
+                                }
+                                %here.5.i9 = eq %left.5.i9, %c.i9
+                                %result.55.i9, %result.56.i9 = if %here.5.i9 -> (ptr, u64) {
+                                  %c.16.i9 = const u32 5
+                                  %t.6.i9 = eq %best, %c.16.i9
+                                  %left.6.i9, %result.11.i9, %result.12.i9 = if %t.6.i9 -> (u32, ptr, u64) {
+                                    %p.6.i9 = address @ToldWords.'text1b5759d94094368c
+                                    %c.17.i9 = const u64 4
+                                    yield %c.12.i9, %p.6.i9, %c.17.i9
+                                  } else {
+                                    yield %left.5.i9, %result.9.i9, %result.10.i9
+                                  }
+                                  %here.6.i9 = eq %left.6.i9, %c.i9
+                                  %result.53.i9, %result.54.i9 = if %here.6.i9 -> (ptr, u64) {
+                                    %c.18.i9 = const u32 6
+                                    %t.7.i9 = eq %best, %c.18.i9
+                                    %left.7.i9, %result.13.i9, %result.14.i9 = if %t.7.i9 -> (u32, ptr, u64) {
+                                      %p.7.i9 = address @ToldWords.'text4c1dc1f491eb4e4e
+                                      %c.19.i9 = const u64 2
+                                      yield %c.12.i9, %p.7.i9, %c.19.i9
+                                    } else {
+                                      yield %left.6.i9, %result.11.i9, %result.12.i9
+                                    }
+                                    %here.7.i9 = eq %left.7.i9, %c.i9
+                                    %result.51.i9, %result.52.i9 = if %here.7.i9 -> (ptr, u64) {
+                                      %c.20.i9 = const u32 7
+                                      %t.8.i9 = eq %best, %c.20.i9
+                                      %left.8.i9, %result.15.i9, %result.16.i9 = if %t.8.i9 -> (u32, ptr, u64) {
+                                        %p.8.i9 = address @ToldWords.'text7daa2b32ed44f20a
+                                        %c.21.i9 = const u64 3
+                                        yield %c.12.i9, %p.8.i9, %c.21.i9
+                                      } else {
+                                        yield %left.7.i9, %result.13.i9, %result.14.i9
+                                      }
+                                      %here.8.i9 = eq %left.8.i9, %c.i9
+                                      %result.49.i9, %result.50.i9 = if %here.8.i9 -> (ptr, u64) {
+                                        %c.22.i9 = const u32 8
+                                        %t.9.i9 = eq %best, %c.22.i9
+                                        %left.9.i9, %result.17.i9, %result.18.i9 = if %t.9.i9 -> (u32, ptr, u64) {
+                                          %p.9.i9 = address @ToldWords.'text579a6e6b342a11b9
+                                          %c.23.i9 = const u64 3
+                                          yield %c.12.i9, %p.9.i9, %c.23.i9
+                                        } else {
+                                          yield %left.8.i9, %result.15.i9, %result.16.i9
+                                        }
+                                        %here.9.i9 = eq %left.9.i9, %c.i9
+                                        %result.47.i9, %result.48.i9 = if %here.9.i9 -> (ptr, u64) {
+                                          %c.24.i9 = const u32 9
+                                          %t.10.i9 = eq %best, %c.24.i9
+                                          %left.10.i9, %result.19.i9, %result.20.i9 = if %t.10.i9 -> (u32, ptr, u64) {
+                                            %p.10.i9 = address @ToldWords.'text1a91deb374228348
+                                            %c.25.i9 = const u64 3
+                                            yield %c.12.i9, %p.10.i9, %c.25.i9
+                                          } else {
+                                            yield %left.9.i9, %result.17.i9, %result.18.i9
+                                          }
+                                          %here.10.i9 = eq %left.10.i9, %c.i9
+                                          %result.45.i9, %result.46.i9 = if %here.10.i9 -> (ptr, u64) {
+                                            %c.26.i9 = const u32 10
+                                            %t.11.i9 = eq %best, %c.26.i9
+                                            %left.11.i9, %result.21.i9, %result.22.i9 = if %t.11.i9 -> (u32, ptr, u64) {
+                                              %p.11.i9 = address @ToldWords.'text9cf5d67d71c2b3ec
+                                              %c.27.i9 = const u64 4
+                                              yield %c.12.i9, %p.11.i9, %c.27.i9
+                                            } else {
+                                              yield %left.10.i9, %result.19.i9, %result.20.i9
+                                            }
+                                            %here.11.i9 = eq %left.11.i9, %c.i9
+                                            %result.43.i9, %result.44.i9 = if %here.11.i9 -> (ptr, u64) {
+                                              %c.28.i9 = const u32 11
+                                              %t.12.i9 = eq %best, %c.28.i9
+                                              %left.12.i9, %result.23.i9, %result.24.i9 = if %t.12.i9 -> (u32, ptr, u64) {
+                                                %p.12.i9 = address @ToldWords.'text6f419d0997e5718e
+                                                %c.29.i9 = const u64 4
+                                                yield %c.12.i9, %p.12.i9, %c.29.i9
+                                              } else {
+                                                yield %left.11.i9, %result.21.i9, %result.22.i9
+                                              }
+                                              %here.12.i9 = eq %left.12.i9, %c.i9
+                                              %result.41.i9, %result.42.i9 = if %here.12.i9 -> (ptr, u64) {
+                                                %c.30.i9 = const u32 12
+                                                %t.13.i9 = eq %best, %c.30.i9
+                                                %left.13.i9, %result.25.i9, %result.26.i9 = if %t.13.i9 -> (u32, ptr, u64) {
+                                                  %p.13.i9 = address @ToldWords.'text334114c0ca15215e
+                                                  %c.31.i9 = const u64 7
+                                                  yield %c.12.i9, %p.13.i9, %c.31.i9
+                                                } else {
+                                                  yield %left.12.i9, %result.23.i9, %result.24.i9
+                                                }
+                                                %here.13.i9 = eq %left.13.i9, %c.i9
+                                                %result.39.i9, %result.40.i9 = if %here.13.i9 -> (ptr, u64) {
+                                                  %c.32.i9 = const u32 13
+                                                  %t.14.i9 = eq %best, %c.32.i9
+                                                  %left.14.i9, %result.27.i9, %result.28.i9 = if %t.14.i9 -> (u32, ptr, u64) {
+                                                    %p.14.i9 = address @ToldWords.'texte91c3bb2fce52402
+                                                    %c.33.i9 = const u64 7
+                                                    yield %c.12.i9, %p.14.i9, %c.33.i9
+                                                  } else {
+                                                    yield %left.13.i9, %result.25.i9, %result.26.i9
+                                                  }
+                                                  %here.14.i9 = eq %left.14.i9, %c.i9
+                                                  %result.37.i9, %result.38.i9 = if %here.14.i9 -> (ptr, u64) {
+                                                    %c.34.i9 = const u32 14
+                                                    %t.15.i9 = eq %best, %c.34.i9
+                                                    %left.15.i9, %result.29.i9, %result.30.i9 = if %t.15.i9 -> (u32, ptr, u64) {
+                                                      %p.15.i9 = address @ToldWords.'textb320d08efc79ab78
+                                                      %c.35.i9 = const u64 6
+                                                      yield %c.12.i9, %p.15.i9, %c.35.i9
+                                                    } else {
+                                                      yield %left.14.i9, %result.27.i9, %result.28.i9
+                                                    }
+                                                    %here.15.i9 = eq %left.15.i9, %c.i9
+                                                    %result.35.i9, %result.36.i9 = if %here.15.i9 -> (ptr, u64) {
+                                                      %c.36.i9 = const u32 15
+                                                      %t.16.i9 = eq %best, %c.36.i9
+                                                      %left.16.i9, %result.31.i9, %result.32.i9 = if %t.16.i9 -> (u32, ptr, u64) {
+                                                        %p.16.i9 = address @ToldWords.'text6a937d727b77c219
+                                                        %c.37.i9 = const u64 7
+                                                        yield %c.12.i9, %p.16.i9, %c.37.i9
+                                                      } else {
+                                                        yield %left.15.i9, %result.29.i9, %result.30.i9
+                                                      }
+                                                      %here.16.i9 = eq %left.16.i9, %c.i9
+                                                      %result.33.i9, %result.34.i9 = if %here.16.i9 -> (ptr, u64) {
+                                                        yield %c.2.i9, %c.3.i9
+                                                      } else {
+                                                        yield %result.31.i9, %result.32.i9
+                                                      }
+                                                      yield %result.33.i9, %result.34.i9
+                                                    } else {
+                                                      yield %result.29.i9, %result.30.i9
+                                                    }
+                                                    yield %result.35.i9, %result.36.i9
+                                                  } else {
+                                                    yield %result.27.i9, %result.28.i9
+                                                  }
+                                                  yield %result.37.i9, %result.38.i9
+                                                } else {
+                                                  yield %result.25.i9, %result.26.i9
+                                                }
+                                                yield %result.39.i9, %result.40.i9
+                                              } else {
+                                                yield %result.23.i9, %result.24.i9
+                                              }
+                                              yield %result.41.i9, %result.42.i9
+                                            } else {
+                                              yield %result.21.i9, %result.22.i9
+                                            }
+                                            yield %result.43.i9, %result.44.i9
+                                          } else {
+                                            yield %result.19.i9, %result.20.i9
+                                          }
+                                          yield %result.45.i9, %result.46.i9
+                                        } else {
+                                          yield %result.17.i9, %result.18.i9
+                                        }
+                                        yield %result.47.i9, %result.48.i9
+                                      } else {
+                                        yield %result.15.i9, %result.16.i9
+                                      }
+                                      yield %result.49.i9, %result.50.i9
+                                    } else {
+                                      yield %result.13.i9, %result.14.i9
+                                    }
+                                    yield %result.51.i9, %result.52.i9
+                                  } else {
+                                    yield %result.11.i9, %result.12.i9
+                                  }
+                                  yield %result.53.i9, %result.54.i9
+                                } else {
+                                  yield %result.9.i9, %result.10.i9
+                                }
+                                yield %result.55.i9, %result.56.i9
+                              } else {
+                                yield %result.7.i9, %result.8.i9
+                              }
+                              yield %result.57.i9, %result.58.i9
+                            } else {
+                              yield %result.5.i9, %result.6.i9
+                            }
+                            yield %result.59.i9, %result.60.i9
+                          } else {
+                            yield %result.3.i9, %result.4.i9
+                          }
+                          yield %result.61.i9, %result.62.i9
+                        } else {
+                          yield %result.i9, %result.2.i9
+                        }
+                        %a'0.i10 = offset %result.63.i7 + 0 holds 1 by %result.64.i7
+                        %b'0.i10 = offset %result.63.i9 + 0 holds 1 by %result.64.i9
+                        %c.i10 = const u32 0
+                        %c.2.i10 = const bool false
+                        %c.3.i10 = const u64 0
+                        %t.i10 = min %result.64.i7, %result.64.i9
+                        %any.i10 = lt %c.3.i10, %t.i10
+                        %left.4.i10, %result.5.i10 = if %any.i10 -> (u32, bool) {
+                          %i.4.i10, %left.3.i10, %result.4.i10 = loop bound 4294967295 ends carry(%i.i10: u64 = %c.3.i10, %left.i10: u32 = %c.i10, %result.i10: bool = %c.2.i10) -> (u64, u32, bool) {
+                            %p.i10 = index %a'0.i10, %i.i10, 1
+                            %t.2.i10 = load u8, %p.i10 + 0
+                            %p.2.i10 = index %b'0.i10, %i.i10, 1
+                            %t.3.i10 = load u8, %p.2.i10 + 0
+                            %t.4.i10 = ne %t.2.i10, %t.3.i10
+                            %left.2.i10, %result.2.i10 = if %t.4.i10 -> (u32, bool) {
+                              %t.5.i10 = lt %t.2.i10, %t.3.i10
+                              %c.4.i10 = const u32 3
+                              yield %c.4.i10, %t.5.i10
+                            } else {
+                              yield %c.i10, %result.i10
+                            }
+                            %c.5.i10 = const u32 2
+                            %stays.i10 = lt %left.2.i10, %c.5.i10
+                            %more.2.i10, %i.3.i10, %result.3.i10 = if %stays.i10 -> (bool, u64, bool) {
+                              %c.6.i10 = const u64 1
+                              %i.2.i10 = add %i.i10, %c.6.i10
+                              %more.i10 = lt %i.2.i10, %t.i10
+                              yield %more.i10, %i.2.i10, %result.2.i10
+                            } else {
+                              yield %c.2.i10, %i.i10, %result.2.i10
+                            }
+                            next %i.3.i10, %left.2.i10, %result.3.i10 while %more.2.i10
+                          }
+                          yield %left.3.i10, %result.4.i10
+                        } else {
+                          yield %c.i10, %c.2.i10
+                        }
+                        %c.7.i10 = const u32 3
+                        %returned.i10 = eq %left.4.i10, %c.7.i10
+                        %left.5.i10 = select %returned.i10, %c.7.i10, %c.i10
+                        %here.i10 = eq %left.5.i10, %c.i10
+                        %result.6.i10 = if %here.i10 -> (bool) {
+                          %t.6.i10 = lt %result.64.i7, %result.64.i9
+                          yield %t.6.i10
+                        } else {
+                          yield %result.5.i10
+                        }
+                        yield %result.6.i10
+                      } else {
+                        yield %c.11
+                      }
+                      yield %t.14
+                    }
+                    yield %t.15
+                  } else {
+                    yield %c.11
+                  }
+                  yield %t.16
+                }
+                %best.2, %best_distance.2, %best_shared.2 = if guessed %t.17 -> (u32, u32, u64) {
+                  yield %k, %r.9, %n.5.i8
+                } else {
+                  yield %best, %best_distance, %best_shared
+                }
+                yield %best.2, %best_distance.2, %best_shared.2
+              } else {
+                yield %best, %best_distance, %best_shared
+              }
+              %c.22 = const u32 2
+              %stays = lt %left.7, %c.22
+              next %best.3, %best_distance.3, %best_shared.3 while %stays
+            }
+            %c.i11 = const u32 0
+            %c.2.i11 = const ptr null
+            %c.3.i11 = const u64 0
+            %t.i11 = eq %best.4, %c.i11
+            %left.i11, %result.i11, %result.2.i11 = if %t.i11 -> (u32, ptr, u64) {
+              %p.i11 = address @ToldWords.'textc89951a24c6ca28c
+              %c.4.i11 = const u64 2
+              %c.5.i11 = const u32 3
+              yield %c.5.i11, %p.i11, %c.4.i11
+            } else {
+              yield %c.i11, %c.2.i11, %c.3.i11
+            }
+            %here.i11 = eq %left.i11, %c.i11
+            %result.63.i11, %result.64.i11 = if %here.i11 -> (ptr, u64) {
+              %c.6.i11 = const u32 1
+              %t.2.i11 = eq %best.4, %c.6.i11
+              %left.2.i11, %result.3.i11, %result.4.i11 = if %t.2.i11 -> (u32, ptr, u64) {
+                %p.2.i11 = address @ToldWords.'text29881aad8730c5ab
+                %c.7.i11 = const u64 3
+                %c.8.i11 = const u32 3
+                yield %c.8.i11, %p.2.i11, %c.7.i11
+              } else {
+                yield %left.i11, %result.i11, %result.2.i11
+              }
+              %here.2.i11 = eq %left.2.i11, %c.i11
+              %result.61.i11, %result.62.i11 = if %here.2.i11 -> (ptr, u64) {
+                %c.9.i11 = const u32 2
+                %t.3.i11 = eq %best.4, %c.9.i11
+                %left.3.i11, %result.5.i11, %result.6.i11 = if %t.3.i11 -> (u32, ptr, u64) {
+                  %p.3.i11 = address @ToldWords.'textd7649d428b9ff33d
+                  %c.10.i11 = const u64 3
+                  %c.11.i11 = const u32 3
+                  yield %c.11.i11, %p.3.i11, %c.10.i11
+                } else {
+                  yield %left.2.i11, %result.3.i11, %result.4.i11
+                }
+                %here.3.i11 = eq %left.3.i11, %c.i11
+                %result.59.i11, %result.60.i11 = if %here.3.i11 -> (ptr, u64) {
+                  %c.12.i11 = const u32 3
+                  %t.4.i11 = eq %best.4, %c.12.i11
+                  %left.4.i11, %result.7.i11, %result.8.i11 = if %t.4.i11 -> (u32, ptr, u64) {
+                    %p.4.i11 = address @ToldWords.'text1506e6f44c1d6291
+                    %c.13.i11 = const u64 3
+                    yield %c.12.i11, %p.4.i11, %c.13.i11
+                  } else {
+                    yield %left.3.i11, %result.5.i11, %result.6.i11
+                  }
+                  %here.4.i11 = eq %left.4.i11, %c.i11
+                  %result.57.i11, %result.58.i11 = if %here.4.i11 -> (ptr, u64) {
+                    %c.14.i11 = const u32 4
+                    %t.5.i11 = eq %best.4, %c.14.i11
+                    %left.5.i11, %result.9.i11, %result.10.i11 = if %t.5.i11 -> (u32, ptr, u64) {
+                      %p.5.i11 = address @ToldWords.'textfcd03a0c417962ab
+                      %c.15.i11 = const u64 4
+                      yield %c.12.i11, %p.5.i11, %c.15.i11
+                    } else {
+                      yield %left.4.i11, %result.7.i11, %result.8.i11
+                    }
+                    %here.5.i11 = eq %left.5.i11, %c.i11
+                    %result.55.i11, %result.56.i11 = if %here.5.i11 -> (ptr, u64) {
+                      %c.16.i11 = const u32 5
+                      %t.6.i11 = eq %best.4, %c.16.i11
+                      %left.6.i11, %result.11.i11, %result.12.i11 = if %t.6.i11 -> (u32, ptr, u64) {
+                        %p.6.i11 = address @ToldWords.'text1b5759d94094368c
+                        %c.17.i11 = const u64 4
+                        yield %c.12.i11, %p.6.i11, %c.17.i11
+                      } else {
+                        yield %left.5.i11, %result.9.i11, %result.10.i11
+                      }
+                      %here.6.i11 = eq %left.6.i11, %c.i11
+                      %result.53.i11, %result.54.i11 = if %here.6.i11 -> (ptr, u64) {
+                        %c.18.i11 = const u32 6
+                        %t.7.i11 = eq %best.4, %c.18.i11
+                        %left.7.i11, %result.13.i11, %result.14.i11 = if %t.7.i11 -> (u32, ptr, u64) {
+                          %p.7.i11 = address @ToldWords.'text4c1dc1f491eb4e4e
+                          %c.19.i11 = const u64 2
+                          yield %c.12.i11, %p.7.i11, %c.19.i11
+                        } else {
+                          yield %left.6.i11, %result.11.i11, %result.12.i11
+                        }
+                        %here.7.i11 = eq %left.7.i11, %c.i11
+                        %result.51.i11, %result.52.i11 = if %here.7.i11 -> (ptr, u64) {
+                          %c.20.i11 = const u32 7
+                          %t.8.i11 = eq %best.4, %c.20.i11
+                          %left.8.i11, %result.15.i11, %result.16.i11 = if %t.8.i11 -> (u32, ptr, u64) {
+                            %p.8.i11 = address @ToldWords.'text7daa2b32ed44f20a
+                            %c.21.i11 = const u64 3
+                            yield %c.12.i11, %p.8.i11, %c.21.i11
+                          } else {
+                            yield %left.7.i11, %result.13.i11, %result.14.i11
+                          }
+                          %here.8.i11 = eq %left.8.i11, %c.i11
+                          %result.49.i11, %result.50.i11 = if %here.8.i11 -> (ptr, u64) {
+                            %c.22.i11 = const u32 8
+                            %t.9.i11 = eq %best.4, %c.22.i11
+                            %left.9.i11, %result.17.i11, %result.18.i11 = if %t.9.i11 -> (u32, ptr, u64) {
+                              %p.9.i11 = address @ToldWords.'text579a6e6b342a11b9
+                              %c.23.i11 = const u64 3
+                              yield %c.12.i11, %p.9.i11, %c.23.i11
+                            } else {
+                              yield %left.8.i11, %result.15.i11, %result.16.i11
+                            }
+                            %here.9.i11 = eq %left.9.i11, %c.i11
+                            %result.47.i11, %result.48.i11 = if %here.9.i11 -> (ptr, u64) {
+                              %c.24.i11 = const u32 9
+                              %t.10.i11 = eq %best.4, %c.24.i11
+                              %left.10.i11, %result.19.i11, %result.20.i11 = if %t.10.i11 -> (u32, ptr, u64) {
+                                %p.10.i11 = address @ToldWords.'text1a91deb374228348
+                                %c.25.i11 = const u64 3
+                                yield %c.12.i11, %p.10.i11, %c.25.i11
+                              } else {
+                                yield %left.9.i11, %result.17.i11, %result.18.i11
+                              }
+                              %here.10.i11 = eq %left.10.i11, %c.i11
+                              %result.45.i11, %result.46.i11 = if %here.10.i11 -> (ptr, u64) {
+                                %c.26.i11 = const u32 10
+                                %t.11.i11 = eq %best.4, %c.26.i11
+                                %left.11.i11, %result.21.i11, %result.22.i11 = if %t.11.i11 -> (u32, ptr, u64) {
+                                  %p.11.i11 = address @ToldWords.'text9cf5d67d71c2b3ec
+                                  %c.27.i11 = const u64 4
+                                  yield %c.12.i11, %p.11.i11, %c.27.i11
+                                } else {
+                                  yield %left.10.i11, %result.19.i11, %result.20.i11
+                                }
+                                %here.11.i11 = eq %left.11.i11, %c.i11
+                                %result.43.i11, %result.44.i11 = if %here.11.i11 -> (ptr, u64) {
+                                  %c.28.i11 = const u32 11
+                                  %t.12.i11 = eq %best.4, %c.28.i11
+                                  %left.12.i11, %result.23.i11, %result.24.i11 = if %t.12.i11 -> (u32, ptr, u64) {
+                                    %p.12.i11 = address @ToldWords.'text6f419d0997e5718e
+                                    %c.29.i11 = const u64 4
+                                    yield %c.12.i11, %p.12.i11, %c.29.i11
+                                  } else {
+                                    yield %left.11.i11, %result.21.i11, %result.22.i11
+                                  }
+                                  %here.12.i11 = eq %left.12.i11, %c.i11
+                                  %result.41.i11, %result.42.i11 = if %here.12.i11 -> (ptr, u64) {
+                                    %c.30.i11 = const u32 12
+                                    %t.13.i11 = eq %best.4, %c.30.i11
+                                    %left.13.i11, %result.25.i11, %result.26.i11 = if %t.13.i11 -> (u32, ptr, u64) {
+                                      %p.13.i11 = address @ToldWords.'text334114c0ca15215e
+                                      %c.31.i11 = const u64 7
+                                      yield %c.12.i11, %p.13.i11, %c.31.i11
+                                    } else {
+                                      yield %left.12.i11, %result.23.i11, %result.24.i11
+                                    }
+                                    %here.13.i11 = eq %left.13.i11, %c.i11
+                                    %result.39.i11, %result.40.i11 = if %here.13.i11 -> (ptr, u64) {
+                                      %c.32.i11 = const u32 13
+                                      %t.14.i11 = eq %best.4, %c.32.i11
+                                      %left.14.i11, %result.27.i11, %result.28.i11 = if %t.14.i11 -> (u32, ptr, u64) {
+                                        %p.14.i11 = address @ToldWords.'texte91c3bb2fce52402
+                                        %c.33.i11 = const u64 7
+                                        yield %c.12.i11, %p.14.i11, %c.33.i11
+                                      } else {
+                                        yield %left.13.i11, %result.25.i11, %result.26.i11
+                                      }
+                                      %here.14.i11 = eq %left.14.i11, %c.i11
+                                      %result.37.i11, %result.38.i11 = if %here.14.i11 -> (ptr, u64) {
+                                        %c.34.i11 = const u32 14
+                                        %t.15.i11 = eq %best.4, %c.34.i11
+                                        %left.15.i11, %result.29.i11, %result.30.i11 = if %t.15.i11 -> (u32, ptr, u64) {
+                                          %p.15.i11 = address @ToldWords.'textb320d08efc79ab78
+                                          %c.35.i11 = const u64 6
+                                          yield %c.12.i11, %p.15.i11, %c.35.i11
+                                        } else {
+                                          yield %left.14.i11, %result.27.i11, %result.28.i11
+                                        }
+                                        %here.15.i11 = eq %left.15.i11, %c.i11
+                                        %result.35.i11, %result.36.i11 = if %here.15.i11 -> (ptr, u64) {
+                                          %c.36.i11 = const u32 15
+                                          %t.16.i11 = eq %best.4, %c.36.i11
+                                          %left.16.i11, %result.31.i11, %result.32.i11 = if %t.16.i11 -> (u32, ptr, u64) {
+                                            %p.16.i11 = address @ToldWords.'text6a937d727b77c219
+                                            %c.37.i11 = const u64 7
+                                            yield %c.12.i11, %p.16.i11, %c.37.i11
+                                          } else {
+                                            yield %left.15.i11, %result.29.i11, %result.30.i11
+                                          }
+                                          %here.16.i11 = eq %left.16.i11, %c.i11
+                                          %result.33.i11, %result.34.i11 = if %here.16.i11 -> (ptr, u64) {
+                                            yield %c.2.i11, %c.3.i11
+                                          } else {
+                                            yield %result.31.i11, %result.32.i11
+                                          }
+                                          yield %result.33.i11, %result.34.i11
+                                        } else {
+                                          yield %result.29.i11, %result.30.i11
+                                        }
+                                        yield %result.35.i11, %result.36.i11
+                                      } else {
+                                        yield %result.27.i11, %result.28.i11
+                                      }
+                                      yield %result.37.i11, %result.38.i11
+                                    } else {
+                                      yield %result.25.i11, %result.26.i11
+                                    }
+                                    yield %result.39.i11, %result.40.i11
+                                  } else {
+                                    yield %result.23.i11, %result.24.i11
+                                  }
+                                  yield %result.41.i11, %result.42.i11
+                                } else {
+                                  yield %result.21.i11, %result.22.i11
+                                }
+                                yield %result.43.i11, %result.44.i11
+                              } else {
+                                yield %result.19.i11, %result.20.i11
+                              }
+                              yield %result.45.i11, %result.46.i11
+                            } else {
+                              yield %result.17.i11, %result.18.i11
+                            }
+                            yield %result.47.i11, %result.48.i11
+                          } else {
+                            yield %result.15.i11, %result.16.i11
+                          }
+                          yield %result.49.i11, %result.50.i11
+                        } else {
+                          yield %result.13.i11, %result.14.i11
+                        }
+                        yield %result.51.i11, %result.52.i11
+                      } else {
+                        yield %result.11.i11, %result.12.i11
+                      }
+                      yield %result.53.i11, %result.54.i11
+                    } else {
+                      yield %result.9.i11, %result.10.i11
+                    }
+                    yield %result.55.i11, %result.56.i11
+                  } else {
+                    yield %result.7.i11, %result.8.i11
+                  }
+                  yield %result.57.i11, %result.58.i11
+                } else {
+                  yield %result.5.i11, %result.6.i11
+                }
+                yield %result.59.i11, %result.60.i11
+              } else {
+                yield %result.3.i11, %result.4.i11
+              }
+              yield %result.61.i11, %result.62.i11
+            } else {
+              yield %result.i11, %result.2.i11
+            }
+            yield %result.63.i11, %result.64.i11
+          } else {
+            yield %result.9, %result.10
+          }
+          yield %result.11, %result.12
+        } else {
+          yield %result.7, %result.8
+        }
+        yield %result.13, %result.14
+      } else {
+        yield %result.5, %result.6
+      }
+      yield %result.15, %result.16
+    } else {
+      yield %result.3, %result.4
+    }
+    yield %result.17, %result.18
+  } else {
+    yield %result, %result.2
+  }
+  return %result.19, %result.20
+}
+
+fn @ToldWords.put_as_text(%b: ptr 64, %source'0: ptr 1 by %source'1, %source'1: u64, %start: u32, %end: u32) -> () effect sim {
+  %c = const u32 0
+  %p = address @ToldWords.'text8a331fdde7032f33
+  %c.2 = const u64 1
+  call @Said.put(%b, %p, %c.2)
+  %t = convert u64, %end
+  %t.2 = convert u64, %start
+  %t.3 = add %t.2, %c.2
+  %t.4 = gt %t, %t.3
+  if guessed %t.4 {
+    %c.3 = const u32 1
+    %t.5 = sub %end, %c.3
+    %t.6 = add %start, %c.3
+    %t.7 = lt %t.6, %t.5
+    %i.9, %from.7 = if %t.7 -> (u32, u32) {
+      %i.8, %from.6, %turns.3 = loop bound 4294967296 ends carry(%i: u32 = %t.6, %from: u32 = %t.6, %turns: u32 = %c) -> (u32, u32, u32) {
+        %c.4 = const u32 4294967295
+        %t.8 = eq %turns, %c.4
+        if %t.8 {
+          %p.2 = address @ToldWords.'text0f3ecb04c3bc54a9
+          fault %p.2
+          yield
+        }
+        %t.9 = add.wrap %turns, %c.3
+        %t.10 = convert u64, %i
+        %t.11 = lt %t.10, %source'1
+        %left.2 = if %t.11 -> (u32) {
+          yield %c
+        } else {
+          %c.5 = const u32 2
+          yield %c.5
+        }
+        %here = eq %left.2, %c
+        %i.6, %from.4 = if %here -> (u32, u32) {
+          %t.12 = convert u64, %i
+          %p.3 = index %source'0, %t.12, 1
+          %t.13 = load u8, %p.3 + 0
+          %c.6 = const u8 0
+          %t.14 = add %i, %c.3
+          %t.15 = convert u64, %t.14
+          %t.16 = lt %t.15, %source'1
+          %kept = if %t.16 -> (u8) {
+            %t.17 = convert u64, %t.14
+            %p.4 = index %source'0, %t.17, 1
+            %t.18 = load u8, %p.4 + 0
+            yield %t.18
+          } else {
+            yield %c.6
+          }
+          %c.7 = const u8 92
+          %t.19 = eq %t.13, %c.7
+          %t.20 = add.wrap %i, %c.3
+          %t.21 = lt %t.20, %t.5
+          %t.22 = and %t.19, %t.21
+          %c.8 = const u8 39
+          %t.23 = eq %kept, %c.8
+          %t.24 = and %t.22, %t.23
+          %i.5, %from.3 = if guessed %t.24 -> (u32, u32) {
+            %i.2 = prove %i, 0, 4294967292
+            %c.i1 = const ptr null
+            %c.2.i1 = const u64 0
+            %t.i1 = convert u64, %i.2
+            %t.2.i1 = le %t.i1, %source'1
+            %kept.3.i1, %kept.4.i1 = if %t.2.i1 -> (ptr, u64) {
+              %t.3.i1 = convert u64, %from
+              %t.4.i1 = convert u64, %i.2
+              %t.5.i1 = le %t.3.i1, %t.4.i1
+              %kept.i1, %kept.2.i1 = if %t.5.i1 -> (ptr, u64) {
+                %t.6.i1 = convert u64, %from
+                %p.i1 = index %source'0, %t.6.i1, 1
+                %t.7.i1 = convert u64, %i.2
+                %t.8.i1 = convert u64, %from
+                %t.9.i1 = sub %t.7.i1, %t.8.i1
+                yield %p.i1, %t.9.i1
+              } else {
+                yield %c.i1, %c.2.i1
+              }
+              yield %kept.i1, %kept.2.i1
+            } else {
+              yield %c.i1, %c.2.i1
+            }
+            call @Said.put(%b, %kept.3.i1, %kept.4.i1)
+            %p.5 = address @ToldWords.'text265fda17a34611b1
+            call @Said.put(%b, %p.5, %c.2)
+            %c.9 = const u32 2
+            %t.25 = add %i, %c.9
+            yield %t.25, %t.25
+          } else {
+            %c.10 = const u8 34
+            %t.26 = eq %t.13, %c.10
+            %i.4, %from.2 = if %t.26 -> (u32, u32) {
+              %i.3 = prove %i, 0, 4294967293
+              %c.i2 = const ptr null
+              %c.2.i2 = const u64 0
+              %t.i2 = convert u64, %i.3
+              %t.2.i2 = le %t.i2, %source'1
+              %kept.3.i2, %kept.4.i2 = if %t.2.i2 -> (ptr, u64) {
+                %t.3.i2 = convert u64, %from
+                %t.4.i2 = convert u64, %i.3
+                %t.5.i2 = le %t.3.i2, %t.4.i2
+                %kept.i2, %kept.2.i2 = if %t.5.i2 -> (ptr, u64) {
+                  %t.6.i2 = convert u64, %from
+                  %p.i2 = index %source'0, %t.6.i2, 1
+                  %t.7.i2 = convert u64, %i.3
+                  %t.8.i2 = convert u64, %from
+                  %t.9.i2 = sub %t.7.i2, %t.8.i2
+                  yield %p.i2, %t.9.i2
+                } else {
+                  yield %c.i2, %c.2.i2
+                }
+                yield %kept.i2, %kept.2.i2
+              } else {
+                yield %c.i2, %c.2.i2
+              }
+              call @Said.put(%b, %kept.3.i2, %kept.4.i2)
+              %p.6 = address @ToldWords.'text1ad070bb285bc0fd
+              %c.11 = const u64 2
+              call @Said.put(%b, %p.6, %c.11)
+              %t.27 = add %i, %c.3
+              yield %t.27, %t.27
+            } else {
+              %t.28 = add %i, %c.3
+              yield %t.28, %from
+            }
+            yield %i.4, %from.2
+          }
+          yield %i.5, %from.3
+        } else {
+          yield %i, %from
+        }
+        %c.12 = const u32 2
+        %stays = lt %left.2, %c.12
+        %c.13 = const bool false
+        %more, %i.7, %from.5, %turns.2 = if %stays -> (bool, u32, u32, u32) {
+          %t.29 = lt %i.6, %t.5
+          yield %t.29, %i.6, %from.4, %t.9
+        } else {
+          yield %c.13, %i.6, %from.4, %t.9
+        }
+        next %i.7, %from.5, %turns.2 while %more
+      }
+      yield %i.8, %from.6
+    } else {
+      yield %t.6, %t.6
+    }
+    %t.30 = min %i.9, %t.5
+    %t.31 = prove %t.30, 0, 4294967294
+    %c.i3 = const ptr null
+    %c.2.i3 = const u64 0
+    %t.i3 = convert u64, %t.31
+    %t.2.i3 = le %t.i3, %source'1
+    %kept.3.i3, %kept.4.i3 = if %t.2.i3 -> (ptr, u64) {
+      %t.3.i3 = convert u64, %from.7
+      %t.4.i3 = convert u64, %t.31
+      %t.5.i3 = le %t.3.i3, %t.4.i3
+      %kept.i3, %kept.2.i3 = if %t.5.i3 -> (ptr, u64) {
+        %t.6.i3 = convert u64, %from.7
+        %p.i3 = index %source'0, %t.6.i3, 1
+        %t.7.i3 = convert u64, %t.31
+        %t.8.i3 = convert u64, %from.7
+        %t.9.i3 = sub %t.7.i3, %t.8.i3
+        yield %p.i3, %t.9.i3
+      } else {
+        yield %c.i3, %c.2.i3
+      }
+      yield %kept.i3, %kept.2.i3
+    } else {
+      yield %c.i3, %c.2.i3
+    }
+    call @Said.put(%b, %kept.3.i3, %kept.4.i3)
+    yield
+  }
+  %p.7 = address @ToldWords.'text8a331fdde7032f33
+  call @Said.put(%b, %p.7, %c.2)
+  return
+}
+
+fn @ToldWords.say(%b: ptr 64, %source'0: ptr 1 by %source'1, %source'1: u64, %tokens'0: ptr 28 by %tokens'1, %tokens'1: u64, %d'0: u8, %d'1: u8, %d'2: u32, %d'3: u32, %d'4: u32, %d'5: u32) -> () effect sim {
+  %c.2 = const u8 0
+  %t = eq %d'0, %c.2
+  if %t {
+    %b.i1 = offset %b + 0 holds 64
+    %source'0.i1 = offset %source'0 + 0 holds 1 by %source'1
+    %c.i1 = const u8 0
+    %t.i1 = convert u64, %d'2
+    %t.2.i1 = lt %t.i1, %source'1
+    %kept.i1 = if %t.2.i1 -> (u8) {
+      %t.3.i1 = convert u64, %d'2
+      %p.i1 = index %source'0.i1, %t.3.i1, 1
+      %t.4.i1 = load u8, %p.i1 + 0
+      yield %t.4.i1
+    } else {
+      yield %c.i1
+    }
+    %c.2.i1 = const u8 33
+    %t.5.i1 = eq %kept.i1, %c.2.i1
+    %meant.4.i1 = if %t.5.i1 -> (u8) {
+      %source'0.i1.i1 = offset %source'0.i1 + 0 holds 1 by %source'1
+      %c.i1.i1 = const u32 0
+      %c.2.i1.i1 = const bool false
+      %t.i1.i1 = gt %d'2, %c.i1.i1
+      %end.6.i1.i1 = if %t.i1.i1 -> (u32) {
+        %end.5.i1.i1, %turns.3.i1.i1 = loop bound 4294967296 ends carry(%end.i1.i1: u32 = %d'2, %turns.i1.i1: u32 = %c.i1.i1) -> (u32, u32) {
+          %c.3.i1.i1 = const u32 4294967295
+          %t.2.i1.i1 = eq %turns.i1.i1, %c.3.i1.i1
+          if %t.2.i1.i1 {
+            %p.i1.i1 = address @ToldWords.'text9544c10ab3189295
+            fault %p.i1.i1
+            yield
+          }
+          %c.4.i1.i1 = const u32 1
+          %t.3.i1.i1 = add.wrap %turns.i1.i1, %c.4.i1.i1
+          %t.4.i1.i1 = sub %end.i1.i1, %c.4.i1.i1
+          %t.5.i1.i1 = convert u64, %t.4.i1.i1
+          %t.6.i1.i1 = lt %t.5.i1.i1, %source'1
+          %left.2.i1.i1 = if %t.6.i1.i1 -> (u32) {
+            yield %c.i1.i1
+          } else {
+            %c.5.i1.i1 = const u32 2
+            yield %c.5.i1.i1
+          }
+          %here.i1.i1 = eq %left.2.i1.i1, %c.i1.i1
+          %left.4.i1.i1, %end.3.i1.i1 = if %here.i1.i1 -> (u32, u32) {
+            %t.7.i1.i1 = convert u64, %t.4.i1.i1
+            %p.2.i1.i1 = index %source'0.i1.i1, %t.7.i1.i1, 1
+            %t.8.i1.i1 = load u8, %p.2.i1.i1 + 0
+            %c.7.i1.i1 = const u8 32
+            %t.9.i1.i1 = ne %t.8.i1.i1, %c.7.i1.i1
+            %left.3.i1.i1 = if %t.9.i1.i1 -> (u32) {
+              %c.8.i1.i1 = const u32 2
+              yield %c.8.i1.i1
+            } else {
+              yield %left.2.i1.i1
+            }
+            %here.2.i1.i1 = eq %left.3.i1.i1, %c.i1.i1
+            %end.2.i1.i1 = if %here.2.i1.i1 -> (u32) {
+              %t.10.i1.i1 = sub %end.i1.i1, %c.4.i1.i1
+              yield %t.10.i1.i1
+            } else {
+              yield %end.i1.i1
+            }
+            yield %left.3.i1.i1, %end.2.i1.i1
+          } else {
+            yield %left.2.i1.i1, %end.i1.i1
+          }
+          %c.9.i1.i1 = const u32 2
+          %stays.i1.i1 = lt %left.4.i1.i1, %c.9.i1.i1
+          %more.i1.i1, %end.4.i1.i1, %turns.2.i1.i1 = if %stays.i1.i1 -> (bool, u32, u32) {
+            %t.11.i1.i1 = gt %end.3.i1.i1, %c.i1.i1
+            yield %t.11.i1.i1, %end.3.i1.i1, %t.3.i1.i1
+          } else {
+            yield %c.2.i1.i1, %end.3.i1.i1, %t.3.i1.i1
+          }
+          next %end.4.i1.i1, %turns.2.i1.i1 while %more.i1.i1
+        }
+        yield %end.5.i1.i1
+      } else {
+        yield %d'2
+      }
+      %t.12.i1.i1 = gt %end.6.i1.i1, %c.i1.i1
+      %from.6.i1.i1 = if %t.12.i1.i1 -> (u32) {
+        %from.5.i1.i1, %turns.7.i1.i1 = loop bound 4294967296 ends carry(%from.i1.i1: u32 = %end.6.i1.i1, %turns.5.i1.i1: u32 = %c.i1.i1) -> (u32, u32) {
+          %c.10.i1.i1 = const u32 4294967295
+          %t.13.i1.i1 = eq %turns.5.i1.i1, %c.10.i1.i1
+          if %t.13.i1.i1 {
+            %p.3.i1.i1 = address @ToldWords.'text8ac0c61cfd6f20df
+            fault %p.3.i1.i1
+            yield
+          }
+          %c.11.i1.i1 = const u32 1
+          %t.14.i1.i1 = add.wrap %turns.5.i1.i1, %c.11.i1.i1
+          %t.15.i1.i1 = sub %from.i1.i1, %c.11.i1.i1
+          %t.16.i1.i1 = convert u64, %t.15.i1.i1
+          %t.17.i1.i1 = lt %t.16.i1.i1, %source'1
+          %left.8.i1.i1 = if %t.17.i1.i1 -> (u32) {
+            yield %c.i1.i1
+          } else {
+            %c.12.i1.i1 = const u32 2
+            yield %c.12.i1.i1
+          }
+          %here.3.i1.i1 = eq %left.8.i1.i1, %c.i1.i1
+          %left.10.i1.i1, %from.3.i1.i1 = if %here.3.i1.i1 -> (u32, u32) {
+            %t.18.i1.i1 = convert u64, %t.15.i1.i1
+            %p.4.i1.i1 = index %source'0.i1.i1, %t.18.i1.i1, 1
+            %t.19.i1.i1 = load u8, %p.4.i1.i1 + 0
+            %c.3.i1.i1.i1 = const u8 48
+            %t.i1.i1.i1 = ge %t.19.i1.i1, %c.3.i1.i1.i1
+            %c.4.i1.i1.i1 = const u8 57
+            %t.2.i1.i1.i1 = le %t.19.i1.i1, %c.4.i1.i1.i1
+            %t.3.i1.i1.i1 = and %t.i1.i1.i1, %t.2.i1.i1.i1
+            %c.5.i1.i1.i1 = const u8 97
+            %t.4.i1.i1.i1 = ge %t.19.i1.i1, %c.5.i1.i1.i1
+            %c.6.i1.i1.i1 = const u8 122
+            %t.5.i1.i1.i1 = le %t.19.i1.i1, %c.6.i1.i1.i1
+            %t.6.i1.i1.i1 = and %t.4.i1.i1.i1, %t.5.i1.i1.i1
+            %t.7.i1.i1.i1 = or %t.3.i1.i1.i1, %t.6.i1.i1.i1
+            %c.7.i1.i1.i1 = const u8 65
+            %t.8.i1.i1.i1 = ge %t.19.i1.i1, %c.7.i1.i1.i1
+            %c.8.i1.i1.i1 = const u8 90
+            %t.9.i1.i1.i1 = le %t.19.i1.i1, %c.8.i1.i1.i1
+            %t.10.i1.i1.i1 = and %t.8.i1.i1.i1, %t.9.i1.i1.i1
+            %t.11.i1.i1.i1 = or %t.7.i1.i1.i1, %t.10.i1.i1.i1
+            %c.14.i1.i1 = const u8 95
+            %t.20.i1.i1 = eq %t.19.i1.i1, %c.14.i1.i1
+            %t.21.i1.i1 = or %t.11.i1.i1.i1, %t.20.i1.i1
+            %t.22.i1.i1 = not %t.21.i1.i1
+            %left.9.i1.i1 = if guessed %t.22.i1.i1 -> (u32) {
+              %c.15.i1.i1 = const u32 2
+              yield %c.15.i1.i1
+            } else {
+              yield %left.8.i1.i1
+            }
+            %here.4.i1.i1 = eq %left.9.i1.i1, %c.i1.i1
+            %from.2.i1.i1 = if %here.4.i1.i1 -> (u32) {
+              %t.23.i1.i1 = sub %from.i1.i1, %c.11.i1.i1
+              yield %t.23.i1.i1
+            } else {
+              yield %from.i1.i1
+            }
+            yield %left.9.i1.i1, %from.2.i1.i1
+          } else {
+            yield %left.8.i1.i1, %from.i1.i1
+          }
+          %c.16.i1.i1 = const u32 2
+          %stays.2.i1.i1 = lt %left.10.i1.i1, %c.16.i1.i1
+          %more.2.i1.i1, %from.4.i1.i1, %turns.6.i1.i1 = if %stays.2.i1.i1 -> (bool, u32, u32) {
+            %t.24.i1.i1 = gt %from.3.i1.i1, %c.i1.i1
+            yield %t.24.i1.i1, %from.3.i1.i1, %t.14.i1.i1
+          } else {
+            yield %c.2.i1.i1, %from.3.i1.i1, %t.14.i1.i1
+          }
+          next %from.4.i1.i1, %turns.6.i1.i1 while %more.2.i1.i1
+        }
+        yield %from.5.i1.i1
+      } else {
+        yield %end.6.i1.i1
+      }
+      %t.25.i1.i1 = eq %end.6.i1.i1, %c.i1.i1
+      %left.13.i1.i1, %result.i1.i1 = if %t.25.i1.i1 -> (u32, bool) {
+        %c.17.i1.i1 = const u32 3
+        yield %c.17.i1.i1, %c.2.i1.i1
+      } else {
+        yield %c.i1.i1, %c.2.i1.i1
+      }
+      %here.5.i1.i1 = eq %left.13.i1.i1, %c.i1.i1
+      %result.6.i1.i1 = if %here.5.i1.i1 -> (bool) {
+        %t.26.i1.i1 = eq %from.6.i1.i1, %end.6.i1.i1
+        %left.16.i1.i1, %result.4.i1.i1 = if %t.26.i1.i1 -> (u32, bool) {
+          %c.18.i1.i1 = const u32 1
+          %t.27.i1.i1 = sub %end.6.i1.i1, %c.18.i1.i1
+          %t.28.i1.i1 = convert u64, %t.27.i1.i1
+          %t.29.i1.i1 = lt %t.28.i1.i1, %source'1
+          %left.14.i1.i1, %result.2.i1.i1 = if %t.29.i1.i1 -> (u32, bool) {
+            yield %left.13.i1.i1, %result.i1.i1
+          } else {
+            %c.19.i1.i1 = const u32 3
+            yield %c.19.i1.i1, %c.2.i1.i1
+          }
+          %here.6.i1.i1 = eq %left.14.i1.i1, %c.i1.i1
+          %left.15.i1.i1, %result.3.i1.i1 = if %here.6.i1.i1 -> (u32, bool) {
+            %t.30.i1.i1 = convert u64, %t.27.i1.i1
+            %p.5.i1.i1 = index %source'0.i1.i1, %t.30.i1.i1, 1
+            %t.31.i1.i1 = load u8, %p.5.i1.i1 + 0
+            %c.21.i1.i1 = const u8 41
+            %t.32.i1.i1 = eq %t.31.i1.i1, %c.21.i1.i1
+            %c.22.i1.i1 = const u8 93
+            %t.33.i1.i1 = eq %t.31.i1.i1, %c.22.i1.i1
+            %t.34.i1.i1 = or %t.32.i1.i1, %t.33.i1.i1
+            %c.23.i1.i1 = const u8 34
+            %t.35.i1.i1 = eq %t.31.i1.i1, %c.23.i1.i1
+            %t.36.i1.i1 = or %t.34.i1.i1, %t.35.i1.i1
+            %c.24.i1.i1 = const u8 39
+            %t.37.i1.i1 = eq %t.31.i1.i1, %c.24.i1.i1
+            %t.38.i1.i1 = or %t.36.i1.i1, %t.37.i1.i1
+            %c.25.i1.i1 = const u32 3
+            yield %c.25.i1.i1, %t.38.i1.i1
+          } else {
+            yield %left.14.i1.i1, %result.2.i1.i1
+          }
+          yield %left.15.i1.i1, %result.3.i1.i1
+        } else {
+          yield %left.13.i1.i1, %result.i1.i1
+        }
+        %here.7.i1.i1 = eq %left.16.i1.i1, %c.i1.i1
+        %result.5.i1.i1 = if %here.7.i1.i1 -> (bool) {
+          %end.7.i1.i1 = prove %end.6.i1.i1, 1, 4294967295
+          %c.i2.i1.i1 = const ptr null
+          %c.2.i2.i1.i1 = const u64 0
+          %t.i2.i1.i1 = convert u64, %end.7.i1.i1
+          %t.2.i2.i1.i1 = le %t.i2.i1.i1, %source'1
+          %kept.3.i2.i1.i1, %kept.4.i2.i1.i1 = if %t.2.i2.i1.i1 -> (ptr, u64) {
+            %t.3.i2.i1.i1 = convert u64, %from.6.i1.i1
+            %t.4.i2.i1.i1 = convert u64, %end.7.i1.i1
+            %t.5.i2.i1.i1 = le %t.3.i2.i1.i1, %t.4.i2.i1.i1
+            %kept.i2.i1.i1, %kept.2.i2.i1.i1 = if %t.5.i2.i1.i1 -> (ptr, u64) {
+              %t.6.i2.i1.i1 = convert u64, %from.6.i1.i1
+              %p.i2.i1.i1 = index %source'0.i1.i1, %t.6.i2.i1.i1, 1
+              %t.7.i2.i1.i1 = convert u64, %end.7.i1.i1
+              %t.8.i2.i1.i1 = convert u64, %from.6.i1.i1
+              %t.9.i2.i1.i1 = sub %t.7.i2.i1.i1, %t.8.i2.i1.i1
+              yield %p.i2.i1.i1, %t.9.i2.i1.i1
+            } else {
+              yield %c.i2.i1.i1, %c.2.i2.i1.i1
+            }
+            yield %kept.i2.i1.i1, %kept.2.i2.i1.i1
+          } else {
+            yield %c.i2.i1.i1, %c.2.i2.i1.i1
+          }
+          %p.6.i1.i1 = address @ToldWords.'text6201111b83a0cb5b
+          %c.28.i1.i1 = const u64 3
+          %r.i3.i1.i1 = call @Views.equal(%kept.3.i2.i1.i1, %kept.4.i2.i1.i1, %p.6.i1.i1, %c.28.i1.i1) -> (bool)
+          %t.39.i1.i1 = if %r.i3.i1.i1 -> (bool) {
+            %c.29.i1.i1 = const bool true
+            yield %c.29.i1.i1
+          } else {
+            %p.7.i1.i1 = address @ToldWords.'text7175517a370b5cd2
+            %c.30.i1.i1 = const u64 2
+            %r.i4.i1.i1 = call @Views.equal(%kept.3.i2.i1.i1, %kept.4.i2.i1.i1, %p.7.i1.i1, %c.30.i1.i1) -> (bool)
+            yield %r.i4.i1.i1
+          }
+          %t.40.i1.i1 = if %t.39.i1.i1 -> (bool) {
+            %c.31.i1.i1 = const bool true
+            yield %c.31.i1.i1
+          } else {
+            %p.8.i1.i1 = address @ToldWords.'text254bb97b57f12e16
+            %r.i5.i1.i1 = call @Views.equal(%kept.3.i2.i1.i1, %kept.4.i2.i1.i1, %p.8.i1.i1, %c.28.i1.i1) -> (bool)
+            yield %r.i5.i1.i1
+          }
+          %t.41.i1.i1 = if %t.40.i1.i1 -> (bool) {
+            %c.32.i1.i1 = const bool true
+            yield %c.32.i1.i1
+          } else {
+            %p.9.i1.i1 = address @ToldWords.'text935f68319d4f227e
+            %c.33.i1.i1 = const u64 2
+            %r.i6.i1.i1 = call @Views.equal(%kept.3.i2.i1.i1, %kept.4.i2.i1.i1, %p.9.i1.i1, %c.33.i1.i1) -> (bool)
+            yield %r.i6.i1.i1
+          }
+          %t.42.i1.i1 = if %t.41.i1.i1 -> (bool) {
+            %c.34.i1.i1 = const bool true
+            yield %c.34.i1.i1
+          } else {
+            %p.10.i1.i1 = address @ToldWords.'text21af6f1260f927f5
+            %c.35.i1.i1 = const u64 4
+            %r.i7.i1.i1 = call @Views.equal(%kept.3.i2.i1.i1, %kept.4.i2.i1.i1, %p.10.i1.i1, %c.35.i1.i1) -> (bool)
+            yield %r.i7.i1.i1
+          }
+          %t.43.i1.i1 = if %t.42.i1.i1 -> (bool) {
+            %c.36.i1.i1 = const bool true
+            yield %c.36.i1.i1
+          } else {
+            %p.11.i1.i1 = address @ToldWords.'text7dd530c4d36da47c
+            %c.37.i1.i1 = const u64 4
+            %r.i8.i1.i1 = call @Views.equal(%kept.3.i2.i1.i1, %kept.4.i2.i1.i1, %p.11.i1.i1, %c.37.i1.i1) -> (bool)
+            yield %r.i8.i1.i1
+          }
+          %t.44.i1.i1 = if %t.43.i1.i1 -> (bool) {
+            %c.38.i1.i1 = const bool true
+            yield %c.38.i1.i1
+          } else {
+            %p.12.i1.i1 = address @ToldWords.'text07a8750738828ffd
+            %c.39.i1.i1 = const u64 5
+            %r.i9.i1.i1 = call @Views.equal(%kept.3.i2.i1.i1, %kept.4.i2.i1.i1, %p.12.i1.i1, %c.39.i1.i1) -> (bool)
+            yield %r.i9.i1.i1
+          }
+          %t.45.i1.i1 = if %t.44.i1.i1 -> (bool) {
+            %c.40.i1.i1 = const bool true
+            yield %c.40.i1.i1
+          } else {
+            %p.13.i1.i1 = address @ToldWords.'text7187f0675eb38279
+            %c.41.i1.i1 = const u64 6
+            %r.i10.i1.i1 = call @Views.equal(%kept.3.i2.i1.i1, %kept.4.i2.i1.i1, %p.13.i1.i1, %c.41.i1.i1) -> (bool)
+            yield %r.i10.i1.i1
+          }
+          %t.46.i1.i1 = if %t.45.i1.i1 -> (bool) {
+            %c.42.i1.i1 = const bool true
+            yield %c.42.i1.i1
+          } else {
+            %p.14.i1.i1 = address @ToldWords.'text582967534d0f909d
+            %c.43.i1.i1 = const u64 2
+            %r.i11.i1.i1 = call @Views.equal(%kept.3.i2.i1.i1, %kept.4.i2.i1.i1, %p.14.i1.i1, %c.43.i1.i1) -> (bool)
+            yield %r.i11.i1.i1
+          }
+          %t.47.i1.i1 = if %t.46.i1.i1 -> (bool) {
+            %c.44.i1.i1 = const bool true
+            yield %c.44.i1.i1
+          } else {
+            %p.15.i1.i1 = address @ToldWords.'text5e1cf42878df58fe
+            %c.45.i1.i1 = const u64 5
+            %r.i12.i1.i1 = call @Views.equal(%kept.3.i2.i1.i1, %kept.4.i2.i1.i1, %p.15.i1.i1, %c.45.i1.i1) -> (bool)
+            yield %r.i12.i1.i1
+          }
+          %t.48.i1.i1 = if %t.47.i1.i1 -> (bool) {
+            %c.46.i1.i1 = const bool true
+            yield %c.46.i1.i1
+          } else {
+            %p.16.i1.i1 = address @ToldWords.'text4945a70fa7f9c13f
+            %c.47.i1.i1 = const u64 5
+            %r.i13.i1.i1 = call @Views.equal(%kept.3.i2.i1.i1, %kept.4.i2.i1.i1, %p.16.i1.i1, %c.47.i1.i1) -> (bool)
+            yield %r.i13.i1.i1
+          }
+          %t.49.i1.i1 = not %t.48.i1.i1
+          yield %t.49.i1.i1
+        } else {
+          yield %result.4.i1.i1
+        }
+        yield %result.5.i1.i1
+      } else {
+        yield %result.i1.i1
+      }
+      %c.3.i1 = const u8 1
+      %c.4.i1 = const u8 2
+      %t.6.i1 = select %result.6.i1.i1, %c.3.i1, %c.4.i1
+      yield %t.6.i1
+    } else {
+      %p.2.i1 = address @ToldWords.'textafba2418d6aec23d
+      %c.5.i1 = const u64 3
+      %r.2.i1 = call @ToldWords.begins(%source'0.i1, %source'1, %d'2, %p.2.i1, %c.5.i1) -> (bool)
+      %t.7.i1 = if %r.2.i1 -> (bool) {
+        %c.7.i1 = const bool true
+        yield %c.7.i1
+      } else {
+        %p.3.i1 = address @ToldWords.'textd4f85d36757c12f0
+        %r.3.i1 = call @ToldWords.begins(%source'0.i1, %source'1, %d'2, %p.3.i1, %c.5.i1) -> (bool)
+        yield %r.3.i1
+      }
+      %meant.3.i1 = if guessed %t.7.i1 -> (u8) {
+        %c.8.i1 = const u8 3
+        yield %c.8.i1
+      } else {
+        %p.4.i1 = address @ToldWords.'text8db71ed28b0f2f14
+        %c.9.i1 = const u64 2
+        %r.4.i1 = call @ToldWords.begins(%source'0.i1, %source'1, %d'2, %p.4.i1, %c.9.i1) -> (bool)
+        %meant.2.i1 = if guessed %r.4.i1 -> (u8) {
+          %c.10.i1 = const u8 4
+          yield %c.10.i1
+        } else {
+          %p.5.i1 = address @ToldWords.'text45ca84540972d0c1
+          %r.5.i1 = call @ToldWords.begins(%source'0.i1, %source'1, %d'2, %p.5.i1, %c.5.i1) -> (bool)
+          %t.8.i1 = if %r.5.i1 -> (bool) {
+            %c.11.i1 = const bool true
+            yield %c.11.i1
+          } else {
+            %p.6.i1 = address @ToldWords.'text4b6b1bf3818d4e6c
+            %r.6.i1 = call @ToldWords.begins(%source'0.i1, %source'1, %d'2, %p.6.i1, %c.5.i1) -> (bool)
+            yield %r.6.i1
+          }
+          %meant.i1 = if guessed %t.8.i1 -> (u8) {
+            %c.12.i1 = const u8 5
+            yield %c.12.i1
+          } else {
+            yield %c.i1
+          }
+          yield %meant.i1
+        }
+        yield %meant.2.i1
+      }
+      yield %meant.3.i1
+    }
+    %p.7.i1 = address @ToldWords.'textc8b360e45ecfd445
+    %c.13.i1 = const u64 22
+    call @Said.put(%b.i1, %p.7.i1, %c.13.i1)
+    %c.i2.i1 = const ptr null
+    %c.2.i2.i1 = const u64 0
+    %t.i2.i1 = convert u64, %d'3
+    %t.2.i2.i1 = le %t.i2.i1, %source'1
+    %kept.3.i2.i1, %kept.4.i2.i1 = if %t.2.i2.i1 -> (ptr, u64) {
+      %t.3.i2.i1 = convert u64, %d'2
+      %t.4.i2.i1 = convert u64, %d'3
+      %t.5.i2.i1 = le %t.3.i2.i1, %t.4.i2.i1
+      %kept.i2.i1, %kept.2.i2.i1 = if %t.5.i2.i1 -> (ptr, u64) {
+        %t.6.i2.i1 = convert u64, %d'2
+        %p.i2.i1 = index %source'0.i1, %t.6.i2.i1, 1
+        %t.7.i2.i1 = convert u64, %d'3
+        %t.8.i2.i1 = convert u64, %d'2
+        %t.9.i2.i1 = sub %t.7.i2.i1, %t.8.i2.i1
+        yield %p.i2.i1, %t.9.i2.i1
+      } else {
+        yield %c.i2.i1, %c.2.i2.i1
+      }
+      yield %kept.i2.i1, %kept.2.i2.i1
+    } else {
+      yield %c.i2.i1, %c.2.i2.i1
+    }
+    call @Said.put(%b.i1, %kept.3.i2.i1, %kept.4.i2.i1)
+    %p.8.i1 = address @ToldWords.'text8d33f520a3c4cef8
+    %c.14.i1 = const u64 1
+    call @Said.put(%b.i1, %p.8.i1, %c.14.i1)
+    %c.15.i1 = const u8 2
+    call @Said.turn(%b.i1, %c.15.i1)
+    %t.9.i1 = eq %meant.4.i1, %c.i1
+    if %t.9.i1 {
+      %p.9.i1 = address @ToldWords.'text307c43af50f308d1
+      call @Said.put(%b.i1, %p.9.i1, %c.13.i1)
+      yield
+    } else {
+      %p.10.i1 = address @ToldWords.'text4899504448a5a64d
+      %c.16.i1 = const u64 5
+      call @Said.put(%b.i1, %p.10.i1, %c.16.i1)
+      %c.17.i1 = const u8 1
+      %t.10.i1 = eq %meant.4.i1, %c.17.i1
+      %p.11.i1 = address @ToldWords.'textc10987bd7cf853f6
+      %c.18.i1 = const u64 2
+      %t.11.i1 = eq %meant.4.i1, %c.15.i1
+      %p.12.i1 = address @ToldWords.'text254bb97b57f12e16
+      %c.19.i1 = const u64 3
+      %c.20.i1 = const u8 3
+      %t.12.i1 = eq %meant.4.i1, %c.20.i1
+      %p.13.i1 = address @ToldWords.'text3973e022e93220f9
+      %c.21.i1 = const u8 4
+      %t.13.i1 = eq %meant.4.i1, %c.21.i1
+      %p.14.i1 = address @ToldWords.'text684888c0ebb17f37
+      %p.15.i1 = address @ToldWords.'text8a331fdde7032f33
+      %t.14.i1 = select %t.13.i1, %p.14.i1, %p.15.i1
+      %t.15.i1 = select %t.13.i1, %c.14.i1, %c.14.i1
+      %t.16.i1 = select %t.12.i1, %p.13.i1, %t.14.i1
+      %t.17.i1 = select %t.12.i1, %c.14.i1, %t.15.i1
+      %t.18.i1 = select %t.11.i1, %p.12.i1, %t.16.i1
+      %t.19.i1 = select %t.11.i1, %c.19.i1, %t.17.i1
+      %t.20.i1 = select %t.10.i1, %p.11.i1, %t.18.i1
+      %t.21.i1 = select %t.10.i1, %c.18.i1, %t.19.i1
+      call @Said.put(%b.i1, %t.20.i1, %t.21.i1)
+      %p.16.i1 = address @ToldWords.'textfcf12e1edf4c48f3
+      %c.22.i1 = const u64 10
+      call @Said.put(%b.i1, %p.16.i1, %c.22.i1)
+      yield
+    }
+    %t.22.i1 = eq %meant.4.i1, %c.i1
+    %t.23.i1 = le %meant.4.i1, %c.15.i1
+    %c.23.i1 = const u8 1
+    %t.24.i1 = select %t.23.i1, %c.23.i1, %c.15.i1
+    %t.25.i1 = select %t.22.i1, %c.i1, %t.24.i1
+    call @Said.edit(%b.i1, %d'2, %d'3, %t.25.i1)
+    %t.26.i1 = eq %meant.4.i1, %c.i1
+    %c.24.i1 = const ptr null
+    %c.25.i1 = const u64 0
+    %t.27.i1 = eq %meant.4.i1, %c.23.i1
+    %p.17.i1 = address @ToldWords.'textc10987bd7cf853f6
+    %c.26.i1 = const u64 2
+    %t.28.i1 = eq %meant.4.i1, %c.15.i1
+    %p.18.i1 = address @ToldWords.'textfb8f29af1d93b736
+    %c.27.i1 = const u64 4
+    %c.28.i1 = const u8 3
+    %t.29.i1 = eq %meant.4.i1, %c.28.i1
+    %p.19.i1 = address @ToldWords.'text3973e022e93220f9
+    %c.29.i1 = const u8 4
+    %t.30.i1 = eq %meant.4.i1, %c.29.i1
+    %p.20.i1 = address @ToldWords.'text684888c0ebb17f37
+    %p.21.i1 = address @ToldWords.'text8a331fdde7032f33
+    %t.31.i1 = select %t.30.i1, %p.20.i1, %p.21.i1
+    %t.32.i1 = select %t.30.i1, %c.14.i1, %c.14.i1
+    %t.33.i1 = select %t.29.i1, %p.19.i1, %t.31.i1
+    %t.34.i1 = select %t.29.i1, %c.14.i1, %t.32.i1
+    %t.35.i1 = select %t.28.i1, %p.18.i1, %t.33.i1
+    %t.36.i1 = select %t.28.i1, %c.27.i1, %t.34.i1
+    %t.37.i1 = select %t.27.i1, %p.17.i1, %t.35.i1
+    %t.38.i1 = select %t.27.i1, %c.26.i1, %t.36.i1
+    %t.39.i1 = select %t.26.i1, %c.24.i1, %t.37.i1
+    %t.40.i1 = select %t.26.i1, %c.25.i1, %t.38.i1
+    call @Said.put(%b.i1, %t.39.i1, %t.40.i1)
+    yield
+  } else {
+    %c.3 = const u8 1
+    %t.2 = eq %d'0, %c.3
+    if %t.2 {
+      %t.3 = eq %d'1, %c.3
+      if %t.3 {
+        %b.i2 = offset %b + 0 holds 64
+        %source'0.i2 = offset %source'0 + 0 holds 1 by %source'1
+        %c.i2 = const u32 0
+        %t.i2 = gt %d'3, %c.i2
+        %closed.6.i2 = if %t.i2 -> (u32) {
+          %closed.5.i2, %turns.3.i2 = loop bound 4294967296 ends carry(%closed.i2: u32 = %d'3, %turns.i2: u32 = %c.i2) -> (u32, u32) {
+            %c.2.i2 = const u32 4294967295
+            %t.2.i2 = eq %turns.i2, %c.2.i2
+            if %t.2.i2 {
+              %p.i2 = address @ToldWords.'text34b0d36c0e7bf919
+              fault %p.i2
+              yield
+            }
+            %c.3.i2 = const u32 1
+            %t.3.i2 = add.wrap %turns.i2, %c.3.i2
+            %t.4.i2 = sub %closed.i2, %c.3.i2
+            %t.5.i2 = convert u64, %t.4.i2
+            %t.6.i2 = lt %t.5.i2, %source'1
+            %left.2.i2 = if %t.6.i2 -> (u32) {
+              yield %c.i2
+            } else {
+              %c.4.i2 = const u32 2
+              yield %c.4.i2
+            }
+            %here.i2 = eq %left.2.i2, %c.i2
+            %left.4.i2, %closed.3.i2 = if %here.i2 -> (u32, u32) {
+              %t.7.i2 = convert u64, %t.4.i2
+              %p.2.i2 = index %source'0.i2, %t.7.i2, 1
+              %t.8.i2 = load u8, %p.2.i2 + 0
+              %c.6.i2 = const u8 39
+              %t.9.i2 = eq %t.8.i2, %c.6.i2
+              %left.3.i2 = if %t.9.i2 -> (u32) {
+                %c.7.i2 = const u32 2
+                yield %c.7.i2
+              } else {
+                yield %left.2.i2
+              }
+              %here.2.i2 = eq %left.3.i2, %c.i2
+              %closed.2.i2 = if %here.2.i2 -> (u32) {
+                %t.10.i2 = sub %closed.i2, %c.3.i2
+                yield %t.10.i2
+              } else {
+                yield %closed.i2
+              }
+              yield %left.3.i2, %closed.2.i2
+            } else {
+              yield %left.2.i2, %closed.i2
+            }
+            %c.8.i2 = const u32 2
+            %stays.i2 = lt %left.4.i2, %c.8.i2
+            %c.9.i2 = const bool false
+            %more.i2, %closed.4.i2, %turns.2.i2 = if %stays.i2 -> (bool, u32, u32) {
+              %t.11.i2 = gt %closed.3.i2, %c.i2
+              yield %t.11.i2, %closed.3.i2, %t.3.i2
+            } else {
+              yield %c.9.i2, %closed.3.i2, %t.3.i2
+            }
+            next %closed.4.i2, %turns.2.i2 while %more.i2
+          }
+          yield %closed.5.i2
+        } else {
+          yield %d'3
+        }
+        %c.i1.i2 = const ptr null
+        %c.2.i1.i2 = const u64 0
+        %t.i1.i2 = convert u64, %d'3
+        %t.2.i1.i2 = le %t.i1.i2, %source'1
+        %kept.3.i1.i2, %kept.4.i1.i2 = if %t.2.i1.i2 -> (ptr, u64) {
+          %t.3.i1.i2 = convert u64, %closed.6.i2
+          %t.4.i1.i2 = convert u64, %d'3
+          %t.5.i1.i2 = le %t.3.i1.i2, %t.4.i1.i2
+          %kept.i1.i2, %kept.2.i1.i2 = if %t.5.i1.i2 -> (ptr, u64) {
+            %t.6.i1.i2 = convert u64, %closed.6.i2
+            %p.i1.i2 = index %source'0.i2, %t.6.i1.i2, 1
+            %t.7.i1.i2 = convert u64, %d'3
+            %t.8.i1.i2 = convert u64, %closed.6.i2
+            %t.9.i1.i2 = sub %t.7.i1.i2, %t.8.i1.i2
+            yield %p.i1.i2, %t.9.i1.i2
+          } else {
+            yield %c.i1.i2, %c.2.i1.i2
+          }
+          yield %kept.i1.i2, %kept.2.i1.i2
+        } else {
+          yield %c.i1.i2, %c.2.i1.i2
+        }
+        %p.3.i2 = address @ToldWords.'text81c7c22774890a13
+        %c.12.i2 = const u64 43
+        call @Said.put(%b.i2, %p.3.i2, %c.12.i2)
+        %c.13.i2 = const u8 2
+        call @Said.turn(%b.i2, %c.13.i2)
+        %p.4.i2 = address @ToldWords.'text761c0d1342bf3351
+        %c.14.i2 = const u64 32
+        call @Said.put(%b.i2, %p.4.i2, %c.14.i2)
+        %r.3.i2 = call @ToldWords.is_suffix(%kept.3.i1.i2, %kept.4.i1.i2) -> (bool)
+        %p.5.i2 = address @ToldWords.'textc89951a24c6ca28c
+        %c.15.i2 = const u64 2
+        %t.12.i2 = select %r.3.i2, %kept.3.i1.i2, %p.5.i2
+        %t.13.i2 = select %r.3.i2, %kept.4.i1.i2, %c.15.i2
+        call @Said.put(%b.i2, %t.12.i2, %t.13.i2)
+        %p.6.i2 = address @ToldWords.'text32ebb1abcc1c601c
+        %c.16.i2 = const u64 1
+        call @Said.put(%b.i2, %p.6.i2, %c.16.i2)
+        %c.i2.i2 = const ptr null
+        %c.2.i2.i2 = const u64 0
+        %t.i2.i2 = convert u64, %closed.6.i2
+        %t.2.i2.i2 = le %t.i2.i2, %source'1
+        %kept.3.i2.i2, %kept.4.i2.i2 = if %t.2.i2.i2 -> (ptr, u64) {
+          %t.3.i2.i2 = convert u64, %d'2
+          %t.4.i2.i2 = convert u64, %closed.6.i2
+          %t.5.i2.i2 = le %t.3.i2.i2, %t.4.i2.i2
+          %kept.i2.i2, %kept.2.i2.i2 = if %t.5.i2.i2 -> (ptr, u64) {
+            %t.6.i2.i2 = convert u64, %d'2
+            %p.i2.i2 = index %source'0.i2, %t.6.i2.i2, 1
+            %t.7.i2.i2 = convert u64, %closed.6.i2
+            %t.8.i2.i2 = convert u64, %d'2
+            %t.9.i2.i2 = sub %t.7.i2.i2, %t.8.i2.i2
+            yield %p.i2.i2, %t.9.i2.i2
+          } else {
+            yield %c.i2.i2, %c.2.i2.i2
+          }
+          yield %kept.i2.i2, %kept.2.i2.i2
+        } else {
+          yield %c.i2.i2, %c.2.i2.i2
+        }
+        call @Said.put(%b.i2, %kept.3.i2.i2, %kept.4.i2.i2)
+        %p.7.i2 = address @ToldWords.'text0de63a91f47a9634
+        %c.17.i2 = const u64 3
+        call @Said.put(%b.i2, %p.7.i2, %c.17.i2)
+        %c.18.i2 = const u8 1
+        call @Said.edit(%b.i2, %d'2, %d'3, %c.18.i2)
+        %r.6.i2 = call @ToldWords.is_suffix(%kept.3.i1.i2, %kept.4.i1.i2) -> (bool)
+        %p.8.i2 = address @ToldWords.'textc89951a24c6ca28c
+        %t.14.i2 = select %r.6.i2, %kept.3.i1.i2, %p.8.i2
+        %t.15.i2 = select %r.6.i2, %kept.4.i1.i2, %c.15.i2
+        call @Said.put(%b.i2, %t.14.i2, %t.15.i2)
+        %p.9.i2 = address @ToldWords.'text32ebb1abcc1c601c
+        call @Said.put(%b.i2, %p.9.i2, %c.16.i2)
+        %c.i3.i2 = const ptr null
+        %c.2.i3.i2 = const u64 0
+        %t.i3.i2 = convert u64, %closed.6.i2
+        %t.2.i3.i2 = le %t.i3.i2, %source'1
+        %kept.3.i3.i2, %kept.4.i3.i2 = if %t.2.i3.i2 -> (ptr, u64) {
+          %t.3.i3.i2 = convert u64, %d'2
+          %t.4.i3.i2 = convert u64, %closed.6.i2
+          %t.5.i3.i2 = le %t.3.i3.i2, %t.4.i3.i2
+          %kept.i3.i2, %kept.2.i3.i2 = if %t.5.i3.i2 -> (ptr, u64) {
+            %t.6.i3.i2 = convert u64, %d'2
+            %p.i3.i2 = index %source'0.i2, %t.6.i3.i2, 1
+            %t.7.i3.i2 = convert u64, %closed.6.i2
+            %t.8.i3.i2 = convert u64, %d'2
+            %t.9.i3.i2 = sub %t.7.i3.i2, %t.8.i3.i2
+            yield %p.i3.i2, %t.9.i3.i2
+          } else {
+            yield %c.i3.i2, %c.2.i3.i2
+          }
+          yield %kept.i3.i2, %kept.2.i3.i2
+        } else {
+          yield %c.i3.i2, %c.2.i3.i2
+        }
+        call @Said.put(%b.i2, %kept.3.i3.i2, %kept.4.i3.i2)
+        %p.10.i2 = address @ToldWords.'textba5ec51d07a4ac0e
+        call @Said.put(%b.i2, %p.10.i2, %c.16.i2)
+        yield
+      } else {
+        %c.i1.i3 = const ptr null
+        %c.2.i1.i3 = const u64 0
+        %t.i1.i3 = convert u64, %d'3
+        %t.2.i1.i3 = le %t.i1.i3, %source'1
+        %kept.3.i1.i3, %kept.4.i1.i3 = if %t.2.i1.i3 -> (ptr, u64) {
+          %t.3.i1.i3 = convert u64, %d'2
+          %t.4.i1.i3 = convert u64, %d'3
+          %t.5.i1.i3 = le %t.3.i1.i3, %t.4.i1.i3
+          %kept.i1.i3, %kept.2.i1.i3 = if %t.5.i1.i3 -> (ptr, u64) {
+            %t.6.i1.i3 = convert u64, %d'2
+            %p.i1.i3 = index %source'0, %t.6.i1.i3, 1
+            %t.7.i1.i3 = convert u64, %d'3
+            %t.8.i1.i3 = convert u64, %d'2
+            %t.9.i1.i3 = sub %t.7.i1.i3, %t.8.i1.i3
+            yield %p.i1.i3, %t.9.i1.i3
+          } else {
+            yield %c.i1.i3, %c.2.i1.i3
+          }
+          yield %kept.i1.i3, %kept.2.i1.i3
+        } else {
+          yield %c.i1.i3, %c.2.i1.i3
+        }
+        %r.3.i3 = call @Words.digits_of(%kept.3.i1.i3, %kept.4.i1.i3) -> (u32)
+        %t.i3 = add.wrap %d'2, %r.3.i3
+        %c.i3 = const u32 0
+        %t.2.i3 = gt %t.i3, %c.i3
+        %body.2.i3 = if guessed %t.2.i3 -> (u32) {
+          %c.2.i3 = const u8 0
+          %c.3.i3 = const u32 1
+          %t.3.i3 = sub %t.i3, %c.3.i3
+          %t.4.i3 = convert u64, %t.3.i3
+          %t.5.i3 = lt %t.4.i3, %source'1
+          %kept.i3 = if %t.5.i3 -> (u8) {
+            %t.6.i3 = convert u64, %t.3.i3
+            %p.i3 = index %source'0, %t.6.i3, 1
+            %t.7.i3 = load u8, %p.i3 + 0
+            yield %t.7.i3
+          } else {
+            yield %c.2.i3
+          }
+          %c.4.i3 = const u8 102
+          %t.8.i3 = eq %kept.i3, %c.4.i3
+          %c.5.i3 = const bool false
+          %t.12.i3 = if %t.8.i3 -> (bool) {
+            %t.9.i3 = sub %t.i3, %c.3.i3
+            %t.10.i3 = prove %t.9.i3, 0, 4294967294
+            %c.i2.i3 = const ptr null
+            %c.2.i2.i3 = const u64 0
+            %t.i2.i3 = convert u64, %d'3
+            %t.2.i2.i3 = le %t.i2.i3, %source'1
+            %kept.3.i2.i3, %kept.4.i2.i3 = if %t.2.i2.i3 -> (ptr, u64) {
+              %t.3.i2.i3 = convert u64, %t.10.i3
+              %t.4.i2.i3 = convert u64, %d'3
+              %t.5.i2.i3 = le %t.3.i2.i3, %t.4.i2.i3
+              %kept.i2.i3, %kept.2.i2.i3 = if %t.5.i2.i3 -> (ptr, u64) {
+                %t.6.i2.i3 = convert u64, %t.10.i3
+                %p.i2.i3 = index %source'0, %t.6.i2.i3, 1
+                %t.7.i2.i3 = convert u64, %d'3
+                %t.8.i2.i3 = convert u64, %t.10.i3
+                %t.9.i2.i3 = sub %t.7.i2.i3, %t.8.i2.i3
+                yield %p.i2.i3, %t.9.i2.i3
+              } else {
+                yield %c.i2.i3, %c.2.i2.i3
+              }
+              yield %kept.i2.i3, %kept.2.i2.i3
+            } else {
+              yield %c.i2.i3, %c.2.i2.i3
+            }
+            %r.6.i3, %r.7.i3 = call @ToldWords.nearest(%kept.3.i2.i3, %kept.4.i2.i3) -> (ptr, u64)
+            %c.7.i3 = const u64 0
+            %t.11.i3 = gt %r.7.i3, %c.7.i3
+            yield %t.11.i3
+          } else {
+            yield %c.5.i3
+          }
+          %body.i3 = if guessed %t.12.i3 -> (u32) {
+            %t.13.i3 = sub %t.i3, %c.3.i3
+            yield %t.13.i3
+          } else {
+            yield %t.i3
+          }
+          yield %body.i3
+        } else {
+          yield %t.i3
+        }
+        %c.i3.i3 = const ptr null
+        %c.2.i3.i3 = const u64 0
+        %t.i3.i3 = convert u64, %d'3
+        %t.2.i3.i3 = le %t.i3.i3, %source'1
+        %kept.3.i3.i3, %kept.4.i3.i3 = if %t.2.i3.i3 -> (ptr, u64) {
+          %t.3.i3.i3 = convert u64, %body.2.i3
+          %t.4.i3.i3 = convert u64, %d'3
+          %t.5.i3.i3 = le %t.3.i3.i3, %t.4.i3.i3
+          %kept.i3.i3, %kept.2.i3.i3 = if %t.5.i3.i3 -> (ptr, u64) {
+            %t.6.i3.i3 = convert u64, %body.2.i3
+            %p.i3.i3 = index %source'0, %t.6.i3.i3, 1
+            %t.7.i3.i3 = convert u64, %d'3
+            %t.8.i3.i3 = convert u64, %body.2.i3
+            %t.9.i3.i3 = sub %t.7.i3.i3, %t.8.i3.i3
+            yield %p.i3.i3, %t.9.i3.i3
+          } else {
+            yield %c.i3.i3, %c.2.i3.i3
+          }
+          yield %kept.i3.i3, %kept.2.i3.i3
+        } else {
+          yield %c.i3.i3, %c.2.i3.i3
+        }
+        %c.9.i3 = const u64 0
+        %p.2.i3 = address @ToldWords.'text252f10c83610ebca
+        %c.10.i3 = const u64 1
+        %r.i4.i3 = call @Views.equal(%kept.3.i3.i3, %kept.4.i3.i3, %p.2.i3, %c.10.i3) -> (bool)
+        %t.14.i3, %t.15.i3 = if guessed %r.i4.i3 -> (ptr, u64) {
+          %p.3.i3 = address @ToldWords.'text6a937d727b77c219
+          %c.11.i3 = const u64 7
+          yield %p.3.i3, %c.11.i3
+        } else {
+          %r.11.i3, %r.12.i3 = call @ToldWords.nearest(%kept.3.i3.i3, %kept.4.i3.i3) -> (ptr, u64)
+          yield %r.11.i3, %r.12.i3
+        }
+        %p.4.i3 = address @ToldWords.'textaf4c96b6a42059e2
+        %c.12.i3 = const u64 29
+        call @Said.put(%b, %p.4.i3, %c.12.i3)
+        call @Said.put(%b, %kept.3.i3.i3, %kept.4.i3.i3)
+        %p.5.i3 = address @ToldWords.'text8d33f520a3c4cef8
+        call @Said.put(%b, %p.5.i3, %c.10.i3)
+        %c.13.i3 = const u8 2
+        call @Said.turn(%b, %c.13.i3)
+        %t.16.i3 = eq %t.15.i3, %c.9.i3
+        if %t.16.i3 {
+          %p.6.i3 = address @ToldWords.'text1f9ff0b636472bbb
+          %c.14.i3 = const u64 99
+          call @Said.put(%b, %p.6.i3, %c.14.i3)
+          yield
+        } else {
+          %p.7.i3 = address @ToldWords.'text72672a994e24c05d
+          %c.15.i3 = const u64 14
+          call @Said.put(%b, %p.7.i3, %c.15.i3)
+          call @Said.put(%b, %t.14.i3, %t.15.i3)
+          %p.8.i3 = address @ToldWords.'text6b4174d7d65a9836
+          %c.16.i3 = const u64 2
+          call @Said.put(%b, %p.8.i3, %c.16.i3)
+          yield
+        }
+        %t.17.i3 = eq %t.15.i3, %c.9.i3
+        %c.17.i3 = const u8 0
+        %c.18.i3 = const u8 1
+        %t.18.i3 = select %t.17.i3, %c.17.i3, %c.18.i3
+        call @Said.edit(%b, %body.2.i3, %d'3, %t.18.i3)
+        call @Said.put(%b, %t.14.i3, %t.15.i3)
+        yield
+      }
+      yield
+    } else {
+      %c.4 = const u8 2
+      %t.4 = eq %d'0, %c.4
+      if %t.4 {
+        %c.i4 = const u8 1
+        %t.i4 = eq %d'1, %c.i4
+        if %t.i4 {
+          %c.2.i4 = const u8 0
+          %c.3.i4 = const u32 1
+          %t.2.i4 = add.wrap %d'2, %c.3.i4
+          %t.3.i4 = convert u64, %t.2.i4
+          %t.4.i4 = lt %t.3.i4, %source'1
+          %kept.i4 = if %t.4.i4 -> (u8) {
+            %t.5.i4 = convert u64, %t.2.i4
+            %p.i4 = index %source'0, %t.5.i4, 1
+            %t.6.i4 = load u8, %p.i4 + 0
+            yield %t.6.i4
+          } else {
+            yield %c.2.i4
+          }
+          %p.2.i4 = address @ToldWords.'text6b07c14b9947363a
+          %c.5.i4 = const u64 30
+          call @Said.put(%b, %p.2.i4, %c.5.i4)
+          %c.6.i4 = const u8 2
+          call @Said.turn(%b, %c.6.i4)
+          %p.3.i4 = address @ToldWords.'text62a058bedbfd16ee
+          %c.7.i4 = const u64 54
+          call @Said.put(%b, %p.3.i4, %c.7.i4)
+          call @Said.edit(%b, %d'4, %d'4, %c.i4)
+          %t.7.i4 = convert u64, %d'4
+          %t.8.i4 = convert u64, %d'2
+          %c.8.i4 = const u64 2
+          %t.9.i4 = add %t.8.i4, %c.8.i4
+          %t.10.i4 = eq %t.7.i4, %t.9.i4
+          %c.9.i4 = const u8 92
+          %t.11.i4 = eq %kept.i4, %c.9.i4
+          %t.12.i4 = and %t.10.i4, %t.11.i4
+          %p.4.i4 = address @ToldWords.'text76702b32875e7d3a
+          %p.5.i4 = address @ToldWords.'text265fda17a34611b1
+          %c.10.i4 = const u64 1
+          %t.13.i4 = select %t.12.i4, %p.4.i4, %p.5.i4
+          %t.14.i4 = select %t.12.i4, %c.8.i4, %c.10.i4
+          call @Said.put(%b, %t.13.i4, %t.14.i4)
+          yield
+        } else {
+          %c.11.i4 = const u8 2
+          %t.15.i4 = eq %d'1, %c.11.i4
+          if %t.15.i4 {
+            %p.6.i4 = address @ToldWords.'texta24615e83ce19010
+            %c.12.i4 = const u64 35
+            call @Said.put(%b, %p.6.i4, %c.12.i4)
+            call @Said.turn(%b, %c.11.i4)
+            %p.7.i4 = address @ToldWords.'textb80de7b8e90208fd
+            %c.13.i4 = const u64 66
+            call @Said.put(%b, %p.7.i4, %c.13.i4)
+            yield
+          } else {
+            %p.8.i4 = address @ToldWords.'text82f6ace0b9206c32
+            %c.14.i4 = const u64 27
+            call @Said.put(%b, %p.8.i4, %c.14.i4)
+            call @Said.turn(%b, %c.11.i4)
+            %p.9.i4 = address @ToldWords.'text17cd2dbc4c977e3b
+            %c.15.i4 = const u64 39
+            call @Said.put(%b, %p.9.i4, %c.15.i4)
+            call @Said.edit(%b, %d'3, %d'3, %c.i4)
+            %p.10.i4 = address @ToldWords.'text8a331fdde7032f33
+            %c.16.i4 = const u64 1
+            call @Said.put(%b, %p.10.i4, %c.16.i4)
+            yield
+          }
+          yield
+        }
+        yield
+      } else {
+        %c.5 = const u8 3
+        %t.5 = eq %d'0, %c.5
+        if %t.5 {
+          %c.i5 = const u8 1
+          %t.i5 = eq %d'1, %c.i5
+          if %t.i5 {
+            %p.i5 = address @ToldWords.'textf6f47b1df8c1af3e
+            %c.2.i5 = const u64 31
+            call @Said.put(%b, %p.i5, %c.2.i5)
+            %c.3.i5 = const u8 2
+            call @Said.turn(%b, %c.3.i5)
+            %p.2.i5 = address @ToldWords.'text74da483eceab9591
+            %c.4.i5 = const u64 59
+            call @Said.put(%b, %p.2.i5, %c.4.i5)
+            yield
+          } else {
+            %p.3.i5 = address @ToldWords.'text291b2f8cdb5bd2b6
+            %c.5.i5 = const u64 25
+            call @Said.put(%b, %p.3.i5, %c.5.i5)
+            %c.i1.i5 = const ptr null
+            %c.2.i1.i5 = const u64 0
+            %t.i1.i5 = convert u64, %d'3
+            %t.2.i1.i5 = le %t.i1.i5, %source'1
+            %kept.3.i1.i5, %kept.4.i1.i5 = if %t.2.i1.i5 -> (ptr, u64) {
+              %t.3.i1.i5 = convert u64, %d'2
+              %t.4.i1.i5 = convert u64, %d'3
+              %t.5.i1.i5 = le %t.3.i1.i5, %t.4.i1.i5
+              %kept.i1.i5, %kept.2.i1.i5 = if %t.5.i1.i5 -> (ptr, u64) {
+                %t.6.i1.i5 = convert u64, %d'2
+                %p.i1.i5 = index %source'0, %t.6.i1.i5, 1
+                %t.7.i1.i5 = convert u64, %d'3
+                %t.8.i1.i5 = convert u64, %d'2
+                %t.9.i1.i5 = sub %t.7.i1.i5, %t.8.i1.i5
+                yield %p.i1.i5, %t.9.i1.i5
+              } else {
+                yield %c.i1.i5, %c.2.i1.i5
+              }
+              yield %kept.i1.i5, %kept.2.i1.i5
+            } else {
+              yield %c.i1.i5, %c.2.i1.i5
+            }
+            call @Said.put(%b, %kept.3.i1.i5, %kept.4.i1.i5)
+            %p.4.i5 = address @ToldWords.'text8d33f520a3c4cef8
+            %c.6.i5 = const u64 1
+            call @Said.put(%b, %p.4.i5, %c.6.i5)
+            call @Said.turn(%b, %c.i5)
+            %p.5.i5 = address @ToldWords.'text78ab76918750dafa
+            %c.7.i5 = const u64 44
+            call @Said.put(%b, %p.5.i5, %c.7.i5)
+            %c.8.i5 = const u32 39
+            %t.2.i5 = eq %d'4, %c.8.i5
+            %p.6.i5 = address @ToldWords.'text265fda17a34611b1
+            %p.7.i5 = address @ToldWords.'text8a331fdde7032f33
+            %t.3.i5 = select %t.2.i5, %p.6.i5, %p.7.i5
+            %t.4.i5 = select %t.2.i5, %c.6.i5, %c.6.i5
+            call @Said.put(%b, %t.3.i5, %t.4.i5)
+            %p.8.i5 = address @ToldWords.'text7ef7dad0d5d9bd8d
+            %c.9.i5 = const u64 23
+            call @Said.put(%b, %p.8.i5, %c.9.i5)
+            %c.10.i5 = const u8 2
+            call @Said.turn(%b, %c.10.i5)
+            %p.9.i5 = address @ToldWords.'texte2c61a6e117c639b
+            %c.11.i5 = const u64 83
+            call @Said.put(%b, %p.9.i5, %c.11.i5)
+            yield
+          }
+          %c.12.i5 = const u8 0
+          call @Said.edit(%b, %d'2, %d'2, %c.12.i5)
+          %p.10.i5 = address @ToldWords.'texta9253dc8529dd214
+          %c.13.i5 = const u64 1
+          call @Said.put(%b, %p.10.i5, %c.13.i5)
+          yield
+        } else {
+          %c.6 = const u8 4
+          %t.6 = eq %d'0, %c.6
+          if %t.6 {
+            %c.i6 = const u32 0
+            %t.i6 = convert u64, %d'2
+            %t.2.i6 = lt %t.i6, %source'1
+            %left.i6, %result.i6 = if %t.2.i6 -> (u32, u32) {
+              yield %c.i6, %c.i6
+            } else {
+              %c.2.i6 = const u32 3
+              yield %c.2.i6, %c.i6
+            }
+            %here.i6 = eq %left.i6, %c.i6
+            %result.14.i6 = if %here.i6 -> (u32) {
+              %t.3.i6 = convert u64, %d'2
+              %p.i6 = index %source'0, %t.3.i6, 1
+              %t.4.i6 = load u8, %p.i6 + 0
+              %t.5.i6 = convert u32, %t.4.i6
+              %c.4.i6 = const u32 128
+              %t.6.i6 = lt %t.5.i6, %c.4.i6
+              %left.2.i6, %result.2.i6 = if guessed %t.6.i6 -> (u32, u32) {
+                %c.5.i6 = const u32 3
+                yield %c.5.i6, %t.5.i6
+              } else {
+                yield %left.i6, %result.i6
+              }
+              %here.2.i6 = eq %left.2.i6, %c.i6
+              %result.13.i6 = if %here.2.i6 -> (u32) {
+                %c.6.i6 = const u32 1
+                %t.7.i6 = add %d'2, %c.6.i6
+                %t.8.i6 = convert u64, %t.7.i6
+                %t.9.i6 = lt %t.8.i6, %source'1
+                %left.3.i6, %result.3.i6 = if %t.9.i6 -> (u32, u32) {
+                  yield %left.2.i6, %result.2.i6
+                } else {
+                  %c.7.i6 = const u32 3
+                  yield %c.7.i6, %t.5.i6
+                }
+                %here.3.i6 = eq %left.3.i6, %c.i6
+                %result.12.i6 = if %here.3.i6 -> (u32) {
+                  %t.10.i6 = convert u64, %t.7.i6
+                  %p.2.i6 = index %source'0, %t.10.i6, 1
+                  %t.11.i6 = load u8, %p.2.i6 + 0
+                  %t.12.i6 = convert u32, %t.11.i6
+                  %c.8.i6 = const u32 224
+                  %t.13.i6 = lt %t.5.i6, %c.8.i6
+                  %left.4.i6, %result.4.i6 = if guessed %t.13.i6 -> (u32, u32) {
+                    %c.9.i6 = const u32 31
+                    %t.14.i6 = and %t.5.i6, %c.9.i6
+                    %c.10.i6 = const u32 6
+                    %t.15.i6 = shl %t.14.i6, %c.10.i6
+                    %c.11.i6 = const u32 63
+                    %t.16.i6 = and %t.12.i6, %c.11.i6
+                    %t.17.i6 = or %t.15.i6, %t.16.i6
+                    %c.12.i6 = const u32 3
+                    yield %c.12.i6, %t.17.i6
+                  } else {
+                    yield %left.3.i6, %result.3.i6
+                  }
+                  %here.4.i6 = eq %left.4.i6, %c.i6
+                  %result.11.i6 = if %here.4.i6 -> (u32) {
+                    %c.13.i6 = const u32 2
+                    %t.18.i6 = add %d'2, %c.13.i6
+                    %t.19.i6 = convert u64, %t.18.i6
+                    %t.20.i6 = lt %t.19.i6, %source'1
+                    %left.5.i6, %result.5.i6 = if %t.20.i6 -> (u32, u32) {
+                      yield %left.4.i6, %result.4.i6
+                    } else {
+                      %c.14.i6 = const u32 3
+                      yield %c.14.i6, %t.5.i6
+                    }
+                    %here.5.i6 = eq %left.5.i6, %c.i6
+                    %result.10.i6 = if %here.5.i6 -> (u32) {
+                      %t.21.i6 = convert u64, %t.18.i6
+                      %p.3.i6 = index %source'0, %t.21.i6, 1
+                      %t.22.i6 = load u8, %p.3.i6 + 0
+                      %t.23.i6 = convert u32, %t.22.i6
+                      %c.15.i6 = const u32 240
+                      %t.24.i6 = lt %t.5.i6, %c.15.i6
+                      %left.6.i6, %result.6.i6 = if guessed %t.24.i6 -> (u32, u32) {
+                        %c.16.i6 = const u32 15
+                        %t.25.i6 = and %t.5.i6, %c.16.i6
+                        %c.17.i6 = const u32 12
+                        %t.26.i6 = shl %t.25.i6, %c.17.i6
+                        %c.18.i6 = const u32 63
+                        %t.27.i6 = and %t.12.i6, %c.18.i6
+                        %c.19.i6 = const u32 6
+                        %t.28.i6 = shl %t.27.i6, %c.19.i6
+                        %t.29.i6 = or %t.26.i6, %t.28.i6
+                        %t.30.i6 = and %t.23.i6, %c.18.i6
+                        %t.31.i6 = or %t.29.i6, %t.30.i6
+                        %c.20.i6 = const u32 3
+                        yield %c.20.i6, %t.31.i6
+                      } else {
+                        yield %left.5.i6, %result.5.i6
+                      }
+                      %here.6.i6 = eq %left.6.i6, %c.i6
+                      %result.9.i6 = if %here.6.i6 -> (u32) {
+                        %c.21.i6 = const u32 3
+                        %t.32.i6 = add %d'2, %c.21.i6
+                        %t.33.i6 = convert u64, %t.32.i6
+                        %t.34.i6 = lt %t.33.i6, %source'1
+                        %left.7.i6, %result.7.i6 = if %t.34.i6 -> (u32, u32) {
+                          yield %left.6.i6, %result.6.i6
+                        } else {
+                          yield %c.21.i6, %t.5.i6
+                        }
+                        %here.7.i6 = eq %left.7.i6, %c.i6
+                        %result.8.i6 = if %here.7.i6 -> (u32) {
+                          %t.35.i6 = convert u64, %t.32.i6
+                          %p.4.i6 = index %source'0, %t.35.i6, 1
+                          %t.36.i6 = load u8, %p.4.i6 + 0
+                          %t.37.i6 = convert u32, %t.36.i6
+                          %c.22.i6 = const u32 7
+                          %t.38.i6 = and %t.5.i6, %c.22.i6
+                          %c.23.i6 = const u32 18
+                          %t.39.i6 = shl %t.38.i6, %c.23.i6
+                          %c.24.i6 = const u32 63
+                          %t.40.i6 = and %t.12.i6, %c.24.i6
+                          %c.25.i6 = const u32 12
+                          %t.41.i6 = shl %t.40.i6, %c.25.i6
+                          %t.42.i6 = or %t.39.i6, %t.41.i6
+                          %t.43.i6 = and %t.23.i6, %c.24.i6
+                          %c.26.i6 = const u32 6
+                          %t.44.i6 = shl %t.43.i6, %c.26.i6
+                          %t.45.i6 = or %t.42.i6, %t.44.i6
+                          %t.46.i6 = and %t.37.i6, %c.24.i6
+                          %t.47.i6 = or %t.45.i6, %t.46.i6
+                          yield %t.47.i6
+                        } else {
+                          yield %result.7.i6
+                        }
+                        yield %result.8.i6
+                      } else {
+                        yield %result.6.i6
+                      }
+                      yield %result.9.i6
+                    } else {
+                      yield %result.5.i6
+                    }
+                    yield %result.10.i6
+                  } else {
+                    yield %result.4.i6
+                  }
+                  yield %result.11.i6
+                } else {
+                  yield %result.3.i6
+                }
+                yield %result.12.i6
+              } else {
+                yield %result.2.i6
+              }
+              yield %result.13.i6
+            } else {
+              yield %result.i6
+            }
+            %p = address @ToldWords.'texte8c8cd7e662d7351
+            %c.7 = const u64 45
+            call @Said.put(%b, %p, %c.7)
+            %t.7 = convert u64, %result.14.i6
+            %t.8 = prove %t.7, 0, 4294967295
+            %c.8 = const u32 4
+            call @Said.put_hex(%b, %t.8, %c.8)
+            %p.2 = address @ToldWords.'text8d33f520a3c4cef8
+            %c.9 = const u64 1
+            call @Said.put(%b, %p.2, %c.9)
+            call @Said.turn(%b, %c.4)
+            %p.3 = address @ToldWords.'text1e7c286afc1dc6d9
+            %c.10 = const u64 10
+            call @Said.put(%b, %p.3, %c.10)
+            %t.9 = convert u64, %result.14.i6
+            %t.10 = prove %t.9, 0, 4294967295
+            %c.11 = const u32 1
+            call @Said.put_hex(%b, %t.10, %c.11)
+            %p.4 = address @ToldWords.'text9e20cd2f2ce96ddb
+            %c.12 = const u64 35
+            call @Said.put(%b, %p.4, %c.12)
+            yield
+          } else {
+            %c.13 = const u8 5
+            %t.11 = eq %d'0, %c.13
+            if %t.11 {
+              %p.5 = address @ToldWords.'text88ebbd9da4dbbde3
+              %c.14 = const u64 60
+              call @Said.put(%b, %p.5, %c.14)
+              call @Said.turn(%b, %c.4)
+              %p.6 = address @ToldWords.'textbb33dbdb2f216aee
+              %c.15 = const u64 4
+              call @Said.put(%b, %p.6, %c.15)
+              %t.12 = convert u64, %d'4
+              %t.13 = prove %t.12, 0, 4294967295
+              call @Said.put_number(%b, %t.13)
+              %c.16 = const u32 1
+              %t.14 = eq %d'4, %c.16
+              %p.7 = address @ToldWords.'text3686755f7bfdfc04
+              %c.17 = const u64 14
+              %p.8 = address @ToldWords.'text4fd8b9e0b61dcabf
+              %c.18 = const u64 15
+              %t.15 = select %t.14, %p.7, %p.8
+              %t.16 = select %t.14, %c.17, %c.18
+              call @Said.put(%b, %t.15, %t.16)
+              %p.9 = address @ToldWords.'text0cfe65db0ea01e7f
+              %c.19 = const u64 55
+              call @Said.put(%b, %p.9, %c.19)
+              yield
+            } else {
+              %c.20 = const u8 6
+              %t.17 = eq %d'0, %c.20
+              if %t.17 {
+                %p.10 = address @ToldWords.'text7cea37d8d685b990
+                %c.21 = const u64 48
+                call @Said.put(%b, %p.10, %c.21)
+                call @Said.turn(%b, %c.4)
+                %p.11 = address @ToldWords.'text3da091d8783e93bb
+                %c.22 = const u64 72
+                call @Said.put(%b, %p.11, %c.22)
+                yield
+              } else {
+                %c.23 = const u8 7
+                %t.18 = eq %d'0, %c.23
+                if %t.18 {
+                  %c.24 = const u32 1
+                  %t.19 = add.wrap %d'2, %c.24
+                  %t.20 = convert u64, %t.19
+                  %t.21 = lt %t.20, %source'1
+                  %kept = if %t.21 -> (u8) {
+                    %t.22 = convert u64, %t.19
+                    %p.12 = index %source'0, %t.22, 1
+                    %t.23 = load u8, %p.12 + 0
+                    yield %t.23
+                  } else {
+                    yield %c.2
+                  }
+                  %c.25 = const u8 34
+                  %t.24 = eq %kept, %c.25
+                  %p.13 = address @ToldWords.'text42b8a9f28504ef41
+                  %c.26 = const u64 41
+                  %p.14 = address @ToldWords.'text9adc12c7ccbdec22
+                  %t.25 = select %t.24, %p.13, %p.14
+                  %t.26 = select %t.24, %c.26, %c.26
+                  call @Said.put(%b, %t.25, %t.26)
+                  call @Said.turn(%b, %c.4)
+                  %p.15 = address @ToldWords.'text20de2f72e0836043
+                  %c.27 = const u64 21
+                  call @Said.put(%b, %p.15, %c.27)
+                  %t.27 = add.wrap %d'2, %c.24
+                  call @Said.edit(%b, %d'2, %t.27, %c.4)
+                  yield
+                } else {
+                  %c.28 = const u8 8
+                  %t.28 = eq %d'0, %c.28
+                  %c.29 = const u8 9
+                  %t.29 = eq %d'0, %c.29
+                  %t.30 = or %t.28, %t.29
+                  if %t.30 {
+                    %c.i7 = const u8 8
+                    %t.i7 = eq %d'0, %c.i7
+                    if %t.i7 {
+                      %p.i7 = address @ToldWords.'textdf212baeef44bb7c
+                      %c.2.i7 = const u64 34
+                      call @Said.put(%b, %p.i7, %c.2.i7)
+                      %c.3.i7 = const u8 1
+                      call @Said.turn(%b, %c.3.i7)
+                      %p.2.i7 = address @ToldWords.'text6127ecee8e9cac31
+                      %c.4.i7 = const u64 85
+                      call @Said.put(%b, %p.2.i7, %c.4.i7)
+                      %c.5.i7 = const u8 2
+                      call @Said.turn(%b, %c.5.i7)
+                      %p.3.i7 = address @ToldWords.'textf3e7ca2dc5520d02
+                      %c.6.i7 = const u64 76
+                      call @Said.put(%b, %p.3.i7, %c.6.i7)
+                      call @ToldWords.put_as_text(%b, %source'0, %source'1, %d'2, %d'3)
+                      %p.4.i7 = address @ToldWords.'text0de63a91f47a9634
+                      %c.7.i7 = const u64 3
+                      call @Said.put(%b, %p.4.i7, %c.7.i7)
+                      %c.8.i7 = const u8 0
+                      call @Said.edit(%b, %d'2, %d'3, %c.8.i7)
+                      yield
+                    } else {
+                      %c.9.i7 = const u8 0
+                      %t.2.i7 = eq %d'1, %c.9.i7
+                      %p.5.i7 = address @ToldWords.'text2a2dd63054ad3038
+                      %c.10.i7 = const u64 23
+                      %p.6.i7 = address @ToldWords.'text5c7a905619a575ed
+                      %c.11.i7 = const u64 50
+                      %t.3.i7 = select %t.2.i7, %p.5.i7, %p.6.i7
+                      %t.4.i7 = select %t.2.i7, %c.10.i7, %c.11.i7
+                      call @Said.put(%b, %t.3.i7, %t.4.i7)
+                      %c.12.i7 = const u8 2
+                      call @Said.turn(%b, %c.12.i7)
+                      %p.7.i7 = address @ToldWords.'text2633e87ff5ccc51e
+                      %c.13.i7 = const u64 66
+                      call @Said.put(%b, %p.7.i7, %c.13.i7)
+                      %c.14.i7 = const u8 1
+                      call @Said.edit(%b, %d'2, %d'3, %c.14.i7)
+                      yield
+                    }
+                    call @ToldWords.put_as_text(%b, %source'0, %source'1, %d'2, %d'3)
+                    yield
+                  } else {
+                    %c.30 = const u8 10
+                    %t.31 = eq %d'0, %c.30
+                    if %t.31 {
+                      %c.i8 = const u32 0
+                      %t.i8 = convert u64, %d'2
+                      %t.2.i8 = lt %t.i8, %source'1
+                      %left.i8, %result.i8 = if %t.2.i8 -> (u32, u32) {
+                        yield %c.i8, %c.i8
+                      } else {
+                        %c.2.i8 = const u32 3
+                        yield %c.2.i8, %c.i8
+                      }
+                      %here.i8 = eq %left.i8, %c.i8
+                      %result.14.i8 = if %here.i8 -> (u32) {
+                        %t.3.i8 = convert u64, %d'2
+                        %p.i8 = index %source'0, %t.3.i8, 1
+                        %t.4.i8 = load u8, %p.i8 + 0
+                        %t.5.i8 = convert u32, %t.4.i8
+                        %c.4.i8 = const u32 128
+                        %t.6.i8 = lt %t.5.i8, %c.4.i8
+                        %left.2.i8, %result.2.i8 = if guessed %t.6.i8 -> (u32, u32) {
+                          %c.5.i8 = const u32 3
+                          yield %c.5.i8, %t.5.i8
+                        } else {
+                          yield %left.i8, %result.i8
+                        }
+                        %here.2.i8 = eq %left.2.i8, %c.i8
+                        %result.13.i8 = if %here.2.i8 -> (u32) {
+                          %c.6.i8 = const u32 1
+                          %t.7.i8 = add %d'2, %c.6.i8
+                          %t.8.i8 = convert u64, %t.7.i8
+                          %t.9.i8 = lt %t.8.i8, %source'1
+                          %left.3.i8, %result.3.i8 = if %t.9.i8 -> (u32, u32) {
+                            yield %left.2.i8, %result.2.i8
+                          } else {
+                            %c.7.i8 = const u32 3
+                            yield %c.7.i8, %t.5.i8
+                          }
+                          %here.3.i8 = eq %left.3.i8, %c.i8
+                          %result.12.i8 = if %here.3.i8 -> (u32) {
+                            %t.10.i8 = convert u64, %t.7.i8
+                            %p.2.i8 = index %source'0, %t.10.i8, 1
+                            %t.11.i8 = load u8, %p.2.i8 + 0
+                            %t.12.i8 = convert u32, %t.11.i8
+                            %c.8.i8 = const u32 224
+                            %t.13.i8 = lt %t.5.i8, %c.8.i8
+                            %left.4.i8, %result.4.i8 = if guessed %t.13.i8 -> (u32, u32) {
+                              %c.9.i8 = const u32 31
+                              %t.14.i8 = and %t.5.i8, %c.9.i8
+                              %c.10.i8 = const u32 6
+                              %t.15.i8 = shl %t.14.i8, %c.10.i8
+                              %c.11.i8 = const u32 63
+                              %t.16.i8 = and %t.12.i8, %c.11.i8
+                              %t.17.i8 = or %t.15.i8, %t.16.i8
+                              %c.12.i8 = const u32 3
+                              yield %c.12.i8, %t.17.i8
+                            } else {
+                              yield %left.3.i8, %result.3.i8
+                            }
+                            %here.4.i8 = eq %left.4.i8, %c.i8
+                            %result.11.i8 = if %here.4.i8 -> (u32) {
+                              %c.13.i8 = const u32 2
+                              %t.18.i8 = add %d'2, %c.13.i8
+                              %t.19.i8 = convert u64, %t.18.i8
+                              %t.20.i8 = lt %t.19.i8, %source'1
+                              %left.5.i8, %result.5.i8 = if %t.20.i8 -> (u32, u32) {
+                                yield %left.4.i8, %result.4.i8
+                              } else {
+                                %c.14.i8 = const u32 3
+                                yield %c.14.i8, %t.5.i8
+                              }
+                              %here.5.i8 = eq %left.5.i8, %c.i8
+                              %result.10.i8 = if %here.5.i8 -> (u32) {
+                                %t.21.i8 = convert u64, %t.18.i8
+                                %p.3.i8 = index %source'0, %t.21.i8, 1
+                                %t.22.i8 = load u8, %p.3.i8 + 0
+                                %t.23.i8 = convert u32, %t.22.i8
+                                %c.15.i8 = const u32 240
+                                %t.24.i8 = lt %t.5.i8, %c.15.i8
+                                %left.6.i8, %result.6.i8 = if guessed %t.24.i8 -> (u32, u32) {
+                                  %c.16.i8 = const u32 15
+                                  %t.25.i8 = and %t.5.i8, %c.16.i8
+                                  %c.17.i8 = const u32 12
+                                  %t.26.i8 = shl %t.25.i8, %c.17.i8
+                                  %c.18.i8 = const u32 63
+                                  %t.27.i8 = and %t.12.i8, %c.18.i8
+                                  %c.19.i8 = const u32 6
+                                  %t.28.i8 = shl %t.27.i8, %c.19.i8
+                                  %t.29.i8 = or %t.26.i8, %t.28.i8
+                                  %t.30.i8 = and %t.23.i8, %c.18.i8
+                                  %t.31.i8 = or %t.29.i8, %t.30.i8
+                                  %c.20.i8 = const u32 3
+                                  yield %c.20.i8, %t.31.i8
+                                } else {
+                                  yield %left.5.i8, %result.5.i8
+                                }
+                                %here.6.i8 = eq %left.6.i8, %c.i8
+                                %result.9.i8 = if %here.6.i8 -> (u32) {
+                                  %c.21.i8 = const u32 3
+                                  %t.32.i8 = add %d'2, %c.21.i8
+                                  %t.33.i8 = convert u64, %t.32.i8
+                                  %t.34.i8 = lt %t.33.i8, %source'1
+                                  %left.7.i8, %result.7.i8 = if %t.34.i8 -> (u32, u32) {
+                                    yield %left.6.i8, %result.6.i8
+                                  } else {
+                                    yield %c.21.i8, %t.5.i8
+                                  }
+                                  %here.7.i8 = eq %left.7.i8, %c.i8
+                                  %result.8.i8 = if %here.7.i8 -> (u32) {
+                                    %t.35.i8 = convert u64, %t.32.i8
+                                    %p.4.i8 = index %source'0, %t.35.i8, 1
+                                    %t.36.i8 = load u8, %p.4.i8 + 0
+                                    %t.37.i8 = convert u32, %t.36.i8
+                                    %c.22.i8 = const u32 7
+                                    %t.38.i8 = and %t.5.i8, %c.22.i8
+                                    %c.23.i8 = const u32 18
+                                    %t.39.i8 = shl %t.38.i8, %c.23.i8
+                                    %c.24.i8 = const u32 63
+                                    %t.40.i8 = and %t.12.i8, %c.24.i8
+                                    %c.25.i8 = const u32 12
+                                    %t.41.i8 = shl %t.40.i8, %c.25.i8
+                                    %t.42.i8 = or %t.39.i8, %t.41.i8
+                                    %t.43.i8 = and %t.23.i8, %c.24.i8
+                                    %c.26.i8 = const u32 6
+                                    %t.44.i8 = shl %t.43.i8, %c.26.i8
+                                    %t.45.i8 = or %t.42.i8, %t.44.i8
+                                    %t.46.i8 = and %t.37.i8, %c.24.i8
+                                    %t.47.i8 = or %t.45.i8, %t.46.i8
+                                    yield %t.47.i8
+                                  } else {
+                                    yield %result.7.i8
+                                  }
+                                  yield %result.8.i8
+                                } else {
+                                  yield %result.6.i8
+                                }
+                                yield %result.9.i8
+                              } else {
+                                yield %result.5.i8
+                              }
+                              yield %result.10.i8
+                            } else {
+                              yield %result.4.i8
+                            }
+                            yield %result.11.i8
+                          } else {
+                            yield %result.3.i8
+                          }
+                          yield %result.12.i8
+                        } else {
+                          yield %result.2.i8
+                        }
+                        yield %result.13.i8
+                      } else {
+                        yield %result.i8
+                      }
+                      %p.16 = address @ToldWords.'textde8ed05b8fc204d8
+                      %c.31 = const u64 54
+                      call @Said.put(%b, %p.16, %c.31)
+                      call @Said.turn(%b, %c.4)
+                      %p.17 = address @ToldWords.'text1e7c286afc1dc6d9
+                      %c.32 = const u64 10
+                      call @Said.put(%b, %p.17, %c.32)
+                      %t.32 = convert u64, %result.14.i8
+                      %t.33 = prove %t.32, 0, 4294967295
+                      %c.33 = const u32 1
+                      call @Said.put_hex(%b, %t.33, %c.33)
+                      %p.18 = address @ToldWords.'textefafb0475ba79276
+                      %c.34 = const u64 11
+                      call @Said.put(%b, %p.18, %c.34)
+                      call @Said.edit(%b, %d'2, %d'3, %c.4)
+                      %p.19 = address @ToldWords.'textcfa9772fdccccdb4
+                      %c.35 = const u64 3
+                      call @Said.put(%b, %p.19, %c.35)
+                      %t.34 = convert u64, %result.14.i8
+                      %t.35 = prove %t.34, 0, 4294967295
+                      call @Said.put_hex(%b, %t.35, %c.33)
+                      %p.20 = address @ToldWords.'textd10b36aa74a59bcf
+                      %c.36 = const u64 1
+                      call @Said.put(%b, %p.20, %c.36)
+                      yield
+                    }
+                    yield
+                  }
+                  yield
+                }
+                yield
+              }
+              yield
+            }
+            yield
+          }
+          yield
+        }
+        yield
+      }
+      yield
+    }
+    yield
+  }
+  return
 }
 
 fn @Views.copy(%to'0: ptr 1 by %to'1, %to'1: u64, %from'0: ptr 1 by %from'1, %from'1: u64) -> () effect sim {
