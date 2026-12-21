@@ -39,7 +39,7 @@ public sealed class GpuMeaning(Module module) {
         May At(Value v, int lane) => V(v) is var a && a.Length == 1 ? a[0] : a[lane];
         May[] Lanes(Value result, Func<int, May> f) => [.. Enumerable.Range(0, result.Type.Lanes).Select(f)];
         switch (instr) {
-            case Const c: env[c.Result.Name] = [.. c.Lanes.Select(l => May.FromBits(c.Result.Type, (uint)l))]; break;
+            case Const c: env[c.Result.Name] = [.. c.Lanes.Select(l => c.Result.Type.IsFloat ? May.FromBits(c.Result.Type, (uint)l) : May.Of(Literals.Value(c.Result.Type.Element, l)))]; break;
             case Binary b when b.A.Type.IsFloat: env[b.Result.Name] = Lanes(b.Result, k => Real(b.Op, At(b.A, k), At(b.B, k))); break;
             case Unary u when u.A.Type.IsFloat:
                 env[u.Result.Name] = Lanes(u.Result, k => u.Op switch {

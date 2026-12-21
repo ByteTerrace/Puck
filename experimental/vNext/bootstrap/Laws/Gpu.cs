@@ -16,6 +16,7 @@ public sealed unsafe class Gpu : IDisposable {
     readonly List<nint> blocks = [];
     readonly List<Action> cleanup = [];
 
+    public bool Int64Shaders { get; }
     public nint Physical { get; }
     public nint Queue { get; }
     public uint Family { get; }
@@ -88,6 +89,14 @@ public sealed unsafe class Gpu : IDisposable {
         dci->Next = v13;
         dci->QueueInfoCount = 1;
         dci->QueueInfos = qci;
+        // VkPhysicalDeviceFeatures has 55 VkBool32 members. shaderInt64 follows shaderFloat64.
+        const int shaderInt64 = 40;
+        var available = (uint*)Alloc(55 * sizeof(uint));
+        ((delegate* unmanaged<nint, uint*, void>)I(inst, "vkGetPhysicalDeviceFeatures"))(Physical, available);
+        var features = (uint*)Alloc(55 * sizeof(uint));
+        features[shaderInt64] = available[shaderInt64];
+        Int64Shaders = available[shaderInt64] != 0;
+        dci->Features = features;
         nint dev;
         Check(((delegate* unmanaged<nint, DeviceInfo*, nint, nint*, int>)I(inst, "vkCreateDevice"))(Physical, dci, 0, &dev), "vkCreateDevice");
         device = dev;

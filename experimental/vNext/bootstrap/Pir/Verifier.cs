@@ -213,7 +213,7 @@ public static class Verifier {
 
         void TypeAllowed(PType t, string what) {
             Require.That(!t.IsFloat || f.Effect.HasFlag(Effect.Floats), "PIR08", $"Function `@{f.Name}`: {what} has floating-point type `{t}`, disallowed under effect `{Named(f.Effect)}`. Use a type allowed by the effect.");
-            Require.That(f.Effect != Effect.Gpu || t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.Float16, "PIR11", $"Function `@{f.Name}`: {what} has type `{t}`, outside the GPU subset (`bool`, `i32`, `u32`, `float32`, `float16`, and their vectors). Convert on the CPU first.");
+            Require.That(f.Effect != Effect.Gpu || t.OnGpu || t.Kind == Kind.Float16, "PIR11", $"Function `@{f.Name}`: {what} has type `{t}`, outside the GPU subset. Convert on the CPU first.");
         }
 
         void Define(Value v) {

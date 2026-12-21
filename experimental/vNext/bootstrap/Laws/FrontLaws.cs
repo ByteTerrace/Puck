@@ -290,7 +290,7 @@ public static partial class FrontLaws {
         ("D001", Kinds, "enum Phase {", "/// What a row does.\nenum Phase {"), ("D002", Kinds, "export fn grow(s:", "/// The side of `t`.\nexport fn grow(s:"),
         ("D002", Kinds, "export fn grow(s:", "/// What `Shape.sid` has, or `s.side`.\nexport fn grow(s:"), ("D003", Kinds, "export const most", "/// As old_size had it.\nexport const most"),
         ("E002", Lift, "height = clamp", "add(u32, null, 1) height = clamp"), ("E004", Lift, "return x * 2", "return twice(x)"),
-        ("E003", Lift, "shown(height)), 0, 1)", "shown(height)), float32((i - 5) % 3), 1)"), ("E003", Lift, "shown(height)), 0, 1)", "shown(height)), float32(sat(i * 2147483647)), 1)"),
+        ("E003", Lift, "shown(height)), 0, 1)", "shown(height)), float32((i - 5) % 3), 1)"),
         ("E005", Lift, "(corner(i) + (", "(corner(i) * height + ("), ("E005", Lift, "fn twice(x: fixed64) -> fixed64 { return x * 2 }", "random luck\nfn twice(x: fixed64) -> fixed64 { return x * fixed64(next(luck) >> 31) }"),
         ("T042", Lift, "tick {\n  let step", "random luck timeless\ntick {\n  count = i32(next(luck) >> 2)\n  let step"),
         ("T042", Lift, "tick {\n  let step", "random luck\ntick {\n  count = i32(next(luck) >> 2)\n  on = draw(luck, 7) > 5\n  let step"),

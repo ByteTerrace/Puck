@@ -130,7 +130,7 @@ public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.Float32,
 /// <summary>Returns the target render size in pixels as <c>(width, height)</c>.</summary>
 public sealed record ScreenSize() : Expr(new Ty.Plain(PType.Vec(Kind.Float32, 2))) { public override bool Eager => false; }
 /// <summary>Selects which tick snapshot a shader reads: interpolated between the last two ticks, the current tick, or the previous tick.</summary>
-public enum Moment { Between, Now, Before }
+public enum Moment { Between, Now, Before, Latest }
 /// <summary>
 /// A state field or element sampled inside a shader at byte offset <c>Field + Offset + sum(Index * Stride)</c>.
 /// </summary>

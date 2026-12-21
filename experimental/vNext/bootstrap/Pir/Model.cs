@@ -16,6 +16,8 @@ public sealed record PType(Kind Kind, int Lanes = 1) {
     public bool IsInt => Kind.IsInt;
     public bool IsSigned => Kind.IsSigned;
     public bool IsNumeric => IsFloat || IsFixed || IsInt || Kind == Kind.Snorm16;
+    /// <summary>True for shader values, including the two-word scalar used by exact formulas.</summary>
+    public bool OnGpu => Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.I64 or Kind.U64 or Kind.Fixed64 or Kind.Unit64 || Width == 128 && IsInt && !IsVector;
     /// <summary>Gets the width of one scalar lane, in bits.</summary>
     public int Width => Kind.Size * 8;
 

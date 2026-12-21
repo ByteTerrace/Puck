@@ -66,7 +66,7 @@ internal sealed unsafe partial class GpuStandIn {
     static readonly (string Name, int Arguments)[] Called = [
         ("vkGetInstanceProcAddr", 2), ("vkGetDeviceProcAddr", 2),
         ("vkEnumerateInstanceExtensionProperties", 3), ("vkCreateInstance", 3), ("vkDestroyInstance", 2),
-        ("vkEnumeratePhysicalDevices", 3), ("vkGetPhysicalDeviceProperties", 2), ("vkGetPhysicalDeviceMemoryProperties", 2), ("vkGetPhysicalDeviceQueueFamilyProperties", 3),
+        ("vkEnumeratePhysicalDevices", 3), ("vkGetPhysicalDeviceFeatures", 2), ("vkGetPhysicalDeviceProperties", 2), ("vkGetPhysicalDeviceMemoryProperties", 2), ("vkGetPhysicalDeviceQueueFamilyProperties", 3),
         ("vkGetPhysicalDeviceSurfaceSupportKHR", 4), ("vkEnumerateDeviceExtensionProperties", 4),
         ("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", 3), ("vkGetPhysicalDeviceSurfaceCapabilities2KHR", 3),
         ("vkGetPhysicalDeviceSurfaceFormatsKHR", 4),
@@ -154,6 +154,7 @@ internal sealed unsafe partial class GpuStandIn {
             case "vkEnumeratePhysicalDevices":
                 (*(uint*)P(1), *(ulong*)P(2), *(ulong*)(P(2) + 8)) = (2, 0x1100000001, 0x1100000002);
                 return 0;
+            case "vkGetPhysicalDeviceFeatures": return 0; // exercise the device without shaderInt64
             case "vkGetPhysicalDeviceProperties":       // device 0 is Vulkan 1.2 so selection must pick device 1 (1.3)
                 *(uint*)P(1) = H(0) == 0x1100000001 ? (1u << 22) | (2 << 12) : (1 << 22) | (3 << 12) | 7;
                 Encoding.ASCII.GetBytes("Stand-in GPU\0").CopyTo(new Span<byte>(P(1) + 20, 256));
