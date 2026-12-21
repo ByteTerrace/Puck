@@ -87,6 +87,7 @@ static class MemberLaws {
                 Moded(mode, rng);
             }
             var compared = Compared(rng);
+            Shuffled(rng);
             foreach (var sources in new[] {
                 MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu"),
                 MappedModules.Sources([.. Directory.GetFiles(Path.Combine(Paths.Root, "src", "stub"), "*.puck"), $"src/stub/{(OperatingSystem.IsWindows() ? "win" : "linux")}", "src/stub/test-root", "src/std"]),
@@ -259,6 +260,40 @@ static class MemberLaws {
             }
         }
         return cases;
+    }
+
+    /// <summary>
+    /// Builds <c>u32x4</c> vectors from lanes of one or two others, which selection matches as a shuffle, an alignment and a pair of halves
+    /// (<see cref="PackedOp.Shuffle"/>, <see cref="PackedOp.Align"/>, <see cref="PackedOp.Halves"/>), and runs each through the interpreter
+    /// and native code.
+    /// </summary>
+    static unsafe void Shuffled(Random rng) {
+        (string Name, (char Of, int Lane)[] Lanes)[] built = [
+            ("shuffle", [('a', 3), ('a', 0), ('a', 2), ('a', 1)]),
+            ("align", [('a', 1), ('a', 2), ('a', 3), ('b', 0)]),
+            ("halves", [('a', 1), ('a', 0), ('b', 3), ('b', 2)]),
+        ];
+        var text = new System.Text.StringBuilder("module shuffled\n");
+        foreach (var (name, lanes) in built) {
+            text.Append($"fn @{name}(%self: ptr) -> () effect node {{\n  %a = load u32x4, %self + 0\n  %b = load u32x4, %self + 16\n");
+            for (var k = 0; k < 4; k++) text.Append($"  %p{k} = extract %{lanes[k].Of}, {lanes[k].Lane}\n");
+            text.Append("  %r = vec u32x4, %p0, %p1, %p2, %p3\n  store %r, %self + 32\n  return\n}\n");
+        }
+        var module = Parser.Parse(text.ToString());
+        Verifier.Verify(module);
+        using var native = Native.Load(module, [.. built.Select(b => b.Name)]);
+        foreach (var (name, _) in built) {
+            for (var i = 0; i < 4; i++) {
+                var memory = new byte[64];
+                rng.NextBytes(memory.AsSpan(0, 32));
+                var machine = (byte[])memory.Clone();
+                new Interpreter(module, memory).Call(name, [0]);
+                fixed (byte* m = machine) {
+                    native.Call(name, (nint)m);
+                }
+                Assert.True(memory.AsSpan(32, 16).SequenceEqual(machine.AsSpan(32, 16)), $"@{name} of {Convert.ToHexString(memory, 0, 32)}: the interpreter gives {Convert.ToHexString(memory, 32, 16)}, native code {Convert.ToHexString(machine, 32, 16)}");
+            }
+        }
     }
 
     /// <summary>A value past the last member of each enum is refused by the verifier, the interpreter, the range pass and the emitter.</summary>
