@@ -197,6 +197,10 @@ sealed partial class Lowering {
                 var t = b.Result.Type;
                 var e = t.Element;
                 var by = Get(b.B);
+                if (t == U64 && b.Op is Arith.Shl or Arith.Shr && by.Lanes is [32]) {
+                    env[b.Result.Name] = b.Op == Arith.Shl ? Left(Get(b.A), 32) : Right(Get(b.A), 32);
+                    break;
+                }
                 if (t.Width == 128) {
                     Require.That(b.Mode != Mode.Sat, "PIR11", "128-bit saturating operations are not available in shaders.");
                     env[b.Result.Name] = PairOp(b.Op, Get(b.A), by);
