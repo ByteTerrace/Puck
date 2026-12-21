@@ -259,9 +259,10 @@ Ticks, migrations and passes reserve them.
 - An untyped `let` without `else` of `+`, `-`, `*` and unary `-` over names
   and literals, all of one integer type T, whose value may leave T, stands
   for its expression. It works out the value once, where it is made, and each
-  read gives what the expression gives written there: exact where exact width holds, wrapped to T where
-  `wrap` is active, and otherwise required to fit T. Its type is T. With an
-  `else`, such a `let` says its type. See design/lets.md.
+  read gives what the expression gives written there: exact where exact
+  width holds, wrapped to T where `wrap` is active, and otherwise required
+  to fit T. Its type is T. With an `else`, such a `let` says its type.
+  See design/lets.md.
   T is not what a comparison sees: for `n: u32 in 0..=9`, `let d = n - 9`
   has type `u32`, and `d < 0` still compares the exact value, down to −9.
 - `x += e` assigns `x + (e)`. Like `-=`, `*=` and `/=`, it evaluates the
