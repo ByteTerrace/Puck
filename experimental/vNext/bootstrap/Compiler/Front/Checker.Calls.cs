@@ -1554,6 +1554,18 @@ public sealed partial class Checker {
 
     /// <summary>Checks <c>round</c> and <c>floor</c>. Fixed-point inputs default to <c>i64</c>, floating-point inputs to <c>i32</c>.</summary>
     Expr Rounded(Syntax s, string name, Syntax inner, Ty? want, Mode mode) {
+        if (want is Ty.Plain { Type.IsWide: true } place) {
+            // Rounded to 128 bits, which it has to fit, and then taken into the place.
+            var (all, made) = (Range.Of(place.Type), WithWrapping(false, () => Rounded(s, name, inner, Ty.I128, Mode.Proved)));
+            if (made.Type.IsUnknown || made.Type.Pir!.IsVector || made.Range.Within(all)) return made.Type.IsUnknown || made.Type.Pir!.IsVector ? made : In(made, place.Bare);
+            if (mode == Mode.Proved && !wrapping) {
+                return Bad("R007", s.Span, new($"Cannot prove that `{name}` result fits `{place.Bare}`") {
+                    Note = $"The inferred range is `{made.Range.Low}..={made.Range.High}`.",
+                    Help = "Narrow the input range, or use `sat(...)` to saturate at the type limits.",
+                }, Stand(s.Span, $"sat({s.Text})"));
+            }
+            return mode == Mode.Sat ? new Cast(place.Bare, ConvertOp.Narrow, made) { Range = made.Range.Saturate(all) } : new Cast(place.Bare, ConvertOp.Wrap, made) { Range = all };
+        }
         var a = Unwrapped(() => Bind(inner, null));
         if (a.Type.IsUnknown) {
             return a;

@@ -1428,11 +1428,17 @@ public sealed partial class Checker {
         }
         current.OutsideGpu ??= (s.Span, "a table");
         return Once(at, i => {
-            var columns = new Queue<Table>(table.Columns);
+            var (columns, first) = (new Queue<Table>(table.Columns), 0);
             Expr Number(Ty type) {
                 var c = columns.Dequeue();
+                first++;
                 var read = new TableRead(type, c.Name, i);
                 return c.Element.IsFloat || c.Element.Kind == Kind.Bool ? read : read with { Range = c.Values.Select(v => Range.Exactly(Literals.Value(c.Element, v))).Aggregate((a, b) => a.Join(b)) };
+            }
+            Expr Words(Ty type, PType wide) {
+                var all = table.Columns.Skip(first).Take(PType.WideWords).ToArray();
+                var range = Enumerable.Range(0, table.Count).Select(row => Range.Exactly(Literals.Number(wide, all.Select(c => c.Values[row]).ToArray()))).Aggregate((a, b) => a.Join(b));
+                return new Build(type, all.Select(_ => Number(Ty.U64)).ToArray()) { Range = range };
             }
             Expr Whole(Ty type) => type switch {
                 { IsUnknown: true } => UnknownValue,  // Element error already reported; no column emitted.
@@ -1440,6 +1446,7 @@ public sealed partial class Checker {
                 Ty.Plain { Type.IsVector: true } v => Enumerable.Range(0, v.Type.Lanes).Select(_ => Number(v.Lane)).ToArray() is var lanes
                     ? new Build(v, lanes) { Range = v.Type.IsFloat ? default : lanes.Select(l => l.Range).Aggregate((a, b) => a.Join(b)) } : UnknownValue,
                 Ty.Enum { Held: null } e => new Build(e, e.WordTypes.Select(w => Number(new Ty.Plain(w))).ToArray()),
+                Ty.Plain { Type: { IsWide: true } wide } => Words(type, wide),
                 _ => Number(type),
             };
             return Whole(table.Element);
@@ -1838,10 +1845,11 @@ public sealed partial class Checker {
         var (exact, words) = Counted(e, ahead!);
         if (e.Range.Low < ends.Low) Fail(new Comparison(Cmp.Ge, exact, Constant(type, ends.Low)));
         if (e.Range.High > ends.High) Fail(new Comparison(Cmp.Le, exact, Constant(type, ends.High)));
-        // Of a number that fits, the lowest words are the whole.
-        var lowest = new Build(type.Pir!.IsWide ? type : Ty.U256, [.. Enumerable.Range(0, PType.WideWords).Select(i => Part(words, Ty.U64, i, 1, -1))]);
-        var fits = e.Range.Meet(ends);
-        return type.Pir.IsWide ? lowest with { Range = fits } : new Cast(type, ConvertOp.Wrap, lowest with { Range = Range.Of(Ty.U256.Pir!) }) { Range = fits };
+        // Of a number that fits, the lowest words are the whole. A formula counts in steps, as `x * 3` does in steps of 3.
+        var (all, step) = (Range.Of(Ty.U256.Pir!), e.Exact!.Unit.N);
+        Expr lowest = new Build(Ty.U256, [.. Enumerable.Range(0, PType.WideWords).Select(i => Part(words, Ty.U64, i, 1, -1))]) { Range = all };
+        if (!step.IsOne) lowest = new Operate(Ty.U256, Arith.Mul, Mode.Wrap, lowest, Cyclic(step, (Ty.Plain)Ty.U256)) { Range = all };
+        return new Cast(type, ConvertOp.Wrap, lowest) { Range = e.Range.Meet(ends) };
     }
 
     /// <summary>Checks that integer <paramref name="e"/> lies in <paramref name="ends"/>, branching to the active <c>else</c> if it does not.</summary>

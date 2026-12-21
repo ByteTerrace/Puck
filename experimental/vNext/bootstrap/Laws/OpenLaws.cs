@@ -27,7 +27,7 @@ static partial class OpenLaws {
 
         T One<T>(params T[] of) => of[rng.Next(of.Length)];
 
-        Made Number() => One("u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "u128", "i128", "bool", "fixed64", "unit64", "u32x2", "u8x4", "fixed64x3", "bool") switch {
+        Made Number() => One("u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "u128", "i128", "u256", "i256", "bool", "fixed64", "unit64", "u32x2", "u8x4", "fixed64x3", "bool") switch {
             "bool" => new("bool", "n % 2 == 0"), "unit64" => new("unit64", "if n > 4 then 0.5unit64 else -0.25unit64"), "fixed64" => new("fixed64", "n * 0.5"),
             "u32x2" => new("u32x2", "(n, 9 - n)"), "u8x4" => new("u8x4", "(n, 1, 2, 9 - n)"), "fixed64x3" => new("fixed64x3", "(n, 0.5, -1)"), var t => new(t, $"{t}(n)"),
         };
