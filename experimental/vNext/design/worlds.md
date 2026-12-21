@@ -25,6 +25,32 @@ A [crossing](../spec/input.md#handing-a-thing-over) between machines must surviv
 
 With thousands of visitors, a room needs to find nearby players and rank them for each viewer without testing every pair. A room that runs for months must admit new arrivals while play continues. A machine joining late needs enough history to catch up from a save through edits made since that save.
 
+## A hundred worlds in one node
+
+Rooms, players and consoles as worlds need far more than the four that a node holds now (`worlds_most` in the [scheduler](../src/node/scheduler.puck)). The number alone is not enough.
+
+**Memory.**
+
+- A world of 256 KiB takes 512 KiB while it runs, with the [copy of its last completed state](../spec/budget.md#3-the-cpu-need), and its frames and one second of inputs. During an edit it takes that twice, because all worlds of an edit switch at one instant. A hundred such worlds need some 100 MiB. The `worlds` pool has 64 MiB.
+- Each world maps the code of its plan for itself. A hundred rooms with one plan would hold a hundred copies in a `code` pool of 16 MiB. Map each plan once and count its users.
+- A save copies the state of every world between two instants on the tick thread. For these worlds that is 25 MiB in one piece. Copying only the pages that changed since the last save would shorten it: their digests are already there.
+- `--record` keeps 16 MiB for each world.
+
+**The order of a tick.**
+
+- Once every world of an instant has sealed its input, no world depends on another one until all have ticked. So the worlds of an instant can tick side by side, each on one core. Twelve consoles of 2 ms each take 24 ms on one core, more than the 16.7 ms of a tick, and 4 ms on eight.
+- For that, each thread needs a [protected call](../spec/abi.md#9-a-fault-in-the-code-of-a-world) of its own for a tick, where there is one now. After a fault, the node may check and restore the states only once all worlds of the instant have ended their tick. A loop on several cores already runs alone if another one is under way.
+- Sealing has work that grows with the square of the number of worlds. Each port finds its world by comparing family names. For each function that others ask, the node draws the order of the worlds with 16 hashes a tick at four worlds, and would need 10,000 at a hundred. Look names up only when a world starts, ends or takes a plan, draw one order for each instant, and go once over the open questions of all worlds instead of once for each function.
+- The rest grows evenly. Two worlds of 4 KiB cost 1.6 µs an instant beside their own code (Ryzen 7 7800X3D, one core). A hundred would cost some 80 µs. Those numbers are of worlds that do almost nothing.
+
+**The plan.**
+
+- A port names a family, and is bound to the first world of that family. A hundred rooms of one family need a port that names one of them, and that a tick can bind anew. This is the second question below.
+- The boot record lists every world. Nothing can start or end a world during play.
+- An edit of one room changes the plan of all rooms, and one refusal refuses it for all. A node with a hundred worlds has to be able to switch those that belong together and leave the others.
+- The launcher takes 48 worlds and 16 recordings, and the install record names 120 worlds.
+- Frames show the first world only.
+
 ## Two questions for future worlds
 
 **Who may know?** The old engine filtered each output separately and still showed private hands face up. Even a refusal could reveal that a hidden row existed. A sealed bid, a hidden role or a unit in fog must stay off an unauthorized machine. The same visibility rule must cover exports, shaders, replies, diagnostics, timing and answers from `puckc why`.

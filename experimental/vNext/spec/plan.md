@@ -298,7 +298,8 @@ the plan. The world then stops after its last completed tick. The other worlds o
 [Their ports](input.md#5-ports) that read the stopped world hold nothing from the next instant on, and their questions to it wait.
 
 - **The state** after each tick is kept beside the arena, with the digest of each page. The [state hash](layout.md#9-the-state-hash) computes these digests anyway, and
-  only pages whose digest has changed are copied. After a fault, the pages of the arena that differ from their digest are copied back.
+  only pages whose digest has changed are copied. With the protected call this costs 0.05 µs a tick for a world of 4 KiB, 0.2 µs for one of 256 KiB
+  that writes four pages, and 2.9 µs if it writes all 64 (Ryzen 7 7800X3D). After a fault, the pages of the arena that differ from their digest are copied back.
 - **Nobody reads the state in between.** All worlds of an instant seal their input before any of them ticks, saves copy the arenas between two
   instants, and a frame reads only what a completed tick published. Chain, state hash and tick number change after the code of the tick has run.
 - **Other worlds.** A fault can follow from a proof that does not hold. The code may then have written to the state of another world. After each
