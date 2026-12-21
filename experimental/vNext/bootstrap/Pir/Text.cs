@@ -108,11 +108,12 @@ public static class Printer {
                 sb.Append(", ");
             }
             sb.Append(f.Params[i]).Append(": ").Append(f.Params[i].Type);
-            if (f.Holds.Count > 0 && f.Holds[i] > 0) {
-                sb.Append(' ').Append(f.Holds[i]);
+            var holds = f.Holds.Count > 0 ? f.Holds[i] : default;
+            if (holds.Bytes > 0) {
+                sb.Append(' ').Append(holds);
             }
             if (f.Behind.Count > 0 && f.Behind[i] is { } behind) {
-                sb.Append(" of ").Append(behind);
+                sb.Append(" of ").Append(behind).Append(holds.Times is { } n ? $" by {n}" : "");
             }
             if (f.ParamBindings[i] is { } b) {
                 sb.Append(' ').Append(b);
@@ -253,7 +254,7 @@ public static class Printer {
                     .Append(a.Expected is { } expected ? $", {expected}" : "").Append(", ").Append(a.Operand);
                 break;
             case Offset o:
-                sb.Append(o.Result).Append(" = offset ").Append(o.Address).Append(" + ").Append(o.Bytes).Append(Past(o.Past));
+                sb.Append(o.Result).Append(" = offset ").Append(o.Address).Append(" + ").Append(o.Bytes).Append(Past(o.Past)).Append(o.Holds.Bytes > 0 ? $" holds {o.Holds}" : "");
                 break;
             case PushLoad p:
                 sb.Append(p.Result).Append(" = push ").Append(p.Block).Append('.').Append(p.Member).Append(" : ").Append(p.Result.Type);

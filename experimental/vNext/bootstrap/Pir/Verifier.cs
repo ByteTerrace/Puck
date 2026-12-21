@@ -168,7 +168,7 @@ public static class Verifier {
         }
 
         void Header() {
-            Require.That(f.Holds.Count == 0 || f.Holds.Count == f.Params.Count && f.Holds.Zip(f.Params).All(h => h.First == 0 || h.First > 0 && h.Second.Type == PType.Ptr), "PIR10", $"Function `@{f.Name}`: the bytes behind its parameters do not match them. Give a number of bytes only to a `ptr`.");
+            Require.That(f.Holds.Count == 0 || f.Holds.Count == f.Params.Count && f.Holds.Zip(f.Params).All(h => h.First == default || h.First.Bytes >= 0 && h.Second.Type == PType.Ptr && (h.First.Times is not { } n || n.Type == PType.Of(Kind.U64) && f.Params.Contains(n))), "PIR10", $"Function `@{f.Name}`: the bytes behind its parameters do not match them. Give a number of bytes only to a `ptr`, and count them by a `u64` parameter.");
             Require.That(f.ParamBindings.Count == f.Params.Count && f.ResultBindings.Count == f.Results.Count, "PIR10", $"Function `@{f.Name}`: binding count must match parameter and result counts");
             foreach (var t in f.Params.Select(p => p.Type).Concat(f.Results)) {
                 TypeAllowed(t, "a parameter or result");
@@ -602,6 +602,7 @@ public static class Verifier {
                 case Offset o:
                     Must(o.Result.Type == PType.Ptr, "must return `ptr`");
                     Must(o.Address.Type == PType.Ptr, "requires a `ptr` address");
+                    Must(o.Holds.Bytes >= 0 && (o.Holds.Times is null || o.Holds.Times.Type == PType.Of(Kind.U64)), "counts the bytes behind its result by a `u64`");
                     break;
                 case Lookup l:
                     Is(symbols.TryGetValue(l.Table, out var element) && element == l.Result.Type && l.Index.Type is { IsInt: true, IsVector: false }, $"cannot read `@{l.Table}` as `{l.Result.Type}` with index type `{l.Index.Type}`. Check the table name, element type and scalar integer index.");

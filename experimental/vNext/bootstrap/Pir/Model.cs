@@ -326,12 +326,19 @@ public sealed record Xcr0(Value Result) : Instr {
     public override IEnumerable<Value> Defines => [Result];
 }
 
+/// <summary>Says how many bytes can be read from a pointer on for the whole call: <c>Bytes</c>, or as many for each of <c>Times</c>, a <c>u64</c> below 2^32. 0 says nothing.</summary>
+public readonly record struct Extent(int Bytes, Value? Times = null) {
+    public override string ToString() => Times is null ? $"{Bytes}" : $"{Bytes} by {Times}";
+}
+
 /// <summary>Adds constant byte offset <see cref="Bytes"/> to <see cref="Address"/>.</summary>
 public sealed record Offset(Value Result, Value Address, int Bytes) : Instr {
     /// <summary>Gets what comes on top of the bytes once the types left open are known.</summary>
     public Seq<Distance> Past { get; init; } = [];
+    /// <summary>Gets what can be read from the result on wherever this instruction runs, as <see cref="Function.Holds"/> said of the parameter of a call that stood here.</summary>
+    public Extent Holds { get; init; }
     public override IEnumerable<Value> Defines => [Result];
-    public override IEnumerable<Value> Uses => [Address];
+    public override IEnumerable<Value> Uses => Holds.Times is { } n ? [Address, n] : [Address];
 }
 
 /// <summary>Reads a named member from the shader entry's push constant block.</summary>
@@ -520,13 +527,13 @@ public sealed record Function(
     public Seq<Value> Params => Body.Params;
     /// <summary>Gets the entry calling convention (non-Puck for OS or driver callbacks whose address is taken by <see cref="AddressOf"/>).</summary>
     public Convention Inbound { get; init; } = Convention.Puck;
-    /// <summary>Gets the bytes that can be read through each parameter for the whole call, 0 where it is no pointer or nothing says how many. Empty is 0 for each.</summary>
-    public Seq<int> Holds { get; init; } = Seq<int>.Empty;
+    /// <summary>Gets the bytes that can be read through each parameter for the whole call, 0 where it is no pointer or nothing says how many. A view says it by the parameter that is its length. Empty is 0 for each.</summary>
+    public Seq<Extent> Holds { get; init; } = [];
     /// <summary>Returns this function with only the parameters at the places that <paramref name="kept"/> names, and with what is said of them.</summary>
     public Function Keeping(Func<int, bool> kept) => this with {
         ParamBindings = ParamBindings.Where((_, k) => kept(k)).ToArray(),
         Body = Body with { Params = Params.Where((_, k) => kept(k)).ToArray() },
-        Holds = Holds.Where((_, k) => kept(k)).ToArray(),
+        Holds = Holds.Where((_, k) => kept(k)).Select(h => h.Times is { } n && !kept(Params.ToList().IndexOf(n)) ? default : h).ToArray(),
         Behind = Behind.Where((_, k) => kept(k)).ToArray(),
     };
     /// <summary>Gets what this function leaves open. With any, it has no machine code of its own.</summary>
