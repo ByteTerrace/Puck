@@ -179,6 +179,9 @@ public sealed class Formatter {
             // Keep trailing comma on a singleton list so it is not parsed as a view type in `claim`.
             case SyntaxKind.List when parts.Count == 4 && Kind(parts[2].First) == TokenKind.Comma:
                 return new Group(Join(Of(parts[0]), new Inner(2, Join(End, Of(parts[1]), Of(parts[2]))), End, Of(parts[3])), Commented(parts[0].First, parts[3].First));
+            // Rows, as text or as lists, stand one below the other, and stay so where the author wrote them so: a drawn map is read by eye.
+            case SyntaxKind.List when s.Nodes.Count > 1 && s.Nodes.All(n => n.Kind is SyntaxKind.Text or SyntaxKind.List):
+                return Several(parts, true, false) is var rows ? rows with { Open = rows.Open || Trivia(parts[1].First).Contains('\n') } : null!;
             case SyntaxKind.List: return Several(parts, false, !s.Nodes.Any(n => n.Kind == SyntaxKind.Invoke));  // Pack broken lists unless an element is an invocation, such as a struct constructor.
             case SyntaxKind.Group: return parts.Count == 3 ? Join(Of(parts[0]), Of(parts[1]), Of(parts[2])) : Several(parts, false, false);
         }

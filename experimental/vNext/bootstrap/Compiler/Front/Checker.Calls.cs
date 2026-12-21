@@ -1129,6 +1129,7 @@ public sealed partial class Checker {
                 Noted(first.Span, symbol == HostHash ? null : "", symbol, null, Uses.Addresses);
                 return new SymbolAddress(symbol);
             }
+            case "length" when LevelsOf(first) is var (tabled, sizes): Tabled(first, tabled, s.Span); return Number(sizes[0]);
             case "length" when ResolveWide(first) is var (listed, rows): Tabled(first, listed, s.Span); return Number(rows.Count);
             case "length" when first.Kind != SyntaxKind.Text && Lengths(first) is { } counted: return After(counted.First, counted.Length);
             case "sqrt" or "shade_sin" or "shade_cos" or "shade_angle" or "fract" or "smoothstep" or "pow" or "exp": return Shaded(s, name, args, want);
@@ -1730,13 +1731,16 @@ public sealed partial class Checker {
     /// <summary>Resolves a constant, module number input, or constant table element as a <c>shown</c> place.</summary>
     ShownPlace? Constants(Syntax s) {
         ShownPlace Of(Ty type, UInt128[][] rows, params (Expr, int)[] at) => new(null!, 0, at, type, Moment.Now) { Rows = rows };
-        if (s.Kind == SyntaxKind.Element && s.Nodes is [var of, _]) {
+        if (s.Kind == SyntaxKind.Element && s.Nodes is [var near, _]) {
+            var cell = CellOf(s);
+            var of = cell ?? near;
+            if (cell is null && LevelsOf(of) is not null) return null;
             var name = of.Kind == SyntaxKind.Name ? of.Text : "";
             var (element, rows, named) = (ResolveTable(name, of.Span) ?? ImportedTable(of)) is { } table ? (tableTypes.GetValueOrDefault(table.Name) ?? new Ty.Plain(table.Element), table.Values.Select(v => new[] { v }).ToArray(), table.Name)
                 : ResolveWide(of) is var (its, all) ? (all.Element, Enumerable.Range(0, all.Count).Select(i => all.At(i).ToArray()).ToArray(), its) : (Ty.Unknown, [], "");
             if (rows.Length == 0) return null;
             Tabled(of, named, s.Span);
-            var at = Index(s, rows.Length);
+            var at = CellIndex(s, of, rows.Length);
             return Of(at.Type.IsUnknown ? Ty.Unknown : element, rows, (at, 1));
         }
         if (s.Kind == SyntaxKind.Name && Find(s.Text) is { Kind: VariableKind.Number } number) {

@@ -43,7 +43,11 @@ public abstract record Ty {
     /// <param name="Text">The source expression as written.</param>
     /// <param name="Cure">Rewritten declaration that preserves the fraction when integer division truncates, or an empty string.</param>
     public sealed record Exact(BigInteger Over, BigInteger Under, bool Whole, bool Long = false, string Text = "", string Cure = "") : Ty { public override string ToString() => Text; }
-    public sealed record Table(Ty Element, int Count) : Ty { public override string ToString() => $"[{Element}; {Count}]"; }
+    public sealed record Table(Ty Element, int Count) : Ty {
+        public override string ToString() => $"[{Element}; {Count}]";
+        /// <summary>The element of the innermost rows, and how many rows or elements each level has, outermost first: `[[u8; 4]; 3]` has 3, then 4.</summary>
+        public (Ty Element, int[] Levels) Flat => Element is Table row && row.Flat is var (element, levels) ? (element, [Count, .. levels]) : (Element, [Count]);
+    }
 
     /// <summary>Fixed-size array stored in state or memory (<c>spec/lang.md §6</c>); accessed in place rather than copied by value.</summary>
     public sealed record Array(Ty Element, int Count) : Ty {

@@ -345,29 +345,36 @@ Try `puckc ask chance` to see what else a draw can do.
 ## A map
 
 A map is an array of rows. `[[u8; wide]; tall]` has `tall` rows of `wide`
-cells, and `light[y][x]` is the cell `x` of row `y`. This cave has a wall
-and a lamp, and its light goes round the wall. Save it as
-`out/cave/cave.puck` and run `puckc run out/cave --fresh`.
+cells, and `light[y][x]` is the cell `x` of row `y`. The cave below is drawn
+as rows of text, one byte a cell, and its lamp shines round the walls. Save
+it as `out/cave/cave.puck` and run `puckc run out/cave --fresh`.
 
 ```puck
 module Cave
 
 const wide = 16
 const tall = 10
+const rock: [[u8; wide]; tall] = [
+  "................",
+  "......####......",
+  "......#.........",
+  "......#..####...",
+  "......#.....#...",
+  "......#.....#...",
+  "......####..#...",
+  ".........#..#...",
+  "......####..#...",
+  "................",
+]
 const ways: [i32x2; 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)]
 
 state {
-  wall: [[bool; wide]; tall]
   light: [[u8; wide]; tall]
   next: [[u8; wide]; tall]
 }
 
-begin {
-  for y in 2..tall { wall[y][6] = true }
-}
-
 tick {
-  light[5][3] = 12
+  light[5][3] = 15
   for y in 0..tall {
     for x in 0..wide {
       var most = light[y][x]
@@ -375,7 +382,7 @@ tick {
         let there = light[y + ways[way].y][x + ways[way].x] else 0
         most = max(most, there)
       }
-      next[y][x] = if wall[y][x] then 0 else sat(most - 1)
+      next[y][x] = if rock[y][x] == '#' then 0 else sat(most - 1)
     }
   }
   light = next
@@ -386,7 +393,7 @@ pass glow: graphics(screen, clear = (0, 0, 0, 1)) {
     let x = u32(n) % wide
     let y = u32(n) / wide
     let at = (float32(x) * 0.12 - 0.9, float32(y) * 0.18 - 0.8)
-    ((corner(i) * 0.08 + at, 0, 1), (1, 0.8, 0.4) * (float32(shown(light[y][x])) / 12))
+    ((corner(i) * 0.08 + at, 0, 1), (1, 0.8, 0.4) * (float32(shown(light[y][x])) / 15))
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
   draw 3, instances = wide * tall
@@ -406,5 +413,9 @@ steps such as -1 to a `u32`, and one below zero lies outside too.
 
 `next` keeps the new light apart while the old is still being read, and
 `light = next` copies the whole map at the end of the tick.
+
+Redraw `rock` while the cave runs. If a row is too short or too long, the
+message points at the place. To let the player dig, keep the rock in the
+state and start it from the drawing, `rock: [[u8; wide]; tall] = drawn`.
 
 Inside `if x + 1 < wide { ... }` the cell `light[y][x + 1]` needs no `else`.

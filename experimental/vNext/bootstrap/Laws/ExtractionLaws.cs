@@ -86,6 +86,10 @@ static class ExtractionLaws {
         ("fn f(n: u32 in 0..=9, w: u64) -> u64 { let e = n + w return wrap(e) }", null),
         ("fn f(n: u32 in 0..=9) -> bool { var m = n let d = m - 9 m = 0 return d < 0 }", n => n < 9 ? 1 : 0),
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 else { return 7 } return wrap(d) }", null),
+        // Rows of a constant, as numbers and as text, read cell by cell and a row at a time.
+        ("const t: [[u8; 5]; 2] = [\"abcde\", [1, 2, 3, 4, 5]] fn f(n: u32 in 0..=9) -> u32 { return u32(t[n / 5][n % 5]) }", n => n < 5 ? 'a' + n : n - 4),
+        ("const t: [[u16; 3]; 3] = [for y in 0..3 { [for x in 0..3 { u16(y * 300 + x) }] }] fn f(n: u32 in 0..=9) -> u32 { let v = t[n / 3][n % 3] else 7 return u32(v) }", n => n < 9 ? n / 3 * 300 + n % 3 : 7),
+        ("const t: [[u8; 5]; 2] = [\"abcde\", \"fghij\"] fn row(v: [u8], i: u32) -> u8 { return v[i] else 0 } fn f(n: u32 in 0..=9) -> u32 { return u32(row(v = t[n / 5], i = n % 5)) }", n => 'a' + n),
         // A value after `else`: outside a table on either side, a difference below zero, and one after another.
         ("const t: [u8; 4] = [5, 6, 7, 8] fn f(n: u32 in 0..=9) -> u32 { let v = t[n - 3] else 90 return u32(v) }", n => n is >= 3 and < 7 ? n + 2 : 90),
         ("fn f(n: u32 in 0..=9) -> u32 { return n - 4 else 90 }", n => n >= 4 ? n - 4 : 90),

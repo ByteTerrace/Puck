@@ -717,6 +717,7 @@ public sealed partial class Checker {
         foreach (var (k, v) in constantValues) { quiet.constantValues[k] = v; }
         foreach (var (k, v) in tables) { quiet.tables[k] = v; }
         foreach (var (k, v) in tableTypes) { quiet.tableTypes[k] = v; }
+        foreach (var (k, v) in levels) { quiet.levels[k] = v; }
         foreach (var (k, v) in wide) { quiet.wide[k] = v; }
         foreach (var (k, v) in functions) { quiet.functions[k] = v; }
         foreach (var (k, v) in generics) { quiet.generics[k] = v; }
@@ -759,7 +760,7 @@ public sealed partial class Checker {
                         Help = "Remove `old` or move this logic into a `migrate` block.",
                     }, Stand(s.Span, "0"));
         }
-        if (where == Where.Constant && counting is var (counter, now) && counter == name) {
+        if (where == Where.Constant && counting?.Of(name) is { } now) {
             return Constant(Ty.U32, now);
         }
         if (Find(name) is { } v) {
@@ -786,8 +787,8 @@ public sealed partial class Checker {
             if (value.Type is Ty.Exact exact) return Used(s, exact, want);
             return name == HostHash || tables.ContainsKey(name) || wide.ContainsKey(name)
                 ? Bad("T011", s.Span, new($"Cannot use table `{name}` as a value") {
-                    Help = $"Index an element, for example `{name}[0]`.",
-                }, StandAt(s.Span.End, "[0]"))
+                    Help = $"Index an element, for example `{name}{First(s)}`.",
+                }, StandAt(s.Span.End, First(s)))
                 : where == Where.Shader && !unshown && !value.Type.IsUnknown && !Fits(value.Type) ? Unseen(s, value.Type) : value;
         }
         if (declared.TryGetValue(name, out var other)) {
@@ -1167,10 +1168,16 @@ public sealed partial class Checker {
         if (s.Nodes.Count < 2) {
             return UnknownValue;
         }
-        var name = s.Nodes[0].Kind == SyntaxKind.Name ? s.Nodes[0].Text : "";
-        if ((ResolveTable(name, s.Nodes[0].Span) ?? ImportedTable(s.Nodes[0])) is not { } table) {
-            if (ResolveWide(s.Nodes[0]) is var (table_, rows)) {
-                return Row(s, table_, rows);
+        // One element of a table of tables is read as one element of its rows laid end to end; a row by itself is a view.
+        var cell = CellOf(s);
+        var of = cell ?? s.Nodes[0];
+        var name = cell is null && LevelsOf(of) is not null ? "" : of.Kind == SyntaxKind.Name ? of.Text : "";
+        if ((ResolveTable(name, of.Span) ?? (cell is null && LevelsOf(of) is not null ? null : ImportedTable(of))) is not { } table) {
+            if ((cell is not null || LevelsOf(of) is null) && ResolveWide(of) is var (table_, rows)) {
+                return Row(s, of, table_, rows);
+            }
+            if (cell is null && LevelsOf(of) is not null && TableView(of) is { } lines) {
+                return ElementOf(s, lines);
             }
             var from = BindPlace(s.Nodes[0], null);
             if (from is MemoryRead { Type: Ty.Array array, Viewed: false } place && failing is null) {
@@ -1183,9 +1190,9 @@ public sealed partial class Checker {
                 Note = "Indexing requires a table, array, or view.",
             }, Stand(s.Span, s.Nodes[0].Text));
         }
-        var at = Index(s, table.Values.Count);
+        var at = CellIndex(s, of, table.Values.Count);
         if (at.Type.IsUnknown) return at;
-        var ty = Tabled(s.Nodes[0], table.Name, s.Span);
+        var ty = Tabled(of, table.Name, s.Span);
         if (where == Where.Constant && at is Literal known && table.Values is var all) {
             var bits = all[(int)known.Range.Low];
             return new Literal(ty, new[] { bits }) { Range = table.Element.IsFloat ? default : Range.Exactly(Literals.Value(table.Element, bits)) };
@@ -1209,11 +1216,41 @@ public sealed partial class Checker {
             Help = $"Wrap it in `shown({s.Text})`.",
         }, Replace(s.Span, $"shown({s.Text})"));
 
+    /// <summary>The indices of a table's first element: one, or one for each level.</summary>
+    string First(Syntax s) => string.Concat(Enumerable.Repeat("[0]", LevelsOf(s) is var (_, sizes) ? sizes.Length : 1));
+
+    /// <summary>The table of tables that <c>level[y][x]</c> reads with an index for each of its levels, or null.</summary>
+    Syntax? CellOf(Syntax s) {
+        var (of, depth) = (s, 0);
+        while (of is { Kind: SyntaxKind.Element, Nodes: [var from, _] }) (of, depth) = (from, depth + 1);
+        return depth > 1 && of.Kind is SyntaxKind.Name or SyntaxKind.Select && LevelsOf(of) is var (_, sizes) && sizes.Length == depth ? of : null;
+    }
+
+    /// <summary>The index of the element that <paramref name="s"/> reads of <paramref name="of"/>: its own, or that of a cell in rows laid end to end.</summary>
+    Expr CellIndex(Syntax s, Syntax of, int count) {
+        if (s.Nodes[0] == of || LevelsOf(of) is not var (_, sizes)) {
+            return Index(s, count);
+        }
+        return At(s, sizes.Length - 1);
+
+        Expr At(Syntax part, int level) {
+            var row = level == 0 ? null : At(part.Nodes[0], level - 1);
+            if (row?.Type.IsUnknown == true) return row;
+            var at = Index(part, sizes[level]);
+            if (at.Type.IsUnknown) return at;
+            at = In(at, Ty.U32);
+            if (row is null) return at;
+            if (row is Literal && at is Literal) return Constant(Ty.U32, row.Range.Low * sizes[level] + at.Range.Low);
+            Expr start = row is Literal ? Constant(Ty.U32, row.Range.Low * sizes[level]) : new Operate(Ty.U32, Arith.Mul, Mode.Proved, row, Constant(Ty.U32, sizes[level])) { Range = row.Range.Through(n => n * sizes[level]) };
+            return new Operate(Ty.U32, Arith.Add, Mode.Proved, start, at) { Range = Range.Arith(Arith.Add, start.Range, at.Range) };
+        }
+    }
+
     /// <summary>Reads one element from a columnar table of vectors or structs.</summary>
-    Expr Row(Syntax s, string name, Wide table) {
-        var at = Index(s, table.Count);
+    Expr Row(Syntax s, Syntax of, string name, Wide table) {
+        var at = CellIndex(s, of, table.Count);
         if (at.Type.IsUnknown) return at;
-        Tabled(s.Nodes[0], name, s.Span);
+        Tabled(of, name, s.Span);
         if (where == Where.Constant && at is Literal known) {
             return Rebuilt(table.Element, new(table.At((int)known.Range.Low)));
         }
@@ -2106,8 +2143,8 @@ public sealed partial class Checker {
     Edit Cured(Span span, Ty from, Ty to, ref Message message) {
         var name = Text(span);
         if (Find(name) is { } v && counters.TryGetValue(v, out var at) && to.Scalar is { IsInt: true } && v.Type.Pir is { } has && has != to.Pir) {
-            message = message with { Help = $"Give the loop counter a type with `for {name}: {to} in ...`." };
-            return StandAt(at, $": {to}");
+            message = message with { Help = $"Give the loop counter a type with `for {name}: {((Ty.Plain)to).Bare} in ...`." };
+            return StandAt(at, $": {((Ty.Plain)to).Bare}");
         }
         return Convert(span, from, to, name);
     }
