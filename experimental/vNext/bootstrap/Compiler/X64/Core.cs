@@ -56,6 +56,8 @@ public sealed class Core {
     public required (int Split, int Reach, int Plain, int Vector) Forward { get; init; }
     /// <summary>A division's latency is <c>Least</c> plus one cycle every <c>Bits</c> bits of quotient; it holds its unit <c>Held</c> cycles longer (shorter, if negative).</summary>
     public required (int Least, int Bits, int Held) Divide { get; init; }
+    /// <summary>Where the high half of a widening product (<see cref="Uses.Later"/>) takes its second unit when the low half is done, and for how many cycles.</summary>
+    public required (int Places, int Holds) High { get; init; }
     /// <summary>
     /// A <c>pdep</c> or <c>pext</c> takes <c>Least</c> cycles and <c>Each</c> more a set bit of its mask, and holds its unit <c>Held</c> cycles
     /// longer (shorter, if negative).

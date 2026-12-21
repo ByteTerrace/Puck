@@ -30,6 +30,8 @@ public static class Zen2 {
         Forward = (20, 8, 7, 8),
         // 12 cycles plus one a pair of quotient bits, whatever the sign, operand width or divisor: Deck measurements for 0–62 bits gave 12–43.
         Divide = (12, 2, 2),
+        // The high half of mul and mulx takes any ALU for a cycle.
+        High = (Alu, 1),
         // pdep and pext: on the Deck, about 3 ns and 1.1 ns a set bit of the mask (19 cycles at 2 bits, 208 at 48; design/deposit), holding
         // the unit a cycle past the result. uops.info's 18 cycles holds only for few bits.
         Scatter = (11, 4, 1),
