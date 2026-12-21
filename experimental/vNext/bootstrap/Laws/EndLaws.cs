@@ -20,7 +20,7 @@ public static unsafe class EndLaws {
         module Forms
         import Bits
         import Boards
-        import Zorder
+        import Morton
 
         const lanes: [u64; 4] = [0x8000000000000001, 0x5555555555555555, 0xFFFF0000FFFF0000, 0]
 
@@ -33,9 +33,19 @@ public static unsafe class EndLaws {
         }
         export fn spread(a: u64, b: u64) -> u64 { return Bits.spread2(x = wrap(u32(a))) | (Bits.spread2(x = wrap(u32(b))) << 1) }
         export fn key(a: u64, b: u64) -> u64 {
-          return Zorder.key2(cell = (wrap(i32(wrap(u32(a)))), wrap(i32(wrap(u32(b))))))
+          return Morton.encode2(cell = (wrap(i32(wrap(u32(a)))), wrap(i32(wrap(u32(b))))))
         }
-        export fn rook(a: u64, b: u64) -> u64 { return Boards.rook_kindergarten(square = wrap(u32(a)) % 64, occupied = b) }
+        export fn rook(a: u64, b: u64) -> u64 { return Boards.rook_attacks(square = wrap(u32(a)) % 64, occupied = b) }
+        export fn shifted(a: u64, b: u64) -> u64 {
+          let (c, d) = (wrap(i64(a)), wrap(i64(b)))
+          let signed = ((c >> 40) >> 20) ^ ((d >> 40) >> 30)
+          return ((a >> 40) >> 20) ^ (((b >> 40) >> 23) << 8) ^ (((a >> 40) >> 24) << 16) ^ wrap(u64(signed))
+        }
+        export fn masked(a: u64, b: u64) -> u64 {
+          let five = extract(a, 0xF000000000000001)
+          let placed = deposit(b, 0x71)
+          return (five & 31) ^ ((five & 15) << 8) ^ ((placed & 0x7F) << 16) ^ ((placed & 0x70) << 24) ^ (((a >> 58) & 63) << 32) ^ (((b >> 57) & 63) << 40)
+        }
         export fn looped(a: u64, b: u64) -> u64 {
           var (x, y) = (a, b)
           for i in 0..24 {
@@ -68,7 +78,7 @@ public static unsafe class EndLaws {
     public static void Code() {
         Alone();
         Check(1, 200);
-        Assert.True(Wrong(1, 0, Shortened) is not null, "planted: code for ISA 2 that loses the top bit of each mask must differ on some input");
+        Assert.True(!Tier.UpperRuns || Wrong(1, 0, Shortened) is not null, "planted: code for ISA 2 that loses the top bit of each mask must differ on some input");
         Plants.Now = Plants.Unasked;
         string? forgot;
         try {
@@ -90,7 +100,7 @@ public static unsafe class EndLaws {
 
     static void Check(int seed, int drawn) {
         if (Wrong(seed, drawn, m => m) is { } wrong) throw new LawFailure(wrong);
-        Console.WriteLine($"x86/ends: 10 functions on {Edges.Length * Edges.Length + drawn} inputs agree with the interpreter at both targets{Unrun}");
+        Console.WriteLine($"x86/ends: 12 functions on {Edges.Length * Edges.Length + drawn} inputs agree with the interpreter at both targets{Unrun}");
     }
 
     /// <summary>Makes every mask of a deposit or extract lose its top bit.</summary>
@@ -184,8 +194,8 @@ public static unsafe class EndLaws {
         string? Chosen(string source) {
             var made = new Session().Compile([new Source("cpu.puck", source)], false);
             Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(3)));
-            using var cpu = Native.Linked([made.Modules["Cpu"].Pir!], ["isa_of"])();
-            uint Of(ulong ebx, ulong ecx, ulong saved) => (uint)cpu.Puck("isa_of", (long)ebx, (long)ecx, (long)saved);
+            using var cpu = Native.Linked([made.Modules["Cpu"].Pir!], ["isa_level_from_cpuid"])();
+            uint Of(ulong ebx, ulong ecx, ulong saved) => (uint)cpu.Puck("isa_level_from_cpuid", (long)ebx, (long)ecx, (long)saved);
             foreach (var r in rows) {
                 if (Of(r.Ebx, r.Ecx, r.Saved) is var isa && isa != r.Isa) return $"{r.Of}: ISA {r.Isa} is right, and the launcher takes ISA {isa}";
                 if (r.Isa != Isa.Upper) continue;

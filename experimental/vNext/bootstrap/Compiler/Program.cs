@@ -22,14 +22,17 @@ public static class Program {
                                                   also where this one has code of its own.
         puckc why <path> <instance.field> --tick n [--dice d] [--deeper] [--against <dice|path>]
                   [--recording <file>] [--world <name>] [--out <dir>]
+        puckc why <path> [--recording <file>] [--world <name>] [--out <dir>]
                                                   Explain the last assignment and the values that led to it.
                                                   Play from a save, from the start with --dice, or with recorded inputs.
                                                   --against finds the first difference in that field through tick n.
-        puckc check <path>... [--fix] [--json]    Check sources and run examples and `every` tests. --fix applies
+                                                  Without a field, tell why the world stopped: the tick that failed, its line
+                                                  and the values there.
+        puckc check <path>... [--fix] [--json]    Check sources and run examples and `property` tests. --fix applies
                                                   edits marked as fixes in place, even if errors remain.
                                                   --json prints diagnostics as JSON Lines and omits file update notices.
         puckc plant <path>... [--only <function>] [--all]
-                                                  Plant simple mistakes in the functions that `every` and `example` reach, one at a time, and tell
+                                                  Plant simple mistakes in the functions that `property` and `example` reach, one at a time, and tell
                                                   which ones no block notices, each with an input that shows it. Exits with 1 if there are any.
                                                   --all adds those for which no input that shows a difference was found.
         puckc explain [<code>[.<case>]]           Show a rejected program and its correction. For a code with several cases,
@@ -47,7 +50,7 @@ public static class Program {
         puckc prices [--keep]                     Print estimated usual and longest Steam Deck times for standard functions
                                                   and world ticks, and compare with spec/prices.txt. --keep updates spec/prices.txt.
         puckc prices --weave [--upper] [<Module>...]
-                                                  Estimate each `usual` block with inlining and with every call kept separate,
+                                                  Estimate each `workload` block with inlining and with every call kept separate,
                                                   for the baseline target (Zen 2) or with --upper the upper target (Zen 4),
                                                   and print the difference.
         puckc times [--keep] [--runs n]           Time each compiler stage on std, the node, and each world, cold and warm,
@@ -188,12 +191,14 @@ public static class Program {
             }
         }
         if (args is ["why", ..]) {
-            if (paths.Count != 2 || ticks == 0) {
-                Console.Error.WriteLine("puckc: give a world, a field and a tick, for example `puckc why worlds/nightshift Keeper.heat --tick 1 --dice 1234`");
+            var stop = paths.Count == 1 && ticks == 0 && dice is null && against is null && !deeper;
+            if (!stop && (paths.Count != 2 || ticks == 0)) {
+                Console.Error.WriteLine("puckc: give a world, a field and a tick, for example `puckc why worlds/nightshift Keeper.heat --tick 1 --dice 1234`. To ask why a world stopped, give only its path.");
                 return 2;
             }
             try {
-                Why.Say(paths[0], paths[1], ticks, dice, deeper, against, Console.WriteLine, recording, worldName, output);
+                if (stop) Why.SayStop(paths[0], Console.WriteLine, recording, worldName, output);
+                else Why.Say(paths[0], paths[1], ticks, dice, deeper, against, Console.WriteLine, recording, worldName, output);
                 return 0;
             } catch (Exception e) when (e is IOException or UnauthorizedAccessException or Formats.Refusal) {
                 Console.Error.WriteLine($"puckc: {e.Message}");
@@ -356,8 +361,8 @@ public static class Program {
             if (Planting.Say(sources, s, only, all, Console.WriteLine) is { } places) found += places;
             else silent.Add(s.Path);
         }
-        if (silent.Count == asked.Count) throw new IOException(asked.Count == 1 ? $"{silent[0]} has no `every` and no `example`" : "none of these has an `every` or an `example`");
-        if (silent.Count > 0) Console.WriteLine($"{silent.Count} {(silent.Count == 1 ? "file has" : "files have")} no `every` and no `example`: {string.Join(", ", silent)}");
+        if (silent.Count == asked.Count) throw new IOException(asked.Count == 1 ? $"{silent[0]} has no `property` and no `example`" : "none of these has an `property` or an `example`");
+        if (silent.Count > 0) Console.WriteLine($"{silent.Count} {(silent.Count == 1 ? "file has" : "files have")} no `property` and no `example`: {string.Join(", ", silent)}");
         return found == 0 ? 0 : 1;
     }
 
@@ -368,7 +373,7 @@ public static class Program {
             return 0;
         }
         // What trials need once is made while the sources are checked.
-        if (sources.Any(s => s.Text.Contains("example", StringComparison.Ordinal) || s.Text.Contains("every", StringComparison.Ordinal))) MachineTrials.Expect();
+        if (sources.Any(s => s.Text.Contains("example", StringComparison.Ordinal) || s.Text.Contains("property", StringComparison.Ordinal))) MachineTrials.Expect();
         var session = new Session(shelf, pieces);
         var result = session.Check(sources);
         // Run examples and property tests once the sources type-check.

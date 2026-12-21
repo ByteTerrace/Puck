@@ -13,9 +13,9 @@ public sealed class Parser {
         "true", "false", "null", "not", "and", "or", "old", "match",
     };
 
-    internal static readonly string[] Items = ["import", "input", "state", "random", "const", "struct", "enum", "set", "begin", "tick", "migrate", "script", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example", "every", "usual"];
-    /// <summary>Keywords that authors commonly write instead of <c>usual</c>.</summary>
-    static readonly string[] Usuals = ["bench", "benchmark", "workload", "typical", "profile"];
+    internal static readonly string[] Items = ["import", "input", "state", "random", "const", "struct", "enum", "flags", "begin", "tick", "migrate", "script", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example", "property", "workload"];
+    /// <summary>Keywords that authors commonly write instead of <c>workload</c>.</summary>
+    static readonly string[] Usuals = ["bench", "benchmark", "usual", "typical", "profile"];
     static readonly string[] Tops = ["module", "interface", "world", "node"];
     static readonly string[] WorldItems = ["rate", "seat", "port", "export", "budget"];
     static readonly string[] NodeItems = ["os", "rate", "worlds", "retiring", "entry", "budget"];
@@ -94,7 +94,7 @@ public sealed class Parser {
 
     /// <summary>Returns whether a top-level declaration or module item starts at column 0 at token <paramref name="i"/>.</summary>
     bool BeginsItem(int i) => tokens[i].Kind == TokenKind.Name && BeginsLine(i) && Column(i) == 0 && source.Slice(tokens[i].Span) is var word && i + 1 < tokens.Length
-        && (Items.Contains(word) || Tops.Contains(word) || word == "raw") && (tokens[i + 1].Kind is TokenKind.Name or TokenKind.OpenBrace || word is "every" or "entry" && tokens[i + 1].Kind == TokenKind.OpenParen);
+        && (Items.Contains(word) || Tops.Contains(word) || word == "raw") && (tokens[i + 1].Kind is TokenKind.Name or TokenKind.OpenBrace || word is "property" or "entry" && tokens[i + 1].Kind == TokenKind.OpenParen);
 
     /// <summary>Gets whether indentation indicates the open block ended without a closing brace.</summary>
     bool Outdented => skew > 0 && BeginsLine(at) && (Kind == TokenKind.CloseBrace ? Column(at) < column - 2 : Column(at) < column);
@@ -455,12 +455,12 @@ public sealed class Parser {
     void ModuleItems() {
         while (Kind != TokenKind.End && !StartsTop) {
             if (Usuals.Contains(Word) && BeginsLine(at) && Column(at) == 0 && (KindAt(1) == TokenKind.OpenParen || KindAt(1) == TokenKind.Name && KindAt(2) == TokenKind.OpenParen)) {
-                Tell("S004", tokens[at].Span, new($"Expected a module item, found `{Word}`") { Help = "Did you mean `usual`?" }, new Edit(tokens[at].Span, "usual"));
-                tree.Meant[tokens[at].Start] = "usual";
+                Tell("S004", tokens[at].Span, new($"Expected a module item, found `{Word}`") { Help = "Did you mean `workload`?" }, new Edit(tokens[at].Span, "workload"));
+                tree.Meant[tokens[at].Start] = "workload";
             }
-            if (!Items.Contains(Word) && BeginsLine(at) && Column(at) == 0 && (KindAt(1) is TokenKind.Name or TokenKind.OpenBrace || KindAt(1) == TokenKind.OpenParen && Nearest.To(Word, ["every"]) is not null) && !BeginsLine(at + 1)) {
+            if (!Items.Contains(Word) && BeginsLine(at) && Column(at) == 0 && (KindAt(1) is TokenKind.Name or TokenKind.OpenBrace || KindAt(1) == TokenKind.OpenParen && Nearest.To(Word, ["property"]) is not null) && !BeginsLine(at + 1)) {
                 // Disambiguate misspelled `export` vs `import` from the following keyword.
-                var exports = source.Slice(tokens[at + 1].Span) is "const" or "struct" or "enum" or "set" or "state" or "fn" or "positional";
+                var exports = source.Slice(tokens[at + 1].Span) is "const" or "struct" or "enum" or "flags" or "state" or "fn" or "positional";
                 Slip("a module item or top-level declaration", [.. Items.Where(i => i != (exports ? "import" : "export")), .. Tops]);
                 if (StartsTop) {
                     break;
@@ -488,15 +488,15 @@ public sealed class Parser {
                 case "state":
                     Fields(m, state: true);
                     break;
-                case "const" or "struct" or "enum" or "set" or "fn" or "positional" or "export":
+                case "const" or "struct" or "enum" or "flags" or "fn" or "positional" or "export":
                     Exportable(m);
                     break;
-                case "begin" or "tick" or "migrate" or "example" or "every" or "usual":
+                case "begin" or "tick" or "migrate" or "example" or "property" or "workload":
                     var block = Is("begin") ? SyntaxKind.Begin : Is("tick") ? SyntaxKind.Tick : Is("migrate") ? SyntaxKind.Migrate : SyntaxKind.Example;
-                    var (every, usual) = (Is("every"), Is("usual"));
+                    var (every, usual) = (Is("property"), Is("workload"));
                     Take();
                     if (usual && Kind == TokenKind.Name) {
-                        DeclaredName("the `usual` block", "walking");
+                        DeclaredName("the `workload` block", "walking");
                     }
                     if (every || usual) {
                         Parameters();
@@ -509,6 +509,7 @@ public sealed class Parser {
                     DeclaredName("the script", "knock");
                     Parameters();
                     Lineage("the script's earlier name");
+                    Facts();
                     scripted = true;
                     Block();
                     scripted = false;
@@ -561,8 +562,8 @@ public sealed class Parser {
     void Exportable(int m) {
         if (Is("export")) {
             Take();
-            if (KindAt(1) == TokenKind.Name && !BeginsLine(at + 1) && Word is not ("const" or "struct" or "enum" or "set" or "state" or "fn" or "positional") && !Again(at)) {
-                Slip("an exportable declaration", "const", "struct", "enum", "set", "state", "fn", "positional");
+            if (KindAt(1) == TokenKind.Name && !BeginsLine(at + 1) && Word is not ("const" or "struct" or "enum" or "flags" or "state" or "fn" or "positional") && !Again(at)) {
+                Slip("an exportable declaration", "const", "struct", "enum", "flags", "state", "fn", "positional");
             }
         }
         switch (Word) {
@@ -580,7 +581,7 @@ public sealed class Parser {
             case "struct":
                 Fields(m, state: false);
                 break;
-            case "enum" or "set":
+            case "enum" or "flags":
                 Enum(m);
                 break;
             case "state":
@@ -590,6 +591,7 @@ public sealed class Parser {
                 Fn("the function", "f");
                 Parameters();
                 Result();
+                Limits();
                 Wheres();
                 Block();
                 Close(m, SyntaxKind.Function);
@@ -597,9 +599,25 @@ public sealed class Parser {
         }
     }
 
+    /// <summary>Parses the limits of a function that calls itself: <c>depth N</c>, the most of its calls open at once, and <c>bound N</c>, the most calls in all.</summary>
+    void Limits() {
+        foreach (var (word, kind) in new[] { ("depth", SyntaxKind.Depth), ("bound", SyntaxKind.Bound) }) {
+            if (!Is(word)) continue;
+            var m = Mark();
+            Take();
+            Expression();
+            Close(m, kind);
+        }
+    }
+
     /// <summary>Parses the clauses after a header: one for the type and the lanes, then one that says facts, such as <c>where taken &lt;= bag and result &lt; n</c>.</summary>
     void Wheres() {
         if (Is("where") && KindAt(1) == TokenKind.Name && (KindAt(2) == TokenKind.Name && source.Slice(tokens[at + 2].Span) == "in" || KindAt(2) is TokenKind.OpenBrace or TokenKind.End)) Where();
+        Facts();
+    }
+
+    /// <summary>Parses the clause that says facts, if there is one.</summary>
+    void Facts() {
         if (Is("where")) {
             var m = Mark();
             Take();
@@ -608,7 +626,7 @@ public sealed class Parser {
         }
     }
 
-    /// <summary>Parses the constraints of a generic function, such as <c>where T in whole</c>, <c>where T in u32, u64</c> or <c>where T in fraction, N in 1..=4</c>.</summary>
+    /// <summary>Parses the constraints of a generic function, such as <c>where T in integer</c>, <c>where T in u32, u64</c> or <c>where T in fractional, N in 1..=4</c>.</summary>
     void Where() {
         do {
             var m = Mark();
@@ -687,7 +705,7 @@ public sealed class Parser {
 
     /// <summary>Detects a possible module item or top-level declaration where a closing brace may be missing.</summary>
     bool StartsItem() => Kind == TokenKind.Name && (Items.Contains(Word) || StartsTop)
-        && (KindAt(1) == TokenKind.Name && Word is not ("example" or "every" or "usual") || KindAt(1) == TokenKind.OpenBrace && Word is "state" or "begin" or "tick" or "migrate" or "example") || BeginsItem(at);
+        && (KindAt(1) == TokenKind.Name && Word is not ("example" or "property" or "workload") || KindAt(1) == TokenKind.OpenBrace && Word is "state" or "begin" or "tick" or "migrate" or "example") || BeginsItem(at);
 
     void Fields(int m, bool state) {
         Take();
@@ -715,7 +733,7 @@ public sealed class Parser {
 
     /// <summary>Parses an enum or flag set (<c>enum Phase: u32 { idle = 0 busy = 1 from active retired gone = 2 }</c>).</summary>
     void Enum(int m) {
-        var set = Is("set");
+        var set = Is("flags");
         Take();
         DeclaredName("the enum", "Kind");
         if (set ? Expect(TokenKind.Colon, ":") : Accept(TokenKind.Colon)) {
@@ -1081,7 +1099,8 @@ public sealed class Parser {
             } else {
                 if (Accept(TokenKind.Dot)) {
                     DeclaredName("the module's type", "Type");
-                    if (Accept(TokenKind.Dot)) DeclaredName("the type of a member's name", "Id");  // `Pond.fish.Id`
+                    // `Pond.fish.Id`, and `Kinds.Camp.army.Id` for one in a struct.
+                    for (var more = 0; more < 2 && Accept(TokenKind.Dot); more++) DeclaredName("the type of a member's name", "Id");
                 }
                 Laned();
             }
@@ -1092,7 +1111,8 @@ public sealed class Parser {
                 if (lower) Expression();
                 var inclusive = Accept(TokenKind.Inclusive);
                 if (!inclusive) Expect(TokenKind.Range, "..");
-                if (!lower || inclusive || StartsExpression && !Is("where") && !(Kind == TokenKind.Name && KindAt(1) == TokenKind.Colon)) Expression();
+                // An open end can stand before a `where`, a `depth` or the next parameter.
+                if (!lower || inclusive || StartsExpression && !Is("where") && !(Is("depth") && KindAt(1) is TokenKind.Name or TokenKind.Number or TokenKind.OpenParen) && !(Kind == TokenKind.Name && KindAt(1) == TokenKind.Colon)) Expression();
                 Close(m, SyntaxKind.RangedType);
             }
         }
@@ -1212,6 +1232,12 @@ public sealed class Parser {
     /// <summary>Skips the remainder of an erroneous line while still parsing any trailing block so errors inside it are reported.</summary>
     void Rest() {
         var m = Mark();
+        // A line with a mistake can open a block with the next one, so this nests as statements do.
+        if (++depth > MaxDepth) {
+            TooDeep();
+            depth--;
+            return;
+        }
         var arms = false;
         do {
             for (; Kind != TokenKind.End && !BeginsLine(at) && !(Kind == TokenKind.OpenBrace && BeginsLine(at + 1)); Take()) {
@@ -1227,6 +1253,7 @@ public sealed class Parser {
             }
         } while (Is("else"));
         Close(m, SyntaxKind.Error);
+        depth--;
     }
 
     void EndBlock() {
@@ -1396,7 +1423,7 @@ public sealed class Parser {
     }
 
     /// <summary>Returns whether <paramref name="node"/> is an expression statement that is not a call.</summary>
-    bool Valued(int node) => node < 0 && tree.Nodes[~node] is { Kind: SyntaxKind.Call } n && tree.Children[n.Children + n.Count - 1] is < 0 and var of && tree.Nodes[~of].Kind != SyntaxKind.Invoke;
+    bool Valued(int node) => node < 0 && tree.Nodes[~node] is { Kind: SyntaxKind.Call } n && tree.Children[n.Children] is < 0 and var of && tree.Nodes[~of].Kind != SyntaxKind.Invoke;
 
     void Muddle(int began) {
         var (from, to) = (began, at);
@@ -1537,12 +1564,15 @@ public sealed class Parser {
             Given();
             Failing();
             Close(m, SyntaxKind.Assign);
+        } else if (Is("else") && KindAt(1) == TokenKind.OpenBrace && pending.Count == m + 1 && pending[m] < 0 && tree.Nodes[~pending[m]].Kind == SyntaxKind.Invoke) {
+            Failing();
+            Close(m, SyntaxKind.Call);
         } else {
             Close(m, Kind == TokenKind.CloseBrace ? SyntaxKind.Value : SyntaxKind.Call);
         }
     }
 
-    /// <summary>Parses the optional <c>else</c> handler block on a <c>let</c>, <c>var</c>, or assignment (<c>spec/lang.md §11</c>).</summary>
+    /// <summary>Parses the optional <c>else</c> handler block on a <c>let</c>, <c>var</c>, assignment, or call (<c>spec/lang.md §11</c>).</summary>
     void Failing() {
         if (Is("else")) {
             Take();
@@ -1639,6 +1669,7 @@ public sealed class Parser {
         var from = expressionStart < 0 ? at : expressionStart;
         int End(int i) {
             var level = 0;
+            if (tokens[i].Kind == TokenKind.End) return i;
             do {
                 level += tokens[i].Kind is TokenKind.OpenParen or TokenKind.OpenBrace or TokenKind.OpenBracket ? 1 : tokens[i].Kind is TokenKind.CloseParen or TokenKind.CloseBrace or TokenKind.CloseBracket ? -1 : 0;
                 i++;
@@ -1825,7 +1856,7 @@ public sealed class Parser {
         var m = Mark();
         var callable = Kind == TokenKind.Name;
         var beside = false;
-        var claim = Is("claim");
+        var claim = Is("view_from_pointer");
         switch (Kind) {
             case TokenKind.Number:
                 Take();

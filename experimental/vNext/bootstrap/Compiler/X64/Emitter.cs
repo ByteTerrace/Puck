@@ -9,8 +9,8 @@ namespace Puck.Compiler.X64;
 /// <param name="Seldom">Starts of code that seldom runs.</param>
 /// <param name="Widths">Instructions whose time their operands set, each with the usual bits that do: a division's quotient, the set bits of a
 /// deposit's or extract's mask (<see cref="Core.Sized"/>).</param>
-/// <param name="Taken">Jumps with the share of runs that take them, from the cases of a `usual` block.</param>
-/// <param name="Turns">Loop headers with the average iteration count from a `usual` block.</param>
+/// <param name="Taken">Jumps with the share of runs that take them, from the cases of a `workload` block.</param>
+/// <param name="Turns">Loop headers with the average iteration count from a `workload` block.</param>
 public sealed record Hints(IReadOnlyList<int> Guessed, IReadOnlyList<int> Seldom, IReadOnlyList<(int At, int Bits)> Widths,
     IReadOnlyList<(int At, double Share)>? Taken = null, IReadOnlyList<(int At, double Turns)>? Turns = null) {
     public static readonly Hints None = new([], [], []);
@@ -985,9 +985,11 @@ public sealed partial class Emitter {
             PackedOp.Broadcast => d with { Temps = scalar },
             PackedOp.Select => d with { Temps = o.Uses[0].IsRegister ? 0 : 1, Inputs = values & 1 },
             PackedOp.Shuffle => d,
-            PackedOp.Not when o.Kind is Kind.U64 or Kind.U8 => d with { VectorTemps = 1 },
+            PackedOp.Not when Selector.Full(o.Kind) => d with { VectorTemps = 1 },
             PackedOp.Table => d,
-            _ when o.Kind is Kind.U64 or Kind.U8 => d,
+            PackedOp.Sums => d with { VectorTemps = o.Kind == Kind.U8 ? 1 : 2 },
+            PackedOp.Least => d with { VectorTemps = 2 },
+            _ when Selector.Full(o.Kind) => d,
             PackedOp.Add or PackedOp.Mul or PackedOp.And or PackedOp.Or or PackedOp.Xor or PackedOp.Min or PackedOp.Max => d,
             PackedOp.ShiftLeft or PackedOp.ShiftRight => d with { Inputs = 0 },
             PackedOp.Not => d with { VectorTemps = 1, Inputs = 0 },

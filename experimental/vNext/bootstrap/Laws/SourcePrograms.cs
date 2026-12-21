@@ -15,7 +15,7 @@ public static class SourcePrograms {
     sealed record Names(string Whole, (string Name, BigInteger Number)[] Values, bool Said = true);
 
     sealed class Generator(Random rng, bool walks) {
-        static readonly string[] Whole = ["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128"];
+        static readonly string[] Whole = ["i8", "i16", "i32", "i64", "i128", "i256", "u8", "u16", "u32", "u64", "u128", "u256"];
         static readonly string[] Types = [.. Whole, "i32", "u32", "i64", "u64", "fixed64", "fixed64", "fixed32", "bool", "fixed64x2", "u64x4", "Pair", "Hue", "Hue", "Phase", "Mask", "Duo"];
         // Enums and flag set by name: Phase is local to Fuzz; Hue and Mask live in Kit.
         public Dictionary<string, Names> Named { get; } = [];
@@ -102,7 +102,8 @@ public static class SourcePrograms {
                     "u32" => Pick("0", "1", "3", "31", "4000000000"), "u64" => Pick("0", "1", "63", "18446744073709551615"),
                     "Hue" or "Phase" or "Mask" => Any(type), "Duo" => $"{Said("Duo")}(hue = {Any("Hue")}, n = {Pick("0", "-1", "7")}, mask = {Any("Mask")})",
                     "fixed64x2" => Pick("(0.5, -2)", "(0, 0)", "(3.25, 1000)"), "u64x4" => Pick("(0, 1, 2, 18446744073709551615)", "(4294967295, 5, 4294967295, 7)"), "Pair" => Pick("Pair(n = 1, f = 0.5, w = 3)", "Pair(n = -1, f = 0, w = 0)"),
-                    "u128" => Pick("0", "1", "64", "18446744073709551616", "340282366920938463463374607431768211455"), "i128" => Pick("0", "-1", "64", "-18446744073709551616", "170141183460469231731687303715884105727"), _ => Pick("0", "1", "-1", "5", "-2147483647", "2147483647"),
+                    "u128" => Pick("0", "1", "64", "18446744073709551616", "340282366920938463463374607431768211455"), "i128" => Pick("0", "-1", "64", "-18446744073709551616", "170141183460469231731687303715884105727"),
+                    "u256" => Pick("0", "1", "192", "340282366920938463463374607431768211456", $"{Int.MaxOf(Kind.U256)}"), "i256" => Pick("0", "-1", "192", "-340282366920938463463374607431768211456", $"{Int.MaxOf(Kind.I256)}", $"{Int.MinOf(Kind.I256)}"), _ => Pick("0", "1", "-1", "5", "-2147483647", "2147483647"),
                 };
             }
             string V(string t) => Value(t, deep - 1);
@@ -253,7 +254,7 @@ public static class SourcePrograms {
             if (memory && rng.Next(8) == 0) {
                 Line(rng.Next(6) switch {
                     0 => $"Room(p).duos[{Value("u32", 2)}].{Pick($"hue = {Value("Hue", 2)}", $"mask = {Value("Mask", 2)}", $"n = {Value("i32", 2)}")}", 1 => $"Room(p).duos[{Value("u32", 1)}] = {Value("Duo", 2)}", 2 => $"Room(p).phases[{Value("u32", 2)}] = {Value("Phase", 2)}",
-                    3 when Named["Phase"].Whole is "u32" or "u64" && Named["Phase"].Said => $"{Pick("", "let x" + next++ + " = ")}exchange(Phase, address(Room(p).phases[{Value("u32", 1)}]), {Value("Phase", 2)})",
+                    3 when Named["Phase"].Whole is "u32" or "u64" && Named["Phase"].Said => $"{Pick("", "let x" + next++ + " = ")}atomic_exchange(Phase, address(Room(p).phases[{Value("u32", 1)}]), {Value("Phase", 2)})",
                     4 => $"store({Said("Hue")}, address(Room(p).duos[{Value("u32", 1)}].hue), {Value("Hue", 2)})", _ => $"if {Said("turn")}(&Room(p).duos[{Value("u32", 1)}], {Value("i32", 1)}) {{ {own}odd = true }}",
                 });
                 return;
@@ -261,7 +262,7 @@ public static class SourcePrograms {
             if (memory && rng.Next(5) == 0) {
                 Line(rng.Next(6) switch {
                     0 => $"Room(p).seats[{Value("u32", 2)}] = {Value("i64", 2)}", 1 => $"Room(p).pairs[{Value("u32", 2)}].n = {Value("i32", 2)}", 2 => $"Room(p).pairs[{Value("u32", 1)}] = {Value("Pair", 2)}",
-                    3 => $"Room(p).pairs[{Value("u32", 2)}].f = {Value("fixed64", 2)}", 4 => $"{Pick("add", "exchange")}(u64, address(Room(p).pairs[{Value("u32", 1)}].w), {Value("u64", 2)})", _ => $"swap_if(u64, at = address(Room(p).pairs[{Value("u32", 1)}].w), expected = {Value("u64", 1)}, value = {Value("u64", 1)})",
+                    3 => $"Room(p).pairs[{Value("u32", 2)}].f = {Value("fixed64", 2)}", 4 => $"{Pick("atomic_add", "atomic_exchange")}(u64, address(Room(p).pairs[{Value("u32", 1)}].w), {Value("u64", 2)})", _ => $"atomic_compare_exchange(u64, at = address(Room(p).pairs[{Value("u32", 1)}].w), expected = {Value("u64", 1)}, value = {Value("u64", 1)})",
                 });
                 return;
             }
@@ -348,7 +349,7 @@ public static class SourcePrograms {
         // Emits the imported Kit module defining Hue, Mask, Duo, Case, constants, and helper functions.
         void Neighbour() {
             kit = true;
-            sb.Append("module Kit\nexport ").Append(Declared("enum", "Hue")).Append("export ").Append(Declared("set", "Mask"));
+            sb.Append("module Kit\nexport ").Append(Declared("enum", "Hue")).Append("export ").Append(Declared("flags", "Mask"));
             sb.Append($"export struct Duo {{ hue: Hue n: i32 mask: Mask }}\nexport enum Case {{ none {string.Join(' ', Cases.Select(c => $"{c.Name}({c.Type})"))} }}\nexport fn same(of: Case) -> Case {{ return of }}\nexport fn again(of: Case?) -> Case? {{ return of }}\nexport const most: u32 = 3\nexport const weights: [i16; 4] = [-5, 0, 300, 32767]\n");
             sb.Append($"export const hues: [Hue; 3] = [{Any("Hue")}, {Any("Hue")}, {Any("Hue")}]\nconst primes: [u32; 5] = [2, 3, 5, 7, 11]\nfn none(v: i32) {{ let same = v }}\n");
             if (Named["Hue"].Said) sb.Append("export ").Append(Maker("Hue"));
@@ -430,7 +431,7 @@ public static class SourcePrograms {
         }
     }
 
-    static readonly (string Name, string Type)[] Fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed64"), ("y", "fixed64"), ("w", "u128"), ("v", "i128"), ("on", "bool"), ("h", "i16"), ("g", "fixed32"), ("s", "fixed64x2"), ("l", "u64x4"), ("q", "Pair"),
+    static readonly (string Name, string Type)[] Fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed64"), ("y", "fixed64"), ("w", "u128"), ("v", "i128"), ("far", "u256"), ("deep", "i256"), ("on", "bool"), ("h", "i16"), ("g", "fixed32"), ("s", "fixed64x2"), ("l", "u64x4"), ("q", "Pair"),
         ("hue", "Hue"), ("phase", "Phase"), ("mask", "Mask"), ("duo", "Duo"), ("odd", "bool")];
 
     // Enumerate scalar leaves of Fields and the Room arrays, with variant values for enums. Skip state arrays.
@@ -457,7 +458,7 @@ public static class SourcePrograms {
         var v = rng.Next(5) switch {
             0 => low, 1 => high,
             2 or 3 when said.Count > 0 => (said[rng.Next(said.Count)] * (t.IsFixed ? 65536 : 1)) + rng.Next(-1, 2),
-            _ => ((new BigInteger(rng.NextInt64()) << 64) + rng.NextInt64()) * (rng.Next(2) == 0 ? 1 : -1) >> rng.Next(128 - Math.Min(127, t.Width), 128),
+            _ => ((new BigInteger(rng.NextInt64()) << 64) + rng.NextInt64()) * (rng.Next(2) == 0 ? 1 : -1) >> rng.Next(128 - Math.Min(127, t.Width), 128) << rng.Next(Math.Max(1, t.Width - 127)),
         };
         return BigInteger.Min(BigInteger.Max(v, low), high);
     }
@@ -543,9 +544,8 @@ public static class SourcePrograms {
                 rng.NextBytes(memory);  // array fields hold raw integers, so any byte pattern is valid
             }
             foreach (var (at, t, names) in leaves) {
-                var bits = names is not null ? Literals.Bits(t, names.Values[run == 0 ? 0 : rng.Next(names.Values.Length)].Number)
-                    : run == 0 || at == odd ? 0 : Literals.Bits(t, Start(rng, t, said));
-                for (var i = 0; i < t.Width / 8; i++) memory[at + i] = (byte)(bits >> (8 * i));
+                var value = names is not null ? names.Values[run == 0 ? 0 : rng.Next(names.Values.Length)].Number : run == 0 || at == odd ? 0 : Start(rng, t, said);
+                for (var i = 0; i < t.Width / 8; i++) memory[at + i] = (byte)(value >> (8 * i) & byte.MaxValue);
             }
             // tick takes (self, env), with env zero here. work takes a Room pointer and run takes a state pointer.
             BigInteger Meaning(Module pir, byte[] over, Action<Prove, BigInteger[]>? tried = null) =>

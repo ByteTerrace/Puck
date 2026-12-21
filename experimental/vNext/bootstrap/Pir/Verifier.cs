@@ -49,7 +49,7 @@ public static class Verifier {
                 if (needs is not null) right.AddOrUpdate(f, needs);
             }
         }
-        Acyclic(m, functions);
+        Recursive(m, functions);
         // Re-check every helper reachable from GPU code under GPU effect rules (once per helper).
         var seen = new HashSet<string>(StringComparer.Ordinal);
         void AsGpu(Function caller) {
@@ -65,7 +65,7 @@ public static class Verifier {
         // All that a function's check reads of the module besides the function itself, found by the names in it.
         string Needs(Function f) {
             var text = new StringBuilder();
-            foreach (var name in Named.GetValue(f, NamesIn)) {
+            foreach (var name in NamesIn(f)) {
                 text.Append(name).Append(' ');
                 if (externals.TryGetValue(name, out var e)) text.Append("external ").Append(e.Convention).Append(' ').Append(e.Effect).Append(e.Variadic ? " variadic " : " ").AppendJoin(',', e.Params).Append(" -> ").AppendJoin(',', e.Results);
                 if (functions.TryGetValue(name, out var g)) text.Append("function ").Append(g.Stage).Append(' ').Append(g.Inbound).Append(' ').Append(g.Effect).Append(' ').AppendJoin(',', g.Params.Select(p => p.Type)).Append(" -> ").AppendJoin(',', g.Results);
@@ -83,7 +83,8 @@ public static class Verifier {
     static readonly ConditionalWeakTable<Function, string> right = [];
     /// <summary>The symbols that each function names.</summary>
     static readonly ConditionalWeakTable<Function, string[]> Named = [];
-    static string[] NamesIn(Function f) => [.. Rewrite.All(f.Body).SelectMany(i => i switch { Call c => [c.Callee, .. c.With.SelectMany(w => w.Symbols)], Lookup l => [l.Table], AddressOf a => [a.Symbol], Split s => [s.Body], _ => Array.Empty<string>() }).Distinct()];
+    internal static string[] NamesIn(Function f) => Named.GetValue(f, Names);
+    static string[] Names(Function f) => [.. Rewrite.All(f.Body).SelectMany(i => i switch { Call c => [c.Callee, .. c.With.SelectMany(w => w.Symbols)], Lookup l => [l.Table], AddressOf a => [a.Symbol], Split s => [s.Body], _ => Array.Empty<string>() }).Distinct()];
 
     static void CheckPushLayout(PushBlock p) {
         var fields = p.Members.Select(x => new Field(x.Name, ToLayout(x.Type))).ToArray();
@@ -122,27 +123,39 @@ public static class Verifier {
         }
     }
 
-    static void Acyclic(Module m, Dictionary<string, Function> functions) {
-        var state = new Dictionary<string, int>(StringComparer.Ordinal);
-        void Visit(string name, List<string> path) {
-            if (state.GetValueOrDefault(name) == 2) {
-                return;
-            }
-            if (state.GetValueOrDefault(name) == 1) {
-                throw new Refusal("PIR09", $"Call cycle detected involving `@{name}`: `{string.Join(" -> ", path.Append(name).Select(n => "@" + n))}`. Replace recursion with a bounded loop.");
-            }
-            state[name] = 1;
-            path.Add(name);
-            foreach (var c in Named.GetValue(functions[name], NamesIn)) {
-                if (functions.ContainsKey(c)) {
-                    Visit(c, path);
+    /// <summary>Requires every cycle of calls to have a known depth (<c>PIR09</c>), and shaders to have none.</summary>
+    static void Recursive(Module m, Dictionary<string, Function> functions) {
+        var recursion = Recursion.Of(m);
+        if (recursion.IsEmpty) return;
+        foreach (var f in m.Functions.Where(f => recursion.Cycle(f.Name) != 0)) {
+            var proved = recursion.Proved(f.Name);
+            Require.That(proved == 0 || f.Depth > 0, "PIR09", $"Call cycle through `@{f.Name}` has no known depth: `{Path(f, g => recursion.Proved(g.Name) == proved && !g.Counted)}`. State `depth N calls M` on each function of the cycle, or `depth N counted calls M` on one of them.");
+            Require.That(f.Effect != Effect.Gpu, "PIR11", $"Call cycle through `@{f.Name}`, which is `gpu` code: `{Path(f, g => recursion.Cycle(g.Name) == recursion.Cycle(f.Name))}`. SPIR-V allows no cycle of calls. Use a bounded loop.");
+        }
+        foreach (var f in m.Functions.Where(f => recursion.Cycle(f.Name) != 0)) {
+            var split = Rewrite.All(f.Body).OfType<Split>().FirstOrDefault(s => recursion.Cycle(s.Body) == recursion.Cycle(f.Name));
+            Require.That(split is null, "PIR09", $"The steps `@{split?.Body}` of a `split` in `@{f.Name}` call that function again. Its open calls would lie on several threads. Keep the loop as it is.");
+        }
+        var together = m.Functions.Where(f => f.Counted && recursion.Cycle(f.Name) != 0).GroupBy(f => recursion.Cycle(f.Name)).Concat(m.Functions.Where(f => recursion.Proved(f.Name) != 0).GroupBy(f => recursion.Proved(f.Name)));
+        if (together.FirstOrDefault(c => c.Any(f => (f.Depth, f.Calls) != (c.First().Depth, c.First().Calls))) is { } cycle) {
+            throw new Refusal("PIR09", $"Functions of one call cycle state different limits: {string.Join(", ", cycle.Select(f => $"`@{f.Name}` depth {f.Depth} calls {f.Calls}"))}. Their calls add up, so state the same on each.");
+        }
+
+        // The shortest way from a function back to itself.
+        string Path(Function from, Func<Function, bool> within) {
+            var (before, waiting) = (new Dictionary<string, string>(StringComparer.Ordinal), new Queue<string>([from.Name]));
+            while (waiting.TryDequeue(out var name)) {
+                foreach (var next in NamesIn(functions[name]).Where(n => functions.TryGetValue(n, out var g) && within(g) && before.TryAdd(n, name))) {
+                    if (next != from.Name) {
+                        waiting.Enqueue(next);
+                        continue;
+                    }
+                    List<string> path = [next];
+                    do path.Add(before[path[^1]]); while (path[^1] != from.Name);
+                    return string.Join(" -> ", Enumerable.Reverse(path).Select(n => "@" + n));
                 }
             }
-            path.RemoveAt(path.Count - 1);
-            state[name] = 2;
-        }
-        foreach (var f in m.Functions) {
-            Visit(f.Name, []);
+            return "@" + from.Name;
         }
     }
 
@@ -168,7 +181,7 @@ public static class Verifier {
         }
 
         void Header() {
-            Require.That(f.Holds.Count == 0 || f.Holds.Count == f.Params.Count && f.Holds.Zip(f.Params).All(h => h.First == 0 || h.First > 0 && h.Second.Type == PType.Ptr), "PIR10", $"Function `@{f.Name}`: the bytes behind its parameters do not match them. Give a number of bytes only to a `ptr`.");
+            Require.That(f.Holds.Count == 0 || f.Holds.Count == f.Params.Count && f.Holds.Zip(f.Params).All(h => h.First == default || h.First.Bytes >= 0 && h.Second.Type == PType.Ptr && (h.First.Times is not { } n || n.Type == PType.Of(Kind.U64) && f.Params.Contains(n))), "PIR10", $"Function `@{f.Name}`: the bytes behind its parameters do not match them. Give a number of bytes only to a `ptr`, and count them by a `u64` parameter.");
             Require.That(f.ParamBindings.Count == f.Params.Count && f.ResultBindings.Count == f.Results.Count, "PIR10", $"Function `@{f.Name}`: binding count must match parameter and result counts");
             foreach (var t in f.Params.Select(p => p.Type).Concat(f.Results)) {
                 TypeAllowed(t, "a parameter or result");
@@ -500,10 +513,13 @@ public static class Verifier {
                     Must(f.Effect != Effect.Gpu, "cannot deposit or extract bits in `gpu` code");
                     break;
                 case MatchLanes m:
-                    Is(m.A.Type == PType.Vec(Kind.U8, 32) && m.B.Type == m.A.Type && m.Result.Type == m.A.Type, $"expects two `u8x32` and gives one, found `({m.A.Type}, {m.B.Type}) -> {m.Result.Type}`");
+                    Is(m.A.Type.IsFull && m.B.Type == m.A.Type && m.Result.Type == m.A.Type, $"expects two vectors of 32 bytes and gives one, found `({m.A.Type}, {m.B.Type}) -> {m.Result.Type}`");
                     break;
                 case BlendLanes b:
-                    Is(b.Uses.Append(b.Result).All(v => v.Type == PType.Vec(Kind.U8, 32)), $"expects three `u8x32` and gives one, found `({b.Mask.Type}, {b.A.Type}, {b.B.Type}) -> {b.Result.Type}`");
+                    Is(b.Result.Type.IsFull && b.Uses.All(v => v.Type == b.Result.Type), $"expects three vectors of 32 bytes and gives one, found `({b.Mask.Type}, {b.A.Type}, {b.B.Type}) -> {b.Result.Type}`");
+                    break;
+                case GatherLanes g:
+                    Is(g.A.Type.IsFull && g.Result.Type == GatherLanes.Of(g.How, g.A.Type), $"expects a vector of 32 bytes and gives `{GatherLanes.Of(g.How, g.A.Type)}`, found `({g.A.Type}) -> {g.Result.Type}`");
                     break;
                 case Disjoint d:
                     Is(d.A.Type == PType.Ptr && d.B.Type == PType.Ptr && d.SizeA.Type == PType.Of(Kind.U64) && d.SizeB.Type == d.SizeA.Type && d.Result.Type == PType.Bool, $"expects `(ptr, u64, ptr, u64) -> bool`, found `({d.A.Type}, {d.SizeA.Type}, {d.B.Type}, {d.SizeB.Type}) -> {d.Result.Type}`");
@@ -599,6 +615,7 @@ public static class Verifier {
                 case Offset o:
                     Must(o.Result.Type == PType.Ptr, "must return `ptr`");
                     Must(o.Address.Type == PType.Ptr, "requires a `ptr` address");
+                    Must(o.Holds.Bytes >= 0 && (o.Holds.Times is null || o.Holds.Times.Type == PType.Of(Kind.U64)), "counts the bytes behind its result by a `u64`");
                     break;
                 case Lookup l:
                     Is(symbols.TryGetValue(l.Table, out var element) && element == l.Result.Type && l.Index.Type is { IsInt: true, IsVector: false }, $"cannot read `@{l.Table}` as `{l.Result.Type}` with index type `{l.Index.Type}`. Check the table name, element type and scalar integer index.");

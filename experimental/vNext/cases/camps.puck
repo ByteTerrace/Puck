@@ -28,12 +28,12 @@ fn same(a: &Camp, b: &Camp) -> bool {
       and a.lost == b.lost
       and a.best == b.best
       and a.orders.count == b.orders.count
-      and a.orders.first == b.orders.first
+      and a.orders.head == b.orders.head
 }
 
 fn spoil(c: &Camp) {
   for i in 0..5 { c.units[i] = Unit(health = i, at = (i, 9), mood = .angry(i)) }
-  for i in 0..40 { let _ = Queues.push(to = &c.orders, it = Order(unit = i, cell = 5)) }
+  for i in 0..40 { let _ = Queues.push(to = &c.orders, item = Order(unit = i, cell = 5)) }
   for i in 0..9 { if let o = Queues.pop(from = &c.orders) { c.lost = o.cell } }
   c.gold = 1
   c.grid[1][2] = 9

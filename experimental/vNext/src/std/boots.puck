@@ -36,13 +36,13 @@ export struct Scheduled { at: u64 plan: [u8; 32] }
 
 /// Returns the world entries, capped so their byte size fits in `Views.most`. Only the stub may write during setup.
 export fn entries(boot: &Boot) -> &[Entry] {
-  return claim(&[Entry], address(boot) + size(Boot), min(boot.worlds, Views.most / u32(size(Entry))))
+  return view_from_pointer(&[Entry], address(boot) + size(Boot), min(boot.worlds, Views.most / u32(size(Entry))))
 }
 
 /// Returns the complete `Scheduled` records after the entries. Only the stub may write during setup.
 export fn switches(boot: &Boot) -> &[Scheduled] {
   let at = size(Boot) + boot.worlds * size(Entry)
-  return claim(&[Scheduled], address(boot) + at, sat(boot.bytes - at) / size(Scheduled))
+  return view_from_pointer(&[Scheduled], address(boot) + at, sat(boot.bytes - at) / size(Scheduled))
 }
 
 /// Returns the slice of `Scheduled` switches for `entry` in `boot`, or empty if out of bounds.
@@ -53,7 +53,7 @@ export fn switches_of(boot: &Boot, entry: &Entry) -> &[Scheduled] {
 }
 
 /// Checks boot record structure (ABI06), including entry order, nonzero first family bytes, and nonzero plan digests.
-export fn good(boot: &Boot) -> bool {
+export fn is_valid(boot: &Boot) -> bool {
   if boot.version != version or boot.reason < 1 or boot.reason > 3 or boot.flags & ~(recording | following) != 0 {
     return false
   }
@@ -61,16 +61,16 @@ export fn good(boot: &Boot) -> bool {
   if size(Boot) + boot.worlds * size(Entry) + length(all) * size(Scheduled) != boot.bytes { return false }
   let worlds = entries(boot = &boot)
   var total: u64 = 0
-  for i in 0..length(worlds) bound Views.most {
+  for i in 0..length(worlds) {
     let one = &worlds[i]
-    if Views.blank(of = one.plan) or one.identity.family[0] == 0 or one.first != total { return false }
-    if i > 0 and not Identities.before(a = &worlds[i - 1].identity, b = &one.identity) { return false }
+    if Views.is_zero(of = one.plan) or one.identity.family[0] == 0 or one.first != total { return false }
+    if i > 0 and not Identities.is_less(a = &worlds[i - 1].identity, b = &one.identity) { return false }
     total += one.switches
     if total > length(all) { return false }
     let own = switches_of(boot = &boot, entry = &one)
     var last: u64 = 0
-    for k in 0..length(own) bound Views.most {
-      if own[k].at <= last or Views.blank(of = own[k].plan) { return false }
+    for k in 0..length(own) {
+      if own[k].at <= last or Views.is_zero(of = own[k].plan) { return false }
       last = own[k].at
     }
   }

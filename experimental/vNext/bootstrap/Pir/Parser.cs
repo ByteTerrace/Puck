@@ -112,6 +112,9 @@ public sealed class Parser {
     /// <summary>Takes the bytes that a parameter says lie behind its pointer, or the shape of what lies there while a type of it is open, or gives 0.</summary>
     (int Bytes, Shape? Of) Held(PType of) => of != PType.Ptr ? (0, null) : Accept("of") ? (0, Shape()) : (Peek.Kind == T.Number ? Int("the bytes behind it") : 0, null);
 
+    /// <summary>Takes the length that the bytes behind a pointer count for, if one is named.</summary>
+    Token? Times() => Accept("by") ? Take(T.Value, "a length, %name") : null;
+
     Module Module() {
         Expect("module");
         var name = Take(T.Word, "the module's name").Text;
@@ -140,6 +143,7 @@ public sealed class Parser {
                     Expect(":");
                     ps.Add(Type());
                     Held(ps[^1]);
+                    Times();
                     SkipBinding();
                 }
                 Expect("->");
@@ -255,11 +259,11 @@ public sealed class Parser {
 
     PType Type() {
         var t = Take(T.Word, "a type");
-        if (t.Text == "u8x32") {
-            return PType.Vec(Kind.U8, 32);
+        if (t.Text is "u8x32" or "u16x16" or "u32x8") {
+            return PType.Full(t.Text switch { "u8x32" => Kind.U8, "u16x16" => Kind.U16, _ => Kind.U32 });
         }
         if (t.Text.StartsWith("open", StringComparison.Ordinal) && int.TryParse(t.Text.AsSpan(4), NumberStyles.None, CultureInfo.InvariantCulture, out var open)) return PType.Open(open);
-        return Kinds.Parse(t.Text) is var (kind, lanes) ? new PType(kind, lanes) : throw Bad(t.Line, t.Column, $"a scalar ({string.Join(", ", Enum.GetValues<Kind>().Select(k => k.Name))}) or a non-pointer vector (`x2`, `x3`, `x4`)", t.Text);
+        return Kinds.Parse(t.Text) is ({ IsWide: false } kind, var lanes) ? new PType(kind, lanes) : throw Bad(t.Line, t.Column, $"a scalar ({string.Join(", ", Enum.GetValues<Kind>().Where(k => !k.IsWide).Select(k => k.Name))}) or a non-pointer vector (`x2`, `x3`, `x4`)", t.Text);
     }
 
     /// <summary>Parses a shape: <c>u32</c>, <c>[open0, 4]</c> or <c>{open0, u32}</c>, which may say its least alignment.</summary>
@@ -316,14 +320,15 @@ public sealed class Parser {
         Expect("(");
         var ps = new List<Value>();
         var pb = new List<Binding?>();
-        var holds = new List<(int Bytes, Shape? Of)>();
+        var holds = new List<(int Bytes, Shape? Of, Token? Times)>();
         while (!Accept(")")) {
             if (ps.Count > 0) { Expect(","); }
             var v = Take(T.Value, "a parameter, %name");
             Expect(":");
             var value = Define(v, Type());
             ps.Add(value);
-            holds.Add(Held(value.Type));
+            var (bytes, of) = Held(value.Type);
+            holds.Add((bytes, of, Times()));
             pb.Add(Binding());
         }
         Expect("->");
@@ -352,6 +357,14 @@ public sealed class Parser {
         }
         currentPush = push;
         var inbound = Accept("inbound") ? Convention() : Formats.Convention.Puck;
+        var depth = Accept("depth") ? (uint)Math.Max(1, Int("the most calls open at once")) : 0;
+        var counted = depth > 0 && Accept("counted");
+        var calls = 0UL;
+        if (depth > 0) {
+            Expect("calls");
+            var most = Take(T.Number, "the most calls in all");
+            if (!ulong.TryParse(most.Text, NumberStyles.None, CultureInfo.InvariantCulture, out calls) || calls == 0) throw Bad(most.Line, most.Column, "the most calls in all", most.Text);
+        }
         var takes = new List<Opening>();
         if (Accept("takes")) {
             do {
@@ -373,7 +386,7 @@ public sealed class Parser {
         }
         Expect("{");
         var body = Body();
-        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray()) { Inbound = inbound, Takes = takes.ToArray(), Holds = holds.Exists(h => h.Bytes > 0) ? holds.Select(h => h.Bytes).ToArray() : Seq<int>.Empty, Behind = holds.Exists(h => h.Of is not null) ? holds.Select(h => h.Of).ToArray() : [] };
+        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray()) { Inbound = inbound, Depth = depth, Counted = counted, Calls = calls, Takes = takes.ToArray(), Holds = holds.Exists(h => h.Bytes > 0 || h.Times is not null) ? holds.Select(h => new Extent(h.Bytes, h.Times is { } n ? ps.Find(p => p.Name == n.Text[1..]) ?? throw Bad(n.Line, n.Column, "a parameter of this function", n.Text) : null)).ToArray() : [], Behind = holds.Exists(h => h.Of is not null) ? holds.Select(h => h.Of).ToArray() : [] };
     }
 
     Value Define(Token t, PType type) {
@@ -455,11 +468,15 @@ public sealed class Parser {
             }
             case "lanes": {
                 Expect(".");
-                var m = Take(T.Word, "'eq' or 'blend'");
-                if (m.Text is not ("eq" or "blend")) {
-                    throw Bad(m.Line, m.Column, "`eq` or `blend`", m.Text);
+                var m = Take(T.Word, "an operation on lanes");
+                if (m.Text is not ("eq" or "blend" or "sum" or "bits" or "least")) {
+                    throw Bad(m.Line, m.Column, "`eq`, `blend`, `sum`, `bits` or `least`", m.Text);
                 }
                 var x = Use();
+                if (m.Text is "sum" or "bits" or "least") {
+                    var how = m.Text switch { "sum" => Gather.Sum, "bits" => Gather.Bits, _ => Gather.Least };
+                    return new GatherLanes(One(GatherLanes.Of(how, x.Type)), how, x);
+                }
                 Expect(",");
                 var y = Use();
                 if (m.Text == "eq") {
@@ -663,7 +680,7 @@ public sealed class Parser {
             case "offset": {
                 var a = Use();
                 Expect("+");
-                return new Offset(One(PType.Ptr), a, Int("a byte offset")) { Past = Past() };
+                return new Offset(One(PType.Ptr), a, Int("a byte offset")) { Past = Past(), Holds = Accept("holds") ? new(Int("the bytes behind it"), Accept("by") ? Use("a length") : null) : default };
             }
             case "push": {
                 var block = Take(T.Word, "a push block's name").Text;

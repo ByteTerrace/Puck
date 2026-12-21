@@ -18,7 +18,7 @@ tick {
   for i in 0..8 {
     if fish[i].speed.x == 0 {
       // Fish `i` takes word `i`, so a fish that does not draw this tick moves no other fish's word.
-      let n = i + fixed64(draw(sea, i) >> 16) / 65536
+      let n = i + fixed64(random_at(sea, i) >> 16) / 65536
       fish[i].speed = (0.013 + n * 0.002, 0.021 - n * 0.001)
     }
     fish[i].pos = fish[i].pos + fish[i].speed
@@ -33,7 +33,7 @@ fn heading(of: float32x2) -> float32x2 {
   return if long > 0 then of / long else (0, 1)
 }
 fn hue(turns: float32) -> float32x3 {
-  return (0.55, 0.55, 0.55) + (0.45, 0.45, 0.45) * shade_cos((turns, turns + 0.67, turns + 0.33))
+  return (0.55, 0.55, 0.55) + (0.45, 0.45, 0.45) * cos_turns((turns, turns + 0.67, turns + 0.33))
 }
 // Draws the 16x16 visit grid as triangles growing and brightening with visit count.
 pass sea_floor: graphics(screen, clear = (0.01, 0.04, 0.12, 1)) {

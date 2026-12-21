@@ -10,13 +10,13 @@ state {
 
 // Each word holds pairs of endpoints, one bit per column.
 fn scan(words: [u64; 2], position: u32) -> u64 {
-  return Bits.between(marks = words[Chance.below(draw = position, n = 2)])
+  return Bits.prefix_xor(marks = words[Chance.below(draw = position, n = 2)])
 }
 
 example {
   let words = stack([u64; 2])
   scan(words = words, position = 0) == 0
-  Bits.between(marks = 18) == 14
+  Bits.prefix_xor(marks = 18) == 14
 }
 
 tick {

@@ -6,7 +6,7 @@ public static partial class Explain {
         world Bay {
           rate 60
           Tank()
-          budget { cpu 16 KiB, gpu 1 MiB }
+          budget { cpu 32 KiB, gpu 1 MiB }
         }
         """;
 
@@ -261,7 +261,7 @@ public static partial class Explain {
             /// Returns `n` plus one.
             export fn next(n: u32 in 0..100) -> u32 { return n + 1 }
             """),
-        new("E001", "Floating-point numbers stay out of simulation, `every` and `example`; they belong to shaders, and a shader built-in to a pass.",
+        new("E001", "Floating-point numbers stay out of simulation, `property` and `example`; they belong to shaders, and a shader built-in to a pass.",
             """
             module Glow
             state { level: float32 = 0 }
@@ -274,7 +274,7 @@ public static partial class Explain {
             """
             raw module Count
             state { n: u32 = 0 }
-            tick { add(u32, null, 1) }
+            tick { atomic_add(u32, null, 1) }
             """,
             """
             module Count
@@ -298,7 +298,7 @@ public static partial class Explain {
             state { height: fixed64 = 0 }
             {{Paint}}
             """),
-        new("E004", "Functions do not call themselves, directly or through others: write a bounded loop.",
+        new("E004", "A function that calls itself, directly or through others, states how deep: `depth N`, or a formula that each call is proved to make smaller.",
             """
             module Halve
             fn steps(n: u32) -> u32 {
@@ -308,14 +308,9 @@ public static partial class Explain {
             """,
             """
             module Halve
-            fn steps(n: u32) -> u32 {
-              var m = n
-              var count: u32 = 0
-              while m > 1 bound 32 {
-                m = m / 2
-                count = count + 1
-              }
-              return count
+            fn steps(n: u32) -> u32 depth 32 {
+              if n <= 1 { return 0 }
+              return wrap(1 + steps(n = n / 2))
             }
             """),
         new("E005", "Shaders read state only through `shown`, and random draws (`next` or `draw`) are allowed only in `begin` and `tick`.",
@@ -477,7 +472,7 @@ public static partial class Explain {
               on = false
             }
             """),
-        new("E016", "A script that starts or stops itself would lose that at its next `wait`, so it is refused, also through a function.",
+        new("E016", "A script that starts or stops itself would lose that at its next `wait`, so it is refused, also through a function. The script of a population's member can start itself for another member.",
             """
             module Bell
             state { rings: u32 = 0 }
@@ -495,6 +490,21 @@ public static partial class Explain {
                 rings = sat(rings + 1)
                 wait 2
               }
+            }
+            """),
+        new("E017", "The limits of a recursive function are a depth in `1..=65536` and a `bound` on all calls, which can be left out where the depth allows at most 4294967295. Functions that call each other state the same.",
+            """
+            module Ways
+            fn ways(east: u32, north: u32) -> u32 depth 40 {
+              if east == 0 or north == 0 { return 1 }
+              return wrap(ways(east = east - 1, north = north) + ways(east = east, north = north - 1))
+            }
+            """,
+            """
+            module Ways
+            fn ways(east: u32, north: u32) -> u32 depth 40 bound 4096 {
+              if east == 0 or north == 0 { return 1 }
+              return wrap(ways(east = east - 1, north = north) + ways(east = east, north = north - 1))
             }
             """),
         new("F001", "A name after `from` is an earlier name of this one, so no other field, variant or instance may still use it.",
@@ -560,12 +570,12 @@ public static partial class Explain {
             world A {
               rate 60
               Tank()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             world B {
               rate 60
               Tank()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """,
             """
@@ -578,17 +588,17 @@ public static partial class Explain {
             world A {
               rate 60
               Tank()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             world B {
               rate 60
               Tank()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """) {
             Earlier = [
-                "module Tank\nstate { litres: u32 = 0 }\nworld A {\n  rate 60\n  Tank()\n  budget { cpu 16 KiB, gpu 1 MiB }\n}\n",
-                "module Tank\nstate {\n  litres: u32 = 0\n  level: u8 = 0\n}\nworld B {\n  rate 60\n  Tank()\n  budget { cpu 16 KiB, gpu 1 MiB }\n}\n",
+                "module Tank\nstate { litres: u32 = 0 }\nworld A {\n  rate 60\n  Tank()\n  budget { cpu 32 KiB, gpu 1 MiB }\n}\n",
+                "module Tank\nstate {\n  litres: u32 = 0\n  level: u8 = 0\n}\nworld B {\n  rate 60\n  Tank()\n  budget { cpu 32 KiB, gpu 1 MiB }\n}\n",
             ],
         },
         new("L001", "A character that the language does not use stands outside a string or comment.",
@@ -954,7 +964,7 @@ public static partial class Explain {
               return length(b)
             }
             """),
-        new("R009", "A loop may exceed its `bound`, or 1,048,576 iterations when no bound is specified.",
+        new("R009", "A loop may exceed its `bound`, or a counted loop without one may take more than 4,294,967,295 iterations.",
             """
             module Count
             fn total(n: u64) -> u64 {
@@ -1079,7 +1089,7 @@ public static partial class Explain {
             state { total: u32 = 0 }
             tick {
               for k in 0..2 {
-                total = wrap(total + draw(luck, k) + draw(luck, k + 1))
+                total = wrap(total + random_at(luck, k) + random_at(luck, k + 1))
               }
             }
             """,
@@ -1089,7 +1099,7 @@ public static partial class Explain {
             state { total: u32 = 0 }
             tick {
               for k in 0..2 {
-                total = wrap(total + draw(luck, 2 * k) + draw(luck, 2 * k + 1))
+                total = wrap(total + random_at(luck, 2 * k) + random_at(luck, 2 * k + 1))
               }
             }
             """),
@@ -1137,11 +1147,11 @@ public static partial class Explain {
         new("S002", "A token stands where the grammar has no place for it.",
             """
             module Kinds
-            set Use: u32 { read = 1, write = 2 }
+            flags Use: u32 { read = 1, write = 2 }
             """,
             """
             module Kinds
-            set Use: u32 { read = 1 write = 2 }
+            flags Use: u32 { read = 1 write = 2 }
             """),
         new("S003", "A keyword cannot name a declaration.",
             """
@@ -1313,9 +1323,9 @@ public static partial class Explain {
         new("T011", "Bind the writable view from `stack` with an untyped `let`.",
             "module M fn f() { var a: [[u8; 2]; 2] = stack([[u8; 2]; 2]) }",
             "module M fn f() { let a = stack([[u8; 2]; 2]) }", "stack"),
-        new("T011", "Pass a struct containing an array by reference.",
-            "module M struct S { a: [u8; 2] } fn f(s: S) {}",
-            "module M struct S { a: [u8; 2] } fn f(s: &S) {}", "struct"),
+        new("T011", "A struct that holds an array is made where it lies, and never returned.",
+            "module M struct S { a: [u8; 2] = 1 } fn f() -> S { return S() }",
+            "module M struct S { a: [u8; 2] = 1 } fn f(to: &S) { to = S() }", "struct"),
         new("T011", "Declare a constant table at module level.",
             "module M fn f() { let a = [1, 2] }",
             "module M const a: [u8; 2] = [1, 2]", "list"),
@@ -1440,11 +1450,11 @@ public static partial class Explain {
         new("T024", "Atomic operations work on `u32` and `u64`, or an enum or flag set backed by either; `add` only on the integers.",
             """
             raw module Lock
-            export fn swap(p: ptr) -> i32 { return exchange(i32, p, 7) }
+            export fn swap(p: ptr) -> i32 { return atomic_exchange(i32, p, 7) }
             """,
             """
             raw module Lock
-            export fn swap(p: ptr) -> u32 { return exchange(u32, p, 7) }
+            export fn swap(p: ptr) -> u32 { return atomic_exchange(u32, p, 7) }
             """),
         new("T025", "Each function in an interface implementation must match the interface's parameters and return type.",
             """
@@ -1633,12 +1643,12 @@ public static partial class Explain {
             """,
             """
             module Same
-            fn same(a: T) -> T where T in whole { return a }
+            fn same(a: T) -> T where T in integer { return a }
             """),
         new("T041", "No choice of a generic type or lane count fits every argument and the result together.",
             """
             module Same
-            fn same(a: T) -> T where T in whole { return a }
+            fn same(a: T) -> T where T in integer { return a }
             export fn g() -> u32 {
               let x = same(a = 5)
               return 1
@@ -1646,7 +1656,7 @@ public static partial class Explain {
             """,
             """
             module Same
-            fn same(a: T) -> T where T in whole { return a }
+            fn same(a: T) -> T where T in integer { return a }
             export fn g() -> u32 {
               let x: u32 = same(a = 5)
               return x
@@ -1658,7 +1668,7 @@ public static partial class Explain {
             random luck
             state { total: u32 = 0 }
             tick {
-              total = wrap(next(luck) + draw(luck, 7))
+              total = wrap(next_random(luck) + random_at(luck, 7))
             }
             """,
             """
@@ -1667,7 +1677,7 @@ public static partial class Explain {
             random fate
             state { total: u32 = 0 }
             tick {
-              total = wrap(next(luck) + draw(fate, 7))
+              total = wrap(next_random(luck) + random_at(fate, 7))
             }
             """),
         new("T043", "`==` and `!=` compare whole vectors by themselves, so `all` around `==` and `any` around `!=` say nothing more.",
@@ -1733,7 +1743,7 @@ public static partial class Explain {
             module Fields
             fn row(wide: u32, tall: u32, y: u32) -> u32 where y < tall { return y }
             """),
-        new("T048", "A population `[T; ..=N]` is a field of `state`, and a member is reached by its name, which may lead to nobody.",
+        new("T048", "A population `[T; ..=N]` lies in the state, by itself or in a struct, and a member is reached by its name, which may lead to nobody.",
             """
             module Meadow
             struct Sheep { mark: u32 }
@@ -1769,7 +1779,7 @@ public static partial class Explain {
             state { level: u8 = 0 }
             world Bay {
               Tank()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """,
             $$"""
@@ -1784,7 +1794,7 @@ public static partial class Explain {
             world Bay {
               rate 11
               Tank()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """,
             $$"""
@@ -1801,7 +1811,7 @@ public static partial class Explain {
               rate 60
               seat pad
               Lift(lever = pda)
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """,
             """
@@ -1812,7 +1822,7 @@ public static partial class Explain {
               rate 60
               seat pad
               Lift(lever = pad)
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """),
         new("W004", "An instance binds its module's inputs by their names.",
@@ -1824,7 +1834,7 @@ public static partial class Explain {
               rate 60
               seat pad
               Lift(levre = pad)
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """,
             """
@@ -1835,7 +1845,7 @@ public static partial class Explain {
               rate 60
               seat pad
               Lift(lever = pad)
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """),
         new("W005", "An instance binds every input of its module that has no default.",
@@ -1847,7 +1857,7 @@ public static partial class Explain {
               rate 60
               seat pad
               Lift()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """,
             """
@@ -1858,7 +1868,7 @@ public static partial class Explain {
               rate 60
               seat pad
               Lift(lever = pad)
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """),
         new("W006", "A world states its `cpu` and `gpu` budget, and a node a size for each of its pools.",
@@ -1868,7 +1878,7 @@ public static partial class Explain {
             world Bay {
               rate 60
               Tank()
-              budget { cpu 16 KiB }
+              budget { cpu 32 KiB }
             }
             """,
             $$"""
@@ -2021,7 +2031,7 @@ public static partial class Explain {
             world Bay {
               rate 60
               Table()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """,
             """
@@ -2038,7 +2048,7 @@ public static partial class Explain {
               rate 60
               Fair()
               Table()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """),
         new("W013", "A world runs no `raw` module, and a node entry runs only the raw modules it allows.",
@@ -2051,7 +2061,7 @@ public static partial class Explain {
             world Bay {
               rate 60
               Tank()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """,
             $$"""
@@ -2070,7 +2080,7 @@ public static partial class Explain {
               rate 60
               Keys()
               Ferry(keys = Ferry)
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """,
             """
@@ -2083,25 +2093,25 @@ public static partial class Explain {
               rate 60
               Keys()
               Ferry(keys = Keys)
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """),
-        new("X001", "Put `every` and `example` in any order before `usual`.",
-            "module M fn f(x: u8) {} usual(x: u8) { f(x = x) } example { f(x = 1) }",
-            "module M fn f(x: u8) {} example { f(x = 1) } usual(x: u8) { f(x = x) }", "order"),
+        new("X001", "Put `property` and `example` in any order before `workload`.",
+            "module M fn f(x: u8) {} workload(x: u8) { f(x = x) } example { f(x = 1) }",
+            "module M fn f(x: u8) {} example { f(x = 1) } workload(x: u8) { f(x = x) }", "order"),
         new("X001", "Tests follow a function, `tick` or `begin`.",
             "module M example { true }",
             "module M fn f() {} example { f() }", "owner"),
-        new("X001", "Call `every(...)` after its `every` block.",
-            "module M fn f() {} example { every(x = 1) }",
-            "module M fn f() {} every(x: u8) { true } example { every(x = 1) }", "every"),
+        new("X001", "Call `property(...)` after its `property` block.",
+            "module M fn f() {} example { property(x = 1) }",
+            "module M fn f() {} property(x: u8) { true } example { property(x = 1) }", "property"),
         new("X001", "Use one assertion per line or combine conditions with `and`.",
             "module M fn f() {} example { true 1u8 == 1 }",
             "module M fn f() {} example { true and 1u8 == 1 }", "line"),
         new("X001", "Use a condition, assignment, void call, `let` or `for` in a test.",
             "module M fn f() {} example { var x = 0u8 }",
             "module M fn f() {} example { let x = 0u8 }", "statement"),
-        new("X002", "Examples, `every` and `usual` run only simulation code: no host, raw, foreign or cell access.",
+        new("X002", "Examples, `property` and `workload` run only simulation code: no host, raw, foreign or cell access.",
             """
             raw module Far
             cell box
@@ -2115,18 +2125,18 @@ public static partial class Explain {
             fn near(n: u32 in 0..10) -> u32 { return n + 1 }
             example { near(n = 1) == 2 }
             """),
-        new("X003", "`every` draws numbers, vectors, booleans, enums, structs of them and read-only views of all these; build other values inside it.",
+        new("X003", "`property` draws numbers, vectors, booleans, enums, structs of them and read-only views of all these; build other values inside it.",
             """
             raw module Far
             fn same(p: ptr) -> ptr { return p }
-            every(p: ptr) { same(p = p) == p }
+            property(p: ptr) { same(p = p) == p }
             """,
             """
             raw module Far
             fn same(p: u64) -> u64 { return p }
-            every(p: u64) { same(p = p) == p }
+            property(p: u64) { same(p = p) == p }
             """),
-        new("X004", "An `every` or `example` block found a case that does not hold.",
+        new("X004", "An `property` or `example` block found a case that does not hold.",
             """
             module Twice
             fn twice(x: i32 in -100..=100) -> i32 { return x * 2 }
@@ -2164,47 +2174,47 @@ public static partial class Explain {
               own.x == 0
             }
             """),
-        new("X007", "`usual` draws integers, fixed-point numbers, booleans and their vectors; build other values from them.",
+        new("X007", "`workload` draws integers, fixed-point numbers, booleans and their vectors; build other values from them.",
             """
             module Halves
             enum Phase { idle busy }
             fn pick(on: Phase) -> u32 { return 0 }
-            usual(on: Phase) { pick(on = on) }
+            workload(on: Phase) { pick(on = on) }
             """,
             """
             module Halves
             fn half(x: u32) -> u32 { return x / 2 }
-            usual(x: u32 in 0..1000) { half(x = x) }
+            workload(x: u32 in 0..1000) { half(x = x) }
             """),
-        new("X008", "A `usual` block ends by calling the function it follows.",
+        new("X008", "A `workload` block ends by calling the function it follows.",
             """
             module Halves
             fn half(x: u32) -> u32 { return x / 2 }
-            usual(x: u32 in 0..1000) { x < 500 }
+            workload(x: u32 in 0..1000) { x < 500 }
             """,
             """
             module Halves
             fn half(x: u32) -> u32 { return x / 2 }
-            usual(x: u32 in 0..1000) { half(x = x) }
+            workload(x: u32 in 0..1000) { half(x = x) }
             """),
-        new("X009", "A function with more than one `usual` block names each one.",
+        new("X009", "A function with more than one `workload` block names each one.",
             """
             module Halves
             fn half(x: u32) -> u32 { return x / 2 }
-            usual(x: u32 in 0..1000) { half(x = x) }
-            usual(x: u32 in 0..100000) { half(x = x) }
+            workload(x: u32 in 0..1000) { half(x = x) }
+            workload(x: u32 in 0..100000) { half(x = x) }
             """,
             """
             module Halves
             fn half(x: u32) -> u32 { return x / 2 }
-            usual small(x: u32 in 0..1000) { half(x = x) }
-            usual large(x: u32 in 0..100000) { half(x = x) }
+            workload small(x: u32 in 0..1000) { half(x = x) }
+            workload large(x: u32 in 0..100000) { half(x = x) }
             """),
-        new("X010", "A `usual` block that rejects more than half its draws represents too few calls to estimate timing.",
+        new("X010", "A `workload` block that rejects more than half its draws represents too few calls to estimate timing.",
             """
             module Halves
             fn half(x: u32) -> u32 { return x / 2 }
-            usual(x: u32 in 0..1000) {
+            workload(x: u32 in 0..1000) {
               x < 10
               half(x = x)
             }
@@ -2212,7 +2222,7 @@ public static partial class Explain {
             """
             module Halves
             fn half(x: u32) -> u32 { return x / 2 }
-            usual(x: u32 in 0..10) { half(x = x) }
+            workload(x: u32 in 0..10) { half(x = x) }
             """),
     ];
 }

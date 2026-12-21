@@ -17,19 +17,19 @@ static class CompilerLaws {
           let n = load(u32, t)
           let m = load(u32, t + 4)
           if m > 3000000 or n > 100000000 { return -1 }
-          let source = claim([u8], load(ptr, t + 8), n)
-          let tokens = claim(&[Words.Token], load(ptr, t + 16), m)
-          let values = claim(&[u8], load(ptr, t + 24), m)
-          let ldiags = claim(&[Words.Diag], load(ptr, t + 32), 200)
+          let source = view_from_pointer([u8], load(ptr, t + 8), n)
+          let tokens = view_from_pointer(&[Words.Token], load(ptr, t + 16), m)
+          let values = view_from_pointer(&[u8], load(ptr, t + 24), m)
+          let ldiags = view_from_pointer(&[Words.Diag], load(ptr, t + 32), 200)
           let lexed = Words.scan(source = source, tokens = tokens, values = values, diags = ldiags)
           let toks = tokens[0..lexed.tokens] else { return -2 }
           let lds = ldiags[0..lexed.diags] else { return -2 }
-          let nodes = claim(&[Grammar.Node], load(ptr, t + 40), m)
-          let children = claim(&[i32], load(ptr, t + 48), m)
-          let gdiags = claim(&[Words.Diag], load(ptr, t + 56), 200)
+          let nodes = view_from_pointer(&[Grammar.Node], load(ptr, t + 40), m)
+          let children = view_from_pointer(&[i32], load(ptr, t + 48), m)
+          let gdiags = view_from_pointer(&[Words.Diag], load(ptr, t + 56), 200)
           let g = Grammar.parse(
-            source = source, tokens = toks, lex_diags = lds, nodes = nodes, children = children, pending = claim(&[i32], load(ptr, t + 64), m),
-            compounds = claim(&[Grammar.Compound], load(ptr, t + 72), m), doubled = claim(&[u32], load(ptr, t + 80), m), lost = claim(&[Grammar.Span], load(ptr, t + 88), m), diags = gdiags,
+            source = source, tokens = toks, lex_diags = lds, nodes = nodes, children = children, pending = view_from_pointer(&[i32], load(ptr, t + 64), m),
+            compounds = view_from_pointer(&[Grammar.Compound], load(ptr, t + 72), m), doubled = view_from_pointer(&[u32], load(ptr, t + 80), m), lost = view_from_pointer(&[Grammar.Span], load(ptr, t + 88), m), diags = gdiags,
           )
           store(u32, t + 200, g.diags)
           store(u32, t + 204, lexed.diags)
@@ -39,9 +39,9 @@ static class CompilerLaws {
           let vs = values[0..lexed.values] else { return -2 }
           if load(u32, t + 208) == 0 { return 0 }
           let f = Form.format(
-            source = source, tokens = toks, values = vs, nodes = ns, children = cs, out = claim(&[u8], load(ptr, t + 96), m), docs = claim(&[Form.Doc], load(ptr, t + 104), m),
-            doc_parts = claim(&[u32], load(ptr, t + 112), m), comments = claim(&[Form.CommentLine], load(ptr, t + 120), m), work = claim(&[Form.Work], load(ptr, t + 128), m),
-            fit_stack = claim(&[Form.FitWork], load(ptr, t + 136), m), ends = claim(&[i32], load(ptr, t + 144), m), starts = claim(&[Form.LineStart], load(ptr, t + 152), m),
+            source = source, tokens = toks, values = vs, nodes = ns, children = cs, out = view_from_pointer(&[u8], load(ptr, t + 96), m), docs = view_from_pointer(&[Form.Doc], load(ptr, t + 104), m),
+            doc_parts = view_from_pointer(&[u32], load(ptr, t + 112), m), comments = view_from_pointer(&[Form.CommentLine], load(ptr, t + 120), m), work = view_from_pointer(&[Form.Work], load(ptr, t + 128), m),
+            fit_stack = view_from_pointer(&[Form.FitWork], load(ptr, t + 136), m), ends = view_from_pointer(&[i32], load(ptr, t + 144), m), starts = view_from_pointer(&[Form.LineStart], load(ptr, t + 152), m),
           )
           if f.overflow { return -4 }
           return i64(f.written)
@@ -66,6 +66,12 @@ static class CompilerLaws {
         foreach (var (path, text) in texts) {
             Assert.True(Differs(native, name, text) is not { } wrong, $"{Path.GetFileName(path)}: {Differs(native, name, text)}");
         }
+        for (var depth = 165; depth <= 201; depth++) {
+            foreach (var (what, text) in Nested(depth)) {
+                var differs = Differs(native, name, text, formats: false);
+                Assert.True(differs is null, $"{depth} nested {what}: {differs}");
+            }
+        }
         var random = new Random(seed);
         var small = texts.Where(t => t.Text.Length < 9000).ToArray();
         for (var k = 0; k < 1500; k++) {
@@ -73,6 +79,21 @@ static class CompilerLaws {
             var drawn = k % 2 == 0 ? Spaced(text, random) : Broken(text, random);
             Assert.True(Differs(native, name, drawn) is not { } wrong, $"seed {seed}, text {k}: {Differs(native, name, drawn)}");
         }
+    }
+
+    /// <summary>Texts nested <paramref name="depth"/> deep in each way that the grammar nests: some are the deepest that it takes, and the others get a message.</summary>
+    static IEnumerable<(string What, string Text)> Nested(int depth) {
+        static string Many(int n, string of) => string.Concat(Enumerable.Repeat(of, n));
+        static string Returns(string value) => $"module A\nfn f(x: i32) -> i32 {{\n  return {value}\n}}\n";
+        yield return ("brackets", Returns(Many(depth, "(") + "x" + Many(depth, ")")));
+        yield return ("calls", Returns(Many(depth, "f(x = ") + "x" + Many(depth, ")")));
+        yield return ("products of sums in brackets", Returns(Many(depth, "x + x * (") + "x" + Many(depth, ")")));
+        yield return ("signs", Returns(Many(depth, "~") + "x"));
+        yield return ("choices", Returns(Many(depth, "if x == 0 then x else ") + "x"));
+        yield return ("types", $"module A\nfn f(x: {Many(depth, "[")}u8{Many(depth, "]")}) {{\n}}\n");
+        yield return ("blocks", $"module A\nfn f(x: i32) {{\n{Many(depth, "if x == 0 {\n")}{Many(depth, "}\n")}}}\n");
+        yield return ("`else if`", $"module A\nfn f(x: i32) {{\n  if x == 0 {{\n  }}{Many(depth, " else if x == 0 {\n  }")}\n}}\n");
+        yield return ("lines with a mistake", $"module A\nfn f(x: i32) {{\n{Many(depth, "x ) {\n")}{Many(depth, "}\n")}}}\n");
     }
 
     /// <summary>The same tokens with other spaces and lines between them, for the formatter.</summary>
@@ -91,7 +112,8 @@ static class CompilerLaws {
     }
 
     /// <summary>The first difference between the two front ends on a text, or null. Offsets are in bytes of UTF-8.</summary>
-    static unsafe string? Differs(Native native, string name, string text) {
+    /// <param name="formats">Whether to compare the formatted text too. The formatters take less nesting than the parsers.</param>
+    static unsafe string? Differs(Native native, string name, string text, bool formats = true) {
         var source = Encoding.UTF8.GetBytes(text);
         var room = source.Length * 3 + 4096;
         var bytes = new int[text.Length + 1];
@@ -100,7 +122,7 @@ static class CompilerLaws {
         }
         var said = new Diagnostics();
         var tree = Parser.Parse(new Source("x.puck", text), said);
-        var wanted = said.Any ? null : Formatter.Format(tree);
+        var wanted = said.Any || !formats ? null : Formatter.Format(tree);
         var held = new List<nint>();
         nint Buffer(int stride) {
             held.Add((nint)NativeMemory.AllocZeroed((nuint)((long)room * stride + 64)));
@@ -127,7 +149,12 @@ static class CompilerLaws {
             }
             var (told, own) = (Told(4, 204).Concat(Told(7, 200)).Distinct().Order(StringComparer.Ordinal).ToList(),
                 said.All.Select(x => $"{x.Code} {bytes[x.Span.Start]}..{bytes[x.Span.End]}").Distinct().Order(StringComparer.Ordinal).ToList());
-            if (!told.SequenceEqual(own)) return $"messages {string.Join(", ", told.Except(own).Take(3))}, and in C# {string.Join(", ", own.Except(told).Take(3))}, in {text.ReplaceLineEndings("\\n")[..Math.Min(text.Length, 200)]}";
+            if (!told.SequenceEqual(own)) {
+                var differing = told.Except(own).Concat(own.Except(told)).ToList();
+                var place = differing.Count == 0 ? 0 : int.Parse(differing[0].Split(' ')[1].Split("..")[0], System.Globalization.CultureInfo.InvariantCulture);
+                var around = Encoding.UTF8.GetString(source, Math.Max(0, place - 100), Math.Min(source.Length, place + 100) - Math.Max(0, place - 100)).ReplaceLineEndings("\\n");
+                return $"messages {string.Join(", ", told.Except(own).Take(3))}, and in C# {string.Join(", ", own.Except(told).Take(3))}, around `{around}`";
+            }
             if (wanted is null) return null;
             var (lines, right) = (Encoding.UTF8.GetString((byte*)*(nint*)(table + 96), (int)answer).Split('\n'), wanted.Split('\n'));
             var at = Enumerable.Range(0, Math.Max(lines.Length, right.Length)).FirstOrDefault(i => lines.ElementAtOrDefault(i) != right.ElementAtOrDefault(i), -1);

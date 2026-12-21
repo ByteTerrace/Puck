@@ -20,10 +20,14 @@ The Linux handler only writes memory and calls `futex`. On Windows keep a
 hidden window for session end and `taskkill`. Session and console handlers
 wait up to ten seconds for the node to return.
 
-On Linux and Windows it also hears a loop that has more to do than its bound allows, in its own code and in the node's: it writes
-`fault: a loop has more to do than its bound allows: ...` to standard error, and the process ends (SIGILL on Linux; illegal instruction on Windows).
-Code that runs in a call of [Faults](faults.puck) does not end the process: the call returns `none` and the caller decides.
-[Team](team.puck) runs the ranges of a loop so ([ABI §8](../../spec/abi.md#8-a-loop-on-several-cores)).
+## Faults
+
+The OS modules hear the [exceptions of the processor](../../spec/abi.md#9-a-fault-in-the-code-of-a-world). In a protected call of
+[Faults](faults.puck) a fault ends only that call. `Host.attempt` runs the code of a world's tick in one, and [Team](team.puck) runs each range of a
+loop in another. A thread can also end the range of another one, if an earlier iteration has left the loop. A loop at its iteration limit in any other code writes `fault: Module.function loop 1 reached its iteration limit` to standard error,
+and the process ends (`SIGILL` on Linux, an illegal instruction on Windows).
+
+## Kills
 
 A kill (SIGKILL, `TerminateProcess`) starts no checkpoint. If it interrupts a quit, the newest whole copy of the
 install record decides which checkpoint the next launch sees.

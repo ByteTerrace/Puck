@@ -40,7 +40,7 @@ export fn world(root: ptr, text: [u8], play: &Play, to: &Boots.Entry) -> bool {
   }
   let good = playable(root = root, text = text, play = &play, tape = opened.rest, plan = to.plan)
   if good {
-    let identity = &Identities.Recorded(address(opened.rest)).identity
+    let identity = &Identities.RecordingHeader(address(opened.rest)).identity
     to.identity = identity
     to.recording = play.recording
     to.newer = play.from
@@ -55,7 +55,7 @@ fn playable(root: ptr, text: [u8], play: &Play, tape: [u8], plan: &[u8; 32]) -> 
     Terminal.say(text = "refused INP01: the recording does not start with its tag, puck.recording.v2\n")
     return false
   }
-  let identity = &Identities.Recorded(address(tape)).identity
+  let identity = &Identities.RecordingHeader(address(tape)).identity
   let ours = stack([u8; 32])
   Heads.federation(to = ours)
   if identity.federation != ours {
@@ -76,7 +76,7 @@ fn playable(root: ptr, text: [u8], play: &Play, tape: [u8], plan: &[u8; 32]) -> 
     Terminal.say_name(before = "refused: the played family's plan ", name = plan, after = " is not in the store\n")
     return false
   }
-  let ticks = tape[size(Identities.Recorded)..] else { return false }
+  let ticks = tape[size(Identities.RecordingHeader)..] else { return false }
   match walk(ticks = ticks) {
     whole { }
     cut {
@@ -87,6 +87,10 @@ fn playable(root: ptr, text: [u8], play: &Play, tape: [u8], plan: &[u8; 32]) -> 
       Terminal.say(text = "refused INP21: the recording holds a switch; name it with --switch\n")
       return false
     }
+    late {
+      Terminal.say(text = "refused INP02: the recording continues after a tick that failed\n")
+      return false
+    }
   }
   for i in 0..play.switches {
     let next = &play.schedule[i]
@@ -95,7 +99,7 @@ fn playable(root: ptr, text: [u8], play: &Play, tape: [u8], plan: &[u8; 32]) -> 
     Terminal.say_name(before = " names plan ", name = next.plan, after = ", which is not in the store\n")
     return false
   }
-  return Views.blank(of = play.from) or resumable(root = root, checkpoint = play.from, of = &identity)
+  return Views.is_zero(of = play.from) or resumable(root = root, checkpoint = play.from, of = &identity)
 }
 
 fn resumable(root: ptr, checkpoint: [u8; 32], of: &Identities.Identity) -> bool {
@@ -110,7 +114,7 @@ fn resumable(root: ptr, checkpoint: [u8; 32], of: &Identities.Identity) -> bool 
   }
   let bytes = address(opened.rest)
   let id = stack([u8; 32])
-  Identities.world(of = &of, out = id)
+  Identities.world_id(of = &of, out = id)
   let saved = &Identities.Checkpoint(bytes)
   var good = false
   if not Identities.is_checkpoint(bytes = opened.rest, id = id) {
@@ -132,33 +136,35 @@ fn resumable(root: ptr, checkpoint: [u8; 32], of: &Identities.Identity) -> bool 
   return good
 }
 
-// more: tick record contains a switch (INP21).
-enum Walk { whole cut more }
+// more: a tick record contains a switch (INP21). late: a tick follows one that failed (INP02).
+enum Walk { whole cut more late }
 
 // Bytes of a list's entry before the length of its value: a u16 index, then for a route a 32-byte world, for a sample a
 // u64 tick, for a new asker its u32 number, a world and a u32 place, and for a question or answer a u32 and a u64 number.
 // Routes and new askers have no value, and a command's length is a u16.
-const entry_bytes: [u64; 6] = [34, 2, 10, 42, 14, 14]
+const entry_bytes: [u64] = [34, 2, 10, 42, 14, 14]
 
-// Walks all tick records in a recording (`spec/input.md` §2), verifying that none is cut and none has a switch.
+// Walks all tick records in a recording (`spec/input.md` §2), verifying that none is cut, none has a switch
+// and only the last one failed.
 fn walk(ticks: [u8]) -> Walk {
   let r = stack(Texts.Cursor)
   r.rest = ticks
   while length(r.rest) > 0 bound 4294967295 {
-    let head = Texts.take(r = &r, count = 9) else { return .cut }
-    let switched = head[8] else { return .cut }
-    if switched != 0 { return .more }
+    let head = Texts.read_bytes(r = &r, count = 9) else { return .cut }
+    let flags = head[8] else { return .cut }
+    if flags & ~Identities.tick_failed != 0 { return .more }
     // Lists in order: routes, commands, samples, new askers, questions, and answers, each prefixed by u16 count.
     for part in 0..6 {
       let count = half(r = &r) else { return .cut }
       for i in 0..count bound 65536 {
-        let fixed = Texts.take(r = &r, count = entry_bytes[part]) else { return .cut }
+        let fixed = Texts.read_bytes(r = &r, count = entry_bytes[part]) else { return .cut }
         var length: u32 = 0
         if part == 1 { length = half(r = &r) else { return .cut } }
-        if part == 2 or part > 3 { length = Texts.word(r = &r) else { return .cut } }
-        let bytes = Texts.take(r = &r, count = length) else { return .cut }
+        if part == 2 or part > 3 { length = Texts.read_u32(r = &r) else { return .cut } }
+        let bytes = Texts.read_bytes(r = &r, count = length) else { return .cut }
       }
     }
+    if flags & Identities.tick_failed != 0 and length(r.rest) != 0 { return .late }
   }
   return .whole
 }

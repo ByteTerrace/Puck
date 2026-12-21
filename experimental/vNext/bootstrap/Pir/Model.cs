@@ -3,12 +3,15 @@ using Puck.Formats;
 
 namespace Puck.Pir;
 
-/// <summary>Represents a PIR scalar or vector (2–4 lanes, or the 32 of <c>u8x32</c>, which only a pass of the back end makes) type. <c>ptr</c> is a CPU address valid only in simulation, present, and node code.</summary>
+/// <summary>Represents a PIR scalar or vector (2–4 lanes, or the 32 bytes of <see cref="Full"/>, which only a pass of the back end makes) type. <c>ptr</c> is a CPU address valid only in simulation, present, and node code.</summary>
 public sealed record PType(Kind Kind, int Lanes = 1) {
     public bool IsVector => Lanes > 1;
     public PType Element => this with { Lanes = 1 };
     public static PType Of(Kind k) => new(k);
     public static PType Vec(Kind k, int n) => new(k, n);
+    /// <summary>The 32 bytes that the compiler runs steps of a loop in, by what one lane holds: <c>u8x32</c>, <c>u16x16</c> or <c>u32x8</c>.</summary>
+    public static PType Full(Kind k) => k is Kind.U8 or Kind.U16 or Kind.U32 ? new(k, 32 / k.Size) : throw new ArgumentOutOfRangeException(nameof(k));
+    public bool IsFull => Kind is Kind.U8 or Kind.U16 or Kind.U32 && Lanes == 32 / Kind.Size;
     /// <summary>The type that a function leaves open as the <paramref name="at"/>-th <see cref="AnyType"/> among its <see cref="Function.Takes"/>.</summary>
     public static PType Open(int at) => new(Kind.Open) { At = at };
     public bool IsOpen => Kind == Kind.Open;
@@ -16,13 +19,17 @@ public sealed record PType(Kind Kind, int Lanes = 1) {
     public int At { get; init; }
     public static readonly PType Bool = new(Kind.Bool), I32 = new(Kind.I32), U32 = new(Kind.U32), Float32 = new(Kind.Float32), Ptr = new(Kind.Ptr), Fixed64 = new(Kind.Fixed64);
 
+    /// <summary>The 64-bit words of a <see cref="IsWide"/> number.</summary>
+    public const int WideWords = 4;
+    /// <summary>Gets whether this is an integer of 256 bits. The source has such numbers; PIR has their words, and no value of this type.</summary>
+    public bool IsWide => Kind.IsWide;
     public bool IsFloat => Kind.IsFloat;
     public bool IsFixed => Kind.IsFixed;
     public bool IsInt => Kind.IsInt;
     public bool IsSigned => Kind.IsSigned;
     public bool IsNumeric => IsFloat || IsFixed || IsInt || Kind == Kind.Snorm16;
     /// <summary>True for shader values, including the two-word scalar used by exact formulas.</summary>
-    public bool OnGpu => Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.I64 or Kind.U64 or Kind.Fixed64 or Kind.Unit64 || Width == 128 && IsInt && !IsVector;
+    public bool OnGpu => Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.I64 or Kind.U64 or Kind.Fixed64 or Kind.Unit64 || Width == 128 && !IsVector && IsInt;
     /// <summary>Gets the width of one scalar lane, in bits.</summary>
     public int Width => Kind.Size * 8;
 
@@ -91,9 +98,9 @@ public enum Mode { Proved, Wrap, Sat }
 
 /// <summary>Performs a binary arithmetic or bitwise operation. Integer add, subtract, multiply and left shift carry an overflow mode. Scalar operands broadcast when paired with a vector.</summary>
 public sealed record Binary(Value Result, Arith Op, Mode Mode, Value A, Value B) : Instr {
-    /// <summary>Gets the mean quotient bit width from <c>usual</c> cases for integer division or remainder, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
+    /// <summary>Gets the mean quotient bit width from <c>workload</c> cases for integer division or remainder, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
     public int? Bits { get; init; }
-    /// <summary>Gets the fraction of <c>usual</c> cases in which a <c>bool</c> result held, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
+    /// <summary>Gets the fraction of <c>workload</c> cases in which a <c>bool</c> result held, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
     public double? Holds { get; init; }
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A, B];
@@ -135,7 +142,7 @@ public sealed record Ternary(Value Result, byte Table, Value A, Value B, Value C
     }
 }
 
-/// <summary>Whether two <c>u8x32</c> are the same, lane by lane: every bit of the lane set, or none.</summary>
+/// <summary>Whether two vectors of 32 bytes (<see cref="PType.Full"/>) are the same, lane by lane: every bit of the lane set, or none.</summary>
 public sealed record MatchLanes(Value Result, Value A, Value B) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A, B];
@@ -145,6 +152,24 @@ public sealed record MatchLanes(Value Result, Value A, Value B) : Instr {
 public sealed record BlendLanes(Value Result, Value Mask, Value A, Value B) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [Mask, A, B];
+}
+
+/// <summary>What <see cref="GatherLanes"/> makes of all lanes.</summary>
+public enum Gather {
+    /// <summary>The sums of the lanes in each eight bytes, a <c>u64x4</c>.</summary>
+    Sum,
+    /// <summary>The top bit of each byte, the first byte's lowest, a <c>u32</c>.</summary>
+    Bits,
+    /// <summary>The least lane.</summary>
+    Least,
+}
+
+/// <summary>One value of all lanes of 32 bytes (<see cref="PType.Full"/>).</summary>
+public sealed record GatherLanes(Value Result, Gather How, Value A) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [A];
+    /// <summary>Gets the type of the result of <paramref name="how"/> for lanes of the type <paramref name="a"/>.</summary>
+    public static PType Of(Gather how, PType a) => how switch { Gather.Sum => PType.Vec(Kind.U64, 4), Gather.Bits => PType.Of(Kind.U32), Gather.Least => a.Element, _ => throw new ArgumentOutOfRangeException(nameof(how)) };
 }
 
 /// <summary>
@@ -198,7 +223,7 @@ public static class Cmps {
 }
 
 public sealed record Compare(Value Result, Cmp Op, Value A, Value B) : Instr {
-    /// <summary>Gets the fraction of <c>usual</c> cases in which the comparison held, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
+    /// <summary>Gets the fraction of <c>workload</c> cases in which the comparison held, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
     public double? Holds { get; init; }
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A, B];
@@ -308,12 +333,19 @@ public sealed record Xcr0(Value Result) : Instr {
     public override IEnumerable<Value> Defines => [Result];
 }
 
+/// <summary>Says how many bytes can be read from a pointer on for the whole call: <c>Bytes</c>, or as many for each of <c>Times</c>, a <c>u64</c> below 2^32. 0 says nothing.</summary>
+public readonly record struct Extent(int Bytes, Value? Times = null) {
+    public override string ToString() => Times is null ? $"{Bytes}" : $"{Bytes} by {Times}";
+}
+
 /// <summary>Adds constant byte offset <see cref="Bytes"/> to <see cref="Address"/>.</summary>
 public sealed record Offset(Value Result, Value Address, int Bytes) : Instr {
     /// <summary>Gets what comes on top of the bytes once the types left open are known.</summary>
     public Seq<Distance> Past { get; init; } = [];
+    /// <summary>Gets what can be read from the result on wherever this instruction runs, as <see cref="Function.Holds"/> said of the parameter of a call that stood here.</summary>
+    public Extent Holds { get; init; }
     public override IEnumerable<Value> Defines => [Result];
-    public override IEnumerable<Value> Uses => [Address];
+    public override IEnumerable<Value> Uses => Holds.Times is { } n ? [Address, n] : [Address];
 }
 
 /// <summary>Reads a named member from the shader entry's push constant block.</summary>
@@ -405,7 +437,7 @@ public enum Answers {
 /// <summary>Branches on <see cref="Cond"/>; <see cref="Results"/> receive the values yielded by the executed region.</summary>
 public sealed record If(Seq<Value> Results, Value Cond, Region Then, Region? Else) : Instr {
     public Answers Answers { get; init; }
-    /// <summary>Gets the fraction of <c>usual</c> cases in which the condition held, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
+    /// <summary>Gets the fraction of <c>workload</c> cases in which the condition held, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
     public double? Holds { get; init; }
     public override IEnumerable<Value> Defines => Results;
     public override IEnumerable<Value> Uses => [Cond];
@@ -425,7 +457,7 @@ public sealed record Fault(Value At) : Instr {
 /// <see cref="Results"/> receive the carried values from the final <see cref="Next"/>. For a finite limit, <see cref="Ends"/> promises the <c>while</c> condition is false by the last iteration.
 /// </remarks>
 public sealed record Loop(Seq<Value> Results, bool Index, long Bound, Seq<Value> Inits, Region Body, bool Ends = false) : Instr {
-    /// <summary>Gets the mean iteration count from <c>usual</c> cases, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
+    /// <summary>Gets the mean iteration count from <c>workload</c> cases, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
     public double? Usual { get; init; }
     public override IEnumerable<Value> Defines => Results;
     public override IEnumerable<Value> Uses => Inits;
@@ -466,7 +498,7 @@ public sealed record AddressOf(Value Result, string Symbol) : Instr {
 public sealed record Stack(Value Result, int Bytes, Value? Used = null) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => Used is null ? [] : [Used];
-    /// <summary>The steps of 16 bytes that are cleared on average, from the cases of a `usual` block. Only the estimate reads it.</summary>
+    /// <summary>The steps of 16 bytes that are cleared on average, from the cases of a `workload` block. Only the estimate reads it.</summary>
     public double? Usual { get; init; }
 }
 
@@ -502,19 +534,26 @@ public sealed record Function(
     public Seq<Value> Params => Body.Params;
     /// <summary>Gets the entry calling convention (non-Puck for OS or driver callbacks whose address is taken by <see cref="AddressOf"/>).</summary>
     public Convention Inbound { get; init; } = Convention.Puck;
-    /// <summary>Gets the bytes that can be read through each parameter for the whole call, 0 where it is no pointer or nothing says how many. Empty is 0 for each.</summary>
-    public Seq<int> Holds { get; init; } = Seq<int>.Empty;
+    /// <summary>Gets the bytes that can be read through each parameter for the whole call, 0 where it is no pointer or nothing says how many. A view says it by the parameter that is its length. Empty is 0 for each.</summary>
+    public Seq<Extent> Holds { get; init; } = [];
     /// <summary>Returns this function with only the parameters at the places that <paramref name="kept"/> names, and with what is said of them.</summary>
     public Function Keeping(Func<int, bool> kept) => this with {
         ParamBindings = ParamBindings.Where((_, k) => kept(k)).ToArray(),
         Body = Body with { Params = Params.Where((_, k) => kept(k)).ToArray() },
-        Holds = Holds.Where((_, k) => kept(k)).ToArray(),
+        Holds = Holds.Where((_, k) => kept(k)).Select(h => h.Times is { } n && !kept(Params.ToList().IndexOf(n)) ? default : h).ToArray(),
         Behind = Behind.Where((_, k) => kept(k)).ToArray(),
     };
     /// <summary>Gets what this function leaves open. With any, it has no machine code of its own.</summary>
     public Seq<Opening> Takes { get; init; } = [];
     /// <summary>Gets whether this function leaves anything open, of whatever kind.</summary>
     public bool IsOpen => Takes.Count > 0;
+    /// <summary>Gets the most calls open at once of this function and of those on its cycle of calls that state a depth too, or 0 for one that states none (<see cref="Recursion"/>).</summary>
+    /// <remarks>A <see cref="Counted"/> function counts with the other counted ones. The others count from the last call of a counted one.</remarks>
+    public uint Depth { get; init; }
+    /// <summary>Gets whether <see cref="Depth"/> is kept by counting while the code runs. Otherwise each call was proved to need fewer open calls than its caller.</summary>
+    public bool Counted { get; init; }
+    /// <summary>Gets the most calls of all functions on its cycle, from one call from outside the cycle until that returns, or 0 for a function that states no depth.</summary>
+    public ulong Calls { get; init; }
     /// <summary>Gets how many types it leaves open.</summary>
     public int Types => Takes.Count(t => t is AnyType);
     /// <summary>Gets the blocks written in this function, until they stand beside it in their module.</summary>

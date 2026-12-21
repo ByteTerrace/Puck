@@ -7,7 +7,7 @@ namespace Puck.Compiler;
 /// <summary>Identifies what a variable represents inside checked code; each maps to a set of PIR values at run time.</summary>
 public enum VariableKind {
     Local, Parameter, State, Old, Input, Number,
-    /// <summary>Value held at a memory location (<see cref="MemoryRead.Holds"/>).</summary>
+    /// <summary>Value held at a memory location (<see cref="MemoryRead.Holds"/>) or in a snapshot (<see cref="Sampled.Holds"/>).</summary>
     Place,
 }
 
@@ -46,15 +46,18 @@ public abstract record Expr(Ty Type) {
     public virtual bool Eager => true;
 }
 
-/// <summary>A constant value stored as one <see cref="UInt128"/> bit pattern per lane.</summary>
-public sealed record Literal(Ty Type, Seq<UInt128> Lanes) : Expr(Type);
+/// <summary>A constant value stored as one <see cref="UInt128"/> bit pattern per lane, or as the <see cref="Literals.Words"/> of a long number.</summary>
+public sealed record Literal(Ty Type, Seq<UInt128> Lanes) : Expr(Type) {
+    /// <summary>The number of each lane.</summary>
+    public IEnumerable<BigInteger> Numbers => Literals.Numbers(Type.Held!, Lanes);
+}
 public sealed record Read(Place Place) : Expr(Place.Type) {
     /// <summary>Source span of the identifier for reference tracking.</summary>
     public Span? At { get; init; }
 }
 /// <summary>Address of an enum variant's struct payload or of a member of a population, invalidated when another variant may be written or a member removed.</summary>
 /// <remarks>Not eager: what is worked out after it can end it, so it is taken in its turn.</remarks>
-public sealed record HeldPlace(Ty.Ref To, Expr Address, Ty Of, string Text, Span Span) : Expr(To) { public override bool Eager => false; }
+public sealed record HeldPlace(Ty To, Expr Address, Ty Of, string Text, Span Span) : Expr(To) { public override bool Eager => false; }
 /// <summary>Base address of an in-place state field in a tick block or either side of a migration.</summary>
 public sealed record StateAddress(Variable Field) : Expr(Ty.Ptr);
 /// <summary>Represents <c>&amp;state</c> passed from a tick to a helper function; scalar fields are spilled before the call and reloaded afterward.</summary>
@@ -108,7 +111,7 @@ public sealed record Sequence(Seq<Statement> First, Expr Then) : Expr(Then.Type)
 public sealed record Retyped(Ty Type, Expr A) : Expr(Type) { public override bool Eager => A.Eager; }
 /// <summary>Holds the limbs of an integer formula wider than 128 bits, low word first, cached in a local so it evaluates once.</summary>
 public sealed record Limbs(Expr Of) : Expr(Ty.Limbs) { public override bool Eager => Of.Eager; }
-/// <summary>Atomic read-modify-write operation (<c>exchange</c>, <c>add</c>, or <c>swap_if</c>).</summary>
+/// <summary>Atomic read-modify-write operation (<c>atomic_exchange</c>, <c>add</c>, or <c>atomic_compare_exchange</c>).</summary>
 public sealed record AtomicUpdate(Ty Type, AtomicOp Op, Expr At, Expr? Expected, Expr Operand) : Expr(Type) { public override bool Eager => false; }
 /// <summary>Computes byte address <c>From + By * Stride</c>.</summary>
 public sealed record Advance(Expr From, Expr By, int Stride = 1) : Expr(Ty.Ptr) {
@@ -153,6 +156,10 @@ public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int St
     /// <summary>Subtracted sampled value computed in exact integers before float conversion, or null.</summary>
     public Sampled? Less { get; init; }
     public Moment At { get; init; }
+    /// <summary>The name of this value in range proofs, for a number read with <c>latest</c>: the snapshot does not change while a shader runs.</summary>
+    public Variable? Holds { get; init; }
+    /// <summary>Where a value read with <c>latest</c> is stored, so that a proof can name one lane of a vector.</summary>
+    public ShownPlace? Source { get; init; }
     public override bool Eager => false;
 }
 
@@ -166,6 +173,8 @@ public sealed record ShownPlace(Variable Field, int Offset, Seq<(Expr Index, int
     public UInt128[][]? Rows { get; init; }
     /// <summary>World-supplied constant parameter, if applicable.</summary>
     public Variable? Number { get; init; }
+    /// <summary>The struct that this is a member of, or a lane of a member of, and the index of the member.</summary>
+    public (ShownPlace Struct, int Member)? MemberOf { get; init; }
     /// <summary>The population that this is a member of, as long as nothing has asked whether it lives. Its place is the last index.</summary>
     public ShownPlace? Home { get; init; }
     /// <summary>Whether a member of a population is the one that stood here a tick before. Else nothing lies between the two ticks.</summary>
@@ -175,7 +184,11 @@ public sealed record ShownPlace(Variable Field, int Offset, Seq<(Expr Index, int
 public sealed record ShownStruct(ShownPlace Place) : Expr(Place.Type is Ty.Record r ? new Ty.Record(r.Name, [], r.Home) : new Ty.Record($"{Place.Type}", [], "")) { public override bool Eager => false; }
 /// <summary>Shader floating-point intrinsic identified by its source name.</summary>
 public sealed record Shading(Ty Type, string Name, Seq<Expr> Args) : Expr(Type) { public override bool Eager => Args.All(a => a.Eager); }
+/// <summary>Whether the limits of <paramref name="Of"/> allow one more call, which it then counts. Always true outside the cycle of calls on which that function lies.</summary>
+public sealed record Allowed(FunctionSymbol Of) : Expr(Ty.Bool) { public override bool Eager => false; }
 public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result) {
+    /// <summary>Gets whether <see cref="Compiler.Allowed"/> was asked before, for the <c>else</c> of the call. Otherwise a call past a limit is a fault.</summary>
+    public bool Allowed { get; init; }
     /// <summary>Element type written through a raw pointer parameter when no argument type specifies it.</summary>
     public Ty? Writes { get; init; }
     public override bool Eager => false;
@@ -214,6 +227,9 @@ public abstract record Statement {
 public sealed record Declare(Variable Variable) : Statement;
 public sealed record Store(Place Place, Expr Value) : Statement;
 public sealed record Branch(Expr Condition, Seq<Statement> Then, Seq<Statement> Else) : Statement {
+    /// <summary>Whether only a script that runs comes here, and whether a script comes here from a <c>wait</c>, before which nothing of its source has run.</summary>
+    public bool Guards { get; init; }
+    public bool Resumes { get; init; }
     /// <summary>The author's test in a wait, distinct from the dispatch to that wait.</summary>
     public bool ChecksWait { get; init; }
     /// <summary>Gets whether the branch condition depends on program data and may mispredict; bounds checks and optional checks are treated as predictable.</summary>
@@ -268,7 +284,7 @@ public sealed record MemoryWrite(Ty Type, Expr At, Expr Value) : Statement {
 
 /// <summary>Byte offsets in the example runner’s buffer. Each line records its 1-based relative number before execution, and failed equalities can record two 128-bit operands.</summary>
 public static class ExampleReport {
-    public const int Line = 0, Type = 4, Left = 16, Right = 32, Lets = 64;
+    public const int Line = 0, Type = 4, Left = 32, Right = 64, Lets = 128;
     /// <summary>Slot size in bytes, slot count for captured bindings and loop counters, and total report size in bytes.</summary>
     public const int Let = 64, MostLets = 7, Size = Lets + Let * MostLets;
 }
@@ -282,6 +298,45 @@ public sealed record Fact(Seq<FactName> Names, System.Numerics.BigInteger Plus, 
     public bool OfResult => Names.Any(n => n.Of < 0);
     /// <summary>Whether it is so of these numbers, where a fixed-point one is given as its steps.</summary>
     public bool Holds(Func<FactName, System.Numerics.BigInteger> of) => Names.Aggregate(Plus, (sum, n) => sum + n.Times * of(n)) <= 0;
+}
+
+/// <summary>What a function's header says of its calls of itself (<c>spec/lang.md §4</c>).</summary>
+/// <param name="Names">The parameters of a depth that is a formula, each times a number. Empty for a depth that is a number.</param>
+/// <param name="Plus">What is added to those, or the number itself.</param>
+/// <param name="Most">The most that the depth can be.</param>
+/// <param name="Bound">The most calls in all, or 0 where the header leaves that out.</param>
+/// <param name="Said">The depth as it is written.</param>
+public sealed record Limits(Seq<FactName> Names, System.Numerics.BigInteger Plus, uint Most, uint Bound, string Said) {
+    /// <summary>Gets whether the calls are counted while the code runs, so that one of them can be refused.</summary>
+    public bool Counts => Names.Count == 0 || Bound > 0;
+    /// <summary>Gets whether the depth is a number and not a formula that each call makes smaller.</summary>
+    public bool CountsDepth => Names.Count == 0;
+}
+
+/// <summary>A call in a body, and why it would be refused if the callee can call the caller. Only the bodies of all functions together tell that.</summary>
+public readonly record struct CallSite(FunctionSymbol Callee, Span Span) {
+    /// <summary>Gets why the depth of the callee is not proved to be smaller here, or null.</summary>
+    public Message? NotSmaller { get; init; }
+    /// <summary>Gets why no function can call itself in this way, or null.</summary>
+    public Message? Refused { get; init; }
+    /// <summary>Gets whether a call past a limit of the callee is a fault, because the call has no <c>else</c>.</summary>
+    public bool Faults { get; init; }
+    public static implicit operator CallSite((FunctionSymbol Callee, Span Span) site) => new(site.Callee, site.Span);
+}
+
+/// <summary>Functions that can call each other again before the first call returns, and the limits that they share.</summary>
+/// <param name="Functions">Their names.</param>
+/// <param name="Depth">The most calls open at once of the functions that count theirs, or 0 if none does.</param>
+/// <param name="Bound">The most calls in all of the functions that state it, or 0 if none does.</param>
+/// <param name="Calls">The most calls of all of them, from one call from outside.</param>
+public sealed record Cycle(IReadOnlySet<string> Functions, uint Depth, uint Bound, ulong Calls) {
+    /// <summary>Suffix of the function that the others of its cycle call. The one without it is called from outside, and begins the counts.</summary>
+    public const string Suffix = FunctionSymbol.Made + "recursive";
+    /// <summary>Gets for each function that counts its calls the names of the tables with the texts of the faults past its depth and past its bound.</summary>
+    public required IReadOnlyDictionary<string, (string Depth, string Bound)> Faults { get; init; }
+    public bool Counts => Depth > 0 || Bound > 0;
+    /// <summary>Returns the name of the function in the source from the name of either of the two that it becomes.</summary>
+    public static string Written(string name) => name.EndsWith(Suffix, StringComparison.Ordinal) ? name[..^Suffix.Length] : name;
 }
 
 public sealed class FunctionSymbol(string name, Syntax syntax) {
@@ -299,6 +354,12 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public const string Asked = Made + "asked", Ask = Made + "ask";
     /// <summary>What it says of its parameters and its result, from its <c>where</c> and from a result that ends at a name.</summary>
     public Seq<Fact> Facts { get; set; } = Seq<Fact>.Empty;
+    /// <summary>The limits of its calls of itself that its header states, or null.</summary>
+    public Limits? Limits { get; set; }
+    /// <summary>The cycle of calls on which it lies, once all bodies are checked, or null.</summary>
+    public Cycle? Cycle { get; set; }
+    /// <summary>For a function on a cycle that states a depth, the most open calls of it and the others that add up with its own.</summary>
+    public uint Depth { get; set; }
     /// <summary>Parameter names in declaration order for named calls, or null for <c>positional</c> functions.</summary>
     public Seq<string>? Names => Syntax.Positional ? (Seq<string>?)null : Parameters.Select(p => p.Name).ToArray();
     public bool Exported { get; init; }
@@ -332,15 +393,15 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public (Span Span, string Name)? Shades { get; set; }
     /// <summary>Source span and description of a type or operation outside the GPU subset, if any.</summary>
     public (Span Span, string Type)? OutsideGpu { get; set; }
-    /// <summary>Suffixes for compiler-generated <c>every</c> and <c>example</c> wrapper functions.</summary>
-    public const string Every = Made + "every", Example = Made + "example", Usual = Made + "usual", Copy = Made + "call", Block = Made + "block";
+    /// <summary>Suffixes for compiler-generated <c>property</c> and <c>example</c> wrapper functions.</summary>
+    public const string Every = Made + "property", Example = Made + "example", Usual = Made + "workload", Copy = Made + "call", Block = Made + "block";
     /// <summary>Tested function or specialization and 1-based position among blocks of the same kind.</summary>
     public (string Function, int Number)? Test { get; init; }
-    /// <summary>Formats a function name for diagnostics, hiding generated <c>example</c>/<c>every</c> suffixes.</summary>
-    public static string Said(string name) => name.Split(Made[0]) is [.., "example" or "every"] ? "an example" : $"`{name.Split(Made[0])[0]}`";
-    /// <summary><c>let</c> bindings captured in an <c>every</c> test, in report-buffer order.</summary>
+    /// <summary>Formats a function name for diagnostics, hiding generated <c>example</c>/<c>property</c> suffixes.</summary>
+    public static string Said(string name) => name.Split(Made[0]) is [.., "example" or "property"] ? "an example" : $"`{name.Split(Made[0])[0]}`";
+    /// <summary><c>let</c> bindings captured in an <c>property</c> test, in report-buffer order.</summary>
     public List<Variable> Lets { get; } = [];
-    public List<(FunctionSymbol Callee, Span Span)> Calls { get; } = [];
+    public List<CallSite> Calls { get; } = [];
     public List<(ExternalSymbol Callee, Span Span)> OutsideCalls { get; } = [];
     /// <summary>Combined effect of the function signature, body, and callees.</summary>
     public Effect Effect { get => Node is null ? field : Effect.Node; set; }
@@ -485,5 +546,5 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
         }
     }
 
-    static int Leaves(LType t) => t is StructType st ? st.Fields.Sum(f => Leaves(f.Type)) : t is EnumType { Holds: true } e ? Math.Max(1, Measure.Named(e, LayoutRule.State).Size / 8) : t is HandleType ? 3 : 1;
+    static int Leaves(LType t) => t is StructType st ? st.Fields.Sum(f => Leaves(f.Type)) : t is EnumType { Holds: true } e ? Math.Max(1, Measure.Named(e, LayoutRule.State).Size / 8) : t is ScalarType { Kind.IsWide: true } ? PType.WideWords : t is HandleType ? 3 : 1;
 }

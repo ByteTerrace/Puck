@@ -35,7 +35,7 @@ public sealed partial class Lowering {
             var k1 = Op(Arith.Xor, d1, Constant(u32, e1));
             var c3 = Op(Arith.Xor, d2, Constant(u32, e2));
             // When the index is a constant plus multiples of 4, derive block and word directly so
-            // `draw(sea, 4 * i + k)` for k in 0..4 shares one block value with constant word selection.
+            // `random_at(sea, 4 * i + k)` for k in 0..4 shares one block value with constant word selection.
             var (block, word) = Quarters(draw.Index, j.Type) is var (whole, at) ? (whole, at) : (Op(Arith.Shr, j, Constant(j.Type, 2)), (int?)null);
             Value c0, c1, c2;
             if (draw.Source.Timeless) {

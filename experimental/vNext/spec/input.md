@@ -22,7 +22,8 @@ and duplicate or unsorted entries `INP03`.
 
 ```
 u64  tick
-u8   flags                   bit 0: a switch follows; every other bit zero (INP02)
+u8   flags                   bit 0: a switch follows; bit 1: the tick failed, only in the last record of a recording;
+                             every other bit zero (INP02)
 D    switch plan             only with bit 0: full hash of the plan that the world took since its last tick (spec/plan.md §2)
 u16  n, routes[n]            {u16 port, D world}: the world that a port is bound to from this tick on, or zero for none (INP06);
                              sorted by port, unique. Ports that ask count on after the plan's sampled ports
@@ -48,10 +49,13 @@ recording = tag("puck.recording.v2") ‖ identity[144] ‖ TickInput_1 ‖ TickI
 ```
 
 `puck run --record` captures device commands and what [ports](#5-ports) took from genesis through
-the last complete tick fitting in 16 MiB. On successful allocation the
+the last tick fitting in 16 MiB. A recording of a world that [stopped](plan.md#a-tick-that-fails)
+ends with the tick that failed, and says so in bit 1 of its flags. The chain has no link for that tick. On successful allocation the
 node stores the recording at exit and logs its length and content digest.
 [Playback](release.md#installed-worlds-and-replays) uses record `t` for
-tick `t` and stops after the last. It needs no other world, for the recording
+tick `t` and stops after the last. A tick that failed fails there too: a loop at its iteration limit and a failed
+division follow from state and input alone. A memory access can depend on the machine, so a world also stops
+at such a record if the tick completes in the replay, and the node logs that. It needs no other world, for the recording
 holds their samples, questions and answers. With one authority at epoch 0, the same genesis plan
 and separately sealed switches, every chain and state hash repeats. A reader checks each record against
 the plan that plays it.
@@ -103,6 +107,12 @@ Never fall back to genesis.
   row that answers it. If a world has an answer that the other has not given, or has decided a question of a later tick
   than the other's save, the world that is ahead goes on from `older`, or from genesis if
   its only save is refused, and the node logs it. If neither save fits, the node logs that and both go on.
+- Tick `t + 1` of a world is due `t / rate` seconds after its beginning. If the last tick of every resumed world
+  comes before the next tick of every other one, their saves are of one instant: each world goes on as far apart from
+  the others as it was, so two runs one after the other end as one long run does. Else the node logs that the saves are
+  not of one instant, and all worlds tick at once. This is also so if a world had [stopped](plan.md#a-tick-that-fails), and once a plan has changed the rate of a world, since a
+  checkpoint does not record when that was. A node that falls more than 250 ms behind delays all its worlds by the same
+  time.
 - Resume replay at the next record, skipping past scheduled switches. For devices, the worlds whose boot plan
   is another one [switch together](plan.md#4-one-tick-in-order).
 
@@ -118,11 +128,15 @@ input before any of them ticks. A world thus sees another one as its last tick
 before that instant left it, and the order in which the worlds of an instant run
 changes nothing. A world that has not ticked has exported nothing.
 
+Worlds without a save that start with the node tick for the first time at one instant. A run of a
+given number of ticks (`puckc run --ticks n`) ends after the instant of the fastest
+world's `n`th tick, when each slower world has had every tick that was due by then.
+
 A tick applies its input in this order.
 
 1. Clear [seats](layout.md#8-restore), which must admit all zeros, and the answers
    of the last tick.
-2. Apply routes. An unchanged world preserves state. Another one clears a sampled
+2. Apply routes. An unchanged world preserves state. Another one, or none, clears a sampled
    record and its `sender_tick`. An open question stays and goes to the new world.
 3. Copy commands, samples with their ticks, and answers.
 4. Run `begin` where [it is due](plan.md#4-one-tick-in-order), and then the functions
@@ -131,7 +145,8 @@ A tick applies its input in this order.
 
 A port `name from W.x` is bound to the first world of family `W` in the node, in the
 order of the [boot record](abi.md#entry-points), if its running plan exports `x` with
-the port's layouts. Otherwise the port keeps what it holds, and the node logs it (`NOD30`) if that
+the port's layouts. If that world has [stopped](plan.md#a-tick-that-fails), a port that reads a state field is bound to none, which clears
+its record, until the world ticks again. Otherwise the port keeps what it holds, and the node logs it (`NOD30`) if that
 world runs. The input omits a route or a sample that `_world` holds already.
 
 ### Reading a state field
@@ -184,7 +199,7 @@ acknowledgement: the next question tells that the last answer arrived. This is t
 of Birrell and Nelson, *Implementing Remote Procedure Calls* (1984), and the slot of
 NFSv4.1 (RFC 8881 §2.10.6). At equal rates the answer to a question of tick `t` arrives
 in tick `t + 2`. A question to a world that is stopped or absent waits, across saves, until that
-world runs again.
+world runs again. An answer that a world decided before it stopped still arrives, because its state keeps the decision.
 
 ### Handing a thing over
 
@@ -209,7 +224,8 @@ Each world has its own plan, so the two sides of a port can change only together
 checks the ports of all worlds that it composes against the exports they name, and
 [`puckc run`](../bootstrap/Compiler/README.md#playing-worlds) hands the plans over as one edit. The
 node [switches all of its worlds between two ticks, or none](plan.md#4-one-tick-in-order). Before
-that every decided answer arrives, and no new question is decided meanwhile.
+that every decided answer arrives, and no new question is decided meanwhile. A world that has stopped takes its answers when it goes on. If the
+edit changed the types of its question, that answer is lost.
 [Layout §7](layout.md#7-zeroing-and-what-migrations-derive) says what a port, ask and row carry over.
 
 ## 6. Prepare, switch and report
@@ -273,10 +289,10 @@ Linux reports window events and up to four evdev pads (four axes and buttons
 Assign each pad the first free slot of four until disconnect. Seats consume
 slots in plan order. Only recordings admit other records (`NOD03`).
 
-- [`Pads.Stick`](../src/std/pads.puck) takes one slot. At each tick convert
+- [`Gamepads.Gamepad`](../src/std/gamepads.puck) takes one slot. At each tick convert
   the left axes to `fixed64` by [`snorm16`](arithmetic.md#conversions)
   and map buttons `0x130..0x13f` to bits `code − 0x130`. Omit a resting stick.
-- `[Pads.Stick?; n]` takes n slots (1 to 4). The struct’s only
+- `[Gamepads.Gamepad?; n]` takes n slots (1 to 4). The struct’s only
   member is `places`. An empty slot gives `none`. A connected pad at rest is
   present. Omit the command only when all places are empty.
 
@@ -284,7 +300,7 @@ slots in plan order. Only recordings admit other records (`NOD03`).
 
 Take a federation of 32 bytes of `0x01`, no maker, family `slice` and a nonce of 16 zero bytes.
 `WorldId` is `394082cb82369eadc429c5c0e1edd8c80bd83ed6f2529b503934a522d6e58b8a`.
-At tick 1 seat 0, a `Pads.Stick`, pushes right. With no ports or switch, the 49 bytes of `TickInput` are
+At tick 1 seat 0, a `Gamepads.Gamepad`, pushes right. With no ports or switch, the 49 bytes of `TickInput` are
 
 ```text
 01 00 00 00 00 00 00 00 00 00 00 01 00 00 00 18

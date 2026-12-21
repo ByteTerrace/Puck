@@ -6,7 +6,7 @@
 
 Each item still reproduces against `bootstrap/Compiler/` (verified statically; live `puckc check` execution was skipped while the sandbox denies reading `NuGet.Config`). Obstacles already listed in [`../primitives/README.md`](../primitives/README.md) are not repeated here.
 
-1. **`let n = length(v)` loses the view-length loop bound (`R009`).** `Checker.cs` `IsLength` matches syntax `length(...)` only (`Neighborhoods.rebuild`).
+1. **`let n = length(v)` loses the view-length loop bound (`R009`).** `Checker.cs` `IsLength` matches syntax `length(...)` only (`SpatialGrid.rebuild`).
 
    ```puck
    fn f(v: [u32]) -> u64 {
@@ -17,7 +17,7 @@ Each item still reproduces against `bootstrap/Compiler/` (verified statically; l
    }
    ```
 
-2. **A `var` set from a loop counter forgets `start <= k` (`R001`).** `Checker.Statements.cs` `Havoc` drops that relation (`Neighborhoods.rebuild`).
+2. **A `var` set from a loop counter forgets `start <= k` (`R001`).** `Checker.Statements.cs` `Havoc` drops that relation (`SpatialGrid.rebuild`).
 
    ```puck
    fn f(n: u32 in 0..100) -> u32 {
@@ -132,7 +132,7 @@ Each item still reproduces against `bootstrap/Compiler/` (verified statically; l
     const xs: [u32; 4] = [for i in 0..4 { make(i = i).x }]  // A004 under Scattered
     ```
 
-13. **`every` cannot generate views of structs (`X003`).** `Products/Trials.cs` `Edges.Makes` allows only scalar integer and fixed-point view elements (`Flocks`, `Neighborhoods`).
+13. **`property` cannot generate views of structs (`X003`).** `Products/Trials.cs` `Edges.Makes` allows only scalar integer and fixed-point view elements (`Flocks`, `Neighborhoods`).
 
     ```puck
     struct P { x: u32 }

@@ -1,10 +1,10 @@
 /// Unchecked operations on raw pointers. Use Views and Texts for known lengths. Counts are in bytes. Keep each loop
-/// within 2^32 - 1 iterations, including byte scans in `length` and `order`.
+/// within 2^32 - 1 iterations, including byte scans in `c_string_length` and `compare`.
 raw module Bytes
 
 // Loop iteration limit and 0x0101010101010101 byte-broadcast mask.
-const most: u32 = 0xFFFFFFFF
-const ones: u64 = 0xFFFFFFFFFFFFFFFF / 0xFF
+const most: u32 = greatest(u32)
+const ones: u64 = greatest(u64) / greatest(u8)
 
 /// Copies `count` bytes from `from` to `to`. On overlap, `to` must lie at or below `from`.
 export fn copy(to: ptr, from: ptr, count: u64) {
@@ -31,7 +31,7 @@ export fn copy(to: ptr, from: ptr, count: u64) {
   }
 }
 
-every(n: u32 in 0..=50) {
+property(n: u32 in 0..=50) {
   let some = stack(80)
   // Test every offset of `to` below `from` from 0 through 17 (one past the 16-byte step).
   // Alternating `flip` copies each bit of each byte once as 0 and once as 1.
@@ -59,7 +59,7 @@ export fn fill(to: ptr, value: u8, count: u64) {
   for i in words * 8..count bound 8 { store(u8, to + i, value) }
 }
 
-every(n: u32 in 0..=100) {
+property(n: u32 in 0..=100) {
   let some = stack(104)
   fill(to = some + 1, value = 7, count = n)
   for i in 0..104 { load(u8, some + i) == (if i >= 1 and i <= n then 7 else 0) }
@@ -77,7 +77,7 @@ export fn equal(a: ptr, b: ptr, count: u64) -> bool {
   return true
 }
 
-every(n: u32 in 0..=40) {
+property(n: u32 in 0..=40) {
   let a = stack(40)
   let b = stack(40)
   equal(a = a, b = b, count = n)
@@ -91,7 +91,7 @@ every(n: u32 in 0..=40) {
 }
 
 /// Returns `true` if `count` bytes at `from` are all zero.
-export fn blank(from: ptr, count: u64) -> bool {
+export fn is_zero(from: ptr, count: u64) -> bool {
   let words = count / 8
   for i in 0..words bound most {
     if load(u64, from + i * 8) != 0 { return false }
@@ -102,13 +102,13 @@ export fn blank(from: ptr, count: u64) -> bool {
   return true
 }
 
-every(n: u32 in 0..=40) {
+property(n: u32 in 0..=40) {
   let some = stack(40)
-  blank(from = some, count = n)
+  is_zero(from = some, count = n)
   for i in 0..40 {
     for bit in 0..8 {
       store(u8, some + i, 1 << bit)
-      blank(from = some, count = n) == (i >= n)
+      is_zero(from = some, count = n) == (i >= n)
     }
     store(u8, some + i, 0)
   }
@@ -116,14 +116,14 @@ every(n: u32 in 0..=40) {
 
 example {
   let p = stack(24)
-  blank(from = p, count = 23)
+  is_zero(from = p, count = 23)
   fill(to = p + 1, value = 7, count = 19)
   load(u8, p) == 0 and load(u8, p + 1) == 7 and load(u8, p + 19) == 7
-  blank(from = p + 20, count = 4) and not blank(from = p, count = 20)
+  is_zero(from = p + 20, count = 4) and not is_zero(from = p, count = 20)
 }
 
 /// Compares `a_count` unsigned bytes at `a` with `b_count` at `b`, returning `-1`, `0`, or `1` (shorter prefix first).
-export fn order(a: ptr, a_count: u64, b: ptr, b_count: u64) -> i32 in -1..=1 {
+export fn compare(a: ptr, a_count: u64, b: ptr, b_count: u64) -> i32 in -1..=1 {
   for i in 0..min(a_count, b_count) bound most {
     let x = load(u8, a + i)
     let y = load(u8, b + i)
@@ -133,47 +133,47 @@ export fn order(a: ptr, a_count: u64, b: ptr, b_count: u64) -> i32 in -1..=1 {
 }
 
 // Verify that the earliest differing byte decides, and length breaks prefix ties.
-every(n: u32 in 0..=20) {
+property(n: u32 in 0..=20) {
   let a = stack(20)
   let b = stack(20)
   for k in 0..20 {
     let i = 19 - k
     store(u8, a + i, 127)
     store(u8, b + i, 128)
-    order(a = a, a_count = n, b = b, b_count = 20) == (if n < 20 or i < n then -1 else 0)
-    order(a = b, a_count = 20, b = a, b_count = n) == (if n < 20 or i < n then 1 else 0)
-    order(a = b, a_count = n, b = a, b_count = 20) == (if i < n then 1 else if n < 20 then -1 else 0)
+    compare(a = a, a_count = n, b = b, b_count = 20) == (if n < 20 or i < n then -1 else 0)
+    compare(a = b, a_count = 20, b = a, b_count = n) == (if n < 20 or i < n then 1 else 0)
+    compare(a = b, a_count = n, b = a, b_count = 20) == (if i < n then 1 else if n < 20 then -1 else 0)
     store(u8, a + i, 255)
     store(u8, b + i, 0)
   }
 }
 
 example {
-  order(a = "ab", a_count = 2, b = "abc", b_count = 3) == -1
-  order(a = "b", a_count = 1, b = "abc", b_count = 3) == 1
-  order(a = "ab", a_count = 2, b = "abc", b_count = 2) == 0
+  compare(a = "ab", a_count = 2, b = "abc", b_count = 3) == -1
+  compare(a = "b", a_count = 1, b = "abc", b_count = 3) == 1
+  compare(a = "ab", a_count = 2, b = "abc", b_count = 2) == 0
 }
 
 /// Returns the byte length of NUL-terminated `text`, or `limit` if no zero appears within `limit` bytes.
-export fn length(text: ptr, limit: u64) -> u64 in 0..=limit {
+export fn c_string_length(text: ptr, limit: u64) -> u64 in 0..=limit {
   for i in 0..limit bound most {
     if load(u8, text + i) == '\0' { return i }
   }
   return limit
 }
 
-every(n: u32 in 0..=40) {
+property(n: u32 in 0..=40) {
   let text = stack(41)
   for i in 0..40 { store(u8, text + i, 255 - i) }
-  for limit in 0..=40 { length(text = text, limit = limit) == limit }
+  for limit in 0..=40 { c_string_length(text = text, limit = limit) == limit }
   store(u8, text + n, 0)
-  for limit in 0..=41 { length(text = text, limit = limit) == min(limit, n) }
+  for limit in 0..=41 { c_string_length(text = text, limit = limit) == min(limit, n) }
 }
 
 /// Copies `text` to `to + at` until zero or 65,536 bytes. Appends zero and returns its offset from `to`. Allow room for
 /// the terminator and follow `copy`'s overlap rule.
-export fn append(to: ptr, at: u32, text: ptr) -> u64 {
-  let n = length(text = text, limit = 65536)
+export fn append_c_string(to: ptr, at: u32, text: ptr) -> u64 {
+  let n = c_string_length(text = text, limit = 65536)
   copy(to = to + at, from = text, count = n)
   store(u8, to + at + n, '\0')
   return at + n
@@ -181,8 +181,8 @@ export fn append(to: ptr, at: u32, text: ptr) -> u64 {
 
 example {
   let path = stack(16)
-  let n = append(to = path, at = 0, text = "store")
-  append(to = path, at = min(n, 8), text = "/tmp") == 9
+  let n = append_c_string(to = path, at = 0, text = "store")
+  append_c_string(to = path, at = min(n, 8), text = "/tmp") == 9
   equal(a = path, b = "store/tmp", count = 10)
 }
 
@@ -194,9 +194,9 @@ fn nibble(c: u8) -> u32 {
 
 /// Decodes lowercase hex digits at `from` into `count` bytes at `to`, reading `2 * count` digits. Always writes all
 /// `count` bytes; discard them when this returns `false` on an invalid digit.
-export fn unhex(to: ptr, from: ptr, count: u32) -> bool {
+export fn decode_hex(to: ptr, from: ptr, count: u32) -> bool {
   var good = true
-  for i in 0..count bound most {
+  for i in 0..count {
     let high = nibble(c = load(u8, from + 2 * u64(i)))
     let low = nibble(c = load(u8, from + 2 * u64(i) + 1))
     good = good and high <= 15 and low <= 15
@@ -205,7 +205,7 @@ export fn unhex(to: ptr, from: ptr, count: u32) -> bool {
   return good
 }
 
-every(c: u8) {
+property(c: u8) {
   let text = stack(4)
   let bytes = stack(3)
   store(u8, text, c)
@@ -213,22 +213,22 @@ every(c: u8) {
   store(u8, text + 2, 48)
   store(u8, text + 3, c)
   let digit = if c >= 48 and c <= 57 then c - 48 else if c >= 97 and c <= 102 then c - 87 else 16
-  unhex(to = bytes, from = text, count = 1) == (digit < 16)
-  unhex(to = bytes + 1, from = text + 2, count = 1) == (digit < 16)
-  unhex(to = bytes, from = text, count = 2) == (digit < 16)
+  decode_hex(to = bytes, from = text, count = 1) == (digit < 16)
+  decode_hex(to = bytes + 1, from = text + 2, count = 1) == (digit < 16)
+  decode_hex(to = bytes, from = text, count = 2) == (digit < 16)
   digit == 16 or (load(u8, bytes) == digit * 16 and load(u8, bytes + 1) == digit)
   load(u8, bytes + 2) == 0
 }
 
 example {
   let bytes = stack(4)
-  unhex(to = bytes, from = "507563", count = 3)
+  decode_hex(to = bytes, from = "507563", count = 3)
   equal(a = bytes, b = "Puc", count = 4)
-  not unhex(to = bytes, from = "5G", count = 1)
+  not decode_hex(to = bytes, from = "5G", count = 1)
 }
 
 /// Formats `value` as 1-20 ASCII decimal digits plus a zero byte at `to`, returning the digit count.
-export fn decimal(to: ptr, value: u64) -> u64 in 0..=20 {
+export fn write_decimal(to: ptr, value: u64) -> u64 in 0..=20 {
   let scratch = stack(24)
   var n: u64 in 0..=20 = 0
   var v = value
@@ -243,9 +243,9 @@ export fn decimal(to: ptr, value: u64) -> u64 in 0..=20 {
   return n
 }
 
-every(value: u64) {
+property(value: u64) {
   let text = stack(24)
-  let n = decimal(to = text, value = value)
+  let n = write_decimal(to = text, value = value)
   let back = stack(8)
   for i in 0..n bound 20 {
     let digit = load(u8, text + i)
@@ -258,23 +258,23 @@ every(value: u64) {
 
 example {
   let text = stack(24)
-  decimal(to = text, value = 18446744073709551615) == 20
+  write_decimal(to = text, value = 18446744073709551615) == 20
   equal(a = text, b = "18446744073709551615", count = 21)
-  decimal(to = text, value = 0) == 1
+  write_decimal(to = text, value = 0) == 1
 }
 
 /// Borrows bytes at `p` up to the first zero or 65,536 bytes, whichever comes first. Returns an empty view for null.
-export fn given(p: ptr) -> [u8] {
+export fn borrow_c_string(p: ptr) -> [u8] {
   if u64(p) == 0 { return "" }
   var n: u64 = 0
   while n < 65536 and load(u8, p + n) != '\0' bound 65536 { n += 1 }
-  return claim([u8], p, min(n, 65536))
+  return view_from_pointer([u8], p, min(n, 65536))
 }
 
-every(n: u32 in 0..=40) {
+property(n: u32 in 0..=40) {
   let text = stack(42)
   for i in 0..n bound 40 { store(u8, text + i, 255 - i) }
-  let some = given(p = text)
+  let some = borrow_c_string(p = text)
   address(some) == text
   let all = some[0..n] else { return false }
   let more = some[0..n + 1] else { return true }
@@ -282,5 +282,5 @@ every(n: u32 in 0..=40) {
 }
 
 example {
-  equal(a = address(given(p = "store")), b = "store", count = 5)
+  equal(a = address(borrow_c_string(p = "store")), b = "store", count = 5)
 }

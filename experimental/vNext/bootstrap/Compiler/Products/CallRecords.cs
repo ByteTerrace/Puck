@@ -10,7 +10,7 @@ namespace Puck.Compiler;
 /// <summary>
 /// Records standard-function calls made by running worlds and serializes them under <c>spec/records/</c> (<c>spec/budget.md §2</c>).
 /// </summary>
-/// <remarks>A <c>usual</c> block is checked against recorded calls from worlds that invoke its function.</remarks>
+/// <remarks>A <c>workload</c> block is checked against recorded calls from worlds that invoke its function.</remarks>
 public static class CallRecords {
     /// <summary>The one command that refreshes every record.</summary>
     public const string Refresh = "dotnet run --project bootstrap/Laws -c Release --no-build -- --record";
@@ -271,12 +271,12 @@ public static class CallRecords {
     /// <summary>
     /// Integer view parameters of <paramref name="f"/> with each view's pointer parameter index and element type.
     /// </summary>
-    /// <remarks>Branches may inspect view contents (for example, <c>Sorts.by_key</c> picks insertion vs. radix sort based on sortedness and key bit span), which zeroed replay buffers would distort.</remarks>
+    /// <remarks>Branches may inspect view contents (for example, <c>Sorts.sort_by_key</c> picks insertion vs. radix sort based on sortedness and key bit span), which zeroed replay buffers would distort.</remarks>
     public static IReadOnlyList<(string Name, int Param, PType Element)> Contents(Function f, FunctionSymbol? source) {
         if (source is null) return [];
         var found = new List<(string, int, PType)>();
         foreach (var v in source.Parameters) {
-            if (v.Type is not Ty.View { Element: Ty.Plain { Type: { IsInt: true, Lanes: 1 } element } }) continue;
+            if (v.Type is not Ty.View { Element: Ty.Plain { Type: { IsInt: true, Lanes: 1, Kind.IsWide: false } element } }) continue;
             var at = f.Params.ToList().FindIndex(p => p.Name == v.Name + "'0");
             if (at >= 0 && at + 1 < f.Params.Count && f.Params[at + 1].Name == v.Name + "'1") found.Add((v.Name, at, element));
         }
@@ -343,15 +343,15 @@ public static class CallRecords {
             raw module Ring
 
             export fn slot(at: u64 in 0..=0x7FFFFFFFFFFF, id: u32 in 0..2047) -> ptr {
-              add(u64, ptr(at + 8 + u64(id) * 8), 1)
-              let n = add(u64, ptr(at), 1)
+              atomic_add(u64, ptr(at + 8 + u64(id) * 8), 1)
+              let n = atomic_add(u64, ptr(at), 1)
               let s = ptr(at + 81920 + (n & 131071) * 128)
               store(u32, s, id)
               return s
             }
 
             export fn count(at: u64 in 0..=0x7FFFFFFFFFFF, k: u32 in 0..8192) {
-              add(u64, ptr(at + 16384 + u64(k) * 8), 1)
+              atomic_add(u64, ptr(at + 16384 + u64(k) * 8), 1)
             }
             """;
         readonly Function slot, count;
@@ -680,14 +680,12 @@ public static class CallRecords {
 
     internal sealed class Playback(Plan plan, byte[] memory, List<Step> steps) {
         internal byte[] Memory => memory;
-        internal void Advance(ulong t, Action<Step, string>? entering = null, Action<IReadOnlyList<Step>>? decide = null) {
+        internal void Advance(ulong t, Action<Step, string>? entering = null, Action<IReadOnlyList<Step>>? decide = null, IReadOnlySet<Block>? added = null) {
             foreach (var s in steps) BinaryPrimitives.WriteUInt64LittleEndian(memory.AsSpan(s.Env - Begins), t);
-            if (t == 1) {
-                foreach (var s in steps.Where(s => s.Begins)) {
-                    entering?.Invoke(s, "begin");
-                    s.Run.Steps = 1_000_000_000;
-                    s.Run.Call("begin", [[s.Self], [s.Env]]);
-                }
+            foreach (var s in steps.Where(s => s.Begins && (t == 1 || added?.Contains(s.Block) == true))) {
+                entering?.Invoke(s, "begin");
+                s.Run.Steps = 1_000_000_000;
+                s.Run.Call("begin", [[s.Self], [s.Env]]);
             }
             decide?.Invoke(steps);
             foreach (var s in steps.Where(s => s.Ticks)) {

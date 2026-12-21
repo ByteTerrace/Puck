@@ -37,7 +37,7 @@ what the comparisons on the way to its loop leave it: after `n <= 8`, a loop to
 around is ended by those copies together. A function whose loop counts toward an
 end that the call does not say, and that may lie past 200, is priced at 100 and
 at 200 elements, and the board says what each takes. A data-ended loop, such as
-Stein’s loop in `Wholes.gcd`, has no iteration count without cases. The usual
+Stein’s loop in `Integers.gcd`, has no iteration count without cases. The usual
 estimate charges one misprediction at its exit, and `puckc prices` prints the
 time per iteration (`a turn`) beside the call time. Foreign and indirect calls
 count for the call alone.
@@ -61,7 +61,7 @@ A loop that runs on [several cores](plan.md#loops-on-several-cores) counts as if
 has no other core to give. For a second line of such a world the board shares its loops among four cores, of which three begin 10 µs late, as a
 helper sleeps between two ticks and takes that long to wake.
 
-**Usual blocks.** Each [`usual` block](lang.md#what-a-function-usually-gets) is
+**Usual blocks.** Each [`workload` block](lang.md#what-a-function-usually-gets) is
 timed alone on its own line beside the function’s lines, using the specialized
 copy with literal arguments compiled in. Versions and calls that no block covers
 keep their own estimated times. A block for a function with a per-element longest
@@ -87,7 +87,7 @@ the upper target (Zen 4) and estimates timing on Zen 4.
 **A world's tick.** The longest tick stays at the limits, whatever a world does.
 For the usual one, `puckc prices` plays each world in the interpreter, alone and
 without input, for 600 ticks from genesis, and prices each block's tick with the
-branches, turns, quotients and cleared bytes of that play, as a `usual` block's
+branches, turns, quotients and cleared bytes of that play, as a `workload` block's
 copy with those of its cases. A branch that only a less usual path meets counts
 by the product of the two shares. A path taken less than once in 64 runs is left
 out, and one that is cheaper than the usual path takes nothing off. A world that cannot be played alone
@@ -121,7 +121,7 @@ so recording requires a processor with SHA and names the host machine. Setting
 `--record --anywhere` writes trial records that `usual/records` refuses.
 
 The law `usual/records` fails on any record whose code digest changed or that was
-made without Zen 2 features. For each `usual` block, it replays recorded calls
+made without Zen 2 features. For each `workload` block, it replays recorded calls
 through the block’s copy and requires branch shares within 0.2 and estimated
 times within 25%. A block whose leading comment contains
 `Gallery model, not recorded` models calls from an unported world (naming the
@@ -155,8 +155,12 @@ that the Deck's core prices to be the file, line for line. See [best.txt](best.t
 
 **Frame operations.** Five per pass (begin, bind, push, draw, end).
 
+**Functions that call themselves.** The estimate walks each function of a cycle of calls once, and counts the dearest of them for every
+call that the [limits](lang.md#functions-that-call-themselves) allow: `bound`, or what the depth allows. That is the usual time too.
+
 **Stack.** Each frame, including return address and saved `rbp`, adds
-to its deepest callee under the plan’s bindings. Foreign and indirect
+to its deepest callee under the plan’s bindings. A cycle of calls takes the frames of its longest way from one counted call to the next,
+times its depth. Foreign and indirect
 calls count as 8 MiB to allow for driver compilation.
 
 ## 3. The CPU need
@@ -164,12 +168,14 @@ calls count as 8 MiB to allow for driver compilation.
 For plan `B` composed against predecessors `P` ([migration programs](plan.md#6-migration-programs)):
 
 ```
-cpu need(B)      = max over A in P ∪ {none} of (arena(A) + slots(A) + beside(A, B))
-                 + arena(B) + slots(B) + running(B)
+cpu need(B)      = max over A in P ∪ {none} of (arena(A) + last(A) + slots(A) + beside(A, B))
+                 + arena(B) + last(B) + slots(B) + running(B)
 running(X)       = envs(X) + inputs(X)
 beside(A, B)     = running(A)                where running(A) < running(B)
                  = running(A) − running(B)   otherwise
 arena(X)         = X's arena size (multiple of 4096)
+last(X)          = arena(X) + arena(X) / 4096 × 16, the state after the last completed tick
+                   and the digests of its pages                                        (spec/plan.md §4)
 slots(X)         = 64 + 3 × round(64 + round(P_X, 8) + P_X, 64)                      (spec/layout.md §10)
 envs(B)          = Σ over instance blocks of 40 + 8 × inputs                           (spec/abi.md §1)
 inputs(B)        = rate(B) × max TickInput(B)

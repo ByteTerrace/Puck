@@ -64,6 +64,7 @@ public sealed partial class Values {
     readonly Dictionary<string, Range> within = new(StringComparer.Ordinal);
     /// <summary>Base operand and constant mask for each bitwise AND tracked for <c>x - (x &amp; mask)</c> folding.</summary>
     readonly Dictionary<string, (Value Of, BigInteger By)> masks = new(StringComparer.Ordinal);
+    readonly Dictionary<string, (Value Of, int By)> shifts = new(StringComparer.Ordinal);
     /// <summary>Loop nesting depth where each value is defined (0 for function parameters).</summary>
     readonly Dictionary<string, int> levels = new(StringComparer.Ordinal);
     /// <summary>Boolean constant substitutions for conditions known inside the current <c>if</c> branch.</summary>
@@ -72,8 +73,12 @@ public sealed partial class Values {
 
     Values(Module module) => this.module = module;
 
-    public static Function Run(Module module, Function f) {
-        var v = new Values(module);
+    /// <summary>Whether an <c>offset</c> that says what its result holds stays, where it stands: it says so only of a way that gets there.</summary>
+    bool told;
+
+    /// <param name="told">Whether what an <c>offset</c> says of its result is still asked for. Else no such <c>offset</c> is left.</param>
+    public static Function Run(Module module, Function f, bool told = false) {
+        var v = new Values(module) { told = told };
         return Optimizer.Clean(f with { Body = v.Make(f.Body, 0) });
     }
 
@@ -172,9 +177,12 @@ public sealed partial class Values {
         }
         var next = Rewrite.Map(i, Of, v => v, r => r);
         switch (next) {
+            case Offset { Holds.Bytes: > 0 } when told:
+                Put(next);
+                return;
             case Offset o:
                 var held = LineOf(o.Address);
-                Pointer(o.Result, held with { Past = held.Past + (ulong)(long)o.Bytes }, next);
+                Pointer(o.Result, held with { Past = held.Past + (ulong)(long)o.Bytes }, o with { Holds = default });
                 return;
             case Indexed x:
                 Pointer(x.Result, Advanced(x), next);
@@ -242,6 +250,9 @@ public sealed partial class Values {
         if (next is Binary { Op: Arith.And } mask && Word(mask.Result.Type) && Constant(mask.B) is { } bits) {
             masks[mask.Result.Name] = (mask.A, bits);
         }
+        if (next is Binary { Op: Arith.Shr } shift && Word(shift.Result.Type) && Constant(shift.B) is { } places) {
+            shifts[shift.Result.Name] = (shift.A, (int)places);
+        }
         var range = next.Defines.FirstOrDefault() is { } result && Word(result.Type) ? Followed(next) : null;
         if (Number(next) is [var own, ..] && Word(own.Type)) {
             // A reused value number was proved under its defining scope's range, which may not hold here.
@@ -274,6 +285,9 @@ public sealed partial class Values {
                 return In(p.A).Meet(new(p.Low, p.High, p.NotZero));
             case Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap } c when Word(c.A.Type):
                 return In(c.A) is var from && from.Within(Full(c.Result.Type)) ? from : null;
+            case Deposit d when Constant(d.Mask) is { } mask && mask.Sign >= 0:
+                // An extract has one bit for each bit of its mask, and a deposit has no bit outside its mask.
+                return new(0, d.Extracts ? (BigInteger.One << (int)BigInteger.PopCount(mask)) - 1 : mask, false);
             case Select s:
                 return IsKnown(s.A) && IsKnown(s.B) ? In(s.A).Join(In(s.B)) : null;
             case Binary b when Word(b.A.Type) && Word(b.B.Type) && (IsKnown(b.A) || IsKnown(b.B)): {
@@ -358,7 +372,7 @@ public sealed partial class Values {
     }
 
     /// <summary>Tests for an expression without side effects or mutable reads. Moving it must preserve its operand and range proofs.</summary>
-    public static bool IsExpression(Instr i) => i is Const or Binary or Unary or MultiplyWide or MatchLanes or BlendLanes or Checksum or Deposit or Carry or Compare or Select or Clamp or Conversion or Prove or Construct or Extract or Insert or Lookup or AddressOf or Offset or Indexed;
+    public static bool IsExpression(Instr i) => i is Const or Binary or Unary or MultiplyWide or MatchLanes or BlendLanes or GatherLanes or Checksum or Deposit or Carry or Compare or Select or Clamp or Conversion or Prove or Construct or Extract or Insert or Lookup or AddressOf or Offset or Indexed;
 
     /// <summary>Returns a key for supported expressions and pure calls with results, or <see langword="null"/> otherwise.</summary>
     Key? KeyOf(Instr i) {
@@ -380,6 +394,7 @@ public sealed partial class Values {
             }
             case MatchLanes m: return new("lanes.eq", m.Result.Type, Class(m.A), Class(m.B));
             case BlendLanes b: return new("lanes.blend", b.Result.Type, Class(b.Mask), Class(b.A), Class(b.B));
+            case GatherLanes g: return new("lanes.gather", g.Result.Type, Class(g.A), Detail: (int)g.How);
             case Checksum c: return new("crc32", c.Result.Type, Class(c.State), Class(c.Word));
             case Deposit d: return new(d.Extracts ? "bits.extract" : "bits.deposit", d.Result.Type, Class(d.Bits), Class(d.Mask));
             case Carry c: return new("carry", c.Result.Type, Class(c.A), Class(c.B), Class(c.In), c.Borrow ? 1 : 0);
@@ -512,6 +527,16 @@ public sealed partial class Values {
             // Two masks in a row are one.
             var both = first.By & by;
             return both == first.By ? (null, x) : (new Binary(b.Result, Arith.And, Mode.Proved, first.Of, Literal(type, both, block)), null);
+        }
+        if (b.Op == Arith.And && Word(type) && In(x) is { Low.Sign: >= 0 } held && ((BigInteger.One << (int)held.High.GetBitLength()) - 1 & ~by).IsZero) {
+            // The mask keeps every bit that the value can have.
+            return (null, x);
+        }
+        if (b.Op == Arith.Shr && shifts.TryGetValue(x.Name, out var before) && before.Of.Type == type) {
+            // Two shifts in a row are one.
+            var places = before.By + (int)by;
+            return places < type.Width ? (new Binary(b.Result, Arith.Shr, b.Mode, before.Of, Literal(type, places, block)), null)
+                : !type.IsSigned ? (null, Literal(type, 0, block)) : null;
         }
         if (b.Op == Arith.Rem && type is { IsInt: true, Width: <= 64 } && !by.IsZero && (type.IsSigned || !by.IsPowerOfTwo)) {
             // Share the quotient with a division of the same operands, as in decimal output.

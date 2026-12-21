@@ -54,8 +54,10 @@ public sealed record Bounds(BigInteger Low, BigInteger High) {
         : (k.IsFixed ? new Bounds(low, high).Contains(Full(k)) : new Bounds(low, high) == Full(k)) ? $"any `{k.Name}`" : $"`{Spell(k, low)}..={Spell(k, high)}`";
     public string Text(Kind k) => Written ?? $" in {Spell(k, Low)}..={Spell(k, High)}";
     public void Write(ByteWriter w, Kind k) {
+        Span<byte> bytes = stackalloc byte[k.Size];
         foreach (var end in new[] { Low, High }) {
-            for (var i = 0; i < k.Size; i++) w.U8((byte)((end >> (8 * i)) & 255));
+            Int.Write(k, end, bytes);
+            w.Bytes(bytes);
         }
     }
     public static Bounds Read(ref ByteReader r, Kind k) {
@@ -81,7 +83,77 @@ public sealed record ArrayType(LType Element, int Count) : LType {
 
 public sealed record StructType(Seq<Field> Fields, Seq<string> Retired) : LType {
     public StructType(params Field[] fields) : this(fields, Seq<string>.Empty) { }
-    public override string ToString() => "{" + string.Join(", ", Fields.Select(f => $"{f.Key}: {f.Type}")) + "}";
+    /// <summary>What holds between its members in every value.</summary>
+    public Seq<LayoutFact> Facts { get; init; } = Seq<LayoutFact>.Empty;
+    public override string ToString() => "{" + string.Join(", ", Fields.Select(f => $"{f.Key}: {f.Type}")) + "}" + (Facts.Count == 0 ? "" : $" where {string.Join(" and ", Facts.Select(Said))}");
+
+    /// <summary>The number at a byte of the struct: its field, its lane or -1, and its kind, or null where none begins.</summary>
+    public (int Field, int Lane, Kind Kind)? NumberAt(uint at) {
+        var offsets = Measure.Struct(this, LayoutRule.State).Offsets;
+        for (var i = 0; i < Fields.Count; i++) {
+            if (Fields[i].Type is ScalarType s && offsets[i] == at) return (i, -1, s.Kind);
+            if (Fields[i].Type is VecType v && at >= offsets[i] && (at - offsets[i]) % v.Element.Size == 0 && (at - offsets[i]) / v.Element.Size < v.Count) return (i, (int)(at - offsets[i]) / v.Element.Size, v.Element);
+        }
+        return null;
+    }
+
+    /// <summary>A fact as an author would write it: <c>low + 3 &lt;= high</c>.</summary>
+    public string Said(LayoutFact fact) {
+        string Side(int sign, Int128 plus) {
+            var names = fact.Terms.Where(t => Math.Sign(t.Times) == sign).Select(t => {
+                var (field, lane, _) = NumberAt(t.At)!.Value;
+                return $"{(Math.Abs(t.Times) == 1 ? "" : $"{Math.Abs(t.Times)} * ")}{Fields[field].Key}{(lane < 0 ? "" : $".{"xyzw"[lane]}")}";
+            }).ToList();
+            var kind = NumberAt(fact.Terms[0].At)!.Value.Kind;
+            if (plus > 0 || names.Count == 0) names.Add(kind.IsFixed ? $"{(decimal)plus / (decimal)(BigInteger)Fixed.Scale(kind)}" : $"{Int128.Max(plus, 0)}");
+            return string.Join(" + ", names);
+        }
+        return $"{Side(1, fact.Plus)} <= {Side(-1, -fact.Plus)}";
+    }
+}
+
+/// <summary>One number of a struct in a fact: the byte at which it begins, its kind, and how often it counts. A fixed-point number counts its steps.</summary>
+public sealed record LayoutTerm(uint At, Kind Kind, long Times) {
+    public bool Signed => Kind.IsFixed || Int.Signed(Kind);
+}
+
+/// <summary>What a struct says of its members: the terms and <paramref name="Plus"/> add up to at most 0.</summary>
+public sealed record LayoutFact(Seq<LayoutTerm> Terms, Int128 Plus) {
+    /// <summary>The most terms of a fact. With factors of 32 bits, any sum of them fits 128 bits.</summary>
+    public const int Most = 4;
+    /// <summary>The furthest that half the constant of a fact lies from zero.</summary>
+    public static readonly Int128 Furthest = Int128.One << 100;
+
+    public bool Holds(ReadOnlySpan<byte> value) {
+        BigInteger sum = Plus;
+        foreach (var t in Terms) sum += t.Times * Int.Read(t.Kind, value[(int)t.At..]);
+        return sum <= 0;
+    }
+
+    public static void Write(ByteWriter w, Seq<LayoutFact> facts) {
+        w.U16(facts.Count);
+        foreach (var f in facts) {
+            w.U64((ulong)(UInt128)f.Plus).U64((ulong)((UInt128)f.Plus >> 64)).U16(f.Terms.Count);
+            foreach (var t in f.Terms) w.U32(t.At).U8(t.Kind.Size).U8(t.Signed ? 1 : 0).U8((int)t.Kind).U8(0).U64((ulong)t.Times);
+        }
+    }
+
+    public static Seq<LayoutFact> Read(ref ByteReader r, string code) {
+        var facts = new LayoutFact[r.U16("fact count")];
+        for (var i = 0; i < facts.Length; i++) {
+            var (low, high) = (r.U64("fact"), r.U64("fact"));
+            var terms = new LayoutTerm[r.U16("fact term count")];
+            for (var k = 0; k < terms.Length; k++) {
+                var (at, size, signed, kind) = (r.U32("fact term"), r.U8("fact term size"), r.U8("fact term sign"), (Kind)r.U8("fact term kind"));
+                r.Zeros(1, "fact term's reserved byte", code);
+                Require.That(Enum.IsDefined(kind) && (kind.IsInt || kind.IsFixed) && kind.Size == size, code, $"A fact names a number of invalid kind {kind}. Build the plan again.");
+                terms[k] = new(at, kind, (long)r.U64("fact factor"));
+                Require.That(terms[k].Signed == (signed == 1), code, "A fact names a number with another sign than its kind has. Build the plan again.");
+            }
+            facts[i] = new(terms, (Int128)(((UInt128)high << 64) | low));
+        }
+        return facts;
+    }
 }
 
 public sealed record Field(string Key, string Name, LType Type, Seq<string> Was) {
@@ -110,7 +182,7 @@ public sealed record EnumType(Kind Whole, bool Set, Seq<EnumValue> Values, Seq<E
     public bool Holds => Values.Any(v => v.Of is not null || v.Bare.Count > 0);
     /// <summary>Gets whether this type encodes an optional value (<c>T?</c>) with <c>none</c> and <c>some</c> variants.</summary>
     public bool Optional { get; init; }
-    public override string ToString() => Optional ? $"{Values[1].Of}?" : Holds ? $"enum {{{string.Join(" ", Values.Select(v => v.Of is null ? v.Key : $"{v.Key}({v.Of})"))}}}" : $"{(Set ? "set" : "enum")} over {Whole.Name}";
+    public override string ToString() => Optional ? $"{Values[1].Of}?" : Holds ? $"enum {{{string.Join(" ", Values.Select(v => v.Of is null ? v.Key : $"{v.Key}({v.Of})"))}}}" : $"{(Set ? "flags" : "enum")} over {Whole.Name}";
 }
 
 /// <summary>Represents the members of a population. <see cref="Start"/> gives a member that a migration adds to the element its value: the block's default image has no members.</summary>
@@ -128,7 +200,7 @@ public static class Measure {
     public static int Round(int x, int a) => (x + a - 1) / a * a;
 
     public static (int Size, int Align) Of(LType t, LayoutRule rule) => t switch {
-        ScalarType s => (s.Kind.Size, s.Kind.Size),
+        ScalarType s => (s.Kind.Size, s.Kind.Align),
         VecType v => Vec(v, rule),
         ArrayType a => ArraySize(a, rule),
         EnumType e => Named(e, rule) is var (size, align, _) ? (size, align) : default,
@@ -195,6 +267,30 @@ public static class Measure {
 
     /// <summary>Returns where a pool keeps its number, behind the generations.</summary>
     public static int Number(PoolType p, LayoutRule rule) => Pool(p, rule).Generations + (4 * p.Capacity);
+
+    /// <summary>Returns the pools anywhere in a value of <paramref name="t"/> that lies at <paramref name="at"/>, each with the way to it: a key for each member and an index for each element (`spec/layout.md` §3).</summary>
+    public static IEnumerable<(PoolType Pool, int At, Seq<object> Way)> Pools(LType t, LayoutRule rule, int at = 0) {
+        switch (t) {
+            case PoolType p:
+                yield return (p, at, Seq<object>.Empty);
+                break;
+            case StructType st: {
+                var offsets = Struct(st, rule).Offsets;
+                for (var i = 0; i < offsets.Length; i++) {
+                    foreach (var x in Pools(st.Fields[i].Type, rule, at + offsets[i])) yield return x with { Way = x.Way.Prepend(st.Fields[i].Key).ToArray() };
+                }
+                break;
+            }
+            case ArrayType a: {
+                var (size, align) = Of(a.Element, rule);
+                var each = Pools(a.Element, rule).ToList();
+                for (var i = 0; i < (each.Count == 0 ? 0 : a.Count); i++) {
+                    foreach (var x in each) yield return (x.Pool, at + (i * Round(size, align)) + x.At, x.Way.Prepend((uint)i).ToArray());
+                }
+                break;
+            }
+        }
+    }
 
     /// <summary>Returns the pool layout metrics: occupancy word count, generation array offset, slot array offset, slot stride, and total size in bytes.</summary>
     public static (int Words, int Generations, int Slots, int Stride, int Size) Pool(PoolType p, LayoutRule rule) {
@@ -276,7 +372,7 @@ static partial class LayoutCheck {
                 Allowed(rule, s.Kind, t);
                 break;
             case VecType v:
-                Require.That(v.Count is >= 2 and <= 4, "LAY05", $"Invalid vector lane count {v.Count}; expected 2, 3, or 4. Rebuild the layout descriptor.");
+                Require.That(v.Count is >= 2 and <= 4 && !v.Element.IsWide, "LAY05", $"Invalid vector `{v}`: it has 2, 3 or 4 lanes, of at most 128 bits each. Rebuild the layout descriptor.");
                 Allowed(rule, v.Element, t);
                 break;
             case ArrayType a:
@@ -318,6 +414,11 @@ static partial class LayoutCheck {
                 foreach (var r in st.Retired) {
                     Use(r);
                 }
+                foreach (var fact in st.Facts) {
+                    Require.That(rule == LayoutRule.State && fact.Terms.Count is > 0 and <= LayoutFact.Most && Int128.Abs(fact.Plus >> 1) <= LayoutFact.Furthest && fact.Terms.Zip(fact.Terms.Skip(1)).All(p => p.First.At < p.Second.At)
+                        && fact.Terms.All(t => t.Times != 0 && Math.Abs(t.Times) <= int.MaxValue && st.NumberAt(t.At) is var (_, _, kind) && kind == t.Kind),
+                        "LAY05", "A fact of a struct does not name numbers of its members in order. Rebuild the layout descriptor.");
+                }
                 break;
         }
     }
@@ -333,7 +434,7 @@ static partial class LayoutCheck {
             Kind.I8 => ((Int128)sbyte.MinValue, (Int128)sbyte.MaxValue), Kind.I16 => (short.MinValue, short.MaxValue), Kind.I32 => (int.MinValue, int.MaxValue), Kind.I64 => (long.MinValue, long.MaxValue),
             Kind.U8 => (0, byte.MaxValue), Kind.U16 => (0, ushort.MaxValue), Kind.U32 => (0, uint.MaxValue), Kind.U64 => (0, ulong.MaxValue),
             // Only an integer word backs an enum: no number fits any other.
-            Kind.Bool or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Open or Kind.Ptr => (1, 0),
+            Kind.Bool or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.U256 or Kind.I256 or Kind.Unit64 or Kind.Open or Kind.Ptr => (1, 0),
         };
         var (keys, numbers) = (new HashSet<string>(StringComparer.Ordinal), new HashSet<Int128>());
         foreach (var v in e.Values.Concat(e.Retired)) {
@@ -398,7 +499,7 @@ static class LayoutCodec {
                 case VecType v: w.U8(16).Zeros(3).U32(index[v.Lane]).U32(v.Count); break;
                 case ArrayType a: w.U8(17).Zeros(3).U32(index[a.Element]).U32(a.Count); break;
                 case StructType st:
-                    w.U8(18).Zeros(3).U32(st.Fields.Count);
+                    w.U8(st.Facts.Count > 0 ? 27 : 18).Zeros(3).U32(st.Fields.Count);
                     var (_, _, offsets) = Measure.Struct(st, rule);
                     for (var i = 0; i < st.Fields.Count; i++) {
                         var f = st.Fields[i];
@@ -411,6 +512,7 @@ static class LayoutCodec {
                     foreach (var r in st.Retired) {
                         w.Str(r);
                     }
+                    if (st.Facts.Count > 0) LayoutFact.Write(w, st.Facts);
                     break;
                 case PoolType p:
                     w.U8(19).Zeros(3).U32(index[p.Element]).U32(p.Capacity);
@@ -525,11 +627,12 @@ static class LayoutCodec {
             var bounded = kind == 26 ? (Kind)r.U8("bounded kind") : default;
             r.Zeros(kind == 26 ? 2 : 3, "type record's reserved bytes", "LAY99");
             LType t = kind switch {
-                >= 1 and <= 14 or 22 or 23 or 25 => LType.Of((Kind)kind),
+                _ when Enum.IsDefined((Kind)kind) && (Kind)kind is not (Kind.Open or Kind.Ptr) => LType.Of((Kind)kind),
                 26 => new ScalarType(bounded, Bounds.Read(ref r, bounded)),
                 16 => Vector(Ref(r.U32("vector element"), "vector element"), (int)r.U32("vector width")),
                 17 => new ArrayType(Ref(r.U32("array element"), "array element"), (int)r.U32("array length")),
                 18 => ReadStruct(ref r, rule, Ref),
+                27 => ReadStruct(ref r, rule, Ref) with { Facts = LayoutFact.Read(ref r, "LAY05") is { Count: > 0 } facts ? facts : throw new Refusal("LAY99", "A struct is marked to say facts, and says none. Rewrite the layout descriptor with the descriptor writer.") },
                 19 => ReadPool(ref r, rule, Ref(r.U32("pool element"), "pool element")),
                 20 => new HandleType(r.Str("handle pool", "LAY11"), (int)r.U32("handle capacity")),
                 24 => ReadEnum(ref r, rule, Ref(r.U32("enum's whole type"), "enum's whole type"), Ref),
@@ -561,7 +664,8 @@ static class LayoutCodec {
             end = at + len;
         }
         r.End("LAY99");
-        var d = new LayoutDescriptor(rule, rootType, image);
+        // What only crosses between worlds has no defaults, and zeros need not be a value of it.
+        var d = new LayoutDescriptor(rule, rootType, image.AsSpan().ContainsAnyExcept((byte)0) ? image : null);
         var again = d.Encode();
         if (!again.AsSpan().SequenceEqual(bytes)) {
             var at = 0;

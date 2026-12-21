@@ -15,7 +15,7 @@ options     = ""   (v1)
 
 **Module text.** From `module` through the last item, separate tokens with
 one LF where a line begins and one space elsewhere. End with LF. Normalize
-CRLF inside tokens to LF. Omit comments and `example`, `every` and `usual`
+CRLF inside tokens to LF. Omit comments and `example`, `property` and `workload`
 blocks. If either side of a skipped block had a line break, keep one LF between
 the remaining tokens.
 
@@ -32,7 +32,7 @@ each range it points to zeroed. A missing assembly prevents identification.
    against old state. Use `migrated` with a zero digest for a completed
    migration or a build without a predecessor.
 3. Each distinct [checker query](../bootstrap/Compiler/Front/Doors.cs)
-   in first-use order, excluding `example`, `every` and `usual` blocks. `Module.name` hashes the interface
+   in first-use order, excluding `example`, `property` and `workload` blocks. `Module.name` hashes the interface
    restricted to that name, including a function’s floating-point overload.
    `Module.` selects the module alone, `Module.*` its entire interface and
    `Module.?` its presence (SHA-256 of ASCII `?` if present, zero otherwise).
@@ -91,9 +91,9 @@ relied name = SHA-256(tag("puck.relied.v1") ‖ compiler_id ‖ u32 n ‖ (str q
 ```
 
 Code calling a function whose sentence, or for an import whose body, the record lacks is refused (`PIR14`).
-Functions the compiler makes answer to the record of the function they come from. `every` sentences are sampled
+Functions the compiler makes answer to the record of the function they come from. `property` sentences are sampled
 and are no question: nothing takes a fact from them. [`build/relied`](../bootstrap/Laws/ReliedLaws.cs) weakens a
-sentence and keeps the callee's bytes, edits an `every` sentence and edits a body, and requires exactly the keys of
+sentence and keeps the callee's bytes, edits an `property` sentence and edits a body, and requires exactly the keys of
 the relying images to move.
 
 How one function's facts reach another's code, and what keys them:
@@ -107,7 +107,7 @@ How one function's facts reach another's code, and what keys them:
 | [`prove` facts](pir.md#33-proved-facts) in the caller's PIR | the function hash of that PIR, in the [machine key](../bootstrap/Compiler/Products/Build.cs) |
 | Number inputs | `given` |
 | Compiler and checker | `compiler_id`; [kept products](../bootstrap/Compiler/Products/Shelf.cs) also name the running compiler |
-| `every`, `example`, `usual`, comments | none: checked or priced apart, never in an image |
+| `property`, `example`, `workload`, comments | none: checked or priced apart, never in an image |
 | A [recording build](../bootstrap/Compiler/Products/CallRecords.cs)'s kept calls | none: that build keeps no products |
 
 ### Pieces of a function
@@ -123,7 +123,7 @@ linking and the image remain work on the whole module. No key holds a source pos
 | PIR after inlining | the module name and the function's own PIR. A kept piece is taken only if its decisions come out the same when replayed: each callee made has the same digest, and is called as often and stays emitted as before. The inliner then counts the calls it replaced as a fresh run would |
 | machine code for both targets | the platform's calling convention, the function's PIR after inlining, and of each name in it: an external's declaration, a table's element and values, a cell, or a function's inbound convention and effect. Kept code takes the statement marks of the new PIR |
 
-A body is a function, one version of a generic function, `begin`, `tick`, or an `example`, `every` or `usual` block. A
+A body is a function, one version of a generic function, `begin`, `tick`, or an `example`, `property` or `workload` block. A
 declaration reaches a body only by its name, so an edit of a function's body checks that function alone, and an edit of
 its signature also checks each body that names it. Three rules keep every message true:
 
@@ -281,7 +281,8 @@ bit for bit, whatever the number of cores.
   may only count, or gather whole numbers or `bool`s with `+`, `-`, `min`, `max`, `and`, `or` or `^`, or belong to the last step
   ([Apart](../bootstrap/Compiler/Lower/Apart.cs)). A `stack` buffer that every step uses anew has to stand inside the loop.
 - A loop with `return` or `break` runs so if nothing reads afterwards what the steps after that one may have written: they write into a
-  `stack` buffer, which is copied after the loop.
+  `stack` buffer, which is copied after the loop. Steps after that one have run too, so the loop may not count beside its own number: `at += 1` in a
+  `for step in 0..n` can be proved to stay in a buffer only because an earlier step left. Work `at` out from `step`.
 - **Long enough** means 40 µs or more on one core of the Steam Deck, at the usual price, for the most steps that the loop allows, and a limit of at most 2^20 steps
   ([Splitting](../bootstrap/Compiler/Products/Splitting.cs)). A range is about 5 µs of that, and at least a 64th of the steps. A loop that turns out to have no more than two ranges, or whose
   buffers overlap after all, runs as written.
@@ -290,8 +291,43 @@ bit for bit, whatever the number of cores.
 `puckc ask Module.function` says of each loop of a tick that may be long enough how many steps a core takes at a time, or the line that keeps
 the loop on one core and why. `puckc run --ticks n --cores k` runs `n` ticks on at most `k` cores and says how long they took.
 
-## 5. Present fields
+### A tick that fails
 
+A tick fails if a [fault](abi.md#9-a-fault-in-the-code-of-a-world) ends the code of the world, or if its sealed input or its `prev` copies do not fit
+the plan. The world then stops after its last completed tick. The other worlds of the node complete the tick and go on.
+[Their ports](input.md#5-ports) that read the stopped world hold nothing from the next instant on, and their questions to it wait.
+
+- **The state** after each tick is kept beside the arena, with the digest of each page. The [state hash](layout.md#9-the-state-hash) computes these digests anyway, and
+  only pages whose digest has changed are copied. With the protected call this costs 0.05 µs a tick for a world of 4 KiB, 0.2 µs for one of 256 KiB
+  that writes four pages, and 2.9 µs if it writes all 64 (Ryzen 7 7800X3D). After a fault, the pages of the arena that differ from their digest are copied back.
+- **Nobody reads the state in between.** All worlds of an instant seal their input before any of them ticks, saves copy the arenas between two
+  instants, and a frame reads only what a completed tick published. Chain, state hash and tick number change after the code of the tick has run.
+- **Other worlds.** A fault can follow from a proof that does not hold. The code may then have written to the state of another world. After each
+  fault the node therefore checks and restores the arena of every world. It logs `NOD31` for each one that had changed. A write to memory
+  outside of the arenas, or one without a fault, is not noticed.
+
+**Going on.** Every edit that the node takes lets the stopped worlds try the failed tick again, because the cause may lie in another world. A world
+whose plan changed tries at the next instant, migrated from its last completed tick. A world with the same plan tries once all worlds with a new plan
+have completed a tick on it. The other worlds find it again after its first completed tick. Without an edit a world tries again when the node starts anew.
+
+**The first tick on a new plan.** If it fails, the world goes back to the plan and the state that it had before the switch, and stops there. The new
+plan is refused. The next edit migrates from that state, so the `begin` of a module that the refused plan added has not been lost.
+
+**`migrate`** runs in a protected call too. A fault in it refuses the edit for all of its worlds, and every world goes on with its old plan.
+
+**What the node does meanwhile** is decided in one place, `ends_by_itself` in the [scheduler](../src/node/scheduler.puck):
+
+| Who runs the worlds | After a world has stopped |
+|---|---|
+| an author, with `puckc run` | the node waits for the next edit, even if no world ticks |
+| a player, if the world in the window has stopped | the node saves every world and ends with a [message](release.md#what-the-player-is-told-and-the-log) (`NOD32`) |
+| a server, or a player if another world has stopped | the other worlds go on |
+| a run of a fixed number of ticks | it goes on while any world ticks |
+
+At the instant of a stop the node [saves](release.md#installed-worlds-and-replays) every world. The worker thread then stores the sealed input of the
+failed tick with the saves, and logs its name with the cause.
+
+## 5. Present fields
 Each field that a pass shows copies `length` bytes from arena offset `from` to present offset `to`. Both ranges must fit (`PLN08`).
 
 ## 6. Migration programs
@@ -304,7 +340,7 @@ Each op begins with a `u8` opcode and three zero bytes.
 | Op | Payload | Effect |
 |---|---|---|
 | 1 `copy` | `u32 from, u32 to, u32 length` | copies old bytes into the new arena |
-| 2 `sext` / 3 `zext` | `u32 from, u32 to, u32 count, u8 from_size, u8 to_size, u16 0` | sign- or zero-extends `count` integers from `1, 2, 4, 8` bytes to a wider `2, 4, 8, 16` |
+| 2 `sext` / 3 `zext` | `u32 from, u32 to, u32 count, u8 from_size, u8 to_size, u16 0` | sign- or zero-extends `count` integers from `1, 2, 4, 8, 16` bytes to a wider `2, 4, 8, 16, 32` |
 | 4 `shrink` | `u32 old_pool, u32 old_capacity, u32 new_capacity, str path` | refuses at the switch tick if any slot `≥ new_capacity` is live |
 | 5 `nullh` | `u32 new_block` | zeroes each handle in the new block whose index its pool has no more, wherever the layout holds one: in structs, arrays, live members and the payload that an enum has |
 | 7 `call` | `u32 new_block, u32 old_offset, u32 old_size` | calls `migrate(old, new, env)`; return 1 refuses the switch (`PLN20`) |
@@ -314,10 +350,11 @@ Each op begins with a `u8` opcode and three zero bytes.
 | 11 `repeat` | `u32 count, u32 from_stride, u32 to_stride, u32 ops, u32 living` | runs the next `ops` ops `count` times, each a stride further in both arenas. Unless `living` is `0xFFFFFFFF`, it is where the old arena has the occupancy of a pool, and only live slots take part. None of them is a `repeat`, and no `unless` skips past its end |
 | 12 `hold` | `u32 to, u32 count, u8 size, u8 flags (1 signed, 2 integer), u8 kind, u8 0, bytes[size] low, bytes[size] high, str path, str range` | clamps `count` new values to `low..=high` |
 | 13 `gone` | `u32 from, u32 count, u32 kept, str path, u32 length, bytes` | counts discarded elements differing from their initial `bytes`, without writing. `kept` is 0 for a script that stops |
+| 14 `mend` | `u32 to, str path, str says, u32 length, bytes start, u32 length, bytes facts` | if a struct at `to` breaks one of its `facts` ([as in its layout](layout.md)), gives every member that any of them names the value it has in `start` |
 
-Opcode 6 is unused. Only `puckc run` emits `hold` and `gone`. After a switch, log each path
-with clamped values or discarded nondefault elements. `puck-channel release`
-refuses both operations.
+Opcode 6 is unused. Only `puckc run` emits `hold`, `gone` and `mend`. After a switch, log each path
+with clamped values, discarded nondefault elements or structs that started over. `puck-channel release`
+refuses these operations.
 
 A world that is composed again without a change keeps its plan, although a new one would name
 the memory beside its predecessor. Nothing then switches on a resume or after an edit of comments.

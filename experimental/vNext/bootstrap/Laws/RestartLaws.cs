@@ -28,14 +28,12 @@ static class RestartLaws {
             for (var k = 0; k < states; k++) {
                 var (now, begun) = (new byte[layout.Size + Beside], (byte[])layout.Defaults.Clone());
                 rng.NextBytes(now);
-                foreach (var f in layout.Root.Fields) {
-                    if (layout.Locate(f.Key) is (var at, PoolType pool)) {
-                        Peopled(rng, now.AsSpan(at), pool);
-                        // From the first generation up to the number, that included.
-                        var (from, until) = (at + Measure.Pool(pool, layout.Rule).Generations, at + Measure.Number(pool, layout.Rule) + sizeof(uint));
-                        now.AsSpan(from, until - from).CopyTo(begun.AsSpan(from));
-                        kept++;
-                    }
+                foreach (var (pool, at, _) in Measure.Pools(layout.Root, layout.Rule)) {
+                    Peopled(rng, now.AsSpan(at), pool);
+                    // From the first generation up to the number, that included.
+                    var (from, until) = (at + Measure.Pool(pool, layout.Rule).Generations, at + Measure.Number(pool, layout.Rule) + sizeof(uint));
+                    now.AsSpan(from, until - from).CopyTo(begun.AsSpan(from));
+                    kept++;
                 }
                 var (told, ran) = ((byte[])now.Clone(), (byte[])now.Clone());
                 new Interpreter(linked, told).Call("restart", [[0]]);
@@ -76,14 +74,14 @@ static class RestartLaws {
         at[(slots + (pool.Capacity * stride))..size].Clear();
     }
 
-    /// <summary>A module whose fields are drawn: numbers, vectors, arrays with one start value or with a list of them, structs with arrays, populations and scripts.</summary>
+    /// <summary>A module whose fields are drawn: numbers, vectors, arrays with one start value or with a list of them, structs with arrays, populations, structs with these, and scripts.</summary>
     static string Drawn(Random rng) {
         T One<T>(params T[] of) => of[rng.Next(of.Length)];
         var (tables, fields, scripts) = (new StringBuilder(), new List<string>(), new StringBuilder());
         for (var k = 0; k < rng.Next(1, 10); k++) {
             var count = rng.Next(1, 90);
             switch (rng.Next(9)) {
-                case 0: fields.Add($"f{k}: {One("u8", "u16", "u32", "u64", "u128", "i32")} = {rng.Next(256)}"); break;
+                case 0: fields.Add($"f{k}: {One("u8", "u16", "u32", "u64", "u128", "u256", "i256", "i32")} = {rng.Next(256)}"); break;
                 case 1: fields.Add($"f{k}: {One("bool = true", "bool = false", "fixed64 = -1.5", "fixed64x3 = (1, 0, -2)", "u32x2 = (0, 7)", "u8? = 3", "u16? = none", "Kind = .mid", "u32 in 3..=9 = 4")}"); break;
                 case 2: fields.Add($"f{k}: [{One("u8", "u16", "u64")}; {count}]{One("", $" = {rng.Next(256)}")}"); break;
                 case 3:
@@ -92,7 +90,7 @@ static class RestartLaws {
                     fields.Add($"f{k}: [{type}; {count}] = t{k}");
                     break;
                 case 4: fields.Add($"f{k}: [Side; {rng.Next(1, 20)}]"); break;
-                case 5: fields.Add($"f{k}: Side"); break;
+                case 5: fields.Add($"f{k}: {One("Side", "Camp", $"[Camp; {rng.Next(1, 9)}]")}"); break;
                 case 6:
                     scripts.AppendLine($"script s{k}(n: u64 in 0..99) {{ wait 2 ticks f = u8(n) }}");
                     break;
@@ -105,6 +103,7 @@ static class RestartLaws {
             struct Unit { hp: u8 = 9 at: u32x2 = (1, 2) }
             struct Inner { a: u8 = 1 b: u64 = 0 }
             struct Side { gold: u16 = 40 row: [u8; 5] = 7 inner: [Inner; 3] kind: Kind = .high name: u32 }
+            struct Camp { gold: u8 = {{rng.Next(2)}} army: [Unit; ..={{rng.Next(1, 70)}}] row: [u16; 3] = 2 ids: [u8; ..=9] first: Camp.ids.Id }
             {{tables}}
             state { f: u8 = 5 {{string.Join(' ', fields)}} }
             {{scripts}}

@@ -82,10 +82,10 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public bool Seldom { get; init; }
     /// <summary>Loop iteration limit, <c>ulong.MaxValue</c> for unbounded loops and zero for other labels.</summary>
     public ulong Turns { get; init; }
-    /// <summary>For a loop label: the average iteration count from a `usual` block. For a jump: the share of runs that take it, and for a comparison: that it holds in. Only timing estimation reads them.</summary>
+    /// <summary>For a loop label: the average iteration count from a `workload` block. For a jump: the share of runs that take it, and for a comparison: that it holds in. Only timing estimation reads them.</summary>
     public double? Usual { get; init; }
     public double? Taken { get; init; }
-    /// <summary>For a division: the bits of its quotient on average, from the cases of a `usual` block (<see cref="Pir.Binary.Bits"/>). Only the estimate reads it.</summary>
+    /// <summary>For a division: the bits of its quotient on average, from the cases of a `workload` block (<see cref="Pir.Binary.Bits"/>). Only the estimate reads it.</summary>
     public int? Bits { get; init; }
     /// <summary>Statement start in UTF-16 code units, or zero if unknown.</summary>
     public int At { get; set; }
@@ -168,7 +168,7 @@ public sealed class MachineFunction(string name) {
 
     public int NewPacked(Kind k) {
         IsFloat.Add(true);
-        Slots.Add(k is Kind.U64 or Kind.U8 ? 4 : 2);
+        Slots.Add(Selector.Full(k) ? 4 : 2);
         return IsFloat.Count - 1;
     }
 
@@ -352,7 +352,7 @@ public sealed partial class Selector {
     /// <summary>Allocates virtual registers for <paramref name="v"/> (one per lane, two per 128-bit lane, or one for packed vectors).</summary>
     Operand[] Define(Value v) {
         if (Packed(v.Type)) {
-            return values[v.Name] = [Operand.Reg(made.NewPacked(v.Type.Kind))];
+            return values[v.Name] = [Operand.Reg(made.NewPacked(Held(v.Type)))];
         }
         var regs = Enumerable.Range(0, v.Type.Lanes * Parts(v.Type.Kind)).Select(_ => Operand.Reg(made.New(Part(v.Type.Kind)))).ToArray();
         values[v.Name] = regs;
@@ -418,7 +418,7 @@ public sealed partial class Selector {
     /// consuming deferred comparisons directly from flags.
     /// </summary>
     /// <param name="guessed">Whether program data decides this branch condition (<see cref="Operation.Guessed"/>); only the last jump of a compound condition is marked.</param>
-    /// <param name="holds">The share of runs in which <paramref name="condition"/> holds, when supplied by a `usual` block.</param>
+    /// <param name="holds">The share of runs in which <paramref name="condition"/> holds, when supplied by a `workload` block.</param>
     void Branch(Value condition, bool when, int label, bool guessed = false, double? holds = null) {
         // A jump is taken where the condition equals `when`. Compound `and`/`or` conditions that expand to multiple jumps omit a share.
         var taken = holds is { } h ? when ? h : 1 - h : (double?)null;

@@ -216,15 +216,18 @@ public static class X64Declared {
             (1, >= 0x90 and < 0xA0) or (1, >= 0xC8 and < 0xD0) => R(rm),
             (1, 0x77) => new(0, 0, false, true, false),
             (1, 0x10 or 0x28 or 0x6F or 0x6E or 0x2A or 0x51 or 0x57 or 0x58 or 0x59 or 0x5C or 0x5D or 0x5E or 0x5F) => V(G(i.Reg)),
-            (1, 0xDB or 0xEB or 0xEF or 0xD4 or 0xFA or 0xFE or 0x76 or 0xF4 or 0x62 or 0x6C or 0xC6 or 0x70) => V(G(i.Reg)),
+            (1, 0xDB or 0xEB or 0xEF or 0xD4 or 0xFA or 0xFB or 0xFE or 0x76 or 0xF4 or 0x62 or 0x6C or 0xC6 or 0x70) => V(G(i.Reg)),
             (1, 0x74 or 0xD8 or 0xDA or 0xDC or 0xDE or 0xF8 or 0xFC) => V(G(i.Reg)),  // On bytes: equal, held difference, least, held sum, greatest, difference, sum.
+            (1, 0x75 or 0xD5 or 0xD9 or 0xDD or 0xF9 or 0xFD) => V(G(i.Reg)),  // On 16 bits: equal, product, held difference, held sum, difference, sum.
+            (1, 0xD7) => R(G(i.Reg)),  // `vpmovmskb` puts the top bit of each byte into a general register.
+            (1, 0xF6) => V(G(i.Reg)),  // `vpsadbw` adds the differences of each eight bytes.
             (1, 0x11 or 0x29 or 0x7F) => V(vrm),
             (1, 0x7E) when i.Prefix == 0xF3 => V(G(i.Reg)),
             (1, 0x7E) => R(rm),
             (1, 0x2C or 0x2D) => R(G(i.Reg)),
             (1, 0x2E) => R(0),
             // The shifts by an immediate write vvvv under VEX, r/m otherwise.
-            (1, 0x72 or 0x73) => V(vex ? G(i.First) : vrm),
+            (1, 0x71 or 0x72 or 0x73) => V(vex ? G(i.First) : vrm),
             (2, 0xF0 or 0xF1) when i.Prefix == 0xF2 => R(G(i.Reg)),
             (2, 0xF0) => R(G(i.Reg)),
             (2, 0xF1) => R(rm),
@@ -232,8 +235,8 @@ public static class X64Declared {
             (2, 0xF2 or 0xF7) => R(G(i.Reg)),
             (2, 0xF5) => R(G(i.Reg)),  // bzhi, and pdep and pext (prefix F2, F3), write only their destination.
             (2, 0x17) => R(0),
-            (2, 0x00 or 0x40 or 0x59 or 0x78 or 0xCB or 0xCC or 0xCD) or (2, >= 0x38 and < 0x40) => V(G(i.Reg)),
-            (3, 0x00 or 0x0F or 0x22 or 0x25 or 0x38 or 0x44 or 0x4C) => V(G(i.Reg)),
+            (2, 0x00 or 0x40 or 0x41 or 0x58 or 0x59 or 0x78 or 0x79 or 0xCB or 0xCC or 0xCD) or (2, >= 0x38 and < 0x40) => V(G(i.Reg)),
+            (3, 0x00 or 0x02 or 0x0E or 0x0F or 0x22 or 0x25 or 0x38 or 0x44 or 0x4C) => V(G(i.Reg)),
             (3, 0x16) => R(rm),
             (3, 0x39) => V(vrm),
             (3, 0xF0) => R(G(i.Reg)),

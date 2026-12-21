@@ -190,7 +190,7 @@ public sealed class Formatter {
                 return opened > before || parts[last].Node!.Value.Nodes[^1].Kind != SyntaxKind.Handed ? each : new Either(Join(head, last > 1 ? Space : End, Of(parts[last]), Of(parts[^1])), each);
             }
             case SyntaxKind.Arguments or SyntaxKind.Parameters: return Several(parts, true, false);
-            // Keep trailing comma on a singleton list so it is not parsed as a view type in `claim`.
+            // Keep trailing comma on a singleton list so it is not parsed as a view type in `view_from_pointer`.
             case SyntaxKind.List when parts.Count == 4 && Kind(parts[2].First) == TokenKind.Comma:
                 return new Group(Join(Of(parts[0]), new Inner(2, Join(End, Of(parts[1]), Of(parts[2]))), End, Of(parts[3])), Commented(parts[0].First, parts[3].First));
             // Rows, as text or as lists, stand one below the other, and stay so where the author wrote them so: a drawn map is read by eye.

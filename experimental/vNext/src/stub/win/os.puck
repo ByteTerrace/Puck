@@ -5,6 +5,7 @@ raw module Os
 import Bytes
 import Faults
 import Gates
+import Texts
 
 cell network
 
@@ -53,6 +54,12 @@ foreign win64 "kernel32.dll" {
   fn GetProcAddress(library: ptr, name: ptr) -> ptr
   fn CreateThread(security: ptr, stack: u64, start: ptr, parameter: ptr, flags: u32, id: ptr) -> ptr
   fn GetCurrentThreadId() -> u32
+  fn OpenThread(access: u32, inherit: i32, thread: u32) -> ptr
+  fn SuspendThread(thread: ptr) -> u32
+  fn ResumeThread(thread: ptr) -> u32
+  fn GetThreadContext(thread: ptr, context: ptr) -> i32
+  fn SetThreadContext(thread: ptr, context: ptr) -> i32
+  fn VirtualQuery(address: ptr, information: ptr, size: u64) -> u64
   fn GetSystemTimeAsFileTime(time: ptr)
   fn SetProcessInformation(process: ptr, class: i32, information: ptr, size: u32)
   fn CreateProcessW(
@@ -306,14 +313,14 @@ foreign puck { fn owned_file(name: ptr) -> bool }
 /// Deletes non-directory entries in `path` (up to 700 bytes) for which callback `owned` returns `true`.
 export fn remove_files(path: ptr, owned: ptr) {
   let name = stack(1024)
-  let n = min(Bytes.append(to = name, at = 0, text = path), 700)
-  let _ = Bytes.append(to = name, at = n, text = "/*")
+  let n = min(Bytes.append_c_string(to = name, at = 0, text = path), 700)
+  let _ = Bytes.append_c_string(to = name, at = n, text = "/*")
   let found = stack(592)      // WIN32_FIND_DATAW: dwFileAttributes at 0, cFileName at 44.
   let pattern = stack(2048)
   if path_units(text = name, to = pattern) == 0 { return }
   let search = FindFirstFileW(pattern = pattern, found = found)
   if u64(search) == 18446744073709551615 { return }
-  for i in 0..4294967295 bound 4294967295 {
+  for i in 0..4294967295 {
     if load(u32, found) & 0x10 == 0
         and narrow(text = found + 44, to = name + n + 1, room = 256) != 0
         and owned_file(at = owned, name = name + n + 1) {
@@ -426,7 +433,7 @@ export fn connect_tcp(ipv4: u32, port: u32, patience: &Patience) -> u64 {
 fn ready(s: u64, events: u16, patience: &Patience) -> bool {
   let one = stack(16)
   store(u64, one, s)
-  for slice in 0..4294967295 bound 4294967295 {
+  for slice in 0..4294967295 {
     if Quit(address(quitting)).asked != 0 or patience.left == 0 { return false }
     store(u16, one + 8, events)
     store(u16, one + 10, 0)
@@ -584,6 +591,45 @@ export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   return true
 }
 
+cell stopping                             // u32: a thread stops another, which so cannot stop it meanwhile
+
+// Returns the start of the memory that was reserved together with `at`, or null.
+fn reserved_with(at: ptr) -> ptr {
+  let information = stack(48)                                      // MEMORY_BASIC_INFORMATION: AllocationBase at +8
+  if VirtualQuery(address = at, information = information, size = 48) == 0 { return null }
+  return load(ptr, information + 8)
+}
+
+/// Ends the call of `Faults` at `call` if it is behind the step that ended its loop and its thread is in mapped code.
+/// Otherwise the thread goes on, and the caller may ask again. Elsewhere, as in an OS handler, the thread may hold a
+/// lock.
+export fn stop(call: ptr) {
+  let c = &Faults.Call(call)
+  let thread = atomic_add(u64, address(c.thread), 0)
+  let code = reserved_with(at = c.target)
+  if thread == 0 or code == null or atomic_exchange(u32, address(stopping), 1) != 0 { return }
+  // THREAD_SUSPEND_RESUME, THREAD_GET_CONTEXT and THREAD_SET_CONTEXT.
+  let handle = OpenThread(access = 0x1A, inherit = 0, thread = wrap(u32(thread)))
+  if handle != null {
+    if SuspendThread(thread = handle) != 0xFFFFFFFF {
+      let registers = stack(1232)                                  // CONTEXT: ContextFlags at +48, Rsp +152, Rip +248
+      store(u32, registers + 48, 0x100001)                         // CONTEXT_CONTROL
+      if GetThreadContext(thread = handle, context = registers) != 0
+          and reserved_with(at = load(ptr, registers + instruction_pointer_at)) == code {
+        let ended = Faults.ended(thread = thread, at = load(ptr, registers + stack_pointer_at))
+        if ended != null {
+          store(ptr, registers + stack_pointer_at, Faults.Call(ended).stack)
+          store(ptr, registers + instruction_pointer_at, Faults.Call(ended).resume)
+          let _ = SetThreadContext(thread = handle, context = registers)
+        }
+      }
+      let _ = ResumeThread(thread = handle)
+    }
+    CloseHandle(handle = handle)
+  }
+  atomic_exchange(u32, address(stopping), 0)
+}
+
 /// Requests ~1 ms OS timer resolution and disables timer throttling for hidden windows.
 export fn steady_waits() {
   // Default Windows timer resolution is 64 Hz; disable PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION.
@@ -623,7 +669,7 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
   while length(rest) > 0 and at < 32766 bound 32768 {
     store(u8, line + at, ' ')
     at = quote(line = line, from = at + 1, text = address(rest))
-    rest = rest[min(Bytes.length(text = address(rest), limit = 4096), 4096) + 1..] else { break }
+    rest = rest[min(Bytes.c_string_length(text = address(rest), limit = 4096), 4096) + 1..] else { break }
   }
   if at >= 32766 {
     release(at = line)
@@ -671,7 +717,7 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
 
 // Double backslashes before a quote (including the closing one), then escape each literal quote.
 fn quote(line: ptr, from: u64, text: ptr) -> u64 {
-  let n = min(Bytes.length(text = text, limit = 4096), 4096)
+  let n = min(Bytes.c_string_length(text = text, limit = 4096), 4096)
   if n == 4096 or from > 32765 or from + 2 * n + 2 >= 32766 { return 32766 }
   store(u8, line + from, '"')
   var at = from + 1
@@ -709,7 +755,7 @@ export fn own_path(to: &[u8; 1024]) -> [u8]? {
 foreign win64 { fn win_verify_trust(window: ptr, action: ptr, data: ptr) -> u32 }
 
 // WINTRUST_ACTION_GENERIC_VERIFY_V2 policy GUID for embedded Authenticode signatures.
-const generic_verify: [u8; 16] = [107, 197, 170, 0, 68, 205, 208, 17, 140, 194, 0, 192, 79, 194, 149, 238]
+const generic_verify: [u8] = [107, 197, 170, 0, 68, 205, 208, 17, 140, 194, 0, 192, 79, 194, 149, 238]
 
 // Checks Authenticode signature offline (no UI, no revocation checks). Returns 0 if trusted, 0x800B0100 if unsigned.
 fn signature_of(path: ptr) -> u32 {
@@ -784,32 +830,74 @@ export fn quit_cell() -> ptr { return address(quitting) }
 
 // Sets asked once and wakes waiters on the node bell.
 fn raise_quit() {
-  if exchange(u32, address(Quit(address(quitting)).asked), 1) != 0 { return }
+  if atomic_exchange(u32, address(Quit(address(quitting)).asked), 1) != 0 { return }
   let bell = Quit(address(quitting)).bell
   if bell != null {
-    add(u32, bell, 1)
+    atomic_add(u32, bell, 1)
     WakeByAddressAll(at = bell)
   }
 }
 
+// Offsets in EXCEPTION_POINTERS, EXCEPTION_RECORD and CONTEXT (winnt.h). ExceptionInformation[1] is the address that a
+// failed access used.
+const record_at: u64 = 0
+const registers_at: u64 = 8
+const exception_address_at: u64 = 16
+const accessed_address_at: u64 = 40
+const stack_pointer_at: u64 = 152
+const instruction_pointer_at: u64 = 248
+// A `fault` of a Puck program is `ud1 eax, [rip + text]`: these three bytes, then the distance from its end to the text.
+const fault_opcode: u16 = 0xB90F
+const fault_operand: u8 = 5
+const fault_distance_at: u64 = 3
+const fault_length: u64 = 7
+// Exception codes (winnt.h).
+const access_violation: u32 = 0xC0000005
+const in_page_error: u32 = 0xC0000006
+const illegal_instruction: u32 = 0xC000001D
+const integer_divide_by_zero: u32 = 0xC0000094
+const integer_overflow: u32 = 0xC0000095
+const privileged_instruction: u32 = 0xC0000096
+
 foreign win64 {
-  // Hears loop-bound traps (ud1 eax, [rip + text]; bytes 0F B9 05) on EXCEPTION_ILLEGAL_INSTRUCTION (0xC000001D). If the
-  // code runs in a call of `Faults`, the thread goes on after that call: Rsp is at CONTEXT+152 and Rip at +248. Otherwise
-  // the process ends once the fault is reported.
-  fn fault_raised(given: ptr) -> i32 {
-    let record = load(ptr, given)
-    if load(u32, record) != 0xC000001D { return 0 }
-    let at = load(ptr, record + 16)
-    if load(u16, at) != 0xB90F or load(u8, at + 2) != 5 { return 0 }
-    let text = at + 7 + load(i32, at + 3)
-    let call = Faults.raised(thread = thread_id(), text = text)
+  // Hears the exceptions of the processor (winnt.h). A `fault` of a Puck program is `ud1 eax, [rip + text]`, bytes
+  // 0F B9 05, which raises an illegal instruction. In a protected call (`Faults`) the thread continues behind that call.
+  // Otherwise Windows ends the process.
+  fn exception_raised(given: ptr) -> i32 {
+    let record = load(ptr, given + record_at)
+    let code = load(u32, record)
+    let instruction = load(ptr, record + exception_address_at)
+    var cause = Faults.Cause.none
+    var text = null
+    var accessed = null
+    if code == illegal_instruction {
+      let program = load(u16, instruction) == fault_opcode and load(u8, instruction + 2) == fault_operand
+      cause = if program then .program else .instruction
+      if program { text = instruction + fault_length + load(i32, instruction + fault_distance_at) }
+    } else if code == access_violation or code == in_page_error {
+      cause = .memory
+      accessed = load(ptr, record + accessed_address_at)
+    } else if code == integer_divide_by_zero or code == integer_overflow {
+      cause = .division
+    } else if code == privileged_instruction {
+      cause = .instruction
+    } else {
+      return 0
+    }
+    let call = Faults.raised(
+      thread = thread_id(),
+      cause = cause,
+      text = text,
+      instruction = instruction,
+      address = accessed,
+    )
     if call != null {
-      let registers = load(ptr, given + 8)
-      store(ptr, registers + 152, Faults.Call(call).stack)
-      store(ptr, registers + 248, Faults.Call(call).resume)
+      let registers = load(ptr, given + registers_at)
+      store(ptr, registers + stack_pointer_at, Faults.Call(call).stack)
+      store(ptr, registers + instruction_pointer_at, Faults.Call(call).resume)
       return -1
     }
-    report_fault(text = text)
+    if cause == .program { report_fault(cause = cause, text = text, accessed = null) }
     return 0
   }
   // Wait up to 10 s for quit_ended() because Windows terminates the process when close/logoff handlers return.
@@ -860,7 +948,7 @@ fn quit_and_wait() {
   if load(u32, ended) == 0 { let _ = WaitOnAddress(at = ended, compare = compare, size = 4, milliseconds = 10000) }
 }
 
-const session_class: [u16; 10] = ['P', 'u', 'c', 'k', ' ', 'q', 'u', 'i', 't', '\0']
+const session_class: [u16] = ['P', 'u', 'c', 'k', ' ', 'q', 'u', 'i', 't', '\0']
 struct WindowClass {
   style: u32 procedure: ptr extra: [i32; 2] instance: ptr icon: ptr cursor: ptr background: ptr menu: ptr name: ptr
 }
@@ -898,23 +986,27 @@ fn watch_session(given: ptr) -> u32 {
   return 0
 }
 
-fn report_fault(text: ptr) {
-  say_fault(text = "fault: a loop has more to do than its bound allows: ")
-  say_fault(text = text)
-  say_fault(text = "\n")
-}
-
-/// Reports a fault that a call of `Faults` ended with, and ends the process as that fault would have.
-export fn fault(text: ptr) {
-  report_fault(text = text)
-  RaiseException(code = 0xC000001D, flags = 1, count = 0, values = null)
-}
-
-fn say_fault(text: ptr) {
-  let all = claim([u8], text, min(Bytes.length(text = text, limit = 300), 300))
+// Writes "fault: " and what happened to standard error.
+fn report_fault(cause: Faults.Cause, text: ptr, accessed: ptr) {
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 512])
+  Texts.write(w = &line, text = "fault: ")
+  Faults.describe(w = &line, cause = cause, text = text, address = accessed)
+  Texts.write(w = &line, text = "\n")
+  let all = Texts.written(w = &line) else { return }
   let _ = write_all(handle = GetStdHandle(which = 4294967284), bytes = all)
 }
 
+/// Reports the fault that ended the protected call `call` (`Faults.Call`), and ends the process.
+export fn end_by_fault(call: ptr) {
+  let ended = &Faults.Call(call)
+  report_fault(cause = ended.cause, text = ended.text, accessed = ended.address)
+  var code = illegal_instruction
+  if ended.cause == .memory { code = access_violation }
+  if ended.cause == .division { code = integer_divide_by_zero }
+  // The flag says that the program cannot continue (EXCEPTION_NONCONTINUABLE).
+  RaiseException(code = code, flags = 1, count = 0, values = null)
+}
 // Waits on Local\puck-quit-<pid> event to trigger graceful shutdown.
 fn watch_quit(event: ptr) -> u32 {
   if WaitForSingleObject(handle = event, milliseconds = 0xFFFFFFFF) == 0 { raise_quit() }
@@ -922,16 +1014,17 @@ fn watch_quit(event: ptr) -> u32 {
 }
 
 /// Installs the handler that hears faults (once per process).
-export fn hear_faults() { AddVectoredExceptionHandler(first = 1, handler = address(fault_raised)) }
+export fn hear_faults() { AddVectoredExceptionHandler(first = 1, handler = address(exception_raised)) }
 
-/// Installs console control, loop-bound VEH, named quit event, and hidden session-window listeners (once per process).
+/// Installs console control, exception handler, named quit event, and hidden session-window listeners (once per
+/// process).
 export fn listen_quit() {
-  if exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return }
+  if atomic_exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return }
   SetConsoleCtrlHandler(handler = address(console_quit), add = 1)
   hear_faults()
   let name = stack(64)
-  let at = Bytes.append(to = name, at = 0, text = "Local\\puck-quit-")
-  let _ = Bytes.decimal(to = name + min(at, 32), value = GetCurrentProcessId())
+  let at = Bytes.append_c_string(to = name, at = 0, text = "Local\\puck-quit-")
+  let _ = Bytes.write_decimal(to = name + min(at, 32), value = GetCurrentProcessId())
   let event = CreateEventW(
     security = null,
     manual = 1,
@@ -945,7 +1038,7 @@ export fn listen_quit() {
 /// Marks the node exited and wakes waiting console or session shutdown handlers.
 export fn quit_ended() {
   let ended = address(Quit(address(quitting)).ended)
-  exchange(u32, ended, 1)
+  atomic_exchange(u32, ended, 1)
   WakeByAddressAll(at = ended)
 }
 

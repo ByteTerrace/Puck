@@ -12,7 +12,7 @@ raw module Vk
 export const API_VERSION_1_3: u32 = 4206592
 export const QUEUE_FAMILY_IGNORED: u32 = 0xFFFFFFFF
 
-export set AccessFlags2: u64 {
+export flags AccessFlags2: u64 {
   none = 0 color_attachment_write = 0x100 depth_stencil_attachment_read = 0x200 depth_stencil_attachment_write = 0x400
   shader_storage_read = 0x200000000 shader_storage_write = 0x400000000
 }
@@ -23,29 +23,29 @@ export enum AttachmentStoreOp: i32 { store = 0 dont_care = 1 }
 
 export enum BlendFactor: i32 { zero = 0 one = 1 one_minus_src_alpha = 7 }
 
-export set BufferUsageFlags: u32 { none = 0 storage_buffer = 0x20 }
+export flags BufferUsageFlags: u32 { none = 0 storage_buffer = 0x20 }
 
-export set ColorComponentFlags: u32 { none = 0 r = 1 g = 2 b = 4 a = 8 }
+export flags ColorComponentFlags: u32 { none = 0 r = 1 g = 2 b = 4 a = 8 }
 
 export enum ColorSpaceKHR: i32 { srgb_nonlinear = 0 }
 
-export set CommandBufferUsageFlags: u32 { none = 0 one_time_submit = 1 }
+export flags CommandBufferUsageFlags: u32 { none = 0 one_time_submit = 1 }
 
-export set CommandPoolCreateFlags: u32 { none = 0 reset_command_buffer = 2 }
+export flags CommandPoolCreateFlags: u32 { none = 0 reset_command_buffer = 2 }
 
 export enum CompareOp: i32 { never = 0 greater_or_equal = 6 }
 
-export set CompositeAlphaFlagsKHR: u32 { none = 0 opaque = 1 }
+export flags CompositeAlphaFlagsKHR: u32 { none = 0 opaque = 1 }
 
 export enum DescriptorType: i32 { sampler = 0 storage_buffer = 7 }
 
 export enum DynamicState: i32 { viewport = 0 scissor = 1 }
 
-export set FenceCreateFlags: u32 { none = 0 signaled = 1 }
+export flags FenceCreateFlags: u32 { none = 0 signaled = 1 }
 
 export enum Format: i32 { undefined = 0 r8g8b8a8_srgb = 43 b8g8r8a8_unorm = 44 b8g8r8a8_srgb = 50 d32_sfloat = 126 }
 
-export set ImageAspectFlags: u32 { none = 0 color = 1 depth = 2 }
+export flags ImageAspectFlags: u32 { none = 0 color = 1 depth = 2 }
 
 export enum ImageLayout: i32 {
   undefined = 0 color_attachment_optimal = 2 present_src_khr = 1000001002 depth_attachment_optimal = 1000241000
@@ -53,21 +53,21 @@ export enum ImageLayout: i32 {
 
 export enum ImageType: i32 { type_1d = 0 type_2d = 1 }
 
-export set ImageUsageFlags: u32 { none = 0 color_attachment = 0x10 depth_stencil_attachment = 0x20 }
+export flags ImageUsageFlags: u32 { none = 0 color_attachment = 0x10 depth_stencil_attachment = 0x20 }
 
 export enum ImageViewType: i32 { type_1d = 0 type_2d = 1 }
 
-export set MemoryPropertyFlags: u32 { none = 0 device_local = 1 host_visible = 2 host_coherent = 4 }
+export flags MemoryPropertyFlags: u32 { none = 0 device_local = 1 host_visible = 2 host_coherent = 4 }
 
 export enum PhysicalDeviceType: i32 { other = 0 integrated_gpu = 1 discrete_gpu = 2 virtual_gpu = 3 }
 
 export enum PipelineBindPoint: i32 { graphics = 0 compute = 1 }
 
-export set PipelineCreateFlags: u32 { none = 0 capture_statistics_khr = 0x40 }
+export flags PipelineCreateFlags: u32 { none = 0 capture_statistics_khr = 0x40 }
 
 export enum PipelineExecutableStatisticFormatKHR: i32 { bool32 = 0 float64 = 3 }
 
-export set PipelineStageFlags2: u64 {
+export flags PipelineStageFlags2: u64 {
   none = 0 vertex_shader = 8 fragment_shader = 0x80 early_fragment_tests = 0x100 late_fragment_tests = 0x200
   color_attachment_output = 0x400 compute_shader = 0x800 all_commands = 0x10000
 }
@@ -76,16 +76,16 @@ export enum PresentModeKHR: i32 { immediate = 0 fifo = 2 }
 
 export enum PrimitiveTopology: i32 { point_list = 0 triangle_list = 3 }
 
-export set QueueFlags: u32 { none = 0 graphics = 1 compute = 2 }
+export flags QueueFlags: u32 { none = 0 graphics = 1 compute = 2 }
 
 export enum Result: i32 {
   error_out_of_date_khr = -1000001004 error_native_window_in_use_khr = -1000000001 error_surface_lost_khr = -1000000000
   error_unknown = -13 error_device_lost = -4 success = 0 not_ready = 1 timeout = 2 suboptimal_khr = 1000001003
 }
 
-export set SampleCountFlags: u32 { none = 0 count_1 = 1 }
+export flags SampleCountFlags: u32 { none = 0 count_1 = 1 }
 
-export set ShaderStageFlags: u32 { none = 0 vertex = 1 fragment = 0x10 compute = 0x20 }
+export flags ShaderStageFlags: u32 { none = 0 vertex = 1 fragment = 0x10 compute = 0x20 }
 
 export enum StructureType: i32 {
   application_info = 0 instance_create_info = 1 device_queue_create_info = 2 device_create_info = 3
@@ -111,7 +111,7 @@ export enum StructureType: i32 {
   physical_device_present_wait_2_features_khr = 1000480001 present_wait_2_info_khr = 1000480002
 }
 
-export set SwapchainCreateFlagsKHR: u32 { none = 0 present_id_2 = 0x40 present_wait_2 = 0x80 }
+export flags SwapchainCreateFlagsKHR: u32 { none = 0 present_id_2 = 0x40 present_wait_2 = 0x80 }
 
 export struct ClearValue { color: ClearColorValue }
 

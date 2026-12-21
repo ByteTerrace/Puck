@@ -17,8 +17,8 @@ public static class StdLaws {
         fn say(digest: [u8; 48]) {
           let w = stack(Texts.Writer)
           w.to = stack([u8; 97])
-          Texts.put_hex(w = &w, bytes = digest)
-          Texts.put(w = &w, text = "\n")
+          Texts.write_hex(w = &w, bytes = digest)
+          Texts.write(w = &w, text = "\n")
           let line = w.to[0..w.used] else { return }
           let _ = Os.out(text = line)
         }
@@ -34,24 +34,24 @@ public static class StdLaws {
           let data = Os.reserve(bytes = max(size, 1))
           var at: u64 = 0
           while at < size bound 4294967295 {
-            let got = Os.read(file = file, to = claim(&[u8], data + at, min(wrap(size - at), 1048576))) else { return 5 }
+            let got = Os.read(file = file, to = view_from_pointer(&[u8], data + at, min(wrap(size - at), 1048576))) else { return 5 }
             if got == 0 { return 5 }
             at = wrap(at + got)
           }
           let out = stack([u8; 48])
           if Bytes.equal(a = address(mode), b = "whole", count = 6) {
-            Sha384.hash(data = claim([u8], data, min(size, 4294967295)), out = out)
+            Sha384.hash(data = view_from_pointer([u8], data, min(size, 4294967295)), out = out)
             say(digest = out)
             return 0
           }
-          let h = stack(Sha384.Hash)
+          let h = stack(Sha384.Hasher)
           for n in 0..min(size, 4096) + 1 bound 4097 {
             Sha384.begin(h = &h)
             var done: u64 = 0
             var k: u64 = n % 6
             while done < n bound 4096 {
               let part = min(pieces[k % 6], wrap(n - done))
-              Sha384.update(h = &h, data = claim([u8], data + done, part))
+              Sha384.update(h = &h, data = view_from_pointer([u8], data + done, part))
               done = wrap(done + part)
               k = wrap(k + 1)
             }
@@ -107,7 +107,7 @@ public static class StdLaws {
           let file = Os.open_read(path = address(path))
           var total: u64 = 0
           while total < 16777216 bound 4294967295 {
-            let got = Os.read(file = file, to = claim(&[u8], all + total, min(wrap(16777216 - total), 1048576))) else { break }
+            let got = Os.read(file = file, to = view_from_pointer(&[u8], all + total, min(wrap(16777216 - total), 1048576))) else { break }
             if got == 0 { break }
             total = wrap(total + got)
           }
@@ -122,7 +122,7 @@ public static class StdLaws {
             let message_length = u64(load(u32, all + at))
             let message = all + at + 4
             at = wrap(at + 4 + message_length)
-            let ok = key_length == 97 and signature_length == 96 and P384.verify(message = claim([u8], message, min(message_length, 4294967295)), signature = claim([u8], signature, 96), key = claim([u8], key, 97))
+            let ok = key_length == 97 and signature_length == 96 and P384.verify(message = view_from_pointer([u8], message, min(message_length, 4294967295)), signature = view_from_pointer([u8], signature, 96), key = view_from_pointer([u8], key, 97))
             let _ = Os.out(text = if ok then "1\n" else "0\n")
           }
           return 0

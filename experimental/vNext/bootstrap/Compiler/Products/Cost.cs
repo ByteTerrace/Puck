@@ -14,7 +14,7 @@ namespace Puck.Compiler;
 /// and uses <see cref="Hints.Widths"/>: the usual quotient of a division and set bits of a deposit's mask.
 /// Usual assumes the iteration count supplied by <see cref="Turns"/> for data-dependent loops and charges one misprediction on loop exit.
 /// Against the Steam Deck clock (fresh inputs each pass), 195 of 228 functions/formulas match usual within 10% and 211 within 15%, with <c>gcd</c> and <c>lcm</c> using the
-/// iteration counts of the Steam Deck cases. <c>Zorder.next2</c>, <c>before3</c> and <c>Chance.between</c> mispredict less than average.
+/// iteration counts of the Steam Deck cases. <c>Morton.next_in_box2</c>, <c>before3</c> and <c>Chance.uniform</c> mispredict less than average.
 /// Half the <c>isqrt</c> inputs were ≥ 2^63, a case marked rare. A 64-bit quotient of 10 bits is narrower than the Steam Deck cases of <c>align_down</c> and
 /// <c>ceil_divide</c> (about 30% low).
 /// </remarks>
@@ -44,6 +44,8 @@ public sealed class Cost(MachineCode code, Core core) {
     /// (only <see cref="Lines"/> reads the log, which holds a record for every instruction that took a cycle), and the jumps with a share that it met.
     /// </summary>
     sealed record Way(Pipeline At, Spent? Spent, bool Longest, Flip? Flipped = null, bool Logs = false, HashSet<int>? Met = null) {
+        /// <summary>The number of the cycle of calls whose function is being walked, or 0.</summary>
+        public int Cycle { get; init; }
         public Way Copy() => this with { At = At.Copy() };
         public static Way Join(Way? a, Way b) {
             if (a is null) return b;
@@ -88,7 +90,7 @@ public sealed class Cost(MachineCode code, Core core) {
     /// <see cref="Many"/>, or an imported estimator reports an unknown count.</summary>
     public bool IsUnknown { get; private set; }
 
-    /// <summary>Usual iteration count for a data-dependent loop such as Stein's loop in <c>Wholes.gcd</c>; null charges its limit.</summary>
+    /// <summary>Usual iteration count for a data-dependent loop such as Stein's loop in <c>Integers.gcd</c>; null charges its limit.</summary>
     /// <remarks>Such a count depends on the workload. Measured on the Steam Deck, <c>gcd</c> took 12.6 iterations over numbers below 2^20 and 43.7 over any <c>u64</c>,
     /// against its limit of 64.</remarks>
     public double? Turns { get; init; }
@@ -102,7 +104,7 @@ public sealed class Cost(MachineCode code, Core core) {
     /// <summary>Returns estimated picoseconds at the core's clock, or <c>ulong.MaxValue</c> on conversion overflow.</summary>
     /// <remarks>
     /// Code can start at any slot of a dispatch group depending on prior instructions, shifting execution across shared units: on Zen 2, one multiplier
-    /// estimated <c>Rotations.turn</c> at 78 cycles from one slot and 84 from another. Averages full runs across all dispatch slots in parallel, adds
+    /// estimated <c>Rotations.rotate_vector</c> at 78 cycles from one slot and 84 from another. Averages full runs across all dispatch slots in parallel, adds
     /// <see cref="Wrong"/>% of any extra cycles with all guesses wrong, and truncates the share, clock ratio, and mean.
     /// </remarks>
     public ulong Time(string function, bool longest) {
@@ -148,7 +150,7 @@ public sealed class Cost(MachineCode code, Core core) {
     PlacedFunction Function(string name) => code.Function(name);
 
     Way Run(string function, bool longest, bool fooled, int slot, Flip? flipped = null, bool logs = false, HashSet<int>? met = null) =>
-        Run(GraphOf(Function(function).Offset), new(new(Core, slot) { Fooled = fooled }, null, longest, flipped, logs, met), null);
+        Whole(Function(function).Offset, new(new(Core, slot) { Fooled = fooled }, null, longest, flipped, logs, met), null);
 
     /// <summary>The cost of an import, resolved once by <see cref="Others"/>.</summary>
     Cost? Resolved(External e) => resolved.TryGetValue(e.Name, out var other) ? other : resolved.GetOrAdd(e.Name, _ => Others(e));
@@ -245,6 +247,20 @@ public sealed class Cost(MachineCode code, Core core) {
             (f.Hints.Taken ?? []).ToDictionary(t => offset + t.At, t => t.Share)));
     }
 
+    /// <summary>Runs a function until it returns. On a cycle of calls, each function is walked once, and the dearest stands for every call that the limits of the cycle allow.</summary>
+    /// <remarks>The calls that a walked function makes of its own cycle are among those, so they take no time of their own.</remarks>
+    Way Whole(int offset, Way way, int? line) {
+        var cycle = GraphOf(offset).Function.Cycle;
+        if (cycle.Number == 0) return Run(GraphOf(offset), way, line);
+        var (outer, before, spent) = (way.Cycle, way.At.Cycles, way.Spent);
+        way = way with { Cycle = cycle.Number };
+        var dearest = code.Functions.Where(f => f.Cycle.Number == cycle.Number).MaxBy(f => Run(GraphOf(f.Offset), way.Copy() with { Logs = false, Met = null }, line).At.Cycles)!;
+        way = Run(GraphOf(dearest.Offset), way, line);
+        var (took, more) = (way.At.Cycles - before, cycle.Calls - 1);
+        way.At.Past = took != 0 && more > ulong.MaxValue / took ? ulong.MaxValue : Pipeline.Saturated(way.At.Past, more * took);
+        return way with { Cycle = outer, Spent = way.Logs && more > 0 ? new(way.Spent, 0, 0, spent, more) : way.Spent };
+    }
+
     Way Run(Graph g, Way way, int? line) {
         var left = new Dictionary<int, Way>();
         Walk(g, null, g.Function.Offset, way, left, line, [], true, out _);
@@ -294,7 +310,7 @@ public sealed class Cost(MachineCode code, Core core) {
                 var outside = within!.Blocks.Contains(block.Jumps) ? block.Falls : block.Jumps;
                 tests.Add(new(b, flags, last.Opcode, !within.Blocks.Contains(block.Jumps), outside != Returned && g.Blocks[outside].Steps[^1].IsFault));
             }
-            // The cases of a `usual` block say how often this jump is taken: the usual way is the more frequent one, and the other share is guessed wrong.
+            // The cases of a `workload` block say how often this jump is taken: the usual way is the more frequent one, and the other share is guessed wrong.
             // A jump out of the loop being walked takes no share: the cases' count of its turns ends the loop (Turn), and a share that kept the walk in
             // it on every turn would leave nothing to go on after the last.
             if (goes is null && last.IsConditional && !here.Longest && !leaves && g.Taken.TryGetValue(last.At, out var share)) {
@@ -387,7 +403,7 @@ public sealed class Cost(MachineCode code, Core core) {
                 turns = Math.Min(turns, Pipeline.Saturated(2, Solved(g, loop, tests, names, back.At.Known)));
                 var ended = !tests.Any(t => !t.Faults && (Counts(t, names, back.At.Known) || Always(g, loop, [t.Block]) && Until(t, names, back.At.Known) != ulong.MaxValue));
                 if (!way.Longest && loop.Usual is { } counted) {
-                    // Use the `usual` block's measured iteration count; data-dependent exits still pay a misprediction.
+                    // Use the `workload` block's measured iteration count; data-dependent exits still pay a misprediction.
                     (turns, data) = (Math.Clamp((ulong)Math.Round(counted), 1, turns), ended);
                 } else if (turns >= Nobody || turns > Many && tests.Any(t => !t.Faults && Counts(t, names, back.At.Known) && Until(t, names, back.At.Known, false) == ulong.MaxValue)) {
                     IsUnknown = true;
@@ -523,7 +539,7 @@ public sealed class Cost(MachineCode code, Core core) {
                 throw new InvalidOperationException($"`{import.Name}` is estimated on {other.Core.Name}, but its caller is estimated on {Core.Name}");
             }
             // The jump a run flips is one of this code's, not the import's.
-            way = other.Into(other.Function(import.Symbol).Offset, way with { Flipped = null, Met = null }, line) with { Flipped = way.Flipped, Met = way.Met };
+            way = other.Into(other.Function(import.Symbol).Offset, way with { Flipped = null, Met = null, Cycle = 0 }, line) with { Flipped = way.Flipped, Met = way.Met, Cycle = way.Cycle };
             if (other.IsUnknown) IsUnknown = true;
             if (other.IsTurned) IsTurned = true;
             return way;
@@ -533,6 +549,10 @@ public sealed class Cost(MachineCode code, Core core) {
     }
 
     Way Into(int offset, Way way, int line) {
+        if (way.Cycle != 0 && GraphOf(offset).Function.Cycle.Number == way.Cycle) {
+            way.At.Wait(0);
+            return way;
+        }
         var key = (offset, way.At.Slot, way.Longest, way.At.Fooled, way.Flipped, way.At.Known.Arguments);
         if (known.TryGetValue(key, out var one) && (way.Met is null || one.Met is not null)) {
             way.At.Wait(one.Time);
@@ -541,7 +561,7 @@ public sealed class Cost(MachineCode code, Core core) {
         }
         var (before, met) = (way.At.Cycles, way.Met);
         if (met is not null) way = way with { Met = [] };
-        way = way.Logs ? Run(GraphOf(offset), way with { Spent = null }, line) with { Spent = way.Spent } : Run(GraphOf(offset), way, line);
+        way = way.Logs ? Whole(offset, way with { Spent = null }, line) with { Spent = way.Spent } : Whole(offset, way, line);
         if (way.At.Cycles - before > Long) {
             known[key] = (way.At.Cycles - before, way.Met);
             if (keeping > 0) {

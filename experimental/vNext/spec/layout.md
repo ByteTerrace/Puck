@@ -15,7 +15,7 @@ The layout hash is the [content digest](README.md#conventions) of a block’s `P
 
 Scalar size and alignment are 1 (`bool` `0` or `1`, `u8`, `i8`),
 2 (`u16`, `i16`, `snorm16`, `float16`), 4 (`u32`, `i32`, `fixed32`, `float32`), 8 (`u64`, `i64`, `fixed64`, `unit64`), and 16 (`u128`,
-`i128`, low word first). With element size `s`, alignment `a`, and `round(x, a)` rounding up to a multiple of `a`:
+`i128`, low word first). `u256` and `i256` are 32 bytes, four words with the lowest first, aligned to 8 as each word is. With element size `s`, alignment `a`, and `round(x, a)` rounding up to a multiple of `a`:
 
 | Type | Size | Alignment |
 |---|---|---|
@@ -54,9 +54,11 @@ retiring the slot at `0xFFFFFFFF`.
 
 A live handle `(i, g, n)` names the occupied slot `i` of generation `g ≠ 0`
 in the pool of number `n`. `(0, 0, 0)` is null. A pool gets its number when it begins: the first four bytes of
-`SHA-256("puck.population.v1" ‖ 0 ‖ str instance ‖ str field ‖ u64 tick)`, with the oldest key of its module instance and
-the tick whose plan brought it, 0 at genesis. A migration carries the number over with the pool. So instances of one
-module tell their members apart, and one that was taken out and comes back is another. In examples the number is 0. The pool can be one of another
+`SHA-256("puck.population.v1" ‖ 0 ‖ str instance ‖ way ‖ u64 tick)`, with the oldest key of its module instance and
+the tick whose plan brought it, 0 at genesis. `way` leads from the state to the pool: `str key` for a member and
+`u32 index` for an element, so `camps[3].army` has another number than `camps[4].army`. A migration carries the number over with the pool. So instances of one
+module tell their members apart, and one that was taken out and comes back is another. In examples the pools of a state
+are numbered from 0 on. The pool can be one of another
 block of the same world. Worlds exchange no handles: [a name](lang.md#populations) means nothing in another world.
 
 Growth zero-extends the pool. [Migration](plan.md#6-migration-programs)
@@ -79,12 +81,16 @@ off  size  field
 ```
 
 Each type record begins with `u8 kind` and three zero bytes except for kind 26 (`LAY01` on truncation).
-- `1..14`: `bool u8 i8 u16 i16 u32 i32 u64 i64 fixed64 fixed32 snorm16 float16 float32` (no payload); `22, 23`: `u128`, `i128`; `25`: `unit64`.
+- `1..14`: `bool u8 i8 u16 i16 u32 i32 u64 i64 fixed64 fixed32 snorm16 float16 float32` (no payload); `22, 23`: `u128`, `i128`; `25`: `unit64`; `28, 29`: `u256`, `i256`.
 - `26` bounded scalar replaces the header with `u8 26, u8 kind, u16 0`, then inclusive low and high in the integer or fixed-point representation. Declared ranges apply per lane and change layout and interface hashes without changing size or alignment. Interface form 11 uses form 1’s kind and lane count followed by both bounds.
-- `16` `TxN`, `17` `[T; N]`: `u32 element`, `u32 N`.
+- `16` `TxN`, `17` `[T; N]`: `u32 element`, `u32 N`. A lane has at most 128 bits.
 - `19` `pool<T, N>`: `u32 element`, `u32 N`, `u32 length`, `bytes[length]`: what a member begins as, length 0 for all
   zeros. The default runs know no members, and a migration that adds a part to those that live takes its value from here.
 - `18` struct: `u32 F`, `F` members `{str key, str name, u32 type, u32 offset, u16 was_count, str was[]}`, `u16 retired_count, str retired[]`.
+- `27` struct that says facts: as `18`, then `u16 count` and each fact as `bytes[16] plus` (`i128`), `u16 terms` and
+  that many `{u32 at, u8 size, u8 signed, u8 kind, u8 0, i64 times}`, in order of `at`: the number at byte `at` of the
+  struct, `times` over. The terms and `plus` add up to at most 0 in every value (`LAY10`). A fixed-point number
+  counts its steps. A struct without facts stays `18`.
 - `20` `handle`: `str pool` (its field), `u32 N` (the slots of that pool). An index is below `N`, also in a save (`LAY10`).
 - `24` enum, flag set or optional value has `u32 element` (type index for `u8` through `i64`), then
   `u32 form` (0 enum, 1 flag set, 2 enum with payloads, 3 `T?`). Implicit numbers
@@ -159,7 +165,7 @@ instances, state fields and members by key or `was`.
   an array requires an authored migration (`LAY08`). For local play,
   [`puckc run`](plan.md#6-migration-programs) can clamp values and keep
   the array prefix.
-- Widen integers through 128 bits, keeping signedness or going unsigned
+- Widen integers through 256 bits, keeping signedness or going unsigned
   to wider signed. Sign-extend `fixed32` to `fixed64`. Recurse through
   structs, equal-width vectors, nonshrinking arrays and pools (§3).
 - In a pool only the members that live are migrated: each begins as the new element does and then keeps what it had. A new
@@ -181,7 +187,10 @@ instances, state fields and members by key or `was`.
 - A [script](lang.md#scripts) is a field of `due: u64` and an enum `at` of `none`, `start` and one variant for each `wait`, named
   `<text>_<nth>_of_<count>`. Its variants need no successor. A script goes on where its key is still there and holds no new local.
   Else it stops, which a `gone` op with `kept` 0 reports in `puckc run`, and other plans refuse with `LAY07`. The field `_clock` of a
-  module whose passes show `left` comes and goes.
+  module whose passes show `left` comes and goes. So does `_due: [u64; n]`, the last field of a module whose populations have scripts
+  in their members. For each such population, in the order of the fields, it has a word for each 64 places with a tick before which
+  none of their scripts goes on, and then a bit for each place that `add` has given since a tick last looked for scripts there. No
+  migration copies it. It begins as 0, at which the next tick looks at all of them and says it anew.
 - Direct upgrades must agree with every intermediate edit. Reject
   these changes with `LAY08`.
   - A variant loses its payload without changing key or without a bare alias.

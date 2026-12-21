@@ -128,22 +128,22 @@ fn read_asked(start: ptr, to: &Asked) -> bool {
     let value = Terminal.argument(start = start, index = i, to = values) else { return false }
     i = wrap(i + 1)
     if Views.equal(a = word, b = "--selected") {
-      if not Views.blank(of = to.selected) or not read_name(text = value, to = to.selected) { return false }
+      if not Views.is_zero(of = to.selected) or not read_name(text = value, to = to.selected) { return false }
       continue
     }
     if Views.equal(a = word, b = "--end") {
       if not Views.equal(a = value, b = "low") { return false }
-      Cpu.hold_low()
+      Cpu.force_baseline()
       continue
     }
     if Views.equal(a = word, b = "--ticks") {
-      let ticks = Texts.number(text = value) else { return false }
+      let ticks = Texts.parse_u64(text = value) else { return false }
       if ticks == 0 or to.ticks != 0 { return false }
       to.ticks = ticks
       continue
     }
     if Views.equal(a = word, b = "--cores") {
-      let cores = Texts.number(text = value) else { return false }
+      let cores = Texts.parse_u64(text = value) else { return false }
       if cores == 0 or to.cores != 0 { return false }
       to.cores = min(cores, 64)
       continue
@@ -162,11 +162,11 @@ fn read_asked(start: ptr, to: &Asked) -> bool {
     }
     let play = &to.plays[wrap(to.played - 1)] else { return false }
     if Views.equal(a = word, b = "--from") {
-      if not Views.blank(of = play.from) or not read_name(text = value, to = play.from) { return false }
+      if not Views.is_zero(of = play.from) or not read_name(text = value, to = play.from) { return false }
       continue
     }
     if not Views.equal(a = word, b = "--switch") { return false }
-    let tick = Texts.number(text = value) else { return false }
+    let tick = Texts.parse_u64(text = value) else { return false }
     let k = play.switches
     let next = &play.schedule[k] else { return false }
     if tick == 0 or (k > 0 and tick <= play.schedule[k - 1].at) { return false }
@@ -176,12 +176,12 @@ fn read_asked(start: ptr, to: &Asked) -> bool {
     if not Terminal.read_name(text = plan, to = next.plan) { return false }
     play.switches = k + 1
   }
-  return not to.trial or not Views.blank(of = to.selected)
+  return not to.trial or not Views.is_zero(of = to.selected)
 }
 
 // Decodes a non-zero 32-byte digest (all zeros is reserved for "none").
 fn read_name(text: [u8], to: &[u8; 32]) -> bool {
-  return Terminal.read_name(text = text, to = to) and not Views.blank(of = to)
+  return Terminal.read_name(text = text, to = to) and not Views.is_zero(of = to)
 }
 
 // Launch parameters and world rows assembled for the boot record.
@@ -193,11 +193,11 @@ struct Launch {
 fn launch(root: ptr, asked: &Asked) -> u32 {
   if not Terminal.enter(root = root, create = false, who = "the launcher") { return u32(Exit.refused) }
   let r = stack(Records.Record)
-  if Views.blank(of = asked.server) and Records.read(root = root, to = &r) {
+  if Views.is_zero(of = asked.server) and Records.read(root = root, to = &r) {
     asked.server = r.server
   }
   // A trial runs the release it was staged with rather than updating to a newer channel head.
-  let server = Bytes.given(p = address(asked.server))
+  let server = Bytes.borrow_c_string(p = address(asked.server))
   if length(server) > 0 and not asked.trial {
     if not Updates.update(root = root, server = server, selected = asked.selected) { return u32(Exit.restart) }
   }
@@ -213,11 +213,11 @@ fn launch(root: ptr, asked: &Asked) -> u32 {
     began(root = root, selected = asked.selected)
     Saves.mark_trial(record = &r)
     // Run the trial's staged manifest rather than the active launcher's manifest.
-    if not Views.blank(of = r.tried) {
+    if not Views.is_zero(of = r.tried) {
       l.manifest = r.tried
       l.sequence = r.tried_sequence
     }
-  } else if not Views.blank(of = asked.selected) and r.active != asked.selected {
+  } else if not Views.is_zero(of = asked.selected) and r.active != asked.selected {
     return u32(Exit.restart)
   }
   Host.set_channel(server = address(asked.server))
@@ -286,7 +286,7 @@ fn prepare(l: &Launch, asked: &Asked, r: &Records.Record, text: [u8]) -> Exit {
   let id = stack([u8; 32])
   for i in played..min(l.worlds, 48) {
     let row = &l.rows[i]
-    Identities.world(of = &row.identity, out = id)
+    Identities.world_id(of = &row.identity, out = id)
     let found = Records.find(r = &r, id = id) else {
       Terminal.say(text = "refused REL17: the install record was put back while the game started\n")
       Terminal.explain(text = "The game's files changed while it started. Start it again.\n")
@@ -317,7 +317,7 @@ fn take_worlds(l: &Launch, r: &Records.Record, text: [u8], plays: &[Replays.Play
     let family = Identities.family(of = &of)
     let row = &l.rows[l.worlds] else { break }
     if not Release.plan_of(text = text, key = "world ", name = family, plan = plan) { continue }
-    Identities.world(of = &of, out = id)
+    Identities.world_id(of = &of, out = id)
     match Cas.take_world(root = l.root, id = id, until = until) {
       taken { }
       busy {
@@ -358,7 +358,7 @@ fn sort(rows: &[Boots.Entry; 48], count: u32) {
     for k in 0..i {
       let high = &rows[wrap(i - k)]
       let low = &rows[wrap(i - k - 1)]
-      if not Identities.before(a = &high.identity, b = &low.identity) { break }
+      if not Identities.is_less(a = &high.identity, b = &low.identity) { break }
       held = high
       high = low
       low = held
@@ -417,7 +417,7 @@ fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
   var arena_bytes: u32 = 0
   var retiring = null
   let plan = stack(Plan.Plan)
-  for round in 0..4294967295 bound 4294967295 {
+  for round in 0..4294967295 {
     let mapping = map_node(l = &l, plan = &plan)
     if mapping == null { return u32(Exit.refused) }
     if arena == null {
@@ -481,8 +481,8 @@ fn explain_node(line: [u8]) {
   let sentence = line[6..] else { return }
   let w = stack(Texts.Writer)
   w.to = stack([u8; 1200])
-  Texts.put(w = &w, text = sentence)
-  Texts.put(w = &w, text = ".\n")
+  Texts.write(w = &w, text = sentence)
+  Texts.write(w = &w, text = ".\n")
   let plain = &w.to[0..w.used] else { return }
   let c = plain[0] else { return }
   if c >= 'a' and c <= 'z' { plain[0] = c - ('a' - 'A') }

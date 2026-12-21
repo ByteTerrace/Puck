@@ -10,12 +10,12 @@ import Views
 
 /// Shows a message box and returns `true` if the CPU lacks required features; otherwise returns `false`.
 export fn lacks() -> bool {
-  let lacking = Cpu.lacks()
+  let lacking = Cpu.missing_baseline_feature()
   if lacking == null { return false }
   // Copy byte by byte because Views.copy may use instructions absent on the failing CPU.
   let to = stack([u8; 256])
   let one = spelled(to = to, used = 0, text = "Puck cannot start. This system lacks ")
-  let two = spelled(to = to, used = one, text = Bytes.given(p = lacking))
+  let two = spelled(to = to, used = one, text = Bytes.borrow_c_string(p = lacking))
   let all = spelled(to = to, used = two, text = ".\n")
   let text = to[0..all] else { return true }
   Os.report(text = text)
@@ -66,7 +66,7 @@ fn append(to: &[u8], used: u64, text: [u8]) -> u64 {
   let w = stack(Texts.Writer)
   w.to = to
   w.used = used
-  Texts.put(w = &w, text = text[0..min(length(text), sat(length(to) - used))])
+  Texts.write(w = &w, text = text[0..min(length(text), sat(length(to) - used))])
   return w.used
 }
 
@@ -113,34 +113,34 @@ export fn tell_end(code: u32) {
   let line = e.line[0..e.line_used] else { return }
   let plain = e.plain[0..e.plain_used] else { return }
   if code == 3 {
-    Texts.put(w = &w, text = "Puck is already running, and has your game open in its other window.\n")
+    Texts.write(w = &w, text = "Puck is already running, and has your game open in its other window.\n")
   } else if crashed(code = code) {
-    Texts.put(
+    Texts.write(
       w = &w,
       text = "Puck stopped unexpectedly.\nProgress since the last successful save may be lost. Start the game again.\n",
     )
   } else {
-    Texts.put(w = &w, text = "Puck had to stop.\n")
-    if length(plain) == 0 { Texts.put(w = &w, text = ours()) }
-    Texts.put(w = &w, text = plain)
+    Texts.write(w = &w, text = "Puck had to stop.\n")
+    if length(plain) == 0 { Texts.write(w = &w, text = ours()) }
+    Texts.write(w = &w, text = plain)
   }
   let told = w.to[0..w.used] else { return }
   log_line(e = &e, text = told, ends = true)
   if e.log != 0 and code != 3 {
-    Texts.put(w = &w, text = "\nIf it keeps happening, send us the file log.txt. It is in the game's folder, ")
-    Texts.put(w = &w, text = e.root[0..min(e.root_used, 512)])
-    Texts.put(w = &w, text = "\n")
+    Texts.write(w = &w, text = "\nIf it keeps happening, send us the file log.txt. It is in the game's folder, ")
+    Texts.write(w = &w, text = e.root[0..min(e.root_used, 512)])
+    Texts.write(w = &w, text = "\n")
   }
   if length(line) > 0 {
-    Texts.put(w = &w, text = "\n(")
-    Texts.put(w = &w, text = line)
-    Texts.put(w = &w, text = ")\n")
+    Texts.write(w = &w, text = "\n(")
+    Texts.write(w = &w, text = line)
+    Texts.write(w = &w, text = ")\n")
   } else if code != 3 {
-    Texts.put(w = &w, text = "\n(0x")
+    Texts.write(w = &w, text = "\n(0x")
     let bytes = stack([u8; 4])
     for i in 0..4 { bytes[i] = (code >> (24 - i * 8)) & 255 }
-    Texts.put_hex(w = &w, bytes = bytes)
-    Texts.put(w = &w, text = ")\n")
+    Texts.write_hex(w = &w, bytes = bytes)
+    Texts.write(w = &w, text = ")\n")
   }
   let text = w.to[0..w.used] else { return }
   forget()
@@ -155,11 +155,11 @@ export fn enter(root: ptr, create: bool, who: [u8]) -> bool {
     open_log(root = root)
     let w = stack(Texts.Writer)
     w.to = stack([u8; 256])
-    Texts.put(w = &w, text = "\n")
-    Texts.put(w = &w, text = who)
-    Texts.put(w = &w, text = " starts, ")
-    Texts.put_number(w = &w, value = Os.unix_seconds())
-    Texts.put(w = &w, text = " seconds after 1970 began\n")
+    Texts.write(w = &w, text = "\n")
+    Texts.write(w = &w, text = who)
+    Texts.write(w = &w, text = " starts, ")
+    Texts.write_u64(w = &w, value = Os.unix_seconds())
+    Texts.write(w = &w, text = " seconds after 1970 began\n")
     let text = w.to[0..w.used] else { return true }
     note(text = text)
     return true
@@ -194,7 +194,7 @@ fn open_log(root: ptr) {
   let at = ending_at()
   if at == null { return }
   let e = &Ending(at)
-  e.root_used = append(to = &e.root, used = 0, text = Bytes.given(p = root))
+  e.root_used = append(to = &e.root, used = 0, text = Bytes.borrow_c_string(p = root))
   let path = Cas.path_of(root = root, after = "/log.txt", name = "", out = stack([u8; 1024]))
   e.log = Os.open_append(path = path)
   if e.log == 0 { return }
@@ -220,7 +220,7 @@ fn is_letter(c: u8) -> bool {
 
 fn put_part(w: &Texts.Writer, text: [u8], from: u64, to: u64) {
   let part = text[from..to] else { return }
-  Texts.put(w = &w, text = part)
+  Texts.write(w = &w, text = part)
 }
 
 // Appends text (capped at 3,500 bytes) in one write so processes do not interleave. Replaces the store root with
@@ -247,11 +247,11 @@ fn log_line(e: &Ending, text: [u8], ends: bool) {
     let behind = rest[i + length(root)..] else { break }
     if length(behind) > 0 and is_letter(c = behind[0]) { continue }
     put_part(w = &w, text = rest, from = from, to = i)
-    Texts.put(w = &w, text = "<game>")
+    Texts.write(w = &w, text = "<game>")
     from = i + length(root)
   }
   put_part(w = &w, text = rest, from = from, to = length(rest))
-  if length(text) > 3500 { Texts.put(w = &w, text = " ...\n") }
+  if length(text) > 3500 { Texts.write(w = &w, text = " ...\n") }
   let line = w.to[0..w.used] else { return }
   let _ = Os.write(file = e.log, bytes = line)
 }
@@ -272,7 +272,7 @@ export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
 
 /// Decodes 64 lowercase hexadecimal digits from `text` into `to`. Returns `false` if length or digits are invalid.
 export fn read_name(text: [u8], to: &[u8; 32]) -> bool {
-  return length(text) == 64 and Bytes.unhex(to = address(to), from = address(text), count = 32)
+  return length(text) == 64 and Bytes.decode_hex(to = address(to), from = address(text), count = 32)
 }
 
 /// Returns `true` if store path `root` is 1..=512 bytes so derived paths fit in 1,024-byte buffers; logs a refusal
@@ -292,13 +292,15 @@ cell writing
 export fn write(text: [u8], newline: bool) {
   // Drepper's second mutex (Futexes Are Tricky, 2011, section 5): 0 free, 1 held, 2 held and waited for.
   let held = address(writing)
-  if swap_if(u32, at = held, expected = 0, value = 1) != 0 {
-    while exchange(u32, held, 2) != 0 unbounded { let _ = Os.wait_u32(at = held, expected = 2, timeout = 1000000000) }
+  if atomic_compare_exchange(u32, at = held, expected = 0, value = 1) != 0 {
+    while atomic_exchange(u32, held, 2) != 0 unbounded {
+      let _ = Os.wait_u32(at = held, expected = 2, timeout = 1000000000)
+    }
   }
   let _ = Os.out(text = text)
   if newline { let _ = Os.out(text = "\n") }
   remember(text = text, newline = newline)
-  if exchange(u32, held, 0) == 2 { Os.wake(at = held, count = 1) }
+  if atomic_exchange(u32, held, 0) == 2 { Os.wake(at = held, count = 1) }
 }
 
 // Captures multi-part "refused" lines for exit dialogs and forwards every line to the log file.
@@ -334,9 +336,9 @@ export fn say_written(w: &Texts.Writer) {
 export fn say_name(before: [u8], name: [u8], after: [u8]) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 1024])
-  Texts.put(w = &w, text = before)
-  Texts.put_hex(w = &w, bytes = name)
-  Texts.put(w = &w, text = after)
+  Texts.write(w = &w, text = before)
+  Texts.write_hex(w = &w, bytes = name)
+  Texts.write(w = &w, text = after)
   say_written(w = &w)
 }
 
@@ -344,11 +346,11 @@ export fn say_name(before: [u8], name: [u8], after: [u8]) {
 export fn say_number(before: [u8], number: u64, after: [u8]) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 1024])
-  Texts.put(w = &w, text = before)
+  Texts.write(w = &w, text = before)
   let digits = stack(32)
-  let _ = Bytes.decimal(to = digits, value = number)
-  Texts.put(w = &w, text = Bytes.given(p = digits))
-  Texts.put(w = &w, text = after)
+  let _ = Bytes.write_decimal(to = digits, value = number)
+  Texts.write(w = &w, text = Bytes.borrow_c_string(p = digits))
+  Texts.write(w = &w, text = after)
   say_written(w = &w)
 }
 
@@ -357,14 +359,14 @@ export fn say_number(before: [u8], number: u64, after: [u8]) {
 export fn say_failure(text: [u8], after: [u8]) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 4096])
-  Texts.put(w = &w, text = text)
-  let why = Bytes.given(p = Cas.failure())
+  Texts.write(w = &w, text = text)
+  let why = Bytes.borrow_c_string(p = Cas.failure())
   if length(why) > 0 {
-    Texts.put(w = &w, text = " (")
-    Texts.put(w = &w, text = why)
-    Texts.put(w = &w, text = ")")
+    Texts.write(w = &w, text = " (")
+    Texts.write(w = &w, text = why)
+    Texts.write(w = &w, text = ")")
   }
-  Texts.put(w = &w, text = after)
+  Texts.write(w = &w, text = after)
   say_written(w = &w)
   if length(why) > 0 { explain(text = no_disk()) }
 }

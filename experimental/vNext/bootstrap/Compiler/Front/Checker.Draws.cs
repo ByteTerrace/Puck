@@ -27,11 +27,11 @@ public sealed partial class Checker {
 
     /// <summary>Checks <c>next(src)</c> or <c>draw(src, j)</c> in <c>begin</c> or <c>tick</c>.</summary>
     Expr Drawn(Syntax s, string name, Syntax first, Syntax? index) {
-        var counted = name == "next";
+        var counted = name == "next_random";
         if (where != Where.Tick) {
             return Bad("E005", s.Span, new($"Cannot call `{name}` outside `begin` or `tick`") {
                 Note = "Only `begin` and `tick` can draw from random sources. Functions receive drawn words as arguments.",
-                Help = "Draw in `begin` or `tick` and pass the result, such as `Chance.below(draw = next(sea), n = 6)`.",
+                Help = "Draw in `begin` or `tick` and pass the result, such as `Chance.below(draw = next_random(sea), n = 6)`.",
             }, Stand(s.Span, "0"));
         }
         if (first.Kind != SyntaxKind.Name || module.Sources.FirstOrDefault(x => x.Name == first.Text) is not { } source) {
@@ -51,7 +51,7 @@ public sealed partial class Checker {
         if (drawnBy.TryGetValue(source, out var by) && by.Counted != counted) {
             return Bad("T042", s.Span, new($"Random source `{source.Name}` mixes `next` and `draw`") {
                 Note = "A sequential `next` draw and an indexed `draw` on the same source can collide on the same index.",
-                Places = [(by.At, $"first drawn with `{(by.Counted ? "next" : "draw")}` here")],
+                Places = [(by.At, $"first drawn with `{(by.Counted ? "next_random" : "random_at")}` here")],
                 Help = "Use only `next` or only `draw` on this source, or declare a second random source.",
             }, Stand(s.Span, "0"));
         }
@@ -100,7 +100,7 @@ public sealed partial class Checker {
                     var said = Text(all[i].Draw.Span);
                     diagnostics.Add("R019", source, all[i].Draw.Span, new($"`{said}` reuses the same index across iterations of {turn}") {
                         Note = "Drawing the same index twice returns the same random word.",
-                        Help = "Include the loop counter in the index, such as `draw(sea, i)`, or move the draw before the loop.",
+                        Help = "Include the loop counter in the index, such as `random_at(sea, i)`, or move the draw before the loop.",
                     }, Stand(all[i].Draw.Span, "0"));
                     continue;
                 }
@@ -112,7 +112,7 @@ public sealed partial class Checker {
                     diagnostics.Add("R019", source, all[i].Draw.Span, new($"`{other}` can collide with `{one}` at index `{met.Index}`") {
                         Note = $"{Said(one, met.A)} and {Said(other, met.B)} both evaluate to index `{met.Index}`, which returns the same random word.",
                         Places = [(all[k].Draw.Span, "earlier draw can use the same index")],
-                        Help = "Assign disjoint index expressions to each draw, such as `draw(sea, 2 * i)` and `draw(sea, 2 * i + 1)`.",
+                        Help = "Assign disjoint index expressions to each draw, such as `random_at(sea, 2 * i)` and `random_at(sea, 2 * i + 1)`.",
                     }, Stand(all[i].Draw.Span, "0"));
                     break;
                 }

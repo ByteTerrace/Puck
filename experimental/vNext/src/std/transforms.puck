@@ -1,0 +1,181 @@
+/// Rigid 3D local coordinate frames (translation and rotation) inside a parent frame.
+module Transforms
+import Rotations
+import Vectors
+
+/// A local 3D coordinate frame with origin `position` and orientation `rotation` in its parent frame (defaults to
+/// identity).
+export struct Transform { position: fixed64x3 = (0, 0, 0) from at rotation: unit64x4 = (0, 0, 0, 1) from turn }
+
+/// Rotates local point `v` by `p.rotation` and adds `p.position` to get parent coordinates. Use
+/// `Rotations.rotate_vector` alone for velocities. In shaders, subtract the camera origin from `p.position` inside
+/// `shown` before conversion to `float32`.
+export fn point_to_parent(p: Transform, v: fixed64x3) -> fixed64x3 {
+  return Rotations.rotate_vector(q = p.rotation, v = v) + p.position
+}
+
+// Gallery model, not recorded: each tick the server places each attached solid at its body's position plus its
+// orientation applied to the offset (src/Puck.World.Server/WorldPlacementAttachment.cs:68), about 18 per tick for lift
+// solids and reach boxes (worlds/gallery/building/lifts.puck:119). Bodies rotate about the vertical axis only.
+workload attached(at: fixed64x3 in -28..=86, turns: unit64 in -1..=1, offset: fixed64x3 in -2..=2) {
+  let q = Rotations.from_axis_angle(axis = (0, 1, 0), turns = turns) else { return }
+  point_to_parent(p = Transform(position = at, rotation = q), v = offset)
+}
+
+/// Converts point `v` from parent coordinates to local frame `p` by subtracting `p.position` and applying the inverse
+/// of `p.rotation`.
+export fn point_to_local(p: Transform, v: fixed64x3) -> fixed64x3 {
+  return Rotations.rotate_vector(q = Rotations.inverse(q = p.rotation), v = v - p.position)
+}
+
+example {
+  let quarter = Rotations.from_axis_angle(axis = (0, 0, 1), turns = 0.25) else { return }
+  let p = Transform(position = (10, 0, 0), rotation = quarter)
+  let out = point_to_parent(p = p, v = (2, 0, 1))
+  out.x == 10 and out.y == 2 and out.z == 1
+  let back = point_to_local(p = p, v = out)
+  back.x == 2 and back.y == 0 and back.z == 1
+}
+
+// Gallery model, not recorded: each pointing seat transforms its hand into the frame of each of 12 console surfaces
+// (src/Puck.World.Schema/WorldPointerSurface.cs:9), rotated about the vertical axis.
+workload pointing(at: fixed64x3 in -28..=86, turns: unit64 in -1..=1, hand: fixed64x3 in -28..=86) {
+  let q = Rotations.from_axis_angle(axis = (0, 1, 0), turns = turns) else { return }
+  point_to_local(p = Transform(position = at, rotation = q), v = hand)
+}
+/// Rotates unit direction `d` from local frame `p` to parent coordinates without translation.
+export fn direction_to_parent(p: Transform, d: unit64x3) -> unit64x3 {
+  let q = (p.rotation.x, p.rotation.y, p.rotation.z)
+  let side = Vectors.cross3(a = q, b = d)
+  return d + 2 * (side * p.rotation.w + Vectors.cross3(a = q, b = side))
+}
+
+/// Rotates unit direction `d` from parent coordinates to local frame `p` without translation.
+export fn direction_to_local(p: Transform, d: unit64x3) -> unit64x3 {
+  return direction_to_parent(p = Transform(position = p.position, rotation = Rotations.inverse(q = p.rotation)), d = d)
+}
+
+// A direction turns as a point does, wherever the frame is, and comes back.
+property(axis: fixed64x3, turns: unit64, at: fixed64x3, way: fixed64x3) {
+  let q = Rotations.from_axis_angle(axis = axis, turns = turns) else { return Vectors.magnitude(v = axis) == 0 }
+  let d = Vectors.unit(v = way) else { return Vectors.magnitude(v = way) == 0 }
+  let p = Transform(position = at, rotation = q)
+  let out = direction_to_parent(p = p, d = d)
+  let far: fixed64x3 = out * 1000
+  Vectors.distance(a = far, b = Rotations.rotate_vector(q = q, v = d * 1000)) < 0.0001
+  all(abs(direction_to_local(p = p, d = out) - d) < unit64x3(0.000000000000001unit64))
+}
+
+example {
+  let half = Rotations.from_axis_angle(axis = (0, 1, 0), turns = 0.5) else { return }
+  let p = Transform(position = (5, 5, 5), rotation = half)
+  let d = direction_to_local(p = p, d = direction_to_parent(p = p, d = (1, 0, 0)))
+  direction_to_parent(p = p, d = (1, 0, 0)).x == -1
+  d.x == 1 and d.y == 0 and d.z == 0
+}
+
+/// Composes child frame `a` inside parent frame `b`, returning `a` expressed in `b`'s parent frame (applying `a`, then
+/// `b`).
+export fn compose(a: Transform, b: Transform) -> Transform {
+  return Transform(
+    position = point_to_parent(p = b, v = a.position),
+    rotation = Rotations.compose(a = a.rotation, b = b.rotation),
+  )
+}
+
+// A point of `a` comes out as it does out of `a` and then out of `b`, and the inverse takes it in again.
+property(
+  p: fixed64x3,
+  s: unit64,
+  at: fixed64x3 in -1000..=1000,
+  q: fixed64x3,
+  t: unit64,
+  from: fixed64x3 in -1000..=1000,
+  v: fixed64x3 in -1000..=1000,
+) {
+  let one = Rotations.from_axis_angle(axis = p, turns = s) else { return Vectors.magnitude(v = p) == 0 }
+  let two = Rotations.from_axis_angle(axis = q, turns = t) else { return Vectors.magnitude(v = q) == 0 }
+  let a = Transform(position = at, rotation = one)
+  let b = Transform(position = from, rotation = two)
+  let both = compose(a = a, b = b)
+  let out = point_to_parent(p = both, v = v)
+  Vectors.distance(a = out, b = point_to_parent(p = b, v = point_to_parent(p = a, v = v))) < 0.0001
+  Vectors.distance(a = point_to_parent(p = inverse(p = both), v = out), b = v) < 0.0001
+}
+
+example {
+  let quarter = Rotations.from_axis_angle(axis = (0, 0, 1), turns = 0.25) else { return }
+  let step = Transform(position = (1, 0, 0), rotation = quarter)
+  let two = compose(a = step, b = step)
+  two.position.x == 1 and two.position.y == 1
+  let round = compose(a = two, b = two)
+  round.position.x == 0 and round.position.y == 0
+}
+
+/// Returns the inverse of frame `p`, expressing the parent frame in `p`'s local coordinates.
+export fn inverse(p: Transform) -> Transform {
+  return Transform(position = point_to_local(p = p, v = (0, 0, 0)), rotation = Rotations.inverse(q = p.rotation))
+}
+
+example {
+  let quarter = Rotations.from_axis_angle(axis = (0, 0, 1), turns = 0.25) else { return }
+  let p = Transform(position = (3, 0, 0), rotation = quarter)
+  let none_left = compose(a = p, b = inverse(p = p))
+  none_left.position == (0, 0, 0) and none_left.rotation.w == 1
+}
+
+/// Returns the place that is a share `t` of the way from `a` to `b`. The origin goes straight, and the frame turns the
+/// shorter way about one axis. Over a quarter turn it is never a degree ahead of an even turn or behind it.
+export fn mix(a: Transform, b: Transform, t: unit64 in 0..=1) -> Transform {
+  let end = if sum(a.rotation * b.rotation) < 0 then -b.rotation else b.rotation
+  // The two are at most a half turn apart, so their mix is not zero.
+  let turn = Vectors.unit(v = a.rotation * (1 - t) + end * t) else { return a }
+  return Transform(position = a.position * (1 - t) + b.position * t, rotation = turn)
+}
+
+property(
+  p: fixed64x3,
+  s: unit64,
+  at: fixed64x3 in -1000..=1000,
+  q: fixed64x3,
+  u: unit64,
+  to: fixed64x3 in -1000..=1000,
+  t: unit64 in 0..=1,
+  v: fixed64x3 in -1000..=1000,
+) {
+  let one = Rotations.from_axis_angle(axis = p, turns = s) else { return Vectors.magnitude(v = p) == 0 }
+  let two = Rotations.from_axis_angle(axis = q, turns = u) else { return Vectors.magnitude(v = q) == 0 }
+  let a = Transform(position = at, rotation = one)
+  let b = Transform(position = to, rotation = two)
+  let from = point_to_parent(p = a, v = v)
+  let end = point_to_parent(p = b, v = v)
+  Vectors.distance(a = point_to_parent(p = mix(a = a, b = b, t = 0), v = v), b = from) < 0.0001
+  Vectors.distance(a = point_to_parent(p = mix(a = a, b = b, t = 1), v = v), b = end) < 0.0001
+  // The way back leads through the same places.
+  let there = mix(a = a, b = b, t = t)
+  Vectors.distance(
+    a = point_to_parent(p = there, v = v),
+    b = point_to_parent(p = mix(a = b, b = a, t = 1 - t), v = v),
+  ) < 0.001
+  // The turn to the middle, made twice, is the whole turn, and is itself a quarter turn at most.
+  let half = Rotations.compose(a = Rotations.inverse(q = one), b = mix(a = a, b = b, t = 0.5).rotation)
+  let turned = Rotations.rotate_vector(q = half, v = Rotations.rotate_vector(q = half, v = from - at))
+  Vectors.distance(a = turned, b = end - to) < 0.001
+  abs(half.w) > 0.7071
+}
+
+example {
+  let quarter = Rotations.from_axis_angle(axis = (0, 0, 1), turns = 0.25) else { return }
+  let eighth = Rotations.from_axis_angle(axis = (0, 0, 1), turns = 0.125) else { return }
+  let half = mix(
+    a = Transform(position = (1, 0, 0), rotation = (0, 0, 0, 1)),
+    b = Transform(position = (3, 0, 0), rotation = quarter),
+    t = 0.5,
+  )
+  let out = point_to_parent(p = half, v = (1, 0, 0)) - Rotations.rotate_vector(q = eighth, v = (1, 0, 0))
+  out == (2, 0, 0)
+  // The same turn with the other sign is the same way.
+  mix(a = Transform(), b = Transform(rotation = -quarter), t = 0.5).rotation == half.rotation
+  // Of the two ways of a half turn it goes the one that the sign of `b` says.
+  mix(a = Transform(), b = Transform(rotation = (0, 0, 1, 0)), t = 0.5).rotation.z > 0
+}

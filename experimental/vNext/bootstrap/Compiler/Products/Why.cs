@@ -20,8 +20,11 @@ internal static partial class Why {
             $"Choose a world with --world. The sources declare {string.Join(", ", made.Worlds.Select(w => w.World))}.");
     }
 
+    /// <summary>Returns the directory in which <c>puckc run</c> plays the worlds of <paramref name="made"/>.</summary>
+    static string StoreOf(Compiled made, string output) => Path.Combine(output, "run", string.Join('+', made.Worlds.Select(w => w.World).Order(StringComparer.Ordinal)));
+
     static Checkpoint? Save(Compiled made, WorldProduct world, string output, ulong tick, out string root) {
-        root = Path.Combine(output, "run", string.Join('+', made.Worlds.Select(w => w.World).Order(StringComparer.Ordinal)));
+        root = StoreOf(made, output);
         if (!InstallRecord.Files(root).Any(File.Exists)) return null;
         var record = InstallRecord.Of(root);
         var last = LocalPlayer.Last(root, record, world.World);
@@ -91,7 +94,14 @@ internal static partial class Why {
             if (time != 0) replay.Explain(time, offset, deeper, say, compared);
         }
         if (against is null) {
-            history.PlayTo(tick);
+            try {
+                history.PlayTo(tick);
+            } catch (TickFailed f) {
+                // Play again from the last point before the failed tick, because the interpreter stopped in the middle.
+                history.GoBack(f.Tick);
+                foreach (var line in Explained(made, new(world.World, f.Tick - 1, "", $"{f.Cause} ", ""), history)) say(line);
+                throw new IOException($"`{field}` has no value after tick {f.Tick}, because that tick did not end. Ask about tick {f.Tick - 1} or an earlier one.");
+            }
             Answer(history, place, tick);
             return;
         }
@@ -101,7 +111,7 @@ internal static partial class Why {
         var other = Choose(edited, world.World);
         if (world.World != other.World) throw new IOException($"Compare two versions of `{world.World}`. The second world is `{other.World}`.");
         var target = Find(other, field);
-        if ((target.Type != place.Type && place.Script?.Member is not (".left" or ".running")) || target.Script?.Member != place.Script?.Member ||
+        if ((target.Type != place.Type && place.Script?.Member is not (".ticks_left" or ".running")) || target.Script?.Member != place.Script?.Member ||
             (place.Pool?.Counted == true) != (target.Pool?.Counted == true))
             throw new IOException($"The type of `{field}` changed. Select a field with the same type in both worlds.");
         if (seed && recording != null) throw new IOException("A recording fixes the dice. Give edited sources to --against.");
@@ -223,13 +233,13 @@ internal static partial class Why {
             } else if (type is StructType s && Enumerable.Range(0, s.Fields.Count).FirstOrDefault(i => s.Fields[i].Name == name, -1) is >= 0 and var j) {
                 offset += Measure.Struct(s, LayoutRule.State).Offsets[j];
                 type = s.Fields[j].Type;
-                if (type is StructType record && field[at..] is "" or ".running" or ".left" && ScriptPlace.Named(world, block, name, record) is { } script)
+                if (type is StructType record && field[at..] is "" or ".running" or ".ticks_left" && ScriptPlace.Named(world, block, name, record) is { } script)
                     return new(offset, type) { Script = ScriptPlace.Of(script) with { Member = field[at..] } };
             } else if (prefix == block.Key && world.Made.GetValueOrDefault(block.Key)?.Symbol?.Passes
                 .FirstOrDefault(p => p.Name == name) is { Kernel: { } kernel } pass) {
                 var source = kernel.Syntax.Tree.Source;
                 var line = source.Position(kernel.Syntax.Span.Start).Line;
-                var reads = pass.Samples.Select(s => s.Field).Where(f => f.Of is null && f.Name != Scripts.Clock)
+                var reads = pass.Samples.Select(s => s.Field).Where(f => f.Of is null && f.Name is not (Scripts.Clock or Scripts.Rows))
                     .Select(f => $"{block.Key}.{f.Name}").Distinct().ToList();
                 var hint = reads.Count == 0 ? "" : $" The kernel reads {string.Join(", ", reads)}.";
                 throw new IOException($"`{prefix}.{name}` is a compute pass at {Path.GetFileName(source.Path)}:{line}. " +
@@ -243,8 +253,9 @@ internal static partial class Why {
         return new(offset, type, tags, population);
     }
 
-    static string Name(WorldProduct world, int offset, bool scalar, out bool kept) {
-        kept = false;
+    /// <param name="wide">The type of the number of several words that lies there, and how many of its bytes come before.</param>
+    static string Name(WorldProduct world, int offset, bool scalar, out bool kept, out (Kind Kind, int Past)? wide) {
+        (kept, wide) = (false, null);
         foreach (var b in world.Plan.Blocks) {
             if (offset < b.Offset || offset >= b.Offset + b.Size) continue;
             var name = b.Key;
@@ -282,11 +293,12 @@ internal static partial class Why {
                     if (offset < room) return name + " (tag)";
                     offset -= room;
                     type = optional.Values[1].Of!;
-                } else if (type is HandleType) return name + (offset == 0 ? ".place" : offset == sizeof(uint) ? ".generation" : ".population");
+                } else if (type is HandleType) return name + (offset == 0 ? ".slot" : offset == sizeof(uint) ? ".generation" : ".population");
                 else break;
             }
             if (scalar && type is VecType vector && offset / vector.Element.Size is var lane && lane < Lanes.Length)
                 name += "." + Lanes[lane];
+            if (type is ScalarType { Kind: { IsWide: true } number }) wide = (number, offset);
             return name;
         }
         return "input";
@@ -302,6 +314,9 @@ internal static partial class Why {
         readonly Compiled made;
         readonly WorldProduct world;
         readonly Recording? recording;
+        /// <summary>The input of one tick, for a history without a recording.</summary>
+        readonly TickInput? given;
+        TickInput? InputOf(ulong tick) => given?.Tick == tick ? given : recording?.Inputs[(int)tick - 1];
         ulong startTick;
         readonly CallRecords.Playback play;
         readonly Dictionary<Interpreter, Module> linked = [];
@@ -323,8 +338,9 @@ internal static partial class Why {
         public byte[] Memory => play.Memory;
         public ulong[] Last { get; }
 
-        public History(Compiled made, WorldProduct world, Identity identity, ulong until, Recording? recording) {
-            (this.made, this.world) = (made, world);
+        public History(Compiled made, WorldProduct world, Identity identity, ulong until, Recording? recording, TickInput? given = null) {
+            (this.made, this.world, this.given) = (made, world, given);
+            given?.Check(world.Plan, world.Layout);
             this.recording = recording;
             if (recording != null) {
                 if (recording.Of.Family != world.World) throw new IOException($"The recording is for {recording.Of.Family}. Select that world.");
@@ -349,11 +365,26 @@ internal static partial class Why {
                 };
                 linked.Add(interpreter, code);
                 return interpreter;
-            }, decisions: recording is not null);
+            }, decisions: recording is not null || given is not null);
         }
 
+        /// <summary>Modules that a plan added to the save. They begin in its first tick.</summary>
+        readonly HashSet<Block> added = [];
+
+        /// <summary>Takes the state of a save. If the save is of the plan before, as after a first tick that failed, migrates it as the node does.</summary>
         public void Restore(Checkpoint saved, string root) {
             var arena = PlaySnapshot.Arena(saved, LocalPlayer.Save(root, saved.Snapshot));
+            if (saved.Plan != world.Plan.Hash) {
+                var before = Files.LoadPlan(Path.Combine(root, "objects"), world.World, saved.Plan.ToString());
+                if (before.Plan.ArenaDigest != world.Plan.ArenaDigest) {
+                    var program = world.Plan.MigrationFrom(before.Plan.ArenaDigest)!;
+                    arena = Arena.Migrate(program, arena, world.Plan, world.Layout, saved.Tick + 1);
+                    added.UnionWith(program.OfType<MigrationOp.Begin>().Select(b => world.Plan.Blocks[(int)b.Block]));
+                }
+                arena.CopyTo(Memory);
+                now = startTick = saved.Tick;
+                return;
+            }
             Arena.CheckRestore(world.Plan, world.Layout, arena);
             if (StateHash.Compute(saved.Of.World, saved.Tick, world.Plan.SimPlan, arena) != saved.State)
                 throw new IOException("The saved state does not match its checkpoint. Restore the save or use --dice.");
@@ -382,9 +413,13 @@ internal static partial class Why {
                     Written(CallRecords.Begins + (int)copy.To, (int)copy.Length);
                 }
             }
-            var input = recording?.Inputs[(int)now - 1];
+            var input = InputOf(now);
             if (input != null || world.Plan.Seats.Count > 0 || world.Plan.Asks.Count > 0) Input(input ?? TickInput.Empty(now));
-            play.Advance(now, slice is null ? null : Enter, input?.Questions.Count > 0 ? Decide : null);
+            try {
+                play.Advance(now, slice is null ? null : Enter, input?.Questions.Count > 0 ? Decide : null, now == startTick + 1 ? added : null);
+            } catch (Refusal r) when (r.Code == "fault") {
+                throw new TickFailed(now, r.Text);
+            }
         }
 
         void Enter(CallRecords.Step step, string name) {

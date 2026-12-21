@@ -20,15 +20,15 @@ public static unsafe partial class NodeLaws {
           pairs: [u32; 4] = 0
           ticks: u64 = 0
         }
-        begin { first = next(spray) }
+        begin { first = next_random(spray) }
         tick {
           ticks = wrap(ticks + 1)
-          for k in 0..4 { words[k] = next(sea) }
-          kept[0] = draw(land, 0)
-          kept[1] = draw(land, ticks)
+          for k in 0..4 { words[k] = next_random(sea) }
+          kept[0] = random_at(land, 0)
+          kept[1] = random_at(land, ticks)
           for k in 0..2 {
-            pairs[2 * k] = draw(pond, 4 * k + 3)
-            pairs[2 * k + 1] = draw(pond, 4 * k)
+            pairs[2 * k] = random_at(pond, 4 * k + 3)
+            pairs[2 * k + 1] = random_at(pond, 4 * k)
           }
         }
 

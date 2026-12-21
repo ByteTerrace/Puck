@@ -28,6 +28,7 @@ export enum Why: u32 {
   no_thread = 6011 no_window = 6022 no_vulkan = 6023 no_instance = 6024 no_surface = 6025 no_gpu = 6026
   gpu_refused = 6027
   no_swapchain = 6028 gpu_lost = 6029
+  world_failed = 6032  // The world in the window stopped, and nobody is there to edit it.
 }
 
 /// Appends the formatted refusal code and ASCII explanation for `why` to `w` (for example, "PLN04 the tick rate does
@@ -36,10 +37,10 @@ export fn explain(w: &Texts.Writer, why: Why) {
   let families: [u8] = "???PLNLAYINPBUDPKMNOD"
   let number = u32(why)
   let at = min(number / 1000, 6) * 3
-  Texts.put(w = &w, text = families[at..at + 3])
-  if number % 1000 < 10 { Texts.put(w = &w, text = "0") }
-  Texts.put_number(w = &w, value = number % 1000)
-  Texts.put(w = &w, text = said(why = why))
+  Texts.write(w = &w, text = families[at..at + 3])
+  if number % 1000 < 10 { Texts.write(w = &w, text = "0") }
+  Texts.write_u64(w = &w, value = number % 1000)
+  Texts.write(w = &w, text = said(why = why))
 }
 
 fn said(why: Why) -> [u8] {
@@ -56,7 +57,7 @@ fn said(why: Why) -> [u8] {
       return " a node pool is too small for this plan; retire a plan, or raise the size of the pool for the next start"
     }
     deep {
-      return " a function of this plan needs more stack than the threads that run it have; keep its largest `stack` buffers in state"
+      return " a function of this plan needs more stack than the threads that run it have; keep its largest `stack` buffers in state, or lower the `depth` of a function that calls itself"
     }
     unverified {
       return " a required file does not match its content digest; fetch an artifact again, or restore a save from a backup"
@@ -109,6 +110,9 @@ fn said(why: Why) -> [u8] {
     no_swapchain { return " could not create the images for the game window; update the graphics driver" }
     gpu_lost {
       return " the graphics device stopped working. Progress since the last successful save may be lost; start the game again"
+    }
+    world_failed {
+      return " the game ran into an error that it cannot continue from. Everything up to that moment is saved, and the game goes on from there when you start it again. If it stops at the same place again, a newer release of the game may fix it"
     }
     image_short, image_magic, image_header, image_layout, image_ordinal, image_function, image_kind, image_cell, image_unwind, image_padding, image_trailing, image_extent, image_thunk, image_split, image_slot, image_interface, image_signature, image_raw {
       return " the launcher rejected the plan's code (spec/image.md); recompose the plan"

@@ -1,6 +1,6 @@
 # Runtime and wide divisors
 
-**This page ends when** range-derived division widths and the Zen 2 divider fit land in `bootstrap/Compiler/X64/`, and load-time divisor reciprocals (`Wholes.divisor` or loop hoisting) and 128-bit divisibility tests are either landed or rejected by measurement.
+**This page ends when** range-derived division widths and the Zen 2 divider fit land in `bootstrap/Compiler/X64/`, and load-time divisor reciprocals (`Integers.divisor` or loop hoisting) and 128-bit divisibility tests are either landed or rejected by measurement.
 
 ## 1. 128-bit divisibility (`x % c == 0`)
 
@@ -8,7 +8,7 @@
 
 ## 2. Load-time and loop-invariant divisors
 
-Modules still divide by runtime values fixed across ticks: `Rates.share` (`total / i128(hz)`), `Springs.ticked` (`radians / i64(hz)`), and `Presents.publish` (by stride). No module in `src/std/` or `worlds/` currently has a counted loop dividing by a loop-invariant non-constant integer.
+Modules still divide by runtime values fixed across ticks: `Rates.share` (`total / i128(hz)`), `Springs.ticked` (`radians / i64(hz)`), and `PresentSlots.publish` (by stride). No module in `src/std/` or `worlds/` currently has a counted loop dividing by a loop-invariant non-constant integer.
 
 Cycles per division (chain / flood) from [`zen4/divide.py`](zen4/divide.py) and [`zen4/divide.txt`](zen4/divide.txt) at commit `ae17d7e006`, 20 quiet rounds each on Steam Machine (Zen 4) and Steam Deck (Zen 2, processor 3):
 
@@ -37,14 +37,14 @@ At `N = 64`, Steam Deck rejected the sample as noisy because 12 copies crossed a
 Three proposals remain open:
 
 - **2C (compiler loop hoisting):** Build the reciprocal before a counted loop that divides at least twice per entry by a loop-invariant divisor. Waits for a real loop in `src/std/` or `worlds/`.
-- **2A (`Wholes.Divisor` value):** Add `Divisor { d: u64 in 1.., m: u64, shift: u8, add: bool }`, `Wholes.divisor`, `Wholes.divide`, and `Wholes.modulo`, plus a Möller–Granlund 2-by-1 128-bit form for `Rates.share` (unmeasured). Lands when a world profile justifies storing a reciprocal across ticks.
+- **2A (`Integers.Divisor` value):** Add `Divisor { d: u64 in 1.., m: u64, shift: u8, add: bool }`, `Integers.divisor`, `Integers.divide`, and `Integers.modulo`, plus a Möller–Granlund 2-by-1 128-bit form for `Rates.share` (unmeasured). Lands when a world profile justifies storing a reciprocal across ticks.
 - **2B (built-in `x / per`):** Language support for dividing directly by a `Divisor` so the checker preserves bounds. Waits until 2A has callers.
 
 Vector lane division (`vpmuludq` on `u32`, IFMA on `u64` below `2^52`) is unmeasured future work.
 
 ## 3. Division timing model
 
-`Products/Usual.cs` already records `usual`-block mean quotient bits, and `X64/Zen4.cs` already uses `9 + bits / 8`. Three changes remain open:
+`Products/Usual.cs` already records `workload`-block mean quotient bits, and `X64/Zen4.cs` already uses `9 + bits / 8`. Three changes remain open:
 
 1. Derive static quotient-width upper bounds from `Quotients.Bound` (`bits(max |x|) - bits(min |d|) + 1`) for longest mode and as a cap on usual mode, replacing the fallbacks `Assembler.HalfQuotient` (5), `WholeQuotient` (10), `LongQuotient` (32), and full operand width.
 2. Update `Zen2.Core.Divide` from `(12, 2, 2)` to the measured Steam Deck fit `13.5 + bits / 2`.

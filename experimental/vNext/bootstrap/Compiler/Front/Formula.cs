@@ -76,6 +76,8 @@ internal enum Form { Number, Read, Add, Sub, Product, Neg, Abs, Min, Max, If, Ve
 internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf = null, params Formula[] Parts) {
     /// <summary>Maximum bit width for intermediates in an exact fixed-point formula (<c>spec/arithmetic.md</c>, "Fixed formulas").</summary>
     public const int MostBits = 256;
+    /// <summary>Maximum bit width of a side of a comparison of whole numbers: that of a product of two numbers of 256 bits.</summary>
+    public const int ComparedBits = 2 * MostBits;
     public bool Constant => Op == Form.Number || Op == Form.Vector && Parts.All(p => p.Constant);
 
     /// <summary>
@@ -92,8 +94,7 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
     public static Formula Stored(Expr e) {
         var scale = ScaleOf(e.Type.Pir!);
         if (e is Literal l) {
-            var lane = e.Type.Pir!.Element;
-            return Pack([.. l.Lanes.Select(x => Number(Literals.Value(lane, x), scale))]);
+            return Pack([.. l.Numbers.Select(x => Number(x, scale))]);
         }
         // A converted integer that cannot saturate counts whole units so `fixed64(n) / 32768` avoids rounding.
         // Wider conversions stay stored because unguarded ranges can exceed formula precision.
@@ -343,6 +344,8 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
     }
 
     public static int Width(Range r) => (int)Math.Max(r.Low.GetBitLength(), r.High.GetBitLength()) + 1;
+    /// <summary>Gets whether the words of a comparison hold this value. A value that cannot be negative needs no bit for its sign.</summary>
+    public bool IsComparable => At(1) is var all && (all.Low >= 0 ? all.High.GetBitLength() : Width(all)) <= ComparedBits;
     public int Bits => Op == Form.Product || Parts.Length == 0 ? Bounds.Width
         : Math.Max(Bounds.Width, Parts.Max(p => p.In(Unit).Width));
     public int EndBits(Step step) {

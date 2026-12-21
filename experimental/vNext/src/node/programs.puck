@@ -4,12 +4,12 @@ module Programs
 import Reader
 import Sha256
 import Views
-import Wholes
+import Integers
 
 /// Operation kind for a migration instruction.
 export enum Act: u32 {
   none = 0 copy = 1 sext = 2 zext = 3 shrink = 4 nullh = 5 call = 7 begin = 8 unless = 9 put = 10 repeat = 11
-  hold = 12 gone = 13
+  hold = 12 gone = 13 mend = 14
 }
 
 /// Decoded migration instruction. `next` resets `from`, `to`, and (outside a repeat body) `turns`; other unused fields
@@ -24,23 +24,25 @@ export struct Op {
   rest: u32            // Reserved padding field; must be zero.
   limit: u32           /// new pool slot count (`Act.shrink`) or kept array length (`Act.gone`)
   number: u64          /// expected source value for `Act.unless` to execute following operations
-  bytes: [u8]          /// payload written by `Act.put`, or default element bytes checked by `Act.gone`
+  /// payload written by `Act.put`, default element bytes checked by `Act.gone`, or facts of `Act.mend`
+  bytes: [u8]
   signed: bool         /// true when `Act.hold` compares signed values
   whole: bool          /// true when `Act.hold` clamps integer values rather than fixed-point numbers
-  low: [u8] high: [u8]    /// inclusive little-endian clamp bounds for `Act.hold`
-  within: [u8]         /// human-readable range string logged for `Act.hold`
+  low: [u8]
+  high: [u8]    /// inclusive little-endian clamp bounds for `Act.hold`, or in `low` the start value for `Act.mend`
+  within: [u8]         /// human-readable range string logged for `Act.hold`, or the facts for `Act.mend`
   ops: u32             /// number of operations skipped by `Act.unless` or repeated by `Act.repeat`
   turns: u64           /// extra iterations (`count - 1`) of the enclosing `Act.repeat`
   under: u32           // Remaining operations inside the enclosing repeat body.
   from_step: u32       /// byte offset added to the source offset on each `Act.repeat` iteration
   to_step: u32         /// byte offset added to the destination offset on each `Act.repeat` iteration
-  living: u32          /// source offset of the bits of taken slots that `Act.repeat` goes by, or `every`
+  living: u32          /// source offset of the bits of taken slots that `Act.repeat` goes by, or `property`
   block: u32           /// target block index for `Act.call` (`migrate`), `Act.begin` or `Act.nullh`
-  path: [u8]           /// field path for `Act.hold`, `Act.gone` or `Act.shrink`
+  path: [u8]           /// field path for `Act.hold`, `Act.gone`, `Act.mend` or `Act.shrink`
 }
 
 /// Says that a repeated part of a program is for every element, not only for the taken slots of a pool.
-export const every: u32 = 0xFFFFFFFF
+export const every: u32 = greatest(u32)
 
 /// Decodes the next migration operation from `r` into `op`.
 export fn next(r: &Reader.Cursor, op: &Op) {
@@ -117,6 +119,13 @@ export fn next(r: &Reader.Cursor, op: &Op) {
       op.path = Reader.string(r = &r)
       op.bytes = Reader.take(r = &r, count = Reader.word(r = &r))
     }
+    mend {
+      op.to = Reader.word(r = &r)
+      op.path = Reader.string(r = &r)
+      op.within = Reader.string(r = &r)
+      op.low = Reader.take(r = &r, count = Reader.word(r = &r))
+      op.bytes = Reader.take(r = &r, count = Reader.word(r = &r))
+    }
     call {
       op.block = Reader.word(r = &r)
       op.from = Reader.word(r = &r)
@@ -137,8 +146,8 @@ export fn writes(op: &Op, arena: u32) -> bool {
       let n = op.narrow
       let w = op.wide
       return op.rest == 0
-          and (n == 1 or n == 2 or n == 4 or n == 8)
-          and (w == 2 or w == 4 or w == 8 or w == 16)
+          and (n == 1 or n == 2 or n == 4 or n == 8 or n == 16)
+          and (w == 2 or w == 4 or w == 8 or w == 16 or w == 32)
           and n < w
           and sat(to + count * w) <= arena
     }
@@ -149,9 +158,10 @@ export fn writes(op: &Op, arena: u32) -> bool {
     repeat { return op.count > 0 and op.ops > 0 }
     hold {
       let n = op.narrow
-      return (n == 1 or n == 2 or n == 4 or n == 8 or n == 16) and sat(to + count * n) <= arena
+      return (n == 1 or n == 2 or n == 4 or n == 8 or n == 16 or n == 32) and sat(to + count * n) <= arena
     }
     gone { return length(op.bytes) > 0 }
+    mend { return length(op.low) > 0 and length(op.bytes) > 2 and sat(to + length(op.low)) <= arena }
   }
 }
 
@@ -160,17 +170,19 @@ export fn reads(program: [u8], arena: u32) -> bool {
   let r = stack(Reader.Cursor)
   let op = stack(Op)
   Reader.open(r = &r, from = program)
-  for i in 0..Reader.entries(r = &r) bound 4294967295 {
+  for i in 0..Reader.entries(r = &r) {
     next(r = &r, op = &op)
     var bytes: u64 = 0
     match op.act {
       copy, call { bytes = op.count }
       sext, zext { bytes = wrap(op.count * op.narrow) }
-      shrink { bytes = Wholes.ceil_divide(a = u64(op.count), b = 64) * 8 }
+      shrink { bytes = Integers.ceil_divide(a = u64(op.count), b = 64) * 8 }
       gone { bytes = sat(op.count * length(op.bytes)) }
-      none, nullh, begin, put, hold { }
+      none, nullh, begin, put, hold, mend { }
       repeat {
-        if op.living != every and op.living + Wholes.ceil_divide(a = u64(op.count), b = 64) * 8 > arena { return false }
+        if op.living != every and op.living + Integers.ceil_divide(a = u64(op.count), b = 64) * 8 > arena {
+          return false
+        }
       }
       unless { bytes = op.count }
     }
@@ -183,7 +195,7 @@ export fn reads(program: [u8], arena: u32) -> bool {
 /// `instance`, the instance's oldest key.
 export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
   let digest = stack([u8; 32])
-  let h = stack(Sha256.Hash)
+  let h = stack(Sha256.Hasher)
   Sha256.begin(h = &h)
   Sha256.update(h = &h, data = "puck.draw.v1\0")
   Sha256.update(h = &h, data = world)
@@ -192,23 +204,35 @@ export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
   Views.copy(to = out, from = digest[0..12])
 }
 
-/// Writes the number of a population that begins at `tick` to `out`, from the instance's oldest key and the field
-/// (`spec/layout.md` §3).
-export fn population(out: &[u8; 4], instance: [u8], field: [u8], tick: u64) {
-  let digest = stack([u8; 32])
-  let when = stack([u8; 8])
-  store(u64, when, tick)
-  let h = stack(Sha256.Hash)
+/// Begins the number of a population in the instance whose oldest key is `instance`. The way to the population follows,
+/// and then `numbered` (`spec/layout.md` §3).
+export fn number(h: &Sha256.Hasher, instance: [u8]) {
   Sha256.begin(h = &h)
   Sha256.update(h = &h, data = "puck.population.v1\0")
   add_text(h = &h, text = instance)
-  add_text(h = &h, text = field)
+}
+
+/// Adds a member of a struct to the way to a population.
+export fn through(h: &Sha256.Hasher, key: [u8]) { add_text(h = &h, text = key) }
+
+/// Adds an element of an array to the way to a population.
+export fn past(h: &Sha256.Hasher, index: u32) {
+  let place = stack([u8; 4])
+  store(u32, place, index)
+  Sha256.update(h = &h, data = place)
+}
+
+/// Writes the number of a population that begins at `tick` to `out`.
+export fn numbered(h: &Sha256.Hasher, tick: u64, out: &[u8; 4]) {
+  let digest = stack([u8; 32])
+  let when = stack([u8; 8])
+  store(u64, when, tick)
   Sha256.update(h = &h, data = when)
   Sha256.finish(h = &h, out = digest)
   Views.copy(to = out, from = digest[0..4])
 }
 
-fn add_text(h: &Sha256.Hash, text: [u8]) {
+fn add_text(h: &Sha256.Hasher, text: [u8]) {
   let count = stack([u8; 2])
   store(u16, count, wrap(length(text)))
   Sha256.update(h = &h, data = count)

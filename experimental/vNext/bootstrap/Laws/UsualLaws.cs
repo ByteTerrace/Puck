@@ -2,7 +2,7 @@ using Puck.Compiler;
 
 namespace Puck.Laws;
 
-// Verifies `usual` block timing (spec/lang.md, "Documentation"): constant call arguments are inlined,
+// Verifies `workload` block timing (spec/lang.md, "Documentation"): constant call arguments are inlined,
 // drawn parameters stay dynamic, and loop iterations follow sampled cases. Each of 3 injected faults must fail.
 public static class UsualLaws {
     // `apart` divides by `to` unless a constant `to` folds to a mask. `near` pairs a sampled branch condition with a loop so it stays a jump.
@@ -12,9 +12,9 @@ public static class UsualLaws {
 
         fn apart(x: u64, to: u64 in 1..) -> u64 { return x - x % to }
 
-        usual written(x: u64 in 0..1048576) { apart(x = x, to = 64) }
+        workload written(x: u64 in 0..1048576) { apart(x = x, to = 64) }
 
-        usual drawn(x: u64 in 0..1048576, to: u64 in 64..=64) { apart(x = x, to = to) }
+        workload drawn(x: u64 in 0..1048576, to: u64 in 64..=64) { apart(x = x, to = to) }
 
         fn near(x: u64) -> u64 {
           if x < 30 { return wrap(x * 3) }
@@ -24,7 +24,7 @@ public static class UsualLaws {
         }
 
         // Four draws in ten are returned from, and the cases kept lie below 60: the question holds in half of them.
-        usual(x: u64 in 0..100) {
+        workload(x: u64 in 0..100) {
           x < 60
           near(x = x)
         }
@@ -43,25 +43,25 @@ public static class UsualLaws {
           return f / (f % 31 + 15)
         }
 
-        usual one(x: u64) {
+        workload one(x: u64) {
           let v = stack([u64; 16])
           v[0] = x
           total(v = v[0..1])
         }
 
-        usual sixteen(x: u64) {
+        workload sixteen(x: u64) {
           let v = stack([u64; 16])
           for i in 0..16 { v[i] = wrap(x + u64(i)) }
           total(v = v)
         }
 
-        // Sorts.by_key on 25 keys already in order, one past its rank sort's few: its insertion sort leaves by its `return` in every case, and
+        // Sorts.sort_by_key on 25 keys already in order, one past its rank sort's few: its insertion sort leaves by its `return` in every case, and
         // its rank and radix sorts are never reached.
         fn sorted(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
-          return Sorts.by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+          return Sorts.sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
         }
 
-        usual(x: u64 in 0..1000) {
+        workload(x: u64 in 0..1000) {
           let keys = stack([u64; 25])
           for i in 0..25 { keys[i] = wrap(x + u64(i)) }
           sorted(keys = keys, ids = stack([u32; 25]), room = stack([u64; 25]), room_ids = stack([u32; 25]))
@@ -87,7 +87,7 @@ public static class UsualLaws {
         var (one, sixteen) = (all["total one"], all["total sixteen"]);
         if (sixteen.Usual <= one.Usual) return $"sixteen turns of `total` cost {sixteen.Usual} ps, no more than {one.Usual} ps for one";
         // Unreached loops must not be estimated using their view-length upper bound.
-        if (all["sorted"].Usual > 100_000_000) return $"Sorts.by_key on 25 keys in order cost {all["sorted"].Usual} ps";
+        if (all["sorted"].Usual > 100_000_000) return $"Sorts.sort_by_key on 25 keys in order cost {all["sorted"].Usual} ps";
         return "";
     }
 

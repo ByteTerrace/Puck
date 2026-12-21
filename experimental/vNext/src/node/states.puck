@@ -1,13 +1,33 @@
 /// Computes the XXH3-128 state fingerprint (`spec/layout.md` §9) over 4 KiB pages of a world arena and its identity
-/// fields.
+/// fields, and keeps the state that it hashed, so that a tick which does not complete can be undone.
 module States
+import Views
 import Xxh3
+
+const page: u64 = 4096
+const digest: u64 = 16       // An XXH3-128 value.
+
+/// Returns the bytes that the copies of an arena of `arena` bytes need: its last hashed state, and the digest of each
+/// of its pages.
+export fn room(arena: u32) -> u64 { return u64(arena) + digests_room(arena = arena) }
+
+/// Returns the bytes for the digests of the pages of an arena of `arena` bytes.
+export fn digests_room(arena: u32) -> u64 in 0..=16777200 { return arena / page * digest }
 
 /// Writes the 16-byte state fingerprint for `world`, tick `t`, `simulation` digest, and `arena` into `out`. Hashes
 /// domain tag `"puck.state.v2\0"`, `world`, `t`, `simulation`, the 4 KiB page count, and each full 4 KiB page's
-/// XXH3-128 digest; trailing bytes past a 4 KiB multiple are ignored.
-export fn hash(world: [u8; 32], t: u64, simulation: [u8; 32], arena: [u8], out: &[u8; 16]) {
-  let h = stack(Xxh3.Hash)
+/// XXH3-128 digest; trailing bytes past a 4 KiB multiple are ignored. Copies each page whose digest is not the one in
+/// `digests` to `last`, so that both describe `arena` afterwards. All zeros in `digests` stand for no page.
+export fn hash(
+  world: [u8; 32],
+  t: u64,
+  simulation: [u8; 32],
+  arena: [u8],
+  last: &[u8],
+  digests: &[u8],
+  out: &[u8; 16],
+) {
+  let h = stack(Xxh3.Hasher)
   let part = stack([u8; 16])
   Xxh3.begin(h = &h)
   Xxh3.update(h = &h, data = "puck.state.v2\0")
@@ -15,13 +35,40 @@ export fn hash(world: [u8; 32], t: u64, simulation: [u8; 32], arena: [u8], out: 
   store(u64, part, t)
   Xxh3.update(h = &h, data = part[0..8])
   Xxh3.update(h = &h, data = simulation)
-  store(u32, part, length(arena) / 4096)
+  store(u32, part, length(arena) / page)
   Xxh3.update(h = &h, data = part[0..4])
-  var rest = arena
-  while length(rest) >= 4096 bound 1048576 {
-    Xxh3.hash(data = rest[0..4096], out = part)
+  for i in 0..length(arena) / page bound 1048576 {
+    let now = arena[i * page..][0..page] else { break }
+    Xxh3.hash(data = now, out = part)
     Xxh3.update(h = &h, data = part)
-    rest = rest[4096..]
+    let before = digests[i * digest..][0..digest] else { continue }
+    if same(a = before, b = part) { continue }
+    let to = last[i * page..][0..page] else { continue }
+    Views.copy(to = to, from = now)
+    Views.copy(to = before, from = part)
   }
   Xxh3.finish(h = &h, out = out)
+}
+
+/// Restores `arena` to the state that `hash` saw last, from `last` and `digests`. Returns the number of pages that had
+/// changed since, or `none` if a page in `last` has changed too, so that the state is lost.
+export fn restore(arena: &[u8], last: [u8], digests: [u8]) -> u32? {
+  let part = stack([u8; 16])
+  var changed: u32 = 0
+  for i in 0..length(arena) / page bound 1048576 {
+    let now = arena[i * page..][0..page] else { return none }
+    let expected = digests[i * digest..][0..digest] else { return none }
+    Xxh3.hash(data = now, out = part)
+    if same(a = expected, b = part) { continue }
+    let from = last[i * page..][0..page] else { return none }
+    Xxh3.hash(data = from, out = part)
+    if not same(a = expected, b = part) { return none }
+    Views.copy(to = now, from = from)
+    changed = sat(changed + 1)
+  }
+  return changed
+}
+
+fn same(a: [u8], b: [u8; 16]) -> bool {
+  return length(a) >= digest and load(u64, a) == load(u64, b) and load(u64, a[8..]) == load(u64, b[8..])
 }

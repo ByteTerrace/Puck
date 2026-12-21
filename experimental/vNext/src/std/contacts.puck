@@ -1,29 +1,29 @@
 /// Computes the separation distance or penetration depth between two convex solids using GJK on their `Supports` cores
 /// and EPA when the cores intersect.
 ///
-/// A `Solid` expands a core by a radius and positions it with a `Places.Place`. GJK runs on the unexpanded cores and
-/// subtracts both radii afterward, so overlaps confined within the radii skip EPA. Simplex containment, edge and face
-/// interior tests, and polytope visibility checks use exact `i128` arithmetic; support points, candidate projections,
-/// and output distances are rounded per lane.
+/// A `Solid` expands a core by a radius and positions it with a `Transforms.Transform`. GJK runs on the unexpanded
+/// cores and subtracts both radii afterward, so overlaps confined within the radii skip EPA. Simplex containment, edge
+/// and face interior tests, and polytope visibility checks use exact `i128` arithmetic; support points, candidate
+/// projections, and output distances are rounded per lane.
 module Contacts
 import Bits
-import Places
+import Transforms
 import Rotations
 import Supports
 import Vectors
-import Wholes
+import Integers
 
 // Cores reach up to 512 m from their origin (under sqrt(3) * 512 < 1024 m after rotation) and placements are at most
 // 1024 m apart per lane, so Minkowski difference points fit within 4096 m (2^28 raw steps) and edges within 2^29.
 const reach = 512
 const apart_most = 1024
-const point = 268435456  // 2^28
-const edge = 536870912  // 2^29
-const across = 576460752303423488  // 2^59, a cross product of edges
-const cut = 1099511627776  // 2^40, truncated direction bound
+const point = 1 << 28
+const edge = 2 * point
+const across = 1 << 59  // a cross product of edges
+const cut = 1 << 40  // truncated direction bound
 // Carry the nearest point 16 bits finer than a raw step to preserve direction accuracy for very small gaps.
-const fine_point = 17592186044416  // 2^44
-const fine_edge = 35184372088832  // 2^45
+const fine_point = 1 << 44
+const fine_edge = 2 * fine_point
 // Stop GJK or EPA once the upper and lower distance bounds agree within this many raw steps.
 const tolerance = 2
 // Maximum iterations for GJK/EPA and polytope capacity limits for EPA.
@@ -39,21 +39,21 @@ export struct Solid {
   /// Expansion radius added around `core`, in meters.
   radius: fixed64 in 0..=reach
   /// Position and orientation of `core` in world space.
-  place: Places.Place
+  place: Transforms.Transform
 }
 
 /// Result of a separation or penetration query between two solids.
 export struct Gap {
   /// Signed distance in meters: positive when separated, negative penetration depth when overlapping.
-  apart: fixed64
+  signed_distance: fixed64
   /// Unit separation axis pointing from the first solid toward the second (direction to move the second to separate).
   normal: unit64x3
   /// Nearest point on the first solid when separated, or deepest point along `normal` when overlapping.
-  on_a: fixed64x3
+  point_on_a: fixed64x3
   /// Nearest point on the second solid when separated, or deepest point opposite `normal` when overlapping.
-  on_b: fixed64x3
+  point_on_b: fixed64x3
   /// Total support evaluations performed by GJK and EPA.
-  supports: u32
+  support_evaluations: u32
 }
 
 // Minkowski difference point `w` and the corresponding point `a` on the first core, relative to the first origin.
@@ -91,7 +91,7 @@ struct Deep {
 /// can run out of steps, such as a rod in the middle of a cylinder, about as deep every way: then they are exact to a
 /// centimeter. That error grows with the solids.
 export fn gap(a: Solid, b: Solid) -> Gap? {
-  let offset: fixed64x3 in -apart_most..=apart_most = b.place.at - a.place.at else { return none }
+  let offset: fixed64x3 in -apart_most..=apart_most = b.place.position - a.place.position else { return none }
   let simplex = stack([Vertex; 4])
   var count: u32 in 1..=4 = 1
   var steps: u32 in 0..=most_steps + 1 = 1
@@ -136,30 +136,30 @@ export fn gap(a: Solid, b: Solid) -> Gap? {
     // Cores are separated; subtract both radii so shallow overlaps stay in the GJK path.
     let normal = unit_of(v = -v)
     let core_gap = from_raw(i64((isqrt(u128(size_fine(p = v))) + (1 << 15)) >> 16))
-    let at_a = a.place.at + from_raws(v = on)
+    let at_a = a.place.position + from_raws(v = on)
     let at_b = at_a - from_raws(v = coarse(v = v))
     return Gap(
-      apart = core_gap - a.radius - b.radius,
+      signed_distance = core_gap - a.radius - b.radius,
       normal = normal,
-      on_a = at_a + normal * a.radius,
-      on_b = at_b - normal * b.radius,
-      supports = steps,
+      point_on_a = at_a + normal * a.radius,
+      point_on_b = at_b - normal * b.radius,
+      support_evaluations = steps,
     )
   }
   let deep = depth(a = a, b = b, offset = offset, simplex = simplex, count = count, on = on)
   let normal = unit_of(v = deep.way)
-  let at_a = a.place.at + from_raws(v = deep.a)
+  let at_a = a.place.position + from_raws(v = deep.a)
   let at_b = at_a - normal * deep.depth
   return Gap(
-    apart = -(deep.depth + a.radius + b.radius),
+    signed_distance = -(deep.depth + a.radius + b.radius),
     normal = normal,
-    on_a = at_a + normal * a.radius,
-    on_b = at_b - normal * b.radius,
-    supports = steps + deep.steps,
+    point_on_a = at_a + normal * a.radius,
+    point_on_b = at_b - normal * b.radius,
+    support_evaluations = steps + deep.steps,
   )
 }
 
-every(
+property(
   kind_a: u32 in 0..=4,
   size_a: fixed64x3 in 0..=4,
   radius_a: fixed64 in 0..=1,
@@ -200,70 +200,78 @@ every(
   // Separation distance (negative when overlapping) is the maximum over all unit axes. Check that `g.normal` achieves
   // `g.apart` and neither a nearby axis nor a random axis exceeds it by more than 16 raw steps, or by more than 1 cm
   // where the steps may have run out.
-  let slack = if g.supports <= most_steps then from_raw(16) else 0.01
-  parted(a = a, b = b, way = g.normal) >= g.apart - slack  // Moving `b` by the depth along the normal separates them.
+  let slack = if g.support_evaluations <= most_steps then from_raw(16) else 0.01
+  parted(a = a, b = b, way = g.normal) >= g.signed_distance - slack  // Moving `b` by the depth along the normal separates them.
   let n: fixed64x3 = (from_raw(raw(g.normal.x) >> 46), from_raw(raw(g.normal.y) >> 46), from_raw(raw(g.normal.z) >> 46))
   let near = Vectors.unit(v = n + look / 16) else { return true }
-  parted(a = a, b = b, way = near) <= g.apart + slack
+  parted(a = a, b = b, way = near) <= g.signed_distance + slack
   let drawn = Vectors.unit(v = look) else { return true }
-  parted(a = a, b = b, way = drawn) <= g.apart + slack
+  parted(a = a, b = b, way = drawn) <= g.signed_distance + slack
   // Witness points are separated by `g.apart` along `g.normal`.
-  let between = g.on_b - g.on_a - g.normal * g.apart
+  let between = g.point_on_b - g.point_on_a - g.normal * g.signed_distance
   all(abs(between) <= (from_raw(8), from_raw(8), from_raw(8)))
   // Each lies in its solid, where that reaches farthest toward the other or, when they overlap, into it.
-  holds(s = a, at = g.on_a, look = drawn, slack = slack) and holds(s = b, at = g.on_b, look = drawn, slack = slack)
-  along(p = g.on_a, way = g.normal) >= reaches(s = a, way = g.normal) - slack
-  along(p = g.on_b, way = -g.normal) >= reaches(s = b, way = -g.normal) - slack
+  holds(s = a, at = g.point_on_a, look = drawn, slack = slack)
+      and holds(s = b, at = g.point_on_b, look = drawn, slack = slack)
+  along(p = g.point_on_a, way = g.normal) >= reaches(s = a, way = g.normal) - slack
+  along(p = g.point_on_b, way = -g.normal) >= reaches(s = b, way = -g.normal) - slack
 }
 
 example {
   let still: unit64x4 = (0, 0, 0, 1)
   let cube = Supports.Core.box((1, 1, 1))
   // Cubes separated by 1 m along x, and overlapping by 0.5 m.
-  let a = Solid(core = cube, radius = 0, place = Places.Place(at = (0, 0, 0), turn = still))
-  let apart = gap(a = a, b = Solid(core = cube, radius = 0, place = Places.Place(at = (3, 0, 0), turn = still))) else {
-    return false
-  }
-  apart.apart == 1 and apart.normal == (1, 0, 0)
-  let into = gap(
+  let a = Solid(core = cube, radius = 0, place = Transforms.Transform(position = (0, 0, 0), rotation = still))
+  let apart = gap(
     a = a,
-    b = Solid(core = cube, radius = 0, place = Places.Place(at = (1.5, 0, 0.25), turn = still)),
-  ) else { return false }
-  into.apart == -0.5 and into.normal == (1, 0, 0)
-  // Unit spheres 3 m apart along y have nearest points 1 m from each center.
-  let ball = Solid(core = .point, radius = 1, place = Places.Place(at = (0, 0, 0), turn = still))
-  let balls = gap(
-    a = ball,
-    b = Solid(core = .point, radius = 1, place = Places.Place(at = (0, 3, 0), turn = still)),
-  ) else { return false }
-  balls.apart == 1 and balls.on_a == (0, 1, 0) and balls.on_b == (0, 2, 0)
-  // A 2 m rod whose end sits 0.25 m above the cube face overlaps within its 0.5 m radius.
-  let rod = Solid(core = .rod(1), radius = 0.5, place = Places.Place(at = (0, 2.25, 0), turn = still))
-  let grazed = gap(a = a, b = rod) else { return false }
-  grazed.apart == -0.25 and grazed.normal == (0, 1, 0)
-  // A point in a cube, nearest to its top: the points lie above each other, wherever that is on the top.
-  let speck = Solid(core = .point, radius = 0, place = Places.Place(at = (0.25, 0.875, -0.5), turn = still))
-  let sunk = gap(a = a, b = speck) else { return false }
-  sunk.apart == -0.125 and sunk.on_a == (0.25, 1, -0.5) and sunk.on_b == speck.place.at
-  // Balls centered on a corner, an edge and a side of a cube: a radius along the normal is far enough, either way round.
-  for i in 0..3 {
-    let place: fixed64x3 = (1, if i < 2 then 1 else 0.25, if i < 1 then 1 else 0.25)
-    let on = Solid(core = .point, radius = 1, place = Places.Place(at = place, turn = still))
-    let there = gap(a = a, b = on) else { return false }
-    let back = gap(a = on, b = a) else { return false }
-    there.apart == -1 and parted(a = a, b = on, way = there.normal) >= -1 - from_raw(16)
-    back.apart == -1 and parted(a = on, b = a, way = back.normal) >= -1 - from_raw(16)
-    there.on_a == place and back.on_b == place
-  }
-  // A ball centered on the rim of a disc without height: along the disc's axis its radius is far enough.
-  let disc = Supports.Core.cylinder(Supports.Cylinder(radius = 0.5, half = 0))
-  let edge_on = gap(
-    a = ball,
-    b = Solid(core = disc, radius = 0, place = Places.Place(at = (0, 0, 0.5), turn = still)),
+    b = Solid(core = cube, radius = 0, place = Transforms.Transform(position = (3, 0, 0), rotation = still)),
   ) else {
     return false
   }
-  edge_on.apart == -1 and abs(edge_on.normal.y) == 1
+  apart.signed_distance == 1 and apart.normal == (1, 0, 0)
+  let into = gap(
+    a = a,
+    b = Solid(core = cube, radius = 0, place = Transforms.Transform(position = (1.5, 0, 0.25), rotation = still)),
+  ) else { return false }
+  into.signed_distance == -0.5 and into.normal == (1, 0, 0)
+  // Unit spheres 3 m apart along y have nearest points 1 m from each center.
+  let ball = Solid(core = .point, radius = 1, place = Transforms.Transform(position = (0, 0, 0), rotation = still))
+  let balls = gap(
+    a = ball,
+    b = Solid(core = .point, radius = 1, place = Transforms.Transform(position = (0, 3, 0), rotation = still)),
+  ) else { return false }
+  balls.signed_distance == 1 and balls.point_on_a == (0, 1, 0) and balls.point_on_b == (0, 2, 0)
+  // A 2 m rod whose end sits 0.25 m above the cube face overlaps within its 0.5 m radius.
+  let rod = Solid(core = .rod(1), radius = 0.5, place = Transforms.Transform(position = (0, 2.25, 0), rotation = still))
+  let grazed = gap(a = a, b = rod) else { return false }
+  grazed.signed_distance == -0.25 and grazed.normal == (0, 1, 0)
+  // A point in a cube, nearest to its top: the points lie above each other, wherever that is on the top.
+  let speck = Solid(
+    core = .point,
+    radius = 0,
+    place = Transforms.Transform(position = (0.25, 0.875, -0.5), rotation = still),
+  )
+  let sunk = gap(a = a, b = speck) else { return false }
+  sunk.signed_distance == -0.125 and sunk.point_on_a == (0.25, 1, -0.5) and sunk.point_on_b == speck.place.position
+  // Balls centered on a corner, an edge and a side of a cube: a radius along the normal is far enough, either way round.
+  for i in 0..3 {
+    let place: fixed64x3 = (1, if i < 2 then 1 else 0.25, if i < 1 then 1 else 0.25)
+    let on = Solid(core = .point, radius = 1, place = Transforms.Transform(position = place, rotation = still))
+    let there = gap(a = a, b = on) else { return false }
+    let back = gap(a = on, b = a) else { return false }
+    there.signed_distance == -1 and parted(a = a, b = on, way = there.normal) >= -1 - from_raw(16)
+    back.signed_distance == -1 and parted(a = on, b = a, way = back.normal) >= -1 - from_raw(16)
+    there.point_on_a == place and back.point_on_b == place
+  }
+  // A ball centered on the rim of a disc without height: along the disc's axis its radius is far enough.
+  let disc = Supports.Core.cylinder(Supports.Cylinder(radius = 0.5, half_height = 0))
+  let edge_on = gap(
+    a = ball,
+    b = Solid(core = disc, radius = 0, place = Transforms.Transform(position = (0, 0, 0.5), rotation = still)),
+  ) else {
+    return false
+  }
+  edge_on.signed_distance == -1 and abs(edge_on.normal.y) == 1
   // A degenerate box segment inside a cylinder of radius 0.125 m: EPA returns at most the 0.125 m radial depth.
   let drum = built(
     kind = 3,
@@ -284,21 +292,25 @@ example {
     exponent = 2,
   )
   let inside = gap(a = drum, b = pin) else { return false }
-  inside.apart >= -0.125 - from_raw(16)
-  let far = Solid(core = cube, radius = 0, place = Places.Place(at = (2000, 0, 0), turn = still))
+  inside.signed_distance >= -0.125 - from_raw(16)
+  let far = Solid(core = cube, radius = 0, place = Transforms.Transform(position = (2000, 0, 0), rotation = still))
   let none_far = gap(a = a, b = far) else { return true }
-  none_far.supports == 9999
+  none_far.support_evaluations == 9999
 }
 
 // Gallery model, not recorded: superellipsoids with exponents 2, 3, 4, and 8 (worlds/gallery/shapes.md:308) tested
 // against a 0.25 m sphere within 1 m.
-usual(at: fixed64x3 in -1..=1, e: u32 in 0..=3) {
-  let exponent = from_raw(i64(if e == 3 then 8 else e + 2) * 65536)
+workload(at: fixed64x3 in -1..=1, e: u32 in 0..=3) {
+  let exponent = fixed64(if e == 3 then 8 else e + 2)
   let still: unit64x4 = (0, 0, 0, 1)
   let shape = Supports.Superellipsoid(extent = (0.5, 0.25, 0.4), exponent = exponent, along = 0)
   gap(
-    a = Solid(core = .superellipsoid(shape), radius = 0, place = Places.Place(at = (0, 0, 0), turn = still)),
-    b = Solid(core = .point, radius = 0.25, place = Places.Place(at = at, turn = still)),
+    a = Solid(
+      core = .superellipsoid(shape),
+      radius = 0,
+      place = Transforms.Transform(position = (0, 0, 0), rotation = still),
+    ),
+    b = Solid(core = .point, radius = 0.25, place = Transforms.Transform(position = at, rotation = still)),
   )
 }
 
@@ -426,14 +438,16 @@ fn sample(
 // Support point of `solid.core` along world-space `toward`, transformed into local space and back.
 fn placed(solid: Solid, toward: fixed64x3 in -8192..=8192) -> fixed64x3 in -1024..=1024 {
   // Rotation preserves length, keeping `local` within 8192 * sqrt(3) m and `out` within 512 * sqrt(3) m.
-  let local: fixed64x3 in -16384..=16384 = Rotations.turn(
-    q = Rotations.inverse(q = solid.place.turn),
+  let local: fixed64x3 in -16384..=16384 = Rotations.rotate_vector(
+    q = Rotations.inverse(q = solid.place.rotation),
     v = toward,
   ) else {
     return (0, 0, 0)
   }
-  let s = Supports.support(core = solid.core, toward = local)
-  let out: fixed64x3 in -1024..=1024 = Rotations.turn(q = solid.place.turn, v = s) else { return (0, 0, 0) }
+  let s = Supports.support(core = solid.core, direction = local)
+  let out: fixed64x3 in -1024..=1024 = Rotations.rotate_vector(q = solid.place.rotation, v = s) else {
+    return (0, 0, 0)
+  }
   return out
 }
 
@@ -465,7 +479,7 @@ fn beyond(n: i64x3 in -across..=across, w: i64x3 in -point..=point) -> i64 in -(
   let length = isqrt(square_length(m = m) << 40)
   if length == 0 { return 0 }
   // Projection magnitude cannot exceed |w| (< 2^29 raw steps).
-  let out: i128 in -(1 << 31)..=1 << 31 = Wholes.nearest_divide(
+  let out: i128 in -(1 << 31)..=1 << 31 = Integers.nearest_divide(
     a = dot_far(p = m, q = w) << 20,
     b = i128(length),
   ) else {
@@ -564,13 +578,13 @@ fn on_face(p: Vertex, q: Vertex, r: Vertex, mask: u32 in 0..=15) -> Near {
   let mm = i128(square_length(m = m))
   if mm == 0 { return none }
   let lift = dot_far(p = m, q = p.w)
-  let x: i128 in -fine_point..=fine_point = Wholes.nearest_divide(a = (m.x * lift) << 16, b = mm) else {
+  let x: i128 in -fine_point..=fine_point = Integers.nearest_divide(a = (m.x * lift) << 16, b = mm) else {
     return none
   }
-  let y: i128 in -fine_point..=fine_point = Wholes.nearest_divide(a = (m.y * lift) << 16, b = mm) else {
+  let y: i128 in -fine_point..=fine_point = Integers.nearest_divide(a = (m.y * lift) << 16, b = mm) else {
     return none
   }
-  let z: i128 in -fine_point..=fine_point = Wholes.nearest_divide(a = (m.z * lift) << 16, b = mm) else {
+  let z: i128 in -fine_point..=fine_point = Integers.nearest_divide(a = (m.z * lift) << 16, b = mm) else {
     return none
   }
   let at: i64x3 in -fine_point..=fine_point = (x, y, z)
@@ -627,9 +641,9 @@ fn blend(
   let c: i128 in 0..=1 << 60 = sr >> down else { return p }
   let total = a + b + c
   if total == 0 { return p }
-  let x: i128 in -point..=point = Wholes.nearest_divide(a = a * p.x + b * q.x + c * r.x, b = total) else { return p }
-  let y: i128 in -point..=point = Wholes.nearest_divide(a = a * p.y + b * q.y + c * r.y, b = total) else { return p }
-  let z: i128 in -point..=point = Wholes.nearest_divide(a = a * p.z + b * q.z + c * r.z, b = total) else { return p }
+  let x: i128 in -point..=point = Integers.nearest_divide(a = a * p.x + b * q.x + c * r.x, b = total) else { return p }
+  let y: i128 in -point..=point = Integers.nearest_divide(a = a * p.y + b * q.y + c * r.y, b = total) else { return p }
+  let z: i128 in -point..=point = Integers.nearest_divide(a = a * p.z + b * q.z + c * r.z, b = total) else { return p }
   return (x, y, z)
 }
 
@@ -685,9 +699,9 @@ fn square_length(m: i64x3 in -cut..=cut) -> u128 in 0..=3 << 80 {
 
 // Rounds `v * n / d` per lane for `0 < n < d` (result stays within `v`'s range).
 fn over(v: i64x3 in -edge..=edge, n: i128 in 1..=3 << 58, d: i128 in 1..=3 << 58) -> i64x3 in -edge..=edge {
-  let x: i128 in -edge..=edge = Wholes.nearest_divide(a = v.x * n, b = d) else { return i64x3(0) }
-  let y: i128 in -edge..=edge = Wholes.nearest_divide(a = v.y * n, b = d) else { return i64x3(0) }
-  let z: i128 in -edge..=edge = Wholes.nearest_divide(a = v.z * n, b = d) else { return i64x3(0) }
+  let x: i128 in -edge..=edge = Integers.nearest_divide(a = v.x * n, b = d) else { return i64x3(0) }
+  let y: i128 in -edge..=edge = Integers.nearest_divide(a = v.y * n, b = d) else { return i64x3(0) }
+  let z: i128 in -edge..=edge = Integers.nearest_divide(a = v.z * n, b = d) else { return i64x3(0) }
   return (x, y, z)
 }
 
@@ -716,12 +730,12 @@ fn built(
   var core = Supports.Core.point
   if kind == 1 { core = .box(size) }
   if kind == 2 { core = .rod(size.y) }
-  if kind == 3 { core = .cylinder(Supports.Cylinder(radius = size.x, half = size.y)) }
+  if kind == 3 { core = .cylinder(Supports.Cylinder(radius = size.x, half_height = size.y)) }
   if kind == 4 { core = .superellipsoid(Supports.Superellipsoid(extent = size, exponent = exponent, along = 0)) }
-  let turn = Rotations.about(axis = axis, turns = turns) else {
-    return Solid(core = core, radius = radius, place = Places.Place(at = at, turn = (0, 0, 0, 1)))
+  let turn = Rotations.from_axis_angle(axis = axis, turns = turns) else {
+    return Solid(core = core, radius = radius, place = Transforms.Transform(position = at, rotation = (0, 0, 0, 1)))
   }
-  return Solid(core = core, radius = radius, place = Places.Place(at = at, turn = turn))
+  return Solid(core = core, radius = radius, place = Transforms.Transform(position = at, rotation = turn))
 }
 
 // Signed separation between `a` and `b` projected onto unit axis `way`.
@@ -755,7 +769,7 @@ fn reaches(s: Solid, way: unit64x3) -> fixed64 {
     from_raw(raw(way.y) >> 34),
     from_raw(raw(way.z) >> 34)
   )
-  let p: fixed64x3 in -2048..=2048 = placed(solid = s, toward = d) + s.place.at else { return 0 }
+  let p: fixed64x3 in -2048..=2048 = placed(solid = s, toward = d) + s.place.position else { return 0 }
   return along(p = p, way = way) + s.radius
 }
 
@@ -781,13 +795,13 @@ fn over_fine(
   n: i128 in 1..=3 << 58,
   d: i128 in 1..=3 << 58,
 ) -> i64x3 in -fine_edge..=fine_edge {
-  let x: i128 in -fine_edge..=fine_edge = Wholes.nearest_divide(a = (v.x * n) << 16, b = d) else {
+  let x: i128 in -fine_edge..=fine_edge = Integers.nearest_divide(a = (v.x * n) << 16, b = d) else {
     return i64x3(0)
   }
-  let y: i128 in -fine_edge..=fine_edge = Wholes.nearest_divide(a = (v.y * n) << 16, b = d) else {
+  let y: i128 in -fine_edge..=fine_edge = Integers.nearest_divide(a = (v.y * n) << 16, b = d) else {
     return i64x3(0)
   }
-  let z: i128 in -fine_edge..=fine_edge = Wholes.nearest_divide(a = (v.z * n) << 16, b = d) else {
+  let z: i128 in -fine_edge..=fine_edge = Integers.nearest_divide(a = (v.z * n) << 16, b = d) else {
     return i64x3(0)
   }
   return (x, y, z)

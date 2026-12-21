@@ -11,13 +11,13 @@ import Drawing
 import Gpu
 import Os
 import Pacer
-import Presents
+import PresentSlots
 import Refusals
 import Swapchains
 import Texts
 import Device
 
-const none: u32 = 0xFFFFFFFF
+const none: u32 = greatest(u32)
 const frames_in_flight: u64 = 3
 const report_every: u64 = 300
 const publish_slack: u64 = 3000000   // Grace window (ns) after a tick's due time for wait rounding and tick execution.
@@ -66,13 +66,13 @@ struct Area {
 }
 
 /// Returns the size of `Area` in bytes, rounded up to a 4 KiB page boundary.
-export fn room() -> u64 in 0..=4294967295 { return (size(Area) + 4095) & 0xFFFFFFFFFFFFF000 }
+export fn room() -> u64 in 0..=greatest(u32) { return (size(Area) + 4095) & 0xFFFFFFFFFFFFF000 }
 
 /// Opens the 1280x720 window and Vulkan device on the platform thread before helper threads start. If GPU
 /// initialization fails, drains any window events into `ring`, closes the window, and returns the refusal code.
 export fn open(host: Host, a: &Area, ring: ptr) -> Refusals.Why {
   if not Os.open(host = host, os = a.os, width = 1280, height = 720, title = "puck") {
-    exchange(Window, address(a.opened), .failed)
+    atomic_exchange(Window, address(a.opened), .failed)
     return .no_window
   }
   // A synchronous size change during GPU open must reach the worker on the first pump.
@@ -81,12 +81,12 @@ export fn open(host: Host, a: &Area, ring: ptr) -> Refusals.Why {
   if opened != .ready {
     let moved = Os.pump(host = host, os = a.os, ring = ring)
     Os.close(host = host, os = a.os)
-    exchange(Window, address(a.opened), .failed)
+    atomic_exchange(Window, address(a.opened), .failed)
     return why_not(opened = opened)
   }
   a.drawing = none
-  exchange(u32, address(a.spare_free), 1)
-  exchange(Window, address(a.opened), .open)
+  atomic_exchange(u32, address(a.spare_free), 1)
+  atomic_exchange(Window, address(a.opened), .open)
   return .none
 }
 
@@ -112,7 +112,7 @@ export fn swapchain(host: Host, a: &Area) -> bool {
   Swapchains.work(host = host, d = &a.gpu.device, s = &a.gpu.swapchains)
   if a.gpu.device.health == .well { prepare(host = host, a = &a) }
   let took = wrap(host.now_ns() - began)
-  if took > a.slowest_step { exchange(u64, address(a.slowest_step), took) }
+  if took > a.slowest_step { atomic_exchange(u64, address(a.slowest_step), took) }
   return true
 }
 
@@ -125,11 +125,11 @@ fn prepare(host: Host, a: &Area) {
   if a.digest == no_program {
     let line = "this world draws nothing: it has no pass"
     host.log(text = address(line), length = length(line))
-    exchange(u64, address(a.refused), want)
+    atomic_exchange(u64, address(a.refused), want)
     return
   }
   let into: u32 = if a.drawing == 0 then 1 else 0
-  exchange(u32, address(a.spare_free), 0)
+  atomic_exchange(u32, address(a.spare_free), 0)
   let previous = a.gpu.drawing.programs[into].program
   if previous != null { host.release(object = previous) }
   let length = stack(16)
@@ -145,13 +145,13 @@ fn prepare(host: Host, a: &Area) {
     schema = address(a.schema),
   ) == .ready
       and (not a.gpu.drawing.programs[into].depth or Swapchains.give_depth(d = &a.gpu.device, s = &a.gpu.swapchains)) {
-    exchange(u32, address(a.ready_slot), into)
-    exchange(u64, address(a.ready), want)
+    atomic_exchange(u32, address(a.ready_slot), into)
+    atomic_exchange(u64, address(a.ready), want)
   } else {
     a.gpu.drawing.programs[into].program = null      // Clear before release, even if only depth allocation failed.
     if bytes != null { host.release(object = bytes) }
-    exchange(u64, address(a.refused), want)
-    exchange(u32, address(a.spare_free), 1)
+    atomic_exchange(u64, address(a.refused), want)
+    atomic_exchange(u32, address(a.spare_free), 1)
   }
 }
 
@@ -194,16 +194,16 @@ export fn frame(
   // Matching schemas reuse the currently active program immediately without waiting for the swapchain worker.
   let same = a.drawing != none and a.gpu.drawing.programs[a.drawing & 1].schema == schema
   if number != a.asked and not same and (a.asked == prepared or a.asked == a.refused) {
-    if a.asked == prepared and prepared != a.drawing_made { exchange(u32, address(a.spare_free), 1) }
+    if a.asked == prepared and prepared != a.drawing_made { atomic_exchange(u32, address(a.spare_free), 1) }
     a.digest = program
     a.schema = schema
     a.present = present
-    exchange(u64, address(a.asked), number)
+    atomic_exchange(u64, address(a.asked), number)
   }
   // Switch to the prepared program on a frame boundary; the displaced slot stays live until frames in flight retire.
   if number != a.drawing_number and (same or prepared == number) {
     if not same {
-      exchange(u32, address(a.drawing), a.ready_slot)
+      atomic_exchange(u32, address(a.drawing), a.ready_slot)
       a.drawing_made = prepared
     }
     a.drawing_number = number
@@ -257,7 +257,7 @@ fn hold(a: &Area) {
   if a.shown < frames_in_flight { return }
   a.held = a.drawing_number
   a.shown = 0
-  exchange(u32, address(a.spare_free), 1)
+  atomic_exchange(u32, address(a.spare_free), 1)
 }
 
 // Accumulates one presented frame and logs a summary line every report_every frames.
@@ -291,7 +291,7 @@ fn count(t: &Tally, last: &Pacer.Record, mine: &Pacer.Record, cycle: u64, tick_t
   if last.id == 0 or wrap(last.id + 1) != mine.id { return false }
   let gap = sat(mine.began - last.began)
   if mine.world != 0 and last.world != 0 {
-    let stepped = min(wrap(mine.world - last.world), 0xFFFFFFFF) * min(tick_time, 1000000000) / 65536
+    let stepped = min(wrap(mine.world - last.world), greatest(u32)) * min(tick_time, 1000000000) / 65536
     let passed = wrap(mine.start - last.start)
     let off = max(sat(stepped - passed), sat(passed - stepped))
     t.uneven = max(t.uneven, off)
@@ -315,71 +315,71 @@ fn count(t: &Tally, last: &Pacer.Record, mine: &Pacer.Record, cycle: u64, tick_t
 // interval. Unattributed time appears under "elsewhere". Fixed-display refreshes above frame count indicate repeated
 // images.
 fn report(w: &Texts.Writer, g: &Gpu.Block, t: &Tally, region: ptr, present: u32) {
-  Texts.put(w = &w, text = "frames: ")
-  Texts.put_number(w = &w, value = t.counted)
-  Texts.put(w = &w, text = " in ")
-  Texts.put_number(w = &w, value = t.total / 1000000)
-  Texts.put(w = &w, text = " ms, call-to-call mean ")
-  Texts.put_number(w = &w, value = t.total / max(t.counted, 1) / 1000)
-  Texts.put(w = &w, text = " us, longest ")
-  Texts.put_number(w = &w, value = t.longest / 1000)
-  Texts.put(w = &w, text = " us, ")
-  Texts.put_number(w = &w, value = t.refreshes)
-  Texts.put(w = &w, text = " refreshes; shown tick ")
+  Texts.write(w = &w, text = "frames: ")
+  Texts.write_u64(w = &w, value = t.counted)
+  Texts.write(w = &w, text = " in ")
+  Texts.write_u64(w = &w, value = t.total / 1000000)
+  Texts.write(w = &w, text = " ms, call-to-call mean ")
+  Texts.write_u64(w = &w, value = t.total / max(t.counted, 1) / 1000)
+  Texts.write(w = &w, text = " us, longest ")
+  Texts.write_u64(w = &w, value = t.longest / 1000)
+  Texts.write(w = &w, text = " us, ")
+  Texts.write_u64(w = &w, value = t.refreshes)
+  Texts.write(w = &w, text = " refreshes; shown tick ")
   report_slot(w = &w, region = region, present = present)
   report_display(w = &w, g = &g)
-  Texts.put(w = &w, text = " us before a refresh; world uneven by ")
-  Texts.put_number(w = &w, value = t.uneven / 1000)
-  Texts.put(w = &w, text = " us, ")
-  Texts.put_number(w = &w, value = t.uneven_count)
-  Texts.put(w = &w, text = " by over 1 ms; longest after present ")
+  Texts.write(w = &w, text = " us before a refresh; world uneven by ")
+  Texts.write_u64(w = &w, value = t.uneven / 1000)
+  Texts.write(w = &w, text = " us, ")
+  Texts.write_u64(w = &w, value = t.uneven_count)
+  Texts.write(w = &w, text = " by over 1 ms; longest after present ")
   report_longest(w = &w, longest = t.longest, r = &t.before, next = &t.after)
 }
 
 // Pins the newest presentation slot while reading tick and the first two raw i64 values (`spec/layout.md` §10).
 fn report_slot(w: &Texts.Writer, region: ptr, present: u32) {
-  let slot = Presents.pin(region = region, count = present)
+  let slot = PresentSlots.pin_latest(region = region, count = present)
   let there = slot != null and present >= 16
-  let tick = if slot != null then Presents.Slot(slot).tick else 0
+  let tick = if slot != null then PresentSlots.Slot(slot).tick else 0
   var x: i64 = 0
   var y: i64 = 0
   if there {
-    let shown = Presents.after(slot = slot, count = present)
+    let shown = PresentSlots.current_state(slot = slot, count = present)
     if length(shown) >= 16 {
       x = load(i64, shown)
       y = load(i64, shown[8..])
     }
   }
-  if slot != null { Presents.unpin(slot = slot) }
-  Texts.put_number(w = &w, value = tick)
-  Texts.put(w = &w, text = " pos ")
+  if slot != null { PresentSlots.unpin(slot = slot) }
+  Texts.write_u64(w = &w, value = tick)
+  Texts.write(w = &w, text = " pos ")
   signed(w = &w, x = x)
-  Texts.put(w = &w, text = " ")
+  Texts.write(w = &w, text = " ")
   signed(w = &w, x = y)
 }
 
 fn report_display(w: &Texts.Writer, g: &Gpu.Block) {
   let k = g.swapchains.current & 3
-  Texts.put(w = &w, text = "; extent ")
-  Texts.put_number(w = &w, value = g.swapchains.chains[k].width)
-  Texts.put(w = &w, text = "x")
-  Texts.put_number(w = &w, value = g.swapchains.chains[k].height)
-  Texts.put(w = &w, text = " builds ")
-  Texts.put_number(w = &w, value = g.swapchains.builds)
-  Texts.put(
+  Texts.write(w = &w, text = "; extent ")
+  Texts.write_u64(w = &w, value = g.swapchains.chains[k].width)
+  Texts.write(w = &w, text = "x")
+  Texts.write_u64(w = &w, value = g.swapchains.chains[k].height)
+  Texts.write(w = &w, text = " builds ")
+  Texts.write_u64(w = &w, value = g.swapchains.builds)
+  Texts.write(
     w = &w,
     text = if g.pacer.display.cycle == 0 then "; display unknown "
         else if g.pacer.display.varies != 0 then "; display variable "
         else "; display fixed ",
   )
-  Texts.put_number(w = &w, value = g.pacer.display.cycle / 1000)
-  Texts.put(w = &w, text = " us, started ")
-  Texts.put_number(w = &w, value = g.pacer.lead / 1000)
+  Texts.write_u64(w = &w, value = g.pacer.display.cycle / 1000)
+  Texts.write(w = &w, text = " us, started ")
+  Texts.write_u64(w = &w, value = g.pacer.lead / 1000)
 }
 
 // Writes per-stage timing breakdown for the longest frame interval.
 fn report_longest(w: &Texts.Writer, longest: u64, r: &Pacer.Record, next: &Pacer.Record) {
-  Texts.put_number(w = &w, value = r.id)
+  Texts.write_u64(w = &w, value = r.id)
   part(w = &w, name = ": gate ", ns = r.gate)
   part(w = &w, name = " slot ", ns = r.slot)
   part(w = &w, name = " acquire ", ns = r.acquire)
@@ -390,32 +390,32 @@ fn report_longest(w: &Texts.Writer, longest: u64, r: &Pacer.Record, next: &Pacer
   part(w = &w, name = " release ", ns = r.release)
   part(w = &w, name = " handover ", ns = r.handover)
   let parts = r.gate + r.slot + r.acquire + r.record + r.submit + r.present + r.wait + r.release + r.handover
-  Texts.put(w = &w, text = " us, then ")
-  Texts.put_number(w = &w, value = next.between / 1000)
-  Texts.put(w = &w, text = " waiting for ")
-  Texts.put_number(w = &w, value = next.tries + 1)
-  Texts.put(w = &w, text = " starts, ")
-  Texts.put_number(w = &w, value = next.lost / 1000)
-  Texts.put(w = &w, text = " in ")
-  Texts.put_number(w = &w, value = next.tries)
-  Texts.put(w = &w, text = " tries with no image, ")
-  Texts.put_number(w = &w, value = sat(longest - wrap(parts + next.between + next.lost)) / 1000)
-  Texts.put(w = &w, text = " elsewhere")
+  Texts.write(w = &w, text = " us, then ")
+  Texts.write_u64(w = &w, value = next.between / 1000)
+  Texts.write(w = &w, text = " waiting for ")
+  Texts.write_u64(w = &w, value = next.tries + 1)
+  Texts.write(w = &w, text = " starts, ")
+  Texts.write_u64(w = &w, value = next.lost / 1000)
+  Texts.write(w = &w, text = " in ")
+  Texts.write_u64(w = &w, value = next.tries)
+  Texts.write(w = &w, text = " tries with no image, ")
+  Texts.write_u64(w = &w, value = sat(longest - wrap(parts + next.between + next.lost)) / 1000)
+  Texts.write(w = &w, text = " elsewhere")
 }
 
 fn part(w: &Texts.Writer, name: [u8], ns: u32) {
-  Texts.put(w = &w, text = name)
-  Texts.put_number(w = &w, value = u64(ns) / 1000)
+  Texts.write(w = &w, text = name)
+  Texts.write_u64(w = &w, value = u64(ns) / 1000)
 }
 
 fn signed(w: &Texts.Writer, x: i64) {
-  if x < 0 { Texts.put(w = &w, text = "-") }
-  Texts.put_number(w = &w, value = if x < 0 then wrap(u64(wrap(0 - x))) else wrap(x))
+  if x < 0 { Texts.write(w = &w, text = "-") }
+  Texts.write_u64(w = &w, value = if x < 0 then wrap(u64(wrap(0 - x))) else wrap(x))
 }
 
 /// Marks one helper thread (frame or swapchain) as having exited.
 export fn ended(a: &Area) {
-  let was = add(u32, address(a.left), 1)
+  let was = atomic_add(u32, address(a.left), 1)
 }
 
 /// Shuts down the `helpers` threads, GPU, and window on the window's creating thread. Returns `true` once the window is
@@ -437,7 +437,7 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
       break
     }
     if wrap(done + 1) == helpers and not asked_quit {
-      exchange(u32, address(a.quit), 1)
+      atomic_exchange(u32, address(a.quit), 1)
       asked_quit = true
       since = host.now_ns()
     }
@@ -462,6 +462,6 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     if bytes != null { host.release(object = bytes) }
   }
   Os.close(host = host, os = a.os)
-  exchange(Window, address(a.opened), .closed)
+  atomic_exchange(Window, address(a.opened), .closed)
   return true
 }

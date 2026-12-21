@@ -17,7 +17,7 @@ internal static partial class Why {
             var due = Due(memory, at);
             return Member switch {
                 ".running" => tag == 0 ? "false" : "true",
-                ".left" => (due > tick ? Math.Min(due - tick, uint.MaxValue) : 0).ToString(),
+                ".ticks_left" => (due > tick ? Math.Min(due - tick, uint.MaxValue) : 0).ToString(),
                 _ => tag switch { 0 => "idle", 1 => "started", _ => "waiting" },
             };
         }

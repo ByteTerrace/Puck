@@ -210,9 +210,37 @@ public static class Listing {
         1 6F 66 0 2 0 *|vmovdqa|ry, my
         1 70 66 0 0 0 *|pshufd|rx, mx, i
         1 70 66 0 2 0 *|vpshufd|ry, my, i
+        1 71 66 0 2 0 2|vpsrlw|vy, my, i
+        1 71 66 0 2 0 6|vpsllw|vy, my, i
+        1 72 66 0 2 0 2|vpsrld|vy, my, i
+        1 72 66 0 2 0 6|vpslld|vy, my, i
+        1 75 66 0 2 0 *|vpcmpeqw|ry, vy, my
+        1 D5 66 0 2 0 *|vpmullw|ry, vy, my
+        1 D9 66 0 2 0 *|vpsubusw|ry, vy, my
+        1 DD 66 0 2 0 *|vpaddusw|ry, vy, my
+        1 F9 66 0 2 0 *|vpsubw|ry, vy, my
+        1 FA 66 0 2 0 *|vpsubd|ry, vy, my
+        1 FB 66 0 2 0 *|vpsubq|ry, vy, my
+        1 FD 66 0 2 0 *|vpaddw|ry, vy, my
+        1 FE 66 0 2 0 *|vpaddd|ry, vy, my
+        2 3A 66 0 1 0 *|vpminuw|rx, vx, mx
+        2 3A 66 0 2 0 *|vpminuw|ry, vy, my
+        2 3B 66 0 2 0 *|vpminud|ry, vy, my
+        2 3E 66 0 2 0 *|vpmaxuw|ry, vy, my
+        2 3F 66 0 2 0 *|vpmaxud|ry, vy, my
+        2 40 66 0 2 0 *|vpmulld|ry, vy, my
+        2 58 66 0 2 0 *|vpbroadcastd|ry, mx
+        2 79 66 0 2 0 *|vpbroadcastw|ry, mx
+        3 02 66 0 2 0 *|vpblendd|ry, vy, my, i
+        3 0E 66 0 2 0 *|vpblendw|ry, vy, my, i
         1 73 66 0 2 0 2|vpsrlq|vy, my, i
         1 73 66 0 2 0 6|vpsllq|vy, my, i
+        1 71 66 0 1 0 2|vpsrlw|vx, mx, i
         1 74 66 0 2 0 *|vpcmpeqb|ry, vy, my
+        1 D7 66 0 2 0 *|vpmovmskb|r4, my
+        1 DA 66 0 1 0 *|vpminub|rx, vx, mx
+        1 F6 66 0 2 0 *|vpsadbw|ry, vy, my
+        2 41 66 0 1 0 *|vphminposuw|rx, mx
         1 76 66 0 0 0 *|pcmpeqd|rx, mx
         1 76 66 0 2 0 *|vpcmpeqd|ry, vy, my
         1 77 00 0 0 0 *|vzeroupper|

@@ -140,8 +140,8 @@ sealed class Steps {
         var carried = Carried(l);
         var sums = new List<Apart.Gathered>();
         for (var k = 0; k < carried.Count; k++) {
-            // A count is known at every step, so no partial sums need to meet.
-            if (CountOf(carried[k].Name) is null && Gathers(l, k) is { } sum) sums.Add(sum);
+            // A count is known at every step, so no partial sums need to meet. One that takes the same constant at each step is a count that may wrap.
+            if (CountOf(carried[k].Name) is null && Gathers(l, k) is { } sum && !(sum is { Op: Arith.Add, Through: [Binary x] } && (One(x.A) ?? One(x.B)) is not null)) sums.Add(sum);
         }
         var plain = Enumerable.Range(0, carried.Count).Where(k => !sums.Exists(s => s.Carry == k)).ToList();
         var leaves = false;
@@ -502,6 +502,7 @@ sealed class Steps {
             Select s => RangeOf(s.A).Both(RangeOf(s.B)),
             Lookup t when module.Tables.FirstOrDefault(x => x.Name == t.Table) is { } table && v.Type.IsInt => table.Values.Select(x => Literals.Value(table.Element, x)).Aggregate(new Ends(Far, -Far), (a, x) => a.Both(new(x, x))),
             If x when Place(x.Results, v) is var k && x.Else is not null => x.Regions.Select(r => RangeOf(((Yield)r.Body[^1]).Values[k])).Aggregate((a, b) => a.Both(b)),
+            null when function.Holds.Any(h => h.Times == v) => new(0, uint.MaxValue),
             null when handed.TryGetValue(v.Name, out var at) => at.Of.Index && at.At == 0 ? new(0, Turns(at.Of) - 1)
                 : v.Type.IsInt && CountOf(v.Name) is { } n ? Exact(RangeOf(n.From) + new Ends(0, Turns(n.Of) - 1) * n.Step) : whole,
             _ => whole,
@@ -585,7 +586,9 @@ sealed class Steps {
             case Load x: Add(false, x.Address, new(x.Offset, (BigInteger)x.Offset + Size(x.Result.Type) - 1)); return null;
             case Pir.Store x: Add(true, x.Address, new(x.Offset, (BigInteger)x.Offset + Size(x.Stored.Type) - 1)); return null;
             case Call x: {
-                if (SummaryOf(x.Callee) is not { } does) return $"nothing says what `{x.Callee}` touches";
+                if (SummaryOf(x.Callee) is not { } does) {
+                    return module.Functions.Any(f => f.Name == x.Callee && f.Depth > 0) ? $"`{Cycle.Written(x.Callee)}` calls itself, and nothing says what all of its calls touch" : $"nothing says what `{x.Callee}` touches";
+                }
                 if (does.Stops is { } stops) return stops;
                 if (does.Elsewhere) return $"`{x.Callee}` reads or writes through a pointer that it loads";
                 var args = x.Args.ToList();
@@ -661,14 +664,20 @@ sealed class Steps {
     /// <summary>The number of the last step, worked out before the loop: each of <c>Others</c> times its factor, and <c>Plus</c>. Below zero it is the first step.</summary>
     /// <param name="Low">It is never below this.</param>
     /// <param name="High">It is never above this.</param>
-    public sealed record Final(IReadOnlyList<(Value Of, long By)> Others, long Plus, BigInteger Low, BigInteger High);
+    /// <param name="Counting">The comparisons that hold at every step but the last, by name.</param>
+    public sealed record Final(IReadOnlyList<(Value Of, long By)> Others, long Plus, BigInteger Low, BigInteger High, IReadOnlySet<string> Counting);
 
-    /// <summary>The number of the last step, if the loop ends by a count, or by its bound alone. A loop that its bound stops first has its last step there.</summary>
+    /// <summary>
+    /// The number of the last step, if the loop ends by a count, or by its bound alone. A loop that its bound stops first has its last step there, and one that a step
+    /// may leave ends there if none does.
+    /// </summary>
     public Final? Last() {
         var l = loop!;
-        if (Last(l).While is not { } w || made.GetValueOrDefault(w.Name) is Const { Lanes: [var always] } && always == 1) return l.Bound is 0 or > uint.MaxValue ? null : new([], l.Bound - 1, l.Bound - 1, l.Bound - 1);
-        if (Asked(w) is not var (past, op)) return null;
-        if (past.Base is not null || !BigInteger.Abs(past.Terms.GetValueOrDefault(Turn).By).IsOne) return null;
+        var counting = new HashSet<string>(StringComparer.Ordinal);
+        if (Last(l).While is not { } w || Asked(w, counting) is not var (past, op)) {
+            // A condition that says nothing of a count is a step's own. The loop promises that it is over by its bound only if a count ends it.
+            return l.Bound is 0 or > uint.MaxValue || l.Ends || counting.Count > 0 ? null : new([], l.Bound - 1, l.Bound - 1, l.Bound - 1, counting);
+        }
         if (past.Terms[Turn].By.Sign < 0) (past, op) = (new Line(null, Line.None, 0).Add(past, -1), op switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => op });
         // Step k goes on while k + rest is below zero, or up to it.
         if (op is not (Cmp.Lt or Cmp.Le or Cmp.Ne)) return null;
@@ -676,20 +685,31 @@ sealed class Steps {
         var last = new Line(null, Line.None, op == Cmp.Le ? 1 : 0).Add(rest, -1);
         if (Parts(last) is not { } others || Small(last.Plus) is not { } plus) return null;
         var ends = Reach(last);
-        if (last.Terms.Count > 0) return new(others, plus, ends.Low, ends.High);
+        if (last.Terms.Count > 0) return new(others, plus, ends.Low, ends.High, counting);
         var stops = BigInteger.Max(0, last.Plus);
         if (l.Bound != 0) stops = BigInteger.Min(stops, l.Bound - 1);
-        return new([], (long)stops, stops, stops);
+        return new([], (long)stops, stops, stops, counting);
     }
 
-    /// <summary>What <paramref name="condition"/> holds against zero. A <c>continue</c> asks the same on each way through a step.</summary>
-    (Line Past, Cmp Op)? Asked(Value condition) {
+    /// <summary>
+    /// What <paramref name="condition"/> holds against zero as it counts the steps. A <c>continue</c> asks the same on each way through a step, and one that leaves asks nothing.
+    /// The comparisons that count go into <paramref name="counting"/>.
+    /// </summary>
+    (Line Past, Cmp Op)? Asked(Value condition, HashSet<string> counting) {
         switch (made.GetValueOrDefault(condition.Name)) {
-            case Compare { A.Type: { IsInt: true, Lanes: 1 } } c: return (Whole(c.A).Add(Whole(c.B), -1), c.Op);
+            case Compare { A.Type: { IsInt: true, Lanes: 1 } } c when Whole(c.A).Add(Whole(c.B), -1) is { Base: null } past && BigInteger.Abs(past.Terms.GetValueOrDefault(Turn).By).IsOne:
+                counting.Add(condition.Name);
+                return (past, c.Op);
+            case Binary { Op: Arith.And } b: {
+                var (a, c) = (Asked(b.A, counting), Asked(b.B, counting));
+                return a is null ? c : c is null ? a : null;
+            }
             case If { Else: { } other } x: {
                 var at = x.Results.ToList().IndexOf(condition);
-                return Asked(((Yield)x.Then.Body[^1]).Values[at]) is var (a, one) && Asked(((Yield)other.Body[^1]).Values[at]) is var (b, two) && one == two
-                    && a.Base is null && b.Base is null && a.Add(b, -1) is { Terms.Count: 0, Plus.IsZero: true } ? (a, one) : null;
+                var (a, b) = (((Yield)x.Then.Body[^1]).Values[at], ((Yield)other.Body[^1]).Values[at]);
+                if (One(a) is { IsZero: true }) return Asked(b, counting);
+                if (One(b) is { IsZero: true }) return Asked(a, counting);
+                return Asked(a, counting) is var (one, how) && Asked(b, counting) is var (two, too) && how == too && one.Add(two, -1) is { Terms.Count: 0, Plus.IsZero: true } ? (one, how) : null;
             }
             default: return null;
         }
@@ -722,19 +742,13 @@ sealed class Steps {
 
     /// <summary>
     /// Whether the bytes of the load or store <paramref name="access"/> at the steps from <paramref name="first"/> up to and without <paramref name="past"/> can be read even
-    /// where no step touches them. It trusts nothing that is proved inside the loop, only the numbers of the steps, what is known before it, and what a <c>stack</c>, a parameter
-    /// or a loaded pointer holds.
+    /// where no step touches them. It trusts nothing that is proved inside the loop, only the numbers of the steps, what is known before it, and what a <c>stack</c>, a parameter,
+    /// an <c>offset</c> or a loaded pointer holds. No step asked about lies behind the last one that <see cref="Last()"/> gives.
     /// </summary>
     /// <param name="under">Conditions that hold there.</param>
     public bool Readable(Instr access, long first, long past, IReadOnlyList<(Value Condition, bool Holds)> under) {
         var (address, offset, size) = access is Pir.Store s1 ? (s1.Address, s1.Offset, Size(s1.Stored.Type)) : access is Load l1 ? (l1.Address, l1.Offset, Size(l1.Result.Type)) : throw new ArgumentException(null, nameof(access));
         if (Address(address, false) is not { Base: { } b } at || !at.Terms.All(t => t.Key.StartsWith(Turn, StringComparison.Ordinal) || t.Value.Outside)) return false;
-        var holds = made.GetValueOrDefault(b.Name) switch {
-            Stack { Used: null } s => s.Bytes,
-            Load l => l.Holds,
-            null when function.Params.ToList().FindIndex(p => p.Name == b.Name) is >= 0 and var k && k < function.Holds.Count => function.Holds[k],
-            _ => 0,
-        };
         Ends Of(string term) {
             if (term == Turn) return new(first, past - 1);
             // What is known of a value from before the loop holds at each of its steps.
@@ -756,8 +770,92 @@ sealed class Steps {
             }
             return ends;
         }
-        var reach = at.Terms.Select(t => Of(t.Key) * t.Value.By).Aggregate(new Ends(at.Plus, at.Plus), (a, x) => a + x);
-        return reach.Low + offset >= 0 && reach.High + offset + size <= holds;
+        Ends All(Line x) => x.Terms.Select(t => Of(t.Key) * t.Value.By).Aggregate(new Ends(x.Plus, x.Plus), (a, y) => a + y);
+
+        // The last step by the values that count it: a view holds as many elements as its length says, which is one of them.
+        final ??= Last() is { } last ? last.Others.Aggregate(new Line(null, Line.None, last.Plus), (sum, x) => sum.Add(Whole(x.Of), x.By)) : null;
+        return Held(address).Any(h => {
+            var past = at.Add(Address(h.From, false)!, -1);
+            if (All(past).Low + offset < 0) return false;
+            var room = new Line(null, Line.None, h.Holds.Times is null ? h.Holds.Bytes : 0);
+            if (h.Holds.Times is { } times) room = room.Add(Whole(times), h.Holds.Bytes);
+            var left = room.Add(past, -1) is var all ? all with { Plus = all.Plus - offset - size } : null;
+            var step = past.Terms.GetValueOrDefault(Turn).By;
+            // The conditions around the loop compare numbers of elements, and each has as many bytes as a step moves on by.
+            bool Fits(Line room) => Positive(room, Around(), All, BigInteger.Max(1, step));
+            return Fits(left!) || step.Sign > 0 && final is not null && Fits(left!.Add(Term(Turn, new(0, 0), false), step).Add(final, -step));
+        });
+    }
+
+    Line? final;
+    List<Line>? around;
+
+    /// <summary>Whether <paramref name="sum"/>, of values from before the loop, is never below zero: by their ranges, or because one that is <paramref name="known"/> not to be is no greater, taken <paramref name="by"/> times.</summary>
+    static bool Positive(Line sum, IReadOnlyList<Line> known, Func<Line, Ends> range, BigInteger by) => range(sum).Low >= 0 || known.Any(k => range(sum.Add(k, -by)).Low >= 0);
+
+    /// <summary>What the conditions around the loop say: sums that are never below zero there.</summary>
+    IReadOnlyList<Line> Around() {
+        if (around is not null) return around;
+        var all = around = [];
+        var way = new Stack<(Value Condition, bool Holds)>();
+        _ = Within(function.Body);
+        foreach (var (condition, holds) in way) Learn(condition, holds);
+        return all;
+
+        // From the inside out, so that the outermost condition is learned first.
+        bool Within(Region r) => r.Body.Any(i => ReferenceEquals(i, loop) || (i is If x ? Side(x, x.Then, true) || x.Else is { } other && Side(x, other, false) : i.Regions.Any(Within)));
+
+        bool Side(If x, Region arm, bool holds) {
+            if (!Within(arm)) return false;
+            way.Push((x.Cond, holds));
+            return true;
+        }
+
+        // A difference that would wrap below zero does not where an earlier condition says so, as in `a < n and b <= n - a`.
+        Line Exact(Value v) {
+            var (of, types) = (v, new List<PType> { v.Type });
+            for (; made.GetValueOrDefault(of.Name) is Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type.IsInt: true } c; types.Add(of.Type)) of = c.A;
+            return made.GetValueOrDefault(of.Name) is Binary { Op: Arith.Sub, Mode: Mode.Wrap, Result.Type: { IsSigned: false, Lanes: 1 } } b && types.TrueForAll(t => RangeOf(b.A).Within(Fits(t)))
+                && Whole(b.A).Add(Whole(b.B), -1) is var gap && Positive(gap, all, x => Reach(x), 1) ? gap : Whole(v);
+        }
+
+        void Learn(Value condition, bool holds) {
+            switch (made.GetValueOrDefault(condition.Name)) {
+                case Compare { A.Type: { IsInt: true, Lanes: 1 } } c: {
+                    var (op, gap) = (holds ? c.Op : c.Op.Inverse, Exact(c.A).Add(Exact(c.B), -1));
+                    if (op is Cmp.Gt or Cmp.Ge or Cmp.Eq) all.Add(gap with { Plus = gap.Plus - (op == Cmp.Gt ? 1 : 0) });
+                    if (op is Cmp.Lt or Cmp.Le or Cmp.Eq) all.Add(new Line(null, Line.None, op == Cmp.Lt ? -1 : 0).Add(gap, -1));
+                    break;
+                }
+                case Unary { Op: UnaryOp.Not } n: Learn(n.A, !holds); break;
+                case Binary { Op: Arith.And or Arith.Or } b when b.Op == Arith.And == holds: Learn(b.A, holds); Learn(b.B, holds); break;
+                case If { Else: { } other } x: {
+                    // `a and b` is an `if` that gives a constant where `a` decides.
+                    var at = x.Results.ToList().IndexOf(condition);
+                    var (a, b) = (((Yield)x.Then.Body[^1]).Values[at], ((Yield)other.Body[^1]).Values[at]);
+                    if (One(b) is { } no && no.IsZero == holds) { Learn(x.Cond, true); Learn(a, holds); }
+                    else if (One(a) is { } yes && yes.IsZero == holds) { Learn(x.Cond, false); Learn(b, holds); }
+                    break;
+                }
+            }
+        }
+    }
+
+    /// <summary>The pointers that lie on the way to <paramref name="at"/> of which something says what they hold, where that is known before the loop.</summary>
+    IEnumerable<(Value From, Extent Holds)> Held(Value at) {
+        while (true) {
+            var maker = made.GetValueOrDefault(at.Name);
+            var holds = inside.Contains(at.Name) ? default : maker switch {
+                Stack { Used: null } s => new(s.Bytes),
+                Load l => new(l.Holds),
+                Offset o => o.Holds,
+                null when function.Params.ToList().FindIndex(p => p.Name == at.Name) is >= 0 and var k && k < function.Holds.Count => function.Holds[k],
+                _ => default,
+            };
+            if (holds.Bytes > 0) yield return (at, holds);
+            if ((maker switch { Offset o => o.Address, Indexed x => x.Address, null when handed.ContainsKey(at.Name) => CountOf(at.Name)?.From, _ => null }) is not { } from) yield break;
+            at = from;
+        }
     }
 
     /// <summary>Whether <paramref name="v"/> is worked out without overflow from numbers of steps and constants, whether or not a step gets there.</summary>

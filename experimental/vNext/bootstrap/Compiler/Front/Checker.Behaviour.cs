@@ -22,8 +22,9 @@ public sealed partial class Checker {
             }, Stand(s.Span, "u32"));
             return Ty.Unknown;
         }
-        Ty Plain(Syntax type) {
+        Ty Plain(Syntax type, bool gives = false) {
             var made = type.Kind == SyntaxKind.BehaviourType ? NotHere(type) : Type(type);
+            if (made is Ty.Record { InPlace: true, HoldsView: false, Asks: false } && !gives) return Ty.View.Of(made);  // Read where it lies.
             if (made is not (Ty.View or Ty.Ref or Ty.Owner or Ty.Table or Ty.Behaviour) && !made.HoldsView && !made.InPlace) return made;
             Error("T045", type.Span, new($"A behaviour cannot take or give `{made}`") {
                 Note = "Its parameters and result are values: numbers, vectors, enums and structs without views or arrays.",
@@ -31,8 +32,8 @@ public sealed partial class Checker {
             }, Stand(type.Span, "u32"));
             return Ty.Unknown;
         }
-        var takes = (s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Where(p => p.Nodes.Count > 0 && NameOf(p, 0) is not null).Select(p => (NameOf(p, 0)!, Plain(p.Nodes[^1]))).ToArray();
-        var made = new Ty.Behaviour(takes, ResultNode(s) is { } r ? Plain(r) : Ty.None);
+        var takes = (s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Where(p => p.Nodes.Count > 0 && NameOf(p, 0) is not null).Select(p => (NameOf(p, 0)!, Plain(p.Nodes[^1], false))).ToArray();
+        var made = new Ty.Behaviour(takes, ResultNode(s) is { } r ? Plain(r, true) : Ty.None);
         foreach (var type in made.Takes.Select(t => t.Type).Append(made.Gives)) {
             Touch(type, s.Span, f);
         }
@@ -231,7 +232,7 @@ public sealed partial class Checker {
             { Kind: SyntaxKind.Name } when Find(s.Text) is null => new[] { s.Text, s.Text + FunctionSymbol.Float }.Select(n => functions.GetValueOrDefault(n)).OfType<FunctionSymbol>()
                 .Select(f => (f.Facts, Has: new Ty.Behaviour(f.Parameters.Select(p => (p.Name, p.Type)).ToArray(), f.Result), Call: (Func<Callee>)(() => {
                     Noted(s.Span, "", f.Name.Split(FunctionSymbol.Made)[0], null, Uses.Calls);
-                    current.Calls.Add((f, s.Span));
+                    current.Calls.Add(new(f, s.Span) { Refused = InBlock(f) });
                     return new Callee.Local(f);
                 }))).ToList(),
             { Kind: SyntaxKind.Select, Nodes: [var of] } when s.Token(TokenKind.Name) is { } member && ModuleNamed(of) && IsImport(of.Text) && doors.To(of.Text) is { } door =>
@@ -277,5 +278,5 @@ public sealed partial class Checker {
 
     /// <summary>Whether the statement gives the value of the block for a behaviour, as the last one of each of its ways does.</summary>
     bool Hands(Syntax s, Ty result) => handing == loops && result != Ty.None && s.Nodes.Count > 0
-        && (s.Kind == SyntaxKind.Value || s.Kind == SyntaxKind.Call && Quietly(s.Nodes[^1], result is Ty.Maybe ? null : result).Type != Ty.None);
+        && (s.Kind == SyntaxKind.Value || s.Kind == SyntaxKind.Call && Quietly(s.Nodes[0], result is Ty.Maybe ? null : result).Type != Ty.None);
 }

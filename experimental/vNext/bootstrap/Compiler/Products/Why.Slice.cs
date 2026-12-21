@@ -14,8 +14,8 @@ internal static partial class Why {
     // A dynamic dependence graph (Agrawal and Horgan, PLDI 1990). Nodes describe occurrences,
     // not instructions. A loop can give the very same SSA name a different parent on each turn.
     sealed class Cause(string? text, Cause[] parents) {
-        public string? Text { get; } = text;
-        public Cause[] Parents { get; } = parents;
+        public string? Text { get; set; } = text;
+        public Cause[] Parents { get; set; } = parents;
         public (ulong Tick, int Offset)? Earlier { get; init; }
         public Series? Group { get; init; }
         public long Ordinal { get; init; }
@@ -64,12 +64,16 @@ internal static partial class Why {
             public int? Seeking { get; set; }
             public Origin Origin { get; init; }
             public int Returns => Origin.Returns;
-            public bool Adapter => Origin.Name is null;
+            /// <summary>Whether the function only calls another one, which is told instead: one that the compiler made to fit a block to a callee, or that enters a cycle of calls.</summary>
+            public bool Adapter => Origin.Name is null || Enters;
+            public bool Enters { get; init; }
             public Source Source { get; } = source;
             public string Function { get; } = name;
             public string Result(int k) => k < results.Length && results[k] != "" ? $"{results[k]} = " : "";
             public readonly Dictionary<string, Cause?> Values = new(StringComparer.Ordinal);
             public readonly Dictionary<string, string> Comparisons = new(StringComparer.Ordinal);
+            /// <summary>The words of a longer number that a line has named so far.</summary>
+            public readonly List<Select> Words = [];
             public Cause? Of(Value v) => Values.GetValueOrDefault(v.Name);
             public void Bind(Seq<Value> names, Cause?[] inputs, int skip = 0) {
                 for (var i = 0; i < inputs.Length; i++) Values[names[skip + i].Name] = inputs[i];
@@ -116,11 +120,11 @@ internal static partial class Why {
             var product = made.Modules[owner];
             if (!members.TryGetValue((owner, name), out var info)) {
                 var local = name[(dot + 1)..];
-                var symbol = product.Symbol?.Functions.FirstOrDefault(f => f.Name == local);
+                var symbol = product.Symbol?.Functions.FirstOrDefault(f => f.Name == Cycle.Written(local));
                 info = (symbol?.Result is Ty.Record r ? [.. Labels(r, "")] : [], symbol);
                 members.Add((owner, name), info);
             }
-            return new(product.Source!, name, info.Names, called) { Declared = info.Symbol, Origin = original };
+            return new(product.Source!, Cycle.Written(name), info.Names, called) { Declared = info.Symbol, Origin = original, Enters = info.Symbol?.Cycle is { Counts: true } && !name.EndsWith(Cycle.Suffix, StringComparison.Ordinal) };
         }
 
         static IEnumerable<string> Labels(Ty type, string prefix) => type is Ty.Record record
@@ -153,6 +157,19 @@ internal static partial class Why {
             return Lanes(values.Select(One)) + (type.IsFixed ? $" (raw {Lanes(values.Select(n => n.ToString()))})" : "");
         }
 
+        // A number of several words is read and written word by word, and is one number here: the words of one line share a cause.
+        readonly Dictionary<int, (string Site, BigInteger Old, int Words, Cause Cause)> parts = [];
+        readonly Dictionary<int, (string Text, Cause? From, Cause Cause)> seen = [];
+
+        /// <summary>The wide number at an address of the arena, with one word replaced where <paramref name="word"/> is given.</summary>
+        BigInteger Whole(Kind kind, int start, (int Past, BigInteger Value)? word = null) {
+            var number = BigInteger.Zero;
+            for (var at = 0; at < kind.Size; at += sizeof(ulong)) {
+                number |= (word is var (past, value) && past == at ? value : run.Peek(PType.Of(Kind.U64), (ulong)(start + at))[0]) << (8 * at);
+            }
+            return Int.Wrap(kind, number);
+        }
+
         static Cause? Vector(Cause?[] parts) => parts.All(v => v == parts[0]) ? parts[0] :
             new Cause(null, [.. parts.OfType<Cause>().Distinct()]) { Parts = parts };
 
@@ -180,7 +197,14 @@ internal static partial class Why {
             if (!InArena(at)) return from;
             var prior = last[offset];
             var when = prior != 0 ? $" from tick {prior}" : startTick != 0 ? $" in the save at tick {startTick}" : " at the start";
-            var name = Name(world, offset, scalar: true, out var kept);
+            var name = Name(world, offset, scalar: true, out var kept, out var wide);
+            if (wide is var (kind, past)) {
+                var (start, text) = (at - past, $"{name} was {Whole(kind, at - past)}{when}");
+                if (seen.TryGetValue(start, out var one) && one.Text == text && one.From == from) return one.Cause;
+                var cause = new Cause(text, from is null ? [] : [from]) { Earlier = prior > 0 && prior < tick ? (prior, offset) : null };
+                seen[start] = (text, from, cause);
+                return cause;
+            }
             return new Cause((kept ? $"{name} position and locals" : $"{name} was {Show(type, value)}") + when,
                 from is null ? [] : [from]) { Earlier = prior > 0 && prior < tick ? (prior, offset) : null };
         }
@@ -203,12 +227,25 @@ internal static partial class Why {
                 group.OnTrue = guard?.Held == true;
             }
             var kept = false;
-            var name = InArena(address) ? Name(world, address - CallRecords.Begins, type.Lanes == 1, out kept) + " " : "";
+            (Kind Kind, int Past)? wide = null;
+            var name = InArena(address) ? Name(world, address - CallRecords.Begins, type.Lanes == 1, out kept, out wide) + " " : "";
+            var stored = frame.Of(s.Stored);
+            if (wide is var (kind, past)) {
+                var (start, line, bit) = (address - past, $"{At(s)}{Turn}", 1 << (past / sizeof(ulong)));
+                var number = Whole(kind, start, (past, value[0]));
+                if (parts.TryGetValue(start, out var part) && part.Site == line && (part.Words & bit) == 0) {
+                    parts[start] = part with { Words = part.Words | bit };
+                    part.Cause.Parents = [.. part.Cause.Parents.Append(stored).OfType<Cause>().Distinct()];
+                    part.Cause.Text = $"{At(s)}  {name}= {number} (was {part.Old}, tick {tick}{Turn})";
+                    for (var k = 0; k < type.Kind.Size; k++) Writes[address + k] = part.Cause;
+                    return;
+                }
+            }
             var label = kept ? $"{At(s)}  {name}position and locals (tick {tick}{Turn})"
+                : wide is var (whole, before) ? $"{At(s)}  {name}= {Whole(whole, address - before, (before, value[0]))} (was {Whole(whole, address - before)}, tick {tick}{Turn})"
                 : $"{At(s)}  {name}= {Show(type, value)} (was {Show(type, old)}, tick {tick}{Turn})";
             // In a reduction the carried value includes the preceding turn's guard. Show
             // the current one first so grouping keeps the test of the displayed increment.
-            var stored = frame.Of(s.Stored);
             Cause?[] links = group is null ? [stored, guard, frame.Of(s.Address)] : [guard, stored, frame.Of(s.Address)];
             var caller = frame.Invoked is { } site && InArena(address)
                 ? new Cause(site.ToString(), []) { Where = site } : null;
@@ -220,6 +257,7 @@ internal static partial class Why {
                 ((ulong)old[0] & p.Bit) != 0 && ((ulong)value[0] & p.Bit) == 0 &&
                 run.Peek(PType.U32, (ulong)(CallRecords.Begins + p.Offset + p.Layout.Generations + sizeof(uint) * p.Place))[0] == p.Generation)
                 Removal = node;
+            if (wide is var (of, from)) parts[address - from] = ($"{At(s)}{Turn}", Whole(of, address - from), 1 << (from / sizeof(ulong)), node);
             for (int k = 0; k < type.Kind.Size * type.Lanes; k++) Writes[address + k] = node;
         }
 
@@ -265,6 +303,9 @@ internal static partial class Why {
                 switch (i) {
                     case Pir.Store s:
                         Write(s, Address(s.Address, s.Offset), Get(s.Stored));
+                        break;
+                    case Pir.Fault f:
+                        Fail(f);
                         break;
                     case Pir.Call c:
                         scopes.Push(new(frame, guard));
@@ -339,8 +380,19 @@ internal static partial class Why {
                             break;
                         }
                         var facts = Facts(callee, call, env);
+                        var words = callee.Declared?.Result.WordOf.ToArray() ?? [];
                         for (var k = 0; k < call.Results.Count; k++) {
                             var result = call.Results[k];
+                            var own = callee.Origin.Results?[k] ?? k;
+                            if (k < callee.Returns && own < words.Length && words[own] is var (of, word)) {
+                                // The first word speaks for all of its number.
+                                if (word == 0) {
+                                    var number = Int.Wrap(of, Enumerable.Range(0, PType.WideWords).Aggregate(BigInteger.Zero, (n, w) => n | (Get(call.Results[k + w])[0] << (64 * w))));
+                                    var gave = Note(i, $"{callee.Function} returned {callee.Result(own)}{number}", [facts, .. scope.Outputs[k..(k + PType.WideWords)]]);
+                                    for (var w = 0; w < PType.WideWords; w++) frame.Values[call.Results[k + w].Name] = gave;
+                                }
+                                continue;
+                            }
                             var optional = callee.Declared?.Result is Ty.Maybe { Of: not Ty.View { Count: null } } && k == callee.Returns - 1;
                             var label = k < callee.Returns ? callee.Result(callee.Origin.Results?[k] ?? k) : "";
                             var what = optional ? (Get(result)[0].IsZero ? "none" : "a value") : label + Show(result.Type, Get(result));
@@ -355,6 +407,8 @@ internal static partial class Why {
                     var op = c.Op switch {
                         Cmp.Lt => "<", Cmp.Le => "<=", Cmp.Gt => ">", Cmp.Ge => ">=", Cmp.Eq => "==", Cmp.Ne => "!=",
                     };
+                    Compared(c.A, Get(c.A));
+                    Compared(c.B, Get(c.B));
                     frame.Comparisons[c.Result.Name] = $"{Show(c.A.Type, Get(c.A))} {op} {Show(c.B.Type, Get(c.B))} ";
                     frame.Values[c.Result.Name] = Join(frame.Of(c.A), frame.Of(c.B));
                     break;
@@ -386,6 +440,17 @@ internal static partial class Why {
                     frame.Comparisons[s.Result.Name] = frame.Comparisons.GetValueOrDefault(s.Cond.Name, "");
                     frame.Values[s.Result.Name] = frame.Of(s.Cond);
                     break;
+                case Select s when s.Result.Name.StartsWith("'why'", StringComparison.Ordinal) && s.Result.Name.Split('.')[0].Split('\'') is [_, _, var place, var first, var kind, var nth] && Kinds.Named(kind) is { IsWide: true } many: {
+                    frame.Words.Add(s);
+                    frame.Values[s.Result.Name] = frame.Of(s.A);
+                    if (int.Parse(nth, System.Globalization.CultureInfo.InvariantCulture) != PType.WideWords - 1) break;
+                    var full = Int.Wrap(many, frame.Words.Select((w, k) => Get(w.Result)[0] << (64 * k)).Aggregate(BigInteger.Zero, (a, b) => a | b));
+                    var called = place == "return" ? frame.Result(int.Parse(first, System.Globalization.CultureInfo.InvariantCulture)) : frame.ScriptAt is null ? "" : place + " = ";
+                    var made = Note(i, $"{(called == "" ? "= " : called)}{full}", [.. frame.Words.Select(w => frame.Of(w.A)), guard]);
+                    foreach (var w in frame.Words) frame.Values[w.Result.Name] = made;
+                    frame.Words.Clear();
+                    break;
+                }
                 case Select s when s.Result.Name.StartsWith("'why'", StringComparison.Ordinal):
                     const string prefix = "'why'return'";
                     var member = s.Result.Name.StartsWith(prefix, StringComparison.Ordinal)

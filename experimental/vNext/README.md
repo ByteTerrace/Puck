@@ -30,7 +30,7 @@ to select laws or groups, and `--require gpu/` to require a device.
 
 | Change | What to run |
 |---|---|
-| What an `every` or `example` would miss | `puckc plant <path>`, which is no law |
+| What an `property` or `example` would miss | `puckc plant <path>`, which is no law |
 | Checker diagnostics and fixes | `front/refused` and `front/explained` |
 | A rule that gives or narrows a range | `front/ranges-hold` and `front/ranges-plants` |
 | A whole state started over (`own = State()`) | `front/restart` |
@@ -42,6 +42,7 @@ to select laws or groups, and `--require gpu/` to require a device.
 | What a command says when the process that an earlier one left answers it | `serve/standby` |
 | How long each compiler stage takes | `puckc times`, which compares with [spec/times.txt](spec/times.txt) and flags a stage slower beyond noise; `--keep` replaces it (`times/keep`) |
 | Loops on several cores: which are free, their ranges, and the team that runs them | `front/apart`, `cores/ranges` and `cores/machine` |
+| A fault in the code of one world, while the other worlds of its node go on | `node/own-fault` |
 | GPU executor and shader results | `gpu/edits` and `gpu/values` |
 | A new member of `Arith`, `UnaryOp`, `Cmp`, `ConvertOp`, `Mode`, `Kind`, the machine `Code` or `PackedOp` | the build, then `x86/members` |
 | Window, stick, refresh, quit and resume | `played/run` (opens a window) |

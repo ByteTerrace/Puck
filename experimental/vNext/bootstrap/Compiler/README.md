@@ -9,6 +9,15 @@ signature and the first sentence of its documentation. `puckc ask chance`
 points to the module alongside matching names. `puckc explain T011` lists
 examples by case. Use `puckc explain T011.stack` for the local buffer edit.
 
+## The front end in Puck
+
+[Words](../../src/compiler/words.puck) scans UTF-8 bytes,
+[Grammar](../../src/compiler/grammar.puck) parses the tokens into a flat tree and
+[Form](../../src/compiler/form.puck) formats it. The caller supplies the buffers.
+[`compiler/same`](../Laws/CompilerLaws.cs) compares diagnostic codes and UTF-8
+byte spans with the C# front end that `puckc` uses. For sources that parse
+without diagnostics it also compares the formatted text.
+
 ## Playing worlds
 
 For [live edits and headless play](../../spec/author.md#change-speed-during-a-crossing),
@@ -25,7 +34,7 @@ composer waits up to 5 seconds for the node’s answer to the last edit.
 `--headless` plays at the same pace and takes edits without a window. End it with
 Ctrl+C: it saves, checks the saves and prints the state. It exits with 1 if a world
 does not run the last edit. `--ticks n` instead computes n ticks as fast as it can and
-takes no edits.
+takes no edits. It exits with 1 if a world stopped.
 
 ## Asking why
 
@@ -34,6 +43,8 @@ assignment, its conditions and the values they used. The tick is absolute, start
 at 1. An assignment counts even when it writes the same value. An unexecuted
 assignment does not count. Use `--deeper` for more of the chain.
 
+- If a world [stopped](../../spec/plan.md#a-tick-that-fails), leave out the field and the tick: `puckc why <path>` names the tick that failed, its source line and the values there.
+  Give the sources as they were. With `--recording` it explains the failed tick at the end of the recording. `puckc run` [says the same](Products/Why.Stop.cs) when it happens.
 - Ask about a scalar, a vector or one lane, a record, or a member of an array element
   such as `Eclipse.totals[0].scoops`. A missing optional record gives `none` for
   its members. Loop iterations start at zero. When one statement
@@ -88,7 +99,7 @@ momentarily empty file during a save.
 
 `serve` and `run` publish the first build at once and then
 [build it again from nothing](Products/Serve.cs) at low priority, for the first
-edits. No save waits for examples, `every` blocks or [prices](../../spec/budget.md#1-what-a-world-declares).
+edits. No save waits for examples, `property` blocks or [prices](../../spec/budget.md#1-what-a-world-declares).
 
 ## What the next process finds
 

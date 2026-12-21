@@ -1,7 +1,7 @@
 module Drift
 import Chance
 import Sorts
-import Zorder
+import Morton
 
 const count: u32 = 256
 const across: fixed64 = 32       // cells per unit from center to edge
@@ -24,8 +24,8 @@ fn cell_at(x: fixed64 in -1..=1) -> i32 { return i32(floor((x + 1) * across)) }
 // Mote `i` takes words `4 * i` to `4 * i + 3`, one Philox block.
 begin {
   for i in 0..count {
-    motes[i].pos = (drawn(word = draw(sea, 4 * i)), drawn(word = draw(sea, 4 * i + 1)))
-    motes[i].way = (drawn(word = draw(sea, 4 * i + 2)) * slow, drawn(word = draw(sea, 4 * i + 3)) * slow)
+    motes[i].pos = (drawn(word = random_at(sea, 4 * i)), drawn(word = random_at(sea, 4 * i + 1)))
+    motes[i].way = (drawn(word = random_at(sea, 4 * i + 2)) * slow, drawn(word = random_at(sea, 4 * i + 3)) * slow)
   }
 }
 
@@ -35,17 +35,17 @@ tick {
     if abs(at.x) > 1 { motes[i].way.x = -motes[i].way.x }
     if abs(at.y) > 1 { motes[i].way.y = -motes[i].way.y }
     motes[i].pos = clamp(at, -1, 1)
-    keys[i] = Zorder.key2(cell = (cell_at(x = motes[i].pos.x), cell_at(x = motes[i].pos.y)))
+    keys[i] = Morton.encode2(cell = (cell_at(x = motes[i].pos.x), cell_at(x = motes[i].pos.y)))
     ids[i] = i
   }
-  let sorted = Sorts.by_key(keys = keys[..], ids = ids[..], room = room[..], room_ids = room_ids[..])
+  let sorted = Sorts.sort_by_key(keys = keys[..], ids = ids[..], room = room[..], room_ids = room_ids[..])
   for i in 0..count { motes[ids[i] & (count - 1)].rank = i }
 }
 
 pass motes_seen: graphics(screen, clear = (0.02, 0.02, 0.05, 1)) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
     let turns = float32(shown(motes[n].rank)) / float32(count)
-    let ink = (0.55, 0.55, 0.55) + (0.45, 0.45, 0.45) * shade_cos((turns, turns + 0.67, turns + 0.33))
+    let ink = (0.55, 0.55, 0.55) + (0.45, 0.45, 0.45) * cos_turns((turns, turns + 0.67, turns + 0.33))
     return ((corner(i) * 0.03 + shown(motes[n].pos), 0, 1), ink)
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }

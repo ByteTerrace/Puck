@@ -17,6 +17,7 @@ public static class Literals {
         Kind.Float16 => Float((float)BitConverter.UInt16BitsToHalf((ushort)bits)),
         Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 or Kind.Snorm16
             => Value(t, bits).ToString(CultureInfo.InvariantCulture),
+        Kind.U256 or Kind.I256 => throw new ArgumentException($"A `{t}` is four words, and no value of PIR"),
     };
 
     /// <summary>Decodes integer, fixed-point (raw), <c>snorm16</c>, or <c>bool</c> bits into a signed or unsigned <see cref="BigInteger"/> value.</summary>
@@ -24,12 +25,29 @@ public static class Literals {
         if (t.Kind == Kind.Bool) {
             return bits & 1;
         }
+        if (t.IsWide) throw OfWords(t);
         BigInteger low = bits & (UInt128.MaxValue >> (128 - t.Width));
         return (t.IsSigned || t.IsFixed || t.Kind == Kind.Snorm16) && !(low >> (t.Width - 1)).IsZero ? low - (BigInteger.One << t.Width) : low;
     }
 
-    /// <summary>Encodes <paramref name="value"/> as two's-complement bits masked to the width of <paramref name="t"/>.</summary>
-    public static UInt128 Bits(PType t, BigInteger value) => (UInt128)(value & ((BigInteger.One << t.Width) - 1));
+    /// <summary>Encodes <paramref name="value"/> as two's-complement bits masked to the width of <paramref name="t"/>, which has at most 128 bits.</summary>
+    public static UInt128 Bits(PType t, BigInteger value) => t.IsWide ? throw OfWords(t) : (UInt128)(value & ((BigInteger.One << t.Width) - 1));
+
+    static ArgumentException OfWords(PType t) => new($"`{t}` is held in {PType.WideWords} words, so take `{nameof(Words)}` and `{nameof(Number)}`");
+
+    /// <summary>Encodes a number as the lanes of a literal: one, or the 64-bit words of a <see cref="PType.IsWide"/> type, the lowest first.</summary>
+    public static UInt128[] Words(PType t, BigInteger value) => !t.IsWide ? [Bits(t, value)]
+        : [.. Enumerable.Range(0, PType.WideWords).Select(i => (UInt128)(ulong)((value >> (64 * i)) & ulong.MaxValue))];
+
+    /// <summary>Returns the number whose <see cref="Words"/> are <paramref name="lanes"/>.</summary>
+    public static BigInteger Number(PType t, IReadOnlyList<UInt128> lanes) {
+        if (!t.IsWide) return Value(t, lanes[0]);
+        var number = lanes.Select((word, i) => (BigInteger)word << (64 * i)).Aggregate(BigInteger.Add);
+        return t.IsSigned && !(number >> (t.Width - 1)).IsZero ? number - (BigInteger.One << t.Width) : number;
+    }
+
+    /// <summary>Returns the number of each lane of a literal, which is one for a <see cref="PType.IsWide"/> type.</summary>
+    public static IEnumerable<BigInteger> Numbers(PType t, IReadOnlyList<UInt128> lanes) => t.IsWide ? [Number(t, lanes)] : lanes.Select(l => Value(t.Element, l));
 
     static string Float(float f) => float.IsPositiveInfinity(f) ? "inf" : float.IsNegativeInfinity(f) ? "-inf"
         : f.ToString("R", CultureInfo.InvariantCulture).Replace("E", "e", StringComparison.Ordinal);
@@ -108,11 +126,12 @@ public static class Printer {
                 sb.Append(", ");
             }
             sb.Append(f.Params[i]).Append(": ").Append(f.Params[i].Type);
-            if (f.Holds.Count > 0 && f.Holds[i] > 0) {
-                sb.Append(' ').Append(f.Holds[i]);
+            var holds = f.Holds.Count > 0 ? f.Holds[i] : default;
+            if (holds.Bytes > 0) {
+                sb.Append(' ').Append(holds);
             }
             if (f.Behind.Count > 0 && f.Behind[i] is { } behind) {
-                sb.Append(" of ").Append(behind);
+                sb.Append(" of ").Append(behind).Append(holds.Times is { } n ? $" by {n}" : "");
             }
             if (f.ParamBindings[i] is { } b) {
                 sb.Append(' ').Append(b);
@@ -140,6 +159,9 @@ public static class Printer {
         }
         if (f.Inbound != Convention.Puck) {
             sb.Append(" inbound ").Append(Lower(f.Inbound));
+        }
+        if (f.Depth > 0) {
+            sb.Append(" depth ").Append(f.Depth).Append(f.Counted ? " counted" : "").Append(" calls ").Append(f.Calls);
         }
         for (var i = 0; i < f.Takes.Count; i++) {
             sb.Append(i == 0 ? " takes " : ", ").Append(f.Takes[i] switch {
@@ -189,6 +211,9 @@ public static class Printer {
                 break;
             case BlendLanes c:
                 sb.Append(c.Result).Append(" = lanes.blend ").Append(c.Mask).Append(", ").Append(c.A).Append(", ").Append(c.B);
+                break;
+            case GatherLanes g:
+                sb.Append(g.Result).Append(" = lanes.").Append(g.How.ToString().ToLowerInvariant()).Append(' ').Append(g.A);
                 break;
             case Disjoint d:
                 sb.Append(d.Result).Append(" = disjoint ").Append(d.A).Append(", ").Append(d.SizeA).Append(", ").Append(d.B).Append(", ").Append(d.SizeB);
@@ -250,7 +275,7 @@ public static class Printer {
                     .Append(a.Expected is { } expected ? $", {expected}" : "").Append(", ").Append(a.Operand);
                 break;
             case Offset o:
-                sb.Append(o.Result).Append(" = offset ").Append(o.Address).Append(" + ").Append(o.Bytes).Append(Past(o.Past));
+                sb.Append(o.Result).Append(" = offset ").Append(o.Address).Append(" + ").Append(o.Bytes).Append(Past(o.Past)).Append(o.Holds.Bytes > 0 ? $" holds {o.Holds}" : "");
                 break;
             case PushLoad p:
                 sb.Append(p.Result).Append(" = push ").Append(p.Block).Append('.').Append(p.Member).Append(" : ").Append(p.Result.Type);

@@ -89,7 +89,7 @@ public sealed partial class Checker {
     /// <param name="known">Names of every module and interface in the source set.</param>
     /// <param name="below">Built dependency modules available for compile-time constant evaluation.</param>
     /// <param name="answers">Cached constant-evaluation results from a previous check.</param>
-    /// <param name="examples">True to include <c>example</c> and <c>every</c> blocks as functions (excluded from build artifacts).</param>
+    /// <param name="examples">True to include <c>example</c> and <c>property</c> blocks as functions (excluded from build artifacts).</param>
     /// <param name="settled">True if <c>migrate</c> is finished or has no previous state, skipping its check.</param>
     /// <param name="given">Concrete module number inputs supplied by the world; null leaves them symbolic.</param>
     /// <param name="pieces">Takes each body kept there whose text and names mean what they did, and keeps each body checked without a message.</param>
@@ -125,7 +125,7 @@ public sealed partial class Checker {
     /// <summary>Returns the modules imported by <paramref name="syntax"/> (including owner inputs) in source order.</summary>
     public static IEnumerable<(string Name, Span Span)> ImportsOf(Syntax syntax) =>
         syntax.Nodes.Where(n => n.Kind is SyntaxKind.Import or SyntaxKind.Input).Select(i => i.Kind == SyntaxKind.Input ? OwnerOf(syntax, i) : i.Token(TokenKind.Name, 1) is { } t ? (syntax.TextOf(t), t.Span) : null)
-            .OfType<(string, Span)>().Concat(PopulationsOf(syntax).Take(1).Select(f => (PlacesIn, f.Nodes[0].Span))).DistinctBy(i => i.Item1);
+            .OfType<(string, Span)>().Concat(PopulationsOf(syntax).Take(1).Select(x => (PlacesIn, x.Field.Nodes[0].Span))).DistinctBy(i => i.Item1);
 
     /// <summary>Returns a candidate owner module for an unqualified input type not defined locally or by the language.</summary>
     static (string Name, Span Span)? OwnerOf(Syntax module, Syntax input) =>
@@ -349,7 +349,7 @@ public sealed partial class Checker {
             return null;
         }
         var lanes = Lanes(known, type);
-        if (type is Ty.Plain { Limits: { } within } of && lanes.Select(l => Literals.Value(of.Type.Element, l)).Where(n => n < within.Low || n > within.High).Select(n => (BigInteger?)n).FirstOrDefault() is { } outside) {
+        if (type is Ty.Plain { Limits: { } within } of && Literals.Numbers(of.Type, lanes).Where(n => n < within.Low || n > within.High).Select(n => (BigInteger?)n).FirstOrDefault() is { } outside) {
             string Said(BigInteger n) => Bounds.Spell(of.Type.Kind, n);
             c.Error("T002", value.Span, new($"Value `{Said(outside)}` for `{name}` is outside `{Said(within.Low)}..={Said(within.High)}`") { Help = $"Pass a value in `{Said(within.Low)}..={Said(within.High)}`." }, of.Type.IsVector ? Stand(value.Span, Zero(type)) : Stand(value.Span, Said(outside < within.Low ? within.Low : within.High)));
             return null;
@@ -358,15 +358,15 @@ public sealed partial class Checker {
     }
 
     /// <summary>Returns all lanes of a constant expression, broadcasting scalars to fill vectors.</summary>
-    static Seq<UInt128> Lanes(Expr known, Ty type) => Constants(known, type)[0] is var l && l.Count == type.Held!.Lanes ? l : Enumerable.Repeat(l[0], type.Held!.Lanes).ToArray();
+    static Seq<UInt128> Lanes(Expr known, Ty type) => type.Pir is { IsWide: true } ? Constants(known, type).SelectMany(w => w).ToArray() : Constants(known, type)[0] is var l && l.Count == type.Held!.Lanes ? l : Enumerable.Repeat(l[0], type.Held!.Lanes).ToArray();
 
     static Literal Literally(Ty type, Seq<UInt128> lanes) => new(type, lanes) {
-        Range = type.Held!.IsFloat ? default : lanes.Select(l => Range.Exactly(Literals.Value(type.Held!.Element, l))).Aggregate((a, b) => a.Join(b)),
+        Range = type.Held!.IsFloat ? default : Literals.Numbers(type.Held!, lanes).Select(Range.Exactly).Aggregate((a, b) => a.Join(b)),
     };
     Seq<Seq<UInt128>>? given;
 
     /// <summary>Returns placeholder lane values for a type (0 when representable).</summary>
-    internal static Seq<UInt128> Least(Ty type) => Enumerable.Repeat(type.HasZero ? 0 : type is Ty.Enum e ? Literals.Bits(e.Whole, e.Values[0].Number) : Literals.Bits(type.Held!.Element, type.Domain.Low), type.Held!.Lanes).ToArray();
+    internal static Seq<UInt128> Least(Ty type) => type.Pir is { IsWide: true } wide ? Literals.Words(wide, type.HasZero ? 0 : type.Domain.Low) : Enumerable.Repeat(type.HasZero ? 0 : type is Ty.Enum e ? Literals.Bits(e.Whole, e.Values[0].Number) : Literals.Bits(type.Held!.Element, type.Domain.Low), type.Held!.Lanes).ToArray();
 
     // ---- Module items
 
@@ -377,7 +377,7 @@ public sealed partial class Checker {
                 "a cell" => "`cell` requires a `raw` module",
                 "implementing a platform interface" => "Only a `raw` module can implement a platform interface",
                 "an atomic on an address" => "Atomic operation on a pointer requires a `raw` module",
-                "claim" => "`claim` requires a `raw` module",
+                "view_from_pointer" => "`view_from_pointer` requires a `raw` module",
                 "foreign code" => "`foreign` declarations require a `raw` module",
                 _ => $"{char.ToUpperInvariant(what[0])}{what[1..]} requires a `raw` module",
             }) {
@@ -386,7 +386,7 @@ public sealed partial class Checker {
                     "a cell" => "Store data in `state` or a `stack` buffer instead.",
                     "implementing a platform interface" => "Import the interface if you only need to call it.",
                     "an atomic on an address" => "Call a function in the module that owns the shared data instead.",
-                    "claim" => "Accept a view parameter and slice it instead.",
+                    "view_from_pointer" => "Accept a view parameter and slice it instead.",
                     "foreign code" => "Import a module with a view-based API instead.",
                     _ => $"{char.ToUpperInvariant(instead[0])}{instead[1..]}.",
                 },
@@ -567,6 +567,8 @@ public sealed partial class Checker {
                 if (asked is { } owner && !declared.ContainsKey(owner.Name)) {
                     declared.Add(owner.Name, ("an import", owner.Span));
                     module.Imports.Add(owner.Name);
+                    // Who looks at the members of another module's population asks the same places.
+                    if (doors.To(owner.Name)?.Type("State") is { } state && PopulationsIn(state).Any() && !module.Imports.Contains(PlacesIn)) module.Imports.Add(PlacesIn);
                 }
                 var type = asked is not null ? Asked(s.Nodes[0]) : AsksFor(s.Nodes.FirstOrDefault()) is { } line ? line : s.Nodes.Count > 0 ? Shown(s.Nodes[0]) ?? Stored(s.Nodes[0]) : Ty.Unknown;
                 if (type is Ty.Plain { IsUnknown: false } or Ty.Enum { Holds: false, Optional: false }) {
@@ -585,7 +587,6 @@ public sealed partial class Checker {
                         Help = "Remove the default value.",
                     }, Stand(new Span(s.Nodes[0].Span.End, s.Span.End), ""));
                 }
-                if (HoldsFacts(type)) type = NotKept(type, s.Nodes[0].Span);
                 if (type is Ty.Owner) {
                 } else if (!type.IsUnknown && !type.IsSeat && !type.IsPort && type.Asking is null) {
                     Error("T009", s.Nodes[0].Span, type is Ty.Array ? new($"Invalid input type `{type}`") {
@@ -702,7 +703,14 @@ public sealed partial class Checker {
             if (m.Token(TokenKind.Name) is not { } mn || m.Nodes.Count == 0) {
                 continue;
             }
-            var type = Stored(m.Nodes[0], field: true);
+            var type = InState(m, name);
+            if (type is Ty.Population && (leftOpen is not null || s.Child(SyntaxKind.Where) is not null)) {
+                Error("T048", m.Nodes[0].Span, new("A struct that leaves something open cannot hold a population") { Help = "Declare one struct for each kind of member." }, Stand(m.Nodes[0].Span, "u32"));
+                type = Ty.Unknown;
+            } else if (type is Ty.Population { Element: var scripted } && Waiting(scripted)) {
+                // A tick finds who is due by rows that lie in the state behind each population of it.
+                Error("T048", m.Nodes[0].Span, new($"`{scripted}` has a script, so its population cannot be in a struct") { Help = "Make it a field of `state`, and let each member say to which struct it belongs." }, Stand(m.Nodes[0].Span, "u32"));
+            }
             if (!type.IsBroken) {
                 var (size, a) = Measure.Of(type.InMemory(), LayoutRule.State);
                 align = Math.Max(align, a);
@@ -850,8 +858,8 @@ public sealed partial class Checker {
 
     /// <summary>Checks a numbered enum or flag set. Explicit numbers must be distinct even after retirement because saves and callers retain them.</summary>
     Ty.Enum Numbered(Syntax s, string name) {
-        var set = s.TextOf(s.Token(TokenKind.Name, s.Exported ? 1 : 0)!.Value) == "set";
-        var (word, whole) = (set ? "set" : "enum", PType.U32);
+        var set = s.TextOf(s.Token(TokenKind.Name, s.Exported ? 1 : 0)!.Value) == "flags";
+        var (word, whole) = (set ? "flags" : "enum", PType.U32);
         var numbered = set || ResultNode(s) is not null;
         if (!numbered) {
             return Closed(s, name);
@@ -1006,7 +1014,7 @@ public sealed partial class Checker {
                         var saved = chosen;
                         chosen = new Chosen("", Kind.Fixed64, laned.Span, k);
                         foreach (var m in s.All(SyntaxKind.Member).Where(m => m.Nodes.Count > 0)) {
-                            Rests(Stored(m.Nodes[0], field: true), m.Nodes[0].Span, $"member `{name}({k}).{NameOf(m, 0)}`");
+                            Rests(InState(m, name), m.Nodes[0].Span, $"member `{name}({k}).{NameOf(m, 0)}`");
                         }
                         chosen = saved;
                         module.Types[$"{name}({k})"] = one.Homed(module.Name);
@@ -1018,7 +1026,7 @@ public sealed partial class Checker {
                 continue;
             }
             foreach (var m in s.All(SyntaxKind.Member).Where(m => m.Nodes.Count > 0)) {
-                Rests(Stored(m.Nodes[0], field: true), m.Nodes[0].Span, $"member `{name}.{NameOf(m, 0)}`");
+                Rests(InState(m, name), m.Nodes[0].Span, $"member `{name}.{NameOf(m, 0)}`");
             }
             foreach (var held in (made as Ty.Enum)?.Values.Where(v => v.Of is not null) ?? []) {
                 Rests(held.Of!, s.Declared!.Value.Span, $"payload of `{name}.{held.Name}`");
@@ -1033,7 +1041,7 @@ public sealed partial class Checker {
         }
         foreach (var (name, s) in constants.Where(c => c.Value.Exported && (c.Value.Nodes.Count > 1 || Untyped(c.Value)))) {
             var table = tables.GetValueOrDefault(name);
-            var type = Untyped(s) ? Constant(name, s.Span).Type : Type(s.Nodes[0]);
+            var type = Untyped(s) ? Constant(name, s.Span).Type : Declared(s);
             Rests(type, s.Nodes[0].Span, $"constant `{name}`");
             var values = table?.Values;
             if (wide.TryGetValue(name, out var rows)) {
@@ -1131,6 +1139,8 @@ public sealed partial class Checker {
                         Help = "Pass a single element, or read the table directly inside the function.",
                     }, Stand(p.Nodes[^1].Span, "u32"));
                     type = Ty.Unknown;
+                } else if (type is Ty.Record { InPlace: true, HoldsView: false, Asks: false } placed) {
+                    type = Ty.View.Of(placed);  // Read where it lies.
                 } else if (type.InPlace) {
                     Error("T011", p.Nodes[^1].Span, new($"Parameter cannot take `{type}` by value because it contains an array") {
                         Help = "Pass the struct by reference or pass a view of its array elements. See `puckc explain T011.struct`.",
@@ -1171,6 +1181,7 @@ public sealed partial class Checker {
             f.Result = Ty.Unknown;
         }
         FactsOf(f);
+        LimitsOf(f);
         foreach (var (type, span) in f.Parameters.Select(p => (p.Type, p.Span)).Append((f.Result, f.Syntax.Span))) {
             Touch(type, span, f);
         }
@@ -1339,18 +1350,23 @@ public sealed partial class Checker {
         Ty.Maybe { Of: Ty.View { Count: null } } => [Kind.Ptr, Kind.U64],
         Ty.Maybe { Of: Ty.Record { InPlace: false, HoldsView: false } or Ty.Enum { Holds: true } } m => Crossing(m.Of) is { } parts ? [.. parts, Kind.Bool] : null,
         Ty.Record { InPlace: false, HoldsView: false } r => r.Members.Select(m => Crossing(m.Type)).ToList() is var all && all.Any(p => p is null) ? null : [.. all.SelectMany(p => p!)],
-        Ty.Maybe { Of.Held: { } t } when AbiOf(t) is { } k and not Kind.Float32 => [.. Enumerable.Repeat(k, t.Lanes), Kind.Bool],
+        Ty.Maybe { Of.Held: { } t } when Words(t) is { } words and not [Kind.Float32, ..] => [.. words, Kind.Bool],
         Ty.Enum { Holds: true } e => [.. e.WordTypes.Select(w => AbiOf(w)!.Value)],
-        Ty.Plain { Type: { IsVector: true } v } when AbiOf(v) is { } lane => [.. Enumerable.Repeat(lane, v.Lanes)],
-        _ => AbiOf(type) is { } single ? [single] : null,
+        _ => type.Held is { } held ? Words(held) : null,
     };
+
+    /// <summary>What the registers of a number are in a signature: one for each lane, and for an integer of more than 64 bits one for each word, the lowest first. Null for what cannot cross.</summary>
+    public static Kind[]? Words(PType t) {
+        Kind[]? lane = t.Kind.IsInt && t.Kind.Size > Kind.U64.Size ? [.. Enumerable.Repeat(Kind.U64, t.Kind.Size / Kind.U64.Size)] : AbiOf(t) is { } k ? [k] : null;
+        return lane is null ? null : [.. Enumerable.Repeat(lane, t.Lanes).SelectMany(l => l)];
+    }
 
     /// <summary>Builds an export ABI signature, substituting <see cref="Kind.I32"/> for types that cannot cross or are unknown.</summary>
     public static Signature SignatureOf(IEnumerable<Ty> parameters, Ty result) =>
         Signature.Of([.. parameters.Where(p => p is not Ty.Behaviour).SelectMany(p => Crossing(p) ?? [Kind.I32])], result == Ty.None ? [] : Crossing(result) ?? [Kind.I32]);
 
     public static Kind? AbiOf(PType t) => t.Kind switch {
-        Kind.Fixed64 or Kind.Unit64 => Kind.I64, Kind.Fixed32 => Kind.I32, Kind.Snorm16 => Kind.I16, Kind.I128 or Kind.U128 or Kind.Float16 or Kind.Open => null,
+        Kind.Fixed64 or Kind.Unit64 => Kind.I64, Kind.Fixed32 => Kind.I32, Kind.Snorm16 => Kind.I16, Kind.I128 or Kind.U128 or Kind.I256 or Kind.U256 or Kind.Float16 or Kind.Open => null,
         Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.Float32 or Kind.Ptr => t.Kind,
     };
 
@@ -1365,7 +1381,7 @@ public sealed partial class Checker {
         var map = new Dictionary<string, Ty>(StringComparer.Ordinal) { ["Host"] = Ty.Host };
         foreach (var k in Enum.GetValues<Kind>().Where(k => k is not (Kind.Snorm16 or Kind.Float16 or Kind.Open))) {
             map.Add(k.Name, new Ty.Plain(PType.Of(k)));
-            for (var n = 2; n <= 4 && k != Kind.Ptr; n++) {
+            for (var n = 2; n <= 4 && k != Kind.Ptr && !k.IsWide; n++) {
                 map.Add($"{k.Name}x{n}", new Ty.Plain(PType.Vec(k, n)));
             }
         }
@@ -1460,6 +1476,7 @@ public sealed partial class Checker {
         Shapes();
         var members = (block?.All(SyntaxKind.Field) ?? []).Where(f => f.Token(TokenKind.Name) is not null && f.Nodes.Count > 0).Select(f => (NameOf(f, 0)!, quiet.InState(f)))
             .Concat(scripts.Values.Where(s => s.Of is null).Select(s => (s.Name, (Ty)s.Type!))).Concat(ShowsLeft ? [(Scripts.Clock, Ty.U32)] : []).DistinctBy(m => m.Item1).ToArray();
+        if (RowsOf(members.Select(m => m.Item2)) is { } rows) members = [.. members, (Scripts.Rows, rows)];
         return ownState = new Ty.Record("State", members, "");
     }
 
@@ -1549,20 +1566,7 @@ public sealed partial class Checker {
             if (element.IsUnknown || count is null) {
                 return Ty.Unknown;
             }
-            if (element is Ty.Table row) {
-                var rows = new Ty.Table(row, (int)Math.Min(count.Value, 1 << 24));
-                if (rows.Flat.Levels.Aggregate(BigInteger.One, (a, b) => a * b) <= 1 << 24) return rows;
-                Error("T011", s.Span, new($"Table `{rows}` has more than {1 << 24} elements"), Stand(s.Span, $"[{row}; 1]"));
-                return Ty.Unknown;
-            }
-            if (element.InPlace || element.Leaves.ToList() is var leaves && (leaves.Count == 0 || leaves.Any(l => l.Kind == Kind.Ptr))) {
-                Error("T011", s.Nodes[0].Span, new($"Table element type cannot be `{element}`") {
-                    Note = "Tables hold integers, fixed-point numbers, `bool`, enum values, vectors, and structs of those without pointers.",
-                    Help = "Use a supported table element type.",
-                }, Stand(s.Nodes[0].Span, "u32"));
-                return Ty.Unknown;
-            }
-            return new Ty.Table(element, (int)Math.Min(count.Value, 1 << 24));
+            return TableOf(s, element, count.Value);
         }
         if (s.Kind != SyntaxKind.NamedType || s.Token(TokenKind.Name) is not { } n) {
             return Ty.Unknown;
@@ -1582,21 +1586,23 @@ public sealed partial class Checker {
             return StandingBeside(name, Type(beside), s.Token(TokenKind.Name, 1) is { } more ? s.TextOf(more) : "", s.Span);
         }
         if (s.Token(TokenKind.Dot) is not null) {
-            if (PopulationIn(module.Syntax, name) is { } field && s.Token(TokenKind.Name, 1) is { } id && s.TextOf(id) == MemberName) {
-                Noted(n.Span, "", "state", name, Uses.Types);
-                return MostOf(field.Nodes[0], Quiet()) is { } count ? Ty.Population.Id(name, count) : Ty.Unknown;
-            }
+            if (s.Text.EndsWith($".{MemberName}", StringComparison.Ordinal) && NamesOf(s.Text[..^(MemberName.Length + 1)], n.Start) is { } own_) return own_;
             if (Imported(name, n.Span, Stand(s.Span, "ptr")) is not { } face || s.Token(TokenKind.Name, 1) is not { } member) {
                 return Ty.Unknown;
             }
-            Noted(member.Span, name, s.TextOf(member), null, Uses.Types);
-            if (s.Token(TokenKind.Name, 2) is { } called) {
-                if (s.TextOf(called) == MemberName && face.NameIn(s.TextOf(member)) is { } names) return names;
-                Error("N010", new(member.Start, called.End), new($"Module `{name}` exports nothing with a name `{s.TextOf(member)}.{s.TextOf(called)}`") {
+            if (s.Token(TokenKind.Name, 2) is { }) {
+                var written = s.Text[(name.Length + 1)..];
+                var population = written.EndsWith($".{MemberName}", StringComparison.Ordinal) ? written[..^(MemberName.Length + 1)] : "";
+                if (face.NameIn(population) is { } names) {
+                    PopulationNoted(name, population, member.Start);
+                    return names;
+                }
+                Error("N010", new(member.Start, s.Span.End), new($"Module `{name}` exports nothing with a name `{written}`") {
                     Note = $"`{name}.flock.Id` is the type of a member's name in the population `flock` of `{name}`.",
                 }, Stand(s.Span, "u32"));
                 return Ty.Unknown;
             }
+            Noted(member.Span, name, s.TextOf(member), null, Uses.Types);
             if (face.Type(s.TextOf(member)) is Ty.Record { Of: Ty.Open }) return Ungiven(s);
             return face.Type(s.TextOf(member)) ?? NotAType(face, s, s.TextOf(member)) ?? NotExported(face, s.TextOf(member), member.Span, "type", Stand(s.Span, "ptr")).Type;
         }
@@ -1647,15 +1653,54 @@ public sealed partial class Checker {
 
     Expr InConstant(Func<Expr> bind) {
         var (savedWhere, savedFlow) = (where, flow);
-        (where, flow) = (Where.Constant, new Flow());
+        // A constant takes no statements, so the test hook that puts some between subexpressions leaves it alone.
+        var scattered = Scattered.Value;
+        (where, flow, Scattered.Value) = (Where.Constant, new Flow(), false);
         var value = bind();
-        (where, flow) = (savedWhere, savedFlow);
+        (where, flow, Scattered.Value) = (savedWhere, savedFlow, scattered);
         return value;
     }
 
     // ---- constants
 
     static readonly Expr UnknownValue = new Literal(Ty.Unknown, Seq<UInt128>.Empty);
+
+    /// <summary>The table of <paramref name="count"/> elements that <paramref name="s"/> writes, or <see cref="Ty.Unknown"/> where a table cannot hold them.</summary>
+    Ty TableOf(Syntax s, Ty element, long count) {
+        if (element is Ty.Table row) {
+            var rows = new Ty.Table(row, (int)Math.Min(count, 1 << 24));
+            if (rows.Flat.Levels.Aggregate(BigInteger.One, (a, b) => a * b) <= 1 << 24) return rows;
+            Error("T011", s.Span, new($"Table `{rows}` has more than {1 << 24} elements"), Stand(s.Span, $"[{row}; 1]"));
+            return Ty.Unknown;
+        }
+        if (element.InPlace || element.Leaves.ToList() is var leaves && (leaves.Count == 0 || leaves.Any(l => l.Kind == Kind.Ptr))) {
+            Error("T011", s.Nodes[0].Span, new($"Table element type cannot be `{element}`") {
+                Note = "Tables hold integers, fixed-point numbers, `bool`, enum values, vectors, and structs of those without pointers.",
+                Help = "Use a supported table element type.",
+            }, Stand(s.Nodes[0].Span, "u32"));
+            return Ty.Unknown;
+        }
+        return new Ty.Table(element, (int)Math.Min(count, 1 << 24));
+    }
+
+    /// <summary>The type that a constant declares. <c>[T]</c> leaves the count to the list that fills the table.</summary>
+    Ty Declared(Syntax constant) {
+        if (constant.Nodes is not [{ Kind: SyntaxKind.ViewType, Nodes: [var of] } written, var filled, ..] || CountOf(filled) is not { } count) return Type(constant.Nodes[0]);
+        if (count == 0) {
+            Error("T016", filled.Span, new("A table needs at least one element") { Help = "Add an element, or give the count, as in `[u32; 4]`, and fill it with a `for`." }, Stand(filled.Span, Type(of) is { IsUnknown: false } one ? $"[{Zero(one)}]" : "[0]"));
+            return Ty.Unknown;
+        }
+        return Type(of) is { IsUnknown: false } element ? TableOf(written, element, (long)BigInteger.Min(count, 1L << 40)) : Ty.Unknown;
+    }
+
+    /// <summary>How many elements a list, a list made with <c>for</c> or a text has, or null for anything else.</summary>
+    BigInteger? CountOf(Syntax filled) {
+        if (filled.Kind == SyntaxKind.Text) return System.Text.Encoding.UTF8.GetByteCount(filled.Tree.TokenAt(filled.First).Value ?? "");
+        if (filled.Kind != SyntaxKind.List) return null;
+        if (filled.Nodes is not [{ Kind: SyntaxKind.For, Nodes: [var from, var to, ..] } each]) return filled.Nodes.Count;
+        return ConstantExpression(from, Ty.U32, "a table's first number") is Literal { Type.IsUnknown: false } first && ConstantExpression(to, Ty.U32, "a table's last number") is Literal { Type.IsUnknown: false } last
+            ? BigInteger.Max(0, last.Range.Low - first.Range.Low + (each.Token(TokenKind.Inclusive) is null ? 0 : 1)) : null;
+    }
 
     Expr Constant(string name, Span use) {
         if (constantValues.TryGetValue(name, out var known)) {
@@ -1675,7 +1720,7 @@ public sealed partial class Checker {
         if (s.Nodes.Count < 2) {
             return (constantValues[name] = UnknownValue)!;
         }
-        var type = Type(s.Nodes[0]);
+        var type = Declared(s);
         if (type is Ty.Table t) {
             TableValues(name, t, s.Nodes[1]);
             return (constantValues[name] = UnknownValue)!;
@@ -1848,7 +1893,7 @@ public sealed partial class Checker {
         return parts is [{ Kind: SyntaxKind.For } each] ? Each(each, most, One) : parts.Select(One).ToArray();
     }
 
-    /// <summary>Stores a table of multi-lane values or structs as one scalar column table per leaf value.</summary>
+    /// <summary>Stores a table of multi-lane values, structs or 256-bit integers as one scalar column table per leaf value.</summary>
     sealed record Wide(Ty Element, Seq<Table> Columns) {
         public int Count => Columns[0].Values.Count;
         public IEnumerable<UInt128> At(int i) => Columns.Select(c => c.Values[i]);
@@ -1858,7 +1903,7 @@ public sealed partial class Checker {
     /// <summary>Records a table's flattened numeric elements in the module.</summary>
     void Lay(string name, Ty element, UInt128[][] values) {
         tableTypes.Add(name, element);
-        if (element.Held is { IsVector: false } scalar) {
+        if (element.Held is { IsVector: false, IsWide: false } scalar) {
             tables.Add(name, new Table(name, scalar, values.Select(v => v[0]).ToArray()));
             module.Tables.Add(tables[name]);
             return;
@@ -1884,7 +1929,7 @@ public sealed partial class Checker {
             Constant(s.Text, s.Span);
             return wide.TryGetValue(s.Text, out var own) ? (s.Text, own) : null;
         }
-        if (Others(s) is not ({ Held: null or { IsVector: true } } element, var c, var name)) {
+        if (Others(s) is not ({ Held: null or { IsVector: true } or { IsWide: true } } element, var c, var name)) {
             return null;
         }
         Lay(name, element, c);
@@ -1902,9 +1947,9 @@ public sealed partial class Checker {
         if (type.Held is not { } held) {
             return UnknownValue;  // already rejected where named
         }
-        var lanes = Enumerable.Range(0, held.Lanes).Select(_ => numbers.Dequeue()).ToArray();
+        var lanes = Enumerable.Range(0, held.IsWide ? PType.WideWords : held.Lanes).Select(_ => numbers.Dequeue()).ToArray();
         var literal = new Literal(type, lanes);
-        return held.IsFloat || held.Kind == Kind.Bool ? literal : literal with { Range = lanes.Select(v => Range.Exactly(Literals.Value(held.Element, v))).Aggregate((a, b) => a.Join(b)) };
+        return held.IsFloat || held.Kind == Kind.Bool ? literal : literal with { Range = literal.Numbers.Select(Range.Exactly).Aggregate((a, b) => a.Join(b)) };
     }
 
     /// <summary>Constructs an enum value holding a payload from its encoded word values.</summary>
@@ -1942,7 +1987,7 @@ public sealed partial class Checker {
 
     /// <summary>Materializes an exported scalar table from an imported module under <c>Module.table</c>.</summary>
     Table? ImportedTable(Syntax s) {
-        if (Others(s) is not ({ Held.IsVector: false } element, var c, var name)) {
+        if (Others(s) is not ({ Held: { IsVector: false, IsWide: false } } element, var c, var name)) {
             return null;
         }
         Lay(name, element, c);
@@ -1992,8 +2037,14 @@ public sealed partial class Checker {
         Shapes();
         foreach (var s in scripts.Values) {
             var at = s.Syntax.Declared!.Value.Span;
-            foreach (var p in (s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Skip(s.Of is null ? 0 : 1).Where(p => p.Nodes.Count > 0)) {
+            foreach (var p in (s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Skip(s.Skips).Where(p => p.Nodes.Count > 0)) {
                 Stored(p.Nodes[^1], field: true);  // Says what is wrong with a type, which working out the scripts leaves out.
+            }
+            if (s.Syntax.Child(SyntaxKind.Fact) is not null && s.Parameters.All(p => !p.Type.IsBroken)) {
+                var head = new FunctionSymbol(s.Name, s.Syntax);
+                head.Parameters.AddRange(s.Parameters.Select(p => new Variable(p.Name, p.Type, VariableKind.Parameter, p.At)));
+                FactsOf(head);
+                s.Facts = head.Facts;
             }
             if (s.Of is { } of) {
                 Shared(s, of);
@@ -2004,6 +2055,9 @@ public sealed partial class Checker {
         }
         if (ShowsLeft) {
             module.Fields.Add(new FieldSymbol(new Variable(Scripts.Clock, Ty.U32, VariableKind.State, default, module.Fields.Count), Seq<string>.Empty, [.. Ty.U32.Starts], default, default, default));
+        }
+        if (RowsOf(module.Fields.Select(f => f.Variable.Type)) is { } rows) {
+            module.Fields.Add(new FieldSymbol(new Variable(Scripts.Rows, rows, VariableKind.State, default, module.Fields.Count), Seq<string>.Empty, Constants(UnknownValue, rows), default, default, default));
         }
         module.Retired.AddRange(blocks.Count == 0 ? [] : Lineages(blocks[0], SyntaxKind.Field, module.Fields.Select(f => f.Variable.Name), "a state field"));
         if (!diagnostics.Any && module.Fields.All(f => !f.Variable.Type.IsBroken)) {
@@ -2063,6 +2117,10 @@ public sealed partial class Checker {
         } else if (type is Ty.Array outside && !filled && !type.CanStart && value is null or { Text: "0" }) {
             if (Begins(outside) is null) {
                 Error("A003", typeNode.Span, AsElements(outside), Stand(typeNode.Span, "u32"));
+            } else if (Unmet(outside) is var (says, unmet, _)) {
+                Error("A003", typeNode.Span, new($"Array `{type}` would start with values that break `{unmet.Said}` of `{says.Name}`") {
+                    Help = $"Give the members of `{says.Name}` defaults that satisfy it, or list the elements.",
+                }, Stand(typeNode.Span, "u32"));
             } else Error("A003", typeNode.Span, new($"Array `{type}` would start outside its declared range") {
                 Help = "Include zero in the range or specify element defaults.",
             }, value is { } wrong ? Stand(wrong.Span, Listing(outside)) : StandAt(typeNode.Span.End, $" = {Listing(outside)}"));
@@ -2071,8 +2129,8 @@ public sealed partial class Checker {
             if (!type.IsBroken && !type.InPlace && !type.Begins) {
                 Error("A003", n.Span, new($"State field `{name}` requires a default value") {
                     Note = "New worlds and newly added fields start from this value.",
-                    Help = $"Add a default value after the type, such as `= {Zero(type)}`.",
-                }, StandAt(typeNode.Span.End, $" = {Zero(type)}"));
+                    Help = Unmet(type) is var (says, unmet, _) ? $"Add a default value after the type, one with `{unmet.Said}` in its `{says.Name}`." : $"Add a default value after the type, such as `= {Zero(type)}`.",
+                }, Unmet(type) is null ? StandAt(typeNode.Span.End, $" = {Zero(type)}") : Stand(typeNode.Span, "u32"));
             }
             defaults = [.. type.Starts];
         } else if (type.InPlace) {
@@ -2094,7 +2152,6 @@ public sealed partial class Checker {
         } else {
             defaults = Constants(ConstantExpression(v, type, $"the default of `{name}`"), type);
         }
-        if (HoldsFacts(type)) NotKept(type, typeNode.Span);
         if (Foreign(type) is { } elsewhere) {
             Error("T026", typeNode.Span, new($"`{elsewhere}` is a script of another module, which this state cannot run") {
                 Note = "The scripts of a struct go on in the state of the module that declares it.",
@@ -2119,6 +2176,7 @@ public sealed partial class Checker {
 
     /// <summary>Extracts a constant expression's lane values, leaf by leaf.</summary>
     static Seq<UInt128>[] Constants(Expr value, Ty type) => value switch {
+        Literal { Type.Pir.IsWide: true } l => [.. l.Lanes.Select(word => new Seq<UInt128>(new[] { word }))],
         Literal { Type.IsUnknown: false } l => [l.Lanes],
         Build { Type: Ty.Enum } b => [.. b.Parts.Select(p => ((Literal)p).Lanes)],
         Build { Type: Ty.Record r } b => [.. b.Parts.Zip(r.Members, (p, m) => Constants(p, m.Type)).SelectMany(x => x)],
@@ -2129,46 +2187,13 @@ public sealed partial class Checker {
         var root = new StructType(module.Fields.Select(f => new Field(f.Variable.Name, f.Variable.Name, f.Variable.Type.ToLayout(), f.Was)).ToArray(), module.Retired.Select(r => r.Name).ToArray());
         var bare = new LayoutDescriptor(LayoutRule.State, root);
         var image = new byte[bare.Size];
-        // Nested arrays lie flat in element order.
-        void Fill(Ty.Array array, Seq<Seq<UInt128>> begins, int at) {
-            var (element, count) = array.Flat;
-            var ((size, align), leaves, all) = (Measure.Of(element.ToLayout(), LayoutRule.State), element.Leaves.Count(), begins.ToArray());
-            for (var k = 0; k < count; k++) {
-                Ty.Image(element, all.AsSpan(all.Length == leaves ? 0 : k * leaves, leaves).ToArray()).CopyTo(image, at + (k * Measure.Round(size, align)));
-            }
-        }
-        // In-place arrays initialize each element from its struct defaults.
-        void Begin(Ty type, int at) {
-            if (type is Ty.Array a && a.BeginsApart) {
-                var (size, align) = Measure.Of(a.Element.ToLayout(), LayoutRule.State);
-                for (var i = 0; i < a.Count; i++) {
-                    Begin(a.Element, at + (i * Measure.Round(size, align)));
-                }
-            } else if (type is Ty.Record r && r.BeginsApart) {
-                var (_, _, offsets) = Measure.Struct((StructType)r.ToLayout(), LayoutRule.State);
-                for (var i = 0; i < r.Members.Count; i++) {
-                    var (member, from) = (r.Members[i], at + offsets[i]);
-                    if (member is { Start: { } each, Type: Ty.Array many }) {
-                        Fill(many, each, from);
-                    } else if (member.Start is { } start && member.Type is not Ty.Record) {
-                        Ty.Image(member.Type, start).CopyTo(image, from);
-                    } else {
-                        Begin(member.Start is { } given ? Said((Ty.Record)member.Type, new(given)) : member.Type, from);
-                    }
-                }
-            }
-        }
-        // Applies member-level overrides to a nested struct record.
-        static Ty.Record Said(Ty.Record r, Queue<Seq<UInt128>> given) => r with {
-            Members = r.Members.Select(m => m.Type is Ty.Record inner ? m with { Type = Said(inner, given), Start = null } : m with { Start = m.Type.Leaves.Select(_ => given.Dequeue()).ToArray() }).ToArray(),
-        };
         var starts = Measure.Struct(root, LayoutRule.State).Offsets;
         for (var i = 0; i < module.Fields.Count; i++) {
             if (module.Fields[i].Variable.Type is { InPlace: true, BeginsApart: true } placed) {
-                Begin(placed, starts[i]);
+                placed.Begun().CopyTo(image, starts[i]);
             }
             if (module.Fields[i] is { Elements: { } elements, Variable.Type: Ty.Array array }) {
-                Fill(array, elements, starts[i]);
+                Ty.Listed(array, elements).CopyTo(image, starts[i]);
             }
             if (module.Fields[i].Variable.Type is { InPlace: false } type) {
                 Ty.Image(type, module.Fields[i].Default).CopyTo(image, starts[i]);
@@ -2180,6 +2205,7 @@ public sealed partial class Checker {
     // ---- effects, inferred
 
     void Effects() {
+        Recursion();
         // Propagate effects and node-code reasons from callees to callers.
         for (var changed = true; changed;) {
             changed = false;
@@ -2253,36 +2279,13 @@ public sealed partial class Checker {
                 }, Stand(own.Span, "0"));
             }
         }
-        Recursion();
         Selves();
         foreach (var f in module.Functions.Where(Crosses)) {
             Exportable(f);
         }
     }
 
-    static string NoShader(string used) => $"it uses {used}, which shaders do not support";
-
-    /// <summary>Reports E004 for any call cycle, because the checker does not bound recursive calls.</summary>
-    void Recursion() {
-        var state = new Dictionary<FunctionSymbol, int>();
-        void Visit(FunctionSymbol f) {
-            state[f] = 1;
-            foreach (var (callee, span) in f.Calls) {
-                if (state.GetValueOrDefault(callee) == 1) {
-                    Error("E004", span, new($"{FunctionSymbol.Said(callee.Name)} calls itself{(callee == f ? "" : $" through {FunctionSymbol.Said(f.Name)}")}") {
-                        Note = "The checker cannot bound stack use across recursive calls.",
-                        Help = "Rewrite the recursion as a loop.",
-                    }, Stand(span, Zero(callee.Result)));
-                } else if (state.GetValueOrDefault(callee) == 0) {
-                    Visit(callee);
-                }
-            }
-            state[f] = 2;
-        }
-        foreach (var f in module.Functions.Where(f => state.GetValueOrDefault(f) == 0)) {
-            Visit(f);
-        }
-    }
+    static string NoShader(string used) => used == CallsItself ? "it calls itself, and SPIR-V, the language of Vulkan shaders, allows no function to do so" : $"it uses {used}, which shaders do not support";
 
     void Exportable(FunctionSymbol f) {
         var name = f.Of?.Name ?? f.Name;

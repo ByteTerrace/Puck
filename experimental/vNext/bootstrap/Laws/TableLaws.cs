@@ -204,7 +204,7 @@ public static unsafe class TableLaws {
         var known = new Dictionary<(int, int), int>();
         return Split((1 << t.Of.Count) - 1, room);
 
-        // The terms in `set` through at most `left` inputs, not as one table of their own.
+        // The terms in `flags` through at most `left` inputs, not as one table of their own.
         int Split(int set, int left) {
             if (known.TryGetValue((set, left), out var had)) return had;
             var best = BitOperations.IsPow2(set) ? Least(t.Of[BitOperations.Log2((uint)set)], left) : 1000;

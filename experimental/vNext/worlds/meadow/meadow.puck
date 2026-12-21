@@ -40,8 +40,8 @@ begin {
 tick {
   var over: u32 in 0..=room = 0
   for (id, sheep) in &flock {
-    if beyond[id.place].waits { continue }       // It stands at the edge until the answer comes.
-    if let taken = beyond[id.place].answer {
+    if beyond[id.slot].waits { continue }       // It stands at the edge until the answer comes.
+    if let taken = beyond[id.slot].answer {
       if taken {
         flock.remove(id)       // From now on it is the other strip's.
         over += 1
@@ -54,7 +54,7 @@ tick {
     if sheep.at == 0 { sheep.pace = abs(sheep.pace) }
     // It enters the other strip at the same edge and walks towards that fence.
     if sheep.at == width and sheep.pace > 0 {
-      let _ = beyond[id.place].ask(sheep = Sheep(at = width, pace = -sheep.pace, mark = sheep.mark))
+      let _ = beyond[id.slot].ask(sheep = Sheep(at = width, pace = -sheep.pace, mark = sheep.mark))
     }
   }
   gone = wrap(gone + over)
@@ -67,12 +67,12 @@ example {
   let one = own.flock.add(Sheep(at = 3.99, pace = 0.1, mark = 7)) else { return false }
   let other = own.flock.add(Sheep(at = 3.99, pace = 0.1, mark = 8)) else { return false }
   tick(own = &own, beyond = beyond)
-  beyond[one.place].waits
-  beyond[other.place].waits
+  beyond[one.slot].waits
+  beyond[other.slot].waits
 
   // The strip beyond has taken one of them. The other one waits on.
-  beyond[one.place].waits = false
-  beyond[one.place].answer = true
+  beyond[one.slot].waits = false
+  beyond[one.slot].answer = true
   tick(own = &own, beyond = beyond)
   own.flock[one] == none
   own.flock[other] != none

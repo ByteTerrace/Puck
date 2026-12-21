@@ -4,8 +4,9 @@ module Layouts
 import Programs
 import Reader
 import Refusals
+import Sha256
 import Views
-import Wholes
+import Integers
 
 /// Opened layout descriptor. `text` must remain valid for the lifetime of the `Layout`.
 export struct Layout {
@@ -14,7 +15,6 @@ export struct Layout {
   types: &[Type]       /// constituent types in topological order (children before parents)
   root: u32            /// index of the root struct type in `types` (always the last entry)
   text: [u8]           /// backing descriptor bytes referenced by all offsets
-  neutral: bool        // True when no bounded numeric range excludes zero.
   image: [u8]          // Non-zero default-image runs encoded as (offset, length[, count, stride], bytes).
   runs: u32
 }
@@ -24,6 +24,8 @@ export struct Type {
   bounds: u32          // Descriptor offset of inclusive (low, high) byte ends, or 0 if unbounded.
   names: u32           // Descriptor offset of enum variant lists when discriminants are non-contiguous, or 0.
   held: u32            // Descriptor offset of enum variant lists when any variant carries a payload, or 0.
+  facts: u32           // Descriptor offset of what a struct says of its members, or 0.
+  zeros: bool          /// Whether all bytes zero are a value of it.
   room: u32            // Payload byte offset after the 1-byte discriminant, or of a pool's first slot.
   depth: u32           // Nesting depth of arrays, structs, and payload enums.
   count: u32           // Lane count (vector), element count (array), slot count (pool or handle), field count (struct), or total enum variants.
@@ -32,19 +34,23 @@ export struct Type {
 /// Layout descriptor type tag. Unsigned integers use an "n" prefix, signed integers an "s" prefix, then bit width.
 export enum Kind: u32 {
   truth = 1 n8 = 2 s8 = 3 n16 = 4 s16 = 5 n32 = 6 s32 = 7 n64 = 8 s64 = 9 n128 = 22 s128 = 23 unit64 = 25
+  n256 = 28 s256 = 29
   float16 = 13 float32 = 14 fixed64 = 10 fixed32 = 11 snorm16 = 12 vector = 16 array = 17 record = 18 pool = 19
   handle = 20
   named = 24           /// enum or flag set
 }
 
-// Scalar byte size (equal to alignment); 0 for composite types and floats (disallowed in state).
-const widths: [u8; 26] = [0, 1, 1, 1, 2, 2, 4, 4, 8, 8, 8, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 16, 0, 8]
+// Scalar byte size; 0 for composite types and floats (disallowed in state).
+const widths: [u8] = [0, 1, 1, 1, 2, 2, 4, 4, 8, 8, 8, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 16, 0, 8, 0, 0, 32, 32]
+/// Bytes of the widest number.
+export const widest: u32 = 32
+const most_align: u32 = 16         // A number is aligned to its size. A wider one is words of 8 bytes, and aligned as they are.
 const deepest: u32 = 16
 
 /// Returns the upper-bound memory size (in bytes) required to open a layout descriptor of `length` bytes, a multiple of
 /// 8.
-export fn room(length: u64 in 0..=4294967295) -> u64 {
-  return Wholes.align_down(x = size(Layout) + length / 4 * size(Type) + 7, to = 8)
+export fn room(length: u64 in 0..=greatest(u32)) -> u64 {
+  return Integers.align_down(x = size(Layout) + length / 4 * size(Type) + 7, to = 8)
 }
 
 const most_slots: u32 = 1048576
@@ -55,7 +61,7 @@ fn ages(slots: u32 in 0..=most_slots) -> u32 in 0..=1 << 23 {
 // Bytes of a pool before its slots.
 fn heads(slots: u32 in 0..=most_slots) -> u32 { return ages(slots = slots) + 4 }
 const handle_bytes: u32 = 12       // Slot, generation, and the number of the pool.
-fn width(kind: u32) -> u32 { return if kind < 26 then widths[kind] else 0 }
+fn width(kind: u32) -> u32 { return if kind < length(widths) then widths[kind] else 0 }
 fn rounded(n: u64, align: u32) -> u64 { return wrap(wrap(n + align - 1) / max(align, 1) * align) }
 
 /// Parses layout descriptor `text` into `v` using `types` (at least `length(text) / 4` elements).
@@ -76,8 +82,7 @@ export fn open(v: &Layout, types: &[Type], text: [u8]) -> Refusals.Why {
   let all = types[0..count] else { return .layout_cut }
   v.types = all
   v.text = text
-  v.neutral = true
-  for i in 0..count bound 4294967295 {
+  for i in 0..count {
     let why = measured(v = &v, r = &r, i = i)
     if r.cut { return .layout_cut }
     if why != .none { return why }
@@ -87,7 +92,7 @@ export fn open(v: &Layout, types: &[Type], text: [u8]) -> Refusals.Why {
   if whole.bytes != v.bytes or whole.align != v.align { return .type_size }
   v.image = r.rest
   var end: u64 = 0
-  for i in 0..v.runs bound 4294967295 {
+  for i in 0..v.runs {
     let run = default_run(r = &r)
     if r.cut { return .layout_cut }
     let first = run.offset + length(run.text)
@@ -129,7 +134,7 @@ fn pass_names(r: &Reader.Cursor) {
 }
 
 // Sentinel type index for enum variants without a payload.
-const nothing: u32 = 0xFFFFFFFF
+const nothing: u32 = greatest(u32)
 
 // Reads an enum variant's payload type index and skips its default bytes and discarded-payload aliases.
 fn held(r: &Reader.Cursor) -> u32 {
@@ -148,13 +153,16 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
   let one = &types[i] else { return .type_index }
   let tag = Reader.word(r = &r)
   let bounded = tag & 255 == 26
-  let kind = if bounded then tag >> 8 else tag
+  let factual = tag == 27                 // A struct that says facts of its members, which follow it.
+  let kind = if bounded then tag >> 8 else if factual then 18 else tag
   let known = Kind(kind) else { return if r.cut then .layout_cut else .type_kind }
   one.bounds = 0
+  one.facts = 0
+  one.zeros = true
   if bounded {
-    if (kind < 2 or kind > 11) and kind != 22 and kind != 23 and kind != 25 { return .type_kind }
-    one.bounds = wrap(length(v.text) - length(r.rest))
     let n = width(kind = kind)
+    if n == 0 or known == .truth or known == .snorm16 { return .type_kind }
+    one.bounds = wrap(length(v.text) - length(r.rest))
     let low = Reader.take(r = &r, count = n)
     let high = Reader.take(r = &r, count = n)
     if r.cut { return .layout_cut }
@@ -162,16 +170,16 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     if not allowed(kind = known, number = low) or not ordered(a = low, b = high, signed = signed) {
       return .type_kind
     }
-    let zero = stack([u8; 16])
+    let zero = stack([u8; widest])
     let z = zero[0..n] else { return .type_size }
     if not ordered(a = low, b = z, signed = signed) or not ordered(a = z, b = high, signed = signed) {
-      v.neutral = false
+      one.zeros = false
     }
   }
   one.kind = known
   one.depth = 0
   one.bytes = width(kind = kind)
-  one.align = one.bytes
+  one.align = if one.bytes > most_align then 8 else one.bytes
   if one.bytes != 0 { return .none }
   if one.kind == .vector or one.kind == .array {
     one.of = Reader.word(r = &r)
@@ -180,13 +188,14 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     let of = &types[one.of]
     if one.kind == .array {
       one.depth = wrap(of.depth + 1)
-    } else if one.count < 2 or one.count > 4 or width(kind = u32(of.kind)) == 0 {
+    } else if one.count < 2 or one.count > 4 or width(kind = u32(of.kind)) == 0 or of.bytes > most_align {
       return .type_size
     }
     let total = wrap(one.count * rounded(n = of.bytes, align = of.align))
     if one.count == 0 or total > 0x7fffffff { return .type_size }
     one.bytes = total
     one.align = of.align
+    one.zeros = of.zeros
     return if one.depth > deepest then .nested else .none
   }
   if one.kind == .named {
@@ -198,12 +207,15 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     one.count = 0
     one.names = 0
     one.held = 0
+    one.zeros = form == 1             // Else a variant has to have the number 0.
     var most: u32 = 0
     var align: u32 = 1
     for list in 0..2 {
-      for k in 0..Reader.entries(r = &r) bound 4294967295 {
+      for k in 0..Reader.entries(r = &r) {
         Reader.skip_string(r = &r)
-        if Reader.long(r = &r) != one.count { one.names = lists }
+        let number = Reader.long(r = &r)
+        if number == 0 { one.zeros = true }
+        if number != one.count { one.names = lists }
         one.count = wrap(one.count + 1)
         pass_names(r = &r)
         if form >= 2 and list == 0 {
@@ -212,6 +224,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
           if r.cut or inner >= i { return .type_index }
           let of = &types[inner]
           one.held = lists
+          if number == 0 { one.zeros = of.zeros }
           one.depth = max(one.depth, wrap(of.depth + 1))
           most = max(most, of.bytes)
           align = max(align, of.align)
@@ -268,7 +281,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
   one.of = wrap(length(v.text) - length(r.rest))
   var end: u64 = 0
   var align: u32 = 1
-  for k in 0..one.count bound 4294967295 {
+  for k in 0..one.count {
     let part = field(r = &r)
     if r.cut or part.type >= i { return .type_index }
     let of = &types[part.type]
@@ -278,12 +291,92 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     if end > 0x7fffffff { return .type_size }
     align = max(align, of.align)
     one.depth = max(one.depth, of.depth)
+    one.zeros = one.zeros and of.zeros
   }
   pass_names(r = &r)
   one.bytes = wrap(rounded(n = end, align = align))
   one.align = align
   one.depth = wrap(one.depth + 1)
+  if factual {
+    one.facts = wrap(length(v.text) - length(r.rest))
+    if not pass_facts(r = &r, bytes = one.bytes) { return .type_kind }
+    let facts = v.text[one.facts..] else { return .layout_cut }
+    if not kept(facts = facts, block = "") { one.zeros = false }      // Without bytes, each number counts as 0.
+  }
   return if one.depth > deepest then .nested else .none
+}
+
+// Reads past the facts of a struct of `bytes`, and returns whether each names numbers within it.
+fn pass_facts(r: &Reader.Cursor, bytes: u32) -> bool {
+  let count = Reader.half(r = &r)
+  for i in 0..count {
+    Reader.skip(r = &r, count = 16)
+    let terms = Reader.half(r = &r)
+    if terms == 0 or terms > 4 { return false }
+    for k in 0..terms {
+      let one = term(r = &r)
+      if one.bytes == 0 or one.bytes > 8 or one.at + one.bytes > bytes { return false }
+    }
+  }
+  return count > 0
+}
+
+// One number in a fact: where it begins in the struct, and how often it counts.
+struct Term { at: u32 bytes: u32 signed: bool times: i64 }
+
+fn term(r: &Reader.Cursor) -> Term {
+  let at = Reader.word(r = &r)
+  let bytes = Reader.byte(r = &r)
+  let signed = Reader.byte(r = &r) != 0
+  Reader.skip(r = &r, count = 2)
+  return Term(at = at, bytes = bytes, signed = signed, times = wrap(Reader.long(r = &r)))
+}
+
+// The number that a term names in `block`.
+fn number_at(block: [u8], one: Term) -> i128 {
+  let whole = stack([u8; 8])
+  let from = block[one.at..] else { return 0 }
+  let part = from[0..one.bytes] else { return 0 }
+  Views.copy(to = whole, from = part)
+  let bits = load(u64, whole)
+  let past = (8 - min(one.bytes, 8)) * 8
+  if past > 63 { return 0 }
+  let high: i64 = wrap(bits << past)                // Its sign stands at the top.
+  return if one.signed then high >> past else bits
+}
+
+/// Returns `true` if all `facts` that a struct says hold in `block`, a value of it. Each adds up numbers of the struct,
+/// each times a factor, and a constant, to at most 0 (`spec/layout.md` §4).
+export fn kept(facts: [u8], block: [u8]) -> bool {
+  let r = stack(Reader.Cursor)
+  Reader.open(r = &r, from = facts)
+  for i in 0..Reader.half(r = &r) {
+    let low = Reader.long(r = &r)
+    let high = Reader.long(r = &r)
+    var sum: i128 = wrap((u128(high) << 64) | low)
+    for k in 0..Reader.half(r = &r) {
+      let one = term(r = &r)
+      sum = wrap(sum + number_at(block = block, one = one) * one.times)
+    }
+    if sum > 0 { return false }
+  }
+  return true
+}
+
+/// Gives each number that `facts` name in `block` the one that it has in `start`.
+export fn renew(facts: [u8], block: &[u8], start: [u8]) {
+  let r = stack(Reader.Cursor)
+  Reader.open(r = &r, from = facts)
+  for i in 0..Reader.half(r = &r) {
+    Reader.skip(r = &r, count = 16)
+    for k in 0..Reader.half(r = &r) {
+      let one = term(r = &r)
+      let from = start[one.at..] else { return }
+      let part = from[0..one.bytes] else { return }
+      let to = &block[one.at..] else { return }
+      Views.copy(to = to, from = part)
+    }
+  }
 }
 
 // Stack frame for iterative traversal of nested arrays, structs, and payload enums.
@@ -295,6 +388,7 @@ struct Walk {
   levels: [Level; 17]
   depth: u32 in 0..=16
   type: u32 at: u32    // Current leaf, payload-enum discriminant or pool.
+  broken: bool         // Whether a struct was met in which something does not hold that it says.
 }
 
 fn enter(w: &Walk, type: u32, at: u32) {
@@ -306,6 +400,12 @@ fn enter(w: &Walk, type: u32, at: u32) {
   if one.kind == .record {
     let fields = w.text[one.of..] else { return }
     Reader.open(r = &level.fields, from = fields)
+    if one.facts != 0 {
+      let facts = w.text[one.facts..] else { return }
+      let from = w.block[at..] else { return }
+      let value = from[0..one.bytes] else { return }
+      if not kept(facts = facts, block = value) { w.broken = true }
+    }
   }
   if one.kind == .pool {
     level.inner = at
@@ -413,7 +513,7 @@ export fn forget(types: [Type], text: [u8], block: &[u8]) {
 }
 
 /// Gives each pool in the defaults `block` its number: the first bytes of a digest of `instance`, the instance's oldest
-/// key, the pool's field and the `tick` at which it begins (`spec/layout.md` §3).
+/// key, the way to the pool and the `tick` at which it begins (`spec/layout.md` §3).
 export fn number(types: [Type], text: [u8], block: &[u8], instance: [u8], tick: u64) {
   let w = stack(Walk)
   w.types = types
@@ -425,8 +525,15 @@ export fn number(types: [Type], text: [u8], block: &[u8], instance: [u8], tick: 
     if one.kind != .pool { continue }
     let at = u64(w.at) + ages(slots = min(one.count, most_slots))
     let place = &block[at..at + 4] else { return }
-    let field = w.levels[max(w.depth, 1) - 1].key
-    Programs.population(out = place, instance = instance, field = field, tick = tick)
+    let h = stack(Sha256.Hasher)
+    Programs.number(h = &h, instance = instance)
+    for k in 0..w.depth {
+      let level = &w.levels[k]
+      let whole = types[level.type] else { return }
+      if whole.kind == .record { Programs.through(h = &h, key = level.key) }
+      if whole.kind == .array { Programs.past(h = &h, index = wrap(whole.count - level.left - 1)) }
+    }
+    Programs.numbered(h = &h, tick = tick, out = place)
   }
 }
 
@@ -435,9 +542,9 @@ export fn number(types: [Type], text: [u8], block: &[u8], instance: [u8], tick: 
 export fn defaults(v: &Layout, block: &[u8]) -> bool {
   let r = stack(Reader.Cursor)
   Reader.open(r = &r, from = v.image)
-  for i in 0..v.runs bound 4294967295 {
+  for i in 0..v.runs {
     let run = default_run(r = &r)
-    for k in 0..run.count bound 4294967295 {
+    for k in 0..run.count {
       let to = block[run.offset + k * run.stride..] else { return false }
       Views.copy(to = to, from = run.text)
     }
@@ -446,7 +553,7 @@ export fn defaults(v: &Layout, block: &[u8]) -> bool {
 }
 
 /// Returns `true` if `block` holds a valid value for `v`: booleans in `0..=1`, no minimum signed fixed-point values,
-/// valid enum discriminants, in-range bounded values, and zeroed padding bytes.
+/// valid enum discriminants, in-range bounded values, what structs say of their members, and zeroed padding bytes.
 export fn holds(v: &Layout, block: [u8]) -> bool {
   if length(block) != v.bytes { return false }
   let types = v.types
@@ -463,7 +570,7 @@ export fn holds(v: &Layout, block: [u8]) -> bool {
     covered = w.at
         + (if one.held != 0 then 1 else if pool then heads(slots = min(one.count, most_slots)) else one.bytes)
     let value = block[w.at..covered] else { return false }
-    if not Views.blank(of = between) { return false }
+    if not Views.is_zero(of = between) { return false }
     if pool {
       if not peopled(pool = value, slots = one.count) { return false }
       continue
@@ -492,7 +599,7 @@ export fn holds(v: &Layout, block: [u8]) -> bool {
     }
   }
   let rest = block[covered..v.bytes] else { return false }
-  return Views.blank(of = rest)
+  return Views.is_zero(of = rest) and not w.broken
 }
 
 // Returns true if value matches an active or retired variant discriminant, or if the type is a flag set.
@@ -505,9 +612,9 @@ fn is_name(v: &Layout, one: &Type, value: [u8]) -> bool {
   let lists = v.text[one.names..] else { return false }
   Reader.open(r = &r, from = lists)
   // Variant numbers in the descriptor are sign-extended to 8 bytes; mask to the field width.
-  let all = if one.bytes >= 8 then 0xFFFFFFFFFFFFFFFF else (1 << u64((one.bytes & 7) * 8)) - 1
+  let all = if one.bytes >= 8 then greatest(u64) else (1 << u64((one.bytes & 7) * 8)) - 1
   for list in 0..2 {
-    for k in 0..Reader.entries(r = &r) bound 4294967295 {
+    for k in 0..Reader.entries(r = &r) {
       Reader.skip_string(r = &r)
       if Reader.long(r = &r) & all == number { return true }
       pass_names(r = &r)
@@ -522,7 +629,7 @@ fn signed_number(kind: u32) -> bool { return kind & 1 != 0 or kind == 10 }
 /// handling).
 export fn ordered(a: [u8], b: [u8], signed: bool) -> bool {
   // Compare from the most significant byte downward, flipping the sign bit for signed comparisons.
-  for i in 0..length(a) bound 16 {
+  for i in 0..length(a) bound widest {
     let j = wrap(length(a) - 1 - i)
     let sign: u8 = if signed and i == 0 then 128 else 0
     let x = a[j] ^ sign
@@ -537,5 +644,5 @@ fn allowed(kind: Kind, number: [u8]) -> bool {
   let highest = number[last] else { return false }
   if kind == .truth { return highest <= 1 }
   if kind != .fixed64 and kind != .fixed32 and kind != .snorm16 { return true }
-  return highest != 0x80 or not Views.blank(of = number[0..last])
+  return highest != 0x80 or not Views.is_zero(of = number[0..last])
 }

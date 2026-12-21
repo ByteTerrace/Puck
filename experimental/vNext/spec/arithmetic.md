@@ -95,7 +95,7 @@ scalar operands. Comparisons take scalars, or vectors inside
 | From → to | Result |
 |---|---|
 | `raw` / `from_raw` | `fixed64` to `i64` unchanged / `i64` to `fixed64` with `S_63` |
-| `raw` / `unit_raw` | `unit64` ↔ `i64` unchanged |
+| `raw` / `unit_from_raw` | `unit64` ↔ `i64` unchanged |
 | stored `fixed64` → `unit64` / reverse | Prove `−131072 ≤ raw ≤ 131071` and shift left 46 / `RNE(raw / 2^46)` |
 | integer `i` → `unit64` | Clamp `i × 2^62` to signed 64 bits |
 | `fixed32` → `fixed64` / `fixed64` → `fixed32` | sign-extension (exact) / `S_31(raw)` |
@@ -103,7 +103,7 @@ scalar operands. Comparisons take scalars, or vectors inside
 | fixed point → integer `T`, `round` / `floor` | `RNE(raw / S)` / `floor(raw / S)`. The context supplies `T` (default `i64`). Prove the result fits (`R007` in source, `FIX06` in the evaluator) or round to `i64` before `wrap` or `narrow`. |
 | `snorm16` `v` → `fixed64` or `fixed32` | `RNE(v × 2^16 / 32767)` with `-32768` read as `-32767` (Vulkan SNORM `max(v / 32767, -1)`, so ±32767 is ±1) |
 | decimal literal `d` (`-?[0-9]+(\.[0-9]+)?`) → fixed point | `RNE(d × S)` on the exact decimal; out of range is refused (`FIX03`) |
-| `fixed64` → decimal text ([`Texts.put_fixed`](../src/std/texts.puck)) | the fewest fractional digits, at most 5, whose decimal reads back by the row above, and the nearest of them, ties to even: 2^-16 prints `0.00002`. [`Texts.fixed`](../src/std/texts.puck) reads up to 9 fractional digits by that row |
+| `fixed64` → decimal text ([`Texts.write_fixed64`](../src/std/texts.puck)) | the fewest fractional digits, at most 5, whose decimal reads back by the row above, and the nearest of them, ties to even: 2^-16 prints `0.00002`. [`Texts.parse_fixed64`](../src/std/texts.puck) reads up to 9 fractional digits by that row |
 | fixed point, integer or `snorm16` → `float32` | nearest `float32` to `value` (`max(v / 32767, -1)` for `snorm16`); non-`sim` only, never hashed |
 
 ### Turns
@@ -139,7 +139,8 @@ Use [unit normalization](#vectors) before passing arbitrary quaternions to
 
 ## 3. Integers
 
-Signed and unsigned integers have width w of 8, 16, 32, 64 or 128 bits.
+Signed and unsigned integers have width w of 8, 16, 32, 64, 128 or 256 bits. Those of 256 follow the same rules,
+and are [worked out from 64-bit words](pir.md#35-integers-of-128-bits-and-longer-ones).
 In comparisons, indices and slice endpoints, the operators of
 [exact width](lang.md#operators-and-loops) also accept mixed integer types.
 Shaders must prove each intermediate fits its type. See

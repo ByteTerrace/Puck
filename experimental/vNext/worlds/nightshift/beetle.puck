@@ -38,13 +38,13 @@ fn advance(bug: &Patrol, mid: fixed64 in 5..=16) {
 }
 
 begin {
-  for i in 0..6 { bugs[i] = start(i = i, roll = next(crawl)) }
+  for i in 0..6 { bugs[i] = start(i = i, roll = next_random(crawl)) }
 }
 
 tick {
   if shift.phase != .working { return }
   for i in 0..6 {
-    if shift.age == 0 { bugs[i] = start(i = i, roll = next(crawl)) }
+    if shift.age == 0 { bugs[i] = start(i = i, roll = next_random(crawl)) }
     advance(bug = &bugs[i], mid = if i < 3 then 5.5 else 15.5)
   }
 }

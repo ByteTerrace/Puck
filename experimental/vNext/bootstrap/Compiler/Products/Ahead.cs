@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 /// running the steps names those. The modules differ in what they use, so that the threads seldom wait for the same method.
 /// </remarks>
 static class Ahead {
-    static readonly string[] Modules = ["rates", "chance", "wholes", "sorts"];
+    static readonly string[] Modules = ["rates", "chance", "integers", "sorts"];
 
     static readonly Lazy<Thread[]> threads = new(() => {
         if (Programs.Standard is not { } standard) return [];

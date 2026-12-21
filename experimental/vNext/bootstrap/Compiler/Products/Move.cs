@@ -87,7 +87,7 @@ public sealed partial class ReferencePages {
         if (type.StartsWith('&') && !type.StartsWith("&[")) return of is null ? $"&{type[1..]}({value})" : of.StartsWith('&') ? of : $"&{of}";
         var fixedly = type.IndexOf(';') is >= 0 and var s ? type[(s + 1)..^1].Trim() : null;
         if (of is not null && count?.StartsWith("size(", StringComparison.Ordinal) != true) return count is null || count == fixedly || count == $"length({of})" ? of : $"{of}[0..{count}]";
-        return $"claim({(fixedly is null ? type : $"{type[..type.IndexOf(';')]}]")}, {value}, {fixedly ?? count ?? "0"})";
+        return $"view_from_pointer({(fixedly is null ? type : $"{type[..type.IndexOf(';')]}]")}, {value}, {fixedly ?? count ?? "0"})";
     }
 
     static bool Calls(Syntax s) => s.Kind == SyntaxKind.Invoke || s.Nodes.Any(Calls);

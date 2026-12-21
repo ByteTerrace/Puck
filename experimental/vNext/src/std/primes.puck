@@ -1,6 +1,6 @@
 /// Deterministic 64-bit primality testing, prime generation, and integer factorization.
 module Primes
-import Wholes
+import Integers
 
 // ---- small trial divisors
 
@@ -25,7 +25,7 @@ fn odd_prime(before: u32) -> u64 {
   return 0
 }
 const small: [u64; many] = [for i in 0..many { odd_prime(before = i) }]
-const inverses: [u64; many] = [for i in 0..many { Wholes.inverse(n = odd_prime(before = i)) }]
+const inverses: [u64; many] = [for i in 0..many { Integers.inverse_mod_power_of_two(n = odd_prime(before = i)) }]
 const greatest: [u64; many] = [for i in 0..many { 0xFFFFFFFFFFFFFFFF / odd_prime(before = i) }]
 // An odd n > 1 below 61^2 is prime if none of the tabulated primes divides it.
 const first_left: u64 = 61
@@ -85,7 +85,7 @@ export fn is_prime(n: u64) -> bool {
   if n & 1 == 0 { return n == 2 }
   if let d = small_divisor(n = n) { return n == d }
   if n < first_left * first_left { return n > 1 }
-  let inverse = Wholes.inverse(n = n)
+  let inverse = Integers.inverse_mod_power_of_two(n = n)
   let few = n < three_suffice
   for i in (if few then 0 else 3)..(if few then 3 else 10) bound 7 {
     if not passes(n = n, base = bases[i], inverse = inverse) { return false }
@@ -93,7 +93,7 @@ export fn is_prime(n: u64) -> bool {
   return true
 }
 
-every(n: u32 in 0..1 << 16) { is_prime(n = u64(n)) == by_trial(n = n) }
+property(n: u32 in 0..1 << 16) { is_prime(n = u64(n)) == by_trial(n = n) }
 
 example {
   not is_prime(n = 0) and not is_prime(n = 1)
@@ -132,7 +132,7 @@ export fn next_prime(n: u64) -> u64? {
   return none
 }
 
-every(n: u64) {
+property(n: u64) {
   // Largest prime fitting in u64.
   let p = next_prime(n = n) else { return n >= 18446744073709551557 }
   p > n and is_prime(n = p)
@@ -149,10 +149,36 @@ example {
   c == 18361375334787048247
 }
 
-/// Returns the 0-based `rank`-th prime (`0` -> `2`, `1` -> `3`, ..., `1023` -> `8161`).
-export fn nth(rank: u32 in 0..1024) -> u32 {
-  if rank == 0 { return 2 }
-  var left = rank
+/// Returns the largest prime strictly less than `n`, or `none` if `n` is at most 2.
+export fn previous_prime(n: u64) -> u64? {
+  if n <= 2 { return none }
+  if n == 3 { return 2 }
+  var at = n - 1 - (n & 1)
+  for i in 0..=widest / 2 {
+    if is_prime(n = at) { return at }
+    at = wrap(at - 2)
+  }
+  return none
+}
+
+property(n: u64) {
+  let p = previous_prime(n = n) else { return n <= 2 }
+  p < n and is_prime(n = p)
+  for skipped in p + 1..n bound 1550 { not is_prime(n = skipped) }
+}
+
+example {
+  previous_prime(n = 2) == none
+  let a = previous_prime(n = 3) else { return }
+  a == 2
+  let b = previous_prime(n = 18361375334787048247) else { return }
+  b == 18361375334787046697
+}
+
+/// Returns the 0-based `index`-th prime (`0` -> `2`, `1` -> `3`, ..., `1023` -> `8161`).
+export fn nth(index: u32 in 0..1024) -> u32 in 2..8192 {
+  if index == 0 { return 2 }
+  var left = index
   for i in 1..4096 {
     let n = 2 * i + 1
     if is_prime(n = n) {
@@ -160,12 +186,34 @@ export fn nth(rank: u32 in 0..1024) -> u32 {
       if left == 0 { return n }
     }
   }
-  return 0
+  return 8161
 }
 
 example {
-  nth(rank = 0) == 2 and nth(rank = 1) == 3 and nth(rank = 63) == 311
-  nth(rank = 1023) == 8161
+  nth(index = 0) == 2 and nth(index = 1) == 3 and nth(index = 63) == 311
+  nth(index = 1023) == 8161
+}
+
+/// Returns the first 64 bits after the point of the square root, or of the cube root, of `nth(rank)`. The SHA-2 hash
+/// functions take their constants from these numbers.
+export fn root_fraction(rank: u32 in 0..1024, cube: bool) -> u64 {
+  let prime = nth(index = rank)
+  // The root in steps of 2^-64, found from its highest bit down. No root of a prime is a whole number of these steps.
+  let goal: u256 = u256(prime) << (if cube then 192 else 128)
+  var root: u128 in 0..1 << 71 = 0
+  for i in 0..71 {
+    let next = root | (1 << u128(70 - i))
+    let raised: u256 = if cube then next * next * next else next * next
+    if raised < goal { root = next }
+  }
+  return wrap(root)
+}
+
+// The first and last constant of SHA-512, and the first starting word of SHA-384 (FIPS 180-4, 4.2.3 and 5.3.4).
+example {
+  root_fraction(rank = 0, cube = true) == 0x428A2F98D728AE22
+  root_fraction(rank = 79, cube = true) == 0x6C44198C4A475817
+  root_fraction(rank = 8, cube = false) == 0xCBBB9D5DC1059ED8
 }
 
 // ---- factorization
@@ -189,7 +237,7 @@ fn cube_up(n: u64) -> u64 in 0..=1 << 22 {
   return if floor * floor * floor == n then floor else floor + 1
 }
 
-every(n: u64) {
+property(n: u64) {
   let c = cube_up(n = n)
   c * c * c >= n and (c == 0 or (c - 1) * (c - 1) * (c - 1) < n)
 }
@@ -218,7 +266,7 @@ fn lehman(n: u64) -> u64 {
       let square: u128 = a * a - four else { continue }
       let b = isqrt(square)
       if b * b == square {
-        let g = Wholes.gcd(a = u64(a + b), b = n)
+        let g = Integers.gcd(a = u64(a + b), b = n)
         if g > 1 and g < n { return g }
       }
     }
@@ -228,7 +276,7 @@ fn lehman(n: u64) -> u64 {
 
 // Limited to n < 2^48 to stay within the checker's step limit. cube_up is tested across all u64 values, and its maximum
 // (2642246) fits within every loop bound in lehman.
-every(n: u64 in 2..1 << 48) { n & 1 == 0 or splits(n = n, d = lehman(n = n)) }
+property(n: u64 in 2..1 << 48) { n & 1 == 0 or splits(n = n, d = lehman(n = n)) }
 
 example {
   // p^2 (p < 2^24), p^3 (p < 2^16), product of two primes near 2^24, and (2^16 + 1) * p < 2^48.
@@ -246,7 +294,7 @@ fn splits(n: u64, d: u64) -> bool { return d > 1 and n % d == 0 and (d == n) == 
 // Pollard's rho (1975) with Brent's cycle detection (1980). Batches 128 differences per GCD to detect cycles modulo a
 // factor. Falls back to lehman if all eight polynomial constants c in 1..9 fail to isolate a nontrivial factor.
 fn divisor(n: u64) -> u64 {
-  let inverse = Wholes.inverse(n = n)
+  let inverse = Integers.inverse_mod_power_of_two(n = n)
   let one = wrap(0 - n) % max(n, 1)
   for c in 1..9 {
     var (waits, runs, kept) = (2, 2, u64(2))
@@ -258,13 +306,13 @@ fn divisor(n: u64) -> u64 {
         runs = next(x = runs, c = c, n = n, inverse = inverse)
         all = times(a = all, b = apart(a = waits, b = runs), n = n, inverse = inverse)
       }
-      if Wholes.gcd(a = all, b = n) != 1 { break }
+      if Integers.gcd(a = all, b = n) != 1 { break }
       if popcount(i + 1) == 1 { waits = runs }
     }
     // Replay the saved batch one step at a time to isolate a factor.
     for k in 0..128 {
       kept = next(x = kept, c = c, n = n, inverse = inverse)
-      let found = Wholes.gcd(a = apart(a = waits, b = kept), b = n)
+      let found = Integers.gcd(a = apart(a = waits, b = kept), b = n)
       if found != 1 {
         if found != n { return found }
         break
@@ -275,7 +323,7 @@ fn divisor(n: u64) -> u64 {
 }
 
 /// Returns a prime divisor of `n`, or `none` for `0` or `1`. Returns the least divisor if it is below 61.
-export fn factor(n: u64) -> u64? {
+export fn prime_factor(n: u64) -> u64? {
   if n < 2 { return none }
   if n & 1 == 0 { return 2 }
   if let d = small_divisor(n = n) { return d }
@@ -291,18 +339,18 @@ export fn factor(n: u64) -> u64? {
   return rest
 }
 
-every(n: u64) {
-  let d = factor(n = n) else { return n < 2 }
+property(n: u64) {
+  let d = prime_factor(n = n) else { return n < 2 }
   is_prime(n = d) and n % max(d, 1) == 0
   for less in u64(2)..min(d, 61) { n % less != 0 }
 }
 
 example {
-  let a = factor(n = 91) else { return }
+  let a = prime_factor(n = 91) else { return }
   a == 7
-  let b = factor(n = 18446743979220271189) else { return }
+  let b = prime_factor(n = 18446743979220271189) else { return }
   b == 4294967279 or b == 4294967291
   // 61^4 * 71^2 * 79 * 109.
-  let c = factor(n = 601020972265891) else { return }
+  let c = prime_factor(n = 601020972265891) else { return }
   c == 61
 }

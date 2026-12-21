@@ -22,8 +22,8 @@ Make a folder called `out/ferry`. Save this as plain UTF-8 text in
 
 ```puck
 module Ferry
-import Pads
-input helm: Pads.Stick
+import Gamepads
+input helm: Gamepads.Gamepad
 state {
   x: fixed64 in -0.75..=0.75 = 0
 }
@@ -84,7 +84,7 @@ The **state field** `x` holds the position, initially zero at midstream.
 Its **declared range** `-0.75..=0.75` includes both banks. Without the
 `=` in `..=`, the right bank would be out of reach.
 
-`import Pads` lets us use [`Pads.Stick`](../src/std/pads.puck).
+`import Gamepads` lets us use [`Gamepads.Gamepad`](../src/std/gamepads.puck).
 Its **member** `dir` holds the stick’s direction. Push halfway right
 and `helm.dir.x` is about 0.5. Multiply by `stride` to move about 0.0625.
 From 0.7 that would overshoot. `clamp` stops the ferry at 0.75 using
@@ -136,11 +136,11 @@ one variant: `hook` hands the key to the first boat, and `aboard(n)` checks
 whether the same boat is asking again.
 
 Below `take`, write what it promises. `stack(State)` makes fresh state
-with the key on the hook. `every` tests all 65,536 pairs of boats, and
+with the key on the hook. `property` tests all 65,536 pairs of boats, and
 `example` checks one sequence. Arguments are named in parameter order.
 
 ```puck
-every(first: u8, second: u8) {
+property(first: u8, second: u8) {
   let own = stack(State)
   take(own = &own, boat = first)
   take(own = &own, boat = second) == (first == second)
@@ -154,7 +154,7 @@ example {
 }
 ```
 
-In `ferry.puck`, add `input keys: Keys` below `input helm: Pads.Stick`.
+In `ferry.puck`, add `input keys: Keys` below `input helm: Gamepads.Gamepad`.
 This **owner input** names the module instance that owns the key and brings
 in `Keys` without an `import`. Inside `state`, add `driving: bool = false`
 and `trips: u32 = 0`.
@@ -194,13 +194,13 @@ example {
   let keys = stack(Keys.State)
   begin(own = &ferry, keys = &keys)
   ferry.crossing.running
-  tick(own = &ferry, helm = Pads.Stick(dir = (1, 0), buttons = 0))
+  tick(own = &ferry, helm = Gamepads.Gamepad(left_stick = (1, 0), buttons = 0))
   ferry.x == stride
 }
 ```
 
 `crossing()` starts the script after `tick` runs. `ferry.crossing.running`
-checks whether it is active, and `ferry.crossing.left` returns remaining
+checks whether it is active, and `ferry.crossing.ticks_left` returns remaining
 ticks. Only a `script` may `wait`, and it cannot start or stop itself.
 
 In `world ferry`, replace `Ferry(helm = pad)` with:
@@ -295,6 +295,37 @@ Ferry.x = 0.25 after tick 2 (last written at tick 2)
 
 Restore `helm.dir.x * stride` and start fresh to steer again.
 
+### Mend a world that stopped
+
+A `while` loop states its limit with `bound`. If it needs more iterations in some tick, that tick does not count: the world stops with the state
+after the tick before it, and is saved. Other worlds of the same run go on. Put this into `out/yard/yard.puck`:
+
+```puck
+module Yard
+state { waiting: u32 = 0 }
+tick {
+  waiting = wrap(waiting + 1)
+  var served: u32 = 0
+  while served < waiting bound 9 { served = wrap(served + 1) }
+}
+
+world yard {
+  rate 60
+  Yard()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+```
+
+Run `puckc run out/yard --headless`:
+
+```text
+World `yard` stopped after tick 9. Tick 10 did not end: a loop in `Yard.tick` needs more iterations than its `bound` allows.
+  yard.puck:6  while served < waiting bound 9 { served = wrap(served + 1) }      served = 9, waiting = 10
+Save a change, and `yard` goes on from tick 9.
+```
+
+Change `bound 9` to `bound 1000` and save. The world goes on with tick 10. After the run has ended, `puckc why out/yard` tells the same again, as long
+as the sources are those that stopped.
 ## Many of them
 
 A meadow has ninety-six beds of grass, and rabbits that come and go.
@@ -323,7 +354,7 @@ tick {
   clock = (clock + 1) % 30
   if clock != 0 { return }
   for i in 0..count {
-    if Chance.chance(draw = next(luck), p = 0.5) { grass[i] = clamp(grass[i] + 1) }
+Chance.bernoulli(chance(draw = next_random(luck), probability = 0.5) { grass[i] = clamp(grass[i] + 1) }
   }
 }
 
@@ -349,7 +380,7 @@ world meadow {
 
 `grass` is an **array** of 96 heights, initially zero. `0..count` excludes
 `count`, so `for` visits `grass[0]` through `grass[95]`. `clock` triggers
-growth twice a second. `next(luck)` draws from the **random source** `luck`,
+growth twice a second. `next_random(luck)` draws from the **random source** `luck`,
 which holds no state and depends only on the world, tick, and earlier draws.
 Starting again with `--fresh --dice 1` grows the exact same grass.
 
@@ -419,8 +450,7 @@ fn graze(rabbit: &Rabbit, grass: &[u8 in 0..=10; count], draw: u32) {
   if grass[rabbit.bed] >= 4 {
     grass[rabbit.bed] = eat(grass = grass[rabbit.bed], bite = 4)
     rabbit.meals = sat(rabbit.meals + 1)
-  }
-  rabbit.bed = Chance.below(draw = draw, n = count)
+  Chance.below(d = Chance.below(draw = draw, n = count)
 }
 
 begin {
@@ -432,7 +462,7 @@ begin {
 ```
 
 `&` lets `graze` change the caller’s rabbit and grass. `sat` stops `meals`
-at the largest `u32`, where `wrap` returns to zero. `Chance.below` returns
+at the largest `u32`, where `wrap` rChance.belowro. `Chance.below` returns
 a `u32` below 96, which fits `bed: u8`. `rabbits.add` returns `rabbits.Id?`
 (`none` when full).
 
@@ -442,12 +472,11 @@ Replace `tick` with:
 tick {
   clock = (clock + 1) % 30
   if clock == 0 {
-    for i in 0..count {
-      if Chance.chance(draw = next(luck), p = 0.5) { grass[i] = clamp(grass[i] + 1) }
+    for i in 0..Chance.bernoulli(if Chance.chance(draw = next_random(luck), probability = 0.5) { grass[i] = clamp(grass[i] + 1) }
     }
   }
   for (id, rabbit) in &rabbits {
-    graze(rabbit = &rabbit, grass = &grass, draw = next(luck))
+    graze(rabbit = &rabbit, grass = &grass, draw = next_random(luck))
     if rabbit.meals >= 3 { rabbits.remove(id) }
   }
   let seen = stack([Rabbit; room])
@@ -455,10 +484,8 @@ tick {
   for rabbit in rabbits {
     if n < room {
       seen[n] = rabbit
-      n += 1
-    }
-  }
-  if let top = Lists.best(of = seen[0..n], that = (it) { it.meals > 0 }, before = (a, b) { a.meals > b.meals }) {
+      n += Lists.min_where(
+  if let top = Lists.best(items = seen[0..n], predicate = (it) { it.meals > 0 }, less = (a, b) { a.meals > b.meals }) {
     best_meals = top.meals
   }
 }
@@ -479,7 +506,7 @@ example {
 }
 ```
 
-To pick the best-fed rabbit, we hand two rules to
+To pick the best-feLists.min_wherewe hand two rules to
 [`Lists.best`](../src/std/lists.puck): `that` chooses which rabbits
 qualify, and `before` orders them. Their blocks exist at compile time, so
 they carry no runtime overhead. You could pick the nearest or oldest rabbit

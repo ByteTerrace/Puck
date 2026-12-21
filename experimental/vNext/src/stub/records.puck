@@ -218,12 +218,12 @@ fn replace_locked(root: ptr, r: &Record) -> Replaced {
 fn write_both(root: ptr, r: &Record, first: u32) -> Replaced {
   Bytes.copy(to = address(r.tag), from = "puck.install.v2", count = 16)
   r.number = sat(r.number + 1)
-  Sha256.hash(data = claim([u8], address(r), min(wrap(size(Record) - 32), 4294967295)), out = r.digest)
-  let made = write_copy(root = root, copy = first, bytes = claim([u8], address(r), size(Record)))
+  Sha256.hash(data = view_from_pointer([u8], address(r), min(wrap(size(Record) - 32), 4294967295)), out = r.digest)
+  let made = write_copy(root = root, copy = first, bytes = view_from_pointer([u8], address(r), size(Record)))
   if made != .kept {
     return if made == .refused or spoil(root = root, copy = first) then .refused else .unsure
   }
-  if write_copy(root = root, copy = first ^ 1, bytes = claim([u8], address(r), size(Record))) == .unsure {
+  if write_copy(root = root, copy = first ^ 1, bytes = view_from_pointer([u8], address(r), size(Record))) == .unsure {
     let _ = spoil(root = root, copy = first ^ 1)
   }
   return .kept
@@ -232,7 +232,7 @@ fn write_both(root: ptr, r: &Record, first: u32) -> Replaced {
 /// Returns the index of world `id` in `r.worlds`, or `none` if not present.
 export fn find(r: &Record, id: [u8; 32]) -> u32? {
   for i in 0..min(r.count, worlds_most) {
-    if Identities.is_world(of = &r.worlds[i].identity, id = id) { return i }
+    if Identities.matches_world_id(of = &r.worlds[i].identity, id = id) { return i }
   }
   return none
 }
@@ -257,14 +257,14 @@ export fn refuse(root: ptr) -> u32 {
   match load(Found, address(found)) {
     unreadable, whole {
       Terminal.say_failure(text = "refused: cannot read the install record", after = "\n")
-      Texts.put(
+      Texts.write(
         w = &w,
         text = "Close any program that holds the files install-a and install-b, and start the game again.\n",
       )
     }
     conflict {
       Terminal.say(text = "refused REL17: install-a and install-b have the same number but disagree\n")
-      Texts.put(
+      Texts.write(
         w = &w,
         text = """
         The files install-a and install-b do not belong together. Nothing was changed.
@@ -275,7 +275,7 @@ export fn refuse(root: ptr) -> u32 {
     }
     newer {
       Terminal.say(text = "refused REL17: a newer Puck wrote the install record\n")
-      Texts.put(
+      Texts.write(
         w = &w,
         text = """
         A newer Puck has played here. Nothing was changed.
@@ -294,20 +294,20 @@ export fn refuse(root: ptr) -> u32 {
 fn refuse_lost(root: ptr, w: &Texts.Writer) {
   if has_saves(root = root) {
     Terminal.say(text = "refused REL17: install-a and install-b are missing or damaged, and there are saves\n")
-    Texts.put(
+    Texts.write(
       w = &w,
       text = "Puck cannot tell which world each of your saves belongs to, because the files install-a and install-b are missing or damaged. Your saves are still there, in ",
     )
-    Texts.put(w = &w, text = Bytes.given(p = root))
-    Texts.put(
+    Texts.write(w = &w, text = Bytes.borrow_c_string(p = root))
+    Texts.write(
       w = &w,
       text = "/saves, and nothing was changed. Keep that folder. If you have a copy of the game folder, put install-a or install-b back from it. To play a new game meanwhile, install it in another folder.\n",
     )
   } else if load(Found, address(found)) == .missing {
     Terminal.say(text = "refused: there is no install record in the store\n")
-    Texts.put(w = &w, text = "There is no game in this folder yet. Install it first.\n")
+    Texts.write(w = &w, text = "There is no game in this folder yet. Install it first.\n")
   } else {
     Terminal.say(text = "refused REL17: the install record is damaged, and there are no saves\n")
-    Texts.put(w = &w, text = "The game in this folder is damaged, and it has no saves yet. Install it again.\n")
+    Texts.write(w = &w, text = "The game in this folder is damaged, and it has no saves yet. Install it again.\n")
   }
 }

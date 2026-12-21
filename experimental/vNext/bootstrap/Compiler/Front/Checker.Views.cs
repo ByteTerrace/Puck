@@ -252,8 +252,9 @@ public sealed partial class Checker {
 
     /// <summary>Returns the solver term for a scalar read or vector lane, or null if untracked.</summary>
     static Term? TermOf(Expr e, int lane = -1) => Unled(e) switch {
-        Read { Place: { Count: 1, Root: { Kind: not VariableKind.Old } root } p } r when r.Type.Pir is { IsVector: var several } && several == lane >= 0 => new(root, p.Leaf, several ? lane : p.Lane),
+        Read { Place: { Root: { Kind: not VariableKind.Old } root } p } r when r.Type.Pir is { IsVector: var several } single && several == lane >= 0 && (p.Count == 1 || single.IsWide) => new(root, p.Leaf, several ? lane : p.Lane),
         MemoryRead { Holds: { } held } => new(held, 0),
+        Sampled { Holds: { } held } => new(held, 0),
         // The steps of a fixed-point number go by its name.
         Cast { Op: ConvertOp.Raw, A: { Type.Pir: { IsFixed: true, IsVector: false } } of } when lane < 0 => TermOf(of),
         _ => null,
@@ -281,9 +282,9 @@ public sealed partial class Checker {
     /// <summary>Extracts <c>term + constant</c> from a checked (non-wrapping, non-saturating) integer expression.</summary>
     static (Term Name, BigInteger Plus)? Linear(Expr e) => e.Type is not Ty.Plain { IsWhole: true } ? null : Unled(e) switch {
         Literal l => (default, l.Range.Low),
-        Read or MemoryRead or Cast { Op: ConvertOp.Raw } => TermOf(e) is { } name ? (name, 0) : null,
+        Read or MemoryRead or Sampled or Cast { Op: ConvertOp.Raw } => TermOf(e) is { } name ? (name, 0) : null,
         Cast { Op: ConvertOp.Convert or ConvertOp.Wrap } c when c.A.Range.Within(Range.Of(c.Type.Pir!)) => Linear(c.A),
-        Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.A) is Read { Place: { Lane: < 0, Leaf: 0, Count: 1, Root: { Kind: not VariableKind.Old } root } } && Unled(m.B) is Literal by && by.Range.Low > 1 && by.Range.Low <= int.MaxValue => (new Term(root, -(int)by.Range.Low), 0),
+        Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.A) is Read { Place: { Root: { Kind: not VariableKind.Old } root } times } && IsWhole(times) && Unled(m.B) is Literal by && by.Range.Low > 1 && by.Range.Low <= int.MaxValue => (new Term(root, -(int)by.Range.Low), 0),
         Operate { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub } o when Unled(o.B) is Literal by && Linear(o.A) is var (x, p) => (x, o.Op == Arith.Add ? p + by.Range.Low : p - by.Range.Low),
         Operate { Mode: Mode.Proved, Op: Arith.Add } o when Unled(o.A) is Literal by && Linear(o.B) is var (x, p) => (x, p + by.Range.Low),
         _ => null,
@@ -576,7 +577,7 @@ public sealed partial class Checker {
     /// <summary>Reads an index as a sum of names, each times a constant, and a constant, in the order written: <c>y * 16 + x + 1</c>.</summary>
     static ((Term Of, BigInteger Times)[] Names, BigInteger Plus)? Terms(Expr e) => e.Type is not Ty.Plain { IsWhole: true } ? null : Unled(e) switch {
         Literal l => ([], l.Range.Low),
-        Read or MemoryRead or Cast { Op: ConvertOp.Raw } => TermOf(e) is { } name ? ([(name, 1)], 0) : null,
+        Read or MemoryRead or Sampled or Cast { Op: ConvertOp.Raw } => TermOf(e) is { } name ? ([(name, 1)], 0) : null,
         Cast { Op: ConvertOp.Convert or ConvertOp.Wrap } c when c.A.Range.Within(Range.Of(c.Type.Pir!)) => Terms(c.A),
         Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.B) is Literal by && Terms(m.A) is var (names, plus) => ([.. names.Select(n => (n.Of, n.Times * by.Range.Low))], plus * by.Range.Low),
         Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.A) is Literal by && Terms(m.B) is var (names, plus) => ([.. names.Select(n => (n.Of, n.Times * by.Range.Low))], plus * by.Range.Low),
@@ -689,13 +690,13 @@ public sealed partial class Checker {
     static Expr Scaled(Expr count, int stride) => stride == 1 ? count : count is Literal l ? Number(l.Range.Low * stride)
         : new Operate(Ty.U64, Arith.Mul, Mode.Proved, count, Number(stride)) { Range = count.Range.Through(n => n * stride) };
 
-    /// <summary>Checks the length and size of <c>claim([T], p, n)</c>. The caller guarantees address, alignment, contents and lifetime.</summary>
+    /// <summary>Checks the length and size of <c>view_from_pointer([T], p, n)</c>. The caller guarantees address, alignment, contents and lifetime.</summary>
     Expr Claimed(Syntax s) {
         var args = ArgumentsOf(s);
         var type = args[0].Value;
         var writes = type.Kind == SyntaxKind.Unary && type.Nodes.Count > 0;
         if (Made(writes ? type.Nodes[0] : type) is not (var element, null)) {
-            return Bad("T001", type.Span, new("`claim` requires a view type `[T]` or `&[T]` as its first argument") { Help = "Write `[T]` for a read-only view or `&[T]` for a writable view, such as `claim([u8], p, n)`." }, Stand(type.Span, "[u8]"));
+            return Bad("T001", type.Span, new("`view_from_pointer` requires a view type `[T]` or `&[T]` as its first argument") { Help = "Write `[T]` for a read-only view or `&[T]` for a writable view, such as `view_from_pointer([u8], p, n)`." }, Stand(type.Span, "[u8]"));
         }
         if (element.IsOpen) {
             return Unsized(element, type.Span, s.Span);
@@ -754,6 +755,12 @@ public sealed partial class Checker {
             return Bad("T049", first.Span, new($"Cannot make room for `{element}` here") {
                 Note = $"`{Letter([element])}` stands for every type, and not each one has a value to start with.",
                 Help = "Take the room as a parameter, such as `room: &[T]`, or keep indices.",
+            }, Stand(s.Span, "0"));
+        }
+        if (element.IsPeopled) {
+            return Bad("T048", first.Span, new($"`{element}` holds a population, which only a state has") {
+                Note = "A world gives each population the number that the names of its members carry.",
+                Help = "Give the function the one in the state, with `&`. In an `example`, take `stack(State)`.",
             }, Stand(s.Span, "0"));
         }
         if (Unmet(element) is var (told, wrong, carrier)) {
@@ -832,6 +839,8 @@ public sealed partial class Checker {
 
     /// <summary>Checks the right-hand side of a whole-array copy or comparison.</summary>
     Expr Like(Expr b, Ty type, Span at, Edit stand) =>
+        // In `migrate` a population moves whole, with its number, so that the names from before go on.
+        type is Ty.Population now && b.Type is Ty.Population was && now.Count == was.Count && IsMoved(was.Element, now.Element) ? b :
         type is Ty.Record or Ty.Population && b.Type.Held is not null ? Bad("T001", at, $"Expected `{type}`, but {Quoted(Text(at), "the right operand")} has type `{b.Type}`", stand) : Coerce(b, type, at);
 
     /// <summary>Byte size threshold above which copies and comparisons emit a loop instead of unrolled operations.</summary>
@@ -890,7 +899,19 @@ public sealed partial class Checker {
         return Whole(counter);
     }
 
-    /// <summary>Emits a whole-array or in-place struct copy in increasing address order in chunks up to 16 bytes.</summary>
+    /// <summary>Copies <paramref name="bytes"/> bytes in increasing address order, in chunks up to 16 bytes.</summary>
+    IEnumerable<Statement> Moved(Expr to, Expr from, long bytes) {
+        var looped = bytes > Unrolled ? bytes & ~15L : 0;
+        if (looped > 0) {
+            var at = Counter();
+            yield return new Count(at.Root, Constant(Ty.U32, 0), Constant(Ty.U32, looped / 16), looped / 16, new[] { new MemoryWrite(Ty.Words, new Advance(to, new Read(at), 16), new MemoryRead(Ty.Words, new Advance(from, new Read(at), 16))) });
+        }
+        foreach (var w in Words(looped, bytes, 16)) {
+            yield return new MemoryWrite(w.Type, Past(to, w.At), new MemoryRead(w.Type, Past(from, w.At)));
+        }
+    }
+
+    /// <summary>Emits a whole-array or in-place struct copy.</summary>
     Statement? Copied(Expr target, Syntax left, Syntax right) {
         if (Entire(target) is { Writes: false } || target is MemoryRead { Only: true }) {
             Error("N011", left.Span, new($"Cannot assign to read-only target `{left.Text}`") {
@@ -904,19 +925,26 @@ public sealed partial class Checker {
             }, Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
+        var whole = (target as MemoryRead)?.Type ?? Entire(target)!.Element;
+        if (whole.IsPeopled && whole != ownState && whole is not Ty.Population { IsWithin: false } && where != Where.Migrate) {
+            Error("T048", new(left.Span.Start, right.Span.End), new($"`{left.Text}` holds a population, which is not copied whole") {
+                Note = "The names of its members are of that one alone, so a copy would have members without names.",
+                Help = "Begin it anew, add what is to be in it, and copy the other members one by one.",
+            }, Stand(new Span(left.Span.Start, right.Span.End), ""));
+            return null;
+        }
         if (Arrays(target, type => Like(Bind(right, type), type, right.Span, Stand(new Span(left.Span.Start, right.Span.End), "")), new(left.Span.Start, right.Span.End), false) is not var (code, to, from, bytes)) {
             return null;
         }
         flow.Wrote(target is MemoryRead m ? SpotOf(m.At) : null, target.Type);
-        var looped = bytes > Unrolled ? bytes & ~15L : 0;
-        if (looped > 0) {
-            var at = Counter();
-            code.Add(new Count(at.Root, Constant(Ty.U32, 0), Constant(Ty.U32, looped / 16), looped / 16, new[] { new MemoryWrite(Ty.Words, new Advance(to, new Read(at), 16), new MemoryRead(Ty.Words, new Advance(from, new Read(at), 16))) }));
-        }
-        code.AddRange(Words(looped, bytes, 16).Select(w => new MemoryWrite(w.Type, Past(to, w.At), new MemoryRead(w.Type, Past(from, w.At)))));
+        code.AddRange(Moved(to, from, bytes));
         if (((target as MemoryRead)?.Type ?? Entire(target)) is { } copied) {
             adds.Add(copied);  // Another population may come with it, in the middle of a loop over this one.
             removes.Add(copied);
+            if (copied is Ty.Population { Home: "" } crowd && ToRows(crowd) is { } rows) {
+                // The scripts came with it, and when they are due did not. All members are new here.
+                code.AddRange(Enumerable.Range(0, 2 * crowd.Rows).Select(i => new MemoryWrite(Ty.U64, Past(to, rows + (8 * i)), Constant(Ty.U64, i < crowd.Rows ? 0 : ulong.MaxValue))));
+            }
         }
         return new Do(new Sequence(code.ToArray(), Constant(Ty.U32, 0))) { Overwrites = (target as MemoryRead)?.Type ?? Entire(target) };
     }
@@ -987,7 +1015,15 @@ public sealed partial class Checker {
 
     /// <summary>Converts a view, array, or table to expected view type <paramref name="want"/>; returns null if not applicable.</summary>
     Expr? Fitted(Expr e, Ty want, Span span) {
-        if (want is Ty.View { Element: Ty.Population } && e is MemoryRead { Type: Ty.Population } crowd) e = OneOf(crowd);
+        if (want is Ty.View { One: true, Element: var one, Writes: var writes } && e is MemoryRead place && Same(place.Type, one)) {
+            if (writes && place.Only) {
+                return Bad("N011", span, new($"Cannot pass `{Text(span)}` as `{want}`, because it is only read here") { Help = $"Give the parameter that it comes from the type `{want}`." }, Stand(span, "0"));
+            }
+            return OneOf(place, writes, span);
+        }
+        if (want is Ty.View { One: true, Writes: false, Element: var read } && e.Type is Ty.Ref held && Same(held.Target, read)) {
+            return new Retyped(want, e);  // What may be written may be read.
+        }
         if (e.Type is Ty.Record rx && want is Ty.Record ry && (rx.Home, rx.Name) == (ry.Home, ry.Name) && rx != ry) {
             return Writable(ry) ? Bad("N011", span, new($"Cannot pass read-only `{rx}` as writable `{ry}`") { Help = "Pass writable storage, or change the parameter to a read-only type." }, Stand(span, Zero(ry))) : new Retyped(ry, e);
         }

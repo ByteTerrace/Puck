@@ -152,18 +152,6 @@ public sealed partial class Checker {
         _ => null,
     };
 
-    static bool HoldsFacts(Ty t) => t switch {
-        Ty.Record r => r.Facts.Count > 0 || r.Members.Any(m => HoldsFacts(m.Type)), Ty.Array a => HoldsFacts(a.Element), Ty.Population p => HoldsFacts(p.Element), Ty.Maybe m => HoldsFacts(m.Of),
-        Ty.Enum e => e.Values.Any(v => v.Of is { } of && HoldsFacts(of)),
-        Ty.Plain or Ty.Special or Ty.Exact or Ty.Table or Ty.Ref or Ty.Owner or Ty.View or Ty.Behaviour or Ty.Open => false, _ => throw new UnreachableException($"nothing says whether `{t}` holds facts"),
-    };
-
-    /// <summary>Refuses to keep a struct that says facts where a save, a migration or another world could bring a value that nothing has proved.</summary>
-    Ty NotKept(Ty type, Span at, Edit? fix = null) {
-        Error("T047", at, new($"`{type}` says facts of its members, and cannot stand in `state`, an `input` or a script's parameter yet") { Help = "Keep the members apart there, and make the struct where it is used." }, fix ?? Stand(at, "u32"));
-        return Ty.Unknown;
-    }
-
     Expr Broken(Span at, Ty.Record r, Fact fact, string? member, Edit fix) => Bad("R021", at, new($"Cannot prove `{fact.Said}` of `{r.Name}`{(member is null ? "" : $" after `{member}` is written")}") {
         Note = member is null ? null : $"It has to hold after each write. To change more than one member, write them together.",
         Help = member is null ? "Ask for it first with an `if`, or give the value an `else`." : $"Assign the whole struct, as `{r.Name}({string.Join(", ", r.Members.Select(m => $"{m.Name} = ..."))})`, or ask for it first with an `if`.",
@@ -229,7 +217,7 @@ public sealed partial class Checker {
         return Unled(e) switch {
             Literal l when l.Type.Pir!.IsFixed => !stored && l.Exact is { } plan && !(plan.At(scale) is var at && at.Low == at.High && plan.To(scale).D.IsOne) ? null : Constant(Ty.I64, l.Range.Low),
             Literal l when l.Type.Pir!.IsInt => Constant(Ty.I128, l.Range.Low * scale),
-            Read or MemoryRead when e.Type.Pir is { IsFixed: true } own && own == of && TermOf(e) is not null => new Cast(Ty.I64, ConvertOp.Raw, e) { Range = e.Range },
+            Read or MemoryRead or Sampled when e.Type.Pir is { IsFixed: true } own && own == of && TermOf(e) is not null => new Cast(Ty.I64, ConvertOp.Raw, e) { Range = e.Range },
             Cast { Op: ConvertOp.Convert, A: { Type.Pir: { IsInt: true, IsVector: false } } n } when n.Range.Through(x => x * scale).Within(Range.Of(of)) => Exactly(Arith.Mul, n, Constant(Ty.I128, scale)),
             Cast { Op: ConvertOp.Raw, A: { Type: Ty.Plain { IsWhole: true, Type.IsVector: false } } n } when n.Range.Low > long.MinValue => n,
             Limit l when l.Type.Pir == of && Steps(l.X, of, stored) is { } x && Steps(l.Low, of, stored) is { } low && Steps(l.High, of, stored) is { } high => new Limit(Ty.I128, In(x, Ty.I128), In(low, Ty.I128), In(high, Ty.I128)) { Range = l.Range },
@@ -295,14 +283,18 @@ public sealed partial class Checker {
         Build { Parts: var parts } when parts.Count == v.Type.Lanes => parts[lane],
         Literal or Read => Part(leaf, v.Lane, 0, 1, lane),
         MemoryRead { Viewed: true } m => LaneRead(m, v.Lane, lane, default),
+        Sampled { Source: { } place } => Unlisted(() => ShownAt(default, default, LaneIn(place, lane))),
         Operate { Op: Arith.Add or Arith.Sub or Arith.Min or Arith.Max } o when (o.A.Type.Pir is { IsVector: true } ? LaneOf(o.A, lane) : o.A) is { } a && (o.B.Type.Pir is { IsVector: true } ? LaneOf(o.B, lane) : o.B) is { } b => new Operate(v.Lane, o.Op, o.Mode, a, b) { Range = o.Range },
         _ => null,
     };
 
+    /// <summary>The first of the signed types that holds all of these, or the widest.</summary>
+    static Ty Holding(params Range[] all) => new[] { Ty.I64, Ty.I128 }.FirstOrDefault(t => all.All(r => r.Within(Range.Of(t.Pir!)))) ?? Ty.I256;
+
     /// <summary>An operation in a type that holds its result, whatever the operands.</summary>
     static Operate Exactly(Arith op, Expr a, Expr b) {
         var range = Range.Arith(op, a.Range, b.Range);
-        var type = new[] { a.Range, b.Range, range }.All(r => r.Within(Range.Of(PType.Of(Kind.I64)))) ? Ty.I64 : Ty.I128;
+        var type = Holding(a.Range, b.Range, range);
         return new(type, op, Mode.Proved, In(a, type), In(b, type)) { Range = range };
     }
 
@@ -347,15 +339,20 @@ public sealed partial class Checker {
 
     /// <summary>Takes the active <c>else</c> where a fact does not hold; false where there is none to take.</summary>
     bool Otherwise(Fact fact, Func<int, Expr?> of) {
-        if (failing is null || where == Where.Shader || Sides(fact, of, true) is not var (a, plus, b)) return false;
+        if (failing is null || where == Where.Shader || Asked(fact, of) is not { } holds) return false;
         asked = true;
-        Fail(plus.IsZero && a.Type.Bare == b.Type.Bare ? new Comparison(Cmp.Le, a, b) : Over(a, plus, b));
+        Fail(holds);
         Learned(fact, of);
         return true;
+    }
+
+    /// <summary>Asks a fact while the program runs, or null where it cannot be asked.</summary>
+    Comparison? Asked(Fact fact, Func<int, Expr?> of) {
+        return Sides(fact, of, true) is not var (a, plus, b) ? null : plus.IsZero && a.Type.Bare == b.Type.Bare ? new Comparison(Cmp.Le, a, b) : Over(a, plus, b);
 
         static Comparison Over(Expr a, BigInteger plus, Expr b) {
             var more = plus.IsZero ? a : Exactly(Arith.Add, a, Constant(Ty.I128, plus));
-            var type = more.Range.Within(Range.Of(PType.Of(Kind.I64))) && b.Range.Within(Range.Of(PType.Of(Kind.I64))) ? Ty.I64 : Ty.I128;
+            var type = Holding(more.Range, b.Range);
             return new(Cmp.Le, In(more, type), In(b, type));
         }
     }

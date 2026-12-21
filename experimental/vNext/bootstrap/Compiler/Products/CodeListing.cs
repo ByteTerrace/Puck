@@ -22,7 +22,7 @@ public static class CodeListing {
         if (made.All.Count > 0) return made.All;
         var dot = asked.IndexOf('.');
         if (dot < 0 || !made.Modules.TryGetValue(asked[..dot], out var m) || m.Machine is null) {
-            say($"No standard module found in `{asked}`. Specify `Module.function`, for example `Bits.spread2` or `Wholes.align_up'u64`.");
+            say($"No standard module found in `{asked}`. Specify `Module.function`, for example `Bits.spread2` or `Integers.align_up'u64`.");
             return [];
         }
         var name = asked[(dot + 1)..];

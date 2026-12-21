@@ -64,6 +64,29 @@ public static class WhyLaws {
         Includes(Ask(game, "Moths.glow[1].on", 2), "never written");
     }
 
+    /// <summary>A number of 256 bits is one number in an answer, though the code reads, writes and returns its words one by one.</summary>
+    public static void Wide() {
+        var game = World("""
+            module M
+            state { low: i256 = -7 row: [u256; 3] = 9 last: u256 = 0 }
+            fn halved(n: u256) -> u256 { return n / 2 }
+            tick {
+              low = wrap(low * 3)
+              for i in 0..3 { row[i] = wrap(row[i] * row[i]) }
+              let twice = wrap(row[1] * 2)
+              last = halved(n = twice)
+            }
+            world m { rate 30 M() budget { cpu 64 KiB, gpu 1 MiB } }
+            """);
+        Includes(Ask(game, "M.low", 2), "M.low = -63 after tick 2", "M.low = -63 (was -21, tick 2)", "M.low was -21 from tick 1");
+        // 9 to the power of 64 is taken modulo 2^256 only one tick later.
+        var ninth = System.Numerics.BigInteger.Pow(9, 64);
+        Includes(Ask(game, "M.row[1]", 6), $"M.row[1] = {ninth} (was {System.Numerics.BigInteger.Pow(9, 32)}, tick 6, iteration 1)", $"M.row[1] was {System.Numerics.BigInteger.Pow(9, 32)} from tick 5");
+        var last = Ask(game, "M.last", 6, "--deeper");
+        Includes(last, $"halved returned {ninth}", $"= {2 * ninth}");
+        Assert.True(!last.Contains(((ulong)(ninth & ulong.MaxValue)).ToString(), StringComparison.Ordinal), last);
+    }
+
     public static void Nested() {
         const string inner = "for i in 0..2 { x[j] = wrap(x[j] + i + 1) }";
         void Check(string body, string helper = "") {
@@ -122,9 +145,23 @@ public static class WhyLaws {
               budget { cpu 64 KiB, gpu 1 MiB }
             }
             """);
-        File.Copy(Path.Combine(Paths.Root, "worlds", "pinball", "cushions.puck"), Path.Combine(game, "cushions.puck"));
-        Includes(Ask(game, "Ball.v", 1, "--dice", "1", "--deeper"), "case.puck:5", "raw (0, -1)", "cushions.puck:131",
-            "cushions.puck:127", "5 <= 4 was false", "cushions.puck:126", "raw (1, -2)");
+        File.WriteAllText(Path.Combine(game, "cushions.puck"), """
+            /// Rebounds.
+            module Cushions
+            import Vectors
+            /// Turns `v` back at a surface with this normal, and never adds speed by rounding.
+            export fn bounce(v: fixed64x2 in -64..=64, normal: fixed64x2, restitution: fixed64 in 0..=1) -> fixed64x2 {
+              let n = Vectors.unit(v = normal) else { return v }
+              if sum(n * v) >= 0 { return v }
+              let w = v - n * ((1 + restitution) * sum(n * v))
+              if sum(w * w) <= sum(v * v) { return w }
+              let step = fixed64x2(from_raw(1))
+              return w - clamp(w, -step, step)
+            }
+
+            """);
+        Includes(Ask(game, "Ball.v", 1, "--dice", "1", "--deeper"), "case.puck:5", "raw (0, -1)", "cushions.puck:11",
+            "cushions.puck:9", "5 <= 4 was false", "cushions.puck:8", "raw (1, -2)");
     }
 
     public static void Against() {
@@ -136,7 +173,7 @@ public static class WhyLaws {
               age = sat(age + 1)
               coins = 7
               if age == 2 { coins = 8 }
-              face = next(toss)
+              face = next_random(toss)
             }
             world hall {
               rate 30
@@ -419,7 +456,7 @@ public static class WhyLaws {
             begin { ride(to = 7) }
             tick { age = sat(age + 1) }
             pass lamps: compute(2) {
-              kernel(n: element_index) -> u32 { max(shown(ride.left), u32(n)) }
+              kernel(n: element_index) -> u32 { max(shown(ride.ticks_left), u32(n)) }
             }
             world foyer { rate 30 Lift() budget { cpu 64 KiB, gpu 1 MiB } }
             """);
@@ -428,7 +465,7 @@ public static class WhyLaws {
         Assert.True(!floor.Contains("30064771075", StringComparison.Ordinal), floor); // tag and kept destination in one word
         Includes(Ask(lift, "Lift.light", 3), "wait 2", "since tick 1", "due at tick 3");
         Includes(Ask(lift, "Lift.ride", 4), "waiting", "since tick 3", "4 >= 5 was false", "Lift.age = 4");
-        Includes(Ask(lift, "Lift.ride.left", 2), "Lift.ride.left = 1", "due at tick 3");
+        Includes(Ask(lift, "Lift.ride.ticks_left", 2), "Lift.ride.ticks_left = 1", "due at tick 3");
         Includes(Ask(lift, "Lift.ride.running", 5), "Lift.ride.running = false");
 
         var pair = World("""
@@ -445,10 +482,10 @@ public static class WhyLaws {
             world foyer { rate 30 Lifts() budget { cpu 64 KiB, gpu 1 MiB } }
             """);
         Includes(Ask(pair, "Lifts.cars[1].floor", 16), "Lifts.cars[1].floor = 7", "wait 0.5 seconds", "since tick 1", "due at tick 16");
-        Includes(Ask(pair, "Lifts.cars[1].ride.left", 17), "ride.left = 1", "wait 2", "since tick 16", "due at tick 18");
+        Includes(Ask(pair, "Lifts.cars[1].ride.ticks_left", 17), "ride.ticks_left = 1", "wait 2", "since tick 16", "due at tick 18");
         Includes(Ask(pair, "Lifts.cars[0].ride.running", 17), "ride.running = false", "never");
         var later = World(File.ReadAllText(Path.Combine(lift, "case.puck")).Replace("wait 2", "wait 3", StringComparison.Ordinal));
-        Includes(Ask(lift, "Lift.ride.left", 4, "--against", later), "first difference at tick 1", "left = 2", "left = 3");
+        Includes(Ask(lift, "Lift.ride.ticks_left", 4, "--against", later), "first difference at tick 1", "left = 2", "left = 3");
         Includes(Ask(lift, "Lift.ride.running", 4, "--against", later), "no difference through tick 4");
     }
 
@@ -530,5 +567,43 @@ public static class WhyLaws {
         Includes(Ask(game, "Door.coins", 2, "--dice", "1"), "Door.coins = 7", "tick 1", "case.puck:12", "age == 1", "case.puck:8", "price = 7");
         Includes(Ask(game, "Door.coins", 4, "--dice", "1"), "last written at tick 3", "case.puck:13", "was 7");
         Includes(Ask(game, "Door.empty", 2, "--dice", "1"), "never written");
+    }
+
+    /// <summary>
+    /// Checks what an author is told when a world stops: <c>puckc run</c> and <c>puckc why</c> name the tick, the source line and the values, and an exception that the
+    /// interpreter does not meet is called an error of puckc.
+    /// </summary>
+    public static void Stopped() {
+        var home = Scratch.Fresh("why-stopped");
+        var (sources, output) = (Directory.CreateDirectory(Path.Combine(home, "group")).FullName, Path.Combine(home, "out"));
+        foreach (var s in NodeLaws.FaultGroup) File.WriteAllText(Path.Combine(sources, s.Path), s.Text);
+        var ran = StubLaws.RunProgram("dotnet", Path.Combine(AppContext.BaseDirectory, "puckc.dll"), "run", sources, "--out", output, "--fresh", "--dice", "1", "--ticks", "200", "--headless");
+        Assert.Equal(1, ran.Exit, $"exit code of `puckc run` after a world has stopped:\n{ran.Output}");
+        var text = ran.Output.ReplaceLineEndings("\n");
+        var code = NodeLaws.FaultGroup.Single(s => s.Path == "mill.puck").Text.Split('\n');
+        var at = Array.FindIndex(code, l => l.Contains("while done < work", StringComparison.Ordinal));
+        var line = $"  mill.puck:{at + 1}  {code[at].Trim().TrimEnd('{', ' ')}      done = 99, work = 100";
+        const string Headline = "World `mill` stopped after tick 100. Tick 101 did not end: a loop in `Mill.tick` needs more iterations than its `bound` allows.";
+        var told = $"{Headline}\n{line}\nThe other worlds go on without it. Change the code and run it again, and `mill` goes on from tick 100.\n";
+        Assert.True(text.Contains(told, StringComparison.Ordinal), $"`puckc run` must say:\n{told}and says:\n{text}");
+        Assert.True(text.Contains("door tick 200,", StringComparison.Ordinal) && text.Contains("shop tick 200,", StringComparison.Ordinal), $"`door` and `shop` must complete the run:\n{text}");
+
+        List<string> said = [];
+        Compiler.Why.SayStop(sources, said.Add, null, "mill", output);
+        Assert.Equal($"{Headline}\n{line}", string.Join('\n', said), "`puckc why` without a field");
+
+        // The same tick with four people at the door completes. An exception in it can come only from the machine code.
+        var root = Path.Combine(output, "run", "door+mill+shop");
+        var made = new Compiler.Session().Compile([.. Compiler.Files.Find([sources]).Select(p => Compiler.Files.Read(sources, p))], true);
+        var (world, mill) = (made.Worlds.Single(w => w.World == "mill"), made.Modules["Mill"]);
+        var stop = File.ReadLines(Path.Combine(root, "log.txt")).Select(Compiler.Why.Stopped.Read).Last(s => s is not null)!;
+        var input = TickInput.Decode(File.ReadAllBytes(Path.Combine(root, "saves", stop.Input)));
+        var fewer = (input with { Samples = input.Samples.Select(s => s with { Bytes = [4, 0, 0, 0] }).ToArray() }).Encode();
+        File.WriteAllBytes(Path.Combine(root, "saves", Digest.Of(fewer).ToString()), fewer);
+        var function = mill.Machine!.Functions.Single(f => f.Name == "tick");
+        var wrong = Compiler.Why.Explained(made, world, root, stop with { Input = Digest.Of(fewer).ToString(), Cause = $"an access to memory at address 0x0000000000000008, which the process cannot use in this way, at byte {function.Offset} of image {mill.Image}" });
+        Assert.True(wrong is ["World `mill` stopped after tick 100. Tick 101 did not end: an access to memory at address 0x0000000000000008, which the process cannot use in this way.", var place, var error]
+            && place.StartsWith("  mill.puck:", StringComparison.Ordinal) && error.Contains("this is an error of puckc and not of your code", StringComparison.Ordinal), $"an exception that the interpreter does not meet:\n{string.Join('\n', wrong)}");
+        Console.WriteLine($"why/stopped: {line.Trim()}");
     }
 }

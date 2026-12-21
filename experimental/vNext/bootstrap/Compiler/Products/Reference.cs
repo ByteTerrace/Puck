@@ -197,7 +197,7 @@ public sealed partial class ReferencePages {
         if (e.Item.Kind != SyntaxKind.Constant || e.Page.Face?.Constant(e.Name) is not { Values.Count: > 0 and <= 16 } c) return "";
         var element = c.Type is Ty.Table table ? table.Flat.Element : c.Type;
         if (element.Held is not { } held) return "";
-        var values = string.Join(", ", c.Values.Select(v => Literals.Print(held.Element, v)));
+        var values = string.Join(", ", c.Values.Chunk(held.IsWide ? PType.WideWords : held.Lanes).SelectMany(v => Literals.Numbers(held, v)).Select(n => Edges.Spelled(held.Element, n)));
         return values == e.Item.Text.Split('=').Last().Trim() ? "" : $"Value: `{(c.Type is Ty.Table ? $"[{values}]" : values)}`.";
     }
 
@@ -244,10 +244,10 @@ public sealed partial class ReferencePages {
             Say(Value(e));
             var examples = e.Items.SelectMany(item => p.Syntax.Nodes.SkipWhile(n => n.First < item.End)
                 .TakeWhile(n => n.Kind == SyntaxKind.Example)).ToList();
-            foreach (var example in examples.Where(n => !n.Text.StartsWith("every", StringComparison.Ordinal))) {
+            foreach (var example in examples.Where(n => !n.Text.StartsWith("property", StringComparison.Ordinal))) {
                 Say($"```puck\n{example.Text}\n```");
             }
-            foreach (var every in examples.Where(n => n.Text.StartsWith("every", StringComparison.Ordinal))) {
+            foreach (var every in examples.Where(n => n.Text.StartsWith("property", StringComparison.Ordinal))) {
                 Say($"<details>\n<summary>What always holds</summary>\n\n```puck\n{every.Text}\n```\n\n</details>");
             }
             Say(Given(p, e.Item));

@@ -7,8 +7,8 @@ namespace Puck.Compiler;
 
 /// <summary>Computes content-addressed function hashes over PIR (<c>spec/plan.md §1</c>).</summary>
 /// <remarks>
-/// Hashes printed PIR (including names) together with each dependency name and available digest.
-/// Because recursion (<c>E004</c>) and import cycles (<c>N013</c>) are forbidden, callees are hashed before callers.
+/// Hashes printed PIR (including names) together with each dependency name and available digest. Callees are hashed before callers. Import cycles (<c>N013</c>)
+/// are forbidden. Functions on one cycle of calls are hashed together: each digest covers the text of all of them and what they call outside the cycle.
 /// </remarks>
 public static class Bodies {
     internal static Digest Hash(string text) => Digest.Of(Encoding.UTF8.GetBytes(text));
@@ -45,18 +45,31 @@ public static class Bodies {
         foreach (var e in m.Externals) {
             others.Add(e.Name, elsewhere(e) ?? Hash(Printer.Print(bare with { Externals = new[] { e } })));
         }
+        var recursion = new Recursion(functions.Keys, name => Uses(functions[name]), name => functions[name].Counted);
+        var cycles = recursion.IsEmpty ? [] : m.Functions.Where(f => recursion.Cycle(f.Name) != 0).GroupBy(f => recursion.Cycle(f.Name)).ToDictionary(c => c.Key, c => c.ToList());
+        var together = new Dictionary<int, Digest>();
+        // The digest of a cycle: every function of it, and the digests of what they call outside.
+        Digest Cycle(int cycle) {
+            if (!together.TryGetValue(cycle, out var all)) {
+                together.Add(cycle, all = Hash(string.Concat(cycles[cycle].Select(f => Text(f, name => functions.ContainsKey(name) && recursion.Cycle(name) == cycle)))));
+            }
+            return all;
+        }
         Digest One(Function f) {
             if (bodies.TryGetValue(f.Name, out var known)) {
                 return known;
             }
+            return bodies[f.Name] = Hash(recursion.Cycle(f.Name) is not 0 and var cycle ? $"{f.Name} {Cycle(cycle)}" : Text(f, _ => false));
+        }
+        string Text(Function f, Func<string, bool> inside) {
             // Include the module name because loop-bound fault messages embed it (spec/pir.md §3.1).
             var text = new StringBuilder(m.Name).Append('\n').Append(Printer.Print(bare with {
                 Functions = new[] { f }, PushBlocks = m.PushBlocks.Where(p => p.Name == f.Push).ToArray(),
             }));
             foreach (var name in Uses(f)) {
-                text.Append(name).Append(' ').Append(functions.TryGetValue(name, out var callee) ? One(callee) : others.TryGetValue(name, out var other) ? other : "").Append('\n');
+                text.Append(name).Append(' ').Append(inside(name) ? "" : functions.TryGetValue(name, out var callee) ? One(callee) : others.TryGetValue(name, out var other) ? other : "").Append('\n');
             }
-            return bodies[f.Name] = Hash(text.ToString());
+            return text.ToString();
         }
         foreach (var f in m.Functions) {
             One(f);

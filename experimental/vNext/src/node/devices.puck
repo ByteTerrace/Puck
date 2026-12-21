@@ -1,7 +1,7 @@
 /// Bridges raw platform input events into world seat commands (`spec/input.md` §7). The platform thread appends events
 /// to a single-producer ring; the tick thread drains them into controller slots and serializes seat commands each tick.
 module Devices
-import Pads
+import Gamepads
 import Plans
 import Refusals
 import Texts
@@ -111,11 +111,11 @@ fn changed(pad: &Pad, event: &Event) {
 }
 
 // Layout digests accepted for device-backed seats: a single Stick or 1..=4 optional Stick slots.
-const one: [u8; 32] = layout(Pads.Stick)
-const places1: [u8; 32] = layout([Pads.Stick?; 1])
-const places2: [u8; 32] = layout([Pads.Stick?; 2])
-const places3: [u8; 32] = layout([Pads.Stick?; 3])
-const places4: [u8; 32] = layout([Pads.Stick?; 4])
+const one: [u8; 32] = layout(Gamepads.Gamepad)
+const places1: [u8; 32] = layout([Gamepads.Gamepad?; 1])
+const places2: [u8; 32] = layout([Gamepads.Gamepad?; 2])
+const places3: [u8; 32] = layout([Gamepads.Gamepad?; 3])
+const places4: [u8; 32] = layout([Gamepads.Gamepad?; 4])
 
 // Returns 0 for a single Stick, 1..=4 for an optional Stick array, or none for an unsupported seat layout.
 fn places(p: &Plans.Plan, layout: u32) -> u32 in 0..=4? {
@@ -140,7 +140,7 @@ export fn reaches(p: &Plans.Plan) -> Refusals.Why {
 export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
   let seats = p.seats
   let before = w.used
-  Texts.put_low(w = &w, value = 0, count = 2)
+  Texts.write_low_bytes(w = &w, value = 0, count = 2)
   var count: u64 = 0
   var first: u32 = 0
   for i in 0..length(seats) {
@@ -154,17 +154,17 @@ export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
     }
     if told {
       count += 1
-      Texts.put_low(w = &w, value = i, count = 2)
-      let bytes = if has == 0 then size(Pads.Stick) else size([Pads.Stick?; 1]) * has
-      Texts.put_low(w = &w, value = bytes, count = 2)
+      Texts.write_low_bytes(w = &w, value = i, count = 2)
+      let bytes = if has == 0 then size(Gamepads.Gamepad) else size([Gamepads.Gamepad?; 1]) * has
+      Texts.write_low_bytes(w = &w, value = bytes, count = 2)
       for k in 0..max(has, 1) bound 4 {
         let pad = &state.entries[min(first + k, 3)]
         let there = pad.assigned != 0 and first + k < 4
         // Optional Stick slot layout: 8-byte presence tag (0 or 1) followed by the Stick fields.
-        if has != 0 { Texts.put_low(w = &w, value = if there then 1 else 0, count = 8) }
-        Texts.put_low(w = &w, value = if there then pushed(axis = pad.x) else 0, count = 8)
-        Texts.put_low(w = &w, value = if there then pushed(axis = pad.y) else 0, count = 8)
-        Texts.put_low(w = &w, value = if there then pad.buttons else 0, count = 8)
+        if has != 0 { Texts.write_low_bytes(w = &w, value = if there then 1 else 0, count = 8) }
+        Texts.write_low_bytes(w = &w, value = if there then pushed(axis = pad.x) else 0, count = 8)
+        Texts.write_low_bytes(w = &w, value = if there then pushed(axis = pad.y) else 0, count = 8)
+        Texts.write_low_bytes(w = &w, value = if there then pad.buttons else 0, count = 8)
       }
     }
     first = end

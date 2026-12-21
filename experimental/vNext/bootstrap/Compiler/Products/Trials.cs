@@ -4,7 +4,7 @@ using Puck.Pir;
 
 namespace Puck.Compiler;
 
-/// <summary>Generates boundary and randomized test inputs for <c>every</c> property tests (<c>spec/lang.md</c>, "Documentation").</summary>
+/// <summary>Generates boundary and randomized test inputs for <c>property</c> property tests (<c>spec/lang.md</c>, "Documentation").</summary>
 static class Edges {
     /// <summary>Seeded cases per test whose inputs are drawn. One number adds these to its known values.</summary>
     const int Cases = 400;
@@ -53,13 +53,17 @@ static class Edges {
         _ => false,
     };
 
+    const int Word = 64;
+
     static BigInteger One(PType t) => t.IsFixed ? Fixed.Scale(t.Kind) : 1;
 
     /// <summary>Returns all values for domains of at most 400 values, otherwise candidates near both ends, zero, ±1 step, ±1 unit, 2, 3, a half and a quarter.</summary>
     static IEnumerable<BigInteger> Of(PType t, Range domain) {
         var (low, high, one) = (domain.Low, domain.High, One(t));
-        return high - low < Cases ? Enumerable.Range(0, (int)(high - low) + 1).Select(n => low + n)
-            : [0, 1, -1, one, -one, 2 * one, 3 * one, one / 2, one / 4, low, low + 1, high, high - 1];
+        if (high - low < Cases) return Enumerable.Range(0, (int)(high - low) + 1).Select(n => low + n);
+        IEnumerable<BigInteger> usual = [0, 1, -1, one, -one, 2 * one, 3 * one, one / 2, one / 4, low, low + 1, high, high - 1];
+        // A number of several words is worked out word by word: what one hands to the next shows beside a power of two.
+        return t.Width <= Word ? usual : usual.Concat(Enumerable.Range(1, t.Width - 1).Select(k => BigInteger.One << k).SelectMany(n => new[] { n, n - 1, n + 1, -n, 1 - n, -1 - n }));
     }
 
     /// <summary>What an input for these types is made of, part by part as the items of <see cref="Arguments"/>, with <paramref name="numbers"/> of the code among the known values.</summary>
@@ -115,6 +119,9 @@ static class Edges {
         }
         var random = Pcg32.Seed((ulong)nth, 1);
         int Next(int below) => (int)(random.Next() % (uint)below);
+        BigInteger Words(int count) => Enumerable.Range(0, count).Aggregate(BigInteger.Zero, (n, _) => n << 32 | random.Next());
+        // Whole words of zeros and of ones, among others: a carry runs through these.
+        BigInteger Runs(int width) => Enumerable.Range(0, width / Word).Aggregate(BigInteger.Zero, (n, _) => n << Word | (Next(4) switch { 0 => 0, 1 => ulong.MaxValue, 2 => Next(4), _ => Words(2) }));
         var near = new List<BigInteger>();
         var last = 0;
         return [.. parts.Select(p => p is Number n ? [One(n)] : Many(((Elements)p).Of))];
@@ -128,8 +135,9 @@ static class Edges {
                 0 => p.Known[Next(p.Known.Count)],
                 1 when near.Count > 0 => near[Next(near.Count)] + Next(3) - 1,
                 2 or 3 => (Next(9) - 4) * one,
+                4 when p.Type.Kind.IsWide => Runs(p.Type.Width),
                 4 => (Next(512) - 256) * one / 64,
-                _ => ((((BigInteger)random.Next() << 32 | random.Next()) << 32 | random.Next()) << 32 | random.Next()) * (Next(2) == 0 ? 1 : -1) >> (128 - p.Type.Width + Next(p.Type.Width)),
+                _ => Words(Math.Max(p.Type.Width, 128) / 32) * (Next(2) == 0 ? 1 : -1) >> (Math.Max(p.Type.Width, 128) - p.Type.Width + Next(p.Type.Width)),
             };
             // Wrap out-of-range random draws back into the declared domain.
             var (low, size) = (p.Domain.Low, p.Domain.High - p.Domain.Low + 1);
@@ -150,7 +158,7 @@ static class Edges {
             var from = Next(known.Count);
             var to = plain ? Math.Min(known.Count - 1, from + 1 + Next(3)) : Next(known.Count);
             var (low, high) = (BigInteger.Min(known[from], known[to]), BigInteger.Max(known[from], known[to]));
-            return [.. Enumerable.Range(0, last).Select(_ => !plain && Next(8) == 0 ? known[Next(known.Count)] : low + ((BigInteger)random.Next() << 32 | random.Next()) % (high - low + 1))];
+            return [.. Enumerable.Range(0, last).Select(_ => !plain && Next(8) == 0 ? known[Next(known.Count)] : low + Words(p.Type.Kind.IsWide ? p.Type.Width / 32 : 2) % (high - low + 1))];
         }
     }
 
@@ -227,6 +235,10 @@ static class Edges {
     /// <summary>A value as the language writes it, from its numbers one after the other.</summary>
     public static string Said(Ty t, Func<BigInteger> next) {
         switch (t) {
+            case Ty.Record { Names: not null } r: {
+                var (place, generation, _) = (next(), next(), next());
+                return generation.IsZero ? "none" : $"{r} of place {place}";
+            }
             case Ty.Record r: return $"{r}({string.Join(", ", r.Members.Select(m => $"{m.Name} = {Said(m.Type, next)}"))})";
             case Ty.Ref r: return Said(r.Target, next);
             case Ty.Array a: return List(a.Element, a.Count, next);
@@ -245,11 +257,14 @@ static class Edges {
                 return said;
             }
             default: {
-                var lanes = Enumerable.Range(0, t.Pir!.Lanes).Select(_ => Literals.Print(t.Pir.Element, Literals.Bits(t.Pir.Element, next()))).ToList();
+                var lanes = Enumerable.Range(0, t.Pir!.Lanes).Select(_ => Spelled(t.Pir.Element, next())).ToList();
                 return t.Pir.IsVector ? $"({string.Join(", ", lanes)})" : lanes[0];
             }
         }
     }
+
+    /// <summary>A number as the language writes it.</summary>
+    public static string Spelled(PType t, BigInteger n) => t.Kind.IsWide ? $"{n}" : Literals.Print(t, Literals.Bits(t, n));
 
     /// <summary>The place in a value of its number <paramref name="k"/>, as the language writes it, and that number's type.</summary>
     public static (string Place, Ty Of) Place(Ty t, int k) {
@@ -281,7 +296,7 @@ static class Edges {
     }
 }
 
-/// <summary>Runs examples and <c>every</c> tests as machine code, caching by body and parameter types. The interpreter explains the first failing case, made smaller.</summary>
+/// <summary>Runs examples and <c>property</c> tests as machine code, caching by body and parameter types. The interpreter explains the first failing case, made smaller.</summary>
 public sealed class Trials {
     /// <summary>Failure with input (null where nobody knows it), 1-based line relative to the test declaration (0 if unknown), optional fault and a copy of interpreter memory.</summary>
     internal sealed record Found(BigInteger[][]? Input, int Line, string? Stops, byte[] Report);
@@ -296,7 +311,7 @@ public sealed class Trials {
     /// <summary>Gets the number of uncached examples and properties executed in the last run.</summary>
     public int Tried { get; private set; }
 
-    /// <summary>The `every` blocks that the last run tried and that held: the function, its version's name, on how many inputs and out of how many.</summary>
+    /// <summary>The `property` blocks that the last run tried and that held: the function, its version's name, on how many inputs and out of how many.</summary>
     readonly List<(string Function, int Number, string Version, long Inputs, BigInteger? Of)> held = [];
 
     /// <summary>Summarizes successful checks, including modules whose tests came from the cache.</summary>
@@ -312,7 +327,7 @@ public sealed class Trials {
         return $"All checks passed. {char.ToUpperInvariant(line[0])}{line[1..]}.";
     }
 
-    /// <summary>What the last run tried its `every` blocks on, or null if it tried none: each function up to <see cref="Named"/>, and counts past that.</summary>
+    /// <summary>What the last run tried its `property` blocks on, or null if it tried none: each function up to <see cref="Named"/>, and counts past that.</summary>
     public string? Said() {
         const int Named = 4;
         static string Many(BigInteger n) => n < 1_000_000_000 ? n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) : $"about 2^{Math.Round(BigInteger.Log(n, 2))}";
@@ -324,7 +339,7 @@ public sealed class Trials {
             var all = held.Count(Whole);
             var target = each.Count == 1 ? $" for `{each[0].Key}`" : "";
             var coverage = all == held.Count ? "all inputs" : all == 0 ? "drawn inputs" : $"all inputs for {all}, drawn inputs for {held.Count - all}";
-            return $"tried {held.Count} `every` tests{target} ({coverage}, {Many(held.Sum(e => e.Inputs))} total)";
+            return $"tried {held.Count} `property` tests{target} ({coverage}, {Many(held.Sum(e => e.Inputs))} total)";
         }
         return "tried " + string.Join(", ", each.Select(g => {
             var (all, some) = (g.Where(Whole).ToList(), g.Where(e => !Whole(e)).ToList());
@@ -334,7 +349,7 @@ public sealed class Trials {
         }));
     }
 
-    /// <summary>Executes uncached examples and <c>every</c> properties in <paramref name="c"/> and returns failing diagnostics sorted by location.</summary>
+    /// <summary>Executes uncached examples and <c>property</c> properties in <paramref name="c"/> and returns failing diagnostics sorted by location.</summary>
     public IReadOnlyList<Diagnostic> Try(Compiled c) {
         static Digest Hash(string text) => Digest.Of(System.Text.Encoding.UTF8.GetBytes(text));
         // Test standard-library examples only when checking std directly, not for importing worlds.
@@ -371,7 +386,7 @@ public sealed class Trials {
         // Persist passing example results so unchanged modules skip re-execution.
         foreach (var l in linked.Where(l => l.Roots.Length > 0 && l.Roots.All(r => known[r.Key].Wrong is null))) l.Module.Held?.Invoke();
         var wrong = new Diagnostics();
-        // A module whose only blocks are `usual` has nothing to try.
+        // A module whose only blocks are `workload` has nothing to try.
         foreach (var m in all.Where(m => modules.ContainsKey(m.Name))) {
             foreach (var (name, code) in modules[m.Name].Roots) {
                 if (known[code].Wrong is { } how) Tell(wrong, m.Examples!.Functions.First(f => f.Name == name), how);
@@ -460,9 +475,8 @@ public sealed class Trials {
         var lines = f.Syntax.Child(SyntaxKind.Block)!.Value.Nodes.SelectMany(Lines).ToList();
         var at = lines.Where(s => source.Position(s.Span.Start).Line - begins + 1 == found.Line).Select(s => s.Span).FirstOrDefault(f.Syntax.Span);
         static bool Holds(Span outer, Span inner) => outer.Start <= inner.Start && inner.End <= outer.End;
-        UInt128 Bits(int offset) => System.Buffers.Binary.BinaryPrimitives.ReadUInt128LittleEndian(found.Report.AsSpan(offset));
         string Value(PType t, int offset) => t.IsVector ? $"({string.Join(", ", Enumerable.Range(0, t.Lanes).Select(k => Value(t.Element, offset + k * t.Width / 8)))})"
-            : Literals.Print(t, Bits(offset) & (UInt128.MaxValue >> (128 - t.Width)));
+            : t.IsFloat ? Literals.Print(t, (UInt128)new BigInteger(found.Report.AsSpan(offset, t.Kind.Size), true)) : Edges.Spelled(t, Int.Read(t.Kind, found.Report.AsSpan(offset)));
         // Show preceding captured bindings and counters only while their enclosing loops still contain the failure.
         var lets = f.Lets.Select((v, k) => (v, k)).Where(l => l.v.Span.Start < at.Start && lines.All(x => x.Kind != SyntaxKind.For || !Holds(x.Span, l.v.Span) || Holds(x.Span, at))).Select(l => $"{l.v.Name} is {Value(l.v.Type.Held!, ExampleReport.Lets + ExampleReport.Let * l.k)}").ToList();
         if (found.Report[ExampleReport.Type] is not (0 or (byte)Kind.Bool)) {
@@ -475,9 +489,9 @@ public sealed class Trials {
             why = $"{why} `stack(State)` has run `begin`.".TrimStart();
         var input = found.Input is { } failing ? Edges.Said(f.Parameters.SkipLast(1), failing, f.Chosen?.Kind) : "";
         var chose = f.Chosen is { } chosen ? $" (with {string.Join(" and ", new[] { (chosen.Name, chosen.Kind.Name), (chosen.Span, $"{chosen.Lanes}") }.Where(p => p.Item1.Length > 0).Select(p => $"`{p.Item1} = {p.Item2}`"))})" : "";
-        wrong.Add("X004", source, at, new(f.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) ? $"`every` test failed{chose}" : "Example failed") {
+        wrong.Add("X004", source, at, new(f.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) ? $"`property` test failed{chose}" : "Example failed") {
             Note = input.Length > 0 ? $"Failing input: `{input}`. {why}".TrimEnd() : why.Length > 0 ? why : null,
-            Help = input.Length > 0 ? "Check the result for this input against the condition in `every`." : null,
+            Help = input.Length > 0 ? "Check the result for this input against the condition in `property`." : null,
         });
     }
 

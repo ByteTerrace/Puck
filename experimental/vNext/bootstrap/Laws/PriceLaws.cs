@@ -71,7 +71,7 @@ public static class PriceLaws {
 }
 
 // Compares Zen 2 (Steam Deck) and Zen 4 (Steam Machine) timing models against cycle measurements in `spec/best.txt`
-// using the `usual` blocks in `spec/best.puck`. Zen 2 models cold branch cases; Zen 4 models learned branches
+// using the `workload` blocks in `spec/best.puck`. Zen 2 models cold branch cases; Zen 4 models learned branches
 // (`Core.Learned`). Fails if mean absolute error exceeds or the count within 15% falls below `Bar`.
 public static class MeasuredLaws {
     /// <summary>Target core model, `spec/best.txt` column index, maximum mean error, and minimum count within 15%.</summary>
@@ -128,7 +128,7 @@ public static class AgainLaws {
     public static void Again() {
         var made = new Session().Compile([.. Files.Find([Programs.Standard!]).Select(f => Files.Read(Paths.Root, f))], true);
         var wrong = new List<string>();
-        foreach (var (module, function) in new[] { ("Sha256", "compress"), ("Views", "copy"), ("Sorts", "by_key"), ("Primes", "is_prime"), ("Sha384", "update"), ("Bytes", "unhex") }) {
+        foreach (var (module, function) in new[] { ("Sha256", "compress"), ("Views", "copy"), ("Sorts", "sort_by_key"), ("Primes", "is_prime"), ("Sha384", "update"), ("Bytes", "decode_hex") }) {
             if (!made.Modules.TryGetValue(module, out var m) || m.Machine is not { } code) {
                 wrong.Add($"{module}.{function} is not in std");
                 continue;
@@ -148,7 +148,7 @@ public static class AgainLaws {
     }
 }
 
-// Verifies that `usual` timing reflects actual operand widths and branch predictability:
+// Verifies that `workload` timing reflects actual operand widths and branch predictability:
 // narrow vs. ~58-bit quotients differ by divider throughput, and drawn boolean flags in `pick` pay
 // branch-misprediction cost (30% on undecided `and` flags) rather than matching inlined constants.
 public static class QuotientLaws {
@@ -159,9 +159,9 @@ public static class QuotientLaws {
         /// `a` divided by `b`.
         export fn quotient(a: u64, b: u64 in 1..) -> u64 { return a / b }
 
-        usual narrow(a: u64 in 0..1024, b: u64 in 512..1024) { quotient(a = a, b = b) }
+        workload narrow(a: u64 in 0..1024, b: u64 in 512..1024) { quotient(a = a, b = b) }
 
-        usual wide(a: u64 in 1152921504606846976..2305843009213693952, b: u64 in 1..16) { quotient(a = a, b = b) }
+        workload wide(a: u64 in 1152921504606846976..2305843009213693952, b: u64 in 1..16) { quotient(a = a, b = b) }
 
         /// `a`, or more where it divides by 4, and by 3 or 5 as its flags say.
         export fn pick(a: u64, f: bool, g: bool) -> u64 {
@@ -174,9 +174,9 @@ public static class QuotientLaws {
           return a
         }
 
-        usual drawn(a: u64, f: bool, g: bool) { pick(a = a, f = f, g = g) }
+        workload drawn(a: u64, f: bool, g: bool) { pick(a = a, f = f, g = g) }
 
-        usual written(a: u64) { pick(a = a, f = true, g = true) }
+        workload written(a: u64) { pick(a = a, f = true, g = true) }
         """;
 
     public static void Widths() {

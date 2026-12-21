@@ -36,7 +36,7 @@ const most_extensions: u32 = 500
 
 /// Returns `result` unchanged and records `Health.lost` if `result` is device-lost.
 export fn observed(d: &Block, result: Vk.Result) -> Vk.Result {
-  if result == .error_device_lost { exchange(Health, address(d.health), .lost) }
+  if result == .error_device_lost { atomic_exchange(Health, address(d.health), .lost) }
   return result
 }
 
@@ -81,7 +81,7 @@ export fn new_surface(host: Host, d: &Block) -> bool {
   let i = &d.instance
   d.surface = Os.surface(
     host = host,
-    os = claim(&[u8], d.os, 4096),
+    os = view_from_pointer(&[u8], d.os, 4096),
     instance = i.handle,
     gipa = i.getInstanceProcAddr,
   ) else {
@@ -219,7 +219,7 @@ fn choose(host: Host, d: &Block, a: &Candidates) -> bool {
     for b in 0..256 { d.name[b] = a.properties.deviceName[b] }
   }
   if fit == 0 { return false }
-  host.log(text = address(d.name), length = Bytes.length(text = address(d.name), limit = 255))
+  host.log(text = address(d.name), length = Bytes.c_string_length(text = address(d.name), limit = 255))
   if fit > 1 {
     let more = "several cards can show the window, and this is the first of the fastest kind"
     host.log(text = address(more), length = length(more))

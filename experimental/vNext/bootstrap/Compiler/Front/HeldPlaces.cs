@@ -44,6 +44,16 @@ sealed class HeldPlaces {
                     ended?.Remove(x.Place.Root);
                 }
                 break;
+            // What has ended is known of a script that runs. On its way to the place where it stood it has done nothing, and there each reference is new.
+            case Branch { Guards: true } b:
+                All(b.Then);
+                break;
+            case Branch { Resumes: true } b:
+                var ran = ended;
+                ended = [];
+                All(b.Then);
+                ended = Join(ended, ran);
+                break;
             case Branch b:
                 Look(b.Condition);
                 Either(() => All(b.Then), () => All(b.Else));
@@ -146,7 +156,7 @@ sealed class HeldPlaces {
         foreach (var arg in call.Args.Where(a => a.Type is Ty.Ref or Ty.View)) {
             Look(arg);
         }
-        var writable = call.Args.Select(a => (Arg: a, Type: a.Type switch { Ty.Ref r => r.Target, Ty.View { Writes: true } v => v.Element, _ => null })).Where(x => x.Type is not null).ToList();
+        var writable = call.Args.Select(a => (Arg: a, Type: a.Type switch { Ty.Ref r => r.Target, Ty.View { Writes: true } v => v.Element, Ty.Owner o => (Ty)o, _ => null })).Where(x => x.Type is not null).ToList();
         foreach (var arg in call.Args.Where(a => a.Type is Ty.Ref)) {
             // Passing a payload reference alongside writable storage of the same enum type lets the call overwrite it.
             if (From(arg).FirstOrDefault(h => writable.Any(w => w.Arg != arg && May(w.Type!, h.Of))) is { } held && told.Add(Named(arg) ?? held.Span)) {
@@ -170,6 +180,10 @@ sealed class HeldPlaces {
                 ended = null;  // Where each block ends, the next turn begins.
             });
             again = outer;
+        }
+        if (call.Callee is Callee.Given || call.Args.Any(a => a is Handed { On: not null })) {
+            // What this function was given is a block of its caller, which may write whatever a parameter here refers to. It removes no member of a population that it handed over (T036).
+            ended?.UnionWith(holds.Where(h => h.Value.Any(p => p.Of is Ty.Enum)).Select(h => h.Key));
         }
         if (call.Writes is { } own) {
             Written(own);
@@ -198,6 +212,8 @@ sealed class HeldPlaces {
         Ty.View v => May(v.Element, of),
         Ty.Record r => r.Members.Any(m => May(m.Type, of)),
         Ty.Enum e => e.Values.Any(v => v.Of is not null && May(v.Of, of)),
+        // What another module does with its state can reach the states of others again.
+        Ty.Owner => of is Ty.Population { Home.Length: > 0 },
         _ => false,
     };
 }

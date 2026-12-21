@@ -43,7 +43,10 @@ public sealed class Pieces {
     /// <summary>
     /// Call-site record checked by the inliner: callee digest, call-site count and whether it stayed emitted (<see cref="Counted"/> when consulted), and whether the call was inlined.
     /// </summary>
-    public readonly record struct Asked(string Callee, Digest Made, int Sites, bool Kept, bool Counted, bool Inlined);
+    public readonly record struct Asked(string Callee, Digest Made, int Sites, bool Kept, bool Counted, bool Inlined) {
+        /// <summary>Gets whether the callee is never inlined, whatever its size. Only this is recorded of it then.</summary>
+        public bool Separate { get; init; }
+    }
     /// <summary>Inlined function result, its digest, whether it stayed emitted itself, and its ordered call-site records.</summary>
     public sealed record Inlining((Function Function, int Size, bool Leaf) Result, Digest Digest, bool KeptSelf, IReadOnlyList<Asked> Asked);
 

@@ -19,9 +19,10 @@ there is one and the processor can run it. `puck run --end low` holds it to ISA 
 |---|---|
 | Integer and pointer arguments | `rdi rsi rdx rcx r8 r9` in order |
 | `float32` arguments | `xmm0`–`xmm7` independently in order (non-`sim` only) |
-| `i128` and `u128` | two integer arguments or results each, low word first; module-internal only (absent from §4 signatures) |
+| `i128` and `u128` | two integer arguments or results each, low word first; `u64,u64` in §4 signatures |
+| `i256` and `u256` | four integer arguments or results each, low word first; `u64,u64,u64,u64` in §4 signatures |
 | [Views](lang.md#11-views) | Pass `[T]` as two integer arguments (address, length) and `[T; N]` as the address alone. Return address in `rax` and length in `rdx`. |
-| Optional values | For a returned view, length 2^64 − 1 means `none`. For a returned number, `rdx` holds the presence flag (`bool`). |
+| Optional values | For a returned view, length 2^64 − 1 means `none`. For a returned number, the register after its last holds the presence flag (`bool`): `rdx`, or `rcx` after a number of 128 bits. |
 | Further arguments | on the stack, 8 bytes each in argument order, the first at `[rsp + 8]` on entry |
 | Results | Integers and pointers use `rax rdx rcx rsi rdi r8 r9` in order. `float32` uses `xmm0`–`xmm7` independently. Further results take 8-byte caller-allocated slots above the stack arguments in result order. |
 | Narrow integers | arguments and results narrower than 64 bits are sign- or zero-extended to 64 bits by their producer; `bool` is `0` or `1` |
@@ -44,7 +45,7 @@ Views, references and tick state use implicit pointers. See
 | `tick` | `fn(ptr,ptr)->()` | `tick(self, env)`: `self` is the module instance’s arena block and `env` is its `TickEnv` |
 | `begin` | `fn(ptr,ptr)->()` | same arguments as `tick` ([schedule](plan.md#4-one-tick-in-order)) |
 | `migrate` | `fn(ptr,ptr,ptr)->u32` | `migrate(old, new, env)`: read-only old block, new block with defaults and derived copies and `MigrateEnv`; returns 0 to accept or 1 with a reason in `env` to refuse |
-| `run` | `fn(ptr,ptr,ptr)->u32` | `run(host, entry_block, boot)` returns 0 to exit, 1 for `host.next`, 2 to restart selection, otherwise the exit code. Scheduler failures use 4 for display and 5 for startup ([reporting](release.md#what-the-player-is-told-and-the-log)). |
+| `run` | `fn(ptr,ptr,ptr)->u32` | `run(host, entry_block, boot)` returns 0 to exit, 1 for `host.next`, 2 to restart selection, otherwise the exit code. Scheduler failures use 4 for the display or for a world that stopped in the window, and 5 for startup ([reporting](release.md#what-the-player-is-told-and-the-log)). |
 | `worker` | `fn(ptr,ptr,u64)->u32` | `worker(host, entry_block, arg)` returns 0 to end or 1 to park in the stub (§6). |
 
 ```
@@ -142,11 +143,11 @@ off        field
 40         u32  isa = 1
 44         u32  page size = 4096
 48         u32  capabilities: bit 0 'maps code'
-52         u32  n = 31
+52         u32  n = 32
 56 + 8i    ptr  entry i
 ```
 
-Hash all 31 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
+Hash all 32 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
 `log`, compare the digest to the compiler's `host_interface_hash`. On mismatch return 5 (`ABI01`).
 
 | i | Entry | Signature | Contract |
@@ -182,6 +183,7 @@ Hash all 31 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 | 28 | `saved(digest, view, length)` | `fn(ptr,ptr,ptr)->u32` | digest, `ptr*` out view, `u64*` out length → a verified read-only view of a save or recording of this machine's own, until `release`. Never asks the network: 0 whole, 1 absent, 2 damaged, 4 not readable now |
 | 29 | `edit(view, length)` | `fn(ptr,ptr)->u32` | `ptr*` out view, `u64*` out length → a read-only view, until `release`, of the file `edit` in the store: a line `<family> <plan digest>` for each world, replaced as a whole when its objects are stored. 0 read, 1 absent, 4 not readable now or over 64 KiB |
 | 30 | `team(helpers, stack)` | `fn(u32,u64)->u32` | Before `seal`, starts up to `helpers` threads of `stack` bytes that run the steps of a loop with the thread that comes to it (§8), no more than the machine has cores to give. Returns how many help, 0 if a tick runs its loops alone. |
+| 31 | `attempt(plan, target, context, text)` | `fn(u64,ptr,ptr,ptr)->u32` | Runs `target(context)` of type `fn(ptr)->()` as a [protected call](#9-a-fault-in-the-code-of-a-world), on the thread that called `run`. Returns 0 if `target` returned. If a fault in the code of the mapped plan `plan` ended it, writes UTF-8 text that says what happened to the 256 bytes at `text` and returns its length. Calls do not nest. |
 
 For quit, read the bell before the quit word each turn to catch a simultaneous wake.
 Try each world’s checkpoint before returning 0.
@@ -228,15 +230,33 @@ is `fn(ptr,u32,u32,u32)->u32` and takes the context, its first step, the step af
 - **The end.** The call returns once every range that began has *ended*, so a save, a hash and the next world never see half a loop.
 - **One at a time.** If a loop is being worked on, whoever comes to another, or to a loop inside it, runs all of its steps alone.
 - **A step that leaves.** No range is claimed after it. The least such step is returned.
-- **A fault** ends its range only. If no earlier step left the loop, the process reports the fault of the earliest range and ends, as it does for a loop on one core.
+- **Ranges behind it** have begun already and may read numbers that no step in order comes to, a count of four billion turns among them. One that still runs
+  after 50 µs is stopped from outside: Windows suspends its thread and sends it behind the call, Linux does so in a handler of `SIGUSR1`. The steps ask nothing
+  for it, and nobody reads what such a range wrote.
+- **A fault** ends its range only. If no earlier step left the loop, the fault of the earliest range ends the [protected call](#9-a-fault-in-the-code-of-a-world) that the caller
+  runs in, as it does for a loop on one core. All ranges have ended by then.
 - **Helpers** look out for the next loop for 50 µs and then sleep. They keep no address of world code between loops, so they hold up neither `unmap` nor a
   swap of the node.
 
 A world on one core runs the same code. A range is then the whole loop.
 
-## Example of a fresh start
+## 9. A fault in the code of a world
 
-The HostTable interface hash is `710c81e0b301b272a647a03877e22c018f7a7f93954feb49e9c67837d3647e98`.
+A fault is a [`fault` instruction](pir.md), such as a loop at its iteration limit, or an exception that the processor raises: an access to memory that
+is not mapped or not allowed, a failed division, or an instruction that the processor does not run. The node runs the code of a tick with `attempt`,
+and the stub runs each range of a loop (§8) in the same way. These are protected calls, as Lua's `pcall` is: a fault ends the call, and the thread
+continues behind it.
+
+- **The handler** is a vectored exception handler on Windows. On Linux it hears `SIGILL`, `SIGBUS`, `SIGFPE` and `SIGSEGV`. It only records the
+  fault and gives the thread the stack pointer and the instruction address that the call saved.
+- **Other code.** A fault in the code of the node or the stub ends the process, and so does one on a thread without a protected call.
+- **Stack overflow** is not heard, because no stack is left for the handler. A plan that needs more stack than its threads have is refused at
+  prepare (`BUD07`).
+- **What the call leaves.** Code of a world takes no lock and calls no function of the operating system, so only the memory that it wrote has
+  changed. [Plan §4](plan.md#a-tick-that-fails) says how the node restores it.
+
+## Example of a fresh start
+The HostTable interface hash is `bb7fc0030b43689ab722730d0dea37af34ce99de43c3b51fce1e0b1e09c6e0c0`.
 
 With no worlds or switches and `run` at ordinal zero, the first 16 bytes of the fresh boot record are
 `04 00 00 00 68 00 00 00 01 00 00 00 00 00 00 00`.

@@ -75,7 +75,7 @@ export fn ready() {
   let s = &State(address(state))
   if s.trial == 0 or s.ready != 0 { return }
   s.ready = 1
-  exchange(u32, address(s.promotion), u32(Promotion.promoter))
+  atomic_exchange(u32, address(s.promotion), u32(Promotion.promoter))
   let _ = Os.thread(start = address(promoter), given = address(state), stack = 262144)      // Call chain holds three Records.Record values (~85 KiB).
 }
 
@@ -84,11 +84,11 @@ export fn ready() {
 fn promoter(given: ptr) -> u32 {
   let s = &State(given)
   var rest: u64 = 500000000
-  while add(u32, address(s.promotion), 0) == 1 unbounded {
+  while atomic_add(u32, address(s.promotion), 0) == 1 unbounded {
     lock_record()
-    if add(u32, address(s.promotion), 0) == 1 {
+    if atomic_add(u32, address(s.promotion), 0) == 1 {
       if promote() {
-        exchange(u32, address(s.promotion), 0)
+        atomic_exchange(u32, address(s.promotion), 0)
       } else {
         Records.refuse_change(
           consequence = "; this stub stays a trial until the record can be replaced, and tries again while it runs\n",
@@ -105,22 +105,22 @@ fn promoter(given: ptr) -> u32 {
 // Serializes in-process install record reads and replacements; Records.replace handles cross-process locking.
 fn lock_record() {
   let lock = address(State(address(state)).lock)
-  while exchange(u32, lock, 1) != 0 unbounded {
+  while atomic_exchange(u32, lock, 1) != 0 unbounded {
     let _ = Os.wait_u32(at = lock, expected = 1, timeout = 18446744073709551615)
   }
 }
 
 fn unlock_record() {
   let lock = address(State(address(state)).lock)
-  exchange(u32, lock, 0)
+  atomic_exchange(u32, lock, 0)
   Os.wake(at = lock, count = 1)
 }
 
 // Transfers any pending promotion from the promoter thread to settle as the node exits.
 fn stop_promoter() {
   let promotion = address(State(address(state)).promotion)
-  if exchange(u32, promotion, 0) == 0 { return }
-  exchange(u32, promotion, u32(Promotion.settle))
+  if atomic_exchange(u32, promotion, 0) == 0 { return }
+  atomic_exchange(u32, promotion, u32(Promotion.settle))
   Os.wake(at = promotion, count = 0xFFFFFFFF)
 }
 
@@ -129,7 +129,7 @@ fn stop_promoter() {
 export fn settle() {
   stop_promoter()
   lock_record()
-  if exchange(u32, address(State(address(state)).promotion), 0) != 0 and not promote() {
+  if atomic_exchange(u32, address(State(address(state)).promotion), 0) != 0 and not promote() {
     Records.refuse_change(consequence = "; this stub is still a trial, so the next launch runs the active stub\n")
   }
   unlock_record()
@@ -153,14 +153,14 @@ fn promote_once() -> Records.Replaced {
   let r = stack(Records.Record)
   if not Records.read(root = root, to = &r) { return .refused }
   // Do not promote if this trial already settled or was replaced by a different staged trial.
-  if Views.blank(of = r.trial) or r.trial != mine.stub or r.tried != mine.release {
+  if Views.is_zero(of = r.trial) or r.trial != mine.stub or r.tried != mine.release {
     return .kept
   }
   r.previous = r.active
   r.active = r.trial
   Bytes.fill(to = address(r.trial), value = 0, count = 32)
   r.attempts = 0
-  if not Views.blank(of = r.tried) {
+  if not Views.is_zero(of = r.tried) {
     r.manifest = r.tried
     r.sequence = r.tried_sequence
     Bytes.fill(to = address(r.tried), value = 0, count = 32)
@@ -179,7 +179,7 @@ fn boot_head(world: [u8; 32], head: [u8; 32]) -> bool {
   if boot == null { return true }
   let worlds = Boots.entries(boot = &Boots.Boot(boot))
   for i in 0..length(worlds) {
-    if Identities.is_world(of = &worlds[i].identity, id = world) { return worlds[i].newer == head }
+    if Identities.matches_world_id(of = &worlds[i].identity, id = world) { return worlds[i].newer == head }
   }
   return true
 }
@@ -218,7 +218,7 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
   if s.saves == null { return .refused }
   let told = s.told != 0
   let new = stack(Save)
-  Identities.world(of = &part.identity, out = new.world)
+  Identities.world_id(of = &part.identity, out = new.world)
   // Skip writing when the record would reject the checkpoint.
   var code = if Cas.can_save(root = s.root, id = new.world)
       then keep_checkpoint(world = new.world, from = from, name = new.world, how = .asked)
@@ -232,7 +232,7 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
     return code
   }
   name = new.name
-  if swap_if(u32, at = wanted, expected = 1, value = 2) != 1 {
+  if atomic_compare_exchange(u32, at = wanted, expected = 1, value = 2) != 1 {
     let _ = discard(new = &new)
     return .unwanted
   }
@@ -255,7 +255,11 @@ fn write_pair(root: ptr, body: ptr, snapshot: [u8], new: &Save) -> bool {
   let first = Cas.put_own(root = root, bytes = snapshot, name = new.snapshot)
   if first == .refused { return false }
   Identities.Checkpoint(body).snapshot = new.snapshot
-  let second = Cas.put_own(root = root, bytes = claim([u8], body, size(Identities.Checkpoint)), name = new.name)
+  let second = Cas.put_own(
+    root = root,
+    bytes = view_from_pointer([u8], body, size(Identities.Checkpoint)),
+    name = new.name,
+  )
   new.snapshot_own = first == .made
   new.own = second == .made
   return second != .refused
@@ -286,7 +290,7 @@ fn place_of(new: &Save) -> Place {
 // If all tracking slots are full, the save is not recorded and stays in the store.
 fn remember(new: &Save) {
   if not new.own { return }
-  let saves = claim(&[Save], State(address(state)).saves, most_saves)
+  let saves = view_from_pointer(&[Save], State(address(state)).saves, most_saves)
   for i in 0..most_saves {
     let save_at = &saves[i]
     if save_at.stage != .free { continue }
@@ -300,7 +304,7 @@ fn remember(new: &Save) {
 fn forget(world: [u8; 32], older: [u8; 32], now: &Records.World) {
   let s = &State(address(state))
   if s.saves == null { return }
-  let saves = claim(&[Save], s.saves, most_saves)
+  let saves = view_from_pointer(&[Save], s.saves, most_saves)
   for i in 0..most_saves {
     let one = &saves[i]
     if one.stage == .free or one.world != world { continue }
@@ -358,7 +362,7 @@ fn keep_checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping
   if how == .asked { return .kept }
   now.newer = name
   now.older = from
-  let set_aside = not Views.blank(of = dropped)
+  let set_aside = not Views.is_zero(of = dropped)
   let whole = set_aside and is_whole(name = dropped, world = world)
   let code = Records.replace(root = root, r = &r)
   if code == .changed { return .changed }
@@ -404,10 +408,10 @@ export fn open(name: [u8; 32], to: &Texts.Cursor) -> Cas.Result {
 fn say_checkpoint(before: [u8], name: [u8; 32], world: [u8; 32], after: [u8]) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 512])
-  Texts.put(w = &w, text = before)
-  Texts.put_hex(w = &w, bytes = name)
-  Texts.put(w = &w, text = " of world ")
-  Texts.put_hex(w = &w, bytes = world[0..4])
-  Texts.put(w = &w, text = after)
+  Texts.write(w = &w, text = before)
+  Texts.write_hex(w = &w, bytes = name)
+  Texts.write(w = &w, text = " of world ")
+  Texts.write_hex(w = &w, bytes = world[0..4])
+  Texts.write(w = &w, text = after)
   Terminal.say_written(w = &w)
 }

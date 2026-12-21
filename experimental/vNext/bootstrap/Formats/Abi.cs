@@ -200,6 +200,7 @@ public static class HostTable {
         ("saved", "fn(ptr,ptr,ptr)->u32", "digest view length"),
         ("edit", "fn(ptr,ptr)->u32", "view length"),
         ("team", "fn(u32,u64)->u32", "helpers stack"),
+        ("attempt", "fn(u64,ptr,ptr,ptr)->u32", "plan target context text"),
     ];
 
     public static string Text => string.Concat(Entries.Select((e, i) => $"{i} {e.Name} {e.Signature}\n"));

@@ -16,12 +16,17 @@ export struct Checkpoint {
   tag: [u8; 20] epoch: u32 tick: u64 identity: Identity
   chain: [u8; 32] plan: [u8; 32] state: [u8; 16] snapshot: [u8; 32]
 }
+/// Bit of the flags of a tick record (`spec/input.md` §2): the world took another plan before this tick.
+export const tick_switches: u8 = 1
+/// Bit of the flags of a tick record: the tick failed when it was recorded. No tick follows it in a recording.
+export const tick_failed: u8 = 2
+
 /// 162-byte recording header preceding per-tick inputs.
-export struct Recorded { tag: [u8; 18] identity: Identity }
+export struct RecordingHeader { tag: [u8; 18] identity: Identity }
 
 /// Computes the 32-byte SHA-256 WorldId of `of` into `out`.
-export fn world(of: &Identity, out: &[u8; 32]) {
-  let h = stack(Sha256.Hash)
+export fn world_id(of: &Identity, out: &[u8; 32]) {
+  let h = stack(Sha256.Hasher)
   Sha256.begin(h = &h)
   Sha256.update(h = &h, data = "puck.world.v2\0")
   Sha256.update(h = &h, data = of.federation)
@@ -32,9 +37,9 @@ export fn world(of: &Identity, out: &[u8; 32]) {
 }
 
 /// Returns `true` if `id` matches the WorldId of `of`.
-export fn is_world(of: &Identity, id: [u8; 32]) -> bool {
+export fn matches_world_id(of: &Identity, id: [u8; 32]) -> bool {
   let own = stack([u8; 32])
-  world(of = &of, out = own)
+  world_id(of = &of, out = own)
   return own == id
 }
 
@@ -47,19 +52,19 @@ export fn family(of: &Identity) -> [u8] {
 }
 
 /// Returns `true` if `a` sorts before `b` by `a.family`, then `a.nonce`.
-export fn before(a: &Identity, b: &Identity) -> bool {
-  return if a.family == b.family then Views.before(a = a.nonce, b = b.nonce)
-      else Views.before(a = a.family, b = b.family)
+export fn is_less(a: &Identity, b: &Identity) -> bool {
+  return if a.family == b.family then Views.is_less(a = a.nonce, b = b.nonce)
+      else Views.is_less(a = a.family, b = b.family)
 }
 
 /// Sets the v3 checkpoint tag and copies `of` to `to.identity`. The caller fills the other fields.
-export fn begin_checkpoint(to: &Checkpoint, of: &Identity) {
+export fn init_checkpoint(to: &Checkpoint, of: &Identity) {
   to.tag = "puck.checkpoint.v3\0\0"
   to.identity = of
 }
 
 /// Sets the v2 recording tag and copies `of` to `to.identity`.
-export fn begin_recording(to: &Recorded, of: &Identity) {
+export fn init_recording(to: &RecordingHeader, of: &Identity) {
   to.tag = "puck.recording.v2\0"
   to.identity = of
 }
@@ -73,7 +78,7 @@ export fn is_checkpoint(bytes: [u8], id: [u8; 32]) -> bool {
 
 /// Checks that `bytes` starts with the v2 recording tag and has room for the identity.
 export fn is_recording(bytes: [u8]) -> bool {
-  return length(bytes) >= size(Recorded) and Views.equal(a = bytes[0..18], b = "puck.recording.v2\0")
+  return length(bytes) >= size(RecordingHeader) and Views.equal(a = bytes[0..18], b = "puck.recording.v2\0")
 }
 
 /// Checks the v2 recording header and WorldId `id` in `bytes`, leaving tick inputs unchecked.
@@ -84,7 +89,7 @@ export fn is_recording_of(bytes: [u8], id: [u8; 32]) -> bool {
 
 fn names(identity: [u8], id: [u8; 32]) -> bool {
   let own = stack([u8; 32])
-  let h = stack(Sha256.Hash)
+  let h = stack(Sha256.Hasher)
   Sha256.begin(h = &h)
   Sha256.update(h = &h, data = "puck.world.v2\0")
   Sha256.update(h = &h, data = identity)

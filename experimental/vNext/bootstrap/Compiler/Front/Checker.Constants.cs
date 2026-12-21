@@ -30,7 +30,7 @@ public sealed partial class Checker {
     Expr Untyped(string name, Syntax s) {
         var of = Reduced(s.Nodes[0]);
         if (Valued(of) is { } made) {
-            if (Formula.Width(Range.Exactly(made.Over)) <= Formula.MostBits && Formula.Width(Range.Exactly(made.Under)) <= Formula.MostBits) return new Literal(made with { Text = of.Text, Cure = Cured(name, of) }, Seq<UInt128>.Empty);
+            if (made.Over.GetBitLength() <= Formula.MostBits && made.Under.GetBitLength() <= Formula.MostBits) return new Literal(made with { Text = of.Text, Cure = Cured(name, of) }, Seq<UInt128>.Empty);
             return Bad("R016", of.Span, new($"Exact value of untyped constant `{name}` exceeds {Formula.MostBits} bits") {
                 Note = "Untyped constants are stored as exact ratios of integers.",
                 Help = $"Add an explicit type to round at the declaration, such as `const {name}: fixed64 = ...`.",
@@ -64,8 +64,8 @@ public sealed partial class Checker {
                 return Known(s);
             case SyntaxKind.Number when Numbers(s) == Bare.Whole:
                 if (s.Letter is { } letter) return int.TryParse(letter, out var code) ? Of(code, 1, true) : null;
-                return s.Text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? UInt128.TryParse(s.Text.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var h) ? Of(h, 1, true) : null
-                    : s.Text.Length <= 40 && BigInteger.TryParse(s.Text, CultureInfo.InvariantCulture, out var n) ? Of(n, 1, true) : null;
+                return s.Text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? BigInteger.TryParse("0" + s.Text[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var h) && h.GetBitLength() <= Range.MostWidth ? Of(h, 1, true) : null
+                    : s.Text.Length <= MostDigits && BigInteger.TryParse(s.Text, CultureInfo.InvariantCulture, out var n) ? Of(n, 1, true) : null;
             case SyntaxKind.Number when Numbers(s) == Bare.Fraction: {
                 var places = s.Text.Length - s.Text.IndexOf('.') - 1;
                 return s.Text.Length <= 80 && BigInteger.TryParse(s.Text.Replace(".", ""), CultureInfo.InvariantCulture, out var over) ? Of(over, BigInteger.Pow(10, places), false) with { Long = places > 9 } : null;
@@ -83,10 +83,14 @@ public sealed partial class Checker {
                     Arith.Rem or Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr when !whole => null,
                     Arith.Div => Of(BigInteger.Divide(a, b), 1, true), Arith.Rem => Of(BigInteger.Remainder(a, b), 1, true),
                     Arith.And => Of(a & b, 1, true), Arith.Or => Of(a | b, 1, true), Arith.Xor => Of(a ^ b, 1, true),
-                    Arith.Shl when b >= 0 && b < 128 => Of(a << (int)b, 1, true), Arith.Shr when b >= 0 && b < 128 => Of(a >> (int)b, 1, true),
+                    Arith.Shl when b >= 0 && b < Range.MostWidth => Of(a << (int)b, 1, true), Arith.Shr when b >= 0 && b < Range.MostWidth => Of(a >> (int)b, 1, true),
                     Arith.Shl or Arith.Shr or Arith.Min or Arith.Max or Arith.Rotl or Arith.Rotr => null,
                 };
             }
+            case SyntaxKind.Invoke when IsTableLength(s):
+                return Call(s, null) is Literal { Range.Low: var rows } ? Of(rows, 1, true) : null;
+            case SyntaxKind.Invoke when EndOf(s) is not null:
+                return Call(s, null) is Literal { Range.Low: var end } ? Of(end, 1, true) : null;
             case SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "bits" }:
                 return Call(s, Ty.I32) is Literal { Range.Low: var width } ? Of(width, 1, true) : null;
             case SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "min" or "max" or "abs" or "clamp" } name && Numbers(s) != Bare.Typed: {

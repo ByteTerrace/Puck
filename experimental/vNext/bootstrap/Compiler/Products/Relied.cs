@@ -9,7 +9,7 @@ namespace Puck.Compiler;
 /// <remarks>
 /// Build keys include each function's record, so signature edits rebuild callers even when callee code bytes stay identical.
 /// Keys follow <see cref="Doors"/> naming: <c>Module.name</c> hashes a declaration signature, and <c>Module.name()</c> hashes an imported body.
-/// <c>every</c> properties are sampled rather than proved and never appear as dependencies.
+/// <c>property</c> properties are sampled rather than proved and never appear as dependencies.
 /// </remarks>
 public static class Relied {
     // Fault-injection flags stay scoped to the current async context so parallel tests cannot interfere.
@@ -70,11 +70,11 @@ public static class Relied {
         foreach (var f in pir.Functions) {
             var origin = f.Name.Split(FunctionSymbol.Made)[0];
             // A block for a behaviour stands in the record of the function that it is written in.
-            var held = (relied.GetValueOrDefault(f.Name.Split(FunctionSymbol.Block)[0]) ?? relied.GetValueOrDefault(origin) ?? []).Select(r => r.Question).ToHashSet(StringComparer.Ordinal);
+            var held = (relied.GetValueOrDefault(Cycle.Written(f.Name.Split(FunctionSymbol.Block)[0])) ?? relied.GetValueOrDefault(origin) ?? []).Select(r => r.Question).ToHashSet(StringComparer.Ordinal);
             foreach (var c in Rewrite.All(f.Body).OfType<Call>()) {
                 string[] needs = externals.TryGetValue(c.Callee, out var e)
                     ? e.Convention == Convention.Puck ? [$"{e.Library}.{e.Symbol.Split(FunctionSymbol.Made)[0]}", $"{e.Library}.{e.Symbol}()"] : []
-                    : local.Contains(c.Callee) && c.Callee.Split(FunctionSymbol.Made)[0] is var callee && callee != origin ? [$"{module}.{c.Callee}"] : [];
+                    : local.Contains(c.Callee) && c.Callee.Split(FunctionSymbol.Made)[0] is var callee && callee != origin ? [$"{module}.{Cycle.Written(c.Callee)}"] : [];
                 if (needs.FirstOrDefault(n => !held.Contains(n)) is { } missing) {
                     throw new Refusal("PIR14", $"`@{f.Name}` calls `@{c.Callee}`, but its dependency record is missing `{missing}`; rebuild the module");
                 }

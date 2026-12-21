@@ -39,6 +39,8 @@ sealed partial class Flow {
 
     static IEnumerable<Range> LeafRanges(Ty t) => t switch {
         Ty.View { Count: null } v => [Range.Of(Pir.PType.Ptr), v.Lengths],
+        // The first word of a long number stands for the whole.
+        Ty.Plain { Type.IsWide: true } p => [p.Domain, .. p.Leaves.Skip(1).Select(Range.Of)],
         Ty.Plain p => [p.Domain],
         Ty.Maybe m => [.. LeafRanges(m.Of), new(0, 1)],
         Ty.Record r => r.Members.SelectMany(m => LeafRanges(m.Type)),

@@ -11,7 +11,7 @@ public static class GpuForms {
     // One instruction form and its PIR template (%r = ...) over named operands.
     sealed record Form(string Name, PType Result, string Line, (string Name, PType Type, string How)[] Operands);
 
-    static readonly Kind[] Scalars = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.Open))];
+    static readonly Kind[] Scalars = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.Open) && !k.IsWide)];
     static string Word(Enum e) => e.ToString().ToLowerInvariant();
     // Valid operand shapes for lanes: vector-vector, vector-scalar, and scalar-vector (scalar-scalar for lanes == 1).
     static IEnumerable<(PType A, PType B)> Shapes(Kind k, int lanes) =>

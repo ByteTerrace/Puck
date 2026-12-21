@@ -1,10 +1,10 @@
 /// Gamepad input records supplied by the node to world seats.
-module Pads
+module Gamepads
 
-/// Left stick and buttons at tick start. Arrays of `Stick?` cover `1..=4` slots; only empty slots are `none`.
-export struct Stick {
+/// Left stick and buttons at tick start. Arrays of `Gamepad?` cover `1..=4` slots; only empty slots are `none`.
+export struct Gamepad {
   /// Stick deflection in -1..=1 (+x right, +y down).
-  dir: fixed64x2 in -1..=1
+  left_stick: fixed64x2 in -1..=1
   /// Bit n maps to input-event-codes.h code 0x130 + n (0 south, 1 east, 3 north, 4 west).
   buttons: u16
 }

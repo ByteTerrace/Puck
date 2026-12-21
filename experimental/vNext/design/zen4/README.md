@@ -1,11 +1,11 @@
 # Zen 4 and timing model gaps
 
-**This page ends when** the Zen 4 single-`add` queue placement gap and the Zen 2 `Places.join` overlap gap are closed or accepted in `bootstrap/Laws/ModelLaws.cs`, and upper-target (Zen 4) timing baselines and call records are either added or dropped.
+**This page ends when** the Zen 4 single-`add` queue placement gap and the Zen 2 `Transforms.compose` overlap gap are closed or accepted in `bootstrap/Laws/ModelLaws.cs`, and upper-target (Zen 4) timing baselines and call records are either added or dropped.
 
 ## Open
 
 1. **Zen 4 `mulx`/`mul` beside a single `add`.** `x86/products` in `bootstrap/Laws/ModelLaws.cs` matches Steam Machine measurements within 0.3 cycles except for `mulx + 1 add` (model 1.38 cycles vs Steam Machine 1.72 cycles in [`zen4.txt`](zen4.txt), produced by [`probe.py`](probe.py)), because the model's least-loaded ALU queue choice differs from Zen 4's. `ModelLaws.cs` also notes a minor `mulx` reload 9-cycle split, and `Zen4.Core.Miss.Again = 18` remains from Agner Fog because no probe separates it from `Penalty = 19`.
-2. **Zen 2 `Places.join` call overlap.** On Steam Deck, `Places.join` overlaps `Rotations.join` and `Rotations.turn` by 1.2 cycles (158.7 vs 74.0 + 85.9 at `67e00abe1f`), while the model overlaps them by about 15 cycles (151.2 vs 83.8 + 82.4 at `ed66fe7c04`). What stops Zen 2 from overlapping the two calls is open; probes P2 and P3 in [`../allocator/README.md`](../allocator/README.md) investigate it.
+2. **Zen 2 `Transforms.compose` call overlap.** On Steam Deck, `Transforms.compose` overlaps `Rotations.compose` and `Rotations.rotate_vector` by 1.2 cycles (158.7 vs 74.0 + 85.9 at `67e00abe1f`), while the model overlaps them by about 15 cycles (151.2 vs 83.8 + 82.4 at `ed66fe7c04`). What stops Zen 2 from overlapping the two calls is open; probes P2 and P3 in [`../allocator/README.md`](../allocator/README.md) investigate it.
 3. **Zen 4 timing baseline and per-feature-class call records.** `spec/prices.txt` (`puckc prices`) still tracks Zen 2 only, and `bootstrap/Compiler/Products/CallRecords.cs` still requires a single feature target (`Zen 2: sha, no avx512`). Adding a Zen 4 column to `spec/prices.txt` and separate call records per feature class is open. The images for it are made ([plan](../../spec/plan.md#pieces-of-a-function)).
 
 ## Tools and data

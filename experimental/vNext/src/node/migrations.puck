@@ -84,7 +84,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
       }
       sext, zext { widen(to = to, from = from, op = &op) }
       shrink {
-        for slot in op.limit..op.count bound 4294967295 {
+        for slot in op.limit..op.count {
           let live = load(u64, from[u64(slot / 64) * 8..]) else { return false }
           if (live >> (slot & 63)) & 1 != 0 {
             shrunk(env = &env, op = &op, slot = slot)
@@ -95,7 +95,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
       nullh {
         let block = &p.blocks[op.block] else { return false }
         let own = &after[block.offset..block.offset + u64(block.bytes)] else { return false }
-        let layout = claim(&[Layouts.Layout], block.view, 1)
+        let layout = view_from_pointer(&[Layouts.Layout], block.view, 1)
         Layouts.forget(types = layout[0].types, text = layout[0].text, block = own)
       }
       begin {
@@ -103,7 +103,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
         p.steps[step].fresh = 1 else { return false }
       }
       hold {
-        for i in 0..op.count bound 4294967295 {
+        for i in 0..op.count {
           let rest = to[wrap(i * u64(op.narrow))..] else { return false }
           let held = rest[0..op.narrow] else { return false }
           let below = not Layouts.ordered(a = op.low, b = held, signed = op.signed)
@@ -116,12 +116,19 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
       }
       gone {
         var count: u64 = 0
-        for i in 0..op.count bound 4294967295 {
+        for i in 0..op.count {
           let rest = from[wrap(i * length(op.bytes))..] else { return false }
           let element = rest[0..length(op.bytes)] else { return false }
           if not Views.equal(a = element, b = op.bytes) { count += 1 }
         }
         if count > 0 { note(notes = &notes, op = &op, count = count, was = "", now = "") }
+      }
+      mend {
+        let value = &to[0..length(op.low)] else { return false }
+        if not Layouts.kept(facts = op.bytes, block = value) {
+          note(notes = &notes, op = &op, count = 1, was = "", now = "")
+          Layouts.renew(facts = op.bytes, block = value, start = op.low)
+        }
       }
       call {
         let block = &p.blocks[op.block] else { return false }
@@ -163,7 +170,7 @@ fn note(notes: &Notes, op: &Programs.Op, count: u64, was: [u8], now: [u8]) {
       one.count = 0
       one.was = extended(of = was, signed = op.signed)
       one.now = extended(of = now, signed = op.signed)
-      one.plain = op.whole and op.narrow <= 8
+      one.plain = op.act == .hold and op.whole and op.narrow <= 8
       one.signed = op.signed
       one.within = op.within
       one.kept = op.limit
@@ -186,52 +193,56 @@ fn extended(of: [u8], signed: bool) -> u64 {
 // Formats collected narrowing notes into env.reason, appending "\nand others" when truncated.
 fn told(env: &Env, notes: &Notes) {
   let w = stack(Texts.Writer)
-  w.to = claim(&[u8], env.reason, reason_most - 16)
+  w.to = view_from_pointer(&[u8], env.reason, reason_most - 16)
   for i in 0..8 {
     if i >= notes.used { break }
     let one = &notes.of[i]
     let line = stack(Texts.Writer)
     line.to = stack([u8; 240])
-    if w.used > 0 { Texts.put(w = &line, text = "\n") }
-    Texts.put(w = &line, text = one.path)
-    Texts.put(w = &line, text = ": ")
+    if w.used > 0 { Texts.write(w = &line, text = "\n") }
+    Texts.write(w = &line, text = one.path)
+    Texts.write(w = &line, text = ": ")
     if one.act == .gone and one.kept == 0 {
       // A script that stood at a `wait` which the new plan no longer has.
-      Texts.put_number(w = &line, value = one.count)
-      Texts.put(w = &line, text = " stopped, since the wait is gone")
+      Texts.write_u64(w = &line, value = one.count)
+      Texts.write(w = &line, text = " stopped, since the wait is gone")
     } else if one.act == .gone {
-      Texts.put_number(w = &line, value = one.count)
-      Texts.put(w = &line, text = " behind the first ")
-      Texts.put_number(w = &line, value = one.kept)
-      Texts.put(w = &line, text = if one.count == 1 then " is gone" else " are gone")
+      Texts.write_u64(w = &line, value = one.count)
+      Texts.write(w = &line, text = " behind the first ")
+      Texts.write_u64(w = &line, value = one.kept)
+      Texts.write(w = &line, text = if one.count == 1 then " is gone" else " are gone")
+    } else if one.act == .mend {
+      Texts.write_u64(w = &line, value = one.count)
+      Texts.write(w = &line, text = " started over, breaking ")
+      Texts.write(w = &line, text = one.within)
     } else if one.count == 1 and one.plain {
       put_whole(w = &line, value = one.was, signed = one.signed)
-      Texts.put(w = &line, text = " held at ")
+      Texts.write(w = &line, text = " held at ")
       put_whole(w = &line, value = one.now, signed = one.signed)
     } else {
-      Texts.put_number(w = &line, value = one.count)
-      Texts.put(w = &line, text = " held in ")
-      Texts.put(w = &line, text = one.within)
+      Texts.write_u64(w = &line, value = one.count)
+      Texts.write(w = &line, text = " held in ")
+      Texts.write(w = &line, text = one.within)
     }
     let text = Texts.written(w = &line) else {
       notes.others = true
       continue
     }
-    Texts.put(w = &w, text = text)
+    Texts.write(w = &w, text = text)
   }
   if w.full { notes.others = true }
   if notes.others {
     w.full = false
-    w.to = claim(&[u8], env.reason, reason_most)
-    Texts.put(w = &w, text = "\nand others")
+    w.to = view_from_pointer(&[u8], env.reason, reason_most)
+    Texts.write(w = &w, text = "\nand others")
   }
   env.length = wrap(w.used)
 }
 
 fn put_whole(w: &Texts.Writer, value: u64, signed: bool) {
   let below = signed and value >> 63 == 1
-  if below { Texts.put(w = &w, text = "-") }
-  Texts.put_number(w = &w, value = if below then wrap(0 - value) else value)
+  if below { Texts.write(w = &w, text = "-") }
+  Texts.write_u64(w = &w, value = if below then wrap(0 - value) else value)
 }
 
 // Reads a little-endian integer of count bytes (up to 8) from of.
@@ -245,14 +256,13 @@ fn number(of: [u8], count: u32) -> u64 {
 }
 
 fn widen(to: &[u8], from: [u8], op: &Programs.Op) {
-  let value = stack([u8; 16])
-  for i in 0..op.count bound 4294967295 {
+  let value = stack([u8; Layouts.widest])
+  for i in 0..op.count {
     let rest = from[wrap(i * u64(op.narrow))..] else { return }
     let part = rest[0..op.narrow] else { return }
     let highest = part[wrap(length(part) - 1)] else { return }
-    let fill: u64 = if op.act == .sext and highest >= 128 then 0xffffffffffffffff else 0
-    store(u64, value, fill)
-    store(u64, value[8..], fill)
+    let fill: u64 = if op.act == .sext and highest >= 128 then greatest(u64) else 0
+    for word in 0..Layouts.widest / 8 { store(u64, value[word * 8..], fill) }
     Views.copy(to = value, from = part)
     let place = to[wrap(i * u64(op.wide))..] else { return }
     let out = place[0..op.wide] else { return }
@@ -262,11 +272,11 @@ fn widen(to: &[u8], from: [u8], op: &Programs.Op) {
 
 fn shrunk(env: &Env, op: &Programs.Op, slot: u32) {
   let w = stack(Texts.Writer)
-  w.to = claim(&[u8], env.reason, reason_most)
-  Texts.put(w = &w, text = op.path)
-  Texts.put(w = &w, text = " has room for ")
-  Texts.put_number(w = &w, value = op.limit)
-  Texts.put(w = &w, text = " now, and a member lives at place ")
-  Texts.put_number(w = &w, value = slot)
+  w.to = view_from_pointer(&[u8], env.reason, reason_most)
+  Texts.write(w = &w, text = op.path)
+  Texts.write(w = &w, text = " has room for ")
+  Texts.write_u64(w = &w, value = op.limit)
+  Texts.write(w = &w, text = " now, and a member lives at place ")
+  Texts.write_u64(w = &w, value = slot)
   env.length = wrap(u32(w.used))
 }

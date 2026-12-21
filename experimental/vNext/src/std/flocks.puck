@@ -2,7 +2,12 @@
 /// current heading, capping the output length at 1. Sums use exact integer arithmetic, so neighbor order does not
 /// affect results. Matches FixedFlockSteering.
 module Flocks
-import Neighborhoods
+import Chance
+import SpatialGrid
+
+// 1.0 in the steps that `raw` counts.
+const one_raw = 1 << 16
+example { raw(fixed64(1)) == one_raw }
 
 /// Perceived neighbor expressed relative to the observer.
 export struct Neighbor {
@@ -49,7 +54,7 @@ export struct Steering {
 // ---- direction rounding
 
 // One raw fixed64 step (2^-16).
-const raw_step: fixed64 = 0.0000152587890625
+const raw_step: fixed64 = from_raw(1)
 
 // Rounds `n / d` to the nearest integer, ties to even.
 fn nearest(n: u128 in 0..=1 << 127, d: u128 in 1..) -> u128 {
@@ -60,9 +65,9 @@ fn nearest(n: u128 in 0..=1 << 127, d: u128 in 1..) -> u128 {
 }
 
 // Computes one unit-direction lane as `x * 2^32 / d` rounded ties-to-even. Because `d >= |x| * 2^16`, the rounded
-// magnitude never exceeds 65536 (1.0), so `min` never clamps.
+// magnitude never exceeds 1.0, so `min` never clamps.
 fn lane(x: i64 in -(1 << 46)..=1 << 46, d: u128 in 1..) -> fixed64 in -1..=1 {
-  let m = i64(min(nearest(n = u128(abs(x)) << 32, d = d), 65536))
+  let m = i64(min(nearest(n = u128(abs(x)) << 32, d = d), one_raw))
   return from_raw(if x < 0 then -m else m)
 }
 
@@ -129,10 +134,10 @@ fn raised(q: u64 in 0..=1 << 63) -> u64 { return q + (1 << 45) + margin }
 // then below `2 * margin`, which is 2^36 of 2^46.
 fn beside(raised: u64) -> bool { return (raised >> 36) & 1023 == 0 }
 
-// Gives the integer part of `raised` the sign of `x`. No quotient exceeds 65536, because `d >= |x| * 2^16`, so `min` never
+// Gives the integer part of `raised` the sign of `x`. No quotient exceeds 1.0, because `d >= |x| * 2^16`, so `min` never
 // clamps.
 fn signed(x: i64, raised: u64) -> fixed64 in -1..=1 {
-  let m = i64(min(raised >> 46, 65536))
+  let m = i64(min(raised >> 46, one_raw))
   return from_raw(if x < 0 then -m else m)
 }
 
@@ -198,22 +203,22 @@ fn holds(v: Lanes) -> bool {
   return close(p = q.x, x = v.x, d = d) and close(p = q.y, x = v.y, d = d) and close(p = q.z, x = v.z, d = d)
 }
 
-every(v: Lanes) { holds(v = v) }
+property(v: Lanes) { holds(v = v) }
 
 // Beside ties, with the tie in each lane and with either sign.
-every(x: u64 in 1..=1 << 46, half: u32 in 37837..65536, away: i64 in -(1 << 36)..=1 << 36) {
+property(x: u64 in 1..=1 << 46, half: u32 in 37837..65536, away: i64 in -(1 << 36)..=1 << 36) {
   let v = tied(x = x, half = half, away = away)
   holds(v = v)
   holds(v = Lanes(x = v.y, y = -v.x, z = v.z))
   holds(v = Lanes(x = -v.z, y = v.y, z = v.x))
 }
 
-// The same for lengths as `direction` gives them, whose largest lane has 46 bits, and for those of `planar`.
-every(x: u64 in 1 << 45..=1 << 46, half: u32 in 37837..65536, away: i64 in -(1 << 36)..=1 << 36) {
+// The same for lengths as `normalize_or_zero` gives them, whose largest lane has 46 bits, and for those of `project_direction`.
+property(x: u64 in 1 << 45..=1 << 46, half: u32 in 37837..65536, away: i64 in -(1 << 36)..=1 << 36) {
   holds(v = tied(x = x, half = half, away = away))
 }
 
-every(x: u64 in 4096..=131072, half: u32 in 37837..65536, away: i64 in -4..=4) {
+property(x: u64 in 4096..=131072, half: u32 in 37837..65536, away: i64 in -4..=4) {
   holds(v = tied(x = x, half = half, away = away))
 }
 
@@ -230,7 +235,7 @@ example {
 
 // Shifts a raw lane left by `up`, or right by `down` rounded ties-to-even. Scaling puts the largest lane's MSB at bit
 // 45, so rounding reaches at most 2^46 and `min` never clamps.
-fn landed(x: i64 in -9223372036854775807.., up: u64 in 0..64, down: u64 in 0..64) -> i64 in -(1 << 46)..=1 << 46 {
+fn landed(x: i64 in least(i64) + 1.., up: u64 in 0..64, down: u64 in 0..64) -> i64 in -(1 << 46)..=1 << 46 {
   let m = u64(abs(x))
   var q = m << up
   if down > 0 {
@@ -245,7 +250,7 @@ fn landed(x: i64 in -9223372036854775807.., up: u64 in 0..64, down: u64 in 0..64
 
 /// Returns the unit direction of `v`, or zero if `v` is zero, matching FixedVector3.Normalize: scales the lanes so the
 /// largest magnitude's leading bit sits at bit 45, then divides by their rounded length.
-export fn direction(v: fixed64x3) -> fixed64x3 in -1..=1 {
+export fn normalize_or_zero(v: fixed64x3) -> fixed64x3 in -1..=1 {
   let x = raw(v.x)
   let y = raw(v.y)
   let z = raw(v.z)
@@ -261,8 +266,8 @@ export fn direction(v: fixed64x3) -> fixed64x3 in -1..=1 {
   )
 }
 
-every(v: fixed64x3) {
-  let d = direction(v = v)
+property(v: fixed64x3) {
+  let d = normalize_or_zero(v = v)
   (v == 0) == (d == 0)
   // Unit length within rounding, matching lane signs, and within 2 raw steps of the exact rounded unit vector.
   v == 0 or abs(sum(d * d) - 1) < 0.00005
@@ -272,23 +277,23 @@ every(v: fixed64x3) {
 }
 
 example {
-  let a = direction(v = (3, 4, 0))
+  let a = normalize_or_zero(v = (3, 4, 0))
   raw(a.x) == 39322 and raw(a.y) == 52429 and a.z == 0
-  let b = direction(v = (0.0000152587890625, 0.0000152587890625, 0.0000152587890625))
+  let b = normalize_or_zero(v = (0.0000152587890625, 0.0000152587890625, 0.0000152587890625))
   raw(b.x) == 37837 and raw(b.y) == 37837 and raw(b.z) == 37837
-  let c = direction(v = (1, 2, 3))
+  let c = normalize_or_zero(v = (1, 2, 3))
   raw(c.x) == 17515 and raw(c.y) == 35030 and raw(c.z) == 52546
   // At full range, right-shifting rounds the small z lane to zero.
-  let d = direction(v = (140737488355327, -140737488355327, 0.18837))
+  let d = normalize_or_zero(v = (140737488355327, -140737488355327, 0.18837))
   raw(d.x) == 46341 and raw(d.y) == -46341 and d.z == 0
   // Shifting right by 17 bits leaves y at an exact half-step that rounds ties-to-even (truncating would yield 2).
-  let e = direction(v = (70368744193502, 2684354563, 0.1883697509765625))
+  let e = normalize_or_zero(v = (70368744193502, 2684354563, 0.1883697509765625))
   e.x == 1 and raw(e.y) == 3 and e.z == 0
 }
 
 // Gallery model, not recorded: matches `src/Puck.World.Server/WorldPopulation.Flock.cs:272`, which normalizes the
 // ground normal and nearby neighbor offsets within a few meters.
-usual(v: fixed64x3 in -4..=4) { direction(v = v) }
+workload(v: fixed64x3 in -4..=4) { normalize_or_zero(v = v) }
 
 // Subtracts the projection of `v` onto unit `axis`, rounding both the dot product and scaled axis.
 fn rejected(v: fixed64x3, axis: fixed64x3 in -1..=1) -> fixed64x3 {
@@ -299,8 +304,8 @@ fn rejected(v: fixed64x3, axis: fixed64x3 in -1..=1) -> fixed64x3 {
 
 /// Returns the unit direction of `v` projected onto the plane perpendicular to unit `normal`, or the unit direction of
 /// `v` when `normal` is zero. Returns zero if `v` is zero or parallel to `normal`.
-export fn planar(v: fixed64x3, normal: fixed64x3 in -1..=1) -> fixed64x3 in -1..=1 {
-  let unit = direction(v = v)
+export fn project_direction(v: fixed64x3, normal: fixed64x3 in -1..=1) -> fixed64x3 in -1..=1 {
+  let unit = normalize_or_zero(v = v)
   if normal == 0 { return unit }
   // Inlined copy of `rejected` so the checker preserves lane range proofs for `divided`.
   let along: fixed64 = sum(unit * normal)
@@ -309,54 +314,54 @@ export fn planar(v: fixed64x3, normal: fixed64x3 in -1..=1) -> fixed64x3 in -1..
   return divided(x = raw(r.x), y = raw(r.y), z = raw(r.z))
 }
 
-every(v: fixed64x3, n: fixed64x3 in -1..=1, grounded: bool) {
-  let normal: fixed64x3 = if grounded then (0, 1, 0) else direction(v = n)
-  let p = planar(v = v, normal = normal)
+property(v: fixed64x3, n: fixed64x3 in -1..=1, grounded: bool) {
+  let normal: fixed64x3 = if grounded then (0, 1, 0) else normalize_or_zero(v = n)
+  let p = project_direction(v = v, normal = normal)
   // Unit length, or zero when `v` is zero or parallel to `normal`. Exact on (0, 1, 0); on tilted planes, rounding the
   // rejection before normalization leaves an error bounded by 4 raw steps divided by the rejection length.
   p == 0 or abs(sum(p * p) - 1) < 0.00005
-  v == 0 or normal == 0 or p != 0 or abs(sum(direction(v = v) * normal)) > 0.999
+  v == 0 or normal == 0 or p != 0 or abs(sum(normalize_or_zero(v = v) * normal)) > 0.999
   not grounded or p.y == 0
   abs(sum(p * normal)) * rejection(v = v, normal = normal) <= 4 * raw_step
 }
 
 example {
-  let a = planar(v = (1, 2, 3), normal = (0, 1, 0))
+  let a = project_direction(v = (1, 2, 3), normal = (0, 1, 0))
   raw(a.x) == 20724 and a.y == 0 and raw(a.z) == 62173
-  planar(v = (0, 5, 0), normal = (0, 1, 0)) == 0
-  let tilt = direction(v = (1, 1, 0))
+  project_direction(v = (0, 5, 0), normal = (0, 1, 0)) == 0
+  let tilt = normalize_or_zero(v = (1, 1, 0))
   raw(tilt.x) == 46341 and raw(tilt.y) == 46341
-  let b = planar(v = (1, 0, 0), normal = tilt)
+  let b = project_direction(v = (1, 0, 0), normal = tilt)
   raw(b.x) == 46341 and raw(b.y) == -46341 and b.z == 0
   // Short rejection whose square root rounds up; rounding down would increase z's magnitude by 1 raw step.
-  let c = planar(v = (-2.3529205322265625, -2.375946044921875, -1.8629150390625), normal = tilt)
+  let c = project_direction(v = (-2.3529205322265625, -2.375946044921875, -1.8629150390625), normal = tilt)
   raw(c.x) == 405 and raw(c.y) == -405 and raw(c.z) == -65533
 }
 
 // Gallery model, not recorded: matches `src/Puck.World.Server/WorldPopulation.Flock.cs:272`, projecting nearby
 // neighbor offsets onto the ground tangent plane.
-usual(v: fixed64x3 in -4..=4) { planar(v = v, normal = (0, 1, 0)) }
+workload(v: fixed64x3 in -4..=4) { project_direction(v = v, normal = (0, 1, 0)) }
 
 // Matches FixedFlockSteering.IndexPhase truncated to u32 with generation and ordinal set to 0.
 fn phase(key: u32, index: u32) -> u32 { return wrap(key * 0x9E3779B9 + index * 0x85EBCA6B) }
 
 /// Returns the antisymmetric separation direction for coincident slots `own` and `other` within the plane perpendicular
 /// to unit `normal`, selecting a coordinate axis from the unordered pair.
-export fn coincident(own: u32, other: u32, normal: fixed64x3 in -1..=1) -> fixed64x3 in -1..=1 {
+export fn coincident_separation(own: u32, other: u32, normal: fixed64x3 in -1..=1) -> fixed64x3 in -1..=1 {
   let lower = min(own, other)
   let upper = max(own, other)
   let axis = phase(key = lower, index = upper) % 3
   let along: fixed64x3 = if axis == 0 then (1, 0, 0) else if axis == 1 then (0, 1, 0) else (0, 0, 1)
-  var way = planar(v = along, normal = normal)
+  var way = project_direction(v = along, normal = normal)
   if way == 0 { way = tangent(normal = normal) }
   return if own < other then way else -way
 }
 
-every(a: u32 in 0..64, b: u32 in 0..64, n: fixed64x3 in -1..=1, grounded: bool) {
-  let normal: fixed64x3 = if grounded then (0, 1, 0) else direction(v = n)
-  let w = coincident(own = a, other = b, normal = normal)
-  // Pairs receive opposite unit directions in the plane, matching `planar`'s rounding bound.
-  a == b or w == -coincident(own = b, other = a, normal = normal)
+property(a: u32 in 0..64, b: u32 in 0..64, n: fixed64x3 in -1..=1, grounded: bool) {
+  let normal: fixed64x3 = if grounded then (0, 1, 0) else normalize_or_zero(v = n)
+  let w = coincident_separation(own = a, other = b, normal = normal)
+  // Pairs receive opposite unit directions in the plane, matching `project_direction`'s rounding bound.
+  a == b or w == -coincident_separation(own = b, other = a, normal = normal)
   abs(sum(w * w) - 1) < 0.00005
   not grounded or w.y == 0
   let k = phase(key = min(a, b), index = max(a, b)) % 3
@@ -365,28 +370,28 @@ every(a: u32 in 0..64, b: u32 in 0..64, n: fixed64x3 in -1..=1, grounded: bool) 
 }
 
 example {
-  coincident(own = 0, other = 1, normal = (0, 0, 0)) == (0, 0, 1)
-  coincident(own = 1, other = 0, normal = (0, 0, 0)) == (0, 0, -1)
-  coincident(own = 0, other = 2, normal = (0, 0, 0)) == (1, 0, 0)
-  coincident(own = 1, other = 3, normal = (0, 0, 0)) == (0, 1, 0)
+  coincident_separation(own = 0, other = 1, normal = (0, 0, 0)) == (0, 0, 1)
+  coincident_separation(own = 1, other = 0, normal = (0, 0, 0)) == (0, 0, -1)
+  coincident_separation(own = 0, other = 2, normal = (0, 0, 0)) == (1, 0, 0)
+  coincident_separation(own = 1, other = 3, normal = (0, 0, 0)) == (0, 1, 0)
   // Pair axis equals `normal`, so fallback uses `tangent` crossed with the smallest lane (x first).
-  coincident(own = 1, other = 3, normal = (0, 1, 0)) == (0, 0, -1)
-  coincident(own = 3, other = 2, normal = (0, 1, 0)) == (0, 0, 1)
+  coincident_separation(own = 1, other = 3, normal = (0, 1, 0)) == (0, 0, -1)
+  coincident_separation(own = 3, other = 2, normal = (0, 1, 0)) == (0, 0, 1)
 }
 
 // Gallery model, not recorded: matches the coincident crowd layout in
 // `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:58`, on the ground or in 3D space.
-usual(own: u32 in 0..4096, other: u32 in 0..4096, grounded: bool) {
+workload(own: u32 in 0..4096, other: u32 in 0..4096, grounded: bool) {
   let normal: fixed64x3 = if grounded then (0, 1, 0) else (0, 0, 0)
-  coincident(own = own, other = other, normal = normal)
+  coincident_separation(own = own, other = other, normal = normal)
 }
 
 // Returns a unit vector perpendicular to `normal`, crossing with its smallest-magnitude axis (x, y, then z).
 fn tangent(normal: fixed64x3 in -1..=1) -> fixed64x3 in -1..=1 {
   let a = abs(normal)
-  if a.x <= a.y and a.x <= a.z { return direction(v = (0, normal.z, -normal.y)) }
-  if a.y <= a.z { return direction(v = (-normal.z, 0, normal.x)) }
-  return direction(v = (normal.y, -normal.x, 0))
+  if a.x <= a.y and a.x <= a.z { return normalize_or_zero(v = (0, normal.z, -normal.y)) }
+  if a.y <= a.z { return normalize_or_zero(v = (-normal.z, 0, normal.x)) }
+  return normalize_or_zero(v = (normal.y, -normal.x, 0))
 }
 
 // ---- weighted means
@@ -407,13 +412,13 @@ fn add(m: Mean, v: fixed64x3, weight: fixed64 in 0..=1) -> Mean {
 
 // Gallery model, not recorded: matches `src/Puck.World.Server/WorldPopulation.Flock.cs:272`, accumulating neighbor
 // offsets, velocities, and repulsions within a 20 m query at weight 1.
-usual(
-  x: i64 in -1310720..=1310720,
-  y: i64 in -1310720..=1310720,
-  z: i64 in -1310720..=1310720,
+workload(
+  x: i64 in -20 * one_raw..=20 * one_raw,
+  y: i64 in -20 * one_raw..=20 * one_raw,
+  z: i64 in -20 * one_raw..=20 * one_raw,
   v: fixed64x3 in -20..=20,
 ) {
-  let m = Mean(x = x * 65536, y = y * 65536, z = z * 65536, weight = 65536)
+  let m = Mean(x = x * one_raw, y = y * one_raw, z = z * one_raw, weight = one_raw)
   add(m = m, v = v, weight = 1)
 }
 
@@ -435,7 +440,7 @@ fn mean(m: Mean) -> fixed64x3 {
   )
 }
 
-every(p: fixed64x3, q: fixed64x3, wp: fixed64 in 0..=1, wq: fixed64 in 0..=1) {
+property(p: fixed64x3, q: fixed64x3, wp: fixed64 in 0..=1, wq: fixed64 in 0..=1) {
   let none = Mean(x = 0, y = 0, z = 0, weight = 0)
   let m = mean(m = add(m = add(m = none, v = p, weight = wp), v = q, weight = wq))
   // Returns zero without weight; otherwise stays within input bounds regardless of accumulation order.
@@ -447,7 +452,11 @@ every(p: fixed64x3, q: fixed64x3, wp: fixed64 in 0..=1, wq: fixed64 in 0..=1) {
 
 // Gallery model, not recorded: matches the three means in `src/Puck.World.Server/WorldPopulation.Flock.cs:272` over 16
 // neighbors within 20 m (as in `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:102`).
-usual(x: i64 in -1310720..=1310720, y: i64 in -1310720..=1310720, z: i64 in -1310720..=1310720) {
+workload(
+  x: i64 in -20 * one_raw..=20 * one_raw,
+  y: i64 in -20 * one_raw..=20 * one_raw,
+  z: i64 in -20 * one_raw..=20 * one_raw,
+) {
   mean(m = Mean(x = x * 1048576, y = y * 1048576, z = z * 1048576, weight = 1048576))
 }
 
@@ -455,7 +464,7 @@ usual(x: i64 in -1310720..=1310720, y: i64 in -1310720..=1310720, z: i64 in -131
 
 /// Returns `v` with length capped at 1 along its direction. Vectors longer than 1 are truncated toward zero per lane so
 /// the squared length never exceeds 1.
-export fn capped(v: fixed64x3) -> fixed64x3 {
+export fn clamp_length(v: fixed64x3) -> fixed64x3 {
   if sum(v * v) <= 1 { return v }
   let x = raw(v.x)
   let y = raw(v.y)
@@ -476,8 +485,8 @@ export fn capped(v: fixed64x3) -> fixed64x3 {
   return (shortened(x = sx, root = root), shortened(x = sy, root = root), shortened(x = sz, root = root))
 }
 
-every(v: fixed64x3) {
-  let c = capped(v = v)
+property(v: fixed64x3) {
+  let c = clamp_length(v = v)
   // Length at most 1, unchanged when already within 1, and otherwise shortened toward zero per lane.
   sum(c * c) <= 1
   sum(v * v) > 1 or c == v
@@ -486,20 +495,20 @@ every(v: fixed64x3) {
 }
 
 example {
-  let a = capped(v = (3, 4, 0))
+  let a = clamp_length(v = (3, 4, 0))
   raw(a.x) == 39321 and raw(a.y) == 52428 and a.z == 0
-  let b = capped(v = (1, 1, 1))
+  let b = clamp_length(v = (1, 1, 1))
   raw(b.x) == 37837 and raw(b.y) == 37837 and raw(b.z) == 37837
-  capped(v = (0.75, 0, -0.5)) == (0.75, 0, -0.5)
+  clamp_length(v = (0.75, 0, -0.5)) == (0.75, 0, -0.5)
 }
 
 // Gallery model, not recorded: matches `src/Puck.World.Server/WorldPopulation.Flock.cs:365`, which sums three terms of
 // length at most 1 before capping.
-usual(v: fixed64x3 in -2..=2) { capped(v = v) }
+workload(v: fixed64x3 in -2..=2) { clamp_length(v = v) }
 
 // Computes `x * 2^16 / root` truncated toward zero. Because `root >= |x|`, `clamp` never triggers.
 fn shortened(x: i64, root: i128 in 1..) -> fixed64 in -1..=1 {
-  return from_raw(i64(clamp(i128(x) * 65536 / root, -65536, 65536)))
+  return from_raw(i64(clamp(i128(x) * one_raw / root, -one_raw, one_raw)))
 }
 
 /// Blends neighbor `preference` with the unit directions of `goal` (scaled by `goal_weight`) and `velocity` (scaled by
@@ -512,14 +521,14 @@ export fn blend(
   goal_weight: fixed64 in 0..=1,
   inertia: fixed64 in 0..=1,
 ) -> fixed64x3 {
-  let normal = direction(v = plane)
+  let normal = normalize_or_zero(v = plane)
   let local = if normal == 0 then preference else rejected(v = preference, axis = normal)
-  let toward: fixed64x3 = planar(v = goal, normal = normal) * goal_weight
-  let keep: fixed64x3 = planar(v = velocity, normal = normal) * inertia
-  return capped(v = local + toward + keep)
+  let toward: fixed64x3 = project_direction(v = goal, normal = normal) * goal_weight
+  let keep: fixed64x3 = project_direction(v = velocity, normal = normal) * inertia
+  return clamp_length(v = local + toward + keep)
 }
 
-every(
+property(
   preference: fixed64x3 in -3..=3,
   velocity: fixed64x3 in -64..=64,
   goal: fixed64x3 in -64..=64,
@@ -541,9 +550,9 @@ every(
   // heading drift plus 4 raw steps.
   sum(b * b) <= 1
   not grounded or b.y == 0
-  let normal = direction(v = plane)
-  let off_goal = abs(sum(planar(v = goal, normal = normal) * normal))
-  let off_heading = abs(sum(planar(v = velocity, normal = normal) * normal))
+  let normal = normalize_or_zero(v = plane)
+  let off_goal = abs(sum(project_direction(v = goal, normal = normal) * normal))
+  let off_heading = abs(sum(project_direction(v = velocity, normal = normal) * normal))
   abs(sum(b * normal)) <= off_goal * goal_weight + off_heading * inertia + 4 * raw_step
 }
 
@@ -581,7 +590,7 @@ example {
 
 // Gallery model, not recorded: matches `src/Puck.World.Server/WorldPopulation.Flock.cs:365` on the ground plane with
 // goal and inertia weights of 1.
-usual(preference: fixed64x3 in -1..=1, velocity: fixed64x3 in -1..=1, goal: fixed64x3 in -1..=1) {
+workload(preference: fixed64x3 in -1..=1, velocity: fixed64x3 in -1..=1, goal: fixed64x3 in -1..=1) {
   blend(preference = preference, velocity = velocity, goal = goal, plane = (0, 1, 0), goal_weight = 1, inertia = 1)
 }
 
@@ -595,7 +604,7 @@ export fn evaluate(
   neighbors: [Neighbor],
   weights: Weights,
 ) -> Steering {
-  let normal = direction(v = plane)
+  let normal = normalize_or_zero(v = plane)
   var separation = Mean(x = 0, y = 0, z = 0, weight = 0)
   var alignment = separation
   var cohesion = separation
@@ -608,8 +617,8 @@ export fn evaluate(
     if weights.radius > 0 {
       let distance = sqrt(sum(n.offset * n.offset))
       if distance < weights.radius {
-        let way = if n.offset == 0 then coincident(own = own, other = n.index, normal = normal)
-            else -planar(v = n.offset, normal = normal)
+        let way = if n.offset == 0 then coincident_separation(own = own, other = n.index, normal = normal)
+            else -project_direction(v = n.offset, normal = normal)
         let share: fixed64 = (weights.radius - distance) / weights.radius
         repulsion = way * share
       }
@@ -617,8 +626,8 @@ export fn evaluate(
     separation = add(m = separation, v = repulsion, weight = 1)
   }
   let separate = mean(m = separation)
-  let align = planar(v = mean(m = alignment), normal = normal)
-  let cohere = planar(v = mean(m = cohesion), normal = normal)
+  let align = project_direction(v = mean(m = alignment), normal = normal)
+  let cohere = project_direction(v = mean(m = cohesion), normal = normal)
   let s: fixed64x3 = separate * weights.separation
   let a: fixed64x3 = align * weights.alignment
   let c: fixed64x3 = cohere * weights.cohesion
@@ -633,7 +642,7 @@ export fn evaluate(
   return Steering(separation = separate, alignment = align, cohesion = cohere, desired = desired)
 }
 
-every(
+property(
   own: u32 in 0..4,
   a: Neighbor,
   b: Neighbor,
@@ -724,14 +733,15 @@ example {
 // Gallery model, not recorded: matches `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:102` and
 // `src/Puck.World.Server/WorldPopulation.Flock.cs:272` (16 neighbors within 20 m, all weights 1, separation radius 1).
 // Grid offsets jitter each neighbor by up to 0.5 m so some enter the radius; speeds are capped at 1 m/s.
-usual crowd(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
+workload crowd(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
   let d = stack(Draws)
-  d.state = seed
+  d.seed = seed
+  d.count = 0
   let scene = stack([Neighbor; 16])
   for i in 0..16 {
     let off = smalls(d = &d, bits = 16)
     let rise: fixed64 = if grounded then 0 else off.y
-    let velocity = capped(v = smalls(d = &d, bits = 17))
+    let velocity = clamp_length(v = smalls(d = &d, bits = 17))
     let cohesion: fixed64 = if (i + 1) % 3 == 0 then 0 else 1
     scene[i] = Neighbor(
       index = i + 1,
@@ -748,12 +758,13 @@ usual crowd(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
 
 // Gallery model, not recorded: matches the coincident crowd layout in
 // `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:58`, with all 16 neighbors at offset zero.
-usual huddle(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
+workload huddle(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
   let d = stack(Draws)
-  d.state = seed
+  d.seed = seed
+  d.count = 0
   let scene = stack([Neighbor; 16])
   for i in 0..16 {
-    let velocity = capped(v = smalls(d = &d, bits = 17))
+    let velocity = clamp_length(v = smalls(d = &d, bits = 17))
     let cohesion: fixed64 = if (i + 1) % 3 == 0 then 0 else 1
     scene[i] = Neighbor(index = i + 1, offset = (0, 0, 0), velocity = velocity, cohesion = cohesion, alignment = 1)
   }
@@ -763,7 +774,7 @@ usual huddle(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
 }
 
 // 16 nearest nonzero offsets on a 1 m grid in the xz plane.
-const knots: [fixed64x3; 16] = [
+const knots: [fixed64x3] = [
   (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (1, 0, 1), (1, 0, -1), (-1, 0, 1), (-1, 0, -1), (2, 0, 0), (-2, 0, 0),
   (0, 0, 2), (0, 0, -2), (2, 0, 1), (-2, 0, -1), (1, 0, 2), (-1, 0, -2)
 ]
@@ -774,10 +785,10 @@ const knots: [fixed64x3; 16] = [
 // a buffer is too short.
 fn agent(
   i: u64,
-  agents: [Neighborhoods.Point],
+  agents: [SpatialGrid.Point],
   velocities: [fixed64x3],
   cohesion: [fixed64 in 0..=1],
-  moved: &[Neighborhoods.Point],
+  moved: &[SpatialGrid.Point],
   steered: &[fixed64x3],
   tick: u64,
   plane: fixed64x3,
@@ -786,14 +797,14 @@ fn agent(
   width: fixed64 in raw_step..=32768,
   budget: u32,
   dt: fixed64,
-  placed: [Neighborhoods.Placed],
-  cells: [Neighborhoods.Cell],
-  found: &[Neighborhoods.Near],
+  placed: [SpatialGrid.CellEntry],
+  cells: [SpatialGrid.Cell],
+  found: &[SpatialGrid.Neighbor],
   neighbors: &[Neighbor],
 ) -> bool {
   let a = agents[i] else { return false }
   let ordinal = wrap(a.index + tick * budget)
-  let work = Neighborhoods.query(
+  let work = SpatialGrid.query(
     origin = a.position,
     radius = width,
     width = width,
@@ -822,7 +833,7 @@ fn agent(
   let sensed = neighbors[0..u64(work.written)] else { return false }
   let s = evaluate(own = a.index, velocity = own, goal = goal, plane = plane, neighbors = sensed, weights = weights)
   let travel: fixed64x3 = s.desired * dt
-  moved[i] = Neighborhoods.Point(index = a.index, position = a.position + travel) else { return false }
+  moved[i] = SpatialGrid.Point(index = a.index, position = a.position + travel) else { return false }
   steered[i] = s.desired else { return false }
   return true
 }
@@ -832,20 +843,20 @@ example { stress(count = 64, steps = 4, together = false, grounded = true) == 0x
 
 // Gallery model, not recorded: matches the per-agent step shape in
 // `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:77` (budget 32, 16 nearest within 20 m, all weights 1)
-// over `Neighborhoods.stress` (256 agents in one cell), with neighbor velocities within 0.5 m/s per lane.
-usual(i: u64 in 0..256, tick: u64 in 0..1024, grounded: bool) {
-  let agents = stack([Neighborhoods.Point; 256])
-  let placed = stack([Neighborhoods.Placed; 256])
+// over `SpatialGrid.stress` (256 agents in one cell), with neighbor velocities within 0.5 m/s per lane.
+workload(i: u64 in 0..256, tick: u64 in 0..1024, grounded: bool) {
+  let agents = stack([SpatialGrid.Point; 256])
+  let placed = stack([SpatialGrid.CellEntry; 256])
   let velocities = stack([fixed64x3; 256])
   let cohesion = stack([fixed64 in 0..=1; 256])
   for k in 0..256 {
-    agents[k] = Neighborhoods.stress[k]
-    placed[k] = Neighborhoods.stress_placed[k]
+    agents[k] = SpatialGrid.stress[k]
+    placed[k] = SpatialGrid.stress_placed[k]
     velocities[k] = drift[k]
     cohesion[k] = if k % 3 == 0 then 0 else 1
   }
-  let cells = stack([Neighborhoods.Cell; 1])
-  cells[0] = Neighborhoods.stress_cells[0]
+  let cells = stack([SpatialGrid.Cell; 1])
+  cells[0] = SpatialGrid.stress_cells[0]
   let plane: fixed64x3 = if grounded then (0, 1, 0) else (0, 0, 0)
   let w = Weights(radius = 1, separation = 1, alignment = 1, cohesion = 1, goal = 1, inertia = 1)
   agent(
@@ -853,7 +864,7 @@ usual(i: u64 in 0..256, tick: u64 in 0..1024, grounded: bool) {
     agents = agents,
     velocities = velocities,
     cohesion = cohesion,
-    moved = stack([Neighborhoods.Point; 256]),
+    moved = stack([SpatialGrid.Point; 256]),
     steered = stack([fixed64x3; 256]),
     tick = tick,
     plane = plane,
@@ -864,35 +875,31 @@ usual(i: u64 in 0..256, tick: u64 in 0..1024, grounded: bool) {
     dt = 0.01666259765625,
     placed = placed,
     cells = cells,
-    found = stack([Neighborhoods.Near; 16]),
+    found = stack([SpatialGrid.Neighbor; 16]),
     neighbors = stack([Neighbor; 16]),
   )
 }
 
-// Deterministic velocities for `Neighborhoods.stress`, within 0.5 m/s per lane.
+// Deterministic velocities for `SpatialGrid.stress`, within 0.5 m/s per lane.
 const drift: [fixed64x3; 256] = [for k in 0..256 { swirl(k = k) }]
 
-// Generates a deterministic velocity in [-0.5, 0.5) m/s per lane from `k`.
+// Returns a velocity within 0.5 m/s in each lane.
 fn swirl(k: u32 in 0..256) -> fixed64x3 {
-  var z = wrap(u64(k) * 0x9E3779B97F4A7C15 + 0x632BE59BD9B4E019)
-  z = wrap((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9)
-  z = wrap((z ^ (z >> 27)) * 0x94D049BB133111EB)
-  let x = from_raw(i64(z & 65535) - 32768)
-  let y = from_raw(i64((z >> 16) & 65535) - 32768)
-  let w = from_raw(i64((z >> 32) & 65535) - 32768)
-  return (x, y, w)
+  let word = Chance.splitmix64(seed = 0, index = k)
+  let parts: u64x3 = (word, word >> 16, word >> 32)
+  return from_raw(i64(parts & greatest(u16))) - 0.5
 }
 
 /// Advances a flock by one step: rebuilds the spatial grid over `agents` with cell width `width`, queries up to
 /// `budget` candidates within `width` per agent (keeping up to `kept` nearest), runs `evaluate`, and writes updated
 /// positions and velocities to `moved` and `steered` using timestep `dt`. Each agent's slot must match its position in
 /// `agents`, `velocities`, and `cohesion`. `tick` advances each query's sample ordinal. Returns `false` if there are
-/// more than `Neighborhoods.most` agents, any buffer is too short or grid construction fails.
+/// more than `SpatialGrid.max_points` agents, any buffer is too short or grid construction fails.
 export fn step(
-  agents: [Neighborhoods.Point],
+  agents: [SpatialGrid.Point],
   velocities: [fixed64x3],
   cohesion: [fixed64 in 0..=1],
-  moved: &[Neighborhoods.Point],
+  moved: &[SpatialGrid.Point],
   steered: &[fixed64x3],
   tick: u64,
   plane: fixed64x3,
@@ -904,12 +911,12 @@ export fn step(
   kept: u32 in 1..=64,
 ) -> bool {
   let n = length(agents)
-  if n > Neighborhoods.most { return false }
-  let placed = stack([Neighborhoods.Placed; n])
-  let cells = stack([Neighborhoods.Cell; n])
-  let found = stack([Neighborhoods.Near; kept])
+  if n > SpatialGrid.max_points { return false }
+  let placed = stack([SpatialGrid.CellEntry; n])
+  let cells = stack([SpatialGrid.Cell; n])
+  let found = stack([SpatialGrid.Neighbor; kept])
   let neighbors = stack([Neighbor; kept])
-  let count = Neighborhoods.rebuild(points = agents, width = width, placed = placed, cells = cells) else {
+  let count = SpatialGrid.rebuild(points = agents, width = width, placed = placed, cells = cells) else {
     return false
   }
   let occupied = cells[0..count]
@@ -944,15 +951,15 @@ example { stress(count = 256, steps = 1, together = false, grounded = false) == 
 // Runs `steps` flock steps on `count` agents (16-wide 1 m grid or coincident at origin; 20 m cells and radius, budget
 // 32, 16 neighbors kept) and returns the FNV-1a hash of final positions and velocities.
 fn stress(count: u32 in 1..=256, steps: u32 in 0..=16, together: bool, grounded: bool) -> u64 {
-  let a = stack([Neighborhoods.Point; 256])
-  let b = stack([Neighborhoods.Point; 256])
+  let a = stack([SpatialGrid.Point; 256])
+  let b = stack([SpatialGrid.Point; 256])
   let va = stack([fixed64x3; 256])
   let vb = stack([fixed64x3; 256])
   let cohesion = stack([fixed64 in 0..=1; 256])
   for i in 0..count {
     let row = i / 16
     let at: fixed64x3 = if together then (0, 0, 0) else (i % 16, 0, row)
-    a[i] = Neighborhoods.Point(index = i, position = at)
+    a[i] = SpatialGrid.Point(index = i, position = at)
     cohesion[i] = if i % 3 == 0 then 0 else 1
   }
   let plane: fixed64x3 = if grounded then (0, 1, 0) else (0, 0, 0)
@@ -993,7 +1000,7 @@ fn stress(count: u32 in 1..=256, steps: u32 in 0..=16, together: bool, grounded:
         )
     if not fine { return 0 }
   }
-  var h: u64 = 0xCBF29CE484222325
+  var h = Chance.fnv_start
   for i in 0..count {
     let p = if steps % 2 == 0 then a[i].position else b[i].position
     let v = if steps % 2 == 0 then va[i] else vb[i]
@@ -1007,15 +1014,13 @@ example { stress(count = 64, steps = 4, together = true, grounded = true) == 0xA
 
 // ---- oracle test cases
 
-// splitmix64 state for oracle test generation.
-struct Draws { state: u64 }
+// A stream of numbers for test cases.
+struct Draws { seed: u64 count: u64 }
 
 fn draw(d: &Draws) -> u64 {
-  d.state = wrap(d.state + 0x9E3779B97F4A7C15)
-  var z = d.state
-  z = wrap((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9)
-  z = wrap((z ^ (z >> 27)) * 0x94D049BB133111EB)
-  return z ^ (z >> 31)
+  let index = d.count
+  d.count = wrap(index + 1)
+  return Chance.splitmix64(seed = d.seed, index = index)
 }
 
 // Generates a signed `bits`-bit raw fixed64 value centered at zero, returning 0 one time in eight.
@@ -1036,7 +1041,7 @@ fn smalls(d: &Draws, bits: u64 in 2..=62) -> fixed64x3 {
 fn wide(d: &Draws) -> fixed64 {
   let r = wrap(i64(draw(d = &d)))
   let s = draw(d = &d) % 64
-  return from_raw(max(r >> s, -9223372036854775807))
+  return from_raw(max(r >> s, least(i64) + 1))
 }
 
 fn wides(d: &Draws) -> fixed64x3 {
@@ -1065,29 +1070,33 @@ fn drawn_plane(d: &Draws) -> fixed64x3 {
 }
 
 fn mixed(h: u64, v: fixed64x3) -> u64 {
-  let a = wrap((h ^ u64(raw(v.x))) * 0x100000001B3)
-  let b = wrap((a ^ u64(raw(v.y))) * 0x100000001B3)
-  return wrap((b ^ raw(v.z)) * 0x100000001B3)
+  let x = Chance.fnv(hash = h, word = wrap(u64(raw(v.x))))
+  let y = Chance.fnv(hash = x, word = wrap(u64(raw(v.y))))
+  return Chance.fnv(hash = y, word = wrap(u64(raw(v.z))))
 }
 
-// Returns the FNV-1a hash of `cases` generated inputs for function `which`: 0 `direction`, 1 `capped`, 2 `planar`,
-// 3 `coincident`, 4 `blend`, 5 `evaluate`.
+// Returns the FNV-1a hash of `cases` generated inputs for function `which`: 0 `normalize_or_zero`, 1 `clamp_length`, 2 `project_direction`,
+// 3 `coincident_separation`, 4 `blend`, 5 `evaluate`.
 fn trials(which: u64 in 0..=5, cases: u32 in 0..=4096) -> u64 {
   let d = stack(Draws)
-  d.state = which + 1
-  var h: u64 = 0xCBF29CE484222325
+  d.seed = which + 1
+  d.count = 0
+  var h = Chance.fnv_start
   let neighbors = stack([Neighbor; 16])
   for _ in 0..cases {
-    if which == 0 { h = mixed(h = h, v = direction(v = wides(d = &d))) }
-    if which == 1 { h = mixed(h = h, v = capped(v = wides(d = &d))) }
+    if which == 0 { h = mixed(h = h, v = normalize_or_zero(v = wides(d = &d))) }
+    if which == 1 { h = mixed(h = h, v = clamp_length(v = wides(d = &d))) }
     if which == 2 {
       let v = wides(d = &d)
-      h = mixed(h = h, v = planar(v = v, normal = direction(v = drawn_plane(d = &d))))
+      h = mixed(h = h, v = project_direction(v = v, normal = normalize_or_zero(v = drawn_plane(d = &d))))
     }
     if which == 3 {
       let a = draw(d = &d) % 1000
       let b = draw(d = &d) % 1000
-      h = mixed(h = h, v = coincident(own = a, other = b, normal = direction(v = drawn_plane(d = &d))))
+      h = mixed(
+        h = h,
+        v = coincident_separation(own = a, other = b, normal = normalize_or_zero(v = drawn_plane(d = &d))),
+      )
     }
     if which == 4 {
       let p = smalls(d = &d, bits = 18)
@@ -1144,8 +1153,8 @@ fn trials(which: u64 in 0..=5, cases: u32 in 0..=4096) -> u64 {
   return h
 }
 
-// Returns the length of `direction(v)` projected onto the plane perpendicular to `normal`, before final normalization.
+// Returns the length of `normalize_or_zero(v)` projected onto the plane perpendicular to `normal`, before final normalization.
 fn rejection(v: fixed64x3, normal: fixed64x3 in -1..=1) -> fixed64 {
-  let r = rejected(v = direction(v = v), axis = normal)
+  let r = rejected(v = normalize_or_zero(v = v), axis = normal)
   return sqrt(sum(r * r))
 }

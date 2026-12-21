@@ -3,7 +3,7 @@ using Puck.Formats;
 
 namespace Puck.Laws;
 
-// spec/budget.md §2: recorded world calls to standard functions, and checks holding `usual` blocks to them.
+// spec/budget.md §2: recorded world calls to standard functions, and checks holding `workload` blocks to them.
 public static class CallRecordLaws {
     static string Folder => CallRecords.FolderOf(Paths.Root);
 
@@ -23,13 +23,13 @@ public static class CallRecordLaws {
         }
     }
 
-    /// <summary>Maximum allowed difference between a `usual` block's branch-taken share and recorded world calls.</summary>
+    /// <summary>Maximum allowed difference between a `workload` block's branch-taken share and recorded world calls.</summary>
     const double Apart = 0.2;
 
-    /// <summary>Maximum allowed relative difference between a `usual` block's estimated time and recorded world calls.</summary>
+    /// <summary>Maximum allowed relative difference between a `workload` block's estimated time and recorded world calls.</summary>
     const double Priced = 0.25;
 
-    // Checks that every world has a current call record and that every `usual` block in `std` matches those calls:
+    // Checks that every world has a current call record and that every `workload` block in `std` matches those calls:
     // branch-taken shares within `Apart`, and estimated time within `Priced`. Prints per-world cost per tick and per call.
     public static void Hold() {
         var problems = new List<string>();

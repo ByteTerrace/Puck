@@ -326,12 +326,12 @@ public static class Composer {
             if (i == path.Length - 1) {
                 return (module, holder, item, held, was);
             }
-            while (was is ArrayType or EnumType { Optional: true }) {
-                was = was is ArrayType a ? a.Element : ((EnumType)was).Values[1].Of;
+            while (was is ArrayType or PoolType or EnumType { Optional: true }) {
+                was = was switch { ArrayType a => a.Element, PoolType p => p.Element, _ => ((EnumType)was).Values[1].Of };
             }
             type = type is null ? module.Fields.FirstOrDefault(f => f.Variable.Name == path[i])?.Variable.Type : type is Ty.Enum { } e2 ? e2.Find(path[i])?.Of : ((Ty.Record)type).Members.FirstOrDefault(m => m.Name == path[i])?.Type;
-            while (type is Ty.Array or Ty.Enum { Optional: true }) {
-                type = type is Ty.Array b ? b.Element : ((Ty.Enum)type).Some.Of;
+            while (type is Ty.Array or Ty.Population or Ty.Enum { Optional: true }) {
+                type = type switch { Ty.Array b => b.Element, Ty.Population p => p.Element, _ => ((Ty.Enum)type).Some.Of };
             }
             var (name, home) = type switch { Ty.Record r => (r.Name, r.Home), Ty.Enum e => (e.Name, e.Home), _ => ("", null) };
             if (home is null || (home.Length == 0 ? module : modules.GetValueOrDefault(home)?.Symbol) is not { } next || !next.Declarations.TryGetValue(name, out holder)) {
@@ -407,7 +407,7 @@ public static class Composer {
             return;
         }
         if (r.Code == "LAY08") {
-            if (at.Item is { Kind: SyntaxKind.EnumValue } item && at.Holder.Token(TokenKind.Name) is { } word && at.Holder.TextOf(word) != "set" && r.Key is { } said) {
+            if (at.Item is { Kind: SyntaxKind.EnumValue } item && at.Holder.Token(TokenKind.Name) is { } word && at.Holder.TextOf(word) != "flags" && r.Key is { } said) {
                 diagnostics.Add(r.Code, at.Module.Source, item.Token(TokenKind.Name)!.Value.Span, r.Text, said.EndsWith('!') ? [Earlier(item, said[..^1] + "()"), .. Another(at.Module, at.Holder, item)] : [Holds(item, said)]);
                 return;
             }

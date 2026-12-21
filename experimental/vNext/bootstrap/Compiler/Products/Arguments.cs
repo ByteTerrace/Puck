@@ -100,6 +100,11 @@ sealed class Arguments {
 
     static void Spots(Ty t, int at, int leaf, int tag, BigInteger name, List<Item> to) {
         switch (t) {
+            case Ty.Record { Names: var (_, count) }: {
+                // The name of nobody, or of the first who had a place in a population that a block fills.
+                foreach (var (most, k) in new[] { count - 1, 1, 0 }.Select((most, k) => (most, k))) to.Add(new Spot(new Ty.Plain(PType.U32, new Bounds(0, most)), PType.U32, at + 4 * k, leaf, tag, name));
+                break;
+            }
             case Ty.Record r: {
                 var (_, _, offsets) = Measure.Struct((StructType)r.InMemory(), LayoutRule.State);
                 for (var i = 0; i < r.Members.Count; i++) Spots(r.Members[i].Type, at + offsets[i], leaf, tag, name, to);
@@ -137,11 +142,7 @@ sealed class Arguments {
 
     static bool There(IReadOnlyList<Item> items, int k, Func<int, BigInteger> number) => items[k] is not Spot { Tag: >= 0 and var tag, Name: var name } || (number(tag) == name && There(items, tag, number));
 
-    static void Put(Span<byte> to, int at, PType lane, BigInteger v) {
-        Span<byte> bytes = stackalloc byte[16];
-        BinaryPrimitives.WriteUInt128LittleEndian(bytes, (UInt128)(v & UInt128.MaxValue));
-        bytes[..lane.Kind.Size].CopyTo(to[at..]);
-    }
+    static void Put(Span<byte> to, int at, PType lane, BigInteger v) => Int.Write(lane.Kind, v, to[at..]);
 
     /// <summary>Writes an input into a frame that is otherwise zero.</summary>
     public void Write(BigInteger[][] input, Span<byte> to) {
@@ -171,21 +172,23 @@ sealed class Arguments {
         foreach (var (l, lanes) in Leaves.Zip(registers).Where(x => !x.First.Points)) {
             for (var k = 0; k < l.Type.Lanes; k++) Put(bytes, l.At + k * l.Type.Kind.Size, l.Type.Element, lanes[k]);
         }
-        BigInteger Own(PType t, int at) {
-            Span<byte> value = stackalloc byte[16];
-            bytes.AsSpan(at, t.Kind.Size).CopyTo(value);
-            return Literals.Value(t, BinaryPrimitives.ReadUInt128LittleEndian(value));
+        BigInteger Own(PType t, int at) => Int.Read(t.Kind, bytes.AsSpan(at));
+        // The code reads a wide number word by word.
+        BigInteger Pointed(PType t, int at) {
+            if (!t.Kind.IsWide) return peek(t, at);
+            var word = PType.Of(Kind.U64);
+            return Int.Wrap(t.Kind, Enumerable.Range(0, t.Kind.Size / word.Kind.Size).Aggregate(BigInteger.Zero, (n, k) => n | (peek(word, at + (k * word.Kind.Size)) << (k * word.Width))));
         }
         var input = new BigInteger[Items.Count][];
         for (var k = 0; k < Items.Count; k++) {
             if (Items[k] is Spot s) {
-                input[k] = [s.Leaf < 0 ? Own(s.Lane, s.At) : peek(s.Lane, (int)registers[s.Leaf][0] + s.At - Leaves[s.Leaf].At)];
+                input[k] = [s.Leaf < 0 ? Own(s.Lane, s.At) : Pointed(s.Lane, (int)registers[s.Leaf][0] + s.At - Leaves[s.Leaf].At)];
                 continue;
             }
             var many = (Many)Items[k];
             var (from, length) = (registers[many.Leaf][0], registers[many.Leaf + 1][0]);
             if (length >= Edges.Longest) return null;
-            input[k] = [.. Enumerable.Range(0, (int)length).SelectMany(n => Settled(many.Element, [.. many.Element.Select(e => new[] { peek(e.Lane, (int)from + n * many.Of.Stride + e.At) })]).Select(e => e[0]))];
+            input[k] = [.. Enumerable.Range(0, (int)length).SelectMany(n => Settled(many.Element, [.. many.Element.Select(e => new[] { Pointed(e.Lane, (int)from + n * many.Of.Stride + e.At) })]).Select(e => e[0]))];
         }
         return Settled(Items, input);
     }

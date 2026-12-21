@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 
 /// <summary>
 /// A checked body that a session keeps: a function, one version of a generic function, <c>begin</c>, <c>tick</c>, or an <c>example</c>,
-/// <c>every</c> or <c>usual</c> block. Holds the PIR lowered from it and what checking it changed in its module, to be done again
+/// <c>property</c> or <c>workload</c> block. Holds the PIR lowered from it and what checking it changed in its module, to be done again
 /// where the body is taken instead of checked.
 /// </summary>
 /// <remarks>Only a body without any message is kept, so every message is found afresh. Spans are those of <see cref="Symbol"/>'s source.</remarks>
@@ -16,7 +16,7 @@ internal sealed class KeptBody {
     internal required ModuleSymbol Module { get; init; }
     internal IReadOnlyList<(string Module, string Name, Digest Answer)> Asked { get; init; } = [];
     internal IReadOnlyList<Deed> Deeds { get; init; } = [];
-    internal IReadOnlyList<(string Callee, Span At)> Calls { get; init; } = [];
+    internal IReadOnlyList<CallSite> Calls { get; init; } = [];
     internal IReadOnlyList<(string Script, Span At)> Starts { get; init; } = [];
     internal IReadOnlyList<(ExternalSymbol Callee, Span At)> OutsideCalls { get; init; } = [];
     internal Effect Effect { get; init; }
@@ -27,17 +27,18 @@ internal sealed class KeptBody {
     /// <summary>For a generic function, the choices whose signature and whose body are right, instead of a body.</summary>
     internal (IReadOnlyList<Choice> Heads, IReadOnlyList<Choice> Fit)? Choices { get; init; }
 
-    sealed record Made(Seq<Seq<UInt128>> Numbers, Function Function);
+    sealed record Made(Seq<Seq<UInt128>> Numbers, string? Again, Function Function);
     // One reference, since the blocks of a build are tried on another thread than the next build is made on.
     Made? lowered;
 
     /// <summary>Returns the PIR of this body for the given module numbers, lowering it once.</summary>
-    internal Function Lowered(Seq<Seq<UInt128>> numbers, Func<Function> lower) {
-        if (lowered is { } known && known.Numbers.SequenceEqual(numbers)) {
+    /// <param name="again">Which calls in it are recursive and what they count. That follows from other bodies too.</param>
+    internal Function Lowered(Seq<Seq<UInt128>> numbers, string? again, Func<Function> lower) {
+        if (lowered is { } known && known.Again == again && known.Numbers.SequenceEqual(numbers)) {
             return known.Function;
         }
         var made = lower();
-        lowered = new(numbers, made);
+        lowered = new(numbers, again, made);
         return made;
     }
 
@@ -59,7 +60,7 @@ internal sealed class KeptBody {
         public sealed record Begun(string Of, bool Begins) : Deed;
         /// <summary>Asked for the function that starts this module's state over.</summary>
         public sealed record Restarted : Deed;
-        /// <summary>Made the copy of a call that a <c>usual</c> block prices.</summary>
+        /// <summary>Made the copy of a call that a <c>workload</c> block prices.</summary>
         public sealed record Copied(KeptBody Copy) : Deed;
         /// <summary>Drew from a random source for the first time in the module.</summary>
         public sealed record Drew(string Source, bool Counted, Span At) : Deed;
@@ -95,7 +96,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Checks the body of <paramref name="f"/> by <paramref name="read"/>, or takes the one kept under the same key.</summary>
-    /// <param name="kind">What the body stands in, such as <c>function</c> or <c>every</c>.</param>
+    /// <param name="kind">What the body stands in, such as <c>function</c> or <c>property</c>.</param>
     void Body(FunctionSymbol f, string kind, Action read) {
         var key = Key(kind, f.Name, f.Chosen, [f.Syntax]);
         if (key is { } known && pieces!.Checked(module.Name, known) is { } kept && kept.Asked.All(doors.Stands)) {
@@ -104,7 +105,7 @@ public sealed partial class Checker {
         }
         var (made, asked) = Recorded(read);
         var body = new KeptBody {
-            Symbol = f, Module = module, Asked = asked, Deeds = made.Deeds, Calls = [.. f.Calls.Select(c => (c.Callee.Name, c.Span))], Starts = [.. f.Starts], OutsideCalls = [.. f.OutsideCalls],
+            Symbol = f, Module = module, Asked = asked, Deeds = made.Deeds, Calls = [.. f.Calls], Starts = [.. f.Starts], OutsideCalls = [.. f.OutsideCalls],
             Effect = f.Effect, Node = f.Node, Beyond = f.Beyond, Shades = f.Shades, OutsideGpu = f.OutsideGpu,
         };
         f.Kept = body;
@@ -150,7 +151,7 @@ public sealed partial class Checker {
                 case KeptBody.Deed.Copied { Copy: var c }: {
                     var copy = new FunctionSymbol(c.Symbol.Name, f.Syntax) { Node = c.Node, Result = c.Symbol.Result, Body = c.Symbol.Body, Kept = c };
                     copy.Parameters.AddRange(c.Symbol.Parameters.Select(Placed));
-                    copy.Calls.AddRange(c.Calls.Select(x => (Named(x.Callee), Moved(x.At))));
+                    copy.Calls.AddRange(c.Calls.Select(Site));
                     functions[copy.Name] = copy;
                     module.Functions.Add(copy);
                     break;
@@ -162,10 +163,11 @@ public sealed partial class Checker {
         f.Shades = kept.Shades is { } s ? (Moved(s.Span), s.Name) : null;
         f.OutsideGpu = kept.OutsideGpu is { } o ? (Moved(o.Span), o.Type) : null;
         f.Lets.AddRange(kept.Symbol.Lets.Select(Placed));
-        f.Calls.AddRange(kept.Calls.Select(c => (Named(c.Callee), Moved(c.At))));
+        f.Calls.AddRange(kept.Calls.Select(Site));
         f.OutsideCalls.AddRange(kept.OutsideCalls.Select(c => (Own(c.Callee), Moved(c.At))));
         f.Starts.AddRange(kept.Starts.Select(s => (s.Script, Moved(s.At))));
 
+        CallSite Site(CallSite c) => c with { Callee = Named(c.Callee.Name), Span = Moved(c.Span) };
         FunctionSymbol Named(string name) => functions.GetValueOrDefault(name) ?? (name == "tick" ? module.Tick : name == "begin" ? module.Begin : null) ?? module.Functions.FirstOrDefault(g => g.Name == name)
             ?? throw new InvalidOperationException($"`{f.Name}` of `{module.Name}` was kept with a call of `{name}`, which is not there");
         // A foreign function of this module holds the place of its declaration.
@@ -199,7 +201,7 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>Checks an <c>every</c> block for each version of a function by <paramref name="read"/>, or takes the versions that it holds for.</summary>
+    /// <summary>Checks an <c>property</c> block for each version of a function by <paramref name="read"/>, or takes the versions that it holds for.</summary>
     List<Choice> Fitting(Syntax block, GenericSymbol g, IReadOnlyList<Choice> choices, Func<List<Choice>> read) {
         var key = Key($"versions of {string.Join(' ', choices.Select(k => k.Name))}", g.Name, null, [block]);
         if (key is { } known && pieces!.Checked(module.Name, known) is { Choices: { } fits } kept && kept.Asked.All(doors.Stands)) {
@@ -231,7 +233,7 @@ public sealed partial class Checker {
             return null;
         }
         var simulates = kind is "tick" or "begin" or "script";
-        var shows = kind is "every" or "example" or "usual" || kind.StartsWith("versions", StringComparison.Ordinal);
+        var shows = kind is "property" or "example" or "workload" || kind.StartsWith("versions", StringComparison.Ordinal);
         var key = new StringBuilder("puck.check.v1\n").Append(module.Name).Append(' ').Append(module.Raw).Append(' ').Append(reachesOs).Append(' ').Append(Plants.Now).Append(' ').Append(Nameless.Value)
             .Append('\n').Append(kind).Append(' ').Append(name).Append(' ').Append(chosen).Append(' ').Append(leftOpen).Append('\n');
         var names = new SortedSet<string>(StringComparer.Ordinal);
@@ -252,6 +254,8 @@ public sealed partial class Checker {
                 Read(s);
             }
             key.Append(module.State?.Hash).Append(' ').Append(module.Previous?.Hash).Append(' ').AppendJoin(' ', scripts.Keys).Append(ShowsLeft).Append(scripts.Count > 0 && Restarts).Append('\n');
+            // Which populations hold the struct of each script follows from the types of the fields, and where the reference to it ends hangs on that.
+            foreach (var s in scripts.Values) key.Append(s.Many).Append(' ').Append(s.Comes).Append(' ').AppendJoin(' ', s.Crowds.Select(f => f.Variable.Name)).Append('\n');
         }
         if (kind == "script" && text.Any(Seconds) && !Means(key, ScriptSymbol.Rate)) {
             return null;
@@ -287,7 +291,7 @@ public sealed partial class Checker {
             }
             key.Append(module.State?.Hash).Append(' ').Append(module.Begin is null).Append(module.Tick is null).Append('\n');
         }
-        if (kind == "example" && names.Contains("every")) {
+        if (kind == "example" && names.Contains("property")) {
             foreach (var e in versions is { } all ? all.Values : preceding is { } one ? [one] : Enumerable.Empty<FunctionSymbol>()) {
                 key.Append(e.Name).Append(' ');
                 if (!Signed(key, e)) return null;
@@ -322,6 +326,9 @@ public sealed partial class Checker {
                 if (!Spell(to.Append(' '), p)) return false;
             }
         }
+        if (scripts.TryGetValue(n, out var script)) {
+            to.Append("script ").Append(script.Of).Append(' ').Append(string.Join(" and ", script.Facts)).Append('\n');
+        }
         if (constants.ContainsKey(n)) {
             if (tableTypes.TryGetValue(n, out var element)) {
                 if (miscounted.Contains(n) || !Spell(to.Append("table "), element)) return false;
@@ -349,6 +356,7 @@ public sealed partial class Checker {
         }
         foreach (var f in module.Fields.Where(x => x.Variable.Name == n)) {
             if (!Spell(to.Append("field ").Append(f.Variable.Index).Append(' '), f.Variable.Type)) return false;
+            if (f.Variable.Type is Ty.Population { Home: "" } crowd) to.Append(" rows ").Append(ToRows(crowd));
         }
         foreach (var i in module.Inputs.Where(x => x.Name == n)) {
             if (!Spell(to.Append("input ").Append(i.Index).Append(' '), i.Type)) return false;
@@ -367,7 +375,7 @@ public sealed partial class Checker {
 
     /// <summary>Appends a function's signature as its callers see it, without the effect, which follows from its body.</summary>
     bool Signed(StringBuilder to, FunctionSymbol f) {
-        to.Append("fn ").Append(f.Name).Append(' ').Append(f.Inbound).Append(' ').Append(string.Join(" and ", f.Facts)).Append(' ').Append(f.Names is not null);
+        to.Append("fn ").Append(f.Name).Append(' ').Append(f.Inbound).Append(' ').Append(string.Join(" and ", f.Facts)).Append(' ').Append(f.Limits).Append(' ').Append(f.Names is not null);
         foreach (var p in f.Parameters) {
             if (!Spell(to.Append(' ').Append(p.Name).Append(": "), p.Type)) return false;
         }
@@ -421,7 +429,7 @@ public sealed partial class Checker {
             case Ty.Owner o:
                 to.Append("owner ").Append(o.Module);
                 return true;
-            case Ty.View v: return Spell(to.Append(v.Writes ? "&[" : "[").Append(v.Count).Append(']'), v.Element);
+            case Ty.View v: return Spell(to.Append(v.Writes ? "&[" : "[").Append(v.One ? "one " : "").Append(v.Count).Append(']'), v.Element);
             case Ty.Maybe m: return Spell(to.Append('?'), m.Of);
             case Ty.Behaviour h:
                 to.Append("fn ");

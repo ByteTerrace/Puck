@@ -1,56 +1,62 @@
 /// Bounds-checked byte copy, clear, and comparison on views.
 module Views
 
-/// Max view length in elements and max size in bytes.
-export const most: u32 = 0xFFFFFFFF
+// Long views are worked on in chunks of two vectors.
+const vector: u64 = size(u64x4)
+const chunk: u64 = 2 * vector
+// The tests try every length up to this one, which passes two chunks and leaves a rest.
+const longest_tried: u32 = 2 * chunk + 12
 
-// Copy lengths sampled from `spec/records` (each about 1/62 of calls), used by the `usual` block for `copy`.
-const ticked: [u64; 62] = [
-  2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4, 4, 4, 4, 4, 32, 32, 32, 32, 32, 32, 32, 32, 1, 1, 1, 1, 1, 14,
-  14, 14, 14, 14, 0, 0, 0, 0, 8, 8, 8, 12, 12, 12, 17, 17, 18, 18, 47, 47, 64, 64, 16, 88, 256, 777
+/// Max view length in elements and max size in bytes.
+export const most: u32 = greatest(u32)
+
+// Lengths that the recorded worlds copy: 64 taken evenly from all calls in `spec/records`, for the `workload` block of `copy`.
+const recorded: [u64] = [
+  0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4, 4, 4, 4, 8, 8, 12, 12, 12, 14, 14,
+  14, 14, 16, 16, 16, 16, 18, 18, 19, 19, 32, 32, 32, 32, 32, 32, 32, 32, 45, 45, 64, 184, 256, 777, 4096, 4096, 8192
 ]
 
 /// Copies `min(length(to), length(from))` bytes to `to`. On overlap, `to` must lie at or below `from`.
 export fn copy(to: &[u8], from: [u8]) {
   let n = min(length(to), length(from))
   // Load both ends before storing so overlapping chunks are preserved.
-  if n > 32 {
+  if n > vector {
     long_copy(to = &to, from = from, n = n)
-  } else if n >= 16 {
+  } else if n >= size(u32x4) {
     let first = load(u32x4, from)
-    let last = load(u32x4, from[n - 16..n])
+    let last = load(u32x4, from[n - size(u32x4)..n])
     store(u32x4, to, first)
-    store(u32x4, to[n - 16..n], last)
-  } else if n >= 8 {
+    store(u32x4, to[n - size(u32x4)..n], last)
+  } else if n >= size(u64) {
     let first = load(u64, from)
-    let last = load(u64, from[n - 8..n])
+    let last = load(u64, from[n - size(u64)..n])
     store(u64, to, first)
-    store(u64, to[n - 8..n], last)
-  } else if n >= 4 {
+    store(u64, to[n - size(u64)..n], last)
+  } else if n >= size(u32) {
     let first = load(u32, from)
-    let last = load(u32, from[n - 4..n])
+    let last = load(u32, from[n - size(u32)..n])
     store(u32, to, first)
-    store(u32, to[n - 4..n], last)
-  } else if n >= 2 {
+    store(u32, to[n - size(u32)..n], last)
+  } else if n >= size(u16) {
     let first = load(u16, from)
-    let last = load(u16, from[n - 2..n])
+    let last = load(u16, from[n - size(u16)..n])
     store(u16, to, first)
-    store(u16, to[n - 2..n], last)
+    store(u16, to[n - size(u16)..n], last)
   } else if n == 1 {
     to[0] = from[0]
   }
 }
 
 // Checks lengths past two 64-byte iterations, copying each byte both as-is and bitwise inverted.
-every(n: u32 in 0..=140) {
-  let from = stack([u8; 140])
-  let to = stack([u8; 141])
-  for i in 0..140 { from[i] = i + 1 }
+property(n: u32 in 0..=longest_tried) {
+  let from = stack([u8; longest_tried])
+  let to = stack([u8; longest_tried + 1])
+  for i in 0..longest_tried { from[i] = i + 1 }
   copy(to = to, from = from[0..n])
-  for i in 0..141 { to[i] == (if i < n then i + 1 else 0) }
-  for i in 0..140 { from[i] = ~u8(i + 1) }
+  for i in 0..longest_tried + 1 { to[i] == (if i < n then i + 1 else 0) }
+  for i in 0..longest_tried { from[i] = ~u8(i + 1) }
   copy(to = to, from = from[0..n])
-  for i in 0..141 { to[i] == (if i < n then ~u8(i + 1) else 0) }
+  for i in 0..longest_tried + 1 { to[i] == (if i < n then ~u8(i + 1) else 0) }
   // Checks overlapping copies with `to` at or below `from` for every offset 0..=65 (past one 64-byte iteration).
   let some = stack([u8; 206])
   for down in 0..=65 {
@@ -61,66 +67,66 @@ every(n: u32 in 0..=140) {
   }
 }
 
-// Recorded worlds call `copy` 17 to 23 times per tick: mostly sealed-input pieces, `Texts.put` text, and shown fields
+// Recorded worlds call `copy` 17 to 23 times per tick: mostly sealed-input pieces, `Texts.write` text, and shown fields
 // (10,240 bytes in cells, 256 in shoal). `copy` transfers the shorter view's length, so this block draws that length.
-usual(which: u32 in 0..62) {
-  let n = ticked[which]
-  let from = stack([u8; 1024])
-  let to = stack([u8; 1024])
+workload(which: u32 in 0..length(recorded)) {
+  let n = recorded[which]
+  let from = stack([u8; 8192])
+  let to = stack([u8; 8192])
   copy(to = to[0..n], from = from[0..n])
 }
 
 // For > 32 bytes; loads trailing chunks first to preserve overlaps.
 fn long_copy(to: &[u8], from: [u8], n: u64) {
-  if n <= 32 or n > length(to) or n > length(from) { return }
-  let last = load(u64x4, from[n - 32..n])
-  if n <= 64 {
+  if n <= vector or n > length(to) or n > length(from) { return }
+  let last = load(u64x4, from[n - vector..n])
+  if n <= chunk {
     store(u64x4, to, load(u64x4, from))
   } else {
-    let near_last = load(u64x4, from[n - 64..n])
-    for k in 0..(n - 1) / 64 bound most {
-      let x = from[k * 64..k * 64 + 64]
-      let y = &to[k * 64..k * 64 + 64]
+    let near_last = load(u64x4, from[n - chunk..n])
+    for k in 0..(n - 1) / chunk {
+      let x = from[k * chunk..k * chunk + chunk]
+      let y = &to[k * chunk..k * chunk + chunk]
       let low = load(u64x4, x)
-      let high = load(u64x4, x[32..])
+      let high = load(u64x4, x[vector..])
       store(u64x4, y, low)
-      store(u64x4, y[32..], high)
+      store(u64x4, y[vector..], high)
     }
-    store(u64x4, to[n - 64..n], near_last)
+    store(u64x4, to[n - chunk..n], near_last)
   }
-  store(u64x4, to[n - 32..n], last)
+  store(u64x4, to[n - vector..n], last)
 }
 
 /// Sets every byte of `of` to zero.
 export fn clear(of: &[u8]) {
   let n = length(of)
   // Zero 64-byte chunks, then overlapping trailing chunks to avoid a byte tail loop.
-  if n > 32 {
-    for k in 0..(n - 1) / 64 bound most {
-      let block = &of[k * 64..k * 64 + 64]
+  if n > vector {
+    for k in 0..(n - 1) / chunk {
+      let block = &of[k * chunk..k * chunk + chunk]
       store(u64x4, block, (0, 0, 0, 0))
-      store(u64x4, block[32..], (0, 0, 0, 0))
+      store(u64x4, block[vector..], (0, 0, 0, 0))
     }
-    if n >= 64 { store(u64x4, of[n - 64..n], (0, 0, 0, 0)) } else { store(u64x4, of, (0, 0, 0, 0)) }
-    store(u64x4, of[n - 32..n], (0, 0, 0, 0))
-  } else if n >= 16 {
+    if n >= chunk { store(u64x4, of[n - chunk..n], (0, 0, 0, 0)) } else { store(u64x4, of, (0, 0, 0, 0)) }
+    store(u64x4, of[n - vector..n], (0, 0, 0, 0))
+  } else if n >= size(u32x4) {
     store(u32x4, of, (0, 0, 0, 0))
-    store(u32x4, of[n - 16..n], (0, 0, 0, 0))
-  } else if n >= 8 {
+    store(u32x4, of[n - size(u32x4)..n], (0, 0, 0, 0))
+  } else if n >= size(u64) {
     store(u64, of, 0)
-    store(u64, of[n - 8..n], 0)
-  } else if n >= 4 {
+    store(u64, of[n - size(u64)..n], 0)
+  } else if n >= size(u32) {
     store(u32, of, 0)
-    store(u32, of[n - 4..n], 0)
-  } else if n >= 2 {
+    store(u32, of[n - size(u32)..n], 0)
+  } else if n >= size(u16) {
     store(u16, of, 0)
-    store(u16, of[n - 2..n], 0)
+    store(u16, of[n - size(u16)..n], 0)
   } else if n == 1 {
     of[0] = 0
   }
 }
 
-every(n: u32 in 0..=200) {
+property(n: u32 in 0..=200) {
   let some = stack([u8; 202])
   for i in 0..202 { some[i] = 255 }
   clear(of = &some[1..n + 1])
@@ -137,7 +143,7 @@ example {
   clear(of = some[1..99])
   some[0] == 1
   some[99] == 1
-  blank(of = some[1..99])
+  is_zero(of = some[1..99])
 }
 
 /// Returns `true` if `a` and `b` have equal length and identical bytes.
@@ -145,29 +151,34 @@ export fn equal(a: [u8], b: [u8]) -> bool {
   let n = length(a)
   if n != length(b) { return false }
   // For short views the first and last chunks can overlap, avoiding a separate tail loop.
-  if n > 32 { return long_equal(a = a, b = b) }
-  if n > 16 {
-    let first = (load(u64, a) ^ load(u64, b)) | (load(u64, a[8..16]) ^ load(u64, b[8..16]))
-    let last = (load(u64, a[n - 16..n]) ^ load(u64, b[n - 16..n])) | (load(u64, a[n - 8..n]) ^ load(u64, b[n - 8..n]))
+  if n > vector { return long_equal(a = a, b = b) }
+  if n > size(u32x4) {
+    let first = (load(u64, a) ^ load(u64, b)) | (load(u64, a[size(u64)..]) ^ load(u64, b[size(u64)..]))
+    let last = (load(u64, a[n - size(u32x4)..n]) ^ load(u64, b[n - size(u32x4)..n]))
+        | (load(u64, a[n - size(u64)..n]) ^ load(u64, b[n - size(u64)..n]))
     return first | last == 0
   }
-  if n >= 8 { return ((load(u64, a) ^ load(u64, b)) | (load(u64, a[n - 8..n]) ^ load(u64, b[n - 8..n]))) == 0 }
-  if n >= 4 { return ((load(u32, a) ^ load(u32, b)) | (load(u32, a[n - 4..n]) ^ load(u32, b[n - 4..n]))) == 0 }
-  if n >= 2 { return load(u16, a) == load(u16, b) and a[n - 1] == b[n - 1] }
+  if n >= size(u64) {
+    return ((load(u64, a) ^ load(u64, b)) | (load(u64, a[n - size(u64)..n]) ^ load(u64, b[n - size(u64)..n]))) == 0
+  }
+  if n >= size(u32) {
+    return ((load(u32, a) ^ load(u32, b)) | (load(u32, a[n - size(u32)..n]) ^ load(u32, b[n - size(u32)..n]))) == 0
+  }
+  if n >= size(u16) { return load(u16, a) == load(u16, b) and a[n - 1] == b[n - 1] }
   return n == 0 or a[0] == b[0]
 }
 
 // Checks that a single differing bit returns `false` inside `0..n` and `true` at offset `n`.
-every(n: u32 in 0..=140) {
-  let a = stack([u8; 141])
-  let b = stack([u8; 141])
-  for i in 0..141 {
+property(n: u32 in 0..=longest_tried) {
+  let a = stack([u8; longest_tried + 1])
+  let b = stack([u8; longest_tried + 1])
+  for i in 0..longest_tried + 1 {
     a[i] = u8(i)
     b[i] = u8(i)
   }
   equal(a = a[0..n], b = b[0..n])
-  for i in 0..n + 1 bound 141 {
-    for bit in 0..8 {
+  for i in 0..n + 1 bound longest_tried + 1 {
+    for bit in 0..bits(u8) {
       b[i] = a[i] ^ u8(1 << bit)
       equal(a = a[0..n], b = b[0..n]) == (i >= n)
     }
@@ -184,7 +195,7 @@ example {
 // Two calls in three compare a 32-byte digest: worlds with a seat compare its layout once per tick
 // (src/node/devices.puck). The third compares the names of two worlds of unlike length: a world with a port looks for
 // the one it reads (src/node/scheduler.puck). Recorded worlds make no other steady-state calls to `equal`.
-usual(which: u32 in 0..3) {
+workload(which: u32 in 0..3) {
   let a = stack([u8; 32])
   let b = stack([u8; 32])
   let names = which == 0
@@ -194,40 +205,40 @@ usual(which: u32 in 0..3) {
 // For equal lengths above 32, finish with 64 bytes or two 32-byte chunks that can overlap.
 fn long_equal(a: [u8], b: [u8]) -> bool {
   let n = length(a)
-  if n <= 32 or n != length(b) { return false }
-  for k in 0..(n - 1) / 64 bound most {
-    if differ(a = a[k * 64..k * 64 + 64], b = b[k * 64..k * 64 + 64]) { return false }
+  if n <= vector or n != length(b) { return false }
+  for k in 0..(n - 1) / chunk {
+    if differ(a = a[k * chunk..k * chunk + chunk], b = b[k * chunk..k * chunk + chunk]) { return false }
   }
-  if n >= 64 { return not differ(a = a[n - 64..n], b = b[n - 64..n]) }
-  let d = (load(u64x4, a) ^ load(u64x4, b)) | (load(u64x4, a[n - 32..n]) ^ load(u64x4, b[n - 32..n]))
+  if n >= chunk { return not differ(a = a[n - chunk..n], b = b[n - chunk..n]) }
+  let d = (load(u64x4, a) ^ load(u64x4, b)) | (load(u64x4, a[n - vector..n]) ^ load(u64x4, b[n - vector..n]))
   return d.x | d.y | d.z | d.w == 0
 }
 
-fn differ(a: [u8; 64], b: [u8; 64]) -> bool {
-  let d = (load(u64x4, a) ^ load(u64x4, b)) | (load(u64x4, a[32..]) ^ load(u64x4, b[32..]))
+fn differ(a: [u8; chunk], b: [u8; chunk]) -> bool {
+  let d = (load(u64x4, a) ^ load(u64x4, b)) | (load(u64x4, a[vector..]) ^ load(u64x4, b[vector..]))
   return d.x | d.y | d.z | d.w != 0
 }
 
 /// Returns `true` if `a` precedes `b` lexicographically by unsigned byte (shorter prefix first).
-export fn before(a: [u8], b: [u8]) -> bool {
+export fn is_less(a: [u8], b: [u8]) -> bool {
   let n = min(length(a), length(b))
-  if n >= 8 {
+  if n >= size(u64) {
     let p = load(u64, a)
     let q = load(u64, b)
     if p != q { return first_less(a = p, b = q) }
-    if n > 64 { return long_before(a = a, b = b) }
-    if n > 16 {
-      for k in 1..n / 8 bound 8 {
-        let x = load(u64, a[k * 8..k * 8 + 8])
-        let y = load(u64, b[k * 8..k * 8 + 8])
+    if n > chunk { return long_before(a = a, b = b) }
+    if n > size(u32x4) {
+      for k in 1..n / size(u64) {
+        let x = load(u64, a[k * size(u64)..k * size(u64) + size(u64)])
+        let y = load(u64, b[k * size(u64)..k * size(u64) + size(u64)])
         if x != y { return first_less(a = x, b = y) }
       }
     }
     return last_before(a = a, b = b)
   }
-  if n >= 4 {
-    let p = load(u32, a) | (u64(load(u32, a[n - 4..n])) << 32)
-    let q = load(u32, b) | (u64(load(u32, b[n - 4..n])) << 32)
+  if n >= size(u32) {
+    let p = load(u32, a) | (u64(load(u32, a[n - size(u32)..n])) << vector)
+    let q = load(u32, b) | (u64(load(u32, b[n - size(u32)..n])) << vector)
     return if p != q then first_less(a = p, b = q) else length(a) < length(b)
   }
   for i in 0..n bound 3 {
@@ -237,43 +248,43 @@ export fn before(a: [u8], b: [u8]) -> bool {
 }
 
 // The first byte that differs decides, whatever follows, and without one the shorter view comes first.
-every(n: u32 in 0..=150) {
+property(n: u32 in 0..=150) {
   let a = stack([u8; 150])
   let b = stack([u8; 150])
-  before(a = a[0..n], b = b) == (n < 150)
+  is_less(a = a[0..n], b = b) == (n < 150)
   for k in 0..150 {
     let i = 149 - k
     a[i] = 127
     b[i] = 128
-    before(a = a[0..n], b = b[0..n]) == (i < n)
-    not before(a = b[0..n], b = a[0..n])
-    before(a = a[0..n], b = b) and not before(a = b, b = a[0..n])
-    before(a = b[0..n], b = a) == (i >= n and n < 150)
+    is_less(a = a[0..n], b = b[0..n]) == (i < n)
+    not is_less(a = b[0..n], b = a[0..n])
+    is_less(a = a[0..n], b = b) and not is_less(a = b, b = a[0..n])
+    is_less(a = b[0..n], b = a) == (i >= n and n < 150)
     a[i] = 255
     b[i] = 0
   }
 }
 
 example {
-  before(a = "ab", b = "b")
-  before(a = "a", b = "ab")
+  is_less(a = "ab", b = "b")
+  is_less(a = "a", b = "ab")
 }
 
 // For > 64 bytes: skip matching 64-byte chunks, then scan up to eight 8-byte words.
 fn long_before(a: [u8], b: [u8]) -> bool {
   var x = a
   var y = b
-  while length(x) > 64 and length(y) > 64 bound most {
-    if differ(a = x[0..64], b = y[0..64]) { break }
-    x = x[64..]
-    y = y[64..]
+  while length(x) > chunk and length(y) > chunk bound most {
+    if differ(a = x[0..chunk], b = y[0..chunk]) { break }
+    x = x[chunk..]
+    y = y[chunk..]
   }
-  while length(x) >= 8 and length(y) >= 8 bound 8 else { return false } {
+  while length(x) >= size(u64) and length(y) >= size(u64) bound chunk / size(u64) else { return false } {
     let p = load(u64, x)
     let q = load(u64, y)
     if p != q { return first_less(a = p, b = q) }
-    x = x[8..]
-    y = y[8..]
+    x = x[size(u64)..]
+    y = y[size(u64)..]
   }
   return last_before(a = a, b = b)
 }
@@ -281,9 +292,9 @@ fn long_before(a: [u8], b: [u8]) -> bool {
 // Compare the last eight bytes up to the shorter length, including any already checked, then compare lengths.
 fn last_before(a: [u8], b: [u8]) -> bool {
   let n = min(length(a), length(b))
-  if n < 8 { return false }
-  let p = load(u64, a[n - 8..n])
-  let q = load(u64, b[n - 8..n])
+  if n < size(u64) { return false }
+  let p = load(u64, a[n - size(u64)..n])
+  let q = load(u64, b[n - size(u64)..n])
   return if p != q then first_less(a = p, b = q) else length(a) < length(b)
 }
 
@@ -291,32 +302,37 @@ fn last_before(a: [u8], b: [u8]) -> bool {
 fn first_less(a: u64, b: u64) -> bool { return bswap(a) < bswap(b) }
 
 /// Returns `true` if every byte of `of` is zero (including empty views).
-export fn blank(of: [u8]) -> bool {
+export fn is_zero(of: [u8]) -> bool {
   let n = length(of)
-  if n > 32 {
-    for k in 0..(n - 1) / 64 bound most {
-      let block = of[k * 64..k * 64 + 64]
-      let all = load(u64x4, block) | load(u64x4, block[32..])
+  if n > vector {
+    for k in 0..(n - 1) / chunk {
+      let block = of[k * chunk..k * chunk + chunk]
+      let all = load(u64x4, block) | load(u64x4, block[vector..])
       if all.x | all.y | all.z | all.w != 0 { return false }
     }
-    let all = (if n >= 64 then load(u64x4, of[n - 64..n]) else load(u64x4, of)) | load(u64x4, of[n - 32..n])
+    let all = (if n >= chunk then load(u64x4, of[n - chunk..n]) else load(u64x4, of)) | load(u64x4, of[n - vector..n])
     return all.x | all.y | all.z | all.w == 0
   }
-  if n > 16 { return load(u64, of) | load(u64, of[8..16]) | load(u64, of[n - 16..n]) | load(u64, of[n - 8..n]) == 0 }
-  if n >= 8 { return load(u64, of) | load(u64, of[n - 8..n]) == 0 }
-  if n >= 4 { return load(u32, of) | load(u32, of[n - 4..n]) == 0 }
-  if n >= 2 { return load(u16, of) | load(u16, of[n - 2..n]) == 0 }
+  if n > size(u32x4) {
+    return load(u64, of)
+        | load(u64, of[size(u64)..])
+        | load(u64, of[n - size(u32x4)..n])
+        | load(u64, of[n - size(u64)..n]) == 0
+  }
+  if n >= size(u64) { return load(u64, of) | load(u64, of[n - size(u64)..n]) == 0 }
+  if n >= size(u32) { return load(u32, of) | load(u32, of[n - size(u32)..n]) == 0 }
+  if n >= size(u16) { return load(u16, of) | load(u16, of[n - size(u16)..n]) == 0 }
   return n == 0 or of[0] == 0
 }
 
 // Checks that a single set bit returns `false` inside `0..n` and `true` at offset `n`.
-every(n: u32 in 0..=140) {
-  let of = stack([u8; 141])
-  blank(of = of[0..n])
-  for i in 0..n + 1 bound 141 {
-    for bit in 0..8 {
+property(n: u32 in 0..=longest_tried) {
+  let of = stack([u8; longest_tried + 1])
+  is_zero(of = of[0..n])
+  for i in 0..n + 1 bound longest_tried + 1 {
+    for bit in 0..bits(u8) {
       of[i] = 1 << bit
-      blank(of = of[0..n]) == (i >= n)
+      is_zero(of = of[0..n]) == (i >= n)
     }
     of[i] = 0
   }

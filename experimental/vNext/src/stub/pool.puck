@@ -2,7 +2,7 @@
 /// is `raw` because it tracks OS-reserved memory pages and page-granularity allocations.
 raw module Pool
 import Os
-import Wholes
+import Integers
 
 struct Region {
   at: ptr
@@ -12,14 +12,14 @@ struct Region {
 }
 cell region
 
-fn pages(bytes: u32) -> u64 in 1..=1048576 { return clamp(Wholes.ceil_divide(a = u64(bytes), b = 4096)) }
+fn pages(bytes: u32) -> u64 in 1..=1048576 { return clamp(Integers.ceil_divide(a = u64(bytes), b = 4096)) }
 
 /// Reserves the code pool sized to `bytes` (rounded up to 4 KiB pages, capped at 4 GiB), or keeps any existing pool.
 /// Returns `false` if OS reservation fails.
 export fn init(bytes: u64) -> bool {
   let r = &Region(address(region))
   if u64(r.at) != 0 { return true }
-  let count: u64 in 0..=1048576 = clamp(Wholes.ceil_divide(a = bytes, b = 4096))
+  let count: u64 in 0..=1048576 = clamp(Integers.ceil_divide(a = bytes, b = 4096))
   let at = Os.reserve_space(bytes = count * 4096)
   let used = Os.reserve(bytes = count)
   if u64(at) == 0 or u64(used) == 0 { return false }
@@ -30,12 +30,12 @@ export fn init(bytes: u64) -> bool {
 }
 
 fn lock(r: &Region) {
-  while swap_if(u32, at = address(r.lock), expected = 0, value = 1) != 0 unbounded {
+  while atomic_compare_exchange(u32, at = address(r.lock), expected = 0, value = 1) != 0 unbounded {
     Os.sleep_ms(milliseconds = 0)
   }
 }
 
-fn unlock(r: &Region) { exchange(u32, address(r.lock), 0) }
+fn unlock(r: &Region) { atomic_exchange(u32, address(r.lock), 0) }
 
 /// Allocates and commits a contiguous run of zeroed, writable pages covering `bytes` (minimum 1 page when `bytes` is
 /// `0`). Returns `null` if full or commit fails.
@@ -43,7 +43,7 @@ export fn take(bytes: u32) -> ptr {
   let r = &Region(address(region))
   let want = pages(bytes = bytes)
   lock(r = &r)
-  let used = claim(&[u8], r.used, r.pages)
+  let used = view_from_pointer(&[u8], r.used, r.pages)
   var run: u64 = 0
   var found = null
   for page in 0..length(used) bound 1048576 {
@@ -73,7 +73,7 @@ export fn in_use() -> u64 {
   let r = &Region(address(region))
   var n: u64 = 0
   lock(r = &r)
-  let used = claim(&[u8], r.used, r.pages)
+  let used = view_from_pointer(&[u8], r.used, r.pages)
   for page in 0..length(used) bound 1048576 { n += used[page] }
   unlock(r = &r)
   return min(n, 1048576) * 4096
@@ -86,7 +86,7 @@ export fn give(at: ptr, bytes: u32) {
   Os.decommit_pages(at = at, bytes = want * 4096)
   let first = wrap(u64(at) - u64(r.at)) / 4096
   lock(r = &r)
-  let used = claim(&[u8], r.used, r.pages)
+  let used = view_from_pointer(&[u8], r.used, r.pages)
   for p in first..sat(first + want) bound 1048576 {
     used[p] = 0 else { break }
   }

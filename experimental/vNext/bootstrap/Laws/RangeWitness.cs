@@ -91,7 +91,7 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
 
     BigInteger[][] Claimed(Expr e, BigInteger[][] made) {
         if (Counts(e.Type.Held)) {
-            foreach (var v in made[0]) Within(e.Range, v, () => Name(e));
+            foreach (var v in Row(e.Type.Held, made)) Within(e.Range, v, () => Name(e));
         }
         return made;
     }
@@ -99,7 +99,7 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
     /// <summary>Holds a value to the declared type of the place, parameter or result that takes it.</summary>
     BigInteger[][] Given(Ty type, BigInteger[][] made, Func<string> what) {
         if (type is Ty.Plain { Type: var t } && Counts(t)) {
-            foreach (var v in made[0]) Within(type.Domain, v, what);
+            foreach (var v in Row(t, made)) Within(type.Domain, v, what);
         }
         if (type is Ty.Record { Facts.Count: > 0 } r && Broken(r, made) is { } wrong) Claim(false, () => $"`{wrong.Said}` of `{r}` does not hold in {what()}");
         return made;
@@ -159,7 +159,7 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
         Exact[] v;
         if (e.Exact is not { } plan) {
             var scale = Scale(t);
-            v = [.. Eval(e)[0].Select(x => x / scale)];
+            v = [.. Row(e).Select(x => x / scale)];
         } else {
             if (--Steps < 0) throw new Stopped("steps");
             v = e switch {
@@ -192,7 +192,7 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
     }
 
     bool Asked(Expr condition) {
-        var holds = !Eval(condition)[0][0].IsZero;
+        var holds = !Row(condition)[0].IsZero;
         at.Met[condition] = [holds ? 1 : 0];
         return holds;
     }
@@ -203,9 +203,15 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
     BigInteger[][] Eval(Expr e) {
         if (e.Exact is not null && e is not Literal && e.Type.Held is { } held) return [[.. True(e).Select(x => held.IsFixed ? Rounded(x, held) : x.N)]];
         if (--Steps < 0) throw new Stopped("steps");
-        return Claimed(e, Made(e));
+        return Claimed(e, Stored(e.Type.Held, Made(e)));
     }
-    BigInteger One(Expr e) => Eval(e)[0][0];
+    BigInteger One(Expr e) => Row(e)[0];
+
+    /// <summary>The lanes of a value that is one number or a vector. A number of 256 bits is stored as its words, and is one lane here.</summary>
+    static BigInteger[] Row(PType? type, BigInteger[][] made) => type is { IsWide: true } ? [Literals.Number(type, made.Select(word => (UInt128)word[0]).ToArray())] : made[0];
+    BigInteger[] Row(Expr e) => Row(e.Type.Held, Eval(e));
+    /// <summary>Stores a number of 256 bits, which an operation gives as one, as its words.</summary>
+    static BigInteger[][] Stored(PType? type, BigInteger[][] made) => type is { IsWide: true } && made.Length == 1 ? [.. Literals.Words(type, made[0][0]).Select(word => new BigInteger[] { word })] : made;
 
     T Led<T>(Sequence q, Func<T> then) {
         foreach (var s in q.First) {
@@ -217,7 +223,7 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
     BigInteger[][] Made(Expr e) {
         switch (e) {
             case Literal l:
-                return l.Type == Ty.Ptr ? [[0]] : l.Type.Held is { IsFloat: false } word ? [[.. l.Lanes.Select(b => Stored(word, (BigInteger)b))]] : throw new Uncovered("a floating-point number");
+                return l.Type == Ty.Ptr ? [[0]] : l.Type.Held is { IsWide: true } ? [[l.Numbers.First()]] : l.Type.Held is { IsFloat: false } word ? [[.. l.Lanes.Select(b => Stored(word, (BigInteger)b))]] : throw new Uncovered("a floating-point number");
             case Read r: {
                 if (!at.Now.TryGetValue(r.Place.Root, out var all)) throw new Uncovered($"a {r.Place.Root.Kind} variable");
                 var whole = r.Place.Root.Type;
@@ -225,12 +231,12 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
             }
             case Operate { Type.Held: { IsFixed: true } t, Op: Arith.Div } o: {
                 // A stored divisor is rounded first; one that is a whole number stays as it is.
-                var (a, b) = (True(o.A), o.B.Exact?.WholeLeaf is not null ? True(o.B) : [.. Eval(o.B)[0].Select(x => x / Scale(o.B.Type.Held!))]);
+                var (a, b) = (True(o.A), o.B.Exact?.WholeLeaf is not null ? True(o.B) : [.. Row(o.B).Select(x => x / Scale(o.B.Type.Held!))]);
                 foreach (var x in b) Claim(!x.N.IsZero, () => $"a divisor of {Name(e)} is 0");
                 return [[.. Lanes(a, b, (x, y) => x / y).Select(x => Rounded(x, t))]];
             }
             case Operate { Type.Held: { IsInt: true } or { Kind: Kind.Bool } } o: {
-                var (a, b) = (Eval(o.A)[0], Eval(o.B)[0]);
+                var (a, b) = (Row(o.A), Row(o.B));
                 return [Lanes(a, b, (x, y) => Moded(e, o.Type.Held!, o.Mode, Whole(o, x, y)))];
             }
             case Apply { Op: UnaryOp.Sqrt, Type.Held: { IsFixed: true } t } a:
@@ -239,13 +245,13 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
                     return FormulaJudge.Held(t.Kind, Exact.NearestRoot(x * Scale(t) * Scale(t)));
                 })]];
             case Apply { Op: UnaryOp.Direction, Type.Held: { } t } a: {
-                var v = Eval(a.A)[0];
+                var v = Row(a.A);
                 var square = v.Aggregate(BigInteger.Zero, (sum, x) => sum + x * x);
                 if (square.IsZero) throw new Uncovered("the direction of a zero vector");
                 return [[.. v.Select(x => FormulaJudge.Held(t.Kind, x.Sign * Exact.NearestRoot(new Exact(x * x, square) * Scale(t) * Scale(t))))]];
             }
             case Apply { Type.Held: { IsFloat: false } t } a:
-                return [[.. Eval(a.A)[0].Select(x => Bits(a, a.A.Type.Held!, x)).Select(x => Moded(e, t, a.Op == UnaryOp.Not ? Mode.Wrap : Mode.Proved, x))]];
+                return [[.. Row(a.A).Select(x => Bits(a, a.A.Type.Held!, x)).Select(x => Moded(e, t, a.Op == UnaryOp.Not ? Mode.Wrap : Mode.Proved, x))]];
             case Comparison c when Counts(c.A.Type.Held): {
                 var all = (True(c.A), True(c.B)) is var (a, b) ? Enumerable.Range(0, Math.Max(a.Length, b.Length)).Select(i => a[i % a.Length].Compare(b[i % b.Length])).ToArray() : [];
                 return Truth(c.Op switch {
@@ -265,17 +271,17 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
             case Choose c:
                 return Eval(Asked(c.Condition) ? c.A : c.B);
             case Limit l: {
-                var (x, low, high) = (Eval(l.X)[0], Eval(l.Low)[0], Eval(l.High)[0]);
+                var (x, low, high) = (Row(l.X), Row(l.Low), Row(l.High));
                 return [Lanes(Lanes(x, low, BigInteger.Max), high, BigInteger.Min)];
             }
             case Cast c:
                 return Converted(c);
             case Build { Type: Ty.Maybe, Parts: [Retyped { Type: Ty.Enum } name, var there] }:
                 return [.. Eval(name.A), .. Eval(there)];  // Whether the number names a variant is what the second part says.
-            case Build { Type: Ty.Record or Ty.View or Ty.Maybe or Ty.Enum } b:
+            case Build b when b.Type is Ty.Record or Ty.View or Ty.Maybe or Ty.Enum || b.Type.Held is { IsWide: true }:
                 return [.. b.Parts.SelectMany(Eval)];
             case Build b:
-                return [[.. b.Parts.SelectMany(p => Eval(p)[0])]];
+                return [[.. b.Parts.SelectMany(p => Row(p))]];
             case Pick p when Eval(p.From) is var from:
                 return p.Lane >= 0 ? [[from[Now(p.From.Type, p.Leaf)][p.Lane]]] : Some(from, p.From.Type, p.Leaf, p.Count);
             case TableRead r: {
@@ -421,14 +427,14 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
 
     BigInteger[][] Converted(Cast c) {
         if (c.Type.Held is not { IsFloat: false } to || c.A.Type.Held is not { IsFloat: false } from) throw new Uncovered("a floating-point conversion");
-        if (c.Op == ConvertOp.Raw) return [[.. Eval(c.A)[0].Select(x => to.IsFixed ? Saturated(x, to) : x)]];
+        if (c.Op == ConvertOp.Raw) return [[.. Row(c.A).Select(x => to.IsFixed ? Saturated(x, to) : x)]];
         if (c.Op is ConvertOp.Round or ConvertOp.Floor) {
             return [[.. True(c.A).Select(x => Moded(c, to, c.ResultMode, c.Op == ConvertOp.Round ? Exact.Nearest(x) : Exact.Floor(x)))]];
         }
         if (to.IsFixed) {
             return [[.. True(c.A).Select(x => c.Op == ConvertOp.Wrap ? Wrapped(Exact.Nearest(x * Scale(to)), PType.Of(Kind.I64)) : Rounded(x, to))]];
         }
-        return [[.. Eval(c.A)[0].Select(x => Moded(c, to, c.Op switch { ConvertOp.Wrap => Mode.Wrap, ConvertOp.Narrow => Mode.Sat, _ => Mode.Proved }, x))]];
+        return [[.. Row(c.A).Select(x => Moded(c, to, c.Op switch { ConvertOp.Wrap => Mode.Wrap, ConvertOp.Narrow => Mode.Sat, _ => Mode.Proved }, x))]];
     }
 
     // ---- memory: each buffer is a block of its own, and an address is its number and the byte in it
@@ -503,7 +509,12 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
         handed = [];
         try {
             for (var i = 0; i < args.Length; i++) frame.Now[f.Parameters[i]] = Given(Now(f.Parameters[i].Type), args[i], () => $"`{f.Parameters[i].Name}` of `{f.Name}`");
-            void Hold(Fact fact) => Claim(fact.Names.Aggregate(fact.Plus, (sum, n) => sum + n.Times * (n.Of < 0 ? frame.Result : args[n.Of])[Now(n.Of < 0 ? f.Result : f.Parameters[n.Of].Type, n.Leaf)][Math.Max(0, n.Lane)]) <= 0, () => $"`{fact.Said}` of `{f.Name}` does not hold");
+            // A fact names a number of 256 bits by its first word.
+            BigInteger Named(FactName n) {
+                var (type, made) = n.Of < 0 ? (f.Result, frame.Result) : (f.Parameters[n.Of].Type, args[n.Of]);
+                return Now(type).Pir is { IsWide: true } wide ? Row(wide, made)[0] : made[Now(type, n.Leaf)][Math.Max(0, n.Lane)];
+            }
+            void Hold(Fact fact) => Claim(fact.Holds(Named), () => $"`{fact.Said}` of `{f.Name}` does not hold");
             foreach (var fact in f.Facts.Where(x => !x.OfResult)) Hold(fact);
             Run(f.Body);
             if (f.Result is not Ty.Maybe || !frame.Result[^1][0].IsZero) {

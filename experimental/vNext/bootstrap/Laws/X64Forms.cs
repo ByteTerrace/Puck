@@ -23,7 +23,7 @@ public static unsafe class X64Forms {
     // Precondition category required by the verifier or front end for the instruction.
     enum Fit { Any, Exact, Divisor, Count, Room, Twin, Whole }
 
-    static readonly PType[] Kinds = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.Float16 or Kind.Open)).Select(PType.Of)];
+    static readonly PType[] Kinds = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.Float16 or Kind.Open) && !k.IsWide).Select(PType.Of)];
     static string Word(Enum e) => e.ToString().ToLowerInvariant();
 
     static IEnumerable<Form> All() {
@@ -100,7 +100,7 @@ public static unsafe class X64Forms {
         Kind.Bool => (0, 1),
         Kind.Fixed64 or Kind.Fixed32 => Formats.Fixed.Max(e.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32) is var most ? (-most, most) : default,
         Kind.Snorm16 => (short.MinValue, short.MaxValue),
-        Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Open or Kind.Ptr
+        Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.U256 or Kind.I256 or Kind.Unit64 or Kind.Open or Kind.Ptr
             => (Int.MinOf(e.Kind), Int.MaxOf(e.Kind)),
     };
 

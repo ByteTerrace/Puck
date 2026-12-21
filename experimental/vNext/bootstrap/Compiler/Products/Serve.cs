@@ -267,7 +267,7 @@ sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> lo
     readonly SemaphoreSlim tries = new(0);
 
     /// <summary>
-    /// Tries the examples and <c>every</c> blocks of each published build beside the next save, which waits for none of them. A build that a
+    /// Tries the examples and <c>property</c> blocks of each published build beside the next save, which waits for none of them. A build that a
     /// later one replaces before its turn is passed over. Failures in a text that has changed since are not told: the next build tells those that stay.
     /// </summary>
     void TryBlocks(CancellationToken stop) {

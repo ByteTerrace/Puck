@@ -28,6 +28,37 @@ static unsafe class ScriptLaws {
         /// <summary>The number in each of the structs that have a script of their own.</summary>
         public readonly uint[] Units = new uint[Many];
         public readonly Dictionary<string, Running> Scripts = [];
+
+        /// <summary>The members of the population, each at its place, how often each place was given, and the name that <c>last</c> holds.</summary>
+        public Moth?[] Flock = [];
+        public uint[] Ages = [];
+        public (uint Place, uint Age) Last;
+        /// <summary>Makes the script of a member that comes.</summary>
+        public Func<Moth, Running> Roams = null!;
+
+        public (uint Place, uint Age)? Add(uint v) {
+            var free = Array.IndexOf(Flock, null);
+            if (free < 0) return null;
+            var made = Flock[free] = new Moth((uint)free, ++Ages[free]) { V = v };
+            made.Script = Roams(made);
+            return (made.Place, made.Age);
+        }
+        public Moth? Find((uint Place, uint Age) name) => name.Age > 0 && Flock[name.Place] is { } m && m.Age == name.Age ? m : null;
+        public void Remove((uint Place, uint Age) name) {
+            if (Find(name) is not null) Flock[name.Place] = null;
+        }
+        /// <summary>Goes on with the scripts of the members: those that are due when the first goes on, and still are when their turn comes, in the order of their places.</summary>
+        public void Roam() {
+            foreach (var m in Flock.Where(m => m is { Script.Comes: true }).ToList()) {
+                if (Find((m!.Place, m.Age)) == m) m.Script.Step();
+            }
+        }
+    }
+    sealed class Moth(uint place, uint age) {
+        public uint Place => place;
+        public uint Age => age;
+        public uint V;
+        public Running Script = null!;
     }
 
     /// <summary>One script: the iterator that stands at a <c>wait</c>, and when it goes on.</summary>
@@ -42,6 +73,10 @@ static unsafe class ScriptLaws {
         /// <summary>Draws made since the script last went on.</summary>
         public uint Drawn;
         public bool Runs => at is not null;
+        /// <summary>The member of the population whose script this is, if it is one of these.</summary>
+        public Moth? Of { get; init; }
+        /// <summary>Whether its turn has come, though it may ask in vain.</summary>
+        public bool Comes => Runs && due <= world.Now;
         public uint Left => due > world.Now ? (uint)(due - world.Now) : 0;
         public void Start(uint p) => (at, due, until) = (Body(this, p).GetEnumerator(), 0, null);
         public void Stop() => (at, due, until) = (null, 0, null);
@@ -71,7 +106,9 @@ static unsafe class ScriptLaws {
     sealed class Drawer(Random rng, World world) {
         int names;
         string script = "";
-        bool starts, each;
+        bool starts, each, roams;
+        /// <summary>Whether the program has a population whose members have scripts.</summary>
+        public bool Flocks { get; init; }
         readonly (uint, uint, uint) instance = Philox.Instance(Philox.ExampleWorld.Bytes, "M");
 
         static IEnumerable<Pause> Once(Action act) {
@@ -86,7 +123,7 @@ static unsafe class ScriptLaws {
                 case 0:
                     var n = (uint)rng.Next(12);
                     return new($"{n}u32", _ => n);
-                case 1: return each ? new("u.v", l => world.Units[l.Self.Unit]) : new("a", _ => world.A);
+                case 1: return roams ? new("u.v", l => l.Self.Of!.V) : each ? new("u.v", l => world.Units[l.Self.Unit]) : new("a", _ => world.A);
                 case 2: return new("b", _ => world.B);
                 case 3: return new("gate", _ => world.Gate);
                 case 4: return new("time", _ => world.Time);
@@ -130,7 +167,69 @@ static unsafe class ScriptLaws {
         /// <summary>A name that is written: what is read of it after a <c>wait</c> must be kept, and so it declares its type.</summary>
         readonly HashSet<string> written = [];
 
+        /// <summary>Something done with the members: some come and go, and scripts are started and stopped by a name, by a reference and through a function.</summary>
+        Code Among(List<string> scope) {
+            var (x, y, c, n) = (Number(scope), Number(scope), Condition(scope), (uint)rng.Next(1, 4));
+            switch (rng.Next(roams ? 14 : 11)) {
+                case 8 or 9:
+                    // Another one takes the place that comes free, maybe before the turn of who was there.
+                    return new([$"if {c.Text} {{ let v = {x.Text} flock.remove(last) if let k = flock.add(Moth(v = v)) {{ last = k flock[k].roam(p = {n}) }} wait {n} }}"], Taken);
+                case 0 or 1:
+                    return Line($"if let k = flock.add(Moth(v = {x.Text})) {{ last = k flock[k].roam(p = {y.Text} % 7) }}", l => {
+                        var (v, p) = (x.Of(l), world.Flock.Any(m => m is null) ? y.Of(l) : 0);
+                        if (world.Add(v) is not { } k) return;
+                        world.Last = k;
+                        world.Find(k)!.Script.Start(p % 7);
+                    });
+                case 2: return Line($"flock.add(Moth(v = {x.Text}))", l => world.Add(x.Of(l)));
+                case 3: return Line($"flock[last].roam(p = {y.Text} % 7)", l => world.Find(world.Last)?.Script.Start(y.Of(l) % 7));
+                case 4: return Line("flock[last].roam.stop()", _ => world.Find(world.Last)?.Script.Stop());
+                case 5: return Line($"if let m = &flock[last] {{ rouse(m = &m, p = {y.Text} % 7) }}", l => world.Find(world.Last)?.Script.Start(y.Of(l) % 7));
+                case 6: return Line($"if let m = &flock[last] {{ log = wrap(log + stir(m = &m, p = {y.Text} % 7)) }}", l => {
+                    if (world.Find(world.Last) is not { } m) return;
+                    var (p, log) = (y.Of(l) % 7, world.Log);
+                    m.Script.Start(p);
+                    world.Log = unchecked(log + m.V);
+                });
+                case 7: return Line($"for (k, m) in &flock {{ if m.v % 5 == {n} {{ m.roam(p = {n}) }} }}", _ => {
+                    foreach (var m in world.Flock.Where(m => m is not null && m.V % 5 == n)) m!.Script.Start(n);
+                });
+                case 10:
+                    // Whoever is gone is not used after it, and after a wait each reference is there again.
+                    return new([$"if {c.Text} {{ flock.remove(last) wait {n} }}"], l => Gone(l, world.Last));
+                case 11: return Line($"if {c.Text} {{ flock.remove(id) return }}", l => {
+                    if (!c.Of(l)) return;
+                    world.Remove((l.Self.Of!.Place, l.Self.Of.Age));
+                    l.Exit = Exit.Return;
+                });
+                case 12: return new([$"if {c.Text} {{ flock.remove(id) log = wrap(log + {n}) wait {n} log = 0 }}"], l => Gone(l, (l.Self.Of!.Place, l.Self.Of.Age), true));
+                default: return Line($"if {c.Text} and gate % 7 == 1 {{ flock.clear() return }}", l => {
+                    if (!c.Of(l) || world.Gate % 7 != 1) return;
+                    Array.Clear(world.Flock);
+                    l.Exit = Exit.Return;
+                });
+            }
+            IEnumerable<Pause> Taken(Locals l) {
+                if (!c.Of(l)) yield break;
+                var v = x.Of(l);
+                world.Remove(world.Last);
+                if (world.Add(v) is { } k) {
+                    world.Last = k;
+                    world.Find(k)!.Script.Start(n);
+                }
+                yield return new Pause(n, null);
+            }
+            IEnumerable<Pause> Gone(Locals l, (uint, uint) name, bool itself = false) {
+                if (!c.Of(l)) yield break;
+                world.Remove(name);
+                if (itself) world.Log = unchecked(world.Log + n);
+                yield return new Pause(n, null);
+                if (itself) world.Log = 0;
+            }
+        }
+
         Code Statement(List<string> scope, int depth, bool loops) {
+            if (Flocks && (roams || starts && !each) && rng.Next(roams ? 5 : 8) == 0) return Among(scope);
             switch (rng.Next(depth > 0 ? 24 : 15)) {
                 case 0 or 1: {
                     var x = Number(scope);
@@ -138,7 +237,7 @@ static unsafe class ScriptLaws {
                 }
                 case 2: {
                     var x = Number(scope);
-                    return each && rng.Next(2) == 0 ? Line($"u.v = {x.Text}", l => world.Units[l.Self.Unit] = x.Of(l)) : rng.Next(2) == 0 ? Line($"a = {x.Text}", l => world.A = x.Of(l)) : Line($"b = {x.Text} % 8", l => world.B = x.Of(l) % 8);
+                    return roams && rng.Next(2) == 0 ? Line($"u.v = {x.Text}", l => l.Self.Of!.V = x.Of(l)) : each && !roams && rng.Next(2) == 0 ? Line($"u.v = {x.Text}", l => world.Units[l.Self.Unit] = x.Of(l)) : rng.Next(2) == 0 ? Line($"a = {x.Text}", l => world.A = x.Of(l)) : Line($"b = {x.Text} % 8", l => world.B = x.Of(l) % 8);
                 }
                 case 3 or 4: {
                     var (x, name) = (Number(scope), Fresh("v"));
@@ -156,15 +255,15 @@ static unsafe class ScriptLaws {
                     var (x, name) = (Number(scope), Fresh("q"));
                     return new([$"let {name} = {x.Text}", $"log = wrap(log + {name})"], l => Once(() => world.Log = unchecked(world.Log + x.Of(l))));
                 }
-                case 8: {
+                case 8 when !roams: {
                     var x = Number(scope);
                     return Line($"bump(own = &state, by = {x.Text})", l => world.Log = unchecked(world.Log ^ x.Of(l) * 7));
                 }
                 case 9: {
                     var name = script;
-                    return Line("log = wrap(log + next(sea))", l => world.Log = unchecked(world.Log + Philox.Draw(instance, Philox.Source("sea", name), false, world.Now, (ulong)(uint)(l.Self.Unit << 16) + l.Self.Drawn++)));
+                    return Line("log = wrap(log + next_random(sea))", l => world.Log = unchecked(world.Log + Philox.Draw(instance, Philox.Source("sea", name), false, world.Now, (ulong)(uint)(l.Self.Unit << 16) + l.Self.Drawn++)));
                 }
-                case 13 when each: {
+                case 13 when each && !roams: {
                     var (x, y) = (Number(scope), Number(scope));
                     return Line($"units[{x.Text} % 3] = Unit(v = {y.Text})", l => {
                         var (at, v) = (x.Of(l) % Many, y.Of(l));
@@ -310,13 +409,14 @@ static unsafe class ScriptLaws {
         }
 
         /// <summary>Draws a script of one parameter, and gives the judge its body.</summary>
-        public List<string> Script(string name, bool starts, int depth, bool each = false) {
-            (script, this.starts, this.each) = (name, starts, each);
+        public List<string> Script(string name, bool starts, int depth, bool each = false, bool roams = false) {
+            (script, this.starts, this.each, this.roams) = (name, starts, each, roams);
             var body = Block([], ["p"], depth, false, 7);
-            for (var i = 0; i < (each ? Many : 1); i++) {
+            if (roams) world.Roams = m => new Running(name, world, (int)m.Place) { Body = Begun, Of = m };
+            for (var i = 0; i < (roams ? 0 : each ? Many : 1); i++) {
                 world.Scripts[each ? $"{name}[{i}]" : name] = new Running(name, world, i) { Body = Begun };
             }
-            return Braced($"script {name}({(each ? "u: &Unit, " : "")}p: u32 in 0..=6)", body);
+            return Braced($"script {name}({(roams ? "id: flock.Id, u: &Moth, " : each ? "u: &Unit, " : "")}p: u32 in 0..=6)", body);
             IEnumerable<Pause> Begun(Running self, uint p) {
                 var l = new Locals(self);
                 l.Of["p"] = p;
@@ -355,20 +455,50 @@ static unsafe class ScriptLaws {
           mode = if gate % 3 == 0 then .idle else .deep(gate % 10)
           if gate % 11 == 3 { first(p = gate % 7) }
           if gate % 13 == 5 and first.running { first.stop() }
-          log = wrap(log * 31 + first.left)
+          log = wrap(log * 31 + first.ticks_left)
           if second.running { log = wrap(log + 17) }
           if gate % 5 < 2 { units[gate % 3].turns(p = gate % 7) }
           if gate % 19 == 6 { units[gate % 3].turns.stop() }
           if gate % 23 == 1 { units[1] = Unit(v = 5) }
-          log = wrap(log + units[0].turns.left)
+          log = wrap(log + units[0].turns.ticks_left)
           if units[2].turns.running { log = wrap(log + 3) }
           if gate % 17 == 4 { return }
           a = wrap(a + 1)
         }
         """;
 
+    /// <summary>What a program with a population has besides.</summary>
+    const string Moths = """
+        fn rouse(m: &Moth, p: u32 in 0..=6) { m.roam(p = p) }
+        fn stir(m: &Moth, p: u32 in 0..=6) -> u32 {
+          rouse(m = &m, p = p)
+          return m.v
+        }
+
+        """;
+    const string MothsTick = """
+          if time == 1 { for i in 0..FILL { flock.add(Moth(v = i)) } }
+          if gate % 7 == 2 { if let k = flock.add(Moth(v = gate)) { last = k flock[k].roam(p = gate % 7) } }
+          if gate % 29 == 9 { flock.remove(last) }
+          for (k, m) in &flock { if wrap(m.v + time) % 37 == 5 { m.roam(p = time % 7) } }
+          log = wrap(log + flock.count * 3 + flock[last].roam.ticks_left)
+          if flock[last].roam.running { log = wrap(log + 1) }
+
+        """;
+    static void TickMoths(World w, uint fill) {
+        if (w.Time == 1) for (var i = 0u; i < fill; i++) w.Add(i);
+        if (w.Gate % 7 == 2 && w.Add(w.Gate) is { } k) {
+            w.Last = k;
+            w.Find(k)!.Script.Start(w.Gate % 7);
+        }
+        if (w.Gate % 29 == 9) w.Remove(w.Last);
+        foreach (var m in w.Flock.Where(m => m is not null && unchecked(m.V + w.Time) % 37 == 5)) m!.Script.Start(w.Time % 7);
+        var last = w.Find(w.Last)?.Script;
+        w.Log = unchecked(w.Log + ((uint)w.Flock.Count(m => m is not null) * 3) + (last?.Left ?? 0) + (last?.Runs == true ? 1u : 0));
+    }
+
     /// <summary>What <see cref="Block"/> does, and the scripts after it in the order of their declaration.</summary>
-    static void Tick(World w, IReadOnlyList<string> order) {
+    static void Tick(World w, IReadOnlyList<string> order, uint fill) {
         var (first, second) = (w.Scripts["first"], w.Scripts["second"]);
         w.Now++;
         w.Time++;
@@ -386,8 +516,10 @@ static unsafe class ScriptLaws {
             w.Units[1] = 5;
         }
         w.Log = unchecked(w.Log + units[0].Left + (units[2].Runs ? 3u : 0));
+        if (w.Flock.Length > 0) TickMoths(w, fill);
         if (w.Gate % 17 != 4) w.A = unchecked(w.A + 1);
         foreach (var name in order) {
+            if (name == "roam") w.Roam();
             foreach (var s in w.Scripts.Values.Where(s => s.Name == name)) s.Step();
         }
     }
@@ -395,15 +527,25 @@ static unsafe class ScriptLaws {
     /// <summary>Plays one drawn program, and returns how many <c>wait</c>s it holds.</summary>
     static int Play(int seed, int number) {
         var (rng, world) = (new Random(seed * 100_003 + number), new World());
-        var drawer = new Drawer(rng, world);
+        // Every second program has a population, of a size at which the words of places end.
+        var room = number % 2 == 0 ? 0 : new[] { 2, 7, 63, 64, 65, 130 }[rng.Next(6)];
+        var fill = room == 0 ? 0 : (uint)rng.Next(room + 1);
+        (world.Flock, world.Ages) = (new Moth?[room], new uint[room]);
+        var drawer = new Drawer(rng, world) { Flocks = room > 0 };
         var scripts = new Dictionary<string, List<string>> { ["first"] = drawer.Script("first", true, 3), ["second"] = drawer.Script("second", false, 2), ["turns"] = drawer.Script("turns", true, 2, true) };
+        if (room > 0) scripts["roam"] = drawer.Script("roam", true, 2, true, true);
         var order = scripts.Keys.OrderBy(_ => rng.Next()).ToArray();
         var text = Head + string.Join("\n\n", order.Select(n => string.Join('\n', scripts[n]))) + "\n" + Block + "\n";
+        if (room > 0) {
+            text = text.Replace("fn bump(", Moths + "fn bump(").Replace("  if gate % 17 == 4 { return }\n", MothsTick.Replace("FILL", $"{fill}") + "  if gate % 17 == 4 { return }\n")
+                .Replace("struct Unit {", "struct Moth { v: u32 = 0 }\nstruct Unit {").Replace("  units: [Unit; 3]\n", $"  units: [Unit; 3]\n  flock: [Moth; ..={room}]\n  last: flock.Id\n");
+        }
         var which = $"program {number} of seed {seed}";
-        var made = new Session().Compile([new Source("scripts.puck", text)], false);
+        var made = new Session().Compile(room > 0 ? With("scripts.puck", text) : [new Source("scripts.puck", text)], false);
         Assert.True(made.Succeeded, $"{which} is refused:\n{string.Join('\n', made.Diagnostics.Take(3))}\n{text}");
         var product = made.Modules["M"];
-        var pir = Inliner.Run(product.Pir!, ["tick"]);
+        var linked = Bodies.Linked(product.Pir!, ["tick"], n => made.Modules.GetValueOrDefault(n)?.Pir);
+        var pir = Inliner.Run(linked, ["tick"]);
         using var native = Native.Load(pir, ["tick"]);
         const int Env = 48;
         var size = (product.State.Size + 15) / 16 * 16;
@@ -413,9 +555,9 @@ static unsafe class ScriptLaws {
         foreach (var (d, i) in new[] { d0, d1, d2 }.Select((d, i) => (d, i))) BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(size + 16 + 4 * i), d);
         var machine = (byte[])memory.Clone();
         for (var t = 1; t <= Ticks; t++) {
-            Tick(world, order);
+            Tick(world, order, fill);
             foreach (var m in new[] { memory, machine }) BinaryPrimitives.WriteUInt64LittleEndian(m.AsSpan(size), (ulong)t);
-            new Interpreter(product.Pir!, memory).Call("tick", [[0], [size]]);
+            new Interpreter(linked, memory).Call("tick", [[0], [size]]);
             fixed (byte* at = machine) native.Call("tick", (nint)at, (nint)(at + size));
             uint Field(string name) => BinaryPrimitives.ReadUInt32LittleEndian(memory.AsSpan((int)product.State.Locate(name).Offset));
             foreach (var (name, value) in new[] { ("log", world.Log), ("a", world.A), ("b", world.B), ("gate", world.Gate) }) {
@@ -432,9 +574,38 @@ static unsafe class ScriptLaws {
                 var at = s.Name == "turns" ? Lies(s) + places[1] + 8 : product.State.Locate($"{s.Name}/{ScriptSymbol.At}").Offset;
                 Assert.True(memory[at] != 0 == s.Runs, $"{which}, tick {t}: `{s.Name}` {(s.Runs ? "still runs in the iterator" : "has ended in the iterator")}\n{text}");
             }
+            if (room > 0) Flocked(product.State, memory, world, $"{which}, tick {t}", text);
             Assert.Bytes(memory, machine, $"{which}, tick {t}: the code's state against the interpreter's\n{text}");
         }
         return text.Split("wait ").Length - 1;
+    }
+
+    /// <summary>
+    /// Compares the members and their scripts with the judge's, and holds what lets the tick look past those that wait: no script is due before the word of its row says
+    /// (<see cref="Scripts.Rows"/>). A place that is free is empty, as a save has it.
+    /// </summary>
+    static void Flocked(LayoutDescriptor state, byte[] memory, World world, string which, string text) {
+        Restore.Check(state, memory.AsSpan(0, state.Size));
+        var (at, type) = state.Locate("flock");
+        var pool = (PoolType)type;
+        var (_, ages, slots, stride, _) = Measure.Pool(pool, LayoutRule.State);
+        var script = Measure.Struct((StructType)pool.Element, LayoutRule.State).Offsets[1];
+        var rows = state.Locate(Scripts.Rows).Offset;
+        ulong Word(int offset) => BinaryPrimitives.ReadUInt64LittleEndian(memory.AsSpan(offset));
+        for (var i = 0; i < pool.Capacity; i++) {
+            var (there, slot) = ((Word(at + (8 * (i / 64))) >> (i % 64) & 1) != 0, at + slots + (i * stride));
+            var said = $"{which}: `flock[{i}]`";
+            Assert.True(there == world.Flock[i] is not null, $"{said} {(there ? "lives, and not in the judge" : "is gone, and lives in the judge")}\n{text}");
+            if (world.Flock[i] is not { } m) {
+                Assert.True(memory.AsSpan(slot, stride).IndexOfAnyExcept((byte)0) < 0, $"{said} is free and not empty\n{text}");
+                continue;
+            }
+            var (v, due, tag) = (BinaryPrimitives.ReadUInt32LittleEndian(memory.AsSpan(slot)), Word(slot + script), memory[slot + script + 8]);
+            Assert.True(BinaryPrimitives.ReadUInt32LittleEndian(memory.AsSpan(at + ages + (4 * i))) == m.Age, $"{said} is another member than the judge's\n{text}");
+            Assert.True(v == m.V, $"{said}.v is {v}, and the judge says {m.V}\n{text}");
+            Assert.True(tag != 0 == m.Script.Runs, $"{said}.roam {(m.Script.Runs ? "still runs in the judge" : "has ended in the judge")}\n{text}");
+            Assert.True(tag == 0 || Word(rows + (8 * (i / 64))) <= due, $"{said}.roam is due at tick {due}, and its row says {Word(rows + (8 * (i / 64)))}\n{text}");
+        }
     }
 
     // ---- edits
@@ -469,6 +640,26 @@ static unsafe class ScriptLaws {
 
         """;
 
+    /// <summary>The same for the script of the second of two members of a population.</summary>
+    const string EditedMember = """
+        module M
+        struct Unit { n: u32 = 0 }
+        state { units: [Unit; ..=ROOM] }
+        script go(id: units.Id, u: &Unit, p: u32 in 0..=6) {
+          u.n = p
+          BODY
+          u.n = 9
+        }
+        begin { units.add(Unit()) units.add(Unit()) }
+        tick { for (id, u) in &units { if id.slot == 1 and u.n == 0 { u.go(p = 3) } } }
+        LAST
+        world w { rate 30 M() budget { cpu 1 MiB, gpu 1 MiB } }
+
+        """;
+
+    /// <summary>A program beside what a population takes from std.</summary>
+    static Source[] With(string path, string text) => [new Source(path, text), PopulationLaws.Standard("populations"), PopulationLaws.Standard("views")];
+
     /// <summary>
     /// Plays a script to a <c>wait</c>, changes its source and migrates its state: it goes on at the same <c>wait</c> when that is still there, whatever its time
     /// is now, and else it stops. A plan that is not an author's run is refused then, with an edit that stops the script itself.
@@ -488,21 +679,28 @@ static unsafe class ScriptLaws {
             ("let m: u32 = n\n  for i in 0..=m { wait 60 }", "let m: u32 = n\n  for i in 0..m { wait 60 }", null),
             ("let k: u32 = n\n  wait 60\n  n = k", "let k: u64 = n\n  wait 60\n  n = min(k, 9)", null),
         ];
-        foreach (var ((before0, after0, at), each) in edits.SelectMany(e => new[] { (e, false), (e, true) })) {
+        // Where the script lies: in the state, in a struct of an array, or in a member of a population with room for so many before and after.
+        (string Where, int Before, int After)[] homes = [("the state", 0, 0), ("a struct", 0, 0), ("a member", 2, 2), ("a member with more room", 2, 70), ("a member with less room", 70, 3)];
+        Parallel.ForEach(edits.SelectMany(e => homes.Select(h => (Edit: e, Home: h))), new() { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, one => {
+            var ((before0, after0, key), home) = one;
+            var (each, member) = (home.Where != "the state", home.Before > 0);
+            var at = each ? key?.Replace("until_n", "until_u_n") : key;
             string Mine(string body) => each ? System.Text.RegularExpressions.Regex.Replace(body, @"\bn\b", "u.n") : body;
-            var (from, to, program0) = (Mine(before0), Mine(after0), each ? EditedEach : Edited);
-            var which = $"from `{from.Replace("\n", ";")}` to `{to.Replace("\n", ";")}`{(each ? " in a struct" : "")}";
+            var (from, to, program0) = (Mine(before0), Mine(after0), member ? EditedMember.Replace("ROOM", $"{home.After}") : each ? EditedEach : Edited);
+            var which = $"from `{from.Replace("\n", ";")}` to `{to.Replace("\n", ";")}` in {home.Where}";
             Compiled Made(Session of, string body, string last = "") {
-                var made = of.Compile([new Source("edited.puck", program0.Replace("BODY", body).Replace("LAST", last))], true);
+                var made = of.Compile(With("edited.puck", program0.Replace("BODY", body).Replace("LAST", last)), true);
                 Assert.True(made.Succeeded, $"{which}: {string.Join('\n', made.Diagnostics)}");
                 return made;
             }
             var author = new Session { Cuts = true };
+            if (member) program0 = EditedMember.Replace("ROOM", $"{home.Before}");
             var first = Made(author, from);
+            if (member) program0 = EditedMember.Replace("ROOM", $"{home.After}");
             var old = first.Worlds.Single();
             author.Accept(old);
             const ulong Played = 20;
-            var arena = CallRecords.Play(first.Modules, old, Philox.ExampleWorld, Played, (_, m, roots, memory) => new Interpreter(Bodies.Linked(m.Pir!, roots, _ => null), memory) { MemoryBase = CallRecords.Begins });
+            var arena = CallRecords.Play(first.Modules, old, Philox.ExampleWorld, Played, (_, m, roots, memory) => new Interpreter(Bodies.Linked(m.Pir!, roots, n => first.Modules.GetValueOrDefault(n)?.Pir), memory) { MemoryBase = CallRecords.Begins });
             var made = Made(author, to);
             var now = made.Worlds.Single();
             (ulong Due, byte At, uint K) Stood(WorldProduct w, byte[] of) {
@@ -510,9 +708,11 @@ static unsafe class ScriptLaws {
                 if (w == old) state = first.Modules["M"].State;
                 var field = (int)block.Offset + state.Locate(each ? "units" : "go").Offset;
                 if (each) {
-                    var unit = (StructType)((ArrayType)state.Root.Fields[0].Type).Element;
+                    var unit = Unit(state.Root.Fields[0].Type);
                     var (size, align, places) = Measure.Struct(unit, LayoutRule.State);
                     field += Measure.Round(size, align) + places[1];
+                    // A bit and a count for each place, and the number of the population, stand before the members.
+                    if (state.Root.Fields[0].Type is PoolType { Capacity: var room }) field += Measure.Round((8 * ((room + 63) / 64)) + (4 * room) + 4, align);
                 }
                 return (BinaryPrimitives.ReadUInt64LittleEndian(of.AsSpan(field)), of[field + 8], BinaryPrimitives.ReadUInt32LittleEndian(of.AsSpan(field + 12)));
             }
@@ -520,12 +720,12 @@ static unsafe class ScriptLaws {
             Assert.True(before.At == 2, $"{which}: the script stands at its first wait");
             if (now.Plan.ArenaDigest == old.Plan.ArenaDigest) {
                 Assert.True(at is not null, $"{which}: the layout stands, and the script should stop");
-                continue;
+                return;
             }
             var program = now.Plan.MigrationFrom(old.Plan.ArenaDigest)!;
             var after = Stood(now, Arena.Migrate(program, arena, now.Plan, d => old.Layouts.TryGetValue(d, out var l) ? l : now.Layouts[d], Played));
             var root = made.Modules["M"].State.Root;
-            var places = (EnumType)((StructType)(each ? (StructType)((ArrayType)root.Fields[0].Type).Element : root).Fields.Single(f => f.Key == "go").Type).Fields[1].Type;
+            var places = (EnumType)((StructType)(each ? Unit(root.Fields[0].Type) : root).Fields.Single(f => f.Key == "go").Type).Fields[1].Type;
             Assert.Equal(at ?? Scripts.Idle, places.Values[after.At].Key, $"{which}: where the script stands");
             Assert.Equal(at is null ? 0 : before.Due, after.Due, $"{which}: when it goes on");
             if (at == "ticks_1_of_1") Assert.Equal(before.K, after.K, $"{which}: the local that it keeps");
@@ -533,15 +733,16 @@ static unsafe class ScriptLaws {
             // A plan for players.
             var strict = new Session();
             strict.Accept(old);
-            var released = strict.Compile([new Source("edited.puck", program0.Replace("BODY", to).Replace("LAST", ""))], true);
+            var released = strict.Compile(With("edited.puck", program0.Replace("BODY", to).Replace("LAST", "")), true);
             Assert.Equal(at is not null, released.Succeeded, $"{which}: whether a release takes the edit\n{string.Join('\n', released.Diagnostics)}");
             if (at is null) {
                 Assert.True(released.Diagnostics is [{ Code: "LAY07" } only] && only.Problem.Contains("go`"), $"{which}: {string.Join('\n', released.Diagnostics)}");
-                var mended = strict.Compile([new Source("edited.puck", Diagnostics.Apply(released.Diagnostics[0].Source, released.Diagnostics))], true);
+                var mended = strict.Compile(With("edited.puck", Diagnostics.Apply(released.Diagnostics[0].Source, released.Diagnostics)), true);
                 Assert.True(mended.Succeeded, $"{which}: the edit that the message offers\n{Diagnostics.Apply(released.Diagnostics[0].Source, released.Diagnostics)}\n{string.Join('\n', mended.Diagnostics)}");
             }
-        }
-        Console.WriteLine($"front/scripts-edited: {2 * edits.Length} edits of a script that waits");
+        });
+        Console.WriteLine($"front/scripts-edited: {homes.Length * edits.Length} edits of a script that waits");
+        static StructType Unit(LType units) => (StructType)(units is PoolType pool ? pool.Element : ((ArrayType)units).Element);
     }
 
     /// <summary>
@@ -573,10 +774,431 @@ static unsafe class ScriptLaws {
           own.twin[0].ride.running
           own.twin[0].n = 1
           for i in 0..3 { tick(own = &own) }
-          own.twin[0].n == 7 and own.twin[0].ride.left > 0
+          own.twin[0].n == 7 and own.twin[0].ride.ticks_left > 0
         }
 
         """;
+
+    /// <summary>
+    /// What a member of a population can do with its script and with those of others, tick by tick: its copy takes its place, it starts and stops itself by its
+    /// name, it removes all others or itself. Then ways to a script that go round the member's name, each after a time in which every row said that nobody is due.
+    /// Then structs within members and in several fields, and a state that is started over by a member's script.
+    /// </summary>
+    static readonly string[] Told = [
+        """
+        module Corners
+        struct Unit { hp: u32 = 0 steps: u32 = 0 }
+        state { units: [Unit; ..=70] who: units.Id log: u32 = 0 mode: u32 = 0 }
+        fn wake(u: &Unit) { u.live() }
+        script live(id: units.Id, u: &Unit) {
+          u.steps = wrap(u.steps + 1)
+          wait 1
+          u.steps = wrap(u.steps + 10)
+          if mode == 1 {
+            // Its own copy takes the place that it leaves: the copy goes on where it stood, not where this run stops.
+            let copy: Unit = Unit(hp = u.hp, steps = u.steps)
+            let whole = units[id] else { return }
+            units.remove(id)
+            if copy.steps == 11 { who = units.add(whole) else { return } }
+          }
+          if mode == 2 { units[id].live() }
+          if mode == 3 { units.clear() }
+          if mode == 4 { for (other, v) in units { if other != id { units.remove(other) } } }
+          if mode == 5 { units[id].live.stop() }
+          log = wrap(log + 1)
+          wait 3
+          log = wrap(log + 100)
+        }
+        fn two(own: &State) {
+          own.units.add(Unit(hp = 1))
+          if let id = own.units.add(Unit(hp = 2)) { own.who = id }
+          for (id, u) in &own.units { u.live() }
+        }
+        example {
+          // Undisturbed.
+          let own = stack(State)
+          two(own = &own)
+          tick(own = &own)
+          own.units[own.who].live.running and own.units[own.who].live.ticks_left == 1
+          tick(own = &own)
+          own.log == 2 and own.units[own.who].live.ticks_left == 3
+          for i in 0..3 { tick(own = &own) }
+          own.log == 202 and not own.units[own.who].live.running
+        }
+        example {
+          // The copy stands at the first wait: in the next tick it adds 10 again, is 21 and stays gone.
+          let own = stack(State)
+          two(own = &own)
+          tick(own = &own)
+          own.mode = 1
+          tick(own = &own)
+          own.log == 2 and own.units.count == 2
+          let a = own.units[own.who] else { return false }
+          a.steps == 11
+          tick(own = &own)
+          own.units.count == 0 and own.log == 4
+          for i in 0..5 { tick(own = &own) }
+          own.log == 4
+        }
+        example {
+          // Started over by its own name: what follows up to its next wait is the last of this run.
+          let own = stack(State)
+          two(own = &own)
+          own.mode = 2
+          tick(own = &own)
+          tick(own = &own)
+          own.log == 2
+          let a = own.units[own.who] else { return false }
+          a.steps == 11
+          tick(own = &own)
+          let b = own.units[own.who] else { return false }
+          b.steps == 12
+          for i in 0..9 { tick(own = &own) }
+          own.log == 12
+        }
+        example {
+          // The first clears all: the second never has its turn, though it was due.
+          let own = stack(State)
+          two(own = &own)
+          own.mode = 3
+          tick(own = &own)
+          tick(own = &own)
+          own.log == 1 and own.units.count == 0
+          for i in 0..5 { tick(own = &own) }
+          own.log == 1
+        }
+        example {
+          let own = stack(State)
+          two(own = &own)
+          own.mode = 4
+          tick(own = &own)
+          tick(own = &own)
+          own.log == 1 and own.units.count == 1 and not own.units[own.who].live.running and own.units[own.who].live.ticks_left == 0
+        }
+        example {
+          let own = stack(State)
+          two(own = &own)
+          own.mode = 5
+          for i in 0..9 { tick(own = &own) }
+          own.log == 2 and own.units.count == 2 and not own.units[own.who].live.running
+          // Nobody can be started and stopped.
+          own.units.clear()
+          own.units[own.who].live()
+          own.units[own.who].live.stop()
+          tick(own = &own)
+          own.log == 2 and own.units.count == 0
+        }
+        """,
+        """
+        module Ways
+        struct Dog { barks: u32 = 0 }
+        struct Herd { size: u32 = 0 dog: Dog }
+        state { herds: [Herd; ..=130] pack: [Dog; ..=130] a: herds.Id b: pack.Id log: u32 = 0 }
+        script bark(d: &Dog, n: u32 in 0..=9) { wait 3 d.barks = wrap(d.barks + n) }
+        script graze(id: herds.Id, h: &Herd) { while true { wait 2 h.size = wrap(h.size + 1) h.dog.bark(n = 1) } }
+        fn deep(d: &Dog) { d.bark(n = 2) }
+        fn deeper(h: &Herd) -> u32 { deep(d = &h.dog) return h.size }
+        fn all(of: &pack, n: u32 in 0..=9) { for (id, d) in &of { if d.barks == 0 { d.bark(n = n) } } }
+        fn run(do: fn()) { do() }
+        fn whole(d: &Dog, from: &Dog) { d = from }
+        fn fill(own: &State) {
+          for i in 0..130 { own.pack.add(Dog()) own.herds.add(Herd(size = i)) }
+          for (id, d) in own.pack { if id.slot == 129 { own.b = id } }
+          for (id, d) in own.herds { if id.slot == 129 { own.a = id } }
+        }
+        fn one(own: &State) { if let h = &own.herds[own.a] { own.log = deeper(h = &h) } }
+        fn two(own: &State) { if let d = &own.pack[own.b] { run(do = () { d.bark(n = 4) }) } }
+        fn three(own: &State) {
+          let a = place(own = &own, n = 128)
+          let b = place(own = &own, n = 1)
+          if let to = &own.pack[a] { if let from = &own.pack[b] { whole(d = &to, from = &from) } }
+        }
+        // Runs for some ticks with nothing due, so that every row says that nobody is.
+        fn quiet(own: &State) { fill(own = &own) }
+        example {
+          let own = stack(State)
+          quiet(own = &own)
+          for i in 0..3 { tick(own = &own) }
+          // By a reference within a member.
+          one(own = &own)
+          for i in 0..5 { tick(own = &own) }
+          let h = own.herds[own.a] else { return false }
+          h.dog.barks == 2
+          // By a function that is given the population, and in a block.
+          all(of = &own.pack, n = 3)
+          for i in 0..5 { tick(own = &own) }
+          for d in own.pack { d.barks == 3 }
+          two(own = &own)
+          for i in 0..5 { tick(own = &own) }
+          let d = own.pack[own.b] else { return false }
+          d.barks == 7
+        }
+        fn place(own: &State, n: u32) -> pack.Id {
+          for (id, d) in own.pack { if id.slot == n { return id } }
+          return none
+        }
+        example {
+          // A whole value whose script waits, written by an assignment, by a function, and with all the others.
+          let own = stack(State)
+          let other = stack(State)
+          quiet(own = &own)
+          quiet(own = &other)
+          for i in 0..3 { tick(own = &own) }
+          own.pack[place(own = &own, n = 1)].bark(n = 5)
+          tick(own = &own)
+          let wise = own.pack[place(own = &own, n = 1)] else { return false }
+          own.pack[place(own = &own, n = 70)] = wise else { return false }
+          three(own = &own)
+          own.pack[place(own = &own, n = 128)].bark.running
+          own.pack.remove(place(own = &own, n = 100))
+          own.pack.add(wise)
+          other.pack = own.pack
+          for i in 0..4 { tick(own = &own) }
+          for i in 0..5 { tick(own = &other) }
+          for n in 0..130 {
+            let d = own.pack[place(own = &own, n = n)] else { return false }
+            d.barks == (if n == 1 or n == 70 or n == 100 or n == 128 then 5 else 0)
+            let e = other.pack[place(own = &other, n = n)] else { return false }
+            e.barks == d.barks
+          }
+        }
+        """,
+        """
+        module Homes
+        random sea
+        struct Dog { barks: u32 = 0 word: u32 = 0 }
+        struct Herd { size: u32 = 0 first: Dog second: Dog }
+        state { yard: [Dog; 2] herds: [Herd; ..=65] strays: [Dog; ..=3] boss: strays.Id log: u32 = 0 n: u32 = 0 }
+        script bark(d: &Dog, times: u32 in 0..=9) {
+          var left: u32 in 0..=9 = times
+          while left > 0 { d.barks = wrap(d.barks + 1) d.word = next_random(sea) left -= 1 wait 1 }
+        }
+        script late(d: &Dog) { d.barks = wrap(d.barks + 1000) }
+        script calls(d: &Dog) {
+          wait 1
+          if let id = strays.add(Dog(barks = 7)) { strays[id].late() strays[id].bark(times = 1) boss = id }
+          wait until not strays[boss].bark.running
+          log = wrap(log + 1)
+        }
+        fn begins(d: &Dog, times: u32 in 0..=9) { d.bark(times = times) }
+        tick {
+          if n == 0 {
+            yard[1].bark(times = 2)
+            let h = herds.add(Herd(size = 3)) else { return }
+            let k = herds.add(Herd(size = 4)) else { return }
+            herds[k].second.bark(times = 3)
+            if let one = &herds[h] { one.first.bark(times = 4) begins(d = &one.second, times = 1) }
+            yard[0].calls()
+          }
+          n = wrap(n + 1)
+        }
+        fn sum(own: &State) -> u32 {
+          var all: u32 = 0
+          for h in own.herds { all = wrap(all * 10 + h.first.barks * 2 + h.second.barks) }
+          return all
+        }
+        fn differ(own: &State) -> bool {
+          let word = own.yard[1].word
+          for h in own.herds { if h.second.barks > 0 and (h.second.word == word or h.second.word == h.first.word or h.second.word == 0) { return false } }
+          return word != 0
+        }
+        example {
+          let own = stack(State)
+          tick(own = &own)
+          own.yard[1].barks == 1 and own.herds.count == 2
+          // The first herd has 1 and 1, the second 0 and 1.
+          sum(own = &own) == 31
+          differ(own = &own)
+          own.log == 0
+          tick(own = &own)
+          // `calls` ran after `late` and `bark`, so both begin in the next tick.
+          own.strays.count == 1 and own.strays[own.boss].late.running
+          tick(own = &own)
+          let s = own.strays[own.boss] else { return false }
+          s.barks == 1008
+          own.log == 0
+          tick(own = &own)
+          own.log == 1
+          for i in 0..9 { tick(own = &own) }
+          // 4 and 1 in the first herd, 0 and 3 in the second.
+          sum(own = &own) == 93 and own.log == 1 and own.yard[1].barks == 2
+        }
+        """,
+        """
+        module Over
+        struct Unit { hp: u32 = 0 }
+        state { units: [Unit; ..=70] round: u32 = 0 n: u32 = 0 seen: u32 = 0 }
+        script live(id: units.Id, u: &Unit) {
+          u.hp = wrap(u.hp + 1)
+          wait 2
+          if round == 0 {
+            state = State(round = 1)
+            if let k = units.add(Unit(hp = 10)) { units[k].live() }
+            seen = wrap(seen + 1)
+            wait 1
+            seen = 100
+          } else {
+            u.hp = wrap(u.hp + 5)
+          }
+        }
+        tick { if round == 0 and n == 0 { for i in 0..70 { if let k = units.add(Unit()) { units[k].live() } } } n = wrap(n + 1) }
+        example {
+          let own = stack(State)
+          tick(own = &own)
+          tick(own = &own)
+          own.units.count == 70
+          tick(own = &own)
+          // The first starts all over: the others have no turn, and the new member begins in the next tick.
+          own.units.count == 1 and own.round == 1 and own.seen == 1 and own.n == 0
+          for u in own.units { u.hp == 10 }
+          tick(own = &own)
+          for u in own.units { u.hp == 11 }
+          tick(own = &own)
+          tick(own = &own)
+          for u in own.units { u.hp == 16 }
+          for i in 0..5 { tick(own = &own) }
+          own.seen == 1 and own.units.count == 1
+        }
+        """,
+    ];
+
+    /// <summary>Members that hold arrays, written in their places in every way while the script of the one that is copied waits.</summary>
+    const string InPlace = """
+        module Squads
+        struct Dog { barks: u32 = 0 }
+        struct Squad { name: [u8; 5] = 0 hp: u32 = 0 dog: Dog log: [u32; 40] }
+        state { squads: [Squad; ..=130] a: squads.Id b: squads.Id c: squads.Id n: u32 = 0 }
+        script march(id: squads.Id, s: &Squad, by: u32 in 0..=9) {
+          for i in 0..by { s.log[i] = i + 1 wait 1 }
+          s.hp = wrap(s.hp + 100)
+        }
+        script bark(d: &Dog) { wait 2 d.barks = wrap(d.barks + 1) }
+        fn fill(own: &State) {
+          for i in 0..130 {
+            if let id = own.squads.add(Squad(hp = i)) {
+              if i == 1 { own.a = id }
+              if i == 70 { own.b = id }
+              if i == 129 { own.c = id }
+            }
+          }
+        }
+        fn hp(own: &State, id: squads.Id) -> u32 { if let s = own.squads[id] { return s.hp } return 0 }
+        fn barks(own: &State, id: squads.Id) -> u32 { if let s = own.squads[id] { return s.dog.barks } return 0 }
+        fn copy(own: &State) { own.squads[own.b] = own.squads[own.a] else { return } }
+        fn by_reference(own: &State) { if let s = &own.squads[own.b] { if let from = &own.squads[own.a] { s = from } } }
+        fn whole(s: &Squad, from: &Squad) { s = from }
+        fn by_function(own: &State) { if let s = &own.squads[own.b] { if let from = &own.squads[own.a] { whole(s = &s, from = &from) } } }
+        fn added(own: &State) { own.squads.remove(own.c) own.c = own.squads.add(own.squads[own.a]) else { return } }
+        fn given(own: &State) {
+          let s = own.squads[own.a] else { return }
+          own.squads[own.b] = Squad(hp = 7, dog = s.dog) else { return }
+        }
+        fn quiet(own: &State) { fill(own = &own) }
+        example {
+          let own = stack(State)
+          quiet(own = &own)
+          for i in 0..3 { tick(own = &own) }
+          own.squads[own.a].march(by = 2)
+          tick(own = &own)
+          // Each way takes the waiting script along, into rows that said that nobody is due.
+          copy(own = &own)
+          own.squads[own.b].march.running
+          added(own = &own)
+          own.squads[own.c].march.running
+          for i in 0..4 { tick(own = &own) }
+          hp(own = &own, id = own.a) == 101 and hp(own = &own, id = own.b) == 101 and hp(own = &own, id = own.c) == 101
+          own.squads[own.a].march(by = 3)
+          tick(own = &own)
+          by_reference(own = &own)
+          for i in 0..5 { tick(own = &own) }
+          hp(own = &own, id = own.a) == 201 and hp(own = &own, id = own.b) == 201
+          own.squads[own.a].march(by = 3)
+          tick(own = &own)
+          by_function(own = &own)
+          for i in 0..5 { tick(own = &own) }
+          hp(own = &own, id = own.b) == 301
+          own.squads[own.a].dog.bark()
+          tick(own = &own)
+          given(own = &own)
+          own.squads[own.b].dog.bark.running and not own.squads[own.b].march.running
+          for i in 0..5 { tick(own = &own) }
+          barks(own = &own, id = own.a) == 1 and barks(own = &own, id = own.b) == 1 and hp(own = &own, id = own.b) == 7
+        }
+        """;
+
+    /// <summary>
+    /// All go on in the second tick. The first takes the second away and gives its place to another one, whose script begins in the third: which place comes free
+    /// says nothing of when. The third is started over before its turn, and so begins at its turn.
+    /// </summary>
+    const string Instead = """
+        module Instead
+        struct Unit { hp: u32 = 0 }
+        state { units: [Unit; ..=3] ids: [units.Id; 3] fresh: units.Id }
+        script live(u: &Unit, boss: bool) {
+          u.hp = wrap(u.hp + 1)
+          wait 1
+          u.hp = wrap(u.hp + 10)
+          if boss {
+            units.remove(ids[1])
+            if let k = units.add(Unit(hp = 100)) { fresh = k units[k].live(boss = false) }
+            units[ids[2]].live(boss = false)
+          }
+          wait 9
+        }
+        fn fill(own: &State) {
+          for i in 0..3 { if let k = own.units.add(Unit()) { own.ids[i] = k own.units[k].live(boss = i == 0) } }
+        }
+        fn hp(own: &State, id: units.Id) -> u32 {
+          let u = own.units[id] else { return 0 }
+          return u.hp
+        }
+        example {
+          let own = stack(State)
+          fill(own = &own)
+          tick(own = &own)
+          hp(own = &own, id = own.ids[2]) == 1
+          tick(own = &own)
+          own.fresh.slot == 1 and own.units[own.fresh].live.running
+          hp(own = &own, id = own.ids[0]) == 11 and hp(own = &own, id = own.ids[2]) == 2
+          hp(own = &own, id = own.fresh) == 100
+          tick(own = &own)
+          hp(own = &own, id = own.fresh) == 101 and hp(own = &own, id = own.ids[2]) == 12
+          tick(own = &own)
+          hp(own = &own, id = own.fresh) == 111 and own.units[own.fresh].live.ticks_left == 9
+        }
+
+        """;
+
+    /// <summary>A block `property` that draws a population, and starts scripts there.</summary>
+    const string Drawn = """
+        module Drawn
+        struct Unit { hp: u32 in 0..=9 = 0 }
+        state { pad: [u32; 40] units: [Unit; ..=70] more: [u32; 90] n: u32 = 0 }
+        script live(u: &Unit, by: u32 in 0..=9) { u.hp = by wait 1 u.hp = 0 }
+        fn wake(of: &units, by: u32 in 0..=9) { for (id, u) in &of { u.live(by = by) } }
+        property(of: &units, by: u32 in 0..=9) {
+          wake(of = &of, by = by)
+          for u in of { u.live.running }
+        }
+
+        """;
+
+    static void Members() {
+        Parallel.ForEach(Told.Append(Instead).Append(InPlace), new() { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, text => {
+            var made = new Session().Check(With("told.puck", text));
+            Assert.True(made.All.Count == 0, string.Join('\n', made.All.Take(3)));
+            var wrong = new Trials().Try(made).FirstOrDefault();
+            Assert.True(wrong is null, $"as machine code: {wrong}");
+        });
+        // What a start writes lies behind the population in the state, and so within the buffer that is drawn.
+        var drawn = new Session().Check(With("drawn.puck", Drawn));
+        Assert.True(drawn.All.Count == 0, string.Join('\n', drawn.All.Take(3)));
+        var state = drawn.Modules["Drawn"].Symbol!.State!;
+        var (rows, type) = state.Locate(Scripts.Rows);
+        var reach = rows + Measure.Of(type, LayoutRule.State).Size - state.Locate("units").Offset;
+        var code = Printer.Print(Lowering.Lower(drawn.Modules["Drawn"].Examples!));
+        Assert.True(code.Contains($"= stack {reach}\n"), $"a population that `property` draws has {reach} bytes up to the last of its rows");
+    }
 
     static void Copies() {
         var made = new Session().Compile([new Source("rides.puck", Copied)], false);
@@ -590,6 +1212,7 @@ static unsafe class ScriptLaws {
 
     public static void Hold(int seed, int programs) {
         Copies();
+        Members();
         var waits = 0;
         Parallel.For(0, programs, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, i => Interlocked.Add(ref waits, Play(seed, i)));
         Assert.True(waits > 2 * programs, $"seed {seed}: only {waits} waits in {programs} programs");
@@ -598,9 +1221,10 @@ static unsafe class ScriptLaws {
 
     /// <summary>Checks that the law sees a wait that is one tick short, a local that is not kept for the next turn of a loop, and draws that repeat those of the tick.</summary>
     public static void Planted() {
-        foreach (var plant in new[] { Plants.WaitShort, Plants.TurnUnkept }) {
+        foreach (var plant in new[] { Plants.WaitShort, Plants.TurnUnkept, Plants.RowUnstirred, Plants.PlaceUnmarked }) {
             var found = false;
-            for (var i = 0; i < 60 && !found; i++) {
+            // The programs with odd numbers have a population, and take what it needs of std.
+            for (var i = plant is Plants.RowUnstirred or Plants.PlaceUnmarked ? 1 : 0; i < 60 && !found; i += 2) {
                 Plants.Now = plant;
                 try {
                     Play(7, i);

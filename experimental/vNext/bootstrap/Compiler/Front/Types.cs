@@ -8,7 +8,7 @@ namespace Puck.Compiler;
 public abstract record Ty {
     public static readonly Ty Bool = new Plain(PType.Bool), Fixed64 = new Plain(PType.Fixed64), Unit64 = new Plain(PType.Of(Kind.Unit64)), Fixed32 = new Plain(PType.Of(Kind.Fixed32)),
         Float32 = new Plain(PType.Float32), Ptr = new Plain(PType.Ptr), U32 = new Plain(PType.U32), I32 = new Plain(PType.I32),
-        I64 = new Plain(PType.Of(Kind.I64)), U64 = new Plain(PType.Of(Kind.U64)), I128 = new Plain(PType.Of(Kind.I128)), U128 = new Plain(PType.Of(Kind.U128)), Vec2 = new Plain(PType.Vec(Kind.Fixed64, 2)), Words = new Plain(PType.Vec(Kind.U32, 4));
+        I64 = new Plain(PType.Of(Kind.I64)), U64 = new Plain(PType.Of(Kind.U64)), I128 = new Plain(PType.Of(Kind.I128)), U128 = new Plain(PType.Of(Kind.U128)), I256 = new Plain(PType.Of(Kind.I256)), U256 = new Plain(PType.Of(Kind.U256)), Vec2 = new Plain(PType.Vec(Kind.Fixed64, 2)), Words = new Plain(PType.Vec(Kind.U32, 4));
     /// <summary>Unit type returned by functions without a return value.</summary>
     public static readonly Ty None = new Special("nothing");
     /// <summary>Sentinel for an already-reported or unresolved type; compatible with any type to avoid cascading errors.</summary>
@@ -62,19 +62,23 @@ public abstract record Ty {
         public (Ty Element, int Count) Flat => Element is Array inner && inner.Flat is var (element, count) ? (element, checked(count * Count)) : (Element, Count);
     }
     /// <summary>
-    /// At most <paramref name="Count"/> members that come and go, in the state field <paramref name="Field"/> (<c>spec/layout.md §3</c>). In memory it is
+    /// At most <paramref name="Count"/> members that come and go, in the state field <paramref name="Field"/>, or in the member of a struct that it names as <c>Camp.army</c> (<c>spec/layout.md §3</c>). In memory it is
     /// a struct of <see cref="Places"/>, with the offsets of <see cref="Measure.Pool"/>.
     /// </summary>
     public sealed record Population(string Field, Ty Element, int Count) : Ty {
         public override string ToString() => $"[{Element}; ..={Count}]";
         /// <summary>How many words hold a bit for each place.</summary>
         public int Rows => (Count + 63) / 64;
+        /// <summary>The key under which memory has it, where no struct has a name.</summary>
+        public static string Key(string field) => field[(field.LastIndexOf('.') + 1)..];
+        /// <summary>Whether it lies in a struct, of which there can be many.</summary>
+        public bool IsWithin => Field.Contains('.');
         /// <summary>The module that declares it, once another looks at it.</summary>
         public string Home { get; init; } = "";
         /// <summary>One bit for each place that is taken, how often each was given, the number that tells this population from all others of its world, and the members.</summary>
         public Record Places => new("Population", [("occupancy", new Array(U64, Rows)), ("generation", new Array(U32, Count)), ("number", U32), ("member", new Array(Element, Count))]);
         /// <summary>What names one of its members: its place, the generation at which it was given that, and the number of the population.</summary>
-        public static Record Id(string field, int count) => new($"{field}.Id", [("place", new Plain(PType.U32, new Bounds(0, count - 1))), ("generation", U32), ("population", U32)], "") { Names = (field, count) };
+        public static Record Id(string field, int count) => new($"{field}.Id", [("slot", new Plain(PType.U32, new Bounds(0, count - 1))), ("generation", U32), ("population", U32)], "") { Names = (field, count) };
         /// <summary>Gets the type of a name of one of these members.</summary>
         public Record Name => Id(Field, Count) with { Home = Home };
     }
@@ -88,7 +92,11 @@ public abstract record Ty {
     public sealed record View(Ty Element, bool Writes, uint? Count = null) : Ty {
         /// <summary>Maximum view size in bytes. Length fits the <c>2^32 - 1</c> iteration limit for <c>length(view)</c>, and adding two lengths fits <c>u64</c>.</summary>
         public const long Most = uint.MaxValue;
-        public override string ToString() => $"{(Writes ? "&" : "")}{(Element is Population p ? p.Field : $"[{Element}{(Count is { } n ? $"; {n}" : "")}]")}";
+        /// <summary>Gets whether this stands for the one element itself, which is reached where it lies: a struct with arrays or a population as a parameter.</summary>
+        public bool One { get; init; }
+        /// <summary>Returns the type of a name for a thing that is reached where it lies.</summary>
+        public static View Of(Ty element, bool writes = false) => new(element, writes, 1) { One = true };
+        public override string ToString() => $"{(Writes ? "&" : "")}{(!One ? $"[{Element}{(Count is { } n ? $"; {n}" : "")}]" : Element is Population p ? p.Field : $"{Element}")}";
         public int Stride => Formats.Measure.Of(Element.InMemory(), LayoutRule.State) is var (size, align) ? Math.Max(1, Formats.Measure.Round(size, align)) : 1;
         /// <summary>Gets the valid element-length range for this view.</summary>
         public Range Lengths => Count is { } n ? Range.Exactly(n) : new(0, Most / Stride);
@@ -120,6 +128,15 @@ public abstract record Ty {
             : this(name, members.Select(m => new Member(m.Name, m.Type, Seq<string>.Empty)).ToArray(), Seq<string>.Empty, home) { }
         public override string ToString() => Of is null ? Spell(Home, Name) : $"{Spell(Home, Name)}({Of})";
         public int Find(string name) => Enumerable.Range(0, Members.Count).FirstOrDefault(i => Members[i].Name == name, -1);
+        /// <summary>The layout with what the struct says of its numbers, by the bytes at which they lie.</summary>
+        internal StructType Told(StructType st) {
+            // Only numbers are kept in state: a view, whose length a fact can name, never is.
+            if (Facts.Count == 0 || Facts.Any(f => f.Names.Any(n => Members[n.Of].Type is not Plain))) return st;
+            var offsets = Measure.Struct(st, LayoutRule.State).Offsets;
+            LayoutTerm Term(FactName n) => ((Plain)Members[n.Of].Type).Type.Element.Kind is var kind ? new((uint)(offsets[n.Of] + Math.Max(n.Lane, 0) * kind.Size), kind, n.Times) : null!;
+            return st with { Facts = Facts.Select(f => new LayoutFact(f.Names.Select(Term).OrderBy(t => t.At).ToArray(), (Int128)f.Plus)).ToArray() };
+        }
+
         /// <summary>Finds what the struct says that is not so where each member begins with its default, or with zero where it has none.</summary>
         /// <param name="defaults">Whether the defaults count. Without them every member is zero.</param>
         public Fact? Failing(bool defaults) => Facts.FirstOrDefault(f => !f.Holds(n => defaults && Members[n.Of] is var m && m.Start is { } start
@@ -186,6 +203,53 @@ public abstract record Ty {
         return bytes;
     }
 
+    /// <summary>Encodes the elements of an array as state layout bytes, from one start value for all of them or from a list. Nested arrays lie flat in element order.</summary>
+    public static byte[] Listed(Array array, IReadOnlyList<Seq<UInt128>> begins) {
+        var (element, count) = array.Flat;
+        var ((size, align), leaves) = (Measure.Of(element.ToLayout(), LayoutRule.State), element.Leaves.Count());
+        var (stride, image) = (Measure.Round(size, align), new byte[Measure.Of(array.ToLayout(), LayoutRule.State).Size]);
+        for (var k = 0; k < count; k++) {
+            Image(element, [.. begins.Skip(begins.Count == leaves ? 0 : k * leaves).Take(leaves)]).CopyTo(image, k * stride);
+        }
+        return image;
+    }
+
+    /// <summary>Encodes the value that this type begins with as state layout bytes.</summary>
+    public byte[] Begun() {
+        if (!InPlace) {
+            return Image(this, Starts.ToArray());
+        }
+        var image = new byte[Measure.Of(ToLayout(), LayoutRule.State).Size];
+        Begin(this, 0);
+        return image;
+
+        // In-place arrays initialize each element from its struct defaults.
+        void Begin(Ty type, int at) {
+            if (type is Array a && a.BeginsApart) {
+                var (size, align) = Measure.Of(a.Element.ToLayout(), LayoutRule.State);
+                for (var i = 0; i < a.Count; i++) {
+                    Begin(a.Element, at + (i * Measure.Round(size, align)));
+                }
+            } else if (type is Record r && r.BeginsApart) {
+                var (_, _, offsets) = Measure.Struct((StructType)r.ToLayout(), LayoutRule.State);
+                for (var i = 0; i < r.Members.Count; i++) {
+                    var (member, from) = (r.Members[i], at + offsets[i]);
+                    if (member is { Start: { } each, Type: Array many }) {
+                        Listed(many, each).CopyTo(image, from);
+                    } else if (member.Start is { } start && member.Type is not Record) {
+                        Image(member.Type, start).CopyTo(image, from);
+                    } else {
+                        Begin(member.Start is { } given ? Said((Record)member.Type, new(given)) : member.Type, from);
+                    }
+                }
+            }
+        }
+        // Applies member-level overrides to a nested struct record.
+        static Record Said(Record r, Queue<Seq<UInt128>> given) => r with {
+            Members = r.Members.Select(m => m.Type is Record inner ? m with { Type = Said(inner, given), Start = null } : m with { Start = m.Type.Leaves.Select(_ => given.Dequeue()).ToArray() }).ToArray(),
+        };
+    }
+
     static string Spell(string? home, string name) => string.IsNullOrEmpty(home) ? name : $"{home}.{name}";
 
     /// <summary>Qualifies locally declared types with <paramref name="module"/> for external interfaces.</summary>
@@ -249,6 +313,7 @@ public abstract record Ty {
     /// <summary>Gets how this type lies in memory, for code that does not know its names or leaves it open.</summary>
     public Shape Shape => this switch {
         Open => new Shape.Leaf(PType.Open(0)),
+        Plain { Type.IsWide: true } => new Shape.Parts(Leaves.Select(word => (Shape)new Shape.Leaf(word)).ToArray()),
         Plain p => new Shape.Leaf(p.Type),
         Enum { Holds: false } e => new Shape.Leaf(e.Whole),
         Enum { IsOpen: false } e => new Shape.Parts(e.WordTypes.Select(w => (Shape)new Shape.Leaf(w)).ToArray(), Measure.Of(e.ToLayout(), LayoutRule.State).Align),
@@ -263,6 +328,12 @@ public abstract record Ty {
 
     /// <summary>Gets whether a value of this type is or holds an optional one of a type left open. Its bytes are packed by a size that is not known.</summary>
     public bool Packs => this switch { Enum { Optional: true } e => e.Some.Of!.IsOpen, Record r => r.Members.Any(m => m.Type.Packs), Array a => a.Element.Packs, Maybe m => m.Of.Packs, _ => false };
+
+    /// <summary>Gets whether a member of a population can be this: a value, or a struct with arrays of values, which is made and read in its place.</summary>
+    public bool Lodges => IsKept || this is Record { Asks: false } r && r.Members.All(m => m.Type is Array a ? a.Flat.Element.Lodges : m.Type.Lodges);
+
+    /// <summary>Gets whether this is a population or holds one, whose number and generations outlast its members.</summary>
+    public bool IsPeopled => this is Population || this is Array a && a.Element.IsPeopled || this is Record r && r.Members.Any(m => m.Type.IsPeopled);
 
     /// <summary>Gets whether this type can be stored as an enum payload or stored optional <c>T?</c>.</summary>
     public bool IsKept => !InPlace && !HoldsView && !IsPlace && this is not (Maybe or Table or Behaviour) && !Parts.Any(l => l.IsFloat || l.Kind == Kind.Ptr);
@@ -284,7 +355,7 @@ public abstract record Ty {
     public static readonly Record AddCarry = new("AddCarry", [("sum", U64), ("carry", Bool)]);
     public static readonly Record SubBorrow = new("SubBorrow", [("difference", U64), ("borrow", Bool)]);
     /// <summary>Internal record holding limbs of an integer formula wider than 128 bits, low word first.</summary>
-    internal static readonly Record Limbs = new("Limbs", [.. Enumerable.Range(0, Formula.MostBits / 64).Select(i => ($"word{i}", (Ty)U64))]);
+    internal static readonly Record Limbs = new("Limbs", [.. Enumerable.Range(0, Formula.ComparedBits / 64).Select(i => ($"word{i}", (Ty)U64))]);
 
     /// <summary>Gets the PIR type for primitives, vectors, and addresses, or null for enums and aggregates.</summary>
     public PType? Pir => this is Plain p ? p.Type : this == Host || this is Ref or Owner ? PType.Ptr : null;
@@ -295,6 +366,7 @@ public abstract record Ty {
 
     /// <summary>Gets the ordered scalar and vector leaves that compose this type in PIR.</summary>
     public IEnumerable<PType> Leaves => this switch {
+        Plain { Type.IsWide: true } => Enumerable.Repeat(PType.Of(Kind.U64), PType.WideWords),
         Plain p => [p.Type],
         Enum e => e.Holds ? e.WordTypes : [e.Whole],
         Record r => r.Members.SelectMany(m => m.Type.Leaves),
@@ -306,6 +378,12 @@ public abstract record Ty {
         Maybe { Of: View { Count: null } } m => m.Of.Leaves,
         Maybe m => [.. m.Of.Leaves, PType.Bool],
         _ => [],
+    };
+
+    /// <summary>Gets for each of <see cref="Leaves"/> which word of which number it is, if that has several, or null.</summary>
+    public IEnumerable<(Kind Of, int Word)?> WordOf => this switch {
+        Record r => r.Members.SelectMany(m => m.Type.WordOf), Maybe m => [.. m.Of.WordOf, null],
+        Plain { Type: { IsWide: true } t } => Enumerable.Range(0, PType.WideWords).Select(k => ((Kind, int)?)(t.Kind, k)), _ => Leaves.Select(_ => ((Kind, int)?)null),
     };
 
     /// <summary>Gets whether an initializer may be omitted because every part has a default.</summary>
@@ -353,9 +431,9 @@ public abstract record Ty {
         Plain { Limits: { } b } p => p.Type.IsVector ? new VecType(p.Type.Kind, p.Type.Lanes, b with { Written = null }) : new ScalarType(p.Type.Kind, b with { Written = null }),
         Plain p => Verifier.ToLayout(p.Type),
         Enum e => new EnumType(e.Whole.Kind, e.Set, Laid(e.Values), Laid(e.Retired)) { Optional = e.Optional },
-        Record { Names: var (field, count) } => new HandleType(field, count),
-        Population p => new PoolType(p.Element.ToLayout(), p.Count, Image(p.Element, p.Element.Starts.ToArray())),
-        Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Name, m.Type.IsBroken ? LType.Of(Kind.U8) : m.Type.ToLayout(), m.Was)).ToArray(), r.Retired),
+        Record { Names: var (field, count) } => new HandleType(Population.Key(field), count),
+        Population p => new PoolType(p.Element.ToLayout(), p.Count, p.Element.Begun()),
+        Record r => r.Told(new StructType(r.Members.Select(m => new Field(m.Name, m.Name, m.Type.IsBroken ? LType.Of(Kind.U8) : m.Type.ToLayout(), m.Was)).ToArray(), r.Retired)),
         Array a => new ArrayType(a.Element.ToLayout(), a.Count),
         Open => LType.Of(Kind.Open),
         _ => throw new InvalidOperationException($"{this} has no state layout"),
@@ -401,8 +479,8 @@ public abstract record Ty {
 /// </remarks>
 public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZero = false) {
     public static Range Exactly(BigInteger v) => new(v, v, v != 0);
-    /// <summary>Fallback interval from -2^256 to 2^256, wide enough for a product of two <c>u128</c> values.</summary>
-    public static readonly Range Any = new(-(BigInteger.One << 256), BigInteger.One << 256);
+    /// <summary>Fallback interval from -2^512 to 2^512, wide enough for a product of two <c>u256</c> values.</summary>
+    public static readonly Range Any = new(-(BigInteger.One << 512), BigInteger.One << 512);
 
     /// <summary>Returns the scalar range for <paramref name="t"/>, or <see cref="Any"/> for a float.</summary>
     public static Range Of(PType t) => t.Kind switch {
@@ -410,7 +488,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         Kind.Fixed64 or Kind.Fixed32 or Kind.Unit64 => new(Formats.Fixed.Least(t.Kind), Formats.Fixed.Max(t.Kind)),
         Kind.Snorm16 => new(short.MinValue, short.MaxValue),
         Kind.Ptr => new(0, ulong.MaxValue),
-        Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 => new(Int.MinOf(IntOf(t)), Int.MaxOf(IntOf(t))),
+        Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 or Kind.U256 or Kind.I256 => new(Int.MinOf(IntOf(t)), Int.MaxOf(IntOf(t))),
         Kind.Float16 or Kind.Float32 or Kind.Open => Any,
     };
 
@@ -466,15 +544,18 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         // Two's complement numbers in `-2^k..2^k` keep AND and XOR there, and AND keeps no more than the larger operand.
         Pir.Arith.And when Covering(a, b) is { } k => new(-k, BigInteger.Max(a.High, b.High)),
         Pir.Arith.Xor when Covering(a, b) is { } k => new(-k, k - 1),
-        Pir.Arith.Shr when b.Low >= 0 && b.High < 128 => Corners(a, b, (x, n) => x >> (int)n),
-        Pir.Arith.Shl when b.Low >= 0 && b.High < 128 => Corners(a, b, (x, n) => x << (int)n) with { NotZero = a.ExcludesZero },
+        Pir.Arith.Shr when b.Low >= 0 && b.High < MostWidth => Corners(a, b, (x, n) => x >> (int)n),
+        Pir.Arith.Shl when b.Low >= 0 && b.High < MostWidth => Corners(a, b, (x, n) => x << (int)n) with { NotZero = a.ExcludesZero },
         Pir.Arith.And or Pir.Arith.Xor or Pir.Arith.Shr or Pir.Arith.Shl or Pir.Arith.Rotl or Pir.Arith.Rotr => Any,
     };
 
-    /// <summary>Returns the smallest power of two <c>2^k</c> whose signed span <c>-2^k..2^k</c> covers both ranges, or null past 128 bits.</summary>
+    /// <summary>The bits of the widest integer type.</summary>
+    internal const int MostWidth = 256;
+
+    /// <summary>Returns the smallest power of two <c>2^k</c> whose signed span <c>-2^k..2^k</c> covers both ranges, or null past the widest type.</summary>
     static BigInteger? Covering(Range a, Range b) {
         var (low, high) = (BigInteger.Min(a.Low, b.Low), BigInteger.Max(a.High, b.High));
-        for (var k = BigInteger.One; k <= BigInteger.One << 127; k <<= 1) {
+        for (var k = BigInteger.One; k <= BigInteger.One << (MostWidth - 1); k <<= 1) {
             if (-k <= low && high < k) {
                 return k;
             }

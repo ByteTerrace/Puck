@@ -17,7 +17,7 @@ fn rise(t: float32) -> float32 {
 }
 
 // The fade runs from 0 to 1 and is the same from either end, and the rise is its slope.
-every(t: fixed64 in 0..=1) {
+property(t: fixed64 in 0..=1) {
   fade(t = 0) == 0 and abs(fade(t = t) + fade(t = 1 - t) - 1) < 0.0001
   let (from, to) = (max(t - step, 0), min(t + step, 1))
   abs(fade(t = to) - fade(t = from) - rise(t = t) * (to - from)) < step * 0.02
@@ -60,24 +60,24 @@ fn part(x: float32) -> float32 { return fract(x) }
 
 /// Returns (noise, d/dx, d/dy) at `cell + at` for `seed`. Whole coordinates wrap to `i32`. In shaders keep `at` small
 /// for precision.
-export fn slope(seed: u32, cell: i32x2, at: Tx2) -> Tx3 where T in fixed64, float32 {
+export fn value_and_gradient(seed: u32, cell: i32x2, at: Tx2) -> Tx3 where T in fixed64, float32 {
   let w = words(seed = seed, x = wrap(cell.x + whole(x = at.x)), y = wrap(cell.y + whole(x = at.y)))
   // The high 16 bits of a word, scaled to -1..1, are exact in both types. The largest value is 1 - 2^-15.
   return blend(of = T(w >> 16) / 32768 - 1, t = (part(x = at.x), part(x = at.y)))
 }
 
 // The slopes are those of the value.
-every(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
-  let s = slope(seed = seed, cell = cell, at = at)
-  let x = slope(seed = seed, cell = cell, at = at + (step, 0)).x
-      - slope(seed = seed, cell = cell, at = at - (step, 0)).x
-  let y = slope(seed = seed, cell = cell, at = at + (0, step)).x
-      - slope(seed = seed, cell = cell, at = at - (0, step)).x
+property(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
+  let s = value_and_gradient(seed = seed, cell = cell, at = at)
+  let x = value_and_gradient(seed = seed, cell = cell, at = at + (step, 0)).x
+      - value_and_gradient(seed = seed, cell = cell, at = at - (step, 0)).x
+  let y = value_and_gradient(seed = seed, cell = cell, at = at + (0, step)).x
+      - value_and_gradient(seed = seed, cell = cell, at = at - (0, step)).x
   abs(x - s.y * step * 2) < step * 0.1 and abs(y - s.z * step * 2) < step * 0.1
 }
 
 example {
-  let s = slope(seed = 0, cell = (0, 0), at = (0, 0))
+  let s = value_and_gradient(seed = 0, cell = (0, 0), at = (0, 0))
   let corner_value = 0.216278076171875fixed64
   s.x == corner_value
   s.y == 0 and s.z == 0
@@ -86,10 +86,10 @@ example {
 /// Returns 2D lattice noise in `-1..=1` at `cell` + `at` for `seed`. In shaders, keep `at` small for precision;
 /// floating-point rounding may exceed `-1..=1`.
 export fn value(seed: u32, cell: i32x2, at: Tx2) -> T where T in fixed64, float32 {
-  return slope(seed = seed, cell = cell, at = at).x
+  return value_and_gradient(seed = seed, cell = cell, at = at).x
 }
 
-every(seed: u32, cell: i32x2, at: fixed64x2) {
+property(seed: u32, cell: i32x2, at: fixed64x2) {
   abs(value(seed = seed, cell = cell, at = at)) <= 1
   let corner = Chance.hash2(seed = seed, x = cell.x, y = cell.y) >> 16
   value(seed = seed, cell = cell, at = (0, 0)) == fixed64(corner) / 32768 - 1
@@ -110,7 +110,7 @@ fn words3(seed: u32, x: i32, y: i32, z: i32) -> u32x4 {
 
 /// Returns (noise, d/dx, d/dy, d/dz) at `cell + at` for `seed`. Whole coordinates wrap to `i32`. In shaders keep `at`
 /// small for precision.
-export fn slope3(seed: u32, cell: i32x3, at: Tx3) -> Tx4 where T in fixed64, float32 {
+export fn value_and_gradient3(seed: u32, cell: i32x3, at: Tx3) -> Tx4 where T in fixed64, float32 {
   let cx = wrap(cell.x + whole(x = at.x))
   let cy = wrap(cell.y + whole(x = at.y))
   let cz = wrap(cell.z + whole(x = at.z))
@@ -125,30 +125,30 @@ export fn slope3(seed: u32, cell: i32x3, at: Tx3) -> Tx4 where T in fixed64, flo
 }
 
 // The slopes are those of the value, a whole coordinate gives the hash of its lattice point, and halfway between two is their mean.
-every(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
-  let s = slope3(seed = seed, cell = cell, at = at)
-  let x = slope3(seed = seed, cell = cell, at = at + (step, 0, 0)).x
-      - slope3(seed = seed, cell = cell, at = at - (step, 0, 0)).x
-  let y = slope3(seed = seed, cell = cell, at = at + (0, step, 0)).x
-      - slope3(seed = seed, cell = cell, at = at - (0, step, 0)).x
-  let z = slope3(seed = seed, cell = cell, at = at + (0, 0, step)).x
-      - slope3(seed = seed, cell = cell, at = at - (0, 0, step)).x
+property(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
+  let s = value_and_gradient3(seed = seed, cell = cell, at = at)
+  let x = value_and_gradient3(seed = seed, cell = cell, at = at + (step, 0, 0)).x
+      - value_and_gradient3(seed = seed, cell = cell, at = at - (step, 0, 0)).x
+  let y = value_and_gradient3(seed = seed, cell = cell, at = at + (0, step, 0)).x
+      - value_and_gradient3(seed = seed, cell = cell, at = at - (0, step, 0)).x
+  let z = value_and_gradient3(seed = seed, cell = cell, at = at + (0, 0, step)).x
+      - value_and_gradient3(seed = seed, cell = cell, at = at - (0, 0, step)).x
   abs(x - s.y * step * 2) < step * 0.1 and abs(y - s.z * step * 2) < step * 0.1 and abs(z - s.w * step * 2) < step * 0.1
   let corner = Chance.hash3(seed = seed, x = cell.x, y = cell.y, z = cell.z) >> 16
-  slope3(seed = seed, cell = cell, at = (0, 0, 0)).x == fixed64(corner) / 32768 - 1
+  value_and_gradient3(seed = seed, cell = cell, at = (0, 0, 0)).x == fixed64(corner) / 32768 - 1
   let above = Chance.hash3(seed = seed, x = cell.x, y = cell.y, z = wrap(cell.z + 1)) >> 16
-  slope3(seed = seed, cell = cell, at = (0, 0, 0.5)).x == (fixed64(corner) + fixed64(above)) / 65536 - 1
+  value_and_gradient3(seed = seed, cell = cell, at = (0, 0, 0.5)).x == (fixed64(corner) + fixed64(above)) / 65536 - 1
 }
 
 example {
-  let s = slope3(seed = 0, cell = (0, 0, 0), at = (0, 0, 0))
+  let s = value_and_gradient3(seed = 0, cell = (0, 0, 0), at = (0, 0, 0))
   s.y == 0 and s.z == 0 and s.w == 0
 }
 
 /// Returns 3D lattice noise in `-1..=1` at `cell` + `at` for `seed`. In shaders, keep `at` small for precision;
 /// floating-point rounding may exceed `-1..=1`.
 export fn value3(seed: u32, cell: i32x3, at: Tx3) -> T where T in fixed64, float32 {
-  return slope3(seed = seed, cell = cell, at = at).x
+  return value_and_gradient3(seed = seed, cell = cell, at = at).x
 }
 
 example {

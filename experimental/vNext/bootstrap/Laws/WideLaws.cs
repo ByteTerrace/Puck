@@ -7,7 +7,7 @@ namespace Puck.Laws;
 
 /// <summary>
 /// Checks integer sums, differences, and products compared past 128 bits (spec/lang.md §4, "Exact width") against
-/// <see cref="BigInteger"/>. Comparison operands stay exact through <c>+ - *</c> up to <c>Formula.MostBits</c> (256) bits;
+/// <see cref="BigInteger"/>. Comparison operands stay exact through <c>+ - *</c> up to <c>Formula.ComparedBits</c> bits;
 /// wider expressions fail with <c>R001</c>.
 /// </summary>
 /// <remarks>
@@ -33,8 +33,13 @@ static class WideLaws {
 
     /// <summary>Regression cases where a factor becomes the formula's unit and triggers 257-bit overflow.</summary>
     static readonly (string Text, bool Accepted)[] Fixed = [
-        ("fn f(s: i128) -> bool { return s >= (s * (s * 2)) }", false),
-        ("fn f(s: i128) -> bool { return s >= s * s * 2 }", false),
+        ("fn f(s: i128) -> bool { return s >= (s * s) * (s * s) * 16 }", false),
+        ("fn f(s: i128) -> bool { return s >= s * s * s * s * 16 }", false),
+        ("fn f(s: u256) -> bool { return s >= s * 18446744073709551615 }", true),
+        ("fn f(s: u256) -> bool { return s >= s * s }", true),
+        ("fn f(s: u256) -> bool { return s >= s * s + 1 }", true),
+        ("fn f(s: u256) -> bool { return s >= s * s * 2 }", false),
+        ("fn f(s: i128) -> bool { return s >= s * s * 2 }", true),
         ("fn f(s: i128 in -85070591730234615865843651857942052864..=85070591730234615865843651857942052863) -> bool { return s >= (s * (s * 2)) }", true),
     ];
 
@@ -47,9 +52,11 @@ static class WideLaws {
         // A sum of a u128 and an i128 that only an unsigned pair of words holds (front/ranges-hold, seed 672050: its two types met in one operation).
         ("wrap(u64(b)) < wrap(u64(a)) * wrap(u64(c)) - (66 - 85) * i64(max(e, 0))", x => Word(x[1]) < Word(x[0]) * Word(x[2]) + 19 * BigInteger.Max(x[4], 0)),
         ("(66 - 85) * i64(min(e, 0)) + wrap(u64(a)) * wrap(u64(c)) > wrap(u64(d))", x => -19 * BigInteger.Min(x[4], 0) + Word(x[0]) * Word(x[2]) > Word(x[3])),
+        // A product that fills three words completely is no negative number, also beside a number that can be one.
+        ("wrap(u64(a)) * (wrap(u64(b)) * wrap(u64(c)) + wrap(u64(d))) <= e * f - 5", x => Word(x[0]) * (Word(x[1]) * Word(x[2]) + Word(x[3])) <= x[4] * x[5] - 5),
     ];
     static BigInteger Word(BigInteger v) => v & ulong.MaxValue;
-    static readonly long[][] Ends = [[2147483647, 2147483647, 2147483647, 2046790124, -2147483648, 256244188], [-2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648],
+    static readonly long[][] Ends = [[-1, -1, -1, -1, 1, 1], [2147483647, 2147483647, 2147483647, 2046790124, -2147483648, 256244188], [-2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648],
         [2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647], [1, 2147483647, -2147483648, 2147483647, 2147483647, 0], [1, 2, 3, 4, -5, 6], [0, 0, 0, 0, 0, 0]];
 
     /// <summary>Returns null if all fixed answers match <see cref="BigInteger"/>; otherwise returns the first mismatch.</summary>
@@ -63,6 +70,60 @@ static class WideLaws {
             foreach (var x in Ends) {
                 var (got, want) = (native.Call($"f{i}", [.. x.Select(v => (long)(uint)(int)v)]), Answers[i].Holds([.. x.Select(v => (BigInteger)v)]) ? 1 : 0);
                 if (got != want) return $"for a..f = {string.Join(", ", x)} the code gives {got}, BigInteger {want}: {Answers[i].Body}";
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Compares numbers of four words with every operator, signed and unsigned, among them pairs that are equal or differ in one bit of any word. The trees that are
+    /// drawn hardly ever give two values that are close to each other. Returns the first difference from <see cref="BigInteger"/>, or null.
+    /// </summary>
+    static string? Close(Random rng, int runs) {
+        // A number is high * 2^Low + low, and high has the sign.
+        const int Low = 120, High = 125;
+        var (functions, text) = (new List<(string Name, string Op, bool Signed)>(), new System.Text.StringBuilder("module A\n"));
+        foreach (var signed in new[] { true, false }) {
+            var (type, from) = signed ? ("i128", $"-(1 << {High})") : ("u128", "0");
+            foreach (var op in new[] { "<", "<=", ">", ">=", "==", "!=" }) {
+                var name = $"f{functions.Count}";
+                functions.Add((name, op, signed));
+                text.Append($$"""
+                    fn {{name}}_compared(a: {{type}} in {{from}}..1 << {{High}}, b: {{type}} in 0..1 << {{Low}}, c: {{type}} in {{from}}..1 << {{High}}, d: {{type}} in 0..1 << {{Low}}) -> bool {
+                      return a * (1 << {{Low}}) + b {{op}} c * (1 << {{Low}}) + d
+                    }
+                    fn {{name}}_joined(high: u64, low: u64) -> {{type}} { return wrap((u128(high) << 64) | low) }
+                    export fn {{name}}(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64) -> i32 {
+                      let answer = {{name}}_compared(
+                        a = {{name}}_joined(high = a, low = b),
+                        b = {{name}}_joined(high = c, low = d),
+                        c = {{name}}_joined(high = e, low = f),
+                        d = {{name}}_joined(high = g, low = h),
+                      ) else { return 2 }
+                      return if answer then 1 else 0
+                    }
+
+                    """);
+            }
+        }
+        var made = new Session().Compile([new Source("close.puck", text.ToString())], false);
+        Assert.True(made.Succeeded, $"comparisons of four words are refused: {string.Join('\n', made.All.Take(3))}");
+        string[] roots = [.. functions.Select(f => f.Name)];
+        using var native = Native.Load(Inliner.Run(made.Modules["A"].Pir!, roots), roots);
+        foreach (var (name, op, signed) in functions) {
+            var (least, most) = (signed ? -(BigInteger.One << (High + Low)) : 0, (BigInteger.One << (High + Low)) - 1);
+            for (var run = 0; run < runs; run++) {
+                BigInteger Any() => least + ((new BigInteger(Enumerable.Range(0, 32).Select(_ => (byte)rng.Next(256)).ToArray(), true) >> rng.Next(250)) % (most - least + 1));
+                var x = rng.Next(8) switch { 0 => least, 1 => most, _ => Any() };
+                var y = rng.Next(5) switch { 0 => Any(), 1 => x, _ => x + ((rng.Next(2) == 0 ? 1 : -1) * (BigInteger.One << rng.Next(High + Low))) };
+                y = BigInteger.Clamp(y, least, most);
+                long[] Words(BigInteger v) {
+                    var (high, low) = (v >> Low, v & ((BigInteger.One << Low) - 1));
+                    return [.. new[] { high >> 64, high, low >> 64, low }.Select(w => (long)(ulong)(w & ulong.MaxValue))];
+                }
+                var want = op switch { "<" => x < y, "<=" => x <= y, ">" => x > y, ">=" => x >= y, "==" => x == y, _ => x != y } ? 1UL : 0;
+                var got = (ulong)native.Call(name, [.. Words(x), .. Words(y)]);
+                if (got != want) return $"{x} {op} {y} gives {got} and not {want}";
             }
         }
         return null;
@@ -125,6 +186,8 @@ static class WideLaws {
         }
         Assert.True(Answered() is not { } wrong, $"fixed answer: {Answered()}");
         var rng = new Random(seed);
+        var close = Close(rng, 300);
+        Assert.True(close is null, $"seed {seed}: {close}");
         var (accepted, past, refused, values) = (0, 0, 0, 0);
         for (var m = 0; m < modules; m++) {
             var cases = Drawn(rng);
@@ -136,9 +199,9 @@ static class WideLaws {
                 if (made.Succeeded) break;
                 foreach (var d in made.All) {
                     var line = d.Source.Position(d.Span.Start).Line - 2;
-                    Assert.True(line >= 0 && line < all.Length && d.Code == "R001", $"seed {seed}: expected only R001 past 256 bits:\n{d}\n{(line >= 0 && line < all.Length ? all[line] : "")}");
-                    // Interval bounds are never narrower than the checker's, so expressions fitting in 256 bits must pass.
-                    Assert.True(cases[line].Bits > 256, $"seed {seed}: refused even though each part fits in {cases[line].Bits} bits:\n{d}\n{all[line]}");
+                    Assert.True(line >= 0 && line < all.Length && d.Code == "R001", $"seed {seed}: expected only R001 past {Compiler.Formula.ComparedBits} bits:\n{d}\n{(line >= 0 && line < all.Length ? all[line] : "")}");
+                    // Interval bounds are never narrower than the checker's, so expressions fitting in those bits must pass.
+                    Assert.True(cases[line].Bits > Compiler.Formula.ComparedBits, $"seed {seed}: refused even though each part fits in {cases[line].Bits} bits:\n{d}\n{all[line]}");
                     if (fit.Remove(line)) refused++;
                 }
                 Assert.True(made.All.Count > 0, $"seed {seed}: module rejected with no diagnostics");
@@ -160,7 +223,7 @@ static class WideLaws {
         }
         for (var m = 0; m < modules; m++) Placed(rng, seed);
         Assert.True(past * 8 >= accepted && past > 0, $"seed {seed}: only {past} of {accepted} accepted comparisons exceed 128 bits; too few to verify");
-        Console.WriteLine($"front/wide-integers: seed {seed}, {accepted} comparisons accepted ({past} past 128 bits), {values} answers matched BigInteger; {refused} refused past 256 bits (R001)");
+        Console.WriteLine($"front/wide-integers: seed {seed}, {accepted} comparisons accepted ({past} past 128 bits), {values} answers matched BigInteger; {refused} refused past {Compiler.Formula.ComparedBits} bits (R001)");
     }
 
     /// <summary>

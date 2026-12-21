@@ -86,6 +86,9 @@ public static class Restore {
                         throw new Refusal(r.Code, $"Field `{field.Name}`: {r.Text}") { Path = r.Path is null ? field.Key : $"{field.Key}/{r.Path}", At = r.At };
                     }
                 }
+                foreach (var fact in st.Facts) {
+                    if (!fact.Holds(b[at..])) Fail(at, $"`{st.Said(fact)}` does not hold in a struct that says so");
+                }
                 break;
             }
             case PoolType p: {
@@ -126,7 +129,7 @@ public static class Restore {
                 }
                 // Any bit pattern is valid in a flag set; numbered enums allow active and retired variant values.
                 if (!e.Set) {
-                    var number = new System.Numerics.BigInteger(b.Slice(at, e.Whole.Size), !Int.Signed(e.Whole));
+                    var number = Int.Read(e.Whole, b[at..]);
                     if (!e.Values.Concat(e.Retired).Any(v => v.Number == (Int128)number)) Fail(at, $"unknown variant value `{number}` for `{e}`");
                 }
                 break;
@@ -144,7 +147,7 @@ public static class Restore {
 
     static void Value(Kind k, Bounds? limits, ReadOnlySpan<byte> b, int at) {
         if (limits is { } range) {
-            var value = new System.Numerics.BigInteger(b.Slice(at, k.Size), !Int.Signed(k));
+            var value = Int.Read(k, b[at..]);
             if (value < range.Low || value > range.High) Fail(at, $"value outside the declared range of `{k.Name}{range.Text(k)}`");
         }
         switch (k) {
@@ -162,7 +165,7 @@ public static class Restore {
                 break;
             // Every other value of these kinds is valid.
             case Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16
-                or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Open or Kind.Ptr:
+                or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.U256 or Kind.I256 or Kind.Unit64 or Kind.Open or Kind.Ptr:
                 break;
             default:
                 Fail(at, $"kind {(int)k} names no kind");

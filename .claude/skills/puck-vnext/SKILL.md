@@ -8,7 +8,7 @@ description: >-
 
 # Writing Puck vNext code
 
-Puck vNext is a deterministic, fixed-point simulation language with a decidable range and exact-formula checker (`experimental/vNext/spec/lang.md`, `experimental/vNext/spec/arithmetic.md`). You write `every`, `example`, and `usual` blocks right beside functions—there is no separate proof assistant.
+Puck vNext is a deterministic, fixed-point simulation language with a decidable range and exact-formula checker (`experimental/vNext/spec/lang.md`, `experimental/vNext/spec/arithmetic.md`). You write `property`, `example`, and `workload` blocks right beside functions—there is no separate proof assistant.
 
 Set up `puckc` from `experimental/vNext` (`experimental/vNext/spec/author.md`):
 
@@ -27,9 +27,9 @@ Paths starting with `spec/`, `src/`, `design/`, or `bootstrap/` are relative to 
 ## The loop
 
 1. **Settle the contract and ranges.** Decide what is exact, how ties break (RNE for fixed point), what fails (`T?` vs clamp), and what declared ranges keep formulas in `i128` or 256 bits.
-2. **Write the plain version, its `every`, and edge `example`s first.** Follow the math directly. Run `puckc check <path>`. Exit code 0 means it passed. The summary reports what ran or came from the cache. Use `--json` for diagnostics only. Run `puckc format <path> --check` before finishing (`experimental/vNext/bootstrap/Compiler/Program.cs`).
-3. **Plant faults (required).** Break the body on purpose—drop a branch or face, flip a sign, shift rounding by half a step, or swap bounds. `puckc check` must refuse every plant with `X004` (`experimental/vNext/bootstrap/Compiler/Products/Trials.cs`). Restore the body. If a plant passes, strengthen `every` (add symmetry, inverse, or optimality laws) or add a targeted `example` (`experimental/vNext/src/std/segments.puck`, `experimental/vNext/src/std/boxes.puck`).
-4. **Write the fast version second.** Keep the same signature and `every` sentence (or check equivalence against the plain oracle). Make one speed change at a time.
+2. **Write the plain version, its `property`, and edge `example`s first.** Follow the math directly. Run `puckc check <path>`. Exit code 0 means it passed. The summary reports what ran or came from the cache. Use `--json` for diagnostics only. Run `puckc format <path> --check` before finishing (`experimental/vNext/bootstrap/Compiler/Program.cs`).
+3. **Plant faults (required).** Break the body on purpose—drop a branch or face, flip a sign, shift rounding by half a step, or swap bounds. `puckc check` must refuse every plant with `X004` (`experimental/vNext/bootstrap/Compiler/Products/Trials.cs`). Restore the body. If a plant passes, strengthen `property` (add symmetry, inverse, or optimality laws) or add a targeted `example` (`experimental/vNext/src/std/segments.puck`, `experimental/vNext/src/std/boxes.puck`).
+4. **Write the fast version second.** Keep the same signature and `property` sentence (or check equivalence against the plain oracle). Make one speed change at a time.
 5. **Read emitted machine code.** Run `puckc ask Module.function --code` (or `"Module.fn'u64"` for a generic specialization). Check byte size, instruction count, spills, Zen 2 latency, uops, and recorded branch/loop counts (`experimental/vNext/bootstrap/Compiler/Products/CodeListing.cs`).
 6. **Check prices.** Run `puckc prices` from `experimental/vNext` to compare usual and longest Steam Deck estimates against `experimental/vNext/spec/prices.txt` (`experimental/vNext/bootstrap/Compiler/Products/Prices.cs`). Do not pass `--keep`.
 7. **Check both targets.**
@@ -41,9 +41,9 @@ Run relevant laws (`front/examples`, `front/refused`, `front/proofs-hold`, `usua
 ## Never game
 
 - **Never widen a declared range** to silence `R001` or `R015` (and never narrow a caller's domain to dodge real cases without changing and documenting the contract).
-- **Never weaken an `every` sentence**, narrow its test range to dodge a failing case, or delete an `example` to make a check pass.
+- **Never weaken an `property` sentence**, narrow its test range to dodge a failing case, or delete an `example` to make a check pass.
 - **Never hide a real failure with `sat`, `wrap`, `clamp`, or `max(d, 1)`.** Use them only when the contract intends saturation, wrapping, or clamping. Where a fallback is truly unreachable mathematically (as in `experimental/vNext/src/std/segments.puck`), comment why.
-- **Never edit a `usual` block** (its ranges, inputs, or guards) to make `puckc prices` look faster. `usual` is a claim about real calls checked by `usual/records` (`experimental/vNext/spec/budget.md` §2).
+- **Never edit a `workload` block** (its ranges, inputs, or guards) to make `puckc prices` look faster. `workload` is a claim about real calls checked by `usual/records` (`experimental/vNext/spec/budget.md` §2).
 - **Never edit `experimental/vNext/spec/prices.txt` or run `puckc prices --keep`.** Only the landing updates the recorded board (`experimental/vNext/spec/budget.md` §2).
 - **Never add `Gallery model, not recorded`** to skip `usual/records` unless the block actually models an unported gallery source and cites its file and line (`experimental/vNext/spec/lang.md` §Documentation, `experimental/vNext/spec/budget.md` §2).
 
@@ -51,7 +51,7 @@ If a claim cannot be proved or a plant survives, say which case failed and why.
 
 ## A worked module
 
-Modeled on `experimental/vNext/src/std/wholes.puck` and `experimental/vNext/src/std/boxes.puck`:
+Modeled on `experimental/vNext/src/std/integers.puck` and `experimental/vNext/src/std/boxes.puck`:
 
 ```puck
 /// Small integer and box helpers.
@@ -61,19 +61,19 @@ module Sample
 export struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3
 
 /// Returns `a / b` rounded up toward positive infinity.
-export fn ceil_divide(a: T in 0.., b: T in 1..) -> T in 0..=a where T in whole {
+export fn ceil_divide(a: T in 0.., b: T in 1..) -> T in 0..=a where T in integer {
   if a == 0 { return 0 }
   let before = (a - 1) / b
   return before + 1
 }
 
-every(a: T in 0.., b: T in 1..) {
+property(a: T in 0.., b: T in 1..) {
   ceil_divide(a = a, b = b) == wrap(a / b + (if a % b == 0 then 0 else 1))
 }
 
 example { ceil_divide(a = 7u32, b = 3) == 3 }
 
-usual(a: u64 in 0..1048576) { ceil_divide(a = a, b = 64) }
+workload(a: u64 in 0..1048576) { ceil_divide(a = a, b = 64) }
 
 /// Returns `a` aligned up to a multiple of `to`, or `none` on overflow.
 export fn align_up(x: T, to: T in 1..) -> T? where T in unsigned {
@@ -84,7 +84,7 @@ export fn align_up(x: T, to: T in 1..) -> T? where T in unsigned {
   return wrap(x + more)
 }
 
-every(x: T, to: T in 1..) {
+property(x: T, to: T in 1..) {
   let down = x - x % to
   let up = align_up(x = x, to = to) else { return down != x and wrap(~T(0) - down) < to }
   up % to == 0 and up >= x and wrap(up - x) < to
@@ -96,7 +96,7 @@ export fn nearest(of: Box(N), point: fixed64xN) -> fixed64xN where N in 2..=3 {
 }
 ```
 
-Put `///` on modules, exports, and exported members, and wrap code names in backticks (`experimental/vNext/spec/words.md`). Put any number of `every` and `example` blocks in either order before `usual` (`X001`). In an example, `every(...)` calls the nearest preceding property for that declaration.
+Put `///` on modules, exports, and exported members, and wrap code names in backticks (`experimental/vNext/spec/words.md`). Put any number of `property` and `example` blocks in either order before `workload` (`X001`). In an example, `property(...)` calls the nearest preceding property for that declaration.
 
 Use `puckc ask Chance` for signatures and summaries in file order. A lowercase query such as `puckc ask chance` also points to the module. Use `puckc explain T011` to compare cases and `puckc explain T011.stack` for the local buffer correction.
 
@@ -112,13 +112,14 @@ Use `puckc ask Chance` for signatures and summaries in file order. A lowercase q
 | Expecting `wrap` to cut each step | `wrap` cuts only its result; what stands in it is exact. To cut in the middle, write a second `wrap` or a conversion there: `wrap(wrap(a + b) / 2)`. |
 | Using `sat` on `fixed64` or compound ops | `sat` takes one integer op only (`T019`). `wrap` takes integers or `unit64`. Fixed ops saturate after rounding. |
 | Relying on `let` to stay exact or linked | `let` rounds fixed formulas and breaks ties to inputs (`R017`). `let (p, q) = (a, b)` joins lane ranges. |
-| Using floats in simulation | `float32` is forbidden in `state`/`tick`/`begin`/`every`/`example` (`E001`). Use `fixed64` or `unit64`. |
+| Using floats in simulation | `float32` is forbidden in `state`/`tick`/`begin`/`property`/`example` (`E001`). Use `fixed64` or `unit64`. |
 | Writing `&&`, `||`, `!`, `a < b < c` | Use `and`, `or`, `not`, and join comparisons with `and` (`S007`, `S008`). |
 | Implicit vector broadcast or `v < w` | Construct explicitly (`fixed64x3(x)`). `v == w` and `v != w` compare whole vectors; ask about an order with `all(...)` or `any(...)` (`T007`). |
 | A callback, a closure in a variable, `return` from a block | A parameter `do: fn(i: u32)` takes a block, `do = (i) { ... }`, or a function's name. It exists while compiling: call it or hand it on (`T045`). The block's last expression is its value, and nothing leaves it early (`T044`). |
-| `fn first<T>(items)`, an interface for `T`, a copy for each struct | `fn first(of: [T], that: fn(it: T) -> bool) -> T? where T in any`. The rule is a block of the caller (`T049`). See `Lists`, `Queues`, `Sorts.order`. |
-| `match` with `else` or on `T?`, recursion | Cover every variant with no `else` (`A010`, `A012`). Unwrap `T?` with `else`/`if let` (`T032`). No recursion (`E004`). |
-| Counting a timer down, flags for what comes next | `script knock(at: u32 in 0..4) { ... wait 2 seconds ... wait until c }` (or per-element `cars[i].ride(...)`); ask `knock.running`/`knock.left`. Traps: locals read after `wait` must declare their type (`A013`), state facts do not survive `wait`, only a `script` may `wait` (`E015`) and cannot start/stop itself (`E016`). See `experimental/vNext/spec/lang.md` §Scripts. |
+| `fn first<T>(items)`, an interface for `T`, a copy for each struct | `fn first(of: [T], that: fn(it: T) -> bool) -> T? where T in any`. The rule is a block of the caller (`T049`). See `Lists`, `Queues`, `Sorts.sort`. |
+| `match` with `else` or on `T?` | Cover every variant with no `else` (`A010`, `A012`). Unwrap `T?` with `else`/`if let` (`T032`). |
+| Recursion as it comes, or a stack of frames by hand | Say how deep in the header: `fn best(..., left: u32 in 0..=4) -> i32 depth left + 1` is proved and counts nothing; `depth 64 bound 4096` counts levels and all calls, and a call past them takes its `else` or is a fault (`E004`, `E017`). |
+| Counting a timer down, flags for what comes next | `script knock(at: u32 in 0..4) { ... wait 2 seconds ... wait until c }` (or one for each struct or member: `cars[i].ride(...)`, `flock[id].graze(...)`); ask `knock.running`/`knock.left`. Traps: locals read after `wait` must declare their type (`A013`), state facts do not survive `wait`, only a `script` may `wait` (`E015`) and cannot start/stop itself (`E016`). See `experimental/vNext/spec/lang.md` §Scripts. |
 | Fixed array with alive flags for things that come and go | `flock: [Sheep; ..=200]`, `flock.add(s)` -> `flock.Id?`, `flock.remove(id)`, `for (id, s) in &flock`, `flock[id]` (missing once removed, even after slot reuse); in passes use `if let s = shown(flock[n])`. Traps: no member ref after removal (`E014`), no arrays/views in elements, handed blocks cannot add/remove (`T036`). See `experimental/vNext/spec/lang.md` §Populations. |
 | Doing per-element frame work on CPU or in state | `pass scaled: compute(777) { kernel(i: element_index) -> u32 { ... } }`, read later as `scaled[n]` with `n` proved in range. Traps: constant count `1..=4,194,240`, 32/64-bit number or vector return only, frame-only (never enters simulation state). See `experimental/vNext/spec/lang.md` §Passes. |
 
@@ -130,7 +131,7 @@ Full table and active checker gaps (including what `raw`/`from_raw` *do* now sup
 
 | Code | Cause | Right fix | Wrong fix to avoid |
 |---|---|---|---|
-| `R001` | Cannot prove value fits its type (or > 128 bits, or `abs(MIN)`) | Guard the condition, widen operands, or bind `let x: T = expr else { ... }` | Blind `sat(...)` or `wrap(...)` that hides real overflow or underflow |
+| `R001` | Cannot prove value fits its type (or > 128 bits outside a `u256`/`i256` place, or `abs(MIN)`) | Guard the condition, widen operands, or bind `let x: T = expr else { ... }` | Blind `sat(...)` or `wrap(...)` that hides real overflow or underflow |
 | `R015` | Value outside declared range `in a..b` or return bound | Fix the math, guard the write, or check caller contract | Widening the declared range or adding silent `clamp(...)` |
 | `R002` | Divisor may be zero | Require `in 1..` or bind divisor and handle `== 0` first | Silent `max(d, 1)` or `if d == 0 then 1 else d` |
 | `R016` | Fixed formula > 256 bits or decimal > 9 digits | Narrow ranges or round one intermediate with a typed `let` | Dropping precision everywhere or switching to `float32` |
@@ -146,11 +147,11 @@ All codes, `R011`/`R012`/`R017`/`T002`/`T019`, `X001`–`X010`, and source citat
 
 | Need | Start from (`experimental/vNext/src/std/`) |
 |---|---|
-| Integer division, modulo, alignment, `gcd`, `inverse` | `wholes.puck` |
+| Integer division, modulo, alignment, `gcd`, `inverse` | `integers.puck` |
 | Bit masks, Morton spread/gather, `low_mask`, `ceil_power` | `bits.puck` |
 | Vectors, dot/cross, `within`, `unit`, `mix` + shader overloads | `vectors.puck` |
-| Axis-aligned boxes, `crossed`/`crossed3`, `nearest`, `usual` | `boxes.puck` |
-| Exact `i128` geometry, symmetry `every` sentences | `segments.puck` |
+| Axis-aligned boxes, `crossed`/`crossed3`, `nearest`, `workload` | `boxes.puck` |
+| Exact `i128` geometry, symmetry `property` sentences | `segments.puck` |
 | Quaternions, `unit64x4`, exact tie-breaking | `rotations.puck` |
 | Bounds-checked view copy/clear/equal, `u64x4` loops | `views.puck` |
 | Search, count, shuffle and sort anything by a rule | `lists.puck`, `sorts.puck` (`order`) |
@@ -163,8 +164,9 @@ All 36 `experimental/vNext/src/std/` modules and language-pattern index: [refere
 
 | For | Read |
 |---|---|
-| Full C#/Rust/Lean habits table, ranges, formulas, generics, `every`/`usual` | [references/habits.md](references/habits.md) |
+| Full C#/Rust/Lean habits table, ranges, formulas, generics, `property`/`workload` | [references/habits.md](references/habits.md) |
 | Full diagnostic-to-fix table ordered by frequency | [references/diagnostics.md](references/diagnostics.md) |
+| Find out why a world stopped (a loop past its `bound`, an exception): `puckc run` prints the tick, line and values, and `puckc why <path>` repeats it. | `experimental/vNext/spec/author.md` §Mend a world that stopped |
 | Trace a field, a script's current wait, `.running` or `.left` with `puckc why`. For compute passes, follow the sampled state at a tick. | `experimental/vNext/bootstrap/Compiler/README.md` §Asking why |
 | Plain→plant→fast loop, `puckc ask --code`, `puckc prices`, Zen 2 vs Zen 4 | [references/loop.md](references/loop.md) |
 | Complete index of all 36 `experimental/vNext/src/std/*.puck` modules | [references/std-index.md](references/std-index.md) |

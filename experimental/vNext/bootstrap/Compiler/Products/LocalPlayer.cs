@@ -74,6 +74,13 @@ public static partial class LocalPlayer {
     [GeneratedRegex(@"^frames: (\d+) in \d+ ms, call-to-call mean (\d+) us, longest (\d+) us, (\d+) refreshes;")]
     private static partial Regex Report();
 
+    [GeneratedRegex(@"^world (\S+) [0-9a-f]{8}: resumes after tick \d+ from checkpoint ([0-9a-f]{64})")]
+    private static partial Regex Resumed();
+
+    /// <summary>An edit that the node did not take because of a fault: in <c>migrate</c>, or in the first tick, which the line about the stop explains.</summary>
+    [GeneratedRegex(@"^world (\S+) [0-9a-f]{8}: plan ([0-9a-f]{8}) refused \d+ its (`migrate`|first tick) failed: (.*)$")]
+    private static partial Regex Failed();
+
     /// <summary>Returns whether a frame report meets health thresholds (mean &lt;= 25 ms, max &lt;= 100 ms, refreshes &lt;= 1.1x frames).</summary>
     static bool Smooth(string line) =>
         Report().Match(line) is { Success: true, Groups: var g } && (long.Parse(g[1].Value), long.Parse(g[2].Value), long.Parse(g[3].Value), long.Parse(g[4].Value)) is var (count, mean, longest, refreshes)
@@ -177,13 +184,41 @@ public static partial class LocalPlayer {
         process.Exited += (_, _) => stop.Cancel();
         // Ctrl+C reaches the launcher too, which saves the worlds and ends. Wait for that.
         Console.CancelKeyPress += (_, e) => e.Cancel = true;
+        // Explaining a stop waits for a save, and the lines that follow do not wait for it.
+        var explaining = new System.Collections.Concurrent.ConcurrentBag<Task>();
+        var stopped = new System.Collections.Concurrent.ConcurrentDictionary<string, ulong>(StringComparer.Ordinal);
+        // The save that each world went on from.
+        var resumed = new System.Collections.Concurrent.ConcurrentDictionary<string, Digest>(StringComparer.Ordinal);
+        void Explain(string line, Why.Stopped stop) {
+            stopped[stop.World] = stop.Tick;
+            string[] lines;
+            try {
+                lines = runs.BuildOf(stop.World, stop.Plan) is var (made, world) ? [.. Why.Explained(made, world, root, stop)] : [line];
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException or Refusal or InvalidOperationException) {
+                lines = [line, $"  puckc could not explain this: {e.Message}"];
+            }
+            var others = families.Length > 1 ? $"The other worlds go on without it. " : "";
+            var next = ticks == 0 ? $"Save a change, and `{stop.World}` goes on from tick {stop.Tick}." : $"Change the code and run it again, and `{stop.World}` goes on from tick {stop.Tick}.";
+            Console.WriteLine(string.Join(Environment.NewLine, [.. lines, others + next]));
+        }
         // Forward all lines except healthy frame reports.
         process.OutputDataReceived += (_, e) => {
             if (e.Data is not { } line) return;
+            if (Why.Stopped.Read(line) is { } stop) {
+                explaining.Add(Task.Run(() => Explain(line, stop)));
+                return;
+            }
+            if (Resumed().Match(line) is { Success: true, Groups: var from }) resumed[from[1].Value] = Digest.Parse(from[2].Value, "REL17", "checkpoint");
             runs.Hear(line);
+            if (Failed().Match(line) is { Success: true, Groups: var edit }) {
+                if (edit[3].Value == "first tick") return;
+                explaining.Add(Task.Run(() => Console.WriteLine(string.Join(Environment.NewLine, [.. runs.BuildOf(edit[1].Value, edit[2].Value) is var (made, _) ? Why.Refused(made, edit[1].Value, edit[4].Value) : [line], "Every world goes on as before. Save a change to try again."]))));
+                return;
+            }
             if (frames || !Smooth(line)) Console.WriteLine(line);
         };
         runs.Give(worlds);
+        runs.Keep(initial);
         if (!process.Start()) throw new IOException("Failed to start the launcher executable");
         Console.WriteLine($"dice {rolled}, store {root} (same seed with --fresh --dice {rolled}, replacing the local save)");
         process.BeginOutputReadLine();
@@ -196,36 +231,54 @@ public static partial class LocalPlayer {
                     return false;
                 }
                 runs.Give(c.Worlds);
+                runs.Keep(c);
                 Edit(root, latest = c);
                 return true;
             }).Run(stop.Token, snapshot);
         }
         process.WaitForExit();
+        Task.WaitAll([.. explaining]);
         if (process.ExitCode != 0 || !headless) return process.ExitCode;
         var (now, behind) = (InstallRecord.Of(root), 0);
-        var fastest = worlds.Max(w => w.Plan.Rate);
-        foreach (var world in worlds) {
+        // The save that each world went on from can be older than the newest one before the run, if the node could not use that one.
+        var from = worlds.Select(world => resumed.TryGetValue(world.World, out var name) && Checkpoint.Decode(Save(root, name)) is var save
+            ? (save.Tick, Files.LoadPlan(objects, world.World, save.Plan.ToString()).Plan.Rate) : (Tick: 0UL, world.Plan.Rate)).ToArray();
+        // A world that stopped does not take the ticks that end the run.
+        int[] going = [.. Enumerable.Range(0, worlds.Length).Where(i => !stopped.ContainsKey(worlds[i].World))];
+        var played = new ulong[worlds.Length];
+        if (ticks != 0 && going.Length > 0) {
+            var due = Instants.Due(from);
+            foreach (var (count, k) in Instants.Played([.. going.Select(i => due[i])], [.. going.Select(i => worlds[i].Plan.Rate)], ticks).Select((c, k) => (c, k))) played[going[k]] = count;
+        }
+        foreach (var (world, i) in worlds.Select((w, i) => (w, i))) {
             var end = Last(root, now, world.World);
+            // A world that failed in its first tick has nothing to save.
+            if (end == null && stopped.ContainsKey(world.World)) continue;
             if (end == null) throw new IOException($"World `{world.World}` ended before its first tick and has no save");
-            // The worlds take their first ticks together, so a slower one ends on the last instant it shares with that count.
-            var passed = (ulong)((UInt128)(ticks - 1) * world.Plan.Rate / fastest) + 1;
-            // The record names the save that this run went on from, which is an older one if the node could not use the newest.
-            var from = now.Worlds.Single(w => w.Of.Family == world.World).Older;
-            if (ticks != 0 && end.Tick != checked((from == default ? 0 : Checkpoint.Decode(Save(root, from)).Tick) + passed))
+            if (ticks != 0 && !stopped.ContainsKey(world.World) && end.Tick != checked(from[i].Tick + played[i]))
                 throw new IOException($"Could not verify a checkpoint of `{world.World}` at the requested tick");
             // An edit that the node refused leaves a world on an earlier plan.
-            var played = Files.LoadPlan(objects, world.World, end.Plan.ToString());
+            var last = Files.LoadPlan(objects, world.World, end.Plan.ToString());
             var arena = PlaySnapshot.Arena(end, Save(root, end.Snapshot));
-            Require.That(StateHash.Compute(end.Of.World, end.Tick, played.Plan.SimPlan, arena) == end.State, "NOD17", "Saved state digest does not match checkpoint");
-            Arena.CheckRestore(played.Plan, d => played.Layouts[d], arena);  // As the next start does.
+            Require.That(StateHash.Compute(end.Of.World, end.Tick, last.Plan.SimPlan, arena) == end.State, "NOD17", "Saved state digest does not match checkpoint");
+            Arena.CheckRestore(last.Plan, d => last.Layouts[d], arena);  // As the next start does.
             Console.WriteLine($"{world.World} tick {end.Tick}, state {end.State}, verified checkpoint in {root}");
-            foreach (var b in played.Plan.Blocks.Skip(1))
-                Print(b.Key, played.Layouts[b.Layout].Root, arena.Slice((int)b.Offset, (int)b.Size));
+            // A name says of which population it is by its number.
+            var called = new Dictionary<uint, string>();
+            foreach (var b in last.Plan.Blocks) {
+                foreach (var (pool, at, way) in Measure.Pools(last.Layouts[b.Layout].Root, LayoutRule.State)) {
+                    var text = string.Concat(way.Select(x => x is string key ? $".{key}" : $"[{x}]"))[1..];
+                    called.TryAdd(BinaryPrimitives.ReadUInt32LittleEndian(arena[((int)b.Offset + at + Measure.Number(pool, LayoutRule.State))..]), text);
+                }
+            }
+            foreach (var b in last.Plan.Blocks.Skip(1))
+                Print(b.Key, last.Layouts[b.Layout].Root, arena.Slice((int)b.Offset, (int)b.Size), called);
             if (end.Plan != latest.Worlds.Single(w => w.World == world.World).Plan.Hash) {
                 behind++;
                 Console.Error.WriteLine($"World `{world.World}` does not run your latest edit. The line above with `refused` says why; without one, the play ended first.");
             }
         }
+        if (ticks != 0 && !stopped.IsEmpty) return 1;
         if (behind > 0 || ticks == 0) return behind > 0 ? 1 : 0;  // While it watched edits, the examples ran after each.
         // Report failed examples via the exit code in headless runs.
         var trials = new Trials();
@@ -236,23 +289,24 @@ public static partial class LocalPlayer {
     }
 
     internal static string Number(Kind kind, ReadOnlySpan<byte> bytes) {
-        var n = new BigInteger(bytes[..kind.Size], !Int.Signed(kind));
+        var n = Int.Read(kind, bytes);
         return kind == Kind.Bool ? n.IsZero ? "false" : "true" : Bounds.Spell(kind, n);
     }
 
-    static void Print(string name, LType type, ReadOnlySpan<byte> bytes) {
+    static void Print(string name, LType type, ReadOnlySpan<byte> bytes, IReadOnlyDictionary<uint, string> called) {
         switch (type) {
             case StructType s:
                 var offsets = Measure.Struct(s, LayoutRule.State).Offsets;
                 for (var i = 0; i < s.Fields.Count; i++) {
                     var field = s.Fields[i];
-                    Print($"{name}.{field.Name}", field.Type, bytes[offsets[i]..]);
+                    if (field.Key == Scripts.Rows) continue;  // Follows from the scripts, which are printed.
+                    Print($"{name}.{field.Name}", field.Type, bytes[offsets[i]..], called);
                 }
                 break;
             case ArrayType a:
                 var (size, align) = Measure.Of(a.Element, LayoutRule.State);
                 var stride = Measure.Round(size, align);
-                for (var i = 0; i < a.Count; i++) Print($"{name}[{i}]", a.Element, bytes[(i * stride)..]);
+                for (var i = 0; i < a.Count; i++) Print($"{name}[{i}]", a.Element, bytes[(i * stride)..], called);
                 break;
             case PoolType p:
                 var pool = Measure.Pool(p, LayoutRule.State);
@@ -261,11 +315,11 @@ public static partial class LocalPlayer {
                     if ((bytes[i / 8] >> (i % 8) & 1) != 0) living.Add(i);
                 }
                 Console.WriteLine($"{name}.count = {living.Count}");
-                foreach (var i in living) Print($"{name}[{i}]", p.Element, bytes[(pool.Slots + (i * pool.Stride))..]);
+                foreach (var i in living) Print($"{name}[{i}]", p.Element, bytes[(pool.Slots + (i * pool.Stride))..], called);
                 break;
             case HandleType h:
                 var (place, generation) = (BinaryPrimitives.ReadUInt32LittleEndian(bytes), BinaryPrimitives.ReadUInt32LittleEndian(bytes[4..]));
-                Console.WriteLine($"{name} = {(generation == 0 ? "nobody" : $"{h.Pool}[{place}], generation {generation}")}");
+                Console.WriteLine($"{name} = {(generation == 0 ? "nobody" : $"{called.GetValueOrDefault(BinaryPrimitives.ReadUInt32LittleEndian(bytes[8..]), h.Pool)}[{place}], generation {generation}")}");
                 break;
             case VecType v:
                 var lanes = new string[v.Count];
@@ -278,12 +332,12 @@ public static partial class LocalPlayer {
             case EnumType e:
                 var value = Number(e.Whole, bytes);
                 if (e.Optional && value != "0") {
-                    Print(name, e.Values[1].Of!, bytes[Measure.Named(e, LayoutRule.State).Room..]);
+                    Print(name, e.Values[1].Of!, bytes[Measure.Named(e, LayoutRule.State).Room..], called);
                     break;
                 }
                 var present = e.Values.FirstOrDefault(v => v.Number.ToString() == value);
                 Console.WriteLine($"{name} = {present?.Key ?? value}");
-                if (present?.Of is { } of) Print($"{name}.{present.Key}", of, bytes[Measure.Named(e, LayoutRule.State).Room..]);
+                if (present?.Of is { } of) Print($"{name}.{present.Key}", of, bytes[Measure.Named(e, LayoutRule.State).Room..], called);
                 break;
         }
     }

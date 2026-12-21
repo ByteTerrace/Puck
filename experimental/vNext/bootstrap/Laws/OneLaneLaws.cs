@@ -33,7 +33,7 @@ static class OneLaneLaws {
             SyntaxKind.Foreign, SyntaxKind.ForeignFunction, SyntaxKind.Cell, SyntaxKind.Entry, SyntaxKind.Random, SyntaxKind.Pass, SyntaxKind.Vertex,
             SyntaxKind.Fragment, SyntaxKind.Draw, SyntaxKind.World, SyntaxKind.Rate, SyntaxKind.Seat, SyntaxKind.Port, SyntaxKind.Export,
             SyntaxKind.Instance, SyntaxKind.Budget, SyntaxKind.BudgetItem, SyntaxKind.Node, SyntaxKind.Platform, SyntaxKind.Limit, SyntaxKind.NodeEntry,
-            SyntaxKind.Interface, SyntaxKind.InterfaceFunction, SyntaxKind.Where, SyntaxKind.Fact, SyntaxKind.Handed, SyntaxKind.BehaviourType, SyntaxKind.NamedType, SyntaxKind.RangedType, SyntaxKind.ArrayType, SyntaxKind.ViewType,
+            SyntaxKind.Interface, SyntaxKind.InterfaceFunction, SyntaxKind.Where, SyntaxKind.Fact, SyntaxKind.Depth, SyntaxKind.Bound, SyntaxKind.Handed, SyntaxKind.BehaviourType, SyntaxKind.NamedType, SyntaxKind.RangedType, SyntaxKind.ArrayType, SyntaxKind.ViewType,
             SyntaxKind.ReferenceType, SyntaxKind.MaybeType, SyntaxKind.Missing, SyntaxKind.Error,
         ]);
         var operators = Enum.GetValues<TokenKind>().Where(k => k >= TokenKind.Assign).ToHashSet();
@@ -141,7 +141,7 @@ static class OneLaneLaws {
         Try("let x: E = .a(S(v)) match x { a(p) { return p } else { return v } }", before: "enum E { a(i32) b }");
         Try("let x: E = .a(S(v)) match x { a(p) { return p } b { return v } }", before: "enum E { a(i32) b }", expect: "");
         Try("g(x = S(v)) return v", before: "fn g(x: i32) { }");
-        Try("return S(v)", after: "every(v: TxN) {\n  f(v = v) == S(v)\n}\nusual(v: i32 in 0..8) { f(v = S(v)) }", expect: "");
+        Try("return S(v)", after: "property(v: TxN) {\n  f(v = v) == S(v)\n}\nworkload(v: i32 in 0..8) { f(v = S(v)) }", expect: "");
         // The interpreter runs the function called by the shader. Compare the shader itself in PIR.
         Try("return S(v)", "i64", "i64", before: "state { samples: [i64; 2] }", after: """
             pass copy: compute(2) {
@@ -154,8 +154,8 @@ static class OneLaneLaws {
               fragment -> color0 {
                 let v = f(v = 1)
                 if A(v < 0) { discard }
-                let angle = shade_angle((S(v), 1))
-                (shade_sin(S(v)), shade_cos(S(angle)), pow(S(v), exp(S(v))), smoothstep(0, 1, fract(S(v))))
+                let angle = angle_turns((S(v), 1))
+                (sin_turns(S(v)), cos_turns(S(angle)), pow(S(v), exp(S(v))), smoothstep(0, 1, fract(S(v))))
               }
               draw 3
             }
@@ -164,10 +164,10 @@ static class OneLaneLaws {
         // Exercise every argument position of the other built-ins, including type errors and calls restricted to specific blocks.
         foreach (var (names, type, result) in new[] {
             ("round floor unit_vector", "fixed64", "i32"), ("sqrt", "fixed64", "fixed64"),
-            ("from_raw", "i64", "fixed64"), ("unit_raw", "i64", "unit64"),
+            ("from_raw", "i64", "fixed64"), ("unit_from_raw", "i64", "unit64"),
             ("isqrt bswap popcount lzcnt tzcnt rotl rotr deposit extract crc32", "u32", "u32"),
             ("mul_wide clmul", "u64", "u128"), ("add_carry sub_borrow", "u64", "u64"),
-            ("size stack address latest shown shown_now shown_before draw load store exchange add swap_if claim", "u32", "u32"),
+            ("size stack address latest shown shown_now shown_before random_at load store atomic_exchange atomic_add atomic_compare_exchange view_from_pointer", "u32", "u32"),
             ("sha256_msg1 sha256_msg2 sha256_rnds2 cpuid", "u32", "u32"),
         }) {
             foreach (var word in names.Split()) {
@@ -179,8 +179,10 @@ static class OneLaneLaws {
             }
         }
         // These calls have no numeric operand.
-        words.Remove("next");
+        words.Remove("next_random");
         words.Remove("xcr0");
+        words.Remove("greatest");
+        words.Remove("least");
         Assert.True(syntax.Count + operators.Count + words.Count == 0,
             $"Add one-lane examples for {string.Join(", ", syntax)}, {string.Join(", ", operators)}, {string.Join(", ", words)}.");
     }

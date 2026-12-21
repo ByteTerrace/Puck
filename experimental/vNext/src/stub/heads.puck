@@ -34,7 +34,7 @@ export enum Verdict: u32 {
 }
 
 /// Writes the federation identifier (SHA-256 of the embedded root public key) to `to`.
-export fn federation(to: &[u8; 32]) { Sha256.hash(data = claim([u8], Root.point(), 97), out = to) }
+export fn federation(to: &[u8; 32]) { Sha256.hash(data = view_from_pointer([u8], Root.point(), 97), out = to) }
 
 /// Returns the manifest platform name for this OS: `"linux"` or `"win"`.
 export fn platform() -> [u8] {
@@ -59,7 +59,7 @@ fn check_signer(root: ptr, server: [u8], m: &Release.Manifest) -> Verdict {
   let c = stack(Release.Certificate)
   var refused = Verdict(u32(Release.certificate(text = text.rest, c = &c))) else .form
   if refused == .accepted {
-    if not Views.equal(a = c.root, b = claim([u8], Root.point(), 97)) {
+    if not Views.equal(a = c.root, b = view_from_pointer([u8], Root.point(), 97)) {
       refused = .other_root
     } else if not Release.may_sign(c = &c, channel = m.channel) {
       refused = .no_signer
