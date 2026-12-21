@@ -568,4 +568,42 @@ public static class WhyLaws {
         Includes(Ask(game, "Door.coins", 4, "--dice", "1"), "last written at tick 3", "case.puck:13", "was 7");
         Includes(Ask(game, "Door.empty", 2, "--dice", "1"), "never written");
     }
+
+    /// <summary>
+    /// Checks what an author is told when a world stops: <c>puckc run</c> and <c>puckc why</c> name the tick, the source line and the values, and an exception that the
+    /// interpreter does not meet is called an error of puckc.
+    /// </summary>
+    public static void Stopped() {
+        var home = Scratch.Fresh("why-stopped");
+        var (sources, output) = (Directory.CreateDirectory(Path.Combine(home, "group")).FullName, Path.Combine(home, "out"));
+        foreach (var s in NodeLaws.FaultGroup) File.WriteAllText(Path.Combine(sources, s.Path), s.Text);
+        var ran = StubLaws.RunProgram("dotnet", Path.Combine(AppContext.BaseDirectory, "puckc.dll"), "run", sources, "--out", output, "--fresh", "--dice", "1", "--ticks", "200", "--headless");
+        Assert.Equal(1, ran.Exit, $"exit code of `puckc run` after a world has stopped:\n{ran.Output}");
+        var text = ran.Output.ReplaceLineEndings("\n");
+        var code = NodeLaws.FaultGroup.Single(s => s.Path == "mill.puck").Text.Split('\n');
+        var at = Array.FindIndex(code, l => l.Contains("while done < work", StringComparison.Ordinal));
+        var line = $"  mill.puck:{at + 1}  {code[at].Trim().TrimEnd('{', ' ')}      done = 99, work = 100";
+        const string Headline = "World `mill` stopped after tick 100. Tick 101 did not end: a loop in `Mill.tick` needs more iterations than its `bound` allows.";
+        var told = $"{Headline}\n{line}\nThe other worlds go on without it. Change the code and run it again, and `mill` goes on from tick 100.\n";
+        Assert.True(text.Contains(told, StringComparison.Ordinal), $"`puckc run` must say:\n{told}and says:\n{text}");
+        Assert.True(text.Contains("door tick 200,", StringComparison.Ordinal) && text.Contains("shop tick 200,", StringComparison.Ordinal), $"`door` and `shop` must complete the run:\n{text}");
+
+        List<string> said = [];
+        Compiler.Why.SayStop(sources, said.Add, null, "mill", output);
+        Assert.Equal($"{Headline}\n{line}", string.Join('\n', said), "`puckc why` without a field");
+
+        // The same tick with four people at the door completes. An exception in it can come only from the machine code.
+        var root = Path.Combine(output, "run", "door+mill+shop");
+        var made = new Compiler.Session().Compile([.. Compiler.Files.Find([sources]).Select(p => Compiler.Files.Read(sources, p))], true);
+        var (world, mill) = (made.Worlds.Single(w => w.World == "mill"), made.Modules["Mill"]);
+        var stop = File.ReadLines(Path.Combine(root, "log.txt")).Select(Compiler.Why.Stopped.Read).Last(s => s is not null)!;
+        var input = TickInput.Decode(File.ReadAllBytes(Path.Combine(root, "saves", stop.Input)));
+        var fewer = (input with { Samples = input.Samples.Select(s => s with { Bytes = [4, 0, 0, 0] }).ToArray() }).Encode();
+        File.WriteAllBytes(Path.Combine(root, "saves", Digest.Of(fewer).ToString()), fewer);
+        var function = mill.Machine!.Functions.Single(f => f.Name == "tick");
+        var wrong = Compiler.Why.Explained(made, world, root, stop with { Input = Digest.Of(fewer).ToString(), Cause = $"an access to memory at address 0x0000000000000008, which the process cannot use in this way, at byte {function.Offset} of image {mill.Image}" });
+        Assert.True(wrong is ["World `mill` stopped after tick 100. Tick 101 did not end: an access to memory at address 0x0000000000000008, which the process cannot use in this way.", var place, var error]
+            && place.StartsWith("  mill.puck:", StringComparison.Ordinal) && error.Contains("this is an error of puckc and not of your code", StringComparison.Ordinal), $"an exception that the interpreter does not meet:\n{string.Join('\n', wrong)}");
+        Console.WriteLine($"why/stopped: {line.Trim()}");
+    }
 }

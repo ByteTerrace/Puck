@@ -291,8 +291,43 @@ bit for bit, whatever the number of cores.
 `puckc ask Module.function` says of each loop of a tick that may be long enough how many steps a core takes at a time, or the line that keeps
 the loop on one core and why. `puckc run --ticks n --cores k` runs `n` ticks on at most `k` cores and says how long they took.
 
-## 5. Present fields
+### A tick that fails
 
+A tick fails if a [fault](abi.md#9-a-fault-in-the-code-of-a-world) ends the code of the world, or if its sealed input or its `prev` copies do not fit
+the plan. The world then stops after its last completed tick. The other worlds of the node complete the tick and go on.
+[Their ports](input.md#5-ports) that read the stopped world hold nothing from the next instant on, and their questions to it wait.
+
+- **The state** after each tick is kept beside the arena, with the digest of each page. The [state hash](layout.md#9-the-state-hash) computes these digests anyway, and
+  only pages whose digest has changed are copied. With the protected call this costs 0.05 µs a tick for a world of 4 KiB, 0.2 µs for one of 256 KiB
+  that writes four pages, and 2.9 µs if it writes all 64 (Ryzen 7 7800X3D). After a fault, the pages of the arena that differ from their digest are copied back.
+- **Nobody reads the state in between.** All worlds of an instant seal their input before any of them ticks, saves copy the arenas between two
+  instants, and a frame reads only what a completed tick published. Chain, state hash and tick number change after the code of the tick has run.
+- **Other worlds.** A fault can follow from a proof that does not hold. The code may then have written to the state of another world. After each
+  fault the node therefore checks and restores the arena of every world. It logs `NOD31` for each one that had changed. A write to memory
+  outside of the arenas, or one without a fault, is not noticed.
+
+**Going on.** Every edit that the node takes lets the stopped worlds try the failed tick again, because the cause may lie in another world. A world
+whose plan changed tries at the next instant, migrated from its last completed tick. A world with the same plan tries once all worlds with a new plan
+have completed a tick on it. The other worlds find it again after its first completed tick. Without an edit a world tries again when the node starts anew.
+
+**The first tick on a new plan.** If it fails, the world goes back to the plan and the state that it had before the switch, and stops there. The new
+plan is refused. The next edit migrates from that state, so the `begin` of a module that the refused plan added has not been lost.
+
+**`migrate`** runs in a protected call too. A fault in it refuses the edit for all of its worlds, and every world goes on with its old plan.
+
+**What the node does meanwhile** is decided in one place, `ends_by_itself` in the [scheduler](../src/node/scheduler.puck):
+
+| Who runs the worlds | After a world has stopped |
+|---|---|
+| an author, with `puckc run` | the node waits for the next edit, even if no world ticks |
+| a player, if the world in the window has stopped | the node saves every world and ends with a [message](release.md#what-the-player-is-told-and-the-log) (`NOD32`) |
+| a server, or a player if another world has stopped | the other worlds go on |
+| a run of a fixed number of ticks | it goes on while any world ticks |
+
+At the instant of a stop the node [saves](release.md#installed-worlds-and-replays) every world. The worker thread then stores the sealed input of the
+failed tick with the saves, and logs its name with the cause.
+
+## 5. Present fields
 Each field that a pass shows copies `length` bytes from arena offset `from` to present offset `to`. Both ranges must fit (`PLN08`).
 
 ## 6. Migration programs

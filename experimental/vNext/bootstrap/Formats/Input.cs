@@ -48,10 +48,15 @@ public sealed record Reply(ushort Ask, uint Place, ulong Number, byte[] Bytes) {
 
 /// <summary>Represents all sealed inputs delivered to one world for one simulation tick.</summary>
 public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Seq<Command> Commands, Seq<Sample> Samples, Seq<Joined> Joins, Seq<Question> Questions, Seq<Reply> Replies) {
+    /// <summary>Whether this tick failed when it was recorded. Then it is the last one of its recording, and never part of a chain.</summary>
+    public bool Failed { get; init; }
+
+    const int Switches = 1, Fails = 2;
+
     public static TickInput Empty(ulong tick) => new(tick, null, Seq<Route>.Empty, Seq<Command>.Empty, Seq<Sample>.Empty, Seq<Joined>.Empty, Seq<Question>.Empty, Seq<Reply>.Empty);
 
     public byte[] Encode() {
-        var w = new ByteWriter().U64(Tick).U8(Switch is null ? 0 : 1);
+        var w = new ByteWriter().U64(Tick).U8((Switch is null ? 0 : Switches) | (Failed ? Fails : 0));
         if (Switch is { } plan) {
             w.D(plan);
         }
@@ -89,6 +94,7 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
         if (r.Remaining > 0) {
             throw new Refusal("INP10", $"Unexpected trailing data in TickInput: {r.Remaining} {(r.Remaining == 1 ? "byte remains" : "bytes remain")} after the answers. Remove the trailing {(r.Remaining == 1 ? "byte" : "bytes")}.");
         }
+        Require.That(!input.Failed, "INP02", "TickInput says that its tick failed. Only the last tick of a recording can say so.");
         return input.Canonical();
     }
 
@@ -96,8 +102,8 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
     internal static TickInput Read(ref ByteReader r) {
         var tick = r.U64("tick");
         var flags = r.U8("flags");
-        Require.That(flags <= 1, "INP02", $"TickInput flags value is {flags}; only bit 0 (switch) is defined. Clear reserved bits.");
-        Digest? sw = flags == 1 ? r.D("switch plan") : null;
+        Require.That(flags <= (Switches | Fails), "INP02", $"TickInput flags value is {flags}; only bit 0 (switch) and bit 1 (failed) are defined. Clear reserved bits.");
+        Digest? sw = (flags & Switches) != 0 ? r.D("switch plan") : null;
         var routes = new List<Route>();
         for (int i = 0, n = r.U16("route count"); i < n; i++) {
             routes.Add(new Route(r.U16("route port"), r.D("route world")));
@@ -129,7 +135,7 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
             var (ask, place, number) = (r.U16("answer ask"), r.U32("answer place"), r.U64("answer number"));
             replies.Add(new Reply(ask, place, number, r.Bytes((int)Math.Min(r.U32("answer length"), int.MaxValue), "answer bytes").ToArray()));
         }
-        return new TickInput(tick, sw, routes.ToArray(), commands.ToArray(), samples.ToArray(), joins.ToArray(), questions.ToArray(), replies.ToArray());
+        return new TickInput(tick, sw, routes.ToArray(), commands.ToArray(), samples.ToArray(), joins.ToArray(), questions.ToArray(), replies.ToArray()) { Failed = (flags & Fails) != 0 };
     }
 
     /// <summary>Validates that all lists are strictly sorted and no command consists solely of zero bytes.</summary>
@@ -230,6 +236,7 @@ public sealed record Recording(Identity Of, Seq<TickInput> Inputs) {
             var i = TickInput.Read(ref r).Canonical();
             Require.That(i.Tick == (ulong)inputs.Count + 1, "INP11", $"Recording tick {i.Tick} is out of sequence; expected {inputs.Count + 1}. Ticks must run consecutively from 1.");
             Require.That(i.Switch is null, "INP21", $"Recording tick {i.Tick} contains a switch. Name the plan and its tick when playing the recording instead.");
+            Require.That(!i.Failed || r.Remaining == 0, "INP02", $"Recording tick {i.Tick} failed, but others follow it. A recording ends with a tick that failed.");
             inputs.Add(i);
         }
         return new Recording(of, inputs.ToArray());

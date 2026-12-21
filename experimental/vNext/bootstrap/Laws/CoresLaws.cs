@@ -389,8 +389,8 @@ public static unsafe class CoresLaws {
             var text = File.ReadAllText(file).ReplaceLineEndings("\n");
             if (Path.GetFileName(file) != "team.puck") return text;
             text = Once(text, "    let left = Faults.run(", "    if place > 0 and from / max(l.grain, 1) % 8 == 5 { Os.sleep_ms(milliseconds = 1) }\n    let left = Faults.run(");
-            // The process goes on, and the text of the fault stands in the line of a cell that uses four bytes of it.
-            text = Once(text, "if fault != null { Os.fault(text = fault) }", "if fault != null {\n    store(ptr, address(inside) + 56, fault)\n    return to\n  }");
+            // The process continues, and the cache line of a cell that uses four bytes of it holds the text of the fault.
+            text = Once(text, "    Faults.pass_on(thread = thread, inner = fault)\n    Os.end_by_fault(call = fault)      // This thread runs no protected call.\n", "    store(ptr, address(inside) + 56, Faults.Call(fault).text)\n    return to\n");
             return planted is var (from, to) ? Once(text, from, to) : text;
         }
         static string Once(string text, string from, string to) {
@@ -399,7 +399,7 @@ public static unsafe class CoresLaws {
         }
         var c = new Session().Compile([.. StubLaws.Sources.Select(f => new Source(Path.GetFileName(f), Read(f)))], false);
         Assert.True(c.Succeeded, string.Join('\n', c.Diagnostics));
-        return Native.Linked([c.Modules["Team"].Pir!, .. c.Modules.Values.Where(m => m.Name is not ("Team" or "Stub") && m.Pir is not null).Select(m => m.Pir!)], ["limit", "begin", "entry_point", "Os.hear_faults"]);
+        return Native.Linked([c.Modules["Team"].Pir!, .. c.Modules.Values.Where(m => m.Name is not ("Team" or "Stub") && m.Pir is not null).Select(m => m.Pir!)], ["limit", "begin", "entry_point", "Os.hear_faults", "Host.prepare_calls"]);
     }
 
     // Helpers live as long as the process, so no stub that has some may be unmapped.
@@ -584,6 +584,7 @@ public static unsafe class CoresLaws {
         var team = stub();
         kept.Add(team);
         team.Puck("Os.hear_faults");
+        Assert.Equal(1UL, team.Puck("Host.prepare_calls") & 1, "memory for protected calls");
         team.Puck("limit", cores);
         Assert.Equal(cores - 1, (int)team.Puck("begin", 15, 1 << 20), "threads that help");
         return team;

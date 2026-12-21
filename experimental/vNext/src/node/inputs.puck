@@ -12,22 +12,40 @@ export const first: u64 = size(Identities.Recorded)
 /// Bytes of a tick record before its lists, without a switch.
 export const head: u64 = 9
 
+// Offset of the flags in a tick record, behind the tick.
+const flags_at: u64 = 8
+
+/// Returns `true` if the tick of `record` failed when it was recorded, so that it is the last one.
+export fn has_failed(record: [u8]) -> bool {
+  let flags = record[flags_at] else { return false }
+  return flags & Identities.tick_failed != 0
+}
+
+/// Sets in the first `head` bytes of `record` that its tick failed.
+export fn mark_failed(record: &[u8]) {
+  let flags = record[flags_at] else { return }
+  record[flags_at] = flags | Identities.tick_failed else { return }
+}
+
 /// Writes the header for tick `t` into `w`, optionally carrying a 32-byte switch `plan` digest (or empty for none). The
 /// lists follow: routes, seat commands, samples, new askers, questions and answers, each with its count prefixed.
 export fn begin(w: &Texts.Writer, t: u64, plan: [u8]) {
   Texts.put_low(w = &w, value = t, count = 8)
-  Texts.put_low(w = &w, value = if length(plan) == 0 then 0 else 1, count = 1)
+  Texts.put_low(w = &w, value = if length(plan) == 0 then 0 else Identities.tick_switches, count = 1)
   Texts.put(w = &w, text = plan)
 }
 
 /// Validates the TickInput for tick `t` at `r` against `p`'s seats and ports (`spec/input.md`). When `alone` is `true`
-/// (replay recordings), rejects any plan-switch flag (`Refusals.Why.not_recorded`).
+/// (replay recordings), rejects any plan-switch flag (`Refusals.Why.not_recorded`) and accepts a tick that failed.
 export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusals.Why {
   let tick = Reader.long(r = &r)
   let flags = Reader.byte(r = &r)
-  if flags > 1 { return .flags }
-  if flags == 1 { Reader.skip(r = &r, count = 32) }
-  if flags == 1 and alone { return .not_recorded }
+  // Only the last record of a recording can have failed. `recorded` checks its place.
+  if flags > (if alone then Identities.tick_switches | Identities.tick_failed else Identities.tick_switches) {
+    return .flags
+  }
+  if flags & Identities.tick_switches != 0 { Reader.skip(r = &r, count = 32) }
+  if flags & Identities.tick_switches != 0 and alone { return .not_recorded }
   var next: u32 = 0
   for i in 0..Reader.half(r = &r) {
     let port = Reader.half(r = &r)
@@ -254,8 +272,10 @@ export fn recorded(tape: [u8], world: [u8; 32], p: &Plans.Plan, after: u64, unti
       r.rest = rest
       continue
     }
+    let fails = has_failed(record = r.rest)
     let why = read(r = &r, t = t, p = &p, alone = true)
     if why != .none { return why }
+    if fails and length(r.rest) != 0 { return .flags }
   }
   return .none
 }

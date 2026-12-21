@@ -438,7 +438,8 @@ In a plain function a call with only bare numbers needs an expected type, as in
 
 - `bits(T)` gives the width as a bare integer, including in ranges.
 - `greatest(T)` and `least(T)` give the ends of an integer or fixed-point type. The end of an integer type reads
-  like the number written out: it takes the type of what stands beside it, and alone the type `T`.
+  like the number written out: it takes the type of what stands beside it, and alone the type `T`. That is also the
+  width for `~`, `wrap` and `sat`: `~greatest(u8)` and `wrap(greatest(u8) + 1)` are 0.
 - `unsigned(T)` and `signed(T)` keep the width. `wide(T)` doubles it.
   `unit(T)` maps both fixed-point types in `fraction` to `unit64` and
   preserves `float32`.
@@ -1035,8 +1036,8 @@ tick {
 The input is an optional value of the exported type: a number, vector, `bool`,
 enum, a struct of them, or an array. It is `none` until the
 other world has run and its export has arrived. Then it holds that world's state
-after its last completed tick, never one of the same instant, and keeps it if the
-other world stops. A slower world gives the same value several times, and a faster
+after its last completed tick, never one of the same instant. If the other world [stops](plan.md#a-tick-that-fails),
+the input is `none` again until that world goes on. A slower world gives the same value several times, and a faster
 one skips some.
 
 ```puck
@@ -1107,7 +1108,8 @@ What both worlds can count on:
   first.
 - Worlds that run together are saved together. After a crash both go on from one instant,
   so that neither keeps what the other has not given.
-- A question to a world that is stopped or absent waits until that world runs again. If
+- A question to a world that is stopped or absent waits until that world runs again. An answer that was decided
+  before the world stopped still arrives. If
   more ask than the range of `asker` has numbers, the last ones wait too.
 
 A function that can refuse says so in its result. For `take(...) -> Card?` the answer

@@ -27,6 +27,7 @@ public static class Runner {
         new("why/resume", WhyLaws.Resume),
         new("why/compute", WhyLaws.Compute),
         new("why/scripts", WhyLaws.Scripts),
+        new("why/stopped", WhyLaws.Stopped, Within: 60),
         new("why/closed", WhyLaws.Closed),
         new("why/operands", WhyLaws.Operands),
         new("why/rebound", WhyLaws.Rebound),
@@ -74,6 +75,10 @@ public static class Runner {
         new("x86/tables", TableLaws.Tables, TableLaws.Sample),
         new("stub/ends", EndLaws.Choice),
         new("node/ends", NodeLaws.Ends),
+        new("node/own-fault", NodeLaws.OwnFault, Within: 120),
+        new("node/stopped-world", NodeLaws.StoppedWorld, Within: 180),
+        new("node/edit-after-stop", NodeLaws.EditAfterStop, Within: 120),
+        new("node/edit-that-fails", NodeLaws.EditThatFails, Within: 120),
         new("node/starts-together", NodeLaws.StartsTogether),
         new("x86/carries", CarryLaws.Chains),
         new("front/apart", ApartLaws.Check, ApartLaws.Check),  // 6 s alone

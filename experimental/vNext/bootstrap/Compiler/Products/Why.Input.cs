@@ -85,7 +85,7 @@ internal static partial class Why {
 
         // Decisions are after begin and before tick. Repeating a question reuses its earlier decision.
         void Decide(IReadOnlyList<CallRecords.Step> steps) {
-            foreach (var q in recording!.Inputs[(int)now - 1].Questions) {
+            foreach (var q in InputOf(now)!.Questions) {
                 var answer = world.Plan.Answers[q.Answer];
                 int row = Row(answer, q.Asker);
                 var decided = Memory.AsSpan(row + (int)Answer.DecidedAt);

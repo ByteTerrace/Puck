@@ -31,6 +31,7 @@ export struct Mapping { plan: Plan.Plan file: [u8] }
 
 struct Entry {
   file: [u8]
+  name: [u8]           // SHA-256 digest of the image, in the plan's file.
   image: Pkm.Image
   slots: [u8]          // Binding slot pairs from Plan.next_code.
   at: ptr
@@ -69,6 +70,7 @@ fn check(root: ptr, plan: &Plan.Plan, entries: &[Entry]) -> Refusal {
     if not Plan.next_code(r = &r, isa = Cpu.isa(), code = &next) { return .slot }
     e.slots = next.slots
     let name = next.image[0..32] else { return .header }
+    e.name = name
     let opened = stack(Texts.Cursor)
     let found = Cas.open_object(root = root, folder = .objects, name = name, to = &opened)
     if found == .refused { return .pages }
@@ -200,6 +202,28 @@ export fn export_instance(mapping: ptr, instance: u32, ordinal: u32) -> ptr {
   let mappings = claim(&[Mapping], mapping, 1)
   let code = Plan.code_of(plan = &mappings[0].plan, index = instance) else { return null }
   return export_address(mapping = mapping, code = code, ordinal = ordinal)
+}
+
+/// An instruction in the code of a mapped plan.
+export struct Place {
+  image: [u8]          /// SHA-256 digest of the image that holds it
+  offset: u32          /// offset in that image, in bytes
+}
+
+/// Finds the image of `mapping` whose code holds the instruction at `at`. Returns `false` if none does.
+export fn find(mapping: ptr, at: ptr, to: &Place) -> bool {
+  let mappings = claim(&[Mapping], mapping, 1)
+  let entries = claim(&[Entry], mapping + size(Mapping), min(mappings[0].plan.codes, 4096))
+  for i in 0..length(entries) bound 4096 {
+    let e = &entries[i]
+    let offset = wrap(u64(at) - u64(e.at))
+    if offset < e.image.constants_at {
+      to.image = e.name
+      to.offset = u32(offset)
+      return true
+    }
+  }
+  return false
 }
 
 /// Returns the byte capacity of reservable pool `pool` (`Plan.pool_bytes`).

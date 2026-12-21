@@ -354,17 +354,21 @@ public sealed partial class Checker {
 
     /// <summary>Returns <c>i32</c> for untyped integer expressions, or reports T039 for untyped decimals and vectors.</summary>
     Ty Alone(params Syntax[] terms) {
-        // `greatest(u32) - 1` alone is a `u32`, and the length of a table a `u64` as any other length.
-        Ty? Ended(Syntax s) => EndOf(s) ?? (IsTableLength(s) ? Ty.U64 : null) ?? s.Nodes.Select(Ended).FirstOrDefault(t => t is not null);
-        return terms.Max(Numbers) == Bare.Whole ? terms.Select(Ended).FirstOrDefault(t => t is not null) ?? Ty.I32 : Unsettled(terms);
+        return terms.Max(Numbers) == Bare.Whole ? terms.Select(TypeNamedIn).FirstOrDefault(t => t is not null) ?? Ty.I32 : Unsettled(terms);
     }
+
+    /// <summary>
+    /// Returns the integer type that a known number in <paramref name="s"/> names, or null: <c>greatest(u32) - 1</c> alone is a <c>u32</c>, and the length of a table a <c>u64</c> as
+    /// any other length. The condition of a conditional says nothing about its value.
+    /// </summary>
+    Ty? TypeNamedIn(Syntax s) => EndOf(s) ?? (IsTableLength(s) ? Ty.U64 : null) ?? s.Nodes.Skip(s.Kind == SyntaxKind.Conditional ? 1 : 0).Select(TypeNamedIn).FirstOrDefault(t => t is not null);
 
 
     /// <summary>Returns whether <paramref name="s"/> is a literal number or names a constant without a type.</summary>
     bool IsNumber(Syntax s) => s.Kind == SyntaxKind.Number || Known(s) is not null;
 
     /// <summary>Collects literals and untyped constants that can determine an expression's numeric type (skipping conditional conditions).</summary>
-    IEnumerable<Syntax> BareNumbers(Syntax s) => IsNumber(s) ? [s] : s.Nodes.Skip(s.Kind == SyntaxKind.Conditional ? 1 : 0).SelectMany(BareNumbers);
+    IEnumerable<Syntax> BareNumbers(Syntax s) => IsNumber(s) || IsBits(s) ? [s] : s.Nodes.Skip(s.Kind == SyntaxKind.Conditional ? 1 : 0).SelectMany(BareNumbers);
 
     /// <summary>Name span and initializer of an unannotated <c>let</c>/<c>var</c> holding only untyped literals.</summary>
     (Span Name, Syntax Value)? nameless;
@@ -610,12 +614,20 @@ public sealed partial class Checker {
     bool IsTableLength(Syntax s) => IsLength(s) && !functions.ContainsKey("length") && ArgumentsOf(s) is [{ Value: var table }]
         && (table.Kind == SyntaxKind.Name && !locals.ContainsKey(table.Text) && constants.TryGetValue(table.Text, out var own) && !Untyped(own) || Others(table) is not null);
 
+    /// <summary>Whether <paramref name="s"/> is the width of a type, <c>bits(u32)</c>: a number that is known here.</summary>
+    static bool IsBits(Syntax s) => s.Kind == SyntaxKind.Invoke && s.Nodes.Count > 0 && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "bits" };
+
+    /// <summary>Whether <paramref name="s"/> cuts its operand to a width, which a type named in it supplies: <c>~greatest(u8)</c>, <c>wrap(greatest(u8) + 1)</c>.</summary>
+    bool CutsToNamedType(Syntax s) => (s.Kind == SyntaxKind.Unary && s.Operator is { Kind: TokenKind.Tilde }
+        || s.Kind == SyntaxKind.Invoke && s.Nodes.Count > 0 && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "wrap" or "sat" }) && TypeNamedIn(s) is not null;
+
     Bare Numbers(Syntax s) => s.Kind switch {
+        SyntaxKind.Unary or SyntaxKind.Invoke when CutsToNamedType(s) => Bare.Typed,
         SyntaxKind.Number when s.Letter is not null => Bare.Whole,
         SyntaxKind.Number => Lexer.DigitsOf(s.Text) < s.Text.Length ? Bare.Typed : s.Text.Contains('.') ? Bare.Fraction : Bare.Whole,
         SyntaxKind.Name or SyntaxKind.Select => Known(s) is { } k ? k.Whole ? Bare.Whole : Bare.Fraction : Bare.Typed,
         SyntaxKind.Dotted => Bare.Whole,
-        SyntaxKind.Invoke when s.Nodes.Count > 0 && (s.Nodes[0].Kind == SyntaxKind.Dotted || s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "bits" }) => Bare.Whole,
+        SyntaxKind.Invoke when s.Nodes.Count > 0 && (s.Nodes[0].Kind == SyntaxKind.Dotted || IsBits(s)) => Bare.Whole,
         SyntaxKind.Invoke when EndOf(s) is not null || IsTableLength(s) => Bare.Whole,
         SyntaxKind.Group when s.Nodes.Count > 1 => s.Nodes.Max(Numbers) == Bare.Typed ? Bare.Typed : Bare.Fraction,
         SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary when s.Nodes.Count > 0 && !s.Has("not") => s.Nodes.Max(Numbers),
@@ -1623,7 +1635,7 @@ public sealed partial class Checker {
         if (op.Kind == TokenKind.Tilde && Typeless(s, "~", want) is { } none) {
             return none;
         }
-        var a = Bind(inner, want);
+        var a = Bind(inner, op.Kind == TokenKind.Tilde && Flexible(inner) ? TypeNamedIn(inner) ?? want : want);
         if (a.Type.IsUnknown) {
             return a;
         }

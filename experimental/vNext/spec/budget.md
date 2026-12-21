@@ -168,12 +168,14 @@ calls count as 8 MiB to allow for driver compilation.
 For plan `B` composed against predecessors `P` ([migration programs](plan.md#6-migration-programs)):
 
 ```
-cpu need(B)      = max over A in P ∪ {none} of (arena(A) + slots(A) + beside(A, B))
-                 + arena(B) + slots(B) + running(B)
+cpu need(B)      = max over A in P ∪ {none} of (arena(A) + last(A) + slots(A) + beside(A, B))
+                 + arena(B) + last(B) + slots(B) + running(B)
 running(X)       = envs(X) + inputs(X)
 beside(A, B)     = running(A)                where running(A) < running(B)
                  = running(A) − running(B)   otherwise
 arena(X)         = X's arena size (multiple of 4096)
+last(X)          = arena(X) + arena(X) / 4096 × 16, the state after the last completed tick
+                   and the digests of its pages                                        (spec/plan.md §4)
 slots(X)         = 64 + 3 × round(64 + round(P_X, 8) + P_X, 64)                      (spec/layout.md §10)
 envs(B)          = Σ over instance blocks of 40 + 8 × inputs                           (spec/abi.md §1)
 inputs(B)        = rate(B) × max TickInput(B)

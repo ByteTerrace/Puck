@@ -34,7 +34,7 @@ composer waits up to 5 seconds for the node’s answer to the last edit.
 `--headless` plays at the same pace and takes edits without a window. End it with
 Ctrl+C: it saves, checks the saves and prints the state. It exits with 1 if a world
 does not run the last edit. `--ticks n` instead computes n ticks as fast as it can and
-takes no edits.
+takes no edits. It exits with 1 if a world stopped.
 
 ## Asking why
 
@@ -43,6 +43,8 @@ assignment, its conditions and the values they used. The tick is absolute, start
 at 1. An assignment counts even when it writes the same value. An unexecuted
 assignment does not count. Use `--deeper` for more of the chain.
 
+- If a world [stopped](../../spec/plan.md#a-tick-that-fails), leave out the field and the tick: `puckc why <path>` names the tick that failed, its source line and the values there.
+  Give the sources as they were. With `--recording` it explains the failed tick at the end of the recording. `puckc run` [says the same](Products/Why.Stop.cs) when it happens.
 - Ask about a scalar, a vector or one lane, a record, or a member of an array element
   such as `Eclipse.totals[0].scoops`. A missing optional record gives `none` for
   its members. Loop iterations start at zero. When one statement

@@ -1,6 +1,6 @@
-/// Implements the 31-entry host function table handed to the node (`spec/abi.md` §5), plus shared state for mapped
-/// code, worker threads, and deferred plan reclamation. Unimplemented entries return their contract's failure value.
-/// This module is `raw` because calls exchange addresses across the launcher-node boundary.
+/// Implements the host function table handed to the node (`spec/abi.md` §5), plus shared state for mapped code, worker
+/// threads, and deferred plan reclamation. Unimplemented entries return their contract's failure value. This module is
+/// `raw` because calls exchange addresses across the launcher-node boundary.
 raw module Host
 import Os
 import Cas
@@ -8,6 +8,7 @@ import Map
 import Plan
 import Cpu
 import Bytes
+import Faults
 import Http
 import Gates
 import Saves
@@ -17,9 +18,11 @@ import Texts
 
 // SHA-256(tag("puck.host.v1") || table text), spec/abi.md §5.
 const interface: [u8] = [
-  113, 12, 129, 224, 179, 1, 178, 114, 166, 71, 160, 56, 119, 226, 44, 1, 143, 122, 127, 147, 149, 79, 235, 73, 233,
-  198, 120, 55, 211, 100, 126, 152
+  187, 127, 192, 3, 11, 67, 104, 154, 183, 34, 115, 13, 13, 234, 55, 175, 52, 206, 153, 222, 67, 195, 181, 31, 206, 30,
+  11, 30, 9, 198, 224, 192
 ]
+
+const entry_count: u32 = 32
 
 struct State {
   root: ptr
@@ -56,8 +59,9 @@ struct Retired { mapping: u64 epoch: u64 }
 foreign puck { fn worker(host: ptr, arena: ptr, argument: u64) -> u32 }
 
 /// Allocates and initializes the host function table backed by the store at `directory`. Returns `null` if the OS
-/// refuses to reserve the 24 KiB block or protect the table page.
+/// refuses to reserve the 24 KiB block or the memory for protected calls, or to protect the table page.
 export fn table(directory: ptr) -> ptr {
+  if not prepare_calls() { return null }
   // Layout: 4 KiB each for table, next plan digest, workers, retired plans, gate table, and last log line.
   let t = Os.reserve(bytes = 24576)
   if t == null { return null }
@@ -67,8 +71,8 @@ export fn table(directory: ptr) -> ptr {
   store(u32, t + 40, 1)
   store(u32, t + 44, 4096)
   store(u32, t + 48, 1)
-  store(u32, t + 52, 31)
-  let entries = claim(&[ptr], t + 56, 31)
+  store(u32, t + 52, entry_count)
+  let entries = claim(&[ptr], t + 56, entry_count)
   entries[0] = address(log)
   entries[1] = address(now_ns)
   entries[2] = address(sym)
@@ -100,6 +104,7 @@ export fn table(directory: ptr) -> ptr {
   entries[28] = address(saved)
   entries[29] = address(edit)
   entries[30] = address(team)
+  entries[31] = address(attempt)
   if not Os.protect(at = t, bytes = 4096, executable = false) { return null }
   let s = &State(address(state))
   s.root = directory
@@ -114,6 +119,14 @@ export fn table(directory: ptr) -> ptr {
   Saves.begin(root = directory)
   Os.steady_waits()
   return t
+}
+
+/// Reserves the memory that protected calls need (`Faults`). Returns `false` if the OS refuses it.
+export fn prepare_calls() -> bool {
+  let memory = Os.reserve(bytes = Faults.room)
+  if memory == null { return false }
+  Faults.begin(memory = memory)
+  return Os.protect(at = memory, bytes = Faults.code_room, executable = true)
 }
 
 /// Sets the channel server address (`"a.b.c.d:port"`) used to fetch missing or corrupt objects. Pass `null` to disable
@@ -509,4 +522,29 @@ fn edit(view: ptr, length: ptr) -> u32 {
 fn team(helpers: u32, stack: u64) -> u32 {
   if State(address(state)).sealed { return 0 }
   return Team.begin(helpers = helpers, stack = stack)
+}
+
+// The bytes at `text` that `attempt` may write.
+const fault_text_most: u64 = 256
+
+// attempt: runs target(context) on the thread that called `run`, in a protected call (`Faults`). Returns 0 if target
+// returned. If a fault in the code of `plan` ended it, writes what happened to the 256 bytes at `text` and returns their
+// count. A fault in other code, such as the node's own, ends the process.
+fn attempt(plan: u64, target: ptr, context: ptr, text: ptr) -> u32 {
+  let call = Faults.run_tick(thread = Os.thread_id(), target = target, context = context)
+  if call == null { return 0 }
+  let ended = &Faults.Call(call)
+  let place = stack(Map.Place)
+  if not Map.find(mapping = ptr(plan), at = ended.instruction, to = &place) { Os.end_by_fault(call = call) }
+  let w = stack(Texts.Writer)
+  w.to = claim(&[u8], text, fault_text_most)
+  Faults.describe(w = &w, cause = ended.cause, text = ended.text, address = ended.address)
+  // The name of the image and the offset lead to the source line of an exception. The text of a `fault` names its place.
+  if ended.cause != .program {
+    Texts.put(w = &w, text = ", at byte ")
+    Texts.put_number(w = &w, value = place.offset)
+    Texts.put(w = &w, text = " of image ")
+    Texts.put_hex(w = &w, bytes = place.image)
+  }
+  return u32(min(w.used, fault_text_most))
 }

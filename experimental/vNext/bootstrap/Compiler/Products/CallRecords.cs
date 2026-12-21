@@ -680,14 +680,12 @@ public static class CallRecords {
 
     internal sealed class Playback(Plan plan, byte[] memory, List<Step> steps) {
         internal byte[] Memory => memory;
-        internal void Advance(ulong t, Action<Step, string>? entering = null, Action<IReadOnlyList<Step>>? decide = null) {
+        internal void Advance(ulong t, Action<Step, string>? entering = null, Action<IReadOnlyList<Step>>? decide = null, IReadOnlySet<Block>? added = null) {
             foreach (var s in steps) BinaryPrimitives.WriteUInt64LittleEndian(memory.AsSpan(s.Env - Begins), t);
-            if (t == 1) {
-                foreach (var s in steps.Where(s => s.Begins)) {
-                    entering?.Invoke(s, "begin");
-                    s.Run.Steps = 1_000_000_000;
-                    s.Run.Call("begin", [[s.Self], [s.Env]]);
-                }
+            foreach (var s in steps.Where(s => s.Begins && (t == 1 || added?.Contains(s.Block) == true))) {
+                entering?.Invoke(s, "begin");
+                s.Run.Steps = 1_000_000_000;
+                s.Run.Call("begin", [[s.Self], [s.Env]]);
             }
             decide?.Invoke(steps);
             foreach (var s in steps.Where(s => s.Ticks)) {

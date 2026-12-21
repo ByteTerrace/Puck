@@ -24,8 +24,8 @@ const split_signature: [u8] = [
 ]
 
 // What happened first, by step (`Faults.per_step`): `32 * step` for a step that left the loop, `32 * step + 16 + place` for
-// a range from `step` that faulted at `place`. That place runs no other range of the loop, so its text is the one of this
-// fault.
+// a range from `step` that faulted at `place`. That place runs no other range of the loop, so its last call is the one of
+// this fault.
 const nothing: u64 = 0xFFFFFFFFFFFFFFFF
 
 // Each cell is a cache line of its own, so that a claim does not slow a reader of the rest.
@@ -44,17 +44,14 @@ foreign puck { fn steps(context: ptr, from: u32, to: u32, place: u32) -> u32 }
 export fn limit(cores: u32) { Loop(address(loop)).limit = cores }
 
 /// Starts up to `helpers` threads with a stack of `stack` bytes each, and returns how many help. A second call starts
-/// none.
+/// none. `Faults.begin` has to run first.
 export fn begin(helpers: u32, stack: u64) -> u32 {
   let l = &Loop(address(loop))
   if l.helpers != 0 { return l.helpers }
   let cores = if l.limit != 0 then l.limit else min(Cpu.cores(threads = Os.processors()), usual_cores)
   let wanted = min(min(helpers, sat(cores - 1)), places - 1)
   if wanted == 0 { return 0 }
-  let memory = Os.reserve(bytes = Faults.room)
-  if memory == null { return 0 }
-  Faults.begin(memory = memory, event = address(first))
-  if not Os.protect(at = memory, bytes = 4096, executable = true) { return 0 }
+  Faults.watch(event = address(first))
   var made: u32 = 0
   for place in 1..wanted + 1 bound 15 {
     if not Os.thread(start = address(help), given = ptr(u64(place)), stack = stack) { break }
@@ -90,7 +87,8 @@ fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
   add(u32, address(r.open), 1)
   // A helper counts itself in `asleep` before it looks at `open` for the last time.
   if add(u32, address(r.asleep), 0) != 0 { Os.wake(at = address(r.open), count = 0xFFFFFFFF) }
-  work(place = 0, thread = Os.thread_id())
+  let thread = Os.thread_id()
+  work(place = 0, thread = thread)
   add(u32, address(r.open), 1)
   // A helper that comes in after this finds the loop shut. One that came in before has ended its last range as it goes.
   var turns: u32 = 0
@@ -101,9 +99,12 @@ fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
     if turns < 1000 { rest() } else { Os.sleep_ms(milliseconds = 0) }
   }
   let event = load(u64, address(first))
-  let fault = if event != nothing and event & 16 != 0 then Faults.text(place = event & 15) else null
+  let fault = if event != nothing and event & 16 != 0 then Faults.last(place = event & 15) else null
   exchange(u32, address(l.taken), 0)
-  if fault != null { Os.fault(text = fault) }
+  if fault != null {
+    Faults.pass_on(thread = thread, inner = fault)
+    Os.end_by_fault(call = fault)      // This thread runs no protected call.
+  }
   return if event == nothing then to else u32(min(event / 32, to))
 }
 
@@ -123,7 +124,8 @@ fn work(place: u32 in 0..places, thread: u64) {
       from = wrap(u32(from)),
       to = wrap(u32(to)),
     ) else {
-      if not Faults.stopped(place = place) { happened(event = wrap(from * 32 + 16 + place)) }
+      let by_fault = Faults.Call(Faults.last(place = place)).cause != .thread
+      if by_fault { happened(event = wrap(from * 32 + 16 + place)) }
       return
     }
     if left < to { happened(event = wrap(u64(left) * 32)) }
