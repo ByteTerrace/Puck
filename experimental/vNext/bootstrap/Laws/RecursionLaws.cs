@@ -15,6 +15,7 @@ namespace Puck.Laws;
 public static unsafe class RecursionLaws {
     public static void Hold() {
         Limits();
+        Priced();
         Edited();
         Run(1, 60);
     }
@@ -331,6 +332,24 @@ public static unsafe class RecursionLaws {
     }
 
     static ulong deepest;
+
+    /// <summary>A <c>usual</c> block of a recursive function is priced for the calls that its limits allow, and with twice as many the price is about twice as high.</summary>
+    static void Priced() {
+        static ulong Usual(int bound) {
+            var made = new Session().Compile([new Source("ways.puck", $$"""
+                module Ways
+                export fn ways(east: u32, north: u32) -> u32 depth 40 bound {{bound}} {
+                  if east == 0 or north == 0 { return 1 }
+                  return wrap(ways(east = east - 1, north = north) + ways(east = east, north = north - 1))
+                }
+                usual(n: u32 in 0..=4) { ways(east = n, north = 3) }
+                """)], false);
+            Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(3)));
+            return Usuals.Price(made.Modules, made.Modules["Ways"], Zen2.Core, Tier.Low) is [{ Refused: null } one] ? one.Usual : throw new LawFailure("the block of `ways` has no price");
+        }
+        var (few, many) = (Usual(4096), Usual(8192));
+        Assert.True(few > 4096 * 500 && many > few * 19 / 10 && many < few * 21 / 10, $"4096 calls are priced at {few} ps, and 8192 at {many}");
+    }
 
     /// <summary>A build after an edit of a limit, or of what makes a function recursive, gives what a build from nothing gives.</summary>
     static void Edited() {
