@@ -638,7 +638,8 @@ static class LayoutCodec {
             end = at + len;
         }
         r.End("LAY99");
-        var d = new LayoutDescriptor(rule, rootType, image);
+        // What only crosses between worlds has no defaults, and zeros need not be a value of it.
+        var d = new LayoutDescriptor(rule, rootType, image.AsSpan().ContainsAnyExcept((byte)0) ? image : null);
         var again = d.Encode();
         if (!again.AsSpan().SequenceEqual(bytes)) {
             var at = 0;

@@ -504,7 +504,8 @@ static class PopulationLaws {
               let v = stack(Layouts.Layout)
               let types = claim(&[Layouts.Type], address(room), 64)
               if Layouts.open(v = &v, types = &types, text = text) != .none { return 2 }
-              return if Layouts.holds(v = &v, block = block) then 1 else 0
+              let root = v.types[v.root] else { return 3 }
+              return (if Layouts.holds(v = &v, block = block) then 1 else 0) + (if root.zeros then 10 else 0)
             }
             """), Own("node", "layouts"), Own("node", "programs"), Own("node", "reader"), Own("node", "refusals"),
             .. new[] { "views", "wholes", "texts", "sha256", "cpu", "primes" }.Select(n => Own("std", n))]);
@@ -530,16 +531,54 @@ static class PopulationLaws {
                 want = 0;
             }
             seen[want]++;
-            const int home = 4096;
-            const int Room = 4096;
-            var (first, whole) = (Measure.Round(text.Length, 8), Measure.Round(block.Length, 8));
-            var memory = new byte[first + whole + Room];
-            text.CopyTo(memory, 0);
-            block.CopyTo(memory, first);
-            var got = (uint)new Interpreter(linked, memory) { MemoryBase = home }.Call("loads", [home], [text.Length], [home + first], [block.Length], [home + first + whole], [Room])[0][0];
+            var got = Asked(text, block) % 10;
             Assert.True(got == want, $"a span {low} is {(want == 1 ? "loaded" : "refused")} by the compiler, and the node says {got}");
         }
         Assert.True(seen.All(n => n > 50), $"of the states, {seen[0]} are refused and {seen[1]} loaded");
+
+        // Whether a seat may use a type hangs on its zeros, which are the command of one that gives none.
+        seen = new int[2];
+        for (var i = 0; i < 400; i++) {
+            var type = (StructType)Any(0);
+            var zeros = new byte[Measure.Struct(type, LayoutRule.State).Size];
+            var one = new LayoutDescriptor(LayoutRule.State, type);
+            var want = 11U;
+            try {
+                Restore.Check(one, zeros);
+            } catch (Refusal r) when (r.Code == "LAY10") {
+                want = 0;
+            }
+            seen[want & 1]++;
+            var got = Asked(LayoutDescriptor.Decode(one.Encode()).Encode(), zeros);
+            Assert.True(got == want, $"zeros are {(want == 11 ? "a" : "no")} value of {type}, and the node says {got}");
+        }
+        Assert.True(seen.All(n => n > 50), $"of the types, zeros are a value of {seen[1]} and none of {seen[0]}");
+
+        LType Any(int deep) {
+            var low = rng.Next(4) == 0 ? 1 : -3;
+            switch (deep == 0 ? 0 : rng.Next(deep > 2 ? 3 : 6)) {
+                case 1: return new ScalarType(Kind.I32, new Bounds(low, 9));
+                case 2: return new VecType(Kind.I16, 2, new Bounds(low, 9));
+                case 3: return new ArrayType(Any(deep + 1), 3);
+                case 4: {
+                    var held = Any(deep + 1);
+                    return new EnumType(Kind.U8, false, new EnumValue[] { new("none", 0, Seq<string>.Empty), new("some", 1, Seq<string>.Empty) { Of = held, Start = new byte[Measure.Of(held, LayoutRule.State).Size] } }, Seq<EnumValue>.Empty) { Optional = true };
+                }
+                case 5: return new EnumType(Kind.U16, false, new EnumValue[] { new("a", Math.Max(low, 0), Seq<string>.Empty), new("b", 7, Seq<string>.Empty) }, Seq<EnumValue>.Empty);
+                case 0 when deep > 0: return LType.Of(Kind.U32);
+            }
+            var bare = new StructType(new Field("low", LType.Of(Kind.I32)), new Field("high", LType.Of(Kind.I64)), new Field("held", Any(deep + 1)), new Field("more", Any(deep + 1)));
+            return rng.Next(2) == 0 ? bare : bare with { Facts = new LayoutFact[] { new(new LayoutTerm[] { new(0, Kind.I32, 1), new(8, Kind.I64, -1) }, rng.Next(-1, 2)) } };
+        }
+
+        uint Asked(byte[] text, byte[] block) {
+            const int home = 4096, room = 4096;
+            var (first, whole) = (Measure.Round(text.Length, 8), Measure.Round(block.Length, 8));
+            var memory = new byte[first + whole + room];
+            text.CopyTo(memory, 0);
+            block.CopyTo(memory, first);
+            return (uint)new Interpreter(linked, memory) { MemoryBase = home }.Call("loads", [home], [text.Length], [home + first], [block.Length], [home + first + whole], [room])[0][0];
+        }
     }
 
     /// <summary>Plays the editions of a world one after the other, in the node and by the interpreter, and compares the state of each tick.</summary>
