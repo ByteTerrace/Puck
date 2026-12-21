@@ -38,6 +38,12 @@ assignment does not count. Use `--deeper` for more of the chain.
   such as `Eclipse.totals[0].scoops`. A missing optional record gives `none` for
   its members. Loop iterations start at zero. When one statement
   writes the same place repeatedly, the answer gives the count and shows an example.
+- For a population ask for `Meadow.flock.count` or `Meadow.flock[3].at`. A number
+  selects the current occupant of a place. Use `Meadow.flock[3:1].at` to follow
+  generation 1 of place 3, or `Grove.flock[id].at` if `id` is a saved `flock.Id`
+  in that instance. A removed ID gives `none`, even after its place is taken again.
+- A function's declared `where` facts appear with their values at the call. A fact
+  proved at compile time can justify an operation without a test during play.
 - Give `--against` a second dice value or a directory of edited sources. Comparison
   begins at the initial state and stops at the first tick when the selected values
   differ, even if they agree again later. Prefix a directory named in hex with `./`.

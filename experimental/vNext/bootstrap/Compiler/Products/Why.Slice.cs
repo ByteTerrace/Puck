@@ -21,6 +21,7 @@ internal static partial class Why {
         public Branches? Tests { get; set; }
         public Site? Where { get; init; }
         public bool? Held { get; set; }
+        public bool FromPeer { get; init; }
         public Cause?[]? Parts { get; init; }
     }
 
@@ -200,7 +201,10 @@ internal static partial class Why {
         static Cause? Facts(Frame callee, Pir.Call call, ValuesAt env) {
             if (callee.Declared is not { Facts.Count: > 0 } function) return null;
             var facts = new List<Cause>();
+            var absent = function.Result is Ty.Maybe maybe && (maybe.Of is Ty.View { Count: null }
+                ? env[call.Results[^1].Name][0] == ulong.MaxValue : env[call.Results[^1].Name][0].IsZero);
             foreach (var fact in function.Facts.DistinctBy(f => f.Said)) {
+                if (absent && fact.OfResult) continue;
                 var inputs = new List<string>();
                 foreach (var term in fact.Names) {
                     var result = term.Of < 0;
@@ -210,6 +214,8 @@ internal static partial class Why {
                     var v = values[index];
                     if (v.Type.Kind == Kind.Ptr) continue;
                     var name = result ? "result" : function.Parameters[term.Of].Name;
+                    var type = result ? function.Result : function.Parameters[term.Of].Type;
+                    if (type is Ty.View { Count: null } && term.Leaf == 1) name = $"length({name})";
                     inputs.Add($"{name} = {Show(v.Type, env[v.Name])}");
                 }
                 var at = function.Syntax.All(SyntaxKind.Fact).Where(s => s.Text.Contains(fact.Said, StringComparison.Ordinal))
@@ -285,7 +291,9 @@ internal static partial class Why {
                     if (i is Pir.Call call) {
                         for (var k = 0; k < call.Results.Count; k++) {
                             var result = call.Results[k];
-                            frame.Values[result.Name] = Note(i, $"{call.Callee} returned {callee.Result(k)}{Show(result.Type, Get(result))}",
+                            var optional = callee.Declared?.Result is Ty.Maybe { Of: not Ty.View { Count: null } } && k == call.Results.Count - 1;
+                            var what = optional ? (Get(result)[0].IsZero ? "none" : "a value") : callee.Result(k) + Show(result.Type, Get(result));
+                            frame.Values[result.Name] = Note(i, $"{call.Callee} returned {what}",
                                 Facts(callee, call, env), scope.Outputs[k]);
                         }
                     } else frame.Bind(i is If b ? b.Results : ((Loop)i).Results, scope.Outputs);

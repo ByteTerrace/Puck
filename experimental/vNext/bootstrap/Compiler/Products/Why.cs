@@ -83,7 +83,8 @@ internal static partial class Why {
         var other = Choose(edited, world.World);
         if (world.World != other.World) throw new IOException($"Compare two versions of `{world.World}`. The second world is `{other.World}`.");
         var target = Find(other, field);
-        if (target.Type != place.Type) throw new IOException($"The type of `{field}` changed. Select a field with the same type in both worlds.");
+        if (target.Type != place.Type || (place.Pool?.Counted == true) != (target.Pool?.Counted == true))
+            throw new IOException($"The type of `{field}` changed. Select a field with the same type in both worlds.");
         if (seed && recording != null) throw new IOException("A recording fixes the dice. Give edited sources to --against.");
         var second = new History(edited, other, seed ? LocalPlayer.IdentityOf(other.World, against.ToLowerInvariant()) : identity, tick, recording);
 
@@ -244,7 +245,8 @@ internal static partial class Why {
                     if (offset < room) return name + " (tag)";
                     offset -= room;
                     type = optional.Values[1].Of!;
-                } else break;
+                } else if (type is HandleType) return name + (offset == 0 ? ".place" : ".generation");
+                else break;
             }
             if (scalar && type is VecType vector && offset / vector.Element.Size is var lane && lane < Lanes.Length)
                 name += "." + Lanes[lane];
@@ -370,7 +372,8 @@ internal static partial class Why {
                 var trace = when == tick ? first : Trace(when);
                 var seen = new HashSet<Cause>();
                 var stack = new Stack<Cause>();
-                foreach (var at in places)
+                if (trace.Removal is { } removal) stack.Push(removal);
+                else foreach (var at in places)
                     if (trace.Writes.TryGetValue(CallRecords.Begins + at, out var value)) stack.Push(value);
                 while (stack.TryPop(out var item)) {
                     if (!seen.Add(item)) continue;
@@ -405,6 +408,22 @@ internal static partial class Why {
                     throw new IOException($"Could not recover the write at tick {key.Tick}.");
                 var seen = new HashSet<Cause>();
                 var groups = new HashSet<Series>();
+                // A loop can do substantial work before reaching the member that got an
+                // answer. Keep the peer and both ticks visible, even on a short screen.
+                if (recording != null) {
+                    var search = new Stack<Cause>();
+                    var visitedHere = new HashSet<Cause>();
+                    var peers = new HashSet<string>();
+                    search.Push(cause);
+                    while (search.TryPop(out var link)) {
+                        if (!visitedHere.Add(link)) continue;
+                        if (link.FromPeer && link.Text is { } text && lines > 1) {
+                            if (peers.Add(text)) { say($"  {text}"); lines--; }
+                            seen.Add(link);
+                        }
+                        foreach (var parent in link.Parents) search.Push(parent);
+                    }
+                }
                 var shown = new HashSet<(Site Site, bool? Held)>();
                 var stack = new Stack<(Cause Cause, int Depth)>();
                 stack.Push((cause, 1));

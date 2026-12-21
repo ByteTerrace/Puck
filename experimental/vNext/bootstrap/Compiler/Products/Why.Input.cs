@@ -47,7 +47,7 @@ internal static partial class Why {
                 BinaryPrimitives.WriteUInt64LittleEndian(Memory.AsSpan(sender), sample.SenderTick);
                 Memory[tag] = 1;
                 sample.Bytes.CopyTo(Memory, payload);
-                External(sender, payload + sample.Bytes.Length - sender, $"sample from {port.Source} at sender tick {sample.SenderTick}");
+                External(sender, payload + sample.Bytes.Length - sender, $"sample from {port.Source} at sender tick {sample.SenderTick}", peer: true);
             }
             foreach (var joined in input.Joins) {
                 var answer = plan.Answers[joined.Answer];
@@ -67,8 +67,8 @@ internal static partial class Why {
                 int at = record + (int)ask.AnswerAt;
                 reply.Bytes.CopyTo(Memory, at);
                 string origin = $"answer from {ask.Source} to {ask.Key}[{reply.Place}] asked at tick {reply.Number}";
-                External(record + (int)Ask.AnsweredAt, waiting + 1 - record - (int)Ask.AnsweredAt, origin);
-                External(at, reply.Bytes.Length, origin);
+                External(record + (int)Ask.AnsweredAt, waiting + 1 - record - (int)Ask.AnsweredAt, origin, peer: true);
+                External(at, reply.Bytes.Length, origin, peer: true);
             }
         }
 
@@ -76,10 +76,10 @@ internal static partial class Why {
         static int Row(Answer answer, uint i) => (int)(answer.Offset + answer.Stride * i);
         int Tag(Port port) => (int)port.Offset + Measure.Round(40, world.Layout(port.Layout).Align);
 
-        void External(int offset, int size, string text) {
+        void External(int offset, int size, string text, bool peer = false) {
             Written(CallRecords.Begins + offset, size);
             if (slice == null) return;
-            var source = new Cause($"{text}, received at tick {now}", []);
+            var source = new Cause($"{text}, received at tick {now}", []) { FromPeer = peer };
             for (var k = 0; k < size; k++) slice.Writes[CallRecords.Begins + offset + k] = source;
         }
 
@@ -99,7 +99,7 @@ internal static partial class Why {
                 if (slice is not null) {
                     Enter(step, name);
                     var sender = Convert.ToHexStringLower(Memory.AsSpan(row, 32));
-                    var origin = new Cause($"question from world {sender} at tick {q.Number}, decided at tick {now}", []);
+                    var origin = new Cause($"question from world {sender} at tick {q.Number}, decided at tick {now}", []) { FromPeer = true };
                     for (int i = 0; i < q.Bytes.Length; i++) slice.Writes[CallRecords.Begins + room + i] = origin;
                 }
                 step.Run.Steps = 1_000_000_000;
