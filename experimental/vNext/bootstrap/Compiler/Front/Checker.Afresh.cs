@@ -90,7 +90,11 @@ public sealed partial class Checker {
             }, Stand(s.Span, $"{r}(null)"));
             return null;
         }
-        // What the line gives has to satisfy what the struct says, beside what begins. Start values alone do, or the struct were refused.
+        if (r.Failing(true) is { } wrong) {
+            Error("R021", s.Span, new($"The start values of `{r}` do not satisfy `{wrong.Said}`") { Help = "Give its members defaults that do." }, Stand(s.Span, $"{r}(null)"));
+            return null;
+        }
+        // What the line gives has to satisfy what the struct says, beside what begins.
         if (r.Facts.Count > 0 && ArgumentsOf(s).Count > 0) {
             Error("T047", s.Span, new($"`{r}` says facts of its members and holds an array, so its start value cannot be changed here") {
                 Help = $"Assign `{r with { Of = null }}()`, and the members after it.",

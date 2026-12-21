@@ -277,6 +277,8 @@ public readonly record struct FactName(int Of, int Leaf, long Times, int Lane = 
 /// <param name="Said">The comparison as it is written, for messages.</param>
 public sealed record Fact(Seq<FactName> Names, System.Numerics.BigInteger Plus, string Said) {
     public bool OfResult => Names.Any(n => n.Of < 0);
+    /// <summary>Whether it is so of these numbers, where a fixed-point one is given as its steps.</summary>
+    public bool Holds(Func<FactName, System.Numerics.BigInteger> of) => Names.Aggregate(Plus, (sum, n) => sum + n.Times * of(n)) <= 0;
 }
 
 public sealed class FunctionSymbol(string name, Syntax syntax) {

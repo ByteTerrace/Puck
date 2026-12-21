@@ -130,15 +130,23 @@ public sealed partial class Checker {
             foreach (var n in at.Nodes) Mentioned(n);
         }
         clauses.ForEach(Mentioned);
-        if (r.Begins) {
-            var starts = r.Members.Select(m => Began(m.Type, new(m.Start ?? m.Type.Starts))).ToArray();
-            if (facts.FirstOrDefault(f => !Holds(f, i => starts[i])) is { } wrong) {
-                Error("R021", clauses[0].Span, new($"The start values of `{r.Name}` do not satisfy `{wrong.Said}`") { Help = "Give the members defaults that do." }, Stand(clauses[0].Span, ""));
-                return Seq<Fact>.Empty;
-            }
+        var made = r with { Facts = facts.ToArray() };
+        // Where a member has to be given, the values are asked where one is made.
+        if (r.Begins && made.Failing(true) is { } wrong) {
+            Error("R021", clauses[0].Span, new($"The start values of `{r.Name}` do not satisfy `{wrong.Said}`") { Help = "Give the members defaults that do." }, Stand(clauses[0].Span, ""));
+            return Seq<Fact>.Empty;
         }
-        return facts.ToArray();
+        return made.Facts;
     }
+
+    /// <summary>Finds a struct in <paramref name="type"/> that begins as its own facts forbid, the fact, and the value of an enum that carries it.</summary>
+    static (Ty.Record Of, Fact Wrong, string? In)? Unmet(Ty type) => type switch {
+        Ty.Record r => r.Failing(true) is { } wrong ? (r, wrong, null) : r.Members.Where(m => m.Start is null).Select(m => Unmet(m.Type)).FirstOrDefault(x => x is not null),
+        Ty.Array a => Unmet(a.Element),
+        // An enum begins as zeros, and those are a value of it, with zeros for what it carries.
+        Ty.Enum { Set: false } e when e.Values.FirstOrDefault(v => v.Number.IsZero) is { Of: Ty.Record r } first && r.Failing(false) is { } wrong => (r, wrong, $"{e.Name}.{first.Name}"),
+        _ => null,
+    };
 
     static bool HoldsFacts(Ty t) => t switch {
         Ty.Record r => r.Facts.Count > 0 || r.Members.Any(m => HoldsFacts(m.Type)), Ty.Array a => HoldsFacts(a.Element), Ty.Population p => HoldsFacts(p.Element), Ty.Maybe m => HoldsFacts(m.Of),
@@ -169,7 +177,14 @@ public sealed partial class Checker {
     /// <summary>Whether a write of <paramref name="value"/> to <paramref name="left"/>, or the target of that assignment, leaves standing what its struct says.</summary>
     bool Keeps(Syntax left, Expr value) {
         if (left.Kind == SyntaxKind.Assign) left = left.Nodes[0];
-        if (left is not { Kind: SyntaxKind.Select, Nodes.Count: > 0 } || left.Token(TokenKind.Name) is not { } name || Quietly(left.Nodes[0], null) is not { Type: Ty.Record { Facts.Count: > 0 } r } owner) return true;
+        if (left is not { Kind: SyntaxKind.Select, Nodes.Count: > 0 } || left.Token(TokenKind.Name) is not { } name || Quietly(left.Nodes[0], null) is not { } owner) return true;
+        // A write of one lane is a write of the member, with the other lanes as they are.
+        if (owner.Type is Ty.Plain { Type: { IsVector: true } vector } && left.Nodes[0] is { Kind: SyntaxKind.Select, Nodes.Count: > 0 } of && of.Token(TokenKind.Name) is { } whole && "xyzw".IndexOf(left.TextOf(name)[0]) is >= 0 and var lane && lane < vector.Lanes) {
+            value = new Build(owner.Type, Enumerable.Range(0, vector.Lanes).Select(i => i == lane ? value : LaneOf(owner, i) ?? UnknownValue).ToArray());
+            (left, name) = (of, whole);
+            owner = Quietly(of.Nodes[0], null);
+        }
+        if (owner is not { Type: Ty.Record { Facts.Count: > 0 } r }) return true;
         var member = r.Find(left.TextOf(name));
         if (owner is not (Read or MemoryRead { Viewed: true }) || !r.Facts.Any(f => f.Names.Any(n => n.Of == member))) return true;
         Expr Now(int i) => MemberOf(owner, r, i);
@@ -274,6 +289,7 @@ public sealed partial class Checker {
     Expr? LaneOf(Expr leaf, int lane) => lane < 0 ? leaf : leaf.Type is not Ty.Plain { Type.IsVector: true } v ? null : leaf switch {
         Build { Parts: var parts } when parts.Count == v.Type.Lanes => parts[lane],
         Literal or Read => Part(leaf, v.Lane, 0, 1, lane),
+        MemoryRead { Viewed: true } m => LaneRead(m, v.Lane, lane, default),
         Operate { Op: Arith.Add or Arith.Sub or Arith.Min or Arith.Max } o when (o.A.Type.Pir is { IsVector: true } ? LaneOf(o.A, lane) : o.A) is { } a && (o.B.Type.Pir is { IsVector: true } ? LaneOf(o.B, lane) : o.B) is { } b => new Operate(v.Lane, o.Op, o.Mode, a, b) { Range = o.Range },
         _ => null,
     };
