@@ -3,7 +3,7 @@ using System.Security.Cryptography; using System.Text; using Puck.Compiler; usin
 // `bits marks check` rebuilds, binds every marked function again and drops each mark whose binding has changed in any
 // field. No mark is unconditional: each names what it takes on trust, and a mark over memory names its scope.
 public static class Marks {
-    public const string File = "design/judges/bits/marks.txt";
+    public const string File = "design/judges/bits/marks.txt", ViewsFile = "design/judges/bits/marks-views.txt";
     /// What every mark takes on trust.
     public static readonly (string Id, string Text)[] Trusted = [
         ("model", "each instruction does what Machine.cs says; compared with processors (cpu/), not proved"),
@@ -69,6 +69,44 @@ public static class Marks {
         ]);
     }
 
+    /// Binds a function of code that `Views.cs` linked: its callees are those its PIR calls, as placed there.
+    public static Mark BindLinked(MachineCode code, Module linked, ModuleProduct product, string function, string claim, IEnumerable<string> trusts) {
+        var f = code.Function(function); var end = f.Offset + f.Size;
+        var fixups = code.Fixups.Where(x => x.At >= f.Offset && x.At < end).ToList();
+        var reached = new List<string>(); var open = new Queue<string>([function]);
+        while (open.TryDequeue(out var name)) {
+            if (reached.Contains(name) || linked.Functions.FirstOrDefault(g => g.Name == name) is not { } g) continue;
+            reached.Add(name);
+            foreach (var c in Rewrite.All(g.Body).OfType<Call>()) open.Enqueue(c.Callee);
+        }
+        string Placed(string name) { var g = code.Function(name); return $"{g.Offset}:{name}:{Sha(code.Text[g.Offset..(g.Offset + g.Size)])}"; }
+        var own = function[(function.IndexOf('.') + 1)..];
+        return new(function, claim, [
+            ("bytes", Sha(code.Text[f.Offset..end])),
+            ("entry", $"{f.Offset} of {code.Text.Length}"),
+            ("relocations", fixups.Count == 0 ? "none" : string.Join(" ", fixups.Select(x => $"{x.At - f.Offset}:{x.Target.Kind}:{x.Target.Name}+{x.Past}"))),
+            ("constants", fixups.Any(x => x.Target.Kind == SymbolKind.Table) ? string.Join(" ", fixups.Where(x => x.Target.Kind == SymbolKind.Table).Select(x => x.Target.Name).Distinct()) : "none"),
+            ("callees", reached.Count == 1 ? "none" : string.Join(" ", reached.Skip(1).Select(Placed))),
+            ("pir", Sha(string.Concat(reached.Select(n => Printer.Print(new Module(linked.Name, Seq<PushBlock>.Empty, new[] { linked.Functions.First(g => g.Name == n) })))))),
+            ("relied", Relied.Hash(CompilerIdentity.Own, product.Relied.GetValueOrDefault(own) ?? []).ToString()),
+            ("abi", $"puck {Linker.SignatureOf(linked.Functions.First(g => g.Name == function)).Hash}"),
+            ("features", "x86-64-v3 bmi1 bmi2 lzcnt popcnt avx2"),
+            ("compiler", CompilerIdentity.Own.ToString()),
+            ("checker", Checker),
+            ("model", Model),
+            ("trusts", string.Join(" ", trusts)),
+        ]);
+    }
+
+    /// After `bits views every` proves both: marks for Views.equal and Views.copy, as linked into a caller, each conditional on the scope of that proof.
+    public static void WriteViews() {
+        var text = new StringBuilder("# Marks that `bits views every` wrote: Views.equal and Views.copy as Views.cs links them into a caller, never unconditional.\n# Each takes on trust what marks.txt lists, and the limits of the proof for every length:\n");
+        foreach (var (id, said) in Views) text.Append($"#   {id}: {said}\n");
+        foreach (var name in new[] { "Views.equal", "Views.copy" }) text.Append(BindLinked(ViewsJudge.Code!, ViewsJudge.Linked!, ViewsJudge.Product!, name, "views", Trusted.Concat(Views).Select(t => t.Id)).Text);
+        System.IO.File.WriteAllText(ViewsFile, text.ToString().ReplaceLineEndings("\n"));
+        Console.WriteLine($"2 marks written to {ViewsFile}");
+    }
+
     /// Judges the pilot and every scalar std function, and writes a mark for each one proved.
     public static int Write(string dir) {
         var all = Pilot.Compile(dir, Pilot.Source); var marks = new List<Mark>();
@@ -92,7 +130,8 @@ public static class Marks {
     /// `plant` changes one input of the binding first: `bytes`, `relied`, `model` or `pir`; that mark must drop.
     public static int Check(string dir, string? plant = null) {
         var all = Pilot.Compile(dir, Pilot.Source); var (stand, dropped) = (0, 0);
-        var lines = System.IO.File.ReadAllLines(File);
+        var lines = System.IO.File.ReadAllLines(File).Concat(System.IO.File.Exists(ViewsFile) ? System.IO.File.ReadAllLines(ViewsFile) : []).ToArray();
+        if (System.IO.File.Exists(ViewsFile)) ViewsJudge.Compile(dir);
         for (var i = 0; i < lines.Length; i++) {
             if (!lines[i].StartsWith("mark ", StringComparison.Ordinal)) continue;
             var head = lines[i].Split(' '); var (digest, name, claim) = (head[1], head[2], head[3]);
@@ -101,11 +140,11 @@ public static class Marks {
             var was = new Mark(name, claim, fields);
             var why = was.Digest != digest ? "the mark's own text was changed" : null;
             var (module, function) = (name[..name.IndexOf('.')], name[(name.IndexOf('.') + 1)..]);
-            if (why is null && (!all.TryGetValue(module, out var built) || !built.Code.Functions.Any(f => f.Name == function))) why = "the function is gone";
+            if (why is null && claim != "views" && (!all.TryGetValue(module, out var built) || !built.Code.Functions.Any(f => f.Name == function))) why = "the function is gone";
             if (why is null) {
                 var called = fields.First(f => f.Item1 == "callees").Item2 is var c && c == "none" ? [] : c.Split(' ').Select(x => int.Parse(x[..x.IndexOf(':')])).ToList();
                 var trusts = fields.First(f => f.Item1 == "trusts").Item2.Split(' ');
-                var now = Bind(all[module], module, function, claim, called, trusts);
+                var now = claim == "views" ? BindLinked(ViewsJudge.Code!, ViewsJudge.Linked!, ViewsJudge.Product!, name, claim, trusts) : Bind(all[module], module, function, claim, called, trusts);
                 if (plant is { } p) now = now with { Fields = [.. now.Fields.Select(f => f.Field == p ? (f.Field, Sha(f.Value + " planted")) : f)] };
                 var moved = fields.Zip(now.Fields).FirstOrDefault(z => z.First.Item2 != z.Second.Value);
                 if (moved != default) why = $"its {moved.First.Item1} changed";

@@ -30,6 +30,7 @@ to select laws or groups, and `--require gpu/` to require a device.
 |---|---|
 | Checker diagnostics and fixes | `front/refused` |
 | Copying saves and recovering a damaged record | `stub/copies-record` and `stub/record-every-byte` |
+| Build keys and what each function [relies on](spec/plan.md#what-a-function-relies-on) | `build/relied` and `build/callee-edits` |
 | GPU executor and shader results | `gpu/edits` and `gpu/values` |
 | A new member of `Arith`, `UnaryOp` or the machine `Code` | the build, then `x86/members` |
 | Window, stick, refresh, quit and resume | `played/run` (opens a window) |

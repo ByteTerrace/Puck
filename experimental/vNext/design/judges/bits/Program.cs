@@ -9,7 +9,10 @@ if (args.Length > 3 && args[0] == "views" && args[1] == "hex") { var (text, _, _
 if (args.Length > 1 && args[0] == "views" && args[1] == "every") { var (text, equal, copy) = ViewsJudge.Compile(dir);
     // A plant in the code: patch=AT:HEX writes those bytes at AT.
     if (args.FirstOrDefault(a => a.StartsWith("plant=")) is { } named) text = ViewsJudge.Planted(text, equal, copy, named[6..]);
-    foreach (var p in args.Where(a => a.StartsWith("patch="))) { var (at, hex) = (int.Parse(p[6..p.IndexOf(':')]), p[(p.IndexOf(':') + 1)..]); Convert.FromHexString(hex).CopyTo(text, at); } return Loops.Run_(text, equal, copy, args.Contains("strong") ? Loops.Plant.TooStrong : args.Contains("weak") ? Loops.Plant.TooWeak : Loops.Plant.None, args.Contains("copy") ? "Views.copy" : args.Contains("equal") ? "Views.equal" : null); }
+    foreach (var p in args.Where(a => a.StartsWith("patch="))) { var (at, hex) = (int.Parse(p[6..p.IndexOf(':')]), p[(p.IndexOf(':') + 1)..]); Convert.FromHexString(hex).CopyTo(text, at); } var proved = Loops.Run_(text, equal, copy, args.Contains("strong") ? Loops.Plant.TooStrong : args.Contains("weak") ? Loops.Plant.TooWeak : Loops.Plant.None, args.Contains("copy") ? "Views.copy" : args.Contains("equal") ? "Views.equal" : null);
+    // Only a whole run over the code as std makes it, with nothing planted, marks.
+    if (proved == 0 && args.Length == 2 && ViewsJudge.Front is null && dir == "src/std") Marks.WriteViews();
+    return proved; }
 if (args.Length > 3 && args[0] == "views" && args[1] == "at") { var (text, equal, copy) = ViewsJudge.Compile(dir); if (args.FirstOrDefault(a => a.StartsWith("plant=")) is { } one) text = ViewsJudge.Planted(text, equal, copy, one[6..]); var (x, y) = (int.Parse(args[2]), int.Parse(args[3])); var d = args.FirstOrDefault(a => a.StartsWith("d=")) is { } dd ? long.Parse(dd[2..]) : (long?)null; Console.WriteLine(d is { } at ? $"copy({x}, {y}, {at}): {ViewsJudge.Copy(text, copy, x, y, at) ?? "right"}" : $"equal({x}, {y}): {ViewsJudge.Equal(text, equal, x, y) ?? "right"}"); return 0; }
 if (args.Length > 1 && args[0] == "views" && args[1] == "plants") return ViewsJudge.Plants(int.Parse(args[2]), dir) == 0 ? 0 : 1;
 if (args.Length > 0 && args[0] == "views") return ViewsJudge.Run(args.Length > 1 ? int.Parse(args[1]) : 200, dir) == 0 ? 0 : 1;

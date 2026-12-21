@@ -26,6 +26,10 @@ Build vNext, set `VNEXT` to the folder `experimental/vNext` and build `bits.cspr
 - `bits list` writes the instructions met to `instructions.txt`.
 - `bits drop` loses the first way of each step that branches, and `bits nothing` lets what is known of a product
   contradict every input. Each must leave no step called right.
+- `bits leaves` judges the pilot and its plants against frozen PIR; `bits leaves std [plants] [part of a name]` every
+  scalar std function (see Leaves below).
+- `bits marks` writes the marks of what it proves; `bits marks check [plant=bytes|relied|model|pir] [dir=...]` drops
+  each mark whose binding changed (see Marks below).
 
 `cpu/` compares the model of those instructions with the processor it runs on, and needs no vNext built:
 
@@ -214,6 +218,80 @@ A plant in the code is given as `patch=AT:HEX`. Copy's loop compare, narrowed to
 wrong only past 256 turns, which no law reaches. The model does not know that encoding yet, so it is refused, not
 judged.
 
+## Leaves: the bytes against their PIR
+
+`bits leaves` checks a function's final linked bytes against what its PIR means, with PIR frozen before the optimizer,
+the inliner and the folding of calls (`Lowering.Believed`). [`Meaning.cs`](Meaning.cs) gives that meaning over decision
+diagrams, written apart from the compiler's interpreter; [`Leaves.cs`](Leaves.cs) runs the bytes on the model.
+
+- **Every claim of the PIR is a duty.** A `prove`, an exact `add sub mul shl neg abs`, a shift count below the width, a
+  nonzero divisor, clamp limits in order and `ends` on a loop must hold on every input the declared ranges allow and the
+  guards let through. One that fails refuses the function and names an input: a false fact is never assumed.
+- **The bytes.** The ways through them must cover every input. On each, each result must equal the PIR's, filled to
+  the register as the ABI says; `rbx`, `rbp` and `r12` to `r15` must hold what the caller left; `rsp` must stand where
+  it stood; nothing but the stack below the return address may be touched. A miss names an input.
+- **Unknown, never a guess.** An instruction or PIR form not modelled, a loop of more than 64 turns, or more than
+  4 million nodes gives unknown, with the reason.
+- **Calls** in the PIR run the callee's frozen PIR, found from the module of its caller. A function for several types
+  has no bytes of its own: each scalar version is judged as a caller gets it, copied into a wrapper of its own.
+
+`bits leaves` judges a wrapping add and a guarded shift (`Pilot.Source`) and three plants:
+
+| Plant | Said |
+|---|---|
+| the shift's conditional jump made no-ops | wrong: (x = 1, n = 2^63 + 63) |
+| `xor ebx, ebx` before the add | wrong: r3 is not kept |
+| the PIR says the count is at most 31 where the guard allows 63, and the bytes are made from that PIR | refused: `prove %n in 0..=31` fails at n = 32 |
+| the judge loses a way (`Machine.DropOne`) | refused: the ways do not cover every input |
+
+`bits leaves std [plants]` judges every exported std function whose parameters and results are integers or bools of
+at most 64 bits. At `aa001115a1` on a Ryzen 7 7800X3D: 78 (22 functions and 56 versions of functions for several
+types), in 7.4 s. 20 proved, 0 wrong, 0 refused, 58 unknown:
+
+| Unknown because | Functions |
+|---|---|
+| a division by an unknown (`Wholes`) | 32 |
+| a table lookup: the model reads no rip-relative table | 10 |
+| a product of two unknowns | 6 |
+| more than 4 million nodes (`gcd` of 16 bits and more) | 3 |
+| `clmul` (`mul.wide`) | 2 |
+| a loop of up to 776 or 4095 turns | 2 |
+| a division by 3, an address taken, a vector built | 3 |
+
+With `plants` each of the 20 proved is judged again with rbx clobbered and with its first branch lost: 28 caught,
+0 missed; 12 have no branch.
+
+## Marks
+
+`bits marks` judges the pilot and the scalar std functions and writes a mark for each proved one to
+[`marks.txt`](marks.txt). `bits views every`, when it proves both with nothing planted, writes
+[`marks-views.txt`](marks-views.txt). A mark is the SHA-256 of these fields, and lists them:
+
+| Field | What it binds |
+|---|---|
+| `bytes` | SHA-256 of the function's final bytes |
+| `entry` | where it lies in the module's code, and that code's length |
+| `relocations`, `constants` | each fixup in it, and the digest of each table one reaches |
+| `callees` | each call's place, the function placed there and the SHA-256 of its bytes |
+| `pir` | the frozen PIR of the function and every function it calls |
+| `relied` | its [record in the build key](../../../spec/plan.md#what-a-function-relies-on): callee sentences and bodies |
+| `abi` | the convention, signature hash and declared ranges of its parameters |
+| `features` | the processor the model is taken to be |
+| `compiler`, `checker`, `model` | the compiler's identity, and SHA-256 of the judge's and the model's sources |
+| `trusts` | what it takes on trust, by name |
+
+`bits marks check` rebuilds, binds each marked function again and drops every mark whose fields differ, naming the
+first. `plant=bytes`, `relied`, `model` or `pir` changes that field first: each drops every mark. An edit of `Bits.above`
+in a copy of std (`dir=`) drops its mark alone.
+
+No mark is unconditional. Every one trusts the model of the processor, the tool (diagrams, decoder, exact numbers,
+meaning of PIR), lowering from source to frozen PIR, callers keeping the ABI, the processor's features, and code and
+stack staying as loaded. A views mark also takes on trust the limits of the proof for every length: lengths below
+2^32; `from` and `a` at one place above their low 12 bits and `b` far from `a`; `copy`'s `to` at or below `from` or
+apart, within a signed 40-bit displacement; and the induction joining (a), (b) and (c), which is on paper. Its bytes
+are those `Views.cs` links into a caller; the image's own copy and every inlined copy stay unmarked. Any change of the
+compiler drops every mark until the judge runs again.
+
 ## State and what is open
 
 At `b9666b2127` the judge proves `Views.equal` and `Views.copy` right for every pair of lengths below 2^32. No access
@@ -238,13 +316,9 @@ dotnet out/bits-h/bits.dll views every weak                                # ref
 [`../reach`](../reach) lists every `every` sentence and every function of at most 40 bits of input in a folder of
 sources, with `uses` the callers of each. Build it with `VNEXT` set as above.
 
-Two conditions stand before the judge's word marks a function proved:
+A mark now hangs on the emitted bytes and on what the proof relied on (see Marks above). One condition stands before
+the views marks lose their `induction` limit:
 
-- **The mark hangs on the emitted bytes.** The judge already reads the built image's bytes. A mode would write each
-  proved function's SHA-256 and its scope (lengths below 2^32; `copy`'s `to` at or below `from`, or apart) to a file
-  beside std. A law would rebuild, hash and compare, so a change of the compiler or of std drops the mark until the
-  judge runs again. About a day. Inlined copies have other bytes and stay unmarked, unless the judge runs on each site
-  or the compiler keeps proved functions as calls.
 - **An independent solver checks the three conditions once.** The some 30 instruction forms the views use, and (a),
   (b) and (c), would be written in SMT-LIB bit-vectors and arrays, apart from `Machine.cs` and `Symbolic.cs`. Bitwuzla
   or Z3 then checks them with the lengths as 64-bit unknowns. Several days, and a machine with the solver installed.

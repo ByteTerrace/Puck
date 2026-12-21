@@ -10,6 +10,8 @@ public static class ViewsJudge {
     static int[] Left(Bdd b, int r) => [.. Enumerable.Range(0, 64).Select(i => b.Bit(1 << 22 | r * 64 + i))];
 
     public static List<(string Name, int At, int Size)> Map = [];
+    /// The code the proofs judge, the PIR it was made from and the Views product, for a mark.
+    public static MachineCode? Code; public static Puck.Pir.Module? Linked; public static ModuleProduct? Product;
     /// A plant before the body of equal ("rsp", "spill") or of copy ("past").
     public static string? Front;
     public static (byte[] Text, int Equal, int Copy) Compile(string dir) {
@@ -19,6 +21,7 @@ public static class ViewsJudge {
         string[] names = ["w_equal", "w_copy"];
         var linked = Bodies.Linked(c.Modules["Studs"].Pir!, names, m => c.Modules.TryGetValue(m, out var x) ? x.Pir : null);
         var code = Linker.Compile(linked, names, true);
+        (Code, Linked, Product) = (code, linked, c.Modules["Views"]);
         Map = [.. linked.Functions.Select(f => (f.Name, code.Function(f.Name).Offset, code.Function(f.Name).Size))];
         var (text, equal, copy) = (code.Text, code.Function("Views.equal").Offset, code.Function("Views.copy").Offset);
         if (Front is { } f) {                                     // a plant before equal's body, which then goes on into it
