@@ -47,9 +47,11 @@ static class WideLaws {
         // A sum of a u128 and an i128 that only an unsigned pair of words holds (front/ranges-hold, seed 672050: its two types met in one operation).
         ("wrap(u64(b)) < wrap(u64(a)) * wrap(u64(c)) - (66 - 85) * i64(max(e, 0))", x => Word(x[1]) < Word(x[0]) * Word(x[2]) + 19 * BigInteger.Max(x[4], 0)),
         ("(66 - 85) * i64(min(e, 0)) + wrap(u64(a)) * wrap(u64(c)) > wrap(u64(d))", x => -19 * BigInteger.Min(x[4], 0) + Word(x[0]) * Word(x[2]) > Word(x[3])),
+        // A product that fills three words completely is no negative number, also beside a number that can be one.
+        ("wrap(u64(a)) * (wrap(u64(b)) * wrap(u64(c)) + wrap(u64(d))) <= e * f - 5", x => Word(x[0]) * (Word(x[1]) * Word(x[2]) + Word(x[3])) <= x[4] * x[5] - 5),
     ];
     static BigInteger Word(BigInteger v) => v & ulong.MaxValue;
-    static readonly long[][] Ends = [[2147483647, 2147483647, 2147483647, 2046790124, -2147483648, 256244188], [-2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648],
+    static readonly long[][] Ends = [[-1, -1, -1, -1, 1, 1], [2147483647, 2147483647, 2147483647, 2046790124, -2147483648, 256244188], [-2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648],
         [2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647], [1, 2147483647, -2147483648, 2147483647, 2147483647, 0], [1, 2, 3, 4, -5, 6], [0, 0, 0, 0, 0, 0]];
 
     /// <summary>Returns null if all fixed answers match <see cref="BigInteger"/>; otherwise returns the first mismatch.</summary>
