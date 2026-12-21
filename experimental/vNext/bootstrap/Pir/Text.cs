@@ -234,7 +234,7 @@ public static class Printer {
                 sb.Append(x.Result).Append(" = insert ").Append(x.Vector).Append(", ").Append(x.Lane).Append(", ").Append(x.Part);
                 break;
             case Load l:
-                sb.Append(l.Result).Append(" = load ").Append(l.Result.Type).Append(", ").Append(l.Address).Append(" + ").Append(l.Offset).Append(Past(l.Past));
+                sb.Append(l.Result).Append(" = load ").Append(l.Result.Type).Append(l.Holds > 0 ? $" {l.Holds}" : "").Append(l.Buffer > 0 ? $" buffer {l.Buffer}" : "").Append(", ").Append(l.Address).Append(" + ").Append(l.Offset).Append(Past(l.Past));
                 break;
             case Store s:
                 sb.Append("store ").Append(s.Stored).Append(", ").Append(s.Address).Append(" + ").Append(s.Offset).Append(Past(s.Past));

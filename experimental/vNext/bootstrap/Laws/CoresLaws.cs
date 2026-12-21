@@ -107,6 +107,22 @@ public static unsafe class CoresLaws {
           return at
         }
 
+        export fn flood(to: &[[u8; 40]; 20], from: [[u8; 40]; 20]) {
+          for y in 0..20 {
+            for x in 0..40 {
+              let own = from[y][x]
+              let up = if y > 0 and own & 1 == 1 then from[y - 1][x] else 0
+              let down = from[y + 1][x] else 0
+              let left = from[y][x - 1] else 0
+              to[y][x] = if own > 250 then 7 else max(own / 2, max(min(up, down), sat(left - 1)))
+            }
+          }
+        }
+
+        export fn smoke(to: &[u8; 800], from: [u8; 800]) {
+          for i in 0..800 { to[i] = if from[i] > to[i] then sat(to[i] + 3) else min(from[i], 200) ^ 1 }
+        }
+
         export fn wrong(to: &[u32; 200], from: [u32; 200]) -> u32 {
           for i in 0..200 {
             if from[i] % 64 == 9 { return i }
@@ -133,7 +149,7 @@ public static unsafe class CoresLaws {
 
     public static void Run(int seed, int runs) {
         var rng = new Random(seed);
-        foreach (var name in new[] { "fill", "sums", "lanes", "counted", "later", "numbered", "scratch", "left", "found", "wrong" }) {
+        foreach (var name in new[] { "fill", "sums", "lanes", "counted", "later", "numbered", "scratch", "left", "found", "flood", "smoke", "wrong" }) {
             Assert.True(Differs(Source, name, rng, runs) is null, Differs(Source, name, new Random(seed), runs) ?? $"`{name}` differs in some run of seed {seed}");
         }
     }
@@ -155,7 +171,7 @@ public static unsafe class CoresLaws {
     /// <summary>Runs <paramref name="name"/> as written and in ranges, and returns what differs, or <see langword="null"/>. <paramref name="free"/> stands for what <see cref="Apart"/> says.</summary>
     static string? Differs(string source, string name, Random rng, int runs, Apart.Free? free = null) {
         var written = Compiled(source);
-        var split = Compiler.Split.Run(written, (f, l) => f.Name == name && l.Bound == 200 ? (free ?? Asked(written, f, l), 1) : null).Made;
+        var split = Compiler.Split.Run(written, (f, l) => f.Name == name && l.Bound is 200 or 20 or 800 ? (free ?? Asked(written, f, l), 1) : null).Made;
         Verifier.Verify(split);
         Assert.True(split.Functions.Count > written.Functions.Count, $"no loop of `{name}` was split");
         Assert.Equal(Printer.Print(split), Printer.Print(Pir.Parser.Parse(Printer.Print(split))), $"`{name}` printed and parsed again");
@@ -293,11 +309,11 @@ public static unsafe class CoresLaws {
     static string? Wrong(Func<Native> stub, int seed, int runs) {
         var rng = new Random(seed);
         var written = Compiled(Source);
-        string[] names = ["fill", "sums", "lanes", "counted", "later", "numbered", "scratch", "left", "found", "wrong"];
+        string[] names = ["fill", "sums", "lanes", "counted", "later", "numbered", "scratch", "left", "found", "flood", "smoke", "wrong"];
         foreach (var cores in new[] { 1, 2, 4, 8 }) {
             var team = Team(stub, cores);
             foreach (var grain in new[] { 1, 13 }) {
-                var split = Compiler.Split.Run(written, (f, l) => l.Bound == 200 ? (Asked(written, f, l), grain) : null).Made;
+                var split = Compiler.Split.Run(written, (f, l) => l.Bound is 200 or 20 or 800 ? (Asked(written, f, l), grain) : null).Made;
                 using var code = Native.Load(Inliner.Run(split, names), names, split: Entry(team));
                 for (var run = 0; run < runs / 8; run++) {
                     var name = names[run % names.Length];
