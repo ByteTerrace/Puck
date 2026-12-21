@@ -9,6 +9,11 @@ signature and the first sentence of its documentation. `puckc ask chance`
 points to the module alongside matching names. `puckc explain T011` lists
 examples by case. Use `puckc explain T011.stack` for the local buffer edit.
 
+`puckc ask` of a constant that is a formula says what it is worth: `const in_page = page - 1`
+is worth `4095`. A constant that is made of another stands for it under another name, so
+`puckc ask page` lists, after the places that read `page`, the uses that reach it through
+`in_page` and every other constant made of it.
+
 ## The front end in Puck
 
 `puckc` reads every source with code that is written in Puck.

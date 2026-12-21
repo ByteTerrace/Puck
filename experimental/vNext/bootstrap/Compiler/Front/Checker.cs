@@ -1060,6 +1060,12 @@ public sealed partial class Checker {
                 module.Constants[name] = new InterfaceConstant(name, type.Homed(module.Name), values);
             }
         }
+        foreach (var (name, value) in constantValues) {
+            if (value is { Type: { IsUnknown: false, HoldsView: false } type } known && IsConstant(known) && type.Pir is { IsVector: false, IsWide: false } scalar
+                && Constants(known, type) is { Length: 1 } lanes && lanes[0] is { Count: 1 } words) {
+                module.Worth[name] = Pir.Literals.Print(scalar, words[0]);
+            }
+        }
         foreach (var f in module.Functions.Where(Crosses)) {
             foreach (var p in f.Parameters.Where(p => p.Type is not Ty.Ref)) {
                 Rests(p.Type, p.Span, $"parameter `{p.Name}` of {FunctionSymbol.Said(f.Of?.Name ?? f.Name)}");

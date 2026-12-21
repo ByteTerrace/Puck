@@ -63,6 +63,11 @@ public static class ExplainLaws {
         if (!lower.Contains("puckc ask Chance")) wrong.Add(lower);
         var hint = Ask("shift", shift);
         if (!hint.Contains("puckc ask Shift") || hint.Contains("No symbol")) wrong.Add(hint);
+        // A constant that is a formula says what it is worth, and what uses a constant made of another uses that one too.
+        var aliases = Path.Combine(Paths.Root, "cases", "aliases.puck");
+        if (!Ask("in_page", aliases).Contains("It is worth `4095`.")) wrong.Add(Ask("in_page", aliases));
+        var page = Ask("Aliases.page", aliases);
+        if (!page.Contains("2 more uses through constants that are made of it") || !page.Contains("Aliases.in_page = 4095") || page.Contains("It is worth")) wrong.Add(page);
         var state = Ask("Shift.State", shift);
         if (!state.Contains("age: u32") || state.Contains("did you mean")) wrong.Add(state);
         if (named.Except(codes).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } missing) wrong.Add($"missing `Explain` entries for compiler codes: {string.Join(", ", missing)}");
