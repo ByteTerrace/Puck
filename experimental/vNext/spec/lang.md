@@ -207,14 +207,18 @@ facts survive. An empty range makes a path unreachable and proves everything the
 - For `n` never negative and a constant `k`, a comparison of `n % k` also
   bounds `n`: with `i in 0..256`, `i % 16 < 15` gives `i <= 254`.
 - What is learned of a `let` that cannot change is learned of the names it
-  was made from, if they cannot change either.
+  was made from, if they cannot change either, and of a number that it
+  copies until that number is written: after `let n = own.pending`, the
+  condition `n < 9` also bounds `own.pending`.
 
 **Writes.** Assignment cancels prior facts about a name. Repeated reads
 of a number in memory written the same way (`own.coins`, `v[i]`,
 `v[y * 16 + x]`) count
 as one name until a store to that place or through another reference or
 view, a call with a writable argument, or a change to `i`. Writing another
-member preserves the facts. Raw modules know nothing about repeated reads
+member preserves the facts, and so does writing an element that cannot be
+the same one: `own.tiles[i] = 1` leaves `own.coins` alone, and `w[i + 16] = x`
+leaves `w[i]`. Raw modules know nothing about repeated reads
 because other threads may write.
 
 **Loops.** In `for i in a..b`, `i` is at least the lower end of `a`
@@ -803,6 +807,8 @@ lanes before comparing them.
 
 - Comparisons constrain both branches. `let x = y + k` establishes
   equality. An upper bound of `min(y, z)` implies both bounds.
+- A bound against a difference bounds the sum: `taken <= 4 - bag` gives
+  `bag + taken <= 4`, also through `let space = 4 - bag` and `taken <= space`.
 - `a + b` is at least `a` plus the lower limit of `b`. For nonnegative
   `b`, the slice `v[a..a + b]` has length `b`.
 - For nonnegative `a` and `b`, `a / b`, `a % b`, `a >> n`, `a & b` and
@@ -814,6 +820,7 @@ lanes before comparing them.
   [iteration limit](#operators-and-loops) is separate.
 - `let s = v[0..n]` gives `length(s) <= n`. A slice retains a length
   bound for a constant start or two offsets from one name (`v[n - 8..n]`).
+- The limits of `clamp` may move together, as in `clamp(y, mid - 4, mid + 4)`.
 - `wrap` and `sat` establish no relations. A `for` counter retains its
   original bounds only inside the loop.
 

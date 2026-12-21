@@ -2707,8 +2707,10 @@ public sealed partial class Checker {
         }
         if (Named(e) is { } p) {
             flow.Know(p, flow.Of(p).Meet(r));
-            // What is learned of a `let` that cannot change is learned of what it was made from, where that cannot have changed either.
-            if (p is { Leaf: 0, Lane: < 0, Count: 1 } && derived.TryGetValue(p.Root, out var made) && depth < MostDerived && Lasting(made)) {
+            // What is learned of a `let` that cannot change is learned of what it was made from, where that cannot have changed either or has not:
+            // a store to the number that it was read from ends what is known of the two.
+            if (p is { Leaf: 0, Lane: < 0, Count: 1 } && derived.TryGetValue(p.Root, out var made) && depth < MostDerived
+                && (Lasting(made) || TermOf(made) is { } from && flow.Apart(new(p.Root, 0), from) is { Low.IsZero: true, High.IsZero: true })) {
                 Refine(made, r, depth + 1);
             }
         } else if (Unled(e) is Operate { Op: Arith.Rem, Mode: Mode.Proved, A: var whole, B: var by0 } && Unled(by0) is Literal { Range.Low: { Sign: > 0 } per } && whole.Range.Low.Sign >= 0
