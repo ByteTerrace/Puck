@@ -245,8 +245,10 @@ public sealed partial class Checker {
     readonly List<Span> lost;
     void LoseLine(Span of) {
         wrongs++;
-        var end = source.Text.IndexOf('\n', of.End);
-        lost.Add(new Span(of.Start, end < 0 ? source.Text.Length : end));
+        // A mistake in the last word of a file names the place after it, which is past the text.
+        var length = source.Text.Length;
+        var end = source.Text.IndexOf('\n', Math.Min(of.End, length));
+        lost.Add(new Span(Math.Min(of.Start, length), end < 0 ? length : end));
     }
     /// <summary>True if any error, broken span, or parse recovery occurred (suppressing compile-time evaluation).</summary>
     bool Refused => diagnostics.Any || untold.Count > 0 || lost.Count > 0;

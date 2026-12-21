@@ -1,0 +1,5 @@
+module M
+state { x: u32 = 0 }
+tick {
+  // says S001 suggestion
+  var step
