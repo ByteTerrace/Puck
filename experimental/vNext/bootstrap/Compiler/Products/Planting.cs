@@ -132,7 +132,7 @@ static partial class Planting {
             Bodies = Compiler.Bodies.Of(Pir, e => all.Modules.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null);
         }
 
-        public IEnumerable<FunctionSymbol> Blocks => Examples.Functions.Where(f => f.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) || f.Name.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal));
+        public IEnumerable<FunctionSymbol> Blocks => Examples.Functions.Where(f => f.Test is not null);
         public Module Linked(params string[] roots) => All.Linked(Pir, roots);
 
         readonly Dictionary<string, List<BigInteger[][]>> asked = new(StringComparer.Ordinal);
@@ -163,7 +163,7 @@ static partial class Planting {
         }
 
         /// <summary>The sentences right after <paramref name="f"/> that take what it takes, by the same names.</summary>
-        public Sentences Sentences(FunctionSymbol f) => new(this, f, [.. Blocks.Where(b => b.Name == f.Name + FunctionSymbol.Every
+        public Sentences Sentences(FunctionSymbol f) => new(this, f, [.. Blocks.Where(b => b.Test?.Function == f.Name && b.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal)
             && f.Parameters.All(p => b.Parameters.Any(q => q.Name == p.Name && q.Type == p.Type)))]);
     }
 

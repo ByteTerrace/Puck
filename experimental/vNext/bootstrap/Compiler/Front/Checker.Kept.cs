@@ -278,8 +278,8 @@ public sealed partial class Checker {
             key.Append(module.State?.Hash).Append(' ').Append(module.Begin is null).Append(module.Tick is null).Append('\n');
         }
         if (kind == "example" && names.Contains("every")) {
-            var beside = name[..^FunctionSymbol.Example.Length];
-            foreach (var e in everies.TryGetValue(beside, out var all) ? all.Values : functions.TryGetValue(beside + FunctionSymbol.Every, out var one) ? [one] : Enumerable.Empty<FunctionSymbol>()) {
+            foreach (var e in versions is { } all ? all.Values : preceding is { } one ? [one] : Enumerable.Empty<FunctionSymbol>()) {
+                key.Append(e.Name).Append(' ');
                 if (!Signed(key, e)) return null;
             }
         }

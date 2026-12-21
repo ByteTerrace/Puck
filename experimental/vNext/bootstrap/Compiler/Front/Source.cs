@@ -36,6 +36,7 @@ public sealed class Source : IEquatable<Source> {
     public string Path { get; }
     /// <summary>Gets whether this file is a standard-library module under <c>src/std</c>.</summary>
     public bool Standard { get; init; }
+    internal Source WithText(string text) => text == Text ? this : new Source(Path, text) { Standard = Standard };
     public string Text { get; }
     public string Slice(Span s) => Text[s.Start..s.End];
 
@@ -156,7 +157,7 @@ static class Excerpt {
     /// <summary>Previews up to six nonblank lines after editing, or lists edits spanning more than six source lines.</summary>
     public static void Show(System.Text.StringBuilder to, Source source, IReadOnlyList<Edit> edits) {
         var (first, last) = (source.Position(edits.Min(e => e.Span.Start)).Line, source.Position(edits.Max(e => e.Span.End)).Line);
-        if (last - first >= MostLines) {
+        if (last - first >= MostLines || edits is [{ Text.Length: 0 }] && source.Line(first).Trim() == source.Slice(edits[0].Span).Trim()) {
             foreach (var e in edits) {
                 var (l, c) = source.Position(e.Span.Start);
                 to.Append(e.Text.Length == 0 ? $"\n    remove `{source.Slice(e.Span).Split('\n')[0]}` at {l}:{c}" : $"\n    write `{e.Text.Trim()}` at {l}:{c}");

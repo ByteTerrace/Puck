@@ -155,7 +155,7 @@ public static partial class FrontLaws {
         ("R017", View, "BODY", "fn f(v: unit64x2) -> bool { return v.x * v.y != v.x }"),
         ("R017", View, "BODY", "fn f(x: fixed64, y: fixed64) -> bool { return x + y != from_raw(1) * 0.5 }"),
         ("R017", View, "BODY", "fn f(x: fixed64) -> bool { return x * 3 == 0.1 }"),
-        ("R017", View, "BODY", "fn f(p: fixed64x2, q: fixed64x2) -> bool { return all(p == q * 0.5) }"),
+        ("R017", View, "BODY", "fn f(p: fixed64x2, q: fixed64x2) -> bool { return p == q * 0.5 }"),
         ("R017", View, "BODY", "fn f(p: fixed64x2, q: fixed64x2) -> bool { return any(p + q == (0, 0.1)) }"),
         ("R017", View, "BODY", "fn f(x: fixed64, y: fixed64) -> bool { return x == y * 0.25 + 0.25 * y }"),
         ("T002", View, "BODY", "fn f(a: T) -> T where T in whole { return if a > 30 then max(a, 300) else 0 }"),
@@ -214,6 +214,7 @@ public static partial class FrontLaws {
         ("R015", View, "BODY", "fn f() -> u8x2 in 0..8 { return u8(clamp((257, -10))) }"),
         ("R015", View, "BODY", "fn f(x: u64x4) -> u32x4 in 0..8 { return u32(clamp(x)) }"),
         ("R002", View, "BODY", "fn zero(n: i32) -> i32 { if n == 0 { return 0 } let d: i32 in -10..=0 = clamp(n) return 1 / d }"),
+        ("R001", View, "BODY", "fn f(a: i32x2, b: i32x2) -> bool { return all((abs(a) + a) > wrap(max(a * b, a))) }"), ("R001", View, "BODY", "fn f(a: i32x2) -> i32x2 { return abs(a) }"),
         ("R008", View, "BODY", "fn f(v: [u32]) -> u64 { let room = stack([u32; length(v)]) return length(room) }"),
         ("R006", View, "BODY", "fn f(y: i32, mid: i32 in -9..=9) -> i32 { return clamp(y, mid + 1, mid) }"),
         ("R006", View, "BODY", "fn f(x: i32x2) -> i32x2 { return clamp(x, (1, 0), (0, 1)) }"),
@@ -365,6 +366,21 @@ public static partial class FrontLaws {
     }
 
     public static void Refused() {
+        const string function = "module M\nfn f(heat: u8, glow: u8, shield: bool) {}\n";
+        var omitted = Compile(function + "example { f(heat = 2, shield = true) }");
+        Assert.True(omitted.All is [{ Code: "T018", Message.Help: { } add }] && add.Contains("`glow`"), $"Name the missing argument.\n{string.Join('\n', omitted.All)}");
+        var unnamed = Compile(function + "example { f(2, 0, true) }");
+        Assert.True(unnamed.All is [{ Code: "T033", Trust: Trust.Fix } first] && Compile(Diagnostics.Apply(first.Source, [first], false)).All.Count == 0,
+            $"The first edit must name all arguments.\n{string.Join('\n', unnamed.All)}");
+        const string table = "module Game\nfn fill() { var a: [[u8; 2]; 2] = stack([[u8; 2]; 2]) a[0][0] = 1 }\n";
+        var local = Compile(table);
+        Assert.True(local.All is [{ Code: "T011", Trust: Trust.Fix or Trust.Suggestion }], string.Join('\n', local.All));
+        var edited = Diagnostics.Apply(local.All[0].Source, local.All);
+        Assert.True(edited.Contains("let a = stack([[u8; 2]; 2])") && Compile(edited).All.Count == 0, $"The suggested buffer must check.\n{edited}");
+        foreach (var gap in new[] { "", "\t" }) {
+            var order = Compile("module Test\nfn f(x: u8) -> u8 { return x }\nusual" + gap + "(x: u8) { f(x = x) }\nexample { true }\n");
+            Assert.True(order.All is [{ Code: "X001", Message.Help: { } move }] && move.Contains("`usual`"), $"A test after `usual` needs a placement error.\n{string.Join('\n', order.All)}");
+        }
         var sampled = Lift.Replace("state {", "struct Dot { pos: fixed64x2 mark: u8 }\nstate { dots: [Dot; 3]", StringComparison.Ordinal)
             .Replace("(corner(i) + (shown(offset), shown(height))", "let mark = shown(dots[i].mark)\n    (corner(i) + shown(dots[i].pos)", StringComparison.Ordinal);
         var read = Compile(sampled);

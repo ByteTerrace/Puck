@@ -183,14 +183,14 @@ public sealed partial class ReferencePages {
 
     static Page? Declaring(Page page, string[] path) => path.Length == 1 ? page : page.Out.Select(o => o.To).FirstOrDefault(o => o.Name == path[0]);
 
-    static string Signature(Entry e, Syntax item) {
+    static string Signature(Page page, Syntax item) {
         var end = item.Child(SyntaxKind.Block)?.Span.Start ?? item.Span.End;
         var source = item.Tree.Source;
         var start = item.Span.Start;
         if (item.Exported) start = item.Tree.TokenAt(item.First + 1).Start;
         var head = source.Slice(new Span(start, end)).TrimEnd();
-        if (item.Kind == SyntaxKind.Constant && e.Page.Face?.Constant(e.Name) is { Values.Count: > 16 }) head = head.Split('=')[0].TrimEnd();
-        return $"```puck\n{head}\n```";
+        if (item.Kind == SyntaxKind.Constant && page.Face?.Constant(NameOf(item)) is { Values.Count: > 16 }) head = head.Split('=')[0].TrimEnd();
+        return head;
     }
 
     static string Value(Entry e) {
@@ -238,7 +238,7 @@ public sealed partial class ReferencePages {
         foreach (var e in types.Concat(functions)) {
             text.Append($"\n## {e.Heading}\n");
             foreach (var item in e.Items) {
-                Say(Signature(e, item));
+                Say($"```puck\n{Signature(p, item)}\n```");
                 Say(Prose(p, item, p.Folder));
             }
             Say(Value(e));

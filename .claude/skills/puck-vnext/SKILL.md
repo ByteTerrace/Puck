@@ -27,7 +27,7 @@ Paths starting with `spec/`, `src/`, `design/`, or `bootstrap/` are relative to 
 ## The loop
 
 1. **Settle the contract and ranges.** Decide what is exact, how ties break (RNE for fixed point), what fails (`T?` vs clamp), and what declared ranges keep formulas in `i128` or 256 bits.
-2. **Write the plain version, its `every`, and edge `example`s first.** Follow the math directly. Run `puckc check <path>` (exit code 0 means it passed; it also says how many inputs each new `every` was tried on). Run `puckc format <path> --check` before finishing (`experimental/vNext/bootstrap/Compiler/Program.cs`).
+2. **Write the plain version, its `every`, and edge `example`s first.** Follow the math directly. Run `puckc check <path>`. Exit code 0 means it passed. The summary reports what ran or came from the cache. Use `--json` for diagnostics only. Run `puckc format <path> --check` before finishing (`experimental/vNext/bootstrap/Compiler/Program.cs`).
 3. **Plant faults (required).** Break the body on purpose—drop a branch or face, flip a sign, shift rounding by half a step, or swap bounds. `puckc check` must refuse every plant with `X004` (`experimental/vNext/bootstrap/Compiler/Products/Trials.cs`). Restore the body. If a plant passes, strengthen `every` (add symmetry, inverse, or optimality laws) or add a targeted `example` (`experimental/vNext/src/std/segments.puck`, `experimental/vNext/src/std/boxes.puck`).
 4. **Write the fast version second.** Keep the same signature and `every` sentence (or check equivalence against the plain oracle). Make one speed change at a time.
 5. **Read emitted machine code.** Run `puckc ask Module.function --code` (or `"Module.fn'u64"` for a generic specialization). Check byte size, instruction count, spills, Zen 2 latency, uops, and recorded branch/loop counts (`experimental/vNext/bootstrap/Compiler/Products/CodeListing.cs`).
@@ -96,7 +96,9 @@ export fn nearest(of: Box(N), point: fixed64xN) -> fixed64xN where N in 2..=3 {
 }
 ```
 
-Put `///` on modules, exports, and exported members, and wrap code names in backticks (`experimental/vNext/spec/words.md`). Keep `every` before `example`, and `usual` after them (`X001`).
+Put `///` on modules, exports, and exported members, and wrap code names in backticks (`experimental/vNext/spec/words.md`). Put any number of `every` and `example` blocks in either order before `usual` (`X001`). In an example, `every(...)` calls the nearest preceding property for that declaration.
+
+Use `puckc ask Chance` for signatures and summaries in file order. A lowercase query such as `puckc ask chance` also points to the module. Use `puckc explain T011` to compare cases and `puckc explain T011.stack` for the local buffer correction.
 
 ## Habits from C#, Rust, and Lean that fail
 

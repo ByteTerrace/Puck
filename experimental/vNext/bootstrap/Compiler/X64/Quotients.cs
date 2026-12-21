@@ -35,7 +35,7 @@ public sealed partial class Selector {
         if (at < 0) {
             var (x, y) = (Scalars(b.A).ToArray(), Scalars(b.B).ToArray());
             Operand[] Part(Operand[] v, int k) => v.Length == parts ? v : v[(k * parts)..((k + 1) * parts)];
-            var lanes = Enumerable.Range(0, b.Result.Type.Lanes).Select(k => parts == 2 ? WideQuotient(kind, Part(x, k), Part(y, k), Bound(b.A), Bound(b.B), b.Bits) : Quotient(kind, Part(x, k)[0], Part(y, k)[0], Bound(b.B), b.Bits)).ToList();
+            var lanes = Enumerable.Range(0, b.Result.Type.Lanes).Select(k => parts == 2 ? WideQuotient(kind, Part(x, k), Part(y, k), Bound(b.A), Bound(b.B), b.Bits) : Quotient(kind, Part(x, k)[0], Part(y, k)[0], Bound(b.A), Bound(b.B), b.Bits)).ToList();
             at = divided.Count;
             divided.Add((kind, p, q, [.. lanes.SelectMany(l => l.Quotient)], [.. lanes.SelectMany(l => l.Over)]));
         }
@@ -77,7 +77,9 @@ public sealed partial class Selector {
     Operand[] New(int count) => [.. Enumerable.Range(0, count).Select(_ => Operand.Reg(made.New(Kind.U64)))];
 
     /// <param name="bits">Average quotient width from a `usual` block when supplied (<see cref="Binary.Bits"/>).</param>
-    (Operand[] Quotient, Operand[] Over) Quotient(Kind kind, Operand x, Operand y, Range by, int? bits = null) {
+    (Operand[] Quotient, Operand[] Over) Quotient(Kind kind, Operand x, Operand y, Range of, Range by, int? bits = null) {
+        // Of two numbers that are never negative the unsigned division is the same, and shorter.
+        if (of.Low >= 0 && by.Low > 0) kind = kind switch { Kind.I8 => Kind.U8, Kind.I16 => Kind.U16, Kind.I32 => Kind.U32, Kind.I64 => Kind.U64, _ => kind };
         if (!y.IsConstant && by.Low == by.High) {
             y = Operand.Const((ulong)(long)(by.Low > long.MaxValue ? by.Low - (BigInteger.One << 64) : by.Low));
         }
@@ -103,7 +105,7 @@ public sealed partial class Selector {
     (Operand[] Quotient, Operand[] Over) WideQuotient(Kind kind, Operand[] x, Operand[] y, Range of, Range by, int? bits = null) {
         var signed = Signed(kind);
         if (signed && of.Within(SignedWord) && by.Within(SignedWord) && (of.Low > long.MinValue || by.Low > -1 || by.High < -1)) {
-            var (q, r) = Quotient(Kind.I64, x[0], y[0], by, bits);
+            var (q, r) = Quotient(Kind.I64, x[0], y[0], of, by, bits);
             return ([q[0], Sign(q[0], of, by)], [r[0], of.Low >= 0 ? None : wide.Word(Arith.Shr, Kind.I64, r[0], Operand.Const(63))]);
         }
         var (most, least) = (Most(of), by.Low > 0 ? by.Low : by.High < 0 ? -by.High : 1);
@@ -130,7 +132,7 @@ public sealed partial class Selector {
             var made = wide.Divide([.. a, .. d]);
             (quotient, rest) = (made[..2], made[2..]);
         } else if (most <= WordMost) {
-            (quotient, rest) = Quotient(Kind.U64, a[0], d[0], Range.Of(PType.Of(Kind.U64)), bits);
+            (quotient, rest) = Quotient(Kind.U64, a[0], d[0], Range.Of(PType.Of(Kind.U64)), Range.Of(PType.Of(Kind.U64)), bits);
             (quotient, rest) = ([quotient[0], None], [rest[0], None]);
         } else {
             var fits = most / least <= WordMost;
