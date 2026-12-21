@@ -222,10 +222,11 @@ public sealed partial class Selector {
     /// <summary>PIR passes that <see cref="Select"/> runs over each function, in this order. Each result is PIR that the interpreter can run.</summary>
     public static readonly (string Name, Func<Module, Function, Function> Run)[] Passes = [
         ("Unroll", (_, f) => Unroll.Run(f)), ("Exits", (_, f) => Exits.Run(f)), ("Deposits", (_, f) => Deposits.Run(f)), ("Values", Values.Run),
+        ("Lanes", (_, f) => Compiler.Lanes.Run(f)),
     ];
 
     /// <summary>
-    /// Runs unrolling, jump threading, value numbering, instruction selection, peephole folding, and carry-flag threading on <paramref name="f"/>.
+    /// Runs unrolling, jump threading, value numbering, lane windows, instruction selection, peephole folding, and carry-flag threading on <paramref name="f"/>.
     /// </summary>
     /// <param name="executable">Executables use the <paramref name="platform"/> ABI for <c>c</c> calls. Images dispatch <c>c</c> function pointers through platform slots.</param>
     public static MachineFunction Select(Module module, Function f, bool executable, Convention platform, Tier tier = Tier.Low) {

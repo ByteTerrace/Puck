@@ -78,7 +78,10 @@ The source limit is 1,048,576 UTF-16 units. A compile reports at most
   simulation calls. Node code can query the processor.
 - **Addresses.** Fold narrower arithmetic into a 64-bit address only
   when it cannot wrap. Views may overlap. Preserve [load order](X64/Joins.cs)
-  and the width of each read. Only `lookup` proves a read stays in an
+  and the width of each read, but for the vector lanes that
+  [Lanes](Lower/Lanes.cs) reads or writes as one access
+  ([PIR §3.4](../../spec/pir.md#34-words-that-threads-share)). Read no byte
+  the program does not. Only `lookup` proves a read stays in an
   immutable table.
 - **Allocation.** A result can reuse a dying operand’s register. Check
   every operand and address still to be read before overwriting it.

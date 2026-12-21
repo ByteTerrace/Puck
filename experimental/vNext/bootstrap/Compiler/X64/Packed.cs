@@ -97,17 +97,24 @@ public sealed partial class Selector {
     bool IsHalves(Binary b) => b is { Op: Arith.Mul, Result.Type: { Kind: Kind.U64, Lanes: 4 } } && b.Mode != Mode.Sat && Low(b.A) is not null && Low(b.B) is not null;
 
     /// <summary>Returns a recognized shuffle, align or two-source lane selection for <paramref name="c"/>, or null.</summary>
-    (PackedOp Op, int Immediate, Value A, Value? B)? ShuffleOf(Construct c) {
-        if (c.Parts.Any(p => !taken.ContainsKey(p.Name) || taken[p.Name].Vector.Type != c.Result.Type)) {
+    (PackedOp Op, int Immediate, Value A, Value? B)? ShuffleOf(Construct c) =>
+        c.Parts.All(p => taken.ContainsKey(p.Name)) ? Shuffling(c.Result.Type, [.. c.Parts.Select(p => taken[p.Name])]) : null;
+
+    /// <summary>
+    /// Returns the one instruction that makes a packed vector of <paramref name="type"/> whose lanes in order are <paramref name="from"/>:
+    /// a permutation of one vector (<c>pshufd</c>/<c>vpermq</c>), two lanes of each of two (<c>shufps</c>), or four consecutive lanes across
+    /// two (<c>palignr</c>); or null.
+    /// </summary>
+    public static (PackedOp Op, int Immediate, Value A, Value? B)? Shuffling(PType type, IReadOnlyList<(Value Vector, int Lane)> from) {
+        if (!Packed(type) || from.Count != 4 || from.Any(x => x.Vector.Type != type)) {
             return null;
         }
-        var from = c.Parts.Select(p => taken[p.Name]).ToArray();
         var all = from[0].Lane | from[1].Lane << 2 | from[2].Lane << 4 | from[3].Lane << 6;
         var (a, b) = (from[0].Vector, from[3].Vector);
         if (from.All(x => x.Vector.Name == a.Name)) {
             return (PackedOp.Shuffle, all, a, null);
         }
-        if (c.Result.Type.Kind == Kind.U64) {
+        if (type.Kind == Kind.U64) {
             return null;
         }
         if (from[1].Vector.Name == a.Name && from[2].Vector.Name == b.Name) {
