@@ -11,10 +11,10 @@ namespace Puck.Laws;
 /// Checks generic functions against monomorphic equivalents written out for each type in the constraint.
 /// </summary>
 /// <remarks>
-/// Generator: <see cref="Maker"/> builds random generic functions over <c>whole</c>, <c>unsigned</c>, <c>signed</c>, <c>fraction</c>, <c>number</c>,
-/// or type subsets. Compare refused types and normalized PIR with per-type expansions by <see cref="By"/>.
-/// Compare caller image digests across modules only below 128 bits. Exclude <c>float32</c> for ranged T.
-/// <see cref="Bits"/> separately checks unsigned operations against <see cref="BigInteger"/> on sampled inputs.
+/// <see cref="Maker"/> generates random generic functions over <c>whole</c>, <c>unsigned</c>, <c>signed</c>, <c>fraction</c>, <c>number</c>,
+/// or listed subsets. Compares refused types and normalized PIR with per-type expansions from <see cref="By"/>.
+/// Compares cross-module caller image digests only below 128 bits, and excludes <c>float32</c> when <c>T</c> is ranged.
+/// <see cref="Bits"/> checks unsigned bit operations against <see cref="BigInteger"/> on sampled inputs.
 /// </remarks>
 static partial class GenericLaws {
     static readonly Kind[] Whole = [Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128, Kind.U8, Kind.U16, Kind.U32, Kind.U64, Kind.U128];
@@ -191,7 +191,7 @@ static partial class GenericLaws {
             }
         }
         var made = FrontLaws.Compile($"{text}");
-        Assert.True(made.Succeeded, $"Counts module failed to compile:\n{string.Join('\n', made.Diagnostics)}");
+        Assert.True(made.Succeeded, $"`Counts` module failed to compile:\n{string.Join('\n', made.Diagnostics)}");
         var product = made.Modules["Counts"];
         string[] roots = [.. known.SelectMany(k => new[] { $"{k.Name}_{k.Kind.Name}", $"{k.Name}_{k.Kind.Name}_folded", $"{k.Name}_{k.Kind.Name}_bare" })];
         using var native = Native.Load(Compiler.Inliner.Run(product.Pir!, roots), roots);

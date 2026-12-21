@@ -129,9 +129,10 @@ public static class StdLaws {
         }
         """;
 
-    // Compare 15 NIST CAVP and 280 Wycheproof verdicts (spec/vectors/ecdsa-p384-sha384/provenance.txt).
-    // Reject wrong lengths before P384.verify. For upstream-valid high-S signatures count refusals as allowed
-    // differences (spec/release.md §0). Acceptance also matches upstream, so this law cannot enforce low S.
+    // Compares 15 NIST CAVP and 280 Wycheproof verdicts (spec/vectors/ecdsa-p384-sha384/provenance.txt).
+    // Rejects wrong lengths before `P384.verify`. Counts refusals of upstream-valid high-S signatures as
+    // allowed differences (spec/release.md §0). Note that acceptance also matches upstream, so this test
+    // alone does not enforce low S.
     public static void P384References() {
         var program = StubLaws.LinkProgram("p384-references", P384Check);
         var dir = Path.GetDirectoryName(program)!;

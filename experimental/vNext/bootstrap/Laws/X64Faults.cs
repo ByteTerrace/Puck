@@ -3,11 +3,11 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// Four back-end faults found by reading, each as a small program run natively against the interpreter, or as the machine sequence:
-// 1. vptest in wide mode named a source in VEX.vvvv, which must be 1111b (#UD).
-// 2. A fixed32 add with its load folded in and the operands swapped read eight bytes for four, past the end of a page.
-// 3. p[0] + p[1] with the sum where p was: the swap loaded p[1] over p before reading p[0] through it.
-// 4. A branch fused with the jump after it skipped binding a label between them that a jump to itself still named.
+// Regression tests for 4 back-end codegen bugs, run natively against the interpreter or checked as machine bytes:
+// 1. `vptest` in wide mode must set `VEX.vvvv` to `1111b` (avoid `#UD`).
+// 2. Folded `fixed32` load with swapped operands must read 4 bytes, not 8 (tested at a page boundary).
+// 3. `p[0] + p[1]` when `p` dies must read both values before overwriting `p`.
+// 4. Fusing a branch with a following jump must not drop a self-loop label between them.
 public static unsafe class X64Faults {
     public static void Faults() {
         var failed = new List<string>();
@@ -126,7 +126,7 @@ public static unsafe class X64Faults {
         }
     }
 
-    /// <summary>Stands for the memory's address among the arguments; without it the address comes first.</summary>
+    /// <summary>Placeholder for the memory address among arguments; when omitted, the address comes first.</summary>
     const long P = long.MinValue;
 
     static void Check(string name, string pir, Action<byte[]> fill, long[] args) {
@@ -153,6 +153,6 @@ public static unsafe class X64Faults {
         }
         var bits = module.Functions[0].Results[0] is var t && t.ToString() is "fixed32" ? 32 : 64;
         var mask = bits == 64 ? ulong.MaxValue : (1UL << bits) - 1;
-        Assert.True(((ulong)got & mask) == ((ulong)(want & ulong.MaxValue) & mask), $"{name}: native gives {got}, the interpreter {want}");
+        Assert.True(((ulong)got & mask) == ((ulong)(want & ulong.MaxValue) & mask), $"{name}: native returned {got}, expected {want}");
     }
 }

@@ -3,9 +3,9 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// Results and arguments crossing a call in any order: each callee takes eight u64 and gives ten, picked from its arguments and from constants,
-// some wider than 32 bits, and each caller passes its words in another order. The moves at the call and at the return are run natively and by
-// the interpreter. The first callee gives (1, c, d, b, a, e, f, g, h, 4294967296): the order in which staging a constant once overwrote rax.
+// Tests arbitrary argument and return register permutations across calls: each callee takes 8 `u64` arguments
+// and returns 10 values drawn from arguments and constants (including values wider than 32 bits), while callers
+// permute arguments. Verified natively and in the interpreter. Callee 0 covers `(1, c, d, b, a, e, f, g, h, 4294967296)`.
 public static unsafe class AbiResults {
     const int Words = 8, Given = 10;
 
@@ -32,7 +32,7 @@ public static unsafe class AbiResults {
                 }
             }
             text.Append($"  return {string.Join(", ", given)}\n}}\n");
-            // The caller passes word order[k] as argument k, so that the arguments cross too.
+            // Pass `order[k]` as argument `k` so arguments also require register permutation.
             text.Append($"\nfn @take{s}(%self: ptr) -> () effect node {{\n");
             for (var k = 0; k < Words; k++) {
                 text.Append($"  %w{k} = load u64, %self + {8 * k}\n");
@@ -60,11 +60,11 @@ public static unsafe class AbiResults {
                 }
                 for (var k = 0; k < Given; k++) {
                     var (want, got) = (BitConverter.ToUInt64(memory, 8 * (Words + k)), BitConverter.ToUInt64(machine, 8 * (Words + k)));
-                    Assert.True(want == got, $"give{s} gives ({string.Join(", ", picks[s])}): result {k} expected {want}, got native {got} (case {c}, seed {seed})");
+                    Assert.True(want == got, $"`give{s}` ({string.Join(", ", picks[s])}): result {k} expected {want}, got native {got} (case {c}, seed {seed})");
                 }
             }
         }
-        Console.WriteLine($"abi/results: {shapes} callees of {Words} words giving {Given}, {cases} cases each (seed {seed})");
+        Console.WriteLine($"abi/results: {shapes} callees ({Words} args -> {Given} results), {cases} cases each (seed {seed})");
     }
 
     static ulong Constant(Random rng) => rng.Next(3) switch { 0 => (ulong)rng.Next(0, 100), 1 => 1UL << rng.Next(32, 64), _ => (ulong)rng.NextInt64() };

@@ -51,7 +51,7 @@ public sealed record InstallRecord {
         };
     }
 
-    /// <summary>Returns the copy with the highest record number, or null if neither passes size and digest checks. Conflicting ties throw <c>REL17</c>.</summary>
+    /// <summary>Returns the copy with the highest record number, or <see langword="null"/> if neither passes size and digest checks. Conflicting ties throw <c>REL17</c>.</summary>
     public static InstallRecord? Newest(byte[]? a, byte[]? b) {
         var x = Read(a);
         var y = Read(b);
@@ -72,7 +72,7 @@ public sealed record InstallRecord {
         return bytes;
     }
 
-    public static InstallRecord Of(string store) => Files(store).Select(Bytes).ToArray() is var both && Newest(both[0], both[1]) is { } r ? r : throw new Refusal("REL17", $"No valid install record found in '{store}'.");
+    public static InstallRecord Of(string store) => Files(store).Select(Bytes).ToArray() is var both && Newest(both[0], both[1]) is { } r ? r : throw new Refusal("REL17", $"No valid install record found in `{store}`");
 
     public void Write(string store) {
         foreach (var file in Files(store)) File.WriteAllBytes(file, Encode());

@@ -4,20 +4,19 @@ using Puck.Formats;
 
 namespace Puck.Laws;
 
-// ParallelMove against a model of simultaneous moves. Random sets of moves between general registers, vector registers, stack slots of 8,
-// 16 and 32 bytes, constants and addresses are emitted between code that loads every register and slot from a block and stores them back;
-// the block run natively must equal the model, which reads every source before any destination is written. Emitting must also end: each set
-// is emitted on a thread of its own with a time limit. Moves name any register but rsp, and each set has spare registers of its own: today's
-// (Spare.Kept), a few drawn at random, or none, with a frame slot to borrow from; one set in 40 makes every register a destination, beside
-// copies from slot to slot, with no spare. Every register but an unnamed spare must hold the model's value, so a
-// borrowed register is restored. The judges' sets name rax, r10 and r11 with today's spares; Failing lists any expected to fail.
+// Checks `ParallelMove` against a simultaneous-move reference model reading all sources before any writes.
+// Emits random moves between general registers, vector registers, 8/16/32-byte stack slots, constants, and
+// addresses inside a load/store harness and compares resulting state natively. Uses `Spare.Kept`, random spares,
+// or no spares (plus one reserve frame slot); 1 in 40 sets writes every register, and 1 in 40 reads every register of a class,
+// each beside slot-to-slot copies.
+// Runs on a monitored background thread to catch non-termination. `Failing` lists any expected failures in `Sets`.
 public static unsafe class X64Moves {
-    /// <summary>The judges' sets ParallelMove fails today, by name.</summary>
+    /// <summary>Named reference sets currently expected to fail in <c>ParallelMove</c>.</summary>
     static readonly string[] Failing = [];
     static readonly Gpr[] Pool = [.. Enum.GetValues<Gpr>().Where(r => r != Gpr.Rsp)];
     static readonly Xmm[] Vectors = [.. Enumerable.Range(0, 16).Select(x => (Xmm)x)];
     const int Slots = 16, SlotBytes = 32, GprAt = 0, XmmAt = 128, SlotAt = 640, RspAt = 1152, BlockBytes = 1160, Frame = 1024;
-    /// <summary>The frame slot ParallelMove may borrow into, past the harness's own.</summary>
+    /// <summary>Frame slot past the harness area that <c>ParallelMove</c> may borrow for temporary storage.</summary>
     static readonly Mem Reserve = new(Gpr.Rsp, 768);
 
     enum Way { Word, Float, Pair, Whole }
@@ -37,13 +36,12 @@ public static unsafe class X64Moves {
                 Console.WriteLine($"x86/moves-judged: expected to fail: {f.Message}");
                 continue;
             }
-            Assert.True(!Failing.Contains(name), $"the judges' set '{name}' holds now: take it out of Failing");
+            Assert.True(!Failing.Contains(name), $"reference set '{name}' now passes; remove it from `Failing`");
         }
         Console.WriteLine($"x86/moves-judged: {failed.Count} sets fail as expected");
     }
 
-    // All the cases run on one thread of their own, watched for a case that does not end: a thread for each case cost more than its
-    // milliseconds of emitting when laws, judges and agents share the processors, and the law ran past its minute (12-20, 21:5x).
+    // Run all cases on one dedicated thread with a stall watchdog to avoid per-case thread-spawn overhead under CPU load.
     public static void Run(int seed, int cases) {
         var watch = new Watched();
         var all = new Thread(() => {
@@ -52,7 +50,9 @@ public static unsafe class X64Moves {
                 for (var c = 0; c < cases; c++) {
                     var wide = c % 2 == 1;
                     watch.Begin($"case {c} of seed {seed}");
-                    if (c % 40 == 39) {
+                    if (c % 40 == 19) {
+                        Check(Unstored(rng), false, watch.Case, new Spare([], [], [], [], Reserve), own: false);
+                    } else if (c % 40 == 39) {
                         Check(Crowded(rng), false, watch.Case, new Spare([], [], [], [], Reserve), own: false);
                     } else {
                         Check(Drawn(rng, wide), wide, watch.Case, Spared(rng), own: false);
@@ -87,7 +87,7 @@ public static unsafe class X64Moves {
 
     static Mem Slot(int k) => new(Gpr.Rsp, SlotBytes * k);
 
-    // Today's spares, or a few registers of each class drawn at random, or none; always with the slot.
+    // Standard spares (`Spare.Kept`), a random subset, or none; always includes `Reserve`.
     static Spare Spared(Random rng) {
         if (rng.Next(3) == 0) return Spare.Kept with { Slot = Reserve };
         var few = rng.Next(2) == 0 ? 0 : rng.Next(1, 4);
@@ -127,15 +127,25 @@ public static unsafe class X64Moves {
         return [.. moves];
     }
 
-    // Every register a destination, with copies from slot to slot among them and no spare: a function whose parameters take every
-    // register while some on the stack go to slots (front/proofs-hold, seed 13248). A copy stages through a register only moves still to
-    // come write.
+    // Assign every register as a destination with slot-to-slot copies and no spare registers.
+    // Copies may stage only through registers written by later moves.
     static Move[] Crowded(Random rng) {
         var moves = new List<Move>();
         foreach (var r in Pool) moves.Add(new(Spot.Of(r), Spot.At(Slot(rng.Next(8))), Way.Word));
         foreach (var x in Vectors) moves.Add(new(Spot.Of(x), Spot.AllOf(Slot(10 + rng.Next(4))), Way.Pair));
         foreach (var k in new[] { 8, 9 }.Take(rng.Next(1, 3))) moves.Add(new(Spot.At(Slot(k)), Spot.At(Slot(rng.Next(8))), Way.Word));
         foreach (var k in new[] { 14, 15 }.Take(rng.Next(1, 3))) moves.Add(new(Spot.AllOf(Slot(k)), Spot.AllOf(Slot(10 + rng.Next(4))), Way.Pair));
+        return [.. moves.OrderBy(_ => rng.Next())];
+    }
+
+    // Every register of a class a source still to be stored, and a copy from slot to slot that has to come before one of the stores: a call with
+    // more arguments than registers, whose own values take every register (`every` of Flocks.evaluate). No register is free or dead for the copy.
+    static Move[] Unstored(Random rng) {
+        int[] slots = [.. Enumerable.Range(0, Slots).OrderBy(_ => rng.Next())];
+        List<Move> moves = rng.Next(2) == 0
+            ? [.. Pool.Select((r, k) => new Move(Spot.At(Slot(slots[k])), Spot.Of(r), Way.Word)), new(Spot.At(Slot(slots[^1])), Spot.At(Slot(slots[rng.Next(Pool.Length)])), Way.Word)]
+            : [.. Vectors.SkipLast(2).Select((x, k) => new Move(Spot.AllOf(Slot(slots[k])), Spot.Of(x), Way.Pair)), new(Spot.Of(Gpr.Rax), Spot.Of(Vectors[^1]), Way.Float), new(Spot.Of(Gpr.Rbx), Spot.Of(Vectors[^2]), Way.Float),
+                .. slots[^2..].Select(k => new Move(Spot.AllOf(Slot(k)), Spot.AllOf(Slot(slots[rng.Next(Vectors.Length - 2)])), Way.Pair))];
         return [.. moves.OrderBy(_ => rng.Next())];
     }
 
@@ -162,8 +172,7 @@ public static unsafe class X64Moves {
         for (var x = 0; x < 16; x++) a.LoadWhole((Xmm)x, new Mem(argument, XmmAt + 32 * x));
         foreach (var r in Enum.GetValues<Gpr>().Where(r => r != Gpr.Rsp && r != argument)) a.Load(r, new Mem(argument, GprAt + 8 * (int)r));
         a.Load(argument, new Mem(argument, GprAt + 8 * (int)argument));
-        // A thread of its own, not the pool: under laws running side by side a pooled task can wait seconds to start. Emitting takes
-        // milliseconds; a hang does not end in 30 s.
+        // Dedicated thread (not thread pool) so parallel test load does not delay startup and trip the 30 s hang check.
         Exception? failed = null;
         if (!own) {
             try {

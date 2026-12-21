@@ -161,7 +161,7 @@ public sealed partial class ReferencePages {
                 foreach (var group in f.Parameters.GroupBy(Type)) {
                     uses.Add((group.Key, "Takes", group.Count() == 1 ? link : $"{link} ×{group.Count()}"));
                 }
-                if (f.Result != Ty.None) uses.Add((Type(f.Result), "Gives", link));
+                if (f.Result != Ty.None) uses.Add((Type(f.Result), "Returns", link));
             }
         }
         var text = new StringBuilder("# Inputs and results\n\n[Reference](index.md) · ×2 means two parameters of this type.\n");

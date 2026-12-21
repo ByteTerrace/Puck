@@ -2,14 +2,14 @@ using System.Runtime.InteropServices;
 
 namespace Puck.Laws;
 
-// An ordinary readable, writable page used to detect unexpected loads or stores in dead branches.
-// Residency is evidence of access. An access followed by eviction can go unnoticed.
+// Readable, writable page used to detect unexpected loads or stores in dead branches.
+// Residency indicates access, though an access followed by eviction can go unnoticed.
 public sealed unsafe partial class Untouched : IDisposable {
     const int Page = 4096;
 
     public nint At { get; private set; } = Native.Memory.Allocate(Page);
 
-    // Check current residency via the Windows working set or Linux mincore.
+    // Checks current residency via the Windows working set or Linux `mincore`.
     public bool IsReached {
         get {
             if (OperatingSystem.IsWindows()) {
@@ -23,7 +23,6 @@ public sealed unsafe partial class Untouched : IDisposable {
         }
     }
 
-    // Replaces the current page with a fresh untouched allocation.
     public void Renew() {
         Dispose();
         At = Native.Memory.Allocate(Page);

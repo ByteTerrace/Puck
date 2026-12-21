@@ -9,7 +9,7 @@ using Puck.Formats;
 
 namespace Puck.Laws;
 
-// Loopback HTTP channel server with a request hook so laws can inject concurrent store updates.
+// Loopback HTTP channel server with a request hook so tests can inject concurrent store updates.
 sealed class TestChannel : IAsyncDisposable {
     readonly TcpListener listener = new(IPAddress.Loopback, 0);
     readonly CancellationTokenSource ended = new();

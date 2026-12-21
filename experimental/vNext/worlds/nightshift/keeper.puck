@@ -1,0 +1,108 @@
+/// Find the cell beyond the beetle in the east aisle.
+module Keeper
+import Greenhouse
+import Boxes
+import Rates
+import Pads
+input beetle: Beetle
+input pads: [Pads.Stick?; 1]
+
+enum Cell { loose(fixed64x2) carried }
+state {
+  pos: fixed64x2 = (-4, 0)
+  pace: Rates.Rate2
+  cell: Cell = .loose((4, -3))
+  frame: u16 in 0..=123 = 0
+}
+
+// Press into the bed, walk up its left edge and cross the north aisle.
+fn route(frame: u16) -> Pads.Stick {
+  if frame < 40 { return Pads.Stick(dir = (1, 0), buttons = 0) }
+  if frame < 70 { return Pads.Stick(dir = (0, -1), buttons = 0) }
+  if frame < 123 { return Pads.Stick(dir = (1, 0), buttons = 0) }
+  return Pads.Stick(dir = (0, 0), buttons = 0)
+}
+
+tick {
+  var stick = route(frame = frame)
+  if let pad = pads[0] {
+    stick = pad
+    frame = 123
+  } else {
+    frame = clamp(frame + 1)
+  }
+  pace = Rates.step2(rate = pace, per_second = stick.dir * 6, hz = 60)
+  pos = Greenhouse.walk(at = pos, by = pace.step)
+  let body = Boxes.around(center = pos, half = fixed64x2(Greenhouse.radius))
+  if beetle.touches(body = body) {
+    pos = (-4, 0)
+    pace = Rates.Rate2()
+    return
+  }
+  match cell {
+    loose(at) {
+      if Boxes.holds(of = body, point = at) { cell = .carried }
+    }
+    carried { }
+  }
+}
+
+example {
+  let own = stack(State)
+  let bug = stack(Beetle.State)
+  for i in 0..40 { tick(own = &own, beetle = &bug) }
+  all(own.pos == (-1.25, 0))
+  for i in 40..119 { tick(own = &own, beetle = &bug) }
+  own.cell == .loose((4, -3))
+  tick(own = &own, beetle = &bug)
+  own.cell == .carried
+  own.pos = bug.pos
+  tick(own = &own, beetle = &bug)
+  all(own.pos == (-4, 0))
+}
+
+// Two triangles per rectangle, back to front. The cell rides on the keeper.
+pass room: graphics(screen, clear = (0.01, 0.02, 0.03, 1)) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    let v = u32(i)
+    let x = if v == 0 or v == 3 or v == 5 then -1.0 else 1.0
+    let y = if v == 0 or v == 1 or v == 3 then -1.0 else 1.0
+    var at: float32x2 = (0, 0)
+    var half: float32x2 = (6, 4)
+    var color: float32x3 = (0.06, 0.1, 0.12)
+    if n == 1 {
+      half = (1, 2)
+      color = (0.12, 0.4, 0.16)
+    }
+    if n == 2 {
+      at = shown(beetle.pos)
+      half = (0.25, 0.25)
+      color = (1, 0.1, 0.04)
+    }
+    if n == 3 {
+      at = shown(pos)
+      half = (0.25, 0.25)
+      color = (0.1, 0.65, 1)
+    }
+    if n == 4 {
+      match shown(cell) {
+        loose(p) { at = p }
+        carried { at = shown(pos) }
+      }
+      half = (0.12, 0.12)
+      color = (1, 0.85, 0.05)
+    }
+    let scale = min(screen_size.x / 6.5, screen_size.y / 4.5)
+    return (((at + half * (x, y)) * scale / screen_size, 0, 1), color)
+  }
+  fragment(ink: float32x3) -> color0 { (ink, 1) }
+  draw 6, instances = 5
+}
+
+world nightshift {
+  rate 60
+  seat pad
+  Beetle()
+  Keeper(beetle = Beetle, pads = pad)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

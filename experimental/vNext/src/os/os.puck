@@ -11,7 +11,7 @@ interface Os platform {
   /// Returns true when the platform supports windows; otherwise the node runs worlds without rendering.
   fn windows() -> bool
   /// Opens a window with a client area of `width` by `height` pixels and a `title` of at most 255 bytes, and
-  /// initializes gamepad input.
+  /// initializes gamepad input. Returns `false` if the platform cannot open the window.
   fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]) -> bool
   /// Creates a Vulkan surface for the window using `instance` and `gipa` (vkGetInstanceProcAddr). Returns `none` if
   /// surface creation fails.

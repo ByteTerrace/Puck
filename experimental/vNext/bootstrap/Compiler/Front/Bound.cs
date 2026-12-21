@@ -25,7 +25,9 @@ public sealed class Variable(string name, Ty type, VariableKind kind, Span span,
     public override string ToString() => Name;
 }
 
-/// <summary>A slice of a variable covering <paramref name="Count"/> leaves starting at <paramref name="Leaf"/>, or one lane of a vector leaf.</summary>
+/// <summary>
+/// A slice of a variable covering <paramref name="Count"/> leaves starting at <paramref name="Leaf"/>, or one lane of a vector leaf.
+/// </summary>
 public readonly record struct Place(Variable Root, int Leaf, int Count, int Lane, Ty Type);
 
 // ---- typed expressions with inferred range bounds
@@ -38,8 +40,8 @@ public abstract record Expr(Ty Type) {
     /// Gets whether this expression can be evaluated speculatively before its control-flow point.
     /// </summary>
     /// <remarks>
-    /// Avoid speculating loads, effects and operations that depend on a guard. Even saturating operations can carry operand
-/// bounds valid only under the guard (<c>spec/pir.md §3.3</c>). Plain integer overflow is undefined (<c>spec/arithmetic.md §3</c>).
+    /// Do not speculate loads, effects, or guarded operations. Even saturating operations can carry operand
+    /// bounds valid only under the guard (<c>spec/pir.md §3.3</c>). Plain integer overflow is undefined (<c>spec/arithmetic.md §3</c>).
     /// </remarks>
     public virtual bool Eager => true;
 }
@@ -56,7 +58,7 @@ public sealed record HeldPlace(Ty.Ref To, Expr Address, Ty.Enum Of, string Text,
 public sealed record StateAddress(Variable Field) : Expr(Ty.Ptr);
 /// <summary>Represents <c>&amp;state</c> passed from a tick to a helper function; scalar fields are spilled before the call and reloaded afterward.</summary>
 public sealed record OwnState(Ty Type) : Expr(Type) { public override bool Eager => false; }
-/// <summary>Draws the word at <paramref name="Index"/> from <paramref name="Source"/> (spec/arithmetic.md §4): a <c>u32</c> index, or a <c>u64</c> one for a timeless source.</summary>
+/// <summary>Draws the word at <paramref name="Index"/> from <paramref name="Source"/> (<c>spec/arithmetic.md §4</c>): a <c>u32</c> index, or a <c>u64</c> index for a timeless source.</summary>
 public sealed record Draw(SourceSymbol Source, Expr Index, Span Span) : Expr(Ty.U32) { public override bool Eager => false; }
 public sealed record Operate(Ty Type, Arith Op, Mode Mode, Expr A, Expr B) : Expr(Type) {
     public override bool Eager => A.Eager && B.Eager && Op is not (Arith.Div or Arith.Rem)
@@ -65,7 +67,7 @@ public sealed record Operate(Ty Type, Arith Op, Mode Mode, Expr A, Expr B) : Exp
 }
 public sealed record Apply(Ty Type, UnaryOp Op, Expr A) : Expr(Type) { public override bool Eager => A.Eager && Op != UnaryOp.Sqrt && !(Op == UnaryOp.Abs && Type.Pir is { IsInt: true }); }
 public sealed record Comparison(Cmp Op, Expr A, Expr B) : Expr(Ty.Bool) { public override bool Eager => A.Eager && B.Eager; }
-/// <summary>A comparison of vectors that must hold in every lane, or in one. <paramref name="Each"/> is the lanes' comparisons joined.</summary>
+/// <summary>Compares vectors across all lanes (<paramref name="All"/> = true) or any lane. <paramref name="Each"/> joins the per-lane comparisons.</summary>
 public sealed record Lanewise(bool All, Cmp Op, Expr A, Expr B, Expr Each) : Expr(Ty.Bool) { public override bool Eager => Each.Eager; }
 /// <summary>Short-circuit <c>and</c> or <c>or</c>. Lowering may evaluate a safe right operand eagerly.</summary>
 public sealed record Logic(bool And, Expr A, Expr B) : Expr(Ty.Bool) { public override bool Eager => A.Eager && B.Eager; }
@@ -101,7 +103,7 @@ public sealed record Vouched(Expr At, Seq<(Expr A, System.Numerics.BigInteger Pl
 public sealed record Sequence(Seq<Statement> First, Expr Then) : Expr(Then.Type) { public override bool Eager => false; }
 /// <summary>Reinterprets bits between compatible representations (for example, reference or host to address, or enum to integer).</summary>
 public sealed record Retyped(Ty Type, Expr A) : Expr(Type) { public override bool Eager => A.Eager; }
-/// <summary>The words of an integer formula past 128 bits, low word first, held in a local so that it is evaluated once.</summary>
+/// <summary>Holds the limbs of an integer formula wider than 128 bits, low word first, cached in a local so it evaluates once.</summary>
 public sealed record Limbs(Expr Of) : Expr(Ty.Limbs) { public override bool Eager => Of.Eager; }
 /// <summary>Atomic read-modify-write operation (<c>exchange</c>, <c>add</c>, or <c>swap_if</c>).</summary>
 public sealed record AtomicUpdate(Ty Type, AtomicOp Op, Expr At, Expr? Expected, Expr Operand) : Expr(Type) { public override bool Eager => false; }
@@ -111,9 +113,9 @@ public sealed record SymbolAddress(string Symbol) : Expr(Ty.Ptr);
 public sealed record Buffer(int Bytes) : Expr(Ty.Ptr) { public override bool Eager => false; }
 /// <summary>Full-width product of two integers (or carryless product when <paramref name="Carryless"/> is true).</summary>
 public sealed record WideProduct(Ty Type, Expr A, Expr B, bool Carryless = false) : Expr(Type) { public override bool Eager => A.Eager && B.Eager; }
-/// <summary>Extends a CRC-32C checksum with an 8-byte word.</summary>
-/// <summary>`deposit(bits, mask)` or `extract(bits, mask)` over one `u32` or `u64` type (PIR `bits.deposit`, `bits.extract`).</summary>
+/// <summary>Executes <c>deposit(bits, mask)</c> or <c>extract(bits, mask)</c> on a <c>u32</c> or <c>u64</c> value (PIR <c>bits.deposit</c>, <c>bits.extract</c>).</summary>
 public sealed record DepositStep(Ty Type, Expr Bits, Expr Mask, bool Extracts) : Expr(Type) { public override bool Eager => Bits.Eager && Mask.Eager; }
+/// <summary>Extends a CRC-32C checksum with an 8-byte word.</summary>
 public sealed record ChecksumStep(Expr State, Expr Word) : Expr(Ty.U32) { public override bool Eager => State.Eager && Word.Eager; }
 /// <summary>Hardware SHA-256 instruction step; restricted to node code because support varies by CPU.</summary>
 public sealed record ShaStep(Sha256Op Op, Seq<Expr> Words) : Expr(Ty.Words) { public override bool Eager => false; }
@@ -180,11 +182,11 @@ public abstract record Statement {
 public sealed record Declare(Variable Variable) : Statement;
 public sealed record Store(Place Place, Expr Value) : Statement;
 public sealed record Branch(Expr Condition, Seq<Statement> Then, Seq<Statement> Else) : Statement {
-    /// <summary>Whether the program's own data decides this branch, so that the processor may mispredict it. A failed check or a missing value is predicted correctly.</summary>
+    /// <summary>Gets whether the branch condition depends on program data and may mispredict; bounds checks and optional checks are treated as predictable.</summary>
     public bool Guessed { get; init; }
     /// <summary>
-    /// Returns whether a condition is hard to predict: an ordering or a test of single bits. Equality of two numbers is rare and counts as
-    /// predictable, and so does a comparison of loop counters (<paramref name="turning"/>) and constants, whose pattern a predictor learns.
+    /// Returns whether a condition is hard to predict (an ordering or single-bit test). Equality of two numbers
+    /// and comparisons of loop counters (<paramref name="turning"/>) with constants count as predictable.
     /// </summary>
     public static bool ByData(Expr condition, Func<Variable, bool>? turning = null) => condition switch {
         Comparison c when turning is not null && Steady(c.A, turning) && Steady(c.B, turning) => false,
@@ -195,7 +197,7 @@ public sealed record Branch(Expr Condition, Seq<Statement> Then, Seq<Statement> 
         _ => true,
     };
 
-    /// <summary>Whether <paramref name="e"/> is a constant, a loop counter, or a sum or difference of these.</summary>
+    /// <summary>Returns whether <paramref name="e"/> is a constant, a loop counter, or a sum or difference of those.</summary>
     static bool Steady(Expr e, Func<Variable, bool> turning) => e.Range.Low == e.Range.High || e switch {
         Read { Place.Root: var v } => turning(v),
         Cast { Op: ConvertOp.Convert } c => Steady(c.A, turning),
@@ -286,7 +288,7 @@ public sealed record ExternalSymbol(string Name, Convention Convention, string? 
     public string? OutsideGpu { get; init; }
 }
 
-/// <summary>A random source (spec/lang.md, "Random draws"). Draws use <paramref name="Root"/>, the first of its earlier names, or its name.</summary>
+/// <summary>Represents a random source (<c>spec/lang.md §4</c>). Draws use <paramref name="Root"/>, the earliest recorded name or its current name.</summary>
 public sealed record SourceSymbol(string Name, string Root, bool Timeless, Span Span);
 public sealed record FieldSymbol(Variable Variable, Seq<string> Was, Seq<UInt128>[] Default, Span Name, Span Type, Span All) {
     /// <summary>Initial leaf values for the first elements of an array when explicit defaults are provided.</summary>

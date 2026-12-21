@@ -9,9 +9,9 @@ export struct Place { at: fixed64x3 = (0, 0, 0) turn: unit64x4 = (0, 0, 0, 1) }
 /// velocities. In shaders, subtract the camera origin from `p.at` inside `shown` before conversion to `float32`.
 export fn point_out(p: Place, v: fixed64x3) -> fixed64x3 { return Rotations.turn(q = p.turn, v = v) + p.at }
 
-// Gallery model, not recorded: each tick the server places each attached solid at its body: the body's position
-// and its turn applied to the offset (src/Puck.World.Server/WorldPlacementAttachment.cs:68), about 18 a tick for the lifts'
-// solids and reach boxes (worlds/gallery/building/lifts.puck:119). Bodies turn about the vertical alone.
+// Gallery model, not recorded: each tick the server places each attached solid at its body's position plus its
+// orientation applied to the offset (src/Puck.World.Server/WorldPlacementAttachment.cs:68), about 18 per tick for lift
+// solids and reach boxes (worlds/gallery/building/lifts.puck:119). Bodies rotate about the vertical axis only.
 usual attached(at: fixed64x3 in -28..=86, turns: unit64 in -1..=1, offset: fixed64x3 in -2..=2) {
   let q = Rotations.about(axis = (0, 1, 0), turns = turns) else { return }
   point_out(p = Place(at = at, turn = q), v = offset)
@@ -32,8 +32,8 @@ example {
   back.x == 2 and back.y == 0 and back.z == 1
 }
 
-// Gallery model, not recorded: each pointing seat brings its hand into the frame of each of 12 console surfaces
-// (src/Puck.World.Schema/WorldPointerSurface.cs:9), which stand turned about the vertical.
+// Gallery model, not recorded: each pointing seat transforms its hand into the frame of each of 12 console surfaces
+// (src/Puck.World.Schema/WorldPointerSurface.cs:9), rotated about the vertical axis.
 usual pointing(at: fixed64x3 in -28..=86, turns: unit64 in -1..=1, hand: fixed64x3 in -28..=86) {
   let q = Rotations.about(axis = (0, 1, 0), turns = turns) else { return }
   point_in(p = Place(at = at, turn = q), v = hand)

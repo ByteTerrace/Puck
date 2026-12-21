@@ -1,5 +1,5 @@
-/// Handles launcher and selector arguments, logging, error messages, and exit reporting. Raw module because argument
-/// pointers and paths are passed directly to OS calls.
+/// Handles launcher and selector arguments, logging, error messages, and exit reporting. This module is raw because
+/// argument pointers and paths are passed directly to OS calls.
 raw module Terminal
 import Bytes
 import Cas
@@ -22,7 +22,6 @@ export fn lacks() -> bool {
   return true
 }
 
-// Appends text to to starting at used and returns the updated byte offset.
 fn spelled(to: &[u8], used: u64, text: [u8]) -> u64 {
   var at = used
   for i in 0..length(text) bound 256 {
@@ -63,7 +62,6 @@ fn ending_at() -> ptr {
   return load(ptr, address(ending))
 }
 
-// Appends as much of text as fits into to starting at used and returns the new length.
 fn append(to: &[u8], used: u64, text: [u8]) -> u64 {
   let w = stack(Texts.Writer)
   w.to = to
@@ -72,7 +70,7 @@ fn append(to: &[u8], used: u64, text: [u8]) -> u64 {
   return w.used
 }
 
-/// Stores player-facing text for the most recent refusal to display if the program exits with it.
+/// Stores player-facing text (up to 2,048 bytes) for the most recent refusal to display if the program exits with it.
 export fn explain(text: [u8]) {
   let at = ending_at()
   if at == null { return }
@@ -80,7 +78,8 @@ export fn explain(text: [u8]) {
   e.plain_used = append(to = &e.plain, used = 0, text = text)
 }
 
-/// Records both player-facing `plain` text and operator/log detail `line` for the current refusal.
+/// Records player-facing `plain` text (up to 2,048 bytes) and log detail `line` (up to 1,024 bytes) for the current
+/// refusal.
 export fn because(plain: [u8], line: [u8]) {
   let at = ending_at()
   if at == null { return }
@@ -99,7 +98,7 @@ export fn refused() -> bool {
 /// Clears the recorded refusal line and player-facing explanation.
 export fn forget() { because(plain = "", line = "") }
 
-/// Returns `true` if exit `code` says that the OS ended the program: an NTSTATUS `>= 0xC0000000` on Windows except
+/// Returns `true` if exit `code` indicates that the OS ended the program: an NTSTATUS `>= 0xC0000000` on Windows except
 /// `STATUS_CONTROL_C_EXIT` (`0xC000013A`), or `0xFFFFFFFF` after a signal on Linux.
 export fn crashed(code: u32) -> bool { return code >= 0xC0000000 and code != 0xC000013A }
 
@@ -257,14 +256,14 @@ fn log_line(e: &Ending, text: [u8], ends: bool) {
   let _ = Os.write(file = e.log, bytes = line)
 }
 
-/// Returns `true` if command-line argument `index` (1-based) is present and fits in 1,023 bytes.
+/// Returns `true` if command-line argument `index` (0-based; `1` is the first argument) is present.
 export fn given(start: ptr, index: u32) -> bool {
   let text = Os.argument(start = start, index = index, to = stack([u8; 1024])) else { return false }
   return true
 }
 
-/// Reads NUL-terminated command-line argument `index` (1-based) into `to`, or returns `none` if absent or `>= 1,024`
-/// bytes.
+/// Reads command-line argument `index` (0-based; `1` is the first argument) into `to`, returning the slice before its
+/// NUL terminator. Returns `none` if absent, `>= 1,024` bytes, or invalid UTF-16 on Windows.
 export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
   let text = Os.argument(start = start, index = index, to = &to) else { return none }
   if length(text) >= 1024 { return none }

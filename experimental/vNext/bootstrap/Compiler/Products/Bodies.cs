@@ -6,8 +6,8 @@ namespace Puck.Compiler;
 
 /// <summary>Computes content-addressed function hashes over PIR (<c>spec/plan.md §1</c>).</summary>
 /// <remarks>
-/// Hash the printed PIR, including names, with each dependency name and available digest (inspired by Unison).
-/// Recursion (<c>E004</c>) and import cycles (<c>N013</c>) are forbidden, so callees can be hashed first.
+/// Hashes printed PIR (including names) together with each dependency name and available digest.
+/// Because recursion (<c>E004</c>) and import cycles (<c>N013</c>) are forbidden, callees are hashed before callers.
 /// </remarks>
 public static class Bodies {
     internal static Digest Hash(string text) => Digest.Of(Encoding.UTF8.GetBytes(text));

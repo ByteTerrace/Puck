@@ -121,7 +121,7 @@ sealed class Emitter {
             asm.ExecutionMode(main, 7);         // OriginUpperLeft
             if (iface.Outputs.Any(x => x.Binding.Builtin == "frag_depth")) {
                 asm.ExecutionMode(main, 12);    // DepthReplacing
-                asm.ExecutionMode(main, 15);    // DepthLess: the shader promises depth no greater than rasterized depth.
+                asm.ExecutionMode(main, 15);    // DepthLess: the shader guarantees depth is no greater than rasterized depth.
             }
         } else if (iface.Stage == Stage.Compute) {
             asm.ExecutionMode(main, 17, [.. iface.LocalSize.Select(n => (uint)n)]);   // LocalSize

@@ -27,21 +27,21 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
     internal Pir.Module Linked(Pir.Module pir, IReadOnlyList<string> roots) => Bodies.Linked(pir, roots, name => Modules.GetValueOrDefault(name)?.Pir);
 }
 
-/// <summary>Incremental compilation session shared by the CLI, <c>serve</c>, and laws.</summary>
-/// <remarks>Caches module products by text key, revalidating cross-module queries and transitive callee hashes, and tracks running plans for migration. When given a <paramref name="shelf"/>, reuses and persists artifacts across processes.</remarks>
+/// <summary>Incremental compilation session shared by the CLI, <c>serve</c>, and tests.</summary>
+/// <remarks>Caches module products by text key, revalidating cross-module queries and transitive callee hashes, and tracks running plans for migration. When given a <paramref name="shelf"/> build cache, reuses and persists artifacts across processes.</remarks>
 public sealed class Session(Shelf? shelf = null) {
-    /// <summary>Each function's body after inlining and its machine code, kept between this session's builds (<see cref="Compiler.Pieces"/>).</summary>
+    /// <summary>Caches each function's lowered PIR, post-inlining body, and machine code across builds in this session (<see cref="Compiler.Pieces"/>).</summary>
     public Pieces FunctionPieces { get; } = new();
-    /// <summary>Optional subdivision count for range proofs (used by laws; 1 also leaves out the polynomial rule of <c>spec/lang.md §4</c>).</summary>
+    /// <summary>Optional subdivision count for range proofs (used by tests; 1 also disables the polynomial rule of <c>spec/lang.md §4</c>).</summary>
     public int? Pieces { get; init; }
 
-    /// <summary>For the law's test of itself: a mistake planted in standing lets, by number; 0 for none.</summary>
+    /// <summary>Test-only fault-injection selector for deferred <c>let</c> bindings; 0 disables injection.</summary>
     public int LetsPlant { get; init; }
-    /// <summary>For the law of their chains: counts how often a read binds the expression of a standing let.</summary>
-    public System.Runtime.CompilerServices.StrongBox<long>? Rebinds { get; init; }
-    /// <summary>For the law's test of itself: a fact of the friction notes taken back, by number (front/ranges); 0 for none.</summary>
+    /// <summary>Test-only counter for the expressions that the checker binds.</summary>
+    public System.Runtime.CompilerServices.StrongBox<long>? Binds { get; init; }
+    /// <summary>Test-only selector disabling individual range-inference facts by number (<c>front/ranges</c>); 0 disables selection.</summary>
     public int FactsPlant { get; init; }
-    /// <summary>For laws: every part of a formula is bound with something run before it, as lowering does, and must keep its value.</summary>
+    /// <summary>Test-only: emits a preceding statement before each formula operand (matching lowering) to verify values stay preserved.</summary>
     public bool Scattered { get; init; }
 
     /// <summary>Minimum module cache capacity. Allow twice the current module count to accommodate successive edits.</summary>
@@ -80,7 +80,7 @@ public sealed class Session(Shelf? shelf = null) {
     Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages, bool checking) {
         Formula.Asked.Value = Pieces;
         Checker.LetsPlant.Value = LetsPlant;
-        Checker.Rebinds.Value = Rebinds;
+        Checker.Binds.Value = Binds;
         Checker.FactsPlant.Value = FactsPlant;
         Checker.Scattered.Value = Scattered;
         stages ??= new Stages();
@@ -485,7 +485,7 @@ public sealed class Session(Shelf? shelf = null) {
         // Explain why an authored `migrate` block did not run.
         Diagnostic? Idle(ModuleProduct p) => migrate is not { } m || p.Migrates || checking && !done && previous is null ? null : new Diagnostic("F004", source, m.Span,
             done ? new("`migrate` block is already accounted for") { Note = "Each matching layout has a completion marker, even if an instance started with that layout.", Help = "Keep it while older saves still need it; otherwise remove it." }
-            : previous is null ? new($"`migrate` block has no predecessor state for `{name}`") { Note = "No running plan holds earlier state for this module, so it starts from defaults." }
+            : previous is null ? new($"`migrate` block has no predecessor state for `{name}`") { Note = "No running plan holds earlier state for this module, so it starts from defaults.", Help = "Keep it while older saves still need migration; otherwise remove it." }
             : new("`migrate` block does not run because the layout is unchanged") { Note = "Running state already has this layout, so old values cannot be distinguished from new ones.", Help = "Use `from` if a field changed names. Keep the migration while older saves still need it." },
             [new Edit(m.Span, "", Trust: Trust.Placeholder)]) { Remark = true };
 

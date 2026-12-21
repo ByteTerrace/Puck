@@ -200,8 +200,8 @@ public static unsafe class X64Forms {
         1 => rng.Next(-1000, 1000) / 8f,
         _ => MathF.ScaleB((float)(rng.NextDouble() - 0.5), rng.Next(-60, 60)),
     };
-    // Test each standing form with memory inputs, then make one operand at a time a constant. Every form is verified: an operation
-    // such as `direction` stands on vectors only, so a refused scalar form says nothing of its vectors.
+    // Test each verified form with memory inputs, then replace one operand at a time with a constant.
+    // Every form is verified (vector-only operations fail scalar verification without affecting vector forms).
     static readonly Lazy<List<Form>> Standing = new(() => [.. All().AsParallel().AsOrdered().Where(Stands)]);
 
     static string Function(Form f, int number, BigInteger[][] constants) {
@@ -250,8 +250,9 @@ public static unsafe class X64Forms {
     }
 
     /// <summary>
-    /// Runs the accepted forms whose first word <paramref name="which"/> picks, such as <c>add</c> or <c>popcount</c>, and counts the forms,
-    /// their variants and the cases run. <paramref name="ran"/> hears the name, result type and operand types of each case that runs.
+    /// Runs accepted forms whose first word matches <paramref name="which"/> (such as <c>add</c> or <c>popcount</c>)
+    /// and returns counts of forms, constant variants, and cases run. <paramref name="ran"/> receives each case's
+    /// name, result type, and operand types.
     /// </summary>
     internal static (int Forms, int Variants, int Cases) Ran(int seed, int cases, Func<string, bool> which, Action<string, PType, PType[]>? ran = null) {
         var rng = new Random(seed);

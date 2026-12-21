@@ -5,12 +5,10 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// x86/deposits: bits.deposit and bits.extract mean what Int.Deposit and Int.Extract say, one bit at a time.
-// - Under a constant mask, the operations Lower/Deposits.cs makes in their place give the same, as PIR in the interpreter and as code. An
-//   extract that becomes a multiplication does so only where no two of its partial products meet below the width and exactly the wanted
-//   ones land among the result's bits, which the law reads from the PIR and checks bit by bit; each of the mask's bits is extracted alone.
-// - Under a variable mask, pdep and pext give the same as code at the upper end; at the low end, the loop over the mask's set bits gives the
-//   same as PIR and as code, and no pdep or pext is left.
+// Checks `bits.deposit` and `bits.extract` against `Int.Deposit` and `Int.Extract`.
+// - Constant masks: verifies `Lower/Deposits.cs` output in PIR and native code; multiplicative extracts must
+//   avoid colliding partial products below the operand width and land all mask bits in the result.
+// - Variable masks: Zen 4 (`Tier.Upper`) keeps `pdep`/`pext`; Zen 2 (`Tier.Low`) lowers to a bit loop with neither.
 public static class DepositLaws {
     static readonly ulong[] Shapes = [
         0, ulong.MaxValue, 0x5555555555555555, 0xAAAAAAAAAAAAAAAA, 1, 1UL << 63, 0xFF, 0xFFFF0000, 0x0F0F0F0F0F0F0F0F, 0x8040201008040201,
@@ -47,8 +45,7 @@ public static class DepositLaws {
                 : Formats.Int.Deposit(width == 64 ? Formats.Kind.U64 : Formats.Kind.U32, x, m);
             foreach (var extracts in new[] { false, true }) {
                 var op = extracts ? "bits.extract" : "bits.deposit";
-                // A variable mask: the instruction itself at the upper end, as code; at the low end the loop over its set bits, as PIR and as
-                // code, with no pdep or pext left.
+                // Variable masks emit `pdep`/`pext` on Zen 4 (`Tier.Upper`) and a bit loop on Zen 2 (`Tier.Low`).
                 var variable = Pir.Parser.Parse($"module v\nfn @g(%x: {type}, %m: {type}) -> ({type}) effect node {{\n  %r = {op} %x, %m\n  return %r\n}}\n");
                 Verifier.Verify(variable);
                 var looped = variable with { Functions = variable.Functions.Select(Compiler.Deposits.Run).ToArray() };
@@ -60,7 +57,7 @@ public static class DepositLaws {
                         held |= Instruction.Read(text, at) is { Map: 2, Opcode: 0xF5, Prefix: 0xF2 or 0xF3 };
                     }
                     if (held != (tier == Tier.Upper)) {
-                        wrong.Add($"{op} {type} under a variable mask at the {tier} tier {(held ? "keeps" : "has no")} pdep or pext");
+                        wrong.Add($"{op} {type} variable mask on {tier} {(held ? "unexpectedly kept" : "is missing")} `pdep`/`pext`");
                     }
                     using var native = Native.Load(variable, ["g"], tier: tier);
                     foreach (var m in masks.Select(m => m & all)) {
@@ -68,7 +65,7 @@ public static class DepositLaws {
                             var code = (ulong)native.Call("g", (long)x, (long)m) & all;
                             var pir = tier == Tier.Low ? (ulong)new Interpreter(looped, new byte[8]).Call("g", [[x], [m]])[0][0] : code;
                             if (code != Meant(extracts, x, m) || pir != Meant(extracts, x, m)) {
-                                wrong.Add($"{op} {type} {x:X} under {m:X} at the {tier} tier gives {Meant(extracts, x, m):X}; as PIR {pir:X} and as code {code:X}");
+                                wrong.Add($"{op} {type} {x:X} mask {m:X} on {tier}: expected {Meant(extracts, x, m):X}, got PIR {pir:X}, native {code:X}");
                             }
                         }
                     }
@@ -82,9 +79,7 @@ public static class DepositLaws {
                     if (Rewrite.All(lowered.Functions[0].Body).Any(i => i is Deposit)) {
                         wrong.Add($"{op} {type} under {m:X} is not lowered");
                     }
-                    // A multiplication in the extract's place: its multiplier and the shift that follows, read from the PIR, and every partial
-                    // product of a mask bit and a multiplier bit below the width at a bit of its own, exactly as many in the result's bits as
-                    // the mask has.
+                    // Multiplicative extracts must avoid overlapping partial products below `width` and place every mask bit into the shifted window.
                     var body = Rewrite.All(lowered.Functions[0].Body).ToList();
                     var constant = body.OfType<Const>().ToDictionary(c => c.Result.Name, c => (ulong)c.Lanes[0], StringComparer.Ordinal);
                     if (body.OfType<Binary>().FirstOrDefault(b => b.Op == Arith.Mul) is { } times) {
@@ -111,13 +106,13 @@ public static class DepositLaws {
                         var pir = new Interpreter(lowered, new byte[8]).Call("f", [x])[0][0];
                         var code = (ulong)native.Call("f", (long)x) & all;
                         if (pir != meant || code != meant) {
-                            wrong.Add($"{op} {type} {x:X} under {m:X} gives {meant:X}; lowered, as PIR {pir:X} and as code {code:X}");
+                            wrong.Add($"{op} {type} {x:X} mask {m:X}: expected {meant:X}, got lowered PIR {pir:X}, native {code:X}");
                         }
                     }
                 }
             }
         }
         Assert.True(wrong.Count == 0, $"{wrong.Count} wrong:\n{string.Join("\n", wrong.Take(12))}");
-        Console.WriteLine($"x86/deposits: {masks.Length} masks, deposit and extract, u32 and u64: lowered as PIR and as code, the loop at the low end and pdep and pext at the upper, give what they mean; {multiplied} extracts under a constant mask multiply, each with no partial products meeting");
+        Console.WriteLine($"x86/deposits: {masks.Length} masks (deposit/extract, u32/u64) matched on Zen 2 loop and Zen 4 pdep/pext; {multiplied} constant-mask extracts multiply cleanly");
     }
 }

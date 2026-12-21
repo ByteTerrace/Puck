@@ -72,12 +72,12 @@ example {
   within(a = (0, 0, 0), b = (2, 3, 6), r = 7)
 }
 
-// Gallery model, not recorded: old Puck's gallery asks each tick of each of its 12 toybox decks whether each occupied body is
-// within 60 m of it (worlds/gallery/building/toybox.puck:52), on grounds of about 113 by 82 m; most are.
+// Gallery model, not recorded: each tick, each of the 12 toybox decks checks whether each occupied body is within 60 m
+// (worlds/gallery/building/toybox.puck:52) across grounds of about 113 by 82 m; most bodies are within range.
 usual attention(body: fixed64x3 in -28..=86, deck: fixed64x3 in 0..=47) { within(a = body, b = deck, r = 60) }
 
-// Gallery model, not recorded: each of up to 8 time fields of radius 3 m asks of each body whether it stands
-// in it (worlds/standard/time-field.puck:18, 27); most do not.
+// Gallery model, not recorded: each of up to 8 time fields (radius 3 m) checks whether each body is inside it
+// (worlds/standard/time-field.puck:18, 27); most bodies are not.
 usual fields(body: fixed64x3 in -28..=86, field: fixed64x3 in -28..=86) { within(a = body, b = field, r = 3) }
 /// Returns a unit vector along `v`, or `none` if `v` is zero.
 export fn unit(v: TxN) -> unit64xN? where T in fixed64, unit64, N in 2..=4 {
@@ -98,12 +98,12 @@ example {
   let step: fixed64x2 = d * 5
   step.x == 3 and step.y == 4
 }
-// Gallery model, not recorded: an awake rope net solves each strand's length and way, about 1,700 times a tick
-// for one net of 13 by 9 knots. Knots stand 0.42 m across and 0.48 m up (worlds/gallery/building/layout.puck:712), and a
-// strand gives a third of a metre at most (worlds/standard/architecture.puck:1916).
+// Gallery model, not recorded: an awake rope net solves each strand's length and direction about 1,700 times per tick
+// (13 by 9 knots, 212 strands, 8 slices per step). Knots are 0.42 m across and 0.48 m tall
+// (worlds/gallery/building/layout.puck:712), and a strand stretches at most 0.33 m (worlds/standard/architecture.puck:1918).
 usual strands(v: fixed64x3 in -0.55..=0.55) { unit(v = v) }
 
-// A body of its own, since `unit_vector` takes only fixed-point numbers.
+// Separate overload because `unit_vector` only accepts fixed-point vectors.
 /// Returns a unit vector along `v` for shaders, or `none` if its squared length is zero.
 export fn unit(v: float32xN) -> float32xN? where N in 2..=4 {
   let n = sum(v * v)

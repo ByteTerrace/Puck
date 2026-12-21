@@ -10,7 +10,7 @@ namespace Puck.Laws;
 /// <remarks>
 /// Compare with <see cref="GpuMeaning"/> without a device. Disagreement calls for checking both interpreters
 /// and the emitter. Agreement leaves shared assumptions and the device run to investigate.
-/// A CPU run through Talvos, SwiftShader or Mesa lavapipe gives one outcome. Here <see cref="May"/> models
+/// A CPU run through Talvos, SwiftShader or Mesa lavapipe produces one outcome. Here <see cref="May"/> models
 /// a range of possible outcomes and leaves some lanes unconstrained.
 /// </remarks>
 public sealed class SpirVMeaning {

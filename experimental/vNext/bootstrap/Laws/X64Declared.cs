@@ -4,22 +4,17 @@ using Puck.Compiler.X64;
 
 namespace Puck.Laws;
 
-// Every register an operation's bytes write is one it may write: the home of a definition, a register its form takes (what
-// Emitter.Demands declares, the temps the allocator gave it, what a call clobbers, what a return restores), or one the same span saves
-// and restores. The bytes are
-// the main span and every cold fragment the operation deferred, decoded here with a write table of the law's own: an opcode missing
-// from it fails the law, never guesses. Also: rsp changes only in calls and returns, vzeroupper only there, and a callee-saved
-// register is written only when the prologue saved it or the span restores it. The programs and forms compiled here also run
-// natively against the interpreter. Restoring is read along the span in order, ignoring its branches.
-//
-// The law reports, form by form, which of Emitter.Scratch each form writes: the list the allocator end state empties, as each form takes
-// temps instead. Two omissions must fail: without r10 among what the forms declare, and without Emitter.Demands.
+// Verifies every register written by an emitted instruction span (including deferred cold fragments) is
+// declared by the operation: a definition's home, `Emitter.Demands`, allocator temps, call clobbers, return
+// restores, or a register saved and restored within the same span. Decodes bytes with an independent write
+// table (missing opcodes fail). Also checks `rsp` changes and `vzeroupper` occur only at calls/returns, and
+// callee-saved writes are prologue-saved or span-restored. Reports which `Emitter.Scratch` registers each form
+// writes. Both omitted-`r10` and omitted-`Emitter.Demands` checks must fail.
 public static class X64Declared {
     static readonly Gpr[] Kept = [Gpr.Rbx, Gpr.Rbp, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15];
     static readonly Gpr[] Clobbered = [Gpr.Rax, Gpr.Rcx, Gpr.Rdx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9, Gpr.R10, Gpr.R11];
 
-    /// <summary>Registers an instruction writes: general registers and vector registers as bit masks, whether it moves rsp, and
-    /// whether it clears the upper lanes of every vector register.</summary>
+    /// <summary>Bit masks of general and vector registers written by an instruction, plus stack, upper-lane clear, and call flags.</summary>
     public readonly record struct Writes(int Gprs, int Vectors, bool Stack, bool Uppers, bool Call);
 
     public static void Declared() => Run(5, 40);
@@ -42,14 +37,14 @@ public static class X64Declared {
             Emitter.Watch.Value = null;
         }
         var all = seen.ToArray();
-        Assert.True(all.Length > 500, $"only {all.Length} functions were emitted, so the law judged too little");
+        Assert.True(all.Length > 500, $"only {all.Length} functions emitted; too few to verify");
 
         var faults = Judge(all, 0, true, out var forms, out var spans, out var cold);
-        Assert.True(faults.Count == 0, $"{faults.Count} writes nobody declared, the first: {string.Join("\n", faults.Take(8))}");
-        Assert.True(Judge(all, Demand.Bit(Gpr.R10), true, out _, out _, out _).Count > 0, "with r10 left out of what the forms declare, no write was found: the law sees too little");
-        Assert.True(Judge(all, 0, false, out _, out _, out _).Count > 0, "with Emitter.Demands left out, no write was found: the law sees too little");
+        Assert.True(faults.Count == 0, $"{faults.Count} undeclared register writes (first 8): {string.Join("\n", faults.Take(8))}");
+        Assert.True(Judge(all, Demand.Bit(Gpr.R10), true, out _, out _, out _).Count > 0, "omitting `r10` from declared writes must fail");
+        Assert.True(Judge(all, 0, false, out _, out _, out _).Count > 0, "omitting `Emitter.Demands` must fail");
         var writing = forms.Where(f => f.Value != 0).OrderBy(f => f.Key, StringComparer.Ordinal).ToList();
-        Console.WriteLine($"x86/declared: {all.Length} functions, {spans} spans of which {cold} cold, {forms.Count} forms; {writing.Count} forms write scratch registers (the end state's list):");
+        Console.WriteLine($"x86/declared: {all.Length} functions, {spans} spans ({cold} cold), {forms.Count} forms; {writing.Count} forms write scratch registers:");
         foreach (var (form, mask) in writing) {
             Console.WriteLine($"  {form}: {Named(mask)}");
         }
@@ -146,8 +141,7 @@ public static class X64Declared {
                         faults.Add($"{f.Name} op {i} ({Form(o)}) at {step.At}: calls, which only a call may");
                     }
                 }
-                // A register written and holding its own value again at the end of the span was saved and restored: allowed, and named in the
-                // form's list, since the end state declares it instead.
+                // Track registers written and restored within the same span; allowed, and listed per form.
                 foreach (var (step, r) in later) {
                     // Demand.Vectors is 16, so a register's index here is its bit in a demand's mask.
                     var (declared, scratching, restored) = (r < 16 ? (gprs >> r & 1) != 0 : (vectors >> (r - 16) & 1) != 0, (Emitter.Scratch >> r & 1) != 0, holds[r] == r);
@@ -168,7 +162,7 @@ public static class X64Declared {
         return faults;
     }
 
-    // The law's own table of what each emitted opcode writes (Intel SDM Vol. 2). Memory operands write no register.
+    // Independent table of registers written by each emitted opcode (Intel SDM vol. 2); memory operands write no register.
     public static Writes Of(ReadOnlySpan<byte> code, Instruction step) {
         var i = step;
         var p = i.At;

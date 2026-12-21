@@ -5,16 +5,16 @@ using Puck.SpirV;
 
 namespace Puck.Laws;
 
-// Differential laws for the SPIR-V back end (spec/pir.md §6).
-// Generator: GpuPrograms (random shader functions) and GpuForms (enumerated single instructions).
-// Compare emitted SPIR-V intervals and device pixels (with NoContraction) separately against GpuMeaning.
+// Differential tests for the SPIR-V back end (spec/pir.md §6).
+// Generates `GpuPrograms` (random shader functions) and `GpuForms` (single instructions).
+// Compares emitted SPIR-V intervals and device pixels (with `NoContraction`) separately against `GpuMeaning`.
 // An interpreter mismatch can come from emission or either model. Agreement still leaves the device run,
-// inputs, harness and shared precision assumptions to check. The validator is optional and checks structure.
-// Skip interpreted comparisons above 16 paths per stage. No textures or discard.
+// inputs, harness, and shared precision assumptions to verify. `spirv-val` is optional and checks structure.
+// Skips interpreted comparisons above 16 paths per stage. Excludes textures and `discard`.
 public static class GpuValueLaws {
     const int Columns = 64, Rows = 16, Programs = 32, Cases = Columns * Rows / Programs;
 
-    // The programs of one module with everything that runs or explains them.
+    // The programs of one module with inputs, push constants, and compiled SPIR-V stages.
     sealed class Trial {
         public Module Module { get; }
         public bool InVertex { get; }

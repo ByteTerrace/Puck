@@ -12,15 +12,16 @@ namespace Puck.Compiler;
 /// the coefficients on any smaller box. Their bounds therefore cannot widen and are exact for multilinear polynomials
 /// on the box (extrema occur at corners). Exact steps need no rounding error term.
 /// <para>
-/// A <c>min</c> or <c>max</c> that the ranges fold (<see cref="Formula.Folded"/>) is bounded both ways: as a variable, as it is where the
-/// ranges do not fold it, and expanded. Each choice gives a polynomial of a shape fixed by the formula, whose bound cannot widen over a smaller
-/// box, and narrower ranges fold more, so they meet the bounds of more choices. The meet over every choice therefore cannot widen either.
-/// Folding one changed the shape: expanded, <c>-min(1, v*v)</c> became <c>-v*v</c>, whose Bernstein bound on a box is above zero.
+/// A <c>min</c> or <c>max</c> folded by the ranges (<see cref="Formula.Folded"/>) is bounded both ways: as an opaque
+/// variable (matching the unfolded case) and expanded. Each choice yields a polynomial whose shape depends only on
+/// the formula, so its Bernstein bound cannot widen on a smaller box. Narrower ranges fold more sites and intersect
+/// more choices, so the meet across all choices cannot widen either. Expanding without keeping the opaque bound can
+/// widen the result (for example, <c>-min(1, v*v)</c> expands to <c>-v*v</c>, whose Bernstein bound exceeds zero).
 /// </para>
 /// </remarks>
 sealed class Polynomial(IReadOnlySet<Formula> open) {
     const int MostNames = 16, MostDegree = 15, MostCoefficients = 1024;
-    /// <summary>The leading min and max sites that may be expanded; one past these is bounded as a variable only, folded or not.</summary>
+    /// <summary>Maximum number of leading <c>min</c>/<c>max</c> sites eligible for expansion; later sites stay opaque.</summary>
     const int MostSites = 4;
 
     readonly record struct Name(Formula Of, StepRange Bounds, bool Folded);
@@ -30,7 +31,7 @@ sealed class Polynomial(IReadOnlySet<Formula> open) {
 
     /// <summary>Returns Bernstein bounds in exact steps, or null for no repeated variable, an empty range or an expansion beyond limits.</summary>
     public static StepRange? Bound(Formula f, int pieces) {
-        // Sites are counted by the formula as written, so that the same sites lead whether or not the ranges fold them.
+        // Count sites in the written formula so the same leading sites are selected regardless of folding.
         var sites = new List<(Formula At, bool Folded)>();
         Sites(f, sites);
         var folded = sites.Take(MostSites).Where(s => s.Folded).Select(s => s.At).ToArray();
@@ -44,7 +45,7 @@ sealed class Polynomial(IReadOnlySet<Formula> open) {
         return bound;
     }
 
-    /// <summary>Lists the min and max sites that expansion reaches, in order: each folded formula, and each unfolded min or max with a number.</summary>
+    /// <summary>Collects <c>min</c> and <c>max</c> sites reachable by expansion in traversal order.</summary>
     static void Sites(Formula f, List<(Formula At, bool Folded)> sites) {
         if (f.Folded is { } written) {
             sites.Add((f, true));
@@ -70,7 +71,7 @@ sealed class Polynomial(IReadOnlySet<Formula> open) {
         }
     }
 
-    /// <summary>The part of a min or max with a number that is not the number.</summary>
+    /// <summary>Returns the non-constant operand of a <c>min</c> or <c>max</c> with a constant.</summary>
     static Formula Operand(Formula written) => written.A.Constant ? written.B : written.A;
 
     StepRange? Bounded(Formula f, int pieces) {
@@ -96,8 +97,8 @@ sealed class Polynomial(IReadOnlySet<Formula> open) {
     bool repeated;
 
     /// <summary>
-    /// Returns the index for <paramref name="of"/> or null past the variable limit. Non-polynomial parts count as variables, and so does a folded
-    /// min or max left unexpanded: one of its own, shared with the same min or max elsewhere, as an unfolded one is.
+    /// Returns the index for <paramref name="of"/>, or null past the variable limit. Non-polynomial subexpressions
+    /// and unexpanded folded <c>min</c>/<c>max</c> nodes act as opaque variables shared across identical occurrences.
     /// </summary>
     int? Find(Formula of, bool folded = false) {
         var at = names.FindIndex(n => n.Folded == folded && n.Of.Unit == of.Unit && (folded ? n.Of.Folded!.SameValue(of.Folded!)

@@ -37,7 +37,7 @@ sealed class Lowering {
             l.push, [.. entry.LocalSize]);
         foreach (var t in iface.Inputs.Select(x => x.Type).Concat(iface.Outputs.Select(x => x.Type)).Concat(l.push?.Members.Select(m => m.Type) ?? [])) {
             l.Subset(t, "an interface or push value");
-            Require.That(t.Kind != Kind.Bool, "PIR11", $"Function @{entry.Name}: `bool` cannot cross a shader interface or push block (SPIR-V assigns no layout size to `bool`). Pass a `u32` instead.");
+            Require.That(t.Kind != Kind.Bool, "PIR11", $"Function `@{entry.Name}`: `bool` cannot cross a shader interface or push block (SPIR-V assigns no layout size to `bool`). Pass a `u32` instead.");
         }
         var env = new Dictionary<string, Val>(StringComparer.Ordinal);
         for (var i = 0; i < entry.Params.Count; i++) {
@@ -54,7 +54,7 @@ sealed class Lowering {
     }
 
     void Subset(PType t, string what) =>
-        Require.That(t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32, "PIR11", $"Function @{entry.Name}: {what} has type {t}; GPU lowering supports only `bool`, `i32`, `u32`, `float32`, and their vectors (`float16` is not supported).");
+        Require.That(t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32, "PIR11", $"Function `@{entry.Name}`: {what} has type `{t}`; GPU lowering supports only `bool`, `i32`, `u32`, `float32`, and their vectors (`float16` is not supported)");
 
     /// <summary>Lowers a region's instructions into <see cref="current"/> and returns the values supplied to its terminator.</summary>
     List<Val> Body(Seq<Instr> body, Dictionary<string, Val> env, Function f) {
@@ -140,14 +140,14 @@ sealed class Lowering {
                     by = Divisor(by, proved[(f, b.B.Name)], $"{where}: {b.Result}");
                 }
                 var (x, y) = Broadcast(Get(b.A), by);
-                Require.That(b.Mode != Mode.Sat, "PIR11", $"Function @{f.Name}: saturating `{b.Op.ToString().ToLowerInvariant()}.sat` ({b.Result}) has no GPU lowering. Prove the range or use `.wrap`.");
+                Require.That(b.Mode != Mode.Sat, "PIR11", $"Function `@{f.Name}`: saturating `{b.Op.ToString().ToLowerInvariant()}.sat` (`{b.Result}`) has no GPU lowering. Prove the range or use `.wrap`.");
                 env[b.Result.Name] = b.Op switch {
                     Arith.Add => Emit(t, e.IsFloat ? Ops.FAdd : Ops.IAdd, x, y),
                     Arith.Sub => Emit(t, e.IsFloat ? Ops.FSub : Ops.ISub, x, y),
                     Arith.Mul => Emit(t, e.IsFloat ? Ops.FMul : Ops.IMul, x, y),
                     Arith.Div => Emit(t, e.IsFloat ? Ops.FDiv : e.IsSigned ? Ops.SDiv : Ops.UDiv, x, y),
                     Arith.Rem when e.Kind == Kind.U32 => Emit(t, Ops.UMod, x, y),
-                    Arith.Rem => Emit(t, Ops.Bitcast, Emit(Unsigned(x).Type, Ops.UMod, Unsigned(x), Unsigned(y))),  // Operands are proved non-negative (PIR11).
+                    Arith.Rem => Emit(t, Ops.Bitcast, Emit(Unsigned(x).Type, Ops.UMod, Unsigned(x), Unsigned(y))),  // Operands are proved nonnegative (PIR11).
                     Arith.Min => Min(x, y),
                     Arith.Max => Max(x, y),
                     Arith.And => Emit(t, e.Kind == Kind.Bool ? Ops.LogicalAnd : Ops.BitwiseAnd, x, y),
@@ -169,7 +169,7 @@ sealed class Lowering {
                     UnaryOp.Not => Emit(u.Result.Type, e.Kind == Kind.Bool ? Ops.LogicalNot : Ops.Not, a),
                     UnaryOp.Bswap => SwapBytes(a),
                     UnaryOp.Popcount => Emit(u.Result.Type, Ops.BitCount, a),
-                    // The zero sentinel -1 is UINT_MAX. Both 31 - UINT_MAX (wrapping) and unsigned min(UINT_MAX, 32) give 32.
+                    // The zero sentinel -1 is UINT_MAX. Both 31 - UINT_MAX (wrapping) and unsigned min(UINT_MAX, 32) return 32.
                     UnaryOp.Lzcnt => Emit(u.Result.Type, Ops.ISub, U32(31), Ext(u.Result.Type, Glsl450.FindUMsb, a)),
                     UnaryOp.Tzcnt => Min(Ext(u.Result.Type, Glsl450.FindILsb, a), U32(32)),
                     UnaryOp.Isqrt or UnaryOp.Direction => throw new BackEndDefect($"At `{where}`, no GPU lowering exists for `{u.Op}`"),
@@ -185,7 +185,7 @@ sealed class Lowering {
                     : t.IsSigned
                     ? c.Op switch { Cmp.Eq => Ops.IEqual, Cmp.Ne => Ops.INotEqual, Cmp.Lt => Ops.SLessThan, Cmp.Le => Ops.SLessThanEqual, Cmp.Gt => Ops.SGreaterThan, Cmp.Ge => Ops.SGreaterThanEqual }
                     : c.Op switch { Cmp.Eq => Ops.IEqual, Cmp.Ne => Ops.INotEqual, Cmp.Lt => Ops.ULessThan, Cmp.Le => Ops.ULessThanEqual, Cmp.Gt => Ops.UGreaterThan, Cmp.Ge => Ops.UGreaterThanEqual };
-                Require.That(op != 0, "PIR11", $"Function @{f.Name}: ordering comparison on `bool` ({c.Result}) is unsupported; use `eq` or `ne`.");
+                Require.That(op != 0, "PIR11", $"Function `@{f.Name}`: ordering comparison on `bool` (`{c.Result}`) is unsupported; use `eq` or `ne`");
                 env[c.Result.Name] = Emit(PType.Bool, op, Get(c.A), Get(c.B));
                 break;
             }
@@ -193,7 +193,7 @@ sealed class Lowering {
                 env[s.Result.Name] = Emit(s.Result.Type, Ops.Select, Get(s.Cond), Get(s.A), Get(s.B));
                 break;
             case Shade { Op: ShadeOp.Floor or ShadeOp.Nearest } s: {
-                // OpConvertFTo* needs an in-range operand. NClamp maps NaN to the lower end and caps at the last float32 that fits.
+                // OpConvertFTo* needs an in-range operand. NClamp maps NaN to the lower bound and caps at the last float32 that fits.
                 var (type, to) = (s.Args[0].Type, s.Result.Type);
                 Val Every(float v) => cfg.Constant(type, [.. Enumerable.Repeat((ulong)BitConverter.SingleToUInt32Bits(v), type.Lanes)]);
                 var whole = Ext(type, s.Op == ShadeOp.Floor ? Glsl450.Floor : Glsl450.RoundEven, Get(s.Args[0]));
@@ -209,7 +209,7 @@ sealed class Lowering {
                 }, [.. s.Args.Select(Get)]);
                 break;
             case Clamp c:
-                // GLSL.std.450 instructions 43–45 give poison when lo > hi. PIR returns hi in that lane.
+                // GLSL.std.450 instructions 43–45 produce undefined results when lo > hi. PIR returns hi in that lane.
                 env[c.Result.Name] = Min(Max(Get(c.X), Get(c.Lo)), Get(c.Hi));
                 break;
             case Conversion c:
@@ -267,7 +267,7 @@ sealed class Lowering {
                 LowerLoop(l, env, f);
                 break;
             default:
-                throw new Refusal("PIR11", $"Function @{f.Name}: `{instr.GetType().Name.ToLowerInvariant()}` has no GPU lowering.");
+                throw new Refusal("PIR11", $"Function `@{f.Name}`: `{instr.GetType().Name.ToLowerInvariant()}` has no GPU lowering");
         }
     }
 
@@ -279,7 +279,7 @@ sealed class Lowering {
 
     /// <summary>Clamps <paramref name="y"/> explicitly to its proven non-zero side so <see cref="GpuRules"/> can verify division safety.</summary>
     Val Divisor(Val y, Prove p, string where) => p.Low > 0 ? Max(y, Every(y.Type, 1)) : p.High < -1 ? Min(y, Every(y.Type, -2))
-        : throw new Refusal("PIR11", $"Divisor {p.A} at {where} is not proved strictly positive or strictly below -1, as required by GPU division rules. Prove it `> 0` or `< -1`.");
+        : throw new Refusal("PIR11", $"Divisor `{p.A}` at `{where}` is not proved strictly positive or strictly below `-1`, as required by GPU division rules. Prove it `> 0` or `< -1`.");
 
     Val Convert(Conversion c, Val a, string where) {
         var from = c.A.Type.Element;
@@ -301,7 +301,7 @@ sealed class Lowering {
             // Fixed-point rounding and raw bits are CPU-only, and other pairs of kinds have no GPU form.
             case ConvertOp.Round or ConvertOp.Floor or ConvertOp.Raw or ConvertOp.Convert or ConvertOp.Wrap or ConvertOp.Narrow:
             default:
-                throw new Refusal("PIR11", $"Function {where}: conversion `{c.Op.ToString().ToLowerInvariant()}` from {c.A.Type} to {c.Result.Type} has no GPU lowering.");
+                throw new Refusal("PIR11", $"Function `{where}`: conversion `{c.Op.ToString().ToLowerInvariant()}` from `{c.A.Type}` to `{c.Result.Type}` has no GPU lowering");
         }
     }
 

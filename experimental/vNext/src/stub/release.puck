@@ -54,14 +54,12 @@ fn take(r: &Texts.Cursor, key: [u8], fields: &Texts.Cursor) -> Refusal {
   return if Texts.follows(r = &fields, start = key) then .none else .form
 }
 
-// Returns true if the next line starts with key without advancing r.
 fn at(r: &Texts.Cursor, key: [u8]) -> bool {
   let ahead = stack(Texts.Cursor)
   ahead.rest = r.rest
   return Texts.follows(r = &ahead, start = key)
 }
 
-// Returns the remaining text if it contains no spaces, otherwise none.
 fn last(fields: &Texts.Cursor) -> [u8]? {
   let text = fields.rest
   for i in 0..length(text) {
@@ -70,7 +68,6 @@ fn last(fields: &Texts.Cursor) -> [u8]? {
   return text
 }
 
-// Returns the prefix of whole that precedes rest.
 fn before(whole: [u8], rest: [u8]) -> [u8] { return whole[0..min(sat(length(whole) - length(rest)), length(whole))] }
 
 fn sorted(a: [u8], b: [u8]) -> bool {
@@ -83,7 +80,6 @@ fn unhex(text: [u8], to: &[u8]) -> bool {
   return n <= 97 and length(text) == n * 2 and Bytes.unhex(to = address(to), from = address(text), count = u32(n))
 }
 
-// Parses "<scheme> <hex>" expecting ecdsa-p384-sha384.
 fn signing(fields: &Texts.Cursor, to: &[u8]) -> Refusal {
   let scheme = Texts.until(r = &fields, stop = ' ') else { return .form }
   let text = last(fields = &fields) else { return .form }
@@ -91,7 +87,7 @@ fn signing(fields: &Texts.Cursor, to: &[u8]) -> Refusal {
   return if unhex(text = text, to = to) then .none else .hash
 }
 
-// Parses the trailing signature line and checks P-384 range and low-S normalization.
+// Parses the trailing signature line, checks P-384 range, and rejects high-S signatures.
 fn signature(r: &Texts.Cursor, to: &[u8; 96]) -> Refusal {
   let fields = stack(Texts.Cursor)
   var refused = take(r = &r, key = "signature ", fields = &fields)
@@ -104,7 +100,6 @@ fn signature(r: &Texts.Cursor, to: &[u8; 96]) -> Refusal {
   }
 }
 
-// Parses a public key line and verifies the point lies on P-384.
 fn public_key(r: &Texts.Cursor, named: [u8], to: &[u8; 97]) -> Refusal {
   let fields = stack(Texts.Cursor)
   var refused = take(r = &r, key = named, fields = &fields)
@@ -113,7 +108,6 @@ fn public_key(r: &Texts.Cursor, named: [u8], to: &[u8; 97]) -> Refusal {
   return if P384.on_curve(key = to) then .none else .key
 }
 
-// Consumes a line beginning with key that contains exactly one field.
 fn one(r: &Texts.Cursor, key: [u8], to: &Texts.Cursor) -> Refusal {
   let refused = take(r = &r, key = key, fields = &to)
   if refused != .none { return refused }
@@ -260,7 +254,6 @@ export fn certificate(text: [u8], c: &Certificate) -> Refusal {
   return if length(r.rest) == 0 then .none else .form
 }
 
-// Splits the next comma-separated channel name from r.
 fn next_channel(r: &Texts.Cursor) -> [u8] {
   let text = r.rest
   let name = Texts.until(r = &r, stop = ',') else {
@@ -280,7 +273,8 @@ export fn may_sign(c: &Certificate, channel: [u8]) -> bool {
   return false
 }
 
-/// Returns the role name on the next line in `r` starting with `key` and writes its digest to `plan`, or `none`.
+/// Returns the role name on the next line in `r` starting with `key` and writes its digest to `plan`. Returns `none` if
+/// no matching line remains or if a matching line is malformed.
 export fn next_plan(r: &Texts.Cursor, key: [u8], plan: &[u8; 32]) -> [u8]? {
   let line = stack(Texts.Cursor)
   while length(r.rest) > 0 bound 1048576 {
@@ -294,7 +288,8 @@ export fn next_plan(r: &Texts.Cursor, key: [u8], plan: &[u8; 32]) -> [u8]? {
   return none
 }
 
-/// Searches manifest `text` for a line starting with `key` matching `name`, writing its digest to `plan`.
+/// Searches manifest `text` for a line starting with `key` matching `name`. Returns `true` and writes its digest to
+/// `plan` if found; otherwise returns `false`.
 export fn plan_of(text: [u8], key: [u8], name: [u8], plan: &[u8; 32]) -> bool {
   let lines = stack(Texts.Cursor)
   lines.rest = text

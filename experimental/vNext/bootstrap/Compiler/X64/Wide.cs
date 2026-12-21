@@ -283,7 +283,7 @@ public sealed partial class Emitter {
         var (x, y, add) = (o.Uses[0], o.Uses[1], o.Arith == Arith.Add);
         Into(Rax, o.Uses[2]);
         MultiplyRax(o.Uses[3]);
-        // Accumulating gives both words registers, and keeps the high addend apart from the low word.
+        // Accumulating assigns both words registers, and keeps the high addend apart from the low word.
         var (lo, hi) = (Word(o.Defines[0]), Word(o.Defines[1]));
         if (add && !(Is(x, lo) && Is(y, hi))) {
             // Unless both outputs already hold the addend, add it to rdx:rax to avoid copying it first.
@@ -343,7 +343,7 @@ public sealed partial class Emitter {
 
     /// <summary>
     /// Emits <c>pdep</c> or <c>pext</c>, which take the bits and the mask from registers and write a third, leaving the flags. A constant mask
-    /// tells its set bits; any other is taken for half its width, as independent bits would give.
+    /// specifies its set bits; any other is assumed to have half its width set, matching independent bits.
     /// </summary>
     void Deposit(Operation o) {
         var (bits, mask) = (Read(o.Uses[0], R10), Read(o.Uses[1], R11));
@@ -428,7 +428,7 @@ public sealed partial class Emitter {
         }
     }
 
-    /// <summary>Saturates <c>rdx:rax</c> on overflow. The wrapped sign selects the opposite signed bound, while unsigned addition gives all ones and subtraction zero.</summary>
+    /// <summary>Saturates <c>rdx:rax</c> on overflow. The wrapped sign selects the opposite signed bound, while unsigned addition yields all ones and subtraction yields zero.</summary>
     void SaturatePair(bool add, bool signed) {
         var (over, done) = (a.NewLabel(), a.NewLabel());
         a.Jump(signed ? Cc.Overflow : Cc.Below, over);

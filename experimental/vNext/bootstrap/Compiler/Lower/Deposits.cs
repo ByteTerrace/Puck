@@ -5,23 +5,23 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Lowers <c>bits.deposit</c> and <c>bits.extract</c> to plain operations for the low end, whose <c>pdep</c> and <c>pext</c> run in microcode
-/// (Zen 1 and 2): on the Deck they cost about 4 cycles a set bit of the mask, and lose at every count to a loop over its set bits
-/// (design/deposit). The upper end keeps the instructions.
+/// Lowers <c>bits.deposit</c> and <c>bits.extract</c> to plain operations for the baseline target (Zen 1 and Zen 2), whose <c>pdep</c> and <c>pext</c> run in microcode:
+/// on the Steam Deck they cost about 4 cycles per set bit of the mask, slower at every bit count than a loop over the mask's set bits.
+/// The upper target (Zen 4) keeps <c>pdep</c> and <c>pext</c>.
 /// </summary>
 /// <remarks>
-/// Under a constant mask, four forms, the one with the fewest operations taken, a multiplication counted as three for its latency:
+/// For a constant mask, selects the cheapest of four forms (counting multiplication as three operations for its latency):
 /// <list type="bullet">
-/// <item>a mask of alternate bits from bit 0 deposits as the carry-less square of the low half, as <c>Bits.spread2</c> does;</item>
-/// <item>each run of set bits moves by one shift and one mask;</item>
-/// <item>an extract multiplies the mask's bits by a constant with a bit for each run, which moves the run to its place at the top in order,
-/// where no two partial products meet below the width, so nothing carries and the wanted, which fill the result's bits, are alone there:
-/// the product's top bits are the extract (the kindergarten multiplications of chess programs);</item>
-/// <item>bits move by halving distances, with the masks of each step worked out here from the constant (Warren, <i>Hacker's Delight</i>,
+/// <item>a mask of alternating bits from bit 0 deposits as the carry-less square of the low half, as <c>Bits.spread2</c> does;</item>
+/// <item>each contiguous run of set bits moves with one shift and one mask;</item>
+/// <item>an extract multiplies the masked bits by a constant with one bit per run, placing each run in order at the top of the word
+/// where no two partial products overlap below the word width, so no carries occur and the product's high bits hold the extract
+/// (the kindergarten multiplication technique used in chess engines);</item>
+/// <item>bits move by halving distances, using masks computed from the constant (Warren, <i>Hacker's Delight</i>,
 /// 2nd ed., §7-4 and §7-5).</item>
 /// </list>
-/// Under a mask known only when it runs, a loop over its set bits, lowest first, with no branch on the bits: one turn a set bit, and one
-/// for a mask of none. The result is PIR that the interpreter runs, equal to the instruction for every input.
+/// For a runtime mask, emits a branchless loop over its set bits from lowest to highest: one iteration per set bit, and one
+/// iteration when the mask is zero. The resulting PIR matches the instruction for every input and runs in the interpreter.
 /// </remarks>
 public static class Deposits {
     public static Function Run(Function f) {
@@ -47,8 +47,8 @@ public static class Deposits {
     }
 
     /// <summary>
-    /// A deposit or extract under a mask known only when it runs, as design/deposit/probe.puck times it: each turn takes the mask's lowest set
-    /// bit, deposits the next bit of the source there (or extracts the bit there into the next place), and clears it, until none is left.
+    /// Lowers a deposit or extract with a runtime mask: each iteration extracts the mask's lowest set bit,
+    /// deposits the next source bit there (or extracts that bit into the next result position), and clears it until none remain.
     /// </summary>
     static List<Instr> Looped(Deposit d, Func<string> name) {
         var type = d.Result.Type;
@@ -68,7 +68,7 @@ public static class Deposits {
         var (zero, one, last) = (Constant(0), Constant(1), Constant((ulong)width - 1));
         var (r, m, k) = (Fresh(type), Fresh(type), Fresh(type));
         var low = Op(Arith.And, Mode.Proved, m, Op(Arith.Sub, Mode.Wrap, zero, m));
-        // The place of the turn's bit, below the width: what a shift count must be proved to be.
+        // Bit position for this iteration, proved within 0..=width - 1 for shift legality.
         var at = Fresh(type);
         body.Add(new Prove(at, Op(Arith.And, Mode.Proved, k, last), 0, width - 1, false));
         Value bit;
@@ -108,7 +108,7 @@ public static class Deposits {
             var halving = 1 + 4 * steps.Count(s => s != 0);
             var running = Math.Max(1, 3 * runs.Count - 1);
             var product = d.Extracts && mask != 0 && mask != all ? Product(runs, width) : null;
-            // and, the multiplication, a shift down, and a mask where the result does not reach the top
+            // Costs: and, multiply, shift right, plus mask when the result does not reach the top bit.
             var multiplying = product is { } p ? 5 + (p.Shift + BitOperations.PopCount(mask) < width ? 1 : 0) : int.MaxValue;
             Value result;
             if (mask == 0) {
@@ -132,7 +132,7 @@ public static class Deposits {
             }
         }
 
-        /// <summary>Each run of set bits: where it starts and how many bits it has.</summary>
+        /// <summary>Returns the start bit and length of each contiguous run of set bits in <paramref name="mask"/>.</summary>
         static List<(int Start, int Length)> Runs(ulong mask) {
             var runs = new List<(int, int)>();
             for (var i = 0; i < 64;) {
@@ -150,10 +150,9 @@ public static class Deposits {
         }
 
         /// <summary>
-        /// A multiplier with a bit for each run that moves the run to its place in the extract, the lowest run lowest, with the result's bits
-        /// from <c>Shift</c> up, the highest shift that has one; or null where none has. A shift has one where every partial product below the
-        /// width, each run times each bit, has bits of its own, so nothing carries; a run times its own bit fills the result's bits, so no other
-        /// lands there.
+        /// Finds a multiplier with one bit per run that packs each run in order starting at <c>Shift</c> (picking the highest valid shift),
+        /// or returns <see langword="null"/> if none exists. A shift is valid when all partial products below <paramref name="width"/> are disjoint
+        /// so no carries occur and each run lands in its target bits.
         /// </summary>
         static (ulong Multiplier, int Shift)? Product(IReadOnlyList<(int Start, int Length)> runs, int width) {
             var count = runs.Sum(r => r.Length);
@@ -189,7 +188,7 @@ public static class Deposits {
             return null;
         }
 
-        /// <summary>The bits each halving step moves by 2^i, from the mask alone (Hacker's Delight §7-4). Zero where a step moves nothing.</summary>
+        /// <summary>Computes the masks of bits moved by <c>2^i</c> at each halving step from <paramref name="mask"/> alone (Hacker's Delight §7-4); zero when a step moves no bits.</summary>
         static ulong[] Steps(ulong mask, int width) {
             var all = width == 64 ? ulong.MaxValue : uint.MaxValue;
             var levels = width == 64 ? 6 : 5;
@@ -231,7 +230,7 @@ public static class Deposits {
             return r;
         }
 
-        /// <summary>Alternate bits from bit 0: the low half's carry-less square spreads bit k to bit 2k.</summary>
+        /// <summary>Deposits alternating bits from bit 0 by carry-less squaring the low half, spreading bit <c>k</c> to bit <c>2k</c>.</summary>
         Value Square() {
             var half = width == 64 ? Convert(ConvertOp.Wrap, d.Bits, PType.U32) : Op(Arith.And, d.Bits, 0xFFFF);
             var wide = Convert(ConvertOp.Convert, half, PType.Of(Kind.U64));
@@ -269,14 +268,14 @@ public static class Deposits {
             return r!;
         }
 
-        /// <summary>Keep the mask's bits, multiply them to their places at the top (<see cref="Product"/>), and shift the result down.</summary>
+        /// <summary>Masks input bits, multiplies them into place at the top (<see cref="Product"/>), and shifts the result down.</summary>
         Value ExtractProduct(ulong mask, ulong multiplier, int shift) {
             var x = Op(Arith.Shr, Op(Arith.Mul, Op(Arith.And, d.Bits, mask), Constant(multiplier), Mode.Wrap), (ulong)shift);
             var count = BitOperations.PopCount(mask);
             return shift + count < width ? Op(Arith.And, x, (1UL << count) - 1) : x;
         }
 
-        /// <summary>Hacker's Delight §7-4: keep the mask's bits, then move each down by the distances whose bit it has, largest last.</summary>
+        /// <summary>Masks input bits and compacts them downward by each step's power-of-two distance (Hacker's Delight §7-4).</summary>
         Value ExtractHalving(ulong mask, ulong[] steps) {
             var x = Op(Arith.And, d.Bits, mask);
             for (var i = 0; i < steps.Length; i++) {
@@ -289,7 +288,7 @@ public static class Deposits {
             return x;
         }
 
-        /// <summary>Hacker's Delight §7-5: the steps of §7-4 undone in reverse, then the mask kept.</summary>
+        /// <summary>Reverses the halving steps of Hacker's Delight §7-4 and masks the result (Hacker's Delight §7-5).</summary>
         Value DepositHalving(ulong mask, ulong[] steps) {
             var x = d.Bits;
             for (var i = steps.Length - 1; i >= 0; i--) {

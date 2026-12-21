@@ -8,9 +8,9 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// The calls of standard functions that a world makes, recorded by running it, and the text that keeps them (spec/budget.md §2). A <c>usual</c> block is
-/// checked against the records of the worlds that call its function: a block is a claim about real calls, and a record is what the calls were.
+/// Records standard-function calls made by running worlds and serializes them under <c>spec/records/</c> (<c>spec/budget.md §2</c>).
 /// </summary>
+/// <remarks>A <c>usual</c> block is checked against recorded calls from worlds that invoke its function.</remarks>
 public static class CallRecords {
     /// <summary>The one command that refreshes every record.</summary>
     public const string Refresh = "dotnet run --project bootstrap/Laws -c Release --no-build -- --record";
@@ -34,9 +34,9 @@ public static class CallRecords {
         plans.SelectMany(p => p.Code.SelectMany(c => c.Images.Select(i => i.Image.ToString()))).Order(StringComparer.Ordinal))));
 
     /// <summary>
-    /// The source position that a function's questions and loops are counted from: the least position in its own body. A record keys them by their
-    /// distance from it, so that an edit above the function in its file moves nothing.
+    /// Returns the source offset from which a function's branch conditions and loops are indexed (the least non-zero mark in its body).
     /// </summary>
+    /// <remarks>Relative offsets keep record keys stable across edits above the function.</remarks>
     public static int Base(Function f) => Rewrite.All(f.Body).Select(i => i.Mark.At).Where(a => a > 0).DefaultIfEmpty(0).Min();
     /// <summary>Ticks that a record runs: ten seconds at 60 Hz.</summary>
     public const ulong Ticks = 600;
@@ -50,17 +50,16 @@ public static class CallRecords {
     public const string ByNode = "NodeHost, running the native node";
 
     /// <summary>
-    /// The calls of one function: how many, its arguments named, the most common tuples of their values counted exactly and a sample drawn from the
-    /// rest by their counts, and how often each question of its own code held and each of its loops turned in the run itself.
+    /// What a record stores for one function: call count, parameter names, the most frequent argument tuples counted exactly plus a weighted sample
+    /// from the rest, and observed counts for each branch condition and loop in the function's own body.
     /// </summary>
-    /// <param name="Exact">How many of <paramref name="Tuples"/> are counted exactly; each after them is drawn from the other calls and stands for its
-    /// share of them.</param>
+    /// <param name="Exact">Number of leading entries in <paramref name="Tuples"/> counted exactly; trailing entries are sampled and weighted by their share of the remaining calls.</param>
     public sealed record Calls(string Function, ulong Count, IReadOnlyList<string> Names, IReadOnlyList<(string Values, ulong Count)> Tuples, int Exact) {
-        /// <summary>The arguments that every call site in the run's code writes as a constant, which the callers' copies have compiled in.</summary>
+        /// <summary>Arguments that every call site passes as a constant, which callers inline.</summary>
         public IReadOnlyList<string> Written { get; init; } = [];
-        /// <summary>Each question of the function's own code, by its source position: how often it held and how often it was asked in the run.</summary>
+        /// <summary>Observed true and evaluated counts for each branch condition in the function's own body, keyed by relative source offset.</summary>
         public IReadOnlyList<(int At, ulong Held, ulong Asked)> Asks { get; init; } = [];
-        /// <summary>Each loop of the function's own code, by its source position: its turns and how often it ran in the run.</summary>
+        /// <summary>Observed total iteration and entry counts for each loop in the function's own body, keyed by relative source offset.</summary>
         public IReadOnlyList<(int At, ulong Turns, ulong Runs)> Loops { get; init; } = [];
     }
 
@@ -76,10 +75,10 @@ public static class CallRecords {
         public string Text {
             get {
                 var s = new StringBuilder();
-                s.Append("# The calls of standard functions that this world makes, as recorded. Refresh every record with:\n");
+                s.Append("# Recorded calls of standard functions made by this world. Refresh every record with:\n");
                 s.Append($"#   {Refresh}\n");
-                s.Append("# A tuple with × is counted exactly; one with ~ is drawn from the other calls and stands for that many of them. ask and loop\n");
-                s.Append("# lines say how often a question of the function's own code held and was asked, and how a loop turned, in the run itself.\n");
+                s.Append("# Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record\n");
+                s.Append("# branch true/evaluated counts; `loop` lines record total loop iterations/entries, at relative source offsets.\n");
                 s.Append($"world {World}, code {Code}\n");
                 if (Machine.Length > 0) s.Append($"machine {Machine}\n");
                 foreach (var part in Parts) {
@@ -241,10 +240,9 @@ public static class CallRecords {
     }
 
     /// <summary>
-    /// The views of whole numbers among <paramref name="f"/>'s parameters, by the pointer parameter of each and its element type: a function's questions
-    /// may read their contents (Sorts.by_key takes insertion for keys that come nearly sorted and radix otherwise, by the bits the keys differ in), and a
-    /// view replayed zeroed would answer them otherwise.
+    /// Integer view parameters of <paramref name="f"/> with each view's pointer parameter index and element type.
     /// </summary>
+    /// <remarks>Branches may inspect view contents (for example, <c>Sorts.by_key</c> picks insertion vs. radix sort based on sortedness and key bit span), which zeroed replay buffers would distort.</remarks>
     public static IReadOnlyList<(string Name, int Param, PType Element)> Contents(Function f, FunctionSymbol? source) {
         if (source is null) return [];
         var found = new List<(string, int, PType)>();
@@ -269,16 +267,13 @@ public static class CallRecords {
     }
 
     /// <summary>
-    /// A function and what it reaches, inlined as a recording build inlines them: every call of a standard function kept as a call, so that each
-    /// standard function's questions and loops stay in its own body and keep their source positions. A record's run in the interpreter and every check
-    /// of a replay use this, so that both ask the same questions at the same positions. Calls are not worked out, so that a call keeps the arguments
-    /// that its caller writes in, as the source says; the native build may fold some of them, and those questions are then missing from its counts.
+    /// Inlines callees reachable from <paramref name="roots"/> while keeping standard-library calls out-of-line so each keeps its own branch and loop offsets.
     /// </summary>
+    /// <remarks>Constant folding across calls is skipped so call sites preserve source arguments; native builds may fold some constants and omit those branches from their counts.</remarks>
     public static Module Compiled(Module linked, IReadOnlyList<string> roots, ISet<string> standard) =>
         Inliner.Run(linked, roots, name => name.IndexOf('.') is > 0 and var dot && standard.Contains(name[..dot]));
 
-    /// <summary>Which standard function each question and loop of <paramref name="m"/> belongs to; those of other code and the compiler's own checks are left out.</summary>
-    /// <summary>Which standard function each question and loop of <paramref name="m"/> belongs to, and its distance from the function's <see cref="Base"/>.</summary>
+    /// <summary>Maps each branch condition and loop in standard functions of <paramref name="m"/> to its owning function name and offset relative to <see cref="Base"/>.</summary>
     public static Dictionary<Instr, (string Function, int At)> Owners(Module m, ISet<string> standard) {
         var owners = new Dictionary<Instr, (string, int)>(ReferenceEqualityComparer.Instance);
         foreach (var f in m.Functions.Where(f => f.Name.IndexOf('.') is > 0 and var dot && standard.Contains(f.Name[..dot]))) {
@@ -289,18 +284,15 @@ public static class CallRecords {
     }
 
     /// <summary>
-    /// The recording build being made, if one is: set only by a recording run around its compile of the node, and seen by that flow of work
-    /// alone, since a recording build's images differ from the node's.
+    /// Active recording build for the current async context only, because recording builds emit instrumented images distinct from regular builds.
     /// </summary>
     static readonly AsyncLocal<Recording?> recorded = new();
     public static Recording? Recorded { get => recorded.Value; set => recorded.Value = value; }
 
     /// <summary>
-    /// A build of the node that notes each call of some functions in a ring at a fixed address, reserved by the host before the build. At the top of
-    /// each recorded function it calls a helper that takes the next slot of the ring and counts the call, then stores what a record keeps of the call
-    /// (<see cref="Shape"/>) into the slot, loading what it reads through a reference. The helper is spliced into each module that needs it, so no
-    /// module gains an import or a cell and travels as before.
+    /// Instruments selected functions to log calls into a fixed-address ring buffer reserved by the host.
     /// </summary>
+    /// <remarks>Helpers are spliced into each instrumented module, avoiding new imports or cells so modules stay inlinable.</remarks>
     public sealed class Recording {
         /// <summary>Bytes of the counts: the total, then one word for each noted function.</summary>
         const int Counts = 16384;
@@ -310,7 +302,7 @@ public static class CallRecords {
         public const int Slots = 1 << 17;
         /// <summary>Bytes of a slot: the function's number, then what is kept of its call.</summary>
         public const int Slot = 128;
-        /// <summary>Counters of questions and loops: each question has two (asked, then held), each loop two (ran, then turned).</summary>
+        /// <summary>Counters for branches and loops: each branch has two (evaluated, true) and each loop has two (entries, iterations).</summary>
         public const int Counters = 8192;
         /// <summary>Where the counters begin.</summary>
         public const int Counted = Counts;
@@ -341,7 +333,7 @@ public static class CallRecords {
         /// <summary>A noted function: its name as recorded, where each kept item of a call lies in its slot, and the counters of its own questions and loops.</summary>
         public sealed record Noting(string Name, IReadOnlyList<(Item Item, int Offset)> Slots) {
             public string[] Names => [.. Slots.Select(s => s.Item.Name)];
-            /// <summary>Each question or loop by its source position, and the first of its two counters.</summary>
+            /// <summary>Relative source offset of each branch condition or loop, and the index of its first counter.</summary>
             public IReadOnlyList<(int At, bool Loop, int First)> Questions { get; init; } = [];
         }
 
@@ -393,7 +385,7 @@ public static class CallRecords {
                 var from = Base(f);
                 var name = Named(pir.Name, f.Name);
                 var at = new Value("record'at", new PType(Kind.U64));
-                // Each question of the function's own code counts how often it is asked and how often it holds, each loop how often it runs and turns.
+                // Count evaluated/true for each branch condition, and entries/iterations for each loop.
                 var questions = new List<(int At, bool Loop, int First)>();
                 var made = 0;
                 List<Instr> Counter(int k) {
@@ -444,8 +436,8 @@ public static class CallRecords {
                         noted.Add(new(name, laid) { Questions = [.. questions] });
                     }
                 }
-                Require.That(counters <= Counters, "REC03", $"A recording build counts at most {Counters / 2} questions and loops");
-                Require.That(id < Most, "REC02", $"A recording build notes at most {Most} functions");
+                Require.That(counters <= Counters, "REC03", $"Recording build exceeded limit of {Counters / 2} branches and loops; narrow the recorded function set");
+                Require.That(id < Most, "REC02", $"Recording build exceeded limit of {Most} functions; narrow the recorded function set");
                 any = true;
                 var (number, into) = (new Value("record'id", new PType(Kind.U32)), new Value("record'into", new PType(Kind.Ptr)));
                 List<Instr> note = [new Const(at, new UInt128[] { At }), new Const(number, new UInt128[] { (UInt128)id }), new Puck.Pir.Call(new[] { into }, Taking, new[] { at, number })];
@@ -492,9 +484,7 @@ public static class CallRecords {
         return written;
     }
 
-    /// <summary>The calls of each function in every world's record under <paramref name="home"/>, both parts together: its names, its tuples summed, its
-    /// calls, and how many worlds call it.</summary>
-    /// <summary>A function's calls over every world's record: its names, its tuples, its calls and ticks, what its callers write in, and how its questions and loops went.</summary>
+    /// <summary>Aggregates recorded calls for one function across all world records, including branch and loop counts.</summary>
     public sealed record Pool(IReadOnlyList<string> Names, List<(string Values, ulong Count)> Tuples, ulong Calls, ulong Ticks, IReadOnlyList<string> Written,
         IReadOnlyDictionary<int, (ulong Held, ulong Asked)> Asks, IReadOnlyDictionary<int, (ulong Turns, ulong Runs)> Loops);
 
@@ -524,7 +514,7 @@ public static class CallRecords {
             asks[p.Key], loops[p.Key]), StringComparer.Ordinal);
     }
 
-    /// <summary>Counts calls by function and argument tuple, and the outcomes of the questions and loops of each function's own code, as a run makes them.</summary>
+    /// <summary>Counts calls by function and argument tuple, plus branch and loop outcomes during a run.</summary>
     public sealed class Tally {
         readonly Dictionary<string, (string[] Names, Dictionary<string, ulong> Tuples)> calls = new(StringComparer.Ordinal);
         readonly Dictionary<string, SortedDictionary<int, (ulong Held, ulong Asked)>> asks = new(StringComparer.Ordinal);
@@ -548,12 +538,11 @@ public static class CallRecords {
         }
 
         /// <summary>
-        /// The part: each function's most common tuples exactly, then <see cref="Drawn"/> drawn from the rest by their counts, each standing for its share of
-        /// them, so that values seldom repeated are not left out of a replay, and how its questions and loops went. <paramref name="counts"/> gives a
-        /// function's calls where they are more than its tuples hold.
+        /// Builds a <see cref="CallRecords.Part"/> keeping the top <see cref="Exact"/> tuples verbatim and <see cref="Drawn"/> weighted samples from the remainder, plus branch and loop counts.
         /// </summary>
+        /// <param name="counts">Overrides total call counts when a function was called more times than fit in the tuple ring.</param>
         public Part Part(string how, ulong ticks, IReadOnlyDictionary<string, IReadOnlyList<string>>? written = null, IReadOnlyDictionary<string, (string[] Names, ulong Count)>? counts = null) {
-            // A function is listed if a call of it was seen or counted; questions alone, of a function never called, say nothing.
+            // Record functions that were seen or counted; branch entries alone for uncalled functions are omitted.
             var names = calls.Keys.Concat(counts?.Keys ?? []).Distinct().Order(StringComparer.Ordinal);
             return new(how, ticks, [.. names.Select(name => {
                 var (given, tuples) = calls.TryGetValue(name, out var one) ? one : (counts![name].Names, new Dictionary<string, ulong>());
@@ -612,7 +601,7 @@ public static class CallRecords {
             var callees = linked.Functions.ToDictionary(f => f.Name, f => Reducer(linked, f, Source(f.Name)), StringComparer.Ordinal);
             foreach (var (name, names) in Written([linked], n => linked.Functions.FirstOrDefault(f => f.Name == n) is { } f ? (linked, f) : null)) written.TryAdd(name, names);
             var owners = Owners(linked, standard);
-            // Every question and loop of a called function is listed, asked or not, so that a record says which ways the run never took.
+            // Pre-register every branch and loop so the record distinguishes never-taken paths.
             foreach (var (i, (f, place)) in owners) {
                 if (i is Loop) tally.Turned(f, place, 0, 0);
                 else tally.Asked(f, place, 0, 0);

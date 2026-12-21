@@ -3,8 +3,9 @@
 ///
 /// The platform thread opens the window and writes input events to the node ring (`spec/input.md` §7). The swapchain
 /// thread prepares frame programs and rebuilds swapchains; the frame thread only draws (`spec/frame.md` §5). Shared
-/// state lives in one `Area` in the scratch pool, where each field has a single writer and handoff flags are written
-/// last (`spec/pir.md` §3.4).
+/// state lives in one `Area` in the scratch pool. Data fields are written before their handoff words (`spec/pir.md`
+/// §3.4); `Area.left` is atomically incremented by exiting helper threads, and `Area.spare_free` transfers slot
+/// ownership between the frame and swapchain threads.
 raw module Frames
 import Drawing
 import Gpu
@@ -21,7 +22,6 @@ const frames_in_flight: u64 = 3
 const report_every: u64 = 300
 const publish_slack: u64 = 3000000   // Grace window (ns) after a tick's due time for wait rounding and tick execution.
 
-// Window lifecycle state.
 enum Window: u32 { unopened = 0 open = 1 failed = 2 closed = 3 }
 
 // Frame metrics accumulated by the frame thread since the last periodic log report.
@@ -53,7 +53,7 @@ struct Area {
   ready: u64
   ready_slot: u32
   refused: u64                       // Scene number of the most recently refused frame program.
-  spare_free: u32                    // 1 when the inactive program slot is unused by frames in flight; frame sets, worker clears.
+  spare_free: u32                    // 1 when the inactive slot is unused; worker clears, frame/hold or failed prepare sets.
   slowest_step: u64                  // Slowest swapchain worker step observed (ns, e.g., pipeline build); never reset.
   // Frame-thread-owned fields (swapchain worker reads drawing).
   drawing: u32                       // Active program slot (0 or 1), or none before the first program.
@@ -120,7 +120,7 @@ export fn swapchain(host: Host, a: &Area) -> bool {
 fn prepare(host: Host, a: &Area) {
   let want = a.asked
   if want == 0 or want == a.ready or want == a.refused or a.spare_free != 1 { return }
-  // A zero digest indicates a world without passes; record refusal silently without treating it as a missing object.
+  // A zero digest means the world has no pass; log that and refuse without calling host.object.
   let no_program = stack([u8; 32])
   if a.digest == no_program {
     let line = "this world draws nothing: it has no pass"
@@ -148,7 +148,7 @@ fn prepare(host: Host, a: &Area) {
     exchange(u32, address(a.ready_slot), into)
     exchange(u64, address(a.ready), want)
   } else {
-    a.gpu.drawing.programs[into].program = null      // Clear even when only depth-image allocation failed.
+    a.gpu.drawing.programs[into].program = null      // Clear before release, even if only depth allocation failed.
     if bytes != null { host.release(object = bytes) }
     exchange(u64, address(a.refused), want)
     exchange(u32, address(a.spare_free), 1)
@@ -170,9 +170,9 @@ export fn platform(host: Host, a: &Area, ring: ptr) -> bool {
 
 /// Renders one frame for scene generation `number` (`0` waits up to 16 ms and skips drawing). When `number` advances
 /// and the schema differs from the active program, requests a new frame program from the swapchain thread while
-/// continuing to draw the previous scene. Computes world sample time as (`Gpu.pace` - (`origin` + 3 ms)) * `rate` in
-/// 1/65,536-tick units, independent of when a presentation slot was published. Returns the oldest scene generation that
-/// a frame in flight may still reference.
+/// continuing to draw the previous scene. Computes world sample time as (`Gpu.pace` - (`origin` + 3 ms)) * `min(rate,
+/// 1000)` in 1/65,536-tick units, independent of when a presentation slot was published. Returns the oldest scene
+/// generation that a frame in flight may still reference.
 export fn frame(
   host: Host,
   a: &Area,
@@ -243,8 +243,8 @@ export fn frame(
   return a.held
 }
 
-/// Returns the scene generation of the most recently refused frame program, or `0` if none has been refused. A refused
-/// scene needs no previous plan because the fallback program draws with a null region until replaced.
+/// Returns the scene generation of the most recently refused frame program, or `0` if none has been refused. After a
+/// refusal, `frame` draws the active program with a null region so the previous scene's region can be released.
 export fn refused(a: &Area) -> u64 { return a.refused }
 
 /// Returns `true` once the Vulkan device enters the lost state; recovery requires ending the session and reopening.
@@ -310,9 +310,10 @@ fn count(t: &Tally, last: &Pacer.Record, mine: &Pacer.Record, cycle: u64, tick_t
   return true
 }
 
-// Logs frame pacing summary, newest presentation slot values (first two raw fixed-point numbers), swapchain extent and
-// rebuild count, display cycle mode and lead, world-time unevenness, and a per-stage breakdown of the longest interval.
-// Unattributed time appears under "elsewhere". Fixed-display refreshes above frame count indicate repeated images.
+// Logs frame pacing summary, newest presentation slot values (tick and first two raw i64 values), swapchain extent
+// and rebuild count, display cycle mode and lead, world-time unevenness, and a per-stage breakdown of the longest
+// interval. Unattributed time appears under "elsewhere". Fixed-display refreshes above frame count indicate repeated
+// images.
 fn report(w: &Texts.Writer, g: &Gpu.Block, t: &Tally, region: ptr, present: u32) {
   Texts.put(w = &w, text = "frames: ")
   Texts.put_number(w = &w, value = t.counted)

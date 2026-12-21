@@ -9,7 +9,7 @@ namespace Puck.Laws;
 // Counts endpoint hits by rule across non-singleton ranges checked at runtime (Lowering.Believed).
 // Hits at both ends may come from different expressions.
 public sealed class Beliefs {
-    // Rule categories tracked by the range laws (Checker.Expressions.cs, Checker.Calls.cs, Types.cs).
+    // Rule categories tracked by range tests (Checker.Expressions.cs, Checker.Calls.cs, Types.cs).
     public static readonly string[] Rules = [
         "name", "field or counter narrowed", "add", "sub", "mul", "div", "rem", "and", "or", "xor", "shl", "shr", "rotl", "rotr", "not", "min", "max", "add.wrap", "sub.wrap", "mul.wrap", "shl.wrap", "add.sat", "sub.sat", "mul.sat",
         "fixed64 add", "fixed64 sub", "fixed64 mul", "fixed64 div", "fixed64 min", "fixed64 max", "fixed64 neg", "fixed64 abs", "fixed64 clamp", "abs", "popcount", "lzcnt", "tzcnt", "bswap", "clamp", "if",
@@ -17,7 +17,7 @@ public sealed class Beliefs {
     ];
 
     readonly Dictionary<string, (long Tried, long Low, long High)> rules = new(StringComparer.Ordinal);
-    /// <summary>Calls with constant arguments that the build replaced by their results.</summary>
+    /// <summary>Constant-argument calls folded to their results during compilation.</summary>
     public int Folded { get; set; }
 
     static string Rule(Expr e) {

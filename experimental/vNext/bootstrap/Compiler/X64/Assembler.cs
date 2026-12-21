@@ -70,7 +70,7 @@ public sealed class Assembler {
     /// <summary>Required function alignment in bytes (64 if it contains a short loop aligned inside one cache line, otherwise 16).</summary>
     public int Line { get; private set; } = 16;
 
-    /// <summary>Binds <paramref name="l"/> at the current position, recording <paramref name="turns"/> as the loop bound when nonzero.</summary>
+    /// <summary>Binds <paramref name="l"/> at the current position, recording <paramref name="turns"/> as the iteration limit when nonzero.</summary>
     public void Bind(Label l, ulong turns = 0, bool seldom = false, double? usual = null) {
         if (usual is { } u) {
             this.usual.Add((l.Id, u));
@@ -96,7 +96,7 @@ public sealed class Assembler {
     public void Align() => branches.Add((code.Count, null, ToLine));
 
     public void Jump(Label l) => branches.Add((code.Count, null, l.Id));
-    /// <param name="taken">The share of runs that take the jump, where the cases of a `usual` block say it.</param>
+    /// <param name="taken">The share of runs that take the jump, when a `usual` block supplies it.</param>
     public void Jump(Cc c, Label l, bool guessed = false, double? taken = null) {
         if (guessed) {
             this.guessed.Add(branches.Count);
@@ -139,11 +139,11 @@ public sealed class Assembler {
 
     void Direct(int reg, int rm) => Byte(0xC0 | (reg & 7) << 3 | (rm & 7));
 
-    /// <summary>Encodes ModRM, optional SIB, and displacement; <paramref name="trailing"/> is the byte size of any following immediate.</summary>
     /// <summary><paramref name="m"/> with base and index swapped when that drops a displacement: rbp or r13 as a base needs one, and on Zen 2
     /// an address of three parts costs an <c>lea</c> 2 cycles where one of two costs 1.</summary>
     static Mem Plain(Mem m) => m is { Symbol: null, Disp: 0, Scale: 1, Index: { } i } && ((int)m.Base & 7) == 5 && ((int)i & 7) != 5 ? m with { Base = i, Index = m.Base } : m;
 
+    /// <summary>Encodes ModRM, optional SIB, and displacement; <paramref name="trailing"/> is the byte size of any following immediate.</summary>
     void Address(int reg, Mem m, int trailing = 0) {
         reg = (reg & 7) << 3;
         if (m.Symbol is { } s) {
@@ -219,7 +219,7 @@ public sealed class Assembler {
     /// <summary>Copies the low 32 bits of <paramref name="s"/> into <paramref name="d"/>, zero-extending to 64 bits.</summary>
     public void Move32(Gpr d, Gpr s) => Kept(d, () => Op(0, false, 0, 0x8B, (int)d, s));
 
-    /// <summary>Emits a <c>mov</c>, which sets no flags: what <see cref="left"/> says of another register still holds after it.</summary>
+    /// <summary>Emits a <c>mov</c>, which sets no flags: the flags tracked by <see cref="left"/> for another register remain valid.</summary>
     void Kept(Gpr d, Action move) {
         var kept = left.Until == code.Count && left.Of != d;
         move();
@@ -372,10 +372,10 @@ public sealed class Assembler {
     /// <summary>Multiplies <c>rax</c> by <paramref name="s"/>, writing the 128-bit product to <c>rdx:rax</c>.</summary>
     public void MultiplyWide(Gpr s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
     public void MultiplyWide(Mem s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
-    /// <summary>Usual quotient bits for 32-bit, 64-bit, and 128/64-bit divisions: what the operands usually are, which a core prices (<see cref="Core.Divided"/>).</summary>
+    /// <summary>Usual quotient bits for 32-bit, 64-bit, and 128/64-bit divisions used to estimate division time (<see cref="Core.Divided"/>).</summary>
     /// <remarks>
-    /// Assuming independent uniform operand bit lengths gives roughly 1/6 of the width for the quotient (5, 10).
-    /// <see cref="LongQuotient"/> (32) matches Deck measurements of std divisions.
+    /// Assuming independent uniform operand bit lengths yields roughly 1/6 of the width for the quotient (5, 10).
+    /// <see cref="LongQuotient"/> (32) matches Steam Deck measurements of std divisions.
     /// </remarks>
     public const int HalfQuotient = 5, WholeQuotient = 10, LongQuotient = 32;
 
@@ -427,13 +427,13 @@ public sealed class Assembler {
     public void TrailingZeros(Gpr d, Gpr s, int size) => Op(0xF3, size == 8, 1, 0xBC, (int)d, s);
     public void CountOnes(Gpr d, Gpr s, int size) => Op(0xF3, size == 8, 1, 0xB8, (int)d, s);
 
-    /// <summary>Computes <c>d = ~a &amp; b</c> (BMI1 <c>andn</c>).</summary>
     /// <summary>BMI2 <c>pdep</c> or, with <paramref name="extracts"/>, <c>pext</c>: <paramref name="d"/> from <paramref name="bits"/> under <paramref name="mask"/>.</summary>
     /// <param name="ones">The usual set bits of the mask, which set the time where the processor runs it in microcode.</param>
     public void Deposit(Gpr d, Gpr bits, Gpr mask, bool extracts, bool wide, int ones) {
         widths.Add((code.Count, branches.Count, ones));
         Vex(extracts ? 0xF3 : 0xF2, wide, 0x38, 0xF5, (int)d, (int)bits, mask);
     }
+    /// <summary>Computes <c>d = ~a &amp; b</c> (BMI1 <c>andn</c>).</summary>
     public void AndNot(Gpr d, Gpr a, Gpr b, bool wide = true) => Vex(0, wide, 0x38, 0xF2, (int)d, (int)a, b);
     public void AndNot(Gpr d, Gpr a, Mem b, bool wide = true) => Vex(0, wide, 0x38, 0xF2, (int)d, (int)a, b);
 
