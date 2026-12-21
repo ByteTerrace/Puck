@@ -16,6 +16,28 @@ public static class CallRecords {
     public const string Refresh = "dotnet run --project bootstrap/Laws -c Release --no-build -- --record";
     /// <summary>Where the records live, one file a world, relative to the vNext checkout.</summary>
     public const string Folder = "spec/records";
+
+    /// <summary>The records' folder: <see cref="Folder"/>, or PUCK_RECORDS where it is set, so that a trial can make records beside the kept ones.</summary>
+    public static string FolderOf(string home) => Environment.GetEnvironmentVariable("PUCK_RECORDS") is { Length: > 0 } other ? other : Path.Combine(home, Folder);
+
+    /// <summary>
+    /// The processor features a record is made with: the target's, the Steam Deck's Zen 2, whatever machine makes it. Of the optional features the
+    /// node chooses by (Cpu.features), Zen 2 has SHA and no AVX-512; AVX2 and BMI2 are the baseline every node needs.
+    /// </summary>
+    public const string Target = "the target's features (Zen 2: sha, no avx512)";
+
+    /// <summary>
+    /// What a record is keyed by: the code images that shape the calls it holds, the world's and the node's. Not the plan, since a plan also carries
+    /// the price model's estimate of its tick, which moves when the model does while no call changes.
+    /// </summary>
+    public static Digest Shaping(params Plan[] plans) => Digest.Of(Encoding.ASCII.GetBytes(string.Join("\n",
+        plans.SelectMany(p => p.Code.SelectMany(c => c.Images.Select(i => i.Image.ToString()))).Order(StringComparer.Ordinal))));
+
+    /// <summary>
+    /// The source position that a function's questions and loops are counted from: the least position in its own body. A record keys them by their
+    /// distance from it, so that an edit above the function in its file moves nothing.
+    /// </summary>
+    public static int Base(Function f) => Rewrite.All(f.Body).Select(i => i.Mark.At).Where(a => a > 0).DefaultIfEmpty(0).Min();
     /// <summary>Ticks that a record runs: ten seconds at 60 Hz.</summary>
     public const ulong Ticks = 600;
     /// <summary>The most common argument tuples counted exactly for each function.</summary>
@@ -46,7 +68,11 @@ public static class CallRecords {
     public sealed record Part(string How, ulong Ticks, IReadOnlyList<Calls> Functions);
 
     /// <summary>A world's record: the plan it was made from, so that a changed world shows its record stale, and each part.</summary>
-    public sealed record Record(string World, Digest Plan, IReadOnlyList<Part> Parts) {
+    /// <param name="Code">The code that shaped the calls (<see cref="Shaping"/>).</param>
+    public sealed record Record(string World, Digest Code, IReadOnlyList<Part> Parts) {
+        /// <summary>The processor the record was made on, and the features the node was given.</summary>
+        public string Machine { get; init; } = "";
+
         public string Text {
             get {
                 var s = new StringBuilder();
@@ -54,7 +80,8 @@ public static class CallRecords {
                 s.Append($"#   {Refresh}\n");
                 s.Append("# A tuple with × is counted exactly; one with ~ is drawn from the other calls and stands for that many of them. ask and loop\n");
                 s.Append("# lines say how often a question of the function's own code held and was asked, and how a loop turned, in the run itself.\n");
-                s.Append($"world {World}, plan {Plan}\n");
+                s.Append($"world {World}, code {Code}\n");
+                if (Machine.Length > 0) s.Append($"machine {Machine}\n");
                 foreach (var part in Parts) {
                     s.Append($"by {part.How}, {part.Ticks} ticks\n");
                     foreach (var f in part.Functions) {
@@ -70,7 +97,7 @@ public static class CallRecords {
         }
 
         public static Record Parse(string text) {
-            var (world, plan) = ("", Digest.Zero);
+            var (world, plan, machine) = ("", Digest.Zero, "");
             var parts = new List<Part>();
             List<Calls>? functions = null;
             var (how, ticks) = ("", 0UL);
@@ -88,9 +115,12 @@ public static class CallRecords {
             static ulong Number(string x) => ulong.Parse(x, CultureInfo.InvariantCulture);
             foreach (var line in text.Split('\n')) {
                 if (line.Length == 0 || line.StartsWith('#')) continue;
-                if (line.StartsWith("world ", StringComparison.Ordinal)) {
-                    var at = line.IndexOf(", plan ", StringComparison.Ordinal);
-                    (world, plan) = (line[6..at], Digest.Parse(line[(at + 7)..], "REC01", "record plan"));
+                if (line.StartsWith("machine ", StringComparison.Ordinal)) {
+                    machine = line[8..];
+                } else if (line.StartsWith("world ", StringComparison.Ordinal)) {
+                    // A record made before records were keyed by their code names a plan: it reads as made from no code, so stale.
+                    var at = line.IndexOf(", code ", StringComparison.Ordinal);
+                    (world, plan) = at < 0 ? (line[6..line.IndexOf(',')], Digest.Zero) : (line[6..at], Digest.Parse(line[(at + 7)..], "REC01", "record code"));
                 } else if (line.StartsWith("by ", StringComparison.Ordinal)) {
                     End();
                     var at = line.LastIndexOf(", ", StringComparison.Ordinal);
@@ -117,7 +147,7 @@ public static class CallRecords {
                 }
             }
             End();
-            return new(world, plan, parts);
+            return new(world, plan, parts) { Machine = machine };
         }
     }
 
@@ -248,10 +278,12 @@ public static class CallRecords {
         Inliner.Run(linked, roots, name => name.IndexOf('.') is > 0 and var dot && standard.Contains(name[..dot]));
 
     /// <summary>Which standard function each question and loop of <paramref name="m"/> belongs to; those of other code and the compiler's own checks are left out.</summary>
-    public static Dictionary<Instr, string> Owners(Module m, ISet<string> standard) {
-        var owners = new Dictionary<Instr, string>(ReferenceEqualityComparer.Instance);
+    /// <summary>Which standard function each question and loop of <paramref name="m"/> belongs to, and its distance from the function's <see cref="Base"/>.</summary>
+    public static Dictionary<Instr, (string Function, int At)> Owners(Module m, ISet<string> standard) {
+        var owners = new Dictionary<Instr, (string, int)>(ReferenceEqualityComparer.Instance);
         foreach (var f in m.Functions.Where(f => f.Name.IndexOf('.') is > 0 and var dot && standard.Contains(f.Name[..dot]))) {
-            foreach (var i in Rewrite.All(f.Body).Where(i => i is If { Answers: not Answers.Mostly } or Loop)) owners[i] = f.Name;
+            var from = Base(f);
+            foreach (var i in Rewrite.All(f.Body).Where(i => i is If { Answers: not Answers.Mostly } or Loop)) owners[i] = (f.Name, i.Mark.At - from);
         }
         return owners;
     }
@@ -354,6 +386,7 @@ public static class CallRecords {
             var functions = pir.Functions.Select(f => {
                 if (!Records(pir.Name, f.Name) || !Keepable(f)) return f;
                 var laid = Laid(pir, f);
+                var from = Base(f);
                 var name = Named(pir.Name, f.Name);
                 var at = new Value("record'at", new PType(Kind.U64));
                 // Each question of the function's own code counts how often it is asked and how often it holds, each loop how often it runs and turns.
@@ -369,7 +402,7 @@ public static class CallRecords {
                         switch (i) {
                             case If { Answers: not Answers.Mostly } x: {
                                 var k = next();
-                                questions.Add((x.Mark.At, false, k));
+                                questions.Add((x.Mark.At - from, false, k));
                                 body.AddRange(Counter(k));
                                 var then = Counted(x.Then, next);
                                 body.Add(x with { Then = then with { Body = Counter(k + 1).Concat(then.Body).ToArray() }, Else = x.Else is { } other ? Counted(other, next) : null });
@@ -380,7 +413,7 @@ public static class CallRecords {
                                 break;
                             case Loop l: {
                                 var k = next();
-                                questions.Add((l.Mark.At, true, k));
+                                questions.Add((l.Mark.At - from, true, k));
                                 body.AddRange(Counter(k));
                                 var inner = Counted(l.Body, next);
                                 body.Add(l with { Body = inner with { Body = Counter(k + 1).Concat(inner.Body).ToArray() } });
@@ -465,7 +498,7 @@ public static class CallRecords {
         var pooled = new Dictionary<string, (IReadOnlyList<string> Names, Dictionary<string, ulong> Tuples, ulong Calls, ulong Ticks, IReadOnlyList<string> Written)>(StringComparer.Ordinal);
         var asks = new Dictionary<string, Dictionary<int, (ulong Held, ulong Asked)>>(StringComparer.Ordinal);
         var loops = new Dictionary<string, Dictionary<int, (ulong Turns, ulong Runs)>>(StringComparer.Ordinal);
-        var folder = Path.Combine(home, Folder);
+        var folder = FolderOf(home);
         if (!Directory.Exists(folder)) return [];
         foreach (var file in Directory.GetFiles(folder, "*.txt").Order(StringComparer.Ordinal)) {
             var record = Record.Parse(File.ReadAllText(file));
@@ -574,9 +607,9 @@ public static class CallRecords {
             foreach (var (name, names) in Written([linked], n => linked.Functions.FirstOrDefault(f => f.Name == n) is { } f ? (linked, f) : null)) written.TryAdd(name, names);
             var owners = Owners(linked, standard);
             // Every question and loop of a called function is listed, asked or not, so that a record says which ways the run never took.
-            foreach (var (i, f) in owners) {
-                if (i is Loop) tally.Turned(f, i.Mark.At, 0, 0);
-                else tally.Asked(f, i.Mark.At, 0, 0);
+            foreach (var (i, (f, place)) in owners) {
+                if (i is Loop) tally.Turned(f, place, 0, 0);
+                else tally.Asked(f, place, 0, 0);
             }
             Interpreter? run = null;
             run = new Interpreter(linked, memory) {
@@ -585,10 +618,10 @@ public static class CallRecords {
                     if (to.IndexOf('.') is > 0 and var dot && standard.Contains(to[..dot]) && callees.TryGetValue(to, out var r)) tally.Add(to, r.Names, r.Values(args, run!.Peek));
                 },
                 Chose = (i, holds) => {
-                    if (owners.TryGetValue(i, out var f)) tally.Asked(f, i.Mark.At, holds ? 1UL : 0, 1);
+                    if (owners.TryGetValue(i, out var f)) tally.Asked(f.Function, f.At, holds ? 1UL : 0, 1);
                 },
                 Turned = (l, n) => {
-                    if (owners.TryGetValue(l, out var f)) tally.Turned(f, l.Mark.At, (ulong)n, 1);
+                    if (owners.TryGetValue(l, out var f)) tally.Turned(f.Function, f.At, (ulong)n, 1);
                 },
             };
             BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 16), (uint)b.Reads.Count);

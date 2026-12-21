@@ -20,9 +20,10 @@ public static partial class LocalPlayer {
             .Where(f => Path.GetFileName(f) != "root.puck").Append(Path.Combine(stub, "test-root", "root.puck"));
     }
 
-    public static Compiled Node(string home, bool headless) => new Session().Compile(NodeSources(home, headless), true);
+    /// <param name="swap">Changes a source before the build, as a recording build fixes the processor features the node sees.</param>
+    public static Compiled Node(string home, bool headless, Func<Source, Source>? swap = null) => new Session().Compile(NodeSources(home, headless, swap), true);
 
-    static Source[] NodeSources(string home, bool headless) {
+    static Source[] NodeSources(string home, bool headless, Func<Source, Source>? swap = null) {
         Source Read(string file) {
             var s = Files.Read(home, file);
             if (headless && s.Path == "src/node/scheduler.puck")
@@ -30,7 +31,7 @@ public static partial class LocalPlayer {
                     .Replace("\n  Linux()\n", "\n  Headless()\n", StringComparison.Ordinal));
             return s;
         }
-        return [.. Files.Find(new[] { "node", "std", "os", "gpu" }.Select(d => Path.Combine(home, "src", d))).Select(Read)];
+        return [.. Files.Find(new[] { "node", "std", "os", "gpu" }.Select(d => Path.Combine(home, "src", d))).Select(Read).Select(s => swap?.Invoke(s) ?? s)];
     }
 
     // Installs both plans, a local manifest and updated install records for the launcher without a channel server.
