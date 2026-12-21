@@ -11,17 +11,28 @@ namespace Puck.Laws;
 static class OneLaneLaws {
     public static void Check() {
         // Loop fault messages embed the version name as a byte array.
-        var named = Checker.Nameless.Value;
+        var saved = Checker.Nameless.Value;
         try {
             Checker.Nameless.Value = true;
             Compare();
         } finally {
-            Checker.Nameless.Value = named;
+            Checker.Nameless.Value = saved;
         }
     }
 
     static void Compare() {
-        var syntax = Enum.GetValues<SyntaxKind>().Where(k => k is SyntaxKind.Dotted or >= SyntaxKind.Example and < SyntaxKind.NamedType or > SyntaxKind.Error).ToHashSet();
+        // Count the parsed shapes. Declarations, types, punctuation and error recovery have no numeric operand.
+        var syntax = Enum.GetValues<SyntaxKind>().ToHashSet();
+        syntax.ExceptWith([
+            SyntaxKind.File, SyntaxKind.Module, SyntaxKind.Raw, SyntaxKind.Takes, SyntaxKind.Import, SyntaxKind.Input, SyntaxKind.State,
+            SyntaxKind.Field, SyntaxKind.Lineage, SyntaxKind.Retired, SyntaxKind.Constant, SyntaxKind.Struct, SyntaxKind.Member, SyntaxKind.Enum,
+            SyntaxKind.EnumValue, SyntaxKind.Begin, SyntaxKind.Tick, SyntaxKind.Migrate, SyntaxKind.Function, SyntaxKind.Parameters, SyntaxKind.Parameter,
+            SyntaxKind.Foreign, SyntaxKind.ForeignFunction, SyntaxKind.Cell, SyntaxKind.Entry, SyntaxKind.Random, SyntaxKind.Pass, SyntaxKind.Vertex,
+            SyntaxKind.Fragment, SyntaxKind.Draw, SyntaxKind.World, SyntaxKind.Rate, SyntaxKind.Seat, SyntaxKind.Port, SyntaxKind.Export,
+            SyntaxKind.Instance, SyntaxKind.Budget, SyntaxKind.BudgetItem, SyntaxKind.Node, SyntaxKind.Platform, SyntaxKind.Limit, SyntaxKind.NodeEntry,
+            SyntaxKind.Interface, SyntaxKind.InterfaceFunction, SyntaxKind.Where, SyntaxKind.NamedType, SyntaxKind.RangedType, SyntaxKind.ArrayType, SyntaxKind.ViewType,
+            SyntaxKind.ReferenceType, SyntaxKind.MaybeType, SyntaxKind.Missing, SyntaxKind.Error,
+        ]);
         var operators = Enum.GetValues<TokenKind>().Where(k => k >= TokenKind.Assign).ToHashSet();
         var words = Checker.BuiltInCalls.Select(call => call.Key).ToHashSet(StringComparer.Ordinal);
         void Visit(Syntax s) {
@@ -59,7 +70,21 @@ static class OneLaneLaws {
         Try("return i64xN(S(v))", result: "i64", expect: "");
         Try("return A(v <= 0) and Y(v >= 0)", result: "bool", expect: "");
         Try("return sat(S(clamp(v, v, v)))", expect: "T019");
-        Try("return S(S(v))");
+        Try("return sat(S(v % 0))", expect: "T019");
+        Try("return sat(S(v << 33))", expect: "T019");
+        Try("return sat(S(i8xN(v)))", result: "i8", expect: "");
+        Try("return S(S(v))", expect: "");
+        Try("return v", after: "fn f(v: float32) -> float32 { return v }", type: "fixed64", result: "fixed64");
+        Try("return wrap(S(v) + y)", before: "const x = S(0)\nconst y: i32 = S(x)", expect: "");
+        Try("return S(v)", after: "fn g(v: i32) -> i32 { return S(v) }", expect: "");
+        Try("return S(v)", after: "fn g(v: i32x2) -> i32 { return wrap(sum(v)) }", expect: "");
+        Try("return wrap(sum((v, v)))", expect: "");
+        Try("return S(v) == S(0.5)", "fixed64", "bool", expect: "");
+        Try("return S(v)", "unit64", "unit64", expect: "");
+        Try("return S(v + v)", "i8", "i8", expect: "R001");
+        Try("return S(v)", "i64", "i64", expect: "");
+        Try("return i32xN(S(v))", "i8", expect: "");
+        Try("return sat(i8xN(S(v)))", result: "i8", expect: "");
         Try("return sum(x = v)", before: "fn sum(x: i32) -> i32 { return wrap(x + 1) }");
         Try("return wrap(sum((S(v), v)))");
         Try("return all((v, v) >= S(v))", result: "bool");
@@ -117,16 +142,21 @@ static class OneLaneLaws {
             }
             """, expect: "");
         Try("let x = \"a\" return S(v)");
-        foreach (var group in new[] {
-            "round floor sqrt unit_vector", "from_raw unit_raw", "isqrt bswap popcount lzcnt tzcnt", "size stack address shown shown_now shown_before",
-            "shade_sin shade_cos shade_angle fract exp", "draw load mul_wide clmul crc32 rotl rotr deposit extract sha256_msg1 sha256_msg2 cpuid pow",
-            "store exchange add add_carry sub_borrow smoothstep sha256_rnds2 claim", "swap_if",
+        // Exercise every argument position of the other built-ins, including type errors and calls restricted to specific blocks.
+        foreach (var (names, type, result) in new[] {
+            ("round floor unit_vector", "fixed64", "i32"), ("sqrt", "fixed64", "fixed64"),
+            ("from_raw", "i64", "fixed64"), ("unit_raw", "i64", "unit64"),
+            ("isqrt bswap popcount lzcnt tzcnt rotl rotr deposit extract crc32", "u32", "u32"),
+            ("mul_wide clmul", "u64", "u128"), ("add_carry sub_borrow", "u64", "u64"),
+            ("shade_sin shade_cos shade_angle fract exp pow smoothstep", "float32", "float32"),
+            ("size stack address shown shown_now shown_before draw load store exchange add swap_if claim", "u32", "u32"),
+            ("sha256_msg1 sha256_msg2 sha256_rnds2 cpuid", "u32", "u32"),
         }) {
-            foreach (var word in group.Split()) {
+            foreach (var word in names.Split()) {
                 var count = Checker.BuiltInCalls.First(call => call.Key == word).Value;
                 for (var i = 0; i < count; i++) {
                     var args = string.Join(", ", Enumerable.Range(0, count).Select(j => j == i ? "S(v)" : "1"));
-                    Try($"return {word}({args})", group.StartsWith("round", StringComparison.Ordinal) ? "fixed64" : "u32", "u32");
+                    Try($"return {word}({args})", type, result);
                 }
             }
         }
@@ -145,7 +175,8 @@ static class OneLaneLaws {
         var m = c.Modules["M"].Pir!;
         var code = System.Text.RegularExpressions.Regex.Replace(Printer.Print(m), @"('\w+?)x1\b", "$1");
         var machine = new Interpreter(m, new byte[512]);
-        BigInteger[] inputs = [0, 1, 3, int.MaxValue];
+        var type = m.Functions.Single(f => f.Name == "c").Params[0].Type;
+        BigInteger[] inputs = type.IsFloat ? [0, 0x3f800000, 0xbf800000] : [0, 1, 3, Compiler.Range.Of(type).Low, Compiler.Range.Of(type).High];
         var answers = inputs.SelectMany(i => machine.Call("c", [i])).SelectMany(a => a);
         return (errors, code, string.Join(", ", answers));
     }
