@@ -28,7 +28,7 @@ public sealed partial class Checker {
 
     /// <summary>Evaluates a constant declared without a type.</summary>
     Expr Untyped(string name, Syntax s) {
-        var of = s.Nodes[0];
+        var of = Reduced(s.Nodes[0]);
         if (Valued(of) is { } made) {
             if (Formula.Width(Range.Exactly(made.Over)) <= Formula.MostBits && Formula.Width(Range.Exactly(made.Under)) <= Formula.MostBits) return new Literal(made with { Text = of.Text, Cure = Cured(name, of) }, Seq<UInt128>.Empty);
             return Bad("R016", of.Span, new($"Exact value of untyped constant `{name}` exceeds {Formula.MostBits} bits") {

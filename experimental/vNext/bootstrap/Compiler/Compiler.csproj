@@ -5,6 +5,8 @@
         <RootNamespace>Puck.Compiler</RootNamespace>
         <AssemblyName>puckc</AssemblyName>
         <OutputType>Exe</OutputType>
+        <!-- Trials of `every` and `example` run as machine code (Products/MachineTrials.cs). -->
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <!-- A save is tried on every core at once, and the other collector lets only one of them allocate freely. -->
         <ServerGarbageCollection>true</ServerGarbageCollection>
         <!-- Counting how each method runs, to compile it better later, costs every start a tenth and has gained a resident one nothing. -->

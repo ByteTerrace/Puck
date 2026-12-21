@@ -136,6 +136,7 @@ public static partial class FrontLaws {
         ("R002", View, "BODY", "fn f(x: fixed64, y: fixed64) -> fixed64 { if x == y * 0.5 + 0.5 * y { return 1 / x } return 0 }"),
         ("R002", View, "BODY", "fn f() -> fixed64 { return 1 / (from_raw(1) * 0.5) }"),
         ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * x * x * x * x }"),
+        ("R015", View, "BODY", "struct Sum { n: u32 in 0..=8 } fn f(h: [bool; 8]) { var s = Sum(n = 0) for i in 0..8 { s.n += 1 if h[i] { s = Sum(n = 7) } } }"),
         ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * (x * x * x * x) }"),
         ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * x * x * 100000000000000 * 100000000000000 * 100000000000000 * 100000000000000 }"),
         ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * 0.1234567891 }"),
