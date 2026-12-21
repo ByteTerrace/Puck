@@ -262,11 +262,30 @@ public sealed partial class Selector {
         }
         Joins.Run(s.made, f.Effect == Effect.Node);
         Flags.Thread(s.made);
+        for (var k = 0; k < s.made.Operations.Count; k++) {
+            s.made.Operations[k] = ByCarry(s.made.Operations[k]);
+        }
         // A vector's test against zero (ptest) reads it only in a register, so it never folds.
         foreach (var o in s.made.Operations) {
             o.Folds = tier == Tier.Low && !(o.Uses is [{ IsRegister: true } x, ..] && s.made.IsFloat[x.Register]);
         }
         return s.made;
+    }
+
+    /// <summary>
+    /// Rewrites unsigned <c>&gt;</c>/<c>&lt;=</c> selects to single-flag CF tests (<c>cmovb</c>/<c>cmovae</c>),
+    /// avoiding 2-cycle compound-flag <c>cmova</c>/<c>cmovbe</c> on Zen 2 (single-flag takes 1 cycle).
+    /// </summary>
+    static Operation ByCarry(Operation o) {
+        if (o.Code != Code.Select || o.Cmp is not (Cmp.Gt or Cmp.Le) || o.Tests || o.Compares == Kind.Float32 || Wide(o.Compares) || Signed(o.Compares) || o.Uses[0].IsMemory) {
+            return o;
+        }
+        var (x, y) = (o.Uses[0], o.Uses[1]);
+        var by = !y.IsConstant ? o.With([y, x, .. o.Uses[2..]], cmp: o.Cmp == Cmp.Gt ? Cmp.Lt : Cmp.Ge)
+            : y.Constant == ulong.MaxValue >> 64 - 8 * o.Compares.Size ? o
+            : o.With([x, Operand.Const(y.Constant + 1), .. o.Uses[2..]], cmp: o.Cmp == Cmp.Gt ? Cmp.Ge : Cmp.Lt);
+        by.At = o.At;
+        return by;
     }
 
     void CountUses(Region r) {
