@@ -891,6 +891,13 @@ example {
   false
 }
 
+// Gallery model, not recorded: a walking body's capsule that rounding has left within a box collider near it
+// (docs/reference/physics.md:334). The capsule is 0.35 m round and 2.06 m tall (worlds/gallery/building/layout.puck:644),
+// so its core is 1.36 m, against a box of up to 4 m a side.
+usual(half: fixed64x3 in 0.25..=4, from: fixed64x3 in -4..=4, by: fixed64x3 in -1.36..=1.36) {
+  inside_box(half = half, from = from, by = by)
+}
+
 // Whether the segment `from` to `from + by` meets box `of`, faces included.
 fn meets(of: Boxes.Box(3), from: fixed64x3, by: fixed64x3) -> bool {
   let _ = Boxes.crossed3(of = of, from = from, by = by) else { return false }
