@@ -17,6 +17,8 @@ public sealed partial class Checker {
     readonly HashSet<Variable> hoisted = [];
     /// <summary>The <c>for</c> loops around the statement being checked that hold a <c>wait</c>, by where they start: the counter, the end that is kept, and 1 if the end counts.</summary>
     readonly Dictionary<int, (Variable Counter, Variable? Stop, int Extra)> turned = [];
+    /// <summary>The member of a population whose script is being checked, and its name. They are found again whenever the script goes on, so nothing keeps them.</summary>
+    readonly List<Variable> whose = [];
 
     static readonly Ty.Plain PlaceType = new(PType.Of(Kind.U8));
 
@@ -30,6 +32,7 @@ public sealed partial class Checker {
             (scripting, place) = (script, new Variable("place", PlaceType, VariableKind.Local, script.Syntax.Span) { Mutable = true });
             hoisted.Clear();
             turned.Clear();
+            whose.Clear();
             Code(f, block, Where.Tick);
             scripting = null;
             Drawn(f);
@@ -45,6 +48,7 @@ public sealed partial class Checker {
                 Help = says ? "Pass the members apart, and make the struct in the script." : "Pass a number, vector, `bool`, enum or a struct of these.",
             }, Stand(script.Syntax.Child(SyntaxKind.Parameters)!.Value.Span, "()"));
         }
+        var found = Whose(script).ToArray();
         var given = new List<Variable>();
         foreach (var (name, type, at) in script.Parameters) {
             var v = new Variable(name, type, VariableKind.Local, at);
@@ -52,15 +56,50 @@ public sealed partial class Checker {
             flow.Assign(v);
             given.Add(v);
         }
+        // A start has proved the facts. Only an edit since then can have changed what they say, and such a script does not begin.
+        Expr? Given(int i) => ReadPlace(Whole(given[i]));
+        var asks = script.Facts.Select(f => (Statement)new Branch(Asked(f, Given)!, Seq<Statement>.Empty, new Statement[] { Rests(script), new Leave(null) })).ToArray();
+        foreach (var f in script.Facts) Learned(f, Given);
         var body = Statements(block, Ty.None).ToList();
         if (!flow.Dead) {
             body.Add(Rests(script));
         }
         given.ForEach(Retire);
+        whose.ForEach(Retire);
         hoisted.UnionWith(given);
-        var begun = Taking(script, script.Places.Values[1], given.Where(v => Keeps(v.Type)).Select(v => (v, v.Name))).Concat(Marks(script)).Append(Going).ToArray();
-        Statement[] whole = [.. hoisted.Select(v => new Declare(v)), new Store(Whole(place), Tag(script)), new Branch(Stands(1, 1), begun, Seq<Statement>.Empty), .. body];
+        var begun = Taking(script, script.Places.Values[1], given.Where(v => Keeps(v.Type)).Select(v => (v, v.Name))).Concat(Marks(script)).Concat(asks).Append(Going).ToArray();
+        Statement[] whole = [.. hoisted.Select(v => new Declare(v)), .. found, new Store(Whole(place), Tag(script)), new Branch(Stands(1, 1), begun, Seq<Statement>.Empty), .. body];
         return whole;
+    }
+
+    /// <summary>
+    /// Names the member of a population for which the script goes on. The reference is one into its population: it ends where a member may be removed, and is
+    /// there again after a <c>wait</c>, since only the script of a member that lives goes on.
+    /// </summary>
+    IEnumerable<Statement> Whose(ScriptSymbol script) {
+        if (script.Crowds.Count == 0) {
+            yield break;
+        }
+        var (each, number, parameters) = (current.Parameters[0], current.Parameters[1], script.Syntax.Child(SyntaxKind.Parameters)!.Value);
+        Place Named(Syntax parameter, Ty type) {
+            var v = new Variable(parameter.TextOf(parameter.Token(TokenKind.Name)!.Value), type, VariableKind.Local, parameter.Token(TokenKind.Name)!.Value.Span);
+            Introduce(v);
+            flow.Assign(v);
+            whose.Add(v);
+            return Whole(v);
+        }
+        if (script.Id is { } id) {
+            var home = script.Crowds[0].Variable;
+            var (p, at) = ((Ty.Population)home.Type, new MemoryRead(home.Type, new StateAddress(home)) { Viewed = true });
+            var nth = new Read(Whole(number)) { Range = new(0, p.Count - 1) };
+            yield return new Store(Named(id, p.Name), new Build(p.Name, new Expr[] { nth, GenerationOf(at, p, nth), NumberOf(at, p) }));
+        }
+        var member = parameters.Nodes[script.Skips - 1];
+        Expr address = new Read(Whole(each));
+        var homes = string.Join("` or `", script.Crowds.Select(f => f.Variable.Name));
+        foreach (var f in script.Crowds) address = new HeldPlace((Ty.Ref)each.Type, address, f.Variable.Type, homes, member.Nodes[^1].Span);
+        ends = true;
+        yield return new Store(Named(member, each.Type), address);
     }
 
     /// <summary>The state field of a script of the module, as the code of a tick reads it.</summary>
@@ -124,7 +163,7 @@ public sealed partial class Checker {
             var group = list.Skip(from).ToArray();
             hoisted.UnionWith(group.Select(s => s switch { Store { Place.Root: var v } => v, Declare { Variable: var v } => v, _ => null }).OfType<Variable>().Where(v => v.Kind == VariableKind.Local && v != place));
             list.RemoveRange(from, group.Length);
-            list.Add(new Branch(Running, group, Seq<Statement>.Empty) { Start = group[0].Start });
+            list.Add(new Branch(Running, group, Seq<Statement>.Empty) { Start = group[0].Start, Guards = true });
         }
         from = list.Count;
     }
@@ -134,7 +173,7 @@ public sealed partial class Checker {
         derived.Clear();
         var known = new Flow();
         known.InDoubt.UnionWith(flow.InDoubt);
-        foreach (var v in assigned) {
+        foreach (var v in assigned.Concat(whose)) {
             known.Assign(v);
         }
         foreach (var (counter, stop, extra) in turned.Values) {
@@ -229,7 +268,7 @@ public sealed partial class Checker {
         }
         if (until && !writes) goes.AddRange(Marks(script));
         goes.Add(Going);
-        list.Add(new Branch(Stands(number + ScriptSymbol.First, number + ScriptSymbol.First), goes.ToArray(), Seq<Statement>.Empty) { Start = s.Span.Start });
+        list.Add(new Branch(Stands(number + ScriptSymbol.First, number + ScriptSymbol.First), goes.ToArray(), Seq<Statement>.Empty) { Start = s.Span.Start, Resumes = true });
         guarded = list.Count;
     }
 
@@ -530,6 +569,96 @@ public sealed partial class Checker {
         return list.Concat(takes).ToArray();
     }
 
+    // ---- when a member's script is due
+
+    // Of 4,000 members that wait, none is looked at. For each 64 places the state holds a tick (`Scripts.Rows`) before which none of their scripts goes on: whatever
+    // makes one due sooner lowers it, and the pass after the tick looks only where it has come, and raises it again. It may be too early, after a removal or a stop,
+    // and must never be too late. Behind these words lies a bit for each place that says whether it was given since the scripts of the last pass were looked for.
+    // A script begins through its member's name, a reference that a loop or an `if let` gives, or in a function that is given one. The
+    // function does not know the population, so whoever hands the reference on looks after the call.
+
+    /// <summary>The members that addresses lead into, and the addresses that locals refer to.</summary>
+    readonly Dictionary<Expr, (MemoryRead Crowd, Ty.Population Of, Expr Place)> members = new(ReferenceEqualityComparer.Instance);
+    readonly Dictionary<Variable, Expr> refers = [];
+    /// <summary>The calls whose answers are kept while it is seen to when members are due.</summary>
+    readonly Dictionary<Expr, Expr> answers = new(ReferenceEqualityComparer.Instance);
+
+    static Ty.Array? RowsOf(IEnumerable<Ty> fields) => fields.OfType<Ty.Population>().Where(p => Waiting(p.Element)).Sum(p => 2 * p.Rows) is > 0 and var all ? new Ty.Array(Ty.U64, all) : null;
+
+    /// <summary>How far behind the start of a population of this module its rows lie in the state, or null if no member has a script.</summary>
+    long? ToRows(Ty.Population p) {
+        if (p.Home.Length > 0 || !Waiting(p.Element) || OwnState() is not { IsBroken: false } state || state.Find(Scripts.Rows) is not (>= 0 and var rows)) {
+            return null;
+        }
+        var offsets = Measure.Struct((StructType)state.InMemory(), LayoutRule.State).Offsets;
+        var before = state.Members.TakeWhile(m => m.Name != p.Field).Sum(m => m.Type is Ty.Population other && Waiting(other.Element) ? 2 * other.Rows : 0);
+        return offsets[rows] + (8L * before) - offsets[state.Find(p.Field)];
+    }
+    static Expr RowAt(MemoryRead crowd, long rows, Expr place) => new Advance(Past(crowd.At, rows), new Operate(Ty.U32, Arith.Shr, Mode.Proved, new Retyped(Ty.U32, place) { Range = place.Range }, Constant(Ty.U32, 6)) { Range = new(place.Range.Low >> 6, place.Range.High >> 6) }, 8);
+
+    /// <summary>The member of a population that an address leads into, or null for any other, also for a reference that a function was given.</summary>
+    (MemoryRead Crowd, Ty.Population Of, Expr Place)? Into(Expr at) {
+        for (var next = at; ;) {
+            if (members.TryGetValue(next, out var member)) return member;
+            switch (next) {
+                case Advance a: next = a.From; break;
+                case HeldPlace h: next = h.Address; break;
+                case Retyped r: next = r.A; break;
+                case Sequence q: next = q.Then; break;
+                case Build { Type: Ty.View, Parts: [var start, ..] }: next = start; break;
+                case Read { Place.Root: var v } when refers.TryGetValue(v, out var to) && !ReferenceEquals(to, next): next = to; break;
+                default: return null;
+            }
+        }
+    }
+
+    /// <summary>Where the scripts of a value without arrays lie in it.</summary>
+    static IEnumerable<int> Scripted(Ty type) => type is not Ty.Record r || !Waiting(r) ? [] : ScriptSymbol.Is(r) ? [0] : r.Members.SelectMany((m, i) => Waiting(m.Type) ? Scripted(m.Type).Select(at => Offset(r, i) + at) : []);
+    static Ty.Record? ScriptIn(Ty type) => type is not Ty.Record r ? null : ScriptSymbol.Is(r) ? r : r.Members.Select(m => ScriptIn(m.Type)).FirstOrDefault(x => x is not null);
+    /// <summary>When a script at an address goes on, and the variant at which it stands, which is 0 for none.</summary>
+    static (Expr Due, Expr Tag) Told(Ty.Population p, Expr member, int script) => (new MemoryRead(Ty.U64, Past(member, script)) { Viewed = true }, new MemoryRead(PlaceType, Past(member, script + Offset(ScriptIn(p.Element)!, 1))) { Viewed = true });
+
+    /// <summary>Lowers the row of a member to the tick at which its scripts go on, if one of them is due sooner than the row says.</summary>
+    IEnumerable<Statement> Stirs((MemoryRead Crowd, Ty.Population Of, Expr Place) member) {
+        var (crowd, p, place) = member;
+        if (ToRows(p) is not { } rows || Plants.Has(Plants.RowUnstirred)) {
+            yield break;
+        }
+        foreach (var script in Scripted(p.Element)) {
+            var ((due, tag), row) = (Told(p, MemberAt(crowd, p, place), script), RowAt(crowd, rows, place));
+            yield return new Branch(new Logic(true, new Comparison(Cmp.Ne, tag, Constant(PlaceType, 0)), new Comparison(Cmp.Lt, due, new MemoryRead(Ty.U64, row) { Viewed = true })),
+                new Statement[] { new MemoryWrite(Ty.U64, row, Told(p, MemberAt(crowd, p, place), script).Due) }, Seq<Statement>.Empty);
+        }
+    }
+
+    /// <summary>Sees after a value is written into a member, or over it, to when the scripts are due that came with it.</summary>
+    Statement? Stirring(Statement? write, MemoryRead place) => write is not null && Waiting(place.Type) && Into(place.At) is { } member && Stirs(member).ToArray() is { Length: > 0 } stirs
+        ? new Branch(Constant(Ty.Bool, 1), stirs.Prepend(write).ToArray(), Seq<Statement>.Empty) : write;
+
+    /// <summary>Marks a place as given just now, so that a pass that is under way does not take the member for the one that was due there.</summary>
+    IEnumerable<Statement> Comes((MemoryRead Crowd, Ty.Population Of, Expr Place) member) {
+        var (crowd, p, place) = member;
+        if (ToRows(p) is not { } rows || Plants.Has(Plants.PlaceUnmarked)) yield break;
+        var bit = new Operate(Ty.U64, Arith.Shl, Mode.Proved, Constant(Ty.U64, 1), new Cast(Ty.U64, ConvertOp.Convert, new Operate(Ty.U32, Arith.And, Mode.Proved, new Retyped(Ty.U32, place) { Range = place.Range }, Constant(Ty.U32, 63)) { Range = new(0, 63) }) { Range = new(0, 63) }) { Range = Range.Of(PType.Of(Kind.U64)) };
+        yield return new MemoryWrite(Ty.U64, RowAt(crowd, rows + (8L * p.Rows), place), new Operate(Ty.U64, Arith.Or, Mode.Proved, new MemoryRead(Ty.U64, RowAt(crowd, rows + (8L * p.Rows), place)) { Viewed = true, Range = Range.Of(PType.Of(Kind.U64)) }, bit) { Range = Range.Of(PType.Of(Kind.U64)) });
+    }
+
+    /// <summary>Sees after a call to when the scripts of each member are due that it was given to change.</summary>
+    Expr Stirred(Expr call, Seq<Expr> args) {
+        var stirs = call.Type.IsUnknown ? [] : args.Where(a => a.Type is Ty.Ref { Target: var of } && Waiting(of) || a.Type is Ty.View { Writes: true, Element: Ty.Record one } && Waiting(one)).Select(Into).OfType<(MemoryRead, Ty.Population, Expr)>().SelectMany(Stirs).ToList();
+        if (stirs.Count == 0) {
+            return call;
+        }
+        if (call.Type == Ty.None) {
+            return new Sequence(stirs.Prepend(new Do(call)).ToArray(), new Build(Ty.None, Seq<Expr>.Empty));
+        }
+        var (store, answer) = Keep(call);
+        var made = new Sequence(stirs.Prepend(store).ToArray(), answer) { Range = call.Range };
+        if (ending.TryGetValue(call, out var facts)) ending[made] = facts;
+        answers[made] = call;
+        return made;
+    }
+
     // ---- starting, stopping and asking
 
     /// <summary>The clock by which a script waits. It counts the ticks of the world, and is named here alone so that a script can have a clock of its own.</summary>
@@ -591,7 +720,8 @@ public sealed partial class Checker {
             return (named, left, true);
         }
         var at = stops ? left : callee;
-        return Quiet().Lying(at).Type is Ty.Record r && ScriptSymbol.Is(r) && scripts.TryGetValue(ScriptSymbol.NameOf(r), out var script) ? (script, at, stops) : null;
+        var quiet = Quiet();
+        return quiet.OfNobody(() => quiet.Lying(at)).Script.Type is Ty.Record r && ScriptSymbol.Is(r) && scripts.TryGetValue(ScriptSymbol.NameOf(r), out var script) ? (script, at, stops) : null;
     }
 
     void NotWritten(string name, Syntax at, Edit? instead = null) => Error("N011", at.Span, new($"Cannot assign to script `{name}`") {
@@ -601,6 +731,31 @@ public sealed partial class Checker {
     Expr NoValue(Syntax call, Syntax callee) => Bad("T022", call.Span, new($"`{callee.Text}(...)` starts or stops a script and gives no value") {
         Help = "Write it as a statement of its own, and ask `running` for the state of the script.",
     }, Stand(call.Span, "false"));
+
+    /// <summary>
+    /// Finds the script of a member that a name names, which can be gone: nobody has no script that runs. Returns it with the names to ask for first and whether
+    /// each lives.
+    /// </summary>
+    (Expr Script, List<(Statement Named, Expr Lives)> There) OfNobody(Func<Expr> find) {
+        var outer = nobody;
+        var there = nobody = [];
+        var script = find();
+        nobody = outer;
+        return (script, there);
+    }
+
+    /// <summary>Whether <c>running</c> or <c>left</c> is asked of a script in a member of a population, where no <c>else</c> says what follows if the member is gone.</summary>
+    bool AsksNobody(Syntax s, string name) => name is "running" or "left" && scripts.Count > 0 && where != Where.Shader && (failing is null || ahead is null)
+        && s.Nodes[0] is { Kind: SyntaxKind.Select } script && script.Token(TokenKind.Name) is { } called && scripts.ContainsKey(script.TextOf(called)) && script.Holds(SyntaxKind.Element);
+
+    Expr OfNobody(Syntax s, string name, Token member) {
+        var (script, there) = OfNobody(() => BindPlace(s.Nodes[0], null));
+        var value = Member(script, name, member.Span, s.Span);
+        for (var i = value.Type.IsUnknown ? -1 : there.Count - 1; i >= 0; i--) {
+            value = After(there[i].Named, value.Type == Ty.Bool ? new Logic(true, there[i].Lives, value) : new Choose(value.Type, there[i].Lives, value, Constant(value.Type, 0)) { Range = value.Range });
+        }
+        return value;
+    }
 
     /// <summary>The place of a script that is to be written, also in an element of the new state of a <c>migrate</c>.</summary>
     Expr Lying(Syntax at) {
@@ -633,17 +788,21 @@ public sealed partial class Checker {
         }
         var types = stops ? [] : script.Parameters.Select(p => p.Type).ToArray();
         var names = new Seq<string>(stops ? [] : script.Parameters.Select(p => p.Name));
-        if (!Counted(call, call.Nodes[0].Text, types.Length, types, names: names) || !ByName(call, call.Nodes[0].Text, names) || types.Any(t => !Keeps(t)) || Arguments(call, types) is not { } args) {
+        if (!Counted(call, call.Nodes[0].Text, types.Length, types, names: names) || !ByName(call, call.Nodes[0].Text, names) || types.Any(t => !Keeps(t)) || Arguments(call, types) is not { } args || !stops && !Satisfies(call, script.Name, script.Facts, args)) {
             return null;
         }
         current.Starts.Add((script.Name, call.Span));
         if (at.Kind == SyntaxKind.Name) {
             Noted(at.Span, "", script.Name, null, Uses.Calls);
         }
+        if (script == scripting && script.Comes && RootOf(at) is { Kind: SyntaxKind.Name } root && root.Text == script.Each) {
+            Itself(script.Name, call.Span, null);
+            return null;
+        }
         var start = script.Places.Values[1];
         var value = stops ? Rested(script) : new Build(script.Type!, new[] { Constant(Ty.U64, 0),
             start.Of is Ty.Record of ? new Filled(script.Places, start, new Build(of, args)) : Worded(script.Places, script.Places.Worded(start, [])) });
-        var to = Storing(call.Span, () => Lying(at));
+        var (to, there) = OfNobody(() => Storing(call.Span, () => Lying(at)));
         if (to is MemoryRead { Only: true }) {
             Error("N011", at.Span, new($"Cannot {(stops ? "stop" : "start")} `{script.Name}` through a read-only view") { Help = "Take the state as `&State`." }, Stand(call.Span, ""));
             return null;
@@ -651,9 +810,23 @@ public sealed partial class Checker {
         if (to is MemoryRead m) {
             flow.Wrote(SpotOf(m.At), script.Type);
             current.Effect |= Effect.Sim;
-            return new MemoryWrite(script.Type!, m.At, value);
+            // One that is started is due at once.
+            Statement[] starts = !stops && Into(m.At) is var (crowd, among, nth) && ToRows(among) is { } rows ? [new MemoryWrite(Ty.U64, RowAt(crowd, rows, nth), Constant(Ty.U64, 0))] : [];
+            if (there.Count == 0) return starts.Length == 0 ? new MemoryWrite(script.Type!, m.At, value) : new Branch(Constant(Ty.Bool, 1), starts.Prepend(new MemoryWrite(script.Type!, m.At, value)).ToArray(), Seq<Statement>.Empty);
+            // What it is given is worked out first, since that may remove the member.
+            var (first, given) = Keep(value);
+            Seq<Statement> then = starts.Prepend(new MemoryWrite(script.Type!, m.At, given)).ToArray();
+            for (var i = there.Count - 1; i >= 0; i--) then = new[] { there[i].Named, new Branch(there[i].Lives, then, Seq<Statement>.Empty) };
+            return new Branch(Constant(Ty.Bool, 1), then.Prepend(first).ToArray(), Seq<Statement>.Empty);
         }
         if (to is not Read { Place: var p }) {
+            return null;
+        }
+        if (p.Root.Kind != VariableKind.State && !p.Root.Mutable) {
+            Error("N011", at.Span, new($"Cannot {(stops ? "stop" : "start")} `{script.Name}` of `{p.Root.Name}`, which is a copy") {
+                Note = $"A script goes on where its `{script.Of}` lies in the state, and nothing writes this one back.",
+                Help = $"Take a reference with `&`, as in `for (id, one) in &flock` or `if let one = &flock[id]`, or name the place itself, as in `cars[i].{script.Name}{(stops ? ".stop()" : "(...)")}`.",
+            }, Stand(call.Span, ""));
             return null;
         }
         flow.Forget(p.Root);
@@ -689,16 +862,97 @@ public sealed partial class Checker {
             list.Skip(before).ToList().ForEach(x => x.Start = tick.Syntax.Span.Start);
             tick.Calls.Add((s.Step, Span.At(tick.Syntax.Span.Start)));
         }
+        foreach (var f in module.Fields.Where(f => f.Variable.Type is Ty.Population p && Waiting(p.Element))) {
+            list.Add(Settled((Ty.Population)f.Variable.Type, Past(new Read(Whole(self)), fields[f.Variable.Index])));
+            list[^1].Start = tick.Syntax.Span.Start;
+        }
 
-        // Goes on with the script that lies at an address, if it is due.
+        // Whether the script that lies at an address is due, and goes on with it if it is.
+        Expr Due(ScriptSymbol s, Expr at) => new Logic(true, new Comparison(Cmp.Le, new MemoryRead(Ty.U64, Past(at, Offset(s.Type!, 0))), Clock(s)),
+            new Comparison(Cmp.Ne, new MemoryRead(PlaceType, Past(at, Offset(s.Type!, 1))), Constant(PlaceType, 0)));
         Branch Going(ScriptSymbol s, Expr at, params Expr[] more) {
-            var due = new MemoryRead(Ty.U64, Past(at, Offset(s.Type!, 0)));
-            var tag = new MemoryRead(PlaceType, Past(at, Offset(s.Type!, 1)));
-            var runs = new Logic(true, new Comparison(Cmp.Le, due, Clock(s)), new Comparison(Cmp.Ne, tag, Constant(PlaceType, 0)));
-            return new(runs, new Statement[] { new Do(new Invoke(new Callee.Local(s.Step), new Expr[] { new Read(Whole(self)), new Read(Whole(env)) }.Concat(more).ToArray())) }, Seq<Statement>.Empty);
+            return new(Due(s, at), new Statement[] { new Do(new Invoke(new Callee.Local(s.Step), new Expr[] { new Read(Whole(self)), new Read(Whole(env)) }.Concat(more).ToArray())) }, Seq<Statement>.Empty);
+        }
+        // Goes on with the scripts of a population's members in the order of their places. Who is due is settled before the first of them goes on, a bit for each place, and
+        // `add` marks a place that it gives meanwhile. So no free place that a member takes says in which tick its script begins. One that is gone when its turn comes
+        // left nothing in its place that could run.
+        IEnumerable<Statement> Crowd(ScriptSymbol s, Ty.Population p, Expr from, Expr number) {
+            const int bits = 64;
+            Read Local(string called, Ty type, Range? of = null) => new(Whole(new Variable(called, type, VariableKind.Local, default))) { Range = of ?? Range.Of(type.Pir!) };
+            static Expr Op(Ty type, Arith op, Expr a, Expr b, Range of) => new Operate(type, op, Mode.Proved, a, b) { Range = of };
+            static MemoryRead Word(Expr at) => new(Ty.U64, at) { Viewed = true, Range = Range.Of(PType.Of(Kind.U64)) };
+            var (spots, u64) = (Spots(p.Element, s.Of!).ToList(), Range.Of(PType.Of(Kind.U64)));
+            var (at, zero, rows) = (new MemoryRead(p, from) { Viewed = true }, Constant(Ty.U64, 0), ToRows(p)!.Value);
+            var (turns, any, word, left, place) = (Local("turns", Ty.Ptr), Local("any", Ty.U64), Local("word", Ty.U32, new(0, p.Rows - 1)), Local("left", Ty.U64), Local("place", Ty.U32, new(0, p.Count - 1)));
+            var due = spots.Select(_ => Local("due", Ty.U64)).ToArray();
+            var inside = ((Ty.Ref)s.Step.Parameters[0].Type).Target is var r ? Offset(r, r.Find(s.Name)) : 0;
+            Expr Row(long start) => new Advance(Past(from, start), word, 8);
+            Expr Turn(int i) => new Advance(Past(turns, 8 * i), word, 8 * spots.Count);
+            Expr Bit() => Op(Ty.U64, Arith.Shl, Constant(Ty.U64, 1), new Cast(Ty.U64, ConvertOp.Convert, Op(Ty.U32, Arith.And, place, Constant(Ty.U32, bits - 1), new(0, bits - 1))) { Range = new(0, bits - 1) }, u64);
+            Expr Has(Expr of) => new Comparison(Cmp.Ne, Op(Ty.U64, Arith.And, of, Bit(), u64), zero);
+            Expr Spot(int i) => Past(MemberAt(at, p, place), spots[i]);
+            // Takes the lowest bit that is left, and says which place it is.
+            Statement[] Next() {
+                var bit = new Cast(Ty.U32, ConvertOp.Wrap, new Apply(Ty.U64, UnaryOp.Tzcnt, left) { Range = new(0, bits - 1) }) { Range = new(0, bits - 1) };
+                return [
+                    new Store(place.Place, Op(Ty.U32, Arith.Add, Op(Ty.U32, Arith.Mul, word, Constant(Ty.U32, bits), new(0, bits * (p.Rows - 1))), bit, new(0, (bits * p.Rows) - 1))),
+                    new Store(left.Place, Op(Ty.U64, Arith.And, left, new Operate(Ty.U64, Arith.Sub, Mode.Wrap, left, Constant(Ty.U64, 1)) { Range = u64 }, u64)),
+                ];
+            }
+            Repeat Bits(IEnumerable<Statement> turn) => new(new Comparison(Cmp.Ne, left, zero), bits + 1, Next().Concat(turn).ToArray());
+            yield return new Store(turns.Place, new Buffer(8 * p.Rows * spots.Count));
+            yield return new Store(any.Place, zero);
+            yield return new Count(word.Place.Root, Constant(Ty.U32, 0), Constant(Ty.U32, p.Rows), p.Rows, [
+                new Branch(new Comparison(Cmp.Ne, Word(Row(rows + (8L * p.Rows))), zero), new Statement[] { new MemoryWrite(Ty.U64, Row(rows + (8L * p.Rows)), zero) }, Seq<Statement>.Empty),
+                new Branch(new Comparison(Cmp.Le, Word(Row(rows)), Clock(s)), [
+                    .. due.Select(d => new Store(d.Place, zero)),
+                    new Store(left.Place, Word(Row(0))),
+                    Bits(due.Select((d, i) => new Branch(Due(s, Past(Spot(i), inside)), new Statement[] { new Store(d.Place, Op(Ty.U64, Arith.Or, d, Bit(), u64)) }, Seq<Statement>.Empty))),
+                    .. due.SelectMany((d, i) => new Statement[] { new MemoryWrite(Ty.U64, Turn(i), d), new Store(any.Place, Op(Ty.U64, Arith.Or, any, d, u64)) }),
+                ], Seq<Statement>.Empty),
+            ]);
+            var goes = spots.Select((_, i) => {
+                var nth = Op(Ty.U32, Arith.Add, Op(Ty.U32, Arith.Mul, place, Constant(Ty.U32, spots.Count), new(0, ((long)p.Count - 1) * spots.Count)), Constant(Ty.U32, i), new(0, ((long)p.Count * spots.Count) - 1));
+                Statement goes = Going(s, Past(Spot(i), inside), Spot(i), new Operate(Ty.U32, Arith.Add, Mode.Wrap, number, nth));
+                return spots.Count == 1 ? goes : new Branch(Has(Word(Turn(i))), new[] { goes }, Seq<Statement>.Empty);
+            }).ToArray();
+            yield return new Branch(new Comparison(Cmp.Ne, any, zero), new Statement[] {
+                new Count(word.Place.Root, Constant(Ty.U32, 0), Constant(Ty.U32, p.Rows), p.Rows, new Statement[] {
+                    new Store(left.Place, Enumerable.Range(1, spots.Count - 1).Aggregate((Expr)Word(Turn(0)), (all, i) => Op(Ty.U64, Arith.Or, all, Word(Turn(i)), u64))),
+                    Bits([new Branch(Has(Word(Row(rows + (8L * p.Rows)))), Seq<Statement>.Empty, goes)]),
+                }),
+            }, Seq<Statement>.Empty);
+        }
+        // Says anew for each row that has come when the first of its scripts goes on. A script that asks in every tick keeps its row, and nothing is written.
+        Count Settled(Ty.Population p, Expr from) {
+            const int bits = 64;
+            Read Local(string called, Ty type, Range? of = null) => new(Whole(new Variable(called, type, VariableKind.Local, default))) { Range = of ?? Range.Of(type.Pir!) };
+            var (word, left, place, first) = (Local("word", Ty.U32, new(0, p.Rows - 1)), Local("left", Ty.U64), Local("place", Ty.U32, new(0, p.Count - 1)), Local("first", Ty.U64));
+            var at = new MemoryRead(p, from) { Viewed = true };
+            var row = new Advance(Past(from, ToRows(p)!.Value), word, 8);
+            var bit = new Cast(Ty.U32, ConvertOp.Wrap, new Apply(Ty.U64, UnaryOp.Tzcnt, left) { Range = new(0, bits - 1) }) { Range = new(0, bits - 1) };
+            var look = new List<Statement> {
+                new Store(place.Place, new Operate(Ty.U32, Arith.Add, Mode.Proved, new Operate(Ty.U32, Arith.Mul, Mode.Proved, word, Constant(Ty.U32, bits)) { Range = new(0, bits * (p.Rows - 1)) }, bit) { Range = new(0, (bits * p.Rows) - 1) }),
+                new Store(left.Place, new Operate(Ty.U64, Arith.And, Mode.Proved, left, new Operate(Ty.U64, Arith.Sub, Mode.Wrap, left, Constant(Ty.U64, 1)) { Range = left.Range }) { Range = left.Range }),
+            };
+            foreach (var script in Scripted(p.Element)) {
+                var (due, tag) = Told(p, MemberAt(at, p, place), script);
+                look.Add(new Branch(new Comparison(Cmp.Ne, tag, Constant(PlaceType, 0)), new Statement[] { new Store(first.Place, new Operate(Ty.U64, Arith.Min, Mode.Proved, first, due) { Range = first.Range }) }, Seq<Statement>.Empty));
+            }
+            return new Count(word.Place.Root, Constant(Ty.U32, 0), Constant(Ty.U32, p.Rows), p.Rows, new Statement[] {
+                new Branch(new Comparison(Cmp.Le, new MemoryRead(Ty.U64, row) { Viewed = true }, new Read(Whole(tick.Clock!))), new Statement[] {
+                    new Store(first.Place, Constant(Ty.U64, ulong.MaxValue)),
+                    new Store(left.Place, new MemoryRead(Ty.U64, new Advance(from, word, 8)) { Viewed = true, Range = left.Range }),
+                    new Repeat(new Comparison(Cmp.Ne, left, Constant(Ty.U64, 0)), bits + 1, look.ToArray()),
+                    new Branch(new Comparison(Cmp.Ne, first, new MemoryRead(Ty.U64, row) { Viewed = true }), new Statement[] { new MemoryWrite(Ty.U64, row, first) }, Seq<Statement>.Empty),
+                }, Seq<Statement>.Empty),
+            });
         }
         // Visits each struct that has the script, in the order in which they lie in the state, with its number among them.
         IEnumerable<Statement> Each(ScriptSymbol s, Ty type, Expr at, Expr number) {
+            if (type is Ty.Population crowd) {
+                return Crowd(s, crowd, at, number);
+            }
             if (type is Ty.Record r && r.Name == s.Of && r.Home == "") {
                 return [Going(s, Past(at, Offset(r, r.Find(s.Name))), at, number)];
             }
@@ -765,8 +1019,18 @@ public sealed partial class Checker {
     static BigInteger Counted(Ty type, string of) => type switch {
         Ty.Record r => r.Name == of && r.Home == "" ? 1 : r.Members.Aggregate(BigInteger.Zero, (n, m) => n + Counted(m.Type, of)),
         Ty.Array a => a.Count * Counted(a.Element, of),
+        Ty.Population p => p.Count * Counted(p.Element, of),
         _ => 0,
     };
+    /// <summary>Where in a value without arrays each struct of the given name lies.</summary>
+    static IEnumerable<int> Spots(Ty type, string of) => type is not Ty.Record r ? [] : r.Name == of && r.Home == "" ? [0] : r.Members.SelectMany((m, i) => Lies(m.Type, of) ? Spots(m.Type, of).Select(at => Offset(r, i) + at) : []);
+    /// <summary>
+    /// Takes the mark of a run from a member that is added. It can be a copy of the one whose script runs just now, and take its place: then that run would
+    /// take the new member for its own.
+    /// </summary>
+    static IEnumerable<Statement> Unmarked(Ty type, Expr at) => type is not Ty.Record r || !Waiting(r) ? []
+        : ScriptSymbol.Is(r) ? [new Branch(new Comparison(Cmp.Eq, new MemoryRead(Ty.U64, at) { Viewed = true }, Constant(Ty.U64, ScriptSymbol.Runs)), new Statement[] { new MemoryWrite(Ty.U64, at, Constant(Ty.U64, 0)) }, Seq<Statement>.Empty)]
+        : r.Members.SelectMany((m, i) => Unmarked(m.Type, Waiting(m.Type) ? Past(at, Offset(r, i)) : at));
 
     /// <summary>The name of a script that a value holds and that this module does not run, since a struct's scripts go on in the state of its own module.</summary>
     static string? Foreign(Ty type) => type switch {
@@ -779,12 +1043,12 @@ public sealed partial class Checker {
     };
     /// <summary>Whether a value holds a script, whose deadline is a tick of this world.</summary>
     static bool Waiting(Ty type) => ScriptSymbol.Is(type) || type switch {
-        Ty.Record r => r.Members.Any(m => Waiting(m.Type)), Ty.Array a => Waiting(a.Element), Ty.Maybe m => Waiting(m.Of), Ty.Enum e => e.Values.Any(v => v.Of is not null && Waiting(v.Of)), _ => false,
+        Ty.Record r => r.Members.Any(m => Waiting(m.Type)), Ty.Array a => Waiting(a.Element), Ty.Population p => Waiting(p.Element), Ty.Maybe m => Waiting(m.Of), Ty.Enum e => e.Values.Any(v => v.Of is not null && Waiting(v.Of)), _ => false,
     };
 
     /// <summary>Declares the function of a script that each struct has, and looks where in the state those structs lie.</summary>
     void Shared(ScriptSymbol script, string of) {
-        var p = script.Syntax.Child(SyntaxKind.Parameters)!.Value.Nodes[0];
+        var p = script.Syntax.Child(SyntaxKind.Parameters)!.Value.Nodes[script.Skips - 1];
         var type = Reference(p.Nodes[^1]);
         if (type is not Ty.Ref { Target: { Home: "" } target } || !module.Declarations.TryGetValue(of, out var declared0) || target.Find(script.Name) < 0) {
             if (!type.IsUnknown) {
@@ -797,41 +1061,65 @@ public sealed partial class Checker {
         }
         foreach (var f in module.Fields.Where(f => Lies(f.Variable.Type, of))) {
             // A struct held as a value lies in registers while the tick runs, and one in an enum can go while its script runs.
+            if (f.Variable.Type is Ty.Population { Element: var held } && Rowed(held)) {
+                Error("T026", f.Type, new($"`{of}` has script `{script.Name}`, and lies in an array within a member of `{f.Variable.Name}`") {
+                    Note = "A script goes on in a member itself, and in no array that the member holds yet.",
+                    Help = $"Hold each `{of}` as a member of its own name, or in a population beside this one.",
+                }, Stand(f.Type, $"[{of}; 1]"));
+                return;
+            }
             if (!f.Variable.Type.InPlace || Hidden(f.Variable.Type)) {
                 Error("T026", f.Type, new($"`{of}` has script `{script.Name}` and must lie in an array") {
-                    Note = f.Variable.Type is Ty.Population ? "Members of a population cannot have scripts yet." : f.Variable.Type.InPlace ? "In an enum or an optional value it could go while its script runs." : "A script goes on in the place where its struct lies.",
+                    Note = f.Variable.Type.InPlace ? "In an enum or an optional value it could go while its script runs." : "A script goes on in the place where its struct lies.",
                     Help = f.Variable.Type.InPlace ? "Hold the structs themselves, and say in a member which of them are there." : $"Declare `{f.Variable.Name}: [{of}; 1]`.",
                 }, Stand(f.Type, $"[{of}; 1]"));
                 return;
             }
         }
+        var homes = module.Fields.Where(f => Lies(f.Variable.Type, of)).ToList();
+        script.Crowds.AddRange(homes.Where(f => f.Variable.Type is Ty.Population));
+        script.Comes = homes.Count > 0 && homes.Count == script.Crowds.Count;
+        if (script.Id is { } id && Type(id.Nodes[^1]) is { IsUnknown: false } named && !(homes is [{ Variable.Type: Ty.Population only }] && only.Name == named && only.Element == target)) {
+            Error("T026", id.Span, new(named is Ty.Record { Names: var (field, _) } ? $"Script `{script.Name}` takes the name of a member of `{field}`, and each `{of}` that has it must be one" : $"Script `{script.Name}` cannot begin with a `{named}`, which no start gives it") {
+                Note = $"What stands before `{script.Each}: &{of}` is the name of that member, as in `for (id, one) in &flock`.",
+                Help = $"Leave it out, or hold each `{of}` in that population alone.",
+            }, Stand(new Span(id.Span.Start, p.Span.Start), ""));
+            return;
+        }
         script.Many = (long)BigInteger.Min(long.MaxValue, module.Fields.Aggregate(BigInteger.Zero, (n, f) => n + Counted(f.Variable.Type, of)));
         if (script.Many == 0) {
-            Error("T026", p.Nodes[^1].Span, new($"No array of the state holds a `{of}`, so script `{script.Name}` never runs") { Help = $"Declare a state field such as `all: [{of}; 4]`." }, Stand(p.Span, ""));
+            Error("T026", p.Nodes[^1].Span, new($"No array or population of the state holds a `{of}`, so script `{script.Name}` never runs") { Help = $"Declare a state field such as `all: [{of}; 4]`." }, Stand(p.Span, ""));
             return;
         }
         script.Step = new FunctionSymbol(script.Name, script.Syntax) { Effect = Effect.Sim, Script = script };
-        script.Step.Parameters.Add(new Variable(script.Each!, type, VariableKind.Parameter, p.Token(TokenKind.Name)!.Value.Span, 0));
+        // Where a member can be removed while its script runs, the source names a reference that ends then (`Whose`).
+        script.Step.Parameters.Add(new Variable(script.Crowds.Count == 0 ? script.Each! : script.Each + FunctionSymbol.Made, type, VariableKind.Parameter, p.Token(TokenKind.Name)!.Value.Span, 0));
         script.Step.Parameters.Add(new Variable(Nth, Ty.U32, VariableKind.Parameter, default, 1));
         module.Functions.Add(script.Step);
 
-        bool Hidden(Ty t) => t switch { Ty.Array a => Hidden(a.Element), Ty.Record r => r.Members.Any(m => Hidden(m.Type)), Ty.Enum or Ty.Population => Lies(t, of), _ => false };
+        bool Hidden(Ty t) => t switch { Ty.Array a => Hidden(a.Element), Ty.Population p => Hidden(p.Element), Ty.Record r => r.Members.Any(m => Hidden(m.Type)), Ty.Enum => Lies(t, of), _ => false };
+        bool Rowed(Ty t) => t is Ty.Array a ? Lies(a.Element, of) : t is Ty.Record r && r.Members.Any(m => Rowed(m.Type));
     }
     /// <summary>The parameter that tells a script of a struct which of them it runs for. No source can name it.</summary>
     const string Nth = "number" + FunctionSymbol.Made;
 
-    /// <summary>Refuses a script that starts or stops itself, also through functions: its next <c>wait</c> would write over that.</summary>
+    void Itself(string script, Span at, string? through) => Error("E016", at, new($"Script `{script}` starts or stops itself{(through is { } name ? $" through {FunctionSymbol.Said(name)}" : "")}") {
+        Note = "Its next `wait` would write another place over that.",
+        Help = "Write `return` to end it, or a `while` to begin again.",
+    }, Stand(at, ""));
+
+    /// <summary>
+    /// Refuses a script that starts or stops itself, also through functions: its next <c>wait</c> would write over that. A script of a population's members can
+    /// start it on another one. If that is itself after all, the mark of the run is gone, and so its next <c>wait</c> writes nothing.
+    /// </summary>
     void Selves() {
-        foreach (var s in scripts.Values.Where(s => s.Step is not null)) {
+        foreach (var s in scripts.Values.Where(s => s.Step is not null && !s.Comes)) {
             var seen = new HashSet<FunctionSymbol> { s.Step };
             bool Reaches(FunctionSymbol f) => seen.Add(f) && (f.Starts.Any(x => x.Script == s.Name) || f.Calls.Any(c => Reaches(c.Callee)));
             var at = s.Step.Starts.Where(x => x.Script == s.Name).Select(x => (x.At, Through: (string?)null))
                 .Concat(s.Step.Calls.Where(c => Reaches(c.Callee)).Select(c => (At: c.Span, Through: (string?)c.Callee.Name))).ToList();
             if (at.Count > 0) {
-                Error("E016", at[0].At, new($"Script `{s.Name}` starts or stops itself{(at[0].Through is { } name ? $" through {FunctionSymbol.Said(name)}" : "")}") {
-                    Note = "Its next `wait` would write another place over that.",
-                    Help = "Write `return` to end it, or a `while` to begin again.",
-                }, Stand(at[0].At, ""));
+                Itself(s.Name, at[0].At, at[0].Through);
             }
         }
     }

@@ -249,6 +249,7 @@ public static partial class LocalPlayer {
                 var offsets = Measure.Struct(s, LayoutRule.State).Offsets;
                 for (var i = 0; i < s.Fields.Count; i++) {
                     var field = s.Fields[i];
+                    if (field.Key == Scripts.Rows) continue;  // Follows from the scripts, which are printed.
                     Print($"{name}.{field.Name}", field.Type, bytes[offsets[i]..]);
                 }
                 break;

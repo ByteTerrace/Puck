@@ -48,7 +48,7 @@ public sealed class Versions {
     /// <summary>Returns an empty function in the place of <paramref name="f"/>, for one that has no machine code of its own but a place among the exports.</summary>
     public static Function Hollow(Function f) => f with {
         ParamBindings = Seq<Binding?>.Empty, Results = Seq<PType>.Empty, ResultBindings = Seq<Binding?>.Empty, Effect = Effect.Present,
-        Body = new Region(Seq<Value>.Empty, new Instr[] { new Return(Seq<Value>.Empty) }), Takes = [],
+        Body = new Region(Seq<Value>.Empty, new Instr[] { new Return(Seq<Value>.Empty) }), Takes = [], Holds = [], Behind = [],
     };
 
     /// <summary>Whether <paramref name="f"/> calls or hands on what the function around it is given.</summary>
@@ -90,7 +90,7 @@ public sealed class Versions {
             Name = name, ParamBindings = f.Stage != Stage.None ? f.ParamBindings : new Binding?[parameters.Length], Results = results, ResultBindings = f.Stage != Stage.None ? f.ResultBindings : new Binding?[results.Count],
             Effect = Effects(f.Effect, given), Body = new Region(parameters, body), Takes = [],
             // What lies behind each pointer goes with its parameter; nothing says so of an added one.
-            Holds = f.Holds.Count == 0 ? f.Holds : parameters.Select(p => f.Params.ToList().IndexOf(p) is >= 0 and var i && i < f.Holds.Count ? f.Holds[i] : 0).ToArray(),
+            Holds = f.Holds.Count == 0 ? f.Holds : parameters.Select(p => f.Params.ToList().IndexOf(p) is >= 0 and var i && i < f.Holds.Count ? f.Holds[i] : default).ToArray(),
         };
         // A caller that supplies behaviour but takes none is rewritten under its own name.
         if (given == Given.Nothing) origin?.Invoke(result, f, []);
