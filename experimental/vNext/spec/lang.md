@@ -336,8 +336,8 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
   every value of it: proved where one is made and at each write to a member
   that they name, known wherever such a member is read (`R021`). The start
   values have to satisfy them. To change two members, write the struct whole:
-  `s = Span(low = a, high = b)`. Such a struct cannot stand in `state` or an
-  `input` yet.
+  `s = Span(low = a, high = b)`. Such a struct cannot stand in `state`, an
+  `input` or a script's parameter yet, nor be kept over a `wait` (`A013`).
 - Facts belong to the signature: other modules see them. A function that is
   called from outside, by a question or by foreign code, cannot have them.
 - `where T in ...` limits a type and comes first, in a `where` of its own.
