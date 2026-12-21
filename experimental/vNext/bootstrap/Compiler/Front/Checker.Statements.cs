@@ -702,7 +702,7 @@ public sealed partial class Checker {
             if (standing.Name != "_") {
                 Introduce(standing);
                 mine.Add(standing);
-                stands[standing] = stood;
+                stands[standing] = Worked(stood);
             }
             return null;
         }
