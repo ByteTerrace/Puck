@@ -325,6 +325,19 @@ public static class GpuPrograms {
             67 => "%whole = floor i128, %fx\n  %q = wrap u64, %whole",
             _ => $"%q = {op}.sat %x, %y",
         };
+        var distances = number % 128 == 96 ? """
+            %ax = convert i128, %sx
+            %ay = convert i128, %sy
+            %dot = mul %ax, %ay
+            %square = mul %ax, %ax
+            %distance = wrap u128, %square
+            %along = convert float32, %dot
+            %apart = convert float32, %distance
+            %coord = convert float32, %ax
+            %offset = convert float32, %ay
+            %light = vec float32x4, %along, %apart, %coord, %offset
+            return %out, %signed, %light
+            """ : "return %out, %signed, %d";
         return $$"""
             fn @p{{number}}({{Parameters}}) -> {{Results}} effect gpu {
               %s = const u64 32
@@ -366,7 +379,7 @@ public static class GpuPrograms {
               %w1 = wrap i32, %wh
               %out = vec u32x4, %p0, %p1, %q0, %q1
               %signed = vec i32x4, %r0, %r1, %w0, %w1
-              return %out, %signed, %d
+              {{distances}}
             }
 
             """;
