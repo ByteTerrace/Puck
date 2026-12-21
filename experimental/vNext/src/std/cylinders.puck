@@ -8,9 +8,9 @@ import Boxes
 const reach = 16384
 const most = 1073741824  // reach in raw steps, 2^30
 
-// The lane `a r / sqrt(a^2 + b^2)`, rounded once: one axis of the point `(a, b)` carried onto the circle
-// of radius `r`. In raw steps, for `(a, b)` not both zero.
-fn onto(a: i64 in -most..=most, b: i64 in -most..=most, r: i64 in 0..=most) -> i64 in -most..=most {
+/// Returns `a r / sqrt(a^2 + b^2)` in raw steps, rounded once: one lane of the point `(a, b)` carried onto the circle
+/// of radius `r`, and 0 for `(0, 0)`. No half step can arise.
+export fn onto(a: i64 in -most..=most, b: i64 in -most..=most, r: i64 in 0..=most) -> i64 in -most..=most {
   let wa = u128(abs(a))
   let wb = u128(abs(b))
   let wr = u128(r)

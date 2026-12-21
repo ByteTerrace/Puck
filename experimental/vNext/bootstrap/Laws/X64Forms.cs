@@ -65,6 +65,10 @@ public static unsafe class X64Forms {
         }
         yield return new("clmul u64", "clmul %x, %y", PType.Of(Kind.U128), [PType.Of(Kind.U64), PType.Of(Kind.U64)], Fit.Any);
         yield return new("crc32", "crc32 %x, %y", PType.Of(Kind.U32), [PType.Of(Kind.U32), PType.Of(Kind.U64)], Fit.Any);
+        foreach (var word in new[] { PType.U32, PType.Of(Kind.U64) }) {
+            yield return new($"bits.deposit {word}", "bits.deposit %x, %y", word, [word, word], Fit.Any);
+            yield return new($"bits.extract {word}", "bits.extract %x, %y", word, [word, word], Fit.Any);
+        }
     }
 
     // A function of one form: the proofs its operands need, then the form.

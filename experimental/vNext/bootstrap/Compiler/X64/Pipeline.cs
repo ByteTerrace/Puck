@@ -8,6 +8,8 @@ public sealed class Pipeline {
     public const int Units = 24;
     const int Carry = 32, Flags = 33, Window = 512;
 
+    /// <summary>The slot of the first dispatch group that the code began at; a copy keeps it.</summary>
+    public int Slot { get; }
     /// <summary>The core this pipeline runs.</summary>
     public Core Core { get; }
     /// <summary>The core's ALUs, the lowest bits of a row's units.</summary>
@@ -24,17 +26,24 @@ public sealed class Pipeline {
     readonly record struct Place((long Of, long Index, long At) Where, int Size, (long Base, long Index) By, long Disp);
     readonly (Place Place, long Ready)[] kept;
 
-    public Pipeline(Core core) {
+    /// <param name="slot">
+    /// The dispatch slots of the first cycle already taken: where in a group the code begins, which the code before it decides.
+    /// </param>
+    public Pipeline(Core core, int slot) {
+        if (slot < 0 || slot >= core.Dispatch) {
+            throw new ArgumentOutOfRangeException(nameof(slot), $"{core.Name} dispatches {core.Dispatch} a cycle, so a code begins at slot 0 to {core.Dispatch - 1}");
+        }
         if ((uint)(core.Loads | core.Stores | core.Jumps | (1 << core.Queues) - 1) >= 1u << Units) {
             throw new ArgumentException($"{core.Name} has more units than the {Units} a pipeline keeps", nameof(core));
         }
         (Core, alu) = (core, (1 << core.Queues) - 1);
         (ended, wrote, queue, kept) = (new long[core.Reorder], new long[core.Renames], new long[core.Queues * core.Depth], new (Place, long)[core.Kept]);
         Array.Fill(queue, -1);
+        (started, Slot) = (slot, slot);
     }
 
     Pipeline(Pipeline o) {
-        (Core, alu, Known, Fooled, taken, judged, Past, now, retired, started, order, writes, stores, owed) = (o.Core, o.alu, o.Known.Copy(), o.Fooled, o.taken, o.judged, o.Past, o.now, o.retired, o.started, o.order, o.writes, o.stores, o.owed);
+        (Core, Slot, alu, Known, Fooled, taken, judged, Past, now, retired, started, order, writes, stores, owed) = (o.Core, o.Slot, o.alu, o.Known.Copy(), o.Fooled, o.taken, o.judged, o.Past, o.now, o.retired, o.started, o.order, o.writes, o.stores, o.owed);
         (ready, ended, wrote, queue, busy, wroteTo, kept) = ([.. o.ready], [.. o.ended], [.. o.wrote], [.. o.queue], [.. o.busy], [.. o.wroteTo], [.. o.kept]);
     }
 
@@ -180,7 +189,7 @@ public sealed class Pipeline {
             }
             done = at + f.Latency;
             if (uses.HasFlag(Uses.Later)) {
-                Free(alu, done, 1);
+                Free(Core.High.Places, done, Core.High.Holds);
             }
         }
         var whole = done + (uses.HasFlag(Uses.Later) ? 1 : 0);

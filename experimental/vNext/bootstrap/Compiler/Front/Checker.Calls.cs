@@ -32,7 +32,7 @@ public sealed partial class Checker {
         ["shown"] = 1, ["shown_now"] = 1, ["shown_before"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["shade_sin"] = 1, ["shade_cos"] = 1, ["shade_angle"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
-        ["next"] = 1, ["rotl"] = 2, ["rotr"] = 2, ["bits"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
+        ["next"] = 1, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
         ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["claim"] = 3,
     };
 
@@ -903,7 +903,7 @@ public sealed partial class Checker {
                 }
                 if (a.Exact is { } f) {
                     BigInteger scale = Formats.Fixed.Scale(a.Type.Pir!.Kind);
-                    if (f.EndBits(f.To(scale * scale)) > 192) return NamePart(first.Span, a.Type, "this root needs more than 192 bits");
+                    if (f.EndBits(f.To(scale * scale)) > Formula.MostBits) return NamePart(first.Span, a.Type, "this root");
                     var result = f.Rounded(scale, root: true).Saturate(Range.Of(a.Type.Pir.Element));
                     return a is Literal && !a.Type.Pir.IsVector ? Constant(a.Type, result.Low)
                         : new Apply(a.Type, UnaryOp.Sqrt, a) { Range = result };
@@ -972,6 +972,29 @@ public sealed partial class Checker {
                 n = Coerce(n, a.Type, count.Span);  // Match the rotation count to the value's type.
                 return n.Type.IsUnknown ? n
                     : a is Literal && n is Literal ? Constant(a.Type, Int.Rotate(Range.IntOf(a.Type.Scalar!), a.Range.Low, n.Range.Low, op == Arith.Rotr)) : new Operate(a.Type, op, Mode.Proved, a, n);
+            }
+            case "deposit" or "extract": {
+                var mask = args[1].Value;
+                var (a, m) = Unwrapped(() => Pair(first, mask, Word(want, Flexible(first) && Flexible(mask))));
+                if (a.Type.IsUnknown || m.Type.IsUnknown) {
+                    return UnknownValue;
+                }
+                if (a.Type != Ty.U32 && a.Type != Ty.U64) {
+                    return NoWord(s, name, a, first);
+                }
+                m = Coerce(m, a.Type, mask.Span);  // The mask takes the bits' type.
+                if (m.Type.IsUnknown) {
+                    return m;
+                }
+                var extracts = name == "extract";
+                var kind = Range.IntOf(a.Type.Scalar!);
+                if (a is Literal && m is Literal) {
+                    return Constant(a.Type, extracts ? Int.Extract(kind, a.Range.Low, m.Range.Low) : Int.Deposit(kind, a.Range.Low, m.Range.Low));
+                }
+                // A deposit sets only bits of the mask, so it is at most the mask. An extract moves each bit it keeps no higher, so it is at most the
+                // bits, and it keeps no more bits than the mask can have set.
+                var high = extracts ? BigInteger.Min(a.Range.High, (BigInteger.One << (int)m.Range.High.GetBitLength()) - 1) : m.Range.High;
+                return new DepositStep(a.Type, a, m, extracts) { Range = new(0, high) };
             }
             case "sha256_rnds2" or "sha256_msg1" or "sha256_msg2": {
                 var words = args.Select(w => Unwrapped(() => Coerce(Bind(w.Value, Ty.Words), Ty.Words, w.Value.Span))).ToArray();
@@ -1396,7 +1419,7 @@ public sealed partial class Checker {
         var ft = t.Kind;
         BigInteger To(BigInteger raw) => name == "round" ? Formats.Fixed.RoundToInt(ft, (long)raw) : Formats.Fixed.FloorToInt(ft, (long)raw);
         if (LongNumber(a) is { } error) return error;
-        if (a.Exact is { } plan && plan.EndBits(plan.To(1)) > 192) return NamePart(inner.Span, a.Type, $"this {name} needs more than 192 bits");
+        if (a.Exact is { } plan && plan.EndBits(plan.To(1)) > Formula.MostBits) return NamePart(inner.Span, a.Type, $"this {name}");
         var range = a.Exact?.Rounded(1, floor: name == "floor") ?? a.Range.Through(To);
         var wide = new Ty.Plain(t with { Kind = Kind.I64 });
         var target = want?.Pir is { IsInt: true } w ? w.Element : wide.Type.Element;
@@ -1524,7 +1547,7 @@ public sealed partial class Checker {
             if (LongNumber(a) is { } error) return error;
             if (t.IsFixed && a.Exact is { } plan && from.Kind != Kind.Fixed32 && !(from.Kind == Kind.Unit64 && t.Kind == Kind.Fixed32)) {
                 var scale = Formats.Fixed.Scale(t.Kind);
-                if (plan.EndBits(plan.To(scale)) > 192) return NamePart(inner.Span, a.Type, "this conversion needs more than 192 bits");
+                if (plan.EndBits(plan.To(scale)) > Formula.MostBits) return NamePart(inner.Span, a.Type, "this conversion");
                 var range = plan.Rounded(scale);
                 if (t.Kind == Kind.Unit64 && !range.Within(Range.Of(t.Element)))
                     return Bad("R001", inner.Span, Untied(inner.Span, new(range.Low > Range.Of(t.Element).High || range.High < Range.Of(t.Element).Low ? "Rounded value is outside `unit64` range" : $"Cannot prove that {Quoted(inner.Text, "this value")} fits `unit64`") {

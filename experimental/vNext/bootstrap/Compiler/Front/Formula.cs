@@ -40,7 +40,16 @@ internal enum Form { Number, Read, Add, Sub, Product, Neg, Abs, Min, Max, If, Ve
 
 // Bounds count unrounded integer steps before rounding or clamping.
 internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = null, params Formula[] Parts) {
+    /// <summary>The most bits an exact formula's intermediates may take (spec/arithmetic.md, "Fixed formulas").</summary>
+    public const int MostBits = 256;
     public bool Constant => Op == Form.Number || Op == Form.Vector && Parts.All(p => p.Constant);
+
+    /// <summary>
+    /// The <c>min</c> or <c>max</c> this formula stands for where the ranges prove that it never crosses the limit, or null. Lowering takes this
+    /// formula; the polynomial rule also bounds the min or max as it was written, so that knowing a name better never changes how a bound is
+    /// reckoned in a way that widens it.
+    /// </summary>
+    public Formula? Folded { get; init; }
 
     public static Formula Number(BigInteger n, BigInteger d) =>
         new(Form.Number, n.IsZero ? new(1, 1) : Step.Of(BigInteger.Abs(n), d), Range.Exactly(n.Sign));
@@ -237,12 +246,6 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
             return new Formula(Form.Product, a.Unit.Times(b.Unit), product, null, a, b).Tight();
         }
         var step = a.With(b);
-        if (op is Arith.Min or Arith.Max) {
-            // Drop a min/max limit that the other operand is proved never to cross.
-            if (Idle(a, b)) return a;
-            if (Idle(b, a)) return b;
-            bool Idle(Formula x, Formula limit) => limit.Constant && x.Lanes >= limit.Lanes && (op == Arith.Min ? x.AtMost(limit) : limit.AtMost(x));
-        }
         var kind = op switch {
             Arith.Add => Form.Add, Arith.Sub => Form.Sub, Arith.Min => Form.Min, Arith.Max => Form.Max,
             Arith.Mul => throw new UnreachableException("a product is formed above"),
@@ -253,7 +256,14 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
         var bounds = a.Lanes > 1 && b.Lanes > 1
             ? Across(a.Lanes, i => Range.Arith(op, Times(a.Lane(i), a.Count(step)), Times(b.Lane(i), b.Count(step))))
             : Range.Arith(op, a.At(step), b.At(step));
-        return new Formula(kind, step, bounds, null, a, b).Tight();
+        var made = new Formula(kind, step, bounds, null, a, b).Tight();
+        if (op is Arith.Min or Arith.Max) {
+            // Drop a min/max limit that the other operand is proved never to cross, and keep the min/max for bounds.
+            if (Idle(a, b)) return a with { Folded = made };
+            if (Idle(b, a)) return b with { Folded = made };
+            bool Idle(Formula x, Formula limit) => limit.Constant && x.Lanes >= limit.Lanes && (op == Arith.Min ? x.AtMost(limit) : limit.AtMost(x));
+        }
+        return made;
     }
 
     /// <summary>Returns this formula with every variable read widened to its full type domain.</summary>
@@ -300,16 +310,16 @@ public sealed partial class Checker {
         var text = Text(part);
         var hint = code == "R017" ? $"Cannot prove that the formula is an exact `{type}` value"
             : why == "a decimal in a formula has at most nine places" ? "Decimal in an exact formula exceeds 9 fractional digits"
-            : "Cannot fit the inferred bounds of this calculation in 192 bits";
+            : $"Cannot fit the inferred bounds of this calculation in {Formula.MostBits} bits";
         if (statementStart is { } at && at <= part.Start && where != Where.Constant) {
             return Bad(code, part, new(code == "R017" ? $"Cannot prove that the formula is an exact `{type}` value"
                 : why == "a decimal in a formula has at most nine places" ? $"{(char.IsAsciiLetter(text[0]) ? "Constant" : "Decimal literal")} {Quoted(text, "here")} has more than 9 fractional digits"
-                : why == "this formula needs more than 192 bits" ? "Cannot fit the inferred bounds of this formula in 192 bits"
-                : why == "this quotient needs more than 192 bits" ? "Cannot fit the inferred bounds of this quotient in 192 bits"
-                : why == "this comparison needs more than 192 bits" ? "Cannot fit the operands of this exact comparison in 192 bits"
-                : why == "this root needs more than 192 bits" ? "Cannot fit the inferred bounds for `sqrt` in 192 bits"
-                : why == "this conversion needs more than 192 bits" ? "Cannot fit the inferred bounds of this conversion in 192 bits"
-                : why.StartsWith("this ", StringComparison.Ordinal) ? $"Cannot fit the inferred bounds for `{why.Split(' ')[1]}` in 192 bits"
+                : why == "this formula" ? $"Cannot fit the inferred bounds of this formula in {Formula.MostBits} bits"
+                : why == "this quotient" ? $"Cannot fit the inferred bounds of this quotient in {Formula.MostBits} bits"
+                : why == "this comparison" ? $"Cannot fit the operands of this exact comparison in {Formula.MostBits} bits"
+                : why == "this root" ? $"Cannot fit the inferred bounds for `sqrt` in {Formula.MostBits} bits"
+                : why == "this conversion" ? $"Cannot fit the inferred bounds of this conversion in {Formula.MostBits} bits"
+                : why.StartsWith("this ", StringComparison.Ordinal) ? $"Cannot fit the inferred bounds for `{why.Split(' ')[1]}` in {Formula.MostBits} bits"
                 : hint) {
                 Note = code == "R017" ? $"The other operand is a stored `{type}` value." : why == "a decimal in a formula has at most nine places" ? "Exact formulas allow at most 9 fractional digits." : null,
                 Help = code == "R017" || why == "a decimal in a formula has at most nine places"
@@ -335,7 +345,7 @@ public sealed partial class Checker {
     Expr Exact(Expr expression, Formula plan, Span part, Ty type) {
         var t = expression.Type.Pir!;
         var scale = Fixed.Scale(t.Kind);
-        if (plan.EndBits(plan.To(scale)) > 192) return NamePart(part, type, "this formula needs more than 192 bits");
+        if (plan.EndBits(plan.To(scale)) > Formula.MostBits) return NamePart(part, type, "this formula");
         if (plan.Constant) {
             var values = plan.Numbers.Select(p => (long)p.Rounded(scale).Saturate(Range.Of(t.Element)).Low);
             return Fixeds(expression.Type, values) with { Exact = plan };
@@ -353,8 +363,8 @@ public sealed partial class Checker {
                 BigInteger scale = Fixed.Scale(type.Type.Kind);
                 var (under, whole) = y.WholeLeaf is { } count ? (count.Range, true) : (b.Range, false);
                 var step = x.To(whole ? scale : scale * scale);
-                if (x.EndBits(step) > 192 || Formula.Width(Formula.Times(under, step.D)) > 192)
-                    return NamePart(left, a.Type, "this quotient needs more than 192 bits");
+                if (x.EndBits(step) > Formula.MostBits || Formula.Width(Formula.Times(under, step.D)) > Formula.MostBits)
+                    return NamePart(left, a.Type, "this quotient");
                 if (x.Bounds.IsEmpty || under.IsEmpty) return value with { Range = Range.Nothing };
                 var full = Range.Of(type.Type.Element);
                 if (under.Low <= 0 && under.High >= 0) return value with { Range = full };

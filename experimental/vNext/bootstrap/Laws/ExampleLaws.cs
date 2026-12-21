@@ -87,6 +87,7 @@ public static class ExampleLaws {
         fn magnitude(a: i32, s: i32) -> i32 { let t: i32 = abs(s) - a else { return 0 } return t }
         fn larger(a: i32x2, b: i32x2) -> bool { return all(max(a + b, b) <= b) }
         fn never(a: i64 in 0..=1125899906842624, b: i64, c: i64 in -34359738368..=34359738368) -> i64 { let t: i64 = abs(max(c, a) + max(a, b)) else { return 77 } return t }
+        fn moved(x: u64) -> bool { let y = (x & 255) + 1 return (y << 62) < 4 }
         example {
           whole_less(a = 1, s = -2147483648) == 2147483647
           whole(a = 0, s = -2147483648) == -2147483648
@@ -105,6 +106,7 @@ public static class ExampleLaws {
           larger(a = (-1, -1), b = (2, 2)) and not larger(a = (1, 1), b = (2, 2))
           never(a = 0, b = 9223372036854775807, c = 1) == 77
           never(a = 2, b = -5, c = 1) == 4
+          moved(x = 3) and not moved(x = 0)
         }
         """;
 

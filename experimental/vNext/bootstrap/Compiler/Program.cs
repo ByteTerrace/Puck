@@ -15,14 +15,17 @@ public static class Program {
         puckc check <path>... [--fix] [--json]    Check sources and run examples and `every` tests. --fix applies
                                                   edits marked as fixes in place, even if errors remain.
                                                   --json prints diagnostics as JSON Lines and omits file update notices.
+        puckc explain [<code>]                    Explain a diagnostic such as R001: a refused program, what puckc says of it
+                                                  and its accepted twin. Without a code, list every code in a line.
         puckc convert <path>...                   Rewrite recognized old syntax in place and report remaining errors.
         puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting
                                                   and exits with 1 if any need changes. It writes nothing.
         puckc ask <name> [<path>... [--and <path>...]...]
                                                   Look up a name such as Bytes.copy or copy, its docs, calls and uses.
-        puckc ask <Module.function> --code        Print a standard function's machine code as the price board compiles it, each instruction
+        puckc ask <Module.function> --code [--upper]
+                                                  Print a standard function's machine code as the price board compiles it, each instruction
                                                   with its Steam Deck latency and uops under its source line, and how often the worlds'
-                                                  records say it runs.
+                                                  records say it runs. --upper compiles it for the upper end and prices it on Zen 4.
         puckc prices [--keep]                     Print the estimated usual and longest Steam Deck times of standard functions
                                                   and world ticks, and compare them with spec/prices.txt. --keep replaces it.
         puckc rename <name> <new> [<path>... [--and <path>...]...]
@@ -58,12 +61,15 @@ public static class Program {
             Console.WriteLine(Usage);
             return 0;
         }
+        if (args is ["explain", .. var code] && code.Length <= 1) {
+            return Explain.Say(code.FirstOrDefault(), Console.WriteLine);
+        }
         var paths = new List<string>();
         var programs = new List<List<string>> { paths };
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
         ulong ticks = 0;
-        var (fresh, frames, dice, listing) = (false, false, (string?)null, false);
+        var (fresh, frames, dice, listing, upper) = (false, false, (string?)null, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--fresh" when args[0] == "run": fresh = true; break;
@@ -87,6 +93,7 @@ public static class Program {
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--code" when args[0] == "ask": listing = true; break;
+                case "--upper" when args[0] == "ask": upper = true; break;
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--keep" when args[0] == "prices": fix = true; break;
@@ -127,7 +134,7 @@ public static class Program {
         try {
             if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, frames, shelf);
             if (args[0] == "ask" && listing) {
-                return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], Console.WriteLine), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
+                return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
             }
             if (args[0] == "ask") {
                 return Report(ReferencePages.Ask(programs, asked[0], Console.WriteLine), false);

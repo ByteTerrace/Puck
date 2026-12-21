@@ -17,8 +17,8 @@ The root, publishers and nodes use separate keys under `ecdsa-p384-sha384` (P-38
 
 Write printable ASCII, one space between fields, no trailing spaces and LF after every line, in the order below.
 Unexpected syntax gives `REL01` and a missing line or final LF gives `REL02`. Write hashes as 64 lowercase hex
-digits (`REL03`). Sizes count bytes. Sorted groups have unique keys (`REL06`). Write decimal numbers without leading
-zeros. The bootstrap accepts u64 values but the stub accepts at most 19 digits (`REL04`).
+digits (`REL03`). Sizes count bytes. Sorted groups have unique keys (`REL06`). Write decimal numbers as `u64` values
+without leading zeros, in 1 to 20 digits, in the bootstrap and the stub alike (`REL04`).
 
 ```
 puck-release 1

@@ -25,11 +25,19 @@ public static class Zen2 {
         Jumps = Jumps,
         Kept = 48,
         Load = (4, 5, 7),
-        // A load that covers part of a store waits 20 cycles after both. A covering store among the last eight with the same address registers
-        // and displacement forwards straight to a scalar load; otherwise the load takes the store's data 7 cycles later (8 for vectors).
-        Forward = (20, 8, 7, 8),
+        // A load that covers part of a store waits 20 cycles after both. A covering store with the same address registers and displacement
+        // forwards straight to a scalar load while at most 6 other stores came after it: the Deck (processor 3, steam-one against its tip)
+        // reloaded for nothing up to 6 stores back, and paid 6.6 to 7 cycles from 7 to 10, whatever else ran between (64 leas cost 0), for mov,
+        // a folded and or adc, mul [m] and mulx [m], through rbp or rsp. Otherwise the load takes the store's data 7 cycles later (8 for
+        // vectors).
+        Forward = (20, 7, 7, 8),
         // 12 cycles plus one a pair of quotient bits, whatever the sign, operand width or divisor: Deck measurements for 0–62 bits gave 12–43.
         Divide = (12, 2, 2),
+        // The high half of mul and mulx takes any ALU for a cycle.
+        High = (Alu, 1),
+        // pdep and pext: on the Deck, about 3 ns and 1.1 ns a set bit of the mask (19 cycles at 2 bits, 208 at 48; design/deposit), holding
+        // the unit a cycle past the result. uops.info's 18 cycles holds only for few bits.
+        Scatter = (11, 4, 1),
         // Dispatch waits 20 cycles after a wrong jump resolves, which reproduces the 23 cycles a wrong guess cost in all over 9 std probes on the
         // Deck. Fresh inputs made it guess wrong at 8.7 of 29 data jumps over 15 std functions (the median of 7 passes): about 30%.
         Miss = (20, 23, 30),
@@ -114,6 +122,9 @@ public static class Zen2 {
         (2, 0xF0) => new(1, Alu, Into),
         (2, 0xF1) => new(1, Alu, Uses.RegIn | Uses.RmOut),
         (2, 0xF6) => new(3, One, Uses.RmIn | Uses.DxIn | Uses.RegOut | Uses.FirstOut | Uses.Later, 1, 2),
+        // pdep (F2) and pext (F3) run in microcode, 6 and 7 µops (uops.info): at the longest every bit of the mask is set; usual mode takes
+        // the set bits of Hints.Widths.
+        (2, 0xF5) when i.Prefix is 0xF2 or 0xF3 => Core.Deposited(new(0, Alu, Into | Uses.FirstIn, 0, i.Prefix == 0xF2 ? 6 : 7), i.Wide ? 64 : 32),
         (2, 0xF2) => new(1, Alu, Into | Uses.FirstIn | Uses.Sets),
         (2, 0xF7) => new(1, Alu, Into | Uses.FirstIn),
         (2, 0x17) => new(3, F12, Uses.RegIn | Uses.RmIn | Uses.Vectors | Set, 1, 2),
