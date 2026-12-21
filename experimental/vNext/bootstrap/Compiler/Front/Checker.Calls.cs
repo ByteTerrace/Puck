@@ -579,6 +579,7 @@ public sealed partial class Checker {
 
     /// <summary>Forgets tracked memory on writable calls. An owner alone cannot change this module’s state. Records the call span.</summary>
     Invoke Told(Invoke call, Syntax s) {
+        stirred.AddRange(call.Args.Select(a => a.Type).OfType<Ty.Ref>().Select(r => r.Target));
         if (call.Args.Any(a => a.Type is Ty.Ref || Writable(a.Type))) {
             flow.Wrote();
         } else if (call.Args.Any(a => a.Type is Ty.Owner)) {
@@ -696,6 +697,9 @@ public sealed partial class Checker {
                 return UnknownValue;
             }
             return Elsewhere(s, callee, member, import, left.Text, null, want);
+        }
+        if (Peopled(s, callee, name) is { } done) {
+            return done;
         }
         var host = Bind(left, null);
         if (host.Type is Ty.Owner owner) {
@@ -882,7 +886,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         if (name == "xcr0") {
-            Node(s.Span, "it asks which processor state the OS enables", true);
+            Node(s.Span, AsksStates, true);
             return new ReadXcr0();
         }
         var first = args[0].Value;
@@ -1052,7 +1056,7 @@ public sealed partial class Checker {
             }
             case "cpuid": {
                 var asked = args.Select(x => Unwrapped(() => Fit(x.Value, Ty.U32))).ToArray();
-                Node(s.Span, "it asks which processor this is", true);
+                Node(s.Span, AsksWhich, true);
                 return asked.Any(x => x.Type.IsUnknown) ? UnknownValue : new ProcessorQuery(asked[0], asked[1]);
             }
             case "bits": return NumberNamed(first) is { Type: { IsNumeric: true, IsVector: false } counts } ? Number(s, want, false, counts.Width.ToString(System.Globalization.CultureInfo.InvariantCulture))
@@ -1715,9 +1719,21 @@ public sealed partial class Checker {
             return root.Type.IsUnknown ? null : root;
         }
         if (Sample(call, part.Nodes[0], root, start) is not { } outer) return null;
+        if (outer.Home is not null) {
+            Error("T048", part.Nodes[0].Span, new($"`{part.Nodes[0].Text}` may be gone") {
+                Help = $"Unwrap it first with `if let x = shown({part.Nodes[0].Text}) {{ ... }}`.",
+            }, Stand(call.Span, "0"));
+            return null;
+        }
         if (part.Kind == SyntaxKind.Element && part.Nodes.Count == 2 && outer.Type is Ty.Array a) {
             var index = Index(part, a.Count);
             return index.Type.IsUnknown ? null : outer with { Indices = outer.Indices.Append((index, new Ty.View(a.Element, false).Stride)).ToArray(), Type = a.Element };
+        }
+        if (part.Kind == SyntaxKind.Element && part.Nodes.Count == 2 && outer.Type is Ty.Population p) {
+            var index = Index(part, p.Count);
+            return index.Type.IsUnknown ? null : outer with {
+                Offset = outer.Offset + (int)OffsetIn(p, 2), Indices = outer.Indices.Append((index, new Ty.View(p.Element, false).Stride)).ToArray(), Type = p.Element, Home = outer,
+            };
         }
         if (part.Kind == SyntaxKind.Select && part.Token(TokenKind.Name) is { } member && Inside(outer, part.TextOf(member), member.Span) is { } inside) {
             return inside;
@@ -1839,7 +1855,7 @@ public sealed partial class Checker {
 
     /// <summary>Builds the shader read for a <c>shown</c> place (enums always read from one tick, never interpolated).</summary>
     Expr ShownAt(Span call, Span part, ShownPlace place) {
-        if (place.Type is Ty.Record) {
+        if (place.Type is Ty.Record || place.Home is not null) {
             return new ShownStruct(place);
         }
         var (leaf, named) = (place.Type, place.Type as Ty.Enum is { Set: false } e ? e : null);
@@ -1871,7 +1887,7 @@ public sealed partial class Checker {
             Place = named is null ? null : place,
         };
         drawn?.Samples.Add(read);
-        return read;
+        return place.Stayed is { } stayed && read.At == Moment.Between && stored.IsFixed ? new Choose(type, stayed, read, read with { At = Moment.Now }) : read;
     }
 
     /// <summary>Offsets <paramref name="place"/> past the enum tag to point at the payload of <paramref name="name"/>.</summary>

@@ -51,8 +51,9 @@ public static class AbiLaws {
     static void Mixed() {
         var (node, product) = MappedModules.Headless.Value;
         var modules = node.Modules.Values.DistinctBy(m => m.Image).ToDictionary(m => m.Image);
+        Pkm Image(Digest d) => modules.Values.Select(m => m.Of(d)).First(i => i is not null)!;
         var plan = product.Plan;
-        Binding.Check(plan, d => modules[d].Code!);
+        Binding.Check(plan, Image);
         var called = plan.Code.SelectMany(e => modules[e.Image].Code!.Imports.Zip(e.Slots))
             .Where(x => x.First.Kind == ImportKind.Function).Select(x => plan.Code[(int)x.Second.Target].Image).Distinct().ToList();
         Assert.True(called.Count > 0, "node plan must contain cross-image calls");
@@ -63,7 +64,7 @@ public static class AbiLaws {
             };
             var code = "";
             try {
-                Binding.Check(plan, d => d == callee ? mismatched : modules[d].Code!);
+                Binding.Check(plan, d => d == callee ? mismatched : Image(d));
             } catch (Refusal r) {
                 code = r.Code;
             }
