@@ -149,6 +149,32 @@ example {
   c == 18361375334787048247
 }
 
+/// Returns the largest prime strictly less than `n`, or `none` if `n` is at most 2.
+export fn previous_prime(n: u64) -> u64? {
+  if n <= 2 { return none }
+  if n == 3 { return 2 }
+  var at = n - 1 - (n & 1)
+  for i in 0..=widest / 2 {
+    if is_prime(n = at) { return at }
+    at = wrap(at - 2)
+  }
+  return none
+}
+
+every(n: u64) {
+  let p = previous_prime(n = n) else { return n <= 2 }
+  p < n and is_prime(n = p)
+  for skipped in p + 1..n bound 1550 { not is_prime(n = skipped) }
+}
+
+example {
+  previous_prime(n = 2) == none
+  let a = previous_prime(n = 3) else { return }
+  a == 2
+  let b = previous_prime(n = 18361375334787048247) else { return }
+  b == 18361375334787046697
+}
+
 /// Returns the 0-based `rank`-th prime (`0` -> `2`, `1` -> `3`, ..., `1023` -> `8161`).
 export fn nth(rank: u32 in 0..1024) -> u32 {
   if rank == 0 { return 2 }

@@ -168,7 +168,8 @@ static class PopulationLaws {
     const string Cases = """
         module Cases
         struct Cell { mark: u32 = 0 pos: u32x2 = (1, 1) }
-        state { cells: [Cell; ..=70] first: cells.Id }
+        struct Strip { from: u32 in 0..=9 = 0 to: u32 in 0..=9 = 3 row: [u16; 4] = 1 } where from <= to
+        state { cells: [Cell; ..=70] first: cells.Id strips: [Strip; ..=3] kept: Strip }
         fn fill(own: &State, n: u32 in 0..=70) { for k in 0..n { own.cells.add(Cell(mark = k)) } }
         fn cut(own: &State, mark: u32) { for (id, c) in own.cells { if c.mark == mark { own.cells.remove(id) } } }
         fn halve(own: &State) -> u32 {
@@ -181,6 +182,20 @@ static class PopulationLaws {
           fill(own = &own, n = 10)
           halve(own = &own) == 5
           own.cells.count == 5
+        }
+        // What a struct says of its members is proved where one is made in its place.
+        example {
+          let own = stack(State)
+          let id = own.strips.add(Strip(from = 4, to = 7)) else { return false }
+          own.kept = Strip(to = 9)
+          own.kept.row[2] = 5
+          let one = own.strips[id] else { return false }
+          one.to - one.from == 3
+          one.row[3] == 1
+          own.strips[id] = own.kept else { return false }
+          let two = own.strips[id] else { return false }
+          two.to == 9
+          two.row[2] == 5
         }
         fn alone(own: &State) { for (i, a) in own.cells { for (id, b) in own.cells { if i != id and a.mark / 2 == b.mark / 2 { own.cells.remove(id) } } } }
         example {
@@ -270,6 +285,8 @@ static class PopulationLaws {
         ("T036", "fn each(of: cells, do: fn(id: cells.Id)) { for (id, c) in of { do(id = id) } } fn f(own: &State) { each(of = own.cells, do = (id) { own.cells.remove(id) }) }"),
         ("T048", "fn f(of: &[Cell; ..=70]) { }"), ("T048", "struct Box { cells: [Cell; ..=4] }"), ("T048", "tick { let c = cells[first] }"),
         ("T011", "tick { cells = [] }"),
+        ("R021", "struct Strip { from: u32 in 0..=9 = 0 to: u32 in 0..=9 = 3 row: [u16; 4] } where from <= to fn f(to: &Strip, n: u32 in 0..=9) { to = Strip(from = n) }"),
+        ("N011", "struct Strip { row: [u16; 4] } fn f(s: Strip) { s.row[0] = 1 }"), ("N011", "struct Strip { row: [u16; 4] } fn g(s: &Strip) { s.row[0] = 1 } fn f(s: Strip) { g(s = &s) }"),
     ];
 
     static Source Standard(string name, Func<string, string>? edit = null) {
@@ -327,6 +344,18 @@ static class PopulationLaws {
         (null, "for (id, s) in &flock { each(count = 2, do = (i) { s.mark = wrap(s.mark + i) flock.add(Sheep(mark = i)) }) s.mark = 1 }"),
     ];
 
+    /// <summary>Members that hold arrays, at home in another module: what a tick that has them as an input may do with one while that module's functions may remove it.</summary>
+    static readonly (string? Code, string Body)[] Abroad = [
+        (null, "for u in force.units { n = wrap(n + Force.power(u = u)) }"),
+        (null, "if let u = force.units[last] { n = u.path[2] }"),
+        (null, "for (id, u) in force.units { let hp = u.hp if force.kill(id = id) { n = hp } }"),
+        (null, "let before = force.units.count for b in force.birds { n = wrap(n + 1) force.scare() }"),
+        ("E014", "for (id, u) in force.units { if force.kill(id = id) { n = u.hp } }"),
+        ("E014", "if let u = force.units[last] { force.scare() n = u.path[2] }"),
+        ("N011", "for u in &force.units { u.hp = 1 }"),
+        ("N011", "if let u = force.units[last] { u.path[1] = 1 }"),
+    ];
+
     /// <summary>A function with a reference into a variant that runs the block it was given, which writes another variant there.</summary>
     static readonly (string? Code, string Body)[] Given = [
         ("E014", "b() at = s.at"), ("E014", "one(b = b) at = s.at"), ("E014", "one(b = () { b() }) at = s.at"), ("E014", "for i in 0..2 { at = s.at b() }"),
@@ -349,6 +378,11 @@ static class PopulationLaws {
         foreach (var (code, body) in Blocks) {
             var made = new Session().Check([new Source("meadow.puck", $"module Meadow struct Sheep {{ mark: u32 = 0 }} state {{ flock: [Sheep; ..=8] leader: flock.Id }} fn both(a: fn(), b: fn()) {{ b() a() }} fn asks(a: fn() -> bool, b: fn()) {{ if a() {{ b() }} }} fn each(count: u32 in 0..=9, do: fn(i: u32)) {{ for i in 0..count {{ do(i = i) }} }} tick {{ {body} }}"),
                 Standard("populations"), Standard("views")]);
+            Assert.Equal(code ?? "", string.Join(' ', made.Diagnostics.Select(d => d.Code).Distinct()), body);
+        }
+        foreach (var (code, body) in Abroad) {
+            const string Force = "module Force export struct Unit { hp: u32 = 5 path: [u16; 9] = 2 } struct Bird { hp: u32 = 5 } export state { units: [Unit; ..=20] birds: [Bird; ..=20] } export fn power(u: Unit) -> u32 { return wrap(u.hp + u.path[8]) } export fn kill(own: &State, id: units.Id) -> bool { return own.units.remove(id) } export fn scare(own: &State) { own.birds.clear() }\n";
+            var made = new Session().Check([new Source("force.puck", Force), new Source("watch.puck", $"module Watch input force: Force state {{ n: u32 = 0 last: Force.units.Id }} tick {{ {body} }}\n"), Standard("populations"), Standard("views")]);
             Assert.Equal(code ?? "", string.Join(' ', made.Diagnostics.Select(d => d.Code).Distinct()), body);
         }
         foreach (var (code, body) in Given) {
@@ -504,7 +538,8 @@ static class PopulationLaws {
               let v = stack(Layouts.Layout)
               let types = claim(&[Layouts.Type], address(room), 64)
               if Layouts.open(v = &v, types = &types, text = text) != .none { return 2 }
-              return if Layouts.holds(v = &v, block = block) then 1 else 0
+              let root = v.types[v.root] else { return 3 }
+              return (if Layouts.holds(v = &v, block = block) then 1 else 0) + (if root.zeros then 10 else 0)
             }
             """), Own("node", "layouts"), Own("node", "programs"), Own("node", "reader"), Own("node", "refusals"),
             .. new[] { "views", "wholes", "texts", "sha256", "cpu", "primes" }.Select(n => Own("std", n))]);
@@ -530,16 +565,54 @@ static class PopulationLaws {
                 want = 0;
             }
             seen[want]++;
-            const int home = 4096;
-            const int Room = 4096;
-            var (first, whole) = (Measure.Round(text.Length, 8), Measure.Round(block.Length, 8));
-            var memory = new byte[first + whole + Room];
-            text.CopyTo(memory, 0);
-            block.CopyTo(memory, first);
-            var got = (uint)new Interpreter(linked, memory) { MemoryBase = home }.Call("loads", [home], [text.Length], [home + first], [block.Length], [home + first + whole], [Room])[0][0];
+            var got = Asked(text, block) % 10;
             Assert.True(got == want, $"a span {low} is {(want == 1 ? "loaded" : "refused")} by the compiler, and the node says {got}");
         }
         Assert.True(seen.All(n => n > 50), $"of the states, {seen[0]} are refused and {seen[1]} loaded");
+
+        // Whether a seat may use a type hangs on its zeros, which are the command of one that gives none.
+        seen = new int[2];
+        for (var i = 0; i < 400; i++) {
+            var type = (StructType)Any(0);
+            var zeros = new byte[Measure.Struct(type, LayoutRule.State).Size];
+            var one = new LayoutDescriptor(LayoutRule.State, type);
+            var want = 11U;
+            try {
+                Restore.Check(one, zeros);
+            } catch (Refusal r) when (r.Code == "LAY10") {
+                want = 0;
+            }
+            seen[want & 1]++;
+            var got = Asked(LayoutDescriptor.Decode(one.Encode()).Encode(), zeros);
+            Assert.True(got == want, $"zeros are {(want == 11 ? "a" : "no")} value of {type}, and the node says {got}");
+        }
+        Assert.True(seen.All(n => n > 50), $"of the types, zeros are a value of {seen[1]} and none of {seen[0]}");
+
+        LType Any(int deep) {
+            var low = rng.Next(4) == 0 ? 1 : -3;
+            switch (deep == 0 ? 0 : rng.Next(deep > 2 ? 3 : 6)) {
+                case 1: return new ScalarType(Kind.I32, new Bounds(low, 9));
+                case 2: return new VecType(Kind.I16, 2, new Bounds(low, 9));
+                case 3: return new ArrayType(Any(deep + 1), 3);
+                case 4: {
+                    var held = Any(deep + 1);
+                    return new EnumType(Kind.U8, false, new EnumValue[] { new("none", 0, Seq<string>.Empty), new("some", 1, Seq<string>.Empty) { Of = held, Start = new byte[Measure.Of(held, LayoutRule.State).Size] } }, Seq<EnumValue>.Empty) { Optional = true };
+                }
+                case 5: return new EnumType(Kind.U16, false, new EnumValue[] { new("a", Math.Max(low, 0), Seq<string>.Empty), new("b", 7, Seq<string>.Empty) }, Seq<EnumValue>.Empty);
+                case 0 when deep > 0: return LType.Of(Kind.U32);
+            }
+            var bare = new StructType(new Field("low", LType.Of(Kind.I32)), new Field("high", LType.Of(Kind.I64)), new Field("held", Any(deep + 1)), new Field("more", Any(deep + 1)));
+            return rng.Next(2) == 0 ? bare : bare with { Facts = new LayoutFact[] { new(new LayoutTerm[] { new(0, Kind.I32, 1), new(8, Kind.I64, -1) }, rng.Next(-1, 2)) } };
+        }
+
+        uint Asked(byte[] text, byte[] block) {
+            const int home = 4096, room = 4096;
+            var (first, whole) = (Measure.Round(text.Length, 8), Measure.Round(block.Length, 8));
+            var memory = new byte[first + whole + room];
+            text.CopyTo(memory, 0);
+            block.CopyTo(memory, first);
+            return (uint)new Interpreter(linked, memory) { MemoryBase = home }.Call("loads", [home], [text.Length], [home + first], [block.Length], [home + first + whole], [room])[0][0];
+        }
     }
 
     /// <summary>Plays the editions of a world one after the other, in the node and by the interpreter, and compares the state of each tick.</summary>

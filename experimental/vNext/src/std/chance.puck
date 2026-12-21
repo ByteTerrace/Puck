@@ -7,14 +7,26 @@
 ///     state { die: u32 = 1 }
 ///     tick { die = Chance.below(draw = next(luck), n = 6) + 1 }
 module Chance
+import Primes
 
-// Philox4x32-10 from "Parallel Random Numbers: As Easy as 1, 2, 3" (Salmon, Moraes, Dror and Shaw, SC11). The four
-// constants are part of the algorithm: another value would give other random numbers. They are written as in the
-// authors' `philox.h`, so that they can be compared.
+// Philox4x32-10 from "Parallel Random Numbers: As Easy as 1, 2, 3" (Salmon, Moraes, Dror and Shaw, SC11).
+
+// The authors selected the multipliers so that changing one input bit changes each output bit about half the time. No
+// formula gives them.
 const multiplier_x: u64 = 0xD2511F53
 const multiplier_z: u64 = 0xCD9E8D57
-const golden_ratio: u32 = 0x9E3779B9     // 2^32 times the fraction of the golden ratio. Added to `key.x` each round.
-const root_of_three: u32 = 0xBB67AE85    // 2^32 times the fraction of the square root of 3. Added to `key.y` each round.
+
+// The key changes by a different irrational number in each lane every round. Each constant is the fractional part of its
+// number, as a `u32` fraction of 2^32.
+const one: u128 = 1 << 32
+const golden_ratio: u32 = (isqrt(5 * one * one) - one) / 2
+const root_of_three: u32 = isqrt(3 * one * one) - one
+
+// As in the authors' `philox.h`.
+example {
+  golden_ratio == 0x9E3779B9
+  root_of_three == 0xBB67AE85
+}
 
 /// Returns the four words of Philox4x32-10 for `counter` under `key`. A random draw takes one word from a Philox4x32-10
 /// block (`spec/arithmetic.md` §4).
@@ -30,12 +42,6 @@ export fn philox(counter: u32x4, key: u32x2) -> u32x4 {
   return c
 }
 
-// The two irrational numbers, worked out.
-example {
-  golden_ratio == (isqrt(5u128 << 64) - (1 << 32)) / 2
-  root_of_three == isqrt(3u128 << 64) - (1 << 32)
-}
-
 // Random123's known answers (tests/kat_vectors), the zero counter first.
 example {
   philox(counter = (0, 0, 0, 0), key = (0, 0)) == (0x6627E8D5, 0xE169C58D, 0xBC57AC4C, 0x9B00DBD8)
@@ -45,14 +51,26 @@ example {
   pi == (0xD16CFE09, 0x94FDCCEB, 0x5001E420, 0x24126EA1)
 }
 
-// PCG3D (Jarzynski and Olano, "Hash Functions for GPU Rendering", 2020). Each lane takes one Numerical Recipes
-// LCG step before mixing. Only the first update of the last round contributes to x.
-const factor: u32 = 1664525
-const summand: u32 = 1013904223
+// PCG3D from "Hash Functions for GPU Rendering" (Jarzynski and Olano, 2020). Each lane takes one step of a linear
+// congruential generator, and then the lanes are mixed. Only the first update of the last round contributes to x.
+
+// Knuth suggested the multiplier. No formula gives it.
+const multiplier: u32 = 1664525
+
+// The largest prime below (sqrt(5) - 2) * 2^32.
+fn prime_increment() -> u32 {
+  let prime = Primes.previous_prime(n = isqrt(5 * one * one) - 2 * one) else { return 0 }
+  return wrap(prime)
+}
+const increment: u32 = prime_increment()
+
+// As in the generator `ranqd1` of "Numerical Recipes", which the paper takes both numbers from.
+example { increment == 1013904223 }
+
 fn pcg3d(a: u32xN, b: u32xN, c: u32xN) -> u32xN where N in 1..=4 {
-  var x = wrap(a * factor + summand)
-  var y = wrap(b * factor + summand)
-  var z = wrap(c * factor + summand)
+  var x = wrap(a * multiplier + increment)
+  var y = wrap(b * multiplier + increment)
+  var z = wrap(c * multiplier + increment)
   x = wrap(x + y * z)
   y = wrap(y + z * x)
   z = wrap(z + x * y)

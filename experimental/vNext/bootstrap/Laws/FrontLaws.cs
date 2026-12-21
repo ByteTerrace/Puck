@@ -176,6 +176,8 @@ public static partial class FrontLaws {
         ("A013", View, "BODY", "struct Span { low: u32 high: u32 } where low < high\nstate { met: u32 = 0 }\nscript kept() {\n  let k: Span = Span(low = 1, high = 2)\n  wait 1\n  met = k.high\n}\nbegin { kept() }"),
         ("T047", View, "BODY", "struct Span { low: u32 high: u32 } where low < high\nstate { met: u32 = 0 }\nscript kept(k: Span) {\n  met = k.high\n  wait 1\n}\nbegin { kept(k = Span()) }"),
         ("A003", View, "BODY", "struct Span { low: u32 high: u32 } where low < high\nstate { met: [Span; 3] }"),
+        // A seat that gives no command gives zeros.
+        ("T009", View, "BODY", "struct Span { low: u32 = 0 high: u32 = 1 } where low < high\ninput aim: Span\nstate { met: u32 = 0 }\ntick { met = aim.low }"),
         // What a struct says holds of its start values wherever it begins with them, and after a write of one lane.
         ("R021", View, "BODY", "struct Span { low: u32 = 5 high: u32 } where low <= high\nfn f() -> u32 { let v = stack([Span; 2]) return v[0].high - v[0].low }"),
         ("R021", View, "BODY", "struct Span { low: u32 = 5 high: u32 = 3 row: [u8; 3] } where low <= high\nfn f() -> u32 { let s = stack(Span) return s.high - s.low }"),

@@ -347,8 +347,10 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
   that they name, or to one lane of it, known wherever such a member is read
   (`R021`). The start values have to satisfy them, also in `stack`, where a
   member without one begins with zero. To change two members, write the struct
-  whole: `s = Span(low = a, high = b)`. Such a struct cannot stand in an `input`
-  or a question yet.
+  whole: `s = Span(low = a, high = b)`.
+- What a seat, a port, a question or an answer brings is held against the facts
+  of its type when it arrives, as against its ranges. A value that breaks one is
+  refused there, and never reaches a `tick`.
 - In `state` an edit can make a struct say more than it did. `puckc run` then
   gives each one that breaks it its start values back, for all members that its
   facts name, and says how many. A plan for players is refused until a
@@ -784,7 +786,8 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 - After a removal no reference to a member of that population is used any more (`E014`), since it can be the one that went.
 - A member can hold arrays, such as `orders: Queues.Queue(Order)`. `add(Unit(side = 1))` makes it in its place, and
   `add(other)` copies one that lies elsewhere. It is not a value then: `for u in units` and `if let u = units[id]` name it where
-  it lies, to read, and with `&` to write. So it ends with a removal like any reference.
+  it lies, to read, and with `&` to write. So it ends with a removal like any reference,
+  and with a call through the input of the module that has it.
 - A population has at most 131,072 members, and no views or populations in them. It cannot yet be a local
   or a part of a struct.
 - A function takes the population itself, by the name of its field: `fn nearest(of: flock) -> flock.Id?` to read, and
@@ -1213,7 +1216,7 @@ and exported types’ members, variants and state fields. Backtick names
 must resolve locally, in an import or in the language. Use backticks for
 names containing underscores. Capitals are exempt.
 
-Any number of `every` and `example` blocks may follow a function, `script`, `begin` or `tick`
+Any number of `every` and `example` blocks may follow a function, constant, `script`, `begin` or `tick`
 in any order, with a function’s `usual` blocks last.
 Each test runs alone. In an `example`, `every(...)` calls the nearest preceding
 `every` of the same declaration. Write one condition, assignment, void call, `let` or `for` per line.
