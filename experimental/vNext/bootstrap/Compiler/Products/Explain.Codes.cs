@@ -1894,19 +1894,9 @@ public static partial class Explain {
               budget { cpu 16 KiB, gpu 1 MiB }
             }
             """),
-        new("X001", "An `every` block directly follows its function, `tick` or `begin`; `example` blocks follow it, and `usual` blocks come last.",
-            """
-            module Twice
-            fn twice(x: i32 in -100..=100) -> i32 { return x * 2 }
-            example { twice(x = 2) == 4 }
-            every(x: i32 in -100..=100) { twice(x = x) == x + x }
-            """,
-            """
-            module Twice
-            fn twice(x: i32 in -100..=100) -> i32 { return x * 2 }
-            every(x: i32 in -100..=100) { twice(x = x) == x + x }
-            example { twice(x = 2) == 4 }
-            """),
+        new("X001", "Put any number of `every` and `example` blocks after a function, `tick` or `begin` in either order. Put `usual` last.",
+            "module M\nfn f(x: u8) -> u8 { return x }\nusual(x: u8) { f(x = x) }\nexample { f(x = 1) == 1 }",
+            "module M\nfn f(x: u8) -> u8 { return x }\nexample { f(x = 1) == 1 }\nusual(x: u8) { f(x = x) }"),
         new("X002", "Examples, `every` and `usual` run only simulation code: no host, raw, foreign or cell access.",
             """
             raw module Far

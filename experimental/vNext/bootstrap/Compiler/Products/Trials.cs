@@ -226,15 +226,18 @@ public sealed class Trials {
             if (stands && had.Below == below) return (Module: m, Pir: pir, Below: below, Roots: []);
             var bodies = Bodies.Of(pir, Body);
             // Hash parameter types alongside the body because declared ranges affect generated inputs.
-            var roots = m.Examples!.Functions.Where(f => f.Name.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal) || f.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal));
+            var roots = m.Examples!.Functions.Where(f => f.Test is not null);
             return (Module: m, Pir: pir, Below: below, Roots: roots.Select(f => (Function: f, Pir: pir, Key: Hash($"{bodies[f.Name]} {ModuleInterface.HashOf(f.Parameters.Select(p => p.Type))}"))).ToArray());
         }).ToList();
         var found = Look(c, [.. linked.SelectMany(l => l.Roots).DistinctBy(r => r.Key).Where(r => !known.ContainsKey(r.Key))]);
         foreach (var (key, how) in found) known.Add(key, how);
         held.Clear();
         foreach (var (l, r) in linked.SelectMany(l => l.Roots.Select(r => (l, r))).DistinctBy(x => x.r.Key).IntersectBy(found.Select(f => f.Key), x => x.r.Key)) {
-            if (r.Function.Name.Split(FunctionSymbol.Made) is [var name, .. var version, "every"] && known[r.Key] is { Wrong: null } tested) {
-                held.Add(($"{l.Module.Name}.{name}", string.Join(FunctionSymbol.Made, version), tested.Inputs, tested.Of));
+            if (r.Function.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) && known[r.Key] is { Wrong: null } tested) {
+                var (function, number) = r.Function.Test!.Value;
+                var parts = function.Split(FunctionSymbol.Made, 2);
+                var which = number == 1 ? "" : $" (every {number})";
+                held.Add(($"{l.Module.Name}.{parts[0]}{which}", parts.Length == 2 ? parts[1] : "", tested.Inputs, tested.Of));
             }
         }
         Tried = found.Count;
