@@ -5,7 +5,7 @@ namespace Puck.Compiler.X64;
 /// </summary>
 public sealed class Pipeline {
     /// <summary>The units a core may have: the busy table keeps a cycle's units in its low bits and the cycle above them.</summary>
-    public const int Units = 16;
+    public const int Units = 24;
     const int Carry = 32, Flags = 33, Window = 512;
 
     /// <summary>The core this pipeline runs.</summary>

@@ -24,7 +24,7 @@ public delegate Timing Row(in Instruction i);
 /// <summary>
 /// One processor core as the price model runs code on it (<see cref="Pipeline"/>): how many instructions it starts a cycle and keeps in flight,
 /// the queues before its ALUs, what a load, a forwarded store, a division and a wrong guess cost, its clock, and each instruction's row.
-/// Each core is a value: <see cref="Zen2.Core"/> is the low end.
+/// Each core is a value: <see cref="Zen2.Core"/> is the low end and <see cref="Zen4.Core"/> the upper.
 /// </summary>
 public sealed class Core {
     /// <summary>The core and the machine its numbers were measured on, as a reader is told.</summary>
@@ -54,7 +54,7 @@ public sealed class Core {
     /// a covering store with the same address registers forwards straight to a scalar load, and cycles after the store's data otherwise.
     /// </summary>
     public required (int Split, int Reach, int Plain, int Vector) Forward { get; init; }
-    /// <summary>A division's latency is <c>Least</c> plus one cycle every <c>Bits</c> bits of quotient; it holds its unit <c>Held</c> cycles longer.</summary>
+    /// <summary>A division's latency is <c>Least</c> plus one cycle every <c>Bits</c> bits of quotient; it holds its unit <c>Held</c> cycles longer (shorter, if negative).</summary>
     public required (int Least, int Bits, int Held) Divide { get; init; }
     /// <summary>
     /// A wrong guess: dispatch stalls until <c>Again</c> cycles after the jump resolves, which charges <c>Penalty</c> cycles in all, and the
@@ -63,7 +63,7 @@ public sealed class Core {
     public required (int Again, int Penalty, int Wrong) Miss { get; init; }
     /// <summary>Each instruction's row before the rule for VEX first sources.</summary>
     public required Row Rows { get; init; }
-    /// <summary>True for a compare or test that the core fuses with a conditional jump just after it.</summary>
+    /// <summary>True for an instruction that the core fuses with a conditional jump just after it.</summary>
     public required Func<Instruction, bool> Fuses { get; init; }
 
     /// <summary>
@@ -72,10 +72,13 @@ public sealed class Core {
     /// </summary>
     public Timing Of(in Instruction i) {
         var t = Rows(i);
+        if ((uint)t.Places >= 1u << Pipeline.Units) {
+            throw new InvalidOperationException($"{Name} runs opcode {i.Map}/0x{i.Opcode:x2} on units 0x{t.Places:x}, past the {Pipeline.Units} a pipeline keeps");
+        }
         return i.Vex && t.Uses.HasFlag(Uses.RegIn) && t.Uses.HasFlag(Uses.RegVector) && !i.Reserved ? t with { Uses = t.Uses & ~Uses.RegIn | Uses.FirstIn } : t;
     }
 
-    /// <summary>Timings for a block: a compare that <see cref="Fuses"/> takes its jump with it to <see cref="Jumps"/>, and the jump costs nothing more.</summary>
+    /// <summary>Timings for a block: an instruction that <see cref="Fuses"/> takes its jump with it to <see cref="Jumps"/>, and the jump costs nothing more.</summary>
     public Timing[] Of(ReadOnlySpan<Instruction> steps) {
         var forms = new Timing[steps.Length];
         for (var k = 0; k < steps.Length; k++) {

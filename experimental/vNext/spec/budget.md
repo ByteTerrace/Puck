@@ -39,7 +39,8 @@ count for the call alone.
 The [pipeline](../bootstrap/Compiler/X64/Pipeline.cs) runs code on a
 [core](../bootstrap/Compiler/X64/Core.cs): its widths, buffers, load, division
 and miss costs, clock and the row of each instruction. The plan and the board use
-the [Deck's core](../bootstrap/Compiler/X64/Zen2.cs). The model assumes L1 hits and
+the [Deck's core](../bootstrap/Compiler/X64/Zen2.cs); [Zen 4's](../bootstrap/Compiler/X64/Zen4.cs)
+is the upper end's, and the law `x86/cores` gives each core a row for every instruction the compiler emits. The model assumes L1 hits and
 correct predictions, then adds 30% of the extra cycles for mispredicting
 all unresolved [`guessed` branches](pir.md#3-instructions-and-the-text-form)
 except counted loop exits. It charges 2/7 ns per cycle and saturates at `u64.MAX`.
