@@ -21,6 +21,12 @@ static class WidthLaws {
         T One<T>(params T[] of) => of[rng.Next(of.Length)];
         string type = "i32";
 
+        /// <summary>An expression in a, b and c of <paramref name="of"/>.</summary>
+        public string Expression(int size, string of) {
+            type = of;
+            return Make(size);
+        }
+
         string Make(int size) {
             if (size <= 0) {
                 return rng.Next(6) == 0 ? $"{rng.Next(1, 100)}" : One("a", "a", "b", "b", "c");
@@ -102,6 +108,72 @@ static class WidthLaws {
         // One module alone can hold few of a kind.
         Assert.True(both > 0 && modules < 10 || both > modules * Functions / 8 && differing > modules * Functions / 16 && taken > both && widerOnly > modules, $"seed {seed}: {both} accepted by both, {differing} with a wider carrier, {taken} times the `else`, {widerOnly} by the rule alone: too few to compare");
         Console.WriteLine($"front/formulas: {both} programs accepted under the rule on exact width and the narrower one of before, {differing} with min, max, clamp, abs or if, gave {values} equal values ({taken} times the `else`); {widerOnly} more pass the rule alone");
+    }
+
+    /// <summary>
+    /// Where a widened exact result meets its type (spec/lang.md §4, "Exact width"): `min`, `max`, `clamp`, `abs` and `if` carry it, on single
+    /// numbers and over lanes alike, and a function's argument is a place that needs its type. So a built-in and the same `if` are accepted
+    /// alike and give one value, and where a generic function that does the same is accepted, the built-in is too, with that value.
+    /// </summary>
+    public static void Meets(Random rng, int seed, int modules) {
+        var (alike, narrowed, ran) = (0, 0, 0);
+        // Helpers stand after the functions, so that a function's line is its number.
+        const string Helpers = "fn big(p: T, q: T) -> T where T in whole { return max(p, q) }\nfn big_lanes(p: Tx3, q: Tx3) -> Tx3 where T in whole { return max(p, q) }\n"
+            + "fn small(p: T, q: T) -> T where T in whole { return min(p, q) }\nfn small_lanes(p: Tx3, q: Tx3) -> Tx3 where T in whole { return min(p, q) }\n"
+            + "fn size(p: T in -127..=127) -> T where T in signed { return abs(p) }\nfn size_lanes(p: Tx3 in -127..=127) -> Tx3 where T in signed { return abs(p) }\n"
+            + "fn held(p: T) -> T where T in whole { return clamp(p, 3, 90) }\nfn held_lanes(p: Tx3) -> Tx3 where T in whole { return clamp(p, 3, 90) }\n";
+        for (var m = 0; m < modules; m++) {
+            var maker = new Maker(rng);
+            var cases = new List<(string[] Forms, (BigInteger, BigInteger)[] Ends)>();
+            for (var n = 0; n < Functions / 2; n++) {
+                var (_, kind, ends) = maker.Function(n);
+                var type = kind.Name;
+                var signed = PType.Of(kind).IsSigned;
+                var lanes = rng.Next(3) == 0;
+                string V(string x) => lanes ? System.Text.RegularExpressions.Regex.Replace(x, @"\b([abc])\b", "v$1") : x;
+                var (x, y) = (V(maker.Expression(rng.Next(2, 4), type)), V(maker.Expression(1, type)));
+                var carrier = rng.Next(signed ? 4 : 3);
+                var tail = lanes ? "_lanes" : "";
+                string[] forms = carrier switch {
+                    0 => [$"max({x}, {y})", $"(if {x} >= {y} then {x} else {y})", $"big{tail}(p = {x}, q = {y})"],
+                    1 => [$"min({x}, {y})", $"(if {x} <= {y} then {x} else {y})", $"small{tail}(p = {x}, q = {y})"],
+                    2 => [$"clamp({x}, 3, 90)", $"(if {x} < 3 then {(lanes ? $"{type}x3(3)" : "3")} else (if {x} > 90 then {(lanes ? $"{type}x3(90)" : "90")} else {x}))", $"held{tail}(p = {x})"],
+                    _ => [$"abs({x})", $"(if {x} < 0 then -{x} else {x})", $"size{tail}(p = {x})"],
+                };
+                var vectors = lanes ? "let va = (a, b, c) let vb = (b, c, a) let vc = (c, a, b) " : "";
+                var takes = string.Join(", ", "abc".Zip(ends, (name, e) => $"{name}: {type} in {e.Low}..={e.High}"));
+                var before = rng.Next(2) == 0;  // One context for all three forms.
+                string Body(string form) => lanes ? $"{vectors}return if all({form} < {V("b")} + 1) then 1 else 0"
+                    : before ? $"let t: {type} = {form} else {{ return 77 }} return t" : $"return if {form} < {y} + 1 then 1 else 0";
+                var bodies = forms.Select(Body).ToArray();
+                cases.Add(([.. bodies.Select((b, k) => $"export fn f{3 * n + k}({takes}) -> {type} {{ {b} }}")], ends));
+            }
+            string[] all = [.. cases.SelectMany(c => c.Forms)];
+            var made = new Session().Compile([new Source("meet.puck", $"module W\n{string.Join('\n', all)}\n{Helpers}")], false);
+            var refused = made.All.Select(d => d.Source.Position(d.Span.Start).Line - 2).ToHashSet();
+            Assert.True(refused.All(line => line >= 0 && line < all.Length), $"seed {seed}: a helper was refused:\n{string.Join("\n", made.All.Where(d => d.Source.Position(d.Span.Start).Line - 2 >= all.Length))}");
+            var fit = Enumerable.Range(0, all.Length).Where(i => !refused.Contains(i)).ToHashSet();
+            var accepted = new Session().Compile([new Source("meet.puck", $"module W\n{string.Join('\n', all.Select((f, i) => fit.Contains(i) ? f : ""))}\n{Helpers}")], false);
+            Assert.True(accepted.Succeeded, $"seed {seed}: what was accepted alone is refused together:\n{string.Join('\n', accepted.All)}");
+            string[] roots = [.. fit.Order().Select(i => $"f{i}")];
+            using var native = roots.Length == 0 ? null : Native.Load(Inliner.Run(accepted.Modules["W"].Pir!, roots), roots);
+            for (var n = 0; n < cases.Count; n++) {
+                var (built, chosen, called) = (fit.Contains(3 * n), fit.Contains(3 * n + 1), fit.Contains(3 * n + 2));
+                Assert.True(built == chosen, $"seed {seed}: the built-in is {(built ? "accepted" : "refused")} and the same `if` {(chosen ? "accepted" : "refused")}:\n{all[3 * n]}\n{all[3 * n + 1]}");
+                Assert.True(!called || built, $"seed {seed}: a generic function is accepted where the built-in that it calls is refused:\n{all[3 * n + 2]}\n{all[3 * n]}");
+                alike += built ? 1 : 0;
+                narrowed += built && !called ? 1 : 0;
+                for (var run = 0; run < Runs && built; run++) {
+                    long[] args = [.. cases[n].Ends.Select(e => (long)Any(rng, e, run))];
+                    var value = native!.Call($"f{3 * n}", args);
+                    Assert.True(native.Call($"f{3 * n + 1}", args) == value, $"seed {seed}: for a, b, c = {string.Join(", ", args)} the built-in and the same `if` differ:\n{all[3 * n]}\n{all[3 * n + 1]}");
+                    Assert.True(!called || native.Call($"f{3 * n + 2}", args) == value, $"seed {seed}: for a, b, c = {string.Join(", ", args)} the generic function and the built-in differ:\n{all[3 * n + 2]}");
+                    ran++;
+                }
+            }
+        }
+        Assert.True(modules < 10 || alike > modules * Functions / 8 && narrowed > modules, $"seed {seed}: {alike} accepted alike, {narrowed} narrowed by a function: too few to judge");
+        Console.WriteLine($"front/formulas: {alike} built-ins and the same `if` accepted alike over single numbers and lanes, {ran} values equal; a function's argument narrowed {narrowed} of them");
     }
 
     static BigInteger Any(Random rng, (BigInteger Low, BigInteger High) e, int run) => run switch {

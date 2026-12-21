@@ -1260,6 +1260,19 @@ public sealed partial class Checker {
     bool Nothing(Syntax s) => RootOf(s) is { Kind: SyntaxKind.Name } root && Find(root.Text) is null && !declared.ContainsKey(root.Text) && Unwrapped(() => Bind(root, null)).Type.IsUnknown;
 
     T Unwrapped<T>(Func<T> bind) => WithWrapping(false, bind);
+
+    /// <summary>Binds the operands of <c>min</c>, <c>max</c>, <c>clamp</c> or <c>abs</c>: under the rule they carry exact width over lanes too, so what waits
+    /// to be rebuilt lane by lane keeps waiting. Under the old rule, and for every other built-in, as <see cref="Unwrapped"/>.</summary>
+    T Carried<T>(Func<T> bind) {
+        if (Older.Value) {
+            return Unwrapped(bind);
+        }
+        var saved = wrapping;
+        wrapping = false;
+        var value = bind();
+        wrapping = saved;
+        return value;
+    }
     T WithWrapping<T>(bool wrap, Func<T> bind) {
         var saved = (wrapping, lanesLater);
         (wrapping, lanesLater) = (wrap, false);

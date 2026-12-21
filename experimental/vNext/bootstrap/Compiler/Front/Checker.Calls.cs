@@ -856,10 +856,10 @@ public sealed partial class Checker {
                     Note = $"`{name}` supports {allowed}.",
                 }, Stand(s.Span, $"({first.Text})"));
             }
-            case "clamp": return Unwrapped(() => args.Count == 1 ? ClampTo(s, first, want) : Clamped(s, args, want));
+            case "clamp": return args.Count == 1 ? Unwrapped(() => ClampTo(s, first, want)) : Carried(() => Clamped(s, args, want));
             case "min" or "max" when args.Count > 2: return Unwrapped(() => Least(s, name == "min" ? Arith.Min : Arith.Max, args.Select(a => a.Value).ToArray(), want));
             case "min" or "max": {
-                var (a, b) = Unwrapped(() => Pair(first, args[1].Value, want, null, asItIs.ContainsKey(s)));
+                var (a, b) = Carried(() => Pair(first, args[1].Value, want, null, asItIs.ContainsKey(s)));
                 (a, b) = Met(s, first, args[1].Value, a, b);
                 return Least(s, name == "min" ? Arith.Min : Arith.Max, a, b, first, args[1].Value);
             }
@@ -912,7 +912,7 @@ public sealed partial class Checker {
                 };
             }
             case "abs":
-                var (inside, wraps) = (Unwrapped(() => Bind(first, want)), wrapping);
+                var (inside, wraps) = (Carried(() => Bind(first, want)), wrapping);
                 (inside, _) = Met(s, first, first, inside, inside);
                 // Under `wrap`, negating the minimum signed integer wraps to itself.
                 return wraps && inside.Type.Pir is { IsInt: true, IsSigned: true } sign && inside.Range.Low == Range.Of(sign.Element).Low

@@ -237,7 +237,7 @@ public sealed partial class Checker {
                 // Each place in the code reads by itself.
                 return several ? LaneRead(m, type, lane, s.Span) is var one && one.Type.IsUnknown ? one : one with { Range = one.Range.Meet(m.Range) } : m with { };
             case Operate { Op: Arith.Min or Arith.Max } o:
-                return Least(s, o.Op, LaneOf(o.A, lane, s), LaneOf(o.B, lane, s), s, s);
+                return Least(s, o.Op, Met(LaneOf(o.A, lane, s), LaneOf(o.B, lane, s)), s);
             case Operate o:
                 return Arithmetic(o.Op, LaneOf(o.A, lane, s), LaneOf(o.B, lane, s), s.Span, s.Span, s.Span, o.Mode, o.Type.Pir!.IsInt && where != Where.Shader);
             case Apply { Op: UnaryOp.Abs } a:
@@ -293,7 +293,7 @@ public sealed partial class Checker {
                 return Arithmetic(o.Op, Exacted(o.A, s), Exacted(o.B, s), s.Span, s.Span, s.Span, o.Mode, true);
             // Under the rule `min`, `max`, `clamp`, `abs` and `if` carry exact width too, so what they hold is exact as well.
             case Operate { Op: Arith.Min or Arith.Max } o when !Older.Value:
-                return Least(s, o.Op, Exacted(o.A, s), Exacted(o.B, s), s, s);
+                return Least(s, o.Op, Met(Exacted(o.A, s), Exacted(o.B, s)), s);
             case Apply { Op: UnaryOp.Abs } a when !Older.Value:
                 return Absolute(Exacted(a.A, s), s, s);
             case Limit l when !Older.Value: {
@@ -314,6 +314,12 @@ public sealed partial class Checker {
                 return e;
         }
     }
+
+    /// <summary>The smaller or larger of two lanes, which an exact one may have made of two widths: they meet in one type first.</summary>
+    Expr Least(Syntax s, Arith op, (Expr A, Expr B) both, Syntax at) =>
+        Least(s, op, both.A, both.B, at, at);
+
+    static (Expr, Expr) Met(Expr a, Expr b) => Whole(a, b) && a.Type != b.Type && Meeting(a, b) is { } both ? (In(a, both), In(b, both)) : (a, b);
 
     /// <summary>Whether every part is a single whole number, so that they can meet in one type. A refused part has none.</summary>
     static bool Whole(params ReadOnlySpan<Expr> all) {
