@@ -51,7 +51,7 @@ public static class Kernels {
             var watch = Stopwatch.StartNew(); var meaning = new Meaning(b, (_, _) => null, "Sizes").Scatter(x, m, extracts); var (one, t1) = (b.Count, watch.ElapsedMilliseconds);
             var b2 = new Bdd { Most = 50_000_000 }; var x2 = Enumerable.Range(0, w).Select(i => b2.Bit(64 + i)).ToArray(); var m2 = Enumerable.Range(0, w).Select(i => b2.Bit(i)).ToArray();
             watch.Restart(); var model = new Machine(b2, (_, _, _) => throw new Refused("no products")).Scatter(x2, m2, !extracts); var (two, t2) = (b2.Count, watch.ElapsedMilliseconds);
-            Console.WriteLine($"{(extracts ? "extract" : "deposit")} {w}: meaning {one} nodes made in {t1} ms; model {two} nodes made in {t2} ms");
+            Console.WriteLine($"{(extracts ? "extract" : "deposit")} {w}: meaning {one} nodes made in {t1} ms, {b.Size(meaning)} in the result; model {two} nodes made in {t2} ms, {b2.Size(model)} in the result");
         }
     }
 
@@ -97,10 +97,26 @@ public static class Kernels {
 
         if (caller) {
             Console.WriteLine("The caller, search, with place inlined:");
+            // 256 turns, each with up to 64 turns of the low end's loop: about 217,000 steps on the longest way.
+            Machine.MostSteps = 400_000;
             foreach (var (end, code) in new[] { ("low", low), ("upper", upper) }) {
                 var f = code.Function("search");
-                Expect(Leaves.Judge($"search at the {end} end ({f.Size} bytes)", k.Frozen.Functions.First(x => x.Name == "search"), k.Callee, "Kernels", k.Ranges("search"), code.Text, f.Offset, order: (_, i) => i, budget: 256, most: 20_000_000), Said.Proved);
+                Expect(Leaves.Judge($"search at the {end} end ({f.Size} bytes)", k.Frozen.Functions.First(x => x.Name == "search"), k.Callee, "Kernels", k.Ranges("search"), code.Text, f.Offset, order: (_, i) => i, budget: 256, most: Most), Said.Proved);
             }
+            // One plant at each end: pext for the inlined pdep at the upper end; at the low end the inlined loop's step of the
+            // source's place, `add rdx, 1`, made 2. Each must be called wrong, and its witness must be wrong on the processor too.
+            foreach (var (end, code, find, change) in new (string, MachineCode, byte[], Action<byte[], int>)[] {
+                ("upper", upper, [0xF5], (t, at) => t[at - 1] ^= 1), ("low", low, [0x48, 0x83, 0xC2, 0x01], (t, at) => t[at + 3] = 2) }) {
+                var f = code.Function("search"); var text = (byte[])code.Text.Clone();
+                var at = Enumerable.Range(f.Offset, f.Size - find.Length).First(i => text.AsSpan(i, find.Length).SequenceEqual(find) && (find.Length > 1 || text[i - 3] == 0xC4));
+                change(text, at);
+                var v = Leaves.Judge($"search at the {end} end, planted", k.Frozen.Functions.First(x => x.Name == "search"), k.Callee, "Kernels", k.Ranges("search"), text, f.Offset, order: (_, i) => i, budget: 256, most: Most);
+                var witness = System.Text.RegularExpressions.Regex.Match(v.Why, @"\(mask = (\d+)\)");
+                var shown = witness.Success && Run(text, f.Offset, (ulong)BigInteger.Parse(witness.Groups[1].Value)) is var (got, want) && got != want;
+                if (v.Said != Said.Wrong || !shown) bad++;
+                Console.WriteLine($"  {(v.Said == Said.Wrong && shown ? "" : "UNEXPECTED ")}{v}{(shown ? "; the processor gives it too" : "")}");
+            }
+            Machine.MostSteps = 200_000;
         }
 
         if (plants) {
@@ -148,6 +164,13 @@ public static class Kernels {
         if (v.Said != Said.Wrong) { Console.WriteLine($"  UNEXPECTED: {what} is not called wrong"); return 1; }
         if (Shown(v, text, entry, kernel) is false) { Console.WriteLine($"  NOT SHOWN: {what}"); return 1; }
         return 0;
+    }
+
+    // search on the processor, and as written with .NET's pdep.
+    static unsafe (ulong Got, ulong Want) Run(byte[] text, int entry, ulong mask) {
+        var want = 0UL;
+        for (var i = 0UL; i < 256; i++) { var p = Bmi2.X64.ParallelBitDeposit(i, mask); if (BitOperations.PopCount(p) == 4 && (p & p >> 1) == 0) { want = p; break; } }
+        return (Cpu.Enter(text, entry)(mask, 0), want);
     }
 
     // What the processor itself does: .NET's pdep and pext.

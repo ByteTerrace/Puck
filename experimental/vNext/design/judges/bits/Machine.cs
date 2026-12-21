@@ -200,7 +200,7 @@ public sealed class Machine(Bdd b, Func<int[], int[], bool, int[]> product) {
         // prefixes that pick shlx, shrx, sarx and mulx.
         var vector = op is 0x1010 or 0x1011 or 0x10EF or 0x10EB or 0x1117;
         if (op >= 0x1000 && flat && (vector || op == 0x1077)) throw new Refused($"a vector at {start}");
-        if (prefix != 0 && op < 0x1000 && !(prefix == 0xF3 && op is 0x1B8 or 0x1BC or 0x1BD || prefix == 0x66 && op == 0x89)
+        if (prefix != 0 && op < 0x1000 && !(prefix == 0xF3 && op is 0x1B8 or 0x1BC or 0x1BD || prefix == 0x66 && op is 0x89 or 0x90)
             || op >= 0x1000 && prefix != 0 && !(op is 0x11F7 or 0x11F6 || op == 0x12F0 && prefix == 0xF2 || vector && prefix == 0x66 || op == 0x11F5 && prefix is 0xF2 or 0xF3)
             || op == 0x11F5 && (prefix is not (0xF2 or 0xF3) || wide != 128)
             || op == 0x1077 && (prefix != 0 || wide != 128) || op is 0x110 or 0x111 && flat) throw new Refused($"the prefix {prefix:X2} before {op:X} at {start}");
@@ -253,7 +253,7 @@ public sealed class Machine(Bdd b, Func<int[], int[], bool, int[]> product) {
             }
             case 0x99: { var x = Get(0); Set(2, [.. Enumerable.Repeat(x[^1], w)]); return Done(); }
             case 0xF9: s.Cf = Bdd.True; return Done();
-            case 0x90: return Done();
+            case 0x90: if (rb != 0) throw new Refused($"xchg with r8 at {start}"); return Done();   // 66 90 is the two-byte nop
             case 0x11F: Mod(); return Done();
             case 0x1AF or 0x69 or 0x6B: {
                 Mod(); var x = Get(op == 0x1AF ? reg : rm); var y = op == 0x1AF ? Get(rm) : Const(Imm(op == 0x6B ? 1 : 4), w);
