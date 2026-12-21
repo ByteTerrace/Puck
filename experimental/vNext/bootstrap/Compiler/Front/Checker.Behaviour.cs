@@ -15,6 +15,13 @@ public sealed partial class Checker {
         if (s.Kind != SyntaxKind.BehaviourType) {
             return null;
         }
+        if (f.Syntax.Kind is SyntaxKind.InterfaceFunction or SyntaxKind.ForeignFunction || f.Inbound != Formats.Convention.Puck) {
+            Error("T045", s.Span, new($"{FunctionSymbol.Said(f.Name)} cannot take behaviour") {
+                Note = "Behaviour is put into a copy of the function while compiling, and the code of this one is not at hand there.",
+                Help = "Take the behaviour in a function of a module, and call this one from it.",
+            }, Stand(s.Span, "u32"));
+            return Ty.Unknown;
+        }
         Ty Plain(Syntax type) {
             var made = type.Kind == SyntaxKind.BehaviourType ? NotHere(type) : Type(type);
             if (made is not (Ty.View or Ty.Ref or Ty.Owner or Ty.Table or Ty.Behaviour) && !made.HoldsView && !made.InPlace) return made;
@@ -192,7 +199,8 @@ public sealed partial class Checker {
                 Help = $"End it with a `{type.Gives}` on every path.",
             }, Stand(Span.At(block.Span.End - 1), $" {Zero(type.Gives)} "));
         }
-        var handed = new Handed(type, given, body);
+        var handed = new Handed(type, given, body) { Around = [.. locals.Values.Where(v => v.Type.HoldsView)] };
+        said[handed] = s.Span;
         // An expression around the call could read a variable before or after. What a block writes in memory is as with any function called there.
         if (alone != call.Span && Stores(handed) is var (named, state) && (state || locals.Values.Concat(module.Fields.Select(f => f.Variable)).Any(named.Contains))) {
             return Bad("T036", s.Span, new($"A call whose block changes something must stand alone") {

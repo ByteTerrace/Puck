@@ -246,6 +246,10 @@ public sealed partial class Checker {
                     Note = "Stack buffers are freed when this function returns.",
                     Help = "Pass a local destination buffer or caller-provided storage.",
                 },
+                Handed => new("A view of a `stack` buffer made in this block may outlive it") {
+                    Note = "The block's buffers are freed each time it ends.",
+                    Help = "Make the buffer before the call.",
+                },
                 _ => new(problem),
             }, Stand(said.TryGetValue(at, out var where) ? where : block.Span, "")));
         }

@@ -351,3 +351,14 @@ example {
   order(ids = many[0..4096], before = (a, b) { a < b })
   for i in 0..4096 { many[i] == i + 1 }
 }
+
+// A hand or a list of units on a screen, by a number that each has.
+usual(seed: u32) {
+  let ranks = stack([u32; 32])
+  let ids = stack([u32; 32])
+  for i in 0..32 {
+    ranks[i] = wrap((seed ^ i) * 2654435761) >> 24
+    ids[i] = i
+  }
+  order(ids = ids, before = (a, b) { ranks[a & 31] < ranks[b & 31] })
+}

@@ -166,6 +166,18 @@ static class ExtractionLaws {
         ("fn halved(a: u32, do: fn(i: u32)) -> u32 where result <= a { do(i = 0) return a / 2 } fn f(n: u32 in 0..=9) -> u32 { var x: u32 in 0..=9 = n let r = halved(a = x, do = (i) { x = 0 }) return x - r }", null),
         // The arguments are proved before a block of the call runs.
         ("fn apart(a: u32, b: u32, do: fn(i: u32)) -> u32 where a <= b { do(i = 0) return b - a } fn f(n: u32 in 0..=9) -> u32 { var x: u32 in 0..=9 = n var r: u32 = 0 if x <= 5 { r = apart(a = x, b = 5, do = (i) { x = 9 }) } return wrap(r * 10 + x) }", n => n <= 5 ? (5 - n) * 10 + 9 : n),
+        // A behaviour handed on beside a block with values of its own, on either side.
+        (Handing + "fn mixed(count: u32 in 0..=9, step: u32, do: fn(i: u32)) -> u32 { var own: u32 = 1 both(count = count, first = do, second = (i) { own = wrap(own * step + i) }) both(count = count, first = (i) { own = wrap(own * 3 + i) do(i = own) }, second = do) return own } "
+            + "fn f(n: u32 in 0..=9) -> u32 { var all: u32 = 7 let own = mixed(count = n, step = 2, do = (i) { all = wrap(all * 5 + i) }) return wrap(own * 31 + all) }", n => {
+            var (all, own) = (7u, 1u);
+            for (uint i = 0; i < n; i++) if (i % 2 == 0) all = all * 5 + i; else own = own * 2 + i;
+            for (uint i = 0; i < n; i++) if (i % 2 == 0) all = all * 5 + (own = own * 3 + i); else all = all * 5 + i;
+            return unchecked(own * 31 + all);
+        }),
+        // A `let` that stands for its expression keeps what it was when the block changes the name in it.
+        (Handing + "fn f(n: u32 in 0..=9) -> u32 { var m: u32 in 0..=9 = n let d = m - 5 var all: u32 = 0 each(count = 3, do = (i) { if d < 0 { all = wrap(all + 1) } m = 9 - i if d < 0 { all = wrap(all + 10) } }) return if d < 0 then wrap(all + 100) else all }", n => n < 5 ? 133 : 0),
+        // A block's own buffer ends with each run: no view of it may stay behind.
+        ("struct Holder { v: [u32] } " + Handing + "fn f(n: u32 in 0..=9) -> u32 { let a = stack([u32; 4]) let h = stack([Holder; 1]) h[0] = Holder(v = a[..]) each(count = n, do = (i) { let s = stack([u32; 4]) h[0] = Holder(v = s[..]) }) return h[0].v[0] else 0 }", null),
         // A function that asks for a fact cannot stand by its name; a block that asks first may call it.
         (Handing + "fn less(v: u32) -> u32 where v > 0 { return v - 1 } fn f(n: u32 in 0..=9) -> u32 { return twice(v = n, by = less) }", null),
         (Handing + "fn less(v: u32) -> u32 where v > 0 { return v - 1 } fn f(n: u32 in 0..=9) -> u32 { return twice(v = n, by = (v) { if v > 0 { less(v = v) } else { 5 } }) }", n => n switch { 0 => 4, 1 => 5, _ => n - 2 }),

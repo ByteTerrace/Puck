@@ -194,7 +194,7 @@ public abstract record Ty {
     };
 
     /// <summary>Gets whether this type can be stored as an enum payload or stored optional <c>T?</c>.</summary>
-    public bool IsKept => !InPlace && !HoldsView && !IsPlace && this is not (Maybe or Table) && !Parts.Any(l => l.IsFloat || l.Kind == Kind.Ptr);
+    public bool IsKept => !InPlace && !HoldsView && !IsPlace && this is not (Maybe or Table or Behaviour) && !Parts.Any(l => l.IsFloat || l.Kind == Kind.Ptr);
 
     /// <summary>Gets whether a seat can supply this zero-initialized struct or an array of optional structs, one per place.</summary>
     public bool IsSeat => this is Record ? IsKept && CanStart && !BeginsApart : this is Array { Element: Enum { Optional: true, Some.Of: Record } };
