@@ -23,6 +23,7 @@ public static class Runner {
         new("why/lanes", WhyLaws.Lanes),
         new("why/population", WhyLaws.Population),
         new("why/facts", WhyLaws.Facts),
+        new("why/operands", WhyLaws.Operands),
         new("why/rebound", WhyLaws.Rebound),
         new("front/one-lane", OneLaneLaws.Check),
         new("front/formulas", FormulaLaws.Formulas, seed => FormulaLaws.Check(seed, 40), Within: 180),

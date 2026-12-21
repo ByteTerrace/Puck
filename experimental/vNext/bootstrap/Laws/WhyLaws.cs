@@ -351,6 +351,25 @@ public static class WhyLaws {
         Includes(Ask(handed, "Purse.balance", 1), "Purse.balance = 5", "case.puck:3", "where taken <= bag", "taken = 7", "bag = 12");
     }
 
+    public static void Operands() {
+        var port = World("""
+            module Port
+            struct Bag { slots: u32x2 }
+            state { left: u32 = 0 gold: Bag = Bag(slots = (0, 0)) price: u32 = 6 }
+            fn trade(bag: Bag, price: u32) -> u32 where price <= bag.slots.y {
+              return bag.slots.y - price
+            }
+            tick {
+              gold = Bag(slots = (2, 17))
+              left = trade(bag = gold, price = price) else 0
+            }
+            world shop { rate 30 Port() budget { cpu 64 KiB, gpu 1 MiB } }
+            """);
+        var answer = Ask(port, "Port.left", 1);
+        Includes(answer, "Port.left = 11", "bag.slots.y = 17", "price = 6", "6 <= 17 was true");
+        Assert.True(!answer.Contains("proved at compile time", StringComparison.Ordinal), answer);
+    }
+
     public static void Scalar() {
         var game = World("""
             module Door
