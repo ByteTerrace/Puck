@@ -35,6 +35,10 @@ public sealed class Session(Shelf? shelf = null) {
 
     /// <summary>For laws: checks under the narrower rule on exact width of before, in which <c>min</c>, <c>max</c>, <c>clamp</c>, <c>abs</c> and <c>if</c> do not carry.</summary>
     public bool Older { get; init; }
+    /// <summary>For laws: today's rule, before an untyped `let` could stand for its expression (design/lets.md).</summary>
+    public bool Unstood { get; init; }
+    /// <summary>For the law's test of itself: a mistake planted in standing lets, by number (design/lets.md, "Plants"); 0 for none.</summary>
+    public int LetsPlant { get; init; }
     /// <summary>For laws: every part of a formula is bound with something run before it, as lowering does, and must keep its value.</summary>
     public bool Scattered { get; init; }
 
@@ -95,6 +99,8 @@ public sealed class Session(Shelf? shelf = null) {
     Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages, bool checking) {
         Formula.Asked.Value = Pieces;
         Checker.Older.Value = Older;
+        Checker.Unstood.Value = Unstood;
+        Checker.LetsPlant.Value = LetsPlant;
         Checker.Scattered.Value = Scattered;
         stages ??= new Stages();
         var errors = new Diagnostics();

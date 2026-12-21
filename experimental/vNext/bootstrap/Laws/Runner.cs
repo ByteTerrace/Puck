@@ -14,6 +14,8 @@ public static class Runner {
         new("front/formulas", FormulaLaws.Formulas, seed => FormulaLaws.Check(seed, 40), Within: 180),
         new("front/formulas-wide", FormulaLaws.Wide, seed => FormulaLaws.Check(seed, 10, 192), Within: 180),
         new("front/wide-integers", WideLaws.Check, seed => WideLaws.Check(seed, 10), Within: 180),
+        new("front/lets-corpus", LetsLaws.Corpus, Within: 300),
+        new("front/lets-plants", LetsLaws.Planted, LetsLaws.Planted, Within: 180),
         new("front/ranges", RangeLaws.Promises, seed => RangeLaws.Check(seed, 40), Within: 180),
         new("front/range-arith", RangeLaws.Arithmetic, RangeLaws.Arithmetic),
         new("front/accepted", AcceptedLaws.Kept),
@@ -32,6 +34,7 @@ public static class Runner {
         new("x86/products", ModelLaws.Products),
         new("x86/deposits", DepositLaws.Deposits, DepositLaws.Sample),
         new("x86/carries", CarryLaws.Chains),
+        new("x86/divisible", DivisibleLaws.Check, DivisibleLaws.Check),
         new("x86/cores", CoreLaws.Rows, Within: 180),  // prices every row on both cores at every dispatch slot: 10 s alone, past 60 s beside the fast set in landings (12-20)
         new("build/callee-edits", EditLaws.Callees, Within: 180),
         new("build/relied", ReliedLaws.Kept),
@@ -61,6 +64,7 @@ public static class Runner {
             new("prices/board", PriceLaws.Board, Within: 600),  // prices the board twice side by side at every dispatch slot: past 180 s alone in a quiet landing (12-21)
             new("usual/records", CallRecordLaws.Hold, Within: 180),
             new("prices/measured", MeasuredLaws.Measured, Within: 300),
+            new("prices/again", AgainLaws.Again),
             new("stub/copies-record", StubLaws.CopiesRecord),
             new("stub/way-back", StubLaws.WayBack),
             new("stub/record-every-byte", StubLaws.RecordEveryByte, Within: 180),
