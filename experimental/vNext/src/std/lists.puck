@@ -98,6 +98,35 @@ example {
   two.y == 2
 }
 
+// The turn of a court in Hearthlight: its warriors make for the nearest city of another that it has seen, and a unit that it
+// trains takes the first free place.
+struct City { cell: u16 owner: u8 in 0..=4 }
+
+fn target(cities: [City], seen: [bool], mine: u8 in 1..=4, at: u16) -> City? {
+  return best(
+    of = cities,
+    that = (it) { it.owner != 0 and it.owner != mine and it.cell < length(seen) and seen[it.cell] },
+    before = (a, b) { apart(a = a.cell, b = at) < apart(a = b.cell, b = at) },
+  )
+}
+
+fn apart(a: u16, b: u16) -> u32 { return abs(a - b) }
+
+example {
+  let cities = stack([City; 5])
+  cities[0] = City(cell = 10, owner = 1)
+  cities[1] = City(cell = 90, owner = 2)
+  cities[2] = City(cell = 40, owner = 3)
+  cities[3] = City(cell = 13, owner = 2)
+  let seen = stack([bool; 100])
+  seen[40] = true
+  seen[90] = true
+  let city = target(cities = cities, seen = seen, mine = 1, at = 12) else { return }
+  city.cell == 40
+  let free = place(of = cities, that = (it) { it.owner == 0 }) else { return }
+  free == 4
+}
+
 /// Turns the order of the elements around.
 export fn reverse(of: &[T]) where T in any {
   let n = length(of)

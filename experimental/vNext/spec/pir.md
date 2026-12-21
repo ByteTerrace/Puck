@@ -189,8 +189,8 @@ fn @each(%count: u32) -> () effect pure takes call @each'takes'do(u32) -> () { �
 %sum2 = call @each(%n) with call @total'block1 carried(%sum) shared(%step) -> (u32)
 ```
 
-- `takes` lists what is open, `with` what fills it, in the same order. So far both know one kind,
-  `call`: a function that the body calls by the name given there.
+- `takes` lists what is open, `with` what fills it, in the same order. There are two kinds:
+  `call`, a function that the body calls by the name given there, and `type` (§3.8).
 - What fills it is a function of this module, or what the caller itself leaves open. Such a function takes the
   open one's parameters, then the `carried` values, then the `shared` ones, and returns the open one's results, then the carried
   values as it leaves them. All functions of one call take the same carried and shared values.
@@ -200,6 +200,28 @@ After linking, [Versions](../bootstrap/Pir/Versions.cs) copies the callee for ea
 the given function directly, and carries the values through each `if` and `loop` around such a call.
 What is left of the callee is an empty function in its place among the exports. So machine code, shaders and the
 interpreter see only plain calls. The verifier holds both forms to the types above (`PIR04`, `PIR09`).
+
+### 3.8 Types left open
+
+```
+fn @swap(%of: ptr, %n: u64) -> () effect sim takes type @swap'of'T {
+  %a = load open0, %of + 0
+  %b = load open0, %of + 0 past 1 of open0
+  …
+}
+call @swap(%v, %n) with type {u32, u8} carried() shared()
+```
+
+- `open0` is the type of the first `takes type`, `open1` of the second. Its values only move: `const` (zero), `load`,
+  `store`, `select`, `eq`, `ne`, calls, results and what regions carry (`PIR04`).
+- A *shape* says how a type lies in memory, without its names: a scalar or vector, `[S, n]` for n elements, `{S, S}`
+  for parts each at its own alignment, with `align n` where the whole needs more.
+- A distance that depends on an open type is `past n of S`, over n elements, or `past part n of S`, to a part. It adds to
+  the byte offset of `load`, `store` and `offset`, which take any number of them. `index %p, %i, of S` steps over elements.
+
+After linking and before functions are put in, [Closed](../bootstrap/Pir/Closed.cs) copies the callee for each shape:
+an open value becomes the values that hold one, and each distance a number. A copy is named after what its
+values are and where they lie, as `@swap'u32.u8`, so types of one shape share it.
 
 ## 4. Effects and the verifier
 

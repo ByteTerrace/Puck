@@ -213,7 +213,39 @@ static partial class OpenLaws {
         }
     }
 
-    public static void Check() => Check(1, 24);
+    /// <summary>Two shapes in one picture, where a function over any type picks the nearer one.</summary>
+    const string Picture = """
+        module Glow
+        struct Hit { far: float32 ink: float32x3 }
+        fn nearer(a: T, b: T, far: fn(it: T) -> float32) -> T where T in any { return if far(it = a) <= far(it = b) then a else b }
+        fn ball(at: float32x2, r: float32, ink: float32x3) -> Hit { return Hit(far = sqrt(sum(at * at)) - r, ink = ink) }
+        pass main: graphics(screen, clear = (0, 0, 0, 1)) {
+          vertex(i: vertex_index) -> (position, p: float32x2) { return ((corner(i), 0, 1), corner(i)) }
+          fragment(p: float32x2) -> color0 {
+            let one = ball(at = p - (0.4, 0), r = 0.3, ink = (1, 0.4, 0.2))
+            let two = ball(at = p + (0.4, 0), r = 0.4, ink = (0.2, 0.5, 1))
+            let hit = nearer(a = one, b = two, far = (it) { it.far })
+            return (hit.ink * smoothstep(0.02, 0, hit.far), 1)
+          }
+          draw 3
+        }
+        """;
+
+    /// <summary>A shader that calls a function over any type is the one written by hand, byte for byte.</summary>
+    static void Drawn() {
+        string[] Shader(string text) {
+            var made = new Session().Compile([new Source("glow.puck", text)], false);
+            Assert.True(made.Succeeded, $"refused\n{string.Join('\n', made.All.Take(3))}\n{text}");
+            return [.. made.Modules["Glow"].Shaders.Values.Select(Convert.ToHexString).Order(StringComparer.Ordinal)];
+        }
+        var hand = Regex.Replace(Picture.Replace(" where T in any", "", StringComparison.Ordinal), @"\bT\b", "Hit");
+        Assert.True(Shader(Picture).SequenceEqual(Shader(hand)), "The shader of a function over any type differs from the one by hand");
+    }
+
+    public static void Check() {
+        Drawn();
+        Check(1, 24);
+    }
 
     public static void Check(int seed) => Check(seed, 24);
 

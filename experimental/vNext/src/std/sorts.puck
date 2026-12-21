@@ -402,7 +402,6 @@ fn questions(n: u32 in 0..=300) -> u32? {
 
 every(n: u32 in 0..=300) {
   let asked = questions(n = n) else { return false }
-  asked <= n * bit_length(of = n)
+  let halvings = if n == 0 then 0 else 32 - lzcnt(n - 1)  // log2 n, rounded up
+  asked <= n * halvings
 }
-
-fn bit_length(of: u32) -> u32 in 0..=32 { return if of == 0 then 0 else 32 - lzcnt(of - 1) }

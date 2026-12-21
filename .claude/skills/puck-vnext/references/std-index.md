@@ -50,7 +50,9 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 | Module | Exports | Use for |
 |---|---|---|
 | `views.puck` | `most`, `copy`, `clear`, `equal`, `before`, `blank` | Bounds-checked byte view ops (`[u8]` / `&[u8]`), safe downward overlap on `copy`. |
-| `sorts.puck` | `by_key`, `order` | Stable ascending sort of parallel `u64` keys and `u32` ids (insertion, rank, or LSD radix). `order` puts up to 4096 ids in the order of a block, `before = (a, b) { ... }`. |
+| `sorts.puck` | `by_key`, `order`, `order_in` | Stable ascending sort of parallel `u64` keys and `u32` ids (insertion, rank, or LSD radix). `order` puts up to 4,096 things of any type in the order of a block, `before = (a, b) { ... }`; `order_in` takes more, with room from the caller. |
+| `lists.puck` | `place`, `first`, `count`, `holds`, `best`, `reverse`, `shuffle` | Questions and small changes over a view of any type, by a block. |
+| `queues.puck` | `Queue(T)`, `push`, `pop`, `peek`, `clear` | Up to 32 things of one type that wait, in state. |
 | `texts.puck` | `Cursor`, `Writer`, `until`, `follows`, `take`, `word`, `number`, `put`, `put_low`, `put_number`, `put_hex`, `written` | Bounds-checked text parsing and formatting into byte views. |
 | `bytes.puck` | `copy`, `fill`, `equal`, `blank`, `order`, `length`, `append`, `unhex`, `decimal`, `given` | **Raw-pointer unchecked ops** (raw node/stub code only; prefer `Views` and `Texts` where lengths are known). |
 

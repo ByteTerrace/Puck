@@ -114,6 +114,7 @@ Use `puckc ask Chance` for signatures and summaries in file order. A lowercase q
 | Writing `&&`, `||`, `!`, `a < b < c` | Use `and`, `or`, `not`, and join comparisons with `and` (`S007`, `S008`). |
 | Implicit vector broadcast or `v < w` | Construct explicitly (`fixed64x3(x)`). `v == w` and `v != w` compare whole vectors; ask about an order with `all(...)` or `any(...)` (`T007`). |
 | A callback, a closure in a variable, `return` from a block | A parameter `do: fn(i: u32)` takes a block, `do = (i) { ... }`, or a function's name. It exists while compiling: call it or hand it on (`T045`). The block's last expression is its value, and nothing leaves it early (`T044`). |
+| `fn first<T>(items)`, an interface for `T`, a copy for each struct | `fn first(of: [T], that: fn(it: T) -> bool) -> T? where T in any`. The rule is a block of the caller (`T049`). See `Lists`, `Queues`, `Sorts.order`. |
 | `match` with `else` or on `T?`, recursion | Cover every variant with no `else` (`A010`, `A012`). Unwrap `T?` with `else`/`if let` (`T032`). No recursion (`E004`). |
 
 Full table and active checker gaps (including what `raw`/`from_raw` *do* now support): [references/habits.md](references/habits.md).
@@ -147,9 +148,11 @@ All codes, `R011`/`R012`/`R017`/`T002`/`T019`, `X001`–`X010`, and source citat
 | Exact `i128` geometry, symmetry `every` sentences | `segments.puck` |
 | Quaternions, `unit64x4`, exact tie-breaking | `rotations.puck` |
 | Bounds-checked view copy/clear/equal, `u64x4` loops | `views.puck` |
+| Search, count, shuffle and sort anything by a rule | `lists.puck`, `sorts.puck` (`order`) |
+| A queue of any struct in state | `queues.puck` |
 | Stable sort over parallel `keys`/`ids` views | `sorts.puck` |
 
-All 34 `experimental/vNext/src/std/` modules and language-pattern index: [references/std-index.md](references/std-index.md).
+All 36 `experimental/vNext/src/std/` modules and language-pattern index: [references/std-index.md](references/std-index.md).
 
 ## Where to read more
 
@@ -158,6 +161,6 @@ All 34 `experimental/vNext/src/std/` modules and language-pattern index: [refere
 | Full C#/Rust/Lean habits table, ranges, formulas, generics, `every`/`usual` | [references/habits.md](references/habits.md) |
 | Full diagnostic-to-fix table ordered by frequency | [references/diagnostics.md](references/diagnostics.md) |
 | Plain→plant→fast loop, `puckc ask --code`, `puckc prices`, Zen 2 vs Zen 4 | [references/loop.md](references/loop.md) |
-| Complete index of all 34 `experimental/vNext/src/std/*.puck` modules | [references/std-index.md](references/std-index.md) |
+| Complete index of all 36 `experimental/vNext/src/std/*.puck` modules | [references/std-index.md](references/std-index.md) |
 | Language, arithmetic, budget, and world tutorial | `experimental/vNext/spec/lang.md`, `experimental/vNext/spec/arithmetic.md`, `experimental/vNext/spec/budget.md`, `experimental/vNext/spec/author.md` |
 | Doc/message wording and hardware comparison table | `experimental/vNext/spec/words.md`, `experimental/vNext/spec/best.txt`, `experimental/vNext/spec/budget.md` |
