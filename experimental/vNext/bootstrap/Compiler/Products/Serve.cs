@@ -21,30 +21,43 @@ public static class Files {
     static List<(bool Import, string Name)> Names(Source source) {
         var tokens = Lexer.Scan(source, new Diagnostics());
         return [.. tokens.Zip(tokens.Skip(1)).Where(t => t.First.Kind == TokenKind.Name && t.Second.Kind == TokenKind.Name)
-            .Select(t => (Word: source.Slice(t.First.Span), Name: source.Slice(t.Second.Span))).Where(t => t.Word is "import" or "module" or "interface").Select(t => (t.Word is "import", t.Name))];
+            .Select(t => (Word: source.Slice(t.First.Span), Name: source.Slice(t.Second.Span))).Where(t => t.Word is "import" or "module" or "interface").Select(t => (t.Word is "import", t.Name))
+            // `[T; ..=N]` needs the module that keeps the places of a population.
+            .Concat(tokens.Zip(tokens.Skip(1)).Any(t => t is { First.Kind: TokenKind.Semicolon, Second.Kind: TokenKind.Inclusive or TokenKind.Range }) ? [(true, Checker.PlacesIn)] : [])];
     }
 
     internal static List<string> Find(IEnumerable<string> paths, Func<string, Source> read) {
         var files = Given(paths);
-        if (Programs.Standard is not { } standard) return files;
-        var (found, own, wanted) = (files.ToHashSet(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal), new Queue<string>());
-        void Scan(string file) {
-            var source = read(file);
+        files.AddRange(Missing([.. files.Select(read)], read).Except(files).ToList());
+        files.Sort(StringComparer.Ordinal);
+        return files;
+    }
+
+    /// <summary>Returns the files of the standard modules that <paramref name="sources"/> need and do not declare themselves.</summary>
+    static List<string> Missing(List<Source> sources, Func<string, Source> read) {
+        if (Programs.Standard is not { } standard) return [];
+        var (found, own, wanted) = (new List<string>(), new HashSet<string>(StringComparer.Ordinal), new Queue<string>());
+        void Scan(Source source) {
             foreach (var (import, name) in Named.GetValue(source, Names)) {
                 if (import) wanted.Enqueue(name);
                 else if (!source.Standard) own.Add(name);
             }
         }
-        files.ForEach(Scan);
+        sources.ForEach(Scan);
         wanted = new(wanted.Where(name => !own.Contains(name)));
         while (wanted.TryDequeue(out var name)) {
-            if (Path.Combine(standard, $"{name.ToLowerInvariant()}.puck") is var file && File.Exists(file) && found.Add(file)) {
-                files.Add(file);
-                Scan(file);
+            if (Path.Combine(standard, $"{name.ToLowerInvariant()}.puck") is var file && !found.Contains(file) && File.Exists(file)) {
+                found.Add(file);
+                Scan(read(file));
             }
         }
-        files.Sort(StringComparer.Ordinal);
-        return files;
+        return found;
+    }
+
+    /// <summary>Returns a source with the standard modules that it needs.</summary>
+    internal static List<Source> Complete(Source source) {
+        Source Standard(string file) => Read(Programs.Standard!, file);
+        return [source, .. Missing([source], Standard).Select(Standard)];
     }
 
     /// <summary>Returns a common directory for files on one volume, or the working directory for an empty list.</summary>

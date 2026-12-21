@@ -135,6 +135,7 @@ public sealed class Formatter {
     /// <summary>Returns the spacing document between adjacent parts, or null when they are joined without a space.</summary>
     Doc? Gap(SyntaxKind within, Part a, Part b) =>
         within == SyntaxKind.RangedType && Kind(a.Last) == TokenKind.Name && a.Node is null ? Space :
+        a.Node is null && Kind(a.First) == TokenKind.Semicolon ? Space :  // Also before the end of `[T; ..=8]`.
         Kind(b.First) is TokenKind.Comma or TokenKind.Colon or TokenKind.Semicolon or TokenKind.Question or TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.Range or TokenKind.Inclusive
         || a.Node is null && Kind(a.First) is TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.Dot or TokenKind.Range or TokenKind.Inclusive
         || Kind(b.First) == TokenKind.Dot && b.Node is null  // Keep member access dot tight (`.shelf` is a separate node).
@@ -187,8 +188,8 @@ public sealed class Formatter {
         }
         if (parts.FindIndex(p => p.Node is null && Kind(p.First) == TokenKind.OpenBrace) is >= 0 and var open) {
             var before = opened;
-            // A lane-parameterized struct ends with its `where` clause (such as `struct Box { ... } where N in 2..=3`).
-            var after = parts.FindLastIndex(p => p.Node is { Kind: SyntaxKind.Where });
+            // A struct can end with `where` clauses (such as `struct Box { ... } where N in 2..=3`).
+            var after = parts.FindIndex(open, p => p.Node is { Kind: SyntaxKind.Where or SyntaxKind.Fact });
             var ends = after > open ? after : parts.Count;
             var body = Body(s.Kind, parts[open..ends]);
             Doc whole = open == 0 ? new Group(body, opened > before) : Join(Words(s.Kind, parts[..open]), Space, new Group(body, opened > before));

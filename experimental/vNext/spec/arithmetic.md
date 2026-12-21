@@ -197,7 +197,7 @@ timeless:   c = (low32(j >> 2), high32(j >> 2), 0, s)       for j in u64
 
 `world` is the [WorldId](input.md#1-identities). `instance` is the module instance's first
 `was` key in the [plan](plan.md#the-sim-section-in-order), else its key. `source` is the source's first `from` name,
-else its name. `block` is `begin`, `tick` or the name of a script, and empty for a timeless source. `tick` is the TickEnv's tick
+else its name. `block` is `begin`, `tick` or the first name of a script, and empty for a timeless source. `tick` is the TickEnv's tick
 ([ABI](abi.md#entry-points)). In examples, `world` is `SHA-256("example")` and `instance` is the module's name.
 
 `next(src)` takes `j` from a `u32` count of the run's earlier `next(src)`; drawing at count 2^32 − 1 faults.

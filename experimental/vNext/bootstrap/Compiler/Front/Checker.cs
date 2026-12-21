@@ -125,7 +125,7 @@ public sealed partial class Checker {
     /// <summary>Returns the modules imported by <paramref name="syntax"/> (including owner inputs) in source order.</summary>
     public static IEnumerable<(string Name, Span Span)> ImportsOf(Syntax syntax) =>
         syntax.Nodes.Where(n => n.Kind is SyntaxKind.Import or SyntaxKind.Input).Select(i => i.Kind == SyntaxKind.Input ? OwnerOf(syntax, i) : i.Token(TokenKind.Name, 1) is { } t ? (syntax.TextOf(t), t.Span) : null)
-            .OfType<(string, Span)>().DistinctBy(i => i.Item1);
+            .OfType<(string, Span)>().Concat(PopulationsOf(syntax).Take(1).Select(f => (PlacesIn, f.Nodes[0].Span))).DistinctBy(i => i.Item1);
 
     /// <summary>Returns a candidate owner module for an unqualified input type not defined locally or by the language.</summary>
     static (string Name, Span Span)? OwnerOf(Syntax module, Syntax input) =>
@@ -581,6 +581,7 @@ public sealed partial class Checker {
                         Help = "Remove the default value.",
                     }, Stand(new Span(s.Nodes[0].Span.End, s.Span.End), ""));
                 }
+                if (HoldsFacts(type)) type = NotKept(type, s.Nodes[0].Span);
                 if (type is Ty.Owner) {
                 } else if (!type.IsUnknown && !type.IsSeat && !type.IsPort && type.Asking is null) {
                     Error("T009", s.Nodes[0].Span, type is Ty.Array ? new($"Invalid input type `{type}`") {
@@ -707,7 +708,8 @@ public sealed partial class Checker {
         if (members.Count == 0) {
             Error("T010", s.Declared!.Value.Span, new($"Struct `{name}` must declare at least one member") { Help = "Add at least one member to the struct." }, StandAt(s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End, " value: i32 "));
         }
-        return new Ty.Record(name, members.ToArray(), Lineages(s, SyntaxKind.Member, members.Select(m => m.Name), "a member").Select(r => r.Name).ToArray(), "");
+        var made = new Ty.Record(name, members.ToArray(), Lineages(s, SyntaxKind.Member, members.Select(m => m.Name), "a member").Select(r => r.Name).ToArray(), "");
+        return s.Child(SyntaxKind.Fact) is null ? made : made with { Facts = FactsOf(s, made) };
     }
 
     /// <summary>Evaluates a struct member's default value, if declared.</summary>
@@ -782,7 +784,7 @@ public sealed partial class Checker {
     Seq<string> BareNames(Syntax item) => item.Child(SyntaxKind.Lineage) is { } l
         ? l.All(SyntaxKind.Name).Where(x => x.Text.Length > 0 && Text(new Span(x.Span.End, l.Span.End)).TrimStart().StartsWith('(')).Select(x => x.Text).ToArray() : Seq<string>.Empty;
 
-    static Seq<string> EarlierNames(Syntax item) => item.Child(SyntaxKind.Lineage) is { } l ? l.All(SyntaxKind.Name).Select(x => x.Text).Where(x => x.Length > 0).ToArray() : Seq<string>.Empty;
+    internal static Seq<string> EarlierNames(Syntax item) => item.Child(SyntaxKind.Lineage) is { } l ? l.All(SyntaxKind.Name).Select(x => x.Text).Where(x => x.Length > 0).ToArray() : Seq<string>.Empty;
 
     /// <summary>
     /// Checks that active, <c>from</c>, and <c>retired</c> names in a saved type are pairwise distinct, returning retired names.
@@ -993,7 +995,7 @@ public sealed partial class Checker {
         }
         if (module.Syntax.Child(SyntaxKind.State) is { Exported: true } block && OwnState() is { IsBroken: false } state) {
             foreach (var f in block.All(SyntaxKind.Field).Where(f => f.Nodes.Count > 0)) {
-                Rests(Quiet().Stored(f.Nodes[0], field: true), f.Nodes[0].Span, $"state field `{NameOf(f, 0)}`");
+                Rests(Quiet().InState(f), f.Nodes[0].Span, $"state field `{NameOf(f, 0)}`");
             }
             module.Types["State"] = state.Homed(module.Name);
         }
@@ -1129,6 +1131,7 @@ public sealed partial class Checker {
         if (Lost(new Span(f.Syntax.Span.Start, f.Syntax.Child(SyntaxKind.Block)?.Span.Start ?? f.Syntax.Span.End))) {
             f.Result = Ty.Unknown;
         }
+        FactsOf(f);
         foreach (var (type, span) in f.Parameters.Select(p => (p.Type, p.Span)).Append((f.Result, f.Syntax.Span))) {
             Touch(type, span, f);
         }
@@ -1163,7 +1166,8 @@ public sealed partial class Checker {
         if (ConstantExpression(first, type, "a range end") is not Literal { Type.IsUnknown: false } low) {
             return Ty.Unknown;
         }
-        f.End = new((byte)at, length, (byte)(s.Token(TokenKind.Inclusive) is null ? 1 : 0));
+        var inclusive = s.Token(TokenKind.Inclusive) is not null;
+        f.Facts = new[] { new Fact(new FactName[] { new(-1, 0, 1), new(at, length ? 1 : 0, -1) }, inclusive ? 0 : 1, $"{ResultName} {(inclusive ? "<=" : "<")} {last.Text}") };
         var all = Range.Of(type.Type);
         return low.Range.Low == all.Low ? type : new Ty.Plain(type.Type, new Bounds(low.Range.Low, all.High) { Written = $" in {first.Text}.." });
     }
@@ -1338,6 +1342,12 @@ public sealed partial class Checker {
             }, Stand(s.Span, "u64"));
             return Ty.Unknown;
         }
+        if (IsPopulation(s)) {
+            Error("T048", s.Span, new("A population can only be a field of `state`") {
+                Help = "Use `[T; N]` for an array, or move the population into `state`.",
+            }, Stand(s.Span, "u32"));
+            return Ty.Unknown;
+        }
         var element = Stored(s.Nodes[0], field: true);
         var count = Whole(s.Nodes[1], "an array's length");
         if (element.IsUnknown || element.IsBroken || count is null) {
@@ -1412,7 +1422,7 @@ public sealed partial class Checker {
         }
         var quiet = Quiet();
         Shapes();
-        var members = (block?.All(SyntaxKind.Field) ?? []).Where(f => f.Token(TokenKind.Name) is not null && f.Nodes.Count > 0).Select(f => (NameOf(f, 0)!, quiet.Stored(f.Nodes[0], field: true)))
+        var members = (block?.All(SyntaxKind.Field) ?? []).Where(f => f.Token(TokenKind.Name) is not null && f.Nodes.Count > 0).Select(f => (NameOf(f, 0)!, quiet.InState(f)))
             .Concat(scripts.Values.Where(s => s.Of is null).Select(s => (s.Name, (Ty)s.Type!))).Concat(ShowsLeft ? [(Scripts.Clock, Ty.U32)] : []).DistinctBy(m => m.Item1).ToArray();
         return ownState = new Ty.Record("State", members, "");
     }
@@ -1531,6 +1541,10 @@ public sealed partial class Checker {
             return StandingBeside(name, Type(beside), s.Token(TokenKind.Name, 1) is { } more ? s.TextOf(more) : "", s.Span);
         }
         if (s.Token(TokenKind.Dot) is not null) {
+            if (PopulationIn(module.Syntax, name) is { } field && s.Token(TokenKind.Name, 1) is { } id && s.TextOf(id) == MemberName) {
+                Noted(n.Span, "", "state", name, Uses.Types);
+                return MostOf(field.Nodes[0], Quiet()) is { } count ? Ty.Population.Id(name, count) : Ty.Unknown;
+            }
             if (Imported(name, n.Span, Stand(s.Span, "ptr")) is not { } face || s.Token(TokenKind.Name, 1) is not { } member) {
                 return Ty.Unknown;
             }
@@ -1952,7 +1966,7 @@ public sealed partial class Checker {
             return;
         }
         var (name, typeNode) = (s.TextOf(n), s.Nodes[0]);
-        var type = Stored(typeNode, field: true);
+        var type = InState(s);
         if (type.Parts.Any(l => l.IsFloat)) {
             Error("E001", typeNode.Span, new($"State field `{name}` cannot contain floating-point numbers") {
                 Note = "Simulation state must produce identical bits across machines.",
@@ -2029,6 +2043,14 @@ public sealed partial class Checker {
             defaults = Constants(UnknownValue, type);
         } else {
             defaults = Constants(ConstantExpression(v, type, $"the default of `{name}`"), type);
+        }
+        if (HoldsFacts(type)) NotKept(type, typeNode.Span);
+        if (Foreign(type) is { } elsewhere) {
+            Error("T026", typeNode.Span, new($"`{elsewhere}` is a script of another module, which this state cannot run") {
+                Note = "The scripts of a struct go on in the state of the module that declares it.",
+                Help = "Keep these structs in the state of that module, or declare one here.",
+            }, Stand(typeNode.Span, "u32"));
+            type = Ty.Unknown;
         }
         if (Declare(name, "a state field", n.Span)) {
             module.Fields.Add(new FieldSymbol(new Variable(name, type, VariableKind.State, n.Span, module.Fields.Count) { Mutable = true }, EarlierNames(s), defaults, n.Span, typeNode.Span, s.Span) { Elements = elements });
@@ -2133,12 +2155,13 @@ public sealed partial class Checker {
             }
         }
         foreach (var f in new[] { module.Begin, module.Tick, module.Migrate }.OfType<FunctionSymbol>().Concat(module.Functions.Where(f => f.Steps))) {
-            foreach (var (name, effect, result, node, span) in f.Calls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, c.Callee.Node, c.Span))
-                .Concat(f.OutsideCalls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, Node: (string?)"it requires node code", c.Span)))) {
+            // Of an imported function only the effect is known, and not why. All of std's `Cpu` asks for the processor.
+            foreach (var (name, effect, result, node, asks, span) in f.Calls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, c.Callee.Node, Asks: c.Callee.Node is AsksWhich or AsksStates, c.Span))
+                .Concat(f.OutsideCalls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, Node: (string?)"it requires node code", Asks: c.Callee.Library == "Cpu", c.Span)))) {
                 if (effect == Effect.Node) {
                     Error("E002", span, new($"{FunctionSymbol.Said(name)} cannot run in `{f.Name}`") {
                         Note = $"Simulation excludes node code. Here {node ?? "the call requires node code"}.",
-                        Help = "Move this work outside simulation.",
+                        Help = asks ? AnyProcessor : "Move this work outside simulation.",
                     }, Stand(span, result == Ty.None ? "" : Zero(result)));
                 } else if (effect.HasFlag(Effect.Floats)) {
                     Error("E001", span, new($"{FunctionSymbol.Said(name)} uses floating-point numbers and cannot run in `{f.Name}`") {

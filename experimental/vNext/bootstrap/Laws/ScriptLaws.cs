@@ -49,7 +49,9 @@ static unsafe class ScriptLaws {
             if (at is not { } mine || due > world.Now || until?.Invoke() == false) return;
             until = null;
             Drawn = 0;
-            if (mine.MoveNext()) (due, until) = (world.Now + mine.Current.Ticks, mine.Current.Until);
+            var waits = mine.MoveNext();
+            if (at != mine) return;  // Its struct was written whole meanwhile, and what it did until here was its last.
+            if (waits) (due, until) = (world.Now + mine.Current.Ticks, mine.Current.Until);
             else Stop();
         }
     }
@@ -161,6 +163,14 @@ static unsafe class ScriptLaws {
                 case 9: {
                     var name = script;
                     return Line("log = wrap(log + next(sea))", l => world.Log = unchecked(world.Log + Philox.Draw(instance, Philox.Source("sea", name), false, world.Now, (ulong)(uint)(l.Self.Unit << 16) + l.Self.Drawn++)));
+                }
+                case 13 when each: {
+                    var (x, y) = (Number(scope), Number(scope));
+                    return Line($"units[{x.Text} % 3] = Unit(v = {y.Text})", l => {
+                        var (at, v) = (x.Of(l) % Many, y.Of(l));
+                        world.Scripts[$"turns[{at}]"].Stop();
+                        world.Units[at] = v;
+                    });
                 }
                 case 10 when starts: {
                     var x = Number(scope);

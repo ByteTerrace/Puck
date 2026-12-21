@@ -17,53 +17,45 @@ input born: u32 in 0..=room = 0      // how many sheep the strip begins with
 input beyond: [enter; room]          // a question for each sheep that can stand at the edge
 
 state {
-  flock: [Sheep?; room] = none
+  flock: [Sheep; ..=room]
   gone: u32 = 0            // sheep that went over to the other strip
   together: u32 = 0        // the most that went over in one tick
 }
 
 /// Takes a sheep that walks in from the other strip. Returns whether there was room for it.
-export fn enter(own: &State, door: asker in 0..room, sheep: Sheep) -> bool {
-  for i in 0..room {
-    if own.flock[i] != none { continue }
-    own.flock[i] = sheep
-    return true
-  }
-  return false
-}
+export fn enter(own: &State, door: asker in 0..room, sheep: Sheep) -> bool { return own.flock.add(sheep) != none }
 
 example {
   let own = stack(State)
-  enter(own = &own, door = 0, sheep = Sheep(at = 4, pace = -0.1, mark = 7))
-  own.flock[0] != none
+  for i in 0..room { enter(own = &own, door = i, sheep = Sheep(at = 4, pace = -0.1, mark = i)) }
+  own.flock.count == room
+  not enter(own = &own, door = 0, sheep = Sheep(at = 4, pace = -0.1, mark = 9))
 }
 
 begin {
   // Three start side by side at the same pace, and then three more at another one.
-  for i in 0..born { flock[i] = Sheep(at = 0, pace = if i < 3 then 0.02 else 0.03, mark = i + 1) }
+  for i in 0..born { flock.add(Sheep(at = 0, pace = if i < 3 then 0.02 else 0.03, mark = i + 1)) }
 }
 
 tick {
   var over: u32 in 0..=room = 0
-  for i in 0..room {
-    let sheep = flock[i] else { continue }
-    if let taken = beyond[i].answer {
+  for (id, sheep) in &flock {
+    if beyond[id.place].waits { continue }       // It stands at the edge until the answer comes.
+    if let taken = beyond[id.place].answer {
       if taken {
-        flock[i] = none      // From now on it is the other strip's.
+        flock.remove(id)       // From now on it is the other strip's.
         over += 1
       } else {
-        flock[i] = Sheep(at = width, pace = -sheep.pace, mark = sheep.mark)
+        sheep.pace = -sheep.pace
       }
       continue
     }
-    if beyond[i].waits { continue }      // It stands at the edge until the answer comes.
-    let at = clamp(sheep.at + sheep.pace, 0, width)
-    let pace = if at == 0 then abs(sheep.pace) else sheep.pace
-    if at == width and pace > 0 {
-      // It enters the other strip at the same edge and walks towards that fence.
-      if beyond[i].ask(sheep = Sheep(at = width, pace = -pace, mark = sheep.mark)) { continue }
+    sheep.at = clamp(sheep.at + sheep.pace, 0, width)
+    if sheep.at == 0 { sheep.pace = abs(sheep.pace) }
+    // It enters the other strip at the same edge and walks towards that fence.
+    if sheep.at == width and sheep.pace > 0 {
+      let _ = beyond[id.place].ask(sheep = Sheep(at = width, pace = -sheep.pace, mark = sheep.mark))
     }
-    flock[i] = Sheep(at = at, pace = pace, mark = sheep.mark)
   }
   gone = wrap(gone + over)
   together = max(together, over)
@@ -72,18 +64,18 @@ tick {
 example {
   let own = stack(State)
   let beyond = stack([enter; room])
-  own.flock[3] = Sheep(at = 3.99, pace = 0.1, mark = 7)
-  own.flock[5] = Sheep(at = 3.99, pace = 0.1, mark = 8)
+  let one = own.flock.add(Sheep(at = 3.99, pace = 0.1, mark = 7)) else { return false }
+  let other = own.flock.add(Sheep(at = 3.99, pace = 0.1, mark = 8)) else { return false }
   tick(own = &own, beyond = beyond)
-  beyond[3].waits
-  beyond[5].waits
+  beyond[one.place].waits
+  beyond[other.place].waits
 
   // The strip beyond has taken one of them. The other one waits on.
-  beyond[3].waits = false
-  beyond[3].answer = true
+  beyond[one.place].waits = false
+  beyond[one.place].answer = true
   tick(own = &own, beyond = beyond)
-  own.flock[3] == none
-  own.flock[5] != none
+  own.flock[one] == none
+  own.flock[other] != none
   own.gone == 1
 }
 

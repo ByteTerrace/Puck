@@ -234,7 +234,7 @@ public static partial class FrontLaws {
         // An integer compared with `fixed64` lanes uses whole numbers: `all(v <= n)` with `n <= 10` only proves `v <= 10`.
         ("R015", View, "BODY", "export fn bad(v: fixed64x2 in 0..=100, n: i32 in 0..=10) -> fixed64x2 in 0..=1 { if all(v <= n) { return v } return (0, 0) }"),
         // `wrap` stops at `abs`, `min`, `max`, `clamp`, and calls; `sat` holds one operation with fitting operands; formulas allow 9 digits.
-        ("R001", View, "BODY", "export fn g(x: i8) -> i8 { return wrap(abs(x * x)) }"),
+        ("R001", View, "BODY", "fn f(a: u128, b: u128) -> u128 { return wrap((a * b) / 3) }"),
         ("R001", View, "BODY", "export fn g(x: i8) -> i8 { return sat(x * x + 1) }"),
         ("R016", View, "BODY", "export fn g(q: fixed64) -> bool { return q * 2 < 0.1234567891 }"),
         // Calls never broadcast a scalar to a vector (even when `N` is open); `fixed64x3(r)` broadcasts from a scalar.

@@ -238,11 +238,12 @@ public sealed partial class Checker {
     Flow last = new();
 
     void Code(FunctionSymbol f, Syntax block, Where place) {
-        var (savedWhere, savedCurrent, savedFlow) = (where, current, flow);
-        (where, current, flow) = (place, f, new Flow());
+        var (savedWhere, savedCurrent, savedFlow, savedWidest) = (where, current, flow, widest);
+        (where, current, flow, widest) = (place, f, new Flow(), []);
         foreach (var p in f.Parameters) {
             Introduce(p);
         }
+        foreach (var fact in f.Facts.Where(x => !x.OfResult)) Learned(fact, OfParameters(f));
         f.Body = scripting is { } script ? Scripted(script, block) : Statements(block, f.Result);
         if (f.Effect.HasFlag(Effect.Sim) || f.Body.Count > 0 && said.Count > 0) {
             Escapes.Check(f, (at, problem) => Error("E011", said.TryGetValue(at, out var span) ? span : block.Span, at switch {
@@ -267,6 +268,11 @@ public sealed partial class Checker {
                     Places = place.Span.Length > 0 ? [(place.Span, "bound here")] : [],
                     Help = "Separate the operations so the call does not receive both references.",
                 }
+                : place.Of is Ty.Population ? new($"{name} may be gone: a member of `{place.Text.TrimStart('&')}` may have been removed") {
+                    Note = "The check does not know which member goes.",
+                    Places = place.Span.Length > 0 ? [(place.Span, "bound here")] : [],
+                    Help = $"Use {name} before the member is removed, or `continue` or `return` after it.",
+                }
                 : new($"Reference {name} into `{place.Text}` may be invalid after a write") {
                     Note = "A write to the same enum or optional type can change the variant. The check ignores indices.",
                     Places = place.Span.Length > 0 ? [(place.Span, "bound here")] : [],
@@ -289,7 +295,7 @@ public sealed partial class Checker {
             Retire(p);
         }
         last = flow;
-        (where, current, flow) = (savedWhere, savedCurrent, savedFlow);
+        (where, current, flow, widest) = (savedWhere, savedCurrent, savedFlow, savedWidest);
     }
 
     /// <summary>Records a reference to a local variable or parameter if applicable.</summary>
@@ -585,7 +591,7 @@ public sealed partial class Checker {
         if (said.Kind == SyntaxKind.Invoke && (said.Nodes[0].Text is "store" or "tick" or "begin" || Started(said) is not null || Quietly(said, null).Type == Ty.None)) {
             return CallStatement(s);
         }
-        var holds = Fit(said, Ty.Bool);
+        var holds = Adds(said) ? Arrived(said) ?? UnknownValue : Fit(said, Ty.Bool);
         Narrow(holds, true);
         // Payload enums have no single scalar representation to print in the failure report.
         if (holds is Comparison { Op: Cmp.Eq, A: { Exact: null, Type: not Ty.Enum { Holds: true } }, B.Exact: null } eq) {
@@ -681,6 +687,7 @@ public sealed partial class Checker {
                     return null;
                 }
                 turn = Flow.Either(turn, flow.Gains);
+                if (s.Kind == SyntaxKind.Continue || !Plants.Has(Plants.BreakUnseen)) Stands();
                 flow.Dead = true;
                 return s.Kind == SyntaxKind.Break ? new Break() : new Continue();
             case SyntaxKind.Call: return CallStatement(s);
@@ -867,6 +874,16 @@ public sealed partial class Checker {
         }
         var steps = new List<Statement>();
         place = Steady(place, ahead ?? steps);
+        if (place.Home is not null) {
+            asked = true;
+            if (failing is null || ahead is null) {
+                Error("T048", value.Span, new($"`{value.Text}` may be gone") {
+                    Help = "Use `if let`, or add an `else` branch that exits.",
+                }, StandAt(value.Span.End, $" else {{ return {Zero(current.Result)} }}"));
+                return null;
+            }
+            place = Met(place, value.Span);
+        }
         if (place.Type is Ty.Enum { Optional: true } perhaps) {
             asked = true;
             if (failing is null) {
@@ -888,9 +905,37 @@ public sealed partial class Checker {
         if (p is { Leaf: 0, Lane: < 0, Count: 1, Root: { Mutable: false, Kind: VariableKind.Local } } && value.Type.Scalar is { IsInt: true, IsVector: false }) {
             derived[p.Root] = value;
         }
+        if (Linear(value) is var (itself, by) && itself.Root == p.Root && TermOf(new Read(p)) == itself) {
+            flow.Move(p, itself, by, value.Range);
+            return;
+        }
+        if (Escapes.Within(value, e => e is Read { Place: var old } && old.Root == p.Root && old.Leaf < p.Leaf + p.Count && p.Leaf < old.Leaf + old.Count) && !Plants.Has(Plants.SelfUnseen)) {
+            Rewritten(p, value);
+            return;
+        }
         flow.Become(p, value.Range);
         Learn(new Read(p), 0, value);
         Learn(value, 0, new Read(p));
+    }
+
+    /// <summary>
+    /// A name takes a value that is made from the name itself, as in <c>n = sat(n + m)</c>. In the value it means what it was before: only what the value says of
+    /// other names is learned, and what was known of the name stays where the value cannot have crossed it.
+    /// </summary>
+    void Rewritten(Place p, Expr value) {
+        var name = new Read(p);
+        bool Same(Expr e) => Escapes.Within(e, x => x is Read { Place: var old } && old.Root == p.Root && old.Leaf < p.Leaf + p.Count && p.Leaf < old.Leaf + old.Count);
+        var (over, under) = (Over(value).ToList(), Under(value).ToList());
+        if (Middle(value) is var (low, high, less)) {
+            over.Add((high, less));
+            under.Add((low, 0));
+        }
+        var self = TermOf(name);
+        var grows = self is not null && under.Any(u => Linear(u.At) is var (x, by) && x == self && by + u.More >= 0);
+        var shrinks = self is not null && over.Any(o => Linear(o.At) is var (x, by) && x == self && by - o.Less <= 0);
+        flow.Become(p, value.Range, self, grows, shrinks);
+        foreach (var (at, by) in over.Where(o => !Same(o.At))) Learn(name, by, at);
+        foreach (var (at, by) in under.Where(u => !Same(u.At))) Learn(at, by, name);
     }
 
     Store Written(Place p, Expr value) {
@@ -902,7 +947,7 @@ public sealed partial class Checker {
                 whole = q.Then;
             }
             // Calls and memory reads give no length guarantee beyond the view type limit.
-            var given = whole is Build { Parts: { Count: 2 } parts } ? parts[1] : whole is Read r ? ReadPlace(r.Place with { Leaf = r.Place.Leaf + 1, Count = 1, Type = Ty.U64 }) : null;
+            var given = whole is Build { Parts: { Count: 2 } parts } ? parts[1] : whole is Read r ? ReadPlace(r.Place with { Leaf = r.Place.Leaf + 1, Count = 1, Type = Ty.U64 }) : LengthOf(whole);
             if (given is null) {
                 flow.Become(length, ((Ty.View)p.Type).Lengths);
             } else {
@@ -946,6 +991,7 @@ public sealed partial class Checker {
         var outer = (compound, reached, summing);
         (compound, summing) = (s.Compound is null ? null : s, false);
         var made = Assigned(s);
+        if (standing is not null && made is not null) carried.Add(s.Span.Start);
         (compound, reached, summing) = outer;
         return made;
     }
@@ -1037,7 +1083,7 @@ public sealed partial class Checker {
             }, StandAt(p.Root.Span.End + DeclaredTypeLength(p.Root), $" = {Zero(p.Root.Type)}"));
             return null;
         }
-        return value.Type.IsUnknown ? null : Written(p, value);
+        return value.Type.IsUnknown || !Keeps(s, value) ? null : Written(p, value);
     }
 
     /// <summary>Checks an assignment to memory through a view, reference, or pointer-backed struct.</summary>
@@ -1058,13 +1104,15 @@ public sealed partial class Checker {
         }
         var spot = SpotOf(place.At);  // Capture spot before RHS evaluation can invalidate it.
         var value = Fit(right, place.Type);
-        if (value.Type.IsUnknown) {
+        if (value.Type.IsUnknown || !Keeps(left, value)) {
             return null;
         }
         flow.Wrote(spot, place.Type);
         var held = spot is { } at && Counts(place.Type) && !GivesState(right) ? flow.In(at, place.Type) : null;
         if (held is not null) {
             Become(Whole(held), value);
+        } else if (spot is { } view && place.Type is Ty.View { Count: null } && !GivesState(right) && LengthOf(value) is { } length) {
+            Become(Whole(flow.In(view with { Past = view.Past + 8 }, Ty.U64)), length);
         }
         var write = new MemoryWrite(place.Type, place.At, value) { Holds = held };
         said[write] = right.Span;
@@ -1484,6 +1532,7 @@ public sealed partial class Checker {
         following = following is null ? null : [.. following, .. all.Select(a => a.Of)];
         loops++;
         var statements = Statements(body, result);
+        Stands();
         loops--;
         if (changed is not null) {
             before.Changed?.UnionWith(changed);
@@ -1523,6 +1572,17 @@ public sealed partial class Checker {
     Statement? For(Syntax s, Ty result) {
         if (s.Token(TokenKind.Name, 1) is not { } n || s.Nodes.Count == 0 || s.Nodes[^1] is not { Kind: SyntaxKind.Block } body) {
             return null;
+        }
+        if (s.Nodes is [_, _] && s.Nodes[0].Kind != SyntaxKind.Block) {
+            if (Waits(body)) {
+                Error("E015", First(body), new($"A loop over the members of `{s.Nodes[0].Text.TrimStart('&')}` cannot wait") {
+                    Note = "Members come and go while a script waits, and the loop visits those that lived when it began.",
+                    Help = "Wait before or after the loop, or keep the names that matter in typed locals of type `" + s.Nodes[0].Text.TrimStart('&') + ".Id`.",
+                }, Stand(First(body), ""));
+                return null;
+                static Span First(Syntax b) => b.Kind == SyntaxKind.Wait ? b.Span : First(b.Nodes.First(n => n.Holds(SyntaxKind.Wait)));
+            }
+            return Each(s, s.Nodes[0], body, result);
         }
         if (Waits(body)) {
             return WaitingFor(s, n, body, result);
@@ -1621,6 +1681,7 @@ public sealed partial class Checker {
             flow.Learn(new Term(stop, -block), -past, whole);
         }
         var all = Accumulators(body);
+        var relations = Relations(body);
         Havoc(body);
         var counter = new Variable(s.TextOf(n), first.Type, VariableKind.Local, n.Span);
         Introduce(counter);
@@ -1643,6 +1704,8 @@ public sealed partial class Checker {
         var turns = BigInteger.Clamp(trips, 0, bound);
         var gained = Gains(body, result, all);
         Reach(flow, all, gained, BigInteger.Max(0, turns - 1));
+        Still(body, result, relations);
+        relations.ForEach(r => before.Learn(r.A, r.More, r.B));
         // An integer accumulator gaining at most 1 per iteration keeps its offset relative to the loop counter.
         var paced = all.Where(a => a.Of.Type.Pir is { IsInt: true, IsVector: false } && gained.TryGetValue(KeyOf(a.Of), out var gain) && gain.High <= 1 && !a.Start.IsEmpty).ToList();
         paced.ForEach(a => flow.Learn(new Term(a.Of.Root, a.Of.Leaf), first.Range.Low - a.Start.High, new Term(counter, 0)));
@@ -1671,6 +1734,7 @@ public sealed partial class Checker {
         }
         var nth = ++current.Loops;
         var all = Accumulators(body, s.Nodes[0]);
+        var relations = Relations(body, s.Nodes[0]);
         Havoc(body);
         var bound = 0L;
         if (s.Nodes[1].Text == "unbounded") {
@@ -1688,6 +1752,7 @@ public sealed partial class Checker {
         }
         var gained = bound == 0 ? [] : Gains(body, result, all, s.Nodes[0]);
         Reach(flow, all, gained, bound);
+        Still(body, result, relations, s.Nodes[0]);
         var condition = Fit(s.Nodes[0], Ty.Bool);
         Doubt(s.Nodes[0]);
         var before = flow;
@@ -1697,6 +1762,7 @@ public sealed partial class Checker {
         var statements = Loop(body, result, all, bound);
         flow = before;
         Havoc(body);  // Forget facts the loop body could have invalidated on a previous iteration.
+        relations.ForEach(r => flow.Learn(r.A, r.More, r.B));
         if (bound == 0) {
             Unfollowed(body, all);
         } else {
@@ -1720,35 +1786,6 @@ public sealed partial class Checker {
         return new Branch(over, past, Seq<Statement>.Empty);
     }
 
-    /// <summary>Returns the parameter or view length serving as the current function's symbolic return upper bound.</summary>
-    Expr EndOf(ResultEnd end) => ReadPlace(current.Parameters[end.Parameter] is var p && end.Length ? new Place(p, 1, 1, -1, Ty.U64) : Whole(p));
-
-    /// <summary>Returns whether a callee's symbolic return bound satisfies the current function's return bound.</summary>
-    bool Passes((int More, Expr End) known) => Proves(known.End, current.End!.Value.More - known.More, EndOf(current.End.Value));
-
-    /// <summary>Checks the symbolic upper bound after the constant lower bound. Short <c>clamp</c> needs proof that the range is nonempty.</summary>
-    Expr AtEnd(Expr value, Ty result, Syntax node) {
-        if (value.Type.IsUnknown || current.End is not { } end) return value;
-        var stop = EndOf(end);
-        if (Proves(value, end.More, stop)) return value;
-        var low = result.Domain.Low;
-        var room = Proves(Constant(new Ty.Plain(result.Pir!), low), end.More, stop);
-        if (room && ShortClamp(Ungroup(node))) {
-            var type = new Ty.Plain(result.Pir!);
-            var high = end.More == 0 ? stop : new Operate(type, Arith.Sub, Mode.Proved, stop, Constant(type, 1)) {
-                Range = new(low, stop.Range.High - 1),
-            };
-            return new Operate(type, Arith.Min, Mode.Proved, value, high) { Range = Range.Arith(Arith.Min, value.Range, high.Range) };
-        }
-        var name = current.Parameters[end.Parameter].Name;
-        var last = (end.Length ? $"length({name})" : name) + (end.More == 0 ? "" : " - 1");
-        return Bad("R015", node.Span, new($"Cannot prove that {Quoted(node.Text, "this result")} is in the range `{low}..={last}`") {
-                Note = $"The inferred range is {Said(value)}.{(room ? "" : $" The declared range `{low}..={last}` may be empty.")}",
-                Help = room ? "Use `clamp(...)` to clamp the result to the range, or guard the return with `if`." : "Ensure the range is nonempty, or make the result optional and return `none` for an empty range.",
-            },
-            room ? Stand(node.Span, $"clamp({node.Text})") : current.Result is Ty.Maybe ? Stand(node.Span, "none") : Stand(ResultNode(current.Syntax)!.Value.Span, $"{new Ty.Plain(result.Pir!)}"));
-    }
-
     Statement? Give(Syntax s, Ty result) {
         Expr? value = null;
         if (s.Nodes.Count > 0) {
@@ -1760,7 +1797,7 @@ public sealed partial class Checker {
                         : new Build(maybe, maybe.Leaves.Select(l => (Expr)new Literal(new Ty.Plain(l), Enumerable.Repeat(UInt128.Zero, l.Lanes).ToArray())).ToArray()));
                 }
                 var answer = node.Kind is SyntaxKind.Invoke or SyntaxKind.Instead || KeptIn(node) is not null ? Opened(BindPlace(node, maybe.Of)) : null;
-                if (answer is { Type: Ty.Maybe } && Same(answer.Type, maybe) && (current.End is null || ending.TryGetValue(answer, out var known) && Passes(known))) {
+                if (answer is { Type: Ty.Maybe } && Same(answer.Type, maybe) && Passes(answer, maybe.Of)) {
                     var passes = new Leave(answer);  // Propagates `none` directly from the callee.
                     said[passes] = node.Span;
                     return passes;
@@ -1875,6 +1912,9 @@ public sealed partial class Checker {
             return at.Type.IsUnknown || value.Type.IsUnknown ? null : new MemoryWrite(type!, at, value);
         }
         alone = call.Span;
+        if (call.Nodes[0] is { Kind: SyntaxKind.Select, Nodes.Count: > 0 } to && to.Token(TokenKind.Name) is { } named && Peopled(call, to, to.TextOf(named)) is { } done) {
+            return done is Sequence { First: var steps } ? new Do(new Sequence(steps, Constant(Ty.U32, 0))) : null;
+        }
         var bound = Bind(call, null);
         if (bound is Invoke { Type: var answer } && answer != Ty.None) {
             if (answer == current.Result && current.Syntax.Child(SyntaxKind.Block)?.Nodes is [.., var end] && end == s) {

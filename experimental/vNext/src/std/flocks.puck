@@ -257,7 +257,7 @@ fn add(m: Mean, v: fixed64x3, weight: fixed64 in 0..=1) -> Mean {
     x = wrap(m.x + raw(v.x) * w),
     y = wrap(m.y + raw(v.y) * w),
     z = wrap(m.z + raw(v.z) * w),
-    weight = wrap(m.weight + u64(w)),
+    weight = wrap(m.weight + w),
   )
 }
 
@@ -923,7 +923,7 @@ fn drawn_plane(d: &Draws) -> fixed64x3 {
 fn mixed(h: u64, v: fixed64x3) -> u64 {
   let a = wrap((h ^ u64(raw(v.x))) * 0x100000001B3)
   let b = wrap((a ^ u64(raw(v.y))) * 0x100000001B3)
-  return wrap((b ^ u64(raw(v.z))) * 0x100000001B3)
+  return wrap((b ^ raw(v.z)) * 0x100000001B3)
 }
 
 // Returns the FNV-1a hash of `cases` generated inputs for function `which`: 0 `direction`, 1 `capped`, 2 `planar`,

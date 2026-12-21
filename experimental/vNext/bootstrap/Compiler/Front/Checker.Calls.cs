@@ -408,11 +408,12 @@ public sealed partial class Checker {
         }
         var args = Arguments(s, f.Parameters.Select(p => p.Type).ToList());
         Noted(s.Nodes[0].Span, "", f.Of?.Name ?? f.Name, null, Uses.Calls);
+        if (args is not null && !Satisfies(s, f.Of?.Name ?? f.Name, f.Facts, args)) return UnknownValue;
         if (where == Where.Constant) {
             return args is null || f.Result.IsUnknown || Refused ? UnknownValue : Known(s, f, args);
         }
         current.Calls.Add((f, s.Span));
-        return args is null || f.Result.IsUnknown ? UnknownValue : Ending(Told(new Invoke(new Callee.Local(f), args), s), f.End, args);
+        return args is null || f.Result.IsUnknown ? UnknownValue : Ending(Told(new Invoke(new Callee.Local(f), args), s), f.Facts, args);
     }
 
     /// <summary>Maximum interpreter instructions allowed when evaluating a single constant call.</summary>
@@ -539,39 +540,9 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>Maps optional call expressions to their declared symbolic upper bounds.</summary>
-    readonly Dictionary<Expr, (int More, Expr End)> ending = new(ReferenceEqualityComparer.Instance);
-
-    /// <summary>Attaches a callee's declared symbolic upper bound to its return value when known.</summary>
-    Expr Ending(Invoke call, ResultEnd? said, Seq<Expr> args) {
-        if (bare || said is not { } end || (end.Length ? LengthOf(args[end.Parameter]) : args[end.Parameter]) is not { } last || Linear(last) is null && last.Range.High >= last.Type.Domain.High) {
-            return call;
-        }
-        // Calls receiving `&state` may mutate the state field referenced by the bound.
-        static bool InState(Expr e) => e is Read { Place.Root.Kind: VariableKind.State } || Escapes.Children(e).Any(InState);
-        if (args.Any(a => a is OwnState) && InState(last)) {
-            return call;
-        }
-        if (call.Type is Ty.Maybe) {
-            ending.Add(call, (end.More, last));
-            return call;
-        }
-        var (store, name) = Keep(call);
-        return After(store, EndsAt(name, end.More, last));
-    }
-
-    /// <summary>Records that <paramref name="name"/> is at most <paramref name="last"/> minus <paramref name="more"/>.</summary>
-    Expr EndsAt(Expr name, int more, Expr last) {
-        Learn(name, more, last);
-        if (name is not Read { Place: var p }) {
-            return name;
-        }
-        flow.Know(p, name.Range.Meet(new(name.Range.Low, last.Range.High - more)));
-        return ReadPlace(p);
-    }
-
     /// <summary>Returns the length expression of a view argument when statically named or known.</summary>
-    static Expr? LengthOf(Expr view) => view switch {
+    Expr? LengthOf(Expr view) => view switch {
+        MemoryRead { Type: Ty.View { Count: null }, Viewed: true } m when where != Where.Shader && SpotOf(m.At) is not null => Through(Ty.U64, Past(m.At, 8), m.Only) is MemoryRead length ? length with { Range = length.Range.Meet(((Ty.View)m.Type).Lengths) } : null,
         { Type: Ty.View { Count: { } n } } => Number(n),
         Read { Type: Ty.View } r => new Read(r.Place with { Leaf = r.Place.Leaf + 1, Count = 1, Type = Ty.U64 }),
         Build { Type: Ty.View, Parts: [_, var length] } => length,
@@ -580,6 +551,7 @@ public sealed partial class Checker {
 
     /// <summary>Forgets tracked memory on writable calls. An owner alone cannot change this module’s state. Records the call span.</summary>
     Invoke Told(Invoke call, Syntax s) {
+        stirred.AddRange(call.Args.Select(a => a.Type).OfType<Ty.Ref>().Select(r => r.Target));
         if (call.Args.Any(a => a.Type is Ty.Ref || Writable(a.Type))) {
             flow.Wrote();
         } else if (call.Args.Any(a => a.Type is Ty.Owner)) {
@@ -701,6 +673,9 @@ public sealed partial class Checker {
         if (Started(s) is not null) {
             return NoValue(s, callee);
         }
+        if (Peopled(s, callee, name) is { } done) {
+            return done;
+        }
         var host = Bind(left, null);
         if (host.Type is Ty.Owner owner) {
             return doors.To(owner.Module) is { } asked ? Elsewhere(s, callee, member, asked, owner.Module, host, want) : UnknownValue;
@@ -781,6 +756,7 @@ public sealed partial class Checker {
         if (asks && args is { } given) {
             args = new Seq<Expr>(given.Prepend(own!));
         }
+        if (args is not null && !Satisfies(s, $"{from}.{name}", export.Facts, args)) return UnknownValue;
         if (where == Where.Constant && !asks && args is not null && !export.Result.IsUnknown && !Refused) {
             Noted(member.Span, from, name, null, Uses.Calls);
             return Known(s, from, export, args);
@@ -794,7 +770,7 @@ public sealed partial class Checker {
         if (!Effect.Sim.HasFlag(export.Effect)) {
             current.Beyond ??= (s.Span, $"{FunctionSymbol.Said(symbol.Name)} cannot run in simulation");
         }
-        return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol), args), s), export.End, args);
+        return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol), args), s), export.Facts, args);
     }
 
     static Ty TypeOf(Kind t) => new Ty.Plain(PType.Of(t));
@@ -858,7 +834,14 @@ public sealed partial class Checker {
             },
                 Sorted(args, args.OrderBy(a => r.Find(a.Name!))));
         }
-        return bad || parts.Contains(null) ? UnknownValue : new Build(r, parts.Select(p => p!).ToArray());
+        if (bad || parts.Contains(null)) return UnknownValue;
+        var whole = new Build(r, parts.Select(p => p!).ToArray());
+        foreach (var fact in r.Facts) {
+            if (Holds(fact, i => parts[i])) continue;
+            if (Otherwise(fact, i => parts[i])) continue;
+            return Broken(s.Span, r, fact, null, Stand(s.Span, Zero(r)));
+        }
+        return whole;
     }
 
     /// <summary>Builds a constant expression from a type's default leaf values.</summary>
@@ -886,7 +869,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         if (name == "xcr0") {
-            Node(s.Span, "it asks which processor state the OS enables", true);
+            Node(s.Span, AsksStates, true);
             return new ReadXcr0();
         }
         var first = args[0].Value;
@@ -895,6 +878,7 @@ public sealed partial class Checker {
                 return Drawn(s, name, first, args.Count > 1 ? args[1].Value : null);
             case "wrap" or "sat": {
                 if (Typeless(s, name, want) is { } none) return none;
+                if (name == "wrap" && Cut(first, null) is { } cut) return cut;
                 var value = name == "wrap" ? WithWrapping(true, () => Bind(first, want)) : Saturated(s, first, want);
                 if (value.Type.IsUnknown || value.Type.Pir is { IsInt: true }) return value;
                 if (name == "wrap" && value.Type.Pir?.Kind == Kind.Unit64) {
@@ -1055,7 +1039,7 @@ public sealed partial class Checker {
             }
             case "cpuid": {
                 var asked = args.Select(x => Unwrapped(() => Fit(x.Value, Ty.U32))).ToArray();
-                Node(s.Span, "it asks which processor this is", true);
+                Node(s.Span, AsksWhich, true);
                 return asked.Any(x => x.Type.IsUnknown) ? UnknownValue : new ProcessorQuery(asked[0], asked[1]);
             }
             case "bits": return NumberNamed(first) is { Type: { IsNumeric: true, IsVector: false } counts } ? Number(s, want, false, counts.Width.ToString(System.Globalization.CultureInfo.InvariantCulture))
@@ -1175,7 +1159,9 @@ public sealed partial class Checker {
             case "sqrt" or "shade_sin" or "shade_cos" or "shade_angle" or "fract" or "smoothstep" or "pow" or "exp": return Shaded(s, name, args, want);
             case "length": return first.Kind != SyntaxKind.Text ? Unsaid(first) ? UnknownValue : Bad("T001", first.Span, Uncounted(first), Stand(s.Span, "0"))
                 : Constant(Ty.U64, System.Text.Encoding.UTF8.GetByteCount(first.Tree.TokenAt(first.First).Value!));
-            default: return Conversion(s, name, first, wrapping ? Mode.Wrap : Mode.Proved);
+            default:
+                if (cuts && NumberNamed(s.Nodes[0]) is { Type: { IsInt: true, IsVector: false } there } && Wholly(first)) return Lowest(first, new Ty.Plain(there));
+                return Conversion(s, name, first, wrapping || cuts ? Mode.Wrap : Mode.Proved);
         }
     }
 
@@ -1716,9 +1702,21 @@ public sealed partial class Checker {
             return root.Type.IsUnknown ? null : root;
         }
         if (Sample(call, part.Nodes[0], root, start) is not { } outer) return null;
+        if (outer.Home is not null) {
+            Error("T048", part.Nodes[0].Span, new($"`{part.Nodes[0].Text}` may be gone") {
+                Help = $"Unwrap it first with `if let x = shown({part.Nodes[0].Text}) {{ ... }}`.",
+            }, Stand(call.Span, "0"));
+            return null;
+        }
         if (part.Kind == SyntaxKind.Element && part.Nodes.Count == 2 && outer.Type is Ty.Array a) {
             var index = Index(part, a.Count);
             return index.Type.IsUnknown ? null : outer with { Indices = outer.Indices.Append((index, new Ty.View(a.Element, false).Stride)).ToArray(), Type = a.Element };
+        }
+        if (part.Kind == SyntaxKind.Element && part.Nodes.Count == 2 && outer.Type is Ty.Population p) {
+            var index = Index(part, p.Count);
+            return index.Type.IsUnknown ? null : outer with {
+                Offset = outer.Offset + (int)OffsetIn(p, 2), Indices = outer.Indices.Append((index, new Ty.View(p.Element, false).Stride)).ToArray(), Type = p.Element, Home = outer,
+            };
         }
         if (part.Kind == SyntaxKind.Select && part.Token(TokenKind.Name) is { } member && Inside(outer, part.TextOf(member), member.Span) is { } inside) {
             return inside;
@@ -1840,7 +1838,7 @@ public sealed partial class Checker {
 
     /// <summary>Builds the shader read for a <c>shown</c> place (enums always read from one tick, never interpolated).</summary>
     Expr ShownAt(Span call, Span part, ShownPlace place) {
-        if (place.Type is Ty.Record) {
+        if (place.Type is Ty.Record || place.Home is not null) {
             return new ShownStruct(place);
         }
         var (leaf, named) = (place.Type, place.Type as Ty.Enum is { Set: false } e ? e : null);
@@ -1872,7 +1870,7 @@ public sealed partial class Checker {
             Place = named is null ? null : place,
         };
         drawn?.Samples.Add(read);
-        return read;
+        return place.Stayed is { } stayed && read.At == Moment.Between && stored.IsFixed ? new Choose(type, stayed, read, read with { At = Moment.Now }) : read;
     }
 
     /// <summary>Offsets <paramref name="place"/> past the enum tag to point at the payload of <paramref name="name"/>.</summary>

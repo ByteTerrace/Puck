@@ -42,7 +42,7 @@ public static class Composer {
             diagnostics.Add(r.Code, world.Source, item.Span, r.Text, new Edit(item.Span, $"{what} {(need + 1023) / 1024} KiB"));
             return null;
         }
-        Binding.Check(plan, d => modules.Values.Concat(made.Values).First(m => m.Image == d).Code!);
+        Binding.Check(plan, d => modules.Values.Concat(made.Values).Select(m => m.Of(d)).First(i => i is not null)!);
         return composed;
     }
 
@@ -159,9 +159,14 @@ public static class Composer {
             // The longest tick decides a question of every world that can ask.
             return ticked[core] = answers.Aggregate(ticks, (sum, a) => X64.Pipeline.Saturated(sum, (ulong)UInt128.Min((UInt128)Timed(made[a.Instance], core).Time(a.Function + FunctionSymbol.Asked, true) * a.Askers, ulong.MaxValue)));
         }
-        var stacks = new Dictionary<X64.PlacedFunction, ulong>(ReferenceEqualityComparer.Instance);
-        ulong Stack(ModuleProduct m, X64.PlacedFunction f) => stacks.TryGetValue(f, out var known) ? known
-            : stacks[f] = f.Outside.Select(o => o.Value + (Bound(m, o.Key) is { } x ? Stack(x, x.Machine!.Function(o.Key.Symbol)) : X64.Linker.ForeignStack)).Append(f.Stack).Max();
+        ulong Deepest(Func<X64.Tiered<X64.MachineCode>, X64.MachineCode> end) {
+            var stacks = new Dictionary<X64.PlacedFunction, ulong>(ReferenceEqualityComparer.Instance);
+            ulong Stack(ModuleProduct m, X64.PlacedFunction f) => stacks.TryGetValue(f, out var known) ? known
+                : stacks[f] = f.Outside.Select(o => o.Value + (Bound(m, o.Key) is { } x ? Stack(x, end(x.Machines!).Function(o.Key.Symbol)) : X64.Linker.ForeignStack)).Append(f.Stack).Max();
+            return made.Values.SelectMany(m => end(m.Machines!).Functions.Select(f => Stack(m, f))).DefaultIfEmpty(0UL).Max();
+        }
+        // One plan serves both targets, so it says the deeper of the two.
+        ulong Stacked() => modules.Values.Concat(made.Values).All(m => m.Code is null || m.Machines!.Alike) ? Deepest(m => m.Low) : Math.Max(Deepest(m => m.Low), Deepest(m => m.Upper));
         // Visit dependencies first and reuse an entry for the same module product or an identical image and slot mapping.
         var entered = new Dictionary<ModuleProduct, uint>(ReferenceEqualityComparer.Instance);
         uint Entry(ModuleProduct m) {
@@ -170,7 +175,7 @@ public static class Composer {
             }
             var slots = m.Code!.Imports.Select(i => i.Kind == ImportKind.DataCell ? CodeSlot.DataCell : i.Kind == ImportKind.Platform ? CodeSlot.PlatformThunk
                 : new CodeSlot(Entry(Target(m, i.Interface)), i.Ordinal)).ToArray();
-            var entry = new CodeEntry(m.Image, slots);
+            var entry = new CodeEntry(m.Image, m.UpperImage, slots);
             var at = code.IndexOf(entry);
             if (at < 0) {
                 code.Add(entry);
@@ -214,7 +219,7 @@ public static class Composer {
             Seq<MigrationEntry>.Empty, presentSize, present, frame is null ? Seq<TargetProgram>.Empty : new[] { new TargetProgram(TargetProgram.SpirV, frame.Hash) },
             new Budget(world.Cpu, 0, world.Gpu, 0,
                 5UL * (ulong)(frame?.Passes.Count ?? 0),
-                made.Values.SelectMany(m => m.Machine!.Functions.Select(f => Stack(m, f))).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()) {
+                Stacked(), world.Bake, world.Targets.ToArray()) {
                 MaxWorlds = node?.Worlds ?? 0, MaxRetiring = node?.Retiring ?? 0, Pools = node?.Pools.ToArray() ?? Seq<NodePool>.Empty,
             }) {
             Asks = asks.Select(a => new Ask(a.Name, Keep(Carried(a.Record, "question")), Keep(Carried(a.Record, "answer")), (uint)block.Locate(AskKey(a.Name)).Offset, (uint)a.Places, RecordStride(a.Record), CarriedAt(a.Record, "question"), CarriedAt(a.Record, "answer"), $"{a.World}.{a.Export}")).ToArray(),

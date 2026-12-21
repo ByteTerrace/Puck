@@ -13,6 +13,8 @@ public sealed partial class Checker {
     ScriptSymbol? scripting;
     /// <summary>The variant at which the script stood, until its <c>wait</c> is found again. Then 0.</summary>
     Variable place = null!;
+    /// <summary>The variant at which the script stood when this run began.</summary>
+    Variable stood = null!;
     /// <summary>Locals that more than one guarded part of a script's body uses, which therefore live in all of it.</summary>
     readonly HashSet<Variable> hoisted = [];
     /// <summary>The <c>for</c> loops around the statement being checked that hold a <c>wait</c>, by where they start: the counter, the end that is kept, and 1 if the end counts.</summary>
@@ -27,7 +29,7 @@ public sealed partial class Checker {
         }
         var f = script.Step;
         Body(f, "script", () => {
-            (scripting, place) = (script, new Variable("place", PlaceType, VariableKind.Local, script.Syntax.Span) { Mutable = true });
+            (scripting, place, stood) = (script, new Variable("place", PlaceType, VariableKind.Local, script.Syntax.Span) { Mutable = true }, new Variable("stood", PlaceType, VariableKind.Local, script.Syntax.Span));
             hoisted.Clear();
             turned.Clear();
             Code(f, block, Where.Tick);
@@ -58,7 +60,7 @@ public sealed partial class Checker {
         given.ForEach(Retire);
         hoisted.UnionWith(given);
         var begun = Taking(script, script.Places.Values[1], given.Where(v => v.Type.IsKept).Select(v => (v, v.Name))).Append(Going).ToArray();
-        Statement[] whole = [.. hoisted.Select(v => new Declare(v)), new Store(Whole(place), Tag(script)), new Branch(Stands(1, 1), begun, Seq<Statement>.Empty), .. body];
+        Statement[] whole = [.. hoisted.Select(v => new Declare(v)), new Store(Whole(stood), Tag(script)), new Store(Whole(place), new Read(Whole(stood))), new Branch(Stands(1, 1), begun, Seq<Statement>.Empty), .. body];
         return whole;
     }
 
@@ -76,7 +78,11 @@ public sealed partial class Checker {
     /// <summary>The number of that variant.</summary>
     Expr Tag(ScriptSymbol script) => script.Of is null ? new Retyped(PlaceType, script.Places.Holds ? new Taken(script.Places.Bared, AtOf(script), null) : AtOf(script)) : new MemoryRead(PlaceType, Itself(script, 1)) { Viewed = true };
     /// <summary>Writes where the running script stands.</summary>
-    Statement Set(ScriptSymbol script, Expr value) => script.Of is null ? new Store(Field(script), value) : new MemoryWrite(script.Type!, Itself(script, 0), value);
+    /// <remarks>
+    /// A struct that was given a new value meanwhile, as in <c>cars[i] = Car()</c>, has another script or none, and this run writes over neither.
+    /// </remarks>
+    Statement Set(ScriptSymbol script, Expr value) => script.Of is null ? new Store(Field(script), value)
+        : new Branch(new Comparison(Cmp.Eq, Tag(script), new Read(Whole(stood))), new Statement[] { new MemoryWrite(script.Type!, Itself(script, 0), value) }, Seq<Statement>.Empty);
 
     static Expr Rested(ScriptSymbol script) => new Build(script.Type!, new[] { Constant(Ty.U64, 0), Worded(script.Places, script.Places.Worded(script.Places.Values[0], [])) });
     /// <summary>Writes that a script no longer runs.</summary>
@@ -228,6 +234,7 @@ public sealed partial class Checker {
     /// <summary>A value of any type, to fill the place of a local that has none yet.</summary>
     static Expr Zeroed(Ty type) {
         switch (type) {
+            case Ty.Record { Begins: true } r: return Rebuilt(r, new(r.Starts.SelectMany(l => l)));
             case Ty.Record r: return new Build(r, r.Members.Select(m => Zeroed(m.Type)).ToArray());
             case Ty.Enum e:
                 var plain = e.Values.FirstOrDefault(v => v.Of is null) ?? e.Values[0];
@@ -724,11 +731,25 @@ public sealed partial class Checker {
     }
 
     /// <summary>Whether a value of <paramref name="type"/> holds a struct of this module of the given name, by itself or in arrays and other structs.</summary>
-    static bool Lies(Ty type, string of) => type is Ty.Record r ? r.Name == of && r.Home == "" || r.Members.Any(m => Lies(m.Type, of)) : type is Ty.Array a ? Lies(a.Element, of) : type is Ty.Enum e && e.Values.Any(v => v.Of is not null && Lies(v.Of, of));
+    static bool Lies(Ty type, string of) => type is Ty.Record r ? r.Name == of && r.Home == "" || r.Members.Any(m => Lies(m.Type, of)) : type is Ty.Array a ? Lies(a.Element, of) : type is Ty.Population p ? Lies(p.Element, of) : type is Ty.Enum e && e.Values.Any(v => v.Of is not null && Lies(v.Of, of));
     static BigInteger Counted(Ty type, string of) => type switch {
         Ty.Record r => r.Name == of && r.Home == "" ? 1 : r.Members.Aggregate(BigInteger.Zero, (n, m) => n + Counted(m.Type, of)),
         Ty.Array a => a.Count * Counted(a.Element, of),
         _ => 0,
+    };
+
+    /// <summary>The name of a script that a value holds and that this module does not run, since a struct's scripts go on in the state of its own module.</summary>
+    static string? Foreign(Ty type) => type switch {
+        Ty.Record { Home: not (null or "") } r when r.Members.FirstOrDefault(m => ScriptSymbol.Is(m.Type)) is { } script => $"{r}.{script.Name}",
+        Ty.Record r => r.Members.Select(m => Foreign(m.Type)).FirstOrDefault(x => x is not null),
+        Ty.Array a => Foreign(a.Element),
+        Ty.Population p => Foreign(p.Element),
+        Ty.Enum e => e.Values.Select(v => v.Of is null ? null : Foreign(v.Of)).FirstOrDefault(x => x is not null),
+        _ => null,
+    };
+    /// <summary>Whether a value holds a script, whose deadline is a tick of this world.</summary>
+    static bool Waiting(Ty type) => ScriptSymbol.Is(type) || type switch {
+        Ty.Record r => r.Members.Any(m => Waiting(m.Type)), Ty.Array a => Waiting(a.Element), Ty.Maybe m => Waiting(m.Of), Ty.Enum e => e.Values.Any(v => v.Of is not null && Waiting(v.Of)), _ => false,
     };
 
     /// <summary>Declares the function of a script that each struct has, and looks where in the state those structs lie.</summary>
@@ -748,7 +769,7 @@ public sealed partial class Checker {
             // A struct held as a value lies in registers while the tick runs, and one in an enum can go while its script runs.
             if (!f.Variable.Type.InPlace || Hidden(f.Variable.Type)) {
                 Error("T026", f.Type, new($"`{of}` has script `{script.Name}` and must lie in an array") {
-                    Note = f.Variable.Type.InPlace ? "In an enum or an optional value it could go while its script runs." : "A script goes on in the place where its struct lies.",
+                    Note = f.Variable.Type is Ty.Population ? "Members of a population cannot have scripts yet." : f.Variable.Type.InPlace ? "In an enum or an optional value it could go while its script runs." : "A script goes on in the place where its struct lies.",
                     Help = f.Variable.Type.InPlace ? "Hold the structs themselves, and say in a member which of them are there." : $"Declare `{f.Variable.Name}: [{of}; 1]`.",
                 }, Stand(f.Type, $"[{of}; 1]"));
                 return;
@@ -764,7 +785,7 @@ public sealed partial class Checker {
         script.Step.Parameters.Add(new Variable(Nth, Ty.U32, VariableKind.Parameter, default, 1));
         module.Functions.Add(script.Step);
 
-        bool Hidden(Ty t) => t switch { Ty.Array a => Hidden(a.Element), Ty.Record r => r.Members.Any(m => Hidden(m.Type)), Ty.Enum e => Lies(e, of), _ => false };
+        bool Hidden(Ty t) => t switch { Ty.Array a => Hidden(a.Element), Ty.Record r => r.Members.Any(m => Hidden(m.Type)), Ty.Enum or Ty.Population => Lies(t, of), _ => false };
     }
     /// <summary>The parameter that tells a script of a struct which of them it runs for. No source can name it.</summary>
     const string Nth = "number" + FunctionSymbol.Made;
