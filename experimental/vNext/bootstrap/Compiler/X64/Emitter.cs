@@ -341,7 +341,7 @@ public static class ParallelMove {
 /// </summary>
 /// <remarks>
 /// Reserves <c>rax</c>, <c>r10</c>, <c>r11</c>, <c>xmm14</c>, and <c>xmm15</c> as scratch registers, plus <c>rdx</c> for
-/// operations listed in <see cref="TakesRdx"/>. Fixed-point products use up to 128 bits before rounding to nearest even
+/// operations whose <see cref="Demands"/> name it. Fixed-point products use up to 128 bits before rounding to nearest even
 /// and saturating where needed (spec/arithmetic.md).
 /// </remarks>
 public sealed partial class Emitter {
@@ -365,8 +365,15 @@ public sealed partial class Emitter {
     /// <summary>The index of <see cref="now"/> in the operations, and the byte ranges each operation emitted, for <see cref="Watch"/>.</summary>
     int doing;
     readonly List<(int Op, int From, int To)> spans = [];
-    /// <summary>Returns <c>rdx</c> only when <see cref="TakesRdx"/> guarantees no live value occupies it.</summary>
-    Gpr Rdx => TakesRdx(now) ? Gpr.Rdx : throw new InvalidOperationException($"{now.Code} writes rdx, where a value may live; name it in {nameof(TakesRdx)}");
+    /// <summary>
+    /// Returns <c>rdx</c> only when <see cref="Demands"/> guarantees no live value occupies it: what the allocator saw for this operation, not
+    /// an operation the emitter made of it.
+    /// </summary>
+    Gpr Rdx => Demands(f.Operations[doing]).Holds(Gpr.Rdx) ? Gpr.Rdx : throw new InvalidOperationException($"{now.Code} writes rdx, where a value may live; name it in {nameof(Demands)}");
+    /// <summary>The operation's <paramref name="k"/>th general temp, as <see cref="Demand.Temps"/> asked for.</summary>
+    Gpr Temp(int k) => (Gpr)homes.Temps[doing][k];
+    /// <summary>The operation's <paramref name="k"/>th vector temp, as <see cref="Demand.VectorTemps"/> asked for.</summary>
+    Xmm VectorTemp(int k) => (Xmm)homes.Temps[doing][Demands(f.Operations[doing]).Temps + k];
     /// <summary>Reachability mask over <see cref="MachineFunction.Operations"/> computed by <see cref="Reached"/>.</summary>
     bool[] reached = [];
     /// <summary>Where a jump really goes, past labels, self-copies and other jumps. The function itself is never changed.</summary>
@@ -494,7 +501,11 @@ public sealed partial class Emitter {
                 }
                 i = j;
             } else {
+                now = o;
+                Mark(o, false);
                 One(o);
+                // One may leave now at an operation of its own making, which the allocator never saw.
+                Mark(o, true);
             }
             spans.Add((was, start, a.Position));
         }
@@ -616,8 +627,68 @@ public sealed partial class Emitter {
         });
     }
 
-    /// <summary>Tests whether to reserve <c>rdx</c> as scratch for <paramref name="o"/>. Call clobbers are handled separately.</summary>
-    public static bool TakesRdx(Operation o) => o.Code switch {
+    /// <summary>
+    /// What <paramref name="o"/> asks of physical registers beyond its operands' homes and the scratch kept for every operation. Call clobbers
+    /// are handled separately.
+    /// </summary>
+    public static Demand Demands(Operation o) {
+        var d = Declared(o);
+        return Asked.Value?.Invoke(o) is { } more && more != Demand.None
+            ? new(d.Read | more.Read, d.Written | more.Written, d.Clobbered | more.Clobbered, d.Temps + more.Temps, d.VectorTemps + more.VectorTemps, d.Late ?? more.Late)
+            : d;
+    }
+
+    /// <summary>
+    /// For laws: demands beyond what each operation's form makes. The emitter fills every register so asked for with a mark at the phases it
+    /// was asked for, so a value the allocator left there is lost.
+    /// </summary>
+    public static readonly AsyncLocal<Func<Operation, Demand>?> Asked = new();
+
+    /// <summary>Overwrites what <see cref="Asked"/> holds for <paramref name="o"/>, the operation being emitted: before it what is held at its read, after it what is held at its definition.</summary>
+    void Mark(Operation o, bool after) {
+        if (Asked.Value?.Invoke(o) is not { } more || more == Demand.None) {
+            return;
+        }
+        var d = Declared(o);
+        var held = after ? more.Written | more.Clobbered : more.Read | more.Clobbered;
+        const ulong mark = 0x5EED_DEAD_BEEF_F00D;
+        for (var left = held; left != 0; left &= left - 1) {
+            var bit = System.Numerics.BitOperations.TrailingZeroCount(left);
+            if (bit < Demand.Vectors) {
+                a.Move((Gpr)bit, mark);
+            } else {
+                a.Move(R11, mark);
+                a.Move((Xmm)(bit - Demand.Vectors), R11);
+            }
+        }
+        if (after || !homes.Temps.TryGetValue(doing, out var temps)) {
+            return;
+        }
+        for (var k = d.Temps; k < d.Temps + more.Temps; k++) {
+            a.Move((Gpr)temps[k], mark);
+        }
+        for (var k = d.Temps + more.Temps + d.VectorTemps; k < temps.Length; k++) {
+            a.Move(R11, mark);
+            a.Move((Xmm)temps[k], R11);
+        }
+    }
+
+    static Demand Declared(Operation o) {
+        var rdx = TakesRdx(o) ? Demand.Bit(Gpr.Rdx) : 0;
+        return o.Code switch {
+            // cpuid writes eax, ebx, ecx and edx; rbx is callee-saved, so the function saves it.
+            Code.Packed when o.PackedOp == PackedOp.CpuId => new(Clobbered: Demand.Of(Gpr.Rax, Gpr.Rbx, Gpr.Rcx, Gpr.Rdx), VectorTemps: 1),
+            // sha256rnds2 reads its third operand from xmm0.
+            Code.Packed when o.PackedOp == PackedOp.Rnds2 => new(Clobbered: Demand.Bit(Xmm.X0)),
+            // xgetbv reads ecx and writes edx:eax.
+            Code.Xcr0 => new(Clobbered: Demand.Of(Gpr.Rax, Gpr.Rcx, Gpr.Rdx)),
+            // A rotate by a variable count takes it in cl.
+            Code.Arith when o.Arith is Arith.Rotl or Arith.Rotr && !Selector.Wide(o.Kind) && !o.Uses[1].IsConstant => new(Clobbered: rdx | Demand.Bit(Gpr.Rcx)),
+            _ => new(Clobbered: rdx),
+        };
+    }
+
+    static bool TakesRdx(Operation o) => o.Code switch {
         Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call => false,
         Code.Unary when o.UnaryOp == UnaryOp.Sqrt && (o.Kind == Kind.Unit64 || o.From == Kind.U128 && o.Uses.Length == 2) => true,
         Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry or Code.MultiplyCarryless or Code.Checksum or Code.Fault => false,
@@ -772,11 +843,9 @@ public sealed partial class Emitter {
                 WideArith(o);
                 break;
             case Code.Xcr0:
-                // XGETBV reads ECX and returns EDX:EAX. TakesRdx reserves rdx, but rcx may be live.
-                a.Move(R11, Gpr.Rcx);
+                // XGETBV reads ECX and returns EDX:EAX, both held by Demands.
                 a.Zero(Gpr.Rcx);
                 a.Xgetbv();
-                a.Move(Gpr.Rcx, R11);
                 a.Shifted(Shift.Left, Rdx, 32);
                 a.Arith(Alu.Or, Rax, Rdx);
                 Write(o.Defines[0], Rax);
@@ -1137,7 +1206,7 @@ public sealed partial class Emitter {
         return true;
     }
 
-    /// <summary>Emits a rotate by immediate (<c>rorx</c>) or by variable count via <c>cl</c> (preserving <c>rcx</c> if live).</summary>
+    /// <summary>Emits a rotate by immediate (<c>rorx</c>) or by variable count via <c>cl</c>, which <see cref="Demands"/> holds.</summary>
     void Rotate(Operation o) {
         var (x, n, size, right) = (o.Uses[0], o.Uses[1], o.Kind.Size, o.Arith == Arith.Rotr);
         if (n.IsConstant) {
@@ -1148,15 +1217,8 @@ public sealed partial class Emitter {
             return;
         }
         Into(Rax, x);
-        var there = In(n, Gpr.Rcx);
-        if (!there) {
-            a.Move(R11, Gpr.Rcx);
-            Into(Gpr.Rcx, n);
-        }
+        Into(Gpr.Rcx, n);
         a.RotateByCl(right, Rax, size);
-        if (!there) {
-            a.Move(Gpr.Rcx, R11);
-        }
         Write(o.Defines[0], Rax);
     }
 
