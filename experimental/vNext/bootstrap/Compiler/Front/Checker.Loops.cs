@@ -121,7 +121,13 @@ public sealed partial class Checker {
             foreach (var n in s.Nodes) Read(n);
         }
         Written(body);
+        // What a loop asks, in its head or on the way, names what it keeps to: `if at >= n { break }` keeps `at <= n`.
+        void Conditions(Syntax s) {
+            if (s.Kind == SyntaxKind.If && s.Nodes.Count > 0) Read(s.Nodes[0]);
+            foreach (var n in s.Nodes) Conditions(n);
+        }
         if (condition is { } asked) Read(asked);
+        Conditions(body);
         if (written.Count == 0) return [];
         var names = written.Concat(beside).Concat(flow.Related.Where(t => t.Leaf >= 0 && t.Lane < 0 && t.Root!.Kind is VariableKind.Local or VariableKind.Parameter)).Distinct().Take(MostStanding).ToList();
         var found = new List<(Term, BigInteger, Term)>();

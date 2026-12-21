@@ -83,6 +83,8 @@ public abstract record Ty {
     public sealed record Record(string Name, Seq<Member> Members, Seq<string> Retired, string? Home) : Ty {
         /// <summary>Gets whether this is the record of an input that asks another world (<c>spec/lang.md §8</c>). It is named after the function and stays in place.</summary>
         public bool Asks { get; init; }
+        /// <summary>What holds between its own members in every value of it. A name counts the members.</summary>
+        public Seq<Fact> Facts { get; init; } = Seq<Fact>.Empty;
         public Record(string name, (string Name, Ty Type)[] members, string? home = null)
             : this(name, members.Select(m => new Member(m.Name, m.Type, Seq<string>.Empty)).ToArray(), Seq<string>.Empty, home) { }
         public override string ToString() => Spell(Home, Name);

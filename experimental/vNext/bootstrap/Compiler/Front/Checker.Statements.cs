@@ -856,9 +856,33 @@ public sealed partial class Checker {
             flow.Move(p, itself, by, value.Range);
             return;
         }
+        if (Escapes.Within(value, e => e is Read { Place: var old } && old.Root == p.Root && old.Leaf < p.Leaf + p.Count && p.Leaf < old.Leaf + old.Count) && !Plants.Has(Plants.SelfUnseen)) {
+            Rewritten(p, value);
+            return;
+        }
         flow.Become(p, value.Range);
         Learn(new Read(p), 0, value);
         Learn(value, 0, new Read(p));
+    }
+
+    /// <summary>
+    /// A name takes a value that is made from the name itself, as in <c>n = sat(n + m)</c>. In the value it means what it was before: only what the value says of
+    /// other names is learned, and what was known of the name stays where the value cannot have crossed it.
+    /// </summary>
+    void Rewritten(Place p, Expr value) {
+        var name = new Read(p);
+        bool Same(Expr e) => Escapes.Within(e, x => x is Read { Place: var old } && old.Root == p.Root && old.Leaf < p.Leaf + p.Count && p.Leaf < old.Leaf + old.Count);
+        var (over, under) = (Over(value).ToList(), Under(value).ToList());
+        if (Middle(value) is var (low, high, less)) {
+            over.Add((high, less));
+            under.Add((low, 0));
+        }
+        var self = TermOf(name);
+        var grows = self is not null && under.Any(u => Linear(u.At) is var (x, by) && x == self && by + u.More >= 0);
+        var shrinks = self is not null && over.Any(o => Linear(o.At) is var (x, by) && x == self && by - o.Less <= 0);
+        flow.Become(p, value.Range, self, grows, shrinks);
+        foreach (var (at, by) in over.Where(o => !Same(o.At))) Learn(name, by, at);
+        foreach (var (at, by) in under.Where(u => !Same(u.At))) Learn(at, by, name);
     }
 
     Store Written(Place p, Expr value) {
@@ -870,7 +894,7 @@ public sealed partial class Checker {
                 whole = q.Then;
             }
             // Calls and memory reads give no length guarantee beyond the view type limit.
-            var given = whole is Build { Parts: { Count: 2 } parts } ? parts[1] : whole is Read r ? ReadPlace(r.Place with { Leaf = r.Place.Leaf + 1, Count = 1, Type = Ty.U64 }) : null;
+            var given = whole is Build { Parts: { Count: 2 } parts } ? parts[1] : whole is Read r ? ReadPlace(r.Place with { Leaf = r.Place.Leaf + 1, Count = 1, Type = Ty.U64 }) : LengthOf(whole);
             if (given is null) {
                 flow.Become(length, ((Ty.View)p.Type).Lengths);
             } else {
@@ -1006,7 +1030,7 @@ public sealed partial class Checker {
             }, StandAt(p.Root.Span.End + DeclaredTypeLength(p.Root), $" = {Zero(p.Root.Type)}"));
             return null;
         }
-        return value.Type.IsUnknown ? null : Written(p, value);
+        return value.Type.IsUnknown || !Keeps(s, value) ? null : Written(p, value);
     }
 
     /// <summary>Checks an assignment to memory through a view, reference, or pointer-backed struct.</summary>
@@ -1023,13 +1047,15 @@ public sealed partial class Checker {
         }
         var spot = SpotOf(place.At);  // Capture spot before RHS evaluation can invalidate it.
         var value = Fit(right, place.Type);
-        if (value.Type.IsUnknown) {
+        if (value.Type.IsUnknown || !Keeps(left, value)) {
             return null;
         }
         flow.Wrote(spot, place.Type);
         var held = spot is { } at && Counts(place.Type) && !GivesState(right) ? flow.In(at, place.Type) : null;
         if (held is not null) {
             Become(Whole(held), value);
+        } else if (spot is { } view && place.Type is Ty.View { Count: null } && !GivesState(right) && LengthOf(value) is { } length) {
+            Become(Whole(flow.In(view with { Past = view.Past + 8 }, Ty.U64)), length);
         }
         var write = new MemoryWrite(place.Type, place.At, value) { Holds = held };
         said[write] = right.Span;

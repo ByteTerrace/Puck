@@ -1049,6 +1049,24 @@ public static partial class Explain {
               return 0
             }
             """),
+        new("R021", "What a struct's `where` says holds in every value of it: prove it where one is made and at each write to a member.",
+            """
+            module Spans
+            struct Span { low: i32 = 0 high: i32 = 0 } where low <= high
+            fn moved(s: Span, by: i32 in 1..=9) -> Span {
+              var made = s
+              made.low = sat(made.low + by)
+              made.high = sat(made.high + by)
+              return made
+            }
+            """,
+            """
+            module Spans
+            struct Span { low: i32 = 0 high: i32 = 0 } where low <= high
+            fn moved(s: Span, by: i32 in 1..=9) -> Span {
+              return Span(low = s.low, high = sat(s.high + by))
+            }
+            """),
         new("S001", "The parser expected one token and found another.",
             """
             module Lift

@@ -561,6 +561,7 @@ public sealed partial class Checker {
                         Help = "Remove the default value.",
                     }, Stand(new Span(s.Nodes[0].Span.End, s.Span.End), ""));
                 }
+                if (HoldsFacts(type)) type = NotKept(type, s.Nodes[0].Span);
                 if (type is Ty.Owner) {
                 } else if (!type.IsUnknown && !type.IsSeat && !type.IsPort && type.Asking is null) {
                     Error("T009", s.Nodes[0].Span, type is Ty.Array ? new($"Invalid input type `{type}`") {
@@ -679,7 +680,8 @@ public sealed partial class Checker {
         if (members.Count == 0) {
             Error("T010", s.Declared!.Value.Span, new($"Struct `{name}` must declare at least one member") { Help = "Add at least one member to the struct." }, StandAt(s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End, " value: i32 "));
         }
-        return new Ty.Record(name, members.ToArray(), Lineages(s, SyntaxKind.Member, members.Select(m => m.Name), "a member").Select(r => r.Name).ToArray(), "");
+        var made = new Ty.Record(name, members.ToArray(), Lineages(s, SyntaxKind.Member, members.Select(m => m.Name), "a member").Select(r => r.Name).ToArray(), "");
+        return s.Child(SyntaxKind.Fact) is null ? made : made with { Facts = FactsOf(s, made) };
     }
 
     /// <summary>Evaluates a struct member's default value, if declared.</summary>
@@ -1985,6 +1987,7 @@ public sealed partial class Checker {
         } else {
             defaults = Constants(ConstantExpression(v, type, $"the default of `{name}`"), type);
         }
+        if (HoldsFacts(type)) NotKept(type, typeNode.Span);
         if (Declare(name, "a state field", n.Span)) {
             module.Fields.Add(new FieldSymbol(new Variable(name, type, VariableKind.State, n.Span, module.Fields.Count) { Mutable = true }, EarlierNames(s), defaults, n.Span, typeNode.Span, s.Span) { Elements = elements });
         }

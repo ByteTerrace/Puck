@@ -90,8 +90,18 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
         if (type is Ty.Plain { Type: var t } && Counts(t)) {
             foreach (var v in made[0]) Within(type.Domain, v, what);
         }
+        if (type is Ty.Record { Facts.Count: > 0 } r && Broken(r, made) is { } wrong) Claim(false, () => $"`{wrong.Said}` of `{r}` does not hold in {what()}");
         return made;
     }
+
+    /// <summary>What a struct says of its members that these do not satisfy, if anything.</summary>
+    public static Fact? Broken(Ty.Record r, BigInteger[][] made) {
+        int Leaf(FactName n) => r.Members.Take(n.Of).Sum(m => m.Type.Leaves.Count()) + n.Leaf;
+        return r.Facts.FirstOrDefault(f => f.Names.Aggregate(f.Plus, (sum, n) => sum + n.Times * made[Leaf(n)][0]) > 0);
+    }
+
+    /// <summary>Writes a value where nothing is checked, as the caller of a function would have made it.</summary>
+    public void Lay(byte[] bytes, int offset, Ty type, BigInteger[][] values) => Put(bytes, offset, type, values, type.InMemory());
 
     // ---- formulas
 

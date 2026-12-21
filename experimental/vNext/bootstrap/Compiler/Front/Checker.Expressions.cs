@@ -86,9 +86,10 @@ sealed partial class Flow {
                 f.ranges.Add(k, v.Join(w));
             }
         }
-        foreach (var (k, v) in a.facts) {
-            if (b.facts.TryGetValue(k, out var w)) {
-                f.facts.Add(k, BigInteger.Min(v, w));
+        // What one path says in a word may follow on the other by way of a third name.
+        foreach (var (one, other) in new[] { (a, b), (b, a) }) {
+            foreach (var (k, v) in one.facts) {
+                if (!f.facts.ContainsKey(k) && (other.facts.TryGetValue(k, out var w) || other.Follows(k.A, k.B, out w))) f.facts.Add(k, BigInteger.Min(v, w));
             }
         }
         f.Asked = a.Asked;
@@ -1124,6 +1125,7 @@ public sealed partial class Checker {
             if (r.Find(name) >= 0) {
                 Noted(span, r, name, Uses.Reads);
             }
+            if (r.Facts.Count > 0 && r.Find(name) is >= 0 and var told && from is Read or MemoryRead { Viewed: true }) return Told(r, told, i => MemberOf(from, r, i));
             if (from is MemoryRead place) {
                 if (!placements.TryGetValue(r, out var members)) {
                     var (_, _, offsets) = Measure.Struct((StructType)r.InMemory(), LayoutRule.State);
@@ -1170,6 +1172,13 @@ public sealed partial class Checker {
             }, Stand(all, "0"));
         }
         return Bad("N010", span, new($"Type `{from.Type}` has no member `{name}`") { Owner = $"{from.Type}" }, Stand(all, Text(new Span(all.Start, span.Start - 1))));
+    }
+
+    /// <summary>A member of a struct that is read from a name or from memory, without what the struct says of it.</summary>
+    Expr MemberOf(Expr from, Ty.Record r, int i) {
+        var type = r.Members[i].Type;
+        return from is MemoryRead place ? Through(type, Past(place.At, Measure.Struct((StructType)r.InMemory(), LayoutRule.State).Offsets[i]), place.Only)
+            : Part(from, type, r.Members.Take(i).Sum(m => m.Type.Leaves.Count()), type.Leaves.Count(), -1);
     }
 
     Expr Part(Expr from, Ty type, int leaf, int count, int lane) {

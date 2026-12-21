@@ -310,6 +310,13 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
 - A fact compares sums and differences of whole numbers up to 64 bits, times
   constants, and the lengths of views, with `<`, `<=`, `==`, `>=` or `>`. Join
   several with `and` (`T047`).
+- A struct says facts of its own members in a `where` after its `}`, as in
+  `struct Span { low: i32 = 0 high: i32 = 0 } where low <= high`. They hold in
+  every value of it: proved where one is made and at each write to a member
+  that they name, known wherever such a member is read (`R021`). The start
+  values have to satisfy them. To change two members, write the struct whole:
+  `s = Span(low = a, high = b)`. Such a struct cannot stand in `state` or an
+  `input` yet.
 - Facts belong to the signature: other modules see them. A function that is
   called from outside, by a question or by foreign code, cannot have them.
 - `where T in ...` limits a type and comes first, in a `where` of its own.

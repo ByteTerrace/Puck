@@ -90,6 +90,65 @@ public sealed partial class Checker {
         f.Facts = f.Facts.Concat(facts).ToArray();
     }
 
+    // ---- facts of a struct
+
+    /// <summary>Reads what a struct says of its members. Its start values have to satisfy it, so that memory that begins as they say is right.</summary>
+    Seq<Fact> FactsOf(Syntax s, Ty.Record r) {
+        var members = r.Members.Select((m, i) => new Variable(m.Name, m.Type, VariableKind.Local, s.Span, i)).ToArray();
+        var clauses = s.All(SyntaxKind.Fact).ToList();
+        if (members.Any(m => m.Type.IsBroken)) return Seq<Fact>.Empty;
+        var facts = Declared(clauses, members, null);
+        if (r.Begins) {
+            var starts = r.Members.Select(m => Began(m.Type, new(m.Start ?? m.Type.Starts))).ToArray();
+            if (facts.FirstOrDefault(f => !Holds(f, i => starts[i])) is { } wrong) {
+                Error("R021", clauses[0].Span, new($"The start values of `{r.Name}` do not satisfy `{wrong.Said}`") { Help = "Give the members defaults that do." }, Stand(clauses[0].Span, ""));
+                return Seq<Fact>.Empty;
+            }
+        }
+        return facts.ToArray();
+    }
+
+    static bool HoldsFacts(Ty t) => t switch {
+        Ty.Record r => r.Facts.Count > 0 || r.Members.Any(m => HoldsFacts(m.Type)), Ty.Array a => HoldsFacts(a.Element), Ty.Maybe m => HoldsFacts(m.Of),
+        Ty.Enum e => e.Values.Any(v => v.Of is { } of && HoldsFacts(of)), _ => false,
+    };
+
+    /// <summary>Refuses to keep a struct that says facts where a save, a migration or another world could bring a value that nothing has proved.</summary>
+    Ty NotKept(Ty type, Span at) {
+        Error("T047", at, new($"`{type}` says facts of its members, and cannot stand in `state` or an `input` yet") { Help = "Keep the members apart there, and make the struct where it is used." }, Stand(at, "u32"));
+        return Ty.Unknown;
+    }
+
+    Expr Broken(Span at, Ty.Record r, Fact fact, string? member, Edit fix) => Bad("R021", at, new($"Cannot prove `{fact.Said}` of `{r.Name}`{(member is null ? "" : $" after `{member}` is written")}") {
+        Note = member is null ? null : $"It has to hold after each write. To change more than one member, write them together.",
+        Help = member is null ? "Ask for it first with an `if`, or give the value an `else`." : $"Assign the whole struct, as `{r.Name}({string.Join(", ", r.Members.Select(m => $"{m.Name} = ..."))})`, or ask for it first with an `if`.",
+    }, fix);
+
+    /// <summary>What a struct says of the member that is read, beside the others: it holds in every value of the struct, whatever has been written since.</summary>
+    Expr Told(Ty.Record r, int member, Func<int, Expr> read) {
+        var value = read(member);
+        var facts = r.Facts.Where(f => f.Names.Any(n => n.Of == member)).ToList();
+        if (facts.Count == 0 || value.Type.IsUnknown) return value;
+        foreach (var fact in facts) Learned(fact, i => i == member ? value : read(i));
+        return read(member);
+    }
+
+    /// <summary>Whether a write of <paramref name="value"/> to <paramref name="left"/>, or the target of that assignment, leaves standing what its struct says.</summary>
+    bool Keeps(Syntax left, Expr value) {
+        if (left.Kind == SyntaxKind.Assign) left = left.Nodes[0];
+        if (left is not { Kind: SyntaxKind.Select, Nodes.Count: > 0 } || left.Token(TokenKind.Name) is not { } name || Quietly(left.Nodes[0], null) is not { Type: Ty.Record { Facts.Count: > 0 } r } owner) return true;
+        var member = r.Find(left.TextOf(name));
+        if (owner is not (Read or MemoryRead { Viewed: true }) || !r.Facts.Any(f => f.Names.Any(n => n.Of == member))) return true;
+        Expr Now(int i) => MemberOf(owner, r, i);
+        foreach (var fact in r.Facts) Learned(fact, Now);
+        foreach (var fact in r.Facts.Where(f => f.Names.Any(n => n.Of == member))) {
+            if (Holds(Plants.Has(Plants.MemberShort) ? fact with { Plus = fact.Plus - 1 } : fact, i => i == member ? value : Now(i))) continue;
+            Broken(left.Span, r, fact, left.Text, Stand(left.Span, left.Text));
+            return false;
+        }
+        return true;
+    }
+
     /// <summary>The type of one leaf of a value, where it is a number or the length of a view.</summary>
     static Ty? PlaceIn(Ty type, int leaf) {
         while (type is Ty.Record r) {
@@ -110,7 +169,14 @@ public sealed partial class Checker {
         }
         return e.Type is Ty.View ? leaf == 1 ? LengthOf(e) : null
             : e.Type is Ty.Plain ? leaf == 0 ? e : null
+            : e is MemoryRead { Viewed: true, Type: Ty.Record there } m ? MemberLeaf(there, m, leaf)
             : e is Read { Place: var p } && PlaceIn(e.Type, leaf) is { } type ? ReadPlace(new Place(p.Root, p.Leaf + leaf, 1, -1, type)) : null;
+    }
+
+    Expr? MemberLeaf(Ty.Record r, MemoryRead m, int leaf) {
+        var i = 0;
+        for (int count; i < r.Members.Count && leaf >= (count = r.Members[i].Type.Leaves.Count()); i++) leaf -= count;
+        return i < r.Members.Count ? LeafOf(MemberOf(m, r, i), leaf) : null;
     }
 
     static Func<int, Expr?> With(Func<int, Expr?> parameters, Expr? result) => i => i < 0 ? result : parameters(i);
@@ -154,11 +220,7 @@ public sealed partial class Checker {
         foreach (var fact in facts.Where(f => !f.OfResult)) {
             var of = OfArguments(args);
             if (Holds(fact, of)) continue;
-            if (failing is not null && where != Where.Shader && Sides(fact, of) is var (a, plus, b)) {
-                asked = true;
-                Fail(plus.IsZero && a.Type.Bare == b.Type.Bare ? new Comparison(Cmp.Le, a, b) : Over(a, plus, b));
-                continue;
-            }
+            if (Otherwise(fact, of)) continue;
             var given = ArgumentsOf(call);
             var seen = fact.Names.Where(n => given.Count == args.Count && args[n.Of] is { Type: Ty.Plain } and not Literal && given[n.Of].Value.Text.Length <= 40).Select(n => $"`{given[n.Of].Value.Text}` is {Said(args[n.Of])}").Distinct().ToList();
             Error("R020", call.Span, new($"Cannot prove `{fact.Said}`, which {FunctionSymbol.Said(name)} needs") {
@@ -167,6 +229,14 @@ public sealed partial class Checker {
             }, Stand(call.Span, "0"));
             return false;
         }
+        return true;
+    }
+
+    /// <summary>Takes the active <c>else</c> where a fact does not hold; false where there is none to take.</summary>
+    bool Otherwise(Fact fact, Func<int, Expr?> of) {
+        if (failing is null || where == Where.Shader || Sides(fact, of) is not var (a, plus, b)) return false;
+        asked = true;
+        Fail(plus.IsZero && a.Type.Bare == b.Type.Bare ? new Comparison(Cmp.Le, a, b) : Over(a, plus, b));
         return true;
 
         static Comparison Over(Expr a, BigInteger plus, Expr b) {

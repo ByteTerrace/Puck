@@ -305,6 +305,7 @@ public sealed partial class Checker {
             Arith.Shr when a.Low >= 0 => [.. all, .. Less(o.A, a.Low >= 1 && b.Low >= 1 ? 1 : 0), .. Scaled(o)],
             Arith.Rem when b.Low >= 1 => [.. all, .. Less(o.B, 1), .. a.Low >= 0 ? Over(o.A) : []],
             Arith.And => [.. all, .. a.Low >= 0 ? Over(o.A) : [], .. b.Low >= 0 ? Over(o.B) : []],
+            Arith.Sub when o.Mode == Mode.Sat && b.Low >= 0 && a.Low >= 0 => [.. all, .. Over(o.A)],
             Arith.Sub when o.Mode == Mode.Proved && b.Low >= 0 => [.. all, .. Less(o.A, b.Low)],
             Arith.Add when o.Mode == Mode.Proved => [.. all, .. b.High <= 0 || Unled(o.B) is Literal ? Less(o.A, -b.High) : [], .. a.High <= 0 || Unled(o.A) is Literal ? Less(o.B, -a.High) : []],
             Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.Max or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr => all,
@@ -324,6 +325,9 @@ public sealed partial class Checker {
     /// <summary>Enumerates <c>(expr, delta)</c> pairs where <paramref name="e"/> is at least <c>expr + delta</c>.</summary>
     static IEnumerable<(Expr At, BigInteger More)> Under(Expr e) => Unled(e) switch {
         Operate { Type: Ty.Plain { IsWhole: true }, Mode: Mode.Proved, Op: Arith.Add } o => [(o, 0), (o.A, o.B.Range.Low), (o.B, o.A.Range.Low)],
+        // What is added and stopped at the end of the type is at least what it was added to.
+        Operate { Type: Ty.Plain { IsWhole: true }, Mode: Mode.Sat, Op: Arith.Add } o => [(o, 0), .. o.B.Range.Low >= 0 ? new[] { (o.A, BigInteger.Zero) } : [], .. o.A.Range.Low >= 0 ? new[] { (o.B, BigInteger.Zero) } : []],
+        Operate { Type: Ty.Plain { IsWhole: true }, Op: Arith.Max } o => [(o, 0), .. Under(o.A), .. Under(o.B)],
         _ => [(e, 0)],
     };
 
@@ -371,6 +375,11 @@ public sealed partial class Checker {
         }
         if (op is Cmp.Gt or Cmp.Ge or Cmp.Eq) {
             Learn(b, op == Cmp.Gt ? 1 : 0, a);
+        }
+        // What is at most a number and is not that number is less.
+        if (op == Cmp.Ne) {
+            if (Proves(a, 0, b)) Learn(a, 1, b);
+            else if (Proves(b, 0, a)) Learn(b, 1, a);
         }
     }
 

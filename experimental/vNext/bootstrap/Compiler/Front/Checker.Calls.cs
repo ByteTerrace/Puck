@@ -540,7 +540,8 @@ public sealed partial class Checker {
     }
 
     /// <summary>Returns the length expression of a view argument when statically named or known.</summary>
-    static Expr? LengthOf(Expr view) => view switch {
+    Expr? LengthOf(Expr view) => view switch {
+        MemoryRead { Type: Ty.View { Count: null }, Viewed: true } m when where != Where.Shader && SpotOf(m.At) is not null => Through(Ty.U64, Past(m.At, 8), m.Only) is MemoryRead length ? length with { Range = length.Range.Meet(((Ty.View)m.Type).Lengths) } : null,
         { Type: Ty.View { Count: { } n } } => Number(n),
         Read { Type: Ty.View } r => new Read(r.Place with { Leaf = r.Place.Leaf + 1, Count = 1, Type = Ty.U64 }),
         Build { Type: Ty.View, Parts: [_, var length] } => length,
@@ -825,7 +826,14 @@ public sealed partial class Checker {
             },
                 Sorted(args, args.OrderBy(a => r.Find(a.Name!))));
         }
-        return bad || parts.Contains(null) ? UnknownValue : new Build(r, parts.Select(p => p!).ToArray());
+        if (bad || parts.Contains(null)) return UnknownValue;
+        var whole = new Build(r, parts.Select(p => p!).ToArray());
+        foreach (var fact in r.Facts) {
+            if (Holds(fact, i => parts[i])) continue;
+            if (Otherwise(fact, i => parts[i])) continue;
+            return Broken(s.Span, r, fact, null, Stand(s.Span, Zero(r)));
+        }
+        return whole;
     }
 
     /// <summary>Builds a constant expression from a type's default leaf values.</summary>

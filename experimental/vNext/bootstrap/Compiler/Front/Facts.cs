@@ -162,6 +162,13 @@ sealed partial class Flow {
         }
     }
 
+    /// <summary>A name gets another value that is not less, or not more, than the one that it had: what lay below it, or above it, still does.</summary>
+    public void Become(Place p, Range now, Term? name, bool grows, bool shrinks) {
+        var kept = facts.Where(f => grows && f.Key.B == name || shrinks && f.Key.A == name).ToList();
+        Become(p, now);
+        foreach (var (k, more) in kept) Learn(k.A, more, k.B);
+    }
+
     /// <summary>A number is added to a name: what is known of it beside others moves along, as `a + 1 &lt;= b` of `a &lt;= b` after `b += 1`.</summary>
     public void Move(Place p, Term name, BigInteger by, Range now) {
         var (pairs, whole) = (facts.Where(f => f.Key.A == name || f.Key.B == name).ToList(), sums.Where(s => s.Key.Names.ContainsKey(name)).ToList());
@@ -178,6 +185,12 @@ sealed partial class Flow {
     /// An improvement in the last round implies a contradiction, so every query holds.
     /// </remarks>
     public bool Proves(Term a, BigInteger k, Term b) => Most(a, b) is var (known, most) && (!known || most >= k);
+
+    /// <summary>Whether something is known of the two by way of other names, and not by their ranges alone.</summary>
+    bool Follows(Term a, Term b, out BigInteger most) {
+        most = 0;
+        return a.Root is not null && b.Root is not null && facts.Keys.Any(f => f.A == a) && facts.Keys.Any(f => f.B == b) && Between(a, b) is { } known && (most = known) == known;
+    }
 
     /// <summary>The names that relations are known of.</summary>
     public IEnumerable<Term> Related => facts.Keys.SelectMany(f => new[] { f.A, f.B }).Where(t => t.Root is not null).Distinct();
