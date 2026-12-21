@@ -1589,6 +1589,19 @@ public static partial class Explain {
             module Meet
             export fn met(a: fixed64x2, b: fixed64x2) -> bool { return a == b }
             """),
+        new("T048", "A population `[T; ..=N]` is a field of `state`, and a member is reached by its name, which may lead to nobody.",
+            """
+            module Meadow
+            struct Sheep { mark: u32 }
+            state { flock: [Sheep; ..=8] leader: flock.Id mark: u32 = 0 }
+            tick { mark = flock[leader].mark }
+            """,
+            """
+            module Meadow
+            struct Sheep { mark: u32 }
+            state { flock: [Sheep; ..=8] leader: flock.Id mark: u32 = 0 }
+            tick { if let first = flock[leader] { mark = first.mark } }
+            """),
         new("W001", "A world or node states its tick rate with `rate`.",
             """
             module Tank

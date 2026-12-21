@@ -135,6 +135,7 @@ public sealed class Formatter {
     /// <summary>Returns the spacing document between adjacent parts, or null when they are joined without a space.</summary>
     Doc? Gap(SyntaxKind within, Part a, Part b) =>
         within == SyntaxKind.RangedType && Kind(a.Last) == TokenKind.Name && a.Node is null ? Space :
+        a.Node is null && Kind(a.First) == TokenKind.Semicolon ? Space :  // Also before the end of `[T; ..=8]`.
         Kind(b.First) is TokenKind.Comma or TokenKind.Colon or TokenKind.Semicolon or TokenKind.Question or TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.Range or TokenKind.Inclusive
         || a.Node is null && Kind(a.First) is TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.Dot or TokenKind.Range or TokenKind.Inclusive
         || Kind(b.First) == TokenKind.Dot && b.Node is null  // Keep member access dot tight (`.shelf` is a separate node).

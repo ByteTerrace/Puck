@@ -125,7 +125,7 @@ public sealed partial class Checker {
     /// <summary>Returns the modules imported by <paramref name="syntax"/> (including owner inputs) in source order.</summary>
     public static IEnumerable<(string Name, Span Span)> ImportsOf(Syntax syntax) =>
         syntax.Nodes.Where(n => n.Kind is SyntaxKind.Import or SyntaxKind.Input).Select(i => i.Kind == SyntaxKind.Input ? OwnerOf(syntax, i) : i.Token(TokenKind.Name, 1) is { } t ? (syntax.TextOf(t), t.Span) : null)
-            .OfType<(string, Span)>().DistinctBy(i => i.Item1);
+            .OfType<(string, Span)>().Concat(PopulationsOf(syntax).Take(1).Select(f => (PlacesIn, f.Nodes[0].Span))).DistinctBy(i => i.Item1);
 
     /// <summary>Returns a candidate owner module for an unqualified input type not defined locally or by the language.</summary>
     static (string Name, Span Span)? OwnerOf(Syntax module, Syntax input) =>
@@ -965,7 +965,7 @@ public sealed partial class Checker {
         }
         if (module.Syntax.Child(SyntaxKind.State) is { Exported: true } block && OwnState() is { IsBroken: false } state) {
             foreach (var f in block.All(SyntaxKind.Field).Where(f => f.Nodes.Count > 0)) {
-                Rests(Quiet().Stored(f.Nodes[0], field: true), f.Nodes[0].Span, $"state field `{NameOf(f, 0)}`");
+                Rests(Quiet().InState(f), f.Nodes[0].Span, $"state field `{NameOf(f, 0)}`");
             }
             module.Types["State"] = state.Homed(module.Name);
         }
@@ -1310,6 +1310,12 @@ public sealed partial class Checker {
             }, Stand(s.Span, "u64"));
             return Ty.Unknown;
         }
+        if (IsPopulation(s)) {
+            Error("T048", s.Span, new("A population can only be a field of `state`") {
+                Help = "Use `[T; N]` for an array, or move the population into `state`.",
+            }, Stand(s.Span, "u32"));
+            return Ty.Unknown;
+        }
         var element = Stored(s.Nodes[0], field: true);
         var count = Whole(s.Nodes[1], "an array's length");
         if (element.IsUnknown || element.IsBroken || count is null) {
@@ -1382,7 +1388,7 @@ public sealed partial class Checker {
             return ownState;
         }
         var quiet = Quiet();
-        var members = block.All(SyntaxKind.Field).Where(f => f.Token(TokenKind.Name) is not null && f.Nodes.Count > 0).Select(f => (NameOf(f, 0)!, quiet.Stored(f.Nodes[0], field: true))).DistinctBy(m => m.Item1).ToArray();
+        var members = block.All(SyntaxKind.Field).Where(f => f.Token(TokenKind.Name) is not null && f.Nodes.Count > 0).Select(f => (NameOf(f, 0)!, quiet.InState(f))).DistinctBy(m => m.Item1).ToArray();
         return ownState = new Ty.Record("State", members, "");
     }
 
@@ -1500,6 +1506,10 @@ public sealed partial class Checker {
             return StandingBeside(name, Type(beside), s.Token(TokenKind.Name, 1) is { } more ? s.TextOf(more) : "", s.Span);
         }
         if (s.Token(TokenKind.Dot) is not null) {
+            if (PopulationIn(module.Syntax, name) is { } field && s.Token(TokenKind.Name, 1) is { } id && s.TextOf(id) == MemberName) {
+                Noted(n.Span, "", "state", name, Uses.Types);
+                return MostOf(field.Nodes[0], Quiet()) is { } count ? Ty.Population.Id(name, count) : Ty.Unknown;
+            }
             if (Imported(name, n.Span, Stand(s.Span, "ptr")) is not { } face || s.Token(TokenKind.Name, 1) is not { } member) {
                 return Ty.Unknown;
             }
@@ -1905,7 +1915,7 @@ public sealed partial class Checker {
             return;
         }
         var (name, typeNode) = (s.TextOf(n), s.Nodes[0]);
-        var type = Stored(typeNode, field: true);
+        var type = InState(s);
         if (type.Parts.Any(l => l.IsFloat)) {
             Error("E001", typeNode.Span, new($"State field `{name}` cannot contain floating-point numbers") {
                 Note = "Simulation state must produce identical bits across machines.",

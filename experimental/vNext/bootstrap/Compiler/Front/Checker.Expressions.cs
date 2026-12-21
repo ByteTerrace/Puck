@@ -181,6 +181,19 @@ public sealed partial class Checker {
         return e.Type.IsUnknown ? e : IsConstant(e) && !showing ? Worded(kept, kept.Worded(kept.Some, Constants(e, of))) : new Filled(kept, kept.Some, e);
     }
 
+    /// <summary>Returns whether a call that may give `none` gives a value, or a member of a population lives. Null for anything else.</summary>
+    Expr? Arrived(Syntax s) {
+        while (s.Kind == SyntaxKind.Group && s.Nodes.Count == 1) s = s.Nodes[0];
+        if (s.Kind == SyntaxKind.Element && s.Nodes.Count == 2 && PopulationAt(s.Nodes[0]) is not null) {
+            return BindPlace(s.Nodes[0], null) is MemoryRead { Type: Ty.Population p } at && Fit(s.Nodes[1], p.Name) is { Type.IsUnknown: false } id ? Lives(s, at, p, id) : UnknownValue;
+        }
+        if (s.Kind != SyntaxKind.Invoke || Quiet().BindPlace(s, null).Type is not Ty.Maybe || BindPlace(s, null) is not { Type: Ty.Maybe maybe } answer) {
+            return null;
+        }
+        var (store, name) = Keep(answer);
+        return After(store, Answer(name, maybe).There);
+    }
+
     /// <summary>Returns the optional enum type of a variable, member, or element expression, or null otherwise.</summary>
     Ty.Enum? KeptIn(Syntax s) => s.Kind == SyntaxKind.Group && s.Nodes.Count == 1 ? KeptIn(s.Nodes[0])
         : s.Kind is SyntaxKind.Name or SyntaxKind.Select or SyntaxKind.Element && !IsNone(s) ? Quiet().BindPlace(s, null).Type is Ty.Enum { Optional: true } kept ? kept : null : null;
@@ -1120,6 +1133,9 @@ public sealed partial class Checker {
                     Help = $"Call one of its functions, or add `export state` in `{o.Module}`.",
                 }, Stand(all, "0"));
         }
+        if (from is MemoryRead { Type: Ty.Population people } all_) {
+            return CountOf(all_, people, name, span, all);
+        }
         if (from.Type is Ty.Record r) {
             if (r.Find(name) >= 0) {
                 Noted(span, r, name, Uses.Reads);
@@ -1130,7 +1146,8 @@ public sealed partial class Checker {
                     placements[r] = members = r.Members.Zip(offsets).ToDictionary(p => p.First.Name, p => (p.First.Type, p.Second), StringComparer.Ordinal);
                 }
                 if (members.TryGetValue(name, out var member)) {
-                    return place.Viewed ? Through(member.Type, Past(place.At, member.Offset), place.Only) : Remembered(member.Type, Past(place.At, member.Offset), span);
+                    var part = place.Viewed ? Through(member.Type, Past(place.At, member.Offset), place.Only) : Remembered(member.Type, Past(place.At, member.Offset), span);
+                    return place.Of is { } of && part is MemoryRead within ? within with { Of = of } : part;
                 }
             }
             var i = r.Find(name);
@@ -1222,6 +1239,9 @@ public sealed partial class Checker {
             var from = BindPlace(s.Nodes[0], null);
             if (from is MemoryRead { Type: Ty.Array array, Viewed: false } place && failing is null) {
                 return Indexed(s, place, array);
+            }
+            if (from is MemoryRead { Type: Ty.Population of_ } home) {
+                return MemberOf(s, home, of_);
             }
             if (See(from) is { } view) {
                 return ElementOf(s, view);
@@ -1428,6 +1448,10 @@ public sealed partial class Checker {
                     }, Stand(s.Span, inner.Text));
                 }
                 Turned(inner, Uses.Addresses);
+                if (place.Of is { } lives) {
+                    ends = true;
+                    return new HeldPlace(new Ty.Ref(target), place.At, lives, inner.Text, s.Span);
+                }
                 return new Retyped(new Ty.Ref(target), place.At);
             }
             if (passed is MemoryRead { Type: Ty.Enum { Holds: true } kept, Only: var only } m) {
@@ -1637,6 +1661,9 @@ public sealed partial class Checker {
         if (CompareOf(op.Kind) is { } cmp) {
             if (where == Where.Shader && (IsNone(l) || IsNone(r)) && cmp is (Cmp.Eq or Cmp.Ne) && Unwrapped(() => Bind(IsNone(l) ? r : l, null)) is Sampled { Place.Type: Ty.Enum { Optional: true } } asked) {
                 return cmp == Cmp.Ne ? Present(asked) : new Apply(Ty.Bool, UnaryOp.Not, Present(asked));
+            }
+            if (where != Where.Shader && cmp is Cmp.Eq or Cmp.Ne && IsNone(l) != IsNone(r) && Find("none") is null && Unwrapped(() => Arrived(IsNone(l) ? r : l)) is { } gives) {
+                return cmp == Cmp.Ne || gives.Type.IsUnknown ? gives : new Apply(Ty.Bool, UnaryOp.Not, gives);
             }
             if ((IsNone(l) || IsNone(r)) && Find("none") is null && Unsaid(IsNone(l) ? r : l)) {
                 return UnknownValue;  // Operand error may have been an optional value.
@@ -3139,7 +3166,8 @@ public sealed partial class Checker {
             return e with { Range = p.Domain };
         }
         if (e is ShownStruct { Place: var seen }) {
-            return Same(seen.Type, want) && Fits(want) ? Whole(span, seen)
+            return seen.Home is not null ? Bad("T048", span, new("This member may be gone") { Help = "Unwrap it with `if let`, or add an `else` branch that exits." }, Stand(span, Zero(want)))
+                : Same(seen.Type, want) && Fits(want) ? Whole(span, seen)
                 : Bad("E007", span, new($"Cannot use `shown` struct `{seen.Type}` as a value here") {
                     Help = "Access its individual members instead.",
                 }, Stand(span, Zero(want)));
