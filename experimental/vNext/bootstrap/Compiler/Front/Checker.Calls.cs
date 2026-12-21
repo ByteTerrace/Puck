@@ -1428,7 +1428,8 @@ public sealed partial class Checker {
             }, Replace(s.Span, Enclosed(inner)));
         }
         var full = Range.Of(t.Element);
-        if (t.IsInt && a.Range.Low == full.Low) {
+        // Lanes that are compared or added are rebuilt one by one, each at exact width.
+        if (t.IsInt && a.Range.Low == full.Low && !(lanesLater && t.IsVector)) {
             return Bad("R001", inner.Span, new(a.Range.High == full.Low ? $"`abs({full.Low})` exceeds the maximum `{t.Element}` value" : $"Cannot rule out `{full.Low}` as input to `abs` on `{t.Element}`") {
                 Note = $"The magnitude `{-full.Low}` exceeds the maximum `{t.Element}` value `{full.High}`.",
                 Help = "Exclude the minimum value or use `sat(abs(...))`.",
