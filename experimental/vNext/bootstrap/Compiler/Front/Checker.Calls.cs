@@ -705,7 +705,9 @@ public sealed partial class Checker {
             return Asks(s, callee, member, line, place.At);
         }
         if (host.Type != Ty.Host) {
-            return host.Type.IsUnknown ? host : Bad("N010", member.Span, new($"`{host.Type}` has no function `{name}`") { Name = name }, Stand(s.Span, left.Text));
+            return host.Type.IsUnknown ? host : Bad("N010", member.Span, new($"`{host.Type}` has no function `{name}`") {
+                Name = name, Help = host.Type.Asking is null ? null : $"Name the place that asks, such as `{left.Text}[0].{name}(...)`.",
+            }, Stand(s.Span, left.Text));
         }
         var entries = HostTable.Entries;
         var i = Enumerable.Range(0, entries.Count).FirstOrDefault(k => entries[k].Name == name, -1);

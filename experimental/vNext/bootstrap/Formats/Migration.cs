@@ -371,9 +371,9 @@ public static class Derive {
 
         /// <summary>Migrates a seat, port, ask or answer of <c>_world</c> whose type changed (<c>spec/layout.md §7</c>). Returns false for any other field.</summary>
         /// <remarks>
-        /// None of them holds state of a module, so none can refuse an edit. Seats and ports start empty and are filled by the next input. An ask keeps its world
-        /// and forgets an open question. The rows of an answer keep their worlds and what was decided last, and lose the answer only if its type changed.
-        /// Rows of worlds are lost only in an author's run, which says so.
+        /// None of them holds state of a module, so none can refuse an edit. Seats and ports start empty and are filled by the next input. An ask keeps its world,
+        /// and forgets open questions only if their type changed. The rows of an answer keep their askers and what was decided last, and lose the answer only if its
+        /// type changed. Rows are lost only in an author's run, which says so.
         /// </remarks>
         bool InFlight(LType o, int oAt, Field f, int nAt) {
             if (f.Key.StartsWith("seat_", StringComparison.Ordinal) || f.Key.StartsWith("port_", StringComparison.Ordinal)) {
@@ -382,6 +382,13 @@ public static class Derive {
             if (f.Key.StartsWith("ask_", StringComparison.Ordinal)) {
                 var (from, to) = ((uint)oAt + Ask.RecordAt, (uint)nAt + Ask.RecordAt);
                 ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, Ask.RecordAt));
+                var (had, has) = (Records(o), Records(f.Type));
+                var both = (uint)Math.Min(had.Count, has.Count);
+                if (had.Element == has.Element) {
+                    ops.Add(new MigrationOp.CopyBytes(from, to, both * Stride(had.Element)));
+                    return true;
+                }
+                ops.Add(new MigrationOp.Repeat(both, Stride(had.Element), Stride(has.Element), 2));
                 ops.Add(new MigrationOp.CopyBytes(from + Ask.AnsweredAt, to + Ask.AskedAt, 8));
                 ops.Add(new MigrationOp.CopyBytes(from + Ask.AnsweredAt, to + Ask.AnsweredAt, 8));
                 return true;
@@ -390,6 +397,7 @@ public static class Derive {
                 return false;
             }
             uint Stride(LType row) => Measure.Of(row, rule) is var (size, align) ? (uint)Measure.Round(size, align) : 0;
+            static ArrayType Records(LType ask) => (ArrayType)((StructType)ask).Fields[1].Type;
             var (count, stride) = ((uint)Math.Min(was.Count, now.Count), Stride(was.Element));
             if (was.Element == now.Element) {
                 ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, count * stride));
@@ -398,8 +406,8 @@ public static class Derive {
                 ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, Answer.AnswerFrom));
             }
             if (now.Count < was.Count) {
-                Require.That(Cuts, "LAY08", $"Function `{f.Name}` is answered for {now.Count} worlds, and earlier saves hold {was.Count}. Keep the range of its `asker` parameter at {was.Count} or more.");
-                ops.Add(new MigrationOp.Gone((uint)oAt + (count * stride), (uint)was.Count - count, count, $"the worlds that ask for `{f.Name}`", new byte[stride]));
+                Require.That(Cuts, "LAY08", $"Function `{f.Name}` takes {now.Count} askers, and earlier saves hold {was.Count}. Keep the range of its `asker` parameter at {was.Count} or more.");
+                ops.Add(new MigrationOp.Gone((uint)oAt + (count * stride), (uint)was.Count - count, count, $"the askers of `{f.Name}`", new byte[stride]));
             }
             return true;
         }

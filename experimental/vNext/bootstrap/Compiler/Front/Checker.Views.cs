@@ -687,14 +687,17 @@ public sealed partial class Checker {
 
     /// <summary>Checks zeroed storage local to the function for <c>stack([T; N])</c> and <c>stack(Struct)</c>. Returns null for untyped byte buffers.</summary>
     Expr? Buffered(Syntax s, Syntax first) {
-        var named = first.Kind is SyntaxKind.Name or SyntaxKind.Select ? TypeNamed(first) as Ty.Record ?? AsksFor(first) as Ty.Record : null;
+        var asks = AsksFor(first);
+        var named = first.Kind is SyntaxKind.Name or SyntaxKind.Select ? TypeNamed(first) as Ty.Record ?? asks as Ty.Record : null;
         if (named is null && first.Kind is not (SyntaxKind.ViewType or SyntaxKind.ArrayType)) {
             return null;
         }
         long count = 1;
         Expr? some = null;
         var element = (Ty?)named;
-        if (named is null) {
+        if (asks is Ty.Array places) {
+            (element, count) = (places.Element, places.Count);
+        } else if (named is null) {
             if (Made(first) is not (var made, { } written)) {
                 return Bad("T016", first.Span, new("Stack buffer array type requires an explicit length") {
                     Help = "Write `[T; N]`, for example `[u8; 64]`.",

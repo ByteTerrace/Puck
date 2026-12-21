@@ -562,7 +562,7 @@ public sealed partial class Checker {
                     }, Stand(new Span(s.Nodes[0].Span.End, s.Span.End), ""));
                 }
                 if (type is Ty.Owner) {
-                } else if (!type.IsUnknown && !type.IsSeat && !type.IsPort && type is not Ty.Record { Asks: true }) {
+                } else if (!type.IsUnknown && !type.IsSeat && !type.IsPort && type.Asking is null) {
                     Error("T009", s.Nodes[0].Span, type is Ty.Array ? new($"Invalid input type `{type}`") {
                         Note = "A port has no value until the other world's export arrives, and a seat supplies an array of optional structs.",
                         Help = $"Declare `{type}?` to read an array of another world.",
