@@ -11,12 +11,29 @@ examples by case. Use `puckc explain T011.stack` for the local buffer edit.
 
 ## The front end in Puck
 
+`puckc` reads every source with code that is written in Puck.
 [Words](../../src/compiler/words.puck) scans UTF-8 bytes,
 [Grammar](../../src/compiler/grammar.puck) parses the tokens into a flat tree and
-[Form](../../src/compiler/form.puck) formats it. The caller supplies the buffers.
-[`compiler/same`](../Laws/CompilerLaws.cs) compares diagnostic codes and UTF-8
-byte spans with the C# front end that `puckc` uses. For sources that parse
-without diagnostics it also compares the formatted text.
+[Form](../../src/compiler/form.puck) formats it. [Front](../../src/compiler/front.puck)
+is the way in: the caller supplies the buffers.
+
+The rest of the compiler is C# and cannot compile those modules before it can read
+them. So `puckc` is built with a seed, [`front.pir`](../../src/compiler/seed/front.pir):
+the PIR of the four modules as the compiler before made it. [Front.cs](Front/Front.cs)
+turns the seed into machine code for the processor at hand at the first use and keeps
+that code in the user's own data, so that later processes start with it.
+
+After a change under `src/compiler`, run `puckc seed` and build again. The old seed
+reads the new sources, so a new word of the language takes two steps: accept both
+spellings and renew the seed, then write the sources with the new one.
+[`compiler/same`](../Laws/CompilerLaws.cs) fails while the seed is not what the
+sources give. It also holds that the tree gives the text back, that every mistake
+has words and lies in the text, and that formatting a file of this tree, or any
+formatted text a second time, changes nothing.
+
+A mistake comes from Puck as a code, a span, the number of its message and two
+numbers for it (`Words.Diag`). Its words and edits stand in
+[Told.Lexer.cs](Front/Told.Lexer.cs) and [Told.Parser.cs](Front/Told.Parser.cs).
 
 ## Playing worlds
 
