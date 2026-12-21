@@ -679,7 +679,7 @@ public sealed partial class Checker {
                 flow.Dead = true;
                 return new Leave(null);
             case SyntaxKind.Return: return Give(s, result);
-            case SyntaxKind.Value: return where == Where.Shader ? Give(s, result) : Last(s, result);
+            case SyntaxKind.Value: return where == Where.Shader && result != Ty.None ? Give(s, result) : Last(s, result);
             case SyntaxKind.Discard:
                 if (current != drawn?.Fragment) {
                     Error("E013", s.Span, new("Cannot use `discard` outside a `fragment` block") {
@@ -1840,7 +1840,16 @@ public sealed partial class Checker {
                 }, Stand(node.Span, ""));
                 return null;
             }
-            value = Fit(node, result);
+            // A call just before a shader's closing brace may finish a branch or loop
+            // without giving the stage output. Bind once, with the output type for inference.
+            if (where == Where.Shader && s.Kind == SyntaxKind.Value && node.Kind == SyntaxKind.Invoke) {
+                alone = node.Span;
+                var call = Bind(node, result);
+                if (call.Type == Ty.None) return new Do(call);
+                value = Coerce(call, result, node.Span);
+            } else {
+                value = Fit(node, result);
+            }
             value = AtEnd(value, result, node);
         } else if (result != Ty.None && !result.IsUnknown) {
             Error("A007", s.Span, new($"`return` is missing a value of type `{result}`") {
