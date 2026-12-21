@@ -6,6 +6,11 @@ using ValuesAt = System.Collections.Generic.IReadOnlyDictionary<string, System.N
 namespace Puck.Compiler;
 
 internal static partial class Why {
+    readonly record struct Site(Source Source, int Line, string Function, Type Operation) {
+        public string Code => Source.Line(Line).Trim();
+        public override string ToString() => $"{Path.GetFileName(Source.Path)}:{Line}  {Code}";
+    }
+
     // A dynamic dependence graph (Agrawal and Horgan, PLDI 1990). Nodes describe occurrences,
     // not instructions. A loop can give the very same SSA name a different parent on each turn.
     sealed class Cause(string? text, Cause[] parents) {
@@ -14,6 +19,8 @@ internal static partial class Why {
         public (ulong Tick, int Offset)? Earlier { get; init; }
         public Series? Group { get; init; }
         public Branches? Tests { get; set; }
+        public Site? Where { get; init; }
+        public bool? Held { get; set; }
     }
 
     sealed class Branches {
@@ -80,10 +87,7 @@ internal static partial class Why {
             return new(made.Modules[owner].Source!, name);
         }
 
-        string At(Instr i) {
-            var line = frame.Source.Position(i.Mark.At).Line;
-            return $"{Path.GetFileName(frame.Source.Path)}:{line}  {frame.Source.Line(line).Trim()}";
-        }
+        Site At(Instr i) => new(frame.Source, frame.Source.Position(i.Mark.At).Line, frame.Function, i.GetType());
 
         static Cause? Join(params IEnumerable<Cause?> links) {
             Cause? first = null;
@@ -96,7 +100,10 @@ internal static partial class Why {
             return many is null ? first : new Cause(null, [.. many]);
         }
 
-        static Cause Note(string text, params Cause?[] why) => new(text, [.. why.OfType<Cause>().Distinct()]);
+        Cause Note(Instr i, string text, params Cause?[] why) {
+            var site = At(i);
+            return new($"{site}  {text}", [.. why.OfType<Cause>().Distinct()]) { Where = site };
+        }
         string Turn => loops.TryPeek(out var loop) ? $", iteration {loop.Turn}" : "";
         bool InArena(int at) => (uint)(at - CallRecords.Begins) < last.Length;
 
@@ -133,7 +140,9 @@ internal static partial class Why {
             }
             var name = InArena(address) ? Name(world, address - CallRecords.Begins) + " " : "";
             var label = $"{At(s)}  {name}= {Show(type, value)} (was {Show(type, old)}, tick {tick}{Turn})";
-            var node = new Cause(label, [.. new[] { guard, frame.Of(s.Stored), frame.Of(s.Address) }.OfType<Cause>()]) { Group = group };
+            var node = new Cause(label, [.. new[] { guard, frame.Of(s.Stored), frame.Of(s.Address) }.OfType<Cause>()]) {
+                Group = group, Where = At(s),
+            };
             for (int k = 0; k < type.Kind.Size * type.Lanes; k++) Writes[address + k] = node;
         }
 
@@ -161,7 +170,8 @@ internal static partial class Why {
                             guard = Join(frame.Of(b.Cond), guard);
                             break;
                         }
-                        guard = Note($"{At(i)}  {numbers}was {(held ? "true" : "false")}{Turn}", frame.Of(b.Cond), guard);
+                        guard = Note(i, $"{numbers}was {(held ? "true" : "false")}{Turn}", frame.Of(b.Cond), guard);
+                        guard.Held = held;
                         if (loops.TryPeek(out var turns)) {
                             if (!turns.Conditions.TryGetValue(b, out var branches)) turns.Conditions.Add(b, branches = new());
                             if (held) { branches.Yes++; branches.FirstYes ??= guard; }
@@ -198,7 +208,7 @@ internal static partial class Why {
                     if (i is Pir.Call call) {
                         for (var k = 0; k < call.Results.Count; k++) {
                             var result = call.Results[k];
-                            frame.Values[result.Name] = Note($"{At(i)}  {call.Callee} returned {Show(result.Type, Get(result))}", scope.Outputs[k]);
+                            frame.Values[result.Name] = Note(i, $"{call.Callee} returned {Show(result.Type, Get(result))}", scope.Outputs[k]);
                         }
                     } else frame.Bind(i is If b ? b.Results : ((Loop)i).Results, scope.Outputs);
                     break;
@@ -221,7 +231,7 @@ internal static partial class Why {
                     break;
                 }
                 case Select s when s.A == s.B:
-                    frame.Values[s.Result.Name] = Note($"{At(i)}  = {Show(s.Result.Type, Get(s.Result))}", frame.Of(s.A), guard);
+                    frame.Values[s.Result.Name] = Note(i, $"= {Show(s.Result.Type, Get(s.Result))}", frame.Of(s.A), guard);
                     break;
                 case Select s:
                     frame.Values[s.Result.Name] = Join(frame.Of(s.Cond), frame.Of(Get(s.Cond)[0].IsZero ? s.B : s.A));

@@ -51,12 +51,12 @@ internal static partial class Why {
             say($"Playing {world.World} without other worlds. Give --recording for delivered samples, questions and answers.");
         var history = new History(made, world, identity, tick, recording);
         if (saved != null) history.Restore(saved, root);
-        void Answer(History replay, Location location, ulong when) {
+        void Answer(History replay, Location location, ulong when, Compiled? compared = null) {
             var (time, offset) = location.Writer(replay.Last);
             var value = location.Read(replay.Memory);
             var origin = time > 0 ? $"last written at tick {time}" : saved != null ? $"already in the save at tick {saved.Tick}" : "never written";
             say($"{field} = {value} after tick {when} ({origin})");
-            if (time != 0) replay.Explain(time, offset, deeper, say);
+            if (time != 0) replay.Explain(time, offset, deeper, say, compared);
         }
         if (against is null) {
             history.PlayTo(tick);
@@ -80,9 +80,9 @@ internal static partial class Why {
             if (!history.Memory.AsSpan(place.Offset, place.Size).SequenceEqual(second.Memory.AsSpan(target.Offset, target.Size))) {
                 say($"{field} first difference at tick {t}");
                 say($"In {path} with dice {dice}");
-                Answer(history, place, t);
+                Answer(history, place, t, seed ? null : edited);
                 say(seed ? $"With dice {against}" : $"In {against} with dice {dice}");
-                Answer(second, target, t);
+                Answer(second, target, t, seed ? null : made);
                 return;
             }
             if (t == tick) break;
@@ -290,7 +290,43 @@ internal static partial class Why {
             return result;
         }
 
-        public void Explain(ulong time, int offset, bool deeper, Action<string> say) {
+        // Search the dependencies of this particular write for a line absent from the
+        // other source. A line can move. An unrelated edit elsewhere is not evidence.
+        // Visit each tick once, newest first, so all its wanted locations are known.
+        void Edited(Compiled other, Slice first, ulong tick, int offset, int limit, Action<string> say) {
+            var alternatives = new Dictionary<Source, HashSet<string>>();
+            foreach (var (name, module) in made.Modules) {
+                var then = other.Modules.GetValueOrDefault(name)?.Source;
+                if (module.Source is { } source && source != then)
+                    alternatives[source] = (then?.Text ?? "").Split('\n').Select(line => line.Trim()).ToHashSet(StringComparer.Ordinal);
+            }
+            if (alternatives.Count == 0) return;
+            var wanted = new SortedDictionary<ulong, HashSet<int>> { [tick] = [offset] };
+            while (limit-- > 0 && wanted.Count != 0) {
+                var (when, places) = wanted.Last();
+                wanted.Remove(when);
+                var trace = when == tick ? first : Trace(when);
+                var seen = new HashSet<Cause>();
+                var stack = new Stack<Cause>();
+                foreach (var at in places)
+                    if (trace.Writes.TryGetValue(CallRecords.Begins + at, out var value)) stack.Push(value);
+                while (stack.TryPop(out var item)) {
+                    if (!seen.Add(item)) continue;
+                    if (item.Where is { } site && alternatives.TryGetValue(site.Source, out var lines) && !lines.Contains(site.Code)) {
+                        say($"  Different source on this path at tick {when} in {site.Function}");
+                        say($"    {site}");
+                        return;
+                    }
+                    if (item.Earlier is { } earlier) {
+                        if (!wanted.TryGetValue(earlier.Tick, out var prior)) wanted.Add(earlier.Tick, prior = []);
+                        prior.Add(earlier.Offset);
+                    }
+                    foreach (var parent in item.Parents) stack.Push(parent);
+                }
+            }
+        }
+
+        public void Explain(ulong time, int offset, bool deeper, Action<string> say, Compiled? compared) {
             var pending = new Queue<(ulong Tick, int Offset)>();
             var visited = new HashSet<(ulong, int)>();
             var lines = deeper ? 80 : 18;
@@ -299,11 +335,14 @@ internal static partial class Why {
             while (lines > 0 && remaining > 0 && pending.TryDequeue(out var key)) {
                 if (!visited.Add(key)) continue;
                 var trace = Trace(key.Tick);
+                if (compared != null && key.Tick == time)
+                    Edited(compared, trace, time, offset, deeper ? 64 : 16, say);
                 remaining--;
                 if (!trace.Writes.TryGetValue(key.Offset + CallRecords.Begins, out var cause))
                     throw new IOException($"Could not recover the write at tick {key.Tick}.");
                 var seen = new HashSet<Cause>();
                 var groups = new HashSet<Series>();
+                var shown = new HashSet<(Site Site, bool? Held)>();
                 var stack = new Stack<(Cause Cause, int Depth)>();
                 stack.Push((cause, 1));
                 while (lines > 0 && stack.TryPop(out var item)) {
@@ -315,7 +354,7 @@ internal static partial class Why {
                         say($"  {series.Count} writes{counts}. Showing the last write.");
                         lines--;
                     }
-                    if (node.Text is not null) {
+                    if (node.Text is not null && (node.Where is not { } site || shown.Add((site, node.Held)))) {
                         say(new string(' ', Math.Min(12, depth * 2)) + node.Text);
                         lines--;
                         depth++;

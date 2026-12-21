@@ -74,7 +74,7 @@ public static class WhyLaws {
             """);
         File.Copy(Path.Combine(Paths.Root, "worlds", "pinball", "cushions.puck"), Path.Combine(game, "cushions.puck"));
         Includes(Ask(game, "Ball.v", 1, "--dice", "1", "--deeper"), "case.puck:5", "raw (0, -1)", "cushions.puck:131",
-            "cushions.puck:127", "was false", "cushions.puck:126", "raw (1, -2)");
+            "cushions.puck:127", "5 <= 4 was false", "cushions.puck:126", "raw (1, -2)");
     }
 
     public static void Against() {
@@ -117,7 +117,8 @@ public static class WhyLaws {
             return folder;
         }
         Includes(Ask(Setup(true), "Eclipse.totals[0].scoops", 14, "--dice", "1", "--against", Setup(false)),
-            "first difference at tick 14", "scoops = 1", "scoops = 0", "scoops +=", "sunk = true");
+            "first difference at tick 14", "scoops = 1", "scoops = 0", "sat(t.scoops + 1)", "sunk = true",
+            "at tick 1 in eject", "sign * 8, -20");
     }
 
     public static void Crossing() {
@@ -132,7 +133,7 @@ public static class WhyLaws {
         inputs[^1] = inputs[^1] with { Replies = new[] { new Reply(0, 3, 134, [1, 1]) } };
         File.WriteAllBytes(tape, new Recording(west, inputs).Encode());
         Includes(Ask(meadow, "Meadow.gone", 135, "--recording", tape), "Meadow.gone = 0");
-        Includes(Ask(meadow, "Meadow.gone", 136, "--recording", tape, "--deeper"),
+        Includes(Ask(meadow, "Meadow.gone", 136, "--recording", tape),
             "Meadow.gone = 1", "answer from east.enter", "asked at tick 134", "received at tick 136");
     }
 
