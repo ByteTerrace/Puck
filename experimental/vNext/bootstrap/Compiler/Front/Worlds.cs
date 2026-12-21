@@ -4,8 +4,10 @@ using Puck.Formats;
 namespace Puck.Compiler;
 
 public sealed record SeatSymbol(string Name, Ty Type, Span Span);
+/// <summary>An export of another world that this one reads. <paramref name="Type"/> is the export's own type; an instance sees it as optional.</summary>
 public sealed record PortSymbol(string Name, Ty Type, string World, string Export, Span Span);
-public sealed record ExportSymbol(string Name, Ty Type, string Seat, Span Span);
+/// <summary>A state field of an instance that other worlds can read, with its type.</summary>
+public sealed record ExportSymbol(string Name, Ty Type, string Instance, string Field, Span Span);
 /// <summary>A module instance with its key, earlier keys (<c>Was</c>) and bindings in module input order.</summary>
 /// <param name="Given">Number inputs in declaration order, with null for each omitted override.</param>
 public sealed record InstanceSymbol(string Key, string Module, Seq<string> Was, Seq<string> Inputs, Seq<Seq<UInt128>?> Given, Span Span);
@@ -83,7 +85,12 @@ public sealed partial class WorldChecker {
         Rate();
         foreach (var s in syntax.All(SyntaxKind.Seat)) {
             if (s.Token(TokenKind.Name, 1) is { } n && Declare(s.TextOf(n), "a seat", n.Span)) {
-                world.Seats.Add(new SeatSymbol(s.TextOf(n), Given(s.TextOf(n), s), n.Span));
+                var type = Given(s.TextOf(n), s);
+                if (!type.IsUnknown && !type.IsSeat) {
+                    Error("T009", n.Span, new($"Seat `{s.TextOf(n)}` cannot supply `{type}`") { Note = "Only a port supplies an optional value.", Help = $"Name the export that it reads, such as `port {s.TextOf(n)} from World.export`." }, Stand(s.Span, ""));
+                    type = Ty.Unknown;
+                }
+                world.Seats.Add(new SeatSymbol(s.TextOf(n), type, n.Span));
             }
         }
         foreach (var p in syntax.All(SyntaxKind.Port)) {
@@ -121,9 +128,9 @@ public sealed partial class WorldChecker {
         world.Rate = rate;
     }
 
-    /// <summary>Returns the first non-owner input type bound to this seat or port, or null if none is known.</summary>
-    Ty? Taken(Syntax of, string source) {
-        foreach (var i in of.All(SyntaxKind.Instance)) {
+    /// <summary>Returns the first non-owner input type bound to this seat, or null if none is known.</summary>
+    Ty? Taken(string source) {
+        foreach (var i in syntax.All(SyntaxKind.Instance)) {
             var face = Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1) is { } module ? modules.GetValueOrDefault(module) : null;
             foreach (var a in i.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument).Where(a => a.Nodes[^1].Text == source) ?? []) {
                 if (face?.Inputs.FirstOrDefault(x => x.Name == Checker.NameOf(a, 0)).Type is { } type and not Ty.Owner) {
@@ -135,14 +142,14 @@ public sealed partial class WorldChecker {
     }
 
     Ty Given(string source, Syntax said) {
-        var type = Taken(syntax, source);
+        var type = Taken(source);
         if (type is null && modules.Values.All(m => m is not null)) {
             idle.Add((source, said.Span));
         }
         return type ?? Ty.Unknown;
     }
 
-    /// <summary>Seats and ports without an inferred type when all module interfaces are available.</summary>
+    /// <summary>Seats without an inferred type when all module interfaces are available.</summary>
     readonly List<(string Name, Span Said)> idle = [];
 
     void Port(Syntax p) {
@@ -153,37 +160,63 @@ public sealed partial class WorldChecker {
             return;
         }
         var (sender, name) = (p.TextOf(from), p.TextOf(export));
+        // Keep a refused port, so that the instances bound to it are not refused as well.
+        void Add(Ty type) => world.Ports.Add(new PortSymbol(p.TextOf(n), type, sender, name, n.Span));
         if (!worlds.TryGetValue(sender, out var other)) {
             var near = Nearest.To(sender, worlds.Keys);
             Error("N001", from.Span, new($"Unknown world `{sender}`") { Name = sender, Help = near is null ? "Include the source of the world that supplies this port." : $"Did you mean `{near}`?" }, near is null ? Stand(p.Span, $"seat {p.TextOf(n)}") : Replace(from.Span, near));
+            Add(Ty.Unknown);
             return;
         }
         var exports = other.All(SyntaxKind.Export).Select(e => Checker.NameOf(e, 1)).OfType<string>().ToList();
         if (!exports.Contains(name)) {
             var near = Nearest.To(name, exports);
             Error("N010", export.Span, new($"World `{sender}` has no export `{name}`") { Name = name, Note = exports.Count == 0 ? null : $"Available exports: {string.Join(", ", exports.Select(e => $"`{e}`"))}.", Help = near is null ? null : $"Did you mean `{near}`?" }, exports.Count == 0 ? Stand(p.Span, $"seat {p.TextOf(n)}") : near is not null ? Replace(export.Span, near) : Stand(export.Span, exports[0]));
+            Add(Ty.Unknown);
             return;
         }
-        var type = Given(p.TextOf(n), p);
-        var sent = Taken(other, other.All(SyntaxKind.Export).First(e => Checker.NameOf(e, 1) == name).Nodes[^1].Text);
-        if (!type.IsUnknown && sent is not null && sent != type) {
-            Error("T009", n.Span, new($"Port `{p.TextOf(n)}` expects `{type}`, but `{sender}.{name}` provides `{sent}`"), Stand(p.Span, $"seat {p.TextOf(n)}"));
+        Add(Field(other, other.All(SyntaxKind.Export).First(e => Checker.NameOf(e, 1) == name)) ?? Ty.Unknown);
+    }
+
+    /// <summary>Returns the type of the state field that <paramref name="export"/> of world <paramref name="of"/> names, or null, reporting why if <paramref name="report"/>.</summary>
+    Ty? Field(Syntax of, Syntax export, bool report = false) {
+        var value = export.Nodes[^1];
+        var instances = of.All(SyntaxKind.Instance).ToList();
+        if (value is not { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Name } key] } || value.Token(TokenKind.Name) is not { } member || instances.All(i => Checker.NameOf(i, 0) != key.Text)) {
+            if (report) {
+                var known = instances.Select(i => Checker.NameOf(i, 0)).OfType<string>().ToList();
+                var near = value.Nodes is [{ Kind: SyntaxKind.Name } wrong] && value.Kind == SyntaxKind.Select ? Nearest.To(wrong.Text, known) : null;
+                Error("W003", value.Span, new($"`{value.Text}` is not a state field of an instance in this world") { Help = near is null ? "Name an instance and a field of its state, such as `export level = Tide.level`." : $"Did you mean `{near}`?" }, near is null ? Stand(export.Span, "") : Replace(value.Nodes[0].Span, near));
+            }
+            return null;
         }
-        world.Ports.Add(new PortSymbol(p.TextOf(n), type, sender, name, n.Span));
+        var instance = instances.First(i => Checker.NameOf(i, 0) == key.Text);
+        var name = value.TextOf(member);
+        if (Checker.NameOf(instance, instance.Token(TokenKind.Colon) is null ? 0 : 1) is not { } module || modules.GetValueOrDefault(module) is not { } face) {
+            return null;  // The module has errors of its own.
+        }
+        if (face.Type("State") is not Ty.Record state) {
+            if (report) Error("N010", value.Span, new($"Module `{module}` does not export its state") { Help = $"Write `export state` in `{module}`." }, Stand(export.Span, ""));
+            return null;
+        }
+        if (state.Find(name) is not (>= 0 and var at)) {
+            var near = Nearest.To(name, state.Members.Select(m => m.Name));
+            if (report) Error("N010", member.Span, new($"State of `{module}` has no field `{name}`") { Name = name, Help = near is null ? null : $"Did you mean `{near}`?" }, near is null ? Stand(export.Span, "") : Replace(member.Span, near));
+            return null;
+        }
+        if (state.Members[at].Type is var type && !type.IsKept) {
+            if (report) Error("T009", value.Span, new($"A world cannot export `{type}`") { Note = $"The other world reads it as an optional value, and `{type}` cannot be one.", Help = "Export a number, vector, `bool`, enum or a struct of them without an array." }, Stand(export.Span, ""));
+            return null;
+        }
+        return type;
     }
 
     void Export(Syntax e) {
-        if (e.Token(TokenKind.Name, 1) is not { } n || !Declare(e.TextOf(n), "an export", n.Span)) {
+        if (e.Token(TokenKind.Name, 1) is not { } n || !Declare(e.TextOf(n), "an export", n.Span) || Field(syntax, e, report: true) is not { } type) {
             return;
         }
         var value = e.Nodes[^1];
-        var seat = value.Text;
-        if (world.Seats.All(s => s.Name != seat)) {
-            var near = Nearest.To(seat, world.Seats.Select(s => s.Name)) ?? world.Seats.FirstOrDefault()?.Name;
-            Error("W003", value.Span, new($"`{seat}` is not a seat of this world") { Note = "A world can export only its own seats." }, near is null ? Stand(e.Span, $"seat {(declared.ContainsKey("pad") ? "pad2" : "pad")}") : Replace(value.Span, near));
-            return;
-        }
-        world.Exports.Add(new ExportSymbol(e.TextOf(n), world.Seats.First(s => s.Name == seat).Type, seat, n.Span));
+        world.Exports.Add(new ExportSymbol(e.TextOf(n), type, value.Nodes[0].Text, value.TextOf(value.Token(TokenKind.Name)!.Value), n.Span));
     }
 
     void Instance(Syntax i) {
@@ -244,7 +277,14 @@ public sealed partial class WorldChecker {
                 }
                 continue;
             }
-            var given_ = world.Seats.FirstOrDefault(s => s.Name == value.Text)?.Type ?? world.Ports.First(p => p.Name == value.Text).Type;
+            var given_ = world.Seats.FirstOrDefault(s => s.Name == value.Text)?.Type;
+            if (given_ is null && world.Ports.First(p => p.Name == value.Text).Type is var sent) {
+                given_ = sent.IsUnknown ? sent : Ty.Enum.Perhaps(sent);
+                if (asked != given_ && !sent.IsUnknown) {
+                    Error("T009", value.Span, new($"Input `{a.TextOf(n)}` of `{module}` expects `{asked}`, but port `{value.Text}` provides `{given_}`") { Note = "A port has no value until the other world's export arrives.", Help = $"Declare `input {a.TextOf(n)}: {given_}` in `{module}`." }, Stand(i.Span, ""));
+                    continue;
+                }
+            }
             if (asked != given_ && !given_.IsUnknown) {
                 var fresh = Enumerable.Range(2, 1000).Select(k => value.Text + k).First(k => !declared.ContainsKey(k));
                 Error("T009", value.Span, new($"Input `{a.TextOf(n)}` of `{module}` expects `{asked}`, but `{value.Text}` provides `{given_}`"), Stand(Span.At(i.Span.Start), $"seat {fresh}\n  "), Stand(value.Span, fresh));

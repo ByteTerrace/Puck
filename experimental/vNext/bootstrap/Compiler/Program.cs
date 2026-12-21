@@ -8,8 +8,9 @@ namespace Puck.Compiler;
 public static class Program {
     const string Usage = """
         puckc run <path>... [--out <dir>] [--fresh] [--ticks n] [--dice d] [--frames]
-                                                  Play one world and watch edits. With --ticks n, advance n more
-                                                  ticks headlessly (n > 0), save and print state. Resume from <dir>/run/<world>.
+                                                  Play the worlds of these paths side by side and watch edits. With
+                                                  --ticks n, advance n more ticks of the fastest world headlessly (n > 0),
+                                                  save and print state. Resume from <dir>/run/<world>[+<world>...].
                                                   --fresh replaces that save. Use --fresh --dice d to repeat a seed
                                                   (1 to 32 hex digits). --frames includes healthy 300-frame reports.
         puckc check <path>... [--fix] [--json]    Check sources and run examples and `every` tests. --fix applies

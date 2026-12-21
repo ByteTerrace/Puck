@@ -13,7 +13,7 @@ export enum Why: u32 {
   default_run = 2012 layout_rest = 2099
   // INP, spec/input.md
   input_cut = 3001 flags = 3002 command_order = 3003 command_size = 3004 command_blank = 3005 absent = 3006
-  input_rest = 3010 tick = 3011 command_value = 3014 not_recorded = 3021
+  record_size = 3007 input_rest = 3010 tick = 3011 command_value = 3014 not_recorded = 3021
   // BUD, spec/budget.md, and PKM, spec/image.md
   room = 4004 budget = 4006
   image_short = 5001 image_magic = 5002 image_header = 5003 image_layout = 5004 image_ordinal = 5005
@@ -46,8 +46,8 @@ fn said(why: Why) -> [u8] {
   match why {
     none, plan_cut, plan_magic, plan_kind, block, code, order, outside, unsorted, port, plan_rest, layout_cut, layout_magic, type_index, type_kind, type_size, default_run, layout_rest, budget {
     }
-    input_cut, flags, command_order, command_size, command_blank, absent, input_rest, tick, command_value, not_recorded {
-      return " the recording is damaged or does not fit the seats of this plan (spec/input.md)"
+    input_cut, flags, command_order, command_size, command_blank, absent, record_size, input_rest, tick, command_value, not_recorded {
+      return " the recording is damaged or does not fit the seats and ports of this plan (spec/input.md)"
     }
     rate { return " the tick rate does not divide 50400; choose a tick rate such as 30, 60 or 120" }
     unmigrated { return " the plan has no migration from the running arena; recompose it against the running plan" }
@@ -58,7 +58,7 @@ fn said(why: Why) -> [u8] {
     unverified {
       return " a required file does not match its content digest; fetch an artifact again, or restore a save from a backup"
     }
-    links { return " the plan has ports or exports, which this node does not support yet" }
+    links { return " the plan has event ports, which this node does not support yet" }
     pools { return " a layout has a pool or a handle, which this node does not support yet" }
     seat {
       return " no input device can drive one of the seats; give the seat the type Pads.Stick or [Pads.Stick?; 4], or play a recording"

@@ -75,8 +75,8 @@ off       field
 24        D   manifest            accepted manifest hash
 56        D   node plan           running node plan hash
 88        u32 n                   world count
-92        u32 flags               bit 0 'record' (spec/input.md §2), bit 1 'follow': the first world takes each plan in w/; all other bits zero
-96        u64 ticks               ticks the first world takes, with no clock, before the node ends; 0 until it is quit
+92        u32 flags               bit 0 'record' (spec/input.md §2), bit 1 'follow': each world takes the plans in w/<family>; all other bits zero
+96        u64 ticks               ticks the fastest world takes, with no clock, before the node ends; 0 until it is quit
 104       n world entries, 280 bytes each, sorted by family then nonce, each once:
   0       D   plan                starting world plan hash
   32      D   recording           recording hash (spec/input.md §2), or zero for live devices

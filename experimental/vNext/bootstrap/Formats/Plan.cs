@@ -40,7 +40,10 @@ public sealed record Block(string Key, Seq<string> Was, Digest Layout, uint Offs
 
 public sealed record Copy(uint From, uint To, uint Length);
 public sealed record Seat(string Key, Digest Layout, uint Offset);
-public sealed record Port(string Key, PortKind Kind, Digest Layout, uint Offset, uint Capacity, uint MaxBytes, string Source);
+public sealed record Port(string Key, PortKind Kind, Digest Layout, uint Offset, uint Capacity, uint MaxBytes, string Source) {
+    /// <summary>Returns the end, from a sampled port's offset, of its optional record of this size and alignment (<c>spec/input.md §5</c>).</summary>
+    public static long End(int size, int align) => Measure.Round(40, align) + (align + size <= 8 ? (long)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)(align + size)) : Measure.Round(align + size, Math.Max(8, align)));
+}
 public sealed record PlanExport(string Key, ExportKind Kind, Digest Layout, uint Offset, uint Size);
 public sealed record MigrationEntry(Digest From, Seq<MigrationOp> Program) {
     /// <summary>Marks a block that ran this migration or began afterwards. The marker names no source arena and contains no operations.</summary>
@@ -434,7 +437,7 @@ public sealed record Plan(
             // Avoid u64 overflow for u32 maxima by comparing capacity to the whole entries that fit after the header.
             var available = (long)world.Size - p.Offset;
             var fits = p.Kind == PortKind.SampledIn
-                ? available >= ((40L + p.MaxBytes + 7) & ~7L)
+                ? available >= 41L + p.MaxBytes
                 : available >= 48 && p.Capacity <= (available - 48) / ((16L + p.MaxBytes + 7) & ~7L);
             Require.That(fits, "PLN08", $"Port '{p.Key}' at offset {p.Offset} exceeds the {world.Size}-byte `_world` block. Compose the plan again.");
         }
@@ -472,9 +475,8 @@ public sealed record Plan(
         foreach (var p in Ports.Where(p => p.Kind == PortKind.SampledIn)) {
             var record = layouts(p.Layout);
             Require.That(p.MaxBytes == record.Size, "PLN16", $"Sampled port '{p.Key}' declares max size {p.MaxBytes} {(p.MaxBytes == 1 ? "byte" : "bytes")}, expected layout size {record.Size} {(record.Size == 1 ? "byte" : "bytes")}. Compose the plan again.");
-            Require.That((long)p.Offset + Measure.Round(40, record.Align) + record.Size <= Blocks[0].Size, "PLN08",
+            Require.That(p.Offset + Port.End(record.Size, record.Align) <= Blocks[0].Size, "PLN08",
                 $"Sampled port '{p.Key}' at offset {p.Offset} exceeds the {Blocks[0].Size}-byte `_world` block. Compose the plan again.");
-            Restore.Check(record, new byte[record.Size]);  // Before the first sample the record contains all zeros.
         }
         foreach (var e in Exports.Where(e => e.Kind == ExportKind.Sampled))
             Require.That(e.Size == layouts(e.Layout).Size, "PLN08",

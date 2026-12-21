@@ -10,7 +10,7 @@ public static partial class FrontLaws {
 
 public static partial class StubLaws {
     internal static void Install(string root, Plan node, Plan world) =>
-        LocalPlayer.Install(root, node, world, new InstallRecord { Active = Digest.Of("the active stub"u8) });
+        LocalPlayer.Install(root, node, [world], new InstallRecord { Active = Digest.Of("the active stub"u8) });
 
     // Collects this world's tick lines and up to 8 other lines. Stops at playback completion, EOF or 20 s without a line.
     internal static (List<string> Ticks, string Said) Played(string root, string id, string[] options) {
