@@ -29,7 +29,7 @@ state {
 }
 const stride: fixed64 = 0.125
 tick {
-  x = clamp(x + helm.dir.x * stride)
+  x = clamp(x + helm.left_stick.x * stride)
 }
 
 world ferry {
@@ -85,8 +85,8 @@ Its **declared range** `-0.75..=0.75` includes both banks. Without the
 `=` in `..=`, the right bank would be out of reach.
 
 `import Gamepads` lets us use [`Gamepads.Gamepad`](../src/std/gamepads.puck).
-Its **member** `dir` holds the stick’s direction. Push halfway right
-and `helm.dir.x` is about 0.5. Multiply by `stride` to move about 0.0625.
+Its **member** `left_stick` holds the stick’s direction. Push halfway right
+and `helm.left_stick.x` is about 0.5. Multiply by `stride` to move about 0.0625.
 From 0.7 that would overshoot. `clamp` stops the ferry at 0.75 using
 the range on `x`.
 
@@ -138,6 +138,8 @@ whether the same boat is asking again.
 Below `take`, write what it promises. `stack(State)` makes fresh state
 with the key on the hook. `property` tests all 65,536 pairs of boats, and
 `example` checks one sequence. Arguments are named in parameter order.
+`puckc plant out/ferry` then plants one simple mistake at a time in `take`
+and tells each that neither block notices.
 
 ```puck
 property(first: u8, second: u8) {
@@ -186,7 +188,7 @@ begin {
 }
 tick {
   if not driving { return }
-  x = clamp(x + helm.dir.x * stride)
+  x = clamp(x + helm.left_stick.x * stride)
 }
 
 example {
@@ -227,7 +229,7 @@ make it ask for the key again.
 
 ### Without a screen or controller
 
-Replace `helm.dir.x * stride` with `stride` in `tick` (and drop `helm = ...`
+Replace `helm.left_stick.x * stride` with `stride` in `tick` (and drop `helm = ...`
 from the `example`) so the ferry sails right on every tick.
 
 1. Run `puckc run out/ferry --fresh --ticks 2`. It prints:
@@ -293,11 +295,11 @@ Ferry.x = 0.25 after tick 2 (last written at tick 2)
   Use --deeper for more.
 ```
 
-Restore `helm.dir.x * stride` and start fresh to steer again.
+Restore `helm.left_stick.x * stride` and start fresh to steer again.
 
 ### Mend a world that stopped
 
-A `while` loop states its limit with `bound`. If it needs more iterations in some tick, that tick does not count: the world stops with the state
+A counted `for` loop ends by itself. A `while` loop states its limit with `bound`. If it needs more iterations in some tick, that tick does not count: the world stops with the state
 after the tick before it, and is saved. Other worlds of the same run go on. Put this into `out/yard/yard.puck`:
 
 ```puck
@@ -326,6 +328,7 @@ Save a change, and `yard` goes on from tick 9.
 
 Change `bound 9` to `bound 1000` and save. The world goes on with tick 10. After the run has ended, `puckc why out/yard` tells the same again, as long
 as the sources are those that stopped.
+
 ## Many of them
 
 A meadow has ninety-six beds of grass, and rabbits that come and go.
@@ -354,7 +357,7 @@ tick {
   clock = (clock + 1) % 30
   if clock != 0 { return }
   for i in 0..count {
-Chance.bernoulli(chance(draw = next_random(luck), probability = 0.5) { grass[i] = clamp(grass[i] + 1) }
+    if Chance.bernoulli(draw = next_random(luck), probability = 0.5) { grass[i] = clamp(grass[i] + 1) }
   }
 }
 
@@ -439,7 +442,10 @@ fn eat(grass: u8 in 0..=10, bite: u8) -> u8 in 0..=10 where bite <= grass {
 ```
 
 Now the checker knows `grass - bite` cannot go below zero inside `eat`, and
-checks `bite <= grass` at every call site.
+checks `bite <= grass` at every call site. A struct states such a
+[fact](lang.md#facts) of its own members after its `}`, as in
+`struct Span { low: i32 = 0 high: i32 = 0 } where low <= high`, and keeps it
+in `state` and in an input. A script’s header takes a `where` too.
 
 ### Grazing and picking the best-fed rabbit
 
@@ -450,7 +456,8 @@ fn graze(rabbit: &Rabbit, grass: &[u8 in 0..=10; count], draw: u32) {
   if grass[rabbit.bed] >= 4 {
     grass[rabbit.bed] = eat(grass = grass[rabbit.bed], bite = 4)
     rabbit.meals = sat(rabbit.meals + 1)
-  Chance.below(d = Chance.below(draw = draw, n = count)
+  }
+  rabbit.bed = Chance.below(draw = draw, n = count)
 }
 
 begin {
@@ -462,9 +469,10 @@ begin {
 ```
 
 `&` lets `graze` change the caller’s rabbit and grass. `sat` stops `meals`
-at the largest `u32`, where `wrap` rChance.belowro. `Chance.below` returns
+at the largest `u32`, where `wrap` returns to zero. `Chance.below` returns
 a `u32` below 96, which fits `bed: u8`. `rabbits.add` returns `rabbits.Id?`
-(`none` when full).
+(`none` when full). A [script with a first parameter `rabbit: &Rabbit`](lang.md#scripts)
+runs once for each rabbit that starts it, as `rabbits[id].nap()`.
 
 Replace `tick` with:
 
@@ -472,7 +480,8 @@ Replace `tick` with:
 tick {
   clock = (clock + 1) % 30
   if clock == 0 {
-    for i in 0..Chance.bernoulli(if Chance.chance(draw = next_random(luck), probability = 0.5) { grass[i] = clamp(grass[i] + 1) }
+    for i in 0..count {
+      if Chance.bernoulli(draw = next_random(luck), probability = 0.5) { grass[i] = clamp(grass[i] + 1) }
     }
   }
   for (id, rabbit) in &rabbits {
@@ -484,8 +493,10 @@ tick {
   for rabbit in rabbits {
     if n < room {
       seen[n] = rabbit
-      n += Lists.min_where(
-  if let top = Lists.best(items = seen[0..n], predicate = (it) { it.meals > 0 }, less = (a, b) { a.meals > b.meals }) {
+      n += 1
+    }
+  }
+  if let top = Lists.min_where(items = seen[0..n], predicate = (it) { it.meals > 0 }, less = (a, b) { a.meals > b.meals }) {
     best_meals = top.meals
   }
 }
@@ -506,11 +517,11 @@ example {
 }
 ```
 
-To pick the best-feLists.min_wherewe hand two rules to
-[`Lists.best`](../src/std/lists.puck): `that` chooses which rabbits
-qualify, and `before` orders them. Their blocks exist at compile time, so
+To pick the best-fed rabbit, we hand two rules to
+[`Lists.min_where`](../src/std/lists.puck): `predicate` chooses which rabbits
+qualify, and `less` orders them. Their blocks exist at compile time, so
 they carry no runtime overhead. You could pick the nearest or oldest rabbit
-the same way by changing `before`.
+the same way by changing `less`.
 
 Below `pass ground`, draw living rabbits with `if let rabbit = shown(rabbits[n])`:
 
@@ -616,3 +627,18 @@ reads see the old light until `light = next`. `var` allows mutation; `let`
 keeps its value. `'#'` is the byte for a wall. To let the player dig, move
 `rock` into `state` and initialize it from `drawn`. Inside
 `if x + 1 < wide { ... }`, `light[y][x + 1]` needs no `else`.
+
+A table may leave its count to its list: with `const ways: [i32x2] = [...]`,
+`length(ways)` is 4. A constant also holds text, as in
+`const greeting = "hello"`, and `w == greeting` compares two views byte by
+byte. An `example` may follow a constant.
+
+## What else there is
+
+- A function may call itself if its header says how deep:
+  [`depth N`, `bound N`, or a depth that is a formula](lang.md#functions-that-call-themselves).
+- [`u256` and `i256`](lang.md#integers-of-256-bits) hold the whole product of two `u128`.
+- A struct in `state` can hold a [population](lang.md#populations) of its own,
+  as in `camps[3].army`.
+- `puckc numbers` counts the whole numbers that sources write, by value and
+  spelling ([the numbers of a program](../bootstrap/Compiler/README.md#the-numbers-of-a-program)).
