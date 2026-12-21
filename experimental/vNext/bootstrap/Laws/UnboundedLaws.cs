@@ -76,7 +76,7 @@ public static class UnboundedLaws {
     public static unsafe void Spins() {
         foreach (var (name, module) in Modules()) {
             var native = Native.Load(module, ["spin"]);
-            var cell = Native.Memory.Allocate(4096);
+            var cell = CodePages.Allocate(4096);
             var memory = new byte[64];
             new Thread(() => native.Call("spin", (long)cell)) { IsBackground = true }.Start();
             new Thread(() => new Interpreter(module, memory).Call("spin", [[0]])) { IsBackground = true }.Start();

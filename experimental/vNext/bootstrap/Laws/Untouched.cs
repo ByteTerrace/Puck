@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 
+using Puck.Compiler.X64;
 namespace Puck.Laws;
 
 // An ordinary readable, writable page used to detect unexpected loads or stores in dead branches.
@@ -7,7 +8,7 @@ namespace Puck.Laws;
 public sealed unsafe partial class Untouched : IDisposable {
     const int Page = 4096;
 
-    public nint At { get; private set; } = Native.Memory.Allocate(Page);
+    public nint At { get; private set; } = CodePages.Allocate(Page);
 
     // Check current residency via the Windows working set or Linux mincore.
     public bool IsReached {
@@ -26,10 +27,10 @@ public sealed unsafe partial class Untouched : IDisposable {
     // Replaces the current page with a fresh untouched allocation.
     public void Renew() {
         Dispose();
-        At = Native.Memory.Allocate(Page);
+        At = CodePages.Allocate(Page);
     }
 
-    public void Dispose() => Native.Memory.Free(At, Page);
+    public void Dispose() => CodePages.Free(At, Page);
 
     [StructLayout(LayoutKind.Sequential)]
     struct WorkingSet {

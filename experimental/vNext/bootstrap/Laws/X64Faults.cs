@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Compiler.X64;
 using Puck.Pir;
 
 namespace Puck.Laws;
@@ -141,12 +142,12 @@ public static unsafe class X64Faults {
         long got;
         if (name.EndsWith("at a page's end")) {
             // The memory's first four bytes end a mapped page; the next page is unmapped.
-            var page = Native.Memory.Allocate(8192);
-            Native.Memory.Free(page + 4096, 4096);
+            var page = CodePages.Allocate(8192);
+            CodePages.Free(page + 4096, 4096);
             var end = page + 4092;
             System.Runtime.InteropServices.Marshal.Copy(machine, 0, end, 4);
             got = native.Call("main", [.. args.Select(a => a == P ? (long)end : a)]);
-            Native.Memory.Free(page, 4096);
+            CodePages.Free(page, 4096);
         } else fixed (byte* m = machine) {
             var at = (long)(nint)m;
             got = native.Call("main", [.. args.Select(a => a == P ? at : a)]);

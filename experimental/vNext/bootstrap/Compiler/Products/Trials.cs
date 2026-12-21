@@ -8,10 +8,6 @@ namespace Puck.Compiler;
 static class Edges {
     /// <summary>Seeded cases per test whose inputs are drawn. One number adds these to its known values.</summary>
     const int Cases = 400;
-    /// <summary>The most inputs that are tried one and all: those of two bytes, such as one `u16` or two `u8`.</summary>
-    const int MostWhole = 1 << 16;
-    /// <summary>The most interpreter steps for trying more than <see cref="Cases"/> inputs one and all, about a second on six cores.</summary>
-    const long MostSteps = 1 << 25;
     /// <summary>Exclusive upper bound on generated view lengths, in elements.</summary>
     const int Longest = 40;
 
@@ -71,11 +67,8 @@ static class Edges {
     /// <summary>How many inputs there are: the product of the ranges, or null where a view may have any length.</summary>
     public static BigInteger? All(List<Part> parts) => parts.Any(p => p.Many) ? null : parts.Aggregate(BigInteger.One, (n, p) => n * p.Size);
 
-    /// <summary>
-    /// Whether <paramref name="all"/> inputs are tried one and all. No more than the drawn cases always are; up to <see cref="MostWhole"/> are where
-    /// the drawn cases took <paramref name="steps"/> steps each and all of them fit <see cref="MostSteps"/>.
-    /// </summary>
-    public static bool Whole(BigInteger? all, long? steps) => all <= Cases || all <= MostWhole && steps is { } each && all * each <= MostSteps;
+    /// <summary>Whether the interpreter tries <paramref name="all"/> inputs one and all: where there are no more than the drawn cases.</summary>
+    public static bool Whole(BigInteger? all) => all <= Cases;
 
     /// <summary>The input at a place among all of them, the last number turning fastest.</summary>
     public static BigInteger[][] Nth(List<Part> parts, BigInteger place) {
@@ -169,13 +162,13 @@ static class Edges {
     }
 }
 
-/// <summary>Runs examples and <c>every</c> tests in the interpreter, caching by body and parameter types. Parallel trials shrink the lowest failing case index.</summary>
+/// <summary>Runs examples and <c>every</c> tests as machine code, caching by body and parameter types. The interpreter explains the first failing case, made smaller.</summary>
 public sealed class Trials {
     /// <summary>Failure with input, 1-based line relative to the test declaration (0 if unknown), optional fault and a copy of interpreter memory.</summary>
     sealed record Found(BigInteger[][] Input, int Line, string? Stops, byte[] Report);
 
     /// <summary>What trying a block gave: the failure, if any, on how many inputs it was tried, and how many there are (null: views of any length).</summary>
-    sealed record Tested(Found? Wrong, int Inputs, BigInteger? Of);
+    sealed record Tested(Found? Wrong, long Inputs, BigInteger? Of);
 
     readonly Dictionary<Digest, Tested> known = [];
     /// <summary>Last tested example module, lowered PIR, dependency digest, and root keys per module name.</summary>
@@ -185,13 +178,13 @@ public sealed class Trials {
     public int Tried { get; private set; }
 
     /// <summary>The `every` blocks that the last run tried and that held: the function, its version's name, on how many inputs and out of how many.</summary>
-    readonly List<(string Function, string Version, int Inputs, BigInteger? Of)> held = [];
+    readonly List<(string Function, string Version, long Inputs, BigInteger? Of)> held = [];
 
     /// <summary>What the last run tried its `every` blocks on, or null if it tried none: each function up to <see cref="Named"/>, and counts past that.</summary>
     public string? Said() {
         const int Named = 4;
         static string Many(BigInteger n) => n < 1_000_000_000 ? n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) : $"about 2^{Math.Round(BigInteger.Log(n, 2))}";
-        static bool Whole((string, string, int Inputs, BigInteger? Of) e) => e.Of == e.Inputs;
+        static bool Whole((string, string, long Inputs, BigInteger? Of) e) => e.Of == e.Inputs;
         static string Drawn(BigInteger? of) => of is { } n ? $"of {Many(n)} inputs" : "inputs with views of any length";
         if (held.Count == 0) return null;
         var each = held.GroupBy(e => e.Function).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
@@ -228,10 +221,7 @@ public sealed class Trials {
             var roots = m.Examples!.Functions.Where(f => f.Name.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal) || f.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal));
             return (Module: m, Pir: pir, Below: below, Roots: roots.Select(f => (Function: f, Pir: pir, Key: Hash($"{bodies[f.Name]} {ModuleInterface.HashOf(f.Parameters.Select(p => p.Type))}"))).ToArray());
         }).ToList();
-        var found = linked.SelectMany(l => l.Roots).DistinctBy(r => r.Key).Where(r => !known.ContainsKey(r.Key)).AsParallel().Select(r => {
-            var code = c.Linked(r.Pir, [r.Function.Name]);
-            return (r.Key, Found: Look(code, r.Function, Parts(code, r.Function)));
-        }).ToList();
+        var found = Look(c, [.. linked.SelectMany(l => l.Roots).DistinctBy(r => r.Key).Where(r => !known.ContainsKey(r.Key))]);
         foreach (var (key, how) in found) known.Add(key, how);
         held.Clear();
         foreach (var (l, r) in linked.SelectMany(l => l.Roots.Select(r => (l, r))).DistinctBy(x => x.r.Key).IntersectBy(found.Select(f => f.Key), x => x.r.Key)) {
@@ -259,28 +249,47 @@ public sealed class Trials {
         return Edges.Parts(f.Parameters.SkipLast(1).Select(p => p.Type), numbers);
     }
 
-    /// <summary>Tries one block: an example once, an `every` on drawn inputs and then, where they are few enough, on all.</summary>
-    static Tested Look(Module code, FunctionSymbol f, List<Edges.Part> parts) {
-        if (parts.Count == 0) {
-            return new(new Runner(code, f, parts).Fails([]), 1, 1);
-        }
-        var (all, spent) = (Edges.All(parts), 0L);
-        Found? Over(int count, Func<int, BigInteger[][]> input) {
-            var found = Parallel.For(0, count, () => new Runner(code, f, parts), (n, state, runner) => {
-                if (runner.Fails(input(n)) is not null) state.Break();
-                return runner;
-            }, runner => Interlocked.Add(ref spent, runner.Spent));
-            if (found.LowestBreakIteration is not { } first) return null;
-            var one = new Runner(code, f, parts);
-            return one.Fails(Edges.Smaller(parts, input((int)first), now => one.Fails(now) is not null));
-        }
-        var whole = Edges.Whole(all, null);
-        var drawn = Edges.Drawn(parts);
-        if (!whole) {
-            if (Over(drawn, n => Edges.Input(parts, n)) is { } wrong) return new(wrong, drawn, all);
-            whole = Edges.Whole(all, spent / drawn);
-        }
-        return whole ? new(Over((int)all!, n => Edges.Nth(parts, n)), (int)all, all) : new(null, drawn, all);
+    /// <summary>
+    /// Tries blocks as machine code (<see cref="MachineTrials"/>). The interpreter explains what fails there, and tries what no process finished:
+    /// where the processor does not run the code, and after a fault or a loop that did not end.
+    /// </summary>
+    static List<(Digest Key, Tested Found)> Look(Compiled c, List<(FunctionSymbol Function, Module Pir, Digest Key)> roots) {
+        var blocks = roots.AsParallel().AsOrdered().Select(r => {
+            var code = c.Linked(r.Pir, [r.Function.Name]);
+            var parts = Parts(code, r.Function);
+            return (Code: code, Of: new MachineTrials.Block(r.Function, parts, Edges.All(parts), parts.Count == 0 ? 1 : Edges.Drawn(parts), n => parts.Count == 0 ? [] : Edges.Input(parts, n)));
+        }).ToList();
+        var modules = roots.GroupBy(r => r.Pir, ReferenceEqualityComparer.Instance).ToDictionary(g => g.Key!, g => c.Linked(g.First().Pir, [.. g.Select(r => r.Function.Name)]), ReferenceEqualityComparer.Instance);
+        var ended = MachineTrials.Try([.. roots.Zip(blocks, (r, b) => (modules[r.Pir], b.Of))]);
+        return [.. roots.Select((r, i) => (r, i)).AsParallel().AsOrdered().Select(x => {
+            var ((code, b), how) = (blocks[x.i], ended[x.i]);
+            return (x.r.Key, how.How switch {
+                MachineTrials.Ending.Held => new Tested(null, how.Inputs, b.All),
+                MachineTrials.Ending.Failed => new(Explained(code, b, how.Whole ? Edges.Nth(b.Parts, how.At) : b.Input((int)how.At)), how.Inputs, b.All),
+                MachineTrials.Ending.Unfinished => Interpreted(code, b),
+            });
+        })];
+    }
+
+    /// <summary>What the interpreter says of an input that fails as machine code, made smaller.</summary>
+    static Found Explained(Module code, MachineTrials.Block b, BigInteger[][] input) {
+        var one = new Runner(code, b.Function, b.Parts);
+        return one.Fails(input) is null ? new(input, 0, "the machine code fails this test and the interpreter does not, a fault of puckc", new byte[ExampleReport.Size])
+            : one.Fails(Edges.Smaller(b.Parts, input, now => one.Fails(now) is not null))!;
+    }
+
+    /// <summary>Tries a block in the interpreter, on all inputs where they are no more than the drawn ones.</summary>
+    static Tested Interpreted(Module code, MachineTrials.Block b) {
+        var whole = b.Parts.Count > 0 && Edges.Whole(b.All);
+        var count = whole ? (int)b.All! : b.Drawn;
+        BigInteger[][] Input(int n) => whole ? Edges.Nth(b.Parts, n) : b.Input(n);
+        var found = Parallel.For(0, count, () => new Runner(code, b.Function, b.Parts), (n, state, runner) => {
+            if (runner.Fails(Input(n)) is not null) state.Break();
+            return runner;
+        }, _ => { });
+        if (found.LowestBreakIteration is not { } first) return new(null, count, b.All);
+        var one = new Runner(code, b.Function, b.Parts);
+        return new(one.Fails(Edges.Smaller(b.Parts, Input((int)first), now => one.Fails(now) is not null)), count, b.All);
     }
 
     static void Tell(Diagnostics wrong, FunctionSymbol f, Found found) {
@@ -316,8 +325,6 @@ public sealed class Trials {
         readonly FunctionSymbol f;
         readonly List<Edges.Part> parts;
         readonly Interpreter interpreter;
-        /// <summary>Interpreter steps that this runner took so far.</summary>
-        public long Spent { get; private set; }
 
         public Runner(Module code, FunctionSymbol f, List<Edges.Part> parts) {
             (this.f, this.parts) = (f, parts);
@@ -350,7 +357,6 @@ public sealed class Trials {
                 stops = e.Message;
                 line = BitConverter.ToInt32(interpreter.Memory, ExampleReport.Line);
             }
-            Spent += Most - interpreter.Steps;
             return line == 0 && stops is null ? null : new Found(input, line, stops, (byte[])interpreter.Memory.Clone());
         }
 

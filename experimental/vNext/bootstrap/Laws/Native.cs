@@ -25,7 +25,7 @@ public sealed unsafe partial class Native : IDisposable {
         var tables = Page(code.Text.Length);
         slots = Page(tables + code.Tables.Length);
         size = (nuint)(slots + Page(8 * code.Imports.Count + 64 * code.Cells.Count + 64));
-        Base = Memory.Allocate(size);
+        Base = CodePages.Allocate(size);
         var text = (byte[])code.Text.Clone();
         foreach (var x in code.Fixups) {
             var target = x.Target.Kind switch {
@@ -39,8 +39,8 @@ public sealed unsafe partial class Native : IDisposable {
         Marshal.Copy(text, 0, Base, text.Length);
         Marshal.Copy(code.Tables, 0, Base + tables, code.Tables.Length);
         for (var i = 0; i < code.Imports.Count; i++) *(nint*)(Base + slots + 8 * i) = imports[code.Imports[i].Name];
-        Memory.Protect(Base, (nuint)tables, true);
-        if (slots > tables) Memory.Protect(Base + tables, (nuint)(slots - tables), false);
+        CodePages.Protect(Base, (nuint)tables, true);
+        if (slots > tables) CodePages.Protect(Base + tables, (nuint)(slots - tables), false);
     }
 
     // Compiles and maps a module, generating inbound thunks for the functions listed in called.
@@ -101,40 +101,10 @@ public sealed unsafe partial class Native : IDisposable {
     };
 
     public void Dispose() {
-        Memory.Free(Base, size);
+        CodePages.Free(Base, size);
         if (stubs != 0) {
-            Memory.Free(stubs, Pages);
-            Memory.Free(notes, 4096);
+            CodePages.Free(stubs, StubRoom);
+            CodePages.Free(notes, 4096);
         }
-    }
-
-    public static partial class Memory {
-        public static nint Allocate(nuint size) {
-            var p = OperatingSystem.IsWindows() ? VirtualAlloc(0, size, 0x3000, 0x04) : mmap(0, size, 3, 0x22, -1, 0);
-            Assert.True(p != 0 && p != -1, "failed to allocate memory for native code");
-            return p;
-        }
-
-        public static void Protect(nint at, nuint size, bool executable) {
-            var ok = OperatingSystem.IsWindows()
-                ? VirtualProtect(at, size, executable ? 0x20u : 0x02u, out _) != 0
-                : mprotect(at, size, executable ? 5 : 1) == 0;
-            Assert.True(ok, "failed to set memory protection for native code");
-        }
-
-        public static void Free(nint at, nuint size) {
-            if (OperatingSystem.IsWindows()) {
-                VirtualFree(at, 0, 0x8000);
-            } else {
-                munmap(at, size);
-            }
-        }
-
-        [LibraryImport("kernel32")] private static partial nint VirtualAlloc(nint address, nuint size, uint type, uint protect);
-        [LibraryImport("kernel32")] private static partial int VirtualProtect(nint address, nuint size, uint protect, out uint old);
-        [LibraryImport("kernel32")] private static partial int VirtualFree(nint address, nuint size, uint type);
-        [LibraryImport("libc", EntryPoint = "mmap")] private static partial nint mmap(nint address, nuint size, int prot, int flags, int fd, nint offset);
-        [LibraryImport("libc", EntryPoint = "mprotect")] private static partial int mprotect(nint address, nuint size, int prot);
-        [LibraryImport("libc", EntryPoint = "munmap")] private static partial int munmap(nint address, nuint size);
     }
 }

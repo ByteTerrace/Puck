@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text;
+using Puck.Compiler.X64;
 using Puck.Compiler;
 using Puck.Formats;
 
@@ -158,10 +159,10 @@ public sealed unsafe class NodeHost : IDisposable {
             mapping = handle;
         }
         layout = product.Layout(plan.Blocks[(int)plan.EntryBlock].Layout);
-        arena = Native.Memory.Allocate(plan.ArenaSize);
+        arena = CodePages.Allocate(plan.ArenaSize);
         Arena.Defaults(plan, product.Layout).CopyTo(new Span<byte>((void*)arena, (int)plan.ArenaSize));
         stub.Call("begin", (long)mapping, plan.Blocks[(int)plan.EntryBlock].Code, Block);
-        table = Native.Memory.Allocate(4096);
+        table = CodePages.Allocate(4096);
         new Span<byte>((void*)stub.Table, HostTable.Size).CopyTo(new Span<byte>((void*)table, HostTable.Size));
         for (var i = 0; i < HostTable.Entries.Count; i++) {
             if (Given.Value.ContainsKey(HostTable.Entries[i].Name)) *(nint*)(table + HostTable.Offset(i)) = Doors.Value.Body(HostTable.Entries[i].Name);
@@ -493,8 +494,8 @@ public sealed unsafe class NodeHost : IDisposable {
         foreach (var p in plans.Append(mapping)) stub.Host("unmap", (long)p);
         foreach (var p in pools.Values) stub.Call("Os.release", p.At);
         stub.Dispose();
-        Native.Memory.Free(arena, plan.ArenaSize);
-        Native.Memory.Free(table, 4096);
+        CodePages.Free(arena, plan.ArenaSize);
+        CodePages.Free(table, 4096);
         if (!lent) Store.Dispose();
     }
 }

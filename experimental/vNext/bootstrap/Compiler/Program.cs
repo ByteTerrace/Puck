@@ -67,6 +67,9 @@ public static class Program {
             Console.WriteLine(Usage);
             return 0;
         }
+        if (args is [MachineTrials.Verb]) {
+            return MachineTrials.Serve();
+        }
         if (args is ["explain", .. var code] && code.Length <= 1) {
             return Explain.Say(code.FirstOrDefault(), Console.WriteLine);
         }
@@ -264,6 +267,8 @@ public static class Program {
         if (shelf.Take("clean", all) is not null) {
             return 0;
         }
+        // What trials need once is made while the sources are checked.
+        if (sources.Any(s => s.Text.Contains("example", StringComparison.Ordinal) || s.Text.Contains("every", StringComparison.Ordinal))) MachineTrials.Expect();
         var session = new Session(shelf);
         var result = session.Check(sources);
         // Run examples and property tests once the sources type-check.
