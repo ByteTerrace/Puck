@@ -46,9 +46,11 @@ public sealed class Session(Shelf? shelf = null) {
 
     /// <summary>Minimum module cache capacity. Allow twice the current module count to accommodate successive edits.</summary>
     const int MostBuilt = 64;
+    /// <summary>The module products to keep at least. A session that checks one edit after the other and goes back to none of them needs few.</summary>
+    internal int Kept { get; init; } = MostBuilt;
     /// <summary>Most edits tried one by one for each source.</summary>
     const int MostTried = 16;
-    int most = MostBuilt;
+    int most;
 
     /// <summary>Cached module products keyed by text key, ordered least- to most-recently used.</summary>
     readonly OrderedDictionary<Digest, ModuleProduct> built = [];
@@ -146,7 +148,7 @@ public sealed class Session(Shelf? shelf = null) {
                 declared.Add(name, i);
             }
         }
-        most = Math.Max(MostBuilt, 2 * modules.Count);
+        most = Math.Max(Kept, 2 * modules.Count);
         ours = sources.All(s => s.Standard);
         var products = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
         var faces = modules.Keys.ToDictionary(n => n, _ => (ModuleInterface?)null, StringComparer.Ordinal);

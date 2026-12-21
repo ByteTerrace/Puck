@@ -162,6 +162,12 @@ public static class ExampleLaws {
             var said = Tried(text, plant);
             Assert.True(said.Contains(says, StringComparison.Ordinal), $"trials say `{said}` and not `{says}` of\n{text}");
         }
+        // The comparison turned gives the greater number, which no block notices. `<=` for `<` gives the same answers, and is not told.
+        var least = new Source("T.puck", "module T\nfn least(a: u32 in 0..=9, b: u32 in 0..=9) -> u32 { return if a < b then a else b }\nevery(a: u32 in 0..=9, b: u32 in 0..=9) { least(a = a, b = b) <= 9 }\n");
+        var told = new List<string>();
+        Planting.Say([least], least, null, false, told.Add);
+        Assert.True(told is [var one, var sum] && one.Contains("nobody notices `>=` for `<` in `least`", StringComparison.Ordinal) && one.Contains("`least(a = 0, b = 1)` is `0`, and with the mistake `1`", StringComparison.Ordinal) && sum.Contains(": 0 noticed, 1 not, 1 shows no difference", StringComparison.Ordinal),
+            $"planted mistakes are told as\n{string.Join('\n', told)}");
     }
 
     public static void Hold() {
