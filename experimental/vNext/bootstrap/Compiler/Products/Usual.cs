@@ -158,7 +158,9 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
                     if (place.ContainsKey(stem + ".sorted") && at <= bytes.Length) Fill(bytes, start, length * width, (int)Given(stem + ".width")[0], (int)Given(stem + ".span")[0], Given(stem + ".sorted")[0] == 1, values);
                 } else {
                     var through = shape.Where(x => x.Param == i && x.Through is not null).ToList();
-                    var start = Take(through.Select(x => (long)x.Through!.Value + x.Type.Kind.Size * x.Type.Lanes).DefaultIfEmpty(16).Max());
+                    // Nothing says how much lies at a bare address but a `count` beside it, in bytes.
+                    var counted = through.Count == 0 && place.TryGetValue("count", out var said) ? (long)BigInteger.Min(given[said][0], memory.Length + 1) : 0;
+                    var start = Take(Math.Max(counted, through.Select(x => (long)x.Through!.Value + x.Type.Kind.Size * x.Type.Lanes).DefaultIfEmpty(16).Max()));
                     args[i] = [4096 + start];
                     foreach (var x in through) {
                         if (start + x.Through!.Value + 8 > bytes.Length) break;
