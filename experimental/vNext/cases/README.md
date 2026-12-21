@@ -24,6 +24,13 @@ fn left(bag: u32, taken: u32) -> u32 {
 - `puckc check --say <path>` writes into each file what the check says of it now, keeping the texts in quotes. Read what it
   wrote before you keep it: it says what is, not what should be.
 
+## Pages
+
+The code blocks of a page are programs too: `--each` takes a `.md` file or a folder of them, and `front/cases` takes `spec`,
+`design` and the README. A block that begins with `module`, after comments, is a whole program and is checked as a case
+is. Another is a part of one: each of its paragraphs has to read as module items, as the members of a `state` or a
+`world`, or as the statements of a function, where `...` stands for code left out. What is wrong is told at the line of the page.
+
 ## Where they are
 
 | Folder | What its cases are |

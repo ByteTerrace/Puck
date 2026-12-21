@@ -519,8 +519,8 @@ fn total(count: u32 in 0..=9) -> u32 {
 `where T in any` says that a function or a struct does not care what `T` is.
 
 ```puck
-export fn place(of: [T], that: fn(it: T) -> bool) -> u32? where T in any {
-  for i in 0..length(of) { if that(it = of[i]) { return i } }
+export fn find_index(items: [T], predicate: fn(it: T) -> bool) -> u32? where T in any {
+  for i in 0..length(items) { if predicate(it = items[i]) { return i } }
   return none
 }
 
@@ -551,7 +551,7 @@ A struct can leave a type open too, and is then a struct for each type:
 export struct Queue { items: [T; 32] first: u32 in 0..32 = 0 count: u32 in 0..=32 = 0 } where T in any
 export fn push(to: &Queue(T), it: T) -> bool where T in any { ... }
 
-state { Queues.Queue(s.Queue(Order) }
+state { orders: Queues.Queue(Order) }
 ```
 
 `Queue(Order)` is as any other struct in state, saves, edits and exports. Written as
@@ -868,7 +868,7 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 - A loop costs what the living cost, and a look at one word for each 64 places. A loop that adds members notes their names first.
 - After a removal no reference to a member of that population is used any more (`E014`), since it can be the one that went.
 - Members can have [scripts](#scripts), as in `flock[id].graze(bites = 3)`.
-- A member can hold arrays, such as `Queues.Queue(s.Queue(Order)`. `add(Unit(side = 1))` makes it in its place, and
+- A member can hold arrays, such as `orders: Queues.Queue(Order)`. `add(Unit(side = 1))` makes it in its place, and
   `add(other)` copies one that lies elsewhere. It is not a value then: `for u in units` and `if let u = units[id]` name it where
   it lies, to read, and with `&` to write. So it ends with a removal like any reference,
   and with a call through the input of the module that has it.
@@ -1451,4 +1451,5 @@ A file whose comments say what the check says of it is a [case](../cases/README.
 that diagnostic there, with how its edit is trusted and texts that it holds, and `// edits mend it` that its edits make a
 program that checks. `puckc check` of a case passes when the check says what the case says, and `--fix` leaves the case as
 it is. `puckc check --each cases` checks each file there as a program of its own, and `puckc check --say <path>` writes what
-the check says into a file.
+the check says into a file. A code block of a page that begins with `module` is a whole program, and `--each` checks it;
+each paragraph of another block has to read as a part of one.
