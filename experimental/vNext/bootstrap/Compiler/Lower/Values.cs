@@ -734,7 +734,9 @@ public sealed partial class Values {
 /// Removes unused results and side-effect-free instructions by walking backward, revisiting loop bodies until the live carried values stabilize.
 /// </summary>
 public static class Optimizer {
-    public static Module Run(Module m) => m with { Functions = m.Functions.Select(Clean).ToArray() };
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Function, Function> cleaned = [];
+    /// <summary>Cleans every function, once for each object: a session keeps the function that it lowered from a body.</summary>
+    public static Module Run(Module m) => m with { Functions = m.Functions.Select(f => cleaned.GetValue(f, Clean)).ToArray() };
     public static Function Clean(Function f) => f with { Body = Of(f.Body, new(StringComparer.Ordinal)) };
 
     static Region Of(Region r, HashSet<string> used) {

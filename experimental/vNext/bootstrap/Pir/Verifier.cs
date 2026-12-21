@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Text;
 using Puck.Formats;
 
 namespace Puck.Pir;
@@ -40,7 +41,12 @@ public static class Verifier {
             }
         }
         foreach (var f in m.Functions) {
-            new FunctionCheck(f, functions, pushes, externals, symbols, tables).Run();
+            // A stage's push block and bindings are few, and a stage is verified each time.
+            var needs = f.Stage == Stage.None ? Needs(f) : null;
+            if (needs is null || !right.TryGetValue(f, out var had) || had != needs) {
+                new FunctionCheck(f, functions, pushes, externals, symbols, tables).Run();
+                if (needs is not null) right.AddOrUpdate(f, needs);
+            }
         }
         Acyclic(m, functions);
         // Re-check every helper reachable from GPU code under GPU effect rules (once per helper).
@@ -54,7 +60,27 @@ public static class Verifier {
         foreach (var f in m.Functions.Where(f => f.Effect == Effect.Gpu)) {
             AsGpu(f);
         }
+
+        // All that a function's check reads of the module besides the function itself, found by the names in it.
+        string Needs(Function f) {
+            var text = new StringBuilder();
+            foreach (var name in Named.GetValue(f, NamesIn)) {
+                text.Append(name).Append(' ');
+                if (externals.TryGetValue(name, out var e)) text.Append("external ").Append(e.Convention).Append(' ').Append(e.Effect).Append(e.Variadic ? " variadic " : " ").AppendJoin(',', e.Params).Append(" -> ").AppendJoin(',', e.Results);
+                if (functions.TryGetValue(name, out var g)) text.Append("function ").Append(g.Stage).Append(' ').Append(g.Inbound).Append(' ').Append(g.Effect).Append(' ').AppendJoin(',', g.Params.Select(p => p.Type)).Append(" -> ").AppendJoin(',', g.Results);
+                if (symbols.TryGetValue(name, out var element)) text.Append(" symbol ").Append(element);
+                if (tables.TryGetValue(name, out var t)) text.Append(" table ").Append(t.Values.Count);
+                text.Append('\n');
+            }
+            return text.ToString();
+        }
     }
+
+    /// <summary>The functions that were found right, each with what its check then read of its module. A <see cref="Function"/> never changes.</summary>
+    static readonly ConditionalWeakTable<Function, string> right = [];
+    /// <summary>The symbols that each function names.</summary>
+    static readonly ConditionalWeakTable<Function, string[]> Named = [];
+    static string[] NamesIn(Function f) => [.. Rewrite.All(f.Body).Select(i => i switch { Call c => c.Callee, Lookup l => l.Table, AddressOf a => a.Symbol, _ => null }).OfType<string>().Distinct()];
 
     static void CheckPushLayout(PushBlock p) {
         var fields = p.Members.Select(x => new Field(x.Name, ToLayout(x.Type))).ToArray();
@@ -101,7 +127,7 @@ public static class Verifier {
             }
             state[name] = 1;
             path.Add(name);
-            foreach (var c in Calls(functions[name].Body).Distinct()) {
+            foreach (var c in Named.GetValue(functions[name], NamesIn)) {
                 if (functions.ContainsKey(c)) {
                     Visit(c, path);
                 }

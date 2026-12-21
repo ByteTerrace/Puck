@@ -8,7 +8,10 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>Records per-stage elapsed times for a compile in first-run order.</summary>
-/// <remarks>Subtracting nested stage durations yields exclusive time per stage, so stage totals sum to overall measured work.</remarks>
+/// <remarks>
+/// Subtracting nested stage durations yields exclusive time per stage. Modules generate code side by side (<see cref="Builder.Build"/>), so the
+/// stages of a build can sum to more than it took.
+/// </remarks>
 public sealed class Stages(CancellationToken stop = default) {
     readonly OrderedDictionary<string, TimeSpan> times = new(StringComparer.Ordinal);
     readonly ThreadLocal<Stack<TimeSpan>> inner = new(() => new());
@@ -31,7 +34,9 @@ public sealed class Stages(CancellationToken stop = default) {
 
     public void Run(string stage, Action work) => Run(stage, () => { work(); return 0; });
 
-    public void Add(string stage, TimeSpan time) => times[stage] = times.GetValueOrDefault(stage) + time;
+    public void Add(string stage, TimeSpan time) {
+        lock (times) times[stage] = times.GetValueOrDefault(stage) + time;
+    }
 
     public override string ToString() => string.Join(", ", All.Select(s => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{s.Name} {s.Time.TotalMilliseconds:0.00}")));
 }
@@ -39,11 +44,20 @@ public sealed class Stages(CancellationToken stop = default) {
 /// <summary>Compiled graphics pass with shader digests and packed byte offsets of sampled state fields.</summary>
 public sealed record PassProduct(string Name, float[]? Clear, bool Depth, Blend Blend, Seq<(int Input, int Field, int Offset, int Size)> Fields, int Size, uint Vertices, uint Instances, Digest Vertex, Digest Fragment);
 
+/// <summary>What code generation gives a module. No module that imports it reads any of this.</summary>
+internal sealed record Generated(Digest Image, Seq<PassProduct> Passes, MachineCode Machine, Pkm? Code, IReadOnlyDictionary<Digest, byte[]> Shaders, IReadOnlyDictionary<Digest, byte[]> Bytes);
+
 /// <summary>Compiled artifacts for one module. The composer consumes only these products and never reads source files.</summary>
-public sealed record ModuleProduct(string Name, ModuleInterface Interface, Digest Image, LayoutDescriptor State,
-    uint Tick, uint Migrate, Seq<PassProduct> Passes, Seq<string> Imports) {
+public sealed record ModuleProduct(string Name, ModuleInterface Interface, LayoutDescriptor State, uint Tick, uint Migrate, Seq<string> Imports) {
+    /// <summary>Code generation that runs beside the builds of other modules, or null for a product of the build cache. Reading its results waits for it.</summary>
+    internal Task<Generated>? Making { get; init; }
+    internal Generated? Made => Making?.GetAwaiter().GetResult();
+    /// <summary>Digest of the image, or zero for a module without one.</summary>
+    public Digest Image { get => Made is { } m ? m.Image : field; init; }
+    public Seq<PassProduct> Passes { get => Made?.Passes ?? field; init; } = Seq<PassProduct>.Empty;
     /// <summary>Assembled machine code used by the composer to estimate tick duration and stack usage.</summary>
-    public X64.MachineCode? Machine { get => field ??= LateMachine?.Invoke(); init; }
+    public X64.MachineCode? Machine => Made?.Machine ?? (machine ??= LateMachine?.Invoke());
+    X64.MachineCode? machine;
     // Products loaded from the build cache populate these lazily on demand.
     internal Func<X64.MachineCode>? LateMachine { get; init; }
     internal Func<Module>? LatePir { get; init; }
@@ -56,7 +70,7 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
     /// <summary>Entry functions emitted in image export order.</summary>
     internal IReadOnlyList<string> Roots { get; init; } = [];
     /// <summary>Compiled SPIR-V shader modules keyed by stage body digest.</summary>
-    internal IReadOnlyDictionary<Digest, byte[]> Shaders { get; init; } = new Dictionary<Digest, byte[]>();
+    internal IReadOnlyDictionary<Digest, byte[]> Shaders { get => Made?.Shaders ?? field; init; } = new Dictionary<Digest, byte[]>();
     /// <summary>Content digest of each function together with its transitive callees (<see cref="Compiler.Bodies"/>).</summary>
     public IReadOnlyDictionary<string, Digest> Bodies { get; init; } = new Dictionary<string, Digest>();
     /// <summary>Full build key covering all inputs that produced this module (<c>spec/plan.md §1</c>).</summary>
@@ -64,11 +78,12 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
     /// <summary>Session lookup key before revalidating queries. Includes source and applicable contract and migration inputs.</summary>
     internal Digest TextKey { get; init; }
     /// <summary>Encoded artifacts (image, interface, layouts, shaders) keyed by content digest.</summary>
-    public IReadOnlyDictionary<Digest, byte[]> Bytes { get; init; } = new Dictionary<Digest, byte[]>();
+    public IReadOnlyDictionary<Digest, byte[]> Bytes { get => Made?.Bytes ?? field; init; } = new Dictionary<Digest, byte[]>();
     /// <summary>Lowered PIR module. Source spans may be stale in long-lived sessions after comment-only edits; <c>ask</c> compiles fresh.</summary>
     public Module? Pir { get => field ??= LatePir?.Invoke(); init; }
     /// <summary>Loadable image, or null for a module with non-Puck externals, which must be linked into an executable (<c>spec/image.md §1</c>).</summary>
-    public Pkm? Code { get => field ??= LateCode?.Invoke(); init; }
+    public Pkm? Code => Made is { } m ? m.Code : code ??= LateCode?.Invoke();
+    Pkm? code;
     /// <summary>Type-checked module symbol used to locate composer errors in source.</summary>
     public ModuleSymbol? Symbol { get => symbol ??= LateSymbol?.Invoke(); init => symbol = value; }
     ModuleSymbol? symbol;
@@ -156,7 +171,8 @@ public static class Builder {
         return told.Append('\n').ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
-    public static ModuleProduct Build(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyDictionary<string, ModuleProduct> below, ModuleProduct? before, Shelf? shelf = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null) {
+    /// <summary>Lowers a checked module, and generates its code: on another thread if <paramref name="beside"/> is set, where a refusal reaches whoever reads the code.</summary>
+    public static ModuleProduct Build(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyDictionary<string, ModuleProduct> below, ModuleProduct? before, Shelf? shelf = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null, bool beside = false) {
         var relied = Compiler.Relied.Of(symbol, imports, below);
         var pir = given is null && before?.Was(symbol) == true ? before.Pir! : Lowering.Lower(symbol, given, stages);
         Compiler.Relied.Refuse(pir, symbol.Name, relied);
@@ -177,53 +193,69 @@ public static class Builder {
         // Non-traveling modules stay behind call slots, so their bodies do not affect this module's machine key.
         var alone = stages.Run("hash", () => Bodies.Of(hollow, e => Travels(e, below) ? BodyOf(e, below) : null));
         var machineKey = Bodies.Hash(string.Join('\n', roots.Select(r => $"{r} {alone[r]}")));
-        MachineCode Compiled() {
-            var made = Coded(hollow, roots, below, stages, pieces);
-            shelf?.Keep("machine", machineKey, () => Records.Of(made));
-            return made;
-        }
-        var code = before is not null && before.MachineKey == machineKey ? before.Machine! : shelf?.Take("machine", machineKey) is { } kept ? Records.Machine(kept) : Compiled();
         // The declaration fixes the binding hash. The module still reports its own raw status.
         var face = implemented is null ? FaceOf(symbol) : InterfaceChecker.Conform(FaceOf(symbol), implemented);
-        // Link each shader stage with its callees, including imports. Plans cannot bind shader calls at runtime.
-        var shaders = new Dictionary<Digest, byte[]>();
-        byte[] Shader(string stage) {
-            if (!shaders.TryGetValue(bodies[stage], out var made)) {
-                made = before?.Shaders.GetValueOrDefault(bodies[stage]) ?? shelf?.Take("shader", bodies[stage]);
-                if (made is null) {
-                    made = stages.Run("emit", () => SpirV.Backend.Compile(Bodies.Linked(pir, [stage], name => below.GetValueOrDefault(name)?.Pir, true), stage));
-                    shelf?.Keep("shader", bodies[stage], () => made);
+        // Only the source of the task is kept with the product, and not the work, which holds the product before.
+        var making = new TaskCompletionSource<Generated>();
+        // A recording numbers the functions it meets, and a test that watches the emitter is told of one after the other.
+        if (beside && CallRecords.Recorded is null && Emitter.Watch.Value is null) {
+            ThreadPool.QueueUserWorkItem(_ => {
+                try {
+                    making.SetResult(Generate());
+                } catch (Exception e) {
+                    making.SetException(e);
                 }
-                shaders.Add(bodies[stage], made);
-            }
-            return made;
+            });
+        } else {
+            making.SetResult(Generate());
         }
-        var stagesOf = symbol.Passes.Select(p => (Vertex: Shader(p.Vertex!.Name), Fragment: Shader(p.Fragment!.Name))).ToArray();
-        return stages.Run("link", () => {
-            var bytes = new Dictionary<Digest, byte[]>();
-            Digest Add(byte[] b) {
-                var d = Digest.Of(b);
-                bytes[d] = b;
-                return d;
+        return new ModuleProduct(symbol.Name, face, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : (uint)(roots.Length - 1), symbol.Imports.ToArray()) {
+            Making = making.Task, Begin = symbol.Begin is null ? Block.None : (uint)(exported.Count + asked.Length),
+            Pir = pir, MachineKey = machineKey, Roots = roots, Bodies = bodies, Symbol = symbol, Relied = relied,
+            Travels = travels, Implements = implemented?.Name,
+            Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
+        };
+
+        Generated Generate() {
+            MachineCode Compiled() {
+                var made = Coded(hollow, roots, below, stages, pieces);
+                shelf?.Keep("machine", machineKey, () => Records.Of(made));
+                return made;
             }
-            bytes[face.Hash] = face.Encode();
-            var exports = roots.Select(r => (r, Linker.SignatureOf(pir.Functions.First(f => f.Name == r)))).ToList();
-            var image = pir.Externals.Any(e => e.Convention != Convention.Puck) ? null : Linker.Image(code, face.BindingHash, exports, e => {
-                var target = imports[e.Library];
-                return (target.BindingHash, (uint)target.Exports.ToList().FindIndex(x => x.Name == e.Symbol));
-            }) with { Raw = face.Raw };
-            var name = image is null ? Digest.Zero : Add(image.Encode());
-            Add(state.Encode());
-            var passes = symbol.Passes.Zip(stagesOf, (p, s) => Pass(symbol, p, s.Vertex, s.Fragment, Add)).ToArray();
-            var last = (uint)(exports.Count - 1);
-            return new ModuleProduct(symbol.Name, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, passes,
-                symbol.Imports.ToArray()) {
-                Begin = symbol.Begin is null ? Block.None : (uint)(exported.Count + asked.Length),
-                Bytes = bytes, Pir = pir, Code = image, Machine = code, MachineKey = machineKey, Roots = roots, Shaders = shaders, Bodies = bodies, Symbol = symbol, Relied = relied,
-                Travels = travels, Implements = implemented?.Name,
-                Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
-            };
-        });
+            var code = before is not null && before.MachineKey == machineKey ? before.Machine! : shelf?.Take("machine", machineKey) is { } kept ? Records.Machine(kept) : Compiled();
+            // Link each shader stage with its callees, including imports. Plans cannot bind shader calls at runtime.
+            var shaders = new Dictionary<Digest, byte[]>();
+            byte[] Shader(string stage) {
+                if (!shaders.TryGetValue(bodies[stage], out var made)) {
+                    made = before?.Shaders.GetValueOrDefault(bodies[stage]) ?? shelf?.Take("shader", bodies[stage]);
+                    if (made is null) {
+                        made = stages.Run("emit", () => SpirV.Backend.Compile(Bodies.Linked(pir, [stage], name => below.GetValueOrDefault(name)?.Pir, true), stage));
+                        shelf?.Keep("shader", bodies[stage], () => made);
+                    }
+                    shaders.Add(bodies[stage], made);
+                }
+                return made;
+            }
+            var stagesOf = symbol.Passes.Select(p => (Vertex: Shader(p.Vertex!.Name), Fragment: Shader(p.Fragment!.Name))).ToArray();
+            return stages.Run("link", () => {
+                var bytes = new Dictionary<Digest, byte[]>();
+                Digest Add(byte[] b) {
+                    var d = Digest.Of(b);
+                    bytes[d] = b;
+                    return d;
+                }
+                bytes[face.Hash] = face.Encode();
+                var exports = roots.Select(r => (r, Linker.SignatureOf(pir.Functions.First(f => f.Name == r)))).ToList();
+                var image = pir.Externals.Any(e => e.Convention != Convention.Puck) ? null : Linker.Image(code, face.BindingHash, exports, e => {
+                    var target = imports[e.Library];
+                    return (target.BindingHash, (uint)target.Exports.ToList().FindIndex(x => x.Name == e.Symbol));
+                }) with { Raw = face.Raw };
+                var name = image is null ? Digest.Zero : Add(image.Encode());
+                Add(state.Encode());
+                var passes = symbol.Passes.Zip(stagesOf, (p, s) => Pass(symbol, p, s.Vertex, s.Fragment, Add)).ToArray();
+                return new Generated(name, passes, code, image, shaders, bytes);
+            });
+        }
     }
 
     // Keep export ordinal slots stable while stubbing GPU-only helpers out of CPU images.
@@ -241,7 +273,13 @@ public static class Builder {
 
     /// <summary>Reattaches lazy machine-code loading or recompilation to a product loaded from the build cache.</summary>
     internal static ModuleProduct Coded(ModuleProduct p, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages, Shelf shelf, Pieces? pieces = null) =>
-        p with { LateMachine = () => shelf.Take("machine", p.MachineKey) is { } kept ? Records.Machine(kept) : Coded(Hollowed(p.Pir!), p.Roots, below, stages, pieces) };
+        p with { LateMachine = Once(() => shelf.Take("machine", p.MachineKey) is { } kept ? Records.Machine(kept) : Coded(Hollowed(p.Pir!), p.Roots, below, stages, pieces)) };
+
+    /// <summary>Works something out once, however many threads and copies of a product ask for it.</summary>
+    internal static Func<T> Once<T>(Func<T> make) {
+        var late = new Lazy<T>(make);
+        return () => late.Value;
+    }
 
     static bool Travels(External e, IReadOnlyDictionary<string, ModuleProduct> below) => e.Convention == Convention.Puck && below.GetValueOrDefault(e.Library) is { Travels: true };
     /// <summary>Returns the callee body digest if available, or null for an unknown library or symbol.</summary>
