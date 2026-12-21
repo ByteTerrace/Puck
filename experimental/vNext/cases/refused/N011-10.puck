@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says N011 placeholder
+export fn f(v: [u8]) { if length(v) > 4 { store(u32, v, 1) } }

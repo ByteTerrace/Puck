@@ -1,0 +1,5 @@
+// edits mend it
+module Main
+raw module Kinds
+// says T027 placeholder
+export flags Use: u128 { read = 1 write = 2 }

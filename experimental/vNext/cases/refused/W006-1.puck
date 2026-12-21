@@ -1,0 +1,17 @@
+// edits mend it
+raw module sched
+state {
+}
+export fn run(host: Host, node: &State, boot: ptr) -> u32 {
+  return 0
+}
+module os
+node Windows {
+  os windows
+  rate 60
+  worlds 16
+  retiring 2
+  entry sched()
+  // says W006 placeholder
+  budget { code 16 MiB, gpu 256 MiB, staging 32 MiB, worlds 64 MiB }
+}

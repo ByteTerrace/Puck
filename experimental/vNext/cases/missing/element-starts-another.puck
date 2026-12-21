@@ -1,0 +1,9 @@
+// Missing: in a fixed array, the script of `cars[0]` cannot start the one of `cars[1]`.
+module Lifts
+struct Car { floor: u32 = 0 }
+state { cars: [Car; 2] }
+script ride(car: &Car) {
+  wait 1
+  // says E016 placeholder
+  cars[1].ride()
+}

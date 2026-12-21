@@ -1,0 +1,7 @@
+// Missing: `let t: i64 = max(a * b * a, c) else { ... }` is refused past 128 bits, while `a * b * a else { ... }` is not; the same holds for `min` and `if`.
+module Wide
+fn f(a: i64, b: i64, c: i64) -> i64 {
+  // says R001 placeholder
+  let t: i64 = max(a * b * a, c) else { return 0 }
+  return t
+}

@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+fn within(a: TxN, b: TxN, r: T) -> bool where T in fractional, N in 2..=4 { return sum((a - b) * (a - b)) <= r * r }
+// says T041 placeholder
+export fn g(p: fixed64x3, r: fixed64 in 0..=1) -> bool { return within(a = p, b = r, r = r) }

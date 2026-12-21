@@ -1,0 +1,10 @@
+// edits mend it
+module Lift
+state {
+  height: fixed64 = 0
+  offset: fixed64 = 0.1
+}
+tick {
+  // says R002 placeholder
+  height = clamp(height / offset, -1, 1)
+}

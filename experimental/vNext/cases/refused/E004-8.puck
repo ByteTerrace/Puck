@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct Two { a: T b: T } where T in any
+// says E004 placeholder
+fn f(x: T) depth 9 where T in any { f(x = Two(a = x, b = x)) }

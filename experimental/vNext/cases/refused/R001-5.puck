@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R001 placeholder
+fn f(a: i32) -> u8 { return max(a - 5, 0) }

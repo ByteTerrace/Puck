@@ -1,0 +1,7 @@
+// Missing: `max(a * b * a, c) else { ... }` over `u128` refuses a product past 256 bits that `a * b * a else { ... }` takes.
+module Wide
+fn f(a: u128, b: u128, c: u128) -> u128 {
+  // says R001 placeholder
+  let t: u128 = max(a * b * a, c) else { return 0 }
+  return t
+}

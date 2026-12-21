@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct Box { view: [u8] }
+// says E011 placeholder
+fn f(box: &Box) { box.view = stack([u8; 64]) }

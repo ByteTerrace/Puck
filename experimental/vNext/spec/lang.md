@@ -1463,3 +1463,9 @@ line. Choose a case such as `puckc explain T011.stack`, or a code with one
 example such as `puckc explain R001`, to see the compiler’s message.
 `front/explained` checks that each [example](../bootstrap/Compiler/Products/Explain.Codes.cs)
 reports only its own code and that the correction passes.
+
+A file whose comments say what the check says of it is a [case](../cases/README.md): `// says R001` beside a line expects
+that diagnostic there, with how its edit is trusted and texts that it holds, and `// edits mend it` that its edits make a
+program that checks. `puckc check` of a case passes when the check says what the case says, and `--fix` leaves the case as
+it is. `puckc check --each cases` checks each file there as a program of its own, and `puckc check --say <path>` writes what
+the check says into a file.

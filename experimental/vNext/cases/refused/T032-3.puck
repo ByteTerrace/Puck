@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+fn first(v: [u8]) -> u8? { if length(v) == 0 { return none } return v[0] }
+// says T032 placeholder
+export fn f(v: [u8]) -> u8 { let c = first(v = v) return c }

@@ -1,0 +1,8 @@
+// Missing: assigning one population to another of the same shape prints `[u32; ..=1]` twice and does not say why it fails.
+module Two
+state {
+  a: [u32; ..=1]
+  b: [u32; ..=1]
+}
+// says T001 placeholder
+tick { a = b }

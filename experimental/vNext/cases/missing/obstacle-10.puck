@@ -1,0 +1,6 @@
+// Missing: No lane-wise reducer or lane index (`N010`). (design/primitives, obstacle 10)
+module Obstacle
+fn least(v: fixed64xN) -> fixed64 where N in 2..=3 {
+  // says N010 placeholder
+  return if N == 2 then min(v.x, v.y) else min(v.x, v.y, v.z)  // N010
+}

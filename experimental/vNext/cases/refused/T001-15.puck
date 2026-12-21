@@ -1,0 +1,7 @@
+// edits mend it
+raw module Main
+entry(start: ptr) -> u32 {
+  // says T001 placeholder
+  return u32(add_carry(a = 1, b = 2, carry = 1).sum & 255)
+}
+module Math

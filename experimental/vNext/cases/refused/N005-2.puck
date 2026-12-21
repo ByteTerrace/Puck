@@ -1,0 +1,6 @@
+// edits mend it
+raw module Main
+// says N005 placeholder
+foreign win32 {
+}
+module Math

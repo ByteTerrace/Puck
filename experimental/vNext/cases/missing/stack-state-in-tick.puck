@@ -1,0 +1,8 @@
+// Missing: a tick cannot make a state of its own on the stack to try moves on.
+module Board
+state { turn: u32 = 0 }
+tick {
+  // says T026 placeholder
+  let tried = stack(State)
+  turn = tried.turn
+}

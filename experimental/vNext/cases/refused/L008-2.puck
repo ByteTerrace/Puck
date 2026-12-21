@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says L008 fix
+fn f() -> [u8] { return "don\'t" }

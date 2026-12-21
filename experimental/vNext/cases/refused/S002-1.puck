@@ -1,0 +1,5 @@
+// edits mend it
+module Lift
+state {
+  // says S002 placeholder
+  ) on: bool = false

@@ -1,0 +1,4 @@
+// edits mend it
+module Lift
+// says T001 placeholder
+const stride: fixed64 = 0.01unit64

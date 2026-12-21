@@ -1,0 +1,9 @@
+// Missing: a function that hands its block the same index twice draws one word twice, and the check accepts it (`R019` would say so).
+module Sea
+random sea
+state { n: u32 = 0 }
+fn twice(do: fn(i: u32)) {
+  do(i = 1)
+  do(i = 1)
+}
+tick { twice(do = (i) { n = random_at(sea, i) }) }

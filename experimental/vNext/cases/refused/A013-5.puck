@@ -1,0 +1,11 @@
+// edits mend it
+raw module Wrong
+struct Box { view: [u8] }
+struct Span { low: u32 high: u32 } where low < high
+state { met: u32 = 0 }
+script kept() {
+  // says A013 placeholder
+  let k: Span = Span(low = 1, high = 2)
+  wait 1
+  met = k.high
+}

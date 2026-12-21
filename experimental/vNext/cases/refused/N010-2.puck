@@ -1,0 +1,9 @@
+// edits mend it
+module Lift
+struct Lever { dir: fixed64x2 in -1..=1 held: u16 }
+input lever: Lever
+const stride: fixed64 = 0.01
+tick {
+  // says N010 suggestion
+  let step = lever.dirr.y * stride
+}

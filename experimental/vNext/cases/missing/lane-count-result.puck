@@ -1,0 +1,4 @@
+// Missing: a result cannot have the type `Tx(N + 1)`.
+module Lanes
+// says T040 placeholder
+fn grow(v: TxN) -> Tx(N + 1) where T in integer, N in 2..=3 { return v }

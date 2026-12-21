@@ -1,0 +1,4 @@
+// Missing: `return ~0u64 - 1` needs a proof, as if `~0u64` could be any number.
+module Ends
+// says R001 placeholder
+fn most_but_one() -> u64 { return ~0u64 - 1 }

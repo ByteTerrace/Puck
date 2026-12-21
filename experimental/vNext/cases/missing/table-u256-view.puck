@@ -1,0 +1,10 @@
+// Missing: a constant table of `u256` cannot be handed over as a view, as a table of structs cannot.
+module Big
+const big: [u256; 4] = [1, 2, 3, 4]
+fn total(v: [u256]) -> u256 {
+  var t: u256 = 0
+  for i in 0..length(v) { t = wrap(t + v[i]) }
+  return t
+}
+// says T011 placeholder
+fn all() -> u256 { return total(v = big) }

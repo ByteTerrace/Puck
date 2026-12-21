@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says T020 placeholder
+export fn f(n: u32) -> u64 { return length(n[1..3]) }

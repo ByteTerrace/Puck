@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R016 placeholder
+export fn g(q: fixed64) -> bool { return q * 2 < 0.1234567891 }

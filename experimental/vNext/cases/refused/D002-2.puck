@@ -1,0 +1,7 @@
+// edits mend it
+module Main
+raw module Kinds
+export struct Shape { side: u32 }
+// says D002 placeholder
+/// What `Shape.sid` has, or `s.side`.
+export fn grow(s: &Shape) -> u32 { return s.side }

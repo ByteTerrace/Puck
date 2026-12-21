@@ -1,0 +1,11 @@
+// edits mend it
+module Lift
+struct Lever { dir: fixed64x2 in -1..=1 held: u16 }
+input lever: Lever
+world Hall {
+  rate 60
+  seat pad
+  // says W003 suggestion
+  Lift(lever = pda)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

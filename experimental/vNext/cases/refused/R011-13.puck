@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R011 placeholder
+export fn f(v: [u8], i: u64, first: bool) -> u8 { if first { if i >= length(v) { return 0 } } return v[i] }

@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says T001 suggestion
+export fn g(p: fixed64x3) -> fixed64x3 { return fixed64x3(p) }

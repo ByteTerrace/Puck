@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R001 placeholder
+export fn g(x: i8) -> i8 { return sat(x * x + 1) }
