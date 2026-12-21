@@ -98,9 +98,9 @@ public sealed partial class ReferencePages {
             var longest = At(true);
             if (!cost.IsUnknown) return (cost, Told(usual, longest));
         }
-        (cost, var more) = (Priced(page, name, 100), Priced(page, name, 200));
-        ulong Each(bool longest) => (Time(more, name, longest) - At(longest)) / 100;
-        ulong Call(bool longest) => At(longest) - Math.Min(100 * Each(longest), At(longest));
+        (cost, var more) = (Priced(page, name, Cost.Few), Priced(page, name, Cost.Many));
+        ulong Each(bool longest) => (Time(more, name, longest) - At(longest)) / (Cost.Many - Cost.Few);
+        ulong Call(bool longest) => At(longest) - Math.Min(Cost.Few * Each(longest), At(longest));
         return (cost, Each(true) > 0 ? $"{Told(Call(false), Call(true))}, plus {Told(Each(false), Each(true))} per element" : Told(At(false), At(true)));
     }
 

@@ -71,10 +71,13 @@ public sealed class Cost(MachineCode code, Core core) {
     const ulong Long = 500;
     /// <summary>Unknown-count threshold covering full counters and maximum view lengths for strides up to 4 KiB.</summary>
     const ulong Nobody = uint.MaxValue / 4096;
+    /// <summary>The element counts that a function of an unknown count is priced at (<see cref="Elements"/>): what 100 more take is the time for each.</summary>
+    public const ulong Few = 100, Many = 200;
 
     /// <summary>Iteration count for unknown loops (at least two already simulated), or null to keep the limit.</summary>
     public ulong? Elements { get; init; }
-    /// <summary>Stays true if a limit remains ≥ <see cref="Nobody"/> after iteration two or an imported estimator reports an unknown count.</summary>
+    /// <summary>Stays true if a limit remains ≥ <see cref="Nobody"/> after iteration two, a counter goes toward an unknown end that may lie past
+    /// <see cref="Many"/>, or an imported estimator reports an unknown count.</summary>
     public bool IsUnknown { get; private set; }
 
     /// <summary>Usual iteration count for a data-dependent loop such as Stein's loop in <c>Wholes.gcd</c>; null charges its limit.</summary>
@@ -360,7 +363,7 @@ public sealed class Cost(MachineCode code, Core core) {
                 if (!way.Longest && loop.Usual is { } counted) {
                     // Use the `usual` block's measured iteration count; data-dependent exits still pay a misprediction.
                     (turns, data) = (Math.Clamp((ulong)Math.Round(counted), 1, turns), ended);
-                } else if (turns >= Nobody) {
+                } else if (turns >= Nobody || turns > Many && tests.Any(t => !t.Faults && Counts(t, names, back.At.Known) && Until(t, names, back.At.Known, false) == ulong.MaxValue)) {
                     IsUnknown = true;
                     turns = Elements ?? turns;
                 } else if (!way.Longest && ended) {
@@ -431,8 +434,9 @@ public sealed class Cost(MachineCode code, Core core) {
         return Steps(test.Compared.Left) || Steps(test.Compared.Right);
     }
 
-    /// <summary>Estimates iterations to exit from iteration two (0 for exit now, <c>ulong.MaxValue</c> if unknown).</summary>
-    static ulong Until(Test test, Dictionary<long, (long Cell, Past First)> names, Known after) {
+    /// <summary>Estimates iterations to exit from iteration two (0 for exit now, <c>ulong.MaxValue</c> if unknown), an unknown side at its limit where
+    /// <paramref name="limits"/> says so.</summary>
+    static ulong Until(Test test, Dictionary<long, (long Cell, Past First)> names, Known after, bool limits = true) {
         // Map each operand to (value at iteration 2, step per iteration; 0 if invariant).
         (Past First, long Step)? Side(Past p) => !names.TryGetValue(p.Of, out var n) ? (p, 0)
             : after.Cell(n.Cell) is { } next && next.Of == p.Of ? (n.First with { By = n.First.By + p.By }, next.By) : null;
@@ -442,6 +446,7 @@ public sealed class Cost(MachineCode code, Core core) {
         var step = up - down;
         // A side known only by its limit is as far from the other as it can be: at the limit if the sides close in on each other from there, else at zero.
         if (left.Of != right.Of) {
+            if (!limits) return ulong.MaxValue;
             if (right.IsNumber && after.Limit(left.Of) is { } most) left = left.By + (step < 0 ? most : 0);
             else if (left.IsNumber && after.Limit(right.Of) is { } other) right = right.By + (step > 0 ? other : 0);
             else return ulong.MaxValue;

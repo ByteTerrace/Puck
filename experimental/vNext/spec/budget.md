@@ -34,7 +34,9 @@ rare paths and uses typical quotient widths. Both follow plan bindings
 and the caller’s view length or iteration limit. An unknown count is at most
 what the comparisons on the way to its loop leave it: after `n <= 8`, a loop to
 `n` turns at most 8 times. A loop that carries its exit test once for each way
-around is ended by those copies together. A data-ended loop, such as
+around is ended by those copies together. A function whose loop counts toward an
+end that the call does not say, and that may lie past 200, is priced at 100 and
+at 200 elements, and the board says what each takes. A data-ended loop, such as
 Stein’s loop in `Wholes.gcd`, has no iteration count without cases. The usual
 estimate charges one misprediction at its exit, and `puckc prices` prints the
 time per iteration (`a turn`) beside the call time. Foreign and indirect calls
