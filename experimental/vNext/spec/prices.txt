@@ -129,6 +129,10 @@ Places.point_out                           24.6                26.3
 Places.point_out usual attached            24.6                26.3  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00
 Places.way_in                              18.3                20.3
 Places.way_out                             16.9                18.6
+Powers.exp2                                194.3               194.3
+Powers.log2                                279.1               279.1
+Powers.power                               481.7               481.7
+Powers.power usual                         468.6               468.6  jumps 0.00 1.00 1.00 1.00 0.25 0.75 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.51 1.00 1.00 0.49 0.36 1.00 1.00 1.00 1.00 0.00 1.00 0.49, turns 57.0 56.0
 Presents.after                             1.1                 1.1
 Presents.after by the worlds               1.1                 1.1  1.00 a tick
 Presents.before                            0.3                 0.3
