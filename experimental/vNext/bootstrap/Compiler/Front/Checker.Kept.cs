@@ -248,7 +248,7 @@ public sealed partial class Checker {
             foreach (var s in module.Syntax.Nodes.Where(n => n.Kind is SyntaxKind.State or SyntaxKind.Input or SyntaxKind.Random || kind == "tick" && n.Kind == SyntaxKind.Begin && module.Sources.Count > 0)) {
                 Read(s);
             }
-            key.Append(module.State?.Hash).Append(' ').Append(module.Previous?.Hash).Append(' ').AppendJoin(' ', scripts.Keys).Append('\n');
+            key.Append(module.State?.Hash).Append(' ').Append(module.Previous?.Hash).Append(' ').AppendJoin(' ', scripts.Keys).Append(ShowsLeft).Append('\n');
         }
         if (kind == "script" && text.Any(Seconds) && !Means(key, ScriptSymbol.Rate)) {
             return null;

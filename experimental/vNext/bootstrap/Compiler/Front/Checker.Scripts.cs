@@ -602,7 +602,7 @@ public sealed partial class Checker {
     /// stored its fields: a tick in which nothing is due writes nothing for its scripts.
     /// </summary>
     Seq<Statement> Pass(FunctionSymbol tick) {
-        if (scripts.Count == 0 || module.State is not { } state) {
+        if (scripts.Count == 0 && !ShowsLeft || module.State is not { } state) {
             return Seq<Statement>.Empty;
         }
         var (self, env) = (new Variable("self", Ty.Ptr, VariableKind.Local, default), new Variable("env", Ty.Ptr, VariableKind.Local, default));
@@ -620,8 +620,48 @@ public sealed partial class Checker {
             list.Add(new Branch(runs, new Statement[] { new Do(new Invoke(new Callee.Local(s.Step), new Expr[] { new Read(Whole(self)), new Read(Whole(env)) })) }, Seq<Statement>.Empty) { Start = s.Syntax.Span.Start });
             tick.Calls.Add((s.Step, s.Syntax.Declared?.Span ?? s.Syntax.Span));
         }
+        if (ShowsLeft) {
+            var at = fields[module.Fields.First(f => f.Variable.Name == Scripts.Clock).Variable.Index];
+            var now = tick.Clock ??= new Variable("clock", Ty.U64, VariableKind.Local, default);
+            list.Insert(0, new MemoryWrite(Ty.U32, Past(new Read(Whole(self)), at), new Cast(Ty.U32, ConvertOp.Wrap, new Read(Whole(now)))));
+        }
         (current, where) = (outer, around);
         return list.ToArray();
+    }
+
+    /// <summary>
+    /// Whether a pass of this module shows how long a script still waits. A shader does not know the tick, so the module then keeps its low half in state:
+    /// one word in each tick, however many scripts wait.
+    /// </summary>
+    bool ShowsLeft => showsLeft ??= module.Syntax.All(SyntaxKind.Pass).Any(Shows);
+    bool? showsLeft;
+    bool Shows(Syntax s) => s is { Kind: SyntaxKind.Select, Nodes: [var of] } && s.Token(TokenKind.Name) is { } member && s.TextOf(member) == "left" && NamesScript(of) || s.Nodes.Any(Shows);
+
+    /// <summary>Whether <paramref name="s"/> ends in the name of a script of this module, or of one in the exported state of an owner input.</summary>
+    bool NamesScript(Syntax s) {
+        if (s.Kind == SyntaxKind.Name) {
+            return scripts.ContainsKey(s.Text) && !locals.ContainsKey(s.Text);
+        }
+        if (s is not { Kind: SyntaxKind.Select, Nodes: [var of] } || s.Token(TokenKind.Name) is not { } member) {
+            return false;
+        }
+        var name = s.TextOf(member);
+        return scripts.ContainsKey(name) || of.Kind == SyntaxKind.Name && module.Syntax.All(SyntaxKind.Input).Where(i => NameOf(i, 1) == of.Text).Select(i => OwnerOf(module.Syntax, i)?.Name).FirstOrDefault() is { } owner
+            && doors.To(owner)?.Type("State") is Ty.Record state && state.Find(name) is >= 0 and var i && ScriptSymbol.Is(state.Members[i].Type);
+    }
+
+    /// <summary>Reads <c>running</c> or <c>left</c> of a script in a pass, where <paramref name="at"/> is the script.</summary>
+    Expr ScriptShown(Syntax s, Syntax inner, ShownPlace at, string name) {
+        Expr Of(ShownPlace place) => ShownAt(s.Span, inner.Span, place);
+        var tag = Of(at with { Offset = at.Offset + Measure.Struct((StructType)at.Type.ToLayout(), LayoutRule.State).Offsets[1], Type = PlaceType });
+        var runs = new Comparison(Cmp.Ne, tag, Constant(Ty.U32, 0));
+        if (name == "running") {
+            return runs;
+        }
+        // The low halves are enough while no `wait` lasts 2^31 ticks from now.
+        var clock = module.Fields.First(f => f.Variable.Name == Scripts.Clock).Variable;
+        var ahead = new Cast(Ty.I32, ConvertOp.Wrap, new Operate(Ty.U32, Arith.Sub, Mode.Wrap, Of(at with { Type = Ty.U32 }), Of(new ShownPlace(clock, 0, Seq<(Expr, int)>.Empty, Ty.U32, at.At))));
+        return Once(ahead, left => new Choose(Ty.U32, new Logic(true, runs, new Comparison(Cmp.Gt, left, Constant(Ty.I32, 0))), new Cast(Ty.U32, ConvertOp.Wrap, left), Constant(Ty.U32, 0)));
     }
 
     /// <summary>Refuses a script that starts or stops itself, also through functions: its next <c>wait</c> would write over that.</summary>

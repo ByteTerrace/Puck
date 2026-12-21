@@ -265,6 +265,8 @@ public static class Arena {
 /// <summary>The state field of a script (<c>spec/layout.md §7</c>), known by its members and by the keys of its places.</summary>
 public static partial class Scripts {
     public const string Due = "due", At = "at", Idle = "none", Begins = "start";
+    /// <summary>The field in which a module keeps the tick for its passes, if one of them shows how long a script still waits. It comes and goes with that pass.</summary>
+    public const string Clock = "_clock";
     /// <summary>What <see cref="Refusal.Key"/> says of a script that can stand at a place that is gone.</summary>
     public const string Stops = "stop()";
 
@@ -375,10 +377,10 @@ public static class Derive {
                 Value(o.Fields[j].Type, oAt + oOff[j], f.Type, nAt + nOff[i], Join(path, f.Key), dropped);
             }
             for (var j = 0; j < o.Fields.Count; j++) {
-                if (used.Contains(j)) {
+                var key = o.Fields[j].Key;
+                if (used.Contains(j) || key == Scripts.Clock) {
                     continue;
                 }
-                var key = o.Fields[j].Key;
                 foreach (var k in o.Fields[j].Was.Prepend(key))
                     Lineage(n.Retired.Contains(k) || k != key && Again(k), $"{instance}/{Join(path, k)}", k, $"Removed field key `{Join(path, k)}` is unaccounted for. Keep the field or mark `{k}` as retired.");
                 var removed = world && path.Length == 0 ? $"{(key.StartsWith("answer_", StringComparison.Ordinal) ? "export" : key.StartsWith("seat_", StringComparison.Ordinal) ? "seat" : "port")} `{o.Fields[j].Name}`" : $"{instance}/{Join(path, key)}";

@@ -496,8 +496,8 @@ public sealed partial class Checker {
             Stepped(s);
         }
         Once(items, SyntaxKind.Tick, "tick", s => module.Tick = Simulated(s, "tick"));
-        if (module.Tick is null && scripts.Count > 0) {
-            module.Tick = new FunctionSymbol("tick", scripts.GetAt(0).Value.Syntax) { Effect = Effect.Sim };
+        if (module.Tick is null && (scripts.Count > 0 || ShowsLeft)) {
+            module.Tick = new FunctionSymbol("tick", scripts.Count > 0 ? scripts.GetAt(0).Value.Syntax : items.First(i => i.Kind == SyntaxKind.Pass)) { Effect = Effect.Sim };
             module.Tick.After = Pass(module.Tick);
         }
         if (examples) {
@@ -1399,13 +1399,13 @@ public sealed partial class Checker {
     /// <summary>Builds a placeholder <see cref="Ty.Record"/> for this module's <c>state</c> block before field checks run.</summary>
     Ty.Record? OwnState() {
         var block = module.Syntax.Child(SyntaxKind.State);
-        if (ownState is not null || block is null && scripts.Count == 0) {
+        if (ownState is not null || block is null && scripts.Count == 0 && !ShowsLeft) {
             return ownState;
         }
         var quiet = Quiet();
         Shapes();
         var members = (block?.All(SyntaxKind.Field) ?? []).Where(f => f.Token(TokenKind.Name) is not null && f.Nodes.Count > 0).Select(f => (NameOf(f, 0)!, quiet.Stored(f.Nodes[0], field: true)))
-            .Concat(scripts.Values.Select(s => (s.Name, (Ty)s.Type!))).DistinctBy(m => m.Item1).ToArray();
+            .Concat(scripts.Values.Select(s => (s.Name, (Ty)s.Type!))).Concat(ShowsLeft ? [(Scripts.Clock, Ty.U32)] : []).DistinctBy(m => m.Item1).ToArray();
         return ownState = new Ty.Record("State", members, "");
     }
 
@@ -1911,7 +1911,7 @@ public sealed partial class Checker {
                 Help = "Combine all state fields into a single `state` block.",
             }, Stand(extra.Span, ""));
         }
-        if (blocks.Count == 0 && scripts.Count == 0) {
+        if (blocks.Count == 0 && scripts.Count == 0 && !ShowsLeft) {
             return;
         }
         foreach (var f in blocks.Take(1).SelectMany(b => b.All(SyntaxKind.Field))) {
@@ -1925,6 +1925,9 @@ public sealed partial class Checker {
             }
             module.Fields.Add(new FieldSymbol(new Variable(s.Name, s.Type!, VariableKind.State, at, module.Fields.Count) { Mutable = true }, EarlierNames(s.Syntax), [.. s.Type!.Starts], at, at, at));
             module.Functions.Add(s.Step = new FunctionSymbol(s.Name, s.Syntax) { Effect = Effect.Sim, Steps = true });
+        }
+        if (ShowsLeft) {
+            module.Fields.Add(new FieldSymbol(new Variable(Scripts.Clock, Ty.U32, VariableKind.State, default, module.Fields.Count), Seq<string>.Empty, [.. Ty.U32.Starts], default, default, default));
         }
         module.Retired.AddRange(blocks.Count == 0 ? [] : Lineages(blocks[0], SyntaxKind.Field, module.Fields.Select(f => f.Variable.Name), "a state field"));
         if (!diagnostics.Any && module.Fields.All(f => !f.Variable.Type.IsBroken)) {
