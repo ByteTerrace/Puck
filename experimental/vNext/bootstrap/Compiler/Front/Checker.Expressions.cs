@@ -1269,12 +1269,8 @@ public sealed partial class Checker {
 
     T Unwrapped<T>(Func<T> bind) => WithWrapping(false, bind);
 
-    /// <summary>Binds the operands of <c>min</c>, <c>max</c>, <c>clamp</c> or <c>abs</c>: under the rule they carry exact width over lanes too, so what waits
-    /// to be rebuilt lane by lane keeps waiting. Under the old rule, and for every other built-in, as <see cref="Unwrapped"/>.</summary>
+    /// <summary>Bind without wrapping, keeping pending lane operations at exact width.</summary>
     T Carried<T>(Func<T> bind) {
-        if (Older.Value) {
-            return Unwrapped(bind);
-        }
         var saved = wrapping;
         wrapping = false;
         var value = bind();
@@ -1638,7 +1634,7 @@ public sealed partial class Checker {
     /// The rule of <c>spec/lang.md §4</c>, "Exact width": whether <paramref name="s"/>, where it is exact itself, takes its operands exactly too.
     /// The operands of everything else have to fit their types. This is the only place that says so.
     /// </summary>
-    bool CarriesExact(Syntax s) => !Older.Value && Widens(s) || s.Kind switch {
+    bool CarriesExact(Syntax s) => Widens(s) || s.Kind switch {
         SyntaxKind.Group => s.Nodes.Count == 1,
         // A `let` that stands for its expression carries exact width to it where it is read (design/lets.md).
         SyntaxKind.Name => Find(s.Text) is { } v && stands.ContainsKey(v),
@@ -1647,8 +1643,6 @@ public sealed partial class Checker {
         _ => CalleeOf(s) == Called.Sum,
     };
 
-    /// <summary>For laws, which compare both: the narrower rule of before, in which <c>min</c>, <c>max</c>, <c>clamp</c>, <c>abs</c> and <c>if</c> do not carry.</summary>
-    internal static readonly AsyncLocal<bool> Older = new();
     /// <summary>For laws, which compare both: the rule before an untyped `let` could stand for its expression (design/lets.md).</summary>
     internal static readonly AsyncLocal<bool> Unstood = new();
     /// <summary>For the law's test of itself: a mistake planted in standing lets, by number (design/lets.md, "Plants"); 0 for none.</summary>
@@ -1661,7 +1655,7 @@ public sealed partial class Checker {
 
     /// <summary>Checks <paramref name="s"/> at exact width where it is the whole value before an <c>else</c>, which is taken if the result does not fit. Null elsewhere.</summary>
     Expr? BeforeElse(Syntax s, Func<Expr> again) {
-        if (Older.Value || failing is null || wrapping || lanesLater || asItIs.ContainsKey(s) || whole != s || !Widens(s)) {
+        if (failing is null || wrapping || lanesLater || asItIs.ContainsKey(s) || whole != s || !Widens(s)) {
             return null;
         }
         var outer = asItIs;
@@ -1755,7 +1749,7 @@ public sealed partial class Checker {
     /// <summary>
     /// An integer sum, difference or product on a comparison's spine that no 128-bit type holds, as a formula of whole steps to
     /// <see cref="Formula.MostBits"/> bits. Only the comparison reads it (lowering compares formulas word by word); anywhere else
-    /// the operation is refused as before. Null where it may not widen.
+    /// the operation is refused. Null where it may not widen.
     /// </summary>
     Expr? Widened(Arith op, Expr a, Expr b, Span all) {
         if (widening != all || op is not (Arith.Add or Arith.Sub or Arith.Mul) || wrapping || where is Where.Shader or Where.Constant
@@ -1804,7 +1798,7 @@ public sealed partial class Checker {
 
     /// <summary>A ring tree of one whole-number type over literals and names that cannot change, with its bounds by intervals; null otherwise.</summary>
     Standing? Ring(Syntax init) {
-        if (Older.Value || Unstood.Value || where is Where.Shader or Where.Constant || wrapping) return null;
+        if (Unstood.Value || where is Where.Shader or Where.Constant || wrapping) return null;
         var reads = new Dictionary<string, Variable>(StringComparer.Ordinal);
         Ty? type = null;
         Range? Of(Syntax n) {
@@ -2206,7 +2200,7 @@ public sealed partial class Checker {
         var full = Range.Of(t);
         // An exact value has no width of its own: shifted right past its type's width it moves to a type wide enough, as `(a + b) >> 8` on
         // `u8` parts that fit `u8` (Gemini).
-        if (op == Arith.Shr && asItIs && !Older.Value && !type.Type.IsVector && b.Range.Low >= 0 && b.Range.High < 127
+        if (op == Arith.Shr && asItIs && !type.Type.IsVector && b.Range.Low >= 0 && b.Range.High < 127
             && b.Range.High >= Int.Width(Range.IntOf(t)) && Wholes.Select(k => PType.Of(k)).FirstOrDefault(w => w.IsSigned == t.IsSigned && w.Width > b.Range.High) is { } shifted) {
             var wide = new Ty.Plain(shifted);
             return IntegerArithmetic(op, wide, In(a, wide), In(b, wide), left, right, all, mode, asItIs);
@@ -2222,7 +2216,7 @@ public sealed partial class Checker {
             return new Operate(type, op, Mode.Proved, a, b) { Range = later };
         }
         // A quotient that may overflow, the minimum by `-1`, waits too, and is rebuilt lane by lane at exact width, where it fits (Gemini).
-        if (lanesLater && !Older.Value && mode == Mode.Proved && op is Arith.Div or Arith.Rem && t.IsSigned && a.Range.Low == full.Low && b.Range.Low <= -1 && b.Range.High >= -1) {
+        if (lanesLater && mode == Mode.Proved && op is Arith.Div or Arith.Rem && t.IsSigned && a.Range.Low == full.Low && b.Range.Low <= -1 && b.Range.High >= -1) {
             return new Operate(type, op, Mode.Proved, a, b) { Range = Range.Arith(op, a.Range, b.Range).Join(op == Arith.Div ? Range.Exactly(-full.Low) : Range.Exactly(0)) };
         }
         asItIs &= !wrapping && !type.Type.IsVector && mode == Mode.Proved;
@@ -2347,7 +2341,7 @@ public sealed partial class Checker {
         if (left && right) want ??= Alone(l, r);
         Expr a, b;
         // Where the `if` is exact, a bare whole arm keeps its own value and meets the other below, as an operand of `min` does.
-        var meets = asItIs.ContainsKey(s) && !Older.Value;
+        var meets = asItIs.ContainsKey(s);
         if ((left || l.Kind == SyntaxKind.Text) && !right && r.Kind != SyntaxKind.Text) {
             b = Arm(r, false, want);
             a = Arm(l, true, b.Type.IsUnknown ? want ?? b.Type : Own(l, b.Type));

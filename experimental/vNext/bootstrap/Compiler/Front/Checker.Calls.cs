@@ -1373,7 +1373,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Where `abs` carries exact width, an operand that may be its type's minimum moves to a wider signed type, as `-x` does there.</summary>
-    Expr Magnitude(Expr x) => !Older.Value && x.Type.Pir is { IsInt: true, IsSigned: true, IsVector: false } signed && x.Range.Low == Range.Of(signed.Element).Low
+    Expr Magnitude(Expr x) => x.Type.Pir is { IsInt: true, IsSigned: true, IsVector: false } signed && x.Range.Low == Range.Of(signed.Element).Low
         && Wider(true, x.Range, Range.Exactly(-x.Range.Low)) is { } wide ? In(x, wide) : x;
 
     Expr Absolute(Expr a, Syntax s, Syntax inner) {

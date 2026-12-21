@@ -354,7 +354,7 @@ type it declares. Any other operator or call needs operands that fit their types
 
 A comparison's operands are exact further: through `+`, `-` and `*` and parentheses, a sum, difference or product
 may pass 128 bits, to 256 (`R001` past that), and two integers of types that no 128-bit type holds together
-compare by value. Such a value stands only there: anywhere else past 128 bits it is refused, as before.
+compare by value. Such a value stands only there: anywhere else past 128 bits it is refused.
 
 - `sat` holds the result of the one operation directly inside it at the ends
   of its type: `+`, `-`, `*`, `sum`, unary `-`, `abs`, a conversion such as
