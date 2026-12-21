@@ -1,6 +1,6 @@
 # `u256` and `i256`
 
-Not built yet. This page shows how they would read in five programs, and asks what is open. No compiler has checked the programs, since the type does not exist.
+Not built yet. This page shows how they would read in five programs, and asks what is open. No compiler has checked them as they stand, since the type does not exist. With narrower types in its place, programs 1, 3, 4 and 5 pass the check of today.
 
 ## What works today
 
@@ -92,11 +92,11 @@ state {
 tick {
   visited = visited | (1 << here)
   if ~visited == 0 { visited = 0 }
-  here = tzcnt(~visited)          // The first room that nobody has seen.
+  here = min(tzcnt(~visited), rooms - 1)          // The first room that nobody has seen.
 }
 
-example { popcount(u256(0b1011) << 200) == 3 }
-every(a: u256, b: u256 in 1..) { a == a / b * b + a % b }
+example { popcount(u256(0xB) << 200) == 3 }
+every(a: u256, b: u256 in 1..) { wrap(a / b * b) + a % b == a }
 ```
 
 A save, a hash and a recording hold four words of 64 bits, the lowest first. `why` and messages print the number in decimal.
@@ -107,7 +107,7 @@ A `u256` is four `u64` values below the front end, the same form that comparison
 
 ## Rules that follow from the other types
 
-- Two integer types meet in the one that holds both: `u128` and `u256` in `u256`, `i128` and `u128` in `i256`. `u256` and `i256` do not meet, so one is converted (`T001`). A comparison takes them as they are.
+- Two integers meet in the type of one of them, if it holds every value of the other: a `u128` beside a `u256` is a `u256`, and any `u128` or `i128` beside an `i256` is an `i256`. Else one is converted (`T001`). A comparison takes them as they are.
 - `+`, `-` and `*` have to fit, or stand in `wrap` or `sat`, or have an `else`.
 - Shaders refuse the types and say so. There are no vectors of them.
 
