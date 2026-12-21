@@ -250,8 +250,7 @@ public sealed partial class ReferencePages {
         var text = c.Value.Source.Text;
         foreach (var (at, with) in c.Value.Edits.OrderByDescending(e => e.At.Start).ThenByDescending(e => e.At.End)) text = text[..at.Start] + with + text[at.End..];
         var (d, made) = (new Diagnostics(), new Source(c.Key, text));
-        var tree = Parser.Parse(made, d);
-        return d.Any ? made : new Source(c.Key, Formatter.Format(tree));
+        return Front.Format(made, d) is { } formatted ? new Source(c.Key, formatted) : made;
     }, StringComparer.Ordinal);
 
     static void Save(string root, Dictionary<string, Source> next) {

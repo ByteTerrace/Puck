@@ -293,7 +293,7 @@ public static class PiecesLaws {
 
     static (ModuleSymbol Module, IReadOnlyList<Diagnostic> Said) Checked(Compiled of, ModuleProduct module, string text, bool blocks, Pieces? pieces) {
         var said = new Diagnostics();
-        var syntax = Parser.Parse(new Source(module.Symbol!.Source.Path, text), said).Root.Nodes.First(n => n.Kind == SyntaxKind.Module);
+        var syntax = Front.Parse(new Source(module.Symbol!.Source.Path, text), said).Root.Nodes.First(n => n.Kind == SyntaxKind.Module);
         var imports = Checker.ImportsOf(syntax).Where(i => of.Modules.ContainsKey(i.Name)).ToDictionary(i => i.Name, i => of.Modules[i.Name].Interface, StringComparer.Ordinal);
         var made = Checker.Check(syntax, said, imports, known: [.. of.Modules.Keys], examples: blocks, below: of.Modules, pieces: pieces);
         return (made, said.All);

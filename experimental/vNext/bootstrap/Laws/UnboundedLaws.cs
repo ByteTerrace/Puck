@@ -6,7 +6,8 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 // Checks unbounded loops (`loop unbounded ... while true` in PIR and `while true unbounded` in raw modules).
-// `x86/unbounded` verifies optimizer passes keep the true guard and emit a backward jump.
+// `x86/unbounded` verifies optimizer passes keep the guard and emit a backward jump, also for a loop that writes nothing and whose
+// results nobody reads: `wait` spins on a plain read, and `count` on a value that it never changes.
 // `x86/unbounded-spins` runs native code and the interpreter briefly to confirm the stored counter keeps advancing.
 // Because background spinning threads run until process exit, `x86/unbounded-spins` runs alone and last.
 public static class UnboundedLaws {
@@ -36,6 +37,18 @@ public static class UnboundedLaws {
           }
           return i
         }
+
+        export fn wait(p: ptr) -> u32 {
+          while load(u32, p) != 0 unbounded { }
+          return 7
+        }
+
+        export fn count(start: u32) -> u32 {
+          var a: u32 = start
+          var b: u32 = 0
+          while a != 0 unbounded { b = wrap(b + a) }
+          return 0
+        }
         """;
 
     static IEnumerable<(string Name, Module Module)> Modules() {
@@ -48,18 +61,19 @@ public static class UnboundedLaws {
     }
 
     public static void Kept() {
-        foreach (var (name, module) in Modules()) {
-            var f = module.Functions.First(x => x.Name == "spin");
+        foreach (var (name, module, function) in Modules().SelectMany(m => m.Module.Functions.Select(f => ($"{m.Name} {f.Name}", m.Module, f.Name)))) {
+            var f = module.Functions.First(x => x.Name == function);
             foreach (var (pass, run) in Selector.Passes) {
                 f = run(module, f, new(Tier.Low));
             }
+            Assert.True(Rewrite.All(f.Body).OfType<Loop>().Count() == 1, $"{name}: a loop that may run for ever was removed, so the function returns where the source waits");
             var loop = Rewrite.All(f.Body).OfType<Loop>().Single();
             var guard = ((Next)loop.Body.Body[^1]).While;
             var constant = Rewrite.All(f.Body).OfType<Const>().FirstOrDefault(c => c.Result.Name == guard?.Name);
             Assert.True(guard is not null && (constant is null || !Literals.Value(constant.Result.Type, constant.Lanes[0]).IsZero),
                 $"{name}: unbounded loop guard is {(guard is null ? "missing" : "false")} after optimizer passes");
-            using var native = Native.Load(module, ["spin"]);
-            var at = native.Code.Function("spin");
+            using var native = Native.Load(module, [function]);
+            var at = native.Code.Function(function);
             var code = native.Code.Text;
             var back = false;
             for (var p = at.Offset; p < at.Offset + at.Size && code[p] != 0xCC;) {

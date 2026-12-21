@@ -53,7 +53,7 @@ static class OneLaneLaws {
                 return text.Replace("S(", calls ? "sum(" : "(").Replace("A(", calls ? "all(" : "(").Replace("Y(", calls ? "any(" : "(");
             }
             var lane = Program(true, true);
-            var tree = Compiler.Parser.Parse(new Source("slice.puck", lane), new Diagnostics());
+            var tree = Compiler.Front.Parse(new Source("slice.puck", lane), new Diagnostics());
             Visit(tree.Root);
             operators.ExceptWith(tree.Tokens.Select(t => t.Kind));
             var plain = Program(false, false);
