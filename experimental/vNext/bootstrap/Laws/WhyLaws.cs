@@ -62,6 +62,27 @@ public static class WhyLaws {
         Includes(Ask(game, "Moths.glow[1].on", 2), "never written");
     }
 
+    public static void Nested() {
+        const string inner = "for i in 0..2 { x[j] = wrap(x[j] + i + 1) }";
+        void Check(string body, string helper = "") {
+            var game = World($$"""
+                module M
+                state { x: [u32; 5] }
+                {{helper}}
+                tick { for j in 0..5 { if j != 3 { {{body}} } } }
+                world m { rate 30 M() budget { cpu 64 KiB, gpu 1 MiB } }
+                """);
+            var answer = Ask(game, "M.x[0]", 1, "--dice", "1");
+            Includes(answer, "M.x[0] = 3", "2 writes.", "0 != 3 was true, iteration 0");
+            Assert.True(!answer.Contains("3 != 3 was false", StringComparison.Ordinal), answer);
+        }
+        Check(inner);
+        Check("for k in 0..1 { " + inner + " }");
+        Check("for i in 0..4 { if i == 2 { break } x[j] = wrap(x[j] + i + 1) }");
+        Check("fill(own = &state, j = j)",
+            "fn fill(own: &State, j: u32 in 0..5) { for i in 0..2 { own.x[j] = wrap(own.x[j] + i + 1) } }");
+    }
+
     public static void Rebound() {
         var game = World("""
             module Ball
