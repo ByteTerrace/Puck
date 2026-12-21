@@ -16,7 +16,7 @@ public static class PeSignature {
     /// <summary>
     /// Removes the trailing Authenticode certificate table and zeroes its directory entry and header checksum.
     /// </summary>
-    /// <remarks>Copies unsigned input unchanged. Returns null for invalid table bounds or record headers. Does not verify signatures.</remarks>
+    /// <remarks>Copies unsigned input unchanged. Returns <see langword="null"/> for invalid table bounds or record headers. Does not verify signatures.</remarks>
     public static byte[]? Remove(ReadOnlySpan<byte> file) {
         if (!Has(file)) {
             return file.ToArray();

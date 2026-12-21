@@ -39,9 +39,9 @@ public abstract record Ty {
         _ => true,
     };
     public sealed record Special(string Name) : Ty { public override string ToString() => Name; }
-    /// <summary>The exact value of a constant without a type. <paramref name="Long"/> marks a decimal of more than nine places, which rounds alone and not in a formula.</summary>
-    /// <param name="Text">The expression as written.</param>
-    /// <param name="Cure">The declaration that keeps the fraction where an integer division dropped a remainder, or an empty text.</param>
+    /// <summary>Exact rational value of an untyped constant. <paramref name="Long"/> marks decimals with more than nine fractional digits, which round on use rather than inside a formula.</summary>
+    /// <param name="Text">The source expression as written.</param>
+    /// <param name="Cure">Rewritten declaration that preserves the fraction when integer division truncates, or an empty string.</param>
     public sealed record Exact(BigInteger Over, BigInteger Under, bool Whole, bool Long = false, string Text = "", string Cure = "") : Ty { public override string ToString() => Text; }
     public sealed record Table(Ty Element, int Count) : Ty { public override string ToString() => $"[{Element}; {Count}]"; }
 
@@ -173,7 +173,7 @@ public abstract record Ty {
     /// <summary>Result structs for <c>add_carry</c> and <c>sub_borrow</c> (<c>spec/lang.md §4</c>).</summary>
     public static readonly Record AddCarry = new("AddCarry", [("sum", U64), ("carry", Bool)]);
     public static readonly Record SubBorrow = new("SubBorrow", [("difference", U64), ("borrow", Bool)]);
-    /// <summary>What holds an integer past 128 bits: the words of the widest formula, low word first. No source names it.</summary>
+    /// <summary>Internal record holding limbs of an integer formula wider than 128 bits, low word first.</summary>
     internal static readonly Record Limbs = new("Limbs", [.. Enumerable.Range(0, Formula.MostBits / 64).Select(i => ($"word{i}", (Ty)U64))]);
 
     /// <summary>Gets the PIR type for primitives, vectors, and addresses, or null for enums and aggregates.</summary>
@@ -344,8 +344,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         Pir.Arith.And or Pir.Arith.Xor or Pir.Arith.Shr or Pir.Arith.Shl or Pir.Arith.Rotl or Pir.Arith.Rotr => Any,
     };
 
-    /// <summary>Returns the smallest all-ones mask covering nonnegative <paramref name="v"/>, or zero for zero.</summary>
-    /// <summary>The least power of two <c>2^k</c> whose signed span <c>-2^k..2^k</c> holds both ranges, or null past 128 bits.</summary>
+    /// <summary>Returns the smallest power of two <c>2^k</c> whose signed span <c>-2^k..2^k</c> covers both ranges, or null past 128 bits.</summary>
     static BigInteger? Covering(Range a, Range b) {
         var (low, high) = (BigInteger.Min(a.Low, b.Low), BigInteger.Max(a.High, b.High));
         for (var k = BigInteger.One; k <= BigInteger.One << 127; k <<= 1) {
@@ -356,6 +355,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         return null;
     }
 
+    /// <summary>Returns the smallest all-ones bitmask covering nonnegative <paramref name="v"/>, or zero for zero.</summary>
     static BigInteger Ones(BigInteger v) => (BigInteger.One << (int)v.GetBitLength()) - 1;
 
     static Range Quotients(Range a, Range b) {

@@ -28,13 +28,13 @@ export fn nearest_divide(a: T, b: T in 1..) -> T where T in signed {
   let r = abs(a % b)
   let rest = b - r
   if r < rest or (r == rest and q % 2 == 0) { return q }
-  // Never wraps: a quotient that moves away from zero is smaller than `a`, for `b` is more than 1 here.
+  // Cannot wrap: moving away from zero requires r >= b - r with r > 0, so b >= 2 and |q| < |a|.
   return if a < 0 then wrap(q - 1) else wrap(q + 1)
 }
 
 every(a: T, b: T in 1..) {
   let q = nearest_divide(a = a, b = b)
-  // Between the multiples of `b` around `a`, the nearer one, or the even one of two as near.
+  // Checks that `q` is the nearer multiple of `b` around `a`, breaking ties to the even quotient.
   let below = floor_divide(a = a, b = b)
   let past = floor_modulo(a = a, b = b)
   let rest = b - past
@@ -73,12 +73,12 @@ usual day(seconds: i64 in 0..=1000000000) { floor_modulo(a = seconds, b = 25607)
 /// Returns the largest multiple of `to` that is at most `x`.
 export fn align_down(x: T, to: T in 1..) -> T in 0..=x where T in unsigned { return x - x % to }
 
-// Every caller in the engine gives `to` as a power of two, written in the call.
+// Every caller in the engine passes a power-of-two `to` (8, 64, or 4096).
 usual(x: u64 in 0..1048576) { align_down(x = x, to = 64) }
 
 /// Returns the smallest multiple of `to` that is at least `x`, or `none` if it exceeds `T`.
 ///
-/// If the range of `x` leaves room for `to - 1`, `align_down(x = x + (to - 1), to = to)` gives it without `else`.
+/// If the range of `x` leaves room for `to - 1`, `align_down(x = x + (to - 1), to = to)` returns it without `else`.
 export fn align_up(x: T, to: T in 1..) -> T? where T in unsigned {
   let past = x % to
   if past == 0 { return x }
@@ -90,7 +90,7 @@ export fn align_up(x: T, to: T in 1..) -> T? where T in unsigned {
 every(x: T, to: T in 1..) {
   let down = align_down(x = x, to = to)
   down % to == 0 and down <= x and (x - down) < to
-  // Without a multiple above x, fewer than `to` numbers follow the last one.
+  // When `align_up` returns `none`, fewer than `to` values lie above the last multiple of `to` in `T`.
   let up = align_up(x = x, to = to) else { return down != x and (~T(0) - down) < to }
   up % to == 0 and up >= x and (up - x) < to
 }
@@ -146,8 +146,8 @@ every(a: T, b: T) {
   if a == 0 or b == 0 then m == 0 else m % a == 0 and m / a == b / d
 }
 
-/// Returns the inverse of odd `n` modulo `2^bits(T)`. A wrapping product of a multiple of `n` and this inverse gives
-/// the exact quotient.
+/// Returns the inverse of odd `n` modulo `2^bits(T)`. Wrapping multiplication of a multiple of `n` by this inverse
+/// returns the exact quotient.
 export fn inverse(n: T) -> T where T in unsigned {
   // Seed is accurate to 5 bits (Montgomery); each Newton-Hurchalla step doubles the accurate bits by squaring the error
   // term (Hurchalla, 2022).

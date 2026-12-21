@@ -1,6 +1,6 @@
 /// Validates replay configurations and constructs boot entries from saved recordings (`spec/release.md` §4). Checks all
-/// required artifacts before the launcher modifies the install record. Raw module because recordings are accessed
-/// directly from OS-reserved store pages.
+/// required artifacts before the launcher modifies the install record. This module is raw because recordings are
+/// accessed directly from OS-reserved store pages.
 raw module Replays
 import Boots
 import Bytes

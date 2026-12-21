@@ -1191,10 +1191,15 @@ public sealed partial class Checker {
     }
 
     Expr Saturated(Syntax s, Syntax inner, Ty? want) {
-        while (inner.Kind == SyntaxKind.Group && inner.Nodes.Count == 1
-            || inner.Kind == SyntaxKind.Name && Find(inner.Text) is { } named && stands.TryGetValue(named, out var stood) && stood.Reads.All(r => Find(r.Key) == r.Value)) {
-            // A `let` that stands for its expression is that expression under `sat` too.
-            inner = inner.Kind == SyntaxKind.Group ? inner.Nodes[0] : stands[Find(inner.Text)!].Value;
+        inner = Ungroup(inner);
+        if (inner.Kind == SyntaxKind.Name && Find(inner.Text) is { } named && stands.TryGetValue(named, out var stood) && Now(stood.Exact) is { } exact && !PastWide(exact)) {
+            // A `let` that stands for its expression holds its exact value under `sat` too.
+            Local(named, inner.Span);
+            // Only an end that the value may pass is held.
+            var ends = Range.Of(stood.Type.Pir!);
+            if (exact.Range.Low < ends.Low) exact = Least(s, Arith.Max, exact, Constant(exact.Type, ends.Low), s, s);
+            if (exact.Range.High > ends.High) exact = Least(s, Arith.Min, exact, Constant(exact.Type, ends.High), s, s);
+            return In(exact, stood.Type);
         }
         return Unwrapped(() => {
             if (inner.Kind == SyntaxKind.Unary && inner.Operator is { Kind: TokenKind.Minus }) return Unary(inner, want, true);

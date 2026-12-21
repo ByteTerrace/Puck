@@ -51,7 +51,7 @@ export fn open(region: ptr, count: u32) -> ptr {
   let newest = Region(region).latest & 3
   for k in 1..3 {
     let slot = at(region = region, i = (newest + u64(k)) % 3, count = count)
-    // The exchange and pin have one order. Either the writer sees the pin or the reader misses the old publication.
+    // The exchange and pin increment share one order: either open sees the pin or hold misses the old publication.
     let was = exchange(u64, address(Slot(slot).publication), 0)
     if load(u32, address(Slot(slot).pins)) == 0 { return slot }
   }

@@ -109,7 +109,7 @@ public static class Allocator {
         }
     }
 
-    /// <summary>For laws: the registers allocation may use, as a <see cref="Demand"/> mask, to force pressure.</summary>
+    /// <summary>For tests: the registers allocation may use, as a <see cref="Demand"/> mask, to force pressure.</summary>
     public static readonly AsyncLocal<ulong?> Narrow = new();
 
     /// <summary>
@@ -117,7 +117,7 @@ public static class Allocator {
     /// its general registers, then its vector registers, as numbers.
     /// </summary>
     /// <remarks>
-    /// <see cref="Reloads"/> gives, for each operation that reads or writes a spilled value (copies, calls, returns, parameters and loop turns
+    /// <see cref="Reloads"/> lists, for each operation that reads or writes a spilled value (copies, calls, returns, parameters and loop back-edges
     /// aside, which take slots as they are), the register it has there: loaded from the slot before the operation, stored to it after.
     /// </remarks>
     public sealed record Result(Home[] Homes, int Slots, Gpr[] Saved, double Reached, IReadOnlyDictionary<int, int[]> Temps, IReadOnlyDictionary<int, Reload[]> Reloads) {
@@ -166,7 +166,7 @@ public static class Allocator {
     /// <summary>
     /// Allocates until every reload has a register. Where one finds none, the round reserves a register of its class at that operation for
     /// the next, whose allocation leaves it free there; from round <see cref="LocalRounds"/> on, what was reserved anywhere is reserved
-    /// everywhere, since a register reserved at one operation can spill a value whose reload then fails at another (Rattle's search).
+    /// everywhere, since a register reserved at one operation can spill a value whose reload then fails at another.
     /// </summary>
     static Result Solved(MachineFunction f) {
         var reserved = new Dictionary<int, ulong>();
@@ -335,9 +335,9 @@ public static class Allocator {
     }
 
     /// <summary>
-    /// Gives each spilled value that an operation reads or writes only in a register (<see cref="Demand.Inputs"/>, <see cref="Demand.Outputs"/>) one free there: free at its read for an input, at its definition
+    /// Assigns each spilled value that an operation reads or writes only in a register (<see cref="Demand.Inputs"/>, <see cref="Demand.Outputs"/>) one free there: free at its read for an input, at its definition
     /// for an output, both for one it reads and writes, and never one that a definition and an input it reads after writing it would share.
-    /// Copies, calls, returns, parameters and loop turns take slots as they are. Where none is free, <paramref name="asked"/> names a register
+    /// Copies, calls, returns, parameters and loop back-edges take slots as they are. Where none is free, <paramref name="asked"/> names a register
     /// of the class to reserve at that operation.
     /// </summary>
     static Dictionary<int, Reload[]> Reloads(MachineFunction f, Home[] homes, Demand[] demands, ulong[] taken, ulong never, Func<int, ulong> kept,
@@ -601,6 +601,13 @@ public static class Allocator {
                     }
                 }
                 break;
+            case Code.Return:
+                for (var i = 0; i < op.Uses.Length; i++) {
+                    if (op.Call!.Results[i] is { Kind: not PlaceKind.Stack } p && op.Uses[i].IsRegister) {
+                        intervals[op.Uses[i].Register].Hints.Add(p.Number);
+                    }
+                }
+                break;
             case Code.Moves:
                 for (var i = 0; i < op.Defines.Length; i++) {
                     if (op.Uses[i].IsRegister) {
@@ -624,13 +631,13 @@ public static class Allocator {
                 }
                 // A commutative operation runs in place over either input (Emitter.IntegerArith swaps them): where the first has no register
                 // free for the result, as when it is spilled or lives on, the second's is tried next, and a spilled first is read in its
-                // slot. Only where the operation folds (Operation.Folds): the upper end renames a reload's mov and a register's, and pays a
-                // folded load about 6 cycles (Places.join and point_in on the Steam Machine).
+                // slot. Only where the operation folds (Operation.Folds): the upper target (Zen 4) renames a reload's mov and a register's, and pays a
+                // folded load about 6 cycles (`Places.join` and `point_in` on the Steam Machine).
                 if (op is { Folds: true, Code: Code.Arith, Arith: Pir.Arith.Add or Pir.Arith.Mul or Pir.Arith.And or Pir.Arith.Or or Pir.Arith.Xor, Uses: [_, { IsRegister: true } y], Defines.Length: 1 }) {
                     intervals[op.Defines[0]].Copies.Add(y.Register);
                 }
                 break;
-            case Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Return or Code.Compare or Code.Select or Code.Load or Code.Store or Code.Update
+            case Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Compare or Code.Select or Code.Load or Code.Store or Code.Update
                 or Code.Atomic or Code.Address or Code.AddressOf or Code.Buffer or Code.Divide or Code.MultiplyWide or Code.MultiplyCarryless or Code.Checksum
                 or Code.Deposit or Code.Extract or Code.Xcr0 or Code.Fault:
                 break;

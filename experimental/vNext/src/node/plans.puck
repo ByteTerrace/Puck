@@ -84,8 +84,8 @@ export struct Pool { number: u32 bytes: u64 }
 struct Env { tick: u64 world: ptr draws: [u8; 12] zero: u32 reads: u32 writes: u32 }
 foreign puck { fn beat(self: ptr, env: ptr) }
 
-/// Returns the upper-bound index memory size (in bytes) required for a plan of `length` bytes. No list's index entries
-/// take more than four times the bytes that they are read from.
+/// Returns the upper-bound index memory size (in bytes) required for a valid plan of `length` bytes. Each list's index
+/// entries fit within four times the wire bytes of the entries they describe (each `Step` pairs with a `Block`).
 export fn room(length: u64) -> u64 { return wrap(length * 4 + 64) }
 
 // Bump-allocates count bytes (8-byte aligned, zeroed) from p's index buffer.

@@ -76,7 +76,7 @@ public sealed partial class Selector {
 
     Operand[] New(int count) => [.. Enumerable.Range(0, count).Select(_ => Operand.Reg(made.New(Kind.U64)))];
 
-    /// <param name="bits">The bits of the quotient on average, from the cases of a `usual` block, if they say (<see cref="Binary.Bits"/>).</param>
+    /// <param name="bits">Average quotient width from a `usual` block when supplied (<see cref="Binary.Bits"/>).</param>
     (Operand[] Quotient, Operand[] Over) Quotient(Kind kind, Operand x, Operand y, Range by, int? bits = null) {
         if (!y.IsConstant && by.Low == by.High) {
             y = Operand.Const((ulong)(long)(by.Low > long.MaxValue ? by.Low - (BigInteger.One << 64) : by.Low));
@@ -99,7 +99,7 @@ public sealed partial class Selector {
         return ([Operand.Reg(quotient)], [Operand.Reg(rest)]);
     }
 
-    /// <param name="bits">The bits of the quotient on average, from the cases of a `usual` block, if they say (<see cref="Binary.Bits"/>).</param>
+    /// <param name="bits">Average quotient width from a `usual` block when supplied (<see cref="Binary.Bits"/>).</param>
     (Operand[] Quotient, Operand[] Over) WideQuotient(Kind kind, Operand[] x, Operand[] y, Range of, Range by, int? bits = null) {
         var signed = Signed(kind);
         if (signed && of.Within(SignedWord) && by.Within(SignedWord) && (of.Low > long.MinValue || by.Low > -1 || by.High < -1)) {
@@ -166,7 +166,7 @@ public sealed partial class Selector {
     }
 
     /// <summary>
-    /// Computes floor(x/c) for unsigned x ≤ most. For scale = 2^(128+s), m = ⌈scale/c⌉ gives floor(x*m/scale) = floor(x/c)
+    /// Computes floor(x/c) for unsigned x ≤ most. For scale = 2^(128+s), m = ⌈scale/c⌉ yields floor(x*m/scale) = floor(x/c)
     /// if (m*c − scale)*most &lt; scale (Granlund and Montgomery, <i>Division by Invariant Integers using Multiplication</i>, 1994).
     /// </summary>
     Operand[] ByConstant(Operand[] x, BigInteger most, BigInteger c) {
@@ -230,7 +230,7 @@ public sealed partial class Emitter {
             } else {
                 a.Zero(Rdx);
             }
-            // The quotient's width sets the time: what the cases of a `usual` block made, or what operands usually make.
+            // Quotient width sets the estimated time: the `usual` block average when supplied, otherwise the default assumption.
             a.Divide(by, signed, o.Bits ?? (whole ? Assembler.WholeQuotient : Assembler.HalfQuotient), whole);
             if (signed && !whole) {
                 foreach (var (d, r) in Results()) {

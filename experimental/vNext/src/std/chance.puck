@@ -1,5 +1,4 @@
-/// Random numbers for a game: chances, dice and numbers in a range from a draw, the Philox4x32-10 block that draws come
-/// from, and seeded 2D and 3D lattice hashes.
+/// Random helpers: bounded integers and probabilities from a draw, Philox4x32-10, and seeded 2D and 3D lattice hashes.
 ///
 /// Each draw is a uniform `u32` from a random source (`spec/lang.md`, "Random draws"). Take one with `next` or `draw`
 /// in `begin` or `tick`:
@@ -16,8 +15,8 @@ const m1: u64 = 0xCD9E8D57
 const w0: u32 = 0x9E3779B9
 const w1: u32 = 0xBB67AE85
 
-/// Returns the four words of Philox4x32-10 for `counter` under `key`. A draw takes one word of such a block
-/// (`spec/arithmetic.md` §4).
+/// Returns the four words of Philox4x32-10 for `counter` under `key`. A random draw takes one word from a Philox4x32-10
+/// block (`spec/arithmetic.md` §4).
 export fn philox(counter: u32x4, key: u32x2) -> u32x4 {
   var c = counter
   var k = key
@@ -56,8 +55,7 @@ fn pcg3d(a: u32xN, b: u32xN, c: u32xN) -> u32xN where N in 1..=4 {
   return wrap(x + y * z)
 }
 
-/// Returns an integer from zero through `n - 1` from one random draw. Across all draws the bucket counts differ by at
-/// most one.
+/// Returns an integer in `0..n` from one uniform `draw`. Across all `u32` draws, bucket counts differ by at most 1.
 export fn below(draw: u32, n: u32 in 1..) -> u32 in 0..n { return u32((u64(draw) * u64(n)) >> 32) }
 
 example {
@@ -90,7 +88,7 @@ example {
   between(draw = 0xFFFFFFFF, low = -2, high = 3) == 2
 }
 
-const sixteen_bits: fixed64 = 65536  // 2^16
+const sixteen_bits: fixed64 = 65536
 
 // Inverse transform for a Bernoulli draw. The high 16 bits cover every Q48.16 fraction equally often.
 /// Returns `true` with probability `p` (effectively clamped to `0..=1`) for a uniform `draw`.

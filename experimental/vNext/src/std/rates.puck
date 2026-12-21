@@ -1,5 +1,5 @@
-/// Divide per-second changes across ticks at a constant tick rate. Start each accumulator at zero. Truncate the raw
-/// step toward zero and carry the signed remainder to avoid drift.
+/// Divides per-second changes across ticks at a constant tick rate, truncating raw steps toward zero and carrying the
+/// signed remainder to avoid drift. Start each accumulator at zero.
 module Rates
 
 /// Carries the last tick's change `step` and the remainder `rest` for the next tick.

@@ -37,8 +37,8 @@ public sealed class Session(Shelf? shelf = null) {
 
     /// <summary>Test-only fault-injection selector for deferred <c>let</c> bindings; 0 disables injection.</summary>
     public int LetsPlant { get; init; }
-    /// <summary>Test-only counter for how often reading a deferred <c>let</c> rebinds its expression.</summary>
-    public System.Runtime.CompilerServices.StrongBox<long>? Rebinds { get; init; }
+    /// <summary>Test-only counter for the expressions that the checker binds.</summary>
+    public System.Runtime.CompilerServices.StrongBox<long>? Binds { get; init; }
     /// <summary>Test-only selector disabling individual range-inference facts by number (<c>front/ranges</c>); 0 disables selection.</summary>
     public int FactsPlant { get; init; }
     /// <summary>Test-only: emits a preceding statement before each formula operand (matching lowering) to verify values stay preserved.</summary>
@@ -80,7 +80,7 @@ public sealed class Session(Shelf? shelf = null) {
     Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages, bool checking) {
         Formula.Asked.Value = Pieces;
         Checker.LetsPlant.Value = LetsPlant;
-        Checker.Rebinds.Value = Rebinds;
+        Checker.Binds.Value = Binds;
         Checker.FactsPlant.Value = FactsPlant;
         Checker.Scattered.Value = Scattered;
         stages ??= new Stages();

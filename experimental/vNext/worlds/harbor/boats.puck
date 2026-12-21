@@ -22,7 +22,7 @@ tick {
     let floor = mud(boat = i)
     let floats = water.level - draught > floor
     if floats {
-      floating = min(floating + 1, count)
+      floating += 1
       if height[i] == floor { lifted = wrap(lifted + 1) }
     }
     height[i] = if floats then water.level - draught else floor

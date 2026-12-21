@@ -1,5 +1,5 @@
-/// Defines and validates the boot header, world entries and scheduled switches. The stub passes the node a pointer to
-/// the record (spec/abi.md §1). It stays read-only until the node returns.
+/// Defines and validates the boot header, world entries, and scheduled switches. The stub passes the node a pointer to
+/// the boot record (spec/abi.md §1), which stays read-only until the node returns.
 raw module Boots
 import Identities
 import Views
@@ -17,7 +17,7 @@ export struct Boot {
   ordinal: u32         /// ordinal of the node's run export
   sequence: u64 manifest: [u8; 32] plan: [u8; 32]
   worlds: u32
-  /// `recording`: record device seats; `following`: each world adopts composer plans
+  /// `recording`: record device seats; `following`: each world adopts composer plans; other bits must be zero
   flags: u32
   ticks: u64           /// unpaced tick limit for the fastest world, or 0 until quit
 }
@@ -34,7 +34,7 @@ export struct Entry {
 /// Scheduled switch at tick `at` to plan content digest `plan`.
 export struct Scheduled { at: u64 plan: [u8; 32] }
 
-/// Returns the world entries, capped at `Views.most` bytes. Only the stub may write during setup.
+/// Returns the world entries, capped so their byte size fits in `Views.most`. Only the stub may write during setup.
 export fn entries(boot: &Boot) -> &[Entry] {
   return claim(&[Entry], address(boot) + size(Boot), min(boot.worlds, u32(Views.most / u32(size(Entry)))))
 }
@@ -52,7 +52,7 @@ export fn switches_of(boot: &Boot, entry: &Entry) -> &[Scheduled] {
   return own
 }
 
-/// Checks boot structure (ABI06), including order, nonzero family initials and nonzero world plan digests.
+/// Checks boot record structure (ABI06), including entry order, nonzero first family bytes, and nonzero plan digests.
 export fn good(boot: &Boot) -> bool {
   if boot.version != version or boot.reason < 1 or boot.reason > 3 or boot.flags & ~(recording | following) != 0 {
     return false

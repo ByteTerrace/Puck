@@ -78,9 +78,9 @@ public static class Linker {
     /// Executables link all Puck callees directly (<see cref="Merge"/>); PKM images call external modules through binding slots.
     /// </remarks>
     /// <param name="platform">Target platform ABI for executable <c>c</c> calls (defaults to the host OS).</param>
-    /// <param name="tier">The processors the code is made for.</param>
-    /// <param name="stages">Times making each function's code as <c>emit</c>, if given.</param>
-    /// <param name="pieces">Takes each function's kept code where nothing its emission reads has changed, and keeps what it emits.</param>
+    /// <param name="tier">Target processor tier.</param>
+    /// <param name="stages">Optional timer recording code emission under <c>emit</c>.</param>
+    /// <param name="pieces">Optional build cache reusing emitted code when its inputs are unchanged.</param>
     public static MachineCode Compile(Module module, IEnumerable<string> roots, bool executable, Convention? platform = null, Tier tier = Tier.Low, Stages? stages = null, Pieces? pieces = null) {
         stages ??= new Stages();
         var target = platform ?? (OperatingSystem.IsWindows() ? Convention.Win64 : Convention.SysV);
@@ -168,7 +168,7 @@ public static class Linker {
                 tables.AddRange(BitConverter.GetBytes(v).AsSpan(0, t.Element.Kind.Size));
             }
         }
-        // Vector constants follow, one of each however many functions read it, aligned to their size so no load splits a line.
+        // Vector constants follow, one copy each regardless of caller count, aligned to their size so no load splits a cache line.
         foreach (var (name, lanes) in order.SelectMany(n => made[n].Constants).OrderBy(c => c.Key, StringComparer.Ordinal)) {
             if (tableOffsets.ContainsKey(name)) {
                 continue;

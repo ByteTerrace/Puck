@@ -33,7 +33,7 @@ public static class PeWriter {
         var text = image.Text.ToArray();
         var sections = new List<Section> { new(".text", text, CntCode | MemExecute | MemRead) };
 
-        // .rdata: the read-only data, then the IAT (8-aligned), the lookup table, the descriptors, the names.
+        // .rdata: read-only data, IAT (8-byte aligned), lookup table, descriptors, and names.
         var libraries = image.Imports.Select(i => i.Library).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var rdata = new ByteWriter().Bytes(image.ReadOnly.Span);
         var iatAt = 0;
@@ -47,7 +47,7 @@ public static class PeWriter {
         if (image.Imports.Count > 0) {
             rdata.AlignTo(8);
             iatAt = rdata.Length;
-            for (var pass = 0; pass < 2; pass++) {  // the IAT, then the identical lookup table
+            for (var pass = 0; pass < 2; pass++) {  // IAT, then the identical lookup table.
                 for (var l = 0; l < libraries.Count; l++) {
                     (pass == 0 ? libraryIat : libraryIlt)[l] = rdata.Length;
                     for (var i = 0; i < image.Imports.Count; i++) {
@@ -115,7 +115,7 @@ public static class PeWriter {
         Place(sections);
         var textRva = sections[0].Rva;
 
-        // The import table's RVAs, the function table, then the code's rel32 fixups.
+        // Patch import table RVAs, function table, and code rel32 fixups.
         if (rdataSection is not null) {
             var r = rdataSection.Bytes;
             foreach (var (at, name) in thunkFixups) {
@@ -219,18 +219,18 @@ public static class PeWriter {
 
     /// <summary>Validates <paramref name="image"/> before emitting any bytes.</summary>
     static void Check(ExecutableImage image) {
-        Require.That(image.Platform == ExecutablePlatform.Windows, "EXE40", $"PE writer requires Windows target, found {image.Platform}. Use the ELF writer for Linux.");
-        Require.That(Enum.IsDefined(image.Subsystem), "EXE41", $"Invalid PE subsystem {(ushort)image.Subsystem}; expected Windows GUI (2), console (3), or EFI application (10).");
+        Require.That(image.Platform == ExecutablePlatform.Windows, "EXE40", $"PE writer requires Windows target, found `{image.Platform}`. Use the ELF writer for Linux.");
+        Require.That(Enum.IsDefined(image.Subsystem), "EXE41", $"Invalid PE subsystem `{(ushort)image.Subsystem}`; expected Windows GUI (`2`), console (`3`), or EFI application (`10`)");
         var text = image.Text.Length;
-        Require.That(text > 0, "EXE42", "Executable `.text` section is empty.");
-        Require.That(image.EntryOffset < text, "EXE43", $"Entry offset {image.EntryOffset} is outside the {text}-byte `.text` section.");
+        Require.That(text > 0, "EXE42", "Executable `.text` section is empty");
+        Require.That(image.EntryOffset < text, "EXE43", $"Entry offset `{image.EntryOffset}` is outside the {text}-byte `.text` section");
         var ordered = image.Fixups.Select((f, i) => (f, i)).OrderBy(p => p.f.At).ToList();
         for (var k = 0; k < ordered.Count; k++) {
             var (f, i) = ordered[k];
             Require.That((ulong)f.At + 4 <= (ulong)text && f.NextInstruction >= f.At + 4 && f.NextInstruction <= text, "EXE44",
-                $"Fixup {i} at offset {f.At} (next instruction {f.NextInstruction}) requires 4 bytes followed by a next-instruction offset at or before the end of the {text}-byte `.text` section.");
+                $"Fixup {i} at offset `{f.At}` (next instruction `{f.NextInstruction}`) requires 4 bytes and a next-instruction offset within the {text}-byte `.text` section");
             Require.That(k == 0 || ordered[k - 1].f.At + 4 <= f.At, "EXE44",
-                $"Fixup {i} at offset {f.At} overlaps fixup {ordered[Math.Max(k - 1, 0)].i} at {ordered[Math.Max(k - 1, 0)].f.At}.");
+                $"Fixup {i} at offset `{f.At}` overlaps fixup {ordered[Math.Max(k - 1, 0)].i} at `{ordered[Math.Max(k - 1, 0)].f.At}`");
             var (size, what) = f.Target switch {
                 FixupTarget.Text => (text, "the text"),
                 FixupTarget.ReadOnly => (image.ReadOnly.Length, "the read-only data"),
@@ -240,23 +240,23 @@ public static class PeWriter {
             };
             var inside = f.Target == FixupTarget.Import ? f.TargetOffset % 8 == 0 && f.TargetOffset < size : size > 0 && f.TargetOffset <= size;
             Require.That(inside, "EXE45",
-                $"Fixup {i} target offset {f.TargetOffset} is invalid for {what} ({Math.Max(size, 0)} bytes){(f.Target == FixupTarget.Import ? " (must be 8-byte aligned and in range)" : "")}.");
+                $"Fixup {i} target offset `{f.TargetOffset}` is invalid for {what} ({Math.Max(size, 0)} {(Math.Max(size, 0) == 1 ? "byte" : "bytes")}){(f.Target == FixupTarget.Import ? " (must be 8-byte aligned and in range)" : "")}");
         }
         var seen = new HashSet<(string, string)>();
         for (var i = 0; i < image.Imports.Count; i++) {
             var (library, symbol) = (image.Imports[i].Library, image.Imports[i].Symbol);
             static bool Name(string s) => s.Length is > 0 and <= 255 && s.All(c => c is > ' ' and <= '~');
-            Require.That(Name(library) && Name(symbol), "EXE46", $"Import {i} '{library}!{symbol}' must use 1..=255 printable ASCII characters excluding spaces for both library and symbol.");
-            Require.That(seen.Add((library.ToLowerInvariant(), symbol)), "EXE46", $"Duplicate import {i} '{library}!{symbol}'. Share the existing import slot.");
+            Require.That(Name(library) && Name(symbol), "EXE46", $"Import {i} `{library}!{symbol}` must use 1..=255 printable ASCII characters excluding spaces for library and symbol");
+            Require.That(seen.Add((library.ToLowerInvariant(), symbol)), "EXE46", $"Duplicate import {i} `{library}!{symbol}`. Share the existing import slot.");
         }
         for (var i = 0; i < image.Unwind.Count; i++) {
             var u = image.Unwind[i];
             Require.That(u.Begin < u.End && u.End <= text && (i == 0 || image.Unwind[i - 1].End <= u.Begin), "EXE47",
-                $"Unwind entry {i} range [{u.Begin}, {u.End}) must be nonempty, follow any prior entry and fit in the {text}-byte `.text` section.");
+                $"Unwind entry {i} range `[{u.Begin}, {u.End})` must be nonempty, follow any prior entry, and fit in the {text}-byte `.text` section");
             var info = u.UnwindInfo.Span;
             var codes = info.Length >= 4 ? info[2] : 0;
             Require.That(info.Length >= 4 && (info[0] & 7) == 1 && info[0] >> 3 == 0 && info.Length == 4 + 2 * (codes + (codes & 1)), "EXE48",
-                $"Unwind entry {i} `UNWIND_INFO` (size `{info.Length}`) requires a 4-byte version 1 header, zero flags and `{codes}` code slots padded to an even count.");
+                $"Unwind entry {i} `UNWIND_INFO` ({info.Length} {(info.Length == 1 ? "byte" : "bytes")}) requires a 4-byte version 1 header, zero flags, and `{codes}` code slots padded to an even count");
         }
         Require.That(image.Subsystem != PeSubsystem.EfiApplication || image.Imports.Count == 0, "EXE49",
             $"EFI applications cannot declare PE imports ({image.Imports.Count} found). Use the UEFI system table instead.");

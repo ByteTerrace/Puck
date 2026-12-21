@@ -4,7 +4,7 @@ module Views
 /// Max view length in elements and max size in bytes.
 export const most: u32 = 0xFFFFFFFF
 
-// The lengths that the worlds copy, as their records show (spec/records): each about one call in 62, for the usual block after `copy`.
+// Copy lengths sampled from `spec/records` (each about 1/62 of calls), used by the `usual` block for `copy`.
 const ticked: [u64; 62] = [
   2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 32, 32, 32, 32, 32, 32, 32, 14, 14, 14, 14, 14, 14, 14, 6, 6, 6, 1,
   1, 1, 8, 8, 8, 12, 12, 12, 18, 18, 18, 4, 4, 4, 17, 17, 17, 47, 47, 47, 16, 16, 64, 64, 256, 256, 10240
@@ -41,9 +41,8 @@ export fn copy(to: &[u8], from: [u8]) {
   }
 }
 
-// The node copies 17 to 23 times a tick in each world, as recorded: mostly pieces of the sealed input and the text that
-// `Texts.put` writes, and the shown fields (10,240 bytes in cells, 256 in shoal). A copy takes as many bytes as the
-// shorter view has, so the block draws that length.
+// Recorded worlds call `copy` 17 to 23 times per tick: mostly sealed-input pieces, `Texts.put` text, and shown fields
+// (10,240 bytes in cells, 256 in shoal). `copy` transfers the shorter view's length, so this block draws that length.
 usual(which: u32 in 0..62) {
   let n = ticked[which]
   let from = stack([u8; 10240])
@@ -51,7 +50,7 @@ usual(which: u32 in 0..62) {
   copy(to = to[0..n], from = from[0..n])
 }
 
-// Every length past two turns of the widest step. Each bit of each byte is copied once as 1 and once as 0.
+// Checks lengths past two 64-byte iterations, copying each byte both as-is and bitwise inverted.
 every(n: u32 in 0..=140) {
   let from = stack([u8; 140])
   let to = stack([u8; 141])
@@ -61,7 +60,7 @@ every(n: u32 in 0..=140) {
   for i in 0..140 { from[i] = ~u8(i + 1) }
   copy(to = to, from = from[0..n])
   for i in 0..141 { to[i] == (if i < n then ~u8(i + 1) else 0) }
-  // `to` below `from` by every distance up to one more than the widest step, the same place included.
+  // Checks overlapping copies with `to` at or below `from` for every offset 0..=65 (past one 64-byte iteration).
   let some = stack([u8; 206])
   for down in 0..=65 {
     for i in 0..206 { some[i] = u8(i) }
@@ -95,7 +94,7 @@ fn long_copy(to: &[u8], from: [u8], n: u64) {
 /// Sets every byte of `of` to zero.
 export fn clear(of: &[u8]) {
   let n = length(of)
-  // Zero overlapping first and last chunks, matching copy.
+  // Zero 64-byte chunks, then overlapping trailing chunks to avoid a byte tail loop.
   if n > 32 {
     for k in 0..(n - 1) / 64 bound most {
       let block = &of[k * 64..k * 64 + 64]
@@ -158,15 +157,17 @@ export fn equal(a: [u8], b: [u8]) -> bool {
   return n == 0 or a[0] == b[0]
 }
 
-// Each tick slice and stroll ask which pads their seat takes: its layout digest of 32 bytes against the single Stick's,
-// which it is (src/node/devices.puck). Nothing else compares while a world runs.
-usual(n: u64 in 32..=32) {
+// Two calls in three compare a 32-byte digest: worlds with a seat compare its layout once per tick
+// (src/node/devices.puck). The third compares the names of two worlds of unlike length: a world with a port looks for
+// the one it reads (src/node/scheduler.puck). Recorded worlds make no other steady-state calls to `equal`.
+usual(which: u32 in 0..3) {
   let a = stack([u8; 32])
   let b = stack([u8; 32])
-  equal(a = a[0..n], b = b[0..n])
+  let names = which == 0
+  equal(a = a[0..(if names then 5 else 32)], b = b[0..(if names then 4 else 32)])
 }
 
-// Each bit of each byte that differs by itself decides within the length and does not one place past it.
+// Checks that a single differing bit returns `false` inside `0..n` and `true` at offset `n`.
 every(n: u32 in 0..=140) {
   let a = stack([u8; 140])
   let b = stack([u8; 141])
@@ -304,7 +305,7 @@ export fn blank(of: [u8]) -> bool {
   return n == 0 or of[0] == 0
 }
 
-// Each bit of each byte that is set by itself decides within the length and does not one place past it.
+// Checks that a single set bit returns `false` inside `0..n` and `true` at offset `n`.
 every(n: u32 in 0..=140) {
   let of = stack([u8; 141])
   blank(of = of[0..n])

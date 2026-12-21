@@ -203,12 +203,13 @@ export fn open_read(path: ptr) -> u64 { return opened(path = path, access = 0x80
 /// Creates a new file exclusively for writing (`CREATE_NEW`). Returns `0` if it already exists or fails.
 export fn open_new(path: ptr) -> u64 { return opened(path = path, access = 0x40000000, share = 0, disposition = 1) }
 
-/// Opens or creates a file for atomic appends, sharing read, write, and delete access. Returns `0` on failure.
+/// Opens or creates a file for appending, sharing read, write, and delete access. Returns `0` on failure.
 export fn open_append(path: ptr) -> u64 {
-  return opened(path = path, access = 0x100084, share = 7, disposition = 4)      // FILE_APPEND_DATA | FILE_READ_ATTRIBUTES.
+  return opened(path = path, access = 0x100084, share = 7, disposition = 4)      // SYNCHRONIZE | FILE_READ_ATTRIBUTES | FILE_APPEND_DATA.
 }
 
-/// Opens or creates a file for in-place read/write while allowing concurrent readers, writers, and deletes.
+/// Opens or creates a file for in-place read/write while allowing concurrent readers, writers, and deletes. Returns `0`
+/// on failure.
 export fn open_over(path: ptr) -> u64 { return opened(path = path, access = 0xC0000000, share = 7, disposition = 4) }
 
 /// Opens or creates a file with an exclusive lock released automatically on close or exit. On `0`, `in_use` reports
@@ -222,7 +223,8 @@ export fn first_lock(path: ptr, made: &[bool; 1]) -> u64 {
   return file
 }
 
-/// Opens or creates a file with a shared lock (mutually exclusive with `lock_file`).
+/// Opens or creates a file with a shared lock (mutually exclusive with `lock_file`). Returns `0` on failure; `in_use`
+/// then reports contention.
 export fn share_file(path: ptr) -> u64 { return opened(path = path, access = 0x80000000, share = 1, disposition = 4) }
 
 /// Returns the file size in bytes, or `none` if the query fails.
@@ -240,15 +242,15 @@ export fn read(file: u64, to: &[u8]) -> u64? {
   return u64(load(u32, got))
 }
 
-/// Writes all `bytes` to `file`. Returns `false` on error (partial writes are possible).
+/// Writes all `bytes` to `file` in chunks of up to 1 MiB. Returns `false` on error (partial writes are possible).
 export fn write(file: u64, bytes: [u8]) -> bool { return write_all(handle = ptr(file), bytes = bytes) }
 
-/// Flushes file data and metadata to disk.
+/// Flushes file data and metadata to disk. Returns `false` on failure.
 export fn sync(file: u64) -> bool { return FlushFileBuffers(handle = ptr(file)) != 0 }
 
 export fn close(file: u64) { CloseHandle(handle = ptr(file)) }
 
-/// Renames `from` over `to` and flushes. Fails if another process holds `to` open.
+/// Renames `from` over `to` and flushes, returning `false` on failure. Fails if another process holds `to` open.
 export fn rename(from: ptr, to: ptr) -> bool {
   // FileRenameInfo works across Windows filesystems. The flush makes the rename durable; write-through covers a writer
   // that dies before the flush.
@@ -282,13 +284,13 @@ export fn absent() -> bool {
   return code == 2 or code == 3
 }
 
-/// Always returns `true` on Windows because `rename` flushes durability directly.
+/// Returns `true` on Windows because `rename` flushes durability directly.
 export fn sync_dir(path: ptr) -> bool { return true }
 
-/// Always returns `false` on Windows.
+/// Returns `false` on Windows.
 export fn no_directory_sync() -> bool { return false }
 
-/// Always returns `false` on Windows.
+/// Returns `false` on Windows.
 export fn no_locks() -> bool { return false }
 
 export fn remove(path: ptr) -> bool {
@@ -298,7 +300,7 @@ export fn remove(path: ptr) -> bool {
 
 foreign puck { fn owned_file(name: ptr) -> bool }
 
-/// Deletes regular files in directory `path` (up to 700 bytes) for which predicate `owned` returns `true`.
+/// Deletes non-directory entries in `path` (up to 700 bytes) for which callback `owned` returns `true`.
 export fn remove_files(path: ptr, owned: ptr) {
   let name = stack(1024)
   let n = min(Bytes.append(to = name, at = 0, text = path), 700)
@@ -336,7 +338,7 @@ export fn make_dir(path: ptr) -> bool { return create_dir(path = path) or GetLas
 export fn reserve(bytes: u64) -> ptr { return VirtualAlloc(address = null, size = bytes, kind = 0x3000, protect = 4) }
 
 /// Changes page protection to read-execute (`PAGE_EXECUTE_READ`) or read-only (`PAGE_READONLY`), never both writable
-/// and executable. Flushes the instruction cache when executable.
+/// and executable. Flushes the instruction cache when executable. Returns `false` on failure.
 export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
   let previous = stack(8)
   let protection: u32 = if executable then 0x20 else 2
@@ -350,13 +352,14 @@ export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
 /// Releases memory previously returned by `reserve` or `reserve_space`.
 export fn release(at: ptr) { VirtualFree(address = at, size = 0, kind = 0x8000) }
 
-/// Registers `count` x64 unwind table rows for mapped code at `base`.
+/// Registers `count` x64 unwind table rows for mapped code at `base`. Returns `true` when `count` is `0`, or `false` if
+/// registration fails.
 export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool {
   if count == 0 { return true }
   return RtlAddFunctionTable(rows = rows, count = count, base = u64(base)) & 255 != 0
 }
 
-/// Unregisters the unwind table previously added at `rows` before unmapping its code.
+/// Unregisters the unwind table previously added at `rows` before unmapping its code. Returns `false` on failure.
 export fn remove_unwind(rows: ptr) -> bool { return RtlDeleteFunctionTable(rows = rows) & 255 != 0 }
 
 /// Reserves uncommitted virtual address space for use with `commit_pages`. Returns null on failure.
@@ -364,7 +367,7 @@ export fn reserve_space(bytes: u64) -> ptr {
   return VirtualAlloc(address = null, size = bytes, kind = 0x2000, protect = 1)
 }
 
-/// Commits zeroed read-write pages inside a reserved address range.
+/// Commits zeroed read-write pages inside a reserved address range. Returns `false` on failure.
 export fn commit_pages(at: ptr, bytes: u64) -> bool {
   return u64(VirtualAlloc(address = at, size = bytes, kind = 0x1000, protect = 4)) != 0
 }
@@ -469,7 +472,7 @@ export fn now_ns() -> u64 {
 
 foreign win64 { fn gen_random(algorithm: ptr, bytes: ptr, count: u32, flags: u32) -> i32 }
 
-/// Fills `to` with OS cryptographic random bytes via BCryptGenRandom.
+/// Fills `to` with OS cryptographic random bytes via BCryptGenRandom. Returns `false` on failure.
 export fn random(to: &[u8]) -> bool {
   let gen = symbol(library = "bcrypt.dll", name = "BCryptGenRandom")
   return gen != null
@@ -478,7 +481,8 @@ export fn random(to: &[u8]) -> bool {
 
 export fn sleep_ms(milliseconds: u32) { Sleep(milliseconds = milliseconds) }
 
-/// Resolves exported symbol `name` from system library `library` (System32 only; rejects paths).
+/// Resolves exported symbol `name` from system library `library` (System32 only; rejects paths). Returns null on
+/// failure.
 export fn symbol(library: ptr, name: ptr) -> ptr {
   // Reject separators and drive letters so LOAD_LIBRARY_SEARCH_SYSTEM32 (0x800) always restricts lookup to System32.
   // The libraries imported above are KnownDLLs or API sets, which Windows never loads from the program's folder.
@@ -494,8 +498,8 @@ export fn symbol(library: ptr, name: ptr) -> ptr {
   return GetProcAddress(library = module_handle, name = name)
 }
 
-/// Parses command-line argument `index` (0-based) into NUL-terminated UTF-8 in `to`, returning `none` if absent.
-/// Returns the full 1,024-byte slice without a NUL terminator if the argument overflows or is invalid UTF-16.
+/// Parses command-line argument `index` (0-based, NUL-terminated in `to`) and returns its UTF-8 slice without the NUL,
+/// or `none` if absent. Returns the full 1,024-byte slice without a NUL if it overflows or is invalid UTF-16.
 export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
   // Follows Microsoft C runtime quoting rules: backslashes are paired only before quotes; argv[0] takes no escapes.
   let line = GetCommandLineW()
@@ -559,7 +563,7 @@ foreign win64 {
 // STACK_SIZE_PARAM_IS_A_RESERVATION: reserve stack virtual space without committing all pages upfront.
 const reserved_only: u32 = 0x10000
 
-/// Starts a detached thread invoking `start(given)` with a reserved stack of `stack` bytes.
+/// Starts a detached thread calling `start(given)` with a reserved stack of `stack` bytes. Returns `false` on failure.
 export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   let block = reserve(bytes = 16)
   if block == null { return false }
@@ -594,7 +598,8 @@ export enum Waited: u32 {
   late = 2
 }
 
-/// Waits while the `u32` at `at` equals `expected`, up to `timeout` nanoseconds (`0xFFFFFFFFFFFFFFFF` for infinite).
+/// Waits while the `u32` at `at` equals `expected`, up to `timeout` nanoseconds (rounded up to milliseconds, capped at
+/// `0xFFFFFFFE` ms; `0xFFFFFFFFFFFFFFFF` for no timeout).
 export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
   if load(u32, at) != expected { return .differed }
   let compare = stack(8)
@@ -688,7 +693,8 @@ fn quote(line: ptr, from: u64, text: ptr) -> u64 {
   return at
 }
 
-/// Writes the NUL-terminated UTF-8 path of the running executable into `to`, or returns `none` on failure/overflow.
+/// Writes the NUL-terminated UTF-8 path of the running executable into `to` and returns its slice without the NUL, or
+/// returns `none` on failure or overflow.
 export fn own_path(to: &[u8; 1024]) -> [u8]? {
   let units = stack(2048)
   let n = GetModuleFileNameW(module = null, path = units, size = 1024)
@@ -729,8 +735,8 @@ fn signature_of(path: ptr) -> u32 {
   return status
 }
 
-/// Returns `none` if `path` satisfies the Authenticode continuity policy (`spec/release.md` §5), or the WinVerifyTrust
-/// status code if rejected. Unsigned launchers permit any successor.
+/// Returns `none` if `path` matches the launcher's offline WinVerifyTrust status, or the status code if rejected.
+/// Unsigned launchers (`0x800B0100`) permit any successor; see `spec/release.md` §5.
 export fn unfit_to_follow(path: ptr) -> u32? {
   // Signed launchers require the successor to match the current launcher's WinVerifyTrust status.
   let path_of_own = stack([u8; 1024])
@@ -745,7 +751,7 @@ export fn unfit_to_follow(path: ptr) -> u32? {
 /// Returns the thread-local Win32 error code from the last failing OS call.
 export fn last_error() -> u32 { return GetLastError() }
 
-/// No-op on Windows; always returns `true`.
+/// Returns `true` without changing file attributes on Windows.
 export fn make_executable(path: ptr) -> bool { return true }
 
 /// Returns wall-clock seconds since the Unix epoch (for certificate expiry checks, never simulation).
@@ -767,7 +773,7 @@ cell quitting
 /// Returns the address of the ABI quit cell (`spec/abi.md` §5).
 export fn quit_cell() -> ptr { return address(quitting) }
 
-// Sets asked once and wakes the node bell thread.
+// Sets asked once and wakes waiters on the node bell.
 fn raise_quit() {
   if exchange(u32, address(Quit(address(quitting)).asked), 1) != 0 { return }
   let bell = Quit(address(quitting)).bell
@@ -778,7 +784,7 @@ fn raise_quit() {
 }
 
 foreign win64 {
-  // Reports loop-bound trap instructions (ud1 eax, [rip + text]; bytes 0F B9 05) on EXCEPTION_ILLEGAL_INSTRUCTION (0xC000001D).
+  // Reports loop-bound traps (ud1 eax, [rip + text]; bytes 0F B9 05) on EXCEPTION_ILLEGAL_INSTRUCTION (0xC000001D).
   fn fault_raised(given: ptr) -> i32 {
     let record = load(ptr, given)
     if load(u32, record) != 0xC000001D { return 0 }
@@ -889,7 +895,6 @@ fn watch_quit(event: ptr) -> u32 {
 
 /// Installs console control, loop-bound VEH, named quit event, and hidden session-window listeners (once per process).
 export fn listen_quit() {
-  // Listens on console events and Local\puck-quit-<pid> for GUI launchers without a console.
   if exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return }
   SetConsoleCtrlHandler(handler = address(console_quit), add = 1)
   AddVectoredExceptionHandler(first = 1, handler = address(fault_raised))
@@ -906,14 +911,14 @@ export fn listen_quit() {
   let _ = thread(start = address(watch_session), given = null, stack = 262144)
 }
 
-/// Marks the node exited and wakes shutdown handlers waiting in `quit_and_wait`.
+/// Marks the node exited and wakes waiting console or session shutdown handlers.
 export fn quit_ended() {
   let ended = address(Quit(address(quitting)).ended)
   exchange(u32, ended, 1)
   WakeByAddressAll(at = ended)
 }
 
-/// Wakes `count` threads waiting at `at` (any value other than `1` wakes all waiters).
+/// Wakes one thread waiting at `at` when `count` is `1`, or all waiters for any other value (including `0`).
 export fn wake(at: ptr, count: u32) {
   if count == 1 { WakeByAddressSingle(at = at) } else { WakeByAddressAll(at = at) }
 }

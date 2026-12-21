@@ -46,14 +46,14 @@ public static class Signatures {
 
     static void Signed(string kind, string key, string text, string signature) {
         var verified = EcdsaP384.Verify(Convert.FromHexString(key), Encoding.ASCII.GetBytes(text), Convert.FromHexString(signature));
-        Require.That(verified, "REL14", $"Signature verification failed for {kind} under {P384Signature.Scheme} key {key[..16]}... Fetch the {kind} again or verify the signing key.");
+        Require.That(verified, "REL14", $"Signature verification failed for {kind} under `{P384Signature.Scheme}` key `{key[..16]}...`. Fetch the {kind} again or verify the signing key.");
     }
 
     public static TaggedSignature SignRecord(ReadOnlySpan<byte> body, ReadOnlySpan<byte> secret) =>
         new(P384Signature.Scheme, EcdsaP384.Sign(secret, body));
 
     public static void VerifyRecord(ReadOnlySpan<byte> body, TaggedSignature signature, Digest signer, ReadOnlySpan<byte> publicKey) {
-        Require.That(signature.Scheme == P384Signature.Scheme, "INP17", $"Record signature scheme must be '{P384Signature.Scheme}' (found '{signature.Scheme}').");
+        Require.That(signature.Scheme == P384Signature.Scheme, "INP17", $"Record signature scheme must be `{P384Signature.Scheme}` (found `{signature.Scheme}`)");
         VerifyInput(body, signature.Bytes, signer, publicKey);
     }
 

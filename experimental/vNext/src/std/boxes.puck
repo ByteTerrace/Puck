@@ -15,9 +15,9 @@ export fn around(center: fixed64xN, half: fixed64xN) -> Box(N) where N in 2..=3 
 
 /// Returns `true` if box `of` is empty (any minimum coordinate exceeds its maximum).
 export fn is_empty(of: Box(N)) -> bool where N in 2..=3 { return any(of.least > of.greatest) }
-// Gallery model, not recorded: the broad phase meets a body's box with the boxes of up to 32 colliders near it
-// (worlds/standard/collision-policy.puck:7). A body stands 2.06 m tall and 0.7 m wide (worlds/gallery/building/layout.puck:644).
-// What two boxes share is empty for most pairs.
+// Gallery model, not recorded: the broad phase tests a body's box against up to 32 nearby collider boxes
+// (worlds/standard/collision-policy.puck:7). A body is 2.06 m tall and 0.7 m wide
+// (worlds/gallery/building/layout.puck:644). Most pairs have an empty intersection.
 usual pairs(at: fixed64x3 in -28..=86, near: fixed64x3 in -4..=4, size: fixed64x3 in 0.1..=8) {
   let body: fixed64x3 = (0.7, 2.06, 0.7)
   is_empty(of = Box(least = max(at, at + near), greatest = min(at + body, at + near + size)))
@@ -35,7 +35,7 @@ example {
   not overlap(a = a, b = grown(of = a, by = fixed64x2(-2)))
 }
 
-// Gallery model, not recorded: the same pairs, asked whether they overlap (worlds/standard/collision-policy.puck:7).
+// Gallery model, not recorded: the same pairs tested for overlap (worlds/standard/collision-policy.puck:7).
 usual pairs(at: fixed64x3 in -28..=86, near: fixed64x3 in -4..=4, size: fixed64x3 in 0.1..=8) {
   let body: fixed64x3 = (0.7, 2.06, 0.7)
   overlap(a = Box(least = at, greatest = at + body), b = Box(least = at + near, greatest = at + near + size))
@@ -51,7 +51,7 @@ every(a: Box(2), b: Box(2)) {
   let both = cut(a = a, b = b) else { return not overlap(a = a, b = b) }
   overlap(a = a, b = b)
   holds_box(of = a, inner = both) and holds_box(of = b, inner = both)
-  // Within both, with each side from one of them: no box in common is larger.
+  // Contained in both boxes with each face taken from one of them, so no larger common box exists.
   both.least.x == a.least.x or both.least.x == b.least.x
   both.least.y == a.least.y or both.least.y == b.least.y
   both.greatest.x == a.greatest.x or both.greatest.x == b.greatest.x
@@ -74,7 +74,8 @@ example {
   not holds(of = around(center = (0, 0), half = (1, 1)), point = (1.1, 0))
 }
 
-/// Tests `of.least <= inner.least` and `inner.greatest <= of.greatest` on every axis, even for empty boxes.
+/// Returns `true` if each minimum of `of` is at most the matching minimum of `inner` and each maximum is at least the
+/// matching maximum, even for empty boxes.
 export fn holds_box(of: Box(N), inner: Box(N)) -> bool where N in 2..=3 {
   return all(of.least <= inner.least) and all(inner.greatest <= of.greatest)
 }
@@ -112,7 +113,7 @@ example {
 
 // ---- segment-box intersection
 
-// Exact bounds a/b and c/d across axes so far. All four terms fit in 63 bits. Crossed bounds mean a miss.
+// Exact bounds a/b and c/d across clipped axes; all four terms are at most 2^63 and fit in u64. Crossed bounds mean a miss.
 struct Inside { a: u64 b: u64 c: u64 d: u64 }
 
 // Reject a miss on this axis alone. Defer the test for disjoint axis intervals until all axes are clipped.
@@ -140,8 +141,8 @@ fn narrowed(so_far: Inside, least: fixed64, greatest: fixed64, from: fixed64, by
 // Converts exact fraction a / b <= 1 to unit64, rounding down.
 fn part(a: u64, b: u64) -> unit64 { return unit_raw(wrap(i64((u128(a) << 62) / max(u128(b), 1)))) }
 
-/// Returns the part of the 2D segment `from` to `from + by` inside `of`, including edges, or `none` on a miss. Both
-/// fractions round down to multiples of 2^-62. A stationary point inside gives the full span `0..=1`. For a ray, pass a
+/// Returns the span of the 2D segment from `from` to `from + by` inside `of`, including edges, or `none` on a miss.
+/// Both fractions round down to multiples of 2^-62. A stationary point inside returns `0..=1`. For a ray, pass a
 /// displacement that leaves the world.
 export fn crossed(of: Box(2), from: fixed64x2, by: fixed64x2) -> Span? {
   return crossed3(of = Box(least = (of.least, 0), greatest = (of.greatest, 0)), from = (from, 0), by = (by, 0))
@@ -170,8 +171,8 @@ example {
   still.enters == 0 and still.leaves == 1
 }
 
-/// Returns the part of the 3D segment `from` to `from + by` inside `of`, including faces, or `none` on a miss. Both
-/// fractions round down to multiples of 2^-62. A stationary point inside gives the full span `0..=1`. For a ray, pass a
+/// Returns the span of the 3D segment from `from` to `from + by` inside `of`, including faces, or `none` on a miss.
+/// Both fractions round down to multiples of 2^-62. A stationary point inside returns `0..=1`. For a ray, pass a
 /// displacement that leaves the world.
 export fn crossed3(of: Box(3), from: fixed64x3, by: fixed64x3) -> Span? {
   let all = Inside(a = 0, b = 1, c = 1, d = 1)
@@ -197,8 +198,8 @@ usual sweeps(from: fixed64x3 in -2..=2, by: fixed64x3 in -0.175..=0.175, size: f
 
 // ---- nearest points
 
-/// Returns the point of box `of` nearest `point`: the point itself where the box holds it. An empty box gives
-/// `of.least` on its empty axes.
+/// Returns the point in box `of` nearest `point`, or `point` itself if inside. On an empty axis, returns the minimum
+/// corner coordinate on that axis.
 export fn nearest(of: Box(N), point: fixed64xN) -> fixed64xN where N in 2..=3 {
   return max(of.least, min(point, of.greatest))
 }
@@ -224,13 +225,13 @@ example {
   all(nearest(of = b, point = (0.5, 0, 0)) == (0.5, 0, 0))
 }
 
-/// How a point within a solid leaves it soonest: `depth` to go, along the outward `normal` of the face it leaves by, a
-/// unit vector, rounded once a lane. For a box it is an axis.
+/// Shortest exit from a point inside a solid: `depth` is the distance to travel along the outward unit vector `normal`,
+/// rounded once per lane (axis-aligned for a box).
 export struct Exit { depth: fixed64 normal: fixed64x3 }
 
-/// Returns how `point` leaves box `of` soonest, through its nearest face, or `none` where the box does not hold it. A
-/// point on a face leaves through it at depth 0. Of faces as near, x comes before y and y before z, and on one axis the
-/// greater face before the lesser. Distance alone, as `nearest` gives it, is 0 for every point within.
+/// Returns the shortest exit from `point` through the nearest face of box `of`, or `none` if `point` is outside. A
+/// point on a face exits through that face at depth 0. Ties prefer x, then y, then z, and the greater face over the
+/// lesser. Distance to `nearest` is 0 for every point inside `of`.
 export fn inside(of: Box(3), point: fixed64x3) -> Exit? {
   if not holds(of = of, point = point) { return none }
   let above = of.greatest - point
@@ -250,23 +251,23 @@ every(
   near: fixed64x3 in -4..=4,
   close: bool,
 ) {
-  // Near a corner of the box as often as anywhere, so that faces come near one another.
+  // Sample near corner `a` half the time so face distances frequently tie.
   let at = if close then a + near else point
   let of = Box(least = min(a, b), greatest = max(a, b))
   let e = inside(of = of, point = at) else { return not holds(of = of, point = at) }
   holds(of = of, point = at)
-  // One axis, outward, and the point pushed along it by the depth lies on that face.
+  // Unit axis-aligned outward normal; moving `at` by `depth` along it lands on that face.
   e.depth >= 0
   sum(abs(e.normal)) == 1 and all(abs(e.normal) * abs(e.normal) == abs(e.normal))
   let out = at + e.normal * e.depth
   holds(of = of, point = out)
   sum(e.normal * out) == sum(max(e.normal, 0) * of.greatest) + sum(min(e.normal, 0) * of.least)
-  // No face is nearer: the depth along any of the six ways stays within, and a step more along the normal leaves.
+  // No face is nearer: moving by `e.depth` along any axis stays inside, and one raw step past exits.
   holds(of = of, point = at + (e.depth, 0, 0)) and holds(of = of, point = at - (e.depth, 0, 0))
   holds(of = of, point = at + (0, e.depth, 0)) and holds(of = of, point = at - (0, e.depth, 0))
   holds(of = of, point = at + (0, 0, e.depth)) and holds(of = of, point = at - (0, 0, e.depth))
   not holds(of = of, point = out + e.normal * from_raw(1))
-  // Faces before it in the order are farther: x where it leaves on y or z, y where on z, the greater face on its axis.
+  // Earlier faces in tie-break order are strictly farther: x before y and z, y before z, greater before lesser.
   e.normal.x != 0 or min(of.greatest.x - at.x, at.x - of.least.x) > e.depth
   e.normal.z == 0 or min(of.greatest.y - at.y, at.y - of.least.y) > e.depth
   all(e.normal >= 0) or sum(abs(e.normal) * (of.greatest - at)) > e.depth
@@ -274,23 +275,23 @@ every(
 
 example {
   let b = around(center = (0, 0, 0), half = (1, 2, 3))
-  // Nearest the top; at the centre, x first and its greater face; on a face, depth 0.
+  // Nearest the top; at the center, +x wins ties; on a face, depth is 0.
   let t = inside(of = b, point = (0.25, 1.5, 0)) else { return }
   t.depth == 0.5 and all(t.normal == (0, 1, 0))
   let c = inside(of = around(center = (0, 0, 0), half = (1, 1, 1)), point = (0, 0, 0)) else { return }
   c.depth == 1 and all(c.normal == (1, 0, 0))
   let f = inside(of = b, point = (0, 0, -3)) else { return }
   f.depth == 0 and all(f.normal == (0, 0, -1))
-  // As near the top and the far side in z: y first.
+  // Tie between top (+y) and far side (+z): y wins.
   let y = inside(of = around(center = (0, 0, 0), half = (2, 1, 1)), point = (0, 0, 0)) else { return }
   y.depth == 1 and all(y.normal == (0, 1, 0))
-  // Outside, none: the example ends there, and fails if it goes on.
+  // Outside returns none; continuing past the `else` fails the example.
   let _ = inside(of = b, point = (0, 0, 3.5)) else { return true }
   false
 }
 
-// Gallery model, not recorded: a walking body's sphere that rounding has left within a box collider near it
-// (docs/reference/physics.md:334). A box of up to 4 m a side, and a point within it.
+// Gallery model, not recorded: a walking body's sphere left inside a nearby box collider by rounding
+// (docs/reference/physics.md:342). Box half-extents are 0.25..=4 m and point coordinates are -4..=4 m.
 usual(half: fixed64x3 in 0.25..=4, point: fixed64x3 in -4..=4) {
   inside(of = around(center = (0, 0, 0), half = half), point = point)
 }

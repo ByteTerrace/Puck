@@ -93,7 +93,9 @@ form arrays, including `[x]` for one element.
 - A suffix (`0.1fixed64`) preserves the exact literal. A conversion
   (`fixed64(0.1)`) rounds. Otherwise the other operand or destination
   supplies the type through `+ - *`, `min`, `max`, `clamp`, `if` branches
-  and vector lanes. Without context, integers default to `i32`.
+  and vector lanes. Compared with a stored fixed-point value, a constant is
+  [the number that storing it gives](arithmetic.md#fixed-formulas), and
+  compared with a formula it is exact. Without context, integers default to `i32`.
   Decimals and vectors require a type, but shader code takes a decimal
   as `float32`.
 - Evaluate bare integer expressions before checking that the result
@@ -255,11 +257,11 @@ Ticks, migrations and passes reserve them.
   and binds lanes or members in order. Use `_` to skip one.
   Discard an unwanted result with `let _ = f()`.
 - An untyped `let` without `else` of `+`, `-`, `*` and unary `-` over names
-  that cannot change and literals, all of one integer type T, whose value may
-  leave T, stands for its expression: each read gives what the expression
-  gives written there, exact where exact width holds, wrapped to T where
-  `wrap` is active, and otherwise required to fit T. Its type is T. With an
-  `else`, such a `let` says its type.
+  and literals, all of one integer type T, whose value may leave T, stands
+  for its expression. It works out the value once, where it is made, and each
+  read gives what the expression gives written there: exact where exact
+  width holds, wrapped to T where `wrap` is active, and otherwise required
+  to fit T. Its type is T. With an `else`, such a `let` says its type.
   T is not what a comparison sees: for `n: u32 in 0..=9`, `let d = n - 9`
   has type `u32`, and `d < 0` still compares the exact value, down to −9.
 - `x += e` assigns `x + (e)`. Like `-=`, `*=` and `/=`, it evaluates the

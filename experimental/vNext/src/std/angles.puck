@@ -32,14 +32,14 @@ fn arctan_of_one_over(n: i128 in 2..=239) -> i128 {
   }
   return sum
 }
-/// Pi scaled by 2^`pi_bits`, computed via Machin's formula: pi/4 = 4 arctan(1/5) - arctan(1/239) (1706).
+/// Pi scaled by 2^`pi_bits`, computed with Machin's formula: pi/4 = 4 arctan(1/5) - arctan(1/239).
 export const pi: i128 = 4 * (4 * arctan_of_one_over(n = 5) - arctan_of_one_over(n = 239))
 
 /// Number of fractional bits in `pi`.
 export const pi_bits: i128 = 80
 
 // Store sin(k*pi/128) at scale 2^63. The Taylor tail after 14 terms is below 2^-80.
-// The final rounding to unit64 restores 1 from the i64 maximum.
+// `circle` restores 1 from the i64 maximum when rounding to unit64.
 fn arc_sine(k: i128 in 0..=64) -> i64 {
   let x = pi * k / 128
   var term = x
@@ -88,7 +88,6 @@ const radian: u64 = u64(over(a = fine, b = 2 * pi) >> (pi_bits - 64))
 
 // ---- sine and cosine
 
-// Raw integer value of one full turn in unit64.
 const turn: i64 = raw(unit64(1))
 
 fn upper(a: u64, b: u64) -> u64 { return u64(mul_wide(a, b) >> 64) }
@@ -154,7 +153,7 @@ example {
   c == 0
 }
 
-// This, `sincos_half` and `of` have two bodies: ticks use the tables above, and shaders the device's own functions.
+// `sincos`, `sincos_half`, and `of` have two bodies: ticks use the lookup tables above, and shaders use device built-ins.
 /// Returns the sine and cosine of `turns` (in full turns) in the x and y lanes, for shaders.
 export fn sincos(turns: float32) -> float32x2 { return (shade_sin(turns), shade_cos(turns)) }
 

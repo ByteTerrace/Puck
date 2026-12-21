@@ -148,13 +148,23 @@ public sealed class FormulaJudge(IReadOnlyDictionary<string, Exact[]> names) {
         return (m, per, Math.Max((int)Exact.Floor(m * per).GetBitLength() + 1, parts.Select(p => p.Bits).DefaultIfEmpty().Max()));
     }
 
+    /// <summary>The type of a lane that holds a stored fixed-point value, or null for a formula, a constant or an integer.</summary>
+    static Kind? Stored(Formula f, int lane) => f.Shape == Shape.Lanes ? Stored(f.Of[lane], 0) : f.Constant(lane) || !f.Type.IsFixed ? null
+        : f.Shape is Shape.Name or Shape.Field or Shape.Root or Shape.Convert or Shape.FromRaw or Shape.Wrap || f.Shape == Shape.Div && !f.Of[1].Constant(f.Of[1].Lanes == 1 ? 0 : lane) ? f.Type : null;
+
     /// <summary>Evaluates one lane of <paramref name="f"/> exactly; booleans return 1 or 0.</summary>
     public Exact Of(Formula f, int lane) {
         Exact Part(int i) => Of(f.Of[i], f.Of[i].Lanes == 1 ? 0 : lane);
         Exact Lesser(Exact a, Exact b) => a.Compare(b) <= 0 ? a : b;
         Exact Greater(Exact a, Exact b) => a.Compare(b) >= 0 ? a : b;
+        // Both sides of a comparison: a constant beside a stored value takes its type, and beside a formula it is exact.
+        (Exact A, Exact B) Sides(int l) {
+            var (at, to) = (f.Of[0].Lanes == 1 ? 0 : l, f.Of[1].Lanes == 1 ? 0 : l);
+            var (a, b) = (Of(f.Of[0], at), Of(f.Of[1], to));
+            return (f.Of[0].Constant(at) && Stored(f.Of[1], to) is { } right ? Rounded(right, a) : a, f.Of[1].Constant(to) && Stored(f.Of[0], at) is { } left ? Rounded(left, b) : b);
+        }
         Exact Truth(Func<int, bool> holds) {
-            var (a, b) = (Part(0), Part(1));
+            var (a, b) = Sides(lane);
             Turns.Add((a - b) * Steps(f.Of[0].Type));
             return holds(a.Compare(b)) ? 1 : 0;
         }
@@ -165,7 +175,7 @@ public sealed class FormulaJudge(IReadOnlyDictionary<string, Exact[]> names) {
             case Shape.Sum: return Enumerable.Range(0, f.Of[0].Lanes).Aggregate((Exact)0, (sum, l) => sum + Of(f.Of[0], l));
             case Shape.All or Shape.Any: {
                 var held = Enumerable.Range(0, f.Of.Max(g => g.Lanes)).Select(l => {
-                    var (a, b) = (Of(f.Of[0], f.Of[0].Lanes == 1 ? 0 : l), Of(f.Of[1], f.Of[1].Lanes == 1 ? 0 : l));
+                    var (a, b) = Sides(l);
                     Turns.Add((a - b) * Steps(f.Of[0].Type));
                     return a.Compare(b) is var c && f.Text switch { "<" => c < 0, "<=" => c <= 0, ">" => c > 0, _ => c >= 0 };
                 }).ToList();
