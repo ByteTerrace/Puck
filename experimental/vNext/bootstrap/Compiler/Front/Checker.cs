@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -1047,8 +1049,11 @@ public sealed partial class Checker {
             if (wide.TryGetValue(name, out var rows)) {
                 values = Enumerable.Range(0, rows.Count).SelectMany(rows.At).ToArray();
             } else if (constantValues.GetValueOrDefault(name) is { Type.IsUnknown: false } value && IsConstant(value)) {
-                values = Constants(value, type).SelectMany(l => l).ToArray();
+                UInt128[] row = [.. Constants(value, type).SelectMany(l => l)];
+                byte[] texts = type.HoldsView ? Pooled(type, [row]) : [];  // Puts the places of the texts into the row.
+                values = [.. row, .. Packed(texts)];
             }
+            if (PoolOf(name) is { } pool) values = values!.Concat(Packed(pool)).ToArray();
             if (values is not null) {
                 module.Constants[name] = new InterfaceConstant(name, type.Homed(module.Name), values);
             }
@@ -1673,9 +1678,9 @@ public sealed partial class Checker {
             Error("T011", s.Span, new($"Table `{rows}` has more than {1 << 24} elements"), Stand(s.Span, $"[{row}; 1]"));
             return Ty.Unknown;
         }
-        if (element.InPlace || element.Leaves.ToList() is var leaves && (leaves.Count == 0 || leaves.Any(l => l.Kind == Kind.Ptr))) {
+        if (!element.IsConstant) {
             Error("T011", s.Nodes[0].Span, new($"Table element type cannot be `{element}`") {
-                Note = "Tables hold integers, fixed-point numbers, `bool`, enum values, vectors, and structs of those without pointers.",
+                Note = "Tables hold numbers, `bool`, enum values, vectors, texts (`[u8]`) and structs of those.",
                 Help = "Use a supported table element type.",
             }, Stand(s.Nodes[0].Span, "u32"));
             return Ty.Unknown;
@@ -1685,6 +1690,16 @@ public sealed partial class Checker {
 
     /// <summary>The type that a constant declares. <c>[T]</c> leaves the count to the list that fills the table.</summary>
     Ty Declared(Syntax constant) {
+        if (constant.Nodes is [{ Kind: SyntaxKind.List } alone]) {
+            if (!constant.Exported && Listing(alone) is { IsUnknown: false } told) return told;
+            // The elements say what is wrong with them. Where nothing is, the type is missing.
+            if (!constant.Exported && alone.Nodes is [{ Kind: not SyntaxKind.For } first, ..] && InConstant(() => Bind(first, null)).Type.IsUnknown) return Ty.Unknown;
+            Error("S001", constant.Token(TokenKind.Assign)!.Value.Span, new("Expected `:`, found `=`") {
+                Note = constant.Exported ? "Other modules see the type of an exported table, so it is written there." : "The first element does not say what type the elements of this table have.",
+                Help = $"Write the type of an element, as in `const {constant.TextOf(constant.Declared!.Value)}: [{(Listing(alone) as Ty.Table)?.Element.ToString() ?? "u32"}]`. The list counts itself.",
+            }, StandAt(constant.Declared!.Value.Span.End, $": [{(Listing(alone) as Ty.Table)?.Element.ToString() ?? "u32"}]"));
+            return Ty.Unknown;
+        }
         if (constant.Nodes is not [{ Kind: SyntaxKind.ViewType, Nodes: [var of] } written, var filled, ..] || CountOf(filled) is not { } count) return Type(constant.Nodes[0]);
         if (count == 0) {
             Error("T016", filled.Span, new("A table needs at least one element") { Help = "Add an element, or give the count, as in `[u32; 4]`, and fill it with a `for`." }, Stand(filled.Span, Type(of) is { IsUnknown: false } one ? $"[{Zero(one)}]" : "[0]"));
@@ -1717,17 +1732,20 @@ public sealed partial class Checker {
         if (Untyped(s)) {
             return (constantValues[name] = Untyped(name, s))!;
         }
-        if (s.Nodes.Count < 2) {
+        if (s.Nodes.Count < 2 && s.Nodes is not [{ Kind: SyntaxKind.List }]) {
             return (constantValues[name] = UnknownValue)!;
         }
         var type = Declared(s);
+        if (s.Nodes.Count < 2 && type is not Ty.Table) {
+            return (constantValues[name] = UnknownValue)!;  // A list without a type, already told.
+        }
         if (type is Ty.Table t) {
-            TableValues(name, t, s.Nodes[1]);
+            TableValues(name, t, s.Nodes[^1]);
             return (constantValues[name] = UnknownValue)!;
         }
-        if (type.InPlace || type == Ty.Ptr || type == Ty.Host || type.HoldsView) {
+        if (!type.IsUnknown && !type.IsConstant) {
             Error("T015", s.Nodes[0].Span, new($"Constant cannot have type `{type}`") {
-                Note = "Use a constant value without addresses, views or in-place storage, or a table of such values.",
+                Note = "A constant holds no address, no array and no view but a text (`[u8]`).",
                 Help = "Use a scalar, vector, enum, value struct, or table type instead.",
             }, Stand(s.Nodes[0].Span, "fixed64"));
             type = Ty.Unknown;
@@ -1748,7 +1766,7 @@ public sealed partial class Checker {
         return UnknownValue;
     }
 
-    static bool IsConstant(Expr e) => e is Literal || (e is Build b && b.Parts.All(IsConstant));
+    static bool IsConstant(Expr e) => e is Literal || e is Build b && (b.Type.IsText ? b.Parts is [SymbolAddress or Literal, Literal] : b.Parts.All(IsConstant));
 
     // Resolve both indexed reads and address(table) here. Only modules that use the ABI constant emit its bytes.
     Table? ResolveTable(string name, Span use) {
@@ -1791,7 +1809,7 @@ public sealed partial class Checker {
         Tabled(s, name, s.Span);
         var sizes = LevelsOf(s) is var (_, many) ? many : [rows.Length];
         var type = sizes.Reverse().Skip(1).Aggregate(new Ty.Table(element, sizes[^1]), (of, count) => new Ty.Table(of, count));
-        return (type, [.. rows.Select(r => Constants(Rebuilt(element, new(r)), element))]);
+        return (type, [.. rows.Select(r => Constants(Rebuilt(element, new(r), PoolOf(name)), element))]);
     }
 
     /// <summary>A list of zeros of the shape of <paramref name="t"/>, for placeholder edits.</summary>
@@ -1894,22 +1912,34 @@ public sealed partial class Checker {
     }
 
     /// <summary>Stores a table of multi-lane values, structs or 256-bit integers as one scalar column table per leaf value.</summary>
-    sealed record Wide(Ty Element, Seq<Table> Columns) {
+    /// <param name="Pool">The bytes of all texts of the table. A text is where it begins there, and its length.</param>
+    sealed record Wide(Ty Element, Seq<Table> Columns, Table? Pool = null) {
         public int Count => Columns[0].Values.Count;
         public IEnumerable<UInt128> At(int i) => Columns.Select(c => c.Values[i]);
     }
     readonly Dictionary<string, Wide> wide = new(StringComparer.Ordinal);
 
     /// <summary>Records a table's flattened numeric elements in the module.</summary>
-    void Lay(string name, Ty element, UInt128[][] values) {
+    /// <param name="pool">The bytes of its texts, if the values count from there already.</param>
+    void Lay(string name, Ty element, UInt128[][] values, byte[]? pool = null) {
         tableTypes.Add(name, element);
         if (element.Held is { IsVector: false, IsWide: false } scalar) {
             tables.Add(name, new Table(name, scalar, values.Select(v => v[0]).ToArray()));
             module.Tables.Add(tables[name]);
             return;
         }
-        var kinds = element.Leaves.SelectMany(l => Enumerable.Repeat(l.Element, l.Lanes));
-        wide.Add(name, new Wide(element, kinds.Select((k, i) => new Table($"{name}{FunctionSymbol.Made}{i}", k, values.Select(v => v[i]).ToArray())).ToArray()));
+        PType[] kinds = [.. element.Leaves.SelectMany(l => Enumerable.Repeat(l.Element, l.Lanes))];
+        Table? texts = null;
+        if (element.HoldsView) {
+            pool ??= Pooled(element, values);
+            texts = new Table($"{name}{FunctionSymbol.Made}text", PType.Of(Kind.U8), pool.Select(b => (UInt128)b).ToArray());
+            module.Tables.Add(texts);
+            // A start and a length take the smallest type that holds those of all rows.
+            foreach (var (begins, i) in element.TextLanes.Select((t, i) => (t, i)).Where(x => x.t)) {
+                foreach (var k in new[] { i, i + 1 }) kinds[k] = PType.Of(values.Max(v => v[k]) is var most && most <= byte.MaxValue ? Kind.U8 : most <= ushort.MaxValue ? Kind.U16 : Kind.U32);
+            }
+        }
+        wide.Add(name, new Wide(element, kinds.Select((k, i) => new Table($"{name}{FunctionSymbol.Made}{i}", k, values.Select(v => v[i]).ToArray())).ToArray(), texts));
         foreach (var c in wide[name].Columns) {
             module.Tables.Add(c);
         }
@@ -1919,9 +1949,47 @@ public sealed partial class Checker {
     void Lay(string name, Ty element, InterfaceConstant from) {
         Did(new KeptBody.Deed.Tabled(name, element, from));
         if (!tableTypes.ContainsKey(name)) {
-            Lay(name, element, [.. from.Values.Chunk(element.Leaves.Sum(l => l.Lanes))]);
+            var (stride, rows) = (element.Leaves.Sum(l => l.Lanes), ((Ty.Table)from.Type).Flat.Levels.Aggregate(1, (a, b) => a * b));
+            Lay(name, element, [.. from.Values.Take(rows * stride).Chunk(stride)], element.HoldsView ? Unpacked(from.Values.Skip(rows * stride)) : null);
         }
     }
+
+    // ---- texts in constants
+
+    /// <summary>What stands for a text among the numbers of a constant until its table is laid: the digest in the name of its bytes.</summary>
+    static UInt128 TextOf(string symbol) => UInt128.Parse(symbol.AsSpan(symbol.Length - 16), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Puts the texts of <paramref name="rows"/> into one run of bytes and says of each where it begins there. A text that lies in another one takes no room
+    /// of its own, and one begins in the end of the one before where the bytes are the same.
+    /// </summary>
+    byte[] Pooled(Ty element, UInt128[][] rows) {
+        var known = strings.ToDictionary(s => TextOf(s.Value), s => System.Text.Encoding.UTF8.GetBytes(s.Key));
+        int[] starts = [.. element.TextLanes.Select((t, i) => t ? i : -1).Where(i => i >= 0)];
+        var pool = new List<byte>();
+        var places = new Dictionary<UInt128, int> { [0] = 0 };
+        // The longest first, so that a text finds those that it lies in; else in the order of the table.
+        foreach (var id in rows.SelectMany(r => starts.Select(i => r[i])).Where(id => id != 0).Distinct().OrderByDescending(id => known[id].Length)) {
+            var text = known[id];
+            var at = CollectionsMarshal.AsSpan(pool).IndexOf(text);
+            if (at < 0) {
+                var shared = Math.Min(pool.Count, text.Length - 1);
+                while (!CollectionsMarshal.AsSpan(pool)[^shared..].SequenceEqual(text.AsSpan(0, shared))) shared--;
+                at = pool.Count - shared;
+                pool.AddRange(text.AsSpan(shared));
+            }
+            places.Add(id, at);
+        }
+        foreach (var r in rows) foreach (var i in starts) r[i] = (UInt128)places[r[i]];
+        return pool.Count == 0 ? [0] : [.. pool];
+    }
+
+    /// <summary>The bytes of the texts of the constant or table <paramref name="name"/>, or null if it has none.</summary>
+    byte[]? PoolOf(string name) => wide.GetValueOrDefault(name)?.Pool is { } pool ? [.. pool.Values.Select(b => (byte)b)] : null;
+
+    /// <summary>The bytes of texts as an interface has them behind a constant's numbers: sixteen in each, the first one lowest.</summary>
+    static IEnumerable<UInt128> Packed(byte[] pool) => pool.Chunk(16).Select(c => c.Reverse().Aggregate(UInt128.Zero, (n, b) => n << 8 | b));
+    static byte[] Unpacked(IEnumerable<UInt128> packed) => [.. packed.SelectMany(BitConverter.GetBytes)];
 
     /// <summary>Resolves a local or imported table of vectors or structs.</summary>
     (string Name, Wide Table)? ResolveWide(Syntax s) {
@@ -1937,6 +2005,15 @@ public sealed partial class Checker {
     }
 
     /// <summary>Reconstructs a constant expression of <paramref name="type"/> from its flattened leaf values.</summary>
+    /// <param name="pool">The bytes of its texts, if it has any.</param>
+    Expr Rebuilt(Ty type, Queue<UInt128> numbers, byte[]? pool) {
+        if (type.IsText) {
+            var (at, length) = ((int)numbers.Dequeue(), (int)numbers.Dequeue());
+            return View((Ty.View)type, Text(System.Text.Encoding.UTF8.GetString(pool!, at, length)), Number(length));
+        }
+        return type is Ty.Record { HoldsView: true } r ? new Build(r, r.Members.Select(m => Rebuilt(m.Type, numbers, pool)).ToArray()) : Rebuilt(type, numbers);
+    }
+
     static Expr Rebuilt(Ty type, Queue<UInt128> numbers) {
         if (type is Ty.Record r) {
             return new Build(r, r.Members.Select(m => Rebuilt(m.Type, numbers)).ToArray());
@@ -2180,6 +2257,8 @@ public sealed partial class Checker {
         Literal { Type.IsUnknown: false } l => [l.Lanes],
         Build { Type: Ty.Enum } b => [.. b.Parts.Select(p => ((Literal)p).Lanes)],
         Build { Type: Ty.Record r } b => [.. b.Parts.Zip(r.Members, (p, m) => Constants(p, m.Type)).SelectMany(x => x)],
+        // Until its table is laid, a text is the digest in the name of its bytes.
+        Build { Type.IsText: true, Parts: [var at, Literal length] } => [new UInt128[] { at is SymbolAddress a ? TextOf(a.Symbol) : 0 }, length.Lanes],
         _ => [.. type.Leaves.Select(l => new Seq<UInt128>(new UInt128[l.Lanes]))],
     };
 

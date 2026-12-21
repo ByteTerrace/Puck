@@ -95,7 +95,7 @@ export fn read(t: ptr) -> i64 {
 /// Writes the spelling of keyword `id` to `to`, which has room for 16 bytes, and returns its length, or 0 for a number
 /// that names none.
 export fn keyword(id: u32, to: ptr) -> i64 {
-  if id > Grammar.keywords { return 0 }
+  if id > Grammar.keyword_count { return 0 }
   let text = Grammar.keyword(id = clamp(id))
   let out = view_from_pointer(&[u8], to, 16)
   for i in 0..length(text) {
