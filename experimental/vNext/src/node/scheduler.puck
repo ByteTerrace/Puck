@@ -1,9 +1,9 @@
-/// Schedules worlds as their tick authority and handles hot plan updates (`spec/plan.md` §4, `spec/input.md` §6). Raw
-/// module because it invokes host functions, manages pool memory, and shares atomic handoff words across threads.
+/// Schedules worlds as their tick authority and handles hot plan updates (`spec/plan.md` §4, `spec/input.md` §6). It
+/// is raw because it invokes host functions, manages pool memory, and shares atomic handoff words across threads.
 ///
 /// The `run` thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
-/// `worker` thread prepares plans, retires displaced plans, and stores reports. Every shared word has one writer at a
-/// time; writing the handoff field last transfers ownership (see src/node/README.md for state diagrams).
+/// `worker` thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
+/// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
 raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, Frames, Gpu, Headless, Identities, Linux, Migrations, Pacer, Plans, Presents, Swapchains, Vk, Win
 import Boots
 import Bytes
@@ -31,20 +31,20 @@ enum CandidateState: u32 { none = 0 ready = 1 switched = 2 refused = 3 missed = 
 enum WorldState: u32 { none = 0 preparing = 1 active = 2 dormant = 3 retiring = 4 }
 enum Control { run stop }
 
-// One plan generation allocated in memory until retired.
+// One plan generation and its pool extents, held until released.
 struct Generation {
   plan: [u8; 32] simulation: [u8; 32] schema: [u8; 32] shape: [u8; 32] frame: [u8; 32]
   state: GenerationState
   arena: u32       // Arena size in bytes; the presentation region follows immediately.
   present: u32     // Presentation block size in bytes.
   rate: u32        // Tick rate in ticks per second.
-  bytes: u64       // Plan object address owned by the host until released.
+  bytes: u64       // Address of the pinned plan object until host.release.
   ring: u32        // Index (0 or 1) of the world's input ring used by this generation.
   number: u64      // Monotonic generation number starting at 1.
   mapped: u64      // Host handle for mapped code images.
   memory: u64      // Arena offset in the worlds pool, in bytes.
   memory_bytes: u64
-  kit: u64         // Plan index offset in the scratch pool, in bytes.
+  kit: u64         // Kit offset in the scratch pool, in bytes.
   kit_bytes: u64
 }
 
@@ -55,13 +55,13 @@ struct Ring { memory: u64 bytes: u64 envs: u64 stride: u64 kept: u64 }
 struct Candidate {
   state: CandidateState
   generation: u32 in 0..3
-  at: u64          // Earliest allowed switch tick while ready; actual switch tick once switched or refused.
+  at: u64          // Earliest switch tick while ready (switches); actual activation or refusal tick once resolved.
   exact: u32       // Non-zero when the boot schedule requires switching strictly at tick at.
   reason_length: u32
   reason: [u8; 256]
 }
 
-// Queued plan update offer handed from external callers or boot schedule to the worker thread.
+// Queued plan update offer handed to the worker thread from callers, startup, or the boot schedule.
 struct Offer { plan: [u8; 32] release: [u8; 32] at: u64 asked: u32 taken: u32 }
 
 struct Mark { tick: u64 chain: [u8; 32] state: [u8; 16] }
@@ -81,7 +81,7 @@ struct World {
   current: u32 in 0..3     // Index of the active generation.
   tick: u64 chain: [u8; 32] hash: [u8; 16]
   marks: [Mark; 64]
-  began: u64 since: u64  // Host timestamp (ns) and tick index anchored for pacing subsequent ticks.
+  began: u64 since: u64  // Host timestamp (ns) when tick since + 1 is due, and its anchor tick index.
   origin: u64      // Computed host timestamp (ns) for tick 0 at the current rate; single word for atomic reads.
   recording: [u8; 32] played: u64
   generations: [Generation; 3] numbered: u64
@@ -91,11 +91,11 @@ struct World {
   scheduled: u32   // Remaining boot-scheduled switches, including the one currently in offer.
   release: [u8; 32]
   accepted: u64    // Tick at which the current plan activated (used when reporting unchanged releases).
-  reserved: u32    // Non-zero while the worker holds one retirement slot from ready through refusal or reclamation.
+  reserved: u32    // Non-zero while the worker holds one retirement slot (from after prepare through discard).
   prepared: [u8; 32] report: [u8; 32] reports: u32
   watched: u32     // Non-zero while the frame thread is reading this world.
   shown: u64       // (generation number << 2) | generation index available for rendering.
-  seen: u64        // Oldest scene number still held by frames in flight (updated by drawn).
+  seen: u64        // Scene number below which frames hold no references (updated by drawn).
   resumed: u64     // Tick at which this run started (0 for genesis, or checkpoint tick).
   from: [u8; 32]   // Parent checkpoint digest, or all zeros at genesis.
   older: u32       // 1 after the newer checkpoint failed to restore and startup fell back to the older one.
@@ -155,7 +155,7 @@ fn bind_wake(table: ptr) { Pools(address(pools)).wake = load(ptr, table + 56 + 1
 // Opened plan and scratch allocations belonging to one generation.
 struct Kit {
   plan: Plans.Plan
-  program: [u8]    // Migration program from the previous arena; empty when arena shape matches.
+  program: [u8]    // Migration program from the previous arena; empty at genesis or when shape matches.
   sealed: &[u8]    // Scratch buffer for the sealed input on the switch tick.
   shadows: &[u8]   // World block copy holding previous-tick values (only when the plan uses prev).
   beside: u64      // Total bytes for layouts, sealed input, and shadows.
@@ -171,7 +171,7 @@ const start_pause: u64 = 250000000
 // Interval between periodic saves (ns): the most play that a crash can cost.
 const save_every: u64 = 60000000000
 const saved_first: u64 = 64          // Arena offset in the saves pool, after the 53-byte save header (aligned to 64 B).
-// Healthy uptime required (ns) before calling ready when no world can start (`spec/release.md` §4).
+// Healthy uptime (ns) required before calling ready when every boot world lacks a valid save (`spec/release.md` §4).
 const proof: u64 = 5000000000
 const never: u64 = 0xffffffffffffffff
 const nowhere: u64 = 0xffffffffffffffff
@@ -189,12 +189,12 @@ fn fixed_scratch() -> u64 in 0..=8589934592 {
   return u64(worlds_most) * size(Live) + size(Devices.Ring) + Frames.room()
 }
 
-// Where a plan's index lies, and what is kept beside it.
+// Generation and input-ring accessors.
 fn kit(g: &Generation) -> ptr { return scratch(offset = g.kit) }
 fn arena(g: &Generation) -> &[u8] { return claim(&[u8], world_memory(offset = g.memory), u64(g.arena)) }
 fn region(g: &Generation) -> ptr { return world_memory(offset = g.memory) + g.arena }
 fn envs(r: &Ring) -> ptr { return world_memory(offset = r.memory) }
-// Sealed input slot for tick t in ring r.
+// Sealed input slot for tick t, wrapping modulo r.kept.
 fn kept(r: &Ring, t: u64) -> &[u8] {
   let at = world_memory(offset = r.memory) + r.envs + wrap(t % max(r.kept, 1) * r.stride)
   return claim(&[u8], at, min(r.stride, 4294967295))
@@ -285,7 +285,7 @@ fn vacate(host: Host, node: &State, scratched: bool, at: u64, count: u64) {
 
 // Logging and printable ASCII report formatting.
 
-// Fetches object name (from channel if missing) and opens a verified read-only view.
+// Fetches object name (remotely if missing) and opens a verified read-only view.
 fn present(host: Host, name: [u8]) -> [u8]? {
   if host.fetch(digest = address(name)) != 0 { return none }
   return product(host = host, name = name)
@@ -293,7 +293,7 @@ fn present(host: Host, name: [u8]) -> [u8]? {
 
 fn log(host: Host, text: [u8]) { host.log(text = address(text), length = length(text)) }
 
-// Returns the slice written to w so far.
+// Returns the slice written to w, or empty if w.used exceeds w.to.
 fn text_of(w: &Texts.Writer) -> [u8] {
   let text = w.to[0..w.used] else { return "" }
   return text
@@ -326,7 +326,7 @@ fn report_tick(host: Host, w: &World, plan: [u8; 32], good: bool, t: u64) {
   write_report(host = host, w = &w, plan = plan, outcome = text_of(w = &outcome))
 }
 
-// Logs each line of migration clamping or truncation notes stored in w.candidate.reason.
+// Logs each line of migration notes stored in w.candidate.reason.
 fn log_notes(host: Host, w: &World) {
   let r = stack(Texts.Cursor)
   r.rest = w.candidate.reason[0..min(w.candidate.reason_length, 256)]
@@ -854,7 +854,7 @@ fn advance(host: Host, node: &State, w: &World) {
       )
       return
     }
-    // Deadline passed after publication; only the tick thread transitions a ready candidate to missed.
+    // Exact deadline passed; only the tick thread transitions a ready candidate to missed.
     w.candidate.state = .missed
     ring_worker(host = host, node = &node)
   }
@@ -871,7 +871,7 @@ fn advance(host: Host, node: &State, w: &World) {
   if w.scheduled != 0 and t == w.offer.at { ring_worker(host = host, node = &node) }
 }
 
-// Logs "world <family> <id>: tick <t> chain <hex> state <hex>" for replayed ticks (`spec/input.md` §3).
+// Logs "world <family> <id prefix hex>: tick <t> chain <hex> state <hex>" for replayed ticks (`spec/input.md` §3).
 fn published(host: Host, node: &State, w: &World, t: u64) {
   if length(tape(w = &w, node = &node)) == 0 { return }
   let line = stack(Texts.Writer)
@@ -948,7 +948,7 @@ fn change(host: Host, node: &State, w: &World, a: &Generation, b: &Generation, t
   ring_worker(host = host, node = &node)
 }
 
-// Initializes TickEnvs and input ring metadata; preserves compatible sealed inputs for replicas.
+// Initializes TickEnvs and input ring metadata; preserves sealed inputs when ring layout matches.
 fn settle(w: &World, r: &Ring, g: &Generation, fresh: bool) {
   let k = claim(&[Kit], kit(g = &g), 1)
   let p = &k[0].plan
@@ -982,8 +982,8 @@ fn paced(w: &World, g: &Generation, at: u64, t: u64) {
   w.origin = wrap(at - (t + 1) * 1000000000 / max(u64(g.rate), 1))
 }
 
-// Runs up to 8 due ticks per turn to prevent starvation; re-anchors pacing if more than 250 ms behind.
-// Returns the host timestamp (ns) for the next due tick, or never.
+// Runs up to 8 due ticks per call to prevent starvation; re-anchors pacing if more than 250 ms behind.
+// Returns the host timestamp (ns) for the next due tick, 0 in tick-counted mode, or never.
 fn turn(host: Host, node: &State, w: &World, now: u64, quit: ptr) -> u64 {
   if w.state == .preparing and w.candidate.state == .ready {
     activate(host = host, node = &node, w = &w, now = now)
@@ -1010,8 +1010,8 @@ fn turn(host: Host, node: &State, w: &World, now: u64, quit: ptr) -> u64 {
   return next
 }
 
-// Returns true if the next tick has a pending scheduled switch that must complete first (initial tick or replay). A
-// replay waits at any tick, because the old plan would give other states than the recording has.
+// Returns true if the next tick must wait for a pending switch (follow startup, boot initial tick, or any replay tick,
+// because the old plan would produce different states than the recording).
 fn waits(node: &State, w: &World) -> bool {
   if follows() and w.tick == w.resumed and w.offer.asked != w.offer.taken { return true }
   return w.scheduled != 0
@@ -1054,7 +1054,7 @@ fn collect(host: Host, node: &State, w: &World) {
     discard(host = host, node = &node, w = &w, g = &g)
     w.candidate.state = .none
   } else if u32(w.candidate.state) >= u32(CandidateState.switched) {
-    // Snapshot state once because the tick thread updates it concurrently.
+    // Capture outcome once because both report_tick and discard read it.
     let good = w.candidate.state == .switched
     if good { w.accepted = w.candidate.at }
     report_tick(host = host, w = &w, plan = g.plan, good = good, t = w.candidate.at)
@@ -1487,8 +1487,8 @@ fn write_report(host: Host, w: &World, plan: [u8; 32], outcome: [u8]) {
   Texts.put(w = &report, text = outcome)
   Texts.put(w = &report, text = "\n")
   let text = text_of(w = &report)
-  // Nothing sends reports yet, so a failed store loses nothing that the log has not. Whoever sends them must ask for
-  // this result: after a failure w.report names a file that is not there.
+  // Nothing sends reports yet, so a failed store loses nothing absent from the log. Whoever sends reports must check
+  // this result: after a failure, w.report names a missing object.
   let failed = host.store(bytes = address(text), length = length(text), digest = address(w.report))
   w.reports = wrap(w.reports + 1)
   log_world(host = host, w = &w, text = outcome)
@@ -1522,17 +1522,18 @@ export fn stop(host: Host, node: &State) {
   ring_worker(host = host, node = &node)
 }
 
-/// Presentation metadata returned by `scene` while `watch` is enabled for a world.
+/// Presentation metadata returned by `scene`. Enable `watch` before reading so active generations are retained.
 export struct Scene {
   region: ptr          /// address of the world's `Presents` region
   schema: [u8; 32]     /// SHA-256 digest of the presentation fields
-  frame: [u8; 32]      /// frame program digest, or all zeros when there is no pass
+  frame: [u8; 32]      /// frame program digest, or all zeros when there is no frame pass
   present: u32         /// presentation block size in bytes
   rate: u32            /// tick rate in ticks per second
   origin: u64          /// host timestamp (ns) for tick 0 at the current rate
 }
 
-/// Enables or disables frame reading for world `i`. While enabled, plans that frames may still reference are retained.
+/// Enables or disables frame reading for world `i` (clamped to table bounds). While enabled, older generations that
+/// frames may still reference are retained.
 export fn watch(node: &State, i: u32, on: bool) {
   let was = exchange(u32, address(node.worlds[min(i, worlds_most - 1)].watched), if on then 1 else 0)
   if was != 0 and not on {
@@ -1544,8 +1545,8 @@ export fn watch(node: &State, i: u32, on: bool) {
   }
 }
 
-/// Populates `out` with the current scene metadata for world `i` and returns its generation number (`0` if none yet).
-/// Call `drawn` once frames in flight no longer reference older generations so their memory can be freed.
+/// Populates `out` with the current scene metadata for world `i` (clamped to table bounds) and returns its generation
+/// number (`0` if none yet). Call `drawn` once frames in flight no longer reference older generations to free them.
 export fn scene(node: &State, i: u32, out: &Scene) -> u64 {
   let w = &node.worlds[min(i, worlds_most - 1)]
   let shown = w.shown
@@ -1560,7 +1561,8 @@ export fn scene(node: &State, i: u32, out: &Scene) -> u64 {
   return shown >> 2
 }
 
-/// Notifies the worker that frames in flight no longer reference any scene of world `i` older than `number`.
+/// Notifies the worker that frames in flight no longer reference any scene of world `i` (clamped to table bounds)
+/// older than `number`.
 export fn drawn(host: Host, node: &State, i: u32, number: u64) {
   let w = &node.worlds[min(i, worlds_most - 1)]
   if w.seen == number { return }
@@ -1692,8 +1694,8 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   if not Bytes.equal(a = host, b = address(host_interface_hash), count = 32) { return 5 }  // ABI01: host log is unusable.
   Pools(address(pools)).boot = boot
   if not begin(host = host, node = &node, boot = boot) { return 5 }
-  // Read quit after bell; the host rings bell after setting quit so waits cannot miss a shutdown signal (`spec/abi.md`
-  // §5).
+  // Sample node.bell before reading quit; the host increments and wakes node.bell after setting quit so waits cannot
+  // miss a shutdown signal (`spec/abi.md` §5).
   let quit = host.quit()
   store(ptr, quit + 8, address(node.bell))
   var proven = never
@@ -1728,7 +1730,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     }
     next = min(next, save_play(host = host, node = &node, now = now))
     host.quiescent()
-    // Re-read the clock after running ticks so sleep duration excludes time spent executing this turn.
+    // Re-read the clock after running ticks so sleep duration excludes time spent executing this iteration.
     let done = host.now_ns()
     if next > done {
       let woken = host.wait(
@@ -1807,10 +1809,10 @@ fn ring_saver(host: Host, node: &State) {
   host.wake(word = address(node.saver.bell), count = 1)
 }
 
-// Copies the longest-overdue live world into the saves pool; returns next due time (ns) or never.
+// Copies the longest-overdue live world (active or dormant) into the saves pool; returns next due time (ns) or never.
 // While saver.word != 0, save_thread owns that world's saved, unsaved, and from fields.
 fn save_play(host: Host, node: &State, now: u64) -> u64 {
-  if add(u32, address(node.saver.word), 0) != 0 { return never }  // the saver rings when done
+  if add(u32, address(node.saver.word), 0) != 0 { return never }  // save_thread rings when done.
   let room = add(u64, address(node.saver.room), 0)
   if room == 0 { return never }
   var at = never
@@ -1852,7 +1854,7 @@ fn copy_arena(host: Host, node: &State, i: u32 in 0..worlds_most, now: u64) {
   ring_saver(host = host, node = &node)
 }
 
-// Saves.save updates word 1 -> 2 before publishing, so end_saves either cancels cleanly or waits for completion.
+// host.save updates word 1 -> 2 before publishing, so end_saves either cancels cleanly or waits for completion.
 fn store_copy(host: Host, copy: &Saver, w: &World) {
   let name = stack([u8; 32])
   let answer = host.save(
@@ -1885,7 +1887,7 @@ fn end_saves(host: Host, node: &State) {
   }
 }
 
-// Commits enough saves pool pages before activating a plan so large arenas do not break saves for smaller worlds.
+// Commits saves pool pages before activating a plan; on failure, room stays unchanged so smaller worlds keep saving.
 fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u32) {
   let room = node.saver.room
   let need = Wholes.align_down(x = u64(arena_bytes) + saved_first + (page - 1), to = page)
