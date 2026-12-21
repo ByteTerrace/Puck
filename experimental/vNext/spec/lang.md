@@ -426,6 +426,7 @@ For vectors the same three built-ins read all the lanes.
 - `sum(v)` adds the lanes. Inside a fixed-point formula, `sum` stays exact,
   so `sum(a * b)` rounds once, as `a.x * b.x + a.y * b.y` does.
 - `a == b` holds if every lane is equal, and `a != b` if any lane differs.
+  `all(a == b)` says no more, and `puckc check --fix` shortens it.
   Two structs compare so by their members. A single number stands for each lane, as in `v != 0`. The other comparisons
   can be meant in two ways and say which: `all(a <= b)` holds if the
   comparison holds in every lane, `any(a <= b)` if it holds in at least one.

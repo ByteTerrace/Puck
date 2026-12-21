@@ -155,7 +155,7 @@ public static partial class FrontLaws {
         ("R017", View, "BODY", "fn f(v: unit64x2) -> bool { return v.x * v.y != v.x }"),
         ("R017", View, "BODY", "fn f(x: fixed64, y: fixed64) -> bool { return x + y != from_raw(1) * 0.5 }"),
         ("R017", View, "BODY", "fn f(x: fixed64) -> bool { return x * 3 == 0.1 }"),
-        ("R017", View, "BODY", "fn f(p: fixed64x2, q: fixed64x2) -> bool { return all(p == q * 0.5) }"),
+        ("R017", View, "BODY", "fn f(p: fixed64x2, q: fixed64x2) -> bool { return p == q * 0.5 }"),
         ("R017", View, "BODY", "fn f(p: fixed64x2, q: fixed64x2) -> bool { return any(p + q == (0, 0.1)) }"),
         ("R017", View, "BODY", "fn f(x: fixed64, y: fixed64) -> bool { return x == y * 0.25 + 0.25 * y }"),
         ("T002", View, "BODY", "fn f(a: T) -> T where T in whole { return if a > 30 then max(a, 300) else 0 }"),

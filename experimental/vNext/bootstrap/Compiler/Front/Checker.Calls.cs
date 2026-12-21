@@ -6,9 +6,9 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 public sealed partial class Checker {
-    readonly record struct Argument(string? Name, Syntax Value, Syntax Node);
+    internal readonly record struct Argument(string? Name, Syntax Value, Syntax Node);
 
-    static List<Argument> ArgumentsOf(Syntax call) {
+    internal static List<Argument> ArgumentsOf(Syntax call) {
         var list = new List<Argument>();
         foreach (var a in call.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument) ?? []) {
             list.Add(new Argument(a.Token(TokenKind.Assign) is not null ? NameOf(a, 0) : null, a.Nodes[^1], a));

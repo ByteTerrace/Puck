@@ -1509,7 +1509,7 @@ public sealed partial class Checker {
         _ => null,
     };
 
-    static Cmp? CompareOf(TokenKind k) => k switch {
+    internal static Cmp? CompareOf(TokenKind k) => k switch {
         TokenKind.Equal => Cmp.Eq, TokenKind.NotEqual => Cmp.Ne, TokenKind.Less => Cmp.Lt, TokenKind.LessEqual => Cmp.Le, TokenKind.Greater => Cmp.Gt, TokenKind.GreaterEqual => Cmp.Ge,
         _ => null,
     };
