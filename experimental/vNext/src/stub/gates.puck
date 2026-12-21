@@ -1,7 +1,7 @@
 /// Implements the 64 call gates (`spec/abi.md` §6): the only function addresses handed to the OS and drivers. Each gate
 /// trampoline lives in the launcher (`stub/win/os.puck` and `stub/linux/os.puck`), so its address remains valid across
 /// a node swap. Calls arriving while a gate is closed or closing return the fallback value registered for that gate.
-/// Raw module because gate targets are addresses of mapped node code.
+/// This module is `raw` because gate targets are addresses of mapped node code.
 raw module Gates
 
 foreign puck { fn target6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 }
@@ -11,12 +11,12 @@ struct Gate { target: ptr closed: u64 class: u32 open: u32 }
 
 struct State {
   gates: ptr           // Array of 64 Gate entries.
-  pins: u64            // Active calls currently inside the node.
+  pins: u64            // Active calls inside enter, including calls inside the node.
   closing: u32         // Non-zero while a swap is closing all gates.
 }
 cell state
 
-/// Starts with all 64 gates closed in the zero-filled page at `table`.
+/// Initializes the gate table to the zero-filled page at `table`, with all 64 gates closed.
 export fn init(table: ptr) { State(address(state)).gates = table }
 
 fn gate_at(index: u32) -> ptr { return State(address(state)).gates + u64(index & 63) * size(Gate) }
@@ -39,8 +39,8 @@ export fn enter(index: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u
 }
 
 /// Configures and opens gate `index` on `target` with fallback value `closed`. `class` encodes argument count in bits
-/// 0..=3 (at most 6) and return-value presence in bit 8 (`0x100`); all other bits must be 0. Returns `false` for `index
-/// > 63` (ABI05) or an invalid `class` (ABI04).
+/// 0..=3 (at most 6) and return-value presence in bit 8 (`0x100`); all other bits must be 0. Returns `false` for
+/// `index > 63` (ABI05) or an invalid `class` (ABI04).
 export fn set(index: u32, class: u32, target: ptr, closed: u64) -> bool {
   if index > 63 or class & 15 > 6 or class & 0xFFFFFEF0 != 0 { return false }
   let gate = &Gate(gate_at(index = index))
@@ -55,8 +55,8 @@ export fn set(index: u32, class: u32, target: ptr, closed: u64) -> bool {
 /// Closes all gates by setting the closing flag for a node swap.
 export fn close_all() { exchange(u32, address(State(address(state)).closing), 1) }
 
-/// Returns the number of calls currently inside the node. A swap closes the gates and waits until this count reaches
-/// zero.
+/// Returns the number of calls currently inside any gate (including calls inside the node). A swap closes the gates and
+/// waits until this count reaches zero.
 export fn pinned() -> u64 { return add(u64, address(State(address(state)).pins), 0) }
 
 /// Clears all 64 gate targets and marks them closed after a swap, then clears the closing flag. Each gate stays closed

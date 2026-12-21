@@ -1,6 +1,6 @@
 /// Implements the 29-entry host function table handed to the node (`spec/abi.md` §5), plus shared state for mapped
 /// code, worker threads, and deferred plan reclamation. Unimplemented entries return their contract's failure value.
-/// Raw module because calls exchange addresses across the launcher-node boundary.
+/// This module is `raw` because calls exchange addresses across the launcher-node boundary.
 raw module Host
 import Os
 import Cas
@@ -54,8 +54,8 @@ struct Retired { mapping: u64 epoch: u64 }
 
 foreign puck { fn worker(host: ptr, arena: ptr, argument: u64) -> u32 }
 
-/// Allocates and initializes the host function table backed by the store at `directory`. Returns null if the OS refuses
-/// to reserve the 24 KiB block or protect the table page.
+/// Allocates and initializes the host function table backed by the store at `directory`. Returns `null` if the OS
+/// refuses to reserve the 24 KiB block or protect the table page.
 export fn table(directory: ptr) -> ptr {
   // Layout: 4 KiB each for table, next plan digest, workers, retired plans, gate table, and last log line.
   let t = Os.reserve(bytes = 24576)
@@ -113,13 +113,14 @@ export fn table(directory: ptr) -> ptr {
   return t
 }
 
-/// Sets the channel server address (`"a.b.c.d:port"`) used to fetch missing or corrupt objects. Pass null to disable
+/// Sets the channel server address (`"a.b.c.d:port"`) used to fetch missing or corrupt objects. Pass `null` to disable
 /// network fetches.
 export fn set_channel(server: ptr) { State(address(state)).server = server }
 
 fn store_root() -> ptr { return State(address(state)).root }
 
-/// Opens object `name` from `root`, fetching it from the configured channel if missing or corrupt (`Http.open`).
+/// Opens object `name` from `root`, fetching it from the configured channel if missing or corrupt and a channel server
+/// is set (`Http.open`).
 export fn open(root: ptr, name: [u8; 32], to: &Texts.Cursor) -> Http.Code {
   let server = Bytes.given(p = State(address(state)).server)
   return Http.open(server = server, root = root, name = name, most = Http.object_most, to = &to)
@@ -164,7 +165,6 @@ export fn last_line() -> [u8] {
   return claim([u8], last + 8, min(load(u64, last), 1024))
 }
 
-// now_ns: returns monotonic time in nanoseconds.
 fn now_ns() -> u64 { return Os.now_ns() }
 
 // sym: resolves a symbol from an already loaded library for OS modules.
@@ -182,8 +182,8 @@ fn object(digest: ptr, length: ptr) -> ptr {
 }
 
 // fetch: ensures a published object is present and verified.
-// Returns 0 on success, 1 if missing (or no server set), 2 if hash verification fails, 3 on network error, or 4 if the
-// store cannot read or keep it.
+// Returns 0 on success, 1 if missing (or no server set), 2 if hash verification fails, 3 on network or response error,
+// or 4 if the store cannot read or keep it.
 fn fetch(digest: ptr) -> u32 {
   let bytes = stack(Texts.Cursor)
   let code = open(root = store_root(), name = claim([u8], digest, 32), to = &bytes)
@@ -206,8 +206,8 @@ fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
 // release: frees a view returned by object() or saved().
 fn release(view: ptr) { Cas.drop(view = view) }
 
-// map: maps a plan's code for this platform and writes the handle to *handle.
-// Returns 0 on success, a PKM code on refusal, 100 if OS allocation failed, or 101 if the code pool is full.
+// map: maps a plan's code for this platform and writes the handle to *handle; retains the plan file view on success.
+// Returns 0 on success, a PKM code on refusal, 100 on OS page or unwind failure, or 101 if the code pool is full.
 fn map(plan: ptr, handle: ptr) -> u32 {
   let opened = stack(Texts.Cursor)
   if open(root = store_root(), name = claim([u8], plan, 32), to = &opened) != .got {
@@ -224,10 +224,10 @@ fn map(plan: ptr, handle: ptr) -> u32 {
 
 // unmap: queues a mapped plan for deferred unmapping once every active worker observes this epoch (spec/abi.md §6).
 //
-// retiring is incremented before publishing handle in its slot and decremented after clearing the slot, so retiring == 0
-// proves no slot is queued. A reader observing 0 before the increment leaves reclamation to a later call; unmap itself
-// calls reclaim() after both writes. Workers atomically store seen before reading retiring, while unmap atomically
-// raises retiring before reading seen, so at least one side observes the other's write.
+// retiring is incremented before publishing handle in its slot and decremented after clearing the slot, so
+// retiring == 0 proves no slot is queued. A reader observing 0 before the increment leaves reclamation to a later call;
+// unmap itself calls reclaim() after both writes. Workers atomically store seen before reading retiring, while unmap
+// atomically raises retiring before reading seen, so at least one side observes the other's write.
 fn unmap(handle: u64) {
   if handle < 2 { return }
   let r = &Run(address(run))
@@ -250,7 +250,7 @@ fn unmap(handle: u64) {
 }
 
 // Unmaps every retired plan whose epoch has been observed by all active (starting or running) worker threads. Parked,
-// ended and waiting ones hold no reference into world code (`spec/abi.md`).
+// ended, and waiting workers hold no reference into retired world code (`spec/abi.md`).
 fn reclaim() {
   let r = &Run(address(run))
   if r.retiring == 0 { return }
@@ -298,14 +298,15 @@ fn enter_phase(record: ptr, phase: Phase) {
   if record != null { exchange(u32, address(Worker(record).phase), u32(phase)) }
 }
 
-// exported: returns the address of an instance export in a mapped binding, or null if absent.
+// exported: returns the address of an instance export in a mapped plan, or null if absent.
 fn exported(handle: u64, instance: u32, ordinal: u32) -> ptr {
   if handle == 0 { return null }
   return Map.export_instance(mapping = ptr(handle), instance = instance, ordinal = ordinal)
 }
 
 // reserve: reserves address space for a node pool sorted by name during startup only (spec/budget.md §5).
-// Returns null after seal(), for an unknown or already reserved pool (including code), or if bytes exceeds the plan limit.
+// Returns null after seal(), for an unknown or already reserved pool (including code), or if bytes exceeds the plan
+// limit.
 fn reserve(pool: u32, bytes: u64) -> ptr {
   let s = &State(address(state))
   let running = Run(address(run)).mapping
@@ -345,8 +346,8 @@ fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 {
   return n + 1
 }
 
-// Calls the current node's worker export by ordinal. Return value 1 parks in the launcher across a swap, with no return
-// address into the old node; 0 (or missing export) exits the thread.
+// Calls the current node's worker export by ordinal. Return value 1 parks in the launcher across a swap, with no
+// return address into the old node; 0 (or missing export) exits the thread.
 fn worker_loop(record: ptr) -> u32 {
   let r = &Run(address(run))
   let w = &Worker(record)
@@ -412,7 +413,6 @@ fn wait(at: ptr, expected: u32, timeout: u64) -> u32 {
   return u32(result)
 }
 
-// wake: wakes up to count threads waiting on at.
 fn wake(at: ptr, count: u32) { Os.wake(at = at, count = count) }
 
 // quiescent: marks a safe boundary where the calling thread holds no references into retired code or arenas.
@@ -445,7 +445,7 @@ fn install(manifest: ptr, sequence: u64) -> u32 { return 1 }
 // cpu: returns detected CPU feature flags beyond the x86-64-v3 baseline.
 fn cpu() -> u64 { return u64(Cpu.features()) }
 
-// ready: notifies the launcher that startup and the first tick succeeded (`spec/release.md` §5).
+// ready: notifies the launcher that startup and the first tick succeeded (`spec/release.md` §4).
 fn ready() { Saves.ready() }
 
 // quit: returns the OS quit-signal cell address.
@@ -458,7 +458,8 @@ fn checkpoint(world: ptr, from: ptr, digest: ptr) -> u32 {
   return u32(Saves.checkpoint(world = claim([u8], world, 32), from = claim([u8], from, 32), name = name))
 }
 
-// save: writes a checkpoint and snapshot pair and publishes it; writes checkpoint digest to *name; returns Saves.Kept.
+// save: writes a checkpoint and snapshot pair and publishes it; writes the checkpoint digest to *name and returns
+// Saves.Kept.
 fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr) -> u32 {
   let all = claim([u8], snapshot, count) else { return u32(Saves.Kept.refused) }
   let parent = claim([u8], from, 32)
