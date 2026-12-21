@@ -5,54 +5,23 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// Maps emitted x86-64 code (text RX, tables R), binding slots, and data cells until `Dispose`.
+// Emitted x86-64 code mapped by the compiler's own `Mapped` until `Dispose`, with what the laws add: calls checked by their number of arguments.
 // `Call` uses a generated platform thunk; `Puck` enters the function body through a shared trampoline.
 public sealed unsafe partial class Native : IDisposable {
-    public static Convention Platform => OperatingSystem.IsWindows() ? Convention.Win64 : Convention.SysV;
+    public static Convention Platform => Mapped.Platform;
 
-    readonly nuint size;
-    public nint Base { get; }
-    public MachineCode Code { get; }
-    readonly int slots, cells;
+    readonly Mapped mapped;
+    public nint Base => mapped.Base;
+    public MachineCode Code => mapped.Code!;
     readonly IReadOnlyDictionary<string, int> takes;
 
-    // Runs all steps of a loop as one range at place 0: xor ecx,ecx; jmp r8 (Abi.Split).
-    static readonly Lazy<nint> whole = new(() => {
-        var at = CodePages.Allocate(4096);
-        ((ReadOnlySpan<byte>)[0x31, 0xC9, 0x41, 0xFF, 0xE0]).CopyTo(new Span<byte>((void*)at, 5));
-        CodePages.Protect(at, 4096, true);
-        return at;
-    });
-    public static nint Whole => whole.Value;
+    public static nint Whole => Mapped.Whole;
 
     static Dictionary<string, int> Takes(Module module) => module.Functions.ToDictionary(f => f.Name, f => f.Params.Count, StringComparer.Ordinal);
 
     Native(IReadOnlyDictionary<string, int> takes, MachineCode code, IReadOnlyDictionary<string, nint> imports, nint split = 0) {
-        Code = code;
         this.takes = takes;
-        static int Page(int n) => (n + 4095) / 4096 * 4096;
-        var tables = Page(code.Text.Length);
-        slots = Page(tables + code.Tables.Length);
-        cells = slots + (8 * (code.Imports.Count + 1) + 63) / 64 * 64;
-        size = (nuint)Page(cells + 64 * code.Cells.Count);
-        Base = CodePages.Allocate(size);
-        var text = (byte[])code.Text.Clone();
-        foreach (var x in code.Fixups) {
-            var target = x.Target.Kind switch {
-                SymbolKind.Table => tables + code.TableOffsets[x.Target.Name],
-                SymbolKind.Import when Selector.SplitBody(x.Target) is not null => slots + 8 * code.Imports.Count,
-                SymbolKind.Import => slots + 8 * code.Imports.ToList().FindIndex(e => e.Name == x.Target.Name),
-                SymbolKind.Cell => cells + 64 * code.Cells.ToList().IndexOf(x.Target.Name),
-                SymbolKind.Function => throw new InvalidOperationException("a call is placed when the module links"),
-            };
-            BitConverter.GetBytes(target + x.Past - x.Next).CopyTo(text, x.At);
-        }
-        Marshal.Copy(text, 0, Base, text.Length);
-        Marshal.Copy(code.Tables, 0, Base + tables, code.Tables.Length);
-        for (var i = 0; i < code.Imports.Count; i++) *(nint*)(Base + slots + 8 * i) = imports[code.Imports[i].Name];
-        *(nint*)(Base + slots + 8 * code.Imports.Count) = split == 0 ? Whole : split;
-        CodePages.Protect(Base, (nuint)tables, true);
-        if (slots > tables) CodePages.Protect(Base + tables, (nuint)(slots - tables), false);
+        mapped = new Mapped(code, imports, split);
     }
 
     // Compiles and maps a module, generating inbound thunks for the functions listed in called.
@@ -84,7 +53,7 @@ public sealed unsafe partial class Native : IDisposable {
 
     public nint Entry(string function) => Base + Code.Function(Thunks.Inbound(function).Name).Offset;
     public nint Body(string function) => Base + Code.Function(function).Offset;
-    public nint Cell(string name) => Base + cells + (64 * Code.Cells.ToList().IndexOf(name));
+    public nint Cell(string name) => mapped.CellOf(name);
 
     public long Call(string function, params long[] a) {
         Laws.Enter.Fits(function, takes[function], a.Length);
@@ -114,7 +83,7 @@ public sealed unsafe partial class Native : IDisposable {
     };
 
     public void Dispose() {
-        CodePages.Free(Base, size);
+        mapped.Dispose();
         if (stubs != 0) {
             CodePages.Free(stubs, StubRoom);
             CodePages.Free(notes, 4096);

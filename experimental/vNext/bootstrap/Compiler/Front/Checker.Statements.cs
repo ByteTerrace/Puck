@@ -1834,7 +1834,7 @@ public sealed partial class Checker {
         Retire(counter);
         turning.Remove(counter);
         this.before = asked;
-        return new Count(counter, first, end, bound, statements, extra != 0);
+        return Looked(new Count(counter, first, end, bound, statements, extra != 0));
     }
 
     Statement? While(Syntax s, Ty result) {

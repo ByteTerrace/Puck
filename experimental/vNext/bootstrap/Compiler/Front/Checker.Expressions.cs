@@ -448,7 +448,7 @@ public sealed partial class Checker {
             want = null;
         }
         var written = told ?? s.Letter ?? s.Text;
-        var digitsEnd = Lexer.DigitsOf(written);
+        var digitsEnd = Tokens.DigitsOf(written);
         var (text, said) = (written[..digitsEnd], Plains.GetValueOrDefault(written[digitsEnd..]));
         if (said is null && digitsEnd < written.Length) {
             // Invalid suffix error was already reported by the lexer.
@@ -627,7 +627,7 @@ public sealed partial class Checker {
     Bare Numbers(Syntax s) => s.Kind switch {
         SyntaxKind.Unary or SyntaxKind.Invoke when CutsToNamedType(s) => Bare.Typed,
         SyntaxKind.Number when s.Letter is not null => Bare.Whole,
-        SyntaxKind.Number => Lexer.DigitsOf(s.Text) < s.Text.Length ? Bare.Typed : s.Text.Contains('.') ? Bare.Fraction : Bare.Whole,
+        SyntaxKind.Number => Tokens.DigitsOf(s.Text) < s.Text.Length ? Bare.Typed : s.Text.Contains('.') ? Bare.Fraction : Bare.Whole,
         SyntaxKind.Name or SyntaxKind.Select => Known(s) is { } k ? k.Whole ? Bare.Whole : Bare.Fraction : Bare.Typed,
         SyntaxKind.Dotted => Bare.Whole,
         SyntaxKind.Invoke when s.Nodes.Count > 0 && (s.Nodes[0].Kind == SyntaxKind.Dotted || IsBits(s)) => Bare.Whole,
@@ -809,6 +809,7 @@ public sealed partial class Checker {
         foreach (var (k, v) in tableTypes) { quiet.tableTypes[k] = v; }
         foreach (var (k, v) in levels) { quiet.levels[k] = v; }
         foreach (var (k, v) in wide) { quiet.wide[k] = v; }
+        foreach (var (k, v) in strings) { quiet.strings[k] = v; }
         foreach (var (k, v) in functions) { quiet.functions[k] = v; }
         foreach (var (k, v) in generics) { quiet.generics[k] = v; }
         foreach (var (k, v) in externals) { quiet.externals[k] = v; }
@@ -877,6 +878,8 @@ public sealed partial class Checker {
                 return UnknownValue;
             }
             if (value.Type is Ty.Exact exact) return Used(s, exact, want);
+            // A table of numbers is read as a view of them, as `cave[y]` is one of a row.
+            if (where is not (Where.Shader or Where.Constant) && want is null or Ty.View && name != HostHash && TableView(s) is { } own) return View(own.Type, own.At, own.Length);
             return name == HostHash || tables.ContainsKey(name) || wide.ContainsKey(name)
                 ? Bad("T011", s.Span, new($"Cannot use table `{name}` as a value") {
                     Help = $"Index an element, for example `{name}{First(s)}`.",
@@ -1153,13 +1156,14 @@ public sealed partial class Checker {
         if (face.Constant(name) is { } c) {
             Noted(span, face.Module, name, null, Uses.Reads);
             if (c.Type is Ty.Exact exact) return Used(s, exact, want);
+            if (c.Type is Ty.Table && where is not (Where.Shader or Where.Constant) && want is null or Ty.View && TableView(s) is { } other) return View(other.Type, other.At, other.Length);
             return c.Type is Ty.Table ? Bad("T011", all, new($"Cannot use table `{face.Module}.{name}` as a value") {
                     Help = $"Index an element, for example `{face.Module}.{name}[0]`.",
                 }, StandAt(all.End, "[0]"))
                 : where == Where.Shader && !unshown && !Fits(c.Type) ? Bad("E003", all, new($"Type `{c.Type}` is not supported in shaders") {
                     Note = "Use `bool`, 32-bit or 64-bit integers, `fixed64`, `unit64`, `float32` or vectors of these.",
                     Help = $"Wrap it in `shown({s.Text})`.",
-                }, Replace(all, $"shown({s.Text})")) : Rebuilt(c.Type, new(c.Values));
+                }, Replace(all, $"shown({s.Text})")) : Rebuilt(c.Type, new(c.Values), c.Type.HoldsView ? Unpacked(c.Values.Skip(c.Type.Leaves.Sum(l => l.Lanes))) : null);
         }
         if (name != "tick" && face.Function(name) is { } f) {
             return Bad("N008", all, new($"Expected a value, but `{face.Module}.{name}` is a function") {
@@ -1296,6 +1300,9 @@ public sealed partial class Checker {
             return new Literal(type, new[] { l.Lanes[lane] }) { Range = Known(type, l.Lanes[lane]) };
         }
         var pick = new Pick(type, from, leaf, count, lane);
+        // In a constant a member of a struct that is made there is what was written for it.
+        if (where == Where.Constant && lane < 0 && Inside(pick) is { } written && IsConstant(written) && written.Type.Bare == type.Bare) return written;
+        if (lane < 0 && type.IsText && from is Build && Inside(pick) is Build shown && rowTexts.ContainsKey(shown)) return shown;  // Not out of a sequence, whose steps it needs.
         return (lane >= 0 ? pick with { Range = from.Range } : pick) is var made && type.Scalar is { IsFloat: false } && Inside(made) is { } part && part.Type == type ? made with { Range = part.Range } : made;
 
         // What a value that is built where it is read holds at this part: `shapes[k].at.y` has the range of the numbers written there.
@@ -1439,7 +1446,7 @@ public sealed partial class Checker {
         if (at.Type.IsUnknown) return at;
         Tabled(of, name, s.Span);
         if (where == Where.Constant && at is Literal known) {
-            return Rebuilt(table.Element, new(table.At((int)known.Range.Low)));
+            return Rebuilt(table.Element, new(table.At((int)known.Range.Low)), PoolOf(name));
         }
         current.OutsideGpu ??= (s.Span, "a table");
         return Once(at, i => {
@@ -1455,8 +1462,13 @@ public sealed partial class Checker {
                 var range = Enumerable.Range(0, table.Count).Select(row => Range.Exactly(Literals.Number(wide, all.Select(c => c.Values[row]).ToArray()))).Aggregate((a, b) => a.Join(b));
                 return new Build(type, all.Select(_ => Number(Ty.U64)).ToArray()) { Range = range };
             }
+            Expr Texted(Expr view, int column) {
+                rowTexts[view] = new(name, column, i);
+                return view;
+            }
             Expr Whole(Ty type) => type switch {
                 { IsUnknown: true } => UnknownValue,  // Element error already reported; no column emitted.
+                { IsText: true } => Texted(View((Ty.View)type, new Advance(new SymbolAddress(table.Pool!.Name), Number(new Ty.Plain(columns.Peek().Element))), In(Number(new Ty.Plain(columns.Peek().Element)), Ty.U64)), first - 2),
                 Ty.Record r => new Build(r, r.Members.Select(m => Whole(m.Type)).ToArray()),
                 Ty.Plain { Type.IsVector: true } v => Enumerable.Range(0, v.Type.Lanes).Select(_ => Number(v.Lane)).ToArray() is var lanes
                     ? new Build(v, lanes) { Range = v.Type.IsFloat ? default : lanes.Select(l => l.Range).Aggregate((a, b) => a.Join(b)) } : UnknownValue,
@@ -2214,6 +2226,9 @@ public sealed partial class Checker {
         }
         if (Lies(a) && cmp is (Cmp.Eq or Cmp.Ne)) {
             return Alike(cmp == Cmp.Eq, a, b, s);
+        }
+        if (a.Type is Ty.View { One: false } && b.Type is Ty.View { One: false } && cmp is Cmp.Eq or Cmp.Ne && where != Where.Shader) {
+            return SameViews(cmp == Cmp.Eq, a, b, s);
         }
         if (a.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && b.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && where != Where.Shader
             && (PastWide(a) || PastWide(b) || a.Type != b.Type && Meeting(a, b) is null)) {

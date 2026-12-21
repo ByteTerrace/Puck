@@ -64,7 +64,7 @@ public static class DecimalLaws {
         Assert.True(kept > 0 && refused > 0, "expected both preserved decimals and rejected perturbations");
     }
 
-    static List<Syntax> Functions(Source source) => [.. Parser.Parse(source, new Diagnostics()).Root.All(SyntaxKind.Module).SelectMany(m => m.All(SyntaxKind.Function)).Where(f => f.Child(SyntaxKind.Block) is not null)];
+    static List<Syntax> Functions(Source source) => [.. Front.Parse(source, new Diagnostics()).Root.All(SyntaxKind.Module).SelectMany(m => m.All(SyntaxKind.Function)).Where(f => f.Child(SyntaxKind.Block) is not null)];
 
     /// <summary>Returns the module's recorded decimal types and flags any diagnostic within the function.</summary>
     static IReadOnlyDictionary<Span, Ty> Types(Syntax f, IReadOnlyDictionary<string, ModuleInterface> faces, out bool refused) {

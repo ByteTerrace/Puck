@@ -205,8 +205,11 @@ public static partial class FrontLaws {
         ("L010", View, "BODY", "fn f() -> [u8] { return '' }"),
         ("L010", View, "BODY", "fn f() -> [u8] { return 'abc' }"),
         ("L011", View, "BODY", "const x = '\t'"),
-        // Text has no constant form, so the help for a constant without a type never offers `[u8]`.
-        ("T015", View, "BODY", "const name = \"ferry\""),
+        // A constant holds a text to read, never a view to write.
+        ("T015", View, "BODY", "const name: &[u8] = \"ferry\""),
+        // An exported table says its type; views compare whole only where their elements have no gaps.
+        ("S001", View, "BODY", "export const all = [3, 5, 9]"),
+        ("T011", View, "BODY", "struct Gap { a: u8 b: u32 }\nfn f(a: [Gap], b: [Gap]) -> bool { return a == b }"),
         ("L002", View, "BODY", "const x: u8 = '0'u8"),
         ("T039", View, "BODY", "fn f() -> u8 { return ~'0' }"),
         ("T041", View, "BODY", "fn f(a: T) -> T where T in integer { return a }\nfn g() { let x = f(a = '0') }"),
@@ -568,7 +571,7 @@ public static partial class FrontLaws {
         var read = Compile(sampled);
         Assert.True(read.Succeeded, $"vertex index should be proved in bounds of sampled array:\n{string.Join('\n', read.Diagnostics)}");
         var d = new Diagnostics();
-        var tree = Parser.Parse(new Source("dots.puck", sampled), d);
+        var tree = Front.Parse(new Source("dots.puck", sampled), d);
         var pass = Checker.Check(tree.Root.All(SyntaxKind.Module).Single(), d, new Dictionary<string, ModuleInterface>()).Passes.Single();
         var mark = pass.Samples.Single(s => s.Stored.Width == 8);
         Assert.Equal((16, 24, Ty.U32), (mark.Offset, mark.Indices.Single().Stride, mark.Type), "sampled byte offset, stride, and type before extraction");

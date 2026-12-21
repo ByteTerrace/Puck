@@ -977,6 +977,76 @@ public sealed partial class Checker {
         return new Sequence(code.ToArray(), same ? one! : new Apply(Ty.Bool, UnaryOp.Not, one!));
     }
 
+    /// <summary>Compares two views by what they show: as many elements, and the same bytes in each.</summary>
+    Expr SameViews(bool same, Expr a, Expr b, Syntax s) {
+        if (See(a) is not { } x || See(b) is not { } y) return UnknownValue;
+        var (one, other) = (x.Type.Element, y.Type.Element);
+        if (one.Bare != other.Bare) return Mismatch(x.Type with { Writes = false, Count = null }, y.Type with { Writes = false, Count = null }, s.Nodes[0], s.Nodes[^1]);
+        if (one.IsOpen || !Bitwise(one)) {
+            return Bad(one.IsOpen ? "T049" : "T011", s.Span, new($"Cannot compare views of `{one}` whole") {
+                Note = one.IsOpen ? $"The size of `{one}` is not known in this function." : "Whole comparisons exclude views, floating-point numbers, pointers, vectors and padding outside enum storage.",
+                Help = "Compare their lengths and then their elements.",
+            }, Stand(s.Span, "false"));
+        }
+        List<Statement> first = [.. new[] { x.First, y.First }.OfType<Statement>()];
+        Expr Named(Expr e) {
+            if (e is Literal or SymbolAddress or Read) return e;
+            var (store, name) = Keep(e);
+            first.Add(store);
+            return name with { Range = e.Range };
+        }
+        var (at, count, to, length) = (Named(x.At), Named(x.Length), Named(y.At), Named(y.Length));
+        var alike = Matching();
+        current.Calls.Add((alike, s.Span));
+        Expr answer = new Logic(true, new Comparison(Cmp.Eq, count, length), new Invoke(new Callee.Local(alike), new[] { at, to, Scaled(count, x.Type.Stride) }));
+        if (!same) answer = new Apply(Ty.Bool, UnaryOp.Not, answer);
+        answer = first.Count == 0 ? answer : new Sequence(first.ToArray(), answer);
+        // A lookup asks for what stands on the other side before the loop: it is no more than a name or a text.
+        static bool Plain(Seen v) => v.First is null && v.At is Literal or SymbolAddress or Read && v.Length is Literal or Read;
+        if (same && Plain(y)) Compared(answer, a, to, length, x.Type);
+        if (same && Plain(x)) Compared(answer, b, at, count, x.Type);
+        return answer;
+    }
+
+    FunctionSymbol? matching;
+    /// <summary>
+    /// The function of this module that says whether as many bytes at two places are the same. Past eight bytes the last word overlaps the one before it, and
+    /// fewer are two halves that overlap, so no loop goes over single bytes.
+    /// </summary>
+    FunctionSymbol Matching() {
+        Did(new KeptBody.Deed.Matched());
+        if (matching is not null) return matching;
+        var f = matching = new FunctionSymbol($"bytes{FunctionSymbol.Made}equal", module.Syntax) { Effect = Effect.Sim, Result = Ty.Bool };
+        Variable[] given = [.. new[] { ("a", Ty.Ptr), ("b", Ty.Ptr), ("count", Ty.U64) }.Select((p, i) => new Variable(p.Item1, p.Item2, VariableKind.Parameter, default, i))];
+        f.Parameters.AddRange(given);
+        Read Of(Variable v, Range? range = null) => new(Whole(v)) { Range = range ?? v.Type.Domain };
+        var most = new Range(0, Ty.View.Most);
+        Expr count = Of(given[2], most);
+        Expr Less(Expr n, int by) => new Operate(Ty.U64, Arith.Sub, Mode.Proved, n, Number(by)) { Range = new(0, Ty.View.Most - by) };
+        Expr Differ(Ty type, Expr at) => new Operate(type, Arith.Xor, Mode.Proved, new MemoryRead(type, new Advance(Of(given[0]), at)) { Viewed = true }, new MemoryRead(type, new Advance(Of(given[1]), at)) { Viewed = true });
+        static Expr Nothing(Expr bits) => new Comparison(Cmp.Eq, bits, Constant(bits.Type, 0));
+        Expr Least(int n) => new Comparison(Cmp.Ge, count, Number(n));
+        Expr Ends(Ty type, int size) => Nothing(new Operate(type, Arith.Or, Mode.Proved, Differ(type, Number(0)), Differ(type, Less(count, size))));
+        var at = new Variable("at", Ty.U64, VariableKind.Local, default);
+        var here = Of(at, new(0, Ty.View.Most));
+        var word = new Statement[] {
+            new Store(Whole(at), Number(0)),
+            new Repeat(new Comparison(Cmp.Lt, here, Less(count, 8)), Ty.View.Most / 8, new Statement[] {
+                new Branch(new Apply(Ty.Bool, UnaryOp.Not, Nothing(Differ(Ty.U64, here))), new Statement[] { new Leave(Constant(Ty.Bool, 0)) }, Seq<Statement>.Empty),
+                new Store(Whole(at), new Operate(Ty.U64, Arith.Add, Mode.Proved, here, Number(8)) { Range = new(8, Ty.View.Most) }),
+            }),
+            new Leave(Nothing(Differ(Ty.U64, Less(count, 8)))),
+        };
+        f.Body = new Statement[] {
+            new Branch(Least(8), word, Seq<Statement>.Empty),
+            new Branch(Least(4), new Statement[] { new Leave(Ends(Ty.U32, 4)) }, Seq<Statement>.Empty),
+            new Branch(Least(2), new Statement[] { new Leave(Ends(new Ty.Plain(PType.Of(Kind.U16)), 2)) }, Seq<Statement>.Empty),
+            new Leave(new Logic(false, new Comparison(Cmp.Eq, count, Number(0)), Nothing(Differ(Byte, Number(0))))),
+        };
+        module.Functions.Add(f);
+        return f;
+    }
+
     // ---- View coercion and memory checks
 
     /// <summary>Checks that a byte or integer view contains enough bytes to load or store <paramref name="type"/>.</summary>

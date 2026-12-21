@@ -465,7 +465,7 @@ static class ExtractionLaws {
 
     /// <summary>Each whole-number part of each statement of <paramref name="text"/>, moved into a `let` of its own just before the statement.</summary>
     static IEnumerable<(string Text, string Moved)> Splits(string text, int n) {
-        var tree = Parser.Parse(new Source("one.puck", text), new Diagnostics());
+        var tree = Front.Parse(new Source("one.puck", text), new Diagnostics());
         var block = Descendants(tree.Root).FirstOrDefault(s => s.Kind == SyntaxKind.Block);
         if (block.Tree is null) yield break;
         foreach (var statement in block.Nodes) {
