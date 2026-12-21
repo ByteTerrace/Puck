@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Puck.Compiler;
 using Puck.Formats;
@@ -121,7 +122,11 @@ public static unsafe partial class GpuLaws {
             var stage = new StageInfo { SType = 18, Stage = compute, Module = gpu.ShaderModule(work.Bytes[pass.Vertex]), Name = gpu.Utf8("main") };
             var info = new ComputeInfo { SType = 29, Stage = stage, Layout = layout, BaseIndex = -1 };
             ulong pipeline;
-            Gpu.Check(((delegate* unmanaged<nint, ulong, uint, ComputeInfo*, nint, ulong*, int>)gpu.D("vkCreateComputePipelines"))(dev, 0, 1, &info, 0, &pipeline), "vkCreateComputePipelines");
+            var create = gpu.D("vkCreateComputePipelines");
+            var start = Stopwatch.GetTimestamp();
+            Gpu.Check(((delegate* unmanaged<nint, ulong, uint, ComputeInfo*, nint, ulong*, int>)create)(dev, 0, 1, &info, 0, &pipeline), "vkCreateComputePipelines");
+            var elapsed = Stopwatch.GetElapsedTime(start);
+            if (only is not null) Console.WriteLine($"gpu/values: {work.Name}.{pass.Name} pipeline creation {elapsed.TotalMicroseconds:F1} us");
             gpu.Destroy("vkDestroyPipeline", pipeline);
             ((delegate* unmanaged<nint, uint, ulong, void>)gpu.D("vkCmdBindPipeline"))(cmd, 1, pipeline);
             ((delegate* unmanaged<nint, ulong, uint, uint, uint, void*, void>)gpu.D("vkCmdPushConstants"))(cmd, layout, compute, 0, 24, push);

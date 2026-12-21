@@ -7,8 +7,8 @@ A [world plan](plan.md#the-present-and-budget-sections) names one frame program 
 - **Device.** Require Vulkan 1.3, `dynamicRendering`, `synchronization2`
   and `VK_KHR_swapchain`. Use no render passes or framebuffers.
   Enable `VK_KHR_surface` with `VK_KHR_win32_surface`
-  or `VK_KHR_xcb_surface`. Choose the first eligible presenting graphics
-  device in priority order (discrete, integrated, virtual, other).
+  or `VK_KHR_xcb_surface`. Require a queue that supports graphics, compute and presentation.
+  Choose the first eligible device in priority order (discrete, integrated, virtual, other).
   Enable `VK_KHR_present_id2` and `VK_KHR_present_wait2` together when
   device and surface support both (query with `VK_KHR_get_surface_capabilities2`).
   Never wait on a retired chain. Use `VK_KHR_pipeline_executable_properties`

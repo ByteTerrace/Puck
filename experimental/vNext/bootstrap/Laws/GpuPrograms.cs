@@ -311,6 +311,12 @@ public static class GpuPrograms {
     public static string Wide(int number) {
         var kind = number % 4 == 1 ? "unit64" : "fixed64";
         var op = (number % 4) switch { 0 => "mul", 1 => "mul", 2 => "add", _ => "sub" };
+        // Use one batch in four for the rolled division and root loops.
+        var result = (number % 128) switch {
+            32 => "%den = const fixed64 -1.25\n  %p = div %fx, %den",
+            33 => "%zero = const unit64 0\n  %one = const unit64 1\n  %inside = clamp %fx, %zero, %one\n  %nonnegative = prove %inside, 0, 1\n  %p = sqrt %nonnegative",
+            _ => $"%p = {op} %fx, %fy",
+        };
         return $$"""
             fn @p{{number}}({{Parameters}}) -> {{Results}} effect gpu {
               %s = const u64 32
@@ -330,7 +336,7 @@ public static class GpuPrograms {
               %sy = wrap i64, %y
               %fx = raw {{kind}}, %sx
               %fy = raw {{kind}}, %sy
-              %p = {{op}} %fx, %fy
+              {{result}}
               %raw = raw i64, %p
               %bits = wrap u64, %raw
               %upper = shr %bits, %s
