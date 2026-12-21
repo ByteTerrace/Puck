@@ -205,8 +205,8 @@ fn lane(
   if l > 0 { return 0 }
   let part: i128 in -(1 << 62)..=0 = Wholes.nearest_divide(a = l * 65536, b = i128(p) - 65536) else { return 0 }
   let share = raw(Powers.exp2(y = part - scale))
-  let size = (u128(raw(e)) * u128(share) + (1 << 61)) >> 62
-  let sized: fixed64 in 0..=half_reach = from_raw(i64(size))
+  let size = (raw(e) * share + (1 << 61)) >> 62
+  let sized: fixed64 in 0..=half_reach = from_raw(size)
   return if raw(t) > 0 then sized else if raw(t) < 0 then -sized else 0
 }
 

@@ -577,10 +577,13 @@ public static class Allocator {
                 }
                 // A commutative operation runs in place over either input (Emitter.IntegerArith swaps them): where the first has no register
                 // free for the result, as when it is spilled or lives on, the second's is tried next, and a spilled first is read in its
-                // slot. Only where the operation folds (Operation.Folds): the upper target (Zen 4) renames a reload's mov and a register's, and pays a
-                // folded load about 6 cycles (`Places.join` and `point_in` on the Steam Machine).
+                // slot. Only where the operation folds (Operation.Folds).
                 if (op is { Folds: true, Code: Code.Arith, Arith: Pir.Arith.Add or Pir.Arith.Mul or Pir.Arith.And or Pir.Arith.Or or Pir.Arith.Xor, Uses: [_, { IsRegister: true } y], Defines.Length: 1 }) {
                     intervals[op.Defines[0]].Copies.Add(y.Register);
+                }
+                // A table runs over any of its three inputs (Emitter.Table).
+                if (op is { Code: Code.Packed, PackedOp: PackedOp.Table }) {
+                    foreach (var u in op.Uses[1..]) intervals[op.Defines[0]].Copies.Add(u.Register);
                 }
                 break;
             case Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Compare or Code.Select or Code.Load or Code.Store or Code.Update

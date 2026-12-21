@@ -17,6 +17,7 @@ internal sealed class KeptBody {
     internal IReadOnlyList<(string Module, string Name, Digest Answer)> Asked { get; init; } = [];
     internal IReadOnlyList<Deed> Deeds { get; init; } = [];
     internal IReadOnlyList<(string Callee, Span At)> Calls { get; init; } = [];
+    internal IReadOnlyList<(string Script, Span At)> Starts { get; init; } = [];
     internal IReadOnlyList<(ExternalSymbol Callee, Span At)> OutsideCalls { get; init; } = [];
     internal Effect Effect { get; init; }
     internal string? Node { get; init; }
@@ -101,7 +102,7 @@ public sealed partial class Checker {
         }
         var (made, asked) = Recorded(read);
         var body = new KeptBody {
-            Symbol = f, Module = module, Asked = asked, Deeds = made.Deeds, Calls = [.. f.Calls.Select(c => (c.Callee.Name, c.Span))], OutsideCalls = [.. f.OutsideCalls],
+            Symbol = f, Module = module, Asked = asked, Deeds = made.Deeds, Calls = [.. f.Calls.Select(c => (c.Callee.Name, c.Span))], Starts = [.. f.Starts], OutsideCalls = [.. f.OutsideCalls],
             Effect = f.Effect, Node = f.Node, Beyond = f.Beyond, Shades = f.Shades, OutsideGpu = f.OutsideGpu,
         };
         f.Kept = body;
@@ -160,6 +161,7 @@ public sealed partial class Checker {
         f.Lets.AddRange(kept.Symbol.Lets.Select(Placed));
         f.Calls.AddRange(kept.Calls.Select(c => (Named(c.Callee), Moved(c.At))));
         f.OutsideCalls.AddRange(kept.OutsideCalls.Select(c => (Own(c.Callee), Moved(c.At))));
+        f.Starts.AddRange(kept.Starts.Select(s => (s.Script, Moved(s.At))));
 
         FunctionSymbol Named(string name) => functions.GetValueOrDefault(name) ?? (name == "tick" ? module.Tick : name == "begin" ? module.Begin : null) ?? module.Functions.FirstOrDefault(g => g.Name == name)
             ?? throw new InvalidOperationException($"`{f.Name}` of `{module.Name}` was kept with a call of `{name}`, which is not there");
@@ -225,10 +227,10 @@ public sealed partial class Checker {
         if (pieces is null || tree.Meant.Count > 0 || text.Any(s => Lost(s.Span) || untold.Any(u => s.Span.Start <= u.End && u.Start <= s.Span.End))) {
             return null;
         }
-        var simulates = kind is "tick" or "begin";
+        var simulates = kind is "tick" or "begin" or "script";
         var shows = kind is "every" or "example" or "usual" || kind.StartsWith("versions", StringComparison.Ordinal);
         var key = new StringBuilder("puck.check.v1\n").Append(module.Name).Append(' ').Append(module.Raw).Append(' ').Append(reachesOs).Append(' ').Append(Plants.Now).Append(' ').Append(Nameless.Value)
-            .Append('\n').Append(kind).Append(' ').Append(name).Append(' ').Append(chosen).Append('\n');
+            .Append('\n').Append(kind).Append(' ').Append(name).Append(' ').Append(chosen).Append(' ').Append(leftOpen).Append('\n');
         var names = new SortedSet<string>(StringComparer.Ordinal);
         void Read(Syntax s) {
             key.Append(source.Slice(s.Span)).Append('\n');
@@ -246,7 +248,10 @@ public sealed partial class Checker {
             foreach (var s in module.Syntax.Nodes.Where(n => n.Kind is SyntaxKind.State or SyntaxKind.Input or SyntaxKind.Random || kind == "tick" && n.Kind == SyntaxKind.Begin && module.Sources.Count > 0)) {
                 Read(s);
             }
-            key.Append(module.State?.Hash).Append(' ').Append(module.Previous?.Hash).Append('\n');
+            key.Append(module.State?.Hash).Append(' ').Append(module.Previous?.Hash).Append(' ').AppendJoin(' ', scripts.Keys).Append(ShowsLeft).Append('\n');
+        }
+        if (kind == "script" && text.Any(Seconds) && !Means(key, ScriptSymbol.Rate)) {
+            return null;
         }
         if (Pieces.Alone) {
             return Bodies.Hash(key.ToString());
@@ -275,7 +280,7 @@ public sealed partial class Checker {
             foreach (var i in module.Inputs.Concat(module.Numbers.Select(x => x.Variable))) {
                 key.Append(i.Name).Append(' ');
                 if (!Spell(key, i.Type)) return null;
-                key.Append(module.Begin is { } b && Reads(b.Syntax, i.Name)).Append(module.Tick is { } t && Reads(t.Syntax, i.Name)).Append('\n');
+                key.Append(module.Begin is { } b && Reads(b.Syntax, i.Name)).Append(Played("tick").Any(t => Reads(t, i.Name))).Append('\n');
             }
             key.Append(module.State?.Hash).Append(' ').Append(module.Begin is null).Append(module.Tick is null).Append('\n');
         }
@@ -331,7 +336,7 @@ public sealed partial class Checker {
         }
         if (module.Declarations.TryGetValue(n, out var type)) {
             to.Append(Builder.Tokens(type));
-            List<Ty?> forms = LanesOfStruct(n, type) is { } laned ? [.. laned.Counts.Select(k => Instance(n, type, laned.Span, k))] : [Own(n, default)];
+            List<Ty?> forms = AnyOf(type) is { } any ? [OpenStruct(n, type, any)] : LanesOfStruct(n, type) is { } laned ? [.. laned.Counts.Select(k => Instance(n, type, laned.Span, k))] : [Own(n, default)];
             foreach (var one in forms) {
                 if (one is null || !Spell(to.Append('\n'), one)) return false;
             }
@@ -359,7 +364,7 @@ public sealed partial class Checker {
 
     /// <summary>Appends a function's signature as its callers see it, without the effect, which follows from its body.</summary>
     bool Signed(StringBuilder to, FunctionSymbol f) {
-        to.Append("fn ").Append(f.Name).Append(' ').Append(f.Inbound).Append(' ').Append(f.End).Append(' ').Append(f.Names is not null);
+        to.Append("fn ").Append(f.Name).Append(' ').Append(f.Inbound).Append(' ').Append(string.Join(" and ", f.Facts)).Append(' ').Append(f.Names is not null);
         foreach (var p in f.Parameters) {
             if (!Spell(to.Append(' ').Append(p.Name).Append(": "), p.Type)) return false;
         }
@@ -397,6 +402,9 @@ public sealed partial class Checker {
                 to.Append(p.Type);
                 if (p.Limits is { } b) to.Append(" in ").Append(b.Low).Append("..=").Append(b.High);
                 return true;
+            case Ty.Open o:
+                to.Append("any ").Append(o.Name);
+                return true;
             case Ty.Special s:
                 to.Append(s.Name);
                 return !s.IsUnknown;
@@ -405,14 +413,21 @@ public sealed partial class Checker {
                 return true;
             case Ty.Table t: return Spell(to.Append("table ").Append(t.Count).Append(' '), t.Element);
             case Ty.Array a: return Spell(to.Append("array ").Append(a.Count).Append(' '), a.Element);
+            case Ty.Population p: return Spell(to.Append("population ").Append(p.Field).Append(' ').Append(p.Count).Append(' '), p.Element);
             case Ty.Ref r: return Spell(to.Append('&'), r.Target);
             case Ty.Owner o:
                 to.Append("owner ").Append(o.Module);
                 return true;
             case Ty.View v: return Spell(to.Append(v.Writes ? "&[" : "[").Append(v.Count).Append(']'), v.Element);
             case Ty.Maybe m: return Spell(to.Append('?'), m.Of);
+            case Ty.Behaviour h:
+                to.Append("fn ");
+                return h.Takes.All(x => Spell(to.Append(x.Name).Append(": "), x.Type)) && (h.Gives == Ty.None || Spell(to.Append(" -> "), h.Gives));
             case Ty.Record r:
-                to.Append("struct ").Append(r.Home).Append('.').Append(r.Name).Append(" {");
+                if (r.Facts.Count > 0) to.Append(" where ").Append(string.Join(" and ", r.Facts)).Append(' ');
+                to.Append("struct ").Append(r.Home).Append('.').Append(r.Name);
+                if (r.Of is { } given && !Spell(to.Append('('), given)) return false;
+                to.Append(" {");
                 foreach (var m in r.Members) {
                     if (!Spell(to.Append(m.Name).Append(' ').AppendJoin('|', m.Was).Append(": "), m.Type) || !Starts(m.Start)) return false;
                     to.Append("; ");

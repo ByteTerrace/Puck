@@ -3,6 +3,7 @@
 /// module because OS calls take raw addresses.
 raw module Os
 import Bytes
+import Faults
 import Gates
 
 cell network
@@ -40,6 +41,8 @@ foreign win64 "kernel32.dll" {
   fn VirtualFree(address: ptr, size: u64, kind: u32)
   fn FlushInstructionCache(process: ptr, address: ptr, size: u64) -> i32
   fn GetCurrentProcess() -> ptr
+  fn GetProcessAffinityMask(process: ptr, own: ptr, all: ptr) -> i32
+  fn RaiseException(code: u32, flags: u32, count: u32, values: ptr)
   fn RtlAddFunctionTable(rows: ptr, count: u32, base: u64) -> u32
   fn RtlDeleteFunctionTable(rows: ptr) -> u32
   fn QueryPerformanceCounter(count: ptr)
@@ -111,7 +114,7 @@ fn path_units(text: ptr, to: ptr) -> u32 {
   if units <= 0 { return 0 }
   let n = u32(min(units, 1024))
   for i in 0..n bound 1024 {
-    let at = to + u64(i) * 2
+    let at = to + i * 2
     if load(u16, at) == '/' { store(u16, at, '\\') }
   }
   return n
@@ -304,7 +307,7 @@ foreign puck { fn owned_file(name: ptr) -> bool }
 export fn remove_files(path: ptr, owned: ptr) {
   let name = stack(1024)
   let n = min(Bytes.append(to = name, at = 0, text = path), 700)
-  let _ = Bytes.append(to = name, at = u32(n), text = "/*")
+  let _ = Bytes.append(to = name, at = n, text = "/*")
   let found = stack(592)      // WIN32_FIND_DATAW: dwFileAttributes at 0, cFileName at 44.
   let pattern = stack(2048)
   if path_units(text = name, to = pattern) == 0 { return }
@@ -389,12 +392,12 @@ export fn connect_tcp(ipv4: u32, port: u32, patience: &Patience) -> u64 {
   if s == 18446744073709551615 { return 0 }
   let to = stack(16)
   store(u16, to, 2)
-  store(u8, to + 2, u8((port >> 8) & 255))
-  store(u8, to + 3, u8(port & 255))
-  store(u8, to + 4, u8(ipv4 >> 24))
-  store(u8, to + 5, u8((ipv4 >> 16) & 255))
-  store(u8, to + 6, u8((ipv4 >> 8) & 255))
-  store(u8, to + 7, u8(ipv4 & 255))
+  store(u8, to + 2, (port >> 8) & 255)
+  store(u8, to + 3, port & 255)
+  store(u8, to + 4, ipv4 >> 24)
+  store(u8, to + 5, (ipv4 >> 16) & 255)
+  store(u8, to + 6, (ipv4 >> 8) & 255)
+  store(u8, to + 7, ipv4 & 255)
   let yes = stack(8)
   store(u32, yes, 1)
   if ioctlsocket(s = s, command = 0x8004667E, value = yes) != 0 {        // FIONBIO
@@ -428,7 +431,7 @@ fn ready(s: u64, events: u16, patience: &Patience) -> bool {
     store(u16, one + 8, events)
     store(u16, one + 10, 0)
     let from = now_ns()
-    let got = WSAPoll(sockets = one, count = 1, milliseconds = i32(min(patience.left / 1000000 + 1, 50)))
+    let got = WSAPoll(sockets = one, count = 1, milliseconds = min(patience.left / 1000000 + 1, 50))
     if got < 0 { return false }
     patience.left = sat(patience.left - min(wrap(now_ns() - from), 100000000))
     if got > 0 { return true }
@@ -442,7 +445,7 @@ export fn send_all(s: u64, bytes: [u8], patience: &Patience) -> bool {
   while length(rest) > 0 bound 4294967295 {
     let done = send(s = s, bytes = address(rest), count = i32(min(length(rest), 1048576)), flags = 0)
     if done > 0 {
-      rest = rest[u64(done)..] else { return false }
+      rest = rest[done..] else { return false }
     } else if done == 0 or WSAGetLastError() != 10035 or not ready(s = s, events = 0x10, patience = &patience) {
       return false       // Retry only on WSAEWOULDBLOCK.
     }
@@ -454,7 +457,7 @@ export fn send_all(s: u64, bytes: [u8], patience: &Patience) -> bool {
 export fn receive(s: u64, to: &[u8], patience: &Patience) -> u64 {
   if not ready(s = s, events = 0x300, patience = &patience) { return 0 }
   let got = recv(s = s, bytes = address(to), count = i32(min(length(to), 1048576)), flags = 0)
-  return if got > 0 then u64(got) else 0
+  return if got > 0 then got else 0
 }
 
 export fn close_socket(s: u64) { closesocket(s = s) }
@@ -475,8 +478,7 @@ foreign win64 { fn gen_random(algorithm: ptr, bytes: ptr, count: u32, flags: u32
 /// Fills `to` with OS cryptographic random bytes via BCryptGenRandom. Returns `false` on failure.
 export fn random(to: &[u8]) -> bool {
   let gen = symbol(library = "bcrypt.dll", name = "BCryptGenRandom")
-  return gen != null
-      and gen_random(at = gen, algorithm = null, bytes = address(to), count = u32(length(to)), flags = 2) == 0
+  return gen != null and gen_random(at = gen, algorithm = null, bytes = address(to), count = length(to), flags = 2) == 0
 }
 
 export fn sleep_ms(milliseconds: u32) { Sleep(milliseconds = milliseconds) }
@@ -721,7 +723,7 @@ fn signature_of(path: ptr) -> u32 {
   store(u64, file + 16, 0)
   store(u64, file + 24, 0)
   let data = stack(88)                                            // WINTRUST_DATA.
-  for i in 0..11 { store(u64, data + u64(i) * 8, 0) }
+  for i in 0..11 { store(u64, data + i * 8, 0) }
   store(u32, data, 88)
   store(u32, data + 24, 2)                                        // WTD_UI_NONE
   store(u32, data + 32, 1)                                        // WTD_CHOICE_FILE
@@ -763,8 +765,15 @@ export fn unix_seconds() -> u64 {
   return (ticks - 116444736000000000) / 10000000
 }
 
+/// Returns the hardware threads that this process may use, at least 1.
+export fn processors() -> u32 {
+  let masks = stack(16)
+  if GetProcessAffinityMask(process = GetCurrentProcess(), own = masks, all = masks + 8) == 0 { return 1 }
+  return max(popcount(load(u64, masks)), 1)
+}
+
 /// Returns the OS thread identifier for the calling thread.
-export fn thread_id() -> u64 { return u64(GetCurrentThreadId()) }
+export fn thread_id() -> u64 { return GetCurrentThreadId() }
 
 // First two fields match the ABI quit cell; remaining fields track listener installation, exit, and DefWindowProcW.
 struct Quit { asked: u32 bell: ptr listens: u32 ended: u32 otherwise: ptr }
@@ -784,16 +793,23 @@ fn raise_quit() {
 }
 
 foreign win64 {
-  // Reports loop-bound traps (ud1 eax, [rip + text]; bytes 0F B9 05) on EXCEPTION_ILLEGAL_INSTRUCTION (0xC000001D).
+  // Hears loop-bound traps (ud1 eax, [rip + text]; bytes 0F B9 05) on EXCEPTION_ILLEGAL_INSTRUCTION (0xC000001D). If the
+  // code runs in a call of `Faults`, the thread goes on after that call: Rsp is at CONTEXT+152 and Rip at +248. Otherwise
+  // the process ends once the fault is reported.
   fn fault_raised(given: ptr) -> i32 {
     let record = load(ptr, given)
     if load(u32, record) != 0xC000001D { return 0 }
     let at = load(ptr, record + 16)
     if load(u16, at) != 0xB90F or load(u8, at + 2) != 5 { return 0 }
-    let text = at + 7 + i64(load(i32, at + 3))
-    say_fault(text = "fault: a loop has more to do than its bound allows: ")
-    say_fault(text = text)
-    say_fault(text = "\n")
+    let text = at + 7 + load(i32, at + 3)
+    let call = Faults.raised(thread = thread_id(), text = text)
+    if call != null {
+      let registers = load(ptr, given + 8)
+      store(ptr, registers + 152, Faults.Call(call).stack)
+      store(ptr, registers + 248, Faults.Call(call).resume)
+      return -1
+    }
+    report_fault(text = text)
     return 0
   }
   // Wait up to 10 s for quit_ended() because Windows terminates the process when close/logoff handlers return.
@@ -882,6 +898,18 @@ fn watch_session(given: ptr) -> u32 {
   return 0
 }
 
+fn report_fault(text: ptr) {
+  say_fault(text = "fault: a loop has more to do than its bound allows: ")
+  say_fault(text = text)
+  say_fault(text = "\n")
+}
+
+/// Reports a fault that a call of `Faults` ended with, and ends the process as that fault would have.
+export fn fault(text: ptr) {
+  report_fault(text = text)
+  RaiseException(code = 0xC000001D, flags = 1, count = 0, values = null)
+}
+
 fn say_fault(text: ptr) {
   let all = claim([u8], text, min(Bytes.length(text = text, limit = 300), 300))
   let _ = write_all(handle = GetStdHandle(which = 4294967284), bytes = all)
@@ -893,14 +921,17 @@ fn watch_quit(event: ptr) -> u32 {
   return 0
 }
 
+/// Installs the handler that hears faults (once per process).
+export fn hear_faults() { AddVectoredExceptionHandler(first = 1, handler = address(fault_raised)) }
+
 /// Installs console control, loop-bound VEH, named quit event, and hidden session-window listeners (once per process).
 export fn listen_quit() {
   if exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return }
   SetConsoleCtrlHandler(handler = address(console_quit), add = 1)
-  AddVectoredExceptionHandler(first = 1, handler = address(fault_raised))
+  hear_faults()
   let name = stack(64)
   let at = Bytes.append(to = name, at = 0, text = "Local\\puck-quit-")
-  let _ = Bytes.decimal(to = name + min(at, 32), value = u64(GetCurrentProcessId()))
+  let _ = Bytes.decimal(to = name + min(at, 32), value = GetCurrentProcessId())
   let event = CreateEventW(
     security = null,
     manual = 1,

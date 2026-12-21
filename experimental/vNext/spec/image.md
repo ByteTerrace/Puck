@@ -18,7 +18,7 @@ off  size  field
 0    8     magic 50 55 43 4B 50 4B 4D 02 ("PUCKPKM", version 2)
 8    4     header size = 96
 12   4     flags = 1 for a raw module, 0 otherwise
-16   4     isa = 1 (spec/abi.md §1)
+16   4     isa: 1 or 2 (spec/abi.md §1)
 20   4     page = 4096
 24   32    binding interface hash (plan.md §1)
 56   4     text size, bytes (text is at RVA 0)
@@ -37,7 +37,8 @@ off  size  field
 - **Import record (80 bytes):** `interface[32]`, `signature[32]` (`spec/abi.md` §4), `u32 kind`, `u32 word0`,
   `u32 word1`, `u32 0`, owning slot `i` at `binding RVA + 8i`. The compiler emits kind `1` **function imports** first
   (`word0 = ordinal`, `word1 = 0`), then kind `3` **platform imports** (`interface = 0`, `signature` = `c` signature
-  hash, `word0` = System V thunk RVA and `word1` = Win64 thunk RVA, distinct and 16-aligned inside text, nonzero signature, `PKM13`), then kind `2`
+  hash, `word0` = System V thunk RVA and `word1` = Win64 thunk RVA, distinct and 16-aligned inside text, nonzero signature, `PKM13`), then one of kind `4`
+  if a loop runs on [several cores](abi.md#8-a-loop-on-several-cores) (the signature of the stub's `split`, all else zero, `PKM14`), then kind `2`
   **data cells** (`interface`, `signature`, `word0` and `word1` all zero, `PKM08`).
 - **Export record (48 bytes):** `u32 ordinal` (equal to its index from 0, `PKM05`), `u32 kind = 1` (`PKM03`),
   `u32 offset` (16-aligned in text), `u32 size` (at least 1, `offset + size ≤ text size`, `PKM06`), `signature[32]`.
@@ -68,13 +69,14 @@ slots and cells even when another names the same image. The same code can thus c
 ## 5. The two-phase map (`host.map`)
 
 `host.map` opens and verifies the plan by digest. If mapping lacks a verified image, the stub tries to fetch the images and retries mapping once.
-1. **Check:** read the plan and each entry's ISA-matching image. Refuse a raw image in a world (`PKM24`). Verify one slot per import in order (`0xFFFFFFFF`/0
-   for kind 2, `0xFFFFFFFE`/0 for kind 3, valid code entry and matching ordinal for kind 1; else `PKM21`).
+1. **Check:** read the plan and from each entry the image for this processor ([choice](abi.md#1-the-puck-abi)). Refuse one made
+   for another instruction set than the plan says (`PKM03`) and a raw image in a world (`PKM24`). Verify one slot per import in order (`0xFFFFFFFF`/0
+   for kind 2, `0xFFFFFFFE`/0 for kind 3, `0xFFFFFFFD`/0 for kind 4, valid code entry and matching ordinal for kind 1; else `PKM21`).
 2. **Assign bases:** allocate page-aligned `extent` bytes per entry from the image pool, commit RW, and copy text and
    const.
 3. **Seal bindings.** For functions check the target interface, existence of the ordinal, then the export signature.
    A pointer signature alone cannot distinguish two layouts of a shared struct. Write `target base + export offset`
-   for functions, a fresh zeroed 64-byte cell address for data, and `own base + platform thunk offset` for kind 3.
+   for functions, a fresh zeroed 64-byte cell address for data, `own base + platform thunk offset` for kind 3, and the stub's `split` for kind 4 if its signature matches.
    Protect text RX and const and slots R. On Windows flush the instruction cache and call `RtlAddFunctionTable`.
 4. On failure undo this entire mapping. Run nothing until sealing succeeds.
 

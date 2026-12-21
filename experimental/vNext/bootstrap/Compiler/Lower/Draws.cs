@@ -7,7 +7,7 @@ namespace Puck.Compiler;
 public sealed partial class Lowering {
     /// <summary>Returns whether a body takes a random draw anywhere, including inside the statements an expression runs first.</summary>
     static bool Draws(IEnumerable<Statement> list) {
-        static bool In(Expr e) => e is Draw || e is Sequence q && Draws(q.First) || Escapes.Children(e).Any(In);
+        static bool In(Expr e) => e is Draw || e is Sequence q && Draws(q.First) || e is Handed h && Draws(h.Body) || Escapes.Children(e).Any(In);
         return list.Any(s => s switch {
             Store x => In(x.Value), Branch x => In(x.Condition) || Draws(x.Then) || Draws(x.Else), Count x => In(x.First) || In(x.Last) || Draws(x.Body),
             Repeat x => In(x.Condition) || Draws(x.Body), Leave { Value: { } value } => In(value), Do x => In(x.Call), MemoryWrite x => In(x.At) || In(x.Value),
@@ -28,7 +28,9 @@ public sealed partial class Lowering {
             Value Op(Arith op, Value a, Value b, Mode mode = Mode.Proved) => Emit(v => new Binary(v, op, mode, a, b), "t", a.Type);
             Value Low(Value x) => x.Type == u32 ? x : Emit(v => new Conversion(v, ConvertOp.Wrap, x), "t", u32);
             Value Wide(Value x) => Emit(v => new Conversion(v, ConvertOp.Convert, x), "t", u64);
-            var (e0, e1, e2) = Philox.Source(draw.Source.Root, draw.Source.Timeless ? "" : function.Name);
+            // A block draws as the function that it is written in, and a script as the script, however its steps are cut.
+            var drawn = Outermost.function;
+            var (e0, e1, e2) = Philox.Source(draw.Source.Root, draw.Source.Timeless ? "" : drawn.Steps && Checker.EarlierNames(drawn.Syntax) is { Count: > 0 } was ? was[0] : drawn.Name);
             var k0 = Op(Arith.Xor, d0, Constant(u32, e0));
             var k1 = Op(Arith.Xor, d1, Constant(u32, e1));
             var c3 = Op(Arith.Xor, d2, Constant(u32, e2));

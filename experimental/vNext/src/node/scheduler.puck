@@ -101,6 +101,8 @@ struct World {
   resumed: u64     // Tick at which this run started (0 for genesis, or checkpoint tick).
   from: [u8; 32]   // Parent checkpoint digest, or all zeros at genesis.
   older: u32       // 1 after the newer checkpoint failed to restore and startup fell back to the older one.
+  spent: u64       // Nanoseconds that the ticks of a counted run took in the world's own code, and the most of one.
+  slowest: u64
   unwhole: u32     // 1 when a required local save file was missing or failed digest verification.
   refused: u32     // 1 when startup failed for a reason other than a missing or corrupt save.
   lost: u32        // 1 when no valid save exists for this world, independent of the current release.
@@ -170,7 +172,14 @@ struct Kit {
   program: [u8]    // Migration program from the previous arena; empty at genesis or when shape matches.
   shadows: &[u8]   // World block copy holding previous-tick values (only when the plan uses prev).
   question: &[u8]  // Holds the question that is being decided, 16-byte aligned as compiled code reads it.
-  beside: u64      // Total bytes for layouts, shadows, and question.
+  picks: &[Pick]   // One for each asker that the plan has room for.
+  beside: u64      // Total bytes for layouts, shadows, question, and picks.
+}
+// A question that waits for a function of a world, while the input of that world's next tick is sealed.
+struct Pick {
+  answer: u32 asker: u32   // The function and the row, by index.
+  world: u32 ask: u32 place: u32
+  joins: u32               // 1 if the row is given to this place with the same input.
 }
 // Per-world views, in scratch memory because state cannot hold them.
 struct Live {
@@ -187,6 +196,10 @@ const start_patience: u64 = 15000000000
 const start_pause: u64 = 250000000
 // How often a node that follows edits looks for one, 5 ms: an edit waits for half of that on average.
 const follow_every: u64 = 5000000
+// Stack bytes that a world's code may need. `run` is on the launcher's first thread, which has 1 MiB on Windows, and the
+// frames of the launcher and the node below a tick take well under a quarter of that. A tick's helpers get as much.
+const world_stack: u64 = 786432
+const helper_stack: u64 = 1048576
 // Interval between periodic saves (ns): the most play that a crash can cost.
 const save_every: u64 = 60000000000
 const saved_first: u64 = 64          // Arena offset in the saves pool, after the 53-byte save header (aligned to 64 B).
@@ -505,6 +518,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
       or not Views.equal(a = first[0].plan.family, b = Identities.family(of = &w.identity)) {
     return .family
   }
+  if first[0].plan.deepest > world_stack { return .deep }
   code = gathered(host = host, k = &first[0])
   if code != .none { return code }
   let more = first[0].beside
@@ -630,7 +644,9 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
     k[0].shadows = claim(&[u8], at, u64(first_block.bytes))
     at += Wholes.align_down(x = u64(first_block.bytes) + 7, to = 8)
   }
-  k[0].question = claim(&[u8], ptr(Wholes.align_down(x = wrap(u64(at) + 15), to = 16)), question_most(p = &p))
+  let room = ptr(Wholes.align_down(x = wrap(u64(at) + 15), to = 16))
+  k[0].picks = claim(&[Pick], room, askers_of(p = &p))
+  k[0].question = claim(&[u8], room + picks_room(p = &p), question_most(p = &p))
 
   // Reuse the active plan's input ring if it fits; otherwise allocate the alternate ring (`spec/budget.md` §3).
   let around = Plans.surroundings(p = &p)
@@ -675,6 +691,19 @@ fn question_most(p: &Plans.Plan) -> u64 in 0..=4294967295 {
   return u64(most)
 }
 
+// Returns how many askers the functions of p have room for (at most 65535 in an opened plan).
+fn askers_of(p: &Plans.Plan) -> u64 in 0..=65535 {
+  var all: u64 = 0
+  let answers = p.answers
+  for i in 0..length(answers) { all = sat(all + answers[i].askers) }
+  return min(all, 65535)
+}
+
+// Returns the bytes of a kit's picks, rounded up for the question behind them.
+fn picks_room(p: &Plans.Plan) -> u64 in 0..=1572864 {
+  return Wholes.align_down(x = askers_of(p = &p) * size(Pick) + 15, to = 16)
+}
+
 // Returns the size of the values of a layout that `gathered` fetched, or the largest u32 if it cannot be opened.
 fn layout_bytes(host: Host, name: [u8]) -> u32 {
   let text = product(host = host, name = name) else { return 0xffffffff }
@@ -702,6 +731,14 @@ fn measured(host: Host, name: [u8], room: &[u64; 1], bytes: &[u32; 1]) -> Refusa
   bytes[0] = if length(text) >= 16 then load(u32, text[12..]) else 0
   host.release(object = address(text))
   return .none
+}
+
+// Fetches the images of a code entry. This processor runs one of them. The store keeps both, so that a save can go on at
+// a machine of the other kind.
+fn fetched_code(host: Host, p: &Plans.Plan, code: &Plans.Code) -> Refusals.Why {
+  let why = fetched(host = host, name = Plans.name(p = &p, at = code.image))
+  if why != .none or code.upper == Plans.none { return why }
+  return fetched(host = host, name = Plans.name(p = &p, at = code.upper))
 }
 
 // Fetches every artifact referenced by k.plan and computes k.beside (additional kit bytes).
@@ -749,14 +786,14 @@ fn gathered(host: Host, k: &Kit) -> Refusals.Why {
   }
   let codes = p.codes
   for i in 0..length(codes) bound 1048576 {
-    let why = fetched(host = host, name = Plans.name(p = &p, at = codes[i].image))
+    let why = fetched_code(host = host, p = &p, code = &codes[i])
     if why != .none { return why }
   }
   if length(p.previous) != 0 {
     let world = &blocks[0] else { return .block }
     more[0] = wrap(more[0] + Wholes.align_down(x = u64(world.bytes) + 7, to = 8))
   }
-  k.beside = wrap(more[0] + u64(longest) + 16)      // The question buffer and its alignment.
+  k.beside = wrap(more[0] + picks_room(p = &p) + longest + 16)      // With the alignment of the picks.
   return .none
 }
 
@@ -771,8 +808,8 @@ fn mapped(host: Host, g: &Generation, p: &Plans.Plan) -> Refusals.Why {
     // Images were verified during gathered(); re-fetch to identify which became missing, corrupt, or busy.
     let codes = p.codes
     for i in 0..length(codes) {
-      let code = fetched(host = host, name = Plans.name(p = &p, at = codes[i].image))
-      if code != .none { return code }
+      let why = fetched_code(host = host, p = &p, code = &codes[i])
+      if why != .none { return why }
     }
     return lost(host = host, name = g.plan)
   }
@@ -917,9 +954,10 @@ fn answer_of(w: &World, p: &Plans.Plan, ask: &Plans.Ask) -> u32? {
 // Returns the address of the kit of w's current generation.
 fn kit_of(w: &World) -> ptr { return kit(g = &w.generations[w.current]) }
 
-// Returns the record of ask in state after the id of its world, or an empty view.
-fn record_of(ask: &Plans.Ask, state: [u8]) -> [u8] {
-  let record = state[u64(ask.offset) + Plans.record_at..] else { return "" }
+// Returns the record of a place of ask in state, or an empty view.
+fn record_of(ask: &Plans.Ask, place: u32, state: [u8]) -> [u8] {
+  let rest = state[Plans.place_of(ask = &ask, place = place)..] else { return "" }
+  let record = rest[0..ask.stride] else { return "" }
   return record
 }
 
@@ -980,110 +1018,157 @@ fn put_samples(line: &Texts.Writer, node: &State, p: &Plans.Plan, state: [u8]) {
   put_count(line = &line, at = before, count = count)
 }
 
-// Returns the number of the ask in x's plan that waits for answer i of w and has a new question, or none. row holds the
-// number that w decided last for x.
-fn new_question(x: &World, w: &World, i: u32, decided: u64) -> u32? {
-  if x.state != .active and x.state != .dormant { return none }
-  let p = &claim(&[Kit], kit_of(w = &x), 1)[0].plan
-  let state = arena(g = &x.generations[x.current])
-  let asks = p.asks
-  for k in 0..length(asks) bound 65535 {
-    let bound_to = state[asks[k].offset..] else { return none }
-    let id = bound_to[0..32] else { return none }
-    let record = record_of(ask = &asks[k], state = state)
-    if not Views.equal(a = id, b = w.id) or length(record) < Plans.ask_head { continue }
-    if record[Plans.waits_at] == 0 or load(u64, record) <= decided { continue }
-    let to = answer_of(w = &w, p = &p, ask = &asks[k]) else { continue }
-    if to == i { return wrap(u32(k)) }
-  }
-  return none
-}
-
-// Draws the place of world id among those whose questions tick t decides. Every tick draws anew, so that no world
-// always comes first.
-fn lot(id: [u8; 32], t: u64) -> u64 {
-  let text = stack([u8; 40])
-  let drawn = stack([u8; 16])
-  Views.copy(to = text, from = id)
-  store(u64, text[32..], t)
-  Xxh3.hash(data = text, out = drawn)
-  return load(u64, drawn)
-}
-
-// Appends the questions that wait for w's functions, in the order that lot draws for tick t. A world without a row waits
-// while none is free. All wait while an edit is ready, so that `answers_wait` comes to an end.
-fn put_questions(line: &Texts.Writer, node: &State, w: &World, p: &Plans.Plan, state: [u8], t: u64) {
-  let before = line.used
-  Texts.put_low(w = &line, value = 0, count = 2)
-  if edits(node = &node) { return }
-  var count: u16 = 0
+// Fills picks with the questions that wait for w's functions and returns how many there are, grouped by function. A place
+// that asks for the first time gets the next free row. The worlds take turns in the order that lot draws for tick t, so
+// that no world always gets the last rows. Without a free row a question waits.
+fn waiting(node: &State, w: &World, p: &Plans.Plan, state: [u8], t: u64, picks: &[Pick]) -> u64 {
+  var count: u64 = 0
   let answers = p.answers
   for i in 0..length(answers) bound 65535 {
     let one = &answers[i]
+    var free = Plans.free_row(answer = &one, state = state) else one.askers
     var taken: u32 = 0      // A bit for each world of the node whose turn is over.
-    var free = Plans.free_row(answer = &one, state = state) else one.worlds
     for round in 0..worlds_most {
-      var first: u32 in 0..=worlds_most = worlds_most
+      var first: u32 in 0..worlds_most = 0
       var least = never
       for k in 0..worlds_most {
-        if (taken >> k) & 1 != 0 { continue }
-        let drawn = lot(id = node.worlds[k].id, t = t)
-        if first == worlds_most or drawn < least {
-          first = k
-          least = drawn
+        let drawn = lot(id = node.worlds[k].id, t = t, n = 0)
+        if (taken >> k) & 1 != 0 or drawn >= least { continue }
+        first = k
+        least = drawn
+      }
+      taken = taken | (1 << first)
+      let x = &node.worlds[first]
+      if x.state != .active and x.state != .dormant { continue }
+      let theirs = &claim(&[Kit], kit_of(w = &x), 1)[0].plan
+      let from = arena(g = &x.generations[x.current])
+      let asks = theirs.asks
+      for a in 0..length(asks) bound 65535 {
+        let bound_to = from[asks[a].offset..] else { break }
+        let id = bound_to[0..32] else { break }
+        if not Views.equal(a = id, b = w.id) { continue }
+        let to = answer_of(w = &w, p = &theirs, ask = &asks[a]) else { continue }
+        if to != i { continue }
+        var near: u32 = 0
+        for s in 0..asks[a].places bound 65535 {
+          let record = record_of(ask = &asks[a], place = s, state = from)
+          if length(record) < Plans.ask_head or record[Plans.waits_at] == 0 { continue }
+          var row = Plans.row_of(answer = &one, state = state, world = x.id, place = s, near = near) else one.askers
+          let joins = row >= one.askers
+          if joins {
+            if free >= one.askers { continue }
+            row = free
+            free = sat(free + 1)
+          } else {
+            near = sat(row + 1)
+            let rest = state[Plans.row_at(answer = &one, row = row)..] else { continue }
+            let head = rest[0..Plans.row_head] else { continue }
+            if load(u64, record) <= load(u64, head[Plans.decided_at..]) { continue }
+          }
+          let pick = &picks[count] else { return count }
+          pick.answer = wrap(u32(i))
+          pick.asker = row
+          pick.world = first
+          pick.ask = wrap(u32(a))
+          pick.place = s
+          pick.joins = if joins then 1 else 0
+          count += 1
         }
       }
-      if first == worlds_most { break }
-      taken = taken | (1 << first)
-      let x = &node.worlds[min(first, worlds_most - 1)]
-      var decided: u64 = 0
-      let row = Plans.row_of(answer = &one, state = state, world = x.id) else one.worlds
-      if row < one.worlds {
-        let rest = state[Plans.row_at(answer = &one, row = row)..] else { continue }
-        let head = rest[0..Plans.row_head] else { continue }
-        decided = load(u64, head[Plans.decided_at..])
-      } else if free >= one.worlds {
-        continue
-      }
-      let ask = new_question(x = &x, w = &w, i = wrap(u32(i)), decided = decided) else { continue }
-      if row >= one.worlds { free = sat(free + 1) }
-      let from = &claim(&[Kit], kit_of(w = &x), 1)[0].plan.asks[ask] else { continue }
-      let record = record_of(ask = &from, state = arena(g = &x.generations[x.current]))
-      let rest = record[from.question_at..] else { continue }
-      let question = rest[0..one.question_bytes] else { continue }
-      if length(record) < Plans.ask_head { continue }
-      count = wrap(count + 1)
-      Texts.put_low(w = &line, value = i, count = 2)
-      Texts.put(w = &line, text = x.id)
-      Texts.put_low(w = &line, value = load(u64, record), count = 8)
-      Texts.put_low(w = &line, value = length(question), count = 4)
-      Texts.put(w = &line, text = question)
     }
+  }
+  return count
+}
+
+// Appends the askers that picks give a row, sorted because rows are given in order.
+fn put_joins(line: &Texts.Writer, node: &State, picks: [Pick]) {
+  let before = line.used
+  Texts.put_low(w = &line, value = 0, count = 2)
+  var count: u16 = 0
+  for i in 0..length(picks) {
+    if picks[i].joins == 0 { continue }
+    count = wrap(count + 1)
+    Texts.put_low(w = &line, value = picks[i].answer, count = 2)
+    Texts.put_low(w = &line, value = picks[i].asker, count = 4)
+    Texts.put(w = &line, text = node.worlds[min(picks[i].world, worlds_most - 1)].id)
+    Texts.put_low(w = &line, value = picks[i].place, count = 4)
   }
   put_count(line = &line, at = before, count = count)
 }
 
-// Returns the answer that the world of w's ask has decided to its open question, or none.
-fn answer_to(node: &State, w: &World, p: &Plans.Plan, ask: &Plans.Ask, state: [u8]) -> [u8]? {
-  let rest = state[ask.offset..] else { return none }
-  let id = rest[0..32] else { return none }
-  let record = record_of(ask = &ask, state = state)
-  if length(record) < Plans.ask_head or record[Plans.waits_at] == 0 { return none }
+// Shuffles the picks of each function (Fisher and Yates), so that when little is left, no asker always comes first.
+fn shuffle(w: &World, picks: &[Pick], t: u64) {
+  var first: u64 = 0       // Where the picks of this function begin.
+  for i in 1..length(picks) {
+    if picks[i].answer != picks[i - 1].answer { first = i }
+    let place = i - min(lot(id = w.id, t = t, n = i) % (i - min(first, i) + 1), i)
+    let held = picks[i]
+    picks[i] = picks[place]
+    picks[place] = held
+  }
+}
+
+// Draws a number for tick t from the id of a world. Every tick draws anew.
+fn lot(id: [u8; 32], t: u64, n: u64) -> u64 {
+  let text = stack([u8; 48])
+  let drawn = stack([u8; 16])
+  Views.copy(to = text, from = id)
+  store(u64, text[32..], t)
+  store(u64, text[40..], n)
+  Xxh3.hash(data = text, out = drawn)
+  return load(u64, drawn)
+}
+
+// Appends the questions of picks in the order in which they are to be decided.
+fn put_questions(line: &Texts.Writer, node: &State, p: &Plans.Plan, picks: [Pick]) {
+  let before = line.used
+  Texts.put_low(w = &line, value = 0, count = 2)
+  var count: u16 = 0
+  for i in 0..length(picks) {
+    let one = &p.answers[picks[i].answer] else { continue }
+    let x = &node.worlds[min(picks[i].world, worlds_most - 1)]
+    let from = &claim(&[Kit], kit_of(w = &x), 1)[0].plan.asks[picks[i].ask] else { continue }
+    let record = record_of(ask = &from, place = picks[i].place, state = arena(g = &x.generations[x.current]))
+    let rest = record[from.question_at..] else { continue }
+    let question = rest[0..one.question_bytes] else { continue }
+    if length(record) < Plans.ask_head { continue }
+    count = wrap(count + 1)
+    Texts.put_low(w = &line, value = picks[i].answer, count = 2)
+    Texts.put_low(w = &line, value = picks[i].asker, count = 4)
+    Texts.put_low(w = &line, value = load(u64, record), count = 8)
+    Texts.put_low(w = &line, value = length(question), count = 4)
+    Texts.put(w = &line, text = question)
+  }
+  put_count(line = &line, at = before, count = count)
+}
+
+// An answer that a world has decided, in the row of the asker.
+struct Found { answer: [u8] row: u32 }
+
+// Finds the answer that the world of w's ask has decided to the open question of a place. Looks at the row after
+// found.row first. Returns false without one.
+fn answer_to(node: &State, w: &World, p: &Plans.Plan, ask: &Plans.Ask, place: u32, state: [u8], found: &Found) -> bool {
+  let record = record_of(ask = &ask, place = place, state = state)
+  if length(record) < Plans.ask_head or record[Plans.waits_at] == 0 { return false }
+  let rest = state[ask.offset..] else { return false }
+  let id = rest[0..32] else { return false }
   for k in 0..worlds_most {
     let to = &node.worlds[k]
     if to.state == .none or not Views.equal(a = to.id, b = id) { continue }
-    let index = answer_of(w = &to, p = &p, ask = &ask) else { return none }
-    let one = &claim(&[Kit], kit_of(w = &to), 1)[0].plan.answers[index] else { return none }
+    let index = answer_of(w = &to, p = &p, ask = &ask) else { return false }
+    let one = &claim(&[Kit], kit_of(w = &to), 1)[0].plan.answers[index] else { return false }
     let rows = arena(g = &to.generations[to.current])
-    let row = Plans.row_of(answer = &one, state = rows, world = w.id) else { return none }
-    let decided = rows[Plans.row_at(answer = &one, row = row)..] else { return none }
-    let head = decided[0..Plans.row_head] else { return none }
-    if load(u64, head[Plans.decided_at..]) != load(u64, record) { return none }
-    let from = decided[one.answer_at..] else { return none }
-    let answer = from[0..one.answer_bytes] else { return none }
-    return answer
+    let near = sat(found.row + 1)
+    let row = Plans.row_of(answer = &one, state = rows, world = w.id, place = place, near = near) else { return false }
+    found.row = row
+    let decided = rows[Plans.row_at(answer = &one, row = row)..] else { return false }
+    let head = decided[0..Plans.row_head] else { return false }
+    if load(u64, head[Plans.decided_at..]) != load(u64, record) { return false }
+    let from = decided[one.answer_at..] else { return false }
+    found.answer = from[0..one.answer_bytes] else { return false }
+    return true
   }
-  return none
+  return false
 }
 
 // Appends the answers to w's open questions that their worlds have decided.
@@ -1091,16 +1176,22 @@ fn put_answers(line: &Texts.Writer, node: &State, w: &World, p: &Plans.Plan, sta
   let before = line.used
   Texts.put_low(w = &line, value = 0, count = 2)
   var count: u16 = 0
+  let found = stack(Found)
   let asks = p.asks
   for i in 0..length(asks) bound 65535 {
-    let answer = answer_to(node = &node, w = &w, p = &p, ask = &asks[i], state = state) else { continue }
-    let record = record_of(ask = &asks[i], state = state)
-    if length(record) < Plans.ask_head { continue }
-    count = wrap(count + 1)
-    Texts.put_low(w = &line, value = i, count = 2)
-    Texts.put_low(w = &line, value = load(u64, record), count = 8)
-    Texts.put_low(w = &line, value = length(answer), count = 4)
-    Texts.put(w = &line, text = answer)
+    for s in 0..asks[i].places bound 65535 {
+      if not answer_to(node = &node, w = &w, p = &p, ask = &asks[i], place = s, state = state, found = &found) {
+        continue
+      }
+      let record = record_of(ask = &asks[i], place = s, state = state)
+      if length(record) < Plans.ask_head { continue }
+      count = wrap(count + 1)
+      Texts.put_low(w = &line, value = i, count = 2)
+      Texts.put_low(w = &line, value = s, count = 4)
+      Texts.put_low(w = &line, value = load(u64, record), count = 8)
+      Texts.put_low(w = &line, value = length(found.answer), count = 4)
+      Texts.put(w = &line, text = found.answer)
+    }
   }
   put_count(line = &line, at = before, count = count)
 }
@@ -1127,7 +1218,13 @@ fn seal(node: &State, w: &World, g: &Generation, out: &[u8], t: u64, switched: b
     put_routes(line = &line, node = &node, p = &p, state = state)
     Devices.commands(w = &line, state = &Devices.Connected(address(node.pads)), p = &p)
     put_samples(line = &line, node = &node, p = &p, state = state)
-    put_questions(line = &line, node = &node, w = &w, p = &p, state = state, t = t)
+    // All questions wait while an edit is ready, so that `answers_wait` comes to an end.
+    let asked = if edits(node = &node) then 0
+        else waiting(node = &node, w = &w, p = &p, state = state, t = t, picks = k[0].picks)
+    let picks = k[0].picks[0..asked] else { return "" }
+    put_joins(line = &line, node = &node, picks = picks)
+    shuffle(w = &w, picks = picks, t = t)
+    put_questions(line = &line, node = &node, p = &p, picks = picks)
     put_answers(line = &line, node = &node, w = &w, p = &p, state = state)
   }
   let input = Texts.written(w = &line) else { return "" }
@@ -1207,7 +1304,7 @@ fn shadows(g: &Generation) -> bool {
 
 // Copies previous-tick state, applies input, runs tick schedule, hashes, and publishes presentation slot.
 // flags bit 0 marks whether the slot's before-tick half is valid.
-fn compute(w: &World, g: &Generation, t: u64, input: [u8], flags: u32) {
+fn compute(host: Host, w: &World, g: &Generation, t: u64, input: [u8], flags: u32) {
   let k = claim(&[Kit], kit(g = &g), 1)
   let p = &k[0].plan
   let state = arena(g = &g)
@@ -1221,7 +1318,13 @@ fn compute(w: &World, g: &Generation, t: u64, input: [u8], flags: u32) {
   Inputs.apply(input = input, p = &p, arena = state)
   Plans.start(p = &p, t = t)
   Inputs.decide(input = input, p = &p, arena = state, room = k[0].question)
+  let began = if counted() == 0 then 0 else host.now_ns()
   Plans.advance(p = &p, t = t)
+  if began != 0 {
+    let took = sat(host.now_ns() - began)
+    w.spent = sat(w.spent + took)
+    w.slowest = max(w.slowest, took)
+  }
   Plans.number(p = &p, t = t, state = state)
   hash_state(w = &w, g = &g, t = t, out = w.hash)
   chain_next(w = &w, g = &g, t = t, input = input)
@@ -1270,14 +1373,14 @@ fn advance(host: Host, node: &State, w: &World) {
     return
   }
   if w.candidate.state != .moved {
-    compute(w = &w, g = &g, t = t, input = input, flags = 1)
+    compute(host = host, w = &w, g = &g, t = t, input = input, flags = 1)
     published(host = host, node = &node, w = &w, t = t)
     // Wake the worker so a deadline held behind a busy frame still reports and lets the next offer proceed.
     if w.scheduled != 0 and t == w.offer.at { ring_worker(host = host, node = &node) }
     return
   }
   let a = &w.generations[w.candidate.left]
-  compute(w = &w, g = &g, t = t, input = input, flags = if a.schema == g.schema then 1 else 0)
+  compute(host = host, w = &w, g = &g, t = t, input = input, flags = if a.schema == g.schema then 1 else 0)
   published(host = host, node = &node, w = &w, t = t)
   if a.rate != g.rate { paced(w = &w, g = &g, at = due(w = &w, g = &g), t = t) }
   // Publish the new scene to the frame thread; the plan that was left is freed once frames release it.
@@ -1324,7 +1427,7 @@ fn edits(node: &State) -> bool {
 }
 
 // Returns true while a world has yet to take an answer that another one decided. An edit can change the types of both, so
-// it waits, and no question is decided meanwhile (`put_questions`).
+// it waits, and no question is decided meanwhile (`seal`).
 fn answers_wait(node: &State) -> bool {
   for i in 0..worlds_most {
     let w = &node.worlds[i]
@@ -1332,8 +1435,13 @@ fn answers_wait(node: &State) -> bool {
     let p = &claim(&[Kit], kit_of(w = &w), 1)[0].plan
     let state = arena(g = &w.generations[w.current])
     let asks = p.asks
+    let found = stack(Found)
     for k in 0..length(asks) bound 65535 {
-      if let _ = answer_to(node = &node, w = &w, p = &p, ask = &asks[k], state = state) { return true }
+      for s in 0..asks[k].places bound 65535 {
+        if answer_to(node = &node, w = &w, p = &p, ask = &asks[k], place = s, state = state, found = &found) {
+          return true
+        }
+      }
     }
   }
   return false
@@ -1545,6 +1653,7 @@ fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
       if ticks != 0 and wrap(w.tick - w.resumed) >= ticks { ended = true }
     }
     if ended {
+      for i in 0..worlds_most { tell_time(host = host, w = &node.worlds[i]) }
       stop(host = host, node = &node)
       return 0
     }
@@ -1558,6 +1667,20 @@ fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
     }
   }
   return next_instant(node = &node)
+}
+
+// Logs what the ticks of a counted run took. Nothing else says it: a run with a clock waits for each tick's time.
+fn tell_time(host: Host, w: &World) {
+  let ticks = sat(w.tick - w.resumed)
+  if w.state != .active or ticks == 0 { return }
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 256])
+  Texts.put_number(w = &line, value = ticks)
+  Texts.put(w = &line, text = " ticks took ")
+  Texts.put_number(w = &line, value = w.spent / ticks)
+  Texts.put(w = &line, text = " ns each, and the slowest ")
+  Texts.put_number(w = &line, value = w.slowest)
+  log_world(host = host, w = &w, text = text_of(w = &line))
 }
 
 // Returns true if the next tick must wait for a pending switch (follow startup, boot initial tick, or any replay tick,
@@ -2209,6 +2332,8 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
     log(host = host, text = "PLN03 the node's own plan is not a node plan this node reads; recompose it")
     return false
   }
+  let upper = (host.cpu() >> 32) & 0xFF == 2
+  log(host = host, text = if upper then "runs code for ISA 2 where a module has it" else "runs code for ISA 1")
   let all = &Pools(address(pools))
   reserve(host = host, p = &own, key = "worlds", at = address(all.worlds))
   reserve(host = host, p = &own, key = "scratch", at = address(all.scratch))
@@ -2259,6 +2384,8 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
     )
     SavePool(address(save_pool)).at = null
   }
+  // As many as the launcher sees fit. Without any, a tick runs its loops alone.
+  let _ = host.team(helpers = 15, stack = helper_stack)
   host.seal()
   let record = &Boots.Boot(boot)
   for i in 0..min(record.worlds, worlds_most) {
@@ -2539,25 +2666,32 @@ fn agree_on(x: &World, ask: u32, w: &World) -> i32 in -1..=1 {
   let state = arena(g = &g)
   let bound_to = state[one.offset..] else { return 0 }
   let id = bound_to[0..32] else { return 0 }
-  let record = record_of(ask = &one, state = state)
   // A world that has not ticked is bound to no other yet, and asks the world that its port names.
   let r = stack(Texts.Cursor)
   r.rest = Plans.text(p = &p, at = one.source)
   let named = Views.blank(of = id)
       and Texts.follows(r = &r, start = Identities.family(of = &w.identity))
       and Texts.follows(r = &r, start = ".")
-  if length(record) < Plans.ask_head or not (named or Views.equal(a = id, b = w.id)) { return 0 }
-  var decided: u64 = 0
+  if not named and not Views.equal(a = id, b = w.id) { return 0 }
   let i = answer_of(w = &w, p = &p, ask = &one) else { return 0 }
   let to = &w.generations[0]
   let answer = &claim(&[Kit], kit(g = &to), 1)[0].plan.answers[i] else { return 0 }
-  if let row = Plans.row_of(answer = &answer, state = arena(g = &to), world = x.id) {
-    let rest = arena(g = &to)[Plans.row_at(answer = &answer, row = row)..] else { return 0 }
-    let head = rest[0..Plans.row_head] else { return 0 }
-    decided = load(u64, head[Plans.decided_at..])
+  let rows = arena(g = &to)
+  var near: u32 = 0
+  for s in 0..one.places bound 65535 {
+    let record = record_of(ask = &one, place = s, state = state)
+    if length(record) < Plans.ask_head { return 0 }
+    var decided: u64 = 0
+    if let row = Plans.row_of(answer = &answer, state = rows, world = x.id, place = s, near = near) {
+      let rest = rows[Plans.row_at(answer = &answer, row = row)..] else { return 0 }
+      let head = rest[0..Plans.row_head] else { return 0 }
+      decided = load(u64, head[Plans.decided_at..])
+      near = sat(row + 1)
+    }
+    if decided < load(u64, record[Plans.answered_at..]) { return 1 }
+    if decided > x.tick { return -1 }
   }
-  if decided < load(u64, record[Plans.answered_at..]) { return 1 }
-  return if decided > x.tick then -1 else 0
+  return 0
 }
 
 // Compares the saves of all worlds that ask each other, once each world of the boot is prepared or has failed. Saves are

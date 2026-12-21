@@ -7,7 +7,7 @@ namespace Puck.Compiler;
 
 /// <summary>
 /// Caches per-function artifacts across builds in one session (<c>spec/plan.md §1</c>, "Pieces of a function"): checked body with
-/// the PIR lowered from it, post-inlining body, and emitted machine code, keyed by everything each pass reads so edits rebuild only affected functions.
+/// the PIR lowered from it, price of a loop's steps, post-inlining body, and emitted machine code, keyed by everything each pass reads so edits rebuild only affected functions.
 /// </summary>
 /// <remarks>
 /// Content digests enable early cutoff: functions whose inputs produce identical outputs are reused even when their module rebuilds.
@@ -21,7 +21,9 @@ public sealed class Pieces {
     readonly Dictionary<string, OfModule> bodies = new(StringComparer.Ordinal);
     int round;
     readonly Dictionary<(string Module, Digest Text), Inlining> inlined = [];
-    readonly Dictionary<Digest, (FunctionCode Code, int[] Marks)> emitted = [];
+    readonly Dictionary<Digest, (Tiered<FunctionCode> Code, int[] Marks)> emitted = [];
+    readonly Dictionary<Digest, ulong> prices = [];
+    readonly Dictionary<Digest, Function[]> split = [];
     readonly Lock gate = new();
     /// <summary>Counts of bodies checked, inlined, and emitted fresh vs. reused from cache since session creation.</summary>
     public int Checks, Inlined, Emitted, KeptChecked, KeptInlined, KeptEmitted;
@@ -124,14 +126,16 @@ public sealed class Pieces {
     /// <summary>Returns instruction marks in walk order for remapping statement offsets on cache hits.</summary>
     static int[] Marks(Function f) => [.. Rewrite.All(f.Body).Select(i => i.Mark.At)];
 
-    /// <summary>Emits <paramref name="f"/>, or returns cached machine code when emission inputs are unchanged.</summary>
-    internal FunctionCode Emit(Module module, Function f, bool executable, Convention target, Tier tier, Func<FunctionCode> make) {
-        var key = EmitKey(module, f, executable, target, tier);
+    /// <summary>Emits <paramref name="f"/> for an image at both targets, or returns cached machine code when emission inputs are unchanged.</summary>
+    internal Tiered<FunctionCode> Emit(Module module, Function f, Convention platform, Func<Tiered<FunctionCode>> make) {
+        var key = EmitKey(module, f, platform);
         var marks = Marks(f);
         lock (gate) {
             if (emitted.TryGetValue(key, out var hit)) {
                 KeptEmitted++;
-                return hit.Marks.SequenceEqual(marks) ? hit.Code : Moved(hit.Code, hit.Marks, marks);
+                if (hit.Marks.SequenceEqual(marks)) return hit.Code;
+                var low = Moved(hit.Code.Low, hit.Marks, marks);
+                return new(low, hit.Code.Alike ? low : Moved(hit.Code.Upper, hit.Marks, marks));
             }
         }
         var made = make();
@@ -143,6 +147,33 @@ public sealed class Pieces {
         return made;
     }
 
+    /// <summary>
+    /// Returns a function as <see cref="Splitting"/> leaves it, with those of its loops' steps after it, or null if it was not decided about. <paramref name="of"/> is the digest of its body
+    /// and of all that it calls, on which the steps and their price hang.
+    /// </summary>
+    internal Function[]? Split(Digest of) {
+        lock (gate) return split.GetValueOrDefault(of);
+    }
+
+    internal void Split(Digest of, Function[] made) {
+        lock (gate) {
+            if (split.Count >= Most) split.Clear();
+            split[of] = made;
+        }
+    }
+
+    /// <summary>Returns the price of the steps of a loop (<see cref="Splitting"/>), which hangs on their machine code alone. The decision to split is in the text of the function that has the loop, and so in its keys.</summary>
+    internal ulong Price(Digest code, Func<ulong> make) {
+        lock (gate) {
+            if (prices.TryGetValue(code, out var known)) return known;
+        }
+        var made = make();
+        lock (gate) {
+            if (prices.Count >= Most) prices.Clear();
+            return prices[code] = made;
+        }
+    }
+
     /// <summary>Remaps cached statement offsets when source positions shifted between identical instruction sequences.</summary>
     static FunctionCode Moved(FunctionCode code, int[] was, int[] now) {
         var map = new Dictionary<int, int>();
@@ -151,11 +182,11 @@ public sealed class Pieces {
     }
 
     /// <summary>
-    /// Hashes instruction-selection and emission inputs: the function's PIR, target settings, referenced externals, table elements and values (value numbering folds constant lookups), cells, and callee conventions and effects (value numbering merges pure calls).
+    /// Hashes instruction-selection and emission inputs: the function's PIR, the platform's calling convention, referenced externals, table elements and values (value numbering folds constant lookups), cells, and callee conventions and effects (value numbering merges pure calls).
     /// </summary>
-    static Digest EmitKey(Module module, Function f, bool executable, Convention target, Tier tier) {
+    static Digest EmitKey(Module module, Function f, Convention platform) {
         var bare = new Module("", Seq<PushBlock>.Empty, Seq<Function>.Empty);
-        var text = new StringBuilder("puck.emit.v2\n").Append(executable).Append(' ').Append(target).Append(' ').Append(tier).Append('\n')
+        var text = new StringBuilder("puck.emit.v3\n").Append(platform).Append('\n')
             .Append(Bodies.Own.Of(f).Text).Append('\n');
         foreach (var name in Bodies.Own.Of(f).Uses) {
             text.Append(name).Append(' ');

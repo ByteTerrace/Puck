@@ -307,6 +307,85 @@ public static class GpuPrograms {
         3 => (uint)rng.NextInt64(1L << 32) >> rng.Next(32),
         _ => (uint)rng.NextInt64(1L << 32),
     };
+    // Keep both halves of every result visible through the existing 32-bit attachments.
+    public static string Wide(int number) {
+        var kind = number % 4 == 1 ? "unit64" : "fixed64";
+        var op = (number % 4) switch { 0 => "mul", 1 => "mul", 2 => "add", _ => "sub" };
+        // Use one batch in four for the rolled division and root loops.
+        var result = (number % 128) switch {
+            32 => "%den = const fixed64 -1.25\n  %p = div %fx, %den",
+            33 => "%zero = const unit64 0\n  %one = const unit64 1\n  %inside = clamp %fx, %zero, %one\n  %nonnegative = prove %inside, 0, 1\n  %p = sqrt %nonnegative",
+            _ => $"%p = {op} %fx, %fy",
+        };
+        // Cross the signed boundary in both directions, including after a wide sum.
+        var projected = (number % 128) switch {
+            64 => "%base = convert i128, %x\n  %extra = convert i128, %sy\n  %total = add %base, %extra\n  %q = narrow u64, %total",
+            65 => "%positive = narrow u128, %sx\n  %q = wrap u64, %positive",
+            66 => "%whole = round i128, %fx\n  %q = wrap u64, %whole",
+            67 => "%whole = floor i128, %fx\n  %q = wrap u64, %whole",
+            _ => $"%q = {op}.sat %x, %y",
+        };
+        // Use a fragment batch. Vertex batches export only the two integer results.
+        var distances = number % 128 == 64 ? """
+            %ax = convert i128, %sx
+            %ay = convert i128, %sy
+            %dot = mul %ax, %ay
+            %square = mul %ax, %ax
+            %distance = wrap u128, %square
+            %along = convert float32, %dot
+            %apart = convert float32, %distance
+            %coord = convert float32, %ax
+            %offset = convert float32, %ay
+            %light = vec float32x4, %along, %apart, %coord, %offset
+            return %out, %signed, %light
+            """ : "return %out, %signed, %d";
+        return $$"""
+            fn @p{{number}}({{Parameters}}) -> {{Results}} effect gpu {
+              %s = const u64 32
+              %al = extract %a, 0
+              %ah = extract %a, 1
+              %bl = extract %b, 0
+              %bh = extract %b, 1
+              %l = convert u64, %al
+              %h = convert u64, %ah
+              %m = convert u64, %bl
+              %n = convert u64, %bh
+              %top = shl.wrap %h, %s
+              %other = shl.wrap %n, %s
+              %x = or %l, %top
+              %y = or %m, %other
+              %sx = wrap i64, %x
+              %sy = wrap i64, %y
+              %fx = raw {{kind}}, %sx
+              %fy = raw {{kind}}, %sy
+              {{result}}
+              %raw = raw i64, %p
+              %bits = wrap u64, %raw
+              %upper = shr %bits, %s
+              %p0 = wrap u32, %bits
+              %p1 = wrap u32, %upper
+              {{projected}}
+              %qh = shr %q, %s
+              %q0 = wrap u32, %q
+              %q1 = wrap u32, %qh
+              %r = {{op}}.sat %sx, %sy
+              %rb = wrap u64, %r
+              %rh = shr %rb, %s
+              %r0 = wrap i32, %rb
+              %r1 = wrap i32, %rh
+              %w = {{op}}.wrap %sx, %sy
+              %wb = wrap u64, %w
+              %wh = shr %wb, %s
+              %w0 = wrap i32, %wb
+              %w1 = wrap i32, %wh
+              %out = vec u32x4, %p0, %p1, %q0, %q1
+              %signed = vec i32x4, %r0, %r1, %w0, %w1
+              {{distances}}
+            }
+
+            """;
+    }
+
     // Returns PIR source for program number under seed (@p{number} plus its helpers).
     public static string Program(int seed, int number) => new Generator(new Random((seed * 100_003) + number), $"p{number}").Program();
 

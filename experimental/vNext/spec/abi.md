@@ -9,6 +9,12 @@ Calls across modules or from the stub or node into a module use the Puck ABI. IS
 They check basic and extended CPUID maxima, cumulative v2 and v3 features, `PCLMULQDQ`, `OSXSAVE` with `AVX` and
 `XGETBV(0)` bits 1 and 2 ([CPU checks](../src/std/cpu.puck)). On failure they name the first missing feature and exit 1.
 
+**ISA 2** is ISA 1 with x86-64-v4 (AVX-512 `F`, `BW`, `CD`, `DQ` and `VL`) and `IFMA`, `VBMI`, `VBMI2`, `GFNI` and `VPCLMULQDQ`,
+on a system that saves the opmask and `zmm` registers (`XGETBV(0)` bits 1, 2, 5, 6 and 7). Code for ISA 2 may use exactly these. No
+processor with all of them is known to run `pdep` or `pext` in microcode, so none is told to skip ISA 2. The ABI is the same at both.
+The stub [asks the processor](../src/std/cpu.puck) once, before it maps the node, and maps from each entry the image for ISA 2 where
+there is one and the processor can run it. `puck run --end low` holds it to ISA 1. Nothing raises it. The selector and stub are ISA 1 themselves.
+
 | Rule | Puck ABI |
 |---|---|
 | Integer and pointer arguments | `rdi rsi rdx rcx r8 r9` in order |
@@ -136,11 +142,11 @@ off        field
 40         u32  isa = 1
 44         u32  page size = 4096
 48         u32  capabilities: bit 0 'maps code'
-52         u32  n = 30
+52         u32  n = 31
 56 + 8i    ptr  entry i
 ```
 
-Hash all 30 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
+Hash all 31 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
 `log`, compare the digest to the compiler's `host_interface_hash`. On mismatch return 5 (`ABI01`).
 
 | i | Entry | Signature | Contract |
@@ -168,13 +174,14 @@ Hash all 30 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 | 20 | `stage_stub(stub)` | `fn(ptr)->u32` | Takes a trial stub digest and returns 1 (failure). |
 | 21 | `spawn(product, arguments, length)` | `fn(ptr,ptr,u64)->u32` | Takes a product digest, NUL-separated UTF-8 arguments and byte count. Returns handle ID 0 (failure). |
 | 22 | `install(manifest, sequence)` | `fn(ptr,u64)->u32` | Takes a manifest digest and sequence. Returns 1 (failure). The stub updates the record before `run`. |
-| 23 | `cpu()` | `fn()->u64` | Bit 0 reports SHA extensions. Bit 1 (AVX-512F) stays clear until OS support is checked. |
+| 23 | `cpu()` | `fn()->u64` | Bit 0 reports SHA extensions. Bits 32–39 hold the instruction set whose images the stub maps (§1), which the node logs. |
 | 24 | `ready()` | `fn()->()` | Report health once under `release.md` §4's lost-save rule. Only a trial starts promotion on a separate thread. |
 | 25 | `quit()` | `fn()->ptr` | stub quit cell: `u32` at 0 becomes 1 on termination (`SIGTERM`/`SIGINT`/`SIGHUP` on Linux; console `Ctrl+C`/close/logoff/shutdown, the end of the session or `Local\puck-quit-<pid>` on Windows); optional `u32*` at 8 is incremented and woken |
 | 26 | `checkpoint(world, from, to)` | `fn(ptr,ptr,ptr)->u32` | WorldId, resumed-from checkpoint (zero = genesis), new checkpoint → updates the world's three names in the install record (`spec/release.md` §4): 0 ok, 1 write failed, 2 no such world, 3 non-continuing (`REL34`). Both checkpoint and snapshot must be in the store by `store` |
 | 27 | `save(checkpoint, from, snapshot, length, wanted, out)` | `fn(ptr,ptr,ptr,u64,ptr,ptr)->u32` | checkpoint body (288 bytes, the stub fills in the last 32), resumed-from checkpoint, snapshot, its length, `u32*` (1 wanted, 2 set by the stub as it writes the record), `out` checkpoint name → stores both and updates the names as `checkpoint` does (`spec/release.md` §4): 0 ok, 1 not kept (`REL35`, `REL23`), 2 and 3 as `checkpoint`, 5 no longer wanted |
 | 28 | `saved(digest, view, length)` | `fn(ptr,ptr,ptr)->u32` | digest, `ptr*` out view, `u64*` out length → a verified read-only view of a save or recording of this machine's own, until `release`. Never asks the network: 0 whole, 1 absent, 2 damaged, 4 not readable now |
 | 29 | `edit(view, length)` | `fn(ptr,ptr)->u32` | `ptr*` out view, `u64*` out length → a read-only view, until `release`, of the file `edit` in the store: a line `<family> <plan digest>` for each world, replaced as a whole when its objects are stored. 0 read, 1 absent, 4 not readable now or over 64 KiB |
+| 30 | `team(helpers, stack)` | `fn(u32,u64)->u32` | Before `seal`, starts up to `helpers` threads of `stack` bytes that run the steps of a loop with the thread that comes to it (§8), no more than the machine has cores to give. Returns how many help, 0 if a tick runs its loops alone. |
 
 For quit, read the bell before the quit word each turn to catch a simultaneous wake.
 Try each world’s checkpoint before returning 0.
@@ -209,9 +216,27 @@ A callback without a user-data parameter reads its context from a PKM kind-2 dat
 filled by `host.map` with the address of a stub-owned 64-byte, 64-aligned zeroed writable cell that lives until the
 mapped binding is unmapped.
 
+## 8. A loop on several cores
+
+An image whose code has a [`split`](pir.md#39-steps-on-several-cores) asks for the stub's function in a PKM kind-4 slot
+([image §2](image.md#2-layout-of-the-file)): `fn(ptr,u32,u32,u32,ptr)->u32` takes the context, the first step, the step after the last, the steps in a range
+and the function that runs a range. It returns the first step that left the loop, or the step after the last. The function of a range
+is `fn(ptr,u32,u32,u32)->u32` and takes the context, its first step, the step after its last and its place, 0 to 15.
+
+- **Ranges.** They are the same whatever the number of cores. The caller and its helpers claim them in order with an atomic add, so each core takes the next as
+  soon as it is done. A loop of at most two ranges runs on the caller alone.
+- **The end.** The call returns once every range that began has *ended*, so a save, a hash and the next world never see half a loop.
+- **One at a time.** If a loop is being worked on, whoever comes to another, or to a loop inside it, runs all of its steps alone.
+- **A step that leaves.** No range is claimed after it. The least such step is returned.
+- **A fault** ends its range only. If no earlier step left the loop, the process reports the fault of the earliest range and ends, as it does for a loop on one core.
+- **Helpers** look out for the next loop for 50 µs and then sleep. They keep no address of world code between loops, so they hold up neither `unmap` nor a
+  swap of the node.
+
+A world on one core runs the same code. A range is then the whole loop.
+
 ## Example of a fresh start
 
-The HostTable interface hash is `77b40aae2b13a372a45bbf91926933caf95f31b9bc49174912f15f8caf8fed74`.
+The HostTable interface hash is `710c81e0b301b272a647a03877e22c018f7a7f93954feb49e9c67837d3647e98`.
 
 With no worlds or switches and `run` at ordinal zero, the first 16 bytes of the fresh boot record are
 `04 00 00 00 68 00 00 00 01 00 00 00 00 00 00 00`.

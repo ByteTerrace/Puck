@@ -1,4 +1,4 @@
-/// Implements the 30-entry host function table handed to the node (`spec/abi.md` §5), plus shared state for mapped
+/// Implements the 31-entry host function table handed to the node (`spec/abi.md` §5), plus shared state for mapped
 /// code, worker threads, and deferred plan reclamation. Unimplemented entries return their contract's failure value.
 /// This module is `raw` because calls exchange addresses across the launcher-node boundary.
 raw module Host
@@ -11,13 +11,14 @@ import Bytes
 import Http
 import Gates
 import Saves
+import Team
 import Terminal
 import Texts
 
 // SHA-256(tag("puck.host.v1") || table text), spec/abi.md §5.
 const interface: [u8; 32] = [
-  119, 180, 10, 174, 43, 19, 163, 114, 164, 91, 191, 145, 146, 105, 51, 202, 249, 95, 49, 185, 188, 73, 23, 73, 18, 241,
-  95, 140, 175, 143, 237, 116
+  113, 12, 129, 224, 179, 1, 178, 114, 166, 71, 160, 56, 119, 226, 44, 1, 143, 122, 127, 147, 149, 79, 235, 73, 233,
+  198, 120, 55, 211, 100, 126, 152
 ]
 
 struct State {
@@ -66,8 +67,8 @@ export fn table(directory: ptr) -> ptr {
   store(u32, t + 40, 1)
   store(u32, t + 44, 4096)
   store(u32, t + 48, 1)
-  store(u32, t + 52, 30)
-  let entries = claim(&[ptr], t + 56, 30)
+  store(u32, t + 52, 31)
+  let entries = claim(&[ptr], t + 56, 31)
   entries[0] = address(log)
   entries[1] = address(now_ns)
   entries[2] = address(sym)
@@ -98,6 +99,7 @@ export fn table(directory: ptr) -> ptr {
   entries[27] = address(save)
   entries[28] = address(saved)
   entries[29] = address(edit)
+  entries[30] = address(team)
   if not Os.protect(at = t, bytes = 4096, executable = false) { return null }
   let s = &State(address(state))
   s.root = directory
@@ -137,7 +139,7 @@ export fn map_code(root: ptr, file: [u8], plan: &Plan.Plan, out: ptr) -> Map.Ref
   let code = stack(Plan.Code)
   let bytes = stack(Texts.Cursor)
   for i in 0..plan.codes bound 4096 {
-    if not Plan.next_code(r = &codes, code = &code) { return refused }
+    if not Plan.next_code(r = &codes, isa = Cpu.isa(), code = &code) { return refused }
     let name = code.image[0..32] else { return refused }
     if open(root = root, name = name, to = &bytes) != .got { return refused }
     Cas.drop(view = address(bytes.rest))
@@ -278,7 +280,7 @@ fn all_saw(epoch: u64) -> bool {
 
 fn workers() -> u32 in 0..=64 { return min(add(u32, address(Run(address(run)).count), 0), 64) }
 
-fn worker_at(i: u32 in 0..64) -> ptr { return Run(address(run)).workers + u64(i) * size(Worker) }
+fn worker_at(i: u32 in 0..64) -> ptr { return Run(address(run)).workers + i * size(Worker) }
 
 // Returns the calling worker thread's Worker record, or null for the thread executing run().
 fn me() -> ptr {
@@ -313,7 +315,7 @@ fn reserve(pool: u32, bytes: u64) -> ptr {
   let running = Run(address(run)).mapping
   if s.sealed or running == null { return null }
   let most = Map.pool_bytes(mapping = running, pool = pool) else { return null }
-  let bit = u64(1) << u64(pool & 63)
+  let bit = 1 << u64(pool & 63)
   if bytes > most or s.pools & bit != 0 { return null }
   s.pools = s.pools | bit
   return Os.reserve_space(bytes = bytes)
@@ -443,8 +445,8 @@ fn spawn(product: ptr, arguments: ptr, length: u64) -> u32 { return 0 }
 // install: unimplemented; always returns 1 (failure).
 fn install(manifest: ptr, sequence: u64) -> u32 { return 1 }
 
-// cpu: returns detected CPU feature flags beyond the x86-64-v3 baseline.
-fn cpu() -> u64 { return u64(Cpu.features()) }
+// cpu: returns detected CPU feature flags beyond the x86-64-v3 baseline, and from bit 32 the ISA whose images are mapped.
+fn cpu() -> u64 { return u64(Cpu.features()) | (u64(Cpu.isa()) << 32) }
 
 // ready: notifies the launcher that startup and the first tick succeeded (`spec/release.md` §4).
 fn ready() { Saves.ready() }
@@ -501,4 +503,10 @@ fn edit(view: ptr, length: ptr) -> u32 {
     absent { return 1 }
     wrong, refused, cut { return 4 }
   }
+}
+
+// team: starts up to helpers threads that run the steps of a loop with the tick thread. Returns how many help, 0 after seal.
+fn team(helpers: u32, stack: u64) -> u32 {
+  if State(address(state)).sealed { return 0 }
+  return Team.begin(helpers = helpers, stack = stack)
 }

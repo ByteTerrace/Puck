@@ -21,30 +21,43 @@ public static class Files {
     static List<(bool Import, string Name)> Names(Source source) {
         var tokens = Lexer.Scan(source, new Diagnostics());
         return [.. tokens.Zip(tokens.Skip(1)).Where(t => t.First.Kind == TokenKind.Name && t.Second.Kind == TokenKind.Name)
-            .Select(t => (Word: source.Slice(t.First.Span), Name: source.Slice(t.Second.Span))).Where(t => t.Word is "import" or "module" or "interface").Select(t => (t.Word is "import", t.Name))];
+            .Select(t => (Word: source.Slice(t.First.Span), Name: source.Slice(t.Second.Span))).Where(t => t.Word is "import" or "module" or "interface").Select(t => (t.Word is "import", t.Name))
+            // `[T; ..=N]` needs the module that keeps the places of a population.
+            .Concat(tokens.Zip(tokens.Skip(1)).Any(t => t is { First.Kind: TokenKind.Semicolon, Second.Kind: TokenKind.Inclusive or TokenKind.Range }) ? [(true, Checker.PlacesIn)] : [])];
     }
 
     internal static List<string> Find(IEnumerable<string> paths, Func<string, Source> read) {
         var files = Given(paths);
-        if (Programs.Standard is not { } standard) return files;
-        var (found, own, wanted) = (files.ToHashSet(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal), new Queue<string>());
-        void Scan(string file) {
-            var source = read(file);
+        files.AddRange(Missing([.. files.Select(read)], read).Except(files).ToList());
+        files.Sort(StringComparer.Ordinal);
+        return files;
+    }
+
+    /// <summary>Returns the files of the standard modules that <paramref name="sources"/> need and do not declare themselves.</summary>
+    static List<string> Missing(List<Source> sources, Func<string, Source> read) {
+        if (Programs.Standard is not { } standard) return [];
+        var (found, own, wanted) = (new List<string>(), new HashSet<string>(StringComparer.Ordinal), new Queue<string>());
+        void Scan(Source source) {
             foreach (var (import, name) in Named.GetValue(source, Names)) {
                 if (import) wanted.Enqueue(name);
                 else if (!source.Standard) own.Add(name);
             }
         }
-        files.ForEach(Scan);
+        sources.ForEach(Scan);
         wanted = new(wanted.Where(name => !own.Contains(name)));
         while (wanted.TryDequeue(out var name)) {
-            if (Path.Combine(standard, $"{name.ToLowerInvariant()}.puck") is var file && File.Exists(file) && found.Add(file)) {
-                files.Add(file);
-                Scan(file);
+            if (Path.Combine(standard, $"{name.ToLowerInvariant()}.puck") is var file && !found.Contains(file) && File.Exists(file)) {
+                found.Add(file);
+                Scan(read(file));
             }
         }
-        files.Sort(StringComparer.Ordinal);
-        return files;
+        return found;
+    }
+
+    /// <summary>Returns a source with the standard modules that it needs.</summary>
+    internal static List<Source> Complete(Source source) {
+        Source Standard(string file) => Read(Programs.Standard!, file);
+        return [source, .. Missing([source], Standard).Select(Standard)];
     }
 
     /// <summary>Returns a common directory for files on one volume, or the working directory for an empty list.</summary>
@@ -140,8 +153,8 @@ public static class Files {
     }
 
     /// <summary>Creates a session preloaded with the last written plans in <paramref name="directory"/>.</summary>
-    internal static Session Resume(string directory, Shelf? shelf = null) {
-        var session = new Session(shelf);
+    internal static Session Resume(string directory, Shelf? shelf = null, Pieces? pieces = null) {
+        var session = new Session(shelf, pieces);
         var heads = Path.Combine(directory, "w");
         if (Directory.Exists(heads)) {
             foreach (var path in Directory.EnumerateFiles(heads)) {
@@ -184,7 +197,7 @@ public static class Files {
 }
 
 /// <summary>Coalesces file changes and recomposes in one session. Compile errors prevent publication, but documentation and example diagnostics do not.</summary>
-sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> log, Shelf? shelf = null, Session? active = null, Runs? runs = null, Func<Compiled, bool>? publish = null) {
+sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> log, Shelf? shelf = null, Session? active = null, Runs? runs = null, Func<Compiled, bool>? publish = null, int patience = Serve.Emptied) {
     readonly Session session = active ?? Files.Resume(output, shelf);
     readonly Trials trials = new();
     // A wake-up always scans all inputs. Only one more scan can be pending.
@@ -194,8 +207,6 @@ sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> lo
     /// <summary>Each file as it was read last.</summary>
     Dictionary<string, (byte[] Bytes, Source Source)> read = new(StringComparer.Ordinal);
     string root = "";
-    /// <summary>When the last scan began.</summary>
-    DateTime scanned;
     /// <summary>Scans in a row that found a source emptied, and how many of them wait for its text, 2 ms each, before it is taken as empty.</summary>
     int emptied;
     const int Emptied = 50;
@@ -292,8 +303,7 @@ sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> lo
         if (seen != 0) {
             stages.Add("wake", Stopwatch.GetElapsedTime(seen, start));
         }
-        var (saved, before) = (DateTime.MinValue, scanned);
-        scanned = DateTime.UtcNow;
+        var saved = DateTime.MinValue;
         var changed = new List<string>();
         try {
             stages.Run("read", () => {
@@ -314,7 +324,7 @@ sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> lo
                 }
                 var snapshot = files.ToDictionary(f => f, Read, StringComparer.Ordinal);
                 // An editor that saves in place empties the file first, and its text follows within moments.
-                if (snapshot.Any(s => s.Value.Text.Length == 0 && sources.TryGetValue(s.Key, out var was) && was.Text.Length > 0) && emptied++ < Emptied) {
+                if (snapshot.Any(s => s.Value.Text.Length == 0 && sources.TryGetValue(s.Key, out var was) && was.Text.Length > 0) && emptied++ < patience) {
                     Thread.Sleep(2);
                     changes.TryAdd(seen);
                     return 0;
@@ -324,7 +334,9 @@ sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> lo
                 foreach (var (f, text) in snapshot) {
                     if (!sources.TryGetValue(f, out var was) || was.Text != text.Text) {
                         changed.Add(f);
-                        var written = File.GetLastWriteTimeUtc(f);
+                        // By its path, Windows can still give the time of the save before.
+                        using var file = File.OpenHandle(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                        var written = File.GetLastWriteTimeUtc(file);
                         saved = written > saved ? written : saved;
                     }
                 }
@@ -368,8 +380,7 @@ sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> lo
         }
         var total = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         var elapsed = DateTime.UtcNow - saved;
-        // The file system can still give the time of an earlier save.
-        var sinceSave = seen == 0 || saved <= before || elapsed < TimeSpan.Zero ? "" : $", {Ms(elapsed.TotalMilliseconds)} ms since save";
+        var sinceSave = seen == 0 || saved == DateTime.MinValue || elapsed < TimeSpan.Zero ? "" : $", {Ms(elapsed.TotalMilliseconds)} ms since save";
         log($"{names}: output {output}, module changes: {(result.Rebuilt.Count == 0 ? "none" : string.Join(", ", result.Rebuilt))}, {Ms(total)} ms{sinceSave} ({stages})");
         foreach (var w in result.Worlds) {
             log($"  {w.Plan.Kind.ToString().ToLowerInvariant()} {w.World} plan {w.Plan.Hash}{(w.Dropped.Count == 0 ? "" : $" (switch may drop {string.Join(", ", w.Dropped)})")}");

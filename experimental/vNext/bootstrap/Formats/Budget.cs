@@ -13,8 +13,8 @@ public static class Budgets {
         ulong size = 8 + 1 + 32 + 2 + 34 * (ulong)(p.Ports.Count + p.Asks.Count);
         size += 2 + p.Seats.Aggregate(0UL, (s, seat) => s + 4 + (ulong)layouts(seat.Layout).Size);
         size += 2 + p.Ports.Aggregate(0UL, (s, x) => s + 14 + x.Size);
-        size += 2 + p.Answers.Aggregate(0UL, (s, x) => s + (ulong)x.Worlds * (46 + (ulong)layouts(x.Question).Size));
-        size += 2 + p.Asks.Aggregate(0UL, (s, x) => s + 14 + (ulong)layouts(x.Answer).Size);
+        size += 4 + p.Answers.Aggregate(0UL, (s, x) => s + (ulong)x.Askers * (42 + 18 + (ulong)layouts(x.Question).Size));
+        size += 2 + p.Asks.Aggregate(0UL, (s, x) => s + (ulong)x.Places * (18 + (ulong)layouts(x.Answer).Size));
         return size;
     }
 

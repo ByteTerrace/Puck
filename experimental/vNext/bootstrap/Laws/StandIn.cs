@@ -69,6 +69,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
         CodeSlot Slot(PkmImport i) => i.Kind switch {
             ImportKind.DataCell => CodeSlot.DataCell,
             ImportKind.Platform => CodeSlot.PlatformThunk,
+            ImportKind.Split => CodeSlot.Splits,
             ImportKind.Function => new CodeSlot((uint)Array.FindIndex(order, m => Module(m).Interface.Hash == i.Interface), i.Ordinal),
         };
         code = new(Compiled.Worlds.First().Plan with { Code = order.Select(m => new CodeEntry(Module(m).Image, Module(m).Code!.Imports.Select(Slot).ToArray())).ToArray() }, Products(Compiled, Stage.Value));
@@ -186,6 +187,8 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
                     if (slot.Target == CodeSlot.Cell) {
                         cells.Add((CodePages.Allocate(4096), 4096));
                         value = cells[^1].Base;
+                    } else if (slot.Target == CodeSlot.Split) {
+                        value = Native.Whole;
                     } else if (slot.Target == CodeSlot.Platform) {
                         // Module base plus platform-ABI thunk offset (spec/image.md §5).
                         value = entries[e].Base + (nint)images[e].Imports[s].ThunkFor(Native.Platform);

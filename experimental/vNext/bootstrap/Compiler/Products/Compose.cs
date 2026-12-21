@@ -14,7 +14,7 @@ public sealed record WorldProduct(string World, Plan Plan, FrameProgram? Frame, 
     public Func<IReadOnlyList<(string Key, string Module, ulong Time)>> Ticks { get; init; } = () => [];
     /// <summary>Estimates the longest tick in picoseconds on a core, once for each. The usual one is what a play says (<see cref="Usuals.Ticked"/>).</summary>
     /// <remarks>No plan holds an estimate. It takes longer than all the rest of an edit, so only a command that prints one makes it.</remarks>
-    public Func<X64.Core, ulong> Longest { get; init; } = _ => 0;
+    public Func<X64.Core, int, ulong> Longest { get; init; } = (_, _) => 0;
     public LayoutDescriptor Layout(Digest hash) => Layouts.TryGetValue(hash, out var d) ? d : throw new KeyNotFoundException($"Plan for world `{World}` does not reference layout `{hash}`");
 }
 
@@ -42,7 +42,7 @@ public static class Composer {
             diagnostics.Add(r.Code, world.Source, item.Span, r.Text, new Edit(item.Span, $"{what} {(need + 1023) / 1024} KiB"));
             return null;
         }
-        Binding.Check(plan, d => modules.Values.Concat(made.Values).First(m => m.Image == d).Code!);
+        Binding.Check(plan, d => modules.Values.Concat(made.Values).Select(m => m.Of(d)).First(i => i is not null)!);
         return composed;
     }
 
@@ -59,8 +59,8 @@ public static class Composer {
         var fields = seats.Select(s => new Field($"seat_{s.Name}", s.Name, s.Type.ToLayout(), Seq<string>.Empty))
             .Concat(ports.Select(p => new Field($"port_{p.Name}", p.Name, new StructType(
                 new Field("sender", new ArrayType(LType.Of(Kind.U8), 32)), new Field("sender_tick", LType.Of(Kind.U64)), new Field("record", Ty.Enum.Perhaps(p.Type).ToLayout())), Seq<string>.Empty)))
-            .Concat(asks.Select(a => new Field(KeyOf(a.World, a.Export), a.Name, new StructType(World(), new Field("record", a.Record.ToLayout())), a.Was.Select(w => KeyOf(a.World, w)).ToArray())))
-            .Concat(answers.Select(a => new Field($"answer_{a.Name}", a.Name, new ArrayType(new StructType([World(), new Field("decided", LType.Of(Kind.U64)), .. Answered(a)]), (int)a.Worlds), a.Was.Select(w => $"answer_{w}").ToArray())));
+            .Concat(asks.Select(a => new Field(KeyOf(a.World, a.Export), a.Name, new StructType(World(), new Field("records", new ArrayType(a.Record.ToLayout(), a.Places))), a.Was.Select(w => KeyOf(a.World, w)).ToArray())))
+            .Concat(answers.Select(a => new Field($"answer_{a.Name}", a.Name, new ArrayType(new StructType([World(), new Field("decided", LType.Of(Kind.U64)), new Field("place", LType.Of(Kind.U32)), .. Answered(a)]), (int)a.Askers), a.Was.Select(w => $"answer_{w}").ToArray())));
         return (new LayoutDescriptor(LayoutRule.State, new StructType(fields.ToArray())), seats, ports, asks, answers);
     }
 
@@ -69,6 +69,8 @@ public static class Composer {
 
     /// <summary>Returns the layout of the optional question or answer in an ask's record, or an empty struct if the function has none.</summary>
     static LayoutDescriptor Carried(Ty.Record record, string member) => record.Find(member) is >= 0 and var i ? record.Members[i].Type.InputLayout : new LayoutDescriptor(LayoutRule.State, new StructType());
+
+    static uint RecordStride(Ty.Record record) => Measure.Of(record.ToLayout(), LayoutRule.State) is var (size, align) ? (uint)Measure.Round(size, align) : 0;
 
     static uint CarriedAt(Ty.Record record, string member) => record.Find(member) is >= 0 and var i ? (uint)Measure.Struct((StructType)record.ToLayout(), LayoutRule.State).Offsets[i] : 0;
 
@@ -144,31 +146,36 @@ public static class Composer {
         }
         // Aggregate tick time and stack depth across bound callees (spec/budget.md §2).
         ModuleProduct? Bound(ModuleProduct m, Pir.External e) => modules.Values.FirstOrDefault(x => x.Name == e.Library || x.Implements == e.Library) is { } x ? Target(m, x.Interface.BindingHash) : null;
-        // Memoize the estimated tick per core.
-        var timed = new Dictionary<X64.Core, Dictionary<ModuleProduct, Cost>>(ReferenceEqualityComparer.Instance);
-        var ticked = new Dictionary<X64.Core, ulong>();
-        Cost Timed(ModuleProduct m, X64.Core core) {
-            var costs = timed.TryGetValue(core, out var known) ? known : timed[core] = new(ReferenceEqualityComparer.Instance);
-            return costs.TryGetValue(m, out var cost) ? cost : costs[m] = new(m.Machine!, core) { Others = e => Bound(m, e) is { } x ? Timed(x, core) : null };
+        // Memoize the estimated tick per kind and number of cores.
+        var timed = new Dictionary<(X64.Core, int), Dictionary<ModuleProduct, Cost>>();
+        var ticked = new Dictionary<(X64.Core, int), ulong>();
+        Cost Timed(ModuleProduct m, X64.Core core, int cores = 1) {
+            var costs = timed.TryGetValue((core, cores), out var known) ? known : timed[(core, cores)] = new(ReferenceEqualityComparer.Instance);
+            return costs.TryGetValue(m, out var cost) ? cost : costs[m] = new(m.Machine!, core) { Cores = cores, Others = e => Bound(m, e) is { } x ? Timed(x, core, cores) : null };
         }
-        ulong Longest(X64.Core core) {
-            if (ticked.TryGetValue(core, out var known)) return known;
-            var ticks = world.Instances.Aggregate(0UL, (sum, i) => made[i.Key] is { Tick: not Block.None } m ? X64.Pipeline.Saturated(sum, Timed(m, core).Time("tick", true)) : sum);
+        ulong Longest(X64.Core core, int cores) {
+            if (ticked.TryGetValue((core, cores), out var known)) return known;
+            var ticks = world.Instances.Aggregate(0UL, (sum, i) => made[i.Key] is { Tick: not Block.None } m ? X64.Pipeline.Saturated(sum, Timed(m, core, cores).Time("tick", true)) : sum);
             // The longest tick decides a question of every world that can ask.
-            return ticked[core] = answers.Aggregate(ticks, (sum, a) => X64.Pipeline.Saturated(sum, (ulong)UInt128.Min((UInt128)Timed(made[a.Instance], core).Time(a.Function + FunctionSymbol.Asked, true) * a.Worlds, ulong.MaxValue)));
+            return ticked[(core, cores)] = answers.Aggregate(ticks, (sum, a) => X64.Pipeline.Saturated(sum, (ulong)UInt128.Min((UInt128)Timed(made[a.Instance], core, cores).Time(a.Function + FunctionSymbol.Asked, true) * a.Askers, ulong.MaxValue)));
         }
-        var stacks = new Dictionary<X64.PlacedFunction, ulong>(ReferenceEqualityComparer.Instance);
-        ulong Stack(ModuleProduct m, X64.PlacedFunction f) => stacks.TryGetValue(f, out var known) ? known
-            : stacks[f] = f.Outside.Select(o => o.Value + (Bound(m, o.Key) is { } x ? Stack(x, x.Machine!.Function(o.Key.Symbol)) : X64.Linker.ForeignStack)).Append(f.Stack).Max();
+        ulong Deepest(Func<X64.Tiered<X64.MachineCode>, X64.MachineCode> end) {
+            var stacks = new Dictionary<X64.PlacedFunction, ulong>(ReferenceEqualityComparer.Instance);
+            ulong Stack(ModuleProduct m, X64.PlacedFunction f) => stacks.TryGetValue(f, out var known) ? known
+                : stacks[f] = f.Outside.Select(o => o.Value + (Bound(m, o.Key) is { } x ? Stack(x, end(x.Machines!).Function(o.Key.Symbol)) : X64.Linker.ForeignStack)).Append(f.Stack).Max();
+            return made.Values.SelectMany(m => end(m.Machines!).Functions.Select(f => Stack(m, f))).DefaultIfEmpty(0UL).Max();
+        }
+        // One plan serves both targets, so it says the deeper of the two.
+        ulong Stacked() => modules.Values.Concat(made.Values).All(m => m.Code is null || m.Machines!.Alike) ? Deepest(m => m.Low) : Math.Max(Deepest(m => m.Low), Deepest(m => m.Upper));
         // Visit dependencies first and reuse an entry for the same module product or an identical image and slot mapping.
         var entered = new Dictionary<ModuleProduct, uint>(ReferenceEqualityComparer.Instance);
         uint Entry(ModuleProduct m) {
             if (entered.TryGetValue(m, out var known)) {
                 return known;
             }
-            var slots = m.Code!.Imports.Select(i => i.Kind == ImportKind.DataCell ? CodeSlot.DataCell : i.Kind == ImportKind.Platform ? CodeSlot.PlatformThunk
+            var slots = m.Code!.Imports.Select(i => i.Kind == ImportKind.DataCell ? CodeSlot.DataCell : i.Kind == ImportKind.Platform ? CodeSlot.PlatformThunk : i.Kind == ImportKind.Split ? CodeSlot.Splits
                 : new CodeSlot(Entry(Target(m, i.Interface)), i.Ordinal)).ToArray();
-            var entry = new CodeEntry(m.Image, slots);
+            var entry = new CodeEntry(m.Image, m.UpperImage, slots);
             var at = code.IndexOf(entry);
             if (at < 0) {
                 code.Add(entry);
@@ -178,7 +185,7 @@ public static class Composer {
         }
         string AskKey(string name) => asks.First(a => a.Name == name) is var a ? KeyOf(a.World, a.Export) : "";
         uint Input(string source) => blocks.Skip(1).FirstOrDefault(b => b.Key == source) is { } owner ? owner.Offset : seats.FindIndex(s => s.Name == source) is >= 0 and var i ? (uint)block.Locate($"seat_{seats[i].Name}").Offset
-            : (uint)block.Locate($"{(asks.Any(a => a.Name == source) ? AskKey(source) : $"port_{source}")}/record").Offset;  // Inputs from ports point at the record (spec/plan.md §3).
+            : (uint)block.Locate(asks.Any(a => a.Name == source) ? $"{AskKey(source)}/records" : $"port_{source}/record").Offset;  // Inputs from ports point at the record (spec/plan.md §3).
         var end = Math.Max((uint)block.Size, 1);  // Keep instance offsets distinct from the world block even when empty.
         foreach (var i in world.Instances) {
             var m = made[i.Key];
@@ -212,10 +219,10 @@ public static class Composer {
             Seq<MigrationEntry>.Empty, presentSize, present, frame is null ? Seq<TargetProgram>.Empty : new[] { new TargetProgram(TargetProgram.SpirV, frame.Hash) },
             new Budget(world.Cpu, 0, world.Gpu, 0,
                 5UL * (ulong)(frame?.Passes.Count ?? 0),
-                made.Values.SelectMany(m => m.Machine!.Functions.Select(f => Stack(m, f))).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()) {
+                Stacked(), world.Bake, world.Targets.ToArray()) {
                 MaxWorlds = node?.Worlds ?? 0, MaxRetiring = node?.Retiring ?? 0, Pools = node?.Pools.ToArray() ?? Seq<NodePool>.Empty,
             }) {
-            Asks = asks.Select(a => new Ask(a.Name, Keep(Carried(a.Record, "question")), Keep(Carried(a.Record, "answer")), (uint)block.Locate(AskKey(a.Name)).Offset, CarriedAt(a.Record, "question"), CarriedAt(a.Record, "answer"), $"{a.World}.{a.Export}")).ToArray(),
+            Asks = asks.Select(a => new Ask(a.Name, Keep(Carried(a.Record, "question")), Keep(Carried(a.Record, "answer")), (uint)block.Locate(AskKey(a.Name)).Offset, (uint)a.Places, RecordStride(a.Record), CarriedAt(a.Record, "question"), CarriedAt(a.Record, "answer"), $"{a.World}.{a.Export}")).ToArray(),
             Answers = answers.Select(Answering).ToArray(),
         };
         Answer Answering(AnswerSymbol a) {
@@ -223,7 +230,7 @@ public static class Composer {
             var (row, m) = ((StructType)((ArrayType)rows).Element, made[a.Instance]);
             var (size, align, offsets) = Measure.Struct(row, LayoutRule.State);
             var ordinal = m.Interface.Exports.Count + m.Interface.Askable.ToList().FindIndex(x => x.Name == a.Function);
-            return new Answer(a.Name, Keep(Carried(a.Record, "question")), Keep(Carried(a.Record, "answer")), (uint)blocks.FindIndex(b => b.Key == a.Instance), (uint)ordinal, a.Worlds, (uint)at, (uint)Measure.Round(size, align), offsets.Length > 2 ? (uint)offsets[2] : (uint)size);
+            return new Answer(a.Name, Keep(Carried(a.Record, "question")), Keep(Carried(a.Record, "answer")), (uint)blocks.FindIndex(b => b.Key == a.Instance), (uint)ordinal, a.Askers, (uint)at, (uint)Measure.Round(size, align), offsets.Length > 3 ? (uint)offsets[3] : (uint)size);
         }
         var begins = world.Instances.Select((x, i) => (MigrationOp)new MigrationOp.Begin((uint)i + 1, modules[x.Module].Begin)).Where(b => ((MigrationOp.Begin)b).Ordinal != Block.None).ToArray();
         if (begins.Length > 0) {
@@ -382,6 +389,16 @@ public static class Composer {
             diagnostics.Add(r.Code, world.Source, instance.Span, r.Text, new Edit(Span.At(node.Span.End), instance.Was.Count == 0 ? $" from {earlier}" : $", {earlier}"));
             return;
         }
+        if (r.Key == Scripts.Stops && symbol.Syntax.All(SyntaxKind.Script).Where(s => Checker.NameOf(s, 1) == path[1]).Select(s => (Syntax?)s).FirstOrDefault() is { } script) {
+            var stop = $"{path[1]}.stop()";
+            diagnostics.Add(r.Code, symbol.Source, script.Declared!.Value.Span, r.Text, symbol.Syntax.Child(SyntaxKind.Migrate)?.Child(SyntaxKind.Block) is { } migrate
+                ? new Edit(Span.At(migrate.Span.Start + 1), $" {stop}", Trust: Trust.Placeholder) : new Edit(Span.At(script.Span.End), $"\n\nmigrate {{ {stop} }}", Trust: Trust.Placeholder));
+            return;
+        }
+        if (r.Key == Scripts.Stops && symbol.Fields.FirstOrDefault(f => f.Variable.Name == path[1]) is { } holder) {
+            diagnostics.Add(r.Code, symbol.Source, holder.Name, r.Text, Checker.SuggestMigration(symbol, old.Layout(old.Plan.Blocks.First(b => b.Key == instance.Key || instance.Was.Contains(b.Key)).Layout)));
+            return;
+        }
         var running = old.Layout(old.Plan.Blocks.First(b => b.Key == instance.Key || instance.Was.Contains(b.Key)).Layout);
         if (path.Length < 2 || Declared(path, symbol, modules, running.Root) is not { } at) {
             var gone = r.Key ?? path[^1];
@@ -457,7 +474,7 @@ public static class Composer {
         var gone = old.Plan.Answers.Where(o => !world.Answers.Any(a => o.Key == a.Name || a.Was.Contains(o.Key))).ToList();
         foreach (var (now, was) in fresh.Zip(gone)) {
             var node = world.Syntax.All(SyntaxKind.Export).First(e => Checker.NameOf(e, 1) == now.Name);
-            diagnostics.Add("LAY07", world.Source, now.Span, new($"Export `{now.Name}` is new while `{was.Key}` was removed") { Note = $"The worlds that asked for `{was.Key}` would lose their numbers and an answer on its way.", Help = $"Add `from {was.Key}` if this is a rename. Otherwise save once without `{was.Key}` first." },
+            diagnostics.Add("LAY07", world.Source, now.Span, new($"Export `{now.Name}` is new while `{was.Key}` was removed") { Note = $"The askers of `{was.Key}` would lose their numbers and an answer on its way.", Help = $"Add `from {was.Key}` if this is a rename. Otherwise save once without `{was.Key}` first." },
                 new Edit(Span.At(node.Span.End), now.Was.Count == 0 ? $" from {was.Key}" : $", {was.Key}", Trust: gone.Count > 1 ? Trust.Suggestion : Trust.Fix));
         }
         return fresh.Count > 0 && gone.Count > 0;

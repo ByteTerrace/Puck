@@ -42,6 +42,7 @@ public static class InterfaceChecker {
             var (w, h) = (want[i], have[i]);
             Require.That(w.Signature.Text == h.Signature.Text && w.Parameters.SequenceEqual(h.Parameters) && w.Result == h.Result, "T025",
                 $"Function `{own.Module}.{h.Name}` has signature `{Spelled(h)}`, but interface `{declared.Name}` declares `{Spelled(w)}`");
+            Require.That(h.Facts.All(f => f.OfResult), "T025", $"Function `{own.Module}.{h.Name}` says facts of its parameters, and interface `{declared.Name}` does not: whoever calls it by the interface proves nothing");
             Require.That(w.Effect.HasFlag(h.Effect), "E010",
                 $"Function `{own.Module}.{h.Name}` has effect `{h.Effect}` outside `{declared.Name}`’s allowed effect `{w.Effect}`");
         }

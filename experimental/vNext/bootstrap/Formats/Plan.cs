@@ -6,23 +6,36 @@ public enum PlanKind : uint { World = 1, Node = 2 }
 /// <summary>Identifies the target OS for a node plan. World plans use <see cref="Any"/> (0).</summary>
 public enum PlanOs : uint { Any = 0, Windows = 1, Linux = 2 }
 
-/// <summary>Defines instruction-set identifiers for PKM code images (<c>1</c> is x86-64-v3 with the Puck ABI).</summary>
+/// <summary>The instruction sets that a PKM code image can be made for (<c>spec/abi.md</c> §1). Both use the Puck ABI.</summary>
 public static class Isa {
-    public const uint X64 = 1;
+    /// <summary>x86-64-v3, which every processor that Puck runs on has.</summary>
+    public const uint Low = 1;
+    /// <summary>ISA 1 with AVX-512 and the instructions beside it.</summary>
+    public const uint Upper = 2;
 }
 
 public sealed record CodeSlot(uint Target, uint Ordinal) {
     public const uint Cell = 0xFFFFFFFF;
     /// <summary>Sentinel target for a platform import, resolved to the image's own thunk for the host calling convention.</summary>
     public const uint Platform = 0xFFFFFFFE;
+    /// <summary>Sentinel target for the stub's <c>split</c> (<see cref="ImportKind.Split"/>).</summary>
+    public const uint Split = 0xFFFFFFFD;
     public static CodeSlot DataCell { get; } = new(Cell, 0);
     public static CodeSlot PlatformThunk { get; } = new(Platform, 0);
+    public static CodeSlot Splits { get; } = new(Split, 0);
+    /// <summary>Whether the slot names an export of another code entry.</summary>
+    public bool Binds => Target < Split;
 }
 
-/// <summary>Maps one code entry to its ISA-sorted images and shared binding slots.</summary>
+/// <summary>Maps one code entry to its images, sorted by instruction set, and the binding slots that they share.</summary>
+/// <remarks>The image for <see cref="Isa.Low"/> is always there. One for <see cref="Isa.Upper"/> stands beside it only where its code differs.</remarks>
 public sealed record CodeEntry(Seq<IsaImage> Images, Seq<CodeSlot> Slots) {
-    public CodeEntry(Digest x64, Seq<CodeSlot> slots) : this(new[] { new IsaImage(Isa.X64, x64) }, slots) { }
-    public Digest Image => Images.First(i => i.Isa == Isa.X64).Image;
+    public CodeEntry(Digest low, Seq<CodeSlot> slots) : this(new[] { new IsaImage(Isa.Low, low) }, slots) { }
+    public CodeEntry(Digest low, Digest upper, Seq<CodeSlot> slots) : this(low == upper ? new[] { new IsaImage(Isa.Low, low) } : new[] { new IsaImage(Isa.Low, low), new IsaImage(Isa.Upper, upper) }, slots) { }
+    /// <summary>The image that every processor can run.</summary>
+    public Digest Image => For(Isa.Low);
+    /// <summary>The image that a processor with <paramref name="isa"/> runs.</summary>
+    public Digest For(uint isa) => Images.Last(i => i.Isa <= isa).Image;
 }
 
 public sealed record IsaImage(uint Isa, Digest Image);
@@ -45,20 +58,24 @@ public sealed record Port(string Key, Digest Layout, uint Offset, uint Size, str
 }
 public sealed record PlanExport(string Key, Digest Layout, uint Offset, uint Size);
 /// <summary>Asks another world to run the function that it exports as <paramref name="Source"/> (<c>spec/input.md §5</c>).</summary>
-/// <param name="Offset">Offset in <c>_world</c> of the bound world's id. The ask's record follows after 32 bytes.</param>
+/// <param name="Offset">Offset in <c>_world</c> of the bound world's id. The records of the places follow after 32 bytes.</param>
+/// <param name="Places">Number of places, each with a record of its own question.</param>
+/// <param name="Stride">Bytes from one record to the next.</param>
 /// <param name="QuestionAt">Offset in the record of the optional question.</param>
 /// <param name="AnswerAt">Offset in the record of the optional answer.</param>
-public sealed record Ask(string Key, Digest Question, Digest Answer, uint Offset, uint QuestionAt, uint AnswerAt, string Source) {
-    /// <summary>Offset of an ask's record after the bound world's id. The record begins with the ticks <c>asked</c> and <c>answered</c>, and then <c>waits</c>.</summary>
+public sealed record Ask(string Key, Digest Question, Digest Answer, uint Offset, uint Places, uint Stride, uint QuestionAt, uint AnswerAt, string Source) {
+    /// <summary>Offset of an ask's first record after the bound world's id. Each record begins with the ticks <c>asked</c> and <c>answered</c>, and then <c>waits</c>.</summary>
     public const uint RecordAt = 32, AskedAt = 0, AnsweredAt = 8, WaitsAt = 16;
 }
-/// <summary>A function that other worlds ask, with one row in <c>_world</c> for each asking world (<c>spec/input.md §5</c>).</summary>
+/// <summary>A function that other worlds ask, with one row in <c>_world</c> for each asker: a place of another world's port (<c>spec/input.md §5</c>).</summary>
 /// <param name="Block">Block of the module instance whose state the function takes.</param>
 /// <param name="Ordinal">Export ordinal of the entry that runs the function on a question (<c>spec/abi.md §1</c>).</param>
-/// <param name="Worlds">Number of worlds that can ask.</param>
-public sealed record Answer(string Key, Digest Question, Digest Reply, uint Block, uint Ordinal, uint Worlds, uint Offset, uint Stride, uint AnswerAt) {
-    /// <summary>Offset in a row of the number of the question that was decided last, after the asking world's id, and the first offset that its answer can have.</summary>
-    public const uint DecidedAt = 32, AnswerFrom = 40;
+/// <param name="Askers">Number of rows.</param>
+public sealed record Answer(string Key, Digest Question, Digest Reply, uint Block, uint Ordinal, uint Askers, uint Offset, uint Stride, uint AnswerAt) {
+    /// <summary>Offsets in a row, after the asking world's id, of the number of the question that was decided last and of the place that asks, and the first offset that the answer can have.</summary>
+    public const uint DecidedAt = 32, PlaceAt = 40, AnswerFrom = 44;
+    /// <summary>Most askers of all functions of a world, and most places of all its asks, because a <see cref="TickInput"/> counts its lists in 16 bits.</summary>
+    public const uint Most = ushort.MaxValue;
 }
 public sealed record MigrationEntry(Digest From, Seq<MigrationOp> Program) {
     /// <summary>Marks a block that ran this migration or began afterwards. The marker names no source arena and contains no operations.</summary>
@@ -191,11 +208,11 @@ public sealed record Plan(
         }
         w.U32(Asks.Count);
         foreach (var a in Asks) {
-            w.Str(a.Key).D(a.Question).D(a.Answer).U32(a.Offset).U32(a.QuestionAt).U32(a.AnswerAt).Str(a.Source);
+            w.Str(a.Key).D(a.Question).D(a.Answer).U32(a.Offset).U32(a.Places).U32(a.Stride).U32(a.QuestionAt).U32(a.AnswerAt).Str(a.Source);
         }
         w.U32(Answers.Count);
         foreach (var a in Answers) {
-            w.Str(a.Key).D(a.Question).D(a.Reply).U32(a.Block).U32(a.Ordinal).U32(a.Worlds).U32(a.Offset).U32(a.Stride).U32(a.AnswerAt);
+            w.Str(a.Key).D(a.Question).D(a.Reply).U32(a.Block).U32(a.Ordinal).U32(a.Askers).U32(a.Offset).U32(a.Stride).U32(a.AnswerAt);
         }
         w.U32(Migrations.Count);
         foreach (var m in Migrations) {
@@ -306,11 +323,11 @@ public sealed record Plan(
         }
         var asks = new Ask[Count(ref r, "asks")];
         for (var i = 0; i < asks.Length; i++) {
-            asks[i] = new Ask(r.Str("ask key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("ask offset"), r.U32("question offset"), r.U32("answer offset"), r.Str("ask source", "PLN99"));
+            asks[i] = new Ask(r.Str("ask key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("ask offset"), r.U32("ask places"), r.U32("ask stride"), r.U32("question offset"), r.U32("answer offset"), r.Str("ask source", "PLN99"));
         }
         var answers = new Answer[Count(ref r, "answers")];
         for (var i = 0; i < answers.Length; i++) {
-            answers[i] = new Answer(r.Str("answer key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("answer block"), r.U32("answer ordinal"), r.U32("asking worlds"), r.U32("answer rows"), r.U32("answer row stride"), r.U32("answer offset"));
+            answers[i] = new Answer(r.Str("answer key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("answer block"), r.U32("answer ordinal"), r.U32("askers"), r.U32("answer rows"), r.U32("answer row stride"), r.U32("answer offset"));
         }
         var migrations = new List<MigrationEntry>();
         var nMig = Count(ref r, "migrations");
@@ -415,11 +432,11 @@ public sealed record Plan(
         }
         for (var i = 0; i < Code.Count; i++) {
             var isas = Code[i].Images.Select(x => x.Isa).ToList();
-            Require.That(isas.Count >= 1 && isas.Zip(isas.Skip(1)).All(p => p.First < p.Second) && isas.All(x => x == Isa.X64), "PLN06",
-                $"Code entry {i} lists ISAs [{string.Join(", ", isas)}]; expected exactly one image for ISA `{Isa.X64}` (x86-64-v3). Compose the plan again.");
+            Require.That(isas is [Isa.Low] or [Isa.Low, Isa.Upper], "PLN06",
+                $"Code entry {i} lists ISAs [{string.Join(", ", isas)}]; expected [{Isa.Low}] or [{Isa.Low}, {Isa.Upper}]. Compose the plan again.");
             for (var s = 0; s < Code[i].Slots.Count; s++) {
                 var t = Code[i].Slots[s].Target;
-                Require.That(t is CodeSlot.Cell or CodeSlot.Platform || (t < Code.Count && t != i), "PLN06", $"Code entry {i} slot {s} targets invalid entry {t} (out of range or self-reference). Compose the plan again.");
+                Require.That(!Code[i].Slots[s].Binds || (t < Code.Count && t != i), "PLN06", $"Code entry {i} slot {s} targets invalid entry {t} (out of range or self-reference). Compose the plan again.");
             }
         }
         Acyclic();
@@ -462,11 +479,12 @@ public sealed record Plan(
                 $"Export `{e.Key}` at offset {e.Offset} (size {e.Size} {(e.Size == 1 ? "byte" : "bytes")}) exceeds the {ArenaSize}-byte arena. Compose the plan again.");
         Sorted("seats", Seats.Select(s => s.Key));
         Sorted("ports", Ports.Select(p => p.Key));
+        Require.That(Asks.Sum(a => (long)a.Places) <= Answer.Most && Answers.Sum(a => (long)a.Askers) <= Answer.Most, "PLN16", $"World `{Family}` has more than {Answer.Most} places that ask or askers. Ask from fewer places, or give `asker` parameters smaller ranges.");
         foreach (var a in Asks)
-            Require.That(a.Offset + (long)Ask.RecordAt + Math.Max(a.QuestionAt, a.AnswerAt) <= world.Size, "PLN08", $"Ask `{a.Key}` at offset {a.Offset} exceeds the {world.Size}-byte `_world` block. Compose the plan again.");
+            Require.That(a.Places > 0 && Math.Max(a.QuestionAt, a.AnswerAt) <= a.Stride && a.Offset + (ulong)Ask.RecordAt + (ulong)a.Places * a.Stride <= world.Size, "PLN08", $"Ask `{a.Key}` at offset {a.Offset} exceeds the {world.Size}-byte `_world` block. Compose the plan again.");
         foreach (var a in Answers) {
-            Require.That(a.Worlds > 0 && a.Block > 0 && a.Block < Blocks.Count, "PLN16", $"Answer `{a.Key}` names block {a.Block} and {a.Worlds} asking worlds. It needs a module instance and at least one world. Compose the plan again.");
-            Require.That(a.AnswerAt >= Answer.AnswerFrom && a.AnswerAt <= a.Stride && a.Offset + (ulong)a.Worlds * a.Stride <= world.Size, "PLN08", $"Rows of answer `{a.Key}` at offset {a.Offset} exceed the {world.Size}-byte `_world` block. Compose the plan again.");
+            Require.That(a.Askers > 0 && a.Block > 0 && a.Block < Blocks.Count, "PLN16", $"Answer `{a.Key}` names block {a.Block} and {a.Askers} askers. It needs a module instance and at least one asker. Compose the plan again.");
+            Require.That(a.AnswerAt >= Answer.AnswerFrom && a.AnswerAt <= a.Stride && a.Offset + (ulong)a.Askers * a.Stride <= world.Size, "PLN08", $"Rows of answer `{a.Key}` at offset {a.Offset} exceed the {world.Size}-byte `_world` block. Compose the plan again.");
         }
         Sorted("exports", Exports.Select(e => e.Key));
         Sorted("asks", Asks.Select(a => a.Key));
@@ -503,8 +521,8 @@ public sealed record Plan(
                 $"Port `{p.Key}` at offset {p.Offset} exceeds the {Blocks[0].Size}-byte `_world` block. Compose the plan again.");
         }
         foreach (var a in Asks) {
-            Require.That(a.Offset + (long)Ask.RecordAt + Math.Max((long)a.QuestionAt + layouts(a.Question).Size, (long)a.AnswerAt + layouts(a.Answer).Size) <= Blocks[0].Size, "PLN08",
-                $"Ask `{a.Key}` at offset {a.Offset} exceeds the {Blocks[0].Size}-byte `_world` block. Compose the plan again.");
+            Require.That(Math.Max((long)a.QuestionAt + layouts(a.Question).Size, (long)a.AnswerAt + layouts(a.Answer).Size) <= a.Stride, "PLN08",
+                $"Question or answer of ask `{a.Key}` exceeds its {a.Stride}-byte record. Compose the plan again.");
         }
         foreach (var a in Answers) {
             Require.That((long)a.AnswerAt + layouts(a.Reply).Size <= a.Stride, "PLN08", $"Answer `{a.Key}` of {layouts(a.Reply).Size} bytes exceeds its {a.Stride}-byte row. Compose the plan again.");
@@ -523,7 +541,7 @@ public sealed record Plan(
             }
             state[i] = 1;
             foreach (var s in Code[i].Slots) {
-                if (s.Target is not (CodeSlot.Cell or CodeSlot.Platform)) {
+                if (s.Binds) {
                     Visit((int)s.Target);
                 }
             }

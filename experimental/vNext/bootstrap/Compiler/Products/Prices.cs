@@ -35,13 +35,15 @@ public static class Prices {
 
     const string Head = "# nanoseconds on the Steam Deck: usually, then at the longest";
     const string Board = "spec/prices.txt";
+    /// <summary>The cores of a Steam Deck, for the second line of a world that has loops for several.</summary>
+    const int Several = 4;
     /// <summary>Element count used when comparing linear estimates.</summary>
     const int Compared = 100;
 
     /// <summary>
-    /// Baseline measurement results: estimated lines, <c>usual</c> workload statistics, withdrawn world-call lines whose replay diverged (with reasons), refused blocks, and compile diagnostics.
+    /// Baseline measurement results: estimated lines, <c>usual</c> workload statistics, the lines of worlds that cannot be played alone, with the reason, refused blocks, and compile diagnostics.
     /// </summary>
-    sealed record Measured(SortedDictionary<string, Price> Now, Dictionary<string, string> Shares, List<(string Line, IReadOnlyList<string> Why)> Withdrawn,
+    sealed record Measured(SortedDictionary<string, Price> Now, Dictionary<string, string> Shares, List<(string Line, string Why)> Withdrawn,
         IReadOnlyList<Diagnostic> Refused, IReadOnlyList<Diagnostic> Failed);
 
     /// <summary>
@@ -66,14 +68,14 @@ public static class Prices {
         var (now, shares, withdrawn) = (measured.Now, measured.Shares, measured.Withdrawn);
         var file = Path.Combine(home, Board);
         var stored = Stored(home);
-        // Preserve the stored baseline entry when replay diverges; inability to replay does not mean the code disappeared.
+        // A world that cannot be played alone keeps its stored line: it has not gone.
         var kept = Kept(Written(measured), stored, withdrawn.Select(w => w.Line));
         var width = kept.Keys.Max(n => n.Length);
         string Line(string name, object price) => $"{name.PadRight(width)}  {price}{(shares.TryGetValue(name, out var s) && s.Length > 0 && price is Price ? "  " + s : "")}";
         var text = Head + "\n" + string.Concat(kept.Select(p => $"{p.Key.PadRight(width)}  {p.Value}\n"));
         say(text.TrimEnd());
         var carried = withdrawn.Where(w => stored.ContainsKey(w.Line)).Select(w => w.Line).ToHashSet(StringComparer.Ordinal);
-        foreach (var (line, why) in withdrawn) say($"withdrawn: {line} ({(line.StartsWith("world ", StringComparison.Ordinal) ? "" : "replay diverged: ")}{string.Join("; ", why)}){(carried.Contains(line) ? "; kept stored baseline" : "")}");
+        foreach (var (line, why) in withdrawn) say($"withdrawn: {line} ({why}){(carried.Contains(line) ? "; kept stored baseline" : "")}");
         foreach (var line in carried) now[line] = Price.Of(stored[line]);
         var was = stored.ToDictionary(p => p.Key, p => Price.Of(p.Value), StringComparer.Ordinal);
         static double Dearer(Time now, Time was) => now.For(Compared) / Math.Max(was.For(Compared), 0.1) - 1;
@@ -124,13 +126,12 @@ public static class Prices {
         var shares = new Dictionary<string, string>(StringComparer.Ordinal);
         var refused = new Diagnostics();
         var pooled = CallRecords.Pooled(home);
-        // Recorded world-call lines whose replay diverged from the recorded run are omitted from the baseline.
-        var withdrawn = new List<(string Line, IReadOnlyList<string> Why)>();
+        var withdrawn = new List<(string Line, string Why)>();
         // A world's usual tick is what its play says: one that cannot be played alone has no line, and the reason in its place.
         var playing = new List<(string Line, double Longest, Task<(double Usual, string? Why)> Play)>();
-        (double, string?) Played(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world) {
+        (double, string?) Played(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, int cores) {
             try {
-                return (Nanoseconds(Usuals.Ticked(modules, world, CallRecords.Ticks, core, X64.Tier.Low)), null);
+                return (Nanoseconds(Usuals.Ticked(modules, world, CallRecords.Ticks, core, X64.Tier.Low, cores)), null);
             } catch (Exception e) when (e is not OutOfMemoryException) {
                 return (0, $"cannot be played alone: {e.Message}");
             }
@@ -141,39 +142,38 @@ public static class Prices {
             // Force lazy machine code, PIR, and symbol initialization before estimating modules in parallel.
             var modules = made.Modules.Values.ToArray();
             foreach (var m in modules) _ = (m.Machine, m.Pir, m.Symbol);
-            foreach (var w in made.Worlds) playing.Add(($"world {w.World}", Nanoseconds(w.Longest(core)), Task.Run(() => Played(made.Modules, w))));
+            foreach (var w in made.Worlds) {
+                playing.Add(($"world {w.World}", Nanoseconds(w.Longest(core, 1)), Task.Run(() => Played(made.Modules, w, 1))));
+                // What several cores share is said beside it, and what a plan is admitted by stays the line above.
+                if (w.Made.Values.Any(m => m.Machine!.Splits)) playing.Add(($"world {w.World} on {Several} cores", Nanoseconds(w.Longest(core, Several)), Task.Run(() => Played(made.Modules, w, Several))));
+            }
             if (directory != Programs.Standard) continue;
-            var lots = new (SortedDictionary<string, Price> Now, Dictionary<string, string> Shares, List<(string Line, IReadOnlyList<string> Why)> Withdrawn, Diagnostics Refused)[modules.Length];
+            var lots = new (SortedDictionary<string, Price> Now, Dictionary<string, string> Shares, Diagnostics Refused)[modules.Length];
             Parallel.For(0, modules.Length, k => lots[k] = Lot(modules[k]));
             foreach (var lot in lots) {
                 foreach (var (line, price) in lot.Now) now.Add(line, price);
                 foreach (var (line, said) in lot.Shares) shares[line] = said;
-                withdrawn.AddRange(lot.Withdrawn);
                 refused.AddRange(lot.Refused.All);
             }
-            (SortedDictionary<string, Price>, Dictionary<string, string>, List<(string Line, IReadOnlyList<string> Why)>, Diagnostics) Lot(ModuleProduct m) {
-                var (board, told, off, refusals) = (new SortedDictionary<string, Price>(StringComparer.Ordinal), new Dictionary<string, string>(StringComparer.Ordinal),
-                    new List<(string Line, IReadOnlyList<string> Why)>(), new Diagnostics());
+            (SortedDictionary<string, Price>, Dictionary<string, string>, Diagnostics) Lot(ModuleProduct m) {
+                var (board, told, refusals) = (new SortedDictionary<string, Price>(StringComparer.Ordinal), new Dictionary<string, string>(StringComparer.Ordinal), new Diagnostics());
                 // Estimate each function and each generic's widest versions once in parallel, then record world-call estimates alongside `usual` blocks.
                 string Line(InterfaceGeneric g, Choice choice) => $"{m.Name}.{g.Name} for {(g.Type.Length > 0 ? choice.Name : $"{choice.Lanes} lanes")}";
-                var functions = m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu)).ToArray();
+                var functions = m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu) && !Handed(f)).ToArray();
                 // Price each generic standalone using its widest 64-bit-fitting type (or first), for each number of lanes.
-                var widest = m.Interface.Generics.SelectMany(g => g.Versions.Where(v => v.Choice.Kind == g.Versions.Where(v => Pir.PType.Of(v.Choice.Kind).Width <= 64)
+                var widest = m.Interface.Generics.Where(g => !g.Versions[0].As.Parameters.Any(p => p is Ty.Behaviour)).SelectMany(g => g.Versions.Where(v => v.Choice.Kind == g.Versions.Where(v => Pir.PType.Of(v.Choice.Kind).Width <= 64)
                     .DefaultIfEmpty(g.Versions[0]).MaxBy(v => Pir.PType.Of(v.Choice.Kind).Width).Choice.Kind).Select(v => (Line: Line(g, v.Choice), Export: v.As))).ToArray();
                 var lines = functions.Select(f => $"{m.Name}.{f.Name}").Concat(widest.Select(w => w.Line)).ToArray();
                 var prices = new Price[lines.Length];
                 // The worlds' calls of each function, and of every version that they call, the widest or not.
-                var standard = made.Modules.Values.Where(x => x.Symbol?.Source.Standard == true).Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
                 var called = functions.Where(f => f.Of is null).Select(f => (Line: $"{m.Name}.{f.Name}", Function: f.Name))
                     .Concat(m.Interface.Generics.SelectMany(g => g.Versions.Select(v => (Line: Line(g, v.Choice), Function: v.As.Name))))
-                    .Where(c => pooled.TryGetValue($"{m.Name}.{c.Function}", out var calls) && calls.Tuples.Count > 0).ToArray();
-                var worlds = new (IReadOnlyList<string>? Departed, double Usual, string Said)[called.Length];
-                // A call's line, if it is priced here, is the first price of that line.
-                var after = called.Select(c => Array.IndexOf(lines, c.Line)).ToArray();
+                    .Where(c => pooled.TryGetValue($"{m.Name}.{c.Function}", out var calls) && calls is { Calls: > 0, Ticks: > 0 }).ToArray();
+                var worlds = new (double Usual, string Said)[called.Length];
                 var usuals = Task.Run(() => Usuals.Price(made.Modules, m, core, X64.Tier.Low).ToList());
                 Parallel.For(0, lines.Length + called.Length, k => {
                     if (k >= lines.Length) {
-                        if (after[k - lines.Length] < 0) World(k - lines.Length);
+                        World(k - lines.Length);
                         return;
                     }
                     if (k < functions.Length) {
@@ -183,23 +183,14 @@ public static class Prices {
                         var alone = X64.Linker.Compile(Inliner.Run(Bodies.Linked(m.Pir!, [export.Name], n => made.Modules.GetValueOrDefault(n)?.Pir), [export.Name]), [export.Name], false);
                         prices[k] = Of(made.Modules, m, alone, export.Name, core);
                     }
-                    for (var j = 0; j < called.Length; j++) {
-                        if (after[j] == k) World(j);
-                    }
                 });
                 void World(int k) {
                     var (line, function) = called[k];
                     var calls = pooled[$"{m.Name}.{function}"];
-                    if (Usuals.Departures(m, function, made.Modules, calls, standard, core, X64.Tier.Low) is { Count: > 0 } departed) {
-                        worlds[k] = (departed, 0, "");
-                        return;
-                    }
-                    var by = Usuals.Worlds(m, function, made.Modules, calls.Names, calls.Tuples, calls.Written, core, X64.Tier.Low);
-                    var said = new List<string> { string.Create(CultureInfo.InvariantCulture, $"{(double)calls.Calls / calls.Ticks:0.00} a tick") };
-                    if (by.Alone.Why is { } why) said.Add("not run again: " + why);
-                    else if (by.Written is { } written) said.Add(string.Create(CultureInfo.InvariantCulture, $"{Nanoseconds(written):0.0} with {string.Join(", ", by.Names.Select(n => $"`{n}`"))} written in"));
-                    var usual = by.Alone.Why is null ? Nanoseconds(by.Alone.Usual) : after[k] >= 0 ? prices[after[k]].Usual.Call : 0;
-                    worlds[k] = (null, usual, string.Join(", ", said));
+                    var by = Usuals.Worlds(m, function, made.Modules, pooled, core, X64.Tier.Low);
+                    var said = string.Create(CultureInfo.InvariantCulture, $"{(double)calls.Calls / calls.Ticks:0.00} a tick");
+                    if (by.Written is { } written) said += string.Create(CultureInfo.InvariantCulture, $", {Nanoseconds(written):0.0} with {string.Join(", ", by.Names.Select(n => $"`{n}`"))} written in");
+                    worlds[k] = (Nanoseconds(by.Alone), said);
                 }
                 for (var k = 0; k < lines.Length; k++) board.Add(lines[k], prices[k]);
                 // Each `usual` block is priced alone, as the copy that a caller gets, on its own line beside the function's: a block describes some
@@ -213,7 +204,7 @@ public static class Prices {
                     // The cases say what a caller usually gives, not how long the longest call takes: a function over a view keeps its own
                     // longest, so much for each element, where the copy's longest would run to the bound of a view.
                     var longest = new Time(Nanoseconds(Math.Max(b.Usual, b.Longest)), 0);
-                    if (m.Symbol!.Functions.Any(f => f.Name == b.Function && f.Exported && f.Of is null)
+                    if (m.Symbol!.Functions.Any(f => f.Name == b.Function && f.Exported && f.Of is null && !Handed(f))
                         && (board.TryGetValue($"{m.Name}.{b.Function}", out var own) ? own : Of(made.Modules, m, m.Machine!, b.Function, core)).Longest is { Each: > 0 } each) {
                         longest = each;
                     }
@@ -222,29 +213,28 @@ public static class Prices {
                 }
                 for (var k = 0; k < called.Length; k++) {
                     var line = called[k].Line + " by the worlds";
-                    if (worlds[k].Departed is { } departed) {
-                        off.Add((line, departed));
-                        continue;
-                    }
                     board.Add(line, new(new(worlds[k].Usual, 0), board.TryGetValue(called[k].Line, out var own) ? own.Longest : new(0, 0)));
                     told[line] = worlds[k].Said;
                 }
-                return (board, told, off, refusals);
+                return (board, told, refusals);
             }
         }
         foreach (var (line, longest, play) in playing) {
-            if (play.Result.Why is { } why) withdrawn.Add((line, [why]));
+            if (play.Result.Why is { } why) withdrawn.Add((line, why));
             else now.Add(line, new(new(play.Result.Usual, 0), new(longest, 0)));
         }
         return new(now, shares, withdrawn, refused.All, []);
     }
+
+    /// <summary>Returns whether <paramref name="f"/> takes behaviour. It then has no time of its own: its `usual` blocks give it some, and so does each caller.</summary>
+    static bool Handed(FunctionSymbol f) => f.Parameters.Any(p => p.Type is Ty.Behaviour);
 
     /// <summary>Parses baseline lines by entry name, mapping each name to its formatted times and workload notes.</summary>
     public static Dictionary<string, string> Lines(IEnumerable<string> board) =>
         board.Where(l => !l.StartsWith('#') && l.Contains("  ")).Select(l => l.Split("  ", 2)).ToDictionary(l => l[0].TrimEnd(), l => l[1].Trim(), StringComparer.Ordinal);
 
     /// <summary>
-    /// Returns current lines merged with stored entries for withdrawn lines whose replay diverged. Lines neither estimated nor withdrawn are dropped.
+    /// Returns current lines merged with stored entries for withdrawn lines of worlds that could not be played. Lines neither estimated nor withdrawn are dropped.
     /// </summary>
     public static SortedDictionary<string, string> Kept(IReadOnlyDictionary<string, string> now, IReadOnlyDictionary<string, string> stored, IEnumerable<string> withdrawn) {
         var kept = new SortedDictionary<string, string>(now.ToDictionary(), StringComparer.Ordinal);

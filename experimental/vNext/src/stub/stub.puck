@@ -4,26 +4,28 @@
 /// launcher itself exits with `2` so the selector restarts into a staged launcher. This module is raw because it enters
 /// mapped code and builds raw ABI structures.
 ///
-///     puck run <store> [<server>] [--record] [--follow] [--ticks <n>]
+///     puck run <store> [<server>] [--record] [--follow] [--ticks <n>] [--cores <k>] [--end low]
 ///       [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 ///
-/// Launches installed worlds using the record's server unless overridden. --play replays a family from a recording with
-/// optional scheduled switches and checkpoint resume. The selector adds --selected (launcher digest) and --trial for
-/// staged trial runs.
+/// Launches installed worlds using the record's server unless overridden. --cores limits the cores that a tick uses.
+/// --play replays a family from a recording with optional scheduled switches and checkpoint resume. The selector adds
+/// --selected (launcher digest) and --trial for staged trial runs.
 ///
 ///     puck first <store> <server> <channel> <own digest>
 ///
 /// Performs a first install (also invoked by the selector).
-raw module Stub takes Boots, Bytes, Cas, Cpu, Gates, Heads, Host, Http, Identities, Map, Os, Pool, Records, Release, Replays, Root, Saves, Terminal, Updates
+raw module Stub takes Boots, Bytes, Cas, Cpu, Faults, Gates, Heads, Host, Http, Identities, Map, Os, Pool, Records, Release, Replays, Root, Saves, Team, Terminal, Updates
 import Os
 import Bytes
 import Cas
+import Cpu
 import Http
 import Plan
 import Map
 import Heads
 import Host
 import Saves
+import Team
 import Pool
 import Release
 import Replays
@@ -43,7 +45,7 @@ enum Exit: u32 { good = 0 refused = 1 restart = 2 elsewhere = 3 unshown = 4 unfi
 
 // Parsed launch options. Zeroed server or selected means omitted.
 struct Asked {
-  server: [u8; 64] selected: [u8; 32] trial: bool record: bool follow: bool ticks: u64
+  server: [u8; 64] selected: [u8; 32] trial: bool record: bool follow: bool ticks: u64 cores: u32
   played: u32 plays: [Replays.Play; 16]
 }
 
@@ -71,7 +73,7 @@ fn ended(code: u32, trial: bool) -> u32 {
 fn usage() -> u32 {
   Terminal.say(
     text = """
-    puck run <store> [<server>] [--record] [--follow] [--ticks <n>]
+    puck run <store> [<server>] [--record] [--follow] [--ticks <n>] [--cores <k>] [--end low]
       [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 
     """,
@@ -129,10 +131,21 @@ fn read_asked(start: ptr, to: &Asked) -> bool {
       if not Views.blank(of = to.selected) or not read_name(text = value, to = to.selected) { return false }
       continue
     }
+    if Views.equal(a = word, b = "--end") {
+      if not Views.equal(a = value, b = "low") { return false }
+      Cpu.hold_low()
+      continue
+    }
     if Views.equal(a = word, b = "--ticks") {
       let ticks = Texts.number(text = value) else { return false }
       if ticks == 0 or to.ticks != 0 { return false }
       to.ticks = ticks
+      continue
+    }
+    if Views.equal(a = word, b = "--cores") {
+      let cores = Texts.number(text = value) else { return false }
+      if cores == 0 or to.cores != 0 { return false }
+      to.cores = min(cores, 64)
       continue
     }
     if Views.equal(a = word, b = "--play") {
@@ -208,6 +221,7 @@ fn launch(root: ptr, asked: &Asked) -> u32 {
     return u32(Exit.restart)
   }
   Host.set_channel(server = address(asked.server))
+  Team.limit(cores = asked.cores)
   let accepted = stack(Texts.Cursor)
   if Http.open(server = server, root = root, name = l.manifest, most = Http.text_most, to = &accepted) != .got {
     Terminal.say(text = "refused PKM20: the accepted manifest is not in the store, verified\n")
@@ -342,8 +356,8 @@ fn sort(rows: &[Boots.Entry; 48], count: u32) {
   let held = stack(Boots.Entry)
   for i in 1..min(count, 48) {
     for k in 0..i {
-      let high = &rows[wrap(i - k)] else { break }
-      let low = &rows[wrap(i - k - 1)] else { break }
+      let high = &rows[wrap(i - k)]
+      let low = &rows[wrap(i - k - 1)]
       if not Identities.before(a = &high.identity, b = &low.identity) { break }
       held = high
       high = low
@@ -361,12 +375,12 @@ fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
     l.rows[i].first = switches
     switches += min(l.rows[i].switches, 16)
   }
-  let bytes = size(Boots.Boot) + u64(count) * size(Boots.Entry) + u64(min(switches, 768)) * size(Boots.Scheduled)
+  let bytes = size(Boots.Boot) + count * size(Boots.Entry) + min(switches, 768) * size(Boots.Scheduled)
   let record = Os.reserve(bytes = bytes)
   if record == null { return null }
   let b = &Boots.Boot(record)
   b.version = Boots.version
-  b.bytes = u32(bytes)
+  b.bytes = bytes
   b.reason = l.reason
   b.ordinal = ordinal
   b.sequence = l.sequence
@@ -408,7 +422,7 @@ fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
     if mapping == null { return u32(Exit.refused) }
     if arena == null {
       arena_bytes = max(plan.arena, 64)
-      arena = Os.reserve(bytes = u64(arena_bytes))
+      arena = Os.reserve(bytes = arena_bytes)
       if arena == null {
         Terminal.say(text = "refused: the OS refused the arena's pages\n")
         Terminal.explain(text = Terminal.no_memory())
@@ -416,14 +430,10 @@ fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
       }
     }
     if plan.arena > arena_bytes {
-      Terminal.say_number(
-        before = "refused: the next node plan's arena is ",
-        number = u64(plan.arena),
-        after = " bytes",
-      )
+      Terminal.say_number(before = "refused: the next node plan's arena is ", number = plan.arena, after = " bytes")
       Terminal.say_number(
         before = " and this process has ",
-        number = u64(arena_bytes),
+        number = arena_bytes,
         after = " for it; restart the stub into that plan\n",
       )
       return u32(Exit.refused)
@@ -433,7 +443,7 @@ fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
       Terminal.say(text = "refused: the entry block's image has no run export\n")
       return u32(Exit.refused)
     }
-    let block = arena + u64(plan.entry_at)
+    let block = arena + plan.entry_at
     if retiring == null {
       Host.begin(mapping = mapping, code = plan.entry, block = block)
     } else {
@@ -475,7 +485,7 @@ fn explain_node(line: [u8]) {
   Texts.put(w = &w, text = ".\n")
   let plain = &w.to[0..w.used] else { return }
   let c = plain[0] else { return }
-  if c >= 'a' and c <= 'z' { plain[0] = c - ('a' - 'A') else { return } }
+  if c >= 'a' and c <= 'z' { plain[0] = c - ('a' - 'A') }
   Terminal.because(plain = plain, line = code)
 }
 
@@ -496,7 +506,7 @@ fn map_node(l: &Launch, plan: &Plan.Plan) -> ptr {
   if read != .good {
     Terminal.say_number(
       before = "refused: the node plan is not one this platform runs (",
-      number = u64(u32(read)),
+      number = u32(read),
       after = ")\n",
     )
     return null
@@ -526,10 +536,10 @@ fn map_node(l: &Launch, plan: &Plan.Plan) -> ptr {
         after = " bytes are in use; retire a plan the node no longer uses, or raise the node's code pool\n",
       )
     }
-    short, magic, header, layout, ordinal, function, kind, cell, unwind, padding, trailing, extent, thunk, unverified, slot, interface, signature, raw {
+    short, magic, header, layout, ordinal, function, kind, cell, unwind, padding, trailing, extent, thunk, split, unverified, slot, interface, signature, raw {
       Terminal.say_number(
         before = if u32(refused) < 10 then "refused PKM0" else "refused PKM",
-        number = u64(u32(refused)),
+        number = u32(refused),
         after = "\n",
       )
     }

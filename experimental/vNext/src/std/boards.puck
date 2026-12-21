@@ -152,7 +152,7 @@ export fn rook_filled(sliders: u64, occupied: u64) -> u64 {
 
 every(a: u32 in 0..64, b: u32 in 0..64, occupied: u64) {
   let (x, y) = (1 << u64(a), 1 << u64(b))
-  rook_filled(sliders = 1 << u64(a), occupied = occupied) == rook_walked(square = a, occupied = occupied)
+  rook_filled(sliders = 1 << a, occupied = occupied) == rook_walked(square = a, occupied = occupied)
       and rook_filled(sliders = x | y, occupied = occupied) == rook_filled(sliders = x, occupied = occupied)
               | rook_filled(sliders = y, occupied = occupied)
 }
@@ -167,5 +167,5 @@ export fn bishop_filled(sliders: u64, occupied: u64) -> u64 {
 }
 
 every(square: u32 in 0..64, occupied: u64) {
-  bishop_filled(sliders = 1 << u64(square), occupied = occupied) == bishop_walked(square = square, occupied = occupied)
+  bishop_filled(sliders = 1 << square, occupied = occupied) == bishop_walked(square = square, occupied = occupied)
 }

@@ -57,7 +57,7 @@ public sealed class Inliner {
     /// <param name="keep">Functions (as <c>Module.name</c> without a generic specialization suffix) whose calls are not inlined so recorded call and branch statistics stay in their own bodies.</param>
     /// <param name="pieces">Reuses cached results for functions whose key is present instead of re-inlining, and stores new results. Disabled when <paramref name="keep"/> is set or during a recording build.</param>
     public static Module Run(Module m, IReadOnlyList<string> roots, Func<string, bool>? keep = null, Pieces? pieces = null) {
-        m = Reached(m, roots);
+        m = Reached(Versions.Made(m), roots);
         var inliner = new Inliner(m, roots) { keep = keep };
         if (keep is null && CallRecords.Recorded is null) {
             inliner.pieces = pieces;
@@ -116,8 +116,8 @@ public sealed class Inliner {
         }
         var body = new Body(this, functions[name]) { Asked = pieces is null ? null : [] };
         var run = body.Run();
-        var whole = Unroll.Run(run).Body;
-        var leaf = !Rewrite.All(whole).Any(i => i is Loop or Call or CallPointer);
+        var whole = Unroll.ByTwo(Unroll.Fully(run)).Body;
+        var leaf = !Rewrite.All(whole).Any(i => i is Loop or Call or CallPointer or Pir.Split);
         made.Add(name, f = (run, Size(leaf ? whole : run.Body), leaf));
         order.Add(name);
         if (pieces is not null) {
@@ -197,6 +197,8 @@ public sealed class Inliner {
         readonly HashSet<string> names = [.. f.Params.Select(p => p.Name), .. Rewrite.All(f.Body).SelectMany(i => i.Defines.Concat(i.Regions.SelectMany(r => r.Params))).Select(v => v.Name)];
         readonly Dictionary<string, Value> now = new(StringComparer.Ordinal);
         readonly Dictionary<string, BigInteger[]> known = new(StringComparer.Ordinal);
+        /// <summary>The ranges that proofs give their values.</summary>
+        readonly Dictionary<string, (BigInteger Low, BigInteger High)> proved = new(StringComparer.Ordinal);
         /// <summary>Known scalar lanes for each constructed or updated vector, enabling direct <see cref="Extract"/> forwarding.</summary>
         readonly Dictionary<string, Value?[]> lanes = new(StringComparer.Ordinal);
         List<Instr> made = [];
@@ -243,6 +245,13 @@ public sealed class Inliner {
                     Constant(p.Result, holds ? value : [.. value.Select(_ => p.NotZero && p.Low.IsZero ? BigInteger.One : p.Low)]);
                     return;
                 }
+                case Prove p when proved.TryGetValue(Of(p.A).Name, out var range) && (p.Low > range.High || p.High < range.Low):
+                    // So does a claim that contradicts one made around the call.
+                    Constant(p.Result, [.. Enumerable.Repeat(p.NotZero && p.Low.IsZero ? BigInteger.One : p.Low, p.Result.Type.Lanes)]);
+                    return;
+                case Prove p:
+                    proved[p.Result.Name] = (p.Low, p.High);
+                    break;
                 case Const c when !c.Result.Type.IsFloat:
                     known[c.Result.Name] = [.. c.Lanes.Select(l => Literals.Value(c.Result.Type.Element, l))];
                     break;

@@ -138,7 +138,7 @@ export fn tell_end(code: u32) {
   } else if code != 3 {
     Texts.put(w = &w, text = "\n(0x")
     let bytes = stack([u8; 4])
-    for i in 0..4 { bytes[i] = u8((code >> u32(24 - i * 8)) & 255) }
+    for i in 0..4 { bytes[i] = (code >> (24 - i * 8)) & 255 }
     Texts.put_hex(w = &w, bytes = bytes)
     Texts.put(w = &w, text = ")\n")
   }

@@ -22,14 +22,29 @@ sealed class Emitter {
 
     public static byte[] Emit(Cfg cfg, EntryInterface iface) => new Emitter().Write(cfg, iface);
 
+    bool integers64;
+    readonly Dictionary<Kind, uint> pairs = [];
+
     uint Type(PType t) {
+        if (t.Width >= 64 && !integers64) {
+            asm.Capability(11); // Int64
+            integers64 = true;
+        }
+        if (t.Width == 128) {
+            if (!pairs.TryGetValue(t.Kind, out var pair)) {
+                var word = asm.TypeInt(64, t.IsSigned);
+                pairs[t.Kind] = pair = asm.TypeStruct(word, word);
+            }
+            return pair;
+        }
         var scalar = t.Kind switch {
             Kind.Bool => asm.TypeBool(),
             Kind.I32 => asm.TypeInt(32, true),
             Kind.U32 => asm.TypeInt(32, false),
             Kind.Float32 => asm.TypeFloat(32),
-            Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.U128 or Kind.I128
-                or Kind.Unit64 or Kind.Ptr => throw new BackEndDefect($"Unsupported type `{t}` reached SPIR-V emission"),
+            Kind.I64 or Kind.Fixed64 or Kind.Unit64 => asm.TypeInt(64, true),
+            Kind.U64 => asm.TypeInt(64, false),
+            Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.U128 or Kind.I128 or Kind.Open or Kind.Ptr => throw new BackEndDefect($"Unsupported type `{t}` reached SPIR-V emission"),
         };
         return t.IsVector ? asm.TypeVector(scalar, (uint)t.Lanes) : scalar;
     }
@@ -37,7 +52,7 @@ sealed class Emitter {
     uint Ref(Val v) {
         if (v.IsConstant) {
             var scalar = v.Type.Element;
-            uint Lane(ulong bits) => scalar.Kind == Kind.Bool ? asm.ConstantBool(Type(scalar), bits != 0) : asm.Constant(Type(scalar), (uint)bits);
+            uint Lane(ulong bits) => scalar.Kind == Kind.Bool ? asm.ConstantBool(Type(scalar), bits != 0) : scalar.Width == 64 ? asm.Constant64(Type(scalar), bits) : asm.Constant(Type(scalar), (uint)bits);
             return v.Type.IsVector ? asm.ConstantComposite(Type(v.Type), [.. v.Lanes!.Select(Lane)]) : Lane(v.Lanes![0]);
         }
         if (!ids.TryGetValue(v, out var id)) {
@@ -91,7 +106,7 @@ sealed class Emitter {
         asm.Capability(1);                      // Shader
         asm.MemoryModel(0, 1);                  // Logical GLSL450
         var inputs = iface.Inputs.Select(x => Interface(x.Binding, x.Type, Input, iface.Stage == Stage.Fragment && !x.Type.IsFloat)).ToList();
-        var outputs = iface.Outputs.Select(x => Interface(x.Binding, x.Type, Output, false)).ToList();
+        var outputs = iface.Outputs.Where(x => iface.Stage != Stage.Compute).Select(x => Interface(x.Binding, x.Type, Output, false)).ToList();
         uint pushVar = 0, pushStruct = 0;
         if (iface.Push is { } p) {
             pushStruct = asm.TypeStruct([.. p.Members.Select(m => Type(m.Type))]);
@@ -101,22 +116,28 @@ sealed class Emitter {
             }
             pushVar = asm.Variable(asm.TypePointer(PushConstant, pushStruct), PushConstant);
         }
-        uint words = 0;
         var blocks = cfg.ReversePostorder().ToList();
-        if (blocks.Any(b => b.Body.Any(n => n is LoadShown))) {
-            var array = asm.TypeRuntimeArray(Type(PType.U32));
-            asm.Decorate(array, ArrayStride, 4);
+        uint array = 0;
+        uint Buffer(uint binding, bool writable) {
+            // Each binding has its own block. Both blocks use the same array type.
+            if (array == 0) {
+                array = asm.TypeRuntimeArray(Type(PType.U32));
+                asm.Decorate(array, ArrayStride, 4);
+            }
             var block = asm.TypeStruct(array);
             asm.Decorate(block, BlockDecoration);
-            asm.MemberDecorate(block, 0, NonWritable);
+            if (!writable) asm.MemberDecorate(block, 0, NonWritable);
             asm.MemberDecorate(block, 0, Offset, 0);
-            words = asm.Variable(asm.TypePointer(StorageBuffer, block), StorageBuffer);
+            var words = asm.Variable(asm.TypePointer(StorageBuffer, block), StorageBuffer);
             asm.Decorate(words, DescriptorSet, 0);
-            asm.Decorate(words, BoundTo, 0);
+            asm.Decorate(words, BoundTo, binding);
+            return words;
         }
+        var words = blocks.Any(b => b.Body.Any(n => n is LoadShown { Computed: false })) ? Buffer(0, false) : 0;
+        var computed = blocks.Any(b => b.Body.Any(n => n is StoreWord or LoadShown { Computed: true })) ? Buffer(1, iface.Stage == Stage.Compute) : 0;
         var main = asm.Id();
         var (model, _) = Model(iface.Stage);
-        asm.EntryPoint(model, main, "main", [.. inputs, .. outputs, .. new[] { pushVar, words }.Where(v => v != 0)]);
+        asm.EntryPoint(model, main, "main", [.. inputs, .. outputs, .. new[] { pushVar, words, computed }.Where(v => v != 0)]);
         if (iface.Stage == Stage.Fragment) {
             asm.ExecutionMode(main, 7);         // OriginUpperLeft
             if (iface.Outputs.Any(x => x.Binding.Builtin == "frag_depth")) {
@@ -154,8 +175,13 @@ sealed class Emitter {
                         break;
                     }
                     case LoadShown l: {
-                        var at = asm.Result(Ops.AccessChain, asm.TypePointer(StorageBuffer, Type(PType.U32)), words, asm.Constant(asm.TypeInt(32, true), 0), Ref(l.Index));
+                        var at = asm.Result(Ops.AccessChain, asm.TypePointer(StorageBuffer, Type(PType.U32)), l.Computed ? computed : words, asm.Constant(asm.TypeInt(32, true), 0), Ref(l.Index));
                         asm.Code(Ops.Load, Type(l.Out.Type), Ref(l.Out), at);
+                        break;
+                    }
+                    case StoreWord s: {
+                        var at = asm.Result(Ops.AccessChain, asm.TypePointer(StorageBuffer, Type(PType.U32)), computed, asm.Constant(asm.TypeInt(32, true), 0), Ref(s.Index));
+                        asm.Code(Ops.Store, at, Ref(s.Word));
                         break;
                     }
                     case StoreOutput s:

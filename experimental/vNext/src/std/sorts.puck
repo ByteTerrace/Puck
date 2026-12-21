@@ -1,5 +1,6 @@
-/// Stable ascending sort for `u64` keys with parallel `u32` payload indices: insertion sort for nearly sorted input,
-/// rank sort for few keys, LSD radix sort for the rest.
+/// Two stable sorts. `order` puts anything in the order of a rule, such as units by their distance. `by_key` sorts
+/// `u64` keys with parallel `u32` indices, and is the faster one where the rule is a number: insertion sort for nearly
+/// sorted input, rank sort for few keys, LSD radix sort for the rest.
 module Sorts
 
 // Use rank sort with stack scratch buffers up to this many keys when insertion sort does not finish.
@@ -201,12 +202,12 @@ every(keys: [u64]) {
   let room_ids = stack([u32; 40])
   for i in 0..n {
     sorted[i] = keys[i]
-    ids[i] = u32(i)
+    ids[i] = i
   }
   not by_key(keys = sorted[0..n], ids = ids[0..n + 1], room = room, room_ids = room_ids)
   by_key(keys = sorted[0..n], ids = ids[0..n], room = room[0..0], room_ids = room_ids) == (n <= few)
   by_key(keys = sorted[0..n], ids = ids[0..n], room = room, room_ids = room_ids[0..0]) == (n <= few)
-  for i in 0..n { n <= few or (sorted[i] == keys[i] and u64(ids[i]) == i) }
+  for i in 0..n { n <= few or (sorted[i] == keys[i] and ids[i] == i) }
   by_key(keys = sorted[0..n], ids = ids[0..n], room = room, room_ids = room_ids)
   for i in 0..n {
     let key = keys[ids[i]] else { return false }
@@ -234,7 +235,7 @@ fn over_and_over(values: u32 in 1..=8, count: u32 in 0..=80) -> bool {
   return true
 }
 
-fn twice(value: u32 in 0..=80, more: bool) -> u64 { return (u64(value) << 4) | (if more then u64(value) << 40 else 0) }
+fn twice(value: u32 in 0..=80, more: bool) -> u64 { return (value << 4) | (if more then u64(value) << 40 else 0) }
 
 // Covers radix sort directly (values = 2), radix sort after insertion sort stops early (values = 8), and already-sorted
 // input (values = 1). None of these cases hits rank sort (counts 40 and 80 exceed max(24, 18 + deciding bits)).
@@ -244,4 +245,163 @@ example {
   over_and_over(values = 8, count = 40)
   over_and_over(values = 8, count = 80)
   over_and_over(values = 1, count = 80)
+}
+
+// ---- by a rule
+
+// Runs this short are sorted on the elements themselves. Their pairs are no more than the calls promised below.
+const short: u64 = 7
+/// The most elements that `order` takes.
+export const most_ordered: u64 = 4096
+
+// Insertion sort. Equal elements never pass one another.
+fn settle(of: &[T], before: fn(a: T, b: T) -> bool) where T in any {
+  for i in 1..length(of) bound 4294967295 {
+    let held = of[i]
+    var free: u64 = i
+    while free > 0 bound 4294967295 {
+      let left = of[free - 1] else { break }
+      if not before(a = held, b = left) { break }
+      of[free] = left else { break }
+      free -= 1
+    }
+    of[free] = held else { return }
+  }
+}
+
+// Merges each two neighbouring runs of `width` places. Of equals the left one goes first. Runs in order already are only copied.
+fn merged(of: [T], from: [u32], to: &[u32], width: u64 in 1.., before: fn(a: T, b: T) -> bool) -> bool where T in any {
+  let n = length(from)
+  if length(to) != n { return false }
+  var at: u64 = 0       // the next place of the left run
+  var end: u64 = min(width, n)      // where the left run ends
+  var right: u64 = end  // the next place of the right run
+  var last: u64 = min(2 * width, n) else { return false }  // where the right run ends
+  for k in 0..n bound 4294967295 {
+    if at == end and right == last {
+      at = last
+      end = min(at + width, n) else { return false }
+      right = end
+      last = min(right + width, n) else { return false }
+    }
+    var takes = at == end
+    if at < end and right < last {
+      let (i, j) = (from[at], from[right]) else { return false }
+      let one = of[i] else { return false }
+      let other = of[j] else { return false }
+      takes = before(a = other, b = one)
+    }
+    if takes {
+      to[k] = from[right] else { return false }
+      right += 1
+    } else {
+      to[k] = from[at] else { return false }
+      at += 1
+    }
+  }
+  return true
+}
+
+// Moves each element to its place at once: the one that belongs at `k` lies at `from[k]`. A place that is done says so itself.
+fn placed(of: &[T], from: &[u32]) -> bool where T in any {
+  let n = length(of)
+  for k in 0..n bound 4294967295 {
+    let start = from[k] else { return false }
+    if start == k { continue }
+    let held = of[k]
+    var to: u64 = k
+    // All these loops together take no more turns than there are elements.
+    for _ in 0..n bound 4294967295 {
+      let next = from[to] else { return false }
+      from[to] = to else { return false }
+      if next == k { break }
+      of[to] = of[next] else { return false }
+      to = next
+    }
+    of[to] = held else { return false }
+  }
+  return true
+}
+
+/// Does what `order` does for any number of elements. `room` holds two numbers for each element. Returns `false`, and
+/// changes nothing, if it is shorter.
+export fn order_in(of: &[T], room: &[u32], before: fn(a: T, b: T) -> bool) -> bool where T in any {
+  let n = length(of)
+  if n <= short {
+    settle(of = of, before = before)
+    return true
+  }
+  let here = &room[0..n] else { return false }
+  let there = &room[n..n * 2] else { return false }
+  for i in 0..n bound 4294967295 { here[i] = i }
+  var away = false
+  for step in 0..32 {
+    let width: u64 = 1 << step
+    if width >= n { break }
+    if away {
+      if not merged(of = of, from = there, to = here, width = width, before = before) { return false }
+    } else {
+      if not merged(of = of, from = here, to = there, width = width, before = before) { return false }
+    }
+    away = not away
+  }
+  return placed(of = of, from = if away then there else here)
+}
+
+/// Puts the elements in the order of the rule `before`, asking it at most n log2 n times (the logarithm rounded up) for
+/// n elements. Equal elements keep their order. The rule says whether the first of two elements comes before the
+/// second. Above 7 elements each of them moves once. For more than 4,096 use `order_in`, and hand over room.
+///
+///     Sorts.order(of = hand, before = (a, b) { a.rank < b.rank })
+export fn order(of: &[T], before: fn(a: T, b: T) -> bool) where T in any where length(of) <= most_ordered {
+  let _ = order_in(of = of, room = stack([u32; length(of) * 2]), before = before)
+}
+
+// Each element is still there, none stands before one that belongs before it, and equals keep the order that they came in.
+every(all: [u8x2]) {
+  let n = min(length(all), 64)
+  let sorted = stack([u8x2; 64])
+  for i in 0..n { sorted[i] = (all[i].x % 5, i) }
+  order(of = sorted[0..n], before = (a, b) { a.x < b.x })
+  for i in 1..n { sorted[i - 1].x < sorted[i].x or (sorted[i - 1].x == sorted[i].x and sorted[i - 1].y < sorted[i].y) }
+  for i in 0..n {
+    let was = all[sorted[i].y] else { return false }
+    was.x % 5 == sorted[i].x
+  }
+}
+
+example {
+  let many = stack([u32; 4097])
+  // Room for one too few changes nothing.
+  not order_in(of = many, room = stack([u32; 8193]), before = (a, b) { a < b })
+  // Falling numbers: each merge has all its work to do.
+  for i in 0..4096 { many[i] = 4096 - i }
+  order(of = many[0..4096], before = (a, b) { a < b })
+  for i in 0..4096 { many[i] == i + 1 }
+}
+
+// A hand or a list of units on a screen, by a number that each has.
+usual(seed: u32) {
+  let units = stack([u8x4; 32])
+  for i in 0..32 { units[i] = (wrap((seed ^ i) * 2654435761) >> 24, i, 0, 0) }
+  order(of = units, before = (a, b) { a.x < b.x })
+}
+
+// Sorts `n` mixed numbers by their tens, and returns how often the rule was asked, or `none` if two stand wrong.
+fn questions(n: u32 in 0..=300) -> u32? {
+  let numbers = stack([u32; 300])
+  for i in 0..n { numbers[i] = i * 7919 % 211 }
+  var asked: u32 = 0
+  order(of = numbers[0..n], before = (a, b) {
+    asked = wrap(asked + 1)
+    a / 10 < b / 10
+  })
+  for i in 1..n { if numbers[i - 1] / 10 > numbers[i] / 10 { return none } }
+  return asked
+}
+
+every(n: u32 in 0..=300) {
+  let asked = questions(n = n) else { return false }
+  let halvings = if n == 0 then 0 else 32 - lzcnt(n - 1)  // log2 n, rounded up
+  asked <= n * halvings
 }

@@ -5,16 +5,18 @@ raw module Map
 import Os
 import Bytes
 import Cas
+import Cpu
 import Pkm
 import Plan
 import Pool
+import Team
 import Texts
 import Views
 
-/// Reason mapping failed, matching numeric PKM codes. Values 1..=13 mirror `Pkm.Refusal`.
+/// Reason mapping failed, matching numeric PKM codes. Values 1..=14 mirror `Pkm.Refusal`.
 export enum Refusal: u32 {
   none = 0 short = 1 magic = 2 header = 3 layout = 4 ordinal = 5 function = 6 kind = 7 cell = 8 unwind = 9 padding = 10
-  trailing = 11 extent = 12 thunk = 13
+  trailing = 11 extent = 12 thunk = 13 split = 14
   unverified = 20      /// image missing or failed SHA-256 verification
   slot = 21            /// binding slot does not match its import entry
   interface = 22
@@ -64,7 +66,7 @@ fn check(root: ptr, plan: &Plan.Plan, entries: &[Entry]) -> Refusal {
   for i in 0..length(entries) bound 4096 {
     let e = &entries[i]
     let next = stack(Plan.Code)
-    if not Plan.next_code(r = &r, code = &next) { return .slot }
+    if not Plan.next_code(r = &r, isa = Cpu.isa(), code = &next) { return .slot }
     e.slots = next.slots
     let name = next.image[0..32] else { return .header }
     let opened = stack(Texts.Cursor)
@@ -73,7 +75,9 @@ fn check(root: ptr, plan: &Plan.Plan, entries: &[Entry]) -> Refusal {
     if found != .good { return .unverified }
     e.file = opened.rest
     let refused = Pkm.read(file = e.file, image = &e.image)
-    if refused != .none { return Refusal(u32(refused)) else .header }
+    if refused != .none { return Refusal(u32(refused)) }
+    // Code for ISA 2 under another number would run on a processor without it.
+    if e.image.isa != next.isa { return .header }
     if e.image.raw and not plan.node { return .raw }
     if not paired(e = &e, codes = length(entries)) { return .slot }
   }
@@ -93,13 +97,16 @@ fn paired(e: &Entry, codes: u64) -> bool {
     match import.kind {
       none { return false }
       function {
-        if u64(code) >= codes or ordinal != import.ordinal { return false }
+        if code >= codes or ordinal != import.ordinal { return false }
       }
       cell {
         if code != 0xFFFFFFFF or ordinal != 0 { return false }
       }
       platform {
         if code != 0xFFFFFFFE or ordinal != 0 { return false }
+      }
+      split {
+        if code != 0xFFFFFFFD or ordinal != 0 { return false }
       }
     }
   }
@@ -112,7 +119,7 @@ fn place(entries: &[Entry]) -> Refusal {
     e.at = Pool.take(bytes = e.image.extent)
     if u64(e.at) == 0 { return .full }
     copy(to = e.at, from = e.image.text)
-    copy(to = e.at + u64(e.image.constants_at), from = e.image.constants)
+    copy(to = e.at + e.image.constants_at, from = e.image.constants)
   }
   return .none
 }
@@ -125,11 +132,11 @@ fn fill(entries: &[Entry]) -> Refusal {
     let refused = fill_slots(e = &e, entries = &entries)
     if refused != .none { return refused }
     let code = u64(e.image.constants_at)
-    let rest = wrap(u64(e.image.extent) - code)
+    let rest = wrap(e.image.extent - code)
     // Modules containing only state or generic functions emit zero code bytes.
     if code > 0 and not Os.protect(at = e.at, bytes = code, executable = true) { return .pages }
     if rest > 0 and not Os.protect(at = e.at + code, bytes = rest, executable = false) { return .pages }
-    if not Os.add_unwind(rows = e.at + u64(e.image.unwind_at), count = e.image.unwind, base = e.at) {
+    if not Os.add_unwind(rows = e.at + e.image.unwind_at, count = e.image.unwind, base = e.at) {
       return .pages
     }
     e.unwinds = e.image.unwind > 0
@@ -137,18 +144,19 @@ fn fill(entries: &[Entry]) -> Refusal {
   return .none
 }
 
-// Populates each import slot with the resolved export address, data-cell pointer, or platform thunk address.
+// Populates each import slot with the resolved export address, data-cell pointer, platform thunk address, or the address of
+// the function that runs a loop on several cores.
 fn fill_slots(e: &Entry, entries: &[Entry]) -> Refusal {
   let count = e.image.slots
   if count == 0 { return .none }
-  e.cells = Os.reserve(bytes = u64(count) * 64)
+  e.cells = Os.reserve(bytes = count * 64)
   if u64(e.cells) == 0 { return .pages }
   let imports = stack(Texts.Cursor)
   imports.rest = e.image.imports
   let slots = stack(Texts.Cursor)
   slots.rest = e.slots
   let import = stack(Pkm.Import)
-  let to = claim(&[u64], e.at + u64(e.image.slots_at), min(count, 268435456))
+  let to = claim(&[u64], e.at + e.image.slots_at, min(count, 268435456))
   for i in 0..length(to) bound 268435456 {
     if not Pkm.next_import(r = &imports, import = &import) { return .slot }
     let code = Texts.word(r = &slots) else { return .slot }
@@ -156,16 +164,21 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> Refusal {
     match import.kind {
       none { return .kind }
       function {
-        let index = u64(code)
+        let index = code
         let other = &entries[index] else { return .slot }
         let export = stack(Pkm.Export)
         if not Views.equal(a = other.image.interface, b = import.interface) { return .interface }
         if not Pkm.export_at(image = &other.image, ordinal = ordinal, export = &export) { return .slot }
         if not Views.equal(a = export.signature, b = import.signature) { return .signature }
-        to[i] = u64(other.at + u64(export.at))
+        to[i] = u64(other.at + export.at)
       }
       cell { to[i] = u64(e.cells + i * 64) }
-      platform { to[i] = u64(e.at + u64(if Os.platform() == .linux then import.ordinal else import.win64)) }
+      platform { to[i] = u64(e.at + (if Os.platform() == .linux then import.ordinal else import.win64)) }
+      split {
+        let split = Team.entry_point(signature = import.signature)
+        if split == null { return .signature }
+        to[i] = u64(split)
+      }
     }
   }
   return .none
@@ -175,11 +188,11 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> Refusal {
 export fn export_address(mapping: ptr, code: u32, ordinal: u32) -> ptr {
   let mappings = claim(&[Mapping], mapping, 1)
   let entries = claim(&[Entry], mapping + size(Mapping), min(mappings[0].plan.codes, 4096))
-  let index = u64(code)
+  let index = code
   let e = &entries[index] else { return null }
   let export = stack(Pkm.Export)
   if not Pkm.export_at(image = &e.image, ordinal = ordinal, export = &export) { return null }
-  return e.at + u64(export.at)
+  return e.at + export.at
 }
 
 /// Returns the mapped address of export `ordinal` in block `instance`, or null if absent.
@@ -203,7 +216,7 @@ export fn unmap(mapping: ptr) {
   let entries = claim(&[Entry], mapping + size(Mapping), min(m.plan.codes, 4096))
   for i in 0..length(entries) bound 4096 {
     let e = &entries[i]
-    if e.unwinds { let _ = Os.remove_unwind(rows = e.at + u64(e.image.unwind_at)) }
+    if e.unwinds { let _ = Os.remove_unwind(rows = e.at + e.image.unwind_at) }
     if u64(e.at) != 0 { Pool.give(at = e.at, bytes = e.image.extent) }
     if u64(e.cells) != 0 { Os.release(at = e.cells) }
     if length(e.file) > 0 { Cas.drop(view = address(e.file)) }

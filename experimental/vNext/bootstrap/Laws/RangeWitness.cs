@@ -40,7 +40,18 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
         public readonly Dictionary<Variable, BigInteger[][]> Now = [];
         public readonly Dictionary<Expr, Exact[]> Met = new(ReferenceEqualityComparer.Instance);
         public BigInteger[][] Result = [];
+        /// <summary>What this call was given for each of its parameters of type `fn(...)`: the block and the call that it stands in.</summary>
+        public readonly Dictionary<Variable, (Frame Around, Handed Block)> Given = [];
+        /// <summary>What stands for the type that the function leaves open, or null.</summary>
+        public Ty? With { get; init; }
     }
+
+    /// <summary>A type as it is in this call.</summary>
+    Ty Now(Ty t) => at.With is { } with ? t.Closed(with) : t;
+    /// <summary>Which value of a <paramref name="type"/> as written value number <paramref name="leaf"/> is in this call.</summary>
+    int Now(Ty type, int leaf) => at.With is { } with ? Ty.LeafIn(type, with, leaf) : leaf;
+    BigInteger[][] Some(BigInteger[][] all, Ty type, int leaf, int count) => all[Now(type, leaf)..Now(type, leaf + count)];
+
     enum Way { On, Break, Continue, Return }
 
     Frame at = null!;
@@ -90,8 +101,18 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
         if (type is Ty.Plain { Type: var t } && Counts(t)) {
             foreach (var v in made[0]) Within(type.Domain, v, what);
         }
+        if (type is Ty.Record { Facts.Count: > 0 } r && Broken(r, made) is { } wrong) Claim(false, () => $"`{wrong.Said}` of `{r}` does not hold in {what()}");
         return made;
     }
+
+    /// <summary>What a struct says of its members that these do not satisfy, if anything.</summary>
+    public static Fact? Broken(Ty.Record r, BigInteger[][] made) {
+        int Leaf(FactName n) => r.Members.Take(n.Of).Sum(m => m.Type.Leaves.Count()) + n.Leaf;
+        return r.Facts.FirstOrDefault(f => f.Names.Aggregate(f.Plus, (sum, n) => sum + n.Times * made[Leaf(n)][Math.Max(0, n.Lane)]) > 0);
+    }
+
+    /// <summary>Writes a value where nothing is checked, as the caller of a function would have made it.</summary>
+    public void Lay(byte[] bytes, int offset, Ty type, BigInteger[][] values) => Put(bytes, offset, type, values, type.InMemory());
 
     // ---- formulas
 
@@ -199,7 +220,8 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
                 return l.Type == Ty.Ptr ? [[0]] : l.Type.Held is { IsFloat: false } word ? [[.. l.Lanes.Select(b => Stored(word, (BigInteger)b))]] : throw new Uncovered("a floating-point number");
             case Read r: {
                 if (!at.Now.TryGetValue(r.Place.Root, out var all)) throw new Uncovered($"a {r.Place.Root.Kind} variable");
-                return r.Place.Lane >= 0 ? [[all[r.Place.Leaf][r.Place.Lane]]] : all[r.Place.Leaf..(r.Place.Leaf + r.Place.Count)];
+                var whole = r.Place.Root.Type;
+                return r.Place.Lane >= 0 ? [[all[Now(whole, r.Place.Leaf)][r.Place.Lane]]] : Some(all, whole, r.Place.Leaf, r.Place.Count);
             }
             case Operate { Type.Held: { IsFixed: true } t, Op: Arith.Div } o: {
                 // A stored divisor is rounded first; one that is a whole number stays as it is.
@@ -248,12 +270,14 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
             }
             case Cast c:
                 return Converted(c);
+            case Build { Type: Ty.Maybe, Parts: [Retyped { Type: Ty.Enum } name, var there] }:
+                return [.. Eval(name.A), .. Eval(there)];  // Whether the number names a variant is what the second part says.
             case Build { Type: Ty.Record or Ty.View or Ty.Maybe or Ty.Enum } b:
                 return [.. b.Parts.SelectMany(Eval)];
             case Build b:
                 return [[.. b.Parts.SelectMany(p => Eval(p)[0])]];
             case Pick p when Eval(p.From) is var from:
-                return p.Lane >= 0 ? [[from[p.Leaf][p.Lane]]] : from[p.Leaf..(p.Leaf + p.Count)];
+                return p.Lane >= 0 ? [[from[Now(p.From.Type, p.Leaf)][p.Lane]]] : Some(from, p.From.Type, p.Leaf, p.Count);
             case TableRead r: {
                 var index = One(r.At);
                 var table = at.Module.Tables.First(x => x.Name == r.Table);
@@ -270,6 +294,11 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
             }
             case Sequence q:
                 return Led(q, () => Eval(q.Then));
+            case Retyped { Type: Ty.Enum { Set: false } of } r: {
+                var number = Eval(r.A);
+                Claim(of.Values.Any(v => v.Number == number[0][0]), () => $"{Name(r.A)} is {number[0][0]}, which names no variant of `{of}`, and the checker says that it always does");
+                return number;
+            }
             case Retyped r:
                 return Eval(r.A);
             case HeldPlace h:
@@ -309,18 +338,24 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
                 return [[Place(new byte[b.Bytes])]];
             case SymbolAddress s when at.Module.Tables.FirstOrDefault(x => x.Name == s.Symbol) is { } table:
                 return [[Place([.. table.Values.SelectMany(x => Bytes((BigInteger)x, Size(table.Element)))])]];
+            case Advance { Over: { } over } a when Now(over) is var of:
+                return [[One(a.From) + (a.Member >= 0 ? Measure.Struct((StructType)of.InMemory(), LayoutRule.State).Offsets[a.Member] : One(a.By) * new Ty.View(of, false).Stride)]];
             case Advance a:
                 return [[One(a.From) + One(a.By) * a.Stride]];
             case MemoryRead m: {
-                var made = Block(One(m.At)) is var (bytes, offset) ? Got(bytes, offset, m.Type, m.Type.InMemory()) : [];
+                var made = Block(One(m.At)) is var (bytes, offset) && Now(m.Type) is var type ? Got(bytes, offset, type, type.InMemory()) : [];
                 if (m.Holds is { } held) at.Now[held] = made;
                 return made;
             }
+            case Handed:
+                return [];
             case Invoke i: {
                 var args = i.Args.Select(Eval).ToArray();
+                handed = [.. i.Args.Select(a => a is not Handed h ? ((Frame, Handed)?)null : h.On is { } on ? at.Given[on] : (at, h))];
                 return i.Callee switch {
-                    Callee.Local l => Call(at.Module, l.Function, args),
-                    Callee.Outside { External: { Convention: Convention.Puck, Library: { } home } x } when modules(home) is { } m && m.Functions.FirstOrDefault(f => f.Name == x.Symbol) is { } f => Call(m, f, args),
+                    Callee.Given g => Block(at.Given[g.Parameter], args),
+                    Callee.Local l => Call(at.Module, l.Function, args, l.With is { } with ? Now(with) : null),
+                    Callee.Outside { External: { Convention: Convention.Puck, Library: { } home } x, With: var x0 } when modules(home) is { } m && m.Functions.FirstOrDefault(f => f.Name == x.Symbol) is { } f => Call(m, f, args, x0 is { } with ? Now(with) : null),
                     _ => throw new Uncovered("a call outside the program"),
                 };
             }
@@ -436,22 +471,47 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
 
     // ---- statements
 
-    public BigInteger[][] Call(ModuleSymbol module, FunctionSymbol f, BigInteger[][][] args) {
+    /// <summary>What the call about to be made gives for each parameter, beside its values.</summary>
+    (Frame Around, Handed Block)?[] handed = [];
+
+    /// <summary>Runs a block for one call of the behaviour that it stands for, among the variables where it is written.</summary>
+    BigInteger[][] Block((Frame Around, Handed Block) of, BigInteger[][][] args) {
+        var (inside, block, was) = (at, of.Block, giving);
+        at = of.Around;
+        var outer = at.Result;
+        try {
+            for (var i = 0; i < args.Length; i++) at.Now[block.Takes[i]] = Given(block.Takes[i].Type, args[i], () => $"`{block.Takes[i].Name}` of a block");
+            giving = block.As.Gives;
+            Run(block.Body);
+            return at.Result;
+        } finally {
+            at.Result = outer;
+            (giving, at) = (was, inside);
+        }
+    }
+
+    /// <summary>The type of what a block gives while it runs; null in a function's own code.</summary>
+    Ty? giving;
+
+    public BigInteger[][] Call(ModuleSymbol module, FunctionSymbol f, BigInteger[][][] args, Ty? with = null) {
         // A reused body names the parameters and fields of the check that made it.
         if (f.Kept is { } kept) (module, f) = (kept.Module, kept.Symbol);
-        var outer = at;
-        var frame = at = new Frame(module, f);
+        var (outer, block) = (at, giving);
+        var frame = at = new Frame(module, f) { With = with };
+        giving = null;
+        for (var i = 0; i < Math.Min(handed.Length, f.Parameters.Count); i++) if (handed[i] is { } h) frame.Given[f.Parameters[i]] = h;
+        handed = [];
         try {
-            for (var i = 0; i < args.Length; i++) frame.Now[f.Parameters[i]] = Given(f.Parameters[i].Type, args[i], () => $"`{f.Parameters[i].Name}` of `{f.Name}`");
+            for (var i = 0; i < args.Length; i++) frame.Now[f.Parameters[i]] = Given(Now(f.Parameters[i].Type), args[i], () => $"`{f.Parameters[i].Name}` of `{f.Name}`");
+            void Hold(Fact fact) => Claim(fact.Names.Aggregate(fact.Plus, (sum, n) => sum + n.Times * (n.Of < 0 ? frame.Result : args[n.Of])[Now(n.Of < 0 ? f.Result : f.Parameters[n.Of].Type, n.Leaf)][Math.Max(0, n.Lane)]) <= 0, () => $"`{fact.Said}` of `{f.Name}` does not hold");
+            foreach (var fact in f.Facts.Where(x => !x.OfResult)) Hold(fact);
             Run(f.Body);
-            if (f.End is { } end) {
-                var limit = end.Length ? args[end.Parameter][1][0] : args[end.Parameter][0][0];
-                var optional = f.Result is Ty.Maybe;
-                if (!optional || !frame.Result[^1][0].IsZero) Claim(frame.Result[0][0] + end.More <= limit, () => $"`{f.Name}` gives {frame.Result[0][0]}, past the end {limit} that it declares");
+            if (f.Result is not Ty.Maybe || !frame.Result[^1][0].IsZero) {
+                foreach (var fact in f.Facts.Where(x => x.OfResult)) Hold(fact);
             }
             return frame.Result;
         } finally {
-            at = outer;
+            (at, giving) = (outer, block);
         }
     }
 
@@ -465,16 +525,17 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
     Way Run(Statement s) {
         switch (s) {
             case Declare d:
-                at.Now[d.Variable] = Zeros(d.Variable.Type);
+                at.Now[d.Variable] = Zeros(Now(d.Variable.Type));
                 return Way.On;
             case Store x: {
-                var made = Given(x.Place.Type, Eval(x.Value), () => $"what `{x.Place.Root.Name}` takes");
-                var all = at.Now.TryGetValue(x.Place.Root, out var known) ? (BigInteger[][])known.Clone() : Zeros(x.Place.Root.Type);
+                var made = Given(Now(x.Place.Type), Eval(x.Value), () => $"what `{x.Place.Root.Name}` takes");
+                var all = at.Now.TryGetValue(x.Place.Root, out var known) ? (BigInteger[][])known.Clone() : Zeros(Now(x.Place.Root.Type));
+                var leaf = Now(x.Place.Root.Type, x.Place.Leaf);
                 if (x.Place.Lane >= 0) {
-                    all[x.Place.Leaf] = [.. all[x.Place.Leaf]];
-                    all[x.Place.Leaf][x.Place.Lane] = made[0][0];
+                    all[leaf] = [.. all[leaf]];
+                    all[leaf][x.Place.Lane] = made[0][0];
                 } else {
-                    made.CopyTo(all, x.Place.Leaf);
+                    made.CopyTo(all, leaf);
                 }
                 at.Now[x.Place.Root] = all;
                 return Way.On;
@@ -502,7 +563,7 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
                 return Way.On;
             case Leave l:
                 if (l.Discards) throw new Uncovered("a shader");
-                if (l.Value is { } value) at.Result = Given(at.Of.Result, Eval(value), () => $"what `{at.Of.Name}` gives");
+                if (l.Value is { } value) at.Result = Given(Now(giving ?? at.Of.Result), Eval(value), () => $"what `{at.Of.Name}` gives");
                 return Way.Return;
             case Break:
                 return Way.Break;
@@ -515,8 +576,9 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
                 return Way.On;
             case MemoryWrite w: {
                 var (bytes, offset) = Block(One(w.At));
-                var values = Given(w.Type, Eval(w.Value), () => "what memory takes");
-                Put(bytes, offset, w.Type, values, w.Type.InMemory());
+                var type = Now(w.Type);
+                var values = Given(type, Eval(w.Value), () => "what memory takes");
+                Put(bytes, offset, type, values, type.InMemory());
                 if (w.Holds is { } held) at.Now[held] = values;
                 return Way.On;
             }

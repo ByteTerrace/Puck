@@ -15,7 +15,7 @@ namespace Puck.Pir;
 /// <c>float32</c> follows .NET IEEE-754 round-to-nearest; <c>min</c>/<c>max</c> return the second operand on unordered inputs (matching <c>minss</c>/<c>maxss</c>).
 /// </remarks>
 public sealed class Interpreter(Module module, byte[] memory) {
-    readonly Dictionary<string, Function> functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
+    readonly Dictionary<string, Function> functions = Versions.Made(module).Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
     public byte[] Memory { get; } = memory;
     /// <summary>Gets the lowest address backed by <see cref="Memory"/> (allows leaving null unmapped).</summary>
     public int MemoryBase { get; init; }
@@ -31,8 +31,20 @@ public sealed class Interpreter(Module module, byte[] memory) {
     public Action<Binary, BigInteger>? Divided { get; init; }
     /// <summary>Gets an optional callback invoked when a loop finishes with its iteration count.</summary>
     public Action<Loop, long>? Turned { get; init; }
+    /// <summary>Is told the address and the number of bytes of each load, store and <c>stack</c>.</summary>
+    public Action<Instr, long, int>? Reached { get; init; }
+    /// <summary>Is told the number of a step before it runs, and may hand it other carried values than the step before left. The last call, with -1, is for the results.</summary>
+    public Func<Loop, long, Func<Value, BigInteger[]>, BigInteger[][], BigInteger[][]>? Handing { get; init; }
     /// <summary>Reports the bytes in use of each buffer whose length is known only when the code runs.</summary>
     public Action<Stack, long>? Cleared { get; init; }
+    /// <summary>Observes instruction entry and completion with live SSA values. Terminators only enter.</summary>
+    public Action<Instr, IReadOnlyDictionary<string, BigInteger[]>, bool>? Observe { get; set; }
+
+    /// <summary>
+    /// Gets an optional choice of the ranges that a <see cref="Split"/> runs, given its count and grain, in the order in which they run. They must cover every step once.
+    /// Without it, one range runs all steps in order.
+    /// </summary>
+    public Func<uint, int, IEnumerable<(uint From, uint To, uint Place)>>? Ranges { get; init; }
 
     /// <summary>Gets or sets the remaining instruction budget before throwing.</summary>
     public long Steps { get; set; } = long.MaxValue;
@@ -75,7 +87,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
         foreach (var u in i.Uses) {
             env[u.Name] = operand(u);
         }
-        new Interpreter(new Module("", Seq<PushBlock>.Empty, Seq<Function>.Empty), []).Step(i, env);
+        new Interpreter(new Module("", Seq<PushBlock>.Empty, Seq<Function>.Empty), []).Step<Ordinary>(i, env);
         return [.. i.Defines.Select(d => env[d.Name])];
     }
 
@@ -90,13 +102,24 @@ public sealed class Interpreter(Module module, byte[] memory) {
         return left.Values.Count == 0 ? [] : values;
     }
 
+    // Pick the observation mode once on entry. Specialize both methods on that choice, so the
+    // ordinary instruction loop, stores and nested regions need no tests for replay callbacks.
+    Instr Run(Seq<Instr> body, Dictionary<string, BigInteger[]> env, out BigInteger[][] values) =>
+        Observe != null ? Run<Observed>(body, env, out values) :
+        Reached != null ? Run<Accesses>(body, env, out values) : Run<Ordinary>(body, env, out values);
+
+    readonly struct Ordinary;
+    readonly struct Accesses;
+    readonly struct Observed;
+
     /// <summary>Executes a region. Because SSA names are unique per function, all regions share one environment table.</summary>
-    Instr Run(Seq<Instr> body, Dictionary<string, BigInteger[]> env, out BigInteger[][] values) {
+    Instr Run<T>(Seq<Instr> body, Dictionary<string, BigInteger[]> env, out BigInteger[][] values) where T : struct {
         foreach (var i in body) {
             // Count terminators as well, so even a loop containing only next consumes its budget.
             if (--Steps < 0) {
                 throw new InvalidOperationException("PIR execution exceeded the instruction limit");
             }
+            if (typeof(T) == typeof(Observed)) Observe!(i, env, true);
             switch (i) {
                 case Yield y: values = [.. y.Values.Select(v => env[v.Name])]; return y;
                 case Next n: values = [.. n.Values.Select(v => env[v.Name]), .. (n.While is { } w ? [env[w.Name]] : Array.Empty<BigInteger[]>())]; return n;
@@ -106,8 +129,9 @@ public sealed class Interpreter(Module module, byte[] memory) {
                         env[one.To.Name] = one.Lane;
                         Valued?.Invoke(i, one.Lane);
                     } else {
-                        Step(i, env);
+                        Step<T>(i, env);
                     }
+                    if (typeof(T) == typeof(Observed)) Observe!(i, env, false);
                     break;
             }
         }
@@ -146,7 +170,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
 
     readonly Dictionary<Const, BigInteger[]> constants = new(ReferenceEqualityComparer.Instance);
 
-    void Step(Instr instr, Dictionary<string, BigInteger[]> env) {
+    void Step<T>(Instr instr, Dictionary<string, BigInteger[]> env) where T : struct {
         BigInteger[] V(Value v) => env[v.Name];
         void Set(Value v, BigInteger[] x) => env[v.Name] = x;
         // Wrap address arithmetic to 64 bits before converting to the interpreter's int index.
@@ -167,6 +191,20 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             case Deposit d:
                 Set(d.Result, [d.Extracts ? Int.Extract(d.Result.Type.Kind, V(d.Bits)[0], V(d.Mask)[0]) : Int.Deposit(d.Result.Type.Kind, V(d.Bits)[0], V(d.Mask)[0])]);
+                break;
+            case Ternary t: {
+                var (a, b, c) = (V(t.A), V(t.B), V(t.C));
+                Set(t.Result, [.. Enumerable.Range(0, t.Result.Type.Lanes).Select(k => Int.Ternary(t.Result.Type.Kind, t.Table, a[a.Length == 1 ? 0 : k], b[b.Length == 1 ? 0 : k], c[c.Length == 1 ? 0 : k]))]);
+                break;
+            }
+            case MatchLanes m:
+                Set(m.Result, [.. V(m.A).Zip(V(m.B), (a, b) => a == b ? 255 : BigInteger.Zero)]);
+                break;
+            case BlendLanes b:
+                Set(b.Result, [.. V(b.Mask).Zip(V(b.A), V(b.B)).Select(x => x.First == 255 ? x.Second : x.First.IsZero ? x.Third : throw new Refusal("PIR07", "A lane of a mask has some bits set and some not"))]);
+                break;
+            case Disjoint d:
+                Set(d.Result, [V(d.A)[0] + V(d.SizeA)[0] <= V(d.B)[0] || V(d.B)[0] + V(d.SizeB)[0] <= V(d.A)[0] ? 1 : 0]);
                 break;
             case Checksum c:
                 Set(c.Result, [Int.Crc32(V(c.State)[0], V(c.Word)[0])]);
@@ -264,6 +302,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 var at = At(l.Address, l.Offset);
                 var t = l.Result.Type;
                 var size = Size(t.Element);
+                if (typeof(T) != typeof(Ordinary)) Reached?.Invoke(l, at, t.Lanes * size);
                 Set(l.Result, [.. Enumerable.Range(0, t.Lanes).Select(k => Read(t.Element, at + k * size))]);
                 break;
             }
@@ -272,6 +311,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 var t = s.Stored.Type;
                 var size = Size(t.Element);
                 var v = V(s.Stored);
+                if (typeof(T) != typeof(Ordinary)) Reached?.Invoke(s, at, t.Lanes * size);
                 for (var k = 0; k < t.Lanes; k++) {
                     Write(t.Element, at + k * size, v[k]);
                 }
@@ -309,6 +349,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                     top += (s.Bytes + 15) / 16 * 16;
                     Array.Resize(ref frames, Math.Max(frames.Length, top));
                 }
+                if (typeof(T) != typeof(Ordinary)) Reached?.Invoke(s, Frames + at, s.Bytes);
                 // What is not in use holds something else, so that a program that reads it is found out.
                 frames.AsSpan(at, s.Bytes).Fill(s.Used is null ? (byte)0 : (byte)0xCD);
                 if (s.Used is not null) {
@@ -345,6 +386,30 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 }
                 break;
             }
+            case Split s: {
+                var count = (uint)V(s.Count)[0];
+                // The first step that left the loop, and what it says if it is the first of a range that ended in a fault.
+                var (left, wrong) = ((BigInteger)count, (Refusal?)null);
+                foreach (var (from, to, place) in Ranges?.Invoke(count, s.Grain) ?? (count == 0 ? [] : [(0u, count, 0u)])) {
+                    if (from >= to || to > count || place >= Split.Places) {
+                        throw new InvalidOperationException($"A range of `split` must hold a step, end by {count} and have a place below {Split.Places}; found {from}..{to} at place {place}");
+                    }
+                    if (from > left) {
+                        continue;
+                    }
+                    try {
+                        var at = Call(s.Body, V(s.Context), [from], [to], [place])[0][0];
+                        if (at < from || at > to) {
+                            throw new InvalidOperationException($"`@{s.Body}` ran the steps {from}..{to} and returned {at}");
+                        }
+                        if (at < to) (left, wrong) = (at, null);
+                    } catch (Refusal r) when (r.Code == "fault") {
+                        (left, wrong) = (from, r);
+                    }
+                }
+                Set(s.Result, wrong is null ? [left] : throw wrong);
+                break;
+            }
             case If i: {
                 var holds = V(i.Cond)[0] != 0;
                 Chose?.Invoke(i, holds);
@@ -352,7 +417,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 if (region is null) {
                     break;
                 }
-                Run(region.Body, env, out var ys);
+                Run<T>(region.Body, env, out var ys);
                 for (var k = 0; k < i.Results.Count; k++) {
                     Set(i.Results[k], ys[k]);
                 }
@@ -370,6 +435,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 long turns = 0;
                 for (long iteration = 0; l.Bound == 0 || iteration < l.Bound; iteration++) {
                     turns = iteration + 1;
+                    carried = Handing?.Invoke(l, iteration, V, carried) ?? carried;
                     var ps = l.Body.Params;
                     var at = 0;
                     if (l.Index) {
@@ -379,7 +445,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                     for (var k = 0; k < carried.Length; k++) {
                         env[ps[at + k].Name] = carried[k];
                     }
-                    var next = (Next)Run(l.Body.Body, env, out var vs);
+                    var next = (Next)Run<T>(l.Body.Body, env, out var vs);
                     carried = vs[..carried.Length];
                     if (next.While is not null && vs[^1][0] == 0) {
                         break;
@@ -389,6 +455,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                     }
                 }
                 Turned?.Invoke(l, turns);
+                carried = Handing?.Invoke(l, -1, V, carried) ?? carried;
                 for (var k = 0; k < l.Results.Count; k++) {
                     Set(l.Results[k], carried[k]);
                 }

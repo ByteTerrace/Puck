@@ -10,6 +10,8 @@ import Vk
 import Wholes
 
 const most_passes: u32 = 16
+const group_size: u32 = 64
+const kernel_mode: u32 = 2
 const frames: u64 = 2                // Frames in flight.
 const nothing: u32 = 0xFFFFFFFF      // Sentinel offset for passes that read no present fields.
 
@@ -25,7 +27,7 @@ struct Pass {
   vertices: u32
   instances: u32
   shown: u32
-  depth: u32                         // Non-zero when the pass tests against the frame depth image.
+  depth: u32                         // 0 for color, 1 for depth, 2 for a compute pass.
   blend: Blend
 }
 
@@ -71,6 +73,9 @@ export struct Prepared {
   uses: Pipelines                    // Pipelines bound per pass (handle 0 means unused).
   buffer: u64                        // Storage buffer handle, or 0 if no present fields.
   memory: u64
+  work: u64                          // Device-local storage, one slice per frame in flight.
+  work_memory: u64
+  words: u32                         // Words per slice, summed in pass order.
   bytes: ptr                         // Host-mapped buffer pointer.
 }
 
@@ -78,7 +83,7 @@ export struct Prepared {
 /// sets, `made`, and the inactive slot; frames.puck publishes the slot index last. The frame thread reads active state
 /// and updates `mismatched`.
 export struct Block {
-  shows: u64                         // Descriptor set layout with one storage buffer binding.
+  shows: u64                         // Descriptor set layout for presented fields and computed elements.
   layout: u64                        // Pipeline layout combining shows and push constants; 0 until first prepare.
   pool: u64
   sets: [u64; 2]                     // One descriptor set per program slot.
@@ -190,22 +195,26 @@ export enum Outcome {
 
 // Push constants per pass (`spec/frame.md` §3): buffer word offsets for current and prior halves, interpolation factor,
 // and framebuffer dimensions in pixels.
-struct Pushed { now: u32 before: u32 between: float32 width: float32 height: float32 }
+struct Pushed { now: u32 before: u32 between: float32 width: float32 height: float32 work: u32 }
 
 // Creates descriptor set layout, descriptor pool, two descriptor sets, and pipeline layout once.
 fn make_layout(d: &Device.Block, w: &Block) -> bool {
   if w.layout != 0 { return true }
-  let binding = stack(size(Vk.DescriptorSetLayoutBinding))
-  Vk.DescriptorSetLayoutBinding(binding).descriptorType = .storage_buffer
-  Vk.DescriptorSetLayoutBinding(binding).descriptorCount = 1
-  Vk.DescriptorSetLayoutBinding(binding).stageFlags = .vertex | .fragment
+  let binding = stack(2 * size(Vk.DescriptorSetLayoutBinding))
+  for i in 0..2 {
+    let at = binding + i * size(Vk.DescriptorSetLayoutBinding)
+    Vk.DescriptorSetLayoutBinding(at).binding = u32(i)
+    Vk.DescriptorSetLayoutBinding(at).descriptorType = .storage_buffer
+    Vk.DescriptorSetLayoutBinding(at).descriptorCount = 1
+    Vk.DescriptorSetLayoutBinding(at).stageFlags = .vertex | .fragment | .compute
+  }
   let one = stack(size(Vk.DescriptorSetLayoutCreateInfo))
   Vk.startDescriptorSetLayoutCreateInfo(s = &Vk.DescriptorSetLayoutCreateInfo(one))
-  Vk.DescriptorSetLayoutCreateInfo(one).bindingCount = 1
+  Vk.DescriptorSetLayoutCreateInfo(one).bindingCount = 2
   Vk.DescriptorSetLayoutCreateInfo(one).pBindings = binding
   let count = stack(size(Vk.DescriptorPoolSize))
   Vk.DescriptorPoolSize(count).type = .storage_buffer
-  Vk.DescriptorPoolSize(count).descriptorCount = 2
+  Vk.DescriptorPoolSize(count).descriptorCount = 4
   let pool = stack(size(Vk.DescriptorPoolCreateInfo))
   Vk.startDescriptorPoolCreateInfo(s = &Vk.DescriptorPoolCreateInfo(pool))
   Vk.DescriptorPoolCreateInfo(pool).maxSets = 2
@@ -252,8 +261,8 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
     }
   }
   let range = stack(size(Vk.PushConstantRange))
-  Vk.PushConstantRange(range).stageFlags = .vertex | .fragment
-  Vk.PushConstantRange(range).size = u32(size(Pushed))
+  Vk.PushConstantRange(range).stageFlags = .vertex | .fragment | .compute
+  Vk.PushConstantRange(range).size = size(Pushed)
   let info = stack(size(Vk.PipelineLayoutCreateInfo))
   Vk.startPipelineLayoutCreateInfo(s = &Vk.PipelineLayoutCreateInfo(info))
   Vk.PipelineLayoutCreateInfo(info).setLayoutCount = 1
@@ -271,49 +280,63 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
 }
 
 // Byte size of both halves of a presentation slot, and 64-byte-aligned stride per frame in flight.
-fn shown_bytes(fields: u32) -> u64 in 0..=8589934600 { return Presents.half(count = fields) + u64(fields) }
+fn shown_bytes(fields: u32) -> u64 in 0..=8589934600 { return Presents.half(count = fields) + fields }
 fn shown_room(fields: u32) -> u64 { return Wholes.align_down(x = shown_bytes(fields = fields) + 63, to = 64) }
 
-// Allocates a host-visible, host-coherent storage buffer sized for both frames in flight.
-// Prefers system RAM (avoiding device_local) because direct reads avoid extra staging copies for small present blocks.
-fn make_buffer(d: &Device.Block, w: &Block, which: u32, s: &Prepared) -> bool {
+// Binding zero is written by the host, binding one only by the card.
+fn make_buffer(d: &Device.Block, set: u64, binding: u32, bytes: u64, buffer: ptr, memory: ptr, mapped: ptr) -> bool {
+  // Vulkan guarantees a storage range of at least 128 MiB.
+  if bytes > 128 * 1024 * 1024 { return false }
   let info = stack(size(Vk.BufferCreateInfo))
   Vk.startBufferCreateInfo(s = &Vk.BufferCreateInfo(info))
-  Vk.BufferCreateInfo(info).size = wrap(shown_room(fields = s.fields) * frames)
+  Vk.BufferCreateInfo(info).size = bytes
   Vk.BufferCreateInfo(info).usage = .storage_buffer
   if not Device.created(
-    result = Vk.createBuffer(d = &d.vk, pCreateInfo = &Vk.BufferCreateInfo(info), pBuffer = address(s.buffer)),
-    out = address(s.buffer),
+    result = Vk.createBuffer(d = &d.vk, pCreateInfo = &Vk.BufferCreateInfo(info), pBuffer = buffer),
+    out = buffer,
   ) {
     return false
   }
   let needs = stack(size(Vk.MemoryRequirements))
-  Vk.getBufferMemoryRequirements(d = &d.vk, buffer = s.buffer, pMemoryRequirements = &Vk.MemoryRequirements(needs))
+  Vk.getBufferMemoryRequirements(
+    d = &d.vk,
+    buffer = load(u64, buffer),
+    pMemoryRequirements = &Vk.MemoryRequirements(needs),
+  )
   // Prefer non-device-local host-coherent memory; Vulkan guarantees at least one host-visible coherent type.
   if not Device.allocate(
     d = &d,
     needs = &Vk.MemoryRequirements(needs),
-    wants = .host_visible | .host_coherent,
-    rather_not = .device_local,
-    out = address(s.memory),
+    wants = if mapped == null then .device_local else .host_visible | .host_coherent,
+    rather_not = if mapped == null then .host_visible else .device_local,
+    out = memory,
   )
-      or Vk.bindBufferMemory(d = &d.vk, buffer = s.buffer, memory = s.memory, memoryOffset = 0) != .success
-      or Vk.mapMemory(
+      or Vk.bindBufferMemory(
         d = &d.vk,
-        memory = s.memory,
+        buffer = load(u64, buffer),
+        memory = load(u64, memory),
+        memoryOffset = 0,
+      ) != .success {
+    return false
+  }
+  if mapped != null
+      and Vk.mapMemory(
+        d = &d.vk,
+        memory = load(u64, memory),
         offset = 0,
         size = 0xFFFFFFFFFFFFFFFF,
         flags = 0,
-        ppData = address(s.bytes),
+        ppData = mapped,
       ) != .success {
     return false
   }
   let whole = stack(size(Vk.DescriptorBufferInfo))
-  Vk.DescriptorBufferInfo(whole).buffer = s.buffer
+  Vk.DescriptorBufferInfo(whole).buffer = load(u64, buffer)
   Vk.DescriptorBufferInfo(whole).range = 0xFFFFFFFFFFFFFFFF
   let write = stack(size(Vk.WriteDescriptorSet))
   Vk.startWriteDescriptorSet(s = &Vk.WriteDescriptorSet(write))
-  Vk.WriteDescriptorSet(write).dstSet = w.sets[which & 1]
+  Vk.WriteDescriptorSet(write).dstSet = set
+  Vk.WriteDescriptorSet(write).dstBinding = binding
   Vk.WriteDescriptorSet(write).descriptorCount = 1
   Vk.WriteDescriptorSet(write).descriptorType = .storage_buffer
   Vk.WriteDescriptorSet(write).pBufferInfo = whole
@@ -330,6 +353,10 @@ fn make_buffer(d: &Device.Block, w: &Block, which: u32, s: &Prepared) -> bool {
 fn free_buffer(d: &Device.Block, s: &Prepared) {
   if s.buffer != 0 { Vk.destroyBuffer(d = &d.vk, buffer = s.buffer) }
   if s.memory != 0 { Vk.freeMemory(d = &d.vk, memory = s.memory) }
+  if s.work != 0 { Vk.destroyBuffer(d = &d.vk, buffer = s.work) }
+  if s.work_memory != 0 { Vk.freeMemory(d = &d.vk, memory = s.work_memory) }
+  s.work = 0
+  s.work_memory = 0
   s.buffer = 0
   s.memory = 0
   s.bytes = null
@@ -340,6 +367,16 @@ fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
   let length = stack(8)
   let code = host.object(digest = digest, length = length)
   if code == null { return false }
+  // Target 1 puts OpCapability Int64 (11) immediately after OpCapability Shader.
+  if not d.int64_shaders
+      and load(u64, length) >= 36
+      and load(u32, code + 28) == 0x00020011
+      and load(u32, code + 32) == 11 {
+    host.release(object = code)
+    let line: ptr = "FRM10: this pass needs 64-bit shader integers. Choose a device with shaderInt64 or run headless."
+    host.log(text = line, length = Bytes.length(text = line, limit = 512))
+    return false
+  }
   Vk.startShaderModuleCreateInfo(s = &Vk.ShaderModuleCreateInfo(info))
   Vk.ShaderModuleCreateInfo(info).codeSize = load(u64, length)
   Vk.ShaderModuleCreateInfo(info).pCode = code
@@ -350,6 +387,7 @@ fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
 
 // Scratch structures passed to vkCreateGraphicsPipelines.
 struct PipelineCall {
+  compute: Vk.ComputePipelineCreateInfo
   info: Vk.GraphicsPipelineCreateInfo
   rendering: Vk.PipelineRenderingCreateInfo
   stages: [Vk.PipelineShaderStageCreateInfo; 2]
@@ -378,7 +416,9 @@ fn pipeline_for(
   number: u32,
   out: &Pipeline,
 ) -> Outcome {
-  let how = if not deep then u64(u32(pass.blend)) else u64(u32(pass.blend)) | 4 | (u64(pass.depth & 1) << 3)
+  let how = if pass.depth == kernel_mode then 16
+      else if not deep then u32(pass.blend)
+      else u64(pass.blend) | 4 | (u64(pass.depth & 1) << 3)
   if find(among = &w.made, pass = &pass, how = how, out = &out)
       or find(among = &w.programs[0].uses, pass = &pass, how = how, out = &out)
       or find(among = &w.programs[1].uses, pass = &pass, how = how, out = &out) {
@@ -458,6 +498,22 @@ fn make_pipeline(
   a: &PipelineCall,
 ) -> bool {
   if not shader(host = host, d = &d, digest = address(pass.vertex), out = address(a.modules[0])) { return false }
+  if pass.depth == kernel_mode {
+    Vk.startComputePipelineCreateInfo(s = &a.compute)
+    use_module(s = &a.compute.stage, stage = .compute, code = a.modules[0])
+    a.compute.layout = layout
+    a.compute.basePipelineIndex = -1
+    if d.statistics { a.compute.flags = .capture_statistics_khr }
+    let result = Vk.createComputePipelines(
+      d = &d.vk,
+      pipelineCache = 0,
+      createInfoCount = 1,
+      pCreateInfos = &a.compute,
+      pPipelines = out,
+    )
+    Vk.destroyShaderModule(d = &d.vk, shaderModule = a.modules[0])
+    return result == .success
+  }
   if not shader(host = host, d = &d, digest = address(pass.fragment), out = address(a.modules[1])) {
     Vk.destroyShaderModule(d = &d.vk, shaderModule = a.modules[0])
     return false
@@ -603,7 +659,7 @@ fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &Statistic
 fn refused_statistics(host: Host, statistics: ptr, n: u32, pass: u32, named: ptr) -> u32 {
   var refused: u32 = 0
   for i in 0..min(n, most_statistics) bound 48 {
-    let at = statistics + u64(i) * size(Vk.PipelineExecutableStatisticKHR)
+    let at = statistics + i * size(Vk.PipelineExecutableStatisticKHR)
     if refused_statistic(host = host, s = &Vk.PipelineExecutableStatisticKHR(at), pass = pass, named = named) {
       refused += 1
     }
@@ -619,7 +675,7 @@ fn refused_statistic(host: Host, s: &Vk.PipelineExecutableStatisticKHR, pass: u3
   if floats { value = value & 0x7FFFFFFFFFFFFFFF }
   if value == 0 or not spill_statistic(name = address(s.name)) { return false }
   let line = stack(512)
-  var k = put_decimal(line = line, n = put(line = line, n = 0, text = "FRM02: pipeline "), v = u64(pass))
+  var k = put_decimal(line = line, n = put(line = line, n = 0, text = "FRM02: pipeline "), v = pass)
   k = put(line = line, n = put(line = line, n = k, text = " on "), text = named)
   k = put(line = line, n = put(line = line, n = k, text = " reports "), text = address(s.name))
   k = put_decimal(line = line, n = put(line = line, n = k, text = " = "), v = value)
@@ -718,15 +774,53 @@ fn prepare_into(
   Bytes.copy(to = address(s.schema), from = schema, count = 32)
   let n = min(Program(program).passes, most_passes)
   if length < size(Program) + u64(n) * size(Pass) { return .truncated }
-  if not make_layout(d = &d, w = &w) or (present != 0 and not make_buffer(d = &d, w = &w, which = which, s = &s)) {
-    return .refused
-  }
+  s.words = 0
   s.depth = false
   for i in 0..n bound 16 {
     let pass = pass_at(program = program, i = i)
     if Pass(pass).shown != nothing and Pass(pass).shown >= present { return .not_a_program }
-    if Pass(pass).depth > 1 or u32(Pass(pass).blend) > 2 { return .not_a_program }
-    if Pass(pass).depth != 0 { s.depth = true }
+    if Pass(pass).depth > kernel_mode or u32(Pass(pass).blend) > 2 { return .not_a_program }
+    if Pass(pass).depth == 1 { s.depth = true }
+    if Pass(pass).depth == kernel_mode {
+      let count = Pass(pass).vertices
+      let stride = Pass(pass).instances
+      if count == 0
+          or count > group_size * 65535
+          or stride == 0
+          or stride > 8
+          or stride == 5
+          or stride == 7
+          or Pass(pass).blend != .none {
+        return .not_a_program
+      }
+      s.words = sat(s.words + sat(count * stride))
+    }
+  }
+  if not make_layout(d = &d, w = &w) { return .refused }
+  let set = w.sets[which & 1]
+  if present != 0
+      and not make_buffer(
+        d = &d,
+        set = set,
+        binding = 0,
+        bytes = wrap(shown_room(fields = s.fields) * frames),
+        buffer = address(s.buffer),
+        memory = address(s.memory),
+        mapped = address(s.bytes),
+      ) {
+    return .refused
+  }
+  if s.words != 0
+      and not make_buffer(
+        d = &d,
+        set = set,
+        binding = 1,
+        bytes = u64(s.words) * 4 * frames,
+        buffer = address(s.work),
+        memory = address(s.work_memory),
+        mapped = null,
+      ) {
+    return .refused
   }
   for i in 0..n bound 16 {
     let made = pipeline_for(
@@ -744,7 +838,7 @@ fn prepare_into(
   return .ready
 }
 
-fn pass_at(program: ptr, i: u32) -> ptr { return program + size(Program) + u64(i) * size(Pass) }
+fn pass_at(program: ptr, i: u32) -> ptr { return program + size(Program) + i * size(Pass) }
 
 // Presentation slot reading (`spec/layout.md` §10).
 
@@ -773,7 +867,7 @@ fn snapshot(s: &Prepared, region: ptr, at: u64, into: ptr, copy: &Slot) {
         if read_slot(
           s = &s,
           region = region,
-          i = wrap((latest & 3) + u64(k)),
+          i = wrap((latest & 3) + k),
           n = wrap(n - 1),
           into = into,
           copy = &copy,
@@ -820,6 +914,8 @@ struct FrameCall {
   scissor: Vk.Rect2D
   copy: Slot
   push: Pushed
+  written: Vk.MemoryBarrier2
+  ready: Vk.DependencyInfo
 }
 
 /// Records frame program slot `which` into `v`, clearing the color image and sampling `region` at world time `at`
@@ -852,12 +948,12 @@ fn record(
   at: u64,
   a: &FrameCall,
 ) -> Drawn {
-  let room = wrap(shown_room(fields = s.fields) * u64(v.frame & 1))
+  let room = wrap(shown_room(fields = s.fields) * (v.frame & 1))
   snapshot(s = &s, region = region, at = at, into = if s.bytes == null then null else s.bytes + room, copy = &a.copy)
   // Interpolate relative to the slot actually read, even if newer ticks published concurrently.
   let from = wrap(a.copy.tick << 16)
   let alpha = u32(min(sat(at - from), 65536))
-  v.shown = if a.copy.read == .whole then wrap(from + u64(alpha)) else 0
+  v.shown = if a.copy.read == .whole then wrap(from + alpha) else 0
   if a.copy.read == .mismatched {
     if w.mismatched == 0 {
       let text: ptr = "FRM09: the present slot's schema is not the frame program's plan's; this frame draws no present fields: publish with the plan's present schema, or switch to its plan"
@@ -870,32 +966,39 @@ fn record(
   if s.depth {
     transition(d = &d, commands = v.commands, image = v.depth, before = .depth_before, after = .depth_test)
   }
-  begin_rendering(d = &d, v = &v, deep = s.depth, program = s.program, a = &a)
-  if s.buffer != 0 {
-    Vk.cmdBindDescriptorSets(
-      d = &d.vk,
-      commandBuffer = v.commands,
-      pipelineBindPoint = .graphics,
-      layout = w.layout,
-      firstSet = 0,
-      descriptorSetCount = 1,
-      pDescriptorSets = address(w.sets[which & 1]),
-      dynamicOffsetCount = 0,
-      pDynamicOffsets = null,
-    )
-  }
   a.push.width = float32(v.width)
   a.push.height = float32(v.height)
+  a.push.between = float32(alpha) / 65536.0
+  let first = wrap(s.words * (v.frame & 1))
+  let base = wrap(room + Presents.half(count = s.fields))
   let half = if a.copy.previous then Presents.half(count = s.fields) else 0
+  // Kernels never depend on draws. Dispatch them in declaration order outside dynamic rendering.
+  // If any input is missing, skip the chain so no consumer sees another frame's elements.
+  let ready = s.words == 0 or s.fields == 0 or a.copy.read == .whole
+  if ready and s.words != 0 {
+    bind(d = &d, w = &w, which = which, commands = v.commands, point = .compute)
+    a.push.work = first
+    for i in 0..min(s.passes, most_passes) bound 16 {
+      let pass = pass_at(program = s.program, i = i)
+      if Pass(pass).depth != kernel_mode { continue }
+      offsets(a = &a, pass = &Pass(pass), base = base, half = half)
+      dispatch(d = &d, w = &w, commands = v.commands, pass = &Pass(pass), through = &s.uses.of[i], a = &a)
+      a.push.work = wrap(a.push.work + Pass(pass).vertices * Pass(pass).instances)
+    }
+  }
+  begin_rendering(d = &d, v = &v, deep = s.depth, program = s.program, a = &a)
+  if s.buffer != 0 or s.work != 0 {
+    bind(d = &d, w = &w, which = which, commands = v.commands, point = .graphics)
+  }
+  a.push.work = first
   for i in 0..min(s.passes, most_passes) bound 16 {
     let pass = pass_at(program = s.program, i = i)
-    if Pass(pass).shown != nothing {
-      if a.copy.read != .whole { continue }
-      let now = wrap(room + Presents.half(count = s.fields) + u64(Pass(pass).shown))
-      a.push.now = wrap(u32(now / 4))
-      a.push.before = wrap(u32(wrap(now - half) / 4))
-      a.push.between = float32(alpha) / 65536.0
+    if Pass(pass).depth == kernel_mode {
+      a.push.work = wrap(a.push.work + Pass(pass).vertices * Pass(pass).instances)
+      continue
     }
+    if not ready or (Pass(pass).shown != nothing and a.copy.read != .whole) { continue }
+    offsets(a = &a, pass = &Pass(pass), base = base, half = half)
     draw(d = &d, w = &w, commands = v.commands, pass = &Pass(pass), through = &s.uses.of[i], a = &a)
   }
   Vk.cmdEndRendering(d = &d.vk, commandBuffer = v.commands)
@@ -946,17 +1049,63 @@ fn begin_rendering(d: &Device.Block, v: &View, deep: bool, program: ptr, a: &Fra
   Vk.cmdSetScissor(d = &d.vk, commandBuffer = v.commands, firstScissor = 0, scissorCount = 1, pScissors = &a.scissor)
 }
 
-fn draw(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &Pipeline, a: &FrameCall) {
-  Vk.cmdBindPipeline(d = &d.vk, commandBuffer = commands, pipelineBindPoint = .graphics, pipeline = through.handle)
+fn offsets(a: &FrameCall, pass: &Pass, base: u64, half: u64) {
+  if pass.shown == nothing { return }
+  let now = wrap(base + pass.shown)
+  a.push.now = wrap(now / 4)
+  a.push.before = wrap(wrap(now - half) / 4)
+}
+
+fn bind(d: &Device.Block, w: &Block, which: u32, commands: ptr, point: Vk.PipelineBindPoint) {
+  Vk.cmdBindDescriptorSets(
+    d = &d.vk,
+    commandBuffer = commands,
+    pipelineBindPoint = point,
+    layout = w.layout,
+    firstSet = 0,
+    descriptorSetCount = 1,
+    pDescriptorSets = address(w.sets[which & 1]),
+    dynamicOffsetCount = 0,
+    pDynamicOffsets = null,
+  )
+}
+
+fn dispatch(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &Pipeline, a: &FrameCall) {
+  Vk.cmdBindPipeline(d = &d.vk, commandBuffer = commands, pipelineBindPoint = .compute, pipeline = through.handle)
+  push(d = &d, w = &w, commands = commands, a = &a)
+  Vk.cmdDispatch(
+    d = &d.vk,
+    commandBuffer = commands,
+    groupCountX = Wholes.ceil_divide(a = pass.vertices, b = group_size),
+    groupCountY = 1,
+    groupCountZ = 1,
+  )
+  Vk.startMemoryBarrier2(s = &a.written)
+  a.written.srcStageMask = .compute_shader
+  a.written.srcAccessMask = .shader_storage_write
+  a.written.dstStageMask = .compute_shader | .vertex_shader | .fragment_shader
+  a.written.dstAccessMask = .shader_storage_read
+  Vk.startDependencyInfo(s = &a.ready)
+  a.ready.memoryBarrierCount = 1
+  a.ready.pMemoryBarriers = address(a.written)
+  Vk.cmdPipelineBarrier2(d = &d.vk, commandBuffer = commands, pDependencyInfo = &a.ready)
+}
+
+fn push(d: &Device.Block, w: &Block, commands: ptr, a: &FrameCall) {
   Vk.cmdPushConstants(
     d = &d.vk,
     commandBuffer = commands,
     layout = w.layout,
-    stageFlags = .vertex | .fragment,
+    stageFlags = .vertex | .fragment | .compute,
     offset = 0,
-    size = u32(size(Pushed)),
+    size = size(Pushed),
     pValues = address(a.push),
   )
+}
+
+fn draw(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &Pipeline, a: &FrameCall) {
+  Vk.cmdBindPipeline(d = &d.vk, commandBuffer = commands, pipelineBindPoint = .graphics, pipeline = through.handle)
+  push(d = &d, w = &w, commands = commands, a = &a)
   Vk.cmdDraw(
     d = &d.vk,
     commandBuffer = commands,

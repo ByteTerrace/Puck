@@ -19,7 +19,7 @@ cell state
 /// Initializes the gate table to the zero-filled page at `table`, with all 64 gates closed.
 export fn init(table: ptr) { State(address(state)).gates = table }
 
-fn gate_at(index: u32) -> ptr { return State(address(state)).gates + u64(index & 63) * size(Gate) }
+fn gate_at(index: u32) -> ptr { return State(address(state)).gates + (index & 63) * size(Gate) }
 
 /// Dispatches a call through gate `index` (masked to 6 bits) with arguments `a` through `f`. Returns the target's
 /// result (`0` for a class without one), or the gate's fallback value when closing, closed, or targeting null.

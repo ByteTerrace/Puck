@@ -15,6 +15,9 @@ sealed partial class Flow {
     /// <summary>Variables with weakened facts because an earlier error prevented complete checking.</summary>
     public HashSet<Variable> InDoubt { get; } = [];
 
+    /// <summary>Relations that a loop is tried with. Where two paths meet, one that follows on both is kept, though neither may say it in one word.</summary>
+    public IReadOnlyList<(Term A, BigInteger More, Term B)> Asked { get; set; } = [];
+
     public Flow Clone() {
         var f = new Flow { Dead = Dead };
         f.InDoubt.UnionWith(InDoubt);
@@ -26,7 +29,7 @@ sealed partial class Flow {
         }
         f.assigned.UnionWith(assigned);
         (f.places, f.sums) = (new(places), new(sums));
-        (f.Gains, f.Changed) = (Gains, Changed);
+        (f.Gains, f.Changed, f.Asked) = (Gains, Changed, Asked);
         return f;
     }
 
@@ -83,14 +86,17 @@ sealed partial class Flow {
                 f.ranges.Add(k, v.Join(w));
             }
         }
-        foreach (var (k, v) in a.facts) {
-            if (b.facts.TryGetValue(k, out var w)) {
-                f.facts.Add(k, BigInteger.Min(v, w));
+        // What one path says in a word may follow on the other by way of a third name.
+        foreach (var (one, other) in new[] { (a, b), (b, a) }) {
+            foreach (var (k, v) in one.facts) {
+                if (!f.facts.ContainsKey(k) && (other.facts.TryGetValue(k, out var w) || other.Follows(k.A, k.B, out w))) f.facts.Add(k, BigInteger.Min(v, w));
             }
         }
+        f.Asked = a.Asked;
+        foreach (var (x, more, y) in a.Asked.Where(r => a.Proves(r.A, r.More, r.B) && b.Proves(r.A, r.More, r.B))) f.Learn(x, more, y);
         f.assigned.UnionWith(a.assigned.Intersect(b.assigned));
         (f.Gains, f.Changed) = (Either(a.Gains, b.Gains), a.Changed);
-        f.sums = a.sums.Where(s => b.sums.ContainsKey(s.Key)).ToDictionary(s => s.Key, s => s.Value.Join(b.sums[s.Key]));
+        f.sums = a.sums.Where(s => b.sums.ContainsKey(s.Key)).ToDictionary(s => s.Key, s => BigInteger.Max(s.Value, b.sums[s.Key]));
         f.places = new(a.places.Where(p => b.places.TryGetValue(p.Key, out var other) && other == p.Value));
         return f;
     }
@@ -120,6 +126,9 @@ public sealed partial class Checker {
 
     /// <summary>Turns a bound value or place into the value that an operand takes: opened if it is a stored optional, and settled in source order.</summary>
     Expr Finished(Expr e, Syntax s) {
+        if (ScriptSymbol.Is(e.Type)) {
+            return Bad("T011", s.Span, new($"Script `{s.Text}` is not a value") { Help = "Ask for `running` or `left`." }, Stand(s.Span, $"{s.Text}.running"));
+        }
         e = Opened(Quick(e, s));
         if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // Locals are checked at declaration; memory structs are checked per member.
             Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
@@ -181,6 +190,22 @@ public sealed partial class Checker {
         return e.Type.IsUnknown ? e : IsConstant(e) && !showing ? Worded(kept, kept.Worded(kept.Some, Constants(e, of))) : new Filled(kept, kept.Some, e);
     }
 
+    /// <summary>Returns whether a call that may give `none` gives a value, a member of a population lives, or a name is somebody's. Null for anything else.</summary>
+    Expr? Arrived(Syntax s) {
+        while (s.Kind == SyntaxKind.Group && s.Nodes.Count == 1) s = s.Nodes[0];
+        if (s.Kind == SyntaxKind.Element && s.Nodes.Count == 2 && PopulationAt(s.Nodes[0]) is not null) {
+            return BindPlace(s.Nodes[0], null) is MemoryRead { Type: Ty.Population p } at && Fit(s.Nodes[1], p.Name) is { Type.IsUnknown: false } id ? Lives(s, at, p, id) : UnknownValue;
+        }
+        if (s.Kind is SyntaxKind.Name or SyntaxKind.Select or SyntaxKind.Element && Quiet().BindPlace(s, null).Type is Ty.Record { Names: not null }) {
+            return Once(BindPlace(s, null), name => new Comparison(Cmp.Ne, Part(name, Ty.U32, 1, 1, -1), Constant(Ty.U32, 0)));
+        }
+        if (s.Kind != SyntaxKind.Invoke || Quiet().BindPlace(s, null).Type is not Ty.Maybe || BindPlace(s, null) is not { Type: Ty.Maybe maybe } answer) {
+            return null;
+        }
+        var (store, name) = Keep(answer);
+        return After(store, Answer(name, maybe).There);
+    }
+
     /// <summary>Returns the optional enum type of a variable, member, or element expression, or null otherwise.</summary>
     Ty.Enum? KeptIn(Syntax s) => s.Kind == SyntaxKind.Group && s.Nodes.Count == 1 ? KeptIn(s.Nodes[0])
         : s.Kind is SyntaxKind.Name or SyntaxKind.Select or SyntaxKind.Element && !IsNone(s) ? Quiet().BindPlace(s, null).Type is Ty.Enum { Optional: true } kept ? kept : null : null;
@@ -197,7 +222,7 @@ public sealed partial class Checker {
                 Arith.Mul => Half(o.A) && Half(o.B),
                 Arith.Sub or Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.Rotl or Arith.Rotr => false,
             },
-            Apply a => !Four(a.A),
+            Apply a => !Four(a.A) || a.Op == UnaryOp.Not,
             Cast c => !Four(c) && !Four(c.A) || c.Type.Pir is { IsInt: true } && c.A.Type.Pir is { IsInt: true },
             _ => true,
         };
@@ -292,6 +317,7 @@ public sealed partial class Checker {
             case SyntaxKind.List: return want is { IsUnknown: true } ? UnknownValue : want is null ? Bad("T011", s.Span, new("Cannot infer an array type for this list") {
                     Help = "For a table, declare `const table: [u32; 2] = [1, 2]`. For a vector, use parentheses.",
                 }, Stand(s.Span, "0"))
+                : want is Ty.Population ? Bad("T011", s.Span, new("A population is not written as a list") { Help = "Use `clear()` to remove all members, and `add(...)` for each new one." }, Stand(s.Span, "0"))
                 : Bad("T011", s.Span, new($"Expected `{want}`, but found an array literal") {
                     Help = want.Pir is { IsVector: true } ? "Use parentheses `(...)` for a vector." : null,
                 }, Stand(s.Span, want.Pir is { IsVector: true } ? $"({s.Text[1..^1]})" : Zero(want)));
@@ -504,11 +530,16 @@ public sealed partial class Checker {
     }
 
     /// <summary>Records a node-only operation (raw memory, host, or foreign calls), rejecting it in simulation and shaders.</summary>
+    /// <summary>Why code that asks for the processor stays out of simulation.</summary>
+    const string AsksWhich = "it asks which processor this is", AsksStates = "it asks which processor state the OS enables";
+    /// <summary>What an author who asks for the processor is to do instead.</summary>
+    const string AnyProcessor = "Write the plain operation. Each kind of processor gets code of its own for it, with the same result.";
+
     void Node(Span span, string what, bool beyond = false) {
         if (where is Where.Tick or Where.Migrate) {
             Outermost("E002", span);
             Error("E002", span, new($"Simulation cannot run this operation because {what}") {
-                Help = "Move this work outside simulation.",
+                Help = what is AsksWhich or AsksStates ? AnyProcessor : "Move this work outside simulation.",
             }, Stand(span, "0"));
         } else if (where == Where.Shader) {
             Outermost("E003", span);
@@ -536,12 +567,12 @@ public sealed partial class Checker {
         Touch(type, span, current);
         var shader = where == Where.Shader;
         if (mend is not { } at || !shader && where is not (Where.Tick or Where.Migrate) || span.Start <= refused.Start && refused.End <= span.End
-            || type.Leaves.FirstOrDefault(l => shader ? l.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32) : l.IsFloat) is not { } leaf) {
+            || type.Leaves.FirstOrDefault(l => shader ? !l.OnGpu : l.IsFloat) is not { } leaf) {
             return;
         }
         refused = span;
         Error(shader ? "E003" : "E001", span, shader ? new($"Type `{leaf}` is not supported in shaders") {
-                Note = "Shaders support `bool`, `i32`, `u32`, `float32`, and their vectors.",
+                Note = "Use `bool`, 32-bit or 64-bit integers, `fixed64`, `unit64`, `float32` or vectors of these.",
                 Help = "Convert the value to a supported shader type or read it with `shown(...)`.",
             }
             : new($"Cannot use floating-point type `{leaf}` in simulation") {
@@ -639,14 +670,14 @@ public sealed partial class Checker {
             // Prefer a fixed-point lane over an integer lane outside floating-point contexts.
             foreach (var n in s.Nodes) {
                 var own = Own(n);
-                if (own?.Pir is { } p && (element is null || p.IsFixed)) {
+                if (own?.Pir is { } p && (element is null || !p.IsInt)) {
                     element = new Ty.Plain(p.Element);
-                    if (!p.IsInt || where == Where.Shader || InFloats) break;
+                    if (!p.IsInt) break;
                 }
                 // Propagate an earlier error to suppress cascading untyped-literal errors.
                 if (own is { IsUnknown: true }) want = own;
             }
-            if (element?.Pir is { IsInt: true } && where != Where.Shader && !InFloats && s.Nodes.Any(n => Flexible(n) && Divided(n))) element = (Ty.Plain)Ty.Fixed64;
+            if (element?.Pir is { IsInt: true } && s.Nodes.Any(n => Flexible(n) && Divided(n))) element = (Ty.Plain)(InFloats ? Ty.Float32 : Ty.Fixed64);
             var lone = element is not null ? element : want is null ? Unsettled(s.Nodes) : InFloats ? Ty.Float32 : Ty.Fixed64;
             if (lone.IsUnknown) {
                 return UnknownValue;
@@ -695,7 +726,8 @@ public sealed partial class Checker {
     Ty? Own(Syntax s) {
         if (Flexible(s)) return null;
         var quiet = Quiet();
-        var type = quiet.Bind(s, null).Type;
+        var value = quiet.Bind(s, null);
+        var type = value is ShownStruct seen ? seen.Place.Type : value.Type;
         return quiet.open ? null : type;
     }
 
@@ -716,8 +748,8 @@ public sealed partial class Checker {
     /// <summary>Creates a speculative checker sharing this module's declarations with isolated diagnostics.</summary>
     Checker Quiet(Diagnostics? to = null) {
         var quiet = new Checker(module.Syntax, to ?? new Diagnostics(), doors, module.Previous, null, broken) {
-            where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen,
-            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, ownState = ownState, tried = showing || tried, choosing = choosing,
+            where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen, leftOpen = leftOpen,
+            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, widest = widest, ownState = ownState, tried = showing || tried, choosing = choosing, cuts = cuts, scripts = scripts,
         };
         // Share signature so decimal inference knows whether `float32` is in scope, but use a fresh function object to isolate calls and effects.
         quiet.current.Result = current.Result;
@@ -817,6 +849,9 @@ public sealed partial class Checker {
         if (name == "none" && want is { IsUnknown: true }) {
             return UnknownValue;  // Target type error already reported.
         }
+        if (name == "none" && want is Ty.Record { Names: not null }) {
+            return Nobody(want);
+        }
         if (name == "none") {
             if (want is { IsBroken: true } || current.Result.IsBroken) {
                 return UnknownValue;  // Enclosing type error may have been an optional.
@@ -849,12 +884,22 @@ public sealed partial class Checker {
         if (v.Type.IsUnknown) {
             return UnknownValue;
         }
+        if (v.Type is Ty.Behaviour) {
+            return Bad("T045", span, new($"`{v.Name}` can only be called or handed on") {
+                Note = "Behaviour exists while compiling. No variable, member, result or array holds it.",
+                Help = $"Call it, as in `{v.Name}(...)`, or give it to a parameter of the same type.",
+            }, Stand(span, "0"));
+        }
         if (shownAs.TryGetValue(v, out var place)) {
             return ShownAt(span, span, place);
         }
-        if (v.Kind == VariableKind.State && v.Type.InPlace && (where == Where.Tick || writing == span)) {
+        if (v.Type is Ty.View { Element: Ty.Population crowd, Writes: var writes }) {
+            return Through(crowd, Part(ReadPlace(Whole(v)), Ty.Ptr, 0, 1, -1), !writes);
+        }
+        // In `migrate` a population has the members that were carried over already, and gives names only by itself.
+        if (v.Kind == VariableKind.State && v.Type.InPlace && (where == Where.Tick || writing == span || where == Where.Migrate && v.Type is Ty.Population)) {
             Noted(span, "", "state", v.Name, Uses.Reads);
-            return Through(v.Type, new StateAddress(v), writing != span);
+            return Through(v.Type, new StateAddress(v), writing != span && where != Where.Migrate);
         }
         if (v.Kind is VariableKind.State or VariableKind.Input && where != Where.Tick || v.Kind == VariableKind.Number && where is not (Where.Tick or Where.Shader)) {
             return OutOfReach(v, span);
@@ -863,7 +908,7 @@ public sealed partial class Checker {
             Noted(span, "", v.Name, null, Uses.Reads);
             if (where == Where.Shader && !Fits(v.Type)) {
                 return Bad("E003", span, new($"Type `{v.Type}` is not supported in shaders") {
-                    Note = "Shaders support `bool`, `i32`, `u32`, `float32`, and their vectors.",
+                    Note = "Use `bool`, 32-bit or 64-bit integers, `fixed64`, `unit64`, `float32` or vectors of these.",
                     Help = $"Wrap it in `shown({v.Name})`.",
                 }, Replace(span, $"shown({v.Name})"));
             }
@@ -893,6 +938,9 @@ public sealed partial class Checker {
         Node(span, "it reads memory");
         return new MemoryRead(type, at);
     }
+
+    /// <summary>The address of member <paramref name="i"/> of a struct at <paramref name="at"/>, <paramref name="offset"/> bytes on.</summary>
+    static Expr To(Expr at, Ty.Record r, int i, long offset) => Past(at, offset) is Advance step && offset > 0 && r.IsOpen ? step with { Over = r, Member = i } : Past(at, offset);
 
     static Expr Past(Expr at, long bytes) => bytes == 0 ? at : new Advance(at, Constant(Ty.U64, bytes));
 
@@ -973,6 +1021,9 @@ public sealed partial class Checker {
         SyntaxKind.Select when s.Nodes is [{ Kind: SyntaxKind.Name } module] && s.Token(TokenKind.Name) is { } n && IsImport(module.Text) && doors.To(module.Text) is { } face => TypeNoted(n.Span, face.Type(s.TextOf(n))),
         _ => null,
     };
+
+    /// <summary>The type that a call of <paramref name="callee"/> makes, or null if it makes none or its arguments say which: a struct with a type or lanes left open.</summary>
+    Ty? TypeCalled(Syntax callee) => callee.Kind == SyntaxKind.Name && module.Declarations.TryGetValue(callee.Text, out var s) && s.Child(SyntaxKind.Where) is not null || OpenNamed(callee) is not null ? null : TypeNamed(callee);
 
     Ty? TypeNoted(Span at, Ty? type) {
         if (type is not null) {
@@ -1059,7 +1110,7 @@ public sealed partial class Checker {
                     Help = $"Index an element, for example `{face.Module}.{name}[0]`.",
                 }, StandAt(all.End, "[0]"))
                 : where == Where.Shader && !unshown && !Fits(c.Type) ? Bad("E003", all, new($"Type `{c.Type}` is not supported in shaders") {
-                    Note = "Shaders support `bool`, `i32`, `u32`, `float32`, and their vectors.",
+                    Note = "Use `bool`, 32-bit or 64-bit integers, `fixed64`, `unit64`, `float32` or vectors of these.",
                     Help = $"Wrap it in `shown({s.Text})`.",
                 }, Replace(all, $"shown({s.Text})")) : Rebuilt(c.Type, new(c.Values));
         }
@@ -1086,7 +1137,7 @@ public sealed partial class Checker {
             }, near is null ? Stand(new Span(span.Start - 4, span.End), "0") : Stand(span, near));
         }
         Noted(span, "", "state", name, Uses.Reads);
-        var v = new Variable(name, Ty.FromLayout(fields[i].Type), VariableKind.Old, span, i);
+        var v = new Variable(name, Ty.FromLayout(fields[i].Type, name), VariableKind.Old, span, i);
         if (v.Type.InPlace) {
             return Through(v.Type, new StateAddress(v), true);
         }
@@ -1115,17 +1166,30 @@ public sealed partial class Checker {
                     Help = $"Call one of its functions, or add `export state` in `{o.Module}`.",
                 }, Stand(all, "0"));
         }
+        if (from is MemoryRead { Type: Ty.Population people } all_) {
+            return CountOf(all_, people, name, span, all);
+        }
         if (from.Type is Ty.Record r) {
+            if (ScriptSymbol.Is(r)) {
+                return ScriptMember(from, r, name, span, all);
+            }
             if (r.Find(name) >= 0) {
                 Noted(span, r, name, Uses.Reads);
             }
+            if (r.Facts.Count > 0 && r.Find(name) is >= 0 and var told && from is Read or MemoryRead { Viewed: true }) return Told(r, told, i => MemberOf(from, r, i));
             if (from is MemoryRead place) {
                 if (!placements.TryGetValue(r, out var members)) {
                     var (_, _, offsets) = Measure.Struct((StructType)r.InMemory(), LayoutRule.State);
                     placements[r] = members = r.Members.Zip(offsets).ToDictionary(p => p.First.Name, p => (p.First.Type, p.Second), StringComparer.Ordinal);
                 }
                 if (members.TryGetValue(name, out var member)) {
-                    return place.Viewed ? Through(member.Type, Past(place.At, member.Offset), place.Only) : Remembered(member.Type, Past(place.At, member.Offset), span);
+                    if (member.Type is { Packs: true, InPlace: false }) {
+                        Packed(member.Type, span);
+                        return UnknownValue;
+                    }
+                    var past = To(place.At, r, r.Find(name), member.Offset);
+                    var part = place.Viewed ? Through(member.Type, past, place.Only) : Remembered(member.Type, past, span);
+                    return place.Of is { } of && part is MemoryRead within ? within with { Of = of } : part;
                 }
             }
             var i = r.Find(name);
@@ -1164,7 +1228,17 @@ public sealed partial class Checker {
                 Help = $"Unwrap it first with `if let x = {Text(new Span(all.Start, span.Start - 1))} {{ ... }}`.",
             }, Stand(all, "0"));
         }
+        if (from.Type is Ty.Open open) {
+            return Unsaid(open, span, $"`{open}` has no member `{name}` here", all);
+        }
         return Bad("N010", span, new($"Type `{from.Type}` has no member `{name}`") { Owner = $"{from.Type}" }, Stand(all, Text(new Span(all.Start, span.Start - 1))));
+    }
+
+    /// <summary>A member of a struct that is read from a name or from memory, without what the struct says of it.</summary>
+    Expr MemberOf(Expr from, Ty.Record r, int i) {
+        var type = r.Members[i].Type;
+        return from is MemoryRead place ? Through(type, To(place.At, r, i, Measure.Struct((StructType)r.InMemory(), LayoutRule.State).Offsets[i]), place.Only)
+            : Part(from, type, r.Members.Take(i).Sum(m => m.Type.Leaves.Count()), type.Leaves.Count(), -1);
     }
 
     Expr Part(Expr from, Ty type, int leaf, int count, int lane) {
@@ -1197,6 +1271,16 @@ public sealed partial class Checker {
     static Range Known(Ty type, UInt128 bits) => type.Scalar is { IsFloat: false } t ? Range.Exactly(Literals.Value(t, bits)) : default;
 
     Expr Element(Syntax s) {
+        if (where == Where.Shader && s.Nodes is [{ Kind: SyntaxKind.Name } id, _] && !locals.ContainsKey(id.Text)
+            && module.Passes.FirstOrDefault(p => p.Name == id.Text) is { Kernel: { } kernel } sourcePass) {
+            if (sourcePass == drawn) return Bad("E003", id.Span, new($"`{id.Text}` is still being computed") {
+                Help = "Read an earlier pass or a state field with `latest`.",
+            }, Stand(s.Span, Zero(kernel.Result)));
+            var index = Index(s, sourcePass.Elements);
+            if (index.Type.IsUnknown) return UnknownValue;
+            Noted(id.Span, "", sourcePass.Name, null, Uses.Reads);
+            return new ElementRead(sourcePass, index, kernel.Result) { Range = kernel.Result.Domain };
+        }
         if (where == Where.Shader && Constants(s) is { } shown) {
             return shown.Type.IsUnknown ? UnknownValue : Fits(shown.Type) ? ShownAt(s.Span, s.Span, shown) : Unseen(s, shown.Type);
         }
@@ -1218,6 +1302,9 @@ public sealed partial class Checker {
             if (from is MemoryRead { Type: Ty.Array array, Viewed: false } place && failing is null) {
                 return Indexed(s, place, array);
             }
+            if (from is MemoryRead { Type: Ty.Population of_ } home) {
+                return MemberOf(s, home, of_);
+            }
             if (See(from) is { } view) {
                 return ElementOf(s, view);
             }
@@ -1237,17 +1324,35 @@ public sealed partial class Checker {
         return table.Element.IsFloat ? read : read with { Range = table.Values.Select(v => Range.Exactly(Literals.Value(table.Element, v))).Aggregate((a, b) => a.Join(b)) };
     }
 
-    /// <summary>Materializes a <c>shown</c> struct by reading each of its members individually.</summary>
-    Expr Whole(Span span, ShownPlace place) => place.Type is not Ty.Record r ? ShownAt(span, span, place)
-        : new Build(r, r.Members.Select(m => Whole(span, Inside(place, m.Name, span)!)).ToArray());
+    /// <summary>A binding can defer member reads. A comparison or choice needs a value of the actual struct type.</summary>
+    Expr SampleValue(Expr e, Span span) => e is ShownStruct seen ? Coerce(e, seen.Place.Type, span) : e;
+
+    /// <summary>Read the index once and keep the struct only if each member keeps its stored type.</summary>
+    Expr Whole(Span span, ShownPlace place) {
+        var steps = new List<Statement>();
+        var value = ReadMembers(Steady(place, steps));
+        return steps.Count == 0 || value.Type.IsUnknown ? value : new Sequence(steps.ToArray(), value);
+
+        Expr ReadMembers(ShownPlace at) {
+            if (at.Type is Ty.Record r) {
+                var members = r.Members.Select(m => ReadMembers(Inside(at, m.Name, span)!)).ToArray();
+                return members.Any(m => m.Type.IsUnknown) ? UnknownValue : new Build(r, members);
+            }
+            var read = ShownAt(span, span, at);
+            if (read.Type.IsUnknown || read.Type.Bare == at.Type.Bare) return read;
+            return Bad("E007", span, new($"Reading `{place.Type}` changes a member from `{at.Type}` to `{read.Type}`") {
+                Help = "Use `latest` to keep 64-bit values exact, or read the members separately.",
+            }, Stand(span, Zero(place.Type)));
+        }
+    }
 
     /// <summary>Tests for a non-enum type with only shader-compatible leaves.</summary>
-    static bool Fits(Ty type) => type is not Ty.Enum && type.Leaves.All(l => l.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32);
+    static bool Fits(Ty type) => type is not Ty.Enum && type.Leaves.All(l => l.OnGpu);
 
     /// <summary>Reports a shader error for a constant whose type must be read through <c>shown(...)</c>.</summary>
     Expr Unseen(Syntax s, Ty type) =>
         Bad("E003", s.Span, new($"Type `{type}` is not supported in shaders") {
-            Note = "Shaders support `bool`, `i32`, `u32`, `float32`, and their vectors.",
+            Note = "Use `bool`, 32-bit or 64-bit integers, `fixed64`, `unit64`, `float32` or vectors of these.",
             Help = $"Wrap it in `shown({s.Text})`.",
         }, Replace(s.Span, $"shown({s.Text})"));
 
@@ -1312,7 +1417,7 @@ public sealed partial class Checker {
     /// <summary>Indexes a memory-backed array with a proved in-bounds offset.</summary>
     Expr Indexed(Syntax s, MemoryRead place, Ty.Array array) {
         var at = Index(s, array.Count);
-        return at.Type.IsUnknown ? at : Remembered(array.Element, new Advance(place.At, at, new Ty.View(array.Element, false).Stride), s.Span);
+        return at.Type.IsUnknown ? at : Remembered(array.Element, Stepped(place.At, at, new Ty.View(array.Element, false)), s.Span);
     }
 
     Expr Index(Syntax s, int count) {
@@ -1359,7 +1464,7 @@ public sealed partial class Checker {
 
     bool InMemory(Syntax s) {
         var root = RootOf(s);
-        return root.Kind == SyntaxKind.Name ? locals.TryGetValue(root.Text, out var v) && v.Type is Ty.Ref or Ty.View : root.Kind == SyntaxKind.Invoke && TypeNamed(root.Nodes[0]) is Ty.Record;
+        return root.Kind == SyntaxKind.Name ? locals.TryGetValue(root.Text, out var v) && v.Type is Ty.Ref or Ty.View : root.Kind == SyntaxKind.Invoke && TypeCalled(root.Nodes[0]) is Ty.Record;
     }
 
     /// <summary>Returns whether a place or type expression depends on an earlier error.</summary>
@@ -1379,10 +1484,10 @@ public sealed partial class Checker {
         return value;
     }
     T WithWrapping<T>(bool wrap, Func<T> bind) {
-        var saved = (wrapping, lanesLater);
-        (wrapping, lanesLater) = (wrap, false);
+        var saved = (wrapping, lanesLater, cuts);
+        (wrapping, lanesLater, cuts) = (wrap, false, false);
         var value = bind();
-        (wrapping, lanesLater) = saved;
+        (wrapping, lanesLater, cuts) = saved;
         return value;
     }
 
@@ -1408,8 +1513,12 @@ public sealed partial class Checker {
         }
         if (op.Kind == TokenKind.Ampersand) {
             // Bind once because an index expression may contain calls already run by an `else`.
-            var held = where == Where.Tick && RootOf(inner) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field ? field : null;
+            var held = where is (Where.Tick or Where.Migrate) && RootOf(inner) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field ? field : null;
             var passed = inner.Kind is SyntaxKind.Name or SyntaxKind.Part or SyntaxKind.Select or SyntaxKind.Element && !(inner.Kind == SyntaxKind.Name && !locals.ContainsKey(inner.Text) && held is not { Type.InPlace: true }) ? Unwrapped(() => BindPlace(inner, null, writable: true)) : PlaceOf(inner);
+            if (passed is MemoryRead { Type: Ty.Population } crowd) {
+                Turned(inner, Uses.Addresses);
+                return !crowd.Only ? OneOf(crowd) : Bad("N011", s.Span, new($"Cannot change `{inner.Text}`, which is only read here") { Help = "Give the parameter the type `&" + ((Ty.Population)crowd.Type).Field + "`." }, Stand(s.Span, inner.Text));
+            }
             if (passed is not null && See(passed) is { } seen) {
                 Turned(inner, Uses.Addresses);
                 return seen.Type.Writes ? passed.Type is Ty.View ? passed : View(seen.Type, After(seen.First, seen.At), seen.Length) : Bad("N011", s.Span, new($"Cannot take writable reference to read-only view `{seen.Type}`") {
@@ -1423,6 +1532,10 @@ public sealed partial class Checker {
                     }, Stand(s.Span, inner.Text));
                 }
                 Turned(inner, Uses.Addresses);
+                if (place.Of is { } lives) {
+                    ends = true;
+                    return new HeldPlace(new Ty.Ref(target), place.At, lives, inner.Text, s.Span);
+                }
                 return new Retyped(new Ty.Ref(target), place.At);
             }
             if (passed is MemoryRead { Type: Ty.Enum { Holds: true } kept, Only: var only } m) {
@@ -1500,7 +1613,7 @@ public sealed partial class Checker {
 
     static Kind Unsigned(Kind k) => k switch {
         Kind.I8 => Kind.U8, Kind.I16 => Kind.U16, Kind.I32 => Kind.U32, Kind.I64 => Kind.U64,
-        Kind.Bool or Kind.U8 or Kind.U16 or Kind.U32 or Kind.U64 or Kind.U128 or Kind.I128 or Kind.Fixed64 or Kind.Fixed32 or Kind.Unit64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.Ptr => k,
+        Kind.Bool or Kind.U8 or Kind.U16 or Kind.U32 or Kind.U64 or Kind.U128 or Kind.I128 or Kind.Fixed64 or Kind.Fixed32 or Kind.Unit64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.Open or Kind.Ptr => k,
     };
 
     /// <summary>Creates a flag-set constant literal from its bit pattern.</summary>
@@ -1563,6 +1676,7 @@ public sealed partial class Checker {
             // Use the expected fixed-point type beside an integer, defaulting to fixed64.
             if (hint.Pir is { IsInt: true } && Divided(s) && where != Where.Shader && !InFloats && (wanted is null || wanted.Pir is { IsFixed: true }))
                 hint = wanted is null ? Ty.Fixed64 : ElementOf(wanted);
+            else if (hint.Pir is { IsInt: true } && Divided(s) && InFloats) hint = Ty.Float32;
             // In exact-width contexts, untyped integer constants keep their exact mathematical value.
             if (asItIs && hint is Ty.Plain { IsWhole: true } whole && Exactly(s) is { } made) {
                 var exact = Range.Exactly(made);
@@ -1589,7 +1703,9 @@ public sealed partial class Checker {
             return (Factor(l, type), Factor(r, type));
         }
         if (left != Bare.Typed) {
-            return Backwards(l, r, want, type => Factor(l, Hint(type), r));
+            // The count of a shift says nothing of the number that is shifted: in `1 << n` that takes the wider type of the place.
+            var shifted = operation == Arith.Shl && !choosing && want is Ty.Plain { IsWhole: true, Type.IsVector: false } place ? place.Bare : null;
+            return Backwards(l, r, shifted is null ? want : null, type => Factor(l, shifted is { Pir: { } wide } && type.Pir is { IsInt: true } count && wide.Width > count.Width ? shifted : Hint(type), r));
         }
         // A mixed product's result type does not determine either factor's literal type.
         if (product && right == Bare.Typed) want = null;
@@ -1629,6 +1745,9 @@ public sealed partial class Checker {
         if (CompareOf(op.Kind) is { } cmp) {
             if (where == Where.Shader && (IsNone(l) || IsNone(r)) && cmp is (Cmp.Eq or Cmp.Ne) && Unwrapped(() => Bind(IsNone(l) ? r : l, null)) is Sampled { Place.Type: Ty.Enum { Optional: true } } asked) {
                 return cmp == Cmp.Ne ? Present(asked) : new Apply(Ty.Bool, UnaryOp.Not, Present(asked));
+            }
+            if (where != Where.Shader && cmp is Cmp.Eq or Cmp.Ne && IsNone(l) != IsNone(r) && Find("none") is null && Unwrapped(() => Arrived(IsNone(l) ? r : l)) is { } gives) {
+                return cmp == Cmp.Ne || gives.Type.IsUnknown ? gives : new Apply(Ty.Bool, UnaryOp.Not, gives);
             }
             if ((IsNone(l) || IsNone(r)) && Find("none") is null && Unsaid(IsNone(l) ? r : l)) {
                 return UnknownValue;  // Operand error may have been an optional value.
@@ -1997,6 +2116,7 @@ public sealed partial class Checker {
     static bool Doubled(Syntax s) => s.Token(TokenKind.Ampersand, 1) is not null || s.Token(TokenKind.Pipe, 1) is not null;
 
     Expr Compared(Cmp cmp, Expr a, Expr b, Syntax l, Syntax r, Syntax s) {
+        (a, b) = (SampleValue(a, l.Span), SampleValue(b, r.Span));
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
@@ -2059,6 +2179,9 @@ public sealed partial class Checker {
                 }, Stand(s.Operator!.Value.Span, "=="));
             }
             return !showing && !e.Holds && a is Literal x1 && b is Literal y1 ? Constant(Ty.Bool, x1.Lanes[0] == y1.Lanes[0] == (cmp == Cmp.Eq) ? 1 : 0) : new Comparison(cmp, a, b);
+        }
+        if (a.Type is Ty.Open open) {
+            return cmp is Cmp.Eq or Cmp.Ne ? new Comparison(cmp, a, b) : Unsaid(open, s.Operator!.Value.Span, $"Values of `{open}` have no order here", s.Span);
         }
         if (a.Type is Ty.Record { HoldsView: false } record && cmp is Cmp.Eq or Cmp.Ne) {
             // Two structs are equal if every member is, a vector's lanes and a struct's members included.
@@ -2180,7 +2303,7 @@ public sealed partial class Checker {
 
     static bool Narrower(Ty a, Ty b) {
         static int Rank(Ty t) => t.Pir is not { } p ? 0 : p.Kind switch {
-            Kind.Bool => 1, Kind.U8 => 2, Kind.I8 => 3, Kind.U16 => 4, Kind.I16 => 5, Kind.U32 => 6, Kind.I32 => 7, Kind.U64 => 8, Kind.I64 => 9, Kind.U128 => 10, Kind.I128 => 11, Kind.Fixed32 => 12, Kind.Unit64 => 13, Kind.Fixed64 => 14, Kind.Float32 => 15, Kind.Snorm16 or Kind.Float16 or Kind.Ptr => 16,
+            Kind.Bool => 1, Kind.U8 => 2, Kind.I8 => 3, Kind.U16 => 4, Kind.I16 => 5, Kind.U32 => 6, Kind.I32 => 7, Kind.U64 => 8, Kind.I64 => 9, Kind.U128 => 10, Kind.I128 => 11, Kind.Fixed32 => 12, Kind.Unit64 => 13, Kind.Fixed64 => 14, Kind.Float32 => 15, Kind.Snorm16 or Kind.Float16 or Kind.Open or Kind.Ptr => 16,
         };
         return Rank(a) < Rank(b);
     }
@@ -2373,9 +2496,13 @@ public sealed partial class Checker {
         var exact = Range.Arith(op, a.Range, b.Range);
         if (op == Arith.Mul && exact.Low < 0 && a == b && Steady(a)) exact = exact with { Low = 0 };
         // `low + (high - low) / k` (k >= 1) with `low <= high` stays within `[low, high]` (for example, binary-search midpoints).
-        if (op == Arith.Add && FactsPlant.Value != 3 && (Midway(a, b) ?? Midway(b, a)) is { } between) exact = exact.Meet(between);
+        if (op is Arith.Add or Arith.Div or Arith.Shr && !type.Type.IsVector && FactsPlant.Value != 3 && Middle(new Operate(type, op, Mode.Proved, a, b) { Range = exact }) is var (from, to, less)) {
+            exact = exact.Meet(new(from.Range.Low, to.Range.High - less));
+        }
         if (op == Arith.Sub) exact = exact.Meet(Apart(a, b));
-        if (flow.KnowsSums && op is Arith.Add or Arith.Sub or Arith.Mul && !type.Type.IsVector && Terms(new Operate(type, op, Mode.Proved, a, b)) is ({ Length: > 1 } names, var plus) && flow.Sum(names) is { } said) {
+        if (op is Arith.Add or Arith.Sub or Arith.Mul && !type.Type.IsVector && Terms(new Operate(type, op, Mode.Proved, a, b)) is ({ Length: > 0 } names, var plus) && Sum.Of(names) is var sum
+            && (flow.KnowsSums || sum.Names.Count < names.Length)) {
+            var said = flow.Total(sum);
             exact = exact.Meet(new(said.Low + plus, said.High + plus));
         }
         if (op == Arith.Sub && !t.IsSigned && !type.Type.IsVector) {
@@ -2386,7 +2513,6 @@ public sealed partial class Checker {
             if (Wider(t.IsSigned, a.Range, b.Range, flips ? exact.Join(Range.Exactly(-full.Low)) : exact) is not { } wide) {
                 return Widened(op, a, b, all) ?? TooWide(a, b, exact, all);
             }
-            Outside(all, "arithmetic that requires a wider integer type", Stand(all, $"wrap({Text(all)})"));
             var (p, q) = (In(a, wide), In(b, wide));
             var made = p is Literal && q is Literal ? IntegerArithmetic(op, (Ty.Plain)wide, p, q, left, right, all, mode) : new Operate(wide, op, Mode.Proved, p, q) { Range = exact };
             return exact.Within(full) ? In(made, type) : made;
@@ -2470,6 +2596,8 @@ public sealed partial class Checker {
         if (s.Nodes.Count < 3) {
             return UnknownValue;
         }
+        var low = arms;
+        arms = null;
         var condition = Unwrapped(() => Fit(s.Nodes[0], Ty.Bool));
         Doubt(s.Nodes[0]);
         List<Statement>? ifTrue = ahead is null ? null : [], ifFalse = ahead is null ? null : [];
@@ -2477,7 +2605,7 @@ public sealed partial class Checker {
             var saved = flow;
             flow = flow.Clone();
             Narrow(condition, truth);
-            var value = Behind(() => Bind(arm, type), truth ? ifTrue : ifFalse);
+            var value = Behind(() => SampleValue(low is null ? Bind(arm, type) : Low(arm, low), arm.Span), truth ? ifTrue : ifFalse);
             flow = saved.Past(flow);
             return value;
         }
@@ -2499,7 +2627,7 @@ public sealed partial class Checker {
         Ty? Own(Syntax bare, Ty t) => meets && t.Pir is { IsInt: true } it && (bare.Kind != SyntaxKind.Text) && !Divided(bare)
             && Quietly(bare, null) is { Type.IsUnknown: false } alone && !alone.Range.Within(Range.Of(it.Element)) ? null : Beside(bare, t);
         // A decimal arm beside an integer can take its type from a fixed-point result.
-        Ty Beside(Syntax bare, Ty t) => t.Pir is { IsInt: true } && where != Where.Shader && !InFloats && Divided(bare) ? want?.Pir is { IsFixed: true } ? want : Ty.Fixed64 : t;
+        Ty Beside(Syntax bare, Ty t) => t.Pir is { IsInt: true } && Divided(bare) ? InFloats ? Ty.Float32 : want?.Pir is { IsFixed: true } ? want : Ty.Fixed64 : t;
         if (condition.Type.IsUnknown || a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
@@ -2677,15 +2805,25 @@ public sealed partial class Checker {
         Apply u => Steady(u.A),
         _ => false,
     };
-    /// <summary>Returns <c>[low, high]</c> for <c>low + (high - low) / k</c> or <c>low + (high - low) &gt;&gt; s</c> when <c>low &lt;= high</c> is proved; otherwise null.</summary>
-    Range? Midway(Expr low, Expr part) {
-        var spread = Unled(part) switch {
-            Operate { Op: Arith.Div, B: var k } d when Unled(k) is Literal { Range.Low.Sign: > 0 } => d.A,
-            Operate { Op: Arith.Shr, B: var k } d when Unled(k) is Literal { Range.Low.Sign: >= 0 } => d.A,
+    /// <summary>
+    /// The ends that a middle lies between: <c>low + (high - low) / k</c>, <c>low + (high - low) &gt;&gt; s</c> or, of numbers that are not negative,
+    /// <c>(low + high) / 2</c>, where <c>low &lt;= high</c> is proved. It is below the upper end where <c>low &lt; high</c> and the way is parted at all.
+    /// </summary>
+    (Expr Low, Expr High, int Less)? Middle(Expr e) {
+        while (Unled(e) is Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type: Ty.Plain { IsWhole: true } } c && c.A.Range.Within(Range.Of(c.Type.Pir!))) e = c.A;
+        static (Expr Of, bool Parts)? Part(Expr e) => Unled(e) switch {
+            Operate { Op: Arith.Div, B: var k } d when Unled(k) is Literal { Range.Low: { Sign: > 0 } by } => (d.A, by > 1),
+            Operate { Op: Arith.Shr, B: var k } d when Unled(k) is Literal { Range.Low: { Sign: >= 0 } by } => (d.A, by > 0),
             _ => null,
         };
-        return spread is not null && Unled(spread) is Operate { Op: Arith.Sub, A: var high, B: var from } && Unled(from) == Unled(low) && Steady(Unled(low))
-            && Steady(Unled(high)) && Proves(low, 0, high) ? new(low.Range.Low, high.Range.High) : null;
+        (Expr, Expr, int)? Between(Expr low, Expr high, bool parts) => Steady(Unled(low)) && Steady(Unled(high)) && Proves(low, 0, high) ? (low, high, parts && Proves(low, 1, high) ? 1 : 0) : null;
+        if (Part(e) is ({ Range.Low.Sign: >= 0 } whole, true) && Unled(whole) is Operate { Op: Arith.Add, Mode: Mode.Proved, A: { Range.Low.Sign: >= 0 } a, B: { Range.Low.Sign: >= 0 } b }
+            && (Unled(e) is Operate { Op: Arith.Div, B: var by } ? Unled(by).Range.Low == 2 : Unled(((Operate)Unled(e)).B).Range.Low == 1)) {
+            return Between(a, b, true) ?? Between(b, a, true);
+        }
+        if (Unled(e) is not Operate { Op: Arith.Add, Mode: Mode.Proved } sum) return null;
+        (Expr, Expr, int)? One(Expr low, Expr part) => Part(part) is var (spread, parts) && Unled(spread) is Operate { Op: Arith.Sub, A: var high, B: var from } && Unled(from) == Unled(low) ? Between(low, high, parts) : null;
+        return One(sum.A, sum.B) ?? One(sum.B, sum.A);
     }
 
     /// <summary>Fault-injection selector for range-narrowing tests (<c>front/ranges</c>); 0 disables injection.</summary>
@@ -2738,6 +2876,7 @@ public sealed partial class Checker {
         void Compared(Cmp op, Expr x, Expr y) {
             op = truth ? op : op.Inverse;
             if (x.Type.Pir!.IsFixed || y.Type.Pir!.IsFixed) {
+                if (InSteps(x, y) is var (one, other)) Compare(op, one, other);
                 NarrowExact(op, x, y);
                 return;
             }
@@ -2787,8 +2926,9 @@ public sealed partial class Checker {
     void Refine(Expr e, Range r, int depth = 0) {
         // A sum is known by its names, so that the same sum is known again, whatever constant is added to it.
         if (Unled(e) is Operate && Terms(e) is ({ Length: > 1 } names, var added)) {
-            var said = r.Meet(e.Range);
-            if (!said.IsEmpty) flow.Know(names, new(said.Low - added, said.High - added));
+            var sum = Sum.Of(names);
+            if (r.High < e.Range.High) flow.Know(sum, r.High - added);
+            if (r.Low > e.Range.Low) flow.Know(-sum, added - r.Low);
         }
         if (Named(e) is { } p) {
             flow.Know(p, flow.Of(p).Meet(r));
@@ -2888,6 +3028,124 @@ public sealed partial class Checker {
         };
     }
 
+    /// <summary>
+    /// Binds the value of a <c>let</c> or <c>var</c> without a type. It is a place of the type that its operands have, so a whole number that fits
+    /// there once it is worked out exactly goes in: <c>abs(a - b)</c> of two <c>u32</c> is a <c>u32</c>.
+    /// </summary>
+    Expr Settling(Syntax s) {
+        var inner = Ungroup(s);
+        if (failing is not null || wrapping || lanesLater || where is Where.Shader or Where.Constant || !CarriesExact(inner)) return Attempt(s, null);
+        var plain = Quiet();
+        plain.Bind(s, null);
+        if (!plain.diagnostics.Any) return Bind(s, null);
+        var exact = Quiet();
+        var tried = exact.Exact(s);
+        return !exact.diagnostics.Any && exact.Said(inner, tried) is Ty.Plain { IsWhole: true, Type.IsVector: false } of && tried.Type is Ty.Plain { IsWhole: true, Type.IsVector: false }
+            && !PastWide(tried) && tried.Range.Within(Range.Of(of.Type)) ? In(Exact(s), of.Bare) : Bind(s, null);
+    }
+
+    /// <summary>Binds an expression whose whole numbers are exact.</summary>
+    Expr Exact(Syntax s) {
+        var outer = asItIs;
+        asItIs = new(outer);
+        var made = Bind(AsItIs(s), null);
+        // What each part was made of stays noted, for the one who asks for its type.
+        if (!quietly) asItIs = outer;
+        return made;
+    }
+
+    /// <summary>
+    /// Binds what stands in <c>wrap</c>: worked out exactly, and only the result cut, to the type of the place, or else to the widest type in it. Null
+    /// where it is not about single whole numbers.
+    /// </summary>
+    Expr? Cut(Syntax s, Ty? place) {
+        if (where == Where.Shader || !Wholly(s) || (place ?? Widest(s)) is not Ty.Plain { IsWhole: true, Type.IsVector: false } type) return null;
+        return Unwrapped(() => Lowest(s, type));
+    }
+
+    /// <summary>What <see cref="Widest"/> said of each expression of this function. Without it, a <c>wrap</c> in a <c>wrap</c> would bind everything in it twice at each level.</summary>
+    Dictionary<(bool Choosing, Syntax At), Ty> widest = [];
+
+    /// <summary>The type that the operands of <paramref name="s"/> meet in.</summary>
+    Ty Widest(Syntax s) {
+        if (widest.TryGetValue((choosing, s), out var known)) return known;
+        var quiet = Quiet();
+        return widest[(choosing, s)] = quiet.WithWrapping(true, () => quiet.Bind(s, null)).Type.Bare;
+    }
+
+    /// <summary>Whether <paramref name="s"/> is one whole number, so that its low bits can be taken. Parts that meet in no type still do in an exact value.</summary>
+    bool Wholly(Syntax s) => Flexible(s) || Widest(s) is { IsUnknown: true } or Ty.Plain { IsWhole: true, Type.IsVector: false };
+
+    /// <summary>As <see cref="Low"/>, worked out in the type of the operands where that has as many bits: the low ones are the same, and nothing is converted before the end.</summary>
+    Expr Lowest(Syntax s, Ty.Plain type) {
+        if (Widest(s) is not Ty.Plain { IsWhole: true, Type.IsVector: false } own || own == type || own.Type.Width < type.Type.Width) return Low(s, type);
+        var made = Low(s, own);
+        return made.Type.IsUnknown ? made : made is Literal ? Cyclic(made.Range.Low, type)
+            : made.Range.Within(Range.Of(type.Type)) ? In(made, type) : new Cast(type, ConvertOp.Wrap, made) { Range = Range.Of(type.Type) };
+    }
+
+    /// <summary>The number of <paramref name="type"/> with the low bits of <paramref name="n"/>.</summary>
+    static Expr Cyclic(BigInteger n, Ty.Plain type) {
+        var (full, size) = (Range.Of(type.Type), BigInteger.One << type.Type.Width);
+        return Constant(type, ((n - full.Low) % size + size) % size + full.Low);
+    }
+
+    /// <summary>The type whose low bits the arms of the next <c>if</c> are taken for (<see cref="Low"/>).</summary>
+    Ty.Plain? arms;
+    /// <summary>Whether a conversion cuts, since it stands in <c>wrap</c>, though what is around it is worked out exactly.</summary>
+    bool cuts;
+
+    /// <summary>The low bits of the exact value of <paramref name="s"/>, as many as <paramref name="type"/> has. Sums, products and bits are made from the low bits of their parts.</summary>
+    Expr Low(Syntax s, Ty.Plain type) {
+        while (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) s = s.Nodes[0];
+        Expr Bits(Expr e) => e.Type.IsUnknown || e.Type == type ? e : e is Literal ? Cyclic(e.Range.Low, type) : e.Range.Within(Range.Of(type.Type)) ? In(e, type) : new Cast(type, ConvertOp.Wrap, e) { Range = Range.Of(type.Type) };
+        // What has no exact form of its own is taken as a place of the type takes it.
+        Expr Whole() => Coerce(WithWrapping(true, () => Bind(s, type)), type, s.Span);
+        if (Flexible(s) && Exactly(s) is { } known) return Cyclic(known, type);
+        // A `let` that stands for its expression holds its low bits already.
+        if (s.Kind == SyntaxKind.Name && Find(s.Text) is { } let && stands.TryGetValue(let, out var stood) && stood.Type is Ty.Plain { Type.IsVector: false } its0 && its0.Type.Width >= type.Type.Width
+            && Now(stood.Wrapped) is { } held) {
+            Local(let, s.Span);
+            return Bits(held);
+        }
+        if (s is { Kind: SyntaxKind.Binary, Nodes.Count: >= 2, Operator: { } op } && !s.Has("and") && !s.Has("or") && !Doubled(s)
+            && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul or Arith.And or Arith.Or or Arith.Xor or Arith.Shl && ArithOf(op.Kind) is { } arith) {
+            var (l, r) = (s.Nodes[0], s.Nodes[^1]);
+            var a = Low(l, type);
+            if (arith == Arith.Shl) {
+                var count = Exact(r);
+                if (a.Type.IsUnknown || count.Type.IsUnknown) return UnknownValue;
+                return count.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } ? IntegerArithmetic(arith, type, a, count.Range.Within(Range.Of(type.Type)) ? In(count, type) : count, l.Span, r.Span, s.Span, Mode.Wrap) : Whole();
+            }
+            var b = Low(r, type);
+            return a.Type.IsUnknown || b.Type.IsUnknown ? UnknownValue : IntegerArithmetic(arith, type, a, b, l.Span, r.Span, s.Span, Mode.Wrap);
+        }
+        if (s is { Kind: SyntaxKind.Unary, Nodes.Count: 1, Operator.Kind: TokenKind.Minus }) {
+            var a = Low(s.Nodes[0], type);
+            return a.Type.IsUnknown ? a : IntegerArithmetic(Arith.Sub, type, Constant(type, 0), a, s.Span, s.Span, s.Span, Mode.Wrap);
+        }
+        // A conversion cuts where it stands.
+        if (s.Kind == SyntaxKind.Invoke && s.Nodes[0] is { Kind: SyntaxKind.Name } name && ArgumentsOf(s) is [{ Name: null, Value: var inner }] && NumberNamed(name) is { Type: { IsInt: true, IsVector: false } there }
+            && Wholly(inner) && new Ty.Plain(there) is var its) {
+            return Bits(Lowest(inner, its));
+        }
+        if (s.Kind == SyntaxKind.Conditional) {
+            var said = diagnostics.All.Count;
+            arms = type;
+            var chosen = Conditional(s, type);
+            return chosen.Type.IsUnknown && diagnostics.All.Count == said ? Whole() : chosen;
+        }
+        var outer = cuts;
+        cuts = true;
+        var exact = Exact(s);
+        cuts = outer;
+        if (exact.Type.IsUnknown) return exact;
+        if (exact.Type is not Ty.Plain { IsWhole: true, Type.IsVector: false }) return Whole();
+        return PastWide(exact) ? Bad("R001", s.Span, new($"{Quoted(Text(s.Span), "This")} needs more than 128 bits") {
+            Help = "Cut a part of it with a `wrap(...)` of its own.",
+        }, Stand(s.Span, $"wrap({s.Text})")) : Bits(exact);
+    }
+
     /// <summary>Whether a place of this type takes a single whole number of any whole type that is proved to fit.</summary>
     bool TakesWhole(Ty type) => type is Ty.Plain { IsWhole: true, Type.IsVector: false } && where != Where.Shader && !wrapping && !lanesLater;
 
@@ -2899,6 +3157,8 @@ public sealed partial class Checker {
         if (!TakesWhole(type)) {
             return Coerce(Attempt(s, type), type, s.Span);
         }
+        if (Ungroup(s) is { Kind: SyntaxKind.Invoke, Nodes: [{ Kind: SyntaxKind.Name, Text: "wrap" }, ..] } wraps && CalleeOf(wraps) == Called.BuiltIn && ArgumentsOf(wraps) is [{ Name: null, Value: var whole }]
+            && Typeless(wraps, "wrap", type) is null && Cut(whole, type.Bare) is { } low) return Coerce(low, type, s.Span);
         // Of `a else b` each stands in the place itself: `b` is taken where `a` does not fit.
         if (Ungroup(s) is { Kind: SyntaxKind.Instead } either) return Coerce(Finished(Instead(either, type, true), s), type, s.Span);
         var outer = asItIs;
@@ -3009,7 +3269,8 @@ public sealed partial class Checker {
             return e with { Range = p.Domain };
         }
         if (e is ShownStruct { Place: var seen }) {
-            return Same(seen.Type, want) && Fits(want) ? Whole(span, seen)
+            return seen.Home is not null ? Bad("T048", span, new("This member may be gone") { Help = "Unwrap it with `if let`, or add an `else` branch that exits." }, Stand(span, Zero(want)))
+                : Same(seen.Type, want) && Fits(want) ? Whole(span, seen)
                 : Bad("E007", span, new($"Cannot use `shown` struct `{seen.Type}` as a value here") {
                     Help = "Access its individual members instead.",
                 }, Stand(span, Zero(want)));

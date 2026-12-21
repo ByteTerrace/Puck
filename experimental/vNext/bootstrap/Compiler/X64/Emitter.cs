@@ -768,7 +768,7 @@ public sealed partial class Emitter {
         } else if (x.IsMemory) {
             if (!(y.IsConstant && (size < 8 || Small(y.Constant)))) Take(y, j);
         } else if (x.IsRegister && o.Folds && Immediate(y, size)) {
-            // A spilled x is compared in its slot (cmp [slot],imm) where the tier forwards to a folded load (Operation.Folds).
+            // A spilled x is compared in its slot (cmp [slot],imm) where the operation folds (Operation.Folds).
         } else {
             Take(x, i);
             // With: a constant wider than 32 bits or an address goes through a register of its own.
@@ -883,7 +883,7 @@ public sealed partial class Emitter {
     /// <summary>
     /// What a select takes: what its comparison does, its result in a register, and a temp for a choice that is no value, which the cmov reads
     /// in a register where the other choice shares the result's. That is one of the comparison's temps, done by then (<see cref="Again"/>).
-    /// A spilled first choice is read in its slot where the tier folds (<see cref="Operation.Folds"/>), else loaded first.
+    /// A spilled first choice is read in its slot where the operation folds (<see cref="Operation.Folds"/>), else loaded first.
     /// </summary>
     static Demand Choosing(Operation o) {
         var d = Comparison(o);
@@ -985,7 +985,9 @@ public sealed partial class Emitter {
             PackedOp.Broadcast => d with { Temps = scalar },
             PackedOp.Select => d with { Temps = o.Uses[0].IsRegister ? 0 : 1, Inputs = values & 1 },
             PackedOp.Shuffle => d,
-            _ when o.Kind == Kind.U64 => d,
+            PackedOp.Not when o.Kind is Kind.U64 or Kind.U8 => d with { VectorTemps = 1 },
+            PackedOp.Table => d,
+            _ when o.Kind is Kind.U64 or Kind.U8 => d,
             PackedOp.Add or PackedOp.Mul or PackedOp.And or PackedOp.Or or PackedOp.Xor or PackedOp.Min or PackedOp.Max => d,
             PackedOp.ShiftLeft or PackedOp.ShiftRight => d with { Inputs = 0 },
             PackedOp.Not => d with { VectorTemps = 1, Inputs = 0 },

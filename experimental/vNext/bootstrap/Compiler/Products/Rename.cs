@@ -282,7 +282,7 @@ public sealed partial class ReferencePages {
         }
         foreach (var pass in m.Passes) {
             hash.AppendData(m.Bytes[pass.Vertex]);
-            hash.AppendData(m.Bytes[pass.Fragment]);
+            if (!pass.Fragment.IsZero) hash.AppendData(m.Bytes[pass.Fragment]);
         }
         return (m.Name, Convert.ToHexString(hash.GetHashAndReset()));
     });

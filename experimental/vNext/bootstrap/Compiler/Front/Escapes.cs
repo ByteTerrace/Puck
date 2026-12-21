@@ -97,6 +97,25 @@ sealed class Escapes {
         }
     }
 
+    /// <summary>
+    /// Walks a block for a behaviour. It becomes a function of its own, so its buffers end with each run: no view of one may be left in a variable or
+    /// a buffer from around it.
+    /// </summary>
+    void Block(Handed h) {
+        var outer = inside;
+        inside = new HashSet<Buffer>(ReferenceEqualityComparer.Instance);
+        All(h.Body);
+        if (checking && inside.Count > 0
+            && (h.Around.Any(v => Of(v).Own.Overlaps(inside)) || held.Any(b => !inside.Contains(b.Key) && b.Value.Own.Overlaps(inside)))) {
+            refuse(h, "this is a view of a buffer that ends with the block");
+        }
+        outer?.UnionWith(inside);
+        inside = outer;
+    }
+
+    /// <summary>The buffers made in the block that is being walked; null outside one.</summary>
+    HashSet<Buffer>? inside;
+
     /// <summary>Records views stored at <paramref name="where"/>, reporting an escape if local views reach caller-visible storage.</summary>
     void Put(Origin what, Origin where, object at, string problem) {
         if (checking && what.Own.Count > 0 && where.Out) {
@@ -116,6 +135,9 @@ sealed class Escapes {
         }
         if (e is Sequence q) {
             All(q.First);
+        }
+        if (e is Handed h) {
+            Block(h);
         }
         if (e is not Invoke call) {
             return;
@@ -158,6 +180,7 @@ sealed class Escapes {
         switch (e) {
             case Buffer b:
                 o.Own.Add(b);
+                inside?.Add(b);
                 break;
             case Read r:
                 return Of(r.Place.Root);
@@ -198,6 +221,9 @@ sealed class Escapes {
         }
         return o;
     }
+
+    /// <summary>Whether <paramref name="is"/> holds of an expression or of any part of it.</summary>
+    internal static bool Within(Expr e, Func<Expr, bool> @is) => @is(e) || Children(e).Any(part => Within(part, @is));
 
     internal static IEnumerable<Expr> Children(Expr e) => e switch {
         Operate x => [x.A, x.B], Apply x => [x.A], Comparison x => [x.A, x.B], Logic x => [x.A, x.B], Lanewise x => [x.Each], Choose x => [x.Condition, x.A, x.B], Limit x => [x.X, x.Low, x.High],

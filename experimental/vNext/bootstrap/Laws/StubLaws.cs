@@ -16,18 +16,18 @@ public static partial class StubLaws {
 
     static readonly Lazy<string> Linked = new(() => Link("program", "puck", [.. Sources, .. Released("Puck")]));
     static readonly Lazy<string> Selector = new(() => Link("selector-program", "selector", [
-        Path.Combine(Src, "std"), Path.Combine(Src, "stub", "gates.puck"), Path.Combine(Src, "stub", "cas.puck"),
+        Path.Combine(Src, "std"), Path.Combine(Src, "stub", "gates.puck"), Path.Combine(Src, "stub", "faults.puck"), Path.Combine(Src, "stub", "cas.puck"),
         Path.Combine(Src, "stub", "http.puck"), Path.Combine(Src, "stub", "records.puck"), Path.Combine(Src, "stub", "terminal.puck"), SystemSources, Path.Combine(Src, "selector"), .. Released("Puck launcher")]));
 
     internal static string LinkProgram(string name, string source) {
         var file = Path.Combine(Fresh(name), "program.puck");
         File.WriteAllText(file, source);
-        return Link(name, "program", [Path.Combine(Src, "std"), Path.Combine(Src, "stub", "gates.puck"), SystemSources, file, "--platform", Windows ? "windows" : "linux"]);
+        return Link(name, "program", [Path.Combine(Src, "std"), Path.Combine(Src, "stub", "gates.puck"), Path.Combine(Src, "stub", "faults.puck"), SystemSources, file, "--platform", Windows ? "windows" : "linux"]);
     }
 
     static string Link(string directory, string name, string[] args) {
         var path = Path.Combine(Fresh(directory), Windows ? name + ".exe" : name);
-        Assert.Equal(0, Compiler.Program.Main(["link", .. args, "--out", path]), $"puckc link failed for {name}");
+        Assert.Equal(0, Compiler.Program.Run(["link", .. args, "--out", path]), $"puckc link failed for {name}");
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return path;
     }

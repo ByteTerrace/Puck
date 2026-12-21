@@ -2,8 +2,8 @@ using System.Buffers.Binary;
 
 namespace Puck.Formats;
 
-/// <summary>Identifies a PKM image import kind: another image's function, a data cell, or a platform thunk in this image.</summary>
-public enum ImportKind : uint { Function = 1, DataCell = 2, Platform = 3 }
+/// <summary>Identifies a PKM image import kind: another image's function, a data cell, a platform thunk in this image, or the stub's function that runs a loop on several cores.</summary>
+public enum ImportKind : uint { Function = 1, DataCell = 2, Platform = 3, Split = 4 }
 
 /// <summary>
 /// Describes an import slot in a PKM image.
@@ -19,6 +19,9 @@ public sealed record PkmImport(ImportKind Kind, Digest Interface, Digest Signatu
     public static PkmImport Function(Digest iface, Digest signature, uint ordinal) => new(ImportKind.Function, iface, signature, ordinal);
     public static PkmImport Cell() => new(ImportKind.DataCell, Digest.Zero, Digest.Zero, 0);
     public static PkmImport Platform(Digest signature, uint sysv, uint win64) => new(ImportKind.Platform, Digest.Zero, signature, sysv, win64);
+
+    /// <summary>The import of the stub's <see cref="Abi.Split"/>, which has its signature so that a stub with another refuses the image.</summary>
+    public static PkmImport Split() => new(ImportKind.Split, Digest.Zero, Abi.Split.Hash, 0);
 
     /// <summary>Returns the text offset of the thunk matching <paramref name="platform"/>.</summary>
     public uint ThunkFor(Convention platform) => platform switch {
@@ -42,6 +45,8 @@ public sealed record Pkm(
     uint UnwindRva,
     uint UnwindCount) {
     public bool Raw { get; init; }
+    /// <summary>The instruction set that the code uses (<see cref="Formats.Isa"/>).</summary>
+    public uint Isa { get; init; } = Formats.Isa.Low;
     public const int HeaderSize = 96;
     public const int Page = 4096;
     public const int ImportSize = 80;
@@ -54,7 +59,7 @@ public sealed record Pkm(
     public ulong Extent => BindingRva + Pages(8UL * (uint)Imports.Count);
 
     public byte[] Encode() {
-        var w = new ByteWriter().Bytes(Magic).U32(HeaderSize).U32(Raw ? 1 : 0).U32(1).U32(Page)
+        var w = new ByteWriter().Bytes(Magic).U32(HeaderSize).U32(Raw ? 1 : 0).U32(Isa).U32(Page)
             .D(Interface)
             .U32(Text.Length).U32(ConstRva).U32(Const.Length).U32(BindingRva)
             .U32(Imports.Count).U32(Exports.Count).U32(UnwindRva).U32(UnwindCount).Zeros(8);
@@ -74,7 +79,8 @@ public sealed record Pkm(
         Header(r.U32("header size"), HeaderSize, "header size");
         var flags = r.U32("flags");
         Require.That(flags <= 1, "PKM03", $"Header flags value is {flags}; expected 0 or 1. Rebuild the image with the current compiler.");
-        Header(r.U32("isa"), 1, "isa");
+        var isa = r.U32("isa");
+        Require.That(isa is Formats.Isa.Low or Formats.Isa.Upper, "PKM03", $"Header isa is {isa}; expected {Formats.Isa.Low} or {Formats.Isa.Upper}. Rebuild the image with the current compiler.");
         Header(r.U32("page"), Page, "page");
         var iface = r.D("interface hash");
         var textSize = r.U32("text size");
@@ -100,7 +106,10 @@ public sealed record Pkm(
             var ord = r.U32("import ordinal");
             var win64 = r.U32("import win64 thunk");
             r.Zeros(4, $"import {i}'s reserved bytes", "PKM10");
-            Require.That(kind is 1 or 2 or 3, "PKM07", $"Import {i} has invalid kind {kind}; expected 1 (function), 2 (data cell), or 3 (platform thunk). Rebuild the image.");
+            Require.That(kind is 1 or 2 or 3 or 4, "PKM07", $"Import {i} has invalid kind {kind}; expected 1 (function), 2 (data cell), 3 (platform thunk), or 4 (split). Rebuild the image.");
+            if (kind == 4) {
+                Require.That(ii.IsZero && sig == Abi.Split.Hash && ord == 0, "PKM14", $"Split import {i} has a nonzero interface or ordinal, or a signature other than `{Abi.Split.Text}`. Rebuild the image with the current compiler.");
+            }
             if (kind == 2) {
                 Require.That(ii.IsZero && sig.IsZero && ord == 0, "PKM08", $"Data-cell import {i} has a non-zero interface, signature, or ordinal. Set all three to zero.");
             }
@@ -132,7 +141,7 @@ public sealed record Pkm(
         if (r.Remaining > 0) {
             throw new Refusal("PKM11", $"Unexpected trailing data in image: {r.Remaining} {(r.Remaining == 1 ? "byte follows" : "bytes follow")} the const section. Remove the trailing {(r.Remaining == 1 ? "byte" : "bytes")}.");
         }
-        var pkm = new Pkm(iface, text, cnst, imports.ToArray(), exports.ToArray(), unwindRva, unwindCount) { Raw = flags == 1 };
+        var pkm = new Pkm(iface, text, cnst, imports.ToArray(), exports.ToArray(), unwindRva, unwindCount) { Raw = flags == 1, Isa = isa };
         pkm.CheckUnwind();
         return pkm;
     }
@@ -167,10 +176,17 @@ public sealed record Pkm(
 
 /// <summary>Validates each code entry's binding slots against its image imports and target exports during sealing.</summary>
 public static class Binding {
+    /// <summary>Checks the images that a processor of either kind maps. Each map takes one image of an entry, and all share the entry's slots.</summary>
     public static void Check(Plan plan, Func<Digest, Pkm> images) {
+        Check(plan, images, Isa.Low);
+        if (plan.Code.Any(c => c.Images.Count > 1)) Check(plan, images, Isa.Upper);
+    }
+
+    static void Check(Plan plan, Func<Digest, Pkm> images, uint isa) {
         for (var e = 0; e < plan.Code.Count; e++) {
             var entry = plan.Code[e];
-            var image = images(entry.Image);
+            var image = images(entry.For(isa));
+            Require.That(entry.Images.Any(i => i.Isa == image.Isa && i.Image == entry.For(isa)), "PKM21", $"Code entry {e} lists its image for ISA {isa} under another one; the image is made for ISA {image.Isa}. Compose the plan again.");
             Require.That(plan.Kind != PlanKind.World || !image.Raw, "PKM24", $"World code entry {e} uses a `raw module`. Use a module without `raw`.");
             Require.That(entry.Slots.Count == image.Imports.Count, "PKM21", $"Code entry {e} has {entry.Slots.Count} binding {(entry.Slots.Count == 1 ? "slot" : "slots")}, but its image declares {image.Imports.Count} {(image.Imports.Count == 1 ? "import" : "imports")}. Compose the plan again.");
             for (var s = 0; s < entry.Slots.Count; s++) {
@@ -180,12 +196,16 @@ public static class Binding {
                     Require.That(import.Kind == ImportKind.Platform && slot.Target == CodeSlot.Platform && slot.Ordinal == 0, "PKM21", $"Code entry {e} slot {s} mismatches platform import/slot kind or ordinal ({slot.Ordinal}). Compose the plan again.");
                     continue;
                 }
+                if (import.Kind == ImportKind.Split || slot.Target == CodeSlot.Split) {
+                    Require.That(import.Kind == ImportKind.Split && slot.Target == CodeSlot.Split && slot.Ordinal == 0, "PKM21", $"Code entry {e} slot {s} mismatches split import/slot kind or ordinal ({slot.Ordinal}). Compose the plan again.");
+                    continue;
+                }
                 if (import.Kind == ImportKind.DataCell || slot.Target == CodeSlot.Cell) {
                     Require.That(import.Kind == ImportKind.DataCell && slot.Target == CodeSlot.Cell && slot.Ordinal == 0, "PKM21", $"Code entry {e} slot {s} mismatches data-cell import/slot kind or ordinal ({slot.Ordinal}). Compose the plan again.");
                     continue;
                 }
                 Require.That(slot.Target < plan.Code.Count && slot.Ordinal == import.Ordinal, "PKM21", $"Code entry {e} slot {s} targets entry {slot.Target} ordinal {slot.Ordinal}; expected valid entry (< {plan.Code.Count}) and ordinal {import.Ordinal}. Compose the plan again.");
-                var target = images(plan.Code[(int)slot.Target].Image);
+                var target = images(plan.Code[(int)slot.Target].For(isa));
                 Require.That(target.Interface == import.Interface, "PKM22", $"Code entry {e} slot {s} imports interface {import.Interface}, but target entry {slot.Target} provides {target.Interface}. Compose the plan again against the locked interface.");
                 Require.That(slot.Ordinal < target.Exports.Count, "PKM21", $"Code entry {e} slot {s} targets export ordinal {slot.Ordinal}, out of range for entry {slot.Target} ({target.Exports.Count} {(target.Exports.Count == 1 ? "export" : "exports")}). Compose the plan again.");
                 var export = target.Exports[(int)slot.Ordinal];

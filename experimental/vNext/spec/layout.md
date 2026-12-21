@@ -36,8 +36,8 @@ to `max(8, a)` and round the size up to that alignment. Zero unused bytes.
 
 ## 3. Pools, handles, generations
 
-The node refuses state pools and handles (`NOD02`). The [layout format](../bootstrap/Formats/Layout.cs)
-defines `pool<T, N>` with `W = ceil(N / 64)` and slot stride `round(s, a)`.
+A [population](lang.md#populations) lies in the state as `pool<T, N>`, and the name of a member as a `handle`.
+The [layout format](../bootstrap/Formats/Layout.cs) defines `pool<T, N>` with `W = ceil(N / 64)` and slot stride `round(s, a)`.
 
 | Offset | Field |
 |---|---|
@@ -52,8 +52,8 @@ and returns the index and new generation. With no eligible slot it returns
 retiring the slot at `0xFFFFFFFF`.
 
 A live handle `(i, g)` names an occupied slot `i` of generation `g ≠ 0`
-in its own pool. `(0, 0)` is null. The pool path resolves within the
-block (`LAY13`). Ports and exports exclude handles (`LAY09`).
+in its own pool. `(0, 0)` is null. The pool can be one of another
+block of the same world. Worlds exchange no handles: [a name](lang.md#populations) means nothing in another world.
 
 Growth zero-extends the pool. [Migration](plan.md#6-migration-programs)
 refuses to discard live slots (`shrink`) and clears handles into the
@@ -77,9 +77,11 @@ off  size  field
 Each type record begins with `u8 kind` and three zero bytes except for kind 26 (`LAY01` on truncation).
 - `1..14`: `bool u8 i8 u16 i16 u32 i32 u64 i64 fixed64 fixed32 snorm16 float16 float32` (no payload); `22, 23`: `u128`, `i128`; `25`: `unit64`.
 - `26` bounded scalar replaces the header with `u8 26, u8 kind, u16 0`, then inclusive low and high in the integer or fixed-point representation. Declared ranges apply per lane and change layout and interface hashes without changing size or alignment. Interface form 11 uses form 1’s kind and lane count followed by both bounds.
-- `16` `TxN`, `17` `[T; N]`, `19` `pool<T, N>`: `u32 element`, `u32 N`.
+- `16` `TxN`, `17` `[T; N]`: `u32 element`, `u32 N`.
+- `19` `pool<T, N>`: `u32 element`, `u32 N`, `u32 length`, `bytes[length]`: what a member begins as, length 0 for all
+  zeros. The default runs know no members, and a migration that adds a part to those that live takes its value from here.
 - `18` struct: `u32 F`, `F` members `{str key, str name, u32 type, u32 offset, u16 was_count, str was[]}`, `u16 retired_count, str retired[]`.
-- `20` `handle`: `str pool` (field path in this block).
+- `20` `handle`: `str pool` (its field), `u32 N` (the slots of that pool). An index is below `N`, also in a save (`LAY10`).
 - `24` enum, flag set or optional value has `u32 element` (type index for `u8` through `i64`), then
   `u32 form` (0 enum, 1 flag set, 2 enum with payloads, 3 `T?`). Implicit numbers
   count from zero in declaration order as `u8`.
@@ -156,11 +158,15 @@ instances, state fields and members by key or `was`.
 - Widen integers through 128 bits, keeping signedness or going unsigned
   to wider signed. Sign-extend `fixed32` to `fixed64`. Recurse through
   structs, equal-width vectors, nonshrinking arrays and pools (§3).
+- In a pool only the members that live are migrated: each begins as the new element does and then keeps what it had. A new
+  part whose type has no zero needs a default (`LAY08`). A handle follows its pool to a new name.
 - In `_world` a changed type never refuses an edit, because no module's state is in it.
   - A seat or port starts empty, and the next input fills it.
-  - An ask keeps its world and `answered`. An open question is withdrawn: `waits` is false, `asked` is `answered`,
+  - An ask keeps its world, and each place keeps its record. If the type of the question or answer changed, a place
+    keeps only `answered`, and an open question is withdrawn: `waits` is false, `asked` is `answered`,
     and no answer comes. It was not decided, for an [edit](input.md#under-an-edit) waits for decided answers.
-  - Rows keep world and `decided`, and lose an answer of another type. Fewer rows are refused (`LAY08`), or
+    More places start empty, and fewer places withdraw the questions of the others.
+  - Rows keep world, place and `decided`, and lose an answer of another type. Fewer rows are refused (`LAY08`), or
     dropped with a note by `puckc run`.
 - From T to `T?`, initialize `some` and migrate into its payload.
   The reverse requires an authored migration (`LAY08`).
@@ -168,6 +174,10 @@ instances, state fields and members by key or `was`.
   Several may map to one. A missing variant gives `LAY07`. Initialize
   the new payload, then migrate the old one recursively unless its key
   is in `bare`. Enum–integer changes require an authored migration (`LAY08`).
+- A [script](lang.md#scripts) is a field of `due: u64` and an enum `at` of `none`, `start` and one variant for each `wait`, named
+  `<text>_<nth>_of_<count>`. Its variants need no successor. A script goes on where its key is still there and holds no new local.
+  Else it stops, which a `gone` op with `kept` 0 reports in `puckc run`, and other plans refuse with `LAY07`. The field `_clock` of a
+  module whose passes show `left` comes and goes.
 - Direct upgrades must agree with every intermediate edit. Reject
   these changes with `LAY08`.
   - A variant loses its payload without changing key or without a bare alias.

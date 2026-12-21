@@ -1,11 +1,11 @@
-/// Runtime CPU feature detection for baseline x86-64 requirements and optional extensions. Raw for the cache cell.
+/// Runtime CPU feature detection for baseline x86-64 requirements, the choice between code for ISA 1 and ISA 2, and
+/// optional extensions. Raw for the cache cells.
 raw module Cpu
 
 /// Optional CPU extensions beyond the required baseline.
 export set Features: u64 {
   none = 0
   sha = 1              /// x86 SHA extensions (`SHA256RNDS2` and related instructions)
-  avx512 = 2           /// AVX-512 stays unset until the OS register-state check covers it
 }
 
 // Word 0 is 1 once populated; word 1 holds the cached flags. Caching avoids repeated CPUID VM exits.
@@ -22,6 +22,36 @@ export fn features() -> Features {
   return load(Features, at + 8)
 }
 
+// The instruction set that `isa` answers with, or 0 before the first question.
+cell chosen
+
+/// Returns the instruction set whose code runs here: 2 on a processor and system with all that ISA 2 needs
+/// (`spec/abi.md` §1), else 1. Asks the processor once, on the first call. Call `lacks` before.
+export fn isa() -> u32 in 1..=2 {
+  let at = address(chosen)
+  if load(u32, at) == 0 {
+    let basic = cpuid(leaf = 0, subleaf = 0).x
+    let seven = if basic >= 7 then cpuid(leaf = 7, subleaf = 0) else u32x4(0)
+    // XGETBV is valid because `lacks` verified OSXSAVE.
+    store(u32, at, isa_of(ebx = seven.y, ecx = seven.z, saved = xcr0()))
+  }
+  return if load(u32, at) == 2 then 2 else 1
+}
+
+/// Runs code for ISA 1 from now on, whatever the processor has. Call it before anything is mapped.
+export fn hold_low() { store(u32, address(chosen), 1) }
+
+/// Returns what `isa` answers for a processor that gives `ebx` and `ecx` for CPUID leaf 7, on a system that saves the
+/// register states in `saved` (XCR0).
+export fn isa_of(ebx: u32, ecx: u32, saved: u64) -> u32 in 1..=2 {
+  // AVX-512 F, DQ, IFMA, CD, BW and VL, then VBMI, VBMI2, GFNI and VPCLMULQDQ (Intel SDM, Volume 2, CPUID).
+  let wide: u32 = (1 << 16) | (1 << 17) | (1 << 21) | (1 << 28) | (1 << 30) | (1 << 31)
+  let beside: u32 = (1 << 1) | (1 << 6) | (1 << 8) | (1 << 10)
+  // XMM, YMM, the opmasks, and both halves of the ZMM state (Intel SDM, Volume 1, §13.1).
+  let states: u64 = (1 << 1) | (1 << 2) | (1 << 5) | (1 << 6) | (1 << 7)
+  return if ebx & wide == wide and ecx & beside == beside and saved & states == states then 2 else 1
+}
+
 /// Returns the NUL-terminated name of the first missing baseline CPU or OS AVX feature, or `null` if all exist.
 export fn lacks() -> ptr {
   let basic = cpuid(leaf = 0, subleaf = 0).x
@@ -34,6 +64,12 @@ export fn lacks() -> ptr {
   // XGETBV is valid because missing verified OSXSAVE; confirm OS saves XMM and YMM state.
   if xcr0() & 6 != 6 { return "AVX (OS XMM/YMM state)" }
   return null
+}
+
+/// Returns the cores behind `threads` hardware threads, at least 1: those that one core runs come from CPUID leaf 11.
+export fn cores(threads: u32) -> u32 in 1.. {
+  let in_core = if cpuid(leaf = 0, subleaf = 0).x >= 11 then max(cpuid(leaf = 11, subleaf = 0).y & 0xFFFF, 1) else 1
+  return max(threads / in_core, 1)
 }
 
 // CPUID leaf 1 ECX, leaf 7 EBX, and leaf 0x80000001 ECX (Intel SDM, Volume 2).

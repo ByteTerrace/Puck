@@ -26,6 +26,9 @@ sealed class HeldPlaces {
 
     static HashSet<Variable>? Join(HashSet<Variable>? a, HashSet<Variable>? b) => a is null ? b : b is null ? a : [.. a, .. b];
 
+    /// <summary>Where a block for a behaviour ends for one call, to run again for the next; null outside one.</summary>
+    List<HashSet<Variable>>? again;
+
     void All(IEnumerable<Statement> list) {
         foreach (var s in list) {
             One(s);
@@ -66,6 +69,7 @@ sealed class HeldPlaces {
                 if (l.Value is { } value) {
                     Look(value);
                 }
+                if (ended is not null) again?.Add(ended);
                 ended = null;
                 break;
             case Fault:
@@ -113,8 +117,10 @@ sealed class HeldPlaces {
     void Look(Expr e) {
         switch (e) {
             case Read { Place.Root: var v, At: var at } when ended?.Contains(v) == true:
-                if (told.Add(at ?? default)) {
-                    refuse(at ?? default, holds[v].First(), $"`{v.Name}`");
+                // A name that the compiler keeps something under stands nowhere in the source.
+                var held = holds[v].First();
+                if (told.Add(at ?? held.Span)) {
+                    refuse(at ?? held.Span, held, at is null ? "" : $"`{v.Name}`");
                 }
                 return;
             case Sequence q:
@@ -150,6 +156,14 @@ sealed class HeldPlaces {
         foreach (var (_, type) in writable) {
             Written(type!);
         }
+        foreach (var h in call.Args.OfType<Handed>()) {
+            var outer = again;
+            Turns(() => {
+                again = loop.Next;
+                All(h.Body);
+            });
+            again = outer;
+        }
         if (call.Writes is { } own) {
             Written(own);
         }
@@ -170,9 +184,10 @@ sealed class HeldPlaces {
         ended?.UnionWith(holds.Where(h => h.Value.Any(p => May(type, p.Of))).Select(h => h.Key));
     }
 
-    /// <summary>Returns whether a value of enum type <paramref name="of"/> can reside anywhere inside <paramref name="type"/>.</summary>
-    internal static bool May(Ty type, Ty.Enum of) => type == of || type switch {
+    /// <summary>Returns whether an enum or a population of type <paramref name="of"/> can reside anywhere inside <paramref name="type"/>.</summary>
+    internal static bool May(Ty type, Ty of) => type == of || type switch {
         Ty.Array a => May(a.Element, of),
+        Ty.Population p => May(p.Element, of),
         Ty.View v => May(v.Element, of),
         Ty.Record r => r.Members.Any(m => May(m.Type, of)),
         Ty.Enum e => e.Values.Any(v => v.Of is not null && May(v.Of, of)),

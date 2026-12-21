@@ -23,6 +23,10 @@ public sealed class Cost(MachineCode code, Core core) {
     public Core Core { get; } = core;
     /// <summary>Resolves imported Puck functions to simulate inline, or null.</summary>
     public Func<External, Cost?> Others { get; init; } = _ => null;
+    /// <summary>The cores that share a loop whose steps are free of each other. A plan is admitted by what its tick takes on one.</summary>
+    public int Cores { get; init; } = 1;
+    /// <summary>Picoseconds until a helper that sleeps begins its first range (<see cref="Splitting"/>). A tick comes so seldom that its helpers sleep before each.</summary>
+    const ulong Waking = 10_000_000;
     /// <summary>
     /// Re-walks every loop that may have dropped uncopied exits (<see cref="Turn"/>); the <c>prices/again</c> test verifies estimates match the single-walk path.
     /// </summary>
@@ -36,10 +40,10 @@ public sealed class Cost(MachineCode code, Core core) {
     sealed record Graph(PlacedFunction Function, Dictionary<int, Block> Blocks, List<int> Order, Dictionary<int, Loop> Loops, HashSet<int> Guessed, HashSet<int> Seldom, Dictionary<int, double> Taken);
 
     /// <summary>
-    /// Path carrying pipeline state, cycle log, longest flag, the jump of a `usual` block's cases it sends the less usual way or -1, and whether
-    /// it logs its cycles: only <see cref="Lines"/> reads the log, which holds a record for every instruction that took a cycle.
+    /// Path carrying pipeline state, cycle log, longest flag, the jumps with a share that it sends their less usual way, whether it logs its cycles
+    /// (only <see cref="Lines"/> reads the log, which holds a record for every instruction that took a cycle), and the jumps with a share that it met.
     /// </summary>
-    sealed record Way(Pipeline At, Spent? Spent, bool Longest, int Flipped = -1, bool Logs = false) {
+    sealed record Way(Pipeline At, Spent? Spent, bool Longest, Flip? Flipped = null, bool Logs = false, HashSet<int>? Met = null) {
         public Way Copy() => this with { At = At.Copy() };
         public static Way Join(Way? a, Way b) {
             if (a is null) return b;
@@ -47,16 +51,20 @@ public sealed class Cost(MachineCode code, Core core) {
             return later with { At = Pipeline.Join(a.At, b.At) };
         }
     }
+    /// <summary>A jump that goes its less usual way, and those before it that lead there.</summary>
+    sealed record Flip(int At, Flip? Before) {
+        public bool Has(int at) => At == at || Before?.Has(at) == true;
+    }
     /// <summary>Cycles at a source offset, or <c>Again</c> extra copies of entries after <c>Since</c> through <c>Before</c>.</summary>
     sealed record Spent(Spent? Before, int Line, ulong Cycles, Spent? Since = null, ulong Again = 0);
 
     // Slots execute in parallel inside Time, so shared caches are concurrent.
     readonly ConcurrentDictionary<int, Graph> graphs = [];
-    readonly ConcurrentDictionary<(int, int, bool, bool, int, (Past, Past, Past, Past, Past, Past)), ulong> known = [];
+    readonly ConcurrentDictionary<(int, int, bool, bool, Flip?, (Past, Past, Past, Past, Past, Past)), (ulong Time, HashSet<int>? Met)> known = [];
     /// <summary>
     /// Calls estimated while walking a loop that may be re-walked (<see cref="Turn"/>), recorded per thread so they can be invalidated on re-walk.
     /// </summary>
-    [ThreadStatic] static List<(Cost Cost, (int, int, bool, bool, int, (Past, Past, Past, Past, Past, Past)) Key)>? journal;
+    [ThreadStatic] static List<(Cost Cost, (int, int, bool, bool, Flip?, (Past, Past, Past, Past, Past, Past)) Key)>? journal;
     /// <summary>Nesting depth of active loops on this thread that may be re-walked.</summary>
     [ThreadStatic] static int keeping;
     /// <summary>
@@ -104,27 +112,43 @@ public sealed class Cost(MachineCode code, Core core) {
         return each.Contains(ulong.MaxValue) ? ulong.MaxValue : (ulong)(each.Aggregate(UInt128.Zero, (sum, x) => sum + x) / (uint)each.Length);
     }
 
+    /// <summary>Returns the usual picoseconds from the first slot alone with every guess right, for a question that an edit waits for and that a tenth more or less does not change.</summary>
+    public ulong About(string function) {
+        Resolve();
+        return Core.Picoseconds(Run(function, false, false, 0).At.Cycles);
+    }
+
     /// <summary>The picoseconds of one run from <paramref name="slot"/> of the first dispatch group.</summary>
     ulong Once(string function, bool longest, int slot) {
         // A way of the code costs what it takes with every guess right, and the core's share of what more it takes with every guess wrong.
-        ulong Guessed(int flipped = -1) {
-            var (right, wrong) = (Run(function, longest, false, slot, flipped).At.Cycles, Run(function, longest, true, slot, flipped).At.Cycles);
+        ulong Guessed(Flip? flipped, HashSet<int>? met) {
+            var (right, wrong) = (Run(function, longest, false, slot, flipped, met: met).At.Cycles, Run(function, longest, true, slot, flipped).At.Cycles);
             return wrong <= right ? right : Pipeline.Saturated(right, (ulong)((UInt128)(wrong - right) * Wrong / 100));
         }
-        var usual = Guessed();
-        if (longest) return Core.Picoseconds(usual);
-        // Each jump with a share from a `usual` block's cases goes the usual way above. Its other way adds what it costs, its own wrong guesses
-        // among it, as often as the cases take it.
-        var more = 0.0;
-        foreach (var (at, share) in code.Functions.SelectMany(f => (f.Hints.Taken ?? []).Select(t => (At: f.Offset + t.At, t.Share))).Where(t => t.Share is > 0 and < 1)) {
-            more += Math.Min(share, 1 - share) * Math.Max(0, (double)Guessed(at) - usual);
+        if (longest) return Core.Picoseconds(Guessed(null, null));
+        var shares = code.Functions.SelectMany(f => (f.Hints.Taken ?? []).Select(t => (At: f.Offset + t.At, t.Share))).ToDictionary(t => t.At, t => Math.Min(t.Share, 1 - t.Share));
+        // Each jump with a share from cases or a play goes the usual way at first. Its other way adds what it costs, its own wrong guesses among it, as
+        // often as it is taken, and so do the jumps that only the other way meets, as often as both are.
+        double More(Flip? way, ulong took, HashSet<int> met, HashSet<int> before, double often) {
+            var (more, all) = (0.0, before.Union(met).ToHashSet());
+            foreach (var at in met.Except(before).Order()) {
+                if (often * shares[at] is var both && both < Least) continue;
+                var (flip, further) = (new Flip(at, way), new HashSet<int>());
+                var other = Guessed(flip, further);
+                more += both * Math.Max(0, (double)other - took) + More(flip, other, further, all, both);
+            }
+            return more;
         }
-        return Core.Picoseconds(Pipeline.Saturated(usual, (ulong)Math.Round(more)));
+        var first = new HashSet<int>();
+        var usual = Guessed(null, first);
+        return Core.Picoseconds(Pipeline.Saturated(usual, (ulong)Math.Round(More(null, usual, first, [], 1))));
     }
+    /// <summary>The share of runs below which the less usual way of a jump is not walked.</summary>
+    const double Least = 1.0 / 64;
     PlacedFunction Function(string name) => code.Function(name);
 
-    Way Run(string function, bool longest, bool fooled, int slot, int flipped = -1, bool logs = false) =>
-        Run(GraphOf(Function(function).Offset), new(new(Core, slot) { Fooled = fooled }, null, longest, flipped, logs), null);
+    Way Run(string function, bool longest, bool fooled, int slot, Flip? flipped = null, bool logs = false, HashSet<int>? met = null) =>
+        Run(GraphOf(Function(function).Offset), new(new(Core, slot) { Fooled = fooled }, null, longest, flipped, logs, met), null);
 
     /// <summary>The cost of an import, resolved once by <see cref="Others"/>.</summary>
     Cost? Resolved(External e) => resolved.TryGetValue(e.Name, out var other) ? other : resolved.GetOrAdd(e.Name, _ => Others(e));
@@ -274,8 +298,10 @@ public sealed class Cost(MachineCode code, Core core) {
             // A jump out of the loop being walked takes no share: the cases' count of its turns ends the loop (Turn), and a share that kept the walk in
             // it on every turn would leave nothing to go on after the last.
             if (goes is null && last.IsConditional && !here.Longest && !leaves && g.Taken.TryGetValue(last.At, out var share)) {
-                goes = share >= 0.5 != (last.At == here.Flipped);
-                if (last.At != here.Flipped) here.At.Expect(Math.Min(share, 1 - share));
+                var flipped = here.Flipped?.Has(last.At) == true;
+                goes = share >= 0.5 != flipped;
+                here.Met?.Add(last.At);
+                if (!flipped) here.At.Expect(Math.Min(share, 1 - share));
             }
             if (goes is null && last.IsConditional && !here.Longest && g.Seldom.Contains(block.Jumps) is var there && there != g.Seldom.Contains(block.Falls)) {
                 goes = !there;
@@ -481,13 +507,23 @@ public sealed class Cost(MachineCode code, Core core) {
             return Into(step.Target, way, line);
         }
         // Import slot: inline Puck functions; charge foreign calls for the call alone.
-        var import = slots.TryGetValue(step.Next, out var slot) ? code.Imports.FirstOrDefault(e => e.Name == slot.Target.Name) : null;
+        var known = slots.TryGetValue(step.Next, out var slot);
+        // One core runs all steps, as it may have to. They are where the function of a range takes its own.
+        if (known && Selector.SplitBody(slot!.Target) is { } steps) {
+            if (Cores == 1) return Into(Function(steps).Offset, way, line);
+            // The caller begins at once and the others when they are awake, and all end together.
+            var alone = Into(Function(steps).Offset, way.Copy(), line).At.Cycles - way.At.Cycles;
+            var waking = (ulong)(Waking * Core.Gigahertz / 1000);
+            way.At.Wait(Math.Min(alone, (ulong)(((UInt128)alone + waking * (ulong)(Cores - 1)) / (ulong)Cores)));
+            return way;
+        }
+        var import = known ? code.Imports.FirstOrDefault(e => e.Name == slot.Target.Name) : null;
         if (import is { Convention: Convention.Puck } && Resolved(import) is { } other) {
             if (other.Core != Core) {
                 throw new InvalidOperationException($"`{import.Name}` is estimated on {other.Core.Name}, but its caller is estimated on {Core.Name}");
             }
             // The jump a run flips is one of this code's, not the import's.
-            way = other.Into(other.Function(import.Symbol).Offset, way with { Flipped = -1 }, line) with { Flipped = way.Flipped };
+            way = other.Into(other.Function(import.Symbol).Offset, way with { Flipped = null, Met = null }, line) with { Flipped = way.Flipped, Met = way.Met };
             if (other.IsUnknown) IsUnknown = true;
             if (other.IsTurned) IsTurned = true;
             return way;
@@ -498,17 +534,23 @@ public sealed class Cost(MachineCode code, Core core) {
 
     Way Into(int offset, Way way, int line) {
         var key = (offset, way.At.Slot, way.Longest, way.At.Fooled, way.Flipped, way.At.Known.Arguments);
-        if (known.TryGetValue(key, out var time)) {
-            way.At.Wait(time);
+        if (known.TryGetValue(key, out var one) && (way.Met is null || one.Met is not null)) {
+            way.At.Wait(one.Time);
+            way.Met?.UnionWith(one.Met!);
             return way;
         }
-        var before = way.At.Cycles;
+        var (before, met) = (way.At.Cycles, way.Met);
+        if (met is not null) way = way with { Met = [] };
         way = way.Logs ? Run(GraphOf(offset), way with { Spent = null }, line) with { Spent = way.Spent } : Run(GraphOf(offset), way, line);
         if (way.At.Cycles - before > Long) {
-            known[key] = way.At.Cycles - before;
+            known[key] = (way.At.Cycles - before, way.Met);
             if (keeping > 0) {
                 journal!.Add((this, key));
             }
+        }
+        if (met is not null) {
+            met.UnionWith(way.Met!);
+            way = way with { Met = met };
         }
         return way;
     }

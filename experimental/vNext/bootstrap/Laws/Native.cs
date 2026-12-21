@@ -13,25 +13,36 @@ public sealed unsafe partial class Native : IDisposable {
     readonly nuint size;
     public nint Base { get; }
     public MachineCode Code { get; }
-    readonly int slots;
+    readonly int slots, cells;
     readonly IReadOnlyDictionary<string, int> takes;
+
+    // Runs all steps of a loop as one range at place 0: xor ecx,ecx; jmp r8 (Abi.Split).
+    static readonly Lazy<nint> whole = new(() => {
+        var at = CodePages.Allocate(4096);
+        ((ReadOnlySpan<byte>)[0x31, 0xC9, 0x41, 0xFF, 0xE0]).CopyTo(new Span<byte>((void*)at, 5));
+        CodePages.Protect(at, 4096, true);
+        return at;
+    });
+    public static nint Whole => whole.Value;
 
     static Dictionary<string, int> Takes(Module module) => module.Functions.ToDictionary(f => f.Name, f => f.Params.Count, StringComparer.Ordinal);
 
-    Native(IReadOnlyDictionary<string, int> takes, MachineCode code, IReadOnlyDictionary<string, nint> imports) {
+    Native(IReadOnlyDictionary<string, int> takes, MachineCode code, IReadOnlyDictionary<string, nint> imports, nint split = 0) {
         Code = code;
         this.takes = takes;
         static int Page(int n) => (n + 4095) / 4096 * 4096;
         var tables = Page(code.Text.Length);
         slots = Page(tables + code.Tables.Length);
-        size = (nuint)(slots + Page(8 * code.Imports.Count + 64 * code.Cells.Count + 64));
+        cells = slots + (8 * (code.Imports.Count + 1) + 63) / 64 * 64;
+        size = (nuint)Page(cells + 64 * code.Cells.Count);
         Base = CodePages.Allocate(size);
         var text = (byte[])code.Text.Clone();
         foreach (var x in code.Fixups) {
             var target = x.Target.Kind switch {
                 SymbolKind.Table => tables + code.TableOffsets[x.Target.Name],
+                SymbolKind.Import when Selector.SplitBody(x.Target) is not null => slots + 8 * code.Imports.Count,
                 SymbolKind.Import => slots + 8 * code.Imports.ToList().FindIndex(e => e.Name == x.Target.Name),
-                SymbolKind.Cell => slots + (8 * code.Imports.Count + 63) / 64 * 64 + 64 * code.Cells.ToList().IndexOf(x.Target.Name),
+                SymbolKind.Cell => cells + 64 * code.Cells.ToList().IndexOf(x.Target.Name),
                 SymbolKind.Function => throw new InvalidOperationException("a call is placed when the module links"),
             };
             BitConverter.GetBytes(target + x.Past - x.Next).CopyTo(text, x.At);
@@ -39,14 +50,16 @@ public sealed unsafe partial class Native : IDisposable {
         Marshal.Copy(text, 0, Base, text.Length);
         Marshal.Copy(code.Tables, 0, Base + tables, code.Tables.Length);
         for (var i = 0; i < code.Imports.Count; i++) *(nint*)(Base + slots + 8 * i) = imports[code.Imports[i].Name];
+        *(nint*)(Base + slots + 8 * code.Imports.Count) = split == 0 ? Whole : split;
         CodePages.Protect(Base, (nuint)tables, true);
         if (slots > tables) CodePages.Protect(Base + tables, (nuint)(slots - tables), false);
     }
 
     // Compiles and maps a module, generating inbound thunks for the functions listed in called.
-    public static Native Load(Module module, string[] called, IReadOnlyDictionary<string, nint>? imports = null, Tier tier = Tier.Low) {
+    // split is the address of a function that runs the ranges of a loop (Abi.Split); without it, one range runs all steps.
+    public static Native Load(Module module, string[] called, IReadOnlyDictionary<string, nint>? imports = null, Tier? tier = null, nint split = 0) {
         var entered = module with { Functions = module.Functions.Select(f => called.Contains(f.Name) ? f with { Inbound = Platform } : f).ToArray() };
-        return new Native(Takes(module), Linker.Compile(entered, called.Select(c => Thunks.Inbound(c).Name), true, tier: tier), imports ?? new Dictionary<string, nint>());
+        return new Native(Takes(module), Linker.Compile(entered, called.Select(c => Thunks.Inbound(c).Name), true, tier: tier), imports ?? new Dictionary<string, nint>(), split);
     }
 
     public static Native Load(string pir, string[] called, IReadOnlyDictionary<string, nint>? imports = null) {
@@ -71,7 +84,7 @@ public sealed unsafe partial class Native : IDisposable {
 
     public nint Entry(string function) => Base + Code.Function(Thunks.Inbound(function).Name).Offset;
     public nint Body(string function) => Base + Code.Function(function).Offset;
-    public nint Cell(string name) => Base + slots + ((8 * Code.Imports.Count + 63) / 64 * 64) + (64 * Code.Cells.ToList().IndexOf(name));
+    public nint Cell(string name) => Base + cells + (64 * Code.Cells.ToList().IndexOf(name));
 
     public long Call(string function, params long[] a) {
         Laws.Enter.Fits(function, takes[function], a.Length);

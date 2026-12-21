@@ -64,6 +64,8 @@ A declared range (`in a..b` excludes `b`; `in a..=b` includes `b`; omitted ends 
 - **Lane parameters:** `N in 1..=4` (or `2..=3`). `TxN`, `fixed64xN`, `unit(T)xN`, and lane-generic structs (`Box(N)`). `N = 1` is the scalar itself; `sum`, `all`, and `any` accept 1 lane inside generic bodies.
 - **No implicit broadcast at calls:** Write `fixed64x3(r)` or `u32xN(seed)` explicitly (`experimental/vNext/spec/lang.md` §4).
 - **Vector comparisons:** `==` and `!=` compare whole vectors. `<`, `<=`, `>` and `>=` stand only inside `all(...)` or `any(...)` (`T007`, `Checker.Lanes.cs:123,150`).
+- **Raw modules cannot export functions that take behaviour** (`fn(...)` parameters, `T040`), nor can modules whose bodies do not travel.
+- **`where T in any`** leaves a type open, for a function or a struct (`Queue(Order)`). The body moves, keeps and compares a `T` with `==`, and takes any rule from the caller as `fn(...)`. It has no member, order or size of it (`T049`), `T?` only as a result, and no second type or lane parameter. Not for structs that hold arrays: pass indices (`experimental/vNext/spec/lang.md` §4, `Checker.Open.cs`).
 - **Raw modules cannot export generics** (`T040`, `Checker.Generics.cs:106`).
 
 ## 6. `every`, `example`, and `usual` blocks
