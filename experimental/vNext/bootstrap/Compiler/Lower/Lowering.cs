@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
@@ -673,7 +674,10 @@ public sealed partial class Lowering {
                 case Literal l:
                     return [Constant(l.Type.Held!, [.. l.Lanes])];
                 case Read r: {
-                    var values = r.Place.Root.Kind switch { VariableKind.Old => Previous(r.Place.Root), VariableKind.Number => [Given(r.Place.Root)], _ => now[r.Place.Root] };
+                    var values = r.Place.Root.Kind switch {
+                        VariableKind.Old => Previous(r.Place.Root), VariableKind.Number => [Given(r.Place.Root)],
+                        VariableKind.Local or VariableKind.Parameter or VariableKind.State or VariableKind.Input or VariableKind.Place => now[r.Place.Root],
+                    };
                     return r.Place.Lane >= 0 ? [Lane(values[r.Place.Leaf], r.Place.Lane)] : values[r.Place.Leaf..(r.Place.Leaf + r.Place.Count)];
                 }
                 case Operate o: {
@@ -991,7 +995,9 @@ public sealed partial class Lowering {
                 return kind switch {
                     Kind.Fixed32 => Scaled(Float(Signed(low)), 1f / 65536),
                     Kind.I32 => Signed(low),
-                    _ => low,
+                    Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.Snorm16 or Kind.Float16 or Kind.Float32
+                        or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 or Kind.Ptr => low,
+                    Kind.Fixed64 or Kind.Unit64 => throw new UnreachableException($"`{kind}` is read as two words above"),
                 };
             }
             Value One(int lane) {

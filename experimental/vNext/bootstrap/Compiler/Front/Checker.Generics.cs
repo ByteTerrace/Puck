@@ -478,7 +478,7 @@ public sealed partial class Checker {
     bool Stands(Choice k) => where switch {
         Where.Shader => !k.Kind.IsFixed,
         Where.Function when !(showing || tried) => true,
-        _ => k.Kind != Kind.Float32,
+        Where.Function or Where.Constant or Where.Tick or Where.Migrate => k.Kind != Kind.Float32,
     };
 
     /// <summary>

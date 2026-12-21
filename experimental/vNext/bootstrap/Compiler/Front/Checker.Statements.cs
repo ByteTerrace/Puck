@@ -985,7 +985,7 @@ public sealed partial class Checker {
                 VariableKind.Input when v.Type is Ty.Owner o => $"Cannot assign to owner input `{name}`",
                 VariableKind.Input => $"Cannot assign to input `{name}`",
                 VariableKind.Number => $"Cannot assign to module number input `{name}`",
-                _ => $"Cannot assign to `{name}`",
+                VariableKind.Parameter or VariableKind.Old or VariableKind.Place => $"Cannot assign to `{name}`",
             }) {
                 Note = v.Kind switch {
                     VariableKind.State => "State fields can only be assigned in `begin`, `tick` or `migrate`.",
@@ -993,7 +993,7 @@ public sealed partial class Checker {
                     VariableKind.Input when v.Type is Ty.Owner o => $"Only `{o.Module}` can modify its own state.",
                     VariableKind.Number => "Module number inputs are fixed by the world.",
                     VariableKind.Input => "Inputs are read-only.",
-                    _ => null,
+                    VariableKind.Local or VariableKind.Parameter or VariableKind.Old or VariableKind.Place => null,
                 },
                 Places = v.Span.Length > 0 ? [(v.Span, "declared here")] : [],
                 Help = v.Kind switch {
@@ -1001,7 +1001,7 @@ public sealed partial class Checker {
                     VariableKind.Local => "Update the enclosing enum if it is writable.",
                     VariableKind.Input when v.Type is Ty.Owner => "Call one of the owner module's functions to update its state.",
                     VariableKind.Number => "Store mutable values in `state`.",
-                    _ => null,
+                    VariableKind.Input or VariableKind.Parameter or VariableKind.State or VariableKind.Old or VariableKind.Place => null,
                 },
             }, fix);
             return null;

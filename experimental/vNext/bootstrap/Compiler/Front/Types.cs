@@ -278,14 +278,14 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
     /// <summary>Fallback interval from -2^256 to 2^256, wide enough for a product of two <c>u128</c> values.</summary>
     public static readonly Range Any = new(-(BigInteger.One << 256), BigInteger.One << 256);
 
-    /// <summary>Returns the scalar range for <paramref name="t"/> or <see cref="Any"/> for unhandled kinds.</summary>
+    /// <summary>Returns the scalar range for <paramref name="t"/>, or <see cref="Any"/> for a float.</summary>
     public static Range Of(PType t) => t.Kind switch {
         Kind.Bool => new(0, 1),
-        _ when t.IsFixed => new(Formats.Fixed.Least(t.Kind), Formats.Fixed.Max(t.Kind)),
+        Kind.Fixed64 or Kind.Fixed32 or Kind.Unit64 => new(Formats.Fixed.Least(t.Kind), Formats.Fixed.Max(t.Kind)),
         Kind.Snorm16 => new(short.MinValue, short.MaxValue),
         Kind.Ptr => new(0, ulong.MaxValue),
-        _ when t.IsInt => new(Int.MinOf(IntOf(t)), Int.MaxOf(IntOf(t))),
-        _ => Any,
+        Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 => new(Int.MinOf(IntOf(t)), Int.MaxOf(IntOf(t))),
+        Kind.Float16 or Kind.Float32 => Any,
     };
 
     public static Kind IntOf(PType t) => t.Kind;

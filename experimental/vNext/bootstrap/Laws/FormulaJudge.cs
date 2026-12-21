@@ -66,7 +66,8 @@ public sealed record Formula(Shape Shape, Kind Type, int Lanes, Formula[] Of, st
         Shape.Lanes => Of[lane].Constant(0),
         // These have one lane and read all of their operands'.
         Shape.Sum or Shape.All or Shape.Any => Of.All(f => Enumerable.Range(0, f.Lanes).All(f.Constant)),
-        _ => Shape != Shape.Name && Of.All(f => f.Constant(f.Lanes == 1 ? 0 : lane)),
+        Shape.Name or Shape.Number or Shape.Add or Shape.Sub or Shape.Neg or Shape.Mul or Shape.Div or Shape.Abs or Shape.Min or Shape.Max or Shape.Clamp or Shape.If or Shape.Root or Shape.Convert or Shape.FromRaw or Shape.Wrap or Shape.Field or Shape.Floor or Shape.Round or Shape.Raw or Shape.Less or Shape.AtMost or Shape.Same or Shape.Other or Shape.And or Shape.Or or Shape.Not
+            => Shape != Shape.Name && Of.All(f => f.Constant(f.Lanes == 1 ? 0 : lane)),
     };
 
     public string Print(int within = 0) {
@@ -96,7 +97,8 @@ public sealed record Formula(Shape Shape, Kind Type, int Lanes, Formula[] Of, st
             Shape.Not => (2, $"not {In(0, 3)}"),
             Shape.Lanes => (9, $"({string.Join(", ", Of.Select(f => f.Print()))})"),
             Shape.All or Shape.Any => (9, $"{(Shape == Shape.All ? "all" : "any")}({In(0, 4)} {Text} {In(1, 4)})"),
-            _ => (9, $"{Shape.ToString().ToLowerInvariant()}({string.Join(", ", Of.Select(f => f.Print()))})"),
+            Shape.Abs or Shape.Min or Shape.Max or Shape.Clamp or Shape.Sum or Shape.Wrap or Shape.Floor or Shape.Round or Shape.Raw
+                => (9, $"{Shape.ToString().ToLowerInvariant()}({string.Join(", ", Of.Select(f => f.Print()))})"),
         };
         return level < within ? $"({text})" : text;
     }
@@ -141,7 +143,9 @@ public sealed class FormulaJudge(IReadOnlyDictionary<string, Exact[]> names) {
             Shape.Div when f.Of[1] is { Shape: Shape.Number, Worth: var by } => (parts[0].High / by.Abs, parts[0].Per * by.Abs.N),
             Shape.Neg or Shape.Abs or Shape.Min or Shape.Max or Shape.Clamp or Shape.If or Shape.Lanes or Shape.Less or Shape.AtMost or Shape.Same or Shape.Other or Shape.All or Shape.Any => (Widest(), Shared()),
             Shape.Field or Shape.Root => (Widest().Compare(1) > 0 ? Widest() : 1, unit),
-            _ => (f.Type.IsFixed ? Most(f.Type) / Steps(f.Type) : (Exact)(BigInteger)long.MaxValue, unit),
+            // A quotient by a variable divisor is bounded only by its type.
+            Shape.Div or Shape.Convert or Shape.FromRaw or Shape.Wrap or Shape.Floor or Shape.Round or Shape.Raw or Shape.And or Shape.Or or Shape.Not
+                => (f.Type.IsFixed ? Most(f.Type) / Steps(f.Type) : (Exact)(BigInteger)long.MaxValue, unit),
         };
         return (m, per, Math.Max((int)Exact.Floor(m * per).GetBitLength() + 1, parts.Select(p => p.Bits).DefaultIfEmpty().Max()));
     }

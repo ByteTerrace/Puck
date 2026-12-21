@@ -127,14 +127,14 @@ public readonly record struct May(bool Known, bool Real, BigInteger Whole, float
         if (!a.Known || !b.Known) return Nothing;
         if (!a.Real) {
             var c = a.Whole.CompareTo(b.Whole);
-            return Of(op switch { Cmp.Eq => c == 0, Cmp.Ne => c != 0, Cmp.Lt => c < 0, Cmp.Le => c <= 0, Cmp.Gt => c > 0, _ => c >= 0 } ? 1 : 0);
+            return Of(op switch { Cmp.Eq => c == 0, Cmp.Ne => c != 0, Cmp.Lt => c < 0, Cmp.Le => c <= 0, Cmp.Gt => c > 0, Cmp.Ge => c >= 0 } ? 1 : 0);
         }
         bool? answer = op switch {
             Cmp.Lt => a.High < b.Low ? true : a.Low >= b.High ? false : null,
             Cmp.Le => a.High <= b.Low ? true : a.Low > b.High ? false : null,
             Cmp.Gt => a.Low > b.High ? true : a.High <= b.Low ? false : null,
             Cmp.Ge => a.Low >= b.High ? true : a.High < b.Low ? false : null,
-            _ => (a.High < b.Low || a.Low > b.High ? false : a.Low == a.High && b.Low == b.High ? true : (bool?)null) is { } same ? same == (op == Cmp.Eq) : null,
+            Cmp.Eq or Cmp.Ne => (a.High < b.Low || a.Low > b.High ? false : a.Low == a.High && b.Low == b.High ? true : (bool?)null) is { } same ? same == (op == Cmp.Eq) : null,
         };
         return answer is { } known ? Of(known ? 1 : 0) : Nothing;
     }

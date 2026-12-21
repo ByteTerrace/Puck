@@ -224,10 +224,13 @@ public static class Int {
 
     public static int Width(Kind t) => t.Size * 8;
     public static bool Signed(Kind t) => t.IsSigned || t.IsFixed;
-    public static BigInteger MinOf(Kind t) => Ends[(int)t].Min;
-    public static BigInteger MaxOf(Kind t) => Ends[(int)t].Max;
-    static readonly (BigInteger Min, BigInteger Max)[] Ends = [.. Enumerable.Range(0, Enum.GetValues<Kind>().Max(k => (int)k) + 1).Select(k => (Kind)k).Select(t =>
-        Signed(t) ? (-((BigInteger)1 << (Width(t) - 1)), ((BigInteger)1 << (Width(t) - 1)) - 1) : (0, ((BigInteger)1 << Width(t)) - 1))];
+    public static BigInteger MinOf(Kind t) => Of(t).Min;
+    public static BigInteger MaxOf(Kind t) => Of(t).Max;
+    static (BigInteger Min, BigInteger Max) Of(Kind t) => Ends[(int)t] ?? throw new ArgumentOutOfRangeException(nameof(t), t, "names no kind");
+    /// <summary>The ends of each kind by its number; a number that names no kind has none.</summary>
+    static readonly (BigInteger Min, BigInteger Max)?[] Ends = [.. Enumerable.Range(0, Enum.GetValues<Kind>().Max(k => (int)k) + 1).Select(k => (Kind)k).Select(t =>
+        !Enum.IsDefined(t) ? ((BigInteger, BigInteger)?)null
+        : Signed(t) ? (-((BigInteger)1 << (Width(t) - 1)), ((BigInteger)1 << (Width(t) - 1)) - 1) : (0, ((BigInteger)1 << Width(t)) - 1))];
 
     static BigInteger In(Kind t, BigInteger v) {
         if (v < MinOf(t) || v > MaxOf(t)) {
