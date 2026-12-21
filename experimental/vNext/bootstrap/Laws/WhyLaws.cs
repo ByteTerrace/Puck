@@ -200,6 +200,29 @@ public static class WhyLaws {
         Includes(Ask(game, "Door.age", 10, "--out", game), "Door.age = 10", "was 9 in the save at tick 9");
     }
 
+    public static void Lanes() {
+        var game = World("""
+            module Pair
+            state {
+              v: fixed64x2 = (0, 0)
+              age: u32 = 0
+              height: fixed64 = 0
+            }
+            tick {
+              age = sat(age + 1)
+              if age == 1 { v.y = 9 }
+              if age == 2 { height = v.y }
+            }
+            world hall {
+              rate 30
+              Pair()
+              budget { cpu 64 KiB, gpu 1 MiB }
+            }
+            """);
+        Includes(Ask(game, "Pair.height", 2, "--dice", "1"), "Pair.v.y was 9", "from tick 1", "Pair.v.y = 9", "tick 1)");
+        Includes(Ask(game, "Pair.v.x", 2, "--dice", "1"), "never written");
+    }
+
     public static void Scalar() {
         var game = World("""
             module Door

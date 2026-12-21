@@ -17,6 +17,7 @@ public static class Runner {
         new("why/against", WhyLaws.Against),
         new("why/scoop", WhyLaws.Scoop),
         new("why/loops", WhyLaws.Loops),
+        new("why/lanes", WhyLaws.Lanes),
         new("why/rebound", WhyLaws.Rebound),
         new("front/one-lane", OneLaneLaws.Check),
         new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed), Within: 180),  // whole random programs: 23 s alone

@@ -185,7 +185,7 @@ internal static partial class Why {
         return new(offset, type, tags);
     }
 
-    static string Name(WorldProduct world, int offset) {
+    static string Name(WorldProduct world, int offset, bool scalar) {
         foreach (var b in world.Plan.Blocks) {
             if (offset < b.Offset || offset >= b.Offset + b.Size) continue;
             var name = b.Key;
@@ -211,6 +211,8 @@ internal static partial class Why {
                     type = optional.Values[1].Of!;
                 } else break;
             }
+            if (scalar && type is VecType vector && offset / vector.Element.Size is var lane && lane < Lanes.Length)
+                name += "." + Lanes[lane];
             return name;
         }
         return "input";

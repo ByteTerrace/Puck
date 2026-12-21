@@ -21,6 +21,7 @@ internal static partial class Why {
         public Branches? Tests { get; set; }
         public Site? Where { get; init; }
         public bool? Held { get; set; }
+        public Cause?[]? Parts { get; init; }
     }
 
     sealed class Branches {
@@ -128,16 +129,34 @@ internal static partial class Why {
         }
 
 
+        static Cause? Vector(Cause?[] parts) => parts.All(v => v == parts[0]) ? parts[0] :
+            new Cause(null, [.. parts.OfType<Cause>().Distinct()]) { Parts = parts };
+
+        static Cause? WithGuard(Cause? value, Cause? condition) => value?.Parts is { } parts
+            ? Vector([.. parts.Select(part => Join(part, condition))]) : Join(value, condition);
+
         Cause? Read(Load load, int at, BigInteger[] value) {
             var type = load.Result.Type;
             if (type.Kind == Kind.Ptr) return null;
             var from = frame.Of(load.Address);
+            // A vector load can cover several independent assignments. Its first lane cannot
+            // tell us who supplied the rest, even if all of them were written on the same tick.
+            if (type.Lanes > 1) {
+                var parts = new Cause?[type.Lanes];
+                for (int i = 0; i < parts.Length; i++)
+                    parts[i] = ReadOne(type.Element, at + i * type.Kind.Size, [value[i]], from);
+                return Vector(parts);
+            }
+            return ReadOne(type, at, value, from);
+        }
+
+        Cause? ReadOne(PType type, int at, BigInteger[] value, Cause? from) {
             var offset = at - CallRecords.Begins;
             if (Writes.TryGetValue(at, out var write)) return Join(write, from);
             if (!InArena(at)) return from;
             var prior = last[offset];
             var when = prior != 0 ? $" from tick {prior}" : startTick != 0 ? $" in the save at tick {startTick}" : " at the start";
-            return new Cause($"{Name(world, offset)} was {Show(type, value)}" + when,
+            return new Cause($"{Name(world, offset, scalar: true)} was {Show(type, value)}" + when,
                 from is null ? [] : [from]) { Earlier = prior > 0 && prior < tick ? (prior, offset) : null };
         }
 
@@ -152,7 +171,7 @@ internal static partial class Why {
                 group.Count++;
                 group.Conditions = guard?.Tests;
             }
-            var name = InArena(address) ? Name(world, address - CallRecords.Begins) + " " : "";
+            var name = InArena(address) ? Name(world, address - CallRecords.Begins, type.Lanes == 1) + " " : "";
             var label = $"{At(s)}  {name}= {Show(type, value)} (was {Show(type, old)}, tick {tick}{Turn})";
             var node = new Cause(label, [.. new[] { frame.Of(s.Stored), guard, frame.Of(s.Address) }.OfType<Cause>()]) {
                 Group = group, Where = At(s),
@@ -206,7 +225,7 @@ internal static partial class Why {
                         frame.Bind(loop.Body.Params, carried, loop.Index ? 1 : 0);
                         break;
                     case Yield y:
-                        scopes.Peek().Outputs = y.Values.Select(v => Join(frame.Of(v), guard)).ToArray();
+                        scopes.Peek().Outputs = y.Values.Select(v => WithGuard(frame.Of(v), guard)).ToArray();
                         break;
                     case Return r when scopes.Count != 0:
                         scopes.Peek().Outputs = r.Values.Select(frame.Of).ToArray();
@@ -238,6 +257,21 @@ internal static partial class Why {
                     break;
                 case Load l:
                     frame.Values[l.Result.Name] = Read(l, Address(l.Address, l.Offset), Get(l.Result));
+                    break;
+                case Extract e: {
+                    var vector = frame.Of(e.Vector);
+                    frame.Values[e.Result.Name] = vector?.Parts is { } parts ? parts[e.Lane] : vector;
+                    break;
+                }
+                case Insert insert: {
+                    var vector = frame.Of(insert.Vector);
+                    var parts = vector?.Parts is { } lanes ? (Cause?[])lanes.Clone() : Enumerable.Repeat(vector, insert.Result.Type.Lanes).ToArray();
+                    parts[insert.Lane] = frame.Of(insert.Part);
+                    frame.Values[insert.Result.Name] = Vector(parts);
+                    break;
+                }
+                case Construct c when c.Parts.Count == c.Result.Type.Lanes:
+                    frame.Values[c.Result.Name] = Vector([.. c.Parts.Select(frame.Of)]);
                     break;
                 case Pir.Stack s: {
                     int at = Address(s.Result, 0);
