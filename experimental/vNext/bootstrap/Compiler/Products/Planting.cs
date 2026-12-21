@@ -25,11 +25,13 @@ static partial class Planting {
     /// <summary>Drawn inputs at a time, and how many times, on which a function is held against the one with the mistake, where not all are.</summary>
     const int Compared = 4_000, Rounds = 5;
     /// <summary>The most bytes of inputs at a time: fewer are drawn of a function that points at much.</summary>
-    const int MostBytes = 32 << 20;
+    const int MostBytes = 4 << 20;
     /// <summary>Inputs that show a mistake and that the sentences pass over, before all of them are taken to be such.</summary>
     const int Passed = 40;
     /// <summary>Most inputs that are gathered from the calls of the blocks to one function, and the most interpreter steps for that.</summary>
     const int MostAsked = 2_000;
+    /// <summary>The most numbers of all these inputs: fewer inputs are gathered of a function that points at much.</summary>
+    const int MostNumbers = 200_000;
     const long MostSteps = 20_000_000;
     /// <summary>Most sessions side by side, and how many mistakes one checks before a new one takes its place.</summary>
     const int Workers = 8, Renewed = 24;
@@ -158,9 +160,10 @@ static partial class Planting {
                 if (asked.TryGetValue(f.Name, out var known)) return known;
                 var (seen, all, steps) = (new HashSet<string>(StringComparer.Ordinal), new List<BigInteger[][]>(), MostSteps);
                 var takes = new Arguments(f.Parameters.Select(p => p.Type));
+                var most = Math.Min(MostAsked, MostNumbers / Math.Max(1, takes.Items.Count));
                 Trials.Runner? runner = null;
                 void Calling(string name, BigInteger[][] args) {
-                    if (name == f.Name && all.Count < MostAsked && takes.Read(args, runner!.Peek) is { } input && seen.Add(string.Join(' ', input.Select(v => string.Join(',', v))))) all.Add(input);
+                    if (name == f.Name && all.Count < most && takes.Read(args, runner!.Peek) is { } input && seen.Add(string.Join(' ', input.Select(v => string.Join(',', v))))) all.Add(input);
                 }
                 foreach (var b in Blocks) {
                     var code = Linked(b.Name);
@@ -240,6 +243,7 @@ static partial class Planting {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         MachineTrials.Expect();
         var needed = Needed(sources, at);
+        var before = GC.GetTotalMemory(true);
         var first = new Session { Kept = 1 };
         var start = first.Check(needed);
         if (start.All.Count > 0 || new Trials().Try(start) is { Count: > 0 }) throw new IOException($"{at.Path} does not pass `puckc check`, so no mistake can be told from those it has");
@@ -252,8 +256,10 @@ static partial class Planting {
         var cases = functions.SelectMany(f => Places(f).SelectMany((p, n) => p.Select(m => new Case(f, m, n)))).ToList();
 
         // Every worker keeps a session, which checks again only what a mistake changes, and takes a new one before what that keeps of all of them fills the heap.
+        // As many side by side as the heap has room for, with as much again for what each makes and throws away.
+        var fit = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / Math.Max(1, 2 * (GC.GetTotalMemory(true) - before));
         var idle = new ConcurrentBag<(Session Session, int Checks)>([(first, 0)]);
-        Parallel.ForEach(cases, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(Workers, Environment.ProcessorCount) }, c => {
+        Parallel.ForEach(cases, new ParallelOptions { MaxDegreeOfParallelism = (int)Math.Clamp(fit, 1, Math.Min(Workers, Environment.ProcessorCount)) }, c => {
             if (!idle.TryTake(out var own) || own.Checks == Renewed) {
                 own = (new Session { Kept = 1 }, 0);
                 own.Session.Check(needed);
