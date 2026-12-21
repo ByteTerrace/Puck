@@ -143,7 +143,7 @@ public static class PrintLaws {
         // The verb itself: Bits.spread2 lists for the low end, by name, under its source line.
         var listed = new List<string>();
         Compiler.CodeListing.Say(Paths.Root, "Bits.spread2", false, listed.Add);
-        if (listed.Count == 0 || !listed[0].Contains("for the low end", StringComparison.Ordinal) || !listed.Any(l => l.Contains("pclmulqdq xmm", StringComparison.Ordinal))
+        if (listed.Count == 0 || !listed[0].Contains("for the baseline target", StringComparison.Ordinal) || !listed.Any(l => l.Contains("pclmulqdq xmm", StringComparison.Ordinal))
             || !listed.Any(l => l.StartsWith("\nsrc/std/bits.puck:", StringComparison.Ordinal)) || listed.Any(l => System.Text.RegularExpressions.Regex.IsMatch(l, "^  [0-9a-f]{4}  \\("))) {
             wrong.Add($"puckc ask Bits.spread2 --code lists:\n{string.Join("\n", listed)}");
         }
@@ -151,7 +151,7 @@ public static class PrintLaws {
         foreach (var upper in new[] { false, true }) {
             var key = new List<string>();
             Compiler.CodeListing.Say(Paths.Root, "Zorder.key2", upper, key.Add);
-            var (end, deposits) = (upper ? "for the upper end (Zen 4" : "for the low end (Zen 2", key.Any(l => System.Text.RegularExpressions.Regex.IsMatch(l, "^  [0-9a-f]{4}  pdep ")));
+            var (end, deposits) = (upper ? "for the upper target (Zen 4" : "for the baseline target (Zen 2", key.Any(l => System.Text.RegularExpressions.Regex.IsMatch(l, "^  [0-9a-f]{4}  pdep ")));
             if (key.Count == 0 || !key[0].Contains(end, StringComparison.Ordinal) || deposits != upper) {
                 wrong.Add($"puckc ask Zorder.key2 --code{(upper ? " --upper" : "")} lists:\n{string.Join("\n", key)}");
             }

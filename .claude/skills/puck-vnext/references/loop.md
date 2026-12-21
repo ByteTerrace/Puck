@@ -59,7 +59,7 @@ What the output shows (`experimental/vNext/design/code/README.md`, `CodeListing.
 
 1. **Header:** tier (currently always Zen 2 / Steam Deck), byte size, instruction count, usual and longest Deck ns (`Prices.Priced`).
 2. **Recorded calls** (when world records call the function): calls per tick, ns per call by replayed calls, and total ns/tick—or a notice explaining why replay departed from the run.
-3. **Per-statement blocks:** source line, usual cycles, recorded `asked`/`held` branch ratios, and `turns a run` for loops. Unknown-length loops take 100 turns in the statement cycles.
+3. **Per-statement blocks:** source line, usual cycles, recorded `evaluated`/`true` branch ratios, and `iterations/run` for loops. Unknown-length loops assume 100 iterations in the statement cycles.
 4. **Per-instruction lines:** Intel syntax with Zen 2 latency, uops, and holding cycles.
 
 What to look for when reading the listing (examples from `experimental/vNext/spec/best.txt`):
