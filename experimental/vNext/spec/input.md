@@ -118,6 +118,10 @@ input before any of them ticks. A world thus sees another one as its last tick
 before that instant left it, and the order in which the worlds of an instant run
 changes nothing. A world that has not ticked has exported nothing.
 
+All worlds that start with the node tick for the first time at one instant. A run of a
+given number of ticks (`puckc run --ticks n`) ends after the instant of the fastest
+world's `n`th tick, when each slower world has had every tick that was due by then.
+
 A tick applies its input in this order.
 
 1. Clear [seats](layout.md#8-restore), which must admit all zeros, and the answers
