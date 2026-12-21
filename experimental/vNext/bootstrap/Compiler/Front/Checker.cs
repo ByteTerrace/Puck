@@ -585,7 +585,6 @@ public sealed partial class Checker {
                         Help = "Remove the default value.",
                     }, Stand(new Span(s.Nodes[0].Span.End, s.Span.End), ""));
                 }
-                if (HoldsFacts(type)) type = NotKept(type, s.Nodes[0].Span);
                 if (type is Ty.Owner) {
                 } else if (!type.IsUnknown && !type.IsSeat && !type.IsPort && type.Asking is null) {
                     Error("T009", s.Nodes[0].Span, type is Ty.Array ? new($"Invalid input type `{type}`") {

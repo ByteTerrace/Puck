@@ -548,7 +548,9 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
     }
     let layout = claim(&[Layouts.Layout], at, 1)
     if not Plans.dress(p = &p, i = wrap(u32(i)), view = at, bytes = layout[0].bytes) { return .outside }
-    if not layout[0].neutral { return .command_value }
+    // A seat that gives no command has one of zeros.
+    let command = layout[0].types[layout[0].root] else { return .type_index }
+    if not command.zeros { return .command_value }
     at += Layouts.room(length = length(text))
   }
   let ports = p.ports
