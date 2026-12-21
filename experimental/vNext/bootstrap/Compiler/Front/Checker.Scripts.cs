@@ -573,7 +573,8 @@ public sealed partial class Checker {
 
     // Of 4,000 members that wait, none is looked at. For each 64 places the state holds a tick (`Scripts.Rows`) before which none of their scripts goes on: whatever
     // makes one due sooner lowers it, and the pass after the tick looks only where it has come, and raises it again. It may be too early, after a removal or a stop,
-    // and must never be too late. A script begins through its member's name, a reference that a loop or an `if let` gives, or in a function that is given one. The
+    // and must never be too late. Behind these words lies a bit for each place that says whether it was given since the scripts of the last pass were looked for.
+    // A script begins through its member's name, a reference that a loop or an `if let` gives, or in a function that is given one. The
     // function does not know the population, so whoever hands the reference on looks after the call.
 
     /// <summary>The members that addresses lead into, and the addresses that locals refer to.</summary>
@@ -582,7 +583,7 @@ public sealed partial class Checker {
     /// <summary>The calls whose answers are kept while it is seen to when members are due.</summary>
     readonly Dictionary<Expr, Expr> answers = new(ReferenceEqualityComparer.Instance);
 
-    static Ty.Array? RowsOf(IEnumerable<Ty> fields) => fields.OfType<Ty.Population>().Where(p => Waiting(p.Element)).Sum(p => p.Rows) is > 0 and var all ? new Ty.Array(Ty.U64, all) : null;
+    static Ty.Array? RowsOf(IEnumerable<Ty> fields) => fields.OfType<Ty.Population>().Where(p => Waiting(p.Element)).Sum(p => 2 * p.Rows) is > 0 and var all ? new Ty.Array(Ty.U64, all) : null;
 
     /// <summary>How far behind the start of a population of this module its rows lie in the state, or null if no member has a script.</summary>
     long? ToRows(Ty.Population p) {
@@ -590,7 +591,7 @@ public sealed partial class Checker {
             return null;
         }
         var offsets = Measure.Struct((StructType)state.InMemory(), LayoutRule.State).Offsets;
-        var before = state.Members.TakeWhile(m => m.Name != p.Field).Sum(m => m.Type is Ty.Population other && Waiting(other.Element) ? other.Rows : 0);
+        var before = state.Members.TakeWhile(m => m.Name != p.Field).Sum(m => m.Type is Ty.Population other && Waiting(other.Element) ? 2 * other.Rows : 0);
         return offsets[rows] + (8L * before) - offsets[state.Find(p.Field)];
     }
     static Expr RowAt(MemoryRead crowd, long rows, Expr place) => new Advance(Past(crowd.At, rows), new Operate(Ty.U32, Arith.Shr, Mode.Proved, new Retyped(Ty.U32, place) { Range = place.Range }, Constant(Ty.U32, 6)) { Range = new(place.Range.Low >> 6, place.Range.High >> 6) }, 8);
@@ -627,6 +628,14 @@ public sealed partial class Checker {
             yield return new Branch(new Logic(true, new Comparison(Cmp.Ne, tag, Constant(PlaceType, 0)), new Comparison(Cmp.Lt, due, new MemoryRead(Ty.U64, row) { Viewed = true })),
                 new Statement[] { new MemoryWrite(Ty.U64, row, Told(p, MemberAt(crowd, p, place), script).Due) }, Seq<Statement>.Empty);
         }
+    }
+
+    /// <summary>Marks a place as given just now, so that a pass that is under way does not take the member for the one that was due there.</summary>
+    IEnumerable<Statement> Comes((MemoryRead Crowd, Ty.Population Of, Expr Place) member) {
+        var (crowd, p, place) = member;
+        if (ToRows(p) is not { } rows || Plants.Has(Plants.PlaceUnmarked)) yield break;
+        var bit = new Operate(Ty.U64, Arith.Shl, Mode.Proved, Constant(Ty.U64, 1), new Cast(Ty.U64, ConvertOp.Convert, new Operate(Ty.U32, Arith.And, Mode.Proved, new Retyped(Ty.U32, place) { Range = place.Range }, Constant(Ty.U32, 63)) { Range = new(0, 63) }) { Range = new(0, 63) }) { Range = Range.Of(PType.Of(Kind.U64)) };
+        yield return new MemoryWrite(Ty.U64, RowAt(crowd, rows + (8L * p.Rows), place), new Operate(Ty.U64, Arith.Or, Mode.Proved, new MemoryRead(Ty.U64, RowAt(crowd, rows + (8L * p.Rows), place)) { Viewed = true, Range = Range.Of(PType.Of(Kind.U64)) }, bit) { Range = Range.Of(PType.Of(Kind.U64)) });
     }
 
     /// <summary>Sees after a call to when the scripts of each member are due that it was given to change.</summary>
@@ -852,54 +861,55 @@ public sealed partial class Checker {
         Branch Going(ScriptSymbol s, Expr at, params Expr[] more) {
             return new(Due(s, at), new Statement[] { new Do(new Invoke(new Callee.Local(s.Step), new Expr[] { new Read(Whole(self)), new Read(Whole(env)) }.Concat(more).ToArray())) }, Seq<Statement>.Empty);
         }
-        // Goes on with the scripts of a population's members in the order of their places. The names of those that are due are written down before the first of them
-        // goes on, so that no free place that a member takes meanwhile says in which tick its script begins. One that is gone when its turn comes is passed by.
+        // Goes on with the scripts of a population's members in the order of their places. Who is due is settled before the first of them goes on, a bit for each place, and
+        // `add` marks a place that it gives meanwhile. So no free place that a member takes says in which tick its script begins. One that is gone when its turn comes
+        // left nothing in its place that could run.
         IEnumerable<Statement> Crowd(ScriptSymbol s, Ty.Population p, Expr from, Expr number) {
-            const int name = 8, bits = 64;
+            const int bits = 64;
             Read Local(string called, Ty type, Range? of = null) => new(Whole(new Variable(called, type, VariableKind.Local, default))) { Range = of ?? Range.Of(type.Pir!) };
             static Expr Op(Ty type, Arith op, Expr a, Expr b, Range of) => new Operate(type, op, Mode.Proved, a, b) { Range = of };
-            var spots = Spots(p.Element, s.Of!).ToList();
-            var (at, most, u64) = (new MemoryRead(p, from) { Viewed = true }, (long)p.Count * spots.Count, Range.Of(PType.Of(Kind.U64)));
-            var (living, names, many, home) = (Local("living", Ty.U64, new(0, p.Count)), Local("names", Ty.Ptr), Local("many", Ty.U32, new(0, most)), Local("home", Ty.U32));
-            var (word, left, place, turn) = (Local("word", Ty.U32, new(0, p.Rows - 1)), Local("left", Ty.U64), Local("place", Ty.U32, new(0, p.Count - 1)), Local("turn", Ty.U32, new(0, most - 1)));
-            var (which, age) = (Local("which", Ty.U32, new(0, most - 1)), Local("age", Ty.U32));
-            Expr Note(Expr nth, int half) => new Advance(Past(names, half * 4), nth, name);
-            // The struct with the script in the member at `place`, and what tells it from the others there.
+            static MemoryRead Word(Expr at) => new(Ty.U64, at) { Viewed = true, Range = Range.Of(PType.Of(Kind.U64)) };
+            var (spots, u64) = (Spots(p.Element, s.Of!).ToList(), Range.Of(PType.Of(Kind.U64)));
+            var (at, zero, rows) = (new MemoryRead(p, from) { Viewed = true }, Constant(Ty.U64, 0), ToRows(p)!.Value);
+            var (turns, any, word, left, place) = (Local("turns", Ty.Ptr), Local("any", Ty.U64), Local("word", Ty.U32, new(0, p.Rows - 1)), Local("left", Ty.U64), Local("place", Ty.U32, new(0, p.Count - 1)));
+            var due = spots.Select(_ => Local("due", Ty.U64)).ToArray();
+            var inside = ((Ty.Ref)s.Step.Parameters[0].Type).Target is var r ? Offset(r, r.Find(s.Name)) : 0;
+            Expr Row(long start) => new Advance(Past(from, start), word, 8);
+            Expr Turn(int i) => new Advance(Past(turns, 8 * i), word, 8 * spots.Count);
+            Expr Bit() => Op(Ty.U64, Arith.Shl, Constant(Ty.U64, 1), new Cast(Ty.U64, ConvertOp.Convert, Op(Ty.U32, Arith.And, place, Constant(Ty.U32, bits - 1), new(0, bits - 1))) { Range = new(0, bits - 1) }, u64);
+            Expr Has(Expr of) => new Comparison(Cmp.Ne, Op(Ty.U64, Arith.And, of, Bit(), u64), zero);
             Expr Spot(int i) => Past(MemberAt(at, p, place), spots[i]);
-            Expr Number(int i) => Op(Ty.U32, Arith.Add, Op(Ty.U32, Arith.Mul, place, Constant(Ty.U32, spots.Count), new(0, most - spots.Count)), Constant(Ty.U32, i), new(0, most - 1));
-            var inside = ((Ty.Record)((Ty.Ref)s.Step.Parameters[0].Type).Target) is var r ? Offset(r, r.Find(s.Name)) : 0;
-            Expr Taken() => new MemoryRead(Ty.U64, new Advance(at.At, word, 8)) { Viewed = true, Range = u64 };
-            Expr Come() => new Comparison(Cmp.Le, new MemoryRead(Ty.U64, new Advance(Past(from, ToRows(p)!.Value), word, 8)) { Viewed = true }, Clock(s));
-            // How many live where a script can be due.
-            yield return new Store(living.Place, Constant(Ty.U64, 0));
-            yield return new Count(word.Place.Root, Constant(Ty.U32, 0), Constant(Ty.U32, p.Rows), p.Rows, new Statement[] {
-                new Branch(Come(), new Statement[] { new Store(living.Place, new Operate(Ty.U64, Arith.Add, Mode.Wrap, living, new Apply(Ty.U64, UnaryOp.Popcount, Taken()) { Range = new(0, bits) }) { Range = new(0, p.Count) }) }, Seq<Statement>.Empty),
-            });
-            var goesOn = new List<Statement>();
-            goesOn.Add(new Store(names.Place, new Buffer(checked((int)(most * name)), Op(Ty.U64, Arith.Mul, living, Constant(Ty.U64, name * spots.Count), new(0, most * name)))));
-            goesOn.Add(new Store(many.Place, Constant(Ty.U32, 0)));
-            goesOn.Add(new Store(home.Place, NumberOf(at, p)));
-            var bit = new Cast(Ty.U32, ConvertOp.Wrap, new Apply(Ty.U64, UnaryOp.Tzcnt, left) { Range = new(0, bits - 1) }) { Range = new(0, bits - 1) };
-            var look = new List<Statement> {
-                new Store(place.Place, Op(Ty.U32, Arith.Add, Op(Ty.U32, Arith.Mul, word, Constant(Ty.U32, bits), new(0, bits * (p.Rows - 1))), bit, new(0, (bits * p.Rows) - 1))),
-                new Store(left.Place, Op(Ty.U64, Arith.And, left, new Operate(Ty.U64, Arith.Sub, Mode.Wrap, left, Constant(Ty.U64, 1)) { Range = u64 }, u64)),
-            };
-            look.AddRange(spots.Select((_, i) => new Branch(Due(s, Past(Spot(i), inside)), new Statement[] {
-                new MemoryWrite(Ty.U32, Note(many, 0), Number(i)), new MemoryWrite(Ty.U32, Note(many, 1), GenerationOf(at, p, place)),
-                new Store(many.Place, Op(Ty.U32, Arith.Add, many with { Range = new(0, most - 1) }, Constant(Ty.U32, 1), new(1, most))),
-            }, Seq<Statement>.Empty)));
-            goesOn.Add(new Count(word.Place.Root, Constant(Ty.U32, 0), Constant(Ty.U32, p.Rows), p.Rows, new Statement[] {
-                new Branch(Come(), new Statement[] { new Store(left.Place, Taken()), new Repeat(new Comparison(Cmp.Ne, left, Constant(Ty.U64, 0)), bits + 1, look.ToArray()) }, Seq<Statement>.Empty),
-            }));
-            var lives = new Logic(true, new Comparison(Cmp.Eq, home, NumberOf(at, p)), Placing("lives", tick.Syntax, Occupancy(at, p, false), Generation(at, p, false), place, age));
-            Statement Going0(int i) => Going(s, Past(Spot(i), inside), Spot(i), new Operate(Ty.U32, Arith.Add, Mode.Wrap, number, which));
-            var goes = spots.Count == 1 ? [Going0(0)] : spots.Select((_, i) => (Statement)new Branch(new Comparison(Cmp.Eq, which, Number(i)), new[] { Going0(i) }, Seq<Statement>.Empty)).ToArray();
-            goesOn.Add(new Count(turn.Place.Root, Constant(Ty.U32, 0), many, most, new Statement[] {
-                new Store(which.Place, new MemoryRead(Ty.U32, Note(turn, 0)) { Viewed = true }), new Store(age.Place, new MemoryRead(Ty.U32, Note(turn, 1)) { Viewed = true }),
-                new Store(place.Place, spots.Count == 1 ? which : Op(Ty.U32, Arith.Div, which, Constant(Ty.U32, spots.Count), new(0, p.Count - 1))),
-                new Branch(lives, goes, Seq<Statement>.Empty),
-            }));
-            yield return new Branch(new Comparison(Cmp.Ne, living, Constant(Ty.U64, 0)), goesOn.ToArray(), Seq<Statement>.Empty);
+            // Takes the lowest bit that is left, and says which place it is.
+            Statement[] Next() {
+                var bit = new Cast(Ty.U32, ConvertOp.Wrap, new Apply(Ty.U64, UnaryOp.Tzcnt, left) { Range = new(0, bits - 1) }) { Range = new(0, bits - 1) };
+                return [
+                    new Store(place.Place, Op(Ty.U32, Arith.Add, Op(Ty.U32, Arith.Mul, word, Constant(Ty.U32, bits), new(0, bits * (p.Rows - 1))), bit, new(0, (bits * p.Rows) - 1))),
+                    new Store(left.Place, Op(Ty.U64, Arith.And, left, new Operate(Ty.U64, Arith.Sub, Mode.Wrap, left, Constant(Ty.U64, 1)) { Range = u64 }, u64)),
+                ];
+            }
+            Repeat Bits(IEnumerable<Statement> turn) => new(new Comparison(Cmp.Ne, left, zero), bits + 1, Next().Concat(turn).ToArray());
+            yield return new Store(turns.Place, new Buffer(8 * p.Rows * spots.Count));
+            yield return new Store(any.Place, zero);
+            yield return new Count(word.Place.Root, Constant(Ty.U32, 0), Constant(Ty.U32, p.Rows), p.Rows, [
+                new Branch(new Comparison(Cmp.Ne, Word(Row(rows + (8L * p.Rows))), zero), new Statement[] { new MemoryWrite(Ty.U64, Row(rows + (8L * p.Rows)), zero) }, Seq<Statement>.Empty),
+                new Branch(new Comparison(Cmp.Le, Word(Row(rows)), Clock(s)), [
+                    .. due.Select(d => new Store(d.Place, zero)),
+                    new Store(left.Place, Word(Row(0))),
+                    Bits(due.Select((d, i) => new Branch(Due(s, Past(Spot(i), inside)), new Statement[] { new Store(d.Place, Op(Ty.U64, Arith.Or, d, Bit(), u64)) }, Seq<Statement>.Empty))),
+                    .. due.SelectMany((d, i) => new Statement[] { new MemoryWrite(Ty.U64, Turn(i), d), new Store(any.Place, Op(Ty.U64, Arith.Or, any, d, u64)) }),
+                ], Seq<Statement>.Empty),
+            ]);
+            var goes = spots.Select((_, i) => {
+                var nth = Op(Ty.U32, Arith.Add, Op(Ty.U32, Arith.Mul, place, Constant(Ty.U32, spots.Count), new(0, ((long)p.Count - 1) * spots.Count)), Constant(Ty.U32, i), new(0, ((long)p.Count * spots.Count) - 1));
+                Statement goes = Going(s, Past(Spot(i), inside), Spot(i), new Operate(Ty.U32, Arith.Add, Mode.Wrap, number, nth));
+                return spots.Count == 1 ? goes : new Branch(Has(Word(Turn(i))), new[] { goes }, Seq<Statement>.Empty);
+            }).ToArray();
+            yield return new Branch(new Comparison(Cmp.Ne, any, zero), new Statement[] {
+                new Count(word.Place.Root, Constant(Ty.U32, 0), Constant(Ty.U32, p.Rows), p.Rows, new Statement[] {
+                    new Store(left.Place, Enumerable.Range(1, spots.Count - 1).Aggregate((Expr)Word(Turn(0)), (all, i) => Op(Ty.U64, Arith.Or, all, Word(Turn(i)), u64))),
+                    Bits([new Branch(Has(Word(Row(rows + (8L * p.Rows)))), Seq<Statement>.Empty, goes)]),
+                }),
+            }, Seq<Statement>.Empty);
         }
         // Says anew for each row that has come when the first of its scripts goes on. A script that asks in every tick keeps its row, and nothing is written.
         Count Settled(Ty.Population p, Expr from) {

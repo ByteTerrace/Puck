@@ -170,7 +170,10 @@ static unsafe class ScriptLaws {
         /// <summary>Something done with the members: some come and go, and scripts are started and stopped by a name, by a reference and through a function.</summary>
         Code Among(List<string> scope) {
             var (x, y, c, n) = (Number(scope), Number(scope), Condition(scope), (uint)rng.Next(1, 4));
-            switch (rng.Next(roams ? 12 : 9)) {
+            switch (rng.Next(roams ? 14 : 11)) {
+                case 8 or 9:
+                    // Another one takes the place that comes free, maybe before the turn of who was there.
+                    return new([$"if {c.Text} {{ let v = {x.Text} flock.remove(last) if let k = flock.add(Moth(v = v)) {{ last = k flock[k].roam(p = {n}) }} wait {n} }}"], Taken);
                 case 0 or 1:
                     return Line($"if let k = flock.add(Moth(v = {x.Text})) {{ last = k flock[k].roam(p = {y.Text} % 7) }}", l => {
                         var (v, p) = (x.Of(l), world.Flock.Any(m => m is null) ? y.Of(l) : 0);
@@ -191,20 +194,30 @@ static unsafe class ScriptLaws {
                 case 7: return Line($"for (k, m) in &flock {{ if m.v % 5 == {n} {{ m.roam(p = {n}) }} }}", _ => {
                     foreach (var m in world.Flock.Where(m => m is not null && m.V % 5 == n)) m!.Script.Start(n);
                 });
-                case 8:
+                case 10:
                     // Whoever is gone is not used after it, and after a wait each reference is there again.
                     return new([$"if {c.Text} {{ flock.remove(last) wait {n} }}"], l => Gone(l, world.Last));
-                case 9: return Line($"if {c.Text} {{ flock.remove(id) return }}", l => {
+                case 11: return Line($"if {c.Text} {{ flock.remove(id) return }}", l => {
                     if (!c.Of(l)) return;
                     world.Remove((l.Self.Of!.Place, l.Self.Of.Age));
                     l.Exit = Exit.Return;
                 });
-                case 10: return new([$"if {c.Text} {{ flock.remove(id) log = wrap(log + {n}) wait {n} log = 0 }}"], l => Gone(l, (l.Self.Of!.Place, l.Self.Of.Age), true));
+                case 12: return new([$"if {c.Text} {{ flock.remove(id) log = wrap(log + {n}) wait {n} log = 0 }}"], l => Gone(l, (l.Self.Of!.Place, l.Self.Of.Age), true));
                 default: return Line($"if {c.Text} and gate % 7 == 1 {{ flock.clear() return }}", l => {
                     if (!c.Of(l) || world.Gate % 7 != 1) return;
                     Array.Clear(world.Flock);
                     l.Exit = Exit.Return;
                 });
+            }
+            IEnumerable<Pause> Taken(Locals l) {
+                if (!c.Of(l)) yield break;
+                var v = x.Of(l);
+                world.Remove(world.Last);
+                if (world.Add(v) is { } k) {
+                    world.Last = k;
+                    world.Find(k)!.Script.Start(n);
+                }
+                yield return new Pause(n, null);
             }
             IEnumerable<Pause> Gone(Locals l, (uint, uint) name, bool itself = false) {
                 if (!c.Of(l)) yield break;
@@ -1049,6 +1062,49 @@ static unsafe class ScriptLaws {
         """,
     ];
 
+    /// <summary>
+    /// All go on in the second tick. The first takes the second away and gives its place to another one, whose script begins in the third: which place comes free
+    /// says nothing of when. The third is started over before its turn, and so begins at its turn.
+    /// </summary>
+    const string Instead = """
+        module Instead
+        struct Unit { hp: u32 = 0 }
+        state { units: [Unit; ..=3] ids: [units.Id; 3] fresh: units.Id }
+        script live(u: &Unit, boss: bool) {
+          u.hp = wrap(u.hp + 1)
+          wait 1
+          u.hp = wrap(u.hp + 10)
+          if boss {
+            units.remove(ids[1])
+            if let k = units.add(Unit(hp = 100)) { fresh = k units[k].live(boss = false) }
+            units[ids[2]].live(boss = false)
+          }
+          wait 9
+        }
+        fn fill(own: &State) {
+          for i in 0..3 { if let k = own.units.add(Unit()) { own.ids[i] = k own.units[k].live(boss = i == 0) } }
+        }
+        fn hp(own: &State, id: units.Id) -> u32 {
+          let u = own.units[id] else { return 0 }
+          return u.hp
+        }
+        example {
+          let own = stack(State)
+          fill(own = &own)
+          tick(own = &own)
+          hp(own = &own, id = own.ids[2]) == 1
+          tick(own = &own)
+          own.fresh.place == 1 and own.units[own.fresh].live.running
+          hp(own = &own, id = own.ids[0]) == 11 and hp(own = &own, id = own.ids[2]) == 2
+          hp(own = &own, id = own.fresh) == 100
+          tick(own = &own)
+          hp(own = &own, id = own.fresh) == 101 and hp(own = &own, id = own.ids[2]) == 12
+          tick(own = &own)
+          hp(own = &own, id = own.fresh) == 111 and own.units[own.fresh].live.left == 9
+        }
+
+        """;
+
     /// <summary>A block `every` that draws a population, and starts scripts there.</summary>
     const string Drawn = """
         module Drawn
@@ -1064,7 +1120,7 @@ static unsafe class ScriptLaws {
         """;
 
     static void Members() {
-        Parallel.ForEach(Told, new() { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, text => {
+        Parallel.ForEach(Told.Append(Instead), new() { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, text => {
             var made = new Session().Check(With("told.puck", text));
             Assert.True(made.All.Count == 0, string.Join('\n', made.All.Take(3)));
             var wrong = new Trials().Try(made).FirstOrDefault();
@@ -1101,10 +1157,10 @@ static unsafe class ScriptLaws {
 
     /// <summary>Checks that the law sees a wait that is one tick short, a local that is not kept for the next turn of a loop, and draws that repeat those of the tick.</summary>
     public static void Planted() {
-        foreach (var plant in new[] { Plants.WaitShort, Plants.TurnUnkept, Plants.RowUnstirred }) {
+        foreach (var plant in new[] { Plants.WaitShort, Plants.TurnUnkept, Plants.RowUnstirred, Plants.PlaceUnmarked }) {
             var found = false;
             // The programs with odd numbers have a population, and take what it needs of std.
-            for (var i = plant == Plants.RowUnstirred ? 1 : 0; i < 60 && !found; i += 2) {
+            for (var i = plant is Plants.RowUnstirred or Plants.PlaceUnmarked ? 1 : 0; i < 60 && !found; i += 2) {
                 Plants.Now = plant;
                 try {
                     Play(7, i);

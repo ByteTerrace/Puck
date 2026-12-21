@@ -334,8 +334,8 @@ public static partial class Scripts {
     /// <summary>The field in which a module keeps the tick for its passes, if one of them shows how long a script still waits. It comes and goes with that pass.</summary>
     public const string Clock = "_clock";
     /// <summary>
-    /// The field in which a module keeps, for each 64 places of a population whose members have scripts, a tick that none of these goes on before. No edit carries it
-    /// over: it begins as 0, at which all are looked at.
+    /// The field in which a module keeps, for each 64 places of a population whose members have scripts, a tick that none of these goes on before, and a bit for each
+    /// place that was given since the last tick looked. No edit carries it over: it begins as 0, at which all are looked at.
     /// </summary>
     public const string Rows = "_due";
     /// <summary>What <see cref="Refusal.Key"/> says of a script that can stand at a place that is gone.</summary>

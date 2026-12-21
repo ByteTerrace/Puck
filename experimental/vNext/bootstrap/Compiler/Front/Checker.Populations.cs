@@ -220,7 +220,7 @@ public sealed partial class Checker {
         var (none, generation) = Keep(Constant(Ty.U32, 0));
         Statement[] steps = [
             first, take, none,
-            new Branch(there, new Statement[] { new Store(generation.Place, GenerationOf(at, p, place)), new MemoryWrite(p.Element, MemberAt(at, p, place), member) }.Concat(Unmarked(p.Element, MemberAt(at, p, place))).Concat(Stirs((at, p, place))).ToArray(), Seq<Statement>.Empty),
+            new Branch(there, new Statement[] { new Store(generation.Place, GenerationOf(at, p, place)), new MemoryWrite(p.Element, MemberAt(at, p, place), member) }.Concat(Unmarked(p.Element, MemberAt(at, p, place))).Concat(Stirs((at, p, place))).Concat(Comes((at, p, place))).ToArray(), Seq<Statement>.Empty),
         ];
         flow.Wrote();
         flow.Know(generation.Place, Range.Of(PType.U32));
@@ -323,7 +323,7 @@ public sealed partial class Checker {
                 continue;
             }
             // Where members have scripts, the buffer is as long as the part of the state from the population to its rows, which a start writes.
-            var size = Math.Max(Measure.Struct((StructType)p.InMemory(), LayoutRule.State).Size, ToRows(p) is { } rows ? rows + (8L * p.Rows) : 0);
+            var size = Math.Max(Measure.Struct((StructType)p.InMemory(), LayoutRule.State).Size, ToRows(p) is { } rows ? rows + (16L * p.Rows) : 0);
             var (room, at) = Keep(new Buffer(checked((int)size)));
             var crowd = new MemoryRead(p, at) { Viewed = true };
             var kept = (Ty.Enum)((Ty.View)from.Type).Element;

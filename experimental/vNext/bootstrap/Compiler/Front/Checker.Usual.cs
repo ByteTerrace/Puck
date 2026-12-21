@@ -165,8 +165,11 @@ public static class Plants {
     public const string InSteps = "in steps", GuardShort = "guard short", FactShort = "fact short", RelationShort = "relation short", BreakUnseen = "break unseen", SelfUnseen = "self unseen", MemberShort = "member short", SumUnstopped = "sum unstopped", RoundedDown = "rounded down", CoefficientShort = "coefficient short", TurnShort = "turn short", WriteShort = "write short", HoleNamed = "a hole named", LastKept = "last kept", BlockUnseen = "a block unseen";
     /// <summary>Faults of scripts: each <c>wait</c> one tick short, and a local that only the next turn of a loop reads not kept (front/scripts-plants).</summary>
     public const string WaitShort = "wait short", TurnUnkept = "turn unkept";
-    /// <summary>What <c>front/scripts-plants</c> plants among the members of a population: a call after which nobody sees to when the script that it started is due.</summary>
-    public const string RowUnstirred = "row unstirred";
+    /// <summary>
+    /// What <c>front/scripts-plants</c> plants among the members of a population: a call after which nobody sees to when the script that it started is due, and a
+    /// member that comes during the pass and is taken for the one whose place it has.
+    /// </summary>
+    public const string RowUnstirred = "row unstirred", PlaceUnmarked = "place unmarked";
     /// <summary>Machine code of trials that subtracts where the function adds (front/examples).</summary>
     public const string OtherCode = "other code";
     /// <summary>A pass that asks for the target and does not note it, so that both targets get the code of one (x86/ends).</summary>
