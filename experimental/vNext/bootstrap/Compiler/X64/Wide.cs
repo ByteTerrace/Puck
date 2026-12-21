@@ -308,6 +308,7 @@ public sealed partial class Emitter {
     void MultiplyWide(Operation o) {
         var (x, y) = (o.Uses[0], o.Uses[1]);
         if (Selector.Signed(o.Kind)) {
+            factor = null;
             Into(Rax, x);
             if (x == y) a.MultiplyWide(Rax, true);
             else MultiplyRax(y);
@@ -317,8 +318,11 @@ public sealed partial class Emitter {
         if (y.IsConstant) {
             (x, y) = (y, x);
         }
-        Into(Rdx, x);
+        if (factor == y && y.IsRegister) (x, y) = (y, x);
+        if (factor != x || !x.IsRegister) Into(Rdx, x);
         var (low, high) = (Word(o.Defines[0]), Word(o.Defines[1]));
+        // What the tests write into registers on demand (Asked) may go to rdx.
+        factor = low == Gpr.Rdx || high == Gpr.Rdx || o.Defines.Any(d => Operand.Reg(d) == x) || Asked.Value is not null ? null : x;
         if (y.IsMemory) {
             a.MultiplyWide(high, low, At(y));
         } else if (y.IsRegister && !Held(y)) {
