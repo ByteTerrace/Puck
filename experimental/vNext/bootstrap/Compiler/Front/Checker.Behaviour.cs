@@ -71,7 +71,7 @@ public sealed partial class Checker {
         var call = new Invoke(new Callee.Given(v), args);
         flow.Wrote();  // The block may write what a view here shows.
         said[call] = s.Span;
-        return Stirred(call, args);
+        return call;
     }
 
     /// <summary>Checks the arguments of a call that gives behaviour: the values first, as they are worked out before the call.</summary>

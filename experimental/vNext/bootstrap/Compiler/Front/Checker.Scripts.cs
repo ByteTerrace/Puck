@@ -619,7 +619,7 @@ public sealed partial class Checker {
         foreach (var script in Scripted(p.Element)) {
             var ((due, tag), row) = (Told(p, MemberAt(crowd, p, place), script), RowAt(crowd, rows, place));
             yield return new Branch(new Logic(true, new Comparison(Cmp.Ne, tag, Constant(PlaceType, 0)), new Comparison(Cmp.Lt, due, new MemoryRead(Ty.U64, row) { Viewed = true })),
-                new Statement[] { new MemoryWrite(Ty.U64, row, due) }, Seq<Statement>.Empty);
+                new Statement[] { new MemoryWrite(Ty.U64, row, Told(p, MemberAt(crowd, p, place), script).Due) }, Seq<Statement>.Empty);
         }
     }
 
@@ -862,12 +862,12 @@ public sealed partial class Checker {
             Expr Spot(int i) => Past(MemberAt(at, p, place), spots[i]);
             Expr Number(int i) => Op(Ty.U32, Arith.Add, Op(Ty.U32, Arith.Mul, place, Constant(Ty.U32, spots.Count), new(0, most - spots.Count)), Constant(Ty.U32, i), new(0, most - 1));
             var inside = ((Ty.Record)((Ty.Ref)s.Step.Parameters[0].Type).Target) is var r ? Offset(r, r.Find(s.Name)) : 0;
-            Expr taken = new MemoryRead(Ty.U64, new Advance(at.At, word, 8)) { Viewed = true, Range = u64 };
-            Expr come = new Comparison(Cmp.Le, new MemoryRead(Ty.U64, new Advance(Past(from, ToRows(p)!.Value), word, 8)) { Viewed = true }, Clock(s));
+            Expr Taken() => new MemoryRead(Ty.U64, new Advance(at.At, word, 8)) { Viewed = true, Range = u64 };
+            Expr Come() => new Comparison(Cmp.Le, new MemoryRead(Ty.U64, new Advance(Past(from, ToRows(p)!.Value), word, 8)) { Viewed = true }, Clock(s));
             // How many live where a script can be due.
             yield return new Store(living.Place, Constant(Ty.U64, 0));
             yield return new Count(word.Place.Root, Constant(Ty.U32, 0), Constant(Ty.U32, p.Rows), p.Rows, new Statement[] {
-                new Branch(come, new Statement[] { new Store(living.Place, new Operate(Ty.U64, Arith.Add, Mode.Wrap, living, new Apply(Ty.U64, UnaryOp.Popcount, taken) { Range = new(0, bits) }) { Range = new(0, p.Count) }) }, Seq<Statement>.Empty),
+                new Branch(Come(), new Statement[] { new Store(living.Place, new Operate(Ty.U64, Arith.Add, Mode.Wrap, living, new Apply(Ty.U64, UnaryOp.Popcount, Taken()) { Range = new(0, bits) }) { Range = new(0, p.Count) }) }, Seq<Statement>.Empty),
             });
             var goesOn = new List<Statement>();
             goesOn.Add(new Store(names.Place, new Buffer(checked((int)(most * name)), Op(Ty.U64, Arith.Mul, living, Constant(Ty.U64, name * spots.Count), new(0, most * name)))));
@@ -883,7 +883,7 @@ public sealed partial class Checker {
                 new Store(many.Place, Op(Ty.U32, Arith.Add, many with { Range = new(0, most - 1) }, Constant(Ty.U32, 1), new(1, most))),
             }, Seq<Statement>.Empty)));
             goesOn.Add(new Count(word.Place.Root, Constant(Ty.U32, 0), Constant(Ty.U32, p.Rows), p.Rows, new Statement[] {
-                new Branch(come, new Statement[] { new Store(left.Place, taken), new Repeat(new Comparison(Cmp.Ne, left, Constant(Ty.U64, 0)), bits + 1, look.ToArray()) }, Seq<Statement>.Empty),
+                new Branch(Come(), new Statement[] { new Store(left.Place, Taken()), new Repeat(new Comparison(Cmp.Ne, left, Constant(Ty.U64, 0)), bits + 1, look.ToArray()) }, Seq<Statement>.Empty),
             }));
             var lives = new Logic(true, new Comparison(Cmp.Eq, home, NumberOf(at, p)), Placing("lives", tick.Syntax, Occupancy(at, p, false), Generation(at, p, false), place, age));
             Statement Going0(int i) => Going(s, Past(Spot(i), inside), Spot(i), new Operate(Ty.U32, Arith.Add, Mode.Wrap, number, which));

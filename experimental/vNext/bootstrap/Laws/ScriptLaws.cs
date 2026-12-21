@@ -28,6 +28,37 @@ static unsafe class ScriptLaws {
         /// <summary>The number in each of the structs that have a script of their own.</summary>
         public readonly uint[] Units = new uint[Many];
         public readonly Dictionary<string, Running> Scripts = [];
+
+        /// <summary>The members of the population, each at its place, how often each place was given, and the name that <c>last</c> holds.</summary>
+        public Moth?[] Flock = [];
+        public uint[] Ages = [];
+        public (uint Place, uint Age) Last;
+        /// <summary>Makes the script of a member that comes.</summary>
+        public Func<Moth, Running> Roams = null!;
+
+        public (uint Place, uint Age)? Add(uint v) {
+            var free = Array.IndexOf(Flock, null);
+            if (free < 0) return null;
+            var made = Flock[free] = new Moth((uint)free, ++Ages[free]) { V = v };
+            made.Script = Roams(made);
+            return (made.Place, made.Age);
+        }
+        public Moth? Find((uint Place, uint Age) name) => name.Age > 0 && Flock[name.Place] is { } m && m.Age == name.Age ? m : null;
+        public void Remove((uint Place, uint Age) name) {
+            if (Find(name) is not null) Flock[name.Place] = null;
+        }
+        /// <summary>Goes on with the scripts of the members: those that are due when the first goes on, and still are when their turn comes, in the order of their places.</summary>
+        public void Roam() {
+            foreach (var m in Flock.Where(m => m is { Script.Comes: true }).ToList()) {
+                if (Find((m!.Place, m.Age)) == m) m.Script.Step();
+            }
+        }
+    }
+    sealed class Moth(uint place, uint age) {
+        public uint Place => place;
+        public uint Age => age;
+        public uint V;
+        public Running Script = null!;
     }
 
     /// <summary>One script: the iterator that stands at a <c>wait</c>, and when it goes on.</summary>
@@ -42,6 +73,10 @@ static unsafe class ScriptLaws {
         /// <summary>Draws made since the script last went on.</summary>
         public uint Drawn;
         public bool Runs => at is not null;
+        /// <summary>The member of the population whose script this is, if it is one of these.</summary>
+        public Moth? Of { get; init; }
+        /// <summary>Whether its turn has come, though it may ask in vain.</summary>
+        public bool Comes => Runs && due <= world.Now;
         public uint Left => due > world.Now ? (uint)(due - world.Now) : 0;
         public void Start(uint p) => (at, due, until) = (Body(this, p).GetEnumerator(), 0, null);
         public void Stop() => (at, due, until) = (null, 0, null);
@@ -71,7 +106,9 @@ static unsafe class ScriptLaws {
     sealed class Drawer(Random rng, World world) {
         int names;
         string script = "";
-        bool starts, each;
+        bool starts, each, roams;
+        /// <summary>Whether the program has a population whose members have scripts.</summary>
+        public bool Flocks { get; init; }
         readonly (uint, uint, uint) instance = Philox.Instance(Philox.ExampleWorld.Bytes, "M");
 
         static IEnumerable<Pause> Once(Action act) {
@@ -86,7 +123,7 @@ static unsafe class ScriptLaws {
                 case 0:
                     var n = (uint)rng.Next(12);
                     return new($"{n}u32", _ => n);
-                case 1: return each ? new("u.v", l => world.Units[l.Self.Unit]) : new("a", _ => world.A);
+                case 1: return roams ? new("u.v", l => l.Self.Of!.V) : each ? new("u.v", l => world.Units[l.Self.Unit]) : new("a", _ => world.A);
                 case 2: return new("b", _ => world.B);
                 case 3: return new("gate", _ => world.Gate);
                 case 4: return new("time", _ => world.Time);
@@ -130,7 +167,56 @@ static unsafe class ScriptLaws {
         /// <summary>A name that is written: what is read of it after a <c>wait</c> must be kept, and so it declares its type.</summary>
         readonly HashSet<string> written = [];
 
+        /// <summary>Something done with the members: some come and go, and scripts are started and stopped by a name, by a reference and through a function.</summary>
+        Code Among(List<string> scope) {
+            var (x, y, c, n) = (Number(scope), Number(scope), Condition(scope), (uint)rng.Next(1, 4));
+            switch (rng.Next(roams ? 12 : 9)) {
+                case 0 or 1:
+                    return Line($"if let k = flock.add(Moth(v = {x.Text})) {{ last = k flock[k].roam(p = {y.Text} % 7) }}", l => {
+                        var (v, p) = (x.Of(l), world.Flock.Any(m => m is null) ? y.Of(l) : 0);
+                        if (world.Add(v) is not { } k) return;
+                        world.Last = k;
+                        world.Find(k)!.Script.Start(p % 7);
+                    });
+                case 2: return Line($"flock.add(Moth(v = {x.Text}))", l => world.Add(x.Of(l)));
+                case 3: return Line($"flock[last].roam(p = {y.Text} % 7)", l => world.Find(world.Last)?.Script.Start(y.Of(l) % 7));
+                case 4: return Line("flock[last].roam.stop()", _ => world.Find(world.Last)?.Script.Stop());
+                case 5: return Line($"if let m = &flock[last] {{ rouse(m = &m, p = {y.Text} % 7) }}", l => world.Find(world.Last)?.Script.Start(y.Of(l) % 7));
+                case 6: return Line($"if let m = &flock[last] {{ log = wrap(log + stir(m = &m, p = {y.Text} % 7)) }}", l => {
+                    if (world.Find(world.Last) is not { } m) return;
+                    var (p, log) = (y.Of(l) % 7, world.Log);
+                    m.Script.Start(p);
+                    world.Log = unchecked(log + m.V);
+                });
+                case 7: return Line($"for (k, m) in &flock {{ if m.v % 5 == {n} {{ m.roam(p = {n}) }} }}", _ => {
+                    foreach (var m in world.Flock.Where(m => m is not null && m.V % 5 == n)) m!.Script.Start(n);
+                });
+                case 8:
+                    // Whoever is gone is not used after it, and after a wait each reference is there again.
+                    return new([$"if {c.Text} {{ flock.remove(last) wait {n} }}"], l => Gone(l, world.Last));
+                case 9: return Line($"if {c.Text} {{ flock.remove(id) return }}", l => {
+                    if (!c.Of(l)) return;
+                    world.Remove((l.Self.Of!.Place, l.Self.Of.Age));
+                    l.Exit = Exit.Return;
+                });
+                case 10: return new([$"if {c.Text} {{ flock.remove(id) log = wrap(log + {n}) wait {n} log = 0 }}"], l => Gone(l, (l.Self.Of!.Place, l.Self.Of.Age), true));
+                default: return Line($"if {c.Text} and gate % 7 == 1 {{ flock.clear() return }}", l => {
+                    if (!c.Of(l) || world.Gate % 7 != 1) return;
+                    Array.Clear(world.Flock);
+                    l.Exit = Exit.Return;
+                });
+            }
+            IEnumerable<Pause> Gone(Locals l, (uint, uint) name, bool itself = false) {
+                if (!c.Of(l)) yield break;
+                world.Remove(name);
+                if (itself) world.Log = unchecked(world.Log + n);
+                yield return new Pause(n, null);
+                if (itself) world.Log = 0;
+            }
+        }
+
         Code Statement(List<string> scope, int depth, bool loops) {
+            if (Flocks && (roams || starts && !each) && rng.Next(roams ? 5 : 8) == 0) return Among(scope);
             switch (rng.Next(depth > 0 ? 24 : 15)) {
                 case 0 or 1: {
                     var x = Number(scope);
@@ -138,7 +224,7 @@ static unsafe class ScriptLaws {
                 }
                 case 2: {
                     var x = Number(scope);
-                    return each && rng.Next(2) == 0 ? Line($"u.v = {x.Text}", l => world.Units[l.Self.Unit] = x.Of(l)) : rng.Next(2) == 0 ? Line($"a = {x.Text}", l => world.A = x.Of(l)) : Line($"b = {x.Text} % 8", l => world.B = x.Of(l) % 8);
+                    return roams && rng.Next(2) == 0 ? Line($"u.v = {x.Text}", l => l.Self.Of!.V = x.Of(l)) : each && !roams && rng.Next(2) == 0 ? Line($"u.v = {x.Text}", l => world.Units[l.Self.Unit] = x.Of(l)) : rng.Next(2) == 0 ? Line($"a = {x.Text}", l => world.A = x.Of(l)) : Line($"b = {x.Text} % 8", l => world.B = x.Of(l) % 8);
                 }
                 case 3 or 4: {
                     var (x, name) = (Number(scope), Fresh("v"));
@@ -156,7 +242,7 @@ static unsafe class ScriptLaws {
                     var (x, name) = (Number(scope), Fresh("q"));
                     return new([$"let {name} = {x.Text}", $"log = wrap(log + {name})"], l => Once(() => world.Log = unchecked(world.Log + x.Of(l))));
                 }
-                case 8: {
+                case 8 when !roams: {
                     var x = Number(scope);
                     return Line($"bump(own = &state, by = {x.Text})", l => world.Log = unchecked(world.Log ^ x.Of(l) * 7));
                 }
@@ -164,7 +250,7 @@ static unsafe class ScriptLaws {
                     var name = script;
                     return Line("log = wrap(log + next(sea))", l => world.Log = unchecked(world.Log + Philox.Draw(instance, Philox.Source("sea", name), false, world.Now, (ulong)(uint)(l.Self.Unit << 16) + l.Self.Drawn++)));
                 }
-                case 13 when each: {
+                case 13 when each && !roams: {
                     var (x, y) = (Number(scope), Number(scope));
                     return Line($"units[{x.Text} % 3] = Unit(v = {y.Text})", l => {
                         var (at, v) = (x.Of(l) % Many, y.Of(l));
@@ -310,13 +396,14 @@ static unsafe class ScriptLaws {
         }
 
         /// <summary>Draws a script of one parameter, and gives the judge its body.</summary>
-        public List<string> Script(string name, bool starts, int depth, bool each = false) {
-            (script, this.starts, this.each) = (name, starts, each);
+        public List<string> Script(string name, bool starts, int depth, bool each = false, bool roams = false) {
+            (script, this.starts, this.each, this.roams) = (name, starts, each, roams);
             var body = Block([], ["p"], depth, false, 7);
-            for (var i = 0; i < (each ? Many : 1); i++) {
+            if (roams) world.Roams = m => new Running(name, world, (int)m.Place) { Body = Begun, Of = m };
+            for (var i = 0; i < (roams ? 0 : each ? Many : 1); i++) {
                 world.Scripts[each ? $"{name}[{i}]" : name] = new Running(name, world, i) { Body = Begun };
             }
-            return Braced($"script {name}({(each ? "u: &Unit, " : "")}p: u32 in 0..=6)", body);
+            return Braced($"script {name}({(roams ? "id: flock.Id, u: &Moth, " : each ? "u: &Unit, " : "")}p: u32 in 0..=6)", body);
             IEnumerable<Pause> Begun(Running self, uint p) {
                 var l = new Locals(self);
                 l.Of["p"] = p;
@@ -367,8 +454,38 @@ static unsafe class ScriptLaws {
         }
         """;
 
+    /// <summary>What a program with a population has besides.</summary>
+    const string Moths = """
+        fn rouse(m: &Moth, p: u32 in 0..=6) { m.roam(p = p) }
+        fn stir(m: &Moth, p: u32 in 0..=6) -> u32 {
+          rouse(m = &m, p = p)
+          return m.v
+        }
+
+        """;
+    const string MothsTick = """
+          if time == 1 { for i in 0..FILL { flock.add(Moth(v = i)) } }
+          if gate % 7 == 2 { if let k = flock.add(Moth(v = gate)) { last = k flock[k].roam(p = gate % 7) } }
+          if gate % 29 == 9 { flock.remove(last) }
+          for (k, m) in &flock { if wrap(m.v + time) % 37 == 5 { m.roam(p = time % 7) } }
+          log = wrap(log + flock.count * 3 + flock[last].roam.left)
+          if flock[last].roam.running { log = wrap(log + 1) }
+
+        """;
+    static void TickMoths(World w, uint fill) {
+        if (w.Time == 1) for (var i = 0u; i < fill; i++) w.Add(i);
+        if (w.Gate % 7 == 2 && w.Add(w.Gate) is { } k) {
+            w.Last = k;
+            w.Find(k)!.Script.Start(w.Gate % 7);
+        }
+        if (w.Gate % 29 == 9) w.Remove(w.Last);
+        foreach (var m in w.Flock.Where(m => m is not null && unchecked(m.V + w.Time) % 37 == 5)) m!.Script.Start(w.Time % 7);
+        var last = w.Find(w.Last)?.Script;
+        w.Log = unchecked(w.Log + ((uint)w.Flock.Count(m => m is not null) * 3) + (last?.Left ?? 0) + (last?.Runs == true ? 1u : 0));
+    }
+
     /// <summary>What <see cref="Block"/> does, and the scripts after it in the order of their declaration.</summary>
-    static void Tick(World w, IReadOnlyList<string> order) {
+    static void Tick(World w, IReadOnlyList<string> order, uint fill) {
         var (first, second) = (w.Scripts["first"], w.Scripts["second"]);
         w.Now++;
         w.Time++;
@@ -386,8 +503,10 @@ static unsafe class ScriptLaws {
             w.Units[1] = 5;
         }
         w.Log = unchecked(w.Log + units[0].Left + (units[2].Runs ? 3u : 0));
+        if (w.Flock.Length > 0) TickMoths(w, fill);
         if (w.Gate % 17 != 4) w.A = unchecked(w.A + 1);
         foreach (var name in order) {
+            if (name == "roam") w.Roam();
             foreach (var s in w.Scripts.Values.Where(s => s.Name == name)) s.Step();
         }
     }
@@ -395,15 +514,25 @@ static unsafe class ScriptLaws {
     /// <summary>Plays one drawn program, and returns how many <c>wait</c>s it holds.</summary>
     static int Play(int seed, int number) {
         var (rng, world) = (new Random(seed * 100_003 + number), new World());
-        var drawer = new Drawer(rng, world);
+        // Every second program has a population, of a size at which the words of places end.
+        var room = number % 2 == 0 ? 0 : new[] { 2, 7, 63, 64, 65, 130 }[rng.Next(6)];
+        var fill = room == 0 ? 0 : (uint)rng.Next(room + 1);
+        (world.Flock, world.Ages) = (new Moth?[room], new uint[room]);
+        var drawer = new Drawer(rng, world) { Flocks = room > 0 };
         var scripts = new Dictionary<string, List<string>> { ["first"] = drawer.Script("first", true, 3), ["second"] = drawer.Script("second", false, 2), ["turns"] = drawer.Script("turns", true, 2, true) };
+        if (room > 0) scripts["roam"] = drawer.Script("roam", true, 2, true, true);
         var order = scripts.Keys.OrderBy(_ => rng.Next()).ToArray();
         var text = Head + string.Join("\n\n", order.Select(n => string.Join('\n', scripts[n]))) + "\n" + Block + "\n";
+        if (room > 0) {
+            text = text.Replace("fn bump(", Moths + "fn bump(").Replace("  if gate % 17 == 4 { return }\n", MothsTick.Replace("FILL", $"{fill}") + "  if gate % 17 == 4 { return }\n")
+                .Replace("struct Unit {", "struct Moth { v: u32 = 0 }\nstruct Unit {").Replace("  units: [Unit; 3]\n", $"  units: [Unit; 3]\n  flock: [Moth; ..={room}]\n  last: flock.Id\n");
+        }
         var which = $"program {number} of seed {seed}";
-        var made = new Session().Compile([new Source("scripts.puck", text)], false);
+        var made = new Session().Compile(room > 0 ? With("scripts.puck", text) : [new Source("scripts.puck", text)], false);
         Assert.True(made.Succeeded, $"{which} is refused:\n{string.Join('\n', made.Diagnostics.Take(3))}\n{text}");
         var product = made.Modules["M"];
-        var pir = Inliner.Run(product.Pir!, ["tick"]);
+        var linked = Bodies.Linked(product.Pir!, ["tick"], n => made.Modules.GetValueOrDefault(n)?.Pir);
+        var pir = Inliner.Run(linked, ["tick"]);
         using var native = Native.Load(pir, ["tick"]);
         const int Env = 48;
         var size = (product.State.Size + 15) / 16 * 16;
@@ -413,9 +542,9 @@ static unsafe class ScriptLaws {
         foreach (var (d, i) in new[] { d0, d1, d2 }.Select((d, i) => (d, i))) BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(size + 16 + 4 * i), d);
         var machine = (byte[])memory.Clone();
         for (var t = 1; t <= Ticks; t++) {
-            Tick(world, order);
+            Tick(world, order, fill);
             foreach (var m in new[] { memory, machine }) BinaryPrimitives.WriteUInt64LittleEndian(m.AsSpan(size), (ulong)t);
-            new Interpreter(product.Pir!, memory).Call("tick", [[0], [size]]);
+            new Interpreter(linked, memory).Call("tick", [[0], [size]]);
             fixed (byte* at = machine) native.Call("tick", (nint)at, (nint)(at + size));
             uint Field(string name) => BinaryPrimitives.ReadUInt32LittleEndian(memory.AsSpan((int)product.State.Locate(name).Offset));
             foreach (var (name, value) in new[] { ("log", world.Log), ("a", world.A), ("b", world.B), ("gate", world.Gate) }) {
@@ -432,9 +561,38 @@ static unsafe class ScriptLaws {
                 var at = s.Name == "turns" ? Lies(s) + places[1] + 8 : product.State.Locate($"{s.Name}/{ScriptSymbol.At}").Offset;
                 Assert.True(memory[at] != 0 == s.Runs, $"{which}, tick {t}: `{s.Name}` {(s.Runs ? "still runs in the iterator" : "has ended in the iterator")}\n{text}");
             }
+            if (room > 0) Flocked(product.State, memory, world, $"{which}, tick {t}", text);
             Assert.Bytes(memory, machine, $"{which}, tick {t}: the code's state against the interpreter's\n{text}");
         }
         return text.Split("wait ").Length - 1;
+    }
+
+    /// <summary>
+    /// Compares the members and their scripts with the judge's, and holds what lets the tick look past those that wait: no script is due before the word of its row says
+    /// (<see cref="Scripts.Rows"/>). A place that is free is empty, as a save has it.
+    /// </summary>
+    static void Flocked(LayoutDescriptor state, byte[] memory, World world, string which, string text) {
+        Restore.Check(state, memory.AsSpan(0, state.Size));
+        var (at, type) = state.Locate("flock");
+        var pool = (PoolType)type;
+        var (_, ages, slots, stride, _) = Measure.Pool(pool, LayoutRule.State);
+        var script = Measure.Struct((StructType)pool.Element, LayoutRule.State).Offsets[1];
+        var rows = state.Locate(Scripts.Rows).Offset;
+        ulong Word(int offset) => BinaryPrimitives.ReadUInt64LittleEndian(memory.AsSpan(offset));
+        for (var i = 0; i < pool.Capacity; i++) {
+            var (there, slot) = ((Word(at + (8 * (i / 64))) >> (i % 64) & 1) != 0, at + slots + (i * stride));
+            var said = $"{which}: `flock[{i}]`";
+            Assert.True(there == world.Flock[i] is not null, $"{said} {(there ? "lives, and not in the judge" : "is gone, and lives in the judge")}\n{text}");
+            if (world.Flock[i] is not { } m) {
+                Assert.True(memory.AsSpan(slot, stride).IndexOfAnyExcept((byte)0) < 0, $"{said} is free and not empty\n{text}");
+                continue;
+            }
+            var (v, due, tag) = (BinaryPrimitives.ReadUInt32LittleEndian(memory.AsSpan(slot)), Word(slot + script), memory[slot + script + 8]);
+            Assert.True(BinaryPrimitives.ReadUInt32LittleEndian(memory.AsSpan(at + ages + (4 * i))) == m.Age, $"{said} is another member than the judge's\n{text}");
+            Assert.True(v == m.V, $"{said}.v is {v}, and the judge says {m.V}\n{text}");
+            Assert.True(tag != 0 == m.Script.Runs, $"{said}.roam {(m.Script.Runs ? "still runs in the judge" : "has ended in the judge")}\n{text}");
+            Assert.True(tag == 0 || Word(rows + (8 * (i / 64))) <= due, $"{said}.roam is due at tick {due}, and its row says {Word(rows + (8 * (i / 64)))}\n{text}");
+        }
     }
 
     // ---- edits
@@ -628,9 +786,10 @@ static unsafe class ScriptLaws {
 
     /// <summary>Checks that the law sees a wait that is one tick short, a local that is not kept for the next turn of a loop, and draws that repeat those of the tick.</summary>
     public static void Planted() {
-        foreach (var plant in new[] { Plants.WaitShort, Plants.TurnUnkept }) {
+        foreach (var plant in new[] { Plants.WaitShort, Plants.TurnUnkept, Plants.RowUnstirred }) {
             var found = false;
-            for (var i = 0; i < 60 && !found; i++) {
+            // The programs with odd numbers have a population, and take what it needs of std.
+            for (var i = plant == Plants.RowUnstirred ? 1 : 0; i < 60 && !found; i += 2) {
                 Plants.Now = plant;
                 try {
                     Play(7, i);
