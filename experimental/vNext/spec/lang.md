@@ -294,7 +294,7 @@ Ticks, migrations and passes reserve them.
   their lanes, members and elements, and literals, all of one integer type T, whose value may leave T, stands
   for its expression. It works out the value once, where it is made, and each
   read gives what the expression gives written there: exact where exact
-  width holds, wrapped to T where `wrap` is active, and otherwise required
+  width holds, `wrap` included, and otherwise required
   to fit T. Its type is T. With an `else`, such a `let` says its type.
   T is not what a comparison sees: for `n: u32 in 0..=9`, `let d = n - 9`
   has type `u32`, and `d < 0` still compares the exact value, down to −9.
@@ -414,10 +414,12 @@ compare by value. Such a value stands only there: anywhere else past 128 bits it
 - `sat` holds the result of the one operation directly inside it at the ends
   of its type: `+`, `-`, `*`, `sum`, unary `-`, `abs`, a conversion such as
   `i8(x)`, `round` or `floor`. The operands of that operation must fit.
-- `wrap` keeps the low bits of every `+`, `-`, `*`, `sum` and conversion inside
-  it, also through the other operators and `if`, but not through `abs`, `min`,
-  `max`, `clamp` or calls. Directly inside it, unary `-`, `abs`, `round` and
-  `floor` wrap too.
+- `wrap` cuts only its result: what stands in it is worked out exactly, as in
+  any place, and the low bits stay, as many as the type of the place has, or
+  else the widest integer type in it. With `small: u8`, `wrap(s + small * 100)`
+  loses nothing of the product. A second `wrap` or a conversion inside cuts
+  where it stands, as in `wrap(wrap(a + b) / 2)`. Shaders, vectors and `unit64`
+  cut after each `+`, `-` and `*`.
 
 `for i in a..b` counts upward in the endpoints’ type unless the counter
 declares one. Bare integer endpoints give `u32`, or `i32` if either is

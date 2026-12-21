@@ -726,6 +726,14 @@ fn measured(host: Host, name: [u8], room: &[u64; 1], bytes: &[u32; 1]) -> Refusa
   return .none
 }
 
+// Fetches the images of a code entry. This processor runs one of them. The store keeps both, so that a save can go on at
+// a machine of the other kind.
+fn fetched_code(host: Host, p: &Plans.Plan, code: &Plans.Code) -> Refusals.Why {
+  let why = fetched(host = host, name = Plans.name(p = &p, at = code.image))
+  if why != .none or code.upper == Plans.none { return why }
+  return fetched(host = host, name = Plans.name(p = &p, at = code.upper))
+}
+
 // Fetches every artifact referenced by k.plan and computes k.beside (additional kit bytes).
 fn gathered(host: Host, k: &Kit) -> Refusals.Why {
   let p = &k.plan
@@ -771,7 +779,7 @@ fn gathered(host: Host, k: &Kit) -> Refusals.Why {
   }
   let codes = p.codes
   for i in 0..length(codes) bound 1048576 {
-    let why = fetched(host = host, name = Plans.name(p = &p, at = codes[i].image))
+    let why = fetched_code(host = host, p = &p, code = &codes[i])
     if why != .none { return why }
   }
   if length(p.previous) != 0 {
@@ -793,8 +801,8 @@ fn mapped(host: Host, g: &Generation, p: &Plans.Plan) -> Refusals.Why {
     // Images were verified during gathered(); re-fetch to identify which became missing, corrupt, or busy.
     let codes = p.codes
     for i in 0..length(codes) {
-      let code = fetched(host = host, name = Plans.name(p = &p, at = codes[i].image))
-      if code != .none { return code }
+      let why = fetched_code(host = host, p = &p, code = &codes[i])
+      if why != .none { return why }
     }
     return lost(host = host, name = g.plan)
   }

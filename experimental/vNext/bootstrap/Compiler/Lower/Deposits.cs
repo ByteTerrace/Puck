@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Compiler.X64;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -7,7 +8,7 @@ namespace Puck.Compiler;
 /// <summary>
 /// Lowers <c>bits.deposit</c> and <c>bits.extract</c> to plain operations for the baseline target (Zen 1 and Zen 2), whose <c>pdep</c> and <c>pext</c> run in microcode:
 /// on the Steam Deck they cost about 4 cycles per set bit of the mask, slower at every bit count than a loop over the mask's set bits.
-/// The upper target (Zen 4) keeps <c>pdep</c> and <c>pext</c>.
+/// The upper target (Zen 4) keeps <c>pdep</c> and <c>pext</c> (<see cref="Tier.Scatters"/>).
 /// </summary>
 /// <remarks>
 /// For a constant mask, selects the cheapest of four forms (counting multiplication as three operations for its latency):
@@ -24,10 +25,10 @@ namespace Puck.Compiler;
 /// iteration when the mask is zero. The resulting PIR matches the instruction for every input and runs in the interpreter.
 /// </remarks>
 public static class Deposits {
+    /// <summary>Lowers the deposits and extracts of <paramref name="f"/> unless the target has instructions for them that pay.</summary>
+    public static Function Run(Function f, Asking tier) => !Rewrite.All(f.Body).Any(i => i is Deposit) || tier.Scatters ? f : Run(f);
+
     public static Function Run(Function f) {
-        if (!Rewrite.All(f.Body).Any(i => i is Deposit)) {
-            return f;
-        }
         var constants = Rewrite.All(f.Body).OfType<Const>().Where(c => !c.Result.Type.IsVector)
             .ToDictionary(c => c.Result.Name, c => (ulong)c.Lanes[0], StringComparer.Ordinal);
         var made = 0;
