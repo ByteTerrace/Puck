@@ -143,9 +143,13 @@ sealed partial class Checker {
     };
 }
 
-/// <summary>Faults that a law plants in the compiler, to see that it notices them. None is set outside laws.</summary>
+/// <summary>
+/// Faults that a law plants in the compiler, to see that it notices them. None is set outside laws. A plant holds in the flow of work that
+/// set it alone: laws run side by side, and another law's compile must never see it (prices/board).
+/// </summary>
 public static class Plants {
     public const string DrawnAsWritten = "drawn as written", RedrawAsCase = "redraw as a case", Blended = "blended";
-    public static string? Now { get; set; }
+    static readonly AsyncLocal<string?> now = new();
+    public static string? Now { get => now.Value; set => now.Value = value; }
     public static bool Has(string plant) => Now == plant;
 }
