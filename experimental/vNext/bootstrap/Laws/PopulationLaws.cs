@@ -285,11 +285,20 @@ static class PopulationLaws {
         ("T036", "fn each(of: cells, do: fn(id: cells.Id)) { for (id, c) in of { do(id = id) } } fn f(own: &State) { each(of = own.cells, do = (id) { own.cells.remove(id) }) }"),
         ("T048", "fn f(of: &[Cell; ..=70]) { }"), ("T048", "struct Box { cells: [Cell; ..=4] }"), ("T048", "tick { let c = cells[first] }"),
         ("T011", "tick { cells = [] }"),
+        // Scripts of members: a reference ends where its member may go, and is there again after a `wait`.
+        ("E014", "script s(c: &Cell) { cells.remove(first) c.mark = 1 }"), ("E014", "script s(id: cells.Id, c: &Cell) { wait 1 if c.mark == 1 { cells.remove(id) } c.mark = 2 }"),
+        ("E014", "fn cut(own: &State) { own.cells.clear() } script s(c: &Cell) { cut(own = &state) c.mark = 1 }"),
+        ("E014", "script s(c: &Cell) { while true { cells.remove(first) if first == none { wait 1 } c.mark = 1 wait 1 } }"),
+        ("N011", "script s(c: &Cell) { c.mark = 1 } tick { for c in cells { c.s() } }"), ("N011", "script s(c: &Cell) { c.mark = 1 } tick { let c = cells[first] else { return } c.s.stop() }"),
+        ("E016", "script s(c: &Cell) { c.s() }"), ("E016", "script s(c: &Cell) { wait 1 c.s.stop() }"),
+        ("T026", "struct Egg { n: u32 = 0 } script s(id: cells.Id, e: &Egg) { e.n = 1 }"), ("T026", "struct Egg { n: u32 = 0 } script s(e: &Egg) { e.n = 1 }"),
+        ("T048", "script s(c: &Cell) { cells[first].mark = 1 }"), ("T048", "script s(c: &Cell) { wait 1 } tick { cells[first].mark = if cells[first].s.running then 1 else 0 }"),
+        ("R020", "script s(c: &Cell, a: u32, b: u32) where a < b { c.mark = b - a } tick { cells[first].s(a = 1, b = 1) }"),
         ("R021", "struct Strip { from: u32 in 0..=9 = 0 to: u32 in 0..=9 = 3 row: [u16; 4] } where from <= to fn f(to: &Strip, n: u32 in 0..=9) { to = Strip(from = n) }"),
         ("N011", "struct Strip { row: [u16; 4] } fn f(s: Strip) { s.row[0] = 1 }"), ("N011", "struct Strip { row: [u16; 4] } fn g(s: &Strip) { s.row[0] = 1 } fn f(s: Strip) { g(s = &s) }"),
     ];
 
-    static Source Standard(string name, Func<string, string>? edit = null) {
+    internal static Source Standard(string name, Func<string, string>? edit = null) {
         var text = File.ReadAllText(Path.Combine(Paths.Root, "src", "std", $"{name}.puck")).Replace("\r\n", "\n");
         return new Source($"std/{name}.puck", edit?.Invoke(text) ?? text) { Standard = true };
     }

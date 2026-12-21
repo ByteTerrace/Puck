@@ -509,6 +509,7 @@ public sealed class Parser {
                     DeclaredName("the script", "knock");
                     Parameters();
                     Lineage("the script's earlier name");
+                    Facts();
                     scripted = true;
                     Block();
                     scripted = false;
@@ -600,6 +601,11 @@ public sealed class Parser {
     /// <summary>Parses the clauses after a header: one for the type and the lanes, then one that says facts, such as <c>where taken &lt;= bag and result &lt; n</c>.</summary>
     void Wheres() {
         if (Is("where") && KindAt(1) == TokenKind.Name && (KindAt(2) == TokenKind.Name && source.Slice(tokens[at + 2].Span) == "in" || KindAt(2) is TokenKind.OpenBrace or TokenKind.End)) Where();
+        Facts();
+    }
+
+    /// <summary>Parses the clause that says facts, if there is one.</summary>
+    void Facts() {
         if (Is("where")) {
             var m = Mark();
             Take();
