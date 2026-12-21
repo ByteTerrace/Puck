@@ -283,18 +283,19 @@ The fragment block receives `ink` by name.
 
 ### Chance
 
-Add `import Chance` below `module Meadow` and `luck: stream` to `state`.
+Add `import Chance` below `module Meadow` and the line `random luck` above `state`.
 Replace the line inside the loop with
 
 ```puck
     if Chance.chance(draw = next(luck), p = 0.5) { grass[i] = clamp(grass[i] + 1) }
 ```
 
-`next(luck)` draws a random number from the **stream**.
+`next(luck)` draws a random number from the **random source** `luck`.
 [`Chance`](../src/std/chance.puck) gives each bed a 50% chance to grow.
 
 If the grass is already full, start again with `puckc run out/meadow --fresh --dice 1`.
-The stream is part of the state. Start twice this way and the same grass grows.
+A source keeps no state. Each draw depends on the world, the tick and the draws of `luck` before it in that tick,
+so starting twice this way grows the same grass.
 
 ### Rabbits
 
@@ -316,8 +317,8 @@ fn graze(rabbit: &Rabbit, grass: &[u8 in 0..=10; count], draw: u32) {
 }
 ```
 
-`&` lets `graze` change the caller’s rabbit and grass. Only the tick can
-draw from the stream, so it passes a draw for the next bed. `sat` stops
+`&` lets `graze` change the caller’s rabbit and grass. Only `begin` and
+`tick` can draw, so the tick passes a draw for the next bed. `sat` stops
 `meals` at the largest `u32`, where `wrap` would start again at zero.
 
 End the tick with a second loop.

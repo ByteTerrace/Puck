@@ -10,7 +10,7 @@ export enum Why: u32 {
   unsorted = 1009 unmigrated = 1010 migration = 1011 port = 1016 plan_rest = 1099
   // LAY, spec/layout.md
   layout_cut = 2001 layout_magic = 2002 type_index = 2003 type_kind = 2004 type_size = 2005 restored = 2010
-  default_run = 2012 stream = 2014 layout_rest = 2099
+  default_run = 2012 layout_rest = 2099
   // INP, spec/input.md
   input_cut = 3001 flags = 3002 command_order = 3003 command_size = 3004 command_blank = 3005 absent = 3006
   input_rest = 3010 tick = 3011 command_value = 3014 not_recorded = 3021
@@ -44,7 +44,7 @@ export fn explain(w: &Texts.Writer, why: Why) {
 
 fn said(why: Why) -> [u8] {
   match why {
-    none, plan_cut, plan_magic, plan_kind, block, code, order, outside, unsorted, port, plan_rest, layout_cut, layout_magic, type_index, type_kind, type_size, default_run, stream, layout_rest, budget {
+    none, plan_cut, plan_magic, plan_kind, block, code, order, outside, unsorted, port, plan_rest, layout_cut, layout_magic, type_index, type_kind, type_size, default_run, layout_rest, budget {
     }
     input_cut, flags, command_order, command_size, command_blank, absent, input_rest, tick, command_value, not_recorded {
       return " the recording is damaged or does not fit the seats of this plan (spec/input.md)"

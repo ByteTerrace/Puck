@@ -21,6 +21,13 @@ public static class Usuals {
     /// <param name="Turns">The turns that each loop of the copy took on average.</param>
     public sealed record Priced(string Function, string? Name, ulong Usual, ulong Longest, double Redraws, double? None, IReadOnlyList<double> Jumps, IReadOnlyList<double> Turns,
         FunctionSymbol Block, string? Refused = null) {
+        /// <summary>The <c>X010</c> refusal of a block that rejects most of its draws, or null if it is priced.</summary>
+        public Diagnostic? Refusal => Refused is { } why
+            ? new("X010", Block.Syntax.Tree.Source, Block.Syntax.Span, new($"`usual` block of `{Function}` is refused because {why}") {
+                Help = "Draw from narrower ranges, so that fewer cases are returned from.",
+            }, [])
+            : null;
+
         /// <summary>Runs recorded calls through this block's copy, given the record's names for the arguments and its tuples.</summary>
         public Func<IReadOnlyList<string>, IEnumerable<(string Values, ulong Count)>, Replay>? Again { get; init; }
 
@@ -48,11 +55,14 @@ public static class Usuals {
     }
 
     /// <summary>Prices every <c>usual</c> block of <paramref name="module"/>, each alone.</summary>
-    public static List<Priced> Price(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.Core core, X64.Tier tier) {
+    /// <param name="woven">False keeps every call of the copy a call (<see cref="Inliner.Run"/>'s <c>keep</c>), so that each function the block reaches
+    /// is priced as its own body, called: the sum of its parts on the same cases, against which the woven copy is judged (<c>puckc prices --weave</c>).</param>
+    public static List<Priced> Price(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.Core core, X64.Tier tier, bool woven = true) {
         if (module.Examples is not { } examples || !examples.Functions.Any(f => IsBlock(f.Name))) return [];
         var pir = Lowering.Lower(examples);
         Module Linked(string root) => Bodies.Linked(pir, [root], n => modules.GetValueOrDefault(n)?.Pir);
-        var all = examples.Functions.Where(f => IsBlock(f.Name)).Select(f => One(f, Linked(f.Name), Inliner.Run(WorkedOut.In(Linked(f.Name + FunctionSymbol.Copy)), [f.Name + FunctionSymbol.Copy]), modules, core, tier)).ToList();
+        var all = examples.Functions.Where(f => IsBlock(f.Name)).Select(f => One(f, Linked(f.Name),
+            Inliner.Run(WorkedOut.In(Linked(f.Name + FunctionSymbol.Copy)), [f.Name + FunctionSymbol.Copy], woven ? null : _ => true), modules, core, tier)).ToList();
         if (!Plants.Has(Plants.Blended)) return all;
         // Planted: one price for all the blocks of a function, as a law must notice.
         return [.. all.GroupBy(p => p.Function).SelectMany(g => g.Select(p => p with { Usual = (ulong)g.Average(o => (double)o.Usual) }))];
@@ -233,6 +243,8 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
     /// <summary>What a run of a block's copy over some calls did: each question's held and asked, each loop's turns and runs, weighed by the calls.</summary>
     sealed class Measure {
         public readonly Dictionary<Instr, (double Part, double Whole)> Seen = new(ReferenceEqualityComparer.Instance);
+        /// <summary>Each division's quotient bits, summed over the runs that divided, and their weight.</summary>
+        public readonly Dictionary<Binary, (double Bits, double Whole)> Quotients = new(ReferenceEqualityComparer.Instance);
         public double Cases, Nones;
 
         public void Add(Instr i, double part, double weight) {
@@ -240,13 +252,22 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             Seen[i] = (p + part * weight, w + weight);
         }
 
-        public Module Shared(Module copy, double scale) => Mapped(copy, i => !Seen.TryGetValue(i, out var s) || s.Whole == 0 ? i : i switch {
-            If x => x with { Holds = s.Part / s.Whole * scale },
-            Loop l => l with { Usual = s.Part / s.Whole },
-            Compare x => x with { Holds = s.Part / s.Whole * scale },
-            Binary x => x with { Holds = s.Part / s.Whole * scale },
-            _ => i,
-        });
+        public void Divided(Binary b, BigInteger quotient, double weight) {
+            var (bits, w) = Quotients.GetValueOrDefault(b);
+            Quotients[b] = (bits + (double)BigInteger.Abs(quotient).GetBitLength() * weight, w + weight);
+        }
+
+        // A loop that no case reached turns no times: the walk, which takes ways no share decides (an exit of a loop, a part of an `and`),
+        // charges it one turn where it would otherwise charge the limit of its count. A division takes the quotient bits its runs made.
+        public Module Shared(Module copy, double scale) => Mapped(copy, i => i is Binary d && Quotients.TryGetValue(d, out var q) && q.Whole > 0
+            ? d with { Bits = (int)Math.Round(q.Bits / q.Whole) }
+            : !Seen.TryGetValue(i, out var s) || s.Whole == 0 ? i is Loop never ? never with { Usual = 0 } : i : i switch {
+                If x => x with { Holds = s.Part / s.Whole * scale },
+                Loop l => l with { Usual = s.Part / s.Whole },
+                Compare x => x with { Holds = s.Part / s.Whole * scale },
+                Binary x => x with { Holds = s.Part / s.Whole * scale },
+                _ => i,
+            });
     }
 
     static Measure Measured(Module copy, string call, byte[] memory, bool maybe, IEnumerable<(BigInteger[][] Args, Action<Interpreter> Prepare, double Weight)> cases) {
@@ -256,6 +277,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             MemoryBase = 4096,
             Chose = (i, holds) => m.Add(i, holds ? 1 : 0, weight),
             Turned = (l, n) => m.Add(l, n, weight),
+            Divided = (b, q) => m.Divided(b, q, weight),
             Valued = (i, v) => {
                 if (i is Compare or Binary { Result.Type.Kind: Kind.Bool, Result.Type.Lanes: 1 }) m.Add(i, v[0].IsZero ? 0 : 1, weight);
             },

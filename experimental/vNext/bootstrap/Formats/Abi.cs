@@ -23,9 +23,7 @@ public sealed record Signature(Convention Convention, Seq<Kind> Args, Kind? Resu
     public string Text {
         get {
             var sb = new StringBuilder();
-            if (Convention != Convention.Puck) {
-                sb.Append(Convention switch { Convention.Win64 => "win64 ", Convention.SysV => "sysv ", _ => "c " });
-            }
+            sb.Append(Convention switch { Convention.Puck => "", Convention.Win64 => "win64 ", Convention.SysV => "sysv ", Convention.C => "c " });
             sb.Append("fn(").Append(string.Join(',', Args.Select(a => a.Name)));
             if (Variadic) {
                 sb.Append(Args.Count > 0 ? ",..." : "...");

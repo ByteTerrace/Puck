@@ -89,12 +89,6 @@ public sealed partial class Checker {
             return null;
         }
         var element = Stored(s.Nodes[0]);
-        if (element.HoldsStream) {
-            Error("LAY14", s.Span, new("Cannot store a random stream inside an array or view") {
-                Help = "Declare a separate state field for the stream.",
-            }, Stand(s.Span, "[u32; 1]"));
-            return null;
-        }
         return element.IsBroken ? null : (element, s.Kind == SyntaxKind.ArrayType && s.Nodes.Count > 1 ? s.Nodes[1] : null);
     }
 
@@ -683,12 +677,7 @@ public sealed partial class Checker {
             }
             (element, count) = (made, n);
         }
-        if (element!.HoldsStream) {
-            return Bad("LAY14", first.Span, new($"`{element}` contains a random stream, which cannot be allocated on the stack") {
-                Help = "Declare a state field of that type instead.",
-            }, Stand(s.Span, "0"));
-        }
-        if (element.IsBroken) {
+        if (element!.IsBroken) {
             return UnknownValue;
         }
         if (!element.CanStart || element.BeginsApart) {
@@ -729,8 +718,8 @@ public sealed partial class Checker {
 
     static long Bytes(Ty type) => Measure.Of(type.InMemory(), LayoutRule.State).Size;
 
-    /// <summary>Rejects byte copies of streams, which would duplicate draws, and views, which may outlive their buffers.</summary>
-    static bool Copies(Ty type) => type switch { Ty.Array a => Copies(a.Element), Ty.Record r => r.Members.All(m => Copies(m.Type)), Ty.Enum => true, _ => type != Ty.Stream && type.Held is not null };
+    /// <summary>Rejects byte copies of views, which may outlive their buffers.</summary>
+    static bool Copies(Ty type) => type switch { Ty.Array a => Copies(a.Element), Ty.Record r => r.Members.All(m => Copies(m.Type)), Ty.Enum => true, _ => type.Held is not null };
 
     /// <summary>Returns whether <paramref name="e"/> is copied or compared in place as an array or array-containing struct.</summary>
     static bool Lies(Expr e) => Entire(e) is not null || e is MemoryRead { Type: Ty.Record { InPlace: true } };
@@ -749,11 +738,11 @@ public sealed partial class Checker {
         var held = record ?? ((Ty.View)type).Element;
         if (compared ? !Bitwise(held) : !Copies(held)) {
             Error("T011", span, compared ? new($"Cannot compare `{held}` whole") {
-                    Note = "Whole comparisons exclude views, streams, floating-point numbers, pointers, vectors and padding outside enum storage.",
+                    Note = "Whole comparisons exclude views, floating-point numbers, pointers, vectors and padding outside enum storage.",
                     Help = "Compare its members or elements individually.",
                 }
                 : new($"Cannot copy `{held}` whole") {
-                    Note = $"`{held}` contains a view or random stream.",
+                    Note = $"`{held}` contains a view.",
                     Help = "Assign its members or elements individually.",
                 }, Stand(span, compared ? "false" : ""));
             return null;

@@ -221,6 +221,8 @@ public static class Listing {
         1 B9 00 0 0 1 *|ud1|r4, dword m
         1 C1 F0 0 0 1 *|lock|
         1 C1 F0 1 0 1 *|lock|
+        1 C6 00 0 0 0 *|shufps|rx, mx, i
+        1 C6 00 0 1 0 *|vshufps|rx, vx, mx, i
         1 D4 66 0 2 0 *|vpaddq|ry, vy, my
         1 DB 66 0 0 0 *|pand|rx, mx
         1 DB 66 0 2 0 *|vpand|ry, vy, my

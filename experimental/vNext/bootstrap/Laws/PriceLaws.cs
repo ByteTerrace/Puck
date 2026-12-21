@@ -74,3 +74,119 @@ public static class PriceLaws {
             + $" held beside them, and {codes[0].Result.Count} modules compile to the same machine code twice side by side");
     }
 }
+
+// prices/measured: the model against the machines, on the code, cases and caller of each measurement. spec/best.txt holds the cycles that ours
+// took on the Steam Deck (Zen 2) and the Steam Machine (Zen 4); spec/best.puck holds each timed function as its probe ran it, with a `usual`
+// block that draws the probe's cases. Each core prices those blocks, the Deck's as each case met once and the Steam Machine's as it met its 256
+// cases over and over until it guessed every jump right (Core.Learned), and each error is printed. A change to the model may move any one of
+// them, but the mean error and the count within 15% may not fall below the bar each core held when the law was written. The bar holds the
+// model to its machines; it does not make the measured set the goal.
+public static class MeasuredLaws {
+    /// <summary>Each core as its machine met the cases, the column of spec/best.txt that it measured, and the bar: the mean error and the count within 15%.</summary>
+    static readonly (Compiler.X64.Core Core, int Column, double Mean, int Within)[] Cores = [
+        (Compiler.X64.Zen2.Core, 3, Bar.Zen2Mean, Bar.Zen2Within), (Compiler.X64.Zen4.Core.Learned(), 1, Bar.Zen4Mean, Bar.Zen4Within),
+    ];
+
+    // The bar each core held when the law was written: the model priced from every slot of a dispatch group, with the Deck's reach of 7 for a
+    // free reload, on spec/best.txt's numbers of 2026-12-20, each mean rounded up to a hundredth of a percent. From one slot and a reach of 8 the
+    // model had 19.15% and 50 on Zen 2, 12.65% and 26 on Zen 4, but one slot priced Rotations.turn 6 cycles apart by where it began, and the
+    // Deck's probes of steam-one moved the other way than its hardware.
+    static class Bar {
+        public const double Zen2Mean = 0.1894, Zen4Mean = 0.1271;
+        public const int Zen2Within = 47, Zen4Within = 25;
+    }
+
+    /// <summary>The function of spec/best.puck that a row of spec/best.txt names: `Angles.sincos_half` is `angles_sincos_half`.</summary>
+    static string Wrapper(string row) => row.Replace('.', '_').ToLowerInvariant();
+
+    public static void Measured() {
+        var rows = File.ReadAllLines(Path.Combine(Paths.Root, "spec", "best.txt")).Where(l => !l.StartsWith('#') && l.Trim().Length > 0)
+            .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Where(p => p.Length >= 5).ToList();
+        var sources = Files.Find([Programs.Standard!]).Select(f => Files.Read(Paths.Root, f)).Append(Files.Read(Paths.Root, Path.Combine("spec", "best.puck"))).ToList();
+        var made = new Session().Compile(sources, true);
+        Assert.True(made.All.Count == 0, $"spec/best.puck does not compile:\n{string.Join("\n", made.All.Take(5))}");
+        var best = made.Modules["Best"];
+        var wrong = new List<string>();
+        foreach (var (core, column, bar, within) in Cores) {
+            var priced = Usuals.Price(made.Modules, best, core, Compiler.X64.Tier.Low).ToDictionary(p => p.Function, StringComparer.Ordinal);
+            foreach (var refused in priced.Values.Where(p => p.Refusal is not null)) wrong.Add($"{core.Name}: the cases of `{refused.Function}` are refused: {refused.Refusal}");
+            var (errors, missing) = (new List<(string Name, double Measured, double Model, double Error)>(), new List<string>());
+            foreach (var p in rows) {
+                if (!double.TryParse(p[column], System.Globalization.CultureInfo.InvariantCulture, out var measured)) continue;
+                if (!priced.TryGetValue(Wrapper(p[0]), out var blocked) || blocked.Refusal is not null) {
+                    missing.Add(p[0]);
+                    continue;
+                }
+                var model = blocked.Usual / 1000.0 * core.Gigahertz;
+                errors.Add((p[0], measured, model, model / measured - 1));
+            }
+            var (mean, near) = (errors.Average(e => Math.Abs(e.Error)), errors.Count(e => Math.Abs(e.Error) <= 0.15));
+            Console.WriteLine($"prices/measured: {core.Name}, {errors.Count} functions on their cases: mean error {100 * mean:0.00}%, {near} within 15% (bar {100 * bar:0.00}%, {within});"
+                + $" {missing.Count} measured with no cases in spec/best.puck, not compared");
+            foreach (var e in errors.OrderByDescending(e => Math.Abs(e.Error))) {
+                Console.WriteLine(System.FormattableString.Invariant($"  {e.Name,-28} measured {e.Measured,8:0.0}  model {e.Model,8:0.0}  {100 * e.Error,+6:+0;-0;0}%"));
+            }
+            if (mean > bar + 1e-9 || near < within) wrong.Add($"{core.Name}: mean error {100 * mean:0.0}% against a bar of {100 * bar:0.0}%, {near} within 15% against {within}");
+        }
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+    }
+}
+
+// prices/again: a turn of a loop that is known not to be its last drops its ways out uncopied, and if such a turn ends the loop after all the
+// loop is walked again from where it began, with the calls it priced forgotten. Walked again every time, loops in std price as walked once, at
+// both ends of the usual and the longest and on every line.
+public static class AgainLaws {
+    public static void Again() {
+        var made = new Session().Compile([.. Files.Find([Programs.Standard!]).Select(f => Files.Read(Paths.Root, f))], true);
+        var wrong = new List<string>();
+        foreach (var (module, function) in new[] { ("Sha256", "compress"), ("Views", "copy"), ("Sorts", "by_key"), ("Primes", "is_prime"), ("Sha384", "update"), ("Bytes", "unhex") }) {
+            if (!made.Modules.TryGetValue(module, out var m) || m.Machine is not { } code) {
+                wrong.Add($"{module}.{function} is not in std");
+                continue;
+            }
+            Cost Of(bool again) {
+                Cost Callee(ModuleProduct x) => new(x.Machine!, Compiler.X64.Zen2.Core) { WalkAgain = again, Others = e => made.Modules.TryGetValue(e.Library, out var y) ? Callee(y) : null };
+                return new(code, Compiler.X64.Zen2.Core) { WalkAgain = again, Others = e => made.Modules.TryGetValue(e.Library, out var y) ? Callee(y) : null };
+            }
+            foreach (var longest in new[] { false, true }) {
+                var (once, again) = (Of(false).Time(function, longest), Of(true).Time(function, longest));
+                if (once != again) wrong.Add($"{module}.{function} {(longest ? "longest" : "usual")}: {once} ps walked once, {again} walked again");
+            }
+            var (lines, linesAgain) = (Of(false).Lines(function), Of(true).Lines(function));
+            if (lines.Count != linesAgain.Count || lines.Any(l => !linesAgain.TryGetValue(l.Key, out var v) || v != l.Value)) wrong.Add($"{module}.{function}: its lines differ walked again");
+        }
+        if (wrong.Count > 0) throw new InvalidOperationException(string.Join(" | ", wrong));
+    }
+}
+
+// usual/widths: a division takes the quotient bits that the cases of a `usual` block made, not the typical width. One division priced on a
+// quotient of a bit or two and on one of about 58 bits differs by what each core's divider takes for those bits.
+public static class QuotientLaws {
+    const string Module = """
+        /// Divides, for usual/widths.
+        module Widths
+
+        /// `a` divided by `b`.
+        export fn quotient(a: u64, b: u64 in 1..) -> u64 { return a / b }
+
+        usual narrow(a: u64 in 0..1024, b: u64 in 512..1024) { quotient(a = a, b = b) }
+
+        usual wide(a: u64 in 1152921504606846976..2305843009213693952, b: u64 in 1..16) { quotient(a = a, b = b) }
+        """;
+
+    public static void Widths() {
+        var made = new Session().Compile([new Source("widths.puck", Module)], true);
+        Assert.True(made.All.Count == 0, $"widths.puck does not compile:\n{string.Join("\n", made.All.Take(5))}");
+        var wrong = new List<string>();
+        var said = new List<string>();
+        // The bits between: about 57, which the Deck's divider takes 2 at a time and the Steam Machine's 8.
+        foreach (var (core, least) in new[] { (Compiler.X64.Zen2.Core, 24.0), (Compiler.X64.Zen4.Core, 6.0) }) {
+            var priced = Usuals.Price(made.Modules, made.Modules["Widths"], core, Compiler.X64.Tier.Low).ToDictionary(p => p.Name ?? "", StringComparer.Ordinal);
+            var (narrow, wide) = (priced["narrow"].Usual / 1000.0 * core.Gigahertz, priced["wide"].Usual / 1000.0 * core.Gigahertz);
+            said.Add(System.FormattableString.Invariant($"{core.Name} {narrow:0.0} and {wide:0.0} cycles"));
+            if (wide - narrow < least) wrong.Add(System.FormattableString.Invariant($"{core.Name}: a 58-bit quotient costs {wide - narrow:0.0} cycles more than one of a bit or two; its divider takes {least:0} or more"));
+        }
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+        Console.WriteLine($"usual/widths: a division priced on narrow and wide quotients: {string.Join(", ", said)}");
+    }
+}

@@ -242,7 +242,7 @@ static class Joins {
             if (swap) {
                 (operands[0], operands[1]) = (operands[1], operands[0]);
             }
-            ops[at] = o.With([.. operands], cmp: swap && o.Code != Code.Arith ? Selector.Mirrored(o.Cmp) : o.Cmp);
+            ops[at] = o.With([.. operands], cmp: swap && o.Code != Code.Arith ? o.Cmp.Mirrored : o.Cmp);
         }
     }
 
@@ -265,7 +265,7 @@ static class Joins {
                 }
             } else if (o.Code is Code.Divide or Code.MultiplyCarryless && o.Defines.Any(d => uses[d] > 0)) {
                 var read = o.Defines.Where(d => uses[d] > 0).ToArray();
-                ops[at] = new Operation(o.Code, read, o.Uses) { Kind = o.Kind, Mode = o.Mode, At = o.At, Number = Enumerable.Range(0, o.Defines.Length).Where(k => uses[o.Defines[k]] == 0).Sum(k => 1 << k) };
+                ops[at] = new Operation(o.Code, read, o.Uses) { Kind = o.Kind, Mode = o.Mode, At = o.At, Bits = o.Bits, Number = Enumerable.Range(0, o.Defines.Length).Where(k => uses[o.Defines[k]] == 0).Sum(k => 1 << k) };
             } else if (o.Defines.All(d => uses[d] == 0)) {
                 gone.Add(o);
                 foreach (var u in o.Uses) {
@@ -293,7 +293,8 @@ static class Joins {
     /// For ordinary integer ALU operations beside a constant, prefer a separate load and an immediate.
     /// </summary>
     static (int Slot, bool Swap)[] Slots(Operation o) {
-        var full = o.Kind.Size == 8 && o.Kind != Kind.Bool || o.Kind == Kind.U32;
+        // Only an operation with a kind has a size: labels, jumps and moves have none.
+        bool Full() => o.Kind.Size == 8 && o.Kind != Kind.Bool || o.Kind == Kind.U32;
         return o.Code switch {
             Code.Arith when Selector.Wide(o.Kind) => o.Arith is Arith.Add or Arith.Sub ? [(3, false), (2, false)] : [],
             Code.Arith when o.Kind is Kind.Fixed64 or Kind.Unit64 => o.Arith switch {
@@ -303,7 +304,7 @@ static class Joins {
             },
             Code.Arith when o.Kind == Kind.Fixed32 => o.Arith is Arith.Add or Arith.Sub ? [(0, false)] : [],
             Code.Arith when o is { Arith: Arith.And, Number: 1 } => [(1, false)],
-            Code.Arith when full && o.Mode != Mode.Sat && o.Arith is Arith.Add or Arith.Sub or Arith.Mul or Arith.And or Arith.Or or Arith.Xor
+            Code.Arith when Full() && o.Mode != Mode.Sat && o.Arith is Arith.Add or Arith.Sub or Arith.Mul or Arith.And or Arith.Or or Arith.Xor
                 => o.Uses[0].IsConstant || o.Uses[1].IsConstant ? [] : o.Arith == Arith.Sub ? [(1, false)] : [(1, false), (0, true)],
             Code.MultiplyWide => [(1, false), (0, false)],
             Code.Checksum => [(1, false)],

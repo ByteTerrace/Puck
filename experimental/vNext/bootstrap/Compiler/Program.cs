@@ -15,6 +15,8 @@ public static class Program {
         puckc check <path>... [--fix] [--json]    Check sources and run examples and `every` tests. --fix applies
                                                   edits marked as fixes in place, even if errors remain.
                                                   --json prints diagnostics as JSON Lines and omits file update notices.
+        puckc explain [<code>]                    Explain a diagnostic such as R001: a refused program, what puckc says of it
+                                                  and its accepted twin. Without a code, list every code in a line.
         puckc convert <path>...                   Rewrite recognized old syntax in place and report remaining errors.
         puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting
                                                   and exits with 1 if any need changes. It writes nothing.
@@ -26,6 +28,10 @@ public static class Program {
                                                   records say it runs. --upper compiles it for the upper end and prices it on Zen 4.
         puckc prices [--keep]                     Print the estimated usual and longest Steam Deck times of standard functions
                                                   and world ticks, and compare them with spec/prices.txt. --keep replaces it.
+        puckc prices --weave [--upper] [<Module>...]
+                                                  Price each `usual` block woven and with every call kept a call, for the low end
+                                                  on Zen 2 or with --upper the upper end on Zen 4, and print the gap: what weaving
+                                                  its functions together gives.
         puckc rename <name> <new> [<path>... [--and <path>...]...]
                                                   Rename a declaration, parameter (Bytes.copy.count) or local
                                                   (File.puck:12:7) in place. A module rename can rename its file.
@@ -59,12 +65,15 @@ public static class Program {
             Console.WriteLine(Usage);
             return 0;
         }
+        if (args is ["explain", .. var code] && code.Length <= 1) {
+            return Explain.Say(code.FirstOrDefault(), Console.WriteLine);
+        }
         var paths = new List<string>();
         var programs = new List<List<string>> { paths };
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
         ulong ticks = 0;
-        var (fresh, frames, dice, listing, upper) = (false, false, (string?)null, false, false);
+        var (fresh, frames, dice, listing, upper, weave) = (false, false, (string?)null, false, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--fresh" when args[0] == "run": fresh = true; break;
@@ -88,10 +97,11 @@ public static class Program {
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--code" when args[0] == "ask": listing = true; break;
-                case "--upper" when args[0] == "ask": upper = true; break;
+                case "--upper" when args[0] is "ask" or "prices": upper = true; break;
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--keep" when args[0] == "prices": fix = true; break;
+                case "--weave" when args[0] == "prices": weave = true; break;
                 case "--json" when args[0] == "check": json = true; break;
                 case var option when option.StartsWith("--", StringComparison.Ordinal):
                     Console.Error.WriteLine($"puckc: unknown or incomplete option `{option}` for `{args[0]}`\n{Usage}");
@@ -104,6 +114,13 @@ public static class Program {
         if ((asked.Count > 0 || args is ["reference", ..]) && programs[0].Count == 0 && Programs.Home() is { } home) {
             programs = [.. Programs.All(home).Select(p => p.ToList())];
             paths = [.. programs[0]];
+        }
+        if (args is ["prices", ..] && upper && !weave) {
+            Console.Error.WriteLine("puckc: the board is the low end's; --upper goes with --weave or ask --code");
+            return 2;
+        }
+        if (args is ["prices", ..] && weave) {
+            return Programs.Home() is { } at ? Report(Prices.Weave(at, paths, upper, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
         }
         if (args is ["prices", ..] && paths.Count == 0) {
             return Programs.Home() is { } at ? Report(Prices.Say(at, fix, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
@@ -325,7 +342,7 @@ public static class Program {
                     }
                     w.WriteEndArray();
                 }
-                w.WriteString("trust", d.Trust switch { Trust.Fix => "fix", Trust.Suggestion => "suggestion", _ => "placeholder" });
+                w.WriteString("trust", d.Trust switch { Trust.Fix => "fix", Trust.Suggestion => "suggestion", Trust.Placeholder => "placeholder" });
                 w.WriteStartArray("fix");
                 foreach (var e in d.Fix) {
                     w.WriteStartObject();

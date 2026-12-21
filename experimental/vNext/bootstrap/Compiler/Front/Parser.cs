@@ -13,7 +13,7 @@ public sealed class Parser {
         "true", "false", "null", "not", "and", "or", "old", "match",
     };
 
-    internal static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "begin", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example", "every", "usual"];
+    internal static readonly string[] Items = ["import", "input", "state", "random", "const", "struct", "enum", "set", "begin", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example", "every", "usual"];
     /// <summary>Words that people write for what Puck calls `usual`.</summary>
     static readonly string[] Usuals = ["bench", "benchmark", "workload", "typical", "profile"];
     static readonly string[] Tops = ["module", "interface", "world", "node"];
@@ -511,6 +511,16 @@ public sealed class Parser {
                     Take();
                     DeclaredName("the cell", "context");
                     Close(m, SyntaxKind.Cell);
+                    break;
+                case "random":
+                    // `random sea`, `random land timeless`, `random spray from foam` (spec/lang.md, "Random draws").
+                    Take();
+                    DeclaredName("the random source", "sea");
+                    if (Is("timeless") && !BeginsLine(at)) {
+                        Take();
+                    }
+                    Lineage("the source's earlier name");
+                    Close(m, SyntaxKind.Random);
                     break;
                 case "entry":
                     Take();

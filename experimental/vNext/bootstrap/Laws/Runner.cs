@@ -12,24 +12,32 @@ public static class Runner {
     static readonly Law[] Quick = [
         new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed), Within: 180),
         new("front/formulas", FormulaLaws.Formulas, seed => FormulaLaws.Check(seed, 40), Within: 180),
+        new("front/formulas-wide", FormulaLaws.Wide, seed => FormulaLaws.Check(seed, 10, 192), Within: 180),
+        new("front/wide-integers", WideLaws.Check, seed => WideLaws.Check(seed, 10), Within: 180),
+        new("front/wide-plants", WideLaws.Planted),
+        new("front/lets-corpus", LetsLaws.Corpus, Within: 300),
+        new("front/lets-plants", LetsLaws.Planted, LetsLaws.Planted, Within: 180),
         new("front/ranges", RangeLaws.Promises, seed => RangeLaws.Check(seed, 40), Within: 180),
         new("front/range-arith", RangeLaws.Arithmetic, RangeLaws.Arithmetic),
         new("front/accepted", AcceptedLaws.Kept),
         new("prices/keep", PriceLaws.Keep),
-        new("front/usual", UsualLaws.Usual),
-        new("front/decimals", DecimalLaws.Kept),
+        new("front/usual", UsualLaws.Usual, Within: 180),
+        new("front/decimals", DecimalLaws.Kept, Within: 180),  // 22-28 s alone, past 60 s beside the fast set in a landing (12-21)
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(30, seed)),
         new("abi/calls", AbiLaws.Calls),
         new("abi/results", AbiResults.Results, seed => AbiResults.Run(seed, 30, 10)),
         new("x86/unbounded", UnboundedLaws.Kept),
         new("x86/faults", X64Faults.Faults),
-        new("x86/pure", PureLaws.Emission),
+        new("x86/pure", PureLaws.Emission, Within: 180),  // emits and prices every std function twice; pricing every dispatch slot made it 15 s alone, past 60 s beside the fast set in landings (12-20)
         new("x86/lengths", DecodeLaws.Lengths),
         new("x86/printed", PrintLaws.Printed, Within: 180),  // drives the assembler through every family member: 18 to 48 s in landings (12-20)
         new("x86/model", ModelLaws.Model),
         new("x86/products", ModelLaws.Products),
+        new("x86/reloads", ModelLaws.Reloads),
         new("x86/deposits", DepositLaws.Deposits, DepositLaws.Sample),
-        new("x86/cores", CoreLaws.Rows),
+        new("x86/carries", CarryLaws.Chains),
+        new("x86/divisible", DivisibleLaws.Check, DivisibleLaws.Check),
+        new("x86/cores", CoreLaws.Rows, Within: 180),  // prices every row on both cores at every dispatch slot: 10 s alone, past 60 s beside the fast set in landings (12-20)
         new("build/callee-edits", EditLaws.Callees, Within: 180),
         new("build/relied", ReliedLaws.Kept),
         new("x86/programs", X64Programs.Programs, seed => X64Programs.Differ(40, seed), Within: 180),
@@ -44,17 +52,22 @@ public static class Runner {
         new("spirv/forms", GpuValueLaws.EmittedForms),
         new("m2/replay", M2Replay.Replay),
         new("node/save-life", NodeLaws.SaveLife, seed => NodeLaws.SaveLife(seed, 1), Within: 180),
+        new("random/replay", NodeLaws.Draws),
     ];
 
     static IEnumerable<Law> All() {
         Law[] laws = [
             .. Quick,
             new("front/refused", FrontLaws.Refused),
+            new("front/explained", ExplainLaws.Explained),
             new("front/examples", ExampleLaws.Hold),
             // Not in the fast set: a change that moves a price fails it until the landing keeps the board, and the landing runs the fast set before
             // it keeps the board (12-20, 21:3x). The landing runs it after keeping, where it says the board kept is the board priced again.
-            new("prices/board", PriceLaws.Board, Within: 180),
+            new("prices/board", PriceLaws.Board, Within: 600),  // prices the board twice side by side at every dispatch slot: past 180 s alone in a quiet landing (12-21)
             new("usual/records", CallRecordLaws.Hold, Within: 180),
+            new("usual/widths", QuotientLaws.Widths),
+            new("prices/measured", MeasuredLaws.Measured, Within: 300),
+            new("prices/again", AgainLaws.Again),
             new("stub/copies-record", StubLaws.CopiesRecord),
             new("stub/way-back", StubLaws.WayBack),
             new("stub/record-every-byte", StubLaws.RecordEveryByte, Within: 180),
@@ -102,6 +115,17 @@ public static class Runner {
             Console.WriteLine($"FAIL {e.Message}");
             return 1;
         }
+    }
+
+    // A type initializer, an aggregate or a reflected call hides what threw inside it; say each message down to the first cause and where it threw.
+    static string Cause(Exception e) {
+        var said = new List<string> { e.Message };
+        while (e is TypeInitializationException or AggregateException or System.Reflection.TargetInvocationException && e.InnerException is { } inner) {
+            e = inner;
+            said.Add($"{e.GetType().Name}: {e.Message}");
+        }
+        if (said.Count > 1 && e.StackTrace?.Split('\n').FirstOrDefault()?.Trim() is { Length: > 0 } where) said.Add(where);
+        return string.Join(" <- ", said);
     }
 
     static async Task<int> Run(string[] args) {
@@ -155,10 +179,7 @@ public static class Runner {
                 Console.WriteLine($"{Line()}: {e.Message}");
                 Interlocked.Increment(ref absent);
             } catch (Exception e) {
-                // A failed type initializer or a wrapped task says only that it failed: name the exception at the bottom and where it was thrown.
-                var root = e.GetBaseException();
-                var cause = root == e ? "" : $" because {root.GetType().Name}: {root.Message} {root.StackTrace?.Split('\n')[0].Trim()}";
-                var why = e is TimeoutException ? $"time limit of {law.Within} s exceeded" : e.Message + cause;
+                var why = e is TimeoutException ? $"time limit of {law.Within} s exceeded" : Cause(e);
                 Console.WriteLine($"FAIL {Line()}: {why.ReplaceLineEndings(" | ")}");
                 Interlocked.Increment(ref failed);
             }

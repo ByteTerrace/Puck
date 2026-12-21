@@ -12,13 +12,15 @@ namespace Puck.Laws;
 /// interpreters, and constant folding.
 /// </summary>
 /// <remarks>
-/// <see cref="Maker"/> pairs 25 formulas per module with rewrites, targeting at most 192 bits. Replace R016
+/// <see cref="Maker"/> pairs 25 formulas per module with rewrites, targeting at most MostBits (256) bits. Replace R016
 /// and R017 refusals with a parameter read and limit their count. Compare 12 inputs per function, some chosen
 /// to approach boundaries, against native code, inlined PIR and PIR with inferred ranges checked at runtime.
 /// Check constant folding on lane 0 of the first input only. Shrink individual failures by category.
 /// Covers fixed-point, boolean and integer results without loops, state or floating-point numbers.
 /// </remarks>
 public static class FormulaLaws {
+    /// <summary>The most bits a formula may need: the compiler's Formula.MostBits (spec/arithmetic.md, "Fixed formulas").</summary>
+    const int MostBits = 256;
     /// <summary>Parameters available to every generated formula, in declaration order.</summary>
     static readonly (string Name, Kind Type, int Lanes)[] Names = [
         ("a", Kind.Fixed64, 1), ("b", Kind.Fixed64, 1), ("d", Kind.Fixed64, 1), ("v", Kind.Fixed64, 2), ("u", Kind.Unit64, 1), ("q", Kind.Unit64, 1), ("s", Kind.Fixed32, 1), ("n", Kind.I32, 1), ("m", Kind.U32, 1)];
@@ -39,6 +41,8 @@ public static class FormulaLaws {
     }
 
     sealed class Maker(Random rng, (string Name, string Text)[] constants) {
+        /// <summary>Formulas that need no more bits than this are drawn again: front/formulas-wide asks past 192, where a number takes four words.</summary>
+        public int Least { get; init; }
         int lets;
         /// <summary>Whether contextual typing is active so an untyped literal beside <c>unit64</c> adopts <c>unit64</c>.</summary>
         bool expected;
@@ -303,7 +307,10 @@ public static class FormulaLaws {
             if (name == "m") {
                 return rng.Next(3) switch { 0 => new(1, most, " in 1.."), 1 => new(1, 60, " in 1..=60"), _ => new(7, 4000000000, " in 7..=4000000000") };
             }
-            var one = k switch { Kind.I32 => 1, Kind.Unit64 => BigInteger.One << 62, _ => 65536 };
+            var one = k switch {
+                Kind.I32 => 1, Kind.Unit64 => BigInteger.One << 62,
+                Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Ptr => 65536,
+            };
             var (low, high) = k == Kind.Unit64 ? One((-1, 1), (0, 1)) : One((-1, 1), (0, 1), (0, 10), (-300, 300), (-4096, 4096), (-32000, 32000), (5, 6), (3, 3));
             if (name == "d") {
                 return rng.Next(3) switch { 0 => new(one, most, " in 1.."), 1 => new(-100 * one, -one, " in -100..=-1"), _ => new(1966, 655360, " in 0.03..=10") };
@@ -346,11 +353,15 @@ public static class FormulaLaws {
             }
             free = rng.Next(3) == 0;
             Span[] ranges = [.. Names.Select(n => Range(n.Name, n.Type))];
-            var gives = k switch { Kind.Fixed32 => F(Shape.Convert, k, 1, Alone(Kind.Fixed64, 1, size)), Kind.Bool => Truth(size), Kind.I64 => Whole(size), _ => scaled ? Scaled(lanes, rng.Next(1, 5)) : Make(k, lanes, size) };
+            var gives = k switch { Kind.Fixed32 => F(Shape.Convert, k, 1, Alone(Kind.Fixed64, 1, size)), Kind.Bool => Truth(size), Kind.I64 => Whole(size),
+                Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.Fixed64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Ptr => scaled ? Scaled(lanes, rng.Next(1, 5)) : Make(k, lanes, size),
+            };
+            // Past 192 bits, a whole formula over a constant that is no power of two divides four words by one.
+            if (Least > 0 && k == Kind.Fixed64 && rng.Next(3) == 0) gives = F(Shape.Div, k, lanes, gives, Number(k, One("3", "7", "0.3")));
             if (!All(gives).Concat(named.SelectMany(l => All(l.Item2))).All(g => Asked(g) && Beside(g))) {
                 return null;
             }
-            if (Bits(ranges, [.. named], gives) > 192) {
+            if (Bits(ranges, [.. named], gives) is var bits && (bits > MostBits || bits <= Least)) {
                 return null;
             }
             return new(ranges, [.. named], gives, rng.Next(5));
@@ -367,7 +378,7 @@ public static class FormulaLaws {
                 var (a, b) = f.Of.Length == 2 ? (f.Of[0], f.Of[1]) : (f, f);
                 if (c.Lets is [var (first, folded)] && rng.Next(8) == 0 && parts.Any(p => p.Shape == Shape.Name && p.Text == first)) {
                     var whole = c with { Lets = [], Gives = Folded(c.Gives, first, folded) };
-                    if (Bits(whole.Ranges, [], whole.Gives) <= 192) {
+                    if (Bits(whole.Ranges, [], whole.Gives) <= MostBits) {
                         return (whole, false, "a let folded back");
                     }
                 }
@@ -383,7 +394,7 @@ public static class FormulaLaws {
                 };
                 if (made is { } m) {
                     var next = c with { Gives = Put(c.Gives, f, m.Now), Lets = m.How == "a coefficient by a name" ? [.. c.Lets, ("c", f)] : c.Lets };
-                    if (Bits(next.Ranges, next.Lets, next.Gives) <= 192 && All(next.Gives).All(g => Guarded(g) && Beside(g) && (m.How is "a constant by its name" or "a coefficient by a name" || g.Shape != Shape.Mul || g.Of.All(HasType)))) {
+                    if (Bits(next.Ranges, next.Lets, next.Gives) <= MostBits && All(next.Gives).All(g => Guarded(g) && Beside(g) && (m.How is "a constant by its name" or "a coefficient by a name" || g.Shape != Shape.Mul || g.Of.All(HasType)))) {
                         return (next, true, m.How);
                     }
                     continue;
@@ -429,7 +440,10 @@ public static class FormulaLaws {
             4 when c.Gives is { Type: Kind.Fixed64, Lanes: 1 } => $"return given(x = {e})",
             _ => $"return {e}",
         };
-        string Word(string r) => c.Gives.Type switch { Kind.Bool => $"if {r} then 1 else 0", Kind.I64 => r, Kind.Fixed32 => $"raw(fixed64({r}))", _ => $"raw({r})" };
+        string Word(string r) => c.Gives.Type switch {
+            Kind.Bool => $"if {r} then 1 else 0", Kind.I64 => r, Kind.Fixed32 => $"raw(fixed64({r}))",
+            Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.Fixed64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Ptr => $"raw({r})",
+        };
         var lane = c.Gives.Lanes switch { 1 => "r", 2 => "(if lane == 0 then r.x else r.y)", _ => "(if lane == 0 then r.x else if lane == 1 then r.y else r.z)" };
         var first = c.Way == 5 ? $"let v: fixed64x2 = (v0, v1) {lets}let r: {t} = {e}" : $"let r = f{i}({string.Join(", ", Names.Select(n => $"{n.Name} = {(n.Lanes == 1 ? n.Name : "(v0, v1)")}"))})";
         return (c.Way == 5 ? "" : $"fn f{i}({string.Join(", ", wide)}) -> {t} {{ {body} }} ") + $"export fn g{i}({string.Join(", ", flat)}, lane: u32) -> i64 {{ {first} return {Word(lane)} }}";
@@ -445,7 +459,7 @@ public static class FormulaLaws {
             var at = 0;
             var given = Names.SelectMany(n => Enumerable.Range(0, n.Lanes).Select(l => {
                 var raw = folded[i][at++];
-                return $"{n.Name}{(n.Lanes > 1 ? l : "")} = {n.Type switch { Kind.I32 or Kind.U32 => $"{raw}", Kind.Unit64 => $"unit_raw({raw})", Kind.Fixed32 => $"fixed32(from_raw({raw}))", _ => $"from_raw({raw})" }}";
+                return $"{n.Name}{(n.Lanes > 1 ? l : "")} = {n.Type switch { Kind.I32 or Kind.U32 => $"{raw}", Kind.Unit64 => $"unit_raw({raw})", Kind.Fixed32 => $"fixed32(from_raw({raw}))", Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Ptr => $"from_raw({raw})" }}";
             }));
             text.Append($"const c{i}: i64 = g{i}({string.Join(", ", given)}, lane = 0) export fn h{i}() -> i64 {{ return c{i} }}\n");
         }
@@ -599,7 +613,7 @@ public static class FormulaLaws {
         Shape.Floor or Shape.Round => f.Of[0].Shape == Shape.Clamp,
         Shape.Convert => f.Type != Kind.Unit64 || f.Of[0].Shape == Shape.Clamp,
         Shape.Clamp => f.Of[1].Constant(0) && f.Of[2].Constant(0) && f.Of[1].Worth.Compare(f.Of[2].Worth) < 0,
-        _ => true,
+        Shape.Name or Shape.Number or Shape.Add or Shape.Sub or Shape.Neg or Shape.Mul or Shape.Abs or Shape.Min or Shape.Max or Shape.If or Shape.Lanes or Shape.Sum or Shape.FromRaw or Shape.Wrap or Shape.Field or Shape.Raw or Shape.Less or Shape.AtMost or Shape.Same or Shape.Other or Shape.And or Shape.Or or Shape.Not or Shape.All or Shape.Any => true,
     };
     /// <summary>Rejects constant lanes in conditionals and shapes from <c>Root</c> onward, including comparisons.</summary>
     static bool Asked(Formula f) => f.Shape is Shape.All or Shape.Any ? !f.Of.Any(g => Enumerable.Range(0, g.Lanes).Any(g.Constant)) : !(f.Shape is Shape.If or >= Shape.Root && Enumerable.Range(0, f.Lanes).Any(f.Constant));
@@ -679,16 +693,18 @@ public static class FormulaLaws {
     }
 
     public static void Formulas() => Check(Random.Shared.Next(1_000_000), 1);
+    /// <summary>front/formulas-wide: the same, with every formula past 192 bits, where lowering holds a number in four words.</summary>
+    public static void Wide() => Check(Random.Shared.Next(1_000_000), 1, 192);
 
     /// <summary>Number of original-plus-twin function pairs generated per module.</summary>
     const int Pairs = 25;
 
-    public static void Check(int seed, int modules) {
+    public static void Check(int seed, int modules, int least = 0) {
         var (asked, moved, far, refused, lets, spreads) = (0, 0, 0, 0, 0, 0);
         for (var m = 0; m < modules; m++) {
             var rng = new Random((seed * 1009) + m);
             (string Name, string Text)[] constants = [("half", "0.5"), ("tenth", "0.1"), ("three", "3"), ("least", "0.000015259"), ("any", $"{rng.Next(-40, 40)}.{rng.Next(1, 10000):D4}"), ("one", "1")];
-            var maker = new Maker(rng, constants);
+            var maker = new Maker(rng, constants) { Least = least };
             List<Case> cases = [];
             List<(bool Same, string How)> twins = [];
             for (var i = 0; i < Pairs; i++) {
@@ -760,11 +776,16 @@ public static class FormulaLaws {
             }
         }
         var several = new Random(seed);
+        if (least > 0) {
+            Console.WriteLine($"front/formulas-wide: seed {seed}, {asked} checks past {least} bits matched FormulaJudge; {refused} of {2 * Pairs * modules} rejected (R016/R017)");
+            return;
+        }
         GenericLaws.Check(several, seed, 12 * modules);
         LaneLaws.Check(several, seed, 4 * modules);
         WidthLaws.Check(several, seed, modules);
         WidthLaws.Meets(several, seed, modules);
         ReachedLaws.Check(several, seed, modules);
+        ExtractionLaws.Check(several, seed, modules);
         for (var m = 0; m < modules; m += 10) {
             GenericLaws.Bits(several, seed);
         }
