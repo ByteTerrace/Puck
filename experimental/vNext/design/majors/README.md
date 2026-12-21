@@ -17,7 +17,7 @@ should be able to say things that they cannot say today, and what is written alr
 | 8 | The graphics card works, not only draws | `gpu-work`, on the 4070 | [gpu](gpu.md) |
 | 9 | Asking why | `why`, on the 4070 | [why](why.md) |
 | 10 | The compiler in Puck, its first part | `self`, on the 4070 | [self](self.md) |
-| 11 | The same code for any type (added 09:20) | `any-type`, on the 4070 | [things](things.md) |
+| 11 | The same code for any type (added 09:14) | `any-type`, on the 4070 | [things](things.md) |
 
 **What it is for:** [the gallery, crossings and very many players](for.md). Read it before your paper, and hold your part against it.
 
