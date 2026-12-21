@@ -13,6 +13,10 @@ all](../../spec/lang.md#ports). The
 window shows the first of them by name. Resume composes
 against the checkpoint’s plan even if a newer edit was published.
 
+An edit migrates from the plans that the node [says it runs](Products/Runs.cs). After a refusal
+that is still the plan before, so nothing that the refused edit added needs to be retired. The
+composer waits up to 5 seconds for the node’s answer to the last edit.
+
 `--headless` plays at the same pace and takes edits without a window. End it with
 Ctrl+C: it saves, checks the saves and prints the state. It exits with 1 if a world
 does not run the last edit. `--ticks n` instead computes n ticks as fast as it can and

@@ -1,0 +1,60 @@
+using System.Text.RegularExpressions;
+
+namespace Puck.Compiler;
+
+/// <summary>Tracks which plans a node runs, from the line that it logs for each plan that it was given.</summary>
+/// <remarks>The next edit migrates from what runs. A plan that the node refused holds no state, so no later edit has to account for its fields.</remarks>
+sealed partial class Runs {
+    /// <summary>Longest time to wait for the node. It answers once it has prepared the plans, or found that it cannot.</summary>
+    static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
+
+    readonly Dictionary<(string World, string Plan), WorldProduct> known = [];
+    readonly Dictionary<string, WorldProduct> running = new(StringComparer.Ordinal);
+    readonly Dictionary<string, string> given = new(StringComparer.Ordinal);
+    readonly HashSet<(string World, string Plan)> open = [];
+
+    [GeneratedRegex(@"^world (\S+) [0-9a-f]{8}: plan ([0-9a-f]{8}) (accepted|refused) ")]
+    private static partial Regex Answer();
+
+    static string Name(WorldProduct w) => w.Plan.Hash.ToString()[..8];
+
+    /// <summary>Adds a plan that the node can name.</summary>
+    public void Know(WorldProduct w) {
+        lock (known) known[(w.World, Name(w))] = w;
+    }
+
+    /// <summary>Records that the node was given these plans. It answers for each one that it does not run yet, unless it was given the same plans before.</summary>
+    public void Give(IEnumerable<WorldProduct> worlds) {
+        lock (known) {
+            var all = worlds.ToList();
+            var same = all.All(w => given.GetValueOrDefault(w.World) == Name(w));
+            foreach (var w in all) {
+                Know(w);
+                given[w.World] = Name(w);
+                if (!same && !(running.TryGetValue(w.World, out var now) && Name(now) == Name(w))) open.Add((w.World, Name(w)));
+            }
+        }
+    }
+
+    public void Hear(string line) {
+        if (Answer().Match(line) is not { Success: true, Groups: var g }) return;
+        lock (known) {
+            var key = (g[1].Value, g[2].Value);
+            if (g[3].Value == "accepted" && known.TryGetValue(key, out var w)) running[w.World] = w;
+            open.Remove(key);
+            Monitor.PulseAll(known);
+        }
+    }
+
+    /// <summary>Waits for the node's answers and makes what it runs the predecessors of <paramref name="session"/>. Returns false if an answer did not come in time.</summary>
+    public bool Settle(Session session) {
+        lock (known) {
+            var until = Environment.TickCount64 + (long)Patience.TotalMilliseconds;
+            while (open.Count > 0 && until - Environment.TickCount64 is > 0 and var left) Monitor.Wait(known, (int)left);
+            var settled = open.Count == 0;
+            open.Clear();
+            foreach (var w in running.Values) session.Accept(w);
+            return settled;
+        }
+    }
+}
