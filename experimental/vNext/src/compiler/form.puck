@@ -1938,7 +1938,7 @@ positional fn check_idempotent(source: [u8]) -> bool {
   return eq(first, second)
 }
 
-every(text: [u8]) { check_idempotent(text) }
+property(text: [u8]) { check_idempotent(text) }
 
 example {
   fmt_eq("module Add\nfn inc(x:u32)->u32{return x+1}\n", "module Add\nfn inc(x: u32) -> u32 { return x + 1 }\n")

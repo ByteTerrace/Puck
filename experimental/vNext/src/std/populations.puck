@@ -80,7 +80,7 @@ export fn count(occupancy: [u64]) -> u32 {
   return all
 }
 
-every(todo: [u8], size: u32 in 1..=130) { agrees(todo = todo, size = size) }
+property(todo: [u8], size: u32 in 1..=130) { agrees(todo = todo, size = size) }
 
 example {
   // Words end after 63, 64 and 65 places.

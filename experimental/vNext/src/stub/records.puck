@@ -218,12 +218,12 @@ fn replace_locked(root: ptr, r: &Record) -> Replaced {
 fn write_both(root: ptr, r: &Record, first: u32) -> Replaced {
   Bytes.copy(to = address(r.tag), from = "puck.install.v2", count = 16)
   r.number = sat(r.number + 1)
-  Sha256.hash(data = claim([u8], address(r), min(wrap(size(Record) - 32), 4294967295)), out = r.digest)
-  let made = write_copy(root = root, copy = first, bytes = claim([u8], address(r), size(Record)))
+  Sha256.hash(data = view_from_pointer([u8], address(r), min(wrap(size(Record) - 32), 4294967295)), out = r.digest)
+  let made = write_copy(root = root, copy = first, bytes = view_from_pointer([u8], address(r), size(Record)))
   if made != .kept {
     return if made == .refused or spoil(root = root, copy = first) then .refused else .unsure
   }
-  if write_copy(root = root, copy = first ^ 1, bytes = claim([u8], address(r), size(Record))) == .unsure {
+  if write_copy(root = root, copy = first ^ 1, bytes = view_from_pointer([u8], address(r), size(Record))) == .unsure {
     let _ = spoil(root = root, copy = first ^ 1)
   }
   return .kept

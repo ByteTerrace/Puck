@@ -527,7 +527,7 @@ export fn thread_id() -> u64 { return sys_syscall(186) & 0x7FFFFFFF }
 /// Ends the call of `Faults` at `call` if it is behind the step that ended its loop when its thread hears of it
 /// (SIGUSR1). Otherwise the thread goes on, and the caller may ask again.
 export fn stop(call: ptr) {
-  let thread = add(u64, address(Faults.Call(call).thread), 0)
+  let thread = atomic_add(u64, address(Faults.Call(call).thread), 0)
   if thread != 0 { let _ = sys_syscall(200, wrap(i64(thread)), stop_request) }  // tkill
 }
 
@@ -543,10 +543,10 @@ export fn quit_cell() -> ptr { return address(quitting) }
 
 // Async-signal-safe: sets asked once and wakes the node bell via futex(2).
 fn raise_quit() {
-  if exchange(u32, address(Quit(address(quitting)).asked), 1) != 0 { return }
+  if atomic_exchange(u32, address(Quit(address(quitting)).asked), 1) != 0 { return }
   let bell = Quit(address(quitting)).bell
   if bell != null {
-    add(u32, bell, 1)
+    atomic_add(u32, bell, 1)
     let _ = sys_syscall(202, bell, 129, 0x7FFFFFFF)
   }
 }
@@ -662,7 +662,7 @@ const action_bytes: u64 = 152      // Size of `struct sigaction`.
 /// Installs `SIGTERM`, `SIGINT`, and `SIGHUP` quit handlers (with `SA_RESTART`) and the handler that hears faults (once
 /// per process).
 export fn listen_quit() {
-  if exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return }
+  if atomic_exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return }
   let action = stack(action_bytes)
   store(ptr, action, address(quit_signal))
   store(u32, action + action_flags_at, restart_calls)
@@ -695,7 +695,7 @@ fn hear(signal: i32) {
 }
 
 /// Sets the quit cell's ended flag after the node returns (unused on Linux; paired with Windows shutdown waiting).
-export fn quit_ended() { exchange(u32, address(Quit(address(quitting)).ended), 1) }
+export fn quit_ended() { atomic_exchange(u32, address(Quit(address(quitting)).ended), 1) }
 
 // 64 System V gate trampolines (`spec/abi.md` §6). Unused argument registers are ignored by the target.
 foreign sysv {

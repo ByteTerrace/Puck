@@ -605,9 +605,9 @@ fn reserved_with(at: ptr) -> ptr {
 /// lock.
 export fn stop(call: ptr) {
   let c = &Faults.Call(call)
-  let thread = add(u64, address(c.thread), 0)
+  let thread = atomic_add(u64, address(c.thread), 0)
   let code = reserved_with(at = c.target)
-  if thread == 0 or code == null or exchange(u32, address(stopping), 1) != 0 { return }
+  if thread == 0 or code == null or atomic_exchange(u32, address(stopping), 1) != 0 { return }
   // THREAD_SUSPEND_RESUME, THREAD_GET_CONTEXT and THREAD_SET_CONTEXT.
   let handle = OpenThread(access = 0x1A, inherit = 0, thread = wrap(u32(thread)))
   if handle != null {
@@ -627,7 +627,7 @@ export fn stop(call: ptr) {
     }
     CloseHandle(handle = handle)
   }
-  exchange(u32, address(stopping), 0)
+  atomic_exchange(u32, address(stopping), 0)
 }
 
 /// Requests ~1 ms OS timer resolution and disables timer throttling for hidden windows.
@@ -830,10 +830,10 @@ export fn quit_cell() -> ptr { return address(quitting) }
 
 // Sets asked once and wakes waiters on the node bell.
 fn raise_quit() {
-  if exchange(u32, address(Quit(address(quitting)).asked), 1) != 0 { return }
+  if atomic_exchange(u32, address(Quit(address(quitting)).asked), 1) != 0 { return }
   let bell = Quit(address(quitting)).bell
   if bell != null {
-    add(u32, bell, 1)
+    atomic_add(u32, bell, 1)
     WakeByAddressAll(at = bell)
   }
 }
@@ -1019,7 +1019,7 @@ export fn hear_faults() { AddVectoredExceptionHandler(first = 1, handler = addre
 /// Installs console control, exception handler, named quit event, and hidden session-window listeners (once per
 /// process).
 export fn listen_quit() {
-  if exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return }
+  if atomic_exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return }
   SetConsoleCtrlHandler(handler = address(console_quit), add = 1)
   hear_faults()
   let name = stack(64)
@@ -1038,7 +1038,7 @@ export fn listen_quit() {
 /// Marks the node exited and wakes waiting console or session shutdown handlers.
 export fn quit_ended() {
   let ended = address(Quit(address(quitting)).ended)
-  exchange(u32, ended, 1)
+  atomic_exchange(u32, ended, 1)
   WakeByAddressAll(at = ended)
 }
 

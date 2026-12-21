@@ -690,13 +690,13 @@ public sealed partial class Checker {
     static Expr Scaled(Expr count, int stride) => stride == 1 ? count : count is Literal l ? Number(l.Range.Low * stride)
         : new Operate(Ty.U64, Arith.Mul, Mode.Proved, count, Number(stride)) { Range = count.Range.Through(n => n * stride) };
 
-    /// <summary>Checks the length and size of <c>claim([T], p, n)</c>. The caller guarantees address, alignment, contents and lifetime.</summary>
+    /// <summary>Checks the length and size of <c>view_from_pointer([T], p, n)</c>. The caller guarantees address, alignment, contents and lifetime.</summary>
     Expr Claimed(Syntax s) {
         var args = ArgumentsOf(s);
         var type = args[0].Value;
         var writes = type.Kind == SyntaxKind.Unary && type.Nodes.Count > 0;
         if (Made(writes ? type.Nodes[0] : type) is not (var element, null)) {
-            return Bad("T001", type.Span, new("`claim` requires a view type `[T]` or `&[T]` as its first argument") { Help = "Write `[T]` for a read-only view or `&[T]` for a writable view, such as `claim([u8], p, n)`." }, Stand(type.Span, "[u8]"));
+            return Bad("T001", type.Span, new("`view_from_pointer` requires a view type `[T]` or `&[T]` as its first argument") { Help = "Write `[T]` for a read-only view or `&[T]` for a writable view, such as `view_from_pointer([u8], p, n)`." }, Stand(type.Span, "[u8]"));
         }
         if (element.IsOpen) {
             return Unsized(element, type.Span, s.Span);

@@ -23,7 +23,7 @@ tick {
     for i in 0..6 { fuel[i] = 0 }
   } else if shift.phase == .working and shift.age % Shift.interval == 0 {
     // A surge blows one cell in a powered socket.
-    surge(own = &state, first = Chance.below(draw = next(storm), n = 6))
+    surge(own = &state, first = Chance.below(draw = next_random(storm), n = 6))
   }
 }
 

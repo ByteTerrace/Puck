@@ -141,7 +141,7 @@ static class OneLaneLaws {
         Try("let x: E = .a(S(v)) match x { a(p) { return p } else { return v } }", before: "enum E { a(i32) b }");
         Try("let x: E = .a(S(v)) match x { a(p) { return p } b { return v } }", before: "enum E { a(i32) b }", expect: "");
         Try("g(x = S(v)) return v", before: "fn g(x: i32) { }");
-        Try("return S(v)", after: "every(v: TxN) {\n  f(v = v) == S(v)\n}\nusual(v: i32 in 0..8) { f(v = S(v)) }", expect: "");
+        Try("return S(v)", after: "property(v: TxN) {\n  f(v = v) == S(v)\n}\nusual(v: i32 in 0..8) { f(v = S(v)) }", expect: "");
         // The interpreter runs the function called by the shader. Compare the shader itself in PIR.
         Try("return S(v)", "i64", "i64", before: "state { samples: [i64; 2] }", after: """
             pass copy: compute(2) {
@@ -154,8 +154,8 @@ static class OneLaneLaws {
               fragment -> color0 {
                 let v = f(v = 1)
                 if A(v < 0) { discard }
-                let angle = shade_angle((S(v), 1))
-                (shade_sin(S(v)), shade_cos(S(angle)), pow(S(v), exp(S(v))), smoothstep(0, 1, fract(S(v))))
+                let angle = angle_turns((S(v), 1))
+                (sin_turns(S(v)), cos_turns(S(angle)), pow(S(v), exp(S(v))), smoothstep(0, 1, fract(S(v))))
               }
               draw 3
             }

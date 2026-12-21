@@ -435,7 +435,7 @@ public static class Int {
     }
 }
 
-/// <summary>Implements PCG32-XSH-RR (O'Neill, 2014), used by tools to generate trial and <c>usual</c> cases. Simulation draws use <see cref="Philox"/>.</summary>
+/// <summary>Implements PCG32-XSH-RR (O'Neill, 2014), used by tools to generate trial and <c>workload</c> cases. Simulation draws use <see cref="Philox"/>.</summary>
 public struct Pcg32(ulong state, ulong inc) {
     public const ulong Multiplier = 6364136223846793005UL;
     public ulong State = state;

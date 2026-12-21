@@ -11,7 +11,7 @@ namespace Puck.Laws;
 /// Checks generic functions against monomorphic equivalents written out for each type in the constraint.
 /// </summary>
 /// <remarks>
-/// <see cref="Maker"/> generates random generic functions over <c>whole</c>, <c>unsigned</c>, <c>signed</c>, <c>fraction</c>, <c>number</c>,
+/// <see cref="Maker"/> generates random generic functions over <c>integer</c>, <c>unsigned</c>, <c>signed</c>, <c>fractional</c>, <c>number</c>,
 /// or listed subsets. Compares refused types and normalized PIR with per-type expansions from <see cref="By"/>.
 /// Compares cross-module caller image digests only below 128 bits, and excludes <c>float32</c> when <c>T</c> is ranged.
 /// <see cref="Bits"/> checks unsigned bit operations against <see cref="BigInteger"/> on sampled inputs.
@@ -111,8 +111,8 @@ static partial class GenericLaws {
         var kind = rng.Next(4) switch { 0 => Of.Fraction, 1 => Of.Number, _ => Of.Whole };
         var body = new Maker(rng, kind).Make();
         // Valid for every type in the group; called using the caller's type parameter T.
-        var g = kind == Of.Whole ? "fn g(a: T, k: u32) -> T where T in whole { return a ^ T(bits(T) & 127 & k & 7) }"
-            : kind == Of.Number ? "fn g(a: T, k: u32) -> T where T in number { return min(a, 1) }" : "fn g(a: T, k: u32) -> T where T in fraction { return a * 0.5 }";
+        var g = kind == Of.Whole ? "fn g(a: T, k: u32) -> T where T in integer { return a ^ T(bits(T) & 127 & k & 7) }"
+            : kind == Of.Number ? "fn g(a: T, k: u32) -> T where T in number { return min(a, 1) }" : "fn g(a: T, k: u32) -> T where T in fractional { return a * 0.5 }";
         return (body, g, k => By(k, g[..g.IndexOf(" where", StringComparison.Ordinal)] + g[g.IndexOf(" {", StringComparison.Ordinal)..]));
     }
 

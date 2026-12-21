@@ -684,10 +684,10 @@ public sealed partial class Checker {
             case "running":
                 var at = Of(1);
                 return new Comparison(Cmp.Ne, new Retyped(PlaceType, from is not MemoryRead && at.Type is Ty.Enum { Holds: true } e ? new Taken(e.Bared, at, null) : at), Constant(PlaceType, 0));
-            case "left" when scripts.GetValueOrDefault(called) is { } script && (where == Where.Tick || showing):
+            case "ticks_left" when scripts.GetValueOrDefault(called) is { } script && (where == Where.Tick || showing):
                 return Once(Of(0), due => new Choose(Ty.U32, new Comparison(Cmp.Gt, due, Clock(script)),
                     new Cast(Ty.U32, ConvertOp.Wrap, new Operate(Ty.U64, Arith.Min, Mode.Proved, new Operate(Ty.U64, Arith.Sub, Mode.Wrap, due, Clock(script)), Constant(Ty.U64, uint.MaxValue)) { Range = new(0, uint.MaxValue) }), Constant(Ty.U32, 0)));
-            case "left":
+            case "ticks_left":
                 return Bad("N009", span, new($"Only `begin`, `tick` and scripts of its module know how long `{called}` still waits") {
                     Note = "It is worked out from the world's tick, which a function is not given.",
                     Help = $"Pass `{called}.left` as an argument.",
@@ -696,7 +696,7 @@ public sealed partial class Checker {
                 return Bad("N010", span, new($"Script `{called}` has no member `{name}`") {
                     Owner = called, Name = name,
                     Note = "It has `running`, `left` and `stop()`.",
-                    Help = Nearest.To(name, ["running", "left", "stop"]) is { } near ? $"Did you mean `{near}`?" : null,
+                    Help = Nearest.To(name, ["running", "ticks_left", "stop"]) is { } near ? $"Did you mean `{near}`?" : null,
                 }, Stand(all, "false"));
         }
     }
@@ -745,7 +745,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Whether <c>running</c> or <c>left</c> is asked of a script in a member of a population, where no <c>else</c> says what follows if the member is gone.</summary>
-    bool AsksNobody(Syntax s, string name) => name is "running" or "left" && scripts.Count > 0 && where != Where.Shader && (failing is null || ahead is null)
+    bool AsksNobody(Syntax s, string name) => name is "running" or "ticks_left" && scripts.Count > 0 && where != Where.Shader && (failing is null || ahead is null)
         && s.Nodes[0] is { Kind: SyntaxKind.Select } script && script.Token(TokenKind.Name) is { } called && scripts.ContainsKey(script.TextOf(called)) && script.Holds(SyntaxKind.Element);
 
     Expr OfNobody(Syntax s, string name, Token member) {
@@ -985,7 +985,7 @@ public sealed partial class Checker {
     /// </summary>
     bool ShowsLeft => showsLeft ??= module.Syntax.All(SyntaxKind.Pass).Any(Shows);
     bool? showsLeft;
-    bool Shows(Syntax s) => s is { Kind: SyntaxKind.Select, Nodes: [var of] } && s.Token(TokenKind.Name) is { } member && s.TextOf(member) == "left" && NamesScript(of) || s.Nodes.Any(Shows);
+    bool Shows(Syntax s) => s is { Kind: SyntaxKind.Select, Nodes: [var of] } && s.Token(TokenKind.Name) is { } member && s.TextOf(member) == "ticks_left" && NamesScript(of) || s.Nodes.Any(Shows);
 
     /// <summary>Whether <paramref name="s"/> ends in the name of a script of this module, or of one in the exported state of an owner input.</summary>
     bool NamesScript(Syntax s) {

@@ -610,7 +610,7 @@ public static class Verifier {
                     Is(a.Result.Type is { Kind: Kind.U32 or Kind.U64, IsVector: false }, $"requires a scalar `u32` or `u64` result, found `{a.Result.Type}`");
                     Must(a.Address.Type == PType.Ptr && a.Offset >= 0, "requires a `ptr` and a nonnegative byte offset");
                     Is(a.Operand.Type == a.Result.Type && (a.Expected is null || a.Expected.Type == a.Result.Type), $"requires operands matching its result type `{a.Result.Type}`");
-                    Must((a.Expected is not null) == (a.Op == AtomicOp.SwapIf), "requires an expected word exactly when the operation is `swap_if`");
+                    Must((a.Expected is not null) == (a.Op == AtomicOp.SwapIf), "requires an expected word exactly when the operation is `atomic_compare_exchange`");
                     break;
                 case Offset o:
                     Must(o.Result.Type == PType.Ptr, "must return `ptr`");

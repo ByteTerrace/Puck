@@ -292,13 +292,15 @@ cell writing
 export fn write(text: [u8], newline: bool) {
   // Drepper's second mutex (Futexes Are Tricky, 2011, section 5): 0 free, 1 held, 2 held and waited for.
   let held = address(writing)
-  if swap_if(u32, at = held, expected = 0, value = 1) != 0 {
-    while exchange(u32, held, 2) != 0 unbounded { let _ = Os.wait_u32(at = held, expected = 2, timeout = 1000000000) }
+  if atomic_compare_exchange(u32, at = held, expected = 0, value = 1) != 0 {
+    while atomic_exchange(u32, held, 2) != 0 unbounded {
+      let _ = Os.wait_u32(at = held, expected = 2, timeout = 1000000000)
+    }
   }
   let _ = Os.out(text = text)
   if newline { let _ = Os.out(text = "\n") }
   remember(text = text, newline = newline)
-  if exchange(u32, held, 0) == 2 { Os.wake(at = held, count = 1) }
+  if atomic_exchange(u32, held, 0) == 2 { Os.wake(at = held, count = 1) }
 }
 
 // Captures multi-part "refused" lines for exit dialogs and forwards every line to the log file.

@@ -106,7 +106,7 @@ fn drawn(by: u64, stones: u32 in 0..=21) -> Board {
   return on
 }
 
-every(by: u64, stones: u32 in 0..=21, ahead: u32 in 0..=3) {
+property(by: u64, stones: u32 in 0..=21, ahead: u32 in 0..=3) {
   let on = drawn(by = by, stones = stones)
   worth(on = on, ahead = ahead, low = -2000, high = 2000) == looked_through(on = on, ahead = ahead)
 }

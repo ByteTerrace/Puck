@@ -182,7 +182,7 @@ public sealed record EnumType(Kind Whole, bool Set, Seq<EnumValue> Values, Seq<E
     public bool Holds => Values.Any(v => v.Of is not null || v.Bare.Count > 0);
     /// <summary>Gets whether this type encodes an optional value (<c>T?</c>) with <c>none</c> and <c>some</c> variants.</summary>
     public bool Optional { get; init; }
-    public override string ToString() => Optional ? $"{Values[1].Of}?" : Holds ? $"enum {{{string.Join(" ", Values.Select(v => v.Of is null ? v.Key : $"{v.Key}({v.Of})"))}}}" : $"{(Set ? "set" : "enum")} over {Whole.Name}";
+    public override string ToString() => Optional ? $"{Values[1].Of}?" : Holds ? $"enum {{{string.Join(" ", Values.Select(v => v.Of is null ? v.Key : $"{v.Key}({v.Of})"))}}}" : $"{(Set ? "flags" : "enum")} over {Whole.Name}";
 }
 
 /// <summary>Represents the members of a population. <see cref="Start"/> gives a member that a migration adds to the element its value: the block's default image has no members.</summary>

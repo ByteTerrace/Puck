@@ -54,10 +54,10 @@ static class WidthLaws {
     public static void Meets(Random rng, int seed, int modules) {
         var (alike, narrowed, ran) = (0, 0, 0);
         // Helpers stand after the functions, so that a function's line is its number.
-        const string Helpers = "fn big(p: T, q: T) -> T where T in whole { return max(p, q) }\nfn big_lanes(p: Tx3, q: Tx3) -> Tx3 where T in whole { return max(p, q) }\n"
-            + "fn small(p: T, q: T) -> T where T in whole { return min(p, q) }\nfn small_lanes(p: Tx3, q: Tx3) -> Tx3 where T in whole { return min(p, q) }\n"
+        const string Helpers = "fn big(p: T, q: T) -> T where T in integer { return max(p, q) }\nfn big_lanes(p: Tx3, q: Tx3) -> Tx3 where T in integer { return max(p, q) }\n"
+            + "fn small(p: T, q: T) -> T where T in integer { return min(p, q) }\nfn small_lanes(p: Tx3, q: Tx3) -> Tx3 where T in integer { return min(p, q) }\n"
             + "fn size(p: T in -127..=127) -> T where T in signed { return abs(p) }\nfn size_lanes(p: Tx3 in -127..=127) -> Tx3 where T in signed { return abs(p) }\n"
-            + "fn held(p: T) -> T where T in whole { return clamp(p, 3, 90) }\nfn held_lanes(p: Tx3) -> Tx3 where T in whole { return clamp(p, 3, 90) }\n";
+            + "fn held(p: T) -> T where T in integer { return clamp(p, 3, 90) }\nfn held_lanes(p: Tx3) -> Tx3 where T in integer { return clamp(p, 3, 90) }\n";
         for (var m = 0; m < modules; m++) {
             var maker = new Maker(rng);
             var cases = new List<(string[] Forms, (BigInteger, BigInteger)[] Ends, bool Else)>();

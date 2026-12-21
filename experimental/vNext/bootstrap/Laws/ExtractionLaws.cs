@@ -11,7 +11,7 @@ namespace Puck.Laws;
 static class ExtractionLaws {
     const int Runs = 12;
     const string TwinHeader = "fn f{0}(n: u32 in 0..=9, big: u32, far: u64, s: i32 in -9..=9, p: fixed64 in -2..=2) -> {1} {{ {2} }}";
-    const string TwinHelpers = "const table: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]\nstruct S { m: u32 }\nfn take(v: u32) -> u32 { return v }\nfn half(v: T) -> T where T in whole { return v / 2 }\n";
+    const string TwinHelpers = "const table: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]\nstruct S { m: u32 }\nfn take(v: u32) -> u32 { return v }\nfn half(v: T) -> T where T in integer { return v / 2 }\n";
 
     /// <summary>The one-piece bodies before extraction: name, result type, body with `;` between statements.</summary>
     static readonly (string Name, string Type, string Body)[] Twins = [
@@ -306,9 +306,9 @@ static class ExtractionLaws {
         ("fn f(n: u32 in 0..=9) -> u64 { let x: u8 = 250 let top: u64 = 200 + n * 10 let m = clamp(x, n, top) return m }", n => Math.Min(250, 200 + n * 10)),
         ("fn f(n: u32 in 0..=9) -> i64 { let a: i32 = -5 let s = if n < 4 then a else n return s }", null),
         // It never chooses a version: that is left to the arguments of one type, the expected result and bare numbers.
-        ("fn wide(a: T, b: T) -> u32 where T in whole { return bits(T) + (if a == b then 1 else 0) } fn f(n: u32 in 0..=9) -> u32 { let y: u64 = 1 return wide(a = n + y, b = 5u32) }", n => n == 4 ? 33 : 32),
-        ("fn low(a: T, b: T) -> T where T in whole { return min(a, b) } fn f(n: u32 in 0..=9) -> u32 { let y: u64 = 1 let r: u32 = low(a = n + y, b = 5) return r }", n => Math.Min(n + 1, 5)),
-        ("fn wide(a: T, b: T) -> u32 where T in whole { return bits(T) + (if a == b then 1 else 0) } fn f(n: u32 in 0..=9) -> u32 { let y: u64 = 1 return wide(a = n + y, b = 5) }", null),
+        ("fn wide(a: T, b: T) -> u32 where T in integer { return bits(T) + (if a == b then 1 else 0) } fn f(n: u32 in 0..=9) -> u32 { let y: u64 = 1 return wide(a = n + y, b = 5u32) }", n => n == 4 ? 33 : 32),
+        ("fn low(a: T, b: T) -> T where T in integer { return min(a, b) } fn f(n: u32 in 0..=9) -> u32 { let y: u64 = 1 let r: u32 = low(a = n + y, b = 5) return r }", n => Math.Min(n + 1, 5)),
+        ("fn wide(a: T, b: T) -> u32 where T in integer { return bits(T) + (if a == b then 1 else 0) } fn f(n: u32 in 0..=9) -> u32 { let y: u64 = 1 return wide(a = n + y, b = 5) }", null),
         // `abs` over lanes is exact where it is compared or added, the least number of the type included.
         ("fn f(n: u32 in 0..=9) -> bool { let a: i32x2 = (if n == 3 then -2147483648 else -5, 4) let b: i32x2 = (n, n) return all(abs(a) + a >= b - 2) and sum(abs(a)) > 2147483650 }", n => 0),
         ("fn f(n: u32 in 0..=9) -> bool { let a: i32x2 = (if n == 3 then -2147483648 else -5, 4) return sum(abs(a)) > 2147483650 and any(abs(a) > 2147483647) }", n => n == 3 ? 1 : 0),
@@ -329,8 +329,8 @@ static class ExtractionLaws {
         ("fn f(n: u32 in 0..=9) -> i32 { let mid = 12 - i32(n) return clamp(n * 3, mid - 4, mid + 4) }", n => Math.Clamp(n * 3, 8 - n, 16 - n)),
         ("fn f(n: u32 in 0..=9) -> i64 { let mid: fixed64 = n * 1.5 return raw(clamp(fixed64(n) * 4, mid - 4, mid + 4)) }", n => Math.Min(n * 8, 3 * n + 8) * 32768),
         // Versions are chosen by the types of the arguments, and bare numbers join them.
-        ("fn low(a: T, b: T) -> T where T in whole { return min(a, b) } fn f(n: u32 in 0..=9) -> u32 { return low(a = n, b = 5) }", n => Math.Min(n, 5)),
-        ("fn low(a: T, b: T) -> T where T in whole { return min(a, b) } fn f(n: u32 in 0..=9) -> u8 { return low(a = n, b = 5u8) }", null),
+        ("fn low(a: T, b: T) -> T where T in integer { return min(a, b) } fn f(n: u32 in 0..=9) -> u32 { return low(a = n, b = 5) }", n => Math.Min(n, 5)),
+        ("fn low(a: T, b: T) -> T where T in integer { return min(a, b) } fn f(n: u32 in 0..=9) -> u8 { return low(a = n, b = 5u8) }", null),
     ];
 
     /// <summary>Single-lane <c>sum(a)</c> equals that lane and defers like a scalar; multi-lane comparisons remain rejected.</summary>

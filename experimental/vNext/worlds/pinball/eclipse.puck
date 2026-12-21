@@ -108,7 +108,7 @@ fn eject(right: bool) -> Field.Ball {
 }
 
 // The return must clear the scoop before it can be collected again.
-every(right: bool) {
+property(right: bool) {
   let own = stack(State)
   own.manual = true
   own.live = true
@@ -209,7 +209,7 @@ example {
   let own = stack(State)
   own.multiball()
   tick(own = &own)
-  own.multiball.left == duration and own.balls.count == 1
+  own.multiball.ticks_left == duration and own.balls.count == 1
   for m in own.balls { m.gold and m.ball.p.x > 0 }
 }
 
@@ -233,7 +233,7 @@ tick {
   if let pad = pads[0] { manual = true }
   for i in 0..3 { flash[i] = max(flash[i] - 1, 0) }
   if serve.running { return }
-  if aim == 0 { aim = 10 + Chance.below(draw = next(plunge), n = 51) }
+  if aim == 0 { aim = 10 + Chance.below(draw = next_random(plunge), n = 51) }
   var buttons: u16 = 0
   if let stick = pads[0] {
     buttons = stick.buttons
@@ -262,7 +262,7 @@ tick {
       balls.remove(id)       // What leaves the scoop is another ball to the eye: no pass draws a way between.
       // The scoop never throws twice alike, or who plays like a clock would keep the ball for ever.
       var thrown = ball
-      thrown.v.x = clamp(ball.v.x + Chance.below(draw = next(plunge), n = 9) * 0.01 - 0.04)
+      thrown.v.x = clamp(ball.v.x + Chance.below(draw = next_random(plunge), n = 9) * 0.01 - 0.04)
       balls.add(Marble(ball = thrown, gold = gold))
     } else if ball.p.y >= 25 {
       balls.remove(id)
@@ -343,7 +343,7 @@ pass sky: graphics(screen, clear = (0.003, 0.004, 0.016, 1)) {
     let orbit = abs(fract(r * 0.125) - 0.5)
     let arch = max(abs(p.x - 2) - 15.8, abs(p.y) - 26.8)
     let shade = 0.06 + 0.94 * (1 - smoothstep(-0.1, 0.1, arch))
-    let star = fract(p * (0.3, 0.27) + (shade_sin(p.x * 0.05), shade_cos(p.y * 0.07))) - (0.5, 0.5)
+    let star = fract(p * (0.3, 0.27) + (sin_turns(p.x * 0.05), cos_turns(p.y * 0.07))) - (0.5, 0.5)
     var c: float32x3 = (0.018, 0.033, 0.09) + (0.025, 0.09, 0.15) * exp(-abs(r - 11) * 0.28)
     c += (0.1, 0.2, 0.27) * (1 - smoothstep(0.0, 0.016, orbit))
     c += (0.7, 0.8, 1.0) * (1 - smoothstep(0.0, 0.04, length2(p = star)))
@@ -355,7 +355,7 @@ pass sky: graphics(screen, clear = (0.003, 0.004, 0.016, 1)) {
       if p.y > 21 - 36 * full { c += (0.55, 0.12, 0.02) }
       if p.y > 23 + full * 2 { c = (0.6, 0.85, 1) }
     }
-    let time = float32(shown(multiball.left)) / duration
+    let time = float32(shown(multiball.ticks_left)) / duration
     if shown(live) and shown(age) < 90 and abs(p.x) < 3 and abs(p.y - 23) < 0.18 { c = (0.1, 1, 0.6) }
     if abs(p.y - 24) < 0.36 and abs(p.x) < 11 * time { c = (1, 0.55, 0.04) }
     if abs(p.x) < 2.5 and p.y > -3 and p.y < 5 {
@@ -429,7 +429,7 @@ pass suns: graphics(screen) {
     let r = length2(p = p)
     if r > 1.32 { discard }
     let ring = 1 - smoothstep(0.015, 0.12, abs(r - 0.88))
-    let rays = 0.5 + 0.5 * shade_cos(12 * shade_angle(p))
+    let rays = 0.5 + 0.5 * cos_turns(12 * angle_turns(p))
     var c = ink * (0.07 + ring + rays * smoothstep(0.93, 1.25, r) * 0.6)
     if hole < 3 {
       c += ink * (0.5 + pulse) * (1 - smoothstep(0.5, 0.77, r))

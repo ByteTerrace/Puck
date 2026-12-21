@@ -3,10 +3,10 @@
 module Ends
 
 /// Returns the greatest value of the type of `like`.
-export fn greatest_like(like: T) -> T where T in whole { return greatest(T) }
+export fn greatest_like(like: T) -> T where T in integer { return greatest(T) }
 
 /// Returns the complement of the greatest value of the type of `like`.
-export fn complement_like(like: T) -> T where T in whole { return ~greatest(T) }
+export fn complement_like(like: T) -> T where T in integer { return ~greatest(T) }
 
 example {
   least(i8) == -128

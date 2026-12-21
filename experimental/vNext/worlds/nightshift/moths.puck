@@ -133,12 +133,12 @@ tick {
   if turns == 0 or shift.age == 0 {
     turns = 0
     for i in 0..count {
-      swarm[i] = hatch(i = i, roll = next(flight))
+      swarm[i] = hatch(i = i, roll = next_random(flight))
       velocity[i] = (0, 0, 0)
     }
   }
   if turns == 0 or shift.age % 6 == 0 {
-    if steer(own = &state, glow = light.glow[..], seed = next(flight)) { turns = sat(turns + 1) }
+    if steer(own = &state, glow = light.glow[..], seed = next_random(flight)) { turns = sat(turns + 1) }
   }
   safe = 0
   for i in 0..count {

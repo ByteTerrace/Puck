@@ -168,7 +168,7 @@ fn touched(solid: Solid, near: Apart, n: i64x3 in -steep..=steep, share: i64 in 
   let normal = Vectors.unit(v = from_raw(way)) else { return none }
   // Where the middle lines cross they meet within the solid, and else on its surface.
   let out = if crossed then fixed64x3(0) else normal * from_raw(padding(solid = solid))
-  return Hit(fraction = unit_raw(share), normal = normal, point = near.on - from_raw(near.gap) + out)
+  return Hit(fraction = unit_from_raw(share), normal = normal, point = near.on - from_raw(near.gap) + out)
 }
 
 /// Sweeps a capsule (core from `at` to `at + core`, radius `radius`) along `by` against `solid`. A zero `core` is a
@@ -200,8 +200,8 @@ export fn sweep(
   let within = max(thick - skin, 0)
   var n: i64x3 in -steep..=steep = (0, 0, 0)
   for _ in 0..most_steps {
-    let near = nearest(solid = solid, at = at + by * unit_raw(s), core = core) else {
-      return .inconclusive(unit_raw(s))
+    let near = nearest(solid = solid, at = at + by * unit_from_raw(s), core = core) else {
+      return .inconclusive(unit_from_raw(s))
     }
     if near.gap != (0, 0, 0) {
       n = scaled(v = near.gap)
@@ -218,7 +218,7 @@ export fn sweep(
     let left = room + ((i128(pace) * s) >> 62)
     // Goes on until it is within a raw step.
     if left > step {
-      s = s + (left << 62) / -i128(pace) else { return .inconclusive(unit_raw(s)) }
+      s = s + (left << 62) / -i128(pace) else { return .inconclusive(unit_from_raw(s)) }
       continue
     }
     // By rounding, one that has met a solid it lies in and slides along it may still come nearer by a raw step.
@@ -229,7 +229,7 @@ export fn sweep(
       // Near a curved solid a short gap says little of the direction. No way is quicker than straight across the gap.
       let across = s + (i128(free) << 62) / max(length_up(v = raw(by)), 1)
       if across >= whole { return .clear }
-      s = across else { return .inconclusive(unit_raw(s)) }
+      s = across else { return .inconclusive(unit_from_raw(s)) }
       continue
     }
     var share = s
@@ -238,20 +238,22 @@ export fn sweep(
       // Back to where the body is a full radius away. Before this place the distance fell at least as fast as here.
       let back = (i128(max(thick - long, 0) * step) << 62) / -i128(pace)
       share = i64(max(s - back, enters))
-      there = nearest(solid = solid, at = at + by * unit_raw(share), core = core) else near
+      there = nearest(solid = solid, at = at + by * unit_from_raw(share), core = core) else near
       // One that all but passes sinks in so slowly that a hair is a long way back. It stays where it is.
       if length_down(v = there.gap) > thick + skin {
         share = s
         there = near
       }
     }
-    let touch = touched(solid = solid, near = there, n = n, share = share) else { return .inconclusive(unit_raw(s)) }
+    let touch = touched(solid = solid, near = there, n = n, share = share) else {
+      return .inconclusive(unit_from_raw(s))
+    }
     return .contact(touch)
   }
-  return .inconclusive(unit_raw(s))
+  return .inconclusive(unit_from_raw(s))
 }
 
-every(
+property(
   kind: u8 in 0..3,
   size: fixed64x3 in 0..=4,
   at: fixed64x3 in -8..=8,
@@ -344,7 +346,7 @@ example {
 // Gallery model, not recorded: a moving body sweeps a tick's move, 5 to 15 m/s at 30 Hz, against the box colliders near
 // it (docs/reference/physics.md:484). The capsule is 0.35 m round and 2.06 m tall, a core of 1.36 m
 // (worlds/gallery/building/layout.puck:644).
-usual(half: fixed64x3 in 0.25..=4, at: fixed64x3 in -6..=6, by: fixed64x3 in -0.5..=0.5) {
+workload(half: fixed64x3 in 0.25..=4, at: fixed64x3 in -6..=6, by: fixed64x3 in -0.5..=0.5) {
   sweep(solid = .box(half), at = at, core = (0, 1.36, 0), radius = 0.35, by = by)
 }
 
@@ -377,7 +379,7 @@ fn axes(q: unit64x4) -> Axes {
   )
 }
 
-every(axis: fixed64x3, turns: unit64) {
+property(axis: fixed64x3, turns: unit64) {
   let q = Rotations.from_axis_angle(axis = axis, turns = turns) else { return axis == 0 }
   let a = axes(q = q)
   // As exact as a direction of that length.
@@ -433,7 +435,7 @@ fn seen(
 ) -> Seen? {
   let frame = halfway(a = opens, b = closes, s = s >> 32)
   let sides = walls(of = frame)
-  let here: fixed64x3 in -4 * reach..=4 * reach = first + (last - first) * unit_raw(s)
+  let here: fixed64x3 in -4 * reach..=4 * reach = first + (last - first) * unit_from_raw(s)
   // One over the volume that the axes span, which is 1 for a turned frame.
   let per = (1 << 60) / max(sum(frame.x * sides.x) >> 30, 1)
   let near = nearest(
@@ -506,12 +508,12 @@ fn stays(
   return clamp((i128(up) << 62) / max(down, 1), 0, whole)
 }
 
-every(a: i64 in 0..=1 << 20, b: i64 in -(1 << 20)..=1 << 20, c: i64 in -(1 << 20)..=1 << 20, u: unit64 in 0..=1) {
+property(a: i64 in 0..=1 << 20, b: i64 in -(1 << 20)..=1 << 20, c: i64 in -(1 << 20)..=1 << 20, u: unit64 in 0..=1) {
   // As large as the room of a body a few meters away.
   let t = stays(a = a << 30, b = b << 30, c = c << 30)
   let size = a + abs(b) + abs(c)
-  room_at(a = a, b = b, c = c, t = unit_raw(t) * u) >= -0.00001 * size
-  t == whole or abs(room_at(a = a, b = b, c = c, t = unit_raw(t))) <= 0.00001 * size
+  room_at(a = a, b = b, c = c, t = unit_from_raw(t) * u) >= -0.00001 * size
+  t == whole or abs(room_at(a = a, b = b, c = c, t = unit_from_raw(t))) <= 0.00001 * size
 }
 
 example {
@@ -569,7 +571,7 @@ export fn sweep_moving(
   var n: i64x3 in -steep..=steep = (0, 0, 0)
   for i in 0..most_steps {
     let now = seen(solid = solid, opens = opens, closes = closes, first = first, last = last, core = core, s = s) else {
-      return .inconclusive(unit_raw(s))
+      return .inconclusive(unit_from_raw(s))
     }
     if now.near.gap != (0, 0, 0) {
       n = scaled(v = now.near.gap)
@@ -593,7 +595,7 @@ export fn sweep_moving(
     let farther = i64((i128(whole - s) * free) >> 62)
     // A body that comes nearer goes on until it is within a raw step.
     if farther > 0 and (room.half >= room.now or room.now - sunk > room.step) {
-      s = s + farther else { return .inconclusive(unit_raw(s)) }
+      s = s + farther else { return .inconclusive(unit_from_raw(s)) }
       continue
     }
     var share = s
@@ -611,10 +613,10 @@ export fn sweep_moving(
       }
     }
     let touch = touched(solid = solid, near = there.near, n = n, share = share) else {
-      return .inconclusive(unit_raw(s))
+      return .inconclusive(unit_from_raw(s))
     }
     let normal = Vectors.unit(v = from_raw(combined(a = there.walls, v = raw(touch.normal) >> 32))) else {
-      return .inconclusive(unit_raw(s))
+      return .inconclusive(unit_from_raw(s))
     }
     let start = Transforms.point_to_parent(p = from, v = touch.point)
     let moves = Transforms.point_to_parent(p = to, v = touch.point) - start
@@ -625,10 +627,10 @@ export fn sweep_moving(
       surface_displacement = moves,
     ))
   }
-  return .inconclusive(unit_raw(s))
+  return .inconclusive(unit_from_raw(s))
 }
 
-every(
+property(
   kind: u8 in 0..3,
   size: fixed64x3 in 0..=4,
   stands: fixed64x3 in -1..=1,
@@ -772,7 +774,7 @@ example {
 
 // Gallery model, not recorded: a lift's platform goes 1/16 m a tick, turned with its car, under a body that walks at up to
 // 15 m/s at 30 Hz (worlds/gallery/building/lifts.puck:67, 319; the capsule as above).
-usual lift(turns: unit64 in -1..=1, down: bool, at: fixed64x3 in -2..=2, by: fixed64x3 in -0.5..=0.5) {
+workload lift(turns: unit64 in -1..=1, down: bool, at: fixed64x3 in -2..=2, by: fixed64x3 in -0.5..=0.5) {
   let turn = Rotations.from_axis_angle(axis = (0, 1, 0), turns = turns) else { return }
   let from = Transforms.Transform(position = (0, 0, 0), rotation = turn)
   let to = Transforms.Transform(position = (0, if down then -0.0625 else 0.0625, 0), rotation = turn)

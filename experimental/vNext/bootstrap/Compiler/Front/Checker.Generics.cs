@@ -21,7 +21,7 @@ internal sealed record GenericForm(Syntax Syntax, Syntax? Group, Syntax? Limits,
     public Span Clause => new((Group ?? Limits)!.Value.Span.Start, (Limits ?? Group)!.Value.Span.End);
 }
 
-/// <summary>Represents a generic function (<c>fn f(a: T) -&gt; T where T in whole</c>) instantiated per concrete type and number of lanes.</summary>
+/// <summary>Represents a generic function (<c>fn f(a: T) -&gt; T where T in integer</c>) instantiated per concrete type and number of lanes.</summary>
 public sealed class GenericSymbol(string name, Syntax syntax) {
     public string Name { get; } = name;
     /// <summary>Gets the primary declaration without any floating-point overload.</summary>
@@ -58,8 +58,8 @@ public sealed partial class Checker {
     static readonly Kind[] Fractions = [Kind.Fixed64, Kind.Unit64, Kind.Float32];
     static readonly Kind[] Choosable = [.. Wholes, .. Fractions];
     static readonly Dictionary<string, Kind[]> Groups = new(StringComparer.Ordinal) {
-        ["whole"] = Wholes, ["unsigned"] = [.. Wholes.Where(k => !PType.Of(k).IsSigned)], ["signed"] = [.. Wholes.Where(k => PType.Of(k).IsSigned)],
-        ["fraction"] = Fractions, ["number"] = Choosable,
+        ["integer"] = Wholes, ["unsigned"] = [.. Wholes.Where(k => !PType.Of(k).IsSigned)], ["signed"] = [.. Wholes.Where(k => PType.Of(k).IsSigned)],
+        ["fractional"] = Fractions, ["number"] = Choosable,
     };
     /// <summary>Names of derived type operators: <c>unsigned</c>, <c>signed</c>, <c>wide</c>, and <c>unit</c>.</summary>
     internal static readonly string[] Beside = ["unsigned", "signed", "wide", "unit"];
@@ -191,7 +191,7 @@ public sealed partial class Checker {
                     Error("T040", n.Span, at >= 0 ? new($"Duplicate type `{n.Text}` in `where` clause") { Help = $"Remove the duplicate `{n.Text}`." }
                         : Groups.ContainsKey(n.Text) ? new($"Type group `{n.Text}` cannot be combined with other types in `where`") { Help = "Use a single group name or list individual numeric types." }
                         : new($"Unknown type or group `{n.Text}` in `where` clause") {
-                            Help = near is null ? "Use `any`, `whole`, `unsigned`, `signed`, `fraction`, `number`, or a list of supported numeric types." : $"Did you mean `{near}`?",
+                            Help = near is null ? "Use `any`, `integer`, `unsigned`, `signed`, `fractional`, `number`, or a list of supported numeric types." : $"Did you mean `{near}`?",
                             Note = near is null ? $"Supported numeric types are {string.Join(", ", Choosable.Select(k => $"`{k.Name}`"))}." : null,
                         },
                         at >= 0 || near is null || Groups.ContainsKey(n.Text) ? Stand(group.Nodes.Count == 1 ? n.Span : group.Nodes[0] == n ? new Span(n.Span.Start, group.Nodes[1].Span.Start) : new Span(group.Nodes[group.Nodes.IndexOf(n) - 1].Span.End, n.Span.End), group.Nodes.Count == 1 ? "whole" : "")

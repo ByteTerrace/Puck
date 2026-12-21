@@ -32,7 +32,7 @@ export fn step(rate: Rate, per_second: fixed64, hz: u32 in 1..) -> Rate {
   return Rate(step = from_raw(s.whole), remainder = s.rest)
 }
 
-every(per_second: fixed64, hz: u32 in 1..) {
+property(per_second: fixed64, hz: u32 in 1..) {
   // Starting from zero, hz * step + rest equals per_second in raw units.
   let a = step(rate = Rate(), per_second = per_second, hz = hz)
   raw(a.step) * hz + a.remainder == raw(per_second)
@@ -82,7 +82,7 @@ example {
 /// and add its `step` with `wrap`.
 export fn step_angle(rate: AngularRate, per_second: unit64, hz: u32 in 1..) -> AngularRate {
   let s = share(units = raw(per_second), hz = hz, rest = rate.rest)
-  return AngularRate(step = unit_raw(s.whole), rest = s.rest)
+  return AngularRate(step = unit_from_raw(s.whole), rest = s.rest)
 }
 
 example {

@@ -95,7 +95,7 @@ scalar operands. Comparisons take scalars, or vectors inside
 | From → to | Result |
 |---|---|
 | `raw` / `from_raw` | `fixed64` to `i64` unchanged / `i64` to `fixed64` with `S_63` |
-| `raw` / `unit_raw` | `unit64` ↔ `i64` unchanged |
+| `raw` / `unit_from_raw` | `unit64` ↔ `i64` unchanged |
 | stored `fixed64` → `unit64` / reverse | Prove `−131072 ≤ raw ≤ 131071` and shift left 46 / `RNE(raw / 2^46)` |
 | integer `i` → `unit64` | Clamp `i × 2^62` to signed 64 bits |
 | `fixed32` → `fixed64` / `fixed64` → `fixed32` | sign-extension (exact) / `S_31(raw)` |

@@ -10,7 +10,7 @@ const longest_tried: u32 = 2 * chunk + 12
 /// Max view length in elements and max size in bytes.
 export const most: u32 = greatest(u32)
 
-// Lengths that the recorded worlds copy: 64 taken evenly from all calls in `spec/records`, for the `usual` block of `copy`.
+// Lengths that the recorded worlds copy: 64 taken evenly from all calls in `spec/records`, for the `workload` block of `copy`.
 const recorded: [u64] = [
   0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4, 4, 4, 4, 8, 8, 12, 12, 12, 14, 14,
   14, 14, 16, 16, 16, 16, 18, 18, 19, 19, 32, 32, 32, 32, 32, 32, 32, 32, 45, 45, 64, 184, 256, 777, 4096, 4096, 8192
@@ -48,7 +48,7 @@ export fn copy(to: &[u8], from: [u8]) {
 }
 
 // Checks lengths past two 64-byte iterations, copying each byte both as-is and bitwise inverted.
-every(n: u32 in 0..=longest_tried) {
+property(n: u32 in 0..=longest_tried) {
   let from = stack([u8; longest_tried])
   let to = stack([u8; longest_tried + 1])
   for i in 0..longest_tried { from[i] = i + 1 }
@@ -69,7 +69,7 @@ every(n: u32 in 0..=longest_tried) {
 
 // Recorded worlds call `copy` 17 to 23 times per tick: mostly sealed-input pieces, `Texts.write` text, and shown fields
 // (10,240 bytes in cells, 256 in shoal). `copy` transfers the shorter view's length, so this block draws that length.
-usual(which: u32 in 0..length(recorded)) {
+workload(which: u32 in 0..length(recorded)) {
   let n = recorded[which]
   let from = stack([u8; 8192])
   let to = stack([u8; 8192])
@@ -126,7 +126,7 @@ export fn clear(of: &[u8]) {
   }
 }
 
-every(n: u32 in 0..=200) {
+property(n: u32 in 0..=200) {
   let some = stack([u8; 202])
   for i in 0..202 { some[i] = 255 }
   clear(of = &some[1..n + 1])
@@ -169,7 +169,7 @@ export fn equal(a: [u8], b: [u8]) -> bool {
 }
 
 // Checks that a single differing bit returns `false` inside `0..n` and `true` at offset `n`.
-every(n: u32 in 0..=longest_tried) {
+property(n: u32 in 0..=longest_tried) {
   let a = stack([u8; longest_tried + 1])
   let b = stack([u8; longest_tried + 1])
   for i in 0..longest_tried + 1 {
@@ -195,7 +195,7 @@ example {
 // Two calls in three compare a 32-byte digest: worlds with a seat compare its layout once per tick
 // (src/node/devices.puck). The third compares the names of two worlds of unlike length: a world with a port looks for
 // the one it reads (src/node/scheduler.puck). Recorded worlds make no other steady-state calls to `equal`.
-usual(which: u32 in 0..3) {
+workload(which: u32 in 0..3) {
   let a = stack([u8; 32])
   let b = stack([u8; 32])
   let names = which == 0
@@ -248,7 +248,7 @@ export fn is_less(a: [u8], b: [u8]) -> bool {
 }
 
 // The first byte that differs decides, whatever follows, and without one the shorter view comes first.
-every(n: u32 in 0..=150) {
+property(n: u32 in 0..=150) {
   let a = stack([u8; 150])
   let b = stack([u8; 150])
   is_less(a = a[0..n], b = b) == (n < 150)
@@ -326,7 +326,7 @@ export fn is_zero(of: [u8]) -> bool {
 }
 
 // Checks that a single set bit returns `false` inside `0..n` and `true` at offset `n`.
-every(n: u32 in 0..=longest_tried) {
+property(n: u32 in 0..=longest_tried) {
   let of = stack([u8; longest_tried + 1])
   is_zero(of = of[0..n])
   for i in 0..n + 1 bound longest_tried + 1 {

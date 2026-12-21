@@ -36,7 +36,7 @@ export struct Op {
   under: u32           // Remaining operations inside the enclosing repeat body.
   from_step: u32       /// byte offset added to the source offset on each `Act.repeat` iteration
   to_step: u32         /// byte offset added to the destination offset on each `Act.repeat` iteration
-  living: u32          /// source offset of the bits of taken slots that `Act.repeat` goes by, or `every`
+  living: u32          /// source offset of the bits of taken slots that `Act.repeat` goes by, or `property`
   block: u32           /// target block index for `Act.call` (`migrate`), `Act.begin` or `Act.nullh`
   path: [u8]           /// field path for `Act.hold`, `Act.gone`, `Act.mend` or `Act.shrink`
 }

@@ -139,7 +139,7 @@ public static unsafe class X64Moves {
     }
 
     // Every register of a class a source still to be stored, and a copy from slot to slot that has to come before one of the stores: a call with
-    // more arguments than registers, whose own values take every register (`every` of Flocks.evaluate). No register is free or dead for the copy.
+    // more arguments than registers, whose own values take every register (`property` of Flocks.evaluate). No register is free or dead for the copy.
     static Move[] Unstored(Random rng) {
         int[] slots = [.. Enumerable.Range(0, Slots).OrderBy(_ => rng.Next())];
         List<Move> moves = rng.Next(2) == 0

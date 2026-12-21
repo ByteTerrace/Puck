@@ -66,7 +66,7 @@ fn note_why(what: [u8], path: ptr, why: [u8], more: [u8]) {
   }
   Bytes.fill(to = page, value = 0, count = 4096)
   let w = stack(Texts.Writer)
-  w.to = claim(&[u8], page, 4095)
+  w.to = view_from_pointer(&[u8], page, 4095)
   Texts.write(w = &w, text = what)
   Texts.write(w = &w, text = " ")
   Texts.write(w = &w, text = Bytes.borrow_c_string(p = path))
@@ -322,7 +322,7 @@ fn read_open(file: u64, path: ptr, most: u64, to: &Texts.Cursor) -> Result {
   var result = Result.good
   var at: u64 = 0
   while at < size unbounded {
-    let got = Os.read(file = file, to = claim(&[u8], pages + at, min(wrap(size - at), 1048576))) else {
+    let got = Os.read(file = file, to = view_from_pointer(&[u8], pages + at, min(wrap(size - at), 1048576))) else {
       if again(until = until) { continue }
       result = if Os.in_use() then .refused else .cut
       break
@@ -338,7 +338,7 @@ fn read_open(file: u64, path: ptr, most: u64, to: &Texts.Cursor) -> Result {
     Os.release(at = pages)
     return result
   }
-  to.rest = claim([u8], pages, min(size, 0xFFFFFFFF))
+  to.rest = view_from_pointer([u8], pages, min(size, 0xFFFFFFFF))
   return .good
 }
 

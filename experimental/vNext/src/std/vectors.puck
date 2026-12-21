@@ -4,7 +4,7 @@ module Vectors
 const tolerance: unit64 = 0.000000000001
 
 /// Returns the dot product of `a` and `b`, rounded once.
-export fn dot(a: TxN, b: TxN) -> T where T in fraction, N in 2..=4 { return sum(a * b) }
+export fn dot(a: TxN, b: TxN) -> T where T in fractional, N in 2..=4 { return sum(a * b) }
 
 example {
   dot(a = (1, 2), b = (3, 4)) == 11
@@ -14,7 +14,7 @@ example {
 }
 
 /// Returns the signed area of the parallelogram spanned by 2D vectors `a` and `b`.
-export fn cross(a: Tx2, b: Tx2) -> T where T in fraction { return a.x * b.y - a.y * b.x }
+export fn cross(a: Tx2, b: Tx2) -> T where T in fractional { return a.x * b.y - a.y * b.x }
 
 example {
   cross(a = (1, 0), b = (0, 1)) == 1
@@ -22,11 +22,11 @@ example {
 }
 
 /// Returns the right-handed cross product of 3D vectors `a` and `b`.
-export fn cross3(a: Tx3, b: Tx3) -> Tx3 where T in fraction {
+export fn cross3(a: Tx3, b: Tx3) -> Tx3 where T in fractional {
   return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
 }
 
-every(a: i32x3 in -8..=8, b: i32x3 in -8..=8) {
+property(a: i32x3 in -8..=8, b: i32x3 in -8..=8) {
   let p: fixed64x3 = a
   let q: fixed64x3 = b
   let c = cross3(a = p, b = q)
@@ -40,7 +40,7 @@ example {
 }
 
 /// Returns the length of `v`, rounded once.
-export fn magnitude(v: TxN) -> T where T in fraction, N in 2..=4 { return sqrt(sum(v * v)) }
+export fn magnitude(v: TxN) -> T where T in fractional, N in 2..=4 { return sqrt(sum(v * v)) }
 
 example {
   magnitude(v = (3, 4)) == 5
@@ -50,7 +50,7 @@ example {
 
 /// Returns the distance between `a` and `b`, rounded once and saturated. In a shader far from the origin, use
 /// `magnitude` on `shown(b - a)` to subtract before conversion.
-export fn distance(a: TxN, b: TxN) -> T where T in fraction, N in 2..=4 {
+export fn distance(a: TxN, b: TxN) -> T where T in fractional, N in 2..=4 {
   let d = b - a
   return sqrt(sum(d * d))
 }
@@ -61,14 +61,14 @@ example {
 }
 
 /// Returns `true` if points `a` and `b` are at most `radius` apart, without taking a square root.
-export fn within_distance(a: TxN, b: TxN, radius: T) -> bool where T in fraction, N in 2..=4 {
+export fn within_distance(a: TxN, b: TxN, radius: T) -> bool where T in fractional, N in 2..=4 {
   // Reject negative r and components exceeding r before binding d so b - a stays within its type.
   if any(abs(b - a) > radius) { return false }
   let d = b - a
   return sum(d * d) <= radius * radius
 }
 
-every(v: fixed64x3) {
+property(v: fixed64x3) {
   let m = magnitude(v = v)
   m > 100000000000000 or within_distance(a = (0, 0, 0), b = v, radius = m + 0.00001)
   m == 0 or not within_distance(a = (0, 0, 0), b = v, radius = m - 0.00001)
@@ -85,13 +85,13 @@ example {
 
 // Gallery model, not recorded: each tick, each of the 12 toybox decks checks whether each occupied body is within 60 m
 // (worlds/gallery/building/toybox.puck:52) across grounds of about 113 by 82 m; most bodies are within range.
-usual attention(body: fixed64x3 in -28..=86, deck: fixed64x3 in 0..=47) {
+workload attention(body: fixed64x3 in -28..=86, deck: fixed64x3 in 0..=47) {
   within_distance(a = body, b = deck, radius = 60)
 }
 
 // Gallery model, not recorded: each of up to 8 time fields (radius 3 m) checks whether each body is inside it
 // (worlds/standard/time-field.puck:18, 27); most bodies are not.
-usual fields(body: fixed64x3 in -28..=86, field: fixed64x3 in -28..=86) {
+workload fields(body: fixed64x3 in -28..=86, field: fixed64x3 in -28..=86) {
   within_distance(a = body, b = field, radius = 3)
 }
 /// Returns a unit vector along `v`, or `none` if `v` is zero.
@@ -100,7 +100,7 @@ export fn unit(v: TxN) -> unit64xN? where T in fixed64, unit64, N in 2..=4 {
   return unit_vector(v)
 }
 
-every(v: fixed64x3) {
+property(v: fixed64x3) {
   let d = unit(v = v) else { return v == 0 }
   let m = magnitude(v = v)
   let again: fixed64x3 = d * m
@@ -116,7 +116,7 @@ example {
 // Gallery model, not recorded: an awake rope net solves each strand's length and direction about 1,700 times per tick
 // (13 by 9 knots, 212 strands, 8 slices per step). Knots are 0.42 m across and 0.48 m tall
 // (worlds/gallery/building/layout.puck:712), and a strand stretches at most 0.33 m (worlds/standard/architecture.puck:1918).
-usual strands(v: fixed64x3 in -0.55..=0.55) { unit(v = v) }
+workload strands(v: fixed64x3 in -0.55..=0.55) { unit(v = v) }
 
 // Separate overload because `unit_vector` only accepts fixed-point vectors.
 /// Returns a unit vector along `v` for shaders, or `none` if its squared length is zero.
@@ -127,12 +127,12 @@ export fn unit(v: float32xN) -> float32xN? where N in 2..=4 {
 }
 
 /// Linearly interpolates from `a` to `b` by `t`, clamped to `0..=1`. Takes single numbers too.
-export fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fraction, N in 1..=4 {
+export fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fractional, N in 1..=4 {
   let f = clamp(t, 0, 1)
   return a * (1 - f) + b * f
 }
 
-every(a: TxN, b: TxN, t: T) {
+property(a: TxN, b: TxN, t: T) {
   let p = mix(a = a, b = b, t = t)
   all(p >= min(a, b)) and all(p <= max(a, b))
   t > 0 or p == a
@@ -169,7 +169,12 @@ export fn rebound(
   return after - clamp(after, -step, step) + surface
 }
 
-every(v: fixed64xN in -64..=64, surface: fixed64xN in -64..=64, toward: fixed64xN in -1..=1, bounce: fixed64 in 0..=1) {
+property(
+  v: fixed64xN in -64..=64,
+  surface: fixed64xN in -64..=64,
+  toward: fixed64xN in -1..=1,
+  bounce: fixed64 in 0..=1,
+) {
   let normal = unit(v = toward) else { return toward == 0 }
   let out = rebound(v = v, surface = surface, normal = normal, bounce = bounce)
   let before = v - surface

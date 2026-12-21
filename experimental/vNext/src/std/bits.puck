@@ -42,7 +42,7 @@ example {
 /// Packs the even bits of `x` into a `u32`, reversing `spread2`.
 export fn gather2(x: u64) -> u32 { return u32(extract(x, evens)) }
 
-every(x: u64) { spread2(x = gather2(x = x)) == x & evens }
+property(x: u64) { spread2(x = gather2(x = x)) == x & evens }
 
 // Bit-by-bit reference definitions for `deposit` (low bits to set mask bits, lowest first) and `extract` (reverse).
 fn deposited(x: u64, mask: u64) -> u64 {
@@ -57,7 +57,7 @@ fn deposited(x: u64, mask: u64) -> u64 {
   return r
 }
 
-every(x: u64, mask: u64) { deposit(x, mask) == deposited(x = x, mask = mask) }
+property(x: u64, mask: u64) { deposit(x, mask) == deposited(x = x, mask = mask) }
 
 fn extracted(x: u64, mask: u64) -> u64 {
   var r: u64 = 0
@@ -71,7 +71,7 @@ fn extracted(x: u64, mask: u64) -> u64 {
   return r
 }
 
-every(x: u64, mask: u64) { extract(x, mask) == extracted(x = x, mask = mask) }
+property(x: u64, mask: u64) { extract(x, mask) == extracted(x = x, mask = mask) }
 
 /// Spreads the low 21 bits of `x` into bits 0, 3, ..., 60 of a `u64`, discarding upper bits.
 export fn spread3(x: u32) -> u64 in 0..=each_third { return deposit(u64(x), each_third) }
@@ -84,31 +84,31 @@ example {
 /// Packs bits 0, 3, ..., 60 of `x` into the low 21 bits of a `u32`, reversing `spread3`.
 export fn gather3(x: u64) -> u32 in 0..1 << 21 { return u32(extract(x, each_third)) }
 
-every(x: u64) { spread3(x = gather3(x = x)) == x & each_third }
+property(x: u64) { spread3(x = gather3(x = x)) == x & each_third }
 
 /// Returns `true` if `b` has a higher most-significant set bit than `a` (`lzcnt(b) < lzcnt(a)`).
 export fn has_lower_top_bit(a: u64, b: u64) -> bool { return (b & ~a) > a }
 
-every(x: u64, y: u64) { has_lower_top_bit(a = x, b = y) == (lzcnt(y) < lzcnt(x)) }
+property(x: u64, y: u64) { has_lower_top_bit(a = x, b = y) == (lzcnt(y) < lzcnt(x)) }
 
 /// Fills alternating spans between set bits from bit 0 upward, including each opening bit and excluding its closing
 /// bit. An unpaired opening bit fills through bit 63.
 export fn prefix_xor(marks: u64) -> u64 { return wrap(clmul(marks, all)) }
 
-every(marks: u64) {
+property(marks: u64) {
   let spans = prefix_xor(marks = marks)
   spans ^ (spans << 1) == marks
 }
 
 // Gallery model, not recorded: the board computers slide rays over masks of 64 squares while they search, six
 // candidates a tick for checkers (worlds/gallery/game-station.md:620).
-usual board(marks: u64) { prefix_xor(marks = marks) }
+workload board(marks: u64) { prefix_xor(marks = marks) }
 /// Returns a mask with the lowest `count` bits set (`0` when `count` is `0`; all bits set at `bits(T)`).
 export fn low_mask(count: u32 in 0..=bits(T)) -> T where T in unsigned {
   return if count == 0 then 0 else ~T(0) >> T(bits(T) - count)
 }
 
-every(count: u32 in 0..=bits(T)) {
+property(count: u32 in 0..=bits(T)) {
   let mask: T = low_mask(count = count)
   popcount(mask) == count and mask & wrap(mask + 1) == 0
 }
@@ -120,13 +120,13 @@ example {
 
 // Gallery model, not recorded: a board keeps the first so many of its 64 squares in a mask while it searches
 // (worlds/gallery/game-station.md:620).
-usual board(count: u32 in 0..=64) {
+workload board(count: u32 in 0..=64) {
   let mask: u64 = low_mask(count = count)
 }
 /// Returns the minimum number of bits needed to represent `x` (`0` for `0`; `4` for `8..=15`).
 export fn bit_length(x: T) -> u32 in 0..=bits(T) where T in unsigned { return bits(T) - lzcnt(x) }
 
-every(x: T) {
+property(x: T) {
   let n = bit_length(x = x)
   x <= low_mask(count = n)
   n == 0 or x > low_mask(count = n - 1)
@@ -135,7 +135,7 @@ every(x: T) {
 /// Isolates the lowest set bit of `x`, or returns `0` if `x` is `0`.
 export fn lowest_bit(x: T) -> T in 0..=x where T in unsigned { return x & wrap(0 - x) }
 
-every(x: T) {
+property(x: T) {
   let bit = lowest_bit(x = x)
   if x == 0 then bit == 0 else popcount(bit) == 1 and x & bit == bit and x & wrap(bit - 1) == 0
 }
@@ -147,7 +147,7 @@ export fn ceil_power_of_two(x: T) -> T where T in unsigned {
   return 1 << T(bit_length(x = x - 1) & (bits(T) - 1))
 }
 
-every(x: T) {
+property(x: T) {
   let p = ceil_power_of_two(x = x)
   (p == 0) == (x == 0 or x > T(1) << T(bits(T) - 1))
   p == 0 or (popcount(p) == 1 and p >= x and p / 2 < x)
@@ -164,7 +164,7 @@ export fn reverse(x: u64) -> u64 {
   return bswap(v)
 }
 
-every(x: u64, k: u64 in 0..64) { (reverse(x = x) >> k) & 1 == (x >> (63 - k)) & 1 }
+property(x: u64, k: u64 in 0..64) { (reverse(x = x) >> k) & 1 == (x >> (63 - k)) & 1 }
 
 example {
   reverse(x = 3) == 0xC000000000000000

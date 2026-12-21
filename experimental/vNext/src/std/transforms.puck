@@ -17,7 +17,7 @@ export fn point_to_parent(p: Transform, v: fixed64x3) -> fixed64x3 {
 // Gallery model, not recorded: each tick the server places each attached solid at its body's position plus its
 // orientation applied to the offset (src/Puck.World.Server/WorldPlacementAttachment.cs:68), about 18 per tick for lift
 // solids and reach boxes (worlds/gallery/building/lifts.puck:119). Bodies rotate about the vertical axis only.
-usual attached(at: fixed64x3 in -28..=86, turns: unit64 in -1..=1, offset: fixed64x3 in -2..=2) {
+workload attached(at: fixed64x3 in -28..=86, turns: unit64 in -1..=1, offset: fixed64x3 in -2..=2) {
   let q = Rotations.from_axis_angle(axis = (0, 1, 0), turns = turns) else { return }
   point_to_parent(p = Transform(position = at, rotation = q), v = offset)
 }
@@ -39,7 +39,7 @@ example {
 
 // Gallery model, not recorded: each pointing seat transforms its hand into the frame of each of 12 console surfaces
 // (src/Puck.World.Schema/WorldPointerSurface.cs:9), rotated about the vertical axis.
-usual pointing(at: fixed64x3 in -28..=86, turns: unit64 in -1..=1, hand: fixed64x3 in -28..=86) {
+workload pointing(at: fixed64x3 in -28..=86, turns: unit64 in -1..=1, hand: fixed64x3 in -28..=86) {
   let q = Rotations.from_axis_angle(axis = (0, 1, 0), turns = turns) else { return }
   point_to_local(p = Transform(position = at, rotation = q), v = hand)
 }
@@ -56,7 +56,7 @@ export fn direction_to_local(p: Transform, d: unit64x3) -> unit64x3 {
 }
 
 // A direction turns as a point does, wherever the frame is, and comes back.
-every(axis: fixed64x3, turns: unit64, at: fixed64x3, way: fixed64x3) {
+property(axis: fixed64x3, turns: unit64, at: fixed64x3, way: fixed64x3) {
   let q = Rotations.from_axis_angle(axis = axis, turns = turns) else { return Vectors.magnitude(v = axis) == 0 }
   let d = Vectors.unit(v = way) else { return Vectors.magnitude(v = way) == 0 }
   let p = Transform(position = at, rotation = q)
@@ -84,7 +84,7 @@ export fn compose(a: Transform, b: Transform) -> Transform {
 }
 
 // A point of `a` comes out as it does out of `a` and then out of `b`, and the inverse takes it in again.
-every(
+property(
   p: fixed64x3,
   s: unit64,
   at: fixed64x3 in -1000..=1000,
@@ -133,7 +133,7 @@ export fn mix(a: Transform, b: Transform, t: unit64 in 0..=1) -> Transform {
   return Transform(position = a.position * (1 - t) + b.position * t, rotation = turn)
 }
 
-every(
+property(
   p: fixed64x3,
   s: unit64,
   at: fixed64x3 in -1000..=1000,

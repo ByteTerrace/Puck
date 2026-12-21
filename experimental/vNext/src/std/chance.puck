@@ -1,7 +1,7 @@
 /// Random helpers: bounded integers and probabilities from a draw, Philox4x32-10, and seeded 2D and 3D lattice hashes.
 ///
-/// Each draw is a uniform `u32` from a random source (`spec/lang.md`, "Random draws"). Take one with `next` or `draw`
-/// in `begin` or `tick`:
+/// Each draw is a uniform `u32` from a random source (`spec/lang.md`, "Random draws"). Take one with `next_random` or
+/// `random_at` in `begin` or `tick`:
 ///
 ///     random luck
 ///     state { die: u32 = 1 }
@@ -134,7 +134,7 @@ export fn uniform(draw: u32, low: i32, high: i32) -> i32 {
   return wrap(low + offset)
 }
 
-every(draw: u32, low: i32, high: i32) {
+property(draw: u32, low: i32, high: i32) {
   let n = uniform(draw = draw, low = low, high = high)
   n == low or (n > low and n < high)
   // From the first draw to the last, the numbers go from low to high - 1 and skip none.
@@ -168,12 +168,12 @@ const y_salt: u32 = golden_ratio
 const z_salt: u32 = 0x85EBCA77           // the second prime of xxHash32
 
 /// Returns a deterministic `u32` hash for each 3D lattice point (`x`, `y`, `z`) and `seed`, in up to four lanes at
-/// once. For a seed that differs by world, take one `draw` from a timeless source.
+/// once. For a seed that differs by world, take one `random_at` from a timeless source.
 export fn hash3(seed: u32, x: i32xN, y: i32xN, z: i32xN) -> u32xN where N in 1..=4 {
   return pcg3d(a = wrap(u32(x)) ^ seed, b = wrap(u32(y)) ^ (seed ^ y_salt), c = wrap(u32(z)) ^ (seed ^ z_salt))
 }
 
-every(seed: u32, x: i32x4, y: i32x4, z: i32x4) {
+property(seed: u32, x: i32x4, y: i32x4, z: i32x4) {
   let four = hash3(seed = seed, x = x, y = y, z = z)
   four.y == hash3(seed = seed, x = x.y, y = y.y, z = z.y)
   four.z == hash3(seed = seed, x = x.z, y = y.z, z = z.z)
@@ -189,7 +189,7 @@ export fn hash2(seed: u32, x: i32xN, y: i32xN) -> u32xN where N in 1..=4 {
   return pcg3d(a = wrap(u32(x)), b = wrap(u32(y)), c = u32xN(seed))
 }
 
-every(seed: u32, x: i32x4, y: i32x4) {
+property(seed: u32, x: i32x4, y: i32x4) {
   let four = hash2(seed = seed, x = x, y = y)
   four.x == hash2(seed = seed, x = x.x, y = y.x)
   four.w == hash2(seed = seed, x = x.w, y = y.w)

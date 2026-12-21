@@ -315,7 +315,7 @@ Ticks, migrations and passes reserve them.
   place once, reads its old value, then evaluates `e`. None yields a value.
 - Name struct members and call arguments in declaration order. `positional fn`
   and variadic foreign functions take unnamed arguments. Built-ins are
-  positional except `swap_if`, `add_carry`, `sub_borrow`, `cpuid` and SHA steps.
+  positional except `atomic_compare_exchange`, `add_carry`, `sub_borrow`, `cpuid` and SHA steps.
   A type argument always comes first and takes no name.
 - Functions use `return`. A call may end a statement block. Shader stages
   end with their value.
@@ -407,7 +407,7 @@ fn best(own: u32, other: u32, left: u32 in 0..=4) -> i32 in -1000..=1000 depth l
 A `where` clause selects the group of types to check at the definition.
 
 ```puck
-fn ceil_divide(a: T, b: T in 1..) -> T where T in whole {
+fn ceil_divide(a: T, b: T in 1..) -> T where T in integer {
   let q = a / b
   return if a % b > 0 then wrap(q + 1) else q
 }
@@ -417,13 +417,13 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in whole {
 |---|---|
 | `unsigned` | `u8`, `u16`, `u32`, `u64`, `u128`, `u256` |
 | `signed` | `i8`, `i16`, `i32`, `i64`, `i128`, `i256` |
-| `whole` | both groups above |
-| `fraction` | `fixed64`, `unit64`, `float32` |
-| `number` | `whole` and `fraction` |
+| `integer` | both groups above |
+| `fractional` | `fixed64`, `unit64`, `float32` |
+| `number` | `integer` and `fractional` |
 | `where T in u32, u64` | the types listed |
 | `any` | [every type of value](#a-type-left-open), with rules of its own |
 
-`fraction` and `number` exclude `float32` if a `T` parameter has a declared range.
+`fractional` and `number` exclude `float32` if a `T` parameter has a declared range.
 A group leaves out `u256` and `i256` for a function that has vectors of `T`, since there are none of these two.
 The types of the arguments select a version, then the expected result, then
 bare numbers, as in `ceil_divide(a = 10u32, b = 4)`. A range never does:
@@ -435,14 +435,14 @@ can also use fixed-point types when the arguments select one.
 Between `fixed64` and `unit64`, bare numbers alone take `fixed64`.
 In a plain function a call with only bare numbers needs an expected type, as in
 `if within(a = (1, 2), b = (4, 6), r = 5)`, and takes `fixed64` there too.
-`every` runs for each type except `float32`.
+`property` runs for each type except `float32`.
 
 - `bits(T)` gives the width as a bare integer, including in ranges.
 - `greatest(T)` and `least(T)` give the ends of an integer or fixed-point type. The end of an integer type reads
   like the number written out: it takes the type of what stands beside it, and alone the type `T`. That is also the
   width for `~`, `wrap` and `sat`: `~greatest(u8)` and `wrap(greatest(u8) + 1)` are 0.
 - `unsigned(T)` and `signed(T)` keep the width. `wide(T)` doubles it.
-  `unit(T)` maps both fixed-point types in `fraction` to `unit64` and
+  `unit(T)` maps both fixed-point types in `fractional` to `unit64` and
   preserves `float32`.
 - Use these types like `T` for conversions and vectors, as in
   `wide(T)(a)` and `unit(T)x2`.
@@ -452,7 +452,7 @@ In a plain function a call with only bare numbers needs an expected type, as in
 including conversions. For `i32` the four widths are `i32`, `i32x2`, `i32x3` and `i32x4`.
 
 ```puck
-fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fraction, N in 1..=4 {
+fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fractional, N in 1..=4 {
   let f = clamp(t, 0, 1)
   return a * (1 - f) + b * f
 }
@@ -509,8 +509,8 @@ fn total(count: u32 in 0..=9) -> u32 {
 - Each call makes its own copy of the function with the behaviour in it, also
   in shaders and of functions from other modules whose
   [bodies travel](plan.md#1-products-and-their-keys). A `raw` module cannot export one.
-- `every` and `example` call such a function with a block, like other code.
-  Its time is that of its `usual` block, since it has none without one.
+- `property` and `example` call such a function with a block, like other code.
+  Its time is that of its `workload` block, since it has none without one.
 
 ### A type left open
 
@@ -537,7 +537,7 @@ let slot = Lists.place(of = units, that = (it) { it.owner == 0 }) else { return 
 - Only a result can be `T?` in such a function. In a struct a member can be one,
   but a function that leaves `T` open cannot read it.
 - The function is checked once, where it stands, so its callers never see a
-  mistake inside it. An `every` draws `u32` for `T`, since code that only moves and
+  mistake inside it. An `property` draws `u32` for `T`, since code that only moves and
   compares values treats all types alike.
 - One type parameter, and no other clause beside it but [facts](#facts).
 - Types that lie in memory alike share one copy of the code. It is the code
@@ -671,11 +671,11 @@ Constants can call local simulation functions and imports whose
 4,194,304 steps. Tables and constants may hold vectors or structs.
 See [Angles](../src/std/angles.puck) for a table comprehension.
 
-`next(sea)` and `draw(sea, j)` take [random draws](#random-draws).
+`next_random(sea)` and `random_at(sea, j)` take [random draws](#random-draws).
 
 Shader functions work lane by lane. `sqrt` gives zero below zero.
 `fract`, `smoothstep(from, to, x)`, `pow(x, y)` for nonnegative `x`, `exp`,
-`shade_sin`, `shade_cos` and `shade_angle` use device rounding. Angles are
+`sin_turns`, `cos_turns` and `angle_turns` use device rounding. Angles are
 in turns. Saturating `floor` and `round` yield `i32` or `u32`.
 
 A floating-point overload follows its fixed-point function immediately
@@ -696,18 +696,18 @@ random sea
 random land timeless
 random spray from foam
 state { die: u32 = 1 }
-tick { die = Chance.below(draw = next(sea), n = 6) + 1 }
+tick { die = Chance.below(draw = next_random(sea), n = 6) + 1 }
 ```
 
-- `next(sea)` returns a uniform `u32`. Each run of `begin` or `tick` counts
-  its own draws from each source from zero, so the third `next(sea)` in a
+- `next_random(sea)` returns a uniform `u32`. Each run of `begin` or `tick` counts
+  its own draws from each source from zero, so the third `next_random(sea)` in a
   tick takes index 2. A draw that a branch skips moves later draws of that
   source only within that run.
-- `draw(sea, j)` returns the word at index `j`, proved in `0..=4294967295`.
-  Give a draw that belongs to something its own index: `draw(sea, i)` for
+- `random_at(sea, j)` returns the word at index `j`, proved in `0..=4294967295`.
+  Give a draw that belongs to something its own index: `random_at(sea, i)` for
   fish `i` stays the same whether or not fish 2 drew.
 - A `timeless` source leaves out the tick and the block. It takes `draw`
-  alone, with `j` proved in any `u64`, and `draw(land, cell)` gives the same
+  alone, with `j` proved in any `u64`, and `random_at(land, cell)` gives the same
   word in every tick, in `begin` and in `tick`. Use it for content and for
   the nth event.
 - A module draws from each source either by `next` or by `draw` (`T042`).
@@ -720,8 +720,8 @@ tick { die = Chance.below(draw = next(sea), n = 6) + 1 }
 The compiler refuses two `draw`s of one source in one block that can take
 the same index, and a `draw` whose index repeats in a loop (`R019`). It
 reads an index, through `let` names, as a whole constant plus whole multiples
-of `for` counters, each over its range, and ignores conditions. `draw(sea, 4 * i)` beside
-`draw(sea, 4 * i + 1)` is accepted. `draw(sea, i)` beside `draw(sea, i + 1)`
+of `for` counters, each over its range, and ignores conditions. `random_at(sea, 4 * i)` beside
+`random_at(sea, 4 * i + 1)` is accepted. `random_at(sea, i)` beside `random_at(sea, i + 1)`
 is refused, since both take index 1, at `i = 1` and at `i = 0`. For a
 [block passed to a function](#behaviour-handed-to-a-function), the checker
 treats integer parameters as loop counters. The caller must ensure the
@@ -729,17 +729,17 @@ function never supplies the same draw index twice. The author also keeps
 indices of other forms distinct.
 
 A block holds four words. Draws whose indices read as `4 * x + k` share the
-block of `x`, so `draw(sea, 4 * i + k)` for `k` in `0..4` costs one block, as
-do four `next(sea)` before any loop or branch. Other draws cost a block each.
+block of `x`, so `random_at(sea, 4 * i + k)` for `k` in `0..4` costs one block, as
+do four `next_random(sea)` before any loop or branch. Other draws cost a block each.
 
-In `example` and `every` blocks the world is the example world. `begin`
+In `example` and `property` blocks the world is the example world. `begin`
 draws at tick 1, and the calls to `tick` draw at ticks 1, 2, 3 and so on.
 
 ## 5. Node and stub code
 
 A `ptr` expression requires a `raw module`, even for implicit conversions
 from references or `Host`. This includes address arithmetic, memory access
-by address, `address`, `cell`, `claim`, `foreign` and `platform` implementations.
+by address, `address`, `cell`, `view_from_pointer`, `foreign` and `platform` implementations.
 
 For every node using an entry, its `takes` list must name all other raw
 modules, including indirect imports and platform implementations.
@@ -755,8 +755,8 @@ Worlds admit none.
   `address(w.name)` locates a member. `size(Seat)` gives the byte size of
   a type or place by [layout](layout.md#2-sizes-and-alignment).
   See [data cells](abi.md#7-the-data-import-cell) for `cell context`.
-- `exchange(u64, p, x)`, `add(u32, p, x)` and
-  `swap_if(u64, at = p, expected = e, value = x)` follow
+- `atomic_exchange(u64, p, x)`, `atomic_add(u32, p, x)` and
+  `atomic_compare_exchange(u64, at = p, expected = e, value = x)` follow
   [PIR atomic rules](pir.md#34-words-that-threads-share).
 - `u32x4` loads and stores transfer 16 bytes, low lane first, at any
   address. Operators and `bswap` run by lane.
@@ -839,12 +839,12 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 | `for sheep in flock` | each member |
 | `for (id, sheep) in &flock` | each with its name, to change it |
 
-- `every(of: flock, id: flock.Id)` draws the members and a name. `of: &flock` lets the block change them. What failed reads
+- `property(of: flock, id: flock.Id)` draws the members and a name. `of: &flock` lets the block change them. What failed reads
   `of = [none, Sheep(mark = 3)], id = 1`: `none` is a place whose member has gone, and `id` the first who had place 1.
 - A name is of one member of one population for good, also where two instances of a module each have a `flock`. When that member is removed, the name leads to nobody, also when another takes its
   place. A name begins as nobody's, which `leader = none` and `leader == none` say too, and it can be compared, stored and saved.
-  Only `add` and loops give names. `id.place` is below the
-  size of the population, so that an array beside it needs no `else`: `beyond[id.place]`.
+  Only `add` and loops give names. `id.slot` is below the
+  size of the population, so that an array beside it needs no `else`: `beyond[id.slot]`.
 - In a pass `if let sheep = shown(flock[n])` gives the member at place `n`, if one is there. What moves is drawn between two
   ticks only while it is the same member.
 - A member is added at the lowest free place, and a loop goes in the order of places. It visits the members that lived
@@ -959,8 +959,8 @@ tick { if pressed and not knock.running { knock(at = 2) } }
   starts one declared before it starts it in the next tick.
 - `knock.stop()` ends it where it stands, and `return` ends it from within. A script that starts or stops itself, also through a
   function, is refused (`E016`), but for the members of a population.
-- `knock.running` says whether it runs. `knock.left` is the number of ticks until it goes on, or 0. A function can ask only `running`,
-  since `left` needs the world's tick. A pass reads `shown(knock.running)` and `shown(knock.left)`.
+- `knock.running` says whether it runs. `knock.ticks_left` is the number of ticks until it goes on, or 0. A function can ask only `running`,
+  since `ticks_left` needs the world's tick. A pass reads `shown(knock.running)` and `shown(knock.ticks_left)`.
 
 **One for each.** With a first parameter `car: &Car`, each `Car` in an array of the state has a script of its own.
 
@@ -979,7 +979,7 @@ script ride(car: &Car, to: u32 in 0..4) {
 tick { if not cars[0].ride.running { cars[0].ride(to = 3) } }
 ```
 
-Start it, stop it and ask it on the struct that is meant: `cars[i].ride.left`, or `car.ride(to = 1)` in a function with `car: &Car`. They
+Start it, stop it and ask it on the struct that is meant: `cars[i].ride.ticks_left`, or `car.ride(to = 1)` in a function with `car: &Car`. They
 go on in the order of the array. Each draws words of its own with `next`. The script is part of its struct: writing a new
 value, as in `cars[i] = Car()`, stops it, and a copy goes on where the first one stood. The struct lies in arrays and populations of its own
 module, not in an optional value or an enum, and cannot be passed to another world.
@@ -1198,7 +1198,7 @@ to and from their declared integer type (signed or unsigned, 8 to 64 bits).
 unknown number. Store the integer in
 structs filled by the OS or a driver.
 
-A flag set (`set Use: u32 { read = 1 write = 2 }`) admits every underlying
+A flag set (`flags Use: u32 { read = 1 write = 2 }`) admits every underlying
 integer, converts both ways and supports `| & ^ ~` within the same type.
 `retired execute = 4` reserves a removed flag.
 
@@ -1225,7 +1225,7 @@ known only when the code runs, as in `stack([u64; length(items)])` after
 limit, and only the part in use is cleared. So a function makes its own
 scratch room and its caller need not know of it. Use state
 element types in simulation. `stack(Cursor)` gives a struct in place. Pass it on as `&cursor`.
-Raw `claim([T], p, n)` and its writable form check the byte count.
+Raw `view_from_pointer([T], p, n)` and its writable form check the byte count.
 The caller guarantees address, alignment, contents and lifetime.
 `address(v)` recovers the address. On integer views `load` and `store`
 access unaligned little-endian bytes at the start as integers, integer
@@ -1234,7 +1234,7 @@ vectors, enums or flag sets.
 ### Failure
 
 Prove each access or end the binding or assignment with `else`. The first
-failed access, `claim` or range check, or a call returning `none`,
+failed access, `view_from_pointer` or range check, or a call returning `none`,
 skips the assignment and enters the block. Leave by `return`, `break` or `continue`. Successful checks hold for
 later statements. Only fallible expressions allow `else`. Returns, conditions and operands behind
 `and`, `or` or `then` require proof.
@@ -1326,10 +1326,10 @@ and exported types’ members, variants and state fields. Backtick names
 must resolve locally, in an import or in the language. Use backticks for
 names containing underscores. Capitals are exempt.
 
-Any number of `every` and `example` blocks may follow a function, constant, `script`, `begin` or `tick`
-in any order, with a function’s `usual` blocks last.
-Each test runs alone. In an `example`, `every(...)` calls the nearest preceding
-`every` of the same declaration. Write one condition, assignment, void call, `let` or `for` per line.
+Any number of `property` and `example` blocks may follow a function, constant, `script`, `begin` or `tick`
+in any order, with a function’s `workload` blocks last.
+Each test runs alone. In an `example`, `property(...)` calls the nearest preceding
+`property` of the same declaration. Write one condition, assignment, void call, `let` or `for` per line.
 Continue inside brackets or before `and` or `or`. On failure, `else { return }`
 fails the example and `else { return x == 0 }` tests that condition instead.
 
@@ -1342,7 +1342,7 @@ Number inputs read by these calls need defaults. Calls may reach concrete
 modules in the same sources. They exclude host, foreign code, cells,
 interface bindings and optional CPU instructions.
 
-`every` accepts numbers, vectors, booleans, enums, structs, optional
+`property` accepts numbers, vectors, booleans, enums, structs, optional
 values of these types, read-only views of them and [populations](#populations). It draws 400 repeatable cases,
 for a single number after its edges, and then tries all inputs if there are at
 most 400 or if they take at most
@@ -1360,9 +1360,9 @@ inputs and gets the same answer on every machine that runs Puck code, however
 busy. The clock decides one thing: a block that takes ten seconds of processor
 time without an end fails.
 
-`check` runs `every` and `example`. On success it reports what ran or came
+`check` runs `property` and `example`. On success it reports what ran or came
 from the cache, unless `--json` was requested. Like `serve` and `run`, it
-distinguishes `every` tests tried on all inputs from those tried on drawn
+distinguishes `property` tests tried on all inputs from those tried on drawn
 inputs. `build`, `compose` and `link` check without running.
 
 `puckc plant` asks what the blocks would miss. It plants one simple mistake at a
@@ -1378,7 +1378,7 @@ over, as `n % 2 == 0 or ...` does: there the author promises nothing.
 `--all` lists both.
 `serve` and `run` try affected cases after publication. With `--ticks`,
 `run` tries them at the end and exits with 1 if one fails.
-Errors confined to documentation, examples, properties or `usual` blocks leave
+Errors confined to documentation, examples, properties or `workload` blocks leave
 products and build keys unchanged and allow live updates.
 
 ### What a function usually gets
@@ -1391,8 +1391,8 @@ vector lane drawn separately. Parameters may be integers, fixed-point numbers,
 their vectors, or `bool`.
 
 ```puck
-usual(x: u64 in 0..1048576) { align_down(x = x, to = 64) }
-usual(axis: fixed64x3 in -1..=1, turns: unit64 in -1..=1) {
+workload(x: u64 in 0..1048576) { align_down(x = x, to = 64) }
+workload(axis: fixed64x3 in -1..=1, turns: unit64 in -1..=1) {
   let q = about(axis = axis, turns = turns) else { return }
   inverse(q = q)
 }
@@ -1407,7 +1407,7 @@ usual(axis: fixed64x3 in -1..=1, turns: unit64 in -1..=1) {
   cannot use them as facts.
 - A `return` or a false condition draws another case. A block that rejects more
   than half its draws is refused. Writing `bench`, `benchmark`, `workload`,
-  `typical` or `profile` before a block suggests `usual`.
+  `typical` or `profile` before a block suggests `workload`.
 - Each block is timed alone. A function with more than one block must name each.
 - A block is a claim about real calls: the law `usual/records` checks it against
   the worlds’ [recorded calls](budget.md#2-the-plans-budget-section). A block whose comment begins

@@ -7,7 +7,7 @@
 | Area | Open work |
 |---|---|
 | Closest points (piece 1) | `Segments.inside_cylinder` (capsule core inside a cylinder). `Boxes.inside` and `Segments.inside_box` exist; rim chamfers remain intentionally omitted. |
-| GJK and EPA (piece 4) | Add oracle `every` checks to `Contacts.gap` against `Boxes.nearest` and `Segments.nearest_box`; verify `on_a` and `on_b` lie on their solids; add targeted cases for coplanar tetrahedron and origin-on-face; write fast versions of `Powers` (table and polynomial) and `Contacts` after hardware timing. |
+| GJK and EPA (piece 4) | Add oracle `property` checks to `Contacts.gap` against `Boxes.nearest` and `Segments.nearest_box`; verify `on_a` and `on_b` lie on their solids; add targeted cases for coplanar tetrahedron and origin-on-face; write fast versions of `Powers` (table and polynomial) and `Contacts` after hardware timing. |
 | Unbuilt pieces (5–8) | 15-axis box-box test; inertia (symmetric 3×3 inverse, parallel axis, gyroscopic step); sequential impulses with union-find islands; XPBD nets. |
 | Unverified guards in `src/` | 47 remaining `wrap`/`sat`/`max(..., 1)` guards check without the guard but change emitted code (list and tools in `design/clock/guards` on branch `steam-clock-zen4`). |
 | Pending `std` cleanup | Narrow `Boxes.Span` (`src/std/boxes.puck`) to `unit64 in 0..=1` and remove the two `clamp` workarounds in `src/std/sweeps.puck` (struct member ranges already work). |
@@ -125,7 +125,7 @@ Each item still reproduces against `bootstrap/Compiler/` (verified statically; l
     example { maybe(x = 0) == none }  // T032
     ```
 
-12. **One `every` and one `example` per function (`X001`).** `Checker.Statements.cs` rejects a second `every` or `example` (`Crowds.pairs`, `Powers.power`).
+12. **One `property` and one `example` per function (`X001`).** `Checker.Statements.cs` rejects a second `property` or `example` (`Crowds.pairs`, `Powers.power`).
 
     ```puck
     fn id(x: i32) -> i32 { return x }
@@ -133,7 +133,7 @@ Each item still reproduces against `bootstrap/Compiler/` (verified statically; l
     every(x: i32 in 0..=10) { id(x = x) >= 0 }  // X001
     ```
 
-13. **`every` input generation gaps (`X003` / syntax).** `every` accepts no `where` clause on generic `T`, rejects payload enums (`Contacts.gap`, `Supports.support`), and above 65,536 inputs uses a fixed 400 draws (`Products/Trials.cs`) with no way to request more cases or axis-aligned zero-lane vectors.
+13. **`property` input generation gaps (`X003` / syntax).** `property` accepts no `where` clause on generic `T`, rejects payload enums (`Contacts.gap`, `Supports.support`), and above 65,536 inputs uses a fixed 400 draws (`Products/Trials.cs`) with no way to request more cases or axis-aligned zero-lane vectors.
 
     ```puck
     enum Shape { point box(fixed64) }

@@ -3,7 +3,7 @@
 raw module Cpu
 
 /// Optional CPU extensions beyond the required baseline.
-export set Features: u64 {
+export flags Features: u64 {
   none = 0
   sha = 1              /// x86 SHA extensions (`SHA256RNDS2` and related instructions)
 }

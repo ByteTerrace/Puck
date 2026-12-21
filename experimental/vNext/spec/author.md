@@ -136,11 +136,11 @@ one variant: `hook` hands the key to the first boat, and `aboard(n)` checks
 whether the same boat is asking again.
 
 Below `take`, write what it promises. `stack(State)` makes fresh state
-with the key on the hook. `every` tests all 65,536 pairs of boats, and
+with the key on the hook. `property` tests all 65,536 pairs of boats, and
 `example` checks one sequence. Arguments are named in parameter order.
 
 ```puck
-every(first: u8, second: u8) {
+property(first: u8, second: u8) {
   let own = stack(State)
   take(own = &own, boat = first)
   take(own = &own, boat = second) == (first == second)
@@ -200,7 +200,7 @@ example {
 ```
 
 `crossing()` starts the script after `tick` runs. `ferry.crossing.running`
-checks whether it is active, and `ferry.crossing.left` returns remaining
+checks whether it is active, and `ferry.crossing.ticks_left` returns remaining
 ticks. Only a `script` may `wait`, and it cannot start or stop itself.
 
 In `world ferry`, replace `Ferry(helm = pad)` with:
@@ -354,7 +354,7 @@ tick {
   clock = (clock + 1) % 30
   if clock != 0 { return }
   for i in 0..count {
-    if Chance.chance(draw = next(luck), p = 0.5) { grass[i] = clamp(grass[i] + 1) }
+    if Chance.chance(draw = next_random(luck), p = 0.5) { grass[i] = clamp(grass[i] + 1) }
   }
 }
 
@@ -380,7 +380,7 @@ world meadow {
 
 `grass` is an **array** of 96 heights, initially zero. `0..count` excludes
 `count`, so `for` visits `grass[0]` through `grass[95]`. `clock` triggers
-growth twice a second. `next(luck)` draws from the **random source** `luck`,
+growth twice a second. `next_random(luck)` draws from the **random source** `luck`,
 which holds no state and depends only on the world, tick, and earlier draws.
 Starting again with `--fresh --dice 1` grows the exact same grass.
 
@@ -474,11 +474,11 @@ tick {
   clock = (clock + 1) % 30
   if clock == 0 {
     for i in 0..count {
-      if Chance.chance(draw = next(luck), p = 0.5) { grass[i] = clamp(grass[i] + 1) }
+      if Chance.chance(draw = next_random(luck), p = 0.5) { grass[i] = clamp(grass[i] + 1) }
     }
   }
   for (id, rabbit) in &rabbits {
-    graze(rabbit = &rabbit, grass = &grass, draw = next(luck))
+    graze(rabbit = &rabbit, grass = &grass, draw = next_random(luck))
     if rabbit.meals >= 3 { rabbits.remove(id) }
   }
   let seen = stack([Rabbit; room])

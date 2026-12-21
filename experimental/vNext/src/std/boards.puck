@@ -103,7 +103,7 @@ export fn rook_attacks(square: u32 in 0..squares, occupied: u64) -> u64 {
   return (u64(rank_attacks[column][in_rank]) << (side * row)) | (file_attacks[row][in_file] << column)
 }
 
-every(square: u32 in 0..squares, occupied: u64) {
+property(square: u32 in 0..squares, occupied: u64) {
   rook_attacks(square = square, occupied = occupied) == rook_walked(square = square, occupied = occupied)
 }
 
@@ -135,7 +135,7 @@ export fn bishop_attacks(square: u32 in 0..squares, occupied: u64) -> u64 {
       | diagonal_attack(column = column, occupied = occupied, line = antidiagonals[square])
 }
 
-every(square: u32 in 0..squares, occupied: u64) {
+property(square: u32 in 0..squares, occupied: u64) {
   bishop_attacks(square = square, occupied = occupied) == bishop_walked(square = square, occupied = occupied)
 }
 
@@ -175,7 +175,7 @@ export fn all_rook_attacks(rooks: u64, occupied: u64) -> u64 {
       | down(sliders = rooks, empty = empty, by = above, inside = ~0u64)
 }
 
-every(a: u32 in 0..squares, b: u32 in 0..squares, occupied: u64) {
+property(a: u32 in 0..squares, b: u32 in 0..squares, occupied: u64) {
   let (x, y) = (1 << u64(a), 1 << u64(b))
   all_rook_attacks(rooks = 1 << a, occupied = occupied) == rook_walked(square = a, occupied = occupied)
       and all_rook_attacks(rooks = x | y, occupied = occupied) == all_rook_attacks(rooks = x, occupied = occupied)
@@ -191,6 +191,6 @@ export fn all_bishop_attacks(bishops: u64, occupied: u64) -> u64 {
       | down(sliders = bishops, empty = empty, by = above + right, inside = ~file_h)
 }
 
-every(square: u32 in 0..squares, occupied: u64) {
+property(square: u32 in 0..squares, occupied: u64) {
   all_bishop_attacks(bishops = 1 << square, occupied = occupied) == bishop_walked(square = square, occupied = occupied)
 }

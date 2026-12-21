@@ -261,7 +261,7 @@ static unsafe class ScriptLaws {
                 }
                 case 9: {
                     var name = script;
-                    return Line("log = wrap(log + next(sea))", l => world.Log = unchecked(world.Log + Philox.Draw(instance, Philox.Source("sea", name), false, world.Now, (ulong)(uint)(l.Self.Unit << 16) + l.Self.Drawn++)));
+                    return Line("log = wrap(log + next_random(sea))", l => world.Log = unchecked(world.Log + Philox.Draw(instance, Philox.Source("sea", name), false, world.Now, (ulong)(uint)(l.Self.Unit << 16) + l.Self.Drawn++)));
                 }
                 case 13 when each && !roams: {
                     var (x, y) = (Number(scope), Number(scope));
@@ -455,12 +455,12 @@ static unsafe class ScriptLaws {
           mode = if gate % 3 == 0 then .idle else .deep(gate % 10)
           if gate % 11 == 3 { first(p = gate % 7) }
           if gate % 13 == 5 and first.running { first.stop() }
-          log = wrap(log * 31 + first.left)
+          log = wrap(log * 31 + first.ticks_left)
           if second.running { log = wrap(log + 17) }
           if gate % 5 < 2 { units[gate % 3].turns(p = gate % 7) }
           if gate % 19 == 6 { units[gate % 3].turns.stop() }
           if gate % 23 == 1 { units[1] = Unit(v = 5) }
-          log = wrap(log + units[0].turns.left)
+          log = wrap(log + units[0].turns.ticks_left)
           if units[2].turns.running { log = wrap(log + 3) }
           if gate % 17 == 4 { return }
           a = wrap(a + 1)
@@ -481,7 +481,7 @@ static unsafe class ScriptLaws {
           if gate % 7 == 2 { if let k = flock.add(Moth(v = gate)) { last = k flock[k].roam(p = gate % 7) } }
           if gate % 29 == 9 { flock.remove(last) }
           for (k, m) in &flock { if wrap(m.v + time) % 37 == 5 { m.roam(p = time % 7) } }
-          log = wrap(log + flock.count * 3 + flock[last].roam.left)
+          log = wrap(log + flock.count * 3 + flock[last].roam.ticks_left)
           if flock[last].roam.running { log = wrap(log + 1) }
 
         """;
@@ -651,7 +651,7 @@ static unsafe class ScriptLaws {
           u.n = 9
         }
         begin { units.add(Unit()) units.add(Unit()) }
-        tick { for (id, u) in &units { if id.place == 1 and u.n == 0 { u.go(p = 3) } } }
+        tick { for (id, u) in &units { if id.slot == 1 and u.n == 0 { u.go(p = 3) } } }
         LAST
         world w { rate 30 M() budget { cpu 1 MiB, gpu 1 MiB } }
 
@@ -774,7 +774,7 @@ static unsafe class ScriptLaws {
           own.twin[0].ride.running
           own.twin[0].n = 1
           for i in 0..3 { tick(own = &own) }
-          own.twin[0].n == 7 and own.twin[0].ride.left > 0
+          own.twin[0].n == 7 and own.twin[0].ride.ticks_left > 0
         }
 
         """;
@@ -819,9 +819,9 @@ static unsafe class ScriptLaws {
           let own = stack(State)
           two(own = &own)
           tick(own = &own)
-          own.units[own.who].live.running and own.units[own.who].live.left == 1
+          own.units[own.who].live.running and own.units[own.who].live.ticks_left == 1
           tick(own = &own)
-          own.log == 2 and own.units[own.who].live.left == 3
+          own.log == 2 and own.units[own.who].live.ticks_left == 3
           for i in 0..3 { tick(own = &own) }
           own.log == 202 and not own.units[own.who].live.running
         }
@@ -873,7 +873,7 @@ static unsafe class ScriptLaws {
           own.mode = 4
           tick(own = &own)
           tick(own = &own)
-          own.log == 1 and own.units.count == 1 and not own.units[own.who].live.running and own.units[own.who].live.left == 0
+          own.log == 1 and own.units.count == 1 and not own.units[own.who].live.running and own.units[own.who].live.ticks_left == 0
         }
         example {
           let own = stack(State)
@@ -903,8 +903,8 @@ static unsafe class ScriptLaws {
         fn whole(d: &Dog, from: &Dog) { d = from }
         fn fill(own: &State) {
           for i in 0..130 { own.pack.add(Dog()) own.herds.add(Herd(size = i)) }
-          for (id, d) in own.pack { if id.place == 129 { own.b = id } }
-          for (id, d) in own.herds { if id.place == 129 { own.a = id } }
+          for (id, d) in own.pack { if id.slot == 129 { own.b = id } }
+          for (id, d) in own.herds { if id.slot == 129 { own.a = id } }
         }
         fn one(own: &State) { if let h = &own.herds[own.a] { own.log = deeper(h = &h) } }
         fn two(own: &State) { if let d = &own.pack[own.b] { run(do = () { d.bark(n = 4) }) } }
@@ -934,7 +934,7 @@ static unsafe class ScriptLaws {
           d.barks == 7
         }
         fn place(own: &State, n: u32) -> pack.Id {
-          for (id, d) in own.pack { if id.place == n { return id } }
+          for (id, d) in own.pack { if id.slot == n { return id } }
           return none
         }
         example {
@@ -971,7 +971,7 @@ static unsafe class ScriptLaws {
         state { yard: [Dog; 2] herds: [Herd; ..=65] strays: [Dog; ..=3] boss: strays.Id log: u32 = 0 n: u32 = 0 }
         script bark(d: &Dog, times: u32 in 0..=9) {
           var left: u32 in 0..=9 = times
-          while left > 0 { d.barks = wrap(d.barks + 1) d.word = next(sea) left -= 1 wait 1 }
+          while left > 0 { d.barks = wrap(d.barks + 1) d.word = next_random(sea) left -= 1 wait 1 }
         }
         script late(d: &Dog) { d.barks = wrap(d.barks + 1000) }
         script calls(d: &Dog) {
@@ -1158,25 +1158,25 @@ static unsafe class ScriptLaws {
           tick(own = &own)
           hp(own = &own, id = own.ids[2]) == 1
           tick(own = &own)
-          own.fresh.place == 1 and own.units[own.fresh].live.running
+          own.fresh.slot == 1 and own.units[own.fresh].live.running
           hp(own = &own, id = own.ids[0]) == 11 and hp(own = &own, id = own.ids[2]) == 2
           hp(own = &own, id = own.fresh) == 100
           tick(own = &own)
           hp(own = &own, id = own.fresh) == 101 and hp(own = &own, id = own.ids[2]) == 12
           tick(own = &own)
-          hp(own = &own, id = own.fresh) == 111 and own.units[own.fresh].live.left == 9
+          hp(own = &own, id = own.fresh) == 111 and own.units[own.fresh].live.ticks_left == 9
         }
 
         """;
 
-    /// <summary>A block `every` that draws a population, and starts scripts there.</summary>
+    /// <summary>A block `property` that draws a population, and starts scripts there.</summary>
     const string Drawn = """
         module Drawn
         struct Unit { hp: u32 in 0..=9 = 0 }
         state { pad: [u32; 40] units: [Unit; ..=70] more: [u32; 90] n: u32 = 0 }
         script live(u: &Unit, by: u32 in 0..=9) { u.hp = by wait 1 u.hp = 0 }
         fn wake(of: &units, by: u32 in 0..=9) { for (id, u) in &of { u.live(by = by) } }
-        every(of: &units, by: u32 in 0..=9) {
+        property(of: &units, by: u32 in 0..=9) {
           wake(of = &of, by = by)
           for u in of { u.live.running }
         }
@@ -1197,7 +1197,7 @@ static unsafe class ScriptLaws {
         var (rows, type) = state.Locate(Scripts.Rows);
         var reach = rows + Measure.Of(type, LayoutRule.State).Size - state.Locate("units").Offset;
         var code = Printer.Print(Lowering.Lower(drawn.Modules["Drawn"].Examples!));
-        Assert.True(code.Contains($"= stack {reach}\n"), $"a population that `every` draws has {reach} bytes up to the last of its rows");
+        Assert.True(code.Contains($"= stack {reach}\n"), $"a population that `property` draws has {reach} bytes up to the last of its rows");
     }
 
     static void Copies() {

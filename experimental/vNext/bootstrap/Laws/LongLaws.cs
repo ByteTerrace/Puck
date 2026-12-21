@@ -165,7 +165,7 @@ static class LongLaws {
               let h = Far.half(a = a) else { return a % 2 != 0 }
               return h * 2 == a
             }
-            every(a: T, b: u64, c: T, n: u32 in 0..64) { same(a = a, b = b, c = c, n = n) }
+            property(a: T, b: u64, c: T, n: u32 in 0..64) { same(a = a, b = b, c = c, n = n) }
             state { n: T = 7 }
             tick { n = Far.less(a = n, b = 3, c = 5) }
             world near { rate 60 Near() budget { cpu 64 KiB, gpu 1 MiB } }
@@ -267,7 +267,7 @@ static class LongLaws {
           for i in 0..3 { row[i] = next(of = row[i], k = wrap(turn + i)) }
           some = if turn % 5 == 0 then none else row[0].more
           flock.add(row[turn % 3])
-          for (id, part) in &flock { if id.place % 4 == turn % 4 { flock.remove(id) } else { part = next(of = part, k = id.place) } }
+          for (id, part) in &flock { if id.slot % 4 == turn % 4 { flock.remove(id) } else { part = next(of = part, k = id.slot) } }
         }
         world slice {
           rate 2520

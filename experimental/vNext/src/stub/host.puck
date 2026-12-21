@@ -72,7 +72,7 @@ export fn table(directory: ptr) -> ptr {
   store(u32, t + 44, 4096)
   store(u32, t + 48, 1)
   store(u32, t + 52, entry_count)
-  let entries = claim(&[ptr], t + 56, entry_count)
+  let entries = view_from_pointer(&[ptr], t + 56, entry_count)
   entries[0] = address(log)
   entries[1] = address(now_ns)
   entries[2] = address(sym)
@@ -169,16 +169,16 @@ fn log(bytes: ptr, count: u64) {
   if count < 4096 {
     Bytes.copy(to = short, from = bytes, count = count)
     store(u8, short + count, '\n')
-    Terminal.write(text = claim([u8], short, count + 1), newline = false)
+    Terminal.write(text = view_from_pointer([u8], short, count + 1), newline = false)
   } else {
-    Terminal.write(text = claim([u8], bytes, min(count, 0xFFFFFFFF)), newline = true)
+    Terminal.write(text = view_from_pointer([u8], bytes, min(count, 0xFFFFFFFF)), newline = true)
   }
 }
 
 /// Returns up to 1,024 bytes of the last logged line. Call only after all node threads have stopped writing.
 export fn last_line() -> [u8] {
   let last = State(address(state)).last
-  return claim([u8], last + 8, min(load(u64, last), 1024))
+  return view_from_pointer([u8], last + 8, min(load(u64, last), 1024))
 }
 
 fn now_ns() -> u64 { return Os.now_ns() }
@@ -189,7 +189,7 @@ fn sym(library: ptr, name: ptr) -> ptr { return Os.symbol(library = library, nam
 // object: opens a verified published object from the store, writes its byte length to *length, or returns null.
 fn object(digest: ptr, length: ptr) -> ptr {
   let opened = stack(Texts.Cursor)
-  let name = claim([u8], digest, 32)
+  let name = view_from_pointer([u8], digest, 32)
   if Cas.open_object(root = store_root(), folder = .objects, name = name, to = &opened) != .good {
     return null
   }
@@ -202,7 +202,7 @@ fn object(digest: ptr, length: ptr) -> ptr {
 // or 4 if the store cannot read or keep it.
 fn fetch(digest: ptr) -> u32 {
   let bytes = stack(Texts.Cursor)
-  let code = open(root = store_root(), name = claim([u8], digest, 32), to = &bytes)
+  let code = open(root = store_root(), name = view_from_pointer([u8], digest, 32), to = &bytes)
   if code == .got {
     Cas.drop(view = address(bytes.rest))
     return 0
@@ -214,8 +214,8 @@ fn fetch(digest: ptr) -> u32 {
 
 // keep: writes bytes durably under their SHA-256 digest in saves/; returns 0 on success, 1 on failure.
 fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
-  let all = claim([u8], bytes, count) else { return 1 }
-  let kept = Cas.put_own(root = store_root(), bytes = all, name = claim(&[u8], digest, 32))
+  let all = view_from_pointer([u8], bytes, count) else { return 1 }
+  let kept = Cas.put_own(root = store_root(), bytes = all, name = view_from_pointer(&[u8], digest, 32))
   return if kept == .refused then 1 else 0
 }
 
@@ -226,7 +226,7 @@ fn release(view: ptr) { Cas.drop(view = view) }
 // Returns 0 on success, a PKM code on refusal, 100 on OS page or unwind failure, or 101 if the code pool is full.
 fn map(plan: ptr, handle: ptr) -> u32 {
   let opened = stack(Texts.Cursor)
-  if open(root = store_root(), name = claim([u8], plan, 32), to = &opened) != .got {
+  if open(root = store_root(), name = view_from_pointer([u8], plan, 32), to = &opened) != .got {
     return u32(Map.Refusal.unverified)
   }
   let read = stack(Plan.Plan)
@@ -247,15 +247,15 @@ fn map(plan: ptr, handle: ptr) -> u32 {
 fn unmap(handle: u64) {
   if handle < 2 { return }
   let r = &Run(address(run))
-  let epoch = wrap(add(u64, address(r.epoch), 1) + 1)
-  let list = claim(&[Retired], r.retired, 256)
+  let epoch = wrap(atomic_add(u64, address(r.epoch), 1) + 1)
+  let list = view_from_pointer(&[Retired], r.retired, 256)
   for attempt in 0..100000 bound 100000 {
     for i in 0..256 {
       let slot = &list[i]
-      if swap_if(u64, at = address(slot.mapping), expected = 0, value = 1) == 0 {
+      if atomic_compare_exchange(u64, at = address(slot.mapping), expected = 0, value = 1) == 0 {
         slot.epoch = epoch
-        add(u32, address(r.retiring), 1)
-        exchange(u64, address(slot.mapping), handle)
+        atomic_add(u32, address(r.retiring), 1)
+        atomic_exchange(u64, address(slot.mapping), handle)
         reclaim()
         return
       }
@@ -270,15 +270,15 @@ fn unmap(handle: u64) {
 fn reclaim() {
   let r = &Run(address(run))
   if r.retiring == 0 { return }
-  let list = claim(&[Retired], r.retired, 256)
+  let list = view_from_pointer(&[Retired], r.retired, 256)
   for i in 0..256 {
     let slot = &list[i]
-    let handle = add(u64, address(slot.mapping), 0)
+    let handle = atomic_add(u64, address(slot.mapping), 0)
     if handle < 2 or not all_saw(epoch = slot.epoch) { continue }
-    if swap_if(u64, at = address(slot.mapping), expected = handle, value = 1) == handle {
+    if atomic_compare_exchange(u64, at = address(slot.mapping), expected = handle, value = 1) == handle {
       Map.unmap(mapping = ptr(handle))
-      exchange(u64, address(slot.mapping), 0)
-      add(u32, address(r.retiring), 0xFFFFFFFF)
+      atomic_exchange(u64, address(slot.mapping), 0)
+      atomic_add(u32, address(r.retiring), 0xFFFFFFFF)
     }
   }
 }
@@ -286,12 +286,14 @@ fn reclaim() {
 fn all_saw(epoch: u64) -> bool {
   for i in 0..workers() {
     let w = &Worker(worker_at(i = i))
-    if add(u32, address(w.phase), 0) < u32(Phase.parked) and add(u64, address(w.seen), 0) < epoch { return false }
+    if atomic_add(u32, address(w.phase), 0) < u32(Phase.parked) and atomic_add(u64, address(w.seen), 0) < epoch {
+      return false
+    }
   }
   return true
 }
 
-fn workers() -> u32 in 0..=64 { return min(add(u32, address(Run(address(run)).count), 0), 64) }
+fn workers() -> u32 in 0..=64 { return min(atomic_add(u32, address(Run(address(run)).count), 0), 64) }
 
 fn worker_at(i: u32 in 0..64) -> ptr { return Run(address(run)).workers + i * size(Worker) }
 
@@ -300,18 +302,20 @@ fn me() -> ptr {
   let id = Os.thread_id()
   for i in 0..workers() {
     let record = worker_at(i = i)
-    if add(u64, address(Worker(record).thread), 0) == id { return record }
+    if atomic_add(u64, address(Worker(record).thread), 0) == id { return record }
   }
   return null
 }
 
 // Advances record.seen to the current epoch to mark that the thread holds no references to previously retired code.
 fn see(record: ptr) {
-  if record != null { exchange(u64, address(Worker(record).seen), add(u64, address(Run(address(run)).epoch), 0)) }
+  if record != null {
+    atomic_exchange(u64, address(Worker(record).seen), atomic_add(u64, address(Run(address(run)).epoch), 0))
+  }
 }
 
 fn enter_phase(record: ptr, phase: Phase) {
-  if record != null { exchange(u32, address(Worker(record).phase), u32(phase)) }
+  if record != null { atomic_exchange(u32, address(Worker(record).phase), u32(phase)) }
 }
 
 // exported: returns the address of an instance export in a mapped plan, or null if absent.
@@ -346,14 +350,14 @@ fn decommit(at: ptr, bytes: u64) { Os.decommit_pages(at = at, bytes = bytes) }
 // thread: spawns a worker thread running worker export ordinal via worker_loop (`spec/abi.md` §6); returns
 // thread id (1..=64) or 0.
 fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 {
-  let n = add(u32, address(Run(address(run)).count), 1)
+  let n = atomic_add(u32, address(Run(address(run)).count), 1)
   if n >= 64 { return 0 }
   let record = worker_at(i = n)
   let w = &Worker(record)
   w.ordinal = ordinal
   w.argument = argument
   see(record = record)
-  exchange(u64, address(w.thread), 0)
+  atomic_exchange(u64, address(w.thread), 0)
   enter_phase(record = record, phase = .starting)
   if not Os.thread(start = address(worker_loop), given = record, stack = max(bytes, 65536)) {
     enter_phase(record = record, phase = .ended)
@@ -367,10 +371,10 @@ fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 {
 fn worker_loop(record: ptr) -> u32 {
   let r = &Run(address(run))
   let w = &Worker(record)
-  exchange(u64, address(w.thread), Os.thread_id())
+  atomic_exchange(u64, address(w.thread), Os.thread_id())
   for round in 0..4294967295 {
     see(record = record)
-    let swaps = add(u32, address(r.swaps), 0)
+    let swaps = atomic_add(u32, address(r.swaps), 0)
     let target = Map.export_address(mapping = r.mapping, code = r.code, ordinal = w.ordinal)
     if target == null {
       enter_phase(record = record, phase = .ended)
@@ -382,7 +386,7 @@ fn worker_loop(record: ptr) -> u32 {
     enter_phase(record = record, phase = if parked then .parked else .ended)
     reclaim()
     if not parked { return 0 }
-    while add(u32, address(r.swaps), 0) == swaps unbounded {
+    while atomic_add(u32, address(r.swaps), 0) == swaps unbounded {
       let _ = Os.wait_u32(at = address(r.swaps), expected = swaps, timeout = 18446744073709551615)
     }
   }
@@ -404,7 +408,7 @@ export fn swap_begin() {
   while Gates.pinned() != 0 unbounded { Os.sleep_ms(milliseconds = 1) }
   for i in 0..workers() {
     let w = &Worker(worker_at(i = i))
-    while add(u32, address(w.phase), 0) < u32(Phase.parked) unbounded { Os.sleep_ms(milliseconds = 1) }
+    while atomic_add(u32, address(w.phase), 0) < u32(Phase.parked) unbounded { Os.sleep_ms(milliseconds = 1) }
   }
 }
 
@@ -413,7 +417,7 @@ export fn swap_end(mapping: ptr, code: u32, block: ptr) {
   begin(mapping = mapping, code = code, block = block)
   Gates.reset()
   let swaps = address(Run(address(run)).swaps)
-  add(u32, swaps, 1)
+  atomic_add(u32, swaps, 1)
   Os.wake(at = swaps, count = 0xFFFFFFFF)
 }
 
@@ -470,23 +474,33 @@ fn quit() -> ptr { return Os.quit_cell() }
 // checkpoint: advances world from parent digest from to checkpoint digest digest (`spec/release.md` §4);
 // returns a Saves.Kept code.
 fn checkpoint(world: ptr, from: ptr, digest: ptr) -> u32 {
-  let name = claim([u8], digest, 32)
-  return u32(Saves.checkpoint(world = claim([u8], world, 32), from = claim([u8], from, 32), name = name))
+  let name = view_from_pointer([u8], digest, 32)
+  return u32(Saves.checkpoint(
+    world = view_from_pointer([u8], world, 32),
+    from = view_from_pointer([u8], from, 32),
+    name = name,
+  ))
 }
 
 // save: writes a checkpoint and snapshot pair and publishes it; writes the checkpoint digest to *name and returns
 // Saves.Kept.
 fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr) -> u32 {
-  let all = claim([u8], snapshot, count) else { return u32(Saves.Kept.refused) }
-  let parent = claim([u8], from, 32)
-  return u32(Saves.save(body = body, from = parent, snapshot = all, wanted = wanted, name = claim(&[u8], name, 32)))
+  let all = view_from_pointer([u8], snapshot, count) else { return u32(Saves.Kept.refused) }
+  let parent = view_from_pointer([u8], from, 32)
+  return u32(Saves.save(
+    body = body,
+    from = parent,
+    snapshot = all,
+    wanted = wanted,
+    name = view_from_pointer(&[u8], name, 32),
+  ))
 }
 
 // saved: opens a local save or recording without network access. Sets *view and *length until release().
 // Returns 0 if verified, 1 if absent, 2 if hash verification failed, or 4 if unreadable.
 fn saved(digest: ptr, view: ptr, length: ptr) -> u32 {
   let opened = stack(Texts.Cursor)
-  match Saves.open(name = claim([u8], digest, 32), to = &opened) {
+  match Saves.open(name = view_from_pointer([u8], digest, 32), to = &opened) {
     good {
       store(ptr, view, address(opened.rest))
       store(u64, length, length(opened.rest))
@@ -537,7 +551,7 @@ fn attempt(plan: u64, target: ptr, context: ptr, text: ptr) -> u32 {
   let place = stack(Map.Place)
   if not Map.find(mapping = ptr(plan), at = ended.instruction, to = &place) { Os.end_by_fault(call = call) }
   let w = stack(Texts.Writer)
-  w.to = claim(&[u8], text, fault_text_most)
+  w.to = view_from_pointer(&[u8], text, fault_text_most)
   Faults.describe(w = &w, cause = ended.cause, text = ended.text, address = ended.address)
   // The name of the image and the offset lead to the source line of an exception. The text of a `fault` names its place.
   if ended.cause != .program {

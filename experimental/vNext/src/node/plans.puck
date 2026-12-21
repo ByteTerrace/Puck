@@ -243,7 +243,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
 
   let code_count = u64(Reader.entries(r = &r))
   let code_room = more(p = &p, count = code_count * size(Code)) else { return .room }
-  let codes = claim(&[Code], code_room, code_count) else { return .room }
+  let codes = view_from_pointer(&[Code], code_room, code_count) else { return .room }
   p.codes = codes
   for i in 0..length(codes) {
     // An image for instruction set 1, which every processor can run, and one for set 2 where its code differs.
@@ -262,7 +262,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
 
   let block_count = u64(Reader.entries(r = &r))
   let block_room = more(p = &p, count = block_count * size(Block)) else { return .room }
-  let blocks = claim(&[Block], block_room, block_count) else { return .room }
+  let blocks = view_from_pointer(&[Block], block_room, block_count) else { return .room }
   p.blocks = blocks
   for i in 0..length(blocks) {
     let block = &blocks[i]
@@ -285,14 +285,14 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
 
   let step_count = u64(Reader.entries(r = &r))
   let step_room = more(p = &p, count = step_count * size(Step)) else { return .room }
-  let steps = claim(&[Step], step_room, step_count) else { return .room }
+  let steps = view_from_pointer(&[Step], step_room, step_count) else { return .room }
   p.steps = steps
   for i in 0..length(steps) { steps[i].block = Reader.word(r = &r) }
   p.previous = Reader.take(r = &r, count = u64(Reader.entries(r = &r)) * 12)
 
   let seat_count = u64(Reader.entries(r = &r))
   let seat_room = more(p = &p, count = seat_count * size(Seat)) else { return .room }
-  let seats = claim(&[Seat], seat_room, seat_count) else { return .room }
+  let seats = view_from_pointer(&[Seat], seat_room, seat_count) else { return .room }
   p.seats = seats
   for i in 0..length(seats) {
     seats[i].key = passed_text(p = &p, r = &r)
@@ -302,7 +302,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
 
   let port_count = u64(Reader.entries(r = &r))
   let port_room = more(p = &p, count = port_count * size(Port)) else { return .room }
-  let ports = claim(&[Port], port_room, port_count) else { return .room }
+  let ports = view_from_pointer(&[Port], port_room, port_count) else { return .room }
   p.ports = ports
   for i in 0..length(ports) {
     ports[i].key = passed_text(p = &p, r = &r)
@@ -314,7 +314,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
 
   let export_count = u64(Reader.entries(r = &r))
   let export_room = more(p = &p, count = export_count * size(Export)) else { return .room }
-  let exports = claim(&[Export], export_room, export_count) else { return .room }
+  let exports = view_from_pointer(&[Export], export_room, export_count) else { return .room }
   p.exports = exports
   for i in 0..length(exports) {
     exports[i].key = passed_text(p = &p, r = &r)
@@ -325,7 +325,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
 
   let ask_count = u64(Reader.entries(r = &r))
   let ask_room = more(p = &p, count = ask_count * size(Ask)) else { return .room }
-  let asks = claim(&[Ask], ask_room, ask_count) else { return .room }
+  let asks = view_from_pointer(&[Ask], ask_room, ask_count) else { return .room }
   p.asks = asks
   for i in 0..length(asks) {
     asks[i].key = passed_text(p = &p, r = &r)
@@ -341,7 +341,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
 
   let answer_count = u64(Reader.entries(r = &r))
   let answer_room = more(p = &p, count = answer_count * size(Answer)) else { return .room }
-  let answers = claim(&[Answer], answer_room, answer_count) else { return .room }
+  let answers = view_from_pointer(&[Answer], answer_room, answer_count) else { return .room }
   p.answers = answers
   for i in 0..length(answers) {
     answers[i].key = passed_text(p = &p, r = &r)
@@ -743,7 +743,7 @@ export fn exported(p: &Plan, key: [u8], layout: [u8]) -> u32? {
 export fn accepts(p: &Plan, seat: u32, command: [u8]) -> Refusals.Why {
   let one = &p.seats[seat] else { return .absent }
   if length(command) != u64(one.bytes) { return .command_size }
-  let layout = claim(&[Layouts.Layout], one.view, 1)
+  let layout = view_from_pointer(&[Layouts.Layout], one.view, 1)
   return if Layouts.holds(v = &layout[0], block = command) then .none else .command_value
 }
 
@@ -751,7 +751,7 @@ export fn accepts(p: &Plan, seat: u32, command: [u8]) -> Refusals.Why {
 export fn takes(p: &Plan, port: u32, record: [u8]) -> Refusals.Why {
   let one = &p.ports[port] else { return .absent }
   if length(record) != u64(one.bytes) { return .record_size }
-  let layout = claim(&[Layouts.Layout], one.view, 1)
+  let layout = view_from_pointer(&[Layouts.Layout], one.view, 1)
   return if Layouts.holds(v = &layout[0], block = record) then .none else .command_value
 }
 
@@ -771,7 +771,7 @@ export fn takes_answer(p: &Plan, i: u32, answer: [u8]) -> Refusals.Why {
 fn some(view: ptr, bytes: u32, value: [u8]) -> Refusals.Why {
   if length(value) != u64(bytes) { return .record_size }
   let tag = value[0] else { return .none }
-  let layout = claim(&[Layouts.Layout], view, 1)
+  let layout = view_from_pointer(&[Layouts.Layout], view, 1)
   return if tag == 1 and Layouts.holds(v = &layout[0], block = value) then .none else .command_value
 }
 
@@ -866,7 +866,11 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
     steps[i].env = at
     Env(at).tick = 0
     Env(at).world = world
-    Programs.draws(out = &Env(at).draws, world = claim([u8], world, 32), instance = text(p = &p, at = block.root))
+    Programs.draws(
+      out = &Env(at).draws,
+      world = view_from_pointer([u8], world, 32),
+      instance = text(p = &p, at = block.root),
+    )
     Env(at).zero = 0
     Env(at).inputs = block.input_count
     Env(at).rest = 0

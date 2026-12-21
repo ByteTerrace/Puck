@@ -343,7 +343,7 @@ public sealed class Pipeline {
     double owed;
 
     /// <summary>
-    /// Charges the expected cost of a jump taken with probability <paramref name="wrong"/> against a `usual` block prediction,
+    /// Charges the expected cost of a jump taken with probability <paramref name="wrong"/> against a `workload` block prediction,
     /// applying the core's full misprediction penalty one whole stall cycle at a time.
     /// </summary>
     public void Expect(double wrong) {

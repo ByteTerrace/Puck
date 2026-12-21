@@ -43,7 +43,7 @@ export fn closest_point(
   return (from_raw(project_to_circle(a = a, b = b, r = r)), y, from_raw(project_to_circle(a = b, b = a, r = r)))
 }
 
-every(radius: fixed64 in 0..=reach, half: fixed64 in 0..=reach, point: fixed64x3 in -reach..=reach) {
+property(radius: fixed64 in 0..=reach, half: fixed64 in 0..=reach, point: fixed64x3 in -reach..=reach) {
   let n = closest_point(radius = radius, half = half, point = point)
   n.y == clamp(point.y, -half, half)
   // Each lane matches the exact value rounded once, verified by `rounded`.
@@ -76,7 +76,7 @@ example {
 
 // Gallery model, not recorded: a walking body's sphere or capsule end against a nearby pillar
 // (docs/reference/physics.md:353). Radius is 0.1..=2 m, half-height is 0.25..=4 m, and point coordinates are -6..=6 m.
-usual(radius: fixed64 in 0.1..=2, half: fixed64 in 0.25..=4, point: fixed64x3 in -6..=6) {
+workload(radius: fixed64 in 0.1..=2, half: fixed64 in 0.25..=4, point: fixed64x3 in -6..=6) {
   closest_point(radius = radius, half = half, point = point)
 }
 
@@ -110,7 +110,7 @@ export fn shortest_exit(
   return Boxes.Exit(depth = radius - length, normal = normal)
 }
 
-every(radius: fixed64 in 0..=4, half: fixed64 in 0..=4, point: fixed64x3 in -5..=5) {
+property(radius: fixed64 in 0..=4, half: fixed64 in 0..=4, point: fixed64x3 in -5..=5) {
   let a = raw(point.x)
   let b = raw(point.z)
   let r = raw(radius)
@@ -163,7 +163,7 @@ example {
 
 // Gallery model, not recorded: a walking body's sphere left inside a nearby pillar by rounding
 // (docs/reference/physics.md:353). Radius is 0.1..=2 m, half-height is 0.25..=4 m, and point coordinates are -2..=2 m.
-usual(radius: fixed64 in 0.1..=2, half: fixed64 in 0.25..=4, point: fixed64x3 in -2..=2) {
+workload(radius: fixed64 in 0.1..=2, half: fixed64 in 0.25..=4, point: fixed64x3 in -2..=2) {
   shortest_exit(radius = radius, half = half, point = point)
 }
 

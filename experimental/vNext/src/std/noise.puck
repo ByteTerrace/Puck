@@ -17,7 +17,7 @@ fn rise(t: float32) -> float32 {
 }
 
 // The fade runs from 0 to 1 and is the same from either end, and the rise is its slope.
-every(t: fixed64 in 0..=1) {
+property(t: fixed64 in 0..=1) {
   fade(t = 0) == 0 and abs(fade(t = t) + fade(t = 1 - t) - 1) < 0.0001
   let (from, to) = (max(t - step, 0), min(t + step, 1))
   abs(fade(t = to) - fade(t = from) - rise(t = t) * (to - from)) < step * 0.02
@@ -67,7 +67,7 @@ export fn value_and_gradient(seed: u32, cell: i32x2, at: Tx2) -> Tx3 where T in 
 }
 
 // The slopes are those of the value.
-every(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
+property(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
   let s = value_and_gradient(seed = seed, cell = cell, at = at)
   let x = value_and_gradient(seed = seed, cell = cell, at = at + (step, 0)).x
       - value_and_gradient(seed = seed, cell = cell, at = at - (step, 0)).x
@@ -89,7 +89,7 @@ export fn value(seed: u32, cell: i32x2, at: Tx2) -> T where T in fixed64, float3
   return value_and_gradient(seed = seed, cell = cell, at = at).x
 }
 
-every(seed: u32, cell: i32x2, at: fixed64x2) {
+property(seed: u32, cell: i32x2, at: fixed64x2) {
   abs(value(seed = seed, cell = cell, at = at)) <= 1
   let corner = Chance.hash2(seed = seed, x = cell.x, y = cell.y) >> 16
   value(seed = seed, cell = cell, at = (0, 0)) == fixed64(corner) / 32768 - 1
@@ -125,7 +125,7 @@ export fn value_and_gradient3(seed: u32, cell: i32x3, at: Tx3) -> Tx4 where T in
 }
 
 // The slopes are those of the value, a whole coordinate gives the hash of its lattice point, and halfway between two is their mean.
-every(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
+property(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
   let s = value_and_gradient3(seed = seed, cell = cell, at = at)
   let x = value_and_gradient3(seed = seed, cell = cell, at = at + (step, 0, 0)).x
       - value_and_gradient3(seed = seed, cell = cell, at = at - (step, 0, 0)).x

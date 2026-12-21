@@ -36,13 +36,13 @@ export struct Scheduled { at: u64 plan: [u8; 32] }
 
 /// Returns the world entries, capped so their byte size fits in `Views.most`. Only the stub may write during setup.
 export fn entries(boot: &Boot) -> &[Entry] {
-  return claim(&[Entry], address(boot) + size(Boot), min(boot.worlds, Views.most / u32(size(Entry))))
+  return view_from_pointer(&[Entry], address(boot) + size(Boot), min(boot.worlds, Views.most / u32(size(Entry))))
 }
 
 /// Returns the complete `Scheduled` records after the entries. Only the stub may write during setup.
 export fn switches(boot: &Boot) -> &[Scheduled] {
   let at = size(Boot) + boot.worlds * size(Entry)
-  return claim(&[Scheduled], address(boot) + at, sat(boot.bytes - at) / size(Scheduled))
+  return view_from_pointer(&[Scheduled], address(boot) + at, sat(boot.bytes - at) / size(Scheduled))
 }
 
 /// Returns the slice of `Scheduled` switches for `entry` in `boot`, or empty if out of bounds.

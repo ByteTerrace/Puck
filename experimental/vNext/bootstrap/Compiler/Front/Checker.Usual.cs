@@ -3,27 +3,27 @@ using Puck.Formats;
 
 namespace Puck.Compiler;
 
-// `usual` blocks (spec/lang.md §Documentation): representative inputs used to estimate a function's execution time.
+// `workload` blocks (spec/lang.md §Documentation): representative inputs used to estimate a function's execution time.
 sealed partial class Checker {
-    /// <summary>Returns whether <paramref name="s"/> is a <c>usual</c> block (including parser-corrected aliases).</summary>
-    internal static bool IsUsual(Syntax s) => s.Kind == SyntaxKind.Example && s.Operator is { } keyword && s.TextOf(keyword) == "usual";
+    /// <summary>Returns whether <paramref name="s"/> is a <c>workload</c> block (including parser-corrected aliases).</summary>
+    internal static bool IsUsual(Syntax s) => s.Kind == SyntaxKind.Example && s.Operator is { } keyword && s.TextOf(keyword) == "workload";
 
-    /// <summary>True while binding the final call of a <c>usual</c> block so its result stays unnamed.</summary>
+    /// <summary>True while binding the final call of a <c>workload</c> block so its result stays unnamed.</summary>
     bool bare;
 
-    /// <summary>Span of the final call in the active <c>usual</c> block and the name of its enclosing function.</summary>
+    /// <summary>Span of the final call in the active <c>workload</c> block and the name of its enclosing function.</summary>
     (Span Call, string Beside)? usual;
 
-    /// <summary>Checks all <c>usual</c> blocks in a module, ensuring each follows its function or sibling blocks.</summary>
+    /// <summary>Checks all <c>workload</c> blocks in a module, ensuring each follows its function or sibling blocks.</summary>
     void Usuals(List<Syntax> items) {
         var named = new Dictionary<string, List<(Syntax Block, string? Name)>>(StringComparer.Ordinal);
         foreach (var (s, i) in items.Select((s, i) => (s, i)).Where(x => IsUsual(x.s))) {
             var at = i - 1;
             while (at >= 0 && items[at].Kind == SyntaxKind.Example) at--;
             if (at < 0 || items[at].Kind != SyntaxKind.Function || items[at].Declared is not { } n || s.Child(SyntaxKind.Block) is not { } block) {
-                Error("X001", s.Operator!.Value.Span, new("`usual` block must follow its function") {
-                    Note = "Place `usual` blocks directly after their function or its `every`, `example`, and `usual` blocks.",
-                    Help = "Move this `usual` block directly after the function it measures.",
+                Error("X001", s.Operator!.Value.Span, new("`workload` block must follow its function") {
+                    Note = "Place `workload` blocks directly after their function or its `property`, `example`, and `workload` blocks.",
+                    Help = "Move this `workload` block directly after the function it measures.",
                 }, Stand(s.Span, ""));
                 continue;
             }
@@ -34,15 +34,15 @@ sealed partial class Checker {
         }
         foreach (var (beside, all) in named.Where(b => b.Value.Count > 1)) {
             foreach (var (s, name) in all.Where(b => b.Name is null || all.Count(o => o.Name == b.Name) > 1)) {
-                Error("X009", s.Operator!.Value.Span, new($"`{beside}` has {all.Count} `usual` blocks; each requires a distinct name") {
-                    Note = "Each `usual` block is measured separately by name.",
-                    Help = "Add a unique name after `usual`, such as `usual walking(...)`.",
+                Error("X009", s.Operator!.Value.Span, new($"`{beside}` has {all.Count} `workload` blocks; each requires a distinct name") {
+                    Note = "Each `workload` block is measured separately by name.",
+                    Help = "Add a unique name after `workload`, such as `workload walking(...)`.",
                 }, Stand(s.Span, ""));
             }
         }
     }
 
-    /// <summary>Returns whether <paramref name="t"/> can be drawn uniformly within its range by a <c>usual</c> block.</summary>
+    /// <summary>Returns whether <paramref name="t"/> can be drawn uniformly within its range by a <c>workload</c> block.</summary>
     static bool Drawn(Ty t) => t is Ty.Plain { Type: var p } && (p.Element.IsInt || p.Element.IsFixed || p.Kind == Kind.Bool);
 
     /// <summary>
@@ -51,11 +51,11 @@ sealed partial class Checker {
     /// untyped-range parameters of <c>f</c>'s parameter types so drawn ranges do not leak into <c>f</c>.
     /// </summary>
     void Usual(Syntax s, string beside, string? named, Syntax block) {
-        var f = new FunctionSymbol(beside + FunctionSymbol.Usual + (named is null ? "" : "." + named), s) { Node = "it draws the cases of a `usual` block" };
+        var f = new FunctionSymbol(beside + FunctionSymbol.Usual + (named is null ? "" : "." + named), s) { Node = "it draws the cases of a `workload` block" };
         Header(f);
         foreach (var (p, at) in f.Parameters.Select((p, at) => (p, at)).Where(x => !x.p.Type.IsUnknown && !Drawn(x.p.Type)).ToList()) {
-            Error("X007", p.Span, new($"`usual` cannot draw `{p.Type}` values for parameter `{p.Name}`") {
-                Note = "`usual` draws integers, fixed-point numbers, `bool`, and their vectors uniformly within their ranges.",
+            Error("X007", p.Span, new($"`workload` cannot draw `{p.Type}` values for parameter `{p.Name}`") {
+                Note = "`workload` draws integers, fixed-point numbers, `bool`, and their vectors uniformly within their ranges.",
                 Help = "Draw numeric parameters and construct the value with `let` inside the block.",
             }, Stand(s.Span, ""));
             f.Parameters[at] = new Variable(p.Name, Ty.Unknown, VariableKind.Parameter, p.Span, at);
@@ -63,12 +63,12 @@ sealed partial class Checker {
         functions[f.Name] = f;
         f.Parameters.Add(new Variable("example.report", Ty.Ptr, VariableKind.Parameter, s.Span, f.Parameters.Count));
         if (block.Nodes.Count == 0) {
-            Error("X008", block.Span, new($"`usual` block must end with a call to `{beside}`") {
+            Error("X008", block.Span, new($"`workload` block must end with a call to `{beside}`") {
                 Help = $"Add a final call to `{beside}(...)`.",
             }, Stand(block.Span, ""));
             return;
         }
-        Body(f, "usual", () => {
+        Body(f, "workload", () => {
             (showing, usual) = (true, (block.Nodes[^1].Span, beside));
             Code(f, block, Where.Function);
             (showing, usual) = (false, null);
@@ -77,22 +77,22 @@ sealed partial class Checker {
         });
         f.Result = Ty.U32;
         if (Beyond(f, []) is { } far) {
-            Error("X002", far.At, new(far.In == f ? $"Operation cannot run in a `usual` block because {far.In.Beyond!.Value.Why}"
-                    : $"`usual` block cannot call {FunctionSymbol.Said(far.In.Name)} because {far.In.Beyond!.Value.Why}") {
-                Note = "`usual` blocks run in isolation like `example` blocks.",
-                Help = "Call only pure simulation functions inside a `usual` block.",
+            Error("X002", far.At, new(far.In == f ? $"Operation cannot run in a `workload` block because {far.In.Beyond!.Value.Why}"
+                    : $"`workload` block cannot call {FunctionSymbol.Said(far.In.Name)} because {far.In.Beyond!.Value.Why}") {
+                Note = "`workload` blocks run in isolation like `example` blocks.",
+                Help = "Call only pure simulation functions inside a `workload` block.",
             }, Stand(block.Nodes.First(l => l.Span.Start <= far.At.Start && far.At.End <= l.Span.End).Span, ""));
         }
     }
 
-    /// <summary>Checks the final line of a <c>usual</c> block and generates the measured wrapper function.</summary>
+    /// <summary>Checks the final line of a <c>workload</c> block and generates the measured wrapper function.</summary>
     Statement? UsualCall(Syntax s) {
         var beside = usual!.Value.Beside;
         var said = s.Nodes[^1];
         // Allow a typed `let` such as `let m: u64 = low_mask(count = count)` to select a generic overload by return type.
         var want = s.Kind == SyntaxKind.Let && s.Nodes.FirstOrDefault(n => n.Kind.ToString().EndsWith("Type", StringComparison.Ordinal)) is { } typed ? Type(typed) : null;
         if (said.Kind != SyntaxKind.Invoke || said.Nodes.Count == 0 || said.Nodes[0].Text != beside) {
-            Error("X008", said.Span, new($"`usual` block must end with a call to `{beside}`") {
+            Error("X008", said.Span, new($"`workload` block must end with a call to `{beside}`") {
                 Note = "Only the final call is timed; earlier lines prepare its arguments.",
                 Help = $"End the block with a call to `{beside}(...)`.",
             }, Stand(said.Span, ""));
@@ -113,7 +113,7 @@ sealed partial class Checker {
         }
         before = null;
         if (call is not { Callee: Callee.Local(var g, var with) }) {
-            if (!bound.Type.IsUnknown) Error("X008", said.Span, new($"`usual` block must end with a call to `{beside}`") { Help = $"End the block with a direct call to `{beside}(...)`." }, Stand(said.Span, ""));
+            if (!bound.Type.IsUnknown) Error("X008", said.Span, new($"`workload` block must end with a call to `{beside}`") { Help = $"End the block with a direct call to `{beside}(...)`." }, Stand(said.Span, ""));
             return null;
         }
         // Arguments reading no locals or parameters stay as compile-time constants in the wrapper; all others are passed in,
@@ -121,7 +121,7 @@ sealed partial class Checker {
         var drawn = call.Args.Select((a, k) => (a, k)).Where(x => x.a is not Handed && (Plants.Has(Plants.DrawnAsWritten) ? x.a.Exact is null : Roots(x.a).Any())).Select(x => x.k).ToList();
         // A block goes into the wrapper as it is, so the variables around it that it names are passed in under their own names.
         Variable[] around = [.. call.Args.OfType<Handed>().SelectMany(Roots).Distinct().Where(locals.ContainsValue)];
-        var copy = new FunctionSymbol(current.Name + FunctionSymbol.Copy, s) { Node = "it is the copy of a call that a `usual` block prices", Result = call.Type };
+        var copy = new FunctionSymbol(current.Name + FunctionSymbol.Copy, s) { Node = "it is the copy of a call that a `workload` block prices", Result = call.Type };
         foreach (var k in drawn) copy.Parameters.Add(new Variable(g.Parameters[k].Name, with is null ? g.Parameters[k].Type : g.Parameters[k].Type.Closed(with), VariableKind.Parameter, said.Span, copy.Parameters.Count));
         copy.Parameters.AddRange(around);
         var args = call.Args.Select((a, k) => drawn.IndexOf(k) is var at && at >= 0 ? new Read(Whole(copy.Parameters[at])) : a).ToArray();

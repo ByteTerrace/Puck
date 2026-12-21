@@ -72,7 +72,7 @@ fn in_line(all: [u32]) -> bool {
   return q.count == wrap(into - out)
 }
 
-every(all: [u32]) { in_line(all = all) }
+property(all: [u32]) { in_line(all = all) }
 
 example {
   let all = stack([u32; 90])

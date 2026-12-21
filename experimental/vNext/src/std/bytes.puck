@@ -31,7 +31,7 @@ export fn copy(to: ptr, from: ptr, count: u64) {
   }
 }
 
-every(n: u32 in 0..=50) {
+property(n: u32 in 0..=50) {
   let some = stack(80)
   // Test every offset of `to` below `from` from 0 through 17 (one past the 16-byte step).
   // Alternating `flip` copies each bit of each byte once as 0 and once as 1.
@@ -59,7 +59,7 @@ export fn fill(to: ptr, value: u8, count: u64) {
   for i in words * 8..count bound 8 { store(u8, to + i, value) }
 }
 
-every(n: u32 in 0..=100) {
+property(n: u32 in 0..=100) {
   let some = stack(104)
   fill(to = some + 1, value = 7, count = n)
   for i in 0..104 { load(u8, some + i) == (if i >= 1 and i <= n then 7 else 0) }
@@ -77,7 +77,7 @@ export fn equal(a: ptr, b: ptr, count: u64) -> bool {
   return true
 }
 
-every(n: u32 in 0..=40) {
+property(n: u32 in 0..=40) {
   let a = stack(40)
   let b = stack(40)
   equal(a = a, b = b, count = n)
@@ -102,7 +102,7 @@ export fn is_zero(from: ptr, count: u64) -> bool {
   return true
 }
 
-every(n: u32 in 0..=40) {
+property(n: u32 in 0..=40) {
   let some = stack(40)
   is_zero(from = some, count = n)
   for i in 0..40 {
@@ -133,7 +133,7 @@ export fn compare(a: ptr, a_count: u64, b: ptr, b_count: u64) -> i32 in -1..=1 {
 }
 
 // Verify that the earliest differing byte decides, and length breaks prefix ties.
-every(n: u32 in 0..=20) {
+property(n: u32 in 0..=20) {
   let a = stack(20)
   let b = stack(20)
   for k in 0..20 {
@@ -162,7 +162,7 @@ export fn c_string_length(text: ptr, limit: u64) -> u64 in 0..=limit {
   return limit
 }
 
-every(n: u32 in 0..=40) {
+property(n: u32 in 0..=40) {
   let text = stack(41)
   for i in 0..40 { store(u8, text + i, 255 - i) }
   for limit in 0..=40 { c_string_length(text = text, limit = limit) == limit }
@@ -205,7 +205,7 @@ export fn decode_hex(to: ptr, from: ptr, count: u32) -> bool {
   return good
 }
 
-every(c: u8) {
+property(c: u8) {
   let text = stack(4)
   let bytes = stack(3)
   store(u8, text, c)
@@ -243,7 +243,7 @@ export fn write_decimal(to: ptr, value: u64) -> u64 in 0..=20 {
   return n
 }
 
-every(value: u64) {
+property(value: u64) {
   let text = stack(24)
   let n = write_decimal(to = text, value = value)
   let back = stack(8)
@@ -268,10 +268,10 @@ export fn borrow_c_string(p: ptr) -> [u8] {
   if u64(p) == 0 { return "" }
   var n: u64 = 0
   while n < 65536 and load(u8, p + n) != '\0' bound 65536 { n += 1 }
-  return claim([u8], p, min(n, 65536))
+  return view_from_pointer([u8], p, min(n, 65536))
 }
 
-every(n: u32 in 0..=40) {
+property(n: u32 in 0..=40) {
   let text = stack(42)
   for i in 0..n bound 40 { store(u8, text + i, 255 - i) }
   let some = borrow_c_string(p = text)

@@ -66,7 +66,7 @@ example {
   not fire(own = &own, who = a, towards = (1, 0))
   own.fighters.remove(a)
   let c = own.fighters.add(Fighter(at = (0, 10))) else { return false }      // In the place of the first.
-  c.place == a.place
+  c.slot == a.slot
   for i in 0..20 { tick(own = &own) }
   own.lost == 1
   own.shots.count == 0

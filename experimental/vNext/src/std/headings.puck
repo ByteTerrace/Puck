@@ -18,7 +18,7 @@ example {
 /// Returns the inverse rotation of unit heading `h`.
 export fn inverse(h: Tx2) -> Tx2 where T in unit64, float32 { return (h.x, -h.y) }
 
-every(turns: unit64) {
+property(turns: unit64) {
   let h = from_angle(turns = turns)
   let none_left = compose(a = h, b = inverse(h = h))
   none_left.x > 1 - tolerance and abs(none_left.y) < tolerance
@@ -29,7 +29,7 @@ export fn compose(a: Tx2, b: Tx2) -> Tx2 where T in unit64, float32 {
   return (a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x)
 }
 
-every(a: unit64, b: unit64) {
+property(a: unit64, b: unit64) {
   let h = compose(a = from_angle(turns = a), b = from_angle(turns = b))
   let both = from_angle(turns = wrap(a + b))
   abs(h.x - both.x) < tolerance and abs(h.y - both.y) < tolerance
@@ -40,7 +40,7 @@ export fn rotate_vector(h: unit(T)x2, v: Tx2) -> Tx2 where T in fixed64, float32
   return (h.x * v.x - h.y * v.y, h.y * v.x + h.x * v.y)
 }
 
-every(turns: unit64, v: fixed64x2 in -1000000000..=1000000000) {
+property(turns: unit64, v: fixed64x2 in -1000000000..=1000000000) {
   let h = from_angle(turns = turns)
   let back = rotate_vector(h = inverse(h = h), v = rotate_vector(h = h, v = v))
   Vectors.distance(a = back, b = v) < 0.001

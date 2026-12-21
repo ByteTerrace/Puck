@@ -26,7 +26,7 @@ public static class PiecesLaws {
 
         /// Adds five.
         export fn small(x: u32 in 0..10) -> u32 in 0..20 { return x + 5 }
-        every(x: u32 in 0..10) { small(x = x) >= 5 }
+        property(x: u32 in 0..10) { small(x = x) >= 5 }
 
         /// Saturates only where `small` may give more than 25.
         export fn lean(x: u32 in 0..10) -> u32 { return sat(small(x = x) + 4294967270) }
@@ -117,7 +117,7 @@ public static class PiecesLaws {
         fn late(i: u32) -> bool { return i > 6 }
         /// By name.
         export fn after(n: u32 in 0..=most) -> u32 { return first(n = n, test = late) }
-        every(n: u32 in 0..=9) { first(n = n, test = (i) { i == 4 }) == (if n > 4 then 4 else most) }
+        property(n: u32 in 0..=9) { first(n = n, test = (i) { i == 4 }) == (if n > 4 then 4 else most) }
         example { mixed(n = 0) == 10 }
 
         """;
@@ -139,7 +139,7 @@ public static class PiecesLaws {
         ("`small` says enough again", "grows.puck", "-> u32 in 0..30 {", "-> u32 in 0..20 {"),
         ("a constant takes the name of a local elsewhere!", "grows.puck", "fn base()", "const s: u32 = 1\nfn base()"),
         ("and gives it back", "grows.puck", "const s: u32 = 1\nfn base()", "fn base()"),
-        ("what an `every` block calls asks the processor!", "grows.puck", "{ return x + 5 }", "{ return x + 5 + (cpuid(leaf = 0, subleaf = 0).x & 0) }"),
+        ("what an `property` block calls asks the processor!", "grows.puck", "{ return x + 5 }", "{ return x + 5 + (cpuid(leaf = 0, subleaf = 0).x & 0) }"),
         ("and no more", "grows.puck", "{ return x + 5 + (cpuid(leaf = 0, subleaf = 0).x & 0) }", "{ return x + 5 }"),
         ("a function that a comment of another module names gets another name", "grows.puck", "export fn two(", "export fn deux("),
         ("and its name again", "grows.puck", "export fn deux(", "export fn two("),

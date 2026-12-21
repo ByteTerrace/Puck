@@ -15,7 +15,7 @@ options     = ""   (v1)
 
 **Module text.** From `module` through the last item, separate tokens with
 one LF where a line begins and one space elsewhere. End with LF. Normalize
-CRLF inside tokens to LF. Omit comments and `example`, `every` and `usual`
+CRLF inside tokens to LF. Omit comments and `example`, `property` and `workload`
 blocks. If either side of a skipped block had a line break, keep one LF between
 the remaining tokens.
 
@@ -32,7 +32,7 @@ each range it points to zeroed. A missing assembly prevents identification.
    against old state. Use `migrated` with a zero digest for a completed
    migration or a build without a predecessor.
 3. Each distinct [checker query](../bootstrap/Compiler/Front/Doors.cs)
-   in first-use order, excluding `example`, `every` and `usual` blocks. `Module.name` hashes the interface
+   in first-use order, excluding `example`, `property` and `workload` blocks. `Module.name` hashes the interface
    restricted to that name, including a function’s floating-point overload.
    `Module.` selects the module alone, `Module.*` its entire interface and
    `Module.?` its presence (SHA-256 of ASCII `?` if present, zero otherwise).
@@ -91,9 +91,9 @@ relied name = SHA-256(tag("puck.relied.v1") ‖ compiler_id ‖ u32 n ‖ (str q
 ```
 
 Code calling a function whose sentence, or for an import whose body, the record lacks is refused (`PIR14`).
-Functions the compiler makes answer to the record of the function they come from. `every` sentences are sampled
+Functions the compiler makes answer to the record of the function they come from. `property` sentences are sampled
 and are no question: nothing takes a fact from them. [`build/relied`](../bootstrap/Laws/ReliedLaws.cs) weakens a
-sentence and keeps the callee's bytes, edits an `every` sentence and edits a body, and requires exactly the keys of
+sentence and keeps the callee's bytes, edits an `property` sentence and edits a body, and requires exactly the keys of
 the relying images to move.
 
 How one function's facts reach another's code, and what keys them:
@@ -107,7 +107,7 @@ How one function's facts reach another's code, and what keys them:
 | [`prove` facts](pir.md#33-proved-facts) in the caller's PIR | the function hash of that PIR, in the [machine key](../bootstrap/Compiler/Products/Build.cs) |
 | Number inputs | `given` |
 | Compiler and checker | `compiler_id`; [kept products](../bootstrap/Compiler/Products/Shelf.cs) also name the running compiler |
-| `every`, `example`, `usual`, comments | none: checked or priced apart, never in an image |
+| `property`, `example`, `workload`, comments | none: checked or priced apart, never in an image |
 | A [recording build](../bootstrap/Compiler/Products/CallRecords.cs)'s kept calls | none: that build keeps no products |
 
 ### Pieces of a function
@@ -123,7 +123,7 @@ linking and the image remain work on the whole module. No key holds a source pos
 | PIR after inlining | the module name and the function's own PIR. A kept piece is taken only if its decisions come out the same when replayed: each callee made has the same digest, and is called as often and stays emitted as before. The inliner then counts the calls it replaced as a fresh run would |
 | machine code for both targets | the platform's calling convention, the function's PIR after inlining, and of each name in it: an external's declaration, a table's element and values, a cell, or a function's inbound convention and effect. Kept code takes the statement marks of the new PIR |
 
-A body is a function, one version of a generic function, `begin`, `tick`, or an `example`, `every` or `usual` block. A
+A body is a function, one version of a generic function, `begin`, `tick`, or an `example`, `property` or `workload` block. A
 declaration reaches a body only by its name, so an edit of a function's body checks that function alone, and an edit of
 its signature also checks each body that names it. Three rules keep every message true:
 

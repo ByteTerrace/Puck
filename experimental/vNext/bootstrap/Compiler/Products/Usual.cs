@@ -6,7 +6,7 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Estimates <c>usual</c> blocks for a module (<c>spec/lang.md</c>, "Documentation"; <c>spec/budget.md §2</c>) by drawing seeded inputs, running them in the interpreter, and timing the resulting call copy with measured branch probabilities and loop iteration counts.
+/// Estimates <c>workload</c> blocks for a module (<c>spec/lang.md</c>, "Documentation"; <c>spec/budget.md §2</c>) by drawing seeded inputs, running them in the interpreter, and timing the resulting call copy with measured branch probabilities and loop iteration counts.
 /// </summary>
 public static class Usuals {
     /// <summary>Number of accepted inputs required per block estimate.</summary>
@@ -14,7 +14,7 @@ public static class Usuals {
     /// <summary>Maximum draw multiplier before refusing a block for rejecting more than half its draws.</summary>
     const int Draws = 2;
 
-    /// <summary>Timing estimate in picoseconds, measured workload statistics, and optional refusal reason for one <c>usual</c> block.</summary>
+    /// <summary>Timing estimate in picoseconds, measured workload statistics, and optional refusal reason for one <c>workload</c> block.</summary>
     /// <param name="Jumps">True-branch ratios for non-synthetic branches in code order.</param>
     /// <param name="None">Fraction of calls returning <c>none</c>, or null if the function is not optional.</param>
     /// <param name="Turns">Average iteration count per loop in the call copy.</param>
@@ -22,7 +22,7 @@ public static class Usuals {
         FunctionSymbol Block, string? Refused = null) {
         /// <summary>Returns the <c>X010</c> diagnostic when too many draws are rejected, or null if estimated.</summary>
         public Diagnostic? Refusal => Refused is { } why
-            ? new("X010", Block.Syntax.Tree.Source, Block.Syntax.Span, new($"`usual` block of `{Function}` rejected too many inputs") {
+            ? new("X010", Block.Syntax.Tree.Source, Block.Syntax.Span, new($"`workload` block of `{Function}` rejected too many inputs") {
                 Note = why,
                 Help = "Narrow parameter ranges so at least half reach the call.",
             }, [])
@@ -44,17 +44,17 @@ public static class Usuals {
         }
     }
 
-    /// <summary>Returns whether <paramref name="name"/> is a <c>usual</c> input-generator block (not its call copy).</summary>
+    /// <summary>Returns whether <paramref name="name"/> is a <c>workload</c> input-generator block (not its call copy).</summary>
     public static bool IsBlock(string name) => name.Contains(FunctionSymbol.Usual, StringComparison.Ordinal) && !name.EndsWith(FunctionSymbol.Copy, StringComparison.Ordinal);
 
-    /// <summary>Splits a <c>usual</c> block name into its target function name and optional block name.</summary>
+    /// <summary>Splits a <c>workload</c> block name into its target function name and optional block name.</summary>
     public static (string Function, string? Name) Beside(string block) {
         var at = block.IndexOf(FunctionSymbol.Usual, StringComparison.Ordinal);
         var rest = block[(at + FunctionSymbol.Usual.Length)..];
         return (block[..at], rest.StartsWith('.') ? rest[1..] : null);
     }
 
-    /// <summary>Estimates every <c>usual</c> block of <paramref name="module"/> independently.</summary>
+    /// <summary>Estimates every <c>workload</c> block of <paramref name="module"/> independently.</summary>
     /// <param name="woven">False keeps every call out-of-line (<see cref="Inliner.Run"/>'s <c>keep</c>) so each reachable callee is estimated separately (<c>puckc prices --weave</c>).</param>
     public static List<Priced> Price(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.Core core, X64.Tier tier, bool woven = true) {
         if (module.Examples is not { } examples || !examples.Functions.Any(f => IsBlock(f.Name))) return [];
@@ -307,7 +307,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
 
     /// <summary>
     /// The usual time of a world's tick in picoseconds: the world plays <paramref name="ticks"/> ticks from its genesis, alone and without input
-    /// (<see cref="CallRecords.Ticked"/>), and each block's tick is timed with the branches and turns that it took, as a <c>usual</c> block's copy is with those of its cases.
+    /// (<see cref="CallRecords.Ticked"/>), and each block's tick is timed with the branches and turns that it took, as a <c>workload</c> block's copy is with those of its cases.
     /// </summary>
     /// <param name="cores">The cores that share a loop whose steps are free of each other.</param>
     public static ulong Ticked(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, ulong ticks, X64.Core core, X64.Tier tier, int cores = 1) {

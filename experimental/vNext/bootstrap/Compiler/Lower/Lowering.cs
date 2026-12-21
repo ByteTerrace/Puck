@@ -1197,8 +1197,8 @@ public sealed partial class Lowering {
                 case "sqrt": return Of(ShadeOp.Sqrt, With(Arith.Max, x[0], 0));
                 case "pow": return Of(ShadeOp.Pow, With(Arith.Max, x[0], 0), x[1]);
                 // Strip whole turns with fract before scaling by 2*pi for accuracy.
-                case "shade_sin" or "shade_cos": return Of(s.Name == "shade_sin" ? ShadeOp.Sin : ShadeOp.Cos, With(Arith.Mul, Of(ShadeOp.Fract, x[0]), MathF.Tau));
-                case "shade_angle": {
+                case "sin_turns" or "cos_turns": return Of(s.Name == "sin_turns" ? ShadeOp.Sin : ShadeOp.Cos, With(Arith.Mul, Of(ShadeOp.Fract, x[0]), MathF.Tau));
+                case "angle_turns": {
                     var (across, up, none) = (Lane(x[0], 0), Lane(x[0], 1), Constant(PType.Float32, 0));
                     Value Zero(Value v) => Emit(c => new Compare(c, Cmp.Eq, v, none), "none", PType.Bool);
                     var nowhere = Emit(v => new Binary(v, Arith.And, Mode.Proved, Zero(across), Zero(up)), "nowhere", PType.Bool);

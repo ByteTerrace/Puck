@@ -44,7 +44,7 @@ Vector lane division (`vpmuludq` on `u32`, IFMA on `u64` below `2^52`) is unmeas
 
 ## 3. Division timing model
 
-`Products/Usual.cs` already records `usual`-block mean quotient bits, and `X64/Zen4.cs` already uses `9 + bits / 8`. Three changes remain open:
+`Products/Usual.cs` already records `workload`-block mean quotient bits, and `X64/Zen4.cs` already uses `9 + bits / 8`. Three changes remain open:
 
 1. Derive static quotient-width upper bounds from `Quotients.Bound` (`bits(max |x|) - bits(min |d|) + 1`) for longest mode and as a cap on usual mode, replacing the fallbacks `Assembler.HalfQuotient` (5), `WholeQuotient` (10), `LongQuotient` (32), and full operand width.
 2. Update `Zen2.Core.Divide` from `(12, 2, 2)` to the measured Steam Deck fit `13.5 + bits / 2`.

@@ -112,7 +112,7 @@ export fn run(place: u32 in 0..ranges, thread: u64, target: ptr, context: ptr, f
   call.stack = null
   call.target = target
   call.from = from
-  exchange(u64, address(call.thread), thread)
+  atomic_exchange(u64, address(call.thread), thread)
   let result = protect(
     at = State(address(state)).code,
     call = address(call),
@@ -122,7 +122,7 @@ export fn run(place: u32 in 0..ranges, thread: u64, target: ptr, context: ptr, f
     to = to,
     place = place,
   )
-  exchange(u64, address(call.thread), 0)
+  atomic_exchange(u64, address(call.thread), 0)
   if call.cause != .none { return none }
   return result
 }
@@ -132,9 +132,9 @@ export fn run(place: u32 in 0..ranges, thread: u64, target: ptr, context: ptr, f
 export fn run_tick(thread: u64, target: ptr, context: ptr) -> ptr {
   let call = &Call(call_at(place = tick_place))
   call.cause = .none
-  exchange(u64, address(call.thread), thread)
+  atomic_exchange(u64, address(call.thread), thread)
   protect_tick(at = State(address(state)).code, call = address(call), target = target, context = context)
-  exchange(u64, address(call.thread), 0)
+  atomic_exchange(u64, address(call.thread), 0)
   return if call.cause == .none then null else address(call)
 }
 
@@ -145,7 +145,7 @@ export fn last(place: u32 in 0..ranges) -> ptr { return call_at(place = place) }
 /// thread, runs no such call.
 export fn pass_on(thread: u64, inner: ptr) {
   let call = &Call(call_at(place = tick_place))
-  if add(u64, address(call.thread), 0) != thread { return }
+  if atomic_add(u64, address(call.thread), 0) != thread { return }
   let from = &Call(inner)
   call.cause = from.cause
   call.text = from.text
@@ -165,7 +165,7 @@ fn is_behind(call: Call) -> bool {
 /// can end the call.
 export fn behind(place: u32 in 0..ranges) -> ptr {
   let call = &Call(call_at(place = place))
-  if add(u64, address(call.thread), 0) == 0 or not is_behind(call = call) { return null }
+  if atomic_add(u64, address(call.thread), 0) == 0 or not is_behind(call = call) { return null }
   return address(call)
 }
 
@@ -178,7 +178,7 @@ export fn ended(thread: u64, at: ptr) -> ptr {
   // The call of a tick is never behind.
   for place in 0..ranges {
     let call = &Call(call_at(place = place))
-    if add(u64, address(call.thread), 0) == thread {
+    if atomic_add(u64, address(call.thread), 0) == thread {
       if u64(at) >= u64(call.stack) or not is_behind(call = call) { return null }
       call.cause = .thread
       return address(call)
@@ -195,7 +195,7 @@ export fn raised(thread: u64, cause: Cause, text: ptr, instruction: ptr, address
   // A range runs inside the call of its tick, so the places of the ranges come first.
   for place in 0..places {
     let call = &Call(call_at(place = place))
-    if add(u64, address(call.thread), 0) == thread {
+    if atomic_add(u64, address(call.thread), 0) == thread {
       call.cause = cause
       call.text = text
       call.instruction = instruction
@@ -215,7 +215,7 @@ export fn describe(w: &Texts.Writer, cause: Cause, text: ptr, address: ptr) {
   match cause {
     none { }
     program {
-      let name = claim([u8], text, Bytes.c_string_length(text = text, limit = text_most))
+      let name = view_from_pointer([u8], text, Bytes.c_string_length(text = text, limit = text_most))
       Texts.write(w = &w, text = name)
       Texts.write(
         w = &w,

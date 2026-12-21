@@ -76,7 +76,7 @@ public sealed partial class Selector {
 
     Operand[] New(int count) => [.. Enumerable.Range(0, count).Select(_ => Operand.Reg(made.New(Kind.U64)))];
 
-    /// <param name="bits">Average quotient width from a `usual` block when supplied (<see cref="Binary.Bits"/>).</param>
+    /// <param name="bits">Average quotient width from a `workload` block when supplied (<see cref="Binary.Bits"/>).</param>
     (Operand[] Quotient, Operand[] Over) Quotient(Kind kind, Operand x, Operand y, Range of, Range by, int? bits = null) {
         // Of two numbers that are never negative the unsigned division is the same, and shorter.
         if (of.Low >= 0 && by.Low > 0) kind = kind switch { Kind.I8 => Kind.U8, Kind.I16 => Kind.U16, Kind.I32 => Kind.U32, Kind.I64 => Kind.U64, _ => kind };
@@ -101,7 +101,7 @@ public sealed partial class Selector {
         return ([Operand.Reg(quotient)], [Operand.Reg(rest)]);
     }
 
-    /// <param name="bits">Average quotient width from a `usual` block when supplied (<see cref="Binary.Bits"/>).</param>
+    /// <param name="bits">Average quotient width from a `workload` block when supplied (<see cref="Binary.Bits"/>).</param>
     (Operand[] Quotient, Operand[] Over) WideQuotient(Kind kind, Operand[] x, Operand[] y, Range of, Range by, int? bits = null) {
         var signed = Signed(kind);
         if (signed && of.Within(SignedWord) && by.Within(SignedWord) && (of.Low > long.MinValue || by.Low > -1 || by.High < -1)) {
@@ -232,7 +232,7 @@ public sealed partial class Emitter {
             } else {
                 a.Zero(Rdx);
             }
-            // Quotient width sets the estimated time: the `usual` block average when supplied, otherwise the default assumption.
+            // Quotient width sets the estimated time: the `workload` block average when supplied, otherwise the default assumption.
             a.Divide(by, signed, o.Bits ?? (whole ? Assembler.WholeQuotient : Assembler.HalfQuotient), whole);
             if (signed && !whole) {
                 foreach (var (d, r) in Results()) {

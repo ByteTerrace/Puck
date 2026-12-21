@@ -98,9 +98,9 @@ public enum Mode { Proved, Wrap, Sat }
 
 /// <summary>Performs a binary arithmetic or bitwise operation. Integer add, subtract, multiply and left shift carry an overflow mode. Scalar operands broadcast when paired with a vector.</summary>
 public sealed record Binary(Value Result, Arith Op, Mode Mode, Value A, Value B) : Instr {
-    /// <summary>Gets the mean quotient bit width from <c>usual</c> cases for integer division or remainder, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
+    /// <summary>Gets the mean quotient bit width from <c>workload</c> cases for integer division or remainder, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
     public int? Bits { get; init; }
-    /// <summary>Gets the fraction of <c>usual</c> cases in which a <c>bool</c> result held, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
+    /// <summary>Gets the fraction of <c>workload</c> cases in which a <c>bool</c> result held, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
     public double? Holds { get; init; }
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A, B];
@@ -223,7 +223,7 @@ public static class Cmps {
 }
 
 public sealed record Compare(Value Result, Cmp Op, Value A, Value B) : Instr {
-    /// <summary>Gets the fraction of <c>usual</c> cases in which the comparison held, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
+    /// <summary>Gets the fraction of <c>workload</c> cases in which the comparison held, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
     public double? Holds { get; init; }
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A, B];
@@ -437,7 +437,7 @@ public enum Answers {
 /// <summary>Branches on <see cref="Cond"/>; <see cref="Results"/> receive the values yielded by the executed region.</summary>
 public sealed record If(Seq<Value> Results, Value Cond, Region Then, Region? Else) : Instr {
     public Answers Answers { get; init; }
-    /// <summary>Gets the fraction of <c>usual</c> cases in which the condition held, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
+    /// <summary>Gets the fraction of <c>workload</c> cases in which the condition held, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
     public double? Holds { get; init; }
     public override IEnumerable<Value> Defines => Results;
     public override IEnumerable<Value> Uses => [Cond];
@@ -457,7 +457,7 @@ public sealed record Fault(Value At) : Instr {
 /// <see cref="Results"/> receive the carried values from the final <see cref="Next"/>. For a finite limit, <see cref="Ends"/> promises the <c>while</c> condition is false by the last iteration.
 /// </remarks>
 public sealed record Loop(Seq<Value> Results, bool Index, long Bound, Seq<Value> Inits, Region Body, bool Ends = false) : Instr {
-    /// <summary>Gets the mean iteration count from <c>usual</c> cases, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
+    /// <summary>Gets the mean iteration count from <c>workload</c> cases, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
     public double? Usual { get; init; }
     public override IEnumerable<Value> Defines => Results;
     public override IEnumerable<Value> Uses => Inits;
@@ -498,7 +498,7 @@ public sealed record AddressOf(Value Result, string Symbol) : Instr {
 public sealed record Stack(Value Result, int Bytes, Value? Used = null) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => Used is null ? [] : [Used];
-    /// <summary>The steps of 16 bytes that are cleared on average, from the cases of a `usual` block. Only the estimate reads it.</summary>
+    /// <summary>The steps of 16 bytes that are cleared on average, from the cases of a `workload` block. Only the estimate reads it.</summary>
     public double? Usual { get; init; }
 }
 

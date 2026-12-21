@@ -30,7 +30,7 @@ export fn read_until(r: &Cursor, delimiter: u8) -> [u8]? {
 }
 
 // Checks every length 0..19 with every stop position 0..19, including positions at or past the end.
-every(which: u32 in 0..400) {
+property(which: u32 in 0..400) {
   let n = which % 20
   let place = which / 20
   let text = stack([u8; 20])
@@ -50,7 +50,7 @@ export fn consume_prefix(r: &Cursor, prefix: [u8]) -> bool {
   return true
 }
 
-every(n: u32 in 0..=20) {
+property(n: u32 in 0..=20) {
   let text = stack([u8; 20])
   let start = stack([u8; 20])
   for i in 0..20 { text[i] = i + 1 }
@@ -76,7 +76,7 @@ export fn read_bytes(r: &Cursor, count: u64) -> [u8]? {
 }
 
 // Checks every length 0..19 with every count 0..19.
-every(which: u32 in 0..400) {
+property(which: u32 in 0..400) {
   let n = which % 20
   let count = which / 20
   let text = stack([u8; 20])
@@ -96,7 +96,7 @@ export fn read_u32(r: &Cursor) -> u32? {
   return next
 }
 
-every(n: u32 in 0..=8, value: u32) {
+property(n: u32 in 0..=8, value: u32) {
   let text = stack([u8; 8])
   store(u32, text, value)
   for i in 4..8 { text[i] = i }
@@ -121,7 +121,7 @@ export fn parse_u64(text: [u8]) -> u64? {
   return v
 }
 
-every(n: u64, digit: u8 in 0..10, text: [u8]) {
+property(n: u64, digit: u8 in 0..10, text: [u8]) {
   let w = stack(Writer)
   w.to = stack([u8; 24])
   write_u64(w = &w, value = n)
@@ -170,7 +170,7 @@ export fn write(w: &Writer, text: [u8]) {
   w.used = used + length(text)
 }
 
-every(n: u32 in 0..=20) {
+property(n: u32 in 0..=20) {
   let text = stack([u8; 20])
   for i in 0..20 { text[i] = i + 1 }
   for used in 0..=21 {
@@ -189,7 +189,7 @@ every(n: u32 in 0..=20) {
 // Each tick writes a sealed input via `write_low_bytes`: tick (8 bytes), plan-switch flag (1), empty plan (0), and the counts of
 // routes, seat commands, samples, new askers, questions and answers (2 each) (src/node/inputs.puck). Frame-report text
 // (every 300 frames in src/node/frames.puck) is under 2% of calls.
-usual(which: u32 in 0..9) {
+workload(which: u32 in 0..9) {
   let room = stack([u8; 64])
   let text = stack([u8; 8])
   let w = stack(Writer)
@@ -204,7 +204,7 @@ export fn write_low_bytes(w: &Writer, value: u64, count: u32) {
   write(w = &w, text = bytes[0..min(count, 8)])
 }
 
-every(value: u64) {
+property(value: u64) {
   for count in 0..=9 {
     let to = stack([u8; 10])
     let w = stack(Writer)
@@ -297,7 +297,7 @@ fn shortest(part: u64 in 0..one_raw) -> Decimal {
   )
 }
 
-every(part: u64 in 0..one_raw) { fewest(part = part) }
+property(part: u64 in 0..one_raw) { fewest(part = part) }
 
 /// Appends the shortest decimal that rounds back to `value` as a literal does, with `-` for negative values and at most
 /// 5 fractional digits (omitting the point when whole; nearest value, ties to even). Sets `w.full` and writes nothing
@@ -359,7 +359,7 @@ fn reads_back(value: fixed64) -> bool {
   return back == value and point == (d.count > 0) and after == d.count and digits == d.value
 }
 
-every(value: fixed64) { reads_back(value = value) }
+property(value: fixed64) { reads_back(value = value) }
 
 example {
   prints(value = 0, text = "0")
@@ -423,7 +423,7 @@ fn unread(text: [u8]) -> bool {
 }
 
 // Checks that 5 fractional digits with either sign match the language's literal rounding.
-every(whole: u32 in 0..=1000000, digits: u32 in 0..100000, negative: bool) {
+property(whole: u32 in 0..=1000000, digits: u32 in 0..100000, negative: bool) {
   let w = stack(Writer)
   w.to = stack([u8; 24])
   write(w = &w, text = if negative then "-" else "")
@@ -485,7 +485,7 @@ export fn write_hex(w: &Writer, bytes: [u8]) {
   w.used = used + length(out)
 }
 
-every(b: u8) {
+property(b: u8) {
   let bytes = stack([u8; 2])
   bytes[0] = b
   bytes[1] = ~b
@@ -521,7 +521,7 @@ export fn written(w: &Writer) -> [u8]? {
   return text
 }
 
-every(used: u32 in 0..=6, full: bool) {
+property(used: u32 in 0..=6, full: bool) {
   let to = stack([u8; 5])
   for i in 0..5 { to[i] = i + 1 }
   let w = stack(Writer)

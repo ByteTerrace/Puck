@@ -29,7 +29,7 @@ public static class Prices {
     readonly record struct Price(Time Usual, Time Longest) {
         const int Width = 18;
         public override string ToString() => $"{Usual}".PadRight(Width) + $"  {Longest}";
-        /// <summary>Reads the usual and the longest time. What a `usual` block's cases did may follow them.</summary>
+        /// <summary>Reads the usual and the longest time. What a `workload` block's cases did may follow them.</summary>
         public static Price Of(string text) => text.Split("  ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is var all ? new(Time.Of(all[0]), Time.Of(all[Math.Min(1, all.Length - 1)])) : default;
     }
 
@@ -41,13 +41,13 @@ public static class Prices {
     const int Compared = 100;
 
     /// <summary>
-    /// Baseline measurement results: estimated lines, <c>usual</c> workload statistics, the lines of worlds that cannot be played alone, with the reason, refused blocks, and compile diagnostics.
+    /// Baseline measurement results: estimated lines, <c>workload</c> workload statistics, the lines of worlds that cannot be played alone, with the reason, refused blocks, and compile diagnostics.
     /// </summary>
     sealed record Measured(SortedDictionary<string, Price> Now, Dictionary<string, string> Shares, List<(string Line, string Why)> Withdrawn,
         IReadOnlyList<Diagnostic> Refused, IReadOnlyList<Diagnostic> Failed);
 
     /// <summary>
-    /// Computes timing baseline lines on <paramref name="core"/> as <c>puckc prices --keep</c> writes them, keeping stored entries for withdrawn lines. Throws on compile errors or refused <c>usual</c> blocks.
+    /// Computes timing baseline lines on <paramref name="core"/> as <c>puckc prices --keep</c> writes them, keeping stored entries for withdrawn lines. Throws on compile errors or refused <c>workload</c> blocks.
     /// </summary>
     public static SortedDictionary<string, string> Lines(string home, X64.Core core) {
         var m = Measure(home, core);
@@ -95,7 +95,7 @@ public static class Prices {
     }
 
     /// <summary>
-    /// Implements <c>puckc prices --weave [--upper]</c>, estimating each <c>usual</c> block in the selected standard modules both with inlining and with every call kept separate.
+    /// Implements <c>puckc prices --weave [--upper]</c>, estimating each <c>workload</c> block in the selected standard modules both with inlining and with every call kept separate.
     /// </summary>
     /// <param name="upper">True to target <see cref="X64.Tier.Upper"/> on Zen 4; false for <see cref="X64.Tier.Low"/> on Zen 2.</param>
     public static IReadOnlyList<Diagnostic> Weave(string home, IReadOnlyCollection<string> named, bool upper, Action<string> say) {
@@ -118,11 +118,11 @@ public static class Prices {
     }
 
     /// <summary>
-    /// Estimates every baseline entry on <paramref name="core"/> for the baseline target: world ticks, standard functions, <c>usual</c> blocks, and recorded world calls.
+    /// Estimates every baseline entry on <paramref name="core"/> for the baseline target: world ticks, standard functions, <c>workload</c> blocks, and recorded world calls.
     /// </summary>
     static Measured Measure(string home, X64.Core core) {
         var (session, now) = (new Session(), new SortedDictionary<string, Price>(StringComparer.Ordinal));
-        // Workload statistics appended beside each `usual` block line.
+        // Workload statistics appended beside each `workload` block line.
         var shares = new Dictionary<string, string>(StringComparer.Ordinal);
         var refused = new Diagnostics();
         var pooled = CallRecords.Pooled(home);
@@ -157,7 +157,7 @@ public static class Prices {
             }
             (SortedDictionary<string, Price>, Dictionary<string, string>, Diagnostics) Lot(ModuleProduct m) {
                 var (board, told, refusals) = (new SortedDictionary<string, Price>(StringComparer.Ordinal), new Dictionary<string, string>(StringComparer.Ordinal), new Diagnostics());
-                // Estimate each function and each generic's widest versions once in parallel, then record world-call estimates alongside `usual` blocks.
+                // Estimate each function and each generic's widest versions once in parallel, then record world-call estimates alongside `workload` blocks.
                 string Line(InterfaceGeneric g, Choice choice) => $"{m.Name}.{g.Name} for {(g.Type.Length > 0 ? choice.Name : $"{choice.Lanes} lanes")}";
                 var functions = m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu) && !Handed(f)).ToArray();
                 // Price each generic standalone using its widest 64-bit-fitting type (or first), for each number of lanes.
@@ -193,7 +193,7 @@ public static class Prices {
                     worlds[k] = (Nanoseconds(by.Alone), said);
                 }
                 for (var k = 0; k < lines.Length; k++) board.Add(lines[k], prices[k]);
-                // Each `usual` block is priced alone, as the copy that a caller gets, on its own line beside the function's: a block describes some
+                // Each `workload` block is priced alone, as the copy that a caller gets, on its own line beside the function's: a block describes some
                 // calls, and the versions or calls it does not describe keep their price.
                 foreach (var b in usuals.Result) {
                     if (b.Refusal is { } no) {
@@ -226,7 +226,7 @@ public static class Prices {
         return new(now, shares, withdrawn, refused.All, []);
     }
 
-    /// <summary>Returns whether <paramref name="f"/> takes behaviour. It then has no time of its own: its `usual` blocks give it some, and so does each caller.</summary>
+    /// <summary>Returns whether <paramref name="f"/> takes behaviour. It then has no time of its own: its `workload` blocks give it some, and so does each caller.</summary>
     static bool Handed(FunctionSymbol f) => f.Parameters.Any(p => p.Type is Ty.Behaviour);
 
     /// <summary>Parses baseline lines by entry name, mapping each name to its formatted times and workload notes.</summary>

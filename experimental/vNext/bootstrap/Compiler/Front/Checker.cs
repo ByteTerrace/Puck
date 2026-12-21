@@ -89,7 +89,7 @@ public sealed partial class Checker {
     /// <param name="known">Names of every module and interface in the source set.</param>
     /// <param name="below">Built dependency modules available for compile-time constant evaluation.</param>
     /// <param name="answers">Cached constant-evaluation results from a previous check.</param>
-    /// <param name="examples">True to include <c>example</c> and <c>every</c> blocks as functions (excluded from build artifacts).</param>
+    /// <param name="examples">True to include <c>example</c> and <c>property</c> blocks as functions (excluded from build artifacts).</param>
     /// <param name="settled">True if <c>migrate</c> is finished or has no previous state, skipping its check.</param>
     /// <param name="given">Concrete module number inputs supplied by the world; null leaves them symbolic.</param>
     /// <param name="pieces">Takes each body kept there whose text and names mean what they did, and keeps each body checked without a message.</param>
@@ -377,7 +377,7 @@ public sealed partial class Checker {
                 "a cell" => "`cell` requires a `raw` module",
                 "implementing a platform interface" => "Only a `raw` module can implement a platform interface",
                 "an atomic on an address" => "Atomic operation on a pointer requires a `raw` module",
-                "claim" => "`claim` requires a `raw` module",
+                "view_from_pointer" => "`view_from_pointer` requires a `raw` module",
                 "foreign code" => "`foreign` declarations require a `raw` module",
                 _ => $"{char.ToUpperInvariant(what[0])}{what[1..]} requires a `raw` module",
             }) {
@@ -386,7 +386,7 @@ public sealed partial class Checker {
                     "a cell" => "Store data in `state` or a `stack` buffer instead.",
                     "implementing a platform interface" => "Import the interface if you only need to call it.",
                     "an atomic on an address" => "Call a function in the module that owns the shared data instead.",
-                    "claim" => "Accept a view parameter and slice it instead.",
+                    "view_from_pointer" => "Accept a view parameter and slice it instead.",
                     "foreign code" => "Import a module with a view-based API instead.",
                     _ => $"{char.ToUpperInvariant(instead[0])}{instead[1..]}.",
                 },
@@ -858,8 +858,8 @@ public sealed partial class Checker {
 
     /// <summary>Checks a numbered enum or flag set. Explicit numbers must be distinct even after retirement because saves and callers retain them.</summary>
     Ty.Enum Numbered(Syntax s, string name) {
-        var set = s.TextOf(s.Token(TokenKind.Name, s.Exported ? 1 : 0)!.Value) == "set";
-        var (word, whole) = (set ? "set" : "enum", PType.U32);
+        var set = s.TextOf(s.Token(TokenKind.Name, s.Exported ? 1 : 0)!.Value) == "flags";
+        var (word, whole) = (set ? "flags" : "enum", PType.U32);
         var numbered = set || ResultNode(s) is not null;
         if (!numbered) {
             return Closed(s, name);

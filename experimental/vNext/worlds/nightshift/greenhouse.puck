@@ -68,7 +68,7 @@ export fn tile(at: fixed64x2) -> Tile {
 /// Returns the centre of a tile in metres.
 export fn center(of: Tile) -> fixed64x2 in 0..=width { return (of.x + 0.5, of.y + 0.5) }
 
-every(x: i32 in 0..width, y: i32 in 0..height) {
+property(x: i32 in 0..width, y: i32 in 0..height) {
   let here = Tile(x = x, y = y)
   let back = tile(at = center(of = here))
   back.x == x and back.y == y

@@ -17,19 +17,19 @@ static class CompilerLaws {
           let n = load(u32, t)
           let m = load(u32, t + 4)
           if m > 3000000 or n > 100000000 { return -1 }
-          let source = claim([u8], load(ptr, t + 8), n)
-          let tokens = claim(&[Words.Token], load(ptr, t + 16), m)
-          let values = claim(&[u8], load(ptr, t + 24), m)
-          let ldiags = claim(&[Words.Diag], load(ptr, t + 32), 200)
+          let source = view_from_pointer([u8], load(ptr, t + 8), n)
+          let tokens = view_from_pointer(&[Words.Token], load(ptr, t + 16), m)
+          let values = view_from_pointer(&[u8], load(ptr, t + 24), m)
+          let ldiags = view_from_pointer(&[Words.Diag], load(ptr, t + 32), 200)
           let lexed = Words.scan(source = source, tokens = tokens, values = values, diags = ldiags)
           let toks = tokens[0..lexed.tokens] else { return -2 }
           let lds = ldiags[0..lexed.diags] else { return -2 }
-          let nodes = claim(&[Grammar.Node], load(ptr, t + 40), m)
-          let children = claim(&[i32], load(ptr, t + 48), m)
-          let gdiags = claim(&[Words.Diag], load(ptr, t + 56), 200)
+          let nodes = view_from_pointer(&[Grammar.Node], load(ptr, t + 40), m)
+          let children = view_from_pointer(&[i32], load(ptr, t + 48), m)
+          let gdiags = view_from_pointer(&[Words.Diag], load(ptr, t + 56), 200)
           let g = Grammar.parse(
-            source = source, tokens = toks, lex_diags = lds, nodes = nodes, children = children, pending = claim(&[i32], load(ptr, t + 64), m),
-            compounds = claim(&[Grammar.Compound], load(ptr, t + 72), m), doubled = claim(&[u32], load(ptr, t + 80), m), lost = claim(&[Grammar.Span], load(ptr, t + 88), m), diags = gdiags,
+            source = source, tokens = toks, lex_diags = lds, nodes = nodes, children = children, pending = view_from_pointer(&[i32], load(ptr, t + 64), m),
+            compounds = view_from_pointer(&[Grammar.Compound], load(ptr, t + 72), m), doubled = view_from_pointer(&[u32], load(ptr, t + 80), m), lost = view_from_pointer(&[Grammar.Span], load(ptr, t + 88), m), diags = gdiags,
           )
           store(u32, t + 200, g.diags)
           store(u32, t + 204, lexed.diags)
@@ -39,9 +39,9 @@ static class CompilerLaws {
           let vs = values[0..lexed.values] else { return -2 }
           if load(u32, t + 208) == 0 { return 0 }
           let f = Form.format(
-            source = source, tokens = toks, values = vs, nodes = ns, children = cs, out = claim(&[u8], load(ptr, t + 96), m), docs = claim(&[Form.Doc], load(ptr, t + 104), m),
-            doc_parts = claim(&[u32], load(ptr, t + 112), m), comments = claim(&[Form.CommentLine], load(ptr, t + 120), m), work = claim(&[Form.Work], load(ptr, t + 128), m),
-            fit_stack = claim(&[Form.FitWork], load(ptr, t + 136), m), ends = claim(&[i32], load(ptr, t + 144), m), starts = claim(&[Form.LineStart], load(ptr, t + 152), m),
+            source = source, tokens = toks, values = vs, nodes = ns, children = cs, out = view_from_pointer(&[u8], load(ptr, t + 96), m), docs = view_from_pointer(&[Form.Doc], load(ptr, t + 104), m),
+            doc_parts = view_from_pointer(&[u32], load(ptr, t + 112), m), comments = view_from_pointer(&[Form.CommentLine], load(ptr, t + 120), m), work = view_from_pointer(&[Form.Work], load(ptr, t + 128), m),
+            fit_stack = view_from_pointer(&[Form.FitWork], load(ptr, t + 136), m), ends = view_from_pointer(&[i32], load(ptr, t + 144), m), starts = view_from_pointer(&[Form.LineStart], load(ptr, t + 152), m),
           )
           if f.overflow { return -4 }
           return i64(f.written)

@@ -9,7 +9,7 @@ namespace Puck.Compiler;
 /// <remarks>
 /// Build keys include each function's record, so signature edits rebuild callers even when callee code bytes stay identical.
 /// Keys follow <see cref="Doors"/> naming: <c>Module.name</c> hashes a declaration signature, and <c>Module.name()</c> hashes an imported body.
-/// <c>every</c> properties are sampled rather than proved and never appear as dependencies.
+/// <c>property</c> properties are sampled rather than proved and never appear as dependencies.
 /// </remarks>
 public static class Relied {
     // Fault-injection flags stay scoped to the current async context so parallel tests cannot interfere.

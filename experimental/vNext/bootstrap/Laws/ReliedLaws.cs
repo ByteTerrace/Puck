@@ -14,7 +14,7 @@ public static class ReliedLaws {
         /// Adds five.
         export fn small(x: u32 in 0..10) -> u32 in 0..20 { return x + 5 }
 
-        every(x: u32 in 0..10) { small(x = x) >= 5 }
+        property(x: u32 in 0..10) { small(x = x) >= 5 }
 
         /// Gives its input.
         export fn other(x: u32) -> u32 { return x }

@@ -4,18 +4,18 @@ module Integers
 // ---- division
 
 /// Returns `a / b` rounded up toward positive infinity for nonnegative `a` and positive `b`.
-export fn ceil_divide(a: T in 0.., b: T in 1..) -> T in 0..=a where T in whole {
+export fn ceil_divide(a: T in 0.., b: T in 1..) -> T in 0..=a where T in integer {
   if a == 0 { return 0 }
   let before = (a - 1) / b
   return before + 1
 }
 
-every(a: T in 0.., b: T in 1..) {
+property(a: T in 0.., b: T in 1..) {
   ceil_divide(a = a, b = b) == (a / b + (if a % b == 0 then 0 else 1))
 }
 
 /// Returns `a / b` rounded down toward negative infinity (including for negative `a`, where `/` truncates toward zero).
-export fn floor_divide(a: T, b: T in 1..) -> T where T in whole {
+export fn floor_divide(a: T, b: T in 1..) -> T where T in integer {
   let q = a / b
   return if a % b < 0 then q - 1 else q
 }
@@ -32,7 +32,7 @@ export fn nearest_divide(a: T, b: T in 1..) -> T where T in signed {
   return if a < 0 then wrap(q - 1) else wrap(q + 1)
 }
 
-every(a: T, b: T in 1..) {
+property(a: T, b: T in 1..) {
   let q = nearest_divide(a = a, b = b)
   // Checks that `q` is the nearer multiple of `b` around `a`, breaking ties to the even quotient.
   let below = floor_divide(a = a, b = b)
@@ -50,13 +50,13 @@ example {
 }
 
 /// Returns the floored remainder of `a` divided by `b` in `0..b` (matching `floor_divide`, so `-1` mod `24` is `23`).
-export fn floor_modulo(a: T, b: T in 1..) -> T in 0..b where T in whole {
+export fn floor_modulo(a: T, b: T in 1..) -> T in 0..b where T in integer {
   let r = a % b
   if r >= 0 { return r }
   return max(r + b, 0)
 }
 
-every(a: T, b: T in 1..) {
+property(a: T, b: T in 1..) {
   let r = floor_modulo(a = a, b = b)
   r >= 0 and r < b
   let q = floor_divide(a = a, b = b)
@@ -66,7 +66,7 @@ every(a: T, b: T in 1..) {
 
 // Gallery model, not recorded: the gallery's day is 7 hours, 6 minutes and 47 seconds (worlds/gallery/day.puck:2),
 // and its clock counts seconds (worlds/gallery/shapes.puck:1823): a world asks where in the day it stands, once a tick.
-usual day(seconds: i64 in 0..=1000000000) { floor_modulo(a = seconds, b = 25607) }
+workload day(seconds: i64 in 0..=1000000000) { floor_modulo(a = seconds, b = 25607) }
 
 // ---- multiples
 
@@ -74,7 +74,7 @@ usual day(seconds: i64 in 0..=1000000000) { floor_modulo(a = seconds, b = 25607)
 export fn align_down(x: T, to: T in 1..) -> T in 0..=x where T in unsigned { return x - x % to }
 
 // Every caller in the engine passes a power-of-two `to` (8, 64, or 4096).
-usual(x: u64 in 0..1048576) { align_down(x = x, to = 64) }
+workload(x: u64 in 0..1048576) { align_down(x = x, to = 64) }
 
 /// Returns the smallest multiple of `to` that is at least `x`, or `none` if it exceeds `T`.
 ///
@@ -87,7 +87,7 @@ export fn align_up(x: T, to: T in 1..) -> T? where T in unsigned {
   return wrap(x + more)
 }
 
-every(x: T, to: T in 1..) {
+property(x: T, to: T in 1..) {
   let down = align_down(x = x, to = to)
   down % to == 0 and down <= x and (x - down) < to
   // When `align_up` returns `none`, fewer than `to` values lie above the last multiple of `to` in `T`.
@@ -123,7 +123,7 @@ export fn gcd(a: T, b: T) -> T where T in unsigned {
   return x << T(tzcnt(a | b) & (bits(T) - 1))
 }
 
-every(a: T, b: T) {
+property(a: T, b: T) {
   let d = gcd(a = a, b = b)
   // Euclid's step keeps the divisor and makes b smaller, down to 0.
   d == (if b == 0 then a else gcd(a = b, b = a % b))
@@ -139,7 +139,7 @@ export fn lcm(a: T, b: T) -> T? where T in unsigned {
   return m
 }
 
-every(a: T, b: T) {
+property(a: T, b: T) {
   let d = max(gcd(a = a, b = b), 1)
   let m = lcm(a = a, b = b) else { return b > 0 and a / d > ~T(0) / b }
   if a == 0 or b == 0 then m == 0 else m % a == 0 and m / a == b / d
@@ -159,4 +159,4 @@ export fn inverse_mod_power_of_two(n: T) -> T where T in unsigned {
   return x
 }
 
-every(n: T) { n % 2 == 0 or wrap(n * inverse_mod_power_of_two(n = n)) == 1 }
+property(n: T) { n % 2 == 0 or wrap(n * inverse_mod_power_of_two(n = n)) == 1 }

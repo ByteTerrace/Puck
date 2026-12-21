@@ -10,7 +10,7 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Tries `every` and `example` blocks as the machine code that ships, for each instruction set that this processor runs, in a process of its own: a fault there, or a loop without an end, ends
+/// Tries `property` and `example` blocks as the machine code that ships, for each instruction set that this processor runs, in a process of its own: a fault there, or a loop without an end, ends
 /// that process and not puckc or the world it runs. A process takes one batch after the other until puckc ends, and batches side by side each have one.
 /// </summary>
 /// <remarks>

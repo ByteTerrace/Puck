@@ -203,10 +203,10 @@ fn holds(v: Lanes) -> bool {
   return close(p = q.x, x = v.x, d = d) and close(p = q.y, x = v.y, d = d) and close(p = q.z, x = v.z, d = d)
 }
 
-every(v: Lanes) { holds(v = v) }
+property(v: Lanes) { holds(v = v) }
 
 // Beside ties, with the tie in each lane and with either sign.
-every(x: u64 in 1..=1 << 46, half: u32 in 37837..65536, away: i64 in -(1 << 36)..=1 << 36) {
+property(x: u64 in 1..=1 << 46, half: u32 in 37837..65536, away: i64 in -(1 << 36)..=1 << 36) {
   let v = tied(x = x, half = half, away = away)
   holds(v = v)
   holds(v = Lanes(x = v.y, y = -v.x, z = v.z))
@@ -214,11 +214,11 @@ every(x: u64 in 1..=1 << 46, half: u32 in 37837..65536, away: i64 in -(1 << 36).
 }
 
 // The same for lengths as `normalize_or_zero` gives them, whose largest lane has 46 bits, and for those of `project_direction`.
-every(x: u64 in 1 << 45..=1 << 46, half: u32 in 37837..65536, away: i64 in -(1 << 36)..=1 << 36) {
+property(x: u64 in 1 << 45..=1 << 46, half: u32 in 37837..65536, away: i64 in -(1 << 36)..=1 << 36) {
   holds(v = tied(x = x, half = half, away = away))
 }
 
-every(x: u64 in 4096..=131072, half: u32 in 37837..65536, away: i64 in -4..=4) {
+property(x: u64 in 4096..=131072, half: u32 in 37837..65536, away: i64 in -4..=4) {
   holds(v = tied(x = x, half = half, away = away))
 }
 
@@ -266,7 +266,7 @@ export fn normalize_or_zero(v: fixed64x3) -> fixed64x3 in -1..=1 {
   )
 }
 
-every(v: fixed64x3) {
+property(v: fixed64x3) {
   let d = normalize_or_zero(v = v)
   (v == 0) == (d == 0)
   // Unit length within rounding, matching lane signs, and within 2 raw steps of the exact rounded unit vector.
@@ -293,7 +293,7 @@ example {
 
 // Gallery model, not recorded: matches `src/Puck.World.Server/WorldPopulation.Flock.cs:272`, which normalizes the
 // ground normal and nearby neighbor offsets within a few meters.
-usual(v: fixed64x3 in -4..=4) { normalize_or_zero(v = v) }
+workload(v: fixed64x3 in -4..=4) { normalize_or_zero(v = v) }
 
 // Subtracts the projection of `v` onto unit `axis`, rounding both the dot product and scaled axis.
 fn rejected(v: fixed64x3, axis: fixed64x3 in -1..=1) -> fixed64x3 {
@@ -314,7 +314,7 @@ export fn project_direction(v: fixed64x3, normal: fixed64x3 in -1..=1) -> fixed6
   return divided(x = raw(r.x), y = raw(r.y), z = raw(r.z))
 }
 
-every(v: fixed64x3, n: fixed64x3 in -1..=1, grounded: bool) {
+property(v: fixed64x3, n: fixed64x3 in -1..=1, grounded: bool) {
   let normal: fixed64x3 = if grounded then (0, 1, 0) else normalize_or_zero(v = n)
   let p = project_direction(v = v, normal = normal)
   // Unit length, or zero when `v` is zero or parallel to `normal`. Exact on (0, 1, 0); on tilted planes, rounding the
@@ -340,7 +340,7 @@ example {
 
 // Gallery model, not recorded: matches `src/Puck.World.Server/WorldPopulation.Flock.cs:272`, projecting nearby
 // neighbor offsets onto the ground tangent plane.
-usual(v: fixed64x3 in -4..=4) { project_direction(v = v, normal = (0, 1, 0)) }
+workload(v: fixed64x3 in -4..=4) { project_direction(v = v, normal = (0, 1, 0)) }
 
 // Matches FixedFlockSteering.IndexPhase truncated to u32 with generation and ordinal set to 0.
 fn phase(key: u32, index: u32) -> u32 { return wrap(key * 0x9E3779B9 + index * 0x85EBCA6B) }
@@ -357,7 +357,7 @@ export fn coincident_separation(own: u32, other: u32, normal: fixed64x3 in -1..=
   return if own < other then way else -way
 }
 
-every(a: u32 in 0..64, b: u32 in 0..64, n: fixed64x3 in -1..=1, grounded: bool) {
+property(a: u32 in 0..64, b: u32 in 0..64, n: fixed64x3 in -1..=1, grounded: bool) {
   let normal: fixed64x3 = if grounded then (0, 1, 0) else normalize_or_zero(v = n)
   let w = coincident_separation(own = a, other = b, normal = normal)
   // Pairs receive opposite unit directions in the plane, matching `project_direction`'s rounding bound.
@@ -381,7 +381,7 @@ example {
 
 // Gallery model, not recorded: matches the coincident crowd layout in
 // `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:58`, on the ground or in 3D space.
-usual(own: u32 in 0..4096, other: u32 in 0..4096, grounded: bool) {
+workload(own: u32 in 0..4096, other: u32 in 0..4096, grounded: bool) {
   let normal: fixed64x3 = if grounded then (0, 1, 0) else (0, 0, 0)
   coincident_separation(own = own, other = other, normal = normal)
 }
@@ -412,7 +412,7 @@ fn add(m: Mean, v: fixed64x3, weight: fixed64 in 0..=1) -> Mean {
 
 // Gallery model, not recorded: matches `src/Puck.World.Server/WorldPopulation.Flock.cs:272`, accumulating neighbor
 // offsets, velocities, and repulsions within a 20 m query at weight 1.
-usual(
+workload(
   x: i64 in -20 * one_raw..=20 * one_raw,
   y: i64 in -20 * one_raw..=20 * one_raw,
   z: i64 in -20 * one_raw..=20 * one_raw,
@@ -440,7 +440,7 @@ fn mean(m: Mean) -> fixed64x3 {
   )
 }
 
-every(p: fixed64x3, q: fixed64x3, wp: fixed64 in 0..=1, wq: fixed64 in 0..=1) {
+property(p: fixed64x3, q: fixed64x3, wp: fixed64 in 0..=1, wq: fixed64 in 0..=1) {
   let none = Mean(x = 0, y = 0, z = 0, weight = 0)
   let m = mean(m = add(m = add(m = none, v = p, weight = wp), v = q, weight = wq))
   // Returns zero without weight; otherwise stays within input bounds regardless of accumulation order.
@@ -452,7 +452,7 @@ every(p: fixed64x3, q: fixed64x3, wp: fixed64 in 0..=1, wq: fixed64 in 0..=1) {
 
 // Gallery model, not recorded: matches the three means in `src/Puck.World.Server/WorldPopulation.Flock.cs:272` over 16
 // neighbors within 20 m (as in `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:102`).
-usual(
+workload(
   x: i64 in -20 * one_raw..=20 * one_raw,
   y: i64 in -20 * one_raw..=20 * one_raw,
   z: i64 in -20 * one_raw..=20 * one_raw,
@@ -485,7 +485,7 @@ export fn clamp_length(v: fixed64x3) -> fixed64x3 {
   return (shortened(x = sx, root = root), shortened(x = sy, root = root), shortened(x = sz, root = root))
 }
 
-every(v: fixed64x3) {
+property(v: fixed64x3) {
   let c = clamp_length(v = v)
   // Length at most 1, unchanged when already within 1, and otherwise shortened toward zero per lane.
   sum(c * c) <= 1
@@ -504,7 +504,7 @@ example {
 
 // Gallery model, not recorded: matches `src/Puck.World.Server/WorldPopulation.Flock.cs:365`, which sums three terms of
 // length at most 1 before capping.
-usual(v: fixed64x3 in -2..=2) { clamp_length(v = v) }
+workload(v: fixed64x3 in -2..=2) { clamp_length(v = v) }
 
 // Computes `x * 2^16 / root` truncated toward zero. Because `root >= |x|`, `clamp` never triggers.
 fn shortened(x: i64, root: i128 in 1..) -> fixed64 in -1..=1 {
@@ -528,7 +528,7 @@ export fn blend(
   return clamp_length(v = local + toward + keep)
 }
 
-every(
+property(
   preference: fixed64x3 in -3..=3,
   velocity: fixed64x3 in -64..=64,
   goal: fixed64x3 in -64..=64,
@@ -590,7 +590,7 @@ example {
 
 // Gallery model, not recorded: matches `src/Puck.World.Server/WorldPopulation.Flock.cs:365` on the ground plane with
 // goal and inertia weights of 1.
-usual(preference: fixed64x3 in -1..=1, velocity: fixed64x3 in -1..=1, goal: fixed64x3 in -1..=1) {
+workload(preference: fixed64x3 in -1..=1, velocity: fixed64x3 in -1..=1, goal: fixed64x3 in -1..=1) {
   blend(preference = preference, velocity = velocity, goal = goal, plane = (0, 1, 0), goal_weight = 1, inertia = 1)
 }
 
@@ -642,7 +642,7 @@ export fn evaluate(
   return Steering(separation = separate, alignment = align, cohesion = cohere, desired = desired)
 }
 
-every(
+property(
   own: u32 in 0..4,
   a: Neighbor,
   b: Neighbor,
@@ -733,7 +733,7 @@ example {
 // Gallery model, not recorded: matches `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:102` and
 // `src/Puck.World.Server/WorldPopulation.Flock.cs:272` (16 neighbors within 20 m, all weights 1, separation radius 1).
 // Grid offsets jitter each neighbor by up to 0.5 m so some enter the radius; speeds are capped at 1 m/s.
-usual crowd(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
+workload crowd(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
   let d = stack(Draws)
   d.seed = seed
   d.count = 0
@@ -758,7 +758,7 @@ usual crowd(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
 
 // Gallery model, not recorded: matches the coincident crowd layout in
 // `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:58`, with all 16 neighbors at offset zero.
-usual huddle(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
+workload huddle(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
   let d = stack(Draws)
   d.seed = seed
   d.count = 0
@@ -844,7 +844,7 @@ example { stress(count = 64, steps = 4, together = false, grounded = true) == 0x
 // Gallery model, not recorded: matches the per-agent step shape in
 // `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:77` (budget 32, 16 nearest within 20 m, all weights 1)
 // over `SpatialGrid.stress` (256 agents in one cell), with neighbor velocities within 0.5 m/s per lane.
-usual(i: u64 in 0..256, tick: u64 in 0..1024, grounded: bool) {
+workload(i: u64 in 0..256, tick: u64 in 0..1024, grounded: bool) {
   let agents = stack([SpatialGrid.Point; 256])
   let placed = stack([SpatialGrid.CellEntry; 256])
   let velocities = stack([fixed64x3; 256])

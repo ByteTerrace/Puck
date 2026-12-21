@@ -4,7 +4,7 @@ using Puck.Pir;
 
 namespace Puck.Compiler;
 
-/// <summary>Generates boundary and randomized test inputs for <c>every</c> property tests (<c>spec/lang.md</c>, "Documentation").</summary>
+/// <summary>Generates boundary and randomized test inputs for <c>property</c> property tests (<c>spec/lang.md</c>, "Documentation").</summary>
 static class Edges {
     /// <summary>Seeded cases per test whose inputs are drawn. One number adds these to its known values.</summary>
     const int Cases = 400;
@@ -296,7 +296,7 @@ static class Edges {
     }
 }
 
-/// <summary>Runs examples and <c>every</c> tests as machine code, caching by body and parameter types. The interpreter explains the first failing case, made smaller.</summary>
+/// <summary>Runs examples and <c>property</c> tests as machine code, caching by body and parameter types. The interpreter explains the first failing case, made smaller.</summary>
 public sealed class Trials {
     /// <summary>Failure with input (null where nobody knows it), 1-based line relative to the test declaration (0 if unknown), optional fault and a copy of interpreter memory.</summary>
     internal sealed record Found(BigInteger[][]? Input, int Line, string? Stops, byte[] Report);
@@ -311,7 +311,7 @@ public sealed class Trials {
     /// <summary>Gets the number of uncached examples and properties executed in the last run.</summary>
     public int Tried { get; private set; }
 
-    /// <summary>The `every` blocks that the last run tried and that held: the function, its version's name, on how many inputs and out of how many.</summary>
+    /// <summary>The `property` blocks that the last run tried and that held: the function, its version's name, on how many inputs and out of how many.</summary>
     readonly List<(string Function, int Number, string Version, long Inputs, BigInteger? Of)> held = [];
 
     /// <summary>Summarizes successful checks, including modules whose tests came from the cache.</summary>
@@ -327,7 +327,7 @@ public sealed class Trials {
         return $"All checks passed. {char.ToUpperInvariant(line[0])}{line[1..]}.";
     }
 
-    /// <summary>What the last run tried its `every` blocks on, or null if it tried none: each function up to <see cref="Named"/>, and counts past that.</summary>
+    /// <summary>What the last run tried its `property` blocks on, or null if it tried none: each function up to <see cref="Named"/>, and counts past that.</summary>
     public string? Said() {
         const int Named = 4;
         static string Many(BigInteger n) => n < 1_000_000_000 ? n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) : $"about 2^{Math.Round(BigInteger.Log(n, 2))}";
@@ -339,7 +339,7 @@ public sealed class Trials {
             var all = held.Count(Whole);
             var target = each.Count == 1 ? $" for `{each[0].Key}`" : "";
             var coverage = all == held.Count ? "all inputs" : all == 0 ? "drawn inputs" : $"all inputs for {all}, drawn inputs for {held.Count - all}";
-            return $"tried {held.Count} `every` tests{target} ({coverage}, {Many(held.Sum(e => e.Inputs))} total)";
+            return $"tried {held.Count} `property` tests{target} ({coverage}, {Many(held.Sum(e => e.Inputs))} total)";
         }
         return "tried " + string.Join(", ", each.Select(g => {
             var (all, some) = (g.Where(Whole).ToList(), g.Where(e => !Whole(e)).ToList());
@@ -349,7 +349,7 @@ public sealed class Trials {
         }));
     }
 
-    /// <summary>Executes uncached examples and <c>every</c> properties in <paramref name="c"/> and returns failing diagnostics sorted by location.</summary>
+    /// <summary>Executes uncached examples and <c>property</c> properties in <paramref name="c"/> and returns failing diagnostics sorted by location.</summary>
     public IReadOnlyList<Diagnostic> Try(Compiled c) {
         static Digest Hash(string text) => Digest.Of(System.Text.Encoding.UTF8.GetBytes(text));
         // Test standard-library examples only when checking std directly, not for importing worlds.
@@ -386,7 +386,7 @@ public sealed class Trials {
         // Persist passing example results so unchanged modules skip re-execution.
         foreach (var l in linked.Where(l => l.Roots.Length > 0 && l.Roots.All(r => known[r.Key].Wrong is null))) l.Module.Held?.Invoke();
         var wrong = new Diagnostics();
-        // A module whose only blocks are `usual` has nothing to try.
+        // A module whose only blocks are `workload` has nothing to try.
         foreach (var m in all.Where(m => modules.ContainsKey(m.Name))) {
             foreach (var (name, code) in modules[m.Name].Roots) {
                 if (known[code].Wrong is { } how) Tell(wrong, m.Examples!.Functions.First(f => f.Name == name), how);
@@ -489,9 +489,9 @@ public sealed class Trials {
             why = $"{why} `stack(State)` has run `begin`.".TrimStart();
         var input = found.Input is { } failing ? Edges.Said(f.Parameters.SkipLast(1), failing, f.Chosen?.Kind) : "";
         var chose = f.Chosen is { } chosen ? $" (with {string.Join(" and ", new[] { (chosen.Name, chosen.Kind.Name), (chosen.Span, $"{chosen.Lanes}") }.Where(p => p.Item1.Length > 0).Select(p => $"`{p.Item1} = {p.Item2}`"))})" : "";
-        wrong.Add("X004", source, at, new(f.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) ? $"`every` test failed{chose}" : "Example failed") {
+        wrong.Add("X004", source, at, new(f.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) ? $"`property` test failed{chose}" : "Example failed") {
             Note = input.Length > 0 ? $"Failing input: `{input}`. {why}".TrimEnd() : why.Length > 0 ? why : null,
-            Help = input.Length > 0 ? "Check the result for this input against the condition in `every`." : null,
+            Help = input.Length > 0 ? "Check the result for this input against the condition in `property`." : null,
         });
     }
 

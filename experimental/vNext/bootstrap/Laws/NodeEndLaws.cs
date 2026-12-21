@@ -16,9 +16,9 @@ public static unsafe partial class NodeLaws {
           ranks: [u64; count]
           sum: u64 = 0
         }
-        begin { for i in 0..count { held[i] = (u64(next(shuffle)) << 32) | u64(next(shuffle)) } }
+        begin { for i in 0..count { held[i] = (u64(next_random(shuffle)) << 32) | u64(next_random(shuffle)) } }
         tick {
-          deck = rotl(deck, 7) ^ ((u64(next(shuffle)) << 32) | u64(next(shuffle)))
+          deck = rotl(deck, 7) ^ ((u64(next_random(shuffle)) << 32) | u64(next_random(shuffle)))
           for i in 0..count {
             ranks[i] = extract(deck, held[i])
             held[i] = held[i] ^ deposit(ranks[i], deck)

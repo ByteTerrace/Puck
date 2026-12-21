@@ -10,7 +10,7 @@ namespace Puck.Compiler;
 /// <summary>
 /// Records standard-function calls made by running worlds and serializes them under <c>spec/records/</c> (<c>spec/budget.md §2</c>).
 /// </summary>
-/// <remarks>A <c>usual</c> block is checked against recorded calls from worlds that invoke its function.</remarks>
+/// <remarks>A <c>workload</c> block is checked against recorded calls from worlds that invoke its function.</remarks>
 public static class CallRecords {
     /// <summary>The one command that refreshes every record.</summary>
     public const string Refresh = "dotnet run --project bootstrap/Laws -c Release --no-build -- --record";
@@ -343,15 +343,15 @@ public static class CallRecords {
             raw module Ring
 
             export fn slot(at: u64 in 0..=0x7FFFFFFFFFFF, id: u32 in 0..2047) -> ptr {
-              add(u64, ptr(at + 8 + u64(id) * 8), 1)
-              let n = add(u64, ptr(at), 1)
+              atomic_add(u64, ptr(at + 8 + u64(id) * 8), 1)
+              let n = atomic_add(u64, ptr(at), 1)
               let s = ptr(at + 81920 + (n & 131071) * 128)
               store(u32, s, id)
               return s
             }
 
             export fn count(at: u64 in 0..=0x7FFFFFFFFFFF, k: u32 in 0..8192) {
-              add(u64, ptr(at + 16384 + u64(k) * 8), 1)
+              atomic_add(u64, ptr(at + 16384 + u64(k) * 8), 1)
             }
             """;
         readonly Function slot, count;

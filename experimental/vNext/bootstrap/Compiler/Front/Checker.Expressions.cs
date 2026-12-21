@@ -288,8 +288,8 @@ public sealed partial class Checker {
 
     Expr Expression(Syntax s, Ty? want) {
         if (shownAs.Count > 0 && s.Kind is SyntaxKind.Select or SyntaxKind.Element && RootOf(s) is { Kind: SyntaxKind.Name } of && Find(of.Text) is { } taken && shownAs.TryGetValue(taken, out var from)) {
-            // `d.swim.left` of what `if let d = shown(ducks[n])` found.
-            if (s is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Select } script] } && s.Token(TokenKind.Name) is { } asks && s.TextOf(asks) is "left" or "running" && NamesScript(script)) {
+            // `d.swim.ticks_left` of what `if let d = shown(ducks[n])` found.
+            if (s is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Select } script] } && s.Token(TokenKind.Name) is { } asks && s.TextOf(asks) is "ticks_left" or "running" && NamesScript(script)) {
                 return Sample(s, script, from) is { } stands && ScriptSymbol.Is(stands.Type) ? ScriptShown(s, s, stands, s.TextOf(asks)) : UnknownValue;
             }
             return Sample(s, s, from) is { } part ? ShownAt(s.Span, s.Span, part) : UnknownValue;

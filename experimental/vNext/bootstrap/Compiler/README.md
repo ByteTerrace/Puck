@@ -99,7 +99,7 @@ momentarily empty file during a save.
 
 `serve` and `run` publish the first build at once and then
 [build it again from nothing](Products/Serve.cs) at low priority, for the first
-edits. No save waits for examples, `every` blocks or [prices](../../spec/budget.md#1-what-a-world-declares).
+edits. No save waits for examples, `property` blocks or [prices](../../spec/budget.md#1-what-a-world-declares).
 
 ## What the next process finds
 

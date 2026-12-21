@@ -407,7 +407,7 @@ public static class Composer {
             return;
         }
         if (r.Code == "LAY08") {
-            if (at.Item is { Kind: SyntaxKind.EnumValue } item && at.Holder.Token(TokenKind.Name) is { } word && at.Holder.TextOf(word) != "set" && r.Key is { } said) {
+            if (at.Item is { Kind: SyntaxKind.EnumValue } item && at.Holder.Token(TokenKind.Name) is { } word && at.Holder.TextOf(word) != "flags" && r.Key is { } said) {
                 diagnostics.Add(r.Code, at.Module.Source, item.Token(TokenKind.Name)!.Value.Span, r.Text, said.EndsWith('!') ? [Earlier(item, said[..^1] + "()"), .. Another(at.Module, at.Holder, item)] : [Holds(item, said)]);
                 return;
             }

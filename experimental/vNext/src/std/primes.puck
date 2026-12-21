@@ -93,7 +93,7 @@ export fn is_prime(n: u64) -> bool {
   return true
 }
 
-every(n: u32 in 0..1 << 16) { is_prime(n = u64(n)) == by_trial(n = n) }
+property(n: u32 in 0..1 << 16) { is_prime(n = u64(n)) == by_trial(n = n) }
 
 example {
   not is_prime(n = 0) and not is_prime(n = 1)
@@ -132,7 +132,7 @@ export fn next_prime(n: u64) -> u64? {
   return none
 }
 
-every(n: u64) {
+property(n: u64) {
   // Largest prime fitting in u64.
   let p = next_prime(n = n) else { return n >= 18446744073709551557 }
   p > n and is_prime(n = p)
@@ -161,7 +161,7 @@ export fn previous_prime(n: u64) -> u64? {
   return none
 }
 
-every(n: u64) {
+property(n: u64) {
   let p = previous_prime(n = n) else { return n <= 2 }
   p < n and is_prime(n = p)
   for skipped in p + 1..n bound 1550 { not is_prime(n = skipped) }
@@ -237,7 +237,7 @@ fn cube_up(n: u64) -> u64 in 0..=1 << 22 {
   return if floor * floor * floor == n then floor else floor + 1
 }
 
-every(n: u64) {
+property(n: u64) {
   let c = cube_up(n = n)
   c * c * c >= n and (c == 0 or (c - 1) * (c - 1) * (c - 1) < n)
 }
@@ -276,7 +276,7 @@ fn lehman(n: u64) -> u64 {
 
 // Limited to n < 2^48 to stay within the checker's step limit. cube_up is tested across all u64 values, and its maximum
 // (2642246) fits within every loop bound in lehman.
-every(n: u64 in 2..1 << 48) { n & 1 == 0 or splits(n = n, d = lehman(n = n)) }
+property(n: u64 in 2..1 << 48) { n & 1 == 0 or splits(n = n, d = lehman(n = n)) }
 
 example {
   // p^2 (p < 2^24), p^3 (p < 2^16), product of two primes near 2^24, and (2^16 + 1) * p < 2^48.
@@ -339,7 +339,7 @@ export fn prime_factor(n: u64) -> u64? {
   return rest
 }
 
-every(n: u64) {
+property(n: u64) {
   let d = prime_factor(n = n) else { return n < 2 }
   is_prime(n = d) and n % max(d, 1) == 0
   for less in u64(2)..min(d, 61) { n % less != 0 }

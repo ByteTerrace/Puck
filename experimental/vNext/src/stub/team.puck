@@ -74,7 +74,7 @@ export fn entry_point(signature: [u8]) -> ptr {
 // All ranges have ended by then, so that nobody finds half a loop done: not a save, a hash, or the next world.
 fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
   let l = &Loop(address(loop))
-  if l.helpers == 0 or sat(to - from) / 2 <= grain or exchange(u32, address(l.taken), 1) != 0 {
+  if l.helpers == 0 or sat(to - from) / 2 <= grain or atomic_exchange(u32, address(l.taken), 1) != 0 {
     return steps(at = body, context = context, from = from, to = to, place = 0)
   }
   l.body = body
@@ -84,23 +84,23 @@ fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
   store(u64, address(next), from)
   store(u64, address(first), nothing)
   let r = &Round(address(round))
-  add(u32, address(r.open), 1)
+  atomic_add(u32, address(r.open), 1)
   // A helper counts itself in `asleep` before it looks at `open` for the last time.
-  if add(u32, address(r.asleep), 0) != 0 { Os.wake(at = address(r.open), count = 0xFFFFFFFF) }
+  if atomic_add(u32, address(r.asleep), 0) != 0 { Os.wake(at = address(r.open), count = 0xFFFFFFFF) }
   let thread = Os.thread_id()
   work(place = 0, thread = thread)
-  add(u32, address(r.open), 1)
+  atomic_add(u32, address(r.open), 1)
   // A helper that comes in after this finds the loop shut. One that came in before has ended its last range as it goes.
   var turns: u32 = 0
   var until: u64 = 0xFFFFFFFFFFFFFFFF
-  while add(u32, address(inside), 0) != 0 unbounded {
+  while atomic_add(u32, address(inside), 0) != 0 unbounded {
     if load(u64, address(first)) != nothing { until = hurry(from = 1, to = places, until = until) }
     turns = sat(turns + 1)
     if turns < 1000 { rest() } else { Os.sleep_ms(milliseconds = 0) }
   }
   let event = load(u64, address(first))
   let fault = if event != nothing and event & 16 != 0 then Faults.last(place = event & 15) else null
-  exchange(u32, address(l.taken), 0)
+  atomic_exchange(u32, address(l.taken), 0)
   if fault != null {
     Faults.pass_on(thread = thread, inner = fault)
     Os.end_by_fault(call = fault)      // This thread runs no protected call.
@@ -113,7 +113,7 @@ fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
 fn work(place: u32 in 0..places, thread: u64) {
   let l = &Loop(address(loop))
   while load(u64, address(first)) == nothing unbounded {
-    let from = add(u64, address(next), l.grain)
+    let from = atomic_add(u64, address(next), l.grain)
     if from >= l.to { return }
     let to = min(wrap(from + l.grain), l.to)
     let left = Faults.run(
@@ -149,7 +149,7 @@ fn hurry(from: u32 in 0..places, to: u32 in 0..=places, until: u64) -> u64 {
 fn happened(event: u64) {
   var was = load(u64, address(first))
   while event < was unbounded {
-    let now = swap_if(u64, at = address(first), expected = was, value = event)
+    let now = atomic_compare_exchange(u64, at = address(first), expected = was, value = event)
     if now == was { return }
     was = now
   }
@@ -165,8 +165,8 @@ fn help(given: ptr) -> u32 {
     seen = opened(word = open, seen = seen)
     if seen & 1 == 0 { continue }
     // The loop cannot shut for good while a helper is inside. It may have before, and another may be open.
-    add(u32, address(inside), 1)
-    seen = add(u32, open, 0)
+    atomic_add(u32, address(inside), 1)
+    seen = atomic_add(u32, open, 0)
     if seen & 1 == 1 {
       work(place = place, thread = thread)
       // The caller stops the helpers once it has ended its own range, and a helper sees to it that it does.
@@ -176,7 +176,7 @@ fn help(given: ptr) -> u32 {
         rest()
       }
     }
-    add(u32, address(inside), 0xFFFFFFFF)
+    atomic_add(u32, address(inside), 0xFFFFFFFF)
   }
   return 0
 }
@@ -193,9 +193,9 @@ fn opened(word: ptr, seen: u32) -> u32 {
       }
       continue
     }
-    add(u32, asleep, 1)
+    atomic_add(u32, asleep, 1)
     let _ = Os.wait_u32(at = word, expected = seen, timeout = 0xFFFFFFFFFFFFFFFF)
-    add(u32, asleep, 0xFFFFFFFF)
+    atomic_add(u32, asleep, 0xFFFFFFFF)
   }
   return load(u32, word)
 }

@@ -310,7 +310,7 @@ public sealed class Cost(MachineCode code, Core core) {
                 var outside = within!.Blocks.Contains(block.Jumps) ? block.Falls : block.Jumps;
                 tests.Add(new(b, flags, last.Opcode, !within.Blocks.Contains(block.Jumps), outside != Returned && g.Blocks[outside].Steps[^1].IsFault));
             }
-            // The cases of a `usual` block say how often this jump is taken: the usual way is the more frequent one, and the other share is guessed wrong.
+            // The cases of a `workload` block say how often this jump is taken: the usual way is the more frequent one, and the other share is guessed wrong.
             // A jump out of the loop being walked takes no share: the cases' count of its turns ends the loop (Turn), and a share that kept the walk in
             // it on every turn would leave nothing to go on after the last.
             if (goes is null && last.IsConditional && !here.Longest && !leaves && g.Taken.TryGetValue(last.At, out var share)) {
@@ -403,7 +403,7 @@ public sealed class Cost(MachineCode code, Core core) {
                 turns = Math.Min(turns, Pipeline.Saturated(2, Solved(g, loop, tests, names, back.At.Known)));
                 var ended = !tests.Any(t => !t.Faults && (Counts(t, names, back.At.Known) || Always(g, loop, [t.Block]) && Until(t, names, back.At.Known) != ulong.MaxValue));
                 if (!way.Longest && loop.Usual is { } counted) {
-                    // Use the `usual` block's measured iteration count; data-dependent exits still pay a misprediction.
+                    // Use the `workload` block's measured iteration count; data-dependent exits still pay a misprediction.
                     (turns, data) = (Math.Clamp((ulong)Math.Round(counted), 1, turns), ended);
                 } else if (turns >= Nobody || turns > Many && tests.Any(t => !t.Faults && Counts(t, names, back.At.Known) && Until(t, names, back.At.Known, false) == ulong.MaxValue)) {
                     IsUnknown = true;

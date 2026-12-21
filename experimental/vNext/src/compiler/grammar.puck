@@ -218,12 +218,12 @@ const fl_plan_kw: u16 = 4096
 const fl_stop_given: u16 = 8192
 
 positional fn kw_pool() -> [u8] {
-  return "letvarifthenelseforinwhileboundunboundedreturnbreakcontinuetruefalsenullnotandoroldmatchmoduleinterfaceworldnoderawimportinputstaterandomconststructenumsetbegintickmigratefnpositionalexportforeigncellentrypassexampleeveryusualrateseatportbudgetosworldsretiringvertexfragmentdrawunsignedsignedwideunitbenchbenchmarkworkloadtypicalprofilescriptkernel"
+  return "letvarifthenelseforinwhileboundunboundedreturnbreakcontinuetruefalsenullnotandoroldmatchmoduleinterfaceworldnoderawimportinputstaterandomconststructenumflagsbegintickmigratefnpositionalexportforeigncellentrypassexamplepropertyworkloadrateseatportbudgetosworldsretiringvertexfragmentdrawunsignedsignedwideunitbenchbenchmarkusualtypicalprofilescriptkernel"
 }
 const kw_off: [u16; 69] = [
   0, 3, 6, 8, 12, 16, 19, 21, 26, 31, 40, 46, 51, 59, 63, 68, 72, 75, 78, 80, 83, 88, 94, 103, 108, 112, 115, 121, 126,
-  131, 137, 142, 148, 152, 155, 160, 164, 171, 173, 183, 189, 196, 200, 205, 209, 216, 221, 226, 230, 234, 238, 244,
-  246, 252, 260, 266, 274, 278, 286, 292, 296, 300, 305, 314, 322, 329, 336, 342, 348
+  131, 137, 142, 148, 152, 157, 162, 166, 173, 175, 185, 191, 198, 202, 207, 211, 218, 226, 234, 238, 242, 246, 252,
+  254, 260, 268, 274, 282, 286, 294, 300, 304, 308, 313, 322, 327, 334, 341, 347, 353
 ]
 const kw_flags: [u16; 69] = [
   0, fl_res, fl_res, fl_res | fl_expr_kw, fl_res, fl_res, fl_res, fl_res, fl_res, fl_res, fl_res,
@@ -461,7 +461,7 @@ positional fn begins_item(p: &Parser, i: u32) -> bool {
   let w = slice(&p, i)
   if not kw_has(w, fl_item | fl_top) and not eq(w, "raw") { return false }
   let k1 = tkind(&p, i + 1)
-  return k1 == .Name or k1 == .OpenBrace or ((eq(w, "every") or eq(w, "entry")) and k1 == .OpenParen)
+  return k1 == .Name or k1 == .OpenBrace or ((eq(w, "property") or eq(w, "entry")) and k1 == .OpenParen)
 }
 positional fn starts_item(p: &Parser) -> bool {
   if begins_item(&p, p.at) { return true }
@@ -469,7 +469,7 @@ positional fn starts_item(p: &Parser) -> bool {
   let w = cw(&p)
   if not kw_has(w, fl_item) and not is_top_start(&p) { return false }
   let k1 = peek(&p, 1)
-  if k1 == .Name and not eq(w, "example") and not eq(w, "every") and not eq(w, "usual") { return true }
+  if k1 == .Name and not eq(w, "example") and not eq(w, "property") and not eq(w, "workload") { return true }
   return k1 == .OpenBrace and kw_has(w, fl_brace_item)
 }
 positional fn outdented(p: &Parser) -> bool {
@@ -1129,7 +1129,7 @@ positional fn postfix(p: &Parser) {
   let mark = p.pending_count
   let k = cur_k(&p)
   var callable = k == .Name
-  var claims = is_at(&p, "claim")
+  var claims = is_at(&p, "view_from_pointer")
   var beside = false
   if k == .Number or k == .String {
     take(&p)
@@ -1209,7 +1209,7 @@ positional fn list(p: &Parser, mark: u32) {
   close(&p, mark, .List)
 }
 
-// Parses the arguments of a call. `claims` says that the first one is a type of view, as only `claim` takes it.
+// Parses the arguments of a call. `claims` says that the first one is a type of view, as only `view_from_pointer` takes it.
 positional fn arguments(p: &Parser, claims: bool) {
   let mark = p.pending_count
   if not expect(&p, .OpenParen) {
@@ -1854,7 +1854,7 @@ positional fn p_fields(p: &Parser, m: u32, is_state: bool) {
 }
 
 positional fn p_enum(p: &Parser, m: u32) {
-  let is_set = is_at(&p, "set")
+  let is_set = is_at(&p, "flags")
   take(&p)
   name(&p)
   let typed = if is_set then expect(&p, .Colon) else accept(&p, .Colon)
@@ -2099,7 +2099,7 @@ positional fn p_exp(p: &Parser, m: u32) {
     close(&p, m, .Constant)
   } else if eq(w, "struct") or eq(w, "state") {
     p_fields(&p, m, eq(w, "state"))
-  } else if eq(w, "enum") or eq(w, "set") {
+  } else if eq(w, "enum") or eq(w, "flags") {
     p_enum(&p, m)
   } else {
     p_fn_hdr(&p)
@@ -2160,8 +2160,8 @@ positional fn p_items(p: &Parser) {
       p_exp(&p, m)
     } else if kw_has(w, fl_block_item) {
       take(&p)
-      if eq(w, "usual") and cur_k(&p) == .Name { name(&p) }
-      if eq(w, "every") or eq(w, "usual") { p_params(&p) }
+      if eq(w, "workload") and cur_k(&p) == .Name { name(&p) }
+      if eq(w, "property") or eq(w, "workload") { p_params(&p) }
       block(&p)
       close(
         &p,
@@ -2433,7 +2433,7 @@ positional fn has_kind(nodes: [Node], count: u32, kind: SyntaxKind) -> bool {
   return false
 }
 
-every(text: [u8]) { check_tree_text(text) }
+property(text: [u8]) { check_tree_text(text) }
 
 example {
   let tokens = stack([Words.Token; 32])
@@ -2504,7 +2504,7 @@ example {
   let compounds = stack([Compound; 8])
   let diags = stack([Words.Diag; 16])
   let res = run_parse(
-    "raw module M takes A\nimport B\nrandom r timeless\nexport struct Box { lo: fixed64xN } where N in 2..=3\nenum E { a b(u8) from old_b }\nset F: u8 { x = 1 }\nstate { n: u32 = 0 from m\n  retired old_n }\npass p: graphics() {\n  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3, instances = 1\n}\nforeign win64 \"k.dll\" { fn Foo(x: ptr) -> u32 as \"Foo\" version \"v1\" }\ninterface Os platform { fn ok() -> u32 node }\nworld W { rate 60\n  seat s\n  budget { cpu 1000 ns } }\nnode N { os windows\n  rate 60\n  entry M() }\n",
+    "raw module M takes A\nimport B\nrandom r timeless\nexport struct Box { lo: fixed64xN } where N in 2..=3\nenum E { a b(u8) from old_b }\nflags F: u8 { x = 1 }\nstate { n: u32 = 0 from m\n  retired old_n }\npass p: graphics() {\n  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3, instances = 1\n}\nforeign win64 \"k.dll\" { fn Foo(x: ptr) -> u32 as \"Foo\" version \"v1\" }\ninterface Os platform { fn ok() -> u32 node }\nworld W { rate 60\n  seat s\n  budget { cpu 1000 ns } }\nnode N { os windows\n  rate 60\n  entry M() }\n",
     tokens,
     nodes,
     children,
@@ -2534,11 +2534,11 @@ example {
   d1("module M\nfn f(a: u32, b: u32, c: u32) -> bool {\n  return a < b < c\n}\n", .S008, 63)
   d1("module M\nfn f(a: u32, b: u32, c: u32) -> bool {\n  return a == 1 or b == 2 and c == 3\n}\n", .S010, 67)
   d2(
-    "module Bits\nconst all: u64 = 1\nst halves: [u64; 6] = [1, 2, 3, 4, 5, 6]\nexport fn f() -> u64 { return all }\n",
+    "module Bits\nconst all: u64 = 1\nflgs halves: [u64; 6] = [1, 2, 3, 4, 5, 6]\nexport fn f() -> u64 { return all }\n",
     .S004,
     31,
     .S001,
-    51,
+    53,
   )
   d2("mo1du\nle M\nexport fn f() -> u32 { return 1 }\n", .S004, 0, .S004, 11)
   d1("module M\nfn f() -> u32 { return 1 }\nmo1du\nle N\nfn g() -> u32 { return 2 }\n", .S004, 36)

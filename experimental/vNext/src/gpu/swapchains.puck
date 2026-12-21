@@ -126,7 +126,7 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
   if Device.observed(d = &d, result = made) != .success { return none }
   s.replacing = false
   s.chains[k & 3].state = .live
-  exchange(u32, address(s.builds), wrap(s.builds + 1))
+  atomic_exchange(u32, address(s.builds), wrap(s.builds + 1))
   return k
 }
 
@@ -325,7 +325,7 @@ fn lose_surface(d: &Device.Block, s: &Block) {
 // Retiring finished chains before building prevents resize storms from exhausting all four slots without a gap.
 export fn work(host: Host, d: &Device.Block, s: &Block) {
   let _ = host.wait(word = address(s.go), expected = u32(Ask.nothing), timeout = 2000000)
-  let asked = exchange(Ask, address(s.go), .nothing)
+  let asked = atomic_exchange(Ask, address(s.go), .nothing)
   retire(host = host, d = &d, s = &s, handed = asked != .nothing)
   if asked == .nothing { return }
   if asked == .lost { lose_surface(d = &d, s = &s) }
@@ -333,7 +333,7 @@ export fn work(host: Host, d: &Device.Block, s: &Block) {
   if d.surface != 0 or Device.new_surface(host = host, d = &d) {
     s.pending = build(d = &d, s = &s, before = s.current, forced = asked != .check)
   }
-  exchange(Turn, address(s.turn), .frame)
+  atomic_exchange(Turn, address(s.turn), .frame)
   host.wake(word = address(s.turn), count = 1)
 }
 
@@ -351,14 +351,14 @@ fn retire(host: Host, d: &Device.Block, s: &Block, handed: bool) {
 
 // Acquires the gate for destruction immediately or waits up to 2 ms for the frame thread to exit.
 fn take_gate(host: Host, s: &Block) -> bool {
-  if swap_if(Gate, at = address(s.gate), expected = .open, value = .destroying) == .open { return true }
+  if atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .destroying) == .open { return true }
   let _ = host.wait(word = address(s.gate), expected = u32(Gate.framing), timeout = 2000000)
-  return swap_if(Gate, at = address(s.gate), expected = .open, value = .destroying) == .open
+  return atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .destroying) == .open
 }
 
 /// Releases the destruction/frame gate and wakes a waiting thread.
 export fn open_gate(host: Host, s: &Block) {
-  exchange(Gate, address(s.gate), .open)
+  atomic_exchange(Gate, address(s.gate), .open)
   host.wake(word = address(s.gate), count = 1)
 }
 
@@ -367,7 +367,7 @@ export fn open_gate(host: Host, s: &Block) {
 /// Acquires the gate for one frame; returns `false` if destruction still holds it after 100 ms.
 export fn enter_frame(host: Host, s: &Block) -> bool {
   for i in 0..50 {
-    if swap_if(Gate, at = address(s.gate), expected = .open, value = .framing) == .open { return true }
+    if atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .framing) == .open { return true }
     let _ = host.wait(word = address(s.gate), expected = u32(Gate.destroying), timeout = 2000000)
   }
   return false
@@ -378,9 +378,9 @@ export fn enter_frame(host: Host, s: &Block) -> bool {
 export fn take_built(s: &Block) {
   if s.current != none {
     let prior = s.current & 3
-    exchange(State, address(s.chains[prior].state), .retiring)
+    atomic_exchange(State, address(s.chains[prior].state), .retiring)
     // Chains lost before their first acquire have no presents to wait on, so mark them done immediately.
-    if s.chains[prior].last == 0 { exchange(Use, address(s.chains[prior].use), .done) }
+    if s.chains[prior].last == 0 { atomic_exchange(Use, address(s.chains[prior].use), .done) }
   }
   s.current = s.pending
   s.pending = none
@@ -394,12 +394,12 @@ fn retry(s: &Block, forced: bool) -> u32 {
 }
 
 /// Requests an unconditional swapchain rebuild after the current frame.
-export fn rebuild(s: &Block) { exchange(Ask, address(s.rebuild), .rebuild) }
+export fn rebuild(s: &Block) { atomic_exchange(Ask, address(s.rebuild), .rebuild) }
 
 /// Transfers swapchain ownership to the worker with request `how` and waits up to 1 second for return.
 export fn handover(host: Host, s: &Block, how: Ask) {
-  exchange(Turn, address(s.turn), .worker)
-  exchange(Ask, address(s.go), how)
+  atomic_exchange(Turn, address(s.turn), .worker)
+  atomic_exchange(Ask, address(s.go), how)
   host.wake(word = address(s.go), count = 1)
   for i in 0..10 {
     if s.turn == .frame { return }
@@ -411,7 +411,7 @@ export fn handover(host: Host, s: &Block, how: Ask) {
 export fn release(s: &Block, through: u64) {
   for i in 0..4 {
     if s.chains[i].state == .retiring and s.chains[i].last <= through {
-      exchange(Use, address(s.chains[i].use), .done)
+      atomic_exchange(Use, address(s.chains[i].use), .done)
     }
   }
 }
@@ -420,4 +420,6 @@ export fn release(s: &Block, through: u64) {
 
 /// Signals that the window size changed so the swapchain extent is checked after the next frame. Does nothing if a
 /// rebuild or lost-surface request is already pending.
-export fn resized(s: &Block) { swap_if(Ask, at = address(s.rebuild), expected = .nothing, value = .check) }
+export fn resized(s: &Block) {
+  atomic_compare_exchange(Ask, at = address(s.rebuild), expected = .nothing, value = .check)
+}

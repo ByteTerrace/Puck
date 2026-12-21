@@ -113,7 +113,7 @@ export fn closest_to_box(
 }
 
 // Small ranges hit interior segments between face crossings frequently; declared ranges cover large inputs.
-every(half: fixed64x3 in 0..=4, from: fixed64x3 in -8..=8, by: fixed64x3 in -16..=16, t: fixed64 in 0..=1) {
+property(half: fixed64x3 in 0..=4, from: fixed64x3 in -8..=8, by: fixed64x3 in -16..=16, t: fixed64 in 0..=1) {
   let n = closest_to_box(half = half, from = from, by = by)
   let box = Boxes.Box(minimum = -half, maximum = half)
   n.separation == n.point - clamp(n.point, -half, half)
@@ -167,7 +167,7 @@ example {
 
 // Gallery model, not recorded: capsule core up to 2 m against a nearby box collider (docs/reference/physics.md:347;
 // worlds/standard/collision-policy.puck:7).
-usual(half: fixed64x3 in 0.25..=4, from: fixed64x3 in -6..=6, by: fixed64x3 in -2..=2) {
+workload(half: fixed64x3 in 0.25..=4, from: fixed64x3 in -6..=6, by: fixed64x3 in -2..=2) {
   closest_to_box(half = half, from = from, by = by)
 }
 
@@ -286,7 +286,7 @@ export fn closest_points(
 }
 
 // Small ranges frequently produce interior closest points on both segments.
-every(
+property(
   a: fixed64x3 in -8..=8,
   a_by: fixed64x3 in -8..=8,
   b: fixed64x3 in -8..=8,
@@ -348,7 +348,7 @@ example {
 
 // Gallery model, not recorded: sphere and capsule pairs between bodies (docs/reference/physics.md:334) with capsule
 // cores up to 2 m near each other.
-usual(a: fixed64x3 in -2..=2, a_by: fixed64x3 in -2..=2, b: fixed64x3 in -2..=2, b_by: fixed64x3 in -2..=2) {
+workload(a: fixed64x3 in -2..=2, a_by: fixed64x3 in -2..=2, b: fixed64x3 in -2..=2, b_by: fixed64x3 in -2..=2) {
   closest_points(a = a, a_by = a_by, b = b, b_by = b_by)
 }
 
@@ -529,7 +529,7 @@ export fn closest_to_cylinder(
 }
 
 // Small ranges frequently hit rims, walls, and caps; `upright` and `flat` force axial and horizontal segments with tied intervals.
-every(
+property(
   radius: fixed64 in 0..=3,
   half: fixed64 in 0..=3,
   from: fixed64x3 in -8..=8,
@@ -608,7 +608,7 @@ example {
 
 // Gallery model, not recorded: capsule core up to 2 m against a nearby cylinder of radius up to 2 m and half-height up
 // to 4 m (docs/reference/physics.md:353).
-usual(radius: fixed64 in 0.1..=2, half: fixed64 in 0.25..=4, from: fixed64x3 in -6..=6, by: fixed64x3 in -2..=2) {
+workload(radius: fixed64 in 0.1..=2, half: fixed64 in 0.25..=4, from: fixed64x3 in -6..=6, by: fixed64x3 in -2..=2) {
   closest_to_cylinder(radius = radius, half = half, from = from, by = by)
 }
 
@@ -627,7 +627,7 @@ fn beyond_root(s: u128 in 0..=1 << 97, a: u128 in 0..=1 << 73, c: u128 in 0..=1 
   return if left > right then 1 else if left < right then -1 else 0
 }
 
-every(
+property(
   s: u128 in 0..=1 << 40,
   a: u128 in 0..=1 << 40,
   c: u128 in 0..=1 << 60,
@@ -783,7 +783,7 @@ export fn shortest_exit_from_box(
   return Boxes.Exit(depth = depth, normal = (n.x, n.y, 0))
 }
 
-every(
+property(
   half: fixed64x3 in 0..=4,
   from: fixed64x3 in -6..=6,
   by: fixed64x3 in -8..=8,
@@ -836,7 +836,7 @@ example {
 
 // Gallery model, not recorded: capsule core (1.36 m, from 0.35 m radius and 2.06 m height at
 // worlds/gallery/building/layout.puck:644) overlapping a nearby box with half-extents up to 4 m (docs/reference/physics.md:347).
-usual(half: fixed64x3 in 0.25..=4, from: fixed64x3 in -4..=4, by: fixed64x3 in -1.36..=1.36) {
+workload(half: fixed64x3 in 0.25..=4, from: fixed64x3 in -4..=4, by: fixed64x3 in -1.36..=1.36) {
   shortest_exit_from_box(half = half, from = from, by = by)
 }
 

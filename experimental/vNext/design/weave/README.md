@@ -132,7 +132,7 @@ Each item still reproduces against `bootstrap/Compiler/` (verified statically; l
     const xs: [u32; 4] = [for i in 0..4 { make(i = i).x }]  // A004 under Scattered
     ```
 
-13. **`every` cannot generate views of structs (`X003`).** `Products/Trials.cs` `Edges.Makes` allows only scalar integer and fixed-point view elements (`Flocks`, `Neighborhoods`).
+13. **`property` cannot generate views of structs (`X003`).** `Products/Trials.cs` `Edges.Makes` allows only scalar integer and fixed-point view elements (`Flocks`, `Neighborhoods`).
 
     ```puck
     struct P { x: u32 }

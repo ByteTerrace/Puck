@@ -11,7 +11,7 @@ and what the language refused on the way stands below with its smallest form.
 | `army.puck` | sides with units of their own, each with a queue of orders and a trail | a population in a struct, members that hold arrays, behaviour, `Queues` |
 | `camps.puck` | camps with queues, units and a map, put back in one line | structs open in a type, start values in place |
 | `rounds.puck` | a fight in rounds, started over whole by one of its own scripts | `state = State()`, scripts that stop themselves so, names that lead to nobody |
-| `four.puck` | four in a row against an opponent that looks four moves ahead | functions that call themselves, `every` against a plain search |
+| `four.puck` | four in a row against an opponent that looks four moves ahead | functions that call themselves, `property` against a plain search |
 
 ## Refused, though right
 
@@ -25,8 +25,8 @@ and what the language refused on the way stands below with its smallest form.
 ## Missing
 
 - A population in a member of another, such as the crew of each ship in `ships: [Ship; ..=20]`, in a struct with a type left
-  open, and as a local. One in a struct has no members with scripts. `every(camp: &Camp)` draws no camp with an army.
-- `every(of: flock)` draws at most 39 places, so nothing that hangs on the 64 of a word is found by it.
+  open, and as a local. One in a struct has no members with scripts. `property(camp: &Camp)` draws no camp with an army.
+- `property(of: flock)` draws at most 39 places, so nothing that hangs on the 64 of a word is found by it.
 - A function that only reads its module's state cannot say so: there is `own: &State` and no `own: State`. So each call
   through an input counts as one that may remove members there: `for u in force.units { force.strength() u.hp }` is `E014`
   if a unit holds arrays.

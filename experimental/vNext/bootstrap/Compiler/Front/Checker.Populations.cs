@@ -359,13 +359,13 @@ public sealed partial class Checker {
         Ty.Record r => r.Names is not null || r.Members.All(m => GoesNameless(m.Type)), Ty.Enum { Optional: true, Some.Of: Ty.Record { Names: not null } } => true, _ => false,
     };
 
-    // ---- drawn by `every`
+    // ---- drawn by `property`
 
-    /// <summary>What a block `every` means by a name whose value is made of what is drawn.</summary>
+    /// <summary>What a block `property` means by a name whose value is made of what is drawn.</summary>
     readonly Dictionary<Variable, Variable> filled = [];
 
     /// <summary>
-    /// Has `every(of: flock, id: flock.Id)` draw a list for the population, with `none` for each place that is free again, and a place for the name of a member.
+    /// Has `property(of: flock, id: flock.Id)` draw a list for the population, with `none` for each place that is free again, and a place for the name of a member.
     /// </summary>
     void DrawnFor(FunctionSymbol f) {
         foreach (var (v, k) in f.Parameters.Select((v, k) => (v, k)).ToList()) {

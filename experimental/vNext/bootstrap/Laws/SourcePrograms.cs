@@ -254,7 +254,7 @@ public static class SourcePrograms {
             if (memory && rng.Next(8) == 0) {
                 Line(rng.Next(6) switch {
                     0 => $"Room(p).duos[{Value("u32", 2)}].{Pick($"hue = {Value("Hue", 2)}", $"mask = {Value("Mask", 2)}", $"n = {Value("i32", 2)}")}", 1 => $"Room(p).duos[{Value("u32", 1)}] = {Value("Duo", 2)}", 2 => $"Room(p).phases[{Value("u32", 2)}] = {Value("Phase", 2)}",
-                    3 when Named["Phase"].Whole is "u32" or "u64" && Named["Phase"].Said => $"{Pick("", "let x" + next++ + " = ")}exchange(Phase, address(Room(p).phases[{Value("u32", 1)}]), {Value("Phase", 2)})",
+                    3 when Named["Phase"].Whole is "u32" or "u64" && Named["Phase"].Said => $"{Pick("", "let x" + next++ + " = ")}atomic_exchange(Phase, address(Room(p).phases[{Value("u32", 1)}]), {Value("Phase", 2)})",
                     4 => $"store({Said("Hue")}, address(Room(p).duos[{Value("u32", 1)}].hue), {Value("Hue", 2)})", _ => $"if {Said("turn")}(&Room(p).duos[{Value("u32", 1)}], {Value("i32", 1)}) {{ {own}odd = true }}",
                 });
                 return;
@@ -262,7 +262,7 @@ public static class SourcePrograms {
             if (memory && rng.Next(5) == 0) {
                 Line(rng.Next(6) switch {
                     0 => $"Room(p).seats[{Value("u32", 2)}] = {Value("i64", 2)}", 1 => $"Room(p).pairs[{Value("u32", 2)}].n = {Value("i32", 2)}", 2 => $"Room(p).pairs[{Value("u32", 1)}] = {Value("Pair", 2)}",
-                    3 => $"Room(p).pairs[{Value("u32", 2)}].f = {Value("fixed64", 2)}", 4 => $"{Pick("add", "exchange")}(u64, address(Room(p).pairs[{Value("u32", 1)}].w), {Value("u64", 2)})", _ => $"swap_if(u64, at = address(Room(p).pairs[{Value("u32", 1)}].w), expected = {Value("u64", 1)}, value = {Value("u64", 1)})",
+                    3 => $"Room(p).pairs[{Value("u32", 2)}].f = {Value("fixed64", 2)}", 4 => $"{Pick("add", "exchange")}(u64, address(Room(p).pairs[{Value("u32", 1)}].w), {Value("u64", 2)})", _ => $"atomic_compare_exchange(u64, at = address(Room(p).pairs[{Value("u32", 1)}].w), expected = {Value("u64", 1)}, value = {Value("u64", 1)})",
                 });
                 return;
             }

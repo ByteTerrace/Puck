@@ -47,7 +47,7 @@ static class PopulationLaws {
           if step < 2 {
             if let id = own.cells.add(Cell(mark = u32(which), next = own.kept[k])) {
               own.kept[k] = id
-              say(own = &own, what = id.place)
+              say(own = &own, what = id.slot)
               say(own = &own, what = id.generation)
             } else {
               say(own = &own, what = 999)
@@ -72,7 +72,7 @@ static class PopulationLaws {
           if step == 5 {
             var seen: u32 = 0
             for (id, c) in &own.cells {
-              seen = wrap(seen * 31 + c.mark + id.place)
+              seen = wrap(seen * 31 + c.mark + id.slot)
               if c.mark % 3 == which % 3 { own.cells.remove(id) }
             }
             say(own = &own, what = seen)
@@ -81,7 +81,7 @@ static class PopulationLaws {
             var seen: u32 = 0
             for (id, c) in own.cells {
               let mark = c.mark
-              seen = wrap(seen * 31 + mark + id.place)
+              seen = wrap(seen * 31 + mark + id.slot)
               if mark & 1 == which & 1 {
                 own.cells.remove(id)
                 twice(do = (i) { own.cells.add(Cell(mark = mark / 2 + i, next = id)) })
@@ -215,7 +215,7 @@ static class PopulationLaws {
           own.boxes[0] = Box(gold = 1)
           let later = own.boxes[0].cells.add(Cell(mark = 6)) else { return false }
           own.boxes[0].cells[id] == none
-          later.place == id.place and later.generation == 2
+          later.slot == id.slot and later.generation == 2
           own.boxes = Box()
           own.boxes[0].cells.count + own.boxes[1].cells.count == 0
           own.boxes[0].gold == 3
@@ -292,7 +292,7 @@ static class PopulationLaws {
           }
         }
         fn cull(of: &cells, goes: fn(c: Cell) -> bool) { for (id, c) in of { if goes(c = c) { of.remove(id) } } }
-        every(of: &cells, least: u32) {
+        property(of: &cells, least: u32) {
           cull(of = &of, goes = (c) { c.mark < least })
           for c in of { c.mark >= least }
         }
@@ -318,7 +318,7 @@ static class PopulationLaws {
         ("E014", "fn f(own: &State, other: &State) { for c in &own.cells { own.cells = other.cells c.mark = 1 } }"),
         ("E014", "fn kill(own: &State) -> u32 { own.cells.clear() return 3 } fn g(c: &Cell, n: u32) -> u32 { c.mark = n return n } fn f(own: &State) { let x = g(c = &own.cells[own.first], n = kill(own = &own)) else { return } }"),
         ("N011", "fn f(of: cells) { of.clear() }"), ("N011", "fn f(of: cells) { for c in &of { c.mark = 1 } }"), ("N011", "fn g(of: &cells) { of.clear() } fn f(of: cells) { g(of = of) }"),
-        ("N011", "tick { first.place = 3 }"),
+        ("N011", "tick { first.slot = 3 }"),
         ("T036", "fn each(of: cells, do: fn(id: cells.Id)) { for (id, c) in of { do(id = id) } } fn f(own: &State) { each(of = own.cells, do = (id) { own.cells.remove(id) }) }"),
         ("T048", "fn f(of: &[Cell; ..=70]) { }"), ("T048", "struct Box { cells: [Cell; ..=4] } struct Room { boxes: [Box; ..=4] }"), ("T048", "struct Box { one: T cells: [Cell; ..=4] } where T in any fn f(of: &Box(u32)) { of.cells.clear() }"),
         ("T048", "struct Box { cells: [Cell; ..=4] } fn f(to: &Box, from: Box) { to = from }"), ("T048", "struct Box { cells: [Cell; ..=4] } fn f(to: &Box, from: Box) { to.cells = from.cells }"),
@@ -423,7 +423,7 @@ static class PopulationLaws {
         var cases = new Session().Check([new Source("cases.puck", Cases), Standard("populations"), Standard("views")]);
         Assert.True(cases.All.Count == 0, string.Join('\n', cases.All));
         // One place is passed over: the drawn list that shows it has that place, and the name of who is there.
-        const string Skips = "module Skips\nstruct Cell { mark: u32 = 0 }\nstate { cells: [Cell; ..=70] }\nfn cull(of: &cells) { for (id, c) in of { if id.place != 3 { of.remove(id) } } }\nevery(of: &cells, id: cells.Id) {\n  cull(of = &of)\n  of[id] == none\n}\n";
+        const string Skips = "module Skips\nstruct Cell { mark: u32 = 0 }\nstate { cells: [Cell; ..=70] }\nfn cull(of: &cells) { for (id, c) in of { if id.slot != 3 { of.remove(id) } } }\nevery(of: &cells, id: cells.Id) {\n  cull(of = &of)\n  of[id] == none\n}\n";
         var skips = new Trials().Try(new Session().Check([new Source("skips.puck", Skips), Standard("populations"), Standard("views")])).Select(d => d.ToString()).ToList();
         Assert.True(skips is [var shown] && shown.Contains("`of = [none, none, none, Cell(mark = 0)], id = 3`", StringComparison.Ordinal), $"a place that is passed over shows as {string.Join('\n', skips)}");
         foreach (var (code, line) in Refused) {
@@ -487,7 +487,7 @@ static class PopulationLaws {
             for k in 0..2 { if let id = {{flock}}.add(Sheep(mark = turn, likes = leader)) { leader = id } }
           } else {
             for (id, s) in &{{flock}} {
-              if id.place >= {{Few}} or id.place % 5 == 0 or s.mark % 4 == 0 {
+              if id.slot >= {{Few}} or id.slot % 5 == 0 or s.mark % 4 == 0 {
                 {{flock}}.remove(id)
                 continue
               }
@@ -498,7 +498,7 @@ static class PopulationLaws {
           for i in 0..{{(wool == "" ? 2 : 3)}} {
             if phase < {{Leg / 2}} and turn % 3 != i { if let id = folds[i].lambs.add(Lamb(mark = turn, likes = folds[i].first)) { folds[i].first = id } }
             for (id, l) in &folds[i].lambs {
-              if (phase >= {{Leg / 2}} and id.place >= {{Few / 13}}) or l.mark % 7 == turn % 7 {
+              if (phase >= {{Leg / 2}} and id.slot >= {{Few / 13}}) or l.mark % 7 == turn % 7 {
                 folds[i].lambs.remove(id)
                 continue
               }
@@ -606,7 +606,7 @@ static class PopulationLaws {
             import Layouts
             export fn loads(text: [u8], block: [u8], room: &[u8]) -> u32 {
               let v = stack(Layouts.Layout)
-              let types = claim(&[Layouts.Type], address(room), 64)
+              let types = view_from_pointer(&[Layouts.Type], address(room), 64)
               if Layouts.open(v = &v, types = &types, text = text) != .none { return 2 }
               let root = v.types[v.root] else { return 3 }
               return (if Layouts.holds(v = &v, block = block) then 1 else 0) + (if root.zeros then 10 else 0)

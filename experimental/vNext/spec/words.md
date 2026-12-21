@@ -42,7 +42,7 @@ Paths are under `experimental/vNext/bootstrap/Compiler/` unless noted. Every "af
 
 1. **Team slang (`Program.cs`):** `puckc: the board is the low end's; --upper goes with --weave or ask --code` → `puckc: --upper requires --weave or ask --code (puckc prices targets Zen 2).`
 2. **Loop slang (`Front/Checker.Draws.cs`):** `` `{said}` takes one index in more than one turn of {turn} `` → `` `{said}` reuses the same index across iterations of {turn} ``
-3. **Passive refusal (`Products/Usual.cs`):** `` `usual` block of `{Function}` is refused because {why} `` / `help: Draw from narrower ranges, so that fewer cases are returned from.` → `` `usual` block of `{Function}` rejected too many inputs `` / `help: Narrow parameter ranges so at least half reach the call.`
+3. **Passive refusal (`Products/Usual.cs`):** `` `workload` block of `{Function}` is refused because {why} `` / `help: Draw from narrower ranges, so that fewer cases are returned from.` → `` `workload` block of `{Function}` rejected too many inputs `` / `help: Narrow parameter ranges so at least half reach the call.`
 4. **Pronouns and metaphors (`Products/CodeListing.cs`):** `The worlds call it {calls:0.00} times a tick; its replay parts from their run, so the records do not price it:` → `` Worlds call `{m.Name}.{function}` {calls:0.00} times/tick; replay diverged, so recorded timing is omitted: ``
 5. **Clipped `<summary>` (`Front/Formula.cs`):** `/// <summary>The bits, with a sign, of the longest count.</summary>` → `/// <summary>Gets the signed bit width for both step bounds.</summary>`
 6. **Test jargon (`Front/Checker.Expressions.cs`):** `/// <summary>For the law's test of itself: a mistake planted in arithmetic past 128 bits, by number; 0 for none.</summary>` → `/// <summary>Fault-injection selector for >128-bit arithmetic tests; 0 disables injection.</summary>`
@@ -57,7 +57,7 @@ Use one term per concept. [`spec/lang.md`](lang.md) terms stay (including angle 
 |---|---|
 |variant, payload|enum alternative, value|
 |numbered enum|enum with integer type (`enum Place: u8`)|
-|flag set, flag|`set`, one name|
+|flag set, flag|`flags`, one name|
 |state field, member|`state` field, struct member|
 |integer, fixed-point, floating-point|`u32`, `fixed64`, `float32`|
 |character literal|single-quoted ASCII (`'0'`, `'\t'`)|

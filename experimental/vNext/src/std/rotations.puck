@@ -60,7 +60,7 @@ export fn compose(a: unit64x4, b: unit64x4) -> unit64x4 {
 }
 
 // Turning by both at once is turning by one and then the other.
-every(p: fixed64x3, s: unit64, q: fixed64x3, t: unit64, v: fixed64x3 in -1000..=1000) {
+property(p: fixed64x3, s: unit64, q: fixed64x3, t: unit64, v: fixed64x3 in -1000..=1000) {
   let a = from_axis_angle(axis = p, turns = s) else { return Vectors.magnitude(v = p) == 0 }
   let b = from_axis_angle(axis = q, turns = t) else { return Vectors.magnitude(v = q) == 0 }
   let c = compose(a = a, b = b)
@@ -104,7 +104,7 @@ export fn rotate_vector(q: unit64x4, v: fixed64x3) -> fixed64x3 {
   )
 }
 
-every(axis: fixed64x3, turns: unit64, v: fixed64x3 in -1000000000..=1000000000) {
+property(axis: fixed64x3, turns: unit64, v: fixed64x3 in -1000000000..=1000000000) {
   let q = from_axis_angle(axis = axis, turns = turns) else { return Vectors.magnitude(v = axis) == 0 }
   let back = rotate_vector(q = inverse(q = q), v = rotate_vector(q = q, v = v))
   Vectors.distance(a = back, b = v) < 0.001
@@ -157,7 +157,7 @@ export fn from_to(a: fixed64x3, b: fixed64x3) -> unit64x4? {
 }
 
 // It takes the way of a to that of b by at most half a turn, about an axis at right angles to both, and a to its opposite by just that.
-every(a: fixed64x3, b: fixed64x3) {
+property(a: fixed64x3, b: fixed64x3) {
   let u = Vectors.unit(v = a) else { return Vectors.magnitude(v = a) == 0 }
   let v = Vectors.unit(v = b) else { return Vectors.magnitude(v = b) == 0 }
   let q = from_to(a = a, b = b) else { return false }

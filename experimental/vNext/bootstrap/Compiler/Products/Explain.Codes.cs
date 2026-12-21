@@ -261,7 +261,7 @@ public static partial class Explain {
             /// Returns `n` plus one.
             export fn next(n: u32 in 0..100) -> u32 { return n + 1 }
             """),
-        new("E001", "Floating-point numbers stay out of simulation, `every` and `example`; they belong to shaders, and a shader built-in to a pass.",
+        new("E001", "Floating-point numbers stay out of simulation, `property` and `example`; they belong to shaders, and a shader built-in to a pass.",
             """
             module Glow
             state { level: float32 = 0 }
@@ -274,7 +274,7 @@ public static partial class Explain {
             """
             raw module Count
             state { n: u32 = 0 }
-            tick { add(u32, null, 1) }
+            tick { atomic_add(u32, null, 1) }
             """,
             """
             module Count
@@ -1089,7 +1089,7 @@ public static partial class Explain {
             state { total: u32 = 0 }
             tick {
               for k in 0..2 {
-                total = wrap(total + draw(luck, k) + draw(luck, k + 1))
+                total = wrap(total + random_at(luck, k) + random_at(luck, k + 1))
               }
             }
             """,
@@ -1099,7 +1099,7 @@ public static partial class Explain {
             state { total: u32 = 0 }
             tick {
               for k in 0..2 {
-                total = wrap(total + draw(luck, 2 * k) + draw(luck, 2 * k + 1))
+                total = wrap(total + random_at(luck, 2 * k) + random_at(luck, 2 * k + 1))
               }
             }
             """),
@@ -1147,11 +1147,11 @@ public static partial class Explain {
         new("S002", "A token stands where the grammar has no place for it.",
             """
             module Kinds
-            set Use: u32 { read = 1, write = 2 }
+            flags Use: u32 { read = 1, write = 2 }
             """,
             """
             module Kinds
-            set Use: u32 { read = 1 write = 2 }
+            flags Use: u32 { read = 1 write = 2 }
             """),
         new("S003", "A keyword cannot name a declaration.",
             """
@@ -1450,11 +1450,11 @@ public static partial class Explain {
         new("T024", "Atomic operations work on `u32` and `u64`, or an enum or flag set backed by either; `add` only on the integers.",
             """
             raw module Lock
-            export fn swap(p: ptr) -> i32 { return exchange(i32, p, 7) }
+            export fn swap(p: ptr) -> i32 { return atomic_exchange(i32, p, 7) }
             """,
             """
             raw module Lock
-            export fn swap(p: ptr) -> u32 { return exchange(u32, p, 7) }
+            export fn swap(p: ptr) -> u32 { return atomic_exchange(u32, p, 7) }
             """),
         new("T025", "Each function in an interface implementation must match the interface's parameters and return type.",
             """
@@ -1643,12 +1643,12 @@ public static partial class Explain {
             """,
             """
             module Same
-            fn same(a: T) -> T where T in whole { return a }
+            fn same(a: T) -> T where T in integer { return a }
             """),
         new("T041", "No choice of a generic type or lane count fits every argument and the result together.",
             """
             module Same
-            fn same(a: T) -> T where T in whole { return a }
+            fn same(a: T) -> T where T in integer { return a }
             export fn g() -> u32 {
               let x = same(a = 5)
               return 1
@@ -1656,7 +1656,7 @@ public static partial class Explain {
             """,
             """
             module Same
-            fn same(a: T) -> T where T in whole { return a }
+            fn same(a: T) -> T where T in integer { return a }
             export fn g() -> u32 {
               let x: u32 = same(a = 5)
               return x
@@ -1668,7 +1668,7 @@ public static partial class Explain {
             random luck
             state { total: u32 = 0 }
             tick {
-              total = wrap(next(luck) + draw(luck, 7))
+              total = wrap(next_random(luck) + random_at(luck, 7))
             }
             """,
             """
@@ -1677,7 +1677,7 @@ public static partial class Explain {
             random fate
             state { total: u32 = 0 }
             tick {
-              total = wrap(next(luck) + draw(fate, 7))
+              total = wrap(next_random(luck) + random_at(fate, 7))
             }
             """),
         new("T043", "`==` and `!=` compare whole vectors by themselves, so `all` around `==` and `any` around `!=` say nothing more.",
@@ -2096,22 +2096,22 @@ public static partial class Explain {
               budget { cpu 32 KiB, gpu 1 MiB }
             }
             """),
-        new("X001", "Put `every` and `example` in any order before `usual`.",
-            "module M fn f(x: u8) {} usual(x: u8) { f(x = x) } example { f(x = 1) }",
-            "module M fn f(x: u8) {} example { f(x = 1) } usual(x: u8) { f(x = x) }", "order"),
+        new("X001", "Put `property` and `example` in any order before `workload`.",
+            "module M fn f(x: u8) {} workload(x: u8) { f(x = x) } example { f(x = 1) }",
+            "module M fn f(x: u8) {} example { f(x = 1) } workload(x: u8) { f(x = x) }", "order"),
         new("X001", "Tests follow a function, `tick` or `begin`.",
             "module M example { true }",
             "module M fn f() {} example { f() }", "owner"),
-        new("X001", "Call `every(...)` after its `every` block.",
-            "module M fn f() {} example { every(x = 1) }",
-            "module M fn f() {} every(x: u8) { true } example { every(x = 1) }", "every"),
+        new("X001", "Call `property(...)` after its `property` block.",
+            "module M fn f() {} example { property(x = 1) }",
+            "module M fn f() {} property(x: u8) { true } example { property(x = 1) }", "property"),
         new("X001", "Use one assertion per line or combine conditions with `and`.",
             "module M fn f() {} example { true 1u8 == 1 }",
             "module M fn f() {} example { true and 1u8 == 1 }", "line"),
         new("X001", "Use a condition, assignment, void call, `let` or `for` in a test.",
             "module M fn f() {} example { var x = 0u8 }",
             "module M fn f() {} example { let x = 0u8 }", "statement"),
-        new("X002", "Examples, `every` and `usual` run only simulation code: no host, raw, foreign or cell access.",
+        new("X002", "Examples, `property` and `workload` run only simulation code: no host, raw, foreign or cell access.",
             """
             raw module Far
             cell box
@@ -2125,18 +2125,18 @@ public static partial class Explain {
             fn near(n: u32 in 0..10) -> u32 { return n + 1 }
             example { near(n = 1) == 2 }
             """),
-        new("X003", "`every` draws numbers, vectors, booleans, enums, structs of them and read-only views of all these; build other values inside it.",
+        new("X003", "`property` draws numbers, vectors, booleans, enums, structs of them and read-only views of all these; build other values inside it.",
             """
             raw module Far
             fn same(p: ptr) -> ptr { return p }
-            every(p: ptr) { same(p = p) == p }
+            property(p: ptr) { same(p = p) == p }
             """,
             """
             raw module Far
             fn same(p: u64) -> u64 { return p }
-            every(p: u64) { same(p = p) == p }
+            property(p: u64) { same(p = p) == p }
             """),
-        new("X004", "An `every` or `example` block found a case that does not hold.",
+        new("X004", "An `property` or `example` block found a case that does not hold.",
             """
             module Twice
             fn twice(x: i32 in -100..=100) -> i32 { return x * 2 }
@@ -2174,47 +2174,47 @@ public static partial class Explain {
               own.x == 0
             }
             """),
-        new("X007", "`usual` draws integers, fixed-point numbers, booleans and their vectors; build other values from them.",
+        new("X007", "`workload` draws integers, fixed-point numbers, booleans and their vectors; build other values from them.",
             """
             module Halves
             enum Phase { idle busy }
             fn pick(on: Phase) -> u32 { return 0 }
-            usual(on: Phase) { pick(on = on) }
+            workload(on: Phase) { pick(on = on) }
             """,
             """
             module Halves
             fn half(x: u32) -> u32 { return x / 2 }
-            usual(x: u32 in 0..1000) { half(x = x) }
+            workload(x: u32 in 0..1000) { half(x = x) }
             """),
-        new("X008", "A `usual` block ends by calling the function it follows.",
+        new("X008", "A `workload` block ends by calling the function it follows.",
             """
             module Halves
             fn half(x: u32) -> u32 { return x / 2 }
-            usual(x: u32 in 0..1000) { x < 500 }
+            workload(x: u32 in 0..1000) { x < 500 }
             """,
             """
             module Halves
             fn half(x: u32) -> u32 { return x / 2 }
-            usual(x: u32 in 0..1000) { half(x = x) }
+            workload(x: u32 in 0..1000) { half(x = x) }
             """),
-        new("X009", "A function with more than one `usual` block names each one.",
+        new("X009", "A function with more than one `workload` block names each one.",
             """
             module Halves
             fn half(x: u32) -> u32 { return x / 2 }
-            usual(x: u32 in 0..1000) { half(x = x) }
-            usual(x: u32 in 0..100000) { half(x = x) }
+            workload(x: u32 in 0..1000) { half(x = x) }
+            workload(x: u32 in 0..100000) { half(x = x) }
             """,
             """
             module Halves
             fn half(x: u32) -> u32 { return x / 2 }
-            usual small(x: u32 in 0..1000) { half(x = x) }
-            usual large(x: u32 in 0..100000) { half(x = x) }
+            workload small(x: u32 in 0..1000) { half(x = x) }
+            workload large(x: u32 in 0..100000) { half(x = x) }
             """),
-        new("X010", "A `usual` block that rejects more than half its draws represents too few calls to estimate timing.",
+        new("X010", "A `workload` block that rejects more than half its draws represents too few calls to estimate timing.",
             """
             module Halves
             fn half(x: u32) -> u32 { return x / 2 }
-            usual(x: u32 in 0..1000) {
+            workload(x: u32 in 0..1000) {
               x < 10
               half(x = x)
             }
@@ -2222,7 +2222,7 @@ public static partial class Explain {
             """
             module Halves
             fn half(x: u32) -> u32 { return x / 2 }
-            usual(x: u32 in 0..10) { half(x = x) }
+            workload(x: u32 in 0..10) { half(x = x) }
             """),
     ];
 }

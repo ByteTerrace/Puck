@@ -106,7 +106,7 @@ public static partial class FrontLaws {
         }
         raw module Kinds
         export struct Shape { side: u32 }
-        export set Use: u32 { read = 1 write = 2 }
+        export flags Use: u32 { read = 1 write = 2 }
         export enum Place: u8 { left = 0 right = 1 }
         export const most: u32 = 4
         export const sizes: [u32; 2] = [3, 7]
@@ -133,7 +133,7 @@ public static partial class FrontLaws {
         fn open(own: &State) { own.knock(at = 1) }
         fn close(own: &State) { own.knock.stop() }
         tick {
-          if not knock.running and knock.left == 0 { knock(at = 2) }
+          if not knock.running and knock.ticks_left == 0 { knock(at = 2) }
           open(own = &state)
           // more
         }
@@ -149,7 +149,7 @@ public static partial class FrontLaws {
           any: u32 = 0
         }
         script ride(car: &Car, to: u32 in 0..4) {
-          car.hum = next(noise)
+          car.hum = next_random(noise)
           wait 2 seconds
           car.floor = to
         }
@@ -169,7 +169,7 @@ public static partial class FrontLaws {
         ("R001", Waiting, "  shut = sat(shut + far)", "  if shut > 5 { return }\n  wait 1\n  shut += 1"), ("R001", Waiting, "  stock -= 1", "  wait 1\n  stock -= 1"),
         ("R011", Waiting, "  shut = sat(shut + far)", "  if shut > 3 { return }\n  items[shut] = 1\n  wait 1\n  items[shut] = 0"),
         ("N011", Riding, "cars[1].ride(to = 2)", "let car = cars[1]\n    car.ride(to = 2)"), ("N009", Riding, "cars[1].ride(to = 2)", "ride(to = 2)"), ("T026", Riding, "cars: [Car; 2]", "cars: [Car?; 2]"), ("T026", Riding, "cars: [Car; 2]", "cars: Car"), ("T026", Riding, "  cars: [Car; 2]\n", ""),
-        ("T026", Riding, "car: &Car", "car: &State"), ("N002", Riding, "floor: u32 = 0", "ride: u32 = 0"), ("E005", Riding, "next(noise)", "draw(noise, 1)"), ("E005", Riding, "[Car; 2]", "[Car; 70000]"),
+        ("T026", Riding, "car: &Car", "car: &State"), ("N002", Riding, "floor: u32 = 0", "ride: u32 = 0"), ("E005", Riding, "next_random(noise)", "random_at(noise, 1)"), ("E005", Riding, "[Car; 2]", "[Car; 70000]"),
         ("E016", Riding, "  car.floor = to", "  cars[0].ride(to = 1)\n  car.floor = to"), ("A013", Riding, "  wait 2 seconds", "  let other = &cars[0]\n  wait 2 seconds\n  other.floor = 1"),
         ("A013", Waiting, "let far: u32 = stock", "let far = stock"), ("A013", Waiting, "let far: u32 = stock", "let far: u32 = stock\n  let v = &items\n  wait 1\n  v[0] = 0"),
         ("A013", Waiting, "for i in 0..at", "for i in 0..u64(at)"),
@@ -194,8 +194,8 @@ public static partial class FrontLaws {
         ("R020", Waiting, "script knock(at: u32 in 0..4)", "script knock(at: u32 in 0..4) where at > 1"), ("T047", Waiting, "script knock(at: u32 in 0..4)", "script knock(at: u32 in 0..4) where at > 5"),
         ("E016", Waiting, "  shut = sat", "  knock.stop()\n  shut = sat"), ("E016", Waiting, "  shut = sat", "  close(own = &state)\n  shut = sat"),
         ("R009", Waiting, "while true { wait 1 if", "while true { if shut == 3 { continue } wait 1 if"), ("R009", Waiting, "while true { wait 1 if", "while shut < 9 { if shut == 3 { wait 1 } if"),
-        ("T022", Waiting, "  // more", "  let r = knock(at = 1)\n  shut = r"), ("N010", Waiting, "knock.left == 0", "knock.lefts == 0"), ("N011", Waiting, "  // more", "  knock.due = 3"),
-        ("N009", Waiting, "own.knock.stop()", "knock.stop()"), ("N009", Waiting, "own.knock(at = 1)", "own.shut = own.knock.left"), ("N011", Waiting, "  // more", "  knock = 3"), ("T011", Waiting, "  // more", "  let k = knock"),
+        ("T022", Waiting, "  // more", "  let r = knock(at = 1)\n  shut = r"), ("N010", Waiting, "knock.ticks_left == 0", "knock.lefts == 0"), ("N011", Waiting, "  // more", "  knock.due = 3"),
+        ("N009", Waiting, "own.knock.stop()", "knock.stop()"), ("N009", Waiting, "own.knock(at = 1)", "own.shut = own.knock.ticks_left"), ("N011", Waiting, "  // more", "  knock = 3"), ("T011", Waiting, "  // more", "  let k = knock"),
         ("T011", Waiting, "at: u32 in 0..4", "at: [u32]"), ("T033", Waiting, "knock(at = 2)", "knock(2)"), ("T018", Waiting, "knock(at = 2)", "knock()"), ("N002", Waiting, "script knock", "script open() { wait 1 }\nscript knock"),
         ("L003", View, "BODY", "const x = '\\"),
         ("L008", View, "BODY", "const x = '\\\"'"),
@@ -209,7 +209,7 @@ public static partial class FrontLaws {
         ("T015", View, "BODY", "const name = \"ferry\""),
         ("L002", View, "BODY", "const x: u8 = '0'u8"),
         ("T039", View, "BODY", "fn f() -> u8 { return ~'0' }"),
-        ("T041", View, "BODY", "fn f(a: T) -> T where T in whole { return a }\nfn g() { let x = f(a = '0') }"),
+        ("T041", View, "BODY", "fn f(a: T) -> T where T in integer { return a }\nfn g() { let x = f(a = '0') }"),
         ("R002", View, "BODY", "fn f(x: fixed64) -> fixed64 { if x <= from_raw(1) * 0.5 { return 1 / x } return 0 }"),
         ("R002", View, "BODY", "fn f(x: fixed64, y: fixed64) -> fixed64 { if x == y * 0.5 + 0.5 * y { return 1 / x } return 0 }"),
         ("R002", View, "BODY", "fn f() -> fixed64 { return 1 / (from_raw(1) * 0.5) }"),
@@ -238,20 +238,20 @@ public static partial class FrontLaws {
         ("R017", View, "BODY", "fn f(p: fixed64x2, q: fixed64x2) -> bool { return p == q * 0.5 }"),
         ("R017", View, "BODY", "fn f(p: fixed64x2, q: fixed64x2) -> bool { return any(p + q == (0, 0.1)) }"),
         ("R017", View, "BODY", "fn f(x: fixed64, y: fixed64) -> bool { return x == y * 0.25 + 0.25 * y }"),
-        ("T002", View, "BODY", "fn f(a: T) -> T where T in whole { return if a > 30 then max(a, 300) else 0 }"),
+        ("T002", View, "BODY", "fn f(a: T) -> T where T in integer { return if a > 30 then max(a, 300) else 0 }"),
         ("R001", View, "BODY", "fn f(a: T) -> T where T in unsigned { return a + 1 }"),
-        ("T005", View, "BODY", "fn f(a: T, b: fixed32) -> T where T in fraction { return a * b }"),
-        ("T039", View, "BODY", "fn f(a: T) -> T where T in fraction { let k = sqrt(max(1, 0)) return a * k }"),
+        ("T005", View, "BODY", "fn f(a: T, b: fixed32) -> T where T in fractional { return a * b }"),
+        ("T039", View, "BODY", "fn f(a: T) -> T where T in fractional { let k = sqrt(max(1, 0)) return a * k }"),
         ("T039", View, "BODY", "fn f(a: fixed64) -> fixed64 { let k = sqrt(max(1, 0)) return a * k }"),
         ("T040", View, "BODY", "fn f(a: T) -> T where T in numeral { return a }"),
-        ("T040", View, "BODY", "fn f(a: T) -> T where T in u8, whole { return a }"),
+        ("T040", View, "BODY", "fn f(a: T) -> T where T in u8, integer { return a }"),
         ("T040", View, "BODY", "fn f(a: T) -> wide(T) where T in unsigned { return wide(T)(a) }"),
         ("T040", View, "BODY", "fn f(a: unsigned(T)) -> u32 where T in i32, u32 { return 1 }"),
-        ("T040", View, "BODY", "fn f(a: u32) -> u32 where T in whole { return a }"),
-        ("T040", View, "BODY", "export fn f(a: T) -> T where T in whole { return a }"),
-        ("T041", View, "BODY", "fn f(a: T) -> T where T in whole { return a }\nexport fn g() -> u32 { let x = f(a = 5) return 1 }"),
-        ("T041", View, "BODY", "fn f(a: u32 in 0..8) -> T where T in whole { return T(a) }\nexport fn g() -> u32 { let x = f(a = 5) return 1 }"),
-        ("T041", View, "BODY", "fn f(a: T) -> T where T in whole { return a }\nexport fn g(x: fixed64) -> u32 { let y = f(a = x) return 1 }"),
+        ("T040", View, "BODY", "fn f(a: u32) -> u32 where T in integer { return a }"),
+        ("T040", View, "BODY", "export fn f(a: T) -> T where T in integer { return a }"),
+        ("T041", View, "BODY", "fn f(a: T) -> T where T in integer { return a }\nexport fn g() -> u32 { let x = f(a = 5) return 1 }"),
+        ("T041", View, "BODY", "fn f(a: u32 in 0..8) -> T where T in integer { return T(a) }\nexport fn g() -> u32 { let x = f(a = 5) return 1 }"),
+        ("T041", View, "BODY", "fn f(a: T) -> T where T in integer { return a }\nexport fn g(x: fixed64) -> u32 { let y = f(a = x) return 1 }"),
         // An integer compared with `fixed64` lanes uses whole numbers: `all(v <= n)` with `n <= 10` only proves `v <= 10`.
         ("R015", View, "BODY", "export fn bad(v: fixed64x2 in 0..=100, n: i32 in 0..=10) -> fixed64x2 in 0..=1 { if all(v <= n) { return v } return (0, 0) }"),
         // `wrap` stops at `abs`, `min`, `max`, `clamp`, and calls; `sat` holds one operation with fitting operands; formulas allow 9 digits.
@@ -259,7 +259,7 @@ public static partial class FrontLaws {
         ("R001", View, "BODY", "export fn g(x: i8) -> i8 { return sat(x * x + 1) }"),
         ("R016", View, "BODY", "export fn g(q: fixed64) -> bool { return q * 2 < 0.1234567891 }"),
         // Calls never broadcast a scalar to a vector (even when `N` is open); `fixed64x3(r)` broadcasts from a scalar.
-        ("T041", View, "BODY", "fn within(a: TxN, b: TxN, r: T) -> bool where T in fraction, N in 2..=4 { return sum((a - b) * (a - b)) <= r * r }\nexport fn g(p: fixed64x3, r: fixed64 in 0..=1) -> bool { return within(a = p, b = r, r = r) }"),
+        ("T041", View, "BODY", "fn within(a: TxN, b: TxN, r: T) -> bool where T in fractional, N in 2..=4 { return sum((a - b) * (a - b)) <= r * r }\nexport fn g(p: fixed64x3, r: fixed64 in 0..=1) -> bool { return within(a = p, b = r, r = r) }"),
         ("T001", View, "BODY", "fn within3(a: fixed64x3, b: fixed64x3, r: fixed64) -> bool { return a.x - b.x <= r }\nexport fn g(p: fixed64x3, r: fixed64) -> bool { return within3(a = p, b = r, r = r) }"),
         ("T001", View, "BODY", "export fn g(p: fixed64x3) -> fixed64x3 { return fixed64x3(p) }"),
         // Structs parameterized by `N` require an explicit lane count within the `where` bound and no other generic parameters.
@@ -267,12 +267,12 @@ public static partial class FrontLaws {
         ("T040", View, "BODY", "struct B { v: fixed64xN } where N in 2..=3\nexport fn f(b: B(4)) -> fixed64 { return 1 }"),
         ("T040", View, "BODY", "struct B { v: fixed64x2 } where N in 2..=3\nexport fn f(b: B(2)) -> fixed64 { return b.v.x }"),
         ("T040", View, "BODY", "struct B { v: fixed64x2 }\nexport fn f(b: B(2)) -> fixed64 { return b.v.x }"),
-        ("T040", View, "BODY", "struct B { v: fixed64xN } where T in fraction, N in 2..=3\nexport fn f(b: B(2)) -> fixed64 { return b.v.x }"),
+        ("T040", View, "BODY", "struct B { v: fixed64xN } where T in fractional, N in 2..=3\nexport fn f(b: B(2)) -> fixed64 { return b.v.x }"),
         ("T041", View, "BODY", "struct B { v: fixed64xN = fixed64xN(0) } where N in 2..=3\nexport fn f() -> fixed64 { let b = B() return 1 }"),
         ("T041", View, "BODY", "fn f(a: u32xN, b: u32xN) -> u32xN where N in 2..=3 { return a ^ b }\nexport fn g(x: u32, y: u32) -> u32x2 { return f(a = x, b = y) }"),
         ("T001", View, "BODY", "fn f(a: u32xN, b: u32xN) -> u32xN where N in 1..=4 { return a ^ b }\nexport fn g(x: u32) -> u32x2 { return f(a = x, b = 1) }"),
-        ("T001", View, "BODY", "fn f(a: T, b: T) -> T where T in whole { return min(a, b) }\nexport fn g(x: u32, y: u8) -> u32 { return f(a = x, b = y) }"),
-        ("E004", View, "BODY", "fn f(a: T) -> T where T in whole { return f(a = a) }"),
+        ("T001", View, "BODY", "fn f(a: T, b: T) -> T where T in integer { return min(a, b) }\nexport fn g(x: u32, y: u8) -> u32 { return f(a = x, b = y) }"),
+        ("E004", View, "BODY", "fn f(a: T) -> T where T in integer { return f(a = a) }"),
         // The depth has to get smaller with each call, by a proof that fails for the same depth again, and in each function of a cycle.
         ("E004", View, "BODY", "fn f(n: u32 in 0..=20) -> u32 depth n + 1 { return if n == 0 then 0 else f(n = n) }"),
         ("E004", View, "BODY", "fn f(n: u32 in 0..=20, m: u32 in 0..=20) -> u32 depth n + 1 { return if n < m then 0 else f(n = n - m, m = m) }"),
@@ -335,8 +335,8 @@ public static partial class FrontLaws {
         ("E012", Desk, "fn raise", "cell context fn raise"),
         ("E012", Desk, "fn raise", "fn use(p: ptr) { } fn f(s: &Seat) { use(p = &s) } fn raise"),
         ("E012", Desk, "module Desk", "interface System platform { fn start() node } module Platform implements System export fn start() { } module Desk"),
-        ("E012", Desk, "fn raise", "fn ring(p: ptr) -> u32 { return exchange(u32, p, 1) } fn raise"),
-        ("E012", Desk, "fn raise", "fn view(p: ptr) -> [u8] { return claim([u8], p, 4) } fn raise"),
+        ("E012", Desk, "fn raise", "fn ring(p: ptr) -> u32 { return atomic_exchange(u32, p, 1) } fn raise"),
+        ("E012", Desk, "fn raise", "fn view(p: ptr) -> [u8] { return view_from_pointer([u8], p, 4) } fn raise"),
         ("E012", Desk, "fn raise", "foreign puck { fn run() -> u32 } fn raise"),
         ("N005", Stub, "foreign win64 {", "foreign puck \"os\" {"),
         ("E008", Stub, "foreign win64 {\n  fn window", "foreign c {\n  fn window"),
@@ -358,8 +358,8 @@ public static partial class FrontLaws {
         ("T011", Lift, "height = clamp", "count = primes height = clamp"), ("T012", Stub, "message: u32", "message: fixed64x2"), ("N001", Lift, "at: fixed64x2 =", "at: vec2 ="), ("T014", Lift, "count: i32 = 0", "count: pool = 0"),
         ("T015", Lift, "const stride: fixed64 = 0.01", "const stride: ptr = 0.01"), ("T016", Lift, "[2, 3, 5]", "[2, 3]"), ("T016", Lift, "[2, 3, 5]", "(2, 3, 5)"), ("S010", Lift, "height + step", "height + (if on or on and on then step else 0)"), ("T018", Lift, ", -1, 1)\n", ", -1)\n"),
         ("T019", Stub, "return sum & 255", "return abs(sum) & 255"), ("T020", Lift, "height + step", "height[0] + step"), ("T021", Lift, "height = clamp", "let p = Pair(a = 1) height = clamp"), ("T022", Lift, "height = clamp", "height height = clamp"), ("T022", Lift, "{ return x * 2 }", "{ x * 2 }"), ("T022", Stub, "sum = wrap(sum + table[i]) }", "sum = wrap(sum + table[i]) sum }"),
-        ("T024", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) exchange(i32, buffer, 7)"), ("T018", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) swap_if(u32, buffer, 7)"),
-        ("T027", Kinds, "enum Place: u8", "enum Place: fixed64"), ("T027", Kinds, "set Use: u32", "set Use: u128"), ("T028", Kinds, "right = 1", "right = 0"), ("T028", Kinds, "{ idle busy", "{ idle = 0 busy"), ("T028", Kinds, "write = 2", "write = 1"), ("A003", Kinds, "right = 1", "right"), ("T010", Kinds, "{ left = 0 right = 1 }", "{ }"),
+        ("T024", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) atomic_exchange(i32, buffer, 7)"), ("T018", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) atomic_compare_exchange(u32, buffer, 7)"),
+        ("T027", Kinds, "enum Place: u8", "enum Place: fixed64"), ("T027", Kinds, "flags Use: u32", "flags Use: u128"), ("T028", Kinds, "right = 1", "right = 0"), ("T028", Kinds, "{ idle busy", "{ idle = 0 busy"), ("T028", Kinds, "write = 2", "write = 1"), ("A003", Kinds, "right = 1", "right"), ("T010", Kinds, "{ left = 0 right = 1 }", "{ }"),
         ("T002", Kinds, "right = 1", "right = 256"), ("N002", Kinds, "right = 1", "left = 1"), ("F001", Kinds, "from working", "from idle"), ("F002", Kinds, "from working", "from working retired gone"),
         ("F001", Kinds, "from width", "from phase"), ("F002", Kinds, "retired old_size", "retired shape"), ("N006", Kinds, "size2: u64 from", "again: Row size2: u64 from"), ("N006", Kinds, "right = 1", "right = u8(Place.left) + 1"),
         ("T029", Kinds, "export struct Shape", "struct Inner { x: u32 }\nexport struct Wrap { inner: [Inner; 2] }\nexport struct Shape"), ("T029", Kinds, "export fn grow(s: &Shape) -> u32", "enum Tone { low }\nexport fn tone() -> Tone { return .low }\nexport fn grow(s: &Shape) -> u32"),
@@ -386,13 +386,13 @@ public static partial class FrontLaws {
         ("X002", Kinds, "{ return s.side }", "{ return s.side }\ncell box\nfn far() -> ptr { return address(box) }\nexample { far() == null }"),
         ("D001", Kinds, "enum Phase {", "/// What a row does.\nenum Phase {"), ("D002", Kinds, "export fn grow(s:", "/// The side of `t`.\nexport fn grow(s:"),
         ("D002", Kinds, "export fn grow(s:", "/// What `Shape.sid` has, or `s.side`.\nexport fn grow(s:"), ("D003", Kinds, "export const most", "/// As old_size had it.\nexport const most"),
-        ("E002", Lift, "height = clamp", "add(u32, null, 1) height = clamp"), ("E004", Lift, "return x * 2", "return twice(x)"),
+        ("E002", Lift, "height = clamp", "atomic_add(u32, null, 1) height = clamp"), ("E004", Lift, "return x * 2", "return twice(x)"),
         ("E003", Lift, "shown(height)), 0, 1)", "shown(height)), float32((i - 5) % 3), 1)"),
-        ("E005", Lift, "(corner(i) + (", "(corner(i) * height + ("), ("E005", Lift, "fn twice(x: fixed64) -> fixed64 { return x * 2 }", "random luck\nfn twice(x: fixed64) -> fixed64 { return x * fixed64(next(luck) >> 31) }"),
-        ("T042", Lift, "tick {\n  let step", "random luck timeless\ntick {\n  count = i32(next(luck) >> 2)\n  let step"),
-        ("T042", Lift, "tick {\n  let step", "random luck\ntick {\n  count = i32(next(luck) >> 2)\n  on = draw(luck, 7) > 5\n  let step"),
-        ("R019", Lift, "tick {\n  let step", "random luck\ntick {\n  for k in 0..2 { count = i32(draw(luck, k) >> 2) + i32(draw(luck, k + 1) >> 2) }\n  let step"),
-        ("R019", Lift, "tick {\n  let step", "random luck\ntick {\n  for k in 0..2 { count = i32(draw(luck, 3) >> 2) }\n  let step"),
+        ("E005", Lift, "(corner(i) + (", "(corner(i) * height + ("), ("E005", Lift, "fn twice(x: fixed64) -> fixed64 { return x * 2 }", "random luck\nfn twice(x: fixed64) -> fixed64 { return x * fixed64(next_random(luck) >> 31) }"),
+        ("T042", Lift, "tick {\n  let step", "random luck timeless\ntick {\n  count = i32(next_random(luck) >> 2)\n  let step"),
+        ("T042", Lift, "tick {\n  let step", "random luck\ntick {\n  count = i32(next_random(luck) >> 2)\n  on = random_at(luck, 7) > 5\n  let step"),
+        ("R019", Lift, "tick {\n  let step", "random luck\ntick {\n  for k in 0..2 { count = i32(random_at(luck, k) >> 2) + i32(random_at(luck, k + 1) >> 2) }\n  let step"),
+        ("R019", Lift, "tick {\n  let step", "random luck\ntick {\n  for k in 0..2 { count = i32(random_at(luck, 3) >> 2) }\n  let step"),
         ("E006", Lift, "height = clamp", "let c = corner(0) height = clamp"), ("E007", Lift, "shown(height)", "shown(i)"),
         ("R001", Lift, "height = clamp", "count = count + 1 height = clamp"), ("R002", Lift, "height + step", "height / offset"), ("R003", Lift, "height = clamp", "count = count / (if count == 0 then 1 else count) height = clamp"),
         ("R004", Lift, "height = clamp", "count = count >> count height = clamp"), ("R005", Stub, "table[i & 3]", "table[i]"), ("R006", Lift, "step, -1, 1)", "step, 1, -1)"), ("R007", Lift, "height = clamp", "count = round(offset) height = clamp"),
@@ -418,7 +418,7 @@ public static partial class FrontLaws {
         ("R011", View, "BODY", "export fn f(data: [u8]) -> u8 { var v = data var c: u8 = 0 for i in 0..length(v) bound 100 { c = v[i] for j in 0..2 { v = data[0..0] } } return c }"),
         ("R011", View, "BODY", "export fn f(to: &[u8], at: u64, text: [u8]) { if at <= length(to) { let room = to[at..] for i in 0..length(text) bound 65536 { room[i] = text[i] } } }"),  // `room` may be shorter than `text`
         ("R011", View, "BODY", "export fn f(v: &[u8]) { if length(v) >= 3 { store(u32, v, 1) } }"),
-        ("R011", View, "BODY", "export fn f(p: ptr, n: u64) -> u64 { return length(claim([u8], p, n)) }"), ("R011", View, "BODY", "export fn f(p: ptr) -> u64 { return length(claim([u32], p, 1073741824)) }"),  // view size limit is 2^32 - 1 bytes
+        ("R011", View, "BODY", "export fn f(p: ptr, n: u64) -> u64 { return length(view_from_pointer([u8], p, n)) }"), ("R011", View, "BODY", "export fn f(p: ptr) -> u64 { return length(view_from_pointer([u32], p, 1073741824)) }"),  // view size limit is 2^32 - 1 bytes
         ("R008", View, "BODY", "export fn f(v: [u32; 1073741824]) -> u64 { return size(v) }"),
         ("R008", View, "BODY", "struct Huge { a: [u32; 1073741824] }\nexport fn f(h: &Huge) -> u64 { return size(h.a) }"),
         ("R008", View, "BODY", "struct Giant { a: [[u8; 65536]; 65536] }\nexport fn f(g: &Giant) -> u64 { return size(g.a) }"),
@@ -508,7 +508,7 @@ public static partial class FrontLaws {
         Assert.True(edited.Contains("let a = stack([[u8; 2]; 2])") && Compile(edited).All.Count == 0, $"The suggested buffer must check.\n{edited}");
         foreach (var gap in new[] { "", "\t" }) {
             var order = Compile("module Test\nfn f(x: u8) -> u8 { return x }\nusual" + gap + "(x: u8) { f(x = x) }\nexample { true }\n");
-            Assert.True(order.All is [{ Code: "X001", Message.Help: { } move }] && move.Contains("`usual`"), $"A test after `usual` needs a placement error.\n{string.Join('\n', order.All)}");
+            Assert.True(order.All is [{ Code: "X001", Message.Help: { } move }] && move.Contains("`workload`"), $"A test after `workload` needs a placement error.\n{string.Join('\n', order.All)}");
         }
         // A world whose port reads an export that has an error is not composed.
         var worlds = new Session().Compile([

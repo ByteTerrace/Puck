@@ -21,7 +21,7 @@ fn near(keys: [u64]) -> bool {
   return true
 }
 
-every(keys: [u64]) {
+property(keys: [u64]) {
   let down = stack([u64; 1])
   for i in 1..length(keys) bound 64 { down[0] = wrap(down[0] + (if keys[i] < keys[i - 1] then 1 else 0)) }
   near(keys = keys) == (down[0] <= length(keys) / 8)
@@ -108,7 +108,7 @@ fn deciding(keys: [u64]) -> u64 {
 }
 
 // The deciding bits alone order any two keys as all bits do.
-every(keys: [u64]) {
+property(keys: [u64]) {
   let bits = deciding(keys = keys)
   for i in 0..length(keys) bound 64 {
     for j in 0..length(keys) bound 64 { (keys[i] < keys[j]) == (keys[i] & bits < keys[j] & bits) }
@@ -194,7 +194,7 @@ export fn sort_by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32])
 
 // Without room, up to `few` keys are sorted and more are left as they were. With it, each key comes with its id, in order,
 // and those of one key as they came. That leaves no key out: no id comes twice.
-every(keys: [u64]) {
+property(keys: [u64]) {
   let n = min(length(keys), 40)
   let sorted = stack([u64; 40])
   let ids = stack([u32; 41])
@@ -363,7 +363,7 @@ export fn sort(
 }
 
 // Each element is still there, none stands before one that belongs before it, and equals keep the order that they came in.
-every(all: [u8x2]) {
+property(all: [u8x2]) {
   let n = min(length(all), 64)
   let sorted = stack([u8x2; 64])
   for i in 0..n { sorted[i] = (all[i].x % 5, i) }
@@ -386,7 +386,7 @@ example {
 }
 
 // A hand or a list of units on a screen, by a number that each has.
-usual(seed: u32) {
+workload(seed: u32) {
   let units = stack([u8x4; 32])
   for i in 0..32 { units[i] = (wrap((seed ^ i) * 2654435761) >> 24, i, 0, 0) }
   sort(items = units, less = (a, b) { a.x < b.x })
@@ -405,7 +405,7 @@ fn questions(n: u32 in 0..=300) -> u32? {
   return asked
 }
 
-every(n: u32 in 0..=300) {
+property(n: u32 in 0..=300) {
   let asked = questions(n = n) else { return false }
   let halvings = if n == 0 then 0 else 32 - lzcnt(n - 1)  // log2 n, rounded up
   asked <= n * halvings

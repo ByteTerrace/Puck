@@ -22,7 +22,7 @@ export fn decode2(key: u64) -> i32x2 {
   return (wrap(Bits.gather2(x = key) ^ sign), wrap(Bits.gather2(x = key >> 1) ^ sign))
 }
 
-every(cell: i32x2) {
+property(cell: i32x2) {
   let back = decode2(key = encode2(cell = cell))
   back.x == cell.x and back.y == cell.y
 }
@@ -57,7 +57,7 @@ export fn decode3(key: u64 in 0..=last) -> i32x3 in -side..side {
   return (x, y, z)
 }
 
-every(cell: i32x3 in -side..side) {
+property(cell: i32x3 in -side..side) {
   let back = decode3(key = encode3(cell = cell))
   back.x == cell.x and back.y == cell.y and back.z == cell.z
 }
@@ -77,7 +77,7 @@ export fn is_less2(a: fixed64x2, b: fixed64x2) -> bool {
       else a.y < b.y
 }
 
-every(a: i32x2, b: i32x2) {
+property(a: i32x2, b: i32x2) {
   let p = (fixed64(a.x), fixed64(a.y))
   let q = (fixed64(b.x), fixed64(b.y))
   is_less2(a = p, b = q) == (encode2(cell = a) < encode2(cell = b))
@@ -99,7 +99,7 @@ export fn is_less3(a: fixed64x3, b: fixed64x3) -> bool {
   return if Bits.has_lower_top_bit(a = z, b = y) then a.y < b.y else a.z < b.z
 }
 
-every(a: i32x3 in -side..side, b: i32x3 in -side..side) {
+property(a: i32x3 in -side..side, b: i32x3 in -side..side) {
   let p: fixed64x3 = a
   let q: fixed64x3 = b
   is_less3(a = p, b = q) == (encode3(cell = a) < encode3(cell = b))
@@ -126,7 +126,7 @@ export fn level3(a: u64 in 0..=last, b: u64 in 0..=last) -> u32 in 0..=22 {
 }
 
 // Cubes of side 2^k hold the keys that agree past their lowest 3 * k bits.
-every(a: u64 in 0..=last, x: u64 in 0..=last, n: u64 in 0..64) {
+property(a: u64 in 0..=last, x: u64 in 0..=last, n: u64 in 0..64) {
   let b = a ^ (x >> n)
   let k = level3(a = a, b = b)
   k <= 21 and a >> min(3 * k, 63) == b >> min(3 * k, 63)
@@ -178,7 +178,7 @@ export fn next_in_box2(key: u64, low: u64, high: u64) -> u64? {
 }
 
 // No cell inside [low, high] has a key strictly between key and found. As drawn, a and b may bound nothing.
-every(from: i32x2 in -8..8, a: i32x2 in -8..8, b: i32x2 in -8..8, other: i32x2 in -8..8, drawn: bool) {
+property(from: i32x2 in -8..8, a: i32x2 in -8..8, b: i32x2 in -8..8, other: i32x2 in -8..8, drawn: bool) {
   let low = if drawn then a else min(a, b)
   let high = if drawn then b else max(a, b)
   let key = encode2(cell = from)
@@ -214,7 +214,7 @@ export fn next_in_box3(key: u64 in 0..=last, low: u64 in 0..=last, high: u64 in 
 }
 
 // As for next2, with one axis more.
-every(from: i32x3 in -4..4, a: i32x3 in -4..4, b: i32x3 in -4..4, other: i32x3 in -4..4, drawn: bool) {
+property(from: i32x3 in -4..4, a: i32x3 in -4..4, b: i32x3 in -4..4, other: i32x3 in -4..4, drawn: bool) {
   let low = if drawn then a else min(a, b)
   let high = if drawn then b else max(a, b)
   let key = encode3(cell = from)

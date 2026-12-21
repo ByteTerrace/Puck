@@ -19,21 +19,21 @@ public sealed partial class Checker {
     static readonly string[] Conversions = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Bool or Kind.Snorm16 or Kind.Float16)).Select(k => k.Name)];
     /// <summary>Parameter names for built-ins whose arguments share types and can be transposed; other built-ins are positional.</summary>
     static readonly Dictionary<string, string[]> ArgumentNames = new(StringComparer.Ordinal) {
-        ["swap_if"] = ["at", "expected", "value"], ["add_carry"] = ["a", "b", "carry"], ["sub_borrow"] = ["a", "b", "borrow"], ["cpuid"] = ["leaf", "subleaf"],
+        ["atomic_compare_exchange"] = ["at", "expected", "value"], ["add_carry"] = ["a", "b", "carry"], ["sub_borrow"] = ["a", "b", "borrow"], ["cpuid"] = ["leaf", "subleaf"],
         ["sha256_rnds2"] = ["hgdc", "feba", "words"], ["sha256_msg1"] = ["words", "next"], ["sha256_msg2"] = ["words", "last"],
     };
     static readonly Dictionary<string, Ty[]> ArgumentTypes = new(StringComparer.Ordinal) {
-        ["swap_if"] = [Ty.U32, Ty.Ptr, Ty.U32, Ty.U32], ["add_carry"] = [Ty.U64, Ty.U64, Ty.Bool], ["sub_borrow"] = [Ty.U64, Ty.U64, Ty.Bool],
+        ["atomic_compare_exchange"] = [Ty.U32, Ty.Ptr, Ty.U32, Ty.U32], ["add_carry"] = [Ty.U64, Ty.U64, Ty.Bool], ["sub_borrow"] = [Ty.U64, Ty.U64, Ty.Bool],
         ["sha256_rnds2"] = [Ty.Words, Ty.Words, Ty.Words], ["sha256_msg1"] = [Ty.Words, Ty.Words], ["sha256_msg2"] = [Ty.Words, Ty.Words],
     };
     static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
         ["unit_vector"] = 1,
-        ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["sqrt"] = 1, ["isqrt"] = 1, ["raw"] = 1, ["from_raw"] = 1, ["unit_raw"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
+        ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["sqrt"] = 1, ["isqrt"] = 1, ["raw"] = 1, ["from_raw"] = 1, ["unit_from_raw"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["latest"] = 1, ["shown"] = 1, ["shown_now"] = 1, ["shown_before"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
-        ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
-        ["shade_sin"] = 1, ["shade_cos"] = 1, ["shade_angle"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
-        ["next"] = 1, ["draw"] = 2, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["greatest"] = 1, ["least"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
-        ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["claim"] = 3,
+        ["atomic_exchange"] = 3, ["atomic_add"] = 3, ["atomic_compare_exchange"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
+        ["sin_turns"] = 1, ["cos_turns"] = 1, ["angle_turns"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
+        ["next_random"] = 1, ["random_at"] = 2, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["greatest"] = 1, ["least"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
+        ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["view_from_pointer"] = 3,
     };
 
     /// <summary>Identifies what a callee name before parentheses resolves to, checked in enum order.</summary>
@@ -135,7 +135,7 @@ public sealed partial class Checker {
             case Called.Sum: return Summed(s, ArgumentsOf(s)[0].Value, want);
             case Called.All or Called.Any: return AskedOfLanes(s, name, ArgumentsOf(s)[0].Value, kind == Called.All);
             case Called.Block: return showing ? Played(s, name) : Bad("N001", callee.Span, new($"Cannot call `{name}` here") {
-                Note = $"Only a world, `example`, or `every` block can run `{name}`.",
+                Note = $"Only a world, `example`, or `property` block can run `{name}`.",
                 Help = "Move this logic into a helper function and call it instead.",
             }, Stand(s.Span, "0"));
             // Type calls and unknown names are handled below.
@@ -169,9 +169,9 @@ public sealed partial class Checker {
         var near = Nearest.To(name, Callable);
         return Bad("N001", callee.Span, new($"Cannot find function `{name}`") {
             Name = name,
-            Help = name == "State" ? $"The start value of a state can only be assigned to it. {Instead()}" : near is null || Conversions.Contains(near) || !module.Raw && near is "claim" or "address" or "exchange" or "add" or "swap_if"
+            Help = name == "State" ? $"The start value of a state can only be assigned to it. {Instead()}" : near is null || Conversions.Contains(near) || !module.Raw && near is "view_from_pointer" or "address" or "atomic_exchange" or "atomic_add" or "atomic_compare_exchange"
                 ? "Check the function name and qualify imported functions with their module." : $"Did you mean `{near}`?",
-        }, near is null ? Stand(s.Span, "0") : (Conversions.Contains(near) || !module.Raw && near is "claim" or "address" or "exchange" or "add" or "swap_if" ? Stand(callee.Span, near) : Replace(callee.Span, near)));
+        }, near is null ? Stand(s.Span, "0") : (Conversions.Contains(near) || !module.Raw && near is "view_from_pointer" or "address" or "atomic_exchange" or "atomic_add" or "atomic_compare_exchange" ? Stand(callee.Span, near) : Replace(callee.Span, near)));
     }
 
     /// <summary>Checks an enum payload constructor call such as <c>.body(me)</c>.</summary>
@@ -268,7 +268,7 @@ public sealed partial class Checker {
             }
             return at.Type.IsUnknown || r.IsBroken ? UnknownValue
                 : r.HoldsView ? Bad("T031", s.Span, new($"Cannot access `{r}` directly at a pointer because it contains a view") {
-                    Help = "Pass a typed view instead. In raw code `claim` requires valid storage, including every embedded view.",
+                    Help = "Pass a typed view instead. In raw code `view_from_pointer` requires valid storage, including every embedded view.",
                 }, Stand(s.Span, Zero(r))) : Remembered(r, at, s.Span);
         }
         return RecordValue(s, r);
@@ -830,7 +830,7 @@ public sealed partial class Checker {
 
     /// <summary>Looks for calls, random draws and atomic updates that may make reordering observable.</summary>
     bool Acts(Syntax s) => s.Kind == SyntaxKind.Invoke && (s.Nodes[0].Kind == SyntaxKind.Select ? TypeNamed(s.Nodes[0]) is null : s.Nodes[0].Text is var f
-        && (functions.ContainsKey(f) || externals.ContainsKey(f) || f is "next" or "draw" or "add" or "exchange" or "swap_if")) || s.Nodes.Any(Acts);
+        && (functions.ContainsKey(f) || externals.ContainsKey(f) || f is "next_random" or "random_at" or "atomic_add" or "atomic_exchange" or "atomic_compare_exchange")) || s.Nodes.Any(Acts);
 
     Expr RecordValue(Syntax s, Ty.Record r) {
         var args = ArgumentsOf(s);
@@ -925,7 +925,7 @@ public sealed partial class Checker {
         var args = ArgumentsOf(s);
         var need = name == "clamp" && args.Count == 1 ? 1 : BuiltIns.GetValueOrDefault(name, 1);
         var argumentNames = ArgumentNames.GetValueOrDefault(name);
-        if (!Counted(s, name, need, ArgumentTypes.GetValueOrDefault(name), names: name == "swap_if" ? (string?[])[null, .. argumentNames!] : argumentNames) || !ByName(s, name, argumentNames, name == "swap_if" ? 1 : 0)) {
+        if (!Counted(s, name, need, ArgumentTypes.GetValueOrDefault(name), names: name == "atomic_compare_exchange" ? (string?[])[null, .. argumentNames!] : argumentNames) || !ByName(s, name, argumentNames, name == "atomic_compare_exchange" ? 1 : 0)) {
             return UnknownValue;
         }
         if (name == "xcr0") {
@@ -934,7 +934,7 @@ public sealed partial class Checker {
         }
         var first = args[0].Value;
         switch (name) {
-            case "next" or "draw":
+            case "next_random" or "random_at":
                 return Drawn(s, name, first, args.Count > 1 ? args[1].Value : null);
             case "wrap" or "sat": {
                 if (Typeless(s, name, want) is { } none) return none;
@@ -964,13 +964,13 @@ public sealed partial class Checker {
                 (a, b) = Met(s, first, args[1].Value, a, b);
                 return Least(s, name == "min" ? Arith.Min : Arith.Max, a, b, first, args[1].Value);
             }
-            case "raw" or "from_raw" or "unit_raw": {
+            case "raw" or "from_raw" or "unit_from_raw": {
                 // Reinterprets bits lane by lane (see spec/arithmetic.md): `fixed64x2` converts to `i64x2`, and back.
                 var a = Unwrapped(() => Bind(first, name == "raw" ? Ty.Fixed64 : Ty.I64));
                 if (a.Type.IsUnknown) return a;
                 if (a.Type.Pir is not { } t || (name == "raw" ? t.Kind is not (Kind.Fixed64 or Kind.Unit64) : t.Kind != Kind.I64))
                     return Bad("T001", first.Span, new($"`{name}` expects `{(name == "raw" ? "fixed64` or `unit64" : "i64")}` or a vector of it, but found `{a.Type}`"), Stand(first.Span, "0"));
-                var kind = name == "raw" ? Kind.I64 : name == "unit_raw" ? Kind.Unit64 : Kind.Fixed64;
+                var kind = name == "raw" ? Kind.I64 : name == "unit_from_raw" ? Kind.Unit64 : Kind.Fixed64;
                 var to = new Ty.Plain(t.IsVector ? PType.Vec(kind, t.Lanes) : PType.Of(kind));
                 BigInteger Clip(BigInteger x) => kind == Kind.Fixed64 ? BigInteger.Max(-long.MaxValue, x) : x;
                 return a is Literal && !t.IsVector ? Constant(to, Clip(a.Range.Low)) :
@@ -1140,8 +1140,8 @@ public sealed partial class Checker {
                     }, Stand(s.Span, "(0, 0)"))
                     : a.Type.IsUnknown ? a : new Corner(a);
             }
-            case "claim":
-                NeedsRaw(s.Span, "claim", "take a view and slice it instead");
+            case "view_from_pointer":
+                NeedsRaw(s.Span, "view_from_pointer", "take a view and slice it instead");
                 return Claimed(s);
             case "load": {
                 var type = MemoryType(first);
@@ -1159,7 +1159,7 @@ public sealed partial class Checker {
             case "store": return Bad("T022", s.Span, new("`store` does not return a value") {
                 Help = "Call `store(...)` as its own statement.",
             }, Stand(s.Span, "0"));
-            case "exchange" or "add" or "swap_if": {
+            case "atomic_exchange" or "atomic_add" or "atomic_compare_exchange": {
                 NeedsRaw(s.Span, "an atomic on an address", "call a module that owns the shared word instead");
                 Node(s.Span, "it changes memory that threads share");
                 var type = MemoryType(first);
@@ -1169,11 +1169,11 @@ public sealed partial class Checker {
                     return UnknownValue;
                 }
                 // Exchange and swap accept enums and flag sets backed by u32 or u64. Addition could produce an invalid variant.
-                var shared = type is Ty.Enum e && name != "add" ? e.Number : type;
+                var shared = type is Ty.Enum e && name != "atomic_add" ? e.Number : type;
                 if (shared != Ty.U32 && shared != Ty.U64) {
-                    return Bad("T024", first.Span, new($"Atomic `{name}` requires {(name == "add" ? "`u32` or `u64`" : "`u32`, `u64` or an enum or flag set backed by either")}, but found `{type}`"), Stand(s.Span, Zero(type)));
+                    return Bad("T024", first.Span, new($"Atomic `{name}` requires {(name == "atomic_add" ? "`u32` or `u64`" : "`u32`, `u64` or an enum or flag set backed by either")}, but found `{type}`"), Stand(s.Span, Zero(type)));
                 }
-                var op = name switch { "exchange" => AtomicOp.Exchange, "add" => AtomicOp.Add, _ => AtomicOp.SwapIf };
+                var op = name switch { "atomic_exchange" => AtomicOp.Exchange, "atomic_add" => AtomicOp.Add, _ => AtomicOp.SwapIf };
                 return new AtomicUpdate(type, op, operands[0], op == AtomicOp.SwapIf ? operands[1] : null, operands[^1]);
             }
             case "stack" when StateOf(first) is { } of: return Beginning(s, first, of);
@@ -1246,7 +1246,7 @@ public sealed partial class Checker {
             case "length" when LevelsOf(first) is var (tabled, sizes): Tabled(first, tabled, s.Span); return Number(sizes[0]);
             case "length" when ResolveWide(first) is var (listed, rows): Tabled(first, listed, s.Span); return Number(rows.Count);
             case "length" when first.Kind != SyntaxKind.Text && Lengths(first) is { } counted: return After(counted.First, counted.Length);
-            case "sqrt" or "shade_sin" or "shade_cos" or "shade_angle" or "fract" or "smoothstep" or "pow" or "exp": return Shaded(s, name, args, want);
+            case "sqrt" or "sin_turns" or "cos_turns" or "angle_turns" or "fract" or "smoothstep" or "pow" or "exp": return Shaded(s, name, args, want);
             case "length": return first.Kind != SyntaxKind.Text ? Unsaid(first) ? UnknownValue : Bad("T001", first.Span, Uncounted(first), Stand(s.Span, "0"))
                 : Constant(Ty.U64, System.Text.Encoding.UTF8.GetByteCount(first.Tree.TokenAt(first.First).Value!));
             default:
@@ -1635,13 +1635,13 @@ public sealed partial class Checker {
         // Untyped literals adopt the peer argument type, or the expected type when all arguments are untyped.
         var types = args.Select(a => Unwrapped(() => Own(a.Value)) ?? (Unwrapped(() => Quietly(a.Value, null)).Type.Pir is { IsVector: true } lanes ? new Ty.Plain(lanes with { Kind = Kind.Float32 }) : null)).OfType<Ty>().ToList();
         var type = types.FirstOrDefault(t => t.IsUnknown) ?? types.MaxBy(t => t.Pir?.Lanes ?? 0) ?? (want?.Pir is { Kind: Kind.Float32 } ? want : Ty.Float32);
-        if (!type.IsUnknown && (type.Pir is not { Kind: Kind.Float32 } t || name == "shade_angle" && t.Lanes != 2)) {
-            return Bad("T001", s.Span, new($"`{name}` expects {(name == "shade_angle" ? "`float32x2`" : "`float32` or a `float32` vector")}, but found `{type}`"), Stand(s.Span, "0"));
+        if (!type.IsUnknown && (type.Pir is not { Kind: Kind.Float32 } t || name == "angle_turns" && t.Lanes != 2)) {
+            return Bad("T001", s.Span, new($"`{name}` expects {(name == "angle_turns" ? "`float32x2`" : "`float32` or a `float32` vector")}, but found `{type}`"), Stand(s.Span, "0"));
         }
         // Allow a scalar edge or exponent to broadcast across vector lanes in `smoothstep` and `pow`.
         var values = args.Select(a => Unwrapped(() => Bind(a.Value, type) is var v && v.Type == Ty.Float32 && name is "smoothstep" or "pow" ? v : Fit(a.Value, type))).ToArray();
         Shades(s.Span, name);
-        return values.Any(v => v.Type.IsUnknown) ? UnknownValue : new Shading(name == "shade_angle" ? Ty.Float32 : type, name, values);
+        return values.Any(v => v.Type.IsUnknown) ? UnknownValue : new Shading(name == "angle_turns" ? Ty.Float32 : type, name, values);
     }
 
     /// <summary>Selects the floating-point overload in shaders or for floating-point arguments. In functions, the expected result can resolve untyped arguments.</summary>
@@ -2054,8 +2054,8 @@ public sealed partial class Checker {
             }, Stand(s.Span, inner.Text));
         }
         var moment = name switch { "latest" => Moment.Latest, "shown_now" => Moment.Now, "shown_before" => Moment.Before, _ => Moment.Between };
-        // `shown(serve.left)` and `shown(doors.knock.running)` are worked out from where the script stands.
-        if (inner is { Kind: SyntaxKind.Select, Nodes: [var script] } && inner.Token(TokenKind.Name) is { } asked && inner.TextOf(asked) is "left" or "running" && NamesScript(script)) {
+        // `shown(serve.ticks_left)` and `shown(doors.knock.running)` are worked out from where the script stands.
+        if (inner is { Kind: SyntaxKind.Select, Nodes: [var script] } && inner.Token(TokenKind.Name) is { } asked && inner.TextOf(asked) is "ticks_left" or "running" && NamesScript(script)) {
             var of = script;
             while (of.Kind is SyntaxKind.Select or SyntaxKind.Element && Asking(of.Nodes[0]) is null && of.Nodes[0].Kind != SyntaxKind.Name) of = of.Nodes[0];
             var root0 = of.Kind != SyntaxKind.Name && Asking(of.Nodes[0]) is { } input ? Owned(of, input, moment)

@@ -72,7 +72,7 @@ export fn room() -> u64 in 0..=greatest(u32) { return (size(Area) + 4095) & 0xFF
 /// initialization fails, drains any window events into `ring`, closes the window, and returns the refusal code.
 export fn open(host: Host, a: &Area, ring: ptr) -> Refusals.Why {
   if not Os.open(host = host, os = a.os, width = 1280, height = 720, title = "puck") {
-    exchange(Window, address(a.opened), .failed)
+    atomic_exchange(Window, address(a.opened), .failed)
     return .no_window
   }
   // A synchronous size change during GPU open must reach the worker on the first pump.
@@ -81,12 +81,12 @@ export fn open(host: Host, a: &Area, ring: ptr) -> Refusals.Why {
   if opened != .ready {
     let moved = Os.pump(host = host, os = a.os, ring = ring)
     Os.close(host = host, os = a.os)
-    exchange(Window, address(a.opened), .failed)
+    atomic_exchange(Window, address(a.opened), .failed)
     return why_not(opened = opened)
   }
   a.drawing = none
-  exchange(u32, address(a.spare_free), 1)
-  exchange(Window, address(a.opened), .open)
+  atomic_exchange(u32, address(a.spare_free), 1)
+  atomic_exchange(Window, address(a.opened), .open)
   return .none
 }
 
@@ -112,7 +112,7 @@ export fn swapchain(host: Host, a: &Area) -> bool {
   Swapchains.work(host = host, d = &a.gpu.device, s = &a.gpu.swapchains)
   if a.gpu.device.health == .well { prepare(host = host, a = &a) }
   let took = wrap(host.now_ns() - began)
-  if took > a.slowest_step { exchange(u64, address(a.slowest_step), took) }
+  if took > a.slowest_step { atomic_exchange(u64, address(a.slowest_step), took) }
   return true
 }
 
@@ -125,11 +125,11 @@ fn prepare(host: Host, a: &Area) {
   if a.digest == no_program {
     let line = "this world draws nothing: it has no pass"
     host.log(text = address(line), length = length(line))
-    exchange(u64, address(a.refused), want)
+    atomic_exchange(u64, address(a.refused), want)
     return
   }
   let into: u32 = if a.drawing == 0 then 1 else 0
-  exchange(u32, address(a.spare_free), 0)
+  atomic_exchange(u32, address(a.spare_free), 0)
   let previous = a.gpu.drawing.programs[into].program
   if previous != null { host.release(object = previous) }
   let length = stack(16)
@@ -145,13 +145,13 @@ fn prepare(host: Host, a: &Area) {
     schema = address(a.schema),
   ) == .ready
       and (not a.gpu.drawing.programs[into].depth or Swapchains.give_depth(d = &a.gpu.device, s = &a.gpu.swapchains)) {
-    exchange(u32, address(a.ready_slot), into)
-    exchange(u64, address(a.ready), want)
+    atomic_exchange(u32, address(a.ready_slot), into)
+    atomic_exchange(u64, address(a.ready), want)
   } else {
     a.gpu.drawing.programs[into].program = null      // Clear before release, even if only depth allocation failed.
     if bytes != null { host.release(object = bytes) }
-    exchange(u64, address(a.refused), want)
-    exchange(u32, address(a.spare_free), 1)
+    atomic_exchange(u64, address(a.refused), want)
+    atomic_exchange(u32, address(a.spare_free), 1)
   }
 }
 
@@ -194,16 +194,16 @@ export fn frame(
   // Matching schemas reuse the currently active program immediately without waiting for the swapchain worker.
   let same = a.drawing != none and a.gpu.drawing.programs[a.drawing & 1].schema == schema
   if number != a.asked and not same and (a.asked == prepared or a.asked == a.refused) {
-    if a.asked == prepared and prepared != a.drawing_made { exchange(u32, address(a.spare_free), 1) }
+    if a.asked == prepared and prepared != a.drawing_made { atomic_exchange(u32, address(a.spare_free), 1) }
     a.digest = program
     a.schema = schema
     a.present = present
-    exchange(u64, address(a.asked), number)
+    atomic_exchange(u64, address(a.asked), number)
   }
   // Switch to the prepared program on a frame boundary; the displaced slot stays live until frames in flight retire.
   if number != a.drawing_number and (same or prepared == number) {
     if not same {
-      exchange(u32, address(a.drawing), a.ready_slot)
+      atomic_exchange(u32, address(a.drawing), a.ready_slot)
       a.drawing_made = prepared
     }
     a.drawing_number = number
@@ -257,7 +257,7 @@ fn hold(a: &Area) {
   if a.shown < frames_in_flight { return }
   a.held = a.drawing_number
   a.shown = 0
-  exchange(u32, address(a.spare_free), 1)
+  atomic_exchange(u32, address(a.spare_free), 1)
 }
 
 // Accumulates one presented frame and logs a summary line every report_every frames.
@@ -415,7 +415,7 @@ fn signed(w: &Texts.Writer, x: i64) {
 
 /// Marks one helper thread (frame or swapchain) as having exited.
 export fn ended(a: &Area) {
-  let was = add(u32, address(a.left), 1)
+  let was = atomic_add(u32, address(a.left), 1)
 }
 
 /// Shuts down the `helpers` threads, GPU, and window on the window's creating thread. Returns `true` once the window is
@@ -437,7 +437,7 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
       break
     }
     if wrap(done + 1) == helpers and not asked_quit {
-      exchange(u32, address(a.quit), 1)
+      atomic_exchange(u32, address(a.quit), 1)
       asked_quit = true
       since = host.now_ns()
     }
@@ -462,6 +462,6 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     if bytes != null { host.release(object = bytes) }
   }
   Os.close(host = host, os = a.os)
-  exchange(Window, address(a.opened), .closed)
+  atomic_exchange(Window, address(a.opened), .closed)
   return true
 }

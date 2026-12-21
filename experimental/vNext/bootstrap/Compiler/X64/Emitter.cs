@@ -9,8 +9,8 @@ namespace Puck.Compiler.X64;
 /// <param name="Seldom">Starts of code that seldom runs.</param>
 /// <param name="Widths">Instructions whose time their operands set, each with the usual bits that do: a division's quotient, the set bits of a
 /// deposit's or extract's mask (<see cref="Core.Sized"/>).</param>
-/// <param name="Taken">Jumps with the share of runs that take them, from the cases of a `usual` block.</param>
-/// <param name="Turns">Loop headers with the average iteration count from a `usual` block.</param>
+/// <param name="Taken">Jumps with the share of runs that take them, from the cases of a `workload` block.</param>
+/// <param name="Turns">Loop headers with the average iteration count from a `workload` block.</param>
 public sealed record Hints(IReadOnlyList<int> Guessed, IReadOnlyList<int> Seldom, IReadOnlyList<(int At, int Bits)> Widths,
     IReadOnlyList<(int At, double Share)>? Taken = null, IReadOnlyList<(int At, double Turns)>? Turns = null) {
     public static readonly Hints None = new([], [], []);

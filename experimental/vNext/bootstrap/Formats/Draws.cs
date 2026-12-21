@@ -29,7 +29,7 @@ public static class Philox {
         return [c0, c1, c2, c3];
     }
 
-    /// <summary>Gets the <c>WorldId</c> used by examples and <c>every</c> blocks: SHA-256 of ASCII <c>example</c>.</summary>
+    /// <summary>Gets the <c>WorldId</c> used by examples and <c>property</c> blocks: SHA-256 of ASCII <c>example</c>.</summary>
     public static Digest ExampleWorld { get; } = Digest.Of("example"u8);
 
     /// <summary>Returns the instance draw words <c>d0</c>, <c>d1</c>, and <c>d2</c> derived from its world and oldest key, as written to each <c>TickEnv</c>.</summary>

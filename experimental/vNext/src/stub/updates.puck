@@ -99,7 +99,7 @@ fn next_release(
     )
     return false
   }
-  let last = claim([u8], if tried then address(r.tried) else address(r.manifest), 32)
+  let last = view_from_pointer([u8], if tried then address(r.tried) else address(r.manifest), 32)
   let verdict = Heads.accept(
     root = root,
     server = server,
@@ -120,7 +120,7 @@ fn next_release(
 fn get_head(server: [u8], channel: [u8], known: [u8], head: &Texts.Cursor) -> Http.Code {
   let pages = Os.reserve(bytes = Http.text_most)
   if pages == null { return .store }
-  let room = claim(&[u8], pages, Http.text_most)
+  let room = view_from_pointer(&[u8], pages, Http.text_most)
   return Http.head_of(server = server, channel = channel, known = known, room = &room, head = &head)
 }
 

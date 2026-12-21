@@ -370,7 +370,7 @@ public sealed partial class Checker {
             var first = list.Count;
             if (showing) {
                 if (source.Position(s.Span.Start).Line == previous) {
-                    Error("X001", s.Span, new("Multiple statements on one line in `example` or `every`") { Help = "Put each statement on its own line." }, new Edit(Span.At(s.Span.Start), "\n  ", Trust: Trust.Fix));
+                    Error("X001", s.Span, new("Multiple statements on one line in `example` or `property`") { Help = "Put each statement on its own line." }, new Edit(Span.At(s.Span.Start), "\n  ", Trust: Trust.Fix));
                 }
                 previous = source.Position(s.Span.End).Line;
                 list.Add(Report(ExampleReport.Line, Line(s)));
@@ -484,9 +484,9 @@ public sealed partial class Checker {
         return otherwise;
     }
 
-    /// <summary>True while checking an <c>example</c> or <c>every</c> block (which returns 0 on success or the 1-based failing line number).</summary>
+    /// <summary>True while checking an <c>example</c> or <c>property</c> block (which returns 0 on success or the 1-based failing line number).</summary>
     bool showing;
-    /// <summary>True in a speculative checker for code of an <c>example</c> or <c>every</c> block. It folds constants as elsewhere, but <c>float32</c> cannot occur.</summary>
+    /// <summary>True in a speculative checker for code of an <c>example</c> or <c>property</c> block. It folds constants as elsewhere, but <c>float32</c> cannot occur.</summary>
     bool tried;
     /// <summary>Nesting depth of active <c>else</c> blocks attached to <c>let</c> or assignment statements.</summary>
     int otherwises;
@@ -510,10 +510,10 @@ public sealed partial class Checker {
                 continue;
             }
             var every = s.Child(SyntaxKind.Parameters) is not null;
-            var kind = every ? "every" : "example";
+            var kind = every ? "property" : "example";
             if (last) {
-                Error("X001", s.Operator!.Value.Span, new($"`{kind}` cannot follow `usual`") {
-                    Help = $"Move this `{kind}` block before the first `usual` block of the function.",
+                Error("X001", s.Operator!.Value.Span, new($"`{kind}` cannot follow `workload`") {
+                    Help = $"Move this `{kind}` block before the first `workload` block of the function.",
                 }, Stand(s.Span, ""));
                 continue;
             }
@@ -551,11 +551,11 @@ public sealed partial class Checker {
         }
     }
 
-    // An `every(...)` call in an example selects the nearest preceding property of this declaration.
+    // An `property(...)` call in an example selects the nearest preceding property of this declaration.
     FunctionSymbol? preceding;
     Dictionary<Choice, FunctionSymbol>? versions;
 
-    /// <summary>Checks an <c>every</c> block for each valid non-<c>float32</c> version of a generic function (floats differ across drivers).</summary>
+    /// <summary>Checks an <c>property</c> block for each valid non-<c>float32</c> version of a generic function (floats differ across drivers).</summary>
     void Everies(Syntax s, GenericSymbol g, int number, Syntax block) {
         var form = g.Forms[0];
         var choices = form.Choices.Where(k => g.Fit.Contains(k) && k.Kind != Kind.Float32).ToList();
@@ -576,7 +576,7 @@ public sealed partial class Checker {
             Header(f);
             DrawnFor(f);
             foreach (var (p, at) in f.Parameters.Select((p, at) => (p, at)).Where(x => !x.p.Type.IsUnknown && !Edges.Makes(x.p.Type)).ToList()) {
-                Error("X003", p.Span, new($"`every` cannot generate `{p.Type}` values for parameter `{p.Name}`") {
+                Error("X003", p.Span, new($"`property` cannot generate `{p.Type}` values for parameter `{p.Name}`") {
                     Note = "It draws numbers, `bool`, enums, vectors, structs, optional values of these and read-only views of them.",
                     Help = "Use an explicit `example` block for this case.",
                 }, Stand(s.Span, ""));
@@ -587,7 +587,7 @@ public sealed partial class Checker {
             module.Functions.Add(f);
         }
         f.Parameters.Add(new Variable("example.report", Ty.Ptr, VariableKind.Parameter, s.Span, f.Parameters.Count));
-        Body(f, every ? "every" : "example", () => {
+        Body(f, every ? "property" : "example", () => {
             showing = true;
             ticks = null;
             Code(f, block, Where.Function);
@@ -616,10 +616,10 @@ public sealed partial class Checker {
         f.Beyond is { } reason ? (f, reason.At)
             : f.Calls.Where(c => seen.Add(c.Callee)).Select(c => Beyond(c.Callee, seen) is { } far ? (far.In, c.Span) : ((FunctionSymbol, Span)?)null).FirstOrDefault(x => x is not null);
 
-    /// <summary>Checks a non-<c>let</c> assertion or call line inside an <c>example</c> or <c>every</c> block.</summary>
+    /// <summary>Checks a non-<c>let</c> assertion or call line inside an <c>example</c> or <c>property</c> block.</summary>
     Statement? Claim(Syntax s) {
         var said = s.Nodes[^1];
-        if (said.Kind == SyntaxKind.Invoke && said.Nodes[0].Text == "every" && current.Name.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal)) {
+        if (said.Kind == SyntaxKind.Invoke && said.Nodes[0].Text == "property" && current.Name.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal)) {
             return Asked(s, said);
         }
         if (said.Kind == SyntaxKind.Invoke && (said.Nodes[0].Text is "store" or "tick" or "begin" || Started(said) is not null || Quietly(said, null).Type == Ty.None)) {
@@ -639,25 +639,25 @@ public sealed partial class Checker {
         return holds.Type.IsUnknown ? null : new Branch(holds, Seq<Statement>.Empty, new Statement[] { new Leave(Line(s)) });
     }
 
-    /// <summary>Checks an <c>every(...)</c> call inside an <c>example</c> block against the preceding <c>every</c> declaration.</summary>
+    /// <summary>Checks an <c>property(...)</c> call inside an <c>example</c> block against the preceding <c>property</c> declaration.</summary>
     Statement? Asked(Syntax s, Syntax call) {
         var name = current.Test!.Value.Function;
         FunctionSymbol? f;
         if (versions is { } several) {
             static (Ty[], Ty) Head(FunctionSymbol f) => ([.. f.Parameters.SkipLast(1).Select(p => p.Type)], f.Result);
-            if (several.Count == 0 || !Counted(call, "every", several.First().Value.Parameters.Count - 1)
-                || Found(call, "every", (generics[name].Type, generics[name].Span), several.ToDictionary(e => e.Key, e => Head(e.Value)), null) is not { } kind) {
+            if (several.Count == 0 || !Counted(call, "property", several.First().Value.Parameters.Count - 1)
+                || Found(call, "property", (generics[name].Type, generics[name].Span), several.ToDictionary(e => e.Key, e => Head(e.Value)), null) is not { } kind) {
                 return null;
             }
             f = several[kind];
         } else if ((f = preceding) is null) {
-            Error("X001", call.Span, new("No `every` block precedes this `example`") {
-                Help = "Add an `every` block before this `example`, or remove the `every(...)` call.",
+            Error("X001", call.Span, new("No `property` block precedes this `example`") {
+                Help = "Add an `property` block before this `example`, or remove the `property(...)` call.",
             }, Stand(s.Span, ""));
             return null;
         }
         var types = f.Parameters.SkipLast(1).Select(p => p.Type).ToList();
-        if (!Counted(call, "every", types.Count, types, names: f.Parameters.SkipLast(1).Select(p => p.Name).ToArray()) || !ByName(call, "every", f.Parameters.SkipLast(1).Select(p => p.Name).ToArray())
+        if (!Counted(call, "property", types.Count, types, names: f.Parameters.SkipLast(1).Select(p => p.Name).ToArray()) || !ByName(call, "property", f.Parameters.SkipLast(1).Select(p => p.Name).ToArray())
             || Arguments(call, types) is not { } args) {
             return null;
         }
@@ -688,7 +688,7 @@ public sealed partial class Checker {
             if (s.Kind == SyntaxKind.For) {
                 return For(s, result);
             }
-            Error("X001", s.Span, new("Unsupported statement in `example` or `every`") {
+            Error("X001", s.Span, new("Unsupported statement in `example` or `property`") {
                 Note = "Allowed statements are boolean assertions, `let`, assignments, void calls, and `for` loops over them.",
             }, Stand(s.Span, ""));
             return null;
@@ -1045,7 +1045,7 @@ public sealed partial class Checker {
     Statement? Assign(Syntax s) {
         var outer = (compound, reached, summing);
         (compound, summing) = (s.Compound is null ? null : s, false);
-        if (s.Nodes is [{ Kind: SyntaxKind.Select } part, ..] && part.Token(TokenKind.Name) is { } written && part.TextOf(written) is "place" or "generation" && Quiet().BindPlace(part.Nodes[0], null).Type is Ty.Record { Names: var (field, _) }) {
+        if (s.Nodes is [{ Kind: SyntaxKind.Select } part, ..] && part.Token(TokenKind.Name) is { } written && part.TextOf(written) is "slot" or "generation" && Quiet().BindPlace(part.Nodes[0], null).Type is Ty.Record { Names: var (field, _) }) {
             Error("N011", part.Span, new($"`{part.Nodes[0].Text}` is the name of a member of `{field}`, and only `add` gives one") { Help = "Assign a name that `add` or a loop gave, or `none`." }, Stand(s.Span, ""));
             return null;
         }

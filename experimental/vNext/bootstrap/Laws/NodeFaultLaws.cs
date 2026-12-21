@@ -202,7 +202,7 @@ public static unsafe partial class NodeLaws {
         const string Restoring = "  restore_states(host = host, node = &node, w = &w)\n  keep_failed(r = &w.kept, t = t)\n";
         var wild = FaultPlayerWith("fault-wild", ("scheduler.puck", Restoring, "  store(u8, address(arena(g = &node.worlds[0].generations[node.worlds[0].current])) + 70, 9)\n" + Restoring));
         var unrestored = FaultPlayerWith("fault-unrestored", ("scheduler.puck", Restoring, "  keep_failed(r = &w.kept, t = t)\n"));
-        var unwaited = FaultPlayerWith("fault-unwaited", ("team.puck", "add(u32, address(inside), 0) != 0 unbounded", "add(u32, address(inside), 0) == 77 unbounded"));
+        var unwaited = FaultPlayerWith("fault-unwaited", ("team.puck", "atomic_add(u32, address(inside), 0) != 0 unbounded", "atomic_add(u32, address(inside), 0) == 77 unbounded"));
 
         var group = Group.Of(FaultGroup);
         var player = FaultPlayer.Value.Result;

@@ -414,7 +414,7 @@ public static unsafe class CoresLaws {
         Assert.True(Least(stub), "a loop took a later step that left it and not the first");
         Stopped(stub);
         // Plants: the loop returns when its ranges are claimed, and the first step that leaves wins and not the least.
-        Assert.True(!Ended(Stub(("add(u32, address(inside), 0) != 0 unbounded", "add(u32, address(inside), 0) == 77 unbounded"))), "a loop that does not wait for the ranges of its helpers was not noticed");
+        Assert.True(!Ended(Stub(("atomic_add(u32, address(inside), 0) != 0 unbounded", "atomic_add(u32, address(inside), 0) == 77 unbounded"))), "a loop that does not wait for the ranges of its helpers was not noticed");
         Assert.True(!Least(Stub(("while event < was unbounded", "while was == nothing unbounded"))), "a loop that takes the first step to leave and not the least was not noticed");
     }
 

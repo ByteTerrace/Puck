@@ -19,7 +19,7 @@ public static class ExampleLaws {
         raw module Once
         fn clamped(p: ptr) -> i64 {
           let zero: fixed64x4 = (0, 0, 0, 0)
-          let v = clamp(zero, fixed64(add(u32, p, 1)), 140737488355327.99998) + clamp((9, 9, 9, 9), 0, max(0, fixed64(add(u32, p, 1))))
+          let v = clamp(zero, fixed64(atomic_add(u32, p, 1)), 140737488355327.99998) + clamp((9, 9, 9, 9), 0, max(0, fixed64(atomic_add(u32, p, 1))))
           return round(v.x) * 1000 + round(v.y) * 100 + round(v.z) * 10 + round(v.w)
         }
         example {
@@ -28,7 +28,7 @@ public static class ExampleLaws {
           load(u32, p) == 2
         }
         fn least(p: ptr) -> i64 {
-          let v = min((9, 9, 9, 9), fixed64(add(u32, p, 1))) + max((0, 0, 0, 0), fixed64(add(u32, p, 1))) * fixed64(add(u32, p, 1))
+          let v = min((9, 9, 9, 9), fixed64(atomic_add(u32, p, 1))) + max((0, 0, 0, 0), fixed64(atomic_add(u32, p, 1))) * fixed64(atomic_add(u32, p, 1))
           return round(v.x) * 1000 + round(v.y) * 100 + round(v.z) * 10 + round(v.w)
         }
         example {
@@ -38,10 +38,10 @@ public static class ExampleLaws {
         }
         struct Stick { dir: fixed64x2 }
         fn held(p: ptr) -> Stick {
-          add(u32, p, 1)
+          atomic_add(u32, p, 1)
           return Stick(p + 8)
         }
-        fn aimed(p: ptr) -> i64 { return round((held(p = p).dir * 2).y) + round((Stick(p + (8 & ~u64(add(u32, p, 1)))).dir * 2).y) }
+        fn aimed(p: ptr) -> i64 { return round((held(p = p).dir * 2).y) + round((Stick(p + (8 & ~u64(atomic_add(u32, p, 1)))).dir * 2).y) }
         example {
           let p = stack(24)
           store(i64, p + 16, 65536)
@@ -110,7 +110,7 @@ public static class ExampleLaws {
         }
         """;
 
-    /// <summary>Boundary tests for `wrap`, `sat`, full-precision decimal literals, and lane-wise `raw`/`from_raw`/`unit_raw`.</summary>
+    /// <summary>Boundary tests for `wrap`, `sat`, full-precision decimal literals, and lane-wise `raw`/`from_raw`/`unit_from_raw`.</summary>
     const string Pages = """
         raw module Pages
         const tiny: fixed64 = 0.0000152587890625
@@ -125,7 +125,7 @@ public static class ExampleLaws {
         fn negated(x: i8) -> i8 { return wrap(-x) }
         fn lanes_raw(v: fixed64x2) -> i64x2 { return raw(v) }
         fn back(v: i64x2) -> fixed64x2 { return from_raw(v) }
-        fn units(v: i64x3) -> unit64x3 { return unit_raw(v) }
+        fn units(v: i64x3) -> unit64x3 { return unit_from_raw(v) }
         example {
           raw(tiny) == 1 and raw(stored()) == 1 and raw(small(v = 0.0000152587890625)) == 1
           wrapped(y = 300) == -124 and deep(y = 100) == 44
@@ -137,7 +137,7 @@ public static class ExampleLaws {
         }
         """;
 
-    /// <summary>What `check` says of a module: the notes of its failures and on what its `every` blocks were tried.</summary>
+    /// <summary>What `check` says of a module: the notes of its failures and on what its `property` blocks were tried.</summary>
     static string Tried(string text, string? plant = null) {
         var made = new Session().Check([new Source("T.puck", text)]);
         Assert.True(made.All.Count == 0, string.Join('\n', made.All));
@@ -195,7 +195,7 @@ public static class ExampleLaws {
         var half = new Source("T.puck", "module T\nfn half(n: u32 in 0..=99) -> u32 { return (n + 1) / 2 }\nevery(n: u32 in 0..=99) { n % 2 == 1 or half(n = n) * 2 == n }\n");
         told.Clear();
         Planting.Say([half], half, null, false, told.Add);
-        Assert.True(told is [var alone] && alone.Contains("0 not", StringComparison.Ordinal) && alone.Contains("1 shows only for inputs that each `every` passes over", StringComparison.Ordinal), $"mistakes that only odd numbers show are told as\n{string.Join('\n', told)}");
+        Assert.True(told is [var alone] && alone.Contains("0 not", StringComparison.Ordinal) && alone.Contains("1 shows only for inputs that each `property` passes over", StringComparison.Ordinal), $"mistakes that only odd numbers show are told as\n{string.Join('\n', told)}");
     }
 
     static void Neighbors() {
@@ -204,12 +204,12 @@ public static class ExampleLaws {
             fn same(x: u8) -> u8 { return x }
             example { same(x = 1) == 1 }
             example { same(x = 2) == 3 }
-            every(x: u8) { same(x = x) != 4 }
-            example { every(x = 4) }
-            every(y: u8) { same(x = y) != 5 }
-            every(z: u8) { same(x = z) == z }
-            example { every(z = 0) }
-            usual(x: u8) { same(x = x) }
+            property(x: u8) { same(x = x) != 4 }
+            example { property(x = 4) }
+            property(y: u8) { same(x = y) != 5 }
+            property(z: u8) { same(x = z) == z }
+            example { property(z = 0) }
+            workload(x: u8) { same(x = x) }
             """;
         var made = new Session().Check([new Source("test.puck", blocks)]);
         Assert.True(made.All.Count == 0, string.Join('\n', made.All));
@@ -242,9 +242,9 @@ public static class ExampleLaws {
         foreach (var line in new[] { first, edited, again }) Assert.True(line.StartsWith("All checks passed.") && !line.Contains('\n'), $"Expected one success line, got `{line}`.");
         Assert.True(edited.Contains("1 example") && again.Contains("cached"), $"Expected the changed example to run once.\n{edited}\n{again}");
         Assert.Equal("", Check("--json"), "A successful JSON check must print no diagnostics.");
-        File.WriteAllText(file, source + "every(x: u8) { same(x = x) == x }\nevery(x: u8 in 1..=4) { same(x = x) > 0 }\n");
+        File.WriteAllText(file, source + "property(x: u8) { same(x = x) == x }\nevery(x: u8 in 1..=4) { same(x = x) > 0 }\n");
         var mixed = Check();
-        Assert.True(mixed.Contains("1 example") && mixed.Contains("2 `every` tests") && !mixed.Contains("(every 2)"), $"Summarize repeated tests under the declared name.\n{mixed}");
+        Assert.True(mixed.Contains("1 example") && mixed.Contains("2 `property` tests") && !mixed.Contains("(every 2)"), $"Summarize repeated tests under the declared name.\n{mixed}");
         File.WriteAllText(file, $"module {module}\nimport Chance\nfn f() {{}}\nexample {{ Chance.below(10, 5) == 0 }}\n");
         var fixedCall = Check("--fix");
         Assert.True(fixedCall.EndsWith("All checks passed. Ran 1 example."), $"`--fix` must skip imported modules’ tests.\n{fixedCall}");

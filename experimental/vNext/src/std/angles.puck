@@ -110,8 +110,8 @@ fn circle(angle: u64) -> unit64x2 {
   let c = arc[64 - near]
   let up = wrap(u64(s - (upper_signed(a = s, b = short) >> 8) + (upper_signed(a = c, b = sine) >> 4) + 1) >> 1)
   let across = wrap(u64(c - (upper_signed(a = c, b = short) >> 8) - (upper_signed(a = s, b = sine) >> 4) + 1) >> 1)
-  let y = unit_raw(i64(up))
-  let z = unit_raw(i64(across))
+  let y = unit_from_raw(i64(up))
+  let z = unit_from_raw(i64(across))
   return (if quarter & 2 == 0 then y else wrap(-y), if (quarter + 1) & 2 == 0 then z else wrap(-z))
 }
 
@@ -136,7 +136,7 @@ example {
 /// Returns the sine and cosine of `turns` (in full turns) in the x and y lanes.
 export fn sincos(turns: unit64) -> unit64x2 { return circle(angle = wrap(u64(raw(turns))) << 2) }
 
-every(turns: unit64) {
+property(turns: unit64) {
   let (s, c) = sincos(turns = turns)
   let opposite = sincos(turns = wrap(turns + 0.5))
   let twice = sin(turns = wrap(turns + turns))
@@ -153,12 +153,12 @@ example {
 
 // `sincos`, `sincos_half`, and `from_vector` have two bodies: ticks use the lookup tables above, and shaders use device built-ins.
 /// Returns the sine and cosine of `turns` (in full turns) in the x and y lanes, for shaders.
-export fn sincos(turns: float32) -> float32x2 { return (shade_sin(turns), shade_cos(turns)) }
+export fn sincos(turns: float32) -> float32x2 { return (sin_turns(turns), cos_turns(turns)) }
 
 /// Returns the sine and cosine of half the fractional part of `turns` (in `0..0.5` turns), retaining the low bit.
 export fn sincos_half(turns: unit64) -> unit64x2 { return circle(angle = (raw(turns) & (turn - 1)) << 1) }
 
-every(turns: unit64) {
+property(turns: unit64) {
   let (s, c) = sincos_half(turns = turns)
   s >= 0
   abs(s * c + s * c - sin(turns = turns)) < tolerance
@@ -190,7 +190,7 @@ fn octant(y: u64, x: u64) -> unit64 {
   let bend = upper(a = square, b = wrap(slope_fifth - upper(a = square, b = slope_seventh))) >> 9
   let less = upper(a = t, b = upper(a = square, b = slope_third - bend)) >> 9
   let rest = i64(upper(a = wrap(t - less), b = radian) >> 3)
-  return unit_raw((slope[near] + (if top < 0 then -rest else rest) + 4) >> 3)
+  return unit_from_raw((slope[near] + (if top < 0 then -rest else rest) + 4) >> 3)
 }
 
 /// Returns the counterclockwise angle of `v` from positive x in `0..1` turns, or `none` if `v` is `(0, 0)`.
@@ -201,10 +201,10 @@ export fn from_vector(v: fixed64x2) -> unit64? {
   let a = octant(y = min(x, y), x = max(x, y))
   let b = if y > x then 0.25 - a else a
   let c = if v.x < 0 then 0.5 - b else b
-  return unit_raw(raw(if v.y < 0 then -c else c) & (turn - 1))
+  return unit_from_raw(raw(if v.y < 0 then -c else c) & (turn - 1))
 }
 
-every(v: fixed64x2 in -100000000000000..=100000000000000) { leads(v = v) }
+property(v: fixed64x2 in -100000000000000..=100000000000000) { leads(v = v) }
 
 example {
   // Each slope of the table.
@@ -221,5 +221,5 @@ fn leads(v: fixed64x2 in -100000000000000..=100000000000000) -> bool {
 /// Returns the counterclockwise angle of `v` from positive x in `0..1` turns for shaders, or `none` if `v` is zero.
 export fn from_vector(v: float32x2) -> float32? {
   if v == 0 { return none }
-  return fract(shade_angle(v))
+  return fract(angle_turns(v))
 }

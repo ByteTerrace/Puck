@@ -886,7 +886,7 @@ fn check_lossless(text: [u8]) -> bool {
   return last.kind == .End and pos == length(text)
 }
 
-every(text: [u8]) { check_lossless(text = text) }
+property(text: [u8]) { check_lossless(text = text) }
 
 example {
   let src = "module Add\nfn inc(x: u32) -> u32 {\n  return x + 1\n}\n"

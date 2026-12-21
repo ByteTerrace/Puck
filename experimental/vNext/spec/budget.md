@@ -61,7 +61,7 @@ A loop that runs on [several cores](plan.md#loops-on-several-cores) counts as if
 has no other core to give. For a second line of such a world the board shares its loops among four cores, of which three begin 10 µs late, as a
 helper sleeps between two ticks and takes that long to wake.
 
-**Usual blocks.** Each [`usual` block](lang.md#what-a-function-usually-gets) is
+**Usual blocks.** Each [`workload` block](lang.md#what-a-function-usually-gets) is
 timed alone on its own line beside the function’s lines, using the specialized
 copy with literal arguments compiled in. Versions and calls that no block covers
 keep their own estimated times. A block for a function with a per-element longest
@@ -87,7 +87,7 @@ the upper target (Zen 4) and estimates timing on Zen 4.
 **A world's tick.** The longest tick stays at the limits, whatever a world does.
 For the usual one, `puckc prices` plays each world in the interpreter, alone and
 without input, for 600 ticks from genesis, and prices each block's tick with the
-branches, turns, quotients and cleared bytes of that play, as a `usual` block's
+branches, turns, quotients and cleared bytes of that play, as a `workload` block's
 copy with those of its cases. A branch that only a less usual path meets counts
 by the product of the two shares. A path taken less than once in 64 runs is left
 out, and one that is cheaper than the usual path takes nothing off. A world that cannot be played alone
@@ -121,7 +121,7 @@ so recording requires a processor with SHA and names the host machine. Setting
 `--record --anywhere` writes trial records that `usual/records` refuses.
 
 The law `usual/records` fails on any record whose code digest changed or that was
-made without Zen 2 features. For each `usual` block, it replays recorded calls
+made without Zen 2 features. For each `workload` block, it replays recorded calls
 through the block’s copy and requires branch shares within 0.2 and estimated
 times within 25%. A block whose leading comment contains
 `Gallery model, not recorded` models calls from an unported world (naming the

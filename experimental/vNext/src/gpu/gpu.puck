@@ -193,7 +193,7 @@ fn spent(host: Host, g: &Block) -> u32 {
 /// Sleeps until the next target frame start timestamp (ns) and returns it, polling present completions while waiting.
 export fn pace(host: Host, g: &Block) -> u64 {
   let said = stack([u64; 3])
-  let known = Os.last_refresh(host = host, os = claim(&[u8], g.device.os, 4096), out = said)
+  let known = Os.last_refresh(host = host, os = view_from_pointer(&[u8], g.device.os, 4096), out = said)
       and said[1] <= Pacer.timeout
   g.pacer.display = Pacer.Refresh(at = said[0], cycle = if known then said[1] else 0, varies = said[2])
   let at = Pacer.next_start(p = &g.pacer, now = host.now_ns())
@@ -367,7 +367,7 @@ fn begin_view(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
 
 // Every handover takes the outstanding request, including a retry left for a chain that since stopped presenting.
 fn hand_over(host: Host, g: &Block, required: bool) {
-  let asked = exchange(Swapchains.Ask, address(g.swapchains.rebuild), .nothing)
+  let asked = atomic_exchange(Swapchains.Ask, address(g.swapchains.rebuild), .nothing)
   let how = if required and asked != .lost then Swapchains.Ask.rebuild else asked
   Swapchains.handover(host = host, s = &g.swapchains, how = how)
   g.handovers = wrap(g.handovers + 1)
@@ -508,7 +508,7 @@ fn presented(g: &Block, said: Vk.Result) -> bool {
 fn block(g: &Block, said: Vk.Result) {
   g.swapchains.chains[g.swapchains.current & 3].blocked = true
   if said == .error_surface_lost_khr {
-    exchange(Swapchains.Ask, address(g.swapchains.rebuild), .lost)
+    atomic_exchange(Swapchains.Ask, address(g.swapchains.rebuild), .lost)
   } else {
     Swapchains.rebuild(s = &g.swapchains)
   }

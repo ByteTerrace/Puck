@@ -293,7 +293,7 @@ internal static partial class Why {
                     if (offset < room) return name + " (tag)";
                     offset -= room;
                     type = optional.Values[1].Of!;
-                } else if (type is HandleType) return name + (offset == 0 ? ".place" : offset == sizeof(uint) ? ".generation" : ".population");
+                } else if (type is HandleType) return name + (offset == 0 ? ".slot" : offset == sizeof(uint) ? ".generation" : ".population");
                 else break;
             }
             if (scalar && type is VecType vector && offset / vector.Element.Size is var lane && lane < Lanes.Length)

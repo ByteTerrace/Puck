@@ -2,7 +2,7 @@
 
 ## Writing a world
 
-- After `wait 2147483648`, `shown(rest.left)` selects `0` on that tick. The difference overflows `i32`.
+- After `wait 2147483648`, `shown(rest.ticks_left)` selects `0` on that tick. The difference overflows `i32`.
 - `wait 2 seconds` cannot use a fighter’s own clock, `fighter.time`.
 - `script ride(car: &Car)` cannot run on optional elements of `[Car?; 4]` (`T026`).
 - In a fixed array, `cars[0].ride()` cannot start `cars[1].ride()` (`E016`).
@@ -31,7 +31,7 @@
 - The `else` of `Span(low = a, high = b)` lacks the fact `b < a`.
 - Writing `w.to[w.used] = b` through a byte view loses the bound for `w.used += 1`, even for a `u32` counter.
 - After `let q = stack([Span; 1])`, `q[0].low = 4` needs proof even with `high = 5` by default.
-- `where a <= b` excludes integers of 128 and 256 bits, so it fails with `where T in whole`.
+- `where a <= b` excludes integers of 128 and 256 bits, so it fails with `where T in integer`.
 - `return ~0u64 - 1` needs proof (`R001`), as if `~0u64` could be any number.
 - With `const big: [u256; 4]`, `total(v = big)` cannot take the table as a view (`T011`), as with a table of structs.
 - A function over `TxN` with `N in 1..=4` does not take a single `u256`.
@@ -67,7 +67,7 @@
 
 ## Compiling and running
 
-- `twice(do = (i) { n = draw(sea, i) })` passes even if `twice` supplies `1` twice.
+- `twice(do = (i) { n = random_at(sea, i) })` passes even if `twice` supplies `1` twice.
 - `puckc plant . --only go` skips `script go()` even when a tick example runs it.
 - `size(Pair(T))` reports an extra `N001` after `T049`.
 - `puckc ask Sorts.order` estimates zero. `puckc ask Queues.push --code` shows only `ret`. Neither shows a specialization.

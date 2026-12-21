@@ -9,7 +9,7 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// `puckc plant`: plants one simple mistake after the other in the functions that `every` and `example` blocks reach, and tells which of them no
+/// `puckc plant`: plants one simple mistake after the other in the functions that `property` and `example` blocks reach, and tells which of them no
 /// block notices, each with an input for which the function answers otherwise. It is known as mutation testing (DeMillo, Lipton and Sayward, 1978).
 /// </summary>
 /// <remarks>
@@ -238,7 +238,7 @@ static partial class Planting {
     /// <summary>The name a function was written with: that of a version, or of an entry the compiler made of it, without what it added.</summary>
     static string Written(string name) => name.Split(FunctionSymbol.Made)[0];
 
-    /// <summary>Plants every mistake in the module of <paramref name="at"/> and says what nobody notices. Returns how many places those are, or null where no `every` and no `example` asks anything.</summary>
+    /// <summary>Plants every mistake in the module of <paramref name="at"/> and says what nobody notices. Returns how many places those are, or null where no `property` and no `example` asks anything.</summary>
     public static int? Say(IReadOnlyList<Source> sources, Source at, string? only, bool all, Action<string> log) {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         MachineTrials.Expect();
@@ -297,13 +297,13 @@ static partial class Planting {
             }
         }
         var unreached = cases.Where(c => c.How != End.Refused && c.Function.Kind == SyntaxKind.Function && !named.Contains(c.Name)).GroupBy(c => c.Function.Id).Where(g => g.All(c => c.How == End.Unreached)).Select(g => $"`{g.First().Name}`").ToList();
-        if (unreached.Count > 0) log($"no `every` and no `example` reaches {string.Join(", ", unreached)}");
+        if (unreached.Count > 0) log($"no `property` and no `example` reaches {string.Join(", ", unreached)}");
         int Count(End how) => cases.Count(c => c.How == how);
         string In(SyntaxKind kind, string name) => functions.Count(f => f.Kind == kind) is var n && kind == SyntaxKind.Constant && n == 0 ? "" : $"{(kind == SyntaxKind.Constant ? " and " : "")}{n} {name}{(n == 1 ? "" : "s")}";
         string Some(int n, string one, string many) => n == 0 ? "" : $", {n} {(n == 1 ? one : many)}";
         log($"planted {cases.Count} {(cases.Count == 1 ? "mistake" : "mistakes")} in {In(SyntaxKind.Function, "function")}{In(SyntaxKind.Constant, "constant")} of {product.Name}: {Count(End.Noticed)} noticed, {Count(End.Unnoticed)} not"
             + Some(Count(End.Refused), "refused by the checker", "refused by the checker") + Some(Count(End.Same), "leaves the code as it was", "leave the code as it was")
-            + Some(Count(End.Passed), "shows only for inputs that each `every` passes over", "show only for inputs that each `every` passes over")
+            + Some(Count(End.Passed), "shows only for inputs that each `property` passes over", "show only for inputs that each `property` passes over")
             + Some(cases.Count(c => c.How == End.Undecided && !c.Hidden), "shows no difference on any input tried", "show no difference on any input tried")
             + Some(cases.Count(c => c.How == End.Undecided && c.Hidden), "is not noticed and cannot be shown", "are not noticed and cannot be shown") + Some(Count(End.Unreached), "is not reached", "are not reached")
             + $" ({clock.Elapsed.TotalSeconds:0.0} s)");

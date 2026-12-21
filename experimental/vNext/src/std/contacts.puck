@@ -159,7 +159,7 @@ export fn gap(a: Solid, b: Solid) -> Gap? {
   )
 }
 
-every(
+property(
   kind_a: u32 in 0..=4,
   size_a: fixed64x3 in 0..=4,
   radius_a: fixed64 in 0..=1,
@@ -300,7 +300,7 @@ example {
 
 // Gallery model, not recorded: superellipsoids with exponents 2, 3, 4, and 8 (worlds/gallery/shapes.md:308) tested
 // against a 0.25 m sphere within 1 m.
-usual(at: fixed64x3 in -1..=1, e: u32 in 0..=3) {
+workload(at: fixed64x3 in -1..=1, e: u32 in 0..=3) {
   let exponent = fixed64(if e == 3 then 8 else e + 2)
   let still: unit64x4 = (0, 0, 0, 1)
   let shape = Supports.Superellipsoid(extent = (0.5, 0.25, 0.4), exponent = exponent, along = 0)

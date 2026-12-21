@@ -45,10 +45,10 @@ struct Entry {
 export fn map(root: ptr, file: [u8], plan: &Plan.Plan, out: ptr) -> Refusal {
   let pages = Os.reserve(bytes = size(Mapping) + u64(min(plan.codes, 4096)) * size(Entry))
   if u64(pages) == 0 { return .pages }
-  let mappings = claim(&[Mapping], pages, 1)
+  let mappings = view_from_pointer(&[Mapping], pages, 1)
   let m = &mappings[0]
   Bytes.copy(to = address(m.plan), from = address(plan), count = size(Plan.Plan))
-  let entries = claim(&[Entry], pages + size(Mapping), min(plan.codes, 4096))
+  let entries = view_from_pointer(&[Entry], pages + size(Mapping), min(plan.codes, 4096))
   var refused = check(root = root, plan = &plan, entries = &entries)
   if refused == .none { refused = place(entries = &entries) }
   if refused == .none { refused = fill(entries = &entries) }
@@ -158,7 +158,7 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> Refusal {
   let slots = stack(Texts.Cursor)
   slots.rest = e.slots
   let import = stack(Pkm.Import)
-  let to = claim(&[u64], e.at + e.image.slots_at, min(count, 268435456))
+  let to = view_from_pointer(&[u64], e.at + e.image.slots_at, min(count, 268435456))
   for i in 0..length(to) bound 268435456 {
     if not Pkm.next_import(r = &imports, import = &import) { return .slot }
     let code = Texts.read_u32(r = &slots) else { return .slot }
@@ -188,8 +188,8 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> Refusal {
 
 /// Returns the mapped address of export `ordinal` in `code`, or null if absent.
 export fn export_address(mapping: ptr, code: u32, ordinal: u32) -> ptr {
-  let mappings = claim(&[Mapping], mapping, 1)
-  let entries = claim(&[Entry], mapping + size(Mapping), min(mappings[0].plan.codes, 4096))
+  let mappings = view_from_pointer(&[Mapping], mapping, 1)
+  let entries = view_from_pointer(&[Entry], mapping + size(Mapping), min(mappings[0].plan.codes, 4096))
   let index = code
   let e = &entries[index] else { return null }
   let export = stack(Pkm.Export)
@@ -199,7 +199,7 @@ export fn export_address(mapping: ptr, code: u32, ordinal: u32) -> ptr {
 
 /// Returns the mapped address of export `ordinal` in block `instance`, or null if absent.
 export fn export_instance(mapping: ptr, instance: u32, ordinal: u32) -> ptr {
-  let mappings = claim(&[Mapping], mapping, 1)
+  let mappings = view_from_pointer(&[Mapping], mapping, 1)
   let code = Plan.code_of(plan = &mappings[0].plan, index = instance) else { return null }
   return export_address(mapping = mapping, code = code, ordinal = ordinal)
 }
@@ -212,8 +212,8 @@ export struct Place {
 
 /// Finds the image of `mapping` whose code holds the instruction at `at`. Returns `false` if none does.
 export fn find(mapping: ptr, at: ptr, to: &Place) -> bool {
-  let mappings = claim(&[Mapping], mapping, 1)
-  let entries = claim(&[Entry], mapping + size(Mapping), min(mappings[0].plan.codes, 4096))
+  let mappings = view_from_pointer(&[Mapping], mapping, 1)
+  let entries = view_from_pointer(&[Entry], mapping + size(Mapping), min(mappings[0].plan.codes, 4096))
   for i in 0..length(entries) bound 4096 {
     let e = &entries[i]
     let offset = wrap(u64(at) - u64(e.at))
@@ -228,16 +228,16 @@ export fn find(mapping: ptr, at: ptr, to: &Place) -> bool {
 
 /// Returns the byte capacity of reservable pool `pool` (`Plan.pool_bytes`).
 export fn pool_bytes(mapping: ptr, pool: u32) -> u64? {
-  let mappings = claim(&[Mapping], mapping, 1)
+  let mappings = view_from_pointer(&[Mapping], mapping, 1)
   return Plan.pool_bytes(plan = &mappings[0].plan, index = pool)
 }
 
 /// Deregisters unwind rows, returns code-pool blocks, releases cell, image, and header pages, and frees the retained
 /// plan file.
 export fn unmap(mapping: ptr) {
-  let mappings = claim(&[Mapping], mapping, 1)
+  let mappings = view_from_pointer(&[Mapping], mapping, 1)
   let m = &mappings[0]
-  let entries = claim(&[Entry], mapping + size(Mapping), min(m.plan.codes, 4096))
+  let entries = view_from_pointer(&[Entry], mapping + size(Mapping), min(m.plan.codes, 4096))
   for i in 0..length(entries) bound 4096 {
     let e = &entries[i]
     if e.unwinds { let _ = Os.remove_unwind(rows = e.at + e.image.unwind_at) }

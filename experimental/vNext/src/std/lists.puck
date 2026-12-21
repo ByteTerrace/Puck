@@ -15,7 +15,7 @@ export fn find_index(items: [T], predicate: fn(it: T) -> bool) -> u32? where T i
   return none
 }
 
-every(of: [T], one: T) {
+property(of: [T], one: T) {
   let at = find_index(items = of, predicate = (it) { it == one }) else {
     return count_where(items = of, predicate = (it) { it == one }) == 0
   }
@@ -34,7 +34,7 @@ export fn find(items: [T], predicate: fn(it: T) -> bool) -> T? where T in any {
   return none
 }
 
-every(of: [T], one: T) {
+property(of: [T], one: T) {
   let found = find(items = of, predicate = (it) { it != one }) else {
     return count_where(items = of, predicate = (it) { it == one }) == length(of)
   }
@@ -51,7 +51,7 @@ export fn count_where(items: [T], predicate: fn(it: T) -> bool) -> u32 where T i
   return many
 }
 
-every(of: [T], one: T) {
+property(of: [T], one: T) {
   count_where(items = of, predicate = (it) { it == one })
       + count_where(items = of, predicate = (it) { it != one }) == length(of)
 }
@@ -62,7 +62,7 @@ export fn contains(items: [T], value: T) -> bool where T in any {
   return false
 }
 
-every(of: [T], one: T) {
+property(of: [T], one: T) {
   contains(items = of, value = one) == (count_where(items = of, predicate = (it) { it == one }) > 0)
 }
 
@@ -84,7 +84,7 @@ export fn min_where(items: [T], predicate: fn(it: T) -> bool, less: fn(a: T, b: 
   return found
 }
 
-every(of: [u32]) {
+property(of: [u32]) {
   let least = min_where(items = of, predicate = (it) { it % 3 != 0 }, less = (a, b) { a < b }) else {
     return count_where(items = of, predicate = (it) { it % 3 != 0 }) == 0
   }
@@ -142,7 +142,7 @@ export fn reverse(items: &[T]) where T in any {
   }
 }
 
-every(of: [T]) {
+property(of: [T]) {
   let n = min(length(of), 32)
   let turned = stack([T; 32])
   for i in 0..n { turned[i] = of[i] }
@@ -165,7 +165,7 @@ export fn shuffle(items: &[T], seed: u32x2) where T in any {
 }
 
 // Every element is still there, as often as before.
-every(of: [T], seed: u32x2, one: T) {
+property(of: [T], seed: u32x2, one: T) {
   let n = min(length(of), 32)
   let mixed = stack([T; 32])
   for i in 0..n { mixed[i] = of[i] }

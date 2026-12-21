@@ -96,7 +96,7 @@ public sealed class Assembler {
     public void Align() => branches.Add((code.Count, null, ToLine));
 
     public void Jump(Label l) => branches.Add((code.Count, null, l.Id));
-    /// <param name="taken">The share of runs that take the jump, when a `usual` block supplies it.</param>
+    /// <param name="taken">The share of runs that take the jump, when a `workload` block supplies it.</param>
     public void Jump(Cc c, Label l, bool guessed = false, double? taken = null) {
         if (guessed) {
             this.guessed.Add(branches.Count);

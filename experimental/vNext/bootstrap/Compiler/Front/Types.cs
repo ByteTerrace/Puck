@@ -78,7 +78,7 @@ public abstract record Ty {
         /// <summary>One bit for each place that is taken, how often each was given, the number that tells this population from all others of its world, and the members.</summary>
         public Record Places => new("Population", [("occupancy", new Array(U64, Rows)), ("generation", new Array(U32, Count)), ("number", U32), ("member", new Array(Element, Count))]);
         /// <summary>What names one of its members: its place, the generation at which it was given that, and the number of the population.</summary>
-        public static Record Id(string field, int count) => new($"{field}.Id", [("place", new Plain(PType.U32, new Bounds(0, count - 1))), ("generation", U32), ("population", U32)], "") { Names = (field, count) };
+        public static Record Id(string field, int count) => new($"{field}.Id", [("slot", new Plain(PType.U32, new Bounds(0, count - 1))), ("generation", U32), ("population", U32)], "") { Names = (field, count) };
         /// <summary>Gets the type of a name of one of these members.</summary>
         public Record Name => Id(Field, Count) with { Home = Home };
     }

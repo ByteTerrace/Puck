@@ -244,10 +244,10 @@ public sealed partial class ReferencePages {
             Say(Value(e));
             var examples = e.Items.SelectMany(item => p.Syntax.Nodes.SkipWhile(n => n.First < item.End)
                 .TakeWhile(n => n.Kind == SyntaxKind.Example)).ToList();
-            foreach (var example in examples.Where(n => !n.Text.StartsWith("every", StringComparison.Ordinal))) {
+            foreach (var example in examples.Where(n => !n.Text.StartsWith("property", StringComparison.Ordinal))) {
                 Say($"```puck\n{example.Text}\n```");
             }
-            foreach (var every in examples.Where(n => n.Text.StartsWith("every", StringComparison.Ordinal))) {
+            foreach (var every in examples.Where(n => n.Text.StartsWith("property", StringComparison.Ordinal))) {
                 Say($"<details>\n<summary>What always holds</summary>\n\n```puck\n{every.Text}\n```\n\n</details>");
             }
             Say(Given(p, e.Item));

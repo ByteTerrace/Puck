@@ -9,7 +9,7 @@ namespace Puck.Laws;
 /// Checks generic functions over lane count <c>N</c> against monomorphic expansions for each type and lane count.
 /// </summary>
 /// <remarks>
-/// Generates bodies over <c>TxN</c> with <c>sum</c>, <c>all</c>, and <c>any</c> for <c>fraction</c>, <c>signed</c>, or listed types
+/// Generates bodies over <c>TxN</c> with <c>sum</c>, <c>all</c>, and <c>any</c> for <c>fractional</c>, <c>signed</c>, or listed types
 /// and random <c>N</c> bounds. For one lane, the reference writes the reduced expression in parentheses.
 /// Compares refused versions, same-module PIR, and cross-module caller image digests.
 /// <see cref="Single"/> compares <c>T</c> against <c>TxN</c> with <c>N = 1</c> (including a user-defined <c>sum</c> in one-third of modules).

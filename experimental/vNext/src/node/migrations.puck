@@ -95,7 +95,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
       nullh {
         let block = &p.blocks[op.block] else { return false }
         let own = &after[block.offset..block.offset + u64(block.bytes)] else { return false }
-        let layout = claim(&[Layouts.Layout], block.view, 1)
+        let layout = view_from_pointer(&[Layouts.Layout], block.view, 1)
         Layouts.forget(types = layout[0].types, text = layout[0].text, block = own)
       }
       begin {
@@ -193,7 +193,7 @@ fn extended(of: [u8], signed: bool) -> u64 {
 // Formats collected narrowing notes into env.reason, appending "\nand others" when truncated.
 fn told(env: &Env, notes: &Notes) {
   let w = stack(Texts.Writer)
-  w.to = claim(&[u8], env.reason, reason_most - 16)
+  w.to = view_from_pointer(&[u8], env.reason, reason_most - 16)
   for i in 0..8 {
     if i >= notes.used { break }
     let one = &notes.of[i]
@@ -233,7 +233,7 @@ fn told(env: &Env, notes: &Notes) {
   if w.full { notes.others = true }
   if notes.others {
     w.full = false
-    w.to = claim(&[u8], env.reason, reason_most)
+    w.to = view_from_pointer(&[u8], env.reason, reason_most)
     Texts.write(w = &w, text = "\nand others")
   }
   env.length = wrap(w.used)
@@ -272,7 +272,7 @@ fn widen(to: &[u8], from: [u8], op: &Programs.Op) {
 
 fn shrunk(env: &Env, op: &Programs.Op, slot: u32) {
   let w = stack(Texts.Writer)
-  w.to = claim(&[u8], env.reason, reason_most)
+  w.to = view_from_pointer(&[u8], env.reason, reason_most)
   Texts.write(w = &w, text = op.path)
   Texts.write(w = &w, text = " has room for ")
   Texts.write_u64(w = &w, value = op.limit)

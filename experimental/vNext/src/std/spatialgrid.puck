@@ -157,7 +157,7 @@ export fn rebuild(
   return min(u64(count) + 1, length(cells))
 }
 
-every(seed: u64, n: u32 in 1..=48, width: fixed64 in 0.25..=8, spread: fixed64 in 0.5..=40) {
+property(seed: u64, n: u32 in 1..=48, width: fixed64 in 0.25..=8, spread: fixed64 in 0.5..=40) {
   let points = stack([Point; 48])
   scatter(points = points[0..u64(n)], seed = seed, spread = spread)
   let placed = stack([CellEntry; 48])
@@ -188,7 +188,7 @@ example {
 // which places creatures spaced 1 m apart into 20 m cells (all in one cell, so slot order). Uses the first 64 points
 // of `stress` (one quarter of its 256) to keep the baseline fast; the baseline entry for `rebuild` adds a per-point
 // cost.
-usual(n: u64 in 64..=64) {
+workload(n: u64 in 64..=64) {
   let points = stack([Point; 64])
   for i in 0..64 { points[i] = stress[i] }
   rebuild(points = points[0..n], width = 20, placed = stack([CellEntry; 64]), cells = stack([Cell; 64]))
@@ -300,7 +300,7 @@ fn gather(cells: [Cell], center: i64x3, near: &[Cell; 27]) -> Gathered? {
   return Gathered(seen = seen, lookups = lookups, available = available)
 }
 
-every(seed: u64, x: u32 in 0..5, y: u32 in 0..5, z: u32 in 0..5) {
+property(seed: u64, x: u32 in 0..5, y: u32 in 0..5, z: u32 in 0..5) {
   // At the ends of the grid, beside them and at its middle, among empty columns, full ones and ones between.
   let center: i64x3 = (edge(at = x), edge(at = y), edge(at = z))
   let cells = stack([Cell; 125])
@@ -380,7 +380,7 @@ export fn query(
   )
 }
 
-every(
+property(
   seed: u64,
   n: u32 in 1..=48,
   width: fixed64 in 0.25..=8,
@@ -520,7 +520,7 @@ example {
 
 // Gallery model, not recorded: matches the query shape of `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:77`
 // (budget 32, 16 nearest within 20 m), using the 256-point `stress` layout packed into one cell by `rebuild`.
-usual(at: u32 in 0..256, ordinal: u64 in 0..65536) {
+workload(at: u32 in 0..256, ordinal: u64 in 0..65536) {
   let placed = stack([CellEntry; 256])
   for i in 0..256 { placed[i] = stress_placed[i] }
   let cells = stack([Cell; 1])
@@ -574,7 +574,7 @@ export fn for_each_nearest(
 }
 
 // It gives what `query` writes, in the same order.
-every(at: u32 in 0..256, ordinal: u64 in 0..65536, kept: u32 in 1..=64, budget: u32 in 0..=64) {
+property(at: u32 in 0..256, ordinal: u64 in 0..65536, kept: u32 in 1..=64, budget: u32 in 0..=64) {
   let placed = stack([CellEntry; 256])
   for i in 0..256 { placed[i] = stress_placed[i] }
   let cells = stack([Cell; 1])
@@ -614,7 +614,7 @@ every(at: u32 in 0..256, ordinal: u64 in 0..65536, kept: u32 in 1..=64, budget: 
 }
 
 // The query of the block above, with a sum in place of the buffer.
-usual(at: u32 in 0..256, ordinal: u64 in 0..65536) {
+workload(at: u32 in 0..256, ordinal: u64 in 0..65536) {
   let placed = stack([CellEntry; 256])
   for i in 0..256 { placed[i] = stress_placed[i] }
   let cells = stack([Cell; 1])

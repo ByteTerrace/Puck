@@ -27,14 +27,14 @@ export fn enter(index: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u
   let s = &State(address(state))
   let gate = &Gate(gate_at(index = index))
   // Increment pins before reading closing so a swap that observes zero pins forces this call to see closing != 0.
-  add(u64, address(s.pins), 1)
+  atomic_add(u64, address(s.pins), 1)
   let target = gate.target
   var result = gate.closed
   if s.closing == 0 and gate.open != 0 and target != null {
     result = target6(at = target, a = a, b = b, c = c, d = d, e = e, f = f)
     if gate.class & 0x100 == 0 { result = 0 }
   }
-  add(u64, address(s.pins), 0xFFFFFFFFFFFFFFFF)
+  atomic_add(u64, address(s.pins), 0xFFFFFFFFFFFFFFFF)
   return result
 }
 
@@ -44,28 +44,28 @@ export fn enter(index: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u
 export fn set(index: u32, class: u32, target: ptr, closed: u64) -> bool {
   if index > 63 or class & 15 > 6 or class & 0xFFFFFEF0 != 0 { return false }
   let gate = &Gate(gate_at(index = index))
-  exchange(u32, address(gate.open), 0)
+  atomic_exchange(u32, address(gate.open), 0)
   gate.target = target
   gate.closed = closed
   gate.class = class
-  exchange(u32, address(gate.open), 1)
+  atomic_exchange(u32, address(gate.open), 1)
   return true
 }
 
 /// Closes all gates by setting the closing flag for a node swap.
-export fn close_all() { exchange(u32, address(State(address(state)).closing), 1) }
+export fn close_all() { atomic_exchange(u32, address(State(address(state)).closing), 1) }
 
 /// Returns the number of calls currently inside any gate (including calls inside the node). A swap closes the gates and
 /// waits until this count reaches zero.
-export fn pinned() -> u64 { return add(u64, address(State(address(state)).pins), 0) }
+export fn pinned() -> u64 { return atomic_add(u64, address(State(address(state)).pins), 0) }
 
 /// Clears all 64 gate targets and marks them closed after a swap, then clears the closing flag. Each gate stays closed
-/// until the new node registers a target with `set`.
+/// until the new node registers a target with `flags`.
 export fn reset() {
   for i in 0..64 {
     let gate = &Gate(gate_at(index = i))
     gate.open = 0
     gate.target = null
   }
-  exchange(u32, address(State(address(state)).closing), 0)
+  atomic_exchange(u32, address(State(address(state)).closing), 0)
 }

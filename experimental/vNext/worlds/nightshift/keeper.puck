@@ -74,7 +74,7 @@ fn temperature(heat: u16 in 0..=warmth, glow: u8 in 0..=Light.power, guarding: b
   return clamp(heat + (if glow >= 4 then 6 else -1), 0, warmth)
 }
 
-every(heat: u16 in 0..=warmth) {
+property(heat: u16 in 0..=warmth) {
   temperature(heat = heat, glow = 0, guarding = false) <= heat
   temperature(heat = heat, glow = 4, guarding = false) >= heat
   temperature(heat = heat, glow = Light.power, guarding = true) == max(heat - 2, 0)

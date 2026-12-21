@@ -112,7 +112,7 @@ fn limit(v: fixed64x2) -> fixed64x2 in -top_speed..=top_speed {
   return clamp(n * top_speed)
 }
 
-every(v: fixed64x2 in -24..=24) {
+property(v: fixed64x2 in -24..=24) {
   let w = limit(v = v)
   sum(v * v) > top_speed * top_speed or v == w
   abs(sum(w * w) - min(sum(v * v), top_speed * top_speed)) < 0.0001
@@ -203,7 +203,7 @@ export fn roll(ball: Ball, left: Bat, right: Bat) -> Ball {
   return slice(ball = b, left = left, right = right)
 }
 
-every(x: fixed64 in -11.75..=11.75, y: fixed64 in -19..=12, v: fixed64x2 in -4..=4, down: bool) {
+property(x: fixed64 in -11.75..=11.75, y: fixed64 in -19..=12, v: fixed64x2 in -4..=4, down: bool) {
   let l = flip(before = Springs.Spring(), right = false, down = down)
   let r = flip(before = Springs.Spring(), right = true, down = down)
   let b = roll(ball = Ball(p = (x, y), v = v, serving = false), left = l, right = r)
@@ -232,7 +232,7 @@ example {
 
 // In free flight the number of rounded displacements depends on whether
 // either bat is moving within reach. No fraction of the tick may disappear.
-every(y: fixed64 in 9..=12, press_l: bool, press_r: bool) {
+property(y: fixed64 in 9..=12, press_l: bool, press_r: bool) {
   let l = flip(before = Springs.Spring(), right = false, down = press_l)
   let r = flip(before = Springs.Spring(), right = true, down = press_r)
   let b = roll(ball = Ball(p = (0, y), v = (0.1, 0), serving = false), left = l, right = r)
@@ -240,15 +240,15 @@ every(y: fixed64 in 9..=12, press_l: bool, press_r: bool) {
 }
 
 example {
-  every(y = 10, press_l = true, press_r = false)
-  every(y = 10, press_l = false, press_r = true)
-  every(y = 10, press_l = false, press_r = false)
-  every(y = 9.5, press_l = true, press_r = true)
+  property(y = 10, press_l = true, press_r = false)
+  property(y = 10, press_l = false, press_r = true)
+  property(y = 10, press_l = false, press_r = false)
+  property(y = 9.5, press_l = true, press_r = true)
 }
 
 // A ball can balance on the crown of a round post. The sweep clearance
 // and gravity remainder must not make it creep after it has settled.
-every(right: bool) {
+property(right: bool) {
   let l = flip(before = Springs.Spring(), right = false, down = false)
   let r = flip(before = Springs.Spring(), right = true, down = false)
   let p: fixed64x2 = (if right then 9 else -9, 0.4)
@@ -259,7 +259,7 @@ every(right: bool) {
 
 // Start a radius above the rest pose, including both ends. Try the full
 // speed range while the bat swings into the ball or remains at rest.
-every(t: fixed64 in 0..=1, speed: fixed64 in 0..=4, right: bool, down: bool) {
+property(t: fixed64 in 0..=1, speed: fixed64 in 0..=4, right: bool, down: bool) {
   let rest = flip(before = Springs.Spring(), right = right, down = false)
   let l = flip(before = Springs.Spring(), right = false, down = down)
   let r = flip(before = Springs.Spring(), right = true, down = down)
@@ -272,7 +272,7 @@ every(t: fixed64 in 0..=1, speed: fixed64 in 0..=4, right: bool, down: bool) {
 }
 
 // A ball following a receding bat must not use up every impact on that bat.
-every(speed: fixed64 in 0.1..=1) {
+property(speed: fixed64 in 0.1..=1) {
   let l = flip(before = Springs.Spring(position = 1, target = 1), right = false, down = false)
   let r = flip(before = Springs.Spring(), right = true, down = false)
   let b = roll(ball = Ball(p = (-4.5, 14.9), v = (0, speed), serving = false), left = l, right = r)

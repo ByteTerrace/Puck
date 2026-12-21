@@ -26,7 +26,7 @@ public static partial class Explain {
     }
 
     /// <summary>
-    /// Runs <paramref name="text"/> through source reading, checking, examples and <c>every</c> tests, composition, and <c>usual</c> timing estimation, returning diagnostics from the first stage that reports any.
+    /// Runs <paramref name="text"/> through source reading, checking, examples and <c>property</c> tests, composition, and <c>workload</c> timing estimation, returning diagnostics from the first stage that reports any.
     /// </summary>
     /// <param name="earlier">Programs composed and accepted in order beforehand as running worlds.</param>
     public static Heard Run(string path, string text, IReadOnlyList<string> earlier) {

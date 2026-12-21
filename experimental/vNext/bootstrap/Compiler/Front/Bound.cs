@@ -111,7 +111,7 @@ public sealed record Sequence(Seq<Statement> First, Expr Then) : Expr(Then.Type)
 public sealed record Retyped(Ty Type, Expr A) : Expr(Type) { public override bool Eager => A.Eager; }
 /// <summary>Holds the limbs of an integer formula wider than 128 bits, low word first, cached in a local so it evaluates once.</summary>
 public sealed record Limbs(Expr Of) : Expr(Ty.Limbs) { public override bool Eager => Of.Eager; }
-/// <summary>Atomic read-modify-write operation (<c>exchange</c>, <c>add</c>, or <c>swap_if</c>).</summary>
+/// <summary>Atomic read-modify-write operation (<c>atomic_exchange</c>, <c>add</c>, or <c>atomic_compare_exchange</c>).</summary>
 public sealed record AtomicUpdate(Ty Type, AtomicOp Op, Expr At, Expr? Expected, Expr Operand) : Expr(Type) { public override bool Eager => false; }
 /// <summary>Computes byte address <c>From + By * Stride</c>.</summary>
 public sealed record Advance(Expr From, Expr By, int Stride = 1) : Expr(Ty.Ptr) {
@@ -393,13 +393,13 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public (Span Span, string Name)? Shades { get; set; }
     /// <summary>Source span and description of a type or operation outside the GPU subset, if any.</summary>
     public (Span Span, string Type)? OutsideGpu { get; set; }
-    /// <summary>Suffixes for compiler-generated <c>every</c> and <c>example</c> wrapper functions.</summary>
-    public const string Every = Made + "every", Example = Made + "example", Usual = Made + "usual", Copy = Made + "call", Block = Made + "block";
+    /// <summary>Suffixes for compiler-generated <c>property</c> and <c>example</c> wrapper functions.</summary>
+    public const string Every = Made + "property", Example = Made + "example", Usual = Made + "workload", Copy = Made + "call", Block = Made + "block";
     /// <summary>Tested function or specialization and 1-based position among blocks of the same kind.</summary>
     public (string Function, int Number)? Test { get; init; }
-    /// <summary>Formats a function name for diagnostics, hiding generated <c>example</c>/<c>every</c> suffixes.</summary>
-    public static string Said(string name) => name.Split(Made[0]) is [.., "example" or "every"] ? "an example" : $"`{name.Split(Made[0])[0]}`";
-    /// <summary><c>let</c> bindings captured in an <c>every</c> test, in report-buffer order.</summary>
+    /// <summary>Formats a function name for diagnostics, hiding generated <c>example</c>/<c>property</c> suffixes.</summary>
+    public static string Said(string name) => name.Split(Made[0]) is [.., "example" or "property"] ? "an example" : $"`{name.Split(Made[0])[0]}`";
+    /// <summary><c>let</c> bindings captured in an <c>property</c> test, in report-buffer order.</summary>
     public List<Variable> Lets { get; } = [];
     public List<CallSite> Calls { get; } = [];
     public List<(ExternalSymbol Callee, Span Span)> OutsideCalls { get; } = [];
