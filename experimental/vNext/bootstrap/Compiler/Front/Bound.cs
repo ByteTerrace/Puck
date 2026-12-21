@@ -52,8 +52,9 @@ public sealed record Read(Place Place) : Expr(Place.Type) {
     /// <summary>Source span of the identifier for reference tracking.</summary>
     public Span? At { get; init; }
 }
-/// <summary>Address of an enum variant's struct payload, invalidated when another variant may be written.</summary>
-public sealed record HeldPlace(Ty.Ref To, Expr Address, Ty Of, string Text, Span Span) : Expr(To) { public override bool Eager => Address.Eager; }
+/// <summary>Address of an enum variant's struct payload or of a member of a population, invalidated when another variant may be written or a member removed.</summary>
+/// <remarks>Not eager: what is worked out after it can end it, so it is taken in its turn.</remarks>
+public sealed record HeldPlace(Ty.Ref To, Expr Address, Ty Of, string Text, Span Span) : Expr(To) { public override bool Eager => false; }
 /// <summary>Base address of an in-place state field in a tick block or either side of a migration.</summary>
 public sealed record StateAddress(Variable Field) : Expr(Ty.Ptr);
 /// <summary>Represents <c>&amp;state</c> passed from a tick to a helper function; scalar fields are spilled before the call and reloaded afterward.</summary>
