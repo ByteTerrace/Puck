@@ -3,7 +3,7 @@ using System.Globalization;
 namespace Puck.Compiler.X64;
 
 /// <summary>
-/// Prints an emitted instruction in Intel syntax, with the names and operand order that llvm-objdump gives. The forms are those of
+/// Prints an emitted instruction in Intel syntax, with the names and operand order that llvm-objdump uses. The forms are those of
 /// <see cref="Families"/> and of the table below, as <see cref="Instruction.Read"/> decodes them: each line is map, opcode, prefix, REX.W or
 /// VEX.W, VEX (0 none, 1 a 128-bit or scalar form, 2 a 256-bit one), memory, the ModR/M reg field where it names the operation (`*` where it
 /// names a register), the mnemonic, and the operands. An operand is `r`, `m` or `v` (the reg, r/m and VEX.vvvv fields) with its width (1, 2, 4

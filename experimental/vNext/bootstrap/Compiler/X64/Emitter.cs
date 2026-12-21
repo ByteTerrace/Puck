@@ -768,7 +768,7 @@ public sealed partial class Emitter {
     /// <summary>Whether <paramref name="y"/> is a constant that an instruction comparing or testing <paramref name="size"/> bytes takes as its immediate.</summary>
     static bool Immediate(Operand y, int size) => y.IsConstant && (size < 8 || Small(y.Constant));
 
-    /// <summary>Integer arithmetic that <see cref="IntegerArith"/> emits with temps and registers the allocator gives (<see cref="Arithmetic"/>).</summary>
+    /// <summary>Integer arithmetic that <see cref="IntegerArith"/> emits with temps and registers the allocator assigns (<see cref="Arithmetic"/>).</summary>
     static bool Plain(Operation o) => o.Code == Code.Arith && !Selector.Wide(o.Kind) && o.Kind != Kind.Float32
         && (!o.Kind.IsFixed || o.Arith is Arith.Min or Arith.Max || o.Arith is Arith.Add or Arith.Sub && (o.Mode == Mode.Wrap || o.Fits == Operation.FixedFit.Result))
         && !(o.Mode == Mode.Sat && o.Arith is Arith.Add or Arith.Sub or Arith.Mul) && o.Arith != Arith.Div && !(o.Arith is Arith.Rotl or Arith.Rotr && !o.Uses[1].IsConstant);
@@ -1776,7 +1776,7 @@ public sealed partial class Emitter {
             // integer. For k=8 or 16 the rounding error is at most 2^-16 or 2^-37.
             a.EstimateRoot(R11, Rax, single: o.From == Kind.U16);
         } else if (o.UnaryOp == UnaryOp.Isqrt) {
-            // Round-to-nearest (Puck MXCSR) gives floor or floor+1, even dropping 1 bit above 2^63 (root error < 1/2).
+            // Round-to-nearest (Puck MXCSR) yields floor or floor+1, even dropping 1 bit above 2^63 (root error < 1/2).
             var (top, check) = (a.NewLabel(), a.NewLabel());
             a.Test(Rax, Rax);
             a.Jump(Cc.Sign, top);
@@ -1841,7 +1841,7 @@ public sealed partial class Emitter {
     }
 
     // For 2^31 <= sqrt(n) < MAX, estimate error < 2 + sqrt(n)*2^-49, so Newton excess (g - sqrt(n))^2/(2g) < 1/2;
-    // rounding the mean half-up gives nearest or nearest + 1.
+    // rounding the mean half-up yields nearest or nearest + 1.
     void Newton() {
         a.Divide(R11, false, Assembler.WholeQuotient + Fixed.FractionBits);
         a.Address(R11, new Mem(Rax, 1, R11));
