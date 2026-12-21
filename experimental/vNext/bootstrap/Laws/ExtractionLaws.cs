@@ -77,6 +77,8 @@ static class ExtractionLaws {
     /// <summary>Fault-injection selector for deferred <c>let</c> bindings (<c>Session.LetsPlant</c>); 0 disables injection.</summary>
     internal static int Plant { get; set; }
 
+    const string Perhaps = "fn odd(v: u32 in 0..=9) -> u32 in 0..=9? { if v % 2 == 0 { return none } return v } fn third(v: u32 in 0..=9) -> u32? { if v % 3 > 0 { return none } return v * 10 } ";
+
     /// <summary>Programs with fixed expected outputs for <c>n = 0..=9</c>, or <see langword="null"/> if expected to fail checking.</summary>
     static readonly (string Text, Func<long, long>? Value)[] Fixed = [
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 return wrap(if d < 0 then 1u32 else 2u32) }", n => n < 9 ? 1 : 2),
@@ -86,9 +88,34 @@ static class ExtractionLaws {
         ("fn f(n: u32 in 0..=9, w: u64) -> u64 { let e = n + w return wrap(e) }", null),
         ("fn f(n: u32 in 0..=9) -> bool { var m = n let d = m - 9 m = 0 return d < 0 }", n => n < 9 ? 1 : 0),
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 else { return 7 } return wrap(d) }", null),
+        // Rows of a constant, as numbers and as text, read cell by cell and a row at a time.
+        ("const t: [[u8; 5]; 2] = [\"abcde\", [1, 2, 3, 4, 5]] fn f(n: u32 in 0..=9) -> u32 { return u32(t[n / 5][n % 5]) }", n => n < 5 ? 'a' + n : n - 4),
+        ("const t: [[u16; 3]; 3] = [for y in 0..3 { [for x in 0..3 { u16(y * 300 + x) }] }] fn f(n: u32 in 0..=9) -> u32 { let v = t[n / 3][n % 3] else 7 return u32(v) }", n => n < 9 ? n / 3 * 300 + n % 3 : 7),
+        ("const t: [[u8; 5]; 2] = [\"abcde\", \"fghij\"] fn row(v: [u8], i: u32) -> u8 { return v[i] else 0 } fn f(n: u32 in 0..=9) -> u32 { return u32(row(v = t[n / 5], i = n % 5)) }", n => 'a' + n),
+        // A value after `else`: outside a table on either side, a difference below zero, and one after another.
+        ("const t: [u8; 4] = [5, 6, 7, 8] fn f(n: u32 in 0..=9) -> u32 { let v = t[n - 3] else 90 return u32(v) }", n => n is >= 3 and < 7 ? n + 2 : 90),
+        ("fn f(n: u32 in 0..=9) -> u32 { return n - 4 else 90 }", n => n >= 4 ? n - 4 : 90),
+        ("const t: [u8; 4] = [5, 6, 7, 8] fn f(n: u32 in 0..=9) -> u32 { let v = t[n] else t[n - 5] else 90 return u32(v) }", n => n < 4 ? n + 5 : n is >= 5 and < 9 ? n : 90),
+        // What fails inside an argument is a check of `a` too, whatever the argument is, and gives the next value, not the block; the last one may be `none`.
+        (Perhaps + "fn f(n: u32 in 0..=9) -> u32 { return odd(v = odd(v = n)) else 90 }", n => n % 2 == 1 ? n : 90),
+        (Perhaps + "fn f(n: u32 in 0..=9) -> u32 { return odd(v = n - 1) else 90 }", n => n > 0 && n % 2 == 0 ? n - 1 : 90),
+        (Perhaps + "fn f(n: u32 in 0..=9) -> i32 { return odd(v = n) else third(v = n - 1) else n - 20 }", n => n % 2 == 1 ? n : n > 0 && (n - 1) % 3 == 0 ? (n - 1) * 10 : n - 20),
+        (Perhaps + "fn f(n: u32 in 0..=9) -> u32 { let x: u32 = odd(v = odd(v = n)) else third(v = n) else { return 7 } return x }", n => n % 2 == 1 ? n : n % 3 == 0 ? n * 10 : 7),
+        (Perhaps + "fn g(n: u32 in 0..=9) -> u32? { return odd(v = odd(v = n)) else third(v = n) } fn f(n: u32 in 0..=9) -> u32 { return g(n = n) else 95 }", n => n % 2 == 1 ? n : n % 3 == 0 ? n * 10 : 95),
         // A constant part that overflows the operand type (`32 - 72` in `u32`) is exact in the whole, which is proved to fit.
         ("fn f(n: u32 in 0..=9) -> u32 { let split = (n + 17) * (n - (32 - 72)) let t: u32 = split return t }", n => (n + 17) * (n + 40)),
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - (30 - 32) - 4 let t: u32 = d else { return 7 } return t }", n => n < 2 ? 7 : n - 2),
+        // A typed place takes a whole number of any whole type that is proved to fit, and only the result has to: as a result, an argument, a member,
+        // a typed `let`, an assignment, the ends of a loop and either side of a value's `else`.
+        ("fn f(n: u32 in 0..=9) -> u8 { return max(n - 4, 0) }", n => Math.Max(n - 4, 0)),
+        ("fn take(i: i32 in 0..=9) -> i32 in 0..=9 { return i } fn f(n: u32 in 0..=9) -> i32 { return take(i = n) + take(i = (n + 200) - 200) }", n => 2 * n),
+        ("struct Pair { a: u8 b: i16 } fn f(n: u32 in 0..=9) -> i64 { let p = Pair(a = n * 20, b = n - 9) return p.a * p.b }", n => n * 20 * (n - 9)),
+        ("fn f(n: u32 in 0..=9) -> i32 { let d: i32 = n - 9 var least: i8 = 0 least = d - 1 return least }", n => n - 10),
+        ("fn f(n: u32 in 0..=9) -> u64 { var t: u64 = 0 for i: u8 in 0..n { t += i } return t }", n => n * (n - 1) / 2),
+        ("fn f(n: u32 in 0..=9) -> u8 { return n * 50 - 100 else n - 1 else 90 }", n => n is >= 2 and <= 7 ? n * 50 - 100 : n > 0 ? n - 1 : 90),
+        // Versions are chosen by the types of the arguments, and bare numbers join them.
+        ("fn low(a: T, b: T) -> T where T in whole { return min(a, b) } fn f(n: u32 in 0..=9) -> u32 { return low(a = n, b = 5) }", n => Math.Min(n, 5)),
+        ("fn low(a: T, b: T) -> T where T in whole { return min(a, b) } fn f(n: u32 in 0..=9) -> u8 { return low(a = n, b = 5u8) }", null),
     ];
 
     /// <summary>Single-lane <c>sum(a)</c> equals that lane and defers like a scalar; multi-lane comparisons remain rejected.</summary>

@@ -136,6 +136,16 @@ public static partial class FrontLaws {
         ("R002", View, "BODY", "fn f(x: fixed64, y: fixed64) -> fixed64 { if x == y * 0.5 + 0.5 * y { return 1 / x } return 0 }"),
         ("R002", View, "BODY", "fn f() -> fixed64 { return 1 / (from_raw(1) * 0.5) }"),
         ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * x * x * x * x }"),
+        ("R011", View, "BODY", "fn f(v: [u8; 256], i: u32 in 0..256) -> u8 { return if i % 16 < 15 then v[i + 2] else 0 }"),
+        ("R011", View, "BODY", "fn f(v: [u8; 16], a: u32 in 0..16, b: u32 in 0..16) -> u8 { return if a + b < 16 then v[a + b + 1] else 0 }"),
+        ("R001", View, "BODY", "fn f(v: [u8; 256], x: u32 in 0..16, y: u32 in 0..16) -> u8 { return if v[y * 16 + x] >= 4 then v[x * 16 + y] - 4 else 0 }"),
+        ("T032", View, "BODY", "fn f(v: [u8; 256], i: u32 in 0..256) -> u8 { return v[i] else 0 }"),
+        ("T001", View, "BODY", "fn f(b: i32 in 0..9) -> i32 { var n: i32 = 0 for i in 0..2 { let m = b + i n = m } return n }"),
+        ("R001", View, "BODY", "fn f(a: u64) -> u32 { return a }"), ("R001", View, "BODY", "fn f(a: i32) -> u8 { return max(a - 5, 0) }"), ("R015", View, "BODY", "fn t(i: i32 in 0..2) -> i32 { return i } fn f(n: u32 in 0..9) -> i32 { return t(i = n) }"),
+        ("T016", View, "BODY", "const cave: [[u8; 4]; 2] = [\"####\", \"#.#\"]"), ("T016", View, "BODY", "const cave: [[u8; 4]; 2] = [\"####\", \"#..##\"]"),
+        ("T016", View, "BODY", "const cave: [[u8; 2]; 2] = [[1, 2]]"), ("T016", View, "BODY", "const cave: [[i32; 2]; 1] = [\"ab\"]"), ("T016", View, "BODY", "state { map: [[u8; 2]; 2] = [\"ab\", \"c\"] }"),
+        ("T001", View, "BODY", "const cave: [[u8; 2]; 1] = [\"ab\"]\nstate { map: [[u8; 3]; 1] = cave }"),
+        ("R015", View, "BODY", "struct Sum { n: u32 in 0..=8 } fn f(h: [bool; 8]) { var s = Sum(n = 0) for i in 0..8 { s.n += 1 if h[i] { s = Sum(n = 7) } } }"),
         ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * (x * x * x * x) }"),
         ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * x * x * 100000000000000 * 100000000000000 * 100000000000000 * 100000000000000 }"),
         ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * 0.1234567891 }"),
@@ -405,8 +415,8 @@ public static partial class FrontLaws {
             Assert.True(says is null ? late.Count == 0 : late is [{ Code: "R013" } only] && only.Problem.Contains(says), $"unexpected R013 result for {work.Length}-char body in mixed:\n{string.Join('\n', late)}");
         }
         // Verify code snippets in the `else` overflow help compile when substituted in place.
-        // Function arguments must fit their parameter type, so `a * b` inside `half(...)` is refused (unlike `max(a * b, c)`).
-        const string Inside = "raw module Inside\nfn half(v: i32) -> i32 { return v / 2 }\nexport fn f(a: i32, b: i32, c: i32) -> i32 { let t: i32 = half(v = a * b) + c else { return 0 } return t }\n";
+        // Operands of `|` must fit their type, so `a * b` beside it is refused (unlike in `max(a * b, c)` or as an argument).
+        const string Inside = "raw module Inside\nexport fn f(a: i32, b: i32, c: i32) -> i32 { let t: i32 = ((a * b) | 1) + c else { return 0 } return t }\n";
         var before = Compile(Inside);
         Assert.True(before.All is [{ Code: "R001" } refused] && refused.Message.Help!.Contains("else", StringComparison.Ordinal), $"subexpression overflowing its type before `else` must report R001: {string.Join('\n', before.All)}");
         // Extract code snippets containing `(` or `*`, excluding bare keywords such as `else`.
@@ -415,8 +425,8 @@ public static partial class FrontLaws {
         foreach (var way in offered) {
             // Insert a separate `let` with a returning `else` before the statement and substitute its name.
             var after = Compile(way.StartsWith("let ", StringComparison.Ordinal) && System.Text.RegularExpressions.Regex.Match(way, @"^let (\w+)") is { Success: true } named
-                ? Inside.Replace("{ let t", $"{{ {way.Replace("{ ... }", "{ return 7 }", StringComparison.Ordinal)} let t", StringComparison.Ordinal).Replace("half(v = a * b)", $"half(v = {named.Groups[1].Value})", StringComparison.Ordinal)
-                : Inside.Replace("half(v = a * b)", $"half(v = {way})", StringComparison.Ordinal));
+                ? Inside.Replace("{ let t", $"{{ {way.Replace("{ ... }", "{ return 7 }", StringComparison.Ordinal)} let t", StringComparison.Ordinal).Replace("(a * b)", $"({named.Groups[1].Value})", StringComparison.Ordinal)
+                : Inside.Replace("(a * b)", $"({way})", StringComparison.Ordinal));
             Assert.True(after.All is [], $"help suggests `{way}`, which fails to compile: {string.Join('\n', after.All)}");
         }
         Console.WriteLine($"front/refused: {Cases.Length} cases");

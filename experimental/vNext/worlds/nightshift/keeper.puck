@@ -2,7 +2,7 @@
 module Keeper
 import Pads
 import Rates
-import Greenhouse
+input house: Greenhouse
 input shift: Shift
 input stores: Stores
 input lamps: Lamps
@@ -101,7 +101,7 @@ tick {
   } else {
     pace = Rates.step2(rate = pace, per_second = stick.dir * 3, hz = 30)
     let step: fixed64x2 in -0.5..=0.5 = pace.step else { return }
-    pos = Greenhouse.walk(walls = light.walls[..], at = pos, by = step)
+    pos = house.walk(at = pos, by = step)
     if beetles.crossed(at = from, to = pos) and not shield {
       if bag > 0 {
         bag -= 1
@@ -145,7 +145,7 @@ pass floor: graphics(screen, clear = (0.01, 0.02, 0.03, 1)) {
     let at = (float32(x) + 0.5, float32(y) + 0.5)
     let glow = float32(shown(light.glow[y][x])) / Light.power
     var color: float32x3 = (0.04, 0.06, 0.09) + glow * (0.42, 0.28, 0.06)
-    if shown(light.walls[y][x]) { color = (0.08, 0.29, 0.22) }
+    if shown(house.walls[y][x]) { color = (0.08, 0.29, 0.22) }
     if x == exit_x and y == exit_y { color = if shown(ready) then (0.1, 1, 0.3) else (0.5, 0.08, 0.08) }
     return ((screen_point(at = at + square(v = u32(i)) * 0.49, size = screen_size), 0, 1), color)
   }
@@ -212,12 +212,22 @@ pass pieces: graphics(screen) {
 world nightshift {
   rate 30
   seat pad
+  Greenhouse()
   Shift()
   Stores(shift = Shift)
   Lamps(shift = Shift)
-  Light(lamps = Lamps, shift = Shift)
+  Light(house = Greenhouse, lamps = Lamps, shift = Shift)
   Beetle(shift = Shift)
-  Moths(light = Light, shift = Shift)
-  Keeper(shift = Shift, stores = Stores, lamps = Lamps, light = Light, beetles = Beetle, moths = Moths, pads = pad)
+  Moths(house = Greenhouse, light = Light, shift = Shift)
+  Keeper(
+    house = Greenhouse,
+    shift = Shift,
+    stores = Stores,
+    lamps = Lamps,
+    light = Light,
+    beetles = Beetle,
+    moths = Moths,
+    pads = pad,
+  )
   budget { cpu 4 MiB, gpu 1 MiB }
 }

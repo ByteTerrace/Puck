@@ -28,12 +28,12 @@ Paths starting with `spec/`, `src/`, `design/`, or `bootstrap/` are relative to 
 
 1. **Settle the contract and ranges.** Decide what is exact, how ties break (RNE for fixed point), what fails (`T?` vs clamp), and what declared ranges keep formulas in `i128` or 256 bits.
 2. **Write the plain version, its `every`, and edge `example`s first.** Follow the math directly. Run `puckc check <path>` (exit code 0 means it passed; it also says how many inputs each new `every` was tried on). Run `puckc format <path> --check` before finishing (`experimental/vNext/bootstrap/Compiler/Program.cs`).
-3. **Plant faults (required).** Break the body on purpose—drop a branch or face, flip a sign, shift rounding by half a step, or swap bounds. `puckc check` must refuse every plant with `X004` (`experimental/vNext/bootstrap/Compiler/Products/Trials.cs`). Restore the body. If a plant passes, strengthen `every` (add symmetry, inverse, or optimality laws) or add a targeted `example` (`experimental/vNext/design/primitives/README.md`).
+3. **Plant faults (required).** Break the body on purpose—drop a branch or face, flip a sign, shift rounding by half a step, or swap bounds. `puckc check` must refuse every plant with `X004` (`experimental/vNext/bootstrap/Compiler/Products/Trials.cs`). Restore the body. If a plant passes, strengthen `every` (add symmetry, inverse, or optimality laws) or add a targeted `example` (`experimental/vNext/src/std/segments.puck`, `experimental/vNext/src/std/boxes.puck`).
 4. **Write the fast version second.** Keep the same signature and `every` sentence (or check equivalence against the plain oracle). Make one speed change at a time.
 5. **Read emitted machine code.** Run `puckc ask Module.function --code` (or `"Module.fn'u64"` for a generic specialization). Check byte size, instruction count, spills, Zen 2 latency, uops, and recorded branch/loop counts (`experimental/vNext/bootstrap/Compiler/Products/CodeListing.cs`).
 6. **Check prices.** Run `puckc prices` from `experimental/vNext` to compare usual and longest Steam Deck estimates against `experimental/vNext/spec/prices.txt` (`experimental/vNext/bootstrap/Compiler/Products/Prices.cs`). Do not pass `--keep`.
 7. **Check both targets.**
-   - **Zen 2 (Steam Deck):** Modeled directly by `puckc prices` and `puckc ask --code`. Avoid microcoded `pdep`/`pext` and watch `blsi` (`experimental/vNext/design/code/README.md`, `experimental/vNext/spec/best.txt`).
+   - **Zen 2 (Steam Deck):** Modeled directly by `puckc prices` and `puckc ask --code`. Avoid microcoded `pdep`/`pext` and watch `blsi` (`experimental/vNext/bootstrap/Compiler/Lower/Deposits.cs`, `experimental/vNext/spec/best.txt`).
    - **Zen 4 (Steam Machine):** `puckc ask Module.function --code --upper` compiles for the upper end (`pdep`/`pext` kept) and prices on the Zen 4 core (`experimental/vNext/bootstrap/Compiler/X64/Zen4.cs`, `experimental/vNext/design/zen4/README.md`); `puckc prices` stays on Zen 2. Compare hardware timings against `experimental/vNext/spec/best.txt` over unseen cases.
 
 Run relevant laws (`front/examples`, `front/refused`, `front/proofs-hold`, `usual/records`, `x86/printed`) when changing `experimental/vNext/src/std/` or worlds (`experimental/vNext/README.md`). See [references/loop.md](references/loop.md) for details.
@@ -103,8 +103,8 @@ Put `///` on modules, exports, and exported members, and wrap code names in back
 | Habit | What `.puck` requires |
 |---|---|
 | Positional or reordered call args | Name arguments and struct members in declaration order: `f(a = x, b = y)` (`T033`, `T021`). |
-| Assuming silent wrap or unchecked math | Math is proved in range. Exact width applies only in comparisons, indices, slice ends, and before `else` (`R001`). |
-| Passing `a * b` straight to a call | A function argument is a place: bind `let p: i32 = a * b else { return none }` or widen first. |
+| Assuming silent wrap or unchecked math | Math is proved in range. Exact width applies in comparisons, indices, slice ends, before `else`, and in every place that says its type: only the result must be proved to fit (`R001`). |
+| Converting integers at a place, `take(i = i32(i))` | Write `take(i = i)`. A result, argument, member, assignment or typed `let` takes an integer of any type that is proved to fit. |
 | Using `sat` on `fixed64` or compound ops | `sat` takes one integer op only (`T019`). `wrap` takes integers or `unit64`. Fixed ops saturate after rounding. |
 | Relying on `let` to stay exact or linked | `let` rounds fixed formulas and breaks ties to inputs (`R017`). `let (p, q) = (a, b)` joins lane ranges. |
 | Using floats in simulation | `float32` is forbidden in `state`/`tick`/`begin`/`every`/`example` (`E001`). Use `fixed64` or `unit64`. |
@@ -156,4 +156,4 @@ All 34 `experimental/vNext/src/std/` modules and language-pattern index: [refere
 | Plain→plant→fast loop, `puckc ask --code`, `puckc prices`, Zen 2 vs Zen 4 | [references/loop.md](references/loop.md) |
 | Complete index of all 34 `experimental/vNext/src/std/*.puck` modules | [references/std-index.md](references/std-index.md) |
 | Language, arithmetic, budget, and world tutorial | `experimental/vNext/spec/lang.md`, `experimental/vNext/spec/arithmetic.md`, `experimental/vNext/spec/budget.md`, `experimental/vNext/spec/author.md` |
-| Doc/message wording and hardware comparison table | `experimental/vNext/spec/words.md`, `experimental/vNext/spec/best.txt`, `experimental/vNext/design/code/README.md` |
+| Doc/message wording and hardware comparison table | `experimental/vNext/spec/words.md`, `experimental/vNext/spec/best.txt`, `experimental/vNext/spec/budget.md` |

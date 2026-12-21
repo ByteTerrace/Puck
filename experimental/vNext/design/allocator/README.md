@@ -1,5 +1,7 @@
 # The register allocator's end state
 
+**This page ends when** `Emitter.Scratch` and `Spare.Kept` are removed from `bootstrap/Compiler/X64/` and the remaining calling-convention and Steam Deck probe items below are either landed or closed.
+
 The x86 back end allocates registers by linear scan (`bootstrap/Compiler/X64/Allocator.cs`); `Emitter` emits each operation's form from
 the homes it gets. The end state: the allocator owns every register and every spill, and no register is kept out of allocation for the
 forms. Each form declares what it takes (`Demand`), and the laws check that the bytes take nothing more.
@@ -31,7 +33,9 @@ forms. Each form declares what it takes (`Demand`), and the laws check that the 
     register. The upper end (Zen 4) renames only a `mov` reload and pays a folded load about 6 cycles, so it reloads.
   - The k-word chains: `Carry`, `MultiplyWide` and `Accumulate` write their words in place in the registers they are given.
   - `Load`, `Store`, `Update` and `Address`; integer `Unary` (neg, abs, not, bswap, popcnt, lzcnt, tzcnt); a two-word add or subtract
-    that wraps (`Emitter.Summing`); a two-word value narrowed to one (`Emitter.Narrowing`); a select of integers by a one-word comparison (`Emitter.Choosing`).
+    that wraps (`Emitter.Summing`); a two-word value narrowed to one (`Emitter.Narrowing`); a select of integers by a one-word
+    comparison (`Emitter.Choosing`); a carry-less product, a deposit or extract, and a CRC-32C step;
+    every vector form (`Emitter.Vectoring`).
 - **Hints.** A carry step's word shares its input's register. A commutative operation's result is hinted to its second input too, at the
   low end only (`Operation.Folds`): there it reads a spilled first input in its slot, where Zen 4 pays the folded load.
 - **Formulas make first the operand that needs more registers** (Sethi and Ullman's label; a tie keeps the written order), only where
@@ -57,6 +61,8 @@ probe whose bytes changed.
 | d, two words narrowed to one | 19 functions | | follow_calm −2.9, third4 −2.5, way_in −1.4, way_out −1.2, prod_tenth −1.2 | none |
 | d, integer Select | 36 functions | | lim1000 −1.5, lim1000000 −1.2, dot3_1000 −0.9 | next3 +1.2 |
 | return values hinted | 13 functions | | follow_eager0 −9.4, follow_calm −3.1, value3 −2.5, r_about −2.3, slope −1.1 | p_join +5.3, r_join +1.1, sincos_half +0.9 |
+| d, carry-less product, deposit, extract, CRC-32C | 4 functions | 4 | none (key2 +0.8) | none |
+| d, every vector form | 3 functions | | slope3 −5.0, value3 −3.4 | hash2_four +1.5 (10 instructions fewer) |
 
 From the k-word rows on, all 228 probes of steam-tip were timed for each step, and the "Probes changed" column counts changed functions.
 `t_follow` is not in the table and judges no step: it takes about 273 or about 288 cycles, and the code of `follow` and the rest of the image
@@ -88,11 +94,10 @@ In the slower rows:
      the instruction must stay a slot: reloading it costs (measured in step c, up to 5.8 cycles).
    - Next: the one-word forms of `Convert`, a select of float32 or by a wide or float32 comparison, the saturating two-word sums, two-word
      multiply, min, max and shifts, then the rest. When no form names a register of `Scratch`, `Spare.Kept` and `Scratch` go away.
-2. **What still copies into rax at the exit.** A returned value is hinted to its return register. Over the node, the stub, the worlds and
-   std's recorded functions (deck-clock, `design/clock/heat`), a copy into rax at the exit went from 5.2% to 2.3% of the instructions that
-   run. Nine tenths of what is left is Bits.spread2 and Zorder.pair, whose `MultiplyCarryless` still clobbers rax. Passing the hint on to
-   the values a result is computed from in place took 31 more instructions out of the node, none where code runs, and made slope 3.8 slower.
-   Then split ranges around calls and hot loops before claiming speed.
+2. **Copies at the exit, done.** A returned value is hinted to its return register. Over the node, the stub, the worlds and std's recorded
+   functions (deck-clock, `design/clock/heat`), a copy into rax at the exit went from 5.2% to 2.3% of the instructions that run, and to 0.2%
+   once a carry-less product left rax alone. Passing the hint on to the values a result is computed from in place took 31 more instructions
+   out of the node, none where code runs, and made slope 3.8 slower. Next, split ranges around calls and hot loops before claiming speed.
 3. **Not a wide constant kept across an innermost loop.** It was built and taken out: 6 of the same 974 functions change, none that the
    records show running, and Pond.tick and Drift.tick grow. Only the probes gained (dot3_1000000 −3.1, next3 −4.3, lim1000000 −1.4).
 4. **Rattle's other ideas:** spill-slot packing, slots 1 KiB apart (store forwarding), vzeroupper by flow, shrink-wrapped saves, and a

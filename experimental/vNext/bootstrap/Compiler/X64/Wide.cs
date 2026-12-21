@@ -321,29 +321,24 @@ public sealed partial class Emitter {
         }
     }
 
-    /// <summary>Emits carryless 64×64-bit multiplication via <c>pclmulqdq</c> in scratch XMM registers.</summary>
+    /// <summary>Emits carryless 64×64-bit multiplication via <c>pclmulqdq</c>, whose factors are vector temps.</summary>
     void MultiplyCarryless(Operation o) {
-        a.MoveWord(Xmm.X14, Read(o.Uses[0], R11));
-        if (o.Uses[1] == o.Uses[0]) {
-            a.MultiplyCarryless(Xmm.X14, Xmm.X14);
-        } else {
-            a.MoveWord(Xmm.X15, Read(o.Uses[1], R11));
-            a.MultiplyCarryless(Xmm.X14, Xmm.X15);
+        var x = Fresh(Xmm.X14);
+        var y = o.Uses[1] == o.Uses[0] ? x : Fresh(Xmm.X15);
+        a.MoveWord(x, Read(o.Uses[0], R11));
+        if (y != x) {
+            a.MoveWord(y, Read(o.Uses[1], R11));
         }
-        if (o.Defines.Length == 1) {
-            var d = Target(o.Defines[0], Rax);
-            if (o.Number == 1) {
-                a.HighWord(d, Xmm.X14);
-            } else {
-                a.MoveWord(d, Xmm.X14);
-            }
-            Write(o.Defines[0], d);
+        a.MultiplyCarryless(x, y);
+        // One result is the low word, or the high word where the low is not read (Operation.Number).
+        if (o.Defines.Length == 1 && o.Number == 1) {
+            a.HighWord(Word(o.Defines[0]), x);
             return;
         }
-        var (low, high) = (Target(o.Defines[0], Rax), Target(o.Defines[1], R10));
-        a.MoveWord(low, Xmm.X14);
-        a.HighWord(high, Xmm.X14);
-        WritePair(o, low, high);
+        a.MoveWord(Word(o.Defines[0]), x);
+        if (o.Defines.Length == 2) {
+            a.HighWord(Word(o.Defines[1]), x);
+        }
     }
 
     /// <summary>
@@ -351,28 +346,21 @@ public sealed partial class Emitter {
     /// specifies its set bits; any other is assumed to have half its width set, matching independent bits.
     /// </summary>
     void Deposit(Operation o) {
-        var d = Target(o.Defines[0], Rax);
         var (bits, mask) = (Read(o.Uses[0], R10), Read(o.Uses[1], R11));
         var width = o.Kind == Kind.U64 ? 64 : 32;
         var ones = o.Uses[1].IsConstant ? System.Numerics.BitOperations.PopCount(o.Uses[1].Constant & (width == 64 ? ulong.MaxValue : uint.MaxValue)) : width / 2;
-        a.Deposit(d, bits, mask, o.Code == Code.Extract, width == 64, ones);
-        Write(o.Defines[0], d);
+        a.Deposit(Word(o.Defines[0]), bits, mask, o.Code == Code.Extract, width == 64, ones);
     }
 
-    /// <summary>Emits one CRC-32C step, copying the state to the working register before the destructive update.</summary>
+    /// <summary>Emits one CRC-32C step in place: the state goes into the result first.</summary>
     void Checksum(Operation o) {
-        var (state, word) = (o.Uses[0], o.Uses[1]);
-        var d = Target(o.Defines[0], Rax);
-        if (In(word, d) && !Is(state, d)) {
-            d = Rax;
-        }
-        Into(d, state);
+        var (word, d) = (o.Uses[1], Word(o.Defines[0]));
+        Into(d, o.Uses[0]);
         if (word.IsMemory) {
             a.Crc32(d, At(word));
         } else {
             a.Crc32(d, Read(word, R11));
         }
-        Write(o.Defines[0], d);
     }
 
     void WritePair(Operation o, Gpr low, Gpr high) => ParallelMove.Emit(a, [(SpotOf(o.Defines[0]), Spot.Of(low)), (SpotOf(o.Defines[1]), Spot.Of(high))]);

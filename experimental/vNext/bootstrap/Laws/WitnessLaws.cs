@@ -213,6 +213,7 @@ static class WitnessLaws {
         ("guards and loops", rng => RangeLaws.Lines(rng, false), 40),
         ("ranged formulas", rng => RangeLaws.Lines(rng, true), 40),
         ("counting loops", Counting, 24),
+        ("indices", Indices, 60),
     ];
 
     static Tally Standard(int seed, int runs, int most) {
@@ -252,15 +253,40 @@ static class WitnessLaws {
             string Limits() => rng.Next(-20, 5) is var low ? $"{term} in {low}..={low + rng.Next(1, 30)}" : "";
             string Term() => whole ? Any("i64(a)", "i64(b)", "i64(a) * i64(b)", "1", "3", "i64(max(a, b))") : Any("a", "b", "a * b", "a * 0.3", "b / 3", "a * a", "0.1");
             string Step(string of) => $"{of} {Any("+=", "+=", "-=")} {Term()} ";
-            string Body(string of, string leave) => $"let l{of} = {of} {(rng.Next(3) == 0 ? $"if a {Any("<", ">")} b {{ {Step(of)}}} " : "")}{Step(of)}{(rng.Next(4) == 0 ? leave : "")}";
+            string Body(string of, string leave) => $"let l{of[^1]} = {of} {(rng.Next(3) == 0 ? $"if a {Any("<", ">")} b {{ {Step(of)}}} " : "")}{Step(of)}{(rng.Next(4) == 0 ? leave : "")}";
             string Loop(string of, int depth) => (rng.Next(3), Any("n", "m", $"{rng.Next(1, 9)}")) switch {
                 (0, var end) => $"var k{depth}: u32 = 0 while k{depth} < {end} bound {rng.Next(8, 20)} {{ k{depth} += 1 {Body(of, "if a == b { break } ")}}} ",
                 (1, var end) when depth < 2 => $"for i{depth} in 0..{end} {{ {Loop(of, depth + 1)}{Step(of)}}} ",
                 (_, var end) => $"for i{depth} in {rng.Next(2)}..{end} {{ {Body(of, "if a > b { continue } ")}}} ",
             };
-            return $"fn c{n}(a: {Limits()}, b: {Limits()}, n: u32 in 0..=8, m: u32 in 1..=5) {{ var s: {type} = {rng.Next(-3, 4)} {Loop("s", 0)}let e = s }}";
+            // Half of them count in a member of a struct, beside a member that another loop counts or that is only written.
+            var (made, name) = rng.Next(2) == 0 ? ($"var s: {type} = {rng.Next(-3, 4)}", "s") : ($"var t = {(whole ? "Wholes" : "Parts")}(o = {rng.Next(-3, 4)}, s = {rng.Next(-3, 4)})", "t.s");
+            var beside = name == "s" ? "" : Any("", "for j in 0..3 { t.o += 1 } ", "for j in 0..n { t.o = 2 } ", $"t = {(whole ? "Wholes" : "Parts")}(o = t.s, s = t.o) ");
+            return $"fn c{n}(a: {Limits()}, b: {Limits()}, n: u32 in 0..=8, m: u32 in 1..=5) {{ {made} {beside}{Loop(name, 0)}let e = {name} {(name == "s" ? "" : "let o = t.o ")}}}";
         }
-        return ["module Counting", .. Enumerable.Range(0, 40).Select(Function)];
+        return ["module Counting struct Wholes { o: i64 s: i64 } struct Parts { o: fixed64 s: fixed64 }", .. Enumerable.Range(0, 40).Select(Function)];
+    }
+
+    /// <summary>
+    /// What a map is read by: sums of names times constants and remainders, asked about in conditions and read behind them, through `let`s and
+    /// after a name has changed, and values after `else` where an index or a difference may lie outside.
+    /// </summary>
+    static string[] Indices(Random rng) {
+        T Any<T>(params T[] of) => of[rng.Next(of.Length)];
+        string Function(int n) {
+            var wide = rng.Next(2, 20);
+            string Limits() => rng.Next(-20, 20) is var low ? $"i64 in {low}..={low + rng.Next(1, 40)}" : "";
+            string[] sums = [.. Enumerable.Range(0, 3).Select(_ => string.Join(Any(" + ", " - "), Enumerable.Range(0, rng.Next(2, 4)).Select(_ => Any("a", "b", "v", $"a * {wide}", $"{wide} * b", "v * 3"))))];
+            string[] rests = [$"m % {wide}", "x", $"i64(m % {wide})"];
+            string Asked() => rng.Next(2) == 0 ? $"{Any(sums)}{Any("", " + 1", " - 2")} {Any("<", "<=", ">", ">=", "==", "!=")} {rng.Next(-30, 60)}" : $"{Any(rests)} {Any("<", "<=", ">", ">=", "==", "!=")} {rng.Next(0, wide + 1)}";
+            var lines = new List<string> { "var v = c", $"let x = m % {wide}", $"let y = m / {wide}" };
+            string Reads(int k) => $"let s{k} = {Any(sums)}{Any("", " + 1", " - 3")} let m{k} = m let y{k} = y * {wide} + x let t{k} = table[{Any(Any(sums), "m", "m + 1", $"y * {wide} + x - 1")}] else {rng.Next(0, 9)} let d{k} = m - {rng.Next(1, 40)} else {rng.Next(0, 9)}";
+            lines.Add($"if {Asked()}{Any("", $" and {Asked()}", $" or {Asked()}")} {{ {Reads(0)} {Any("", "v = a ", "v = b ")}{Reads(1)} }} {Any("", $"else {{ {Reads(2)} }}")}");
+            lines.Add(Any("", $"if {Asked()} {{ return }}"));
+            lines.Add(Reads(3));
+            return $"fn c{n}(a: {Limits()}, b: {Limits()}, c: {Limits()}, m: u32 in {rng.Next(0, 9)}..={rng.Next(9, 300)}) {{ {string.Join(' ', lines)} }}";
+        }
+        return [$"module Indices const table: [u8; 40] = [{string.Join(", ", Enumerable.Range(0, 40).Select(i => i * 7 % 200))}]", .. Enumerable.Range(0, 40).Select(Function)];
     }
 
     static Tally Round(int kind, int seed, int round) =>

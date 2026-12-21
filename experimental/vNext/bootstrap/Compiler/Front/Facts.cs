@@ -43,6 +43,13 @@ sealed partial class Flow {
     /// <summary>Maps each tracked memory location to the symbolic variable holding its current value until a possible write invalidates it.</summary>
     Dictionary<Spot, Variable> places = [];
 
+    /// <summary>What conditions say of a sum of names, each times a constant, such as <c>y * 16 + x</c>, until one of the names may change.</summary>
+    Dictionary<Seq<(Term Of, BigInteger Times)>, Range> sums = [];
+
+    public bool KnowsSums => sums.Count > 0;
+    public Range? Sum(Seq<(Term Of, BigInteger Times)> names) => sums.TryGetValue(names, out var known) ? known : null;
+    public void Know(Seq<(Term Of, BigInteger Times)> names, Range r) => sums[names] = Sum(names) is { } known ? known.Meet(r) : r;
+
     static BigInteger SizeOf(Ty t) => Measure.Of(t.InMemory(), LayoutRule.State).Size;
 
     public Variable In(Spot s, Ty type) => places.TryGetValue(s, out var known) && known.Type == type ? known : places[s] = new Variable("place", type, VariableKind.Place, default);
@@ -65,9 +72,12 @@ sealed partial class Flow {
 
     /// <summary>Drops all places based on or indexed by <paramref name="v"/>. A leaf limits which facts are dropped, except for multiples.</summary>
     void Drop(Variable v, int? leaf = null) {
-        Changed?.Add(v);
+        Changed?.Add((v, leaf));
         End(p => p.Root == v || p.By.Any(b => b.Of.Root == v));
         bool Is(Term t) => t.Root == v && (leaf is null || t.Leaf == leaf || t.Leaf < 0);
+        foreach (var k in sums.Keys.Where(k => k.Any(n => Is(n.Of))).ToList()) {
+            sums.Remove(k);
+        }
         foreach (var k in facts.Keys.Where(k => Is(k.A) || Is(k.B)).ToList()) {
             facts.Remove(k);
         }

@@ -338,7 +338,7 @@ fn keep_checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping
   older = now.older
   let dropped = stack([u8; 32])
   if now.newer != from {
-    if Views.blank(of = from) or older != from or (how != .asked and not boot_head(world = world, head = now.newer)) {
+    if older != from or (how != .asked and not boot_head(world = world, head = now.newer)) {
       if how == .said {
         say_checkpoint(
           before = "refused REL34: the install record keeps a checkpoint that this run did not resume from, and it stays; checkpoint ",

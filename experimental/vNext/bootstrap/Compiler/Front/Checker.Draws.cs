@@ -68,7 +68,7 @@ public sealed partial class Checker {
             return new Sequence(new Statement[] { kept, past, step }, new Draw(source, at, s.Span));
         }
         var wide = source.Timeless ? Ty.U64 : Ty.U32;
-        var j = Unwrapped(() => Coerce(Bind(index!.Value, wide), wide, index.Value.Span));
+        var j = Unwrapped(() => Fit(index!.Value, wide));
         return j.Type.IsUnknown ? UnknownValue : new Draw(source, j, s.Span);
     }
 

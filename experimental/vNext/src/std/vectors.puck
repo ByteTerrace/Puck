@@ -26,6 +26,14 @@ export fn cross3(a: Tx3, b: Tx3) -> Tx3 where T in fraction {
   return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
 }
 
+every(a: i32x3 in -8..=8, b: i32x3 in -8..=8) {
+  let p: fixed64x3 = a
+  let q: fixed64x3 = b
+  let c = cross3(a = p, b = q)
+  sum(c * p) == 0 and sum(c * q) == 0
+  sum(c * c) == sum(p * p) * sum(q * q) - sum(p * q) * sum(p * q)
+}
+
 example {
   let normal = cross3(a = (1, 0, 0), b = (0, 1, 0))
   normal.z == 1
@@ -69,6 +77,9 @@ every(v: fixed64x3) {
 example {
   within(a = (1, 2), b = (4, 6), r = 5)
   not within(a = (1, 2), b = (4, 6), r = 4)
+  within(a = (1, 2), b = (1, 2), r = 0)
+  // The difference of `y` is past the greatest `fixed64`.
+  not within(a = (0, -1), b = (0, 140737488355327.99998), r = 140737488355327.99998)
   within(a = (0, 0, 0), b = (2, 3, 6), r = 7)
 }
 

@@ -43,11 +43,9 @@ A declared range (`in a..b` excludes `b`; `in a..=b` includes `b`; omitted ends 
 - **Packing into a tuple/vector joins lane ranges:** `let (p, q) = (at.p, at.q)` loses `q >= 1` because a vector shares one range across lanes (`experimental/vNext/spec/lang.md` §4, `experimental/vNext/design/primitives/README.md`). Unpack or bind separately.
 - **No loop counting through `&State`:** `for i in 0..24 { own.lit += 1 }` fails. Accumulate in a local `var` and write `own.lit = found` once after the loop (`experimental/vNext/spec/lang.md` §4).
 - **Indirect facts expire across lines:** If `s_top != 0` implies `det > 0`, the checker does not carry `det > 0` to `return` (`experimental/vNext/design/primitives/README.md`). Guard explicitly or return early.
-- **Signed division lacks `|n % d| < d`:** Knowing `a % b != 0` does not prove `b >= 2` or `|a / b| < |a|` (`experimental/vNext/design/primitives/README.md`, `experimental/vNext/src/std/wholes.puck:31`).
-- **Exact-width `i128` cannot widen past 128 bits:** `(a - q * b) * 2 <= b` fails with `R001` when `T = i128` (`Checker.Expressions.cs:1968`, `experimental/vNext/design/primitives/README.md`). Reformulate via `floor_modulo` or smaller ranges.
+- **Signed division lacks `|n % d| < d` and two-term bounds:** `a % b != 0` proves `b >= 2` in `Wholes.floor_divide`, but two-term inequalities like `r >= b - r` in `Wholes.nearest_divide` (`experimental/vNext/src/std/wholes.puck:31`) remain unproved (`experimental/vNext/design/primitives/README.md`).
 - **`wrap` and `sat` drop relational facts** (`experimental/vNext/spec/lang.md` §11).
 - **Long decimals in comparisons:** More than 9 fractional digits fail in exact formulas (`R016`, `Formula.cs:285-302`).
-- **Already resolved (do not work around):** `experimental/vNext/design/primitives/README.md` notes that `raw`/`from_raw` once refused vectors, but `Checker.Calls.cs:867-877` now converts `raw`, `from_raw`, and `unit_raw` lane by lane (`fixed64xN`/`unit64xN` ↔ `i64xN`).
 
 ## 4. `fixed64` and `unit64`, not floats, in simulation
 

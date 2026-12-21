@@ -30,6 +30,7 @@ to select laws or groups, and `--require gpu/` to require a device.
 
 | Change | What to run |
 |---|---|
+| What an `every` or `example` would miss | `puckc plant <path>`, which is no law |
 | Checker diagnostics and fixes | `front/refused` and `front/explained` |
 | A rule that gives or narrows a range | `front/ranges-hold` and `front/ranges-plants` |
 | Copying saves and recovering a damaged record | `stub/copies-record` and `stub/record-every-byte` |

@@ -10,8 +10,6 @@ public enum PlanOs : uint { Any = 0, Windows = 1, Linux = 2 }
 public static class Isa {
     public const uint X64 = 1;
 }
-public enum PortKind : uint { SampledIn = 1, EventIn = 2, EventOut = 3 }
-public enum ExportKind : uint { Sampled = 1, Event = 2 }
 
 public sealed record CodeSlot(uint Target, uint Ordinal) {
     public const uint Cell = 0xFFFFFFFF;
@@ -34,17 +32,34 @@ public sealed record TargetProgram(uint Target, Digest Program) {
     public const uint SpirV = 1;
 }
 
-public sealed record Block(string Key, Seq<string> Was, Digest Layout, uint Offset, uint Size, uint Code, uint Tick, uint Migrate, Seq<uint> Reads, Seq<uint> Writes) {
+public sealed record Block(string Key, Seq<string> Was, Digest Layout, uint Offset, uint Size, uint Code, uint Tick, uint Migrate, Seq<uint> Inputs) {
     public const uint None = 0xFFFFFFFF;
 }
 
 public sealed record Copy(uint From, uint To, uint Length);
 public sealed record Seat(string Key, Digest Layout, uint Offset);
-public sealed record Port(string Key, PortKind Kind, Digest Layout, uint Offset, uint Capacity, uint MaxBytes, string Source) {
-    /// <summary>Returns the end, from a sampled port's offset, of its optional record of this size and alignment (<c>spec/input.md §5</c>).</summary>
+/// <summary>Reads the export <paramref name="Source"/> of another world into an optional record of <paramref name="Size"/> bytes.</summary>
+public sealed record Port(string Key, Digest Layout, uint Offset, uint Size, string Source) {
+    /// <summary>Returns the end, from the port's offset, of its optional record of this size and alignment (<c>spec/input.md §5</c>).</summary>
     public static long End(int size, int align) => Measure.Round(40, align) + (align + size <= 8 ? (long)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)(align + size)) : Measure.Round(align + size, Math.Max(8, align)));
 }
-public sealed record PlanExport(string Key, ExportKind Kind, Digest Layout, uint Offset, uint Size);
+public sealed record PlanExport(string Key, Digest Layout, uint Offset, uint Size);
+/// <summary>Asks another world to run the function that it exports as <paramref name="Source"/> (<c>spec/input.md §5</c>).</summary>
+/// <param name="Offset">Offset in <c>_world</c> of the bound world's id. The ask's record follows after 32 bytes.</param>
+/// <param name="QuestionAt">Offset in the record of the optional question.</param>
+/// <param name="AnswerAt">Offset in the record of the optional answer.</param>
+public sealed record Ask(string Key, Digest Question, Digest Answer, uint Offset, uint QuestionAt, uint AnswerAt, string Source) {
+    /// <summary>Offset of an ask's record after the bound world's id, and in the record of its number and of whether it waits.</summary>
+    public const uint RecordAt = 32, NumberAt = 0, WaitsAt = 8;
+}
+/// <summary>A function that other worlds ask, with one row in <c>_world</c> for each asking world (<c>spec/input.md §5</c>).</summary>
+/// <param name="Block">Block of the module instance whose state the function takes.</param>
+/// <param name="Ordinal">Export ordinal of the entry that runs the function on a question (<c>spec/abi.md §1</c>).</param>
+/// <param name="Worlds">Number of worlds that can ask.</param>
+public sealed record Answer(string Key, Digest Question, Digest Reply, uint Block, uint Ordinal, uint Worlds, uint Offset, uint Stride, uint AnswerAt) {
+    /// <summary>Offset in a row of the number of the question that was decided last, after the asking world's id, and the first offset that its answer can have.</summary>
+    public const uint NumberAt = 32, AnswerFrom = 40;
+}
 public sealed record MigrationEntry(Digest From, Seq<MigrationOp> Program) {
     /// <summary>Marks a block that ran this migration or began afterwards. The marker names no source arena and contains no operations.</summary>
     public static MigrationEntry Done(string block, string migrate) => new(Hash.Tagged("puck.migrated.v1", new ByteWriter().Str(block).Bytes(Encoding.UTF8.GetBytes(migrate)).ToArray()), Seq<MigrationOp>.Empty);
@@ -84,6 +99,10 @@ public sealed record Plan(
     Seq<Copy> PresentFields,
     Seq<TargetProgram> FramePrograms,
     Budget Budget) {
+    /// <summary>Gets the functions of other worlds that this world asks, sorted by key.</summary>
+    public Seq<Ask> Asks { get; init; } = Seq<Ask>.Empty;
+    /// <summary>Gets the functions that other worlds ask of this one, sorted by key.</summary>
+    public Seq<Answer> Answers { get; init; } = Seq<Answer>.Empty;
     /// <summary>Gets the SPIR-V frame program digest, or <see cref="Digest.Zero"/> if the world has no frame.</summary>
     public Digest FrameProgram => FramePrograms.FirstOrDefault(p => p.Target == TargetProgram.SpirV)?.Program ?? Digest.Zero;
     public static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x50, 0x4C, 0x4E, 0x01];
@@ -148,13 +167,9 @@ public sealed record Plan(
                 w.Str(was);
             }
             w.D(b.Layout).U32(b.Offset).U32(b.Size).U32(b.Code).U32(b.Tick).U32(b.Migrate);
-            w.U32(b.Reads.Count);
-            foreach (var r in b.Reads) {
-                w.U32(r);
-            }
-            w.U32(b.Writes.Count);
-            foreach (var x in b.Writes) {
-                w.U32(x);
+            w.U32(b.Inputs.Count);
+            foreach (var i in b.Inputs) {
+                w.U32(i);
             }
         }
         w.U32(Schedule.Count);
@@ -168,11 +183,19 @@ public sealed record Plan(
         }
         w.U32(Ports.Count);
         foreach (var p in Ports) {
-            w.Str(p.Key).U32((uint)p.Kind).D(p.Layout).U32(p.Offset).U32(p.Capacity).U32(p.MaxBytes).Str(p.Source);
+            w.Str(p.Key).D(p.Layout).U32(p.Offset).U32(p.Size).Str(p.Source);
         }
         w.U32(Exports.Count);
         foreach (var e in Exports) {
-            w.Str(e.Key).U32((uint)e.Kind).D(e.Layout).U32(e.Offset).U32(e.Size);
+            w.Str(e.Key).D(e.Layout).U32(e.Offset).U32(e.Size);
+        }
+        w.U32(Asks.Count);
+        foreach (var a in Asks) {
+            w.Str(a.Key).D(a.Question).D(a.Answer).U32(a.Offset).U32(a.QuestionAt).U32(a.AnswerAt).Str(a.Source);
+        }
+        w.U32(Answers.Count);
+        foreach (var a in Answers) {
+            w.Str(a.Key).D(a.Question).D(a.Reply).U32(a.Block).U32(a.Ordinal).U32(a.Worlds).U32(a.Offset).U32(a.Stride).U32(a.AnswerAt);
         }
         w.U32(Migrations.Count);
         foreach (var m in Migrations) {
@@ -262,9 +285,7 @@ public sealed record Plan(
             var c = r.U32("block code");
             var tick = r.U32("block tick");
             var mig = r.U32("block migrate");
-            var reads = U32s(ref r, "reads");
-            var writes = U32s(ref r, "writes");
-            blocks.Add(new Block(key, was.ToArray(), layout, off, size, c, tick, mig, reads, writes));
+            blocks.Add(new Block(key, was.ToArray(), layout, off, size, c, tick, mig, U32s(ref r, "inputs")));
         }
         var schedule = U32s(ref r, "schedule");
         var prev = ReadCopies(ref r, "prev copies");
@@ -276,18 +297,20 @@ public sealed record Plan(
         var ports = new List<Port>();
         var nPorts = Count(ref r, "ports");
         for (var i = 0; i < nPorts; i++) {
-            var key = r.Str("port key", "PLN99");
-            var pk = r.U32("port kind");
-            Require.That(pk is >= 1 and <= 3, "PLN99", $"Port `{key}` has invalid kind {pk} at byte {r.Position - 4}; expected 1, 2, or 3. Compose the plan again.");
-            ports.Add(new Port(key, (PortKind)pk, r.D("port layout"), r.U32("port offset"), r.U32("port capacity"), r.U32("port max bytes"), r.Str("port source", "PLN99")));
+            ports.Add(new Port(r.Str("port key", "PLN99"), r.D("port layout"), r.U32("port offset"), r.U32("port size"), r.Str("port source", "PLN99")));
         }
         var exports = new List<PlanExport>();
         var nExports = Count(ref r, "exports");
         for (var i = 0; i < nExports; i++) {
-            var key = r.Str("export key", "PLN99");
-            var ek = r.U32("export kind");
-            Require.That(ek is 1 or 2, "PLN99", $"Export `{key}` has invalid kind {ek} at byte {r.Position - 4}; expected 1 or 2. Compose the plan again.");
-            exports.Add(new PlanExport(key, (ExportKind)ek, r.D("export layout"), r.U32("export offset"), r.U32("export size")));
+            exports.Add(new PlanExport(r.Str("export key", "PLN99"), r.D("export layout"), r.U32("export offset"), r.U32("export size")));
+        }
+        var asks = new Ask[Count(ref r, "asks")];
+        for (var i = 0; i < asks.Length; i++) {
+            asks[i] = new Ask(r.Str("ask key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("ask offset"), r.U32("question offset"), r.U32("answer offset"), r.Str("ask source", "PLN99"));
+        }
+        var answers = new Answer[Count(ref r, "answers")];
+        for (var i = 0; i < answers.Length; i++) {
+            answers[i] = new Answer(r.Str("answer key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("answer block"), r.U32("answer ordinal"), r.U32("asking worlds"), r.U32("answer rows"), r.U32("answer row stride"), r.U32("answer offset"));
         }
         var migrations = new List<MigrationEntry>();
         var nMig = Count(ref r, "migrations");
@@ -311,7 +334,7 @@ public sealed record Plan(
         };
         r.End("PLN99");
         var plan = new Plan((PlanKind)kind, (PlanOs)os, family, rate, arena, entry, run, code.ToArray(), blocks.ToArray(), schedule, prev,
-            seats.ToArray(), ports.ToArray(), exports.ToArray(), migrations.ToArray(), pSize, fields, frames.ToArray(), budget);
+            seats.ToArray(), ports.ToArray(), exports.ToArray(), migrations.ToArray(), pSize, fields, frames.ToArray(), budget) { Asks = asks, Answers = answers };
         plan.Validate();
         var again = plan.Encode();
         if (!again.AsSpan().SequenceEqual(bytes)) {
@@ -386,7 +409,7 @@ public sealed record Plan(
             if (b.Code != Block.None) {
                 Require.That(b.Code < Code.Count, "PLN06", $"Block `{b.Key}` references code entry {b.Code}, which is out of range for {Code.Count} {(Code.Count == 1 ? "entry" : "entries")}. Compose the plan again.");
             }
-            foreach (var at in b.Reads.Concat(b.Writes)) {
+            foreach (var at in b.Inputs) {
                 Require.That(at < ArenaSize, "PLN08", $"Block `{b.Key}` read or write offset {at} is outside the {ArenaSize}-byte arena. Compose the plan again.");
             }
         }
@@ -406,7 +429,7 @@ public sealed record Plan(
         // The world block holds seats, ports, and prev shadows. Reads into any other
         // block require its writer instance to have run. Blocks are ordered by arena offset.
         foreach (var index in Schedule) {
-            foreach (var read in Blocks[(int)index].Reads) {
+            foreach (var read in Blocks[(int)index].Inputs) {
                 int lo = 0, hi = Blocks.Count;
                 while (lo < hi) {
                     int mid = lo + (hi - lo) / 2;
@@ -432,21 +455,22 @@ public sealed record Plan(
             Require.That((ulong)c.From + c.Length <= ArenaSize && (ulong)c.To + c.Length <= PresentSize, "PLN08", $"Present field copy ({c.From} -> {c.To}, {c.Length} {(c.Length == 1 ? "byte" : "bytes")}) exceeds the {ArenaSize}-byte arena or {PresentSize}-byte present block. Compose the plan again.");
         }
         foreach (var p in Ports) {
-            Require.That(p.Kind != PortKind.SampledIn || p.Capacity == 1, "PLN16", $"Sampled port `{p.Key}` has capacity {p.Capacity}; expected 1. Update the port capacity.");
-            Require.That(p.Kind == PortKind.SampledIn || p.Capacity >= 1, "PLN16", $"Event port `{p.Key}` has capacity 0; expected at least 1. Update the port capacity.");
-            // Avoid u64 overflow for u32 maxima by comparing capacity to the whole entries that fit after the header.
-            var available = (long)world.Size - p.Offset;
-            var fits = p.Kind == PortKind.SampledIn
-                ? available >= 41L + p.MaxBytes
-                : available >= 48 && p.Capacity <= (available - 48) / ((16L + p.MaxBytes + 7) & ~7L);
-            Require.That(fits, "PLN08", $"Port `{p.Key}` at offset {p.Offset} exceeds the {world.Size}-byte `_world` block. Compose the plan again.");
+            Require.That((long)world.Size - p.Offset >= 41L + p.Size, "PLN08", $"Port `{p.Key}` at offset {p.Offset} exceeds the {world.Size}-byte `_world` block. Compose the plan again.");
         }
         foreach (var e in Exports)
             Require.That((ulong)e.Offset + e.Size <= ArenaSize, "PLN08",
                 $"Export `{e.Key}` at offset {e.Offset} (size {e.Size} {(e.Size == 1 ? "byte" : "bytes")}) exceeds the {ArenaSize}-byte arena. Compose the plan again.");
         Sorted("seats", Seats.Select(s => s.Key));
         Sorted("ports", Ports.Select(p => p.Key));
+        foreach (var a in Asks)
+            Require.That(a.Offset + (long)Ask.RecordAt + Math.Max(a.QuestionAt, a.AnswerAt) <= world.Size, "PLN08", $"Ask `{a.Key}` at offset {a.Offset} exceeds the {world.Size}-byte `_world` block. Compose the plan again.");
+        foreach (var a in Answers) {
+            Require.That(a.Worlds > 0 && a.Block > 0 && a.Block < Blocks.Count, "PLN16", $"Answer `{a.Key}` names block {a.Block} and {a.Worlds} asking worlds. It needs a module instance and at least one world. Compose the plan again.");
+            Require.That(a.AnswerAt >= Answer.AnswerFrom && a.AnswerAt <= a.Stride && a.Offset + (ulong)a.Worlds * a.Stride <= world.Size, "PLN08", $"Rows of answer `{a.Key}` at offset {a.Offset} exceed the {world.Size}-byte `_world` block. Compose the plan again.");
+        }
         Sorted("exports", Exports.Select(e => e.Key));
+        Sorted("asks", Asks.Select(a => a.Key));
+        Sorted("answers", Answers.Select(a => a.Key));
         Sorted("migrations", Migrations.Select(m => m.From.ToString()));
         Sorted("time targets", Budget.Targets.Select(t => t.Profile));
         var targets = FramePrograms.Select(f => f.Target).ToList();
@@ -463,7 +487,7 @@ public sealed record Plan(
         }
     }
 
-    /// <summary>Validates seat, sampled port, and sampled export sizes once layout descriptors are loaded.</summary>
+    /// <summary>Validates the sizes of seats, ports, exports, asks and answers once layout descriptors are loaded.</summary>
     public void CheckLayouts(Func<Digest, LayoutDescriptor> layouts) {
         foreach (var s in Seats) {
             var command = layouts(s.Layout);
@@ -472,15 +496,22 @@ public sealed record Plan(
                 $"Seat `{s.Key}` at offset {s.Offset} (size {length} {(length == 1 ? "byte" : "bytes")}) exceeds the {ushort.MaxValue}-byte command limit or the {Blocks[0].Size}-byte `_world` block. Compose the plan again.");
             Restore.Check(command, new byte[length]);
         }
-        foreach (var p in Ports.Where(p => p.Kind == PortKind.SampledIn)) {
+        foreach (var p in Ports) {
             var record = layouts(p.Layout);
-            Require.That(p.MaxBytes == record.Size, "PLN16", $"Sampled port `{p.Key}` declares max size {p.MaxBytes} {(p.MaxBytes == 1 ? "byte" : "bytes")}, expected layout size {record.Size} {(record.Size == 1 ? "byte" : "bytes")}. Compose the plan again.");
+            Require.That(p.Size == record.Size, "PLN16", $"Port `{p.Key}` declares size {p.Size} {(p.Size == 1 ? "byte" : "bytes")}, expected layout size {record.Size} {(record.Size == 1 ? "byte" : "bytes")}. Compose the plan again.");
             Require.That(p.Offset + Port.End(record.Size, record.Align) <= Blocks[0].Size, "PLN08",
-                $"Sampled port `{p.Key}` at offset {p.Offset} exceeds the {Blocks[0].Size}-byte `_world` block. Compose the plan again.");
+                $"Port `{p.Key}` at offset {p.Offset} exceeds the {Blocks[0].Size}-byte `_world` block. Compose the plan again.");
         }
-        foreach (var e in Exports.Where(e => e.Kind == ExportKind.Sampled))
+        foreach (var a in Asks) {
+            Require.That(a.Offset + (long)Ask.RecordAt + Math.Max((long)a.QuestionAt + layouts(a.Question).Size, (long)a.AnswerAt + layouts(a.Answer).Size) <= Blocks[0].Size, "PLN08",
+                $"Ask `{a.Key}` at offset {a.Offset} exceeds the {Blocks[0].Size}-byte `_world` block. Compose the plan again.");
+        }
+        foreach (var a in Answers) {
+            Require.That((long)a.AnswerAt + layouts(a.Reply).Size <= a.Stride, "PLN08", $"Answer `{a.Key}` of {layouts(a.Reply).Size} bytes exceeds its {a.Stride}-byte row. Compose the plan again.");
+        }
+        foreach (var e in Exports)
             Require.That(e.Size == layouts(e.Layout).Size, "PLN08",
-                $"Sampled export `{e.Key}` declares size {e.Size} {(e.Size == 1 ? "byte" : "bytes")}, expected layout size {layouts(e.Layout).Size} {(layouts(e.Layout).Size == 1 ? "byte" : "bytes")}. Compose the plan again.");
+                $"Export `{e.Key}` declares size {e.Size} {(e.Size == 1 ? "byte" : "bytes")}, expected layout size {layouts(e.Layout).Size} {(layouts(e.Layout).Size == 1 ? "byte" : "bytes")}. Compose the plan again.");
     }
 
     void Acyclic() {

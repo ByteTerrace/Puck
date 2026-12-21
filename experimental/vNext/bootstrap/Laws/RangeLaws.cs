@@ -56,11 +56,14 @@ public static class RangeLaws {
 
     static Ends Absolute(Ends a) => new(a.Low.N.Sign > 0 ? a.Low : a.High.N.Sign < 0 ? 0 - a.High : 0, Most(a));
 
-    /// <summary>Rounds fixed64 endpoints to nearest (ties to even) and saturates. Leaves integer intervals unchanged.</summary>
-    static Ends Kept(string type, Ends a) {
+    /// <summary>
+    /// Rounds fixed64 endpoints to nearest (ties to even) and saturates. Leaves integer intervals unchanged. A value between two steps can round to
+    /// zero, so only a name (<paramref name="stored"/>), which is on a step, keeps the fact that it is not zero.
+    /// </summary>
+    static Ends Kept(string type, Ends a, bool stored = false) {
         if (type != "fixed64") return a;
         Exact Step(Exact x) => FormulaJudge.Held(Kind.Fixed64, Exact.Nearest(x * 65536)) / (Exact)65536;
-        return new(Step(a.Low), Step(a.High), a.NotZero && a.Low.D <= 65536 && a.High.D <= 65536);
+        return new(Step(a.Low), Step(a.High), a.NotZero && stored);
     }
 
     static Ends All(string type) => type == "fixed64" ? Kept(type, new(-(BigInteger.One << 64), BigInteger.One << 64)) : new(Int.MinOf(Kinds.Named(type)!.Value), Int.MaxOf(Kinds.Named(type)!.Value));
@@ -249,7 +252,7 @@ public static class RangeLaws {
         void Let(bool last) {
             var type = Any(Types);
             var v = Value(type, rng.Next(2, 10));
-            var ends = Kept(type, v.Ends);
+            var ends = Kept(type, v.Ends, v.Name is not null);
             if (last && asks) {
                 Ask(v, ends);
                 return;
@@ -342,7 +345,7 @@ public static class RangeLaws {
                     var k = Any(of);
                     var v = Value(k.Type, rng.Next(2, 6));
                     Line($"{k.Name} = {v.Text}");
-                    scope = [.. here.Select(o => o.Name == k.Name ? k with { Ends = Kept(k.Type, v.Ends) } : o)];
+                    scope = [.. here.Select(o => o.Name == k.Name ? k with { Ends = Kept(k.Type, v.Ends, v.Name is not null) } : o)];
                     break;
                 }
                 default: Let(last); break;

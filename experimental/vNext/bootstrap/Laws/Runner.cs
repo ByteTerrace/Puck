@@ -10,6 +10,7 @@ public sealed class LawFailure(string message) : Exception(message) {
 
 public static class Runner {
     static readonly Law[] Quick = [
+        new("front/one-lane", OneLaneLaws.Check),
         new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed), Within: 180),
         new("front/formulas", FormulaLaws.Formulas, seed => FormulaLaws.Check(seed, 40), Within: 180),
         new("front/formulas-wide", FormulaLaws.Wide, seed => FormulaLaws.Check(seed, 10, 192), Within: 180),
@@ -67,6 +68,7 @@ public static class Runner {
             // Excluded from the fast set: timing changes fail this test until the baseline is updated after the fast set passes.
             new("prices/board", PriceLaws.Board, Within: 600),  // estimates the timing baseline twice in parallel across all dispatch slots: exceeds 180 s alone
             new("usual/records", CallRecordLaws.Hold, Within: 600),
+            new("node/as-written", NodeLaws.AsWritten, Within: 120),
             new("usual/widths", QuotientLaws.Widths),
             new("prices/measured", MeasuredLaws.Measured, Within: 300),
             new("prices/again", AgainLaws.Again),
