@@ -705,7 +705,9 @@ public sealed partial class Checker {
             return Asks(s, callee, member, line, place.At);
         }
         if (host.Type != Ty.Host) {
-            return host.Type.IsUnknown ? host : Bad("N010", member.Span, new($"`{host.Type}` has no function `{name}`") { Name = name }, Stand(s.Span, left.Text));
+            return host.Type.IsUnknown ? host : Bad("N010", member.Span, new($"`{host.Type}` has no function `{name}`") {
+                Name = name, Help = host.Type.Asking is null ? null : $"Name the place that asks, such as `{left.Text}[0].{name}(...)`.",
+            }, Stand(s.Span, left.Text));
         }
         var entries = HostTable.Entries;
         var i = Enumerable.Range(0, entries.Count).FirstOrDefault(k => entries[k].Name == name, -1);
@@ -889,6 +891,7 @@ public sealed partial class Checker {
                 return Drawn(s, name, first, args.Count > 1 ? args[1].Value : null);
             case "wrap" or "sat": {
                 if (Typeless(s, name, want) is { } none) return none;
+                if (name == "wrap" && Cut(first, null) is { } cut) return cut;
                 var value = name == "wrap" ? WithWrapping(true, () => Bind(first, want)) : Saturated(s, first, want);
                 if (value.Type.IsUnknown || value.Type.Pir is { IsInt: true }) return value;
                 if (name == "wrap" && value.Type.Pir?.Kind == Kind.Unit64) {
@@ -1169,7 +1172,9 @@ public sealed partial class Checker {
             case "sqrt" or "shade_sin" or "shade_cos" or "shade_angle" or "fract" or "smoothstep" or "pow" or "exp": return Shaded(s, name, args, want);
             case "length": return first.Kind != SyntaxKind.Text ? Unsaid(first) ? UnknownValue : Bad("T001", first.Span, Uncounted(first), Stand(s.Span, "0"))
                 : Constant(Ty.U64, System.Text.Encoding.UTF8.GetByteCount(first.Tree.TokenAt(first.First).Value!));
-            default: return Conversion(s, name, first, wrapping ? Mode.Wrap : Mode.Proved);
+            default:
+                if (cuts && NumberNamed(s.Nodes[0]) is { Type: { IsInt: true, IsVector: false } there } && Wholly(first)) return Lowest(first, new Ty.Plain(there));
+                return Conversion(s, name, first, wrapping || cuts ? Mode.Wrap : Mode.Proved);
         }
     }
 

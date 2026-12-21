@@ -569,7 +569,7 @@ fn agrees(
   ) else { return false }
   var most: i64 = 0
   for i in 0..n { most = max(most, raw(crowd[i].radius)) }
-  if grid.count != n or grid.most != most or grid.width != max(max(i64(finest), raw(least)), 2 * most) { return false }
+  if grid.count != n or grid.most != most or grid.width != max(max(finest, raw(least)), 2 * most) { return false }
   // Verify sweep contains each slot once, ordered by minimum x then slot.
   let seen = stack([u32; 40])
   for o in 0..n {

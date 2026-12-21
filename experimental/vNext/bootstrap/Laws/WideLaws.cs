@@ -196,7 +196,7 @@ static class WideLaws {
             var of = Make(rng.Next(1, 5));
             var to = kinds[rng.Next(kinds.Length)];
             var (low, high) = (BigInteger.Max(Full(to).Low, -rng.Next(0, 200)), BigInteger.Min(Full(to).High, rng.Next(1, 200)));
-            var (held, way) = ($"clamp({of.Text}, {low}, {high})", rng.Next(7));
+            var (held, way) = ($"clamp({of.Text}, {low}, {high})", rng.Next(8));
             var body = way switch {
                 0 => $"return {held}",
                 1 => $"let v: {to.Name} = {held} return v",
@@ -204,10 +204,11 @@ static class WideLaws {
                 3 => $"return take{to.Name}(v = {held})",
                 4 => $"let s = Held{to.Name}(v = {held}) return s.v",
                 5 => $"let s = stack([{to.Name}; 2]) s[1] = {held} return s[1]",
+                7 => $"return wrap({of.Text})",
                 _ => $"let v: {to.Name} = {of.Text} else {{ return 77 }} return v",
             };
             lines.Add($"fn p{n}({string.Join(", ", given.Select((k, i) => $"{"abcd"[i]}: {k.Name} in {ends[i].Low}..={ends[i].High}"))}) -> {to.Name} {{ {body} }}");
-            cases.Add((ends, to, v => of.Value(v) is var exact && way == 6 ? exact < Full(to).Low || exact > Full(to).High ? 77 : exact : BigInteger.Min(BigInteger.Max(exact, low), high)));
+            cases.Add((ends, to, v => of.Value(v) is var exact && way >= 7 ? exact & ulong.MaxValue : way == 6 ? exact < Full(to).Low || exact > Full(to).High ? 77 : exact : BigInteger.Min(BigInteger.Max(exact, low), high)));
         }
         var helpers = string.Join('\n', kinds.Select(k => $"fn take{k.Name}(v: {k.Name}) -> {k.Name} {{ return v }}\nstruct Held{k.Name} {{ v: {k.Name} }}"));
         string[] all = [.. lines];
