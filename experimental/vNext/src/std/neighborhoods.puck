@@ -222,17 +222,26 @@ usual(n: u64 in 64..=64) {
   )
 }
 
-// Binary search for `key` in sorted `cells`.
-fn find(cells: [Cell], key: i64x3) -> u64? {
-  var low: u64 = 0
-  var high = length(cells)
+// Index of the first of the sorted `cells`, from `from` on, that does not precede `key`. Strides double and then halve,
+// so a cell near `from` is found in a few.
+fn reach(cells: [Cell], from: u64, key: i64x3) -> u64? {
+  var low = from
+  var high = from
+  var stride: u64 = 1
+  while high < length(cells) bound 65 else { return none } {
+    let c = cells[high] else { return none }
+    if not before(a = c.key, b = key) { break }
+    low = high + 1
+    high = sat(high + stride)
+    stride = sat(stride * 2)
+  }
+  high = min(high, length(cells))
   while low < high bound 64 else { return none } {
     let middle = low + (high - low) / 2
     let c = cells[middle] else { return none }
-    if all(c.key == key) { return middle }
     if before(a = c.key, b = key) { low = middle + 1 } else { high = middle }
   }
-  return none
+  return low
 }
 
 // Returns exact squared distance between `a` and `b` in raw steps, or `none` if it exceeds raw radius `r`.
@@ -268,6 +277,56 @@ fn retain(kept: &[Near], written: u32, c: Near) -> u32 {
   return if u64(written) < room then sat(written + 1) else written
 }
 
+// What `gather` found about a cell.
+struct Gathered {
+  // Cells written to `near`.
+  seen: u32 in 0..=27
+  // Cells looked for: 27, or fewer at the ends of the grid.
+  lookups: u32 in 0..=27
+  // Points in the cells found.
+  available: u32
+}
+
+// Writes the occupied ones of the 27 cells about `center` into `near`, in order: x, y, then z.
+fn gather(cells: [Cell], center: i64x3, near: &[Cell; 27]) -> Gathered? {
+  var seen: u32 = 0
+  var lookups: u32 = 0
+  var available: u32 = 0
+  var at: u64 = 0
+  let low = sat(center.z - 1)
+  let high = sat(center.z + 1)
+  for x in -1..=1 {
+    for y in -1..=1 {
+      // Skip neighbor cells that would overflow or underflow i64 cell coordinates.
+      if (x < 0 and center.x == -9223372036854775808) or (x > 0 and center.x == 9223372036854775807) { continue }
+      if (y < 0 and center.y == -9223372036854775808) or (y > 0 and center.y == 9223372036854775807) { continue }
+      lookups += if low == center.z or high == center.z then 2 else 3
+      // Cells are ordered by x, y, then z: the three of one x and y lie side by side, and the next three after them.
+      let key: i64x3 = (wrap(center.x + i64(x)), wrap(center.y + i64(y)), low)
+      at = reach(cells = cells, from = at, key = key) else { return none }
+      for _ in 0..3 {
+        let c = cells[at] else { break }
+        if c.key.x != key.x or c.key.y != key.y or c.key.z > high { break }
+        near[seen] = c
+        seen += 1
+        available = sat(available + c.count)
+        at += 1
+      }
+    }
+  }
+  return Gathered(seen = seen, lookups = lookups, available = available)
+}
+
+every(seed: u64, x: u32 in 0..5, y: u32 in 0..5, z: u32 in 0..5) {
+  // At the ends of the grid, beside them and at its middle, among empty columns, full ones and ones between.
+  let center: i64x3 = (edge(at = x), edge(at = y), edge(at = z))
+  let cells = stack([Cell; 125])
+  let count = settled(cells = cells, center = center, seed = seed)
+  let near = stack([Cell; 27])
+  let got = gather(cells = cells[0..count], center = center, near = near) else { return false }
+  as_singles(cells = cells[0..count], center = center, near = near, got = got)
+}
+
 /// Samples up to `budget` points across the 27 cells around `origin` and writes the nearest within `radius` into
 /// `found` (ascending squared distance, then slot), skipping `excluded`. Expects `placed` and `cells` from `rebuild`
 /// for cell size `width`. `ordinal` rotates the scan: its remainder by the occupied cell count selects the starting
@@ -288,31 +347,13 @@ export fn query(
   let center = cell(at = origin, width = width)
   let near = stack([Cell; 27])
   let taken = stack([u32; 27])
-  var seen: u32 = 0
-  var lookups: u32 = 0
-  var available: u32 = 0
-  for x in -1..=1 {
-    for y in -1..=1 {
-      for z in -1..=1 {
-        // Skip neighbor cells that would overflow or underflow i64 cell coordinates.
-        if (x < 0 and center.x == -9223372036854775808) or (x > 0 and center.x == 9223372036854775807) { continue }
-        if (y < 0 and center.y == -9223372036854775808) or (y > 0 and center.y == 9223372036854775807) { continue }
-        if (z < 0 and center.z == -9223372036854775808) or (z > 0 and center.z == 9223372036854775807) { continue }
-        lookups += 1
-        let key: i64x3 = (wrap(center.x + i64(x)), wrap(center.y + i64(y)), wrap(center.z + i64(z)))
-        if let at = find(cells = cells, key = key) {
-          let c = cells[at] else { return none }
-          near[seen] = c
-          seen += 1
-          available = sat(available + c.count)
-        }
-      }
-    }
-  }
+  let about = gather(cells = cells, center = center, near = near) else { return none }
+  let seen = about.seen
+  let available = about.available
   var examined: u32 = 0
   var written: u32 = 0
   if seen == 0 or length(found) == 0 {
-    return Work(lookups = lookups, examined = examined, available = available, written = written)
+    return Work(lookups = about.lookups, examined = examined, available = available, written = written)
   }
   var cursor = u32(ordinal % u64(seen))
   let r = u64(raw(radius))
@@ -335,7 +376,7 @@ export fn query(
     }
     cursor = if cursor + 1 == seen then 0 else cursor + 1
   }
-  return Work(lookups = lookups, examined = examined, available = available, written = written)
+  return Work(lookups = about.lookups, examined = examined, available = available, written = written)
 }
 
 every(
@@ -550,6 +591,58 @@ fn knot(i: u32 in 0..256) -> Point {
 }
 
 // ---- test helpers
+
+// The ends of the grid, the cells beside them, and its middle.
+fn edge(at: u32 in 0..5) -> i64 {
+  return if at == 0 then -9223372036854775808
+      else if at == 1 then -9223372036854775807
+      else if at == 2 then 0
+      else if at == 3 then 9223372036854775806
+      else 9223372036854775807
+}
+
+// The cell `by` cells from `center`, or `none` past the ends of the grid.
+fn beside(center: i64x3, by: i64x3 in -2..=2) -> i64x3? {
+  let key = sat(center + by)
+  if any(wrap(key - center) != by) { return none }
+  return key
+}
+
+// Fills `cells` with some of the 125 about `center`, in order. One column in four is empty and one in four full.
+fn settled(cells: &[Cell; 125], center: i64x3, seed: u64) -> u32 in 0..=125 {
+  var count: u32 in 0..=125 = 0
+  for i in 0..125 {
+    let word = mixed(x = wrap(seed + u64(i / 5)))
+    if word % 4 == 1 or (word % 4 != 0 and (word >> (i % 5 + 2)) % 2 == 0) { continue }
+    let by: i64x3 = (i64(i / 25) - 2, i64(i / 5 % 5) - 2, i64(i % 5) - 2)
+    let key = beside(center = center, by = by) else { continue }
+    cells[count] = Cell(key = key, start = u32(i), count = u32(word >> 32))
+    count += 1
+  }
+  return count
+}
+
+// Checks `near` and `got` against 27 single searches through `cells`: the same cells in the same order, and counts.
+fn as_singles(cells: [Cell], center: i64x3, near: [Cell; 27], got: Gathered) -> bool {
+  var seen: u32 in 0..=27 = 0
+  var lookups: u32 = 0
+  var available: u32 = 0
+  for i in 0..27 {
+    let key = beside(center = center, by = (i64(i / 9) - 1, i64(i / 3 % 3) - 1, i64(i % 3) - 1)) else { continue }
+    lookups += 1
+    for k in 0..length(cells) {
+      let c = cells[k]
+      if any(c.key != key) { continue }
+      if seen >= got.seen { return false }
+      let n = near[seen] else { return false }
+      if any(n.key != key) or n.start != c.start or n.count != c.count { return false }
+      seen += 1
+      available = sat(available + c.count)
+      break
+    }
+  }
+  return seen == got.seen and lookups == got.lookups and available == got.available
+}
 
 // splitmix64.
 fn mixed(x: u64) -> u64 {
