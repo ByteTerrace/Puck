@@ -134,7 +134,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                     table.U8(19).U32(bare).U32(of);
                     break;
                 }
-                case Ty.Population p: With(15, p.Element).Str(p.Field).U32(p.Count); break;
+                case Ty.Population p: With(15, p.Element).Str(p.Home).Str(p.Field).U32(p.Count); break;
                 case Ty.Record { Names: var (field, count) } r: table.U8(16).Str(r.Home ?? "").Str(field).U32(count); break;
                 case Ty.Record r: {
                     var members = r.Members.Select(m => Of(m.Type)).ToList();
@@ -394,7 +394,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                     "PLN99", "Invalid constant value; recompile the module");
                 return new Ty.Exact(n, d, (form & 1) != 0, (form & 2) != 0, r.Str("constant text", "PLN99"), r.Str("constant text", "PLN99"));
             }
-            case 15: return At(ref r, table) is var element ? new Ty.Population(r.Str("population field", "PLN99"), element, (int)r.U32("population size")) : Ty.Unknown;
+            case 15: return At(ref r, table) is var element && r.Str("population module", "PLN99") is var from ? new Ty.Population(r.Str("population field", "PLN99"), element, (int)r.U32("population size")) { Home = from } : Ty.Unknown;
             case 16: {
                 var home = Home(r.Str("population module", "PLN99"));
                 return Ty.Population.Id(r.Str("population field", "PLN99"), (int)r.U32("population size")) with { Home = home };

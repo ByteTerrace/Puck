@@ -235,7 +235,8 @@ internal static partial class Why {
                 } else if (type is PoolType pool) {
                     var layout = Measure.Pool(pool, LayoutRule.State);
                     if (offset < layout.Generations) return $"{name} (occupancy word {offset / sizeof(ulong)})";
-                    if (offset < layout.Slots) return $"{name}[{(offset - layout.Generations) / sizeof(uint)}] (generation)";
+                    if (offset < Measure.Number(pool, LayoutRule.State)) return $"{name}[{(offset - layout.Generations) / sizeof(uint)}] (generation)";
+                    if (offset < layout.Slots) return $"{name} (its number)";
                     offset -= layout.Slots;
                     name += $"[{offset / layout.Stride}]";
                     offset %= layout.Stride;
@@ -245,7 +246,7 @@ internal static partial class Why {
                     if (offset < room) return name + " (tag)";
                     offset -= room;
                     type = optional.Values[1].Of!;
-                } else if (type is HandleType) return name + (offset == 0 ? ".place" : ".generation");
+                } else if (type is HandleType) return name + (offset == 0 ? ".place" : offset == sizeof(uint) ? ".generation" : ".population");
                 else break;
             }
             if (scalar && type is VecType vector && offset / vector.Element.Size is var lane && lane < Lanes.Length)

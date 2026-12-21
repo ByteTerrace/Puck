@@ -413,7 +413,7 @@ public sealed partial class Checker {
                 return true;
             case Ty.Table t: return Spell(to.Append("table ").Append(t.Count).Append(' '), t.Element);
             case Ty.Array a: return Spell(to.Append("array ").Append(a.Count).Append(' '), a.Element);
-            case Ty.Population p: return Spell(to.Append("population ").Append(p.Field).Append(' ').Append(p.Count).Append(' '), p.Element);
+            case Ty.Population p: return Spell(to.Append("population ").Append(p.Home).Append(' ').Append(p.Field).Append(' ').Append(p.Count).Append(' '), p.Element);
             case Ty.Ref r: return Spell(to.Append('&'), r.Target);
             case Ty.Owner o:
                 to.Append("owner ").Append(o.Module);

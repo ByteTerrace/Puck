@@ -1590,6 +1590,13 @@ public sealed partial class Checker {
                 return Ty.Unknown;
             }
             Noted(member.Span, name, s.TextOf(member), null, Uses.Types);
+            if (s.Token(TokenKind.Name, 2) is { } called) {
+                if (s.TextOf(called) == MemberName && face.NameIn(s.TextOf(member)) is { } names) return names;
+                Error("N010", new(member.Start, called.End), new($"Module `{name}` exports nothing with a name `{s.TextOf(member)}.{s.TextOf(called)}`") {
+                    Note = $"`{name}.flock.Id` is the type of a member's name in the population `flock` of `{name}`.",
+                }, Stand(s.Span, "u32"));
+                return Ty.Unknown;
+            }
             if (face.Type(s.TextOf(member)) is Ty.Record { Of: Ty.Open }) return Ungiven(s);
             return face.Type(s.TextOf(member)) ?? NotAType(face, s, s.TextOf(member)) ?? NotExported(face, s.TextOf(member), member.Span, "type", Stand(s.Span, "ptr")).Type;
         }

@@ -463,7 +463,7 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     /// <summary>Returns the byte offset of the <paramref name="leaf"/>-th scalar or vector within <paramref name="t"/>.</summary>
     public static int LeafOffset(LType t, int leaf, LayoutRule rule, out LType type) {
         if (t is HandleType) {
-            type = LType.Of(Kind.U32);  // The place, and then the generation.
+            type = LType.Of(Kind.U32);  // The place, the generation and the number of the population.
             return leaf * 4;
         }
         if (t is not StructType st) {
@@ -480,5 +480,5 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
         }
     }
 
-    static int Leaves(LType t) => t is StructType st ? st.Fields.Sum(f => Leaves(f.Type)) : t is EnumType { Holds: true } e ? Math.Max(1, Measure.Named(e, LayoutRule.State).Size / 8) : t is HandleType ? 2 : 1;
+    static int Leaves(LType t) => t is StructType st ? st.Fields.Sum(f => Leaves(f.Type)) : t is EnumType { Holds: true } e ? Math.Max(1, Measure.Named(e, LayoutRule.State).Size / 8) : t is HandleType ? 3 : 1;
 }
