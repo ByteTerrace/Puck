@@ -9,7 +9,7 @@ namespace Puck.Laws;
 // the block run natively must equal the model, which reads every source before any destination is written. Emitting must also end: each set
 // is emitted on a thread of its own with a time limit. Moves name any register but rsp, and each set has spare registers of its own: today's
 // (Spare.Kept), a few drawn at random, or none, with a frame slot to borrow from; one set in 40 makes every register a destination, beside
-// copies from slot to slot, with no spare. Every register but an unnamed spare must hold the model's value, so a
+// copies from slot to slot, with no spare, and one in 40 makes every register of a class a source beside such a copy. Every register but an unnamed spare must hold the model's value, so a
 // borrowed register is restored. The judges' sets name rax, r10 and r11 with today's spares; Failing lists any expected to fail.
 public static unsafe class X64Moves {
     /// <summary>The judges' sets ParallelMove fails today, by name.</summary>
@@ -52,7 +52,9 @@ public static unsafe class X64Moves {
                 for (var c = 0; c < cases; c++) {
                     var wide = c % 2 == 1;
                     watch.Begin($"case {c} of seed {seed}");
-                    if (c % 40 == 39) {
+                    if (c % 40 == 19) {
+                        Check(Unstored(rng), false, watch.Case, new Spare([], [], [], [], Reserve), own: false);
+                    } else if (c % 40 == 39) {
                         Check(Crowded(rng), false, watch.Case, new Spare([], [], [], [], Reserve), own: false);
                     } else {
                         Check(Drawn(rng, wide), wide, watch.Case, Spared(rng), own: false);
@@ -136,6 +138,17 @@ public static unsafe class X64Moves {
         foreach (var x in Vectors) moves.Add(new(Spot.Of(x), Spot.AllOf(Slot(10 + rng.Next(4))), Way.Pair));
         foreach (var k in new[] { 8, 9 }.Take(rng.Next(1, 3))) moves.Add(new(Spot.At(Slot(k)), Spot.At(Slot(rng.Next(8))), Way.Word));
         foreach (var k in new[] { 14, 15 }.Take(rng.Next(1, 3))) moves.Add(new(Spot.AllOf(Slot(k)), Spot.AllOf(Slot(10 + rng.Next(4))), Way.Pair));
+        return [.. moves.OrderBy(_ => rng.Next())];
+    }
+
+    // Every register of a class a source still to be stored, and a copy from slot to slot that has to come before one of the stores: a call with
+    // more arguments than registers, whose own values take every register (`every` of Flocks.evaluate). No register is free or dead for the copy.
+    static Move[] Unstored(Random rng) {
+        int[] slots = [.. Enumerable.Range(0, Slots).OrderBy(_ => rng.Next())];
+        List<Move> moves = rng.Next(2) == 0
+            ? [.. Pool.Select((r, k) => new Move(Spot.At(Slot(slots[k])), Spot.Of(r), Way.Word)), new(Spot.At(Slot(slots[^1])), Spot.At(Slot(slots[rng.Next(Pool.Length)])), Way.Word)]
+            : [.. Vectors.SkipLast(2).Select((x, k) => new Move(Spot.AllOf(Slot(slots[k])), Spot.Of(x), Way.Pair)), new(Spot.Of(Gpr.Rax), Spot.Of(Vectors[^1]), Way.Float), new(Spot.Of(Gpr.Rbx), Spot.Of(Vectors[^2]), Way.Float),
+                .. slots[^2..].Select(k => new Move(Spot.AllOf(Slot(k)), Spot.AllOf(Slot(slots[rng.Next(Vectors.Length - 2)])), Way.Pair))];
         return [.. moves.OrderBy(_ => rng.Next())];
     }
 
