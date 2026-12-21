@@ -60,6 +60,15 @@ using the [running compiler identity](Products/Identity.cs). Prefix the
 payload with `SHA-256(str filename ‖ payload)`. Rebuild missing or damaged
 entries silently. Above 256 MiB, evict the oldest entries down to 128 MiB.
 
+`check`, `build`, `compose`, `link`, `ask`, `reference` and the refactorings leave
+[a process](Products/Standby.cs) behind, one for each checkout and build of the compiler.
+It answers the next of these commands as a process of its own would, but .NET has already
+compiled the compiler there. It takes one command at a time; a command that finds it at work
+does its own work. It ends after 10 minutes without a command, and within seconds after the
+compiler is built again or the checkout is deleted. It runs from a copy of the compiler in
+the user's local application data, so it holds no file of the checkout. Set `PUCK_ALONE=1`
+for commands that neither ask it nor leave one, as when you time a command.
+
 ## Native code
 
 Keep startup and thunks safe before the [CPU check](../../spec/abi.md#1-the-puck-abi).
