@@ -2,7 +2,7 @@
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 # A tuple with × is counted exactly; one with ~ is drawn from the other calls and stands for that many of them. ask and loop
 # lines say how often a question of the function's own code held and was asked, and how a loop turned, in the run itself.
-world stroll, code 95d39519194e04975d5a5741844483824c738327a8b0f101647cc7a43513d4f1
+world stroll, code e138fd057cc6b563d3a9d4f07ea086eee42a53e05b75ac96811ed3aa7c0f8ef0
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Springs.bend 2.00 a tick, 1200 calls (x)
@@ -598,7 +598,7 @@ Texts.put 6.04 a tick, 3624 calls (text.length, w[0].length, w[16])
   90, 1024, 23 × 1
   ask 0: 7248 / 7248
   ask 78: 3624 / 3624
-  ask 118: 0 / 3624
+  ask 142: 0 / 3624
 Texts.put_hex 0.01 a tick, 7 calls (bytes.length, w[0].length, w[16])
   4, 1024, 13 × 2
   32, 1024, 171 × 1
@@ -606,11 +606,12 @@ Texts.put_hex 0.01 a tick, 7 calls (bytes.length, w[0].length, w[16])
   32, 1024, 241 × 1
   32, 1024, 90 × 1
   32, 256, 11 × 1
-  ask 0: 14 / 14
+  ask 0: 21 / 21
   ask 117: 7 / 7
-  ask 157: 343 / 343
-  ask 206: 0 / 168
-  loop 157: 168 / 7
+  ask 181: 7 / 7
+  ask 260: 343 / 343
+  ask 369: 168 / 168
+  loop 260: 168 / 7
 Texts.put_low 5.00 a tick, 3000 calls (value, count, w[0].length, w[16]) written count
   0, 1, 79, 8 × 600
   0, 2, 79, 11 × 600
@@ -838,12 +839,12 @@ Wholes.align_down'u64 5.03 a tick, 3017 calls (x, to) written to
   415, 64 × 1201
   1451, 8 × 2
   1847, 8 × 2
+  2136927277184, 4096 × 2
   2551, 8 × 2
-  2581457375360, 4096 × 2
-  2581457338368, 4096 × 1
-  2581524250624, 4096 × 1
-  2581524255936, 4096 × 1
-  2581591359488, 4096 × 1
+  2136927240192, 4096 × 1
+  2136994086912, 4096 × 1
+  2136994092224, 4096 × 1
+  2137061195776, 4096 × 1
   36992, 4096 × 1
   41087, 4096 × 1
   8255, 4096 × 1
@@ -855,13 +856,13 @@ Wholes.align_up'u64 0.20 a tick, 117 calls (x, to) written to
   48, 8 × 2
   79, 8 × 2
   0, 8 × 1
+  2136927277184, 4096 × 1
+  2136927279556, 4096 × 1
+  2136927285468, 4096 × 1
+  2136994092224, 4096 × 1
+  2136994096996, 4096 × 1
+  2137061203968, 4096 × 1
   216, 8 × 1
-  2581457375360, 4096 × 1
-  2581457377732, 4096 × 1
-  2581457383644, 4096 × 1
-  2581524255936, 4096 × 1
-  2581524260708, 4096 × 1
-  2581591367680, 4096 × 1
   336, 8 × 1
   36992, 64 × 1
   39364, 4096 × 1

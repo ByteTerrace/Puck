@@ -2,7 +2,7 @@
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 # A tuple with × is counted exactly; one with ~ is drawn from the other calls and stands for that many of them. ask and loop
 # lines say how often a question of the function's own code held and was asked, and how a loop turned, in the run itself.
-world moon, code 3d46cfd72c63eed5d47a97a4ff58d601c0b2fa1d6e536c94fa329ec5ee38ce75
+world moon, code afc5b441d668dd853bd12c2656a11c8447f8d2d4fc724f6b12e11c2690b150a3
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Rates.share 2.00 a tick, 1200 calls (units, hz, rest)
@@ -648,7 +648,7 @@ Texts.put 6.04 a tick, 3624 calls (text.length, w[0].length, w[16])
   90, 1024, 21 × 1
   ask 0: 7248 / 7248
   ask 78: 3624 / 3624
-  ask 118: 0 / 3624
+  ask 142: 0 / 3624
 Texts.put_hex 0.01 a tick, 7 calls (bytes.length, w[0].length, w[16])
   4, 1024, 11 × 2
   32, 1024, 171 × 1
@@ -656,11 +656,12 @@ Texts.put_hex 0.01 a tick, 7 calls (bytes.length, w[0].length, w[16])
   32, 1024, 241 × 1
   32, 1024, 90 × 1
   32, 256, 11 × 1
-  ask 0: 14 / 14
+  ask 0: 21 / 21
   ask 117: 7 / 7
-  ask 157: 343 / 343
-  ask 206: 0 / 168
-  loop 157: 168 / 7
+  ask 181: 7 / 7
+  ask 260: 343 / 343
+  ask 369: 168 / 168
+  loop 260: 168 / 7
 Texts.put_low 5.00 a tick, 3000 calls (value, count, w[0].length, w[16]) written count
   0, 1, 51, 8 × 600
   0, 2, 51, 11 × 600
@@ -882,13 +883,13 @@ Views.long_copy 1.01 a tick, 607 calls (to.length, from.length, n)
 Wholes.align_down'u64 5.03 a tick, 3015 calls (x, to) written to
   7, 8 × 1801
   127, 64 × 1201
-  2581440598144, 4096 × 2
+  2136910499968, 4096 × 2
   2595, 8 × 2
   527, 8 × 2
-  2581440561152, 4096 × 1
-  2581524250624, 4096 × 1
-  2581524254976, 4096 × 1
-  2581591359488, 4096 × 1
+  2136910462976, 4096 × 1
+  2136994086912, 4096 × 1
+  2136994091264, 4096 × 1
+  2137061195776, 4096 × 1
   36992, 4096 × 1
   41087, 4096 × 1
   8255, 4096 × 1
@@ -899,13 +900,13 @@ Wholes.align_up'u64 0.20 a tick, 117 calls (x, to) written to
   16, 8 × 2
   48, 8 × 2
   51, 8 × 2
+  2136910499968, 4096 × 1
+  2136910501856, 4096 × 1
+  2136910505024, 4096 × 1
+  2136994091264, 4096 × 1
+  2136994094348, 4096 × 1
+  2137061203968, 4096 × 1
   216, 8 × 1
-  2581440598144, 4096 × 1
-  2581440600032, 4096 × 1
-  2581440603200, 4096 × 1
-  2581524254976, 4096 × 1
-  2581524258060, 4096 × 1
-  2581591367680, 4096 × 1
   336, 8 × 1
   36992, 64 × 1
   38880, 4096 × 1
