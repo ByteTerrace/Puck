@@ -24,7 +24,8 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
   Reader.open(r = &r, from = program)
   var left = Reader.entries(r = &r)
   var skipped: u32 = 0
-  // Active repeat loop state: saved cursor, ops per iteration, remaining ops in current iteration, turns left, strides.
+  // Active repeat loop state: saved cursor, ops per iteration, remaining ops in current iteration, iterations left,
+  // strides.
   var again: [u8] = ""
   var inside: u32 = 0
   var ops: u32 = 0

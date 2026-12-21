@@ -18,7 +18,7 @@ state {
   room_ids: [u32; count]
 }
 fn drawn(word: u32) -> fixed64 in -1..=1 { return clamp(fixed64(word >> 15) / 65536 - 1, -1, 1) }
-// Counting from (-1, -1) gives cells 0..=64. High Morton bits stay constant, so radix sort can skip them.
+// Counting from (-1, -1) produces cells 0..=64. High Morton bits stay constant, so radix sort can skip them.
 fn cell_at(x: fixed64 in -1..=1) -> i32 { return i32(floor((x + 1) * across)) }
 
 // Mote `i` takes words `4 * i` to `4 * i + 3`, one Philox block.

@@ -38,7 +38,7 @@ export struct Image {
   extent: u32          /// total mapped size in bytes (page-aligned)
   unwind_at: u32
   unwind: u32          /// count of 12-byte unwind rows
-  raw: bool            /// true if the image uses raw pointers (disallowed in worlds)
+  raw: bool            /// true if the image is a raw module (disallowed in worlds)
 }
 
 /// Decoded import entry: function target, data cell, or offsets of System V (`ordinal`) and Win64 (`win64`) thunks.
@@ -71,7 +71,7 @@ export fn export_at(image: &Image, ordinal: u32, export: &Export) -> bool {
   return true
 }
 
-/// Parses and validates PKM v2 image bytes in `file` into `image`.
+/// Parses and validates PKM v2 image bytes in `file` into `image`. On failure, `image` may be partially populated.
 export fn read(file: [u8], image: &Image) -> Refusal {
   let magic = load(u64, file) else { return .short }
   if magic != 0x024D4B504B435550 { return .magic }

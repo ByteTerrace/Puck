@@ -20,8 +20,7 @@ export struct Hash {
   held: [u8; 320]
 }
 
-// XXH3's default secret. Arbitrary bytes, taken from the keys of the FARSH hash (bytes 0 to 127 and 180 to 243 of them), which
-// does not say how they were made.
+// XXH3 default secret (bytes 0..128 and 180..244 of the FARSH hash keys).
 const secret: [u8; 192] = [
   0xb8, 0xfe, 0x6c, 0x39, 0x23, 0xa4, 0x4b, 0xbe, 0x7c, 0x01, 0x81, 0x2c, 0xf7, 0x21, 0xad, 0x1c, 0xde, 0xd4, 0x6d,
   0xe9, 0x83, 0x90, 0x97, 0xdb, 0x72, 0x40, 0xa4, 0xa4, 0xb7, 0xb3, 0x67, 0x1f, 0xcb, 0x79, 0xe6, 0x4e, 0xcc, 0xc0,
@@ -36,15 +35,14 @@ const secret: [u8; 192] = [
   0x40, 0x7e
 ]
 
-// xxHash's five 32-bit primes. The first is the greatest up to 2^32 divided by the golden ratio. For the others the
-// specification says only that they mix ones and zeros well.
+// xxHash 32-bit primes (the first is the largest prime <= 2^32 / phi; the rest are chosen for bit-mixing in the spec).
 const prime32_1: u64 = 0x9e3779b1
 const prime32_2: u64 = 0x85ebca77
 const prime32_3: u64 = 0xc2b2ae3d
 const prime32_4: u64 = 0x27d4eb2f
 const prime32_5: u64 = 0x165667b1
 
-// Each 64-bit prime is the next one after two of them side by side.
+// Each 64-bit prime is the first prime >= (high << 32) | low.
 fn paired(high: u64, low: u64) -> u64 {
   let prime = Primes.next_prime(n = (high << 32) | low) else { return 0 }
   return prime
@@ -55,8 +53,8 @@ const prime64_3: u64 = paired(high = prime32_5, low = prime32_1)
 const prime64_4: u64 = paired(high = prime32_2, low = prime32_3)
 const prime64_5: u64 = paired(high = prime32_4, low = prime32_5)
 
-// Multipliers of two final mixes. xxHash gives the first without a word. It is prime64_3 without bit 37, and no prime. The
-// second comes with Pelle Evensen's mix rrmxmx.
+// Final-mix multipliers: `prime_mx1` is `prime64_3` with bit 37 flipped (not prime); `prime_mx2` is from Pelle
+// Evensen's `rrmxmx` mixer.
 const prime_mx1: u64 = prime64_3 ^ (1 << 37)
 const prime_mx2: u64 = 0x9fb21c651e98df25
 
