@@ -1,0 +1,77 @@
+/// Each house has one socket. Two cells keep its lamp burning until dawn.
+module Lamps
+import Greenhouse
+input shift: Shift
+import Chance
+random storm
+
+/// Returns the lamp tile for a house numbered in row order.
+export fn tile(i: u32 in 0..6) -> Greenhouse.Tile {
+  return Greenhouse.Tile(x = i32(i % 3) * 12 + 6, y = i32(i / 3) * 10 + 5)
+}
+
+export state {
+  /// A change invalidates the light left by a lamp that just failed.
+  outages: u32 = 0
+  /// Cells already installed in each socket.
+  fuel: [u8 in 0..=2; 6]
+}
+
+tick {
+  if shift.age == 0 {
+    outages = 0
+    for i in 0..6 { fuel[i] = 0 }
+  } else if shift.phase == .working and shift.age % 1350 == 0 {
+    // Every 45 seconds a surge blows one cell in a powered socket.
+    surge(own = &state, first = Chance.below(draw = next(storm), n = 6))
+  }
+}
+
+fn surge(own: &State, first: u32 in 0..6) {
+  for i in 0..6 {
+    let j = (i + first) % 6
+    if own.fuel[j] == 2 {
+      own.fuel[j] = 1
+      own.outages = sat(own.outages + 1)
+      return
+    }
+  }
+}
+
+example {
+  let own = stack(State)
+  own.fuel[1] = 2
+  own.fuel[4] = 2
+  surge(own = &own, first = 5)
+  own.fuel[1] == 1 and own.fuel[4] == 2 and own.outages == 1
+}
+
+/// Returns whether all six lamps are burning.
+export fn ready(own: &State) -> bool {
+  for i in 0..6 {
+    if own.fuel[i] != 2 { return false }
+  }
+  return true
+}
+
+/// Installs cells at the keeper's feet and returns how many the lamp consumed.
+export fn feed(own: &State, at: fixed64x2, carried: u8 in 0..=4) -> u8 in 0..=carried {
+  let here = Greenhouse.tile(at = at)
+  for i in 0..6 {
+    let socket = tile(i = i)
+    if here.x != socket.x or here.y != socket.y or own.fuel[i] == 2 { continue }
+    let before = own.fuel[i]
+    own.fuel[i] = min(2, before + carried)
+    return min(2 - before, carried)
+  }
+  return 0
+}
+
+example {
+  let own = stack(State)
+  feed(own = &own, at = (18.5, 15.5), carried = 1) == 1
+  own.fuel[4] == 1
+  feed(own = &own, at = (18.5, 15.5), carried = 4) == 1
+  feed(own = &own, at = (18.5, 15.5), carried = 2) == 0
+  own.fuel[4] == 2
+}

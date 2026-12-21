@@ -158,7 +158,80 @@ static class WideLaws {
                 past += cases[i].Bits > 129 ? 1 : 0;
             }
         }
+        for (var m = 0; m < modules; m++) Placed(rng, seed);
         Assert.True(past * 8 >= accepted && past > 0, $"seed {seed}: only {past} of {accepted} accepted comparisons exceed 128 bits; too few to verify");
         Console.WriteLine($"front/wide-integers: seed {seed}, {accepted} comparisons accepted ({past} past 128 bits), {values} answers matched BigInteger; {refused} refused past 256 bits (R001)");
+    }
+
+    /// <summary>
+    /// A whole number given to a typed place (spec/lang.md §4, "Exact width"): expressions over mixed whole types, clamped to what the place holds or
+    /// followed by `else`, as a result, a typed `let`, an assignment, an argument, a member and an element. Each value is BigInteger's.
+    /// </summary>
+    static void Placed(Random rng, int seed) {
+        Kind[] kinds = [Kind.U8, Kind.I16, Kind.U16, Kind.I32, Kind.U32, Kind.I64, Kind.U64];
+        Puck.Compiler.Range Full(Kind k) => Puck.Compiler.Range.Of(PType.Of(k));
+        var lines = new List<string>();
+        var cases = new List<((BigInteger Low, BigInteger High)[] Ends, Kind To, Func<BigInteger[], BigInteger> Right)>();
+        for (var n = 0; n < 2 * Functions; n++) {
+            var given = Enumerable.Range(0, 4).Select(_ => kinds[rng.Next(kinds.Length)]).ToArray();
+            (BigInteger Low, BigInteger High)[] ends = [.. given.Select(k => rng.Next(3) == 0 ? (Full(k).Low, Full(k).High)
+                : (BigInteger.Max(Full(k).Low, -rng.Next(0, 300)), BigInteger.Min(Full(k).High, rng.Next(1, 300))))];
+            (string Text, Func<BigInteger[], BigInteger> Value) Make(int size) {
+                if (size <= 0) {
+                    var at = rng.Next(4);
+                    return ($"{"abcd"[at]}", x => x[at]);
+                }
+                var (x, y) = (Make(rng.Next(size)), Make(rng.Next(size)));
+                var k = rng.Next(1, 20);
+                return rng.Next(9) switch {
+                    0 or 1 => ($"({x.Text} + {y.Text})", v => x.Value(v) + y.Value(v)),
+                    2 or 3 => ($"({x.Text} - {y.Text})", v => x.Value(v) - y.Value(v)),
+                    4 => ($"({x.Text} * {y.Text})", v => x.Value(v) * y.Value(v)),
+                    5 => ($"({x.Text} / {k})", v => BigInteger.Divide(x.Value(v), k)),
+                    6 => ($"({x.Text} % {k})", v => BigInteger.Remainder(x.Value(v), k)),
+                    7 => ($"min({x.Text}, {y.Text})", v => BigInteger.Min(x.Value(v), y.Value(v))),
+                    _ => ($"(if a < b then {x.Text} else {y.Text})", v => v[0] < v[1] ? x.Value(v) : y.Value(v)),
+                };
+            }
+            var of = Make(rng.Next(1, 5));
+            var to = kinds[rng.Next(kinds.Length)];
+            var (low, high) = (BigInteger.Max(Full(to).Low, -rng.Next(0, 200)), BigInteger.Min(Full(to).High, rng.Next(1, 200)));
+            var (held, way) = ($"clamp({of.Text}, {low}, {high})", rng.Next(7));
+            var body = way switch {
+                0 => $"return {held}",
+                1 => $"let v: {to.Name} = {held} return v",
+                2 => $"var v: {to.Name} = 0 v = {held} return v",
+                3 => $"return take{to.Name}(v = {held})",
+                4 => $"let s = Held{to.Name}(v = {held}) return s.v",
+                5 => $"let s = stack([{to.Name}; 2]) s[1] = {held} return s[1]",
+                _ => $"let v: {to.Name} = {of.Text} else {{ return 77 }} return v",
+            };
+            lines.Add($"fn p{n}({string.Join(", ", given.Select((k, i) => $"{"abcd"[i]}: {k.Name} in {ends[i].Low}..={ends[i].High}"))}) -> {to.Name} {{ {body} }}");
+            cases.Add((ends, to, v => of.Value(v) is var exact && way == 6 ? exact < Full(to).Low || exact > Full(to).High ? 77 : exact : BigInteger.Min(BigInteger.Max(exact, low), high)));
+        }
+        var helpers = string.Join('\n', kinds.Select(k => $"fn take{k.Name}(v: {k.Name}) -> {k.Name} {{ return v }}\nstruct Held{k.Name} {{ v: {k.Name} }}"));
+        string[] all = [.. lines];
+        Compiled made;
+        while (!(made = new Session().Compile([new Source("placed.puck", $"raw module P\n{string.Join('\n', lines)}\n{helpers}\n")], false)).Succeeded) {
+            foreach (var d in made.All) {
+                var line = d.Source.Position(d.Span.Start).Line - 2;
+                // Past 128 bits (R001), and an `else` that nothing can take (T032), are refused.
+                Assert.True(line >= 0 && line < all.Length && d.Code is "R001" or "T032" or "A006", $"seed {seed}: {d}\n{(line >= 0 && line < all.Length ? all[line] : "")}");
+                lines[line] = "";
+            }
+        }
+        int[] fit = [.. Enumerable.Range(0, all.Length).Where(i => lines[i] != "")];
+        Assert.True(2 * fit.Length > all.Length, $"seed {seed}: only {fit.Length} of {all.Length} expressions are accepted in a typed place");
+        string[] roots = [.. fit.Select(i => $"p{i}")];
+        using var native = Native.Load(Inliner.Run(made.Modules["P"].Pir!, roots), roots);
+        foreach (var i in fit) {
+            for (var run = 0; run < Runs; run++) {
+                BigInteger[] args = [.. cases[i].Ends.Select(e => rng.Next(4) switch { 0 => e.Low, 1 => e.High, _ => e.Low + (e.High - e.Low) * rng.Next() / int.MaxValue })];
+                var (got, right) = (native.Call($"p{i}", [.. args.Select(a => (long)(ulong)(a & ulong.MaxValue))]), (long)(ulong)(cases[i].Right(args) & ulong.MaxValue));
+                var mask = PType.Of(cases[i].To).Width is < 64 and var width ? (1L << width) - 1 : -1;
+                Assert.True((got & mask) == (right & mask), $"seed {seed}: for a..d = {string.Join(", ", args)} the code gives {got & mask}, BigInteger {right & mask}:\n{all[i]}");
+            }
+        }
+        Console.WriteLine($"front/wide-integers: {fit.Length} of {all.Length} mixed expressions went into typed places and matched BigInteger");
     }
 }

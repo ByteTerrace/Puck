@@ -717,8 +717,8 @@ public sealed partial class Checker {
             return new([.. all.Take(total).SelectMany(e => e), .. Enumerable.Repeat(cell.Starts.ToArray(), Math.Max(0, total - all.Count)).SelectMany(e => e)]);
         }
         if (v.Kind != SyntaxKind.List) {
-            var each = array.Flat.Element;
-            return each is Ty.Enum { Set: false } ? new(Constants(ConstantExpression(v, each, what), each)) : null;
+            // One value fills the array, whatever its shape.
+            return cell is Ty.Plain or Ty.Enum { Set: false } && v.Kind != SyntaxKind.Text ? new(Constants(ConstantExpression(v, cell, what), cell)) : null;
         }
         if (array.Element is not { InPlace: false } element) {
             return null;
