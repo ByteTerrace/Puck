@@ -34,12 +34,38 @@ public static class Kernels {
 
         """;
     static readonly string[] Roots = ["deposit64", "extract64", "deposit32", "extract32", "search"];
-    // The mask's bits first, lowest first, then the source's: the mask decides where each source bit goes.
+    // Deposit: the mask's bits first, lowest first, then the source's: the mask decides which source bit lands at each place.
+    // Extract: each mask bit just above the source bit beside it, so that "the source bit under the k-th set bit" is read in one
+    // walk. With the mask all first, a result's "any bit set" (ZF after `or`) must remember which places were chosen.
     static int MaskFirst(int lane, int i) => lane == 1 ? i : 64 + i;
+    static int Beside(int lane, int i) => 2 * i + (lane == 1 ? 0 : 1);
+    static Func<int, int, int> Order(string kernel) => kernel.StartsWith("extract", StringComparison.Ordinal) ? Beside : MaskFirst;
 
     /// The module's code as the image links it, at one end.
     static MachineCode At(Module pir, Tier tier) => Linker.Compile(Inliner.Run(WorkedOut.In(Bodies.Linked(pir, Roots, _ => null)), Roots), Roots, false, tier: tier);
 
+    /// The nodes each reading of deposit and extract makes alone, mask bits first: Meaning's one-hot count against the model's binary one.
+    public static void Sizes() {
+        foreach (var w in new[] { 32, 64 }) foreach (var extracts in new[] { false, true }) {
+            var b = new Bdd { Most = 50_000_000 }; var x = Enumerable.Range(0, w).Select(i => b.Bit(64 + i)).ToArray(); var m = Enumerable.Range(0, w).Select(i => b.Bit(i)).ToArray();
+            var watch = Stopwatch.StartNew(); var meaning = new Meaning(b, (_, _) => null, "Sizes").Scatter(x, m, extracts); var (one, t1) = (b.Count, watch.ElapsedMilliseconds);
+            var b2 = new Bdd { Most = 50_000_000 }; var x2 = Enumerable.Range(0, w).Select(i => b2.Bit(64 + i)).ToArray(); var m2 = Enumerable.Range(0, w).Select(i => b2.Bit(i)).ToArray();
+            watch.Restart(); var model = new Machine(b2, (_, _, _) => throw new Refused("no products")).Scatter(x2, m2, !extracts); var (two, t2) = (b2.Count, watch.ElapsedMilliseconds);
+            Console.WriteLine($"{(extracts ? "extract" : "deposit")} {w}: meaning {one} nodes made in {t1} ms; model {two} nodes made in {t2} ms");
+        }
+    }
+
+    /// Prints each kernel's code at both ends, one instruction a line.
+    public static void List(string dir, string only) {
+        var k = Pilot.Compile(dir, Source)["Kernels"];
+        foreach (var (end, code) in new[] { ("low", At(k.Product.Pir!, Tier.Low)), ("upper", At(k.Product.Pir!, Tier.Upper)) }) {
+            var f = code.Function(only); Console.WriteLine($"{only} at the {end} end, {f.Size} bytes:");
+            for (var at = f.Offset; at < f.Offset + f.Size;) { var i = Instruction.Read(code.Text, at); Console.WriteLine($"  {at,5} {at - f.Offset,4}  {Convert.ToHexString(code.Text, at, i.Next - at),-24} {Listing.Text(i, code.Text)}"); at = i.Next; }
+        }
+    }
+
+    public static int Most = 4_000_000;
+    public static string? Only;
     public static int Run(string dir, bool plants, bool caller) {
         if (!Bmi2.X64.IsSupported) { Console.WriteLine("This processor has no BMI2: nothing can be run against the model."); return 1; }
         var watch = Stopwatch.StartNew();
@@ -54,10 +80,11 @@ public static class Kernels {
         foreach (var (end, code) in new[] { ("low", low), ("upper", upper) }) {
             Console.WriteLine($"The {end} end:");
             foreach (var (kernel, fallback, narrow) in new[] { ("deposit64", "deposited", false), ("extract64", "extracted", false), ("deposit32", "deposited", true), ("extract32", "extracted", true) }) {
+                if (Only is { } only && !kernel.StartsWith(only, StringComparison.Ordinal)) continue;
                 var entry = code.Function(kernel).Offset; var size = code.Function(kernel).Size;
                 var f = bits.Frozen.Functions.First(x => x.Name == fallback);
-                Expect(Leaves.Judge($"{kernel} ({size} bytes) against Bits.{fallback}", f, bits.Callee, "Bits", narrow ? [u32, u32] : [], code.Text, entry, order: MaskFirst, met: met), Said.Proved);
-                Expect(Leaves.Judge($"{kernel} against its own PIR", k.Frozen.Functions.First(x => x.Name == kernel), k.Callee, "Kernels", k.Ranges(kernel), code.Text, entry, order: MaskFirst), Said.Proved);
+                Expect(Leaves.Judge($"{kernel} ({size} bytes) against Bits.{fallback}", f, bits.Callee, "Bits", narrow ? [u32, u32] : [], code.Text, entry, most: Most, order: Order(kernel), met: met), Said.Proved);
+                Expect(Leaves.Judge($"{kernel} against its own PIR", k.Frozen.Functions.First(x => x.Name == kernel), k.Callee, "Kernels", k.Ranges(kernel), code.Text, entry, most: Most, order: Order(kernel)), Said.Proved);
                 var drawn = Drawn(code.Text, entry, kernel); if (drawn is not null) { bad++; Console.WriteLine($"  UNEXPECTED on the processor: {drawn}"); }
             }
         }
@@ -79,14 +106,14 @@ public static class Kernels {
             var d = upper.Function("deposit64"); var text = (byte[])upper.Text.Clone();
             var at = Enumerable.Range(d.Offset, d.Size - 4).First(i => text[i] == 0xC4 && (text[i + 1] & 31) == 2 && text[i + 3] == 0xF5 && (text[i + 2] & 3) == 3);
             text[at + 2] = (byte)(text[at + 2] & ~3 | 2);
-            bad += Planted("deposit64 at the upper end, pext for pdep", Leaves.Judge("deposit64, pext for pdep", bits.Frozen.Functions.First(x => x.Name == "deposited"), bits.Callee, "Bits", [], text, d.Offset, order: MaskFirst), text, d.Offset, "deposit64");
+            bad += Planted("deposit64 at the upper end, pext for pdep", Leaves.Judge("deposit64, pext for pdep", bits.Frozen.Functions.First(x => x.Name == "deposited"), bits.Callee, "Bits", [], text, d.Offset, most: Most, order: MaskFirst), text, d.Offset, "deposit64");
             // Each constant, displacement and condition of the low end's loops, one off or the other way.
             foreach (var (kernel, fallback) in new[] { ("deposit64", "deposited"), ("extract64", "extracted") }) {
                 var g = low.Function(kernel); var f = bits.Frozen.Functions.First(x => x.Name == fallback); var parts = new List<Found>();
-                Leaves.Judge(kernel, f, bits.Callee, "Bits", [], low.Text, g.Offset, parts, order: MaskFirst);
+                Leaves.Judge(kernel, f, bits.Callee, "Bits", [], low.Text, g.Offset, parts, most: Most, order: Order(kernel));
                 var (n, wrong, refused, unknown, unchanged) = (0, 0, 0, 0, 0);
                 foreach (var (what, bytes) in Judged.Plants(low.Text, [.. parts.Distinct()])) {
-                    n++; var v = Leaves.Judge($"{kernel}, {what}", f, bits.Callee, "Bits", [], bytes, g.Offset, order: MaskFirst);
+                    n++; var v = Leaves.Judge($"{kernel}, {what}", f, bits.Callee, "Bits", [], bytes, g.Offset, most: Most, order: Order(kernel));
                     switch (v.Said) {
                         case Said.Proved: unchanged++; if (Drawn(bytes, g.Offset, kernel) is { } differ) { bad++; Console.WriteLine($"  SLIP: {what} is called right, but {differ}"); } break;
                         case Said.Wrong: wrong++; if (Shown(v, bytes, g.Offset, kernel) is not true) { bad++; Console.WriteLine($"  NOT SHOWN: {v}"); } break;
@@ -126,14 +153,15 @@ public static class Kernels {
     /// The bytes on this processor against its own pdep and pext, at the edges and on drawn inputs: an answer that differs, or null.
     static unsafe string? Drawn(byte[] text, int entry, string kernel) {
         var f = Cpu.Enter(text, entry); var dice = new Random(11); var narrow = Narrow(kernel);
-        IEnumerable<ulong> Edges() { yield return 0; yield return ulong.MaxValue; yield return 0x5555555555555555; yield return 0xAAAAAAAAAAAAAAAA; for (var i = 0; i < 64; i++) { yield return 1UL << i; yield return ~(1UL << i); yield return (1UL << i) - 1; } }
-        foreach (var x in Edges()) foreach (var m in Edges()) if (Check(x, m) is { } e) return e;
-        for (var n = 0; n < 1_000_000; n++) if (Check((ulong)dice.NextInt64() ^ (ulong)dice.NextInt64() << 1, (ulong)dice.NextInt64() & (ulong)dice.NextInt64() << dice.Next(2)) is { } e) return e;
-        return null;
-        string? Check(ulong x, ulong m) {
-            if (narrow) (x, m) = ((uint)x, (uint)m);
+        // The edges, each against each, then drawn pairs with masks of every density.
+        var inputs = Edges.SelectMany(x => Edges.Select(m => (x, m))).Concat(Enumerable.Range(0, 1_000_000).Select(_ =>
+            ((ulong)dice.NextInt64() ^ (ulong)dice.NextInt64() << 1, (ulong)dice.NextInt64() & ((ulong)dice.NextInt64() | (ulong)-dice.Next(2)))));
+        foreach (var (a, b) in inputs) {
+            var (x, m) = narrow ? ((ulong)(uint)a, (ulong)(uint)b) : (a, b);
             var (got, want) = (f(x, m), Want(kernel, x, m));
-            return got != want ? $"{kernel}({x:x}, {m:x}) gives {got:x} and not {want:x}" : null;
+            if (got != want) return $"{kernel}({x:x}, {m:x}) gives {got:x} and not {want:x}";
         }
+        return null;
     }
+    static readonly ulong[] Edges = [0, ulong.MaxValue, 0x5555555555555555, 0xAAAAAAAAAAAAAAAA, .. Enumerable.Range(0, 64).SelectMany(i => new[] { 1UL << i, ~(1UL << i), (1UL << i) - 1 })];
 }

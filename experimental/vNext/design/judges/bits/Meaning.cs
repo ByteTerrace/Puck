@@ -133,19 +133,23 @@ public sealed class Meaning(Bdd b, Func<string, string, (Function F, string Modu
     /// A plant in the meaning: each set bit of the mask takes the source bit one place too high.
     public static bool Shifted = Environment.GetEnvironmentVariable("MEANING_SHIFTED") is not null;
     // `bits.deposit` and `bits.extract` (spec/pir.md §3): the low bits of `a` placed at the set bits of `m`, or the bits of
-    // `a` under `m` gathered low, lowest first. `exactly[k]` holds where exactly k of the mask's bits below bit i are set,
-    // so that bit i, if set, is the (k + 1)th. Machine.cs counts in binary instead.
-    int[] Scatter(int[] a, int[] m, bool extracts) {
-        var w = a.Length; var r = Enumerable.Repeat(Bdd.False, w).ToArray();
-        var exactly = Enumerable.Repeat(Bdd.False, w + 1).ToArray(); exactly[0] = Bdd.True;
-        for (var i = 0; i < w; i++) {
-            for (var k = 0; k <= i; k++) {
-                var here = b.And(m[i], exactly[k]); var from = Shifted ? Math.Min(k + 1, w - 1) : k;
-                if (extracts) r[k] = b.Or(r[k], b.And(here, a[i]));
-                else r[i] = b.Or(r[i], b.And(here, a[from]));
+    // `a` under `m` gathered low, lowest first. Each result bit is built as a walk down the mask that carries c, how many
+    // of its bits so far are set: for a deposit, bit i is m[i] and a[c] once the walk reaches i; for an extract, bit k is
+    // a[j] at the first set bit j where c is k. Machine.cs counts in a binary number instead.
+    public int[] Scatter(int[] a, int[] m, bool extracts) {
+        var w = a.Length; var r = new int[w];
+        for (var t = 0; t < w; t++) {
+            // at[c]: what the walk gives from the place it has reached, with c set bits behind it.
+            var at = new int[w + 1];
+            if (!extracts) {
+                for (var c = 0; c <= t; c++) at[c] = a[Shifted ? Math.Min(c + 1, w - 1) : c];
+                for (var j = t - 1; j >= 0; j--) for (var c = 0; c <= j; c++) at[c] = b.Pick(m[j], at[c + 1], at[c]);
+                r[t] = b.And(m[t], at[0]);
+            } else {
+                Array.Fill(at, Bdd.False);
+                for (var j = w - 1; j >= 0; j--) for (var c = 0; c <= Math.Min(j, t); c++) at[c] = b.Pick(m[j], c == t ? a[j] : at[c + 1], at[c]);
+                r[t] = at[0];
             }
-            for (var k = i + 1; k > 0; k--) exactly[k] = b.Or(b.And(exactly[k], m[i] ^ 1), b.And(exactly[k - 1], m[i]));
-            exactly[0] = b.And(exactly[0], m[i] ^ 1);
         }
         return r;
     }

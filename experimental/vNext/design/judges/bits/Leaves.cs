@@ -43,6 +43,11 @@ public static class Leaves {
             for (var k = 0; k < n; k++) {
                 var t = f.Params[k].Type; x[k] = [.. Enumerable.Range(0, Meaning.Width(t)).Select(i => b.Bit(Place(k, i)))];
                 if (t.Kind == Kind.Bool || k >= ranges.Count || ranges[k] is not { } r) continue;
+                // A range 0..=2^m - 1 is the same inputs as bits m and above being zero: constants, which keep every diagram smaller.
+                if (r.Low == 0 && r.High > 0 && BigInteger.IsPow2(r.High + 1) && (int)BigInteger.Log2(r.High + 1) is var m && m < x[k].Length && !t.IsSigned) {
+                    for (var i = m; i < x[k].Length; i++) x[k][i] = Bdd.False;
+                    continue;
+                }
                 var whole = t.IsSigned ? Whole.Signed(b, x[k]) : Whole.Unsigned(b, x[k]);
                 given = b.And(given, whole.Same(whole.Within(r.Low, r.High)));
             }

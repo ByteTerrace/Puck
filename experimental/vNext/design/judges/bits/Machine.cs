@@ -122,7 +122,7 @@ public sealed class Machine(Bdd b, Func<int[], int[], bool, int[]> product) {
     // PDEP and PEXT as the SDM writes them (Vol. 2B): m walks the mask, and k, a binary number, counts its set bits so far.
     // PDEP: if MASK[m] then DEST[m] := TEMP[k], k := k + 1. PEXT: if MASK[m] then DEST[k] := TEMP[m], k := k + 1.
     // Meaning.cs counts with one bit for each possible count instead, so that one mistake cannot be in both.
-    int[] Scatter(int[] temp, int[] mask, bool deposit) {
+    public int[] Scatter(int[] temp, int[] mask, bool deposit) {
         if (SwapScatter) deposit = !deposit;
         var n = temp.Length; var k = Const(0, 7); var dest = Const(0, n);
         for (var m = 0; m < n; m++) {
@@ -132,12 +132,12 @@ public sealed class Machine(Bdd b, Func<int[], int[], bool, int[]> product) {
         }
         return dest;
     }
-    // TEMP[k]: halve the candidates by each bit of k, the highest first.
+    // TEMP[k]: halve the candidates by each bit of k, the lowest first.
     int Indexed(int[] v, int[] k) {
         var level = Enumerable.Range(0, 1 << k.Length).Select(j => j < v.Length ? v[j] : Bdd.False).ToArray();
-        for (var i = k.Length - 1; i >= 0; i--) {
+        for (var i = 0; i < k.Length; i++) {
             var half = level.Length / 2; var next = new int[half];
-            for (var j = 0; j < half; j++) next[j] = b.Pick(k[i], level[j + half], level[j]);
+            for (var j = 0; j < half; j++) next[j] = b.Pick(k[i], level[2 * j + 1], level[2 * j]);
             level = next;
         }
         return level[0];
@@ -338,6 +338,7 @@ public sealed class Machine(Bdd b, Func<int[], int[], bool, int[]> product) {
             var (here, now, when, steps, run) = o;
             while (when != Bdd.False) {
                 if (++steps > (Regions is null ? 4000 : 200_000)) throw new Refused("a loop without an end in sight");
+                if (Trace) Console.WriteLine($"    {here} {b.Count}");
                 run.Add(here);
                 var (next, jump, c, returns, after) = Turn(code, here, now, mark); now = after;
                 if (returns) { ways.Add((when, now)); break; }
