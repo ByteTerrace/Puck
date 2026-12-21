@@ -96,6 +96,12 @@ static class ExtractionLaws {
         ("fn some(n: u32) -> u32 where result < n + 1 { return n } fn f(n: u32 in 0..=9) -> u32 { return n - some(n = n) }", n => 0),
         ("fn some(n: u32) -> u32 where result < n + 1 { return n + 1 } fn f(n: u32 in 0..=9) -> u32 { return n }", null),
         ("fn at(v: [u8], n: u8) -> u64? where result < length(v) { for i in 0..length(v) bound 99 { if v[i] == n { return i } } return none } fn f(n: u32 in 0..=9) -> u8 { let v = stack([u8; 5]) for i in 0..5 { v[i] = i + 3 } let k = at(v = v[0..5], n = u8(n)) else { return 0 } return v[k] }", n => n is >= 3 and <= 7 ? n : 0),
+        ("fn left(bag: u32, taken: u32) -> u32 where taken <= bag { return bag - taken } const taken: u32 = 4 fn f(n: u32 in 0..=9) -> u32 { return n }", null),
+        ("fn left(room: u32, used: u32) -> u32 where used <= room { return room - used } fn f(n: u32 in 0..=9) -> u32 { return used }", null),
+        ("struct In { x: u32 = 0 } struct Out { a: In = In() b: u32 = 0 } where a.x <= b fn f(n: u32 in 0..=9) -> u32 { return n }", null),
+        ("struct Some { n: u32 } fn g(s: &Some, i: u32) -> u32 where i < s.n { return i } fn f(n: u32 in 0..=9) -> u32 { return n }", null),
+        ("fn g(a: u64, b: u64) -> u64 where a * 18446744073709551615 <= b { return a } fn f(n: u32 in 0..=9) -> u32 { return n }", null),
+        ("struct Some { n: u32 } fn g(s: Some, i: u32) -> u32 where i < s.n { return s.n - i } fn f(n: u32 in 0..=9) -> u32 { return g(s = Some(n = 10), i = n) }", n => 10 - n),
         ("fn no(n: u32 in 0..=3) where n > 5 { } fn f(n: u32 in 0..=9) -> u32 { return n }", null),
         // A name written from itself: in the value it means what it was, so nothing cancels.
         ("fn f(n: u32 in 0..=9) -> u32 { var v: u32 = 3 v = v + n let z: u32 in 0..=1 = n + 1 return z }", null),

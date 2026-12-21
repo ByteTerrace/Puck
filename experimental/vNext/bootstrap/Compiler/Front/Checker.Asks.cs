@@ -51,11 +51,11 @@ public sealed partial class Checker {
             f.Asker = null;
             return;
         }
-        var wrong = f.Parameters.Where((p, i) => i != 0 && i != f.Asker && !p.Type.IsUnknown && !p.Type.IsKept).Select(p => (p.Type, p.Span, What: $"Parameter `{p.Name}`"))
-            .Concat(f.Result != Ty.None && !f.Result.IsBroken && !ModuleInterface.Stored(f.Result).IsKept ? [(f.Result, ResultNode(f.Syntax)!.Value.Span, "Result")] : []).ToList();
+        var wrong = f.Parameters.Where((p, i) => i != 0 && i != f.Asker && !p.Type.IsUnknown && (!p.Type.IsKept || HoldsFacts(p.Type))).Select(p => (p.Type, p.Span, What: $"Parameter `{p.Name}`"))
+            .Concat(f.Result != Ty.None && !f.Result.IsBroken && (!ModuleInterface.Stored(f.Result).IsKept || HoldsFacts(f.Result)) ? [(f.Result, ResultNode(f.Syntax)!.Value.Span, "Result")] : []).ToList();
         foreach (var (type, span, what) in wrong) {
             Error("T036", span, new($"{what} of type `{type}` cannot cross between worlds") {
-                Note = $"{FunctionSymbol.Said(f.Name)} has an `asker` parameter, so other worlds can ask for it.",
+                Note = $"{FunctionSymbol.Said(f.Name)} has an `asker` parameter, so other worlds can ask for it.{(HoldsFacts(type) ? " A struct that says facts of its members cannot cross yet: nothing here proves what the other world sends." : "")}",
                 Help = "Use a number, vector, `bool`, enum or a struct of them without an array.",
             }, Stand(span, "u32"));
         }
