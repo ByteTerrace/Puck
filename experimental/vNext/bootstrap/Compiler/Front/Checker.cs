@@ -1992,7 +1992,7 @@ public sealed partial class Checker {
         Shapes();
         foreach (var s in scripts.Values) {
             var at = s.Syntax.Declared!.Value.Span;
-            foreach (var p in (s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Skip(s.Of is null ? 0 : 1).Where(p => p.Nodes.Count > 0)) {
+            foreach (var p in (s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Skip(s.Skips).Where(p => p.Nodes.Count > 0)) {
                 Stored(p.Nodes[^1], field: true);  // Says what is wrong with a type, which working out the scripts leaves out.
             }
             if (s.Of is { } of) {

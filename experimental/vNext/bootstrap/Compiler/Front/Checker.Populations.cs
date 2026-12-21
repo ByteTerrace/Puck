@@ -120,23 +120,37 @@ public sealed partial class Checker {
     /// <summary>The member that was asked for last: where, of which population, and by which name.</summary>
     (Syntax Asked, MemoryRead Population, Ty.Population Of, Read Id)? sought;
 
+    /// <summary>
+    /// Where it is set, a member that is gone needs no `else`: nobody has a script that runs. Holds the names that were asked for in their order, and whether
+    /// the member of each lives.
+    /// </summary>
+    List<(Statement Named, Expr Lives)>? nobody;
+
     /// <summary>The member of a population that a name names, as a place. It may be gone, so this takes the enclosing `else` where it is.</summary>
     Expr MemberOf(Syntax s, MemoryRead at, Ty.Population p) {
         asked = true;
+        // A part of a name that is only sometimes worked out cannot say that nobody is meant.
+        var outer = nobody;
+        if (s.Nodes[1].Kind is not (SyntaxKind.Name or SyntaxKind.Select or SyntaxKind.Element)) nobody = null;
         var id = NameOfMember(s.Nodes[1], p);
+        nobody = outer;
         if (id.Type.IsUnknown) {
             return UnknownValue;
         }
-        if (failing is null || ahead is null) {
+        if ((failing is null || ahead is null) && nobody is null) {
             return Bad("T048", s.Span, new($"`{s.Text}` may be gone") {
                 Note = $"A name of a member of `{s.Nodes[0].Text}` stays when the member is removed.",
                 Help = "Add `else { ... }`, use `if let`, or compare it with `none`.",
             }, Stand(s.Span, Zero(p.Element)));
         }
         var (store, name) = Keep(id);
-        ahead.Add(store);
         sought = (s, at, p, name);
-        Fail(Lives(s, at, p, name));
+        if (failing is null || ahead is null) {
+            nobody!.Add((store, Lives(s, at, p, name)));
+        } else {
+            ahead.Add(store);
+            Fail(Lives(s, at, p, name));
+        }
         return Through(p.Element, MemberAt(at, p, Part(name, p.Name.Members[0].Type, 0, 1, -1)), at.Only) is MemoryRead member ? member with { Of = p } : UnknownValue;
     }
 
@@ -198,7 +212,7 @@ public sealed partial class Checker {
         var (none, generation) = Keep(Constant(Ty.U32, 0));
         Statement[] steps = [
             first, take, none,
-            new Branch(there, new Statement[] { new Store(generation.Place, GenerationOf(at, p, place)), new MemoryWrite(p.Element, MemberAt(at, p, place), member) }, Seq<Statement>.Empty),
+            new Branch(there, new Statement[] { new Store(generation.Place, GenerationOf(at, p, place)), new MemoryWrite(p.Element, MemberAt(at, p, place), member) }.Concat(Unmarked(p.Element, MemberAt(at, p, place))).ToArray(), Seq<Statement>.Empty),
         ];
         flow.Wrote();
         flow.Know(generation.Place, Range.Of(PType.U32));

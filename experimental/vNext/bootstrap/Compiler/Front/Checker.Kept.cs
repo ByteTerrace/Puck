@@ -249,6 +249,8 @@ public sealed partial class Checker {
                 Read(s);
             }
             key.Append(module.State?.Hash).Append(' ').Append(module.Previous?.Hash).Append(' ').AppendJoin(' ', scripts.Keys).Append(ShowsLeft).Append('\n');
+            // Which populations hold the struct of each script follows from the types of the fields, and where the reference to it ends hangs on that.
+            foreach (var s in scripts.Values) key.Append(s.Many).Append(' ').Append(s.Comes).Append(' ').AppendJoin(' ', s.Crowds.Select(f => f.Variable.Name)).Append('\n');
         }
         if (kind == "script" && text.Any(Seconds) && !Means(key, ScriptSymbol.Rate)) {
             return null;

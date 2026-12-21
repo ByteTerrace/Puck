@@ -37,12 +37,22 @@ public sealed class ScriptSymbol(string name, Syntax syntax) {
     /// For <c>script ride(car: &amp;Car, ...)</c>, the struct of which each has a script of its own, held as a member of the script's name, and what the
     /// script calls it. Null for a script of the module.
     /// </summary>
-    public string? Of { get; } = Taken(syntax) is var (_, of) ? of : null;
-    public string? Each { get; } = Taken(syntax) is var (each, _) ? each : null;
-    static (string Name, string Of)? Taken(Syntax s) => s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).FirstOrDefault() is { Tree: not null } p && p.Token(TokenKind.Name) is { } n
-        && p.Nodes is [.., { Kind: SyntaxKind.ReferenceType, Nodes: [var to] }] ? (p.TextOf(n), to.Text) : null;
+    public string? Of { get; } = Taken(syntax) is var (_, of, _) ? of : null;
+    public string? Each { get; } = Taken(syntax) is var (each, _, _) ? each : null;
+    /// <summary>For <c>script graze(id: flock.Id, sheep: &amp;Sheep, ...)</c>, the parameter that is the name of the member. It names the one population that has the script.</summary>
+    public Syntax? Id { get; } = Taken(syntax) is var (_, _, id) ? id : null;
+    /// <summary>How many parameters say whose script it is. A start does not give them.</summary>
+    public int Skips => Of is null ? 0 : Id is null ? 1 : 2;
+    static (string Name, string Of, Syntax? Id)? Taken(Syntax s) {
+        var all = s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Take(2).ToList() ?? [];
+        Syntax? id = all is [{ Nodes: [.., { Kind: SyntaxKind.NamedType } named] } first, _] && named.Token(TokenKind.Dot) is not null && first.Token(TokenKind.Name) is not null ? first : null;
+        return all.Skip(id is null ? 0 : 1).FirstOrDefault() is { Tree: not null } p && p.Token(TokenKind.Name) is { } n && p.Nodes is [.., { Kind: SyntaxKind.ReferenceType, Nodes: [var to] }] ? (p.TextOf(n), to.Text, id) : null;
+    }
     /// <summary>How many structs with this script the state holds.</summary>
     public long Many { get; set; } = 1;
+    /// <summary>The populations of which a member holds the struct, and whether all structs with this script lie in one.</summary>
+    public List<FieldSymbol> Crowds { get; } = [];
+    public bool Comes { get; set; }
     /// <summary>Draws from a source that one run of a script of a struct can take: the number of the struct stands above them in the index (<c>spec/lang.md §4</c>).</summary>
     public const int DrawBits = 16;
     public List<Stand> Stands { get; } = [];
@@ -70,7 +80,7 @@ public sealed partial class Checker {
         foreach (var s in scripts.Values.Where(s => s.Type is null)) {
             s.Type = new Ty.Record(s.Name + ScriptSymbol.Suffix, []);  // While the types that it names are worked out.
             var quiet = Quiet();
-            foreach (var p in (s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Skip(s.Of is null ? 0 : 1)) {
+            foreach (var p in (s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Skip(s.Skips)) {
                 if (p.Token(TokenKind.Name) is { } n && p.Nodes.Count > 0) {
                     s.Parameters.Add((p.TextOf(n), quiet.Stored(p.Nodes[^1], field: true), n.Span));
                 }

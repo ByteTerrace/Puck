@@ -1013,6 +1013,9 @@ public sealed partial class Checker {
         if (ModuleNamed(s.Nodes[0])) {
             return Imported(s.Nodes[0].Text, s.Nodes[0].Span, Stand(s.Span, "0")) is { } face ? Exported(face, name, member.Span, s, want) : UnknownValue;
         }
+        if (AsksNobody(s, name)) {
+            return OfNobody(s, name, member);
+        }
         var from = BindPlace(s.Nodes[0], null);
         return Member(from, name, member.Span, s.Span);
     }
