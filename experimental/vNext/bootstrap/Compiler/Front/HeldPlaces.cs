@@ -156,11 +156,18 @@ sealed class HeldPlaces {
         foreach (var (_, type) in writable) {
             Written(type!);
         }
-        foreach (var h in call.Args.OfType<Handed>()) {
+        if (call.Args.OfType<Handed>().ToList() is { Count: > 0 } blocks) {
+            // The function runs its blocks as often and in the order that it likes, so they are one loop together.
             var outer = again;
             Turns(() => {
                 again = loop.Next;
-                All(h.Body);
+                var begun = ended!;
+                foreach (var h in blocks) {
+                    ended = [.. begun];
+                    All(h.Body);
+                    if (ended is not null) loop.Next.Add(ended);
+                }
+                ended = null;  // Where each block ends, the next turn begins.
             });
             again = outer;
         }
