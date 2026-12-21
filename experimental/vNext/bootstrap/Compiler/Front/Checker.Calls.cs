@@ -193,7 +193,7 @@ public sealed partial class Checker {
                 Help = $"Pass one unnamed `{of}` argument: `.{text}(...)`.",
             }, Stand(s.Child(SyntaxKind.Arguments)!.Value.Span, $"({Zero(of)})"));
         }
-        var holds = Unwrapped(() => Coerce(Bind(only.Value, of), of, only.Value.Span));
+        var holds = Unwrapped(() => Fit(only.Value, of));
         return holds.Type.IsUnknown ? UnknownValue : IsConstant(holds) && !showing ? Worded(e, e.Worded(value, Constants(holds, of))) : new Filled(e, value, holds);
     }
 
@@ -554,7 +554,7 @@ public sealed partial class Checker {
 
     Seq<Expr>? Arguments(Syntax s, IReadOnlyList<Ty> types) => Unwrapped(() => {
         var args = ArgumentsOf(s);
-        var values = args.Select((a, i) => i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Coerce(Bind(a.Value, types[i]), types[i], a.Value.Span) : Bind(a.Value, null)).ToArray();
+        var values = args.Select((a, i) => i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Fit(a.Value, types[i]) : Bind(a.Value, null)).ToArray();
         return values.Any(v => v.Type.IsUnknown) ? null : new Seq<Expr>(values);
     });
 
@@ -792,7 +792,7 @@ public sealed partial class Checker {
                     }, Stand(s.Span, Zero(r)));
             }
             Noted(a.Node.Token(TokenKind.Name)!.Value.Span, r, a.Name, Uses.Writes);
-            parts[i] = Unwrapped(() => Coerce(Bind(a.Value, r.Members[i].Type), r.Members[i].Type, a.Value.Span));
+            parts[i] = Unwrapped(() => Fit(a.Value, r.Members[i].Type));
             bad |= parts[i]!.Type.IsUnknown;
         }
         for (var i = 0; i < parts.Length; i++) {
@@ -847,9 +847,6 @@ public sealed partial class Checker {
             return new ReadXcr0();
         }
         var first = args[0].Value;
-        if (BeforeElse(s, () => BuiltIn(s, name, want)) is { } exact) {
-            return exact;
-        }
         switch (name) {
             case "next" or "draw":
                 return Drawn(s, name, first, args.Count > 1 ? args[1].Value : null);
@@ -969,7 +966,7 @@ public sealed partial class Checker {
                     : state is Literal && word is Literal ? Constant(Ty.U32, Int.Crc32(state.Range.Low, word.Range.Low)) : new ChecksumStep(state, word);
             }
             case "add_carry" or "sub_borrow": {
-                var operands = args.Select((a, i) => (Ty: i < 2 ? Ty.U64 : Ty.Bool, a.Value)).Select(a => Unwrapped(() => Coerce(Bind(a.Value, a.Ty), a.Ty, a.Value.Span))).ToList();
+                var operands = args.Select((a, i) => (Ty: i < 2 ? Ty.U64 : Ty.Bool, a.Value)).Select(a => Unwrapped(() => Fit(a.Value, a.Ty))).ToList();
                 return operands.Any(o => o.Type.IsUnknown) ? UnknownValue : new CarryStep(name == "sub_borrow", operands[0], operands[1], operands[2]);
             }
             case "rotl" or "rotr": {
@@ -1009,12 +1006,12 @@ public sealed partial class Checker {
                 return new DepositStep(a.Type, a, m, extracts) { Range = new(0, high) };
             }
             case "sha256_rnds2" or "sha256_msg1" or "sha256_msg2": {
-                var words = args.Select(w => Unwrapped(() => Coerce(Bind(w.Value, Ty.Words), Ty.Words, w.Value.Span))).ToArray();
+                var words = args.Select(w => Unwrapped(() => Fit(w.Value, Ty.Words))).ToArray();
                 Node(s.Span, "it runs an instruction not every processor has", true);
                 return words.Any(w => w.Type.IsUnknown) ? UnknownValue : new ShaStep(name switch { "sha256_rnds2" => Sha256Op.Rnds2, "sha256_msg1" => Sha256Op.Msg1, _ => Sha256Op.Msg2 }, words);
             }
             case "cpuid": {
-                var asked = args.Select(x => Unwrapped(() => Coerce(Bind(x.Value, Ty.U32), Ty.U32, x.Value.Span))).ToArray();
+                var asked = args.Select(x => Unwrapped(() => Fit(x.Value, Ty.U32))).ToArray();
                 Node(s.Span, "it asks which processor this is", true);
                 return asked.Any(x => x.Type.IsUnknown) ? UnknownValue : new ProcessorQuery(asked[0], asked[1]);
             }
@@ -1026,7 +1023,7 @@ public sealed partial class Checker {
             case "round" or "floor": return Rounded(s, name, first, want, Mode.Proved);
             case "shown" or "shown_now" or "shown_before": return ShownValue(s, name, first);
             case "corner": {
-                var a = Unwrapped(() => Coerce(Bind(first, Ty.I32), Ty.I32, first.Span));
+                var a = Unwrapped(() => Fit(first, Ty.I32));
                 return where != Where.Shader ? Bad("E006", s.Span, new("Cannot call `corner` outside a shader") {
                         Help = "Move this call into a graphics pass's `vertex` or `fragment` stage.",
                     }, Stand(s.Span, "(0, 0)"))
@@ -1056,7 +1053,7 @@ public sealed partial class Checker {
                 Node(s.Span, "it changes memory that threads share");
                 var type = MemoryType(first);
                 var word = type ?? Ty.U64;
-                var operands = args.Skip(1).Select((a, i) => Unwrapped(() => i == 0 ? Coerce(Bind(a.Value, Ty.Ptr), Ty.Ptr, a.Value.Span) : Coerce(Bind(a.Value, word), word, a.Value.Span))).ToList();
+                var operands = args.Skip(1).Select((a, i) => Unwrapped(() => i == 0 ? Fit(a.Value, Ty.Ptr) : Fit(a.Value, word))).ToList();
                 if (type is null || operands.Any(o => o.Type.IsUnknown)) {
                     return UnknownValue;
                 }
@@ -1315,8 +1312,11 @@ public sealed partial class Checker {
             return Bad("T006", x.Span, new($"`clamp` expects numeric operands, but found `{value.Type}`"), Stand(s.Span, x.Text));
         }
         Expr Edge(Syntax e) {
+            var exact = asItIs.ContainsKey(s) && t is { IsInt: true, IsVector: false };
+            // Where the value is exact its ends are too: a bare one keeps its number, and all three meet below.
+            if (exact && Exactly(e) is { } number) return Constant(Range.Exactly(number).Within(Range.Of(t)) ? value.Type : Wider(true, Range.Exactly(number)) ?? value.Type, number);
             var edge = Bind(e, Flexible(e) ? new Ty.Plain(t.Element) : want);
-            if (asItIs.ContainsKey(s) && !t.IsVector && edge.Type is Ty.Plain { IsWhole: true } && edge.Range.Within(Range.Of(t.Element))) edge = In(edge, value.Type);
+            if (exact && edge.Type is Ty.Plain { IsWhole: true, Type.IsVector: false }) return edge;
             if (t.IsFixed) edge = Numbered(value, edge, x.Span, e.Span).B;
             if (edge.Type.Pir != t.Element || !t.IsVector) return Coerce(edge, value.Type, e.Span);
             return t.IsFixed ? edge : Once(edge, one => Vector(new Ty.Plain(t), [.. Enumerable.Repeat(one, t.Lanes)]) with { Range = edge.Range });
@@ -1325,6 +1325,12 @@ public sealed partial class Checker {
         var (low, high) = (Edge(lo), Edge(hi));
         if (low.Type.IsUnknown || high.Type.IsUnknown) {
             return UnknownValue;
+        }
+        if (asItIs.ContainsKey(s) && t is { IsInt: true, IsVector: false } && (low.Type != value.Type || high.Type != value.Type)) {
+            if (Meeting(value, low) is not { } part || Meeting(In(value, part), high) is not { } all) {
+                return TooWide(s, x);
+            }
+            (value, low, high, t) = (In(value, all), In(low, all), In(high, all), all.Pir!);
         }
         if (t.IsFixed) {
             if (LongNumber(value, low, high) is { } error) return error;
@@ -1494,7 +1500,7 @@ public sealed partial class Checker {
             return Bad("T001", s.Span, new($"`{name}` expects {(name == "shade_angle" ? "`float32x2`" : "`float32` or a `float32` vector")}, but found `{type}`"), Stand(s.Span, "0"));
         }
         // Allow a scalar edge or exponent to broadcast across vector lanes in `smoothstep` and `pow`.
-        var values = args.Select(a => Unwrapped(() => Bind(a.Value, type) is var v && v.Type == Ty.Float32 && name is "smoothstep" or "pow" ? v : Coerce(Bind(a.Value, type), type, a.Value.Span))).ToArray();
+        var values = args.Select(a => Unwrapped(() => Bind(a.Value, type) is var v && v.Type == Ty.Float32 && name is "smoothstep" or "pow" ? v : Fit(a.Value, type))).ToArray();
         Shades(s.Span, name);
         return values.Any(v => v.Type.IsUnknown) ? UnknownValue : new Shading(name == "shade_angle" ? Ty.Float32 : type, name, values);
     }
