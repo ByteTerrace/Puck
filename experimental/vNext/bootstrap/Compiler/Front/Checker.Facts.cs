@@ -17,7 +17,8 @@ public sealed partial class Checker {
 
     /// <summary>Reads the <c>where</c> clauses that say facts. A name is a parameter, by its place in <paramref name="names"/>, or the result, as −1.</summary>
     /// <param name="inside">Whether the names are the members of a struct.</param>
-    List<Fact> Declared(IEnumerable<Syntax> clauses, IReadOnlyList<Variable> names, Variable? result, bool inside = false) {
+    /// <param name="sites">Takes, for each fact, where its comparison stands.</param>
+    List<Fact> Declared(IEnumerable<Syntax> clauses, IReadOnlyList<Variable> names, Variable? result, bool inside = false, List<Span>? sites = null) {
         var facts = new List<Fact>();
         var all = clauses.Where(c => c.Nodes.Count > 0).ToList();
         if (all.Count == 0) return facts;
@@ -79,6 +80,7 @@ public sealed partial class Checker {
                     NoFact(s, new($"A fact speaks of whole and fixed-point numbers up to 64 bits, and {Quoted(s.Text, "this")} names another") { Help = "Compare the numbers that it is made from." });
                     return;
                 }
+                sites?.Add(s.Span);
                 facts.Add(new Fact(sum.Names.Select(n => new FactName(n.Key.Root == result ? -1 : IndexOf(n.Key.Root!), n.Key.Leaf, (long)n.Value, n.Key.Lane)).OrderBy(n => (n.Of, n.Leaf, n.Lane)).ToArray(), by, s.Text));
             }
             var (left, right) = ((IEnumerable<(Term, BigInteger)>)[.. few, .. more.Select(n => (n.Of, -n.Times))], (IEnumerable<(Term, BigInteger)>)[.. more, .. few.Select(n => (n.Of, -n.Times))]);
@@ -104,18 +106,53 @@ public sealed partial class Checker {
             Error("T047", clauses[0].Span, new($"{FunctionSymbol.Said(f.Name)} is called from outside, where nothing can prove a fact") { Help = "Check its arguments in the body." }, Stand(clauses[0].Span, ""));
             return;
         }
-        var facts = Declared(clauses, f.Parameters, result);
-        // What the ranges alone rule out can never be called.
-        var outer = flow;
-        flow = new Flow();
-        foreach (var fact in facts.Where(x => !x.OfResult)) Learned(fact, OfParameters(f));
-        var never = f.Parameters.Any(p => Enumerable.Range(0, p.Type.Leaves.Count()).Any(leaf => PlaceIn(p.Type, leaf) is Ty.Plain { IsWhole: true, Type.IsVector: false } t && flow.Of(new Place(p, leaf, 1, -1, t)).IsEmpty));
-        flow = outer;
-        if (never) {
-            Error("T047", clauses[0].Span, new($"No arguments of {FunctionSymbol.Said(f.Name)} satisfy its `where`") { Help = "Compare it with the ranges of the parameters." }, Stand(clauses[0].Span, ""));
+        var sites = new List<Span>();
+        var facts = Declared(clauses, f.Parameters, result, sites: sites);
+        // A function that nothing can call is refused here, where its comparisons stand, and not at each call that fails to prove them.
+        var asked = Enumerable.Range(0, facts.Count).Where(i => !facts[i].OfResult).ToList();
+        if (Never(f, [.. asked.Select(i => facts[i])])) {
+            // The fewest that still cannot hold together: one is left out wherever the rest stay impossible without it.
+            foreach (var i in asked.ToList()) {
+                if (asked.Count > 1 && Never(f, [.. asked.Where(k => k != i).Select(k => facts[k])])) asked.Remove(i);
+            }
+            var apart = asked.Select(i => (At: sites[i], facts[i].Said)).DistinctBy(a => a.At).OrderBy(a => a.At.Start).ToList();
+            var said = apart.Select(a => $"`{a.Said}`").ToList();
+            Error("T047", apart[^1].At, new($"No arguments of {FunctionSymbol.Said(f.Name)} satisfy its `where`") {
+                Note = apart.Count == 1 ? $"{said[0]} cannot hold for numbers in the ranges of the parameters."
+                    : $"{string.Join(", ", said.SkipLast(1))} and {said[^1]} cannot {(apart.Count == 2 ? "both" : "all")} hold for numbers in the ranges of the parameters.",
+                Places = [.. apart.SkipLast(1).Select(a => (a.At, "cannot hold together with this"))],
+                Help = "Change one of these comparisons, or widen the range of a parameter.",
+            }, Stand(clauses[0].Span, ""));
             return;
         }
         f.Facts = f.Facts.Concat(facts).ToArray();
+    }
+
+    /// <summary>
+    /// Whether no arguments can meet these facts of the parameters of <paramref name="f"/>: together they leave a parameter no number in its range,
+    /// or all but one of them prove the opposite of that one, as <c>x &lt; y</c> does of <c>y &lt; x</c>.
+    /// </summary>
+    bool Never(FunctionSymbol f, IReadOnlyList<Fact> facts) {
+        var (outer, of) = (flow, OfParameters(f));
+        try {
+            flow = new Flow();
+            foreach (var fact in facts) Learned(fact, of);
+            if (f.Parameters.Any(p => Enumerable.Range(0, p.Type.Leaves.Count()).Any(leaf => PlaceIn(p.Type, leaf) is Ty.Plain { IsWhole: true, Type.IsVector: false } t && flow.Of(new Place(p, leaf, 1, -1, t)).IsEmpty))) {
+                return true;
+            }
+            if (Plants.Has(Plants.OppositeUnasked)) return false;
+            for (var k = 0; k < facts.Count; k++) {
+                flow = new Flow();
+                for (var i = 0; i < facts.Count; i++) {
+                    if (i != k) Learned(facts[i], of);
+                }
+                // A fact says that a sum is at most 0. Among whole numbers and the steps of fixed-point ones, its opposite is that the sum is at least 1.
+                if (Holds(new Fact(facts[k].Names.Select(n => n with { Times = -n.Times }).ToArray(), 1 - facts[k].Plus, facts[k].Said), of)) return true;
+            }
+            return false;
+        } finally {
+            flow = outer;
+        }
     }
 
     // ---- facts of a struct
