@@ -213,6 +213,7 @@ static class WitnessLaws {
         ("guards and loops", rng => RangeLaws.Lines(rng, false), 40),
         ("ranged formulas", rng => RangeLaws.Lines(rng, true), 40),
         ("counting loops", Counting, 24),
+        ("indices", Indices, 60),
     ];
 
     static Tally Standard(int seed, int runs, int most) {
@@ -264,6 +265,28 @@ static class WitnessLaws {
             return $"fn c{n}(a: {Limits()}, b: {Limits()}, n: u32 in 0..=8, m: u32 in 1..=5) {{ {made} {beside}{Loop(name, 0)}let e = {name} {(name == "s" ? "" : "let o = t.o ")}}}";
         }
         return ["module Counting struct Wholes { o: i64 s: i64 } struct Parts { o: fixed64 s: fixed64 }", .. Enumerable.Range(0, 40).Select(Function)];
+    }
+
+    /// <summary>
+    /// What a map is read by: sums of names times constants and remainders, asked about in conditions and read behind them, through `let`s and
+    /// after a name has changed, and values after `else` where an index or a difference may lie outside.
+    /// </summary>
+    static string[] Indices(Random rng) {
+        T Any<T>(params T[] of) => of[rng.Next(of.Length)];
+        string Function(int n) {
+            var wide = rng.Next(2, 20);
+            string Limits() => rng.Next(-20, 20) is var low ? $"i64 in {low}..={low + rng.Next(1, 40)}" : "";
+            string[] sums = [.. Enumerable.Range(0, 3).Select(_ => string.Join(Any(" + ", " - "), Enumerable.Range(0, rng.Next(2, 4)).Select(_ => Any("a", "b", "v", $"a * {wide}", $"{wide} * b", "v * 3"))))];
+            string[] rests = [$"m % {wide}", "x", $"i64(m % {wide})"];
+            string Asked() => rng.Next(2) == 0 ? $"{Any(sums)}{Any("", " + 1", " - 2")} {Any("<", "<=", ">", ">=", "==", "!=")} {rng.Next(-30, 60)}" : $"{Any(rests)} {Any("<", "<=", ">", ">=", "==", "!=")} {rng.Next(0, wide + 1)}";
+            var lines = new List<string> { "var v = c", $"let x = m % {wide}", $"let y = m / {wide}" };
+            string Reads(int k) => $"let s{k} = {Any(sums)}{Any("", " + 1", " - 3")} let m{k} = m let y{k} = y * {wide} + x let t{k} = table[{Any(Any(sums), "m", "m + 1", $"y * {wide} + x - 1")}] else {rng.Next(0, 9)} let d{k} = m - {rng.Next(1, 40)} else {rng.Next(0, 9)}";
+            lines.Add($"if {Asked()}{Any("", $" and {Asked()}", $" or {Asked()}")} {{ {Reads(0)} {Any("", "v = a ", "v = b ")}{Reads(1)} }} {Any("", $"else {{ {Reads(2)} }}")}");
+            lines.Add(Any("", $"if {Asked()} {{ return }}"));
+            lines.Add(Reads(3));
+            return $"fn c{n}(a: {Limits()}, b: {Limits()}, c: {Limits()}, m: u32 in {rng.Next(0, 9)}..={rng.Next(9, 300)}) {{ {string.Join(' ', lines)} }}";
+        }
+        return [$"module Indices const table: [u8; 40] = [{string.Join(", ", Enumerable.Range(0, 40).Select(i => i * 7 % 200))}]", .. Enumerable.Range(0, 40).Select(Function)];
     }
 
     static Tally Round(int kind, int seed, int round) =>

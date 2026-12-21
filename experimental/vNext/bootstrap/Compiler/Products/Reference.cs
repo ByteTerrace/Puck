@@ -195,7 +195,7 @@ public sealed partial class ReferencePages {
 
     static string Value(Entry e) {
         if (e.Item.Kind != SyntaxKind.Constant || e.Page.Face?.Constant(e.Name) is not { Values.Count: > 0 and <= 16 } c) return "";
-        var element = c.Type is Ty.Table table ? table.Element : c.Type;
+        var element = c.Type is Ty.Table table ? table.Flat.Element : c.Type;
         if (element.Held is not { } held) return "";
         var values = string.Join(", ", c.Values.Select(v => Literals.Print(held.Element, v)));
         return values == e.Item.Text.Split('=').Last().Trim() ? "" : $"Value: `{(c.Type is Ty.Table ? $"[{values}]" : values)}`.";

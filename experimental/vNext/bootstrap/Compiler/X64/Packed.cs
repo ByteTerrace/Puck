@@ -353,6 +353,10 @@ public sealed partial class Emitter {
     const Xmm X14 = Xmm.X14, X15 = Xmm.X15;
 
     bool In(Operand o, Xmm r) => o.IsRegister && HomeOf(o) is { InRegister: true } h && (Xmm)h.Number == r;
+    /// <summary>The register of a vector that the form takes or gives only in a register (<see cref="Vectoring"/>).</summary>
+    Xmm Vector(int register) => Home(register) is { InRegister: true } h ? (Xmm)h.Number
+        : throw new InvalidOperationException($"{f.Name} op {doing} ({now.PackedOp}): v{register} has no register, though its form takes it only in one");
+    Xmm Vector(Operand o) => Vector(o.Register);
     void Into(Xmm d, Operand o) => ParallelMove.Emit(a, [(Spot.Of(d), SpotOf(o))]);
 
     /// <summary>Emits a <c>u64x4</c> operation, using YMM registers for whole vectors and XMM halves for assembly and extraction.</summary>
@@ -360,41 +364,43 @@ public sealed partial class Emitter {
         var u = o.Uses;
         switch (o.PackedOp) {
             case PackedOp.Store:
-                a.StoreWhole(At(u[0]), Read(u[1], X14));
+                a.StoreWhole(At(u[0]), Vector(u[1]));
                 return;
             case PackedOp.Lane: {
-                var (d, x) = (Target(o.Defines[0], Rax), Read(u[0], X14));
+                var (d, x) = (Word(o.Defines[0]), Vector(u[0]));
                 if (o.Number > 1) {
-                    a.UpperHalf(X14, x);
-                    x = X14;
+                    var upper = Fresh(X14);
+                    a.UpperHalf(upper, x);
+                    x = upper;
                 }
                 if ((o.Number & 1) == 0) {
                     a.MoveWord(d, x);
                 } else {
                     a.HighWord(d, x);
                 }
-                Write(o.Defines[0], d);
                 return;
             }
         }
-        var to = Target(o.Defines[0], X14);
+        var to = Vector(o.Defines[0]);
         switch (o.PackedOp) {
             case PackedOp.Load: a.LoadWhole(to, At(u[0])); break;
             case PackedOp.Constant when u.Length == 0: a.Whole(0xEF, to, to, to); break;
             case PackedOp.Constant: a.LoadWhole(to, At(u[0])); break;
             case PackedOp.Broadcast:
-                a.MoveWord(X14, Read(u[0], Rax));
-                a.Broadcast(to, X14);
+                a.MoveWord(to, Read(u[0], Rax));
+                a.Broadcast(to, to);
                 break;
-            case PackedOp.Build:
-                a.MoveWord(X14, Read(u[0], Rax));
-                a.InsertWord(X14, Read(u[1], Rax));
-                a.MoveWord(X15, Read(u[2], Rax));
-                a.InsertWord(X15, Read(u[3], Rax));
-                a.Join(to, X14, X15);
+            case PackedOp.Build: {
+                var high = Fresh(X15);
+                a.MoveWord(to, Read(u[0], Rax));
+                a.InsertWord(to, Read(u[1], Rax));
+                a.MoveWord(high, Read(u[2], Rax));
+                a.InsertWord(high, Read(u[3], Rax));
+                a.Join(to, to, high);
                 break;
-            case PackedOp.Shuffle: a.ShuffleWords(to, Read(u[0], X14), o.Number); break;
-            case PackedOp.ShiftLeft or PackedOp.ShiftRight: a.ShiftWords(to, Read(u[0], X14), o.Number, o.PackedOp == PackedOp.ShiftLeft); break;
+            }
+            case PackedOp.Shuffle: a.ShuffleWords(to, Vector(u[0]), o.Number); break;
+            case PackedOp.ShiftLeft or PackedOp.ShiftRight: a.ShiftWords(to, Vector(u[0]), o.Number, o.PackedOp == PackedOp.ShiftLeft); break;
             case PackedOp.Add: Whole(0xD4); break;
             case PackedOp.And: Whole(0xDB); break;
             case PackedOp.Or: Whole(0xEB); break;
@@ -407,8 +413,7 @@ public sealed partial class Emitter {
             default:
                 throw new UnreachableException($"`{o.PackedOp}` names no packed operation");
         }
-        void Whole(int opcode) => a.Whole(opcode, to, Read(u[0], X14), Read(u[1], X15));
-        Write(o.Defines[0], to);
+        void Whole(int opcode) => a.Whole(opcode, to, Vector(u[0]), Vector(u[1]));
     }
 
     /// <summary>Emits packed operations, handling selects for both widths and delegating other <c>u64x4</c> operations to <see cref="PackedWords"/>.</summary>
@@ -420,25 +425,22 @@ public sealed partial class Emitter {
         }
         switch (o.PackedOp) {
             case PackedOp.Store:
-                a.StoreAll(At(u[0]), Read(u[1], X14));
+                a.StoreAll(At(u[0]), Vector(u[1]));
                 return;
-            case PackedOp.CpuLane:
-                a.Shuffle(X14, Read(u[0], X14), o.Number);
-                a.Move(Rax, X14);
-                Write(o.Defines[0], Rax);
-                return;
-            case PackedOp.Lane: {
-                var d = Target(o.Defines[0], Rax);
-                a.Lane(d, Read(u[0], X14), o.Number);
-                Write(o.Defines[0], d);
+            case PackedOp.CpuLane: {
+                var lane = Fresh(X14);
+                a.Shuffle(lane, Vector(u[0]), o.Number);
+                a.Move(Word(o.Defines[0]), lane);
                 return;
             }
+            case PackedOp.Lane:
+                a.Lane(Word(o.Defines[0]), Vector(u[0]), o.Number);
+                return;
         }
-        // Use xmm14 for fixed-register sequences and for the common destination of both select branches.
-        var to = o.PackedOp is PackedOp.Rnds2 or PackedOp.CpuId or PackedOp.Select ? X14 : Target(o.Defines[0], X14);
+        var to = Vector(o.Defines[0]);
         switch (o.PackedOp) {
             case PackedOp.Load: a.LoadAll(to, At(u[0])); break;
-            case PackedOp.Shuffle: a.Shuffle(to, Read(u[0], X14), o.Number); break;
+            case PackedOp.Shuffle: a.Shuffle(to, Vector(u[0]), o.Number); break;
             case PackedOp.Constant when u.Length == 0: a.Zero(to); break;
             case PackedOp.Constant: a.LoadAll(to, At(u[0])); break;
             case PackedOp.Broadcast:
@@ -462,22 +464,21 @@ public sealed partial class Emitter {
                 // sha256rnds2 implicitly reads its third operand from xmm0, which Emitter.Demands holds.
                 Into(Xmm.X0, u[2]);
                 Into(to, u[0]);
-                a.Sha256(0xCB, to, Read(u[1], X15));
+                a.Sha256(0xCB, to, Vector(u[1]));
                 break;
             case PackedOp.CpuId:
-                // cpuid's registers are held by Emitter.Demands (rbx saved by the function); pack eax, ebx, ecx, edx with SSE2 operations
-                // (VEX in wide mode).
+                // cpuid's registers are held by Emitter.Demands (rbx saved by the function). It clears the upper half of each, so its words join
+                // in pairs there; the two pairs join with SSE2 (VEX in wide mode).
                 ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(u[0])), (Spot.Of(Gpr.Rcx), SpotOf(u[1]))]);
                 a.CpuId();
-                // SSE2: interleave the low dwords in each pair, then the two low qwords.
-                a.Move(to, Rax);
-                a.Move(X15, Gpr.Rbx);
-                a.Packed(0x62, to, X15); // punpckldq
-                a.Move(X15, Gpr.Rcx);
-                var temp = VectorTemp(0);
-                a.Move(temp, Rdx);
-                a.Packed(0x62, X15, temp);
-                a.Packed(0x6C, to, X15); // punpcklqdq
+                a.Shifted(Shift.Left, Gpr.Rbx, 32);
+                a.Arith(Alu.Or, Rax, Gpr.Rbx);
+                a.Shifted(Shift.Left, Rdx, 32);
+                a.Arith(Alu.Or, Gpr.Rcx, Rdx);
+                var upper = Fresh(X15);
+                a.MoveWord(to, Rax);
+                a.MoveWord(upper, Gpr.Rcx);
+                a.Packed(0x6C, to, upper); // punpcklqdq
                 break;
             case PackedOp.Select: {
                 var (other, done) = (a.NewLabel(), a.NewLabel());
@@ -493,53 +494,49 @@ public sealed partial class Emitter {
             }
             case PackedOp.Add or PackedOp.Sub or PackedOp.Mul or PackedOp.And or PackedOp.Or or PackedOp.Xor or PackedOp.Min or PackedOp.Max or PackedOp.ShiftLeft
                 or PackedOp.ShiftRight or PackedOp.Not or PackedOp.SwapBytes or PackedOp.Insert or PackedOp.Msg1 or PackedOp.Msg2 or PackedOp.Align or PackedOp.Halves:
-                to = InPlace(o, to);
+                InPlace(o, to);
                 break;
             case PackedOp.Store or PackedOp.Lane or PackedOp.CpuLane:
                 throw new UnreachableException($"`{o.PackedOp}` is emitted above");
             default:
                 throw new UnreachableException($"`{o.PackedOp}` names no packed operation");
         }
-        Write(o.Defines[0], to);
     }
 
-    /// <summary>Emits an in-place packed operation. Swaps commutative operands or uses <c>xmm14</c> to protect an unread source.</summary>
-    Xmm InPlace(Operation o, Xmm to) {
+    /// <summary>Emits an in-place packed operation. A commutative one whose second operand is in the result's register runs over that one.</summary>
+    void InPlace(Operation o, Xmm to) {
         var u = o.Uses;
         // `palignr` puts the upper source operand first.
         var (x, y) = o.PackedOp == PackedOp.Align ? (u[1], u[0]) : (u[0], u.Length > 1 ? u[1] : default);
         if (u.Length > 1 && o.PackedOp != PackedOp.Insert && In(y, to) && !In(x, to)) {
-            if (o.PackedOp is PackedOp.Add or PackedOp.Mul or PackedOp.And or PackedOp.Or or PackedOp.Xor or PackedOp.Min or PackedOp.Max) {
-                (x, y) = (y, x);
-            } else {
-                to = X14;
-            }
+            (x, y) = (y, x);
         }
         Into(to, x);
         switch (o.PackedOp) {
             case PackedOp.ShiftLeft: a.ShiftLanes(to, o.Number, true); break;
             case PackedOp.ShiftRight: a.ShiftLanes(to, o.Number, false); break;
-            case PackedOp.Not:
-                a.Packed(0x76, X15, X15);  // pcmpeqd yields all ones for bitwise NOT.
-                a.Packed(0xEF, to, X15);
+            case PackedOp.Not: {
+                var ones = Fresh(X15);
+                a.Packed(0x76, ones, ones);  // pcmpeqd yields all ones for bitwise NOT.
+                a.Packed(0xEF, to, ones);
                 break;
-            case PackedOp.SwapBytes: a.Packed(0x3800, to, Read(y, X15)); break;
+            }
+            case PackedOp.SwapBytes: a.Packed(0x3800, to, Vector(y)); break;
             case PackedOp.Insert: a.Insert(to, Read(u[1], Rax), o.Number); break;
-            case PackedOp.Msg1: a.Sha256(0xCC, to, Read(y, X15)); break;
-            case PackedOp.Msg2: a.Sha256(0xCD, to, Read(y, X15)); break;
-            case PackedOp.Align: a.Align(to, Read(y, X15), o.Number); break;
-            case PackedOp.Halves: a.Halves(to, Read(y, X15), o.Number); break;
-            case PackedOp.Add: a.Packed(0xFE, to, Read(y, X15)); break;
-            case PackedOp.Sub: a.Packed(0xFA, to, Read(y, X15)); break;
-            case PackedOp.Mul: a.Packed(0x3840, to, Read(y, X15)); break;
-            case PackedOp.And: a.Packed(0xDB, to, Read(y, X15)); break;
-            case PackedOp.Or: a.Packed(0xEB, to, Read(y, X15)); break;
-            case PackedOp.Xor: a.Packed(0xEF, to, Read(y, X15)); break;
-            case PackedOp.Min: a.Packed(0x383B, to, Read(y, X15)); break;
-            case PackedOp.Max: a.Packed(0x383F, to, Read(y, X15)); break;
+            case PackedOp.Msg1: a.Sha256(0xCC, to, Vector(y)); break;
+            case PackedOp.Msg2: a.Sha256(0xCD, to, Vector(y)); break;
+            case PackedOp.Align: a.Align(to, Vector(y), o.Number); break;
+            case PackedOp.Halves: a.Halves(to, Vector(y), o.Number); break;
+            case PackedOp.Add: a.Packed(0xFE, to, Vector(y)); break;
+            case PackedOp.Sub: a.Packed(0xFA, to, Vector(y)); break;
+            case PackedOp.Mul: a.Packed(0x3840, to, Vector(y)); break;
+            case PackedOp.And: a.Packed(0xDB, to, Vector(y)); break;
+            case PackedOp.Or: a.Packed(0xEB, to, Vector(y)); break;
+            case PackedOp.Xor: a.Packed(0xEF, to, Vector(y)); break;
+            case PackedOp.Min: a.Packed(0x383B, to, Vector(y)); break;
+            case PackedOp.Max: a.Packed(0x383F, to, Vector(y)); break;
             default:
                 throw new UnreachableException($"`{o.PackedOp}` is not emitted in place");
         }
-        return to;
     }
 }

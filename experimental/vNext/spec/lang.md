@@ -201,8 +201,17 @@ facts survive. An empty range makes a path unreachable and proves everything the
 - Comparing `a - b` or `abs(a - b)` for two names bounds both `a - b`
   and `b - a`. The bound holds for vectors once proved for each lane.
 
+- A comparison of a sum of names, each times a constant, holds for the same
+  sum in the same order wherever it stands, with any constant added.
+  `y * 16 + x + 1 < 256` proves `v[y * 16 + x + 1]`, until a name changes.
+- For `n` never negative and a constant `k`, a comparison of `n % k` also
+  bounds `n`: with `i in 0..256`, `i % 16 < 15` gives `i <= 254`.
+- What is learned of a `let` that cannot change is learned of the names it
+  was made from, if they cannot change either.
+
 **Writes.** Assignment cancels prior facts about a name. Repeated reads
-of a number in memory written the same way (`own.coins`, `v[i]`) count
+of a number in memory written the same way (`own.coins`, `v[i]`,
+`v[y * 16 + x]`) count
 as one name until a store to that place or through another reference or
 view, a call with a writable argument, or a change to `i`. Writing another
 member preserves the facts. Raw modules know nothing about repeated reads
@@ -408,6 +417,11 @@ For vectors the same three built-ins read all the lanes.
   if it holds in at least one. A single number stands for each lane, as in
   `any(v != 0)`. A comparison of vectors is allowed only here.
 
+A constant table takes the same lists: `[[u8; wide]; tall]` is a list of rows,
+`[u8; 4]` may be `"WASD"`, and `[for y in 0..3 { [for x in 0..5 { y * x }] }]`
+works out rows. `cave[y][x]` reads one element, in shaders too, and `cave[y]`
+is a view of a row where the elements are single values.
+
 Constants can call local simulation functions and imports whose
 [bodies travel](plan.md#1-products-and-their-keys). Each call allows
 4,194,304 steps. Tables and constants may hold vectors or structs.
@@ -525,7 +539,8 @@ with a body. Match scalar arguments and results exactly. See [ABI §2](abi.md).
 ## 6. Arrays and references
 
 State arrays `[T; N]` can nest and hold structs. Arrays and structs
-containing them stay in place.
+containing them stay in place. A map is an array of rows, `[[u8; wide]; tall]`,
+read as `map[y][x]`. See [a map](author.md#a-map).
 
 - Use member defaults, otherwise zero. Ranges excluding zero need a
   valid default. Constructors may omit defaulted members. State may
@@ -533,7 +548,9 @@ containing them stay in place.
   requires zero-compatible types.
 - For elements without arrays, a table initializer in a state field
   or member supplies all N elements in order unless every member
-  has a default. See [enum defaults](#10-exports-enums-and-flag-sets).
+  has a default. An array of arrays takes a list of rows, and a row of `u8`
+  may be text of exactly its length. The name of a constant table of the
+  same shape starts the field with its elements. See [enum defaults](#10-exports-enums-and-flag-sets).
 - Assignment copies like-typed arrays, fixed-length views and structs
   containing arrays, even through references. Embedded views prevent
   copying. Equality also excludes floating-point numbers, vectors,
@@ -766,8 +783,10 @@ Lanes of a vector still require proof, except inside `sum`.
   The default is `none`. Assign a value or `none` and test with `== none`.
 - `if let x = v[i]` binds only on success and permits an `else` block.
   Stored optional values and calls returning them work likewise.
-  In a binding, assignment or return, `find(k = a) else find(k = b) else 0`
-  tries each alternative only if the preceding one gave no value.
+- In a binding, assignment or return, `a else b` gives `b` where a check of
+  `a` fails that a block would guard: `map[y][x - 1] else 0`,
+  `coins - price else 0`, `find(k = a) else find(k = b) else 0`. Each is
+  worked out only if the one before it gave no value.
 
 ### Proofs and lifetimes
 
@@ -807,9 +826,9 @@ through the reference must keep it valid until the store.
 ## Form
 
 `puckc format` is idempotent. It preserves open blocks, member grouping,
-single blank lines and four-space-indented documentation. It breaks outer
-constructs first and formats `if` branches alike. Indentation is two spaces
-per level. Only indivisible literals and line comments exceed 120 columns.
+the rows of a list written one below the other, single blank lines and
+four-space-indented documentation. It breaks outer constructs first and
+formats `if` branches alike. Indentation is two spaces per level. Only indivisible literals and line comments exceed 120 columns.
 
 ## Documentation
 

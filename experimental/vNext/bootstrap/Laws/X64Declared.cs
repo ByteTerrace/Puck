@@ -6,7 +6,7 @@ namespace Puck.Laws;
 
 // Verifies every register written by an emitted instruction span (including deferred cold fragments) is
 // declared by the operation: a definition's home, `Emitter.Demands`, allocator temps, call clobbers, return
-// restores, or a register saved and restored within the same span. Decodes bytes with an independent write
+// restores, or a register saved and restored within the same span, in a register or a slot. Decodes bytes with an independent write
 // table (missing opcodes fail). Also checks `rsp` changes and `vzeroupper` occur only at calls/returns, and
 // callee-saved writes are prologue-saved or span-restored. Reports which `Emitter.Scratch` registers each form
 // writes. Both omitted-`r10` and omitted-`Emitter.Demands` checks must fail.
@@ -113,6 +113,8 @@ public static class X64Declared {
                 // What each register holds: its own value at the start (0..15 general, 16..31 vector), a copy of another's, or a new one.
                 var holds = Enumerable.Range(0, 32).ToArray();
                 var fresh = 32;
+                // What each 8-byte slot the span stored to holds, for a register parked in one and loaded back (Spare.Slot).
+                var parked = new Dictionary<(int, int, long), int>();
                 var later = new List<(Instruction Step, int Register)>();
                 for (var at = from; at < to;) {
                     Instruction step;
@@ -125,7 +127,10 @@ public static class X64Declared {
                         break;
                     }
                     at = step.Next;
-                    var copied = step is { Map: 0, Opcode: 0x8B or 0x89, Memory: false, Wide: true } ? holds[step.Opcode == 0x8B ? step.Rm : step.Reg] : -1;
+                    var copied = step is { Map: 0, Opcode: 0x8B or 0x89, Memory: false, Wide: true } ? holds[step.Opcode == 0x8B ? step.Rm : step.Reg]
+                        : step is { Map: 0, Opcode: 0x8B, Memory: true, Wide: true } ? parked.GetValueOrDefault((step.Base, step.Index, step.Disp), -1) : -1;
+                    if (step is { Map: 0, Opcode: 0x89, Memory: true, Wide: true }) parked[(step.Base, step.Index, step.Disp)] = holds[step.Reg];
+                    if (w.Call) parked.Clear();
                     for (var r = 0; r < 32; r++) {
                         if (((r < 16 ? w.Gprs >> r : w.Vectors >> (r - 16)) & 1) == 0) continue;
                         holds[r] = copied >= 0 ? copied : fresh++;
