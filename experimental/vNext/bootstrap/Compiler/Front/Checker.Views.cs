@@ -124,17 +124,13 @@ public sealed partial class Checker {
 
     /// <summary>Binds <paramref name="e"/> to a temporary local so it evaluates once and can be referenced by name.</summary>
     (Statement Store, Read Name) Keep(Expr e) {
-        if (Rounds(e)) {
-            // Only an author's `let` may round. A name of the checker's own that would is a fault of the checker, and a wrong value is worse than none.
-            throw new InvalidOperationException($"{e.GetType().Name} of type `{e.Type}` would be rounded by a name of the checker's own.");
-        }
         var v = new Variable("kept", e.Type, VariableKind.Local, current.Syntax.Span);
         flow.Assign(v);
         return (Written(Whole(v), e), (Read)ReadPlace(Whole(v)));
     }
 
     /// <summary>Returns whether a name of the type of <paramref name="e"/> would lose part of its exact value.</summary>
-    static bool Rounds(Expr e) {
+    internal static bool Rounds(Expr e) {
         if (e.Exact is not { Op: not (Form.Read or Form.Number) } plan || e.Type.Pir is not { } held) {
             return false;
         }
