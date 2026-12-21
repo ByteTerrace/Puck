@@ -48,17 +48,17 @@ public static class Usuals {
     }
 
     /// <summary>Prices every <c>usual</c> block of <paramref name="module"/>, each alone.</summary>
-    public static List<Priced> Price(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module) {
+    public static List<Priced> Price(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.Core core, X64.Tier tier) {
         if (module.Examples is not { } examples || !examples.Functions.Any(f => IsBlock(f.Name))) return [];
         var pir = Lowering.Lower(examples);
         Module Linked(string root) => Bodies.Linked(pir, [root], n => modules.GetValueOrDefault(n)?.Pir);
-        var all = examples.Functions.Where(f => IsBlock(f.Name)).Select(f => One(f, Linked(f.Name), Inliner.Run(WorkedOut.In(Linked(f.Name + FunctionSymbol.Copy)), [f.Name + FunctionSymbol.Copy]), modules)).ToList();
+        var all = examples.Functions.Where(f => IsBlock(f.Name)).Select(f => One(f, Linked(f.Name), Inliner.Run(WorkedOut.In(Linked(f.Name + FunctionSymbol.Copy)), [f.Name + FunctionSymbol.Copy]), modules, core, tier)).ToList();
         if (!Plants.Has(Plants.Blended)) return all;
         // Planted: one price for all the blocks of a function, as a law must notice.
         return [.. all.GroupBy(p => p.Function).SelectMany(g => g.Select(p => p with { Usual = (ulong)g.Average(o => (double)o.Usual) }))];
     }
 
-    static Priced One(FunctionSymbol block, Module prepare, Module copy, IReadOnlyDictionary<string, ModuleProduct> modules) {
+    static Priced One(FunctionSymbol block, Module prepare, Module copy, IReadOnlyDictionary<string, ModuleProduct> modules, X64.Core core, X64.Tier tier) {
         var (function, name) = Beside(block.Name);
         var call = block.Name + FunctionSymbol.Copy;
         var cases = new List<(BigInteger[][] Args, (byte[], int) Stacked)>();
@@ -94,9 +94,9 @@ public static class Usuals {
         // Planted: rejected draws counted as cases, so that every share is too small, as a law must notice.
         var scale = (double)cases.Count / (cases.Count + (Plants.Has(Plants.RedrawAsCase) ? redrawn : 0));
         var shared = own.Shared(copy, scale);
-        var cost = Costed(shared, call, modules);
+        var cost = Costed(shared, call, modules, core, tier);
 
-        Replay Again(IReadOnlyList<string> names, IEnumerable<(string Values, ulong Count)> tuples) => Replayed(copy, call, modules, names, tuples, own, scale);
+        Replay Again(IReadOnlyList<string> names, IEnumerable<(string Values, ulong Count)> tuples) => Replayed(copy, call, modules, names, tuples, core, tier, own, scale);
         return new(function, name, cost.Time(call, false), cost.Time(call, true), redraws, maybe ? own.Nones / own.Cases * scale : null, Jumps(shared), Turns(shared), block) {
             Again = Again,
         };
@@ -106,10 +106,10 @@ public static class Usuals {
     // reference as a buffer holding the values read through it, its views again zeroed buffers. Arguments that the block writes into its call
     // are compiled into the copy and are not fed; the names of those are given back.
 public static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<string> names,
-    IEnumerable<(string Values, ulong Count)> tuples) => Replayed(copy, call, modules, names, tuples, null, 1);
+    IEnumerable<(string Values, ulong Count)> tuples, X64.Core core, X64.Tier tier) => Replayed(copy, call, modules, names, tuples, core, tier, null, 1);
 
 static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<string> names,
-    IEnumerable<(string Values, ulong Count)> tuples, Measure? own, double scale) {
+    IEnumerable<(string Values, ulong Count)> tuples, X64.Core core, X64.Tier tier, Measure? own, double scale) {
         var memory = new byte[1 << 16];
         var maybe = copy.Functions.First(f => f.Name == call).Results is [.., { Kind: Kind.Bool }] && Returns(copy, call);
         var fn = copy.Functions.First(f => f.Name == call);
@@ -121,7 +121,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         var all = tuples.ToList();
         var calls = all.Aggregate(0UL, (t, x) => t + x.Count);
         if (shape.FirstOrDefault(i => i.Kept && i.Through is null && !place.ContainsKey(i.Name)) is { } missing) {
-            return new([], [], Costed(copy, call, modules).Time(call, false), calls, 0, written, $"the record has no `{missing.Name}`");
+            return new([], [], Costed(copy, call, modules, core, tier).Time(call, false), calls, 0, written, $"the record has no `{missing.Name}`");
         }
         var fed = new List<(BigInteger[][], Action<Interpreter>, double)>();
         var replayed = 0UL;
@@ -178,7 +178,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         }
             var mine = Rewrite.All(fn.Body).ToHashSet(ReferenceEqualityComparer.Instance);
         var seen = again.Seen.Where(s => mine.Contains(s.Key)).ToList();
-        return new(questions, loops, Costed(again.Shared(copy, 1), call, modules).Time(call, false), calls, replayed, written, null) {
+        return new(questions, loops, Costed(again.Shared(copy, 1), call, modules, core, tier).Time(call, false), calls, replayed, written, null) {
             Asks = seen.Where(s => s.Key is If { Answers: not Answers.Mostly }).GroupBy(s => s.Key.Mark.At - CallRecords.Base(fn)).ToDictionary(g => g.Key, g => (g.Sum(x => x.Value.Part), g.Sum(x => x.Value.Whole))),
             Turned = seen.Where(s => s.Key is Loop).GroupBy(s => s.Key.Mark.At - CallRecords.Base(fn)).ToDictionary(g => g.Key, g => (g.Sum(x => x.Value.Part), g.Sum(x => x.Value.Whole))),
         };
@@ -195,9 +195,9 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
     /// them written in, and the inliner and folding make of that what they would make of a caller.
     /// </summary>
     public static ByWorlds Worlds(ModuleProduct module, string function, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<string> names,
-        IReadOnlyList<(string Values, ulong Count)> tuples, IReadOnlyList<string> written) {
+        IReadOnlyList<(string Values, ulong Count)> tuples, IReadOnlyList<string> written, X64.Core core, X64.Tier tier) {
         var linked = Bodies.Linked(module.Pir!, [function], n => modules.GetValueOrDefault(n)?.Pir);
-        var alone = Replayed(Inliner.Run(WorkedOut.In(linked), [function]), function, modules, names, tuples);
+        var alone = Replayed(Inliner.Run(WorkedOut.In(linked), [function]), function, modules, names, tuples, core, tier);
         var f = linked.Functions.First(x => x.Name == function);
         var shape = CallRecords.Shape(linked, f).Where(i => i.Kept && i.Through is null && !i.Name.EndsWith(".length", StringComparison.Ordinal)).ToList();
         var place = names.Select((n, k) => (n, k)).ToDictionary(x => x.n, x => x.k, StringComparer.Ordinal);
@@ -222,7 +222,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             const string With = "record'with";
             var with = f with { Name = With, ParamBindings = kept.Select(_ => (Puck.Pir.Binding?)null).ToArray(), Body = new Region(kept, body.ToArray()) };
             var made = Inliner.Run(WorkedOut.In(linked with { Functions = linked.Functions.Append(with).ToArray() }), [With]);
-            var priced = Replayed(made, With, modules, names, group.Select(t => (Values: string.Join(", ", t.Values), t.Count)));
+            var priced = Replayed(made, With, modules, names, group.Select(t => (Values: string.Join(", ", t.Values), t.Count)), core, tier);
             if (priced.Why is not null) return new(alone, null, []);
             var calls = group.Aggregate(0UL, (x, t) => x + t.Count);
             (sum, weight) = (sum + priced.Usual * (double)calls, weight + calls);
@@ -308,11 +308,11 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
 
     static List<double> Turns(Module shared) => [.. shared.Functions.SelectMany(f => Rewrite.All(f.Body)).OfType<Loop>().Where(l => l.Usual is not null).Select(l => l.Usual!.Value)];
 
-    static Cost Costed(Module shared, string call, IReadOnlyDictionary<string, ModuleProduct> modules) {
-        var code = X64.Linker.Compile(shared, [call], false);
+    static Cost Costed(Module shared, string call, IReadOnlyDictionary<string, ModuleProduct> modules, X64.Core core, X64.Tier tier) {
+        var code = X64.Linker.Compile(shared, [call], false, tier: tier);
         var costs = new Dictionary<string, Cost>(StringComparer.Ordinal);
-        Cost Of(ModuleProduct m) => costs.TryGetValue(m.Name, out var k) ? k : costs[m.Name] = new(m.Machine!) { Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
-        return new Cost(code) { Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
+        Cost Of(ModuleProduct m) => costs.TryGetValue(m.Name, out var k) ? k : costs[m.Name] = new(m.Machine!, core) { Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
+        return new Cost(code, core) { Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
     }
 
     /// <summary>What recorded calls did when run through a block's copy.</summary>
@@ -335,9 +335,9 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
     /// more than 0.2, or a loop whose turns differ by more than a quarter (and one turn). Questions the run asked fewer than 20 times are not judged on
     /// their share. Empty when the replay is faithful.
     /// </summary>
-    public static IReadOnlyList<string> Departures(ModuleProduct module, string function, IReadOnlyDictionary<string, ModuleProduct> modules, CallRecords.Pool pool, ISet<string> standard) {
+    public static IReadOnlyList<string> Departures(ModuleProduct module, string function, IReadOnlyDictionary<string, ModuleProduct> modules, CallRecords.Pool pool, ISet<string> standard, X64.Core core, X64.Tier tier) {
         var linked = Bodies.Linked(module.Pir!, [function], n => modules.GetValueOrDefault(n)?.Pir);
-        var replay = Replayed(CallRecords.Compiled(linked, [function], standard), function, modules, pool.Names, pool.Tuples);
+        var replay = Replayed(CallRecords.Compiled(linked, [function], standard), function, modules, pool.Names, pool.Tuples, core, tier);
         if (replay.Why is { } why) return [$"it is not run again: {why}"];
         var said = new List<string>();
         var calls = Math.Max(replay.Replayed, 1);

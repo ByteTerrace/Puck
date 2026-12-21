@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Numerics;
 using System.Text;
 using Puck.Formats;
@@ -157,6 +158,9 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case MultiplyWide m:
                 Set(m.Result, [m.Carryless ? Int.Carryless(V(m.A)[0], V(m.B)[0]) : V(m.A)[0] * V(m.B)[0]]);
                 break;
+            case Deposit d:
+                Set(d.Result, [d.Extracts ? Int.Extract(d.Result.Type.Kind, V(d.Bits)[0], V(d.Mask)[0]) : Int.Deposit(d.Result.Type.Kind, V(d.Bits)[0], V(d.Mask)[0])]);
+                break;
             case Checksum c:
                 Set(c.Result, [Int.Crc32(V(c.State)[0], V(c.Word)[0])]);
                 break;
@@ -199,7 +203,8 @@ public sealed class Interpreter(Module module, byte[] memory) {
                     UnaryOp.Popcount => Int.Ones(IT(t), a),
                     UnaryOp.Lzcnt => Int.LeadingZeros(IT(t), a),
                     UnaryOp.Tzcnt => Int.TrailingZeros(IT(t), a),
-                    _ => t.Kind == Kind.Bool ? (a == 0 ? 1 : 0) : Int.Wrap(IT(t), ~a),
+                    UnaryOp.Not => t.Kind == Kind.Bool ? (a == 0 ? 1 : 0) : Int.Wrap(IT(t), ~a),
+                    UnaryOp.Direction => throw new UnreachableException("`direction` takes its own case above"),
                 })]);
                 break;
             }
@@ -399,7 +404,10 @@ public sealed class Interpreter(Module module, byte[] memory) {
     static BigInteger Arith(PType t, Arith op, Mode mode, BigInteger a, BigInteger b) {
         if (t.IsFloat) {
             var (x, y) = (Real(a), Real(b));
-            return Bits(op switch { Pir.Arith.Add => x + y, Pir.Arith.Sub => x - y, Pir.Arith.Mul => x * y, Pir.Arith.Div => x / y, Pir.Arith.Min => x < y ? x : y, Pir.Arith.Max => x > y ? x : y, _ => throw new NotSupportedException($"PIR interpreter does not support `{op}` on `float32`") });
+            return Bits(op switch { Pir.Arith.Add => x + y, Pir.Arith.Sub => x - y, Pir.Arith.Mul => x * y, Pir.Arith.Div => x / y, Pir.Arith.Min => x < y ? x : y, Pir.Arith.Max => x > y ? x : y,
+                Pir.Arith.Rem or Pir.Arith.And or Pir.Arith.Or or Pir.Arith.Xor or Pir.Arith.Shl or Pir.Arith.Shr or Pir.Arith.Rotl or Pir.Arith.Rotr
+                    => throw new NotSupportedException($"PIR interpreter does not support `{op}` on `float32`"),
+            });
         }
         if (t.IsFixed) {
             if (mode == Mode.Wrap) return Int.Wrap(Kind.I64, op == Pir.Arith.Add ? a + b : a - b);
@@ -411,11 +419,18 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 Pir.Arith.Div => Fixed.Div(f, (long)a, (long)b),
                 Pir.Arith.Min => Fixed.Min(f, (long)a, (long)b),
                 Pir.Arith.Max => Fixed.MaxOf(f, (long)a, (long)b),
-                _ => throw new NotSupportedException($"PIR interpreter does not support `{op}` on fixed-point numbers"),
+                Pir.Arith.Rem or Pir.Arith.And or Pir.Arith.Or or Pir.Arith.Xor or Pir.Arith.Shl or Pir.Arith.Shr or Pir.Arith.Rotl or Pir.Arith.Rotr
+                    => throw new NotSupportedException($"PIR interpreter does not support `{op}` on fixed-point numbers"),
             };
         }
         if (t.Kind == Kind.Bool) {
-            return op switch { Pir.Arith.And => a & b, Pir.Arith.Or => a | b, _ => a ^ b };
+            return op switch {
+                Pir.Arith.And => a & b,
+                Pir.Arith.Or => a | b,
+                Pir.Arith.Xor => a ^ b,
+                Pir.Arith.Add or Pir.Arith.Sub or Pir.Arith.Mul or Pir.Arith.Div or Pir.Arith.Rem or Pir.Arith.Min or Pir.Arith.Max or Pir.Arith.Shl or Pir.Arith.Shr or Pir.Arith.Rotl or Pir.Arith.Rotr
+                    => throw new NotSupportedException($"PIR interpreter does not support `{op}` on `bool`"),
+            };
         }
         var it = IT(t);
         BigInteger Formed(string what, BigInteger exact) => mode switch { Mode.Wrap => Int.Wrap(it, exact), Mode.Sat => Int.Sat(it, exact), _ => Int.Proved(it, what, exact) };
@@ -432,8 +447,8 @@ public sealed class Interpreter(Module module, byte[] memory) {
             Pir.Arith.Xor => Int.Wrap(it, a ^ b),
             Pir.Arith.Shl when mode == Mode.Proved => Int.Proved(it, "shl", Int.Shifted(it, a, (int)b)),
             Pir.Arith.Shl => Int.Shl(it, a, (int)b),
+            Pir.Arith.Shr => Int.Shr(it, a, (int)b),
             Pir.Arith.Rotl or Pir.Arith.Rotr => Int.Rotate(it, a, b, op == Pir.Arith.Rotr),
-            _ => Int.Shr(it, a, (int)b),
         };
     }
 

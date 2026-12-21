@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
@@ -31,7 +32,7 @@ public sealed partial class Checker {
         ["shown"] = 1, ["shown_now"] = 1, ["shown_before"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["shade_sin"] = 1, ["shade_cos"] = 1, ["shade_angle"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
-        ["next"] = 1, ["rotl"] = 2, ["rotr"] = 2, ["bits"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
+        ["next"] = 1, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
         ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["claim"] = 3,
     };
 
@@ -972,6 +973,29 @@ public sealed partial class Checker {
                 return n.Type.IsUnknown ? n
                     : a is Literal && n is Literal ? Constant(a.Type, Int.Rotate(Range.IntOf(a.Type.Scalar!), a.Range.Low, n.Range.Low, op == Arith.Rotr)) : new Operate(a.Type, op, Mode.Proved, a, n);
             }
+            case "deposit" or "extract": {
+                var mask = args[1].Value;
+                var (a, m) = Unwrapped(() => Pair(first, mask, Word(want, Flexible(first) && Flexible(mask))));
+                if (a.Type.IsUnknown || m.Type.IsUnknown) {
+                    return UnknownValue;
+                }
+                if (a.Type != Ty.U32 && a.Type != Ty.U64) {
+                    return NoWord(s, name, a, first);
+                }
+                m = Coerce(m, a.Type, mask.Span);  // The mask takes the bits' type.
+                if (m.Type.IsUnknown) {
+                    return m;
+                }
+                var extracts = name == "extract";
+                var kind = Range.IntOf(a.Type.Scalar!);
+                if (a is Literal && m is Literal) {
+                    return Constant(a.Type, extracts ? Int.Extract(kind, a.Range.Low, m.Range.Low) : Int.Deposit(kind, a.Range.Low, m.Range.Low));
+                }
+                // A deposit sets only bits of the mask, so it is at most the mask. An extract moves each bit it keeps no higher, so it is at most the
+                // bits, and it keeps no more bits than the mask can have set.
+                var high = extracts ? BigInteger.Min(a.Range.High, (BigInteger.One << (int)m.Range.High.GetBitLength()) - 1) : m.Range.High;
+                return new DepositStep(a.Type, a, m, extracts) { Range = new(0, high) };
+            }
             case "sha256_rnds2" or "sha256_msg1" or "sha256_msg2": {
                 var words = args.Select(w => Unwrapped(() => Coerce(Bind(w.Value, Ty.Words), Ty.Words, w.Value.Span))).ToArray();
                 Node(s.Span, "it runs an instruction not every processor has", true);
@@ -1115,10 +1139,16 @@ public sealed partial class Checker {
             return NoWord(s, name, a, first);
         }
         var t = Range.IntOf(a.Type.Scalar!);
-        var op = name switch { "bswap" => UnaryOp.Bswap, "popcount" => UnaryOp.Popcount, "lzcnt" => UnaryOp.Lzcnt, _ => UnaryOp.Tzcnt };
+        var op = name switch {
+            "bswap" => UnaryOp.Bswap, "popcount" => UnaryOp.Popcount, "lzcnt" => UnaryOp.Lzcnt, "tzcnt" => UnaryOp.Tzcnt,
+            _ => throw new UnreachableException($"`{name}` is not a bit count"),
+        };
         if (a is Literal) {
             var value = a.Range.Low;
-            return Constant(a.Type, op switch { UnaryOp.Bswap => Int.SwapBytes(t, value), UnaryOp.Popcount => Int.Ones(t, value), UnaryOp.Lzcnt => Int.LeadingZeros(t, value), _ => Int.TrailingZeros(t, value) });
+            return Constant(a.Type, op switch {
+                UnaryOp.Bswap => Int.SwapBytes(t, value), UnaryOp.Popcount => Int.Ones(t, value), UnaryOp.Lzcnt => Int.LeadingZeros(t, value), UnaryOp.Tzcnt => Int.TrailingZeros(t, value),
+                UnaryOp.Neg or UnaryOp.Abs or UnaryOp.Sqrt or UnaryOp.Isqrt or UnaryOp.Not or UnaryOp.Direction => throw new UnreachableException($"`{op}` is not a bit count"),
+            });
         }
         var (width, some) = (Int.Width(t), a.Range.ExcludesZero);
         var (least, most) = ((int)BigInteger.Max(a.Range.Low, some ? 1 : 0).GetBitLength(), (int)a.Range.High.GetBitLength());
@@ -1127,7 +1157,8 @@ public sealed partial class Checker {
                 UnaryOp.Bswap => Range.Of(a.Type.Scalar!) with { NotZero = some },
                 UnaryOp.Popcount => new(some ? 1 : 0, most),
                 UnaryOp.Lzcnt => new(width - most, width - least),
-                _ => new(0, some ? most - 1 : width),
+                UnaryOp.Tzcnt => new(0, some ? most - 1 : width),
+                UnaryOp.Neg or UnaryOp.Abs or UnaryOp.Sqrt or UnaryOp.Isqrt or UnaryOp.Not or UnaryOp.Direction => throw new UnreachableException($"`{op}` is not a bit count"),
             },
         };
     }

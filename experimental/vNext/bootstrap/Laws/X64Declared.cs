@@ -4,9 +4,9 @@ using Puck.Compiler.X64;
 
 namespace Puck.Laws;
 
-// Every register an operation's bytes write is one it may write: the home of a definition, a register its form takes (rdx where
-// TakesRdx says, what a call clobbers, what a return restores), a scratch register the emitter keeps for itself today (xmm0 too where
-// the allocator keeps it for SHA rounds), or one the same span saves and restores (cpuid's rbx and rcx, a shift's rcx). The bytes are
+// Every register an operation's bytes write is one it may write: the home of a definition, a register its form takes (what
+// Emitter.Demands declares, the temps the allocator gave it, what a call clobbers, what a return restores), a scratch register the
+// emitter keeps for itself today, or one the same span saves and restores. The bytes are
 // the main span and every cold fragment the operation deferred, decoded here with a write table of the law's own: an opcode missing
 // from it fails the law, never guesses. Also: rsp changes only in calls and returns, vzeroupper only there, and a callee-saved
 // register is written only when the prologue saved it or the span restores it. The programs and forms compiled here also run
@@ -14,7 +14,7 @@ namespace Puck.Laws;
 //
 // Scratch is the allowlist the allocator end state empties: the law reports, form by form, which scratch registers each form writes,
 // and the end state removes a register from Scratch once no form needs it. Two omissions must fail: without r10 among the scratch
-// registers, and without TakesRdx.
+// registers, and without Emitter.Demands.
 public static class X64Declared {
     static readonly Gpr[] Scratch = [Gpr.Rax, Gpr.R10, Gpr.R11];
     static readonly int[] ScratchVectors = [14, 15];
@@ -50,7 +50,7 @@ public static class X64Declared {
         var faults = Judge(all, Scratch, true, out var forms, out var spans, out var cold);
         Assert.True(faults.Count == 0, $"{faults.Count} writes nobody declared, the first: {string.Join("\n", faults.Take(8))}");
         Assert.True(Judge(all, [.. Scratch.Where(r => r != Gpr.R10)], true, out _, out _, out _).Count > 0, "with r10 left out of the scratch registers, no write was found: the law sees too little");
-        Assert.True(Judge(all, Scratch, false, out _, out _, out _).Count > 0, "with TakesRdx left out, no write was found: the law sees too little");
+        Assert.True(Judge(all, Scratch, false, out _, out _, out _).Count > 0, "with Emitter.Demands left out, no write was found: the law sees too little");
         var writing = forms.Where(f => f.Value != 0).OrderBy(f => f.Key, StringComparer.Ordinal).ToList();
         Console.WriteLine($"x86/declared: {all.Length} functions, {spans} spans of which {cold} cold, {forms.Count} forms; {writing.Count} forms write scratch registers (the end state's list):");
         foreach (var (form, mask) in writing) {
@@ -65,7 +65,9 @@ public static class X64Declared {
         Code.Convert => $"Convert.{o.ConvertOp}",
         Code.Atomic => $"Atomic.{o.AtomicOp}",
         Code.Packed => $"Packed.{o.PackedOp}",
-        _ => $"{o.Code}",
+        Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call or Code.Arith or Code.Compare or Code.Select
+            or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Divide or Code.MultiplyWide or Code.MultiplyCarryless
+            or Code.Checksum or Code.Deposit or Code.Extract or Code.Carry or Code.Xcr0 or Code.Fault or Code.Accumulate => $"{o.Code}",
     } + $" {o.Kind}";
 
     static List<string> Judge(Emitter.Emitted[] all, Gpr[] scratch, bool rdx, out Dictionary<string, int> forms, out int spans, out int cold) {
@@ -95,9 +97,21 @@ public static class X64Declared {
                         if (p.Kind == PlaceKind.Gpr) gprs |= 1 << p.Number; else if (p.Kind == PlaceKind.Xmm) vectors |= 1 << p.Number;
                     }
                 }
-                if (rdx && Emitter.TakesRdx(o)) gprs |= 1 << (int)Gpr.Rdx;
-                // xmm0 is kept for SHA rounds whenever the function holds packed vectors (Allocator), so it is scratch there.
-                var scratchVectors = f.Slots.Exists(w => w > 1) ? [0, .. ScratchVectors] : ScratchVectors;
+                // What the operation declares (Emitter.Demands), and the temps the allocator gave it.
+                if (rdx) {
+                    var d = Emitter.Demands(o);
+                    gprs |= (int)(d.Held & 0xFFFF);
+                    vectors |= (int)(d.Held >> Demand.Vectors & 0xFFFF);
+                    // Registers the allocator loaded spilled values into for the operation, or stores them from.
+                    foreach (var r in homes.Reloads.GetValueOrDefault(i) ?? []) {
+                        if (f.IsFloat[r.Value]) vectors |= 1 << r.Register; else gprs |= 1 << r.Register;
+                    }
+                    if (homes.Temps.TryGetValue(i, out var given)) {
+                        for (var k = 0; k < given.Length; k++) {
+                            if (k < d.Temps) gprs |= 1 << given[k]; else vectors |= 1 << given[k];
+                        }
+                    }
+                }
                 var taken = 0;
                 // What each register holds: its own value at the start (0..15 general, 16..31 vector), a copy of another's, or a new one.
                 var holds = Enumerable.Range(0, 32).ToArray();
@@ -135,7 +149,7 @@ public static class X64Declared {
                 foreach (var (step, r) in later) {
                     var (declared, scratching, restored) = r < 16
                         ? ((gprs >> r & 1) != 0, scratch.Contains((Gpr)r), holds[r] == r)
-                        : ((vectors >> (r - 16) & 1) != 0, scratchVectors.Contains(r - 16), holds[r] == r);
+                        : ((vectors >> (r - 16) & 1) != 0, ScratchVectors.Contains(r - 16), holds[r] == r);
                     var named = r < 16 ? ((Gpr)r).ToString() : $"xmm{r - 16}";
                     if (!declared && (scratching || restored)) {
                         taken |= 1 << r;
@@ -214,6 +228,7 @@ public static class X64Declared {
             (2, 0xF1) => R(rm),
             (2, 0xF6) => R(G(i.Reg) | G(i.First)),
             (2, 0xF2 or 0xF7) => R(G(i.Reg)),
+            (2, 0xF5) => R(G(i.Reg)),  // bzhi, and pdep and pext (prefix F2, F3), write only their destination.
             (2, 0x17) => R(0),
             (2, 0x00 or 0x40 or 0x59 or 0xCB or 0xCC or 0xCD) or (2, >= 0x38 and < 0x40) => V(G(i.Reg)),
             (3, 0x00 or 0x0F or 0x22 or 0x38 or 0x44) => V(G(i.Reg)),

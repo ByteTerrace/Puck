@@ -15,6 +15,7 @@ namespace Puck.Laws;
 /// <remarks>
 /// With 1, 64 and 128 pieces, require acceptance of model-proved functions and inferred bounds within
 /// the model's bounds. More pieces must never widen a tracked range or add diagnostic lines in stress cases.
+/// Narrower ranges of a formula's names must never widen its bound (<see cref="Narrowing(int, int)"/>).
 /// This checks precision without executing the functions. Generation covers <c>u8</c>, 32- and 64-bit integers
 /// and <c>fixed64</c>, excluding vectors, views, while loops and user calls.
 /// </remarks>
@@ -105,12 +106,6 @@ public static class RangeLaws {
         void Line(string s) => text.Append(' ', 2 * depth).Append(s).Append('\n');
         string New(string of) => $"{of}{names++}";
 
-        // Nine decimal places distinguish adjacent 2^-16 steps and round back to the same step.
-        static string Said(string type, Exact x) {
-            if (type != "fixed64") return $"{x.N}";
-            var n = Exact.Nearest(x.Abs * 1_000_000_000);
-            return $"{(x.N.Sign < 0 ? "-" : "")}{n / 1_000_000_000}.{n % 1_000_000_000:D9}".TrimEnd('0').TrimEnd('.');
-        }
         static string Promise(string type, Ends of) => All(type).Within(of) ? type : $"{type} in {Said(type, of.Low)}..={Said(type, of.High)}";
 
         Code Number(string type) {
@@ -424,7 +419,8 @@ public static class RangeLaws {
         Arith.Div => b == 0 ? null : a / b, Arith.Rem => b == 0 ? null : a % b,
         Arith.Min => Math.Min(a, b), Arith.Max => Math.Max(a, b),
         Arith.And => a & b, Arith.Or => a | b, Arith.Xor => a ^ b,
-        Arith.Shl => b is < 0 or > 7 ? null : a << (int)b, _ => b is < 0 or > 7 ? null : a >> (int)b,
+        Arith.Shl => b is < 0 or > 7 ? null : a << (int)b, Arith.Shr => b is < 0 or > 7 ? null : a >> (int)b,
+        Arith.Rotl or Arith.Rotr => throw new ArgumentOutOfRangeException(nameof(op), op, "a rotation is not one of the bounded operations"),
     };
 
     /// <summary>Returns what the interpreter gives for a left shift, or <see langword="null"/> if it refuses the result (<c>FIX06</c>).</summary>
@@ -482,6 +478,154 @@ public static class RangeLaws {
         static string Ends(Compiler.Range r) => $"{r.Low}..={r.High}{(r.NotZero ? " without 0" : "")}";
     }
 
+    // ---- knowing a name better
+
+    /// <summary>A formula over fixed64 names <c>v0</c>, <c>v1</c>, …, each with a wide range and a narrower range inside it, both in raw steps.</summary>
+    sealed record Ranged(Formula Of, (BigInteger Low, BigInteger High)[] Wide, (BigInteger Low, BigInteger High)[] Narrow);
+
+    static Formula V(int i) => new(Shape.Name, Kind.Fixed64, 1, [], $"v{i}");
+    static Formula C(string text) {
+        var parts = text.TrimStart('-').Split('.');
+        var n = BigInteger.Parse(string.Concat(parts), CultureInfo.InvariantCulture);
+        return new(Shape.Number, Kind.Fixed64, 1, [], text, new Exact(text[0] == '-' ? -n : n, BigInteger.Pow(10, parts.Length == 1 ? 0 : parts[1].Length)));
+    }
+    static Formula F(Shape shape, params Formula[] of) => new(shape, shape is Shape.Less or Shape.AtMost ? Kind.Bool : Kind.Fixed64, 1, of);
+    static BigInteger Steps(string text) => FormulaJudge.Held(Kind.Fixed64, Exact.Nearest(C(text).Worth * 65536));
+    static string Spelled(BigInteger steps) => Said("fixed64", new Exact(steps, 65536));
+    // Nine decimal places distinguish adjacent 2^-16 steps and round back to the same step.
+    static string Said(string type, Exact x) {
+        if (type != "fixed64") return $"{x.N}";
+        var n = Exact.Nearest(x.Abs * 1_000_000_000);
+        return $"{(x.N.Sign < 0 ? "-" : "")}{n / 1_000_000_000}.{n % 1_000_000_000:D9}".TrimEnd('0').TrimEnd('.');
+    }
+
+    /// <summary>
+    /// The judge's case: <c>-min(1, v0²) - 1.5·v1</c>. Over the wide ranges its bound is 2..=4.5. Over the narrower ranges <c>min(1, v0*v0)</c>
+    /// folds to <c>v0*v0</c>, whose Bernstein bound on a box of two names reached 4.68.
+    /// </summary>
+    static Ranged Folded() {
+        var (v0, v1) = (V(0), V(1));
+        var of = F(Shape.Sub, F(Shape.Sub, F(Shape.Add, C("-3"), v0), F(Shape.Min, C("1"), F(Shape.Mul, v0, v0))),
+            F(Shape.Sub, F(Shape.Min, F(Shape.Div, v1, C("2")), F(Shape.Mul, v1, v1)), F(Shape.Sub, F(Shape.Max, C("-1.5"), C("3")), F(Shape.Add, v1, v0))));
+        return new(of, [(Steps("-1.125"), Steps("1")), (Steps("-3"), Steps("-2"))], [(Steps("-0.544"), Steps("0.98")), (Steps("-2.766"), Steps("-2.518"))]);
+    }
+
+    /// <summary>Draws a formula of + - * / min max abs and choices over <paramref name="names"/> names.</summary>
+    static Formula Drawn(Random rng, int names, int size, ref int products) {
+        T Any<T>(params T[] of) => of[rng.Next(of.Length)];
+        Formula Leaf() => rng.Next(10) < 7 ? V(rng.Next(names)) : C(Any("1", "2", "3", "-3", "0.5", "1.5", "-1.5", "0.25", "-1", "0"));
+        if (size <= 1) return Leaf();
+        var left = 1 + rng.Next(size - 1);
+        switch (rng.Next(products < 3 ? 11 : 9)) {
+            case 0 or 1: return F(Shape.Add, Drawn(rng, names, left, ref products), Drawn(rng, names, size - left, ref products));
+            case 2 or 3: return F(Shape.Sub, Drawn(rng, names, left, ref products), Drawn(rng, names, size - left, ref products));
+            case 4 or 5: {
+                // A limit that is a number folds away where the ranges prove the other side never crosses it.
+                var (a, b) = (Drawn(rng, names, left, ref products), rng.Next(2) == 0 ? C(Any("1", "2", "0.5", "-0.5", "4", "-1")) : Drawn(rng, names, size - left, ref products));
+                return F(rng.Next(2) == 0 ? Shape.Min : Shape.Max, rng.Next(2) == 0 ? a : b, rng.Next(2) == 0 ? b : a) is var m && m.Of[0] == m.Of[1] ? F(m.Shape, a, b) : m;
+            }
+            case 6: return F(rng.Next(2) == 0 ? Shape.Abs : Shape.Neg, Drawn(rng, names, size - 1, ref products));
+            case 7: {
+                var truth = F(rng.Next(2) == 0 ? Shape.Less : Shape.AtMost, V(rng.Next(names)), rng.Next(2) == 0 ? V(rng.Next(names)) : C(Any("0", "0.5", "-1", "1.5")));
+                var then = Drawn(rng, names, Math.Max(1, (size - 1) / 2), ref products);
+                return F(Shape.If, truth, then, Drawn(rng, names, Math.Max(1, size - 1 - ((size - 1) / 2)), ref products));
+            }
+            case 8: return F(Shape.Div, Drawn(rng, names, size - 1, ref products), C(Any("2", "4", "3", "0.5")));
+            default: {
+                products++;
+                // A square of one part is never below zero, and its Bernstein bound on a box is loose.
+                var a = Drawn(rng, names, left, ref products);
+                return F(Shape.Mul, a, rng.Next(3) == 0 ? a : Drawn(rng, names, size - left, ref products));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Draws a sum of two to six terms, each a name, a square, a product, half a name, an absolute value, or a min or max of two such parts or
+    /// of one and a number. A name in several terms cancels in a polynomial but not in intervals, and a min or max may fold by the ranges.
+    /// </summary>
+    static Formula Summed(Random rng, int names) {
+        T Any<T>(params T[] of) => of[rng.Next(of.Length)];
+        Formula Name() => V(rng.Next(names));
+        Formula Part() => rng.Next(5) switch {
+            0 => Name(), 1 or 2 => Name() is var v ? F(Shape.Mul, v, v) : null!, 3 => F(Shape.Mul, Name(), Name()), _ => F(Shape.Div, Name(), C(Any("2", "4"))),
+        };
+        Formula Term() => rng.Next(6) switch {
+            0 or 1 => Part(),
+            2 or 3 => F(Any(Shape.Min, Shape.Max), C(Any("1", "2", "0.5", "-0.5", "4", "-1", "0")), Part()) is var m && rng.Next(2) == 0 ? F(m.Shape, m.Of[1], m.Of[0]) : m,
+            4 => F(Any(Shape.Min, Shape.Max), Part(), Part()),
+            _ => F(Shape.Abs, F(Any(Shape.Add, Shape.Sub), Part(), Part())),
+        };
+        var sum = Term();
+        for (var n = rng.Next(1, 6); n > 0; n--) {
+            var (term, shape) = (Term(), Any(Shape.Add, Shape.Sub));
+            sum = rng.Next(3) == 0 ? F(shape, term, sum) : F(shape, sum, term);
+        }
+        return sum;
+    }
+
+    /// <summary>Draws one to four names, a wide range for each in thousandths within -3..=3, and a narrower range inside it.</summary>
+    static Ranged Drawn(Random rng) {
+        var names = rng.Next(1, 5);
+        var products = 0;
+        var of = rng.Next(2) == 0 ? Summed(rng, names) : Drawn(rng, names, rng.Next(3, 14), ref products);
+        var (wide, narrow) = (new (BigInteger, BigInteger)[names], new (BigInteger, BigInteger)[names]);
+        for (var i = 0; i < names; i++) {
+            int a = rng.Next(-3000, 3001), b = rng.Next(-3000, 3001);
+            var (low, high) = (Math.Min(a, b), Math.Max(a, b));
+            var inner = low + (rng.Next(4) == 0 ? 0 : rng.Next(high - low + 1));
+            var outer = rng.Next(6) == 0 ? inner : inner + rng.Next(high - inner + 1);
+            if (rng.Next(2) == 0) {
+                // Half the names straddle zero in both ranges, where a square's Bernstein bound is loosest.
+                (low, high) = (-rng.Next(1, 3001), rng.Next(1, 3001));
+                (inner, outer) = (rng.Next(low, 0), rng.Next(1, high + 1));
+            }
+            static BigInteger Of(int thousandths) => Steps(Said("fixed64", new Exact(thousandths, 1000)));
+            (wide[i], narrow[i]) = ((Of(low), Of(high)), (Of(inner), Of(outer)));
+        }
+        return new(of, wide, narrow);
+    }
+
+    /// <summary>
+    /// Knowing a name better never widens a bound (spec/lang.md, "What is always proved"): over narrower ranges of its names a formula's bound
+    /// lies within its bound over the wider ranges, and a formula that holds over the wider ranges holds over the narrower ones. Every value the
+    /// judge gives at the corners and at points inside lies within the bound. The judge's case is checked first.
+    /// </summary>
+    public static void Narrowing(int seed, int count) {
+        Assert.True(Narrowing(Folded(), "the judge's case"), "the judge's case does not compile over its wide ranges");
+        var rng = new Random(seed);
+        var held = 0;
+        for (var i = 0; i < count; i++) {
+            if (Narrowing(Drawn(rng), $"seed {seed}, formula {i}")) held++;
+        }
+        Assert.True(held > count / 2, $"only {held} of {count} formulas compiled over their wide ranges, so the law judged too little");
+        Console.WriteLine($"front/ranges: {held} of {count} formulas keep their bound within the wider one over narrower ranges (seed {seed})");
+    }
+
+    /// <summary>Returns whether the formula compiled over the wide ranges, so that the narrow ones were judged.</summary>
+    static bool Narrowing(Ranged n, string which) {
+        var text = n.Of.Print();
+        string Over((BigInteger Low, BigInteger High)[] ranges) => string.Join(", ", ranges.Select((r, i) => $"v{i}: fixed64 in {Spelled(r.Low)}..={Spelled(r.High)}"));
+        var source = $"module Ranges\nfn w({Over(n.Wide)}) {{\n  let lw: fixed64 = {text}\n}}\nfn n({Over(n.Narrow)}) {{\n  let ln: fixed64 = {text}\n}}\n";
+        var c = Checked(64, source);
+        var wide = c.Diagnostics.Where(d => d.Source.Position(d.Span.Start).Line <= 3).ToList();
+        if (wide.Count > 0) return false;
+        Assert.True(c.Succeeded, $"{which}: holds over the wide ranges but not over the narrower ones: {Show(c, source)}");
+        var proved = Proved(c);
+        var (w, k) = (proved["lw"], proved["ln"]);
+        Assert.True(k.Within(w), $"{which}: over the narrower ranges the bound {Spelled(k.Low)}..={Spelled(k.High)} is not within {Spelled(w.Low)}..={Spelled(w.High)} over the wider ones\n{source}");
+        var rng = new Random(text.GetHashCode(StringComparison.Ordinal));
+        foreach (var (ranges, bound, name) in new[] { (n.Wide, w, "wide"), (n.Narrow, k, "narrow") }) {
+            for (var p = 0; p < (1 << ranges.Length) + 12; p++) {
+                var at = ranges.Select((r, i) => p < 1 << ranges.Length ? ((p >> i & 1) == 0 ? r.Low : r.High) : r.Low + (BigInteger)(rng.NextDouble() * (double)(r.High - r.Low + 1)) is var s && s > r.High ? r.High : s).ToArray();
+                var judge = new FormulaJudge(at.Select((s, i) => ($"v{i}", new Exact[] { new(s, 65536) })).ToDictionary(e => e.Item1, e => e.Item2));
+                var value = judge.End(Kind.Fixed64, judge.Of(n.Of, 0));
+                Assert.True(bound.Low <= value && value <= bound.High, $"{which}: at {string.Join(", ", at.Select((s, i) => $"v{i} = {Spelled(s)}"))} the value {Spelled(value)} lies outside the {name} bound {Spelled(bound.Low)}..={Spelled(bound.High)}\n{source}");
+            }
+        }
+        return true;
+    }
+
     public static void Promises() {
         Check(1, 12);
         // Check node, host stub and world source sets with 1 and 128 pieces.
@@ -496,6 +640,7 @@ public static class RangeLaws {
     }
 
     public static void Check(int seed, int rounds) {
+        Narrowing(seed, 25 * rounds);
         var rng = new Random(seed);
         for (var round = 0; round < rounds; round++) {
             var maker = new Maker(rng, false);

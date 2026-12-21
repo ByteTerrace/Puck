@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
@@ -95,8 +96,11 @@ sealed class WideSelector(MachineFunction made) {
                 return Shifted(op, kind, x, (int)y[0].Constant);
             case Arith.Shl or Arith.Shr:
                 return Both(op, Mode.Proved, kind, x[0], x[1], y[0]);
-            default:
+            case Arith.Add or Arith.Sub or Arith.Mul or Arith.Min or Arith.Max:
                 return Both(op, mode, kind, x[0], x[1], y[0], y[1]);
+            case Arith.Div or Arith.Rem or Arith.Rotl or Arith.Rotr:
+            default:
+                throw new UnreachableException($"`{op}` has no two-word form");
         }
     }
 
@@ -225,9 +229,11 @@ static class Flags {
 
     /// <summary>Tests whether the emitter can preserve CF across <paramref name="o"/> during carry threading.</summary>
     static bool Keeps(Operation o) => o.Code switch {
-        Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Address or Code.MultiplyCarryless or Code.Checksum => true,
+        Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Address or Code.MultiplyCarryless or Code.Checksum or Code.Deposit or Code.Extract => true,
         Code.MultiplyWide => o.Kind == Kind.U64,
-        _ => false,
+        Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Parameters or Code.Return or Code.Call or Code.Arith or Code.Unary or Code.Compare
+            or Code.Select or Code.Convert or Code.Update or Code.Atomic or Code.Buffer or Code.Divide or Code.Carry or Code.Packed or Code.Xcr0 or Code.Fault
+            or Code.Accumulate => false,
     };
 }
 
@@ -342,6 +348,19 @@ public sealed partial class Emitter {
         WritePair(o, low, high);
     }
 
+    /// <summary>
+    /// Emits <c>pdep</c> or <c>pext</c>, which take the bits and the mask from registers and write a third, leaving the flags. A constant mask
+    /// tells its set bits; any other is taken for half its width, as independent bits would give.
+    /// </summary>
+    void Deposit(Operation o) {
+        var d = Target(o.Defines[0], Rax);
+        var (bits, mask) = (Read(o.Uses[0], R10), Read(o.Uses[1], R11));
+        var width = o.Kind == Kind.U64 ? 64 : 32;
+        var ones = o.Uses[1].IsConstant ? System.Numerics.BitOperations.PopCount(o.Uses[1].Constant & (width == 64 ? ulong.MaxValue : uint.MaxValue)) : width / 2;
+        a.Deposit(d, bits, mask, o.Code == Code.Extract, width == 64, ones);
+        Write(o.Defines[0], d);
+    }
+
     /// <summary>Emits one CRC-32C step, copying the state to the working register before the destructive update.</summary>
     void Checksum(Operation o) {
         var (state, word) = (o.Uses[0], o.Uses[1]);
@@ -419,9 +438,12 @@ public sealed partial class Emitter {
                 WritePair(o, Rax, Rdx);
                 break;
             }
-            default:
+            case Arith.Shl or Arith.Shr:
                 WideShift(o);
                 break;
+            case Arith.Div or Arith.Rem or Arith.And or Arith.Or or Arith.Xor or Arith.Rotl or Arith.Rotr:
+            default:
+                throw new UnreachableException($"`{o.Arith}` has no two-word arm");
         }
     }
 

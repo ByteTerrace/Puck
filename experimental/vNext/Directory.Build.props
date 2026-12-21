@@ -19,6 +19,11 @@
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+        <!-- A switch expression over an enum names every member and has no discard, so CS8509 refuses the build at each
+             switch that a new member does not reach. CS8524 asks for a discard as well, and a discard would hide the new
+             member from CS8509; it is off. An unnamed value still throws SwitchExpressionException where it is switched on. -->
+        <WarningsAsErrors>$(WarningsAsErrors);CS8509</WarningsAsErrors>
+        <NoWarn>$(NoWarn);CS8524</NoWarn>
         <AnalysisLevel>latest</AnalysisLevel>
         <InvariantGlobalization>true</InvariantGlobalization>
         <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

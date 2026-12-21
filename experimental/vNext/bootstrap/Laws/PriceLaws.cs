@@ -33,4 +33,44 @@ public static class PriceLaws {
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
         Console.WriteLine($"prices/keep: a withdrawn line keeps its stored line, and the {priced} lines of the board read back and write again as they are");
     }
+
+    // prices/board: the board that the Zen 2 core prices is spec/prices.txt, line for line, as the landing kept it. A line gives tenths of a
+    // nanosecond and the Deck's cycle is 2/7 of one, so a change to the pipeline or to the core's widths, buffers, rows or clock that moves a
+    // call by a cycle shows here; a change to the code made shows here too, until the landing keeps the board again.
+    // A model never prices the same code two ways. Laws run side by side, and one that plants a fault in the compiler (front/usual) once
+    // reached the board beside it: a block's written `to = 64` priced as drawn, align_down's usual line 5.4 ns for 0.3. So the board is priced
+    // twice side by side while a sibling flow holds that plant, and std, the node and the worlds are compiled twice side by side: the two
+    // boards and every module's machine code must be the same.
+    public static void Board() {
+        var stored = Prices.Lines(File.ReadAllLines(Path.Combine(Paths.Root, "spec", "prices.txt")));
+        using var set = new ManualResetEventSlim();
+        using var done = new ManualResetEventSlim();
+        var planter = Task.Run(() => {
+            Plants.Now = Plants.DrawnAsWritten;
+            set.Set();
+            done.Wait();
+            Plants.Now = null;
+        });
+        set.Wait();
+        Dictionary<string, byte[]> Compiled() => new[] { "src/node", "src/std", "worlds" }.SelectMany(directory => new Session()
+            .Compile(MappedModules.Sources(directory, "src/std"), true).Modules.Where(m => m.Value.Machine is not null)
+            .Select(m => (Key: $"{directory} {m.Key}", m.Value.Machine!.Text))).DistinctBy(m => m.Key).ToDictionary(m => m.Key, m => m.Text);
+        var (boards, codes) = (new[] { 0, 1 }.Select(_ => Task.Run(() => Prices.Lines(Paths.Root, Compiler.X64.Zen2.Core))).ToArray(),
+            new[] { 0, 1 }.Select(_ => Task.Run(Compiled)).ToArray());
+        try {
+            Task.WaitAll([.. boards, .. codes]);
+        } finally {
+            done.Set();
+            planter.Wait();
+        }
+        var (now, again) = (boards[0].Result, boards[1].Result);
+        var wrong = now.Where(p => stored.GetValueOrDefault(p.Key) != p.Value).Select(p => $"{p.Key}: {p.Value}, spec/prices.txt has {stored.GetValueOrDefault(p.Key) ?? "no line"}")
+            .Concat(stored.Keys.Where(k => !now.ContainsKey(k)).Select(k => $"{k}: spec/prices.txt has {stored[k]}, and the board no line"))
+            .Concat(now.Where(p => again.GetValueOrDefault(p.Key) != p.Value).Select(p => $"{p.Key}: {p.Value} once and {again.GetValueOrDefault(p.Key) ?? "no line"} beside it"))
+            .Concat(codes[0].Result.Where(m => !codes[1].Result.TryGetValue(m.Key, out var other) || !other.AsSpan().SequenceEqual(m.Value))
+                .Select(m => $"{m.Key}: its machine code differs from the same compile beside it")).ToList();
+        Assert.True(wrong.Count == 0, $"{wrong.Count} lines differ:\n{string.Join("\n", wrong.Take(20))}");
+        Console.WriteLine($"prices/board: the {now.Count} lines that the Zen 2 core prices are those of spec/prices.txt, twice side by side under a plant"
+            + $" held beside them, and {codes[0].Result.Count} modules compile to the same machine code twice side by side");
+    }
 }

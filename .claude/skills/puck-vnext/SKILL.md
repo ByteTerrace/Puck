@@ -1,0 +1,160 @@
+---
+name: puck-vnext
+description: >-
+  Use when writing, checking, testing, or speeding up Puck vNext .puck code
+  (experimental/vNext: std, worlds, every, example, usual, puckc). Not for the
+  current engine's .puck DSL (puck-dsl), World C# (puck-world), or compiler C#.
+---
+
+# Writing Puck vNext code
+
+Puck vNext is a deterministic, fixed-point simulation language with a decidable range and exact-formula checker (`experimental/vNext/spec/lang.md`, `experimental/vNext/spec/arithmetic.md`). You write `every`, `example`, and `usual` blocks right beside functions—there is no separate proof assistant.
+
+Set up `puckc` from `experimental/vNext` (`experimental/vNext/spec/author.md`):
+
+```powershell
+function puckc { dotnet experimental/vNext/bootstrap/Compiler/bin/Release/net11.0/puckc.dll @args }
+```
+
+```sh
+puckc() { dotnet experimental/vNext/bootstrap/Compiler/bin/Release/net11.0/puckc.dll "$@"; }
+```
+
+**Token hygiene:** Read this page and the matching file under `references/` first. Look up signatures and docs with `puckc ask <name>` or `puckc reference experimental/vNext/src/std` (`experimental/vNext/src/std/README.md`). Search long specs by heading rather than reading them whole.
+
+Paths starting with `spec/`, `src/`, `design/`, or `bootstrap/` are relative to `experimental/vNext/`.
+
+## The loop
+
+1. **Settle the contract and ranges.** Decide what is exact, how ties break (RNE for fixed point), what fails (`T?` vs clamp), and what declared ranges keep formulas in `i128` or 192 bits.
+2. **Write the plain version, its `every`, and edge `example`s first.** Follow the math directly. Run `puckc check <path>` (silence means pass). Run `puckc format <path> --check` before finishing (`experimental/vNext/bootstrap/Compiler/Program.cs`).
+3. **Plant faults (required).** Break the body on purpose—drop a branch or face, flip a sign, shift rounding by half a step, or swap bounds. `puckc check` must refuse every plant with `X004` (`experimental/vNext/bootstrap/Compiler/Products/Trials.cs`). Restore the body. If a plant passes, strengthen `every` (add symmetry, inverse, or optimality laws) or add a targeted `example` (`experimental/vNext/design/primitives/README.md`).
+4. **Write the fast version second.** Keep the same signature and `every` sentence (or check equivalence against the plain oracle). Make one speed change at a time.
+5. **Read emitted machine code.** Run `puckc ask Module.function --code` (or `"Module.fn'u64"` for a generic specialization). Check byte size, instruction count, spills, Zen 2 latency, uops, and recorded branch/loop counts (`experimental/vNext/bootstrap/Compiler/Products/CodeListing.cs`).
+6. **Check prices.** Run `puckc prices` from `experimental/vNext` to compare usual and longest Steam Deck estimates against `experimental/vNext/spec/prices.txt` (`experimental/vNext/bootstrap/Compiler/Products/Prices.cs`). Do not pass `--keep`.
+7. **Check both targets.**
+   - **Zen 2 (Steam Deck):** Modeled directly by `puckc prices` and `puckc ask --code`. Avoid microcoded `pdep`/`pext` and watch `blsi` (`experimental/vNext/design/code/README.md`, `experimental/vNext/spec/best.txt`).
+   - **Zen 4 (Steam Machine):** The price model has a Zen 4 core (`experimental/vNext/bootstrap/Compiler/X64/Zen4.cs`, uncalibrated), but `puckc prices` and `puckc ask --code` still price on Zen 2; `--upper` waits for the tier (`experimental/vNext/design/code/README.md`). Compare hardware timings against `experimental/vNext/spec/best.txt` over unseen cases.
+
+Run relevant laws (`front/examples`, `front/refused`, `front/proofs-hold`, `usual/records`, `x86/printed`) when changing `experimental/vNext/src/std/` or worlds (`experimental/vNext/README.md`). See [references/loop.md](references/loop.md) for details.
+
+## Never game
+
+- **Never widen a declared range** to silence `R001` or `R015` (and never narrow a caller's domain to dodge real cases without changing and documenting the contract).
+- **Never weaken an `every` sentence**, narrow its test range to dodge a failing case, or delete an `example` to make a check pass.
+- **Never hide a real failure with `sat`, `wrap`, `clamp`, or `max(d, 1)`.** Use them only when the contract intends saturation, wrapping, or clamping. Where a fallback is truly unreachable mathematically (as in `experimental/vNext/src/std/segments.puck`), comment why.
+- **Never edit a `usual` block** (its ranges, inputs, or guards) to make `puckc prices` look faster. `usual` is a claim about real calls checked by `usual/records` (`experimental/vNext/spec/budget.md` §2).
+- **Never edit `experimental/vNext/spec/prices.txt` or run `puckc prices --keep`.** Only the landing updates the recorded board (`experimental/vNext/spec/budget.md` §2).
+- **Never add `Gallery model, not recorded`** to skip `usual/records` unless the block actually models an unported gallery source and cites its file and line (`experimental/vNext/spec/lang.md` §Documentation, `experimental/vNext/spec/budget.md` §2).
+
+If a claim cannot be proved or a plant survives, say which case failed and why.
+
+## A worked module
+
+Modeled on `experimental/vNext/src/std/wholes.puck` and `experimental/vNext/src/std/boxes.puck`:
+
+```puck
+/// Small integer and box helpers.
+module Sample
+
+/// Axis-aligned box over two or three lanes.
+export struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3
+
+/// Returns `a / b` rounded up toward positive infinity.
+export fn ceil_divide(a: T in 0.., b: T in 1..) -> T in 0..=a where T in whole {
+  if a == 0 { return 0 }
+  let before = (a - 1) / b
+  return before + 1
+}
+
+every(a: T in 0.., b: T in 1..) {
+  ceil_divide(a = a, b = b) == wrap(a / b + (if a % b == 0 then 0 else 1))
+}
+
+example { ceil_divide(a = 7u32, b = 3) == 3 }
+
+usual(a: u64 in 0..1048576) { ceil_divide(a = a, b = 64) }
+
+/// Returns `a` aligned up to a multiple of `to`, or `none` on overflow.
+export fn align_up(x: T, to: T in 1..) -> T? where T in unsigned {
+  let past = x % to
+  if past == 0 { return x }
+  let more = wrap(to - past)
+  if x > wrap(~T(0) - more) { return none }
+  return wrap(x + more)
+}
+
+every(x: T, to: T in 1..) {
+  let down = x - x % to
+  let up = align_up(x = x, to = to) else { return down != x and wrap(~T(0) - down) < to }
+  up % to == 0 and up >= x and wrap(up - x) < to
+}
+
+/// Clamps `point` to `of` across two or three lanes.
+export fn nearest(of: Box(N), point: fixed64xN) -> fixed64xN where N in 2..=3 {
+  return max(of.least, min(point, of.greatest))
+}
+```
+
+Put `///` on modules, exports, and exported members, and wrap code names in backticks (`experimental/vNext/spec/words.md`). Keep `every` before `example`, and `usual` after them (`X001`).
+
+## Habits from C#, Rust, and Lean that fail
+
+| Habit | What `.puck` requires |
+|---|---|
+| Positional or reordered call args | Name arguments and struct members in declaration order: `f(a = x, b = y)` (`T033`, `T021`). |
+| Assuming silent wrap or unchecked math | Math is proved in range. Exact width applies only in comparisons, indices, slice ends, and before `else` (`R001`). |
+| Passing `a * b` straight to a call | A function argument is a place: bind `let p: i32 = a * b else { return none }` or widen first. |
+| Using `sat` on `fixed64` or compound ops | `sat` takes one integer op only (`T019`). `wrap` takes integers or `unit64`. Fixed ops saturate after rounding. |
+| Relying on `let` to stay exact or linked | `let` rounds fixed formulas and breaks ties to inputs (`R017`). `let (p, q) = (a, b)` joins lane ranges. |
+| Using floats in simulation | `float32` is forbidden in `state`/`tick`/`begin`/`every`/`example` (`E001`). Use `fixed64` or `unit64`. |
+| Writing `&&`, `||`, `!`, `a < b < c` | Use `and`, `or`, `not`, and join comparisons with `and` (`S007`, `S008`). |
+| Implicit vector broadcast or `v < w` | Construct explicitly (`fixed64x3(x)`). Compare vectors only inside `all(...)` or `any(...)` (`T007`). |
+| Reusing a private fn name as a local | Private functions share module scope with locals and params (`N002`). |
+| `match` with `else` or on `T?`, recursion | Cover every variant with no `else` (`A010`, `A012`). Unwrap `T?` with `else`/`if let` (`T032`). No recursion (`E004`). |
+
+Full table and active checker gaps (including what `raw`/`from_raw` *do* now support): [references/habits.md](references/habits.md).
+
+## Most frequent diagnostics
+
+`R001` is by far the most common refusal in the lead's judges. Ordering after `R001` reflects authoring friction and front-end check sites (raw judge counts are not in this checkout).
+
+| Code | Cause | Right fix | Wrong fix to avoid |
+|---|---|---|---|
+| `R001` | Cannot prove value fits its type (or > 128 bits, or `abs(MIN)`) | Guard the condition, widen operands, or bind `let x: T = expr else { ... }` | Blind `sat(...)` or `wrap(...)` that hides real overflow or underflow |
+| `R015` | Value outside declared range `in a..b` or return bound | Fix the math, guard the write, or check caller contract | Widening the declared range or adding silent `clamp(...)` |
+| `R002` | Divisor may be zero | Require `in 1..` or bind divisor and handle `== 0` first | Silent `max(d, 1)` or `if d == 0 then 1 else d` |
+| `R016` | Fixed formula > 192 bits or decimal > 9 digits | Narrow ranges or round one intermediate with a typed `let` | Dropping precision everywhere or switching to `float32` |
+| `T001` | Type mismatch (or missing explicit cast / broadcast) | Convert explicitly (`i64(x)`, `fixed64x3(x)`) or match types | Wrapping in `wrap(T(...))` to silence a mismatch |
+| `T033` | Missing, wrong, or out-of-order arg/member name | Name args/members in declaration order (`a = x, b = y`) | Turning the fn into `positional fn` to skip names |
+| `T032` | Unhandled `T?`, or `else` on non-fallible expression | Unwrap with `let x = e else { ... }` or `if let`; drop dead `else` | Magic sentinel value or dropping `?` from a fallible API |
+| `T039` | Cannot infer type of decimal, vector, `let`, or `~`/`wrap`/`sat` | Add a type (`let x: fixed64 = ...`) or suffix (`wrap(5u8 - 6)`) | Blindly defaulting everything to `i32` or `float32` |
+| `T041` | Generic `T` or lane count `N` disagrees across args/result | Align arg types/lanes or annotate the result (`let m: u64 = ...`) | Duplicating monomorphic copies prematurely |
+
+All codes, `R011`/`R012`/`R017`/`T002`/`T019`, `X001`–`X010`, and source citations: [references/diagnostics.md](references/diagnostics.md).
+
+## What to copy
+
+| Need | Start from (`experimental/vNext/src/std/`) |
+|---|---|
+| Integer division, modulo, alignment, `gcd`, `inverse` | `wholes.puck` |
+| Bit masks, Morton spread/gather, `low_mask`, `ceil_power` | `bits.puck` |
+| Vectors, dot/cross, `within`, `unit`, `mix` + shader overloads | `vectors.puck` |
+| Axis-aligned boxes, `crossed`/`crossed3`, `nearest`, `usual` | `boxes.puck` |
+| Exact `i128` geometry, symmetry `every` sentences | `segments.puck` |
+| Quaternions, `unit64x4`, exact tie-breaking | `rotations.puck` |
+| Bounds-checked view copy/clear/equal, `u64x4` loops | `views.puck` |
+| Stable sort over parallel `keys`/`ids` views | `sorts.puck` |
+
+All 30 `experimental/vNext/src/std/` modules and language-pattern index: [references/std-index.md](references/std-index.md).
+
+## Where to read more
+
+| For | Read |
+|---|---|
+| Full C#/Rust/Lean habits table, ranges, formulas, generics, `every`/`usual` | [references/habits.md](references/habits.md) |
+| Full diagnostic-to-fix table ordered by frequency | [references/diagnostics.md](references/diagnostics.md) |
+| Plain→plant→fast loop, `puckc ask --code`, `puckc prices`, Zen 2 vs Zen 4 | [references/loop.md](references/loop.md) |
+| Complete index of all 30 `experimental/vNext/src/std/*.puck` modules | [references/std-index.md](references/std-index.md) |
+| Language, arithmetic, budget, and world tutorial | `experimental/vNext/spec/lang.md`, `experimental/vNext/spec/arithmetic.md`, `experimental/vNext/spec/budget.md`, `experimental/vNext/spec/author.md` |
+| Doc/message wording and hardware comparison table | `experimental/vNext/spec/words.md`, `experimental/vNext/spec/best.txt`, `experimental/vNext/design/code/README.md` |

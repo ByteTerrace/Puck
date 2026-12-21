@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Text.RegularExpressions;
@@ -172,7 +173,7 @@ public sealed partial class Checker {
                 Arith.Add or Arith.And or Arith.Or or Arith.Xor => true,
                 Arith.Shl or Arith.Shr => o.B is Literal { Type.Pir.IsVector: false },
                 Arith.Mul => Half(o.A) && Half(o.B),
-                _ => false,
+                Arith.Sub or Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.Rotl or Arith.Rotr => false,
             },
             Apply a => !Four(a.A),
             Cast c => !Four(c) && !Four(c.A) || c.Type.Pir is { IsInt: true } && c.A.Type.Pir is { IsInt: true },
@@ -1900,7 +1901,11 @@ public sealed partial class Checker {
                     return Bad("T001", span, new($"Operand expects flag set `{set}`, but found `{e.Type}`"), Convert(span, e.Type, set, Text(span)));
                 }
             }
-            return a is Literal x && b is Literal y ? Bits(set, op switch { Arith.And => x.Lanes[0] & y.Lanes[0], Arith.Or => x.Lanes[0] | y.Lanes[0], _ => x.Lanes[0] ^ y.Lanes[0] }) : new Operate(set, op, Mode.Proved, a, b);
+            return a is Literal x && b is Literal y ? Bits(set, op switch {
+                Arith.And => x.Lanes[0] & y.Lanes[0], Arith.Or => x.Lanes[0] | y.Lanes[0], Arith.Xor => x.Lanes[0] ^ y.Lanes[0],
+                Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr
+                    => throw new UnreachableException($"`{op}` reached a flag set"),
+            }) : new Operate(set, op, Mode.Proved, a, b);
         }
         foreach (var (e, span) in new[] { (a, left), (b, right) }) {
             if (e.Type.Pir is not { IsNumeric: true } p) {
@@ -2019,7 +2024,11 @@ public sealed partial class Checker {
         if (checkedOp && mode == Mode.Proved) {
             mode = wrapping ? Mode.Wrap : Mode.Proved;
             if (mode == Mode.Proved && !exact.Within(full)) {
-                var word = op switch { Arith.Add => "sum", Arith.Sub => "difference", _ => "product" };
+                var word = op switch {
+                    Arith.Add => "sum", Arith.Sub => "difference", Arith.Mul => "product",
+                    Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr
+                        => throw new UnreachableException($"`{op}` is not a checked operation"),
+                };
                 var (kind, vector) = (t.Element.Kind, type.Type.IsVector);
                 // Before an `else` only the whole value may fail. Offer as code only what compiles: the part under a typed `let` of its own with an `else`,
                 // or `sat` or `wrap` in its place. A part in a wider type would clash with its neighbours.
@@ -2065,7 +2074,8 @@ public sealed partial class Checker {
                 return op switch {
                     Arith.Add => Int.Arith(it, "add" + form, p, q), Arith.Sub => Int.Arith(it, "sub" + form, p, q), Arith.Mul => Int.Arith(it, "mul" + form, p, q),
                     Arith.Div => Int.Div(it, p, q), Arith.Rem => Int.Rem(it, p, q), Arith.And => p & q, Arith.Or => p | q, Arith.Xor => p ^ q,
-                    Arith.Shl => Int.Shl(it, p, (int)q), _ => Int.Shr(it, p, (int)q),
+                    Arith.Shl => Int.Shl(it, p, (int)q), Arith.Shr => Int.Shr(it, p, (int)q),
+                    Arith.Min or Arith.Max or Arith.Rotl or Arith.Rotr => throw new UnreachableException($"`{op}` has no operator to fold"),
                 };
             }).ToList();
             var one = new Ty.Plain(t);

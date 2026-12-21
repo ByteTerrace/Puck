@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -6,10 +7,11 @@ namespace Puck.Compiler.X64;
 /// <summary>Byte offsets that <see cref="Cost"/> needs to estimate a function's time.</summary>
 /// <param name="Guessed">Branches that the program's own data decides, so that the processor may mispredict them.</param>
 /// <param name="Seldom">Starts of code that seldom runs.</param>
-/// <param name="Quotients">Divisions, each with the usual size of its quotient in bits.</param>
+/// <param name="Widths">Instructions whose time their operands set, each with the usual bits that do: a division's quotient, the set bits of a
+/// deposit's or extract's mask (<see cref="Core.Sized"/>).</param>
 /// <param name="Taken">Jumps with the share of runs that take them, from the cases of a `usual` block.</param>
 /// <param name="Turns">Loop heads with the turns that the cases of a `usual` block took on average.</param>
-public sealed record Hints(IReadOnlyList<int> Guessed, IReadOnlyList<int> Seldom, IReadOnlyList<(int At, int Bits)> Quotients,
+public sealed record Hints(IReadOnlyList<int> Guessed, IReadOnlyList<int> Seldom, IReadOnlyList<(int At, int Bits)> Widths,
     IReadOnlyList<(int At, double Share)>? Taken = null, IReadOnlyList<(int At, double Turns)>? Turns = null) {
     public static readonly Hints None = new([], [], []);
 }
@@ -340,7 +342,7 @@ public static class ParallelMove {
 /// </summary>
 /// <remarks>
 /// Reserves <c>rax</c>, <c>r10</c>, <c>r11</c>, <c>xmm14</c>, and <c>xmm15</c> as scratch registers, plus <c>rdx</c> for
-/// operations listed in <see cref="TakesRdx"/>. Fixed-point products use up to 128 bits before rounding to nearest even
+/// operations whose <see cref="Demands"/> name it. Fixed-point products use up to 128 bits before rounding to nearest even
 /// and saturating where needed (spec/arithmetic.md).
 /// </remarks>
 public sealed partial class Emitter {
@@ -364,8 +366,15 @@ public sealed partial class Emitter {
     /// <summary>The index of <see cref="now"/> in the operations, and the byte ranges each operation emitted, for <see cref="Watch"/>.</summary>
     int doing;
     readonly List<(int Op, int From, int To)> spans = [];
-    /// <summary>Returns <c>rdx</c> only when <see cref="TakesRdx"/> guarantees no live value occupies it.</summary>
-    Gpr Rdx => TakesRdx(now) ? Gpr.Rdx : throw new InvalidOperationException($"{now.Code} writes rdx, where a value may live; name it in {nameof(TakesRdx)}");
+    /// <summary>
+    /// Returns <c>rdx</c> only when <see cref="Demands"/> guarantees no live value occupies it: what the allocator saw for this operation, not
+    /// an operation the emitter made of it.
+    /// </summary>
+    Gpr Rdx => Demands(f.Operations[doing]).Holds(Gpr.Rdx) ? Gpr.Rdx : throw new InvalidOperationException($"{now.Code} writes rdx, where a value may live; name it in {nameof(Demands)}");
+    /// <summary>The operation's <paramref name="k"/>th general temp, as <see cref="Demand.Temps"/> asked for.</summary>
+    Gpr Temp(int k) => (Gpr)homes.Temps[doing][k];
+    /// <summary>The operation's <paramref name="k"/>th vector temp, as <see cref="Demand.VectorTemps"/> asked for.</summary>
+    Xmm VectorTemp(int k) => (Xmm)homes.Temps[doing][Demands(f.Operations[doing]).Temps + k];
     /// <summary>Reachability mask over <see cref="MachineFunction.Operations"/> computed by <see cref="Reached"/>.</summary>
     bool[] reached = [];
     /// <summary>Where a jump really goes, past labels, self-copies and other jumps. The function itself is never changed.</summary>
@@ -480,6 +489,11 @@ public sealed partial class Emitter {
             var o = f.Operations[i];
             lines.Add((a.Position, o.At));
             var (start, was) = (a.Position, doing = i);
+            var reloads = homes.Reloads.GetValueOrDefault(i);
+            if (reloads is not null) {
+                ParallelMove.Emit(a, reloads.Where(r => r.Before).Select(r => (Given(r), Kept(r.Value))));
+                moved = reloads.ToDictionary(r => r.Value, r => r.Register);
+            }
             if (o.Code == Code.Jump) {
                 if (!Follows(i, To(o))) {
                     a.Jump(labels[To(o)]);
@@ -493,7 +507,15 @@ public sealed partial class Emitter {
                 }
                 i = j;
             } else {
+                now = o;
+                Mark(o, false);
                 One(o);
+                // One may leave now at an operation of its own making, which the allocator never saw.
+                Mark(o, true);
+            }
+            if (reloads is not null) {
+                moved = null;
+                ParallelMove.Emit(a, reloads.Where(r => r.After).Select(r => (Kept(r.Value), Given(r))));
             }
             spans.Add((was, start, a.Position));
         }
@@ -606,39 +628,108 @@ public sealed partial class Emitter {
 
     /// <summary>Defers emission of a cold fragment until after the main function body.</summary>
     void Later(Action code) {
-        var (o, i) = (now, doing);
+        var (o, i, m) = (now, doing, moved);
         cold.Add(() => {
-            (now, doing) = (o, i);
+            (now, doing, moved) = (o, i, m);
             var start = a.Position;
             code();
+            moved = null;
             spans.Add((i, start, a.Position));
         });
     }
 
-    /// <summary>Tests whether to reserve <c>rdx</c> as scratch for <paramref name="o"/>. Call clobbers are handled separately.</summary>
-    public static bool TakesRdx(Operation o) => o.Code switch {
+    /// <summary>
+    /// What <paramref name="o"/> asks of physical registers beyond its operands' homes and the scratch kept for every operation. Call clobbers
+    /// are handled separately.
+    /// </summary>
+    public static Demand Demands(Operation o) {
+        var d = Declared(o);
+        return Asked.Value?.Invoke(o) is { } more && more != Demand.None
+            ? new(d.Read | more.Read, d.Written | more.Written, d.Clobbered | more.Clobbered, d.Temps + more.Temps, d.VectorTemps + more.VectorTemps, d.Late ?? more.Late,
+                d.Inputs | more.Inputs, d.Outputs | more.Outputs)
+            : d;
+    }
+
+    /// <summary>
+    /// For laws: demands beyond what each operation's form makes. The emitter fills every register so asked for with a mark at the phases it
+    /// was asked for, so a value the allocator left there is lost.
+    /// </summary>
+    public static readonly AsyncLocal<Func<Operation, Demand>?> Asked = new();
+
+    /// <summary>Overwrites what <see cref="Asked"/> holds for <paramref name="o"/>, the operation being emitted: before it what is held at its read, after it what is held at its definition.</summary>
+    void Mark(Operation o, bool after) {
+        if (Asked.Value?.Invoke(o) is not { } more || more == Demand.None) {
+            return;
+        }
+        var d = Declared(o);
+        var held = after ? more.Written | more.Clobbered : more.Read | more.Clobbered;
+        const ulong mark = 0x5EED_DEAD_BEEF_F00D;
+        for (var left = held; left != 0; left &= left - 1) {
+            var bit = System.Numerics.BitOperations.TrailingZeroCount(left);
+            if (bit < Demand.Vectors) {
+                a.Move((Gpr)bit, mark);
+            } else {
+                a.Move(R11, mark);
+                a.Move((Xmm)(bit - Demand.Vectors), R11);
+            }
+        }
+        if (after || !homes.Temps.TryGetValue(doing, out var temps)) {
+            return;
+        }
+        for (var k = d.Temps; k < d.Temps + more.Temps; k++) {
+            a.Move((Gpr)temps[k], mark);
+        }
+        for (var k = d.Temps + more.Temps + d.VectorTemps; k < temps.Length; k++) {
+            a.Move(R11, mark);
+            a.Move((Xmm)temps[k], R11);
+        }
+    }
+
+    static Demand Declared(Operation o) {
+        var rdx = TakesRdx(o) ? Demand.Bit(Gpr.Rdx) : 0;
+        return o.Code switch {
+            // cpuid writes eax, ebx, ecx and edx; rbx is callee-saved, so the function saves it.
+            Code.Packed when o.PackedOp == PackedOp.CpuId => new(Clobbered: Demand.Of(Gpr.Rax, Gpr.Rbx, Gpr.Rcx, Gpr.Rdx), VectorTemps: 1),
+            // sha256rnds2 reads its third operand from xmm0.
+            Code.Packed when o.PackedOp == PackedOp.Rnds2 => new(Clobbered: Demand.Bit(Xmm.X0)),
+            // xgetbv reads ecx and writes edx:eax.
+            Code.Xcr0 => new(Clobbered: Demand.Of(Gpr.Rax, Gpr.Rcx, Gpr.Rdx)),
+            // A rotate by a variable count takes it in cl.
+            Code.Arith when o.Arith is Arith.Rotl or Arith.Rotr && !Selector.Wide(o.Kind) && !o.Uses[1].IsConstant => new(Clobbered: rdx | Demand.Bit(Gpr.Rcx)),
+            _ => new(Clobbered: rdx),
+        };
+    }
+
+    static bool TakesRdx(Operation o) => o.Code switch {
         Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call => false,
         Code.Unary when o.UnaryOp == UnaryOp.Sqrt && (o.Kind == Kind.Unit64 || o.From == Kind.U128 && o.Uses.Length == 2) => true,
-        Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry or Code.MultiplyCarryless or Code.Checksum or Code.Fault => false,
+        Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry or Code.MultiplyCarryless or Code.Checksum or Code.Deposit or Code.Extract or Code.Fault => false,
         Code.Arith when !Selector.Wide(o.Kind) => o.Arith is Arith.Div or Arith.Rem || o.Arith == Arith.Mul && (o.Mode == Mode.Sat || o.Kind.IsFixed),
         Code.Compare => o.Kind == Kind.Float32,
         Code.Convert => o.ConvertOp is ConvertOp.Convert or ConvertOp.Round,
         Code.Packed => o.PackedOp == PackedOp.CpuId,
-        _ => true,
+        Code.Arith or Code.Atomic or Code.Divide or Code.MultiplyWide or Code.Xcr0 or Code.Accumulate => true,
     };
 
     // ---- operands
 
     // Frame bounds check already guarantees saved registers and spill slots fit signed 32-bit displacements.
     Mem Slot(int n) => new(Gpr.Rbp, checked(-8 * (homes.Saved.Length + 1 + n)));
-    Home HomeOf(Operand o) => homes.Homes[o.Register];
-    /// <summary>Returns the <see cref="Spot"/> for a non-memory operand (memory operands must be loaded via <see cref="Into"/>).</summary>
-    Spot SpotOf(Operand o) => o.IsRegister ? SpotOf(o.Register) : o.IsConstant ? Spot.Const(o.Constant)
-        : o.IsMemory ? throw new InvalidOperationException($"{now.Code} takes no operand from memory; load it first") : Spot.Where(AddressOf(o));
-    Spot SpotOf(int register) {
+    Home HomeOf(Operand o) => Home(o.Register);
+    /// <summary>A value's home during the operation being emitted: the register the allocator loaded it into, if it is spilled there.</summary>
+    Home Home(int register) => moved is not null && moved.TryGetValue(register, out var r) ? new(true, r) : homes.Homes[register];
+    /// <summary>Spilled values the operation being emitted has in registers (<see cref="Allocator.Result.Reloads"/>), by value.</summary>
+    Dictionary<int, int>? moved;
+    Spot Given(Allocator.Reload r) => f.IsFloat[r.Value] ? Spot.Of((Xmm)r.Register) : Spot.Of((Gpr)r.Register);
+    /// <summary>Where a value lives between operations: its register or its slot.</summary>
+    Spot Kept(int register) {
         var h = homes.Homes[register];
         return !h.InRegister ? f.Slots[register] switch { 1 => Spot.At(Slot(h.Number)), 2 => Spot.AllOf(Slot(h.Number)), _ => Spot.WholeOf(Slot(h.Number)) } : f.IsFloat[register] ? Spot.Of((Xmm)h.Number) : Spot.Of((Gpr)h.Number);
     }
+    /// <summary>Returns the <see cref="Spot"/> for a non-memory operand (memory operands must be loaded via <see cref="Into"/>).</summary>
+    Spot SpotOf(Operand o) => o.IsRegister ? SpotOf(o.Register) : o.IsConstant ? Spot.Const(o.Constant)
+        : o.IsMemory ? throw new InvalidOperationException($"{now.Code} takes no operand from memory; load it first") : Spot.Where(AddressOf(o));
+    Spot SpotOf(int register) => moved is not null && moved.TryGetValue(register, out var r) ? f.IsFloat[register] ? Spot.Of((Xmm)r) : Spot.Of((Gpr)r) : Kept(register);
 
     bool Held(Operand o) => o.IsRegister && HomeOf(o).InRegister;
     bool Is(Operand o, Gpr r) => Held(o) && (Gpr)HomeOf(o).Number == r;
@@ -684,8 +775,8 @@ public sealed partial class Emitter {
     }
 
     /// <summary>Returns the physical destination register for <paramref name="define"/>, or <paramref name="scratch"/> if spilled.</summary>
-    Gpr Target(int define, Gpr scratch) => homes.Homes[define].InRegister ? (Gpr)homes.Homes[define].Number : scratch;
-    Xmm Target(int define, Xmm scratch) => homes.Homes[define].InRegister ? (Xmm)homes.Homes[define].Number : scratch;
+    Gpr Target(int define, Gpr scratch) => Home(define).InRegister ? (Gpr)Home(define).Number : scratch;
+    Xmm Target(int define, Xmm scratch) => Home(define).InRegister ? (Xmm)Home(define).Number : scratch;
     void Write(int define, Gpr from) => ParallelMove.Emit(a, [(SpotOf(define), Spot.Of(from))]);
     void Write(int define, Xmm from) => ParallelMove.Emit(a, [(SpotOf(define), Spot.Of(from))]);
 
@@ -771,11 +862,9 @@ public sealed partial class Emitter {
                 WideArith(o);
                 break;
             case Code.Xcr0:
-                // XGETBV reads ECX and returns EDX:EAX. TakesRdx reserves rdx, but rcx may be live.
-                a.Move(R11, Gpr.Rcx);
+                // XGETBV reads ECX and returns EDX:EAX, both held by Demands.
                 a.Zero(Gpr.Rcx);
                 a.Xgetbv();
-                a.Move(Gpr.Rcx, R11);
                 a.Shifted(Shift.Left, Rdx, 32);
                 a.Arith(Alu.Or, Rax, Rdx);
                 Write(o.Defines[0], Rax);
@@ -794,6 +883,9 @@ public sealed partial class Emitter {
                 break;
             case Code.Checksum:
                 Checksum(o);
+                break;
+            case Code.Deposit or Code.Extract:
+                Deposit(o);
                 break;
             case Code.MultiplyCarryless:
                 MultiplyCarryless(o);
@@ -873,7 +965,7 @@ public sealed partial class Emitter {
             }
             case Code.Update: {
                 var (at, by, size) = (At(o.Uses[0]), o.Uses[1], o.Kind.Size);
-                var op = o.Arith switch { Arith.Add => Alu.Add, Arith.Sub => Alu.Sub, Arith.And => Alu.And, Arith.Or => Alu.Or, _ => Alu.Xor };
+                var op = AluOf(o.Arith);
                 if (by.IsConstant && (size < 8 || Small(by.Constant))) {
                     a.Arith(op, at, (int)(long)by.Constant, size);
                 } else {
@@ -922,6 +1014,10 @@ public sealed partial class Emitter {
             case Code.Buffer:
                 Buffer(o);
                 break;
+            case Code.Jump:
+                throw new UnreachableException("the block walk emits a jump");
+            default:
+                throw new UnreachableException($"`{o.Code}` has no arm");
         }
     }
 
@@ -976,6 +1072,13 @@ public sealed partial class Emitter {
     // ---- integers
 
     static bool Commutes(Arith op) => op is Arith.Add or Arith.Mul or Arith.And or Arith.Or or Arith.Xor;
+
+    /// <summary>Returns the two-operand ALU instruction of an integer operation that has one.</summary>
+    static Alu AluOf(Arith op) => op switch {
+        Arith.Add => Alu.Add, Arith.Sub => Alu.Sub, Arith.And => Alu.And, Arith.Or => Alu.Or, Arith.Xor => Alu.Xor,
+        Arith.Mul or Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr
+            => throw new UnreachableException($"`{op}` has no two-operand ALU instruction"),
+    };
 
     void IntegerArith(Operation o) {
         var (x, y, k) = (o.Uses[0], o.Uses[1], o.Kind);
@@ -1075,7 +1178,10 @@ public sealed partial class Emitter {
                 case Arith.Mul when y.IsMemory: a.Multiply(d, At(y), wide); break;
                 case Arith.Mul when y.IsRegister && !Held(y): a.Multiply(d, Slot(HomeOf(y).Number), wide); break;
                 case Arith.Mul: a.Multiply(d, Read(y, R10), wide); break;
-                default: With(o.Arith switch { Arith.Add => Alu.Add, Arith.Sub => Alu.Sub, Arith.And => Alu.And, Arith.Or => Alu.Or, _ => Alu.Xor }, d, y, wide: wide); break;
+                case Arith.Add or Arith.Sub or Arith.And or Arith.Or or Arith.Xor: With(AluOf(o.Arith), d, y, wide: wide); break;
+                case Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr:
+                default:
+                    throw new UnreachableException($"`{o.Arith}` reached the end of integer arithmetic");
             }
         }
         if (wide && o.Mode == Mode.Wrap) {
@@ -1122,7 +1228,7 @@ public sealed partial class Emitter {
         return true;
     }
 
-    /// <summary>Emits a rotate by immediate (<c>rorx</c>) or by variable count via <c>cl</c> (preserving <c>rcx</c> if live).</summary>
+    /// <summary>Emits a rotate by immediate (<c>rorx</c>) or by variable count via <c>cl</c>, which <see cref="Demands"/> holds.</summary>
     void Rotate(Operation o) {
         var (x, n, size, right) = (o.Uses[0], o.Uses[1], o.Kind.Size, o.Arith == Arith.Rotr);
         if (n.IsConstant) {
@@ -1133,15 +1239,8 @@ public sealed partial class Emitter {
             return;
         }
         Into(Rax, x);
-        var there = In(n, Gpr.Rcx);
-        if (!there) {
-            a.Move(R11, Gpr.Rcx);
-            Into(Gpr.Rcx, n);
-        }
+        Into(Gpr.Rcx, n);
         a.RotateByCl(right, Rax, size);
-        if (!there) {
-            a.Move(Gpr.Rcx, R11);
-        }
         Write(o.Defines[0], Rax);
     }
 
@@ -1417,7 +1516,7 @@ public sealed partial class Emitter {
     // For 2^31 <= sqrt(n) < MAX, estimate error < 2 + sqrt(n)*2^-49, so Newton excess (g - sqrt(n))^2/(2g) < 1/2;
     // rounding the mean half-up gives nearest or nearest + 1.
     void Newton() {
-        a.Divide(R11, false, Zen2.WholeQuotient + Fixed.FractionBits);
+        a.Divide(R11, false, Assembler.WholeQuotient + Fixed.FractionBits);
         a.Address(R11, new Mem(Rax, 1, R11));
         a.Shifted(Shift.Right, R11, 1);
     }
@@ -1469,57 +1568,75 @@ public sealed partial class Emitter {
     }
 
     void Unary(Operation o) {
-        if (o.UnaryOp == UnaryOp.Sqrt && o.Kind == Kind.Float32) {
-            a.Sqrt(Xmm.X15, Read(o.Uses[0], Xmm.X15));
-            Write(o.Defines[0], Xmm.X15);
-            return;
-        }
-        if (o.UnaryOp is UnaryOp.Sqrt or UnaryOp.Isqrt) {
-            Root(o);
-            return;
-        }
-        if (o.Kind == Kind.Float32) {
-            Into(Rax, o.Uses[0]);
-            if (o.UnaryOp == UnaryOp.Neg) {
-                a.Move(R10, 0x80000000);
-                a.Arith(Alu.Xor, Rax, R10);
-            } else {
-                a.And32(Rax, int.MaxValue);
-            }
-            Write(o.Defines[0], Rax);
-            return;
+        switch (o.UnaryOp) {
+            case UnaryOp.Sqrt when o.Kind == Kind.Float32:
+                a.Sqrt(Xmm.X15, Read(o.Uses[0], Xmm.X15));
+                Write(o.Defines[0], Xmm.X15);
+                return;
+            case UnaryOp.Sqrt or UnaryOp.Isqrt:
+                Root(o);
+                return;
+            case UnaryOp.Neg or UnaryOp.Abs when o.Kind == Kind.Float32:
+                Into(Rax, o.Uses[0]);
+                if (o.UnaryOp == UnaryOp.Neg) {
+                    a.Move(R10, 0x80000000);
+                    a.Arith(Alu.Xor, Rax, R10);
+                } else {
+                    a.And32(Rax, int.MaxValue);
+                }
+                Write(o.Defines[0], Rax);
+                return;
+            case UnaryOp.Direction:
+                throw new UnreachableException("selection calls a routine for `direction`");
+            case UnaryOp.Neg or UnaryOp.Abs or UnaryOp.Not or UnaryOp.Bswap or UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt:
+                break;
+            default:
+                throw new UnreachableException($"`{o.UnaryOp}` has no arm");
         }
         var d = Target(o.Defines[0], Rax);
-        if (o.UnaryOp == UnaryOp.Abs) {
-            Into(d, o.Uses[0]);
-            a.Move(R10, d);
-            a.Negate(R10);
-            a.Select(Cc.NoSign, d, R10);
-        } else if (o.UnaryOp == UnaryOp.Bswap) {
-            Into(d, o.Uses[0]);
-            a.SwapBytes(d, Math.Max(4, o.Kind.Size));
-            if (o.Kind == Kind.U16) {
-                a.Shifted(Shift.Right, d, 16);
-            }
-        } else if (o.UnaryOp is UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt) {
-            var (from, size) = (Read(o.Uses[0], Rax), o.Kind.Size);
-            switch (o.UnaryOp) {
-                case UnaryOp.Popcount: a.CountOnes(d, from, size); break;
-                case UnaryOp.Lzcnt: a.LeadingZeros(d, from, size); break;
-                default: a.TrailingZeros(d, from, size); break;
-            }
-        } else {
-            Into(d, o.Uses[0]);
-            if (o.UnaryOp == UnaryOp.Neg) {
+        switch (o.UnaryOp) {
+            case UnaryOp.Abs:
+                Into(d, o.Uses[0]);
+                a.Move(R10, d);
+                a.Negate(R10);
+                a.Select(Cc.NoSign, d, R10);
+                break;
+            case UnaryOp.Bswap:
+                Into(d, o.Uses[0]);
+                a.SwapBytes(d, Math.Max(4, o.Kind.Size));
+                if (o.Kind == Kind.U16) {
+                    a.Shifted(Shift.Right, d, 16);
+                }
+                break;
+            case UnaryOp.Popcount:
+                a.CountOnes(d, Read(o.Uses[0], Rax), o.Kind.Size);
+                break;
+            case UnaryOp.Lzcnt:
+                a.LeadingZeros(d, Read(o.Uses[0], Rax), o.Kind.Size);
+                break;
+            case UnaryOp.Tzcnt:
+                a.TrailingZeros(d, Read(o.Uses[0], Rax), o.Kind.Size);
+                break;
+            case UnaryOp.Neg:
+                Into(d, o.Uses[0]);
                 a.Negate(d);
-            } else if (o.Kind == Kind.Bool) {
+                break;
+            case UnaryOp.Not when o.Kind == Kind.Bool:
+                Into(d, o.Uses[0]);
                 a.Arith(Alu.Xor, d, 1);
-            } else if (o.Kind is Kind.U8 or Kind.U16) {
+                break;
+            case UnaryOp.Not when o.Kind is Kind.U8 or Kind.U16:
+                Into(d, o.Uses[0]);
                 a.Arith(Alu.Xor, d, o.Kind == Kind.U8 ? byte.MaxValue : ushort.MaxValue, wide: false);
-            } else {
+                break;
+            case UnaryOp.Not:
+                Into(d, o.Uses[0]);
                 // Complementing the extended sign bits preserves sign extension.
                 a.Not(d, wide: o.Kind != Kind.U32);
-            }
+                break;
+            case UnaryOp.Sqrt or UnaryOp.Isqrt or UnaryOp.Direction:
+            default:
+                throw new UnreachableException($"`{o.UnaryOp}` has no arm");
         }
         if (o.Kind == Kind.Unit64) {
             a.Move(R10, MaxFixed);
@@ -1660,9 +1777,12 @@ public sealed partial class Emitter {
                 Saturated(R10, over, done, unit);
                 break;
             }
-            default:
+            case Arith.Div:
                 FixedDivide(x, y, narrow, unit, bits, o.Fits == Operation.FixedFit.PositiveDivisor);
                 break;
+            case Arith.Rem or Arith.Min or Arith.Max or Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr:
+            default:
+                throw new UnreachableException($"`{o.Arith}` is not fixed-point arithmetic");
         }
         Write(o.Defines[0], Rax);
     }
@@ -2113,7 +2233,10 @@ public sealed partial class Emitter {
             y = Xmm.X14;
         }
         Into(d, o.Uses[0]);
-        a.Arith(o.Arith switch { Arith.Add => Sse.Add, Arith.Sub => Sse.Sub, Arith.Mul => Sse.Mul, Arith.Div => Sse.Div, Arith.Min => Sse.Min, _ => Sse.Max }, d, y);
+        a.Arith(o.Arith switch {
+            Arith.Add => Sse.Add, Arith.Sub => Sse.Sub, Arith.Mul => Sse.Mul, Arith.Div => Sse.Div, Arith.Min => Sse.Min, Arith.Max => Sse.Max,
+            Arith.Rem or Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr => throw new UnreachableException($"`{o.Arith}` on float32"),
+        }, d, y);
         Write(o.Defines[0], d);
     }
 }

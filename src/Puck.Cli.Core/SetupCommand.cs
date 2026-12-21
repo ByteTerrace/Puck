@@ -23,7 +23,7 @@ public static partial class SetupCommand {
     /// directory and the cancellation token in, the exit code out.</param>
     /// <returns>The command.</returns>
     public static Command Create(Func<string, string, CancellationToken, Task<int>> installLauncher) {
-        var check = CliOptions.Check(description: "Inspect the skills link, core.hooksPath, its commit hook and the enrolment without changing any; exit 1 when one is not set up.");
+        var check = CliOptions.Check(description: "Inspect the skills link, core.hooksPath and the enrolment without changing any; exit 1 when one is not set up.");
         var withdraw = new Option<bool>("--withdraw") { Description = "Take back this repository's enrolment for your user account, and do nothing else." };
         var launcher = new Option<string?>("--launcher") { Description = "Install or refresh the native puck launcher in this PATH directory." };
         var command = new Command(description: "Prepare this checkout for agents and commits: link .agents/skills to .claude/skills, point core.hooksPath at .githooks, and enroll the repository.", name: Verb) { check, launcher, withdraw };
@@ -35,10 +35,10 @@ public static partial class SetupCommand {
             Run it once in each checkout or worktree. It creates .agents/skills pointing at the checkout's
             .claude/skills (a junction on Windows, made without a shell; a directory symbolic link elsewhere),
             so Codex discovers the skills Claude Code and Antigravity read, and sets the repository's local
-            core.hooksPath to .githooks, so the tracked hooks run (they refuse a direct push to main, a force
-            push and Co-Authored-By trailers). Git keeps that setting in the repository's own configuration,
-            which every worktree shares, and each worktree resolves the relative path against itself. It then
-            runs the commit hook once, since git refuses every commit while the hook cannot start.
+            core.hooksPath to .githooks, so the tracked push hook runs: it refuses a direct push to main, a force
+            push and a commit with a Co-Authored-By trailer. There is no commit hook. Git keeps that setting in
+            the repository's own configuration, which every worktree shares, and each worktree resolves the
+            relative path against itself.
             It also enrolls the repository for your user account: every Puck engine you run may then build the Rust
             guests under its wasm/ and load the native extensions installed in its extensions/. All its worktrees
             are covered, new ones included, and no other folder is. An engine built in a checkout trusts that
@@ -48,8 +48,7 @@ public static partial class SetupCommand {
             refused and left as it is; so is a checkout with no .claude/skills or no .githooks. It never edits
             home configuration, global git configuration or hook trust.
             Exit codes: 0 set up (with --check: already set up); 1 --check found the link or the setting
-            missing or wrong, or a commit hook that cannot run; 2 refused (something was in the way, the commit
-            hook cannot run, or git could not be asked).
+            missing or wrong; 2 refused (something was in the way, or git could not be asked).
             """);
         command.SetAction(action: (parse, cancellationToken) => (parse.GetValue(option: withdraw)
             ? ((parse.GetValue(option: check) || (parse.GetValue(option: launcher) is not null))
@@ -148,8 +147,7 @@ public static partial class SetupCommand {
 
         return CliExit.Success;
     }
-    /// <summary>Sets or checks the repository's local <c>core.hooksPath</c> without replacing another directory, and runs
-    /// the commit hook it names.</summary>
+    /// <summary>Sets or checks the repository's local <c>core.hooksPath</c> without replacing another directory.</summary>
     private static async Task<int> HooksAsync(string root, bool check, CancellationToken cancellationToken) {
         const string What = "core.hooksPath";
         var hooks = Path.GetFullPath(path: Path.Combine(path1: root, path2: HooksPath));
@@ -170,13 +168,6 @@ public static partial class SetupCommand {
             var write = await CliGit.RunAsync(arguments: ["config", "--local", What, HooksPath], cancellationToken: cancellationToken, repository: root).ConfigureAwait(continueOnCapturedContext: false);
 
             if (write.ExitCode != 0) { return CliExit.Refuse(verb: Verb, what: What, why: $"git config exited {write.ExitCode}: {write.Stderr.Trim()}"); }
-        }
-        // Git refuses every commit whose hook cannot start, naming the hook and not the interpreter it lacks. Run the hook as
-        // Git runs it, over its own text: no line of it begins with the trailer it refuses.
-        var run = await CliGit.RunAsync(arguments: ["hook", "run", "--ignore-missing", "commit-msg", "--", $"{HooksPath}/commit-msg"], cancellationToken: cancellationToken, repository: root).ConfigureAwait(continueOnCapturedContext: false);
-
-        if (run.ExitCode != 0) {
-            return Wrong(check: check, what: What, why: $"{HooksPath}/commit-msg cannot run, so git refuses every commit here. It needs {(OperatingSystem.IsWindows() ? "Node.js (node.exe)" : "/bin/sh and grep")} on PATH. git hook run exited {run.ExitCode}: {run.Stderr.Trim()}");
         }
         Console.Out.WriteLine(value: $"setup: core.hooksPath = {HooksPath} (this repository's configuration).");
 

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Puck.Formats;
 
 namespace Puck.Compiler.X64;
@@ -20,7 +21,8 @@ public readonly record struct Home(bool InRegister, int Number);
 /// when compatible intervals do not overlap (Chaitin, 1982). Values live across calls need preserved registers or spill slots.
 /// Under pressure, spill the incoming interval unless a register’s overlapping occupants cost less together (weighted uses per unit of span).
 /// Spills use memory operands or reserved scratch registers (<c>rax</c>, <c>r10</c>, <c>r11</c>, <c>xmm14</c>, <c>xmm15</c>).
-/// <c>rdx</c> is modeled as a fixed interval around operations where <see cref="Emitter.TakesRdx"/> is true (Wimmer and Franz, §4).
+/// What each operation declares in its <see cref="Demand"/> becomes fixed intervals on physical registers (Wimmer and Franz, §4), temps
+/// that live within the operation, and pairs of intervals that never share a register.
 /// </remarks>
 public static class Allocator {
     static readonly Gpr[] Volatile = [Gpr.Rcx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9, Gpr.Rdx];
@@ -44,6 +46,8 @@ public static class Allocator {
         /// <summary>Preferred ABI registers for parameters and arguments. Copies also suggest registers used by move partners and operands.</summary>
         public List<int> Hints { get; } = [];
         public List<int> Copies { get; } = [];
+        /// <summary>Intervals that never share this one's register: inputs read after this definition is written, or the reverse.</summary>
+        public List<int> Apart { get; } = [];
         public double Weight => Uses / (End - Start);
 
         /// <summary>Prepends or merges <c>[from, to)</c>. Ranges remain in descending order until <see cref="Finish"/> reverses them.</summary>
@@ -97,11 +101,31 @@ public static class Allocator {
             CrossesCall |= other.CrossesCall;
             Hints.AddRange(other.Hints);
             Copies.AddRange(other.Copies);
+            Apart.AddRange(other.Apart);
         }
     }
 
-    /// <summary>Register assignments, spill slots, registers to save and weighted reads and writes of spilled intervals.</summary>
-    public sealed record Result(Home[] Homes, int Slots, Gpr[] Saved, double Reached);
+    /// <summary>For laws: the registers allocation may use, as a <see cref="Demand"/> mask, to force pressure.</summary>
+    public static readonly AsyncLocal<ulong?> Narrow = new();
+
+    /// <summary>
+    /// Register assignments, spill slots, registers to save, weighted reads and writes of spilled intervals, and each operation's temps:
+    /// its general registers, then its vector registers, as numbers.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Reloads"/> gives, for each operation that reads or writes a spilled value (copies, calls, returns, parameters and loop turns
+    /// aside, which take slots as they are), the register it has there: loaded from the slot before the operation, stored to it after.
+    /// </remarks>
+    public sealed record Result(Home[] Homes, int Slots, Gpr[] Saved, double Reached, IReadOnlyDictionary<int, int[]> Temps, IReadOnlyDictionary<int, Reload[]> Reloads) {
+        /// <summary>How many times allocation ran before every reload had a register.</summary>
+        public int Rounds { get; init; } = 1;
+    }
+
+    /// <summary>A spilled value one operation reads (<see cref="Before"/>) or writes (<see cref="After"/>) in a register of its class.</summary>
+    public readonly record struct Reload(int Value, int Register, bool Before, bool After);
+
+    /// <summary>How many times allocation runs again when some reload finds no register; and from which round it reserves for the whole function.</summary>
+    const int Rounds = 12, LocalRounds = 6;
 
     /// <summary>
     /// Assigns physical homes for all virtual registers in <paramref name="f"/>.
@@ -111,13 +135,13 @@ public static class Allocator {
     /// only if weighted spill accesses fall by at least half. On Zen 2 smaller reductions did not offset starting the last lane later.
     /// </remarks>
     public static Result Allocate(MachineFunction f) {
-        var made = Allocated(f);
+        var made = Solved(f);
         if (made.Slots == 0 || f.Operations.Count > Reordered || Order.Run(f) is not { } order) {
             return made;
         }
         var first = f.Operations.ToArray();
         Become(order);
-        var other = Allocated(f);
+        var other = Solved(f);
         if (2 * other.Reached <= made.Reached) {
             return other;
         }
@@ -130,39 +154,88 @@ public static class Allocator {
         }
     }
 
-    static Result Allocated(MachineFunction f) {
-        var (intervals, moves) = Intervals(f);
-        var one = Joined(f, intervals, moves);
-        var homes = new Home[f.IsFloat.Count];
-        var slots = 0;
-        var saved = new SortedSet<Gpr>();
-        // Reserve xmm0 for SHA round instructions whenever the function uses packed vectors.
-        var floats = f.Slots.Exists(s => s > 1) ? Enumerable.Range(1, FloatRegisters - 1).ToArray() : [.. Enumerable.Range(0, FloatRegisters)];
-        // Reserve rdx throughout both the read and write phases of operations that may need it as scratch.
-        var taken = new Interval(-1) { Uses = double.PositiveInfinity };
-        for (var i = f.Operations.Count - 1; i >= 0; i--) {
-            if (Emitter.TakesRdx(f.Operations[i])) {
-                taken.Open(2 * i, 2 * i + 2);
+    /// <summary>
+    /// Allocates until every reload has a register. Where one finds none, the round reserves a register of its class at that operation for
+    /// the next, whose allocation leaves it free there; from round <see cref="LocalRounds"/> on, what was reserved anywhere is reserved
+    /// everywhere, since a register reserved at one operation can spill a value whose reload then fails at another (Rattle's search).
+    /// </summary>
+    static Result Solved(MachineFunction f) {
+        var reserved = new Dictionary<int, ulong>();
+        var everywhere = 0UL;
+        for (var round = 0; round < Rounds; round++) {
+            var made = Allocated(f, reserved, everywhere, out var asked);
+            if (asked.Count == 0) {
+                return made with { Rounds = round + 1 };
+            }
+            foreach (var (op, bits) in asked) {
+                reserved[op] = reserved.GetValueOrDefault(op) | bits;
+            }
+            if (round + 1 >= LocalRounds) {
+                everywhere |= reserved.Values.Aggregate(0UL, (m, b) => m | b);
             }
         }
-        taken.Finish();
-        int[] preserved = [.. Preserved.Select(r => (int)r)], all = [.. Volatile.Select(r => (int)r), .. preserved];
-        Home Spilled(int register) => new(false, (slots += f.Slots[register]) - 1);
+        throw new InvalidOperationException($"{f.Name}: after {Rounds} rounds some reload still has no register");
+    }
+
+    static Result Allocated(MachineFunction f, IReadOnlyDictionary<int, ulong> reserved, ulong everywhere, out Dictionary<int, ulong> asked) {
+        var (intervals, moves) = Intervals(f);
+        var one = Joined(f, intervals, moves);
+        var count = intervals.Length;
+        var ops = f.Operations;
+        var demands = ops.Select(Emitter.Demands).ToArray();
+        // Temps: an interval over the whole of their operation, never spilled. They follow the virtual registers.
+        var temps = new List<(Interval Interval, bool Float, int Op)>();
+        for (var i = 0; i < ops.Count; i++) {
+            for (var t = 0; t < demands[i].Temps + demands[i].VectorTemps; t++) {
+                var temp = new Interval(count + temps.Count) { Uses = double.PositiveInfinity };
+                temp.Open(2 * i, 2 * i + 2);
+                temps.Add((temp, t >= demands[i].Temps, i));
+            }
+        }
+        var homes = new Home[count + temps.Count];
+        bool Float(int r) => r < count ? f.IsFloat[r] : temps[r - count].Float;
+        int One(int r) => r < count ? one[r] : r;
+        var slots = 0;
+        var saved = new SortedSet<Gpr>();
+        var narrow = Narrow.Value ?? ulong.MaxValue;
+        int[] floats = [.. Enumerable.Range(0, FloatRegisters).Where(x => (narrow >> Demand.Vectors + x & 1) != 0)];
+        // A register an operation names is held for its phases: no other value lives there then.
+        var named = new Interval?[64];
+        ulong Kept(int i) => reserved.GetValueOrDefault(i) | everywhere;
+        for (var i = ops.Count - 1; i >= 0; i--) {
+            var d = demands[i];
+            var clobbered = d.Clobbered | Kept(i);
+            for (var left = d.Held | clobbered; left != 0; left &= left - 1) {
+                var bit = System.Numerics.BitOperations.TrailingZeroCount(left);
+                var (early, late) = (((d.Read | clobbered) >> bit & 1) != 0, ((d.Written | clobbered) >> bit & 1) != 0);
+                (named[bit] ??= new Interval(-1) { Uses = double.PositiveInfinity }).Open(early ? 2 * i : 2 * i + 1, late ? 2 * i + 2 : 2 * i + 1);
+            }
+        }
+        foreach (var n in named) {
+            n?.Finish();
+        }
+        int[] preserved = [.. Preserved.Select(r => (int)r).Where(r => (narrow >> r & 1) != 0)], all = [.. Volatile.Select(r => (int)r).Where(r => (narrow >> r & 1) != 0), .. preserved];
+        Home Spilled(int register) => register < count ? new(false, (slots += f.Slots[register]) - 1)
+            : throw new InvalidOperationException($"{f.Name}: operation {temps[register - count].Op} has no register free for a temp");
         foreach (var isFloat in new[] { false, true }) {
             // Intervals currently occupying or later re-occupying each physical register (for hole checks).
             var held = new List<Interval>[16];
             foreach (var r in isFloat ? floats : all) {
                 held[r] = [];
+                if (named[(isFloat ? Demand.Vectors : 0) + r] is { Ranges.Count: > 0 } n) {
+                    held[r].Add(n);
+                }
             }
-            if (!isFloat && taken.Ranges.Count > 0) {
-                held[(int)Gpr.Rdx].Add(taken);
-            }
-            foreach (var i in intervals.Where(i => one[i.Register] == i.Register && i.Ranges.Count > 0 && f.IsFloat[i.Register] == isFloat).OrderBy(i => i.Start).ThenBy(i => i.Register)) {
+            var sweep = intervals.Where(i => one[i.Register] == i.Register && i.Ranges.Count > 0 && f.IsFloat[i.Register] == isFloat)
+                .Concat(temps.Where(t => t.Float == isFloat).Select(t => t.Interval)).OrderBy(i => i.Start).ThenBy(i => i.Register);
+            foreach (var i in sweep) {
                 var allowed = isFloat ? i.CrossesCall ? [] : floats : i.CrossesCall ? preserved : all;
                 foreach (var r in allowed) {
                     held[r].RemoveAll(h => h.End <= i.Start);
                 }
-                var free = allowed.Where(r => !held[r].Exists(i.Meets)).ToList();
+                // A register a partner of this interval already holds is not free for it, nor to be taken from others.
+                var apart = i.Apart.Select(One).Where(p => Float(p) == isFloat && homes[p].InRegister).Select(p => homes[p].Number).ToHashSet();
+                var free = allowed.Where(r => !apart.Contains(r) && !held[r].Exists(i.Meets)).ToList();
                 if (free.Count > 0) {
                     var wanted = i.Hints.Concat(i.Copies.Select(c => one[c]).Where(c => homes[c].InRegister && f.IsFloat[c] == isFloat && intervals[c].Ranges.Count > 0 && intervals[c].Start <= i.Start).Select(c => homes[c].Number));
                     Take(wanted.Where(free.Contains).Append(free[0]).First());
@@ -170,7 +243,7 @@ public static class Allocator {
                 }
                 // Pick the register whose overlapping occupants have the smallest combined spill weight.
                 var (least, register) = (i.Weight, -1);
-                foreach (var r in allowed) {
+                foreach (var r in allowed.Where(r => !apart.Contains(r))) {
                     var worth = held[r].Where(i.Meets).Sum(h => h.Weight);
                     if (worth < least) {
                         (least, register) = (worth, r);
@@ -192,13 +265,136 @@ public static class Allocator {
                 }
             }
         }
-        for (var r = 0; r < homes.Length; r++) {
-            homes[r] = homes[one[r]];
-            if (!f.IsFloat[r] && homes[r].InRegister && Preserved.Contains((Gpr)homes[r].Number) && intervals[r].Ranges.Count > 0) {
-                saved.Add((Gpr)homes[r].Number);
+        var made = new Home[count];
+        for (var r = 0; r < count; r++) {
+            made[r] = homes[one[r]];
+            if (!f.IsFloat[r] && made[r].InRegister && Preserved.Contains((Gpr)made[r].Number) && intervals[r].Ranges.Count > 0) {
+                saved.Add((Gpr)made[r].Number);
             }
         }
-        return new Result(homes, slots, [.. saved], intervals.Where(i => one[i.Register] == i.Register && i.Ranges.Count > 0 && !homes[i.Register].InRegister).Sum(i => i.Uses));
+        // A callee-saved register an operation names, or takes as a temp, is saved as one a value lives in.
+        foreach (var r in Preserved.Where(r => demands.Any(d => d.Holds(r)) || temps.Exists(t => !t.Float && homes[t.Interval.Register].Number == (int)r))) {
+            saved.Add(r);
+        }
+        var given = new Dictionary<int, int[]>();
+        foreach (var g in temps.GroupBy(t => t.Op)) {
+            given[g.Key] = [.. g.OrderBy(t => t.Float).ThenBy(t => t.Interval.Register).Select(t => homes[t.Interval.Register].Number)];
+        }
+        // What each point holds: every register a value, a temp or a demand has there, and what allocation may not use at all.
+        ulong Of(int r, bool isFloat) => 1UL << (isFloat ? Demand.Vectors : 0) + r;
+        var never = ~(all.Aggregate(0UL, (m, r) => m | Of(r, false)) | floats.Aggregate(0UL, (m, r) => m | Of(r, true)));
+        var taken = new ulong[2 * ops.Count + 2];
+        void Hold(Interval i, ulong bit) {
+            foreach (var (from, to) in i.Ranges) {
+                for (var p = from; p < to && p < taken.Length; p++) taken[p] |= bit;
+            }
+        }
+        foreach (var i in intervals.Where(i => one[i.Register] == i.Register && i.Ranges.Count > 0 && homes[i.Register].InRegister)) {
+            Hold(i, Of(homes[i.Register].Number, f.IsFloat[i.Register]));
+        }
+        foreach (var (t, isFloat, _) in temps) {
+            Hold(t, Of(homes[t.Register].Number, isFloat));
+        }
+        for (var bit = 0; bit < named.Length; bit++) {
+            if (named[bit] is { } n) Hold(n, 1UL << bit);
+        }
+        var reloads = Reloads(f, made, demands, taken, never, Kept, saved, out asked);
+        return new Result(made, slots, [.. saved], intervals.Where(i => one[i.Register] == i.Register && i.Ranges.Count > 0 && !homes[i.Register].InRegister).Sum(i => i.Uses), given, reloads);
+    }
+
+    /// <summary>
+    /// Gives each spilled value that an operation reads or writes only in a register (<see cref="Demand.Inputs"/>, <see cref="Demand.Outputs"/>) one free there: free at its read for an input, at its definition
+    /// for an output, both for one it reads and writes, and never one that a definition and an input it reads after writing it would share.
+    /// Copies, calls, returns, parameters and loop turns take slots as they are. Where none is free, <paramref name="asked"/> names a register
+    /// of the class to reserve at that operation.
+    /// </summary>
+    static Dictionary<int, Reload[]> Reloads(MachineFunction f, Home[] homes, Demand[] demands, ulong[] taken, ulong never, Func<int, ulong> kept,
+        SortedSet<Gpr> saved, out Dictionary<int, ulong> asked) {
+        var made = new Dictionary<int, Reload[]>();
+        asked = [];
+        var ops = f.Operations;
+        ulong Of(int r, bool isFloat) => 1UL << (isFloat ? Demand.Vectors : 0) + r;
+        for (var n = 0; n < ops.Count; n++) {
+            var o = ops[n];
+            if (o.Code is Code.Moves or Code.Parameters or Code.Call or Code.Return or Code.Turn) {
+                continue;
+            }
+            bool Spilled(int v) => !homes[v].InRegister;
+            // What the form takes only in registers (Demand.Inputs and Outputs); it reads and writes any other spilled value in its slot.
+            var (inputs, outputs) = (demands[n].Inputs, demands[n].Outputs);
+            var reads = o.Uses.Select((u, j) => (u, j)).Where(x => x.u.IsRegister && Spilled(x.u.Register) && (inputs >> x.j & 1) != 0).Select(x => x.u.Register).Distinct().ToList();
+            var writes = o.Defines.Where((v, k) => Spilled(v) && (outputs >> k & 1) != 0).Distinct().ToList();
+            // The emitter sees a value in one place through the whole operation, so one it both reads and writes there is loaded and stored.
+            var shared = o.Uses.Where(u => u.IsRegister).Select(u => u.Register).Intersect(o.Defines).Where(v => reads.Contains(v) || writes.Contains(v)).ToList();
+            reads = [.. reads.Union(shared)];
+            writes = [.. writes.Union(shared)];
+            if (reads.Count == 0 && writes.Count == 0) {
+                continue;
+            }
+            // Free for a reload: what nothing holds, and what was reserved here for reloads.
+            var (read, written) = (~taken[2 * n] & ~never | kept(n), ~taken[2 * n + 1] & ~never | kept(n));
+            // Inputs read after each definition is written, by register.
+            var late = new Dictionary<int, HashSet<int>>();
+            if (demands[n].Late is { } lates) {
+                for (var k = 0; k < lates.Length && k < o.Defines.Length; k++) {
+                    var set = late[o.Defines[k]] = [];
+                    for (var left = lates[k]; left != 0; left &= left - 1) {
+                        var u = o.Uses[System.Numerics.BitOperations.TrailingZeroCount(left)];
+                        foreach (var x in u.IsMemory ? u.Index is { } ix ? new[] { o.Uses[u.From], o.Uses[ix] } : [o.Uses[u.From]] : [u]) {
+                            if (x.IsRegister) set.Add(x.Register);
+                        }
+                    }
+                }
+            }
+            var given = new Dictionary<int, int>();
+            ulong Where(int v) => given.TryGetValue(v, out var r) ? Of(r, f.IsFloat[v]) : homes[v].InRegister ? Of(homes[v].Number, f.IsFloat[v]) : 0;
+            // Registers a value may not share at this operation: the definitions it is read after, or the inputs read after it is written.
+            ulong Apart(int v) {
+                var m = 0UL;
+                foreach (var (d, inputs) in late) {
+                    if (d == v) foreach (var x in inputs) m |= Where(x);
+                    if (inputs.Contains(v)) m |= Where(d);
+                }
+                return m;
+            }
+            var failed = 0UL;
+            bool Give(int v, ulong free, ulong prefer) {
+                var isFloat = f.IsFloat[v];
+                // Every register of the class, in allocation's order: what Narrow leaves out is never free, but may be reserved.
+                var order = isFloat ? Enumerable.Range(0, FloatRegisters) : Volatile.Select(r => (int)r).Concat(Preserved.Select(r => (int)r));
+                var open = free & ~Apart(v);
+                var r = order.Where(x => (prefer & open & Of(x, isFloat)) != 0).Concat(order.Where(x => (open & Of(x, isFloat)) != 0)).Select(x => (int?)x).FirstOrDefault();
+                if (r is not { } got) {
+                    // Reserve the last register of the class that no demand of the operation holds and that is not reserved here already.
+                    var fixedHere = demands[n].Held | kept(n);
+                    var spare = order.Reverse().Where(x => (fixedHere & Of(x, isFloat)) == 0).Select(x => (int?)x).FirstOrDefault();
+                    if (spare is not { } s) throw new InvalidOperationException($"{f.Name}: operation {n} ({o.Code}) holds every register a reload could take");
+                    failed |= Of(s, isFloat);
+                    return false;
+                }
+                given[v] = got;
+                if (!isFloat && Preserved.Contains((Gpr)got)) saved.Add((Gpr)got);
+                return true;
+            }
+            foreach (var v in reads) {
+                var both = writes.Contains(v);
+                if (Give(v, both ? read & written : read, 0)) {
+                    read &= ~Where(v);
+                    if (both) written &= ~Where(v);
+                }
+            }
+            // An output may take the register its first input was loaded into, as a definition may take a dying input's.
+            var first = o.Uses.Length > 0 && o.Uses[0].IsRegister && given.TryGetValue(o.Uses[0].Register, out var x0) ? Of(x0, f.IsFloat[o.Uses[0].Register]) : 0;
+            foreach (var v in writes.Where(w => !reads.Contains(w))) {
+                if (Give(v, written, first)) written &= ~Where(v);
+            }
+            if (failed != 0) {
+                asked[n] = failed;
+                continue;
+            }
+            made[n] = [.. given.Select(g => new Reload(g.Key, g.Value, reads.Contains(g.Key), writes.Contains(g.Key)))];
+        }
+        return made;
     }
 
     /// <summary>Coalesces non-overlapping copy pairs in descending weight order, returning each register's union-find representative.</summary>
@@ -212,7 +408,7 @@ public static class Allocator {
         }
         foreach (var (to, from, _) in moves.OrderByDescending(m => m.Weight)) {
             var (x, y) = (intervals[Of(to)], intervals[Of(from)]);
-            if (x != y && f.IsFloat[x.Register] == f.IsFloat[y.Register] && f.Slots[x.Register] == f.Slots[y.Register] && !x.Meets(y)) {
+            if (x != y && f.IsFloat[x.Register] == f.IsFloat[y.Register] && f.Slots[x.Register] == f.Slots[y.Register] && !x.Meets(y) && !x.Apart.Exists(p => Of(p) == y.Register) && !y.Apart.Exists(p => Of(p) == x.Register)) {
                 x.Join(y);
                 one[y.Register] = x.Register;
             }
@@ -314,6 +510,7 @@ public static class Allocator {
                     }
                 }
                 Hint(ops[i], intervals);
+                Part(ops[i], intervals);
                 if (ops[i].Code == Code.Moves) {
                     for (var k = 0; k < ops[i].Defines.Length; k++) {
                         if (ops[i].Uses[k].IsRegister) {
@@ -334,6 +531,24 @@ public static class Allocator {
             }
         }
         return (intervals, moves);
+    }
+
+    /// <summary>Keeps each definition apart from the inputs its operation reads after writing it, a memory input's base and index with it.</summary>
+    static void Part(Operation op, Interval[] intervals) {
+        if (Emitter.Demands(op).Late is not { } late) {
+            return;
+        }
+        for (var k = 0; k < late.Length && k < op.Defines.Length; k++) {
+            for (var left = late[k]; left != 0; left &= left - 1) {
+                var u = op.Uses[System.Numerics.BitOperations.TrailingZeroCount(left)];
+                foreach (var r in u.IsMemory ? u.Index is { } x ? new[] { op.Uses[u.From], op.Uses[x] } : [op.Uses[u.From]] : [u]) {
+                    if (r.IsRegister && r.Register != op.Defines[k]) {
+                        intervals[op.Defines[k]].Apart.Add(r.Register);
+                        intervals[r.Register].Apart.Add(op.Defines[k]);
+                    }
+                }
+            }
+        }
     }
 
     static ulong[][] Sets(int blocks, int words) => [.. Enumerable.Range(0, blocks).Select(_ => new ulong[words])];
@@ -370,6 +585,12 @@ public static class Allocator {
                     }
                 }
                 break;
+            case Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Return or Code.Compare or Code.Select or Code.Load or Code.Store or Code.Update
+                or Code.Atomic or Code.Address or Code.AddressOf or Code.Buffer or Code.Divide or Code.MultiplyWide or Code.MultiplyCarryless or Code.Checksum
+                or Code.Deposit or Code.Extract or Code.Carry or Code.Xcr0 or Code.Fault:
+                break;
+            default:
+                throw new UnreachableException($"`{op.Code}` has no arm");
         }
     }
 }

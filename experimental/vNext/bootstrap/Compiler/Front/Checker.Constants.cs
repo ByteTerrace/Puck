@@ -72,10 +72,12 @@ public sealed partial class Checker {
                 return arith switch {
                     Arith.Add => Of(a * y.Under + b * x.Under, x.Under * y.Under, whole), Arith.Sub => Of(a * y.Under - b * x.Under, x.Under * y.Under, whole),
                     Arith.Mul => Of(a * b, x.Under * y.Under, whole), Arith.Div or Arith.Rem when b.IsZero => null,
-                    Arith.Div when !whole => Of(a * y.Under, b * x.Under, false), _ when !whole => null,
+                    Arith.Div when !whole => Of(a * y.Under, b * x.Under, false),
+                    Arith.Rem or Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr when !whole => null,
                     Arith.Div => Of(BigInteger.Divide(a, b), 1, true), Arith.Rem => Of(BigInteger.Remainder(a, b), 1, true),
                     Arith.And => Of(a & b, 1, true), Arith.Or => Of(a | b, 1, true), Arith.Xor => Of(a ^ b, 1, true),
-                    Arith.Shl when b >= 0 && b < 128 => Of(a << (int)b, 1, true), Arith.Shr when b >= 0 && b < 128 => Of(a >> (int)b, 1, true), _ => null,
+                    Arith.Shl when b >= 0 && b < 128 => Of(a << (int)b, 1, true), Arith.Shr when b >= 0 && b < 128 => Of(a >> (int)b, 1, true),
+                    Arith.Shl or Arith.Shr or Arith.Min or Arith.Max or Arith.Rotl or Arith.Rotr => null,
                 };
             }
             case SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "bits" }:
