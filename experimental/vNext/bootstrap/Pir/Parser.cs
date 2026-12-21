@@ -468,6 +468,15 @@ public sealed class Parser {
                 Expect(",");
                 return new BlendLanes(One(y.Type), x, y, Use());
             }
+            case "disjoint": {
+                var (a, before) = (Use(), Sized());
+                Expect(",");
+                return new Disjoint(One(PType.Bool), a, before, Use(), Sized());
+                Value Sized() {
+                    Expect(",");
+                    return Use();
+                }
+            }
             case "clmul" or "crc32": {
                 var x = Use();
                 Expect(",");

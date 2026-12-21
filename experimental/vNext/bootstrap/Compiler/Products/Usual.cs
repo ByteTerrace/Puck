@@ -212,7 +212,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         var split = pool.Tuples.Select(t => (Values: t.Values.Split(", "), t.Count));
         foreach (var group in split.GroupBy(t => string.Join(", ", given.Select(i => t.Values[place[i.Name]])))) {
             var values = group.First().Values;
-            var kept = f.Params.Where((p, k) => given.All(i => i.Param != k)).ToArray();
+            var kept = f.Keeping(k => given.All(i => i.Param != k));
             List<Instr> body = [];
             var args = f.Params.Select((p, k) => {
                 if (given.FirstOrDefault(i => i.Param == k) is not { } w) return p;
@@ -225,7 +225,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             body.Add(new Call(results, function, args));
             body.Add(new Return(results));
             const string With = "record'with";
-            var with = f with { Name = With, ParamBindings = kept.Select(_ => (Puck.Pir.Binding?)null).ToArray(), Body = new Region(kept, body.ToArray()) };
+            var with = kept with { Name = With, Body = kept.Body with { Body = body.ToArray() } };
             var calls = group.Aggregate(0UL, (x, t) => x + t.Count);
             (sum, weight) = (sum + Timed(linked with { Functions = linked.Functions.Append(with).ToArray() }, With) * (double)calls, weight + calls);
         }
