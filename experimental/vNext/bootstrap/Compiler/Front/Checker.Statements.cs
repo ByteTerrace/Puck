@@ -213,7 +213,15 @@ public sealed partial class Checker {
                 yield return $"match {read} {{ {string.Join(' ', arms)} }}";
                 yield break;
             }
-            if (to is Ty.Array a && from is Ty.Array b) {
+            if (to is Ty.Population crowd) {
+                var i = depth == 0 ? "i" : $"i{depth}";
+                yield return from switch {
+                    Ty.Array { Element: Ty.Enum { Optional: true, Some.Of: { } some } } many => $"for {i} in 0..{many.Count} {{ if let was = {read}[{i}] {{ {target}.add({Carry(some, crowd.Element, "was")}) }} }}",
+                    Ty.Array many => $"for {i} in 0..{many.Count} {{ {target}.add({Carry(many.Element, crowd.Element, $"{read}[{i}]")}) }}",
+                    Ty.Population before => $"for (id, was) in {read} {{ {target}[id] = {Carry(before.Element, crowd.Element, "was")} else {{ continue }} }}",
+                    _ => $"{target}.clear()",
+                };
+            } else if (to is Ty.Array a && from is Ty.Array b) {
                 var i = depth == 0 ? "i" : $"i{depth}";
                 foreach (var line in InPlace(a.Element, b.Element, $"{target}[{i}]", $"{read}[{i}]", depth + 1, all || a.Count < b.Count))
                     yield return $"for {i} in 0..{Math.Min(a.Count, b.Count)} {{ {line} }}";
@@ -231,7 +239,7 @@ public sealed partial class Checker {
             return [$"{name}.stop()"];
         }
         var old = previous.Root.Fields.First(x => x.Key == name || f.Was.Contains(x.Key));
-        var (type, read) = (Ty.FromLayout(old.Type), $"old.{old.Key}");
+        var (type, read) = (Ty.FromLayout(old.Type, old.Key), $"old.{old.Key}");
         return f.Variable.Type.InPlace || Told(type, f.Variable.Type) ? InPlace(f.Variable.Type, type, name, read, 0) : [$"{name} = {Carry(type, f.Variable.Type, read)}"];
     }
 
@@ -1006,6 +1014,10 @@ public sealed partial class Checker {
     Statement? Assign(Syntax s) {
         var outer = (compound, reached, summing);
         (compound, summing) = (s.Compound is null ? null : s, false);
+        if (s.Nodes is [{ Kind: SyntaxKind.Select } part, ..] && part.Token(TokenKind.Name) is { } written && part.TextOf(written) is "place" or "generation" && Quiet().BindPlace(part.Nodes[0], null).Type is Ty.Record { Names: var (field, _) }) {
+            Error("N011", part.Span, new($"`{part.Nodes[0].Text}` is the name of a member of `{field}`, and only `add` gives one") { Help = "Assign a name that `add` or a loop gave, or `none`." }, Stand(s.Span, ""));
+            return null;
+        }
         var made = Assigned(s);
         if (standing is not null && made is not null) carried.Add(s.Span.Start);
         (compound, reached, summing) = outer;

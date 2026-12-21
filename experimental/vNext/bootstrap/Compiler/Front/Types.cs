@@ -86,7 +86,7 @@ public abstract record Ty {
     public sealed record View(Ty Element, bool Writes, uint? Count = null) : Ty {
         /// <summary>Maximum view size in bytes. Length fits the <c>2^32 - 1</c> iteration limit for <c>length(view)</c>, and adding two lengths fits <c>u64</c>.</summary>
         public const long Most = uint.MaxValue;
-        public override string ToString() => $"{(Writes ? "&" : "")}[{Element}{(Count is { } n ? $"; {n}" : "")}]";
+        public override string ToString() => $"{(Writes ? "&" : "")}{(Element is Population p ? p.Field : $"[{Element}{(Count is { } n ? $"; {n}" : "")}]")}";
         public int Stride => Formats.Measure.Of(Element.InMemory(), LayoutRule.State) is var (size, align) ? Math.Max(1, Formats.Measure.Round(size, align)) : 1;
         /// <summary>Gets the valid element-length range for this view.</summary>
         public Range Lengths => Count is { } n ? Range.Exactly(n) : new(0, Most / Stride);
@@ -363,13 +363,16 @@ public abstract record Ty {
     };
 
     /// <summary>Reconstructs a predecessor field type (<c>old.field</c>) from its layout descriptor.</summary>
-    public static Ty FromLayout(LType t) => t switch {
+    /// <param name="field">The field that has the type, after which the names of a population's members are called.</param>
+    public static Ty FromLayout(LType t, string field = "") => t switch {
         ArrayType a => new Array(FromLayout(a.Element), a.Count),
         ScalarType s => new Plain(PType.Of(s.Kind), s.Limits),
         VecType v => new Plain(PType.Vec(v.Element, v.Count), v.Limits),
         EnumType { Optional: true } e => Enum.Perhaps(FromLayout(e.Values[1].Of!)),
         EnumType e => new Enum("old", PType.Of(e.Whole), e.Set, Named(e.Values), Named(e.Retired), null) { Numbered = !e.Holds },
-        StructType st => new Record("old", st.Fields.Select(f => (f.Key, FromLayout(f.Type))).ToArray()),
+        StructType st => new Record("old", st.Fields.Select(f => (f.Key, FromLayout(f.Type, f.Key))).ToArray()),
+        PoolType p => new Population(field, FromLayout(p.Element), p.Capacity),
+        HandleType h => Population.Id(h.Pool, h.Capacity),
         _ => Unknown,
     };
 
