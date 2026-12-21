@@ -15,6 +15,7 @@ namespace Puck.Laws;
 /// <remarks>
 /// With 1, 64 and 128 pieces, require acceptance of model-proved functions and inferred bounds within
 /// the model's bounds. More pieces must never widen a tracked range or add diagnostic lines in stress cases.
+/// Narrower ranges of a formula's names must never widen its bound (<see cref="Narrowing(int, int)"/>).
 /// This checks precision without executing the functions. Generation covers <c>u8</c>, 32- and 64-bit integers
 /// and <c>fixed64</c>, excluding vectors, views, while loops and user calls.
 /// </remarks>
