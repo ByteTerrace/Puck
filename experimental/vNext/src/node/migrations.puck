@@ -84,7 +84,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
       }
       sext, zext { widen(to = to, from = from, op = &op) }
       shrink {
-        for slot in op.limit..op.count bound 4294967295 {
+        for slot in op.limit..op.count {
           let live = load(u64, from[u64(slot / 64) * 8..]) else { return false }
           if (live >> (slot & 63)) & 1 != 0 {
             shrunk(env = &env, op = &op, slot = slot)
@@ -103,7 +103,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
         p.steps[step].fresh = 1 else { return false }
       }
       hold {
-        for i in 0..op.count bound 4294967295 {
+        for i in 0..op.count {
           let rest = to[wrap(i * u64(op.narrow))..] else { return false }
           let held = rest[0..op.narrow] else { return false }
           let below = not Layouts.ordered(a = op.low, b = held, signed = op.signed)
@@ -116,7 +116,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
       }
       gone {
         var count: u64 = 0
-        for i in 0..op.count bound 4294967295 {
+        for i in 0..op.count {
           let rest = from[wrap(i * length(op.bytes))..] else { return false }
           let element = rest[0..length(op.bytes)] else { return false }
           if not Views.equal(a = element, b = op.bytes) { count += 1 }
@@ -257,11 +257,11 @@ fn number(of: [u8], count: u32) -> u64 {
 
 fn widen(to: &[u8], from: [u8], op: &Programs.Op) {
   let value = stack([u8; Layouts.widest])
-  for i in 0..op.count bound 4294967295 {
+  for i in 0..op.count {
     let rest = from[wrap(i * u64(op.narrow))..] else { return }
     let part = rest[0..op.narrow] else { return }
     let highest = part[wrap(length(part) - 1)] else { return }
-    let fill: u64 = if op.act == .sext and highest >= 128 then 0xffffffffffffffff else 0
+    let fill: u64 = if op.act == .sext and highest >= 128 then greatest(u64) else 0
     for word in 0..Layouts.widest / 8 { store(u64, value[word * 8..], fill) }
     Views.copy(to = value, from = part)
     let place = to[wrap(i * u64(op.wide))..] else { return }

@@ -359,9 +359,9 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   p.program_count = Reader.entries(r = &r)
   p.programs = r.rest
   let op = stack(Programs.Op)
-  for i in 0..p.program_count bound 4294967295 {
+  for i in 0..p.program_count {
     let origin = Reader.take(r = &r, count = 32)
-    for k in 0..Reader.entries(r = &r) bound 4294967295 {
+    for k in 0..Reader.entries(r = &r) {
       Programs.next(r = &r, op = &op)
       if not Programs.writes(op = &op, arena = p.arena) { return .migration }
       if op.act == .call {
@@ -383,7 +383,7 @@ fn budget(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   p.deepest = Reader.long(r = &r)
   Reader.skip(r = &r, count = 8)
   var last: [u8] = ""
-  for i in 0..Reader.entries(r = &r) bound 4294967295 {
+  for i in 0..Reader.entries(r = &r) {
     let profile = Reader.string(r = &r)
     Reader.skip(r = &r, count = 16)
     if i > 0 and not Views.before(a = last, b = profile) { return .unsorted }
@@ -393,7 +393,7 @@ fn budget(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   p.retiring = Reader.word(r = &r)
   p.pool_count = Reader.entries(r = &r)
   p.pools = r.rest
-  for i in 0..p.pool_count bound 4294967295 {
+  for i in 0..p.pool_count {
     let key = Reader.string(r = &r)
     Reader.skip(r = &r, count = 8)
     if i > 0 and not Views.before(a = last, b = key) { return .unsorted }
@@ -431,7 +431,7 @@ fn sound(p: &Plan) -> Refusals.Why {
     if offset & 63 != 0 or offset < end or stop > u64(p.arena) { return .block }
     end = stop
     if block.code != none and u64(block.code) >= length(p.codes) { return .code }
-    for k in 0..block.input_count bound 4294967295 {
+    for k in 0..block.input_count {
       if word(p = &p, list = block.inputs, i = k) >= p.arena { return .outside }
     }
   }
@@ -449,7 +449,7 @@ fn repeated(p: &Plan, i: u64) -> bool {
   Reader.open(r = &mine, from = from(p = &p, at = block.key))
   for m in 0..u64(block.aliases) + 1 bound 65536 {
     let key = next_key(r = &mine, first = m == 0)
-    for k in 0..i + 1 bound 4294967295 {
+    for k in 0..i + 1 {
       let other = &blocks[k] else { return true }
       Reader.open(r = &theirs, from = from(p = &p, at = other.key))
       for n in 0..u64(other.aliases) + 1 bound 65536 {
@@ -477,7 +477,7 @@ fn sealable(p: &Plan) -> bool {
     for i in 0..length(codes) {
       if codes[i].sealed != 0 { continue }
       var ready = true
-      for s in 0..codes[i].slot_count bound 4294967295 {
+      for s in 0..codes[i].slot_count {
         let target = word(p = &p, list = codes[i].slots, i = wrap(s * 2))
         if target >= 0xfffffffd { continue }  // The sentinels of a data cell, a platform thunk and split.
         let other = &codes[target] else { return false }
@@ -506,7 +506,7 @@ fn ordered(p: &Plan) -> Refusals.Why {
   }
   for i in 0..length(steps) {
     let block = &blocks[steps[i].block] else { return .order }
-    for k in 0..block.input_count bound 4294967295 {
+    for k in 0..block.input_count {
       let at = word(p = &p, list = block.inputs, i = k)
       var held = false
       for n in 0..length(blocks) {
@@ -606,7 +606,7 @@ export fn pool(p: &Plan, key: [u8], out: &Pool) {
   let r = stack(Reader.Cursor)
   Reader.open(r = &r, from = p.pools)
   out.bytes = 0
-  for i in 0..p.pool_count bound 4294967295 {
+  for i in 0..p.pool_count {
     let same = Views.equal(a = Reader.string(r = &r), b = key)
     let bytes = Reader.long(r = &r)
     if same {
@@ -797,10 +797,10 @@ export fn program(p: &Plan, origin: [u8]) -> [u8]? {
   let r = stack(Reader.Cursor)
   let op = stack(Programs.Op)
   Reader.open(r = &r, from = p.programs)
-  for i in 0..p.program_count bound 4294967295 {
+  for i in 0..p.program_count {
     let same = Views.equal(a = Reader.take(r = &r, count = 32), b = origin)
     let begin = r.rest
-    for k in 0..Reader.entries(r = &r) bound 4294967295 { Programs.next(r = &r, op = &op) }
+    for k in 0..Reader.entries(r = &r) { Programs.next(r = &r, op = &op) }
     if same {
       let whole = begin[0..wrap(length(begin) - length(r.rest))] else { return none }
       return whole
@@ -871,7 +871,7 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
     Env(at).inputs = block.input_count
     Env(at).rest = 0
     at += size(Env)
-    for k in 0..block.input_count bound 4294967295 {
+    for k in 0..block.input_count {
       store(ptr, at, base + word(p = &p, list = block.inputs, i = k))
       at += 8
     }

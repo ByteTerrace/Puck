@@ -10,39 +10,77 @@ export enum Signature {
   high             /// s > n / 2 (malleable high-S twin)
 }
 
-// Six 64-bit words per number, least significant first. With R = 2^384, b and G use Montgomery form mod p.
-// Each modulus p and n has constants for R and R^2 reduced modulo it.
-const p_words: [u64; 6] = [
-  0x00000000ffffffff, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff
+// The curve y^2 = x^3 - 3x + b modulo the prime p, and its base point, which has the prime order n (NIST SP 800-186,
+// 3.2.1.4). These four numbers stand as they are printed there, most significant word first. b was made from a seed with
+// SHA-1, and none of the others has a formula either.
+const order: [u64] = [
+  0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xc7634d81f4372ddf, 0x581a0db248b0a77a, 0xecec196accc52973
 ]
-const n_words: [u64; 6] = [
-  0xecec196accc52973, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff
+const curve_b: [u64] = [
+  0xb3312fa7e23ee7e4, 0x988e056be3f82d19, 0x181d9c6efe814112, 0x0314088f5013875a, 0xc656398d8a2ed19d, 0x2a85c8edd3ec2aef
 ]
-// n / 2, and Montgomery 1 (2^384 mod p and mod n).
+const base_x: [u64] = [
+  0xaa87ca22be8b0537, 0x8eb1c71ef320ad74, 0x6e1d3b628ba79b98, 0x59f741e082542a38, 0x5502f25dbf55296c, 0x3a545e3872760ab7
+]
+const base_y: [u64] = [
+  0x3617de4a96262c6f, 0x5d9e98bf9292dc29, 0xf8f41dbd289a147c, 0xe9da3113b5f0b8c0, 0x0a60b1ce1d7e819d, 0x7a431d7c90ea0e5f
+]
+
+// All words below stand with the least significant first.
+const all = greatest(u64)
+const low_half = greatest(u32)
+
+// p = 2^384 - 2^128 - 2^96 + 2^32 - 1
+const p_words: [u64] = [low_half, all - low_half, all - 1, all, all, all]
+const n_words: [u64; 6] = [for i in 0..6 { order[5 - i] }]
+const unit: [u64] = [1, 0, 0, 0, 0, 0]
+
 fn half_word(i: u32 in 0..6) -> u64 { return (n_words[i] >> 1) | (if i < 5 then n_words[min(i + 1, 5)] << 63 else 0) }
-fn negative(word: u64, i: u32) -> u64 { return wrap(~word + (if i == 0 then 1 else 0)) }
 const n_half: [u64; 6] = [for i in 0..6 { half_word(i = i) }]
-const p_one: [u64; 6] = [for i in 0..6 { negative(word = p_words[i], i = i) }]
-const n_one: [u64; 6] = [for i in 0..6 { negative(word = n_words[i], i = i) }]
-const p_r2: [u64; 6] = [
-  0xfffffffe00000001, 0x0000000200000000, 0xfffffffe00000000, 0x0000000200000000, 0x0000000000000001, 0x0000000000000000
-]
-const n_r2: [u64; 6] = [
-  0x2d319b2419b409a9, 0xff3d81e5df1aa419, 0xbc3e483afcb82947, 0xd40d49174aab1cc5, 0x3fb05b7a28266895, 0x0c84ee012b39bf21
-]
-const b_m: [u64; 6] = [
-  0x081188719d412dcc, 0xf729add87a4c32ec, 0x77f2209b1920022e, 0xe3374bee94938ae2, 0xb62b21f41f022094, 0xcd08114b604fbff9
-]
-const gx_m: [u64; 6] = [
-  0x3dd0756649c0b528, 0x20e378e2a0d6ce38, 0x879c3afc541b4d6e, 0x6454868459a30eff, 0x812ff723614ede2b, 0x4d3aadc2299e1513
-]
-const gy_m: [u64; 6] = [
-  0x23043dad4b03a4fe, 0xa1bfa8bf7bb4a9ac, 0x8bade7562e83b050, 0xc6c3521968f4ffd9, 0xdd8002263969a840, 0x2b78abc25a15c5e9
-]
+
+// Montgomery multiplication works on x * 2^384 modulo m in place of x. Doubling a number 384 times brings it there, and
+// doubling 1 as often again gives the factor that brings any other number there by one multiplication.
+const bits_of_number: u32 = 384
+
+enum Number { one curve_b base_x base_y }
+
+// Returns word `i` of the number times 2^times, modulo n or modulo p.
+fn doubled(number: Number, times: u32 in 0..=2 * bits_of_number, modulo_n: bool, i: u32 in 0..6) -> u64 {
+  let now = stack([u64; 6])
+  let twice = stack([u64; 6])
+  for k in 0..6 {
+    match number {
+      one { now[k] = unit[k] }
+      curve_b { now[k] = curve_b[5 - k] }
+      base_x { now[k] = base_x[5 - k] }
+      base_y { now[k] = base_y[5 - k] }
+    }
+  }
+  for _ in 0..times {
+    let over = sum(a = now, b = now, out = twice)
+    if modulo_n {
+      reduce(t = twice, over = over, m = n_words, out = now)
+    } else {
+      reduce(t = twice, over = over, m = p_words, out = now)
+    }
+  }
+  return now[i]
+}
+fn into_field(number: Number, i: u32 in 0..6) -> u64 {
+  return doubled(number = number, times = bits_of_number, modulo_n = false, i = i)
+}
+const p_one: [u64; 6] = [for i in 0..6 { into_field(number = .one, i = i) }]
+const b_m: [u64; 6] = [for i in 0..6 { into_field(number = .curve_b, i = i) }]
+const gx_m: [u64; 6] = [for i in 0..6 { into_field(number = .base_x, i = i) }]
+const gy_m: [u64; 6] = [for i in 0..6 { into_field(number = .base_y, i = i) }]
+const p_r2: [u64; 6] = [for i in 0..6 { doubled(number = .one, times = 2 * bits_of_number, modulo_n = false, i = i) }]
+const n_one: [u64; 6] = [for i in 0..6 { doubled(number = .one, times = bits_of_number, modulo_n = true, i = i) }]
+const n_r2: [u64; 6] = [for i in 0..6 { doubled(number = .one, times = 2 * bits_of_number, modulo_n = true, i = i) }]
+
 fn less_two(word: u64, i: u32) -> u64 { return wrap(word - (if i == 0 then 2 else 0)) }
 const p_minus2: [u64; 6] = [for i in 0..6 { less_two(word = p_words[i], i = i) }]
 const n_minus2: [u64; 6] = [for i in 0..6 { less_two(word = n_words[i], i = i) }]
-const unit: [u64; 6] = [1, 0, 0, 0, 0, 0]
+
 // Newton's method doubles correct bits each iteration (6 iterations for 64 bits). Its negative cancels t[0] in mont.
 fn minus_inverse(of: u64) -> u64 {
   var x: u64 = 1

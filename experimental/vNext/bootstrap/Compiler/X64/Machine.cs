@@ -168,7 +168,7 @@ public sealed class MachineFunction(string name) {
 
     public int NewPacked(Kind k) {
         IsFloat.Add(true);
-        Slots.Add(k is Kind.U64 or Kind.U8 ? 4 : 2);
+        Slots.Add(Selector.Full(k) ? 4 : 2);
         return IsFloat.Count - 1;
     }
 
@@ -352,7 +352,7 @@ public sealed partial class Selector {
     /// <summary>Allocates virtual registers for <paramref name="v"/> (one per lane, two per 128-bit lane, or one for packed vectors).</summary>
     Operand[] Define(Value v) {
         if (Packed(v.Type)) {
-            return values[v.Name] = [Operand.Reg(made.NewPacked(v.Type.Kind))];
+            return values[v.Name] = [Operand.Reg(made.NewPacked(Held(v.Type)))];
         }
         var regs = Enumerable.Range(0, v.Type.Lanes * Parts(v.Type.Kind)).Select(_ => Operand.Reg(made.New(Part(v.Type.Kind)))).ToArray();
         values[v.Name] = regs;

@@ -32,7 +32,7 @@ public sealed partial class Checker {
         ["latest"] = 1, ["shown"] = 1, ["shown_now"] = 1, ["shown_before"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["shade_sin"] = 1, ["shade_cos"] = 1, ["shade_angle"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
-        ["next"] = 1, ["draw"] = 2, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
+        ["next"] = 1, ["draw"] = 2, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["greatest"] = 1, ["least"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
         ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["claim"] = 3,
     };
 
@@ -1102,6 +1102,16 @@ public sealed partial class Checker {
                 Node(s.Span, AsksWhich, true);
                 return asked.Any(x => x.Type.IsUnknown) ? UnknownValue : new ProcessorQuery(asked[0], asked[1]);
             }
+            case "greatest" or "least": {
+                if (NumberNamed(first) is not { Type: { IsNumeric: true, IsVector: false, IsFloat: false } holds } named) {
+                    return Bad("T001", first.Span, new($"`{name}` expects the name of an integer or fixed-point type") {
+                        Help = $"Write a type such as `{name}(u32)`.",
+                    }, Stand(first.Span, "u32"));
+                }
+                // Beside another integer it is a number like one that is written out. Alone it has the type that it names.
+                var end = name == "greatest" ? Range.Of(holds).High : Range.Of(holds).Low;
+                return want is null || !holds.IsInt ? Constant(named, end) : Number(s, want, end.Sign < 0, BigInteger.Abs(end).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
             case "bits": return NumberNamed(first) is { Type: { IsNumeric: true, IsVector: false } counts } ? Number(s, want, false, counts.Width.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 : Bad("T001", first.Span, new("`bits` expects a scalar numeric type name") {
                     Help = "Write a type such as `bits(u32)`.",
@@ -1217,6 +1227,8 @@ public sealed partial class Checker {
                 Noted(first.Span, symbol == HostHash ? null : "", symbol, null, Uses.Addresses);
                 return new SymbolAddress(symbol);
             }
+            case "length" when want is not null && IsTableLength(s):
+                return Call(s, null) is Literal { Range.Low: var rowCount } ? Number(s, want, false, rowCount.ToString(System.Globalization.CultureInfo.InvariantCulture)) : UnknownValue;
             case "length" when LevelsOf(first) is var (tabled, sizes): Tabled(first, tabled, s.Span); return Number(sizes[0]);
             case "length" when ResolveWide(first) is var (listed, rows): Tabled(first, listed, s.Span); return Number(rows.Count);
             case "length" when first.Kind != SyntaxKind.Text && Lengths(first) is { } counted: return After(counted.First, counted.Length);

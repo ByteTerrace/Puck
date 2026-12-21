@@ -53,6 +53,12 @@ foreign win64 "kernel32.dll" {
   fn GetProcAddress(library: ptr, name: ptr) -> ptr
   fn CreateThread(security: ptr, stack: u64, start: ptr, parameter: ptr, flags: u32, id: ptr) -> ptr
   fn GetCurrentThreadId() -> u32
+  fn OpenThread(access: u32, inherit: i32, thread: u32) -> ptr
+  fn SuspendThread(thread: ptr) -> u32
+  fn ResumeThread(thread: ptr) -> u32
+  fn GetThreadContext(thread: ptr, context: ptr) -> i32
+  fn SetThreadContext(thread: ptr, context: ptr) -> i32
+  fn VirtualQuery(address: ptr, information: ptr, size: u64) -> u64
   fn GetSystemTimeAsFileTime(time: ptr)
   fn SetProcessInformation(process: ptr, class: i32, information: ptr, size: u32)
   fn CreateProcessW(
@@ -313,7 +319,7 @@ export fn remove_files(path: ptr, owned: ptr) {
   if path_units(text = name, to = pattern) == 0 { return }
   let search = FindFirstFileW(pattern = pattern, found = found)
   if u64(search) == 18446744073709551615 { return }
-  for i in 0..4294967295 bound 4294967295 {
+  for i in 0..4294967295 {
     if load(u32, found) & 0x10 == 0
         and narrow(text = found + 44, to = name + n + 1, room = 256) != 0
         and owned_file(at = owned, name = name + n + 1) {
@@ -426,7 +432,7 @@ export fn connect_tcp(ipv4: u32, port: u32, patience: &Patience) -> u64 {
 fn ready(s: u64, events: u16, patience: &Patience) -> bool {
   let one = stack(16)
   store(u64, one, s)
-  for slice in 0..4294967295 bound 4294967295 {
+  for slice in 0..4294967295 {
     if Quit(address(quitting)).asked != 0 or patience.left == 0 { return false }
     store(u16, one + 8, events)
     store(u16, one + 10, 0)
@@ -584,6 +590,45 @@ export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   return true
 }
 
+cell stopping                             // u32: a thread stops another, which so cannot stop it meanwhile
+
+// Returns the start of the memory that was reserved together with `at`, or null.
+fn reserved_with(at: ptr) -> ptr {
+  let information = stack(48)                                      // MEMORY_BASIC_INFORMATION: AllocationBase at +8
+  if VirtualQuery(address = at, information = information, size = 48) == 0 { return null }
+  return load(ptr, information + 8)
+}
+
+/// Ends the call of `Faults` at `call` if it is behind the step that ended its loop and its thread is in mapped code.
+/// Otherwise the thread goes on, and the caller may ask again. Elsewhere, as in an OS handler, the thread may hold a
+/// lock.
+export fn stop(call: ptr) {
+  let c = &Faults.Call(call)
+  let thread = add(u64, address(c.thread), 0)
+  let code = reserved_with(at = c.target)
+  if thread == 0 or code == null or exchange(u32, address(stopping), 1) != 0 { return }
+  // THREAD_SUSPEND_RESUME, THREAD_GET_CONTEXT and THREAD_SET_CONTEXT.
+  let handle = OpenThread(access = 0x1A, inherit = 0, thread = wrap(u32(thread)))
+  if handle != null {
+    if SuspendThread(thread = handle) != 0xFFFFFFFF {
+      let registers = stack(1232)                                  // CONTEXT: ContextFlags at +48, Rsp +152, Rip +248
+      store(u32, registers + 48, 0x100001)                         // CONTEXT_CONTROL
+      if GetThreadContext(thread = handle, context = registers) != 0
+          and reserved_with(at = load(ptr, registers + 248)) == code {
+        let ended = Faults.ended(thread = thread, at = load(ptr, registers + 152))
+        if ended != null {
+          store(ptr, registers + 152, Faults.Call(ended).stack)
+          store(ptr, registers + 248, Faults.Call(ended).resume)
+          let _ = SetThreadContext(thread = handle, context = registers)
+        }
+      }
+      let _ = ResumeThread(thread = handle)
+    }
+    CloseHandle(handle = handle)
+  }
+  exchange(u32, address(stopping), 0)
+}
+
 /// Requests ~1 ms OS timer resolution and disables timer throttling for hidden windows.
 export fn steady_waits() {
   // Default Windows timer resolution is 64 Hz; disable PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION.
@@ -709,7 +754,7 @@ export fn own_path(to: &[u8; 1024]) -> [u8]? {
 foreign win64 { fn win_verify_trust(window: ptr, action: ptr, data: ptr) -> u32 }
 
 // WINTRUST_ACTION_GENERIC_VERIFY_V2 policy GUID for embedded Authenticode signatures.
-const generic_verify: [u8; 16] = [107, 197, 170, 0, 68, 205, 208, 17, 140, 194, 0, 192, 79, 194, 149, 238]
+const generic_verify: [u8] = [107, 197, 170, 0, 68, 205, 208, 17, 140, 194, 0, 192, 79, 194, 149, 238]
 
 // Checks Authenticode signature offline (no UI, no revocation checks). Returns 0 if trusted, 0x800B0100 if unsigned.
 fn signature_of(path: ptr) -> u32 {
@@ -860,7 +905,7 @@ fn quit_and_wait() {
   if load(u32, ended) == 0 { let _ = WaitOnAddress(at = ended, compare = compare, size = 4, milliseconds = 10000) }
 }
 
-const session_class: [u16; 10] = ['P', 'u', 'c', 'k', ' ', 'q', 'u', 'i', 't', '\0']
+const session_class: [u16] = ['P', 'u', 'c', 'k', ' ', 'q', 'u', 'i', 't', '\0']
 struct WindowClass {
   style: u32 procedure: ptr extra: [i32; 2] instance: ptr icon: ptr cursor: ptr background: ptr menu: ptr name: ptr
 }

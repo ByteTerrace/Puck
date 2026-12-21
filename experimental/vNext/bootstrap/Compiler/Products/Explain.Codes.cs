@@ -954,7 +954,7 @@ public static partial class Explain {
               return length(b)
             }
             """),
-        new("R009", "A loop may exceed its `bound`, or 1,048,576 iterations when no bound is specified.",
+        new("R009", "A loop may exceed its `bound`, or a counted loop without one may take more than 4,294,967,295 iterations.",
             """
             module Count
             fn total(n: u64) -> u64 {

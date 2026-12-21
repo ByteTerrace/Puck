@@ -130,7 +130,7 @@ example {
 /// Turns the order of the elements around.
 export fn reverse(of: &[T]) where T in any {
   let n = length(of)
-  for i in 0..n / 2 bound 2147483647 {
+  for i in 0..n / 2 {
     let it = of[i]
     of[i] = of[n - 1 - i]
     of[n - 1 - i] = it
@@ -148,8 +148,8 @@ every(of: [T]) {
 /// Puts the elements in a random order, each order as likely as any other (Fisher and Yates, as in Durstenfeld, 1964).
 /// `seed` decides which: draw it, or part of it, from a random source.
 export fn shuffle(of: &[T], seed: u32x2) where T in any {
-  let n = min(length(of), 4294967295)
-  for i in 1..n bound 4294967295 {
+  let n = min(length(of), greatest(u32))
+  for i in 1..n {
     let last = n - i
     let word = Chance.philox(counter = (last, 0, 0, 0), key = seed)
     let other = Chance.below(draw = word.x, n = last + 1)

@@ -12,13 +12,13 @@ import Sorts
 
 // Centers and radii stay within 2^20 m (2^36 raw steps), so minimum x fits within +/-2^37 raw steps.
 const reach = 1048576
-const reach_raw = 68719476736  // 2^36
-const most_balls: u64 = 16777216
-const slot_mask: u64 = 16777215
+const reach_raw: i64 = raw(fixed64(reach))
+const most_balls: u64 = 1 << 24
+const slot_mask: u64 = most_balls - 1
 // Minimum cell width is 2^-10 m (64 raw steps), keeping cell coordinates within +/-2^30 so (y, z) packs into one u64.
 // Any width >= 2 * max_radius finds all overlapping pairs; larger widths only inspect more candidates.
 const finest = 64
-const bias = 2147483648  // 2^31
+const bias = 1 << 31
 
 /// Bounding sphere entry; its index in the input view is its slot ID.
 export struct Ball {

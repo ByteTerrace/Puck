@@ -411,7 +411,7 @@ fn scan_number(source: [u8], st: &State, diags: &[Diag], start: u32) {
 
 fn find_newline(source: [u8], from: u32) -> u64 {
   let n = length(source)
-  for i: u64 in u64(from)..n bound Views.most {
+  for i: u64 in u64(from)..n {
     if source[i] == '\n' { return i }
   }
   return n
@@ -456,7 +456,7 @@ fn scan_lines(source: [u8], st: &State, values: &[u8], diags: &[Diag], val_start
           }
           if from == line { break }
           if from != first { push_byte(st = &st, values = values, b = '\n') }
-          for p in pos..part_end bound Views.most {
+          for p in pos..part_end {
             push_byte(st = &st, values = values, b = byte_at(bytes = source, i = p))
           }
           from = wrap(end + 1)
@@ -781,7 +781,7 @@ fn prescan(source: [u8], st: &State, diags: &[Diag]) {
   }
 }
 
-const bidi_bad: [u8; 5] = [0xE2, 0x80, 0xAE, ' ', 0xFF]
+const bidi_bad: [u8] = [0xE2, 0x80, 0xAE, ' ', 0xFF]
 
 /// Scans `source` into caller-provided `tokens`, `values`, and `diags` buffers, ending with a `TokenKind.End` token.
 export fn scan(source: [u8], tokens: &[Token], values: &[u8], diags: &[Diag]) -> LexResult {
