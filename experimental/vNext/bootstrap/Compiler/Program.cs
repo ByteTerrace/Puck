@@ -276,13 +276,19 @@ public static class Program {
         var session = new Session(shelf);
         var result = session.Check(sources);
         // Run examples and property tests once the sources type-check.
-        Diagnostic[] Wrong() => [.. result.All.Count > 0 ? result.All : new Trials().Try(result), .. result.Remarks];
+        var trials = new Trials();
+        Diagnostic[] Wrong() => [.. result.All.Count > 0 ? result.All : trials.Try(result), .. result.Remarks];
+        int Told(Diagnostic[] wrong) {
+            var exit = Report(wrong, json);
+            if (!json && trials.Said() is { } said) Console.WriteLine(said);
+            return exit;
+        }
         if (!fix) {
             var wrong = Wrong();
             if (wrong.Length == 0) {
                 shelf.Keep("clean", all, () => []);
             }
-            return Report(wrong, json);
+            return Told(wrong);
         }
         // Re-check until fixed point or round limit because one fix can expose another.
         for (var round = 0; round < 20 && result.Said.Count > 0; round++) {
@@ -299,7 +305,7 @@ public static class Program {
             sources = next;
             result = session.Check(sources);
         }
-        return Report(Wrong(), json);
+        return Told(Wrong());
     }
 
     /// <summary>Prints diagnostics for humans, or one JSON object per line with <c>--json</c>. Returns 1 if any diagnostic is an error.</summary>
