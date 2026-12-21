@@ -224,7 +224,8 @@ example {
   all(nearest(of = b, point = (0.5, 0, 0)) == (0.5, 0, 0))
 }
 
-/// How a point within a box leaves it soonest: `depth` to go, along the face's outward `normal`, an axis.
+/// How a point within a solid leaves it soonest: `depth` to go, along the outward `normal` of the face it leaves by, a
+/// unit vector, rounded once a lane. For a box it is an axis.
 export struct Exit { depth: fixed64 normal: fixed64x3 }
 
 /// Returns how `point` leaves box `of` soonest, through its nearest face, or `none` where the box does not hold it. A

@@ -8,7 +8,7 @@ fits, with an `every` sentence, and is timed on the Steam Deck against the best 
 
 | Piece | Share of the gallery's tick | State |
 |---|---|---|
-| 1. Closest points: box, capsule, cylinder | about 25 % | box, segment and cylinder done; inside answers next |
+| 1. Closest points: box, capsule, cylinder | about 25 % | box, segment and cylinder done, and a point inside each |
 | 2. Sliced sweeps by conservative advancement, `Boxes.crossed3` as the pre-test | | |
 | 3. A sorted-sweep broad phase: X sorted, a Y/Z hash grid, small nearly sorted sorts | | |
 | 4. GJK and EPA, with fixed `log2` and `exp2` for superellipsoid supports | | |
@@ -110,12 +110,34 @@ Three of them passed 400 cases at first: the way along the axis, and both edges 
 axis or flat across it does not come by chance, so the sentence takes `upright` and `flat` to ask for them, and two
 examples enter the solid where another lane is a half.
 
-### Inside: next, before sweeps
+### Inside
 
 `nearest` answers distance, and inside a solid the distance is zero, so it gives gap 0 there and no way out. The old
 engine's box path and `FixedCylinderContact` answer inside with a signed depth and the face's normal, and `TryPush`
-pushes along it. Sweeps start from a body that may already overlap after rounding, so each shape gets an inside answer
-beside `nearest`, none when outside: `Boxes.inside(of, point)` first, then the cylinder's.
+pushes along it. Sweeps start from a body that may already overlap after rounding, so each shape has an inside answer
+beside `nearest`, a [`Boxes.Exit`](../../src/std/boxes.puck): the depth to go and the outward normal, none when outside.
+
+- [`Boxes.inside`](../../src/std/boxes.puck) leaves through the nearest face, as the old `BoxInteriorExit` does: of
+  faces as near, x before y before z, and on one axis the greater face. Its sentence: pushed by the depth along the
+  normal, the point lies on that face; the depth along any of the six ways stays within, and a step more along the
+  normal leaves; faces before it in the order are strictly farther. It is written for three lanes (see below).
+- [`Cylinders.inside`](../../src/std/cylinders.puck) leaves through the wall or the nearer cap. A cap as near as the
+  wall comes first, and at the middle the upper one, as the old engine has it; on the axis the wall's way is x. The
+  choice is exact, `|(x, z)| <= r - cap` in whole numbers, and the depth and each lane of the normal are rounded once:
+  the depth is the radius less a root rounded once, and the normal's lanes are `onto` with a radius of one.
+- Outside is exact, `x^2 + z^2 > r^2`. Within half a step outside the wall, `nearest` rounds a point back onto
+  itself, so it cannot tell, and the sentence states it in whole numbers.
+
+Planted mistakes, each caught, 21: for the box, x's or y's ties lost, z never taken, the normal's sign flipped, the
+lesser face winning a tie, a depth from one face only or from the wrong axis, an outside point answered, the depth a
+step short, and the z normal put on y; for the cylinder, outside within a step or in y answered, the wall winning a
+tie, the cap's sign lost, the middle to the lower cap, the cap's test without its sign, the axis's way along z, the
+depth a step short, the normal's lanes swapped or inward, and its rounding down. One plant, y before z on a tie, passed
+the sentence until it said that earlier faces are strictly farther. Two examples keep the ties along x and between y
+and z.
+
+A capsule's core that meets a box or a cylinder needs more than a point: the old engine tries the three face axes and
+the three crossed with the segment. That comes with sweeps, which meet it first.
 
 ### Where the language got in the way
 
@@ -163,3 +185,7 @@ Each line names the code that showed it.
   `-> i64 in -2` and `* about_raw..=2 * about_raw {` on the next line. A constant, `beyond_raw`, names the bound.
 - One raw step is a literal of 16 decimal places, `0.0000152587890625`. The cylinder's examples pass it as an argument
   and compare `raw(e.on.x) == 2`.
+- A function over lanes cannot take its least lane, or name a lane past the second, so `Boxes.inside` is written for
+  `Box(3)` alone, though `nearest` and `holds` take two lanes or three.
+- An optional call cannot be compared with `none` (`T032`), only a stored optional. An example that an answer is none
+  ends with `let _ = inside(...) else { return true }`, then `false`.
