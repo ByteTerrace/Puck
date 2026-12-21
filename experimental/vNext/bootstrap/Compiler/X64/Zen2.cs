@@ -121,7 +121,10 @@ public static class Zen2 {
         (2, 0xF0 or 0xF1) when i.Prefix == 0xF2 => new(3, One, Both),
         (2, 0xF0) => new(1, Alu, Into),
         (2, 0xF1) => new(1, Alu, Uses.RegIn | Uses.RmOut),
-        (2, 0xF6) => new(3, One, Uses.RmIn | Uses.DxIn | Uses.RegOut | Uses.FirstOut | Uses.Later, 1, 2),
+        // adcx (66) and adox (F3) add with the carry, CF or OF alone, in one ALU µop of a cycle as adc (uops.info); mulx is the VEX form.
+        (2, 0xF6) when !i.Vex && i.Prefix == 0x66 => new(1, Alu, Both | Uses.CarryIn | Uses.CarryOut),
+        (2, 0xF6) when !i.Vex && i.Prefix == 0xF3 => new(1, Alu, Both | Uses.FlagsIn | Uses.FlagsOut),
+        (2, 0xF6) when i.Vex => new(3, One, Uses.RmIn | Uses.DxIn | Uses.RegOut | Uses.FirstOut | Uses.Later, 1, 2),
         // pdep (F2) and pext (F3) run in microcode, 6 and 7 µops (uops.info): at the longest every bit of the mask is set; usual mode takes
         // the set bits of Hints.Widths.
         (2, 0xF5) when i.Prefix is 0xF2 or 0xF3 => Core.Deposited(new(0, Alu, Into | Uses.FirstIn, 0, i.Prefix == 0xF2 ? 6 : 7), i.Wide ? 64 : 32),
