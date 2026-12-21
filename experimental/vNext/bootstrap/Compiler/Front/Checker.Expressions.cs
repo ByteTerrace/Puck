@@ -1624,7 +1624,7 @@ public sealed partial class Checker {
 
     static Kind Unsigned(Kind k) => k switch {
         Kind.I8 => Kind.U8, Kind.I16 => Kind.U16, Kind.I32 => Kind.U32, Kind.I64 => Kind.U64,
-        Kind.Bool or Kind.U8 or Kind.U16 or Kind.U32 or Kind.U64 or Kind.U128 or Kind.I128 or Kind.Fixed64 or Kind.Fixed32 or Kind.Unit64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.Open or Kind.Ptr => k,
+        Kind.Bool or Kind.U8 or Kind.U16 or Kind.U32 or Kind.U64 or Kind.U128 or Kind.I128 or Kind.U256 or Kind.I256 or Kind.Fixed64 or Kind.Fixed32 or Kind.Unit64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.Open or Kind.Ptr => k,
     };
 
     /// <summary>Creates a flag-set constant literal from its bit pattern.</summary>
@@ -2315,7 +2315,7 @@ public sealed partial class Checker {
 
     static bool Narrower(Ty a, Ty b) {
         static int Rank(Ty t) => t.Pir is not { } p ? 0 : p.Kind switch {
-            Kind.Bool => 1, Kind.U8 => 2, Kind.I8 => 3, Kind.U16 => 4, Kind.I16 => 5, Kind.U32 => 6, Kind.I32 => 7, Kind.U64 => 8, Kind.I64 => 9, Kind.U128 => 10, Kind.I128 => 11, Kind.Fixed32 => 12, Kind.Unit64 => 13, Kind.Fixed64 => 14, Kind.Float32 => 15, Kind.Snorm16 or Kind.Float16 or Kind.Open or Kind.Ptr => 16,
+            Kind.Bool => 1, Kind.U8 => 2, Kind.I8 => 3, Kind.U16 => 4, Kind.I16 => 5, Kind.U32 => 6, Kind.I32 => 7, Kind.U64 => 8, Kind.I64 => 9, Kind.U128 => 10, Kind.I128 => 11, Kind.U256 => 12, Kind.I256 => 13, Kind.Fixed32 => 14, Kind.Unit64 => 15, Kind.Fixed64 => 16, Kind.Float32 => 17, Kind.Snorm16 or Kind.Float16 or Kind.Open or Kind.Ptr => 18,
         };
         return Rank(a) < Rank(b);
     }

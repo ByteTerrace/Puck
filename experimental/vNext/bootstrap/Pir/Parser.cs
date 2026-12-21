@@ -263,7 +263,7 @@ public sealed class Parser {
             return PType.Vec(Kind.U8, 32);
         }
         if (t.Text.StartsWith("open", StringComparison.Ordinal) && int.TryParse(t.Text.AsSpan(4), NumberStyles.None, CultureInfo.InvariantCulture, out var open)) return PType.Open(open);
-        return Kinds.Parse(t.Text) is var (kind, lanes) ? new PType(kind, lanes) : throw Bad(t.Line, t.Column, $"a scalar ({string.Join(", ", Enum.GetValues<Kind>().Select(k => k.Name))}) or a non-pointer vector (`x2`, `x3`, `x4`)", t.Text);
+        return Kinds.Parse(t.Text) is ({ IsWide: false } kind, var lanes) ? new PType(kind, lanes) : throw Bad(t.Line, t.Column, $"a scalar ({string.Join(", ", Enum.GetValues<Kind>().Where(k => !k.IsWide).Select(k => k.Name))}) or a non-pointer vector (`x2`, `x3`, `x4`)", t.Text);
     }
 
     /// <summary>Parses a shape: <c>u32</c>, <c>[open0, 4]</c> or <c>{open0, u32}</c>, which may say its least alignment.</summary>

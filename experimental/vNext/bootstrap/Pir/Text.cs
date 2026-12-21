@@ -17,6 +17,7 @@ public static class Literals {
         Kind.Float16 => Float((float)BitConverter.UInt16BitsToHalf((ushort)bits)),
         Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 or Kind.Snorm16
             => Value(t, bits).ToString(CultureInfo.InvariantCulture),
+        Kind.U256 or Kind.I256 => throw new ArgumentException($"A `{t}` is four words, and no value of PIR"),
     };
 
     /// <summary>Decodes integer, fixed-point (raw), <c>snorm16</c>, or <c>bool</c> bits into a signed or unsigned <see cref="BigInteger"/> value.</summary>
