@@ -25,6 +25,8 @@ puckc run worlds/pinball --fresh --ticks 36000 --dice 3
 
 Divide `points` by `rounds` for points per completed round. Divide `ticks` by `60 * balls` for mean seconds from launch through final drain of a completed turn. A save keeps that clock running. `shortest` and `longest` are in ticks. `strokes`, `switches`, `scoops`, `eclipses`, `jackpots` and `spent` include play in progress. A switch scores once per bumper per ball per tick. `spent` counts motion slices that used all five impact resolutions.
 
+See the [play results, timing estimates and reduced compiler cases](authoring.md).
+
 ## Collision model
 
 One tick applies downhill acceleration with a carried remainder, rolling drag and a speed limit of four units. The ball diameter is 1.5. Each straight move stops at the earliest conservative sweep fraction among the rails, posts, bumpers, gate and bats. The scoop tests the centre path up to that first surface. A bounce spends only the time to contact. At a tie, rail order decides. An exhausted impact budget drops the untravelled part of that slice.
