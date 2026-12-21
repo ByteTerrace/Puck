@@ -91,13 +91,13 @@ export fn gap(a: Solid, b: Solid) -> Gap? {
   let simplex = stack([Vertex; 4])
   var count: u32 in 1..=4 = 1
   var steps: u32 in 0..=most_steps + 1 = 1
-  let start: i64x3 in -point..=point = if all(offset == (0, 0, 0)) then (1, 0, 0) else -lanes(of = offset)
+  let start: i64x3 in -point..=point = if offset == (0, 0, 0) then (1, 0, 0) else -lanes(of = offset)
   simplex[0] = sample(a = a, b = b, offset = offset, toward = start)
   var v: i64x3 in -fine_point..=fine_point = fine(p = simplex[0].w)
   var on: i64x3 in -point..=point = simplex[0].a
   var meets = false
   for _ in 0..most_steps {
-    if all(v == i64x3(0)) {
+    if v == i64x3(0) {
       meets = true
       break
     }
@@ -108,7 +108,7 @@ export fn gap(a: Solid, b: Solid) -> Gap? {
     let root = i128(isqrt(u128(size)))
     if size - (dot_fine(p = v, q = w.w) << 16) <= (tolerance << 16) * (root + 1) { break }
     var seen = false
-    for i in 0..count { if all(simplex[i].w == w.w) { seen = true } }
+    for i in 0..count { if simplex[i].w == w.w { seen = true } }
     if seen or count == 4 { break }
     simplex[count] = w
     count += 1
@@ -212,23 +212,23 @@ example {
   let apart = gap(a = a, b = Solid(core = cube, radius = 0, place = Places.Place(at = (3, 0, 0), turn = still))) else {
     return false
   }
-  apart.apart == 1 and all(apart.normal == (1, 0, 0))
+  apart.apart == 1 and apart.normal == (1, 0, 0)
   let into = gap(
     a = a,
     b = Solid(core = cube, radius = 0, place = Places.Place(at = (1.5, 0, 0.25), turn = still)),
   ) else { return false }
-  into.apart == -0.5 and all(into.normal == (1, 0, 0))
+  into.apart == -0.5 and into.normal == (1, 0, 0)
   // Unit spheres 3 m apart along y have nearest points 1 m from each center.
   let ball = Solid(core = .point, radius = 1, place = Places.Place(at = (0, 0, 0), turn = still))
   let balls = gap(
     a = ball,
     b = Solid(core = .point, radius = 1, place = Places.Place(at = (0, 3, 0), turn = still)),
   ) else { return false }
-  balls.apart == 1 and all(balls.on_a == (0, 1, 0)) and all(balls.on_b == (0, 2, 0))
+  balls.apart == 1 and balls.on_a == (0, 1, 0) and balls.on_b == (0, 2, 0)
   // A 2 m rod whose end sits 0.25 m above the cube face overlaps within its 0.5 m radius.
   let rod = Solid(core = .rod(1), radius = 0.5, place = Places.Place(at = (0, 2.25, 0), turn = still))
   let grazed = gap(a = a, b = rod) else { return false }
-  grazed.apart == -0.25 and all(grazed.normal == (0, 1, 0))
+  grazed.apart == -0.25 and grazed.normal == (0, 1, 0)
   // A degenerate box segment inside a cylinder of radius 0.125 m: EPA returns at most the 0.125 m radial depth.
   let drum = built(
     kind = 3,
@@ -285,7 +285,7 @@ fn depth(
   if held == 2 {
     let axis = points[1].w - points[0].w
     var aside = cross(p = axis, q = (1, 0, 0))
-    if all(aside == i64x3(0)) { aside = cross(p = axis, q = (0, 1, 0)) }
+    if aside == i64x3(0) { aside = cross(p = axis, q = (0, 1, 0)) }
     let next = sample(a = a, b = b, offset = offset, toward = small(v = aside))
     steps += 1
     if beyond(n = aside, w = next.w) <= tolerance {
@@ -296,7 +296,7 @@ fn depth(
   }
   if held == 3 {
     let n = cross(p = points[1].w - points[0].w, q = points[2].w - points[0].w)
-    if all(n == i64x3(0)) { return Deep(depth = 0, way = (1, 0, 0), a = points[0].a, steps = steps) }
+    if n == i64x3(0) { return Deep(depth = 0, way = (1, 0, 0), a = points[0].a, steps = steps) }
     let next = sample(a = a, b = b, offset = offset, toward = small(v = n))
     steps += 1
     if beyond(n = n, w = next.w) <= tolerance { return Deep(depth = 0, way = n, a = points[0].a, steps = steps) }
@@ -329,7 +329,7 @@ fn depth(
     }
     if reached - best.far <= tolerance { break }
     var seen = false
-    for i in 0..held { if all(points[i].w == w.w) { seen = true } }
+    for i in 0..held { if points[i].w == w.w { seen = true } }
     if seen or held == most_points { break }
     // Remove faces visible from `w`; edges belonging to exactly one removed face form the horizon.
     var edge_count: u32 in 0..=most_edges = 0
@@ -350,7 +350,7 @@ fn depth(
     points[held] = w
     for e in 0..edge_count {
       let made = face(points = points, a = edges[e].a, b = edges[e].b, c = held, inner = inner)
-      if any(made.n != i64x3(0)) and total < most_faces {
+      if made.n != i64x3(0) and total < most_faces {
         faces[total] = made
         total += 1
       }
@@ -360,7 +360,7 @@ fn depth(
     face_count = max(total, 1)
   }
   return Deep(
-    depth = from_raw(clamp(i64(least), 0, 8192 << 16)),
+    depth = from_raw(clamp(least, 0, 8192 << 16)),
     way = kept.n,
     a = foot(p = points, f = kept),
     steps = steps,
@@ -400,18 +400,18 @@ fn scaled(v: i64x3 in -across..=across) -> fixed64x3 in -8192..=8192 {
   if top == 0 { return (1, 0, 0) }
   let size = Bits.bit_length(x = u64(top))
   let up = if size < 29 then i128(29 - size) else 0
-  let down = if size > 29 then i128(size - 29) else 0
+  let down = if size > 29 then size - 29 else 0
   let x: i128 in -edge..=edge = (i128(v.x) << up) >> down else { return (1, 0, 0) }
   let y: i128 in -edge..=edge = (i128(v.y) << up) >> down else { return (1, 0, 0) }
   let z: i128 in -edge..=edge = (i128(v.z) << up) >> down else { return (1, 0, 0) }
-  return from_raws(v = (i64(x), i64(y), i64(z)))
+  return from_raws(v = (x, y, z))
 }
 
 // Right-shifts `v` so its largest lane magnitude fits in 40 bits, preserving direction within 2^-38.
 fn small(v: i64x3 in -across..=across) -> i64x3 in -cut..=cut {
   let top = max(abs(v.x), max(abs(v.y), abs(v.z)))
   let size = Bits.bit_length(x = u64(top))
-  let down = if size > 40 then i64(size - 40) else 0
+  let down = if size > 40 then size - 40 else 0
   let out: i64x3 in -cut..=cut = (v.x >> down, v.y >> down, v.z >> down) else { return (0, 0, 0) }
   return out
 }
@@ -428,13 +428,13 @@ fn beyond(n: i64x3 in -across..=across, w: i64x3 in -point..=point) -> i64 in -(
   ) else {
     return 0
   }
-  return i64(out)
+  return out
 }
 
 // Returns whether `w` lies strictly in front of the plane through `from` with normal `n`, using exact `i128` math.
 fn sees(n: i64x3 in -across..=across, from: i64x3 in -point..=point, w: i64x3 in -point..=point) -> bool {
   let d = w - from
-  return i128(n.x) * i128(d.x) + i128(n.y) * i128(d.y) + i128(n.z) * i128(d.z) > 0
+  return n.x * d.x + n.y * d.y + n.z * d.z > 0
 }
 
 // Inserts directed edge `(a, b)`, or removes `(b, a)` if present so shared interior edges cancel out.
@@ -468,7 +468,7 @@ fn face(
   var first = b
   var second = c
   let toward = inner - pa * 4
-  if i128(n.x) * i128(toward.x) + i128(n.y) * i128(toward.y) + i128(n.z) * i128(toward.z) > 0 {
+  if n.x * toward.x + n.y * toward.y + n.z * toward.z > 0 {
     n = -n
     first = c
     second = b
@@ -481,13 +481,13 @@ fn closest(simplex: &[Vertex; 4], count: u32 in 1..=4) -> Near {
   var best = Near(at = fine(p = simplex[0].w), a = simplex[0].a, size = size_fine(p = fine(p = simplex[0].w)), mask = 1)
   for i in 0..count {
     let p = simplex[i]
-    let here = Near(at = fine(p = p.w), a = p.a, size = size_fine(p = fine(p = p.w)), mask = u32(1) << i)
+    let here = Near(at = fine(p = p.w), a = p.a, size = size_fine(p = fine(p = p.w)), mask = 1 << i)
     if here.size < best.size { best = here }
     for j in i + 1..count {
-      let along = on_edge(p = p, q = simplex[j], mask = (u32(1) << i) | (u32(1) << j))
+      let along = on_edge(p = p, q = simplex[j], mask = (1 << i) | (1 << j))
       if along.mask != 0 and along.size < best.size { best = along }
       for k in j + 1..count {
-        let flat = on_face(p = p, q = simplex[j], r = simplex[k], mask = (u32(1) << i) | (u32(1) << j) | (u32(1) << k))
+        let flat = on_face(p = p, q = simplex[j], r = simplex[k], mask = (1 << i) | (1 << j) | (1 << k))
         if flat.mask != 0 and flat.size < best.size { best = flat }
       }
     }
@@ -530,7 +530,7 @@ fn on_face(p: Vertex, q: Vertex, r: Vertex, mask: u32 in 0..=15) -> Near {
   let z: i128 in -fine_point..=fine_point = Wholes.nearest_divide(a = (i128(m.z) * lift) << 16, b = mm) else {
     return none
   }
-  let at: i64x3 in -fine_point..=fine_point = (i64(x), i64(y), i64(z))
+  let at: i64x3 in -fine_point..=fine_point = (x, y, z)
   let on = blend(p = p.a, q = q.a, r = r.a, sp = sp, sq = sq, sr = sr)
   return Near(at = at, a = on, size = size_fine(p = at), mask = mask)
 }
@@ -557,25 +557,25 @@ fn blend(
 ) -> i64x3 in -point..=point {
   let top = max(sp, max(sq, sr))
   let size = Bits.bit_length(x = u128(top))
-  let down = if size > 60 then i128(size - 60) else 0
+  let down = if size > 60 then size - 60 else 0
   let a: i128 in 0..=1 << 60 = sp >> down else { return p }
   let b: i128 in 0..=1 << 60 = sq >> down else { return p }
   let c: i128 in 0..=1 << 60 = sr >> down else { return p }
   let total = a + b + c
   if total == 0 { return p }
   let x: i128 in -point..=point = Wholes.nearest_divide(
-    a = a * i128(p.x) + b * i128(q.x) + c * i128(r.x),
+    a = a * p.x + b * q.x + c * r.x,
     b = total,
   ) else { return p }
   let y: i128 in -point..=point = Wholes.nearest_divide(
-    a = a * i128(p.y) + b * i128(q.y) + c * i128(r.y),
+    a = a * p.y + b * q.y + c * r.y,
     b = total,
   ) else { return p }
   let z: i128 in -point..=point = Wholes.nearest_divide(
-    a = a * i128(p.z) + b * i128(q.z) + c * i128(r.z),
+    a = a * p.z + b * q.z + c * r.z,
     b = total,
   ) else { return p }
-  return (i64(x), i64(y), i64(z))
+  return (x, y, z)
 }
 
 // Returns whether the origin lies inside or on the boundary of a non-degenerate tetrahedron.
@@ -594,17 +594,17 @@ fn beside(
   d: i64x3 in -point..=point,
 ) -> bool {
   let n = cross(p = b - a, q = c - a)
-  let toward_d = i128(n.x) * i128(d.x - a.x) + i128(n.y) * i128(d.y - a.y) + i128(n.z) * i128(d.z - a.z)
-  let toward_origin = -(i128(n.x) * i128(a.x) + i128(n.y) * i128(a.y) + i128(n.z) * i128(a.z))
+  let toward_d = n.x * (d.x - a.x) + n.y * (d.y - a.y) + n.z * (d.z - a.z)
+  let toward_origin = -(n.x * a.x + n.y * a.y + n.z * a.z)
   if toward_d == 0 { return false }
   return toward_origin == 0 or (toward_origin > 0) == (toward_d > 0)
 }
 
 fn cross(p: i64x3 in -edge..=edge, q: i64x3 in -edge..=edge) -> i64x3 in -across..=across {
   return (
-    i64(i128(p.y) * i128(q.z) - i128(p.z) * i128(q.y)),
-    i64(i128(p.z) * i128(q.x) - i128(p.x) * i128(q.z)),
-    i64(i128(p.x) * i128(q.y) - i128(p.y) * i128(q.x))
+    i128(p.y) * q.z - i128(p.z) * q.y,
+    i128(p.z) * q.x - i128(p.x) * q.z,
+    i128(p.x) * q.y - i128(p.y) * q.x
   )
 }
 
@@ -617,22 +617,22 @@ fn triple(n: i64x3 in -across..=across, p: i64x3 in -point..=point, q: i64x3 in 
 }
 
 fn dot(p: i64x3 in -point..=point, q: i64x3 in -point..=point) -> i128 in -(3 << 56)..=3 << 56 {
-  return i128(p.x) * i128(q.x) + i128(p.y) * i128(q.y) + i128(p.z) * i128(q.z)
+  return p.x * q.x + p.y * q.y + p.z * q.z
 }
 fn size_of(p: i64x3 in -point..=point) -> i128 in 0..=3 << 56 {
-  let x = u128(abs(p.x))
-  let y = u128(abs(p.y))
-  let z = u128(abs(p.z))
-  return i128(x * x + y * y + z * z)
+  let x = abs(p.x)
+  let y = abs(p.y)
+  let z = abs(p.z)
+  return x * x + y * y + z * z
 }
 fn dot_edge(p: i64x3 in -edge..=edge, q: i64x3 in -edge..=edge) -> i128 in -(3 << 58)..=3 << 58 {
-  return i128(p.x) * i128(q.x) + i128(p.y) * i128(q.y) + i128(p.z) * i128(q.z)
+  return i128(p.x) * q.x + i128(p.y) * q.y + i128(p.z) * q.z
 }
 fn dot_point_edge(p: i64x3 in -point..=point, q: i64x3 in -edge..=edge) -> i128 in -(3 << 57)..=3 << 57 {
-  return i128(p.x) * i128(q.x) + i128(p.y) * i128(q.y) + i128(p.z) * i128(q.z)
+  return i128(p.x) * q.x + i128(p.y) * q.y + i128(p.z) * q.z
 }
 fn dot_far(p: i64x3 in -cut..=cut, q: i64x3 in -point..=point) -> i128 in -(3 << 68)..=3 << 68 {
-  return i128(p.x) * i128(q.x) + i128(p.y) * i128(q.y) + i128(p.z) * i128(q.z)
+  return p.x * q.x + p.y * q.y + p.z * q.z
 }
 fn square_length(m: i64x3 in -cut..=cut) -> u128 in 0..=3 << 80 {
   let x = u128(abs(m.x))
@@ -646,7 +646,7 @@ fn over(v: i64x3 in -edge..=edge, n: i128 in 1..=3 << 58, d: i128 in 1..=3 << 58
   let x: i128 in -edge..=edge = Wholes.nearest_divide(a = i128(v.x) * n, b = d) else { return i64x3(0) }
   let y: i128 in -edge..=edge = Wholes.nearest_divide(a = i128(v.y) * n, b = d) else { return i64x3(0) }
   let z: i128 in -edge..=edge = Wholes.nearest_divide(a = i128(v.z) * n, b = d) else { return i64x3(0) }
-  return (i64(x), i64(y), i64(z))
+  return (x, y, z)
 }
 
 fn from_raws(v: i64x3 in -edge..=edge) -> fixed64x3 in -8192..=8192 {
@@ -693,9 +693,7 @@ fn reaches(s: Solid, way: unit64x3) -> fixed64 {
     from_raw(raw(way.x) >> 34),
     from_raw(raw(way.y) >> 34),
     from_raw(raw(way.z) >> 34)
-  ) else {
-    return 0
-  }
+  )
   let p: fixed64x3 in -2048..=2048 = placed(solid = s, toward = d) + s.place.at else { return 0 }
   let along = (i128(raw(way.x)) * i128(raw(p.x))
       + i128(raw(way.y)) * i128(raw(p.y))
@@ -714,10 +712,10 @@ fn size_fine(p: i64x3 in -fine_point..=fine_point) -> i128 in 0..=3 << 88 {
   let x = u128(abs(p.x))
   let y = u128(abs(p.y))
   let z = u128(abs(p.z))
-  return i128(x * x + y * y + z * z)
+  return x * x + y * y + z * z
 }
 fn dot_fine(p: i64x3 in -fine_point..=fine_point, q: i64x3 in -point..=point) -> i128 in -(3 << 72)..=3 << 72 {
-  return i128(p.x) * i128(q.x) + i128(p.y) * i128(q.y) + i128(p.z) * i128(q.z)
+  return p.x * q.x + p.y * q.y + p.z * q.z
 }
 
 // Rounds `(v * n / d) << 16` per lane in fine steps for `0 < n < d`.
@@ -735,5 +733,5 @@ fn over_fine(
   let z: i128 in -fine_edge..=fine_edge = Wholes.nearest_divide(a = (i128(v.z) * n) << 16, b = d) else {
     return i64x3(0)
   }
-  return (i64(x), i64(y), i64(z))
+  return (x, y, z)
 }

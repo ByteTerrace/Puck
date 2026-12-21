@@ -54,19 +54,19 @@ usual(which: u32 in 0..62) {
 every(n: u32 in 0..=140) {
   let from = stack([u8; 140])
   let to = stack([u8; 141])
-  for i in 0..140 { from[i] = u8(i + 1) }
+  for i in 0..140 { from[i] = i + 1 }
   copy(to = to, from = from[0..n])
-  for i in 0..141 { to[i] == (if i < n then u8(i + 1) else 0) }
+  for i in 0..141 { to[i] == (if i < n then i + 1 else 0) }
   for i in 0..140 { from[i] = ~u8(i + 1) }
   copy(to = to, from = from[0..n])
-  for i in 0..141 { to[i] == (if i < n then ~u8(i + 1) else 0) }
+  for i in 0..141 { to[i] == (if i < n then ~(i + 1) else 0) }
   // Checks overlapping copies with `to` at or below `from` for every offset 0..=65 (past one 64-byte iteration).
   let some = stack([u8; 206])
   for down in 0..=65 {
-    for i in 0..206 { some[i] = u8(i) }
+    for i in 0..206 { some[i] = i }
     let above = some[down..]
     copy(to = &some[0..n], from = above[0..n])
-    for i in 0..206 { some[i] == u8(if i < n then i + down else i) }
+    for i in 0..206 { some[i] == (if i < n then i + down else i) }
   }
 }
 
@@ -174,7 +174,7 @@ every(n: u32 in 0..=140) {
   equal(a = a[0..n], b = b[0..n])
   for i in 0..n + 1 bound 141 {
     for bit in 0..8 {
-      b[i] = u8(1 << bit)
+      b[i] = 1 << bit
       equal(a = a[0..n], b = b[0..n]) == (i >= n)
     }
     b[i] = 0
@@ -311,7 +311,7 @@ every(n: u32 in 0..=140) {
   blank(of = of[0..n])
   for i in 0..n + 1 bound 141 {
     for bit in 0..8 {
-      of[i] = u8(1 << bit)
+      of[i] = 1 << bit
       blank(of = of[0..n]) == (i >= n)
     }
     of[i] = 0

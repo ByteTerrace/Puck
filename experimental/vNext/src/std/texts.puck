@@ -30,10 +30,10 @@ every(which: u32 in 0..400) {
   let n = which % 20
   let place = which / 20
   let text = stack([u8; 20])
-  for i in 0..20 { text[i] = u8(if i < place then i + 100 else i) }
+  for i in 0..20 { text[i] = if i < place then i + 100 else i }
   let r = stack(Cursor)
   r.rest = text[0..n]
-  let part = until(r = &r, stop = u8(place)) else { return place >= n and length(r.rest) == n }
+  let part = until(r = &r, stop = place) else { return place >= n and length(r.rest) == n }
   Views.equal(a = part, b = text[0..place])
   place + 1 <= n and Views.equal(a = r.rest, b = text[place + 1..n])
 }
@@ -49,7 +49,7 @@ export fn follows(r: &Cursor, start: [u8]) -> bool {
 every(n: u32 in 0..=20) {
   let text = stack([u8; 20])
   let start = stack([u8; 20])
-  for i in 0..20 { text[i] = u8(i + 1) }
+  for i in 0..20 { text[i] = i + 1 }
   for count in 0..=20 {
     let r = stack(Cursor)
     r.rest = text[0..n]
@@ -59,7 +59,7 @@ every(n: u32 in 0..=20) {
     follows(r = &r, start = start[0..count]) == (count <= n)
     let at = if count <= n then count else 0
     at <= n and Views.equal(a = r.rest, b = text[at..n])
-    start[min(count, 19)] = u8(min(count, 19) + 1)
+    start[min(count, 19)] = min(count, 19) + 1
   }
 }
 
@@ -76,10 +76,10 @@ every(which: u32 in 0..400) {
   let n = which % 20
   let count = which / 20
   let text = stack([u8; 20])
-  for i in 0..20 { text[i] = u8(i + 1) }
+  for i in 0..20 { text[i] = i + 1 }
   let r = stack(Cursor)
   r.rest = text[0..n]
-  let part = take(r = &r, count = u64(count)) else { return count > n and length(r.rest) == n }
+  let part = take(r = &r, count = count) else { return count > n and length(r.rest) == n }
   Views.equal(a = part, b = text[0..count])
   count <= n and Views.equal(a = r.rest, b = text[count..n])
 }
@@ -95,7 +95,7 @@ export fn word(r: &Cursor) -> u32? {
 every(n: u32 in 0..=8, value: u32) {
   let text = stack([u8; 8])
   store(u32, text, value)
-  for i in 4..8 { text[i] = u8(i) }
+  for i in 4..8 { text[i] = i }
   let r = stack(Cursor)
   r.rest = text[0..n]
   let next = word(r = &r) else { return n < 4 and length(r.rest) == n }
@@ -112,7 +112,7 @@ export fn number(text: [u8]) -> u64? {
   for i in 0..length(text) {
     let c = text[i]
     if c < '0' or c > '9' { return none }
-    v = v * 10 + u64(c - '0') else { return none }
+    v = v * 10 + (c - '0') else { return none }
   }
   return v
 }
@@ -166,17 +166,17 @@ export fn put(w: &Writer, text: [u8]) {
 
 every(n: u32 in 0..=20) {
   let text = stack([u8; 20])
-  for i in 0..20 { text[i] = u8(i + 1) }
+  for i in 0..20 { text[i] = i + 1 }
   for used in 0..=21 {
     let to = stack([u8; 22])
     let w = stack(Writer)
     w.to = &to[0..20]
-    w.used = u64(used)
+    w.used = used
     put(w = &w, text = text[0..n])
     let fits = used + n <= 20
     w.full == not fits
     w.used == u64(if fits then used + n else used)
-    for i in 0..22 { to[i] == (if fits and i >= used and i < used + n then u8(i - used + 1) else 0) }
+    for i in 0..22 { to[i] == (if fits and i >= used and i < used + n then i - used + 1 else 0) }
   }
 }
 
@@ -204,8 +204,8 @@ every(value: u64) {
     let w = stack(Writer)
     w.to = to
     put_low(w = &w, value = value, count = count)
-    w.used == u64(min(count, 8)) and not w.full
-    for i in 0..10 { to[i] == (if i < min(count, 8) then u8((value >> u64(i * 8)) & 255) else 0) }
+    w.used == min(count, 8) and not w.full
+    for i in 0..10 { to[i] == (if i < min(count, 8) then (value >> (i * 8)) & 255 else 0) }
   }
 }
 
@@ -216,7 +216,7 @@ export fn put_number(w: &Writer, value: u64) {
   var first: u32 in 0..20 = 0
   for i in 0..20 {
     first = 19 - i
-    text[19 - i] = u8('0' + rest % 10)
+    text[19 - i] = '0' + rest % 10
     rest /= 10
     if rest == 0 { break }
   }
@@ -262,12 +262,12 @@ fn fewest(part: u64 in 0..65536) -> bool {
       else if d.count == 3 then exact * 1000
       else if d.count == 4 then exact * 10000
       else exact * 100000)
-  if raw(literal(digits = d.value, count = d.count)) != i64(part) or nearest != i64(d.value) { return false }
+  if raw(literal(digits = d.value, count = d.count)) != part or nearest != d.value { return false }
   if d.count == 0 { return part == 0 }
   let below = (part * tens[d.count - 1]) >> 16
   return d.value % 10 != 0
-      and raw(literal(digits = below, count = d.count - 1)) != i64(part)
-      and raw(literal(digits = below + 1, count = d.count - 1)) != i64(part)
+      and raw(literal(digits = below, count = d.count - 1)) != part
+      and raw(literal(digits = below + 1, count = d.count - 1)) != part
 }
 
 // Returns the fewest fractional digits (nearest, ties to even) whose decimal rounds back to `part / 2^16`.
@@ -290,7 +290,7 @@ fn shortest(part: u64 in 0..65536) -> Decimal {
 
 // Checks all 65,536 fractions in 8 batches of 8,192.
 every(block: u32 in 0..8) {
-  for i in 0..8192 { fewest(part = u64(block) * 8192 + u64(i)) }
+  for i in 0..8192 { fewest(part = block * 8192 + i) }
 }
 
 /// Appends the shortest decimal that rounds back to `value` as a literal does, with `-` for negative values and at most
@@ -304,7 +304,7 @@ export fn put_fixed(w: &Writer, value: fixed64) {
   let text = stack([u8; 22])
   var tail = fraction.value
   for i in 0..fraction.count {
-    text[21 - i] = u8('0' + tail % 10)
+    text[21 - i] = '0' + tail % 10
     tail /= 10
   }
   let end: u32 in 16..=22 = if fraction.count == 0 then 22 else 21 - fraction.count
@@ -313,7 +313,7 @@ export fn put_fixed(w: &Writer, value: fixed64) {
   var first: u32 in 1..22 = end - 1
   for i in 0..15 {
     first = end - 1 - i
-    text[first] = u8('0' + rest % 10)
+    text[first] = '0' + rest % 10
     rest /= 10
     if rest == 0 { break }
   }
@@ -337,7 +337,7 @@ fn reads_back(value: fixed64) -> bool {
   put_fixed(w = &w, value = value)
   let text = written(w = &w) else { return false }
   let back = fixed(text = text) else { return false }
-  let d = shortest(part = u64(abs(raw(value))) & 65535)
+  let d = shortest(part = (abs(raw(value))) & 65535)
   var after: u32 in 0..=5 = 0
   var digits: u64 = 0
   var point = false
@@ -421,11 +421,11 @@ every(whole: u32 in 0..=1000000, digits: u32 in 0..100000, negative: bool) {
   let w = stack(Writer)
   w.to = stack([u8; 24])
   put(w = &w, text = if negative then "-" else "")
-  put_number(w = &w, value = u64(whole))
+  put_number(w = &w, value = whole)
   put(w = &w, text = ".")
   let five = stack(Writer)
   five.to = stack([u8; 6])
-  put_number(w = &five, value = u64(digits) + 100000)
+  put_number(w = &five, value = digits + 100000)
   let six = written(w = &five) else { return false }
   let tail = six[1..] else { return false }
   put(w = &w, text = tail)
@@ -498,7 +498,7 @@ every(b: u8) {
       let room = stack([u8; 6])
       let short = stack(Writer)
       short.to = &room[0..5]
-      short.used = u64(used)
+      short.used = used
       put_hex(w = &short, bytes = bytes[0..n])
       let fits = used + 2 * n <= 5
       short.full == not fits
@@ -517,10 +517,10 @@ export fn written(w: &Writer) -> [u8]? {
 
 every(used: u32 in 0..=6, full: bool) {
   let to = stack([u8; 5])
-  for i in 0..5 { to[i] = u8(i + 1) }
+  for i in 0..5 { to[i] = i + 1 }
   let w = stack(Writer)
   w.to = to
-  w.used = u64(used)
+  w.used = used
   w.full = full
   let text = written(w = &w) else { return full or used > 5 }
   not full and used <= 5 and Views.equal(a = text, b = to[0..used])
