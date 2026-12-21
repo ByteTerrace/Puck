@@ -84,7 +84,7 @@ public sealed partial class Checker {
 
     /// <summary>Parses the element type and optional length expression of <c>[T]</c> or <c>[T; N]</c>.</summary>
     (Ty Element, Syntax? Count)? Made(Syntax s) {
-        if (s.Kind is not (SyntaxKind.ViewType or SyntaxKind.ArrayType) || s.Nodes.Count == 0) {
+        if (s.Kind is not (SyntaxKind.ViewType or SyntaxKind.ArrayType) || s.Nodes.Count == 0 || Elsewhere(s)) {
             return null;
         }
         var element = Stored(s.Nodes[0]);
@@ -297,6 +297,9 @@ public sealed partial class Checker {
         if (e is Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type: Ty.Plain { IsWhole: true } } c && c.A.Range.Within(Range.Of(c.Type.Pir!))) {
             return Over(c.A);
         }
+        if (e is Limit { Type: Ty.Plain { IsWhole: true } } l) {
+            return [.. all, .. Over(l.High)];
+        }
         if (e is not Operate { Type: Ty.Plain { IsWhole: true } } o) {
             return all;
         }
@@ -330,6 +333,7 @@ public sealed partial class Checker {
         // What is added and stopped at the end of the type is at least what it was added to.
         Operate { Type: Ty.Plain { IsWhole: true }, Mode: Mode.Sat, Op: Arith.Add } o => [(o, 0), .. o.B.Range.Low >= 0 ? new[] { (o.A, BigInteger.Zero) } : [], .. o.A.Range.Low >= 0 ? new[] { (o.B, BigInteger.Zero) } : []],
         Operate { Type: Ty.Plain { IsWhole: true }, Op: Arith.Max } o => [(o, 0), .. Under(o.A), .. Under(o.B)],
+        Limit { Type: Ty.Plain { IsWhole: true } } l => [(l, 0), .. Under(l.Low)],  // Its lower end is proved to be at most its upper one.
         _ => [(e, 0)],
     };
 
@@ -341,6 +345,10 @@ public sealed partial class Checker {
         // max(x, y) <= b holds only if both operands are <= b.
         if (Unled(a) is Operate { Op: Arith.Max } m) {
             return Proves(m.A, k, b) && Proves(m.B, k, b);
+        }
+        // What lies under both sides lies under the lesser, and what lies under a number and its upper stop lies under it once it is stopped there.
+        if (Unled(b) is Operate { Op: Arith.Min } n && Proves(a, k, n.A) && Proves(a, k, n.B) || Unled(b) is Limit stopped && Proves(a, k, stopped.X) && Proves(a, k, stopped.High)) {
+            return true;
         }
         if (Middle(a) is var (_, high, less) && Proves(high, k - less, b) || Middle(b) is var (low, _, _) && Proves(a, k, low)) {
             return true;
@@ -748,10 +756,16 @@ public sealed partial class Checker {
                 Help = "Take the room as a parameter, such as `room: &[T]`, or keep indices.",
             }, Stand(s.Span, "0"));
         }
-        if (!element.CanStart || element is { BeginsApart: true, InPlace: true }) {
+        if (Unmet(element) is var (told, wrong, carrier)) {
+            return Bad("R021", first.Span, new($"The start values of `{told}` do not satisfy `{wrong.Said}`") {
+                Note = carrier is null ? "`stack` starts every member with its default, or with zero." : $"An enum starts with its first value, and `{carrier}` carries zeros then.",
+                Help = carrier is null ? $"Give the members of `{told}` defaults that do." : "Put a value first that carries nothing.",
+            }, Stand(s.Span, "0"));
+        }
+        if (!element.CanStart) {
             return Bad("A003", first.Span, new($"Stack buffer element type `{element}` has nothing to start with") {
                 Note = "`stack` starts every member with its default, or with zero.",
-                Help = element.InPlace ? "Use elements whose arrays start with zeros." : "Give each member that cannot be zero a default.",
+                Help = "Give each member that cannot be zero a default.",
             }, Stand(s.Span, "0"));
         }
         // Arrays without addresses or floats can stay in simulation. A struct buffer yields a reference.
@@ -791,10 +805,7 @@ public sealed partial class Checker {
         var i = new Variable("i", Ty.U64, VariableKind.Local, default);
         var most = (long)count.Range.High;
         var nth = new Read(Whole(i)) { Range = new(0, Math.Max(most - 1, 0)) };
-        var each = new MemoryWrite(element, new Advance(at, nth, new Ty.View(element, true).Stride), Rebuilt(element, new(Begins(element).SelectMany(x => x))));
-        return new Sequence(new[] { store, new Count(i, Constant(Ty.U64, 0), count, most, new Statement[] { each }) }, As(at));
-
-        static IEnumerable<Seq<UInt128>> Begins(Ty t) => t is Ty.Record r ? r.Members.SelectMany(m => m.Start ?? Begins(m.Type)) : t.Leaves.Select(l => new Seq<UInt128>(new UInt128[l.Lanes]));
+        return new Sequence(new[] { store, new Count(i, Constant(Ty.U64, 0), count, most, Beginning(element, null)(Stepped(at, nth, new Ty.View(element, true))).ToArray()) }, As(at));
     }
 
     // ---- Whole-array copy and compare
@@ -814,21 +825,21 @@ public sealed partial class Checker {
     static long Bytes(Ty type) => Measure.Of(type.InMemory(), LayoutRule.State).Size;
 
     /// <summary>Rejects byte copies of views, which may outlive their buffers.</summary>
-    static bool Copies(Ty type) => type switch { Ty.Array a => Copies(a.Element), Ty.Record r => r.Members.All(m => Copies(m.Type)), Ty.Enum => true, _ => type.Held is not null };
+    static bool Copies(Ty type) => type switch { Ty.Array a => Copies(a.Element), Ty.Record r => r.Members.All(m => Copies(m.Type)), Ty.Enum or Ty.Population => true, _ => type.Held is not null };
 
     /// <summary>Returns whether <paramref name="e"/> is copied or compared in place as an array or array-containing struct.</summary>
-    static bool Lies(Expr e) => Entire(e) is not null || e is MemoryRead { Type: Ty.Record { InPlace: true } };
+    static bool Lies(Expr e) => Entire(e) is not null || e is MemoryRead { Type: Ty.Record { InPlace: true } or Ty.Population };
 
     /// <summary>Checks the right-hand side of a whole-array copy or comparison.</summary>
     Expr Like(Expr b, Ty type, Span at, Edit stand) =>
-        type is Ty.Record && b.Type.Held is not null ? Bad("T001", at, $"Expected `{type}`, but {Quoted(Text(at), "the right operand")} has type `{b.Type}`", stand) : Coerce(b, type, at);
+        type is Ty.Record or Ty.Population && b.Type.Held is not null ? Bad("T001", at, $"Expected `{type}`, but {Quoted(Text(at), "the right operand")} has type `{b.Type}`", stand) : Coerce(b, type, at);
 
     /// <summary>Byte size threshold above which copies and comparisons emit a loop instead of unrolled operations.</summary>
     const int Unrolled = 128;
 
     /// <summary>Validates and evaluates both operands of a whole-array copy or comparison once in source order.</summary>
     (List<Statement> First, Expr A, Expr B, long Bytes)? Arrays(Expr a, Func<Ty, Expr> other, Span span, bool compared) {
-        var record = a.Type as Ty.Record;
+        var record = a.Type is Ty.Record or Ty.Population ? a.Type : null;
         var type = record ?? (Ty)(Entire(a)! with { Writes = false });
         var held = record ?? ((Ty.View)type).Element;
         if (held.IsOpen) {
@@ -887,7 +898,7 @@ public sealed partial class Checker {
             }, Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
-        if (target is not MemoryRead { Type: Ty.Record } && Entire(target) is null) {
+        if (target is not MemoryRead { Type: Ty.Record or Ty.Population } && Entire(target) is null) {
             Error("T011", left.Span, new($"Cannot assign directly to `{left.Text}` of type `{target.Type}`") {
                 Help = "Assign its members or elements individually.",
             }, Stand(new Span(left.Span.Start, right.Span.End), ""));
@@ -903,6 +914,10 @@ public sealed partial class Checker {
             code.Add(new Count(at.Root, Constant(Ty.U32, 0), Constant(Ty.U32, looped / 16), looped / 16, new[] { new MemoryWrite(Ty.Words, new Advance(to, new Read(at), 16), new MemoryRead(Ty.Words, new Advance(from, new Read(at), 16))) }));
         }
         code.AddRange(Words(looped, bytes, 16).Select(w => new MemoryWrite(w.Type, Past(to, w.At), new MemoryRead(w.Type, Past(from, w.At)))));
+        if (((target as MemoryRead)?.Type ?? Entire(target)) is { } copied) {
+            adds.Add(copied);  // Another population may come with it, in the middle of a loop over this one.
+            removes.Add(copied);
+        }
         return new Do(new Sequence(code.ToArray(), Constant(Ty.U32, 0))) { Overwrites = (target as MemoryRead)?.Type ?? Entire(target) };
     }
 
@@ -972,6 +987,7 @@ public sealed partial class Checker {
 
     /// <summary>Converts a view, array, or table to expected view type <paramref name="want"/>; returns null if not applicable.</summary>
     Expr? Fitted(Expr e, Ty want, Span span) {
+        if (want is Ty.View { Element: Ty.Population } && e is MemoryRead { Type: Ty.Population } crowd) e = OneOf(crowd);
         if (e.Type is Ty.Record rx && want is Ty.Record ry && (rx.Home, rx.Name) == (ry.Home, ry.Name) && rx != ry) {
             return Writable(ry) ? Bad("N011", span, new($"Cannot pass read-only `{rx}` as writable `{ry}`") { Help = "Pass writable storage, or change the parameter to a read-only type." }, Stand(span, Zero(ry))) : new Retyped(ry, e);
         }

@@ -56,12 +56,9 @@ public sealed class WorkedOut {
         }
         versions.Add(key, null);
         var constants = f.Params.Zip(given).Where(p => p.Second is not null).Select(p => (Instr)new Const(p.First, p.Second!.Select(v => Literals.Bits(p.First.Type.Element, v)).ToArray()));
-        var rest = f.Params.Zip(given).Where(p => p.Second is null).Select(p => p.First).ToArray();
+        var rest = f.Keeping(k => given[k] is null);
         var body = new Body(this);
-        var version = body.Run(f with {
-            Name = $"{f.Name}{FunctionSymbol.Made}{versions.Count}", ParamBindings = rest.Select(_ => (Pir.Binding?)null).ToArray(),
-            Body = new Region(rest, constants.Concat(f.Body.Body).ToArray()),
-        });
+        var version = body.Run(rest with { Name = $"{f.Name}{FunctionSymbol.Made}{versions.Count}", Body = rest.Body with { Body = constants.Concat(f.Body.Body).ToArray() } });
         if (body.Count == 0) {
             return null;
         }

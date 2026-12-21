@@ -90,8 +90,19 @@ public sealed partial class Checker {
         }
         var writes = types.Any(t => t is Ty.Ref || Writable(t));
         var before = flow.Clone();
+        var told = Moves;
+        // Any block of the call can run before any other, so each is bound with what all of them may change forgotten.
+        foreach (var block in args.Select(x => x.Value).Where(v => v.Kind == SyntaxKind.Handed).Select(v => v.Child(SyntaxKind.Block)).OfType<Syntax>()) {
+            Changed(block);
+        }
         foreach (var (a, i) in args.Select((a, i) => (a, i)).Where(x => types[x.i] is Ty.Behaviour)) {
             values[i] = GivenFor(a.Value, (Ty.Behaviour)types[i], a.Name ?? "", s, writes);
+            if (types.SelectMany(PopulationsIn).FirstOrDefault(p => Changed(p, told)) is not { } gone) continue;
+            // A loop asks whether its members still live only where it can see that one may go.
+            values[i] = Bad("T036", a.Value.Span, new($"This block adds or removes members of `{gone.Field}`, which the function that runs it was given") {
+                Note = "The function may be going over them.",
+                Help = $"Let the block answer whether a member goes, with `-> bool`, and let the function take `&{gone.Field}` and remove it.",
+            }, Stand(s.Span, ""));
         }
         atCall = before;
         return values.Any(v => v.Type.IsUnknown) ? null : new Seq<Expr>(values);

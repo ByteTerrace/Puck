@@ -143,8 +143,47 @@ public static unsafe class CoresLaws {
         }
         """;
 
+    /// <summary>Loops that a step leaves because of what it counts. A step after that one would read past <c>from</c>, or divide by zero, though every step in its order is proved not to.</summary>
+    const string Counting = """
+        module Loops
+
+        export fn beside(from: [u32; 200]) -> u32 {
+          var at: u32 in 0..=199 = 0
+          for i in 0..5000 {
+            if from[at] == 9 or at == 199 { break }
+            at += 1
+          }
+          return at
+        }
+
+        export fn itself(from: [u32; 200], n: u32 in 0..=5000) -> u32 {
+          var at: u32 in 0..=199 = 0
+          while at < n bound 5000 {
+            if from[at] == 9 { break }
+            if at == 199 { break }
+            at += 1
+          }
+          return at
+        }
+
+        export fn shares(from: [u32; 200]) -> u32 {
+          var left: u32 in 1..=100 = 100
+          for i in 0..5000 {
+            if from[0] / left > from[1] { break }
+            if left < 2 { break }
+            left -= 1
+          }
+          return left
+        }
+        """;
+
     public static void Ranges() {
         Run(1, 60);
+        var counting = Compiled(Counting);
+        foreach (var name in new[] { "beside", "itself", "shares" }) {
+            var tried = Compiler.Split.Run(counting, (f, l) => f.Name == name && Apart.Of(counting, f, l, faults: true) is Apart.Free free ? (free, 1) : null);
+            Assert.True(tried.Loops.All(l => l.Steps is null), $"`{name}` runs in ranges, and a step behind the one that leaves trusts what it counts");
+        }
         Assert.True(Differs(Met, "met", new Random(1), 60, new([], [], [], [], false)) is not null, "steps that meet eight apart were called free, and no order of their ranges showed it");
     }
 
