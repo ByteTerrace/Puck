@@ -2,7 +2,7 @@ namespace Puck.Pir;
 
 /// <summary>The cycles of calls among functions: which functions can be called again before an earlier call of theirs has returned.</summary>
 /// <remarks>
-/// The depth of every cycle is known (<c>spec/pir.md §3.10</c>). Its <see cref="Function.Counted"/> functions count their open calls together. Where the calls of
+/// The depth of every cycle is known (<c>spec/pir.md §3.11</c>). Its <see cref="Function.Counted"/> functions count their open calls together. Where the calls of
 /// counted functions are left out, every function that still lies on a cycle has a proved <see cref="Function.Depth"/>.
 /// </remarks>
 public sealed class Recursion {

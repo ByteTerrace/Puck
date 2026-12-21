@@ -472,7 +472,7 @@ public static partial class Explain {
               on = false
             }
             """),
-        new("E016", "A script that starts or stops itself would lose that at its next `wait`, so it is refused, also through a function.",
+        new("E016", "A script that starts or stops itself would lose that at its next `wait`, so it is refused, also through a function. The script of a population's member can start itself for another member.",
             """
             module Bell
             state { rings: u32 = 0 }
@@ -1743,7 +1743,7 @@ public static partial class Explain {
             module Fields
             fn row(wide: u32, tall: u32, y: u32) -> u32 where y < tall { return y }
             """),
-        new("T048", "A population `[T; ..=N]` is a field of `state`, and a member is reached by its name, which may lead to nobody.",
+        new("T048", "A population `[T; ..=N]` lies in the state, by itself or in a struct, and a member is reached by its name, which may lead to nobody.",
             """
             module Meadow
             struct Sheep { mark: u32 }

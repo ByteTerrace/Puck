@@ -167,12 +167,15 @@ public static unsafe class RecursionLaws {
     const byte Paint = 0xA5;
 
     /// <summary>Calls <paramref name="function"/> over a stack filled with one byte, and returns with the answer how many bytes below this call were written.</summary>
+    /// <remarks>Now and then .NET stops the thread and writes there too, or compiles something. So the least of several rounds counts.</remarks>
     static (long Answer, ulong Used) OnPaintedStack(Native native, string function, params long[] args) {
-        (long, ulong) result = default;
+        (long Answer, ulong Used) result = (0, ulong.MaxValue);
         var entry = native.Entry(function);
         var thread = new Thread(() => {
-            // The first round compiles what the second one runs.
-            for (var round = 0; round < 2; round++) result = Once(entry, args);
+            for (var round = 0; round < 3; round++) {
+                var (answer, used) = Once(entry, args);
+                result = (answer, Math.Min(result.Used, used));
+            }
         }, 4 * Painted);
         thread.Start();
         thread.Join();

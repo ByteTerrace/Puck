@@ -129,7 +129,7 @@ every(n: u64, digit: u8 in 0..10, text: [u8]) {
   one[0] = '0' + digit
   put(w = &w, text = one)
   let longer = written(w = &w) else { return false }
-  let more = number(text = longer) else { return n == 0 or n * 10 + digit > 18446744073709551615 }
+  let more = number(text = longer) else { return n == 0 or n * 10 + digit > greatest(u64) }
   more == n * 10 + digit
   let read = number(text = text) else { return true }
   length(text) <= 20
@@ -141,7 +141,7 @@ every(n: u64, digit: u8 in 0..10, text: [u8]) {
 
 example {
   let most = number(text = "18446744073709551615") else { return }
-  most == 18446744073709551615
+  most == greatest(u64)
   let _ = number(text = "03") else { return true }
   false
 }
@@ -408,7 +408,7 @@ export fn fixed(text: [u8]) -> fixed64? {
   // so rounding half up rounds as a literal does.
   let near = ((u128(part) << 17) + scale) / (scale << 1)
   let size = (u128(whole) << 16) + near
-  if size > 9223372036854775807 { return none }
+  if size > greatest(i64) { return none }
   let r = i64(size)
   return from_raw(if negative then -r else r)
 }

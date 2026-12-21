@@ -13,7 +13,7 @@ const most_passes: u32 = 16
 const group_size: u32 = 64
 const kernel_mode: u32 = 2
 const frames: u64 = 2                // Frames in flight.
-const nothing: u32 = 0xFFFFFFFF      // Sentinel offset for passes that read no present fields.
+const nothing: u32 = greatest(u32)     // Sentinel offset for passes that read no present fields.
 
 // Frame program binary format (`spec/frame.md` §4).
 
@@ -671,7 +671,7 @@ fn refused_statistic(host: Host, s: &Vk.PipelineExecutableStatisticKHR, pass: u3
   // BOOL32 uses the low 32 bits; FLOAT64 is non-zero when any non-sign bit is set (logged as raw bits).
   var value = s.value.u64
   let floats = s.format == i32(Vk.PipelineExecutableStatisticFormatKHR.float64)
-  if s.format == i32(Vk.PipelineExecutableStatisticFormatKHR.bool32) { value = value & 0xFFFFFFFF }
+  if s.format == i32(Vk.PipelineExecutableStatisticFormatKHR.bool32) { value = value & greatest(u32) }
   if floats { value = value & 0x7FFFFFFFFFFFFFFF }
   if value == 0 or not spill_statistic(name = address(s.name)) { return false }
   let line = stack(512)
@@ -785,7 +785,7 @@ fn prepare_into(
       let count = Pass(pass).vertices
       let stride = Pass(pass).instances
       if count == 0
-          or count > group_size * 65535
+          or count > group_size * greatest(u16)
           or stride == 0
           or stride > 8
           or stride == 5

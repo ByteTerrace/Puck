@@ -9,6 +9,15 @@ signature and the first sentence of its documentation. `puckc ask chance`
 points to the module alongside matching names. `puckc explain T011` lists
 examples by case. Use `puckc explain T011.stack` for the local buffer edit.
 
+## The front end in Puck
+
+[Words](../../src/compiler/words.puck) scans UTF-8 bytes,
+[Grammar](../../src/compiler/grammar.puck) parses the tokens into a flat tree and
+[Form](../../src/compiler/form.puck) formats it. The caller supplies the buffers.
+[`compiler/same`](../Laws/CompilerLaws.cs) compares diagnostic codes and UTF-8
+byte spans with the C# front end that `puckc` uses. For sources that parse
+without diagnostics it also compares the formatted text.
+
 ## Playing worlds
 
 For [live edits and headless play](../../spec/author.md#change-speed-during-a-crossing),

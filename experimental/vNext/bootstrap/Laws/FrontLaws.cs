@@ -168,7 +168,7 @@ public static partial class FrontLaws {
         // Scripts. A fact about state does not outlive a `wait`, not even of a field that the script never writes.
         ("R001", Waiting, "  shut = sat(shut + far)", "  if shut > 5 { return }\n  wait 1\n  shut += 1"), ("R001", Waiting, "  stock -= 1", "  wait 1\n  stock -= 1"),
         ("R011", Waiting, "  shut = sat(shut + far)", "  if shut > 3 { return }\n  items[shut] = 1\n  wait 1\n  items[shut] = 0"),
-        ("N009", Riding, "cars[1].ride(to = 2)", "ride(to = 2)"), ("T026", Riding, "cars: [Car; 2]", "cars: [Car?; 2]"), ("T026", Riding, "cars: [Car; 2]", "cars: Car"), ("T026", Riding, "  cars: [Car; 2]\n", ""),
+        ("N011", Riding, "cars[1].ride(to = 2)", "let car = cars[1]\n    car.ride(to = 2)"), ("N009", Riding, "cars[1].ride(to = 2)", "ride(to = 2)"), ("T026", Riding, "cars: [Car; 2]", "cars: [Car?; 2]"), ("T026", Riding, "cars: [Car; 2]", "cars: Car"), ("T026", Riding, "  cars: [Car; 2]\n", ""),
         ("T026", Riding, "car: &Car", "car: &State"), ("N002", Riding, "floor: u32 = 0", "ride: u32 = 0"), ("E005", Riding, "next(noise)", "draw(noise, 1)"), ("E005", Riding, "[Car; 2]", "[Car; 70000]"),
         ("E016", Riding, "  car.floor = to", "  cars[0].ride(to = 1)\n  car.floor = to"), ("A013", Riding, "  wait 2 seconds", "  let other = &cars[0]\n  wait 2 seconds\n  other.floor = 1"),
         ("A013", Waiting, "let far: u32 = stock", "let far = stock"), ("A013", Waiting, "let far: u32 = stock", "let far: u32 = stock\n  let v = &items\n  wait 1\n  v[0] = 0"),
@@ -191,6 +191,7 @@ public static partial class FrontLaws {
         ("R021", View, "BODY", "struct Bounds { least: fixed64x2 greatest: fixed64x2 } where all(least <= greatest)\nfn f(b: &Bounds, to: fixed64) { if to <= b.greatest.y { b.least.x = to } }"),
         ("E015", Waiting, "own.knock(at = 1)", "wait 1"), ("E015", Waiting, "  // more", "  wait until shut > 1"), ("E015", Waiting, "let far: u32 = stock", "let far: u32 = stock - 1 else { wait 1 return }"),
         ("E015", Waiting, "  shut = sat(shut + far)\n", "  each(do = (i) { shut = i wait 1 })\n  shut = sat(shut + far)\n"),
+        ("R020", Waiting, "script knock(at: u32 in 0..4)", "script knock(at: u32 in 0..4) where at > 1"), ("T047", Waiting, "script knock(at: u32 in 0..4)", "script knock(at: u32 in 0..4) where at > 5"),
         ("E016", Waiting, "  shut = sat", "  knock.stop()\n  shut = sat"), ("E016", Waiting, "  shut = sat", "  close(own = &state)\n  shut = sat"),
         ("R009", Waiting, "while true { wait 1 if", "while true { if shut == 3 { continue } wait 1 if"), ("R009", Waiting, "while true { wait 1 if", "while shut < 9 { if shut == 3 { wait 1 } if"),
         ("T022", Waiting, "  // more", "  let r = knock(at = 1)\n  shut = r"), ("N010", Waiting, "knock.left == 0", "knock.lefts == 0"), ("N011", Waiting, "  // more", "  knock.due = 3"),
@@ -463,7 +464,37 @@ public static partial class FrontLaws {
         return (text, c, rounds);
     }
 
+    /// <summary>What a pass proves about numbers that it reads twice with <c>latest</c>, and the code that refuses the others.</summary>
+    static readonly (string? Code, string Body)[] SnapshotReads = [
+        (null, "return u32(latest(span.high) - latest(span.low))"),
+        (null, "return u32(latest(spans[i].high) - latest(spans[i].low))"),
+        (null, "if let s = latest(some) { return u32(s.high - s.low) } return 0"),
+        (null, "return u32(latest(box.to.x) - latest(box.from.x))"),
+        (null, "if latest(at) < 8 { return table[latest(at)] } return 0"),
+        (null, "if latest(at) < 7 { return table[latest(at) + 1] } return 0"),
+        (null, "if latest(span.low) <= latest(spans[i].low) { return u32(latest(spans[i].low) - latest(span.low)) } return 0"),
+        ("R001", "return u32(latest(span.low) - latest(span.high))"),
+        ("R001", "return u32(latest(spans[0].high) - latest(spans[1].low))"),
+        ("R001", "return u32(latest(box.to.x) - latest(box.from.y))"),
+        ("R005", "if latest(at) < 9 { return table[latest(at)] } return 0"),
+        ("R005", "if latest(at) < 8 { return table[latest(other)] } return 0"),
+        ("R005", "if shown(at) < 8 { return table[latest(at)] } return 0"),
+        ("R005", "var k = i if latest(row[k]) < 8 { k += 1 return table[latest(row[k])] } return 0"),
+        ("R001", "return u32(shown(span.high) - shown_before(span.low))"),
+    ];
+
     public static void Refused() {
+        foreach (var (code, body) in SnapshotReads) {
+            var snapshotRead = Compile($$"""
+                module Shown
+                struct Span { low: i32 in 0..=100 = 0 high: i32 in 0..=100 = 9 } where low <= high
+                struct Box { from: i32x2 in 0..=9 = (0, 0) to: i32x2 in 0..=9 = (1, 1) } where all(from <= to)
+                state { span: Span = Span() spans: [Span; 4] some: Span? = none box: Box = Box() at: u32 = 3 other: u32 = 3 row: [u32; 4] }
+                const table: [u32; 8] = [1, 2, 3, 4, 5, 6, 7, 8]
+                pass values: compute(2) { kernel(i: element_index) -> u32 { {{body}} } }
+                """);
+            Assert.Equal(code ?? "", string.Join(' ', snapshotRead.Diagnostics.Select(d => d.Code).Distinct()), body);
+        }
         const string function = "module M\nfn f(heat: u8, glow: u8, shield: bool) {}\n";
         var omitted = Compile(function + "example { f(heat = 2, shield = true) }");
         Assert.True(omitted.All is [{ Code: "T018", Message.Help: { } add }] && add.Contains("`glow`"), $"Name the missing argument.\n{string.Join('\n', omitted.All)}");
@@ -479,6 +510,12 @@ public static partial class FrontLaws {
             var order = Compile("module Test\nfn f(x: u8) -> u8 { return x }\nusual" + gap + "(x: u8) { f(x = x) }\nexample { true }\n");
             Assert.True(order.All is [{ Code: "X001", Message.Help: { } move }] && move.Contains("`usual`"), $"A test after `usual` needs a placement error.\n{string.Join('\n', order.All)}");
         }
+        // A world whose port reads an export that has an error is not composed.
+        var worlds = new Session().Compile([
+            new Source("reader.puck", "module Reader\nimport Sender\ninput level: u32?\nworld reader { rate 60 port level from sender.level Reader(level = level) budget { cpu 64 KiB, gpu 1 MiB } }\n"),
+            new Source("sender.puck", "module Sender\nstate { level: u32 = 1 }\nworld sender { rate 60 Sender() export level = Sender.level budget { cpu 64 KiB, gpu 1 MiB } }\n"),
+        ], true);
+        Assert.True(worlds.All.Any(e => e.Code == "N010") && worlds.Worlds.Count == 0, $"A module that does not export its state needs N010, and no world:\n{string.Join('\n', worlds.All)}");
         var kernels = Compile(GpuLaws.Kernels);
         Assert.True(kernels.Succeeded, string.Join('\n', kernels.Diagnostics));
         const string beacons = """

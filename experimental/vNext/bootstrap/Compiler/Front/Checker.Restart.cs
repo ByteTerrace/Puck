@@ -82,8 +82,6 @@ public sealed partial class Checker {
         void Give(Argument a, Variable field) {
             if (ScriptSymbol.Is(field.Type)) {
                 NotWritten(field.Name, a.Value, Stand(right.Span, "State()"));
-            } else if (field.Type is Ty.Population) {
-                Error("T048", a.Value.Span, new($"`{field.Name}` starts without members") { Help = $"Add them after this line, with `{field.Name}.add(...)`." }, Stand(right.Span, "State()"));
             } else if (fields && !field.Type.InPlace) {
                 var value = Unwrapped(() => Fit(a.Value, field.Type));
                 if (value.Type.IsUnknown) return;
@@ -118,12 +116,14 @@ public sealed partial class Checker {
         for (var i = 0; i < offsets.Length; i++) {
             var type = module.Fields[i].Variable.Type;
             // The clock tells a pass the tick, and is none of what the author declares.
-            if (type is Ty.Population || module.Fields[i].Variable.Name == Scripts.Clock) {
+            if (type.IsPeopled || module.Fields[i].Variable.Name == Scripts.Clock) {
                 Fill(from, offsets[i]);
                 from = offsets[i] + (int)Bytes(type);
             }
-            if (type is Ty.Population p) {
-                body.Add(new Do(Emptied(module.Syntax, new MemoryRead(p, Past(self, offsets[i])) { Viewed = true }, p)) { Overwrites = p });
+            if (type.IsPeopled) {
+                var at = Past(self, offsets[i]);
+                body.AddRange(Blank(module.Syntax, at, type));
+                body.AddRange(Beginning(type, null)(at));
             }
         }
         Fill(from, layout.Size);

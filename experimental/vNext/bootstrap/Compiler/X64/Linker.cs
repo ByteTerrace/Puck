@@ -170,32 +170,39 @@ public static class Linker {
         /// <param name="slots">Platform slots that come first, so that the code of another target finds them in the same order.</param>
         public MachineCode Link(IReadOnlyList<string> roots, Func<Tiered<FunctionCode>, FunctionCode> end, IReadOnlyList<Signature>? slots = null) {
             var made = new Dictionary<string, FunctionCode>(StringComparer.Ordinal);
-            var platforms = new List<Signature>();
+            var platforms = new List<Signature>(slots ?? []);
+            var called = new HashSet<Signature>();
             var order = new List<string>();
             var waiting = new Queue<string>(roots);
             // What the roots reach is made side by side, as no function needs another's code. A test that watches the emitter is told of one after the other.
             ahead ??= Emitter.Watch.Value is null ? stages.Run("emit", () => Ahead([.. Bodies.Reached(waiting, functions)], Make)) : [];
-            foreach (var c in slots ?? []) Slot(c);
-            while (waiting.TryDequeue(out var name)) {
-                if (made.ContainsKey(name)) {
-                    continue;
-                }
-                var code = end(Of(name));
-                made.Add(name, code);
-                order.Add(name);
-                // Enqueue every function referenced by a direct call or address fixup.
-                foreach (var called in code.Fixups.Where(x => x.Target.Kind == SymbolKind.Function)) {
-                    waiting.Enqueue(called.Target.Name);
-                }
-                foreach (var slot in code.Fixups.Where(x => x.Target.Kind == SymbolKind.Import && x.Target.Name.StartsWith("c ", StringComparison.Ordinal))) {
-                    Slot(Signature.Parse(slot.Target.Name));
+            Place();
+            // A slot that only the other target calls has its thunks here too.
+            foreach (var c in platforms.ToList()) Slot(c);
+            Place();
+
+            void Place() {
+                while (waiting.TryDequeue(out var name)) {
+                    if (made.ContainsKey(name)) {
+                        continue;
+                    }
+                    var code = end(Of(name));
+                    made.Add(name, code);
+                    order.Add(name);
+                    // Enqueue every function referenced by a direct call or address fixup.
+                    foreach (var next in code.Fixups.Where(x => x.Target.Kind == SymbolKind.Function)) {
+                        waiting.Enqueue(next.Target.Name);
+                    }
+                    foreach (var slot in code.Fixups.Where(x => x.Target.Kind == SymbolKind.Import && x.Target.Name.StartsWith("c ", StringComparison.Ordinal))) {
+                        Slot(Signature.Parse(slot.Target.Name));
+                    }
                 }
             }
 
             // Platform slot signatures require both SysV and Win64 outbound thunks.
             void Slot(Signature c) {
-                if (platforms.Contains(c)) return;
-                platforms.Add(c);
+                if (!called.Add(c)) return;
+                if (!platforms.Contains(c)) platforms.Add(c);
                 waiting.Enqueue(Thunks.Outbound(c.On(Convention.SysV)).Name);
                 waiting.Enqueue(Thunks.Outbound(c.On(Convention.Win64)).Name);
             }

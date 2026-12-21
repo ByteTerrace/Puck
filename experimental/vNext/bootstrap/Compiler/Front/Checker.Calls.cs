@@ -32,7 +32,7 @@ public sealed partial class Checker {
         ["latest"] = 1, ["shown"] = 1, ["shown_now"] = 1, ["shown_before"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["shade_sin"] = 1, ["shade_cos"] = 1, ["shade_angle"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
-        ["next"] = 1, ["draw"] = 2, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
+        ["next"] = 1, ["draw"] = 2, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["greatest"] = 1, ["least"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
         ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["claim"] = 3,
     };
 
@@ -434,7 +434,7 @@ public sealed partial class Checker {
             asked = true;
             Fail(new Allowed(f));
         }
-        return Ending(Told(new Invoke(new Callee.Local(f, with), args) { Allowed = asks }, s), facts, args);
+        return Stirred(Ending(Told(new Invoke(new Callee.Local(f, with), args) { Allowed = asks }, s), facts, args), args);
     }
 
     /// <summary>Maximum interpreter instructions allowed when evaluating a single constant call.</summary>
@@ -574,10 +574,11 @@ public sealed partial class Checker {
     };
 
     /// <summary>Forgets tracked memory on writable calls. An owner alone cannot change this module’s state. Records the call span.</summary>
-    Invoke Told(Invoke call, Syntax s) {
+    /// <param name="within">The place that the call writes nothing outside of, if that is known.</param>
+    Invoke Told(Invoke call, Syntax s, MemoryRead? within = null) {
         stirred.AddRange(call.Args.Select(a => a.Type switch { Ty.Ref r => (Ty)r.Target, Ty.View { Writes: true, Element: Ty.Population p } => p, Ty.Owner o => o, _ => Ty.None }));
         if (call.Args.Any(a => a.Type is Ty.Ref || Writable(a.Type))) {
-            flow.Wrote();
+            flow.Wrote(within is null ? null : SpotOf(within.At), within?.Type);
         } else if (call.Args.Any(a => a.Type is Ty.Owner)) {
             flow.End(p => p.Root.Kind != VariableKind.State && !(p.Root.Type is Ty.Ref { Target: var target } && target == OwnState()));
         }
@@ -801,7 +802,7 @@ public sealed partial class Checker {
             return Known(s, from, export, args);
         }
         var symbol = Elsewhere(from, export, member.Span, s.Span);
-        return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol, with), args), s), facts, args);
+        return args is null ? UnknownValue : Stirred(Ending(Told(new Invoke(new Callee.Outside(symbol, with), args), s), facts, args), args);
     }
 
     /// <summary>Records a call of another module's function, written as <paramref name="name"/>.</summary>
@@ -1089,8 +1090,11 @@ public sealed partial class Checker {
                 if (a is Literal && m is Literal) {
                     return Constant(a.Type, extracts ? Int.Extract(kind, a.Range.Low, m.Range.Low) : Int.Deposit(kind, a.Range.Low, m.Range.Low));
                 }
-                // Deposit sets only masked bits (at most the mask). Extract packs kept bits downward (at most both `a` and the mask popcount bound).
-                var high = extracts ? BigInteger.Min(a.Range.High, (BigInteger.One << (int)m.Range.High.GetBitLength()) - 1) : m.Range.High;
+                // An extract moves bits down only, into as many as the mask has. A deposit sets bits of the mask only, the lowest first. Of a mask that is not known, only its length is.
+                var (length, known) = (a.Range.High.GetBitLength(), m.Range.Low == m.Range.High);
+                static BigInteger Ones(long count) => (BigInteger.One << (int)count) - 1;
+                var high = extracts ? BigInteger.Min(a.Range.High, Ones(known ? (long)BigInteger.PopCount(m.Range.High) : m.Range.High.GetBitLength()))
+                    : known ? Int.Deposit(kind, Ones(length), m.Range.High) : m.Range.High;
                 return new DepositStep(a.Type, a, m, extracts) { Range = new(0, high) };
             }
             case "sha256_rnds2" or "sha256_msg1" or "sha256_msg2": {
@@ -1102,6 +1106,15 @@ public sealed partial class Checker {
                 var asked = args.Select(x => Unwrapped(() => Fit(x.Value, Ty.U32))).ToArray();
                 Node(s.Span, AsksWhich, true);
                 return asked.Any(x => x.Type.IsUnknown) ? UnknownValue : new ProcessorQuery(asked[0], asked[1]);
+            }
+            case "greatest" or "least": {
+                if (NumberNamed(first) is not { Type: { IsNumeric: true, IsVector: false, IsFloat: false } holds } named) {
+                    return Bad("T001", first.Span, new($"`{name}` expects the name of an integer or fixed-point type") {
+                        Help = $"Write a type such as `{name}(u32)`.",
+                    }, Stand(first.Span, "u32"));
+                }
+                var range = Range.Of(holds);
+                return Constant(named, name == "greatest" ? range.High : range.Low);
             }
             case "bits": return NumberNamed(first) is { Type: { IsNumeric: true, IsVector: false } counts } ? Number(s, want, false, counts.Width.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 : Bad("T001", first.Span, new("`bits` expects a scalar numeric type name") {
@@ -1773,12 +1786,12 @@ public sealed partial class Checker {
         }
         if (part.Kind == SyntaxKind.Element && part.Nodes.Count == 2 && outer.Type is Ty.Array a) {
             var index = Index(part, a.Count);
-            return index.Type.IsUnknown ? null : outer with { Indices = outer.Indices.Append((index, new Ty.View(a.Element, false).Stride)).ToArray(), Type = a.Element };
+            return index.Type.IsUnknown ? null : outer with { Indices = outer.Indices.Append((index, new Ty.View(a.Element, false).Stride)).ToArray(), Type = a.Element, MemberOf = null };
         }
         if (part.Kind == SyntaxKind.Element && part.Nodes.Count == 2 && outer.Type is Ty.Population p) {
             var index = Index(part, p.Count);
             return index.Type.IsUnknown ? null : outer with {
-                Offset = outer.Offset + (int)OffsetIn(p, MembersAt), Indices = outer.Indices.Append((index, new Ty.View(p.Element, false).Stride)).ToArray(), Type = p.Element, Home = outer,
+                Offset = outer.Offset + (int)OffsetIn(p, MembersAt), Indices = outer.Indices.Append((index, new Ty.View(p.Element, false).Stride)).ToArray(), Type = p.Element, Home = outer, MemberOf = null,
             };
         }
         if (part.Kind == SyntaxKind.Select && part.Token(TokenKind.Name) is { } member && Inside(outer, part.TextOf(member), member.Span) is { } inside) {
@@ -1804,15 +1817,44 @@ public sealed partial class Checker {
 
     /// <summary>Resolves a struct member or vector lane inside a <c>shown</c> place.</summary>
     ShownPlace? Inside(ShownPlace outer, string name, Span span) {
-        static int Numbers(Ty type) => type.Leaves.Sum(l => l.Lanes);
         if (outer.Type is Ty.Record r && r.Find(name) is >= 0 and var i) {
             Noted(span, r, name, Uses.Reads);
-            return outer with {
-                Offset = outer.Offset + (outer.Rows is null ? Measure.Struct((StructType)r.ToLayout(), LayoutRule.State).Offsets[i] : r.Members.Take(i).Sum(m => Numbers(m.Type))), Type = r.Members[i].Type,
-            };
+            return MemberIn(outer, r, i);
         }
-        return outer.Type.Pir is { IsVector: true } v && name.Length == 1 && "xyzw"[..v.Lanes].IndexOf(name[0]) is >= 0 and var lane
-            ? outer with { Offset = outer.Offset + lane * (outer.Rows is null ? v.Kind.Size : 1), Type = ((Ty.Plain)outer.Type).Lane } : null;
+        return outer.Type.Pir is { IsVector: true } v && name.Length == 1 && "xyzw"[..v.Lanes].IndexOf(name[0]) is >= 0 and var lane ? LaneIn(outer, lane) : null;
+    }
+
+    static ShownPlace MemberIn(ShownPlace outer, Ty.Record r, int member) => outer with {
+        Offset = outer.Offset + (outer.Rows is null ? Measure.Struct((StructType)r.ToLayout(), LayoutRule.State).Offsets[member] : r.Members.Take(member).Sum(m => m.Type.Leaves.Sum(l => l.Lanes))),
+        Type = r.Members[member].Type, MemberOf = (outer, member),
+    };
+
+    static ShownPlace LaneIn(ShownPlace vector, int lane) =>
+        vector with { Offset = vector.Offset + lane * (vector.Rows is null ? vector.Type.Pir!.Kind.Size : 1), Type = ((Ty.Plain)vector.Type).Lane };
+
+    /// <summary>Makes a read that only a proof uses. It is not one of the reads of the pass.</summary>
+    T Unlisted<T>(Func<T> read) {
+        var pass = drawn;
+        drawn = null;
+        var made = read();
+        drawn = pass;
+        return made;
+    }
+
+    /// <summary>The state fields of owner inputs that <c>latest</c> has read. Each read makes a variable of its own, and a proof needs the same one.</summary>
+    readonly Dictionary<(Variable Input, int Field), Variable> ownedFields = [];
+
+    /// <summary>Names the number at <paramref name="place"/> of the snapshot in range proofs, or returns null if its index is not a sum of names.</summary>
+    Variable? SnapshotName(ShownPlace place, Ty type) {
+        if (!Counts(type)) return null;
+        var field = place.Field;
+        if (field.Of is { } input && !ownedFields.TryAdd((input, field.Index), field)) field = ownedFields[(input, field.Index)];
+        var spot = new Spot(field, 0, place.Offset, Seq<(Term, int)>.Empty);
+        foreach (var (index, stride) in place.Indices) {
+            if (Terms(index) is not var (names, plus) || names.Any(n => BigInteger.Abs(n.Times * stride) > int.MaxValue)) return null;
+            spot = spot with { Past = spot.Past + plus * stride, By = spot.By.Concat(names.Select(n => (n.Of, (int)(n.Times * stride)))).ToArray() };
+        }
+        return flow.In(spot, type);
     }
 
     /// <summary>Returns the owner input variable named by <paramref name="s"/>, or null otherwise.</summary>
@@ -1934,11 +1976,24 @@ public sealed partial class Checker {
             Place = named is null ? null : place,
         };
         drawn?.Samples.Add(read);
+        if (exact) {
+            read = read with { Source = place, Holds = SnapshotName(place, type) };
+            if (read.Holds is { } name) {
+                flow.Know(Whole(name), flow.Of(Whole(name)).Meet(leaf.Domain));
+                if (place.MemberOf is var (whole, member) && whole.Type is Ty.Record { Facts.Count: > 0 } r) {
+                    // What the struct says of its members holds in the snapshot, too. The members are read here without the facts of the struct.
+                    foreach (var fact in r.Facts.Where(f => f.Names.Any(n => n.Of == member))) {
+                        Learned(fact, i => Unlisted(() => ShownAt(call, part, MemberIn(whole, r, i) with { MemberOf = null })));
+                    }
+                }
+                read = read with { Range = flow.Of(Whole(name)) };
+            }
+        }
         return place.Stayed is { } stayed && read.At == Moment.Between && stored.IsFixed ? new Choose(type, stayed, read, read with { At = Moment.Now }) : read;
     }
 
     /// <summary>Offsets <paramref name="place"/> past the enum tag to point at the payload of <paramref name="name"/>.</summary>
-    static ShownPlace Inside(ShownPlace place, Ty.Value name) => place with { Offset = place.Offset + ((Ty.Enum)place.Type).Placed.Room, Type = name.Of!, At = place.At == Moment.Between ? Moment.Now : place.At };
+    static ShownPlace Inside(ShownPlace place, Ty.Value name) => place with { Offset = place.Offset + ((Ty.Enum)place.Type).Placed.Room, Type = name.Of!, MemberOf = null, At = place.At == Moment.Between ? Moment.Now : place.At };
 
     /// <summary>Maps shader <c>let</c> bindings and <c>match</c>/<c>if let</c> payload bindings to their <c>shown</c> state places.</summary>
     readonly Dictionary<Variable, ShownPlace> shownAs = [];

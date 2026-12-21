@@ -5,10 +5,10 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Runs 32 steps of a loop over bytes at once, one in each lane of a <c>u8x32</c>, where <see cref="Apart"/> says that its steps are free of each other.
+/// Runs 32 steps of a loop over bytes at once, or 16 over <c>u16</c>, or 8 over <c>u32</c>, one in each lane of 32 bytes (<see cref="PType.Full"/>), where <see cref="Apart"/> says that its steps are free of each other.
 /// </summary>
 /// <remarks>
-/// A block of 32 steps needs each load and store to go through memory byte by byte, and each value that is stored to be worked out in 8 bits. What depends only on the
+/// A block of steps needs each load and store to go through memory one number after the other, all of one size, and each value that is stored to be worked out in as many bits. What depends only on the
 /// number of the step, such as whether a neighbour lies past the edge, has to be the same for the whole block: the steps where it is not run one by one before and after.
 /// What depends on the lane is worked out for both sides and blended. A load that only some lanes make must lie where memory can be read (<see cref="Function.Holds"/>).
 /// A store that only some lanes make writes back what stands there in the others. No other core writes there meanwhile: <see cref="Apart"/> counts
@@ -16,11 +16,16 @@ namespace Puck.Compiler;
 /// The interpreter runs the result, so <c>Laws/Passes.cs</c> holds it to the loop itself.
 /// </remarks>
 public sealed class Abreast {
-    /// <summary>Lanes of a block, one byte each.</summary>
-    const int Width = 32;
     /// <summary>More steps than this and the loop is left alone: each condition on the number of a step is worked out at every one.</summary>
     const int Most = 4096;
-    static readonly PType Bytes = PType.Vec(Kind.U8, Width);
+    /// <summary>What one lane holds for the loop at hand: the kind of all that it loads and stores.</summary>
+    Kind each = Kind.U8;
+    /// <summary>Bytes of a lane, and lanes of a block.</summary>
+    int Size => each.Size;
+    int Width => 32 / Size;
+    /// <summary>The type of a block's lanes, and the greatest number that one holds: all of its bits.</summary>
+    PType Whole => PType.Full(each);
+    BigInteger Top => Int.MaxOf(each);
 
     /// <summary>The loop cannot be turned. It is left as it was.</summary>
     sealed class Unfit : Exception;
@@ -39,7 +44,7 @@ public sealed class Abreast {
     public static Function Run(Module module, Function f) {
         if (Left || !Rewrite.All(f.Body).Any(i => i is Loop l && Fits(l))) return f;
         // Threaded exits leave a condition where its answer is known, and value numbering drops the checks that hold anyway and hoists what each step would work out again.
-        var clean = Values.Run(module, Exits.Run(f));
+        var clean = Values.Run(module, Exits.Run(f), told: true);
         var pass = new Abreast(module, clean);
         var made = pass.Of(clean.Body);
         return pass.turned ? f with { Body = Named(made) } : f;
@@ -51,13 +56,17 @@ public sealed class Abreast {
         return new(r.Params.Select(Other).ToArray(), r.Body.Select(i => Rewrite.Map(i, Other, Other, Named)).ToArray());
     }
 
-    /// <summary>Whether <paramref name="l"/> could be turned once the functions that it calls stand in it: it has a known count, stores nothing but bytes, and has no loop inside.</summary>
-    public static bool May(Loop l) => l is { Index: true, Results.Count: 0, Bound: >= Width and <= Most }
-        && Rewrite.All(l.Body).All(i => i is not (Loop or Pir.Store { Stored.Type: not { Lanes: 1, Kind: Kind.U8 or Kind.Bool } }));
+    /// <summary>What one lane holds for all that the loads and stores among <paramref name="all"/> move, or null if they differ or no lane does.</summary>
+    static Kind? Each(IEnumerable<Instr> all) => all.Select(i => i switch { Load x => x.Result.Type, Pir.Store x => x.Stored.Type, _ => null }).OfType<PType>()
+        .Select(t => t.IsVector ? Kind.Ptr : t.Kind == Kind.Bool ? Kind.U8 : t.Kind).Distinct().ToList() is [Kind.U8 or Kind.U16 or Kind.U32] and var only ? only[0] : null;
 
-    /// <summary>Whether <paramref name="l"/> is an innermost loop that may have enough steps, reads and writes bytes alone, and leaves something.</summary>
-    static bool Fits(Loop l) => l is { Bound: 0 or >= Width } && Rewrite.All(l.Body).ToList() is var all && all.Exists(i => i is Load or Pir.Store) && (l.Results.Count > 0 || all.Exists(i => i is Pir.Store))
-        && all.TrueForAll(i => i is Load { Result.Type: { Lanes: 1, Kind: Kind.U8 or Kind.Bool } } or Pir.Store { Stored.Type: { Lanes: 1, Kind: Kind.U8 or Kind.Bool } } or If or Yield or Next || Values.IsExpression(i));
+    /// <summary>Whether <paramref name="l"/> could be turned once the functions that it calls stand in it: it has a known count, stores numbers of one size if any, and has no loop inside.</summary>
+    public static bool May(Loop l) => l is { Index: true, Results.Count: 0, Bound: <= Most } && Rewrite.All(l.Body).ToList() is var all && !all.Exists(i => i is Loop)
+        && (all.OfType<Pir.Store>().Any() ? Each(all.OfType<Pir.Store>()) : Kind.U8) is { } each && l.Bound >= 32 / each.Size;
+
+    /// <summary>Whether <paramref name="l"/> is an innermost loop that may have enough steps, reads and writes numbers of one size, and leaves something.</summary>
+    static bool Fits(Loop l) => Rewrite.All(l.Body).ToList() is var all && Each(all) is { } each && (l.Bound == 0 || l.Bound >= 32 / each.Size) && (l.Results.Count > 0 || all.Exists(i => i is Pir.Store))
+        && all.TrueForAll(i => i is Load or Pir.Store or If or Yield or Next || Values.IsExpression(i));
 
     Region Of(Region r) {
         var made = new List<Instr>();
@@ -74,7 +83,8 @@ public sealed class Abreast {
 
     /// <summary>What takes the place of <paramref name="l"/>, or null if it stays as it is.</summary>
     List<Instr>? Turned(Loop l) {
-        if (Apart.Of(module, function, l) is not Apart.Free free || free.Unless.Any(m => m.A.Step != 1 || m.B.Step != 1)) return null;
+        each = Each(Rewrite.All(l.Body))!.Value;
+        if (Apart.Of(module, function, l) is not Apart.Free free || free.Unless.Any(m => m.A.Step != Size || m.B.Step != Size)) return null;
         var steps = new Steps(module, function, l, false, new(StringComparer.Ordinal));
         try {
             // A count that is not followed is no reason to go on to the bound.
@@ -86,7 +96,7 @@ public sealed class Abreast {
 
     /// <summary>A loop of <paramref name="turns"/> steps.</summary>
     List<Instr>? Known(Loop l, Steps steps, Apart.Free free, int turns) {
-        if (turns is < Width or > Most) return null;
+        if (turns < Width || turns > Most) return null;
         // What each step finds true by its number alone splits the loop: the longest run of steps that agree on all of it goes in blocks.
         var along = new Dictionary<string, bool[]>(StringComparer.Ordinal);
         foreach (var v in Rewrite.All(l.Body).SelectMany(i => i switch { If x => [x.Cond], Select x => [x.Cond], _ => Array.Empty<Value>() }).DistinctBy(v => v.Name)) {
@@ -247,7 +257,7 @@ public sealed class Abreast {
         (Value Past, Value[] Gathered, Value? Leave) Blocks(Value count, List<Instr> into) {
             var end = Of(Arith.Sub, count, Constant(after, into), into);
             var body = new List<Instr>();
-            Value[] starts = [Constant(0, into), .. free.Sums.Select(s => s.Op == Arith.Add ? Lanes(PType.Vec(Kind.U64, 4), 0, into) : Lanes(Bytes, s.Op == Arith.Min ? 255 : 0, into)), .. free.Leaves ? new[] { Constant(0, into) } : []];
+            Value[] starts = [Constant(0, into), .. free.Sums.Select(s => s.Op == Arith.Add ? Lanes(PType.Vec(Kind.U64, 4), 0, into) : Lanes(Whole, s.Op == Arith.Min ? Top : 0, into)), .. free.Leaves ? new[] { Constant(0, into) } : []];
             var known = last.Others.Count == 0 && !free.Leaves;
             var times = known ? (last.Plus + 1 - (alone ? 1 : 0)) / Width : most / Width;
             // One block is no loop.
@@ -275,6 +285,8 @@ public sealed class Abreast {
         Value Found(Value past, Value leave, List<Instr> into) {
             var lane = Named("lane", PType.U32);
             into.Add(new Unary(lane, UnaryOp.Tzcnt, leave));
+            // `leave` has a bit for each byte.
+            if (Size > 1) lane = Of(Arith.Shr, lane, Constant(BitOperations.Log2((uint)Size), into), into);
             return Of(Arith.Add, Of(Arith.Sub, past, Constant(Width, into), into), lane, into);
         }
     }
@@ -342,12 +354,12 @@ public sealed class Abreast {
             return Of(Arith.Add, from, Narrow(Of(Arith.Add, Of(Arith.Add, parts[0], parts[1], into), Of(Arith.Add, parts[2], parts[3], into), into), from.Type, into), into);
         }
         // The greatest lane is the least of the complements.
-        var (ones, greatest) = (sum.Op == Arith.Max ? Lanes(Bytes, 255, into) : null, sum.Op == Arith.Max);
-        var least = Named("least", PType.Of(Kind.U8));
+        var (ones, greatest) = (sum.Op == Arith.Max ? Lanes(Whole, Top, into) : null, sum.Op == Arith.Max);
+        var least = Named("least", PType.Of(each));
         into.Add(new GatherLanes(least, Gather.Least, greatest ? Of(Arith.Xor, lanes, ones!, into) : lanes));
         if (greatest) {
             var all = Named("c", least.Type);
-            into.Add(new Const(all, new[] { (UInt128)255 }));
+            into.Add(new Const(all, new[] { (UInt128)Top }));
             least = Of(Arith.Xor, least, all, into);
         }
         if (from.Type != least.Type) {
@@ -358,9 +370,9 @@ public sealed class Abreast {
         return Of(sum.Op, from, least, into);
     }
 
-    Value Lanes(PType type, int each, List<Instr> into) {
+    Value Lanes(PType type, BigInteger all, List<Instr> into) {
         var c = Named("lanes", type);
-        into.Add(new Const(c, Enumerable.Repeat((UInt128)each, type.Lanes).ToArray()));
+        into.Add(new Const(c, Enumerable.Repeat((UInt128)all, type.Lanes).ToArray()));
         return c;
     }
 
@@ -369,7 +381,8 @@ public sealed class Abreast {
         (Value At, Value Size) Stretch(Apart.Span s) {
             var at = s.Base;
             if (s.From != 0) into.Add(new Offset(at = Named("at", PType.Ptr), s.Base, checked((int)s.From)));
-            return (at, Of(Arith.Add, last, Number(s.Past - s.From, into), into));
+            var far = Size == 1 ? last : Of(Arith.Mul, last, Number(Size, into), into);
+            return (at, Of(Arith.Add, far, Number(s.Past - s.From, into), into));
         }
         return free.Unless.Select(m => {
             var (a, b) = (Stretch(m.A), Stretch(m.B));
@@ -441,16 +454,19 @@ public sealed class Abreast {
     /// <param name="along">Conditions that the number of the step decides, at each step.</param>
     /// <param name="from">The first step that a block may begin at. All steps up to <paramref name="to"/> agree on <paramref name="along"/>.</param>
     sealed class Block(Abreast pass, Steps steps, Loop loop, Value index, Dictionary<string, bool[]> along, int from, int to) {
+        Kind Each => pass.each;
+        /// <summary>Bits of a lane, and all of them set.</summary>
+        int Bits => 8 * pass.Size;
+        BigInteger Top => pass.Top;
         List<Instr> made = [];
         public required List<Instr> Made { init => made = value; }
         /// <summary>Where a value from before the loop goes into lanes, if the block stands in a loop.</summary>
         public List<Instr>? Ahead { get; init; }
-        readonly Dictionary<string, Value> spread = new(StringComparer.Ordinal);
         /// <summary>Whether a step may leave the loop. Then the steps behind it do not happen, and no step reaches a place for certain.</summary>
         public bool Leaves { get; init; }
         /// <summary>Conditions that hold for as long as steps are left. They hold at each step of a block, which ends before the last step.</summary>
         public IReadOnlySet<string> Counting { get; init; } = new HashSet<string>();
-        /// <summary>Values worked out so far, by name: lanes that hold the value itself, lanes that hold its low 8 bits, masks, and scalars that every step shares.</summary>
+        /// <summary>Values worked out so far, by name: lanes that hold the value itself, lanes that hold as many of its low bits as fit, masks, and scalars that every step shares.</summary>
         Dictionary<string, Value> exact = new(StringComparer.Ordinal), low = new(StringComparer.Ordinal), masks = new(StringComparer.Ordinal), shared = new(StringComparer.Ordinal);
         /// <summary>What an <c>if</c> hands out: another value, or one of two by a mask.</summary>
         readonly Dictionary<string, Value> same = new(StringComparer.Ordinal);
@@ -465,6 +481,8 @@ public sealed class Abreast {
         List<(Steps.Start To, Value What, Pir.Store By)> waiting = [];
         /// <summary>The stores that a load at this place would have to see, though memory does not have them yet.</summary>
         List<(Steps.Start To, Pir.Store By)> unseen = [];
+        /// <summary>What was loaded since the last store, by place.</summary>
+        Dictionary<Steps.Start, Value> loaded = [];
         /// <summary>What stands at a place just before a store there.</summary>
         readonly Dictionary<Steps.Start, Value> there = [];
 
@@ -473,9 +491,9 @@ public sealed class Abreast {
             Value Carried(Apart.Gathered s) => loop.Body.Params[s.Carry + (loop.Index ? 1 : 0)];
             foreach (var (s, lanes) in free.Sums.Zip(gathered)) {
                 if (s.Op == Arith.Add) continue;
-                // The lanes begin at what changes nothing, 255 or 0. That is also what they hand on where no step takes part, and it has to change nothing there either.
+                // The lanes begin at what changes nothing, all bits or none. That is also what they hand on where no step takes part, and it has to change nothing there either.
                 var type = Carried(s).Type;
-                if (s.Op is not (Arith.Min or Arith.Max) || !type.IsInt || type.Kind != Kind.U8 && (s.Op == Arith.Min || type.IsSigned) && s.Through.Any(i => i is If or Select)) throw new Unfit();
+                if (s.Op is not (Arith.Min or Arith.Max) || !type.IsInt || type.Kind != Each && (type.Width <= Bits || (s.Op == Arith.Min || type.IsSigned) && s.Through.Any(i => i is If or Select))) throw new Unfit();
                 exact[Carried(s).Name] = lanes;
             }
             Walk(loop.Body);
@@ -514,29 +532,28 @@ public sealed class Abreast {
         }
 
         Value Add(Func<Value, Instr> make, PType? type = null) {
-            var v = pass.Named("lanes", type ?? Bytes);
+            var v = pass.Named("lanes", type ?? pass.Whole);
             made.Add(make(v));
             return v;
         }
         /// <summary>Constants that are the same in each lane.</summary>
         readonly Dictionary<string, BigInteger> fills = new(StringComparer.Ordinal);
         Value Whole(BigInteger v) {
-            var c = Add(r => new Const(r, Enumerable.Repeat((UInt128)v, Width).ToArray()));
+            var c = Add(r => new Const(r, Enumerable.Repeat((UInt128)v, pass.Width).ToArray()));
             fills[c.Name] = v;
             return c;
         }
-        Value Byte(int v) => Add(r => new Const(r, new[] { (UInt128)v }), PType.Of(Kind.U8));
-        /// <summary>A byte that every step finds, in each lane.</summary>
-        Value Spread(Value byByte) {
-            if (steps.Inside(byByte) || Ahead is null) return Filled(Scalar(byByte));
-            if (spread.TryGetValue(byByte.Name, out var known)) return known;
+        Value One(BigInteger v) => Add(r => new Const(r, new[] { (UInt128)v }), PType.Of(Each));
+        /// <summary>What <paramref name="one"/> makes of <paramref name="v"/>, which every step finds, in each lane. It is worked out once, before the blocks.</summary>
+        Value Spread(Value v, Func<Value, Value> one) {
+            if (Ahead is null) return Filled(one(Scalar(v)));
             var here = made;
             made = Ahead;
-            var lanes = spread[byByte.Name] = Filled(byByte);
+            var lanes = Filled(one(Scalar(v)));
             made = here;
             return lanes;
         }
-        Value Filled(Value byByte) => Two(Arith.Or, Mode.Proved, Whole(0), byByte);
+        Value Filled(Value one) => Two(Arith.Or, Mode.Proved, Whole(0), one);
         Value Two(Arith op, Mode mode, Value a, Value b) => Add(r => new Binary(r, op, mode, a, b));
         BigInteger? Known(Value v) => steps.Maker(v) is Const { Result.Type.Lanes: 1 } c ? Literals.Value(c.Result.Type, c.Lanes[0]) : null;
 
@@ -547,14 +564,15 @@ public sealed class Abreast {
                 switch (i) {
                     case Yield or Next: break;
                     case Load x: {
-                        if (steps.Row(x) is not { Step: 1 } row || !unseen.TrueForAll(s => Elsewhere(s, (row, x))) || (deep > 0 || Leaves) && !Reaches(row, x)) throw new Unfit();
+                        if (steps.Row(x) is not { } row || row.Step != pass.Size || !unseen.TrueForAll(s => Elsewhere(s, (row, x))) || (deep > 0 || Leaves) && !Reaches(row, x)) throw new Unfit();
                         if (deep == 0 && !Leaves) sure.Add(row);
-                        exact[x.Result.Name] = Add(v => new Load(v, At(row), 0) { Mark = x.Mark });
+                        if (!loaded.TryGetValue(row, out var lanes)) loaded[row] = lanes = Add(v => new Load(v, At(row), 0) { Mark = x.Mark });
+                        exact[x.Result.Name] = lanes;
                         break;
                     }
                     case Pir.Store x: {
                         // The steps behind one that leaves do not store, and the lanes would.
-                        if (Leaves || steps.Row(x) is not { Step: 1 } row) throw new Unfit();
+                        if (Leaves || steps.Row(x) is not { } row || row.Step != pass.Size) throw new Unfit();
                         if (deep > 0) {
                             waiting.Add((row, x.Stored, x));
                             unseen.Add((row, x));
@@ -562,6 +580,7 @@ public sealed class Abreast {
                         }
                         sure.Add(row);
                         made.Add(new Pir.Store(Low(x.Stored), At(row), 0) { Mark = x.Mark });
+                        loaded.Clear();
                         break;
                     }
                     case If x when Fixed(x.Cond): Shared(x); break;
@@ -583,7 +602,7 @@ public sealed class Abreast {
         bool Reaches(Steps.Start row, Instr by) => sure.Contains(row) || steps.Readable(by, from, to, under);
 
         /// <summary>Whether one step cannot touch the same byte with both. Different buffers that may overlap are asked about before the loop.</summary>
-        bool Elsewhere((Steps.Start At, Pir.Store By) a, (Steps.Start At, Load By) b) => a.At.Base == b.At.Base && a.At.Others == b.At.Others ? a.At.From != b.At.From
+        bool Elsewhere((Steps.Start At, Pir.Store By) a, (Steps.Start At, Load By) b) => a.At.Base == b.At.Base && a.At.Others == b.At.Others ? Math.Abs(a.At.From - b.At.From) >= pass.Size
             : steps.Buffer(a.By.Address) is { } x && steps.Buffer(b.By.Address) is { } y && x.Name != y.Name;
 
         /// <summary>Works out both sides of a condition that differs from lane to lane. Where only one side stores, the lanes of the other write back what stands there.</summary>
@@ -617,6 +636,7 @@ public sealed class Abreast {
                 var at = At(to);
                 if (there.TryGetValue(to, out var stands)) exact[stands.Name] = Add(v => new Load(v, at, 0) { Mark = by.Mark });
                 made.Add(new Pir.Store(Low(stored), at, 0) { Mark = by.Mark });
+                loaded.Clear();
             }
             if (x.Results.Count == 0) return;
             foreach (var (result, a, b) in x.Results.Zip(((Yield)x.Then.Body[^1]).Values, ((Yield)x.Else!.Body[^1]).Values)) mixed[result.Name] = (mask, a, b);
@@ -629,10 +649,11 @@ public sealed class Abreast {
         void Shared(If x) {
             if (Rewrite.All(x.Then).Concat(x.Else is null ? [] : Rewrite.All(x.Else)).Any(i => i is Pir.Store) && deep > 0) throw new Unfit();
             var condition = Scalar(x.Cond);
-            var (outside, reached, saved) = (made, sure, (exact, low, masks, shared));
+            var (outside, reached, saved) = (made, sure, (exact, low, masks, shared, loaded));
             Region Arm(Region r, bool holds) {
                 (made, sure) = ([], [.. reached]);
                 (exact, low, masks, shared) = (new(saved.exact, StringComparer.Ordinal), new(saved.low, StringComparer.Ordinal), new(saved.masks, StringComparer.Ordinal), new(saved.shared, StringComparer.Ordinal));
+                loaded = new(saved.loaded);
                 under.Add((x.Cond, holds));
                 Walk(r);
                 var values = ((Yield)r.Body[^1]).Values.Select(Exact).ToArray();
@@ -643,19 +664,21 @@ public sealed class Abreast {
             var then = Arm(x.Then, true);
             var other = x.Else is null ? null : Arm(x.Else, false);
             (made, sure) = (outside, reached);
-            (exact, low, masks, shared) = saved;
-            var results = x.Results.Select(_ => pass.Named("lanes", Bytes)).ToArray();
+            (exact, low, masks, shared, loaded) = saved;
+            // An arm may have stored.
+            loaded.Clear();
+            var results = x.Results.Select(_ => pass.Named("lanes", pass.Whole)).ToArray();
             made.Add(x with { Cond = condition, Then = then, Else = other, Results = results });
             foreach (var (result, lanes) in x.Results.Zip(results)) exact[result.Name] = lanes;
         }
 
         // ---- on demand
 
-        /// <summary>The address of the block's first byte.</summary>
+        /// <summary>The address of the block's first lane.</summary>
         Value At(Steps.Start row) {
-            var sum = Add(v => new Conversion(v, ConvertOp.Convert, index), PType.Of(Kind.U64));
-            if (row.Others.Count > 0) return Add(v => new Indexed(v, row.Base, pass.Sum(sum, row.Others, row.From, made), 1), PType.Ptr);
-            var at = Add(v => new Indexed(v, row.Base, sum, 1), PType.Ptr);
+            var first = Add(v => new Conversion(v, ConvertOp.Convert, index), PType.Of(Kind.U64));
+            var at = Add(v => new Indexed(v, row.Base, first, pass.Size), PType.Ptr);
+            if (row.Others.Count > 0) return Add(v => new Indexed(v, at, pass.Sum(null, row.Others, row.From, made), 1), PType.Ptr);
             return row.From == 0 ? at : Add(v => new Offset(v, at, checked((int)row.From)), PType.Ptr);
         }
 
@@ -673,51 +696,69 @@ public sealed class Abreast {
             // What may stop, or claims more than its operands show, is not worked out where no step does it.
             if (i is not (Const or Compare or Select or Unary { Op: UnaryOp.Not } or Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type: { IsInt: true } or { Kind: Kind.Bool }, Result.Type.IsInt: true }
                 or Binary { Op: Arith.Add or Arith.Sub or Arith.Mul or Arith.And or Arith.Or or Arith.Xor or Arith.Min or Arith.Max, Result.Type: { IsInt: true } or { Kind: Kind.Bool } })) throw new Unfit();
-            made.Add(Rewrite.Map(i is Binary { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub or Arith.Mul, Result.Type.IsInt: true } b ? b with { Mode = Mode.Wrap } : i, u => uses[u.Name], _ => name, r => r));
+            (Ahead ?? made).Add(Rewrite.Map(i is Binary { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub or Arith.Mul, Result.Type.IsInt: true } b ? b with { Mode = Mode.Wrap } : i, u => uses[u.Name], _ => name, r => r));
             return shared[v.Name] = name;
         }
 
-        /// <summary>Lanes that hold <paramref name="v"/> itself, a number from 0 to 255 or a <c>bool</c> as 0 or 1.</summary>
+        /// <summary>Whether <paramref name="t"/> is a whole number without a sign that has fewer bits than a lane.</summary>
+        bool Narrower(PType t) => t is { IsInt: true, IsSigned: false } && t.Width < Bits;
+
+        /// <summary>Lanes that hold <paramref name="v"/> itself, a number that fits in a lane or a <c>bool</c> as 0 or 1.</summary>
         Value Exact(Value v) {
             if (same.TryGetValue(v.Name, out var other)) return Exact(other);
             if (exact.TryGetValue(v.Name, out var known)) return known;
             return exact[v.Name] = Made();
 
             Value Made() {
-                if (Known(v) is { } c) return c >= 0 && c <= 255 ? Whole(c) : throw new Unfit();
+                if (Known(v) is { } c) return c >= 0 && c <= Top ? Whole(c) : throw new Unfit();
                 if (mixed.TryGetValue(v.Name, out var m)) return Blended(m.Mask, Exact(m.Then), Exact(m.Else));
-                var byByte = v.Type.Kind is Kind.U8;
-                if (Fixed(v)) {
-                    return byByte ? Spread(v) : throw new Unfit();
+                var whole = v.Type.Kind == Each;
+                if (Fixed(v) && v.Type.Kind != Kind.Bool) {
+                    return whole ? Spread(v, one => one) : Narrower(v.Type) ? Spread(v, one => Add(x => new Conversion(x, ConvertOp.Convert, one), PType.Of(Each))) : throw new Unfit();
                 }
                 if (v.Type.Kind == Kind.Bool) return Two(Arith.And, Mode.Proved, Mask(v), Whole(1));
                 switch (steps.Maker(v)) {
                     // max(a - b, 0), which is worked out in a wider type because the difference may lie below zero.
-                    case Binary { Op: Arith.Max } x when Known(x.B) == 0 && Difference(x.A) is var (a, b): return Two(Arith.Sub, Mode.Sat, Exact(a), Exact(b));
-                    case Binary { Op: Arith.Max } x when Known(x.A) == 0 && Difference(x.B) is var (a, b): return Two(Arith.Sub, Mode.Sat, Exact(a), Exact(b));
-                    // min(a + b, c) with c up to 255.
-                    case Binary { Op: Arith.Min } x when Known(x.B) is { Sign: >= 0 } most && most <= 255 && Sum(x.A) is var (a, b): return Two(Arith.Min, Mode.Proved, Two(Arith.Add, Mode.Sat, Exact(a), Exact(b)), Whole(most));
+                    case Binary { Op: Arith.Max } x when Known(x.B) == 0 && Difference(x.A) is var (a, b): return Less(Exact(a), Exact(b));
+                    case Binary { Op: Arith.Max } x when Known(x.A) == 0 && Difference(x.B) is var (a, b): return Less(Exact(a), Exact(b));
+                    // min(a + b, c), where a lane holds c but not every sum.
+                    case Binary { Op: Arith.Min } x when v.Type.Width > Bits && Known(x.B) is { Sign: >= 0 } most && most <= Top && Sum(x.A) is var (a, b): return Two(Arith.Min, Mode.Proved, More(Exact(a), Exact(b)), Whole(most));
                     case Binary { Op: Arith.Min or Arith.Max or Arith.And or Arith.Or or Arith.Xor } x: return Two(x.Op, Mode.Proved, Exact(x.A), Exact(x.B));
-                    case Binary { Op: Arith.Add or Arith.Sub } x when byByte: return x.Mode == Mode.Sat ? Two(x.Op, Mode.Sat, Exact(x.A), Exact(x.B)) : Low(v);
-                    case Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type.Kind: Kind.U8 or Kind.Bool } x when x.Result.Type.Kind != Kind.I8: return Exact(x.A);
-                    case Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type.IsInt: true } x when byByte: return Low(x.A);
+                    case Binary { Op: Arith.Add or Arith.Sub, Mode: Mode.Sat } x when whole: return x.Op == Arith.Add ? More(Exact(x.A), Exact(x.B)) : Less(Exact(x.A), Exact(x.B));
+                    case Binary { Op: Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl, Mode: not Mode.Sat } when whole: return Low(v);
+                    case Binary { Op: Arith.Shr } x when Each != Kind.U8 && Known(x.B) is { } by && by < Bits && !v.Type.IsSigned: return Shifted(x.Op, Exact(x.A), by);
+                    case Conversion { Op: ConvertOp.Convert } x when !Holds(v.Type, x.A.Type): return Exact(x.A);
+                    case Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type: { IsInt: true } or { Kind: Kind.Bool } } x when Holds(v.Type, x.A.Type): return Exact(x.A);
+                    case Conversion { Op: ConvertOp.Wrap, A.Type.IsInt: true } x when whole: return Low(x.A);
+                    case Conversion { Op: ConvertOp.Wrap, A.Type.IsInt: true } x when Narrower(v.Type): return Two(Arith.And, Mode.Proved, Low(x.A), Whole((BigInteger.One << v.Type.Width) - 1));
                     case Select x when along.TryGetValue(x.Cond.Name, out var holds): return Exact(holds[from] ? x.A : x.B);
                     case Select x: return Blended(Mask(x.Cond), Exact(x.A), Exact(x.B));
-                    case Prove { Low.Sign: >= 0 } x when x.High <= 255: return Low(x.A);
+                    case Prove { Low.Sign: >= 0 } x when x.High <= Top: return Low(x.A);
                     default: throw new Unfit();
                 }
             }
+            // Whether every number of `of`, which has no sign, is one of `t`.
+            static bool Holds(PType t, PType of) => t.IsInt && (of.Kind == Kind.Bool || !of.IsSigned && Int.MaxOf(t.Kind) >= Int.MaxOf(of.Kind));
         }
 
-        /// <summary>Lanes that hold the low 8 bits of <paramref name="v"/>.</summary>
+        /// <summary>A sum held to what a lane holds, and a difference held to zero. Lanes of 32 bits have no instruction for either.</summary>
+        Value More(Value a, Value b) => Each != Kind.U32 ? Two(Arith.Add, Mode.Sat, a, b) : Two(Arith.Add, Mode.Wrap, a, Two(Arith.Min, Mode.Proved, b, Two(Arith.Xor, Mode.Proved, a, Whole(Top))));
+        Value Less(Value a, Value b) => Each != Kind.U32 ? Two(Arith.Sub, Mode.Sat, a, b) : Two(Arith.Sub, Mode.Wrap, Two(Arith.Max, Mode.Proved, a, b), b);
+        Value Shifted(Arith op, Value a, BigInteger by) => Two(op, op == Arith.Shl ? Mode.Wrap : Mode.Proved, a, One(by));
+
+        /// <summary>Lanes that hold the low bits of <paramref name="v"/>, as many as a lane has.</summary>
         Value Low(Value v) {
             if (same.TryGetValue(v.Name, out var other)) return Low(other);
             if (exact.TryGetValue(v.Name, out var known) || low.TryGetValue(v.Name, out known)) return known;
             if (mixed.TryGetValue(v.Name, out var m)) return low[v.Name] = Blended(m.Mask, Low(m.Then), Low(m.Else));
             return low[v.Name] = steps.Maker(v) switch {
-                Const { Result.Type: { Lanes: 1, IsFloat: false } } => Whole(Known(v)!.Value & 255),
-                _ when Fixed(v) && v.Type.IsInt && v.Type.Kind != Kind.U8 => Filled(Add(x => new Conversion(x, ConvertOp.Wrap, Scalar(v)), PType.Of(Kind.U8))),
-                Binary { Op: Arith.Add or Arith.Sub or Arith.And or Arith.Or or Arith.Xor, Mode: not Mode.Sat, Result.Type.IsInt: true } x => Two(x.Op, x.Op is Arith.Add or Arith.Sub ? Mode.Wrap : Mode.Proved, Low(x.A), Low(x.B)),
+                Const { Result.Type: { Lanes: 1, IsFloat: false } } => Whole(Known(v)!.Value & Top),
+                _ when !v.Type.IsInt || v.Type.Width < Bits => Exact(v),
+                _ when Fixed(v) && v.Type.Kind != Each => Spread(v, one => Add(x => new Conversion(x, ConvertOp.Wrap, one), PType.Of(Each))),
+                Binary { Op: Arith.Add or Arith.Sub or Arith.And or Arith.Or or Arith.Xor, Mode: not Mode.Sat } x => Two(x.Op, x.Op is Arith.Add or Arith.Sub ? Mode.Wrap : Mode.Proved, Low(x.A), Low(x.B)),
+                Binary { Op: Arith.Mul, Mode: not Mode.Sat } x when Each != Kind.U8 => Two(x.Op, Mode.Wrap, Low(x.A), Low(x.B)),
+                Binary { Op: Arith.Shl } x when Each != Kind.U8 && Known(x.B) is { } by && by < Bits => Shifted(x.Op, Low(x.A), by),
+                Binary { Op: Arith.Mul or Arith.Shl } => throw new Unfit(),
                 Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type.IsInt: true } x => Low(x.A),
                 Prove x => Low(x.A),
                 _ => Exact(v),
@@ -734,12 +775,12 @@ public sealed class Abreast {
             if (same.TryGetValue(v.Name, out var other)) return Mask(other);
             if (masks.TryGetValue(v.Name, out var known)) return known;
             Value Same(Value a, Value b) => Add(r => new MatchLanes(r, a, b));
-            Value All(bool holds) => Whole(holds ? 255 : 0);
+            Value All(bool holds) => Whole(holds ? Top : 0);
             return masks[v.Name] = steps.Maker(v) switch {
                 _ when Counting.Contains(v.Name) => All(true),
                 _ when mixed.TryGetValue(v.Name, out var m) => Both(m.Mask, Mask(m.Then), Mask(m.Else)),
                 Const c => All(c.Lanes[0] != 0),
-                _ when Fixed(v) => Filled(Add(x => new Select(x, Scalar(v), Byte(255), Byte(0)), PType.Of(Kind.U8))),
+                _ when Fixed(v) => Spread(v, one => Add(x => new Select(x, one, One(Top), One(0)), PType.Of(Each))),
                 // One of some constants held against another: the masks alone say it.
                 Compare c when Known(c.B) is { } than && Chosen(c.A, c.Op, than) is { } held => held,
                 Compare { A.Type: { IsInt: true, Lanes: 1 } or { Kind: Kind.Bool, Lanes: 1 } } c when Exact(c.A) is var a && Exact(c.B) is var b => c.Op switch {
@@ -771,13 +812,13 @@ public sealed class Abreast {
 
         Value Not(Value mask) {
             if (opposite.TryGetValue(mask.Name, out var known)) return known;
-            if (Every(mask) is { } holds) return Whole(holds ? 0 : 255);
-            var not = Two(Arith.Xor, Mode.Proved, mask, Whole(255));
+            if (Every(mask) is { } holds) return Whole(holds ? 0 : Top);
+            var not = Two(Arith.Xor, Mode.Proved, mask, Whole(Top));
             opposite[not.Name] = mask;
             return not;
         }
 
         /// <summary>What a mask says if it is a constant.</summary>
-        bool? Every(Value mask) => fills.TryGetValue(mask.Name, out var each) ? each == 0 ? false : each == 255 ? true : null : null;
+        bool? Every(Value mask) => fills.TryGetValue(mask.Name, out var each) ? each == 0 ? false : each == Top ? true : null : null;
     }
 }

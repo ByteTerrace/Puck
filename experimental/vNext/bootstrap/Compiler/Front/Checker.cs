@@ -125,7 +125,7 @@ public sealed partial class Checker {
     /// <summary>Returns the modules imported by <paramref name="syntax"/> (including owner inputs) in source order.</summary>
     public static IEnumerable<(string Name, Span Span)> ImportsOf(Syntax syntax) =>
         syntax.Nodes.Where(n => n.Kind is SyntaxKind.Import or SyntaxKind.Input).Select(i => i.Kind == SyntaxKind.Input ? OwnerOf(syntax, i) : i.Token(TokenKind.Name, 1) is { } t ? (syntax.TextOf(t), t.Span) : null)
-            .OfType<(string, Span)>().Concat(PopulationsOf(syntax).Take(1).Select(f => (PlacesIn, f.Nodes[0].Span))).DistinctBy(i => i.Item1);
+            .OfType<(string, Span)>().Concat(PopulationsOf(syntax).Take(1).Select(x => (PlacesIn, x.Field.Nodes[0].Span))).DistinctBy(i => i.Item1);
 
     /// <summary>Returns a candidate owner module for an unqualified input type not defined locally or by the language.</summary>
     static (string Name, Span Span)? OwnerOf(Syntax module, Syntax input) =>
@@ -703,7 +703,14 @@ public sealed partial class Checker {
             if (m.Token(TokenKind.Name) is not { } mn || m.Nodes.Count == 0) {
                 continue;
             }
-            var type = Stored(m.Nodes[0], field: true);
+            var type = InState(m, name);
+            if (type is Ty.Population && (leftOpen is not null || s.Child(SyntaxKind.Where) is not null)) {
+                Error("T048", m.Nodes[0].Span, new("A struct that leaves something open cannot hold a population") { Help = "Declare one struct for each kind of member." }, Stand(m.Nodes[0].Span, "u32"));
+                type = Ty.Unknown;
+            } else if (type is Ty.Population { Element: var scripted } && Waiting(scripted)) {
+                // A tick finds who is due by rows that lie in the state behind each population of it.
+                Error("T048", m.Nodes[0].Span, new($"`{scripted}` has a script, so its population cannot be in a struct") { Help = "Make it a field of `state`, and let each member say to which struct it belongs." }, Stand(m.Nodes[0].Span, "u32"));
+            }
             if (!type.IsBroken) {
                 var (size, a) = Measure.Of(type.InMemory(), LayoutRule.State);
                 align = Math.Max(align, a);
@@ -1007,7 +1014,7 @@ public sealed partial class Checker {
                         var saved = chosen;
                         chosen = new Chosen("", Kind.Fixed64, laned.Span, k);
                         foreach (var m in s.All(SyntaxKind.Member).Where(m => m.Nodes.Count > 0)) {
-                            Rests(Stored(m.Nodes[0], field: true), m.Nodes[0].Span, $"member `{name}({k}).{NameOf(m, 0)}`");
+                            Rests(InState(m, name), m.Nodes[0].Span, $"member `{name}({k}).{NameOf(m, 0)}`");
                         }
                         chosen = saved;
                         module.Types[$"{name}({k})"] = one.Homed(module.Name);
@@ -1019,7 +1026,7 @@ public sealed partial class Checker {
                 continue;
             }
             foreach (var m in s.All(SyntaxKind.Member).Where(m => m.Nodes.Count > 0)) {
-                Rests(Stored(m.Nodes[0], field: true), m.Nodes[0].Span, $"member `{name}.{NameOf(m, 0)}`");
+                Rests(InState(m, name), m.Nodes[0].Span, $"member `{name}.{NameOf(m, 0)}`");
             }
             foreach (var held in (made as Ty.Enum)?.Values.Where(v => v.Of is not null) ?? []) {
                 Rests(held.Of!, s.Declared!.Value.Span, $"payload of `{name}.{held.Name}`");
@@ -1464,6 +1471,7 @@ public sealed partial class Checker {
         Shapes();
         var members = (block?.All(SyntaxKind.Field) ?? []).Where(f => f.Token(TokenKind.Name) is not null && f.Nodes.Count > 0).Select(f => (NameOf(f, 0)!, quiet.InState(f)))
             .Concat(scripts.Values.Where(s => s.Of is null).Select(s => (s.Name, (Ty)s.Type!))).Concat(ShowsLeft ? [(Scripts.Clock, Ty.U32)] : []).DistinctBy(m => m.Item1).ToArray();
+        if (RowsOf(members.Select(m => m.Item2)) is { } rows) members = [.. members, (Scripts.Rows, rows)];
         return ownState = new Ty.Record("State", members, "");
     }
 
@@ -1586,21 +1594,23 @@ public sealed partial class Checker {
             return StandingBeside(name, Type(beside), s.Token(TokenKind.Name, 1) is { } more ? s.TextOf(more) : "", s.Span);
         }
         if (s.Token(TokenKind.Dot) is not null) {
-            if (PopulationIn(module.Syntax, name) is { } field && s.Token(TokenKind.Name, 1) is { } id && s.TextOf(id) == MemberName) {
-                Noted(n.Span, "", "state", name, Uses.Types);
-                return MostOf(field.Nodes[0], Quiet()) is { } count ? Ty.Population.Id(name, count) : Ty.Unknown;
-            }
+            if (s.Text.EndsWith($".{MemberName}", StringComparison.Ordinal) && NamesOf(s.Text[..^(MemberName.Length + 1)], n.Start) is { } own_) return own_;
             if (Imported(name, n.Span, Stand(s.Span, "ptr")) is not { } face || s.Token(TokenKind.Name, 1) is not { } member) {
                 return Ty.Unknown;
             }
-            Noted(member.Span, name, s.TextOf(member), null, Uses.Types);
-            if (s.Token(TokenKind.Name, 2) is { } called) {
-                if (s.TextOf(called) == MemberName && face.NameIn(s.TextOf(member)) is { } names) return names;
-                Error("N010", new(member.Start, called.End), new($"Module `{name}` exports nothing with a name `{s.TextOf(member)}.{s.TextOf(called)}`") {
+            if (s.Token(TokenKind.Name, 2) is { }) {
+                var written = s.Text[(name.Length + 1)..];
+                var population = written.EndsWith($".{MemberName}", StringComparison.Ordinal) ? written[..^(MemberName.Length + 1)] : "";
+                if (face.NameIn(population) is { } names) {
+                    PopulationNoted(name, population, member.Start);
+                    return names;
+                }
+                Error("N010", new(member.Start, s.Span.End), new($"Module `{name}` exports nothing with a name `{written}`") {
                     Note = $"`{name}.flock.Id` is the type of a member's name in the population `flock` of `{name}`.",
                 }, Stand(s.Span, "u32"));
                 return Ty.Unknown;
             }
+            Noted(member.Span, name, s.TextOf(member), null, Uses.Types);
             if (face.Type(s.TextOf(member)) is Ty.Record { Of: Ty.Open }) return Ungiven(s);
             return face.Type(s.TextOf(member)) ?? NotAType(face, s, s.TextOf(member)) ?? NotExported(face, s.TextOf(member), member.Span, "type", Stand(s.Span, "ptr")).Type;
         }
@@ -1651,9 +1661,11 @@ public sealed partial class Checker {
 
     Expr InConstant(Func<Expr> bind) {
         var (savedWhere, savedFlow) = (where, flow);
-        (where, flow) = (Where.Constant, new Flow());
+        // A constant takes no statements, so the test hook that puts some between subexpressions leaves it alone.
+        var scattered = Scattered.Value;
+        (where, flow, Scattered.Value) = (Where.Constant, new Flow(), false);
         var value = bind();
-        (where, flow) = (savedWhere, savedFlow);
+        (where, flow, Scattered.Value) = (savedWhere, savedFlow, scattered);
         return value;
     }
 
@@ -1996,8 +2008,14 @@ public sealed partial class Checker {
         Shapes();
         foreach (var s in scripts.Values) {
             var at = s.Syntax.Declared!.Value.Span;
-            foreach (var p in (s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Skip(s.Of is null ? 0 : 1).Where(p => p.Nodes.Count > 0)) {
+            foreach (var p in (s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Skip(s.Skips).Where(p => p.Nodes.Count > 0)) {
                 Stored(p.Nodes[^1], field: true);  // Says what is wrong with a type, which working out the scripts leaves out.
+            }
+            if (s.Syntax.Child(SyntaxKind.Fact) is not null && s.Parameters.All(p => !p.Type.IsBroken)) {
+                var head = new FunctionSymbol(s.Name, s.Syntax);
+                head.Parameters.AddRange(s.Parameters.Select(p => new Variable(p.Name, p.Type, VariableKind.Parameter, p.At)));
+                FactsOf(head);
+                s.Facts = head.Facts;
             }
             if (s.Of is { } of) {
                 Shared(s, of);
@@ -2008,6 +2026,9 @@ public sealed partial class Checker {
         }
         if (ShowsLeft) {
             module.Fields.Add(new FieldSymbol(new Variable(Scripts.Clock, Ty.U32, VariableKind.State, default, module.Fields.Count), Seq<string>.Empty, [.. Ty.U32.Starts], default, default, default));
+        }
+        if (RowsOf(module.Fields.Select(f => f.Variable.Type)) is { } rows) {
+            module.Fields.Add(new FieldSymbol(new Variable(Scripts.Rows, rows, VariableKind.State, default, module.Fields.Count), Seq<string>.Empty, Constants(UnknownValue, rows), default, default, default));
         }
         module.Retired.AddRange(blocks.Count == 0 ? [] : Lineages(blocks[0], SyntaxKind.Field, module.Fields.Select(f => f.Variable.Name), "a state field"));
         if (!diagnostics.Any && module.Fields.All(f => !f.Variable.Type.IsBroken)) {

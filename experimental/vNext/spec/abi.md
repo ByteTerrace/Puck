@@ -228,6 +228,9 @@ is `fn(ptr,u32,u32,u32)->u32` and takes the context, its first step, the step af
 - **The end.** The call returns once every range that began has *ended*, so a save, a hash and the next world never see half a loop.
 - **One at a time.** If a loop is being worked on, whoever comes to another, or to a loop inside it, runs all of its steps alone.
 - **A step that leaves.** No range is claimed after it. The least such step is returned.
+- **Ranges behind it** have begun already and may read numbers that no step in order comes to, a count of four billion turns among them. One that still runs
+  after 50 µs is stopped from outside: Windows suspends its thread and sends it behind the call, Linux does so in a handler of `SIGUSR1`. The steps ask nothing
+  for it, and nobody reads what such a range wrote.
 - **A fault** ends its range only. If no earlier step left the loop, the process reports the fault of the earliest range and ends, as it does for a loop on one core.
 - **Helpers** look out for the next loop for 50 µs and then sleep. They keep no address of world code between loops, so they hold up neither `unmap` nor a
   swap of the node.

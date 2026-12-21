@@ -3,12 +3,15 @@ using Puck.Formats;
 
 namespace Puck.Pir;
 
-/// <summary>Represents a PIR scalar or vector (2–4 lanes, or the 32 of <c>u8x32</c>, which only a pass of the back end makes) type. <c>ptr</c> is a CPU address valid only in simulation, present, and node code.</summary>
+/// <summary>Represents a PIR scalar or vector (2–4 lanes, or the 32 bytes of <see cref="Full"/>, which only a pass of the back end makes) type. <c>ptr</c> is a CPU address valid only in simulation, present, and node code.</summary>
 public sealed record PType(Kind Kind, int Lanes = 1) {
     public bool IsVector => Lanes > 1;
     public PType Element => this with { Lanes = 1 };
     public static PType Of(Kind k) => new(k);
     public static PType Vec(Kind k, int n) => new(k, n);
+    /// <summary>The 32 bytes that the compiler runs steps of a loop in, by what one lane holds: <c>u8x32</c>, <c>u16x16</c> or <c>u32x8</c>.</summary>
+    public static PType Full(Kind k) => k is Kind.U8 or Kind.U16 or Kind.U32 ? new(k, 32 / k.Size) : throw new ArgumentOutOfRangeException(nameof(k));
+    public bool IsFull => Kind is Kind.U8 or Kind.U16 or Kind.U32 && Lanes == 32 / Kind.Size;
     /// <summary>The type that a function leaves open as the <paramref name="at"/>-th <see cref="AnyType"/> among its <see cref="Function.Takes"/>.</summary>
     public static PType Open(int at) => new(Kind.Open) { At = at };
     public bool IsOpen => Kind == Kind.Open;
@@ -135,7 +138,7 @@ public sealed record Ternary(Value Result, byte Table, Value A, Value B, Value C
     }
 }
 
-/// <summary>Whether two <c>u8x32</c> are the same, lane by lane: every bit of the lane set, or none.</summary>
+/// <summary>Whether two vectors of 32 bytes (<see cref="PType.Full"/>) are the same, lane by lane: every bit of the lane set, or none.</summary>
 public sealed record MatchLanes(Value Result, Value A, Value B) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A, B];
@@ -147,22 +150,22 @@ public sealed record BlendLanes(Value Result, Value Mask, Value A, Value B) : In
     public override IEnumerable<Value> Uses => [Mask, A, B];
 }
 
-/// <summary>What <see cref="GatherLanes"/> makes of all lanes of a <c>u8x32</c>.</summary>
+/// <summary>What <see cref="GatherLanes"/> makes of all lanes.</summary>
 public enum Gather {
-    /// <summary>The sums of each eight lanes in turn, a <c>u64x4</c>.</summary>
+    /// <summary>The sums of the lanes in each eight bytes, a <c>u64x4</c>.</summary>
     Sum,
-    /// <summary>The top bit of each lane, the first lane's lowest, a <c>u32</c>.</summary>
+    /// <summary>The top bit of each byte, the first byte's lowest, a <c>u32</c>.</summary>
     Bits,
-    /// <summary>The least lane, a <c>u8</c>.</summary>
+    /// <summary>The least lane.</summary>
     Least,
 }
 
-/// <summary>One value of all lanes of a <c>u8x32</c>.</summary>
+/// <summary>One value of all lanes of 32 bytes (<see cref="PType.Full"/>).</summary>
 public sealed record GatherLanes(Value Result, Gather How, Value A) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A];
-    /// <summary>Gets the type of the result of <paramref name="how"/>.</summary>
-    public static PType Of(Gather how) => how switch { Gather.Sum => PType.Vec(Kind.U64, 4), Gather.Bits => PType.Of(Kind.U32), Gather.Least => PType.Of(Kind.U8), _ => throw new ArgumentOutOfRangeException(nameof(how)) };
+    /// <summary>Gets the type of the result of <paramref name="how"/> for lanes of the type <paramref name="a"/>.</summary>
+    public static PType Of(Gather how, PType a) => how switch { Gather.Sum => PType.Vec(Kind.U64, 4), Gather.Bits => PType.Of(Kind.U32), Gather.Least => a.Element, _ => throw new ArgumentOutOfRangeException(nameof(how)) };
 }
 
 /// <summary>
@@ -326,12 +329,19 @@ public sealed record Xcr0(Value Result) : Instr {
     public override IEnumerable<Value> Defines => [Result];
 }
 
+/// <summary>Says how many bytes can be read from a pointer on for the whole call: <c>Bytes</c>, or as many for each of <c>Times</c>, a <c>u64</c> below 2^32. 0 says nothing.</summary>
+public readonly record struct Extent(int Bytes, Value? Times = null) {
+    public override string ToString() => Times is null ? $"{Bytes}" : $"{Bytes} by {Times}";
+}
+
 /// <summary>Adds constant byte offset <see cref="Bytes"/> to <see cref="Address"/>.</summary>
 public sealed record Offset(Value Result, Value Address, int Bytes) : Instr {
     /// <summary>Gets what comes on top of the bytes once the types left open are known.</summary>
     public Seq<Distance> Past { get; init; } = [];
+    /// <summary>Gets what can be read from the result on wherever this instruction runs, as <see cref="Function.Holds"/> said of the parameter of a call that stood here.</summary>
+    public Extent Holds { get; init; }
     public override IEnumerable<Value> Defines => [Result];
-    public override IEnumerable<Value> Uses => [Address];
+    public override IEnumerable<Value> Uses => Holds.Times is { } n ? [Address, n] : [Address];
 }
 
 /// <summary>Reads a named member from the shader entry's push constant block.</summary>
@@ -520,13 +530,13 @@ public sealed record Function(
     public Seq<Value> Params => Body.Params;
     /// <summary>Gets the entry calling convention (non-Puck for OS or driver callbacks whose address is taken by <see cref="AddressOf"/>).</summary>
     public Convention Inbound { get; init; } = Convention.Puck;
-    /// <summary>Gets the bytes that can be read through each parameter for the whole call, 0 where it is no pointer or nothing says how many. Empty is 0 for each.</summary>
-    public Seq<int> Holds { get; init; } = Seq<int>.Empty;
+    /// <summary>Gets the bytes that can be read through each parameter for the whole call, 0 where it is no pointer or nothing says how many. A view says it by the parameter that is its length. Empty is 0 for each.</summary>
+    public Seq<Extent> Holds { get; init; } = [];
     /// <summary>Returns this function with only the parameters at the places that <paramref name="kept"/> names, and with what is said of them.</summary>
     public Function Keeping(Func<int, bool> kept) => this with {
         ParamBindings = ParamBindings.Where((_, k) => kept(k)).ToArray(),
         Body = Body with { Params = Params.Where((_, k) => kept(k)).ToArray() },
-        Holds = Holds.Where((_, k) => kept(k)).ToArray(),
+        Holds = Holds.Where((_, k) => kept(k)).Select(h => h.Times is { } n && !kept(Params.ToList().IndexOf(n)) ? default : h).ToArray(),
         Behind = Behind.Where((_, k) => kept(k)).ToArray(),
     };
     /// <summary>Gets what this function leaves open. With any, it has no machine code of its own.</summary>

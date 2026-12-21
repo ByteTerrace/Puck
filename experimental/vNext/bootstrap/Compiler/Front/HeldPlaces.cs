@@ -44,6 +44,16 @@ sealed class HeldPlaces {
                     ended?.Remove(x.Place.Root);
                 }
                 break;
+            // What has ended is known of a script that runs. On its way to the place where it stood it has done nothing, and there each reference is new.
+            case Branch { Guards: true } b:
+                All(b.Then);
+                break;
+            case Branch { Resumes: true } b:
+                var ran = ended;
+                ended = [];
+                All(b.Then);
+                ended = Join(ended, ran);
+                break;
             case Branch b:
                 Look(b.Condition);
                 Either(() => All(b.Then), () => All(b.Else));

@@ -33,7 +33,7 @@ static class OneLaneLaws {
             SyntaxKind.Foreign, SyntaxKind.ForeignFunction, SyntaxKind.Cell, SyntaxKind.Entry, SyntaxKind.Random, SyntaxKind.Pass, SyntaxKind.Vertex,
             SyntaxKind.Fragment, SyntaxKind.Draw, SyntaxKind.World, SyntaxKind.Rate, SyntaxKind.Seat, SyntaxKind.Port, SyntaxKind.Export,
             SyntaxKind.Instance, SyntaxKind.Budget, SyntaxKind.BudgetItem, SyntaxKind.Node, SyntaxKind.Platform, SyntaxKind.Limit, SyntaxKind.NodeEntry,
-            SyntaxKind.Interface, SyntaxKind.InterfaceFunction, SyntaxKind.Where, SyntaxKind.Fact, SyntaxKind.Handed, SyntaxKind.BehaviourType, SyntaxKind.NamedType, SyntaxKind.RangedType, SyntaxKind.ArrayType, SyntaxKind.ViewType,
+            SyntaxKind.Interface, SyntaxKind.InterfaceFunction, SyntaxKind.Where, SyntaxKind.Fact, SyntaxKind.Depth, SyntaxKind.Bound, SyntaxKind.Handed, SyntaxKind.BehaviourType, SyntaxKind.NamedType, SyntaxKind.RangedType, SyntaxKind.ArrayType, SyntaxKind.ViewType,
             SyntaxKind.ReferenceType, SyntaxKind.MaybeType, SyntaxKind.Missing, SyntaxKind.Error,
         ]);
         var operators = Enum.GetValues<TokenKind>().Where(k => k >= TokenKind.Assign).ToHashSet();

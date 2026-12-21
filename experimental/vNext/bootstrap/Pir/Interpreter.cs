@@ -328,15 +328,15 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             }
             case MatchLanes m:
-                Set(m.Result, [.. V(m.A).Zip(V(m.B), (a, b) => a == b ? 255 : BigInteger.Zero)]);
+                Set(m.Result, [.. V(m.A).Zip(V(m.B), (a, b) => a == b ? Int.MaxOf(m.A.Type.Kind) : BigInteger.Zero)]);
                 break;
             case BlendLanes b:
-                Set(b.Result, [.. V(b.Mask).Zip(V(b.A), V(b.B)).Select(x => x.First == 255 ? x.Second : x.First.IsZero ? x.Third : throw new Refusal("PIR07", "A lane of a mask has some bits set and some not"))]);
+                Set(b.Result, [.. V(b.Mask).Zip(V(b.A), V(b.B)).Select(x => x.First == Int.MaxOf(b.Mask.Type.Kind) ? x.Second : x.First.IsZero ? x.Third : throw new Refusal("PIR07", "A lane of a mask has some bits set and some not"))]);
                 break;
             case GatherLanes g:
                 Set(g.Result, g.How switch {
-                    Gather.Sum => [.. V(g.A).Chunk(8).Select(q => q.Aggregate(BigInteger.Zero, (a, b) => a + b))],
-                    Gather.Bits => [V(g.A).Select((v, k) => (v >> 7) << k).Aggregate(BigInteger.Zero, (a, b) => a + b)],
+                    Gather.Sum => [.. V(g.A).Chunk(g.A.Type.Lanes / 4).Select(q => q.Aggregate(BigInteger.Zero, (a, b) => a + b))],
+                    Gather.Bits => [Enumerable.Range(0, 32).Aggregate(BigInteger.Zero, (bits, k) => bits | (V(g.A)[k / g.A.Type.Kind.Size] >> 8 * (k % g.A.Type.Kind.Size) + 7 & 1) << k)],
                     _ => [V(g.A).Min()],
                 });
                 break;

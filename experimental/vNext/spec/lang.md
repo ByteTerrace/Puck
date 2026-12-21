@@ -63,7 +63,9 @@ booleans stay boolean, and integers and flag sets through 32 bits become
 `i32` or `u32` by signedness. Constants and table elements follow the same
 rules but need no `shown` for shader types. Shader tables hold at most 256 elements.
 
-`latest(field)` takes the current snapshot without interpolation. It keeps
+`latest(field)` takes the current snapshot without interpolation. The snapshot
+does not change while a shader runs, so two reads of a number are equal in a
+proof, and what a struct says of its members in a `where` holds. It keeps
 `fixed64`, `unit64`, `i64` and `u64` lanes in their stored type. For example,
 `float32(latest(radius) * latest(zoom))` rounds and saturates the product
 before conversion. These operations need a card with `shaderInt64`.
@@ -348,10 +350,10 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
   that they name, or to one lane of it, known wherever such a member is read
   (`R021`). The start values have to satisfy them, also in `stack`, where a
   member without one begins with zero. To change two members, write the struct
-  whole: `s = Span(low = a, high = b)`.
-- What a seat, a port, a question or an answer brings is held against the facts
-  of its type when it arrives, as against its ranges. A value that breaks one is
-  refused there, and never reaches a `tick`.
+  whole as `s = Span(low = a, high = b)`.
+- A seat, port, question or answer can carry a struct with facts. The receiver
+  checks its facts and ranges on arrival and rejects invalid values before
+  the `tick` runs.
 - In `state` an edit can make a struct say more than it did. `puckc run` then
   gives each one that breaks it its start values back, for all members that its
   facts name, and says how many. A plan for players is refused until a
@@ -435,6 +437,8 @@ In a plain function a call with only bare numbers needs an expected type, as in
 `every` runs for each type except `float32`.
 
 - `bits(T)` gives the width as a bare integer, including in ranges.
+- `greatest(T)` and `least(T)` give the ends of an integer or fixed-point type, in that type.
+  `greatest(u32)` says what `4294967295` leaves to guess.
 - `unsigned(T)` and `signed(T)` keep the width. `wide(T)` doubles it.
   `unit(T)` maps both fixed-point types in `fraction` to `unit64` and
   preserves `float32`.
@@ -484,11 +488,14 @@ fn total(count: u32 in 0..=9) -> u32 {
 
 - Give it a block with a name for each of its parameters, `_` for one that
   is not needed. Or name a function, as in `before = Cards.lower`, or
-  a parameter of the same kind, which hands it on. What stands in
-  takes at least the ranges it can be given, and gives no more than expected.
+  a parameter of the same kind, which hands it on. The function must accept
+  the full parameter ranges and return a value within the result range.
+  If it requires a fact about its arguments, call it inside a block that
+  proves the fact (`T046`).
 - The block reads and writes what is in scope where it stands. It runs
   whenever the function calls it, never or many times, so afterwards the
   checker knows of a variable that it writes only the declared range.
+  When a call takes several blocks, each must work even if the others ran first.
   To count, check first: `if n < most { n += 1 }`.
 - Its last expression is its result, in each arm of a last `if` too.
   `return`, `break` and `continue` cannot leave it (`T044`). A function
@@ -496,8 +503,8 @@ fn total(count: u32 in 0..=9) -> u32 {
 - A call whose block writes a variable around it stands alone, like one
   with `&state` (`T036`). The two cannot meet in one call.
 - Behaviour exists while compiling only. It is called or handed on, and never
-  stored or returned (`T045`). It takes and gives values, without views and
-  arrays: hand over an index, and read the element in the block.
+  stored or returned (`T045`). A block can read a [struct containing arrays](#6-arrays-and-references)
+  in place. For a view, pass an index and read the element in the block.
 - Each call makes its own copy of the function with the behaviour in it, also
   in shaders and of functions from other modules whose
   [bodies travel](plan.md#1-products-and-their-keys). A `raw` module cannot export one.
@@ -699,8 +706,11 @@ the same index, and a `draw` whose index repeats in a loop (`R019`). It
 reads an index, through `let` names, as a whole constant plus whole multiples
 of `for` counters, each over its range, and ignores conditions. `draw(sea, 4 * i)` beside
 `draw(sea, 4 * i + 1)` is accepted. `draw(sea, i)` beside `draw(sea, i + 1)`
-is refused, since both take index 1, at `i = 1` and at `i = 0`. An index of
-another form is the author’s to keep apart.
+is refused, since both take index 1, at `i = 1` and at `i = 0`. For a
+[block passed to a function](#behaviour-handed-to-a-function), the checker
+treats integer parameters as loop counters. The caller must ensure the
+function never supplies the same draw index twice. The author also keeps
+indices of other forms distinct.
 
 A block holds four words. Draws whose indices read as `4 * x + k` share the
 block of `x`, so `draw(sea, 4 * i + k)` for `k` in `0..4` costs one block, as
@@ -825,23 +835,30 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
   when it began and still do when their turn comes. What the body adds is not visited.
 - A loop costs what the living cost, and a look at one word for each 64 places. A loop that adds members notes their names first.
 - After a removal no reference to a member of that population is used any more (`E014`), since it can be the one that went.
+- Members can have [scripts](#scripts), as in `flock[id].graze(bites = 3)`.
 - A member can hold arrays, such as `orders: Queues.Queue(Order)`. `add(Unit(side = 1))` makes it in its place, and
   `add(other)` copies one that lies elsewhere. It is not a value then: `for u in units` and `if let u = units[id]` name it where
   it lies, to read, and with `&` to write. So it ends with a removal like any reference,
   and with a call through the input of the module that has it.
-- A population has at most 131,072 members, and no views or populations in them. It cannot yet be a local
-  or a part of a struct.
+- A population has at most 131,072 members, and no views or populations in them.
+- A struct can have one: `struct Camp { gold: u32 = 40 army: [Unit; ..=100] }` and `camps: [Camp; 8]` give each camp an
+  army of its own, so all units of camp 3 are `for unit in camps[3].army`, whatever the other camps have. The type of a
+  name is `Camp.army.Id`, or `Kinds.Camp.army.Id` from another module, and a name of one camp leads to nobody in another.
+  A function takes the whole struct, `to: &Camp`, or the population alone, `of: &Camp.army`. `camps[3] = Camp()` removes
+  all of its members. Such a struct lies only in the state. It is not copied whole, since the names of its members are of
+  that one alone, and its members have no scripts (`T048`).
 - A function takes the population itself, by the name of its field: `fn nearest(of: flock) -> flock.Id?` to read, and
   `fn cull(of: &flock)` to change it, called with `of = flock` and `of = &flock`. A member at hand stays at hand beside a
   function that only reads. A block handed to a function neither adds to a population that the call passes nor removes from
   it (`T036`): let it answer, as in `cull(of = &flock, goes = (s) { s.at > width })`.
 - Names mean something in their own world, in every module of it. Another module writes their type `Pond.fish.Id`. A value that a world [asks with](#ports) goes with names
-  that are nobody's, and no answer or export of a world has one. *Next:* the name that the receiver gave comes back in the answer.
+  that are nobody's, and no answer or export of a world has one.
 - A place serves 4,294,967,295 members and then no more, so no name ever comes to mean another.
 
 An edit can rename the field with `from`, give more room and change the element. Less room is refused while a member
 lives beyond it. In `migrate` a population holds the members that were carried over, and `add`, `remove` and `&flock[id]`
-work as in a tick: `for i in 0..8 { if let s = old.flock[i] { flock.add(s) } }` makes one of an array.
+work as in a tick: `for i in 0..8 { if let s = old.flock[i] { flock.add(s) } }` makes one of an array. There a population moves whole, and
+its names go on: `camp.army = old.army` and `leader = old.leader` put a field into a struct.
 
 ```puck
 state { flock: [Sheep; ..=200] leader: flock.Id }
@@ -912,16 +929,20 @@ script knock(at: u32 in 0..4) {
 tick { if pressed and not knock.running { knock(at = 2) } }
 ```
 
+- What a `where` says of the parameters is proved at each start and known until the first `wait`, as in
+  `script pay(bag: u32, taken: u32) where taken <= bag`. A script that was started before an edit of its `where`, and breaks it, does not begin.
 - `wait n` goes on `n` ticks later, for `n` proved at least 1. `wait n seconds` takes the nearest number of ticks at the world's
   rate, at least one. `n` may be a fraction. In an `example`, which has no world, a second has 60 ticks.
-- `wait until c` asks `c` in the next tick for the first time, and then in each tick until it holds. Every `wait` ends the tick.
+- `wait until c` first tests `c` in the next tick and repeats the test each tick until it holds.
+  Every `wait` suspends only that script. On resuming, it continues in the same branch
+  and loop iteration without repeating the tests that led there.
 - `knock(at = 2)` starts the script. In a function, write `own.knock(at = 2)` with a parameter `own: &State`. A start only marks the
   script: its first part runs after the `tick` block of the same tick, or of the next tick if another module starts it later.
   Starting a script that runs starts it over. `begin` can start one too.
 - After the `tick` block, even if that returned early, the scripts that are due go on, in the order of their declaration. A script that
   starts one declared before it starts it in the next tick.
 - `knock.stop()` ends it where it stands, and `return` ends it from within. A script that starts or stops itself, also through a
-  function, is refused (`E016`).
+  function, is refused (`E016`), but for the members of a population.
 - `knock.running` says whether it runs. `knock.left` is the number of ticks until it goes on, or 0. A function can ask only `running`,
   since `left` needs the world's tick. A pass reads `shown(knock.running)` and `shown(knock.left)`.
 
@@ -944,8 +965,36 @@ tick { if not cars[0].ride.running { cars[0].ride(to = 3) } }
 
 Start it, stop it and ask it on the struct that is meant: `cars[i].ride.left`, or `car.ride(to = 1)` in a function with `car: &Car`. They
 go on in the order of the array. Each draws words of its own with `next`. The script is part of its struct: writing a new
-value, as in `cars[i] = Car()`, stops it, and a copy goes on where the first one stood. The struct lies in arrays of its own module, not in an
-optional value, an enum or a population, and cannot be passed to another world.
+value, as in `cars[i] = Car()`, stops it, and a copy goes on where the first one stood. The struct lies in arrays and populations of its own
+module, not in an optional value or an enum, and cannot be passed to another world.
+
+**One for each member.** Members of a [population](#populations) have scripts in the same way. The first parameter can be the name of the
+member, as in `for (id, sheep) in &flock`, if each `Sheep` with the script lies in `flock`. No start gives it.
+
+```puck
+struct Sheep { at: i32 = 0 fed: u32 = 0 }
+state { flock: [Sheep; ..=200] }
+script graze(id: flock.Id, sheep: &Sheep, bites: u32 in 0..=40) {
+  for i in 0..bites {
+    wait 1 second
+    sheep.fed = sat(sheep.fed + 1)
+    if i == 20 { if let lamb = flock.add(Sheep(at = sheep.at)) { flock[lamb].graze(bites = bites) } }
+  }
+  flock.remove(id)
+}
+tick { if flock.count == 0 { if let first = flock.add(Sheep()) { flock[first].graze(bites = 40) } } }
+```
+
+- `flock[id].graze(bites = 3)` needs no `else`. Nobody has a script that runs: to start or stop the one of a member that is gone does nothing,
+  its `running` is `false` and its `left` 0. So `wait until not flock[boss].fight.running` also ends when the boss is gone.
+- With the member goes its script. A script that removes its own member runs on to its next `wait` or its end, without the member
+  (`E014`), and no further.
+- They go on in the order of places: those that were due when the first of them went on, and still are when their turn comes. What
+  one of them adds, or starts where nothing was due, begins in the next tick, whatever place it has.
+- A script can start itself for another member. If that was its own after all, it runs on to its next `wait`, and starts over in the next tick.
+- A tick does not look at a member that waits for a time: for each 64 places the state holds a word that says when the first is due, and
+  only these are read. A member that waits `until` something is asked in each tick.
+- A struct with a script lies in a member itself, not in an array that the member holds.
 
 **What is kept.** One script runs once at a time. The tick at which it goes on, the `wait` at which it stands and the locals that it reads
 later are state: saved, hashed and replayed. So a local that is read after a `wait` declares its type (`A013`), and it cannot be a view

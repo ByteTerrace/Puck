@@ -181,7 +181,7 @@ public static class Verifier {
         }
 
         void Header() {
-            Require.That(f.Holds.Count == 0 || f.Holds.Count == f.Params.Count && f.Holds.Zip(f.Params).All(h => h.First == 0 || h.First > 0 && h.Second.Type == PType.Ptr), "PIR10", $"Function `@{f.Name}`: the bytes behind its parameters do not match them. Give a number of bytes only to a `ptr`.");
+            Require.That(f.Holds.Count == 0 || f.Holds.Count == f.Params.Count && f.Holds.Zip(f.Params).All(h => h.First == default || h.First.Bytes >= 0 && h.Second.Type == PType.Ptr && (h.First.Times is not { } n || n.Type == PType.Of(Kind.U64) && f.Params.Contains(n))), "PIR10", $"Function `@{f.Name}`: the bytes behind its parameters do not match them. Give a number of bytes only to a `ptr`, and count them by a `u64` parameter.");
             Require.That(f.ParamBindings.Count == f.Params.Count && f.ResultBindings.Count == f.Results.Count, "PIR10", $"Function `@{f.Name}`: binding count must match parameter and result counts");
             foreach (var t in f.Params.Select(p => p.Type).Concat(f.Results)) {
                 TypeAllowed(t, "a parameter or result");
@@ -513,13 +513,13 @@ public static class Verifier {
                     Must(f.Effect != Effect.Gpu, "cannot deposit or extract bits in `gpu` code");
                     break;
                 case MatchLanes m:
-                    Is(m.A.Type == PType.Vec(Kind.U8, 32) && m.B.Type == m.A.Type && m.Result.Type == m.A.Type, $"expects two `u8x32` and gives one, found `({m.A.Type}, {m.B.Type}) -> {m.Result.Type}`");
+                    Is(m.A.Type.IsFull && m.B.Type == m.A.Type && m.Result.Type == m.A.Type, $"expects two vectors of 32 bytes and gives one, found `({m.A.Type}, {m.B.Type}) -> {m.Result.Type}`");
                     break;
                 case BlendLanes b:
-                    Is(b.Uses.Append(b.Result).All(v => v.Type == PType.Vec(Kind.U8, 32)), $"expects three `u8x32` and gives one, found `({b.Mask.Type}, {b.A.Type}, {b.B.Type}) -> {b.Result.Type}`");
+                    Is(b.Result.Type.IsFull && b.Uses.All(v => v.Type == b.Result.Type), $"expects three vectors of 32 bytes and gives one, found `({b.Mask.Type}, {b.A.Type}, {b.B.Type}) -> {b.Result.Type}`");
                     break;
                 case GatherLanes g:
-                    Is(g.A.Type == PType.Vec(Kind.U8, 32) && g.Result.Type == GatherLanes.Of(g.How), $"expects a `u8x32` and gives `{GatherLanes.Of(g.How)}`, found `({g.A.Type}) -> {g.Result.Type}`");
+                    Is(g.A.Type.IsFull && g.Result.Type == GatherLanes.Of(g.How, g.A.Type), $"expects a vector of 32 bytes and gives `{GatherLanes.Of(g.How, g.A.Type)}`, found `({g.A.Type}) -> {g.Result.Type}`");
                     break;
                 case Disjoint d:
                     Is(d.A.Type == PType.Ptr && d.B.Type == PType.Ptr && d.SizeA.Type == PType.Of(Kind.U64) && d.SizeB.Type == d.SizeA.Type && d.Result.Type == PType.Bool, $"expects `(ptr, u64, ptr, u64) -> bool`, found `({d.A.Type}, {d.SizeA.Type}, {d.B.Type}, {d.SizeB.Type}) -> {d.Result.Type}`");
@@ -615,6 +615,7 @@ public static class Verifier {
                 case Offset o:
                     Must(o.Result.Type == PType.Ptr, "must return `ptr`");
                     Must(o.Address.Type == PType.Ptr, "requires a `ptr` address");
+                    Must(o.Holds.Bytes >= 0 && (o.Holds.Times is null || o.Holds.Times.Type == PType.Of(Kind.U64)), "counts the bytes behind its result by a `u64`");
                     break;
                 case Lookup l:
                     Is(symbols.TryGetValue(l.Table, out var element) && element == l.Result.Type && l.Index.Type is { IsInt: true, IsVector: false }, $"cannot read `@{l.Table}` as `{l.Result.Type}` with index type `{l.Index.Type}`. Check the table name, element type and scalar integer index.");

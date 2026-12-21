@@ -21,8 +21,12 @@ static partial class GenericLaws {
     static readonly Kind[] Unsigned = [.. Whole.Where(k => !PType.Of(k).IsSigned)], Signed = [.. Whole.Where(k => PType.Of(k).IsSigned)],
         Fraction = [Kind.Fixed64, Kind.Unit64, Kind.Float32], Any = [.. Whole, .. Fraction];
 
-    [GeneratedRegex(@"\b(?:(unsigned|signed|wide|unit|bits)\(T\)|T)(x2)?(?!\w)")]
+    [GeneratedRegex(@"\b(?:(unsigned|signed|wide|unit|bits|greatest|least)\(T\)|T)(x2)?(?!\w)")]
     private static partial Regex Types();
+
+    /// <summary>The greatest or the least value of an integer type as a literal, or null for another type.</summary>
+    static string? Edge(PType t, bool greatest) => !t.IsInt ? null : greatest ? $"{t.Kind.Name}({(BigInteger.One << (t.IsSigned ? t.Width - 1 : t.Width)) - 1})"
+        : t.IsSigned ? $"({t.Kind.Name}({1 - (BigInteger.One << (t.Width - 1))}) - 1)" : $"{t.Kind.Name}(0)";
 
     /// <summary>Substitutes <c>T</c> and type helpers with concrete names for <paramref name="k"/>, or returns null if <paramref name="k"/> lacks a helper.</summary>
     static string? By(Kind k, string text) {
@@ -30,6 +34,7 @@ static partial class GenericLaws {
         var by = Types().Replace(text, m => {
             string? name = m.Groups[1].Value switch {
                 "" => k.Name, "bits" => $"{t.Width}",
+                "greatest" or "least" => Edge(t, m.Groups[1].Value == "greatest"),
                 "unit" => t.IsFixed ? "unit64" : t.IsFloat ? "float32" : null,
                 _ when !t.IsInt => null,
                 "wide" => t.Width == 128 ? null : $"{(t.IsSigned ? "i" : "u")}{2 * t.Width}",
@@ -53,7 +58,7 @@ static partial class GenericLaws {
     sealed class Maker(Random rng, Of kind) {
         readonly bool whole = kind == Of.Whole, number = kind == Of.Number;
         T One<T>(params T[] of) => of[rng.Next(of.Length)];
-        string Leaf() => number ? One("a", "a", "b", "b", "0", "1", "3") : whole ? One("a", "a", "b", "b", "0", "1", "3", "T(k)", "T(bits(T))", $"{rng.Next(300)}") : One("a", "a", "b", "v.x", "v.y", "0", "1", "0.5", "0.1");
+        string Leaf() => number ? One("a", "a", "b", "b", "0", "1", "3") : whole ? One("a", "a", "b", "b", "0", "1", "3", "T(k)", "T(bits(T))", "greatest(T)", "least(T)", $"{rng.Next(300)}") : One("a", "a", "b", "v.x", "v.y", "0", "1", "0.5", "0.1");
         string Truth(int size) => $"{One("a", "b", Make(size))} {One("<", "<=", "==", ">")} {Make(size)}";
 
         /// <summary>Generates an expression of type <c>T</c>; it may fail type-checking for some types in the group.</summary>
