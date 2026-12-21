@@ -631,7 +631,7 @@ public sealed class Parser {
                 Expect(",");
                 var a = Use();
                 Expect("+");
-                return new Load(One(type), a, Int("a byte offset")) { Past = Past(), Holds = holds, Buffer = buffer };
+                return new Load(One(type), a, Int("a byte offset")) { Past = Past(), Holds = holds.Bytes, Buffer = buffer };
             }
             case "discard":
                 return new Discard();
