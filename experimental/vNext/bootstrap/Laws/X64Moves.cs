@@ -7,8 +7,9 @@ namespace Puck.Laws;
 // ParallelMove against a model of simultaneous moves. Random sets of moves between general registers, vector registers, stack slots of 8,
 // 16 and 32 bytes, constants and addresses are emitted between code that loads every register and slot from a block and stores them back;
 // the block run natively must equal the model, which reads every source before any destination is written. Emitting must also end: each set
-// is emitted on a thread of its own with a time limit. Moves name any register but rsp, and each set has spare registers of its own: today's (Spare.Kept), a few
-// drawn at random, or none, with a frame slot to borrow from. Every register but an unnamed spare must hold the model's value, so a
+// is emitted on a thread of its own with a time limit. Moves name any register but rsp, and each set has spare registers of its own: today's
+// (Spare.Kept), a few drawn at random, or none, with a frame slot to borrow from; one set in 40 makes every register a destination, beside
+// copies from slot to slot, with no spare. Every register but an unnamed spare must hold the model's value, so a
 // borrowed register is restored. The judges' sets name rax, r10 and r11 with today's spares; Failing lists any expected to fail.
 public static unsafe class X64Moves {
     /// <summary>The judges' sets ParallelMove fails today, by name.</summary>
@@ -51,7 +52,11 @@ public static unsafe class X64Moves {
                 for (var c = 0; c < cases; c++) {
                     var wide = c % 2 == 1;
                     watch.Begin($"case {c} of seed {seed}");
-                    Check(Drawn(rng, wide), wide, watch.Case, Spared(rng), own: false);
+                    if (c % 40 == 39) {
+                        Check(Crowded(rng), false, watch.Case, new Spare([], [], [], [], Reserve), own: false);
+                    } else {
+                        Check(Drawn(rng, wide), wide, watch.Case, Spared(rng), own: false);
+                    }
                 }
             } catch (Exception e) {
                 watch.Failed = e;
@@ -120,6 +125,18 @@ public static unsafe class X64Moves {
             moves.Add(new(to, from, way));
         }
         return [.. moves];
+    }
+
+    // Every register a destination, with copies from slot to slot among them and no spare: a function whose parameters take every
+    // register while some on the stack go to slots (front/proofs-hold, seed 13248). A copy stages through a register only moves still to
+    // come write.
+    static Move[] Crowded(Random rng) {
+        var moves = new List<Move>();
+        foreach (var r in Pool) moves.Add(new(Spot.Of(r), Spot.At(Slot(rng.Next(8))), Way.Word));
+        foreach (var x in Vectors) moves.Add(new(Spot.Of(x), Spot.AllOf(Slot(10 + rng.Next(4))), Way.Pair));
+        foreach (var k in new[] { 8, 9 }.Take(rng.Next(1, 3))) moves.Add(new(Spot.At(Slot(k)), Spot.At(Slot(rng.Next(8))), Way.Word));
+        foreach (var k in new[] { 14, 15 }.Take(rng.Next(1, 3))) moves.Add(new(Spot.AllOf(Slot(k)), Spot.AllOf(Slot(10 + rng.Next(4))), Way.Pair));
+        return [.. moves.OrderBy(_ => rng.Next())];
     }
 
     // Whether the destination and source kinds make the move `way` describes (a stand-in register when no slot had the width).

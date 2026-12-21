@@ -197,7 +197,7 @@ public sealed partial class Lowering {
                     return x.Type.IsVector ? [.. Enumerable.Range(0, x.Type.Lanes).Select(i => Raw(Lane(x, i)))] : [Raw(x)];
                 }
                 case Form.Product: {
-                    var (left, right) = (Numerators(f.A, modulo: truncate ? modulo : 0), Numerators(f.B, modulo: truncate ? modulo : 0));
+                    var (left, right) = Heavier(f, part => Numerators(part, modulo: truncate ? modulo : 0));
                     // A nonnegative word has a zero high half, so its high half times the other low half vanishes.
                     Number Widened(Number n, Formula of) => bits == 128 && n.Bits == 64 && left[0].Bits + right[0].Bits > 128 && of.Bounds.Low >= 0 ? new(As(As(n.Low, U64), I128)) : n;
                     return Pairs(left, right, (a, b) =>
@@ -232,12 +232,29 @@ public sealed partial class Lowering {
             var overflow = finalAdd && bits > 128 && f.Op is Form.Add or Form.Sub
                 && Formula.Width(f.A.At(f.Unit)) <= 128 && Formula.Width(f.B.At(f.Unit)) <= 128;
             if (overflow) bits = 128;
-            return Pairs(Aligned(f.A), Aligned(f.B), (a, b) => f.Op is Form.Add or Form.Sub
+            var (first, second) = Heavier(f, Aligned);
+            return Pairs(first, second, (a, b) => f.Op is Form.Add or Form.Sub
                 ? Sum(a, b, f.Op == Form.Sub, overflow ? Mode.Sat : Mode.Wrap)
                 : SelectNumber(CompareNumbers(f.Op == Form.Min ? Cmp.Lt : Cmp.Gt, a, b), a, b));
 
             Number[] Aligned(Formula part) => [.. Numerators(part, modulo: truncate ? modulo : 0).Select(n => Scale(n, part.Count(f.Unit), bits))];
         }
+
+        /// <summary>
+        /// Both operands of <paramref name="f"/>, the one with more operations made first (Sethi and Ullman, 1970): the lighter one's words
+        /// are then made after the heavier one's, and need no register while it is made. Only where every leaf of both is eager: a leaf
+        /// that stores or loads (a kept view, a read of memory) is made in the order it is written.
+        /// </summary>
+        static (Number[] A, Number[] B) Heavier(Formula f, Func<Formula, Number[]> made) {
+            if (Weight(f.B) <= Weight(f.A) || !Pure(f.A) || !Pure(f.B)) {
+                var a = made(f.A);
+                return (a, made(f.B));
+            }
+            var b = made(f.B);
+            return (made(f.A), b);
+        }
+        static int Weight(Formula f) => f.Op is Form.Number or Form.Read ? 0 : 1 + f.Parts.Sum(Weight);
+        static bool Pure(Formula f) => (f.Leaf?.Eager ?? true) && f.Parts.All(Pure);
 
         // Split a four-term sum into two signed i128 pairs. Two full-width unit products can exceed i128 by 1 (MIN * MIN twice);
         // shift a bias between pairs if needed. Only the final addition or subtraction saturates.

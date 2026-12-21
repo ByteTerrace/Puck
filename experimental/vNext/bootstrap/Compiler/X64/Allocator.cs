@@ -20,15 +20,19 @@ public readonly record struct Home(bool InRegister, int Number);
 /// <i>Linear Scan Register Allocation on SSA Form</i>, CGO 2010). Before allocation, moves are coalesced highest-weight first
 /// when compatible intervals do not overlap (Chaitin, 1982). Values live across calls need preserved registers or spill slots.
 /// Under pressure, spill the incoming interval unless a register’s overlapping occupants cost less together (weighted uses per unit of span).
-/// Spills use memory operands or reserved scratch registers (<c>rax</c>, <c>r10</c>, <c>r11</c>, <c>xmm14</c>, <c>xmm15</c>).
+/// A spilled value stays in its slot, which the form reads or writes as a memory operand, unless the form takes it only in a register
+/// (<see cref="Demand.Inputs"/>): then <see cref="Result.Reloads"/> names a register free there for it.
 /// What each operation declares in its <see cref="Demand"/> becomes fixed intervals on physical registers (Wimmer and Franz, §4), temps
 /// that live within the operation, and pairs of intervals that never share a register.
 /// </remarks>
 public static class Allocator {
-    static readonly Gpr[] Volatile = [Gpr.Rcx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9, Gpr.Rdx];
+    /// <summary>Caller-saved integer registers in the order allocation tries them: those the forms still take for themselves last.</summary>
+    static readonly Gpr[] Volatile = [Gpr.Rcx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9, Gpr.Rdx, Gpr.R10, Gpr.R11, Gpr.Rax];
     /// <summary>Callee-saved integer registers (spec/abi.md §1), excluding frame pointer <c>rbp</c>.</summary>
     static readonly Gpr[] Preserved = [.. Abi.Preserved.Where(r => r != "rbp").Select(Places.Register)];
-    const int FloatRegisters = 14;
+    const int FloatRegisters = 16;
+    /// <summary>8-byte slots a function keeps for <see cref="ParallelMove"/> to borrow a register into when a copy finds none free (<see cref="Spare.SlotBytes"/>).</summary>
+    public const int ParkSlots = Spare.SlotBytes / 8;
     /// <summary>Operation count above which speculative <see cref="Order.Run"/> rescheduling is skipped to avoid a second allocation.</summary>
     const int Reordered = 8192;
 
@@ -119,6 +123,11 @@ public static class Allocator {
     public sealed record Result(Home[] Homes, int Slots, Gpr[] Saved, double Reached, IReadOnlyDictionary<int, int[]> Temps, IReadOnlyDictionary<int, Reload[]> Reloads) {
         /// <summary>How many times allocation ran before every reload had a register.</summary>
         public int Rounds { get; init; } = 1;
+        /// <summary>For each copy, call, return and parameter list: the registers no value holds at its read or its definition, which it
+        /// may stage through (general in bits 0 to 15, vector from <see cref="Demand.Vectors"/>); 0 for any other operation.</summary>
+        public ulong[] Free { get; init; } = [];
+        /// <summary>The first of <see cref="ParkSlots"/> slots kept for a copy with no register free of a class, or -1.</summary>
+        public int Parked { get; init; } = -1;
     }
 
     /// <summary>A spilled value one operation reads (<see cref="Before"/>) or writes (<see cref="After"/>) in a register of its class.</summary>
@@ -295,11 +304,34 @@ public static class Allocator {
         foreach (var (t, isFloat, _) in temps) {
             Hold(t, Of(homes[t.Register].Number, isFloat));
         }
+        var values = (ulong[])taken.Clone();
         for (var bit = 0; bit < named.Length; bit++) {
             if (named[bit] is { } n) Hold(n, 1UL << bit);
         }
         var reloads = Reloads(f, made, demands, taken, never, Kept, saved, out asked);
-        return new Result(made, slots, [.. saved], intervals.Where(i => one[i.Register] == i.Register && i.Ranges.Count > 0 && !homes[i.Register].InRegister).Sum(i => i.Uses), given, reloads);
+        // A copy stages through a register no value holds while it runs: a caller-saved one, or a callee-saved one the function saves anyway.
+        var spare = (Volatile.Aggregate(0UL, (m, r) => m | Of((int)r, false)) | saved.Aggregate(0UL, (m, r) => m | Of((int)r, false)) | 0xFFFFUL << Demand.Vectors) & ~never;
+        var loose = new ulong[ops.Count];
+        var parked = -1;
+        for (var n = 0; n < ops.Count; n++) {
+            if (ops[n] is { Code: Code.Moves or Code.Parameters or Code.Return or Code.Call } o) {
+                loose[n] = ~(values[2 * n] | values[2 * n + 1]) & spare;
+                // A register the copy itself names is no use to it: where none other is free of a class, it borrows one through the slots.
+                var names = o.Defines.Concat(o.Uses.Where(u => u.IsRegister).Select(u => u.Register)).Where(v => made[v].InRegister).Aggregate(0UL, (m, v) => m | Of(made[v].Number, f.IsFloat[v]))
+                    | (o.Call is { } c ? c.Arguments.Concat(c.Results).Where(p => p.Kind != PlaceKind.Stack).Aggregate(0UL, (m, p) => m | Of(p.Number, p.Kind == PlaceKind.Xmm)) : 0)
+                    | (o.Code == Code.Call ? Of((int)Gpr.R11, false) : 0);
+                var left = loose[n] & ~names;
+                if ((left & 0xFFFF) == 0 || (left >> Demand.Vectors & 0xFFFF) == 0) {
+                    parked = slots;
+                }
+            }
+        }
+        if (parked >= 0) {
+            slots += ParkSlots;
+        }
+        return new Result(made, slots, [.. saved], intervals.Where(i => one[i.Register] == i.Register && i.Ranges.Count > 0 && !homes[i.Register].InRegister).Sum(i => i.Uses), given, reloads) {
+            Free = loose, Parked = parked,
+        };
     }
 
     /// <summary>
