@@ -69,11 +69,16 @@ export enum DiagCode: u8 {
   S010 = 19
 }
 
-/// Diagnostic code and half-open UTF-8 byte span.
+/// A reported mistake: its code, a half-open span in bytes of UTF-8, and what its message names. `what` chooses among
+/// the messages of one code, 0 where there is one. `a` and `b` are the numbers that message needs, such as an offset in
+/// the source, a count or the number of a keyword; the table of messages says which.
 export struct Diag {
   code: DiagCode
+  what: u8
   start: u32
   end: u32
+  a: u32
+  b: u32
 }
 
 /// Flat token with UTF-8 byte offsets and an optional decoded value span inside the caller's decoded-value buffer.
@@ -210,6 +215,11 @@ fn is_whitespace_scalar(scalar: u32) -> bool {
 }
 
 fn add_diag(st: &State, diags: &[Diag], code: DiagCode, start: u32, end: u32) {
+  add_diag_of(st = &st, diags = diags, code = code, what = 0, start = start, end = end, a = 0, b = 0)
+}
+
+// Adds a mistake with the message `what` of its code and the two numbers that the message names.
+fn add_diag_of(st: &State, diags: &[Diag], code: DiagCode, what: u8, start: u32, end: u32, a: u32, b: u32) {
   let count = st.diags
   if count >= max_diags { return }
   for i in 0..count bound max_diags {
@@ -221,8 +231,11 @@ fn add_diag(st: &State, diags: &[Diag], code: DiagCode, start: u32, end: u32) {
     return
   }
   slot.code = code
+  slot.what = what
   slot.start = start
   slot.end = end
+  slot.a = a
+  slot.b = b
   if count < 0xFFFFFFFF {
     st.diags = wrap(count + 1)
   } else {
@@ -239,8 +252,11 @@ fn retract_line(st: &State, diags: &[Diag], line_start: u32, before_pos: u32) {
     if not drop {
       let dst = &diags[kept] else { break }
       dst.code = d.code
+      dst.what = d.what
       dst.start = d.start
       dst.end = d.end
+      dst.a = d.a
+      dst.b = d.b
       kept = wrap(kept + 1)
     }
   }

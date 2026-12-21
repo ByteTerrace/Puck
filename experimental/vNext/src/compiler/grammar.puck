@@ -570,7 +570,10 @@ positional fn starts_type(p: &Parser) -> bool {
 
 // ---- diagnostics, recovery, and tree emission
 
-positional fn diag(p: &Parser, code: Words.DiagCode, start: u32, end: u32) {
+positional fn diag(p: &Parser, code: Words.DiagCode, start: u32, end: u32) { diag_of(&p, code, 0, start, end, 0, 0) }
+
+// Adds a mistake with the message `what` of its code and the two numbers that the message names.
+positional fn diag_of(p: &Parser, code: Words.DiagCode, what: u8, start: u32, end: u32, a: u32, b: u32) {
   let diags = p.diags
   if p.diag_count >= Words.max_diags { return }
   for i in 0..p.diag_count bound Words.max_diags {
@@ -582,8 +585,11 @@ positional fn diag(p: &Parser, code: Words.DiagCode, start: u32, end: u32) {
     return
   }
   slot.code = code
+  slot.what = what
   slot.start = start
   slot.end = end
+  slot.a = a
+  slot.b = b
   p.diag_count = wrap(p.diag_count + 1)
 }
 positional fn add_lost(p: &Parser, start: u32, end: u32) {
