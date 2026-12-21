@@ -33,20 +33,22 @@ public sealed record Sample(ushort Port, ulong SenderTick, byte[] Bytes) {
     public bool Equals(Sample? o) => o is not null && Port == o.Port && SenderTick == o.SenderTick && Bytes.AsSpan().SequenceEqual(o.Bytes);
     public override int GetHashCode() => Port;
 }
-/// <summary>A question that another world asks of the function with index <paramref name="Answer"/>, by its number there.</summary>
-public sealed record Question(ushort Answer, Digest World, ulong Number, byte[] Bytes) {
-    public bool Equals(Question? o) => o is not null && Answer == o.Answer && World == o.World && Number == o.Number && Bytes.AsSpan().SequenceEqual(o.Bytes);
+/// <summary>Gives a free row of the function with index <paramref name="Answer"/> to a place of another world's port. Its index is the <paramref name="Asker"/> from then on.</summary>
+public sealed record Joined(ushort Answer, uint Asker, Digest World, uint Place);
+/// <summary>A question that <paramref name="Asker"/> asks of the function with index <paramref name="Answer"/>, by its number in the asking world.</summary>
+public sealed record Question(ushort Answer, uint Asker, ulong Number, byte[] Bytes) {
+    public bool Equals(Question? o) => o is not null && Answer == o.Answer && Asker == o.Asker && Number == o.Number && Bytes.AsSpan().SequenceEqual(o.Bytes);
     public override int GetHashCode() => Answer;
 }
-/// <summary>The answer to question <paramref name="Number"/> of the ask with index <paramref name="Ask"/>.</summary>
-public sealed record Reply(ushort Ask, ulong Number, byte[] Bytes) {
-    public bool Equals(Reply? o) => o is not null && Ask == o.Ask && Number == o.Number && Bytes.AsSpan().SequenceEqual(o.Bytes);
+/// <summary>The answer to question <paramref name="Number"/> from a place of the ask with index <paramref name="Ask"/>.</summary>
+public sealed record Reply(ushort Ask, uint Place, ulong Number, byte[] Bytes) {
+    public bool Equals(Reply? o) => o is not null && Ask == o.Ask && Place == o.Place && Number == o.Number && Bytes.AsSpan().SequenceEqual(o.Bytes);
     public override int GetHashCode() => Ask;
 }
 
 /// <summary>Represents all sealed inputs delivered to one world for one simulation tick.</summary>
-public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Seq<Command> Commands, Seq<Sample> Samples, Seq<Question> Questions, Seq<Reply> Replies) {
-    public static TickInput Empty(ulong tick) => new(tick, null, Seq<Route>.Empty, Seq<Command>.Empty, Seq<Sample>.Empty, Seq<Question>.Empty, Seq<Reply>.Empty);
+public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Seq<Command> Commands, Seq<Sample> Samples, Seq<Joined> Joins, Seq<Question> Questions, Seq<Reply> Replies) {
+    public static TickInput Empty(ulong tick) => new(tick, null, Seq<Route>.Empty, Seq<Command>.Empty, Seq<Sample>.Empty, Seq<Joined>.Empty, Seq<Question>.Empty, Seq<Reply>.Empty);
 
     public byte[] Encode() {
         var w = new ByteWriter().U64(Tick).U8(Switch is null ? 0 : 1);
@@ -65,13 +67,17 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
         foreach (var s in Samples) {
             w.U16(s.Port).U64(s.SenderTick).U32(s.Bytes.Length).Bytes(s.Bytes);
         }
+        w.U16(Joins.Count);
+        foreach (var j in Joins) {
+            w.U16(j.Answer).U32(j.Asker).D(j.World).U32(j.Place);
+        }
         w.U16(Questions.Count);
         foreach (var q in Questions) {
-            w.U16(q.Answer).D(q.World).U64(q.Number).U32(q.Bytes.Length).Bytes(q.Bytes);
+            w.U16(q.Answer).U32(q.Asker).U64(q.Number).U32(q.Bytes.Length).Bytes(q.Bytes);
         }
         w.U16(Replies.Count);
         foreach (var a in Replies) {
-            w.U16(a.Ask).U64(a.Number).U32(a.Bytes.Length).Bytes(a.Bytes);
+            w.U16(a.Ask).U32(a.Place).U64(a.Number).U32(a.Bytes.Length).Bytes(a.Bytes);
         }
         return w.ToArray();
     }
@@ -109,17 +115,21 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
             var len = (int)Math.Min(r.U32("sample length"), int.MaxValue);
             samples.Add(new Sample(port, st, r.Bytes(len, "sample bytes").ToArray()));
         }
+        var joins = new List<Joined>();
+        for (int i = 0, n = r.U16("joined count"); i < n; i++) {
+            joins.Add(new Joined(r.U16("joined function"), r.U32("joined asker"), r.D("asking world"), r.U32("asking place")));
+        }
         var questions = new List<Question>();
         for (int i = 0, n = r.U16("question count"); i < n; i++) {
-            var (answer, world, number) = (r.U16("question function"), r.D("asking world"), r.U64("question number"));
-            questions.Add(new Question(answer, world, number, r.Bytes((int)Math.Min(r.U32("question length"), int.MaxValue), "question bytes").ToArray()));
+            var (answer, asker, number) = (r.U16("question function"), r.U32("asker"), r.U64("question number"));
+            questions.Add(new Question(answer, asker, number, r.Bytes((int)Math.Min(r.U32("question length"), int.MaxValue), "question bytes").ToArray()));
         }
         var replies = new List<Reply>();
         for (int i = 0, n = r.U16("answer count"); i < n; i++) {
-            var (ask, number) = (r.U16("answer ask"), r.U64("answer number"));
-            replies.Add(new Reply(ask, number, r.Bytes((int)Math.Min(r.U32("answer length"), int.MaxValue), "answer bytes").ToArray()));
+            var (ask, place, number) = (r.U16("answer ask"), r.U32("answer place"), r.U64("answer number"));
+            replies.Add(new Reply(ask, place, number, r.Bytes((int)Math.Min(r.U32("answer length"), int.MaxValue), "answer bytes").ToArray()));
         }
-        return new TickInput(tick, sw, routes.ToArray(), commands.ToArray(), samples.ToArray(), questions.ToArray(), replies.ToArray());
+        return new TickInput(tick, sw, routes.ToArray(), commands.ToArray(), samples.ToArray(), joins.ToArray(), questions.ToArray(), replies.ToArray());
     }
 
     /// <summary>Validates that all lists are strictly sorted and no command consists solely of zero bytes.</summary>
@@ -127,10 +137,12 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
         Increasing("routes", Routes.Select(x => (ulong)x.Port), "port");
         Increasing("commands", Commands.Select(x => (ulong)x.Seat), "seat");
         Increasing("samples", Samples.Select(x => (ulong)x.Port), "port");
-        Increasing("answers", Replies.Select(x => (ulong)x.Ask), "ask");
+        Increasing("joined", Joins.Select(x => (ulong)x.Answer << 32 | x.Asker), "asker");
+        Increasing("answers", Replies.Select(x => (ulong)x.Ask << 32 | x.Place), "place");
         // Questions stand in the order of their decision, which the deciding world's authority chooses.
-        foreach (var (q, i) in Questions.Select((q, i) => (q, i))) {
-            Require.That(!Questions.Take(i).Any(x => x.Answer == q.Answer && x.World == q.World), "INP03", $"TickInput has two questions of world {q.World} for function {q.Answer}. A world has one open question per function.");
+        var asking = new HashSet<(ushort, uint)>();
+        foreach (var q in Questions) {
+            Require.That(asking.Add((q.Answer, q.Asker)), "INP03", $"TickInput has two questions of asker {q.Asker} for function {q.Answer}. An asker has one open question.");
         }
         foreach (var c in Commands) {
             Require.That(c.Bytes.AsSpan().IndexOfAnyExcept((byte)0) >= 0, "INP05", $"Command for seat `{c.Seat}` has no nonzero bytes. Omit absent commands.");
@@ -178,13 +190,17 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
             Value(layouts(layout), bytes, what);
             Require.That(bytes.Length == 0 || bytes[0] == 1, "INP14", $"Invalid value for {what}: it is `none`. Leave out a question or an answer that is not there.");
         }
+        void Among(uint index, uint count, string what) => Require.That(index < count, "INP06", $"TickInput names {what} {index}, but the plan has {count}. Use an index of the plan.");
+        foreach (var j in Joins) Among(j.Asker, Of(plan.Answers, j.Answer, "function").Askers, "asker");
         foreach (var q in Questions) {
             var answer = Of(plan.Answers, q.Answer, "function");
+            Among(q.Asker, answer.Askers, "asker");
             Sized(q.Bytes.Length, answer.Question, $"Question {q.Number} for function {q.Answer}", "INP07");
             Some(answer.Question, q.Bytes, $"question {q.Number} for function {q.Answer}");
         }
         foreach (var a in Replies) {
             var ask = Of(plan.Asks, a.Ask, "ask");
+            Among(a.Place, ask.Places, "place");
             Sized(a.Bytes.Length, ask.Answer, $"Answer {a.Number} to ask {a.Ask}", "INP07");
             Some(ask.Answer, a.Bytes, $"answer {a.Number} to ask {a.Ask}");
         }

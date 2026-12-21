@@ -275,7 +275,7 @@ Ticks, migrations and passes reserve them.
   their lanes, members and elements, and literals, all of one integer type T, whose value may leave T, stands
   for its expression. It works out the value once, where it is made, and each
   read gives what the expression gives written there: exact where exact
-  width holds, wrapped to T where `wrap` is active, and otherwise required
+  width holds, `wrap` included, and otherwise required
   to fit T. Its type is T. With an `else`, such a `let` says its type.
   T is not what a comparison sees: for `n: u32 in 0..=9`, `let d = n - 9`
   has type `u32`, and `d < 0` still compares the exact value, down to −9.
@@ -395,10 +395,12 @@ compare by value. Such a value stands only there: anywhere else past 128 bits it
 - `sat` holds the result of the one operation directly inside it at the ends
   of its type: `+`, `-`, `*`, `sum`, unary `-`, `abs`, a conversion such as
   `i8(x)`, `round` or `floor`. The operands of that operation must fit.
-- `wrap` keeps the low bits of every `+`, `-`, `*`, `sum` and conversion inside
-  it, also through the other operators and `if`, but not through `abs`, `min`,
-  `max`, `clamp` or calls. Directly inside it, unary `-`, `abs`, `round` and
-  `floor` wrap too.
+- `wrap` cuts only its result: what stands in it is worked out exactly, as in
+  any place, and the low bits stay, as many as the type of the place has, or
+  else the widest integer type in it. With `small: u8`, `wrap(s + small * 100)`
+  loses nothing of the product. A second `wrap` or a conversion inside cuts
+  where it stands, as in `wrap(wrap(a + b) / 2)`. Shaders, vectors and `unit64`
+  cut after each `+`, `-` and `*`.
 
 `for i in a..b` counts upward in the endpoints’ type unless the counter
 declares one. Bare integer endpoints give `u32`, or `i32` if either is
@@ -676,15 +678,15 @@ inside a struct cannot be exported. Make it a state field of its own.
 on its own state, like any other caller.
 
 ```puck
-export fn cast(own: &State, crew: asker in 0..4, size: u32) -> u32 {
+export fn cast(own: &State, rod: asker in 0..160, size: u32) -> u32 {
   let caught = min(size, own.fish)
   own.fish = own.fish - caught
   return caught
 }
 ```
 
-`crew` is the number of the asking world. That world cannot choose it and keeps it for
-good. Its range says how many worlds can ask. For a caller in the same world `asker` is
+`rod` is the number of the asker. The asking world cannot choose it and keeps it for
+good. Its range says how many askers there can be. For a caller in the same world `asker` is
 a plain `u32`. In the asking world, the input has the function as its type.
 
 ```puck
@@ -700,34 +702,51 @@ tick {
 - `net.answer` is `none` except in the one tick in which the answer arrives.
 - `net.waits` is true while a question has no answer. `net.question` keeps the last one.
 
+An array gives a question to each of many. All 40 can ask in one tick, and each is answered
+or waits on its own.
+
+```puck
+input rods: [Tide.cast; 40]                 // port rods from tide.cast
+tick {
+  for i in 0..40 {
+    if let caught = rods[i].answer { hold = sat(hold + caught) }
+    if rods[i].ask(size = 5) { casts = wrap(casts + 1) }
+  }
+}
+```
+
+Each place of the array is an asker with a number of its own, so the `asker` of `cast` counts
+places, not worlds. The compiler refuses a range that is too small for the worlds that it knows.
+
 What both worlds can count on:
 
 - A question is decided once, and its answer arrives once. At equal rates it arrives two
   ticks after the question. Do not count on the number of ticks: another world can be
   slower, or on another machine.
 - The deciding world takes every question that has arrived, one after another, before
-  its own modules tick. When several worlds ask in the same tick, a draw decides which
-  comes first.
+  its own modules tick. A draw decides the order anew in every tick, so nobody always comes
+  first.
 - Worlds that run together are saved together. After a crash both go on from one instant,
   so that neither keeps what the other has not given.
 - A question to a world that is stopped or absent waits until that world runs again. If
-  more worlds ask than the range of `asker` has numbers, the last ones wait too.
+  more ask than the range of `asker` has numbers, the last ones wait too.
 
 A function that can refuse says so in its result. For `take(...) -> Card?` the answer
 holds a `Card?`, which is `none` if the table keeps the card:
 `if let answer = table.answer { if let card = answer { ... } else { ... } }`.
 
-A world has one open question for each function. To try both sides in an
-[`example`](#documentation), take `let net = stack(Tide.cast)` and pass `net = &net`.
+One port of a world asks for a function. To try both sides in an
+[`example`](#documentation), take `let net = stack(Tide.cast)` and pass `net = &net`, or
+`let rods = stack([Tide.cast; 40])` and pass `rods = rods`.
 See [what crosses between worlds](input.md#5-ports).
 
 **Hand over.** A module asks a second world of its own kind by naming its own function:
-`input beyond: enter`. In the [meadow](../worlds/meadow/meadow.puck) a sheep that walks
-off one strip goes on in the next.
+`input beyond: [enter; room]`. In the [meadow](../worlds/meadow/meadow.puck) sheep that walk
+off one strip go on in the next, several in one tick.
 
 ```puck
-if let taken = beyond.answer { if taken { flock[leaving] = none } }
-if at_the_edge and beyond.ask(sheep = sheep) { leaving = i }
+if let taken = beyond[i].answer { if taken { flock[i] = none } }
+if at == width and not beyond[i].waits { beyond[i].ask(sheep = sheep) }
 ```
 
 Pass the thing as a parameter, let it stand still while `waits`, and drop it only when the

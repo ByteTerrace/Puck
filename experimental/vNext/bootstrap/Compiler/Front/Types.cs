@@ -213,6 +213,13 @@ public abstract record Ty {
     /// <summary>Gets whether values of this type are read where they lie instead of copied: arrays, structs with arrays, and the optional array of a port.</summary>
     public bool InPlace => this is Array || (this is Record r && (r.Asks || r.Members.Any(m => m.Type.InPlace))) || (this is Enum { Optional: true } e && e.Some.Of is Array);
 
+    /// <summary>Gets the record of one question if an input of this type asks another world, and how many places the input has, each with its own question.</summary>
+    public (Record Record, int Places)? Asking => this switch {
+        Record { Asks: true } r => (r, 1),
+        Array { Element: Record { Asks: true } r } a => (r, a.Count),
+        _ => null,
+    };
+
     /// <summary>Gets whether this type is or contains a view.</summary>
     public bool HoldsView => this is View || (this is Record r && r.Members.Any(m => m.Type.HoldsView)) || (this is Array a && a.Element.HoldsView);
 

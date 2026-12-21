@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -5,8 +6,8 @@ namespace Puck.Compiler;
 
 /// <summary>Checks functions that other worlds can ask for and the inputs that ask for them (<c>spec/lang.md §8</c>).</summary>
 /// <remarks>
-/// An asking world has one open question per function, numbered by the tick that asked it, and the deciding world keeps the last
-/// answer to each asking world until the next question. This is the call discipline of Birrell and Nelson, "Implementing
+/// Each place of an asking world's input has one open question, numbered by the tick that asked it, and the deciding world keeps the last
+/// answer to each place until its next question. This is the call discipline of Birrell and Nelson, "Implementing
 /// Remote Procedure Calls" (1984), and of the slot table in NFSv4.1 (RFC 8881, section 2.10.6): a repeated question is
 /// answered again without a second decision, and no separate acknowledgement exists.
 /// </remarks>
@@ -22,8 +23,8 @@ public sealed partial class Checker {
         }
         if (!ranged) {
             Error("T035", said.Span, new($"Parameter `{NameOf(parameter, 0)}` of type `asker` has no range") {
-                Note = "The range is the number of worlds that can ask, and each of them gets one number in it.",
-                Help = "Write the number of worlds, such as `asker in 0..8`.",
+                Note = "The range is the number of askers, and each gets one number in it: a world that asks, or each place of its input if that is an array.",
+                Help = "Write the number of askers, such as `asker in 0..8`.",
             }, Stand(said.Span, "asker in 0..4"));
             return Ty.Unknown;
         }
@@ -32,7 +33,7 @@ public sealed partial class Checker {
         }
         if (limits.Low != 0 || f.Asker is not null) {
             Error("T035", said.Span, limits.Low != 0 ? new($"Range of `asker` parameter `{NameOf(parameter, 0)}` starts at `{limits.Low}`") { Help = $"Start it at 0: `asker in 0..{limits.High + 1}`." }
-                : new($"{FunctionSymbol.Said(f.Name)} has two `asker` parameters") { Help = "Keep one. A question comes from one world." }, Stand(said.Span, "u32"));
+                : new($"{FunctionSymbol.Said(f.Name)} has two `asker` parameters") { Help = "Keep one. A question comes from one asker." }, Stand(said.Span, "u32"));
             return Ty.Unknown;
         }
         f.Asker = f.Parameters.Count;
@@ -61,12 +62,18 @@ public sealed partial class Checker {
         if (wrong.Count > 0) f.Asker = null;
     }
 
-    /// <summary>Returns whether an input's type names a function of its own module.</summary>
-    static bool AsksOwn(Syntax of, Syntax? s) => s is { Kind: SyntaxKind.NamedType or SyntaxKind.Name } named && named.Token(TokenKind.Dot) is null
+    /// <summary>Returns whether an input's type names a function of its own module, alone or as the element of an array.</summary>
+    static bool AsksOwn(Syntax of, Syntax? s) => s is { Kind: SyntaxKind.ArrayType, Nodes: [var each, ..] } ? AsksOwn(of, each) : s is { Kind: SyntaxKind.NamedType or SyntaxKind.Name } named && named.Token(TokenKind.Dot) is null
         && of.All(SyntaxKind.Function).Any(f => f.Declared is { } n && f.TextOf(n) == named.Text);
 
-    /// <summary>Returns the record of an input or a <c>stack</c> buffer whose type names an askable function, such as <c>Tide.cast</c>, or null. A function of this module is named without it.</summary>
+    /// <summary>
+    /// Returns the type of an input or a <c>stack</c> buffer that asks for a function, such as <c>Tide.cast</c> or <c>[Tide.cast; 40]</c>, or null for any other type.
+    /// A function of this module is named without it.
+    /// </summary>
     Ty? AsksFor(Syntax? s) {
+        if (s is { Kind: SyntaxKind.ArrayType, Nodes: [var each, var length] }) {
+            return AsksFor(each) switch { Ty.Record record => Whole(length, "an array's length") is { } n ? Places(record, n, length) : Ty.Unknown, null => null, _ => Ty.Unknown };
+        }
         if (s is not { Kind: SyntaxKind.NamedType or SyntaxKind.Select or SyntaxKind.Name } named) {
             return null;
         }
@@ -88,10 +95,18 @@ public sealed partial class Checker {
     /// <summary>The record of an ask for an askable function of this module, which a world of the same kind decides.</summary>
     static Ty.Record Line(FunctionSymbol own) => ModuleInterface.Asks(own.Name, [.. own.Parameters.Select(p => (p.Name, p.Type))], own.Asker!.Value, own.Result, "");
 
+    Ty Places(Ty.Record record, BigInteger n, Syntax length) {
+        if (n >= 1 && n <= Formats.Answer.Most) {
+            return new Ty.Array(record, (int)n);
+        }
+        Error("R008", length.Span, new($"An input cannot ask from {n} places") { Help = $"Use a length from 1 to `{Formats.Answer.Most}`." }, Stand(length.Span, "8"));
+        return Ty.Unknown;
+    }
+
     Ty NotAsked(Syntax s, string said, string name) {
         Error("T036", s.Span, new($"Other worlds cannot ask for `{said}`") {
-            Note = "An input asks for a function that has a parameter for the number of the asking world.",
-            Help = $"Give `{name}` one after `&State`, such as `world: asker in 0..8`.",
+            Note = "An input asks for a function that has a parameter for the number of the asker.",
+            Help = $"Give `{name}` one after `&State`, such as `who: asker in 0..8`.",
         }, Stand(s.Span, "u32"));
         return Ty.Unknown;
     }
