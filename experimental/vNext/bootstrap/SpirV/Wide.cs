@@ -75,9 +75,8 @@ sealed partial class Lowering {
         }
         if (unsigned) {
             if (op == Arith.Sub) return Sub(Max(a, b), b);
-            // Bound the addend before adding. Some drivers miscompile the equivalent
-            // select(sum < a, UINT64_MAX, sum) into an incorrect high word.
-            return Add(Min(a, Sub(U(ulong.MaxValue), b)), b);
+            var sum = Add(a, b);
+            return Pick(Test(Ops.ULessThan, sum, a), U(ulong.MaxValue), sum);
         }
         a = Bit(a, I64);
         b = Bit(b, I64);
@@ -90,8 +89,10 @@ sealed partial class Lowering {
 
     Val Resize(Val a, PType to) {
         if (a.Type.Width == to.Width) return Bit(a, to);
-        var same = to with { Kind = to.Width == 64 ? a.Type.IsSigned ? Kind.I64 : Kind.U64 : a.Type.IsSigned ? Kind.I32 : Kind.U32 };
-        return Bit(Emit(same, a.Type.IsSigned ? Ops.SConvert : Ops.UConvert, a), to);
+        var pair = PType.Vec(Kind.U32, 2);
+        if (to.Width == 32) return Bit(Part(Bit(a, pair), 0, PType.U32), to);
+        var high = a.Type.IsSigned ? Bit(Right(a, 31), PType.U32) : U32(0);
+        return Bit(Emit(pair, Ops.CompositeConstruct, Bit(a, PType.U32), high), to);
     }
     Val Narrow(Val a, PType t) {
         var from = a.Type;

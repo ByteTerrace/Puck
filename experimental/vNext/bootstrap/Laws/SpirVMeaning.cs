@@ -149,6 +149,12 @@ public sealed class SpirVMeaning {
         May[] a = i.Op == 12 ? v(i.W[4]) : v(i.W[2]);  // OpExtInst puts set ID and instruction number first
         May[] b = i.W.Length > 3 && i.Op is not (81 or 12) ? v(i.W[3]) : [];
         May[] Lanes(Func<int, May> f) => [.. Enumerable.Range(0, t!.Lanes).Select(f)];
+        if (i.Op == 124 && t.Width == 64 && a.Length == 2) {
+            return [a.All(x => x.Known) ? May.Of(Literals.Value(t, Literals.Bits(t, (a[1].Whole << 32) | a[0].Whole))) : May.Nothing];
+        }
+        if (i.Op == 124 && t.Lanes == 2 && a.Length == 1) {
+            return Lanes(k => a[0].Known ? May.Of((a[0].Whole >> (k * 32)) & uint.MaxValue) : May.Nothing);
+        }
         // Use the mathematical integers for word comparisons (the operands already carry signedness).
         if (i.Op is >= 170 and <= 179) {
             return Lanes(k => a[k].Known && b[k].Known ? May.Of((i.Op switch {

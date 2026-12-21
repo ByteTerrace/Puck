@@ -26,11 +26,11 @@ public static class GpuForms {
                         foreach (var (a, b) in Shapes(k, lanes)) {
                             var word = Word(op) + (mode == Mode.Proved ? "" : "." + Word(mode));
                             // Limit proved operands to 15 bits, except the u32 minuend, which must be at least 32768.
-                            var small = mode == Mode.Proved && op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl && k is Kind.I32 or Kind.U32;
+                            var small = mode == Mode.Proved && op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl && k.IsInt;
                             string[] ways = op is Arith.Shl or Arith.Shr ? small ? ["1", "16"] : ["0", "1", "31"] : op is Arith.Div or Arith.Rem && t.IsInt ? t.IsSigned ? ["3", "-2", "2147483647", "-2147483648"] : ["1", "3", "65536", "4294967295"] : [""];
                             foreach (var way in ways) {
                                 yield return new($"{word} {a}, {b}{(way == "" ? "" : " by " + way)}", t, $"{word} %x, %y",
-                                    [("x", a, small ? op == Arith.Sub && k == Kind.U32 ? "over" : "small" : ""), ("y", b, way != "" ? way : small ? "small" : "")]);
+                                    [("x", a, small ? op == Arith.Sub && !k.IsSigned ? "over" : "small" : ""), ("y", b, way != "" ? way : small ? "small" : "")]);
                             }
                         }
                     }
@@ -90,8 +90,8 @@ public static class GpuForms {
                         throw new ArgumentOutOfRangeException(nameof(type), type, "names no kind");
                 }
                 var w = Def($"extract %{from.Item1}, {from.Item2}");
-                if (e.IsFixed && f.Result.Kind == Kind.I32 && f.Line.StartsWith("round ", StringComparison.Ordinal) ||
-                    e.IsFixed && f.Result.Kind == Kind.I32 && f.Line.StartsWith("floor ", StringComparison.Ordinal)) {
+                if (e.IsFixed && f.Result.Kind == Kind.I32 && (f.Line.StartsWith("round ", StringComparison.Ordinal) ||
+                    f.Line.StartsWith("floor ", StringComparison.Ordinal))) {
                     w = Def($"and {w}, {Def("const u32 2147483647")}");
                 }
                 var i = type.Kind == Kind.I32 ? Def($"wrap i32, {w}") : type.Kind == Kind.U32 ? w : Def($"convert {e}, {w}");
