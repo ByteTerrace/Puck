@@ -180,7 +180,7 @@ static class ExtractionLaws {
             var made = Enumerable.Range(0, 20).Select(maker.Function).ToList();
             Judge([.. made.Select((f, i) => (System.Text.RegularExpressions.Regex.Replace(f.Text, @"^export fn f\d+\(", $"fn f{i}("), (Func<int, long[]>)(run => [.. f.Ends.Select(e => (long)Any(rng, e, run))])))], "", "width");
         }
-        Assert.True(parted <= whole * (1 + Dearer), $"seed {seed}: functions with a part moved into a `let` take {parted} instructions and stack accesses in total, and {whole} without");
+        Assert.True(parted <= whole + Math.Max(whole * Dearer, Few), $"seed {seed}: functions with a part moved into a `let` take {parted} instructions and stack accesses in total, and {whole} without");
         Assert.True(modules < 10 || splits > modules * 10 && same > modules, $"seed {seed}: {splits} splits and {same} matched; too few to verify");
         Console.WriteLine($"front/formulas: {splits} subexpressions moved into `let` ({same} matched, {refused} refused); {parted} instructions in total against {whole} without, at most {grown} more in one");
 
@@ -249,6 +249,9 @@ static class ExtractionLaws {
     /// it stands, before a branch that may not need it, and lives in a register until it is read, as a typed `let` does. Where registers run out it
     /// goes to the stack.</summary>
     const double Dearer = 0.02;
+
+    /// <summary>How many more a short run may take, in all: one function alone can take nine more, and a short run has some 500 in all.</summary>
+    const int Few = 20;
 
     /// <summary>Checks whether <paramref name="moved"/> is an arithmetic expression (<c>+ - *</c> and parentheses over names and numbers, no calls).</summary>
     static bool Ring(string moved) => System.Text.RegularExpressions.Regex.IsMatch(moved, @"^[\sA-Za-z0-9_()+\-*]+$")
