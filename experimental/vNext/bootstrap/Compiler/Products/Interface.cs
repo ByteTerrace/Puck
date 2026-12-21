@@ -128,6 +128,8 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 case Ty.Plain { Limits: { } b } p: b.Write(table.U8(11).U8((int)p.Type.Kind).U8(p.Type.Lanes), p.Type.Kind); break;
                 case Ty.Plain p: table.U8(1).U8((int)p.Type.Kind).U8(p.Type.Lanes); break;
                 case Ty.Special s: table.U8(2).Str(s.Name); break;
+                case Ty.Population p: With(15, p.Element).Str(p.Field).U32(p.Count); break;
+                case Ty.Record { Names: var (field, count) } r: table.U8(16).Str(r.Home ?? "").Str(field).U32(count); break;
                 case Ty.Record r: {
                     var members = r.Members.Select(m => Of(m.Type)).ToList();
                     var begins = r.Members.Any(m => m.Start is not null);
@@ -168,6 +170,13 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 case Ty.View v: With(8, v.Element).U8(v.Writes ? 1 : 0).U32(v.Count ?? 0); break;
                 case Ty.Maybe m: With(9, m.Of); break;
                 case Ty.Owner o: table.U8(12).Str(o.Module); break;
+                case Ty.Behaviour b: {
+                    var (takes, gives) = (b.Takes.Select(x => (x.Name, Of: Of(x.Type))).ToList(), Of(b.Gives));
+                    table.U8(17).U32(takes.Count);
+                    foreach (var (name, of) in takes) table.Str(name).U32(of);
+                    table.U32(gives);
+                    break;
+                }
                 case Ty.Exact n: table.U8(13).Str(n.Over.ToString(CultureInfo.InvariantCulture)).Str(n.Under.ToString(CultureInfo.InvariantCulture)).U8((n.Whole ? 1 : 0) | (n.Long ? 2 : 0)).Str(n.Text).Str(n.Cure); break;
             }
             index.Add(t, index.Count);
@@ -364,11 +373,23 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             case 8: return new Ty.View(At(ref r, table), r.U8("view write flag") != 0, r.U32("view length") is var many and > 0 ? many : null);
             case 9: return new Ty.Maybe(At(ref r, table));
             case 12: return new Ty.Owner(r.Str("owner module", "PLN99"));
+            case 17: {
+                var takes = new List<(string, Ty)>();
+                for (var n = r.U32("parameter count"); n > 0; n--) {
+                    takes.Add((r.Str("parameter name", "PLN99"), At(ref r, table)));
+                }
+                return new Ty.Behaviour(takes.ToArray(), At(ref r, table));
+            }
             case 13: {
                 var (over, under, form) = (r.Str("numerator", "PLN99"), r.Str("denominator", "PLN99"), r.U8("number form"));
                 Require.That(BigInteger.TryParse(over, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) & BigInteger.TryParse(under, NumberStyles.None, CultureInfo.InvariantCulture, out var d) && d.Sign > 0 && form < 4,
                     "PLN99", "Invalid constant value; recompile the module");
                 return new Ty.Exact(n, d, (form & 1) != 0, (form & 2) != 0, r.Str("constant text", "PLN99"), r.Str("constant text", "PLN99"));
+            }
+            case 15: return At(ref r, table) is var element ? new Ty.Population(r.Str("population field", "PLN99"), element, (int)r.U32("population size")) : Ty.Unknown;
+            case 16: {
+                var home = Home(r.Str("population module", "PLN99"));
+                return Ty.Population.Id(r.Str("population field", "PLN99"), (int)r.U32("population size")) with { Home = home };
             }
             case 7: return At(ref r, table) is Ty.Record target ? new Ty.Ref(target) : throw new Refusal("PLN99", $"Reference type before byte {r.Position} does not target a struct; recompile the module");
             case var form: throw new Refusal("PLN99", $"Unknown type form {form} at byte {r.Position - 1}; recompile the module");

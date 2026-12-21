@@ -46,6 +46,7 @@ public sealed partial class Checker {
             }, Stand(s.Nodes[0].Span, "u32"));
             return Ty.Unknown;
         }
+        if (!module.Imports.Contains(PlacesIn)) module.Imports.Add(PlacesIn);
         return new Ty.Population(name, element, most);
     }
 
@@ -197,6 +198,28 @@ public sealed partial class Checker {
         ahead!.Add(store);
         return place with { Home = null, Stayed = stayed };
     }
+
+    /// <summary>A value as another world gets it: each name of a member is nobody's there.</summary>
+    Expr Abroad(Expr e) {
+        if (!e.Type.HoldsName) return e;
+        if (e.Type is not Ty.Record { Names: null } r) {
+            return new Build(e.Type, e.Type.Leaves.Select(l => (Expr)new Literal(new Ty.Plain(l), new UInt128[l.Lanes])).ToArray());
+        }
+        return Once(e, x => {
+            var (at, parts) = (0, new List<Expr>());
+            foreach (var m in r.Members) {
+                var count = m.Type.Leaves.Count();
+                parts.Add(Abroad(new Pick(m.Type, x, at, count, -1)));
+                at += count;
+            }
+            return new Build(r, parts.ToArray());
+        });
+    }
+
+    /// <summary>Whether a value of this type can go to another world without the names in it. What a variant holds beside a name cannot go alone.</summary>
+    static bool GoesNameless(Ty type) => !type.HoldsName || type switch {
+        Ty.Record r => r.Names is not null || r.Members.All(m => GoesNameless(m.Type)), Ty.Enum { Optional: true, Some.Of: Ty.Record { Names: not null } } => true, _ => false,
+    };
 
     // ---- going over all of them
 

@@ -240,7 +240,9 @@ public sealed partial class Checker {
         if (diagnostics.All.Count == said || !around.All.Any(a => a.Of == v)) {
             return;
         }
-        if (around.Turns.IsZero) {
+        if (around.Turns.Sign < 0) {
+            diagnostics.Amend(said, m => m with { Note = "This block runs an unknown number of times.", Help = "Check the value first, as in `if n < most { n += 1 }`, or choose how to handle overflow with `sat(...)` or `wrap(...)`." });
+        } else if (around.Turns.IsZero) {
             diagnostics.Amend(said, m => m with { Note = "This loop has no known number of turns.", Help = "Give the loop a `bound`, or choose how to handle overflow with `sat(...)` or `wrap(...)`." });
         } else if (gains.TryGetValue((chosen, around.Body), out var all) && all.TryGetValue(KeyOf(v), out var gain) && BigInteger.Max(gain.High, -gain.Low) <= Range.Of(v.Type.Pir!).High) {
             string Spell(BigInteger n) => Bounds.Spell(v.Type.Pir!.Kind, n);

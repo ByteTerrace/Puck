@@ -8,8 +8,8 @@ public abstract record MigrationOp {
     public sealed record CopyBytes(uint From, uint To, uint Length) : MigrationOp;
     public sealed record Extend(bool Signed, uint From, uint To, uint Count, byte FromSize, byte ToSize) : MigrationOp;
     public sealed record Shrink(uint Pool, uint OldCapacity, uint NewCapacity) : MigrationOp;
-    /// <summary>Clears every name in the new block <see cref="Block"/> of a member of <see cref="Pool"/> at place <see cref="Limit"/> or behind, wherever its type holds one.</summary>
-    public sealed record NullHandles(uint Block, string Pool, uint Limit) : MigrationOp;
+    /// <summary>Clears every name in the new block <see cref="Block"/> whose place its pool has no more, wherever the block's types hold one.</summary>
+    public sealed record NullHandles(uint Block) : MigrationOp;
     public sealed record Call(uint Block, uint OldOffset, uint OldSize) : MigrationOp;
     /// <summary>Names the initializer the node runs at <see cref="Ordinal"/> before its first tick.</summary>
     public sealed record Begin(uint Block, uint Ordinal) : MigrationOp;
@@ -41,7 +41,7 @@ public abstract record MigrationOp {
                 case CopyBytes c: w.U8(1).Zeros(3).U32(c.From).U32(c.To).U32(c.Length); break;
                 case Extend e: w.U8(e.Signed ? 2 : 3).Zeros(3).U32(e.From).U32(e.To).U32(e.Count).U8(e.FromSize).U8(e.ToSize).U16(0); break;
                 case Shrink s: w.U8(4).Zeros(3).U32(s.Pool).U32(s.OldCapacity).U32(s.NewCapacity); break;
-                case NullHandles n: w.U8(5).Zeros(3).U32(n.Block).Str(n.Pool).U32(n.Limit); break;
+                case NullHandles n: w.U8(5).Zeros(3).U32(n.Block); break;
                 case Unless u: w.U8(9).Zeros(3).U32(u.From).U32(u.Size).U64(u.Number).U32(u.Skip); break;
                 case Put p: w.U8(10).Zeros(3).U32(p.To).U32(p.Bytes.Count).Bytes(p.Bytes.ToArray()); break;
                 case Repeat a: w.U8(11).Zeros(3).U32(a.Count).U32(a.FromStride).U32(a.ToStride).U32(a.Ops).U32(a.Living); break;
@@ -68,7 +68,7 @@ public abstract record MigrationOp {
                 1 => new CopyBytes(r.U32("copy from"), r.U32("copy to"), r.U32("copy length")),
                 2 or 3 => ReadExtend(ref r, code == 2),
                 4 => new Shrink(r.U32("shrink pool"), r.U32("old capacity"), r.U32("new capacity")),
-                5 => new NullHandles(r.U32("nullh block"), r.Str("nullh pool", "PLN11"), r.U32("nullh limit")),
+                5 => new NullHandles(r.U32("nullh block")),
                 7 => new Call(r.U32("call block"), r.U32("call old offset"), r.U32("call old size")),
                 9 => new Unless(r.U32("unless from"), r.U32("unless size"), r.U64("unless number"), r.U32("unless skip")),
                 10 => new Put(r.U32("put to"), r.Bytes(checked((int)Math.Min(r.U32("put length"), int.MaxValue)), "put bytes").ToArray()),
@@ -250,7 +250,7 @@ public static class Arena {
                     break;
                 case MigrationOp.NullHandles n: {
                     var within = next.Blocks[(int)n.Block];
-                    Restore.Forget(layouts(within.Layout), arena.AsSpan((int)within.Offset, (int)within.Size), n.Pool, n.Limit);
+                    Restore.Forget(layouts(within.Layout), arena.AsSpan((int)within.Offset, (int)within.Size));
                     break;
                 }
                 case MigrationOp.Call c:
@@ -293,6 +293,7 @@ public static class Derive {
         var ops = new List<MigrationOp>();
         var dropped = new List<string>();
         var matched = new HashSet<int>();
+        var pools = next.Blocks.Select(b => layouts(b.Layout).Root).ToList();
         for (var bi = 0; bi < next.Blocks.Count; bi++) {
             var nb = next.Blocks[bi];
             var oi = Enumerable.Range(0, old.Blocks.Count).FirstOrDefault(i => old.Blocks[i].Key == nb.Key || nb.Was.Contains(old.Blocks[i].Key), -1);
@@ -310,11 +311,11 @@ public static class Derive {
                 continue;
             }
             var od = layouts(ob.Layout);
-            var ctx = new Ctx(ops, nb.Key, nb.Migrate != Block.None, nd.Rule, bi == 0) { Next = nd.Root, Cuts = cuts && nb.Migrate == Block.None, Begins = (od.Defaults, (int)ob.Offset) };
+            var ctx = new Ctx(ops, nb.Key, nb.Migrate != Block.None, nd.Rule, bi == 0) { Pools = pools, Cuts = cuts && nb.Migrate == Block.None, Begins = (od.Defaults, (int)ob.Offset) };
             // World-block fields represent seats, ports, and prev shadows; removed ones are retired automatically.
             var mine = bi == 0 ? nd.Root with { Retired = od.Root.Fields.SelectMany(f => f.Was.Prepend(f.Key)).Except(nd.Root.Fields.SelectMany(f => f.Was.Prepend(f.Key))).ToArray() } : nd.Root;
             ctx.Struct(od.Root, (int)ob.Offset, mine, (int)nb.Offset, "", dropped);
-            ops.AddRange(ctx.Shrunk.Select(s => new MigrationOp.NullHandles((uint)bi, s.Pool, s.Limit)));
+            if (ctx.Beyond) ops.Add(new MigrationOp.NullHandles((uint)bi));
             if (nb.Migrate != Block.None) {
                 ops.Add(new MigrationOp.Call((uint)bi, ob.Offset, ob.Size));  // Runs after derived field copies.
             }
@@ -329,7 +330,7 @@ public static class Derive {
 
     /// <summary>Returns top-level fields requiring an authored assignment, up to the first refusal.</summary>
     public static IReadOnlySet<string> Open(LayoutDescriptor old, LayoutDescriptor next) {
-        var ctx = new Ctx([], "", true, next.Rule, false) { Next = next.Root };
+        var ctx = new Ctx([], "", true, next.Rule, false) { Pools = [next.Root] };
         try {
             ctx.Struct(old.Root, 0, next.Root, 0, "", []);
         } catch (Refusal) {
@@ -346,8 +347,10 @@ public static class Derive {
         public (Seq<byte> Bytes, int At) Begins { get; set; } = (Seq<byte>.Empty, 0);
         /// <summary>Gets the start value of the member of a pool that is migrated, and its offset in the new arena.</summary>
         (Seq<byte> Bytes, int At)? Starts { get; set; }
-        public List<(string Pool, uint Limit)> Shrunk { get; } = [];
-        public required StructType Next { get; init; }
+        /// <summary>Gets whether a name can lie beyond its pool now.</summary>
+        public bool Beyond { get; private set; }
+        /// <summary>Gets the new blocks, whose fields say what a pool was called.</summary>
+        public required IReadOnlyList<StructType> Pools { get; init; }
 
         static string Join(string path, string key) => path.Length == 0 ? key : $"{path}/{key}";
 
@@ -499,8 +502,9 @@ public static class Derive {
                 case (StructType ost, StructType nst):
                     Struct(ost, oAt, nst, nAt, path, dropped);
                     return;
-                case (HandleType oh, HandleType nh) when Next.Fields.Any(f => f.Key == nh.Pool && f.Was.Prepend(f.Key).Contains(oh.Pool)):
-                    ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)Measure.Of(n, rule).Size));  // Names beyond a smaller pool are cleared at the end.
+                case (HandleType oh, HandleType nh) when oh.Pool == nh.Pool || Pools.Any(r => r.Fields.Any(f => f.Key == nh.Pool && f.Was.Contains(oh.Pool))):
+                    ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)Measure.Of(n, rule).Size));
+                    Beyond |= nh.Capacity < oh.Capacity;
                     return;
                 case (PoolType op, PoolType np): {
                     var o1 = Measure.Pool(op, rule);
@@ -508,7 +512,6 @@ public static class Derive {
                     var keep = Math.Min(op.Capacity, np.Capacity);
                     if (np.Capacity < op.Capacity) {
                         ops.Add(new MigrationOp.Shrink((uint)oAt, (uint)op.Capacity, (uint)np.Capacity));
-                        Shrunk.Add((path, (uint)np.Capacity));
                     }
                     ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)(8 * Math.Min(o1.Words, n1.Words))));
                     // In the last copied occupancy word, the shrink check clears no bits. It refuses any occupied slot being removed.

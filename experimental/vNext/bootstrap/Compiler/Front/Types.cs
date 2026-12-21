@@ -87,6 +87,10 @@ public abstract record Ty {
         /// <summary>Gets the valid element-length range for this view.</summary>
         public Range Lengths => Count is { } n ? Range.Exactly(n) : new(0, Most / Stride);
     }
+    /// <summary>What a parameter of type <c>fn(a: T) -&gt; R</c> stands for while compiling: a function or block that each call gives (<c>spec/lang.md §4</c>). It has no leaves, so no value holds it.</summary>
+    public sealed record Behaviour(Seq<(string Name, Ty Type)> Takes, Ty Gives) : Ty {
+        public override string ToString() => $"fn({string.Join(", ", Takes.Select(t => $"{t.Name}: {t.Type}"))}){(Gives == None ? "" : $" -> {Gives}")}";
+    }
     /// <summary>Optional value type <c>T?</c>.</summary>
     public sealed record Maybe(Ty Of) : Ty { public override string ToString() => $"{Of}?"; }
 
@@ -183,6 +187,7 @@ public abstract record Ty {
         Ref r => new Ref((Record)r.Target.Homed(module)),
         View v => v with { Element = v.Element.Homed(module) },
         Maybe m => new Maybe(m.Of.Homed(module)),
+        Behaviour b => new Behaviour(b.Takes.Select(t => (t.Name, t.Type.Homed(module))).ToArray(), b.Gives.Homed(module)),
         // Strip source range spelling for external interfaces; only endpoint bounds matter across modules.
         Plain { Limits: { Written: not null } b } p => p with { Limits = b with { Written = null } },
         _ => this,
@@ -190,6 +195,12 @@ public abstract record Ty {
 
     /// <summary>Gets whether this type can be stored as an enum payload or stored optional <c>T?</c>.</summary>
     public bool IsKept => !InPlace && !HoldsView && !IsPlace && this is not (Maybe or Table) && !Parts.Any(l => l.IsFloat || l.Kind == Kind.Ptr);
+
+    /// <summary>Gets whether a value of this type holds the name of a member of a population, which means nothing in another world.</summary>
+    public bool HoldsName => this switch {
+        Record r => r.Names is not null || r.Members.Any(m => m.Type.HoldsName), Enum e => e.Values.Any(v => v.Of?.HoldsName == true),
+        Array a => a.Element.HoldsName, Maybe m => m.Of.HoldsName, _ => false,
+    };
 
     /// <summary>Gets whether a seat can supply this zero-initialized struct or an array of optional structs, one per place.</summary>
     public bool IsSeat => this is Record ? IsKept && CanStart && !BeginsApart : this is Array { Element: Enum { Optional: true, Some.Of: Record } };
@@ -254,7 +265,7 @@ public abstract record Ty {
     };
 
     /// <summary>Checks for <c>Unknown</c> directly or through arrays, views, optional results and struct members.</summary>
-    public bool IsBroken => IsUnknown || (this is Array a && a.Element.IsBroken) || (this is Population p && p.Element.IsBroken) || (this is View v && v.Element.IsBroken) || (this is Maybe m && m.Of.IsBroken) || (this is Record r && r.Members.Any(m => m.Type.IsBroken));
+    public bool IsBroken => IsUnknown || (this is Array a && a.Element.IsBroken) || (this is Population p && p.Element.IsBroken) || (this is View v && v.Element.IsBroken) || (this is Maybe m && m.Of.IsBroken) || (this is Behaviour h && (h.Gives.IsBroken || h.Takes.Any(t => t.Type.IsBroken))) || (this is Record r && r.Members.Any(m => m.Type.IsBroken));
 
     /// <summary>Gets all scalar and vector types nested within this type, descending through arrays.</summary>
     public IEnumerable<PType> Parts => this switch {

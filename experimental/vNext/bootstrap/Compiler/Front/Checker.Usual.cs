@@ -100,6 +100,7 @@ sealed partial class Checker {
         }
         // Keep the result unnamed (including `none`) so range-binding temporaries do not capture the wrapper call.
         bare = true;
+        alone = said.Span;
         var bound = Opened(BindPlace(said, want));
         bare = false;
         // Hoist preparatory statements ahead of the wrapper call and drop any temporary storing its result.
@@ -117,9 +118,12 @@ sealed partial class Checker {
         }
         // Arguments reading no locals or parameters stay as compile-time constants in the wrapper; all others are passed in,
         // even when their range contains a single value.
-        var drawn = call.Args.Select((a, k) => (a, k)).Where(x => Plants.Has(Plants.DrawnAsWritten) ? x.a.Exact is null : Reads(x.a)).Select(x => x.k).ToList();
+        var drawn = call.Args.Select((a, k) => (a, k)).Where(x => x.a is not Handed && (Plants.Has(Plants.DrawnAsWritten) ? x.a.Exact is null : Roots(x.a).Any())).Select(x => x.k).ToList();
+        // A block goes into the wrapper as it is, so the variables around it that it names are passed in under their own names.
+        Variable[] around = [.. call.Args.OfType<Handed>().SelectMany(Roots).Distinct().Where(locals.ContainsValue)];
         var copy = new FunctionSymbol(current.Name + FunctionSymbol.Copy, s) { Node = "it is the copy of a call that a `usual` block prices", Result = call.Type };
         foreach (var k in drawn) copy.Parameters.Add(new Variable(g.Parameters[k].Name, g.Parameters[k].Type, VariableKind.Parameter, said.Span, copy.Parameters.Count));
+        copy.Parameters.AddRange(around);
         var args = call.Args.Select((a, k) => drawn.IndexOf(k) is var at && at >= 0 ? new Read(Whole(copy.Parameters[at])) : a).ToArray();
         copy.Body = new Statement[] { new Leave(new Invoke(call.Callee, args)) };
         copy.Calls.Add((g, said.Span));
@@ -129,7 +133,7 @@ sealed partial class Checker {
         module.Functions.Add(copy);
         current.Calls.Add((copy, said.Span));
         flow.Dead = true;
-        Puck.Compiler.Statement[] lines = [.. first, new Do(new Invoke(new Callee.Local(copy), drawn.Select(k => call.Args[k]).ToArray())), new Leave(Constant(Ty.U32, 0))];
+        Puck.Compiler.Statement[] lines = [.. first, new Do(new Invoke(new Callee.Local(copy), drawn.Select(k => call.Args[k]).Concat(around.Select(v => new Read(Whole(v)))).ToArray())), new Leave(Constant(Ty.U32, 0))];
         return new Branch(Constant(Ty.Bool, 1), lines, Seq<Puck.Compiler.Statement>.Empty);
     }
 
@@ -140,15 +144,14 @@ sealed partial class Checker {
         _ => null,
     };
 
-    /// <summary>Returns whether <paramref name="e"/> reads any parameter or local of the enclosing function.</summary>
-    static bool Reads(object? e) => e switch {
-        null or Ty or string => false,
-        Read { Place.Root.Kind: VariableKind.Local or VariableKind.Parameter } => true,
-        Place p => p.Root.Kind is VariableKind.Local or VariableKind.Parameter,
-        IEnumerable many => many.Cast<object?>().Any(Reads),
+    /// <summary>Returns the parameters and locals that <paramref name="e"/> names.</summary>
+    static IEnumerable<Variable> Roots(object? e) => e switch {
+        null or Ty or string => [],
+        Place p => p.Root.Kind is VariableKind.Local or VariableKind.Parameter ? [p.Root] : [],
+        IEnumerable many => many.Cast<object?>().SelectMany(Roots),
         Expr or Puck.Compiler.Statement => e.GetType().GetProperties().Where(p => p.GetIndexParameters().Length == 0 && p.Name is not ("Type" or "Range" or "Exact"))
-            .Any(p => p.PropertyType.IsValueType && !typeof(Place).IsAssignableFrom(p.PropertyType) ? false : Reads(p.GetValue(e))),
-        _ => false,
+            .Where(p => !p.PropertyType.IsValueType || typeof(Place).IsAssignableFrom(p.PropertyType)).SelectMany(p => Roots(p.GetValue(e))),
+        _ => [],
     };
 }
 
@@ -158,8 +161,8 @@ sealed partial class Checker {
 /// <remarks>Uses <see cref="AsyncLocal{T}"/> so parallel test runs do not observe each other's active fault.</remarks>
 public static class Plants {
     public const string DrawnAsWritten = "drawn as written", RedrawAsCase = "redraw as a case", Blended = "blended";
-    /// <summary>Range-checker fault selectors: unscaled step range, off-by-one <c>&lt;</c> guard, rounded-down upper bound, omitted last Bernstein coefficient, omitted final loop iteration, and a write by index that reaches only the near end of the index's range.</summary>
-    public const string InSteps = "in steps", GuardShort = "guard short", FactShort = "fact short", RelationShort = "relation short", BreakUnseen = "break unseen", SelfUnseen = "self unseen", MemberShort = "member short", SumUnstopped = "sum unstopped", RoundedDown = "rounded down", CoefficientShort = "coefficient short", TurnShort = "turn short", WriteShort = "write short", HoleNamed = "a hole named";
+    /// <summary>Range-checker fault selectors: unscaled step range, off-by-one <c>&lt;</c> guard, rounded-down upper bound, omitted last Bernstein coefficient, omitted final loop iteration, and a write by index that reaches only the near end of the index's range. <c>LastKept</c>: after a call with a block, the variable that the block writes last counts as unchanged. <c>BlockUnseen</c>: what a fact says of the result beside a variable stands, though a block of the call wrote it.</summary>
+    public const string InSteps = "in steps", GuardShort = "guard short", FactShort = "fact short", RelationShort = "relation short", BreakUnseen = "break unseen", SelfUnseen = "self unseen", MemberShort = "member short", SumUnstopped = "sum unstopped", RoundedDown = "rounded down", CoefficientShort = "coefficient short", TurnShort = "turn short", WriteShort = "write short", HoleNamed = "a hole named", LastKept = "last kept", BlockUnseen = "a block unseen";
     /// <summary>Machine code of trials that subtracts where the function adds (front/examples).</summary>
     public const string OtherCode = "other code";
     /// <summary>A pass that asks for the target and does not note it, so that both targets get the code of one (x86/ends).</summary>

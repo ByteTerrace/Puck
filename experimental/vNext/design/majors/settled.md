@@ -31,4 +31,10 @@ that would need. What it is for is less a game's logic than light, distance and 
 
 **10 The compiler in Puck.** `Words`, `Grammar`, `Form`, in this order, each compared with the C# by the lead.
 
-**Merging:** 3, 1, 2, 4, 5, 7, 8, 9, 10, 6. `Types.cs` gets one case from 1 (population and its name), one member from 3 (`Record.Facts`), one case from 4 (`Behaviour`); `Interface.cs` is 3's: its type codes 1 to 14 are in use, so 1 takes 15 and 16, 4 takes 17, and 3 a flag.
+**11 Any type.** As [the paper](things-paper.md): PIR with an open type, closed after linking and before behaviour, so one road serves both; the word is `any`; one parameter at first in the language, a list in PIR from the start; a body moves, keeps, hands on and compares with `==`. Code 18 is `T`, 19 a struct with its argument. Added:
+- A version is known by the layout of its types and by its rule, not by the types' names: `Card` and `Coin` of two `u8` share one copy, which answers the paper's worry about the budget for code.
+- `Sorts.order` says on its first line what it costs at the most and that equals keep their order. If long views need room, the caller hands it over; nothing quadratic is hidden.
+- A struct that holds an array cannot be a `T`, since it stays in place. The armies of a strategy game will hold some, so `place` and its like want a rule over `&T` one day: written down, not built.
+- Shaders get it with behaviour, since both are closed before SPIR-V is made: one example there.
+
+**Merging:** 3, 1, 2, 4, 11, 5, 7, 8, 9, 10, 6. `Types.cs` gets one case from 1 (population and its name), one member from 3 (`Record.Facts`), one case from 4 (`Behaviour`); `Interface.cs` is 3's: its type codes 1 to 14 are in use, so 1 takes 15 and 16, 4 takes 17, 11 takes 18 and 19, and 3 a flag.

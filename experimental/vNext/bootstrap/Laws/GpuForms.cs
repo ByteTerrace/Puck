@@ -26,11 +26,11 @@ public static class GpuForms {
                         foreach (var (a, b) in Shapes(k, lanes)) {
                             var word = Word(op) + (mode == Mode.Proved ? "" : "." + Word(mode));
                             // Limit proved operands to 15 bits, except the u32 minuend, which must be at least 32768.
-                            var small = mode == Mode.Proved && op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl && k is Kind.I32 or Kind.U32;
+                            var small = mode == Mode.Proved && op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl && k.IsInt;
                             string[] ways = op is Arith.Shl or Arith.Shr ? small ? ["1", "16"] : ["0", "1", "31"] : op is Arith.Div or Arith.Rem && t.IsInt ? t.IsSigned ? ["3", "-2", "2147483647", "-2147483648"] : ["1", "3", "65536", "4294967295"] : [""];
                             foreach (var way in ways) {
                                 yield return new($"{word} {a}, {b}{(way == "" ? "" : " by " + way)}", t, $"{word} %x, %y",
-                                    [("x", a, small ? op == Arith.Sub && k == Kind.U32 ? "over" : "small" : ""), ("y", b, way != "" ? way : small ? "small" : "")]);
+                                    [("x", a, small ? op == Arith.Sub && !k.IsSigned ? "over" : "small" : ""), ("y", b, way != "" ? way : small ? "small" : "")]);
                             }
                         }
                     }
@@ -90,17 +90,32 @@ public static class GpuForms {
                         throw new ArgumentOutOfRangeException(nameof(type), type, "names no kind");
                 }
                 var w = Def($"extract %{from.Item1}, {from.Item2}");
+                if (e.IsFixed && f.Result.Kind == Kind.I32 && (f.Line.StartsWith("round ", StringComparison.Ordinal) ||
+                    f.Line.StartsWith("floor ", StringComparison.Ordinal))) {
+                    w = Def($"and {w}, {Def("const u32 2147483647")}");
+                }
                 var i = type.Kind == Kind.I32 ? Def($"wrap i32, {w}") : type.Kind == Kind.U32 ? w : Def($"convert {e}, {w}");
                 return how switch { "small" => Def($"and {i}, {Def($"const {e} 32767")}"), "over" => Def($"or {i}, {Def($"const {e} 32768")}"), "half" => Def($"shr {i}, {Def($"const {e} 1")}"), _ => i };
             }
             var lanes = Enumerable.Range(0, type.Lanes).Select(Lane).ToArray();
             sb.Append(type.IsVector ? $"  %{name} = vec {type}, {string.Join(", ", lanes)}\n" : $"  %{name} = {(type.Kind == Kind.Bool ? "and" : "max")} {lanes[0]}, {lanes[0]}\n");
         }
-        sb.Append($"  %r = {f.Line}\n");
+        var instruction = f.Line;
+        if (instruction == "clamp %x, %y, %z" && f.Result.IsFixed) {
+            instruction = $"clamp %x, {Def("min %y, %z")}, {Def("max %y, %z")}";
+        }
+        sb.Append($"  %r = {instruction}\n");
         var results = Enumerable.Range(0, f.Result.Lanes).Select(k => f.Result.IsVector ? Def($"extract %r, {k}") : "%r").ToList();
         var out0 = f.Result.Kind == Kind.Bool ? results.Select(r => Def($"select {r}, {Def("const u32 3")}, {Def("const u32 5")}")).ToList() : results;
         string Give(Kind k, params Kind[] also) {
             var mine = f.Result.Kind == k || also.Contains(f.Result.Kind) ? out0 : [];
+            if (f.Result.Width == 64 && k is Kind.U32 or Kind.I32) {
+                mine = results.Select(r => {
+                    var bits = f.Result.IsFixed ? Def($"raw i64, {r}") : r;
+                    if (k == Kind.I32) bits = Def($"shr {bits}, {Def($"const {(f.Result.Kind == Kind.U64 ? "u64" : "i64")} 32")}");
+                    return Def($"wrap {Word(k)}, {bits}");
+                }).ToList();
+            }
             return Def($"vec {Word(k)}x4, {string.Join(", ", mine.Concat(Enumerable.Range(0, 4 - mine.Count).Select(_ => Def($"const {Word(k)} 0"))).ToArray())}");
         }
         var (words, integers, reals) = (Give(Kind.U32, Kind.Bool), Give(Kind.I32), Give(Kind.Float32));

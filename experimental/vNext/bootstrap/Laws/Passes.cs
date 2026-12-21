@@ -5,7 +5,10 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-/// <summary>Runs a module in the interpreter after each pass of the back end and compares results and memory with those of the module itself.</summary>
+/// <summary>
+/// Runs a module in the interpreter after each pass of the back end and compares results and memory with those of the module itself. From the first
+/// pass on that asks for the target, the passes run for both, on any processor.
+/// </summary>
 /// <remarks>
 /// The interpreter refuses a <see cref="Mode.Proved"/> operation whose exact result does not fit and a <c>prove</c> that does not hold, so a
 /// pass that claims more than its input did is found here even where the machine code still returns the right result.
@@ -14,10 +17,12 @@ public sealed class Passes {
     readonly List<(string Name, Module Made)> stages = [];
 
     public Passes(Module module) {
-        var functions = module.Functions.ToArray();
-        foreach (var (name, pass) in Selector.Passes) {
-            functions = [.. functions.Select(f => pass(module, f, new(Tier.Low)))];
-            stages.Add((name, module with { Functions = functions }));
+        foreach (var tier in new[] { Tier.Low, Tier.Upper }) {
+            var (functions, asking) = (module.Functions.ToArray(), new Asking(tier));
+            foreach (var (name, pass) in Selector.Passes) {
+                functions = [.. functions.Select(f => pass(module, f, asking))];
+                if (tier == Tier.Low || asking.Asked) stages.Add((tier == Tier.Low ? name : $"{name} for ISA {tier.Isa}", module with { Functions = functions }));
+            }
         }
     }
 

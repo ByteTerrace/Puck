@@ -10,6 +10,17 @@ public sealed class LawFailure(string message) : Exception(message) {
 
 public static class Runner {
     static readonly Law[] Quick = [
+        new("why/scalar", WhyLaws.Scalar),
+        new("why/crossing", WhyLaws.Crossing),
+        new("why/decision", WhyLaws.Decision),
+        new("why/save", WhyLaws.Save),
+        new("why/against", WhyLaws.Against),
+        new("why/scoop", WhyLaws.Scoop),
+        new("why/loops", WhyLaws.Loops),
+        new("why/lanes", WhyLaws.Lanes),
+        new("why/population", WhyLaws.Population),
+        new("why/facts", WhyLaws.Facts),
+        new("why/rebound", WhyLaws.Rebound),
         new("front/one-lane", OneLaneLaws.Check),
         new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed), Within: 180),  // whole random programs: 23 s alone
         new("front/formulas", FormulaLaws.Formulas, seed => FormulaLaws.Check(seed, 40), Within: 180),
@@ -65,6 +76,7 @@ public static class Runner {
         new("node/save-life", NodeLaws.SaveLife, seed => NodeLaws.SaveLife(seed, 1), Within: 180),
         new("random/replay", NodeLaws.Draws),
         new("serve/saves", ServeLaws.Saves),
+        new("serve/standby", ServeLaws.Standing),
     ];
 
     static IEnumerable<Law> All() {

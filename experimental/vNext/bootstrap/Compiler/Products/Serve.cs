@@ -153,8 +153,8 @@ public static class Files {
     }
 
     /// <summary>Creates a session preloaded with the last written plans in <paramref name="directory"/>.</summary>
-    internal static Session Resume(string directory, Shelf? shelf = null) {
-        var session = new Session(shelf);
+    internal static Session Resume(string directory, Shelf? shelf = null, Pieces? pieces = null) {
+        var session = new Session(shelf, pieces);
         var heads = Path.Combine(directory, "w");
         if (Directory.Exists(heads)) {
             foreach (var path in Directory.EnumerateFiles(heads)) {

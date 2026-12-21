@@ -522,7 +522,8 @@ public static class SourcePrograms {
         var (worked, calls) = WorkedOut.In(linked, WorkedOut.Patience);
         tried.Folded += calls;
         using var unfolded = Native.Load(Compiler.Inliner.Run(plain, [entry]), [entry]);
-        using var folded = Native.Load(Compiler.Inliner.Run(worked, [entry]), [entry]);
+        // The folded one runs the code made for this processor, and all others the code that every processor runs.
+        using var folded = Native.Load(Compiler.Inliner.Run(worked, [entry]), [entry], tier: Compiler.X64.Tier.UpperRuns ? Compiler.X64.Tier.Upper : Compiler.X64.Tier.Low);
         // Add runtime checks for inferred integer and fixed-point ranges (Lowering.Believed).
         var (own, others) = (Lowering.Believed(product.Symbol!), Lowering.Believed(kit.Symbol!));
         var believed = Compiler.X64.Linker.Merge([own.Module, others.Module]);

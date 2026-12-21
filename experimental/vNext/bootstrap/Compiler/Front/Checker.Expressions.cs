@@ -560,12 +560,12 @@ public sealed partial class Checker {
         Touch(type, span, current);
         var shader = where == Where.Shader;
         if (mend is not { } at || !shader && where is not (Where.Tick or Where.Migrate) || span.Start <= refused.Start && refused.End <= span.End
-            || type.Leaves.FirstOrDefault(l => shader ? l.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32) : l.IsFloat) is not { } leaf) {
+            || type.Leaves.FirstOrDefault(l => shader ? !l.OnGpu : l.IsFloat) is not { } leaf) {
             return;
         }
         refused = span;
         Error(shader ? "E003" : "E001", span, shader ? new($"Type `{leaf}` is not supported in shaders") {
-                Note = "Shaders support `bool`, `i32`, `u32`, `float32`, and their vectors.",
+                Note = "Use `bool`, 32-bit or 64-bit integers, `fixed64`, `unit64`, `float32` or vectors of these.",
                 Help = "Convert the value to a supported shader type or read it with `shown(...)`.",
             }
             : new($"Cannot use floating-point type `{leaf}` in simulation") {
@@ -873,6 +873,12 @@ public sealed partial class Checker {
         if (v.Type.IsUnknown) {
             return UnknownValue;
         }
+        if (v.Type is Ty.Behaviour) {
+            return Bad("T045", span, new($"`{v.Name}` can only be called or handed on") {
+                Note = "Behaviour exists while compiling. No variable, member, result or array holds it.",
+                Help = $"Call it, as in `{v.Name}(...)`, or give it to a parameter of the same type.",
+            }, Stand(span, "0"));
+        }
         if (shownAs.TryGetValue(v, out var place)) {
             return ShownAt(span, span, place);
         }
@@ -887,7 +893,7 @@ public sealed partial class Checker {
             Noted(span, "", v.Name, null, Uses.Reads);
             if (where == Where.Shader && !Fits(v.Type)) {
                 return Bad("E003", span, new($"Type `{v.Type}` is not supported in shaders") {
-                    Note = "Shaders support `bool`, `i32`, `u32`, `float32`, and their vectors.",
+                    Note = "Use `bool`, 32-bit or 64-bit integers, `fixed64`, `unit64`, `float32` or vectors of these.",
                     Help = $"Wrap it in `shown({v.Name})`.",
                 }, Replace(span, $"shown({v.Name})"));
             }
@@ -1083,7 +1089,7 @@ public sealed partial class Checker {
                     Help = $"Index an element, for example `{face.Module}.{name}[0]`.",
                 }, StandAt(all.End, "[0]"))
                 : where == Where.Shader && !unshown && !Fits(c.Type) ? Bad("E003", all, new($"Type `{c.Type}` is not supported in shaders") {
-                    Note = "Shaders support `bool`, `i32`, `u32`, `float32`, and their vectors.",
+                    Note = "Use `bool`, 32-bit or 64-bit integers, `fixed64`, `unit64`, `float32` or vectors of these.",
                     Help = $"Wrap it in `shown({s.Text})`.",
                 }, Replace(all, $"shown({s.Text})")) : Rebuilt(c.Type, new(c.Values));
         }
@@ -1233,6 +1239,16 @@ public sealed partial class Checker {
     static Range Known(Ty type, UInt128 bits) => type.Scalar is { IsFloat: false } t ? Range.Exactly(Literals.Value(t, bits)) : default;
 
     Expr Element(Syntax s) {
+        if (where == Where.Shader && s.Nodes is [{ Kind: SyntaxKind.Name } id, _] && !locals.ContainsKey(id.Text)
+            && module.Passes.FirstOrDefault(p => p.Name == id.Text) is { Kernel: { } kernel } sourcePass) {
+            if (sourcePass == drawn) return Bad("E003", id.Span, new($"`{id.Text}` is still being computed") {
+                Help = "Read an earlier pass or a state field with `latest`.",
+            }, Stand(s.Span, Zero(kernel.Result)));
+            var index = Index(s, sourcePass.Elements);
+            if (index.Type.IsUnknown) return UnknownValue;
+            Noted(id.Span, "", sourcePass.Name, null, Uses.Reads);
+            return new ElementRead(sourcePass, index, kernel.Result) { Range = kernel.Result.Domain };
+        }
         if (where == Where.Shader && Constants(s) is { } shown) {
             return shown.Type.IsUnknown ? UnknownValue : Fits(shown.Type) ? ShownAt(s.Span, s.Span, shown) : Unseen(s, shown.Type);
         }
@@ -1281,12 +1297,12 @@ public sealed partial class Checker {
         : new Build(r, r.Members.Select(m => Whole(span, Inside(place, m.Name, span)!)).ToArray());
 
     /// <summary>Tests for a non-enum type with only shader-compatible leaves.</summary>
-    static bool Fits(Ty type) => type is not Ty.Enum && type.Leaves.All(l => l.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32);
+    static bool Fits(Ty type) => type is not Ty.Enum && type.Leaves.All(l => l.OnGpu);
 
     /// <summary>Reports a shader error for a constant whose type must be read through <c>shown(...)</c>.</summary>
     Expr Unseen(Syntax s, Ty type) =>
         Bad("E003", s.Span, new($"Type `{type}` is not supported in shaders") {
-            Note = "Shaders support `bool`, `i32`, `u32`, `float32`, and their vectors.",
+            Note = "Use `bool`, 32-bit or 64-bit integers, `fixed64`, `unit64`, `float32` or vectors of these.",
             Help = $"Wrap it in `shown({s.Text})`.",
         }, Replace(s.Span, $"shown({s.Text})"));
 
@@ -2439,7 +2455,6 @@ public sealed partial class Checker {
             if (Wider(t.IsSigned, a.Range, b.Range, flips ? exact.Join(Range.Exactly(-full.Low)) : exact) is not { } wide) {
                 return Widened(op, a, b, all) ?? TooWide(a, b, exact, all);
             }
-            Outside(all, "arithmetic that requires a wider integer type", Stand(all, $"wrap({Text(all)})"));
             var (p, q) = (In(a, wide), In(b, wide));
             var made = p is Literal && q is Literal ? IntegerArithmetic(op, (Ty.Plain)wide, p, q, left, right, all, mode) : new Operate(wide, op, Mode.Proved, p, q) { Range = exact };
             return exact.Within(full) ? In(made, type) : made;
