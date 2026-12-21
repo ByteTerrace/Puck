@@ -66,6 +66,12 @@ static class CompilerLaws {
         foreach (var (path, text) in texts) {
             Assert.True(Differs(native, name, text) is not { } wrong, $"{Path.GetFileName(path)}: {Differs(native, name, text)}");
         }
+        for (var depth = 165; depth <= 201; depth++) {
+            foreach (var (what, text) in Nested(depth)) {
+                var differs = Differs(native, name, text, formats: false);
+                Assert.True(differs is null, $"{depth} nested {what}: {differs}");
+            }
+        }
         var random = new Random(seed);
         var small = texts.Where(t => t.Text.Length < 9000).ToArray();
         for (var k = 0; k < 1500; k++) {
@@ -73,6 +79,21 @@ static class CompilerLaws {
             var drawn = k % 2 == 0 ? Spaced(text, random) : Broken(text, random);
             Assert.True(Differs(native, name, drawn) is not { } wrong, $"seed {seed}, text {k}: {Differs(native, name, drawn)}");
         }
+    }
+
+    /// <summary>Texts nested <paramref name="depth"/> deep in each way that the grammar nests: some are the deepest that it takes, and the others get a message.</summary>
+    static IEnumerable<(string What, string Text)> Nested(int depth) {
+        static string Many(int n, string of) => string.Concat(Enumerable.Repeat(of, n));
+        static string Returns(string value) => $"module A\nfn f(x: i32) -> i32 {{\n  return {value}\n}}\n";
+        yield return ("brackets", Returns(Many(depth, "(") + "x" + Many(depth, ")")));
+        yield return ("calls", Returns(Many(depth, "f(x = ") + "x" + Many(depth, ")")));
+        yield return ("products of sums in brackets", Returns(Many(depth, "x + x * (") + "x" + Many(depth, ")")));
+        yield return ("signs", Returns(Many(depth, "~") + "x"));
+        yield return ("choices", Returns(Many(depth, "if x == 0 then x else ") + "x"));
+        yield return ("types", $"module A\nfn f(x: {Many(depth, "[")}u8{Many(depth, "]")}) {{\n}}\n");
+        yield return ("blocks", $"module A\nfn f(x: i32) {{\n{Many(depth, "if x == 0 {\n")}{Many(depth, "}\n")}}}\n");
+        yield return ("`else if`", $"module A\nfn f(x: i32) {{\n  if x == 0 {{\n  }}{Many(depth, " else if x == 0 {\n  }")}\n}}\n");
+        yield return ("lines with a mistake", $"module A\nfn f(x: i32) {{\n{Many(depth, "x ) {\n")}{Many(depth, "}\n")}}}\n");
     }
 
     /// <summary>The same tokens with other spaces and lines between them, for the formatter.</summary>
@@ -91,7 +112,8 @@ static class CompilerLaws {
     }
 
     /// <summary>The first difference between the two front ends on a text, or null. Offsets are in bytes of UTF-8.</summary>
-    static unsafe string? Differs(Native native, string name, string text) {
+    /// <param name="formats">Whether to compare the formatted text too. The formatters take less nesting than the parsers.</param>
+    static unsafe string? Differs(Native native, string name, string text, bool formats = true) {
         var source = Encoding.UTF8.GetBytes(text);
         var room = source.Length * 3 + 4096;
         var bytes = new int[text.Length + 1];
@@ -100,7 +122,7 @@ static class CompilerLaws {
         }
         var said = new Diagnostics();
         var tree = Parser.Parse(new Source("x.puck", text), said);
-        var wanted = said.Any ? null : Formatter.Format(tree);
+        var wanted = said.Any || !formats ? null : Formatter.Format(tree);
         var held = new List<nint>();
         nint Buffer(int stride) {
             held.Add((nint)NativeMemory.AllocZeroed((nuint)((long)room * stride + 64)));
