@@ -9,7 +9,8 @@ static class Ahead {
     static readonly string[] Modules = ["rates", "chance", "wholes", "sorts"];
 
     static readonly Lazy<Thread[]> threads = new(() => {
-        Thread[] all = [.. Modules.Take(Environment.ProcessorCount - 1).Select(m => new Thread(() => Rehearse(m)) { IsBackground = true })];
+        if (Programs.Standard is not { } standard) return [];
+        Thread[] all = [.. Modules.Take(Environment.ProcessorCount - 1).Select(m => new Thread(() => Rehearse([Path.Combine(standard, m + ".puck")], null)) { IsBackground = true })];
         foreach (var t in all) t.Start();
         return all;
     });
@@ -17,16 +18,22 @@ static class Ahead {
     /// <summary>Begins on as many threads as the machine can spare, once in a process.</summary>
     public static void Start() => _ = threads.Value;
 
-    /// <summary>Begins and waits for the end.</summary>
-    public static void Finish() {
+    /// <summary>Does the same for a check of <paramref name="paths"/>, if any, that finds what <paramref name="shelf"/> keeps, and waits for the end of all.</summary>
+    public static void Finish(string[] paths, Shelf shelf) {
+        Start();
+        if (paths.Length > 0) {
+            Rehearse(paths, null);
+            Rehearse(paths, shelf);
+        }
         foreach (var t in threads.Value) t.Join();
     }
 
-    /// <summary>Checks a module from nothing and tries its blocks. What comes of it is dropped, and so is a mistake in it: the command says what is wrong with the sources that it reads.</summary>
-    static void Rehearse(string module) {
-        if (Programs.Standard is not { } standard) return;
+    /// <summary>Checks sources and tries their blocks. What comes of it is dropped, and so is a mistake in them: the command says what is wrong with the sources that it reads.</summary>
+    static void Rehearse(string[] paths, Shelf? shelf) {
         try {
-            new Trials().Try(new Session().Check([Files.Read(standard, Path.Combine(standard, module + ".puck"))]));
+            var files = Files.Find(paths);
+            var root = Files.Root(files);
+            new Trials().Try(new Session(shelf).Check([.. files.Select(f => Files.Read(root, f))]));
         } catch (Exception) {
         }
     }

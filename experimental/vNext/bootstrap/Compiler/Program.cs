@@ -77,8 +77,8 @@ public static class Program {
         if (args is [MachineTrials.Verb]) {
             return MachineTrials.Serve();
         }
-        if (args is [Standby.Verb, var home, var original]) {
-            return Standby.Stay(home, original);
+        if (args is [Standby.Verb, var original, var at, .. var checkedThere]) {
+            return Standby.Stay(original, at, checkedThere);
         }
         var directory = Environment.CurrentDirectory;
         if (Standby.Answer(args, directory, Console.Out, Console.Error) is { } answered) {

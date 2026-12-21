@@ -73,8 +73,10 @@ static class Standby {
             if (OperatingSystem.IsWindows()) {
                 foreach (var which in (int[])[-10, -11, -12]) SetHandleInformation(GetStdHandle(which), 1, 0);
             }
-            using var process = Process.Start(new ProcessStartInfo(MachineTrials.Host) {
-                ArgumentList = { copy, Verb, home, typeof(Standby).Assembly.Location }, WorkingDirectory = Path.GetDirectoryName(copy), UseShellExecute = false, CreateNoWindow = true,
+            // Only `check` takes nothing but paths and switches.
+            var paths = args[0] == "check" ? args[1..].Where(a => !a.StartsWith("--", StringComparison.Ordinal)) : [];
+            using var process = Process.Start(new ProcessStartInfo(MachineTrials.Host, [copy, Verb, typeof(Standby).Assembly.Location, directory, .. paths]) {
+                WorkingDirectory = Path.GetDirectoryName(copy), UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, Environment = { ["DOTNET_gcServer"] = "0", ["DOTNET_DbgEnableMiniDump"] = "0" },
             });
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or BadImageFormatException or System.ComponentModel.Win32Exception) {
@@ -107,15 +109,18 @@ static class Standby {
 
     // ---- the process that stays
 
-    /// <summary>Answers commands for the checkout <paramref name="home"/> until there is no more use for it.</summary>
+    /// <summary>Answers commands for the checkout around <paramref name="directory"/> until there is no more use for it.</summary>
     /// <param name="original">The compiler that this process is a copy of.</param>
-    public static int Stay(string home, string original) {
+    /// <param name="directory">The working directory of the command that left this process.</param>
+    /// <param name="paths">What that command checked, and the next one is likely to check again.</param>
+    public static int Stay(string original, string directory, string[] paths) {
+        if (Programs.Home(directory) is not { } home) return 0;
         using var only = new Mutex(false, Name(home), out var first);
         if (!first) return 0;
         var built = File.GetLastWriteTimeUtc(original);
         // The standard library is found once in a process, from the working directory.
-        Environment.CurrentDirectory = home;
-        Ahead.Finish();
+        Environment.CurrentDirectory = directory;
+        Ahead.Finish(paths, Shelf.Of(""));
         using var pipe = new NamedPipeServerStream(Name(home), PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         while (true) {
             // A working directory in the checkout would keep Windows from deleting it.
