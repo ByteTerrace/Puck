@@ -74,7 +74,7 @@ public static unsafe class GpuEdits {
         BitConverter.GetBytes(0x00020011u).CopyTo(wide, 28);
         BitConverter.GetBytes(11u).CopyTo(wide, 32);
         s.Serve(wide);
-        nint With(params FramePass[] passes) => s.Serve((World.Frame with { Passes = passes }).Encode());
+        nint With(params FramePass[] passes) => s.Serve((World.Frame! with { Passes = passes }).Encode());
         Assert.Equal(44UL, Drawn(45, With(pass with { Fragment = Digest.Of(wide) })), "missing shaderInt64 must retain the active program");
         Assert.True(s.Lines.Any(l => l.Contains("FRM10") && l.Contains("shaderInt64")), "name the missing device feature");
     }
