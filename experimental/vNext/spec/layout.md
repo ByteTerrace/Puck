@@ -52,8 +52,8 @@ and returns the index and new generation. With no eligible slot it returns
 retiring the slot at `0xFFFFFFFF`.
 
 A live handle `(i, g)` names an occupied slot `i` of generation `g ≠ 0`
-in its own pool. `(0, 0)` is null. The pool path resolves within the
-block (`LAY13`). Ports and exports exclude handles (`LAY09`).
+in its own pool. `(0, 0)` is null. The pool can be one of another
+block of the same world. Worlds exchange no handles: [a name](lang.md#populations) means nothing in another world.
 
 Growth zero-extends the pool. [Migration](plan.md#6-migration-programs)
 refuses to discard live slots (`shrink`) and clears handles into the
@@ -81,7 +81,7 @@ Each type record begins with `u8 kind` and three zero bytes except for kind 26 (
 - `19` `pool<T, N>`: `u32 element`, `u32 N`, `u32 length`, `bytes[length]`: what a member begins as, length 0 for all
   zeros. The default runs know no members, and a migration that adds a part to those that live takes its value from here.
 - `18` struct: `u32 F`, `F` members `{str key, str name, u32 type, u32 offset, u16 was_count, str was[]}`, `u16 retired_count, str retired[]`.
-- `20` `handle`: `str pool` (field path in this block), `u32 N` (the slots of that pool). An index is below `N`, also in a save (`LAY10`).
+- `20` `handle`: `str pool` (its field), `u32 N` (the slots of that pool). An index is below `N`, also in a save (`LAY10`).
 - `24` enum, flag set or optional value has `u32 element` (type index for `u8` through `i64`), then
   `u32 form` (0 enum, 1 flag set, 2 enum with payloads, 3 `T?`). Implicit numbers
   count from zero in declaration order as `u8`.

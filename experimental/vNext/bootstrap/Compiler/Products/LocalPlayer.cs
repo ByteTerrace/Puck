@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Numerics;
 using System.Text;
@@ -247,6 +248,19 @@ public static partial class LocalPlayer {
                 var (size, align) = Measure.Of(a.Element, LayoutRule.State);
                 var stride = Measure.Round(size, align);
                 for (var i = 0; i < a.Count; i++) Print($"{name}[{i}]", a.Element, bytes[(i * stride)..]);
+                break;
+            case PoolType p:
+                var pool = Measure.Pool(p, LayoutRule.State);
+                var living = new List<int>();
+                for (var i = 0; i < p.Capacity; i++) {
+                    if ((bytes[i / 8] >> (i % 8) & 1) != 0) living.Add(i);
+                }
+                Console.WriteLine($"{name}.count = {living.Count}");
+                foreach (var i in living) Print($"{name}[{i}]", p.Element, bytes[(pool.Slots + (i * pool.Stride))..]);
+                break;
+            case HandleType h:
+                var (place, generation) = (BinaryPrimitives.ReadUInt32LittleEndian(bytes), BinaryPrimitives.ReadUInt32LittleEndian(bytes[4..]));
+                Console.WriteLine($"{name} = {(generation == 0 ? "nobody" : $"{h.Pool}[{place}], generation {generation}")}");
                 break;
             case VecType v:
                 var lanes = new string[v.Count];
