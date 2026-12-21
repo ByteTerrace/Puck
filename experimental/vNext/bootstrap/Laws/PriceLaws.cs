@@ -159,11 +159,14 @@ public static class AgainLaws {
     }
 }
 
-// usual/widths: a division takes the quotient bits that the cases of a `usual` block made, not the typical width. One division priced on a
-// quotient of a bit or two and on one of about 58 bits differs by what each core's divider takes for those bits.
+// usual/widths: what the cases of a `usual` block make of the code they price. A division takes the quotient bits they made, not the typical
+// width: one division priced on a quotient of a bit or two and on one of about 58 bits differs by what each core's divider takes for those
+// bits. A less usual way pays its own wrong guesses: `pick`'s way that a quarter of the cases take has two jumps that no case decides (the
+// flag of an `and`), which the core guesses wrong 30% of the time, and drawn it costs no less than written in, where the cases decide those
+// jumps at a third and a fifth.
 public static class QuotientLaws {
     const string Module = """
-        /// Divides, for usual/widths.
+        /// Divides and picks, for usual/widths.
         module Widths
 
         /// `a` divided by `b`.
@@ -172,6 +175,21 @@ public static class QuotientLaws {
         usual narrow(a: u64 in 0..1024, b: u64 in 512..1024) { quotient(a = a, b = b) }
 
         usual wide(a: u64 in 1152921504606846976..2305843009213693952, b: u64 in 1..16) { quotient(a = a, b = b) }
+
+        /// `a`, or more where it divides by 4, and by 3 or 5 as its flags say.
+        export fn pick(a: u64, f: bool, g: bool) -> u64 {
+          if a % 4 == 0 {
+            var r = a
+            if a % 3 == 0 and f { r = wrap(r + 1) }
+            if a % 5 == 0 and g { r = wrap(r + 2) }
+            return r
+          }
+          return a
+        }
+
+        usual drawn(a: u64, f: bool, g: bool) { pick(a = a, f = f, g = g) }
+
+        usual written(a: u64) { pick(a = a, f = true, g = true) }
         """;
 
     public static void Widths() {
@@ -182,11 +200,13 @@ public static class QuotientLaws {
         // The bits between: about 57, which the Deck's divider takes 2 at a time and the Steam Machine's 8.
         foreach (var (core, least) in new[] { (Compiler.X64.Zen2.Core, 24.0), (Compiler.X64.Zen4.Core, 6.0) }) {
             var priced = Usuals.Price(made.Modules, made.Modules["Widths"], core, Compiler.X64.Tier.Low).ToDictionary(p => p.Name ?? "", StringComparer.Ordinal);
-            var (narrow, wide) = (priced["narrow"].Usual / 1000.0 * core.Gigahertz, priced["wide"].Usual / 1000.0 * core.Gigahertz);
-            said.Add(System.FormattableString.Invariant($"{core.Name} {narrow:0.0} and {wide:0.0} cycles"));
+            double Cycles(string block) => priced[block].Usual / 1000.0 * core.Gigahertz;
+            var (narrow, wide, drawn, written) = (Cycles("narrow"), Cycles("wide"), Cycles("drawn"), Cycles("written"));
+            said.Add(System.FormattableString.Invariant($"{core.Name} {narrow:0.0} and {wide:0.0} cycles, pick drawn {drawn:0.0} and written {written:0.0}"));
             if (wide - narrow < least) wrong.Add(System.FormattableString.Invariant($"{core.Name}: a 58-bit quotient costs {wide - narrow:0.0} cycles more than one of a bit or two; its divider takes {least:0} or more"));
+            if (drawn < written - 0.5) wrong.Add(System.FormattableString.Invariant($"{core.Name}: pick drawn costs {drawn:0.0} cycles against {written:0.0} written in, as if its less usual way guessed every jump right"));
         }
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
-        Console.WriteLine($"usual/widths: a division priced on narrow and wide quotients: {string.Join(", ", said)}");
+        Console.WriteLine($"usual/widths: a division priced on narrow and wide quotients, and a less usual way's own guesses: {string.Join(", ", said)}");
     }
 }
