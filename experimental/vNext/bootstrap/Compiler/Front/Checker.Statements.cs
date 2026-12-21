@@ -1083,7 +1083,7 @@ public sealed partial class Checker {
             otherwise = Else(s.Nodes[2], result);
         }
         flow = Flow.Join(afterThen, flow);
-        return condition.Type.IsUnknown ? null : new Branch(condition, then, otherwise) { Guessed = Branch.ByData(condition) };
+        return condition.Type.IsUnknown ? null : new Branch(condition, then, otherwise) { Guessed = Branch.ByData(condition, turning.Contains) };
     }
 
     /// <summary>Checks an <c>else</c> branch (either a block or a chained <c>if</c> with its prerequisite statements).</summary>
@@ -1378,6 +1378,9 @@ public sealed partial class Checker {
         return new Statement[] { new Fault(Text(Nameless.Value ? "a loop\0" : $"{module.Name}.{current.Name} loop {nth}\0")) };
     }
 
+    /// <summary>The counters of the `for` loops around the statement being checked.</summary>
+    readonly HashSet<Variable> turning = [];
+
     Statement? For(Syntax s, Ty result) {
         if (s.Token(TokenKind.Name, 1) is not { } n || s.Nodes.Count == 0 || s.Nodes[^1] is not { Kind: SyntaxKind.Block } body) {
             return null;
@@ -1477,6 +1480,7 @@ public sealed partial class Checker {
         Havoc(body);
         var counter = new Variable(s.TextOf(n), first.Type, VariableKind.Local, n.Span);
         Introduce(counter);
+        turning.Add(counter);
         if (bare) {
             counters[counter] = n.End;
         }
@@ -1509,6 +1513,7 @@ public sealed partial class Checker {
             paced.ForEach(a => flow.Learn(new Term(a.Of, 0), first.Range.Low - extra - a.Start.High, new Term(stop, 0)));
         }
         Retire(counter);
+        turning.Remove(counter);
         this.before = asked;
         return new Count(counter, first, end, bound, statements, extra != 0);
     }

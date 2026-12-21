@@ -117,14 +117,15 @@ public static class Runner {
         }
     }
 
-    // A type initializer, an aggregate or a reflected call hides what threw inside it; say each message down to the first cause and where it threw.
+    // A type initializer, an aggregate or a reflected call hides what threw inside it; say each message down to the first cause and, for a crash, where it threw.
     static string Cause(Exception e) {
         var said = new List<string> { e.Message };
         while (e is TypeInitializationException or AggregateException or System.Reflection.TargetInvocationException && e.InnerException is { } inner) {
             e = inner;
             said.Add($"{e.GetType().Name}: {e.Message}");
         }
-        if (said.Count > 1 && e.StackTrace?.Split('\n').FirstOrDefault()?.Trim() is { Length: > 0 } where) said.Add(where);
+        // A failed assertion says what failed; anything else is a crash, and its first frames say where.
+        if (e is not LawFailure && e.StackTrace?.Split('\n').Take(3).Select(l => l.Trim()) is { } frames) said.AddRange(frames);
         return string.Join(" <- ", said);
     }
 
