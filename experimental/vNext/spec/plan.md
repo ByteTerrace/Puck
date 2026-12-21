@@ -220,7 +220,7 @@ Seats, [ports, asks and rows of answers](input.md#5-ports) including padding mus
 fit `_world`. Seat lengths fit `u16`. Exports fit the arena. A port and its export have
 the layout of the exported type `T`, not of `T?`. An ask and its answer have the layouts
 of the optional question and answer. A type that is no struct stands in a struct whose only
-member is `value`. `source` is `World.export`. The input of a port points to its optional
+member is `value`, or `places` for an array. `source` is `World.export`. The input of a port points to its optional
 record, and that of an ask to the record after the world.
 
 An answer's `ordinal` names an entry `fn(ptr,ptr,ptr,u32)` that the compiler adds after the

@@ -180,6 +180,24 @@ NFSv4.1 (RFC 8881 §2.10.6). At equal rates the answer to a question of tick `t`
 in tick `t + 2`. A question to a world that is stopped or absent waits, across saves, until that
 world runs again.
 
+### Handing a thing over
+
+With a question a body, card or item can move from one world to another today, as the
+[meadow](../worlds/meadow/meadow.puck) does. The question carries it, the deciding world
+takes it into its state or refuses it, and the asking world drops its own copy on the answer.
+The rows and numbers above make that happen exactly once, and [one instant](#4-lease-and-checkpoint)
+for all saves keeps it so after a crash. This is missing:
+
+| Missing | Until then |
+|---|---|
+| Several at a time: each function has one open question | the others wait at the edge |
+| Arrays in a question, such as what a body carries | give it members `first`, `second`, ... |
+| The player: a seat stays with its world and does not follow the body | the first world keeps the seat and exports it |
+| An address: a third world that reads the body does not learn where it went | give the body a number, and look for it in both worlds |
+| An open side: every port names a world | end the world with a fence |
+| Rows that become free: an asker keeps its row for good | give `asker` room for all worlds that will ever ask |
+| Two machines: a crash there restores one world alone, to an earlier instant than the other | nothing; the asking world must keep the thing until the other one has saved it |
+
 ### Under an edit
 
 Each world has its own plan, so the two sides of a port can change only together. The composer

@@ -638,12 +638,25 @@ tick {
 }
 ```
 
-The input is an optional value of the exported type, so that type is a number,
-vector, `bool`, enum or a struct of them without an array. It is `none` until the
+The input is an optional value of the exported type: a number, vector, `bool`,
+enum, a struct of them, or an array. It is `none` until the
 other world has run and its export has arrived. Then it holds that world's state
 after its last completed tick, never one of the same instant, and keeps it if the
 other world stops. A slower world gives the same value several times, and a faster
 one skips some.
+
+```puck
+input heights: [fixed64; 4]?                // port heights from boats.heights
+tick {
+  let boats = heights else { return }
+  for i in 0..4 { highest = max(highest, boats[i]) }
+}
+```
+
+An array is read where it lies, so `boats` is a read-only view of four elements. Both
+worlds declare the length, which bounds what crosses in a tick. The reading world keeps
+a second of its input, so a long array counts in its `cpu` [budget](budget.md). An array
+inside a struct cannot be exported. Make it a state field of its own.
 
 **Ask.** `export cast = Tide.cast` lets other worlds ask for a function that takes
 `&State` first and an `asker`. The world that exports it decides. It runs the function
@@ -694,6 +707,20 @@ holds a `Card?`, which is `none` if the table keeps the card:
 A world has one open question for each function. To try both sides in an
 [`example`](#documentation), take `let net = stack(Tide.cast)` and pass `net = &net`.
 See [what crosses between worlds](input.md#5-ports).
+
+**Hand over.** A module asks a second world of its own kind by naming its own function:
+`input beyond: enter`. In the [meadow](../worlds/meadow/meadow.puck) a sheep that walks
+off one strip goes on in the next.
+
+```puck
+if let taken = beyond.answer { if taken { flock[leaving] = none } }
+if at_the_edge and beyond.ask(sheep = sheep) { leaving = i }
+```
+
+Pass the thing as a parameter, let it stand still while `waits`, and drop it only when the
+answer says that it was taken. From the decision until the answer both worlds hold it, for a
+tick or two. After that exactly one does, also across saves, crashes and edits. What is still
+missing for this is listed [with the format](input.md#handing-a-thing-over).
 
 **Edits.** `puckc run` plays the worlds of its paths [together](../bootstrap/Compiler/README.md#playing-worlds)
 and takes edits while they run. Change an export and the worlds that use it in the same save. If one of them does

@@ -198,7 +198,7 @@ public abstract record Ty {
         View { Count: not null } => [PType.Ptr],
         View => [PType.Ptr, PType.Of(Kind.U64)],
         // An optional view uses ulong.MaxValue for none, beyond every valid length. Other transient optionals add a bool.
-        Maybe { Of: View } m => m.Of.Leaves,
+        Maybe { Of: View { Count: null } } m => m.Of.Leaves,
         Maybe m => [.. m.Of.Leaves, PType.Bool],
         _ => [],
     };
@@ -210,7 +210,8 @@ public abstract record Ty {
     /// <summary>Gets default leaf values in order, using zero where unspecified.</summary>
     public IEnumerable<Seq<UInt128>> Starts => this is Record r ? r.Members.SelectMany(m => m.Start ?? m.Type.Starts) : Leaves.Select(l => new Seq<UInt128>(new UInt128[l.Lanes]));
 
-    public bool InPlace => this is Array || (this is Record r && (r.Asks || r.Members.Any(m => m.Type.InPlace)));
+    /// <summary>Gets whether values of this type are read where they lie instead of copied: arrays, structs with arrays, and the optional array of a port.</summary>
+    public bool InPlace => this is Array || (this is Record r && (r.Asks || r.Members.Any(m => m.Type.InPlace))) || (this is Enum { Optional: true } e && e.Some.Of is Array);
 
     /// <summary>Gets whether this type is or contains a view.</summary>
     public bool HoldsView => this is View || (this is Record r && r.Members.Any(m => m.Type.HoldsView)) || (this is Array a && a.Element.HoldsView);

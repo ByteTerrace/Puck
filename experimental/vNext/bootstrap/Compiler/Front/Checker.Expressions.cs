@@ -149,7 +149,12 @@ public sealed partial class Checker {
 
     /// <summary>Unpacks a stored optional value (<c>T?</c>) into its payload and presence flag.</summary>
     Expr Opened(Expr e) => e.Type is not Ty.Enum { Optional: true } kept ? e
+        : kept.Some.Of is Ty.Array many ? e is not MemoryRead place ? e
+            : new Build(new Ty.Maybe(new Ty.View(many.Element, false, (uint)many.Count)), new Expr[] { Past(place.At, kept.Placed.Room), Present(place) })
         : Once(e, x => new Build(new Ty.Maybe(kept.Some.Of!), new Expr[] { new Taken(kept.Some.Of!, x, kept.Some), new Comparison(Cmp.Ne, new Taken(kept.Number, x, null), Constant(kept.Number, 0)) }));
+
+    /// <summary>Tests whether an optional array in memory has arrived.</summary>
+    static Expr Present(MemoryRead place) => new Comparison(Cmp.Ne, new MemoryRead(Byte, place.At), Constant(Byte, 0));
 
     static bool IsNone(Syntax s) => s is { Kind: SyntaxKind.Name, Text: "none" };
 
@@ -1628,6 +1633,13 @@ public sealed partial class Checker {
             }
             // Two vectors are equal if every lane is, and differ if any lane does.
             if (cmp is Cmp.Eq or Cmp.Ne && (Laned(l) || Laned(r))) return AskedOfLanes(s, cmp == Cmp.Eq ? "all" : "any", s, cmp == Cmp.Eq);
+            if (where != Where.Shader && (KeptIn(l) ?? KeptIn(r)) is { InPlace: true } array) {
+                var other = IsNone(l) ? r : l;
+                return cmp is not (Cmp.Eq or Cmp.Ne) || !IsNone(l) && !IsNone(r) ? Bad("T011", s.Span, new($"Cannot compare `{array}` whole") {
+                        Help = "Unwrap it with `if let` and compare its elements, or compare it with `none`.",
+                    }, Stand(s.Span, "false"))
+                    : BindPlace(other, null) is MemoryRead there ? cmp == Cmp.Ne ? Present(there) : new Apply(Ty.Bool, UnaryOp.Not, Present(there)) : UnknownValue;
+            }
             // Compare optional values, including comparisons against `none`, directly.
             if (where != Where.Shader) {
                 Spine(l);
