@@ -53,7 +53,7 @@ public sealed record Read(Place Place) : Expr(Place.Type) {
     public Span? At { get; init; }
 }
 /// <summary>Address of an enum variant's struct payload, invalidated when another variant may be written.</summary>
-public sealed record HeldPlace(Ty.Ref To, Expr Address, Ty.Enum Of, string Text, Span Span) : Expr(To) { public override bool Eager => Address.Eager; }
+public sealed record HeldPlace(Ty.Ref To, Expr Address, Ty Of, string Text, Span Span) : Expr(To) { public override bool Eager => Address.Eager; }
 /// <summary>Base address of an in-place state field in a tick block or either side of a migration.</summary>
 public sealed record StateAddress(Variable Field) : Expr(Ty.Ptr);
 /// <summary>Represents <c>&amp;state</c> passed from a tick to a helper function; scalar fields are spilled before the call and reloaded afterward.</summary>
@@ -96,6 +96,8 @@ public sealed record MemoryRead(Ty Type, Expr At) : Expr(Type) { public override
     public bool Viewed { get; init; }
     /// <summary>Value-numbering symbol for this location when no external code can mutate it; matching symbols share values.</summary>
     public Variable? Holds { get; init; }
+    /// <summary>The population in whose member this lies: a reference to it ends when a member is removed (<see cref="HeldPlaces"/>).</summary>
+    public Ty.Population? Of { get; init; }
 }
 /// <summary>Attaches proofs of <c>A + Plus &lt;= B</c> to an address. Only proof checking (<see cref="Lowering.Believed"/>) emits tests.</summary>
 public sealed record Vouched(Expr At, Seq<(Expr A, System.Numerics.BigInteger Plus, Expr B)> Facts) : Expr(At.Type) { public override bool Eager => At.Eager; }
@@ -130,7 +132,7 @@ public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.Float32,
 /// <summary>Returns the target render size in pixels as <c>(width, height)</c>.</summary>
 public sealed record ScreenSize() : Expr(new Ty.Plain(PType.Vec(Kind.Float32, 2))) { public override bool Eager => false; }
 /// <summary>Selects which tick snapshot a shader reads: interpolated between the last two ticks, the current tick, or the previous tick.</summary>
-public enum Moment { Between, Now, Before }
+public enum Moment { Between, Now, Before, Latest }
 /// <summary>
 /// A state field or element sampled inside a shader at byte offset <c>Field + Offset + sum(Index * Stride)</c>.
 /// </summary>
@@ -146,15 +148,24 @@ public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int St
     public Moment At { get; init; }
     public override bool Eager => false;
 }
+
+/// <summary>A proved read from one earlier kernel in this module instance.</summary>
+public sealed record ElementRead(PassSymbol Source, Expr Index, Ty Type) : Expr(Type) {
+    public override bool Eager => false;
+}
 /// <summary>Describes a state field, enum payload, or constant accessed by a shader.</summary>
 public sealed record ShownPlace(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, Ty Type, Moment At) {
     /// <summary>Null for state, empty for a number input, otherwise one row per constant or table element. <c>Offset</c> counts lanes within a row.</summary>
     public UInt128[][]? Rows { get; init; }
     /// <summary>World-supplied constant parameter, if applicable.</summary>
     public Variable? Number { get; init; }
+    /// <summary>The population that this is a member of, as long as nothing has asked whether it lives. Its place is the last index.</summary>
+    public ShownPlace? Home { get; init; }
+    /// <summary>Whether a member of a population is the one that stood here a tick before. Else nothing lies between the two ticks.</summary>
+    public Expr? Stayed { get; init; }
 }
 /// <summary>Placeholder for a sampled struct whose members are read individually when accessed.</summary>
-public sealed record ShownStruct(ShownPlace Place) : Expr(new Ty.Record(((Ty.Record)Place.Type).Name, [], ((Ty.Record)Place.Type).Home)) { public override bool Eager => false; }
+public sealed record ShownStruct(ShownPlace Place) : Expr(Place.Type is Ty.Record r ? new Ty.Record(r.Name, [], r.Home) : new Ty.Record($"{Place.Type}", [], "")) { public override bool Eager => false; }
 /// <summary>Shader floating-point intrinsic identified by its source name.</summary>
 public sealed record Shading(Ty Type, string Name, Seq<Expr> Args) : Expr(Type) { public override bool Eager => Args.All(a => a.Eager); }
 public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result) {
@@ -163,10 +174,18 @@ public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result)
     public override bool Eager => false;
 }
 
+/// <summary>
+/// What a call gives for a parameter of type <c>fn(...)</c>: a block, with a variable for each of the behaviour's parameters, or the behaviour
+/// <paramref name="On"/> that the caller was given itself. The block reads and writes the variables around it.
+/// </summary>
+public sealed record Handed(Ty.Behaviour As, Seq<Variable> Takes, Seq<Statement> Body, Variable? On = null) : Expr(As) { public override bool Eager => false; }
+
 /// <summary>Target of a function call.</summary>
 public abstract record Callee(Ty Result) {
     public sealed record Local(FunctionSymbol Function) : Callee(Function.Result);
     public sealed record Outside(ExternalSymbol External) : Callee(External.Result);
+    /// <summary>What the caller itself was given for <paramref name="Parameter"/>.</summary>
+    public sealed record Given(Variable Parameter) : Callee(((Ty.Behaviour)Parameter.Type).Gives);
     /// <summary>Entry in <c>HostTable</c>, loaded through the table pointer in the first argument.</summary>
     public sealed record HostEntry(int Index, Ty Result) : Callee(Result);
     /// <summary>Foreign function declared without a library; its code pointer is the first argument.</summary>
@@ -237,8 +256,14 @@ public static class ExampleReport {
     public const int Let = 64, MostLets = 7, Size = Lets + Let * MostLets;
 }
 
-/// <summary>Proves <c>result + More &lt;= limit</c>, where the limit is the indexed parameter or its view length. <c>More</c> is 1 for an exclusive end and 0 for inclusive.</summary>
-public readonly record struct ResultEnd(byte Parameter, bool Length, byte More);
+/// <summary>A name in a <see cref="Fact"/>: parameter <paramref name="Of"/>, or the result as −1, and which of its leaves, such as the length of a view.</summary>
+public readonly record struct FactName(int Of, int Leaf, long Times);
+
+/// <summary>What a function says of its parameters and its result beside each other: the names, each times a number, and <paramref name="Plus"/> add up to at most 0.</summary>
+/// <param name="Said">The comparison as it is written, for messages.</param>
+public sealed record Fact(Seq<FactName> Names, System.Numerics.BigInteger Plus, string Said) {
+    public bool OfResult => Names.Any(n => n.Of < 0);
+}
 
 public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>Suffix appended to a function's <c>float32</c> overload compiled for shaders (<c>spec/lang.md §4</c>).</summary>
@@ -253,8 +278,8 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public int? Asker { get; set; }
     /// <summary>Suffixes of the entry that runs an askable function on a question, and of the function that asks.</summary>
     public const string Asked = Made + "asked", Ask = Made + "ask";
-    /// <summary>Proved symbolic upper bound relative to a parameter, if declared.</summary>
-    public ResultEnd? End { get; set; }
+    /// <summary>What it says of its parameters and its result, from its <c>where</c> and from a result that ends at a name.</summary>
+    public Seq<Fact> Facts { get; set; } = Seq<Fact>.Empty;
     /// <summary>Parameter names in declaration order for named calls, or null for <c>positional</c> functions.</summary>
     public Seq<string>? Names => Syntax.Positional ? (Seq<string>?)null : Parameters.Select(p => p.Name).ToArray();
     public bool Exported { get; init; }
@@ -277,7 +302,7 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>Source span and description of a type or operation outside the GPU subset, if any.</summary>
     public (Span Span, string Type)? OutsideGpu { get; set; }
     /// <summary>Suffixes for compiler-generated <c>every</c> and <c>example</c> wrapper functions.</summary>
-    public const string Every = Made + "every", Example = Made + "example", Usual = Made + "usual", Copy = Made + "call";
+    public const string Every = Made + "every", Example = Made + "example", Usual = Made + "usual", Copy = Made + "call", Block = Made + "block";
     /// <summary>Tested function or specialization and 1-based position among blocks of the same kind.</summary>
     public (string Function, int Number)? Test { get; init; }
     /// <summary>Formats a function name for diagnostics, hiding generated <c>example</c>/<c>every</c> suffixes.</summary>
@@ -318,6 +343,11 @@ public sealed class PassSymbol(string name) {
     public bool Sized { get; set; }
     /// <summary>Interpolated values passed from vertex stage to fragment stage, in order.</summary>
     public List<Variable> Between { get; } = [];
+    public FunctionSymbol? Kernel { get; set; }
+    public IEnumerable<FunctionSymbol> Stages => new[] { Kernel, Vertex, Fragment }.OfType<FunctionSymbol>();
+    public int FirstWord { get; set; }
+    public int Words => Kernel?.Result.Pir is { } t ? t.Lanes * (t.Width / 32) : 0;
+    public int Elements { get; set; }
     public FunctionSymbol? Vertex { get; set; }
     public FunctionSymbol? Fragment { get; set; }
     public int Draw { get; set; } = 3;
@@ -406,6 +436,10 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
 
     /// <summary>Returns the byte offset of the <paramref name="leaf"/>-th scalar or vector within <paramref name="t"/>.</summary>
     public static int LeafOffset(LType t, int leaf, LayoutRule rule, out LType type) {
+        if (t is HandleType) {
+            type = LType.Of(Kind.U32);  // The place, and then the generation.
+            return leaf * 4;
+        }
         if (t is not StructType st) {
             type = t;
             return leaf * 8;  // Multi-word tagged enums store their words at 8-byte offsets.
@@ -420,5 +454,5 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
         }
     }
 
-    static int Leaves(LType t) => t is StructType st ? st.Fields.Sum(f => Leaves(f.Type)) : t is EnumType { Holds: true } e ? Math.Max(1, Measure.Named(e, LayoutRule.State).Size / 8) : 1;
+    static int Leaves(LType t) => t is StructType st ? st.Fields.Sum(f => Leaves(f.Type)) : t is EnumType { Holds: true } e ? Math.Max(1, Measure.Named(e, LayoutRule.State).Size / 8) : t is HandleType ? 2 : 1;
 }

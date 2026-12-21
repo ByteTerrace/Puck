@@ -212,6 +212,7 @@ public static class Listing {
         1 70 66 0 2 0 *|vpshufd|ry, my, i
         1 73 66 0 2 0 2|vpsrlq|vy, my, i
         1 73 66 0 2 0 6|vpsllq|vy, my, i
+        1 74 66 0 2 0 *|vpcmpeqb|ry, vy, my
         1 76 66 0 0 0 *|pcmpeqd|rx, mx
         1 77 00 0 0 0 *|vzeroupper|
         1 7E 66 0 0 0 *|movd|m4, rx
@@ -226,6 +227,10 @@ public static class Listing {
         1 C6 00 0 0 0 *|shufps|rx, mx, i
         1 C6 00 0 1 0 *|vshufps|rx, vx, mx, i
         1 D4 66 0 2 0 *|vpaddq|ry, vy, my
+        1 D8 66 0 2 0 *|vpsubusb|ry, vy, my
+        1 DA 66 0 2 0 *|vpminub|ry, vy, my
+        1 DC 66 0 2 0 *|vpaddusb|ry, vy, my
+        1 DE 66 0 2 0 *|vpmaxub|ry, vy, my
         1 DB 66 0 0 0 *|pand|rx, mx
         1 DB 66 0 2 0 *|vpand|ry, vy, my
         1 EB 66 0 0 0 *|por|rx, mx
@@ -233,6 +238,8 @@ public static class Listing {
         1 EF 66 0 0 0 *|pxor|rx, mx
         1 EF 66 0 2 0 *|vpxor|ry, vy, my
         1 F4 66 0 2 0 *|vpmuludq|ry, vy, my
+        1 F8 66 0 2 0 *|vpsubb|ry, vy, my
+        1 FC 66 0 2 0 *|vpaddb|ry, vy, my
         1 FA 66 0 0 0 *|psubd|rx, mx
         1 FE 66 0 0 0 *|paddd|rx, mx
         2 00 66 0 0 0 *|pshufb|rx, mx
@@ -241,6 +248,7 @@ public static class Listing {
         2 3F 66 0 0 0 *|pmaxud|rx, mx
         2 40 66 0 0 0 *|pmulld|rx, mx
         2 59 66 0 2 0 *|vpbroadcastq|ry, mx
+        2 78 66 0 2 0 *|vpbroadcastb|ry, mx
         2 CB 00 0 0 0 *|sha256rnds2|rx, mx, =xmm0
         2 CC 00 0 0 0 *|sha256msg1|rx, mx
         2 CD 00 0 0 0 *|sha256msg2|rx, mx
@@ -291,6 +299,7 @@ public static class Listing {
         3 25 66 1 5 1 *|vpternlogq|rz, vz, zmmword m, u
         3 38 66 0 2 0 *|vinserti128|ry, vy, mx, i
         3 39 66 0 2 0 *|vextracti128|mx, ry, i
+        3 4C 66 0 2 0 *|vpblendvb|ry, vy, my, i
         3 44 66 0 0 0 *|pclmulqdq|rx, mx, i
         3 F0 F2 0 1 0 *|rorx|r4, m4, i
         3 F0 F2 1 1 0 *|rorx|r8, m8, i

@@ -18,12 +18,11 @@ export struct Op {
   act: Act
   from: u32            /// byte offset read in the source arena
   to: u32              /// byte offset written in the target arena
-  count: u32           /// element, slot, handle, or byte count; or `begin` export ordinal
+  count: u32           /// element, slot or byte count; or `begin` export ordinal
   narrow: u32          /// source integer or clamped value size in bytes
   wide: u32            /// target integer size in bytes for `Act.sext` or `Act.zext`
   rest: u32            // Reserved padding field; must be zero.
-  stride: u32          /// byte stride between consecutive handles in `Act.nullh`
-  limit: u32           /// new pool slot count (`Act.shrink`, `Act.nullh`) or kept array length (`Act.gone`)
+  limit: u32           /// new pool slot count (`Act.shrink`) or kept array length (`Act.gone`)
   number: u64          /// expected source value for `Act.unless` to execute following operations
   bytes: [u8]          /// payload written by `Act.put`, or default element bytes checked by `Act.gone`
   signed: bool         /// true when `Act.hold` compares signed values
@@ -35,9 +34,13 @@ export struct Op {
   under: u32           // Remaining operations inside the enclosing repeat body.
   from_step: u32       /// byte offset added to the source offset on each `Act.repeat` iteration
   to_step: u32         /// byte offset added to the destination offset on each `Act.repeat` iteration
-  block: u32           /// target block index for `Act.call` (`migrate`) or `Act.begin`
+  living: u32          /// source offset of the bits of taken slots that `Act.repeat` goes by, or `every`
+  block: u32           /// target block index for `Act.call` (`migrate`), `Act.begin` or `Act.nullh`
   path: [u8]           /// field path for `Act.hold` or `Act.gone`
 }
+
+/// Says that a repeated part of a program is for every element, not only for the taken slots of a pool.
+export const every: u32 = 0xFFFFFFFF
 
 /// Decodes the next migration operation from `r` into `op`.
 export fn next(r: &Reader.Cursor, op: &Op) {
@@ -67,10 +70,7 @@ export fn next(r: &Reader.Cursor, op: &Op) {
       op.limit = Reader.word(r = &r)
     }
     nullh {
-      op.to = Reader.word(r = &r)
-      op.count = Reader.word(r = &r)
-      op.stride = Reader.word(r = &r)
-      op.limit = Reader.word(r = &r)
+      op.block = Reader.word(r = &r)
     }
     begin {
       op.block = Reader.word(r = &r)
@@ -92,6 +92,7 @@ export fn next(r: &Reader.Cursor, op: &Op) {
       op.from_step = Reader.word(r = &r)
       op.to_step = Reader.word(r = &r)
       op.ops = Reader.word(r = &r)
+      op.living = Reader.word(r = &r)
       op.under = op.ops
       op.turns = sat(op.count - 1)
     }
@@ -141,10 +142,7 @@ export fn writes(op: &Op, arena: u32) -> bool {
           and sat(to + count * w) <= arena
     }
     shrink { return op.limit < op.count }
-    nullh {
-      return op.stride >= 8 and (count == 0 or wrap(to + (count - 1) * op.stride + 8) <= arena)
-    }
-    call, begin { return true }
+    nullh, call, begin { return true }
     unless { return op.ops > 0 and (count == 1 or count == 2 or count == 4 or count == 8) }
     put { return sat(to + length(op.bytes)) <= arena }
     repeat { return op.count > 0 and op.ops > 0 }
@@ -166,10 +164,13 @@ export fn reads(program: [u8], arena: u32) -> bool {
     var bytes: u64 = 0
     match op.act {
       copy, call { bytes = op.count }
-      sext, zext { bytes = wrap(op.count * u64(op.narrow)) }
+      sext, zext { bytes = wrap(op.count * op.narrow) }
       shrink { bytes = Wholes.ceil_divide(a = u64(op.count), b = 64) * 8 }
       gone { bytes = sat(op.count * length(op.bytes)) }
-      none, nullh, begin, put, repeat, hold { }
+      none, nullh, begin, put, hold { }
+      repeat {
+        if op.living != every and op.living + Wholes.ceil_divide(a = u64(op.count), b = 64) * 8 > arena { return false }
+      }
       unless { bytes = op.count }
     }
     if sat(wrap(op.from + op.turns * op.from_step) + bytes) > arena { return false }
@@ -192,7 +193,7 @@ export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
 
 fn add_text(h: &Sha256.Hash, text: [u8]) {
   let count = stack([u8; 2])
-  store(u16, count, wrap(u16(length(text))))
+  store(u16, count, wrap(length(text)))
   Sha256.update(h = &h, data = count)
   Sha256.update(h = &h, data = text)
 }

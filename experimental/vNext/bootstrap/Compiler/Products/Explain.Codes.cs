@@ -262,7 +262,7 @@ public static partial class Explain {
             state { n: u32 = 0 }
             tick { n = wrap(n + 1) }
             """),
-        new("E003", "A shader runs only what the GPU subset allows: 32-bit numbers and floats, small tables and no node code.",
+        new("E003", "A shader runs only what the GPU subset allows: shader arithmetic, small tables and no node code.",
             $$"""
             module Paint
             state { height: fixed64 = 0 }
@@ -1035,6 +1035,38 @@ public static partial class Explain {
               }
             }
             """),
+        new("R020", "A call must satisfy what the function's `where` asks, and a `return` what it says of `result`.",
+            """
+            module Purse
+            fn left(bag: u32, taken: u32) -> u32 where taken <= bag { return bag - taken }
+            fn after(bag: u32, asked: u32) -> u32 { return left(bag = bag, taken = asked) }
+            """,
+            """
+            module Purse
+            fn left(bag: u32, taken: u32) -> u32 where taken <= bag { return bag - taken }
+            fn after(bag: u32, asked: u32) -> u32 {
+              if asked <= bag { return left(bag = bag, taken = asked) }
+              return 0
+            }
+            """),
+        new("R021", "What a struct's `where` says holds in every value of it: prove it where one is made and at each write to a member.",
+            """
+            module Spans
+            struct Span { low: i32 = 0 high: i32 = 0 } where low <= high
+            fn moved(s: Span, by: i32 in 1..=9) -> Span {
+              var made = s
+              made.low = sat(made.low + by)
+              made.high = sat(made.high + by)
+              return made
+            }
+            """,
+            """
+            module Spans
+            struct Span { low: i32 = 0 high: i32 = 0 } where low <= high
+            fn moved(s: Span, by: i32 in 1..=9) -> Span {
+              return Span(low = s.low, high = sat(s.high + by))
+            }
+            """),
         new("S001", "The parser expected one token and found another.",
             """
             module Lift
@@ -1588,6 +1620,73 @@ public static partial class Explain {
             """
             module Meet
             export fn met(a: fixed64x2, b: fixed64x2) -> bool { return a == b }
+            """),
+        new("T044", "A block handed to a function ends at its end: it cannot return from the function around it, nor leave the one that runs it.",
+            """
+            module Handed
+            fn each(count: u32 in 0..=9, do: fn(i: u32)) { for i in 0..count { do(i = i) } }
+            export fn odd(count: u32 in 0..=9) -> u32 {
+              var sum: u32 = 0
+              each(count = count, do = (i) {
+                if i % 2 == 0 { return }
+                sum = wrap(sum + i)
+              })
+              return sum
+            }
+            """,
+            """
+            module Handed
+            fn each(count: u32 in 0..=9, do: fn(i: u32)) { for i in 0..count { do(i = i) } }
+            export fn odd(count: u32 in 0..=9) -> u32 {
+              var sum: u32 = 0
+              each(count = count, do = (i) { if i % 2 != 0 { sum = wrap(sum + i) } })
+              return sum
+            }
+            """),
+        new("T045", "Behaviour of type `fn(...)` exists while compiling: a function calls it or hands it on, and no variable, member, result or array holds it.",
+            """
+            module Handed
+            fn both(a: u32, b: u32, test: fn(v: u32) -> bool) -> bool {
+              let kept = test
+              return kept(v = a) and kept(v = b)
+            }
+            """,
+            """
+            module Handed
+            fn both(a: u32, b: u32, test: fn(v: u32) -> bool) -> bool { return test(v = a) and test(v = b) }
+            """),
+        new("T046", "A parameter of type `fn(...)` is given a block with a name for each of its parameters, or the name of a function or behaviour that takes and gives the same.",
+            """
+            module Handed
+            fn either(a: u32, b: u32, test: fn(v: u32) -> bool) -> bool { return test(v = a) or test(v = b) }
+            export fn some_even(a: u32, b: u32) -> bool { return either(a = a, b = b, test = a % 2 == 0) }
+            """,
+            """
+            module Handed
+            fn either(a: u32, b: u32, test: fn(v: u32) -> bool) -> bool { return test(v = a) or test(v = b) }
+            export fn some_even(a: u32, b: u32) -> bool { return either(a = a, b = b, test = (v) { v % 2 == 0 }) }
+            """),
+        new("T047", "A `where` that says facts compares sums of names and numbers; `where T in ...` limits a type.",
+            """
+            module Fields
+            fn row(wide: u32, tall: u32, y: u32) -> u32 where wide * tall < 4096 { return y }
+            """,
+            """
+            module Fields
+            fn row(wide: u32, tall: u32, y: u32) -> u32 where y < tall { return y }
+            """),
+        new("T048", "A population `[T; ..=N]` is a field of `state`, and a member is reached by its name, which may lead to nobody.",
+            """
+            module Meadow
+            struct Sheep { mark: u32 }
+            state { flock: [Sheep; ..=8] leader: flock.Id mark: u32 = 0 }
+            tick { mark = flock[leader].mark }
+            """,
+            """
+            module Meadow
+            struct Sheep { mark: u32 }
+            state { flock: [Sheep; ..=8] leader: flock.Id mark: u32 = 0 }
+            tick { if let first = flock[leader] { mark = first.mark } }
             """),
         new("W001", "A world or node states its tick rate with `rate`.",
             """

@@ -109,6 +109,9 @@ public sealed class Parser {
         return n;
     }
 
+    /// <summary>Takes the bytes that a parameter says lie behind its pointer, or gives 0.</summary>
+    int Held(PType of) => of == PType.Ptr && Peek.Kind == T.Number ? Int("the bytes behind it") : 0;
+
     Module Module() {
         Expect("module");
         var name = Take(T.Word, "the module's name").Text;
@@ -136,6 +139,7 @@ public sealed class Parser {
                     Take(T.Value, "a parameter, %name");
                     Expect(":");
                     ps.Add(Type());
+                    Held(ps[^1]);
                     SkipBinding();
                 }
                 Expect("->");
@@ -251,6 +255,9 @@ public sealed class Parser {
 
     PType Type() {
         var t = Take(T.Word, "a type");
+        if (t.Text == "u8x32") {
+            return PType.Vec(Kind.U8, 32);
+        }
         return Kinds.Parse(t.Text) is var (kind, lanes) ? new PType(kind, lanes) : throw Bad(t.Line, t.Column, $"a scalar ({string.Join(", ", Enum.GetValues<Kind>().Select(k => k.Name))}) or a non-pointer vector (`x2`, `x3`, `x4`)", t.Text);
     }
 
@@ -279,12 +286,14 @@ public sealed class Parser {
         Expect("(");
         var ps = new List<Value>();
         var pb = new List<Binding?>();
+        var holds = new List<int>();
         while (!Accept(")")) {
             if (ps.Count > 0) { Expect(","); }
             var v = Take(T.Value, "a parameter, %name");
             Expect(":");
             var value = Define(v, Type());
             ps.Add(value);
+            holds.Add(Held(value.Type));
             pb.Add(Binding());
         }
         Expect("->");
@@ -313,9 +322,24 @@ public sealed class Parser {
         }
         currentPush = push;
         var inbound = Accept("inbound") ? Convention() : Formats.Convention.Puck;
+        var takes = new List<Opening>();
+        if (Accept("takes")) {
+            do {
+                Expect("call");
+                var called = Take(T.Func, "a behaviour, @name").Text[1..];
+                Expect("(");
+                var types = new List<PType>();
+                while (!Accept(")")) {
+                    if (types.Count > 0) { Expect(","); }
+                    types.Add(Type());
+                }
+                Expect("->");
+                takes.Add(new Behaviour(called, types.ToArray(), ResultTypes(out _).ToArray()));
+            } while (Accept(","));
+        }
         Expect("{");
         var body = Body();
-        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray()) { Inbound = inbound };
+        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray()) { Inbound = inbound, Takes = takes.ToArray(), Holds = holds.Exists(h => h > 0) ? holds.ToArray() : Seq<int>.Empty };
     }
 
     Value Define(Token t, PType type) {
@@ -394,6 +418,21 @@ public sealed class Parser {
                     lanes.Add(Literal(type));
                 }
                 return new Const(One(type), lanes.ToArray());
+            }
+            case "lanes": {
+                Expect(".");
+                var m = Take(T.Word, "'eq' or 'blend'");
+                if (m.Text is not ("eq" or "blend")) {
+                    throw Bad(m.Line, m.Column, "`eq` or `blend`", m.Text);
+                }
+                var x = Use();
+                Expect(",");
+                var y = Use();
+                if (m.Text == "eq") {
+                    return new MatchLanes(One(x.Type), x, y);
+                }
+                Expect(",");
+                return new BlendLanes(One(y.Type), x, y, Use());
             }
             case "clmul" or "crc32": {
                 var x = Use();
@@ -588,6 +627,11 @@ public sealed class Parser {
                 Expect(":");
                 return new PushLoad(One(Type()), block, member);
             }
+            case "computed": {
+                var type = Type();
+                Expect(",");
+                return new ShownLoad(One(type), Use(), true);
+            }
             case "shown":
                 return new ShownLoad(One(PType.U32), Use());
             case "lookup": {
@@ -633,6 +677,25 @@ public sealed class Parser {
                     if (args.Count > 0) { Expect(","); }
                     args.Add(Use());
                 }
+                var with = new List<Filler>();
+                Value[] carried = [], shared = [];
+                Value[] Listed(string word) {
+                    Expect(word);
+                    Expect("(");
+                    var list = new List<Value>();
+                    while (!Accept(")")) {
+                        if (list.Count > 0) { Expect(","); }
+                        list.Add(Use());
+                    }
+                    return [.. list];
+                }
+                if (Accept("with")) {
+                    do {
+                        Expect("call");
+                        with.Add(new Filler.Function(Take(T.Func, "a function, @name").Text[1..]));
+                    } while (Accept(","));
+                    (carried, shared) = (Listed("carried"), Listed("shared"));
+                }
                 var types = new List<PType>();
                 if (Accept("->")) {
                     types = ResultTypes(out _);
@@ -640,7 +703,7 @@ public sealed class Parser {
                 if (types.Count != results.Count) {
                     throw Bad(callee.Line, callee.Column, $"{results.Count} result types after the call", $"{types.Count}");
                 }
-                return new Call(results.Select((t, i) => Define(t, types[i])).ToArray(), name, args.ToArray());
+                return new Call(results.Select((t, i) => Define(t, types[i])).ToArray(), name, args.ToArray()) { With = with.ToArray(), Carried = carried, Shared = shared };
             }
             case "if": {
                 var answers = Accept("guessed") ? Answers.Guessed : Accept("mostly") ? Answers.Mostly : Answers.Learnt;

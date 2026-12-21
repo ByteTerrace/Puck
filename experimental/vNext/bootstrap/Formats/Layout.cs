@@ -4,7 +4,13 @@ using System.Text.RegularExpressions;
 
 namespace Puck.Formats;
 
+/// <summary>Makes a <see cref="Seq{T}"/> of a collection expression.</summary>
+public static class Seqs {
+    public static Seq<T> Of<T>(ReadOnlySpan<T> items) => new(items.ToArray());
+}
+
 /// <summary>Represents a sequence compared element-by-element for structural record equality.</summary>
+[System.Runtime.CompilerServices.CollectionBuilder(typeof(Seqs), nameof(Seqs.Of))]
 public sealed class Seq<T> : IEquatable<Seq<T>>, IReadOnlyList<T> {
     readonly T[] items;
     public Seq(IEnumerable<T> items) => this.items = [.. items];
@@ -107,12 +113,14 @@ public sealed record EnumType(Kind Whole, bool Set, Seq<EnumValue> Values, Seq<E
     public override string ToString() => Optional ? $"{Values[1].Of}?" : Holds ? $"enum {{{string.Join(" ", Values.Select(v => v.Of is null ? v.Key : $"{v.Key}({v.Of})"))}}}" : $"{(Set ? "set" : "enum")} over {Whole.Name}";
 }
 
-public sealed record PoolType(LType Element, int Capacity) : LType {
+/// <summary>Represents the members of a population. <see cref="Start"/> gives a member that a migration adds to the element its value: the block's default image has no members.</summary>
+public sealed record PoolType(LType Element, int Capacity, Seq<byte> Start) : LType {
     public override string ToString() => $"pool<{Element}, {Capacity}>";
 }
 
-public sealed record HandleType(string Pool) : LType {
-    public override string ToString() => $"handle<{Pool}>";
+/// <summary>Represents the name of a member of the pool with the key <see cref="Pool"/>, in this block or another, whose place is below <see cref="Capacity"/>.</summary>
+public sealed record HandleType(string Pool, int Capacity) : LType {
+    public override string ToString() => $"handle<{Pool}, {Capacity}>";
 }
 
 /// <summary>Computes sizes, alignments, and field offsets under <see cref="LayoutRule.State"/> and <see cref="LayoutRule.Gpu"/>.</summary>
@@ -217,7 +225,6 @@ public sealed class LayoutDescriptor {
             throw new ArgumentException($"Default image size `{Defaults.Length}` differs from block size `{Size}` in bytes");
         }
         LayoutCheck.Types(rule, root);
-        Handles(root);
         if (defaults is not null && rule == LayoutRule.State) {
             Restore.Check(this, Defaults);
         }
@@ -225,30 +232,6 @@ public sealed class LayoutDescriptor {
 
     /// <summary>Gets the default image encoded as nonzero byte runs, maximal within each plain or repeated region.</summary>
     public IReadOnlyList<DefaultRun> DefaultRuns => LayoutCodec.Runs(Root, Rule, Defaults);
-
-    void Handles(LType t) {
-        switch (t) {
-            case HandleType h:
-                LType? target = null;
-                try {
-                    target = Locate(h.Pool).Type;
-                } catch (ArgumentException) {
-                }
-                Require.That(target is PoolType, "LAY13", $"Handle target `{h.Pool}` is not a pool in this block. Specify the field path of a pool in the same block.");
-                break;
-            case StructType st:
-                foreach (var f in st.Fields) {
-                    Handles(f.Type);
-                }
-                break;
-            case ArrayType a:
-                Handles(a.Element);
-                break;
-            case PoolType p:
-                Handles(p.Element);
-                break;
-        }
-    }
 
     public byte[] Encode() => LayoutCodec.Encode(Rule, Root, Size, Align, Defaults);
     public Digest Hash => Digest.Of(Encode());
@@ -298,6 +281,7 @@ static partial class LayoutCheck {
                 StateOnly(rule, t);
                 Require.That(p.Capacity >= 1, "LAY05", $"Invalid pool capacity {p.Capacity}; expected at least 1. Rebuild the layout descriptor.");
                 Types(rule, p.Element);
+                Require.That(p.Start.Count == Measure.Of(p.Element, rule).Size, "LAY05", $"The start value of a member of `{p}` has {p.Start.Count} bytes, not the element's {Measure.Of(p.Element, rule).Size}. Rebuild the layout descriptor.");
                 break;
             case HandleType:
                 StateOnly(rule, t);
@@ -422,7 +406,10 @@ static class LayoutCodec {
                         w.Str(r);
                     }
                     break;
-                case PoolType p: w.U8(19).Zeros(3).U32(index[p.Element]).U32(p.Capacity); break;
+                case PoolType p:
+                    w.U8(19).Zeros(3).U32(index[p.Element]).U32(p.Capacity);
+                    Start(w, p.Start);
+                    break;
                 case EnumType e:
                     w.U8(24).Zeros(3).U32(index[LType.Of(e.Whole)]).U32(e.Set ? 1 : e.Optional ? 3 : e.Holds ? 2 : 0);
                     foreach (var list in new[] { e.Values, e.Retired }) {
@@ -435,8 +422,8 @@ static class LayoutCodec {
                             if (e.Holds) {
                                 w.U32(v.Of is null ? Nothing : (uint)index[v.Of]);
                                 if (v.Of is not null) {
-                                    var start = v.Start.All(x => x == 0) ? [] : v.Start.ToArray();
-                                    w.U32(v.Begins ? 1 : 0).U32(start.Length).Bytes(start);
+                                    w.U32(v.Begins ? 1 : 0);
+                                    Start(w, v.Start);
                                 }
                                 w.U16(v.Bare.Count);
                                 foreach (var bare in v.Bare) {
@@ -446,7 +433,7 @@ static class LayoutCodec {
                         }
                     }
                     break;
-                case HandleType h: w.U8(20).Zeros(3).Str(h.Pool); break;
+                case HandleType h: w.U8(20).Zeros(3).Str(h.Pool).U32(h.Capacity); break;
             }
         }
         foreach (var (at, bytes, times, stride) in runs) {
@@ -537,8 +524,8 @@ static class LayoutCodec {
                 16 => Vector(Ref(r.U32("vector element"), "vector element"), (int)r.U32("vector width")),
                 17 => new ArrayType(Ref(r.U32("array element"), "array element"), (int)r.U32("array length")),
                 18 => ReadStruct(ref r, rule, Ref),
-                19 => new PoolType(Ref(r.U32("pool element"), "pool element"), (int)r.U32("pool capacity")),
-                20 => new HandleType(r.Str("handle pool", "LAY11")),
+                19 => ReadPool(ref r, rule, Ref(r.U32("pool element"), "pool element")),
+                20 => new HandleType(r.Str("handle pool", "LAY11"), (int)r.U32("handle capacity")),
                 24 => ReadEnum(ref r, rule, Ref(r.U32("enum's whole type"), "enum's whole type"), Ref),
                 _ => throw new Refusal("LAY99", $"Unknown type kind {kind} at byte {r.Position - 4}. Rewrite the layout descriptor with the descriptor writer."),
             };
@@ -588,6 +575,21 @@ static class LayoutCodec {
 
     delegate LType Refer(uint index, string what);
 
+    /// <summary>Writes the value that something begins as, and nothing for one of zeros alone.</summary>
+    static void Start(ByteWriter w, Seq<byte> value) {
+        var bytes = value.All(x => x == 0) ? [] : value.ToArray();
+        w.U32(bytes.Length).Bytes(bytes);
+    }
+
+    static Seq<byte> ReadStart(ref ByteReader r, int size, string whose) {
+        var length = (int)r.U32("length of a start value");
+        Require.That(length == 0 || length == size, "LAY05", $"{whose} begins as {length} {(length == 1 ? "byte" : "bytes")}, expected 0 or {size}. Rewrite the layout descriptor.");
+        return length == 0 ? new byte[size] : r.Bytes(length, "a start value").ToArray();
+    }
+
+    static PoolType ReadPool(ref ByteReader r, LayoutRule rule, LType element) =>
+        new(element, (int)r.U32("pool capacity"), ReadStart(ref r, Measure.Of(element, rule).Size, "A member of a pool"));
+
     static EnumType ReadEnum(ref ByteReader r, LayoutRule rule, LType whole, Refer refer) {
         Require.That(whole is ScalarType { Limits: null, Kind: >= Kind.U8 and <= Kind.I64 }, "LAY04", $"Enum backing type {whole} is invalid; expected an 8- to 64-bit integer without a declared range.");
         var kind = ((ScalarType)whole).Kind;
@@ -607,9 +609,8 @@ static class LayoutCodec {
                 if (form >= 2) {
                     if (r.U32("what a name holds") is var type && type != Nothing) {
                         var of = refer(type, "what a name holds");
-                        var (size, begins, length) = (Measure.Of(of, rule).Size, r.U32("whether it begins") != 0, (int)r.U32("length of what it begins as"));
-                        Require.That(length == 0 || length == size, "LAY05", $"Variant `{key}` default payload length is {length} {(length == 1 ? "byte" : "bytes")}, expected 0 or {size} {(size == 1 ? "byte" : "bytes")}. Recompute the layout.");
-                        one = one with { Of = of, Begins = begins, Start = length == 0 ? new byte[size] : r.Bytes(length, "what a name begins as").ToArray() };
+                        var begins = r.U32("whether it begins") != 0;
+                        one = one with { Of = of, Begins = begins, Start = ReadStart(ref r, Measure.Of(of, rule).Size, $"Variant `{key}`") };
                     }
                     var bare = new List<string>();
                     for (var k = r.U16("bare count"); k > 0; k--) {

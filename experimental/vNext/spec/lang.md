@@ -25,6 +25,20 @@ convert: `u8('0')`.
 
 ### Passes
 
+A compute pass produces one value per element for the rest of this frame.
+
+```puck
+pass scaled: compute(777) {
+  kernel(i: element_index) -> u32 { u32(i) * 2 }
+}
+```
+
+The count is a constant from 1 through 4,194,240. The index is an `i32`
+in `0..777` here. Return a 32-bit or 64-bit number or vector. A later
+kernel, vertex or fragment in this module can read `scaled[n]` if it can
+prove that `n` is in range. Each module instance has its own results.
+Only the kernel writes them. They never enter simulation state.
+
 Only a module’s first graphics pass may set `clear`. Draw opaque passes
 first, then blended passes far to near. `blend = over` expects premultiplied
 colour. `blend = add` sums colours. See [drawing and blending](frame.md#3-what-a-shader-reads).
@@ -43,6 +57,11 @@ each struct member is read where used. Fixed-point lanes become `float32`,
 booleans stay boolean, and integers and flag sets through 32 bits become
 `i32` or `u32` by signedness. Constants and table elements follow the same
 rules but need no `shown` for shader types. Shader tables hold at most 256 elements.
+
+`latest(field)` takes the current snapshot without interpolation. It keeps
+`fixed64`, `unit64`, `i64` and `u64` lanes in their stored type. For example,
+`float32(latest(radius) * latest(zoom))` rounds and saturates the product
+before conversion. These operations need a card with `shaderInt64`.
 
 `shown(pos - eye)` subtracts matching `fixed64` scalars or vectors before
 conversion. Compare occupant IDs with `shown_before` and `shown_now` to
@@ -264,6 +283,7 @@ from an extra fact.
 Module declarations are visible throughout their module. Names are distinct,
 but a local value or parameter may have a function’s name: before `(` a name
 is a function, anywhere else a value, as in `let slope = slope(a = x)`.
+Only a parameter of type `fn(...)` is called itself.
 A function cannot read state fields or inputs by name and may reuse their names locally.
 Ticks, migrations and passes reserve them.
 
@@ -275,7 +295,7 @@ Ticks, migrations and passes reserve them.
   their lanes, members and elements, and literals, all of one integer type T, whose value may leave T, stands
   for its expression. It works out the value once, where it is made, and each
   read gives what the expression gives written there: exact where exact
-  width holds, wrapped to T where `wrap` is active, and otherwise required
+  width holds, `wrap` included, and otherwise required
   to fit T. Its type is T. With an `else`, such a `let` says its type.
   T is not what a comparison sees: for `n: u32 in 0..=9`, `let d = n - 9`
   has type `u32`, and `d < 0` still compares the exact value, down to −9.
@@ -287,6 +307,39 @@ Ticks, migrations and passes reserve them.
   A type argument always comes first and takes no name.
 - Functions use `return`. A call may end a statement block. Shader stages
   end with their value. Recursion is forbidden.
+
+### Facts
+
+A `where` after a function's header says how its parameters and its `result`
+stand beside each other.
+
+```puck
+fn left(bag: u32, taken: u32) -> u32 where taken <= bag { return bag - taken }
+fn part(v: [u8], start: u64, count: u64) -> [u8] where start + count <= length(v) {
+  return v[start..start + count]
+}
+fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
+```
+
+- Each call has to prove what is said of the parameters, from ranges and from
+  what was asked before (`R020`), or it takes its `else`. In the body it is known,
+  as behind an `if`. Shaders can prove a fact, and have no such `else`.
+- What is said of `result` is proved at each `return` and known after the call.
+  For `T?` it speaks of the value that is there. `-> u32 in 0..n` is the short
+  way to say `result < n`.
+- A fact compares sums and differences of whole numbers up to 64 bits, times
+  constants, and the lengths of views, with `<`, `<=`, `==`, `>=` or `>`. Join
+  several with `and` (`T047`).
+- A struct says facts of its own members in a `where` after its `}`, as in
+  `struct Span { low: i32 = 0 high: i32 = 0 } where low <= high`. They hold in
+  every value of it: proved where one is made and at each write to a member
+  that they name, known wherever such a member is read (`R021`). The start
+  values have to satisfy them. To change two members, write the struct whole:
+  `s = Span(low = a, high = b)`. Such a struct cannot stand in `state` or an
+  `input` yet.
+- Facts belong to the signature: other modules see them. A function that is
+  called from outside, by a question or by foreign code, cannot have them.
+- `where T in ...` limits a type and comes first, in a `where` of its own.
 
 ### Functions for several types
 
@@ -314,8 +367,8 @@ bare numbers, as in `ceil_divide(a = 10u32, b = 4)`. A range never does:
 arguments that say different types for `T` are refused (`T001`), and one that
 is made of two integer types says none.
 A bare decimal then rules out the integers.
-If they leave a choice, the place narrows it: shaders have no fixed-point
-types, and ticks, migrations, examples and constants no `float32`.
+Ticks, migrations, examples and constants rule out `float32`. A shader
+can also use fixed-point types when the arguments select one.
 Between `fixed64` and `unit64`, bare numbers alone take `fixed64`.
 In a plain function a call with only bare numbers needs an expected type, as in
 `if within(a = (1, 2), b = (4, 6), r = 5)`, and takes `fixed64` there too.
@@ -354,6 +407,42 @@ fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fraction, N in 1..=4 {
 Only modules whose [bodies travel](plan.md#1-products-and-their-keys)
 can export such functions. Callers copy the selected version, so signatures
 can include types such as `u128` that cannot cross module boundaries.
+
+### Behaviour handed to a function
+
+A parameter of type `fn(...)` stands for what the function is to do.
+
+```puck
+fn each(count: u32 in 0..=9, do: fn(i: u32 in 0..9)) { for i in 0..count { do(i = i) } }
+
+fn total(count: u32 in 0..=9) -> u32 {
+  var sum: u32 = 0
+  each(count = count, do = (i) { sum = wrap(sum + i) })
+  return sum
+}
+```
+
+- Give it a block with a name for each of its parameters, `_` for one that
+  is not needed. Or name a function, as in `before = Cards.lower`, or
+  a parameter of the same kind, which hands it on. What stands in
+  takes at least the ranges it can be given, and gives no more than expected.
+- The block reads and writes what is in scope where it stands. It runs
+  whenever the function calls it, never or many times, so afterwards the
+  checker knows of a variable that it writes only the declared range.
+  To count, check first: `if n < most { n += 1 }`.
+- Its last expression is its result, in each arm of a last `if` too.
+  `return`, `break` and `continue` cannot leave it (`T044`). A function
+  that can stop early takes a behaviour that gives a `bool`.
+- A call whose block writes a variable around it stands alone, like one
+  with `&state` (`T036`). The two cannot meet in one call.
+- Behaviour exists while compiling only. It is called or handed on, and never
+  stored or returned (`T045`). It takes and gives values, without views and
+  arrays: hand over an index, and read the element in the block.
+- Each call makes its own copy of the function with the behaviour in it, also
+  in shaders and of functions from other modules whose
+  [bodies travel](plan.md#1-products-and-their-keys). A `raw` module cannot export one.
+- `every` and `example` call such a function with a block, like other code.
+  Its time is that of its `usual` block, since it has none without one.
 
 ### Operators and loops
 
@@ -395,10 +484,12 @@ compare by value. Such a value stands only there: anywhere else past 128 bits it
 - `sat` holds the result of the one operation directly inside it at the ends
   of its type: `+`, `-`, `*`, `sum`, unary `-`, `abs`, a conversion such as
   `i8(x)`, `round` or `floor`. The operands of that operation must fit.
-- `wrap` keeps the low bits of every `+`, `-`, `*`, `sum` and conversion inside
-  it, also through the other operators and `if`, but not through `abs`, `min`,
-  `max`, `clamp` or calls. Directly inside it, unary `-`, `abs`, `round` and
-  `floor` wrap too.
+- `wrap` cuts only its result: what stands in it is worked out exactly, as in
+  any place, and the low bits stay, as many as the type of the place has, or
+  else the widest integer type in it. With `small: u8`, `wrap(s + small * 100)`
+  loses nothing of the product. A second `wrap` or a conversion inside cuts
+  where it stands, as in `wrap(wrap(a + b) / 2)`. Shaders, vectors and `unit64`
+  cut after each `+`, `-` and `*`.
 
 `for i in a..b` counts upward in the endpoints’ type unless the counter
 declares one. Bare integer endpoints give `u32`, or `i32` if either is
@@ -591,6 +682,50 @@ References in raw modules require node effect.
 Across module boundaries use `&Seat` for an exported struct and `ptr`
 for a private one, including the module’s own `&State`.
 See [owner calls](#8-worlds) and [lifetimes](#proofs-and-lifetimes).
+
+### Populations
+
+A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` has room for 200 sheep and begins with none.
+
+| Form | Meaning |
+|---|---|
+| `flock.Id` | the type of a member's name: an ordinary value for fields, parameters, structs and answers |
+| `flock.add(Sheep(mark = 1))` | `flock.Id?`, or `none` if there is no room. A line of its own drops the answer, and in an `example` it says that there was room |
+| `flock.remove(id)` | whether it was there |
+| `flock.clear()` | removes all |
+| `flock.count` | how many there are |
+| `flock[id]`, `&flock[id]` | the member, or the way of failure (`else`, `if let`) if it is gone |
+| `for sheep in flock` | each member |
+| `for (id, sheep) in &flock` | each with its name, to change it |
+
+- A name is of one member for good. When that member is removed, the name leads to nobody, also when another takes its
+  place. A name begins as nobody's, and it can be compared, stored and saved. `id.place` is below the
+  size of the population, so that an array beside it needs no `else`: `beyond[id.place]`.
+- In a pass `if let sheep = shown(flock[n])` gives the member at place `n`, if one is there. What moves is drawn between two
+  ticks only while it is the same member.
+- A member is added at the lowest free place, and a loop goes in the order of places. It visits the members that lived
+  when it began and still do when their turn comes. What the body adds is not visited.
+- A loop costs what the living cost, and a look at one word for each 64 places. A loop that adds members notes their names first.
+- After a removal no reference to a member of that population is used any more (`E014`), since it can be the one that went.
+- An element has no arrays or views, and a population has at most 131,072 members. It cannot yet be a local, a parameter
+  or a part of a struct: pass `own: &State`.
+- Names mean something in their own world, in every module of it. A value that a world [asks with](#ports) goes with names
+  that are nobody's, and no answer or export of a world has one. *Next:* the name that the receiver gave comes back in the answer.
+- A place serves 4,294,967,295 members and then no more, so no name ever comes to mean another.
+
+An edit can rename the field with `from`, give more room and change the element. Less room is refused while a member
+lives beyond it.
+
+```puck
+state { flock: [Sheep; ..=200] leader: flock.Id }
+tick {
+  for (id, sheep) in &flock {
+    sheep.at += sheep.pace
+    if sheep.at > width { flock.remove(id) }
+  }
+  let first = flock[leader] else { return }
+}
+```
 
 ## 7. Nodes
 
@@ -855,7 +990,8 @@ Lanes of a vector still require proof, except inside `sum`.
   an optional value may return the call directly.
 - State, structs, arrays, parameters and variables can hold optional
   values of [enum payload types](#10-exports-enums-and-flag-sets).
-  The default is `none`. Assign a value or `none` and test with `== none`.
+  The default is `none`. Assign a value or `none` and test with `== none`,
+  which also asks a call and a member of a [population](#populations).
 - `if let x = v[i]` binds only on success and permits an `else` block.
   Stored optional values and calls returning them work likewise.
 - In a binding, assignment or return, `a else b` gives `b` where a check of
@@ -877,8 +1013,16 @@ lanes before comparing them.
   `bag + taken <= 4`, also through `let space = 4 - bag` and `taken <= space`.
 - `a + b` is at least `a` plus the lower limit of `b`. For nonnegative
   `b`, the slice `v[a..a + b]` has length `b`.
+- Relations add up, over sums of any number of names: `a + b <= n` and `n <= m`
+  give `a + b <= m`. They outlive a name in the middle that is written.
+- A relation between names that a loop writes holds in each turn and after the
+  loop if it holds before it and one turn leaves it standing, also where the
+  turn ends in `break` or `continue`.
+- For `low <= high`, `low + (high - low) / 2` lies between the two, and below
+  `high` if `low < high`. So does `(low + high) / 2` of nonnegative numbers.
 - For nonnegative `a` and `b`, `a / b`, `a % b`, `a >> n`, `a & b` and
-  `a - b` are at most `a`. Also `a % b < b` and `(a & b) <= b`.
+  `a - b` are at most `a`. For positive `a`, `a / 2` is less.
+  Also `a % b < b` and `(a & b) <= b`.
   `max(a, b)` keeps any common upper bound. If `a` is below 2ⁿ,
   `(a * b) >> n` is at most `b`, strictly less for positive `b`.
 - Inside `for k in 0..n / 64`, `k * 64 + 64 <= n` holds. This works

@@ -358,7 +358,7 @@ public sealed partial class Values {
     }
 
     /// <summary>Tests for an expression without side effects or mutable reads. Moving it must preserve its operand and range proofs.</summary>
-    public static bool IsExpression(Instr i) => i is Const or Binary or Unary or MultiplyWide or Checksum or Deposit or Carry or Compare or Select or Clamp or Conversion or Prove or Construct or Extract or Insert or Lookup or AddressOf or Offset or Indexed;
+    public static bool IsExpression(Instr i) => i is Const or Binary or Unary or MultiplyWide or MatchLanes or BlendLanes or Checksum or Deposit or Carry or Compare or Select or Clamp or Conversion or Prove or Construct or Extract or Insert or Lookup or AddressOf or Offset or Indexed;
 
     /// <summary>Returns a key for supported expressions and pure calls with results, or <see langword="null"/> otherwise.</summary>
     Key? KeyOf(Instr i) {
@@ -378,6 +378,8 @@ public sealed partial class Values {
                 var (x, y) = string.CompareOrdinal(Class(m.A), Class(m.B)) > 0 ? (m.B, m.A) : (m.A, m.B);
                 return new(m.Carryless ? "clear" : "wide", m.Result.Type, Class(x), Class(y));
             }
+            case MatchLanes m: return new("lanes.eq", m.Result.Type, Class(m.A), Class(m.B));
+            case BlendLanes b: return new("lanes.blend", b.Result.Type, Class(b.Mask), Class(b.A), Class(b.B));
             case Checksum c: return new("crc32", c.Result.Type, Class(c.State), Class(c.Word));
             case Deposit d: return new(d.Extracts ? "bits.extract" : "bits.deposit", d.Result.Type, Class(d.Bits), Class(d.Mask));
             case Carry c: return new("carry", c.Result.Type, Class(c.A), Class(c.B), Class(c.In), c.Borrow ? 1 : 0);

@@ -26,6 +26,8 @@ public sealed class Formatter {
     sealed record Inner(int By, Doc Of) : Doc;
     /// <summary>Renders flat on one line if it fits, or breaks at each <see cref="Break"/> outside nested groups. Forced open when <paramref name="Open"/> is true.</summary>
     sealed record Group(Doc Of, bool Open, bool Shared = false) : Doc;
+    /// <summary>Renders <paramref name="First"/> if its line fits up to its first break, or else <paramref name="Other"/>.</summary>
+    sealed record Either(Doc First, Doc Other) : Doc;
     sealed record Break(string Flat) : Doc;
     sealed record Line(bool Blank) : Doc;
     /// <summary>End-of-line comment with a gap of at least two spaces and the start index of any item ending here.</summary>
@@ -135,6 +137,7 @@ public sealed class Formatter {
     /// <summary>Returns the spacing document between adjacent parts, or null when they are joined without a space.</summary>
     Doc? Gap(SyntaxKind within, Part a, Part b) =>
         within == SyntaxKind.RangedType && Kind(a.Last) == TokenKind.Name && a.Node is null ? Space :
+        a.Node is null && Kind(a.First) == TokenKind.Semicolon ? Space :  // Also before the end of `[T; ..=8]`.
         Kind(b.First) is TokenKind.Comma or TokenKind.Colon or TokenKind.Semicolon or TokenKind.Question or TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.Range or TokenKind.Inclusive
         || a.Node is null && Kind(a.First) is TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.Dot or TokenKind.Range or TokenKind.Inclusive
         || Kind(b.First) == TokenKind.Dot && b.Node is null  // Keep member access dot tight (`.shelf` is a separate node).
@@ -175,6 +178,17 @@ public sealed class Formatter {
             case SyntaxKind.Instead: return new Group(Join(Of(parts[0]), new Inner(4, Join(Between, Of(parts[1]), Space, Of(parts[2])))), Commented(parts[0].First, parts[^1].Last));
             case SyntaxKind.Arguments when parts.Count == 3 && parts[1].Node is { Nodes.Count: 1 } only && only.Token(TokenKind.Assign) is null:
                 return Join(Of(parts[0]), Of(parts[1]), Of(parts[2]));  // Avoid breaks just inside parentheses around one positional argument, as in `wrap(x)`.
+            // A block handed over last opens at the end of the line, as the block of a loop does.
+            case SyntaxKind.Arguments when s.Nodes.Any(n => n.Nodes is [.., { Kind: SyntaxKind.Handed }]): {
+                var before = opened;
+                var each = Several(parts, true, false);
+                if (opened == before) return each;
+                each = each with { Open = true };
+                var last = parts.FindLastIndex(p => p.Node is not null);
+                before = opened;
+                var head = Words(s.Kind, parts[..last]);
+                return opened > before || parts[last].Node!.Value.Nodes[^1].Kind != SyntaxKind.Handed ? each : new Either(Join(head, last > 1 ? Space : End, Of(parts[last]), Of(parts[^1])), each);
+            }
             case SyntaxKind.Arguments or SyntaxKind.Parameters: return Several(parts, true, false);
             // Keep trailing comma on a singleton list so it is not parsed as a view type in `claim`.
             case SyntaxKind.List when parts.Count == 4 && Kind(parts[2].First) == TokenKind.Comma:
@@ -187,8 +201,8 @@ public sealed class Formatter {
         }
         if (parts.FindIndex(p => p.Node is null && Kind(p.First) == TokenKind.OpenBrace) is >= 0 and var open) {
             var before = opened;
-            // A lane-parameterized struct ends with its `where` clause (such as `struct Box { ... } where N in 2..=3`).
-            var after = parts.FindLastIndex(p => p.Node is { Kind: SyntaxKind.Where });
+            // A struct can end with `where` clauses (such as `struct Box { ... } where N in 2..=3`).
+            var after = parts.FindIndex(open, p => p.Node is { Kind: SyntaxKind.Where or SyntaxKind.Fact });
             var ends = after > open ? after : parts.Count;
             var body = Body(s.Kind, parts[open..ends]);
             Doc whole = open == 0 ? new Group(body, opened > before) : Join(Words(s.Kind, parts[..open]), Space, new Group(body, opened > before));
@@ -329,7 +343,8 @@ public sealed class Formatter {
                         for (var i = r.Parts.Count - 1; i >= 0; i--) { rest.Add((by, flat, r.Parts[i])); }
                         break;
                     case Inner i: rest.Add((by + i.By, flat, i.Of)); break;
-                    case Group g: rest.Add((by, flat || (!g.Open && Fits(g.Of, by, g.Shared)), g.Of)); break;
+                    case Group g: rest.Add((by, !g.Open && (flat || Fits(g.Of, by, g.Shared)), g.Of)); break;
+                    case Either e: rest.Add((by, flat, Fits(e.First, by, false) ? e.First : e.Other)); break;
                     case Break b when flat: Write(b.Flat, by); break;
                     case Break: NewLine(); break;
                     case Line l:
@@ -441,7 +456,8 @@ public sealed class Formatter {
                         for (var k = r.Parts.Count - 1; k >= 0; k--) { next.Push((flat, r.Parts[k])); }
                         break;
                     case Inner n: next.Push((flat, n.Of)); break;
-                    case Group g: next.Push((flat, g.Of)); break;
+                    case Group g: next.Push((flat && !g.Open, g.Of)); break;
+                    case Either e: next.Push((flat, e.First)); break;
                     case Break b when flat: left -= b.Flat.Length; break;
                     case Above when i == rest.Count - 1: break;  // Appears above the item rather than on this line.
                     case Break or Line or Above: return true;

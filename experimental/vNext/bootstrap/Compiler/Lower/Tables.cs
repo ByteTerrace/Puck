@@ -4,7 +4,7 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Covers expressions of <c>and</c>, <c>or</c>, <c>xor</c> and <c>not</c> over vectors with as few functions of three inputs as it finds, each of which
+/// Covers expressions of <c>and</c>, <c>or</c>, <c>xor</c>, <c>not</c> and <c>lanes.blend</c> over vectors with as few functions of three inputs as it finds, each of which
 /// the upper target runs as one <c>vpternlog</c> (<see cref="Tier.Tables"/>). The baseline target keeps the operations as they were written.
 /// </summary>
 /// <remarks>
@@ -40,7 +40,8 @@ public sealed class Tables {
         }
     }
 
-    static bool Bitwise(Instr i) => i is Binary { Op: Arith.And or Arith.Or or Arith.Xor } b && Selector.Packed(b.Result.Type) || i is Unary { Op: UnaryOp.Not } u && Selector.Packed(u.Result.Type);
+    /// <summary>Whether each bit of the result comes from the bits at its place. A blend does: every bit of a lane of its mask is the same.</summary>
+    static bool Bitwise(Instr i) => i is BlendLanes || i is Binary { Op: Arith.And or Arith.Or or Arith.Xor } b && Selector.Packed(b.Result.Type) || i is Unary { Op: UnaryOp.Not } u && Selector.Packed(u.Result.Type);
 
     /// <summary>Covers the vector logic of <paramref name="f"/> with tables where the target has them and that takes fewer instructions.</summary>
     public static Function Run(Function f, Asking tier) {
@@ -101,7 +102,7 @@ public sealed class Tables {
         var (again, cuts) = (new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal));
         bool Stands(string name) => Outside(name) || cuts.Contains(name) || inner[name] > 1 && !again.Contains(name);
 
-        // An operation on 128 or 256 bits is one instruction, and `not` is two: every bit set, and an xor.
+        // An operation on 128 or 256 bits is one instruction, a blend too, and `not` is two: every bit set, and an xor.
         var best = nodes.Values.Sum(i => i is Unary ? 2 : 1);
         string? cut = null;
         Dictionary<string, List<Cell>>? first;
@@ -143,6 +144,10 @@ public sealed class Tables {
             Term? Value(Value v, ref int left) => literals.TryGetValue(v.Name, out var ones) ? Term.Ones.Turned(!ones)
                 : nodes.TryGetValue(v.Name, out var node) && (!Stands(v.Name) || again.Contains(v.Name)) ? Read(node, ref left) : new Term(v, false, [], false);
             if (i is Unary u) return Value(u.A, ref left)?.Turned(true);
+            if (i is BlendLanes c) {
+                if (Value(c.Mask, ref left) is not { } mask || Value(c.A, ref left) is not { } then || Value(c.B, ref left) is not { } other) return null;
+                return Group(false, [Group(false, [mask, then]).Turned(true), Group(false, [mask.Turned(true), other]).Turned(true)]).Turned(true);
+            }
             var b = (Binary)i;
             if (Value(b.A, ref left) is not { } x || Value(b.B, ref left) is not { } y) return null;
             return b.Op switch {

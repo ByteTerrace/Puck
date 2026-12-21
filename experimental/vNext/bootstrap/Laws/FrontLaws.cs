@@ -138,6 +138,8 @@ public static partial class FrontLaws {
         ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * x * x * x * x }"),
         ("R011", View, "BODY", "fn f(v: [u8; 256], i: u32 in 0..256) -> u8 { return if i % 16 < 15 then v[i + 2] else 0 }"),
         ("R011", View, "BODY", "fn f(v: [u8; 16], a: u32 in 0..16, b: u32 in 0..16) -> u8 { return if a + b < 16 then v[a + b + 1] else 0 }"),
+        ("T036", View, "BODY", "state { a: u32 = 0 } fn run(own: &State, do: fn(i: u32)) { do(i = own.a) } tick { run(own = &state, do = (i) { a = i }) }"),
+        ("T036", View, "BODY", "fn run(do: fn(i: u32) -> u32) -> u32 { return do(i = 1) } fn f() -> u32 { var x: u32 = 0 return x + run(do = (i) { x = i i }) }"),
         ("R001", View, "BODY", "fn f(v: [u8; 256], x: u32 in 0..16, y: u32 in 0..16) -> u8 { return if v[y * 16 + x] >= 4 then v[x * 16 + y] - 4 else 0 }"),
         ("T032", View, "BODY", "fn f(v: [u8; 256], i: u32 in 0..256) -> u8 { return v[i] else 0 }"),
         ("T001", View, "BODY", "fn f(b: i32 in 0..9) -> i32 { var n: i32 = 0 for i in 0..2 { let m = b + i n = m } return n }"),
@@ -175,7 +177,7 @@ public static partial class FrontLaws {
         // An integer compared with `fixed64` lanes uses whole numbers: `all(v <= n)` with `n <= 10` only proves `v <= 10`.
         ("R015", View, "BODY", "export fn bad(v: fixed64x2 in 0..=100, n: i32 in 0..=10) -> fixed64x2 in 0..=1 { if all(v <= n) { return v } return (0, 0) }"),
         // `wrap` stops at `abs`, `min`, `max`, `clamp`, and calls; `sat` holds one operation with fitting operands; formulas allow 9 digits.
-        ("R001", View, "BODY", "export fn g(x: i8) -> i8 { return wrap(abs(x * x)) }"),
+        ("R001", View, "BODY", "fn f(a: u128, b: u128) -> u128 { return wrap((a * b) / 3) }"),
         ("R001", View, "BODY", "export fn g(x: i8) -> i8 { return sat(x * x + 1) }"),
         ("R016", View, "BODY", "export fn g(q: fixed64) -> bool { return q * 2 < 0.1234567891 }"),
         // Calls never broadcast a scalar to a vector (even when `N` is open); `fixed64x3(r)` broadcasts from a scalar.
@@ -290,7 +292,7 @@ public static partial class FrontLaws {
         ("D001", Kinds, "enum Phase {", "/// What a row does.\nenum Phase {"), ("D002", Kinds, "export fn grow(s:", "/// The side of `t`.\nexport fn grow(s:"),
         ("D002", Kinds, "export fn grow(s:", "/// What `Shape.sid` has, or `s.side`.\nexport fn grow(s:"), ("D003", Kinds, "export const most", "/// As old_size had it.\nexport const most"),
         ("E002", Lift, "height = clamp", "add(u32, null, 1) height = clamp"), ("E004", Lift, "return x * 2", "return twice(x)"),
-        ("E003", Lift, "shown(height)), 0, 1)", "shown(height)), float32((i - 5) % 3), 1)"), ("E003", Lift, "shown(height)), 0, 1)", "shown(height)), float32(sat(i * 2147483647)), 1)"),
+        ("E003", Lift, "shown(height)), 0, 1)", "shown(height)), float32((i - 5) % 3), 1)"),
         ("E005", Lift, "(corner(i) + (", "(corner(i) * height + ("), ("E005", Lift, "fn twice(x: fixed64) -> fixed64 { return x * 2 }", "random luck\nfn twice(x: fixed64) -> fixed64 { return x * fixed64(next(luck) >> 31) }"),
         ("T042", Lift, "tick {\n  let step", "random luck timeless\ntick {\n  count = i32(next(luck) >> 2)\n  let step"),
         ("T042", Lift, "tick {\n  let step", "random luck\ntick {\n  count = i32(next(luck) >> 2)\n  on = draw(luck, 7) > 5\n  let step"),
@@ -382,6 +384,12 @@ public static partial class FrontLaws {
         foreach (var gap in new[] { "", "\t" }) {
             var order = Compile("module Test\nfn f(x: u8) -> u8 { return x }\nusual" + gap + "(x: u8) { f(x = x) }\nexample { true }\n");
             Assert.True(order.All is [{ Code: "X001", Message.Help: { } move }] && move.Contains("`usual`"), $"A test after `usual` needs a placement error.\n{string.Join('\n', order.All)}");
+        }
+        var kernels = Compile(GpuLaws.Kernels);
+        Assert.True(kernels.Succeeded, string.Join('\n', kernels.Diagnostics));
+        foreach (var (access, code) in new[] { ("series[777]", "R005"), ("following[i]", "E003") }) {
+            var bad = Compile(GpuLaws.Kernels.Replace("series[i]", access, StringComparison.Ordinal));
+            Assert.True(bad.Diagnostics.Any(d => d.Code == code), $"{access} should produce {code}: {string.Join('\n', bad.Diagnostics)}");
         }
         var sampled = Lift.Replace("state {", "struct Dot { pos: fixed64x2 mark: u8 }\nstate { dots: [Dot; 3]", StringComparison.Ordinal)
             .Replace("(corner(i) + (shown(offset), shown(height))", "let mark = shown(dots[i].mark)\n    (corner(i) + shown(dots[i].pos)", StringComparison.Ordinal);

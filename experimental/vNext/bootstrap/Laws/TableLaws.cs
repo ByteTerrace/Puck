@@ -131,21 +131,26 @@ public static unsafe class TableLaws {
 
     /// <summary>Checks how many instructions are left of expressions whose fewest is known.</summary>
     static void Fewest() {
-        foreach (var (what, body, results, count, table) in new (string, string, string, int, byte?)[] {
-            ("a select by a mask", "%x = and %m, %a\n %n = not %m\n %y = and %n, %b\n %r = or %x, %y", "r", 1, null),
-            ("the same by xor", "%x = xor %a, %b\n %y = and %x, %m\n %r = xor %y, %b", "r", 1, null),
-            ("a majority", "%x = and %a, %b\n %y = or %a, %b\n %z = and %y, %m\n %r = or %x, %z", "r", 1, 0xE8),
-            ("a full adder", "%x = xor %a, %b\n %r = xor %x, %m\n %y = and %a, %b\n %z = and %x, %m\n %s = or %y, %z", "r s", 2, null),
-            ("xor of three", "%x = xor %a, %b\n %r = xor %x, %m", "r", 1, 0x96),
-            ("not", "%r = not %a", "r", 1, 0x0F),
-            ("one operation", "%r = and %a, %b", "r", 1, null),
-            ("two pairs", "%x = xor %a, %b\n %y = xor %m, %d\n %r = or %x, %y", "r", 2, null),
-            ("xor of five", "%x = xor %a, %b\n %y = xor %m, %d\n %z = xor %x, %y\n %r = xor %z, %e", "r", 2, null),
-            ("and of seven, some inverted", "%n = not %a\n %x = and %n, %b\n %y = and %m, %d\n %o = not %e\n %z = and %o, %g\n %u = and %x, %y\n %v = and %z, %h\n %r = and %u, %v", "r", 3, null),
-            ("a value that is stored and read", "%x = and %a, %b\n %y = or %x, %m\n %r = xor %y, %d", "r x", 2, null),
+        foreach (var (what, body, results, count, table, word) in new (string, string, string, int, byte?, string)[] {
+            ("a select by a mask", "%x = and %m, %a\n %n = not %m\n %y = and %n, %b\n %r = or %x, %y", "r", 1, null, "u64"),
+            ("the same by xor", "%x = xor %a, %b\n %y = and %x, %m\n %r = xor %y, %b", "r", 1, null, "u64"),
+            ("a majority", "%x = and %a, %b\n %y = or %a, %b\n %z = and %y, %m\n %r = or %x, %z", "r", 1, 0xE8, "u64"),
+            ("a full adder", "%x = xor %a, %b\n %r = xor %x, %m\n %y = and %a, %b\n %z = and %x, %m\n %s = or %y, %z", "r s", 2, null, "u64"),
+            ("xor of three", "%x = xor %a, %b\n %r = xor %x, %m", "r", 1, 0x96, "u64"),
+            ("not", "%r = not %a", "r", 1, 0x0F, "u64"),
+            ("one operation", "%r = and %a, %b", "r", 1, null, "u64"),
+            ("two pairs", "%x = xor %a, %b\n %y = xor %m, %d\n %r = or %x, %y", "r", 2, null, "u64"),
+            ("xor of five", "%x = xor %a, %b\n %y = xor %m, %d\n %z = xor %x, %y\n %r = xor %z, %e", "r", 2, null, "u64"),
+            ("and of seven, some inverted", "%n = not %a\n %x = and %n, %b\n %y = and %m, %d\n %o = not %e\n %z = and %o, %g\n %u = and %x, %y\n %v = and %z, %h\n %r = and %u, %v", "r", 3, null, "u64"),
+            ("a value that is stored and read", "%x = and %a, %b\n %y = or %x, %m\n %r = xor %y, %d", "r x", 2, null, "u64"),
+            // A mask has whole lanes, so a blend is a select by bits, and `lanes.eq` itself is no logic.
+            ("a blend of a pair", "%x = lanes.eq %a, %b\n %y = and %m, %d\n %r = lanes.blend %x, %y, %d", "r", 1, null, "u8"),
+            ("a blend by either of two masks", "%x = lanes.eq %a, %b\n %y = lanes.eq %m, %d\n %z = or %x, %y\n %r = lanes.blend %z, %a, %e", "r", 2, null, "u8"),
+            ("a blend by a mask turned over", "%o = const u8x32 (ONES)\n %x = lanes.eq %a, %b\n %y = xor %x, %o\n %r = lanes.blend %y, %a, %b", "r", 1, null, "u8"),
+            ("a blend alone", "%x = lanes.eq %a, %b\n %r = lanes.blend %x, %m, %d", "r", 1, null, "u8"),
         }) {
-            var f = Parser.Parse(Program("u64", body, results)).Functions[0];
-            var made = Rewrite.All(Compiler.Tables.Run(f, new Asking(Tier.Upper)).Body).Where(i => i is Ternary or Unary { Op: UnaryOp.Not } or Binary).ToList();
+            var f = Parser.Parse(Program(word, body.Replace("ONES", string.Join(", ", Enumerable.Repeat("255", 32)), StringComparison.Ordinal), results)).Functions[0];
+            var made = Rewrite.All(Compiler.Tables.Run(f, new Asking(Tier.Upper)).Body).Where(i => i is Ternary or Unary { Op: UnaryOp.Not } or Binary or BlendLanes).ToList();
             Assert.Equal(count, made.Count, $"instructions of {what}:\n{string.Join('\n', made)}\n");
             Assert.True(table is null || made is [Ternary t] && t.Table == table, $"the table of {what} is {table}, and the pass made {made[0]}");
             var low = new Asking(Tier.Low);
@@ -213,41 +218,48 @@ public static unsafe class TableLaws {
 
     /// <summary>A function of eight vectors in memory, `a` to `i`, that stores its results after them.</summary>
     static string Program(string word, string body, string results) {
-        var size = word == "u64" ? 32 : 16;
+        var (size, type) = Vector(word);
         var text = new StringBuilder("module t\nfn @f(%p: ptr) -> () effect node {\n");
-        foreach (var (name, k) in "abmdeghi".Select((c, k) => (c, k))) text.Append($" %{name} = load {word}x4, %p + {k * size}\n");
+        foreach (var (name, k) in "abmdeghi".Select((c, k) => (c, k))) text.Append($" %{name} = load {type}, %p + {k * size}\n");
         text.Append(' ').Append(body).Append('\n');
         foreach (var (name, k) in results.Split(' ').Select((r, k) => (r, k))) text.Append($" store %{name}, %p + {(8 + k) * size}\n");
         return text.Append(" return\n}\n").ToString();
     }
 
+    static (int Bytes, string Type) Vector(string word) => word switch { "u8" => (32, "u8x32"), "u64" => (32, "u64x4"), _ => (16, "u32x4") };
+
     // ---- drawn programs
 
     /// <summary>
-    /// Draws straight and looping programs of vector logic with shared values, constants and scalars that fill all lanes. Each runs as it was written in the
+    /// Draws straight and looping programs of vector logic with shared values, constants, scalars that fill all lanes, and for bytes masks and blends. Each runs as it was written in the
     /// interpreter, after every pass for both targets there, and as machine code for both. Returns how many programs and tables there were.
     /// </summary>
     static (int Programs, int Tables) Drawn(int seed, int count) {
         var tables = 0;
         for (var n = 0; n < count; n++) {
             var random = new Random(seed * 100_003 + n);
-            var word = random.Next(2) == 0 ? "u32" : "u64";
-            var size = word == "u64" ? 32 : 16;
+            var word = new[] { "u8", "u32", "u64" }[random.Next(3)];
+            var (size, type) = Vector(word);
+            // Values whose lanes have every bit set or none.
+            var masks = new List<string>();
             var (text, vectors, scalars, results) = (new StringBuilder($"module t\nfn @f(%p: ptr) -> () effect node {{\n"), new List<string>(), new List<string>(), 0);
             var names = 0;
             var inputs = random.Next(2, 7);
-            for (var k = 0; k < inputs; k++) Add(vectors, $"load {word}x4, %p + {k * size}");
+            for (var k = 0; k < inputs; k++) Add(vectors, $"load {type}, %p + {k * size}");
             for (var k = random.Next(2); k > 0; k--) Add(scalars, $"load {word}, %p + {k * 8}");
-            foreach (var lane in new[] { "0", word == "u64" ? "18446744073709551615" : "4294967295", "81985529216486895" }.Where(l => random.Next(3) == 0 && (word == "u64" || l.Length < 12))) Add(vectors, $"const {word}x4 ({lane}, {lane}, {lane}, {lane})");
+            foreach (var lane in new[] { "0", word switch { "u8" => "255", "u32" => "4294967295", _ => "18446744073709551615" }, "109" }.Where(_ => random.Next(3) == 0)) {
+                Add(vectors, $"const {type} ({string.Join(", ", Enumerable.Repeat(lane, word == "u8" ? 32 : 4))})");
+            }
             Logic(random.Next(1, 24));
             if (random.Next(3) == 0) {
                 // A loop that reads values from before it and carries one.
-                text.Append($" %last = loop bound 3 carry(%c: {word}x4 = {vectors[^1]}) -> ({word}x4) {{\n");
-                var outer = vectors.Count;
+                text.Append($" %last = loop bound 3 carry(%c: {type} = {vectors[^1]}) -> ({type}) {{\n");
+                var (outer, sides) = (vectors.Count, masks.Count);
                 vectors.Add("%c");
                 Logic(random.Next(1, 12));
                 text.Append($" next {vectors[^1]}\n }}\n");
                 vectors.RemoveRange(outer, vectors.Count - outer);
+                masks.RemoveRange(sides, masks.Count - sides);
                 vectors.Add("%last");
                 Logic(random.Next(4));
             }
@@ -285,6 +297,13 @@ public static unsafe class TableLaws {
                     // Late values are read more often, so that expressions grow deep.
                     string One() => vectors[^Math.Min(vectors.Count, 1 + random.Next(random.Next(1, vectors.Count + 1)))];
                     var op = new[] { "and", "or", "xor" }[random.Next(3)];
+                    string Mask() => masks[random.Next(masks.Count)];
+                    if (word == "u8" && random.Next(3) == 0) {
+                        if (masks.Count == 0 || random.Next(3) == 0) Add(masks, $"lanes.eq {One()}, {One()}");
+                        else if (random.Next(3) == 0) Add(masks, random.Next(3) == 0 ? $"not {Mask()}" : $"{op} {Mask()}, {Mask()}");
+                        else Add(vectors, $"lanes.blend {Mask()}, {One()}, {One()}");
+                        continue;
+                    }
                     Add(vectors, random.Next(5) == 0 ? $"not {One()}" : scalars.Count > 0 && random.Next(6) == 0 ? $"{op} {One()}, {scalars[random.Next(scalars.Count)]}" : $"{op} {One()}, {One()}");
                 }
             }

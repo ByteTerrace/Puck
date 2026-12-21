@@ -374,8 +374,8 @@ public static class Int {
 
     /// <summary>Looks each result bit up in <paramref name="table"/>, at <c>4a + 2b + c</c> for the bits of the three operands at its place (x86 <c>vpternlog</c>).</summary>
     public static BigInteger Ternary(Kind t, byte table, BigInteger a, BigInteger b, BigInteger c) {
-        var (x, y, z, r) = (Word(t, a), Word(t, b), Word(t, c), 0UL);
-        for (var i = 0; i < Width(t); i++) {
+        var (x, y, z, r) = ((ulong)a, (ulong)b, (ulong)c, 0UL);
+        for (var i = 0; i < 8 * t.Size; i++) {
             r |= (ulong)(table >> (int)((x >> i & 1) << 2 | (y >> i & 1) << 1 | z >> i & 1) & 1) << i;
         }
         return r;

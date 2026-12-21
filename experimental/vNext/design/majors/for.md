@@ -79,11 +79,12 @@ A question does the hand-over today, one body in one struct.
 - **"Why" across a question** (9): the answer lies in another world's tick.
 - **Long lives.** A world runs for months and is edited while it runs. Generations, script positions and saves must not wear out.
 
-## Three things that the ten do not hold
+## Two things that nobody builds yet
 
 They are not to be built today. They are here so that nobody builds against them.
 
 - **Who may know what.** `export` shows to everyone. A hand of cards, a hidden role, a place in the fog must not leave the world that knows it, not even as something that a player's machine is only asked not to draw. So state will one day say who may see it, and everything that shows (exports, passes, answers,
   `why`) will have to respect it.
 - **Worlds that come and go while playing.** A port names its world when it is composed. A room will have to see whoever walks in, and a player who is a world of their own has to be met by rooms that never heard of them. So a port will one day be bound at run time, and there may be a population of them.
-- **The same code for any struct.** `T` is a number with lanes; a list, a queue, a sort or a grid of *things* is written again for each. Parts 1 and 4 show the need (a population's calls are the compiler's own; a sort by a rule sorts indices). Choose nothing that would keep `T` from being a struct one day.
+
+The third that stood here, the same code for any struct, is a part of its own since 09:14: [things](things.md).

@@ -201,7 +201,9 @@ public sealed partial class Words {
         }
     }
 
-    static IEnumerable<Syntax> Parameters(Syntax item) => item.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? [];
+    /// <summary>The parameters of a function, and those of a behaviour that it takes.</summary>
+    static IEnumerable<Syntax> Parameters(Syntax item) =>
+        (item.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).SelectMany(p => p.Child(SyntaxKind.BehaviourType) is { } takes ? Parameters(takes).Prepend(p) : [p]);
 
     /// <summary>Returns top-level declarations, state fields, and foreign functions declared in <paramref name="module"/>.</summary>
     static IEnumerable<(string? Name, Syntax Item)> Own(Syntax module) => module.Nodes.Where(n => n.Kind != SyntaxKind.Import).SelectMany(n => n.Kind is SyntaxKind.State or SyntaxKind.Foreign

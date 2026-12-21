@@ -44,7 +44,7 @@ public sealed partial class Checker {
     /// <summary>Splits a view into address and length, running <see cref="First"/> before either.</summary>
     readonly record struct Seen(Ty.View Type, Expr At, Expr Length, Statement? First);
 
-    static bool IsType(SyntaxKind k) => k is SyntaxKind.RangedType or SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ViewType or SyntaxKind.ReferenceType or SyntaxKind.MaybeType;
+    static bool IsType(SyntaxKind k) => k is SyntaxKind.RangedType or SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ViewType or SyntaxKind.ReferenceType or SyntaxKind.MaybeType or SyntaxKind.BehaviourType;
 
     // ---- View types
 
@@ -146,7 +146,7 @@ public sealed partial class Checker {
 
     /// <summary>Materializes an expression in source order when an enclosing <c>else</c> branch is active.</summary>
     Expr Settled(Expr e, Span span) {
-        if (e is Sampled { Place: not null }) {
+        if (e is Sampled { Place: not null } or ShownStruct) {
             return e;  // Handled directly by `match` or `let`.
         }
         if (e.Type is Ty.Maybe maybe) {
@@ -165,7 +165,7 @@ public sealed partial class Checker {
             var (there, answer) = Answer(name, maybe);
             Fail(there);
             if (ending.TryGetValue(e, out var end)) {
-                answer = EndsAt(answer, end.More, end.End);
+                answer = Known(answer, end.Facts, end.Of);
             }
             return answer;
         }
@@ -301,10 +301,11 @@ public sealed partial class Checker {
         var (a, b) = (o.A.Range, o.B.Range);
         return o.Op switch {
             Arith.Min => [.. all, .. Over(o.A), .. Over(o.B)],
-            Arith.Div when a.Low >= 0 && b.Low >= 1 => [.. all, .. Over(o.A)],
-            Arith.Shr when a.Low >= 0 => [.. all, .. Over(o.A), .. Scaled(o)],
+            Arith.Div when a.Low >= 0 && b.Low >= 1 => [.. all, .. Less(o.A, a.Low >= 1 && b.Low >= 2 ? 1 : 0)],  // A part of 1 or more is less than the whole.
+            Arith.Shr when a.Low >= 0 => [.. all, .. Less(o.A, a.Low >= 1 && b.Low >= 1 ? 1 : 0), .. Scaled(o)],
             Arith.Rem when b.Low >= 1 => [.. all, .. Less(o.B, 1), .. a.Low >= 0 ? Over(o.A) : []],
             Arith.And => [.. all, .. a.Low >= 0 ? Over(o.A) : [], .. b.Low >= 0 ? Over(o.B) : []],
+            Arith.Sub when o.Mode == Mode.Sat && b.Low >= 0 && a.Low >= 0 => [.. all, .. Over(o.A)],
             Arith.Sub when o.Mode == Mode.Proved && b.Low >= 0 => [.. all, .. Less(o.A, b.Low)],
             Arith.Add when o.Mode == Mode.Proved => [.. all, .. b.High <= 0 || Unled(o.B) is Literal ? Less(o.A, -b.High) : [], .. a.High <= 0 || Unled(o.A) is Literal ? Less(o.B, -a.High) : []],
             Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.Max or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr => all,
@@ -324,6 +325,9 @@ public sealed partial class Checker {
     /// <summary>Enumerates <c>(expr, delta)</c> pairs where <paramref name="e"/> is at least <c>expr + delta</c>.</summary>
     static IEnumerable<(Expr At, BigInteger More)> Under(Expr e) => Unled(e) switch {
         Operate { Type: Ty.Plain { IsWhole: true }, Mode: Mode.Proved, Op: Arith.Add } o => [(o, 0), (o.A, o.B.Range.Low), (o.B, o.A.Range.Low)],
+        // What is added and stopped at the end of the type is at least what it was added to.
+        Operate { Type: Ty.Plain { IsWhole: true }, Mode: Mode.Sat, Op: Arith.Add } o => [(o, 0), .. o.B.Range.Low >= 0 ? new[] { (o.A, BigInteger.Zero) } : [], .. o.A.Range.Low >= 0 ? new[] { (o.B, BigInteger.Zero) } : []],
+        Operate { Type: Ty.Plain { IsWhole: true }, Op: Arith.Max } o => [(o, 0), .. Under(o.A), .. Under(o.B)],
         _ => [(e, 0)],
     };
 
@@ -336,28 +340,32 @@ public sealed partial class Checker {
         if (Unled(a) is Operate { Op: Arith.Max } m) {
             return Proves(m.A, k, b) && Proves(m.B, k, b);
         }
+        if (Middle(a) is var (_, high, less) && Proves(high, k - less, b) || Middle(b) is var (low, _, _) && Proves(a, k, low)) {
+            return true;
+        }
+        // Names that stand on both sides fall out, as in `bag - taken + taken <= bag`.
+        if (Terms(a) is var (few, plus) && Terms(b) is var (more, added) && Sum.Of([.. few, .. more.Select(n => (n.Of, -n.Times))]) is var sum
+            && (flow.KnowsSums || sum.Names.Count < few.Length + more.Length) && flow.Total(sum).High + plus + k <= added) {
+            return true;
+        }
         return Under(b).Any(u => (Linear(u.At) ?? (default, u.At.Range.Low)) is var (y, q)
             && Over(a).Any(o => (Linear(o.At) ?? (default, o.At.Range.High)) is var (x, p) && flow.Proves(x, k + p - q - o.Less - u.More, y)));
     }
 
     /// <summary>Records <c>a + k &lt;= b</c> into the current flow from a satisfied condition.</summary>
     void Learn(Expr a, BigInteger k, Expr b) {
+        if (Middle(b) is var (_, high, less)) Learn(a, k + less, high);
+        if (Middle(a) is var (low, _, _)) Learn(low, k, b);
         foreach (var u in Under(a)) {
             foreach (var o in Over(b)) {
                 if (Linear(u.At) is var (x, p) && Linear(o.At) is var (y, q)) {
                     flow.Learn(x, k + p - q + o.Less + u.More, y);
                 } else if (Terms(u.At) is var (few, plus) && Terms(o.At) is var (more, added)) {
-                    // `taken <= 4 - bag` bounds the sum of the two names.
-                    Total([.. few, .. more.Select(n => (n.Of, -n.Times))], added - plus - k - o.Less - u.More);
+                    // `taken <= 4 - bag` bounds the sum of the two names, and `start + count <= length(v)` a sum of three.
+                    flow.Know(Sum.Of([.. few, .. more.Select(n => (n.Of, -n.Times))]), added - plus - k - o.Less - u.More);
                 }
             }
         }
-    }
-
-    /// <summary>Records that a sum of two names, or its negation, is at most <paramref name="most"/>.</summary>
-    void Total((Term Of, BigInteger Times)[] names, BigInteger most) {
-        if (names is not [var (x, times), var (y, same)] || x == y || times != same || !BigInteger.Abs(times).IsOne) return;
-        flow.Know(new (Term, BigInteger)[] { (x, 1), (y, 1) }, times.Sign > 0 ? new(Range.Any.Low, most) : new(-most, Range.Any.High));
     }
 
     /// <summary>Records difference constraints implied by a satisfied comparison <paramref name="op"/>.</summary>
@@ -367,6 +375,11 @@ public sealed partial class Checker {
         }
         if (op is Cmp.Gt or Cmp.Ge or Cmp.Eq) {
             Learn(b, op == Cmp.Gt ? 1 : 0, a);
+        }
+        // What is at most a number and is not that number is less.
+        if (op == Cmp.Ne) {
+            if (Proves(a, 0, b)) Learn(a, 1, b);
+            else if (Proves(b, 0, a)) Learn(b, 1, a);
         }
     }
 

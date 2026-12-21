@@ -82,7 +82,7 @@ Composition also requires state layouts and pass metadata.
 
 [Each function's record](../bootstrap/Compiler/Products/Relied.cs) lists what its code takes from other functions,
 sorted by question. `Module.name` answers with a callee's **sentence**: an imported declaration's interface entry, or
-a local one in the same encoding (types with ranges, result bound, effect). `Module.name()` answers with an imported
+a local one in the same encoding (types with ranges, facts, effect). `Module.name()` answers with an imported
 body as in step 4. After the dependencies above, the build key appends one pair per function, tick, `begin`, `migrate`,
 entry and shader stage, in that order:
 
@@ -101,7 +101,7 @@ How one function's facts reach another's code, and what keys them:
 | Path | Keyed by |
 |---|---|
 | Same-module callees: sentences, [compile-time runs](../bootstrap/Compiler/Front/Checker.Calls.cs), [folded calls](../bootstrap/Compiler/Lower/WorkedOut.cs), [inlining](../bootstrap/Compiler/Lower/Inliner.cs) | `source_hash` and the records |
-| Imported declarations: ranges, result bounds, effects | [checker queries](../bootstrap/Compiler/Front/Doors.cs) and the records |
+| Imported declarations: ranges, facts, effects | [checker queries](../bootstrap/Compiler/Front/Doors.cs) and the records |
 | Imported constants, tables and types | checker queries, once per image: the records hold no constant |
 | Imported bodies copied, folded or run while checking | `Module.name()` (function hashes include callees) and the records |
 | [`prove` facts](pir.md#33-proved-facts) in the caller's PIR | the function hash of that PIR, in the [machine key](../bootstrap/Compiler/Products/Build.cs) |
@@ -136,6 +136,9 @@ imported module as it is linked, are worked out once for each object, which neve
 
 `serve` and `run` publish the first build before anything else, from the products that an earlier process kept. Then a second
 session builds the same sources from nothing at low priority, and the next edit takes over its products and pieces.
+
+The [process](../bootstrap/Compiler/Products/Standby.cs) that a command leaves behind checks the same paths from nothing before
+it answers, and keeps the pieces from one command to the next. Each command has a session of its own there.
 
 Modules are checked and lowered in the order of their imports. The machine code, image and shaders of each are made
 [beside](../bootstrap/Compiler/Products/Build.cs) the checks of those that follow, which read none of them, and the functions of a module side by side.
@@ -284,12 +287,12 @@ Each op begins with a `u8` opcode and three zero bytes.
 | 1 `copy` | `u32 from, u32 to, u32 length` | copies old bytes into the new arena |
 | 2 `sext` / 3 `zext` | `u32 from, u32 to, u32 count, u8 from_size, u8 to_size, u16 0` | sign- or zero-extends `count` integers from `1, 2, 4, 8` bytes to a wider `2, 4, 8, 16` |
 | 4 `shrink` | `u32 old_pool, u32 old_capacity, u32 new_capacity` | refuses at the switch tick if any slot `≥ new_capacity` is live |
-| 5 `nullh` | `u32 first, u32 count, u32 stride, u32 limit` | zeroes handles at `first + k × stride` (`0 ≤ k < count`, `stride ≥ 8`) whose index is `≥ limit` |
+| 5 `nullh` | `u32 new_block` | zeroes each handle in the new block whose index its pool has no more, wherever the layout holds one: in structs, arrays, live members and the payload that an enum has |
 | 7 `call` | `u32 new_block, u32 old_offset, u32 old_size` | calls `migrate(old, new, env)`; return 1 refuses the switch (`PLN20`) |
 | 8 `begin` | `u32 new_block, u32 ordinal` | calls `ordinal` in the module instance’s image at the start of this tick (§4) |
 | 9 `unless` | `u32 from, u32 size, u64 number, u32 ops` | skips the next `ops` ops unless the old arena has this number in `1, 2, 4, 8` bytes at `from` |
 | 10 `put` | `u32 to, u32 length, bytes` | writes the bytes into the new arena |
-| 11 `repeat` | `u32 count, u32 from_stride, u32 to_stride, u32 ops` | runs the next `ops` ops `count` times, each a stride further in both arenas. None of them is a `repeat`, and no `unless` skips past its end |
+| 11 `repeat` | `u32 count, u32 from_stride, u32 to_stride, u32 ops, u32 living` | runs the next `ops` ops `count` times, each a stride further in both arenas. Unless `living` is `0xFFFFFFFF`, it is where the old arena has the occupancy of a pool, and only live slots take part. None of them is a `repeat`, and no `unless` skips past its end |
 | 12 `hold` | `u32 to, u32 count, u8 size, u8 flags (1 signed, 2 integer), u8 kind, u8 0, bytes[size] low, bytes[size] high, str path, str range` | clamps `count` new values to `low..=high` |
 | 13 `gone` | `u32 from, u32 count, u32 kept, str path, u32 length, bytes` | counts discarded elements differing from their initial `bytes`, without writing |
 

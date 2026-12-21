@@ -173,6 +173,6 @@ export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
 }
 
 // Maps signed axis (-32767..=32767) to raw fixed64 in -1..=1 (`spec/arithmetic.md` §2).
-fn pushed(axis: i16) -> u64 { return wrap(u64(raw(fixed64(axis) / 32767))) }
+fn pushed(axis: i16) -> u64 { return wrap(raw(fixed64(axis) / 32767)) }
 
 fn moved(pad: &Pad) -> bool { return pad.x != 0 or pad.y != 0 or pad.buttons != 0 }

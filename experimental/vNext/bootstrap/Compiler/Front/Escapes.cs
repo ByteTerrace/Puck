@@ -117,6 +117,9 @@ sealed class Escapes {
         if (e is Sequence q) {
             All(q.First);
         }
+        if (e is Handed h) {
+            All(h.Body);
+        }
         if (e is not Invoke call) {
             return;
         }
@@ -198,6 +201,9 @@ sealed class Escapes {
         }
         return o;
     }
+
+    /// <summary>Whether <paramref name="is"/> holds of an expression or of any part of it.</summary>
+    internal static bool Within(Expr e, Func<Expr, bool> @is) => @is(e) || Children(e).Any(part => Within(part, @is));
 
     internal static IEnumerable<Expr> Children(Expr e) => e switch {
         Operate x => [x.A, x.B], Apply x => [x.A], Comparison x => [x.A, x.B], Logic x => [x.A, x.B], Lanewise x => [x.Each], Choose x => [x.Condition, x.A, x.B], Limit x => [x.X, x.Low, x.High],
