@@ -256,9 +256,10 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         // Unreached loops get 0 iterations so the estimator does not fall back to the full loop bound.
         public Module Shared(Module copy, double scale) => Mapped(copy, i => i is Binary d && Quotients.TryGetValue(d, out var q) && q.Whole > 0
             ? d with { Bits = (int)Math.Round(q.Bits / q.Whole) }
-            : !Seen.TryGetValue(i, out var s) || s.Whole == 0 ? i is Loop never ? never with { Usual = 0 } : i : i switch {
+            : !Seen.TryGetValue(i, out var s) || s.Whole == 0 ? i switch { Loop never => never with { Usual = 0 }, Stack { Used: not null } never => never with { Usual = 0 }, _ => i } : i switch {
                 If x => x with { Holds = s.Part / s.Whole * scale },
                 Loop l => l with { Usual = s.Part / s.Whole },
+                Stack x => x with { Usual = s.Part / s.Whole },
                 Compare x => x with { Holds = s.Part / s.Whole * scale },
                 Binary x => x with { Holds = s.Part / s.Whole * scale },
                 _ => i,
@@ -272,6 +273,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             MemoryBase = 4096,
             Chose = (i, holds) => m.Add(i, holds ? 1 : 0, weight),
             Turned = (l, n) => m.Add(l, n, weight),
+            Cleared = (s, bytes) => m.Add(s, (bytes + 15) / 16, weight),
             Divided = (b, q) => m.Divided(b, q, weight),
             Valued = (i, v) => {
                 if (i is Compare or Binary { Result.Type.Kind: Kind.Bool, Result.Type.Lanes: 1 }) m.Add(i, v[0].IsZero ? 0 : 1, weight);

@@ -31,6 +31,8 @@ public sealed class Interpreter(Module module, byte[] memory) {
     public Action<Binary, BigInteger>? Divided { get; init; }
     /// <summary>Gets an optional callback invoked when a loop finishes with its iteration count.</summary>
     public Action<Loop, long>? Turned { get; init; }
+    /// <summary>Reports the bytes in use of each buffer whose length is known only when the code runs.</summary>
+    public Action<Stack, long>? Cleared { get; init; }
 
     /// <summary>Gets or sets the remaining instruction budget before throwing.</summary>
     public long Steps { get; set; } = long.MaxValue;
@@ -307,7 +309,13 @@ public sealed class Interpreter(Module module, byte[] memory) {
                     top += (s.Bytes + 15) / 16 * 16;
                     Array.Resize(ref frames, Math.Max(frames.Length, top));
                 }
-                Array.Clear(frames, at, s.Bytes);
+                // What is not in use holds something else, so that a program that reads it is found out.
+                frames.AsSpan(at, s.Bytes).Fill(s.Used is null ? (byte)0 : (byte)0xCD);
+                if (s.Used is not null) {
+                    var used = checked((int)V(s.Used)[0]);
+                    frames.AsSpan(at, used).Clear();
+                    Cleared?.Invoke(s, used);
+                }
                 Set(s.Result, [Frames + at]);
                 break;
             }

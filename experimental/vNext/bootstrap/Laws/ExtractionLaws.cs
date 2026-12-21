@@ -108,6 +108,10 @@ static class ExtractionLaws {
         // What is taken from the room left fits into it, asked in a condition, returned by a function and through a `let`.
         ("fn f(n: u32 in 0..=9) -> u32 in 0..=9 { let more = n / 2 if more > 9 - n { return 0 } return n + more }", n => n + n / 2 <= 9 ? n + n / 2 : 0),
         ("fn most(room: u32 in 0..=9) -> u32 in 0..=room { return min(room, 4) } fn f(n: u32 in 0..=9) -> u32 in 0..=9 { var bag: u32 in 0..=9 = n bag += most(room = 9 - bag) return bag }", n => Math.Min(n + 4, 9)),
+        // Room of a length known only here: clear each time it is made, as long as it says, and none of it past its end.
+        ("fn f(n: u32 in 0..=9) -> u32 { var seen: u32 = 0 for turn in 0..3 { let room = stack([u32; n]) for i in 0..length(room) { if room[i] != 0 { seen = wrap(seen + 1) } } for i in 0..length(room) { room[i] = 7 } } return seen }", n => 0),
+        ("fn f(n: u32 in 0..=9) -> u64 { let a = stack([u8; n]) let b = stack([u64; n + 1]) for i in 0..n { a[i] = i + 1 b[i + 1] = a[i] } return length(a) * 1000 + min(b[n], 99) * 10 + min(b[0], 9) }", n => n * 1010),
+        ("fn f(n: u32 in 0..=9) -> u32 { let room = stack([u32; n]) return room[n] }", null),
         // Limits that move together keep their order, in whole numbers and in a formula.
         ("fn f(n: u32 in 0..=9) -> i32 { let mid = 12 - i32(n) return clamp(n * 3, mid - 4, mid + 4) }", n => Math.Clamp(n * 3, 8 - n, 16 - n)),
         ("fn f(n: u32 in 0..=9) -> i64 { let mid: fixed64 = n * 1.5 return raw(clamp(fixed64(n) * 4, mid - 4, mid + 4)) }", n => Math.Min(n * 8, 3 * n + 8) * 32768),

@@ -682,6 +682,9 @@ public sealed partial class Checker {
             ? View(view, Vouch(at), n.Range.High <= view.Lengths.High ? n : n with { Range = new(n.Range.Low, BigInteger.Max(n.Range.Low, view.Lengths.High), n.Range.NotZero) }) : UnknownValue;
     }
 
+    /// <summary>The most bytes that one buffer takes in a frame.</summary>
+    const int MostRoom = 1 << 20;
+
     /// <summary>Checks zeroed storage local to the function for <c>stack([T; N])</c> and <c>stack(Struct)</c>. Returns null for untyped byte buffers.</summary>
     Expr? Buffered(Syntax s, Syntax first) {
         var named = first.Kind is SyntaxKind.Name or SyntaxKind.Select ? TypeNamed(first) as Ty.Record : null;
@@ -689,6 +692,7 @@ public sealed partial class Checker {
             return null;
         }
         long count = 1;
+        Expr? some = null;
         var element = (Ty?)named;
         if (named is null) {
             if (Made(first) is not (var made, { } written)) {
@@ -696,10 +700,16 @@ public sealed partial class Checker {
                     Help = "Write `[T; N]`, for example `[u8; 64]`.",
                 }, Stand(first.Span, first.Text.Replace("]", "; 64]", StringComparison.Ordinal)));
             }
-            if (Whole(written, "a buffer's length") is not { } n) {
+            // A length known only when the code runs takes the room of its proved limit.
+            if (where != Where.Constant && Exactly(written) is null && Quiet().Whole(written, "") is null) {
+                some = Fit(written, Ty.U64);
+                if (some.Type.IsUnknown) return UnknownValue;
+                (element, count) = (made, (long)BigInteger.Min(some.Range.High, long.MaxValue / 4096));
+            } else if (Whole(written, "a buffer's length") is { } n) {
+                (element, count) = (made, n);
+            } else {
                 return UnknownValue;
             }
-            (element, count) = (made, n);
         }
         if (element!.IsBroken) {
             return UnknownValue;
@@ -716,11 +726,24 @@ public sealed partial class Checker {
         } else {
             Node(s.Span, "it takes the address of a buffer");
         }
-        var bytes = count * new Ty.View(element, true).Stride;
-        if (bytes > 1 << 20) {
+        var stride = new Ty.View(element, true).Stride;
+        var bytes = (BigInteger)count * stride;
+        if (bytes > MostRoom && some is not null) {
+            var length = Text(Made(first)!.Value.Item2!.Value.Span);
+            return Bad("R008", first.Span, new($"Stack buffer has no length limit that fits {MostRoom} bytes") {
+                Note = $"`{length}` can be {Said(some)}, and an element takes {stride} bytes. The buffer takes the room of its longest length, and only the part in use is cleared.",
+                Help = $"Limit the length first, as in `if {length} > 1024 {{ {Exit(current.Result)} }}`.",
+            }, Stand(s.Span, "0"));
+        }
+        if (bytes > MostRoom) {
             return Bad("R008", first.Span, new($"Stack buffer size {bytes} bytes exceeds the 1048576-byte limit") {
                 Help = "Use a smaller buffer or pass in storage from the caller.",
             }, Stand(s.Span, "0"));
+        }
+        if (some is not null) {
+            // At least one element, so that a buffer of none has an address too.
+            var room = (int)BigInteger.Max(bytes, stride);
+            return Once(some, n => View(new Ty.View(element, true), new Buffer(room, new Operate(Ty.U64, Arith.Mul, Mode.Proved, n, Number((ulong)stride)) { Range = new(n.Range.Low * stride, n.Range.High * stride) }), n));
         }
         var buffer = new Buffer((int)bytes);
         return named is not null ? new Retyped(new Ty.Ref(named), buffer) : new Build(new Ty.View(element, true, (uint)count), new Expr[] { buffer });

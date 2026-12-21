@@ -702,7 +702,11 @@ integers. A slice is read-only unless a writable view is requested,
 explicitly with `&v[..]` or by context. `&v[i]` refers to a struct element.
 Overlapping views observe writes in statement order.
 
-`stack([T; N])` gives a zeroed writable buffer up to 1 MiB. Use state
+`stack([T; N])` gives a zeroed writable buffer up to 1 MiB. Its length may be
+known only when the code runs, as in `stack([u64; length(items)])` after
+`if length(items) > 1024 { return false }`: the frame has room for the proved
+limit, and only the part in use is cleared. So a function makes its own
+scratch room and its caller need not know of it. Use state
 element types in simulation. `stack(Cursor)` gives a struct in place. Pass it on as `&cursor`.
 Raw `claim([T], p, n)` and its writable form check the byte count.
 The caller guarantees address, alignment, contents and lifetime.

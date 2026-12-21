@@ -110,7 +110,8 @@ public sealed record AtomicUpdate(Ty Type, AtomicOp Op, Expr At, Expr? Expected,
 /// <summary>Computes byte address <c>From + By * Stride</c>.</summary>
 public sealed record Advance(Expr From, Expr By, int Stride = 1) : Expr(Ty.Ptr) { public override bool Eager => From.Eager && By.Eager; }
 public sealed record SymbolAddress(string Symbol) : Expr(Ty.Ptr);
-public sealed record Buffer(int Bytes) : Expr(Ty.Ptr) { public override bool Eager => false; }
+/// <param name="Used">The bytes in use, at most <paramref name="Bytes"/> and the only ones cleared; null for all.</param>
+public sealed record Buffer(int Bytes, Expr? Used = null) : Expr(Ty.Ptr) { public override bool Eager => false; }
 /// <summary>Full-width product of two integers (or carryless product when <paramref name="Carryless"/> is true).</summary>
 public sealed record WideProduct(Ty Type, Expr A, Expr B, bool Carryless = false) : Expr(Type) { public override bool Eager => A.Eager && B.Eager; }
 /// <summary>Executes <c>deposit(bits, mask)</c> or <c>extract(bits, mask)</c> on a <c>u32</c> or <c>u64</c> value (PIR <c>bits.deposit</c>, <c>bits.extract</c>).</summary>

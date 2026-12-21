@@ -305,6 +305,7 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
                 return taken.Name?.Of is { } holds ? Got(bytes, of.Placed.Room, holds, holds.ToLayout()) : [[bytes[0]]];
             }
             case Puck.Compiler.Buffer b:
+                if (b.Used is not null) Claim(One(b.Used) is var used && used >= 0 && used <= b.Bytes, () => $"a buffer of {b.Bytes} bytes has {One(b.Used)} in use");
                 return [[Place(new byte[b.Bytes])]];
             case SymbolAddress s when at.Module.Tables.FirstOrDefault(x => x.Name == s.Symbol) is { } table:
                 return [[Place([.. table.Values.SelectMany(x => Bytes((BigInteger)x, Size(table.Element)))])]];
