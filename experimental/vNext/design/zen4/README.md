@@ -60,13 +60,25 @@ overlapped. A plant found it (an imul in the divider's place read 0.57, not 3); 
   The 256-bit multiply shows the cost: [wide.txt](wide.txt) holds 14 cycles a pass from one chain to eight, where the Deck falls from
   13.7 to 11.1.
 - **How far the model is.** The table above that compares the model with the machine predates these numbers.
-- **Zen 2 dispatches 5 a cycle, or 6.** Rotations.turn and the Places functions are dispatch-bound in the model, which prices them 8% to
-  14% over the Deck's re-timed column (turn 75.0, point_out 76.3, point_in 78.9, inverse 79.7). At 6 a cycle they land within 1%, and
-  prices/measured over all 81 functions goes from 10.80% to 10.19%; no row (the high half, movabs, imul, stores, queue depth) moves them.
-  The Deck's probe P1 (groups of independent adds and eliminated movs, 5 and 6 a group) decides Core.Dispatch.
-- **Places.join overlaps its two calls.** The model overlaps Rotations.join and Rotations.turn by about 9 cycles where the Deck overlaps
-  them by 1.5 (162.4 against 75.0 + 88.9), and prices Rotations.join itself 5% under, 9% at 6 a cycle. The Deck's P2 (Rotations.join
-  re-timed at the tip, and both calls back to back) and P3 (its two halves) wait.
+- **Zen 2 dispatches 5 a cycle, or 6.** On their probes' cases the model prices `Rotations.turn` and three of the `Places` functions 10%
+  to 12% over the Deck, which timed them at 23d3ca67b2 (branch deck-kword-spills, 899ecd2c94), and both joins under it. `vary` prices them
+  with one part of the core changed at a time (`dotnet run --project design/zen4/vary -c Release -- . [best.txt]`, 40 s):
+
+  | Zen 2 | turn | point_out | point_in | inverse | `Rotations.join` | `Places.join` | all 81: mean, within 15% |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | the Deck, cycles | 75.0 | 76.3 | 78.9 | 79.7 | 88.9 | 162 | |
+  | as it is | +10% | +12% | +11% | +11% | −6% | −4% | 10.87%, 62 |
+  | dispatches 6 | −1% | +1% | +1% | +1% | −11% | −12% | 10.11%, 64 |
+  | the high half takes no ALU | +6% | +8% | +8% | +8% | −15% | −10% | 10.66%, 63 |
+  | a constant takes no ALU | +10% | +9% | +9% | +9% | −10% | −7% | 10.89%, 63 |
+  | dispatches 6, products hold 2 | +24% | +25% | +24% | +24% | +7% | +12% | 11.89%, 60 |
+
+  Six a cycle is the one change that brings the four home, and it takes the joins further off, so nothing is changed yet. The Deck's probe
+  P1 decides `Core.Dispatch`: groups of independent adds and eliminated movs, 4 and 2, 4 and 1, 0 and 6, 3 and 3. At 5 a cycle a group of
+  six takes 1.2 cycles, at 6 it takes 1.
+- **The joins are priced under.** `Rotations.join`'s 88.9 is older than the code priced here, so how far the Deck overlaps the two calls of
+  `Places.join` is not known: 162 is about what `turn` and that older time make together, where the model finishes some cycles sooner. The
+  Deck's P2 times `Rotations.join` at the tip and both calls back to back; P3, if it is still short, times its two halves.
 
 ## The 256-bit harness (the Deck's `wide.py` and `sign.py`), on the Steam Machine
 
