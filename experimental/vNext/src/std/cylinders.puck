@@ -103,18 +103,18 @@ export fn inside(
 }
 
 every(radius: fixed64 in 0..=4, half: fixed64 in 0..=4, point: fixed64x3 in -5..=5) {
-  let a = i128(raw(point.x))
-  let b = i128(raw(point.z))
-  let r = i128(raw(radius))
+  let a = raw(point.x)
+  let b = raw(point.z)
+  let r = raw(radius)
   let square = a * a + b * b
-  let gap = i128(raw(half)) - abs(i128(raw(point.y)))
+  let gap = raw(half) - abs(raw(point.y))
   // Returns none exactly when the point is outside. Inside the cylinder, nearest returns the point itself.
   let e = inside(radius = radius, half = half, point = point) else { return square > r * r or gap < 0 }
   square <= r * r and gap >= 0
   nearest(radius = radius, half = half, point = point) == point
   e.depth >= 0
   e.depth <= max(radius, half) and all(abs(e.normal) <= 1)
-  let d = clamp(i128(raw(e.depth)), 0, 1 << 18)
+  let d = clamp(raw(e.depth), 0, 1 << 18)
   // The wall no nearer than a cap: `|(x, z)| <= r - cap`.
   let wall_farther = r - gap >= 0 and square <= (r - gap) * (r - gap)
   // Out through a cap: along y, to the cap's plane, and the wall no nearer.

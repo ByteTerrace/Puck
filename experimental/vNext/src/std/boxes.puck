@@ -124,8 +124,8 @@ struct Inside { a: u64 b: u64 c: u64 d: u64 }
 
 // Reject a miss on this axis alone. Defer the test for disjoint axis intervals until all axes are clipped.
 fn narrowed(so_far: Inside, least: fixed64, greatest: fixed64, from: fixed64, by: fixed64) -> Inside? {
-  let ahead = i128(raw(least)) - i128(raw(from))
-  let behind = i128(raw(greatest)) - i128(raw(from))
+  let ahead = raw(least) - i128(raw(from))
+  let behind = raw(greatest) - i128(raw(from))
   let enters = if by >= 0 then ahead else -behind
   let leaves = if by >= 0 then behind else -ahead
   // A stationary axis (whole == 0) is either always inside or always outside; neither cross-product update triggers.
@@ -145,7 +145,7 @@ fn narrowed(so_far: Inside, least: fixed64, greatest: fixed64, from: fixed64, by
 }
 
 // Converts exact fraction a / b <= 1 to unit64, rounding down.
-fn part(a: u64, b: u64) -> unit64 { return unit_raw(wrap(i64((u128(a) << 62) / max(u128(b), 1)))) }
+fn part(a: u64, b: u64) -> unit64 { return unit_raw(wrap(i64((u128(a) << 62) / max(b, 1)))) }
 
 /// Returns the span of the 2D segment from `from` to `from + by` inside `of`, including edges, or `none` on a miss.
 /// Both fractions round down to multiples of 2^-62. A stationary point inside returns `0..=1`. For a ray, pass a

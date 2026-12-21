@@ -118,7 +118,7 @@ export fn rebuild(
     let z = wrap(u64(p.cell.z - least.z))
     let y = wrap(u64(p.cell.y - least.y))
     let x = wrap(u64(p.cell.x - least.x))
-    keys[i] = u64(p.index) | (z << (z_at & 63)) | (y << (y_at & 63)) | (x << (x_at & 63))
+    keys[i] = p.index | (z << (z_at & 63)) | (y << (y_at & 63)) | (x << (x_at & 63))
     ids[i] = i
   }
   if not Sorts.by_key(keys = keys, ids = ids, room = stack([u64; n]), room_ids = stack([u32; n])) { return none }
@@ -217,9 +217,9 @@ fn reach(cells: [Cell], from: u64, key: i64x3) -> u64? {
 
 // Returns exact squared distance between `a` and `b` in raw steps, or `none` if it exceeds raw radius `r`.
 fn within(a: fixed64x3, b: fixed64x3, r: u64 in 0..=1 << 31) -> u64? {
-  let x = abs(i128(raw(a.x)) - i128(raw(b.x)))
-  let y = abs(i128(raw(a.y)) - i128(raw(b.y)))
-  let z = abs(i128(raw(a.z)) - i128(raw(b.z)))
+  let x = abs(raw(a.x) - i128(raw(b.x)))
+  let y = abs(raw(a.y) - i128(raw(b.y)))
+  let z = abs(raw(a.z) - i128(raw(b.z)))
   if x > r or y > r or z > r { return none }
   let squared = u64(x * x + y * y + z * z)
   if squared > r * r { return none }
@@ -273,7 +273,7 @@ fn gather(cells: [Cell], center: i64x3, near: &[Cell; 27]) -> Gathered? {
       if (y < 0 and center.y == -9223372036854775808) or (y > 0 and center.y == 9223372036854775807) { continue }
       lookups += if low == center.z or high == center.z then 2 else 3
       // Cells are ordered by x, y, then z: the three of one x and y lie side by side, and the next three after them.
-      let key: i64x3 = (wrap(center.x + i64(x)), wrap(center.y + i64(y)), low)
+      let key: i64x3 = (wrap(center.x + x), wrap(center.y + y), low)
       at = reach(cells = cells, from = at, key = key) else { return none }
       for _ in 0..3 {
         let c = cells[at] else { break }
@@ -326,16 +326,16 @@ export fn query(
   if seen == 0 or length(found) == 0 {
     return Work(lookups = about.lookups, examined = examined, available = available, written = written)
   }
-  var cursor = u32(ordinal % u64(seen))
+  var cursor = u32(ordinal % seen)
   let r = raw(radius)
-  let turned = ordinal / u64(seen)
+  let turned = ordinal / seen
   // Each pass over the occupied cells inspects at least one point, so the loop finishes within 27 iterations per point.
   while examined < budget and examined < available bound 4294967295 else { return none } {
     let c = near[cursor] else { return none }
     let done = taken[cursor]
     if done < c.count {
-      let begin = turned % u64(c.count)
-      let offset = (begin + u64(done)) % u64(c.count)
+      let begin = turned % c.count
+      let offset = (begin + done) % c.count
       taken[cursor] = done + 1
       let p = placed[c.start + offset] else { return none }
       examined += 1
@@ -547,7 +547,7 @@ fn beside(center: i64x3, by: i64x3 in -2..=2) -> i64x3? {
 fn settled(cells: &[Cell; 125], center: i64x3, seed: u64) -> u32 in 0..=125 {
   var count: u32 in 0..=125 = 0
   for i in 0..125 {
-    let word = mixed(x = wrap(seed + u64(i / 5)))
+    let word = mixed(x = wrap(seed + (i / 5)))
     if word % 4 == 1 or (word % 4 != 0 and (word >> (i % 5 + 2)) % 2 == 0) { continue }
     let by: i64x3 = ((i / 25) - 2, (i / 5 % 5) - 2, (i % 5) - 2)
     let key = beside(center = center, by = by) else { continue }
@@ -671,9 +671,9 @@ fn nearest_of_all(points: [Point], me: Point, radius: fixed64 in 0..=widest, fou
   for j in 0..length(points) {
     let p = points[j]
     if p.index == me.index { continue }
-    let ax = abs(i128(raw(p.position.x)) - i128(raw(me.position.x)))
-    let ay = abs(i128(raw(p.position.y)) - i128(raw(me.position.y)))
-    let az = abs(i128(raw(p.position.z)) - i128(raw(me.position.z)))
+    let ax = abs(raw(p.position.x) - i128(raw(me.position.x)))
+    let ay = abs(raw(p.position.y) - i128(raw(me.position.y)))
+    let az = abs(raw(p.position.z) - i128(raw(me.position.z)))
     if ax > r or ay > r or az > r { continue }
     let d = ax * ax + ay * ay + az * az
     if d > r * r { continue }
@@ -693,7 +693,7 @@ fn any_kept(found: [Near], index: u32) -> bool {
 fn hashed(found: [Near]) -> u64 {
   var h: u64 = 0xCBF29CE484222325
   for k in 0..length(found) {
-    h = wrap((h ^ u64(found[k].index)) * 0x100000001B3)
+    h = wrap((h ^ (found[k].index)) * 0x100000001B3)
     h = wrap((h ^ found[k].squared) * 0x100000001B3)
   }
   return h

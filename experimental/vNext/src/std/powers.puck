@@ -43,7 +43,7 @@ export fn log2(x: unit64 in least..=1) -> i64 in -62 * one_log..=0 {
   let top: u32 in 0..=61 = Bits.bit_length(x = raw_x) - 1 else { return 0 }
   // Write x = m * 2^(top - 62) with m in [1, 2) scaled by 2^62. Squaring m extracts 57 fractional bits of log2(m);
   // the 57th bit rounds the 56-bit result.
-  let start: u64 in whole..whole << 1 = raw_x << u64(62 - top) else { return 0 }
+  let start: u64 in whole..whole << 1 = raw_x << (62 - top) else { return 0 }
   var m: u64 in whole..whole << 1 = start
   var bits: u64 = 0
   for i: u64 in 0..57 {
@@ -63,8 +63,8 @@ export fn log2(x: unit64 in least..=1) -> i64 in -62 * one_log..=0 {
 every(x: unit64 in 0.5..=1, k: u32 in 0..=61) {
   // Shifting right by k subtracts k from log2 when the cleared low bits are zero. Squaring doubles log2 within 3
   // steps because rounding x^2 for x >= 0.5 introduces relative error <= 2^-61. All values stay >= least since x >= 0.5.
-  let even: unit64 in least..=1 = unit_raw((raw(x) >> i64(k)) << i64(k)) else { return false }
-  let lower: unit64 in least..=1 = unit_raw(raw(even) >> i64(k)) else { return false }
+  let even: unit64 in least..=1 = unit_raw((raw(x) >> k) << k) else { return false }
+  let lower: unit64 in least..=1 = unit_raw(raw(even) >> k) else { return false }
   let square: unit64 in least..=1 = squared(x = x) else { return false }
   log2(x = lower) == log2(x = even) - k * one_log
   abs(log2(x = square) - 2 * log2(x = x)) <= 3
@@ -95,7 +95,7 @@ export fn exp2(y: i64 in ..=0) -> unit64 in 0..=1 {
 }
 
 every(y: i64 in -64 * one_log..=0, x: unit64 in least..=1, k: u32 in 0..=62) {
-  exp2(y = -k * one_log) == unit_raw(i64(whole >> u64(k)))
+  exp2(y = -k * one_log) == unit_raw(i64(whole >> k))
   // Round-trip accuracy of exp2(log2(x)): relative error <= 2^-55 plus 1 step.
   let back = exp2(y = log2(x = x))
   abs(raw(back) - raw(x)) <= (raw(x) >> 55) + 1
@@ -130,7 +130,7 @@ export fn power(x: unit64 in 0..=1, p: fixed64 in 0..=64) -> unit64 in 0..=1 {
 every(x: unit64 in 0..=1, a: u32 in 1..=3, b: u32 in 0..=2, p: fixed64 in 0..=32, q: fixed64 in 0..=32) {
   // For rational exponents a / n (n in {1, 2, 4}), (power(x, a / n))^n brackets x^a within slack.
   let n = 1 << b
-  let ratio = from_raw(i64(a) << i64(16 - b))
+  let ratio = from_raw(i64(a) << (16 - b))
   let r = u64(raw(power(x = x, p = ratio)))
   let t = slack(r = r, p = ratio)
   let m = min(a, n)

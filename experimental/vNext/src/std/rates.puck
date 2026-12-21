@@ -20,8 +20,8 @@ struct Share { whole: i64 rest: i64 in -4294967295..4294967296 }
 
 // Widen to i128 before adding because even a small remainder can carry past the ends of i64.
 fn share(units: i64, hz: u32 in 1.., rest: i64 in -4294967295..4294967296) -> Share {
-  let divisor = i128(hz)
-  let total = i128(units) + i128(rest)
+  let divisor = hz
+  let total = units + i128(rest)
   return Share(whole = clamp(total / divisor), rest = total % divisor)
 }
 

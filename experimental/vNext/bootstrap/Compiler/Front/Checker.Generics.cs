@@ -537,7 +537,11 @@ public sealed partial class Checker {
             return null;
         }
         void Hear(int i) {
-            if (Unwrapped(() => Own(args[i].Value)) is not { IsUnknown: false } given) {
+            var outer = choosing;
+            choosing = true;
+            var given = Unwrapped(() => Own(args[i].Value));
+            choosing = outer;
+            if (given is not { IsUnknown: false }) {
                 unsaid.Add(args[i].Value);
                 return;
             }

@@ -222,8 +222,8 @@ export fn before(a: [u8], b: [u8]) -> bool {
     return last_before(a = a, b = b)
   }
   if n >= 4 {
-    let p = u64(load(u32, a)) | (u64(load(u32, a[n - 4..n])) << 32)
-    let q = u64(load(u32, b)) | (u64(load(u32, b[n - 4..n])) << 32)
+    let p = load(u32, a) | (u64(load(u32, a[n - 4..n])) << 32)
+    let q = load(u32, b) | (u64(load(u32, b[n - 4..n])) << 32)
     return if p != q then first_less(a = p, b = q) else length(a) < length(b)
   }
   for i in 0..n bound 3 {
