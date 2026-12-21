@@ -154,7 +154,8 @@ public sealed partial class Lowering {
             b.Set(given, [env]);
             b.Run(f.After);
         }
-        return b.Finish(f.Name, Seq<PType>.Empty, Effect.Sim, []);
+        return b.Finish(f.Name, Seq<PType>.Empty, Effect.Sim, []) with { Holds = layout is null ? Seq<int>.Empty
+            : new[] { Formats.Measure.Of(layout.Root, layout.Rule).Size, 0 }.Concat(f.Parameters.Select(p => p.Type is Ty.Ref of ? Formats.Measure.Of(of.Target.InMemory(), LayoutRule.State).Size : 0)).ToArray() };
     }
 
     /// <summary>Lowers <c>migrate(old, new, env) -&gt; u32</c> to update the initialized <c>new</c> block and return 0 to accept.</summary>
@@ -184,8 +185,16 @@ public sealed partial class Lowering {
         }
         var results = f.Result.Leaves.ToArray();
         b.Run(f.Body);
-        return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Takes = Taken(f) };
+        var holds = f.Parameters.SelectMany(p => p.Type.Leaves.Select((t, i) => i == 0 && t == PType.Ptr ? Held(p.Type) : 0)).ToArray();
+        return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Takes = Taken(f), Holds = holds.Any(h => h > 0) ? holds : Seq<int>.Empty };
     }
+
+    /// <summary>The bytes behind a pointer of type <paramref name="t"/>, or 0 where the type does not say.</summary>
+    static int Held(Ty t) => t switch {
+        Ty.Ref r => Formats.Measure.Of(r.Target.InMemory(), LayoutRule.State).Size,
+        Ty.View { Count: { } n } v when n * (long)v.Stride <= int.MaxValue => (int)n * v.Stride,
+        _ => 0,
+    };
 
     PassSymbol? drawn;
 

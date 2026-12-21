@@ -21,6 +21,7 @@ Each region ends in one terminator, `return` for functions, `yield` for
 | `float16 float32` | IEEE floating-point numbers subject to §4. `float16` is unavailable in the interpreter, x86-64 ABI (`PIR04`) and target 1 (`PIR11`). |
 | `ptr` | CPU address. Memory access follows §4 and [layout](layout.md#2-sizes-and-alignment). |
 | `Tx2 Tx3 Tx4` | 2-, 3- or 4-lane vectors of scalars other than `ptr` |
+| `u8x32` | 32 bytes of CPU code that run through one operation: `const`, `load`, `store`, `add.wrap`, `sub.wrap`, `add.sat`, `sub.sat`, `min`, `max`, `and`, `or`, `xor`, `lanes.eq` and `lanes.blend`. Only the compiler makes it |
 
 ## 3. Instructions and the text form
 
@@ -31,6 +32,7 @@ member as a byte offset followed by `name: type`, without separators.
 Write `fn @name`, parenthesized parameters, `->`, parenthesized results,
 then `effect`, optional `stage` (including `local(x, y, z)` for compute),
 optional `push` and optional `takes` (§3.7). Name parameters. Results are positional.
+A number after a parameter's `ptr` says how many bytes lie behind it: `%own: ptr 777`.
 Bindings follow types. Enclose the body in braces.
 
 Write values as `%name`, functions as `@name` and comments from `#` to newline.
@@ -57,6 +59,8 @@ fixed-point and floating-point literals recovering the exact bits.
 | `%x = bswap %a`, `popcount`, `lzcnt`, `tzcnt` | byte swap (`u16`, `u32`, `u64`, and CPU `u32x4` by lane) and bit counts (`u32`, `u64`) (`spec/arithmetic.md` §3) |
 | `%c = eq %a, %b` (`ne lt le gt ge`) | scalar comparison returning `bool` (excluding `ptr`; SPIR-V target 1 refuses ordering on `bool`, `PIR11`) |
 | `%x = select %c, %a, %b` | `%a` if scalar `bool` `%c`, else `%b` |
+| `%m = lanes.eq %a, %b` | CPU `u8x32`: every bit of a lane set where the two lanes are equal, else none |
+| `%x = lanes.blend %m, %a, %b` | CPU `u8x32`: the lane of `%a` where the top bit of the lane of `%m` is set, else that of `%b` |
 | `%x = clamp %v, %lo, %hi` | `min(max(v, lo), hi)` per lane |
 | `%x = convert T, %a` | integer widening, `fixed32 → fixed64`, `fixed64 ↔ unit64` (saturate on overflow), `snorm16 → fixed64`, saturating integer → fixed-point, numeric or `snorm16` → floating-point (including between floating-point types) |
 | `%x = raw T, %a` | `fixed64` or `unit64` to `i64` or the reverse, clipping MIN only on entry to `fixed64`, by lane |
