@@ -107,14 +107,18 @@ public sealed class Cost(MachineCode code, Core core) {
 
     /// <summary>The picoseconds of one run from <paramref name="slot"/> of the first dispatch group.</summary>
     ulong Once(string function, bool longest, int slot) {
-        var (right, wrong) = (Run(function, longest, false, slot).At.Cycles, Run(function, longest, true, slot).At.Cycles);
-        var usual = wrong <= right ? right : Pipeline.Saturated(right, (ulong)((UInt128)(wrong - right) * Wrong / 100));
+        // A way of the code costs what it takes with every guess right, and the core's share of what more it takes with every guess wrong.
+        ulong Guessed(int flipped = -1) {
+            var (right, wrong) = (Run(function, longest, false, slot, flipped).At.Cycles, Run(function, longest, true, slot, flipped).At.Cycles);
+            return wrong <= right ? right : Pipeline.Saturated(right, (ulong)((UInt128)(wrong - right) * Wrong / 100));
+        }
+        var usual = Guessed();
         if (longest) return Core.Picoseconds(usual);
-        // Each jump with a share from a `usual` block's cases goes the usual way above. Its other way adds what it costs, as often as the cases take it.
+        // Each jump with a share from a `usual` block's cases goes the usual way above. Its other way adds what it costs, its own wrong guesses
+        // among it, as often as the cases take it.
         var more = 0.0;
         foreach (var (at, share) in code.Functions.SelectMany(f => (f.Hints.Taken ?? []).Select(t => (At: f.Offset + t.At, t.Share))).Where(t => t.Share is > 0 and < 1)) {
-            var other = Run(function, false, false, slot, at).At.Cycles;
-            more += Math.Min(share, 1 - share) * Math.Max(0, (double)other - right);
+            more += Math.Min(share, 1 - share) * Math.Max(0, (double)Guessed(at) - usual);
         }
         return Core.Picoseconds(Pipeline.Saturated(usual, (ulong)Math.Round(more)));
     }
