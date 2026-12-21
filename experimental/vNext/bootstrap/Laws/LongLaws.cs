@@ -204,10 +204,11 @@ static class LongLaws {
                 Int.Write(t, cases[k].B, fresh.AsSpan(((2 * k) + 1) * t.Size));
                 BinaryPrimitives.WriteInt32LittleEndian(fresh.AsSpan(by + (k * sizeof(uint))), cases[k].N);
             }
-            foreach (var (how, run) in new (string, Func<byte[], byte[]>)[] { ("the interpreter", Told), ("ISA 1", m => Ran(low, m)), ("ISA 2", m => Ran(upper, m)) }) {
+            // The interpreter is slow, and sees each number once.
+            foreach (var (how, run, many) in new (string, Func<byte[], byte[]>, int)[] { ("the interpreter", Told, numbers.Count), ("ISA 1", m => Ran(low, m), cases.Length), ("ISA 2", m => Ran(upper, m), cases.Length) }) {
                 if (how == "ISA 2" && !Tier.UpperRuns) continue;
                 var memory = run((byte[])fresh.Clone());
-                for (var k = 0; k < cases.Length; k++) {
+                for (var k = 0; k < Math.Min(many, cases.Length); k++) {
                     var (a, b, n) = cases[k];
                     var (got, right) = (Int.Read(gives, memory.AsSpan(to + (k * gives.Size))), all[i].Right(a, b, n)!.Value);
                     if (got != right) return $"for a = {a}, b = {b}, n = {n} {how} gives {got}, BigInteger {right}: fn f(a: {t.Name}, b: {t.Name}, n: u32) -> {gives.Name} {{ {all[i].Body} }}";
@@ -215,7 +216,7 @@ static class LongLaws {
             }
 
             byte[] Told(byte[] memory) {
-                new Interpreter(code, memory) { MemoryBase = Home }.Call(roots[i], [.. new BigInteger[] { Home, 2 * cases.Length, Home + by, cases.Length, Home + to, cases.Length }.Select(x => new[] { x })]);
+                new Interpreter(code, memory) { MemoryBase = Home }.Call(roots[i], [.. new BigInteger[] { Home, 2 * cases.Length, Home + by, cases.Length, Home + to, Math.Min(numbers.Count, cases.Length) }.Select(x => new[] { x })]);
                 return memory;
             }
             byte[] Ran(Native native, byte[] memory) {
