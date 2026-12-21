@@ -113,6 +113,7 @@ Use `puckc ask Chance` for signatures and summaries in file order. A lowercase q
 | Writing `&&`, `||`, `!`, `a < b < c` | Use `and`, `or`, `not`, and join comparisons with `and` (`S007`, `S008`). |
 | Implicit vector broadcast or `v < w` | Construct explicitly (`fixed64x3(x)`). `v == w` and `v != w` compare whole vectors; ask about an order with `all(...)` or `any(...)` (`T007`). |
 | `match` with `else` or on `T?`, recursion | Cover every variant with no `else` (`A010`, `A012`). Unwrap `T?` with `else`/`if let` (`T032`). No recursion (`E004`). |
+| Counting a timer down, flags for what comes next | Write a `script` with `wait 2 seconds` or `wait until c` (`experimental/vNext/spec/lang.md` §Scripts). A local read after a `wait` declares its type (`A013`), and nothing checked of the state before it still holds. |
 
 Full table and active checker gaps (including what `raw`/`from_raw` *do* now support): [references/habits.md](references/habits.md).
 

@@ -139,6 +139,26 @@ public static partial class FrontLaws {
 
         """;
 
+    const string Riding = """
+        module Lifts
+        random noise
+        struct Car { floor: u32 = 0 hum: u32 = 0 }
+        state {
+          cars: [Car; 2]
+          any: u32 = 0
+        }
+        script ride(car: &Car, to: u32 in 0..4) {
+          car.hum = next(noise)
+          wait 2 seconds
+          car.floor = to
+        }
+        tick {
+          any = 0
+          if any == 1 { cars[1].ride(to = 2) }
+        }
+
+        """;
+
     const string View = "raw module Wrong\nstruct Box { view: [u8] }\nBODY\n";
     static readonly string Node = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Compiler", "fixtures", "node", "node.puck")).ReplaceLineEndings("\n");
 
@@ -147,6 +167,9 @@ public static partial class FrontLaws {
         // Scripts. A fact about state does not outlive a `wait`, not even of a field that the script never writes.
         ("R001", Waiting, "  shut = sat(shut + far)", "  if shut > 5 { return }\n  wait 1\n  shut += 1"), ("R001", Waiting, "  stock -= 1", "  wait 1\n  stock -= 1"),
         ("R011", Waiting, "  shut = sat(shut + far)", "  if shut > 3 { return }\n  items[shut] = 1\n  wait 1\n  items[shut] = 0"),
+        ("N009", Riding, "cars[1].ride(to = 2)", "ride(to = 2)"), ("T026", Riding, "cars: [Car; 2]", "cars: [Car?; 2]"), ("T026", Riding, "cars: [Car; 2]", "cars: Car"), ("T026", Riding, "  cars: [Car; 2]\n", ""),
+        ("T026", Riding, "car: &Car", "car: &State"), ("N002", Riding, "floor: u32 = 0", "ride: u32 = 0"), ("E005", Riding, "next(noise)", "draw(noise, 1)"), ("E005", Riding, "[Car; 2]", "[Car; 70000]"),
+        ("E016", Riding, "  car.floor = to", "  cars[0].ride(to = 1)\n  car.floor = to"), ("A013", Riding, "  wait 2 seconds", "  let other = &cars[0]\n  wait 2 seconds\n  other.floor = 1"),
         ("A013", Waiting, "let far: u32 = stock", "let far = stock"), ("A013", Waiting, "let far: u32 = stock", "let far: u32 = stock\n  let v = &items\n  wait 1\n  v[0] = 0"),
         ("A013", Waiting, "for i in 0..at", "for i in 0..u64(at)"),
         ("E015", Waiting, "own.knock(at = 1)", "wait 1"), ("E015", Waiting, "  // more", "  wait until shut > 1"), ("E015", Waiting, "let far: u32 = stock", "let far: u32 = stock - 1 else { wait 1 return }"),

@@ -28,6 +28,18 @@ public sealed class ScriptSymbol(string name, Syntax syntax) {
     public Ty.Record? Type { get; set; }
     public Ty.Enum Places => (Ty.Enum)Type!.Members[1].Type;
     public List<(string Name, Ty Type, Span At)> Parameters { get; } = [];
+    /// <summary>
+    /// For <c>script ride(car: &amp;Car, ...)</c>, the struct of which each has a script of its own, held as a member of the script's name, and what the
+    /// script calls it. Null for a script of the module.
+    /// </summary>
+    public string? Of { get; } = Taken(syntax) is var (_, of) ? of : null;
+    public string? Each { get; } = Taken(syntax) is var (each, _) ? each : null;
+    static (string Name, string Of)? Taken(Syntax s) => s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).FirstOrDefault() is { Tree: not null } p && p.Token(TokenKind.Name) is { } n
+        && p.Nodes is [.., { Kind: SyntaxKind.ReferenceType, Nodes: [var to] }] ? (p.TextOf(n), to.Text) : null;
+    /// <summary>How many structs with this script the state holds.</summary>
+    public long Many { get; set; } = 1;
+    /// <summary>Draws from a source that one run of a script of a struct can take: the number of the struct stands above them in the index (<c>spec/lang.md §4</c>).</summary>
+    public const int DrawBits = 16;
     public List<Stand> Stands { get; } = [];
     /// <summary>The function that runs the script from the place where it stands to its next <c>wait</c>.</summary>
     public FunctionSymbol Step { get; set; } = null!;
@@ -53,7 +65,7 @@ public sealed partial class Checker {
         foreach (var s in scripts.Values.Where(s => s.Type is null)) {
             s.Type = new Ty.Record(s.Name + ScriptSymbol.Suffix, []);  // While the types that it names are worked out.
             var quiet = Quiet();
-            foreach (var p in s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) {
+            foreach (var p in (s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Skip(s.Of is null ? 0 : 1)) {
                 if (p.Token(TokenKind.Name) is { } n && p.Nodes.Count > 0) {
                     s.Parameters.Add((p.TextOf(n), quiet.Stored(p.Nodes[^1], field: true), n.Span));
                 }

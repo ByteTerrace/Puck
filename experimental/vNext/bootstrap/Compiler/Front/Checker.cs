@@ -696,6 +696,14 @@ public sealed partial class Checker {
                 members.Add(new Ty.Member(m.TextOf(mn), type, EarlierNames(m)) { Start = Begin(m, type, m.TextOf(mn)) });
             }
         }
+        foreach (var script in scripts.Values.Where(x => x.Of == name)) {
+            Shapes();
+            if (members.Any(x => x.Name == script.Name)) {
+                Error("N002", script.Syntax.Declared!.Value.Span, new($"`{name}` has a member `{script.Name}`, and its script needs that name") { Help = "Rename one of them." }, Stand(script.Syntax.Declared!.Value.Span, script.Name + "2"));
+                continue;
+            }
+            members.Add(new Ty.Member(script.Name, script.Type!, EarlierNames(script.Syntax)) { Start = script.Type!.Starts.ToArray() });
+        }
         if (members.Count == 0) {
             Error("T010", s.Declared!.Value.Span, new($"Struct `{name}` must declare at least one member") { Help = "Add at least one member to the struct." }, StandAt(s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End, " value: i32 "));
         }
@@ -1405,7 +1413,7 @@ public sealed partial class Checker {
         var quiet = Quiet();
         Shapes();
         var members = (block?.All(SyntaxKind.Field) ?? []).Where(f => f.Token(TokenKind.Name) is not null && f.Nodes.Count > 0).Select(f => (NameOf(f, 0)!, quiet.Stored(f.Nodes[0], field: true)))
-            .Concat(scripts.Values.Select(s => (s.Name, (Ty)s.Type!))).Concat(ShowsLeft ? [(Scripts.Clock, Ty.U32)] : []).DistinctBy(m => m.Item1).ToArray();
+            .Concat(scripts.Values.Where(s => s.Of is null).Select(s => (s.Name, (Ty)s.Type!))).Concat(ShowsLeft ? [(Scripts.Clock, Ty.U32)] : []).DistinctBy(m => m.Item1).ToArray();
         return ownState = new Ty.Record("State", members, "");
     }
 
@@ -1920,8 +1928,12 @@ public sealed partial class Checker {
         Shapes();
         foreach (var s in scripts.Values) {
             var at = s.Syntax.Declared!.Value.Span;
-            foreach (var p in s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Where(p => p.Nodes.Count > 0) ?? []) {
+            foreach (var p in (s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Skip(s.Of is null ? 0 : 1).Where(p => p.Nodes.Count > 0)) {
                 Stored(p.Nodes[^1], field: true);  // Says what is wrong with a type, which working out the scripts leaves out.
+            }
+            if (s.Of is { } of) {
+                Shared(s, of);
+                continue;
             }
             module.Fields.Add(new FieldSymbol(new Variable(s.Name, s.Type!, VariableKind.State, at, module.Fields.Count) { Mutable = true }, EarlierNames(s.Syntax), [.. s.Type!.Starts], at, at, at));
             module.Functions.Add(s.Step = new FunctionSymbol(s.Name, s.Syntax) { Effect = Effect.Sim, Steps = true });

@@ -58,13 +58,20 @@ public sealed partial class Checker {
         if (drawnBy.TryAdd(source, (counted, s.Span))) {
             Did(new KeptBody.Deed.Drew(source.Name, counted, s.Span));
         }
+        if (scripting is { Of: { } each } script && !source.Timeless && (!counted || script.Many > 1 << (32 - ScriptSymbol.DrawBits))) {
+            return Bad("E005", s.Span, new(counted ? $"Script `{script.Name}` runs for {script.Many} structs, too many for `next`" : $"A script of `{each}` draws with `next`") {
+                Note = counted ? $"Each of them has {1 << ScriptSymbol.DrawBits} draws of its own in a tick, and a source has 2^32." : $"The scripts of two `{each}` would take the same word at the same index.",
+                Help = counted ? "Draw in `tick`, and pass the word to the script." : $"Write `next({source.Name})`, which gives each its own words.",
+            }, Stand(s.Span, counted ? "0" : $"next({source.Name})"));
+        }
         if (counted) {
             if (!counts.TryGetValue(source, out var count)) {
                 counts[source] = count = new Variable($"{source.Name}{FunctionSymbol.Made}count", Ty.U32, VariableKind.Local, source.Span) { Mutable = true };
             }
             // Read the counter, fault before it would wrap, then increment it (spec/arithmetic.md §4).
             var (kept, at) = Keep(new Read(Whole(count)));
-            var past = new Branch(new Comparison(Cmp.Eq, at, Constant(Ty.U32, uint.MaxValue)),
+            const uint Own = (1 << ScriptSymbol.DrawBits) - 1;
+            var past = new Branch(scripting?.Of is null ? new Comparison(Cmp.Eq, at, Constant(Ty.U32, uint.MaxValue)) : new Comparison(Cmp.Eq, new Operate(Ty.U32, Arith.And, Mode.Proved, at, Constant(Ty.U32, Own)), Constant(Ty.U32, Own)),
                 new Statement[] { new Fault(Text(Nameless.Value ? "a draw\0" : $"{module.Name}.{current.Name} draws {source.Name}\0")) }, Seq<Statement>.Empty);
             var step = new Store(Whole(count), new Operate(Ty.U32, Arith.Add, Mode.Wrap, at, Constant(Ty.U32, 1)));
             return new Sequence(new Statement[] { kept, past, step }, new Draw(source, at, s.Span));
@@ -77,7 +84,8 @@ public sealed partial class Checker {
     /// <summary>Initializes each draw counter of <paramref name="f"/> to zero and rejects <c>draw</c> calls that can share an index.</summary>
     void Drawn(FunctionSymbol f) {
         if (counts.Count > 0) {
-            f.Body = counts.Values.Select(c => (Statement)new Store(Whole(c), Constant(Ty.U32, 0))).Concat(f.Body).ToArray();
+            Expr first = f.Parameters.Find(p => p.Name == Nth) is { } number ? new Operate(Ty.U32, Arith.Shl, Mode.Wrap, new Read(Whole(number)), Constant(Ty.U32, ScriptSymbol.DrawBits)) : Constant(Ty.U32, 0);
+            f.Body = counts.Values.Select(c => (Statement)new Store(Whole(c), first)).Concat(f.Body).ToArray();
             counts.Clear();
         }
         var sites = new List<Site>();

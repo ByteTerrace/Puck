@@ -272,7 +272,7 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>The locals that hold the addresses of the state and of the <c>TickEnv</c> in <see cref="After"/>, and the clock of the scripts where it is asked.</summary>
     public (Variable Self, Variable Env)? Given { get; set; }
     public Variable? Clock { get; set; }
-    /// <summary>Gets whether this is the function of a <c>script</c>, which takes what a <c>tick</c> takes.</summary>
+    /// <summary>Gets whether this is the function of a <c>script</c>, which takes what a <c>tick</c> takes. One of a struct also takes the struct and its number.</summary>
     public bool Steps { get; init; }
     /// <summary>Scripts that this body starts or stops, and where.</summary>
     public List<(string Script, Span At)> Starts { get; } = [];

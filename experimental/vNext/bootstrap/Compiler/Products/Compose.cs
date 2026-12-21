@@ -390,6 +390,10 @@ public static class Composer {
                 ? new Edit(Span.At(migrate.Span.Start + 1), $" {stop}", Trust: Trust.Placeholder) : new Edit(Span.At(script.Span.End), $"\n\nmigrate {{ {stop} }}", Trust: Trust.Placeholder));
             return;
         }
+        if (r.Key == Scripts.Stops && symbol.Fields.FirstOrDefault(f => f.Variable.Name == path[1]) is { } holder) {
+            diagnostics.Add(r.Code, symbol.Source, holder.Name, r.Text, Checker.SuggestMigration(symbol, old.Layout(old.Plan.Blocks.First(b => b.Key == instance.Key || instance.Was.Contains(b.Key)).Layout)));
+            return;
+        }
         var running = old.Layout(old.Plan.Blocks.First(b => b.Key == instance.Key || instance.Was.Contains(b.Key)).Layout);
         if (path.Length < 2 || Declared(path, symbol, modules, running.Root) is not { } at) {
             var gone = r.Key ?? path[^1];

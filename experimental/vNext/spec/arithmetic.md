@@ -201,6 +201,7 @@ else its name. `block` is `begin`, `tick` or the name of a script, and empty for
 ([ABI](abi.md#entry-points)). In examples, `world` is `SHA-256("example")` and `instance` is the module's name.
 
 `next(src)` takes `j` from a `u32` count of the run's earlier `next(src)`; drawing at count 2^32 − 1 faults.
+In the [script](lang.md#scripts) of the struct with number `k` in the state, `j = 65536 k + count`, and drawing at count 65535 faults.
 
 ## Reference results
 

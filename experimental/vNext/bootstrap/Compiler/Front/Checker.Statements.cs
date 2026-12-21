@@ -184,7 +184,14 @@ public sealed partial class Checker {
     internal static IEnumerable<string> Carries(FieldSymbol f, LayoutDescriptor previous) {
         // Arrays that shrink are not derived automatically, regardless of element type.
         IEnumerable<string> InPlace(Ty to, Ty from, string target, string read, int depth, bool all = false) {
-            if (Same(from, to) && (!all || !to.InPlace)) {
+            if (ScriptSymbol.Is(to)) {
+                yield return $"{target}.stop()";
+                yield break;
+            }
+            // Two layouts of a script are alike to `Same`, which passes over a variant that is gone.
+            static bool Scripted(Ty t) => t is Ty.Record r && (ScriptSymbol.Is(r) || r.Members.Any(m => Scripted(m.Type))) || t is Ty.Array a && Scripted(a.Element);
+            var stops = Scripted(to) && to.ToLayout() != from.ToLayout();
+            if (Same(from, to) && !stops && (!all || !to.InPlace)) {
                 if (all) yield return $"{target} = {read}";
                 yield break;
             }
@@ -209,10 +216,10 @@ public sealed partial class Checker {
                 var i = depth == 0 ? "i" : $"i{depth}";
                 foreach (var line in InPlace(a.Element, b.Element, $"{target}[{i}]", $"{read}[{i}]", depth + 1, all || a.Count < b.Count))
                     yield return $"for {i} in 0..{Math.Min(a.Count, b.Count)} {{ {line} }}";
-            } else if (to is Ty.Record r && from is Ty.Record old && (r.InPlace || depth > 0 && old.Members.Any(o => r.Members.Any(m => (m.Name == o.Name || m.Was.Contains(o.Name)) && Told(o.Type, m.Type))))) {
+            } else if (to is Ty.Record r && from is Ty.Record old && (r.InPlace || stops || depth > 0 && old.Members.Any(o => r.Members.Any(m => (m.Name == o.Name || m.Was.Contains(o.Name)) && Told(o.Type, m.Type))))) {
                 foreach (var m in r.Members) {
-                    if (old.Members.FirstOrDefault(o => o.Name == m.Name || m.Was.Contains(o.Name)) is { } o)
-                        foreach (var line in Same(o.Type, m.Type) && !r.InPlace ? [$"{target}.{m.Name} = {read}.{o.Name}"] : InPlace(m.Type, o.Type, $"{target}.{m.Name}", $"{read}.{o.Name}", depth, all)) yield return line;
+                    if (old.Members.FirstOrDefault(o => o.Name == m.Name || m.Was.Contains(o.Name)) is { } o && !(stops && !Scripted(m.Type) && Same(o.Type, m.Type)))
+                        foreach (var line in !Scripted(m.Type) && Same(o.Type, m.Type) && !r.InPlace ? [$"{target}.{m.Name} = {read}.{o.Name}"] : InPlace(m.Type, o.Type, $"{target}.{m.Name}", $"{read}.{o.Name}", depth, all)) yield return line;
                 }
             } else if (!to.InPlace) {
                 yield return $"{target} = {Carry(from, to, read)}";

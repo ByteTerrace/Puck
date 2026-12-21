@@ -7,11 +7,11 @@ namespace Puck.Laws;
 
 /// <summary>
 /// Holds scripts (<c>spec/lang.md §8</c>) to a judge that knows nothing of how they are compiled: each drawn program is also a C# iterator, which yields where
-/// the script waits. Both are played for a number of ticks beside a <c>tick</c> block and a second script, in the interpreter and as machine code, and every
-/// field is compared after every tick.
+/// the script waits. Both are played for a number of ticks beside a <c>tick</c> block, a second script and one that each of three structs has, in the
+/// interpreter and as machine code, and every field is compared after every tick.
 /// </summary>
 static unsafe class ScriptLaws {
-    const int Ticks = 90;
+    const int Ticks = 90, Many = 3;
 
     // ---- the judge
 
@@ -25,13 +25,17 @@ static unsafe class ScriptLaws {
         /// <summary>The number that <c>mode</c> holds, or null for <c>.idle</c>.</summary>
         public uint? Mode;
         public ulong Now;
+        /// <summary>The number in each of the structs that have a script of their own.</summary>
+        public readonly uint[] Units = new uint[Many];
         public readonly Dictionary<string, Running> Scripts = [];
     }
 
     /// <summary>One script: the iterator that stands at a <c>wait</c>, and when it goes on.</summary>
-    sealed class Running(string name, World world) {
+    /// <param name="unit">Which struct it belongs to, or 0 for a script of the module.</param>
+    sealed class Running(string name, World world, int unit) {
         public string Name => name;
-        public Func<uint, IEnumerable<Pause>> Body = null!;
+        public int Unit => unit;
+        public Func<Running, uint, IEnumerable<Pause>> Body = null!;
         IEnumerator<Pause>? at;
         ulong due;
         Func<bool>? until;
@@ -39,7 +43,7 @@ static unsafe class ScriptLaws {
         public uint Drawn;
         public bool Runs => at is not null;
         public uint Left => due > world.Now ? (uint)(due - world.Now) : 0;
-        public void Start(uint p) => (at, due, until) = (Body(p).GetEnumerator(), 0, null);
+        public void Start(uint p) => (at, due, until) = (Body(this, p).GetEnumerator(), 0, null);
         public void Stop() => (at, due, until) = (null, 0, null);
         public void Step() {
             if (at is not { } mine || due > world.Now || until?.Invoke() == false) return;
@@ -51,7 +55,8 @@ static unsafe class ScriptLaws {
     }
 
     /// <summary>The locals of one run of a script, by name, and how the last statement ended.</summary>
-    sealed class Locals {
+    sealed class Locals(Running self) {
+        public Running Self => self;
         public readonly Dictionary<string, uint> Of = new(StringComparer.Ordinal);
         public Exit Exit;
     }
@@ -64,7 +69,7 @@ static unsafe class ScriptLaws {
     sealed class Drawer(Random rng, World world) {
         int names;
         string script = "";
-        bool starts;
+        bool starts, each;
         readonly (uint, uint, uint) instance = Philox.Instance(Philox.ExampleWorld.Bytes, "M");
 
         static IEnumerable<Pause> Once(Action act) {
@@ -79,7 +84,7 @@ static unsafe class ScriptLaws {
                 case 0:
                     var n = (uint)rng.Next(12);
                     return new($"{n}u32", _ => n);
-                case 1: return new("a", _ => world.A);
+                case 1: return each ? new("u.v", l => world.Units[l.Self.Unit]) : new("a", _ => world.A);
                 case 2: return new("b", _ => world.B);
                 case 3: return new("gate", _ => world.Gate);
                 case 4: return new("time", _ => world.Time);
@@ -131,7 +136,7 @@ static unsafe class ScriptLaws {
                 }
                 case 2: {
                     var x = Number(scope);
-                    return rng.Next(2) == 0 ? Line($"a = {x.Text}", l => world.A = x.Of(l)) : Line($"b = {x.Text} % 8", l => world.B = x.Of(l) % 8);
+                    return each && rng.Next(2) == 0 ? Line($"u.v = {x.Text}", l => world.Units[l.Self.Unit] = x.Of(l)) : rng.Next(2) == 0 ? Line($"a = {x.Text}", l => world.A = x.Of(l)) : Line($"b = {x.Text} % 8", l => world.B = x.Of(l) % 8);
                 }
                 case 3 or 4: {
                     var (x, name) = (Number(scope), Fresh("v"));
@@ -155,7 +160,7 @@ static unsafe class ScriptLaws {
                 }
                 case 9: {
                     var name = script;
-                    return Line("log = wrap(log + next(sea))", l => world.Log = unchecked(world.Log + Philox.Draw(instance, Philox.Source("sea", name), false, world.Now, world.Scripts[name].Drawn++)));
+                    return Line("log = wrap(log + next(sea))", l => world.Log = unchecked(world.Log + Philox.Draw(instance, Philox.Source("sea", name), false, world.Now, (ulong)(uint)(l.Self.Unit << 16) + l.Self.Drawn++)));
                 }
                 case 10 when starts: {
                     var x = Number(scope);
@@ -295,13 +300,15 @@ static unsafe class ScriptLaws {
         }
 
         /// <summary>Draws a script of one parameter, and gives the judge its body.</summary>
-        public List<string> Script(string name, bool starts, int depth) {
-            (script, this.starts) = (name, starts);
+        public List<string> Script(string name, bool starts, int depth, bool each = false) {
+            (script, this.starts, this.each) = (name, starts, each);
             var body = Block([], ["p"], depth, false, 7);
-            world.Scripts[name] = new Running(name, world) { Body = Begun };
-            return Braced($"script {name}(p: u32 in 0..=6)", body);
-            IEnumerable<Pause> Begun(uint p) {
-                var l = new Locals();
+            for (var i = 0; i < (each ? Many : 1); i++) {
+                world.Scripts[each ? $"{name}[{i}]" : name] = new Running(name, world, i) { Body = Begun };
+            }
+            return Braced($"script {name}({(each ? "u: &Unit, " : "")}p: u32 in 0..=6)", body);
+            IEnumerable<Pause> Begun(Running self, uint p) {
+                var l = new Locals(self);
                 l.Of["p"] = p;
                 foreach (var pause in body.Run(l)) yield return pause;
             }
@@ -313,7 +320,9 @@ static unsafe class ScriptLaws {
         module M
         random sea
         enum Mode { idle deep(u32 in 0..=9) }
+        struct Unit { v: u32 = 0 }
         state {
+          units: [Unit; 3]
           log: u32 = 0
           a: u32 = 0
           b: u32 in 0..=7 = 0
@@ -338,6 +347,11 @@ static unsafe class ScriptLaws {
           if gate % 13 == 5 and first.running { first.stop() }
           log = wrap(log * 31 + first.left)
           if second.running { log = wrap(log + 17) }
+          if gate % 5 < 2 { units[gate % 3].turns(p = gate % 7) }
+          if gate % 19 == 6 { units[gate % 3].turns.stop() }
+          if gate % 23 == 1 { units[1] = Unit(v = 5) }
+          log = wrap(log + units[0].turns.left)
+          if units[2].turns.running { log = wrap(log + 3) }
           if gate % 17 == 4 { return }
           a = wrap(a + 1)
         }
@@ -354,17 +368,27 @@ static unsafe class ScriptLaws {
         if (w.Gate % 13 == 5 && first.Runs) first.Stop();
         w.Log = unchecked(w.Log * 31 + first.Left);
         if (second.Runs) w.Log = unchecked(w.Log + 17);
+        var units = Enumerable.Range(0, Many).Select(i => w.Scripts[$"turns[{i}]"]).ToArray();
+        if (w.Gate % 5 < 2) units[w.Gate % 3].Start(w.Gate % 7);
+        if (w.Gate % 19 == 6) units[w.Gate % 3].Stop();
+        if (w.Gate % 23 == 1) {
+            units[1].Stop();  // It is given its start values, and its script with them.
+            w.Units[1] = 5;
+        }
+        w.Log = unchecked(w.Log + units[0].Left + (units[2].Runs ? 3u : 0));
         if (w.Gate % 17 != 4) w.A = unchecked(w.A + 1);
-        foreach (var name in order) w.Scripts[name].Step();
+        foreach (var name in order) {
+            foreach (var s in w.Scripts.Values.Where(s => s.Name == name)) s.Step();
+        }
     }
 
     /// <summary>Plays one drawn program, and returns how many <c>wait</c>s it holds.</summary>
     static int Play(int seed, int number) {
         var (rng, world) = (new Random(seed * 100_003 + number), new World());
         var drawer = new Drawer(rng, world);
-        var (first, second) = (drawer.Script("first", true, 3), drawer.Script("second", false, 2));
-        string[] order = rng.Next(2) == 0 ? ["first", "second"] : ["second", "first"];
-        var text = Head + string.Join("\n\n", order.Select(n => string.Join('\n', n == "first" ? first : second))) + "\n" + Block + "\n";
+        var scripts = new Dictionary<string, List<string>> { ["first"] = drawer.Script("first", true, 3), ["second"] = drawer.Script("second", false, 2), ["turns"] = drawer.Script("turns", true, 2, true) };
+        var order = scripts.Keys.OrderBy(_ => rng.Next()).ToArray();
+        var text = Head + string.Join("\n\n", order.Select(n => string.Join('\n', scripts[n]))) + "\n" + Block + "\n";
         var which = $"program {number} of seed {seed}";
         var made = new Session().Compile([new Source("scripts.puck", text)], false);
         Assert.True(made.Succeeded, $"{which} is refused:\n{string.Join('\n', made.Diagnostics.Take(3))}\n{text}");
@@ -387,8 +411,16 @@ static unsafe class ScriptLaws {
             foreach (var (name, value) in new[] { ("log", world.Log), ("a", world.A), ("b", world.B), ("gate", world.Gate) }) {
                 Assert.True(Field(name) == value, $"{which}, tick {t}: `{name}` is {Field(name)}, and the iterator says {value}\n{text}");
             }
+            var (all, type) = product.State.Locate("units");
+            var (unit, (size1, align, places)) = ((StructType)((ArrayType)type).Element, Measure.Struct((StructType)((ArrayType)type).Element, LayoutRule.State));
+            int Lies(Running s) => s.Name == "turns" ? all + s.Unit * Measure.Round(size1, align) : 0;
             foreach (var s in world.Scripts.Values) {
-                Assert.True(memory[product.State.Locate($"{s.Name}/{ScriptSymbol.At}").Offset] != 0 == s.Runs, $"{which}, tick {t}: `{s.Name}` {(s.Runs ? "still runs in the iterator" : "has ended in the iterator")}\n{text}");
+                if (s.Name == "turns") {
+                    var v = BinaryPrimitives.ReadUInt32LittleEndian(memory.AsSpan(Lies(s)));
+                    Assert.True(v == world.Units[s.Unit], $"{which}, tick {t}: `units[{s.Unit}].v` is {v}, and the iterator says {world.Units[s.Unit]}\n{text}");
+                }
+                var at = s.Name == "turns" ? Lies(s) + places[1] + 8 : product.State.Locate($"{s.Name}/{ScriptSymbol.At}").Offset;
+                Assert.True(memory[at] != 0 == s.Runs, $"{which}, tick {t}: `{s.Name}` {(s.Runs ? "still runs in the iterator" : "has ended in the iterator")}\n{text}");
             }
             Assert.Bytes(memory, machine, $"{which}, tick {t}: the code's state against the interpreter's\n{text}");
         }
@@ -411,6 +443,22 @@ static unsafe class ScriptLaws {
 
         """;
 
+    /// <summary>The same for the script of the second of two structs.</summary>
+    const string EditedEach = """
+        module M
+        struct Unit { n: u32 = 0 }
+        state { units: [Unit; 2] }
+        script go(u: &Unit, p: u32 in 0..=6) {
+          u.n = p
+          BODY
+          u.n = 9
+        }
+        tick { if units[1].n == 0 { units[1].go(p = 3) } }
+        LAST
+        world w { rate 30 M() budget { cpu 1 MiB, gpu 1 MiB } }
+
+        """;
+
     /// <summary>
     /// Plays a script to a <c>wait</c>, changes its source and migrates its state: it goes on at the same <c>wait</c> when that is still there, whatever its time
     /// is now, and else it stops. A plan that is not an author's run is refused then, with an edit that stops the script itself.
@@ -428,10 +476,12 @@ static unsafe class ScriptLaws {
             ("let k: u32 = n\n  let j: u32 = 7\n  wait 60\n  n = max(k, j)", "let k: u32 = n\n  wait 60\n  n = k", "ticks_1_of_1"),
             ("let k: u32 = n\n  wait 60\n  n = k", "let k: u64 = n\n  wait 60\n  n = min(k, 9)", null),
         ];
-        foreach (var (from, to, at) in edits) {
-            var which = $"from `{from.Replace("\n", ";")}` to `{to.Replace("\n", ";")}`";
+        foreach (var ((before0, after0, at), each) in edits.SelectMany(e => new[] { (e, false), (e, true) })) {
+            string Mine(string body) => each ? System.Text.RegularExpressions.Regex.Replace(body, @"\bn\b", "u.n") : body;
+            var (from, to, program0) = (Mine(before0), Mine(after0), each ? EditedEach : Edited);
+            var which = $"from `{from.Replace("\n", ";")}` to `{to.Replace("\n", ";")}`{(each ? " in a struct" : "")}";
             Compiled Made(Session of, string body, string last = "") {
-                var made = of.Compile([new Source("edited.puck", Edited.Replace("BODY", body).Replace("LAST", last))], true);
+                var made = of.Compile([new Source("edited.puck", program0.Replace("BODY", body).Replace("LAST", last))], true);
                 Assert.True(made.Succeeded, $"{which}: {string.Join('\n', made.Diagnostics)}");
                 return made;
             }
@@ -446,7 +496,12 @@ static unsafe class ScriptLaws {
             (ulong Due, byte At, uint K) Stood(WorldProduct w, byte[] of) {
                 var (state, block) = (made.Modules["M"].State, w.Plan.Blocks[1]);
                 if (w == old) state = first.Modules["M"].State;
-                var field = (int)block.Offset + state.Locate("go").Offset;
+                var field = (int)block.Offset + state.Locate(each ? "units" : "go").Offset;
+                if (each) {
+                    var unit = (StructType)((ArrayType)state.Root.Fields[0].Type).Element;
+                    var (size, align, places) = Measure.Struct(unit, LayoutRule.State);
+                    field += Measure.Round(size, align) + places[1];
+                }
                 return (BinaryPrimitives.ReadUInt64LittleEndian(of.AsSpan(field)), of[field + 8], BinaryPrimitives.ReadUInt32LittleEndian(of.AsSpan(field + 12)));
             }
             var before = Stood(old, arena);
@@ -457,7 +512,8 @@ static unsafe class ScriptLaws {
             }
             var program = now.Plan.MigrationFrom(old.Plan.ArenaDigest)!;
             var after = Stood(now, Arena.Migrate(program, arena, now.Plan, d => old.Layouts.TryGetValue(d, out var l) ? l : now.Layouts[d], Played));
-            var places = (EnumType)((StructType)made.Modules["M"].State.Root.Fields.Single(f => f.Key == "go").Type).Fields[1].Type;
+            var root = made.Modules["M"].State.Root;
+            var places = (EnumType)((StructType)(each ? (StructType)((ArrayType)root.Fields[0].Type).Element : root).Fields.Single(f => f.Key == "go").Type).Fields[1].Type;
             Assert.Equal(at ?? Scripts.Idle, places.Values[after.At].Key, $"{which}: where the script stands");
             Assert.Equal(at is null ? 0 : before.Due, after.Due, $"{which}: when it goes on");
             if (at == "ticks_1_of_1") Assert.Equal(before.K, after.K, $"{which}: the local that it keeps");
@@ -465,15 +521,15 @@ static unsafe class ScriptLaws {
             // A plan for players.
             var strict = new Session();
             strict.Accept(old);
-            var released = strict.Compile([new Source("edited.puck", Edited.Replace("BODY", to).Replace("LAST", ""))], true);
+            var released = strict.Compile([new Source("edited.puck", program0.Replace("BODY", to).Replace("LAST", ""))], true);
             Assert.Equal(at is not null, released.Succeeded, $"{which}: whether a release takes the edit\n{string.Join('\n', released.Diagnostics)}");
             if (at is null) {
-                Assert.True(released.Diagnostics is [{ Code: "LAY07" } only] && only.Problem.Contains("`go`"), $"{which}: {string.Join('\n', released.Diagnostics)}");
+                Assert.True(released.Diagnostics is [{ Code: "LAY07" } only] && only.Problem.Contains("go`"), $"{which}: {string.Join('\n', released.Diagnostics)}");
                 var mended = strict.Compile([new Source("edited.puck", Diagnostics.Apply(released.Diagnostics[0].Source, released.Diagnostics))], true);
-                Assert.True(mended.Succeeded, $"{which}: the edit that the message offers\n{string.Join('\n', mended.Diagnostics)}");
+                Assert.True(mended.Succeeded, $"{which}: the edit that the message offers\n{Diagnostics.Apply(released.Diagnostics[0].Source, released.Diagnostics)}\n{string.Join('\n', mended.Diagnostics)}");
             }
         }
-        Console.WriteLine($"front/scripts-edited: {edits.Length} edits of a script that waits");
+        Console.WriteLine($"front/scripts-edited: {2 * edits.Length} edits of a script that waits");
     }
 
     public static void Hold() => Hold(Random.Shared.Next(1_000_000), 60);

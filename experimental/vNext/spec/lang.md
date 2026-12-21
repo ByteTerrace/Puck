@@ -663,6 +663,28 @@ tick { if pressed and not knock.running { knock(at = 2) } }
 - `knock.running` says whether it runs. `knock.left` is the number of ticks until it goes on, or 0. A function can ask only `running`,
   since `left` needs the world's tick. A pass reads `shown(knock.running)` and `shown(knock.left)`.
 
+**One for each.** With a first parameter `car: &Car`, each `Car` in an array of the state has a script of its own.
+
+```puck
+struct Car { floor: u32 in 0..4 = 0 open: bool = false }
+state { cars: [Car; 2] }
+script ride(car: &Car, to: u32 in 0..4) {
+  while car.floor != to {
+    wait 0.5 seconds
+    car.floor = if car.floor < to then min(car.floor + 1, 3) else max(car.floor - 1, 0)
+  }
+  car.open = true
+  wait 2 seconds
+  car.open = false
+}
+tick { if not cars[0].ride.running { cars[0].ride(to = 3) } }
+```
+
+Start it, stop it and ask it on the struct that is meant: `cars[i].ride.left`, or `car.ride(to = 1)` in a function with `car: &Car`. They
+go on in the order of the array. Each draws words of its own with `next`. The script is part of its struct: writing a new
+value, as in `cars[i] = Car()`, stops it, and a copy goes on where the first one stood. The struct lies in arrays, and not in an
+optional value or an enum.
+
 **What is kept.** One script runs once at a time. The tick at which it goes on, the `wait` at which it stands and the locals that it reads
 later are state: saved, hashed and replayed. So a local that is read after a `wait` declares its type (`A013`), and it cannot be a view
 or a reference. A counter takes the range of its ends if they are constants, typed locals or state fields, and else declares its type.

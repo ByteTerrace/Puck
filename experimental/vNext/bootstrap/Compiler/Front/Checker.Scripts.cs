@@ -22,7 +22,7 @@ public sealed partial class Checker {
 
     /// <summary>Checks the body of a script as code of a tick, and makes the function that goes on with it from any place.</summary>
     void Stepped(ScriptSymbol script) {
-        if (script.Syntax.Child(SyntaxKind.Block) is not { } block || script.Type is null) {
+        if (script.Syntax.Child(SyntaxKind.Block) is not { } block || script.Type is null || script.Step is null) {
             return;
         }
         var f = script.Step;
@@ -62,16 +62,25 @@ public sealed partial class Checker {
         return whole;
     }
 
-    /// <summary>The state field of a script, as the code of a tick reads it.</summary>
+    /// <summary>The state field of a script of the module, as the code of a tick reads it.</summary>
     Place Field(ScriptSymbol script) => Whole(module.Fields.First(f => f.Variable.Name == script.Name).Variable);
-    static Read AtOf(Place field) => new(Member(field, (Ty.Record)field.Type, 1));
-    /// <summary>The number of the variant at which a script stands.</summary>
-    Expr Tag(ScriptSymbol script) => TagOf(script, AtOf(Field(script)));
-    static Expr TagOf(ScriptSymbol script, Expr at) => new Retyped(PlaceType, script.Places.Holds ? new Taken(script.Places.Bared, at, null) : at);
+    /// <summary>The address of a member of the script of the struct that the function was given.</summary>
+    Expr Itself(ScriptSymbol script, int member) {
+        var each = current.Parameters[0];
+        var of = ((Ty.Ref)each.Type).Target;
+        return Past(new Read(Whole(each)), Offset(of, of.Find(script.Name)) + Offset(script.Type!, member));
+    }
+    static int Offset(Ty.Record of, int member) => Measure.Struct((StructType)of.ToLayout(), LayoutRule.State).Offsets[member];
+    /// <summary>The variant at which the script stands, with what it holds.</summary>
+    Expr AtOf(ScriptSymbol script) => script.Of is null ? new Read(Member(Field(script), script.Type!, 1)) : new MemoryRead(script.Places, Itself(script, 1)) { Viewed = true };
+    /// <summary>The number of that variant.</summary>
+    Expr Tag(ScriptSymbol script) => script.Of is null ? new Retyped(PlaceType, script.Places.Holds ? new Taken(script.Places.Bared, AtOf(script), null) : AtOf(script)) : new MemoryRead(PlaceType, Itself(script, 1)) { Viewed = true };
+    /// <summary>Writes where the running script stands.</summary>
+    Statement Set(ScriptSymbol script, Expr value) => script.Of is null ? new Store(Field(script), value) : new MemoryWrite(script.Type!, Itself(script, 0), value);
 
     static Expr Rested(ScriptSymbol script) => new Build(script.Type!, new[] { Constant(Ty.U64, 0), Worded(script.Places, script.Places.Worded(script.Places.Values[0], [])) });
     /// <summary>Writes that a script no longer runs.</summary>
-    Store Rests(ScriptSymbol script) => new(Field(script), Rested(script));
+    Statement Rests(ScriptSymbol script) => Set(script, Rested(script));
 
     /// <summary>Whether the script goes on from one of the places numbered <paramref name="first"/> to <paramref name="last"/>.</summary>
     Expr Stands(int first, int last) {
@@ -92,7 +101,7 @@ public sealed partial class Checker {
     IEnumerable<Statement> Taking(ScriptSymbol script, Ty.Value from, IEnumerable<(Variable To, string Member)> locals) {
         if (from.Of is not Ty.Record of) yield break;
         var held = Whole(new Variable("held", of, VariableKind.Local, script.Syntax.Span));
-        yield return new Store(held, new Taken(of, AtOf(Field(script)), from));
+        yield return new Store(held, new Taken(of, AtOf(script), from));
         foreach (var (to, member) in locals) {
             if (of.Find(member) is >= 0 and var i) yield return new Store(Whole(to), new Read(Member(held, of, i)));
         }
@@ -180,7 +189,9 @@ public sealed partial class Checker {
         if (!flow.Dead) {
             Expr due = new Operate(Ty.U64, Arith.Add, Mode.Wrap, Clock(script), new Cast(Ty.U64, ConvertOp.Convert, lasts));
             if (Plants.Has(Plants.WaitShort)) due = new Operate(Ty.U64, Arith.Sub, Mode.Wrap, due, Constant(Ty.U64, 1));
-            list.Add(new Store(Field(script), new Build(script.Type!, new[] { due, holds })) { Start = s.Span.Start });
+            var stands = Set(script, new Build(script.Type!, new[] { due, holds }));
+            stands.Start = s.Span.Start;
+            list.Add(stands);
             list.Add(new Leave(null) { Start = s.Span.Start });
         }
         Guard(list, ref guarded);
@@ -547,7 +558,7 @@ public sealed partial class Checker {
             return (named, left, true);
         }
         var at = stops ? left : callee;
-        return Quiet().BindPlace(at, null).Type is Ty.Record r && ScriptSymbol.Is(r) && scripts.TryGetValue(ScriptSymbol.NameOf(r), out var script) ? (script, at, stops) : null;
+        return Quiet().Lying(at).Type is Ty.Record r && ScriptSymbol.Is(r) && scripts.TryGetValue(ScriptSymbol.NameOf(r), out var script) ? (script, at, stops) : null;
     }
 
     void NotWritten(string name, Syntax at) => Error("N011", at.Span, new($"Cannot assign to script `{name}`") {
@@ -558,8 +569,23 @@ public sealed partial class Checker {
         Help = "Write it as a statement of its own, and ask `running` for the state of the script.",
     }, Stand(call.Span, "false"));
 
+    /// <summary>The place of a script that is to be written, also in an element of the new state of a <c>migrate</c>.</summary>
+    Expr Lying(Syntax at) {
+        var saved = writing;
+        if (where == Where.Migrate) writing = RootOf(at).Span;
+        var place = Unwrapped(() => BindPlace(at, null, writable: true));
+        writing = saved;
+        return place;
+    }
+
     /// <summary>Checks a call that starts a script or stops it. Both only write where it stands: a script begins after the <c>tick</c> block.</summary>
     Statement? Starting(Syntax call, ScriptSymbol script, Syntax at, bool stops) {
+        if (at.Kind == SyntaxKind.Name && script.Of is { } each) {
+            Error("N009", at.Span, new($"Each `{each}` has its own script `{script.Name}`") {
+                Help = $"Name the one that is meant, as in `cars[i].{script.Name}{(stops ? ".stop()" : "(...)")}`.",
+            }, Stand(call.Span, ""));
+            return null;
+        }
         if (at.Kind == SyntaxKind.Name && where == Where.Migrate && stops) {
             // The one thing that an authored migration can do with a script, whose place in the code before means nothing here.
             if (!Counted(call, call.Nodes[0].Text, 0)) return null;
@@ -584,7 +610,7 @@ public sealed partial class Checker {
         var start = script.Places.Values[1];
         var value = stops ? Rested(script) : new Build(script.Type!, new[] { Constant(Ty.U64, 0),
             start.Of is Ty.Record of ? new Filled(script.Places, start, new Build(of, args)) : Worded(script.Places, script.Places.Worded(start, [])) });
-        var to = Storing(call.Span, () => Unwrapped(() => BindPlace(at, null, writable: true)));
+        var to = Storing(call.Span, () => Lying(at));
         if (to is MemoryRead { Only: true }) {
             Error("N011", at.Span, new($"Cannot {(stops ? "stop" : "start")} `{script.Name}` through a read-only view") { Help = "Take the state as `&State`." }, Stand(call.Span, ""));
             return null;
@@ -612,13 +638,45 @@ public sealed partial class Checker {
         var list = new List<Statement>();
         var fields = Measure.Struct(state.Root, state.Rule).Offsets;
         foreach (var s in scripts.Values) {
-            var from = fields[Field(s).Root.Index];
-            var members = Measure.Struct((StructType)s.Type!.ToLayout(), LayoutRule.State).Offsets;
-            var due = new MemoryRead(Ty.U64, Past(new Read(Whole(self)), from + members[0]));
-            var at = new MemoryRead(PlaceType, Past(new Read(Whole(self)), from + members[1]));
-            var runs = new Logic(true, new Comparison(Cmp.Le, due, Clock(s)), new Comparison(Cmp.Ne, at, Constant(PlaceType, 0)));
-            list.Add(new Branch(runs, new Statement[] { new Do(new Invoke(new Callee.Local(s.Step), new Expr[] { new Read(Whole(self)), new Read(Whole(env)) })) }, Seq<Statement>.Empty) { Start = s.Syntax.Span.Start });
+            var before = list.Count;
+            if (s.Of is null) {
+                list.Add(Going(s, Past(new Read(Whole(self)), fields[Field(s).Root.Index])));
+            } else {
+                BigInteger number = 0;
+                foreach (var f in module.Fields.Where(f => Lies(f.Variable.Type, s.Of))) {
+                    list.AddRange(Each(s, f.Variable.Type, Past(new Read(Whole(self)), fields[f.Variable.Index]), Constant(Ty.U32, number)));
+                    number += Counted(f.Variable.Type, s.Of);
+                }
+            }
+            list.Skip(before).ToList().ForEach(x => x.Start = s.Syntax.Span.Start);
             tick.Calls.Add((s.Step, s.Syntax.Declared?.Span ?? s.Syntax.Span));
+        }
+
+        // Goes on with the script that lies at an address, if it is due.
+        Branch Going(ScriptSymbol s, Expr at, params Expr[] more) {
+            var due = new MemoryRead(Ty.U64, Past(at, Offset(s.Type!, 0)));
+            var tag = new MemoryRead(PlaceType, Past(at, Offset(s.Type!, 1)));
+            var runs = new Logic(true, new Comparison(Cmp.Le, due, Clock(s)), new Comparison(Cmp.Ne, tag, Constant(PlaceType, 0)));
+            return new(runs, new Statement[] { new Do(new Invoke(new Callee.Local(s.Step), new Expr[] { new Read(Whole(self)), new Read(Whole(env)) }.Concat(more).ToArray())) }, Seq<Statement>.Empty);
+        }
+        // Visits each struct that has the script, in the order in which they lie in the state, with its number among them.
+        IEnumerable<Statement> Each(ScriptSymbol s, Ty type, Expr at, Expr number) {
+            if (type is Ty.Record r && r.Name == s.Of && r.Home == "") {
+                return [Going(s, Past(at, Offset(r, r.Find(s.Name))), at, number)];
+            }
+            if (type is Ty.Record holds) {
+                var (all, nth) = (new List<Statement>(), number);
+                foreach (var (m, i) in holds.Members.Select((m, i) => (m, i)).Where(x => Lies(x.m.Type, s.Of!))) {
+                    all.AddRange(Each(s, m.Type, Past(at, Offset(holds, i)), nth));
+                    nth = new Operate(Ty.U32, Arith.Add, Mode.Wrap, nth, Constant(Ty.U32, Counted(m.Type, s.Of!)));
+                }
+                return all;
+            }
+            var (element, count) = ((Ty.Array)type).Flat;
+            var i0 = new Variable("i", Ty.U32, VariableKind.Local, default);
+            var turn = new Read(Whole(i0)) { Range = new(0, count - 1) };
+            var next = new Operate(Ty.U32, Arith.Add, Mode.Wrap, number, new Operate(Ty.U32, Arith.Mul, Mode.Wrap, turn, Constant(Ty.U32, Counted(element, s.Of!))));
+            return [new Count(i0, Constant(Ty.U32, 0), Constant(Ty.U32, count), count, Each(s, element, new Advance(at, turn, new Ty.View(element, false).Stride), next).ToArray())];
         }
         if (ShowsLeft) {
             var at = fields[module.Fields.First(f => f.Variable.Name == Scripts.Clock).Variable.Index];
@@ -663,6 +721,52 @@ public sealed partial class Checker {
         var ahead = new Cast(Ty.I32, ConvertOp.Wrap, new Operate(Ty.U32, Arith.Sub, Mode.Wrap, Of(at with { Type = Ty.U32 }), Of(new ShownPlace(clock, 0, Seq<(Expr, int)>.Empty, Ty.U32, at.At))));
         return Once(ahead, left => new Choose(Ty.U32, new Logic(true, runs, new Comparison(Cmp.Gt, left, Constant(Ty.I32, 0))), new Cast(Ty.U32, ConvertOp.Wrap, left), Constant(Ty.U32, 0)));
     }
+
+    /// <summary>Whether a value of <paramref name="type"/> holds a struct of this module of the given name, by itself or in arrays and other structs.</summary>
+    static bool Lies(Ty type, string of) => type is Ty.Record r ? r.Name == of && r.Home == "" || r.Members.Any(m => Lies(m.Type, of)) : type is Ty.Array a ? Lies(a.Element, of) : type is Ty.Enum e && e.Values.Any(v => v.Of is not null && Lies(v.Of, of));
+    static BigInteger Counted(Ty type, string of) => type switch {
+        Ty.Record r => r.Name == of && r.Home == "" ? 1 : r.Members.Aggregate(BigInteger.Zero, (n, m) => n + Counted(m.Type, of)),
+        Ty.Array a => a.Count * Counted(a.Element, of),
+        _ => 0,
+    };
+
+    /// <summary>Declares the function of a script that each struct has, and looks where in the state those structs lie.</summary>
+    void Shared(ScriptSymbol script, string of) {
+        var p = script.Syntax.Child(SyntaxKind.Parameters)!.Value.Nodes[0];
+        var type = Reference(p.Nodes[^1]);
+        if (type is not Ty.Ref { Target: { Home: "" } target } || !module.Declarations.TryGetValue(of, out var declared0) || target.Find(script.Name) < 0) {
+            if (!type.IsUnknown) {
+                Error("T026", p.Nodes[^1].Span, new($"Script `{script.Name}` needs a struct of this module, not `{type}`") {
+                    Note = "Each value of the struct then has a script of its own, which is held in it.",
+                    Help = "Declare the struct here, without lanes.",
+                }, Stand(p.Span, ""));
+            }
+            return;
+        }
+        foreach (var f in module.Fields.Where(f => Lies(f.Variable.Type, of))) {
+            // A struct held as a value lies in registers while the tick runs, and one in an enum can go while its script runs.
+            if (!f.Variable.Type.InPlace || Hidden(f.Variable.Type)) {
+                Error("T026", f.Type, new($"`{of}` has script `{script.Name}` and must lie in an array") {
+                    Note = f.Variable.Type.InPlace ? "In an enum or an optional value it could go while its script runs." : "A script goes on in the place where its struct lies.",
+                    Help = f.Variable.Type.InPlace ? "Hold the structs themselves, and say in a member which of them are there." : $"Declare `{f.Variable.Name}: [{of}; 1]`.",
+                }, Stand(f.Type, $"[{of}; 1]"));
+                return;
+            }
+        }
+        script.Many = (long)BigInteger.Min(long.MaxValue, module.Fields.Aggregate(BigInteger.Zero, (n, f) => n + Counted(f.Variable.Type, of)));
+        if (script.Many == 0) {
+            Error("T026", p.Nodes[^1].Span, new($"No array of the state holds a `{of}`, so script `{script.Name}` never runs") { Help = $"Declare a state field such as `all: [{of}; 4]`." }, Stand(p.Span, ""));
+            return;
+        }
+        script.Step = new FunctionSymbol(script.Name, script.Syntax) { Effect = Effect.Sim, Steps = true };
+        script.Step.Parameters.Add(new Variable(script.Each!, type, VariableKind.Parameter, p.Token(TokenKind.Name)!.Value.Span, 0));
+        script.Step.Parameters.Add(new Variable(Nth, Ty.U32, VariableKind.Parameter, default, 1));
+        module.Functions.Add(script.Step);
+
+        bool Hidden(Ty t) => t switch { Ty.Array a => Hidden(a.Element), Ty.Record r => r.Members.Any(m => Hidden(m.Type)), Ty.Enum e => Lies(e, of), _ => false };
+    }
+    /// <summary>The parameter that tells a script of a struct which of them it runs for. No source can name it.</summary>
+    const string Nth = "number" + FunctionSymbol.Made;
 
     /// <summary>Refuses a script that starts or stops itself, also through functions: its next <c>wait</c> would write over that.</summary>
     void Selves() {

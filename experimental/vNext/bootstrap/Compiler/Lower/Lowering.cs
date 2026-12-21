@@ -130,6 +130,9 @@ public sealed partial class Lowering {
             var at = b.Emit(v => new Load(v, env, 40 + 8 * input.Index), input.Name, PType.Ptr);
             b.Set(input, input.Type is Ty.Owner or { InPlace: true } ? [at] : b.LoadAll(input.Type.InputLayout, input.Type is Ty.Record ? -1 : 0, input.Type, at));
         }
+        foreach (var p in f.Parameters) {
+            b.Set(p, [b.Parameter(p.Name, p.Type.Leaves.Single())]);
+        }
         if (f.Clock is { } clock) {
             b.Set(clock, [b.Emit(v => new Load(v, env, 0), "clock", PType.Of(Kind.U64))]);
         }
