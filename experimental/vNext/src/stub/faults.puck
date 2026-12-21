@@ -1,0 +1,95 @@
+/// Runs mapped code so that a fault in it ends that call and not the process. A fault is a loop that has more to do
+/// than its bound allows (`spec/pir.md` §3.2). The OS modules call `raised` from their handlers and send the thread
+/// where it says. This module is `raw` because it holds machine code and the addresses of stacks.
+raw module Faults
+
+/// The most calls that can be under way at one time, each on a thread of its own.
+export const most: u32 = 16
+
+// Calls the range of a loop as `target(context, from, to, place)`. It keeps the registers that a Puck function preserves and
+// says in `call` where they are, so that a handler can end the call by giving the thread that stack and that address.
+const kept_call: [u8; 66] = [
+  0x55,                                       // push rbp
+  0x48, 0x89, 0xE5,                           // mov rbp, rsp
+  0x53,                                       // push rbx
+  0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57,  // push r12, r13, r14, r15
+  0x48, 0x83, 0xEC, 0x08,                     // sub rsp, 8
+  0x48, 0x89, 0x27,                           // mov [rdi], rsp          call.stack
+  0x48, 0x8D, 0x05, 0x15, 0x00, 0x00, 0x00,   // lea rax, [rip + 21]     the address after the call
+  0x48, 0x89, 0x47, 0x08,                     // mov [rdi + 8], rax      call.resume
+  0x48, 0x89, 0xF0,                           // mov rax, rsi            target
+  0x48, 0x89, 0xD7,                           // mov rdi, rdx            context
+  0x48, 0x89, 0xCE,                           // mov rsi, rcx            from
+  0x4C, 0x89, 0xC2,                           // mov rdx, r8             to
+  0x4C, 0x89, 0xC9,                           // mov rcx, r9             place
+  0xFF, 0xD0,                                 // call rax
+  0xC5, 0xF8, 0x77,                           // vzeroupper              a fault can leave upper halves set
+  0x48, 0x83, 0xC4, 0x08,                     // add rsp, 8
+  0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C,  // pop r15, r14, r13, r12
+  0x5B,                                       // pop rbx
+  0x5D,                                       // pop rbp
+  0xC3                                        // ret
+]
+
+/// A call that is under way, or the last one of its place.
+export struct Call {
+  stack: ptr           /// where the thread goes on after a fault: its stack pointer
+  resume: ptr          /// and its next instruction
+  thread: u64          /// OS thread that runs the call, or 0
+  text: ptr            /// what the fault says, NUL-terminated, or null if the call returned
+}
+
+struct State { code: ptr calls: ptr }
+cell state
+
+foreign puck { fn keep(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32) -> u32 }
+
+/// Bytes of memory that `begin` needs, in two pages.
+export const room: u64 = 8192
+
+/// Copies the machine code into the first page at `memory`, zeroed, which the caller then makes executable.
+export fn begin(memory: ptr) {
+  let s = &State(address(state))
+  for i in 0..length(kept_call) { store(u8, memory + i, kept_call[i]) }
+  s.code = memory
+  s.calls = memory + 4096
+}
+
+fn call_at(place: u32 in 0..most) -> ptr { return State(address(state)).calls + place * size(Call) }
+
+/// Runs the steps `from..to` of a loop with `target` on this thread, whose OS identifier is `thread`. Returns what
+/// `target` does, or `none` if a step faulted. No other call may be under way at `place`.
+export fn run(place: u32 in 0..most, thread: u64, target: ptr, context: ptr, from: u32, to: u32) -> u32? {
+  let call = &Call(call_at(place = place))
+  call.text = null
+  exchange(u64, address(call.thread), thread)
+  let result = keep(
+    at = State(address(state)).code,
+    call = address(call),
+    target = target,
+    context = context,
+    from = from,
+    to = to,
+    place = place,
+  )
+  exchange(u64, address(call.thread), 0)
+  if call.text != null { return none }
+  return result
+}
+
+/// Returns what the fault said that ended the last call at `place`, or null if it returned.
+export fn text(place: u32 in 0..most) -> ptr { return Call(call_at(place = place)).text }
+
+/// Notes a fault on `thread` that says `text`. Returns the address of the `Call` that says where the thread goes on, or
+/// null if no call is under way on it and the process has to end. A handler calls it on the thread that faulted.
+export fn raised(thread: u64, text: ptr) -> ptr {
+  if State(address(state)).calls == null { return null }
+  for place in 0..most {
+    let call = &Call(call_at(place = place))
+    if add(u64, address(call.thread), 0) == thread {
+      call.text = text
+      return address(call)
+    }
+  }
+  return null
+}

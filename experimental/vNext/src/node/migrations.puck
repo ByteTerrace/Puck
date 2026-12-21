@@ -195,7 +195,11 @@ fn told(env: &Env, notes: &Notes) {
     if w.used > 0 { Texts.put(w = &line, text = "\n") }
     Texts.put(w = &line, text = one.path)
     Texts.put(w = &line, text = ": ")
-    if one.act == .gone {
+    if one.act == .gone and one.kept == 0 {
+      // A script that stood at a `wait` which the new plan no longer has.
+      Texts.put_number(w = &line, value = one.count)
+      Texts.put(w = &line, text = " stopped, since the wait is gone")
+    } else if one.act == .gone {
       Texts.put_number(w = &line, value = one.count)
       Texts.put(w = &line, text = " behind the first ")
       Texts.put_number(w = &line, value = one.kept)

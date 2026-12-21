@@ -62,7 +62,6 @@ fn steer(own: &State, glow: [[u8 in 0..=Light.power; width]; height], seed: u32)
   let used = Neighborhoods.rebuild(points = own.swarm[..], width = sight, placed = placed, cells = cells) else {
     return false
   }
-  let neighbors = stack([Flocks.Neighbor; kept])
   let next = stack([fixed64x3; count])
   let weights = Flocks.Weights(
     radius = 0.7,
@@ -73,6 +72,7 @@ fn steer(own: &State, glow: [[u8 in 0..=Light.power; width]; height], seed: u32)
     inertia = 0.4,
   )
   for i in 0..count {
+    let neighbors = stack([Flocks.Neighbor; kept])
     let p = own.swarm[i].position
     var n: u32 in 0..=kept = 0
     let work = Neighborhoods.nearest(

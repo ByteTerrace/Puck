@@ -9,6 +9,11 @@ public sealed record PType(Kind Kind, int Lanes = 1) {
     public PType Element => this with { Lanes = 1 };
     public static PType Of(Kind k) => new(k);
     public static PType Vec(Kind k, int n) => new(k, n);
+    /// <summary>The type that a function leaves open as the <paramref name="at"/>-th <see cref="AnyType"/> among its <see cref="Function.Takes"/>.</summary>
+    public static PType Open(int at) => new(Kind.Open) { At = at };
+    public bool IsOpen => Kind == Kind.Open;
+    /// <summary>Gets which type of the function an open one is, else 0.</summary>
+    public int At { get; init; }
     public static readonly PType Bool = new(Kind.Bool), I32 = new(Kind.I32), U32 = new(Kind.U32), Float32 = new(Kind.Float32), Ptr = new(Kind.Ptr), Fixed64 = new(Kind.Fixed64);
 
     public bool IsFloat => Kind.IsFloat;
@@ -21,7 +26,7 @@ public sealed record PType(Kind Kind, int Lanes = 1) {
     /// <summary>Gets the width of one scalar lane, in bits.</summary>
     public int Width => Kind.Size * 8;
 
-    public override string ToString() => Lanes == 1 ? Kind.Name : $"{Kind.Name}x{Lanes}";
+    public override string ToString() => IsOpen ? $"{Kind.Name}{At}" : Lanes == 1 ? Kind.Name : $"{Kind.Name}x{Lanes}";
 }
 
 /// <summary>Represents an SSA value identified by name (without <c>%</c>) and type.</summary>
@@ -240,11 +245,15 @@ public sealed record Insert(Value Result, Value Vector, int Lane, Value Part) : 
 
 /// <summary>Loads a little-endian value from CPU memory at <c>Address + Offset</c>.</summary>
 public sealed record Load(Value Result, Value Address, int Offset) : Instr {
+    /// <summary>Gets what comes on top of the offset once the types left open are known.</summary>
+    public Seq<Distance> Past { get; init; } = [];
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [Address];
 }
 
 public sealed record Store(Value Stored, Value Address, int Offset) : Instr {
+    /// <summary>Gets what comes on top of the offset once the types left open are known.</summary>
+    public Seq<Distance> Past { get; init; } = [];
     public override IEnumerable<Value> Uses => [Stored, Address];
 }
 
@@ -285,6 +294,8 @@ public sealed record Xcr0(Value Result) : Instr {
 
 /// <summary>Adds constant byte offset <see cref="Bytes"/> to <see cref="Address"/>.</summary>
 public sealed record Offset(Value Result, Value Address, int Bytes) : Instr {
+    /// <summary>Gets what comes on top of the bytes once the types left open are known.</summary>
+    public Seq<Distance> Past { get; init; } = [];
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [Address];
 }
@@ -322,6 +333,8 @@ public abstract record Opening(string Name) {
 }
 /// <summary>A function that the body calls.</summary>
 public sealed record Behaviour(string Name, Seq<PType> Params, Seq<PType> Results) : Opening(Name);
+/// <summary>A type whose values the body only moves and compares, as <see cref="PType.Open"/> with its place among these.</summary>
+public sealed record AnyType(string Name) : Opening(Name);
 
 /// <summary>What a call hands over for one <see cref="Opening"/> of its callee.</summary>
 public abstract record Filler {
@@ -333,7 +346,34 @@ public abstract record Filler {
     public sealed record Function(string Name) : Filler {
         public override IEnumerable<string> Symbols => [Name];
         public override Filler Renamed(Func<string, string> name) => new Function(name(Name));
+        public override string ToString() => $"call @{Name}";
     }
+
+    /// <summary>A type for an <see cref="AnyType"/>, which can hold types that the caller leaves open itself.</summary>
+    public sealed record Type(Shape Shape) : Filler {
+        public override IEnumerable<string> Symbols => [];
+        public override Filler Renamed(Func<string, string> name) => this;
+        public override string ToString() => $"type {Shape}";
+    }
+}
+
+/// <summary>
+/// Runs steps <c>0..Count</c> of a loop whose steps do not depend on each other, in ranges that several threads may take side by side and in any order.
+/// </summary>
+/// <remarks>
+/// <see cref="Body"/> is a function <c>(context: ptr, from: u32, to: u32, place: u32) -> u32</c> that runs the steps <c>from..to</c>, of which there is at least one. It returns
+/// the first step that left the loop, or <c>to</c> if none did. The result is the least step that left, or <see cref="Count"/>. Every range before that
+/// step has run; a range after it may have. No range is still running when the instruction ends. Two ranges that run at one time have
+/// different places, each below <see cref="Places"/>, so that what a range adds up can be kept by place. A fault in a range counts only if no earlier step left.
+/// <see cref="Grain"/> is the number of steps in a range that is worth handing to a thread.
+/// </remarks>
+public sealed record Split(Value Result, string Body, Value Context, Value Count, int Grain) : Instr {
+    /// <summary>The most threads that work on one loop, with the one that began it.</summary>
+    public const int Places = 16;
+    /// <summary>The parameters and results of <see cref="Body"/>.</summary>
+    public static readonly Seq<PType> Params = new[] { PType.Ptr, PType.U32, PType.U32, PType.U32 }, Results = new[] { PType.U32 };
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [Context, Count];
 }
 
 /// <summary>How predictable the condition of an <see cref="If"/> is. It affects only the estimated time, never the result.</summary>
@@ -416,6 +456,8 @@ public sealed record Stack(Value Result, int Bytes, Value? Used = null) : Instr 
 
 /// <summary>Computes <c>Address + Count * Stride</c> modulo <c>2^64</c>.</summary>
 public sealed record Indexed(Value Result, Value Address, Value Count, int Stride) : Instr {
+    /// <summary>Gets the element whose size the stride will be once the types left open are known, or <see langword="null"/>.</summary>
+    public Shape? Of { get; init; }
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [Address, Count];
 }
@@ -448,6 +490,8 @@ public sealed record Function(
     public Seq<Opening> Takes { get; init; } = [];
     /// <summary>Gets whether this function leaves anything open, of whatever kind.</summary>
     public bool IsOpen => Takes.Count > 0;
+    /// <summary>Gets how many types it leaves open.</summary>
+    public int Types => Takes.Count(t => t is AnyType);
     /// <summary>Gets the blocks written in this function, until they stand beside it in their module.</summary>
     public Seq<Function> Blocks { get; init; } = Seq<Function>.Empty;
     /// <summary>Gets the bytes that can be read through each parameter for the whole call, 0 where it is no pointer or nothing says how many. Empty is 0 for each.</summary>

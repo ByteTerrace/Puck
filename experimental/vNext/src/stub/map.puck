@@ -9,13 +9,14 @@ import Cpu
 import Pkm
 import Plan
 import Pool
+import Team
 import Texts
 import Views
 
-/// Reason mapping failed, matching numeric PKM codes. Values 1..=13 mirror `Pkm.Refusal`.
+/// Reason mapping failed, matching numeric PKM codes. Values 1..=14 mirror `Pkm.Refusal`.
 export enum Refusal: u32 {
   none = 0 short = 1 magic = 2 header = 3 layout = 4 ordinal = 5 function = 6 kind = 7 cell = 8 unwind = 9 padding = 10
-  trailing = 11 extent = 12 thunk = 13
+  trailing = 11 extent = 12 thunk = 13 split = 14
   unverified = 20      /// image missing or failed SHA-256 verification
   slot = 21            /// binding slot does not match its import entry
   interface = 22
@@ -104,6 +105,9 @@ fn paired(e: &Entry, codes: u64) -> bool {
       platform {
         if code != 0xFFFFFFFE or ordinal != 0 { return false }
       }
+      split {
+        if code != 0xFFFFFFFD or ordinal != 0 { return false }
+      }
     }
   }
   return length(slots.rest) == 0
@@ -140,7 +144,8 @@ fn fill(entries: &[Entry]) -> Refusal {
   return .none
 }
 
-// Populates each import slot with the resolved export address, data-cell pointer, or platform thunk address.
+// Populates each import slot with the resolved export address, data-cell pointer, platform thunk address, or the address of
+// the function that runs a loop on several cores.
 fn fill_slots(e: &Entry, entries: &[Entry]) -> Refusal {
   let count = e.image.slots
   if count == 0 { return .none }
@@ -169,6 +174,11 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> Refusal {
       }
       cell { to[i] = u64(e.cells + i * 64) }
       platform { to[i] = u64(e.at + (if Os.platform() == .linux then import.ordinal else import.win64)) }
+      split {
+        let split = Team.entry_point(signature = import.signature)
+        if split == null { return .signature }
+        to[i] = u64(split)
+      }
     }
   }
   return .none

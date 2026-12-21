@@ -158,5 +158,5 @@ public sealed class Exits {
         }
     }
 
-    static int Size(Region? r) => r is null ? 0 : Rewrite.All(r).Sum(i => i is If or Loop or Call or CallPointer ? Copied + 1 : (int)Cost.Own(i));
+    static int Size(Region? r) => r is null ? 0 : Rewrite.All(r).Sum(i => i is If or Loop or Call or CallPointer or Pir.Split ? Copied + 1 : (int)Cost.Own(i));
 }

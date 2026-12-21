@@ -267,9 +267,28 @@ Use the running plan’s schedule for each tick, including replay.
 4. In schedule order call `begin(self, env)` for the module instances named by §6
    at tick 1 or on a successful switch. Decide the questions of the input. Then call
    each available `tick(self, env)` in schedule order. The schedule follows world
-   declaration order.
+   declaration order. A `tick` goes on with the module's [scripts](lang.md#scripts) that are due after its block.
 5. [Number](input.md#asking-for-a-function) the new questions. Hash the arena and extend the chain with the plan that ran and the sealed input.
 6. Publish the current present half with the previous half (`layout.md` §10).
+
+### Loops on several cores
+
+One thread runs the schedule. Within a `tick`, a loop whose steps are free of each other runs in ranges on several cores
+([PIR §3.9](pir.md#39-steps-on-several-cores), [ABI §8](abi.md#8-a-loop-on-several-cores)). An author writes nothing for it. The state after the tick is the same
+bit for bit, whatever the number of cores.
+
+- **Free** means that a step reads what was there before the loop or what it wrote itself, and never what another step wrote. A value that goes from step to step
+  may only count, or gather whole numbers or `bool`s with `+`, `-`, `min`, `max`, `and`, `or` or `^`, or belong to the last step
+  ([Apart](../bootstrap/Compiler/Lower/Apart.cs)). A `stack` buffer that every step uses anew has to stand inside the loop.
+- A loop with `return` or `break` runs so if nothing reads afterwards what the steps after that one may have written: they write into a
+  `stack` buffer, which is copied after the loop.
+- **Long enough** means 40 µs or more on one core of the Steam Deck, at the usual price, for the most steps that the loop allows, and a limit of at most 2^20 steps
+  ([Splitting](../bootstrap/Compiler/Products/Splitting.cs)). A range is about 5 µs of that. A loop that turns out to have no more than two ranges, or whose
+  buffers overlap after all, runs as written.
+- A plan is admitted by what its tick takes on one core. `puckc prices` prints a world with such loops on four cores too.
+
+`puckc ask Module.function` says of each loop of a tick that may be long enough how many steps a core takes at a time, or the line that keeps
+the loop on one core and why. `puckc run --ticks n --cores k` runs `n` ticks on at most `k` cores and says how long they took.
 
 ## 5. Present fields
 
@@ -294,7 +313,7 @@ Each op begins with a `u8` opcode and three zero bytes.
 | 10 `put` | `u32 to, u32 length, bytes` | writes the bytes into the new arena |
 | 11 `repeat` | `u32 count, u32 from_stride, u32 to_stride, u32 ops, u32 living` | runs the next `ops` ops `count` times, each a stride further in both arenas. Unless `living` is `0xFFFFFFFF`, it is where the old arena has the occupancy of a pool, and only live slots take part. None of them is a `repeat`, and no `unless` skips past its end |
 | 12 `hold` | `u32 to, u32 count, u8 size, u8 flags (1 signed, 2 integer), u8 kind, u8 0, bytes[size] low, bytes[size] high, str path, str range` | clamps `count` new values to `low..=high` |
-| 13 `gone` | `u32 from, u32 count, u32 kept, str path, u32 length, bytes` | counts discarded elements differing from their initial `bytes`, without writing |
+| 13 `gone` | `u32 from, u32 count, u32 kept, str path, u32 length, bytes` | counts discarded elements differing from their initial `bytes`, without writing. `kept` is 0 for a script that stops |
 
 Opcode 6 is unused. Only `puckc run` emits `hold` and `gone`. After a switch, log each path
 with clamped values or discarded nondefault elements. `puck-channel release`

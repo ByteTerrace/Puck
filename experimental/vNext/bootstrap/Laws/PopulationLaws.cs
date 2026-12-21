@@ -22,6 +22,8 @@ static class PopulationLaws {
           kept: [cells.Id; {{Names}}]
           log: u64 = 0
         }
+        // Runs a block that adds while the population is gone through.
+        fn twice(do: fn(i: u32 in 0..2)) { for i in 0..2 { do(i = i) } }
         fn say(own: &State, what: u32) { own.log = wrap((own.log ^ u64(what)) * 1099511628211) }
         fn one(own: &State, what: u8 in '#'.., which: u8) {
           let k = which & 15
@@ -60,8 +62,7 @@ static class PopulationLaws {
               seen = wrap(seen * 31 + c.mark + id.place)
               if c.mark & 1 == which & 1 {
                 own.cells.remove(id)
-                own.cells.add(Cell(mark = c.mark / 2, next = id))
-                own.cells.add(Cell(mark = c.mark / 2 + 1, next = id))
+                twice(do = (i) { own.cells.add(Cell(mark = c.mark / 2 + i, next = id)) })
               }
               if c.mark == 60 { break }
             }
@@ -191,8 +192,21 @@ static class PopulationLaws {
         return null;
     }
 
+    /// <summary>A reference to a member and a block that removes: a use after the call, one in the next run of the block, and one while going through; and a block that only changes and adds.</summary>
+    static readonly (string? Code, string Body)[] Blocks = [
+        ("E014", "if let s = &flock[leader] { each(count = 2, do = (i) { flock.remove(leader) }) s.mark = 1 }"),
+        ("E014", "if let s = &flock[leader] { each(count = 2, do = (i) { s.mark = i flock.remove(leader) }) }"),
+        ("E014", "for (id, s) in &flock { each(count = 2, do = (i) { flock.remove(id) }) s.mark = 1 }"),
+        (null, "for (id, s) in &flock { each(count = 2, do = (i) { s.mark = wrap(s.mark + i) flock.add(Sheep(mark = i)) }) s.mark = 1 }"),
+    ];
+
     public static void Hold() => Hold(1);
     public static void Hold(int seed) {
+        foreach (var (code, body) in Blocks) {
+            var made = new Session().Check([new Source("meadow.puck", $"module Meadow struct Sheep {{ mark: u32 = 0 }} state {{ flock: [Sheep; ..=8] leader: flock.Id }} fn each(count: u32 in 0..=9, do: fn(i: u32)) {{ for i in 0..count {{ do(i = i) }} }} tick {{ {body} }}"),
+                Standard("populations"), Standard("views")]);
+            Assert.Equal(code ?? "", string.Join(' ', made.Diagnostics.Select(d => d.Code).Distinct()), body);
+        }
         Parallel.ForEach(Sizes, size => Assert.True(Differs(size, seed * 100 + size, 24) is not { } wrong, Differs(size, seed * 100 + size, 24) ?? ""));
         // Each fault in how places are kept shows in one of three ways.
         foreach (var (what, was, now) in new[] {

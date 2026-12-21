@@ -1,0 +1,93 @@
+/// A queue of up to 32 things of one type: what comes first is served first. It lies in state as any struct does.
+///
+///     struct Order { unit: u8 = 0 cell: u16 = 0 }
+///     state { orders: Queues.Queue(Order) }
+///     tick { let next = Queues.pop(from = &orders) else { return } }
+module Queues
+
+/// How many things a queue holds.
+export const most: u32 = 32
+
+/// Things that wait, the first at `items[first]` and each next one place on, around the end.
+export struct Queue {
+  /// The room. Only `count` of them from `first` on wait.
+  items: [T; most]
+  /// Place of the one that waits longest.
+  first: u32 in 0..most = 0
+  /// How many wait.
+  count: u32 in 0..=most = 0
+} where T in any
+
+/// Puts `it` at the end. Returns `false`, and changes nothing, if the queue is full.
+export fn push(to: &Queue(T), it: T) -> bool where T in any {
+  let count = to.count
+  if count >= most { return false }
+  to.items[(to.first + count) % most] = it
+  to.count = count + 1
+  return true
+}
+
+/// Takes the one that waits longest, or returns `none`.
+export fn pop(from: &Queue(T)) -> T? where T in any {
+  let count = from.count
+  if count == 0 { return none }
+  let it = from.items[from.first]
+  from.first = (from.first + 1) % most
+  from.count = count - 1
+  return it
+}
+
+/// Returns the one that is `nth` in line, `0` for the next to be served, or `none`.
+export fn peek(of: &Queue(T), nth: u32) -> T? where T in any {
+  if nth >= of.count { return none }
+  return of.items[(of.first + nth) % most]
+}
+
+/// Sends everything away.
+export fn clear(of: &Queue(T)) where T in any {
+  of.first = 0
+  of.count = 0
+}
+
+// What comes out is what went in, in that order. Taking one after every third moves the start around the end.
+fn in_line(all: [u32]) -> bool {
+  let q = stack(Queue(u32))
+  var into: u32 = 0
+  var out: u32 = 0
+  for i in 0..min(length(all), 90) {
+    if not push(to = &q, it = all[i]) { return wrap(into - out) == most }
+    into = wrap(into + 1)
+    if i % 3 == 2 {
+      let it = pop(from = &q) else { return false }
+      let was = all[out] else { return false }
+      if it != was { return false }
+      out = wrap(out + 1)
+    }
+  }
+  for k in 0..q.count {
+    let it = peek(of = &q, nth = k) else { return false }
+    let was = all[out + k] else { return false }
+    if it != was { return false }
+  }
+  return q.count == wrap(into - out)
+}
+
+every(all: [u32]) { in_line(all = all) }
+
+example {
+  let all = stack([u32; 90])
+  for i in 0..90 { all[i] = i * i }
+  in_line(all = all)
+  in_line(all = all[0..47])
+}
+
+example {
+  let q = stack(Queue(u8))
+  for i in 0..32 { push(to = &q, it = i) }
+  not push(to = &q, it = 99)
+  let it = pop(from = &q) else { return }
+  it == 0
+  push(to = &q, it = 32)
+  let last = peek(of = &q, nth = 31) else { return }
+  last == 32
+}

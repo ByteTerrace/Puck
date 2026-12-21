@@ -268,6 +268,7 @@ internal static partial class Why {
         ulong startTick;
         readonly CallRecords.Playback play;
         readonly Dictionary<Interpreter, Module> linked = [];
+        readonly Dictionary<Function, Function?> origins = new(ReferenceEqualityComparer.Instance);
         ulong now;
         Slice? slice;
         public byte[] Memory => play.Memory;
@@ -292,7 +293,7 @@ internal static partial class Why {
                 return body;
             }
             play = CallRecords.Wire(made.Modules, world, identity.World, (block, m, roots, memory) => {
-                var code = Bodies.Linked(Body(m), roots, n => made.Modules.TryGetValue(n, out var p) ? Body(p) : null);
+                var code = Bodies.Linked(Body(m), roots, n => made.Modules.TryGetValue(n, out var p) ? Body(p) : null, origin: origins.Add);
                 var interpreter = new Interpreter(code, memory) {
                     MemoryBase = CallRecords.Begins,
                     Reached = (i, address, size) => { if (i is Pir.Store) Written((int)address, size); },
@@ -346,7 +347,7 @@ internal static partial class Why {
             var start = points.Last(p => p.Tick < tick);
             Restart(start);
             while (now + 1 < tick) Advance();
-            slice = new Slice(made, world, Last, tick, startTick, removed);
+            slice = new Slice(made, world, Last, tick, startTick, removed, origins);
             Advance();
             foreach (var run in linked.Keys) run.Observe = null;
             var result = slice;

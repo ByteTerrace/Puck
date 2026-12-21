@@ -9,7 +9,7 @@ public static class Programs {
         "src/node src/std src/os src/gpu",
         "src/stub/*.puck src/stub/win src/stub/test-root src/std",
         "src/stub/*.puck src/stub/linux src/stub/test-root src/std",
-        "src/selector src/std src/stub/gates.puck src/stub/cas.puck src/stub/http.puck src/stub/records.puck src/stub/terminal.puck src/stub/win",
+        "src/selector src/std src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/http.puck src/stub/records.puck src/stub/terminal.puck src/stub/win",
     ];
 
     /// <summary>Finds the vNext root or null, searching upward from <paramref name="start"/> (default cwd).</summary>
@@ -228,6 +228,15 @@ public sealed partial class ReferencePages {
                     foreach (var line in lines.Select(l => l.Key == 0 ? new(n.Item.Span.Start, l.Value) : l)  // Charge code before the first mark to the declaration.
                         .GroupBy(l => of.Position(l.Key).Line, (line, all) => (Line: line, Time: all.Sum(a => a.Value), At: all.Min(a => a.Key))).OrderByDescending(l => l.Time).Take(5)) {
                         say($"    {line.Time / lines.Values.Sum(),4:P0}  {Where(n.Page, line.At)}  {of.Text[line.At..].Split('\n')[0].TrimEnd()}");
+                    }
+                    // A version made for constant arguments has the loops of the function, and says the same of them.
+                    foreach (var d in (n.Page.Loops?.Value ?? []).Where(d => d.Function.Name.Split(FunctionSymbol.Made)[0] == name).DistinctBy(d => d.Loop.Mark.At)) {
+                        string Line(int at) => $"{Where(n.Page, at)}  {of.Text[at..].Split('\n')[0].TrimEnd()}";
+                        if (d.Why is null) {
+                            say($"  Runs on several cores, {d.Grain} {(d.Grain == 1 ? "step" : "steps")} at a time ({Told(d.Time)} for {d.Loop.Bound} steps on one):\n    {Line(d.Loop.Mark.At)}");
+                        } else {
+                            say($"  Runs on one core, as {d.Why}:\n    {Line(d.Because.Mark.At > 0 ? d.Because.Mark.At : d.Loop.Mark.At)}");
+                        }
                     }
                 }
             }
