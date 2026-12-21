@@ -68,6 +68,60 @@ static class WideLaws {
         return null;
     }
 
+    /// <summary>
+    /// Compares numbers of four words with every operator, signed and unsigned, among them pairs that are equal or differ in one bit of any word. The trees that are
+    /// drawn hardly ever give two values that are close to each other. Returns the first difference from <see cref="BigInteger"/>, or null.
+    /// </summary>
+    static string? Close(Random rng, int runs) {
+        // A number is high * 2^Low + low, and high has the sign.
+        const int Low = 120, High = 125;
+        var (functions, text) = (new List<(string Name, string Op, bool Signed)>(), new System.Text.StringBuilder("module A\n"));
+        foreach (var signed in new[] { true, false }) {
+            var (type, from) = signed ? ("i128", $"-(1 << {High})") : ("u128", "0");
+            foreach (var op in new[] { "<", "<=", ">", ">=", "==", "!=" }) {
+                var name = $"f{functions.Count}";
+                functions.Add((name, op, signed));
+                text.Append($$"""
+                    fn {{name}}_compared(a: {{type}} in {{from}}..1 << {{High}}, b: {{type}} in 0..1 << {{Low}}, c: {{type}} in {{from}}..1 << {{High}}, d: {{type}} in 0..1 << {{Low}}) -> bool {
+                      return a * (1 << {{Low}}) + b {{op}} c * (1 << {{Low}}) + d
+                    }
+                    fn {{name}}_joined(high: u64, low: u64) -> {{type}} { return wrap((u128(high) << 64) | low) }
+                    export fn {{name}}(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64) -> i32 {
+                      let answer = {{name}}_compared(
+                        a = {{name}}_joined(high = a, low = b),
+                        b = {{name}}_joined(high = c, low = d),
+                        c = {{name}}_joined(high = e, low = f),
+                        d = {{name}}_joined(high = g, low = h),
+                      ) else { return 2 }
+                      return if answer then 1 else 0
+                    }
+
+                    """);
+            }
+        }
+        var made = new Session().Compile([new Source("close.puck", text.ToString())], false);
+        Assert.True(made.Succeeded, $"comparisons of four words are refused: {string.Join('\n', made.All.Take(3))}");
+        string[] roots = [.. functions.Select(f => f.Name)];
+        using var native = Native.Load(Inliner.Run(made.Modules["A"].Pir!, roots), roots);
+        foreach (var (name, op, signed) in functions) {
+            var (least, most) = (signed ? -(BigInteger.One << (High + Low)) : 0, (BigInteger.One << (High + Low)) - 1);
+            for (var run = 0; run < runs; run++) {
+                BigInteger Any() => least + ((new BigInteger(Enumerable.Range(0, 32).Select(_ => (byte)rng.Next(256)).ToArray(), true) >> rng.Next(250)) % (most - least + 1));
+                var x = rng.Next(8) switch { 0 => least, 1 => most, _ => Any() };
+                var y = rng.Next(5) switch { 0 => Any(), 1 => x, _ => x + ((rng.Next(2) == 0 ? 1 : -1) * (BigInteger.One << rng.Next(High + Low))) };
+                y = BigInteger.Clamp(y, least, most);
+                long[] Words(BigInteger v) {
+                    var (high, low) = (v >> Low, v & ((BigInteger.One << Low) - 1));
+                    return [.. new[] { high >> 64, high, low >> 64, low }.Select(w => (long)(ulong)(w & ulong.MaxValue))];
+                }
+                var want = op switch { "<" => x < y, "<=" => x <= y, ">" => x > y, ">=" => x >= y, "==" => x == y, _ => x != y } ? 1UL : 0;
+                var got = (ulong)native.Call(name, [.. Words(x), .. Words(y)]);
+                if (got != want) return $"{x} {op} {y} gives {got} and not {want}";
+            }
+        }
+        return null;
+    }
+
     /// <summary>Checks that a widened product range counted in steps of its unit causes a fixed-answer mismatch.</summary>
     public static void Planted() {
         Plants.Now = Plants.InSteps;
@@ -125,6 +179,8 @@ static class WideLaws {
         }
         Assert.True(Answered() is not { } wrong, $"fixed answer: {Answered()}");
         var rng = new Random(seed);
+        var close = Close(rng, 300);
+        Assert.True(close is null, $"seed {seed}: {close}");
         var (accepted, past, refused, values) = (0, 0, 0, 0);
         for (var m = 0; m < modules; m++) {
             var cases = Drawn(rng);

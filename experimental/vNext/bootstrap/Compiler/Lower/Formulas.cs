@@ -149,17 +149,30 @@ public sealed partial class Lowering {
             return Product(a, Num(n, (int)n.GetBitLength() + 1), bits);
         }
 
-        Value CompareNumbers(Cmp op, Number a, Number b) {
+        /// <param name="nonnegative">Whether neither number can be negative, so that the top words compare as they are.</param>
+        Value CompareNumbers(Cmp op, Number a, Number b, bool nonnegative = false) {
             if (!a.Multi && !b.Multi) return Test(op, a.Low, b.Low);
-            // From the lowest word up: unsigned below the top, signed at it, each word deciding unless it is equal.
             var bits = Math.Max(a.Bits, b.Bits);
             var (x, y) = (Resize(a, bits).Words, Resize(b, bits).Words);
-            var answer = Test(op, x[0], y[0]);
-            for (var i = 1; i < x.Length; i++) {
-                var (p, q) = i == x.Length - 1 ? (As(x[i], I64), As(y[i], I64)) : (x[i], y[i]);
-                answer = Take(Test(Cmp.Eq, x[i], y[i]), answer, Test(op, p, q));
+            if (op is Cmp.Eq or Cmp.Ne) {
+                var differences = x.Zip(y, (p, q) => Op(Arith.Xor, p, q)).Aggregate((p, q) => Op(Arith.Or, p, q));
+                return Test(op, differences, Integer(U64, 0));
             }
-            return answer;
+            // a > b is b < a, and a >= b is not a < b.
+            if (op is Cmp.Gt or Cmp.Le) (x, y) = (y, x);
+            if (!nonnegative) {
+                // With the sign bits flipped, signed numbers are in the order of unsigned ones.
+                var sign = Integer(U64, BigInteger.One << 63);
+                (x[^1], y[^1]) = (Op(Arith.Xor, x[^1], sign), Op(Arith.Xor, y[^1], sign));
+            }
+            // The smaller number needs a borrow past the top word when the other one is taken from it.
+            var borrow = Constant(PType.Bool, 0);
+            for (var i = 0; i < x.Length; i++) {
+                var next = new Value(Fresh("borrow"), PType.Bool);
+                Add(new Carry(new Value(Fresh("word"), U64), next, true, x[i], y[i], borrow));
+                borrow = next;
+            }
+            return op is Cmp.Lt or Cmp.Gt ? borrow : Test(Cmp.Eq, borrow, Constant(PType.Bool, 0));
         }
         Number SelectNumber(Value p, Number a, Number b) {
             if (!a.Multi && !b.Multi) return new(Take(p, a.Low, b.Low));
@@ -321,7 +334,7 @@ public sealed partial class Lowering {
                 return Test(op switch { Cmp.Gt => Cmp.Ge, Cmp.Le => Cmp.Lt, Cmp.Lt or Cmp.Ge => op, Cmp.Eq or Cmp.Ne => throw new UnreachableException("an equality is not shifted") }, Op(Arith.Shr, op is Cmp.Gt or Cmp.Le ? Op(Arith.Sub, a, 1) : a, (int)count.GetBitLength() - 1), b);
             }
             Number Of(Formula f) => Scale(Numerators(f)[0], f.Count(unit), bits);
-            return CompareNumbers(c.Op, Of(x), Of(y));
+            return CompareNumbers(c.Op, Of(x), Of(y), x.Bounds.Low >= 0 && y.Bounds.Low >= 0);
         }
 
         // Round-to-nearest-even right shift of a 64-bit value: add bias directly if it fits in i64, otherwise add carry after shifting.
