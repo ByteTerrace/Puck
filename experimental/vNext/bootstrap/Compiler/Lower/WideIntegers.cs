@@ -184,6 +184,16 @@ public sealed partial class Lowering {
             return made;
         }
 
+        /// <summary>The nearest floating-point number. The largest <c>float32</c> is less than 2^128, so a larger magnitude gives infinity, as the largest of <c>u128</c> does.</summary>
+        Value Floated(Number x, bool signed, PType to) {
+            var below = signed ? BelowZero(x) : null;
+            var size = below is null ? x : Magnitude(x, below);
+            var near = Emit(v => new Conversion(v, ConvertOp.Convert, As(Resize(size, 128).Low, PType.Of(Kind.U128))), "near", to);
+            var over = Test(Cmp.Ne, Op(Arith.Or, size.Words[2], size.Words[3]), Integer(U64, 0));
+            var made = Emit(v => new Select(v, over, Constant(to, BitConverter.SingleToUInt32Bits(float.PositiveInfinity)), near), "t", to);
+            return below is null ? made : Emit(v => new Select(v, below, Emit(n => new Unary(n, UnaryOp.Neg, made), "n", to), made), "t", to);
+        }
+
         Value[] Converted(Cast c) {
             var (from, to) = (c.A.Type.Pir!, c.Type.Pir!);
             var x = Words(c.A);
@@ -197,6 +207,7 @@ public sealed partial class Lowering {
                 if (ends.Low > source.Low) x = SelectNumber(CompareNumbers(Cmp.Lt, x, Num(ends.Low, WideBits), signs), Num(ends.Low, WideBits), x);
             }
             if (to.IsWide) return x.Words;
+            if (to.IsFloat) return [Floated(x, from.IsSigned && c.A.Range.Low < 0, to)];
             if (to.IsFixed) return [Emit(v => new Conversion(v, ConvertOp.Convert, As(x.Low, I64)), "t", to)];
             return [to.Width > WordBits ? As(Resize(x, to.Width).Low, to) : As(x.Low, to)];
         }

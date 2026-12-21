@@ -93,6 +93,18 @@ static class LongLaws {
             yield return new("return lzcnt(a)", "u32", (a, _, _) => width - (int)a.GetBitLength());
             yield return new("return tzcnt(a)", "u32", (a, _, _) => a.IsZero ? width : Enumerable.Range(0, width).First(k => !(a >> k).IsEven));
         }
+        yield return Own("return table[n % 3]", (_, _, n) => Table(t)[n % 3]);
+        if (PType.Of(t).IsWide) {
+            // Each half has laws of its own for `float32`, so the whole is held to them.
+            var half = t.IsSigned ? Kind.I128 : Kind.U128;
+            var part = $"clamp(a, {Int.MinOf(half)}, {Int.MaxOf(half)})";
+            yield return Truth($"float32({part}) == float32({half.Name}({part}))", (_, _) => true);
+            // What a number between 2^127 and 2^128 gives lies on either side of this one, and is not asked.
+            var between = 3 * (BigInteger.One << 126);
+            BigInteger? Beyond(BigInteger a) => a >= BigInteger.One << 128 ? 1 : a <= BigInteger.One << 127 ? 0 : null;
+            yield return new($"return if float32(a) > {between}.0 then 1 else 0", "u32", (a, _, _) => Beyond(a));
+            if (t.IsSigned) yield return new($"return if float32(a) < -{between}.0 then 1 else 0", "u32", (a, _, _) => Beyond(-a));
+        }
         // Between the widths, each way.
         foreach (var k in new[] { Kind.U8, Kind.I16, Kind.U32, Kind.I32, Kind.U64, Kind.I64 }.Concat(Types).Where(k => k != t)) {
             var (least, most) = (Int.MinOf(k), Int.MaxOf(k));
@@ -102,6 +114,8 @@ static class LongLaws {
             yield return Truth($"a < {k.Name}(clamp(b, 0, 100))", (a, b) => a < BigInteger.Clamp(b, 0, 100));
         }
     }
+
+    static BigInteger[] Table(Kind t) => [Int.MinOf(t), 5, Int.MaxOf(t) - 1];
 
     /// <summary>The numbers that are tried: the edges of each word, and some whose words are all zeros, all ones or drawn.</summary>
     static List<BigInteger> Numbers(Kind t, Random rng) {
@@ -113,7 +127,7 @@ static class LongLaws {
         return [.. edges.Concat(runs).Distinct()];
     }
 
-    static string Program(Kind t, IReadOnlyList<Operation> all) => Regex.Replace("module Long\n" + string.Concat(all.Select((o, i) => $$"""
+    static string Program(Kind t, IReadOnlyList<Operation> all) => Regex.Replace($"module Long\nconst table: [T; 3] = [{string.Join(", ", Table(t))}]\n" + string.Concat(all.Select((o, i) => $$"""
         fn f{{i}}(a: T, b: T, n: u32 in 0..{{Int.Width(t)}}) -> {{o.Gives}} { {{o.Body}} }
         fn g{{i}}(from: [T], by: [u32 in 0..{{Int.Width(t)}}], to: &[{{o.Gives}}]) {
           for k in 0..length(to) bound 65536 {
