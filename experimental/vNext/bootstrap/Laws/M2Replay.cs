@@ -27,7 +27,7 @@ public static class M2Replay {
         var first = Edit(Edit(Slices.Text, "rate 60", "rate 2520"), "cpu 64 KiB", "cpu 1 MiB");
         var constant = Edit(first, "accel: fixed64 = 0.004", "accel: fixed64 = 0.006");
         // Add the spin state field so automatic migration populates its default value.
-        var spin = Edit(Edit(constant, "  vel: fixed64x2 = (0, 0)\n", "  vel: fixed64x2 = (0, 0)\n  spin: fixed64 = 0.25\n"), "  pos = clamp(pos + vel, (-1, -1), (1, 1))\n", "  pos = clamp(pos + vel, (-1, -1), (1, 1))\n  spin = spin + steer.dir.x * 0.01\n");
+        var spin = Edit(Edit(constant, "  vel: fixed64x2 = (0, 0)\n", "  vel: fixed64x2 = (0, 0)\n  spin: fixed64 = 0.25\n"), "  pos = clamp(pos + vel, (-1, -1), (1, 1))\n", "  pos = clamp(pos + vel, (-1, -1), (1, 1))\n  spin = spin + steer.left_stick.x * 0.01\n");
         var last = Edit(spin, "accel: fixed64 = 0.006", "accel: fixed64 = 0.002");
         return [Made(0, first, "0.004", null), Made(2501, constant, "0.006", null), Made(5001, spin, "0.006", 100), Made(7501, last, "0.002", 100)];
     });
