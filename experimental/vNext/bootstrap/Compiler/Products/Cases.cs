@@ -53,6 +53,25 @@ public static class Cases {
             if (last.All.Count > 0) told.Add($"its edits leave {Count(last.All.Count, "diagnostic")}:\n{string.Join('\n', last.All)}");
         }
         if (result.All.Count == 0) told.AddRange(new Trials().Try(result).Select(d => d.ToString()!));
+        if (result.All.Count == 0) told.AddRange(Unmade(result));
+        return told;
+    }
+
+    /// <summary>
+    /// Waits for the code of every module, which is made beside the check, and tells where making it was refused or failed. A check
+    /// that ended before would call a program good that cannot be built: tests ask only for the code that they run.
+    /// </summary>
+    public static List<string> Unmade(Compiled result) {
+        var told = new List<string>();
+        foreach (var m in result.Modules.Values.OrderBy(m => m.Name, StringComparer.Ordinal)) {
+            try {
+                _ = m.Made;
+            } catch (Formats.Refusal r) {
+                told.Add($"{m.Name}: error {r.Code}: {r.Message}");
+            } catch (Exception e) when (e is not OutOfMemoryException) {
+                told.Add($"{m.Name}: the compiler failed while it made the module's code, which is a fault of puckc and not of the program: {e.GetType().Name}: {e.Message}\n{e.StackTrace?.Split('\n')[0].Trim()}");
+            }
+        }
         return told;
     }
 
