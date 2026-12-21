@@ -717,7 +717,7 @@ public sealed partial class Checker {
     Checker Quiet(Diagnostics? to = null) {
         var quiet = new Checker(module.Syntax, to ?? new Diagnostics(), doors, module.Previous, null, broken) {
             where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen,
-            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, ownState = ownState, tried = showing || tried, choosing = choosing, cuts = cuts,
+            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, widest = widest, ownState = ownState, tried = showing || tried, choosing = choosing, cuts = cuts,
         };
         // Share signature so decimal inference knows whether `float32` is in scope, but use a fresh function object to isolate calls and effects.
         quiet.current.Result = current.Result;
@@ -2482,7 +2482,7 @@ public sealed partial class Checker {
             var saved = flow;
             flow = flow.Clone();
             Narrow(condition, truth);
-            var value = Behind(() => low is null ? Bind(arm, type) : Low(arm, low) ?? UnknownValue, truth ? ifTrue : ifFalse);
+            var value = Behind(() => low is null ? Bind(arm, type) : Low(arm, low), truth ? ifTrue : ifFalse);
             flow = saved.Past(flow);
             return value;
         }
@@ -2924,26 +2924,33 @@ public sealed partial class Checker {
     /// where it is not about single whole numbers.
     /// </summary>
     Expr? Cut(Syntax s, Ty? place) {
-        if (where == Where.Shader || (place ?? Widest(s)) is not Ty.Plain { IsWhole: true, Type.IsVector: false } type) return null;
-        var tried = Quiet();
-        return tried.Unwrapped(() => tried.Lowest(s, type)) is null ? null : Unwrapped(() => Lowest(s, type));
+        if (where == Where.Shader || !Wholly(s) || (place ?? Widest(s)) is not Ty.Plain { IsWhole: true, Type.IsVector: false } type) return null;
+        return Unwrapped(() => Lowest(s, type));
     }
+
+    /// <summary>What <see cref="Widest"/> said of each expression of this function. Without it, a <c>wrap</c> in a <c>wrap</c> would bind everything in it twice at each level.</summary>
+    Dictionary<(bool Choosing, Syntax At), Ty> widest = [];
 
     /// <summary>The type that the operands of <paramref name="s"/> meet in.</summary>
     Ty Widest(Syntax s) {
+        if (widest.TryGetValue((choosing, s), out var known)) return known;
         var quiet = Quiet();
-        return quiet.WithWrapping(true, () => quiet.Bind(s, null)).Type.Bare;
+        return widest[(choosing, s)] = quiet.WithWrapping(true, () => quiet.Bind(s, null)).Type.Bare;
     }
 
+    /// <summary>Whether <paramref name="s"/> is one whole number, so that its low bits can be taken. Parts that meet in no type still do in an exact value.</summary>
+    bool Wholly(Syntax s) => Flexible(s) || Widest(s) is { IsUnknown: true } or Ty.Plain { IsWhole: true, Type.IsVector: false };
+
     /// <summary>As <see cref="Low"/>, worked out in the type of the operands where that has as many bits: the low ones are the same, and nothing is converted before the end.</summary>
-    Expr? Lowest(Syntax s, Ty.Plain type) {
+    Expr Lowest(Syntax s, Ty.Plain type) {
         if (Widest(s) is not Ty.Plain { IsWhole: true, Type.IsVector: false } own || own == type || own.Type.Width < type.Type.Width) return Low(s, type);
-        return Low(s, own) is not { } made ? null : made.Type.IsUnknown ? made : made is Literal ? Whole(made.Range.Low, type)
+        var made = Low(s, own);
+        return made.Type.IsUnknown ? made : made is Literal ? Cyclic(made.Range.Low, type)
             : made.Range.Within(Range.Of(type.Type)) ? In(made, type) : new Cast(type, ConvertOp.Wrap, made) { Range = Range.Of(type.Type) };
     }
 
     /// <summary>The number of <paramref name="type"/> with the low bits of <paramref name="n"/>.</summary>
-    static Expr Whole(BigInteger n, Ty.Plain type) {
+    static Expr Cyclic(BigInteger n, Ty.Plain type) {
         var (full, size) = (Range.Of(type.Type), BigInteger.One << type.Type.Width);
         return Constant(type, ((n - full.Low) % size + size) % size + full.Low);
     }
@@ -2954,10 +2961,12 @@ public sealed partial class Checker {
     bool cuts;
 
     /// <summary>The low bits of the exact value of <paramref name="s"/>, as many as <paramref name="type"/> has. Sums, products and bits are made from the low bits of their parts.</summary>
-    Expr? Low(Syntax s, Ty.Plain type) {
+    Expr Low(Syntax s, Ty.Plain type) {
         while (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) s = s.Nodes[0];
-        Expr Bits(Expr e) => e.Type.IsUnknown || e.Type == type ? e : e is Literal ? Whole(e.Range.Low, type) : e.Range.Within(Range.Of(type.Type)) ? In(e, type) : new Cast(type, ConvertOp.Wrap, e) { Range = Range.Of(type.Type) };
-        if (Flexible(s) && Exactly(s) is { } known) return Whole(known, type);
+        Expr Bits(Expr e) => e.Type.IsUnknown || e.Type == type ? e : e is Literal ? Cyclic(e.Range.Low, type) : e.Range.Within(Range.Of(type.Type)) ? In(e, type) : new Cast(type, ConvertOp.Wrap, e) { Range = Range.Of(type.Type) };
+        // What has no exact form of its own is taken as a place of the type takes it.
+        Expr Whole() => Coerce(WithWrapping(true, () => Bind(s, type)), type, s.Span);
+        if (Flexible(s) && Exactly(s) is { } known) return Cyclic(known, type);
         // A `let` that stands for its expression holds its low bits already.
         if (s.Kind == SyntaxKind.Name && Find(s.Text) is { } let && stands.TryGetValue(let, out var stood) && stood.Type is Ty.Plain { Type.IsVector: false } its0 && its0.Type.Width >= type.Type.Width
             && Now(stood.Wrapped) is { } held) {
@@ -2967,35 +2976,36 @@ public sealed partial class Checker {
         if (s is { Kind: SyntaxKind.Binary, Nodes.Count: >= 2, Operator: { } op } && !s.Has("and") && !s.Has("or") && !Doubled(s)
             && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul or Arith.And or Arith.Or or Arith.Xor or Arith.Shl && ArithOf(op.Kind) is { } arith) {
             var (l, r) = (s.Nodes[0], s.Nodes[^1]);
-            if (Low(l, type) is not { } a) return null;
+            var a = Low(l, type);
             if (arith == Arith.Shl) {
                 var count = Exact(r);
                 if (a.Type.IsUnknown || count.Type.IsUnknown) return UnknownValue;
-                return count.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } ? IntegerArithmetic(arith, type, a, count.Range.Within(Range.Of(type.Type)) ? In(count, type) : count, l.Span, r.Span, s.Span, Mode.Wrap) : null;
+                return count.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } ? IntegerArithmetic(arith, type, a, count.Range.Within(Range.Of(type.Type)) ? In(count, type) : count, l.Span, r.Span, s.Span, Mode.Wrap) : Whole();
             }
-            if (Low(r, type) is not { } b) return null;
+            var b = Low(r, type);
             return a.Type.IsUnknown || b.Type.IsUnknown ? UnknownValue : IntegerArithmetic(arith, type, a, b, l.Span, r.Span, s.Span, Mode.Wrap);
         }
         if (s is { Kind: SyntaxKind.Unary, Nodes.Count: 1, Operator.Kind: TokenKind.Minus }) {
-            return Low(s.Nodes[0], type) is not { } a ? null : a.Type.IsUnknown ? a : IntegerArithmetic(Arith.Sub, type, Constant(type, 0), a, s.Span, s.Span, s.Span, Mode.Wrap);
+            var a = Low(s.Nodes[0], type);
+            return a.Type.IsUnknown ? a : IntegerArithmetic(Arith.Sub, type, Constant(type, 0), a, s.Span, s.Span, s.Span, Mode.Wrap);
         }
         // A conversion cuts where it stands.
         if (s.Kind == SyntaxKind.Invoke && s.Nodes[0] is { Kind: SyntaxKind.Name } name && ArgumentsOf(s) is [{ Name: null, Value: var inner }] && NumberNamed(name) is { Type: { IsInt: true, IsVector: false } there }
-            && new Ty.Plain(there) is var its && Lowest(inner, its) is { } cut) {
-            return Bits(cut);
+            && Wholly(inner) && new Ty.Plain(there) is var its) {
+            return Bits(Lowest(inner, its));
         }
         if (s.Kind == SyntaxKind.Conditional) {
             var said = diagnostics.All.Count;
             arms = type;
             var chosen = Conditional(s, type);
-            return chosen.Type.IsUnknown && diagnostics.All.Count == said ? null : chosen;
+            return chosen.Type.IsUnknown && diagnostics.All.Count == said ? Whole() : chosen;
         }
         var outer = cuts;
         cuts = true;
         var exact = Exact(s);
         cuts = outer;
         if (exact.Type.IsUnknown) return exact;
-        if (exact.Type is not Ty.Plain { IsWhole: true, Type.IsVector: false }) return null;
+        if (exact.Type is not Ty.Plain { IsWhole: true, Type.IsVector: false }) return Whole();
         return PastWide(exact) ? Bad("R001", s.Span, new($"{Quoted(Text(s.Span), "This")} needs more than 128 bits") {
             Help = "Cut a part of it with a `wrap(...)` of its own.",
         }, Stand(s.Span, $"wrap({s.Text})")) : Bits(exact);

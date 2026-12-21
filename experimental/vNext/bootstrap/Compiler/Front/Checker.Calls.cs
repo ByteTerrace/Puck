@@ -1171,8 +1171,8 @@ public sealed partial class Checker {
             case "length": return first.Kind != SyntaxKind.Text ? Unsaid(first) ? UnknownValue : Bad("T001", first.Span, Uncounted(first), Stand(s.Span, "0"))
                 : Constant(Ty.U64, System.Text.Encoding.UTF8.GetByteCount(first.Tree.TokenAt(first.First).Value!));
             default:
-                if (cuts && NumberNamed(s.Nodes[0]) is { Type: { IsInt: true, IsVector: false } there } && Lowest(first, new Ty.Plain(there)) is { } low) return low;
-                return Conversion(s, name, first, wrapping ? Mode.Wrap : Mode.Proved);
+                if (cuts && NumberNamed(s.Nodes[0]) is { Type: { IsInt: true, IsVector: false } there } && Wholly(first)) return Lowest(first, new Ty.Plain(there));
+                return Conversion(s, name, first, wrapping || cuts ? Mode.Wrap : Mode.Proved);
         }
     }
 
