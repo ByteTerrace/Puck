@@ -2,7 +2,7 @@
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, at relative source offsets.
-world cells, code 323d5c77d579c6f433fa7b743525a578aa8c179ba09e53126bae96b6a3ee4d7a
+world cells, code cdbba579b78aab6ae995af437245ea38a4b13860a3376a6d8c5b055cd5996792
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Bits.spread2 512.00 a tick, 307200 calls (x)

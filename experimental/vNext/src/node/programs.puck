@@ -166,7 +166,7 @@ export fn reads(program: [u8], arena: u32) -> bool {
     var bytes: u64 = 0
     match op.act {
       copy, call { bytes = op.count }
-      sext, zext { bytes = wrap(op.count * u64(op.narrow)) }
+      sext, zext { bytes = wrap(op.count * op.narrow) }
       shrink { bytes = Wholes.ceil_divide(a = u64(op.count), b = 64) * 8 }
       gone { bytes = sat(op.count * length(op.bytes)) }
       none, nullh, begin, put, repeat, hold { }
@@ -192,7 +192,7 @@ export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
 
 fn add_text(h: &Sha256.Hash, text: [u8]) {
   let count = stack([u8; 2])
-  store(u16, count, wrap(u16(length(text))))
+  store(u16, count, wrap(length(text)))
   Sha256.update(h = &h, data = count)
   Sha256.update(h = &h, data = text)
 }
