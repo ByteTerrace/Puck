@@ -15,6 +15,13 @@ export fn around(center: fixed64xN, half: fixed64xN) -> Box(N) where N in 2..=3 
 
 /// Returns `true` if box `of` is empty (any minimum coordinate exceeds its maximum).
 export fn is_empty(of: Box(N)) -> bool where N in 2..=3 { return any(of.least > of.greatest) }
+// Gallery model, not recorded: the broad phase meets a body's box with the boxes of up to 32 colliders near it
+// (worlds/standard/collision-policy.puck:7). A body stands 2.06 m tall and 0.7 m wide (worlds/gallery/building/layout.puck:644).
+// What two boxes share is empty for most pairs.
+usual pairs(at: fixed64x3 in -28..=86, near: fixed64x3 in -4..=4, size: fixed64x3 in 0.1..=8) {
+  let body: fixed64x3 = (0.7, 2.06, 0.7)
+  is_empty(of = Box(least = max(at, at + near), greatest = min(at + body, at + near + size)))
+}
 
 /// Returns `true` if boxes `a` and `b` share at least one point (inclusive of boundaries).
 export fn overlap(a: Box(N), b: Box(N)) -> bool where N in 2..=3 {
@@ -28,6 +35,11 @@ example {
   not overlap(a = a, b = grown(of = a, by = fixed64x2(-2)))
 }
 
+// Gallery model, not recorded: the same pairs, asked whether they overlap (worlds/standard/collision-policy.puck:7).
+usual pairs(at: fixed64x3 in -28..=86, near: fixed64x3 in -4..=4, size: fixed64x3 in 0.1..=8) {
+  let body: fixed64x3 = (0.7, 2.06, 0.7)
+  overlap(a = Box(least = at, greatest = at + body), b = Box(least = at + near, greatest = at + near + size))
+}
 /// Returns the intersection of boxes `a` and `b`, or `none` if they do not overlap.
 export fn cut(a: Box(N), b: Box(N)) -> Box(N)? where N in 2..=3 {
   let both = Box(least = max(a.least, b.least), greatest = min(a.greatest, b.greatest))
@@ -174,4 +186,11 @@ export fn crossed3(of: Box(3), from: fixed64x3, by: fixed64x3) -> Span? {
   }
   if mul_wide(z.a, z.d) > mul_wide(z.c, z.b) { return none }
   return Span(enters = part(a = z.a, b = z.b), leaves = part(a = z.c, b = z.d))
+}
+
+// Gallery model, not recorded: a moving body sweeps each slice of its move, no longer than half its radius of 0.35 m,
+// against the colliders near it (docs/reference/physics.md:484; worlds/gallery/building/layout.puck:644): 1 to 3 slices a
+// tick at 5 to 15 m/s and 30 Hz.
+usual sweeps(from: fixed64x3 in -2..=2, by: fixed64x3 in -0.175..=0.175, size: fixed64x3 in 0.1..=4) {
+  crossed3(of = Box(least = fixed64x3(0), greatest = size), from = from, by = by)
 }
