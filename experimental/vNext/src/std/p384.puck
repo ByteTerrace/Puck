@@ -27,8 +27,8 @@ const base_y: [u64; 6] = [
 ]
 
 // All words below stand with the least significant first.
-const all: u64 = greatest(u64)
-const low_half = (1 << 32) - 1
+const all = greatest(u64)
+const low_half = greatest(u32)
 
 // p = 2^384 - 2^128 - 2^96 + 2^32 - 1
 const p_words: [u64; 6] = [low_half, all - low_half, all - 1, all, all, all]

@@ -2,6 +2,7 @@
 /// `query` samples the 27 neighboring cells under an inspection budget and retains the nearest points. Matches the old
 /// engine's FixedSpatialNeighborhood over `Sorts.by_key`.
 module Neighborhoods
+import Chance
 import Sorts
 import Wholes
 
@@ -693,13 +694,7 @@ fn as_singles(cells: [Cell], center: i64x3, near: [Cell; 27], got: Gathered) -> 
   return seen == got.seen and lookups == got.lookups and available == got.available
 }
 
-// splitmix64.
-fn mixed(x: u64) -> u64 {
-  var z = wrap(x + 0x9E3779B97F4A7C15)
-  z = wrap((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9)
-  z = wrap((z ^ (z >> 27)) * 0x94D049BB133111EB)
-  return z ^ (z >> 31)
-}
+fn mixed(x: u64) -> u64 { return Chance.splitmix64(seed = x, index = 0) }
 
 // Maps `word` uniformly into `[-spread, spread]` in raw fixed64 steps.
 fn drawn(word: u64, spread: fixed64 in 0.5..=40) -> fixed64 {
@@ -805,10 +800,10 @@ fn any_kept(found: [Near], index: u32) -> bool {
 }
 
 fn hashed(found: [Near]) -> u64 {
-  var h: u64 = 0xCBF29CE484222325
+  var h = Chance.fnv_start
   for k in 0..length(found) {
-    h = wrap((h ^ (found[k].index)) * 0x100000001B3)
-    h = wrap((h ^ found[k].squared) * 0x100000001B3)
+    h = Chance.fnv(hash = h, word = found[k].index)
+    h = Chance.fnv(hash = h, word = found[k].squared)
   }
   return h
 }
