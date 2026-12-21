@@ -59,7 +59,8 @@ public sealed partial class Selector {
                 narrowed.Add(b.Result.Name, b);
             }
         }
-        foreach (var c in Rewrite.All(r).OfType<Construct>().Where(c => Packed(c.Result.Type) && ShuffleOf(c) is not null)) {
+        // A loose vector is made from its lanes, never by a shuffle, so its parts are not absorbed by one.
+        foreach (var c in Rewrite.All(r).OfType<Construct>().Where(c => Packed(c.Result.Type) && !loose.Contains(c.Result.Name) && ShuffleOf(c) is not null)) {
             foreach (var p in c.Parts) {
                 shuffled[p.Name] = shuffled.GetValueOrDefault(p.Name) + 1;
             }
