@@ -602,12 +602,12 @@ picks the steps, and a block whose one value is that of each step.
 let moored = count(for b in boats where b.moored)
 let tonnage = sum(for b in boats where b.moored { b.cargo })
 let alert = any(for b in boats where b.distress)
-let open = all(for i in 0..8 { depths[i] >= 4 })
+let open = all(for d in depths { d >= 4 })
 let deepest = max(for (id, b) in boats where not b.moored { b.draft }) else 0
 ```
 
-- The loop goes over a range or the members of a population, as `for` does. Without a block, the value of a step is
-  what it goes over: `sum(for i in 0..8)` is 28.
+- The loop goes over a range, the elements of an array or a view, or the members of a population, as `for` does.
+  Without a block, the value of a step is what it goes over: `sum(for i in 0..8)` is 28.
 - `count` gives a `u32` up to the most steps, and takes no block (`T018`). `any` is `false` and `all` is `true` where no
   step is picked; `all` needs a block. `sum` takes numbers whose sum over the most steps fits their type (`R001`
   otherwise: give the block a wider type). `min` and `max` give `T?`, `none` where no step is picked.
@@ -667,6 +667,12 @@ the ends of its place: `let area: u256 = w * h else { ... }`. Such a value stand
 declares one. Bare integer endpoints give `u32`, or `i32` if either is
 negative. `while c bound N` tests before each iteration. Only node code
 permits `while c unbounded`.
+
+`for d in depths` goes over the elements of an array, a view or a table of
+numbers, first to last. It is `for i in 0..length(depths)` with `d` standing
+for `depths[i]`: it is checked as that loop and compiles to the same code.
+The element is read and not written, and is a value (`T048`): to change an
+element, or to go over structs that hold arrays, count and write `depths[i]`.
 
 `bound N` sets the iteration limit (at most 2³² − 1). A counted loop ends by
 itself and needs none, unless its range allows more iterations than that, as

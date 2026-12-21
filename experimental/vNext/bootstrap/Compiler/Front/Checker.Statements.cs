@@ -1838,8 +1838,18 @@ public sealed partial class Checker {
         } else if (s.Nodes[^2].Kind == SyntaxKind.Block) {
             Otherwise(s.Nodes[^2], result);
         }
+        return Counted(s.TextOf(n), n.Span, bare ? n.End : null, body, result, first, end, blocks, extra, trips, bound, asked);
+    }
+
+    /// <summary>
+    /// The loop that counts from <paramref name="first"/> up to <paramref name="end"/> with its body: what `for i in a..b` is once its
+    /// ends are known, and what a walk over the elements of a view counts with. <paramref name="walks"/> names the element of a walk
+    /// for the body and gives the statement that reads it at the start of each turn.
+    /// </summary>
+    Statement? Counted(string name, Span named, int? bareEnd, Syntax body, Ty result, Expr first, Expr end, Expr blocks, int extra, BigInteger trips, long bound, List<Statement>? asked,
+        Func<Variable, (Variable Each, Statement Reads)>? walks = null) {
         // Capture the range endpoint once before entry so mutations inside the body cannot affect it.
-        var stop = new Variable("stop", end.Type, VariableKind.Local, n.Span);
+        var stop = new Variable("stop", end.Type, VariableKind.Local, named);
         Become(Whole(stop), end);
         // For non-negative x / per, record stop * per <= x (negative division rounds toward zero, above x / per).
         var block = Unled(blocks) is Operate { Op: Arith.Div, A.Range.Low.Sign: >= 0 } div && Unled(div.B) is Literal { Range.Low: var per } && per > 1 && per <= int.MaxValue ? (int)per : 0;
@@ -1849,11 +1859,11 @@ public sealed partial class Checker {
         var all = Accumulators(body);
         var relations = Relations(body);
         Havoc(body);
-        var counter = new Variable(s.TextOf(n), first.Type, VariableKind.Local, n.Span);
+        var counter = new Variable(name, first.Type, VariableKind.Local, named);
         Introduce(counter);
         turning.Add(counter);
-        if (bare) {
-            counters[counter] = n.End;
+        if (bareEnd is { } written) {
+            counters[counter] = written;
         }
         var before = flow;
         flow = before.Clone();
@@ -1867,6 +1877,8 @@ public sealed partial class Checker {
         if (block > 0) {
             flow.Learn(new Term(counter, -block), block * (1 - extra), new Term(stop, -block));
         }
+        // A walk reads its element first in each turn; the name of the element is known to the body from here on.
+        var walked = walks?.Invoke(counter);
         var turns = BigInteger.Clamp(trips, 0, bound);
         var gained = Gains(body, result, all);
         Reach(flow, all, gained, BigInteger.Max(0, turns - 1));
@@ -1876,7 +1888,9 @@ public sealed partial class Checker {
         var paced = all.Where(a => a.Of.Type.Pir is { IsInt: true, IsVector: false } && gained.TryGetValue(KeyOf(a.Of), out var gain) && gain.High <= 1 && !a.Start.IsEmpty).ToList();
         paced.ForEach(a => flow.Learn(new Term(a.Of.Root, a.Of.Leaf), first.Range.Low - a.Start.High, new Term(counter, 0)));
         var statements = Loop(body, result, all, turns);
-        if (showing && current.Lets.Count < ExampleReport.MostLets) {
+        if (walked is { } reads) {
+            statements = new Seq<Statement>(statements.Prepend(reads.Reads));
+        } else if (showing && current.Lets.Count < ExampleReport.MostLets) {
             statements = new Seq<Statement>(statements.Prepend(Report(ExampleReport.Lets + ExampleReport.Let * current.Lets.Count, new Read(Whole(counter)))));
             current.Lets.Add(counter);
         }
@@ -1885,6 +1899,7 @@ public sealed partial class Checker {
         if (first.Range.High <= end.Range.Low + extra) {
             paced.ForEach(a => flow.Learn(new Term(a.Of.Root, a.Of.Leaf), first.Range.Low - extra - a.Start.High, new Term(stop, 0)));
         }
+        if (walked is { } done) Retire(done.Each);
         Retire(counter);
         turning.Remove(counter);
         this.before = asked;
