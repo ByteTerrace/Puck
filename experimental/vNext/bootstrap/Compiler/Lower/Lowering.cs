@@ -55,7 +55,7 @@ public sealed partial class Lowering {
     /// <summary>Lowers selected functions from a module mid-check for compile-time evaluation.</summary>
     internal static Module Only(ModuleSymbol module, IReadOnlyList<FunctionSymbol> functions) {
         var l = new Lowering(module);
-        return new Module(module.Name, Seq<PushBlock>.Empty, functions.Select(l.Called).SelectMany(Beside).ToArray()) { Tables = module.Tables.ToArray(), Externals = l.Externals() };
+        return new Module(module.Name, Seq<PushBlock>.Empty, functions.SelectMany(f => l.Called(f) is var made && f.Cycle is { Counts: true } ? [made, l.Entered(f, made)] : new[] { made }).SelectMany(Beside).ToArray()) { Tables = module.Tables.ToArray(), Externals = l.Externals() };
     }
 
     External[] Externals() => [.. module.Externals.Select(e => new External(e.Name, e.Convention, e.Library ?? "", e.Symbol, e.Version,
@@ -68,14 +68,19 @@ public sealed partial class Lowering {
         }
         // The body names the variables of the module it was checked in.
         Function There() => lower(kept.Module == module ? this : new Lowering(kept.Module, numbers) { beliefs = beliefs, explaining = explaining }, kept.Symbol);
-        var made = beliefs is null && !explaining ? kept.Lowered(numbers, There) : There();
+        var made = beliefs is null && !explaining ? kept.Lowered(numbers, f.Cycle is { } cycle ? $"{cycle.Depth > 0} {cycle.Bound > 0} {string.Join(' ', cycle.Faults)} {string.Join(' ', cycle.Functions)}" : null, There) : There();
         var by = f.Syntax.Span.Start - kept.Symbol.Syntax.Span.Start;
         return by == 0 ? made : made with { Body = Moved(made.Body), Blocks = made.Blocks.Select(b => b with { Body = Moved(b.Body) }).ToArray() };
         Region Moved(Region r) => r with { Body = r.Body.Select(i => Rewrite.Map(i, v => v, v => v, Moved) with { Mark = i.Mark.At > 0 ? new(i.Mark.At + by) : i.Mark }).ToArray() };
     }
 
     /// <summary>A function of this module as its callers call it. Its effect follows from its callees, so a kept body does not hold it.</summary>
-    Function Called(FunctionSymbol f) => Of(f, (l, g) => g.Steps ? l.Simulation(g) : l.Plain(g)) is var made && made.Effect == f.Effect && made.Inbound == f.Inbound ? made : made with { Effect = f.Effect, Inbound = f.Inbound };
+    Function Called(FunctionSymbol f) {
+        var made = Of(f, (l, g) => g.Steps ? l.Simulation(g) : l.Plain(g, f.Cycle));
+        // How deep the calls go follows from the other functions of the cycle.
+        if (f.Depth > 0) made = made with { Depth = f.Depth, Counted = f.Limits!.CountsDepth, Calls = f.Cycle!.Calls };
+        return made.Effect == f.Effect && made.Inbound == f.Inbound ? made : made with { Effect = f.Effect, Inbound = f.Inbound };
+    }
 
     Module Module() {
         var all = new List<Function>();
@@ -84,6 +89,7 @@ public sealed partial class Lowering {
         }
         foreach (var f in module.Functions) {
             all.Add(Called(f));
+            if (f.Cycle is { Counts: true }) all.Add(Entered(f, all[^1]));
         }
         if (module.Migrate is { } migrate) {
             all.Add(Migration(migrate));
@@ -177,16 +183,43 @@ public sealed partial class Lowering {
         return b.Finish("migrate", new[] { PType.U32 }, Effect.Sim, [b.Constant(PType.U32, 0)]);
     }
 
-    Function Plain(FunctionSymbol f) {
-        var b = new Body(this, f);
+    /// <param name="cycle">The cycle of calls on which the function lies, or null.</param>
+    Function Plain(FunctionSymbol f, Cycle? cycle) {
+        var b = new Body(this, f) { Cycle = cycle };
         foreach (var p in f.Parameters) {
             var leaves = p.Type.Leaves.ToList();
             b.Set(p, [.. leaves.Select((t, i) => b.Parameter(leaves.Count == 1 ? p.Name : $"{p.Name}{FunctionSymbol.Made}{i}", t))]);
         }
         var holds = f.Parameters.SelectMany(p => p.Type.Leaves.Select((t, i) => i > 0 || t != PType.Ptr ? default : p.Type is Ty.View { Count: null } v ? new Extent(v.Element.IsOpen ? 0 : v.Stride, b.Get(p)[1]) : new(Held(p.Type)))).ToArray();
+        if (holds.Any(h => h != default) && cycle is { Counts: true }) holds = [.. holds, .. cycle.Depth > 0 ? new Extent[] { default } : [], .. cycle.Bound > 0 ? new Extent[] { new(CallsLeftBytes) } : []];
+        if (cycle is { Depth: > 0 }) b.DepthLeft = b.Parameter($"{FunctionSymbol.Made}depth", PType.U32);
+        if (cycle is { Bound: > 0 }) b.CallsLeft = b.Parameter($"{FunctionSymbol.Made}calls", PType.Ptr);
         var results = f.Result.Leaves.ToArray();
         b.Run(f.Body);
-        return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Takes = Taken(f), Holds = holds.Any(h => h != default) ? holds : [], Behind = f.Any is null ? [] : Behind(f) };
+        return b.Finish(b.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Takes = Taken(f, b.Name), Holds = holds.Any(h => h != default) ? holds : [], Behind = f.Any is null ? [] : Behind(f) };
+    }
+
+    /// <summary>Bytes of the number of calls that are left, which the calls of a cycle count down in the frame of the function that entered it.</summary>
+    const int CallsLeftBytes = 4;
+
+    /// <summary>Makes the function that is called from outside the cycle of <paramref name="f"/>: it has the signature that is written, and begins the counts.</summary>
+    /// <param name="again">The function that the others of the cycle call.</param>
+    Function Entered(FunctionSymbol f, Function again) {
+        var b = new Body(this, f);
+        var cycle = f.Cycle!;
+        var given = again.Params.Take(again.Params.Count - (cycle.Depth > 0 ? 1 : 0) - (cycle.Bound > 0 ? 1 : 0)).Select(p => b.Parameter(p.Name, p.Type)).ToList();
+        var args = new List<Value>(given);
+        if (cycle.Depth > 0) args.Add(b.Constant(PType.U32, cycle.Depth - (f.Limits is { CountsDepth: true } ? 1u : 0)));
+        if (cycle.Bound > 0) {
+            var left = b.Emit(v => new Pir.Stack(v, CallsLeftBytes), "calls", PType.Ptr);
+            b.Keep(left, b.Constant(PType.U32, cycle.Bound - (f.Limits is { Bound: > 0 } ? 1u : 0)));
+            args.Add(left);
+        }
+        Value[] results = [.. again.Results.Select(t => b.Fresh(t))];
+        b.CallAgain(new Pir.Call(results, again.Name, args.ToArray()) { With = Taken(f, f.Name).Select(t => t is Behaviour takes ? new Filler.Function(takes.Name) : (Filler)new Filler.Type(new Ty.Open(f.Any!).Shape)).ToArray() });
+        return b.Finish(f.Name, again.Results, f.Effect, results) with {
+            Inbound = f.Inbound, Takes = Taken(f, f.Name), Holds = again.Holds.Take(given.Count).ToArray(), Behind = again.Behind.Take(given.Count).ToArray(),
+        };
     }
 
     /// <summary>What lies behind each parameter that is an address of something with a type left open, for <see cref="Function.Holds"/> of a version.</summary>
@@ -255,6 +288,13 @@ public sealed partial class Lowering {
 
         public Value? Old { get; set; }
         public Value? State { get; set; }
+        /// <summary>The cycle of calls on which this function lies, or null.</summary>
+        public Cycle? Cycle { get; init; }
+        /// <summary>The name of the function in PIR.</summary>
+        public string Name => Cycle is { Counts: true } ? function.Name + Cycle.Suffix : function.Name;
+        /// <summary>How many more calls can be open at once, and the address of how many more there can be in all, for a cycle that counts them.</summary>
+        public Value? DepthLeft { get; set; }
+        public Value? CallsLeft { get; set; }
         /// <summary>Tick and instance draw words read by random draws, loaded from <c>TickEnv</c> at entry, or <see langword="null"/> when nothing draws.</summary>
         public (Value Tick, Value D0, Value D1, Value D2)? Drawing { get; set; }
 
@@ -306,6 +346,10 @@ public sealed partial class Lowering {
             Add(make(v));
             return v;
         }
+
+        public Value Fresh(PType type) => new(Fresh("r"), type);
+        public void Keep(Value at, Value value) => Add(new Pir.Store(value, at, 0));
+        public void CallAgain(Pir.Call call) => Add(call);
 
         public Value Constant(PType type, params UInt128[] lanes) {
             var key = (type, new Seq<UInt128>(lanes.Length == type.Lanes ? lanes : Enumerable.Repeat(lanes[0], type.Lanes)));
@@ -1026,6 +1070,7 @@ public sealed partial class Lowering {
                 }
                 case OwnState: return [State!];
                 case Evaluated v: return v.Values;
+                case Allowed a: return [AllowedAgain(a.Of)];
                 case Invoke i: return Call(i);
                 default: throw new InvalidOperationException($"Unexpected expression node {e.GetType().Name} reached lowering.");
             }
@@ -1341,6 +1386,12 @@ public sealed partial class Lowering {
             Value[] Results(IEnumerable<PType> types) => [.. types.Select(t => new Value(Fresh("r"), t))];
             var results = Results(i.Type.Leaves);
             switch (i.Callee) {
+                case Callee.Local l when Cycle?.Functions.Contains(l.Function.Name) == true && Cycle.Counts:
+                    if (!i.Allowed) FaultPast(l.Function);
+                    if (DepthLeft is { } depth) args.Add(l.Function.Limits is { CountsDepth: true } ? Less(depth) : depth);
+                    if (CallsLeft is { } calls) args.Add(calls);
+                    Add(new Pir.Call(results, l.Function.Name + Cycle.Suffix, args.ToArray()) { With = Given(l.With) });
+                    break;
                 case Callee.Local l:
                     Add(new Pir.Call(results, l.Function.Name, args.ToArray()) { With = Given(l.With) });
                     break;
@@ -1357,6 +1408,34 @@ public sealed partial class Lowering {
                     break;
             }
             return results;
+        }
+
+        Value Less(Value left) => Emit(v => new Binary(v, Arith.Sub, Mode.Wrap, left, Constant(PType.U32, 1)), "left", PType.U32);
+        Value Any(Value left) => Emit(v => new Compare(v, Cmp.Ne, left, Constant(PType.U32, 0)), "more", PType.Bool);
+
+        /// <summary>Takes one call off those that are left in all if there is one and <paramref name="besides"/> holds, and returns whether it did.</summary>
+        Value Counted(Value? besides = null) {
+            var left = Emit(v => new Load(v, CallsLeft!, 0), "left", PType.U32);
+            var more = Any(left);
+            var allowed = besides is null ? more : Emit(v => new Binary(v, Arith.And, Mode.Proved, besides, more), "more", PType.Bool);
+            Keep(CallsLeft!, Emit(v => new Pir.Select(v, allowed, Less(left), left), "left", PType.U32));
+            return allowed;
+        }
+
+        /// <summary>Returns whether the limits of <paramref name="f"/> allow one more call from here, and counts it if they do.</summary>
+        Value AllowedAgain(FunctionSymbol f) {
+            if (Cycle?.Functions.Contains(f.Name) != true) {
+                return Constant(PType.Bool, 1);
+            }
+            var deeper = DepthLeft is { } depth && f.Limits!.CountsDepth ? Any(depth) : null;
+            return CallsLeft is not null && f.Limits!.Bound > 0 ? Counted(deeper) : deeper ?? Constant(PType.Bool, 1);
+        }
+
+        /// <summary>Ends in a fault if the limits of <paramref name="f"/> allow no more calls from here, and counts the call otherwise.</summary>
+        void FaultPast(FunctionSymbol f) {
+            void Unless(Value more, string text) => Either(more, [], () => { }, () => Add(new Pir.Fault(Emit(v => new AddressOf(v, text), "at", PType.Ptr))));
+            if (DepthLeft is { } depth && f.Limits is { CountsDepth: true }) Unless(Any(depth), Cycle!.Faults[f.Name].Depth);
+            if (CallsLeft is not null && f.Limits is { Bound: > 0 }) Unless(Counted(), Cycle!.Faults[f.Name].Bound);
         }
     }
 }

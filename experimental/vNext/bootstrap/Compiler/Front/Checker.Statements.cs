@@ -623,7 +623,7 @@ public sealed partial class Checker {
             return Asked(s, said);
         }
         if (said.Kind == SyntaxKind.Invoke && (said.Nodes[0].Text is "store" or "tick" or "begin" || Started(said) is not null || Quietly(said, null).Type == Ty.None)) {
-            return CallStatement(s);
+            return CallAlone(s);
         }
         var holds = Adds(said) ? Arrived(said) ?? UnknownValue : Fit(said, Ty.Bool);
         Narrow(holds, true);
@@ -682,7 +682,7 @@ public sealed partial class Checker {
                 flow.Dead = true;
                 return new Leave(so is null || so.Type.IsUnknown ? Line(s) : new Choose(Ty.U32, so, Constant(Ty.U32, 0), Line(s)));
             }
-            if (s.Kind is SyntaxKind.Call or SyntaxKind.Value) {
+            if (s.Kind is SyntaxKind.Call or SyntaxKind.Value && s.Child(SyntaxKind.Block) is null) {
                 return Claim(s);
             }
             if (s.Kind == SyntaxKind.For) {
@@ -725,7 +725,7 @@ public sealed partial class Checker {
                 if (s.Kind == SyntaxKind.Continue || !Plants.Has(Plants.BreakUnseen)) Stands();
                 flow.Dead = true;
                 return s.Kind == SyntaxKind.Break ? new Break() : new Continue();
-            case SyntaxKind.Call: return CallStatement(s);
+            case SyntaxKind.Call: return CallStatement(s, result);
             default: return null;
         }
     }
@@ -1349,7 +1349,7 @@ public sealed partial class Checker {
         flow = outside.Clone();
         // Sentinel target so every nested guard exits to the same failure point.
         var missing = new Break();
-        bool Misses(Branch b) => b.Else is [var only] && ReferenceEquals(only, missing);
+        bool Misses(Statement x) => x is Branch { Else: [var only] } && ReferenceEquals(only, missing);
         (ahead, failing) = ([], new Statement[] { missing });
         var kept = Local(s.Nodes[0], mine);
         if (Right(s.Nodes[0]) is { } call && GivesState(call)) {
@@ -1357,7 +1357,7 @@ public sealed partial class Checker {
         }
         var steps = ahead;
         (ahead, failing) = (null, null);
-        if (steps.OfType<Branch>().All(b => !Misses(b)) && kept is not null) {
+        if (!steps.Any(Misses) && kept is not null) {
             Error("T032", s.Nodes[0].Span, new("This `if let` binding has no check that can fail") {
                 Help = "Bind it with `let` before this block.",
             }, Stand(s.Nodes[0].Span, "true"));
@@ -1371,22 +1371,38 @@ public sealed partial class Checker {
         var otherwise = s.Nodes.Count < 3 ? Seq<Statement>.Empty : Else(s.Nodes[2], result);
         flow = Flow.Join(afterThen, flow);
         var all = kept is null ? steps : [.. steps, kept];
-        // With multiple checks, record success in a boolean so neither branch is duplicated.
         var waits = Waits(s);
-        var checks = all.Count(x => x is Branch b && Misses(b)) + (waits ? 1 : 0);
-        var there = new Read(Whole(new Variable("there", Ty.Bool, VariableKind.Local, s.Span)));
-        var inside = checks > 1 ? new Statement[] { new Store(there.Place, Constant(Ty.Bool, 1)) } : then;
-        for (var i = all.Count - 1; i >= 0; i--) {
-            inside = all[i] is Branch b && Misses(b) ? new Statement[] { b with { Then = inside, Else = checks > 1 ? Seq<Statement>.Empty : otherwise } } : inside.Prepend(all[i]).ToArray();
-        }
         if (waits) {
+            var there = There(s.Span);
+            var inside = Inside(all, Misses, new Statement[] { new Store(there.Place, Constant(Ty.Bool, 1)) }, Seq<Statement>.Empty);
             // A script that stood in the block enters it again without asking.
             hoisted.UnionWith(all.OfType<Store>().Select(x => x.Place.Root).Where(v => v.Kind == VariableKind.Local));
             before = [new Store(there.Place, StandsIn(s.Nodes[1])), new Branch(Running, inside, Seq<Statement>.Empty)];
             return new Branch(there, then, otherwise);
         }
-        before = checks > 1 ? [.. all.OfType<Store>().Select(x => new Declare(x.Place.Root)), new Store(there.Place, Constant(Ty.Bool, 0)), .. inside] : [.. inside];
-        return checks > 1 ? new Branch(there, then, otherwise) : null;
+        (before, var last) = Nested(all, Misses, then, otherwise, s.Span);
+        return last;
+    }
+
+    static Read There(Span at) => new(Whole(new Variable("there", Ty.Bool, VariableKind.Local, at)));
+
+    /// <summary>Puts <paramref name="then"/> after all statements, and each statement behind the checks before it. A check that fails goes to <paramref name="otherwise"/>.</summary>
+    static Seq<Statement> Inside(List<Statement> all, Func<Statement, bool> misses, Seq<Statement> then, Seq<Statement> otherwise) {
+        for (var i = all.Count - 1; i >= 0; i--) {
+            then = all[i] is Branch b && misses(b) ? new Statement[] { b with { Then = then, Else = otherwise } } : then.Prepend(all[i]).ToArray();
+        }
+        return then;
+    }
+
+    /// <summary>Runs all statements and then <paramref name="then"/> if every check among them holds, and else <paramref name="otherwise"/>. Returns the statement that comes last, and those before it.</summary>
+    (List<Statement> Before, Statement? Last) Nested(List<Statement> all, Func<Statement, bool> misses, Seq<Statement> then, Seq<Statement> otherwise, Span at) {
+        if (all.Count(misses) <= 1) {
+            return ([.. Inside(all, misses, then, otherwise)], null);
+        }
+        // With multiple checks, record success in a boolean so neither branch is duplicated.
+        var there = There(at);
+        return ([.. all.OfType<Store>().Select(x => new Declare(x.Place.Root)), new Store(there.Place, Constant(Ty.Bool, 0)), .. Inside(all, misses, new Statement[] { new Store(there.Place, Constant(Ty.Bool, 1)) }, Seq<Statement>.Empty)],
+            new Branch(there, then, otherwise));
     }
 
     /// <summary>
@@ -1942,7 +1958,7 @@ public sealed partial class Checker {
     /// <summary>Checks a trailing expression statement (requires explicit <c>return</c> outside shaders).</summary>
     Statement? Last(Syntax s, Ty result) {
         if (result == Ty.None || loops > 0 || s.Nodes.Count == 0 || s.Nodes[^1].Kind is SyntaxKind.Invoke or SyntaxKind.Missing or SyntaxKind.Error || IsNothing(s.Nodes[^1])) {
-            return CallStatement(s);
+            return CallStatement(s, result);
         }
         Error("T022", s.Span, new($"Missing `return` for {FunctionSymbol.Said(current.Name)} result") {
             Help = "Add `return` before this expression.",
@@ -1952,11 +1968,42 @@ public sealed partial class Checker {
 
     bool IsNothing(Syntax s) => s.Kind == SyntaxKind.Name && Find(s.Text) is null && !declared.ContainsKey(s.Text) && !Language.Contains(s.Text);
 
-    Statement? CallStatement(Syntax s) {
+    /// <summary>Checks a call as a statement. An <c>else</c> runs instead of the call where one of its checks fails, and need not leave the block: no name waits for a value.</summary>
+    Statement? CallStatement(Syntax s, Ty result) {
+        if (s.Child(SyntaxKind.Block) is not { } block) {
+            return CallAlone(s);
+        }
+        var outside = flow;
+        flow = outside.Clone();
+        // A sentinel, so that every check of the call leads to the same place.
+        var missing = new Break();
+        bool Misses(Statement x) => x is Branch { Else: [var only] } && ReferenceEquals(only, missing);
+        (ahead, failing) = ([], new Statement[] { missing });
+        var said = diagnostics.All.Count;
+        var made = CallAlone(s);
+        var steps = ahead;
+        (ahead, failing, fallback) = (null, null, null);
+        if (said == diagnostics.All.Count && !steps.Any(Misses)) {
+            Error("T032", block.Span, new("This call has no check that can branch to `else`") { Help = "Remove the `else` branch." }, Stand(new Span(s.Nodes[0].Span.End, block.Span.End), ""));
+        }
+        var called = flow;
+        flow = outside.Clone();
+        if (GivesState(s.Nodes[0])) {
+            FieldsEnd(flow);
+        }
+        otherwises++;
+        var otherwise = Statements(block, result);
+        otherwises--;
+        flow = Flow.Join(called, flow);
+        (before, var last) = Nested(made is null ? steps : [.. steps, made], Misses, Seq<Statement>.Empty, otherwise, s.Span);
+        return last;
+    }
+
+    Statement? CallAlone(Syntax s) {
         if (s.Nodes.Count == 0) {
             return null;
         }
-        var call = s.Nodes[^1];
+        var call = s.Nodes[0];
         if (call.Kind is SyntaxKind.Missing or SyntaxKind.Error) {
             return null;
         }

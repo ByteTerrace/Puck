@@ -134,8 +134,8 @@ public sealed class Inliner {
     bool Again(Pieces.Inlining kept) {
         var (changes, before) = (trail.Count, order.Count);
         foreach (var a in kept.Asked) {
-            var callee = Make(a.Callee);
-            if (digests[a.Callee] != a.Made || a.Counted && !Pieces.Unsited && (sites.GetValueOrDefault(a.Callee) != a.Sites || this.kept.Contains(a.Callee) != a.Kept)) {
+            var callee = a.Separate ? default : Make(a.Callee);
+            if (a.Separate ? !(functions.TryGetValue(a.Callee, out var f) && Separate(f)) : digests[a.Callee] != a.Made || a.Counted && !Pieces.Unsited && (sites.GetValueOrDefault(a.Callee) != a.Sites || this.kept.Contains(a.Callee) != a.Kept)) {
                 for (; trail.Count > changes; trail.RemoveAt(trail.Count - 1)) sites[trail[^1].Callee] = trail[^1].Was;
                 for (; order.Count > before; order.RemoveAt(order.Count - 1)) {
                     made.Remove(order[^1]);
@@ -169,10 +169,18 @@ public sealed class Inliner {
     /// <summary>Returns the static operation cost of <paramref name="r"/> using <see cref="Cost.Own"/>, counting each instruction once.</summary>
     static int Size(Region r) => Rewrite.All(r).Sum(i => i is If or Loop or Call or CallPointer ? 1 : (int)Cost.Own(i));
 
+    /// <summary>Returns whether calls of <paramref name="f"/> are never inlined: its <c>stack</c> buffers would live as long as the caller's frame, or its depth counts its calls.</summary>
+    /// <remarks>Every cycle of calls has a function with a depth, so the calls that can be inlined form none, and callees can be made before callers.</remarks>
+    static bool Separate(Function f) => f.Depth > 0 || Rewrite.All(f.Body).Any(i => i is Pir.Stack);
+
     /// <summary>Returns whether to inline <paramref name="callee"/> into a caller of cost <paramref name="caller"/> under the <see cref="Always"/>, <see cref="InLoop"/>, <see cref="Largest"/>, <see cref="Growth"/>, <see cref="Leaves"/>, and <see cref="Whole"/> thresholds.</summary>
     bool Goes(string callee, int caller, bool innermost, bool thin, List<Pieces.Asked>? asked) {
-        if (!functions.TryGetValue(callee, out var f) || Rewrite.All(f.Body).Any(i => i is Pir.Stack)) {
-            return false;  // Skip imports and callees with stack buffers so caller frames do not extend buffer lifetimes.
+        if (!functions.TryGetValue(callee, out var f)) {
+            return false;  // An import.
+        }
+        if (Separate(f)) {
+            asked?.Add(new(callee, default, 0, false, false, false) { Separate = true });
+            return false;
         }
         var named = (callee.Contains('.') ? callee : module + "." + callee).Split('\'')[0];
         if ((CallRecords.Recorded?.Records(module, callee) == true || keep?.Invoke(named) == true) && CallRecords.Recording.Keepable(f)) {

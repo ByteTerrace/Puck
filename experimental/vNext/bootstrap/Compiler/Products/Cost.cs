@@ -44,6 +44,8 @@ public sealed class Cost(MachineCode code, Core core) {
     /// (only <see cref="Lines"/> reads the log, which holds a record for every instruction that took a cycle), and the jumps with a share that it met.
     /// </summary>
     sealed record Way(Pipeline At, Spent? Spent, bool Longest, Flip? Flipped = null, bool Logs = false, HashSet<int>? Met = null) {
+        /// <summary>The number of the cycle of calls whose function is being walked, or 0.</summary>
+        public int Cycle { get; init; }
         public Way Copy() => this with { At = At.Copy() };
         public static Way Join(Way? a, Way b) {
             if (a is null) return b;
@@ -148,7 +150,7 @@ public sealed class Cost(MachineCode code, Core core) {
     PlacedFunction Function(string name) => code.Function(name);
 
     Way Run(string function, bool longest, bool fooled, int slot, Flip? flipped = null, bool logs = false, HashSet<int>? met = null) =>
-        Run(GraphOf(Function(function).Offset), new(new(Core, slot) { Fooled = fooled }, null, longest, flipped, logs, met), null);
+        Whole(Function(function).Offset, new(new(Core, slot) { Fooled = fooled }, null, longest, flipped, logs, met), null);
 
     /// <summary>The cost of an import, resolved once by <see cref="Others"/>.</summary>
     Cost? Resolved(External e) => resolved.TryGetValue(e.Name, out var other) ? other : resolved.GetOrAdd(e.Name, _ => Others(e));
@@ -243,6 +245,20 @@ public sealed class Cost(MachineCode code, Core core) {
         }
         return graphs.GetOrAdd(offset, new Graph(f, blocks, order, loops, [.. f.Hints.Guessed.Select(at => offset + at)], [.. f.Hints.Seldom.Select(at => offset + at)],
             (f.Hints.Taken ?? []).ToDictionary(t => offset + t.At, t => t.Share)));
+    }
+
+    /// <summary>Runs a function until it returns. On a cycle of calls, each function is walked once, and the dearest stands for every call that the limits of the cycle allow.</summary>
+    /// <remarks>The calls that a walked function makes of its own cycle are among those, so they take no time of their own.</remarks>
+    Way Whole(int offset, Way way, int? line) {
+        var cycle = GraphOf(offset).Function.Cycle;
+        if (cycle.Number == 0) return Run(GraphOf(offset), way, line);
+        var (outer, before, spent) = (way.Cycle, way.At.Cycles, way.Spent);
+        way = way with { Cycle = cycle.Number };
+        var dearest = code.Functions.Where(f => f.Cycle.Number == cycle.Number).MaxBy(f => Run(GraphOf(f.Offset), way.Copy() with { Logs = false, Met = null }, line).At.Cycles)!;
+        way = Run(GraphOf(dearest.Offset), way, line);
+        var (took, more) = (way.At.Cycles - before, cycle.Calls - 1);
+        way.At.Past = took != 0 && more > ulong.MaxValue / took ? ulong.MaxValue : Pipeline.Saturated(way.At.Past, more * took);
+        return way with { Cycle = outer, Spent = way.Logs && more > 0 ? new(way.Spent, 0, 0, spent, more) : way.Spent };
     }
 
     Way Run(Graph g, Way way, int? line) {
@@ -523,7 +539,7 @@ public sealed class Cost(MachineCode code, Core core) {
                 throw new InvalidOperationException($"`{import.Name}` is estimated on {other.Core.Name}, but its caller is estimated on {Core.Name}");
             }
             // The jump a run flips is one of this code's, not the import's.
-            way = other.Into(other.Function(import.Symbol).Offset, way with { Flipped = null, Met = null }, line) with { Flipped = way.Flipped, Met = way.Met };
+            way = other.Into(other.Function(import.Symbol).Offset, way with { Flipped = null, Met = null, Cycle = 0 }, line) with { Flipped = way.Flipped, Met = way.Met, Cycle = way.Cycle };
             if (other.IsUnknown) IsUnknown = true;
             if (other.IsTurned) IsTurned = true;
             return way;
@@ -533,6 +549,10 @@ public sealed class Cost(MachineCode code, Core core) {
     }
 
     Way Into(int offset, Way way, int line) {
+        if (way.Cycle != 0 && GraphOf(offset).Function.Cycle.Number == way.Cycle) {
+            way.At.Wait(0);
+            return way;
+        }
         var key = (offset, way.At.Slot, way.Longest, way.At.Fooled, way.Flipped, way.At.Known.Arguments);
         if (known.TryGetValue(key, out var one) && (way.Met is null || one.Met is not null)) {
             way.At.Wait(one.Time);
@@ -541,7 +561,7 @@ public sealed class Cost(MachineCode code, Core core) {
         }
         var (before, met) = (way.At.Cycles, way.Met);
         if (met is not null) way = way with { Met = [] };
-        way = way.Logs ? Run(GraphOf(offset), way with { Spent = null }, line) with { Spent = way.Spent } : Run(GraphOf(offset), way, line);
+        way = way.Logs ? Whole(offset, way with { Spent = null }, line) with { Spent = way.Spent } : Whole(offset, way, line);
         if (way.At.Cycles - before > Long) {
             known[key] = (way.At.Cycles - before, way.Met);
             if (keeping > 0) {

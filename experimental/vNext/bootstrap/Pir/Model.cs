@@ -547,6 +547,13 @@ public sealed record Function(
     public Seq<Opening> Takes { get; init; } = [];
     /// <summary>Gets whether this function leaves anything open, of whatever kind.</summary>
     public bool IsOpen => Takes.Count > 0;
+    /// <summary>Gets the most calls open at once of this function and of those on its cycle of calls that state a depth too, or 0 for one that states none (<see cref="Recursion"/>).</summary>
+    /// <remarks>A <see cref="Counted"/> function counts with the other counted ones. The others count from the last call of a counted one.</remarks>
+    public uint Depth { get; init; }
+    /// <summary>Gets whether <see cref="Depth"/> is kept by counting while the code runs. Otherwise each call was proved to need fewer open calls than its caller.</summary>
+    public bool Counted { get; init; }
+    /// <summary>Gets the most calls of all functions on its cycle, from one call from outside the cycle until that returns, or 0 for a function that states no depth.</summary>
+    public ulong Calls { get; init; }
     /// <summary>Gets how many types it leaves open.</summary>
     public int Types => Takes.Count(t => t is AnyType);
     /// <summary>Gets the blocks written in this function, until they stand beside it in their module.</summary>

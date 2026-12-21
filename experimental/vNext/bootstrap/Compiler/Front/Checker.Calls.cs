@@ -425,8 +425,16 @@ public sealed partial class Checker {
         if (where == Where.Constant) {
             return args is null || f.Result.IsUnknown || Refused ? UnknownValue : Known(s, f, args);
         }
-        current.Calls.Add((f, s.Span));
-        return args is null || f.Result.IsUnknown ? UnknownValue : Stirred(Ending(Told(new Invoke(new Callee.Local(f, with), args), s), facts, args), args);
+        var site = SiteOf(s, f, with, args);
+        current.Calls.Add(site);
+        if (args is null || f.Result.IsUnknown) return UnknownValue;
+        // A recursive call past a limit takes the `else`. From outside the cycle there is always room for one.
+        var asks = f.Limits is { Counts: true } && !site.Faults;
+        if (asks) {
+            asked = true;
+            Fail(new Allowed(f));
+        }
+        return Stirred(Ending(Told(new Invoke(new Callee.Local(f, with), args) { Allowed = asks }, s), facts, args), args);
     }
 
     /// <summary>Maximum interpreter instructions allowed when evaluating a single constant call.</summary>
@@ -475,6 +483,9 @@ public sealed partial class Checker {
         (wrapping, counting) = outside;
         if (Refused) {
             return (null, null);
+        }
+        if (!Recursion(all, false)) {
+            return (null, null);  // Reported once all bodies are checked.
         }
         if (all.FirstOrDefault(g => g.Node is not null || !Effect.Sim.HasFlag(g.Effect)) is { } bad) {
             return (null, $"{FunctionSymbol.Said(bad.Name)} {(bad.Node is { } why ? $"is node code: {why}" : "cannot run in simulation")}");

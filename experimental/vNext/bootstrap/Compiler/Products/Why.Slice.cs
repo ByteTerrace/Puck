@@ -64,7 +64,9 @@ internal static partial class Why {
             public int? Seeking { get; set; }
             public Origin Origin { get; init; }
             public int Returns => Origin.Returns;
-            public bool Adapter => Origin.Name is null;
+            /// <summary>Whether the function only calls another one, which is told instead: one that the compiler made to fit a block to a callee, or that enters a cycle of calls.</summary>
+            public bool Adapter => Origin.Name is null || Enters;
+            public bool Enters { get; init; }
             public Source Source { get; } = source;
             public string Function { get; } = name;
             public string Result(int k) => k < results.Length && results[k] != "" ? $"{results[k]} = " : "";
@@ -118,11 +120,11 @@ internal static partial class Why {
             var product = made.Modules[owner];
             if (!members.TryGetValue((owner, name), out var info)) {
                 var local = name[(dot + 1)..];
-                var symbol = product.Symbol?.Functions.FirstOrDefault(f => f.Name == local);
+                var symbol = product.Symbol?.Functions.FirstOrDefault(f => f.Name == Cycle.Written(local));
                 info = (symbol?.Result is Ty.Record r ? [.. Labels(r, "")] : [], symbol);
                 members.Add((owner, name), info);
             }
-            return new(product.Source!, name, info.Names, called) { Declared = info.Symbol, Origin = original };
+            return new(product.Source!, Cycle.Written(name), info.Names, called) { Declared = info.Symbol, Origin = original, Enters = info.Symbol?.Cycle is { Counts: true } && !name.EndsWith(Cycle.Suffix, StringComparison.Ordinal) };
         }
 
         static IEnumerable<string> Labels(Ty type, string prefix) => type is Ty.Record record

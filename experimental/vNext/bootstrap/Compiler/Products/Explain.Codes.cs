@@ -298,7 +298,7 @@ public static partial class Explain {
             state { height: fixed64 = 0 }
             {{Paint}}
             """),
-        new("E004", "Functions do not call themselves, directly or through others: write a bounded loop.",
+        new("E004", "A function that calls itself, directly or through others, states how deep: `depth N`, or a formula that each call is proved to make smaller.",
             """
             module Halve
             fn steps(n: u32) -> u32 {
@@ -308,14 +308,9 @@ public static partial class Explain {
             """,
             """
             module Halve
-            fn steps(n: u32) -> u32 {
-              var m = n
-              var count: u32 = 0
-              while m > 1 bound 32 {
-                m = m / 2
-                count = count + 1
-              }
-              return count
+            fn steps(n: u32) -> u32 depth 32 {
+              if n <= 1 { return 0 }
+              return wrap(1 + steps(n = n / 2))
             }
             """),
         new("E005", "Shaders read state only through `shown`, and random draws (`next` or `draw`) are allowed only in `begin` and `tick`.",
@@ -495,6 +490,21 @@ public static partial class Explain {
                 rings = sat(rings + 1)
                 wait 2
               }
+            }
+            """),
+        new("E017", "The limits of a recursive function are a depth in `1..=65536` and a `bound` on all calls, which can be left out where the depth allows at most 4294967295. Functions that call each other state the same.",
+            """
+            module Ways
+            fn ways(east: u32, north: u32) -> u32 depth 40 {
+              if east == 0 or north == 0 { return 1 }
+              return wrap(ways(east = east - 1, north = north) + ways(east = east, north = north - 1))
+            }
+            """,
+            """
+            module Ways
+            fn ways(east: u32, north: u32) -> u32 depth 40 bound 4096 {
+              if east == 0 or north == 0 { return 1 }
+              return wrap(ways(east = east - 1, north = north) + ways(east = east, north = north - 1))
             }
             """),
         new("F001", "A name after `from` is an earlier name of this one, so no other field, variant or instance may still use it.",

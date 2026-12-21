@@ -74,11 +74,13 @@ public sealed class Interpreter(Module module, byte[] memory) {
 
     public BigInteger[][] Call(string name, params BigInteger[][] args) {
         var caller = (buffers, top);
-        buffers = new(StringComparer.Ordinal);
-        // Declared interface methods have no body until a plan binds the implementing module.
-        var results = Enter(functions.GetValueOrDefault(name) ?? throw new InvalidOperationException($"No function body for `{string.Join('.', name.Split('.').TakeLast(2))}` in the interpreted module"), args);
-        (buffers, top) = caller;
-        return results;
+        try {
+            // Choose what is observed once. The ordinary instruction loop then needs no tests for callbacks.
+            return Observe != null ? Run<Observed>(Begin(name, args)) :
+                Reached != null ? Run<Accesses>(Begin(name, args)) : Run<Ordinary>(Begin(name, args));
+        } finally {
+            (buffers, top) = caller;
+        }
     }
 
     /// <summary>Evaluates a single pure instruction (no memory, calls, or regions) using the interpreter's arithmetic.</summary>
@@ -91,39 +93,152 @@ public sealed class Interpreter(Module module, byte[] memory) {
         return [.. i.Defines.Select(d => env[d.Name])];
     }
 
-    BigInteger[][] Enter(Function f, BigInteger[][] args) {
-        // Pre-size environment dictionary from the previous invocation to avoid repeated growth.
-        var env = new Dictionary<string, BigInteger[]>(held.GetValueOrDefault(f.Name), StringComparer.Ordinal);
-        for (var i = 0; i < f.Params.Count; i++) {
-            env[f.Params[i].Name] = args[i];
-        }
-        var left = (Return)Run(f.Body.Body, env, out var values);
-        held[f.Name] = env.Count;
-        return left.Values.Count == 0 ? [] : values;
-    }
-
-    // Pick the observation mode once on entry. Specialize both methods on that choice, so the
-    // ordinary instruction loop, stores and nested regions need no tests for replay callbacks.
-    Instr Run(Seq<Instr> body, Dictionary<string, BigInteger[]> env, out BigInteger[][] values) =>
-        Observe != null ? Run<Observed>(body, env, out values) :
-        Reached != null ? Run<Accesses>(body, env, out values) : Run<Ordinary>(body, env, out values);
-
     readonly struct Ordinary;
     readonly struct Accesses;
     readonly struct Observed;
 
-    /// <summary>Executes a region. Because SSA names are unique per function, all regions share one environment table.</summary>
-    Instr Run<T>(Seq<Instr> body, Dictionary<string, BigInteger[]> env, out BigInteger[][] values) where T : struct {
-        foreach (var i in body) {
+    /// <summary>A region that has begun and not yet ended: a branch, one iteration of a loop, or the body of a call.</summary>
+    /// <remarks>These are linked objects and not nested calls of this class, so the nesting of a program does not use the stack of the thread.</remarks>
+    sealed class Activation {
+        public readonly Seq<Instr> Body;
+        /// <summary>The values of the function by name. All its regions share them, because SSA names are unique per function.</summary>
+        public readonly Dictionary<string, BigInteger[]> Values;
+        /// <summary>The instruction that began this region, or null for the outermost call.</summary>
+        public readonly Instr? Owner;
+        public readonly Activation? Outer;
+        /// <summary>The call that this region belongs to: itself for the body of a call.</summary>
+        public readonly Activation Call;
+        /// <summary>The position in <see cref="Body"/> of the next instruction.</summary>
+        public int Next;
+        /// <summary>The iterations of a loop that have ended.</summary>
+        public long Iterations;
+        /// <summary>For a call, its function and what its caller goes on with.</summary>
+        public readonly Function? Function;
+        public readonly (Dictionary<string, int> Buffers, int Top) Caller;
+        /// <summary>For a call on a cycle, the open calls of its counted functions, and those of a proved depth since the last counted one.</summary>
+        public uint Counted, Proved;
+        /// <summary>For a call on a cycle, the call that entered the cycle from outside.</summary>
+        public Activation? Entered;
+        /// <summary>For a call that entered a cycle, how many calls of the cycle have begun.</summary>
+        public ulong Calls;
+
+        public Activation(Region region, Instr owner, Activation outer) => (Body, Values, Owner, Outer, Call) = (region.Body, outer.Values, owner, outer, outer.Call);
+        public Activation(Function f, Dictionary<string, BigInteger[]> values, (Dictionary<string, int>, int) caller, Instr? owner, Activation? outer) =>
+            (Body, Values, Owner, Outer, Call, Function, Caller) = (f.Body.Body, values, owner, outer, this, f, caller);
+    }
+
+    Activation Begin(string name, BigInteger[][] args, Instr? owner = null, Activation? outer = null) {
+        // Declared interface methods have no body until a plan binds the implementing module.
+        var f = functions.GetValueOrDefault(name) ?? throw new InvalidOperationException($"No function body for `{string.Join('.', name.Split('.').TakeLast(2))}` in the interpreted module");
+        // Pre-size the values from the previous invocation to avoid repeated growth.
+        var values = new Dictionary<string, BigInteger[]>(held.GetValueOrDefault(f.Name), StringComparer.Ordinal);
+        for (var i = 0; i < f.Params.Count; i++) {
+            values[f.Params[i].Name] = args[i];
+        }
+        var begun = new Activation(f, values, (buffers, top), owner, outer);
+        if (recursion.Value.Cycle(f.Name) is not 0 and var cycle) {
+            Deepen(begun, outer?.Call is { } caller && recursion.Value.Cycle(caller.Function!.Name) == cycle ? caller : null);
+        }
+        buffers = new(StringComparer.Ordinal);
+        return begun;
+    }
+
+    readonly Lazy<Recursion> recursion = new(() => Recursion.Of(Versions.Made(module)));
+
+    /// <summary>Counts a call on a cycle, and refuses one past a limit that a function states: the stack and the estimated time rest on both.</summary>
+    /// <param name="caller">The call that it was made from if that lies on the same cycle.</param>
+    void Deepen(Activation call, Activation? caller) {
+        var (f, proved) = (call.Function!, recursion.Value.Proved(call.Function!.Name));
+        call.Entered = caller?.Entered ?? call;
+        call.Counted = (caller?.Counted ?? 0) + (f.Counted ? 1u : 0);
+        call.Proved = proved == 0 ? 0 : caller is not null && recursion.Value.Proved(caller.Function!.Name) == proved && !f.Counted ? caller.Proved + 1 : 1;
+        var calls = ++call.Entered.Calls;
+        if (f.Depth == 0) return;
+        if ((f.Counted ? call.Counted : call.Proved) > f.Depth) {
+            throw new Refusal("PIR09", $"`@{f.Name}` states `depth {f.Depth}`, and more of its calls are open at once");
+        }
+        if (calls > f.Calls) {
+            throw new Refusal("PIR09", $"`@{f.Name}` states `calls {f.Calls}`, and its cycle makes more");
+        }
+    }
+
+    static void Assign(Seq<Value> to, BigInteger[][] from, Dictionary<string, BigInteger[]> values) {
+        for (var k = 0; k < to.Count; k++) {
+            values[to[k].Name] = from[k];
+        }
+    }
+
+    /// <summary>Runs a call and everything that it begins, and returns its results.</summary>
+    BigInteger[][] Run<T>(Activation now) where T : struct {
+        while (true) {
+            if (now.Next == now.Body.Count) {
+                throw new InvalidOperationException("PIR region ended without a terminator. Verify the module before execution.");
+            }
+            var i = now.Body[now.Next++];
             // Count terminators as well, so even a loop containing only next consumes its budget.
             if (--Steps < 0) {
                 throw new InvalidOperationException("PIR execution exceeded the instruction limit");
             }
-            if (typeof(T) == typeof(Observed)) Observe!(i, env, true);
+            var env = now.Values;
+            if (typeof(T) == typeof(Observed)) Observe?.Invoke(i, env, true);
+            var ended = i;
             switch (i) {
-                case Yield y: values = [.. y.Values.Select(v => env[v.Name])]; return y;
-                case Next n: values = [.. n.Values.Select(v => env[v.Name]), .. (n.While is { } w ? [env[w.Name]] : Array.Empty<BigInteger[]>())]; return n;
-                case Return r: values = [.. r.Values.Select(v => env[v.Name])]; return r;
+                case Yield y: {
+                    Assign(((If)now.Owner!).Results, [.. y.Values.Select(v => env[v.Name])], env);
+                    (ended, now) = (now.Owner!, now.Outer!);
+                    break;
+                }
+                case Next n: {
+                    var loop = (Loop)now.Owner!;
+                    BigInteger[][] carried = [.. n.Values.Select(v => env[v.Name])];
+                    now.Iterations++;
+                    if (n.While is not { } goes || !env[goes.Name][0].IsZero) {
+                        if (loop.Ends && now.Iterations == loop.Bound) {
+                            throw new Refusal("PIR07", $"Loop with `ends` requested another iteration at its limit of `{loop.Bound}`");
+                        }
+                        if (loop.Bound == 0 || now.Iterations < loop.Bound) {
+                            Iterate(loop, now, carried);
+                            continue;
+                        }
+                    }
+                    Turned?.Invoke(loop, now.Iterations);
+                    Assign(loop.Results, Handing?.Invoke(loop, -1, v => env[v.Name], carried) ?? carried, env);
+                    (ended, now) = (loop, now.Outer!);
+                    break;
+                }
+                case Return r: {
+                    BigInteger[][] results = [.. r.Values.Select(v => env[v.Name])];
+                    held[now.Function!.Name] = env.Count;
+                    (buffers, top) = now.Caller;
+                    if (now.Outer is not { } caller) {
+                        return results;
+                    }
+                    Assign(now.Owner is CallPointer p ? p.Results : ((Call)now.Owner!).Results, results, caller.Values);
+                    (ended, now) = (now.Owner!, caller);
+                    break;
+                }
+                case If b: {
+                    var holds = !env[b.Cond.Name][0].IsZero;
+                    Chose?.Invoke(b, holds);
+                    if ((holds ? b.Then : b.Else) is { } region) {
+                        now = new(region, b, now);
+                        continue;
+                    }
+                    break;
+                }
+                case Loop l:
+                    now = new(l.Body, l, now);
+                    Iterate(l, now, [.. l.Inits.Select(v => env[v.Name])]);
+                    continue;
+                case CallPointer { Convention: Convention.Puck } c:
+                    now = Begin(module.Functions[(int)env[c.Target.Name][0] - Entries].Name, [.. c.Args.Select(v => env[v.Name])], c, now);
+                    continue;
+                case Call c: {
+                    BigInteger[][] args = [.. c.Args.Select(v => env[v.Name])];
+                    Calling?.Invoke(c.Callee, args);
+                    now = Begin(c.Callee, args, c, now);
+                    continue;
+                }
                 default:
                     if (Single(i, env) is { } one) {
                         env[one.To.Name] = one.Lane;
@@ -131,11 +246,26 @@ public sealed class Interpreter(Module module, byte[] memory) {
                     } else {
                         Step<T>(i, env);
                     }
-                    if (typeof(T) == typeof(Observed)) Observe!(i, env, false);
                     break;
             }
+            // An instruction with regions, like a call, is complete once what it began has ended.
+            if (typeof(T) == typeof(Observed)) Observe?.Invoke(ended, now.Values, false);
         }
-        throw new InvalidOperationException("PIR region ended without a terminator. Verify the module before execution.");
+    }
+
+    /// <summary>Begins the next iteration of a loop with the values that it carries.</summary>
+    void Iterate(Loop loop, Activation now, BigInteger[][] carried) {
+        var env = now.Values;
+        now.Next = 0;
+        carried = Handing?.Invoke(loop, now.Iterations, v => env[v.Name], carried) ?? carried;
+        var parameters = loop.Body.Params;
+        var first = loop.Index ? 1 : 0;
+        if (loop.Index) {
+            env[parameters[0].Name] = [now.Iterations];
+        }
+        for (var k = 0; k < carried.Length; k++) {
+            env[parameters[first + k].Name] = carried[k];
+        }
     }
 
     /// <summary>Fast path for common single-lane instructions matching <see cref="Step"/> without multi-lane allocation.</summary>
@@ -378,21 +508,6 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case Indexed x:
                 Set(x.Result, [(V(x.Address)[0] + V(x.Count)[0] * x.Stride) & ulong.MaxValue]);
                 break;
-            case CallPointer { Convention: Convention.Puck } c: {
-                var results = Call(module.Functions[(int)V(c.Target)[0] - Entries].Name, [.. c.Args.Select(V)]);
-                for (var k = 0; k < c.Results.Count; k++) {
-                    Set(c.Results[k], results[k]);
-                }
-                break;
-            }
-            case Puck.Pir.Call c: {
-                Calling?.Invoke(c.Callee, [.. c.Args.Select(V)]);
-                var results = Call(c.Callee, [.. c.Args.Select(V)]);
-                for (var k = 0; k < c.Results.Count; k++) {
-                    Set(c.Results[k], results[k]);
-                }
-                break;
-            }
             case Split s: {
                 var count = (uint)V(s.Count)[0];
                 // The first step that left the loop, and what it says if it is the first of a range that ended in a fault.
@@ -417,56 +532,12 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 Set(s.Result, wrong is null ? [left] : throw wrong);
                 break;
             }
-            case If i: {
-                var holds = V(i.Cond)[0] != 0;
-                Chose?.Invoke(i, holds);
-                var region = holds ? i.Then : i.Else;
-                if (region is null) {
-                    break;
-                }
-                Run<T>(region.Body, env, out var ys);
-                for (var k = 0; k < i.Results.Count; k++) {
-                    Set(i.Results[k], ys[k]);
-                }
-                break;
-            }
             case Fault x: {
                 var (at, text) = (At(x.At, 0), new StringBuilder());
                 for (; Read(PType.Of(Kind.U8), at) is { IsZero: false } c; at++) {
                     text.Append((char)(byte)c);
                 }
                 throw new Refusal("fault", text.ToString());
-            }
-            case Loop l: {
-                var carried = l.Inits.Select(V).ToArray();
-                long turns = 0;
-                for (long iteration = 0; l.Bound == 0 || iteration < l.Bound; iteration++) {
-                    turns = iteration + 1;
-                    carried = Handing?.Invoke(l, iteration, V, carried) ?? carried;
-                    var ps = l.Body.Params;
-                    var at = 0;
-                    if (l.Index) {
-                        env[ps[0].Name] = [iteration];
-                        at = 1;
-                    }
-                    for (var k = 0; k < carried.Length; k++) {
-                        env[ps[at + k].Name] = carried[k];
-                    }
-                    var next = (Next)Run<T>(l.Body.Body, env, out var vs);
-                    carried = vs[..carried.Length];
-                    if (next.While is not null && vs[^1][0] == 0) {
-                        break;
-                    }
-                    if (l.Ends && iteration + 1 == l.Bound) {
-                        throw new Refusal("PIR07", $"Loop with `ends` requested another iteration at its limit of `{l.Bound}`");
-                    }
-                }
-                Turned?.Invoke(l, turns);
-                carried = Handing?.Invoke(l, -1, V, carried) ?? carried;
-                for (var k = 0; k < l.Results.Count; k++) {
-                    Set(l.Results[k], carried[k]);
-                }
-                break;
             }
             default:
                 throw new NotSupportedException($"PIR interpreter does not support this `{instr.GetType().Name}` instruction");

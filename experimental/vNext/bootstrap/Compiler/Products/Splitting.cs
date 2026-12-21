@@ -88,9 +88,15 @@ public static class Splitting {
         ulong Weight(Region r) => r.Body.Aggregate(0UL, (sum, i) => Pipeline.Saturated(sum, i switch {
             Loop l => Times(l.Bound is 0 or > Most ? Unsaid : (ulong)l.Bound, Weight(l.Body)),
             If x => Math.Max(Weight(x.Then), x.Else is null ? 0 : Weight(x.Else)),
-            Call c when functions.TryGetValue(c.Callee, out var f) => 4 + (weights.TryGetValue(c.Callee, out var known) ? known : weights[c.Callee] = Weight(f.Body)),
+            Call c when functions.TryGetValue(c.Callee, out var f) => 4 + (weights.TryGetValue(c.Callee, out var known) ? known : weights[c.Callee] = Whole(f)),
             _ => Operations(i),
         }));
+
+        // A recursive function counts for all of the calls that its limits allow. Each of those counts only itself.
+        ulong Whole(Function f) {
+            weights[f.Name] = 0;
+            return Times(Weight(f.Body), Math.Max(1, f.Calls));
+        }
     }
 
     /// <summary>What an instruction counts for: a wide or fixed-point product for five and a quotient or a root for forty of the plain operations.</summary>

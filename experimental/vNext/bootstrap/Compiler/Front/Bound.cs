@@ -184,7 +184,11 @@ public sealed record ShownPlace(Variable Field, int Offset, Seq<(Expr Index, int
 public sealed record ShownStruct(ShownPlace Place) : Expr(Place.Type is Ty.Record r ? new Ty.Record(r.Name, [], r.Home) : new Ty.Record($"{Place.Type}", [], "")) { public override bool Eager => false; }
 /// <summary>Shader floating-point intrinsic identified by its source name.</summary>
 public sealed record Shading(Ty Type, string Name, Seq<Expr> Args) : Expr(Type) { public override bool Eager => Args.All(a => a.Eager); }
+/// <summary>Whether the limits of <paramref name="Of"/> allow one more call, which it then counts. Always true outside the cycle of calls on which that function lies.</summary>
+public sealed record Allowed(FunctionSymbol Of) : Expr(Ty.Bool) { public override bool Eager => false; }
 public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result) {
+    /// <summary>Gets whether <see cref="Compiler.Allowed"/> was asked before, for the <c>else</c> of the call. Otherwise a call past a limit is a fault.</summary>
+    public bool Allowed { get; init; }
     /// <summary>Element type written through a raw pointer parameter when no argument type specifies it.</summary>
     public Ty? Writes { get; init; }
     public override bool Eager => false;
@@ -296,6 +300,45 @@ public sealed record Fact(Seq<FactName> Names, System.Numerics.BigInteger Plus, 
     public bool Holds(Func<FactName, System.Numerics.BigInteger> of) => Names.Aggregate(Plus, (sum, n) => sum + n.Times * of(n)) <= 0;
 }
 
+/// <summary>What a function's header says of its calls of itself (<c>spec/lang.md §4</c>).</summary>
+/// <param name="Names">The parameters of a depth that is a formula, each times a number. Empty for a depth that is a number.</param>
+/// <param name="Plus">What is added to those, or the number itself.</param>
+/// <param name="Most">The most that the depth can be.</param>
+/// <param name="Bound">The most calls in all, or 0 where the header leaves that out.</param>
+/// <param name="Said">The depth as it is written.</param>
+public sealed record Limits(Seq<FactName> Names, System.Numerics.BigInteger Plus, uint Most, uint Bound, string Said) {
+    /// <summary>Gets whether the calls are counted while the code runs, so that one of them can be refused.</summary>
+    public bool Counts => Names.Count == 0 || Bound > 0;
+    /// <summary>Gets whether the depth is a number and not a formula that each call makes smaller.</summary>
+    public bool CountsDepth => Names.Count == 0;
+}
+
+/// <summary>A call in a body, and why it would be refused if the callee can call the caller. Only the bodies of all functions together tell that.</summary>
+public readonly record struct CallSite(FunctionSymbol Callee, Span Span) {
+    /// <summary>Gets why the depth of the callee is not proved to be smaller here, or null.</summary>
+    public Message? NotSmaller { get; init; }
+    /// <summary>Gets why no function can call itself in this way, or null.</summary>
+    public Message? Refused { get; init; }
+    /// <summary>Gets whether a call past a limit of the callee is a fault, because the call has no <c>else</c>.</summary>
+    public bool Faults { get; init; }
+    public static implicit operator CallSite((FunctionSymbol Callee, Span Span) site) => new(site.Callee, site.Span);
+}
+
+/// <summary>Functions that can call each other again before the first call returns, and the limits that they share.</summary>
+/// <param name="Functions">Their names.</param>
+/// <param name="Depth">The most calls open at once of the functions that count theirs, or 0 if none does.</param>
+/// <param name="Bound">The most calls in all of the functions that state it, or 0 if none does.</param>
+/// <param name="Calls">The most calls of all of them, from one call from outside.</param>
+public sealed record Cycle(IReadOnlySet<string> Functions, uint Depth, uint Bound, ulong Calls) {
+    /// <summary>Suffix of the function that the others of its cycle call. The one without it is called from outside, and begins the counts.</summary>
+    public const string Suffix = FunctionSymbol.Made + "recursive";
+    /// <summary>Gets for each function that counts its calls the names of the tables with the texts of the faults past its depth and past its bound.</summary>
+    public required IReadOnlyDictionary<string, (string Depth, string Bound)> Faults { get; init; }
+    public bool Counts => Depth > 0 || Bound > 0;
+    /// <summary>Returns the name of the function in the source from the name of either of the two that it becomes.</summary>
+    public static string Written(string name) => name.EndsWith(Suffix, StringComparison.Ordinal) ? name[..^Suffix.Length] : name;
+}
+
 public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>Suffix appended to a function's <c>float32</c> overload compiled for shaders (<c>spec/lang.md §4</c>).</summary>
     public const string Float = Made + "float";
@@ -311,6 +354,12 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public const string Asked = Made + "asked", Ask = Made + "ask";
     /// <summary>What it says of its parameters and its result, from its <c>where</c> and from a result that ends at a name.</summary>
     public Seq<Fact> Facts { get; set; } = Seq<Fact>.Empty;
+    /// <summary>The limits of its calls of itself that its header states, or null.</summary>
+    public Limits? Limits { get; set; }
+    /// <summary>The cycle of calls on which it lies, once all bodies are checked, or null.</summary>
+    public Cycle? Cycle { get; set; }
+    /// <summary>For a function on a cycle that states a depth, the most open calls of it and the others that add up with its own.</summary>
+    public uint Depth { get; set; }
     /// <summary>Parameter names in declaration order for named calls, or null for <c>positional</c> functions.</summary>
     public Seq<string>? Names => Syntax.Positional ? (Seq<string>?)null : Parameters.Select(p => p.Name).ToArray();
     public bool Exported { get; init; }
@@ -352,7 +401,7 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public static string Said(string name) => name.Split(Made[0]) is [.., "example" or "every"] ? "an example" : $"`{name.Split(Made[0])[0]}`";
     /// <summary><c>let</c> bindings captured in an <c>every</c> test, in report-buffer order.</summary>
     public List<Variable> Lets { get; } = [];
-    public List<(FunctionSymbol Callee, Span Span)> Calls { get; } = [];
+    public List<CallSite> Calls { get; } = [];
     public List<(ExternalSymbol Callee, Span Span)> OutsideCalls { get; } = [];
     /// <summary>Combined effect of the function signature, body, and callees.</summary>
     public Effect Effect { get => Node is null ? field : Effect.Node; set; }
