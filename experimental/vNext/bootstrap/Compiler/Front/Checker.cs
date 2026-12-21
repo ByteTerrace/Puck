@@ -2063,6 +2063,10 @@ public sealed partial class Checker {
         } else if (type is Ty.Array outside && !filled && !type.CanStart && value is null or { Text: "0" }) {
             if (Begins(outside) is null) {
                 Error("A003", typeNode.Span, AsElements(outside), Stand(typeNode.Span, "u32"));
+            } else if (Unmet(outside) is var (says, unmet, _)) {
+                Error("A003", typeNode.Span, new($"Array `{type}` would start with values that break `{unmet.Said}` of `{says.Name}`") {
+                    Help = $"Give the members of `{says.Name}` defaults that satisfy it, or list the elements.",
+                }, Stand(typeNode.Span, "u32"));
             } else Error("A003", typeNode.Span, new($"Array `{type}` would start outside its declared range") {
                 Help = "Include zero in the range or specify element defaults.",
             }, value is { } wrong ? Stand(wrong.Span, Listing(outside)) : StandAt(typeNode.Span.End, $" = {Listing(outside)}"));
@@ -2071,8 +2075,8 @@ public sealed partial class Checker {
             if (!type.IsBroken && !type.InPlace && !type.Begins) {
                 Error("A003", n.Span, new($"State field `{name}` requires a default value") {
                     Note = "New worlds and newly added fields start from this value.",
-                    Help = $"Add a default value after the type, such as `= {Zero(type)}`.",
-                }, StandAt(typeNode.Span.End, $" = {Zero(type)}"));
+                    Help = Unmet(type) is var (says, unmet, _) ? $"Add a default value after the type, one with `{unmet.Said}` in its `{says.Name}`." : $"Add a default value after the type, such as `= {Zero(type)}`.",
+                }, Unmet(type) is null ? StandAt(typeNode.Span.End, $" = {Zero(type)}") : Stand(typeNode.Span, "u32"));
             }
             defaults = [.. type.Starts];
         } else if (type.InPlace) {
@@ -2094,7 +2098,6 @@ public sealed partial class Checker {
         } else {
             defaults = Constants(ConstantExpression(v, type, $"the default of `{name}`"), type);
         }
-        if (HoldsFacts(type)) NotKept(type, typeNode.Span);
         if (Foreign(type) is { } elsewhere) {
             Error("T026", typeNode.Span, new($"`{elsewhere}` is a script of another module, which this state cannot run") {
                 Note = "The scripts of a struct go on in the state of the module that declares it.",

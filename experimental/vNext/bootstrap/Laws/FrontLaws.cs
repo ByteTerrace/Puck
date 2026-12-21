@@ -173,9 +173,9 @@ public static partial class FrontLaws {
         ("E016", Riding, "  car.floor = to", "  cars[0].ride(to = 1)\n  car.floor = to"), ("A013", Riding, "  wait 2 seconds", "  let other = &cars[0]\n  wait 2 seconds\n  other.floor = 1"),
         ("A013", Waiting, "let far: u32 = stock", "let far = stock"), ("A013", Waiting, "let far: u32 = stock", "let far: u32 = stock\n  let v = &items\n  wait 1\n  v[0] = 0"),
         ("A013", Waiting, "for i in 0..at", "for i in 0..u64(at)"),
-        ("A013", View, "BODY", "struct Span { low: u32 = 0 high: u32 = 0 } where low <= high\nstate { met: u32 = 0 }\nscript kept() {\n  let k: Span = Span(low = 1, high = 2)\n  wait 1\n  met = k.high\n}\nbegin { kept() }"),
-        ("T047", View, "BODY", "struct Span { low: u32 = 0 high: u32 = 0 } where low <= high\nstate { met: u32 = 0 }\nscript kept(k: Span) {\n  met = k.high\n  wait 1\n}\nbegin { kept(k = Span()) }"),
-        ("T047", View, "BODY", "struct Span { low: u32 = 0 high: u32 = 0 } where low <= high\nstate { met: [Span; 3] }"),
+        ("A013", View, "BODY", "struct Span { low: u32 high: u32 } where low < high\nstate { met: u32 = 0 }\nscript kept() {\n  let k: Span = Span(low = 1, high = 2)\n  wait 1\n  met = k.high\n}\nbegin { kept() }"),
+        ("T047", View, "BODY", "struct Span { low: u32 high: u32 } where low < high\nstate { met: u32 = 0 }\nscript kept(k: Span) {\n  met = k.high\n  wait 1\n}\nbegin { kept(k = Span()) }"),
+        ("A003", View, "BODY", "struct Span { low: u32 high: u32 } where low < high\nstate { met: [Span; 3] }"),
         // What a struct says holds of its start values wherever it begins with them, and after a write of one lane.
         ("R021", View, "BODY", "struct Span { low: u32 = 5 high: u32 } where low <= high\nfn f() -> u32 { let v = stack([Span; 2]) return v[0].high - v[0].low }"),
         ("R021", View, "BODY", "struct Span { low: u32 = 5 high: u32 = 3 row: [u8; 3] } where low <= high\nfn f() -> u32 { let s = stack(Span) return s.high - s.low }"),
