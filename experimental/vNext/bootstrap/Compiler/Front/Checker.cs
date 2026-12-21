@@ -1997,7 +1997,7 @@ public sealed partial class Checker {
                 continue;
             }
             module.Fields.Add(new FieldSymbol(new Variable(s.Name, s.Type!, VariableKind.State, at, module.Fields.Count) { Mutable = true }, EarlierNames(s.Syntax), [.. s.Type!.Starts], at, at, at));
-            module.Functions.Add(s.Step = new FunctionSymbol(s.Name, s.Syntax) { Effect = Effect.Sim, Steps = true });
+            module.Functions.Add(s.Step = new FunctionSymbol(s.Name, s.Syntax) { Effect = Effect.Sim, Script = s });
         }
         if (ShowsLeft) {
             module.Fields.Add(new FieldSymbol(new Variable(Scripts.Clock, Ty.U32, VariableKind.State, default, module.Fields.Count), Seq<string>.Empty, [.. Ty.U32.Starts], default, default, default));
