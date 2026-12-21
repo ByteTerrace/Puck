@@ -103,8 +103,8 @@ sealed class Steps {
     /// <summary>The bases whose address goes into memory anywhere in the function: a pointer read from memory may be one of them. Null stands for one that nothing names.</summary>
     HashSet<string?>? kept;
 
-    public Steps(Module module, Function function, Loop? loop, bool faults, Dictionary<string, Summary?> summaries) {
-        (this.module, this.function, this.loop, this.faults, this.summaries) = (module, function, loop, faults, summaries);
+    public Steps(Module module, Function function, Loop? loop, bool faults = false, Dictionary<string, Summary?>? summaries = null) {
+        (this.module, this.function, this.loop, this.faults, this.summaries) = (module, function, loop, faults, summaries ?? new(StringComparer.Ordinal));
         foreach (var i in Rewrite.All(function.Body)) {
             foreach (var d in i.Defines) made[d.Name] = i;
             if (i is Loop l) {

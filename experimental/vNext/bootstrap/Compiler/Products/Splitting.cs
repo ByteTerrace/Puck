@@ -14,8 +14,11 @@ public static class Splitting {
     public const ulong Least = 40_000_000, Range = 5_000_000;
     /// <summary>A loop that allows more steps than this has a limit that says nothing, such as the greatest length of a view.</summary>
     public const long Most = 1 << 20;
-    /// <summary>The turns of a loop inside a step if its limit says nothing: a query looks at about so many.</summary>
-    const ulong Unsaid = 10;
+    /// <summary>
+    /// The turns of a loop inside a step if nothing says how many. That is often too many: a query of moths turns ten times. But a loop taken for longer than it is loses the few
+    /// microseconds that waking a helper takes, and one taken for shorter stays on one core.
+    /// </summary>
+    const ulong Unsaid = Cost.Few;
     /// <summary>
     /// More picoseconds than each operation takes, as <see cref="Weight"/> counts them. A loop that is too short even so is not priced, which an edit would wait for. Of 210 functions of the library, Night Shift
     /// and the pinball table that take more than 20 ns, none takes more than 410 for each, and half of them less than 80.
