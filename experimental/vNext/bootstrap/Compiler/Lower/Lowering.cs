@@ -34,9 +34,12 @@ public sealed partial class Lowering {
 
     /// <summary>Lowers, optimizes, and verifies <paramref name="module"/> to PIR (CPU and shader stages).</summary>
     /// <param name="given">World-supplied module numbers, or null for defaults.</param>
-    public static Module Lower(ModuleSymbol module, Seq<Seq<UInt128>>? given = null) {
-        var made = Optimizer.Run(new Lowering(module, given).Module());
-        Verifier.Verify(made);
+    /// <param name="stages">Times lowering as <c>lower</c> and the optimizer as <c>optimize</c>, if given.</param>
+    public static Module Lower(ModuleSymbol module, Seq<Seq<UInt128>>? given = null, Stages? stages = null) {
+        stages ??= new Stages();
+        var made = stages.Run("lower", () => new Lowering(module, given).Module());
+        made = stages.Run("optimize", () => Optimizer.Run(made));
+        stages.Run("lower", () => Verifier.Verify(made));
         return made;
     }
 

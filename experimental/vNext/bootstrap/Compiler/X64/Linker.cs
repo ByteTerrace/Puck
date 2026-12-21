@@ -78,7 +78,9 @@ public static class Linker {
     /// </remarks>
     /// <param name="platform">Target platform ABI for executable <c>c</c> calls (defaults to the host OS).</param>
     /// <param name="tier">The processors the code is made for.</param>
-    public static MachineCode Compile(Module module, IEnumerable<string> roots, bool executable, Convention? platform = null, Tier tier = Tier.Low) {
+    /// <param name="stages">Times making each function's code as <c>emit</c>, if given.</param>
+    public static MachineCode Compile(Module module, IEnumerable<string> roots, bool executable, Convention? platform = null, Tier tier = Tier.Low, Stages? stages = null) {
+        stages ??= new Stages();
         var target = platform ?? (OperatingSystem.IsWindows() ? Convention.Win64 : Convention.SysV);
         var functions = module.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu).ToDictionary(f => f.Name, StringComparer.Ordinal);
         var imports = module.Externals.Where(e => !executable || e.Convention != Convention.Puck).ToList();
@@ -90,7 +92,7 @@ public static class Linker {
             if (made.ContainsKey(name)) {
                 continue;
             }
-            var code = Make(name);
+            var code = stages.Run("emit", () => Make(name));
             made.Add(name, code);
             order.Add(name);
             // Enqueue every function referenced by a direct call or address fixup.

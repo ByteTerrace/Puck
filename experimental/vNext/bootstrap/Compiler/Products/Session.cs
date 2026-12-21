@@ -214,7 +214,7 @@ public sealed class Session(Shelf? shelf = null) {
                         d.Add(no.Code, world.Source, i.Span, no.Text);
                     }
                 }
-                if (!d.Any && stages.Run("compose", () => Composer.Compose(world, products, made, old, d, Cuts)) is { } plan) {
+                if (!d.Any && stages.Run("link", () => Composer.Compose(world, products, made, old, d, Cuts, stages)) is { } plan) {
                     planned.Add(plan);
                 }
             }
