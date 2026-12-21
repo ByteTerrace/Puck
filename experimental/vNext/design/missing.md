@@ -4,9 +4,8 @@
 
 - After `wait 2147483648`, `shown(rest.left)` selects `0` on that tick. The difference overflows `i32`.
 - `wait 2 seconds` cannot use a fighter’s own clock, `fighter.time`.
-- `script ride(car: &Car)` requires an array. `[Car?; 4]` and `[Car; ..=4]` fail with `T026`.
-- `cars[0].ride()` cannot start `cars[1].ride()` (`E016`).
-- Script parameters cannot declare facts such as `where i <= j`.
+- `script ride(car: &Car)` cannot run on optional elements of `[Car?; 4]` (`T026`).
+- In a fixed array, `cars[0].ride()` cannot start `cars[1].ride()` (`E016`).
 - Another module needs an exported function to start `M.go()`.
 - `let (floor, open) = cars[0]` counts the hidden script member (`T004`).
 - Adding `mark: u8 = 3` to a `Letter` saved across `wait 1 seconds` invalidates the unchanged wait (`LAY07`).
