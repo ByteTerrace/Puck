@@ -26414,15 +26414,28 @@ fn @Grammar.p_fields(%p: ptr 312, %m: u32, %is_state: bool) -> () effect sim {
   %c.25 = const u8 8
   %c.2.i1.i21 = const u8 0
   %r.i1.i21 = call @Grammar.expect_as(%p, %c.25, %c.2.i1.i21) -> (bool)
-  %t.30 = not %is_state
-  if guessed %t.30 {
+  if guessed %is_state {
+    %p.2.i22 = address @Grammar.'textb48111c10c65fc11
+    %c.i22 = const u64 5
+    %r.i1.i22, %r.2.i1.i22 = call @Grammar.cw(%p) -> (ptr, u64)
+    %r.i1.i1.i22 = call @Views.equal(%r.i1.i22, %r.2.i1.i22, %p.2.i22, %c.i22) -> (bool)
+    if guessed %r.i1.i1.i22 {
+      %t.i22 = load u32, %p + 228
+      call @Grammar.take(%p)
+      call @Grammar.expression(%p)
+      %c.3.i22 = const u8 48
+      call @Grammar.close(%p, %t.i22, %c.3.i22)
+      yield
+    }
+    yield
+  } else {
     call @Grammar.p_wheres(%p)
     yield
   }
   %c.26 = const u8 6
   %c.27 = const u8 11
-  %t.31 = select %is_state, %c.26, %c.27
-  call @Grammar.close(%p, %m, %t.31)
+  %t.30 = select %is_state, %c.26, %c.27
+  call @Grammar.close(%p, %m, %t.30)
   return
 }
 

@@ -47,4 +47,5 @@ fn left(bag: u32, taken: u32) -> u32 {
 | `moved.puck` | a write whose right side changes the index that it goes to | behaviour, facts about places |
 | `words.puck` | the words of a language and what each is, looked up in a table | texts in a table, the lookup of a text |
 | `given.puck` | constants worked out from a table and a block, and a missing answer beside a value | constants, behaviour, optional values |
+| `vault.puck` | coins in three places that never add up to more or less, moved with two writes | what a state says of its fields |
 | `midpoint.puck` | the middle of two indices of a view, `(from + to) / 2` | ranges of a sum |

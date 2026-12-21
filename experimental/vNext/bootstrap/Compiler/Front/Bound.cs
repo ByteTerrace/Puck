@@ -467,6 +467,8 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     /// <summary>Constant parameters supplied per module instance, with optional defaults (<c>spec/lang.md §8</c>).</summary>
     public List<(Variable Variable, Seq<UInt128>? Start)> Numbers { get; } = [];
     public List<FieldSymbol> Fields { get; } = [];
+    /// <summary>What the module says of its state fields beside each other, after the <c>}</c> of its <c>state</c>: a name is a field, by its place in <see cref="Fields"/>.</summary>
+    public Seq<Fact> StateFacts { get; set; } = Seq<Fact>.Empty;
     public List<(string Name, Span Span)> Retired { get; } = [];
     public List<FunctionSymbol> Functions { get; } = [];
     public List<Table> Tables { get; } = [];

@@ -259,7 +259,14 @@ public sealed partial class Checker {
             Introduce(p);
         }
         foreach (var fact in f.Facts.Where(x => !x.OfResult)) Learned(fact, OfParameters(f));
+        // What the module says of its state holds where its code begins, and has to hold again where it ends. A script and `migrate` are not told it:
+        // a script writes none of the fields that it names, and `migrate` makes the state of which it is to hold.
+        var own = place == Where.Function ? StateOf(f) : null;
+        if (scripting is null && (own is not null || place == Where.Tick)) StateKnown(own);
         f.Body = scripting is { } script ? Scripted(script, block) : Statements(block, f.Result);
+        if (!flow.Dead && scripting is null && (own is not null || place is Where.Tick or Where.Migrate)) {
+            StateKept(Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), $"where {(own is null ? $"`{f.Name}`" : FunctionSymbol.Said(f.Name))} ends", own);
+        }
         if (f.Effect.HasFlag(Effect.Sim) || f.Body.Count > 0 && said.Count > 0) {
             Escapes.Check(f, (at, problem) => Error("E011", said.TryGetValue(at, out var span) ? span : block.Span, at switch {
                 Leave => new("Returned value may contain a view of a local `stack` buffer") {
@@ -695,7 +702,15 @@ public sealed partial class Checker {
         }
         if (Hands(s, result)) return Give(s, result);
         switch (s.Kind) {
-            case SyntaxKind.Let or SyntaxKind.Var or SyntaxKind.Assign: return Asking(s, result, mine);
+            case SyntaxKind.Let or SyntaxKind.Var or SyntaxKind.Assign: {
+                var asked = Asking(s, result, mine);
+                // A state that a test makes begins as the module says: its start values hold it, and `begin` ends with it proved.
+                if (module.StateFacts.Count > 0 && s.Kind == SyntaxKind.Let && Right(s) is { Kind: SyntaxKind.Invoke, Nodes: [{ Kind: SyntaxKind.Name, Text: "stack" }, ..] } && s.Token(TokenKind.Name, 1) is { } made
+                    && Find(s.TextOf(made)) is { } own && module.IsState(own.Type)) {
+                    StateKnown(own);
+                }
+                return asked;
+            }
             case SyntaxKind.If: return If(s, result);
             case SyntaxKind.For: return For(s, result);
             case SyntaxKind.While: return While(s, result);
@@ -703,7 +718,11 @@ public sealed partial class Checker {
                 before = [Rests(script)];
                 flow.Dead = true;
                 return new Leave(null);
-            case SyntaxKind.Return: return Give(s, result);
+            case SyntaxKind.Return: {
+                var given = Give(s, result);
+                if (scripting is null && where is Where.Tick or Where.Migrate or Where.Function && (where != Where.Function || StateOf(current) is not null)) StateKept(s.Span, "at this `return`", where == Where.Function ? StateOf(current) : null);
+                return given;
+            }
             case SyntaxKind.Value: return where == Where.Shader && result != Ty.None ? Give(s, result) : Last(s, result);
             case SyntaxKind.Discard:
                 if (current != drawn?.Fragment) {
@@ -940,7 +959,29 @@ public sealed partial class Checker {
     }
 
     /// <summary>Updates the flow range and difference constraints of <paramref name="p"/> to equal <paramref name="value"/>.</summary>
-    void Become(Place p, Expr value) {
+    /// <param name="was">The name of the value that the place held, where that is another name than the place's own: a place in memory gets a new one at each write.</param>
+    void Become(Place p, Expr value, Term? was = null) {
+        // What is known of sums with the old value goes on with the new one, where that is the old one plus other names: `vault = vault - pay`.
+        var moved = p.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && TermOf(new Read(p)) is { } now && (was ?? now) is var old && Stepped(value, old, was is null) is var (rest, plus)
+            ? flow.Shifted(old, now, rest, plus) : null;
+        Settle(p, value);
+        foreach (var (sum, most) in moved ?? []) {
+            flow.Know(sum, most);
+            if (sum.Names.Count == 2 && sum.Names.FirstOrDefault(n => n.Value == 1).Key is { Root: not null } more && sum.Names.FirstOrDefault(n => n.Value == -1).Key is { Root: not null } less) flow.Learn(more, -most, less);
+        }
+    }
+
+    /// <summary>A value that is exactly <paramref name="old"/> plus other names and a number, as those names and the number; null for any other value.</summary>
+    /// <param name="alone">Whether the old value and the new go by one name, where a number alone is added by <see cref="Flow.Move"/> already.</param>
+    static ((Term Of, BigInteger Times)[] Others, BigInteger Plus)? Stepped(Expr value, Term old, bool alone) {
+        if (Terms(value) is not var (names, plus)) return null;
+        var sum = Sum.Of(names);
+        if (!sum.Names.TryGetValue(old, out var once) || !once.IsOne) return null;
+        var rest = sum.Names.Where(n => n.Key != old).Select(n => (n.Key, n.Value)).ToArray();
+        return rest.Length > 2 || alone && rest.Length == 0 || rest.Any(r => r.Key.Root is null || r.Key.Root == old.Root) ? null : (rest, plus);
+    }
+
+    void Settle(Place p, Expr value) {
         if (IsWhole(p) && p.Root is { Mutable: false, Kind: VariableKind.Local } && value.Type.Scalar is { IsInt: true, IsVector: false }) {
             derived[p.Root] = value;
         }
@@ -1119,6 +1160,13 @@ public sealed partial class Checker {
             return destination is MemoryRead place ? Remember(Reached(place, left), left, right) : Copied(destination, left, right);
         }
         var target = Target(left, s);
+        if (scripting is not null && target is { Root: { Kind: VariableKind.State } named } && StateNames(named)) {
+            Error("R021", left.Span, new($"A script cannot write `{named.Name}`, of which the state says `{module.StateFacts.First(f => f.Names.Any(n => module.Fields[n.Of].Variable == named)).Said}`") {
+                Note = "A script goes on over many ticks, and what the state says has to hold in each.",
+                Help = "Write it in a function that takes `&State`, and call that from the script.",
+            }, Stand(s.Span, ""));
+            return null;
+        }
         var said = diagnostics.All.Count;
         var value = target is null ? Bind(right, Ty.Unknown) : Fit(right, target.Value.Type);
         if (target is not { } p) {
@@ -1191,10 +1239,11 @@ public sealed partial class Checker {
             value = kept;
             Fail(Lives(asked, population, of, id));
         }
+        var was = spot is { } before && Counts(place.Type) ? flow.Held(before, place.Type) : null;
         flow.Wrote(spot, place.Type);
         var held = spot is { } at && Counts(place.Type) && !GivesState(right) ? flow.In(at, place.Type) : null;
         if (held is not null) {
-            Become(Whole(held), value);
+            Become(Whole(held), value, was is null ? null : new Term(was, 0));
         } else if (spot is { } view && place.Type is Ty.View { Count: null } && !GivesState(right) && LengthOf(value) is { } length) {
             Become(Whole(flow.In(view with { Past = view.Past + 8 }, Ty.U64)), length);
         }
@@ -1328,13 +1377,17 @@ public sealed partial class Checker {
         Narrow(condition, true);
         var then = Statements(s.Nodes[1], result);
         var afterThen = flow;
+        var stands = StateStands();
         flow = before.Clone();
         Narrow(condition, false);
         var otherwise = Seq<Statement>.Empty;
         if (s.Nodes.Count > 2) {
             otherwise = Else(s.Nodes[2], result);
         }
+        stands &= StateStands();
         flow = Flow.Join(afterThen, flow);
+        // Memory that either side wrote goes by new names after the two meet. What the state says held at the end of both, so it holds of those.
+        if (stands) StateKnown(StateOf(current));
         return condition.Type.IsUnknown ? null : new Branch(condition, then, otherwise) { Guessed = Branch.ByData(condition, turning.Contains) };
     }
 

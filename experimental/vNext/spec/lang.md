@@ -364,6 +364,37 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
   called from outside, by a question or by foreign code, cannot have them.
 - `where T in ...` limits a type and comes first, in a `where` of its own.
 
+A module says what always holds between the fields of its state after the `}` of its `state`:
+
+```puck
+state {
+  vault: u32 in 0..=10000 = 10000
+  escrow: u32 in 0..=10000 = 0
+  purse: u32 in 0..=10000 = 0
+} where vault + escrow + purse == 10000
+
+export fn lock(own: &State, pay: u32 in 0..=10000) -> bool {
+  if pay > own.vault or pay > 10000 - own.escrow { return false }
+  own.vault = own.vault - pay
+  own.escrow = own.escrow + pay
+  return true
+}
+```
+
+- It names fields that are whole or fixed-point numbers, as a fact of a struct names its members. The start values
+  satisfy it (`R021`).
+- It is known where `begin`, `tick` and a function that takes `&State` begin, and after a call that was handed the state.
+  It is proved where they and `migrate` end, at each `return`, and before the state is handed to a function (`R021`).
+  Between those places the fields are written one after the other, as in `lock`.
+- A write of a whole-number field as itself plus or minus other names, such as `own.vault = own.vault - pay`, moves
+  what is known of a sum along: the two writes of `lock` give the sum back. The formula has to be exact, so `sat` and
+  `wrap` end it, and so does a fixed-point field.
+- After an `if` it holds if it held where both sides end. A loop that writes one of the fields loses it: the check
+  cannot yet say that it holds at each turn.
+- A script cannot write a field that it names; it calls a function that takes `&State`. A test that sets such a field
+  of a `stack(State)` restores what the state says before it calls a function with it.
+- A `raw` module's state says nothing of its fields (`T047`), since other code may write its memory.
+
 ### Functions that call themselves
 
 A function that calls itself, directly or through others, says in its header how deep the calls go. So the stack of a tick is

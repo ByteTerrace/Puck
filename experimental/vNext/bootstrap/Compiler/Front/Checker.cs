@@ -2114,6 +2114,7 @@ public sealed partial class Checker {
         foreach (var f in blocks.Take(1).SelectMany(b => b.All(SyntaxKind.Field))) {
             Field(f);
         }
+        if (blocks.Count > 0) FactsOfState(blocks[0]);
         Shapes();
         foreach (var s in scripts.Values) {
             var at = s.Syntax.Declared!.Value.Span;
