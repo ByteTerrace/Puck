@@ -55,11 +55,14 @@ public static class Usuals {
     }
 
     /// <summary>Prices every <c>usual</c> block of <paramref name="module"/>, each alone.</summary>
-    public static List<Priced> Price(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.Core core, X64.Tier tier) {
+    /// <param name="woven">False keeps every call of the copy a call (<see cref="Inliner.Run"/>'s <c>keep</c>), so that each function the block reaches
+    /// is priced as its own body, called: the sum of its parts on the same cases, against which the woven copy is judged (<c>puckc prices --weave</c>).</param>
+    public static List<Priced> Price(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.Core core, X64.Tier tier, bool woven = true) {
         if (module.Examples is not { } examples || !examples.Functions.Any(f => IsBlock(f.Name))) return [];
         var pir = Lowering.Lower(examples);
         Module Linked(string root) => Bodies.Linked(pir, [root], n => modules.GetValueOrDefault(n)?.Pir);
-        var all = examples.Functions.Where(f => IsBlock(f.Name)).Select(f => One(f, Linked(f.Name), Inliner.Run(WorkedOut.In(Linked(f.Name + FunctionSymbol.Copy)), [f.Name + FunctionSymbol.Copy]), modules, core, tier)).ToList();
+        var all = examples.Functions.Where(f => IsBlock(f.Name)).Select(f => One(f, Linked(f.Name),
+            Inliner.Run(WorkedOut.In(Linked(f.Name + FunctionSymbol.Copy)), [f.Name + FunctionSymbol.Copy], woven ? null : _ => true), modules, core, tier)).ToList();
         if (!Plants.Has(Plants.Blended)) return all;
         // Planted: one price for all the blocks of a function, as a law must notice.
         return [.. all.GroupBy(p => p.Function).SelectMany(g => g.Select(p => p with { Usual = (ulong)g.Average(o => (double)o.Usual) }))];
@@ -247,7 +250,9 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             Seen[i] = (p + part * weight, w + weight);
         }
 
-        public Module Shared(Module copy, double scale) => Mapped(copy, i => !Seen.TryGetValue(i, out var s) || s.Whole == 0 ? i : i switch {
+        // A loop that no case reached turns no times: the walk, which takes ways no share decides (an exit of a loop, a part of an `and`),
+        // charges it one turn where it would otherwise charge the limit of its count.
+        public Module Shared(Module copy, double scale) => Mapped(copy, i => !Seen.TryGetValue(i, out var s) || s.Whole == 0 ? i is Loop never ? never with { Usual = 0 } : i : i switch {
             If x => x with { Holds = s.Part / s.Whole * scale },
             Loop l => l with { Usual = s.Part / s.Whole },
             Compare x => x with { Holds = s.Part / s.Whole * scale },
