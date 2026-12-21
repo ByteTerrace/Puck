@@ -14,7 +14,8 @@ The plan records `bake`, tick and frame targets without enforcing them.
 ```
 u64  cpu declared        u64  cpu need          (§3)
 u64  gpu declared        u64  gpu need          (§4)
-u64  tick time           sum of scheduled module instances’ worst-path picoseconds
+u64  tick time           sum of worst-path picoseconds of the scheduled module instances and of a question from every
+                         world that can ask
 u64  frame ops           CPU frame-program recording operations
 u64  stack bytes         deepest proved entry-point stack (sizes worker stacks)
 u64  bake declared
@@ -69,6 +70,10 @@ and a loop that no case reached turns once.
 kept a call, so that each function it reaches runs as its own body, for the low
 end on Zen 2 or with `--upper` the upper end on Zen 4: the gap is what weaving
 the functions together gives.
+`puckc ask Module.function --code` prints a standard function's machine code for
+the baseline target (Zen 2) with per-instruction latency, µops, per-statement
+usual cycles, and recorded world call rates; `--upper` compiles standalone for
+the upper target (Zen 4) and estimates timing on Zen 4.
 
 **Call records.** Each world’s calls to standard functions are recorded in
 `spec/records/<world>.txt`, in parts that state how they were made. The
@@ -150,12 +155,12 @@ beside(A, B)     = running(A)                where running(A) < running(B)
                  = running(A) − running(B)   otherwise
 arena(X)         = X's arena size (multiple of 4096)
 slots(X)         = 64 + 3 × round(64 + round(P_X, 8) + P_X, 64)                      (spec/layout.md §10)
-envs(B)          = Σ over instance blocks of round(40 + 8 × (reads + writes), 8)      (spec/abi.md §1)
+envs(B)          = Σ over instance blocks of 40 + 8 × inputs                           (spec/abi.md §1)
 inputs(B)        = rate(B) × max TickInput(B)
-max TickInput(B) = 8 + 1 + 32 + 2 + 34 × ports + 2 + Σ seats (4 + command size)
-                 + 2 + Σ sampled ports (14 + record size)
-                 + 2 + Σ inbound event ports capacity × (14 + max bytes)
-                 + 2 + 10 × (outbound event ports)
+max TickInput(B) = 8 + 1 + 32 + 2 + 34 × (ports + asks) + 2 + Σ seats (4 + command size)
+                 + 2 + Σ ports (14 + record size)
+                 + 2 + Σ answers worlds × (46 + question size)
+                 + 2 + Σ asks (14 + answer size)
 ```
 
 `P_X` is the present payload size. A ticks until the switch. B reuses

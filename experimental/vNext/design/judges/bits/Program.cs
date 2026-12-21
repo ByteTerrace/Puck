@@ -1,5 +1,11 @@
 using System.Diagnostics; using System.Numerics; using Puck.Compiler; using Puck.Compiler.X64;
-// bits [plants] [list] [part of a name ...] | bits deposits [plants] [caller] | bits leaves [std [part of a name]] | bits marks [check [plant=bytes|relied|model|pir]] | bits views ...
+// bits [plants] [list] [drop] [nothing] [<substr> ...]
+//   | bits deposits [plants] [caller] [most=N] [only=<prefix>] | sizes | pir | list <kernel>
+//   | bits leaves [std [plants] [<substr>]]
+//   | bits marks [check [plant=bytes|relied|model|pir]]
+//   | bits views [N | plants N | every [copy|equal] [strong|weak] [plant=<name>] [patch=AT:HEX] | at X Y [d=D] [plant=<name>] | map | hex FROM TO]
+// Global flags: dir=<path> (default src/std), front=rsp|spill|past|loop-store|loop-read.
+// Environment: NOBADCHECK=1, SWAPPDEP=1, MEANING_SHIFTED=1, INPLACE=1, OLDZERO=1, TRACE=1.
 ViewsJudge.Front = args.FirstOrDefault(a => a.StartsWith("front="))?[6..]; var dir = args.FirstOrDefault(a => a.StartsWith("dir="))?[4..] ?? "src/std";
 var plant = args.Contains("plants"); Machine.DropOne = args.Contains("drop"); Judged.Nothing = args.Contains("nothing"); var wanted = args.Where(a => a is not ("plants" or "list" or "drop" or "nothing")).ToArray();
 if (args.Length > 0 && args[0] == "marks") return args.Length > 1 && args[1] == "check" ? (Marks.Check(dir, args.FirstOrDefault(a => a.StartsWith("plant="))?[6..]) == 0 ? 0 : 1) : Marks.Write(dir);

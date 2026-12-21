@@ -43,7 +43,11 @@ public abstract record Ty {
     /// <param name="Text">The source expression as written.</param>
     /// <param name="Cure">Rewritten declaration that preserves the fraction when integer division truncates, or an empty string.</param>
     public sealed record Exact(BigInteger Over, BigInteger Under, bool Whole, bool Long = false, string Text = "", string Cure = "") : Ty { public override string ToString() => Text; }
-    public sealed record Table(Ty Element, int Count) : Ty { public override string ToString() => $"[{Element}; {Count}]"; }
+    public sealed record Table(Ty Element, int Count) : Ty {
+        public override string ToString() => $"[{Element}; {Count}]";
+        /// <summary>The element of the innermost rows, and how many rows or elements each level has, outermost first: `[[u8; 4]; 3]` has 3, then 4.</summary>
+        public (Ty Element, int[] Levels) Flat => Element is Table row && row.Flat is var (element, levels) ? (element, [Count, .. levels]) : (Element, [Count]);
+    }
 
     /// <summary>Fixed-size array stored in state or memory (<c>spec/lang.md §6</c>); accessed in place rather than copied by value.</summary>
     public sealed record Array(Ty Element, int Count) : Ty {
@@ -77,6 +81,8 @@ public abstract record Ty {
 
     /// <summary>Struct identity includes module, name and shape. <c>Home</c> is empty in the declaring module and null for built-ins.</summary>
     public sealed record Record(string Name, Seq<Member> Members, Seq<string> Retired, string? Home) : Ty {
+        /// <summary>Gets whether this is the record of an input that asks another world (<c>spec/lang.md §8</c>). It is named after the function and stays in place.</summary>
+        public bool Asks { get; init; }
         public Record(string name, (string Name, Ty Type)[] members, string? home = null)
             : this(name, members.Select(m => new Member(m.Name, m.Type, Seq<string>.Empty)).ToArray(), Seq<string>.Empty, home) { }
         public override string ToString() => Spell(Home, Name);
@@ -204,7 +210,7 @@ public abstract record Ty {
     /// <summary>Gets default leaf values in order, using zero where unspecified.</summary>
     public IEnumerable<Seq<UInt128>> Starts => this is Record r ? r.Members.SelectMany(m => m.Start ?? m.Type.Starts) : Leaves.Select(l => new Seq<UInt128>(new UInt128[l.Lanes]));
 
-    public bool InPlace => this is Array || (this is Record r && r.Members.Any(m => m.Type.InPlace));
+    public bool InPlace => this is Array || (this is Record r && (r.Asks || r.Members.Any(m => m.Type.InPlace)));
 
     /// <summary>Gets whether this type is or contains a view.</summary>
     public bool HoldsView => this is View || (this is Record r && r.Members.Any(m => m.Type.HoldsView)) || (this is Array a && a.Element.HoldsView);

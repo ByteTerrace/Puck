@@ -17,8 +17,7 @@ boot records, recordings and checkpoints store the identity alone.
 
 ## 2. `TickInput`
 
-Ticks start at 1 with one record each. The node expects zero counts for
-events and acknowledgements. Truncation gives `INP01`, trailing bytes `INP10`
+Ticks start at 1 with one record each. Truncation gives `INP01`, trailing bytes `INP10`
 and duplicate or unsorted entries `INP03`.
 
 ```
@@ -26,14 +25,13 @@ u64  tick
 u8   flags                   bit 0: a switch follows; every other bit zero (INP02)
 D    switch plan             only with bit 0: full hash of the proposed plan (spec/plan.md §2)
 u16  n, routes[n]            {u16 port, D world}: the world that a port is bound to from this tick on, or zero for none (INP06);
-                             sorted by port, unique
+                             sorted by port, unique. Ports that ask count on after the plan's sampled ports
 u16  n, commands[n]          {u16 seat, u16 length, bytes}: sorted by seat, unique; length = seat layout size (INP04);
                              all-zero commands are omitted (INP05)
-u16  n, samples[n]           {u16 port, u64 sender tick, u32 length, bytes}: sampled inbound ports
-                             (INP06), sorted by port, unique; length = port record size (INP07)
-u16  n, events[n]            {u16 port, u64 seq, u32 length, bytes}: event inbound ports (INP06),
-                             sorted by port then seq; consecutive from floor + 1, at most capacity, length ≤ max (INP08)
-u16  n, acks[n]              {u16 port, u64 floor}: event outbound ports (INP06, INP09), sorted by port, unique
+u16  n, samples[n]           {u16 port, u64 sender tick, u32 length, bytes}: sorted by port, unique; length = record size (INP07)
+u16  n, questions[n]         {u16 function, D asking world, u64 number, u32 length, bytes}: in the order of their decision,
+                             one for each function and world; bytes = the optional question (INP07)
+u16  n, answers[n]           {u16 ask, u64 number, u32 length, bytes}: sorted by ask, unique; bytes = the optional answer (INP07)
 ```
 
 Seat and port indices start at zero in the proposed plan on a switch
@@ -52,7 +50,7 @@ the last complete tick fitting in 16 MiB. On successful allocation the
 node stores the recording at exit and logs its length and content digest.
 [Playback](release.md#installed-worlds-and-replays) uses record `t` for
 tick `t` and stops after the last. It needs no other world, for the recording
-holds their samples. With one authority at epoch 0, the same genesis plan
+holds their samples, questions and answers. With one authority at epoch 0, the same genesis plan
 and separately sealed switches, every chain and state hash repeats.
 
 ## 3. The chain
@@ -97,74 +95,87 @@ Never fall back to genesis.
   `older` also fails).
 - A held file (`NOD20`), network failure (`NOD06`) or shortage of pages or pool space says nothing about the save.
   Retry for up to 15 s, then leave the world stopped with both saves intact. Reverting could fork the world.
+- Worlds that [ask each other](#asking-for-a-function) must resume from one instant. Else a world could keep what
+  another one gave it while that one still has it. Before the first tick the node compares the number of each ask with the
+  number in the row that answers it. If a world knows an answer that the other has not given, or has decided a
+  question that the other has not asked, the world that is ahead goes on from `older`, or from genesis if
+  its only save is refused, and the node logs it. If neither save fits, the node logs that and both go on.
 - Resume replay at the next record, skipping past scheduled switches. For devices, offer a different boot plan
   from the next tick.
 
 ## 5. Ports
 
-A port reads what another world [exports](lang.md#ports). The worlds share
-no memory: the reader's authority copies the exported record into its own
-sealed input, so a world's state depends on its input alone, wherever the
-other world runs. The node refuses plans with event ports (`NOD01`). The
-compiler composes sampled ports.
-The [format library](../bootstrap/Formats/Input.cs) also checks events.
+A port connects a world to an [export](lang.md#ports) of another one: it reads
+a state field, or asks for a function. The worlds share no memory. Each world's
+authority copies what reached it into its own sealed input, so a world's state
+depends on its input alone, wherever the other world runs.
 
-In [`_world`](layout.md#6-the-world-arena), let `T` be the exported type of
-size `s` and alignment `a`, `c` the event capacity, `m` the maximum payload
-and `e = round(16 + m, 8)` the entry stride. Padding and unused payload bytes are zero.
+**Instants.** At one instant, every world of the node whose tick is due seals its
+input before any of them ticks. A world thus sees another one as its last tick
+before that instant left it, and the order in which the worlds of an instant run
+changes nothing. A world that has not ticked has exported nothing.
 
-```
-Sampled inbound (kind 1)
-0                 D    sender       (the world that the port is bound to, zero for none)
-32                u64  sender_tick  (0 before first sample)
-round(40, a)      T?   record       (`none` before the first sample; the value begins a bytes after the tag)
+A tick applies its input in this order.
 
-Event outbound (kind 3), size 48 + c × e
-0   u64  next seq (starts at 1; never wraps: at 2^64 - 1 emission is refused until re-routed)
-8   u64  acked    (starts at 0)
-16  D    destination (zero when unbound)
-48  entries[c]    {u64 seq, u32 length, u32 0, bytes[m]} at index seq mod c (full when next_seq - acked - 1 = c)
+1. Clear [seats](layout.md#8-restore), which must admit all zeros, and the answers
+   of the last tick.
+2. Apply routes. An unchanged world preserves state. Another one clears a sampled
+   record and its `sender_tick`. An open question stays and goes to the new world.
+3. Copy commands, samples with their ticks, and answers.
+4. Run `begin` where [it is due](plan.md#4-one-tick-in-order), and then the functions
+   that the questions ask for, one after another in the order of the list. The
+   ticks follow.
 
-Event inbound (kind 2), size 48 + c × e
-0   D    source world (zero when unbound)
-32  u64  floor        (highest seq delivered from source)
-40  u32  count        (deliveries this tick)      44  u32  0
-48  entries[c]        {u64 seq, u32 length, u32 0, bytes[m]}
-```
-
-A tick applies its input in this order. The node runs steps 1 to 3.
-`TickInput.Check` takes the state of each port before the tick for the
-checks that depend on it.
-
-1. Clear seats and inbound event counts and entries. Keep the last sample.
-   [Seats](layout.md#8-restore) must admit all zeros.
-2. Apply routes. An unchanged world preserves state. Another one clears the
-   record and `sender_tick`, or resets the floor. A new destination requires
-   `acked = next_seq − 1` (`INP15`), then resets `next_seq` to 1 and `acked` to 0.
-3. Copy commands, then samples with their ticks.
-4. Fill inbound entries from index zero, advancing count and floor.
-   Events must come in sequence from `floor + 1` (`INP08`).
-5. Each ack needs `acked < floor < next_seq` (`INP09`). Zero entries
-   `acked + 1 … floor` and set `acked = floor`.
-
-Samples and events need a port that is bound to a world (`INP16`).
-
-**What a sample holds.** At one instant, every world of the node whose tick is
-due seals its input before any of them ticks. A sample is thus the record
-as the other world's last tick before that instant left it. The order in which
-the worlds of an instant run cannot change it. A world that has not ticked
-has exported nothing.
-
-A port `name from W.x` reads the first world of family `W` in the node, in the
+A port `name from W.x` is bound to the first world of family `W` in the node, in the
 order of the [boot record](abi.md#entry-points), if its running plan exports `x` with
-the port's layout. Otherwise the port keeps what it holds. The input omits a route
-that `_world` holds already, and a sample of a tick that it holds already. On a
-[switch](plan.md#4-one-tick-in-order) it has them all, because the proposed plan has
-no state yet.
+the port's layouts. Otherwise the port keeps what it holds. The input omits a route
+or a sample that `_world` holds already. On a [switch](plan.md#4-one-tick-in-order) it
+has all of them, and no question or answer, because the proposed plan has no state yet.
 
-Event order follows schedule order then call order. Full queues refuse
-emission. Retry pending events. Only committed ticks may be acknowledged.
-Reused sequence numbers require distinct route generations.
+### Reading a state field
+
+For a field of type `T` and alignment `a`, [`_world`](layout.md#6-the-world-arena) holds
+
+```
+0                 D    sender       (the world that the port is bound to, zero for none)
+32                u64  sender_tick  (0 before the first sample)
+round(40, a)      T?   record       (`none` before the first sample; the value begins a bytes after the tag)
+```
+
+### Asking for a function
+
+Each port of the asking world has one question at a time. The deciding world has a
+row for each world that asked, up to the range of the function's `asker` parameter.
+
+```
+ask, in the asking world                     row, in the deciding world
+0    D     world   (bound to)                0    D     world   (asking, zero while free)
+32   u64   number  (of its last question)    32   u64   number  (of the last question decided)
+40   bool  waits   (true until answered)     ..   R?    answer  (to that question)
+..   R?    answer  (in one tick only)
+..   Q?    question
+```
+
+`Q` is a struct of the function's parameters after `&State` without the `asker`, and
+`R` its result. Without parameters or a result that member is absent, and its bytes in
+the input are empty.
+
+- **Ask.** `ask` returns false while `waits`. Otherwise it stores the question,
+  adds 1 to `number` and sets `waits`.
+- **Decide.** A question is new while its `number` exceeds the row's. The deciding world
+  takes all new questions at its next instant. The node draws their order anew for every
+  tick, from the XXH3 of the asking world's id and the tick. A world without a row takes
+  the first free one and keeps it. Its index is the `asker`. While no row is free its
+  question waits.
+- **Answer.** At its next instant the asking world takes the answer in a row with the
+  `number` that it waits for, and clears `waits`.
+
+So a question is decided once and answered once, and neither world needs a queue or an
+acknowledgement: the next question tells that the last answer arrived. This is the call
+of Birrell and Nelson, *Implementing Remote Procedure Calls* (1984), and the slot of
+NFSv4.1 (RFC 8881 §2.10.6). At equal rates the answer to a question of tick `t` arrives
+in tick `t + 2`. A question to a world that is stopped or absent waits, across saves, until that
+world runs again.
 
 ## 6. Prepare, switch and report
 

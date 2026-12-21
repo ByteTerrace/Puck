@@ -6,15 +6,15 @@ public static class Budgets {
 
     public static ulong Slots(Plan p) => (ulong)PresentSlot.Region((int)p.PresentSize);
 
-    public static ulong Envs(Plan p) => p.Blocks.Skip(1).Aggregate(0UL, (sum, b) => sum + Round(40 + 8UL * (ulong)(b.Reads.Count + b.Writes.Count), 8));
+    public static ulong Envs(Plan p) => p.Blocks.Skip(1).Aggregate(0UL, (sum, b) => sum + Round(40 + 8UL * (ulong)(b.Inputs.Count), 8));
 
     /// <summary>Returns the maximum <c>TickInput</c> size in bytes accepted by <paramref name="p"/>, using <paramref name="layouts"/> for command sizes.</summary>
     public static ulong MaxTickInput(Plan p, Func<Digest, LayoutDescriptor> layouts) {
-        ulong size = 8 + 1 + 32 + 2 + 34 * (ulong)p.Ports.Count;
+        ulong size = 8 + 1 + 32 + 2 + 34 * (ulong)(p.Ports.Count + p.Asks.Count);
         size += 2 + p.Seats.Aggregate(0UL, (s, seat) => s + 4 + (ulong)layouts(seat.Layout).Size);
-        size += 2 + p.Ports.Where(x => x.Kind == PortKind.SampledIn).Aggregate(0UL, (s, x) => s + 14 + x.MaxBytes);
-        size += 2 + p.Ports.Where(x => x.Kind == PortKind.EventIn).Aggregate(0UL, (s, x) => s + (ulong)x.Capacity * (14 + x.MaxBytes));
-        size += 2 + 10 * (ulong)p.Ports.Count(x => x.Kind == PortKind.EventOut);
+        size += 2 + p.Ports.Aggregate(0UL, (s, x) => s + 14 + x.Size);
+        size += 2 + p.Answers.Aggregate(0UL, (s, x) => s + (ulong)x.Worlds * (46 + (ulong)layouts(x.Question).Size));
+        size += 2 + p.Asks.Aggregate(0UL, (s, x) => s + 14 + (ulong)layouts(x.Answer).Size);
         return size;
     }
 

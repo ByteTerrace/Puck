@@ -1,142 +1,145 @@
-# Weaving
+# Weaving and remaining obstacles
 
-A function's speed alone is half the story. The other half is how small functions weave together in a loop: inlining,
-registers held across calls, carry chains, and independent work side by side. This corpus ports old-engine code into
-std, exactly, and prices each function alone and woven into its loop. It is the yardstick for the allocator rework,
-the per-function proof checker and the agent skill.
+**This page ends when** `match` lowers to jump tables (for the Game Boy CPU workload) and each remaining compiler or tooling obstacle below is either resolved in `bootstrap/Compiler/` or accepted in `spec/lang.md`.
 
-## How it is measured
+## Open
 
-`puckc prices --weave [--upper] [Module...]` prices every `usual` block twice on the same cases, for the low end on
-Zen 2 (the Steam Deck), or with `--upper` for the upper end on Zen 4:
+Each item still reproduces against `bootstrap/Compiler/` (verified statically; live `puckc check` execution was skipped while the sandbox denies reading `NuGet.Config`). Obstacles already listed in [`../primitives/README.md`](../primitives/README.md) are not repeated here.
 
-- **woven**, as the board compiles it;
-- **alone**, with every call the block reaches kept a call (the inliner's `keep`, which recording builds use), so each
-  function runs as its own body, called.
+1. **`let n = length(v)` loses the view-length loop bound (`R009`).** `Checker.cs` `IsLength` matches syntax `length(...)` only (`Neighborhoods.rebuild`).
 
-The gap between them, and alone divided by woven, is the weaving score. Constants written in the block's call still
-specialize the callee in both, so the score isolates inlining and what the allocator does across calls. The command
-runs the interpreter over each block's cases once per mode, so it takes minutes; `puckc prices` stays the board.
+   ```puck
+   fn f(v: [u32]) -> u64 {
+     let n = length(v)
+     var s: u64 = 0
+     for i in 0..n { s = wrap(s + i) }  // R009
+     return s
+   }
+   ```
 
-## The flock
+2. **A `var` set from a loop counter forgets `start <= k` (`R001`).** `Checker.Statements.cs` `Havoc` drops that relation (`Neighborhoods.rebuild`).
 
-[Flocks](../../src/std/flocks.puck) and [Neighborhoods](../../src/std/neighborhoods.puck) are the old engine's
-`FixedFlockSteering` and `FixedSpatialNeighborhood`, answer for answer:
+   ```puck
+   fn f(n: u32 in 0..100) -> u32 {
+     var start: u32 = 0
+     for k in 0..n {
+       let d = k - start  // R001
+       start = k
+     }
+     return start
+   }
+   ```
 
-- `Flocks.evaluate`, `blend`, `planar`, `coincident`, `direction` and `capped` are `Evaluate`, `BlendPreference`,
-  `PlanarDirection`, `CoincidentDirection`, `Normalize` and `ClampLength(1)`. They round where the old engine rounds:
-  the landing at bit 45, the root of the squares times 2^32 rounded once, the dot and the axis times it each rounded
-  before the difference, and the cap's lanes toward zero. Means are `i128` sums in a struct passed by value.
-- `Neighborhoods.rebuild` places points by a 64-bit key of slot and cell offsets over `Sorts.by_key`; `query` samples
-  the 27 cells about a place under a budget and keeps the nearest by insertion, the same set and order as the old
-  engine's heap. A cell is at most 32,768 m wide so squared distances fit 64 bits; keys wider than 64 bits are refused
-  where the old engine sorted a second word.
-- `Flocks.step` is the old engine's flock stress: rebuild, then each agent senses, steers and moves.
+3. **`isqrt` lacks relational bounds (`R001` / `R015`).** `Checker.Calls.cs` returns only the interval range, not `r * r <= s` or `r >= lane` (`Flocks`).
 
-**Exact.** An oracle ran the old engine's DLL on the same splitmix64 draws. Examples hold its hashes over 400 drawn
-cases of each of the six steering functions, its answers for a scene, a query on the stress grid and eight points
-across cells, and its stress hashes: 256 agents one step, and 64 agents four steps on a grid and all at one place, on
-the ground. Three examples hold inputs found by searching the DLL for cases that tell a rounding apart: a landing that
-would truncate, a short rejection whose root rounds up, and a half step in the rejected product.
+   ```puck
+   fn f(x: u64 in 1..=1000, y: u64 in 0..=1000) -> u64 in 0..=1 {
+     let s = u128(x) * u128(x) + u128(y) * u128(y)
+     let r = isqrt(s)
+     let rem = s - r * r          // R001
+     return u64(u128(x) / r)      // R015
+   }
+   ```
 
-**Sentences.** The speed is capped at one; on the ground every part stays in it exactly, and on a tilted plane a
-direction leaves it by a few steps over its rounded rejection's length, as the old engine's does; the neighbors' order
-does not matter and the observer among them counts for nothing; a coincident pair parts opposite ways; a mean lies
-among what it weighs. `rebuild` places each point once, in its cell, by cell then slot, in runs; `query` keeps only
-points within the radius, never the observer, in order, and with a budget of every point the nearest of all.
+4. **`lzcnt` landing shift loses correlation (`R015`).** `Types.cs` shifts independent interval corners (`Flocks.landed`).
 
-**Plants.** 16 of 18 in Flocks are caught. The two that pass are no mistake an answer shows: `<=` at the radius adds a
-zero repulsion as `<` does, and a landing at bit 44 changes the lanes by one part in 2^44, which no answer of 40
-million showed. 14 of 14 in Neighborhoods are caught.
+   ```puck
+   fn f(x: u64 in 1..=1 << 45, m: u64 in 1..=1 << 45) -> u64 in 0..1 << 46 {
+     if x > m { return 0 }
+     let up = lzcnt(m) - 18
+     return x << up  // R015
+   }
+   ```
 
-### Scores
+5. **Accumulators inside a `var` struct do not count (`R001`).** `Checker.Loops.cs` `Steps` tracks only plain local names (`Flocks.Mean`).
 
-Nanoseconds by the price model at c1e7a4160c: the low end on Zen 2 (the Steam Deck) and the upper end on Zen 4.
+   ```puck
+   struct Acc { x: i64 }
+   fn f() -> i64 {
+     var a = Acc(x = 0)
+     for i in 0..10 { a.x = a.x + 1 }  // R001
+     return a.x
+   }
+   ```
 
-| Block | Zen 2 woven | alone | alone/woven | Zen 4 woven | alone | alone/woven |
-|---|---|---|---|---|---|---|
-| `Flocks.add` | 3.1 | 8.3 | 2.64 | 2.3 | 5.8 | 2.55 |
-| `Flocks.mean` | 30.9 | 58.0 | 1.88 | 12.7 | 18.8 | 1.48 |
-| `Flocks.direction` | 76.9 | 103.4 | 1.35 | 37.5 | 47.7 | 1.27 |
-| `Flocks.planar` | 152.0 | 208.9 | 1.37 | 73.1 | 93.8 | 1.28 |
-| `Flocks.coincident` | 227.4 | 310.6 | 1.37 | 109.8 | 142.5 | 1.30 |
-| `Flocks.capped` | 78.6 | 103.7 | 1.32 | 39.2 | 44.6 | 1.14 |
-| `Flocks.blend` | 390.3 | 532.3 | 1.36 | 185.2 | 237.7 | 1.28 |
-| `Flocks.evaluate` crowd, 16 neighbors | 1440.0 | 2020.0 | 1.40 | 712.3 | 957.1 | 1.34 |
-| `Flocks.evaluate` huddle, 16 at one place | 3186.6 | 4281.1 | 1.34 | 1508.1 | 1998.5 | 1.33 |
-| `Neighborhoods.rebuild`, 64 points | 1700.9 | 1717.7 | 1.01 | 561.9 | 637.9 | 1.14 |
-| `Neighborhoods.query`, 32 looked at | 912.9 | 965.7 | 1.06 | 549.2 | 597.5 | 1.09 |
-| `Flocks.agent`: query, gather, evaluate, move | 1531.4 | 1829.1 | 1.19 | 845.0 | 988.1 | 1.17 |
+6. **`example` step limit is fixed at 10,000,000.** `Products/Trials.cs` has no per-example bound override (`Flocks` splits stress hashes across three functions).
 
-A 256-agent step is about rebuild over 256 points (6.5 µs on Zen 2) and 256 agents: about 400 µs on Zen 2 and 220 µs
-on Zen 4 by the model. The old engine measured 590 to 770 µs a step on the desktop's Zen 4 (.NET 11, 2.2 to 2.9 µs an
-agent, the machine a quarter loaded). The board's own line for `Flocks.step` charges each unknown inner loop 100 turns
-and means nothing here.
+7. **Struct and vector `const` tables cannot slice as views (`T011`).** Scalar tables support `t[..]`, but column-split struct and vector tables return `null` in `ResolveTable` (`Neighborhoods`, `Flocks`).
 
-What the code shows:
+   ```puck
+   struct P { x: u32 y: u32 }
+   const pts: [P; 2] = [P(x = 1, y = 2), P(x = 3, y = 4)]
+   fn count(v: [P]) -> u64 { return length(v) }
+   fn f() -> u64 { return count(v = pts[..]) }  // T011
+   ```
 
-- **Steering weaves; sensing does not.** `evaluate` gains 1.3 to 1.4 from weaving its leaves. `query` and `rebuild`
-  own `stack` buffers, so the inliner keeps them calls: their scores are their own helpers only. `evaluate` itself, at
-  1,511 instructions, is past the inliner's largest callee, so `agent` calls it too.
-- **The accumulators spill.** The three means are nine `i128` sums and three weights, live across the whole neighbor
-  loop with its calls to `planar` and `coincident`. About 131 of the 413 instructions of one neighbor's turn are loads
-  and stores of the frame, 53 of them on the loop's own line.
-- **Division and roots are routines.** The separation share, a `fixed64` quotient that is never above one, calls the
-  wide division routine (about 88 cycles), where the checker cannot see that its high half is below the divisor. The
-  unit lanes' `u128 / u128`, whose quotient the checker bounds, use one `div` each. `isqrt` on `u128` is a routine of
-  about 40 cycles, two per `planar`.
+8. **`const` evaluation rejects `stack(Struct)` (`A004`).** `Checker.Views.cs` marks `stack` with `Node(...)` (`Flocks.swirl`).
 
-## Where the language or the compiler got in the way
+   ```puck
+   struct Rng { s: u64 }
+   fn bump(r: &Rng) -> u64 {
+     r.s = wrap(r.s + 1)
+     return r.s
+   }
+   fn make(k: u32) -> u64 {
+     let r = stack(Rng)
+     return bump(r = &r)
+   }
+   const vals: [u64; 2] = [for k in 0..2 { make(k = k) }]  // A004
+   ```
 
-Each line names the code that showed it and the smallest fix.
+9. **Workspace structs holding views cannot run in simulation (`E002` / `T017` / `T026`).** `Flocks.step` still passes 20 parameters.
 
-- **`let n = length(v)` loses the loop allowance for views.** `for i in 0..n` is refused (R009) where
-  `for i in 0..length(v)` passes. Fix: a name bound to `length(v)` keeps that bound.
-- **A name set from the counter forgets it is no later than the counter.** `u32(k) - start` in `rebuild`'s runs needed
-  a `let ... else`. Fix: keep `start <= k` for a name only ever set to an earlier counter.
-- **The checker knows nothing of roots.** `x 2^32 / round(sqrt(S 2^32))` is at most `2^16` for a lane of `S`, and
-  `x 2^16 / ceil(sqrt(S))` too; `lane` and `shortened` carry a `min` and a `clamp` that never act. Fix: facts that
-  `isqrt(a) * isqrt(a) <= a` and that a root of a sum of squares is at least each lane.
-- **Landing by leading zeros is not proved.** `|x| << (lzcnt(m) - 18)` for `|x| <= m` is below `2^46`; `landed` takes a
-  `min` that never acts. Fix: a range rule for that shift.
-- **Sums in a struct do not count.** The `Mean` sums wrap, as the old engine's do, because the counting rule follows
-  names, not members of a struct passed by value. Fix: members of a `var` struct count like names.
-- **One example a function, ten million steps each.** Four steps of 256 agents do not fit, so three stress hashes sit
-  after `agent`, `step` and `stress` and two of them use 64 agents. Fix: several examples a function, each with its own
-  budget, or `example bound n`.
-- **A constant table is not a view.** `rebuild(points = stress[0..n], ...)` is refused (T011), so `usual` blocks copy
-  the stress tables into buffers. Fix: `table[..]` gives a read-only view of constant data.
-- **Constants cannot use `stack`.** A table of draws through a `stack(Draws)` reference is refused (A004, node code);
-  `swirl` repeats splitmix64 inline. Fix: let constant evaluation use stack buffers.
-- **Views cannot live in structs.** `Flocks.step` takes 20 parameters, eight of them scratch. Fix: a struct of views
-  passed by reference for the length of a call, a workspace.
-- **A reference parameter passes on as `&d`.** `draw(d = d)` with `d: &Draws` is refused (T001). Fix: take `d` where a
-  reference is expected and `d` already is one.
-- **A vector of `unit64` does not convert to `fixed64`.** `fixed64x3(unit_vector(v))` is refused for three lanes;
-  `unit_vector(v) * 1` works. Fix: a conversion of a vector of the same lanes.
-- **Shift counts must match the operand's type.** `i128(x) << up` with `up: u64` is refused. Fix: any unsigned count.
-- **Porting rounding is easy to get wrong.** `v - axis * along` rounds once; the old engine rounds the product first.
-  Only a tie found in the DLL catches the difference. Fix: say in the arithmetic spec that a port binds each rounded
-  product with a typed `let`.
-- **`puckc check` and `front/examples` prove differently.** `written + 1` after `u64(written) < length(kept)` passes
-  `puckc check` but not the law, whose modules allow longer views, and a table element `knot(i = i).position` is a
-  compile-time value only until the law puts a statement before each part. `retain` saturates a count that never
-  saturates; `placed_knot` names the element. Fix: one limit on view lengths, and constant evaluation that sees
-  through the law's statements.
-- **`every` takes structs but not views of them.** Scenes of neighbors and points are built from drawn seeds in the
-  sentence. Fix: views of structs in `every`.
-- **The board slows.** Every `usual` block runs 1,000 interpreted cases. The stress grid's blocks take `puckc prices`
-  from about 15 s to about 48 s (`agent` 15 s, `rebuild` 5 s at 64 points, `query` 4 s), and `--weave` runs them four
-  times. Fix: measure each block once and cost it per core, and stop a block's cases at a step budget, at least 100.
+   ```puck
+   export struct Work { a: &[u32] }
+   export fn use(w: &Work) -> u64 { return length(w.a) }
+   tick {
+     let buf = stack([u32; 4])
+     let w = stack(Work)  // E002
+     w.a = buf
+     let _ = use(w = &w)
+   }
+   ```
 
-Two defects of the usual price were found here and fixed, each with a line of `front/usual`:
+10. **Forwarding a `&T` parameter requires `&d` (`T001`).** Reading `d: &Draws` dereferences to `Draws` (`Flocks`).
 
-- A loop's exit took its share, so a loop turned sixteen times kept the walk on its back edge every turn and nothing
-  after it was priced: `evaluate` over 16 neighbors priced 188 ns, less than with none. A jump out of a loop now takes
-  no share.
-- A loop no case reached turned to the limit of its view, on a way the walk takes where no share decides it:
-  `rebuild` priced 16 s through `Sorts.by_key`'s unreached radix sort. Such a loop now turns once.
+    ```puck
+    struct Draws { state: u64 }
+    fn a(d: &Draws) -> u64 { return d.state }
+    fn b(d: &Draws) -> u64 { return a(d = d) }  // T001
+    ```
 
-## Next
+11. **Shift counts must match the operand's exact integer type (`T001`).** `Checker.Expressions.cs` requires `ta.Element == tb.Element`.
 
-The XPBD net, then the Game Boy CPU once `match` lowers to jump tables.
+    ```puck
+    fn f(x: i64, up: u64 in 0..64) -> i128 {
+      return i128(x) << up  // T001
+    }
+    ```
+
+12. **`puckc check` and `front/examples` (`Session { Scattered = true }`) disagree (`R001` / `A004`).** `Refine` and `IsConstant`/`Folded` do not unwrap `Sequence` nodes (`Neighborhoods`).
+
+    ```puck
+    struct Near { index: u32 squared: u64 }
+    fn f(kept: &[Near], written: u32) -> u32 {
+      return if u64(written) < length(kept) then written + 1 else written  // R001 under Scattered
+    }
+    ```
+
+    ```puck
+    struct P { x: u32 }
+    fn make(i: u32 in 0..4) -> P { return P(x = i) }
+    const xs: [u32; 4] = [for i in 0..4 { make(i = i).x }]  // A004 under Scattered
+    ```
+
+13. **`every` cannot generate views of structs (`X003`).** `Products/Trials.cs` `Edges.Makes` allows only scalar integer and fixed-point view elements (`Flocks`, `Neighborhoods`).
+
+    ```puck
+    struct P { x: u32 }
+    fn f(pts: [P]) -> u64 { return length(pts) }
+    every(pts: [P]) { f(pts = pts) == length(pts) }  // X003
+    ```
+
+14. **`puckc prices` and `--weave` re-interpret per mode and target.** `Products/Usual.cs` runs a fixed 1,000 cases with no step-budget early stop (minimum 100 cases), and `Products/Prices.cs` re-interprets separately for inlined and separate modes and per target instead of timing one trace per target.
+
+15. **`match` lowers to branch trees, not jump tables.** `Checker.Statements.cs` emits `if`/`else` chains (up to 16 variants) or binary searches over discriminants, with no indirect jump in PIR or `X64/`. Jump tables are needed before starting the Game Boy CPU workload (and the XPBD net remains unbuilt).

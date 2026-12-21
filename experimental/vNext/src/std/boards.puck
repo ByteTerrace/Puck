@@ -3,6 +3,10 @@
 /// kindergarten table lookups and multi-piece Kogge-Stone fills.
 module Boards
 
+// PEXT extraction tables (800 KB for rooks, 45 KB for bishops) stay out of std until `upper fn` and per-constant
+// caching exist; on Zen 4, kindergarten beats PEXT 2x for single rooks (L1 misses) and Kogge-Stone fills beat both
+// 2x for eight rooks, while PEXT wins for bishops. Fancy magic tables wait for scatter-filled constant tables.
+
 // ---- ray walk: reference implementation, one step at a time
 
 // Returns squares from `square` along (`dx`, `dy`) to the edge or the first bit in `occupied` (inclusive).

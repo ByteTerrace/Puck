@@ -46,6 +46,7 @@ public static class CodeListing {
             code = Alone(function);
         }
         var placed = code.Function(function);
+        // Callees in other modules are still estimated from their baseline-target (Tier.Low) code even under --upper.
         var cost = new Cost(code, core) { Elements = Taken, Others = e => made.Modules.TryGetValue(e.Library, out var x) && x.Machine is { } c ? new Cost(c, core) { Elements = Taken } : null };
         var (usual, longest) = Prices.Priced(made.Modules, m, code, function, core);
         var spent = cost.Lines(function);
@@ -101,6 +102,7 @@ public static class CodeListing {
             var t = core.Of(i);
             var named = code.Fixups.FirstOrDefault(x => x.At >= i.At && x.At < i.Next) is { Target.Name: { } target } fix && fix.Next == i.Next ? target : null;
             var printed = Listing.Text(i, code.Text, placed.Offset, _ => named);
+            // Execution units (t.Places) are not yet printed alongside latency, uops, and holding cycles.
             say(string.Create(CultureInfo.InvariantCulture, $"  {i.At - placed.Offset:x4}  {printed,-44}  {t.Latency,2} cycles  {t.Counts} uop{(t.Counts == 1 ? "" : "s")}{(t.Holds > 1 ? $", holds {t.Holds}" : "")}"));
         }
         return [];

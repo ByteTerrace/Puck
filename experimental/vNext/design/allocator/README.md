@@ -1,5 +1,7 @@
 # The register allocator's end state
 
+**This page ends when** `Emitter.Scratch` and `Spare.Kept` are removed from `bootstrap/Compiler/X64/` and the remaining calling-convention and Steam Deck probe items below are either landed or closed.
+
 The x86 back end allocates registers by linear scan (`bootstrap/Compiler/X64/Allocator.cs`); `Emitter` emits each operation's form from
 the homes it gets. The end state: the allocator owns every register and every spill, and no register is kept out of allocation for the
 forms. Each form declares what it takes (`Demand`), and the laws check that the bytes take nothing more.
