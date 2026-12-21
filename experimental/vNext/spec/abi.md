@@ -74,7 +74,7 @@ off       field
 24        D   manifest            accepted manifest hash
 56        D   node plan           running node plan hash
 88        u32 n                   world count
-92        u32 flags               bit 0 'record' (spec/input.md §2), bit 1 'follow': each world takes the plans in w/<family>; all other bits zero
+92        u32 flags               bit 0 'record' (spec/input.md §2), bit 1 'follow': the worlds take the plans that host.edit names; all other bits zero
 96        u64 ticks               ticks the fastest world takes, with no clock, before the node ends; 0 until it is quit
 104       n world entries, 280 bytes each, sorted by family then nonce, each once:
   0       D   plan                starting world plan hash
@@ -136,11 +136,11 @@ off        field
 40         u32  isa = 1
 44         u32  page size = 4096
 48         u32  capabilities: bit 0 'maps code'
-52         u32  n = 29
+52         u32  n = 30
 56 + 8i    ptr  entry i
 ```
 
-Hash all 29 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
+Hash all 30 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
 `log`, compare the digest to the compiler's `host_interface_hash`. On mismatch return 5 (`ABI01`).
 
 | i | Entry | Signature | Contract |
@@ -174,6 +174,7 @@ Hash all 29 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 | 26 | `checkpoint(world, from, to)` | `fn(ptr,ptr,ptr)->u32` | WorldId, resumed-from checkpoint (zero = genesis), new checkpoint → updates the world's three names in the install record (`spec/release.md` §4): 0 ok, 1 write failed, 2 no such world, 3 non-continuing (`REL34`). Both checkpoint and snapshot must be in the store by `store` |
 | 27 | `save(checkpoint, from, snapshot, length, wanted, out)` | `fn(ptr,ptr,ptr,u64,ptr,ptr)->u32` | checkpoint body (288 bytes, the stub fills in the last 32), resumed-from checkpoint, snapshot, its length, `u32*` (1 wanted, 2 set by the stub as it writes the record), `out` checkpoint name → stores both and updates the names as `checkpoint` does (`spec/release.md` §4): 0 ok, 1 not kept (`REL35`, `REL23`), 2 and 3 as `checkpoint`, 5 no longer wanted |
 | 28 | `saved(digest, view, length)` | `fn(ptr,ptr,ptr)->u32` | digest, `ptr*` out view, `u64*` out length → a verified read-only view of a save or recording of this machine's own, until `release`. Never asks the network: 0 whole, 1 absent, 2 damaged, 4 not readable now |
+| 29 | `edit(view, length)` | `fn(ptr,ptr)->u32` | `ptr*` out view, `u64*` out length → a read-only view, until `release`, of the file `edit` in the store: a line `<family> <plan digest>` for each world, replaced as a whole when its objects are stored. 0 read, 1 absent, 4 not readable now or over 64 KiB |
 
 For quit, read the bell before the quit word each turn to catch a simultaneous wake.
 Try each world’s checkpoint before returning 0.
@@ -210,7 +211,7 @@ mapped binding is unmapped.
 
 ## Example of a fresh start
 
-The HostTable interface hash is `d9d676c79900d861bdda8b153a571ff25a3d3bf64fd68445b8443b27c8c3a718`.
+The HostTable interface hash is `77b40aae2b13a372a45bbf91926933caf95f31b9bc49174912f15f8caf8fed74`.
 
 With no worlds or switches and `run` at ordinal zero, the first 16 bytes of the fresh boot record are
 `04 00 00 00 68 00 00 00 01 00 00 00 00 00 00 00`.

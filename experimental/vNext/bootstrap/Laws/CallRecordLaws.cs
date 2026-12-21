@@ -11,11 +11,13 @@ public static class CallRecordLaws {
     static Puck.Formats.Digest Shaping(WorldProduct world) => CallRecords.Shaping(world.Plan, MappedModules.Headless.Value.Product.Plan);
 
     // Each world under worlds/, composed as `puckc run` composes it. A directory is one program and can have several worlds.
-    static IEnumerable<(string Name, Compiled Made, WorldProduct World)> Worlds() {
-        foreach (var directory in Directory.GetDirectories(Path.Combine(Paths.Root, "worlds")).Order(StringComparer.Ordinal)) {
+    internal static IEnumerable<(string Name, Compiled Made, WorldProduct World)> Worlds() {
+        var directories = Directory.GetDirectories(Path.Combine(Paths.Root, "worlds")).Order(StringComparer.Ordinal);
+        foreach (var (directory, made) in directories.AsParallel().AsOrdered().WithDegreeOfParallelism(4).Select(directory => {
             var files = Files.Find([directory]);
             var root = Files.Root(files);
-            var made = new Session().Compile([.. files.Select(f => Files.Read(root, f))], true);
+            return (directory, new Session().Compile([.. files.Select(f => Files.Read(root, f))], true));
+        })) {
             Assert.True(made.Worlds.Count > 0, $"{directory} composed no world:\n{string.Join("\n", made.Diagnostics)}");
             foreach (var world in made.Worlds) yield return (world.World, made, world);
         }
@@ -221,6 +223,36 @@ public static unsafe partial class NodeLaws {
         } finally {
             System.Runtime.InteropServices.NativeMemory.AlignedFree(ring);
         }
+    }
+
+    // Plays every world of `worlds/` for a while, each alone and without input, in the node and in the interpreter, and compares the
+    // states they end in. The node runs the machine code; the interpreter runs the program as the prices read it.
+    public static void AsWritten() {
+        var building = System.Threading.Tasks.Task.Run(() => MappedModules.Headless.Value.Node);
+        var worlds = CallRecordLaws.Worlds().ToList();
+        var node = building.Result;
+        var problems = new List<string>();
+        foreach (var (name, made, world) in worlds) {
+            using var store = new StoreDirectory();
+            store.Put(made.Products);
+            var of = new Identity(Release, default, world.World, new string('3', 32));
+            new InstallRecord { Active = Digest.Of("the active stub"u8), Manifest = Release, Sequence = 1, Worlds = new[] { new InstallRecord.World(of) } }.Write(store.Path);
+            using (var host = new NodeHost(Product, node.Products, store: store)) {
+                host.Between = () => { if (host.Number("worlds[0]/tick") >= 40) host.Quit(); };
+                host.Start(Boot(new BootWorld(of, world.Plan.Hash, default)));
+                Assert.Equal(0u, host.Finish(), $"{name}: the node's exit code");
+            }
+            var c = Checkpoint.Decode(store.Get(InstallRecord.Of(store.Path).Worlds.Single().Newer));
+            var native = PlaySnapshot.Arena(c, store.Get(c.Snapshot)).ToArray();
+            var (calls, arena) = CallRecords.Played(made.Modules, world, of.World, c.Tick);
+            if (c.State == StateHash.Compute(of.World, c.Tick, world.Plan.SimPlan, arena)) {
+                Console.WriteLine($"{name}: the same state after tick {c.Tick}, {calls.Functions.Count} functions of std called");
+                continue;
+            }
+            var apart = world.Plan.Blocks.Where(b => !native.AsSpan((int)b.Offset, (int)b.Size).SequenceEqual(arena.AsSpan((int)b.Offset, (int)b.Size))).Select(b => b.Key);
+            problems.Add($"{name}: after tick {c.Tick} the interpreter has another state than the node, in {string.Join(", ", apart)}");
+        }
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
     }
 
     // Reads the latest ring-buffer slots by function alongside total call counts and branch/loop counters.

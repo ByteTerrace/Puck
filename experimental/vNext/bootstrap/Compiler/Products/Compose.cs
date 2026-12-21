@@ -57,10 +57,13 @@ public static class Composer {
         var fields = seats.Select(s => new Field($"seat_{s.Name}", s.Name, s.Type.ToLayout(), Seq<string>.Empty))
             .Concat(ports.Select(p => new Field($"port_{p.Name}", p.Name, new StructType(
                 new Field("sender", new ArrayType(LType.Of(Kind.U8), 32)), new Field("sender_tick", LType.Of(Kind.U64)), new Field("record", Ty.Enum.Perhaps(p.Type).ToLayout())), Seq<string>.Empty)))
-            .Concat(asks.Select(a => new Field($"ask_{a.Name}", a.Name, new StructType(World(), new Field("record", a.Record.ToLayout())), Seq<string>.Empty)))
-            .Concat(answers.Select(a => new Field($"answer_{a.Name}", a.Name, new ArrayType(new StructType([World(), new Field("number", LType.Of(Kind.U64)), .. Answered(a)]), (int)a.Worlds), Seq<string>.Empty)));
+            .Concat(asks.Select(a => new Field(KeyOf(a.World, a.Export), a.Name, new StructType(World(), new Field("record", a.Record.ToLayout())), a.Was.Select(w => KeyOf(a.World, w)).ToArray())))
+            .Concat(answers.Select(a => new Field($"answer_{a.Name}", a.Name, new ArrayType(new StructType([World(), new Field("decided", LType.Of(Kind.U64)), .. Answered(a)]), (int)a.Worlds), a.Was.Select(w => $"answer_{w}").ToArray())));
         return (new LayoutDescriptor(LayoutRule.State, new StructType(fields.ToArray())), seats, ports, asks, answers);
     }
+
+    /// <summary>Returns the key of an ask in <c>_world</c>. It names the function that is asked for, so a port can be renamed or removed and declared again. The length keeps two names with underscores apart.</summary>
+    static string KeyOf(string world, string export) => $"ask_{world.Length}_{world}_{export}";
 
     /// <summary>Returns the layout of the optional question or answer in an ask's record, or an empty struct if the function has none.</summary>
     static LayoutDescriptor Carried(Ty.Record record, string member) => record.Find(member) is >= 0 and var i ? record.Members[i].Type.InputLayout : new LayoutDescriptor(LayoutRule.State, new StructType());
@@ -170,8 +173,9 @@ public static class Composer {
             }
             return entered[m] = (uint)at;
         }
+        string AskKey(string name) => asks.First(a => a.Name == name) is var a ? KeyOf(a.World, a.Export) : "";
         uint Input(string source) => blocks.Skip(1).FirstOrDefault(b => b.Key == source) is { } owner ? owner.Offset : seats.FindIndex(s => s.Name == source) is >= 0 and var i ? (uint)block.Locate($"seat_{seats[i].Name}").Offset
-            : (uint)block.Locate($"{(asks.Any(a => a.Name == source) ? "ask" : "port")}_{source}/record").Offset;  // Inputs from ports point at the record (spec/plan.md §3).
+            : (uint)block.Locate($"{(asks.Any(a => a.Name == source) ? AskKey(source) : $"port_{source}")}/record").Offset;  // Inputs from ports point at the record (spec/plan.md §3).
         var end = Math.Max((uint)block.Size, 1);  // Keep instance offsets distinct from the world block even when empty.
         foreach (var i in world.Instances) {
             var m = made[i.Key];
@@ -208,7 +212,7 @@ public static class Composer {
                 made.Values.SelectMany(m => m.Machine!.Functions.Select(f => Stack(m, f))).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()) {
                 MaxWorlds = node?.Worlds ?? 0, MaxRetiring = node?.Retiring ?? 0, Pools = node?.Pools.ToArray() ?? Seq<NodePool>.Empty,
             }) {
-            Asks = asks.Select(a => new Ask(a.Name, Keep(Carried(a.Record, "question")), Keep(Carried(a.Record, "answer")), (uint)block.Locate($"ask_{a.Name}").Offset, CarriedAt(a.Record, "question"), CarriedAt(a.Record, "answer"), $"{a.World}.{a.Export}")).ToArray(),
+            Asks = asks.Select(a => new Ask(a.Name, Keep(Carried(a.Record, "question")), Keep(Carried(a.Record, "answer")), (uint)block.Locate(AskKey(a.Name)).Offset, CarriedAt(a.Record, "question"), CarriedAt(a.Record, "answer"), $"{a.World}.{a.Export}")).ToArray(),
             Answers = answers.Select(Answering).ToArray(),
         };
         Answer Answering(AnswerSymbol a) {
@@ -229,7 +233,7 @@ public static class Composer {
         List<MigrationEntry> migrations = [.. plan.Migrations, .. world.Instances.Where(i => modules[i.Module].Migrated is not null).Select(i => MigrationEntry.Done(i.Key, modules[i.Module].Migrated!))];
         var dropped = new List<string>();
         foreach (var old in predecessors.Where(p => p.Plan.ArenaDigest != plan.ArenaDigest).DistinctBy(p => p.Plan.ArenaDigest)) {
-            if (Replaced(world, modules, blocks, old, diagnostics)) {
+            if (Replaced(world, modules, blocks, old, diagnostics) || Renamed(world, old, diagnostics)) {
                 return null;
             }
             try {
@@ -441,6 +445,18 @@ public static class Composer {
         var numbered = at.Held is EnumType held && held.Values.Concat(held.Retired).FirstOrDefault(v => v.Key == name) is { } former ? $" = {former.Number}" : "";
         diagnostics.Add(r.Code, at.Module.Source, place, text,
             new Edit(Span.At(at.Holder.Span.End - 1), $"  retired {name}{numbered}\n"));
+    }
+
+    /// <summary>Flags possible renames of an exported function that would lose the numbers of the worlds that ask for it, and an answer on its way.</summary>
+    static bool Renamed(WorldSymbol world, WorldProduct old, Diagnostics diagnostics) {
+        var fresh = world.Answers.Where(a => !old.Plan.Answers.Any(o => o.Key == a.Name || a.Was.Contains(o.Key))).ToList();
+        var gone = old.Plan.Answers.Where(o => !world.Answers.Any(a => o.Key == a.Name || a.Was.Contains(o.Key))).ToList();
+        foreach (var (now, was) in fresh.Zip(gone)) {
+            var node = world.Syntax.All(SyntaxKind.Export).First(e => Checker.NameOf(e, 1) == now.Name);
+            diagnostics.Add("LAY07", world.Source, now.Span, new($"Export `{now.Name}` is new while `{was.Key}` was removed") { Note = $"The worlds that asked for `{was.Key}` would lose their numbers and an answer on its way.", Help = $"Add `from {was.Key}` if this is a rename. Otherwise save once without `{was.Key}` first." },
+                new Edit(Span.At(node.Span.End), now.Was.Count == 0 ? $" from {was.Key}" : $", {was.Key}", Trust: gone.Count > 1 ? Trust.Suggestion : Trust.Fix));
+        }
+        return fresh.Count > 0 && gone.Count > 0;
     }
 
     /// <summary>Flags possible instance renames that would lose state. Matches a known module name, or a nonempty matching layout if the old module disappeared.</summary>
