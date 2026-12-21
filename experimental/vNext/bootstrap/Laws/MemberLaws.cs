@@ -103,7 +103,9 @@ static class MemberLaws {
                   for i in 0..90 { own[i] = if a[i] == n then own[i] else a[i + 1] }
                   var sum: u32 = 0
                   for i in 0..90 { sum = wrap(sum + own[i]) }
-                  return sum
+                  var least: u8 = 255
+                  for i in 0..90 { least = min(least, own[i]) }
+                  return wrap(sum + least)
                 }
                 """)], false);
             Assert.True(bytes.Succeeded, string.Join('\n', bytes.Diagnostics.Take(3)));
