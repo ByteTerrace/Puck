@@ -112,7 +112,7 @@ public sealed partial class ReferencePages {
 
     string Version(Page page, FunctionSymbol f) {
         var chosen = f.Chosen!.Value;
-        var kind = chosen.Name.Length > 0 || chosen.Kind == Kind.Float32 ? new Choice(chosen.Kind, chosen.Lanes).Name : $"{chosen.Lanes} lanes";
+        var kind = chosen.Name.Length > 0 || chosen.Kind == Kind.Float32 ? new Choice(chosen.Kind, chosen.Lanes).TypeName : chosen.Lanes == 1 ? "1 lane" : $"{chosen.Lanes} lanes";
         return f.Effect.HasFlag(Pir.Effect.Gpu) ? kind : $"{kind} ({Estimate(page, f.Name).Time})";
     }
 

@@ -18,9 +18,6 @@ public sealed partial class Checker {
     /// </summary>
     bool lanesLater;
 
-    /// <summary>True in a version for one lane, where a vector is a single number.</summary>
-    bool OneLane => chosen is { Lanes: 1 };
-
     /// <summary>Adds the lanes of a vector. In a fixed-point formula the sum stays exact.</summary>
     /// <param name="saturates">Holds an integer sum at the ends of its type, for <c>sat</c>.</param>
     Expr Summed(Syntax s, Syntax inner, Ty? want, bool saturates = false) {
@@ -29,11 +26,6 @@ public sealed partial class Checker {
         // In a comparison, and in a sum before an `else`, only what is compared or stored has to fit.
         var (later, compared, alone) = (lanesLater, asItIs.ContainsKey(s), failing is not null && whole == s);
         var exacts = (later || compared || alone) && !wrapping && where != Where.Shader;
-        // In a version of one lane the sum of a single number is that number, in every exact context, before an `else` too: the same marks
-        // reach it, and it says the type its argument says. Only vectors wait to be rebuilt lane by lane.
-        if (exacts && !later && !saturates && OneLane && Quiet() is var probe && Unwrapped(() => probe.Bind(probe.AsItIs(inner), null)).Type.Pir is not { IsVector: true }) {
-            return OneNumber(s, inner, want, compared, alone);
-        }
         var of = WithWrapping(wrapping, () => {
             lanesLater = exacts;
             return Bind(inner, lanes is >= 1 and <= MostLanes && want?.Pir is { IsNumeric: true, IsVector: false } to ? Lanes(to.Kind, lanes) : null);
@@ -41,21 +33,19 @@ public sealed partial class Checker {
         if (of.Type.IsUnknown) {
             return of;
         }
-        if (of.Type.Pir is not { IsNumeric: true } t || !t.IsVector && !OneLane) {
-            return Bad("T001", inner.Span, new($"`sum` expects a vector of numbers, but found `{of.Type}`") {
-                Help = of.Type.Pir is { IsNumeric: true } ? "Leave out `sum`, since a single number has no lanes to add." : of.Type is Ty.Array or Ty.View or Ty.Table ? "Add the elements in a `for` loop." : null,
+        if (of.Type.Pir is not { IsNumeric: true, IsVector: true } t) {
+            return Bad("T001", inner.Span, new($"`sum` needs a number or a vector of numbers, but found `{of.Type}`") {
+                Help = of.Type is Ty.Array or Ty.View or Ty.Table ? "Add the elements in a `for` loop." : null,
             }, Stand(s.Span, inner.Text));
         }
         if (LongNumber(of) is { } error) {
             return error;
         }
         var first = new List<Statement>();
-        if (t.IsVector) {
-            of = Steadied(of, first);
-        }
+        of = Steadied(of, first);
         if (later && t.IsInt && !saturates) {
             // Nothing is proved yet: the comparison or the sum around this one rebuilds it at exact width. What runs first stays before it.
-            var parts = Enumerable.Range(0, t.Lanes).Select(i => t.IsVector ? LaneOf(of, i, inner) : of).ToList();
+            var parts = Enumerable.Range(0, t.Lanes).Select(i => LaneOf(of, i, inner)).ToList();
             var waiting = parts.Skip(1).Aggregate(parts[0], (x, y) => x.Type.IsUnknown || y.Type.IsUnknown ? UnknownValue : new Operate(x.Type, Arith.Add, Mode.Proved, x, y) { Range = Range.Arith(Arith.Add, x.Range, y.Range) });
             return waiting.Type.IsUnknown ? waiting : Afterwards(first, waiting);
         }
@@ -67,7 +57,7 @@ public sealed partial class Checker {
         Expr Added() {
         // Only the whole sum has to fit under `sat` and before an `else`, as in a sum that is written out.
         var exact = t.IsInt && where != Where.Shader && (saturates || exacts);
-        var total = t.IsVector ? LaneOf(of, 0, inner) : Exacted(of, inner);
+        var total = LaneOf(of, 0, inner);
         for (var i = 1; i < t.Lanes && !total.Type.IsUnknown; i++) {
             total = Arithmetic(Arith.Add, total, LaneOf(of, i, inner), inner.Span, inner.Span, s.Span, wrapping ? Mode.Wrap : Mode.Proved, exact);
         }
@@ -95,50 +85,15 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>
-    /// The sum of a single number, in a version of one lane: that number, bound as it would be without `sum`. Where the sum is exact its
-    /// argument is too, and the sum says the type that the argument says; where it is the whole value before an `else`, its argument is.
-    /// Marks made inside stay with this version, since the same syntax is bound again for other numbers of lanes.
-    /// </summary>
-    Expr OneNumber(Syntax s, Syntax inner, Ty? want, bool compared, bool alone) {
-        var (marks, outside) = (asItIs.Keys.ToHashSet(), whole);
-        if (alone) {
-            whole = Ungroup(inner);
-        }
-        var of = Unwrapped(() => Bind(compared && !alone ? AsItIs(inner) : inner, want));
-        whole = outside;
-        if (compared && !of.Type.IsUnknown) {
-            asItIs[s] = Said(inner, of);
-        }
-        foreach (var k in asItIs.Keys.Where(k => k != s && !marks.Contains(k)).ToList()) {
-            asItIs.Remove(k);
-        }
-        return of;
-    }
-
     /// <summary>Asks whether a comparison holds in every lane, or in one.</summary>
     Expr AskedOfLanes(Syntax s, string name, Syntax inner, bool every) {
         var asked = Ungroup(inner);
         if (asked is not { Kind: SyntaxKind.Binary, Nodes.Count: >= 2, Operator: { } op } || CompareOf(op.Kind) is not { } cmp) {
-            return Nothing(inner) ? UnknownValue : Bad("T007", inner.Span, new($"`{name}` expects a comparison of vectors") {
-                Help = asked.Has("and") || asked.Has("or") ? $"Write one `{name}(...)` for each comparison." : $"Compare two vectors inside, as in `{name}(a <= b)`.",
+            return Nothing(inner) ? UnknownValue : Bad("T007", inner.Span, new($"`{name}` needs a comparison of numbers or vectors") {
+                Help = asked.Has("and") || asked.Has("or") ? $"Write one `{name}(...)` for each comparison." : $"Write a comparison such as `{name}(a <= b)`.",
             }, Stand(s.Span, "true"));
         }
         var (l, r) = (asked.Nodes[0], asked.Nodes[^1]);
-        // In a version of one lane both sides may be single numbers; they are then compared as any two numbers are, exact as far as the rule
-        // carries, `min`, `max`, `clamp`, `abs` and `if` included.
-        // Such numbers compare past 128 bits as any two numbers do (spec/lang.md, "Exact width"): the spine is marked for both.
-        if (OneLane && where != Where.Shader && Quiet() is var probe && probe.Spined(l, r) && Unwrapped(() => probe.Pair(probe.AsItIs(l), probe.AsItIs(r), null, null, true)) is var (p, q)
-            && p.Type.Pir is not { IsVector: true } && q.Type.Pir is not { IsVector: true }) {  // A refused side is told as a plain one would be.
-            // Its marks stay with this version: the same syntax is bound again for other numbers of lanes.
-            var outer = asItIs;
-            asItIs = [];
-            Spined(l, r);
-            var (left, right) = Unwrapped(() => Pair(AsItIs(l), AsItIs(r), null, null, true));
-            var made = left.Type.IsUnknown || right.Type.IsUnknown ? UnknownValue : Compared(cmp, left, right, l, r, asked);
-            asItIs = outer;
-            return made;
-        }
         // As in a comparison of two numbers, a bare number keeps its value and the lanes meet it, exact as they are.
         var (a, b) = Unwrapped(() => {
             lanesLater = where != Where.Shader;
@@ -147,18 +102,10 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
-        var lanes = Math.Max(a.Type.Pir?.Lanes ?? 0, b.Type.Pir?.Lanes ?? 0);
-        if (lanes < 2 && !(lanes == 1 && OneLane)) {
-            return Bad("T007", inner.Span, new($"`{name}` expects a comparison of vectors, but found `{a.Type}` and `{b.Type}`") {
-                Help = $"Leave out `{name}`, since single values have only one comparison.",
-            }, Stand(s.Span, $"({inner.Text})"));
-        }
-        if (a.Type.Pir is not { IsNumeric: true } x || b.Type.Pir is not { IsNumeric: true } y || x.IsVector && y.IsVector && x.Lanes != y.Lanes) {
+        if (a.Type.Pir is not { IsNumeric: true } x || b.Type.Pir is not { IsNumeric: true } y || !(x.IsVector || y.IsVector) || x.IsVector && y.IsVector && x.Lanes != y.Lanes) {
             return Mismatch(a.Type, b.Type, l, r);
         }
-        if (lanes == 1) {
-            return Compared(cmp, Exacted(a, l), Exacted(b, r), l, r, asked);
-        }
+        var lanes = Math.Max(x.Lanes, y.Lanes);
         var first = new List<Statement>();
         (a, b) = (Steadied(a, first, Disturbs(a) || Disturbs(b)), Steadied(b, first, Disturbs(b)));
         Expr? whole = null;
@@ -312,37 +259,6 @@ public sealed partial class Checker {
             }
         }
         throw new InvalidOperationException($"{e.GetType().Name} of type `{e.Type}` was not kept before its lanes were taken.");
-    }
-
-    /// <summary>Rebuilds integer sums, differences and products of a single number at exact width, like <see cref="LaneOf"/> for a vector.</summary>
-    Expr Exacted(Expr e, Syntax s) {
-        if (where == Where.Shader || e.Type.Pir is not { IsInt: true } || PastWide(e)) {
-            return e;
-        }
-        switch (e) {
-            case Operate { Op: not (Arith.Min or Arith.Max or Arith.Rotl or Arith.Rotr) } o:
-                return Arithmetic(o.Op, Exacted(o.A, s), Exacted(o.B, s), s.Span, s.Span, s.Span, o.Mode, true);
-            case Operate { Op: Arith.Min or Arith.Max } o:
-                return Least(s, o.Op, Met(Exacted(o.A, s), Exacted(o.B, s)), s);
-            case Apply { Op: UnaryOp.Abs } a:
-                return Absolute(Magnitude(Exacted(a.A, s)), s, s);
-            case Limit l: {
-                var (x, low, high, type) = (Exacted(l.X, s), Exacted(l.Low, s), Exacted(l.High, s), l.Type);
-                if (Whole(x, low, high) && (x.Type != low.Type || x.Type != high.Type || x.Type != type) && Meeting(x, low) is { } part && Meeting(In(x, part), high) is { } all) {
-                    (x, low, high, type) = (In(x, all), In(low, all), In(high, all), all);
-                }
-                return new Limit(type, x, low, high) { Range = l.Range };
-            }
-            case Choose c: {
-                var (a, b, type) = (Exacted(c.A, s), Exacted(c.B, s), c.Type);
-                if (Whole(a, b) && (a.Type != b.Type || a.Type != type) && Meeting(a, b) is { } both) {
-                    (a, b, type) = (In(a, both), In(b, both), both);
-                }
-                return new Choose(type, c.Condition, a, b) { Range = a.Range.Join(b.Range) };
-            }
-            default:
-                return e;
-        }
     }
 
     /// <summary>The smaller or larger of two lanes, which an exact one may have made of two widths: they meet in one type first.</summary>

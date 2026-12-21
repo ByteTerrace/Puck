@@ -321,8 +321,9 @@ In a plain function a call with only bare numbers needs an expected type, as in
 - Use these types like `T` for conversions and vectors, as in
   `wide(T)(a)` and `unit(T)x2`.
 
-**Lanes.** `N in 1..=4` lets a function take vectors of any of these sizes.
-`TxN`, `fixed64xN` and `unit(T)xN` have `N` lanes, and one lane is the number itself.
+**Lanes.** `N in 1..=4` covers numbers and vectors. At `N = 1`, `TxN`,
+`fixed64xN` and `unit(T)xN` mean `T`, `fixed64` and `unit(T)` everywhere,
+including conversions. For `i32` the four widths are `i32`, `i32x2`, `i32x3` and `i32x4`.
 
 ```puck
 fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fraction, N in 1..=4 {
@@ -333,8 +334,7 @@ fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fraction, N in 1..=4 {
 
 - The arguments and the expected result give `N`. Bare numbers show
   theirs, so `(1, 2, 3)` has three lanes. The arguments must agree.
-- In the body `N` is a bare integer. `sum`, `all` and `any`
-  take a single number there too, because `N` may be 1.
+- In the body `N` is a bare integer.
 - A struct may have lanes and nothing else open, as in
   `struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3`.
   Each lane count defines a distinct struct, written `Box(3)`, or `Box(N)`
@@ -359,8 +359,8 @@ bitwise operators with arithmetic or one another. `and`, `or` and
 **Exact width.** Where an integer is compared, is an index or the end of a
 slice, or stands before an `else`, `+ - * / % & >>`, unary `-`, `sum`, `min`,
 `max`, `clamp`, `abs` and `if` are exact up to 128 bits, in parentheses and
-inside one another too, on single numbers and over lanes alike. The sum of one
-number is that number. A function's argument, of a generic one too, is a place:
+inside one another too, on single numbers and over lanes alike.
+A function's argument, of a generic one too, is a place:
 it must fit its parameter, or take the `else`, and the call's result has the
 type it declares. Any other operator or call needs operands that fit their types. Shaders have no exact width.
 
@@ -404,8 +404,12 @@ parameter, result or conversion target. Without a narrower range, an
 integer type supplies its limits. A result bounded by a parameter or
 view length requires proof that the range is nonempty.
 
-Three functions read all lanes of a vector. A module may still use their
-names for its own functions and variables.
+Three built-ins work at every width. For a number `e`, read `sum(e)` as
+`(e)`. For a comparison `c` of two numbers, read `all(c)` and `any(c)` as
+`(c)`. Read them this way before choosing a literal's type, checking
+bounds or rounding. A module's own declarations take precedence.
+
+For vectors the same three built-ins read all the lanes.
 
 - `sum(v)` adds the lanes. Inside a fixed-point formula, `sum` stays exact,
   so `sum(a * b)` rounds once, as `a.x * b.x + a.y * b.y` does.
@@ -787,11 +791,16 @@ modules in the same sources. They exclude host, foreign code, cells,
 interface bindings and optional CPU instructions.
 
 `every` accepts numbers, vectors, booleans, enums, structs, optional
-values of these types and views of numbers. It tries all inputs where the
-product of their ranges is at most 65,536, as for two `u8`, unless that takes
-more than [2²⁵ steps](../bootstrap/Compiler/Products/Trials.cs) of the
-interpreter. Otherwise it draws 400 repeatable cases, and for a single number
-tries edges first.
+values of these types and views of numbers. It draws 400 repeatable cases, for a
+single number after its edges, and then tries all inputs if there are at most 400
+or if they take at most [2³⁰ interpreter steps](../bootstrap/Compiler/Products/Trials.cs),
+reckoned from the first four cases. A million inputs of a small function fit.
+
+Both blocks run as machine code, in a process of their own. What fails there runs
+again in the interpreter, which explains it. The same source is tried on the same
+inputs and gets the same answer on every machine that runs Puck code, however
+busy. The clock decides one thing: a block that takes ten seconds of processor
+time without an end fails.
 
 `check` runs `every` and `example`. After new or changed `every` blocks hold it
 says which were tried on all inputs and which on drawn ones, as `serve` and
