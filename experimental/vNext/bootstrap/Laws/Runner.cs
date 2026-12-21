@@ -31,6 +31,7 @@ public static class Runner {
         new("x86/printed", PrintLaws.Printed),
         new("x86/model", ModelLaws.Model),
         new("x86/carries", CarryLaws.Chains),
+        new("x86/divisible", DivisibleLaws.Check, DivisibleLaws.Check),
         new("x86/cores", CoreLaws.Rows),
         new("build/callee-edits", EditLaws.Callees, Within: 180),
         new("x86/programs", X64Programs.Programs, seed => X64Programs.Differ(40, seed), Within: 180),
