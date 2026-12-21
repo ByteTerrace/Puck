@@ -22,7 +22,7 @@ there is one and the processor can run it. `puck run --end low` holds it to ISA 
 | `i128` and `u128` | two integer arguments or results each, low word first; `u64,u64` in §4 signatures |
 | `i256` and `u256` | four integer arguments or results each, low word first; `u64,u64,u64,u64` in §4 signatures |
 | [Views](lang.md#11-views) | Pass `[T]` as two integer arguments (address, length) and `[T; N]` as the address alone. Return address in `rax` and length in `rdx`. |
-| Optional values | For a returned view, length 2^64 − 1 means `none`. For a returned number, `rdx` holds the presence flag (`bool`). |
+| Optional values | For a returned view, length 2^64 − 1 means `none`. For a returned number, the register after its last holds the presence flag (`bool`): `rdx`, or `rcx` after a number of 128 bits. |
 | Further arguments | on the stack, 8 bytes each in argument order, the first at `[rsp + 8]` on entry |
 | Results | Integers and pointers use `rax rdx rcx rsi rdi r8 r9` in order. `float32` uses `xmm0`–`xmm7` independently. Further results take 8-byte caller-allocated slots above the stack arguments in result order. |
 | Narrow integers | arguments and results narrower than 64 bits are sign- or zero-extended to 64 bits by their producer; `bool` is `0` or `1` |

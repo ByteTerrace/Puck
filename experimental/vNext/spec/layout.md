@@ -165,7 +165,7 @@ instances, state fields and members by key or `was`.
   an array requires an authored migration (`LAY08`). For local play,
   [`puckc run`](plan.md#6-migration-programs) can clamp values and keep
   the array prefix.
-- Widen integers through 128 bits, keeping signedness or going unsigned
+- Widen integers through 256 bits, keeping signedness or going unsigned
   to wider signed. Sign-extend `fixed32` to `fixed64`. Recurse through
   structs, equal-width vectors, nonshrinking arrays and pools (§3).
 - In a pool only the members that live are migrated: each begins as the new element does and then keeps what it had. A new
