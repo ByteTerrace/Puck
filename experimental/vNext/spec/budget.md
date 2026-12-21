@@ -174,8 +174,9 @@ The stub reserves `code` before mapping the node. Each new binding takes its ext
 The node reserves `worlds` and `scratch` by name, commits initial scratch pages and calls `host.seal`. Later reserves return 0.
 Prepare takes arena, slots and running storage from `worlds`, and indexes and layouts from `scratch`. It commits pages
 before acknowledging. Lack of space or commit failure gives `BUD04`, as does `host.map` status 101.
-The worker reserves a retirement place before acknowledging. At `max retiring` it defers admission until a place
-returns on refusal or reclamation. A scheduled switch can miss its deadline while waiting (`NOD15`).
+A world prepares its next plan only once its last one is reclaimed. While `max retiring` plans of the node wait for
+frames to release them, admission waits too, except that the worlds of one edit do not wait for each other. A
+scheduled switch can miss its deadline while waiting (`NOD15`).
 
 ## 6. Outside memory
 

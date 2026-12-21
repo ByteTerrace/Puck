@@ -165,7 +165,7 @@ public sealed partial class ReferencePages {
     }
 
     /// <summary>Returns the values <c>Instance.name</c> that a world exports.</summary>
-    static IEnumerable<Syntax> Exported(Syntax world) => world.All(SyntaxKind.Export).Select(e => e.Nodes[^1]).Where(v => v is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Name }] } && v.Token(TokenKind.Name) is not null);
+    static IEnumerable<Syntax> Exported(Syntax world) => world.All(SyntaxKind.Export).Select(WorldChecker.ValueOf).Where(v => v is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Name }] } && v.Token(TokenKind.Name) is not null);
 
     static string Lineage(Syntax item, string old) => item.Child(SyntaxKind.Lineage) is null ? $" from {old}" : $", {old}";
 

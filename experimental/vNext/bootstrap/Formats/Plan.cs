@@ -49,8 +49,8 @@ public sealed record PlanExport(string Key, Digest Layout, uint Offset, uint Siz
 /// <param name="QuestionAt">Offset in the record of the optional question.</param>
 /// <param name="AnswerAt">Offset in the record of the optional answer.</param>
 public sealed record Ask(string Key, Digest Question, Digest Answer, uint Offset, uint QuestionAt, uint AnswerAt, string Source) {
-    /// <summary>Offset of an ask's record after the bound world's id, and in the record of its number and of whether it waits.</summary>
-    public const uint RecordAt = 32, NumberAt = 0, WaitsAt = 8;
+    /// <summary>Offset of an ask's record after the bound world's id. The record begins with the ticks <c>asked</c> and <c>answered</c>, and then <c>waits</c>.</summary>
+    public const uint RecordAt = 32, AskedAt = 0, AnsweredAt = 8, WaitsAt = 16;
 }
 /// <summary>A function that other worlds ask, with one row in <c>_world</c> for each asking world (<c>spec/input.md §5</c>).</summary>
 /// <param name="Block">Block of the module instance whose state the function takes.</param>
@@ -58,7 +58,7 @@ public sealed record Ask(string Key, Digest Question, Digest Answer, uint Offset
 /// <param name="Worlds">Number of worlds that can ask.</param>
 public sealed record Answer(string Key, Digest Question, Digest Reply, uint Block, uint Ordinal, uint Worlds, uint Offset, uint Stride, uint AnswerAt) {
     /// <summary>Offset in a row of the number of the question that was decided last, after the asking world's id, and the first offset that its answer can have.</summary>
-    public const uint NumberAt = 32, AnswerFrom = 40;
+    public const uint DecidedAt = 32, AnswerFrom = 40;
 }
 public sealed record MigrationEntry(Digest From, Seq<MigrationOp> Program) {
     /// <summary>Marks a block that ran this migration or began afterwards. The marker names no source arena and contains no operations.</summary>

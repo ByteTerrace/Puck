@@ -7,10 +7,12 @@ namespace Puck.Compiler;
 /// <summary>Command-line entry point for <c>puckc</c>.</summary>
 public static class Program {
     const string Usage = """
-        puckc run <path>... [--out <dir>] [--fresh] [--ticks n] [--dice d] [--frames]
-                                                  Play the worlds of these paths together and watch edits. With
-                                                  --ticks n, advance n more ticks of the fastest world headlessly (n > 0),
-                                                  save and print state. Resume from <dir>/run/<world>[+<world>...].
+        puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--dice d] [--frames]
+                                                  Play the worlds of these paths together and watch edits. --headless
+                                                  plays without a window until Ctrl+C. --ticks n advances the fastest
+                                                  world by n more ticks as fast as they compute, without a window or
+                                                  edits (n > 0). Both save and print the state at the end.
+                                                  Resume from <dir>/run/<world>[+<world>...].
                                                   --fresh replaces that save. Use --fresh --dice d to repeat a seed
                                                   (1 to 32 hex digits). --frames includes healthy 300-frame reports.
         puckc check <path>... [--fix] [--json]    Check sources and run examples and `every` tests. --fix applies
@@ -81,11 +83,12 @@ public static class Program {
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
         ulong ticks = 0;
         var runs = Times.Runs;
-        var (fresh, frames, dice, listing, upper, weave) = (false, false, (string?)null, false, false, false);
+        var (fresh, frames, headless, dice, listing, upper, weave) = (false, false, false, (string?)null, false, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--fresh" when args[0] == "run": fresh = true; break;
                 case "--frames" when args[0] == "run": frames = true; break;
+                case "--headless" when args[0] == "run": headless = true; break;
                 case "--dice" when args[0] == "run":
                     if (++i >= args.Length || args[i].Length is 0 or > 32 || !args[i].All(char.IsAsciiHexDigit)) {
                         Console.Error.WriteLine("puckc: --dice requires 1 to 32 hexadecimal digits (0-9, a-f)");
@@ -156,7 +159,7 @@ public static class Program {
         if (args[0] != "format") Ahead.Start();
         var shelf = Shelf.Of(output);
         try {
-            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, frames, shelf);
+            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, headless || ticks != 0, frames, shelf);
             if (args[0] == "ask" && listing) {
                 return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
             }

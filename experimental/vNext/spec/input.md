@@ -23,7 +23,7 @@ and duplicate or unsorted entries `INP03`.
 ```
 u64  tick
 u8   flags                   bit 0: a switch follows; every other bit zero (INP02)
-D    switch plan             only with bit 0: full hash of the proposed plan (spec/plan.md §2)
+D    switch plan             only with bit 0: full hash of the plan that the world took since its last tick (spec/plan.md §2)
 u16  n, routes[n]            {u16 port, D world}: the world that a port is bound to from this tick on, or zero for none (INP06);
                              sorted by port, unique. Ports that ask count on after the plan's sampled ports
 u16  n, commands[n]          {u16 seat, u16 length, bytes}: sorted by seat, unique; length = seat layout size (INP04);
@@ -34,8 +34,7 @@ u16  n, questions[n]         {u16 function, D asking world, u64 number, u32 leng
 u16  n, answers[n]           {u16 ask, u64 number, u32 length, bytes}: sorted by ask, unique; bytes = the optional answer (INP07)
 ```
 
-Seat and port indices start at zero in the proposed plan on a switch
-(even on refusal) or the running plan otherwise. The reader checks
+Seat and port indices start at zero in the plan that the tick runs. The reader checks
 indices and kinds (`INP06`) and [payloads](layout.md#8-restore) (`INP14`)
 before copying.
 
@@ -51,7 +50,8 @@ node stores the recording at exit and logs its length and content digest.
 [Playback](release.md#installed-worlds-and-replays) uses record `t` for
 tick `t` and stops after the last. It needs no other world, for the recording
 holds their samples, questions and answers. With one authority at epoch 0, the same genesis plan
-and separately sealed switches, every chain and state hash repeats.
+and separately sealed switches, every chain and state hash repeats. A reader checks each record against
+the plan that plays it.
 
 ## 3. The chain
 
@@ -61,7 +61,7 @@ chain_t = SHA-256(tag("puck.chain.v1") ‖ chain_{t-1} ‖ world[32] ‖ u32 epo
 ```
 
 `TickInput_t` begins with the expected nonzero successor tick t (`INP11`).
-Use the [plan that ran](plan.md#4-one-tick-in-order), including on refusal.
+`plan_t` is the [plan that ran](plan.md#4-one-tick-in-order).
 
 ## 4. Lease and checkpoint
 
@@ -96,12 +96,12 @@ Never fall back to genesis.
 - A held file (`NOD20`), network failure (`NOD06`) or shortage of pages or pool space says nothing about the save.
   Retry for up to 15 s, then leave the world stopped with both saves intact. Reverting could fork the world.
 - Worlds that [ask each other](#asking-for-a-function) must resume from one instant. Else a world could keep what
-  another one gave it while that one still has it. Before the first tick the node compares the number of each ask with the
-  number in the row that answers it. If a world knows an answer that the other has not given, or has decided a
-  question that the other has not asked, the world that is ahead goes on from `older`, or from genesis if
+  another one gave it while that one still has it. Before the first tick the node compares each ask with the
+  row that answers it. If a world has an answer that the other has not given, or has decided a question of a later tick
+  than the other's save, the world that is ahead goes on from `older`, or from genesis if
   its only save is refused, and the node logs it. If neither save fits, the node logs that and both go on.
-- Resume replay at the next record, skipping past scheduled switches. For devices, offer a different boot plan
-  from the next tick.
+- Resume replay at the next record, skipping past scheduled switches. For devices, the worlds whose boot plan
+  is another one [switch together](plan.md#4-one-tick-in-order).
 
 ## 5. Ports
 
@@ -128,9 +128,8 @@ A tick applies its input in this order.
 
 A port `name from W.x` is bound to the first world of family `W` in the node, in the
 order of the [boot record](abi.md#entry-points), if its running plan exports `x` with
-the port's layouts. Otherwise the port keeps what it holds. The input omits a route
-or a sample that `_world` holds already. On a [switch](plan.md#4-one-tick-in-order) it
-has all of them, and no question or answer, because the proposed plan has no state yet.
+the port's layouts. Otherwise the port keeps what it holds, and the node logs it (`NOD30`) if that
+world runs. The input omits a route or a sample that `_world` holds already.
 
 ### Reading a state field
 
@@ -149,10 +148,11 @@ row for each world that asked, up to the range of the function's `asker` paramet
 
 ```
 ask, in the asking world                     row, in the deciding world
-0    D     world   (bound to)                0    D     world   (asking, zero while free)
-32   u64   number  (of its last question)    32   u64   number  (of the last question decided)
-40   bool  waits   (true until answered)     ..   R?    answer  (to that question)
-..   R?    answer  (in one tick only)
+0    D     world     (bound to)              0    D     world    (asking, zero while free)
+32   u64   asked     (its last question)     32   u64   decided  (the last question decided)
+40   u64   answered  (the last answered)     ..   R?    answer   (to that question)
+48   bool  waits     (true until answered)
+..   R?    answer    (in one tick only)
 ..   Q?    question
 ```
 
@@ -160,15 +160,18 @@ ask, in the asking world                     row, in the deciding world
 `R` its result. Without parameters or a result that member is absent, and its bytes in
 the input are empty.
 
-- **Ask.** `ask` returns false while `waits`. Otherwise it stores the question,
-  adds 1 to `number` and sets `waits`.
-- **Decide.** A question is new while its `number` exceeds the row's. The deciding world
+A question's number is the tick that asked it. It only grows, even if the port is removed and
+declared again.
+
+- **Ask.** `ask` returns false while `waits`. Otherwise it stores the question and sets `waits`.
+  At the end of the tick the node sets `asked` of a new question.
+- **Decide.** A question is new while `asked` exceeds `decided`. The deciding world
   takes all new questions at its next instant. The node draws their order anew for every
   tick, from the XXH3 of the asking world's id and the tick. A world without a row takes
   the first free one and keeps it. Its index is the `asker`. While no row is free its
   question waits.
-- **Answer.** At its next instant the asking world takes the answer in a row with the
-  `number` that it waits for, and clears `waits`.
+- **Answer.** At its next instant the asking world takes the answer in a row whose `decided`
+  is its `asked`, copies that number to `answered` and clears `waits`.
 
 So a question is decided once and answered once, and neither world needs a queue or an
 acknowledgement: the next question tells that the last answer arrived. This is the call
@@ -176,6 +179,15 @@ of Birrell and Nelson, *Implementing Remote Procedure Calls* (1984), and the slo
 NFSv4.1 (RFC 8881 §2.10.6). At equal rates the answer to a question of tick `t` arrives
 in tick `t + 2`. A question to a world that is stopped or absent waits, across saves, until that
 world runs again.
+
+### Under an edit
+
+Each world has its own plan, so the two sides of a port can change only together. The composer
+checks the ports of all worlds that it composes against the exports they name, and
+[`puckc run`](../bootstrap/Compiler/README.md#playing-worlds) hands the plans over as one edit. The
+node [switches all of its worlds between two ticks, or none](plan.md#4-one-tick-in-order). Before
+that every decided answer arrives, and no new question is decided meanwhile.
+[Layout §7](layout.md#7-zeroing-and-what-migrations-derive) says what a port, ask and row carry over.
 
 ## 6. Prepare, switch and report
 
@@ -190,7 +202,8 @@ prepare      = prepare body ‖ str scheme ‖ u32 n ‖ sig[n]
 After [admission](budget.md#5-node-pools-and-admission) the worker stores a ready
 acknowledgement independently of [pipeline preparation](frame.md#5-the-frame-thread).
 A live offer names the earliest switch tick. A scheduled switch requires that exact tick
-(`NOD15`). Prepare failure leaves the current plan running. See [plan §4](plan.md#4-one-tick-in-order)
+(`NOD15`). Offers at the same time are one edit: if a world refuses its plan, the others refuse theirs
+(`NOD01`), and all keep their current plans. See [plan §4](plan.md#4-one-tick-in-order)
 for migration refusal. A release naming the current plan gets its original activation tick.
 Rollback requires a later release.
 

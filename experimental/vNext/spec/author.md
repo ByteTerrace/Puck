@@ -219,6 +219,9 @@ to sail right on every tick.
 2. Change `stride` to `0.25` and save. Run `puckc run out/ferry --ticks 2`.
    Two more steps take you to the bank at `Ferry.x = 0.75`.
 
+With `--headless` the ferry sails at its usual pace and takes your edits without a window.
+Ctrl+C saves, prints the state and stops.
+
 Restore `helm.dir.x * stride` and start fresh to steer again.
 
 ## Many of them
