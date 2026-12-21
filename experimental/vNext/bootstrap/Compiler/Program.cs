@@ -286,6 +286,7 @@ public static class Program {
     static int Check(List<Source> sources, string root, bool fix, bool json, Shelf shelf) {
         var all = Shelf.Of(sources);
         if (shelf.Take("clean", all) is not null) {
+            if (!json) Console.WriteLine("All checks passed. Reused cached results.");
             return 0;
         }
         // What trials need once is made while the sources are checked.
@@ -297,7 +298,8 @@ public static class Program {
         Diagnostic[] Wrong() => [.. result.All.Count > 0 ? result.All : trials.Try(result), .. result.Remarks];
         int Told(Diagnostic[] wrong) {
             var exit = Report(wrong, json);
-            if (!json && trials.Said() is { } said) Console.WriteLine(said);
+            if (!json && exit == 0) Console.WriteLine(trials.Passed(result));
+            else if (!json && trials.Said() is { } said) Console.WriteLine(said);
             return exit;
         }
         if (!fix) {

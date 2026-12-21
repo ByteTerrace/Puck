@@ -187,6 +187,19 @@ public sealed class Trials {
     /// <summary>The `every` blocks that the last run tried and that held: the function, its version's name, on how many inputs and out of how many.</summary>
     readonly List<(string Function, string Version, long Inputs, BigInteger? Of)> held = [];
 
+    /// <summary>Summarizes successful checks, including modules whose tests came from the cache.</summary>
+    internal string Passed(Compiled result) {
+        var examples = Tried - held.Count;
+        var cached = result.Modules.Values.Count(m => m.TestsCached);
+        var parts = new List<string>();
+        if (examples > 0) parts.Add($"ran {examples} {(examples == 1 ? "example" : "examples")}");
+        if (Said() is { } tried) parts.Add(tried);
+        if (cached > 0) parts.Add($"reused cached tests for {cached} {(cached == 1 ? "module" : "modules")}");
+        if (parts.Count == 0) return "All checks passed. No tests to run.";
+        var line = string.Join(", ", parts);
+        return $"All checks passed. {char.ToUpperInvariant(line[0])}{line[1..]}.";
+    }
+
     /// <summary>What the last run tried its `every` blocks on, or null if it tried none: each function up to <see cref="Named"/>, and counts past that.</summary>
     public string? Said() {
         const int Named = 4;

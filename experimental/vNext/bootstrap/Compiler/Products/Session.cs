@@ -493,13 +493,13 @@ public sealed class Session(Shelf? shelf = null) {
 
         // Cache passing example runs until the module text, build key, or queried dependencies change.
         ModuleProduct Shown(ModuleProduct p) {
-            p = p with { Examples = null, Held = null, ExamplesAsked = [], Aside = [], Migrated = migrate is { } own ? Builder.Tokens(own) : null, Remark = Idle(p) };
+            p = p with { Examples = null, TestsCached = false, Held = null, ExamplesAsked = [], Aside = [], Migrated = migrate is { } own ? Builder.Tokens(own) : null, Remark = Idle(p) };
             if (syntax.Child(SyntaxKind.Example) is null) {
                 return p;
             }
             var (wrong, right) = (new Diagnostics(), Builder.Key(p.BuildKey, Builder.Source(syntax, name, true), []));
             if (shelf?.Take("right", right) is { } kept && Right(kept) is { } asked) {
-                return p with { ExamplesAsked = asked };
+                return p with { ExamplesAsked = asked, TestsCached = (ours || !source.Standard) && syntax.All(SyntaxKind.Example).Any(s => !Checker.IsUsual(s)) };
             }
             var examples = Examples(wrong, p.Answers);
             p = p with { Examples = examples, ExamplesAsked = examples!.Asked, Aside = wrong.All };

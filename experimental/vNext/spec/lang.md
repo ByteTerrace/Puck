@@ -871,9 +871,10 @@ inputs and gets the same answer on every machine that runs Puck code, however
 busy. The clock decides one thing: a block that takes ten seconds of processor
 time without an end fails.
 
-`check` runs `every` and `example`. After new or changed `every` blocks hold it
-says which were tried on all inputs and which on drawn ones, as `serve` and
-`run` do. `build`, `compose` and `link` check without running.
+`check` runs `every` and `example`. On success it reports what ran or came
+from the cache, unless `--json` was requested. Like `serve` and `run`, it
+distinguishes `every` tests tried on all inputs from those tried on drawn
+inputs. `build`, `compose` and `link` check without running.
 
 `puckc plant` asks what the blocks would miss. It plants one simple mistake at a
 time in the functions they reach: a comparison moved by one or turned, a sum for
