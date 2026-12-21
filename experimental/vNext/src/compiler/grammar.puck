@@ -315,6 +315,13 @@ export fn keyword(id: u8) -> [u8] { return kw_text(id) }
 
 /// How many keywords there are.
 export const keyword_count: u8 = kw_count
+
+/// What the keyword with the number `id` may do where it stands, as the bits of its roles: 1 for a word that no
+/// declaration may be named after, 2 for one that begins an item of a module. 0 for another number.
+export fn keyword_role(id: u8) -> u32 {
+  if id == 0 or id > kw_count { return 0 }
+  return u32(keywords[id - 1].role)
+}
 positional fn kw_text(id: u8) -> [u8] {
   if id == 0 or id > kw_count { return "" }
   return keywords[id - 1].text

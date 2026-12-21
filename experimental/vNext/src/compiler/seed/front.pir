@@ -632,16 +632,42 @@ fn @keyword(%id: u32, %to: ptr) -> (i64) effect node {
       yield %result.i2, %result.2.i2
     }
     %c.6 = const u64 0
+    %id.3 = prove %id, 0, 68
+    %t.4 = wrap u8, %id.3
+    %t.5 = prove %t.4, 0, 68
+    %c.i3 = const u32 0
+    %c.2.i3 = const u8 0
+    %t.i3 = eq %t.5, %c.2.i3
+    %c.3.i3 = const u8 68
+    %t.2.i3 = gt %t.5, %c.3.i3
+    %t.3.i3 = or %t.i3, %t.2.i3
+    %left.i3, %result.i3 = if guessed %t.3.i3 -> (u32, u32) {
+      %c.4.i3 = const u32 3
+      yield %c.4.i3, %c.i3
+    } else {
+      yield %c.i3, %c.i3
+    }
+    %here.i3 = eq %left.i3, %c.i3
+    %result.2.i3 = if %here.i3 -> (u32) {
+      %c.5.i3 = const u8 1
+      %t.4.i3 = sub %t.5, %c.5.i3
+      %t.10.i3 = prove %t.4.i3, 0, 67
+      %t.11.i3 = lookup u32, @Grammar.keywords'2, %t.10.i3
+      yield %t.11.i3
+    } else {
+      yield %result.i3
+    }
+    store %result.2.i3, %to + 16
     %c.7 = const u64 16
     %any = lt %c.6, %result.4.i2
     if %any {
       %i.3 = loop bound 4294967295 ends carry(%i: u64 = %c.6) -> (u64) {
-        %t.4 = lt %i, %c.7
-        if %t.4 {
+        %t.6 = lt %i, %c.7
+        if %t.6 {
           %p = index %to, %i, 1
           %p.2 = index %result.3.i2, %i, 1
-          %t.5 = load u8, %p.2 + 0
-          store %t.5, %p + 0
+          %t.7 = load u8, %p.2 + 0
+          store %t.7, %p + 0
           yield
         }
         %c.8 = const u64 1
@@ -651,9 +677,9 @@ fn @keyword(%id: u32, %to: ptr) -> (i64) effect node {
       }
       yield
     }
-    %r.3 = prove %result.4.i2, 0, 4294967295
-    %t.6 = wrap i64, %r.3
-    yield %t.6
+    %r.4 = prove %result.4.i2, 0, 4294967295
+    %t.8 = wrap i64, %r.4
+    yield %t.8
   } else {
     yield %result
   }

@@ -15,6 +15,7 @@ static class CompilerLaws {
     public static void Same(int seed) {
         static IEnumerable<string> Under(string folder) => Directory.GetFiles(Path.Combine(Paths.Root, folder), "*.puck", SearchOption.AllDirectories).Order(StringComparer.Ordinal);
         // The front end in Puck that is compared here is the seed that puckc was built with: it has to be what src/compiler says now.
+        Assert.True(Front.Keywords(1).ToHashSet().SetEquals(Parser.Reserved) && Front.Keywords(2).Order().SequenceEqual(Parser.Items.Order()), $"the table of keywords names other words than the C# lists: reserved {string.Join(' ', Front.Keywords(1).Except(Parser.Reserved).Concat(Parser.Reserved.Except(Front.Keywords(1))))}; items {string.Join(' ', Front.Keywords(2).Except(Parser.Items).Concat(Parser.Items.Except(Front.Keywords(2))))}");
         Assert.True(Front.Grown(Paths.Root) == Front.Seed, "src/compiler/seed/front.pir is not what this compiler makes of src/compiler: run `puckc seed` and build again");
         var texts = Under("src").Concat(Under("worlds")).Select(f => (Path: f, Text: File.ReadAllText(f))).ToArray();
         foreach (var (path, text) in texts) {

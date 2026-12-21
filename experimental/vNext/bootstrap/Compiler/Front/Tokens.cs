@@ -1,20 +1,18 @@
 namespace Puck.Compiler;
 
 /// <summary>
-/// What the C# of the compiler still knows of the language's words beside the front end in Puck: the keywords that no
-/// declaration may be named after, the words that begin an item, how tightly each operator binds, and where the digits of a number end.
-/// They are asked of <c>src/compiler/grammar.puck</c> once its tables hold text.
+/// What the C# of the compiler asks about the language's words: the keywords that no declaration may be named after and the
+/// words that begin an item, which the front end in Puck answers from its table, and two things that it still knows by itself:
+/// how tightly each operator binds, and where the digits of a number end.
 /// </summary>
 public static class Tokens {
-    /// <summary>Keywords forbidden as declaration names because expressions or statements begin or continue with them.</summary>
-    public static readonly HashSet<string> Reserved = new(StringComparer.Ordinal) {
-        "let", "var", "if", "then", "else", "for", "in", "while", "bound", "unbounded", "return", "break", "continue",
-        "true", "false", "null", "not", "and", "or", "old", "match",
-    };
+    /// <summary>Keywords forbidden as declaration names because expressions or statements begin or continue with them, as the table of keywords in <c>src/compiler/grammar.puck</c> says.</summary>
+    public static HashSet<string> Reserved => reserved.Value;
+    static readonly Lazy<HashSet<string>> reserved = new(() => new(Front.Keywords(1), StringComparer.Ordinal));
 
-
-    /// <summary>The words that begin an item of a module.</summary>
-    internal static readonly string[] Items = ["import", "input", "state", "random", "const", "struct", "enum", "flags", "begin", "tick", "migrate", "script", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example", "property", "workload"];
+    /// <summary>The words that begin an item of a module, from the same table.</summary>
+    internal static string[] Items => items.Value;
+    static readonly Lazy<string[]> items = new(() => Front.Keywords(2));
 
     /// <summary>Precedence level for comparison operators.</summary>
     internal const int Compares = 4;

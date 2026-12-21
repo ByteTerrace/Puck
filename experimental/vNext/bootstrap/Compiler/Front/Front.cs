@@ -32,7 +32,7 @@ public static unsafe class Front {
     /// <summary>The seed that this compiler was built with.</summary>
     public static string Seed { get; } = Seeded();
 
-    sealed record Made(Mapped Code, nint Read, string[] Keywords);
+    sealed record Made(Mapped Code, nint Read, string[] Keywords, uint[] Roles);
 
     static readonly Lazy<Made> made = new(() => {
         if (!(Avx2.IsSupported && Bmi2.X64.IsSupported && Fma.IsSupported && Lzcnt.X64.IsSupported)) {
@@ -40,12 +40,13 @@ public static unsafe class Front {
         }
         var (code, read, word) = Kept() ?? Compiled();
         var keyword = (delegate* unmanaged<long, nint, long>)(code.Base + word);
-        var words = new List<string> { "" };
-        var room = stackalloc byte[16];
+        var (words, roles) = (new List<string> { "" }, new List<uint> { 0 });
+        var room = stackalloc byte[20];
         for (var id = 1; keyword(id, (nint)room) is > 0 and var length; id++) {
             words.Add(Encoding.ASCII.GetString(room, (int)length));
+            roles.Add(*(uint*)(room + 16));
         }
-        return new Made(code, code.Base + read, [.. words]);
+        return new Made(code, code.Base + read, [.. words], [.. roles]);
     });
 
     /// <summary>What begins the file of kept machine code, and changes with its form.</summary>
@@ -117,6 +118,9 @@ public static unsafe class Front {
         var whole = Inliner.Run(Linker.Merge([first, .. made.Modules.Values.Where(m => m.Name != "Front" && m.Pir is not null).OrderBy(m => m.Name, StringComparer.Ordinal).Select(m => m.Pir!)]), Called);
         return Printer.Print(whole);
     }
+
+    /// <summary>The keywords of <c>src/compiler/grammar.puck</c> that have one of the roles in <paramref name="role"/> (the bits of its <c>Role</c>), in the table's order.</summary>
+    public static string[] Keywords(uint role) => [.. made.Value.Keywords.Where((_, id) => (made.Value.Roles[id] & role) != 0)];
 
     /// <summary>Reads <paramref name="source"/> into tokens and a tree, and tells its mistakes to <paramref name="diagnostics"/>.</summary>
     public static Tree Parse(Source source, Diagnostics diagnostics) => Read(source, diagnostics, false).Tree;
