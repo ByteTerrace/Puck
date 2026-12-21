@@ -357,6 +357,14 @@ public sealed class Parser {
         }
         currentPush = push;
         var inbound = Accept("inbound") ? Convention() : Formats.Convention.Puck;
+        var depth = Accept("depth") ? (uint)Math.Max(1, Int("the most calls open at once")) : 0;
+        var counted = depth > 0 && Accept("counted");
+        var calls = 0UL;
+        if (depth > 0) {
+            Expect("calls");
+            var most = Take(T.Number, "the most calls in all");
+            if (!ulong.TryParse(most.Text, NumberStyles.None, CultureInfo.InvariantCulture, out calls) || calls == 0) throw Bad(most.Line, most.Column, "the most calls in all", most.Text);
+        }
         var takes = new List<Opening>();
         if (Accept("takes")) {
             do {
@@ -378,7 +386,7 @@ public sealed class Parser {
         }
         Expect("{");
         var body = Body();
-        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray()) { Inbound = inbound, Takes = takes.ToArray(), Holds = holds.Exists(h => h.Bytes > 0 || h.Times is not null) ? holds.Select(h => new Extent(h.Bytes, h.Times is { } n ? ps.Find(p => p.Name == n.Text[1..]) ?? throw Bad(n.Line, n.Column, "a parameter of this function", n.Text) : null)).ToArray() : [], Behind = holds.Exists(h => h.Of is not null) ? holds.Select(h => h.Of).ToArray() : [] };
+        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray()) { Inbound = inbound, Depth = depth, Counted = counted, Calls = calls, Takes = takes.ToArray(), Holds = holds.Exists(h => h.Bytes > 0 || h.Times is not null) ? holds.Select(h => new Extent(h.Bytes, h.Times is { } n ? ps.Find(p => p.Name == n.Text[1..]) ?? throw Bad(n.Line, n.Column, "a parameter of this function", n.Text) : null)).ToArray() : [], Behind = holds.Exists(h => h.Of is not null) ? holds.Select(h => h.Of).ToArray() : [] };
     }
 
     Value Define(Token t, PType type) {

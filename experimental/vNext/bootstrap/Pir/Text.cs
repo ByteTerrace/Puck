@@ -160,6 +160,9 @@ public static class Printer {
         if (f.Inbound != Convention.Puck) {
             sb.Append(" inbound ").Append(Lower(f.Inbound));
         }
+        if (f.Depth > 0) {
+            sb.Append(" depth ").Append(f.Depth).Append(f.Counted ? " counted" : "").Append(" calls ").Append(f.Calls);
+        }
         for (var i = 0; i < f.Takes.Count; i++) {
             sb.Append(i == 0 ? " takes " : ", ").Append(f.Takes[i] switch {
                 Behaviour b => $"call @{b.Name}({string.Join(", ", b.Params)}) -> ({string.Join(", ", b.Results)})",

@@ -1871,7 +1871,6 @@ positional fn format_once(source: [u8], out: &[u8]) -> FormatResult {
   let ldiags = lex_diags[0..lex.diags] else { return FormatResult(written = 0, overflow = true) }
   let wrong = stack([u32; 32])
   let unclear = stack([Grammar.Span; 16])
-  let pframes = stack([Grammar.Frame; 128])
   let meant_pos = stack([u32; 16])
   let meant_kw = stack([u8; 16])
   let gp = stack(Grammar.Parser)
@@ -1886,7 +1885,6 @@ positional fn format_once(source: [u8], out: &[u8]) -> FormatResult {
   gp.doubled = doubled
   gp.lost = lost
   gp.diags = pdiags
-  gp.frames = pframes
   gp.meant_pos = meant_pos
   gp.meant_kw = meant_kw
   gp.lost_from = -1

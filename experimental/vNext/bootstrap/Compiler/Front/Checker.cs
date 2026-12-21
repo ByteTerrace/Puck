@@ -1181,6 +1181,7 @@ public sealed partial class Checker {
             f.Result = Ty.Unknown;
         }
         FactsOf(f);
+        LimitsOf(f);
         foreach (var (type, span) in f.Parameters.Select(p => (p.Type, p.Span)).Append((f.Result, f.Syntax.Span))) {
             Touch(type, span, f);
         }
@@ -2204,6 +2205,7 @@ public sealed partial class Checker {
     // ---- effects, inferred
 
     void Effects() {
+        Recursion();
         // Propagate effects and node-code reasons from callees to callers.
         for (var changed = true; changed;) {
             changed = false;
@@ -2277,36 +2279,13 @@ public sealed partial class Checker {
                 }, Stand(own.Span, "0"));
             }
         }
-        Recursion();
         Selves();
         foreach (var f in module.Functions.Where(Crosses)) {
             Exportable(f);
         }
     }
 
-    static string NoShader(string used) => $"it uses {used}, which shaders do not support";
-
-    /// <summary>Reports E004 for any call cycle, because the checker does not bound recursive calls.</summary>
-    void Recursion() {
-        var state = new Dictionary<FunctionSymbol, int>();
-        void Visit(FunctionSymbol f) {
-            state[f] = 1;
-            foreach (var (callee, span) in f.Calls) {
-                if (state.GetValueOrDefault(callee) == 1) {
-                    Error("E004", span, new($"{FunctionSymbol.Said(callee.Name)} calls itself{(callee == f ? "" : $" through {FunctionSymbol.Said(f.Name)}")}") {
-                        Note = "The checker cannot bound stack use across recursive calls.",
-                        Help = "Rewrite the recursion as a loop.",
-                    }, Stand(span, Zero(callee.Result)));
-                } else if (state.GetValueOrDefault(callee) == 0) {
-                    Visit(callee);
-                }
-            }
-            state[f] = 2;
-        }
-        foreach (var f in module.Functions.Where(f => state.GetValueOrDefault(f) == 0)) {
-            Visit(f);
-        }
-    }
+    static string NoShader(string used) => used == CallsItself ? "it calls itself, and SPIR-V, the language of Vulkan shaders, allows no function to do so" : $"it uses {used}, which shaders do not support";
 
     void Exportable(FunctionSymbol f) {
         var name = f.Of?.Name ?? f.Name;

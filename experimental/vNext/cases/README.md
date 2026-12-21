@@ -11,6 +11,7 @@ and what the language refused on the way stands below with its smallest form.
 | `army.puck` | sides with units of their own, each with a queue of orders and a trail | a population in a struct, members that hold arrays, behaviour, `Queues` |
 | `camps.puck` | camps with queues, units and a map, put back in one line | structs open in a type, start values in place |
 | `rounds.puck` | a fight in rounds, started over whole by one of its own scripts | `state = State()`, scripts that stop themselves so, names that lead to nobody |
+| `four.puck` | four in a row against an opponent that looks four moves ahead | functions that call themselves, `every` against a plain search |
 
 ## Refused, though right
 

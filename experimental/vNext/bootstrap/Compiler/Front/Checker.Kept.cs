@@ -16,7 +16,7 @@ internal sealed class KeptBody {
     internal required ModuleSymbol Module { get; init; }
     internal IReadOnlyList<(string Module, string Name, Digest Answer)> Asked { get; init; } = [];
     internal IReadOnlyList<Deed> Deeds { get; init; } = [];
-    internal IReadOnlyList<(string Callee, Span At)> Calls { get; init; } = [];
+    internal IReadOnlyList<CallSite> Calls { get; init; } = [];
     internal IReadOnlyList<(string Script, Span At)> Starts { get; init; } = [];
     internal IReadOnlyList<(ExternalSymbol Callee, Span At)> OutsideCalls { get; init; } = [];
     internal Effect Effect { get; init; }
@@ -27,17 +27,18 @@ internal sealed class KeptBody {
     /// <summary>For a generic function, the choices whose signature and whose body are right, instead of a body.</summary>
     internal (IReadOnlyList<Choice> Heads, IReadOnlyList<Choice> Fit)? Choices { get; init; }
 
-    sealed record Made(Seq<Seq<UInt128>> Numbers, Function Function);
+    sealed record Made(Seq<Seq<UInt128>> Numbers, string? Again, Function Function);
     // One reference, since the blocks of a build are tried on another thread than the next build is made on.
     Made? lowered;
 
     /// <summary>Returns the PIR of this body for the given module numbers, lowering it once.</summary>
-    internal Function Lowered(Seq<Seq<UInt128>> numbers, Func<Function> lower) {
-        if (lowered is { } known && known.Numbers.SequenceEqual(numbers)) {
+    /// <param name="again">Which calls in it are recursive and what they count. That follows from other bodies too.</param>
+    internal Function Lowered(Seq<Seq<UInt128>> numbers, string? again, Func<Function> lower) {
+        if (lowered is { } known && known.Again == again && known.Numbers.SequenceEqual(numbers)) {
             return known.Function;
         }
         var made = lower();
-        lowered = new(numbers, made);
+        lowered = new(numbers, again, made);
         return made;
     }
 
@@ -104,7 +105,7 @@ public sealed partial class Checker {
         }
         var (made, asked) = Recorded(read);
         var body = new KeptBody {
-            Symbol = f, Module = module, Asked = asked, Deeds = made.Deeds, Calls = [.. f.Calls.Select(c => (c.Callee.Name, c.Span))], Starts = [.. f.Starts], OutsideCalls = [.. f.OutsideCalls],
+            Symbol = f, Module = module, Asked = asked, Deeds = made.Deeds, Calls = [.. f.Calls], Starts = [.. f.Starts], OutsideCalls = [.. f.OutsideCalls],
             Effect = f.Effect, Node = f.Node, Beyond = f.Beyond, Shades = f.Shades, OutsideGpu = f.OutsideGpu,
         };
         f.Kept = body;
@@ -150,7 +151,7 @@ public sealed partial class Checker {
                 case KeptBody.Deed.Copied { Copy: var c }: {
                     var copy = new FunctionSymbol(c.Symbol.Name, f.Syntax) { Node = c.Node, Result = c.Symbol.Result, Body = c.Symbol.Body, Kept = c };
                     copy.Parameters.AddRange(c.Symbol.Parameters.Select(Placed));
-                    copy.Calls.AddRange(c.Calls.Select(x => (Named(x.Callee), Moved(x.At))));
+                    copy.Calls.AddRange(c.Calls.Select(Site));
                     functions[copy.Name] = copy;
                     module.Functions.Add(copy);
                     break;
@@ -162,10 +163,11 @@ public sealed partial class Checker {
         f.Shades = kept.Shades is { } s ? (Moved(s.Span), s.Name) : null;
         f.OutsideGpu = kept.OutsideGpu is { } o ? (Moved(o.Span), o.Type) : null;
         f.Lets.AddRange(kept.Symbol.Lets.Select(Placed));
-        f.Calls.AddRange(kept.Calls.Select(c => (Named(c.Callee), Moved(c.At))));
+        f.Calls.AddRange(kept.Calls.Select(Site));
         f.OutsideCalls.AddRange(kept.OutsideCalls.Select(c => (Own(c.Callee), Moved(c.At))));
         f.Starts.AddRange(kept.Starts.Select(s => (s.Script, Moved(s.At))));
 
+        CallSite Site(CallSite c) => c with { Callee = Named(c.Callee.Name), Span = Moved(c.Span) };
         FunctionSymbol Named(string name) => functions.GetValueOrDefault(name) ?? (name == "tick" ? module.Tick : name == "begin" ? module.Begin : null) ?? module.Functions.FirstOrDefault(g => g.Name == name)
             ?? throw new InvalidOperationException($"`{f.Name}` of `{module.Name}` was kept with a call of `{name}`, which is not there");
         // A foreign function of this module holds the place of its declaration.
@@ -373,7 +375,7 @@ public sealed partial class Checker {
 
     /// <summary>Appends a function's signature as its callers see it, without the effect, which follows from its body.</summary>
     bool Signed(StringBuilder to, FunctionSymbol f) {
-        to.Append("fn ").Append(f.Name).Append(' ').Append(f.Inbound).Append(' ').Append(string.Join(" and ", f.Facts)).Append(' ').Append(f.Names is not null);
+        to.Append("fn ").Append(f.Name).Append(' ').Append(f.Inbound).Append(' ').Append(string.Join(" and ", f.Facts)).Append(' ').Append(f.Limits).Append(' ').Append(f.Names is not null);
         foreach (var p in f.Parameters) {
             if (!Spell(to.Append(' ').Append(p.Name).Append(": "), p.Type)) return false;
         }
