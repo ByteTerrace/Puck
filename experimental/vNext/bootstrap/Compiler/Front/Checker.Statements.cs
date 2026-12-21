@@ -578,7 +578,10 @@ public sealed partial class Checker {
             foreach (var (p, at) in f.Parameters.Select((p, at) => (p, at)).Where(x => !x.p.Type.IsUnknown && !Edges.Makes(x.p.Type)).ToList()) {
                 Error("X003", p.Span, new($"`property` cannot generate `{p.Type}` values for parameter `{p.Name}`") {
                     Note = "It draws numbers, `bool`, enums, vectors, structs, optional values of these and read-only views of them.",
-                    Help = "Use an explicit `example` block for this case.",
+                    // A reference to a struct is drawn as its members are: as parameters, set on a value made where the block is.
+                    Help = p.Type.ToString() is ['&', .. var of] && !of.StartsWith('[')
+                        ? $"Draw the members that the block needs as parameters, and set them on `let {p.Name} = stack({of})` in the block; or write an `example`."
+                        : "Use an explicit `example` block for this case.",
                 }, Stand(s.Span, ""));
                 f.Parameters[at] = new Variable(p.Name, Ty.Unknown, VariableKind.Parameter, p.Span, at);
             }
