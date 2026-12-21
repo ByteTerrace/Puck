@@ -80,7 +80,19 @@ fn script(own: &State) -> u16 {
 // The two colours pass through each other, but share every rail, switch and flipper.
 fn eject(right: bool) -> Field.Ball {
   let sign: fixed64 = if right then 1 else -1
-  return Field.Ball(p = (sign * 8, -20), v = (-sign * 0.48, 0.85), serving = false)
+  return Field.Ball(p = (sign * 10.25, -18), v = (sign * 0.16, 0.8), serving = false)
+}
+
+// The return must clear the scoop before it can be collected again.
+every(right: bool) {
+  let own = stack(State)
+  own.manual = true
+  own.live = true
+  own.silver = eject(right = right)
+  for i in 0..18 {
+    tick(own = &own)
+    own.totals[0].scoops == 0
+  }
 }
 
 fn collect(own: &State, ball: Field.Ball, second: bool) -> Field.Ball {
