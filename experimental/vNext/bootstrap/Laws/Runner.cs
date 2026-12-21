@@ -22,6 +22,7 @@ public static class Runner {
         new("front/ranges-hold", WitnessLaws.Hold, seed => WitnessLaws.Hold(seed, 20, 20, 10_000), Within: 180),
         new("front/ranges-plants", WitnessLaws.Planted, Within: 180),
         new("front/scripts", ScriptLaws.Hold, seed => ScriptLaws.Hold(seed, 400), Within: 180),
+        new("front/scripts-edited", ScriptLaws.Edits),
         new("front/scripts-plants", ScriptLaws.Planted, Within: 180),
         new("front/range-arith", RangeLaws.Arithmetic, RangeLaws.Arithmetic),
         new("prices/keep", PriceLaws.Keep),

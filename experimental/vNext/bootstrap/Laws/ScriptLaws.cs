@@ -395,6 +395,87 @@ static unsafe class ScriptLaws {
         return text.Split("wait ").Length - 1;
     }
 
+    // ---- edits
+
+    const string Edited = """
+        module M
+        state { n: u32 = 0 }
+        script go(p: u32 in 0..=6) {
+          n = p
+          BODY
+          n = 9
+        }
+        tick { if n == 0 { go(p = 3) } }
+        LAST
+        world w { rate 30 M() budget { cpu 1 MiB, gpu 1 MiB } }
+
+        """;
+
+    /// <summary>
+    /// Plays a script to a <c>wait</c>, changes its source and migrates its state: it goes on at the same <c>wait</c> when that is still there, whatever its time
+    /// is now, and else it stops. A plan that is not an author's run is refused then, with an edit that stops the script itself.
+    /// </summary>
+    public static void Edits() {
+        // The body before and after, the key at which the script stands then or null where it stops, and the tick at which it goes on.
+        (string Before, string After, string? At)[] edits = [
+            ("wait 2 seconds", "wait 5 seconds", "seconds_1_of_1"),
+            ("wait 2 seconds", "wait 1\n  wait 2 seconds", "seconds_1_of_1"),
+            ("wait 2 seconds", "wait until n == 7\n  wait 2 seconds\n  wait until n == 8", "seconds_1_of_1"),
+            ("wait 2 seconds", "wait 1 second\n  wait 2 seconds", null),
+            ("wait 2 seconds", "n = 4", null),
+            ("wait until n == 4", "wait until n == 5", "until_n_1_of_1"),
+            ("let k: u32 = n\n  wait 60\n  n = k", "let k: u32 = n\n  let j: u32 = 7\n  wait 60\n  n = max(k, j)", null),
+            ("let k: u32 = n\n  let j: u32 = 7\n  wait 60\n  n = max(k, j)", "let k: u32 = n\n  wait 60\n  n = k", "ticks_1_of_1"),
+            ("let k: u32 = n\n  wait 60\n  n = k", "let k: u64 = n\n  wait 60\n  n = min(k, 9)", null),
+        ];
+        foreach (var (from, to, at) in edits) {
+            var which = $"from `{from.Replace("\n", ";")}` to `{to.Replace("\n", ";")}`";
+            Compiled Made(Session of, string body, string last = "") {
+                var made = of.Compile([new Source("edited.puck", Edited.Replace("BODY", body).Replace("LAST", last))], true);
+                Assert.True(made.Succeeded, $"{which}: {string.Join('\n', made.Diagnostics)}");
+                return made;
+            }
+            var author = new Session { Cuts = true };
+            var first = Made(author, from);
+            var old = first.Worlds.Single();
+            author.Accept(old);
+            const ulong Played = 20;
+            var arena = CallRecords.Play(first.Modules, old, Philox.ExampleWorld, Played, (_, m, roots, memory) => new Interpreter(Bodies.Linked(m.Pir!, roots, _ => null), memory) { MemoryBase = CallRecords.Begins });
+            var made = Made(author, to);
+            var now = made.Worlds.Single();
+            (ulong Due, byte At, uint K) Stood(WorldProduct w, byte[] of) {
+                var (state, block) = (made.Modules["M"].State, w.Plan.Blocks[1]);
+                if (w == old) state = first.Modules["M"].State;
+                var field = (int)block.Offset + state.Locate("go").Offset;
+                return (BinaryPrimitives.ReadUInt64LittleEndian(of.AsSpan(field)), of[field + 8], BinaryPrimitives.ReadUInt32LittleEndian(of.AsSpan(field + 12)));
+            }
+            var before = Stood(old, arena);
+            Assert.True(before.At == 2, $"{which}: the script stands at its first wait");
+            if (now.Plan.ArenaDigest == old.Plan.ArenaDigest) {
+                Assert.True(at is not null, $"{which}: the layout stands, and the script should stop");
+                continue;
+            }
+            var program = now.Plan.MigrationFrom(old.Plan.ArenaDigest)!;
+            var after = Stood(now, Arena.Migrate(program, arena, now.Plan, d => old.Layouts.TryGetValue(d, out var l) ? l : now.Layouts[d], Played));
+            var places = (EnumType)((StructType)made.Modules["M"].State.Root.Fields.Single(f => f.Key == "go").Type).Fields[1].Type;
+            Assert.Equal(at ?? Scripts.Idle, places.Values[after.At].Key, $"{which}: where the script stands");
+            Assert.Equal(at is null ? 0 : before.Due, after.Due, $"{which}: when it goes on");
+            if (at == "ticks_1_of_1") Assert.Equal(before.K, after.K, $"{which}: the local that it keeps");
+            Assert.Equal(at is null, program.Any(op => op is MigrationOp.Gone), $"{which}: whether the author is told of a script that stops");
+            // A plan for players.
+            var strict = new Session();
+            strict.Accept(old);
+            var released = strict.Compile([new Source("edited.puck", Edited.Replace("BODY", to).Replace("LAST", ""))], true);
+            Assert.Equal(at is not null, released.Succeeded, $"{which}: whether a release takes the edit\n{string.Join('\n', released.Diagnostics)}");
+            if (at is null) {
+                Assert.True(released.Diagnostics is [{ Code: "LAY07" } only] && only.Problem.Contains("`go`"), $"{which}: {string.Join('\n', released.Diagnostics)}");
+                var mended = strict.Compile([new Source("edited.puck", Diagnostics.Apply(released.Diagnostics[0].Source, released.Diagnostics))], true);
+                Assert.True(mended.Succeeded, $"{which}: the edit that the message offers\n{string.Join('\n', mended.Diagnostics)}");
+            }
+        }
+        Console.WriteLine($"front/scripts-edited: {edits.Length} edits of a script that waits");
+    }
+
     public static void Hold() => Hold(Random.Shared.Next(1_000_000), 60);
 
     public static void Hold(int seed, int programs) {

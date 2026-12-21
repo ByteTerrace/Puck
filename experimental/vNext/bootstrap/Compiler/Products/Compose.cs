@@ -384,6 +384,12 @@ public static class Composer {
             diagnostics.Add(r.Code, world.Source, instance.Span, r.Text, new Edit(Span.At(node.Span.End), instance.Was.Count == 0 ? $" from {earlier}" : $", {earlier}"));
             return;
         }
+        if (r.Key == Scripts.Stops && symbol.Syntax.All(SyntaxKind.Script).Where(s => Checker.NameOf(s, 1) == path[1]).Select(s => (Syntax?)s).FirstOrDefault() is { } script) {
+            var stop = $"{path[1]}.stop()";
+            diagnostics.Add(r.Code, symbol.Source, script.Declared!.Value.Span, r.Text, symbol.Syntax.Child(SyntaxKind.Migrate)?.Child(SyntaxKind.Block) is { } migrate
+                ? new Edit(Span.At(migrate.Span.Start + 1), $" {stop}", Trust: Trust.Placeholder) : new Edit(Span.At(script.Span.End), $"\n\nmigrate {{ {stop} }}", Trust: Trust.Placeholder));
+            return;
+        }
         var running = old.Layout(old.Plan.Blocks.First(b => b.Key == instance.Key || instance.Was.Contains(b.Key)).Layout);
         if (path.Length < 2 || Declared(path, symbol, modules, running.Root) is not { } at) {
             var gone = r.Key ?? path[^1];

@@ -11,9 +11,9 @@ public sealed class ScriptSymbol(string name, Syntax syntax) {
     /// <summary>Suffix of the type of the state field, which no name in a source can have.</summary>
     public const string Suffix = FunctionSymbol.Made + "script";
     /// <summary>Members of the state field: the value of the script's clock at which it goes on, and the variant that says where.</summary>
-    public const string Due = "due", At = "at";
+    public const string Due = Scripts.Due, At = Scripts.At;
     /// <summary>Variants of a script that does not run, and of one that is started and has not begun.</summary>
-    public const string Idle = "none", Begins = "start";
+    public const string Idle = Scripts.Idle, Begins = Scripts.Begins;
     /// <summary>Number of the variant of the first <c>wait</c>, and how many an enum of one byte has room for.</summary>
     public const int First = 2, Most = 256 - First;
 

@@ -560,6 +560,12 @@ public sealed partial class Checker {
 
     /// <summary>Checks a call that starts a script or stops it. Both only write where it stands: a script begins after the <c>tick</c> block.</summary>
     Statement? Starting(Syntax call, ScriptSymbol script, Syntax at, bool stops) {
+        if (at.Kind == SyntaxKind.Name && where == Where.Migrate && stops) {
+            // The one thing that an authored migration can do with a script, whose place in the code before means nothing here.
+            if (!Counted(call, call.Nodes[0].Text, 0)) return null;
+            flow.Assign(Field(script).Root);
+            return Rests(script);
+        }
         if (at.Kind == SyntaxKind.Name && where != Where.Tick) {
             Error("N009", at.Span, new($"Script `{script.Name}` belongs to the state, which only `begin`, `tick` and scripts reach by name") {
                 Help = $"Write `own.{script.Name}{(stops ? ".stop()" : script.Parameters.Count == 0 ? "()" : "(...)")}`, where `own` is a parameter of type `&State`.",

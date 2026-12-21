@@ -219,6 +219,9 @@ public sealed partial class Checker {
             }
         }
         var name = f.Variable.Name;
+        if (ScriptSymbol.Is(f.Variable.Type)) {
+            return [$"{name}.stop()"];
+        }
         var old = previous.Root.Fields.First(x => x.Key == name || f.Was.Contains(x.Key));
         var (type, read) = (Ty.FromLayout(old.Type), $"old.{old.Key}");
         return f.Variable.Type.InPlace || Told(type, f.Variable.Type) ? InPlace(f.Variable.Type, type, name, read, 0) : [$"{name} = {Carry(type, f.Variable.Type, read)}"];
