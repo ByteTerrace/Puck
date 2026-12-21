@@ -102,6 +102,8 @@ static class ExtractionLaws {
         (Perhaps + "fn f(n: u32 in 0..=9) -> i32 { return odd(v = n) else third(v = n - 1) else n - 20 }", n => n % 2 == 1 ? n : n > 0 && (n - 1) % 3 == 0 ? (n - 1) * 10 : n - 20),
         (Perhaps + "fn f(n: u32 in 0..=9) -> u32 { let x: u32 = odd(v = odd(v = n)) else third(v = n) else { return 7 } return x }", n => n % 2 == 1 ? n : n % 3 == 0 ? n * 10 : 7),
         (Perhaps + "fn g(n: u32 in 0..=9) -> u32? { return odd(v = odd(v = n)) else third(v = n) } fn f(n: u32 in 0..=9) -> u32 { return g(n = n) else 95 }", n => n % 2 == 1 ? n : n % 3 == 0 ? n * 10 : 95),
+        // A limit of `clamp` that fits only where the whole is exact gives the number beside it no type.
+        ("const most: u32 = 3 fn f(n: u32 in 0..=9) -> u32 { return clamp(1, min(most, n - 1), n + 3) }", n => Math.Max(1, Math.Min(3, n - 1))),
         // A constant part that overflows the operand type (`32 - 72` in `u32`) is exact in the whole, which is proved to fit.
         ("fn f(n: u32 in 0..=9) -> u32 { let split = (n + 17) * (n - (32 - 72)) let t: u32 = split return t }", n => (n + 17) * (n + 40)),
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - (30 - 32) - 4 let t: u32 = d else { return 7 } return t }", n => n < 2 ? 7 : n - 2),

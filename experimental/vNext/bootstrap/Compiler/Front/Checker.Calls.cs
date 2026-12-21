@@ -1304,7 +1304,8 @@ public sealed partial class Checker {
             if (new[] { lo, hi }.Any(e => Own(e) is { IsUnknown: true } && Bind(e, null).Type.IsUnknown)) {
                 return UnknownValue;  // Bound error already reported.
             }
-            want = (Own(lo) ?? Own(hi)) is { } bound ? ElementOf(bound) : want ?? Alone(x, lo, hi);
+            // A bound that fits only where the whole is exact, `n + 1`, has no type of its own.
+            want = new[] { lo, hi }.Select(Own).FirstOrDefault(t => t is { IsUnknown: false }) is { } bound ? ElementOf(bound) : want ?? Alone(x, lo, hi);
         }
         var value = Bind(x, want);
         if (value.Type.IsUnknown) {
