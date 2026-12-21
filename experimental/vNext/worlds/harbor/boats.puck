@@ -5,11 +5,12 @@ import Tide
 input sea: Tide.Water?
 input net: Tide.cast
 
-const count: u32 = 4
+/// How many boats there are.
+export const count: u32 = 4
 const draught: fixed64 = 0.25          // water that a boat needs under it
 const mesh: u32 = 5                    // fish that one boat's net holds
 
-state {
+export state {
   height: [fixed64; count] = 0
   afloat: u32 in 0..=count = 0
   hold: u32 = 0        // fish aboard
@@ -53,5 +54,6 @@ world boats {
   port sea from tide.water
   port net from tide.cast
   Boats(sea = sea, net = net)
+  export heights = Boats.height
   budget { cpu 64 KiB, gpu 1 MiB }
 }

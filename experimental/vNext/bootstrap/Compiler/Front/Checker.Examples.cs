@@ -224,6 +224,15 @@ public sealed partial class Checker {
                 var passed = Coerce(Bind(value, new Ty.Ref(line)), new Ty.Ref(line), value.Span);
                 return passed.Type.IsUnknown ? UnknownValue : Held(passed);
             }
+            if (type is Ty.Enum { Optional: true, Some.Of: Ty.Array shown } maybe) {
+                var (buffer, place) = Keep(new Buffer(maybe.Placed.Size));  // Zeroed, which is `none`.
+                first.Add(buffer);
+                if (IsNone(value) && Find("none") is null) return place;
+                first.Add(new MemoryWrite(Byte, place, Constant(Byte, 1)));
+                if (Copied(new MemoryRead(shown, Past(place, maybe.Placed.Room)) { Viewed = true }, value, value) is not { } copied) return UnknownValue;
+                first.Add(copied);
+                return place;
+            }
             if (type is Ty.Array many) {
                 var view = new Ty.View(many.Element, false, (uint)many.Count);
                 return See(Coerce(Bind(value, view), view, value.Span)) is { } seen ? Held(After(seen.First, seen.At)) : UnknownValue;
