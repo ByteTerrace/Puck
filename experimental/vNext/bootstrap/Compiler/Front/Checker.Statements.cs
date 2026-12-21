@@ -883,6 +883,12 @@ public sealed partial class Checker {
         flow.Become(p, value.Range);
         Learn(new Read(p), 0, value);
         Learn(value, 0, new Read(p));
+        // A fixed-point number that is exactly what it was made from stands beside it in steps, lane by lane.
+        if (p.Type is Ty.Plain { Type: { IsFixed: true } own }) {
+            for (var lane = own.IsVector ? 0 : -1; lane < (own.IsVector ? own.Lanes : 0); lane++) {
+                if (LaneOf(value, lane) is { } from && LaneOf(new Read(p), lane) is { } to && InSteps(to, from, true) is var (x, y)) Compare(Cmp.Eq, x, y);
+            }
+        }
     }
 
     /// <summary>
@@ -1878,11 +1884,21 @@ public sealed partial class Checker {
         }
         Declare(s.TextOf(n), "a pass", n.Span);
         var pass = new PassSymbol(s.TextOf(n));
+        pass.FirstWord = module.Passes.LastOrDefault() is { } previous ? previous.FirstWord + previous.Elements * previous.Words : 0;
         module.Passes.Add(pass);
         drawn = pass;
+        bool computes = s.Token(TokenKind.Name, 2) is { } k && s.TextOf(k) == "compute";
+        foreach (var item in s.Nodes.Where(x => computes ? x.Kind is SyntaxKind.Vertex or SyntaxKind.Fragment or SyntaxKind.Draw : x.Kind == SyntaxKind.Kernel)) {
+            Error("T018", item.Span, new(computes ? "A compute pass takes only a kernel" : "A kernel requires a compute pass"), Stand(item.Span, ""));
+        }
+        if (computes) {
+            Kernel(s, pass);
+            where = Where.Constant;
+            return;
+        }
         if (s.Token(TokenKind.Name, 2) is { } kind && s.TextOf(kind) != "graphics") {
             Error("N005", kind.Span, new($"Unknown pass kind `{s.TextOf(kind)}`") {
-                Help = "Use `graphics`.",
+                Help = "Use `graphics` or `compute`.",
             }, Replace(kind.Span, "graphics"));
         }
         passBodyAt = s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End;
@@ -1918,6 +1934,51 @@ public sealed partial class Checker {
         }
     }
 
+    void Kernel(Syntax s, PassSymbol pass) {
+        var args = ArgumentsOf(s);
+        var list = s.Child(SyntaxKind.Arguments)?.Span ?? s.Span;
+        if (args.Count != 1 || args[0].Name is not null) {
+            Error("T018", list, new("A compute pass requires one constant element count"), Stand(list, "(1)"));
+            return;
+        }
+        // Vulkan guarantees 65,535 workgroups along X. An element belongs to exactly one invocation.
+        const int most = 65535 * FramePass.Group;
+        var count = Whole(args[0].Value, "the element count");
+        if (count is null) return;
+        if (count < 1 || count > most) {
+            Error("T018", list, new($"A compute pass needs between 1 and {most} elements"), Stand(list, "(1)"));
+            return;
+        }
+        pass.Elements = (int)count;
+        var kernels = s.All(SyntaxKind.Kernel).ToArray();
+        if (kernels.Length != 1) {
+            Error("N012", s.Span, new("A compute pass requires exactly one kernel") {
+                Help = "Write `kernel(i: element_index) -> u32 { 0 }` inside the pass.",
+            }, Stand(s.Span, $"pass {pass.Name}: compute(1) {{ kernel(i: element_index) -> u32 {{ 0 }} }}"));
+            return;
+        }
+        var k = kernels[0];
+        if (k.Child(SyntaxKind.Block) is not { } body || ResultNode(k) is not { } result) return;
+        if (k.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).ToArray() is not [var p] ||
+            p.Nodes.Count == 0 || p.Nodes[0].Text != "element_index" || p.Token(TokenKind.Name) is not { } n) {
+            Error("T018", k.Span, new("A kernel takes one element index") { Help = "Write `kernel(i: element_index)`." },
+                Stand(k.Span, "kernel(i: element_index) -> u32 { 0 }"));
+            return;
+        }
+        var type = Type(result);
+        if (type.IsUnknown) return;
+        if (type is not Ty.Plain { Type: { OnGpu: true, Width: 32 or 64, IsNumeric: true } }) {
+            Error("T018", result.Span, new("Return a 32-bit or 64-bit number or vector from a kernel"), Stand(result.Span, "u32"));
+            return;
+        }
+        where = Where.Shader;
+        var f = pass.Kernel = new FunctionSymbol($"{pass.Name}{FunctionSymbol.Made}kernel", k) { Effect = Effect.Gpu, Result = type };
+        f.Parameters.Add(new Variable(p.TextOf(n), Ty.I32, VariableKind.Parameter, n.Span, 0));
+        var saved = flow;
+        StageCode(f, body, pass);
+        flow = saved;
+    }
+
     void Settings(Syntax s, PassSymbol pass) {
         var args = ArgumentsOf(s);
         var list = s.Child(SyntaxKind.Arguments)?.Span ?? Span.At(passBodyAt);
@@ -1936,10 +1997,10 @@ public sealed partial class Checker {
                     pass.Blend = value.Text == "over" ? Puck.Formats.Blend.Over : Puck.Formats.Blend.Add;
                     break;
                 case "clear":
-                    if (pass != module.Passes[0]) {
-                        Error("T018", value.Span, new($"Only the first pass can use `clear`") {
-                            Note = $"Only `{module.Passes[0].Name}` can set the clear color, even if it omits `clear`.",
-                            Help = $"Move `clear` to `{module.Passes[0].Name}`, or remove it from this pass.",
+                    if (module.Passes.First(p => p.Elements == 0) is var first && pass != first) {
+                        Error("T018", value.Span, new($"Only the first graphics pass can use `clear`") {
+                            Note = $"Only `{first.Name}` can set the clear color, even if it omits `clear`.",
+                            Help = $"Move `clear` to `{first.Name}`, or remove it from this pass.",
                         }, Stand(list, "(screen)"));
                     }
                     if (ConstantExpression(value, Position, "the clear colour") is Literal { Type.IsUnknown: false } c) {
@@ -2049,6 +2110,7 @@ public sealed partial class Checker {
         flow = savedFlow.Clone();
         foreach (var p in f.Parameters) {
             Introduce(p);
+            if (f == pass.Kernel) flow.Know(Whole(p), new Range(0, pass.Elements - 1));
             if (f == pass.Vertex) {
                 flow.Know(Whole(p), new Range(0, (p.Index == 0 ? pass.Draw : pass.Instances) - 1));
             }

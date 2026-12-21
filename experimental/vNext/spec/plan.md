@@ -137,12 +137,15 @@ imported module as it is linked, are worked out once for each object, which neve
 `serve` and `run` publish the first build before anything else, from the products that an earlier process kept. Then a second
 session builds the same sources from nothing at low priority, and the next edit takes over its products and pieces.
 
+The [process](../bootstrap/Compiler/Products/Standby.cs) that a command leaves behind checks the same paths from nothing before
+it answers, and keeps the pieces from one command to the next. Each command has a session of its own there.
+
 Modules are checked and lowered in the order of their imports. The machine code, image and shaders of each are made
 [beside](../bootstrap/Compiler/Products/Build.cs) the checks of those that follow, which read none of them, and the functions of a module side by side.
 
 **Both targets.** Every build, a save's too, makes each module for ISA 1 and for ISA 2 ([targets](abi.md#1-the-puck-abi)).
 Checking, lowering and inlining are done once. The passes over a function's PIR then [ask the target](../bootstrap/Compiler/X64/Tier.cs)
-where it matters. A function that did not ask is made once and serves both. One that asked is made for both side by side.
+where it matters: whether `pdep` and `pext` pay, and how many bytes a vector may have. A function that did not ask is made once and serves both. One that asked is made for both side by side.
 Where the two images have the same bytes, the plan lists only the one for ISA 1. So a plan, its hash and every hash made from it say
 nothing about the machine that composed it, and a save goes on at any machine. The [launcher chooses](abi.md#1-the-puck-abi) for each
 processor, and nothing in state, input or a recording says what it chose. Reference data for prices and call records is that of ISA 1.
@@ -284,7 +287,7 @@ Each op begins with a `u8` opcode and three zero bytes.
 | 1 `copy` | `u32 from, u32 to, u32 length` | copies old bytes into the new arena |
 | 2 `sext` / 3 `zext` | `u32 from, u32 to, u32 count, u8 from_size, u8 to_size, u16 0` | sign- or zero-extends `count` integers from `1, 2, 4, 8` bytes to a wider `2, 4, 8, 16` |
 | 4 `shrink` | `u32 old_pool, u32 old_capacity, u32 new_capacity` | refuses at the switch tick if any slot `≥ new_capacity` is live |
-| 5 `nullh` | `u32 new_block, str pool, u32 limit` | zeroes each handle of `pool` in the new block whose index is `≥ limit`, wherever its layout holds one: in structs, arrays, live members and the payload that an enum has |
+| 5 `nullh` | `u32 new_block` | zeroes each handle in the new block whose index its pool has no more, wherever the layout holds one: in structs, arrays, live members and the payload that an enum has |
 | 7 `call` | `u32 new_block, u32 old_offset, u32 old_size` | calls `migrate(old, new, env)`; return 1 refuses the switch (`PLN20`) |
 | 8 `begin` | `u32 new_block, u32 ordinal` | calls `ordinal` in the module instance’s image at the start of this tick (§4) |
 | 9 `unless` | `u32 from, u32 size, u64 number, u32 ops` | skips the next `ops` ops unless the old arena has this number in `1, 2, 4, 8` bytes at `from` |

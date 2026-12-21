@@ -11,6 +11,8 @@ Connect a pad before starting. Move the blue keeper with the left stick. Cross b
 - Press the east button to burn one carried cell for up to fifteen seconds of heat. A full heat bar lasts thirty seconds in darkness without the shield.
 - Every 30 seconds each depot regains one cell and a surge knocks out one lit lamp if any are burning. Its light fades over 1.2 seconds. Save a cell for the repair or burn it for heat and detour to a depot.
 
+The floor previews the next step of spreading light. The tick determines actual warmth, lamp replenishment and moth behaviour, including when the world runs without a graphics card.
+
 The bars below the floor show heat, carried cells, sheltered moths against the target and time before the surge. All four turn green on a win or red on a loss.
 
 ## Why the west door matters

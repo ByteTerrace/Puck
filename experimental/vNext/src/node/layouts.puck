@@ -21,7 +21,7 @@ export struct Layout {
 export struct Type {
   kind: Kind bytes: u32 align: u32
   bounds: u32          // Descriptor offset of inclusive (low, high) byte ends, or 0 if unbounded.
-  names: u32           // Descriptor offset of enum variant lists when discriminants are non-contiguous, or 0. For a handle, of its pool's path.
+  names: u32           // Descriptor offset of enum variant lists when discriminants are non-contiguous, or 0.
   held: u32            // Descriptor offset of enum variant lists when any variant carries a payload, or 0.
   room: u32            // Payload byte offset after the 1-byte discriminant, or of a pool's first slot.
   depth: u32           // Nesting depth of arrays, structs, and payload enums.
@@ -234,7 +234,6 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     return if one.depth > deepest then .nested else .none
   }
   if one.kind == .handle {
-    one.names = wrap(u32(length(v.text) - length(r.rest)))
     Reader.skip_string(r = &r)
     one.count = Reader.word(r = &r)
     one.bytes = 8
@@ -391,9 +390,9 @@ fn peopled(pool: [u8], slots: u32) -> bool {
   return true
 }
 
-/// Clears each name in `block`, a value of the last of `types`, of a member of the pool at `path` that stood at place
-/// `limit` or behind it. `text` is the descriptor of the types.
-export fn forget(types: [Type], text: [u8], block: &[u8], path: [u8], limit: u32) {
+/// Clears each name in `block`, a value of the last of `types`, whose place lies beyond its pool. `text` is the
+/// descriptor of the types.
+export fn forget(types: [Type], text: [u8], block: &[u8]) {
   let w = stack(Walk)
   w.types = types
   w.text = text
@@ -402,11 +401,8 @@ export fn forget(types: [Type], text: [u8], block: &[u8], path: [u8], limit: u32
   while advance(w = &w) bound 4294967295 {
     let one = types[w.type] else { return }
     if one.kind != .handle { continue }
-    let rest = text[one.names..] else { return }
-    let r = stack(Reader.Cursor)
-    Reader.open(r = &r, from = rest)
     let name = &block[w.at..w.at + 8] else { return }
-    if load(u32, name) >= limit and Views.equal(a = Reader.string(r = &r), b = path) { Views.clear(of = name) }
+    if load(u32, name) >= one.count { Views.clear(of = name) }
   }
 }
 

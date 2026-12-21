@@ -51,13 +51,26 @@ public sealed partial class Checker {
             f.Asker = null;
             return;
         }
-        var wrong = f.Parameters.Where((p, i) => i != 0 && i != f.Asker && !p.Type.IsUnknown && !p.Type.IsKept).Select(p => (p.Type, p.Span, What: $"Parameter `{p.Name}`"))
-            .Concat(f.Result != Ty.None && !f.Result.IsBroken && !ModuleInterface.Stored(f.Result).IsKept ? [(f.Result, ResultNode(f.Syntax)!.Value.Span, "Result")] : []).ToList();
+        var wrong = f.Parameters.Where((p, i) => i != 0 && i != f.Asker && !p.Type.IsUnknown && (!p.Type.IsKept || HoldsFacts(p.Type))).Select(p => (p.Type, p.Span, What: $"Parameter `{p.Name}`"))
+            .Concat(f.Result != Ty.None && !f.Result.IsBroken && (!ModuleInterface.Stored(f.Result).IsKept || HoldsFacts(f.Result)) ? [(f.Result, ResultNode(f.Syntax)!.Value.Span, "Result")] : []).ToList();
         foreach (var (type, span, what) in wrong) {
             Error("T036", span, new($"{what} of type `{type}` cannot cross between worlds") {
-                Note = $"{FunctionSymbol.Said(f.Name)} has an `asker` parameter, so other worlds can ask for it.",
+                Note = $"{FunctionSymbol.Said(f.Name)} has an `asker` parameter, so other worlds can ask for it.{(HoldsFacts(type) ? " A struct that says facts of its members cannot cross yet: nothing here proves what the other world sends." : "")}",
                 Help = "Use a number, vector, `bool`, enum or a struct of them without an array.",
             }, Stand(span, "u32"));
+        }
+        foreach (var p in f.Parameters.Where((p, i) => i != 0 && i != f.Asker && !GoesNameless(p.Type))) {
+            Error("T048", p.Span, new($"Parameter `{p.Name}` of type `{p.Type}` cannot cross between worlds without the name that a variant in it holds") {
+                Help = "Give the variant a value without a name.",
+            }, Stand(p.Span, "u32"));
+            f.Asker = null;
+        }
+        if (f.Result.HoldsName) {
+            Error("T048", ResultNode(f.Syntax)!.Value.Span, new($"An answer to another world cannot hold the name of a member, as `{f.Result}` does") {
+                Note = "It names a member of a population in this world, and there it would name another or nobody.",
+                Help = "Answer whether it was done, or with a number that this world knows it by.",
+            }, Stand(ResultNode(f.Syntax)!.Value.Span, "bool"));
+            f.Asker = null;
         }
         if (wrong.Count > 0) f.Asker = null;
     }
@@ -149,7 +162,7 @@ public sealed partial class Checker {
         var ask = Asking(line);
         current.Calls.Add((ask, s.Span));
         flow.Wrote();
-        return new Invoke(new Callee.Local(ask), args.Prepend(new Retyped(Ty.Ptr, at)).ToArray());
+        return new Invoke(new Callee.Local(ask), args.Select(Abroad).Prepend(new Retyped(Ty.Ptr, at)).ToArray());
     }
 
     /// <summary>The record of what an ask passes, or null if the function takes nothing.</summary>

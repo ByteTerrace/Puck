@@ -128,6 +128,8 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 case Ty.Plain { Limits: { } b } p: b.Write(table.U8(11).U8((int)p.Type.Kind).U8(p.Type.Lanes), p.Type.Kind); break;
                 case Ty.Plain p: table.U8(1).U8((int)p.Type.Kind).U8(p.Type.Lanes); break;
                 case Ty.Special s: table.U8(2).Str(s.Name); break;
+                case Ty.Population p: With(15, p.Element).Str(p.Field).U32(p.Count); break;
+                case Ty.Record { Names: var (field, count) } r: table.U8(16).Str(r.Home ?? "").Str(field).U32(count); break;
                 case Ty.Record r: {
                     var members = r.Members.Select(m => Of(m.Type)).ToList();
                     var begins = r.Members.Any(m => m.Start is not null);
@@ -231,7 +233,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         w.U8(facts.Count);
         foreach (var fact in facts) {
             w.Str(fact.Said).Str(fact.Plus.ToString(CultureInfo.InvariantCulture)).U8(fact.Names.Count);
-            foreach (var n in fact.Names) w.U8(n.Of + 1).U32((uint)n.Leaf).Str(n.Times.ToString(CultureInfo.InvariantCulture));
+            foreach (var n in fact.Names) w.U8(n.Of + 1).U32((uint)n.Leaf).Str(n.Times.ToString(CultureInfo.InvariantCulture)).U8(n.Lane + 1);
         }
     }
 
@@ -240,7 +242,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         for (var k = 0; k < facts.Length; k++) {
             var (said, plus) = (r.Str("fact", "PLN99"), BigInteger.Parse(r.Str("fact", "PLN99"), CultureInfo.InvariantCulture));
             var of = new FactName[r.U8("fact name count")];
-            for (var i = 0; i < of.Length; i++) of[i] = new(r.U8("fact name") - 1, (int)r.U32("fact leaf"), long.Parse(r.Str("fact factor", "PLN99"), CultureInfo.InvariantCulture));
+            for (var i = 0; i < of.Length; i++) of[i] = new(r.U8("fact name") - 1, (int)r.U32("fact leaf"), long.Parse(r.Str("fact factor", "PLN99"), CultureInfo.InvariantCulture), r.U8("fact lane") - 1);
             facts[k] = new(of, plus, said);
         }
         return facts;
@@ -383,6 +385,11 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 Require.That(BigInteger.TryParse(over, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) & BigInteger.TryParse(under, NumberStyles.None, CultureInfo.InvariantCulture, out var d) && d.Sign > 0 && form < 4,
                     "PLN99", "Invalid constant value; recompile the module");
                 return new Ty.Exact(n, d, (form & 1) != 0, (form & 2) != 0, r.Str("constant text", "PLN99"), r.Str("constant text", "PLN99"));
+            }
+            case 15: return At(ref r, table) is var element ? new Ty.Population(r.Str("population field", "PLN99"), element, (int)r.U32("population size")) : Ty.Unknown;
+            case 16: {
+                var home = Home(r.Str("population module", "PLN99"));
+                return Ty.Population.Id(r.Str("population field", "PLN99"), (int)r.U32("population size")) with { Home = home };
             }
             case 7: return At(ref r, table) is Ty.Record target ? new Ty.Ref(target) : throw new Refusal("PLN99", $"Reference type before byte {r.Position} does not target a struct; recompile the module");
             case var form: throw new Refusal("PLN99", $"Unknown type form {form} at byte {r.Position - 1}; recompile the module");

@@ -262,7 +262,7 @@ public static partial class Explain {
             state { n: u32 = 0 }
             tick { n = wrap(n + 1) }
             """),
-        new("E003", "A shader runs only what the GPU subset allows: 32-bit numbers and floats, small tables and no node code.",
+        new("E003", "A shader runs only what the GPU subset allows: shader arithmetic, small tables and no node code.",
             $$"""
             module Paint
             state { height: fixed64 = 0 }

@@ -839,10 +839,19 @@ public sealed class Parser {
             var p = Mark();
             Resume(column = 2);
             Once();
-            if (Word is not ("vertex" or "fragment" or "draw") && KindAt(1) is TokenKind.OpenParen or TokenKind.Arrow or TokenKind.Number) {
-                Slip("`vertex`, `fragment`, or `draw`", "vertex", "fragment", "draw");
+            if (Word is not ("vertex" or "fragment" or "draw" or "kernel") && KindAt(1) is TokenKind.OpenParen or TokenKind.Arrow or TokenKind.Number) {
+                Slip("`vertex`, `fragment`, `kernel` or `draw`", "vertex", "fragment", "kernel", "draw");
             }
             switch (Word) {
+                case "kernel":
+                    Take();
+                    Parameters();
+                    Expect(TokenKind.Arrow, "->");
+                    Type();
+                    Block();
+                    Close(p, SyntaxKind.Kernel);
+                    Extra();
+                    break;
                 case "vertex" or "fragment":
                     var kind = Is("vertex") ? SyntaxKind.Vertex : SyntaxKind.Fragment;
                     Take();
@@ -883,7 +892,7 @@ public sealed class Parser {
                     Close(p, SyntaxKind.Draw);
                     break;
                 default:
-                    Skip("`vertex`, `fragment`, or `draw`", ["vertex", "fragment", "draw"], () => Word is "vertex" or "fragment" or "draw" || StartsItem());
+                    Skip("`vertex`, `fragment`, `kernel` or `draw`", ["vertex", "fragment", "kernel", "draw"], () => Word is "vertex" or "fragment" or "draw" or "kernel" || StartsItem());
                     break;
             }
         }

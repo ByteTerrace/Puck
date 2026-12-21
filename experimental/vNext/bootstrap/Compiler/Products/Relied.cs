@@ -23,7 +23,7 @@ public static class Relied {
     /// <summary>Returns each function's questions and their answers, sorted by question, for the module's functions, tick, begin, migrate, entry and shader stages.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>> Of(ModuleSymbol m, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct> below) {
         var all = new Dictionary<string, IReadOnlyList<(string, Digest)>>(StringComparer.Ordinal);
-        foreach (var f in m.Functions.Concat(new[] { m.Tick, m.Begin, m.Migrate, m.Entry }.OfType<FunctionSymbol>()).Concat(m.Passes.SelectMany(p => new[] { p.Vertex, p.Fragment }.OfType<FunctionSymbol>()))) {
+        foreach (var f in m.Functions.Concat(new[] { m.Tick, m.Begin, m.Migrate, m.Entry }.OfType<FunctionSymbol>()).Concat(m.Passes.SelectMany(p => p.Stages))) {
             var facts = new SortedDictionary<string, Digest>(StringComparer.Ordinal);
             foreach (var (g, _) in f.Calls) {
                 if (g != f) {

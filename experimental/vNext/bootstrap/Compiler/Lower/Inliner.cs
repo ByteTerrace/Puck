@@ -116,7 +116,7 @@ public sealed class Inliner {
         }
         var body = new Body(this, functions[name]) { Asked = pieces is null ? null : [] };
         var run = body.Run();
-        var whole = Unroll.Run(run).Body;
+        var whole = Unroll.ByTwo(Unroll.Fully(run)).Body;
         var leaf = !Rewrite.All(whole).Any(i => i is Loop or Call or CallPointer);
         made.Add(name, f = (run, Size(leaf ? whole : run.Body), leaf));
         order.Add(name);

@@ -196,6 +196,12 @@ public abstract record Ty {
     /// <summary>Gets whether this type can be stored as an enum payload or stored optional <c>T?</c>.</summary>
     public bool IsKept => !InPlace && !HoldsView && !IsPlace && this is not (Maybe or Table or Behaviour) && !Parts.Any(l => l.IsFloat || l.Kind == Kind.Ptr);
 
+    /// <summary>Gets whether a value of this type holds the name of a member of a population, which means nothing in another world.</summary>
+    public bool HoldsName => this switch {
+        Record r => r.Names is not null || r.Members.Any(m => m.Type.HoldsName), Enum e => e.Values.Any(v => v.Of?.HoldsName == true),
+        Array a => a.Element.HoldsName, Maybe m => m.Of.HoldsName, _ => false,
+    };
+
     /// <summary>Gets whether a seat can supply this zero-initialized struct or an array of optional structs, one per place.</summary>
     public bool IsSeat => this is Record ? IsKept && CanStart && !BeginsApart : this is Array { Element: Enum { Optional: true, Some.Of: Record } };
     /// <summary>Gets whether a port can supply this type: a value that is <c>none</c> until the other world's export has arrived.</summary>

@@ -7,8 +7,8 @@ A [world plan](plan.md#the-present-and-budget-sections) names one frame program 
 - **Device.** Require Vulkan 1.3, `dynamicRendering`, `synchronization2`
   and `VK_KHR_swapchain`. Use no render passes or framebuffers.
   Enable `VK_KHR_surface` with `VK_KHR_win32_surface`
-  or `VK_KHR_xcb_surface`. Choose the first eligible presenting graphics
-  device in priority order (discrete, integrated, virtual, other).
+  or `VK_KHR_xcb_surface`. Require a queue that supports graphics, compute and presentation.
+  Choose the first eligible device in priority order (discrete, integrated, virtual, other).
   Enable `VK_KHR_present_id2` and `VK_KHR_present_wait2` together when
   device and surface support both (query with `VK_KHR_get_surface_capabilities2`).
   Never wait on a retired chain. Use `VK_KHR_pipeline_executable_properties`
@@ -59,15 +59,17 @@ and has finished using wait semaphores by queue or device idle.
 [`GpuRules`](../bootstrap/SpirV/GpuRules.cs) checks emitted modules (`FRM01`).
 
 - Target 1 emits SPIR-V 1.6 with `Shader`, `Logical` addressing, `GLSL450`, and one entry point `main` whose interface
-  lists every referenced global variable, push constants included.
+  lists every referenced global variable, push constants included. `Int64` follows `Shader` when needed.
+  Enable `shaderInt64` where supported. Refuse a program that needs it on a device without it (`FRM10`)
+  and retain the running program.
 - Inline calls to avoid device loss. Require in-range constant indices
   for `Function` arrays, including nested access chains, to avoid spills.
   Forbid `OpSRem` and `OpSMod` because negative operands are unreliable.
 - In each lane an integer divisor must be a nonzero constant (also
   excluding signed −1), a maximum with a positive constant or a minimum
-  with a constant below −1. Use a constant shift count in `[0, 31]` or
+  with a constant below −1. Use a constant shift count below the lane width or
   mask the count with such a constant. See [lowering](pir.md#6-lowering-to-spir-v).
-- Emit no storage writes, atomics or subgroup operations.
+- Only compute kernels store elements. Emit no atomics or subgroup operations.
 
 At prepare, where statistics are available, refuse and destroy a pipeline reporting nonzero `Spilled SGPRs`,
 `Spilled VGPRs`, `Scratch size` or `Stack Size` (`FRM02`). Match names exactly. `Local Memory Size` can be nonzero on spill-free code.
@@ -80,18 +82,20 @@ and `firstInstance` zero, full positive-height viewport and linear RGBA.
 Bind `position` to clip position and `color0` to location 0. Extra vertex
 outputs take locations from 0 in declaration order. Integers use `Flat`.
 
-Both stages read [`shown` words](pir.md#6-lowering-to-spir-v) from one
+All three stages read [`shown` words](pir.md#6-lowering-to-spir-v) from one
 host-coherent storage buffer. Under the [pin](layout.md#10-present-blocks-and-snapshot-tags),
 copy both halves for this frame in flight. Read owner inputs from their
 module instances’ blocks in the same arena so all values span the same
-two ticks. Extract small integers from their word. Convert pairs as follows.
+two ticks. Extract small integers from their word. `latest` joins both words with the low half first. For `shown`, convert pairs as follows.
 
 - `fixed64` gives `(i32(high) × 65536 + (low >> 16)) + (low & 65535) / 65536`.
   The first sum is exact below 2²⁴.
 - `unit64` gives `(i32(high) + (low >> 31)) / 2³⁰ + i32(low) / 2⁶²`
   to preserve small negatives.
 
-All pipelines push 20 bytes, `{u32 now, u32 before, float32 between, float32 width, float32 height}`.
+All pipelines push 24 bytes, `{u32 now, u32 before, float32 between, float32 width, float32 height, u32 work}`.
+The last word is the start of the next result in the device-local buffer at set 0, binding 1.
+Programs without kernels use only the first 20 bytes.
 Width and height are pixels. The first two words index the pass's fields
 in each half. Use the current offset for both if the previous half is invalid.
 
@@ -114,9 +118,22 @@ off  size    field
        D vertex, D fragment
        u32 vertices, u32 instances
        u32 shown: where in the present block its fields begin, a multiple of 16, or 0xFFFFFFFF when it shows nothing
-       u32 depth: 1 where it is tested against the frame's depth, else 0
+       u32 mode: 0 color, 1 depth, 2 compute
        u32 blend: 0 none, 1 over, 2 add
 ```
+
+For compute, the vertex digest identifies the kernel and the fragment digest is zero.
+The two counts give the number of elements and the number of 32-bit words per element.
+Blend is zero. Pack results in pass order, components consecutive and low word first.
+Use separate slices for the two frames in flight and a separate allocation per program slot.
+Each descriptor range is at most 128 MiB.
+
+Before rendering, dispatch the kernels in pass order in groups of 64.
+A partial group must skip out-of-range invocations before the first read.
+After each dispatch, make compute storage writes visible to storage reads
+in compute, vertex and fragment stages with `vkCmdPipelineBarrier2`.
+If the program needs a snapshot and none matches, skip the compute chain
+and its draws to avoid reading stale results.
 
 Clear once, then draw in module instance order and pass order within
 each module instance, all in one rendering. Use the first declared clear colour or black.

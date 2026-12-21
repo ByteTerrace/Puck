@@ -292,7 +292,7 @@ public static partial class FrontLaws {
         ("D001", Kinds, "enum Phase {", "/// What a row does.\nenum Phase {"), ("D002", Kinds, "export fn grow(s:", "/// The side of `t`.\nexport fn grow(s:"),
         ("D002", Kinds, "export fn grow(s:", "/// What `Shape.sid` has, or `s.side`.\nexport fn grow(s:"), ("D003", Kinds, "export const most", "/// As old_size had it.\nexport const most"),
         ("E002", Lift, "height = clamp", "add(u32, null, 1) height = clamp"), ("E004", Lift, "return x * 2", "return twice(x)"),
-        ("E003", Lift, "shown(height)), 0, 1)", "shown(height)), float32((i - 5) % 3), 1)"), ("E003", Lift, "shown(height)), 0, 1)", "shown(height)), float32(sat(i * 2147483647)), 1)"),
+        ("E003", Lift, "shown(height)), 0, 1)", "shown(height)), float32((i - 5) % 3), 1)"),
         ("E005", Lift, "(corner(i) + (", "(corner(i) * height + ("), ("E005", Lift, "fn twice(x: fixed64) -> fixed64 { return x * 2 }", "random luck\nfn twice(x: fixed64) -> fixed64 { return x * fixed64(next(luck) >> 31) }"),
         ("T042", Lift, "tick {\n  let step", "random luck timeless\ntick {\n  count = i32(next(luck) >> 2)\n  let step"),
         ("T042", Lift, "tick {\n  let step", "random luck\ntick {\n  count = i32(next(luck) >> 2)\n  on = draw(luck, 7) > 5\n  let step"),
@@ -384,6 +384,12 @@ public static partial class FrontLaws {
         foreach (var gap in new[] { "", "\t" }) {
             var order = Compile("module Test\nfn f(x: u8) -> u8 { return x }\nusual" + gap + "(x: u8) { f(x = x) }\nexample { true }\n");
             Assert.True(order.All is [{ Code: "X001", Message.Help: { } move }] && move.Contains("`usual`"), $"A test after `usual` needs a placement error.\n{string.Join('\n', order.All)}");
+        }
+        var kernels = Compile(GpuLaws.Kernels);
+        Assert.True(kernels.Succeeded, string.Join('\n', kernels.Diagnostics));
+        foreach (var (access, code) in new[] { ("series[777]", "R005"), ("following[i]", "E003") }) {
+            var bad = Compile(GpuLaws.Kernels.Replace("series[i]", access, StringComparison.Ordinal));
+            Assert.True(bad.Diagnostics.Any(d => d.Code == code), $"{access} should produce {code}: {string.Join('\n', bad.Diagnostics)}");
         }
         var sampled = Lift.Replace("state {", "struct Dot { pos: fixed64x2 mark: u8 }\nstate { dots: [Dot; 3]", StringComparison.Ordinal)
             .Replace("(corner(i) + (shown(offset), shown(height))", "let mark = shown(dots[i].mark)\n    (corner(i) + shown(dots[i].pos)", StringComparison.Ordinal);

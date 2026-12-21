@@ -4,11 +4,13 @@ namespace Puck.Laws;
 // from tick, migrate and vertex shaders (spec/pir.md §4, spec/lang.md §5 and §9).
 public static class EffectLaws {
     [Flags]
-    enum Fact { None = 0, Floats = 1, Node = 2, Wide = 4, Views = 8 }
+    enum Fact { None = 0, Floats = 1, Node = 2, CpuOnly = 4, Views = 8 }
 
     // Expressions returning an integer, paired with the effects they require.
     static readonly (string Of, Fact Does)[] Does = [
-        ("$ & 7", Fact.None), ("if float32($) > 0.5 then 1 else 0", Fact.Floats), ("if float32(3) > 0.5 then $ else 0", Fact.Floats), ("i32(i64($) & 1)", Fact.Wide), ("i32(clmul(3, 5) & 1)", Fact.Wide), ("i32(crc32(3, 5) & 1)", Fact.Wide), ("i32(load(u32, four) & 1)", Fact.Views), ("i32(load(u32, null) & 1)", Fact.Node),
+        ("$ & 7", Fact.None), ("if float32($) > 0.5 then 1 else 0", Fact.Floats), ("if float32(3) > 0.5 then $ else 0", Fact.Floats), ("i32(i64($) & 1)", Fact.None),
+        ("i32(clmul(3, 5) & 1)", Fact.None), ("i32(crc32(3, 5) & 1)", Fact.None),
+        ("i32(clmul(wrap(u64($)), 5) & 1)", Fact.CpuOnly), ("i32(crc32(3, wrap(u64($))) & 1)", Fact.CpuOnly), ("i32(load(u32, four) & 1)", Fact.Views), ("i32(load(u32, null) & 1)", Fact.Node),
         ("i32(load(u32, stack(16)) & 1)", Fact.Node), ("i32(load(u32x4, null).x & 1)", Fact.Node), ("i32(cpuid(leaf = 0, subleaf = 0).x & 1)", Fact.Node), ("i32(wrap(u32(xcr0())) & 1)", Fact.Node),
         ("i32(sha256_rnds2(hgdc = (1, 2, 3, 4), feba = (1, 2, 3, 4), words = (1, 2, 3, 4)).x & 1)", Fact.Node), ("i32(sha256_msg1(words = (1, 2, 3, 4), next = (1, 2, 3, 4)).x & 1)", Fact.Node), ("i32(sha256_msg2(words = (1, 2, 3, 4), last = (1, 2, 3, 4)).x & 1)", Fact.Node),
         ("if float32($) > 0.5 then i32(load(u32, null) & 1) else 0", Fact.Floats | Fact.Node),
@@ -33,7 +35,7 @@ public static class EffectLaws {
                     program += $"state {{ n: i32 = 0 seen: [i32; 4] }}\n{text.Replace("$", Reached(chain, of, argument), StringComparison.Ordinal)}\n";
                     var (floats, node) = (reached.HasFlag(Fact.Floats), reached.HasFlag(Fact.Node));
                     // For tick and migrate, expect both float and node errors directly, only the node error through a call.
-                    var want = caller == "shader" ? outside || node || (reached & (Fact.Wide | Fact.Views)) != 0 ? "E003" : ""
+                    var want = caller == "shader" ? outside || node || (reached & (Fact.CpuOnly | Fact.Views)) != 0 ? "E003" : ""
                         : floats && node && chain.Length == 0 ? "E001 E002" : node ? "E002" : floats ? "E001" : "";
                     want = wider ? $"E010 {want}".Trim() : want;
                     var c = FrontLaws.Compile(program);

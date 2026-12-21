@@ -3,7 +3,7 @@ using Puck.Formats;
 
 namespace Puck.Pir;
 
-/// <summary>Represents a PIR scalar or vector (2–4 lanes) type. <c>ptr</c> is a CPU address valid only in simulation, present, and node code.</summary>
+/// <summary>Represents a PIR scalar or vector (2–4 lanes, or the 32 of <c>u8x32</c>, which only a pass of the back end makes) type. <c>ptr</c> is a CPU address valid only in simulation, present, and node code.</summary>
 public sealed record PType(Kind Kind, int Lanes = 1) {
     public bool IsVector => Lanes > 1;
     public PType Element => this with { Lanes = 1 };
@@ -16,6 +16,8 @@ public sealed record PType(Kind Kind, int Lanes = 1) {
     public bool IsInt => Kind.IsInt;
     public bool IsSigned => Kind.IsSigned;
     public bool IsNumeric => IsFloat || IsFixed || IsInt || Kind == Kind.Snorm16;
+    /// <summary>True for shader values, including the two-word scalar used by exact formulas.</summary>
+    public bool OnGpu => Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.I64 or Kind.U64 or Kind.Fixed64 or Kind.Unit64 || Width == 128 && IsInt && !IsVector;
     /// <summary>Gets the width of one scalar lane, in bits.</summary>
     public int Width => Kind.Size * 8;
 
@@ -30,7 +32,7 @@ public sealed record Value(string Name, PType Type) {
 /// <summary>Describes the built-in or numbered location binding on a GPU stage entry parameter or result.</summary>
 public sealed record Binding(string Builtin, int Location = -1) {
     public static Binding At(int location) => new("location", location);
-    public override string ToString() => Location >= 0 ? $"@location({Location})" : "@" + Builtin;
+    public override string ToString() => Location >= 0 ? $"@{Builtin}({Location})" : "@" + Builtin;
 }
 
 /// <summary>
@@ -106,6 +108,18 @@ public sealed record MultiplyWide(Value Result, Value A, Value B, bool Carryless
 public sealed record Deposit(Value Result, Value Bits, Value Mask, bool Extracts = false) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [Bits, Mask];
+}
+
+/// <summary>Whether two <c>u8x32</c> are the same, lane by lane: every bit of the lane set, or none.</summary>
+public sealed record MatchLanes(Value Result, Value A, Value B) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [A, B];
+}
+
+/// <summary>Takes each lane of <c>A</c> where every bit of the mask's lane is set, and of <c>B</c> where none is.</summary>
+public sealed record BlendLanes(Value Result, Value Mask, Value A, Value B) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [Mask, A, B];
 }
 
 /// <summary>Updates CRC-32C state <see cref="State"/> (<c>u32</c>) with 8 little-endian bytes from <see cref="Word"/> (<c>u64</c>).</summary>
@@ -264,7 +278,7 @@ public sealed record PushLoad(Value Result, string Block, string Member) : Instr
 public sealed record Discard : Instr;
 
 /// <summary>Reads the <see cref="Index"/>-th <c>u32</c> word from the frame's shown-data buffer.</summary>
-public sealed record ShownLoad(Value Result, Value Index) : Instr {
+public sealed record ShownLoad(Value Result, Value Index, bool Computed = false) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [Index];
 }
@@ -416,6 +430,8 @@ public sealed record Function(
     public bool IsOpen => Takes.Count > 0;
     /// <summary>Gets the blocks written in this function, until they stand beside it in their module.</summary>
     public Seq<Function> Blocks { get; init; } = Seq<Function>.Empty;
+    /// <summary>Gets the bytes that can be read through each parameter for the whole call, 0 where it is no pointer or nothing says how many. Empty is 0 for each.</summary>
+    public Seq<int> Holds { get; init; } = Seq<int>.Empty;
 }
 
 /// <summary>Defines a read-only table of bit patterns, one per element, placed in the image's <c>const</c> section.</summary>
