@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Puck.Pir;
 
@@ -62,6 +63,10 @@ sealed class Polynomial(IReadOnlySet<Formula> open) {
                 sites.Add((f, false));
                 Sites(Operand(f), sites);
                 break;
+            case Form.Number or Form.Read or Form.Abs or Form.Min or Form.Max or Form.If or Form.Vector:
+                break;
+            default:
+                throw new UnreachableException($"`{f.Op}` names no form");
         }
     }
 
@@ -133,8 +138,10 @@ sealed class Polynomial(IReadOnlySet<Formula> open) {
                 }
                 return product.Count <= MostCoefficients ? product : null;
             }
-            default:
+            case Form.Read or Form.Abs or Form.Min or Form.Max or Form.If or Form.Vector:
                 return Find(f) is { } at ? new() { [1UL << (4 * at)] = 1 } : null;
+            default:
+                throw new UnreachableException($"`{f.Op}` names no form");
         }
 
         static Dictionary<ulong, BigInteger> Sum(Dictionary<ulong, BigInteger> a, Dictionary<ulong, BigInteger> b, BigInteger n, BigInteger m) {

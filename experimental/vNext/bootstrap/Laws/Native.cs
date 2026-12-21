@@ -31,7 +31,8 @@ public sealed unsafe partial class Native : IDisposable {
             var target = x.Target.Kind switch {
                 SymbolKind.Table => tables + code.TableOffsets[x.Target.Name],
                 SymbolKind.Import => slots + 8 * code.Imports.ToList().FindIndex(e => e.Name == x.Target.Name),
-                _ => slots + (8 * code.Imports.Count + 63) / 64 * 64 + 64 * code.Cells.ToList().IndexOf(x.Target.Name),
+                SymbolKind.Cell => slots + (8 * code.Imports.Count + 63) / 64 * 64 + 64 * code.Cells.ToList().IndexOf(x.Target.Name),
+                SymbolKind.Function => throw new InvalidOperationException("a call is placed when the module links"),
             };
             BitConverter.GetBytes(target + x.Past - x.Next).CopyTo(text, x.At);
         }

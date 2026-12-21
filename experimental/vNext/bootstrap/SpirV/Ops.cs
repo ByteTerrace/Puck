@@ -145,12 +145,14 @@ public static class Ops {
                     }
                     break;
                 }
-                default:
+                case Word.Type or Word.Result or Word.Id or Word.Literal:
                     if (at >= words.Length) {
                         throw new FormatException($"Too few operand words for `{info.Name}` (count `{words.Length}`)");
                     }
                     result.Add((kind, words[at++]));
                     break;
+                default:
+                    throw new FormatException($"Operand kind {(int)kind} of `{info.Name}` names no word");
             }
         }
         if (at != words.Length) {

@@ -24,7 +24,7 @@ public sealed record PkmImport(ImportKind Kind, Digest Interface, Digest Signatu
     public uint ThunkFor(Convention platform) => platform switch {
         Convention.SysV => SysVThunk,
         Convention.Win64 => Win64Thunk,
-        _ => throw new ArgumentException($"Expected `SysV` or `Win64` for the platform thunk, found `{platform}`"),
+        Convention.Puck or Convention.C => throw new ArgumentException($"Expected `SysV` or `Win64` for the platform thunk, found `{platform}`"),
     };
 }
 
