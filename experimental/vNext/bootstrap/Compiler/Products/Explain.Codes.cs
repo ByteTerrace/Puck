@@ -1014,6 +1014,27 @@ public static partial class Explain {
               let n = clamp(x, -10, 10)
             }
             """),
+        new("R019", "Two draws at one index of a source give the same word, so each draw needs indices of its own.",
+            """
+            module Dice
+            random luck
+            state { total: u32 = 0 }
+            tick {
+              for k in 0..2 {
+                total = wrap(total + draw(luck, k) + draw(luck, k + 1))
+              }
+            }
+            """,
+            """
+            module Dice
+            random luck
+            state { total: u32 = 0 }
+            tick {
+              for k in 0..2 {
+                total = wrap(total + draw(luck, 2 * k) + draw(luck, 2 * k + 1))
+              }
+            }
+            """),
         new("S001", "The parser expected one token and found another.",
             """
             module Lift
@@ -1525,6 +1546,24 @@ public static partial class Explain {
             export fn g() -> u32 {
               let x: u32 = same(a = 5)
               return x
+            }
+            """),
+        new("T042", "A module draws from a source either by count, with `next`, or by index, with `draw`; a timeless source only by index.",
+            """
+            module Dice
+            random luck
+            state { total: u32 = 0 }
+            tick {
+              total = wrap(next(luck) + draw(luck, 7))
+            }
+            """,
+            """
+            module Dice
+            random luck
+            random fate
+            state { total: u32 = 0 }
+            tick {
+              total = wrap(next(luck) + draw(fate, 7))
             }
             """),
         new("W001", "A world or node states its tick rate with `rate`.",
