@@ -148,7 +148,7 @@ public sealed partial class Checker {
                 Note = "Use a scalar element type name to convert every lane of a vector.",
             }, Stand(callee.Span, chosen is { Name.Length: > 0 } c ? c.Name : name)) : TypeCall(s, type);
         }
-        if (declared.TryGetValue(name, out var other) && other.What == "a function") {
+        if (declared.TryGetValue(name, out var other) && other.What == What.Function || beside.ContainsKey(name)) {
             return UnknownValue;  // Function header error already reported.
         }
         if (other.What is not null || locals.ContainsKey(name)) {
@@ -1092,7 +1092,7 @@ public sealed partial class Checker {
                     return UnknownValue;  // Base place error already reported.
                 }
                 var symbol = first.Kind == SyntaxKind.Name ? first.Text : "";
-                if (functions.TryGetValue(symbol, out var g)) {
+                if (Find(symbol) is null && functions.TryGetValue(symbol, out var g)) {
                     if (g.Parameters.Any(p => !p.Type.IsBroken && AbiOf(p.Type) is null) || g.Result != Ty.None && !g.Result.IsBroken && AbiOf(g.Result) is null) {
                         return Bad("T012", first.Span, new("Cannot take address of function with a type outside the scalar ABI") {
                             Help = "Check that each parameter and the result fit the foreign calling convention.",

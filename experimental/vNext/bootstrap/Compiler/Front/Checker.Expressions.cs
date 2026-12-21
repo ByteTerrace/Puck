@@ -694,6 +694,7 @@ public sealed partial class Checker {
         quiet.current.Parameters.AddRange(current.Parameters);
         (quiet.module.Answers, quiet.answered) = (module.Answers, answered);
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }
+        foreach (var (k, v) in beside) { quiet.beside[k] = v; }
         foreach (var (k, v) in types) { quiet.types[k] = v; }
         foreach (var (k, v) in module.Declarations) { quiet.module.Declarations[k] = v; }
         quiet.making.UnionWith(making);
