@@ -21,7 +21,7 @@ Each region ends in one terminator, `return` for functions, `yield` for
 | `float16 float32` | IEEE floating-point numbers subject to §4. `float16` is unavailable in the interpreter, x86-64 ABI (`PIR04`) and target 1 (`PIR11`). |
 | `ptr` | CPU address. Memory access follows §4 and [layout](layout.md#2-sizes-and-alignment). |
 | `Tx2 Tx3 Tx4` | 2-, 3- or 4-lane vectors of scalars other than `ptr` |
-| `u8x32` | 32 bytes of CPU code that run through one operation: `const`, `load`, `store`, `add.wrap`, `sub.wrap`, `add.sat`, `sub.sat`, `min`, `max`, `and`, `or`, `xor`, `lanes.eq`, `lanes.blend`, `lanes.sum`, `lanes.bits` and `lanes.least`. Only the compiler makes it |
+| `u8x32`, `u16x16`, `u32x8` | 32 bytes of CPU code that run through one operation: `const`, `load`, `store`, `add.wrap`, `sub.wrap`, `add.sat`, `sub.sat`, `min`, `max`, `and`, `or`, `xor`, `lanes.eq`, `lanes.blend`, `lanes.sum`, `lanes.bits` and `lanes.least`. The two wider ones also have `mul.wrap`, and `shl.wrap` and `shr` of all lanes by one constant. `u32x8` has no `add.sat` and `sub.sat`. Only the compiler makes them |
 
 ## 3. Instructions and the text form
 
@@ -61,11 +61,11 @@ fixed-point and floating-point literals recovering the exact bits.
 | `%x = bswap %a`, `popcount`, `lzcnt`, `tzcnt` | byte swap (`u16`, `u32`, `u64`, and CPU `u32x4` by lane) and bit counts (`u32`, `u64`) (`spec/arithmetic.md` §3) |
 | `%c = eq %a, %b` (`ne lt le gt ge`) | scalar comparison returning `bool` (excluding `ptr`; SPIR-V target 1 refuses ordering on `bool`, `PIR11`) |
 | `%x = select %c, %a, %b` | `%a` if scalar `bool` `%c`, else `%b` |
-| `%m = lanes.eq %a, %b` | CPU `u8x32`: every bit of a lane set where the two lanes are equal, else none |
-| `%x = lanes.blend %m, %a, %b` | CPU `u8x32`: the lane of `%a` where the top bit of the lane of `%m` is set, else that of `%b` |
-| `%x = lanes.sum %a` | CPU `u8x32`: the sums of each eight lanes in turn, a `u64x4` |
-| `%x = lanes.bits %a` | CPU `u8x32`: the top bit of each lane, the first lane's lowest, a `u32` |
-| `%x = lanes.least %a` | CPU `u8x32`: the least lane, a `u8` |
+| `%m = lanes.eq %a, %b` | CPU, 32 bytes: every bit of a lane set where the two lanes are equal, else none |
+| `%x = lanes.blend %m, %a, %b` | CPU, 32 bytes: each byte of `%a` where the top bit of that byte of `%m` is set, else that of `%b` |
+| `%x = lanes.sum %a` | CPU, 32 bytes: the sums of the lanes in each eight bytes in turn, a `u64x4` |
+| `%x = lanes.bits %a` | CPU, 32 bytes: the top bit of each byte, the first byte's lowest, a `u32` |
+| `%x = lanes.least %a` | CPU, 32 bytes: the least lane, a `u8`, `u16` or `u32` |
 | `%c = disjoint %a, %n, %b, %m` | CPU: whether the `%n` bytes at `%a` and the `%m` bytes at `%b` share none. The sizes are `u64`. Only the compiler asks this, to choose between two bodies that leave the same results |
 | `%x = clamp %v, %lo, %hi` | `min(max(v, lo), hi)` per lane |
 | `%x = convert T, %a` | integer widening, `fixed32 → fixed64`, `fixed64 ↔ unit64` (saturate on overflow), `snorm16 → fixed64`, saturating integer → fixed-point, numeric or `snorm16` → floating-point (including between floating-point types) |
@@ -177,7 +177,7 @@ so for the baseline target the compiler turns one under a constant mask into pla
 set bits with no branch on the bits ([Deposits](../bootstrap/Compiler/Lower/Deposits.cs)). See
 [integer results](arithmetic.md#3-integers).
 
-For ISA 2 the back end makes one more instruction, which no text of a module holds: `%x = bits.table t, %a, %b, %c` on `u32x4`, `u64x4` or `u8x32`
+For ISA 2 the back end makes one more instruction, which no text of a module holds: `%x = bits.table t, %a, %b, %c` on `u32x4`, `u64x4` or 32 bytes of lanes
 is any bitwise function of three vectors, bit `4a + 2b + c` of the byte `t` at each place, and becomes one `vpternlog`.
 [Tables](../bootstrap/Compiler/Lower/Tables.cs) covers expressions of `and`, `or`, `xor`, `not` and `lanes.blend` over vectors with as few of them as it finds. The law
 [`x86/tables`](../bootstrap/Laws/TableLaws.cs) holds all 256 bytes, drawn programs, and the count against an exhaustive search.

@@ -94,22 +94,24 @@ static class MemberLaws {
                 Linker.Compile(upper, ["g"], false, tier: Tier.Upper);
             }
             // Operations on 32 bytes at once come only from a loop that `Abreast` turns. What they leave is held by `x86/abreast`.
-            var bytes = new Session().Compile([new Source("bytes.puck", """
-                raw module Bytes
-                export fn f(a: [u8; 200], n: u8) -> u32 {
-                  let own = stack([u8; 200])
-                  for i in 0..90 { own[i] = min(a[i] + a[i + 9], 255) }
-                  for i in 0..90 { own[i] = max(own[i] - a[i + 9], 0) }
-                  for i in 0..90 { own[i] = if a[i] == n then own[i] else a[i + 1] }
-                  var sum: u32 = 0
-                  for i in 0..90 { sum = wrap(sum + own[i]) }
-                  var least: u8 = 255
-                  for i in 0..90 { least = min(least, own[i]) }
-                  return wrap(sum + least)
-                }
-                """)], false);
-            Assert.True(bytes.Succeeded, string.Join('\n', bytes.Diagnostics.Take(3)));
-            Linker.Compile(bytes.Modules["Bytes"].Pir!, ["f"], false);
+            foreach (var (each, top) in new[] { ("u8", byte.MaxValue), ("u16", ushort.MaxValue), ("u32", uint.MaxValue) }) {
+                var bytes = new Session().Compile([new Source("bytes.puck", $$"""
+                    raw module Bytes
+                    export fn f(a: [{{each}}; 200], n: {{each}}) -> u32 {
+                      let own = stack([{{each}}; 200])
+                      for i in 0..90 { own[i] = {{each}}(min(u64(a[i]) + a[i + 9], {{top}})) }
+                      for i in 0..90 { own[i] = sat(own[i] - a[i + 9]) }
+                      for i in 0..90 { own[i] = if a[i] == n then own[i] else a[i + 1] }
+                      var sum: u32 = 0
+                      for i in 0..90 { sum = wrap(sum + u32(own[i])) }
+                      var least: {{each}} = {{top}}
+                      for i in 0..90 { least = min(least, own[i]) }
+                      return wrap(sum + u32(least))
+                    }
+                    """)], false);
+                Assert.True(bytes.Succeeded, string.Join('\n', bytes.Diagnostics.Take(3)));
+                Linker.Compile(bytes.Modules["Bytes"].Pir!, ["f"], false);
+            }
             var missing = Enum.GetValues<Code>().Where(c => !codes.ContainsKey(c)).ToList();
             Assert.True(missing.Count == 0, $"the emitter never emitted {string.Join(", ", missing)}, so nothing shows it is wired");
             var unpacked = Enum.GetValues<PackedOp>().Where(p => !packed.ContainsKey(p)).ToList();
