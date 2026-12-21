@@ -10,7 +10,7 @@ namespace Puck.Compiler.X64;
 /// <param name="Widths">Instructions whose time their operands set, each with the usual bits that do: a division's quotient, the set bits of a
 /// deposit's or extract's mask (<see cref="Core.Sized"/>).</param>
 /// <param name="Taken">Jumps with the share of runs that take them, from the cases of a `usual` block.</param>
-/// <param name="Turns">Loop heads with the turns that the cases of a `usual` block took on average.</param>
+/// <param name="Turns">Loop headers with the average iteration count from a `usual` block.</param>
 public sealed record Hints(IReadOnlyList<int> Guessed, IReadOnlyList<int> Seldom, IReadOnlyList<(int At, int Bits)> Widths,
     IReadOnlyList<(int At, double Share)>? Taken = null, IReadOnlyList<(int At, double Turns)>? Turns = null) {
     public static readonly Hints None = new([], [], []);
@@ -43,7 +43,7 @@ public sealed class Frame(Assembler a) {
     internal static int Aligned(long bytes) {
         var rounded = (bytes + 15) / 16 * 16;
         if (rounded > int.MaxValue - 16) {
-            throw new Refusal("R008", $"Stack frame of {rounded + 16} bytes exceeds the back end’s {int.MaxValue}-byte limit");
+            throw new Refusal("R008", $"Stack frame of {rounded + 16} bytes exceeds the x86-64 {int.MaxValue}-byte limit");
         }
         return (int)rounded;
     }
@@ -449,9 +449,9 @@ public sealed partial class Emitter {
         return once;
     }
 
-    /// <summary>For laws: emission reads its function and never changes it, so it is emitted twice and compared (spec: the owner, 12-20).</summary>
+    /// <summary>For tests: emits each function twice and compares the output and input state to confirm emission does not mutate its input.</summary>
     public static readonly AsyncLocal<bool> Twice = new();
-    /// <summary>For laws: given each function as emitted, with its homes and the bytes each operation emitted.</summary>
+    /// <summary>For tests: receives each emitted function, its register assignments, and the byte ranges emitted per operation.</summary>
     public static readonly AsyncLocal<Action<Emitted>?> Watch = new();
 
     /// <summary>A function as emitted: the operations in the order emitted, their homes, the code, and for each operation the byte
@@ -678,8 +678,8 @@ public sealed partial class Emitter {
     }
 
     /// <summary>
-    /// For laws: demands beyond what each operation's form makes. The emitter fills every register so asked for with a mark at the phases it
-    /// was asked for, so a value the allocator left there is lost.
+    /// For tests: extra register demands beyond what each operation's form declares. The emitter fills every register so requested with a sentinel
+    /// at the requested phases, exposing any live value the allocator left there.
     /// </summary>
     public static readonly AsyncLocal<Func<Operation, Demand>?> Asked = new();
 
@@ -833,7 +833,6 @@ public sealed partial class Emitter {
         return new(Temps: temps, Late: late != 0 ? [late] : null, Inputs: inputs, Outputs: 1);
     }
 
-    /// <summary>An operand that is no value and that an instruction cannot take as it is: a constant wider than 32 bits, or an address.</summary>
     /// <summary>A two-word add or subtract that wraps, which <see cref="WideArith"/> writes in place with temps (<see cref="Summing"/>).</summary>
     static bool Summed(Operation o) => o is { Code: Code.Arith, Arith: Arith.Add or Arith.Sub } && Selector.Wide(o.Kind) && o.Mode != Mode.Sat;
 
@@ -1042,7 +1041,7 @@ public sealed partial class Emitter {
     /// <summary>
     /// The register a form gets when it asks for scratch register <paramref name="r"/>: <paramref name="r"/> itself while its operation still
     /// declares <see cref="Scratch"/>, else the next of the temps it declared, the same one each time it asks for the same register.
-    /// Asking for more than it declared throws, so a form that declares too few fails its laws instead of writing a register that holds a value.
+    /// Asking for more than it declared throws, so a form that declares too few fails its tests instead of writing a register that holds a value.
     /// Only a register a form names as scratch goes through here: one a value lives in goes through <see cref="Through"/>.
     /// </summary>
     Gpr Fresh(Gpr r) => r is Rax or R10 or R11 ? (Gpr)Fresh((int)r, false) : r;
@@ -1067,10 +1066,10 @@ public sealed partial class Emitter {
     /// <summary>Which scratch registers each operation asked <see cref="Fresh(int, bool)"/> for, in order.</summary>
     readonly Dictionary<int, List<(int Register, bool Vector)>> freshened = [];
 
-    /// <summary>Returns the physical destination register for <paramref name="define"/>, or <paramref name="scratch"/> if spilled.</summary>
     /// <summary>The register a definition the form takes only in a register (<see cref="Demand.Outputs"/>) has: its own, or the one it is stored from.</summary>
     Gpr Word(int define) => Home(define) is { InRegister: true } h ? (Gpr)h.Number
         : throw new InvalidOperationException($"{f.Name} op {doing} ({now.Code}): v{define} has no register, though its form takes it only in one");
+    /// <summary>Returns the physical destination register for <paramref name="define"/>, or <paramref name="scratch"/> if spilled.</summary>
     Gpr Target(int define, Gpr scratch) => Home(define).InRegister ? (Gpr)Home(define).Number : Fresh(scratch);
     Xmm Target(int define, Xmm scratch) => Home(define).InRegister ? (Xmm)Home(define).Number : Fresh(scratch);
     void Write(int define, Gpr from) => ParallelMove.Emit(a, [(SpotOf(define), Spot.Of(from))]);
