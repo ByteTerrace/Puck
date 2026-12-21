@@ -346,6 +346,10 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
   64 bits, times constants, and the lengths of views, with `<`, `<=`, `==`,
   `>=` or `>`. Join several with `and`. `all(least <= greatest)` says it of each
   lane of two vectors (`T047`).
+- Comparisons that no arguments can meet together are refused where they stand,
+  as `where x < y and y < x` is, with each comparison that takes part (`T047`).
+  The checker finds those that leave a parameter no number in its range, and
+  those of which one is the opposite of what the others prove.
 - A struct says facts of its own members in a `where` after its `}`, as in
   `struct Span { low: i32 = 0 high: i32 = 0 } where low <= high`. They hold in
   every value of it: proved where one is made and at each write to a member

@@ -85,6 +85,14 @@ public static class Verifier {
     static readonly ConditionalWeakTable<Function, string[]> Named = [];
     internal static string[] NamesIn(Function f) => Named.GetValue(f, Names);
     static string[] Names(Function f) => [.. Rewrite.All(f.Body).SelectMany(i => i switch { Call c => [c.Callee, .. c.With.SelectMany(w => w.Symbols)], Lookup l => [l.Table], AddressOf a => [a.Symbol], Split s => [s.Body], _ => Array.Empty<string>() }).Distinct()];
+    /// <summary>The functions that each function may run: those it calls, those it hands to a call, and the steps of its <c>split</c>.</summary>
+    static readonly ConditionalWeakTable<Function, string[]> Run = [];
+    /// <summary>
+    /// The functions that <paramref name="f"/> may run. A name whose address it takes is not among them: taking an address runs nothing,
+    /// so a function that gives its own address to somebody does not call itself.
+    /// </summary>
+    internal static string[] Callees(Function f) => Run.GetValue(f, static f =>
+        [.. Rewrite.All(f.Body).SelectMany(i => i switch { Call c => [c.Callee, .. c.With.SelectMany(w => w.Symbols)], Split s => [s.Body], _ => Array.Empty<string>() }).Distinct()]);
 
     static void CheckPushLayout(PushBlock p) {
         var fields = p.Members.Select(x => new Field(x.Name, ToLayout(x.Type))).ToArray();
@@ -145,7 +153,7 @@ public static class Verifier {
         string Path(Function from, Func<Function, bool> within) {
             var (before, waiting) = (new Dictionary<string, string>(StringComparer.Ordinal), new Queue<string>([from.Name]));
             while (waiting.TryDequeue(out var name)) {
-                foreach (var next in NamesIn(functions[name]).Where(n => functions.TryGetValue(n, out var g) && within(g) && before.TryAdd(n, name))) {
+                foreach (var next in Callees(functions[name]).Where(n => functions.TryGetValue(n, out var g) && within(g) && before.TryAdd(n, name))) {
                     if (next != from.Name) {
                         waiting.Enqueue(next);
                         continue;

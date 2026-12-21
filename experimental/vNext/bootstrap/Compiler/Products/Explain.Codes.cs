@@ -1724,14 +1724,11 @@ public static partial class Explain {
             export fn some_even(a: u32, b: u32) -> bool { return either(a = a, b = b, test = (v) { v % 2 == 0 }) }
             """),
         new("T047", "A `where` that says facts compares sums of names and numbers; `where T in ...` limits a type.",
-            """
-            module Fields
-            fn row(wide: u32, tall: u32, y: u32) -> u32 where wide * tall < 4096 { return y }
-            """,
-            """
-            module Fields
-            fn row(wide: u32, tall: u32, y: u32) -> u32 where y < tall { return y }
-            """),
+            "module Fields fn row(wide: u32, tall: u32, y: u32) -> u32 where wide * tall < 4096 { return y }",
+            "module Fields fn row(wide: u32, tall: u32, y: u32) -> u32 where y < tall { return y }", "sums"),
+        new("T047", "Comparisons in a `where` that cannot hold together leave a function that nothing can call.",
+            "module Fields fn span(low: u32, high: u32) -> u32 where low < high and high < low { return low }",
+            "module Fields fn span(low: u32, high: u32) -> u32 where low < high { return low }", "never"),
         new("T048", "A population `[T; ..=N]` lies in the state, by itself or in a struct, and a member is reached by its name, which may lead to nobody.",
             """
             module Meadow
