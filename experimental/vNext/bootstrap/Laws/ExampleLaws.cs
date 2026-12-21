@@ -137,7 +137,35 @@ public static class ExampleLaws {
         }
         """;
 
+    /// <summary>What `check` says of a module: the notes of its failures and on what its `every` blocks were tried.</summary>
+    static string Tried(string text, string? plant = null) {
+        var made = new Session().Check([new Source("T.puck", text)]);
+        Assert.True(made.All.Count == 0, string.Join('\n', made.All));
+        var trials = new Trials();
+        Plants.Now = plant;
+        try {
+            return string.Join(" ", trials.Try(made).Select(d => d.Message.Note)) + " " + trials.Said();
+        } finally {
+            Plants.Now = null;
+        }
+    }
+
+    /// <summary>Trials as machine code: a small product is tried whole and its one bad input found, a loop past its limit ends neither the check nor the other blocks, and code that differs from the interpreter is told.</summary>
+    static void Trialled() {
+        foreach (var (text, plant, says) in new[] {
+            ("module T\nfn f(a: u32 in 0..10, b: u32 in 0..601) -> u32 { return a * 601 + b }\nevery(a: u32 in 0..10, b: u32 in 0..601) { f(a = a, b = b) != 4540 }\n", null, "`a = 7, b = 333`"),
+            ("module T\nfn f(a: u8, b: u8, c: u8 in 0..16) -> u32 { return u32(a) + u32(b) + u32(c) }\nevery(a: u8, b: u8, c: u8 in 0..16) { f(a = a, b = b, c = c) <= 525 }\n", null, "`T.f` on all 1,048,576 inputs"),
+            ("module T\nfn f(n: u32) -> u32 { var k: u32 = 0 while k < n bound 100 { k += 1 } return k }\nevery(n: u32) { f(n = n) == n }\nfn g(x: u8, y: u8) -> u8 { return x ^ y }\nevery(x: u8, y: u8) { g(x = g(x = x, y = y), y = y) == x }\n", null, "`T.g` on all 65,536 inputs"),
+            ("module T\nfn f(n: u32) -> u32 { var k: u32 = 0 while k < n bound 100 { k += 1 } return k }\nevery(n: u32) { f(n = n) == n }\n", null, "Execution stopped: fault"),
+            ("module T\nfn f(a: u32 in 0..9, b: u32 in 0..9) -> u32 { return a + b }\nevery(a: u32 in 0..9, b: u32 in 0..9) { f(a = a, b = b) >= a }\n", Plants.OtherCode, "a fault of puckc"),
+        }) {
+            var said = Tried(text, plant);
+            Assert.True(said.Contains(says, StringComparison.Ordinal), $"trials say `{said}` and not `{says}` of\n{text}");
+        }
+    }
+
     public static void Hold() {
+        Trialled();
         Assert.Equal("F.puck:5 (2 == 3) F.puck:5 (2 == 3)", string.Join(' ', Run([new Source("F.puck", "module F\nfn f(x: u32) -> u32 { return x }\nexample {\n  f(x = 1) == 1\n  f(x = 2) == 3\n}\n")], out _, [])), "failing example must be reported by both interpreter and native code");
         Assert.Equal("", string.Join(' ', Run([new Source("Once.puck", Once)], out _, [])), "effectful argument must be evaluated once");
         Assert.Equal("", string.Join(' ', Run([new Source("Kept.puck", Kept)], out _, [])), "call whose value folds to a constant must still execute");

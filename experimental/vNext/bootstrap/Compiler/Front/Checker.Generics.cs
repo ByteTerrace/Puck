@@ -6,8 +6,9 @@ namespace Puck.Compiler;
 /// <summary>One version of a generic function: the type that its type parameter stands for, and its number of lanes, or 0 without a lane parameter.</summary>
 /// <remarks>Without a type parameter the kind only tells a floating-point overload (<c>float32</c>) from the rest (<c>fixed64</c>).</remarks>
 public readonly record struct Choice(Kind Kind, int Lanes = 0) {
-    /// <summary>Name in symbols and lists, for example <c>fixed64</c> or <c>fixed64x3</c>.</summary>
+    /// <summary>Gets the version key used in symbols and price records.</summary>
     public string Name => Lanes == 0 ? Kind.Name : $"{Kind.Name}x{Lanes}";
+    internal string TypeName => new PType(Kind, Math.Max(1, Lanes)).ToString();
 }
 
 /// <summary>What the parameters of a generic function stand for in one version. A name is empty where the function has no such parameter.</summary>
@@ -150,7 +151,7 @@ public sealed partial class Checker {
     /// <summary>Reads the limits of a lane parameter.</summary>
     List<int>? Lanes(Syntax clause) {
         var open = clause.Token(TokenKind.Range);
-        if (clause.Nodes is not [var from, var to] || InConstant(() => Bind(from, Ty.I64)) is not { Type.IsUnknown: false } low || InConstant(() => Bind(to, Ty.I64)) is not { Type.IsUnknown: false } high) {
+        if (clause.Nodes is not [var from, var to] || InConstant(() => Bind(Reduced(from), Ty.I64)) is not { Type.IsUnknown: false } low || InConstant(() => Bind(Reduced(to), Ty.I64)) is not { Type.IsUnknown: false } high) {
             return null;
         }
         var (least, most) = (low.Range.Low, high.Range.High - (open is null ? 0 : 1));
@@ -200,7 +201,33 @@ public sealed partial class Checker {
     /// <summary>Returns the lane count of <paramref name="type"/>, <c>{type}x2..4</c> or <c>{type}x{span}</c>, or 0 otherwise.</summary>
     static int LanesOf(string name, string type, string span, int lanes) => type.Length == 0 || !name.StartsWith(type, StringComparison.Ordinal) ? 0 : name.Length == type.Length ? 1
         : name[type.Length] != 'x' ? 0 : name[(type.Length + 1)..] is var tail && span.Length > 0 && tail == span ? lanes : tail is ['2' or '3' or '4'] ? tail[0] - '0' : 0;
-    static Ty.Plain Lanes(Kind k, int lanes) => new(lanes == 1 ? PType.Of(k) : PType.Vec(k, lanes));
+    static Ty.Plain Lanes(Kind k, int lanes) => new(new PType(k, lanes));
+
+    /// <summary>Replaces scalar reductions before checking the enclosing statement. For example, <c>sum((v, v))</c> still adds two lanes when <c>v</c> is a number.</summary>
+    Syntax Reduced(Syntax s) => s.RewriteCalls(call => {
+        if (call.Nodes is not [{ Kind: SyntaxKind.Name } name, ..] || !LaneWords.TryGetValue(name.Text, out var word)
+            || CalleeOf(call) != word || ArgumentsOf(call) is not [{ Name: null, Value: var inner }]) return call;
+        if (word == Called.Sum) return Number(inner) ? inner : call;
+        return Ungroup(inner) is { Kind: SyntaxKind.Binary, Operator: { } op, Nodes: [var a, var b] }
+            && CompareOf(op.Kind) is not null && Number(a) && Number(b) ? inner : call;
+
+        // Arithmetic and conversions preserve width. Their bounds depend on the enclosing expression,
+        // so use the operands alone to find the width. Resolve other calls and selections by their result type.
+        bool Number(Syntax value) {
+            if (value.Kind == SyntaxKind.Number) return true;
+            if (value.Kind == SyntaxKind.Name && Find(value.Text) is { } local) return local.Type.Scalar is { IsNumeric: true };
+            if (value.Kind == SyntaxKind.Group) return value.Nodes is [var part] && Number(part);
+            if (value is { Kind: SyntaxKind.Binary, Operator: { } op } && ArithOf(op.Kind) is not null) return value.Nodes.All(Number);
+            if (Alike(value) is { } parts) return parts.All(Number);
+            if (value.Kind == SyntaxKind.Invoke && ConversionOf(value) is not null && ArgumentsOf(value) is [{ Value: var arg }] && Number(arg)) return true;
+            var probe = Quiet();
+            var scalar = false;
+            probe.ambiguous = (at, results) => {
+                if (at == value) scalar = results.All(t => t.Scalar is { IsNumeric: true });
+            };
+            return probe.Bind(value, null).Type.Scalar is { IsNumeric: true } || scalar;
+        }
+    });
 
     /// <summary>Resolves the active type parameter, a vector of it, or a vector with the active number of lanes to its concrete type, or null if unrelated.</summary>
     Ty? ChosenBy(string name) {
@@ -249,7 +276,7 @@ public sealed partial class Checker {
     string? ConversionOf(Syntax call) {
         var callee = call.Nodes[0];
         if (callee.Kind == SyntaxKind.Name) {
-            return Conversions.Contains(callee.Text) ? callee.Text : chosen is { Name.Length: > 0 } c && c.Name == callee.Text ? c.Kind.Name : null;
+            return Conversions.Contains(callee.Text) ? callee.Text : ChosenBy(callee.Text) is Ty.Plain { Type: { IsVector: false } number } ? number.Kind.Name : null;
         }
         return callee.Kind == SyntaxKind.Invoke && BesideIn(callee) is Ty.Plain { Type: { IsVector: false } t } ? t.Kind.Name : null;
     }
@@ -319,7 +346,7 @@ public sealed partial class Checker {
         var twins = g.Heads.GroupBy(h => g.Heads.First(o => Takes(o.Value.Result, h.Value.Result) && o.Value.Parameters.Zip(h.Value.Parameters).All(p => Takes(p.First, p.Second))).Key, h => h.Key).ToList();
         if (g.Problems.Count == 0 && twins.FirstOrDefault(t => t.Count() > 1) is { } same) {
             var at = g.Forms[0].Clause;
-            g.Problems = [new Diagnostic("T040", source, at, new($"`{g.Name}` has indistinguishable signatures for {string.Join(" and ", same.Select(k => $"`{k.Name}`"))}") {
+            g.Problems = [new Diagnostic("T040", source, at, new($"`{g.Name}` has indistinguishable signatures for {string.Join(" and ", same.Select(k => $"`{k.TypeName}`"))}") {
                 Note = "Calls cannot distinguish between these type arguments.",
                 Help = "Differentiate the signatures or remove one of the choices.",
             }, [g.Forms[0].Group is { } types && g.Span.Length == 0 ? Stand(new Span(types.Nodes[0].Span.Start, types.Nodes[^1].Span.End), Grouped([.. twins.Select(t => t.Key.Kind)])) : Stand(at, "")])];
@@ -357,8 +384,7 @@ public sealed partial class Checker {
             found.AddRange(one.By.diagnostics.All.Where(d => d.Source == source && item.Span.Start <= d.Span.Start && d.Span.End <= item.Span.End).Select(d => (one.Choice, d)));
         }
         var choices = all.Select(a => a.Choice).ToList();
-        // An `else` with nothing to branch on in one version may have something in another, as a sum of one lane beside a sum of two: it
-        // is refused only where every version has nothing.
+        // An `else` is unreachable only if every version rules out the failure.
         static bool Idle(Diagnostic d) => d.Code == "T032" && d.Message.Problem.Contains("branch to `else`", StringComparison.Ordinal);
         found.RemoveAll(f => Idle(f.Of) && found.Where(g => Idle(g.Of) && g.Of.Span.Start == f.Of.Span.Start).Select(g => g.Choice).Distinct().Count() < choices.Count);
         fit = [.. choices.Where(k => found.All(f => f.Choice != k))];
@@ -391,7 +417,7 @@ public sealed partial class Checker {
         var whole = some.Count == all.Count;
         return form.Type.Length > 0 && (form.Span.Length == 0 || some.Count == all.Count(k => kinds.Contains(k.Kind))) ? (form.Type, [.. kinds.Select(k => k.Name)], whole)
             : form.Type.Length == 0 || some.Count == all.Count(k => lanes.Contains(k.Lanes)) ? (form.Span, [.. lanes.Select(n => $"{n}")], whole)
-            : ($"{form.Type}x{form.Span}", [.. some.Select(k => k.Lanes == 1 ? k.Kind.Name : k.Name)], whole);
+            : ($"{form.Type}x{form.Span}", [.. some.Select(k => k.TypeName)], whole);
     }
 
     /// <summary>Replaces standalone occurrences of <paramref name="word"/> (retaining any vector suffix) with <paramref name="with"/>.</summary>
@@ -490,6 +516,9 @@ public sealed partial class Checker {
         Where.Function or Where.Constant or Where.Tick or Where.Migrate => k.Kind != Kind.Float32,
     };
 
+    // A call can have a known width while its element type still depends on the enclosing expression.
+    Action<Syntax, IEnumerable<Ty>>? ambiguous;
+
     /// <summary>
     /// Infers the concrete type argument matching typed arguments and expected return type; returns null after
     /// reporting an error if none or multiple match.
@@ -554,6 +583,7 @@ public sealed partial class Checker {
         if (left.Count == 1) {
             return left[0];  // Argument mismatches are reported by the normal call check.
         }
+        ambiguous?.Invoke(s, left.Select(k => heads[k].Result));
         var several = left.Select(k => k.Kind).Distinct().Count() > 1;
         var open = several ? of.Type : of.Span;
         if (wrong is { } bad) {
@@ -597,28 +627,31 @@ public sealed partial class Checker {
         }
         (Syntax At, string Name, int Lanes)? first = null;
         var counts = heads.Keys.Select(k => k.Lanes).Distinct().Order().ToList();
+        // A fixed width needs no inference. The ordinary argument check reports any type mismatch.
+        if (counts.Count < 2) return false;
         for (var i = 0; i < args.Count; i++) {
             // Only parameters whose lanes are exactly `N`.
             if (!heads.All(h => h.Value.Parameters[i].Pir is { IsNumeric: true } p && p.Lanes == h.Key.Lanes)) {
                 continue;
             }
-            var lanes = Flexible(args[i].Value) ? LanesOf(args[i].Value) : Unwrapped(() => Own(args[i].Value)) is { IsUnknown: false, Pir: { IsNumeric: true } t } ? t.Lanes : 0;
-            if (lanes == 0) {
+            var actual = Flexible(args[i].Value) ? heads.Values.First().Parameters[i].Pir! with { Lanes = LanesOf(args[i].Value) } : Unwrapped(() => Own(args[i].Value))?.Pir;
+            if (actual is not { IsNumeric: true, Lanes: > 0 and var lanes }) {
                 continue;
             }
+            string Example(int count) => Zero(heads.First(h => h.Key.Lanes == count).Value.Parameters[i]);
             var label = args[i].Name is { } n ? $"`{n}`" : "this argument";
             if (first is { } one && one.Lanes != lanes) {
-                var each = lanes == 1 ? Unwrapped(() => Own(one.At)) is { IsUnknown: false, Pir: { IsVector: true } vector } ? $"`{vector}({args[i].Value.Text})`, or " : "" : null;
+                var each = actual.IsVector ? null : Unwrapped(() => Own(one.At)) is { IsUnknown: false, Pir: { IsVector: true } vector } ? $"`{vector}({args[i].Value.Text})`, or " : "";
                 Error("T041", args[i].Value.Span, new($"{one.Name} has {Many(Range.Exactly(one.Lanes), "lane")}, and {label} has {lanes}") {
                     Help = each is null ? null : $"If the number is meant for each lane, write {each}`({string.Join(", ", Enumerable.Repeat(args[i].Value.Text, one.Lanes))})`.",
                     Note = $"Both take `{span}` lanes.",
                     Places = [(one.At.Span, $"{Many(Range.Exactly(one.Lanes), "lane")} here")],
-                }, Stand(args[i].Value.Span, one.Lanes == 1 ? "0" : $"({string.Join(", ", Enumerable.Repeat("0", one.Lanes))})"));
+                }, Stand(args[i].Value.Span, Example(one.Lanes)));
                 return true;
             }
             if (!counts.Contains(lanes)) {
                 Error("T041", args[i].Value.Span, new($"{(label[0] == '`' ? label : "This argument")} has {Many(Range.Exactly(lanes), "lane")}, and `{span}` lies in `{counts[0]}..={counts[^1]}`"),
-                    Stand(args[i].Value.Span, counts[0] == 1 ? "0" : $"({string.Join(", ", Enumerable.Repeat("0", counts[0]))})"));
+                    Stand(args[i].Value.Span, Example(counts[0])));
                 return true;
             }
             first ??= (args[i].Value, label, lanes);

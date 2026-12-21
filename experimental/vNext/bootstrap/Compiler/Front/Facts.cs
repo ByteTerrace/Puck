@@ -65,7 +65,7 @@ sealed partial class Flow {
 
     /// <summary>Drops all places based on or indexed by <paramref name="v"/>. A leaf limits which facts are dropped, except for multiples.</summary>
     void Drop(Variable v, int? leaf = null) {
-        Changed?.Add(v);
+        Changed?.Add((v, leaf));
         End(p => p.Root == v || p.By.Any(b => b.Of.Root == v));
         bool Is(Term t) => t.Root == v && (leaf is null || t.Leaf == leaf || t.Leaf < 0);
         foreach (var k in facts.Keys.Where(k => Is(k.A) || Is(k.B)).ToList()) {

@@ -730,7 +730,8 @@ public sealed partial class Emitter {
         // Copies, calls, returns and parameters stage through what the allocator left free (Allocator.Result.Free), the forms below through
         // their temps (Fresh); the rest still use Scratch.
         return o.Code is Code.Label or Code.Jump or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call or Code.Carry or Code.MultiplyWide
-            or Code.Accumulate or Code.Load or Code.Store or Code.Update or Code.Address || Plain(o) || Compares(o) || Counted(o) || Summed(o) || Narrowed(o) || Chosen(o) ? d : d with { Clobbered = d.Clobbered | Scratch };
+            or Code.Accumulate or Code.Load or Code.Store or Code.Update or Code.Address or Code.MultiplyCarryless or Code.Deposit or Code.Extract or Code.Checksum
+            || Plain(o) || Compares(o) || Counted(o) || Summed(o) || Narrowed(o) || Chosen(o) ? d : d with { Clobbered = d.Clobbered | Scratch };
     }
 
     /// <summary>Integer comparisons and branches on them that <see cref="Compared"/> emits with temps (<see cref="Comparison"/>).</summary>
@@ -958,6 +959,9 @@ public sealed partial class Emitter {
         return new(Clobbered: Demand.Of(Gpr.Rax, Gpr.Rdx), Temps: temps, Late: [late, 0], Inputs: Addressed(o), Outputs: 3UL);
     }
 
+    /// <summary>Which operands of <paramref name="o"/> are values.</summary>
+    static ulong Values(Operation o) => Enumerable.Range(0, o.Uses.Length).Where(k => o.Uses[k].IsRegister).Aggregate(0UL, (bits, k) => bits | 1UL << k);
+
     static Demand Formed(Operation o) {
         if (Plain(o)) {
             return Arithmetic(o);
@@ -983,6 +987,12 @@ public sealed partial class Emitter {
             case Code.Carry: return Carrying(o);
             case Code.MultiplyWide: return Multiplying(o);
             case Code.Accumulate: return Accumulating(o);
+            // Both factors go into vector temps, one if they are the same; the words come out after both are read.
+            case Code.MultiplyCarryless: return new(Temps: o.Uses.Any(u => !u.IsRegister) ? 1 : 0, VectorTemps: o.Uses[0] == o.Uses[1] ? 1 : 2, Inputs: Values(o), Outputs: (1UL << o.Defines.Length) - 1);
+            case Code.Deposit or Code.Extract: return new(Temps: o.Uses.Count(u => !u.IsRegister), Inputs: Values(o), Outputs: 1UL);
+            // The state goes into the result before the word is read.
+            case Code.Checksum: return new(Temps: AddressTemps(o) + (o.Uses[1] is { IsRegister: false, IsMemory: false } ? 1 : 0),
+                Late: [2UL | Addressed(o)], Inputs: Addressed(o) | Values(o) & 2UL, Outputs: 1UL);
         }
         var rdx = TakesRdx(o) ? Demand.Bit(Gpr.Rdx) : 0;
         return o.Code switch {
