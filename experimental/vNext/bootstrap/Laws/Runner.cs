@@ -16,7 +16,6 @@ public static class Runner {
         new("front/range-arith", RangeLaws.Arithmetic, RangeLaws.Arithmetic),
         new("front/accepted", AcceptedLaws.Kept),
         new("prices/keep", PriceLaws.Keep),
-        new("prices/board", PriceLaws.Board, Within: 180),
         new("front/usual", UsualLaws.Usual),
         new("front/decimals", DecimalLaws.Kept),
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(30, seed)),
@@ -26,11 +25,12 @@ public static class Runner {
         new("x86/faults", X64Faults.Faults),
         new("x86/pure", PureLaws.Emission),
         new("x86/lengths", DecodeLaws.Lengths),
-        new("x86/printed", PrintLaws.Printed),
+        new("x86/printed", PrintLaws.Printed, Within: 180),  // drives the assembler through every family member: 18 to 48 s in landings (12-20)
         new("x86/model", ModelLaws.Model),
         new("x86/deposits", DepositLaws.Deposits, DepositLaws.Sample),
         new("x86/cores", CoreLaws.Rows),
         new("build/callee-edits", EditLaws.Callees, Within: 180),
+        new("build/relied", ReliedLaws.Kept),
         new("x86/programs", X64Programs.Programs, seed => X64Programs.Differ(40, seed), Within: 180),
         new("x86/forms", X64Forms.Forms, seed => X64Forms.Run(seed, 2), Within: 180),
         new("x86/members", MemberLaws.Members, MemberLaws.Run, Within: 180),
@@ -49,6 +49,9 @@ public static class Runner {
             .. Quick,
             new("front/refused", FrontLaws.Refused),
             new("front/examples", ExampleLaws.Hold),
+            // Not in the fast set: a change that moves a price fails it until the landing keeps the board, and the landing runs the fast set before
+            // it keeps the board (12-20, 21:3x). The landing runs it after keeping, where it says the board kept is the board priced again.
+            new("prices/board", PriceLaws.Board, Within: 180),
             new("usual/records", CallRecordLaws.Hold, Within: 180),
             new("stub/copies-record", StubLaws.CopiesRecord),
             new("stub/way-back", StubLaws.WayBack),
