@@ -359,7 +359,7 @@ public sealed partial class Checker {
 
     /// <summary>Appends a function's signature as its callers see it, without the effect, which follows from its body.</summary>
     bool Signed(StringBuilder to, FunctionSymbol f) {
-        to.Append("fn ").Append(f.Name).Append(' ').Append(f.Inbound).Append(' ').Append(f.End).Append(' ').Append(f.Names is not null);
+        to.Append("fn ").Append(f.Name).Append(' ').Append(f.Inbound).Append(' ').Append(string.Join(" and ", f.Facts)).Append(' ').Append(f.Names is not null);
         foreach (var p in f.Parameters) {
             if (!Spell(to.Append(' ').Append(p.Name).Append(": "), p.Type)) return false;
         }
@@ -408,6 +408,7 @@ public sealed partial class Checker {
                 return true;
             case Ty.Table t: return Spell(to.Append("table ").Append(t.Count).Append(' '), t.Element);
             case Ty.Array a: return Spell(to.Append("array ").Append(a.Count).Append(' '), a.Element);
+            case Ty.Population p: return Spell(to.Append("population ").Append(p.Field).Append(' ').Append(p.Count).Append(' '), p.Element);
             case Ty.Ref r: return Spell(to.Append('&'), r.Target);
             case Ty.Owner o:
                 to.Append("owner ").Append(o.Module);
@@ -418,6 +419,7 @@ public sealed partial class Checker {
                 to.Append("fn ");
                 return h.Takes.All(x => Spell(to.Append(x.Name).Append(": "), x.Type)) && (h.Gives == Ty.None || Spell(to.Append(" -> "), h.Gives));
             case Ty.Record r:
+                if (r.Facts.Count > 0) to.Append(" where ").Append(string.Join(" and ", r.Facts)).Append(' ');
                 to.Append("struct ").Append(r.Home).Append('.').Append(r.Name);
                 if (r.Of is { } given && !Spell(to.Append('('), given)) return false;
                 to.Append(" {");

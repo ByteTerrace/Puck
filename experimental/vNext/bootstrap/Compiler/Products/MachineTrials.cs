@@ -10,7 +10,7 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Tries `every` and `example` blocks as the machine code that ships, in a process of its own: a fault there, or a loop without an end, ends
+/// Tries `every` and `example` blocks as the machine code that ships, for each instruction set that this processor runs, in a process of its own: a fault there, or a loop without an end, ends
 /// that process and not puckc or the world it runs. A process takes one batch after the other until puckc ends, and batches side by side each have one.
 /// </summary>
 /// <remarks>
@@ -37,7 +37,8 @@ sealed unsafe class MachineTrials {
     /// <summary><c>NotRun</c>: no process ran it. <c>Stopped</c>: it ended its process. <c>Endless</c>: it did not end.</summary>
     public enum Ending : byte { NotRun, Held, Failed, Stopped, Endless }
     /// <summary>How a block ended: on how many inputs it was tried, whether those were all, and the place of the first that failed. Of one that ended its process or did not end, the drawn case it was at, or -1.</summary>
-    public readonly record struct Outcome(Ending How, bool Whole, long Inputs, long At);
+    /// <param name="Isa">The instruction set of the code that ended so, or 0 where the module's code is the same for both.</param>
+    public readonly record struct Outcome(Ending How, bool Whole, long Inputs, long At, uint Isa = 0);
 
     /// <summary>Whether this processor runs the code (<c>spec/abi.md</c> §1).</summary>
     public static bool Runs => Avx2.IsSupported && Bmi2.X64.IsSupported && Fma.IsSupported && Lzcnt.X64.IsSupported;
@@ -52,10 +53,18 @@ sealed unsafe class MachineTrials {
         return new();
     }
 
-    /// <summary>Starts the child, and has the back end make a function, beside other work: both take their time once, and trials will come.</summary>
+    /// <summary>Ends the children without a batch but for one, for a process that waits long for its next trials.</summary>
+    public static void Rest() {
+        while (idle.Count > 1 && idle.TryTake(out var one)) {
+            using var child = one.Result.child;
+            child.Kill();
+        }
+    }
+
+    /// <summary>Starts a child if none is there, and has the back end make a function, beside other work: both take their time once, and trials will come.</summary>
     public static void Expect() {
         if (!Runs) return;
-        Start();
+        if (idle.IsEmpty) Start();
         Task.Run(() => {
             var (x, y, sum, held) = (new Value("x", PType.U32), new Value("y", PType.U32), new Value("sum", PType.U32), new Value("held", PType.Bool));
             Instr[] body = [new Binary(sum, Arith.Add, Mode.Wrap, x, y), new Compare(held, Cmp.Lt, sum, y), new Return(new[] { held })];
@@ -64,14 +73,17 @@ sealed unsafe class MachineTrials {
         });
     }
 
+    /// <summary>The .NET host that runs puckc, by which it starts itself again.</summary>
+    internal static string Host { get; } = Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet" ? Environment.ProcessPath! : "dotnet";
+
     readonly Process child;
     readonly BlockingCollection<byte[]> said = [];
 
     MachineTrials() {
         var here = typeof(MachineTrials).Assembly.Location;
-        var host = Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet" ? Environment.ProcessPath! : "dotnet";
-        child = Process.Start(new ProcessStartInfo(host) {
-            ArgumentList = { here, Verb }, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+        child = Process.Start(new ProcessStartInfo(Host) {
+            // In the directory of a command, this process would keep Windows from deleting that directory for as long as it lives.
+            ArgumentList = { here, Verb }, WorkingDirectory = AppContext.BaseDirectory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             Environment = { ["DOTNET_gcServer"] = "0", ["DOTNET_DbgEnableMiniDump"] = "0" },
         })!;
         child.ErrorDataReceived += (_, _) => { };
@@ -99,12 +111,15 @@ sealed unsafe class MachineTrials {
     /// <param name="silence">The processor time after which a block does not end, if not <see cref="Silence"/>.</param>
     /// <param name="any">Whether one block that ends the process or does not end is enough to know: all that ran beside it are then said to end like it, and the rest does not run.</param>
     public static Outcome[] Try(IReadOnlyList<(Module Code, Block Block)> blocks, TimeSpan? silence = null, bool any = false) {
-        var ended = new Outcome[blocks.Count];
-        if (!Runs || blocks.Count == 0) return ended;
+        if (!Runs || blocks.Count == 0) return new Outcome[blocks.Count];
         // The process starts while the code is made.
         if (idle.IsEmpty) Start();
-        var images = blocks.Select((b, i) => (b.Code, b.Block, i)).GroupBy(b => b.Code, ReferenceEqualityComparer.Instance).AsParallel().Select(g => new Image(g.First().Code, [.. g.Select(b => (b.Block, b.i))])).ToList();
-        var waiting = new Queue<HashSet<int>>([[.. Enumerable.Range(0, blocks.Count)]]);
+        // A block's code for this processor has its number, and the one for the other instruction set the same number past all of those.
+        var images = blocks.Select((b, i) => (b.Code, b.Block, i)).GroupBy(b => b.Code, ReferenceEqualityComparer.Instance).AsParallel().SelectMany(g => Image.Of(g.First().Code, [.. g.Select(b => (b.Block, b.i))], blocks.Count)).ToList();
+        var isa = new uint[2 * blocks.Count];
+        foreach (var image in images) foreach (var (number, _) in image.Blocks) isa[number] = image.Isa;
+        var ended = new Outcome[2 * blocks.Count];
+        var waiting = new Queue<HashSet<int>>([[.. images.SelectMany(i => i.Blocks).Select(b => b.Number)]]);
         while (waiting.TryDequeue(out var left)) {
             var trials = Take();
             var (finished, started, at, how) = trials.Once(images, left, ended, silence ?? Silence);
@@ -130,7 +145,8 @@ sealed unsafe class MachineTrials {
                 else ended[suspect] = new(how, false, 0, at);
             }
         }
-        return ended;
+        // What this processor would run is told first, and the other code where that held.
+        return [.. Enumerable.Range(0, blocks.Count).Select(i => ended[i].How == Ending.Held && isa[i + blocks.Count] != 0 && ended[i + blocks.Count].How != Ending.Held ? i + blocks.Count : i).Select(i => ended[i] with { Isa = isa[i] })];
     }
 
     /// <summary>Has the child try the blocks in <paramref name="left"/>, and returns those it finished and those it started, and if it did not finish all, how it ended. Of a block that is tried alone it says each drawn case before.</summary>
@@ -193,11 +209,14 @@ sealed unsafe class MachineTrials {
     sealed class Image {
         public int Executable { get; }
         public byte[] Bytes { get; }
+        /// <summary>The instruction set of the code, or 0 where it is the same for both.</summary>
+        public uint Isa { get; }
         public List<(int Number, byte[] Written)> Blocks { get; } = [];
 
         static string Entry(Block b) => $"{b.Name}{FunctionSymbol.Made}run";
 
-        public Image(Module module, List<(Block Of, int Number)> blocks) {
+        /// <summary>The code of a module as this processor runs it, and beside it the code for ISA 1 where that differs. Its blocks are numbered from <paramref name="other"/> on.</summary>
+        public static IEnumerable<Image> Of(Module module, List<(Block Of, int Number)> blocks, int other) {
             var platform = OperatingSystem.IsWindows() ? Convention.Win64 : Convention.SysV;
             var frames = blocks.Select(b => new Arguments(b.Of.Takes)).ToList();
             // A build folds calls of constants (WorkedOut), and so does this. An example is nothing but such calls, so its own body stays.
@@ -209,7 +228,14 @@ sealed unsafe class MachineTrials {
                 folded = folded with { Functions = folded.Functions.Select(f => f.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal) ? f : f with { Body = f.Body with { Body = f.Body.Body.Select(i => i is Binary { Op: Arith.Add } b ? b with { Op = Arith.Sub } : i).ToArray() } }).ToArray() };
             }
             string[] entries = [.. blocks.Select(b => Entry(b.Of))];
-            var code = Linker.Compile(Inliner.Run(folded, entries), entries.Select(e => Thunks.Inbound(e).Name), true);
+            var code = Linker.Both(Inliner.Run(folded, entries), [.. entries.Select(e => Thunks.Inbound(e).Name)], new Stages(), executable: true);
+            if (code.Alike) return [new(code.Low, 0, blocks, frames)];
+            var low = new Image(code.Low, Formats.Isa.Low, [.. blocks.Select(b => (b.Of, b.Number + (Tier.UpperRuns ? other : 0)))], frames);
+            return Tier.UpperRuns ? [new(code.Upper, Formats.Isa.Upper, blocks, frames), low] : [low];
+        }
+
+        Image(MachineCode code, uint isa, List<(Block Of, int Number)> blocks, List<Arguments> frames) {
+            Isa = isa;
             Executable = (code.Text.Length + Page - 1) / Page * Page;
             var cells = Executable + (code.Tables.Length + Cell - 1) / Cell * Cell;
             Bytes = new byte[cells + Cell * code.Cells.Count];

@@ -66,7 +66,7 @@ internal sealed unsafe partial class GpuStandIn {
     static readonly (string Name, int Arguments)[] Called = [
         ("vkGetInstanceProcAddr", 2), ("vkGetDeviceProcAddr", 2),
         ("vkEnumerateInstanceExtensionProperties", 3), ("vkCreateInstance", 3), ("vkDestroyInstance", 2),
-        ("vkEnumeratePhysicalDevices", 3), ("vkGetPhysicalDeviceProperties", 2), ("vkGetPhysicalDeviceMemoryProperties", 2), ("vkGetPhysicalDeviceQueueFamilyProperties", 3),
+        ("vkEnumeratePhysicalDevices", 3), ("vkGetPhysicalDeviceFeatures", 2), ("vkGetPhysicalDeviceProperties", 2), ("vkGetPhysicalDeviceMemoryProperties", 2), ("vkGetPhysicalDeviceQueueFamilyProperties", 3),
         ("vkGetPhysicalDeviceSurfaceSupportKHR", 4), ("vkEnumerateDeviceExtensionProperties", 4),
         ("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", 3), ("vkGetPhysicalDeviceSurfaceCapabilities2KHR", 3),
         ("vkGetPhysicalDeviceSurfaceFormatsKHR", 4),
@@ -79,7 +79,7 @@ internal sealed unsafe partial class GpuStandIn {
         ("vkQueueSubmit2", 4), ("vkCmdPipelineBarrier2", 2), ("vkCmdBeginRendering", 2), ("vkCmdEndRendering", 1),
         ("vkBeginCommandBuffer", 2), ("vkEndCommandBuffer", 1), ("vkResetCommandBuffer", 2),
         ("vkCreateCommandPool", 4), ("vkDestroyCommandPool", 3), ("vkAllocateCommandBuffers", 3),
-        ("vkCmdBindPipeline", 3), ("vkCmdSetViewport", 4), ("vkCmdSetScissor", 4), ("vkCmdPushConstants", 6), ("vkCmdDraw", 5),
+        ("vkCmdBindPipeline", 3), ("vkCmdSetViewport", 4), ("vkCmdSetScissor", 4), ("vkCmdPushConstants", 6), ("vkCmdDraw", 5), ("vkCmdDispatch", 4), ("vkCreateComputePipelines", 6),
         ("vkCreateShaderModule", 4), ("vkDestroyShaderModule", 3), ("vkCreatePipelineLayout", 4), ("vkDestroyPipelineLayout", 3),
         ("vkCreateGraphicsPipelines", 6), ("vkDestroyPipeline", 3),
         ("vkCreateBuffer", 4), ("vkDestroyBuffer", 3), ("vkGetBufferMemoryRequirements", 3), ("vkAllocateMemory", 4), ("vkFreeMemory", 3), ("vkBindBufferMemory", 4),
@@ -101,6 +101,8 @@ internal sealed unsafe partial class GpuStandIn {
         return (ulong)(uint)r;
     }
 
+    public int Dispatches { get; private set; }
+    bool pending;
     ulong made;
     // Live handles that must each be destroyed once before vkDestroyDevice.
     readonly HashSet<ulong> alive = [];
@@ -154,6 +156,7 @@ internal sealed unsafe partial class GpuStandIn {
             case "vkEnumeratePhysicalDevices":
                 (*(uint*)P(1), *(ulong*)P(2), *(ulong*)(P(2) + 8)) = (2, 0x1100000001, 0x1100000002);
                 return 0;
+            case "vkGetPhysicalDeviceFeatures": return 0; // exercise the device without shaderInt64
             case "vkGetPhysicalDeviceProperties":       // device 0 is Vulkan 1.2 so selection must pick device 1 (1.3)
                 *(uint*)P(1) = H(0) == 0x1100000001 ? (1u << 22) | (2 << 12) : (1 << 22) | (3 << 12) | 7;
                 Encoding.ASCII.GetBytes("Stand-in GPU\0").CopyTo(new Span<byte>(P(1) + 20, 256));
@@ -166,7 +169,7 @@ internal sealed unsafe partial class GpuStandIn {
                 (*(ulong*)P(2), *(ulong*)(P(2) + 8), *(uint*)(P(2) + 16)) = (1 << 18, 256, 7);
                 return 0;
             case "vkAllocateMemory":
-                Assert.Equal(2u, *(uint*)(P(1) + 24), "presentation buffer must use host-visible coherent memory type 2");
+                Assert.True(*(uint*)(P(1) + 24) is 0 or 2, "device-local work or host-visible coherent presentation memory");
                 return Make(0x2A, 3);
             case "vkMapMemory":
                 *(nint*)P(5) = Room(1 << 18);
@@ -231,7 +234,7 @@ internal sealed unsafe partial class GpuStandIn {
                 return 0;
             case "vkCreateShaderModule": return Make(0x26, 3);
             case "vkCreatePipelineLayout": return Make(0x27, 3);
-            case "vkCreateGraphicsPipelines": return Make(0x28, 5);
+            case "vkCreateComputePipelines" or "vkCreateGraphicsPipelines": return Make(0x28, 5);
             case "vkGetPipelineExecutablePropertiesKHR":
                 *(uint*)P(2) = 2;
                 return 0;
@@ -288,8 +291,25 @@ internal sealed unsafe partial class GpuStandIn {
                 Clock = p.Flip > Clock ? p.Flip + 50_000 + Some(200_000) : Clock;
                 return 0;
             }
-            case "vkCmdPipelineBarrier2" or "vkCmdBeginRendering" or "vkCmdEndRendering" or "vkBeginCommandBuffer" or "vkEndCommandBuffer" or "vkResetCommandBuffer" or "vkCmdBindPipeline" or "vkCmdSetViewport"
-                or "vkCmdSetScissor" or "vkCmdPushConstants" or "vkCmdBindDescriptorSets" or "vkCmdDraw": return 0;
+            case "vkCmdDispatch":
+                Assert.True(!pending, "a compute consumer needs the producer's storage write barrier");
+                Assert.True(a[1] == 13 && a[2] == 1 && a[3] == 1, "777 elements need thirteen groups");
+                pending = true;
+                Dispatches++;
+                return 0;
+            case "vkCmdPipelineBarrier2":
+                if (*(uint*)(P(1) + 20) == 1) {
+                    var memory = *(ulong**)(P(1) + 24);
+                    Assert.True(memory[2] == 0x800 && memory[3] == 0x400000000UL && memory[4] == (0x800 | 8 | 0x80)
+                        && memory[5] == 0x200000000UL, "compute storage writes must be visible to all three shader stages");
+                    pending = false;
+                }
+                return 0;
+            case "vkCmdDraw":
+                Assert.True(!pending, "a draw needs the producer's storage write barrier");
+                return 0;
+            case "vkCmdBeginRendering" or "vkCmdEndRendering" or "vkBeginCommandBuffer" or "vkEndCommandBuffer" or "vkResetCommandBuffer" or "vkCmdBindPipeline" or "vkCmdSetViewport"
+                or "vkCmdSetScissor" or "vkCmdPushConstants" or "vkCmdBindDescriptorSets": return 0;
             case "vkDeviceWaitIdle" or "vkQueueWaitIdle":
                 Clock = Math.Max(Clock, Math.Max(drawn, lastFlip));
                 return 0;

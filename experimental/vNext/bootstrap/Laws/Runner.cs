@@ -19,6 +19,7 @@ public static class Runner {
         new("front/lets-plants", LetsLaws.Planted, LetsLaws.Planted, Within: 180),
         new("front/lets-chains", LetsLaws.Chained),
         new("front/ranges", RangeLaws.Promises, seed => RangeLaws.Check(seed, 40), Within: 180),
+        new("front/populations", PopulationLaws.Hold, PopulationLaws.Hold, Within: 60),
         new("front/ranges-hold", WitnessLaws.Hold, seed => WitnessLaws.Hold(seed, 20, 20, 10_000), Within: 180),
         new("front/ranges-plants", WitnessLaws.Planted, Within: 180),
         new("front/any-type", OpenLaws.Check, OpenLaws.Check, Within: 180),
@@ -40,6 +41,9 @@ public static class Runner {
         new("x86/products", ModelLaws.Products),
         new("x86/reloads", ModelLaws.Reloads),
         new("x86/deposits", DepositLaws.Deposits, DepositLaws.Sample),
+        new("x86/ends", EndLaws.Code, EndLaws.Sample, Within: 180),  // compiles std, the node and every world: 24 s alone
+        new("stub/ends", EndLaws.Choice),
+        new("node/ends", NodeLaws.Ends),
         new("x86/carries", CarryLaws.Chains),
         new("front/apart", ApartLaws.Check, ApartLaws.Check),
         new("x86/divisible", DivisibleLaws.Check, DivisibleLaws.Check),
@@ -59,9 +63,11 @@ public static class Runner {
         new("spirv/values", GpuValueLaws.EmittedValues, seed => GpuValueLaws.Emitted(seed, 3)),
         new("spirv/forms", GpuValueLaws.EmittedForms),
         new("m2/replay", M2Replay.Replay),
+        new("node/populations", PopulationLaws.Moves, Within: 60),
         new("node/save-life", NodeLaws.SaveLife, seed => NodeLaws.SaveLife(seed, 1), Within: 180),
         new("random/replay", NodeLaws.Draws),
         new("serve/saves", ServeLaws.Saves),
+        new("serve/standby", ServeLaws.Standing),
     ];
 
     static IEnumerable<Law> All() {

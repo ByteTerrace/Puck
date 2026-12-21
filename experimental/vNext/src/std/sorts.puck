@@ -251,7 +251,7 @@ example {
 
 // Runs this short are sorted on the elements themselves. Their pairs are no more than the calls promised below.
 const short: u64 = 7
-/// The most elements that `order` takes without room from its caller.
+/// The most elements that `order` takes.
 export const most_ordered: u64 = 4096
 
 // Insertion sort. Equal elements never pass one another.
@@ -350,14 +350,11 @@ export fn order_in(of: &[T], room: &[u32], before: fn(a: T, b: T) -> bool) -> bo
 
 /// Puts the elements in the order of the rule `before`, asking it at most n log2 n times (the logarithm rounded up) for
 /// n elements. Equal elements keep their order. The rule says whether the first of two elements comes before the
-/// second. Above 7 elements each of them moves once. Returns `false`, and changes nothing, for more than 4,096
-/// elements: use `order_in` for them, and hand over room.
+/// second. Above 7 elements each of them moves once. For more than 4,096 use `order_in`, and hand over room.
 ///
 ///     Sorts.order(of = hand, before = (a, b) { a.rank < b.rank })
-export fn order(of: &[T], before: fn(a: T, b: T) -> bool) -> bool where T in any {
-  let n = length(of)
-  if n > most_ordered { return false }
-  return order_in(of = of, room = stack([u32; n * 2]), before = before)
+export fn order(of: &[T], before: fn(a: T, b: T) -> bool) where T in any where length(of) <= most_ordered {
+  let _ = order_in(of = of, room = stack([u32; length(of) * 2]), before = before)
 }
 
 // Each element is still there, none stands before one that belongs before it, and equals keep the order that they came in.
@@ -375,7 +372,8 @@ every(all: [u8x2]) {
 
 example {
   let many = stack([u32; 4097])
-  not order(of = many, before = (a, b) { a < b })
+  // Room for one too few changes nothing.
+  not order_in(of = many, room = stack([u32; 8193]), before = (a, b) { a < b })
   // Falling numbers: each merge has all its work to do.
   for i in 0..4096 { many[i] = 4096 - i }
   order(of = many[0..4096], before = (a, b) { a < b })
@@ -394,11 +392,10 @@ fn questions(n: u32 in 0..=300) -> u32? {
   let numbers = stack([u32; 300])
   for i in 0..n { numbers[i] = i * 7919 % 211 }
   var asked: u32 = 0
-  let done = order(of = numbers[0..n], before = (a, b) {
+  order(of = numbers[0..n], before = (a, b) {
     asked = wrap(asked + 1)
     a / 10 < b / 10
   })
-  if not done { return none }
   for i in 1..n { if numbers[i - 1] / 10 > numbers[i] / 10 { return none } }
   return asked
 }

@@ -202,6 +202,9 @@ sealed class Escapes {
         return o;
     }
 
+    /// <summary>Whether <paramref name="is"/> holds of an expression or of any part of it.</summary>
+    internal static bool Within(Expr e, Func<Expr, bool> @is) => @is(e) || Children(e).Any(part => Within(part, @is));
+
     internal static IEnumerable<Expr> Children(Expr e) => e switch {
         Operate x => [x.A, x.B], Apply x => [x.A], Comparison x => [x.A, x.B], Logic x => [x.A, x.B], Lanewise x => [x.Each], Choose x => [x.Condition, x.A, x.B], Limit x => [x.X, x.Low, x.High],
         Cast x => [x.A], Build x => x.Parts, Pick x => [x.From], TableRead x => [x.At], MemoryRead x => [x.At], Sequence x => [x.Then], Vouched x => [x.At], Retyped x => [x.A], Limbs x => [x.Of], HeldPlace x => [x.Address], Filled { Holds: { } held } => [held], Taken x => [x.From],

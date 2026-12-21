@@ -82,10 +82,41 @@ public sealed partial class Checker {
             values[i] = Fit(a.Value, types[i]);
         }
         var writes = types.Any(t => t is Ty.Ref || Writable(t));
+        var before = flow.Clone();
         foreach (var (a, i) in args.Select((a, i) => (a, i)).Where(x => types[x.i] is Ty.Behaviour)) {
             values[i] = GivenFor(a.Value, (Ty.Behaviour)types[i], a.Name ?? "", s, writes);
         }
+        atCall = before;
         return values.Any(v => v.Type.IsUnknown) ? null : new Seq<Expr>(values);
+    }
+
+    /// <summary>What was known when the arguments of the last call were worked out, before a block of it changed anything; null where it has none.</summary>
+    Flow? atCall;
+
+    /// <summary>The variables around a block that it writes, and whether it may write every field of the state.</summary>
+    static (HashSet<Variable> Named, bool State) Stores(Handed of) {
+        var (named, state) = (new HashSet<Variable>(), false);
+        void In(Expr e) {
+            state |= e is Puck.Compiler.OwnState;
+            if (e is Sequence q) All(q.First);
+            if (e is Handed h) All(h.Body);
+            foreach (var part in Escapes.Children(e)) In(part);
+        }
+        void All(IEnumerable<Statement> list) {
+            foreach (var s in list) {
+                switch (s) {
+                    case Store x: named.Add(x.Place.Root); In(x.Value); break;
+                    case Branch x: In(x.Condition); All(x.Then); All(x.Else); break;
+                    case Count x: In(x.First); In(x.Last); All(x.Body); break;
+                    case Repeat x: In(x.Condition); All(x.Body); break;
+                    case Leave { Value: { } value }: In(value); break;
+                    case Do x: In(x.Call); break;
+                    case MemoryWrite x: In(x.At); In(x.Value); break;
+                }
+            }
+        }
+        All(of.Body);
+        return (named, state);
     }
 
     /// <summary>Checks what a call gives for the parameter <paramref name="name"/> of type <paramref name="type"/>.</summary>
@@ -133,10 +164,10 @@ public sealed partial class Checker {
         if (writes) {
             flow.Wrote();
         }
-        var outer = (open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping, alone, statementStart, compound, reached, summing, bare, usual, handing, current.End);
+        var outer = (open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping, alone, statementStart, compound, reached, summing, bare, usual, handing, current.Facts);
         var kept = asItIs;
         (open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting) = (false, false, tried || showing, 0, 0, null, null, null, null, Span.At(-1), null, null, null);
-        (wrapping, alone, statementStart, compound, reached, summing, bare, usual, handing, current.End, asItIs) = (false, null, null, null, null, false, false, null, loops + 1, null, []);
+        (wrapping, alone, statementStart, compound, reached, summing, bare, usual, handing, current.Facts, asItIs) = (false, null, null, null, null, false, false, null, loops + 1, [], []);
         var flowBefore = flow;
         flow = flowBefore.Clone();
         flow.Dead = false;  // A `return` counts as left while its value is checked.
@@ -152,7 +183,7 @@ public sealed partial class Checker {
             Retire(v);
         }
         flow = flowBefore;
-        (open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping, alone, statementStart, compound, reached, summing, bare, usual, handing, current.End) = outer;
+        (open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping, alone, statementStart, compound, reached, summing, bare, usual, handing, current.Facts) = outer;
         asItIs = kept;
         Changed(block);
         Unfollowed(block, all);
@@ -161,13 +192,15 @@ public sealed partial class Checker {
                 Help = $"End it with a `{type.Gives}` on every path.",
             }, Stand(Span.At(block.Span.End - 1), $" {Zero(type.Gives)} "));
         }
-        if (alone != call.Span && Changes(body, [.. locals.Values, .. module.Fields.Select(f => f.Variable)])) {
+        var handed = new Handed(type, given, body);
+        // An expression around the call could read a variable before or after. What a block writes in memory is as with any function called there.
+        if (alone != call.Span && Stores(handed) is var (named, state) && (state || locals.Values.Concat(module.Fields.Select(f => f.Variable)).Any(named.Contains))) {
             return Bad("T036", s.Span, new($"A call whose block changes something must stand alone") {
                 Note = "The surrounding expression could read a variable before or after the block changes it.",
                 Help = "Use the call as a statement, an `if` condition, or the whole right-hand side of `let` or an assignment.",
             }, Stand(s.Span, Block()));
         }
-        return new Handed(type, given, body);
+        return handed;
 
         string Block() => $"({string.Join(", ", type.Takes.Select(t => t.Name))}) {{{(type.Gives == Ty.None ? "" : $" {Zero(type.Gives)}")} }}";
     }
@@ -177,13 +210,13 @@ public sealed partial class Checker {
         // The overload for shaders is asked where the other does not fit.
         var made = s switch {
             { Kind: SyntaxKind.Name } when Find(s.Text) is null => new[] { s.Text, s.Text + FunctionSymbol.Float }.Select(n => functions.GetValueOrDefault(n)).OfType<FunctionSymbol>()
-                .Select(f => (Has: new Ty.Behaviour(f.Parameters.Select(p => (p.Name, p.Type)).ToArray(), f.Result), Call: (Func<Callee>)(() => {
+                .Select(f => (f.Facts, Has: new Ty.Behaviour(f.Parameters.Select(p => (p.Name, p.Type)).ToArray(), f.Result), Call: (Func<Callee>)(() => {
                     Noted(s.Span, "", f.Name.Split(FunctionSymbol.Made)[0], null, Uses.Calls);
                     current.Calls.Add((f, s.Span));
                     return new Callee.Local(f);
                 }))).ToList(),
             { Kind: SyntaxKind.Select, Nodes: [var of] } when s.Token(TokenKind.Name) is { } member && ModuleNamed(of) && IsImport(of.Text) && doors.To(of.Text) is { } door =>
-                new[] { door.Function(s.TextOf(member)), door.FloatForm(s.TextOf(member)) }.OfType<InterfaceExport>().Select(e => (Has: new Ty.Behaviour(e.Parameters.Select((p, i) => (e.Names?[i] ?? "", p)).ToArray(), e.Result),
+                new[] { door.Function(s.TextOf(member)), door.FloatForm(s.TextOf(member)) }.OfType<InterfaceExport>().Select(e => (e.Facts, Has: new Ty.Behaviour(e.Parameters.Select((p, i) => (e.Names?[i] ?? "", p)).ToArray(), e.Result),
                     Call: (Func<Callee>)(() => new Callee.Outside(Elsewhere(of.Text, e, member.Span, s.Span))))).ToList(),
             _ => [],
         };
@@ -194,6 +227,13 @@ public sealed partial class Checker {
             return made[0].Has.IsBroken ? UnknownValue : Bad("T046", s.Span, new($"`{s.Text}` cannot stand for `{name}` of `{callee}`") {
                 Note = $"`{s.Text}` is `{made[0].Has}`, and `{name}` is `{type}`.",
                 Help = "Give a block that calls it with what it needs.",
+            }, Stand(s.Span, $"({string.Join(", ", type.Takes.Select(t => t.Name))}) {{{(type.Gives == Ty.None ? "" : $" {Zero(type.Gives)}")} }}"));
+        }
+        // A behaviour's type says no facts yet, so nothing would prove those that this function asks of its arguments.
+        if (fits.Facts.FirstOrDefault(f => !f.OfResult) is { } asks) {
+            return Bad("T046", s.Span, new($"`{s.Text}` cannot stand for `{name}` of `{callee}`, which does not prove `{asks.Said}`") {
+                Note = $"`{s.Text}` asks for it with `where`, and the type of `{name}` cannot say it.",
+                Help = "Give a block that asks first and then calls it.",
             }, Stand(s.Span, $"({string.Join(", ", type.Takes.Select(t => t.Name))}) {{{(type.Gives == Ty.None ? "" : $" {Zero(type.Gives)}")} }}"));
         }
         var given = type.Takes.Select(t => new Variable(t.Name, t.Type, VariableKind.Local, s.Span)).ToArray();
@@ -215,19 +255,6 @@ public sealed partial class Checker {
         SyntaxKind.Break or SyntaxKind.Continue => turning ? null : s,
         _ => s.Nodes.Select(n => Leaves(n, turning || s.Kind is SyntaxKind.For or SyntaxKind.While)).FirstOrDefault(n => n is not null),
     };
-
-    /// <summary>
-    /// Whether running <paramref name="list"/> can change one of the variables <paramref name="around"/> it, which an expression could read before or
-    /// after. What it writes in memory, or by what it was given itself, is as with any function called in an expression.
-    /// </summary>
-    static bool Changes(IEnumerable<Statement> list, HashSet<Variable> around) {
-        bool In(Expr e) => e is Puck.Compiler.OwnState || e is Sequence q && Changes(q.First, around) || e is Handed h && Changes(h.Body, around) || Escapes.Children(e).Any(In);
-        return list.Any(s => s switch {
-            Store x => around.Contains(x.Place.Root) || In(x.Value), MemoryWrite x => In(x.At) || In(x.Value), Do x => In(x.Call), Leave { Value: { } value } => In(value),
-            Branch b => In(b.Condition) || Changes(b.Then, around) || Changes(b.Else, around), Count c => In(c.First) || In(c.Last) || Changes(c.Body, around), Repeat r => In(r.Condition) || Changes(r.Body, around),
-            _ => false,
-        });
-    }
 
     /// <summary>Whether the statement gives the value of the block for a behaviour, as the last one of each of its ways does.</summary>
     bool Hands(Syntax s, Ty result) => handing == loops && result != Ty.None && s.Nodes.Count > 0

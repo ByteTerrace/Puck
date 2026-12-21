@@ -182,9 +182,10 @@ sealed class HeldPlaces {
         ended?.UnionWith(holds.Where(h => h.Value.Any(p => May(type, p.Of))).Select(h => h.Key));
     }
 
-    /// <summary>Returns whether a value of enum type <paramref name="of"/> can reside anywhere inside <paramref name="type"/>.</summary>
-    internal static bool May(Ty type, Ty.Enum of) => type == of || type switch {
+    /// <summary>Returns whether an enum or a population of type <paramref name="of"/> can reside anywhere inside <paramref name="type"/>.</summary>
+    internal static bool May(Ty type, Ty of) => type == of || type switch {
         Ty.Array a => May(a.Element, of),
+        Ty.Population p => May(p.Element, of),
         Ty.View v => May(v.Element, of),
         Ty.Record r => r.Members.Any(m => May(m.Type, of)),
         Ty.Enum e => e.Values.Any(v => v.Of is not null && May(v.Of, of)),

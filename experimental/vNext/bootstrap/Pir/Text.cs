@@ -241,7 +241,7 @@ public static class Printer {
                 sb.Append("discard");
                 break;
             case ShownLoad s:
-                sb.Append(s.Result).Append(" = shown ").Append(s.Index);
+                sb.Append(s.Result).Append(s.Computed ? $" = computed {s.Result.Type}, " : " = shown ").Append(s.Index);
                 break;
             case Lookup l:
                 sb.Append(l.Result).Append(" = lookup ").Append(l.Result.Type).Append(", @").Append(l.Table).Append(", ").Append(l.Index);

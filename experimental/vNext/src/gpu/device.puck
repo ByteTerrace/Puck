@@ -21,6 +21,7 @@ export struct Block {
   family: u32                        // Graphics+present queue family index.
   waits: bool                        // True when VK_KHR_present_id2 and VK_KHR_present_wait2 are supported on device and surface.
   depth: bool                        // True once any frame program enables depth attachments (worker writes).
+  int64_shaders: bool                // shaderInt64 is available and enabled.
   statistics: bool                   // True when VK_KHR_pipeline_executable_properties is enabled.
   os: ptr                            // Platform window state (4,096 bytes), valid until the worker exits.
   surface: u64                       // Window surface handle; worker writes after open.
@@ -238,6 +239,7 @@ fn presenting(d: &Block, a: &Candidates, physical: ptr) -> u32? {
   for q in 0..min(a.families, 16) bound 16 {
     a.presents = 0
     if a.queues[q].queueFlags & .graphics != .none
+        and a.queues[q].queueFlags & .compute != .none
         and Vk.getPhysicalDeviceSurfaceSupportKHR(
           i = &d.instance,
           physicalDevice = physical,
@@ -308,6 +310,8 @@ struct DeviceCall {
   info: Vk.DeviceCreateInfo
   queue: Vk.DeviceQueueCreateInfo
   priority: float32
+  available: Vk.PhysicalDeviceFeatures
+  enabled: Vk.PhysicalDeviceFeatures
   core13: Vk.PhysicalDeviceVulkan13Features
   id: Vk.PhysicalDevicePresentId2FeaturesKHR
   wait: Vk.PhysicalDevicePresentWait2FeaturesKHR
@@ -318,6 +322,12 @@ struct DeviceCall {
 // Creates the Vulkan 1.3 device with synchronization2, dynamic rendering, VK_KHR_swapchain, and detected optional features.
 fn make_device(d: &Block, a: &DeviceCall) -> bool {
   Vk.startDeviceCreateInfo(s = &a.info)
+  Vk.getPhysicalDeviceFeatures(i = &d.instance, physicalDevice = d.physical, pFeatures = &a.available)
+  d.int64_shaders = a.available.shaderInt64 != 0
+  if d.int64_shaders {
+    a.enabled.shaderInt64 = 1
+    a.info.pEnabledFeatures = address(a.enabled)
+  }
   a.info.ppEnabledExtensionNames = address(a.names)
   enable(a = &a, extension = Vk.KHR_swapchain())
   Vk.startPhysicalDeviceVulkan13Features(s = &a.core13)

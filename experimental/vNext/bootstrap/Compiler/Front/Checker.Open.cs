@@ -131,6 +131,10 @@ public sealed partial class Checker {
         if (s.Kind == SyntaxKind.Name && Plains.TryGetValue(s.Text, out var plain)) {
             return plain;
         }
+        if (s is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Name } home] } && s.Token(TokenKind.Name) is { } id && s.TextOf(id) == MemberName && PopulationIn(module.Syntax, home.Text) is { } field) {
+            Noted(home.Span, "", "state", home.Text, Uses.Types);
+            return MostOf(field.Nodes[0], Quiet()) is { } count ? Ty.Population.Id(home.Text, count) : Ty.Unknown;
+        }
         if ((s.Kind == SyntaxKind.Invoke ? GivenStruct(s) : TypeNamed(s)) is { } type) {
             return type is Ty.Record { Of: Ty.Open } && s.Kind == SyntaxKind.Select ? Ungiven(s) : type;
         }
@@ -192,7 +196,7 @@ public sealed partial class Checker {
     /// <summary>Refuses a value whose bytes are packed by the size of a type left open.</summary>
     Ty Packed(Ty type, Span at) {
         var any = Letter([type]) ?? "T";
-        Error("T047", at, new($"This function cannot hold a `{type}`") {
+        Error("T049", at, new($"This function cannot hold a `{type}`") {
             Note = $"An optional value is packed by its size, and the size of `{any}` is not known here. Only a result can be `{any}?`.",
             Help = $"Keep a `{any}` and a `bool`, or an index of type `u32?`.",
         }, Stand(at, any));
@@ -200,13 +204,13 @@ public sealed partial class Checker {
     }
 
     /// <summary>Refuses code that needs the size of a type left open.</summary>
-    Expr Unsized(Ty type, Span at, Span all) => Bad("T047", at, new($"The size of `{type}` is not known here") {
+    Expr Unsized(Ty type, Span at, Span all) => Bad("T049", at, new($"The size of `{type}` is not known here") {
         Note = $"`{Letter([type])} in {Anything}` stands for every type, and each call gives one of its own.",
         Help = "Count elements, or do this in the caller.",
     }, Stand(all, "0"));
 
     /// <summary>Refuses what a body cannot know of a type left open.</summary>
-    Expr Unsaid(Ty.Open type, Span at, string problem, Span all) => Bad("T047", at, new(problem) {
+    Expr Unsaid(Ty.Open type, Span at, string problem, Span all) => Bad("T049", at, new(problem) {
         Note = $"`{type} in {Anything}` stands for every type. This code can move a `{type}`, keep it and compare it with `==`.",
         Help = $"Take the rule from the caller, as in `before: fn(a: {type}, b: {type}) -> bool`.",
     }, Stand(all, "0"));
@@ -293,7 +297,7 @@ public sealed partial class Checker {
             return null;
         }
         if (where == Where.Constant) {
-            Error("T047", s.Span, new($"A constant cannot call `{name}`, which leaves a type open") { Help = "Work the value out in a function where it is used." }, Stand(s.Span, "0"));
+            Error("T049", s.Span, new($"A constant cannot call `{name}`, which leaves a type open") { Help = "Work the value out in a function where it is used." }, Stand(s.Span, "0"));
             return null;
         }
         if (GivenBy(s, name, [.. types.Zip(ArgumentsOf(s), (t, a) => (t, a.Value))], result, want) is not { } with) {

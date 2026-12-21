@@ -86,9 +86,9 @@ public sealed partial class Lowering {
         var pushes = new List<PushBlock>();
         foreach (var pass in module.Passes) {
             if (Pushes(pass) && pushes.Count == 0) {
-                pushes.Add(Frame);
+                pushes.Add(module.Passes.Any(p => p.Kernel is not null) ? Work : Frame);
             }
-            foreach (var (f, stage) in new[] { (pass.Vertex, Stage.Vertex), (pass.Fragment, Stage.Fragment) }) {
+            foreach (var (f, stage) in new[] { (pass.Kernel, Stage.Compute), (pass.Vertex, Stage.Vertex), (pass.Fragment, Stage.Fragment) }) {
                 if (f is not null) {
                     all.Add(Shader(f, stage, pass));
                 }
@@ -105,7 +105,8 @@ public sealed partial class Lowering {
     static readonly PushBlock Frame = new("frame", 20, new PushMember[] {
         new(0, "now", PType.U32), new(4, "before", PType.U32), new(8, "between", PType.Float32), new(12, "width", PType.Float32), new(16, "height", PType.Float32),
     });
-    bool Pushes(PassSymbol pass) => pass.Sized || pass.Shown(module.State).Size > 0;
+    static readonly PushBlock Work = new("frame", 24, Frame.Members.Append(new PushMember(20, "work", PType.U32)).ToArray());
+    bool Pushes(PassSymbol pass) => pass.FirstWord != 0 || pass.Kernel is not null || pass.Sized || pass.Shown(module.State).Size > 0;
 
     /// <summary>Byte offset of <paramref name="field"/> in the pass snapshot.</summary>
     int ShownAt(Variable field) => drawn!.Shown(module.State).Fields.First(f => (f.Input, f.Field) == (field.Of?.Index ?? -1, field.Index)).Offset;
@@ -174,6 +175,11 @@ public sealed partial class Lowering {
         var b = new Body(this, f);
         var bindings = new List<Binding?>();
         foreach (var p in f.Parameters) {
+            if (stage == Stage.Compute) {
+                b.ElementIndex(p);
+                bindings.Add(new Binding("global_id"));
+                continue;
+            }
             b.Set(p, [b.Parameter(p.Name, p.Type.Held!)]);
             bindings.Add(stage == Stage.Fragment ? Binding.At(p.Index) : new Binding(p.Index == 0 ? "vertex_index" : "instance_index"));
         }
@@ -186,7 +192,8 @@ public sealed partial class Lowering {
         }
         return b.Finish(f.Name, types, Effect.Gpu, gives) with {
             ParamBindings = bindings.ToArray(),
-            ResultBindings = stage == Stage.Vertex ? [new Binding("position"), .. pass.Between.Select((_, i) => Binding.At(i))] : types.Select((_, i) => i == 0 ? Binding.At(0) : new Binding("frag_depth")).ToArray(),
+            LocalSize = stage == Stage.Compute ? new[] { FramePass.Group, 1, 1 } : Seq<int>.Empty,
+            ResultBindings = stage == Stage.Compute ? new Binding?[] { new("element", pass.Elements) } : stage == Stage.Vertex ? [new Binding("position"), .. pass.Between.Select((_, i) => Binding.At(i))] : types.Select((_, i) => i == 0 ? Binding.At(0) : new Binding("frag_depth")).ToArray(),
             Stage = stage,
             Push = Pushes(pass) ? Frame.Name : null,
         };
@@ -302,6 +309,11 @@ public sealed partial class Lowering {
             Value Of(Arith op, Value x, Value y) => Emit(v => new Binary(v, op, Mode.Proved, x, y), "near", PType.Float32);
             var near = Of(Arith.Div, Lane(place, 2), Of(Arith.Max, Lane(place, 3), Constant(PType.Float32, Bits(1e-20f))));
             return Of(Arith.Max, Of(Arith.Min, near, Lane(own, 2)), Constant(PType.Float32, 0));
+        }
+
+        public void ElementIndex(Variable p) {
+            var id = Parameter(p.Name, PType.Vec(Kind.U32, 3));
+            Set(p, [As(Lane(id, 0), PType.I32)]);
         }
 
         public Value[] Returned() => function.Result == Ty.None ? [] : now[result];
@@ -912,6 +924,14 @@ public sealed partial class Lowering {
                     var sides = new[] { "width", "height" }.Select(n => Emit(v => new PushLoad(v, Frame.Name, n), n, PType.Float32)).ToArray();
                     return [Emit(v => new Construct(v, sides), "size", PType.Vec(Kind.Float32, 2))];
                 }
+                case ElementRead read: {
+                    // Only the distance between passes is known until the composer orders instances.
+                    var start = Emit(v => new PushLoad(v, Frame.Name, "work"), "work", PType.U32);
+                    var index = As(One(read.Index), PType.U32);
+                    var fromHere = owner.drawn!.FirstWord - read.Source.FirstWord;
+                    var word = Op(Arith.Add, Op(Arith.Sub, start, fromHere), Op(Arith.Mul, index, read.Source.Words));
+                    return [Emit(v => new ShownLoad(v, word, true), "element", read.Type.Held!)];
+                }
                 case Sampled s: {
                     var from = Placed(s);
                     return [ShownAs(s.Stored, s.At, from.At, from.Past, s.Less is { } less ? Placed(less) : null)];
@@ -999,6 +1019,14 @@ public sealed partial class Lowering {
                 return (Load(word, 0), Load(word, 1));
             }
             Value From(string when, int lane) {
+                if (moment == Moment.Latest && size == 8) {
+                    var (lo, hi) = Words(when, lane, at, past);
+                    var u = PType.Of(Kind.U64);
+                    var bits = Of(Arith.Or, As(lo, u, ConvertOp.Convert), Of(Arith.Shl, As(hi, u, ConvertOp.Convert), Constant(u, 32), u), u);
+                    if (kind == Kind.U64) return bits;
+                    var signed = As(bits, PType.Of(Kind.I64), ConvertOp.Wrap);
+                    return t.IsFixed ? As(signed, t.Element, ConvertOp.Raw) : signed;
+                }
                 if (kind is Kind.Fixed64 or Kind.Unit64) {
                     var (first, second) = Words(when, lane, at, past);
                     return kind == Kind.Fixed64 ? Metres(first, second) : Turns(first, second);

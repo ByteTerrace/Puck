@@ -13,7 +13,7 @@ namespace Puck.Laws;
 /// <remarks>
 /// Once the type is known, a function is the PIR of the one written by hand, but for names and for what only the hand knows: the most turns of a
 /// loop over a view, and the range of an index. Then both run natively and in the interpreter, over elements made from ten numbers.
-/// Types are drawn: numbers, vectors, structs in structs with padding, optional members, enums with payloads, and ranges.
+/// Types are drawn: numbers, vectors, structs in structs with padding, optional members, enums with payloads, ranges, and facts.
 /// </remarks>
 static partial class OpenLaws {
     /// <summary>A type of a drawn program, and an expression of it over <c>n</c>, a <c>u32 in 0..=9</c>.</summary>
@@ -45,9 +45,15 @@ static partial class OpenLaws {
 
         public Made Struct(int depth) {
             var name = $"S{++count}";
-            var (members, first, given) = (new List<string>(), new StringBuilder(), new List<string>());
+            var (members, first, given, fact) = (new List<string>(), new StringBuilder(), new List<string>(), "");
             for (var k = 0; k < rng.Next(1, 5); k++) {
-                switch (rng.Next(6)) {
+                switch (rng.Next(7)) {
+                    case 6 when fact.Length == 0:
+                        members.Add($"m{k}: u16 l{k}: u16");
+                        given.Add($"m{k} = n");
+                        given.Add($"l{k} = n + {rng.Next(9)}");
+                        fact = $" where m{k} <= l{k}";
+                        break;
                     case 0:
                         members.Add($"m{k}: u8 in 0..=13");  // An array in a buffer starts with zeros.
                         given.Add($"m{k} = n + 1");
@@ -67,7 +73,7 @@ static partial class OpenLaws {
                     }
                 }
             }
-            declared.AppendLine($"struct {name} {{ {string.Join(' ', members)} }} fn make_{name}(n: u32 in 0..=9) -> {name} {{ {first}return {name}({string.Join(", ", given)}) }}");
+            declared.AppendLine($"struct {name} {{ {string.Join(' ', members)} }}{fact} fn make_{name}(n: u32 in 0..=9) -> {name} {{ {first}return {name}({string.Join(", ", given)}) }}");
             return new(name, $"make_{name}(n = n)");
         }
 
