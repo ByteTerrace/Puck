@@ -48,8 +48,22 @@ sealed partial class Flow {
     Dictionary<Seq<(Term Of, BigInteger Times)>, Range> sums = [];
 
     public bool KnowsSums => sums.Count > 0;
-    public Range? Sum(Seq<(Term Of, BigInteger Times)> names) => sums.TryGetValue(names, out var known) ? known : null;
-    public void Know(Seq<(Term Of, BigInteger Times)> names, Range r) => sums[names] = Sum(names) is { } known ? known.Meet(r) : r;
+    public Range? Sum(Seq<(Term Of, BigInteger Times)> names) {
+        Range? known = sums.TryGetValue(names, out var said) ? said : null;
+        if (names is not [var (x, times), var (y, same)] || x == y || times != same || !BigInteger.Abs(times).IsOne) return known;
+        // Of `x + z` at most 4 and `y <= z` follows `x + y` at most 4.
+        var both = known is { } own && times.Sign < 0 ? new Range(-own.High, -own.Low) : known ?? Range.Any;
+        foreach (var (of, range) in sums) {
+            if (of is not [var (a, one), var (b, two)] || !one.IsOne || !two.IsOne) continue;
+            foreach (var (shared, rest, other) in new[] { (a, b, y), (b, a, y), (a, b, x), (b, a, x) }) {
+                if (shared != (other == y ? x : y)) continue;
+                both = rest == other ? both.Meet(range) : Apart(other, rest) is { IsEmpty: false } apart
+                    ? both.Meet(new(range.Low + apart.Low, range.High + apart.High)) : both;
+            }
+        }
+        return both == Range.Any ? known : times.Sign > 0 ? both : new(-both.High, -both.Low);
+    }
+    public void Know(Seq<(Term Of, BigInteger Times)> names, Range r) => sums[names] = sums.TryGetValue(names, out var known) ? known.Meet(r) : r;
 
     static BigInteger SizeOf(Ty t) => Measure.Of(t.InMemory(), LayoutRule.State).Size;
 

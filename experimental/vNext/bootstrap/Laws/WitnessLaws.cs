@@ -278,10 +278,15 @@ static class WitnessLaws {
             var wide = rng.Next(2, 20);
             string Limits() => rng.Next(-20, 20) is var low ? $"i64 in {low}..={low + rng.Next(1, 40)}" : "";
             string[] sums = [.. Enumerable.Range(0, 3).Select(_ => string.Join(Any(" + ", " - "), Enumerable.Range(0, rng.Next(2, 4)).Select(_ => Any("a", "b", "v", $"a * {wide}", $"{wide} * b", "v * 3"))))];
+            // What is left of a number once a name is taken from it, and names held against it: `taken <= 9 - v` bounds `v + taken`.
+            var full = rng.Next(-5, 30);
+            string Left() => Any($"{full} - a", $"{full} - b", $"{full} - v", "room");
+            string Held() => $"{Any("a", "b", "v", "z")} {Any("<", "<=", ">", ">=", "==")} {Left()}";
+            string Room() => $"{Any("v + z", "z + v", "a + z", "b + z", "a + b", "v + a", "b + v", $"{full} - v - z", $"{full} - (room - z)", $"{full} - a - b", "room - z")}{Any("", " + 1")}";
             string[] rests = [$"m % {wide}", "x", $"i64(m % {wide})"];
-            string Asked() => rng.Next(2) == 0 ? $"{Any(sums)}{Any("", " + 1", " - 2")} {Any("<", "<=", ">", ">=", "==", "!=")} {rng.Next(-30, 60)}" : $"{Any(rests)} {Any("<", "<=", ">", ">=", "==", "!=")} {rng.Next(0, wide + 1)}";
-            var lines = new List<string> { "var v = c", $"let x = m % {wide}", $"let y = m / {wide}" };
-            string Reads(int k) => $"let s{k} = {Any(sums)}{Any("", " + 1", " - 3")} let m{k} = m let y{k} = y * {wide} + x let t{k} = table[{Any(Any(sums), "m", "m + 1", $"y * {wide} + x - 1")}] else {rng.Next(0, 9)} let d{k} = m - {rng.Next(1, 40)} else {rng.Next(0, 9)}";
+            string Asked() => rng.Next(3) == 0 ? Held() : rng.Next(2) == 0 ? $"{Any(sums)}{Any("", " + 1", " - 2")} {Any("<", "<=", ">", ">=", "==", "!=")} {rng.Next(-30, 60)}" : $"{Any(rests)} {Any("<", "<=", ">", ">=", "==", "!=")} {rng.Next(0, wide + 1)}";
+            var lines = new List<string> { "var v = c", $"let room = {full} - v", "let z = min(room, a)", $"let x = m % {wide}", $"let y = m / {wide}" };
+            string Reads(int k) => $"let s{k} = {Any(sums)}{Any("", " + 1", " - 3")} let r{k} = {Room()} let q{k} = {Room()} let m{k} = m let y{k} = y * {wide} + x let t{k} = table[{Any(Any(sums), "m", "m + 1", $"y * {wide} + x - 1")}] else {rng.Next(0, 9)} let d{k} = m - {rng.Next(1, 40)} else {rng.Next(0, 9)}";
             lines.Add($"if {Asked()}{Any("", $" and {Asked()}", $" or {Asked()}")} {{ {Reads(0)} {Any("", "v = a ", "v = b ")}{Reads(1)} }} {Any("", $"else {{ {Reads(2)} }}")}");
             lines.Add(Any("", $"if {Asked()} {{ return }}"));
             lines.Add(Reads(3));
@@ -301,11 +306,12 @@ static class WitnessLaws {
             string Place() => Any("s.a", "s.b", "s.row[i]", "s.row[j]", "s.row[k]", "s.row[i + 1]", $"s.row[{rng.Next(6)}]", "s.pairs[i].p", "s.pairs[j].q", $"s.pairs[{rng.Next(6)}].{Any("p", "q")}", "s.grid[i][j]", "s.grid[j][k]", $"s.grid[{rng.Next(6)}][i]");
             string[] asked = [Place(), Place(), Any("s.row[i]", "s.row[2]", "s.row[3]")];
             string Write() => rng.Next(6) == 0 ? "k = j " : $"{Any(Place(), Any(asked), "s.row[j]")} = {Any("x", "y", "0", "x - 1")} ";
-            string Asked() => $"{Any(asked)} {Any("<", "<=", ">", ">=", "==", "!=")} {rng.Next(-9, 10)}";
+            // Half of the questions are put to a copy, of which some are made before the place is written.
+            string Asked() => $"{Any(Any(asked), "copy")} {Any("<", "<=", ">", ">=", "==", "!=")} {rng.Next(-9, 10)}";
             var reads = 0;
             string Read() => $"let r{reads++} = {Any(asked)} ";
             string Some() => string.Concat(Enumerable.Range(0, rng.Next(1, 4)).Select(_ => Write() + Read()));
-            return $"fn c{n}(s: &Cells, i: u32 in {low}..={high}, j: u32 in {rng.Next(3)}..={rng.Next(3, 6)}, x: i32 in -8..=9, y: i32 in 2..=5) {{ var k: u32 in 0..=5 = i {Read()}if {Asked()}{Any("", $" and {Asked()}")} {{ {Some()}}} {Any("", $"else {{ {Some()}}} ")}{Read()}}}";
+            return $"fn c{n}(s: &Cells, i: u32 in {low}..={high}, j: u32 in {rng.Next(3)}..={rng.Next(3, 6)}, x: i32 in -8..=9, y: i32 in 2..=5) {{ var k: u32 in 0..=5 = i {Read()}let copy = {asked[0]} {(rng.Next(3) == 0 ? Write() : "")}if {Asked()}{Any("", $" and {Asked()}")} {{ {Some()}}} {Any("", $"else {{ {Some()}}} ")}{Read()}}}";
         }
         return ["module Places struct Pair { p: i32 in -9..=9 q: i32 in -9..=9 } struct Cells { a: i32 in -9..=9 row: [i32 in -9..=9; 6] b: i32 in -9..=9 pairs: [Pair; 6] grid: [[i32 in -9..=9; 6]; 6] }",
             .. Enumerable.Range(0, 40).Select(Function)];

@@ -207,7 +207,9 @@ facts survive. An empty range makes a path unreachable and proves everything the
 - For `n` never negative and a constant `k`, a comparison of `n % k` also
   bounds `n`: with `i in 0..256`, `i % 16 < 15` gives `i <= 254`.
 - What is learned of a `let` that cannot change is learned of the names it
-  was made from, if they cannot change either.
+  was made from, if they cannot change either, and of a number that it
+  copies until that number is written: after `let n = own.pending`, the
+  condition `n < 9` also bounds `own.pending`.
 
 **Writes.** Assignment cancels prior facts about a name. Repeated reads
 of a number in memory written the same way (`own.coins`, `v[i]`,
@@ -744,6 +746,8 @@ lanes before comparing them.
 
 - Comparisons constrain both branches. `let x = y + k` establishes
   equality. An upper bound of `min(y, z)` implies both bounds.
+- A bound against a difference bounds the sum: `taken <= 4 - bag` gives
+  `bag + taken <= 4`, also through `let space = 4 - bag` and `taken <= space`.
 - `a + b` is at least `a` plus the lower limit of `b`. For nonnegative
   `b`, the slice `v[a..a + b]` has length `b`.
 - For nonnegative `a` and `b`, `a / b`, `a % b`, `a >> n`, `a & b` and

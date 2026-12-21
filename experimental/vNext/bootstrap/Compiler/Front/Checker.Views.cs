@@ -346,9 +346,18 @@ public sealed partial class Checker {
             foreach (var o in Over(b)) {
                 if (Linear(u.At) is var (x, p) && Linear(o.At) is var (y, q)) {
                     flow.Learn(x, k + p - q + o.Less + u.More, y);
+                } else if (Terms(u.At) is var (few, plus) && Terms(o.At) is var (more, added)) {
+                    // `taken <= 4 - bag` bounds the sum of the two names.
+                    Total([.. few, .. more.Select(n => (n.Of, -n.Times))], added - plus - k - o.Less - u.More);
                 }
             }
         }
+    }
+
+    /// <summary>Records that a sum of two names, or its negation, is at most <paramref name="most"/>.</summary>
+    void Total((Term Of, BigInteger Times)[] names, BigInteger most) {
+        if (names is not [var (x, times), var (y, same)] || x == y || times != same || !BigInteger.Abs(times).IsOne) return;
+        flow.Know(new (Term, BigInteger)[] { (x, 1), (y, 1) }, times.Sign > 0 ? new(Range.Any.Low, most) : new(-most, Range.Any.High));
     }
 
     /// <summary>Records difference constraints implied by a satisfied comparison <paramref name="op"/>.</summary>
