@@ -23,6 +23,10 @@ public sealed class Cost(MachineCode code, Core core) {
     public Core Core { get; } = core;
     /// <summary>Resolves imported Puck functions to simulate inline, or null.</summary>
     public Func<External, Cost?> Others { get; init; } = _ => null;
+    /// <summary>The cores that share a loop whose steps are free of each other. A plan is admitted by what its tick takes on one.</summary>
+    public int Cores { get; init; } = 1;
+    /// <summary>Picoseconds until a helper that sleeps begins its first range (<see cref="Splitting"/>). A tick comes so seldom that its helpers sleep before each.</summary>
+    const ulong Waking = 10_000_000;
     /// <summary>
     /// Re-walks every loop that may have dropped uncopied exits (<see cref="Turn"/>); the <c>prices/again</c> test verifies estimates match the single-walk path.
     /// </summary>
@@ -484,7 +488,12 @@ public sealed class Cost(MachineCode code, Core core) {
         var known = slots.TryGetValue(step.Next, out var slot);
         // One core runs all steps, as it may have to. They are where the function of a range takes its own.
         if (known && Selector.SplitBody(slot!.Target) is { } steps) {
-            return Into(Function(steps).Offset, way, line);
+            if (Cores == 1) return Into(Function(steps).Offset, way, line);
+            // The caller begins at once and the others when they are awake, and all end together.
+            var alone = Into(Function(steps).Offset, way.Copy(), line).At.Cycles - way.At.Cycles;
+            var waking = (ulong)(Waking * Core.Gigahertz / 1000);
+            way.At.Wait(Math.Min(alone, (ulong)(((UInt128)alone + waking * (ulong)(Cores - 1)) / (ulong)Cores)));
+            return way;
         }
         var import = known ? code.Imports.FirstOrDefault(e => e.Name == slot.Target.Name) : null;
         if (import is { Convention: Convention.Puck } && Resolved(import) is { } other) {

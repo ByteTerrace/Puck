@@ -7,7 +7,7 @@ namespace Puck.Compiler;
 
 /// <summary>
 /// Caches per-function artifacts across builds in one session (<c>spec/plan.md §1</c>, "Pieces of a function"): checked body with
-/// the PIR lowered from it, post-inlining body, and emitted machine code, keyed by everything each pass reads so edits rebuild only affected functions.
+/// the PIR lowered from it, price of a loop's steps, post-inlining body, and emitted machine code, keyed by everything each pass reads so edits rebuild only affected functions.
 /// </summary>
 /// <remarks>
 /// Content digests enable early cutoff: functions whose inputs produce identical outputs are reused even when their module rebuilds.
@@ -22,6 +22,7 @@ public sealed class Pieces {
     int round;
     readonly Dictionary<(string Module, Digest Text), Inlining> inlined = [];
     readonly Dictionary<Digest, (FunctionCode Code, int[] Marks)> emitted = [];
+    readonly Dictionary<Digest, ulong> prices = [];
     readonly Lock gate = new();
     /// <summary>Counts of bodies checked, inlined, and emitted fresh vs. reused from cache since session creation.</summary>
     public int Checks, Inlined, Emitted, KeptChecked, KeptInlined, KeptEmitted;
@@ -141,6 +142,18 @@ public sealed class Pieces {
             Emitted++;
         }
         return made;
+    }
+
+    /// <summary>Returns the price of the steps of a loop (<see cref="Splitting"/>), which hangs on their machine code alone. The decision to split is in the text of the function that has the loop, and so in its keys.</summary>
+    internal ulong Price(Digest code, Func<ulong> make) {
+        lock (gate) {
+            if (prices.TryGetValue(code, out var known)) return known;
+        }
+        var made = make();
+        lock (gate) {
+            if (prices.Count >= Most) prices.Clear();
+            return prices[code] = made;
+        }
     }
 
     /// <summary>Remaps cached statement offsets when source positions shifted between identical instruction sequences.</summary>

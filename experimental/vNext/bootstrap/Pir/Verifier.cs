@@ -354,8 +354,8 @@ public static class Verifier {
         }
 
         void Effects(Instr instr) {
-            var memory = instr is Load or Store or Offset or Indexed or Atomic or Fault or Stack;
-            Require.That(f.Effect == Effect.Node || instr is AddressOf table && f.Effect.HasFlag(Effect.Sim) && tables.ContainsKey(table.Symbol) || instr is not (AddressOf or CallPointer or Atomic or Sha256Step or CpuId or Xcr0 or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"Function @{f.Name}: `{Name(instr)}` requires effect `node` (table `address` also allows `sim` or `present`).");
+            var memory = instr is Load or Store or Offset or Indexed or Atomic or Fault or Stack or Conversion { A.Type.Kind: Kind.Ptr };
+            Require.That(f.Effect == Effect.Node || instr is AddressOf table && f.Effect.HasFlag(Effect.Sim) && tables.ContainsKey(table.Symbol) || instr is not (AddressOf or CallPointer or Atomic or Sha256Step or CpuId or Xcr0 or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"Function @{f.Name}: `{Name(instr)}` requires effect `node` (table `address` also allows `sim` or `present`).");
             Require.That(f.Effect != Effect.Gpu || instr is not Lookup, "PIR08", $"Function @{f.Name}: `lookup` reads CPU memory and is disallowed in `gpu` code. Pass values via parameters or push block.");
             switch (f.Effect) {
                 case Effect.Gpu:

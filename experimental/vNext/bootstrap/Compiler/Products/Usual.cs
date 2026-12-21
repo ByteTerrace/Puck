@@ -270,15 +270,17 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
     /// The usual time of a world's tick in picoseconds: the world plays <paramref name="ticks"/> ticks from its genesis, alone and without input
     /// (<see cref="CallRecords.Ticked"/>), and each block's tick is timed with the branches and turns that it took, as a <c>usual</c> block's copy is with those of its cases.
     /// </summary>
-    public static ulong Ticked(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, ulong ticks, X64.Core core, X64.Tier tier) {
+    /// <param name="cores">The cores that share a loop whose steps are free of each other.</param>
+    public static ulong Ticked(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, ulong ticks, X64.Core core, X64.Tier tier, int cores = 1) {
         var played = new List<(Module Copy, Measure Seen)>();
         CallRecords.Play(modules, world, Puck.Formats.Digest.Of(Encoding.UTF8.GetBytes(world.World)), ticks, (b, m, roots, memory) => {
-            var copy = Inliner.Run(WorkedOut.In(Bodies.Linked(m.Pir!, roots, n => modules.GetValueOrDefault(n)?.Pir)), roots);
+            var folded = WorkedOut.In(Bodies.Linked(m.Pir!, roots, n => modules.GetValueOrDefault(n)?.Pir));
+            var copy = Inliner.Run(cores == 1 ? folded : Splitting.Run(folded, roots, new(), null), roots);
             var seen = new Measure();
             if (b.Tick != Block.None) played.Add((copy, seen));
             return Watched(copy, memory, seen, () => 1);
         });
-        return played.Aggregate(0UL, (sum, p) => X64.Pipeline.Saturated(sum, Costed(p.Seen.Shared(p.Copy, 1), "tick", modules, core, tier).Time("tick", false)));
+        return played.Aggregate(0UL, (sum, p) => X64.Pipeline.Saturated(sum, Costed(p.Seen.Shared(p.Copy, 1), "tick", modules, core, tier, cores).Time("tick", false)));
     }
 
     /// <summary>An interpreter of <paramref name="copy"/> that counts into <paramref name="m"/> each branch, turn, clearing and quotient, at the weight of the moment.</summary>
@@ -345,11 +347,11 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
 
     static List<double> Turns(Module shared) => [.. shared.Functions.SelectMany(f => Rewrite.All(f.Body)).OfType<Loop>().Where(l => l.Usual is not null).Select(l => l.Usual!.Value)];
 
-    static Cost Costed(Module shared, string call, IReadOnlyDictionary<string, ModuleProduct> modules, X64.Core core, X64.Tier tier) {
+    static Cost Costed(Module shared, string call, IReadOnlyDictionary<string, ModuleProduct> modules, X64.Core core, X64.Tier tier, int cores = 1) {
         var code = X64.Linker.Compile(shared, [call], false, tier: tier);
         var costs = new Dictionary<string, Cost>(StringComparer.Ordinal);
         Cost Of(ModuleProduct m) => costs.TryGetValue(m.Name, out var k) ? k : costs[m.Name] = new(m.Machine!, core) { Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
-        return new Cost(code, core) { Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
+        return new Cost(code, core) { Cores = cores, Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
     }
 
     /// <summary>Results of replaying recorded calls through a block's call copy.</summary>

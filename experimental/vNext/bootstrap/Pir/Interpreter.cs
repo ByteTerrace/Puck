@@ -31,6 +31,10 @@ public sealed class Interpreter(Module module, byte[] memory) {
     public Action<Binary, BigInteger>? Divided { get; init; }
     /// <summary>Gets an optional callback invoked when a loop finishes with its iteration count.</summary>
     public Action<Loop, long>? Turned { get; init; }
+    /// <summary>Is told the address and the number of bytes of each load, store and <c>stack</c>.</summary>
+    public Action<Instr, long, int>? Reached { get; init; }
+    /// <summary>Is told the number of a step before it runs, and may hand it other carried values than the step before left. The last call, with -1, is for the results.</summary>
+    public Func<Loop, long, Func<Value, BigInteger[]>, BigInteger[][], BigInteger[][]>? Handing { get; init; }
     /// <summary>Reports the bytes in use of each buffer whose length is known only when the code runs.</summary>
     public Action<Stack, long>? Cleared { get; init; }
 
@@ -270,6 +274,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 var at = At(l.Address, l.Offset);
                 var t = l.Result.Type;
                 var size = Size(t.Element);
+                Reached?.Invoke(l, at, t.Lanes * size);
                 Set(l.Result, [.. Enumerable.Range(0, t.Lanes).Select(k => Read(t.Element, at + k * size))]);
                 break;
             }
@@ -278,6 +283,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 var t = s.Stored.Type;
                 var size = Size(t.Element);
                 var v = V(s.Stored);
+                Reached?.Invoke(s, at, t.Lanes * size);
                 for (var k = 0; k < t.Lanes; k++) {
                     Write(t.Element, at + k * size, v[k]);
                 }
@@ -315,6 +321,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                     top += (s.Bytes + 15) / 16 * 16;
                     Array.Resize(ref frames, Math.Max(frames.Length, top));
                 }
+                Reached?.Invoke(s, Frames + at, s.Bytes);
                 // What is not in use holds something else, so that a program that reads it is found out.
                 frames.AsSpan(at, s.Bytes).Fill(s.Used is null ? (byte)0 : (byte)0xCD);
                 if (s.Used is not null) {
@@ -400,6 +407,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 long turns = 0;
                 for (long iteration = 0; l.Bound == 0 || iteration < l.Bound; iteration++) {
                     turns = iteration + 1;
+                    carried = Handing?.Invoke(l, iteration, V, carried) ?? carried;
                     var ps = l.Body.Params;
                     var at = 0;
                     if (l.Index) {
@@ -419,6 +427,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                     }
                 }
                 Turned?.Invoke(l, turns);
+                carried = Handing?.Invoke(l, -1, V, carried) ?? carried;
                 for (var k = 0; k < l.Results.Count; k++) {
                     Set(l.Results[k], carried[k]);
                 }

@@ -37,6 +37,18 @@ public static unsafe class CoresLaws {
           return wrap(many * 1000003 + least * 31 + most)
         }
 
+        export fn lanes(to: &[u32; 200], from: [u32; 200]) -> u32 {
+          var sum = u32x3(0)
+          var least = u32x2(~0u32)
+          for i in 0..200 {
+            let x = from[i]
+            sum = wrap(sum + u32x3(x, i, x & 7))
+            least = min(least, u32x2(x, wrap(0 - i)))
+            to[i] = x
+          }
+          return wrap(sum.x + sum.y * 3 + sum.z * 5 + least.x + least.y)
+        }
+
         export fn counted(to: &[u32; 200], from: [u32; 200], first: u32 in 0..=200, n: u32 in 0..=200) -> u64 {
           var all: u64 = 5
           for i in first..n {
@@ -98,12 +110,12 @@ public static unsafe class CoresLaws {
 
     public static void Ranges() {
         Run(1, 60);
-        Assert.True(Differs(Met, "met", new Random(1), 60) is not null, "steps that meet eight apart were called free, and no order of their ranges showed it");
+        Assert.True(Differs(Met, "met", new Random(1), 60, new([], [], [], [], false)) is not null, "steps that meet eight apart were called free, and no order of their ranges showed it");
     }
 
     public static void Run(int seed, int runs) {
         var rng = new Random(seed);
-        foreach (var name in new[] { "fill", "sums", "counted", "scratch", "left", "found", "wrong" }) {
+        foreach (var name in new[] { "fill", "sums", "lanes", "counted", "scratch", "left", "found", "wrong" }) {
             Assert.True(Differs(Source, name, rng, runs) is null, Differs(Source, name, new Random(seed), runs) ?? $"`{name}` differs in some run of seed {seed}");
         }
     }
@@ -115,23 +127,23 @@ public static unsafe class CoresLaws {
     }
 
     /// <summary>Two arrays of 200 numbers, of which some leave a loop and some let a step fault.</summary>
-    static byte[] Drawn(Random rng) {
+    static byte[] Numbers(Random rng) {
         var memory = new byte[1600];
         var often = rng.Next(2, 60);
         for (var i = 0; i < 400; i++) BitConverter.GetBytes((uint)(rng.Next(often) == 0 ? rng.NextInt64(1L << 32) : rng.Next(1000) * 2240)).CopyTo(memory, 4 * i);
         return memory;
     }
 
-    /// <summary>Runs <paramref name="name"/> as written and in ranges, and returns what differs, or <see langword="null"/>.</summary>
-    static string? Differs(string source, string name, Random rng, int runs) {
+    /// <summary>Runs <paramref name="name"/> as written and in ranges, and returns what differs, or <see langword="null"/>. <paramref name="free"/> stands for what <see cref="Apart"/> says.</summary>
+    static string? Differs(string source, string name, Random rng, int runs, Apart.Free? free = null) {
         var written = Compiled(source);
-        var split = Compiler.Split.Run(written, (f, l) => f.Name == name && l.Bound == 200 ? (Trusted(f, l), 1) : null);
+        var split = Compiler.Split.Run(written, (f, l) => f.Name == name && l.Bound == 200 ? (free ?? Asked(written, f, l), 1) : null).Made;
         Verifier.Verify(split);
         Assert.True(split.Functions.Count > written.Functions.Count, $"no loop of `{name}` was split");
         Assert.Equal(Printer.Print(split), Printer.Print(Pir.Parser.Parse(Printer.Print(split))), $"`{name}` printed and parsed again");
         var takes = written.Functions.First(f => f.Name == name).Params;
         for (var run = 0; run < runs; run++) {
-            var memory = Drawn(rng);
+            var memory = Numbers(rng);
             var pointers = 0;
             BigInteger[][] args = [.. takes.Select(p => new BigInteger[] { p.Type == PType.Ptr ? 800 * pointers++ + 16 : rng.Next(201) })];
             var grain = rng.Next(1, rng.Next(2, 220));
@@ -156,41 +168,12 @@ public static unsafe class CoresLaws {
         return null;
     }
 
-    /// <summary>Takes a loop for free without asking whether it is: its sums are the carried values that each step adds to.</summary>
-    internal static Apart.Free Trusted(Function f, Loop l) {
-        var makers = Rewrite.All(f.Body).SelectMany(i => i.Defines.Select(d => (d.Name, i))).ToDictionary(StringComparer.Ordinal);
-        var next = (Next)l.Body.Body[^1];
-        var sums = new List<Gathered>();
-        for (var k = 0; k < l.Inits.Count; k++) {
-            var (of, ops, through) = (l.Body.Params[k + (l.Index ? 1 : 0)], new HashSet<Arith>(), new List<Instr>());
-            // A counter adds one as well, and the loop asks where it is.
-            if (Adds(next.Values[k]) && ops.Count == 1 && !Rewrite.All(l.Body).Any(i => i is Compare c && (c.A == of || through.Any(t => t.Defines.Contains(c.A))) && i.Uses.Any(u => u == l.Inits[k] || !Inside(u)))) sums.Add(new(k, ops.First(), through));
-
-            bool Adds(Value v) {
-                if (v == of) return true;
-                if (!makers.TryGetValue(v.Name, out var i)) return false;
-                switch (i) {
-                    case Binary { Op: Arith.Add or Arith.Min or Arith.Max } b when Adds(b.A) || Adds(b.B):
-                        ops.Add(b.Op);
-                        through.Add(b);
-                        return true;
-                    case Prove p when Adds(p.A):
-                        through.Add(p);
-                        return true;
-                    case If { Else: { } other } x: {
-                        var at = x.Results.ToList().IndexOf(v);
-                        return Adds(((Yield)x.Then.Body[^1]).Values[at]) && Adds(((Yield)other.Body[^1]).Values[at]);
-                    }
-                    default: return false;
-                }
-            }
-        }
-        var writes = Rewrite.All(l.Body).OfType<Pir.Store>().Select(s => Base(s.Address)).Distinct().ToArray();
-        return new(sums, [], writes, next.While is { } w && (l.Index || makers[w.Name] is If));
-
-        bool Inside(Value v) => l.Body.Params.Contains(v) || Rewrite.All(l.Body).Any(i => i.Defines.Contains(v));
-        Value Base(Value v) => makers.GetValueOrDefault(v.Name) switch { Offset o => Base(o.Address), Indexed x => Base(x.Address), _ => v };
-    }
+    /// <summary>What <see cref="Apart"/> says of a loop, which must be free.</summary>
+    static Apart.Free Asked(Module m, Function f, Loop l) => Apart.Of(m, f, l) switch {
+        Apart.Free free => free,
+        Apart.Not not => throw new LawFailure($"`{f.Name}` runs on one core: {not.Why}"),
+        _ => throw new LawFailure("no answer"),
+    };
 
     // ---- on the machine
 
@@ -270,16 +253,16 @@ public static unsafe class CoresLaws {
     static string? Wrong(Func<Native> stub, int seed, int runs) {
         var rng = new Random(seed);
         var written = Compiled(Source);
-        string[] names = ["fill", "sums", "counted", "scratch", "left", "found", "wrong"];
+        string[] names = ["fill", "sums", "lanes", "counted", "scratch", "left", "found", "wrong"];
         foreach (var cores in new[] { 1, 2, 4, 8 }) {
             var team = Team(stub, cores);
             foreach (var grain in new[] { 1, 13 }) {
-                var split = Compiler.Split.Run(written, (f, l) => l.Bound == 200 ? (Trusted(f, l), grain) : null);
+                var split = Compiler.Split.Run(written, (f, l) => l.Bound == 200 ? (Asked(written, f, l), grain) : null).Made;
                 using var code = Native.Load(Inliner.Run(split, names), names, split: Entry(team));
                 for (var run = 0; run < runs / 8; run++) {
                     var name = names[run % names.Length];
                     var takes = written.Functions.First(f => f.Name == name).Params;
-                    var memory = Drawn(rng);
+                    var memory = Numbers(rng);
                     var (at, pointers) = (Marshal.AllocHGlobal(1600), 0);
                     try {
                         Marshal.Copy(memory, 0, at, memory.Length);
