@@ -65,7 +65,7 @@ entries silently. Above 256 MiB, evict the oldest entries down to 128 MiB.
 It answers the next of these commands as a process of its own would, but .NET has already
 compiled the compiler there, and like a session it keeps the [pieces](../../spec/plan.md#pieces-of-a-function)
 of single functions. It takes one command at a time; a command that finds it at work
-does its own work. It ends after 10 minutes without a command, and within seconds after the
+does its own work. It ends after 5 minutes without a command, and within seconds after the
 compiler is built again or the checkout is deleted. It runs from a copy of the compiler in
 the user's local application data, so it holds no file of the checkout. Set `PUCK_ALONE=1`
 for commands that neither ask it nor leave one, as when you time a command.

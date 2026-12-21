@@ -69,7 +69,7 @@ public static class Program {
         A path is a .puck file or directory. The default output directory is out. Standard imports load automatically.
         For ask, rename, change, move and reference, separate complete programs with --and. Omitting paths selects
         the checkout's engine programs and worlds. Refactorings can edit those sources, including imported modules.
-        A command that compiles leaves a process ready that answers the next ones sooner. It ends after 10 minutes
+        A command that compiles leaves a process ready that answers the next ones sooner. It ends after 5 minutes
         without a command. Set PUCK_ALONE=1 to do without it.
         """;
 

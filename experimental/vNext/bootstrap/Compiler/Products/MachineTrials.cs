@@ -52,10 +52,18 @@ sealed unsafe class MachineTrials {
         return new();
     }
 
-    /// <summary>Starts the child, and has the back end make a function, beside other work: both take their time once, and trials will come.</summary>
+    /// <summary>Ends the children without a batch but for one, for a process that waits long for its next trials.</summary>
+    public static void Rest() {
+        while (idle.Count > 1 && idle.TryTake(out var one)) {
+            using var child = one.Result.child;
+            child.Kill();
+        }
+    }
+
+    /// <summary>Starts a child if none is there, and has the back end make a function, beside other work: both take their time once, and trials will come.</summary>
     public static void Expect() {
         if (!Runs) return;
-        Start();
+        if (idle.IsEmpty) Start();
         Task.Run(() => {
             var (x, y, sum, held) = (new Value("x", PType.U32), new Value("y", PType.U32), new Value("sum", PType.U32), new Value("held", PType.Bool));
             Instr[] body = [new Binary(sum, Arith.Add, Mode.Wrap, x, y), new Compare(held, Cmp.Lt, sum, y), new Return(new[] { held })];

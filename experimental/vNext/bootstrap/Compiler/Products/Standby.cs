@@ -21,7 +21,9 @@ static class Standby {
     public const string Verb = "--standby";
     /// <summary>The environment variable that has a command do its own work and leave nothing behind.</summary>
     public const string Alone = "PUCK_ALONE";
-    static readonly TimeSpan Idle = TimeSpan.FromMinutes(10);
+    static readonly TimeSpan Idle = TimeSpan.FromMinutes(5);
+    /// <summary>The bytes that it may keep on its heap while it waits. Past that it forgets <see cref="pieces"/>. The sources of a world and what is known of their functions take about half.</summary>
+    const long MostAtRest = 96L << 20;
     /// <summary>How often it looks whether it still has a use, and how long the command has to read the end of its answer.</summary>
     static readonly TimeSpan Look = TimeSpan.FromSeconds(5);
     /// <summary>How long the copy of a compiler that no command uses any more is kept.</summary>
@@ -110,7 +112,7 @@ static class Standby {
     // ---- the process that stays
 
     /// <summary>What the commands so far have learned of single functions. Each is known by all that it depends on, so commands for different programs share them.</summary>
-    static readonly Pieces pieces = new();
+    static Pieces pieces = new();
 
     /// <summary>Answers commands for the checkout around <paramref name="directory"/> until there is no more use for it.</summary>
     /// <param name="original">The compiler that this process is a copy of.</param>
@@ -129,8 +131,10 @@ static class Standby {
             // A working directory in the checkout would keep Windows from deleting it.
             Environment.CurrentDirectory = AppContext.BaseDirectory;
             var asked = pipe.WaitForConnectionAsync();
-            for (var since = Stopwatch.GetTimestamp(); !asked.Wait(Look); GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive)) {
+            var rests = false;
+            for (var since = Stopwatch.GetTimestamp(); !asked.Wait(Look); rests = true) {
                 if (Stopwatch.GetElapsedTime(since) > Idle || File.GetLastWriteTimeUtc(original) != built || !Directory.Exists(home)) return 0;
+                if (!rests) Rest();
             }
             try {
                 Reply(pipe);
@@ -139,6 +143,15 @@ static class Standby {
             }
             pipe.Disconnect();
         }
+    }
+
+    /// <summary>Gives back the memory that only the last commands needed.</summary>
+    static void Rest() {
+        MachineTrials.Rest();
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive);
+        if (GC.GetTotalMemory(false) <= MostAtRest) return;
+        pieces = new();
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive);
     }
 
     static void Reply(NamedPipeServerStream pipe) {
