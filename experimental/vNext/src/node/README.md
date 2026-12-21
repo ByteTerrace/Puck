@@ -33,7 +33,7 @@ A world with a sealed input depends on no other world until its tick has run.
 |---|---|---|
 | 1 preparing | `run`, from the boot record | the worker makes the first plan and sets tick 0, or empties the place |
 | 2 active | the tick thread, when that plan is ready | it ticks when due |
-| 3 dormant | the tick thread: its recording is played, or its seats' commands do not fit its plan | its state stays |
+| 3 dormant | the tick thread: its recording is played, or its input does not fit its plan | its state stays |
 
 When a world goes dormant the worker refuses pending switches and releases their memory. The last running plan and
 its last published scene stay in place. See [switch reports](../../spec/input.md#6-prepare-switch-and-report).
