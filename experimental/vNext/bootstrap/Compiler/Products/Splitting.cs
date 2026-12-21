@@ -15,7 +15,7 @@ public static class Splitting {
     /// <summary>A loop that allows more steps than this has a limit that says nothing, such as the greatest length of a view.</summary>
     public const long Most = 1 << 20;
     /// <summary>More picoseconds than an operation of PIR takes on average. A loop that is too short even so is not priced, as that takes as long as the rest of an edit.</summary>
-    const ulong Slowest = 10_000;
+    const ulong Slowest = 4_000;
 
     /// <summary>What was decided about a loop that may be long enough: <paramref name="Grain"/> steps in a range, or one core because of <paramref name="Why"/>, seen at <paramref name="Because"/>.</summary>
     /// <param name="Time">The usual picoseconds for the most steps on one core, or 0 if it was not priced.</param>
@@ -24,19 +24,38 @@ public static class Splitting {
     /// <summary>
     /// Splits the loops of the functions that <paramref name="roots"/> reach. Only the tick of a world comes to a loop often enough, and on a thread that has a team: other images stay as they are.
     /// </summary>
-    public static Module Run(Module m, IReadOnlyList<string> roots, Stages stages, Pieces? pieces) =>
-        roots.Contains("tick") && CallRecords.Recorded is null ? Decide(m, roots, stages, pieces).Made : m;
+    public static Module Run(Module m, IReadOnlyList<string> roots, Stages stages, Pieces? pieces) {
+        if (!roots.Contains("tick") || CallRecords.Recorded is not null) return m;
+        if (pieces is null) return Decide(m, roots, stages, null).Made;
+        // An edit asks again only about the functions that it changed, and those that call them.
+        var bodies = Bodies.Of(m, _ => null);
+        var kept = m.Functions.Select(f => pieces.Split(bodies[f.Name])).ToArray();
+        if (kept.Contains(null)) {
+            var asked = m.Functions.Where((_, k) => kept[k] is null).ToHashSet<Function>(ReferenceEqualityComparer.Instance);
+            var made = Decide(m, roots, stages, pieces, asked).Made.Functions.ToArray();
+            for (var k = 0; k < kept.Length; k++) {
+                if (kept[k] is not null) continue;
+                var steps = $"{m.Functions[k].Name}{Split.Suffix}";
+                kept[k] = [made[k], .. made[kept.Length..].Where(f => f.Name.StartsWith(steps, StringComparison.Ordinal))];
+                pieces.Split(bodies[m.Functions[k].Name], kept[k]!);
+            }
+        }
+        return kept.All(k => k!.Length == 1) ? m : m with { Functions = kept.Select((made, k) => made!.Length == 1 ? m.Functions[k] : made[0]).Concat(kept.SelectMany(k => k![1..])).ToArray() };
+    }
 
     /// <summary>Splits the loops that are worth it, and says what was decided about each long one.</summary>
-    public static (Module Made, IReadOnlyList<Decision> Decisions) Decide(Module m, IReadOnlyList<string> roots, Stages stages, Pieces? pieces) {
+    /// <param name="only">The functions whose loops are asked about, or null for all.</param>
+    public static (Module Made, IReadOnlyList<Decision> Decisions) Decide(Module m, IReadOnlyList<string> roots, Stages stages, Pieces? pieces, HashSet<Function>? only = null) {
         var functions = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         var weights = new Dictionary<string, ulong>(StringComparer.Ordinal);
         var decisions = new List<Decision>();
         var free = new Dictionary<Loop, (Function Function, Apart.Free Free)>(ReferenceEqualityComparer.Instance);
+        var (apart, counts) = (Apart.Asked(m, faults: true), new Dictionary<Function, Func<Loop, bool>>(ReferenceEqualityComparer.Instance));
         // First as if each were worth it, to have the functions of their steps to price.
         var tried = Split.Run(m, (f, l) => {
-            if (l.Bound is 0 or > Most || Times(Weight(l.Body), (ulong)l.Bound * Slowest) < Least) return null;
-            switch (Apart.Of(m, f, l, faults: true)) {
+            if (only?.Contains(f) == false || l.Bound is 0 or > Most || Times(Weight(l.Body), (ulong)l.Bound * Slowest) < Least) return null;
+            if (!(counts.TryGetValue(f, out var known) ? known : counts[f] = Split.Counts(f))(l)) return null;
+            switch (apart(f, l)) {
                 case Apart.Free one:
                     free[l] = (f, one);
                     return (one, 1);
@@ -70,7 +89,7 @@ public static class Splitting {
     static ulong Time(Module cpu, string steps, Stages stages, Pieces? pieces) {
         // Both images split the same loops, so that they have the same functions: the end that every processor has decides.
         var code = Linker.Both(cpu, [steps], stages, pieces).Low;
-        ulong Priced() => new Cost(code, Zen2.Core).Time(steps, false);
+        ulong Priced() => new Cost(code, Zen2.Core).About(steps);
         return pieces is null ? Priced() : pieces.Price(Digest.Of(Records.Of(new Tiered<MachineCode>(code))), Priced);
     }
 }

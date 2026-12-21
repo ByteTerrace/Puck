@@ -39,13 +39,19 @@ public abstract record Apart {
 
     /// <summary>Asks about <paramref name="l"/>, which stands in the body of <paramref name="f"/>. Functions that it calls are read from <paramref name="m"/>.</summary>
     /// <param name="faults">Whether whoever runs the steps lets the fault of the earliest one stand, and drops it if a step before that one left the loop. Without that, a step that may fault is not free.</param>
-    public static Apart Of(Module m, Function f, Loop l, bool faults = false) => new Steps(m, f, l, faults).Answer();
+    public static Apart Of(Module m, Function f, Loop l, bool faults = false) => Asked(m, faults)(f, l);
+
+    /// <summary>Asks about many loops of one module, as <see cref="Of"/> does about one, and reads each function that they call once.</summary>
+    public static Func<Function, Loop, Apart> Asked(Module m, bool faults = false) {
+        var summaries = new Dictionary<string, Steps.Summary?>(StringComparer.Ordinal);
+        return (f, l) => new Steps(m, f, l, faults, summaries).Answer();
+    }
 }
 
 /// <summary>Reads one function for <see cref="Apart"/>: where its addresses lie, what its values can be, and what a loop carries.</summary>
 sealed class Steps {
     /// <summary>A whole range of values, both ends included.</summary>
-    readonly record struct Ends(BigInteger Low, BigInteger High) {
+    internal readonly record struct Ends(BigInteger Low, BigInteger High) {
         public static Ends operator +(Ends a, Ends b) => new(a.Low + b.Low, a.High + b.High);
         public static Ends operator *(Ends a, BigInteger by) => by.Sign < 0 ? new(a.High * by, a.Low * by) : new(a.Low * by, a.High * by);
         public Ends Both(Ends b) => new(BigInteger.Min(Low, b.Low), BigInteger.Max(High, b.High));
@@ -70,7 +76,7 @@ sealed class Steps {
     sealed record Access(Instr By, bool Writes, Line? At, Line? Near, Ends Bytes);
 
     /// <summary>What a function reads and writes through each of its parameters, in bytes from the pointer, and what else it does.</summary>
-    sealed record Summary(Dictionary<int, Ends> Reads, Dictionary<int, Ends> Writes, bool Elsewhere, bool Keeps, string? Stops);
+    internal sealed record Summary(Dictionary<int, Ends> Reads, Dictionary<int, Ends> Writes, bool Elsewhere, bool Keeps, string? Stops);
 
     /// <summary>What a value is on one way through a body: <c>Of + Plus</c>, or a constant when <c>Of</c> is empty. If it <c>Wraps</c>, the sum holds in the low bits only, and says nothing of an order or an address.</summary>
     readonly record struct Known(string Of, BigInteger Plus, bool Wraps = false);
@@ -97,9 +103,7 @@ sealed class Steps {
     /// <summary>The bases whose address goes into memory anywhere in the function: a pointer read from memory may be one of them. Null stands for one that nothing names.</summary>
     HashSet<string?>? kept;
 
-    public Steps(Module module, Function function, Loop loop, bool faults) : this(module, function, loop, faults, new(StringComparer.Ordinal)) { }
-
-    Steps(Module module, Function function, Loop? loop, bool faults, Dictionary<string, Summary?> summaries) {
+    public Steps(Module module, Function function, Loop? loop, bool faults, Dictionary<string, Summary?> summaries) {
         (this.module, this.function, this.loop, this.faults, this.summaries) = (module, function, loop, faults, summaries);
         foreach (var i in Rewrite.All(function.Body)) {
             foreach (var d in i.Defines) made[d.Name] = i;

@@ -112,6 +112,12 @@ public sealed class Cost(MachineCode code, Core core) {
         return each.Contains(ulong.MaxValue) ? ulong.MaxValue : (ulong)(each.Aggregate(UInt128.Zero, (sum, x) => sum + x) / (uint)each.Length);
     }
 
+    /// <summary>Returns the usual picoseconds from the first slot alone with every guess right, for a question that an edit waits for and that a tenth more or less does not change.</summary>
+    public ulong About(string function) {
+        Resolve();
+        return Core.Picoseconds(Run(function, false, false, 0).At.Cycles);
+    }
+
     /// <summary>The picoseconds of one run from <paramref name="slot"/> of the first dispatch group.</summary>
     ulong Once(string function, bool longest, int slot) {
         // A way of the code costs what it takes with every guess right, and the core's share of what more it takes with every guess wrong.

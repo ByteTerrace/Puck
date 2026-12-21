@@ -23,6 +23,7 @@ public sealed class Pieces {
     readonly Dictionary<(string Module, Digest Text), Inlining> inlined = [];
     readonly Dictionary<Digest, (Tiered<FunctionCode> Code, int[] Marks)> emitted = [];
     readonly Dictionary<Digest, ulong> prices = [];
+    readonly Dictionary<Digest, Function[]> split = [];
     readonly Lock gate = new();
     /// <summary>Counts of bodies checked, inlined, and emitted fresh vs. reused from cache since session creation.</summary>
     public int Checks, Inlined, Emitted, KeptChecked, KeptInlined, KeptEmitted;
@@ -144,6 +145,21 @@ public sealed class Pieces {
             Emitted++;
         }
         return made;
+    }
+
+    /// <summary>
+    /// Returns a function as <see cref="Splitting"/> leaves it, with those of its loops' steps after it, or null if it was not decided about. <paramref name="of"/> is the digest of its body
+    /// and of all that it calls, on which the steps and their price hang.
+    /// </summary>
+    internal Function[]? Split(Digest of) {
+        lock (gate) return split.GetValueOrDefault(of);
+    }
+
+    internal void Split(Digest of, Function[] made) {
+        lock (gate) {
+            if (split.Count >= Most) split.Clear();
+            split[of] = made;
+        }
     }
 
     /// <summary>Returns the price of the steps of a loop (<see cref="Splitting"/>), which hangs on their machine code alone. The decision to split is in the text of the function that has the loop, and so in its keys.</summary>

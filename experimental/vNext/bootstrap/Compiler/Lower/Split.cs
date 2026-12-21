@@ -14,6 +14,8 @@ namespace Puck.Compiler;
 /// have run by then, so this is done only where nothing reads what the steps wrote: not a step, which would find it written, and not what follows.
 /// </remarks>
 public sealed class Split {
+    /// <summary>Stands between the name of a function and the number of its loop in the name of the function of that loop's steps.</summary>
+    public const string Suffix = FunctionSymbol.Made + "steps";
     /// <summary>The bytes that one core writes at a time without taking them from another.</summary>
     const int Line = 64;
 
@@ -102,6 +104,9 @@ public sealed class Split {
         return null;
     }
 
+    /// <summary>Returns which loops of a function count their steps as <c>for</c> does. No other can be split.</summary>
+    public static Func<Loop, bool> Counts(Function f) => new Split(f, (_, _) => null) is var split ? l => split.Counted(l) is not null : _ => false;
+
     static int At(Seq<Value> all, Value v) => all.ToList().IndexOf(v);
     Instr? Maker(Value v) => makers.GetValueOrDefault(v.Name);
     BigInteger? Constant(Value v) => Maker(v) is Const { Result.Type: { IsVector: false, IsFloat: false } } c ? Literals.Value(c.Result.Type, c.Lanes[0]) : null;
@@ -145,7 +150,7 @@ public sealed class Split {
         // The ranges after the step that left have added to the sums, and may have written.
         if (free.Leaves && free.Sums.Count > 0) return Not("a step can leave the loop, and the steps after it would have been added up");
         if (free.Leaves && !Unread(l, steps, free.Writes, here)) return Not("a step can leave the loop, and what the steps after it write can still be read. Write into a `stack` buffer, and copy that after the loop");
-        var name = $"{function.Name}{FunctionSymbol.Made}steps{made.Count + 1}";
+        var name = $"{function.Name}{Suffix}{made.Count + 1}";
         var counts = free.Counts.ToDictionary(c => c.Carry, c => c.Step);
         if (steps.Counter >= 0 && counts.GetValueOrDefault(steps.Counter) != 1) return Not("a step changes the count");
         var summed = free.Sums.Select(s => s.Carry).ToHashSet();

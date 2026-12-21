@@ -226,15 +226,34 @@ public static unsafe class CoresLaws {
         Assert.True(Wrong(Stub(("while event < was unbounded", "while was == nothing unbounded")), 1, 4000) is not null, "a loop that takes the first step to leave and not the least was not noticed");
     }
 
-    /// <summary>Whether each of 200 steps has written its number once the loop returns. What the steps use stays, as a late helper may still read it.</summary>
+    /// <summary>
+    /// Whether each of 200 steps has written its place once the loop returns, in twenty runs in which a helper took part. A helper works ten times as long at a step as the caller, so
+    /// that it is at one when the caller has none left. What the steps use stays, as a late helper may still read it.
+    /// </summary>
     static bool Ended(Func<Native> stub) {
         var steps = Native.Load("""
             module late
             fn @steps(%to: ptr, %from: u32, %end: u32, %place: u32) -> (u32) effect sim {
               %one = const u32 1
+              %zero = const u32 0
+              %few = const u32 20000
+              %many = const u32 200000
+              %own = eq %place, %zero
+              %turns = select %own, %few, %many
+              %rest, %taken = loop bound 200000 ends carry(%n: u32 = %turns, %x: u32 = %one) -> (u32, u32) {
+                %y = mul.wrap %x, %few
+                %z = xor %y, %n
+                %m = sub.wrap %n, %one
+                %on = ne %m, %zero
+                next %m, %z while %on
+              }
+              %room = offset %to + 800
+              %mine = index %room, %place, 4
+              store %taken, %mine + 0
+              %who = add.wrap %place, %one
               %last = loop bound 200 ends carry(%i: u32 = %from) -> (u32) {
                 %p = index %to, %i, 4
-                store %one, %p + 0
+                store %who, %p + 0
                 %next = add %i, %one
                 %more = lt %next, %end
                 next %next while %more
@@ -244,11 +263,14 @@ public static unsafe class CoresLaws {
             """, ["steps"]);
         kept.Add(steps);
         var team = Team(stub, 4);
-        for (var run = 0; run < 20; run++) {
-            var to = Marshal.AllocHGlobal(800);
-            new Span<byte>((void*)to, 800).Clear();
+        for (var (run, helped) = (0, 0); helped < 20; run++) {
+            Assert.True(run < 2000, "no helper took part in 2000 loops");
+            var to = Marshal.AllocHGlobal(1600);
+            new Span<byte>((void*)to, 1600).Clear();
             Enter.Puck(Entry(team), to, 0, 200, 1, steps.Body("steps"));
-            if (new Span<uint>((void*)to, 200).Contains(0u)) return false;
+            var wrote = new Span<uint>((void*)to, 200);
+            if (wrote.Contains(0u)) return false;
+            if (wrote.ContainsAnyExcept(1u)) helped++;
         }
         return true;
     }
