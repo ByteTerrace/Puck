@@ -554,8 +554,8 @@ fn total(count: u32 in 0..=9) -> u32 {
 `where T in any` says that a function or a struct does not care what `T` is.
 
 ```puck
-export fn place(of: [T], that: fn(it: T) -> bool) -> u32? where T in any {
-  for i in 0..length(of) { if that(it = of[i]) { return i } }
+export fn find_index(items: [T], predicate: fn(it: T) -> bool) -> u32? where T in any {
+  for i in 0..length(items) { if predicate(it = items[i]) { return i } }
   return none
 }
 
@@ -574,7 +574,7 @@ let slot = Lists.find_index(items = units, predicate = (it) { it.owner == 0 }) e
 - Only a result can be `T?` in such a function. In a struct a member can be one,
   but a function that leaves `T` open cannot read it.
 - The function is checked once, where it stands, so its callers never see a
-  mistake inside it. An `property` draws `u32` for `T`, since code that only moves and
+  mistake inside it. A `property` draws `u32` for `T`, since code that only moves and
   compares values treats all types alike.
 - One type parameter, and no other clause beside it but [facts](#facts).
 - Types that lie in memory alike share one copy of the code. It is the code
@@ -586,7 +586,7 @@ A struct can leave a type open too, and is then a struct for each type:
 export struct Queue { items: [T; 32] first: u32 in 0..32 = 0 count: u32 in 0..=32 = 0 } where T in any
 export fn push(to: &Queue(T), it: T) -> bool where T in any { ... }
 
-state { Queues.Queue(s.Queue(Order) }
+state { orders: Queues.Queue(Order) }
 ```
 
 `Queue(Order)` is as any other struct in state, saves, edits and exports. Written as
@@ -602,12 +602,12 @@ picks the steps, and a block whose one value is that of each step.
 let moored = count(for b in boats where b.moored)
 let tonnage = sum(for b in boats where b.moored { b.cargo })
 let alert = any(for b in boats where b.distress)
-let open = all(for i in 0..8 { depths[i] >= 4 })
+let open = all(for d in depths { d >= 4 })
 let deepest = max(for (id, b) in boats where not b.moored { b.draft }) else 0
 ```
 
-- The loop goes over a range or the members of a population, as `for` does. Without a block, the value of a step is
-  what it goes over: `sum(for i in 0..8)` is 28.
+- The loop goes over a range, the elements of an array or a view, or the members of a population, as `for` does.
+  Without a block, the value of a step is what it goes over: `sum(for i in 0..8)` is 28.
 - `count` gives a `u32` up to the most steps, and takes no block (`T018`). `any` is `false` and `all` is `true` where no
   step is picked; `all` needs a block. `sum` takes numbers whose sum over the most steps fits their type (`R001`
   otherwise: give the block a wider type). `min` and `max` give `T?`, `none` where no step is picked.
@@ -667,6 +667,12 @@ the ends of its place: `let area: u256 = w * h else { ... }`. Such a value stand
 declares one. Bare integer endpoints give `u32`, or `i32` if either is
 negative. `while c bound N` tests before each iteration. Only node code
 permits `while c unbounded`.
+
+`for d in depths` goes over the elements of an array, a view or a table of
+numbers, first to last. It is `for i in 0..length(depths)` with `d` standing
+for `depths[i]`: it is checked as that loop and compiles to the same code.
+The element is read and not written, and is a value (`T048`): to change an
+element, or to go over structs that hold arrays, count and write `depths[i]`.
 
 `bound N` sets the iteration limit (at most 2³² − 1). A counted loop ends by
 itself and needs none, unless its range allows more iterations than that, as
@@ -941,7 +947,7 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 - A loop costs what the living cost, and a look at one word for each 64 places. A loop that adds members notes their names first.
 - After a removal no reference to a member of that population is used any more (`E014`), since it can be the one that went.
 - Members can have [scripts](#scripts), as in `flock[id].graze(bites = 3)`.
-- A member can hold arrays, such as `Queues.Queue(s.Queue(Order)`. `add(Unit(side = 1))` makes it in its place, and
+- A member can hold arrays, such as `orders: Queues.Queue(Order)`. `add(Unit(side = 1))` makes it in its place, and
   `add(other)` copies one that lies elsewhere. It is not a value then: `for u in units` and `if let u = units[id]` name it where
   it lies, to read, and with `&` to write. So it ends with a removal like any reference,
   and with a call through the input of the module that has it.
@@ -1551,4 +1557,5 @@ A file whose comments say what the check says of it is a [case](../cases/README.
 that diagnostic there, with how its edit is trusted and texts that it holds, and `// edits mend it` that its edits make a
 program that checks. `puckc check` of a case passes when the check says what the case says, and `--fix` leaves the case as
 it is. `puckc check --each cases` checks each file there as a program of its own, and `puckc check --say <path>` writes what
-the check says into a file.
+the check says into a file. A code block of a page that begins with `module` is a whole program, and `--each` checks it;
+each paragraph of another block has to read as a part of one.

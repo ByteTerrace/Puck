@@ -190,6 +190,8 @@ public static class Plants {
     public const string OppositeUnasked = "opposite unasked";
     /// <summary>An <c>until</c> that is never asked while its script waits inside it (front/cases, cases/until.puck).</summary>
     public const string UntilUnasked = "until unasked";
+    /// <summary>A walk over the elements of a view that leaves the first one out (front/queries).</summary>
+    public const string WalkSkips = "walk skips";
     /// <summary>A missing answer that is equal to every value (front/given).</summary>
     public const string NoneEqual = "none equal";
     /// <summary>A query whose `where` picks every step (front/queries).</summary>

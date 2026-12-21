@@ -455,7 +455,14 @@ public sealed partial class Checker {
         if (memberName is not { } m) {
             return null;
         }
+        // A table of numbers is no place, so it is asked for before the place is.
+        if (home.Kind == SyntaxKind.Name && !locals.ContainsKey(home.Text) && constants.ContainsKey(home.Text) && LevelsOf(home) is null && ResolveTable(home.Text, home.Span) is { } table) {
+            return Walk(s, over, home, m, pair, writes, body, result, null, table, Refused);
+        }
         var bound = home.Kind is SyntaxKind.Name or SyntaxKind.Select ? BindPlace(home, null, writable: writes) : Bind(home, null);
+        if (bound.Type is Ty.Array or Ty.View) {
+            return Walk(s, over, home, m, pair, writes, body, result, bound, null, Refused);
+        }
         Statement? Refused() {
             // Still check the body, with members of no known type, so that other errors are told.
             Havoc(body);
@@ -475,8 +482,8 @@ public sealed partial class Checker {
         if (bound is not MemoryRead { Type: Ty.Population p } at) {
             if (!bound.Type.IsUnknown) {
                 Error("T048", over.Span, new($"Cannot go over `{home.Text}`, which has type `{bound.Type}`") {
-                    Note = "A loop goes over the numbers of a range, such as `0..8`, or over the members of a population.",
-                    Help = bound.Type.Scalar is { IsInt: true } ? $"Write `0..{home.Text}`." : bound.Type is Ty.Array or Ty.View ? $"Write `0..length({home.Text})`, and read `{home.Text}[{s.TextOf(m)}]`." : null,
+                    Note = "A loop goes over the numbers of a range, such as `0..8`, over the elements of an array or a view, or over the members of a population.",
+                    Help = bound.Type.Scalar is { IsInt: true } ? $"Write `0..{home.Text}`." : null,
                 }, Stand(over.Span, "0..1"));
             }
             return Refused();

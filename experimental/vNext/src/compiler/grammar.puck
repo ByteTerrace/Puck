@@ -2066,11 +2066,22 @@ positional fn join_compound(p: &Parser, mark: u32, sign: u32, operand: u32, join
 
 positional fn if_statement(p: &Parser, mark: u32) {
   take(&p)
+  let began = tok(&p, p.at).start
   if is_at(&p, "let") { local(&p, p.pending_count, false) } else { expression(&p) }
   if is_at(&p, "then") {
     then_else(&p, mark)
     end_statement(&p, mark)
     return
+  }
+  // `if lit[y][x] else false {`: a value that may be missing is no condition, and an `else` before the block would
+  // read as the other side of the `if`. What stands in its place is read, so that the block after it is found.
+  if is_at(&p, "else") and peek(&p, 1) != .OpenBrace {
+    let word = tok(&p, p.at)
+    let rest = p.pending_count
+    take(&p)
+    expression(&p)
+    report_of(&p, .S001, 6, word.start, span_end(word), began, after_prev(&p))
+    close(&p, rest, .Error)
   }
   block(&p)
   if is_at(&p, "else") {

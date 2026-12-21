@@ -1,0 +1,16 @@
+/// An answer that may be missing, chosen in one line: the result's type reaches both sides of `if ... then ... else`,
+/// so one of them can be `none`.
+module Arms
+
+// `x` as a digit, where it is one.
+fn digit(x: i32) -> u8? { return if x >= 0 and x <= 9 then u8(x) else none }
+
+// The larger of two numbers, unless they are equal.
+fn larger(a: u32, b: u32) -> u32? { return if a > b then a else if b > a then b else none }
+
+example {
+  digit(x = 7) == 7
+  not (digit(x = 12) == 12)
+  larger(a = 2, b = 5) == 5
+  not (larger(a = 4, b = 4) == 4)
+}

@@ -585,7 +585,10 @@ public sealed partial class Checker {
             foreach (var (p, at) in f.Parameters.Select((p, at) => (p, at)).Where(x => !x.p.Type.IsUnknown && !Edges.Makes(x.p.Type)).ToList()) {
                 Error("X003", p.Span, new($"`property` cannot generate `{p.Type}` values for parameter `{p.Name}`") {
                     Note = "It draws numbers, `bool`, enums, vectors, structs, optional values of these and read-only views of them.",
-                    Help = "Use an explicit `example` block for this case.",
+                    // A reference to a struct is drawn as its members are: as parameters, set on a value made where the block is.
+                    Help = p.Type.ToString() is ['&', .. var of] && !of.StartsWith('[')
+                        ? $"Draw the members that the block needs as parameters, and set them on `let {p.Name} = stack({of})` in the block; or write an `example`."
+                        : "Use an explicit `example` block for this case.",
                 }, Stand(s.Span, ""));
                 f.Parameters[at] = new Variable(p.Name, Ty.Unknown, VariableKind.Parameter, p.Span, at);
             }
@@ -659,7 +662,7 @@ public sealed partial class Checker {
             f = several[kind];
         } else if ((f = preceding) is null) {
             Error("X001", call.Span, new("No `property` block precedes this `example`") {
-                Help = "Add an `property` block before this `example`, or remove the `property(...)` call.",
+                Help = "Add a `property` block before this `example`, or remove the `property(...)` call.",
             }, Stand(s.Span, ""));
             return null;
         }
@@ -1838,8 +1841,18 @@ public sealed partial class Checker {
         } else if (s.Nodes[^2].Kind == SyntaxKind.Block) {
             Otherwise(s.Nodes[^2], result);
         }
+        return Counted(s.TextOf(n), n.Span, bare ? n.End : null, body, result, first, end, blocks, extra, trips, bound, asked);
+    }
+
+    /// <summary>
+    /// The loop that counts from <paramref name="first"/> up to <paramref name="end"/> with its body: what `for i in a..b` is once its
+    /// ends are known, and what a walk over the elements of a view counts with. <paramref name="walks"/> names the element of a walk
+    /// for the body and gives the statement that reads it at the start of each turn.
+    /// </summary>
+    Statement? Counted(string name, Span named, int? bareEnd, Syntax body, Ty result, Expr first, Expr end, Expr blocks, int extra, BigInteger trips, long bound, List<Statement>? asked,
+        Func<Variable, (Variable Each, Statement Reads)>? walks = null) {
         // Capture the range endpoint once before entry so mutations inside the body cannot affect it.
-        var stop = new Variable("stop", end.Type, VariableKind.Local, n.Span);
+        var stop = new Variable("stop", end.Type, VariableKind.Local, named);
         Become(Whole(stop), end);
         // For non-negative x / per, record stop * per <= x (negative division rounds toward zero, above x / per).
         var block = Unled(blocks) is Operate { Op: Arith.Div, A.Range.Low.Sign: >= 0 } div && Unled(div.B) is Literal { Range.Low: var per } && per > 1 && per <= int.MaxValue ? (int)per : 0;
@@ -1849,11 +1862,11 @@ public sealed partial class Checker {
         var all = Accumulators(body);
         var relations = Relations(body);
         Havoc(body);
-        var counter = new Variable(s.TextOf(n), first.Type, VariableKind.Local, n.Span);
+        var counter = new Variable(name, first.Type, VariableKind.Local, named);
         Introduce(counter);
         turning.Add(counter);
-        if (bare) {
-            counters[counter] = n.End;
+        if (bareEnd is { } written) {
+            counters[counter] = written;
         }
         var before = flow;
         flow = before.Clone();
@@ -1867,6 +1880,8 @@ public sealed partial class Checker {
         if (block > 0) {
             flow.Learn(new Term(counter, -block), block * (1 - extra), new Term(stop, -block));
         }
+        // A walk reads its element first in each turn; the name of the element is known to the body from here on.
+        var walked = walks?.Invoke(counter);
         var turns = BigInteger.Clamp(trips, 0, bound);
         var gained = Gains(body, result, all);
         Reach(flow, all, gained, BigInteger.Max(0, turns - 1));
@@ -1876,7 +1891,9 @@ public sealed partial class Checker {
         var paced = all.Where(a => a.Of.Type.Pir is { IsInt: true, IsVector: false } && gained.TryGetValue(KeyOf(a.Of), out var gain) && gain.High <= 1 && !a.Start.IsEmpty).ToList();
         paced.ForEach(a => flow.Learn(new Term(a.Of.Root, a.Of.Leaf), first.Range.Low - a.Start.High, new Term(counter, 0)));
         var statements = Loop(body, result, all, turns);
-        if (showing && current.Lets.Count < ExampleReport.MostLets) {
+        if (walked is { } reads) {
+            statements = new Seq<Statement>(statements.Prepend(reads.Reads));
+        } else if (showing && current.Lets.Count < ExampleReport.MostLets) {
             statements = new Seq<Statement>(statements.Prepend(Report(ExampleReport.Lets + ExampleReport.Let * current.Lets.Count, new Read(Whole(counter)))));
             current.Lets.Add(counter);
         }
@@ -1885,6 +1902,7 @@ public sealed partial class Checker {
         if (first.Range.High <= end.Range.Low + extra) {
             paced.ForEach(a => flow.Learn(new Term(a.Of.Root, a.Of.Leaf), first.Range.Low - extra - a.Start.High, new Term(stop, 0)));
         }
+        if (walked is { } done) Retire(done.Each);
         Retire(counter);
         turning.Remove(counter);
         this.before = asked;
@@ -1962,7 +1980,12 @@ public sealed partial class Checker {
                     return new Leave(maybe.Of is Ty.View ? new Build(maybe, new Expr[] { Constant(Ty.Ptr, 0), Number(ulong.MaxValue) })
                         : new Build(maybe, maybe.Leaves.Select(l => (Expr)new Literal(new Ty.Plain(l), Enumerable.Repeat(UInt128.Zero, l.Lanes).ToArray())).ToArray()));
                 }
-                var answer = node.Kind is SyntaxKind.Invoke or SyntaxKind.Instead || KeptIn(node) is not null ? Opened(BindPlace(node, maybe.Of)) : null;
+                // `return if x > 0 then x else none`: a choice with `none` on one side is a value that may be missing. It is bound
+                // as a local of the result's type would take it, so that the type reaches both sides, and given as that local would be.
+                bool Misses(Syntax arm) => Ungroup(arm) is var inner && (inner is { Kind: SyntaxKind.Name, Text: "none" } && Find("none") is null
+                    || inner is { Kind: SyntaxKind.Conditional, Nodes.Count: 3 } && inner.Nodes.Skip(1).Any(Misses));
+                var answer = node.Kind is SyntaxKind.Invoke or SyntaxKind.Instead || KeptIn(node) is not null ? Opened(BindPlace(node, maybe.Of))
+                    : Ungroup(node) is { Kind: SyntaxKind.Conditional } choice && Misses(node) && maybe.Of.IsKept ? Opened(Perhaps(choice, Ty.Enum.Perhaps(maybe.Of))) : null;
                 if (answer is { Type: Ty.Maybe } && Same(answer.Type, maybe) && Passes(answer, maybe.Of)) {
                     var passes = new Leave(answer);  // Propagates `none` directly from the callee.
                     said[passes] = node.Span;

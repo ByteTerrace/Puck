@@ -53,6 +53,25 @@ public static class Cases {
             if (last.All.Count > 0) told.Add($"its edits leave {Count(last.All.Count, "diagnostic")}:\n{string.Join('\n', last.All)}");
         }
         if (result.All.Count == 0) told.AddRange(new Trials().Try(result).Select(d => d.ToString()!));
+        if (result.All.Count == 0) told.AddRange(Unmade(result));
+        return told;
+    }
+
+    /// <summary>
+    /// Waits for the code of every module, which is made beside the check, and tells where making it was refused or failed. A check
+    /// that ended before would call a program good that cannot be built: tests ask only for the code that they run.
+    /// </summary>
+    public static List<string> Unmade(Compiled result) {
+        var told = new List<string>();
+        foreach (var m in result.Modules.Values.OrderBy(m => m.Name, StringComparer.Ordinal)) {
+            try {
+                _ = m.Made;
+            } catch (Formats.Refusal r) {
+                told.Add($"{m.Name}: error {r.Code}: {r.Message}");
+            } catch (Exception e) when (e is not OutOfMemoryException) {
+                told.Add($"{m.Name}: the compiler failed while it made the module's code, which is a fault of puckc and not of the program: {e.GetType().Name}: {e.Message}\n{e.StackTrace?.Split('\n')[0].Trim()}");
+            }
+        }
         return told;
     }
 
@@ -175,14 +194,68 @@ public static class Cases {
     /// <summary>Checks each `.puck` file under <paramref name="paths"/> as a program of its own, with the standard modules that it imports,
     /// and returns the files with what is wrong in each (<see cref="Check"/>).</summary>
     public static (List<string> Files, List<string>[] Told) Each(IEnumerable<string> paths) {
-        var files = Files.Given(paths);
+        var given = paths.ToList();
+        var files = Files.Given(given);
+        // A page (`.md`) is checked as its code blocks are (<see cref="Page"/>).
+        files.AddRange(given.SelectMany(p => Directory.Exists(p) ? Directory.EnumerateFiles(p, "*.md", SearchOption.AllDirectories) : p.EndsWith(".md", StringComparison.Ordinal) ? [p] : []).Select(Path.GetFullPath).Distinct().Order(StringComparer.Ordinal));
         var told = new List<string>[files.Count];
         Parallel.For(0, files.Count, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, i => {
+            if (files[i].EndsWith(".md", StringComparison.Ordinal)) {
+                told[i] = Page(Path.GetFileName(files[i]), File.ReadAllText(files[i]).ReplaceLineEndings("\n"));
+                return;
+            }
             var found = Files.Find([files[i]]);
             var root = Files.Root(found);
             told[i] = Check([.. found.Select(f => Files.Read(root, f))], new Session());
         });
         return (files, told);
+    }
+
+    /// <summary>
+    /// Checks the code blocks of a page (<c>```puck</c>) and returns what is wrong in them. A block that begins with <c>module</c>, after
+    /// comments, is a whole program and is checked as a case is, with the standard modules it imports. Another block is a
+    /// part of one: each of its paragraphs has to read as module items, as the members of a <c>state</c>, as the statements of a
+    /// function or the members of a <c>world</c>, where a lone <c>...</c> stands for code left out. What is told stands at the lines of the page.
+    /// </summary>
+    public static List<string> Page(string path, string text) {
+        var told = new List<string>();
+        var lines = text.Split('\n');
+        for (var i = 0; i < lines.Length; i++) {
+            if (lines[i].TrimEnd() != "```puck") continue;
+            var start = i + 1;
+            var end = start;
+            while (end < lines.Length && !lines[end].StartsWith("```", StringComparison.Ordinal)) end++;
+            var block = lines[start..end];
+            i = end;
+            // Blank lines stand before the code, so that a message gives the line of the page.
+            string Placed(int at, string[] code) => new string('\n', at) + string.Join('\n', code) + "\n";
+            if (block.FirstOrDefault(l => l.Trim().Length > 0 && !l.TrimStart().StartsWith("//", StringComparison.Ordinal)) is { } first && (first.StartsWith("module ", StringComparison.Ordinal) || first.StartsWith("raw module ", StringComparison.Ordinal))) {
+                told.AddRange(Check(Files.Complete(new Source(path, Placed(start, block))), new Session()));
+                continue;
+            }
+            for (var p = 0; p < block.Length;) {
+                while (p < block.Length && block[p].Trim().Length == 0) p++;
+                var q = p;
+                while (q < block.Length && block[q].Trim().Length > 0) q++;
+                if (q == p) break;
+                var part = string.Join('\n', block[p..q].Select(l => l.Trim() == "..." ? "" : l.Replace("{ ... }", "{ }", StringComparison.Ordinal)));
+                var at = start + p;
+                // Each reading opens on the line above the paragraph, which is blank or the fence, and closes below it.
+                Diagnostics? said = null;
+                foreach (var (open, close) in new[] { ("", ""), (" state {", "}"), (" fn page() {", "}"), (" world page {", "}") }) {
+                    var d = new Diagnostics();
+                    Front.Parse(new Source(path, $"{new string('\n', at - 1)}module Page{open}\n{part}\n{close}\n"), d);
+                    if (!d.Any) {
+                        said = null;
+                        break;
+                    }
+                    said ??= d;
+                }
+                if (said is not null) told.Add($"{path}:{at + 1}: this part of a program reads as none of module items, the members of a `state` or a `world`, and the statements of a function:\n{string.Join('\n', said.All)}");
+                p = q;
+            }
+        }
+        return told;
     }
 
     /// <summary>Writes into each `.puck` file under <paramref name="paths"/> what the check says of it as a program of its own (<see cref="Say"/>),

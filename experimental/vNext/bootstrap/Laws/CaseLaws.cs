@@ -21,13 +21,17 @@ static class CaseLaws {
     ];
 
     public static void Hold() {
-        var (files, told) = Cases.Each([Path.Combine(Paths.Root, "cases")]);
+        var (files, told) = Cases.Each([.. new[] { "cases", "spec", "design", "README.md" }.Select(p => Path.Combine(Paths.Root, p))]);
         var wrong = files.Select((f, i) => (File: Path.GetRelativePath(Paths.Root, f), Told: told[i])).Where(p => p.Told.Count > 0).ToList();
         Assert.True(wrong.Count == 0, $"{wrong.Count} of {files.Count} cases say or do otherwise:\n{string.Join('\n', wrong.Select(w => $"{w.File}:\n  {string.Join("\n  ", w.Told).ReplaceLineEndings("\n  ")}"))}");
         foreach (var (what, text, why) in Untrue) {
             var said = Cases.Check([new Source("untrue.puck", text)], new Session());
             Assert.True(said.Any(t => t.Contains(why, StringComparison.Ordinal)), $"a case that says {what} is not told so ({why}):\n{text}\n{string.Join('\n', said)}");
         }
-        Console.WriteLine($"front/cases: {files.Count} programs say and do what they should; {Untrue.Length} cases that say what is not so are told");
+        // A page whose part of a program is cut, as the rename cut one, and one whose whole program is refused.
+        foreach (var (what, page) in new[] { ("a part that reads as nothing", "A line:\n\n```puck\nstate { Queues.Queue(s.Queue(Order) }\n```\n"), ("a whole program that is refused", "```puck\nmodule A\nfn f() -> u32 { return 1 - 2 }\n```\n") }) {
+            Assert.True(Cases.Page("untrue.md", page).Count > 0, $"a page with {what} passes:\n{page}");
+        }
+        Console.WriteLine($"front/cases: {files.Count} programs and pages say and do what they should; {Untrue.Length} cases that say what is not so and 2 such pages are told");
     }
 }

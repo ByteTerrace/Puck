@@ -38,7 +38,8 @@ formatted text a second time, changes nothing.
 
 A mistake comes from Puck as a code, a span, the number of its message and two
 numbers for it (`Words.Diag`). Its words and edits stand in
-[Told.Lexer.cs](Front/Told.Lexer.cs) and [Told.Parser.cs](Front/Told.Parser.cs).
+[told_words.puck](../../src/compiler/told_words.puck) and [told_grammar.puck](../../src/compiler/told_grammar.puck),
+which write them into [Said](../../src/compiler/said.puck).
 
 ## The numbers of a program
 
