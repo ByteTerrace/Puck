@@ -377,7 +377,10 @@ public static class Verifier {
                     Is(shapes, $"has incompatible operands `{a}` and `{t}`. Match vector lengths or broadcast a scalar. Only multiplication can mix `unit64` with `fixed64`.");
                     Is(b.Result.Type == Types.Broadcast(a, t), $"returns `{b.Result.Type}`, expected `{Types.Broadcast(a, t)}`");
                     var e = a.Element;
-                    var bits = b.Op is Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr;
+                    var bits = b.Op switch {
+                        Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr => true,
+                        Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.Rotl or Arith.Rotr => false,
+                    };
                     Is(bits ? e.IsInt || (e.Kind == Kind.Bool && b.Op is not (Arith.Shl or Arith.Shr)) : e.IsNumeric && e.Kind != Kind.Snorm16, $"does not support `{e}`");
                     Is(b.Op is not (Arith.Rotl or Arith.Rotr) || (a == t && a is { Kind: Kind.U32 or Kind.U64, IsVector: false }), $"cannot rotate `{a}` by `{t}`. Use two `u32` or two `u64` scalars.");
                     Is(b.Mode == Mode.Proved || (e.IsInt && b.Op is Arith.Add or Arith.Sub or Arith.Mul) || (b.Mode == Mode.Wrap && e.IsInt && b.Op == Arith.Shl) || (e.Kind == Kind.Unit64 && b.Mode == Mode.Wrap && b.Op is Arith.Add or Arith.Sub), $"cannot use `.{b.Mode.ToString().ToLowerInvariant()}` here. Only integer `add`, `sub`, `mul`, wrapping integer `shl` and wrapping `unit64` addition or subtraction take a mode.");
@@ -387,6 +390,10 @@ public static class Verifier {
                 case MultiplyWide m:
                     Is(!m.Carryless || m.A.Type == PType.Of(Kind.U64), "requires two `u64` operands for carry-less multiplication");
                     Is(m.A.Type == m.B.Type && (m.A.Type.Kind, m.Result.Type.Kind) is (Kind.U64, Kind.U128) or (Kind.I64, Kind.I128) && !m.A.Type.IsVector && !m.Result.Type.IsVector, $"has invalid product types `{m.A.Type}`, `{m.B.Type}` to `{m.Result.Type}`. Multiply two `u64` into `u128` or two `i64` into `i128`.");
+                    break;
+                case Deposit d:
+                    Is(d.Bits.Type == d.Mask.Type && d.Result.Type == d.Bits.Type && d.Bits.Type is { Kind: Kind.U32 or Kind.U64, IsVector: false }, $"expects one `u32` or `u64` type for bits, mask and result, found `({d.Bits.Type}, {d.Mask.Type}) -> {d.Result.Type}`");
+                    Is(f.Effect != Effect.Gpu, "cannot deposit or extract bits in `gpu` code");
                     break;
                 case Checksum c:
                     Is(c.State.Type == PType.Of(Kind.U32) && c.Word.Type == PType.Of(Kind.U64) && c.Result.Type == c.State.Type, $"expects `(u32, u64) -> u32`, found `({c.State.Type}, {c.Word.Type}) -> {c.Result.Type}`");
@@ -399,19 +406,17 @@ public static class Verifier {
                     break;
                 case Unary u:
                     Is(u.Result.Type == u.A.Type, $"must return its operand type `{u.A.Type}`");
-                    if (u.Op == UnaryOp.Direction) {
-                        Is(u.A.Type is { Kind: Kind.Unit64, IsVector: true }, $"requires a `unit64` vector for `direction`, found `{u.A.Type}`");
-                        break;
-                    }
-                    if (u.Op is UnaryOp.Sqrt or UnaryOp.Isqrt) {
-                        Is(u.Op == UnaryOp.Sqrt ? u.A.Type.IsFixed || u.A.Type.Kind == Kind.Float32 : u.A.Type == PType.Of(Kind.U64), $"does not support `{u.A.Type}`");
-                        break;
-                    }
-                    if (u.Op is UnaryOp.Bswap or UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt) {
-                        Is((u.Op == UnaryOp.Bswap && f.Effect != Effect.Gpu && u.A.Type == PType.Vec(Kind.U32, 4)) || !u.A.Type.IsVector && (u.A.Type.Kind is Kind.U32 or Kind.U64 || (u.A.Type.Kind == Kind.U16 && u.Op == UnaryOp.Bswap)), $"requires `u32` or `u64`{(u.Op == UnaryOp.Bswap ? ", or `u16` or CPU `u32x4`" : "")}, found `{u.A.Type}`");
-                        break;
-                    }
-                    Is(u.Op == UnaryOp.Not ? u.A.Type.Element.IsInt || u.A.Type.Element.Kind == Kind.Bool : u.A.Type.IsNumeric && (u.A.Type.IsSigned || u.A.Type.IsFixed || u.A.Type.IsFloat), $"does not support `{u.A.Type}`");
+                    var (fits, needs) = u.Op switch {
+                        UnaryOp.Direction => (u.A.Type is { Kind: Kind.Unit64, IsVector: true }, $"requires a `unit64` vector for `direction`, found `{u.A.Type}`"),
+                        UnaryOp.Sqrt => (u.A.Type.IsFixed || u.A.Type.Kind == Kind.Float32, $"does not support `{u.A.Type}`"),
+                        UnaryOp.Isqrt => (u.A.Type == PType.Of(Kind.U64), $"does not support `{u.A.Type}`"),
+                        UnaryOp.Bswap or UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt => (
+                            (u.Op == UnaryOp.Bswap && f.Effect != Effect.Gpu && u.A.Type == PType.Vec(Kind.U32, 4)) || !u.A.Type.IsVector && (u.A.Type.Kind is Kind.U32 or Kind.U64 || (u.A.Type.Kind == Kind.U16 && u.Op == UnaryOp.Bswap)),
+                            $"requires `u32` or `u64`{(u.Op == UnaryOp.Bswap ? ", or `u16` or CPU `u32x4`" : "")}, found `{u.A.Type}`"),
+                        UnaryOp.Not => (u.A.Type.Element.IsInt || u.A.Type.Element.Kind == Kind.Bool, $"does not support `{u.A.Type}`"),
+                        UnaryOp.Neg or UnaryOp.Abs => (u.A.Type.IsNumeric && (u.A.Type.IsSigned || u.A.Type.IsFixed || u.A.Type.IsFloat), $"does not support `{u.A.Type}`"),
+                    };
+                    Is(fits, needs);
                     break;
                 case Sha256Step h:
                     Is(h.Words.Count == Sha256Step.Takes(h.Op) && h.Words.Append(h.Result).All(w => w.Type == PType.Vec(Kind.U32, 4)), $"requires `{Sha256Step.Takes(h.Op)}` operands and one result, all `u32x4`");

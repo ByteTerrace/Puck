@@ -28,7 +28,9 @@ uses stored endpoints. Clamping before or after one rounding gives the same resu
 Each lane stays exact through sums, products, negation, `abs`, `min`,
 `max`, `clamp`, either branch of `if`, division by a constant and the `sum`
 of lanes.
-Decimal literals allow nine fractional digits. Intermediates including
+Inside a formula a decimal literal allows nine fractional digits (`R016`). Stored as
+it stands, as a constant, a typed `let`, an argument or a result, it may have any
+number and rounds to the nearest step. Intermediates including
 rounding must fit 192 bits at the finest shared step, using the largest
 magnitude the ranges permit, and the number 1 too for `floor` and `round`
 (`R016`).
@@ -154,6 +156,7 @@ it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 | `mul.wide a b` | exact `u64 × u64 → u128` or `i64 × i64 → i128` |
 | `clmul a b` | carryless product `u64 × u64 → u128` (XOR of `a × 2^i` over set bits `i` of `b`, `< 2^127`) |
 | `crc32 h x` | `u32 × u64 → u32`: CRC-32C's state `h` after the eight bytes of `x`, lowest first. With `r = x xor h`, 64 times: `r = floor(r / 2)`, then `xor 0x82F63B78` when `r` was odd. Nothing is inverted before or after |
+| `bits.deposit a m`, `bits.extract a m` | on `u32` or `u64`, one type: bit `k` of `a` goes to the `k`-th lowest set bit of `m`, other bits clear; or the bit under the `k`-th lowest set bit of `m` goes to bit `k`, higher bits clear |
 | `add.carry a b c`, `sub.borrow a b c` | on `u64` with `bool` carry/borrow in and out: low 64 bits of `a ± b ± c`, and whether `a + b + c ≥ 2^64` or `a - b - c < 0` |
 | widening (`convert T`) | exact sign-extension (signed) or zero-extension (unsigned, including unsigned to wider signed) |
 | narrowing (`wrap T`, `narrow T`) | `wrap T` keeps the low `w` bits (also emitted when a plain cast is proved in `T`'s range, `FIX06`); `narrow T` clamps to `[MIN, MAX]` (`sat(T(x))` in source) |

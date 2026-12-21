@@ -5,7 +5,7 @@ using Puck.Formats;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Estimated Steam Deck times for std CPU exports and world ticks from machine code (spec/budget.md §2).
+/// Estimated times on a core for std CPU exports and world ticks from machine code (spec/budget.md §2); <c>spec/prices.txt</c> holds the Steam Deck's.
 /// </summary>
 /// <remarks>
 /// Compares usual times with the last landing's <c>spec/prices.txt</c> and lists longest-only changes separately.
@@ -39,8 +39,67 @@ public static class Prices {
     /// <summary>Element count used when comparing linear estimates.</summary>
     const int Compared = 100;
 
+    /// <summary>
+    /// What the board measures on a core: each line's price, what the cases of each `usual` block did, the lines by the worlds whose replay
+    /// parts from the run that recorded the calls (and why), and the blocks refused; or the diagnostics that kept the sources from compiling.
+    /// </summary>
+    sealed record Measured(SortedDictionary<string, Price> Now, Dictionary<string, string> Shares, List<(string Line, IReadOnlyList<string> Why)> Withdrawn,
+        IReadOnlyList<Diagnostic> Refused, IReadOnlyList<Diagnostic> Failed);
+
+    /// <summary>
+    /// The board priced on <paramref name="core"/>, line by line as <c>puckc prices --keep</c> would write it: a line withdrawn now keeps the line
+    /// <paramref name="home"/>'s board has. Throws if the sources do not compile or a `usual` block is refused.
+    /// </summary>
+    public static SortedDictionary<string, string> Lines(string home, X64.Core core) {
+        var m = Measure(home, core);
+        if (m.Failed.Concat(m.Refused).FirstOrDefault() is { } wrong) throw new InvalidOperationException($"the board cannot be priced: {wrong.Code} {wrong.Message}");
+        return Kept(Written(m), Stored(home), m.Withdrawn.Select(w => w.Line));
+    }
+
+    static Dictionary<string, string> Stored(string home) => Path.Combine(home, Board) is var file && File.Exists(file) ? Lines(File.ReadLines(file)) : new(StringComparer.Ordinal);
+
+    static Dictionary<string, string> Written(Measured m) =>
+        m.Now.ToDictionary(p => p.Key, p => $"{p.Value}{(m.Shares.TryGetValue(p.Key, out var s) && s.Length > 0 ? "  " + s : "")}", StringComparer.Ordinal);
+
     /// <summary>Prints times by name, then changes by descending percentage per group. With <paramref name="keep"/>, replaces the baseline on success.</summary>
+    /// <remarks>The board is the Steam Deck's (<see cref="X64.Zen2.Core"/>).</remarks>
     public static IReadOnlyList<Diagnostic> Say(string home, bool keep, Action<string> say) {
+        var measured = Measure(home, X64.Zen2.Core);
+        if (measured.Failed.Count > 0) return measured.Failed;
+        var (now, shares, withdrawn) = (measured.Now, measured.Shares, measured.Withdrawn);
+        var file = Path.Combine(home, Board);
+        var stored = Stored(home);
+        // A line withdrawn now keeps the stored board's line: the replay cannot price it, which says nothing of the price.
+        var kept = Kept(Written(measured), stored, withdrawn.Select(w => w.Line));
+        var width = kept.Keys.Max(n => n.Length);
+        string Line(string name, object price) => $"{name.PadRight(width)}  {price}{(shares.TryGetValue(name, out var s) && s.Length > 0 && price is Price ? "  " + s : "")}";
+        var text = Head + "\n" + string.Concat(kept.Select(p => $"{p.Key.PadRight(width)}  {p.Value}\n"));
+        say(text.TrimEnd());
+        var carried = withdrawn.Where(w => stored.ContainsKey(w.Line)).Select(w => w.Line).ToHashSet(StringComparer.Ordinal);
+        foreach (var (line, why) in withdrawn) say($"withdrawn: {line}, since its replay parts from the run: {string.Join("; ", why)}{(carried.Contains(line) ? "; kept as it was" : "")}");
+        foreach (var line in carried) now[line] = Price.Of(stored[line]);
+        var was = stored.ToDictionary(p => p.Key, p => Price.Of(p.Value), StringComparer.Ordinal);
+        static double Dearer(Time now, Time was) => now.For(Compared) / Math.Max(was.For(Compared), 0.1) - 1;
+        var both = now.Where(p => was.ContainsKey(p.Key)).Select(p => (Name: p.Key, Now: Price.Of($"{p.Value}"), Was: was[p.Key])).ToList();
+        var changed = both.Where(p => p.Now.Usual != p.Was.Usual).Select(p => (p.Name, Now: p.Now.Usual, Was: p.Was.Usual, By: Dearer(p.Now.Usual, p.Was.Usual))).OrderByDescending(p => p.By).ToList();
+        var longer = both.Where(p => p.Now.Usual == p.Was.Usual && p.Now.Longest != p.Was.Longest).Select(p => (p.Name, Now: p.Now.Longest, Was: p.Was.Longest, By: Dearer(p.Now.Longest, p.Was.Longest))).OrderByDescending(p => p.By).ToList();
+        foreach (var (name, time, old, by) in changed) say(Line(name, string.Create(CultureInfo.InvariantCulture, $"{time}, was {old} ({100 * by:+0;-0;0} %)")));
+        foreach (var (name, time, old, by) in longer) say(Line(name, string.Create(CultureInfo.InvariantCulture, $"only at the longest: {time}, was {old} ({100 * by:+0;-0;0} %)")));
+        if (was.Count > 0) foreach (var name in now.Keys.Except(was.Keys)) say(Line(name, $"{now[name]}, new"));
+        foreach (var name in was.Keys.Except(now.Keys)) say(Line(name, $"removed, was {was[name]}"));
+        var removed = was.Keys.Except(now.Keys).Count();
+        say($"{changed.Count(c => c.By > 0)} usually slower and {changed.Count(c => c.By < 0)} faster than in {Board}; {longer.Count} changed only at the longest" +
+            $"{(removed > 0 ? $"; {removed} removed" : "")}{(carried.Count > 0 ? $"; {carried.Count} withdrawn, kept as they were" : "")}");
+        if (measured.Refused.Count > 0) return measured.Refused;
+        if (keep) Files.Whole(file, Encoding.UTF8.GetBytes(text));
+        return [];
+    }
+
+    /// <summary>
+    /// Prices every line of the board on <paramref name="core"/>: the worlds' ticks, and each standard function alone, by its `usual` blocks and by
+    /// the worlds' calls, all compiled for the low end.
+    /// </summary>
+    static Measured Measure(string home, X64.Core core) {
         var (session, now) = (new Session(), new SortedDictionary<string, Price>(StringComparer.Ordinal));
         // What the cases of each `usual` block did, beside its price.
         var shares = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -51,13 +110,13 @@ public static class Prices {
         var withdrawn = new List<(string Line, IReadOnlyList<string> Why)>();
         foreach (var directory in Directory.GetDirectories(Path.Combine(home, "worlds")).Prepend(Programs.Standard!)) {
             var made = session.Compile([.. Files.Find([directory]).Select(f => Files.Read(home, f))], true);
-            if (made.All.Count > 0) return made.All;
-            foreach (var w in made.Worlds) now.Add($"world {w.World}", new(new(Nanoseconds(w.Usual()), 0), new(Nanoseconds(w.Plan.Budget.TickTime), 0)));
+            if (made.All.Count > 0) return new(now, shares, withdrawn, [], made.All);
+            foreach (var w in made.Worlds) now.Add($"world {w.World}", new(new(Nanoseconds(w.Tick(core, false)), 0), new(Nanoseconds(w.Tick(core, true)), 0)));
             if (directory != Programs.Standard) continue;
             foreach (var m in made.Modules.Values) {
                 // Each `usual` block is priced alone, as the copy that a caller gets, on its own line beside the function's: a block describes some
                 // calls, and the versions or calls it does not describe keep their price.
-                var blocks = Usuals.Price(made.Modules, m);
+                var blocks = Usuals.Price(made.Modules, m, core, X64.Tier.Low);
                 foreach (var b in blocks) {
                     if (b.Refused is { } why) {
                         refused.Add("X010", b.Block.Syntax.Tree.Source, b.Block.Syntax.Span, new($"`usual` block of `{b.Function}` is refused because {why}") {
@@ -69,21 +128,21 @@ public static class Prices {
                     // The cases say what a caller usually gives, not how long the longest call takes: a function over a view keeps its own
                     // longest, so much for each element, where the copy's longest would run to the bound of a view.
                     var longest = new Time(Nanoseconds(Math.Max(b.Usual, b.Longest)), 0);
-                    if (m.Symbol!.Functions.Any(f => f.Name == b.Function && f.Exported && f.Of is null) && Of(made.Modules, m, m.Machine!, b.Function).Longest is { Each: > 0 } each) {
+                    if (m.Symbol!.Functions.Any(f => f.Name == b.Function && f.Exported && f.Of is null) && Of(made.Modules, m, m.Machine!, b.Function, core).Longest is { Each: > 0 } each) {
                         longest = each;
                     }
                     now.Add(line, new(new(Nanoseconds(b.Usual), 0), longest));
                     shares[line] = b.Shares;
                 }
-                foreach (var f in m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu))) now.Add($"{m.Name}.{f.Name}", Of(made.Modules, m, m.Machine!, f.Name));
+                foreach (var f in m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu))) now.Add($"{m.Name}.{f.Name}", Of(made.Modules, m, m.Machine!, f.Name, core));
                 void Worlds(string line, string function, Time longest) {
                     if (!pooled.TryGetValue($"{m.Name}.{function}", out var calls) || calls.Tuples.Count == 0) return;
                     var standard = made.Modules.Values.Where(x => x.Symbol?.Source.Standard == true).Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
-                    if (Usuals.Departures(m, function, made.Modules, calls, standard) is { Count: > 0 } departed) {
+                    if (Usuals.Departures(m, function, made.Modules, calls, standard, core, X64.Tier.Low) is { Count: > 0 } departed) {
                         withdrawn.Add((line + " by the worlds", departed));
                         return;
                     }
-                    var by = Usuals.Worlds(m, function, made.Modules, calls.Names, calls.Tuples, calls.Written);
+                    var by = Usuals.Worlds(m, function, made.Modules, calls.Names, calls.Tuples, calls.Written, core, X64.Tier.Low);
                     var said = new List<string> { string.Create(CultureInfo.InvariantCulture, $"{(double)calls.Calls / calls.Ticks:0.00} a tick") };
                     if (by.Alone.Why is { } why) said.Add("not run again: " + why);
                     else if (by.Written is { } written) said.Add(string.Create(CultureInfo.InvariantCulture, $"{Nanoseconds(written):0.0} with {string.Join(", ", by.Names.Select(n => $"`{n}`"))} written in"));
@@ -99,7 +158,7 @@ public static class Prices {
                     var (widest, _) = g.Versions.Where(v => Pir.PType.Of(v.Choice.Kind).Width <= 64).DefaultIfEmpty(g.Versions[0]).MaxBy(v => Pir.PType.Of(v.Choice.Kind).Width);
                     foreach (var (choice, export) in g.Versions.Where(v => v.Choice.Kind == widest.Kind)) {
                     var alone = X64.Linker.Compile(Inliner.Run(Bodies.Linked(m.Pir!, [export.Name], n => made.Modules.GetValueOrDefault(n)?.Pir), [export.Name]), [export.Name], false);
-                    now.Add($"{m.Name}.{g.Name} for {(g.Type.Length > 0 ? choice.Name : $"{choice.Lanes} lanes")}", Of(made.Modules, m, alone, export.Name));
+                    now.Add($"{m.Name}.{g.Name} for {(g.Type.Length > 0 ? choice.Name : $"{choice.Lanes} lanes")}", Of(made.Modules, m, alone, export.Name, core));
                     }
                     // Every version that the worlds call, the widest or not.
                     foreach (var (choice, export) in g.Versions) {
@@ -109,33 +168,38 @@ public static class Prices {
                 }
             }
         }
-        var width = now.Keys.Max(n => n.Length);
-        string Line(string name, object price) => $"{name.PadRight(width)}  {price}{(shares.TryGetValue(name, out var s) && s.Length > 0 && price is Price ? "  " + s : "")}";
-        var (file, text) = (Path.Combine(home, Board), Head + "\n" + string.Concat(now.Select(p => Line(p.Key, p.Value) + "\n")));
-        say(text.TrimEnd());
-        foreach (var (line, why) in withdrawn) say($"withdrawn: {line}, since its replay parts from the run: {string.Join("; ", why)}");
-        var was = !File.Exists(file) ? [] : File.ReadLines(file).Where(l => !l.StartsWith('#')).Select(l => l.Split("  ", 2)).ToDictionary(l => l[0], l => Price.Of(l[1].Trim()), StringComparer.Ordinal);
-        static double Dearer(Time now, Time was) => now.For(Compared) / Math.Max(was.For(Compared), 0.1) - 1;
-        var both = now.Where(p => was.ContainsKey(p.Key)).Select(p => (Name: p.Key, Now: Price.Of($"{p.Value}"), Was: was[p.Key])).ToList();
-        var changed = both.Where(p => p.Now.Usual != p.Was.Usual).Select(p => (p.Name, Now: p.Now.Usual, Was: p.Was.Usual, By: Dearer(p.Now.Usual, p.Was.Usual))).OrderByDescending(p => p.By).ToList();
-        var longer = both.Where(p => p.Now.Usual == p.Was.Usual && p.Now.Longest != p.Was.Longest).Select(p => (p.Name, Now: p.Now.Longest, Was: p.Was.Longest, By: Dearer(p.Now.Longest, p.Was.Longest))).OrderByDescending(p => p.By).ToList();
-        foreach (var (name, time, old, by) in changed) say(Line(name, string.Create(CultureInfo.InvariantCulture, $"{time}, was {old} ({100 * by:+0;-0;0} %)")));
-        foreach (var (name, time, old, by) in longer) say(Line(name, string.Create(CultureInfo.InvariantCulture, $"only at the longest: {time}, was {old} ({100 * by:+0;-0;0} %)")));
-        if (was.Count > 0) foreach (var name in now.Keys.Except(was.Keys)) say(Line(name, $"{now[name]}, new"));
-        foreach (var name in was.Keys.Except(now.Keys)) say(Line(name, $"removed, was {was[name]}"));
-        say($"{changed.Count(c => c.By > 0)} usually slower and {changed.Count(c => c.By < 0)} faster than in {Board}; {longer.Count} changed only at the longest");
-        if (refused.Any) return refused.All;
-        if (keep) Files.Whole(file, Encoding.UTF8.GetBytes(text));
-        return [];
+        return new(now, shares, withdrawn, refused.All, []);
+    }
+
+    /// <summary>A board's lines by name: what follows each name, its price and what its cases did.</summary>
+    public static Dictionary<string, string> Lines(IEnumerable<string> board) =>
+        board.Where(l => !l.StartsWith('#') && l.Contains("  ")).Select(l => l.Split("  ", 2)).ToDictionary(l => l[0].TrimEnd(), l => l[1].Trim(), StringComparer.Ordinal);
+
+    /// <summary>
+    /// The lines to keep: each line priced now, and each withdrawn line as <paramref name="stored"/> has it, for a withdrawn line says that the
+    /// replay cannot price the function now, not that its price is gone. A line neither priced nor withdrawn is gone.
+    /// </summary>
+    public static SortedDictionary<string, string> Kept(IReadOnlyDictionary<string, string> now, IReadOnlyDictionary<string, string> stored, IEnumerable<string> withdrawn) {
+        var kept = new SortedDictionary<string, string>(now.ToDictionary(), StringComparer.Ordinal);
+        foreach (var line in withdrawn) {
+            if (!kept.ContainsKey(line) && stored.TryGetValue(line, out var was)) {
+                kept[line] = was;
+            }
+        }
+        return kept;
     }
 
     static double Nanoseconds(ulong picoseconds) => picoseconds == ulong.MaxValue ? double.PositiveInfinity : picoseconds / 1e3;
 
-    static Price Of(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.MachineCode code, string function) {
+    /// <summary>The usual and longest times of <paramref name="function"/> in <paramref name="code"/>, as the board writes them.</summary>
+    public static (string Usual, string Longest) Priced(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.MachineCode code, string function, X64.Core core) =>
+        Of(modules, module, code, function, core) is var p ? ($"{p.Usual}", $"{p.Longest}") : default;
+
+    static Price Of(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.MachineCode code, string function, X64.Core core) {
         (double Time, bool IsUnknown, bool IsTurned) Run(bool longest, ulong? elements, double? turns = null) {
             var costs = new Dictionary<string, Cost>(StringComparer.Ordinal);
-            Cost Of(ModuleProduct m) => costs.TryGetValue(m.Name, out var c) ? c : costs[m.Name] = new(m.Machine!) { Elements = elements, Turns = turns, Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
-            var cost = costs[module.Name] = new(code) { Elements = elements, Turns = turns, Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
+            Cost Of(ModuleProduct m) => costs.TryGetValue(m.Name, out var c) ? c : costs[m.Name] = new(m.Machine!, core) { Elements = elements, Turns = turns, Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
+            var cost = costs[module.Name] = new(code, core) { Elements = elements, Turns = turns, Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
             return (Nanoseconds(cost.Time(function, longest)), cost.IsUnknown || costs.Values.Any(c => c.IsUnknown), costs.Values.Any(c => c.IsTurned));
         }
         Time Of(bool longest) {

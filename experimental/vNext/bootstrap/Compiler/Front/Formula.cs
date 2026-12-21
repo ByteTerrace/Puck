@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
@@ -40,6 +41,13 @@ internal enum Form { Number, Read, Add, Sub, Product, Neg, Abs, Min, Max, If, Ve
 // Bounds count unrounded integer steps before rounding or clamping.
 internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = null, params Formula[] Parts) {
     public bool Constant => Op == Form.Number || Op == Form.Vector && Parts.All(p => p.Constant);
+
+    /// <summary>
+    /// The <c>min</c> or <c>max</c> this formula stands for where the ranges prove that it never crosses the limit, or null. Lowering takes this
+    /// formula; the polynomial rule also bounds the min or max as it was written, so that knowing a name better never changes how a bound is
+    /// reckoned in a way that widens it.
+    /// </summary>
+    public Formula? Folded { get; init; }
 
     public static Formula Number(BigInteger n, BigInteger d) =>
         new(Form.Number, n.IsZero ? new(1, 1) : Step.Of(BigInteger.Abs(n), d), Range.Exactly(n.Sign));
@@ -88,9 +96,14 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
         if (Op is Form.Neg or Form.Abs) return UnaryBounds(left, Op == Form.Abs);
         var right = Aligned(B);
         if (Op == Form.If) return left.Join(right);
-        var op = Op switch { Form.Add => Arith.Add, Form.Sub => Arith.Sub, Form.Min => Arith.Min, _ => Arith.Max };
-        return Range.Arith(op, left, right).Meet(Bounds);
+        return Range.Arith(ArithOf(Op), left, right).Meet(Bounds);
     }
+
+    /// <summary>Returns the arithmetic that a two-part form applies.</summary>
+    static Arith ArithOf(Form op) => op switch {
+        Form.Add => Arith.Add, Form.Sub => Arith.Sub, Form.Product => Arith.Mul, Form.Min => Arith.Min, Form.Max => Arith.Max,
+        Form.Number or Form.Read or Form.Neg or Form.Abs or Form.If or Form.Vector => throw new UnreachableException($"`{op}` applies no arithmetic"),
+    };
 
     public bool AtMost(Formula upper) {
         var step = With(upper);
@@ -148,7 +161,9 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
             Form.Product => Each(A.Pieces(grid), B.Pieces(grid), (p, q) => Range.Arith(Arith.Mul, p, q)),
             Form.Neg or Form.Abs => [.. A.Pieces(grid).Select(p => UnaryBounds(p, Op == Form.Abs))],
             Form.If => Each(Aligned(A), Aligned(B), (p, q) => p.Join(q)),
-            _ => Each(Aligned(A), Aligned(B), (p, q) => Range.Arith(Op switch { Form.Add => Arith.Add, Form.Sub => Arith.Sub, Form.Min => Arith.Min, _ => Arith.Max }, p, q)),
+            Form.Add or Form.Sub or Form.Min or Form.Max => Each(Aligned(A), Aligned(B), (p, q) => Range.Arith(ArithOf(Op), p, q)),
+            // A vector part has no single name, so Tight never cuts one.
+            Form.Vector => throw new UnreachableException("a vector is never cut into pieces"),
         };
         cut = (grid, made);
         return made;
@@ -229,18 +244,24 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
             return new Formula(Form.Product, a.Unit.Times(b.Unit), product, null, a, b).Tight();
         }
         var step = a.With(b);
-        if (op is Arith.Min or Arith.Max) {
-            // Drop a min/max limit that the other operand is proved never to cross.
-            if (Idle(a, b)) return a;
-            if (Idle(b, a)) return b;
-            bool Idle(Formula x, Formula limit) => limit.Constant && x.Lanes >= limit.Lanes && (op == Arith.Min ? x.AtMost(limit) : limit.AtMost(x));
-        }
-        var kind = op switch { Arith.Add => Form.Add, Arith.Sub => Form.Sub, Arith.Min => Form.Min, _ => Form.Max };
+        var kind = op switch {
+            Arith.Add => Form.Add, Arith.Sub => Form.Sub, Arith.Min => Form.Min, Arith.Max => Form.Max,
+            Arith.Mul => throw new UnreachableException("a product is formed above"),
+            Arith.Div or Arith.Rem or Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr
+                => throw new UnreachableException($"`{op}` is not exact fixed-point arithmetic"),
+        };
         // Preserve lane-by-lane bounds when an idle min/max limit was proved per lane.
         var bounds = a.Lanes > 1 && b.Lanes > 1
             ? Across(a.Lanes, i => Range.Arith(op, Times(a.Lane(i), a.Count(step)), Times(b.Lane(i), b.Count(step))))
             : Range.Arith(op, a.At(step), b.At(step));
-        return new Formula(kind, step, bounds, null, a, b).Tight();
+        var made = new Formula(kind, step, bounds, null, a, b).Tight();
+        if (op is Arith.Min or Arith.Max) {
+            // Drop a min/max limit that the other operand is proved never to cross, and keep the min/max for bounds.
+            if (Idle(a, b)) return a with { Folded = made };
+            if (Idle(b, a)) return b with { Folded = made };
+            bool Idle(Formula x, Formula limit) => limit.Constant && x.Lanes >= limit.Lanes && (op == Arith.Min ? x.AtMost(limit) : limit.AtMost(x));
+        }
+        return made;
     }
 
     /// <summary>Returns this formula with every variable read widened to its full type domain.</summary>
@@ -249,7 +270,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
         Form.Read => new(Form.Read, Unit, Leaf!.Type.Domain, Leaf),
         Form.Neg or Form.Abs => A.Unasked().Unary(Op == Form.Abs),
         Form.If or Form.Vector => Join(Leaf, [.. Parts.Select(p => p.Unasked())]),
-        _ => Binary(Op switch { Form.Add => Arith.Add, Form.Sub => Arith.Sub, Form.Product => Arith.Mul, Form.Min => Arith.Min, _ => Arith.Max }, A.Unasked(), B.Unasked()),
+        Form.Add or Form.Sub or Form.Product or Form.Min or Form.Max => Binary(ArithOf(Op), A.Unasked(), B.Unasked()),
     };
 
     public Formula Unary(bool abs) {
@@ -381,8 +402,9 @@ public sealed partial class Checker {
                 e = Within(e, new(1 - most, most - 1));
             }
             if (Remainderless(e, beside.Element, at) is { } lost) return lost;
-            // Before a guard narrows it, a >32-bit local may span its full type and exceed formula precision.
-            if (e.Type.Pir!.Width > 32 && e is not Literal) return AsNumber(e, beside.Element, at);
+            // Before a guard narrows it, a >32-bit local may span its full type and exceed formula precision. One whose range is known to
+            // fit 32 bits lifts as an `i32` does (Gemini: `unit64 * i64` beside `unit64 * i32`).
+            if (e.Type.Pir!.Width > 32 && e is not Literal && !e.Range.Within(new(int.MinValue, int.MaxValue))) return AsNumber(e, beside.Element, at);
             var t = beside.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? PType.Fixed64 : beside.Element;
             var type = new Ty.Plain(t with { Lanes = e.Type.Pir!.Lanes });
             var plan = Formula.Whole(e);

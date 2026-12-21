@@ -41,13 +41,36 @@ public static unsafe class X64Moves {
         Console.WriteLine($"x86/moves-judged: {failed.Count} sets fail as expected");
     }
 
+    // All the cases run on one thread of their own, watched for a case that does not end: a thread for each case cost more than its
+    // milliseconds of emitting when laws, judges and agents share the processors, and the law ran past its minute (12-20, 21:5x).
     public static void Run(int seed, int cases) {
-        var rng = new Random(seed);
-        for (var c = 0; c < cases; c++) {
-            var wide = c % 2 == 1;
-            Check(Drawn(rng, wide), wide, $"case {c} of seed {seed}", Spared(rng));
-        }
+        var watch = new Watched();
+        var all = new Thread(() => {
+            try {
+                var rng = new Random(seed);
+                for (var c = 0; c < cases; c++) {
+                    var wide = c % 2 == 1;
+                    watch.Begin($"case {c} of seed {seed}");
+                    Check(Drawn(rng, wide), wide, watch.Case, Spared(rng), own: false);
+                }
+            } catch (Exception e) {
+                watch.Failed = e;
+            }
+        }) { IsBackground = true };
+        all.Start();
+        while (!all.Join(TimeSpan.FromSeconds(1))) Assert.True(watch.Quiet < 30_000, $"{watch.Case}: emitting did not end in 30 s");
+        if (watch.Failed is LawFailure f) throw f;
+        if (watch.Failed is not null) throw new LawFailure($"{watch.Case}: {watch.Failed.Message}");
         Console.WriteLine($"x86/moves: {cases} sets of moves held (seed {seed})");
+    }
+
+    sealed class Watched {
+        long began = Environment.TickCount64;
+        volatile string at = "";
+        public Exception? Failed;
+        public string Case => at;
+        public long Quiet => Environment.TickCount64 - Volatile.Read(ref began);
+        public void Begin(string which) { at = which; Volatile.Write(ref began, Environment.TickCount64); }
     }
 
     static IEnumerable<(string Name, Move[] Moves)> Sets() {
@@ -107,7 +130,7 @@ public static unsafe class X64Moves {
         _ => (to.Kind, from.Kind) is (1, 1) or (1, 6) or (6, 1) or (6, 6),
     };
 
-    static void Check(Move[] moves, bool wide, string which, Spare spare) {
+    static void Check(Move[] moves, bool wide, string which, Spare spare, bool own = true) {
         var a = new Assembler { Wide = wide };
         var argument = Native.Platform == Convention.Win64 ? Gpr.Rcx : Gpr.Rdi;
         a.Arith(Alu.Sub, Gpr.Rsp, Frame + 8);
@@ -125,15 +148,22 @@ public static unsafe class X64Moves {
         // A thread of its own, not the pool: under laws running side by side a pooled task can wait seconds to start. Emitting takes
         // milliseconds; a hang does not end in 30 s.
         Exception? failed = null;
-        var emitting = new Thread(() => {
+        if (!own) {
             try {
                 ParallelMove.Emit(a, moves.Select(m => (m.To, m.From)), spare: spare);
             } catch (Exception e) {
                 failed = e;
             }
-        }) { IsBackground = true };
-        emitting.Start();
-        Assert.True(emitting.Join(TimeSpan.FromSeconds(30)), $"{which}: emitting {Shown(moves)} did not end in 30 s");
+        }
+        var emitting = own ? new Thread(() => {
+            try {
+                ParallelMove.Emit(a, moves.Select(m => (m.To, m.From)), spare: spare);
+            } catch (Exception e) {
+                failed = e;
+            }
+        }) { IsBackground = true } : null;
+        emitting?.Start();
+        Assert.True(emitting?.Join(TimeSpan.FromSeconds(30)) ?? true, $"{which}: emitting {Shown(moves)} did not end in 30 s");
         if (failed is not null) throw new LawFailure($"{which}: emitting {Shown(moves)} failed: {failed.Message}");
         a.Store(new Mem(Gpr.Rsp, 1008), Gpr.Rax, 8);
         a.Load(Gpr.Rax, new Mem(Gpr.Rsp, 1000));

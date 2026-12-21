@@ -20,6 +20,10 @@ public static class Program {
                                                   and exits with 1 if any need changes. It writes nothing.
         puckc ask <name> [<path>... [--and <path>...]...]
                                                   Look up a name such as Bytes.copy or copy, its docs, calls and uses.
+        puckc ask <Module.function> --code [--upper]
+                                                  Print a standard function's machine code as the price board compiles it, each instruction
+                                                  with its Steam Deck latency and uops under its source line, and how often the worlds'
+                                                  records say it runs. --upper compiles it for the upper end and prices it on Zen 4.
         puckc prices [--keep]                     Print the estimated usual and longest Steam Deck times of standard functions
                                                   and world ticks, and compare them with spec/prices.txt. --keep replaces it.
         puckc rename <name> <new> [<path>... [--and <path>...]...]
@@ -60,7 +64,7 @@ public static class Program {
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
         ulong ticks = 0;
-        var (fresh, frames, dice) = (false, false, (string?)null);
+        var (fresh, frames, dice, listing, upper) = (false, false, (string?)null, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--fresh" when args[0] == "run": fresh = true; break;
@@ -83,6 +87,8 @@ public static class Program {
                 case "--subsystem" when args[0] == "link" && i + 1 < args.Length: subsystem = args[++i]; break;
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
+                case "--code" when args[0] == "ask": listing = true; break;
+                case "--upper" when args[0] == "ask": upper = true; break;
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--keep" when args[0] == "prices": fix = true; break;
@@ -122,6 +128,9 @@ public static class Program {
         var shelf = Shelf.Of(output);
         try {
             if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, frames, shelf);
+            if (args[0] == "ask" && listing) {
+                return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
+            }
             if (args[0] == "ask") {
                 return Report(ReferencePages.Ask(programs, asked[0], Console.WriteLine), false);
             }

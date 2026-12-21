@@ -29,6 +29,11 @@ public sealed partial class Checker {
         // In a comparison, and in a sum before an `else`, only what is compared or stored has to fit.
         var (later, compared, alone) = (lanesLater, asItIs.ContainsKey(s), failing is not null && whole == s);
         var exacts = (later || compared || alone) && !wrapping && where != Where.Shader;
+        // In a version of one lane the sum of a single number is that number, in every exact context, before an `else` too: the same marks
+        // reach it, and it says the type its argument says. Only vectors wait to be rebuilt lane by lane.
+        if (exacts && !later && !saturates && OneLane && Quiet() is var probe && Unwrapped(() => probe.Bind(probe.AsItIs(inner), null)).Type.Pir is not { IsVector: true }) {
+            return OneNumber(s, inner, want, compared, alone);
+        }
         var of = WithWrapping(wrapping, () => {
             lanesLater = exacts;
             return Bind(inner, lanes is >= 1 and <= MostLanes && want?.Pir is { IsNumeric: true, IsVector: false } to ? Lanes(to.Kind, lanes) : null);
@@ -48,10 +53,11 @@ public sealed partial class Checker {
         if (t.IsVector) {
             of = Steadied(of, first);
         }
-        if (later && t.IsInt && !saturates && first.Count == 0) {
-            // Nothing is proved yet: the comparison or the sum around this one rebuilds it at exact width.
+        if (later && t.IsInt && !saturates) {
+            // Nothing is proved yet: the comparison or the sum around this one rebuilds it at exact width. What runs first stays before it.
             var parts = Enumerable.Range(0, t.Lanes).Select(i => t.IsVector ? LaneOf(of, i, inner) : of).ToList();
-            return parts.Skip(1).Aggregate(parts[0], (x, y) => x.Type.IsUnknown || y.Type.IsUnknown ? UnknownValue : new Operate(x.Type, Arith.Add, Mode.Proved, x, y) { Range = Range.Arith(Arith.Add, x.Range, y.Range) });
+            var waiting = parts.Skip(1).Aggregate(parts[0], (x, y) => x.Type.IsUnknown || y.Type.IsUnknown ? UnknownValue : new Operate(x.Type, Arith.Add, Mode.Proved, x, y) { Range = Range.Arith(Arith.Add, x.Range, y.Range) });
+            return waiting.Type.IsUnknown ? waiting : Afterwards(first, waiting);
         }
         lanesLater = false;
         var made = Added();
@@ -89,6 +95,27 @@ public sealed partial class Checker {
         }
     }
 
+    /// <summary>
+    /// The sum of a single number, in a version of one lane: that number, bound as it would be without `sum`. Where the sum is exact its
+    /// argument is too, and the sum says the type that the argument says; where it is the whole value before an `else`, its argument is.
+    /// Marks made inside stay with this version, since the same syntax is bound again for other numbers of lanes.
+    /// </summary>
+    Expr OneNumber(Syntax s, Syntax inner, Ty? want, bool compared, bool alone) {
+        var (marks, outside) = (asItIs.Keys.ToHashSet(), whole);
+        if (alone) {
+            whole = Ungroup(inner);
+        }
+        var of = Unwrapped(() => Bind(compared && !alone ? AsItIs(inner) : inner, want));
+        whole = outside;
+        if (compared && !of.Type.IsUnknown) {
+            asItIs[s] = Said(inner, of);
+        }
+        foreach (var k in asItIs.Keys.Where(k => k != s && !marks.Contains(k)).ToList()) {
+            asItIs.Remove(k);
+        }
+        return of;
+    }
+
     /// <summary>Asks whether a comparison holds in every lane, or in one.</summary>
     Expr AskedOfLanes(Syntax s, string name, Syntax inner, bool every) {
         var asked = Ungroup(inner);
@@ -98,9 +125,22 @@ public sealed partial class Checker {
             }, Stand(s.Span, "true"));
         }
         var (l, r) = (asked.Nodes[0], asked.Nodes[^1]);
+        // In a version of one lane both sides may be single numbers; they are then compared as any two numbers are, exact as far as the rule
+        // carries, `min`, `max`, `clamp`, `abs` and `if` included.
+        if (OneLane && where != Where.Shader && Quiet() is var probe && Unwrapped(() => probe.Pair(probe.AsItIs(l), probe.AsItIs(r), null, null, true)) is var (p, q)
+            && p.Type.Pir is not { IsVector: true } && q.Type.Pir is not { IsVector: true }) {  // A refused side is told as a plain one would be.
+            // Its marks stay with this version: the same syntax is bound again for other numbers of lanes.
+            var outer = asItIs;
+            asItIs = [];
+            var (left, right) = Unwrapped(() => Pair(AsItIs(l), AsItIs(r), null, null, true));
+            var made = left.Type.IsUnknown || right.Type.IsUnknown ? UnknownValue : Compared(cmp, left, right, l, r, asked);
+            asItIs = outer;
+            return made;
+        }
+        // As in a comparison of two numbers, a bare number keeps its value and the lanes meet it, exact as they are.
         var (a, b) = Unwrapped(() => {
             lanesLater = where != Where.Shader;
-            return Pair(l, r, null);
+            return Pair(l, r, null, null, where != Where.Shader);
         });
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
@@ -226,11 +266,11 @@ public sealed partial class Checker {
                 // Each place in the code reads by itself.
                 return several ? LaneRead(m, type, lane, s.Span) is var one && one.Type.IsUnknown ? one : one with { Range = one.Range.Meet(m.Range) } : m with { };
             case Operate { Op: Arith.Min or Arith.Max } o:
-                return Least(s, o.Op, LaneOf(o.A, lane, s), LaneOf(o.B, lane, s), s, s);
+                return Least(s, o.Op, Met(LaneOf(o.A, lane, s), LaneOf(o.B, lane, s)), s);
             case Operate o:
                 return Arithmetic(o.Op, LaneOf(o.A, lane, s), LaneOf(o.B, lane, s), s.Span, s.Span, s.Span, o.Mode, o.Type.Pir!.IsInt && where != Where.Shader);
             case Apply { Op: UnaryOp.Abs } a:
-                return Absolute(LaneOf(a.A, lane, s), s, s);
+                return Absolute(Magnitude(LaneOf(a.A, lane, s)), s, s);
             case Apply a: {
                 var x = LaneOf(a.A, lane, s);
                 var value = new Apply(type, a.Op, x);
@@ -238,13 +278,21 @@ public sealed partial class Checker {
             }
             case Limit l: {
                 var (x, low, high) = (LaneOf(l.X, lane, s), LaneOf(l.Low, lane, s), LaneOf(l.High, lane, s));
+                // An exact lane may come out wider than its neighbours: all meet in a type that holds them.
+                if (type.Pir is { IsInt: true } && Whole(x, low, high) && (x.Type != low.Type || x.Type != high.Type || x.Type != type) && Meeting(x, low) is { } part && Meeting(In(x, part), high) is { } all) {
+                    (x, low, high, type) = (In(x, all), In(low, all), In(high, all), all);
+                }
                 var value = new Limit(type, x, low, high);
                 return type.Pir!.IsFixed ? Exact(value, Formula.Binary(Arith.Min, Formula.Binary(Arith.Max, Formula.Of(x), Formula.Of(low)), Formula.Of(high)), s.Span, type) : value with { Range = e.Range };
             }
             case Choose c: {
                 var (a, b) = (LaneOf(c.A, lane, s), LaneOf(c.B, lane, s));
+                // An exact arm may come out wider than the other: both meet in a type that holds them.
+                if (type.Pir is { IsInt: true } && Whole(a, b) && (a.Type != b.Type || a.Type != type) && Meeting(a, b) is { } both) {
+                    (a, b, type) = (In(a, both), In(b, both), both);
+                }
                 var value = new Choose(type, c.Condition, a, b);
-                return type.Pir!.IsFixed ? Exact(value, Formula.Join(c.Condition, Formula.Of(a), Formula.Of(b)), s.Span, type) : value with { Range = e.Range };
+                return type.Pir!.IsFixed ? Exact(value, Formula.Join(c.Condition, Formula.Of(a), Formula.Of(b)), s.Span, type) : value with { Range = a.Range.Join(b.Range) };
             }
             case Cast c: {
                 var n = LaneOf(c.A, lane, s);
@@ -265,8 +313,52 @@ public sealed partial class Checker {
     }
 
     /// <summary>Rebuilds integer sums, differences and products of a single number at exact width, like <see cref="LaneOf"/> for a vector.</summary>
-    Expr Exacted(Expr e, Syntax s) => e is Operate { Type.Pir.IsInt: true, Op: not (Arith.Min or Arith.Max or Arith.Rotl or Arith.Rotr) } o && where != Where.Shader
-        ? Arithmetic(o.Op, Exacted(o.A, s), Exacted(o.B, s), s.Span, s.Span, s.Span, o.Mode, true) : e;
+    Expr Exacted(Expr e, Syntax s) {
+        if (where == Where.Shader || e.Type.Pir is not { IsInt: true }) {
+            return e;
+        }
+        switch (e) {
+            case Operate { Op: not (Arith.Min or Arith.Max or Arith.Rotl or Arith.Rotr) } o:
+                return Arithmetic(o.Op, Exacted(o.A, s), Exacted(o.B, s), s.Span, s.Span, s.Span, o.Mode, true);
+            // Under the rule `min`, `max`, `clamp`, `abs` and `if` carry exact width too, so what they hold is exact as well.
+            case Operate { Op: Arith.Min or Arith.Max } o when !Older.Value:
+                return Least(s, o.Op, Met(Exacted(o.A, s), Exacted(o.B, s)), s);
+            case Apply { Op: UnaryOp.Abs } a when !Older.Value:
+                return Absolute(Magnitude(Exacted(a.A, s)), s, s);
+            case Limit l when !Older.Value: {
+                var (x, low, high, type) = (Exacted(l.X, s), Exacted(l.Low, s), Exacted(l.High, s), l.Type);
+                if (Whole(x, low, high) && (x.Type != low.Type || x.Type != high.Type || x.Type != type) && Meeting(x, low) is { } part && Meeting(In(x, part), high) is { } all) {
+                    (x, low, high, type) = (In(x, all), In(low, all), In(high, all), all);
+                }
+                return new Limit(type, x, low, high) { Range = l.Range };
+            }
+            case Choose c when !Older.Value: {
+                var (a, b, type) = (Exacted(c.A, s), Exacted(c.B, s), c.Type);
+                if (Whole(a, b) && (a.Type != b.Type || a.Type != type) && Meeting(a, b) is { } both) {
+                    (a, b, type) = (In(a, both), In(b, both), both);
+                }
+                return new Choose(type, c.Condition, a, b) { Range = a.Range.Join(b.Range) };
+            }
+            default:
+                return e;
+        }
+    }
+
+    /// <summary>The smaller or larger of two lanes, which an exact one may have made of two widths: they meet in one type first.</summary>
+    Expr Least(Syntax s, Arith op, (Expr A, Expr B) both, Syntax at) =>
+        Least(s, op, both.A, both.B, at, at);
+
+    static (Expr, Expr) Met(Expr a, Expr b) => Whole(a, b) && a.Type != b.Type && Meeting(a, b) is { } both ? (In(a, both), In(b, both)) : (a, b);
+
+    /// <summary>Whether every part is a single whole number, so that they can meet in one type. A refused part has none.</summary>
+    static bool Whole(params ReadOnlySpan<Expr> all) {
+        foreach (var e in all) {
+            if (e.Type is not Ty.Plain { IsWhole: true, Type.IsVector: false }) {
+                return false;
+            }
+        }
+        return true;
+    }
 
     /// <summary>Reads one lane of a vector in memory.</summary>
     Expr LaneRead(MemoryRead vector, Ty scalar, int lane, Span span) {

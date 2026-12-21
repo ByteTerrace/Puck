@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
@@ -191,6 +192,11 @@ public sealed partial class Values {
                 classes[c.Result.Name] = Class(c.A);
                 lines[c.Result.Name] = LineOf(c.A);
                 break;
+            case Conversion { Op: ConvertOp.Wrap } c when Word(c.A.Type) && Word(c.Result.Type) && In(c.A).Within(Full(c.Result.Type)):
+                // A wrap that loses nothing keeps the value and its register bits, as a widening does.
+                classes[c.Result.Name] = Class(c.A);
+                lines[c.Result.Name] = LineOf(c.A);
+                break;
             case Conversion { Op: ConvertOp.Wrap } c when Word(c.A.Type) && Word(c.Result.Type) && c.Result.Type.Width == 64:
                 lines[c.Result.Name] = LineOf(c.A);  // Same register bits, though not the same value number.
                 break;
@@ -308,7 +314,7 @@ public sealed partial class Values {
         return b.Op switch {
             Arith.Min when x.High <= y.Low => (null, b.A), Arith.Min when y.High <= x.Low => (null, b.B),
             Arith.Max when x.Low >= y.High => (null, b.A), Arith.Max when y.Low >= x.High => (null, b.B),
-            _ => null,
+            Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr => null,
         };
     }
 
@@ -352,7 +358,7 @@ public sealed partial class Values {
     }
 
     /// <summary>Tests for an expression without side effects or mutable reads. Moving it must preserve its operand and range proofs.</summary>
-    public static bool IsExpression(Instr i) => i is Const or Binary or Unary or MultiplyWide or Checksum or Carry or Compare or Select or Clamp or Conversion or Prove or Construct or Extract or Insert or Lookup or AddressOf or Offset or Indexed;
+    public static bool IsExpression(Instr i) => i is Const or Binary or Unary or MultiplyWide or Checksum or Deposit or Carry or Compare or Select or Clamp or Conversion or Prove or Construct or Extract or Insert or Lookup or AddressOf or Offset or Indexed;
 
     /// <summary>Returns a key for supported expressions and pure calls with results, or <see langword="null"/> otherwise.</summary>
     Key? KeyOf(Instr i) {
@@ -373,6 +379,7 @@ public sealed partial class Values {
                 return new(m.Carryless ? "clear" : "wide", m.Result.Type, Class(x), Class(y));
             }
             case Checksum c: return new("crc32", c.Result.Type, Class(c.State), Class(c.Word));
+            case Deposit d: return new(d.Extracts ? "bits.extract" : "bits.deposit", d.Result.Type, Class(d.Bits), Class(d.Mask));
             case Carry c: return new("carry", c.Result.Type, Class(c.A), Class(c.B), Class(c.In), c.Borrow ? 1 : 0);
             case Compare c: return new("compare", c.A.Type, Class(c.A), Class(c.B), Detail: (int)c.Op);
             case Select s: return new("select", s.Result.Type, Class(s.Cond), Class(s.A), Class(s.B));
@@ -523,7 +530,7 @@ public sealed partial class Values {
             Arith.Mul => (new Binary(b.Result, Arith.Shl, b.Mode, x, Literal(type, log, block)), null),
             Arith.Div when !type.IsSigned => (new Binary(b.Result, Arith.Shr, Mode.Proved, x, Literal(type, log, block)), null),
             Arith.Rem when !type.IsSigned => (new Binary(b.Result, Arith.And, Mode.Proved, x, Literal(type, by - 1, block)), null),
-            _ => null,
+            Arith.Add or Arith.Sub or Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr => null,
         };
     }
 
@@ -551,8 +558,10 @@ public sealed partial class Values {
                 return y.Count is null ? Times(x, y.Past) : x.Count is null ? Times(y, x.Past) : null;
             case Arith.Shl:
                 return y.Count is null ? Times(x, 1UL << (int)y.Past) : null;
-            default:
+            case Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.And or Arith.Or or Arith.Xor or Arith.Shr or Arith.Rotl or Arith.Rotr:
                 return null;
+            default:
+                throw new UnreachableException($"`{b.Op}` has no arm");
         }
     }
 

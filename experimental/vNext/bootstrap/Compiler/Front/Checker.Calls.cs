@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
@@ -31,7 +32,7 @@ public sealed partial class Checker {
         ["shown"] = 1, ["shown_now"] = 1, ["shown_before"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["shade_sin"] = 1, ["shade_cos"] = 1, ["shade_angle"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
-        ["next"] = 1, ["rotl"] = 2, ["rotr"] = 2, ["bits"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
+        ["next"] = 1, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
         ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["claim"] = 3,
     };
 
@@ -856,21 +857,23 @@ public sealed partial class Checker {
                     Note = $"`{name}` supports {allowed}.",
                 }, Stand(s.Span, $"({first.Text})"));
             }
-            case "clamp": return Unwrapped(() => args.Count == 1 ? ClampTo(s, first, want) : Clamped(s, args, want));
+            case "clamp": return args.Count == 1 ? Unwrapped(() => ClampTo(s, first, want)) : Carried(() => Clamped(s, args, want));
             case "min" or "max" when args.Count > 2: return Unwrapped(() => Least(s, name == "min" ? Arith.Min : Arith.Max, args.Select(a => a.Value).ToArray(), want));
             case "min" or "max": {
-                var (a, b) = Unwrapped(() => Pair(first, args[1].Value, want, null, asItIs.ContainsKey(s)));
+                var (a, b) = Carried(() => Pair(first, args[1].Value, want, null, asItIs.ContainsKey(s)));
                 (a, b) = Met(s, first, args[1].Value, a, b);
                 return Least(s, name == "min" ? Arith.Min : Arith.Max, a, b, first, args[1].Value);
             }
             case "raw" or "from_raw" or "unit_raw": {
-                var to = name == "raw" ? Ty.I64 : name == "unit_raw" ? Ty.Unit64 : Ty.Fixed64;
+                // A reading of bits, lane by lane as every conversion (spec/arithmetic.md): `fixed64x2` gives `i64x2`, and back.
                 var a = Unwrapped(() => Bind(first, name == "raw" ? Ty.Fixed64 : Ty.I64));
                 if (a.Type.IsUnknown) return a;
-                if (name == "raw" ? a.Type != Ty.Fixed64 && a.Type != Ty.Unit64 : a.Type != Ty.I64)
-                    return Bad("T001", first.Span, new($"`{name}` expects `{(name == "raw" ? "fixed64` or `unit64" : "i64")}`, but found `{a.Type}`"), Stand(first.Span, "0"));
-                BigInteger Clip(BigInteger x) => to == Ty.Fixed64 ? BigInteger.Max(-long.MaxValue, x) : x;
-                return a is Literal ? Constant(to, Clip(a.Range.Low)) :
+                if (a.Type.Pir is not { } t || (name == "raw" ? t.Kind is not (Kind.Fixed64 or Kind.Unit64) : t.Kind != Kind.I64))
+                    return Bad("T001", first.Span, new($"`{name}` expects `{(name == "raw" ? "fixed64` or `unit64" : "i64")}` or lanes of it, but found `{a.Type}`"), Stand(first.Span, "0"));
+                var kind = name == "raw" ? Kind.I64 : name == "unit_raw" ? Kind.Unit64 : Kind.Fixed64;
+                var to = new Ty.Plain(t.IsVector ? PType.Vec(kind, t.Lanes) : PType.Of(kind));
+                BigInteger Clip(BigInteger x) => kind == Kind.Fixed64 ? BigInteger.Max(-long.MaxValue, x) : x;
+                return a is Literal && !t.IsVector ? Constant(to, Clip(a.Range.Low)) :
                     new Cast(to, ConvertOp.Raw, a) { Range = a.Range.Through(Clip, a.Range.ExcludesZero) };
             }
             case "unit_vector": {
@@ -912,12 +915,16 @@ public sealed partial class Checker {
                 };
             }
             case "abs":
-                var (inside, wraps) = (Unwrapped(() => Bind(first, want)), wrapping);
+                var (inside, wraps) = (Carried(() => Bind(first, want)), wrapping);
                 (inside, _) = Met(s, first, first, inside, inside);
+                // At exact width a value that is never negative may be worked out as unsigned, though it says a signed type: its magnitude is itself.
+                if (asItIs.ContainsKey(s) && inside.Type.Pir is { IsInt: true, IsSigned: false } && Said(first, inside) is not Ty.Plain { Type.IsSigned: false }) {
+                    return inside;
+                }
                 // Under `wrap`, negating the minimum signed integer wraps to itself.
                 return wraps && inside.Type.Pir is { IsInt: true, IsSigned: true } sign && inside.Range.Low == Range.Of(sign.Element).Low
                     ? Once(inside, x => Least(s, Arith.Max, x, IntegerArithmetic(Arith.Sub, (Ty.Plain)x.Type, Constant(new Ty.Plain(sign.Element), 0), x, first.Span, first.Span, s.Span, Mode.Wrap), first, first))
-                    : Absolute(inside, s, first);
+                    : Absolute(asItIs.ContainsKey(s) || lanesLater ? Magnitude(inside) : inside, s, first);
             case "mul_wide": {
                 var (a, b) = Unwrapped(() => Pair(first, args[1].Value, Flexible(first) && Flexible(args[1].Value) ? Ty.U64 : null));
                 if (a.Type.IsUnknown || b.Type.IsUnknown) {
@@ -965,6 +972,29 @@ public sealed partial class Checker {
                 n = Coerce(n, a.Type, count.Span);  // Match the rotation count to the value's type.
                 return n.Type.IsUnknown ? n
                     : a is Literal && n is Literal ? Constant(a.Type, Int.Rotate(Range.IntOf(a.Type.Scalar!), a.Range.Low, n.Range.Low, op == Arith.Rotr)) : new Operate(a.Type, op, Mode.Proved, a, n);
+            }
+            case "deposit" or "extract": {
+                var mask = args[1].Value;
+                var (a, m) = Unwrapped(() => Pair(first, mask, Word(want, Flexible(first) && Flexible(mask))));
+                if (a.Type.IsUnknown || m.Type.IsUnknown) {
+                    return UnknownValue;
+                }
+                if (a.Type != Ty.U32 && a.Type != Ty.U64) {
+                    return NoWord(s, name, a, first);
+                }
+                m = Coerce(m, a.Type, mask.Span);  // The mask takes the bits' type.
+                if (m.Type.IsUnknown) {
+                    return m;
+                }
+                var extracts = name == "extract";
+                var kind = Range.IntOf(a.Type.Scalar!);
+                if (a is Literal && m is Literal) {
+                    return Constant(a.Type, extracts ? Int.Extract(kind, a.Range.Low, m.Range.Low) : Int.Deposit(kind, a.Range.Low, m.Range.Low));
+                }
+                // A deposit sets only bits of the mask, so it is at most the mask. An extract moves each bit it keeps no higher, so it is at most the
+                // bits, and it keeps no more bits than the mask can have set.
+                var high = extracts ? BigInteger.Min(a.Range.High, (BigInteger.One << (int)m.Range.High.GetBitLength()) - 1) : m.Range.High;
+                return new DepositStep(a.Type, a, m, extracts) { Range = new(0, high) };
             }
             case "sha256_rnds2" or "sha256_msg1" or "sha256_msg2": {
                 var words = args.Select(w => Unwrapped(() => Coerce(Bind(w.Value, Ty.Words), Ty.Words, w.Value.Span))).ToArray();
@@ -1109,10 +1139,16 @@ public sealed partial class Checker {
             return NoWord(s, name, a, first);
         }
         var t = Range.IntOf(a.Type.Scalar!);
-        var op = name switch { "bswap" => UnaryOp.Bswap, "popcount" => UnaryOp.Popcount, "lzcnt" => UnaryOp.Lzcnt, _ => UnaryOp.Tzcnt };
+        var op = name switch {
+            "bswap" => UnaryOp.Bswap, "popcount" => UnaryOp.Popcount, "lzcnt" => UnaryOp.Lzcnt, "tzcnt" => UnaryOp.Tzcnt,
+            _ => throw new UnreachableException($"`{name}` is not a bit count"),
+        };
         if (a is Literal) {
             var value = a.Range.Low;
-            return Constant(a.Type, op switch { UnaryOp.Bswap => Int.SwapBytes(t, value), UnaryOp.Popcount => Int.Ones(t, value), UnaryOp.Lzcnt => Int.LeadingZeros(t, value), _ => Int.TrailingZeros(t, value) });
+            return Constant(a.Type, op switch {
+                UnaryOp.Bswap => Int.SwapBytes(t, value), UnaryOp.Popcount => Int.Ones(t, value), UnaryOp.Lzcnt => Int.LeadingZeros(t, value), UnaryOp.Tzcnt => Int.TrailingZeros(t, value),
+                UnaryOp.Neg or UnaryOp.Abs or UnaryOp.Sqrt or UnaryOp.Isqrt or UnaryOp.Not or UnaryOp.Direction => throw new UnreachableException($"`{op}` is not a bit count"),
+            });
         }
         var (width, some) = (Int.Width(t), a.Range.ExcludesZero);
         var (least, most) = ((int)BigInteger.Max(a.Range.Low, some ? 1 : 0).GetBitLength(), (int)a.Range.High.GetBitLength());
@@ -1121,7 +1157,8 @@ public sealed partial class Checker {
                 UnaryOp.Bswap => Range.Of(a.Type.Scalar!) with { NotZero = some },
                 UnaryOp.Popcount => new(some ? 1 : 0, most),
                 UnaryOp.Lzcnt => new(width - most, width - least),
-                _ => new(0, some ? most - 1 : width),
+                UnaryOp.Tzcnt => new(0, some ? most - 1 : width),
+                UnaryOp.Neg or UnaryOp.Abs or UnaryOp.Sqrt or UnaryOp.Isqrt or UnaryOp.Not or UnaryOp.Direction => throw new UnreachableException($"`{op}` is not a bit count"),
             },
         };
     }
@@ -1247,7 +1284,7 @@ public sealed partial class Checker {
         }
         Expr Edge(Syntax e) {
             var edge = Bind(e, Flexible(e) ? new Ty.Plain(t.Element) : want);
-            if (asItIs.ContainsKey(s) && edge.Type is Ty.Plain { IsWhole: true } && edge.Range.Within(Range.Of(t.Element))) edge = In(edge, value.Type);
+            if (asItIs.ContainsKey(s) && !t.IsVector && edge.Type is Ty.Plain { IsWhole: true } && edge.Range.Within(Range.Of(t.Element))) edge = In(edge, value.Type);
             if (t.IsFixed) edge = Numbered(value, edge, x.Span, e.Span).B;
             if (edge.Type.Pir != t.Element || !t.IsVector) return Coerce(edge, value.Type, e.Span);
             return t.IsFixed ? edge : Once(edge, one => Vector(new Ty.Plain(t), [.. Enumerable.Repeat(one, t.Lanes)]) with { Range = edge.Range });
@@ -1335,6 +1372,10 @@ public sealed partial class Checker {
         var value = new Operate(type, op, Mode.Proved, a, b);
         return ta.IsFloat ? value : value with { Range = Range.Arith(op, a.Range, b.Range) };
     }
+
+    /// <summary>Where `abs` carries exact width, an operand that may be its type's minimum moves to a wider signed type, as `-x` does there.</summary>
+    Expr Magnitude(Expr x) => !Older.Value && x.Type.Pir is { IsInt: true, IsSigned: true, IsVector: false } signed && x.Range.Low == Range.Of(signed.Element).Low
+        && Wider(true, x.Range, Range.Exactly(-x.Range.Low)) is { } wide ? In(x, wide) : x;
 
     Expr Absolute(Expr a, Syntax s, Syntax inner) {
         if (a.Type.IsUnknown) return a;

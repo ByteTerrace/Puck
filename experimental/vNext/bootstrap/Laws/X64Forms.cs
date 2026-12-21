@@ -65,13 +65,31 @@ public static unsafe class X64Forms {
         }
         yield return new("clmul u64", "clmul %x, %y", PType.Of(Kind.U128), [PType.Of(Kind.U64), PType.Of(Kind.U64)], Fit.Any);
         yield return new("crc32", "crc32 %x, %y", PType.Of(Kind.U32), [PType.Of(Kind.U32), PType.Of(Kind.U64)], Fit.Any);
+        foreach (var word in new[] { PType.U32, PType.Of(Kind.U64) }) {
+            yield return new($"bits.deposit {word}", "bits.deposit %x, %y", word, [word, word], Fit.Any);
+            yield return new($"bits.extract {word}", "bits.extract %x, %y", word, [word, word], Fit.Any);
+        }
+    }
+
+    // A function of one form: the proofs its operands need, then the form.
+    static string Text(Form f) {
+        var proofs = f.Operands.Select((_, i) => Proof(f, i)).ToArray();
+        var head = string.Join(", ", f.Operands.Select((o, i) => $"%{"xyz"[i]}{(proofs[i] is null ? "" : "0")}: {o}"));
+        return $"module form\nfn @f({head}) -> ({f.Type}) effect node {{\n{string.Concat(proofs)}  %r = {f.Line}\n  return %r\n}}\n";
+    }
+
+    // Each form that stands, compiled alone: x86/printed reads them.
+    internal static IEnumerable<(string Name, byte[] Code)> Compiled() {
+        foreach (var f in All().Where(Stands)) {
+            var code = Puck.Compiler.X64.Linker.Compile(Parser.Parse(Text(f)), ["f"], false);
+            var at = code.Function("f");
+            yield return (f.Name, code.Text[at.Offset..(at.Offset + at.Size)]);
+        }
     }
 
     static bool Stands(Form f) {
-        var proofs = f.Operands.Select((_, i) => Proof(f, i)).ToArray();
-        var head = string.Join(", ", f.Operands.Select((o, i) => $"%{"xyz"[i]}{(proofs[i] is null ? "" : "0")}: {o}"));
         try {
-            Verifier.Verify(Parser.Parse($"module form\nfn @f({head}) -> ({f.Type}) effect node {{\n{string.Concat(proofs)}  %r = {f.Line}\n  return %r\n}}\n"));
+            Verifier.Verify(Parser.Parse(Text(f)));
             return true;
         } catch (Refusal) {
             return false;
@@ -123,7 +141,9 @@ public static unsafe class X64Forms {
         var (from, to) = op switch {
             Arith.Add => (low - a, high - a),
             Arith.Sub => (a - high, a - low),
-            _ => a.IsZero ? (low, high) : a.Sign > 0 ? (-Down(-low, a), Down(high, a)) : (-Down(-high, a), Down(low, a)),
+            Arith.Mul => a.IsZero ? (low, high) : a.Sign > 0 ? (-Down(-low, a), Down(high, a)) : (-Down(-high, a), Down(low, a)),
+            Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr
+                => throw new ArgumentOutOfRangeException(nameof(op), op, "only add, sub and mul are fitted to an exact result"),
         };
         return From(rng, BigInteger.Max(low, from), BigInteger.Min(high, to));
     }
@@ -178,22 +198,9 @@ public static unsafe class X64Forms {
         1 => rng.Next(-1000, 1000) / 8f,
         _ => MathF.ScaleB((float)(rng.NextDouble() - 0.5), rng.Next(-60, 60)),
     };
-    // Test each standing form with memory inputs, then make one operand at a time a constant.
-    static readonly Lazy<List<Form>> Standing = new(() => {
-        // Skip vector forms when the matching scalar form is already rejected.
-        var none = new HashSet<string>(StringComparer.Ordinal);
-        var stands = new List<Form>();
-        foreach (var f in All()) {
-            var scalar = System.Text.RegularExpressions.Regex.Replace(f.Name, "(\\w+)x[2-4]\\b", "$1");
-            if (none.Contains(scalar)) continue;
-            if (Stands(f)) {
-                stands.Add(f);
-            } else if (f.Name == scalar) {
-                none.Add(scalar);
-            }
-        }
-        return stands;
-    });
+    // Test each standing form with memory inputs, then make one operand at a time a constant. Every form is verified: an operation
+    // such as `direction` stands on vectors only, so a refused scalar form says nothing of its vectors.
+    static readonly Lazy<List<Form>> Standing = new(() => [.. All().AsParallel().AsOrdered().Where(Stands)]);
 
     static string Function(Form f, int number, BigInteger[][] constants) {
         var sb = new StringBuilder($"\nfn @f{number}(%self: ptr) -> () effect node {{\n");
@@ -236,8 +243,15 @@ public static unsafe class X64Forms {
 
     // Runs every accepted form and constant variant with operands drawn from seed.
     public static void Run(int seed, int cases) {
+        var (standing, forms, shown) = Ran(seed, cases, _ => true);
+        Console.WriteLine($"x86/forms: {standing} forms ({forms} with constant variants), {shown} cases (seed {seed})");
+    }
+
+    /// <summary>Runs the accepted forms whose first word <paramref name="which"/> picks, such as <c>add</c> or <c>popcount</c>, and counts the forms, their variants and the cases run.</summary>
+    internal static (int Forms, int Variants, int Cases) Ran(int seed, int cases, Func<string, bool> which) {
         var rng = new Random(seed);
-        var forms = Standing.Value.SelectMany(f => Enumerable.Range(-1, 1 + f.Operands.Length).Select(i => f with { Fixed = i })).ToList();
+        var picked = Standing.Value.Where(f => which(f.Name.Split(' ', '.')[0])).ToList();
+        var forms = picked.SelectMany(f => Enumerable.Range(-1, 1 + f.Operands.Length).Select(i => f with { Fixed = i })).ToList();
         var shown = 0;
         foreach (var some in forms.Chunk(512)) {
             // PIR has no NaN literal (spec/pir.md §3).
@@ -281,6 +295,6 @@ public static unsafe class X64Forms {
                 }
             }
         }
-        Console.WriteLine($"x86/forms: {Standing.Value.Count} forms ({forms.Count} with constant variants), {shown} cases (seed {seed})");
+        return (picked.Count, forms.Count, shown);
     }
 }

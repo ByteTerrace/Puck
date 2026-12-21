@@ -5,19 +5,21 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Estimates Steam Deck time for x86-64 machine code using <see cref="Zen2"/> (spec/budget.md §2).
+/// Estimates the time a <see cref="Core"/> takes to run x86-64 machine code, by running it on a <see cref="Pipeline"/> (spec/budget.md §2).
 /// </summary>
 /// <remarks>
 /// Extrapolates loop times and simulates known calls. Longest joins both arms of unresolved branches and uses full quotient widths.
 /// Usual avoids an arm marked by <see cref="Hints.Seldom"/> when the other is unmarked (e.g. a sum rarely needs a second word)
-/// and uses <see cref="Hints.Quotients"/> widths.
+/// and uses <see cref="Hints.Widths"/>: the usual quotient of a division and set bits of a deposit's mask.
 /// Usual takes a loop that only the data ends (<see cref="Turns"/>) for as many turns as it is told, and charges one wrong guess where it ends.
 /// Against the Steam Deck clock (fresh inputs each pass), 195 of 228 functions/formulas match usual within 10% and 211 within 15%, <c>gcd</c> and <c>lcm</c> at the
 /// turns of the Deck's cases. <c>Zorder.next2</c>, <c>before3</c> and <c>Chance.between</c> mispredict less than average.
 /// Half the <c>isqrt</c> inputs were ≥ 2^63, a case marked rare. A 64-bit quotient of 10 bits is narrower than the Deck's cases of <c>align_down</c> and
 /// <c>ceil_divide</c> (about 30% low).
 /// </remarks>
-public sealed class Cost(MachineCode code) {
+public sealed class Cost(MachineCode code, Core core) {
+    /// <summary>The core the code is timed on; imported functions are timed on it too.</summary>
+    public Core Core { get; } = core;
     /// <summary>Resolves imported Puck functions to simulate inline, or null.</summary>
     public Func<External, Cost?> Others { get; init; } = _ => null;
     /// <summary>Basic block with decoded steps, longest/usual timings, and successor offsets (or <see cref="Returned"/>).</summary>
@@ -29,12 +31,12 @@ public sealed class Cost(MachineCode code) {
     sealed record Graph(PlacedFunction Function, Dictionary<int, Block> Blocks, List<int> Order, Dictionary<int, Loop> Loops, HashSet<int> Guessed, HashSet<int> Seldom, Dictionary<int, double> Taken);
 
     /// <summary>Path carrying pipeline state, cycle log, and longest flag.</summary>
-    sealed record Way(Zen2 At, Spent? Spent, bool Longest) {
+    sealed record Way(Pipeline At, Spent? Spent, bool Longest) {
         public Way Copy() => this with { At = At.Copy() };
         public static Way Join(Way? a, Way b) {
             if (a is null) return b;
             var later = b.At.Cycles > a.At.Cycles ? b : a;
-            return later with { At = Zen2.Join(a.At, b.At) };
+            return later with { At = Pipeline.Join(a.At, b.At) };
         }
     }
     /// <summary>Cycles at a source offset, or <c>Again</c> extra copies of entries after <c>Since</c> through <c>Before</c>.</summary>
@@ -63,19 +65,16 @@ public sealed class Cost(MachineCode code) {
     /// <summary>True if the usual estimate met a loop whose end only the data decides (<see cref="Turns"/>).</summary>
     public bool IsTurned { get; private set; }
 
-    /// <summary>Assumed misprediction percentage for unresolved data branches (<see cref="Hints.Guessed"/>) excluding loop exits.</summary>
-    /// <remarks>
-    /// Measured on the Steam Deck (15 std functions, fresh inputs each pass, median of 7 passes): 8.7 of 29 branches (~30%).
-    /// Repeated identical inputs are learned.
-    /// </remarks>
-    const uint Wrong = 30;
+    /// <summary>The share in percent of unresolved data branches (<see cref="Hints.Guessed"/>), loop exits aside, that the core guesses wrong.</summary>
+    /// <remarks>Repeated identical inputs are learned; the core's share is of fresh ones (<see cref="Core.Miss"/>).</remarks>
+    uint Wrong => (uint)Core.Miss.Wrong;
 
-    /// <summary>Returns estimated picoseconds at 3.5 GHz, or <c>ulong.MaxValue</c> on conversion overflow.</summary>
-    /// <remarks>Adds <see cref="Wrong"/>% of any extra cycles with all guesses wrong. Both that share and cycles × 2000/7 truncate.</remarks>
+    /// <summary>Returns estimated picoseconds at the core's clock, or <c>ulong.MaxValue</c> on conversion overflow.</summary>
+    /// <remarks>Adds <see cref="Wrong"/>% of any extra cycles with all guesses wrong. Both that share and the clock's ratio truncate.</remarks>
     public ulong Time(string function, bool longest) {
         var (right, wrong) = (Run(function, longest, false).At.Cycles, Run(function, longest, true).At.Cycles);
-        var usual = wrong <= right ? right : Zen2.Saturated(right, (ulong)((UInt128)(wrong - right) * Wrong / 100));
-        if (longest) return Picoseconds(usual);
+        var usual = wrong <= right ? right : Pipeline.Saturated(right, (ulong)((UInt128)(wrong - right) * Wrong / 100));
+        if (longest) return Core.Picoseconds(usual);
         // Each jump with a share from a `usual` block's cases goes the usual way above. Its other way adds what it costs, as often as the cases take it.
         var more = 0.0;
         foreach (var (at, share) in code.Functions.SelectMany(f => (f.Hints.Taken ?? []).Select(t => (At: f.Offset + t.At, t.Share))).Where(t => t.Share is > 0 and < 1)) {
@@ -84,12 +83,11 @@ public sealed class Cost(MachineCode code) {
             flipped = -1;
             more += Math.Min(share, 1 - share) * Math.Max(0, (double)other - right);
         }
-        return Picoseconds(Zen2.Saturated(usual, (ulong)Math.Round(more)));
+        return Core.Picoseconds(Pipeline.Saturated(usual, (ulong)Math.Round(more)));
     }
     PlacedFunction Function(string name) => code.Function(name);
-    static ulong Picoseconds(ulong cycles) => cycles > ulong.MaxValue / 2000 ? ulong.MaxValue : cycles * 2000 / 7;
 
-    Way Run(string function, bool longest, bool fooled) => Run(GraphOf(Function(function).Offset), new(new() { Fooled = fooled }, null, longest), null);
+    Way Run(string function, bool longest, bool fooled) => Run(GraphOf(Function(function).Offset), new(new(Core) { Fooled = fooled }, null, longest), null);
 
     /// <summary>Returns usual estimated cycles by UTF-16 source offset (0 before the first mark), charging calls to their callers.</summary>
     public Dictionary<int, double> Lines(string function) {
@@ -117,13 +115,13 @@ public sealed class Cost(MachineCode code) {
         }
         var starts = steps.Where(s => s.IsJump).SelectMany(s => new[] { s.Target, s.Next }).Append(offset).ToHashSet();
         var blocks = new Dictionary<int, Block>();
-        var quotients = f.Hints.Quotients.ToDictionary(q => offset + q.At, q => q.Bits);
+        var widths = f.Hints.Widths.ToDictionary(q => offset + q.At, q => q.Bits);
         for (var i = 0; i < steps.Count;) {
             var from = i;
             while (++i < steps.Count && !starts.Contains(steps[i].At) && !(steps[i - 1].IsReturn || steps[i - 1].IsFault)) { }
             var last = steps[i - 1];
-            var forms = Zen2.Of([.. steps[from..i]]);
-            var usual = forms.Select((form, k) => quotients.TryGetValue(steps[from + k].At, out var bits) ? Zen2.Divided(form, bits) : form).ToArray();
+            var forms = Core.Of([.. steps[from..i]]);
+            var usual = forms.Select((form, k) => widths.TryGetValue(steps[from + k].At, out var bits) ? Core.Sized(steps[from + k], form, bits) : form).ToArray();
             blocks.Add(steps[from].At, new([.. steps[from..i]], forms, usual, last.IsJump ? last.Target : Returned,
                 last.IsReturn || last.IsFault || last.IsJump && !last.IsConditional || i == steps.Count ? Returned : last.Next));
         }
@@ -252,7 +250,7 @@ public sealed class Cost(MachineCode code) {
                 foreach (var w in left.Values) w.At.Missed();
             }
             if (turn == 2) {
-                var solved = tests.Where(t => Always(g, loop, t.Block)).Select(t => Zen2.Saturated(2, Until(t, names, back.At.Known))).DefaultIfEmpty(ulong.MaxValue).Min();
+                var solved = tests.Where(t => Always(g, loop, t.Block)).Select(t => Pipeline.Saturated(2, Until(t, names, back.At.Known))).DefaultIfEmpty(ulong.MaxValue).Min();
                 turns = Math.Min(turns, solved);
                 var ended = !tests.Any(t => !t.Faults && (Counts(t, names, back.At.Known) || Always(g, loop, t.Block) && Until(t, names, back.At.Known) != ulong.MaxValue));
                 if (!way.Longest && loop.Usual is { } counted) {
@@ -286,7 +284,7 @@ public sealed class Cost(MachineCode code) {
             var period = Enumerable.Range(1, 4).FirstOrDefault(Alike, n >= 32 ? 16 : 0);
             if (period > 0 && turns > turn + 1 && (turns - turn - 1) / (ulong)period is > 0 and var more) {
                 var took = ends[^1].Cycles - ends[^(1 + period)].Cycles;
-                way.At.Past = took != 0 && more > ulong.MaxValue / took ? ulong.MaxValue : Zen2.Saturated(way.At.Past, more * took);
+                way.At.Past = took != 0 && more > ulong.MaxValue / took ? ulong.MaxValue : Pipeline.Saturated(way.At.Past, more * took);
                 way = way with { Spent = new(way.Spent, 0, 0, ends[^(1 + period)].Spent, more) };
                 turn += more * (ulong)period;
                 ends.AddRange(Enumerable.Repeat(ends[^1], 41));
@@ -356,6 +354,9 @@ public sealed class Cost(MachineCode code) {
         // Import slot: inline Puck functions; charge foreign calls for the call alone.
         var import = slots.TryGetValue(step.Next, out var slot) ? code.Imports.FirstOrDefault(e => e.Name == slot.Target.Name) : null;
         if (import is { Convention: Convention.Puck } && Others(import) is { } other) {
+            if (other.Core != Core) {
+                throw new InvalidOperationException($"`{import.Name}` is priced on {other.Core.Name} and its caller on {Core.Name}");
+            }
             way = other.Into(other.Function(import.Symbol).Offset, way, line);
             IsUnknown |= other.IsUnknown;
             IsTurned |= other.IsTurned;

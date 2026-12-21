@@ -1,0 +1,196 @@
+namespace Puck.Compiler.X64;
+
+/// <summary>The upper end: an AMD Zen 4 core at the Steam Machine's 4.8 GHz, its widths and buffers, and each instruction's row.</summary>
+/// <remarks>
+/// Each row is Zen 2's (<see cref="Zen2"/>), whose numbers the Deck measured where it could, moved by what uops.info measured apart between
+/// the two cores (Abel and Reineke, instructions.xml of 2026-03-29, ZEN2 and ZEN4 measurements, AMD's documented ports where the
+/// measurement has none). Widths, buffers, forwarding and misses from Agner Fog's <i>The microarchitecture of Intel, AMD and VIA CPUs</i>
+/// (§3.13, §22–24), sizes he does not give from AMD's published figures. The Steam Machine (family 25 model 124) settled the divider,
+/// forwarding, the vector load, a wrong guess's cost and the share guessed wrong, and moved five rows (design/zen4); a wrong guess's Again is
+/// still Agner's.
+/// </remarks>
+public static class Zen4 {
+    // ALU0–3 take the ALU queues; three loads, two stores and two branch units (Agner §24.9); FP0–3 (FP0 and FP3 multiply, FP1 and FP2
+    // shuffle, FP2 and FP3 add); the units that hold square roots and divisions.
+    const int Alu = 0xF, One = 2, Two = 4, Ends = 0x9, Loads = 0x70, Stores = 0x180, Jumps = 0x600, F0 = 0x800, F1 = 0x1000, F2 = 0x2000, F3 = 0x4000,
+        Roots = 0x8000, Quotients = 0x10000, F01 = F0 | F1, F03 = F0 | F3, F12 = F1 | F2, F23 = F2 | F3, Float = F01 | F23;
+    const Uses Into = Uses.RmIn | Uses.RegOut, Both = Into | Uses.RegIn, Set = Uses.Sets, Packs = Both | Uses.Vectors;
+
+    /// <summary>A Zen 4 core at the Steam Machine's clock.</summary>
+    public static readonly Core Core = new() {
+        Name = "Zen 4, the Steam Machine",
+        // 4.8 GHz, the Steam Machine's highest clock.
+        Clock = (625, 3),
+        // Six instructions or µops a cycle, a reorder buffer of 320 (Agner §24.5, §24.8).
+        Dispatch = 6,
+        Reorder = 320,
+        // Zen 2's 108 with the 44 more integer registers Zen 4 has (224 against 180, Agner §22.8, §24.8).
+        Renames = 152,
+        // 96 entries shared between the ALUs and the AGUs, four queues of 24, Zen 3's layout, which Zen 4 keeps.
+        Queues = 4,
+        Depth = 24,
+        Loads = Loads,
+        Stores = Stores,
+        Jumps = Jumps,
+        Kept = 64,
+        // Four cycles from L1, one more through a scaled index (Agner §24.16), as the Steam Machine measures. A vector load and movq out of it
+        // take 9 there (design/zen4), so with movq out at 3 a vector load takes 6.
+        Load = (4, 5, 6),
+        // The Steam Machine (design/zen4): a store and the load it forwards to take 8.8 cycles together, 9 for vectors, and a load that
+        // covers only part of the store 19. Mirroring memory operands has returned (Agner §24.18), so a covering store with the same address
+        // forwards at once as on Zen 2.
+        Forward = (19, 8, 9, 9),
+        // The Steam Machine (design/zen4): 9 cycles, and one more each 8 bits of quotient (r64: 9 for 1 bit, 15 for 62, 17 for a quotient of
+        // 64 from rdx:rax; r32: 12 for 31). One starts every 7 to 9 cycles with rdx zero and every 12 at 128/64, so it holds its unit 5 less.
+        Divide = (9, 8, -5),
+        // The Steam Machine (design/zen4): mul and mulx start every cycle alone, but every 2 beside one or two cmovs (ALU0 and ALU3) and
+        // every 1.08 beside one shl (ALU1 and ALU2); beside k cmovs every (k + 2) / 2. So the high half holds ALU0 or ALU3 two cycles.
+        High = (Ends, 2),
+        // The Steam Machine charges a wrong guess 18.5 to 18.8 cycles in all (design/zen4); Again stays Agner's estimate (§3.13: 15–18).
+        // Fresh cases guess as often wrong here as on the Deck, probe by probe (jumps.py), so the share stays the Deck's.
+        Miss = (18, 19, 30),
+        // uops.info: pdep and pext one µop of 3 cycles, one each cycle, whatever the mask.
+        Scatter = (3, 0, -2),
+        Rows = Rows,
+        Fuses = Fuses,
+    };
+
+    /// <summary>Each instruction's row on Zen 4; throws if the opcode has none.</summary>
+    static Timing Rows(in Instruction i) => (i.Map, i.Opcode) switch {
+        (0, 0x33) when !i.Memory && i.Reg == i.Rm => new(1, Alu, Uses.RegOut | Set),
+        (0, < 0x40) => Whole(i.Opcode >> 3, (i.Opcode & 2) != 0 ? Both : Uses.RegIn | Uses.RmIn | Uses.RmOut),
+        (0, 0x80 or 0x81 or 0x83) => Whole(i.Extension, Uses.RmIn | Uses.RmOut),
+        (0, >= 0x50 and < 0x58) => new(0, 0, Uses.RmIn),
+        (0, >= 0x58 and < 0x60) => new(0, 0, Uses.RmOut),
+        (0, 0x63) or (1, 0xBE or 0xBF) => new(1, Alu, Into),
+        (0, 0x69 or 0x6B) => new(3, One, Into | Set),
+        (0, 0x84 or 0x85) => new(1, Alu, Uses.RegIn | Uses.RmIn | Set),
+        (0, 0x87) when !i.Memory => new(0, 0, Uses.RegIn | Uses.RegOut | Uses.RmIn | Uses.RmOut, 1, 2),
+        // A locked exchange, compare-exchange or add: one each 8 cycles against Zen 2's 17 (uops.info, XCHG, CMPXCHG_LOCK, XADD_LOCK).
+        (0, 0x87) => new(8, Stores, Uses.RegIn | Uses.RegOut | Uses.RmIn | Uses.RmOut, 8),
+        (0, 0x88 or 0x89) => new(0, 0, Uses.RegIn | Uses.RmOut),
+        (0, 0x8B) => new(0, 0, Into),
+        // uops.info: base, index and displacement take 2 cycles and two µops; base and scaled index without one, a cycle.
+        (0, 0x8D) => i.Index >= 0 && i.Disp != 0 ? new(2, One | Two, Uses.RegOut, 1, 2) : new(1, Alu, Uses.RegOut),
+        (0, 0x99) => new(1, Alu, Uses.AxIn | Uses.DxOut),
+        (0, >= 0xB8 and < 0xC0) => new(0, Alu, Uses.RmOut),
+        // Shifts and rotates run on ALU1 and ALU2 alone (uops.info: SHL, ROL, one each half cycle).
+        (0, 0xC1) => new(1, One | Two, Uses.Changes),
+        (0, 0xC7) => new(0, i.Memory ? 0 : Alu, Uses.RmOut),
+        (0, 0xD3) => new(1, One | Two, Uses.Changes | Uses.CxIn),
+        (0, 0xF6 or 0xF7) => i.Extension switch {
+            0 => new(1, Alu, Uses.RmIn | Set), 2 => new(1, Alu, Uses.RmIn | Uses.RmOut), 3 => new(1, Alu, Uses.Changes),
+            4 or 5 => new(3, One, Uses.RmIn | Uses.AxIn | Uses.AxOut | Uses.DxOut | Uses.Later | Set, 1, 2),
+            // Worst-case quotient width; usual mode overrides via Hints.Quotients.
+            _ => Core.Divided(new(0, Quotients, Uses.RmIn | Uses.AxIn | Uses.DxIn | Uses.AxOut | Uses.DxOut | Set, 0, 2), i.Wide ? 64 : 32),
+        },
+        (0, 0xF9) => new(1, Alu, Uses.CarryOut),
+        (0, 0xFF) => new(0, Jumps, Uses.RmIn, 1, 2),
+        // Assume the return target is predicted, so execution need not wait for the stack load.
+        (0, 0xC3) => new(0, Jumps, Uses.None),
+        (0, 0xE8) => new(0, Jumps, Uses.None),
+        (0, 0xE9 or 0xEB) => new(0, Jumps, Uses.None),
+        (0, >= 0x70 and < 0x80) or (1, >= 0x80 and < 0x90) => new(1, Jumps, Condition(i.Opcode)),
+        (0, 0x90 or 0xCC) or (1, 0x1F or 0xB9) => new(0, 0, Uses.None),
+        (1, 0x01) => new(40, Alu, Uses.CxIn | Uses.AxOut | Uses.DxOut, 40),
+        // uops.info: cpuid one each 146 cycles against Zen 2's 126.
+        (1, 0xA2) => new(146, Alu, Uses.AxIn | Uses.CxIn | Uses.AxOut | Uses.BxOut | Uses.CxOut | Uses.DxOut, 146),
+        (1, 0xAE) => new(8, F01, Uses.None, 8),
+        // uops.info: shld and shrd take 2 cycles, four µops and one each 1.5 cycles, against 3, six and 3 on Zen 2.
+        (1, 0xA4 or 0xAC) => new(2, One | Two, Uses.RegIn | Uses.Changes, 3, 7),
+        (1, 0xAF) => new(3, One, Both | Set),
+        (1, 0xB1) => new(8, Stores, Uses.AxIn | Uses.AxOut | Uses.RegIn | Uses.RmIn | Uses.RmOut | Set, 8, 5),
+        (1, 0xC1) => new(8, Stores, Uses.RegIn | Uses.RegOut | Uses.RmIn | Uses.RmOut | Set, 8, 2),
+        (1, 0xB6 or 0xB7) => i.Memory ? new(0, 0, Into) : new(1, Alu, Into),
+        (1, 0xB8 or 0xBD) => new(1, Alu, Into | Set),
+        // uops.info: tzcnt is one µop of a cycle, where Zen 2 takes two of 2.
+        (1, 0xBC) => new(1, Alu, Into | Set),
+        (1, 0xBA) => new(1, One | Two, Uses.RmIn | Uses.CarryOut),
+        // uops.info: every cmovcc and setcc is one µop on ALU0 or ALU3, the two-µop conditions of Zen 2 too.
+        (1, >= 0x40 and < 0x50) => new(1, Ends, Both | Condition(i.Opcode)),
+        (1, >= 0x90 and < 0xA0) => new(1, Ends, Uses.RmIn | Uses.RmOut | Condition(i.Opcode)),
+        (1, >= 0xC8 and < 0xD0) => new(1, Alu, Uses.RmIn | Uses.RmOut),
+        // uops.info: vzeroupper is one µop, where Zen 2 takes twelve.
+        (1, 0x77) => new(0, 0, Uses.None),
+
+        (1, 0x10 or 0x28 or 0x6F) => new(0, 0, Into | Uses.Vectors),
+        (1, 0x11 or 0x29 or 0x7F) => new(0, 0, Uses.RegIn | Uses.RmOut | Uses.Vectors),
+        // uops.info: a move between a general and a vector register takes a cycle more than on Zen 2, and two µops into a vector one.
+        (1, 0x6E) => new(4, F3, Into | Uses.RegVector, 1, 2),
+        // The Steam Machine: in and out again take 7, not 8 (design/zen4). The chains fix only the sum; the two µops in take the 4.
+        (1, 0x7E) => new(3, F2, Uses.RegIn | Uses.RmOut | Uses.RegVector),
+        // uops.info: cvtsi2sd a cycle less than on Zen 2 (8 against 9).
+        (1, 0x2A) => new(6, F3, Into | Uses.RegVector, 1, 2),
+        (1, 0x2C or 0x2D) => new(6, F3, Into | Uses.RmVector, 1, 2),
+        (1, 0x2E) => new(5, F01, Uses.RegIn | Uses.RmIn | Uses.Vectors | Set, 1, 2),
+        // uops.info: sqrtsd 21 cycles, one each 8.4; sqrtss 15, one each 5.
+        (1, 0x51) => i.Prefix == 0xF2 ? new(21, Roots, Packs, 9) : new(15, Roots, Packs, 5),
+        (1, 0x57 or 0xEF) when (i.Vex ? i.First == i.Rm : i.Reg == i.Rm) && !i.Memory => new(0, 0, Uses.RegOut | Uses.RegVector),
+        (1, 0x58 or 0x5C) => new(3, F23, Packs),
+        (1, 0x59) => new(3, F01, Packs),
+        // uops.info: minsd and maxsd take 2 cycles on FP2 or FP3.
+        (1, 0x5D or 0x5F) => new(2, F23, Packs),
+        // uops.info: divsd 13 cycles, one each 5; divss 11, one each 3.
+        (1, 0x5E) => i.Prefix == 0xF2 ? new(13, Roots, Packs, 5) : new(11, Roots, Packs, 3),
+        (1, 0x57 or 0xDB or 0xEB or 0xEF) => new(1, Float, Packs),
+        // uops.info: integer vector additions, subtractions and compares run on all four pipes.
+        (1, 0xD4 or 0xFA or 0xFE or 0x76) => new(1, Float, Packs),
+        // uops.info: pmuludq on FP0 or FP3, one each half cycle.
+        (1, 0xF4) => new(3, F03, Packs),
+        (1, 0x62 or 0x6C or 0xC6) => new(1, F12, Packs),
+        (1, 0x70) => new(1, F12, Into | Uses.Vectors),
+        // uops.info: shifts by a constant on FP1 or FP2.
+        (1, 0x72 or 0x73) => new(1, F12, Uses.RmIn | (i.First > 0 ? Uses.FirstOut : Uses.RmOut) | Uses.Vectors),
+        (2, 0xF0 or 0xF1) when i.Prefix == 0xF2 => new(3, One, Both),
+        (2, 0xF0) => new(1, Alu, Into),
+        (2, 0xF1) => new(1, Alu, Uses.RegIn | Uses.RmOut),
+        (2, 0xF6) => new(3, One, Uses.RmIn | Uses.DxIn | Uses.RegOut | Uses.FirstOut | Uses.Later, 1, 2),
+        // uops.info: pdep (F2) and pext (F3) one µop of 3 cycles on ALU1, against Zen 2's microcode.
+        (2, 0xF5) when i.Prefix is 0xF2 or 0xF3 => Core.Deposited(new(0, One, Into | Uses.FirstIn), i.Wide ? 64 : 32),
+        (2, 0xF2) => new(1, Alu, Into | Uses.FirstIn | Uses.Sets),
+        // uops.info: bextr, shlx, sarx and shrx on ALU1 or ALU2.
+        (2, 0xF7) => new(1, One | Two, Into | Uses.FirstIn),
+        // The Steam Machine: movq in, ptest and cmovz take 10 (design/zen4), so ptest 5; two µops (uops.info).
+        (2, 0x17) => new(5, F12, Uses.RegIn | Uses.RmIn | Uses.Vectors | Set, 1, 2),
+        // uops.info: pshufb 2 cycles.
+        (2, 0x00) => new(2, F12, Packs),
+        // uops.info: pmulld 3 cycles on FP0 or FP3, one each half cycle.
+        (2, 0x40) => new(3, F03, Packs),
+        (2, 0x38 or 0x3A or 0x3B or 0x3C or 0x3E or 0x3F or 0x39 or 0x3D) => new(1, Float, Packs),
+        (2, 0x59) => new(1, F12, Into | Uses.Vectors),
+        // uops.info: sha256rnds2 one each cycle, against 2 on Zen 2; sha256msg1 3 cycles, sha256msg2 4 (the Steam Machine; uops.info 5).
+        (2, 0xCB) => new(4, F01, Packs | Uses.FirstIn, 2),  // sha256rnds2 also reads xmm0: First is 0 without VEX.
+        (2, 0xCC) => new(3, F01, Packs, 1, 2),
+        (2, 0xCD) => new(4, F01, Packs, 4, 4),
+        // uops.info: vpermq one µop of 4 cycles, one each half cycle.
+        (3, 0x00) => new(4, F12, Into | Uses.Vectors),
+        (3, 0x0F) => new(2, F12, Packs),
+        // The Steam Machine: pinsrq and pextrq take 8 together (design/zen4), so each 4.
+        (3, 0x16) => new(4, F2, Uses.RegIn | Uses.RmOut | Uses.RegVector, 2, 2),
+        (3, 0x22) => new(4, F12, Both | Uses.RegVector, 2, 2),
+        // uops.info: vinserti128 and vextracti128 a cycle, more than one a cycle.
+        (3, 0x38) => new(1, F12, Packs),
+        (3, 0x39) => new(1, F12, Uses.RegIn | Uses.RmOut | Uses.Vectors),
+        (3, 0x44) => new(4, F01, Packs, 6, 4),
+        // uops.info: rorx on ALU1 or ALU2.
+        (3, 0xF0) => new(1, One | Two, Into),
+        _ => throw new InvalidOperationException($"Missing Zen 4 timing entry for opcode {i.Map}/0x{i.Opcode:x2}; add a case to {nameof(Zen4)}.{nameof(Rows)}."),
+    };
+
+    /// <summary>
+    /// An add, or, and, sub, xor, cmp or test that Zen 4 fuses with the conditional jump after it (Agner §24.4), unless it addresses memory
+    /// relative to rip or has both a displacement and an immediate.
+    /// </summary>
+    static bool Fuses(Instruction c) {
+        if (c.Map != 0 || c.Memory && (c.Base < 0 || c.Disp != 0 && c.Opcode is 0x80 or 0x81 or 0x83 or 0xF6 or 0xF7)) {
+            return false;
+        }
+        bool Op(int op) => op is 0 or 1 or 4 or 5 or 6 or 7;
+        return c.Opcode < 0x40 ? Op(c.Opcode >> 3) : c.Opcode is 0x80 or 0x81 or 0x83 && Op(c.Extension) || c.Opcode is 0x84 or 0x85 || c.Opcode is 0xF6 or 0xF7 && c.Extension == 0;
+    }
+
+    /// <summary>ALU group-1 timing (<c>add</c>, <c>or</c>, <c>adc</c>, <c>sbb</c>, <c>and</c>, <c>sub</c>, <c>xor</c>, <c>cmp</c>).</summary>
+    static Timing Whole(int op, Uses uses) => new(1, Alu, (op == 7 ? uses & ~(uses.HasFlag(Uses.RegOut) ? Uses.RegOut : Uses.RmOut) : uses) | (op is 2 or 3 ? Uses.CarryIn : 0) | Set);
+
+    static Uses Condition(int opcode) => (opcode & 14) switch { 2 => Uses.CarryIn, 6 => Uses.CarryIn | Uses.FlagsIn, _ => Uses.FlagsIn };
+}

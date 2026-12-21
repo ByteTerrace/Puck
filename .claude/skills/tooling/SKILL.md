@@ -41,15 +41,12 @@ for machine setup and launcher protocol changes.
 ## Hazards that bite
 
 - **Git hooks in agent worktrees:** `puck setup` sets the relative `.githooks`
-  path once per repository. In `#!/bin/sh .githooks/node`, Linux passes the
-  script `.githooks/node` to `/bin/sh` from the worktree root. It uses `grep`.
-  Git for Windows takes the name after the last slash and resolves native
-  `node.exe` on PATH. Using `sh`, `grep` or even `env` there would start MSYS, which cannot
-  create its shared directory under `\BaseNamedObjects` in the Windows sandboxes.
-  `pre-push` checks the messages of the commits the remote lacks, because
-  `--no-verify`, `commit-tree` and `cherry-pick` skip `commit-msg`. It also guards
-  `main` and refuses linked agent trees. `puck setup --check` runs the commit hook
-  and says when its interpreter is missing. For Codex
+  path once per repository. There is no commit hook, and none may come back that
+  needs an interpreter: a hook that cannot start makes git refuse every commit,
+  Node is not on every machine, and on Windows `sh`, `grep` and even `env` start
+  MSYS, which cannot create its shared directory under `\BaseNamedObjects` in the
+  sandboxes. `pre-push` alone checks the messages of the commits the remote lacks,
+  guards `main` and refuses linked agent trees. For Codex
   index permissions see the [agents skill](../agents/SKILL.md#turn-and-host-hazards).
 - **No module-initializer exits:** Never run a stale-binary refusal inside a module initializer—process exit from a module initializer hangs on earlier initializers' teardown work (`tests/Shared/TestHostAdmission.cs` runs after module initializers).
 - **Admission criteria:** Route heavy verbs through `WorldAdmission.HoldHeavy` within the start deadline. Admission judges disk, CPU and GPU room. Free RAM is informational. `HostIdleness` is the single idle observer.
