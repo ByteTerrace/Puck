@@ -571,7 +571,8 @@ public sealed partial class Lowering {
         void Store(Place p, Value[] values) {
             var all = now.TryGetValue(p.Root, out var known) ? (Value[])known.Clone() : Zeros(p.Root.Type);
             if (owner.explaining && values.Length == 1 && p.Root is { Kind: VariableKind.Local, Span.Length: > 0 }
-                && p.Root.Span != function.Syntax.Span && !p.Root.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal))
+                && p.Root.Span != function.Syntax.Span && !p.Root.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal)
+                && (!function.Steps || owner.module.Source.Slice(p.Root.Span) == p.Root.Name))
                 values = Named(values, p.Root.Name);
             if (owner.explaining && p.Root.Kind == VariableKind.State) {
                 // A borrowed &state sees the same bytes. Reload so a later read follows this assignment,

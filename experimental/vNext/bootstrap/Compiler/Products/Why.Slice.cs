@@ -60,6 +60,8 @@ internal static partial class Why {
             public Site? Invoked { get; set; }
             public FunctionSymbol? Declared { get; init; }
             public int? ScriptAt { get; set; }
+            public ScriptPlace? Script { get; set; }
+            public int? Seeking { get; set; }
             public Origin Origin { get; init; }
             public int Returns => Origin.Returns;
             public bool Adapter => Origin.Name is null;
@@ -142,7 +144,7 @@ internal static partial class Why {
             var site = At(i);
             return new($"{site}  {text}", [.. why.OfType<Cause>().Distinct()]) { Where = site };
         }
-        string Turn => loops.TryPeek(out var loop) ? $", iteration {loop.Turn}" : "";
+        string Turn => loops.TryPeek(out var loop) && frame.Script?.Counters.Contains(loop.Loop.Mark.At) != true ? $", iteration {loop.Turn}" : "";
         bool InArena(int at) => (uint)(at - CallRecords.Begins) < last.Length;
 
         static string Show(PType type, BigInteger[] values) {
@@ -280,9 +282,15 @@ internal static partial class Why {
                         scopes.Push(new(frame, guard));
                         var held = Get(b.Cond)[0] != 0;
                         var numbers = frame.Comparisons.GetValueOrDefault(b.Cond.Name, "");
-                        // The compiler tests its own flag after a conditional return, break or continue.
-                        // Follow the branch that set that flag without describing it as a second source test.
-                        if (b.Cond.Name.StartsWith("'here", StringComparison.Ordinal)) {
+                        // Re-entering the saved branch skips its original condition.
+                        // The successful dispatch to this wait precedes its actual until test.
+                        if (frame.Seeking is { } wait) {
+                            if (held && i.Mark.At == wait) frame.Seeking = null;
+                            guard = Join(frame.Of(b.Cond), guard);
+                            break;
+                        }
+                        // Follow internal flags without describing them as a second source test.
+                        if (b.Cond.Name.StartsWith("'here", StringComparison.Ordinal) || frame.Script?.Counters.Contains(i.Mark.At) == true) {
                             guard = Join(frame.Of(b.Cond), guard);
                             break;
                         }
