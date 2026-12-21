@@ -5,9 +5,9 @@ input shift: Shift
 import Chance
 random storm
 
-/// Returns the lamp tile in row order.
-export fn tile(i: u32 in 0..6) -> i32 in 0..Greenhouse.area {
-  return i32((i / 3 * 10 + 5) * Greenhouse.width + i % 3 * 12 + 6)
+/// Returns the lamp tile for a house numbered in row order.
+export fn tile(i: u32 in 0..6) -> Greenhouse.Tile {
+  return Greenhouse.Tile(x = i32(i % 3) * 12 + 6, y = i32(i / 3) * 10 + 5)
 }
 
 export state {
@@ -56,9 +56,10 @@ export fn ready(own: &State) -> bool {
 
 /// Installs cells at the keeper's feet and returns how many the lamp consumed.
 export fn feed(own: &State, at: fixed64x2, carried: u8 in 0..=4) -> u8 in 0..=carried {
-  let here = Greenhouse.index(at = at)
+  let here = Greenhouse.tile(at = at)
   for i in 0..6 {
-    if here != tile(i = i) or own.fuel[i] == 2 { continue }
+    let socket = tile(i = i)
+    if here.x != socket.x or here.y != socket.y or own.fuel[i] == 2 { continue }
     let before = own.fuel[i]
     own.fuel[i] = min(2, before + carried)
     return min(2 - before, carried)
