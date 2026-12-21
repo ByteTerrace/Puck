@@ -24,6 +24,11 @@ static partial class Planting {
     const long FirstSteps = 200_000;
     /// <summary>Drawn inputs at a time, and how many times, on which a function is held against the one with the mistake, where not all are.</summary>
     const int Compared = 4_000, Rounds = 5;
+    /// <summary>Inputs that show a mistake and that the sentences pass over, before all of them are taken to be such.</summary>
+    const int Passed = 40;
+    /// <summary>Most inputs that are gathered from the calls of the blocks to one function, and the most interpreter steps for that.</summary>
+    const int MostAsked = 2_000;
+    const long MostSteps = 20_000_000;
     /// <summary>Most sessions side by side, and how many mistakes one checks before a new one takes its place.</summary>
     const int Workers = 8, Renewed = 24;
     /// <summary>The processor time after which a block with a mistake is taken not to end, and so to notice it.</summary>
@@ -110,7 +115,7 @@ static partial class Planting {
 
     // ---- trying one
 
-    enum End { Refused, Same, Unreached, Noticed, Unnoticed, Undecided }
+    enum End { Refused, Same, Unreached, Noticed, Unnoticed, Passed, Undecided }
 
     /// <summary>A module with its blocks as code, and what each of its functions hashes to with all it calls.</summary>
     sealed class Made {
@@ -127,6 +132,71 @@ static partial class Planting {
 
         public IEnumerable<FunctionSymbol> Blocks => Examples.Functions.Where(f => f.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) || f.Name.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal));
         public Module Linked(params string[] roots) => All.Linked(Pir, roots);
+
+        readonly Dictionary<string, List<BigInteger[][]>> asked = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// What the blocks call <paramref name="f"/> with, as the interpreter sees it over the cases that `check` draws: at most <see cref="MostAsked"/>
+        /// inputs, each once. Nothing for a function that takes views, whose contents the call does not say.
+        /// </summary>
+        public List<BigInteger[][]> Asked(FunctionSymbol f, List<Edges.Part> parts) {
+            lock (asked) {
+                if (asked.TryGetValue(f.Name, out var known)) return known;
+                var (seen, all, steps) = (new HashSet<string>(StringComparer.Ordinal), new List<BigInteger[][]>(), MostSteps);
+                void Calling(string name, BigInteger[][] args) {
+                    if (name == f.Name && all.Count < MostAsked && seen.Add(string.Join(' ', args.SelectMany(a => a)))) all.Add([.. args.SelectMany(a => a.Select(v => new[] { v }))]);
+                }
+                foreach (var b in parts.Any(p => p.Many) ? [] : Blocks) {
+                    var code = Linked(b.Name);
+                    if (!code.Functions.Any(x => x.Name == f.Name)) continue;
+                    var block = Trials.Block(code, b.Name, [.. b.Parameters.SkipLast(1).Select(p => p.Type)]);
+                    var runner = new Trials.Runner(code, block.Name, block.Takes, block.Parts, Calling) { Most = FirstSteps };
+                    for (var n = 0; n < block.Drawn && runner.Spent < MostSteps / 8 && steps - runner.Spent > 0; n++) runner.Fails(block.Input(n));
+                    steps -= runner.Spent;
+                }
+                return asked[f.Name] = all;
+            }
+        }
+
+        /// <summary>The sentences right after <paramref name="f"/> that take what it takes, by the same names.</summary>
+        public Sentences Sentences(FunctionSymbol f) => new(this, f, [.. Blocks.Where(b => b.Name == f.Name + FunctionSymbol.Every
+            && f.Parameters.All(p => b.Parameters.Any(q => q.Name == p.Name && q.Type == p.Type)))]);
+    }
+
+    /// <summary>The sentences about one function that are drawn from the inputs it takes, and so can pass over some of them.</summary>
+    sealed class Sentences(Made home, FunctionSymbol f, List<FunctionSymbol> all) {
+        /// <summary>Draws of what a sentence takes besides the function's own arguments.</summary>
+        const int Draws = 8;
+
+        /// <summary>
+        /// Whether an author has said of this input that nothing is promised for it: every sentence takes the function's arguments, and for these it
+        /// ends without calling the function, as `n % 2 == 0 or wrap(n * inverse(n = n)) == 1` does for even numbers. A sentence that asks the function
+        /// of something else instead, such as `n | 1`, has not said so. Nor has anyone where no sentence takes the arguments.
+        /// </summary>
+        public bool PassOver(BigInteger[][] input) {
+            if (all.Count == 0) return false;
+            foreach (var s in all) {
+                var code = home.Linked(s.Name);
+                var takes = s.Parameters.SkipLast(1).Select(p => p.Type).ToList();
+                var block = Trials.Block(code, s.Name, takes);
+                var asks = false;
+                var runner = new Trials.Runner(code, s.Name, takes, block.Parts, (name, _) => asks |= name == f.Name) { Most = FirstSteps };
+                for (var n = 0; n < Draws; n++) {
+                    var drawn = block.Input(n);
+                    var at = 0;
+                    foreach (var p in s.Parameters.SkipLast(1)) {
+                        var count = Edges.Parts([p.Type], []).Count;
+                        if (f.Parameters.FindIndex(q => q.Name == p.Name) is >= 0 and var place) {
+                            Array.Copy(input, f.Parameters.Take(place).Sum(q => Edges.Parts([q.Type], []).Count), drawn, at, count);
+                        }
+                        at += count;
+                    }
+                    runner.Fails(drawn);
+                    if (asks || runner.Exceeded) return false;
+                }
+            }
+            return true;
+        }
     }
 
     /// <summary>A mistake on its way: where it ended, and the module with it while it is not settled.</summary>
@@ -189,14 +259,15 @@ static partial class Planting {
             }
             if (!all && function.Count() > Told) log($"  and {function.Count() - Told} more places in `{function.First().Name}`, which --all tells");
         }
-        foreach (var c in all ? cases.Where(c => c.How == End.Undecided) : []) {
+        foreach (var c in all ? cases.Where(c => c.How is End.Undecided or End.Passed) : []) {
             var (line, column) = at.Position(c.Mistake.At.Start);
-            log($"{at.Path}:{line}:{column}: {c.Mistake.Said} in `{c.Name}` {(c.Hidden ? "is not noticed, and no input can be drawn to show it" : "shows no difference on any input tried")}");
+            log($"{at.Path}:{line}:{column}: {c.Mistake.Said} in `{c.Name}` {(c.How == End.Passed ? $"shows only for inputs that each `every` passes over, such as {c.Shown}" : c.Hidden ? "is not noticed, and no input can be drawn to show it" : "shows no difference on any input tried")}");
         }
         int Count(End how) => cases.Count(c => c.How == how);
         string Some(int n, string one, string many) => n == 0 ? "" : $", {n} {(n == 1 ? one : many)}";
         log($"planted {cases.Count} {(cases.Count == 1 ? "mistake" : "mistakes")} in {functions.Count} {(functions.Count == 1 ? "function" : "functions")} of {product.Name}: {Count(End.Noticed)} noticed, {Count(End.Unnoticed)} not"
             + Some(Count(End.Refused), "refused by the checker", "refused by the checker") + Some(Count(End.Same), "leaves the code as it was", "leave the code as it was")
+            + Some(Count(End.Passed), "shows only for inputs that each `every` passes over", "show only for inputs that each `every` passes over")
             + Some(cases.Count(c => c.How == End.Undecided && !c.Hidden), "shows no difference on any input tried", "show no difference on any input tried")
             + Some(cases.Count(c => c.How == End.Undecided && c.Hidden), "is not noticed and cannot be shown", "are not noticed and cannot be shown") + Some(Count(End.Unreached), "is not reached", "are not reached")
             + $" ({clock.Elapsed.TotalSeconds:0.0} s)");
@@ -273,24 +344,56 @@ static partial class Planting {
         var written = home.Examples.Functions.Where(f => !home.Blocks.Contains(f)).ToList();
         var changed = written.Where(f => with.Bodies.TryGetValue(f.Name, out var now) && now != home.Bodies.GetValueOrDefault(f.Name) && Asked(f)).OrderBy(f => Written(f.Name) != c.Name).ToList();
         if (changed.Any(f => Written(f.Name) == c.Name)) changed.RemoveAll(f => Written(f.Name) != c.Name);
+        var (hidden, compared) = (false, false);
         foreach (var f in changed) {
             var takes = f.Parameters.Select(p => p.Type).ToList();
             if (takes.Count == 0 || !takes.All(Edges.Makes) || !Edges.Makes(f.Result) || f.Result is Ty.View) {
-                c.Hidden = true;
+                hidden = true;
                 continue;
             }
+            compared = true;
             var both = Linker.Merge([home.Linked(f.Name), with.Linked(f.Name) with { Name = Beside }]);
             both = both with { Functions = both.Functions.Append(Difference(f, takes)).ToArray() };
             var block = Trials.Block(both, Differs, takes, Compared);
             var runner = new Trials.Runner(both, Differs, takes, block.Parts);
+            var sentences = home.Sentences(f);
             BigInteger[][]? input = null;
-            for (var round = 0; round < (block.Whole ? 1 : Rounds) && input is null; round++) {
-                var from = round * block.Drawn;
-                var how = MachineTrials.Try([(both, block with { Input = n => block.Input(from + n) })], Silence)[0];
-                if (how.How is MachineTrials.Ending.Failed or MachineTrials.Ending.Stopped && how.At >= 0) input = how.Whole ? Edges.Nth(block.Parts, how.At) : block.Input(from + (int)how.At);
+            bool Shows(BigInteger[][] now) => runner.Fails(now) is not null && !sentences.PassOver(now);
+            // What the blocks ask comes first: an input that they ask and whose other answer they do not notice says the most.
+            var asks = home.Asked(f, block.Parts);
+            for (var at = 0; at < asks.Count && input is null; at++) {
+                var from = at;
+                var how = MachineTrials.Try([(both, block with { Whole = false, Drawn = asks.Count - from, Input = n => asks[from + n] })], Silence)[0];
+                if (how.How is not (MachineTrials.Ending.Failed or MachineTrials.Ending.Stopped) || how.At < 0) break;
+                at = from + (int)how.At;
+                if (Shows(asks[at])) input = asks[at];
             }
-            if (input is null || runner.Fails(input) is null) continue;
-            input = Edges.Smaller(block.Parts, input, now => runner.Fails(now) is not null);
+            var passed = 0;
+            for (long at = 0, end = block.Whole ? (long)block.All! : (long)Rounds * block.Drawn; at < end && input is null && passed < Passed; at++) {
+                var from = at;
+                BigInteger[][] Nth(long n) => block.Whole ? Edges.Nth(block.Parts, n) : block.Input((int)n);
+                var how = block.Whole && from == 0 ? MachineTrials.Try([(both, block)], Silence)[0]
+                    : MachineTrials.Try([(both, block with { Whole = false, Drawn = (int)Math.Min(Compared, end - from), Input = n => Nth(from + n) })], Silence)[0];
+                if (how.How is not (MachineTrials.Ending.Failed or MachineTrials.Ending.Stopped) || how.At < 0) {
+                    if (block.Whole && from == 0) break;
+                    at = from + Compared - 1;
+                    continue;
+                }
+                at = from + how.At;
+                var one = how.Whole || !block.Whole || from > 0 ? Nth(at) : block.Input((int)how.At);
+                if (runner.Fails(one) is null) continue;
+                if (sentences.PassOver(one)) {
+                    (passed, c.Shown) = (passed + 1, c.Shown ?? $"`{Written(f.Name)}({Edges.Said(f.Parameters, one)})`");
+                    continue;
+                }
+                input = one;
+            }
+            if (input is null) {
+                if (passed == 0) continue;
+                c.How = End.Passed;
+                return;
+            }
+            input = Edges.Smaller(block.Parts, input, Shows);
             string Answer(string name) {
                 try {
                     return Edges.Said([new Variable("it", f.Result, VariableKind.Local, default)], [.. runner.Call(name, input, false).SelectMany(l => l.Select(v => new[] { v }))])["it = ".Length..];
@@ -303,6 +406,7 @@ static partial class Planting {
             c.How = End.Unnoticed;
             return;
         }
+        c.Hidden = hidden && !compared;
     }
 
     /// <summary>A function that calls <paramref name="f"/> and the one with the mistake, and gives 1 where their answers differ. An optional answer that is not there has no value to compare.</summary>

@@ -168,6 +168,11 @@ public static class ExampleLaws {
         Planting.Say([least], least, null, false, told.Add);
         Assert.True(told is [var one, var sum] && one.Contains("nobody notices `>=` for `<` in `least`", StringComparison.Ordinal) && one.Contains("`least(a = 0, b = 1)` is `0`, and with the mistake `1`", StringComparison.Ordinal) && sum.Contains(": 0 noticed, 1 not, 1 shows no difference", StringComparison.Ordinal),
             $"planted mistakes are told as\n{string.Join('\n', told)}");
+        // `0` for `1` shows for odd numbers alone, of which the sentence says that nothing is promised.
+        var half = new Source("T.puck", "module T\nfn half(n: u32 in 0..=99) -> u32 { return (n + 1) / 2 }\nevery(n: u32 in 0..=99) { n % 2 == 1 or half(n = n) * 2 == n }\n");
+        told.Clear();
+        Planting.Say([half], half, null, false, told.Add);
+        Assert.True(told is [var alone] && alone.Contains("0 not", StringComparison.Ordinal) && alone.Contains("1 shows only for inputs that each `every` passes over", StringComparison.Ordinal), $"mistakes that only odd numbers show are told as\n{string.Join('\n', told)}");
     }
 
     public static void Hold() {

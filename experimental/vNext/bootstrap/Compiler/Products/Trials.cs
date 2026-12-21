@@ -359,9 +359,10 @@ public sealed class Trials {
         public long Most { get; init; } = 10_000_000;
         public bool Exceeded => interpreter.Steps < 0;
 
-        public Runner(Module code, string name, IReadOnlyList<Ty> takes, List<Edges.Part> parts) {
+        /// <param name="calling">Told of each call that the code makes, with its arguments.</param>
+        public Runner(Module code, string name, IReadOnlyList<Ty> takes, List<Edges.Part> parts, Action<string, BigInteger[][]>? calling = null) {
             (this.name, this.takes, this.parts) = (name, takes, parts);
-            interpreter = new Interpreter(code, new byte[ExampleReport.Size + Room * parts.Count(p => p.Many)]) { MemoryBase = Base };
+            interpreter = new Interpreter(code, new byte[ExampleReport.Size + Room * parts.Count(p => p.Many)]) { MemoryBase = Base, Calling = calling };
         }
 
         /// <summary>Returns how the block fails on an input, or null if it holds.</summary>
