@@ -177,7 +177,7 @@ X001.line Use one assertion per line or combine conditions with `and`.
 X001.statement Use a condition, assignment, void call, `let` or `for` in a test.
 X002 Examples, `property` and `workload` run only simulation code: no host, raw, foreign or cell access.
 X003 `property` draws numbers, vectors, booleans, enums, structs of them and read-only views of all these; build other values inside it.
-X004 An `property` or `example` block found a case that does not hold.
+X004 A `property` or `example` block found a case that does not hold.
 X005 `stack(State)` in an example runs `begin` only when it reads no owner; give the owner's state and call `begin` yourself.
 X007 `workload` draws integers, fixed-point numbers, booleans and their vectors; build other values from them.
 X008 A `workload` block ends by calling the function it follows.

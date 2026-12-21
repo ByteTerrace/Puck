@@ -652,7 +652,7 @@ public sealed partial class Checker {
             f = several[kind];
         } else if ((f = preceding) is null) {
             Error("X001", call.Span, new("No `property` block precedes this `example`") {
-                Help = "Add an `property` block before this `example`, or remove the `property(...)` call.",
+                Help = "Add a `property` block before this `example`, or remove the `property(...)` call.",
             }, Stand(s.Span, ""));
             return null;
         }

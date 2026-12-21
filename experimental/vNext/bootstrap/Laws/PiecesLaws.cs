@@ -139,7 +139,7 @@ public static class PiecesLaws {
         ("`small` says enough again", "grows.puck", "-> u32 in 0..30 {", "-> u32 in 0..20 {"),
         ("a constant takes the name of a local elsewhere!", "grows.puck", "fn base()", "const s: u32 = 1\nfn base()"),
         ("and gives it back", "grows.puck", "const s: u32 = 1\nfn base()", "fn base()"),
-        ("what an `property` block calls asks the processor!", "grows.puck", "{ return x + 5 }", "{ return x + 5 + (cpuid(leaf = 0, subleaf = 0).x & 0) }"),
+        ("what a `property` block calls asks the processor!", "grows.puck", "{ return x + 5 }", "{ return x + 5 + (cpuid(leaf = 0, subleaf = 0).x & 0) }"),
         ("and no more", "grows.puck", "{ return x + 5 + (cpuid(leaf = 0, subleaf = 0).x & 0) }", "{ return x + 5 }"),
         ("a function that a comment of another module names gets another name", "grows.puck", "export fn two(", "export fn deux("),
         ("and its name again", "grows.puck", "export fn deux(", "export fn two("),

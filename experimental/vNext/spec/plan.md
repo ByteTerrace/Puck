@@ -93,7 +93,7 @@ relied name = SHA-256(tag("puck.relied.v1") ‖ compiler_id ‖ u32 n ‖ (str q
 Code calling a function whose sentence, or for an import whose body, the record lacks is refused (`PIR14`).
 Functions the compiler makes answer to the record of the function they come from. `property` sentences are sampled
 and are no question: nothing takes a fact from them. [`build/relied`](../bootstrap/Laws/ReliedLaws.cs) weakens a
-sentence and keeps the callee's bytes, edits an `property` sentence and edits a body, and requires exactly the keys of
+sentence and keeps the callee's bytes, edits a `property` sentence and edits a body, and requires exactly the keys of
 the relying images to move.
 
 How one function's facts reach another's code, and what keys them:
