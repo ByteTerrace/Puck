@@ -123,7 +123,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
     // Splitting the range at power-of-two boundaries tightens bounds monotonically: narrower ranges
     // or more pieces refine the same grid, so knowing more never proves less.
     const int PieceCount = 64;
-    /// <summary>Overrides the partition count for testing; 1 also leaves out the polynomial rule (spec/lang.md, "What is always proved").</summary>
+    /// <summary>Overrides the partition count for testing; 1 also leaves out the polynomial rule (spec/lang.md, "How the checker infers ranges").</summary>
     internal static readonly AsyncLocal<int?> Asked = new();
 
     internal readonly record struct Grid(BigInteger First, int Bits, int Count) {

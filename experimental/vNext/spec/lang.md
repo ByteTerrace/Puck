@@ -139,7 +139,7 @@ caller’s view.
   See [`wrap` and `sat`](#operators-and-loops) for integer overflow modes.
   Only `unit64` allows wrapping fixed-point sums and differences.
 
-#### What is always proved
+#### How the checker infers ranges
 
 With `state { lit: u32 in 0..=24 }`, the checker refuses `lit = lit - 1`
 in the tick. The difference ranges over `-1..=23`. Guard the subtraction.
@@ -162,7 +162,7 @@ fn recount(own: &State) {
 }
 ```
 
-Every compiler proves at least the following. A range has two inclusive
+A range has two inclusive
 ends and may exclude zero. A vector shares one range across lanes.
 [Fixed-point formulas](arithmetic.md#fixed-formulas) stay exact until
 a rounding point, which rounds both ends.
@@ -243,8 +243,7 @@ Bernstein coefficient over the names’ ranges.
 
 The compiler may prove more than this to accept more programs or make them
 faster. A refusal must follow from the rules above or a missing proof, never
-from an extra fact. The language may change: a rule that gets better may
-refuse a program that an earlier compiler accepted.
+from an extra fact.
 
 ### Bindings and calls
 
@@ -680,7 +679,7 @@ Lanes of a vector still require proof, except inside `sum`.
 
 ### Proofs and lifetimes
 
-Beyond [inferred ranges](#what-is-always-proved), the checker tracks
+Beyond [inferred ranges](#how-the-checker-infers-ranges), the checker tracks
 `a + k <= b` between integer names, including lengths of named views.
 Value-preserving conversions retain the name. Bind products, calls and
 lanes before comparing them.

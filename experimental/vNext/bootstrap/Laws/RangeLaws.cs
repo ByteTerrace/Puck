@@ -587,7 +587,7 @@ public static class RangeLaws {
     }
 
     /// <summary>
-    /// Knowing a name better never widens a bound (spec/lang.md, "What is always proved"): over narrower ranges of its names a formula's bound
+    /// Knowing a name better never widens a bound (spec/lang.md, "How the checker infers ranges"): over narrower ranges of its names a formula's bound
     /// lies within its bound over the wider ranges, and a formula that holds over the wider ranges holds over the narrower ones. Every value the
     /// judge gives at the corners and at points inside lies within the bound. The judge's case is checked first.
     /// </summary>
