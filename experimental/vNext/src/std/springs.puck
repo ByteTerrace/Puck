@@ -31,21 +31,28 @@ fn part(n: u32 in 2..=17) -> u64 {
   for i in 2..n + 1 { product = wrap(product * u128(i)) }
   return wrap(u64((u128(1) << 64) / max(product, 1)))
 }
-// Horner coefficients 1/13! .. 1/2! for e^-u (u <= 1/4); truncation error < 2^-60.
-const decay: [u64; 12] = [for i in 0..12 { part(n = 13 - i) }]
-// At t = v^2 <= 1/4, the first omitted terms of cos(v) and sin(v)/v are below 2^-70.
+// Horner coefficients 1/12! .. 1/2! for e^-u (u <= 1/4). What is left out adds less than 2^-54, and the doublings of `bend`
+// leave less than 2^-59 of it.
+const decay: [u64; 11] = [for i in 0..11 { part(n = 12 - i) }]
+// At t = v^2 < 1/4, the first omitted terms of cos(v) and sin(v)/v are below 2^-70.
 const wave: [u64; 8] = [for i in 0..8 { part(n = 16 - 2 * i) }]
 const swing: [u64; 8] = [for i in 0..8 { part(n = 17 - 2 * i) }]
+
+// For the sentences: how far the parts of a tick may lie from what they stand for, 1 / e, 2 / pi and (pi / 4)^2.
+const tiny: unit64 = 0.000000000000000004
+const decayed: unit64 = 0.367879441171442322
+const quarter: unit64 = 0.636619772367581343
+const eighth: unit64 = 0.616850275068084914
 
 // Converts a 2^64-scaled fraction <= 1 to unit64 (2^62 scale).
 fn parts(of: u64) -> unit64 { return unit_raw(i64(of >> 2)) }
 
 // For e^-x = 1 - x + x^2*q start at u = x/8. Each doubling takes q to ((1 - u*q)^2 + 2*q)/4,
 // shrinking errors in q without subtracting nearly equal numbers for small x.
-fn bend(x: unit64) -> unit64 {
+fn bend(x: unit64 in 0..) -> unit64 {
   var u = wrap(u64(raw(x))) >> 1
   var q: u64 = 0
-  for i in 0..12 { q = wrap(decay[i] - upper(a = u, b = q)) }
+  for i in 0..11 { q = wrap(decay[i] - upper(a = u, b = q)) }
   for i in 0..3 {
     let k = (1 << 63) - (upper(a = u, b = q) >> 1)
     q = wrap(upper(a = k, b = k) + (q >> 1))
@@ -54,10 +61,22 @@ fn bend(x: unit64) -> unit64 {
   return parts(of = q)
 }
 
+// e^-x is the square of e^(-x/2).
+every(x: unit64 in 0..=1.9) {
+  let half: unit64 = x / 2
+  let whole: unit64 = 1 - x + x * x * bend(x = x)
+  let root: unit64 = 1 - half + half * half * bend(x = half)
+  abs(root * root - whole) < tiny
+}
+
+example {
+  abs(bend(x = 1) - decayed) < tiny
+}
+
 // For v^2 = 16*t, store sin(v)/v and the remainders in cos(v) = 1 - v^2*even and sin(v)/v = 1 - v^2*odd.
 struct Swing { sine: unit64 even: unit64 odd: unit64 }
 
-// Start at v/4 with t scaled by 2^64. Each doubling takes sine = sin(u)/u to sine*cos(u),
+// Start at v/4 with t scaled by 2^64 and below 1/4: `t << 2` has no room for more. Each doubling takes sine = sin(u)/u to sine*cos(u),
 // even to sine^2/2 and odd to (odd + sine*even)/4.
 fn swung(t: u64) -> Swing {
   var even: u64 = 0
@@ -78,6 +97,18 @@ fn swung(t: u64) -> Swing {
     even = parts(of = upper(a = sine2, b = sine2) << 1),
     odd = parts(of = (odd2 >> 2) + (upper(a = sine2, b = even2) >> 1)),
   )
+}
+
+// With w the square of v / 2, the squares of sin(v) and cos(v) add up to 1, and both ways to sin(v) / v agree.
+every(w: unit64 in 0..1) {
+  let s = swung(t = u64(raw(w)))
+  let cosine: unit64 = 1 - 4 * w * s.even
+  abs(4 * w * s.sine * s.sine + cosine * cosine - 1) < tiny
+  abs(1 - 4 * w * s.odd - s.sine) < tiny
+}
+
+example {
+  abs(swung(t = u64(raw(eighth))).sine - quarter) < tiny
 }
 
 // For position error x and motion y per radian, x' = y and y' = -x - 2*calm*y. Over angle a the response
@@ -141,17 +172,37 @@ export fn follow(
   )
 }
 
-every(at: fixed64, speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1..) {
-  // A spring already at rest on its target remains stationary for all parameters.
-  let s = follow(
-    s = Spring(place = at, target = at),
-    target = at,
-    speed = speed,
-    bounce = bounce,
-    eager = eager,
-    hz = hz,
-  )
-  s.place == at and s.drift == 0 and s.rest == 0
+// A spring at rest on its target stays there whatever the parameters. One on the way to a target that stays: two ticks of half the length are one tick, and without eagerness it does
+// not matter whether the target was there before.
+every(
+  place: fixed64 in -1000..=1000,
+  drift: fixed64 in -65536000..=65536000,
+  rest: fixed64 in -0.5..=0.5,
+  target: fixed64 in -1000..=1000,
+  speed: fixed64 in 0..=10,
+  bounce: unit64 in 0..=0.9,
+  hz: u32 in 64..=240,
+  at: fixed64,
+  fast: fixed64,
+  eager: unit64,
+  often: u32 in 1..,
+) {
+  let still = Spring(place = at, target = at)
+  let rests = follow(s = still, target = at, speed = fast, bounce = bounce, eager = eager, hz = often)
+  rests.place == at and rests.drift == 0 and rests.rest == 0
+  let s = Spring(place = place, target = target, drift = drift, rest = rest)
+  let one = follow(s = s, target = target, speed = speed, bounce = bounce, eager = 0, hz = hz)
+  let half = follow(s = s, target = target, speed = speed, bounce = bounce, eager = 0, hz = 2 * hz)
+  let two = follow(s = half, target = target, speed = speed, bounce = bounce, eager = 0, hz = 2 * hz)
+  // With what is left below a step of `fixed64`, they agree to a hundredth of one.
+  abs((one.place - two.place) * finer + one.rest - two.rest) < 0.01 and abs(one.drift - two.drift) < 0.01
+  let new = Spring(place = place, drift = drift, rest = rest)
+  let gentle = follow(s = new, target = target, speed = speed, bounce = bounce, eager = 0, hz = hz)
+  gentle.place == one.place and gentle.drift == one.drift
+  // Eagerness goes with a target that moves up, and lifts both the place and the motion.
+  let keen = follow(s = new, target = 1000, speed = 1, bounce = bounce, eager = 1, hz = hz)
+  let calm = follow(s = new, target = 1000, speed = 1, bounce = bounce, eager = 0, hz = hz)
+  keen.place > calm.place and keen.drift > calm.drift
 }
 
 example {
@@ -160,7 +211,8 @@ example {
   let b = follow(s = a, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
   let c = follow(s = b, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
   let d = follow(s = c, target = 8, speed = 1, bounce = 0, eager = 0, hz = 4)
-  d.place > 7.8 and d.place < 8
+  // Without bounce, (1 + 2 pi) e^(-2 pi) of the way is left after a second.
+  abs(d.place - 7.891193) < 0.0001
   let flat: Spring(2) = Spring()
   let once = follow(s = flat, target = (3, 4), speed = 1, bounce = 0.5, eager = 0, hz = 4)
   let twice = follow(s = once, target = (3, 4), speed = 1, bounce = 0.5, eager = 0, hz = 4)
@@ -168,4 +220,8 @@ example {
   let deep: Spring(3) = Spring()
   let pulled = follow(s = deep, target = (1, 0, -1), speed = 1, bounce = 0, eager = -1, hz = 60)
   pulled.place.x < 0 and pulled.place.y == 0 and pulled.place.z > 0
+  // The least speed is 0.01.
+  let far: Spring(1) = Spring(place = 1000)
+  let slow = follow(s = far, target = 0, speed = 0, bounce = 0, eager = 0, hz = 1)
+  abs(slow.place - 998.107) < 0.01
 }
