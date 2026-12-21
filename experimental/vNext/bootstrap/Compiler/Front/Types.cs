@@ -16,7 +16,6 @@ public abstract record Ty {
     /// <summary>The <c>HostTable</c> pointer (<c>spec/abi.md §5</c>) whose members are host API entries.</summary>
     public static readonly Ty Host = new Special("Host");
 
-    public static readonly Ty Stream = new Special("stream");
 
     public sealed record Plain(PType Type, Bounds? Limits = null) : Ty {
         public override string ToString() => Type.ToString() + Limits?.Text(Type.Kind);
@@ -201,9 +200,7 @@ public abstract record Ty {
     /// <summary>Gets default leaf values in order, using zero where unspecified.</summary>
     public IEnumerable<Seq<UInt128>> Starts => this is Record r ? r.Members.SelectMany(m => m.Start ?? m.Type.Starts) : Leaves.Select(l => new Seq<UInt128>(new UInt128[l.Lanes]));
 
-    public bool InPlace => this == Stream || this is Array || (this is Record r && r.Members.Any(m => m.Type.InPlace));
-
-    public bool HoldsStream => this == Stream || (this is Record r && r.Members.Any(m => m.Type.HoldsStream));
+    public bool InPlace => this is Array || (this is Record r && r.Members.Any(m => m.Type.InPlace));
 
     /// <summary>Gets whether this type is or contains a view.</summary>
     public bool HoldsView => this is View || (this is Record r && r.Members.Any(m => m.Type.HoldsView)) || (this is Array a && a.Element.HoldsView);
@@ -228,7 +225,6 @@ public abstract record Ty {
 
     /// <summary>Returns the state-layout descriptor for this type (<c>spec/layout.md §2</c>), substituting <c>u8</c> for broken struct members.</summary>
     public LType ToLayout() => this switch {
-        _ when this == Stream => new StreamType(),
         // Compare layouts by numeric bounds only, ignoring how the source spelled them.
         Plain { Limits: { } b } p => p.Type.IsVector ? new VecType(p.Type.Kind, p.Type.Lanes, b with { Written = null }) : new ScalarType(p.Type.Kind, b with { Written = null }),
         Plain p => Verifier.ToLayout(p.Type),
@@ -253,7 +249,6 @@ public abstract record Ty {
 
     /// <summary>Reconstructs a predecessor field type (<c>old.field</c>) from its layout descriptor.</summary>
     public static Ty FromLayout(LType t) => t switch {
-        StreamType => Stream,
         ArrayType a => new Array(FromLayout(a.Element), a.Count),
         ScalarType s => new Plain(PType.Of(s.Kind), s.Limits),
         VecType v => new Plain(PType.Vec(v.Element, v.Count), v.Limits),

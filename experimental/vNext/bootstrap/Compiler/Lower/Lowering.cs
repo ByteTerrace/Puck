@@ -99,11 +99,16 @@ public sealed partial class Lowering {
         var (self, env) = (b.Parameter("self", PType.Ptr), b.Parameter("env", PType.Ptr));
         var layout = module.State;
         b.State = self;
+        if (Draws(f.Body)) {
+            // One load of each word at entry, so that draws of one block share it (spec/arithmetic.md §4).
+            Value Word(int offset, PType type) => b.Emit(v => new Load(v, env, offset), "drawn", type);
+            b.Drawing = (Word(0, PType.Of(Kind.U64)), Word(16, PType.U32), Word(20, PType.U32), Word(24, PType.U32));
+        }
         foreach (var field in module.Fields.Where(x => !x.Variable.Type.InPlace)) {
             b.Set(field.Variable, b.LoadAll(layout!, field.Variable.Index, field.Variable.Type, self));
         }
         foreach (var input in module.Inputs) {
-            var at = b.Emit(v => new Load(v, env, 24 + 8 * input.Index), input.Name, PType.Ptr);
+            var at = b.Emit(v => new Load(v, env, 40 + 8 * input.Index), input.Name, PType.Ptr);
             b.Set(input, input.Type is Ty.Owner or { InPlace: true } ? [at] : b.LoadAll(new LayoutDescriptor(LayoutRule.State, (StructType)input.Type.ToLayout()), -1, input.Type, at));
         }
         b.Run(f.Body);
@@ -187,6 +192,8 @@ public sealed partial class Lowering {
 
         public Value? Old { get; set; }
         public Value? State { get; set; }
+        /// <summary>The tick and the instance's draw words that random draws read, loaded from the TickEnv at entry, or null where nothing draws.</summary>
+        public (Value Tick, Value D0, Value D1, Value D2)? Drawing { get; set; }
 
         public Body(Lowering owner, FunctionSymbol function) {
             (this.owner, this.function, at) = (owner, function, function.Syntax.Span.Start);
@@ -315,7 +322,7 @@ public sealed partial class Lowering {
             return false;
         }
 
-        /// <summary>State fields held in SSA, excluding arrays, streams and structs containing either.</summary>
+        /// <summary>State fields held in SSA, excluding arrays and structs containing them.</summary>
         IEnumerable<FieldSymbol> Plain => owner.module.Fields.Where(f => !f.Variable.Type.InPlace);
 
         static IEnumerable<Expr> Expressions(Statement s) => s switch {
@@ -323,6 +330,8 @@ public sealed partial class Lowering {
             Do x => [x.Call], MemoryWrite x => [x.At, x.Value], _ => [],
         };
         static bool GivesState(Expr e) => e is OwnState || Escapes.Children(e).Any(GivesState) || e is Sequence q && q.First.Any(Gives);
+        /// <summary>The statements that expressions inside <paramref name="e"/> run first, such as the count a <c>next</c> steps.</summary>
+        static IEnumerable<Statement> Firsts(Expr e) => (e is Sequence q ? q.First : Enumerable.Empty<Statement>()).Concat(Escapes.Children(e).SelectMany(Firsts));
         static bool Gives(Statement s) => Expressions(s).Any(GivesState) || Inside(s).Any(Gives);
 
         public bool Writes(Seq<Statement> list, Variable v) => Written(list).Contains(v);
@@ -345,7 +354,7 @@ public sealed partial class Lowering {
                         break;
                     case Break or Continue: set.Add(left); break;
                 }
-                foreach (var x in Inside(s)) {
+                foreach (var x in Inside(s).Concat(Expressions(s).SelectMany(Firsts))) {
                     Visit(x);
                 }
             }
@@ -792,21 +801,8 @@ public sealed partial class Lowering {
                         Statement(s);
                     }
                     return Eval(q.Then);
-                // O'Neill's PCG32-XSH-RR (spec/arithmetic.md §4). Each draw permutes its own old word, even in one expression.
-                case Draw draw: {
-                    var at = One(draw.At);
-                    var wide = PType.Of(Kind.U64);
-                    var old = Emit(v => new Load(v, at, 0), "old", wide);
-                    var inc = Emit(v => new Load(v, at, 8), "inc", wide);
-                    Value Op(Arith op, Value a, Value b, Mode mode = Mode.Proved) =>
-                        Emit(v => new Binary(v, op, mode, a, b), "t", a.Type);
-                    Value Right(Value x, uint n) => Op(Arith.Shr, x, Constant(wide, n));
-                    Value Low(Value x) => Emit(v => new Conversion(v, ConvertOp.Wrap, x), "t", PType.U32);
-                    var product = Op(Arith.Mul, old, Constant(wide, Pcg32.Multiplier), Mode.Wrap);
-                    Add(new Pir.Store(Op(Arith.Add, product, inc, Mode.Wrap), at, 0));
-                    var bits = Right(Op(Arith.Xor, Right(old, 18), old), 27);
-                    return [Op(Arith.Rotr, Low(bits), Low(Right(old, 59)))];
-                }
+                case Draw draw:
+                    return [Drawn(draw)];
                 case StateAddress a: {
                     var old = a.Field.Kind == VariableKind.Old;
                     var layout = old ? owner.module.Previous! : owner.module.State!;

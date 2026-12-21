@@ -227,10 +227,6 @@ public static partial class LocalPlayer {
                 Console.WriteLine($"{name} = {present?.Key ?? value}");
                 if (present?.Of is { } of) Print($"{name}.{present.Key}", of, bytes[Measure.Named(e, LayoutRule.State).Room..]);
                 break;
-            case StreamType:
-                Console.WriteLine($"{name}.state = {Number(Kind.U64, bytes)}");
-                Console.WriteLine($"{name}.inc = {Number(Kind.U64, bytes[8..])}");
-                break;
         }
     }
 }

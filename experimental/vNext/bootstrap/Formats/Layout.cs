@@ -115,10 +115,6 @@ public sealed record HandleType(string Pool) : LType {
     public override string ToString() => $"handle<{Pool}>";
 }
 
-public sealed record StreamType : LType {
-    public override string ToString() => "stream";
-}
-
 /// <summary>Computes sizes, alignments, and field offsets under <see cref="LayoutRule.State"/> and <see cref="LayoutRule.Gpu"/>.</summary>
 public static class Measure {
     public static int Round(int x, int a) => (x + a - 1) / a * a;
@@ -131,7 +127,6 @@ public static class Measure {
         StructType st => StructSize(st, rule),
         PoolType p => (Pool(p, rule).Size, Math.Max(8, Of(p.Element, rule).Align)),
         HandleType => (8, 4),
-        StreamType => (16, 8),
         _ => throw new ArgumentException($"Unknown layout type `{t}`"),
     };
 
@@ -224,7 +219,7 @@ public sealed class LayoutDescriptor {
         LayoutCheck.Types(rule, root);
         Handles(root);
         if (defaults is not null && rule == LayoutRule.State) {
-            Restore.Check(this, Defaults, defaults: true);
+            Restore.Check(this, Defaults);
         }
     }
 
@@ -297,17 +292,14 @@ static partial class LayoutCheck {
                 break;
             case ArrayType a:
                 Require.That(a.Count >= 1, "LAY05", $"Invalid array length {a.Count}; expected at least 1. Rebuild the layout descriptor.");
-                NoStream(a.Element, "an array");
                 Types(rule, a.Element);
                 break;
             case PoolType p:
                 StateOnly(rule, t);
                 Require.That(p.Capacity >= 1, "LAY05", $"Invalid pool capacity {p.Capacity}; expected at least 1. Rebuild the layout descriptor.");
-                NoStream(p.Element, "a pool");
                 Types(rule, p.Element);
                 break;
             case HandleType:
-            case StreamType:
                 StateOnly(rule, t);
                 break;
             case EnumType e:
@@ -318,7 +310,6 @@ static partial class LayoutCheck {
                         Require.That(v.Was.Contains(bare), "LAY06", $"Variant '{v.Key}' lists bare migration key '{bare}', which is absent from its prior keys. Add '{bare}' to the variant's prior keys.");
                     }
                     if (v.Of is { } of) {
-                        NoStream(of, "an enum");
                         Types(rule, of);
                         Require.That(!e.Set && e.Whole == Kind.U8 && v.Start.Count == Measure.Of(of, rule).Size, "LAY05", $"Invalid payload layout for variant `{v.Key}`. A `{of}` payload requires a `u8` tag, no flag set and exactly its size in default bytes. Found {v.Start.Count} default {(v.Start.Count == 1 ? "byte" : "bytes")}.");
                     }
@@ -361,25 +352,6 @@ static partial class LayoutCheck {
                 Once(keys, w);
             }
             Require.That(v.Number >= low && v.Number <= high && numbers.Add(v.Number), "LAY15", $"Variant '{v.Key}' value {v.Number} is out of range for `{e.Whole.ToString().ToLowerInvariant()}` or duplicates another active or retired variant value. Assign a unique in-range value.");
-        }
-    }
-
-    /// <summary>Rejects <c>stream</c> inside arrays, pools, or enums because stream seeds derive from the field path (LAY14).</summary>
-    static void NoStream(LType t, string where) {
-        switch (t) {
-            case StreamType:
-                throw new Refusal("LAY14", $"A `stream` cannot appear inside {where}. Give each stream its own state field for seeding.");
-            case StructType st:
-                foreach (var f in st.Fields) {
-                    NoStream(f.Type, where);
-                }
-                break;
-            case ArrayType a:
-                NoStream(a.Element, where);
-                break;
-            case PoolType p:
-                NoStream(p.Element, where);
-                break;
         }
     }
 
@@ -475,7 +447,6 @@ static class LayoutCodec {
                     }
                     break;
                 case HandleType h: w.U8(20).Zeros(3).Str(h.Pool); break;
-                case StreamType: w.U8(21).Zeros(3); break;
             }
         }
         foreach (var (at, bytes, times, stride) in runs) {
@@ -568,7 +539,6 @@ static class LayoutCodec {
                 18 => ReadStruct(ref r, rule, Ref),
                 19 => new PoolType(Ref(r.U32("pool element"), "pool element"), (int)r.U32("pool capacity")),
                 20 => new HandleType(r.Str("handle pool", "LAY11")),
-                21 => new StreamType(),
                 24 => ReadEnum(ref r, rule, Ref(r.U32("enum's whole type"), "enum's whole type"), Ref),
                 _ => throw new Refusal("LAY99", $"Unknown type kind {kind} at byte {r.Position - 4}. Rewrite the layout descriptor with the descriptor writer."),
             };

@@ -6,7 +6,7 @@ public static class Budgets {
 
     public static ulong Slots(Plan p) => (ulong)PresentSlot.Region((int)p.PresentSize);
 
-    public static ulong Envs(Plan p) => p.Blocks.Skip(1).Aggregate(0UL, (sum, b) => sum + Round(24 + 8UL * (ulong)(b.Reads.Count + b.Writes.Count), 8));
+    public static ulong Envs(Plan p) => p.Blocks.Skip(1).Aggregate(0UL, (sum, b) => sum + Round(40 + 8UL * (ulong)(b.Reads.Count + b.Writes.Count), 8));
 
     /// <summary>Returns the maximum <c>TickInput</c> size in bytes accepted by <paramref name="p"/>, using <paramref name="layouts"/> for command sizes.</summary>
     public static ulong MaxTickInput(Plan p, Func<Digest, LayoutDescriptor> layouts) {

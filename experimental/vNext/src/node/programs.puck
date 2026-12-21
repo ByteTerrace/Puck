@@ -3,11 +3,12 @@
 module Programs
 import Reader
 import Sha256
+import Views
 import Wholes
 
 /// Operation kind for a migration instruction.
 export enum Act: u32 {
-  none = 0 copy = 1 sext = 2 zext = 3 shrink = 4 nullh = 5 seed = 6 call = 7 begin = 8 unless = 9 put = 10 repeat = 11
+  none = 0 copy = 1 sext = 2 zext = 3 shrink = 4 nullh = 5 call = 7 begin = 8 unless = 9 put = 10 repeat = 11
   hold = 12 gone = 13
 }
 
@@ -34,7 +35,7 @@ export struct Op {
   from_step: u32       /// byte offset added to the source offset on each `Act.repeat` iteration
   to_step: u32         /// byte offset added to the destination offset on each `Act.repeat` iteration
   block: u32           /// target block index for `Act.call` (`migrate`) or `Act.begin`
-  instance: [u8] path: [u8]    /// instance key for `Act.seed`; field path for `Act.seed`, `Act.hold`, or `Act.gone`
+  path: [u8]           /// field path for `Act.hold` or `Act.gone`
 }
 
 /// Decodes the next migration operation from `r` into `op`.
@@ -69,11 +70,6 @@ export fn next(r: &Reader.Cursor, op: &Op) {
       op.count = Reader.word(r = &r)
       op.stride = Reader.word(r = &r)
       op.limit = Reader.word(r = &r)
-    }
-    seed {
-      op.to = Reader.word(r = &r)
-      op.instance = Reader.string(r = &r)
-      op.path = Reader.string(r = &r)
     }
     begin {
       op.block = Reader.word(r = &r)
@@ -147,7 +143,6 @@ export fn writes(op: &Op, arena: u32) -> bool {
     nullh {
       return op.stride >= 8 and (count == 0 or wrap(to + (count - 1) * u64(op.stride) + 8) <= u64(arena))
     }
-    seed { return sat(to + 16) <= u64(arena) }
     call, begin { return true }
     unless { return op.ops > 0 and (count == 1 or count == 2 or count == 4 or count == 8) }
     put { return sat(to + length(op.bytes)) <= u64(arena) }
@@ -173,7 +168,7 @@ export fn reads(program: [u8], arena: u32) -> bool {
       sext, zext { bytes = wrap(u64(op.count) * u64(op.narrow)) }
       shrink { bytes = Wholes.ceil_divide(a = u64(op.count), b = 64) * 8 }
       gone { bytes = sat(u64(op.count) * length(op.bytes)) }
-      none, nullh, seed, begin, put, repeat, hold { }
+      none, nullh, begin, put, repeat, hold { }
       unless { bytes = u64(op.count) }
     }
     if sat(wrap(u64(op.from) + op.turns * u64(op.from_step)) + bytes) > u64(arena) { return false }
@@ -181,20 +176,17 @@ export fn reads(program: [u8], arena: u32) -> bool {
   return not r.cut
 }
 
-/// Derives a deterministic 16-byte random stream seed (`spec/arithmetic.md` §4) from `world`, `instance`, and field
-/// `path`.
-export fn seed(out: &[u8; 16], world: [u8; 32], instance: [u8], path: [u8]) {
+/// Writes the draw words d0, d1 and d2 of a module instance (`spec/arithmetic.md` §4) to `out`, from `world` and
+/// `instance`, the instance's oldest key.
+export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
   let digest = stack([u8; 32])
   let h = stack(Sha256.Hash)
   Sha256.begin(h = &h)
-  Sha256.update(h = &h, data = "puck.stream.v1\0")
+  Sha256.update(h = &h, data = "puck.draw.v1\0")
   Sha256.update(h = &h, data = world)
   add_text(h = &h, text = instance)
-  add_text(h = &h, text = path)
   Sha256.finish(h = &h, out = digest)
-  let odd = (load(u64, digest[8..]) << 1) | 1
-  store(u64, out, wrap((odd + load(u64, digest)) * 6364136223846793005 + odd))
-  store(u64, out[8..], odd)
+  Views.copy(to = out, from = digest[0..12])
 }
 
 fn add_text(h: &Sha256.Hash, text: [u8]) {
