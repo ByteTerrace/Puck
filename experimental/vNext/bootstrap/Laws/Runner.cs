@@ -55,6 +55,7 @@ public static class Runner {
             // it keeps the board (12-20, 21:3x). The landing runs it after keeping, where it says the board kept is the board priced again.
             new("prices/board", PriceLaws.Board, Within: 180),
             new("usual/records", CallRecordLaws.Hold, Within: 180),
+            new("prices/measured", MeasuredLaws.Measured, Within: 300),
             new("stub/copies-record", StubLaws.CopiesRecord),
             new("stub/way-back", StubLaws.WayBack),
             new("stub/record-every-byte", StubLaws.RecordEveryByte, Within: 180),
