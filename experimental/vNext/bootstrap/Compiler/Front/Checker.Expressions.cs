@@ -2888,6 +2888,32 @@ public sealed partial class Checker {
         };
     }
 
+    /// <summary>
+    /// Binds the value of a <c>let</c> or <c>var</c> without a type. It is a place of the type that its operands have, so a whole number that fits
+    /// there once it is worked out exactly goes in: <c>abs(a - b)</c> of two <c>u32</c> is a <c>u32</c>.
+    /// </summary>
+    Expr Settling(Syntax s) {
+        var inner = Ungroup(s);
+        if (failing is not null || wrapping || lanesLater || where is Where.Shader or Where.Constant || !CarriesExact(inner)) return Attempt(s, null);
+        var plain = Quiet();
+        plain.Bind(s, null);
+        if (!plain.diagnostics.Any) return Bind(s, null);
+        var exact = Quiet();
+        var tried = exact.Exact(s);
+        return !exact.diagnostics.Any && exact.Said(inner, tried) is Ty.Plain { IsWhole: true, Type.IsVector: false } of && tried.Type is Ty.Plain { IsWhole: true, Type.IsVector: false }
+            && !PastWide(tried) && tried.Range.Within(Range.Of(of.Type)) ? In(Exact(s), of.Bare) : Bind(s, null);
+    }
+
+    /// <summary>Binds an expression whose whole numbers are exact.</summary>
+    Expr Exact(Syntax s) {
+        var outer = asItIs;
+        asItIs = new(outer);
+        var made = Bind(AsItIs(s), null);
+        // What each part was made of stays noted, for the one who asks for its type.
+        if (!quietly) asItIs = outer;
+        return made;
+    }
+
     /// <summary>Whether a place of this type takes a single whole number of any whole type that is proved to fit.</summary>
     bool TakesWhole(Ty type) => type is Ty.Plain { IsWhole: true, Type.IsVector: false } && where != Where.Shader && !wrapping && !lanesLater;
 

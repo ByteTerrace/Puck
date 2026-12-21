@@ -363,19 +363,21 @@ bitwise operators with arithmetic or one another. `and`, `or` and
 `if c then a else b` evaluate only the operands needed.
 
 **Exact width.** Where an integer is compared, is an index or the end of a
-slice, stands before an `else` or goes into a place that says its type,
+slice, stands before an `else` or goes into a place,
 `+ - * / % & >>`, unary `-`, `sum`, `min`, `max`, `clamp`, `abs` and `if` are
 exact up to 128 bits, in parentheses and inside one another too, on single
 numbers and over lanes alike. Any other operator needs operands that fit their
 types. Shaders have no exact width.
 
-A place that says its type is a result, an argument, a member, the target of an
-assignment, a typed `let`, `var` or `const`, an element of a constant, a lane
-of a typed vector, or an end of a loop whose counter says its type. A single integer of any integer type goes in if it is proved to fit, so
-only the result has to: with `heat: u8`, `heat = max(heat - 180, 0)` stands as
-written. What is not proved takes the `else` or is refused (`R001`), and never
-changes its value. A call's result has the type that it declares, and an
-untyped `let` the type of its operands.
+A place is a result, an argument, a member, the target of an assignment, a
+`let`, `var` or `const`, an element of a constant, a lane of a typed vector,
+or an end of a loop whose counter says its type. A single integer of any
+integer type goes in if it is proved to fit, so only the result has to: with
+`heat: u8`, `heat = max(heat - 180, 0)` stands as written. What is not proved
+takes the `else` or is refused (`R001`), and never changes its value. A call's
+result has the type that it declares. A `let` or `var` without a type is a
+place of the type that its operands have: over two `u32`,
+`let apart = abs(a - b)` is a `u32`.
 
 Everywhere else two integers of different types meet in the one whose type
 holds every value of the other, operands as well as the arms of an `if` and
