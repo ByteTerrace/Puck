@@ -27,10 +27,8 @@ sealed partial class Lowering {
     Val Or(Val a, Val b) => Emit(a.Type, Ops.BitwiseOr, a, b);
     Val Halves(Val low, Val high) => Bit(Emit(PType.Vec(Kind.U32, 2), Ops.CompositeConstruct, low, high), U64);
     Val Half(Val a, int n) => Part(Bit(a, PType.Vec(Kind.U32, 2)), n, PType.U32);
-    Val Right(Val a, int by) => by == 32 && a.Type == U64 ? Halves(Half(a, 1), U32(0))
-        : Emit(a.Type, a.Type.IsSigned ? Ops.ShiftRightArithmetic : Ops.ShiftRightLogical, a, U32((uint)by));
-    Val Left(Val a, int by) => by == 32 && a.Type == U64 ? Halves(U32(0), Half(a, 0))
-        : Emit(a.Type, Ops.ShiftLeftLogical, a, U32((uint)by));
+    Val Right(Val a, int by) => Emit(a.Type, a.Type.IsSigned ? Ops.ShiftRightArithmetic : Ops.ShiftRightLogical, a, U32((uint)by));
+    Val Left(Val a, int by) => Emit(a.Type, Ops.ShiftLeftLogical, a, U32((uint)by));
     Val Pack(PType t, Val lo, Val hi) {
         var word = t.IsSigned ? I64 : U64;
         return Emit(t, Ops.CompositeConstruct, Bit(lo, word), Bit(hi, word));
@@ -103,10 +101,8 @@ sealed partial class Lowering {
 
     Val Resize(Val a, PType to) {
         if (a.Type.Width == to.Width) return Bit(a, to);
-        var pair = PType.Vec(Kind.U32, 2);
-        if (to.Width == 32) return Bit(Part(Bit(a, pair), 0, PType.U32), to);
-        var high = a.Type.IsSigned ? Bit(Right(a, 31), PType.U32) : U32(0);
-        return Bit(Emit(pair, Ops.CompositeConstruct, Bit(a, PType.U32), high), to);
+        var same = to with { Kind = to.Width == 64 ? a.Type.IsSigned ? Kind.I64 : Kind.U64 : a.Type.IsSigned ? Kind.I32 : Kind.U32 };
+        return Bit(Emit(same, a.Type.IsSigned ? Ops.SConvert : Ops.UConvert, a), to);
     }
     Val Narrow(Val a, PType t) {
         var from = a.Type;

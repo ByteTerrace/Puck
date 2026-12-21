@@ -100,11 +100,22 @@ public static class GpuForms {
             var lanes = Enumerable.Range(0, type.Lanes).Select(Lane).ToArray();
             sb.Append(type.IsVector ? $"  %{name} = vec {type}, {string.Join(", ", lanes)}\n" : $"  %{name} = {(type.Kind == Kind.Bool ? "and" : "max")} {lanes[0]}, {lanes[0]}\n");
         }
-        sb.Append($"  %r = {f.Line}\n");
+        var instruction = f.Line;
+        if (instruction == "clamp %x, %y, %z" && f.Result.IsFixed) {
+            instruction = $"clamp %x, {Def("min %y, %z")}, {Def("max %y, %z")}";
+        }
+        sb.Append($"  %r = {instruction}\n");
         var results = Enumerable.Range(0, f.Result.Lanes).Select(k => f.Result.IsVector ? Def($"extract %r, {k}") : "%r").ToList();
         var out0 = f.Result.Kind == Kind.Bool ? results.Select(r => Def($"select {r}, {Def("const u32 3")}, {Def("const u32 5")}")).ToList() : results;
         string Give(Kind k, params Kind[] also) {
             var mine = f.Result.Kind == k || also.Contains(f.Result.Kind) ? out0 : [];
+            if (f.Result.Width == 64 && k is Kind.U32 or Kind.I32) {
+                mine = results.Select(r => {
+                    var bits = f.Result.IsFixed ? Def($"raw i64, {r}") : r;
+                    if (k == Kind.I32) bits = Def($"shr {bits}, {Def($"const {(f.Result.Kind == Kind.U64 ? "u64" : "i64")} 32")}");
+                    return Def($"wrap {Word(k)}, {bits}");
+                }).ToList();
+            }
             return Def($"vec {Word(k)}x4, {string.Join(", ", mine.Concat(Enumerable.Range(0, 4 - mine.Count).Select(_ => Def($"const {Word(k)} 0"))).ToArray())}");
         }
         var (words, integers, reals) = (Give(Kind.U32, Kind.Bool), Give(Kind.I32), Give(Kind.Float32));
