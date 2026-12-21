@@ -2268,6 +2268,13 @@ public sealed partial class Checker {
 
     LayoutDescriptor Layout() {
         var root = new StructType(module.Fields.Select(f => new Field(f.Variable.Name, f.Variable.Name, f.Variable.Type.ToLayout(), f.Was)).ToArray(), module.Retired.Select(r => r.Name).ToArray());
+        // What the state says of its fields is part of its layout, as what a struct says of its members is: a save from
+        // before the sentence does not fit by itself, and has to be brought over as for any other change of the layout.
+        if (module.StateFacts.Count > 0 && module.StateFacts.All(f => f.Names.All(n => module.Fields[n.Of].Variable.Type is Ty.Plain))) {
+            var at = Measure.Struct(root, LayoutRule.State).Offsets;
+            LayoutTerm Term(FactName n) => ((Ty.Plain)module.Fields[n.Of].Variable.Type).Type.Element.Kind is var kind ? new((uint)(at[n.Of] + Math.Max(n.Lane, 0) * kind.Size), kind, n.Times) : null!;
+            root = root with { Facts = module.StateFacts.Select(f => new LayoutFact(f.Names.Select(Term).OrderBy(x => x.At).ToArray(), (Int128)f.Plus)).ToArray() };
+        }
         var bare = new LayoutDescriptor(LayoutRule.State, root);
         var image = new byte[bare.Size];
         var starts = Measure.Struct(root, LayoutRule.State).Offsets;
