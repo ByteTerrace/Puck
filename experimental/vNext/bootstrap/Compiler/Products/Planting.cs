@@ -245,10 +245,10 @@ static partial class Planting {
         if (start.All.Count > 0 || new Trials().Try(start) is { Count: > 0 }) throw new IOException($"{at.Path} does not pass `puckc check`, so no mistake can be told from those it has");
         if (start.Modules.Values.FirstOrDefault(m => m.Source! == at) is not { Examples: not null } product) return null;
         var home = new Made(start, product.Name);
-        // By declaration and not by name: the float32 overload of a function has its name, and only shaders call it.
-        var shaders = product.Symbol!.Functions.Where(f => f.Name.EndsWith(FunctionSymbol.Float, StringComparison.Ordinal)).Select(f => f.Syntax.Span).ToHashSet();
-        var functions = product.Symbol.Syntax.All(SyntaxKind.Function).Concat(product.Symbol.Syntax.All(SyntaxKind.Constant))
-            .Where(f => f.Declared is { } name && !shaders.Contains(f.Span) && !home.Helpers.Contains(f.TextOf(name)) && (only is null || f.TextOf(name) == only)).ToList();
+        // Only shaders call the overload of a function that takes float32.
+        static bool Shades(Syntax f) => f.Child(SyntaxKind.Parameters) is { } takes && Within(takes).Any(t => t.Kind == SyntaxKind.NamedType && t.Text.StartsWith("float32", StringComparison.Ordinal));
+        var functions = product.Symbol!.Syntax.All(SyntaxKind.Function).Concat(product.Symbol.Syntax.All(SyntaxKind.Constant))
+            .Where(f => f.Declared is { } name && !Shades(f) && !home.Helpers.Contains(f.TextOf(name)) && (only is null || f.TextOf(name) == only)).ToList();
         var cases = functions.SelectMany(f => Places(f).SelectMany((p, n) => p.Select(m => new Case(f, m, n)))).ToList();
 
         // Every worker keeps a session, which checks again only what a mistake changes, and takes a new one before what that keeps of all of them fills the heap.
@@ -282,7 +282,15 @@ static partial class Planting {
             var (line, column) = at.Position(c.Mistake.At.Start);
             log($"{at.Path}:{line}:{column}: {c.Mistake.Said} in `{c.Name}` {(c.How == End.Passed ? $"shows only for inputs that each `every` passes over, such as {c.Shown}" : c.Hidden ? "is not noticed, and no input can be drawn to show it" : "shows no difference on any input tried")}");
         }
-        var unreached = cases.Where(c => c.How != End.Refused).GroupBy(c => c.Function.Id).Where(g => g.All(c => c.How == End.Unreached)).Select(g => $"`{g.First().Name}`").ToList();
+        // What a constant asks is reached with it, even if no mistake there changes the constant.
+        var named = new HashSet<string>(StringComparer.Ordinal);
+        var waiting = new Queue<Syntax>(functions.Where(f => f.Kind == SyntaxKind.Constant));
+        while (waiting.TryDequeue(out var of)) {
+            foreach (var name in Within(of).Where(n => n.Kind == SyntaxKind.Name).Select(n => n.Text).Where(named.Add).ToList()) {
+                foreach (var f in functions.Where(f => f.Kind == SyntaxKind.Function && f.TextOf(f.Declared!.Value) == name)) waiting.Enqueue(f);
+            }
+        }
+        var unreached = cases.Where(c => c.How != End.Refused && c.Function.Kind == SyntaxKind.Function && !named.Contains(c.Name)).GroupBy(c => c.Function.Id).Where(g => g.All(c => c.How == End.Unreached)).Select(g => $"`{g.First().Name}`").ToList();
         if (unreached.Count > 0) log($"no `every` and no `example` reaches {string.Join(", ", unreached)}");
         int Count(End how) => cases.Count(c => c.How == how);
         string In(SyntaxKind kind, string name) => functions.Count(f => f.Kind == kind) is var n && kind == SyntaxKind.Constant && n == 0 ? "" : $"{(kind == SyntaxKind.Constant ? " and " : "")}{n} {name}{(n == 1 ? "" : "s")}";
@@ -295,6 +303,8 @@ static partial class Planting {
             + $" ({clock.Elapsed.TotalSeconds:0.0} s)");
         return told.Count;
     }
+
+    static IEnumerable<Syntax> Within(Syntax n) => n.Nodes.SelectMany(Within).Prepend(n);
 
     /// <summary>The source of a module and of all it imports.</summary>
     static List<Source> Needed(IReadOnlyList<Source> sources, Source at) {

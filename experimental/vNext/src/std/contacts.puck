@@ -654,15 +654,6 @@ fn triple(n: i64x3 in -across..=across, p: i64x3 in -point..=point, q: i64x3 in 
   return n.x * x + n.y * y + n.z * z
 }
 
-fn dot(p: i64x3 in -point..=point, q: i64x3 in -point..=point) -> i128 in -(3 << 56)..=3 << 56 {
-  return p.x * q.x + p.y * q.y + p.z * q.z
-}
-fn size_of(p: i64x3 in -point..=point) -> i128 in 0..=3 << 56 {
-  let x = abs(p.x)
-  let y = abs(p.y)
-  let z = abs(p.z)
-  return x * x + y * y + z * z
-}
 fn dot_edge(p: i64x3 in -edge..=edge, q: i64x3 in -edge..=edge) -> i128 in -(3 << 58)..=3 << 58 {
   return p.x * q.x + p.y * q.y + p.z * q.z
 }
