@@ -141,7 +141,7 @@ static class OneLaneLaws {
         Try("let x: E = .a(S(v)) match x { a(p) { return p } else { return v } }", before: "enum E { a(i32) b }");
         Try("let x: E = .a(S(v)) match x { a(p) { return p } b { return v } }", before: "enum E { a(i32) b }", expect: "");
         Try("g(x = S(v)) return v", before: "fn g(x: i32) { }");
-        Try("return S(v)", after: "property(v: TxN) {\n  f(v = v) == S(v)\n}\nusual(v: i32 in 0..8) { f(v = S(v)) }", expect: "");
+        Try("return S(v)", after: "property(v: TxN) {\n  f(v = v) == S(v)\n}\nworkload(v: i32 in 0..8) { f(v = S(v)) }", expect: "");
         // The interpreter runs the function called by the shader. Compare the shader itself in PIR.
         Try("return S(v)", "i64", "i64", before: "state { samples: [i64; 2] }", after: """
             pass copy: compute(2) {
@@ -164,10 +164,10 @@ static class OneLaneLaws {
         // Exercise every argument position of the other built-ins, including type errors and calls restricted to specific blocks.
         foreach (var (names, type, result) in new[] {
             ("round floor unit_vector", "fixed64", "i32"), ("sqrt", "fixed64", "fixed64"),
-            ("from_raw", "i64", "fixed64"), ("unit_raw", "i64", "unit64"),
+            ("from_raw", "i64", "fixed64"), ("unit_from_raw", "i64", "unit64"),
             ("isqrt bswap popcount lzcnt tzcnt rotl rotr deposit extract crc32", "u32", "u32"),
             ("mul_wide clmul", "u64", "u128"), ("add_carry sub_borrow", "u64", "u64"),
-            ("size stack address latest shown shown_now shown_before draw load store exchange add swap_if claim", "u32", "u32"),
+            ("size stack address latest shown shown_now shown_before random_at load store atomic_exchange atomic_add atomic_compare_exchange view_from_pointer", "u32", "u32"),
             ("sha256_msg1 sha256_msg2 sha256_rnds2 cpuid", "u32", "u32"),
         }) {
             foreach (var word in names.Split()) {
@@ -179,7 +179,7 @@ static class OneLaneLaws {
             }
         }
         // These calls have no numeric operand.
-        words.Remove("next");
+        words.Remove("next_random");
         words.Remove("xcr0");
         words.Remove("greatest");
         words.Remove("least");

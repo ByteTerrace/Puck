@@ -87,7 +87,7 @@ public sealed record Formula(Shape Shape, Kind Type, int Lanes, Formula[] Of, st
             Shape.Root => (9, $"sqrt({In(0, 0)})"),
             Shape.Field => (9, $"{In(0, 9)}.{Text}"),
             Shape.Convert => (9, $"{Type.Name}({In(0, 0)})"),
-            Shape.FromRaw => (9, $"{(Type == Kind.Unit64 ? "unit_raw" : "from_raw")}({In(0, 0)})"),
+            Shape.FromRaw => (9, $"{(Type == Kind.Unit64 ? "unit_from_raw" : "from_raw")}({In(0, 0)})"),
             Shape.Less => (3, $"{In(0, 4)} < {In(1, 4)}"),
             Shape.AtMost => (3, $"{In(0, 4)} <= {In(1, 4)}"),
             Shape.Same => (3, $"{In(0, 4)} == {In(1, 4)}"),

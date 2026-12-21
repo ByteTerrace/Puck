@@ -368,7 +368,7 @@ public static partial class FrontLaws {
         ("N001", Kinds, "import Kinds\n", ""), ("N010", Kinds, "&Kinds.Shape)", "&Kinds.Shpe)"), ("N010", Kinds, "Kinds.most", "Kinds.mots"), ("N010", Kinds, ".busy }", ".bsy }"), ("N008", Kinds, "Kinds.most", "Kinds.Shape"), ("N008", Kinds, "Kinds.most", "Kinds.grow"), ("N008", Kinds, "Kinds.most", "Kinds.most()"), ("T011", Kinds, "Kinds.most", "Kinds.sizes"), ("R005", Kinds, "sizes[1]", "sizes[2]"),
         ("N001", Kinds, "&Kinds.Shape)", "&Kind.Shape)"), ("T001", Kinds, "Kinds.grow(s = &p)", "Kinds.grow(s = &m.row)"), ("E012", Kinds, "Kinds.grow(s = &p)", "Kinds.grow(s = address(p.side))"), ("T001", Kinds, "| .write", "| 2"), ("T001", Kinds, "== .busy", "== 1"), ("T001", Kinds, "== .busy", "== Kinds.Place.left"), ("T007", Kinds, "== .busy", "> .idle"), ("T006", Kinds, "= .busy }", "= .busy + 1 }"),
         ("T037", Kinds, "== .busy", "== Phase.busy"), ("T037", Kinds, "match m.row.phase", "let it = .busy match m.row.phase"), ("T038", Kinds, "== .busy", "== .busy and u32(m.row.phase) == 1"), ("T038", Kinds, "= .busy }", "= Phase(1) }"),
-        ("N008", Kinds, "p.side = Kinds.most", "store(Kinds.Shape, address(p), 1) p.side = Kinds.most"), ("T024", Kinds, "p.side = Kinds.most", "add(Phase, address(p), .busy) p.side = Kinds.most"), ("S001", Kinds, "match m.row.phase {", "match m.row.phase"), ("S003", Kinds, "const most", "const match"), ("S002", Kinds, "read = 1 write", "read = 1, write"),
+        ("N008", Kinds, "p.side = Kinds.most", "store(Kinds.Shape, address(p), 1) p.side = Kinds.most"), ("T024", Kinds, "p.side = Kinds.most", "atomic_add(Phase, address(p), .busy) p.side = Kinds.most"), ("S001", Kinds, "match m.row.phase {", "match m.row.phase"), ("S003", Kinds, "const most", "const match"), ("S002", Kinds, "read = 1 write", "read = 1, write"),
         ("W001", Node, "  rate 60\n", ""), ("W002", Node, "rate 60", "rate 11"), ("N002", Node, "node Linux", "node Windows"), ("N003", Node, "  rate 60\n", "  rate 60\n  rate 30\n"), ("N004", Node, "entry sched()", "entry shced()"),
         ("W009", Node, "  os windows\n", ""), ("W009", Node, "os windows", "os window"), ("W010", Node, "  entry sched()\n", ""), ("W010", Node, "entry sched()", "entry os()"),
         ("W010", Node, "boot: ptr) -> u32 {", "boot: ptr, more: u32) -> u32 {"), ("W010", Node, "  entry sched()\n", "  entry sched()\n  watch()\n}\nmodule watch tick { }\nnode Third {\n  os linux\n  rate 60\n  worlds 1\n  retiring 1\n  entry sched()\n"),
@@ -507,7 +507,7 @@ public static partial class FrontLaws {
         var edited = Diagnostics.Apply(local.All[0].Source, local.All);
         Assert.True(edited.Contains("let a = stack([[u8; 2]; 2])") && Compile(edited).All.Count == 0, $"The suggested buffer must check.\n{edited}");
         foreach (var gap in new[] { "", "\t" }) {
-            var order = Compile("module Test\nfn f(x: u8) -> u8 { return x }\nusual" + gap + "(x: u8) { f(x = x) }\nexample { true }\n");
+            var order = Compile("module Test\nfn f(x: u8) -> u8 { return x }\nworkload" + gap + "(x: u8) { f(x = x) }\nexample { true }\n");
             Assert.True(order.All is [{ Code: "X001", Message.Help: { } move }] && move.Contains("`workload`"), $"A test after `workload` needs a placement error.\n{string.Join('\n', order.All)}");
         }
         // A world whose port reads an export that has an error is not composed.

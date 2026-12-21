@@ -153,23 +153,23 @@ public static class ExampleLaws {
     /// <summary>Trials as machine code: a small product is tried whole and its one bad input found, a loop past its limit ends neither the check nor the other blocks, and code that differs from the interpreter is told.</summary>
     static void Trialled() {
         foreach (var (text, plant, says) in new[] {
-            ("module T\nfn f(a: u32 in 0..10, b: u32 in 0..601) -> u32 { return a * 601 + b }\nevery(a: u32 in 0..10, b: u32 in 0..601) { f(a = a, b = b) != 4540 }\n", null, "`a = 7, b = 333`"),
-            ("module T\nfn f(a: u8, b: u8, c: u8 in 0..16) -> u32 { return u32(a) + u32(b) + u32(c) }\nevery(a: u8, b: u8, c: u8 in 0..16) { f(a = a, b = b, c = c) <= 525 }\n", null, "`T.f` on all 1,048,576 inputs"),
-            ("module T\nfn f(n: u32) -> u32 { var k: u32 = 0 while k < n bound 100 { k += 1 } return k }\nevery(n: u32) { f(n = n) == n }\nfn g(x: u8, y: u8) -> u8 { return x ^ y }\nevery(x: u8, y: u8) { g(x = g(x = x, y = y), y = y) == x }\n", null, "`T.g` on all 65,536 inputs"),
-            ("module T\nfn f(n: u32) -> u32 { var k: u32 = 0 while k < n bound 100 { k += 1 } return k }\nevery(n: u32) { f(n = n) == n }\n", null, "Execution stopped: fault"),
-            ("module T\nfn f(a: u32 in 0..9, b: u32 in 0..9) -> u32 { return a + b }\nevery(a: u32 in 0..9, b: u32 in 0..9) { f(a = a, b = b) >= a }\n", Plants.OtherCode, "a fault of puckc"),
+            ("module T\nfn f(a: u32 in 0..10, b: u32 in 0..601) -> u32 { return a * 601 + b }\nproperty(a: u32 in 0..10, b: u32 in 0..601) { f(a = a, b = b) != 4540 }\n", null, "`a = 7, b = 333`"),
+            ("module T\nfn f(a: u8, b: u8, c: u8 in 0..16) -> u32 { return u32(a) + u32(b) + u32(c) }\nproperty(a: u8, b: u8, c: u8 in 0..16) { f(a = a, b = b, c = c) <= 525 }\n", null, "`T.f` on all 1,048,576 inputs"),
+            ("module T\nfn f(n: u32) -> u32 { var k: u32 = 0 while k < n bound 100 { k += 1 } return k }\nproperty(n: u32) { f(n = n) == n }\nfn g(x: u8, y: u8) -> u8 { return x ^ y }\nproperty(x: u8, y: u8) { g(x = g(x = x, y = y), y = y) == x }\n", null, "`T.g` on all 65,536 inputs"),
+            ("module T\nfn f(n: u32) -> u32 { var k: u32 = 0 while k < n bound 100 { k += 1 } return k }\nproperty(n: u32) { f(n = n) == n }\n", null, "Execution stopped: fault"),
+            ("module T\nfn f(a: u32 in 0..9, b: u32 in 0..9) -> u32 { return a + b }\nproperty(a: u32 in 0..9, b: u32 in 0..9) { f(a = a, b = b) >= a }\n", Plants.OtherCode, "a fault of puckc"),
         }) {
             var said = Tried(text, plant);
             Assert.True(said.Contains(says, StringComparison.Ordinal), $"trials say `{said}` and not `{says}` of\n{text}");
         }
         // Code for ISA 2 is tried where the processor runs it, and only code that differs is said to be of one instruction set.
-        const string Taken = "module T\nfn f(x: u64, mask: u64) -> u64 { return extract(x, mask) }\nevery(x: u64, mask: u64) { popcount(f(x = x, mask = mask)) == popcount(x & mask) and (mask != 1 or f(x = x, mask = mask) == x & 1) and f(x = x, mask = 2) <= 1 }\n";
+        const string Taken = "module T\nfn f(x: u64, mask: u64) -> u64 { return extract(x, mask) }\nproperty(x: u64, mask: u64) { popcount(f(x = x, mask = mask)) == popcount(x & mask) and (mask != 1 or f(x = x, mask = mask) == x & 1) and f(x = x, mask = 2) <= 1 }\n";
         Assert.True(Tried(Taken) is var fine && !fine.Contains("ISA", StringComparison.Ordinal), $"trials say `{fine}` of\n{Taken}");
         if (Compiler.X64.Tier.UpperRuns) Assert.True(Tried(Taken, Plants.Swapped) is var swapped && swapped.Contains("the machine code for ISA 2 fails this test", StringComparison.Ordinal), $"planted: trials say `{swapped}` of code for ISA 2 that takes the mask for the bits");
         // Views of structs, and enums with what their variants hold.
         const string Balls = "module T\nstruct Ball { at: fixed64x3 size: fixed64 in 0..=4 }\nenum Shape { point ball(Ball) line(u8) }\n"
-            + "fn size(of: Shape) -> fixed64 { match of { point { return 0 } ball(b) { return b.size } line(n) { return fixed64(n) } } }\nevery(of: Shape) { size(of = of) < 200 }\n"
-            + "fn full(of: [Ball]) -> bool { return length(of) >= 3 and of[2].size > 3 }\nevery(of: [Ball]) { not full(of = of) }\n";
+            + "fn size(of: Shape) -> fixed64 { match of { point { return 0 } ball(b) { return b.size } line(n) { return fixed64(n) } } }\nproperty(of: Shape) { size(of = of) < 200 }\n"
+            + "fn full(of: [Ball]) -> bool { return length(of) >= 3 and of[2].size > 3 }\nproperty(of: [Ball]) { not full(of = of) }\n";
         foreach (var says in new[] { "`of = Shape.line(200)`", "`of = [Ball(at = (0, 0, 0), size = 0), Ball(at = (0, 0, 0), size = 0), Ball(at = (0, 0, 0), size = 3.00002)]`" }) {
             Assert.True(Tried(Balls).Contains(says, StringComparison.Ordinal), $"trials say `{Tried(Balls)}` and not `{says}`");
         }
@@ -179,20 +179,20 @@ public static class ExampleLaws {
         Planting.Say([up], up, null, false, told.Add);
         Assert.True(told.Any(t => t.Contains("`up(of = [0])` leaves `of[0]` = `1`, and with the mistake `2`", StringComparison.Ordinal)), $"mistakes in what is written are told as\n{string.Join('\n', told)}");
         // A constant, the function that only the constant asks, and one that nothing asks.
-        var cap = new Source("T.puck", "module T\nfn half(n: u32) -> u32 { return n / 2 }\nconst most: u32 = half(n = 9)\nexport fn cap(n: u32) -> u32 { return min(n, most) }\nevery(n: u32) { cap(n = n) <= n }\nexport fn alone(n: u32) -> u32 { return n / 3 }\n");
+        var cap = new Source("T.puck", "module T\nfn half(n: u32) -> u32 { return n / 2 }\nconst most: u32 = half(n = 9)\nexport fn cap(n: u32) -> u32 { return min(n, most) }\nproperty(n: u32) { cap(n = n) <= n }\nexport fn alone(n: u32) -> u32 { return n / 3 }\n");
         told.Clear();
         Planting.Say([cap], cap, null, false, told.Add);
         foreach (var says in new[] { "nobody notices `10` for `9` in `most`", "nobody notices `3` for `2` in `half`", "reaches `alone`" }) {
             Assert.True(told.Any(t => t.Contains(says, StringComparison.Ordinal)), $"mistakes in a constant are told as\n{string.Join('\n', told)}\nand not with `{says}`");
         }
         // The comparison turned gives the greater number, which no block notices. `<=` for `<` gives the same answers, and is not told.
-        var least = new Source("T.puck", "module T\nfn least(a: u32 in 0..=9, b: u32 in 0..=9) -> u32 { return if a < b then a else b }\nevery(a: u32 in 0..=9, b: u32 in 0..=9) { least(a = a, b = b) <= 9 }\n");
+        var least = new Source("T.puck", "module T\nfn least(a: u32 in 0..=9, b: u32 in 0..=9) -> u32 { return if a < b then a else b }\nproperty(a: u32 in 0..=9, b: u32 in 0..=9) { least(a = a, b = b) <= 9 }\n");
         told.Clear();
         Planting.Say([least], least, null, false, told.Add);
         Assert.True(told is [var one, var sum] && one.Contains("nobody notices `>=` for `<` in `least`", StringComparison.Ordinal) && one.Contains("`least(a = 0, b = 1)` is `0`, and with the mistake `1`", StringComparison.Ordinal) && sum.Contains(": 0 noticed, 1 not, 1 shows no difference", StringComparison.Ordinal),
             $"planted mistakes are told as\n{string.Join('\n', told)}");
         // `0` for `1` shows for odd numbers alone, of which the sentence says that nothing is promised.
-        var half = new Source("T.puck", "module T\nfn half(n: u32 in 0..=99) -> u32 { return (n + 1) / 2 }\nevery(n: u32 in 0..=99) { n % 2 == 1 or half(n = n) * 2 == n }\n");
+        var half = new Source("T.puck", "module T\nfn half(n: u32 in 0..=99) -> u32 { return (n + 1) / 2 }\nproperty(n: u32 in 0..=99) { n % 2 == 1 or half(n = n) * 2 == n }\n");
         told.Clear();
         Planting.Say([half], half, null, false, told.Add);
         Assert.True(told is [var alone] && alone.Contains("0 not", StringComparison.Ordinal) && alone.Contains("1 shows only for inputs that each `property` passes over", StringComparison.Ordinal), $"mistakes that only odd numbers show are told as\n{string.Join('\n', told)}");
@@ -242,7 +242,7 @@ public static class ExampleLaws {
         foreach (var line in new[] { first, edited, again }) Assert.True(line.StartsWith("All checks passed.") && !line.Contains('\n'), $"Expected one success line, got `{line}`.");
         Assert.True(edited.Contains("1 example") && again.Contains("cached"), $"Expected the changed example to run once.\n{edited}\n{again}");
         Assert.Equal("", Check("--json"), "A successful JSON check must print no diagnostics.");
-        File.WriteAllText(file, source + "property(x: u8) { same(x = x) == x }\nevery(x: u8 in 1..=4) { same(x = x) > 0 }\n");
+        File.WriteAllText(file, source + "property(x: u8) { same(x = x) == x }\nproperty(x: u8 in 1..=4) { same(x = x) > 0 }\n");
         var mixed = Check();
         Assert.True(mixed.Contains("1 example") && mixed.Contains("2 `property` tests") && !mixed.Contains("(every 2)"), $"Summarize repeated tests under the declared name.\n{mixed}");
         File.WriteAllText(file, $"module {module}\nimport Chance\nfn f() {{}}\nexample {{ Chance.below(10, 5) == 0 }}\n");

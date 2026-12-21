@@ -61,7 +61,7 @@ static partial class LaneLaws {
 
         public Body Make() {
             whole = rng.Next(3) < wholes;
-            var (group, kinds) = whole ? One(("signed", new[] { Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128 }), ("i32, i64", [Kind.I32, Kind.I64])) : One(("fraction", new[] { Kind.Fixed64, Kind.Unit64, Kind.Float32 }), ("fixed64, float32", [Kind.Fixed64, Kind.Float32]));
+            var (group, kinds) = whole ? One(("signed", new[] { Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128 }), ("i32, i64", [Kind.I32, Kind.I64])) : One(("fractional", new[] { Kind.Fixed64, Kind.Unit64, Kind.Float32 }), ("fixed64, float32", [Kind.Fixed64, Kind.Float32]));
             var least = rng.Next(1, 4);
             var most = rng.Next(least, 5);
             var parts = new List<(string Name, string Type)> { ("a", "TxN"), ("b", "TxN"), ("s", "T") };

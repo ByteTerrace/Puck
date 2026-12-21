@@ -462,7 +462,7 @@ public static class FormulaLaws {
             var at = 0;
             var given = Names.SelectMany(n => Enumerable.Range(0, n.Lanes).Select(l => {
                 var raw = folded[i][at++];
-                return $"{n.Name}{(n.Lanes > 1 ? l : "")} = {n.Type switch { Kind.I32 or Kind.U32 => $"{raw}", Kind.Unit64 => $"unit_raw({raw})", Kind.Fixed32 => $"fixed32(from_raw({raw}))", Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.U256 or Kind.I256 or Kind.Open or Kind.Ptr => $"from_raw({raw})" }}";
+                return $"{n.Name}{(n.Lanes > 1 ? l : "")} = {n.Type switch { Kind.I32 or Kind.U32 => $"{raw}", Kind.Unit64 => $"unit_from_raw({raw})", Kind.Fixed32 => $"fixed32(from_raw({raw}))", Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.U256 or Kind.I256 or Kind.Open or Kind.Ptr => $"from_raw({raw})" }}";
             }));
             text.Append($"const c{i}: i64 = g{i}({string.Join(", ", given)}, lane = 0) export fn h{i}() -> i64 {{ return c{i} }}\n");
         }

@@ -9,12 +9,12 @@ public static unsafe class Sha256Laws {
     public static bool Supported => X86Base.IsSupported && X86Base.CpuId(0, 0).Eax >= 7 && (X86Base.CpuId(7, 0).Ebx >> 29 & 1) == 1;
 
     // Compares native SHA-256 with .NET on 2 standard messages plus 0..=300, 4,096, and 100,000 bytes (whole
-    // and chunked). For 0..=5 blocks compares compression paths with interpreted `by_word`. Runs native
-    // `by_instruction` only when SHA-NI is present. Checks 2 native feature reads against CPUID.
+    // and chunked). For 0..=5 blocks compares compression paths with interpreted `compress_software`. Runs native
+    // `compress_sha_ni` only when SHA-NI is present. Checks 2 native feature reads against CPUID.
     public static void Paths() {
         var std = StdLaws.StdModules();
         var whole = Compiler.X64.Linker.Merge([std["Sha256"], std["Cpu"], std["Views"]]);
-        using var native = Native.Enter([std["Sha256"], std["Cpu"], std["Views"]], ["hash", "begin", "update", "finish", "by_word", "by_instruction", "compress"]);
+        using var native = Native.Enter([std["Sha256"], std["Cpu"], std["Views"]], ["hash", "begin", "update", "finish", "compress_software", "compress_sha_ni", "compress"]);
         var rng = new Random(180);
         var messages = new List<byte[]> { "abc"u8.ToArray(), "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"u8.ToArray() };
         messages.AddRange(Enumerable.Range(0, 301).Append(4096).Append(100_000).Select(n => {
@@ -53,15 +53,15 @@ public static unsafe class Sha256Laws {
             System.Buffer.BlockCopy(start, 0, memory, 0, 32);
             data.CopyTo(memory, 64);
             var (copy, chosen) = ((byte[])memory.Clone(), (byte[])memory.Clone());
-            new Interpreter(whole, memory).Call("by_word", [0], [64], [64 * blocks]);
-            new Interpreter(whole, copy).Call("by_instruction", [0], [64], [64 * blocks]);
+            new Interpreter(whole, memory).Call("compress_software", [0], [64], [64 * blocks]);
+            new Interpreter(whole, copy).Call("compress_sha_ni", [0], [64], [64 * blocks]);
             new Interpreter(whole, chosen).Call("compress", [0], [64], [64 * blocks]);
             Assert.Bytes(memory, chosen, $"{blocks} blocks on a processor that claims nothing");
             var want = string.Join(' ', Enumerable.Range(0, 8).Select(i => BitConverter.ToUInt32(memory, 4 * i)));
             Assert.Equal(want, string.Join(' ', Enumerable.Range(0, 8).Select(i => BitConverter.ToUInt32(copy, 4 * i))), $"SHA-NI interpreter mismatch for {blocks} blocks");
-            Assert.Equal(want, string.Join(' ', Run("by_word")), $"native by_word mismatch for {blocks} blocks");
+            Assert.Equal(want, string.Join(' ', Run("compress_software")), $"native compress_software mismatch for {blocks} blocks");
             Assert.Equal(want, string.Join(' ', Run("compress")), $"native compress dispatch mismatch for {blocks} blocks");
-            if (Supported) Assert.Equal(want, string.Join(' ', Run("by_instruction")), $"native by_instruction mismatch for {blocks} blocks");
+            if (Supported) Assert.Equal(want, string.Join(' ', Run("compress_sha_ni")), $"native compress_sha_ni mismatch for {blocks} blocks");
         }
         using var cpu = Native.Enter([std["Cpu"]], ["features"]);
         Assert.Equal((Supported ? 1L : 0, Supported ? 1L : 0), (cpu.Call("features"), cpu.Call("features")), "two Cpu.features results against CPUID");

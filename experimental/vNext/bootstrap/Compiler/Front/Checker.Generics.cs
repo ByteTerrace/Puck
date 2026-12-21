@@ -194,7 +194,7 @@ public sealed partial class Checker {
                             Help = near is null ? "Use `any`, `integer`, `unsigned`, `signed`, `fractional`, `number`, or a list of supported numeric types." : $"Did you mean `{near}`?",
                             Note = near is null ? $"Supported numeric types are {string.Join(", ", Choosable.Select(k => $"`{k.Name}`"))}." : null,
                         },
-                        at >= 0 || near is null || Groups.ContainsKey(n.Text) ? Stand(group.Nodes.Count == 1 ? n.Span : group.Nodes[0] == n ? new Span(n.Span.Start, group.Nodes[1].Span.Start) : new Span(group.Nodes[group.Nodes.IndexOf(n) - 1].Span.End, n.Span.End), group.Nodes.Count == 1 ? "whole" : "")
+                        at >= 0 || near is null || Groups.ContainsKey(n.Text) ? Stand(group.Nodes.Count == 1 ? n.Span : group.Nodes[0] == n ? new Span(n.Span.Start, group.Nodes[1].Span.Start) : new Span(group.Nodes[group.Nodes.IndexOf(n) - 1].Span.End, n.Span.End), group.Nodes.Count == 1 ? "integer" : "")
                             : Stand(n.Span, near));
                 } else {
                     kinds.Add(Choosable[at]);

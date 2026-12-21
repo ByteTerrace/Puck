@@ -25,8 +25,8 @@ public static class X64Pressure {
             Code.JumpUnless or Code.Compare => new Demand(Read: tested),
             _ => Demand.None,
         });
-        using var bytes = Native.Enter([std["Bytes"]], ["blank"]);
-        using var views = Native.Enter([std["Views"]], ["blank"]);
+        using var bytes = Native.Enter([std["Bytes"]], ["is_zero"]);
+        using var views = Native.Enter([std["Views"]], ["is_zero"]);
         (Allocator.Narrow.Value, Emitter.Asked.Value) = (mask, asked);
         var memory = new byte[300];
         fixed (byte* m = memory) {
@@ -35,8 +35,8 @@ public static class X64Pressure {
                 Array.Clear(memory);
                 if (at >= 0) memory[at] = (byte)rng.Next(1, 256);
                 var want = at < 0 ? 1 : 0;
-                Assert.Equal(want, (int)bytes.Call("blank", (long)m, n), $"Bytes.is_zero of {n} bytes with byte {at} set");
-                Assert.Equal(want, (int)views.Call("blank", (long)m, n), $"Views.is_zero of {n} bytes with byte {at} set");
+                Assert.Equal(want, (int)bytes.Call("is_zero", (long)m, n), $"Bytes.is_zero of {n} bytes with byte {at} set");
+                Assert.Equal(want, (int)views.Call("is_zero", (long)m, n), $"Views.is_zero of {n} bytes with byte {at} set");
             }
         }
     }

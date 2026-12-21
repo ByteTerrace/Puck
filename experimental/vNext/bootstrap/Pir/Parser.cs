@@ -663,7 +663,7 @@ public sealed class Parser {
             case "atomic": {
                 Expect(".");
                 var name = Take(T.Word, "'exchange', 'add' or 'swap_if'");
-                var which = name.Text switch { "exchange" => AtomicOp.Exchange, "add" => AtomicOp.Add, "swap_if" => AtomicOp.SwapIf, _ => throw Bad(name.Line, name.Column, "`atomic_exchange`, `add`, or `atomic_compare_exchange`", name.Text) };
+                var which = name.Text switch { "exchange" => AtomicOp.Exchange, "add" => AtomicOp.Add, "swap_if" => AtomicOp.SwapIf, _ => throw Bad(name.Line, name.Column, "`exchange`, `add`, or `swap_if`", name.Text) };
                 var type = Type();
                 Expect(",");
                 var a = Use();

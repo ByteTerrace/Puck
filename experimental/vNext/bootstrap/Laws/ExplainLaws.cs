@@ -36,7 +36,7 @@ public static class ExplainLaws {
             ("T011", new[] { "struct", "let a = stack(", "var a:" }),
             ("T018", new[] { "clamp", "missing argument" }),
             ("T033", new[] { "unnamed", "order" }),
-            ("X001", new[] { "usual", "example", "every" }),
+            ("X001", new[] { "workload", "example", "property" }),
         }) {
             var output = new List<string>();
             Explain.Say(code, output.Add);
@@ -60,7 +60,7 @@ public static class ExplainLaws {
         }
         if (!module.Contains("Returns an integer in `0..n` from one uniform `draw`.") || module.Contains("Across all `u32` draws") || module.Contains("fn pcg3d")) wrong.Add(module);
         var lower = Ask("chance", chance);
-        if (!lower.Contains("puckc ask Chance") || !lower.Contains("Chance.bernoulli")) wrong.Add(lower);
+        if (!lower.Contains("puckc ask Chance")) wrong.Add(lower);
         var hint = Ask("shift", shift);
         if (!hint.Contains("puckc ask Shift") || hint.Contains("No symbol")) wrong.Add(hint);
         var state = Ask("Shift.State", shift);

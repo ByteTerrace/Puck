@@ -194,8 +194,8 @@ public static unsafe class EndLaws {
         string? Chosen(string source) {
             var made = new Session().Compile([new Source("cpu.puck", source)], false);
             Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(3)));
-            using var cpu = Native.Linked([made.Modules["Cpu"].Pir!], ["isa_of"])();
-            uint Of(ulong ebx, ulong ecx, ulong saved) => (uint)cpu.Puck("isa_of", (long)ebx, (long)ecx, (long)saved);
+            using var cpu = Native.Linked([made.Modules["Cpu"].Pir!], ["isa_level_from_cpuid"])();
+            uint Of(ulong ebx, ulong ecx, ulong saved) => (uint)cpu.Puck("isa_level_from_cpuid", (long)ebx, (long)ecx, (long)saved);
             foreach (var r in rows) {
                 if (Of(r.Ebx, r.Ecx, r.Saved) is var isa && isa != r.Isa) return $"{r.Of}: ISA {r.Isa} is right, and the launcher takes ISA {isa}";
                 if (r.Isa != Isa.Upper) continue;

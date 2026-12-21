@@ -128,7 +128,7 @@ public static class AgainLaws {
     public static void Again() {
         var made = new Session().Compile([.. Files.Find([Programs.Standard!]).Select(f => Files.Read(Paths.Root, f))], true);
         var wrong = new List<string>();
-        foreach (var (module, function) in new[] { ("Sha256", "compress"), ("Views", "copy"), ("Sorts", "by_key"), ("Primes", "is_prime"), ("Sha384", "update"), ("Bytes", "unhex") }) {
+        foreach (var (module, function) in new[] { ("Sha256", "compress"), ("Views", "copy"), ("Sorts", "sort_by_key"), ("Primes", "is_prime"), ("Sha384", "update"), ("Bytes", "decode_hex") }) {
             if (!made.Modules.TryGetValue(module, out var m) || m.Machine is not { } code) {
                 wrong.Add($"{module}.{function} is not in std");
                 continue;

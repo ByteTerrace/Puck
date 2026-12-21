@@ -82,7 +82,7 @@ static partial class GenericLaws {
 
         public Body Make() {
             // Helper g must type-check for every type in the group so caller failures isolate f.
-            var (group, kinds) = number ? ("number", Any) : !whole ? ("fraction", Fraction) : rng.Next(4) switch { 0 => ("whole", Whole), 1 => ("unsigned", Unsigned), 2 => ("signed", Signed), _ => Some() };
+            var (group, kinds) = number ? ("number", Any) : !whole ? ("fractional", Fraction) : rng.Next(4) switch { 0 => ("integer", Whole), 1 => ("unsigned", Unsigned), 2 => ("signed", Signed), _ => Some() };
             var ranged = whole || rng.Next(2) == 0;
             var b = !ranged ? "T" : whole ? One("T in 1..", "T in 1..", "T in 1..=100") : "T in 1..";
             var parts = (Takes: $"a: T, b: {b}, k: u32 in 0..bits(T)", Parameters: new List<(string, string, string)> { ("a", "T", One("a", "a", "1")), ("b", "T", One("b", "b", whole ? "3" : "1")), ("k", "u32", "k") });
