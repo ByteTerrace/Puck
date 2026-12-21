@@ -1431,22 +1431,11 @@ public static partial class Explain {
             fn make() -> Pair { return Pair(a = 1, b = 2) }
             """),
         new("T022", "An expression with no value cannot be used where a value is required.",
-            """
-            module Quiet
-            fn tell() { }
-            fn f() -> u32 {
-              let n = tell()
-              return 1
-            }
-            """,
-            """
-            module Quiet
-            fn tell() { }
-            fn f() -> u32 {
-              tell()
-              return 1
-            }
-            """),
+            "module Quiet fn tell() { } fn f() -> u32 { let n = tell() return 1 }",
+            "module Quiet fn tell() { } fn f() -> u32 { tell() return 1 }", "value"),
+        new("T022", "A constant whose value is a block says its type: its last expression gives the value.",
+            "module Cube const cube = { let n: u32 = 3 n * n * n }",
+            "module Cube const cube: u32 = { let n: u32 = 3 n * n * n }", "block"),
         new("T024", "Atomic operations work on `u32` and `u64`, or an enum or flag set backed by either; `add` only on the integers.",
             """
             raw module Lock

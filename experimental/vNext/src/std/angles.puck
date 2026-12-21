@@ -36,20 +36,17 @@ export const pi: i128 = 4 * (4 * arctan_of_one_over(n = 5) - arctan_of_one_over(
 /// Number of fractional bits in `pi`.
 export const pi_bits: i128 = 80
 
-// Store sin(k*pi/128) at scale 2^63. The Taylor tail after 14 terms is below 2^-80.
-// `circle` restores 1 from the i64 maximum when rounding to unit64.
-fn arc_sine(k: i128 in 0..=64) -> i64 {
-  let x = pi * k / 128
-  var term = x
-  var sum: i128 = 0
-  for i in 0..14 {
-    let n = 2 * i + 2
-    sum = wrap(sum + term)
-    term = wrap(-times(a = times(a = term, b = x), b = x)) / (n * (n + 1))
-  }
-  return wrap(i64(min(wrap(sum + (1 << (pi_bits - 64))) >> (pi_bits - 63), (1 << 63) - 1)))
-}
-const arc: [i64; 65] = [for k in 0..65 { arc_sine(k = k) }]
+const arc: [i64; 65] = [for j in 0..65 {
+    let x = pi * i128(j) / 128
+    var term = x
+    var sum: i128 = 0
+    for i in 0..14 {
+      let n = 2 * i + 2
+      sum = wrap(sum + term)
+      term = wrap(-times(a = times(a = term, b = x), b = x)) / (n * (n + 1))
+    }
+    wrap(i64(min(wrap(sum + (1 << (pi_bits - 64))) >> (pi_bits - 63), (1 << 63) - 1)))
+  }]
 
 // Scale 1/3! through 1/7! for their product shifts. The full turn is 2*pi scaled by 2^60.
 const full: i64 = pi >> (pi_bits - 61)
@@ -59,25 +56,23 @@ const fifth: u64 = (1 << 70) / 120
 const sixth: u64 = (1 << 60) / 720
 const seventh: u64 = (1 << 62) / 5040
 
-// Store arctan(k/64) in turns scaled by 2^65. Subtract the angle of the nearest slope among 0, 1/2 and 1.
-// The residual slope has magnitude at most 1/4, so the series tail after 20 terms is below 2^-80.
-fn arc_angle(k: i128 in 0..=64) -> i64 {
-  let low = k <= 16
-  let high = k >= 48
-  let base = if low then 0 else if high then pi / 4 else arctan_of_one_over(n = 2)
-  let top = if low then k else if high then k - 64 else 2 * k - 64
-  let bottom = if low then 64 else if high then k + 64 else 128 + k
-  let t = fine * top / bottom
-  var power = t
-  var sum: i128 = base
-  for i in 0..20 {
-    let term = power / (2 * i + 1)
-    sum = wrap(if i % 2 == 0 then sum + term else sum - term)
-    power = times(a = times(a = power, b = t), b = t)
-  }
-  return wrap(wrap(over(a = sum, b = 2 * pi) + (1 << (pi_bits - 66))) >> (pi_bits - 65))
-}
-const slope: [i64; 65] = [for k in 0..65 { arc_angle(k = k) }]
+const slope: [i64; 65] = [for j in 0..65 {
+    let k: i128 = j
+    let low = k <= 16
+    let high = k >= 48
+    let base = if low then 0 else if high then pi / 4 else arctan_of_one_over(n = 2)
+    let top = if low then k else if high then k - 64 else 2 * k - 64
+    let bottom = if low then 64 else if high then k + 64 else 128 + k
+    let t = fine * top / bottom
+    var power = t
+    var sum: i128 = base
+    for i in 0..20 {
+      let term = power / (2 * i + 1)
+      sum = wrap(if i % 2 == 0 then sum + term else sum - term)
+      power = times(a = times(a = power, b = t), b = t)
+    }
+    wrap(wrap(over(a = sum, b = 2 * pi) + (1 << (pi_bits - 66))) >> (pi_bits - 65))
+  }]
 // Approximate arctan(t) by t - t^3/3 + t^5/5 - t^7/7 and multiply by 1/(2*pi) for turns.
 const slope_third: u64 = (1 << 65) / 3
 const slope_fifth: u64 = (1 << 66) / 5

@@ -1,0 +1,13 @@
+module Lifts
+random noise
+struct Car { floor: u32 = 0 hum: u32 = 0 }
+  // says S004 placeholder
+  cars: [Car; 2]
+  any: u32 = 0
+}
+script ride(car: &Car, to: u32 in 0..4) {
+}
+tick {
+  if any == 1 { let car = cars[1]
+    car.ride(to = 2) }
+}

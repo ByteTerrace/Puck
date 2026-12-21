@@ -661,7 +661,24 @@ For vectors the same three built-ins read all the lanes.
 
 A constant table takes the same lists: `[[u8; wide]; tall]` is a list of rows,
 `[u8; 4]` may be `"WASD"`, and `[for y in 0..3 { [for x in 0..5 { y * x }] }]`
-works out rows. `cave[y][x]` reads one element, in shaders too, and `cave[y]`
+works out rows. A block is a value where a constant takes one, in a table formula, as an element of a list and as the
+whole of a typed constant: its statements run, and its last expression on each way is the value.
+
+```puck
+const squares: [u32; 4] = [for i in 0..4 {
+  let p = primes[i]
+  p * p
+}]
+const largest: u32 = {
+  var most: u32 = 0
+  for i in 0..4 { most = max(most, primes[i]) }
+  most
+}
+```
+
+The compiler runs it as a function of its own, with the counters of the formulas around it as parameters, so a function
+that serves one constant is written in its place. Outside a constant a block has no value (`S001`), and a constant
+without a type is no block (`T022`). `cave[y][x]` reads one element, in shaders too, and `cave[y]`
 is a view of a row where the elements are single values.
 
 A constant table may leave its count to its list, and other constants can take

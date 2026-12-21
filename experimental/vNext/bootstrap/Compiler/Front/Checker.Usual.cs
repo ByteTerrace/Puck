@@ -186,6 +186,8 @@ public static class Plants {
     public const string RowPast = "row past", LaterRow = "later row";
     /// <summary>A missing answer that is equal to every value (front/given).</summary>
     public const string NoneEqual = "none equal";
+    /// <summary>A block in a table formula that is given the first number of its counter at every element (front/given).</summary>
+    public const string FirstTurn = "first turn";
     static readonly AsyncLocal<string?> now = new();
     public static string? Now { get => now.Value; set => now.Value = value; }
     public static bool Has(string plant) => Now == plant;
