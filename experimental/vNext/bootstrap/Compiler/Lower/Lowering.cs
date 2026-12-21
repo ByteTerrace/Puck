@@ -525,7 +525,7 @@ public sealed partial class Lowering {
                         now[discarded] = [Constant(PType.Bool, 1)];
                     }
                     if (l.Value is { } value) {
-                        now[result] = Named(Eval(value), "return");
+                        now[result] = Named(Eval(value), "return", value.Type);
                     }
                     Flag(Returns);
                     break;
@@ -563,14 +563,16 @@ public sealed partial class Lowering {
 
         // A binding or return can reuse a constant, a load or a parameter without emitting any
         // instruction. Give its value a name and the source mark in the explanation copy alone.
-        Value[] Named(Value[] values, string name) {
+        Value[] Named(Value[] values, string name, Ty type) {
             if (!owner.explaining) return values;
             var bound = (Value[])values.Clone();
+            // A word of a longer number says of which, so that the explanation shows that number.
+            var words = type.WordOf.ToArray();
             for (var i = 0; i < values.Length; i++) {
                 var value = values[i];
                 if (value.Type.Kind == Kind.Ptr) continue;
                 var yes = Constant(PType.Bool, 1);
-                var label = values.Length == 1 ? name : $"{name}'{i}";
+                var label = values.Length == 1 ? name : i < words.Length && words[i] is var (of, word) ? $"{name}'{i - word}'{of.Name}'{word}" : $"{name}'{i}";
                 bound[i] = Emit(v => new Select(v, yes, value, value), "'why'" + label, value.Type);
             }
             return bound;
@@ -578,10 +580,10 @@ public sealed partial class Lowering {
 
         void Store(Place p, Value[] values) {
             var all = now.TryGetValue(p.Root, out var known) ? (Value[])known.Clone() : Zeros(p.Root.Type);
-            if (owner.explaining && values.Length == 1 && p.Root is { Kind: VariableKind.Local, Span.Length: > 0 }
+            if (owner.explaining && (values.Length == 1 || p.Root.Type is Ty.Plain { Type.IsWide: true }) && p.Root is { Kind: VariableKind.Local, Span.Length: > 0 }
                 && p.Root.Span != function.Syntax.Span && !p.Root.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal)
                 && (!function.Steps || owner.module.Source.Slice(p.Root.Span) == p.Root.Name))
-                values = Named(values, p.Root.Name);
+                values = Named(values, p.Root.Name, p.Root.Type);
             if (owner.explaining && p.Root.Kind == VariableKind.State) {
                 // A borrowed &state sees the same bytes. Reload so a later read follows this assignment,
                 // even when the assigned value was a constant shared by several statements.

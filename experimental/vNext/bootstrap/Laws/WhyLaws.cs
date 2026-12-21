@@ -64,6 +64,29 @@ public static class WhyLaws {
         Includes(Ask(game, "Moths.glow[1].on", 2), "never written");
     }
 
+    /// <summary>A number of 256 bits is one number in an answer, though the code reads, writes and returns its words one by one.</summary>
+    public static void Wide() {
+        var game = World("""
+            module M
+            state { low: i256 = -7 row: [u256; 3] = 9 last: u256 = 0 }
+            fn halved(n: u256) -> u256 { return n / 2 }
+            tick {
+              low = wrap(low * 3)
+              for i in 0..3 { row[i] = wrap(row[i] * row[i]) }
+              let twice = wrap(row[1] * 2)
+              last = halved(n = twice)
+            }
+            world m { rate 30 M() budget { cpu 64 KiB, gpu 1 MiB } }
+            """);
+        Includes(Ask(game, "M.low", 2), "M.low = -63 after tick 2", "M.low = -63 (was -21, tick 2)", "M.low was -21 from tick 1");
+        // 9 to the power of 64 is taken modulo 2^256 only one tick later.
+        var ninth = System.Numerics.BigInteger.Pow(9, 64);
+        Includes(Ask(game, "M.row[1]", 6), $"M.row[1] = {ninth} (was {System.Numerics.BigInteger.Pow(9, 32)}, tick 6, iteration 1)", $"M.row[1] was {System.Numerics.BigInteger.Pow(9, 32)} from tick 5");
+        var last = Ask(game, "M.last", 6, "--deeper");
+        Includes(last, $"halved returned {ninth}", $"= {2 * ninth}");
+        Assert.True(!last.Contains(((ulong)(ninth & ulong.MaxValue)).ToString(), StringComparison.Ordinal), last);
+    }
+
     public static void Nested() {
         const string inner = "for i in 0..2 { x[j] = wrap(x[j] + i + 1) }";
         void Check(string body, string helper = "") {

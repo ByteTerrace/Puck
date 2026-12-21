@@ -419,8 +419,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
     static ulong Seed(string name) => BitConverter.ToUInt64(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(name)));
 
     /// <summary>A value as the registers take it: a wide number is four words.</summary>
-    static IEnumerable<BigInteger[]> Registers(Ty type, BigInteger[] lanes) => ((Ty.Plain)type).Type.Kind is { IsWide: true } wide
-        ? Enumerable.Range(0, wide.Size / sizeof(ulong)).Select(k => new[] { lanes[0] >> (64 * k) & ulong.MaxValue }) : [lanes];
+    static IEnumerable<BigInteger[]> Registers(Ty type, BigInteger[] lanes) => ((Ty.Plain)type).Type is { Kind.IsWide: true } wide ? Literals.Words(wide, lanes[0]).Select(w => new BigInteger[] { w }) : [lanes];
 
     /// <summary>Draws one value of <paramref name="type"/> evenly within its range, each lane of a vector alone.</summary>
     static BigInteger[] Draw(Ty type, ref Pcg32 random) {
