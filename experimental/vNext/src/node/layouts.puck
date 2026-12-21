@@ -4,6 +4,7 @@ module Layouts
 import Programs
 import Reader
 import Refusals
+import Sha256
 import Views
 import Wholes
 
@@ -508,7 +509,7 @@ export fn forget(types: [Type], text: [u8], block: &[u8]) {
 }
 
 /// Gives each pool in the defaults `block` its number: the first bytes of a digest of `instance`, the instance's oldest
-/// key, the pool's field and the `tick` at which it begins (`spec/layout.md` §3).
+/// key, the way to the pool and the `tick` at which it begins (`spec/layout.md` §3).
 export fn number(types: [Type], text: [u8], block: &[u8], instance: [u8], tick: u64) {
   let w = stack(Walk)
   w.types = types
@@ -520,8 +521,15 @@ export fn number(types: [Type], text: [u8], block: &[u8], instance: [u8], tick: 
     if one.kind != .pool { continue }
     let at = u64(w.at) + ages(slots = min(one.count, most_slots))
     let place = &block[at..at + 4] else { return }
-    let field = w.levels[max(w.depth, 1) - 1].key
-    Programs.population(out = place, instance = instance, field = field, tick = tick)
+    let h = stack(Sha256.Hash)
+    Programs.number(h = &h, instance = instance)
+    for k in 0..w.depth {
+      let level = &w.levels[k]
+      let whole = types[level.type] else { return }
+      if whole.kind == .record { Programs.through(h = &h, key = level.key) }
+      if whole.kind == .array { Programs.past(h = &h, index = wrap(whole.count - level.left - 1)) }
+    }
+    Programs.numbered(h = &h, tick = tick, out = place)
   }
 }
 

@@ -99,7 +99,7 @@ const file_attacks: [[u64; patterns]; side] = [
 export fn rook_attacks(square: u32 in 0..squares, occupied: u64) -> u64 {
   let (row, column) = (u64(square / side), square % side)
   let in_rank = (occupied >> (side * row + 1)) & (patterns - 1)
-  let in_file = extract(occupied >> column, file_a_inner) & (patterns - 1)
+  let in_file = extract(occupied >> column, file_a_inner)
   return (u64(rank_attacks[column][in_rank]) << (side * row)) | (file_attacks[row][in_file] << column)
 }
 

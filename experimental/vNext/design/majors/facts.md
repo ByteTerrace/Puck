@@ -26,7 +26,7 @@ no arguments satisfy; what `result` may say for an optional result.
 
 What stands is in [`spec/lang.md`](../../spec/lang.md#facts). Missing, with the smallest example of each:
 
-- **A pass knows no facts of what it reads:** `u32(latest(s.high) - latest(s.low))` is refused where a `tick` takes `s.high - s.low`. `latest` could know them; what `shown` draws between two ticks is rounded for each member by itself.
+- **A pass knows no facts of what it reads with `shown`:** what lies between two ticks is rounded for each member by itself, so `shown(s.low) <= shown(s.high)` need not hold in the last bit.
 - **A member that got wider** counts as a new fact in a plan for players: `low: i16` to `low: i32` under `low <= high` is refused with `LAY08`, though every number is kept.
 - **A write through a view forgets the struct that holds it:** `w.to[w.used] = b  w.used += 1` is refused, since the byte could be `w.used` itself. `let at = w.used  w.used += 1  w.to[at] = b` is proved. Views of one element type cannot
   reach numbers of another, which nothing says yet.

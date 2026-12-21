@@ -42,7 +42,7 @@ export fn key3(cell: i32x3 in -side..side) -> u64 in 0..=last {
   let x = Bits.spread3(x = cell.x + side)
   let y = Bits.spread3(x = cell.y + side)
   let z = Bits.spread3(x = cell.z + side)
-  return (x | (y << 1) | (z << 2)) & last
+  return x | (y << 1) | (z << 2)
 }
 
 example {
@@ -51,9 +51,9 @@ example {
 
 /// Returns the 3D grid cell decoded from 63-bit Morton `key`, with each coordinate in `-1048576..1048576`.
 export fn cell3(key: u64 in 0..=last) -> i32x3 in -side..side {
-  let x = i32(Bits.gather3(x = key) & ((1 << bits) - 1)) - side
-  let y = i32(Bits.gather3(x = key >> 1) & ((1 << bits) - 1)) - side
-  let z = i32(Bits.gather3(x = key >> 2) & ((1 << bits) - 1)) - side
+  let x = i32(Bits.gather3(x = key)) - side
+  let y = i32(Bits.gather3(x = key >> 1)) - side
+  let z = i32(Bits.gather3(x = key >> 2)) - side
   return (x, y, z)
 }
 

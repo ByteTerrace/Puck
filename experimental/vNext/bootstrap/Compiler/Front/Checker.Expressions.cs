@@ -288,6 +288,10 @@ public sealed partial class Checker {
 
     Expr Expression(Syntax s, Ty? want) {
         if (shownAs.Count > 0 && s.Kind is SyntaxKind.Select or SyntaxKind.Element && RootOf(s) is { Kind: SyntaxKind.Name } of && Find(of.Text) is { } taken && shownAs.TryGetValue(taken, out var from)) {
+            // `d.swim.left` of what `if let d = shown(ducks[n])` found.
+            if (s is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Select } script] } && s.Token(TokenKind.Name) is { } asks && s.TextOf(asks) is "left" or "running" && NamesScript(script)) {
+                return Sample(s, script, from) is { } stands && ScriptSymbol.Is(stands.Type) ? ScriptShown(s, s, stands, s.TextOf(asks)) : UnknownValue;
+            }
             return Sample(s, s, from) is { } part ? ShownAt(s.Span, s.Span, part) : UnknownValue;
         }
         // Fold untyped integer expressions before testing whether the target holds the result.
@@ -899,7 +903,7 @@ public sealed partial class Checker {
             return Through(one, new Retyped(Ty.Ptr, new Read(Whole(v)) { At = span }), !writes);
         }
         // In `migrate` a population has the members that were carried over already, and gives names only by itself.
-        if (v.Kind == VariableKind.State && v.Type.InPlace && (where == Where.Tick || writing == span || where == Where.Migrate && v.Type is Ty.Population)) {
+        if (v.Kind == VariableKind.State && v.Type.InPlace && (where == Where.Tick || writing == span || where == Where.Migrate && v.Type.IsPeopled)) {
             Noted(span, "", "state", v.Name, Uses.Reads);
             return Through(v.Type, new StateAddress(v), writing != span && where != Where.Migrate);
         }
@@ -1012,6 +1016,9 @@ public sealed partial class Checker {
         }
         if (ModuleNamed(s.Nodes[0])) {
             return Imported(s.Nodes[0].Text, s.Nodes[0].Span, Stand(s.Span, "0")) is { } face ? Exported(face, name, member.Span, s, want) : UnknownValue;
+        }
+        if (AsksNobody(s, name)) {
+            return OfNobody(s, name, member);
         }
         var from = BindPlace(s.Nodes[0], null);
         return Member(from, name, member.Span, s.Span);
@@ -2904,7 +2911,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Returns the place whose facts are tracked for a local variable or a memory read, or null if there is none.</summary>
-    internal static Place? Named(Expr e) => Unled(e) is Read { Place: var p } ? p : Unled(e) is MemoryRead { Holds: { } held } ? Whole(held) : null;
+    internal static Place? Named(Expr e) => Unled(e) is Read { Place: var p } ? p : Unled(e) is MemoryRead { Holds: { } held } ? Whole(held) : Unled(e) is Sampled { Holds: { } sampled } ? Whole(sampled) : null;
 
     /// <summary>How far back through `let`s made from `let`s a fact is followed.</summary>
     const int MostDerived = 6;
@@ -3240,6 +3247,7 @@ public sealed partial class Checker {
         if (e.Type.IsUnknown || want.IsUnknown) {
             return UnknownValue;
         }
+        if (e.Type != want && IsCarried(e.Type, want)) return new Retyped(want, e);
         if (want.Pir is { } to) e = AsNumber(e, to, span);
         if (e.Type.IsUnknown) return e;
         if (want is Ty.Plain { Limits: { } b } p && e.Type.Pir == p.Type) {

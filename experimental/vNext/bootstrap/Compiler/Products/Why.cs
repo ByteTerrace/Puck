@@ -229,7 +229,7 @@ internal static partial class Why {
                 .FirstOrDefault(p => p.Name == name) is { Kernel: { } kernel } pass) {
                 var source = kernel.Syntax.Tree.Source;
                 var line = source.Position(kernel.Syntax.Span.Start).Line;
-                var reads = pass.Samples.Select(s => s.Field).Where(f => f.Of is null && f.Name != Scripts.Clock)
+                var reads = pass.Samples.Select(s => s.Field).Where(f => f.Of is null && f.Name is not (Scripts.Clock or Scripts.Rows))
                     .Select(f => $"{block.Key}.{f.Name}").Distinct().ToList();
                 var hint = reads.Count == 0 ? "" : $" The kernel reads {string.Join(", ", reads)}.";
                 throw new IOException($"`{prefix}.{name}` is a compute pass at {Path.GetFileName(source.Path)}:{line}. " +
