@@ -49,11 +49,8 @@ public sealed class Core {
     public required int Kept { get; init; }
     /// <summary>Cycles from a load's address to its value from L1: a general register through base and displacement, through a scaled index, and a vector.</summary>
     public required (int Plain, int Scaled, int Vector) Load { get; init; }
-    /// <summary>
-    /// What a load costs that meets a store in flight: cycles after both are ready when it covers only part of the store, how many stores back
-    /// a covering store with the same address registers forwards straight to a scalar load, and cycles after the store's data otherwise.
-    /// </summary>
-    public required (int Split, int Reach, int Plain, int Vector) Forward { get; init; }
+    /// <summary>What a load costs that meets a store in flight.</summary>
+    public required Forwarding Forward { get; init; }
     /// <summary>A division's latency is <c>Least</c> plus one cycle every <c>Bits</c> bits of quotient; it holds its unit <c>Held</c> cycles longer (shorter, if negative).</summary>
     public required (int Least, int Bits, int Held) Divide { get; init; }
     /// <summary>Where the high half of a widening product (<see cref="Uses.Later"/>) takes its second unit when the low half is done, and for how many cycles.</summary>
@@ -115,3 +112,14 @@ public sealed class Core {
     /// <summary>Cycles a nanosecond.</summary>
     public double Gigahertz => Clock.Cycles * 1000.0 / Clock.Picoseconds;
 }
+
+/// <summary>What a load costs that meets a store in flight (<see cref="Core.Forward"/>).</summary>
+/// <param name="Split">Cycles after both the load's address and the store's data are ready, for a load that covers only part of the store.</param>
+/// <param name="Mov">
+/// For a scalar load into a register alone (mov, pop) that a covering store with the same address registers and displacement meets: how many
+/// stores back, that one counted, it takes the store's data for nothing, and the cycles after the store's data from further back.
+/// </param>
+/// <param name="Folded">The same for a scalar load folded into another instruction (an ALU op, cmp, test, mul, mulx).</param>
+/// <param name="Plain">Cycles after the store's data for a covering scalar load through other address registers.</param>
+/// <param name="Vector">Cycles after the store's data for a covering vector load.</param>
+public readonly record struct Forwarding(int Split, (int Reach, int After) Mov, (int Reach, int After) Folded, int Plain, int Vector);

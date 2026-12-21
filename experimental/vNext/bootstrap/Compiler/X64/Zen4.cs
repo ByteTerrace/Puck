@@ -37,9 +37,11 @@ public static class Zen4 {
         // take 9 there (design/zen4), so with movq out at 3 a vector load takes 6.
         Load = (4, 5, 6),
         // The Steam Machine (design/zen4): a store and the load it forwards to take 8.8 cycles together, 9 for vectors, and a load that
-        // covers only part of the store 19. Mirroring memory operands has returned (Agner §24.18), so a covering store with the same address
-        // forwards at once as on Zen 2.
-        Forward = (19, 8, 9, 9),
+        // covers only part of the store 19. Of the loads that a covering store with the same address registers meets, only a mov is renamed:
+        // it takes the store's data for nothing with 12 other stores between, or 66 instructions, as far as the chain can show (12 stores
+        // back: 6.56 cycles a copy, the stores' own). A load folded into and, adc, cmp, test, mul or mulx is not, at any distance: 6 cycles
+        // after the store's data (and [m] 7.0 to 7.3 a copy, 8 at none; mul [m] 9; x86/reloads).
+        Forward = new(Split: 19, Mov: (13, 9), Folded: (0, 6), Plain: 9, Vector: 9),
         // The Steam Machine (design/zen4): 9 cycles, and one more each 8 bits of quotient (r64: 9 for 1 bit, 15 for 62, 17 for a quotient of
         // 64 from rdx:rax; r32: 12 for 31). One starts every 7 to 9 cycles with rdx zero and every 12 at 128/64, so it holds its unit 5 less.
         Divide = (9, 8, -5),
