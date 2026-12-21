@@ -132,6 +132,56 @@ public static unsafe class CoresLaws {
           }
           return 200
         }
+
+        export fn asked(from: [u32; 200], n: u32 in 0..=200) -> u32 {
+          let goal = n * 3
+          var at = 0u32
+          var sum = 0u32
+          while at < goal bound 199 {
+            sum = wrap(sum + (from[at] ^ at))
+            at += 1
+          }
+          return wrap(sum + at)
+        }
+
+        export fn beside(from: [u32; 200], n: u32 in 0..=200) -> u32 {
+          var next = 0u32
+          var at = 150u32
+          var sum = 0u32
+          while next < n bound 199 {
+            sum = wrap(sum + (from[at % 200] ^ at))
+            at = wrap(at + 1)
+            next = at
+          }
+          return wrap(sum + at)
+        }
+        """;
+
+    /// <summary>Loops of which a step is proved to stay in the memory only because an earlier one would have left. They may be split only if no step after that one trusts it.</summary>
+    const string Past = """
+        module Loops
+
+        export fn walked(from: [u32; 200]) -> u32 {
+          var at: u32 in 0..=199 = 100
+          for step in 0..800 {
+            if from[at] % 64 == 9 { break }
+            if at == 199 { break }
+            at += 1
+          }
+          return at
+        }
+
+        export fn held(from: [u32; 200]) -> u32 {
+          var at: u32 in 0..=199 = 100
+          for step in 0..800 {
+            let own = stack([u32; 2])
+            own[0] = at
+            if from[at] % 64 == 9 { break }
+            if own[0] >= 199 { break }
+            at = own[0] + 1
+          }
+          return at
+        }
         """;
 
     /// <summary>A loop whose steps meet eight apart, which no order but its own runs right.</summary>
@@ -191,8 +241,11 @@ public static unsafe class CoresLaws {
         var rng = new Random(seed);
         Kept();
         Drawn(rng, 25 * runs);
-        foreach (var name in new[] { "fill", "sums", "lanes", "counted", "later", "numbered", "scratch", "left", "found", "flood", "smoke", "wrong" }) {
+        foreach (var name in new[] { "fill", "sums", "lanes", "counted", "later", "numbered", "scratch", "left", "found", "flood", "smoke", "wrong", "asked", "beside" }) {
             Assert.True(Differs(Source, name, rng, runs) is null, Differs(Source, name, new Random(seed), runs) ?? $"`{name}` differs in some run of seed {seed}");
+        }
+        foreach (var name in new[] { "walked", "held" }) {
+            Assert.True(Differs(Past, name, new Random(seed), runs, whole: true) is null, Differs(Past, name, new Random(seed), runs, whole: true) ?? "");
         }
     }
 
@@ -251,7 +304,7 @@ public static unsafe class CoresLaws {
     static void Drawn(Random rng, int loops) {
         var split = 0;
         for (var k = 0; k < loops; k++) {
-            var text = ApartLaws.Drawn(rng);
+            var text = ApartLaws.Drawn(rng, guarded: k % 3 == 0);
             var written = Pir.Parser.Parse(text);
             var (ranged, all) = Compiler.Split.Run(written, (f, l) => Apart.Of(written, f, l, faults: true) is Apart.Free free ? (free, 1) : null);
             if (!all.Any(l => l.Steps is not null)) continue;
@@ -291,11 +344,12 @@ public static unsafe class CoresLaws {
         return memory;
     }
 
-    /// <summary>Runs <paramref name="name"/> as written and in ranges, and returns what differs, or <see langword="null"/>. <paramref name="free"/> stands for what <see cref="Apart"/> says.</summary>
-    static string? Differs(string source, string name, Random rng, int runs, Apart.Free? free = null) {
+    /// <summary>Runs <paramref name="name"/> as written and in ranges, and returns what differs, or <see langword="null"/>. <paramref name="free"/> stands for what <see cref="Apart"/> says. With <paramref name="whole"/> the loop may as well not be split.</summary>
+    static string? Differs(string source, string name, Random rng, int runs, Apart.Free? free = null, bool whole = false) {
         var written = Compiled(source);
         var split = Compiler.Split.Run(written, (f, l) => f.Name == name && l.Bound is 200 or 20 or 800 ? (free ?? Asked(written, f, l), 1) : null).Made;
         Verifier.Verify(split);
+        if (whole && split.Functions.Count == written.Functions.Count) return null;
         Assert.True(split.Functions.Count > written.Functions.Count, $"no loop of `{name}` was split");
         Assert.Equal(Printer.Print(split), Printer.Print(Pir.Parser.Parse(Printer.Print(split))), $"`{name}` printed and parsed again");
         var takes = written.Functions.First(f => f.Name == name).Params;
@@ -483,7 +537,7 @@ public static unsafe class CoresLaws {
     static string? Wrong(Func<Native> stub, int seed, int runs) {
         var rng = new Random(seed);
         var written = Compiled(Source);
-        string[] names = ["fill", "sums", "lanes", "counted", "later", "numbered", "scratch", "left", "found", "flood", "smoke", "wrong"];
+        string[] names = ["fill", "sums", "lanes", "counted", "later", "numbered", "scratch", "left", "found", "flood", "smoke", "wrong", "asked", "beside"];
         foreach (var cores in new[] { 1, 2, 4, 8 }) {
             var team = Team(stub, cores);
             foreach (var grain in new[] { 1, 13 }) {
