@@ -11,7 +11,7 @@ public enum SyntaxKind : byte {
     Example, Block, Let, Var, Bindings, Assign, If, For, While, Match, Arm, Otherwise, Return, Break, Continue, Discard, Wait, Call, Value,
     Name, Number, Text, Unary, Binary, Conditional, Instead, Invoke, Arguments, Argument, Select, Element, Part, Group, List, Handed,
     NamedType, RangedType, ArrayType, ViewType, ReferenceType, MaybeType, BehaviourType,
-    Missing, Error,
+    Missing, Error, Until,
 }
 
 /// <summary>

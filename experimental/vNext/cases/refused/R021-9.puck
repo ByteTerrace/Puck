@@ -1,0 +1,12 @@
+module Vault
+state {
+  vault: u32 in 0..=10000 = 10000
+  escrow: u32 in 0..=10000 = 0
+  purse: u32 in 0..=10000 = 0
+} where vault + escrow + purse == 10000
+export fn lock(own: &State, pay: u32 in 0..=10000) -> bool {
+  if pay > own.vault or pay > 10000 - own.escrow { return false }
+  own.vault = own.vault - pay
+  // says R021 placeholder
+  return true
+}

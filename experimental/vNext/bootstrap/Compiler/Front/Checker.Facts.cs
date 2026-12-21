@@ -180,6 +180,87 @@ public sealed partial class Checker {
         return made.Facts;
     }
 
+    // ---- facts of a module's state
+
+    /// <summary>
+    /// Reads what a module says of its state fields beside each other, after the <c>}</c> of its <c>state</c>. The start values have to satisfy it. It is
+    /// known where `begin`, `tick` or a function that takes the state begins, and proved where they end, return or hand the state on; between those places
+    /// the fields may be written one after the other.
+    /// </summary>
+    void FactsOfState(Syntax block) {
+        var clauses = block.Nodes.Where(n => n.Kind == SyntaxKind.Fact).ToList();
+        if (clauses.Count == 0) return;
+        if (module.Raw) {
+            Error("T047", clauses[0].Span, new("The state of a `raw` module can say nothing of its fields") { Note = "Other code may write its memory beside the module's own.", Help = "Ask for it where the fields are read." }, Stand(clauses[0].Span, ""));
+            return;
+        }
+        // In a fact they are names of numbers, as the members of a struct are in its own: no code reads the fields there.
+        var fields = module.Fields.Select((f, i) => new Variable(f.Variable.Name, f.Variable.Type, VariableKind.Local, f.Name, i)).ToArray();
+        if (fields.Any(v => v.Type.IsBroken)) return;
+        var facts = Declared(clauses, fields, null);
+        void Mentioned(Syntax at) {
+            if (at.Kind == SyntaxKind.Name && fields.Any(f => f.Name == at.Text)) {
+                notes.Remove(at.Span);  // It was read as a name of its own while the fact was bound.
+                Noted(at.Span, "", "state", at.Text, Uses.Reads);
+            }
+            foreach (var n in at.Nodes) Mentioned(n);
+        }
+        clauses.ForEach(Mentioned);
+        // A field that is a number is written by name, or through the state as a whole: both are seen. A member of a struct can be written through a reference to the struct.
+        if (facts.FirstOrDefault(f => f.Names.Any(n => n.Leaf != 0 || n.Lane >= 0 || fields[n.Of].Type is not Ty.Plain)) is { } inner) {
+            Error("T047", clauses[0].Span, new($"The state says something of whole fields that are numbers, and `{inner.Said}` names a part of one") { Help = "Say it of a struct's members after the struct, or keep the numbers as fields of their own." }, Stand(clauses[0].Span, ""));
+            return;
+        }
+        if (facts.FirstOrDefault(f => !f.Holds(n => Literals.Value(fields[n.Of].Type.Leaves.ElementAt(n.Leaf).Element, module.Fields[n.Of].Default[n.Leaf][0]))) is { } wrong) {
+            Error("R021", clauses[0].Span, new($"The start values of the state do not satisfy `{wrong.Said}`") { Help = "Give the fields start values that do." }, Stand(clauses[0].Span, ""));
+            return;
+        }
+        module.StateFacts = facts.ToArray();
+    }
+
+    /// <summary>The parameter through which a function has its module's state, where the state says something of its fields.</summary>
+    Variable? StateOf(FunctionSymbol f) => module.StateFacts.Count == 0 ? null : f.Parameters.FirstOrDefault(p => module.IsState(p.Type));
+
+    /// <summary>Whether what the state says names this field.</summary>
+    bool StateNames(Variable field) => module.StateFacts.Any(f => f.Names.Any(n => module.Fields[n.Of].Variable == field));
+
+    /// <summary>The fields as they are now: by their names, or behind a reference to the state.</summary>
+    Func<int, Expr?> StateNow(Expr? own) {
+        if (own is null) return i => ReadPlace(Whole(module.Fields[i].Variable));
+        var state = (Ty.Record)((Ty.Ref)own.Type).Target;
+        return i => MemberOf(Through(state, own, false), state, i);
+    }
+
+    void StateKnown(Variable? own) => StateKnown(own is null ? null : (Expr)new Read(Whole(own)));
+    void StateKept(Span at, string when, Variable? own) => StateKept(at, when, own is null ? null : (Expr)new Read(Whole(own)));
+
+    /// <summary>
+    /// Whether what the state says is proved here of the state that this function has behind a reference, or this place is never reached.
+    /// False for code that has its state by name, where a write keeps what is known of the other fields.
+    /// </summary>
+    bool StateStands() => where == Where.Function && StateOf(current) is { } own && (flow.Dead || module.StateFacts.All(f => Holds(f, StateNow(new Read(Whole(own))))));
+
+    /// <summary>Takes what the state says as known, here.</summary>
+    void StateKnown(Expr? own) {
+        if (module.StateFacts.Count == 0) return;
+        var now = StateNow(own);
+        foreach (var fact in module.StateFacts) Learned(fact, now);
+    }
+
+    /// <summary>Proves what the state says, here, or refuses.</summary>
+    void StateKept(Span at, string when, Expr? own = null) {
+        if (module.StateFacts.Count == 0) return;
+        var now = StateNow(own);
+        foreach (var fact in module.StateFacts) {
+            if (Holds(fact, now)) continue;
+            Error("R021", at, new($"Cannot prove `{fact.Said}` of the state {when}") {
+                Note = "The fields may be written one after the other. Here the module's other code, and the next tick, take what the state says for granted.",
+                Help = "Write the fields so that it holds again, or ask for it first with an `if`.",
+            }, Stand(at, ""));
+            return;
+        }
+    }
+
     /// <summary>Finds a struct in <paramref name="type"/> that begins as its own facts forbid, the fact, and the value of an enum that carries it.</summary>
     static (Ty.Record Of, Fact Wrong, string? In)? Unmet(Ty type) => type switch {
         Ty.Record r => r.Failing(true) is { } wrong ? (r, wrong, null) : r.Members.Where(m => m.Start is null).Select(m => Unmet(m.Type)).FirstOrDefault(x => x is not null),

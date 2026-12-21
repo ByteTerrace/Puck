@@ -271,6 +271,18 @@ public static class Program {
             }
             Table("The values that are written most:", counted.Rows);
             Table("The values with more than one spelling:", counted.Rows.Where(r => r.Ways.Count > 1));
+            // A number that several constants name is either one thing defined more than once, which wants one definition and
+            // other names made of it, or several things that happen to be equal. Only the author knows which; the list shows where to look.
+            var named = ReferencePages.Worths(paths.Count > 0 ? [paths] : Programs.All(Programs.Home()!)).GroupBy(w => w.Worth).Where(g => g.Count() > 1)
+                .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal).ToList();
+            if (named.Count > 0) {
+                Console.WriteLine();
+                Console.WriteLine($"The numbers that more than one constant names ({named.Count:N0}):");
+                Console.WriteLine($"{"value",18} {"names",9}  constants");
+                foreach (var g in named.Take(most)) {
+                    Console.WriteLine($"{g.Key,18} {g.Count(),9:N0}  {string.Join(", ", g.Take(6).Select(w => w.Name))}{(g.Count() > 6 ? $", and {g.Count() - 6} more" : "")}");
+                }
+            }
             return 0;
         }
         if (args is ["times", ..] && paths.Count == 0) {

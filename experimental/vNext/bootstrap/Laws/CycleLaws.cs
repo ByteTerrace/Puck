@@ -32,7 +32,24 @@ static unsafe class CycleLaws {
 
     public static void Check() => Check(1);
 
+    /// <summary>The stack of the thread that calls into Puck: the search keeps its lists there, some megabytes for 20,000 names, and a thread of the runner has one on Windows.</summary>
+    const int Stack = 256 << 20;
+
     public static void Check(int seed) {
+        Exception? thrown = null;
+        var thread = new Thread(() => {
+            try {
+                Checked(seed);
+            } catch (Exception e) {
+                thrown = e;
+            }
+        }, Stack);
+        thread.Start();
+        thread.Join();
+        if (thrown is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(thrown).Throw();
+    }
+
+    static void Checked(int seed) {
         static IEnumerable<string> Under(string folder) => Directory.GetFiles(Path.Combine(Paths.Root, folder), "*.puck", SearchOption.AllDirectories).Order(StringComparer.Ordinal);
         var made = new Session().Compile([new Source("entered.puck", Entered), .. Under("src/std").Concat(Under("src/compiler")).Select(f => new Source(f, File.ReadAllText(f)))], false);
         Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(5)));

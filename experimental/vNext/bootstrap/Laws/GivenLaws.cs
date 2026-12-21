@@ -20,4 +20,20 @@ static class GivenLaws {
             }
         }
     }
+
+    /// <summary>front/queries: cases/shore.puck, whose functions and ticks ask `count`, `sum`, `any`, `all`, `min` and `max` of loops, holds; a `where` that picks every step does not.</summary>
+    public static void Queries() {
+        var file = Path.Combine(Paths.Root, "cases", "shore.puck");
+        var standard = Path.Combine(Paths.Root, "src", "std");
+        Compiled Made() => new Session().Compile([.. Files.Find([file, standard]).Select(f => Files.Read(f.StartsWith(standard, StringComparison.Ordinal) ? standard : Path.GetDirectoryName(file)!, f))], false);
+        var made = Made();
+        Assert.True(made.Said.Count == 0, string.Join('\n', made.Said));
+        Assert.True(new Trials().Try(made) is [], string.Join('\n', new Trials().Try(made)));
+        Plants.Now = Plants.WhereLost;
+        try {
+            Assert.True(new Trials().Try(Made()) is [_, ..], "where lost: the examples of shore.puck pass");
+        } finally {
+            Plants.Now = null;
+        }
+    }
 }

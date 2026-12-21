@@ -120,6 +120,7 @@ T017 Values crossing module boundaries or `entry` must have fixed layouts: no vi
 T018.missing Supply each missing argument in declaration order.
 T018.extra Remove extra arguments.
 T018.clamp Use `clamp` with a bounded destination or give both limits.
+T018.count `count` of a loop counts the steps that its `where` picks, and takes no block.
 T019 `sat` takes one integer operation, `wrap` an integer or `unit64` operation, and `abs` a signed value.
 T020 Only arrays, views and vectors are indexed or sliced.
 T021 A struct value names every member without a default, and a world binds each input once.

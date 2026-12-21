@@ -5,6 +5,20 @@ Angles.sin for unit64                              13.7                13.7
 Angles.sincos                                      14.3                14.3
 Angles.sincos_half                                 14.5                14.5
 Angles.sincos_half by the worlds                   14.6                14.5  3.85 a tick
+BigIntegers.add                                    9.5 + 2.3 each      9.5 + 2.3 each
+BigIntegers.bits                                   4.5 + 0.6 each      4.5 + 0.6 each
+BigIntegers.compare                                7.1 + 2.0 each      7.1 + 2.0 each
+BigIntegers.divide                                 0.0 + 1678.5 each   0.0 + 1695.1 each
+BigIntegers.divide_word                            6.3 + 9.1 each      6.3 + 27.1 each
+BigIntegers.multiply                               0.0 + 263.3 each    0.0 + 263.3 each
+BigIntegers.multiply_add                           9.5 + 1.2 each      9.5 + 1.2 each
+BigIntegers.read_decimal                           0.0 + 353.4 each    0.0 + 353.4 each
+BigIntegers.set                                    1.1 + 0.5 each      1.1 + 0.5 each
+BigIntegers.shift_left                             9.3 + 4.8 each      9.3 + 4.8 each
+BigIntegers.shift_right                            8.6 + 4.4 each      8.6 + 4.4 each
+BigIntegers.significant                            3.3 + 0.6 each      3.3 + 0.6 each
+BigIntegers.subtract                               10.4 + 3.4 each     10.4 + 3.4 each
+BigIntegers.write_decimal                          0.0 + 2952.3 each   0.0 + 8338.9 each
 Bits.alternating_mask                              1.7                 1.7
 Bits.bit_length for u128 by the worlds             1.1                 0.0  0.00 a tick
 Bits.bit_length for u64                            0.6                 0.6
@@ -103,9 +117,9 @@ Chance.philox                                      16.3                16.3
 Chance.splitmix64                                  4.9                 4.9
 Chance.uniform                                     2.7                 2.7
 Chance.uniform by the worlds                       2.7                 2.7  52.64 a tick, 1.7 with `low`, `high` written in
-Contacts.gap                                       3944165.4           4645259.7
-Contacts.gap by the worlds                         1112.9              4645259.7  0.01 a tick, 1028.0 with `a.0`, `a.1`, `a.2`, `a.3`, `a.4`, `a.5`, `a.6`, `a.8`, `b.0`, `b.1`, `b.2`, `b.3`, `b.4`, `b.5`, `b.6`, `b.8` written in
-Contacts.gap usual                                 41400.0             4645274.6  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.13 0.87 1.00 0.00 0.00 0.00 0.00 1.00 0.14 0.00 1.00 1.00 0.00 1.00 0.07 0.00 1.00 0.05 0.00 1.00 0.01 0.99 1.00 0.66 0.96 0.00 1.00 1.00 1.00 0.04 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.13 0.63 0.38 0.62 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.42 0.33 0.69 0.31 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.52 0.00 1.00 1.00 1.00 1.00 0.50 0.00 1.00 1.00 1.00 1.00 0.50 0.00 1.00 1.00 1.00 1.00 0.30 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.25 0.35 0.06 0.94 1.00 0.00 0.00 0.00 0.00 1.00 1.00 0.09 0.00 1.00 1.00 1.00 0.28 0.90 0.75 1.00 0.03 0.97 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.04 0.84 0.27 0.09 0.91 0.83 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.63 0.11 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.96 0.04 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.25 0.75 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.41, none 0.00, turns 7.4 1.7 2.7 2.7 1.5 1.2 4.0 17.7 22.0 13.0 22.1 4.1 36.6 2.3 57.0 56.0
+Contacts.gap                                       3947769.4           4650235.7
+Contacts.gap by the worlds                         919.7               4650235.7  0.01 a tick, 839.1 with `a.0`, `a.1`, `a.2`, `a.3`, `a.4`, `a.5`, `a.6`, `a.8`, `b.0`, `b.1`, `b.2`, `b.3`, `b.4`, `b.5`, `b.6`, `b.8` written in
+Contacts.gap usual                                 41354.6             4650250.6  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.13 0.87 1.00 0.00 0.00 0.00 0.00 1.00 0.14 0.00 1.00 1.00 0.00 1.00 0.07 0.00 1.00 0.05 0.00 1.00 0.01 0.99 1.00 0.66 0.96 0.00 1.00 1.00 1.00 0.04 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.13 0.63 0.38 0.62 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.42 0.33 0.69 0.31 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.52 0.00 1.00 1.00 1.00 1.00 0.50 0.00 1.00 1.00 1.00 1.00 0.50 0.00 1.00 1.00 1.00 1.00 0.30 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.25 0.35 0.06 0.94 1.00 0.00 0.00 0.00 0.00 1.00 1.00 0.09 0.00 1.00 1.00 1.00 0.28 0.90 0.75 1.00 0.03 0.97 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.04 0.84 0.27 0.09 0.91 0.83 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.63 0.11 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.96 0.04 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.25 0.75 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.41, none 0.00, turns 7.4 1.7 2.7 2.7 1.5 1.2 4.0 17.7 22.0 13.0 22.1 4.1 36.6 2.3 57.0 56.0
 Cpu.features                                       77.9                77.9
 Cpu.features by the worlds                         2.8                 77.9  7.05 a tick
 Cpu.force_baseline                                 1.4                 1.4
@@ -157,7 +171,7 @@ Identities.is_recording                            4.3                 4.3
 Identities.is_recording_of                         1050.0 + 589.6 each  1050.0 + 589.6 each
 Identities.matches_world_id                        2120.5 + 1178.4 each  2120.5 + 1178.4 each
 Identities.world_id                                2113.1 + 1178.4 each  2113.1 + 1178.4 each
-Identities.world_id by the worlds                  315.5               2113.1 + 1178.4 each  0.00 a tick
+Identities.world_id by the worlds                  315.2               2113.1 + 1178.4 each  0.00 a tick
 Integers.align_down for u64                        5.5                 13.2
 Integers.align_down for u64 by the worlds          5.5                 13.2  9.05 a tick, 0.3 with `to` written in
 Integers.align_down usual                          0.3                 0.3
@@ -173,9 +187,27 @@ Integers.inverse_mod_power_of_two for u64          5.7                 5.7
 Integers.lcm for u64                               15.0 + 1.3 a turn   99.1
 Integers.nearest_divide for i128 by the worlds     21.4                0.0  2.95 a tick
 Integers.nearest_divide for i64                    6.5                 14.2
+Lists.clear                                        0.0                 0.0
 Lists.contains                                     0.0                 0.0
+Lists.get                                          0.0                 0.0
+Lists.insert                                       0.0                 0.0
+Lists.move_into                                    0.0                 0.0
+Lists.pop                                          0.0                 0.0
+Lists.push                                         0.0                 0.0
+Lists.push_all                                     0.0                 0.0
+Lists.remove_at                                    0.0                 0.0
 Lists.reverse                                      0.0                 0.0
+Lists.set                                          0.0                 0.0
 Lists.shuffle                                      0.0                 0.0
+Lists.swap_remove                                  0.0                 0.0
+Lists.used                                         0.0                 0.0
+Maps.capacity                                      2.5                 2.5
+Maps.clear                                         1.4 + 0.3 each      1.4 + 0.3 each
+Maps.fits                                          0.9                 0.9
+Maps.hash_text                                     5.0 + 1.8 each      5.0 + 1.8 each
+Maps.hash_u64                                      1.9                 1.9
+Maps.insert                                        8.5 + 0.7 each      8.5 + 0.7 each
+Maps.move_into                                     0.0 + 205.9 each    0.0 + 205.9 each
 Morton.decode2                                     7.5                 7.5
 Morton.decode3                                     8.9                 8.9
 Morton.encode2                                     4.1                 4.1
@@ -193,7 +225,7 @@ Noise.value_and_gradient for fixed64               21.9                21.9
 Noise.value_and_gradient3 for fixed64              54.4                54.4
 P384.check_signature                               18.0                18.0
 P384.on_curve                                      315.9               315.9
-P384.verify                                        699435.7 + 602.6 each  699435.7 + 602.6 each
+P384.verify                                        699397.6 + 602.6 each  699397.6 + 602.6 each
 Populations.allocate                               6.5 + 2.0 each      6.5 + 2.0 each
 Populations.allocate by the worlds                 8.2                 6.5 + 2.0 each  0.01 a tick
 Populations.clear                                  0.0 + 11306.8 each  0.0 + 11306.8 each
@@ -291,7 +323,7 @@ Springs.follow for 2 lanes by the worlds           82.1                90.0  2.0
 Springs.follow for 3 lanes                         87.8                100.5
 Supports.support                                   2357.4              2468.8
 Supports.support by the worlds                     7.4                 2468.8  0.10 a tick
-Supports.support usual                             2053.4              2469.3  jumps 0.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 0.54 0.44 1.00 1.00 1.00 1.00 1.00 0.68 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.78 0.36 1.00 1.00 1.00 1.00 0.25 0.75 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 0.00 1.00 0.78 0.36 1.00 1.00 1.00 1.00 0.00 1.00 0.41, turns 57.0 56.0
+Supports.support usual                             2052.9              2469.3  jumps 0.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 0.54 0.44 1.00 1.00 1.00 1.00 1.00 0.68 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.78 0.36 1.00 1.00 1.00 1.00 0.25 0.75 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 0.00 1.00 0.78 0.36 1.00 1.00 1.00 1.00 0.00 1.00 0.41, turns 57.0 56.0
 Sweeps.clear_fraction                              5.2                 5.2
 Sweeps.clear_fraction by the worlds                2.1                 5.2  11.14 a tick
 Sweeps.sweep                                       9321.5 + 5693.1 a turn  167732.1
@@ -386,9 +418,9 @@ world court                                        125.8               307.1
 world east                                         21.4                119.9
 world marks                                        6.0                 6.0
 world moon                                         10.4                12.5
-world nightshift                                   69746.3             4940864010207.9
-world nightshift on 4 cores                        22970.0             1249645483131.9
-world pinball                                      31919.4             3236904.1
+world nightshift                                   69746.3             4940864018816.5
+world nightshift on 4 cores                        22970.0             1249645493621.9
+world pinball                                      5225.4              3236904.1
 world shoal                                        37.0                215.8
 world slice                                        13.0                13.0
 world stroll                                       39.4                46.7

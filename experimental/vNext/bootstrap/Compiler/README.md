@@ -49,7 +49,9 @@ number that they give. It reads the checkout's `src` and `worlds` unless paths a
 given; `--most n` sets how many rows each list shows. Numbers with a fraction and
 files with a mistake are left out and counted. One line says how many of the numbers
 are 0, 1, another single bit or every bit below one: the shapes for which a processor
-has a shorter instruction.
+has a shorter instruction. A last list names the numbers that more than one constant
+stands for: one thing defined twice, which wants one definition and
+[other names made of it](#puckc), or two things that happen to be equal.
 
 The gathering and the counting are [Numbers](../../src/compiler/numbers.puck), which
 runs through the seed as the front end does. It counts what is written, not what
