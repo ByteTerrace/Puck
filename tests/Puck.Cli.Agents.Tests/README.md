@@ -17,9 +17,9 @@ turn, and the prompt travels as stream JSON or an app-server turn on standard in
 sign-in report. An unreadable defaults file refuses a run that would use it.
 
 `AgentPermissionLawTests` checks Codex launch arguments after a linked
-worktree moves, rejects a copied Git pointer and exercises the tracked
-commit hook through real commits. `TurnBoundaryLawTests` pushes commits that
-skipped it and checks that `pre-push` refuses them. See the [hook prerequisites](../../docs/contributing.md#one-time-checkout-setup).
+worktree moves and rejects a copied Git pointer. `TurnBoundaryLawTests` pushes
+commits with `Co-Authored-By` trailers and checks that `pre-push` refuses them.
+See the [hooks](../../docs/contributing.md#one-time-checkout-setup).
 
 `AgentSupervisorLawTests` runs a fixture executable that never reads its
 large prompt. A virtual clock expires the explicit turn limit or the grace
