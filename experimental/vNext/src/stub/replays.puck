@@ -87,6 +87,10 @@ fn playable(root: ptr, text: [u8], play: &Play, tape: [u8], plan: &[u8; 32]) -> 
       Terminal.say(text = "refused INP21: the recording holds a switch; name it with --switch\n")
       return false
     }
+    late {
+      Terminal.say(text = "refused INP02: the recording continues after a tick that failed\n")
+      return false
+    }
   }
   for i in 0..play.switches {
     let next = &play.schedule[i]
@@ -132,22 +136,23 @@ fn resumable(root: ptr, checkpoint: [u8; 32], of: &Identities.Identity) -> bool 
   return good
 }
 
-// more: tick record contains a switch (INP21).
-enum Walk { whole cut more }
+// more: a tick record contains a switch (INP21). late: a tick follows one that failed (INP02).
+enum Walk { whole cut more late }
 
 // Bytes of a list's entry before the length of its value: a u16 index, then for a route a 32-byte world, for a sample a
 // u64 tick, for a new asker its u32 number, a world and a u32 place, and for a question or answer a u32 and a u64 number.
 // Routes and new askers have no value, and a command's length is a u16.
 const entry_bytes: [u64; 6] = [34, 2, 10, 42, 14, 14]
 
-// Walks all tick records in a recording (`spec/input.md` §2), verifying that none is cut and none has a switch.
+// Walks all tick records in a recording (`spec/input.md` §2), verifying that none is cut, none has a switch
+// and only the last one failed.
 fn walk(ticks: [u8]) -> Walk {
   let r = stack(Texts.Cursor)
   r.rest = ticks
   while length(r.rest) > 0 bound 4294967295 {
     let head = Texts.take(r = &r, count = 9) else { return .cut }
-    let switched = head[8] else { return .cut }
-    if switched != 0 { return .more }
+    let flags = head[8] else { return .cut }
+    if flags & ~Identities.tick_failed != 0 { return .more }
     // Lists in order: routes, commands, samples, new askers, questions, and answers, each prefixed by u16 count.
     for part in 0..6 {
       let count = half(r = &r) else { return .cut }
@@ -159,6 +164,7 @@ fn walk(ticks: [u8]) -> Walk {
         let bytes = Texts.take(r = &r, count = length) else { return .cut }
       }
     }
+    if flags & Identities.tick_failed != 0 and length(r.rest) != 0 { return .late }
   }
   return .whole
 }

@@ -295,6 +295,7 @@ the loop on one core and why. `puckc run --ticks n --cores k` runs `n` ticks on 
 
 A tick fails if a [fault](abi.md#9-a-fault-in-the-code-of-a-world) ends the code of the world, or if its sealed input or its `prev` copies do not fit
 the plan. The world then stops after its last completed tick. The other worlds of the node complete the tick and go on.
+[Their ports](input.md#5-ports) that read the stopped world hold nothing from the next instant on, and their questions to it wait.
 
 - **The state** after each tick is kept beside the arena, with the digest of each page. The [state hash](layout.md#9-the-state-hash) computes these digests anyway, and
   only pages whose digest has changed are copied. After a fault, the pages of the arena that differ from their digest are copied back.

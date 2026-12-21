@@ -73,6 +73,7 @@ struct Kept {
   memory: u64 bytes: u64
   length: u64      // Bytes recorded so far; 0 when recording is disabled.
   ticks: u64
+  last: u64        // Offset of the record of the last tick.
   full: u32        // Set to 1 once the next tick does not fit; recording stops before that tick.
 }
 
@@ -187,6 +188,7 @@ struct Live {
   tape: [u8]       // Replay recording, or empty when playing from live devices.
   input: [u8]      // Sealed input of the next tick, set by seal_next.
   sealed: bool     // True between seal_next and advance.
+  fails: bool      // True if the recording says that this tick failed.
 }
 
 const worlds_most: u32 = 4
@@ -912,7 +914,7 @@ fn chain_next(w: &World, g: &Generation, t: u64, input: [u8]) {
 // Routes, samples, questions and answers between the worlds of this node (`spec/input.md` §5).
 
 // Returns the record that w exports as key with this layout digest, as w's last completed tick left it. Returns none
-// before w's first tick or without such an export.
+// before w's first tick, after w has stopped, or without such an export.
 fn exported(w: &World, key: [u8], layout: [u8]) -> [u8]? {
   if (w.state != .active and w.state != .dormant) or w.tick == 0 { return none }
   let g = &w.generations[w.current]
@@ -993,20 +995,32 @@ fn put_count(line: &Texts.Writer, at: u64, count: u16) {
   if length(place) >= 2 { store(u16, place, count) }
 }
 
-// Appends a route for each port that state binds to another world than sender_of or decider_of returns.
+// Returns true if the world that a port or an ask names has stopped.
+fn is_stopped(node: &State, source: [u8]) -> bool {
+  let i = world_of(node = &node, source = source) else { return false }
+  return node.worlds[i].state == .stopped
+}
+
+// Appends a route for each port that state binds to another world than sender_of or decider_of returns. A port whose world
+// has stopped is bound to none, which clears its value. An ask stays bound, and its question waits.
 fn put_routes(line: &Texts.Writer, node: &State, p: &Plans.Plan, state: [u8]) {
   let before = line.used
   Texts.put_low(w = &line, value = 0, count = 2)
   var count: u16 = 0
   let ports = p.ports
   for i in 0..length(ports) bound 65535 {
-    let from = sender_of(node = &node, p = &p, port = &ports[i]) else { continue }
+    let id = stack([u8; 32])      // Zeros name no world.
+    if let from = sender_of(node = &node, p = &p, port = &ports[i]) {
+      id = node.worlds[from].id
+    } else if not is_stopped(node = &node, source = Plans.text(p = &p, at = ports[i].source)) {
+      continue
+    }
     let rest = state[ports[i].offset..] else { return }
     let held = rest[0..32] else { return }
-    if Views.equal(a = held, b = node.worlds[from].id) { continue }
+    if Views.equal(a = held, b = id) { continue }
     count = wrap(count + 1)
     Texts.put_low(w = &line, value = i, count = 2)
-    Texts.put(w = &line, text = node.worlds[from].id)
+    Texts.put(w = &line, text = id)
   }
   let asks = p.asks
   for i in 0..length(asks) bound 65535 {
@@ -1065,7 +1079,7 @@ fn waiting(node: &State, w: &World, p: &Plans.Plan, state: [u8], t: u64, picks: 
       }
       taken = taken | (1 << first)
       let x = &node.worlds[first]
-      if x.state != .active and x.state != .dormant { continue }
+      if x.state != .active and x.state != .dormant { continue }      // A stopped world asks nothing.
       let theirs = &claim(&[Kit], kit_of(w = &x), 1)[0].plan
       let from = arena(g = &x.generations[x.current])
       let asks = theirs.asks
@@ -1236,6 +1250,8 @@ fn seal(node: &State, w: &World, g: &Generation, out: &[u8], t: u64, switched: b
   if length(play) != 0 {
     let record = play[w.played..] else { return "" }
     let lists = Inputs.lists(tape = record)
+    let l = claim(&[Live], live(w = &w, node = &node), 1)
+    l[0].fails = Inputs.has_failed(record = record)
     Texts.put(w = &line, text = lists)
     w.played = wrap(w.played + length(lists) + Inputs.head)
   } else {
@@ -1267,6 +1283,7 @@ fn keep_lists(r: &Kept, t: u64, lists: [u8]) {
   let line = stack(Texts.Writer)
   line.to = claim(&[u8], world_memory(offset = r.memory), min(r.bytes, 4294967295))
   line.used = r.length
+  let from = r.length
   Inputs.begin(w = &line, t = t, plan = "")
   Texts.put(w = &line, text = lists)
   if line.full {
@@ -1275,6 +1292,13 @@ fn keep_lists(r: &Kept, t: u64, lists: [u8]) {
   }
   r.length = line.used
   r.ticks = t
+  r.last = from
+}
+
+// Marks the last tick of the recording as one that failed, if it is tick t. A replay stops there too.
+fn keep_failed(r: &Kept, t: u64) {
+  if r.length == 0 or r.ticks != t { return }
+  Inputs.mark_failed(record = claim(&[u8], world_memory(offset = r.memory) + r.last, Inputs.head))
 }
 
 // Allocates and commits the 16 MiB recording buffer for a fresh live-device world before tick 1. Without memory, or
@@ -1315,6 +1339,7 @@ fn keep_recording(host: Host, w: &World) {
   Texts.put_number(w = &line, value = w.kept.ticks)
   Texts.put(w = &line, text = " ticks as ")
   Texts.put_hex(w = &line, bytes = name)
+  if w.state == .stopped and w.kept.ticks > w.tick { Texts.put(w = &line, text = ", and the last one failed") }
   if w.kept.full != 0 { Texts.put(w = &line, text = ", as many as a recording holds") }
   log_world(host = host, w = &w, text = text_of(w = &line))
 }
@@ -1347,8 +1372,18 @@ const fault_text = 256
 
 // Copies previous-tick state, applies input, runs tick schedule, hashes, and publishes presentation slot.
 // flags bit 0 marks whether the slot's before-tick half is valid. After a fault in the world's code, only the arena has
-// changed: writes what happened to fault, and returns the length of that text. Returns 0 after a completed tick.
-fn compute(host: Host, w: &World, g: &Generation, t: u64, input: [u8], flags: u32, fault: &[u8; fault_text]) -> u32 {
+// changed: writes what happened to fault, and returns the length of that text. Returns 0 after a completed tick. fails
+// says that the recording ends with this tick because it failed. Then it fails here too, whatever the code does.
+fn compute(
+  host: Host,
+  w: &World,
+  g: &Generation,
+  t: u64,
+  input: [u8],
+  flags: u32,
+  fails: bool,
+  fault: &[u8; fault_text],
+) -> u32 {
   let k = claim(&[Kit], kit(g = &g), 1)
   let p = &k[0].plan
   let state = arena(g = &g)
@@ -1368,6 +1403,12 @@ fn compute(host: Host, w: &World, g: &Generation, t: u64, input: [u8], flags: u3
   let began = if counted() == 0 then 0 else host.now_ns()
   let length = host.attempt(plan = g.mapped, target = address(run_step), context = address(step), text = address(fault))
   if length != 0 { return length }
+  if fails {
+    let line = stack(Texts.Writer)
+    line.to = fault
+    Texts.put(w = &line, text = "it failed when it was recorded, and completes here. The fault depends on the machine")
+    return u32(min(line.used, fault_text))
+  }
   if began != 0 {
     let took = sat(host.now_ns() - began)
     w.spent = sat(w.spent + took)
@@ -1425,9 +1466,19 @@ fn advance(host: Host, node: &State, w: &World) {
   let a = &w.generations[if w.candidate.state == .moved then w.candidate.left else w.current]
   let fault = stack([u8; fault_text])
   let flags: u32 = if a.schema == g.schema then 1 else 0
-  let length = compute(host = host, w = &w, g = &g, t = t, input = input, flags = flags, fault = fault)
+  let length = compute(
+    host = host,
+    w = &w,
+    g = &g,
+    t = t,
+    input = input,
+    flags = flags,
+    fails = l[0].fails,
+    fault = fault,
+  )
   if length != 0 {
     restore_states(host = host, node = &node, w = &w)
+    keep_failed(r = &w.kept, t = t)
     stop_world(host = host, node = &node, w = &w, why = fault[0..min(length, fault_text)])
     return
   }

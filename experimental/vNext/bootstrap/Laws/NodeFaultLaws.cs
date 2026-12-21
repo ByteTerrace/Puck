@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Puck.Compiler;
 using Puck.Executables;
 using Puck.Formats;
@@ -33,7 +34,14 @@ public static unsafe partial class NodeLaws {
             const crowded = 5000        // the sack whose work grows with the people at the door
             const usual_work: u32 = 40
             input people: u32?
-            export state { flour: u32 = 0 weights: [u32; sacks] = 0 }
+            export state { flour: u32 = 0 taken: u32 = 0 weights: [u32; sacks] = 0 }
+
+            /// Hands out one sack.
+            export fn take(own: &State, who: asker in 0..4, wants: u32) -> u32 {
+              own.taken = wrap(own.taken + wants)
+              return own.taken
+            }
+
             tick {
               let near = people else { return }
               flour = wrap(flour + 1)
@@ -54,19 +62,27 @@ public static unsafe partial class NodeLaws {
               port people from door.people
               Mill(people = people)
               export flour = Mill.flour
+              export take = Mill.take
               budget { cpu 1 MiB, gpu 1 MiB }
             }
             """),
         new("shop.puck", """
             module Shop
+            import Mill
             input flour: u32?
-            state { seen: u32 = 0 empty: u32 = 0 }
-            tick { if let now = flour { seen = now } else { empty = wrap(empty + 1) } }
+            input sack: Mill.take
+            state { seen: u32 = 0 empty: u32 = 0 sacks: u32 = 0 }
+            tick {
+              if let now = flour { seen = now } else { empty = wrap(empty + 1) }
+              if let _ = sack.answer { sacks = wrap(sacks + 1) }
+              let _ = sack.ask(wants = 1)
+            }
 
             world shop {
               rate 60
               port flour from mill.flour
-              Shop(flour = flour)
+              port sack from mill.take
+              Shop(flour = flour, sack = sack)
               budget { cpu 1 MiB, gpu 1 MiB }
             }
             """),
@@ -110,13 +126,22 @@ public static unsafe partial class NodeLaws {
     /// <summary>Plays the worlds of <paramref name="group"/> from their first tick with the launcher in a process of its own.</summary>
     static (Dictionary<string, Ended> Worlds, StubLaws.Ran Ran) PlayGroup(Player player, Group group, ulong ticks, uint cores) {
         using var store = new StoreDirectory();
+        Installed(store, player, group);
+        var ran = StubLaws.RunProgram(player.Launcher, "run", store.Path, "--ticks", $"{ticks}", "--cores", $"{cores}");
+        return (Saved(store, group), ran);
+    }
+
+    static void Installed(StoreDirectory store, Player player, Group group) {
         store.Put(player.Node.Products);
         store.Put(group.Products);
         var node = player.Node.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux")).Plan;
         LocalPlayer.Install(store.Path, node, [.. group.Worlds.Select(w => w.Plan)], new InstallRecord {
             Active = Digest.Of(File.ReadAllBytes(player.Launcher)), Worlds = group.Worlds.Select(w => new InstallRecord.World(LocalPlayer.IdentityOf(w.World, "1"))).ToArray()
         });
-        var ran = StubLaws.RunProgram(player.Launcher, "run", store.Path, "--ticks", $"{ticks}", "--cores", $"{cores}");
+    }
+
+    /// <summary>Returns the newest save of each world that has one.</summary>
+    static Dictionary<string, Ended> Saved(StoreDirectory store, Group group) {
         var ended = new Dictionary<string, Ended>(StringComparer.Ordinal);
         foreach (var world in InstallRecord.Of(store.Path).Worlds) {
             if (world.Newer == default) continue;
@@ -124,7 +149,16 @@ public static unsafe partial class NodeLaws {
             var plan = group.Worlds.Single(w => w.World == world.Of.Family).Plan;
             ended.Add(world.Of.Family, new(at, StateHash.Compute(world.Of.World, at.Tick, plan.SimPlan, PlaySnapshot.Arena(at, store.Get(at.Snapshot))) == at.State));
         }
-        return (ended, ran);
+        return ended;
+    }
+
+    /// <summary>Returns a <c>u32</c> field, such as <c>Shop.seen</c>, from the newest save of <paramref name="world"/>.</summary>
+    static uint SavedField(StoreDirectory store, Group group, string world, string field) {
+        var at = Checkpoint.Decode(store.Get(InstallRecord.Of(store.Path).Worlds.Single(w => w.Of.Family == world).Newer));
+        var product = group.Worlds.Single(w => w.World == world);
+        var block = product.Plan.Blocks.Single(b => b.Key == field.Split('.')[0]);
+        var offset = (int)block.Offset + product.Layouts[block.Layout].Locate(field.Split('.')[1]).Offset;
+        return BinaryPrimitives.ReadUInt32LittleEndian(PlaySnapshot.Arena(at, store.Get(at.Snapshot))[offset..]);
     }
 
     /// <summary>Returns <paramref name="group"/> with other code in <c>mill</c> where a loop has reached its iteration limit: seven bytes in place of <c>ud1 eax, [rip + text]</c>.</summary>
@@ -149,23 +183,28 @@ public static unsafe partial class NodeLaws {
         return new(worlds, group.Products.Concat(images).DistinctBy(p => p.Key).ToDictionary());
     }
 
+    const uint ManyCores = 8;
+
+    /// <summary>Builds a player whose helpers are late with some ranges of a loop, so that they still write when the caller has met the fault, and with <paramref name="edit"/> as an injected fault.</summary>
+    static Task<Player> FaultPlayerWith(string name, (string Path, string From, string To)? edit = null) => Task.Run(() => Player.Build(name, s => {
+        s = Player.Replacing("team.puck", "    let left = Faults.run(", "    if place > 0 and from / max(l.grain, 1) % 8 == 5 { Os.sleep_ms(milliseconds = 1) }\n    let left = Faults.run(")(s);
+        return edit is var (path, from, to) ? Player.Replacing(path, from, to)(s) : s;
+    }));
+
+    static readonly Lazy<Task<Player>> FaultPlayer = new(() => FaultPlayerWith("fault-player"));
+
     /// <summary>
     /// Checks that a world with a fault in its code stops after its last completed tick, and that the other worlds of its node complete every tick, on one core and on eight. The
     /// fault is a loop at its iteration limit or an exception of the processor.
     /// </summary>
     public static void OwnFault() {
-        const uint cores = 8;
-        // Helpers that are late with some ranges still write when the caller has met the fault.
-        static Source Late(Source s) => Player.Replacing("team.puck", "    let left = Faults.run(", "    if place > 0 and from / max(l.grain, 1) % 8 == 5 { Os.sleep_ms(milliseconds = 1) }\n    let left = Faults.run(")(s);
-        static Task<Player> Built(string name, (string Path, string From, string To)? edit = null) =>
-            Task.Run(() => Player.Build(name, s => edit is var (path, from, to) ? Player.Replacing(path, from, to)(Late(s)) : Late(s)));
         const string Restoring = "    restore_states(host = host, node = &node, w = &w)\n";
-        var (making, wild) = (Built("fault-player"), Built("fault-wild", ("scheduler.puck", Restoring, "    store(u8, address(arena(g = &node.worlds[0].generations[node.worlds[0].current])) + 70, 9)\n" + Restoring)));
-        var unrestored = Built("fault-unrestored", ("scheduler.puck", Restoring, ""));
-        var unwaited = Built("fault-unwaited", ("team.puck", "add(u32, address(inside), 0) != 0 unbounded", "add(u32, address(inside), 0) == 77 unbounded"));
+        var wild = FaultPlayerWith("fault-wild", ("scheduler.puck", Restoring, "    store(u8, address(arena(g = &node.worlds[0].generations[node.worlds[0].current])) + 70, 9)\n" + Restoring));
+        var unrestored = FaultPlayerWith("fault-unrestored", ("scheduler.puck", Restoring, ""));
+        var unwaited = FaultPlayerWith("fault-unwaited", ("team.puck", "add(u32, address(inside), 0) != 0 unbounded", "add(u32, address(inside), 0) == 77 unbounded"));
 
         var group = Group.Of(FaultGroup);
-        var player = making.Result;
+        var player = FaultPlayer.Value.Result;
         var good = PlayGroup(player, group, LastGoodTick, 1);
         Assert.Equal(0, good.Ran.Exit, $"exit code of a run without a fault:\n{good.Ran.Output}");
 
@@ -182,26 +221,88 @@ public static unsafe partial class NodeLaws {
         }
         const string Limit = "stopped after tick 100, because the next one failed: Mill.tick loop 2 reached its iteration limit";
         foreach (var (what, with, worlds, many, says) in new[] {
-            ("a loop at its iteration limit on one core", player, group, 1u, Limit), ("a loop at its iteration limit on eight cores", player, group, cores, Limit),
+            ("a loop at its iteration limit on one core", player, group, 1u, Limit), ("a loop at its iteration limit on eight cores", player, group, ManyCores, Limit),
             // mov eax, [0]
-            ("a memory access", player, WithExceptionInMill(group, [0x8B, 0x04, 0x25, 0, 0, 0, 0]), cores, "failed: an access to memory at address 0x0000000000000000,"),
+            ("a memory access", player, WithExceptionInMill(group, [0x8B, 0x04, 0x25, 0, 0, 0, 0]), ManyCores, "failed: an access to memory at address 0x0000000000000000,"),
             // xor ecx, ecx; div ecx
-            ("a division by zero", player, WithExceptionInMill(group, [0x31, 0xC9, 0xF7, 0xF1, 0x90, 0x90, 0x90]), cores, "failed: a division by zero"),
-            ("a write to the state of another world", wild.Result, group, cores, "world door a583373d: NOD31 its state was restored: the code of world mill wrote to it"),
+            ("a division by zero", player, WithExceptionInMill(group, [0x31, 0xC9, 0xF7, 0xF1, 0x90, 0x90, 0x90]), ManyCores, "failed: a division by zero"),
+            ("a write to the state of another world", wild.Result, group, ManyCores, "world door a583373d: NOD31 its state was restored: the code of world mill wrote to it"),
         }) {
             if (Wrong(with, worlds, many, says) is { } wrong) throw new LawFailure($"{what}: {wrong}");
         }
         // A fault in the first tick leaves the state of a new world, which has nothing to save.
         var early = Group.Of([.. FaultGroup.Select(s => s.Path == "mill.puck" ? new Source(s.Path, s.Text.Replace("people else { return }", "people else 100", StringComparison.Ordinal)) : s)]);
-        var (first, said) = PlayGroup(player, early, FaultRunTicks, cores);
+        var (first, said) = PlayGroup(player, early, FaultRunTicks, ManyCores);
         Assert.True(first.Keys.Order(StringComparer.Ordinal).SequenceEqual(["door", "shop"]) && said.Output.Contains("mill 6de18cba: stopped after tick 0,", StringComparison.Ordinal) && !said.Output.Contains("NOD31", StringComparison.Ordinal), $"a fault in the first tick:\n{said.Output}");
         // Injected faults: the state is not restored, and the caller of a loop does not wait for the ranges of its helpers. Which ranges a helper has when the fault is met
         // differs from run to run.
         foreach (var (what, broken) in new[] { ("a state that is not restored", unrestored.Result), ("a caller that does not wait for its helpers", unwaited.Result) }) {
-            var noticed = Enumerable.Range(0, 8).Select(_ => Wrong(broken, group, cores, Limit)).FirstOrDefault(x => x is not null);
+            var noticed = Enumerable.Range(0, 8).Select(_ => Wrong(broken, group, ManyCores, Limit)).FirstOrDefault(x => x is not null);
             Assert.True(noticed is not null, $"{what} was not noticed in 8 runs");
             Console.WriteLine($"node/own-fault: injected fault noticed, {what}: {noticed!.Split('\n')[0]}");
         }
         Console.WriteLine($"node/own-fault: `mill` stops after tick {LastGoodTick} for an iteration limit, a memory access and a division, and `door` and `shop` complete {FaultRunTicks} ticks");
+    }
+
+    /// <summary>
+    /// Checks what the worlds beside a stopped one get from it: nothing on a port that reads its state, the answers that it decided before it stopped, and none after that. Checks
+    /// that the recordings of the three worlds replay to the same saves on other cores and with other code, with and without each other.
+    /// </summary>
+    public static void StoppedWorld() {
+        // Injected fault: a port keeps the last value of a world that has stopped.
+        var keeping = FaultPlayerWith("fault-keeping", ("scheduler.puck", "} else if not is_stopped(node = &node, source = Plans.text(p = &p, at = ports[i].source)) {", "} else {"));
+        var group = Group.Of(FaultGroup);
+        using var store = new StoreDirectory();
+        // Records a run and returns the first field that has another value than expected, or null.
+        (string? Wrong, StubLaws.Ran Ran) Recorded(StoreDirectory store, Player with) {
+            Installed(store, with, group);
+            var ran = StubLaws.RunProgram(with.Launcher, "run", store.Path, "--record", "--ticks", $"{FaultRunTicks}", "--cores", "1");
+            Assert.Equal(0, ran.Exit, $"exit code of the recorded run:\n{ran.Output}");
+            // `shop` asks in every odd tick, and gets the answer two ticks later.
+            foreach (var (world, field, expected) in new (string, string, ulong)[] {
+                ("door", "Door.people", FaultRunTicks), ("mill", "Mill.flour", LastGoodTick - 1), ("mill", "Mill.taken", LastGoodTick / 2),
+                ("shop", "Shop.seen", LastGoodTick - 1), ("shop", "Shop.sacks", LastGoodTick / 2),
+                // The first tick, and all after the one in which `shop` read the last value.
+                ("shop", "Shop.empty", 1 + FaultRunTicks - (LastGoodTick + 1)),
+            }) {
+                if (SavedField(store, group, world, field) is var value && value != expected) return ($"`{field}` is {value} and not {expected}:\n{ran.Output}", ran);
+            }
+            return (null, ran);
+        }
+        var player = FaultPlayer.Value.Result;
+        var (wrong, live) = Recorded(store, player);
+        if (wrong is not null) throw new LawFailure(wrong);
+
+        static string[] Lines(string output, string about) => [.. output.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Contains(about, StringComparison.Ordinal))];
+        var (saves, stop) = (Lines(live.Output, ": checkpoint "), Lines(live.Output, ": stopped after tick ").Single());
+        var tapes = Lines(live.Output, ": recorded ").ToDictionary(l => l.Split(' ')[1], l => System.Text.RegularExpressions.Regex.Match(l, "recorded ([0-9]+) ticks as ([0-9a-f]{64})").Groups);
+        Assert.Equal($"{LastGoodTick + 1}", tapes["mill"][1].Value, "ticks in the recording of `mill`, of which the last one failed");
+        var tape = store.Get(Digest.Parse(tapes["mill"][2].Value, "LAW", "recording"));
+        var read = Recording.Decode(tape);
+        Assert.True(read.Inputs[^1].Failed && !read.Inputs[^2].Failed && read.Encode().AsSpan().SequenceEqual(tape), "the recording of `mill` must say that only its last tick failed");
+        string[] Play(string world) => ["--play", world, tapes[world][2].Value];
+        void Replays(string what, string[] played, string[] expected, params string[] args) {
+            var ran = StubLaws.RunProgram(player.Launcher, ["run", store.Path, "--ticks", $"{FaultRunTicks}", .. args, .. played.SelectMany(Play)]);
+            Assert.Equal(0, ran.Exit, $"{what}: exit code of the replay:\n{ran.Output}");
+            foreach (var line in expected) Assert.True(ran.Output.Contains(line, StringComparison.Ordinal), $"{what}: the replay must log `{line}`:\n{string.Join('\n', ran.Output.Split('\n').Where(l => !l.Contains(": tick ", StringComparison.Ordinal)))}");
+        }
+        Replays("all three on eight cores", ["door", "mill", "shop"], [.. saves, stop], "--cores", $"{ManyCores}");
+        Replays("all three with code for every processor", ["door", "mill", "shop"], [.. saves, stop], "--cores", "1", "--end", "low");
+        Replays("`shop` without the other recordings", ["shop"], [saves.Single(l => l.StartsWith("world shop ", StringComparison.Ordinal))]);
+
+        // A fault that depends on the machine, such as a memory access, can be missing in the replay. Code without the fault stands for that.
+        var other = Group.Of([.. FaultGroup.Select(s => new Source(s.Path, s.Text.Replace($"bound {LastGoodTick - 1}", "bound 100000", StringComparison.Ordinal)))]);
+        using (var elsewhere = new StoreDirectory()) {
+            Installed(elsewhere, player, other);
+            elsewhere.Save(tape);
+            var ran = StubLaws.RunProgram(player.Launcher, ["run", elsewhere.Path, "--ticks", $"{FaultRunTicks}", .. Play("mill")]);
+            Assert.True(ran.Output.Contains($"stopped after tick {LastGoodTick}, because the next one failed: it failed when it was recorded, and completes here", StringComparison.Ordinal), $"the replay of a tick that failed only in the recording:\n{string.Join('\n', Lines(ran.Output, "world mill ").TakeLast(4))}");
+        }
+        using (var broken = new StoreDirectory()) {
+            var noticed = Recorded(broken, keeping.Result).Wrong;
+            Assert.True(noticed is not null, "a port that keeps the last value of a stopped world was not noticed");
+            Console.WriteLine($"node/stopped-world: injected fault noticed, a port that keeps the last value: {noticed!.Split('\n')[0]}");
+        }
+        Console.WriteLine($"node/stopped-world: `shop` reads nothing from `mill` after it stopped, and the recordings replay to the same saves");
     }
 }

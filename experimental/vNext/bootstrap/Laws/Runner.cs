@@ -71,6 +71,7 @@ public static class Runner {
         new("stub/ends", EndLaws.Choice),
         new("node/ends", NodeLaws.Ends),
         new("node/own-fault", NodeLaws.OwnFault, Within: 120),
+        new("node/stopped-world", NodeLaws.StoppedWorld, Within: 120),
         new("node/starts-together", NodeLaws.StartsTogether),
         new("x86/carries", CarryLaws.Chains),
         new("front/apart", ApartLaws.Check, ApartLaws.Check),  // 6 s alone

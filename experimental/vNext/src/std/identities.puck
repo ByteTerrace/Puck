@@ -16,6 +16,11 @@ export struct Checkpoint {
   tag: [u8; 20] epoch: u32 tick: u64 identity: Identity
   chain: [u8; 32] plan: [u8; 32] state: [u8; 16] snapshot: [u8; 32]
 }
+/// Bit of the flags of a tick record (`spec/input.md` §2): the world took another plan before this tick.
+export const tick_switches: u8 = 1
+/// Bit of the flags of a tick record: the tick failed when it was recorded. No tick follows it in a recording.
+export const tick_failed: u8 = 2
+
 /// 162-byte recording header preceding per-tick inputs.
 export struct Recorded { tag: [u8; 18] identity: Identity }
 
