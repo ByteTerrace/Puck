@@ -14,17 +14,18 @@ const places = 16
 const usual_cores: u32 = 8
 
 // Nanoseconds that a helper looks out for the next loop before it sleeps. Waking takes the OS about 10 µs, and the loops of one
-// tick follow each other within that.
+// tick follow each other within that. A range behind the step that ended the loop may go on for as long before it is stopped.
 const patience: u64 = 50000
 
 // SHA-256 of the signature fn(ptr,u32,u32,u32,ptr)->u32 of split (spec/abi.md §4).
-const split_signature: [u8; 32] = [
+const split_signature: [u8] = [
   249, 94, 235, 73, 1, 5, 226, 211, 116, 6, 6, 191, 13, 176, 195, 131, 117, 29, 163, 228, 218, 195, 19, 72, 208, 152,
   56, 207, 16, 71, 36, 6
 ]
 
-// What happened first, by step: `32 * step` for a step that left the loop, `32 * step + 16 + place` for a range from `step`
-// that faulted at `place`. That place runs no other range of the loop, so its text is the one of this fault.
+// What happened first, by step (`Faults.per_step`): `32 * step` for a step that left the loop, `32 * step + 16 + place` for
+// a range from `step` that faulted at `place`. That place runs no other range of the loop, so its text is the one of this
+// fault.
 const nothing: u64 = 0xFFFFFFFFFFFFFFFF
 
 // Each cell is a cache line of its own, so that a claim does not slow a reader of the rest.
@@ -52,7 +53,7 @@ export fn begin(helpers: u32, stack: u64) -> u32 {
   if wanted == 0 { return 0 }
   let memory = Os.reserve(bytes = Faults.room)
   if memory == null { return 0 }
-  Faults.begin(memory = memory)
+  Faults.begin(memory = memory, event = address(first))
   if not Os.protect(at = memory, bytes = 4096, executable = true) { return 0 }
   var made: u32 = 0
   for place in 1..wanted + 1 bound 15 {
@@ -93,7 +94,9 @@ fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
   add(u32, address(r.open), 1)
   // A helper that comes in after this finds the loop shut. One that came in before has ended its last range as it goes.
   var turns: u32 = 0
+  var until: u64 = 0xFFFFFFFFFFFFFFFF
   while add(u32, address(inside), 0) != 0 unbounded {
+    if load(u64, address(first)) != nothing { until = hurry(from = 1, to = places, until = until) }
     turns = sat(turns + 1)
     if turns < 1000 { rest() } else { Os.sleep_ms(milliseconds = 0) }
   }
@@ -120,11 +123,24 @@ fn work(place: u32 in 0..places, thread: u64) {
       from = wrap(u32(from)),
       to = wrap(u32(to)),
     ) else {
-      happened(event = wrap(from * 32 + 16 + place))
+      if not Faults.stopped(place = place) { happened(event = wrap(from * 32 + 16 + place)) }
       return
     }
     if left < to { happened(event = wrap(u64(left) * 32)) }
   }
+}
+
+// Stops the ranges at the places from..to that are behind the step that ended the loop, once `until` has come, and returns
+// when to look again. The greatest number stands for a first look.
+fn hurry(from: u32 in 0..places, to: u32 in 0..=places, until: u64) -> u64 {
+  let now = Os.now_ns()
+  if until == 0xFFFFFFFFFFFFFFFF { return wrap(now + patience) }
+  if now < until { return until }
+  for place in from..to {
+    let call = Faults.behind(place = place)
+    if call != null { Os.stop(call = call) }
+  }
+  return wrap(now + patience)
 }
 
 // Keeps the least event.
@@ -149,7 +165,15 @@ fn help(given: ptr) -> u32 {
     // The loop cannot shut for good while a helper is inside. It may have before, and another may be open.
     add(u32, address(inside), 1)
     seen = add(u32, open, 0)
-    if seen & 1 == 1 { work(place = place, thread = thread) }
+    if seen & 1 == 1 {
+      work(place = place, thread = thread)
+      // The caller stops the helpers once it has ended its own range, and a helper sees to it that it does.
+      var until: u64 = 0xFFFFFFFFFFFFFFFF
+      while Faults.behind(place = 0) != null unbounded {
+        until = hurry(from = 0, to = 1, until = until)
+        rest()
+      }
+    }
     add(u32, address(inside), 0xFFFFFFFF)
   }
   return 0

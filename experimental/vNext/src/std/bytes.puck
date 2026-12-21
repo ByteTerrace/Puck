@@ -3,8 +3,8 @@
 raw module Bytes
 
 // Loop iteration limit and 0x0101010101010101 byte-broadcast mask.
-const most: u32 = 0xFFFFFFFF
-const ones: u64 = 0xFFFFFFFFFFFFFFFF / 0xFF
+const most: u32 = greatest(u32)
+const ones: u64 = greatest(u64) / greatest(u8)
 
 /// Copies `count` bytes from `from` to `to`. On overlap, `to` must lie at or below `from`.
 export fn copy(to: ptr, from: ptr, count: u64) {
@@ -196,7 +196,7 @@ fn nibble(c: u8) -> u32 {
 /// `count` bytes; discard them when this returns `false` on an invalid digit.
 export fn unhex(to: ptr, from: ptr, count: u32) -> bool {
   var good = true
-  for i in 0..count bound most {
+  for i in 0..count {
     let high = nibble(c = load(u8, from + 2 * u64(i)))
     let low = nibble(c = load(u8, from + 2 * u64(i) + 1))
     good = good and high <= 15 and low <= 15

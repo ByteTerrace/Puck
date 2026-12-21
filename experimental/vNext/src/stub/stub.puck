@@ -417,7 +417,7 @@ fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
   var arena_bytes: u32 = 0
   var retiring = null
   let plan = stack(Plan.Plan)
-  for round in 0..4294967295 bound 4294967295 {
+  for round in 0..4294967295 {
     let mapping = map_node(l = &l, plan = &plan)
     if mapping == null { return u32(Exit.refused) }
     if arena == null {

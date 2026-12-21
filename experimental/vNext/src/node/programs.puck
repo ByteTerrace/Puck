@@ -42,7 +42,7 @@ export struct Op {
 }
 
 /// Says that a repeated part of a program is for every element, not only for the taken slots of a pool.
-export const every: u32 = 0xFFFFFFFF
+export const every: u32 = greatest(u32)
 
 /// Decodes the next migration operation from `r` into `op`.
 export fn next(r: &Reader.Cursor, op: &Op) {
@@ -170,7 +170,7 @@ export fn reads(program: [u8], arena: u32) -> bool {
   let r = stack(Reader.Cursor)
   let op = stack(Op)
   Reader.open(r = &r, from = program)
-  for i in 0..Reader.entries(r = &r) bound 4294967295 {
+  for i in 0..Reader.entries(r = &r) {
     next(r = &r, op = &op)
     var bytes: u64 = 0
     match op.act {

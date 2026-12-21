@@ -1,14 +1,19 @@
-/// Runs mapped code so that a fault in it ends that call and not the process. A fault is a loop that has more to do
-/// than its bound allows (`spec/pir.md` §3.2). The OS modules call `raised` from their handlers and send the thread
-/// where it says. This module is `raw` because it holds machine code and the addresses of stacks.
+/// Runs mapped code so that a fault in it ends that call and not the process, and so that another thread can end it. A
+/// fault is a loop that has more to do than its bound allows (`spec/pir.md` §3.2). The OS modules call `raised` and
+/// `ended` from their handlers and send the thread where they say. This module is `raw` because it holds machine code
+/// and the addresses of stacks.
 raw module Faults
 
 /// The most calls that can be under way at one time, each on a thread of its own.
 export const most: u32 = 16
 
+/// What the word that `begin` gets counts for a step: it says `per_step` times the first step that ended the loop, and
+/// anything less besides.
+export const per_step: u64 = 32
+
 // Calls the range of a loop as `target(context, from, to, place)`. It keeps the registers that a Puck function preserves and
 // says in `call` where they are, so that a handler can end the call by giving the thread that stack and that address.
-const kept_call: [u8; 66] = [
+const kept_call: [u8] = [
   0x55,                                       // push rbp
   0x48, 0x89, 0xE5,                           // mov rbp, rsp
   0x53,                                       // push rbx
@@ -33,13 +38,15 @@ const kept_call: [u8; 66] = [
 
 /// A call that is under way, or the last one of its place.
 export struct Call {
-  stack: ptr           /// where the thread goes on after a fault: its stack pointer
+  stack: ptr           /// where the thread goes on after a fault: its stack pointer, or null before the call
   resume: ptr          /// and its next instruction
   thread: u64          /// OS thread that runs the call, or 0
   text: ptr            /// what the fault says, NUL-terminated, or null if the call returned
+  target: ptr          /// the function that is called
+  from: u64            /// its first step
 }
 
-struct State { code: ptr calls: ptr }
+struct State { code: ptr calls: ptr event: ptr }
 cell state
 
 foreign puck { fn keep(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32) -> u32 }
@@ -47,21 +54,27 @@ foreign puck { fn keep(call: ptr, target: ptr, context: ptr, from: u32, to: u32,
 /// Bytes of memory that `begin` needs, in two pages.
 export const room: u64 = 8192
 
-/// Copies the machine code into the first page at `memory`, zeroed, which the caller then makes executable.
-export fn begin(memory: ptr) {
+/// Copies the machine code into the first page at `memory`, zeroed, which the caller then makes executable. The `u64`
+/// at `event` says which step ended the loop that is under way (`per_step`), or the greatest number.
+export fn begin(memory: ptr, event: ptr) {
   let s = &State(address(state))
   for i in 0..length(kept_call) { store(u8, memory + i, kept_call[i]) }
   s.code = memory
   s.calls = memory + 4096
+  s.event = event
 }
 
 fn call_at(place: u32 in 0..most) -> ptr { return State(address(state)).calls + place * size(Call) }
 
 /// Runs the steps `from..to` of a loop with `target` on this thread, whose OS identifier is `thread`. Returns what
-/// `target` does, or `none` if a step faulted. No other call may be under way at `place`.
+/// `target` does, or `none` if a step faulted or another thread ended the call. No other call may be under way at
+/// `place`.
 export fn run(place: u32 in 0..most, thread: u64, target: ptr, context: ptr, from: u32, to: u32) -> u32? {
   let call = &Call(call_at(place = place))
   call.text = null
+  call.stack = null
+  call.target = target
+  call.from = from
   exchange(u64, address(call.thread), thread)
   let result = keep(
     at = State(address(state)).code,
@@ -79,6 +92,39 @@ export fn run(place: u32 in 0..most, thread: u64, target: ptr, context: ptr, fro
 
 /// Returns what the fault said that ended the last call at `place`, or null if it returned.
 export fn text(place: u32 in 0..most) -> ptr { return Call(call_at(place = place)).text }
+
+/// Says whether another thread ended the last call at `place`.
+export fn stopped(place: u32 in 0..most) -> bool {
+  return u64(text(place = place)) == u64(State(address(state)).code)
+}
+
+fn is_behind(call: Call) -> bool { return call.from > load(u64, State(address(state)).event) / per_step }
+
+/// Returns the `Call` at `place` if it runs steps behind the one that ended the loop, or null. Nobody asks for what it
+/// does, and it may read numbers that no step in order comes to, so nothing says how long it takes. The OS module can
+/// end it.
+export fn behind(place: u32 in 0..most) -> ptr {
+  let call = &Call(call_at(place = place))
+  if add(u64, address(call.thread), 0) == 0 or not is_behind(call = call) { return null }
+  return address(call)
+}
+
+/// Ends the call on `thread` if it is behind, where `at` is the thread's stack pointer. Returns the address of the
+/// `Call` that says where the thread goes on, or null if it has to go on where it is. The thread must stand still, or
+/// be the one that calls this from a handler. Within the target the stack pointer is below the one that the call began
+/// with.
+export fn ended(thread: u64, at: ptr) -> ptr {
+  if State(address(state)).calls == null { return null }
+  for place in 0..most {
+    let call = &Call(call_at(place = place))
+    if add(u64, address(call.thread), 0) == thread {
+      if u64(at) >= u64(call.stack) or not is_behind(call = call) { return null }
+      call.text = State(address(state)).code
+      return address(call)
+    }
+  }
+  return null
+}
 
 /// Notes a fault on `thread` that says `text`. Returns the address of the `Call` that says where the thread goes on, or
 /// null if no call is under way on it and the process has to end. A handler calls it on the thread that faulted.

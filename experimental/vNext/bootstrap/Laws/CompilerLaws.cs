@@ -127,7 +127,12 @@ static class CompilerLaws {
             }
             var (told, own) = (Told(4, 204).Concat(Told(7, 200)).Distinct().Order(StringComparer.Ordinal).ToList(),
                 said.All.Select(x => $"{x.Code} {bytes[x.Span.Start]}..{bytes[x.Span.End]}").Distinct().Order(StringComparer.Ordinal).ToList());
-            if (!told.SequenceEqual(own)) return $"messages {string.Join(", ", told.Except(own).Take(3))}, and in C# {string.Join(", ", own.Except(told).Take(3))}, in {text.ReplaceLineEndings("\\n")[..Math.Min(text.Length, 200)]}";
+            if (!told.SequenceEqual(own)) {
+                var differing = told.Except(own).Concat(own.Except(told)).ToList();
+                var place = differing.Count == 0 ? 0 : int.Parse(differing[0].Split(' ')[1].Split("..")[0], System.Globalization.CultureInfo.InvariantCulture);
+                var around = Encoding.UTF8.GetString(source, Math.Max(0, place - 100), Math.Min(source.Length, place + 100) - Math.Max(0, place - 100)).ReplaceLineEndings("\\n");
+                return $"messages {string.Join(", ", told.Except(own).Take(3))}, and in C# {string.Join(", ", own.Except(told).Take(3))}, around `{around}`";
+            }
             if (wanted is null) return null;
             var (lines, right) = (Encoding.UTF8.GetString((byte*)*(nint*)(table + 96), (int)answer).Split('\n'), wanted.Split('\n'));
             var at = Enumerable.Range(0, Math.Max(lines.Length, right.Length)).FirstOrDefault(i => lines.ElementAtOrDefault(i) != right.ElementAtOrDefault(i), -1);

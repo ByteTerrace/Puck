@@ -2,7 +2,12 @@
 /// current heading, capping the output length at 1. Sums use exact integer arithmetic, so neighbor order does not
 /// affect results. Matches FixedFlockSteering.
 module Flocks
+import Chance
 import Neighborhoods
+
+// 1.0 in the steps that `raw` counts.
+const one_raw = 1 << 16
+example { raw(fixed64(1)) == one_raw }
 
 /// Perceived neighbor expressed relative to the observer.
 export struct Neighbor {
@@ -49,7 +54,7 @@ export struct Steering {
 // ---- direction rounding
 
 // One raw fixed64 step (2^-16).
-const raw_step: fixed64 = 0.0000152587890625
+const raw_step: fixed64 = from_raw(1)
 
 // Rounds `n / d` to the nearest integer, ties to even.
 fn nearest(n: u128 in 0..=1 << 127, d: u128 in 1..) -> u128 {
@@ -60,9 +65,9 @@ fn nearest(n: u128 in 0..=1 << 127, d: u128 in 1..) -> u128 {
 }
 
 // Computes one unit-direction lane as `x * 2^32 / d` rounded ties-to-even. Because `d >= |x| * 2^16`, the rounded
-// magnitude never exceeds 65536 (1.0), so `min` never clamps.
+// magnitude never exceeds 1.0, so `min` never clamps.
 fn lane(x: i64 in -(1 << 46)..=1 << 46, d: u128 in 1..) -> fixed64 in -1..=1 {
-  let m = i64(min(nearest(n = u128(abs(x)) << 32, d = d), 65536))
+  let m = i64(min(nearest(n = u128(abs(x)) << 32, d = d), one_raw))
   return from_raw(if x < 0 then -m else m)
 }
 
@@ -129,10 +134,10 @@ fn raised(q: u64 in 0..=1 << 63) -> u64 { return q + (1 << 45) + margin }
 // then below `2 * margin`, which is 2^36 of 2^46.
 fn beside(raised: u64) -> bool { return (raised >> 36) & 1023 == 0 }
 
-// Gives the integer part of `raised` the sign of `x`. No quotient exceeds 65536, because `d >= |x| * 2^16`, so `min` never
+// Gives the integer part of `raised` the sign of `x`. No quotient exceeds 1.0, because `d >= |x| * 2^16`, so `min` never
 // clamps.
 fn signed(x: i64, raised: u64) -> fixed64 in -1..=1 {
-  let m = i64(min(raised >> 46, 65536))
+  let m = i64(min(raised >> 46, one_raw))
   return from_raw(if x < 0 then -m else m)
 }
 
@@ -230,7 +235,7 @@ example {
 
 // Shifts a raw lane left by `up`, or right by `down` rounded ties-to-even. Scaling puts the largest lane's MSB at bit
 // 45, so rounding reaches at most 2^46 and `min` never clamps.
-fn landed(x: i64 in -9223372036854775807.., up: u64 in 0..64, down: u64 in 0..64) -> i64 in -(1 << 46)..=1 << 46 {
+fn landed(x: i64 in least(i64) + 1.., up: u64 in 0..64, down: u64 in 0..64) -> i64 in -(1 << 46)..=1 << 46 {
   let m = u64(abs(x))
   var q = m << up
   if down > 0 {
@@ -408,12 +413,12 @@ fn add(m: Mean, v: fixed64x3, weight: fixed64 in 0..=1) -> Mean {
 // Gallery model, not recorded: matches `src/Puck.World.Server/WorldPopulation.Flock.cs:272`, accumulating neighbor
 // offsets, velocities, and repulsions within a 20 m query at weight 1.
 usual(
-  x: i64 in -1310720..=1310720,
-  y: i64 in -1310720..=1310720,
-  z: i64 in -1310720..=1310720,
+  x: i64 in -20 * one_raw..=20 * one_raw,
+  y: i64 in -20 * one_raw..=20 * one_raw,
+  z: i64 in -20 * one_raw..=20 * one_raw,
   v: fixed64x3 in -20..=20,
 ) {
-  let m = Mean(x = x * 65536, y = y * 65536, z = z * 65536, weight = 65536)
+  let m = Mean(x = x * one_raw, y = y * one_raw, z = z * one_raw, weight = one_raw)
   add(m = m, v = v, weight = 1)
 }
 
@@ -447,7 +452,11 @@ every(p: fixed64x3, q: fixed64x3, wp: fixed64 in 0..=1, wq: fixed64 in 0..=1) {
 
 // Gallery model, not recorded: matches the three means in `src/Puck.World.Server/WorldPopulation.Flock.cs:272` over 16
 // neighbors within 20 m (as in `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:102`).
-usual(x: i64 in -1310720..=1310720, y: i64 in -1310720..=1310720, z: i64 in -1310720..=1310720) {
+usual(
+  x: i64 in -20 * one_raw..=20 * one_raw,
+  y: i64 in -20 * one_raw..=20 * one_raw,
+  z: i64 in -20 * one_raw..=20 * one_raw,
+) {
   mean(m = Mean(x = x * 1048576, y = y * 1048576, z = z * 1048576, weight = 1048576))
 }
 
@@ -499,7 +508,7 @@ usual(v: fixed64x3 in -2..=2) { capped(v = v) }
 
 // Computes `x * 2^16 / root` truncated toward zero. Because `root >= |x|`, `clamp` never triggers.
 fn shortened(x: i64, root: i128 in 1..) -> fixed64 in -1..=1 {
-  return from_raw(i64(clamp(i128(x) * 65536 / root, -65536, 65536)))
+  return from_raw(i64(clamp(i128(x) * one_raw / root, -one_raw, one_raw)))
 }
 
 /// Blends neighbor `preference` with the unit directions of `goal` (scaled by `goal_weight`) and `velocity` (scaled by
@@ -726,7 +735,8 @@ example {
 // Grid offsets jitter each neighbor by up to 0.5 m so some enter the radius; speeds are capped at 1 m/s.
 usual crowd(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
   let d = stack(Draws)
-  d.state = seed
+  d.seed = seed
+  d.count = 0
   let scene = stack([Neighbor; 16])
   for i in 0..16 {
     let off = smalls(d = &d, bits = 16)
@@ -750,7 +760,8 @@ usual crowd(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
 // `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:58`, with all 16 neighbors at offset zero.
 usual huddle(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
   let d = stack(Draws)
-  d.state = seed
+  d.seed = seed
+  d.count = 0
   let scene = stack([Neighbor; 16])
   for i in 0..16 {
     let velocity = capped(v = smalls(d = &d, bits = 17))
@@ -763,7 +774,7 @@ usual huddle(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
 }
 
 // 16 nearest nonzero offsets on a 1 m grid in the xz plane.
-const knots: [fixed64x3; 16] = [
+const knots: [fixed64x3] = [
   (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (1, 0, 1), (1, 0, -1), (-1, 0, 1), (-1, 0, -1), (2, 0, 0), (-2, 0, 0),
   (0, 0, 2), (0, 0, -2), (2, 0, 1), (-2, 0, -1), (1, 0, 2), (-1, 0, -2)
 ]
@@ -872,15 +883,11 @@ usual(i: u64 in 0..256, tick: u64 in 0..1024, grounded: bool) {
 // Deterministic velocities for `Neighborhoods.stress`, within 0.5 m/s per lane.
 const drift: [fixed64x3; 256] = [for k in 0..256 { swirl(k = k) }]
 
-// Generates a deterministic velocity in [-0.5, 0.5) m/s per lane from `k`.
+// Returns a velocity within 0.5 m/s in each lane.
 fn swirl(k: u32 in 0..256) -> fixed64x3 {
-  var z = wrap(u64(k) * 0x9E3779B97F4A7C15 + 0x632BE59BD9B4E019)
-  z = wrap((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9)
-  z = wrap((z ^ (z >> 27)) * 0x94D049BB133111EB)
-  let x = from_raw(i64(z & 65535) - 32768)
-  let y = from_raw(i64((z >> 16) & 65535) - 32768)
-  let w = from_raw(i64((z >> 32) & 65535) - 32768)
-  return (x, y, w)
+  let word = Chance.splitmix64(seed = 0, index = k)
+  let parts: u64x3 = (word, word >> 16, word >> 32)
+  return from_raw(i64(parts & greatest(u16))) - 0.5
 }
 
 /// Advances a flock by one step: rebuilds the spatial grid over `agents` with cell width `width`, queries up to
@@ -993,7 +1000,7 @@ fn stress(count: u32 in 1..=256, steps: u32 in 0..=16, together: bool, grounded:
         )
     if not fine { return 0 }
   }
-  var h: u64 = 0xCBF29CE484222325
+  var h = Chance.fnv_start
   for i in 0..count {
     let p = if steps % 2 == 0 then a[i].position else b[i].position
     let v = if steps % 2 == 0 then va[i] else vb[i]
@@ -1007,15 +1014,13 @@ example { stress(count = 64, steps = 4, together = true, grounded = true) == 0xA
 
 // ---- oracle test cases
 
-// splitmix64 state for oracle test generation.
-struct Draws { state: u64 }
+// A stream of numbers for test cases.
+struct Draws { seed: u64 count: u64 }
 
 fn draw(d: &Draws) -> u64 {
-  d.state = wrap(d.state + 0x9E3779B97F4A7C15)
-  var z = d.state
-  z = wrap((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9)
-  z = wrap((z ^ (z >> 27)) * 0x94D049BB133111EB)
-  return z ^ (z >> 31)
+  let index = d.count
+  d.count = wrap(index + 1)
+  return Chance.splitmix64(seed = d.seed, index = index)
 }
 
 // Generates a signed `bits`-bit raw fixed64 value centered at zero, returning 0 one time in eight.
@@ -1036,7 +1041,7 @@ fn smalls(d: &Draws, bits: u64 in 2..=62) -> fixed64x3 {
 fn wide(d: &Draws) -> fixed64 {
   let r = wrap(i64(draw(d = &d)))
   let s = draw(d = &d) % 64
-  return from_raw(max(r >> s, -9223372036854775807))
+  return from_raw(max(r >> s, least(i64) + 1))
 }
 
 fn wides(d: &Draws) -> fixed64x3 {
@@ -1065,17 +1070,18 @@ fn drawn_plane(d: &Draws) -> fixed64x3 {
 }
 
 fn mixed(h: u64, v: fixed64x3) -> u64 {
-  let a = wrap((h ^ u64(raw(v.x))) * 0x100000001B3)
-  let b = wrap((a ^ u64(raw(v.y))) * 0x100000001B3)
-  return wrap((b ^ raw(v.z)) * 0x100000001B3)
+  let x = Chance.fnv(hash = h, word = wrap(u64(raw(v.x))))
+  let y = Chance.fnv(hash = x, word = wrap(u64(raw(v.y))))
+  return Chance.fnv(hash = y, word = wrap(u64(raw(v.z))))
 }
 
 // Returns the FNV-1a hash of `cases` generated inputs for function `which`: 0 `direction`, 1 `capped`, 2 `planar`,
 // 3 `coincident`, 4 `blend`, 5 `evaluate`.
 fn trials(which: u64 in 0..=5, cases: u32 in 0..=4096) -> u64 {
   let d = stack(Draws)
-  d.state = which + 1
-  var h: u64 = 0xCBF29CE484222325
+  d.seed = which + 1
+  d.count = 0
+  var h = Chance.fnv_start
   let neighbors = stack([Neighbor; 16])
   for _ in 0..cases {
     if which == 0 { h = mixed(h = h, v = direction(v = wides(d = &d))) }

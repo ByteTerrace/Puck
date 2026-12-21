@@ -1,7 +1,7 @@
 /// Bit masks and bit permutations for Morton keys, prefix spans, and unsigned integers.
 module Bits
 
-const all: u64 = 0xFFFFFFFFFFFFFFFF
+const all: u64 = greatest(u64)
 const halves: [u64; 6] = [for k in 0..6 { all / ((1 << (1 << k)) | 1) }]
 
 /// Returns a 64-bit mask selecting alternating blocks of 2^k bits starting at bit 0, for `k` in `0..=5`.

@@ -211,7 +211,7 @@ export fn remove_files(path: ptr, owned: ptr) {
   let name = stack(1024)
   let n = min(Bytes.append(to = name, at = 0, text = path), 700)
   store(u8, name + n, '/')
-  for i in 0..4294967295 bound 4294967295 {
+  for i in 0..4294967295 {
     let found = sys_readdir(directory = directory)      // Linux dirent: d_type at 18 (DT_DIR = 4), d_name at 19.
     if found == null { break }
     if load(u8, found + 18) == 4 or not owned_file(at = owned, name = found + 19) { continue }
@@ -377,7 +377,7 @@ fn ready(s: i32, events: u16, patience: &Patience) -> bool {
   let one = stack(16)
   store(i32, one, s)
   store(u16, one + 4, events)
-  for slice in 0..4294967295 bound 4294967295 {
+  for slice in 0..4294967295 {
     if Quit(address(quitting)).asked != 0 or patience.left == 0 { return false }
     store(u16, one + 6, 0)
     let from = now_ns()
@@ -523,6 +523,13 @@ export fn processors() -> u32 {
 /// Returns the Linux thread ID (gettid).
 export fn thread_id() -> u64 { return sys_syscall(186) & 0x7FFFFFFF }
 
+/// Ends the call of `Faults` at `call` if it is behind the step that ended its loop when its thread hears of it
+/// (SIGUSR1). Otherwise the thread goes on, and the caller may ask again.
+export fn stop(call: ptr) {
+  let thread = add(u64, address(Faults.Call(call).thread), 0)
+  if thread != 0 { let _ = sys_syscall(200, wrap(i64(thread)), 10) }  // tkill
+}
+
 /// Wakes up to `count` threads waiting at `at` via `FUTEX_WAKE_PRIVATE` (`0xFFFFFFFF` wakes all).
 export fn wake(at: ptr, count: u32) { let _ = sys_syscall(202, at, 129, min(count, 0x7FFFFFFF)) }
 
@@ -565,6 +572,14 @@ foreign sysv {
     report_fault(text = text)
     forget_faults()
   }
+  // Another thread asks this one to end a call of `Faults` that is behind (`stop`).
+  fn stop_signal(signal: i32, information: ptr, context: ptr) {
+    let call = Faults.ended(thread = thread_id(), at = load(ptr, context + 160))
+    if call != null {
+      store(ptr, context + 160, Faults.Call(call).stack)
+      store(ptr, context + 168, Faults.Call(call).resume)
+    }
+  }
 }
 
 fn report_fault(text: ptr) {
@@ -599,12 +614,17 @@ export fn listen_quit() {
   hear_faults()
 }
 
-/// Installs the `SIGILL` handler that hears faults.
+/// Installs the `SIGILL` handler that hears faults, and that of `stop`.
 export fn hear_faults() {
   let action = stack(152)
   store(ptr, action, address(fault_signal))
+  store(u64, action + 8, 0x200)                                  // SIGUSR1 waits, or it would end this handler
   store(u32, action + 136, 4)                                    // SA_SIGINFO
   sys_sigaction(signal = 4, action = action, before = null)
+  let other = stack(152)
+  store(ptr, other, address(stop_signal))
+  store(u32, other + 136, 0x10000004)                            // SA_SIGINFO and SA_RESTART
+  sys_sigaction(signal = 10, action = other, before = null)
 }
 
 /// Sets the quit cell's ended flag after the node returns (unused on Linux; paired with Windows shutdown waiting).

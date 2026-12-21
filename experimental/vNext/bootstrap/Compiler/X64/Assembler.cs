@@ -635,7 +635,10 @@ public sealed class Assembler {
     }
     public void LoadWhole(Xmm d, Mem m) => Whole(0x10, d, m);
     public void StoreWhole(Mem m, Xmm s) => Whole(0x11, s, m);
-    public void ShiftWords(Xmm d, Xmm s, int count, bool left) => Whole(1, 0x73, left ? 6 : 2, (int)d, s, count);
+    /// <summary>Shifts each lane of <paramref name="size"/> bytes, 2, 4 or 8, by a constant (<c>vpsllw</c> to <c>vpsrlq</c>).</summary>
+    public void ShiftEach(Xmm d, Xmm s, int count, bool left, int size) => Whole(1, size switch { 2 => 0x71, 4 => 0x72, 8 => 0x73, _ => throw new ArgumentOutOfRangeException(nameof(size)) }, left ? 6 : 2, (int)d, s, count);
+    /// <summary>Takes the lower lane of each two of <paramref name="size"/> bytes, 2 or 4, from <paramref name="s"/>, and the upper one from <paramref name="upper"/> (<c>vpblendw</c>, <c>vpblendd</c>).</summary>
+    public void LowerOfPairs(Xmm d, Xmm upper, Xmm s, int size) => Whole(0x3A, size == 2 ? 0x0E : 0x02, (int)d, (int)upper, s, 0x55);
     /// <summary>Permutes four 64-bit lanes with <c>vpshufd</c> when both halves use the same within-half permutation, otherwise <c>vpermq</c>.</summary>
     public void ShuffleWords(Xmm d, Xmm s, int lanes) {
         var (x, y) = (lanes & 3, lanes >> 2 & 3);
@@ -645,14 +648,14 @@ public sealed class Assembler {
             Whole(0x3A, 0x00, (int)d, 0, s, lanes, w: true);
         }
     }
-    public void Broadcast(Xmm d, Xmm s) => Whole(0x3859, d, 0, s);
-    public void BroadcastByte(Xmm d, Xmm s) => Whole(0x3878, d, 0, s);
+    /// <summary>Copies the first <paramref name="size"/> bytes of <paramref name="s"/> into each lane (<c>vpbroadcastb</c> to <c>vpbroadcastq</c>).</summary>
+    public void Broadcast(Xmm d, Xmm s, int size) => Whole(size switch { 1 => 0x3878, 2 => 0x3879, 4 => 0x3858, _ => 0x3859 }, d, 0, s);
     /// <summary>Takes each byte of <paramref name="x"/> where the top bit of the byte in <paramref name="mask"/> is set, and of <paramref name="y"/> elsewhere (<c>vpblendvb</c>).</summary>
     public void Blend(Xmm d, Xmm mask, Xmm x, Xmm y) => Whole(0x3A, 0x4C, (int)d, (int)y, x, (int)mask << 4);
     /// <summary>Gathers the top bit of each of 32 bytes (<c>vpmovmskb</c>).</summary>
     public void TopBits(Gpr d, Xmm s) => Vex(0x66, false, 1, 0xD7, (int)d, 0, (Gpr)s, true);
-    /// <summary>Takes the lesser of each two bytes of 16 (<c>vpminub</c>).</summary>
-    public void LeastBytes(Xmm d, Xmm x, Xmm y) => Vex(0x66, false, 1, 0xDA, (int)d, (int)x, (Gpr)y);
+    /// <summary>Takes the lesser of each two lanes of <paramref name="size"/> bytes in 16 bytes (<c>vpminub</c>, <c>vpminuw</c>, <c>vpminud</c>).</summary>
+    public void Least(Xmm d, Xmm x, Xmm y, int size) => Vex(0x66, false, size == 1 ? 1 : 0x38, size switch { 1 => 0xDA, 2 => 0x3A, _ => 0x3B }, (int)d, (int)x, (Gpr)y);
     /// <summary>Moves the upper byte of each of 8 pairs to the lower one, and clears it (<c>vpsrlw</c>).</summary>
     public void NextBytes(Xmm d, Xmm s) {
         Vex(0x66, false, 1, 0x71, 2, (int)d, (Gpr)s);

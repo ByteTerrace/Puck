@@ -16,7 +16,7 @@ import Terminal
 import Texts
 
 // SHA-256(tag("puck.host.v1") || table text), spec/abi.md §5.
-const interface: [u8; 32] = [
+const interface: [u8] = [
   113, 12, 129, 224, 179, 1, 178, 114, 166, 71, 160, 56, 119, 226, 44, 1, 143, 122, 127, 147, 149, 79, 235, 73, 233,
   198, 120, 55, 211, 100, 126, 152
 ]
@@ -355,7 +355,7 @@ fn worker_loop(record: ptr) -> u32 {
   let r = &Run(address(run))
   let w = &Worker(record)
   exchange(u64, address(w.thread), Os.thread_id())
-  for round in 0..4294967295 bound 4294967295 {
+  for round in 0..4294967295 {
     see(record = record)
     let swaps = add(u32, address(r.swaps), 0)
     let target = Map.export_address(mapping = r.mapping, code = r.code, ordinal = w.ordinal)
