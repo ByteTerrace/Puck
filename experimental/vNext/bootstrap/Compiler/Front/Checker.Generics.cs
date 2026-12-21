@@ -149,7 +149,7 @@ public sealed partial class Checker {
     /// <summary>Reads the limits of a lane parameter.</summary>
     List<int>? Lanes(Syntax clause) {
         var open = clause.Token(TokenKind.Range);
-        if (clause.Nodes is not [var from, var to] || InConstant(() => Bind(from, Ty.I64)) is not { Type.IsUnknown: false } low || InConstant(() => Bind(to, Ty.I64)) is not { Type.IsUnknown: false } high) {
+        if (clause.Nodes is not [var from, var to] || InConstant(() => Bind(Reduced(from), Ty.I64)) is not { Type.IsUnknown: false } low || InConstant(() => Bind(Reduced(to), Ty.I64)) is not { Type.IsUnknown: false } high) {
             return null;
         }
         var (least, most) = (low.Range.Low, high.Range.High - (open is null ? 0 : 1));
@@ -200,6 +200,27 @@ public sealed partial class Checker {
     static int LanesOf(string name, string type, string span, int lanes) => type.Length == 0 || !name.StartsWith(type, StringComparison.Ordinal) ? 0 : name.Length == type.Length ? 1
         : name[type.Length] != 'x' ? 0 : name[(type.Length + 1)..] is var tail && span.Length > 0 && tail == span ? lanes : tail is ['2' or '3' or '4'] ? tail[0] - '0' : 0;
     static Ty.Plain Lanes(Kind k, int lanes) => new(new PType(k, lanes));
+
+    /// <summary>
+    /// Replaces reductions of numbers before checking the enclosing statement. Only the operand determines
+    /// whether a reduction reads a vector. For example, <c>sum((v, v))</c> adds two lanes even when <c>v</c> is a number.
+    /// </summary>
+    Syntax Reduced(Syntax s) => s.RewriteCalls(call => {
+        if (call.Nodes is not [{ Kind: SyntaxKind.Name } name, ..] || !LaneWords.TryGetValue(name.Text, out var word)
+            || CalleeOf(call) != word || ArgumentsOf(call) is not [{ Name: null, Value: var inner }]) return call;
+        if (word == Called.Sum) return Number(inner) ? inner : call;
+        return Ungroup(inner) is { Kind: SyntaxKind.Binary, Operator: { } op, Nodes: [var a, var b] }
+            && CompareOf(op.Kind) is not null && Number(a) && Number(b) ? inner : call;
+
+        // Arithmetic can exceed its type here. Only the surrounding expression determines whether it has to fit.
+        bool Number(Syntax value) {
+            if (value.Kind == SyntaxKind.Number) return true;
+            if (value.Kind == SyntaxKind.Name && Find(value.Text) is { } local) return local.Type.Pir is { IsNumeric: true, IsVector: false };
+            var probe = Quiet();
+            probe.lanesLater = true;
+            return probe.Bind(value, null).Type.Pir is { IsNumeric: true, IsVector: false };
+        }
+    });
 
     /// <summary>Resolves the active type parameter, a vector of it, or a vector with the active number of lanes to its concrete type, or null if unrelated.</summary>
     Ty? ChosenBy(string name) {

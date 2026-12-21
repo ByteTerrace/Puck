@@ -65,6 +65,27 @@ public sealed class Tree(Source source, Token[] tokens) {
 /// <summary>Lightweight handle to a node inside a <see cref="Compiler.Tree"/>.</summary>
 public readonly record struct Syntax(Tree Tree, int Id) {
     Tree.Node Node => Tree.Nodes[Id];
+    Dictionary<int, int>? Replacements { get; init; }
+    Syntax At(int id) => this with { Id = Replacements?.GetValueOrDefault(id, id) ?? id };
+
+    /// <summary>Replaces calls from the inside out. Each block has its own scope, so its statements are separate inputs.</summary>
+    internal Syntax RewriteCalls(Func<Syntax, Syntax> rewrite) {
+        var view = this with { Replacements = null };
+        void Visit(int id) {
+            var s = view.At(id);
+            if (s.Kind == SyntaxKind.Block) return;
+            foreach (var child in s.ChildIds) {
+                if (child < 0) Visit(~child);
+            }
+            if (s.Kind != SyntaxKind.Invoke) return;
+            var value = rewrite(view.At(id));
+            if (value.Id == id) return;
+            if (view.Replacements is null) view = view with { Replacements = [] };
+            view.Replacements[id] = value.Id;
+        }
+        Visit(Id);
+        return view.At(Id);
+    }
     public SyntaxKind Kind => Node.Kind;
     /// <summary>First token index and exclusive end token index.</summary>
     internal int First => Node.First;
@@ -86,7 +107,7 @@ public readonly record struct Syntax(Tree Tree, int Id) {
             var list = new List<Syntax>();
             foreach (var c in ChildIds) {
                 if (c < 0) {
-                    list.Add(new Syntax(Tree, ~c));
+                    list.Add(At(~c));
                 }
             }
             if (Compound is { } value) {
@@ -103,8 +124,8 @@ public readonly record struct Syntax(Tree Tree, int Id) {
 
     public Syntax? Child(SyntaxKind kind) {
         foreach (var c in ChildIds) {
-            if (c < 0 && Tree.Nodes[~c].Kind == kind) {
-                return new Syntax(Tree, ~c);
+            if (c < 0 && At(~c) is var child && child.Kind == kind) {
+                return child;
             }
         }
         return null;
@@ -133,7 +154,7 @@ public readonly record struct Syntax(Tree Tree, int Id) {
     }
 
     /// <summary>For a compound assignment such as <c>x += e</c>, gets the binary expression <c>x + e</c> that it assigns.</summary>
-    public Syntax? Compound => Tree.Compounds.TryGetValue(Id, out var value) ? new Syntax(Tree, value) : null;
+    public Syntax? Compound => Tree.Compounds.TryGetValue(Id, out var value) ? At(value) : null;
 
     public string TextOf(Token t) => Tree.Meant.Count > 0 && Tree.Meant.TryGetValue(t.Start, out var meant) ? meant : Tree.Source.Slice(t.Span);
 

@@ -1460,7 +1460,7 @@ public sealed partial class Checker {
 
     /// <summary>Evaluates a compile-time integer expression that must be at least 1 and fit in <c>u32</c>.</summary>
     long? Whole(Syntax s, string what) {
-        var value = InConstant(() => Bind(s, Ty.I64));
+        var value = InConstant(() => Bind(Reduced(s), Ty.I64));
         if (value.Type.IsUnknown) {
             return null;
         }
@@ -1517,7 +1517,7 @@ public sealed partial class Checker {
 
     /// <summary>Evaluates an expression whose value must be known at compile time, such as a constant or default.</summary>
     Expr ConstantExpression(Syntax s, Ty type, string what) {
-        var value = InConstant(() => Coerce(Bind(s, type), type, s.Span));
+        var value = InConstant(() => Coerce(Bind(Reduced(s), type), type, s.Span));
         if (value.Type.IsUnknown || IsConstant(value)) {
             return value;
         }

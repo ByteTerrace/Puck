@@ -307,7 +307,8 @@ public sealed partial class Checker {
         var mine = new List<Variable>();
         var told = false;
         var previous = 0;
-        foreach (var s in block.Nodes) {
+        foreach (var original in block.Nodes) {
+            var s = Reduced(original);
             var first = list.Count;
             if (showing) {
                 if (source.Position(s.Span.Start).Line == previous) {
