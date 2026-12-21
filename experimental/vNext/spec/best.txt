@@ -1,7 +1,8 @@
 # How far each function of std is from the best known way: cycles of one call less the loop, each call waiting for the one before. "-" was not timed.
 # First ours and the best on the Steam Machine (AMD family 25 model 124, no Zen 2), over 256 inputs. It learns them by heart, so a jump that other data
 # makes it guess wrong costs nothing there. Where new cases change a number by more than a tenth, its line says so: ours and the best, each case met once.
-# Then both on the Steam Deck (Zen 2), each case met once: the middle of 7 passes over 10,240 new cases each, counted by the processor itself, on 2026-12-20.
+# Then both on the Steam Deck (Zen 2), each case met once: the middle of 7 passes over 10,240 new cases each, counted by the processor itself, on 2026-12-20;
+# Rotations.turn and the Places of a turn (inverse, join, point_in, point_out) on 2026-12-21, std at 23d3ca67b2.
 # The probes are on the branch best-known, in experimental/vNext/design/best; the sizes are those named. Behind is more than 0.9 cycles,
 # or 4 where either side guesses wrong in 2 of 100 calls or more, and only where the interval that holds the difference 99 times in 100 leaves out 0. Below that
 # the Deck's clock cannot tell two functions apart (branch deck-clock, design/clock).
@@ -89,10 +90,10 @@ Noise.value3                       -        -   216     -  as the flat one
 P384.check_signature               -        -     -     -  the engine's own step
 P384.on_curve                      -        -     -     -  the engine's own step
 P384.verify                        -        -     -     -  OpenSSL 3.6, by its time; new signatures cost the same; behind: one signature at a start
-Places.inverse                     -        -  81.2     -  none beside it
-Places.join                        -        -   164     -  none beside it
-Places.point_in                    -        -    81     -  as Rotations.turn
-Places.point_out                   -        -  77.4     -  as Rotations.turn
+Places.inverse                     -        -  79.7     -  none beside it
+Places.join                        -        -   162     -  none beside it
+Places.point_in                    -        -  78.9     -  as Rotations.turn
+Places.point_out                   -        -  76.3     -  as Rotations.turn
 Places.way_in                      -        -    67     -  as Places.way_out
 Places.way_out                     -        -  65.6  55.3  by hand, best.s: the same formula held at the same ends; behind: the Deck: 265 instructions with its call against 214, and the turn goes by the stack, since the place that it never reads takes three of six registers
 Presents.after                     -        -     -     -  the engine's own step
@@ -117,7 +118,7 @@ Rotations.about                    -        -   275     -  Vectors.unit3, Angles
 Rotations.between                  -        -   540     -  two of Vectors.unit3 and one of unit4
 Rotations.inverse                  5        4   5.9     -  LLVM 22 for znver2; behind: the least unit64 has no opposite, and each of three is asked for it
 Rotations.join                     -        -  88.9     -  none beside it
-Rotations.turn                     -        -  77.2     -  none beside it
+Rotations.turn                     -        -    75     -  none beside it
 Sha256.begin                       -        -     -     -  as Sha256.hash
 Sha256.by_instruction              -        -     -     -  as Sha256.hash
 Sha256.by_word                     -        -     -     -  OpenSSL 3.6, AVX2, 1024 bytes; behind: no schedule in vectors; only for a processor without SHA instructions
