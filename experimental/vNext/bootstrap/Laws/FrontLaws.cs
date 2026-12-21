@@ -464,6 +464,12 @@ public static partial class FrontLaws {
             struct Light { ink: u32x3 power: fixed64 }
             state { lights: [Light; 2] }
             fn same(a: T, b: T) -> bool where T in any { return a == b }
+            pass ink: compute(2) { kernel(i: element_index) -> u32x3 { shown(lights[i].ink) } }
+            pass repeated: compute(2) {
+              kernel(i: element_index) -> u32 {
+                return if same(a = ink[i], b = ink[0]) and ink[i] == ink[0] then 1 else 0
+              }
+            }
             pass matches: compute(2) {
               kernel(i: element_index) -> u32 {
                 let other = if i == 0 then latest(lights[1]) else latest(lights[0])
