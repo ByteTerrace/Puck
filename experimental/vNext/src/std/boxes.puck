@@ -175,3 +175,32 @@ export fn crossed3(of: Box(3), from: fixed64x3, by: fixed64x3) -> Span? {
   if mul_wide(z.a, z.d) > mul_wide(z.c, z.b) { return none }
   return Span(enters = part(a = z.a, b = z.b), leaves = part(a = z.c, b = z.d))
 }
+
+// ---- nearest points
+
+/// Returns the point of box `of` nearest `point`: the point itself where the box holds it. An empty box gives
+/// `of.least` on its empty axes.
+export fn nearest(of: Box(N), point: fixed64xN) -> fixed64xN where N in 2..=3 {
+  return max(of.least, min(point, of.greatest))
+}
+
+every(
+  a: fixed64x2 in -1000000..=1000000,
+  b: fixed64x2 in -1000000..=1000000,
+  point: fixed64x2 in -1000000..=1000000,
+  other: fixed64x2 in -1000000..=1000000,
+) {
+  let of = Box(least = min(a, b), greatest = max(a, b))
+  let n = nearest(of = of, point = point)
+  holds(of = of, point = n)
+  holds(of = of, point = point) == all(n == point)
+  // No point of the box is nearer, lane by lane.
+  let o = max(of.least, min(other, of.greatest))
+  all(abs(o - point) >= abs(n - point))
+}
+
+example {
+  let b = around(center = (0, 0, 0), half = (1, 2, 3))
+  all(nearest(of = b, point = (5, -1, -9)) == (1, -1, -3))
+  all(nearest(of = b, point = (0.5, 0, 0)) == (0.5, 0, 0))
+}

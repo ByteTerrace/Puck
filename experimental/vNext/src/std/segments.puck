@@ -1,0 +1,351 @@
+/// Where segments come nearest boxes and other segments, exactly: each answer is the exact point rounded once a lane.
+module Segments
+import Boxes
+import Wholes
+
+/// Where a segment comes nearest something: `on` is the segment's point, and `gap` runs to it from the other's nearest
+/// point, zero where they meet.
+export struct Near { on: fixed64x3 gap: fixed64x3 }
+
+// In the box's frame its half size and the segment's start lie within 2^20 m, and the segment's length within 2^21 m.
+const reach = 1048576
+const stride = 2097152
+const most = 68719476736       // reach in raw steps, 2^36
+const longest = 137438953472   // stride in raw steps, 2^37
+
+// One axis of the box and the segment, in raw steps.
+struct Axis { half: i64 in 0..=most from: i64 in -most..=most by: i64 in -longest..=longest }
+
+// A share p / q of the way: 0, 1, or where the segment crosses a face of a slab.
+struct Share { p: i128 in 0..=longest q: i128 in 1..=longest }
+
+// Whether share a lies past share b.
+fn past(a: Share, b: Share) -> bool { return a.p * b.q > b.p * a.q }
+
+// q times how far outside its slab the point at share s lies on this axis: below (negative), above (positive), or 0.
+fn outside(a: Axis, s: Share) -> i128 in -(1 << 75)..=1 << 75 {
+  let at = i128(a.from) * s.q + i128(a.by) * s.p
+  let low = -i128(a.half) * s.q
+  let high = i128(a.half) * s.q
+  if at < low { return at - low }
+  if at > high { return at - high }
+  return 0
+}
+
+// q times half the slope of the squared distance at share s. It never falls as the share grows.
+fn slope(x: Axis, y: Axis, z: Axis, s: Share) -> i128 {
+  return i128(x.by) * outside(a = x, s = s) + i128(y.by) * outside(a = y, s = s) + i128(z.by) * outside(a = z, s = s)
+}
+
+// The share where the segment crosses the face at `plane` on this axis, if it lies strictly within the way.
+fn crossing(a: Axis, plane: i64 in -most..=most) -> Share? {
+  if a.by == 0 { return none }
+  let ahead = i128(plane) - i128(a.from)
+  let (p, q) = if a.by > 0 then (ahead, i128(a.by)) else (-ahead, -i128(a.by))
+  if p <= 0 or p >= q { return none }
+  return Share(p = p, q = q)
+}
+
+// The greatest share seen where the slope is below zero, and the least where it is not.
+struct Bracket { low: Share high: Share }
+
+fn seen(b: Bracket, at: Share?, x: Axis, y: Axis, z: Axis) -> Bracket {
+  let s = at else { return b }
+  if slope(x = x, y = y, z = z, s = s) < 0 {
+    return Bracket(low = if past(a = s, b = b.low) then s else b.low, high = b.high)
+  }
+  return Bracket(low = b.low, high = if past(a = b.high, b = s) then s else b.high)
+}
+
+// Between two neighbouring shares an axis lies wholly below its slab, within it, or above it: -1, 0 or 1.
+fn side(a: Axis, low: Share, high: Share) -> i32 in -1..=1 {
+  let l = outside(a = a, s = low)
+  let h = outside(a = a, s = high)
+  if l < 0 or h < 0 { return -1 }
+  if l > 0 or h > 0 { return 1 }
+  return 0
+}
+
+// Where an axis lies outside its slab on the side `way`, half the slope of its squared distance is `grade t + level`.
+fn grade(a: Axis, way: i32 in -1..=1) -> i128 in 0..=1 << 74 {
+  return if way == 0 then 0 else i128(abs(a.by)) * i128(abs(a.by))
+}
+
+fn level(a: Axis, way: i32 in -1..=1) -> i128 in -(1 << 75)..=1 << 75 {
+  return if way == 0 then 0 else i128(a.by) * (i128(a.from) - i128(way) * i128(a.half))
+}
+
+/// Returns where segment `from` to `from + by` comes nearest the box from `-half` to `half`, the first such point if it
+/// meets the box. Each lane of the point is the exact value rounded once, and the gap is exact from it. The ranges,
+/// 2^20 m about the box and 2^21 m along, keep the solve within 128-bit integers.
+export fn nearest_box(
+  half: fixed64x3 in 0..=reach,
+  from: fixed64x3 in -reach..=reach,
+  by: fixed64x3 in -stride..=stride,
+) -> Near {
+  let x = Axis(half = raw(half.x), from = raw(from.x), by = raw(by.x))
+  let y = Axis(half = raw(half.y), from = raw(from.y), by = raw(by.y))
+  let z = Axis(half = raw(half.z), from = raw(from.z), by = raw(by.z))
+  let start = Share(p = 0, q = 1)
+  let end = Share(p = 1, q = 1)
+  // h(0) < 0 <= h(1) brackets the nearest share; otherwise it is 0 (h(0) >= 0) or 1 (h(1) < 0).
+  if slope(x = x, y = y, z = z, s = start) >= 0 { return nearest_end(half = half, from = from, by = by, end = false) }
+  if slope(x = x, y = y, z = z, s = end) < 0 { return nearest_end(half = half, from = from, by = by, end = true) }
+  var b = Bracket(low = start, high = end)
+  b = seen(b = b, at = crossing(a = x, plane = -x.half), x = x, y = y, z = z)
+  b = seen(b = b, at = crossing(a = x, plane = x.half), x = x, y = y, z = z)
+  b = seen(b = b, at = crossing(a = y, plane = -y.half), x = x, y = y, z = z)
+  b = seen(b = b, at = crossing(a = y, plane = y.half), x = x, y = y, z = z)
+  b = seen(b = b, at = crossing(a = z, plane = -z.half), x = x, y = y, z = z)
+  b = seen(b = b, at = crossing(a = z, plane = z.half), x = x, y = y, z = z)
+  // Between them h(t) = A t + B, summed over the axes outside their slabs, and the nearest share is -B / A.
+  let sx = side(a = x, low = b.low, high = b.high)
+  let sy = side(a = y, low = b.low, high = b.high)
+  let sz = side(a = z, low = b.low, high = b.high)
+  let d = grade(a = x, way = sx) + grade(a = y, way = sy) + grade(a = z, way = sz)
+  let n = -(level(a = x, way = sx) + level(a = y, way = sy) + level(a = z, way = sz))
+  // Never: a slope below zero at `low` needs an axis outside its slab and moving.
+  if d < 1 { return nearest_end(half = half, from = from, by = by, end = true) }
+  let on = (lane(a = x, n = n, d = d), lane(a = y, n = n, d = d), lane(a = z, n = n, d = d))
+  return Near(on = on, gap = on - clamp(on, -half, half))
+}
+
+// Small, so that the nearest point often lies between crossings of the faces; the checked ranges cover the large.
+every(half: fixed64x3 in 0..=4, from: fixed64x3 in -8..=8, by: fixed64x3 in -16..=16, t: fixed64 in 0..=1) {
+  let n = nearest_box(half = half, from = from, by = by)
+  let box = Boxes.Box(least = -half, greatest = half)
+  all(n.gap == n.on - clamp(n.on, -half, half))
+  // On the segment, within half a step a lane.
+  Boxes.holds(
+    of = Boxes.grown(
+      of = Boxes.joined(
+        a = Boxes.Box(least = from, greatest = from),
+        b = Boxes.Box(least = from + by, greatest = from + by),
+      ),
+      by = fixed64x3(0.0001),
+    ),
+    point = n.on,
+  )
+  // The squared distance is convex, so its slope `by . gap` is zero at the nearest point, or leads away at an end.
+  let leads = sum(by * n.gap)
+  let slack = sum(abs(by)) / 65536 + 0.00002
+  leads <= slack or all(n.on == from)
+  leads >= -slack or all(n.on == from + by)
+  // Turned or mirrored, the answer turns or mirrors with it, so each face is judged on the cases of every face.
+  let m = nearest_box(half = half, from = -from, by = -by)
+  all(m.on == -n.on) and all(m.gap == -n.gap)
+  let r = nearest_box(half = (half.y, half.z, half.x), from = (from.y, from.z, from.x), by = (by.y, by.z, by.x))
+  all(r.on == (n.on.y, n.on.z, n.on.x)) and all(r.gap == (n.gap.y, n.gap.z, n.gap.x))
+  // No point of it is nearer the box.
+  let p = from + by * t
+  let q = p - clamp(p, -half, half)
+  sum(q * q) + sum(abs(n.gap)) / 8192 + 0.0001 >= sum(n.gap * n.gap)
+  // Where it meets the box there is no gap.
+  let _ = Boxes.crossed3(of = box, from = from, by = by) else { return true }
+  all(n.gap == 0)
+}
+
+example {
+  // Passing beside a face: nearest where it crosses the face's plane, 2 m out.
+  let a = nearest_box(half = (1, 1, 1), from = (3, -2, 0), by = (0, 4, 0))
+  all(a.on == (3, -1, 0)) and all(a.gap == (2, 0, 0))
+  // Through the box: the entry, with no gap.
+  let b = nearest_box(half = (1, 1, 1), from = (-3, 0.5, 0), by = (6, 0, 0))
+  all(b.on == (-1, 0.5, 0)) and all(b.gap == (0, 0, 0))
+  // Past an edge, slanting: the nearest point lies between two crossings.
+  let c = nearest_box(half = (1, 1, 1), from = (3, -1, 2), by = (-2, 4, 0))
+  c.gap.z == 1
+  // Nearest before it crosses the top face, while it lies between the faces of the third axis.
+  let e = nearest_box(half = (1, 1, 1), from = (3, 2, 0.5), by = (-2, 2, 1))
+  all(e.on == (2.5, 2.5, 0.75)) and all(e.gap == (1.5, 1.5, 0))
+  // Moving away: the start.
+  let d = nearest_box(half = (1, 1, 1), from = (2, 0, 0), by = (1, 1, 0))
+  all(d.on == (2, 0, 0)) and all(d.gap == (1, 0, 0))
+}
+
+// A capsule's core of up to 2 m, against a box nearby.
+usual(half: fixed64x3 in 0.25..=4, from: fixed64x3 in -6..=6, by: fixed64x3 in -2..=2) {
+  nearest_box(half = half, from = from, by = by)
+}
+
+// One lane of the point at share n / d, rounded once.
+const top = 3 << 74
+fn lane(a: Axis, n: i128 in -2 * top..=2 * top, d: i128 in 1..=top) -> fixed64 {
+  if a.by == 0 { return from_raw(a.from) }
+  return from_raw(sat(i64(Wholes.nearest_divide(a = i128(a.from) * d + i128(a.by) * n, b = d))))
+}
+
+// The answer at the start, or at the end.
+fn nearest_end(
+  half: fixed64x3 in 0..=reach,
+  from: fixed64x3 in -reach..=reach,
+  by: fixed64x3 in -stride..=stride,
+  end: bool,
+) -> Near {
+  let on = if end then from + by else from
+  return Near(on = on, gap = on - clamp(on, -half, half))
+}
+
+// ---- segment and segment
+
+// Both segments lie within 128 m of the origin and are at most 128 m long: pass them in a frame near one of them.
+const near = 128
+const span = 128
+
+// The dot product of a way and a way, or of a way and a gap between starts, in raw steps.
+fn dot(p: i64x3 in -(1 << 23)..=1 << 23, q: i64x3 in -(1 << 23)..=1 << 23) -> i128 in -most_ways..=most_ways {
+  return i128(p.x) * i128(q.x) + i128(p.y) * i128(q.y) + i128(p.z) * i128(q.z)
+}
+
+fn dot_gap(p: i64x3 in -(1 << 23)..=1 << 23, q: i64x3 in -(1 << 24)..=1 << 24) -> i128 in -most_dot..=most_dot {
+  return i128(p.x) * i128(q.x) + i128(p.y) * i128(q.y) + i128(p.z) * i128(q.z)
+}
+
+// A point on each segment, as shares s / d of the first's way and t / d of the second's.
+const most_share = 1 << 97
+struct Shares { s: i128 in 0..=most_share d: i128 in 1..=most_share t: i128 in 0..=most_share }
+
+const most_ways = 3 << 46
+const most_dot = 3 << 47
+
+// The nearest shares from the dot products of the ways `u` and `v` and of `r`, from the second's start to the first's:
+// the first share where the second is nearest each point of the first is least, as Ericson solves it, all exact.
+fn shares(
+  uu: i128 in -most_ways..=most_ways,
+  vv: i128 in -most_ways..=most_ways,
+  uv: i128 in -most_ways..=most_ways,
+  ur: i128 in -most_dot..=most_dot,
+  vr: i128 in -most_dot..=most_dot,
+) -> Shares {
+  if uu <= 0 {
+    if vv <= 0 { return Shares(s = 0, d = 1, t = 0) }
+    return Shares(s = 0, d = vv, t = max(0, min(vr, vv)))
+  }
+  if vv <= 0 { return Shares(s = max(0, min(-ur, uu)), d = uu, t = 0) }
+  let det = uu * vv - uv * uv
+  // Parallel ways (det 0) start from the first's start.
+  let s_top = if det > 0 then max(0, min(uv * vr - ur * vv, det)) else 0
+  let s_whole = det > 0 and s_top == det
+  let t_top = if s_top == 0 then vr else if s_whole then uv + vr else uu * vr - uv * ur
+  let t_under = if s_top == 0 or s_whole then vv else det
+  // Where the second's share leaves its ends, clamp it and solve the first's again.
+  if t_top < 0 { return Shares(s = max(0, min(-ur, uu)), d = uu, t = 0) }
+  if t_top > t_under { return Shares(s = max(0, min(uv - ur, uu)), d = uu, t = uu) }
+  if s_top == 0 { return Shares(s = 0, d = vv, t = max(0, min(vr, vv))) }
+  if s_whole { return Shares(s = vv, d = vv, t = max(0, min(uv + vr, vv))) }
+  // `s_top` is not 0, so `det` is above 0, which the checker does not see.
+  return Shares(s = s_top, d = max(det, 1), t = max(0, min(t_top, det)))
+}
+
+// One lane of the point `from + by * s / d`, rounded once.
+fn point_lane(from: i64 in -(1 << 23)..=1 << 23, by: i64 in -(1 << 23)..=1 << 23, s: Shares) -> fixed64 {
+  return from_raw(sat(i64(Wholes.nearest_divide(a = i128(from) * s.d + i128(by) * s.s, b = s.d))))
+}
+
+// One lane of the gap `r + u * s / d - v * t / d`, rounded once.
+fn apart(
+  r: i64 in -(1 << 24)..=1 << 24,
+  u: i64 in -(1 << 23)..=1 << 23,
+  v: i64 in -(1 << 23)..=1 << 23,
+  s: Shares,
+) -> fixed64 {
+  return from_raw(sat(i64(Wholes.nearest_divide(a = i128(r) * s.d + i128(u) * s.s - i128(v) * s.t, b = s.d))))
+}
+
+/// Returns where segment `a` to `a + a_by` comes nearest segment `b` to `b + b_by`: the point of the first and the gap
+/// to it from the second's, each the exact value rounded once a lane. Where many pairs are as near, as for parallel
+/// segments, the one nearest the first's start.
+export fn nearest(
+  a: fixed64x3 in -near..=near,
+  a_by: fixed64x3 in -span..=span,
+  b: fixed64x3 in -near..=near,
+  b_by: fixed64x3 in -span..=span,
+) -> Near {
+  let u = (raw(a_by.x), raw(a_by.y), raw(a_by.z))
+  let v = (raw(b_by.x), raw(b_by.y), raw(b_by.z))
+  let r = (raw(a.x) - raw(b.x), raw(a.y) - raw(b.y), raw(a.z) - raw(b.z))
+  let sh = shares(
+    uu = dot(p = u, q = u),
+    vv = dot(p = v, q = v),
+    uv = dot(p = u, q = v),
+    ur = dot_gap(p = u, q = r),
+    vr = dot_gap(p = v, q = r),
+  )
+  let on = (
+    point_lane(from = raw(a.x), by = u.x, s = sh),
+    point_lane(from = raw(a.y), by = u.y, s = sh),
+    point_lane(from = raw(a.z), by = u.z, s = sh)
+  )
+  let gap = (
+    apart(r = r.x, u = u.x, v = v.x, s = sh),
+    apart(r = r.y, u = u.y, v = v.y, s = sh),
+    apart(r = r.z, u = u.z, v = v.z, s = sh)
+  )
+  return Near(on = on, gap = gap)
+}
+
+// Small, so that the nearest points often lie within both.
+every(
+  a: fixed64x3 in -8..=8,
+  a_by: fixed64x3 in -8..=8,
+  b: fixed64x3 in -8..=8,
+  b_by: fixed64x3 in -8..=8,
+  s: fixed64 in 0..=1,
+  t: fixed64 in 0..=1,
+) {
+  let n = nearest(a = a, a_by = a_by, b = b, b_by = b_by)
+  let other = n.on - n.gap
+  // Each point on its segment, within a step a lane.
+  let first = Boxes.Box(least = min(a, a + a_by), greatest = max(a, a + a_by))
+  let second = Boxes.Box(least = min(b, b + b_by), greatest = max(b, b + b_by))
+  Boxes.holds(of = Boxes.grown(of = first, by = fixed64x3(0.00002)), point = n.on)
+  Boxes.holds(of = Boxes.grown(of = second, by = fixed64x3(0.00004)), point = other)
+  // The squared distance is convex in both shares: its slopes are zero within, or lead away at the ends.
+  let along = sum(a_by * n.gap)
+  let back = sum(b_by * n.gap)
+  let slack = (sum(abs(a_by)) + sum(abs(b_by))) / 32768 + 0.00002
+  along <= slack or all(abs(n.on - a) <= 0.00002)
+  along >= -slack or all(abs(n.on - (a + a_by)) <= 0.00002)
+  back >= -slack or all(abs(other - b) <= 0.00004)
+  back <= slack or all(abs(other - (b + b_by)) <= 0.00004)
+  // Mirrored or turned, the answer mirrors or turns with it.
+  let m = nearest(a = -a, a_by = -a_by, b = -b, b_by = -b_by)
+  all(m.on == -n.on) and all(m.gap == -n.gap)
+  let r = nearest(
+    a = (a.y, a.z, a.x),
+    a_by = (a_by.y, a_by.z, a_by.x),
+    b = (b.y, b.z, b.x),
+    b_by = (b_by.y, b_by.z, b_by.x),
+  )
+  all(r.on == (n.on.y, n.on.z, n.on.x)) and all(r.gap == (n.gap.y, n.gap.z, n.gap.x))
+  // No pair of points is nearer.
+  let w = (a + a_by * s) - (b + b_by * t)
+  sum(w * w) + sum(abs(n.gap)) / 8192 + 0.0001 >= sum(n.gap * n.gap)
+}
+
+example {
+  // Crossing a step apart.
+  let c = nearest(a = (-1, 0, 0), a_by = (2, 0, 0), b = (0, -1, 1), b_by = (0, 2, 0))
+  all(c.on == (0, 0, 0)) and all(c.gap == (0, 0, -1))
+  // Parallel: of the many nearest pairs, the one nearest the first's start, either way the second runs.
+  let p = nearest(a = (0, 0, 0), a_by = (10, 0, 0), b = (5, 1, 0), b_by = (2, 0, 0))
+  all(p.on == (5, 0, 0)) and all(p.gap == (0, -1, 0))
+  let q = nearest(a = (0, 0, 0), a_by = (10, 0, 0), b = (7, 1, 0), b_by = (-2, 0, 0))
+  all(q.on == (5, 0, 0)) and all(q.gap == (0, -1, 0))
+  // End to end.
+  let e = nearest(a = (0, 0, 0), a_by = (1, 0, 0), b = (3, 1, 0), b_by = (0, 1, 0))
+  all(e.on == (1, 0, 0)) and all(e.gap == (-2, -1, 0))
+  // A point and a segment; two points.
+  let d = nearest(a = (1, 1, 0), a_by = (0, 0, 0), b = (0, 0, 0), b_by = (3, 0, 0))
+  all(d.on == (1, 1, 0)) and all(d.gap == (0, 1, 0))
+  let o = nearest(a = (1, 1, 1), a_by = (0, 0, 0), b = (0, 0, 0), b_by = (0, 0, 0))
+  all(o.gap == (1, 1, 1))
+  // Rounded once a lane: the exact point is (0.9, 0.3, 0) and the gap (-0.1, 0.3, 0).
+  let f = nearest(a = (0, 0, 0), a_by = (3, 1, 0), b = (1, 0, 0), b_by = (0, 0, 0))
+  raw(f.on.x) == 58982 and raw(f.on.y) == 19661 and raw(f.gap.x) == -6554 and raw(f.gap.y) == 19661
+}
+
+// Two capsules' cores of up to 2 m, near each other.
+usual(a: fixed64x3 in -2..=2, a_by: fixed64x3 in -2..=2, b: fixed64x3 in -2..=2, b_by: fixed64x3 in -2..=2) {
+  nearest(a = a, a_by = a_by, b = b, b_by = b_by)
+}
