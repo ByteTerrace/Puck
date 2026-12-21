@@ -70,6 +70,8 @@ What to look for when reading the listing (examples from `experimental/vNext/spe
 - Calls that failed to inline (e.g., `Zorder.key3` calling `Bits.spread3`).
 - Slow integer divisions where a shift, multiply, or single-pass formula fits.
 
+**A long loop of a tick** (40 µs or more on one Deck core for the most steps it allows) runs on several cores by itself if its steps are free of each other (`experimental/vNext/spec/plan.md` §4). `puckc ask Module.function <world path>` says how many steps a core takes at a time, or the line that keeps the loop on one core. The usual mend: declare a `stack` buffer that each step uses anew inside the loop, and write results into a buffer that is copied after the loop if a step can `return` or `break`. Check with `puckc run <world path> --ticks n --cores k`: the state is the same for every `k`.
+
 ## 6. Check prices with `puckc prices`
 
 Run `puckc prices` from `experimental/vNext/` to print usual and longest Steam Deck estimates for every `experimental/vNext/src/std` CPU export, `usual` block, `by the worlds` line, and world tick, and compare them against `experimental/vNext/spec/prices.txt` (`experimental/vNext/bootstrap/Compiler/Products/Prices.cs`).

@@ -38,13 +38,20 @@ public abstract record Apart {
     public sealed record Meeting(Span A, Span B);
 
     /// <summary>Asks about <paramref name="l"/>, which stands in the body of <paramref name="f"/>. Functions that it calls are read from <paramref name="m"/>.</summary>
-    public static Apart Of(Module m, Function f, Loop l) => new Steps(m, f, l).Answer();
+    /// <param name="faults">Whether whoever runs the steps lets the fault of the earliest one stand, and drops it if a step before that one left the loop. Without that, a step that may fault is not free.</param>
+    public static Apart Of(Module m, Function f, Loop l, bool faults = false) => Asked(m, faults)(f, l);
+
+    /// <summary>Asks about many loops of one module, as <see cref="Of"/> does about one, and reads each function that they call once.</summary>
+    public static Func<Function, Loop, Apart> Asked(Module m, bool faults = false) {
+        var summaries = new Dictionary<string, Steps.Summary?>(StringComparer.Ordinal);
+        return (f, l) => new Steps(m, f, l, faults, summaries).Answer();
+    }
 }
 
 /// <summary>Reads one function for <see cref="Apart"/>: where its addresses lie, what its values can be, and what a loop carries.</summary>
 sealed class Steps {
     /// <summary>A whole range of values, both ends included.</summary>
-    readonly record struct Ends(BigInteger Low, BigInteger High) {
+    internal readonly record struct Ends(BigInteger Low, BigInteger High) {
         public static Ends operator +(Ends a, Ends b) => new(a.Low + b.Low, a.High + b.High);
         public static Ends operator *(Ends a, BigInteger by) => by.Sign < 0 ? new(a.High * by, a.Low * by) : new(a.Low * by, a.High * by);
         public Ends Both(Ends b) => new(BigInteger.Min(Low, b.Low), BigInteger.Max(High, b.High));
@@ -69,10 +76,10 @@ sealed class Steps {
     sealed record Access(Instr By, bool Writes, Line? At, Line? Near, Ends Bytes);
 
     /// <summary>What a function reads and writes through each of its parameters, in bytes from the pointer, and what else it does.</summary>
-    sealed record Summary(Dictionary<int, Ends> Reads, Dictionary<int, Ends> Writes, bool Elsewhere, bool Keeps, string? Stops);
+    internal sealed record Summary(Dictionary<int, Ends> Reads, Dictionary<int, Ends> Writes, bool Elsewhere, bool Keeps, string? Stops);
 
-    /// <summary>What a value is on one way through a body: <c>Of + Plus</c>, or a constant when <c>Of</c> is empty.</summary>
-    readonly record struct Known(string Of, BigInteger Plus);
+    /// <summary>What a value is on one way through a body: <c>Of + Plus</c>, or a constant when <c>Of</c> is empty. If it <c>Wraps</c>, the sum holds in the low bits only, and says nothing of an order or an address.</summary>
+    readonly record struct Known(string Of, BigInteger Plus, bool Wraps = false);
 
     /// <summary>More ways than this through a body, or more states of an inner loop, and what a loop carries counts as unknown.</summary>
     const int Ways = 512;
@@ -84,6 +91,8 @@ sealed class Steps {
     readonly Module module;
     readonly Function function;
     readonly Loop? loop;
+    /// <summary>Whether a step may stop with a fault.</summary>
+    readonly bool faults;
     readonly Dictionary<string, Summary?> summaries;
     readonly Dictionary<string, Instr> made = new(StringComparer.Ordinal);
     /// <summary>The loop and the place among its parameters of each value that a loop hands to its body.</summary>
@@ -94,10 +103,8 @@ sealed class Steps {
     /// <summary>The bases whose address goes into memory anywhere in the function: a pointer read from memory may be one of them. Null stands for one that nothing names.</summary>
     HashSet<string?>? kept;
 
-    public Steps(Module module, Function function, Loop loop) : this(module, function, loop, new(StringComparer.Ordinal)) { }
-
-    Steps(Module module, Function function, Loop? loop, Dictionary<string, Summary?> summaries) {
-        (this.module, this.function, this.loop, this.summaries) = (module, function, loop, summaries);
+    public Steps(Module module, Function function, Loop? loop, bool faults, Dictionary<string, Summary?> summaries) {
+        (this.module, this.function, this.loop, this.faults, this.summaries) = (module, function, loop, faults, summaries);
         foreach (var i in Rewrite.All(function.Body)) {
             foreach (var d in i.Defines) made[d.Name] = i;
             if (i is Loop l) {
@@ -412,6 +419,12 @@ sealed class Steps {
                     var (a, b) = (Read(x.A, now), Read(x.B, now));
                     return b.Of == "" ? a with { Plus = x.Op == Arith.Add ? a.Plus + b.Plus : a.Plus - b.Plus } : a.Of == "" && x.Op == Arith.Add ? b with { Plus = a.Plus + b.Plus } : null;
                 }
+                // The number of a draw counts so.
+                case Binary { Op: Arith.Add or Arith.Sub, Mode: Mode.Wrap, Result.Type: { IsInt: true, Lanes: 1 } } x: {
+                    var (a, b) = (Read(x.A, now), Read(x.B, now));
+                    return a.Of != "" && b.Of == "" && !b.Wraps ? new(a.Of, x.Op == Arith.Add ? a.Plus + b.Plus : a.Plus - b.Plus, true)
+                        : a.Of == "" && b.Of != "" && !a.Wraps && x.Op == Arith.Add ? new(b.Of, a.Plus + b.Plus, true) : null;
+                }
                 case Binary { Op: Arith.And or Arith.Or, Result.Type: { Kind: Kind.Bool, Lanes: 1 } } x: {
                     var (a, b) = (Read(x.A, now), Read(x.B, now));
                     var decides = x.Op == Arith.And ? BigInteger.Zero : BigInteger.One;
@@ -420,7 +433,7 @@ sealed class Steps {
                 case Unary { Op: UnaryOp.Not, Result.Type: { Kind: Kind.Bool, Lanes: 1 } } x: return Read(x.A, now) is { Of: "" } n ? new("", 1 - n.Plus) : null;
                 case Compare { A.Type: { IsInt: true, Lanes: 1 } or { Kind: Kind.Bool, Lanes: 1 } } x: {
                     var (a, b) = (Read(x.A, now), Read(x.B, now));
-                    if (a.Of != b.Of) return null;
+                    if (a.Of != b.Of || a.Wraps || b.Wraps) return null;
                     var by = a.Plus.CompareTo(b.Plus);
                     return new("", x.Op switch { Cmp.Eq => by == 0, Cmp.Ne => by != 0, Cmp.Lt => by < 0, Cmp.Le => by <= 0, Cmp.Gt => by > 0, _ => by >= 0 } ? 1 : 0);
                 }
@@ -448,7 +461,7 @@ sealed class Steps {
         var k = at.At - (at.Of.Index ? 1 : 0);
         if (WaysOf(at.Of, [k]) is not { } ways) return null;
         var next = ways.Where(w => w.While is not { Of: "" } x || !x.Plus.IsZero).Select(w => w.Next[0]).Distinct().ToList();
-        return counts[name] = next is [var one] && one.Of == name ? (at.Of.Inits[k], one.Plus, at.Of) : null;
+        return counts[name] = next is [{ Wraps: false } one] && one.Of == name ? (at.Of.Inits[k], one.Plus, at.Of) : null;
     }
 
     // ---- what a value can be
@@ -561,7 +574,7 @@ sealed class Steps {
                 foreach (var (k, bytes) in does.Writes) Add(true, args[k], bytes);
                 return null;
             }
-            case Pir.Fault: return "a step may stop here with a fault";
+            case Pir.Fault: return faults ? null : "a step may stop here with a fault";
             case Atomic or CallPointer or CpuId or Xcr0: return "a step does this in its order";
             default: return null;
         }
@@ -595,7 +608,7 @@ sealed class Steps {
         if (module.Functions.FirstOrDefault(f => f.Name == name) is not { } f) {
             return summaries[name] = module.Externals.FirstOrDefault(e => e.Name == name) is { Effect: Effect.Pure } ? new([], [], false, false, null) : null;
         }
-        var own = new Steps(module, f, null, summaries);
+        var own = new Steps(module, f, null, faults, summaries);
         var accesses = new List<Access>();
         string? stops = null;
         foreach (var i in Rewrite.All(f.Body)) stops ??= own.Touched(i, accesses);

@@ -75,7 +75,7 @@ public sealed partial class Lowering {
     }
 
     /// <summary>A function of this module as its callers call it. Its effect follows from its callees, so a kept body does not hold it.</summary>
-    Function Called(FunctionSymbol f) => Of(f, (l, g) => l.Plain(g)) is var made && made.Effect == f.Effect && made.Inbound == f.Inbound ? made : made with { Effect = f.Effect, Inbound = f.Inbound };
+    Function Called(FunctionSymbol f) => Of(f, (l, g) => g.Steps ? l.Simulation(g) : l.Plain(g)) is var made && made.Effect == f.Effect && made.Inbound == f.Inbound ? made : made with { Effect = f.Effect, Inbound = f.Inbound };
 
     Module Module() {
         var all = new List<Function>();
@@ -139,11 +139,23 @@ public sealed partial class Lowering {
             var at = b.Emit(v => new Load(v, env, 40 + 8 * input.Index), input.Name, PType.Ptr);
             b.Set(input, input.Type is Ty.Owner or { InPlace: true } ? [at] : b.LoadAll(input.Type.InputLayout, input.Type is Ty.Record ? -1 : 0, input.Type, at));
         }
+        foreach (var p in f.Parameters) {
+            b.Set(p, [b.Parameter(p.Name, p.Type.Leaves.Single())]);
+        }
+        if (f.Clock is { } clock) {
+            b.Set(clock, [b.Emit(v => new Load(v, env, 0), "clock", PType.Of(Kind.U64))]);
+        }
         b.Run(f.Body);
         foreach (var field in module.Fields.Where(x => b.Writes(f.Body, x.Variable))) {
             b.StoreAll(layout!, field.Variable.Index, b.Get(field.Variable), self);
         }
-        return b.Finish(f.Name, Seq<PType>.Empty, Effect.Sim, []) with { Holds = layout is null ? Seq<int>.Empty : new[] { Formats.Measure.Of(layout.Root, layout.Rule).Size, 0 } };
+        if (f.Given is var (state, given)) {
+            b.Set(state, [self]);
+            b.Set(given, [env]);
+            b.Run(f.After);
+        }
+        return b.Finish(f.Name, Seq<PType>.Empty, Effect.Sim, []) with { Holds = layout is null ? Seq<int>.Empty
+            : new[] { Formats.Measure.Of(layout.Root, layout.Rule).Size, 0 }.Concat(f.Parameters.Select(p => p.Type is Ty.Ref of ? Formats.Measure.Of(of.Target.InMemory(), LayoutRule.State).Size : 0)).ToArray() };
     }
 
     /// <summary>Lowers <c>migrate(old, new, env) -&gt; u32</c> to update the initialized <c>new</c> block and return 0 to accept.</summary>
@@ -174,11 +186,12 @@ public sealed partial class Lowering {
         var results = f.Result.Leaves.ToArray();
         b.Run(f.Body);
         var holds = f.Parameters.SelectMany(p => p.Type.Leaves.Select((t, i) => i == 0 && t == PType.Ptr ? Held(p.Type) : 0)).ToArray();
-        return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Holds = holds.Any(h => h > 0) ? holds : Seq<int>.Empty, Takes = Taken(f) };
+        return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Takes = Taken(f), Holds = holds.Any(h => h > 0) ? holds : Seq<int>.Empty };
     }
 
     /// <summary>The bytes behind a pointer of type <paramref name="t"/>, or 0 where the type does not say.</summary>
     static int Held(Ty t) => t switch {
+        Ty.Ref { Target.IsOpen: true } or Ty.View { Element.IsOpen: true } => 0,
         Ty.Ref r => Formats.Measure.Of(r.Target.InMemory(), LayoutRule.State).Size,
         Ty.View { Count: { } n } v when n * (long)v.Stride <= int.MaxValue => (int)n * v.Stride,
         _ => 0,
@@ -517,10 +530,10 @@ public sealed partial class Lowering {
                     Eval(d.Call);
                     break;
                 case MemoryWrite w: {
-                    var (at, offset) = Address(w.At);
+                    var (at, offset, past) = Address(w.At);
                     var values = Eval(w.Value);
-                    for (var i = 0; i < values.Length; i++) {
-                        Add(new Pir.Store(values[i], at, offset + OffsetIn(w.Type, i)));
+                    foreach (var (v, p) in values.Zip(Places(w.Type))) {
+                        Add(new Pir.Store(v, at, offset + p.Offset) { Past = [.. past, .. p.Past] });
                     }
                     if (w.Holds is { } held) {
                         Set(held, values);
@@ -890,8 +903,8 @@ public sealed partial class Lowering {
                 case MemoryRead { Holds: { } held } when now.TryGetValue(held, out var known):
                     return known;
                 case MemoryRead m: {
-                    var (at, offset) = Address(m.At);
-                    Value[] made = [.. m.Type.Leaves.Select((t, i) => Emit(v => new Load(v, at, offset + OffsetIn(m.Type, i)), "t", t))];
+                    var (at, offset, past) = Address(m.At);
+                    Value[] made = [.. m.Type.Leaves.Zip(Places(m.Type), (t, p) => Emit(v => new Load(v, at, offset + p.Offset) { Past = [.. past, .. p.Past] }, "t", t))];
                     if (m.Holds is { } name) {
                         Set(name, made);
                     }
@@ -911,6 +924,9 @@ public sealed partial class Lowering {
                 }
                 case Advance a: {
                     var from = One(a.From);
+                    if (a.Over is { } over) {
+                        return Known(a) is not { } step ? [Emit(v => new Indexed(v, from, One(a.By), 1) { Of = over.Shape }, "p", PType.Ptr)] : step.Nth == 0 ? [from] : [Emit(v => new Offset(v, from, 0) { Past = [step] }, "p", PType.Ptr)];
+                    }
                     if (a.By is Literal n && n.Range.Low >= 0 && n.Range.Low * a.Stride <= int.MaxValue) {
                         return n.Range.Low == 0 ? [from] : [Emit(v => new Offset(v, from, (int)(n.Range.Low * a.Stride)), "p", PType.Ptr)];
                     }
@@ -1088,7 +1104,7 @@ public sealed partial class Lowering {
                     Kind.Fixed32 => Scaled(Float(Signed(low)), 1f / 65536),
                     Kind.I32 => Signed(low),
                     Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.Snorm16 or Kind.Float16 or Kind.Float32
-                        or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 or Kind.Ptr => low,
+                        or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 or Kind.Open or Kind.Ptr => low,
                     Kind.Fixed64 or Kind.Unit64 => throw new UnreachableException($"`{kind}` is read as two words above"),
                 };
             }
@@ -1130,13 +1146,26 @@ public sealed partial class Lowering {
         }
 
         /// <summary>Splits off a constant byte offset in <c>0..=int.MaxValue / 2</c> for a load or store, using zero otherwise.</summary>
-        (Value Base, int Offset) Address(Expr at) {
+        (Value Base, int Offset, Seq<Distance> Past) Address(Expr at) {
             while (at is Vouched v) {
                 Doubted(v);
                 at = v.At;
             }
-            return at is Advance { By: Literal n } a && n.Range.Low >= 0 && n.Range.Low * a.Stride <= int.MaxValue / 2 ? (One(a.From), (int)(n.Range.Low * a.Stride)) : (One(at), 0);
+            if (at is Advance { Over: not null } open) {
+                return Known(open) is { } step ? (One(open.From), 0, step.Nth == 0 ? [] : [step]) : (One(at), 0, []);
+            }
+            return at is Advance { By: Literal n } a && n.Range.Low >= 0 && n.Range.Low * a.Stride <= int.MaxValue / 2 ? (One(a.From), (int)(n.Range.Low * a.Stride), []) : (One(at), 0, []);
         }
+
+        /// <summary>The distance of a step over a type left open if it is to a member or by a constant number of elements, else null.</summary>
+        static Distance? Known(Advance a) => a.Member >= 0 ? new Distance(a.Over!.Shape, a.Member, true) : a.By is Literal { Range.Low: var n } && n >= 0 && n <= ushort.MaxValue ? new Distance(a.Over!.Shape, (int)n, false) : null;
+
+        /// <summary>Where the values that hold a <paramref name="type"/> lie in it, with what depends on a type left open.</summary>
+        static IEnumerable<(int Offset, Seq<Distance> Past)> Places(Ty type) => type switch {
+            { IsOpen: false } => type.Leaves.Select((_, i) => (OffsetIn(type, i), (Seq<Distance>)[])),
+            Ty.Record r => r.Members.SelectMany((m, i) => Places(m.Type).Select(p => i == 0 ? p : (p.Offset, [new Distance(r.Shape, i, true), .. p.Past]))),
+            _ => [(0, [])],
+        };
 
         /// <summary>During <c>Believed</c>, emits <c>Prove</c> checks for <c>A + Plus &lt;= B</c> facts on <paramref name="v"/>.</summary>
         void Doubted(Vouched v) {
@@ -1284,6 +1313,9 @@ public sealed partial class Lowering {
             return values;
         }
 
+        /// <summary>What a call hands over for the type that its callee leaves open.</summary>
+        static Filler[] Given(Ty? with) => with is null ? [] : [new Filler.Type(with.Shape)];
+
         Value[] Call(Invoke i) {
             if (i.Callee is Callee.Given || i.Args.Any(a => a is Handed)) return Giving(i);
             // Pass scalar int/fixed range proofs so inlining keeps caller bounds.
@@ -1292,10 +1324,10 @@ public sealed partial class Lowering {
             var results = Results(i.Type.Leaves);
             switch (i.Callee) {
                 case Callee.Local l:
-                    Add(new Pir.Call(results, l.Function.Name, args.ToArray()));
+                    Add(new Pir.Call(results, l.Function.Name, args.ToArray()) { With = Given(l.With) });
                     break;
                 case Callee.Outside o:
-                    Add(new Pir.Call(results, o.External.Name, args.ToArray()));
+                    Add(new Pir.Call(results, o.External.Name, args.ToArray()) { With = Given(o.With) });
                     break;
                 case Callee.HostEntry h: {
                     var entry = Emit(v => new Load(v, args[0], HostTable.Offset(h.Index)), HostTable.Entries[h.Index].Name, PType.Ptr);

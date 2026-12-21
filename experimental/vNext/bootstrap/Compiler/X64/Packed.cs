@@ -9,6 +9,8 @@ public enum PackedOp : byte {
     Constant, Add, Sub, Mul, And, Or, Xor, Min, Max,
     /// <summary>Of <c>u8x32</c> alone: sum and difference held to 0..=255, lanes that are the same, and lanes chosen by a mask.</summary>
     AddHeld, SubHeld, Matches, Blend,
+    /// <summary>Any bitwise function of three vectors, whose table is <see cref="Operation.Number"/> (<see cref="Pir.Ternary"/>). ISA 2 only.</summary>
+    Table,
     ShiftLeft, ShiftRight, Not, SwapBytes, Load, Store,
     /// <summary>Extract lane, insert lane, broadcast scalar to all lanes, and assemble vector from four scalars.</summary>
     Lane, Insert, Broadcast, Build,
@@ -287,6 +289,12 @@ public sealed partial class Selector {
                 ByLane(b.Result, k => new(Code.Arith, [made.New(kind)], [Lane(x, k), Lane(y, k)]) { Arith = b.Op, Mode = b.Mode, Kind = kind });
                 return true;
             }
+            case Ternary t:
+                Give(t.Result, Pack(t.Result.Type.Kind, PackedOp.Table, t.Table, Whole(t.A), Whole(t.B), Whole(t.C)));
+                return true;
+            case Unary { Op: UnaryOp.Not } u when Packed(u.A.Type):
+                Give(u.Result, Pack(u.A.Type.Kind, PackedOp.Not, 0, One(u.A)));
+                return true;
             case Unary { A.Type: { Kind: Kind.U64, Lanes: 4 } } u: {
                 var x = Scalars(u.A);
                 ByLane(u.Result, k => new(Code.Unary, [made.New(Kind.U64)], [x[k]]) { UnaryOp = u.Op, Kind = Kind.U64 });
@@ -295,9 +303,6 @@ public sealed partial class Selector {
             case Unary { Op: UnaryOp.Bswap } u when Packed(u.A.Type):
                 // pshufb reverses the bytes of each lane under a constant mask.
                 Give(u.Result, Pack(Kind.U32, PackedOp.SwapBytes, 0, One(u.A), Lanes(Kind.U32, [0x00010203, 0x04050607, 0x08090A0B, 0x0C0D0E0F])));
-                return true;
-            case Unary u when Packed(u.A.Type):
-                Give(u.Result, Pack(Kind.U32, PackedOp.Not, 0, One(u.A)));
                 return true;
             case Select s when Packed(s.Result.Type):
                 Give(s.Result, Pack(s.Result.Type.Kind, PackedOp.Select, 0, One(s.Cond), One(s.A), One(s.B)));
@@ -417,6 +422,13 @@ public sealed partial class Emitter {
             }
             case PackedOp.Shuffle: a.ShuffleWords(to, Vector(u[0]), o.Number); break;
             case PackedOp.ShiftLeft or PackedOp.ShiftRight: a.ShiftWords(to, Vector(u[0]), o.Number, o.PackedOp == PackedOp.ShiftLeft); break;
+            case PackedOp.Not: {
+                var ones = Fresh(X15);
+                a.Whole(0x76, ones, ones, ones);
+                a.Whole(0xEF, to, Vector(u[0]), ones);
+                break;
+            }
+            case PackedOp.Table: Table(o, to); break;
             case PackedOp.Add: Whole(o.Kind == Kind.U8 ? 0xFC : 0xD4); break;
             case PackedOp.Sub when o.Kind == Kind.U8: Whole(0xF8); break;
             case PackedOp.AddHeld: Whole(0xDC); break;
@@ -430,7 +442,7 @@ public sealed partial class Emitter {
             case PackedOp.Xor: Whole(0xEF); break;
             // `vpmuludq` multiplies the low halves: selection packs a product of words only where both are proved below 2^32 (IsHalves).
             case PackedOp.Mul: Whole(0xF4); break;
-            case PackedOp.Constant or PackedOp.Sub or PackedOp.Min or PackedOp.Max or PackedOp.Not or PackedOp.SwapBytes or PackedOp.Insert or PackedOp.Align or PackedOp.Halves
+            case PackedOp.Constant or PackedOp.Sub or PackedOp.Min or PackedOp.Max or PackedOp.SwapBytes or PackedOp.Insert or PackedOp.Align or PackedOp.Halves
                 or PackedOp.Select or PackedOp.Rnds2 or PackedOp.Msg1 or PackedOp.Msg2 or PackedOp.CpuId or PackedOp.CpuLane or PackedOp.Store or PackedOp.Lane:
                 throw new UnreachableException($"`{o.PackedOp}` has no `u64x4` form here");
             default:
@@ -515,6 +527,7 @@ public sealed partial class Emitter {
                 a.Bind(done);
                 break;
             }
+            case PackedOp.Table: Table(o, to); break;
             case PackedOp.Add or PackedOp.Sub or PackedOp.Mul or PackedOp.And or PackedOp.Or or PackedOp.Xor or PackedOp.Min or PackedOp.Max or PackedOp.ShiftLeft
                 or PackedOp.ShiftRight or PackedOp.Not or PackedOp.SwapBytes or PackedOp.Insert or PackedOp.Msg1 or PackedOp.Msg2 or PackedOp.Align or PackedOp.Halves:
                 InPlace(o, to);
@@ -524,6 +537,18 @@ public sealed partial class Emitter {
             default:
                 throw new UnreachableException($"`{o.PackedOp}` names no packed operation");
         }
+    }
+
+    /// <summary>Emits a <c>vpternlog</c>, which overwrites its first input. An input that is in the result's register already is exchanged with the first, and the table with it.</summary>
+    void Table(Operation o, Xmm to) {
+        var (x, y, z, table) = (Vector(o.Uses[0]), Vector(o.Uses[1]), Vector(o.Uses[2]), (byte)o.Number);
+        if (x != to && (y == to || z == to)) {
+            var third = y != to;
+            (x, y, z) = third ? (z, y, x) : (y, x, z);
+            if (!Plants.Has(Plants.Exchanged)) table = Pir.Ternary.Exchanged(table, third);
+        }
+        a.Move(to, x);
+        a.Ternary(to, y, z, table, o.Kind == Kind.U32 ? 16 : 32, o.Kind == Kind.U64);
     }
 
     /// <summary>Emits an in-place packed operation. A commutative one whose second operand is in the result's register runs over that one.</summary>

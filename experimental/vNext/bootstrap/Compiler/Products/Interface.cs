@@ -128,6 +128,12 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 case Ty.Plain { Limits: { } b } p: b.Write(table.U8(11).U8((int)p.Type.Kind).U8(p.Type.Lanes), p.Type.Kind); break;
                 case Ty.Plain p: table.U8(1).U8((int)p.Type.Kind).U8(p.Type.Lanes); break;
                 case Ty.Special s: table.U8(2).Str(s.Name); break;
+                case Ty.Open o: table.U8(18).Str(o.Name); break;
+                case Ty.Record { Of: { } given } r: {
+                    var (bare, of) = (Of(r with { Of = null }), Of(given));
+                    table.U8(19).U32(bare).U32(of);
+                    break;
+                }
                 case Ty.Population p: With(15, p.Element).Str(p.Field).U32(p.Count); break;
                 case Ty.Record { Names: var (field, count) } r: table.U8(16).Str(r.Home ?? "").Str(field).U32(count); break;
                 case Ty.Record r: {
@@ -233,7 +239,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         w.U8(facts.Count);
         foreach (var fact in facts) {
             w.Str(fact.Said).Str(fact.Plus.ToString(CultureInfo.InvariantCulture)).U8(fact.Names.Count);
-            foreach (var n in fact.Names) w.U8(n.Of + 1).U32((uint)n.Leaf).Str(n.Times.ToString(CultureInfo.InvariantCulture));
+            foreach (var n in fact.Names) w.U8(n.Of + 1).U32((uint)n.Leaf).Str(n.Times.ToString(CultureInfo.InvariantCulture)).U8(n.Lane + 1);
         }
     }
 
@@ -242,7 +248,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         for (var k = 0; k < facts.Length; k++) {
             var (said, plus) = (r.Str("fact", "PLN99"), BigInteger.Parse(r.Str("fact", "PLN99"), CultureInfo.InvariantCulture));
             var of = new FactName[r.U8("fact name count")];
-            for (var i = 0; i < of.Length; i++) of[i] = new(r.U8("fact name") - 1, (int)r.U32("fact leaf"), long.Parse(r.Str("fact factor", "PLN99"), CultureInfo.InvariantCulture));
+            for (var i = 0; i < of.Length; i++) of[i] = new(r.U8("fact name") - 1, (int)r.U32("fact leaf"), long.Parse(r.Str("fact factor", "PLN99"), CultureInfo.InvariantCulture), r.U8("fact lane") - 1);
             facts[k] = new(of, plus, said);
         }
         return facts;
@@ -348,6 +354,8 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 return new Ty.Plain(lanes == 1 ? PType.Of(kind) : PType.Vec(kind, lanes), tag == 11 ? Bounds.Read(ref r, kind) : null);
             }
             case 2: return new Ty.Special(r.Str("special type", "PLN99"));
+            case 18: return new Ty.Open(r.Str("type parameter name", "PLN99"));
+            case 19: return At(ref r, table) is Ty.Record bare ? bare with { Of = At(ref r, table) } : throw new Refusal("PLN99", $"Type given before byte {r.Position} does not go into a struct; recompile the module");
             case var said and (3 or 10 or 14 or 3 | WithFacts or 10 | WithFacts or 14 | WithFacts): {
                 var form = said & ~WithFacts;
                 var (home, name) = (Home(r.Str("struct module", "PLN99")), r.Str("struct name", "PLN99"));

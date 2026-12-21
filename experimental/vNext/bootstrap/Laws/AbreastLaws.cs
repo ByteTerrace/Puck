@@ -170,6 +170,8 @@ static class AbreastLaws {
         var module = Inliner.Run(made.Modules["A"].Pir!, roots);
         module = module with { Functions = module.Functions.Select(f => f with { Body = Counted(f.Body) }).ToArray() };
         using var native = Native.Load(module, roots);
+        // Where this processor has ISA 2, the same loops with their logic in tables (Compiler.Tables).
+        using var upper = Tier.UpperRuns ? Native.Load(module, roots, tier: Tier.Upper) : null;
         var (now, before) = (new Cost(Linker.Compile(module, roots, false), Zen2.Core), (Cost?)null);
         try {
             Abreast.Left = true;
@@ -210,10 +212,12 @@ static class AbreastLaws {
                     var where = $"{what}, a at {at}, b at {second}, n = {n}, m = {m}, k = {length}";
                     var result = new Interpreter(alone, after).Call(roots[k], args)[0][0];
                     if (passes.Differs(roots[k], memory, args, after, result) is { } wrong) throw new LawFailure($"{where}: {wrong}");
-                    var bytes = memory.AsSpan().ToArray();
-                    long got;
-                    unsafe { fixed (byte* p = bytes) got = native.Call(roots[k], (long)p + at, (long)p + second, n, m, length); }
-                    Assert.True((uint)got == (uint)result && bytes.AsSpan().SequenceEqual(after), $"{where}: the machine code leaves other bytes, or returns {(uint)got} and not {result}");
+                    foreach (var code in new[] { native, upper }.OfType<Native>()) {
+                        var bytes = memory.AsSpan().ToArray();
+                        long got;
+                        unsafe { fixed (byte* p = bytes) got = code.Call(roots[k], (long)p + at, (long)p + second, n, m, length); }
+                        Assert.True((uint)got == (uint)result && bytes.AsSpan().SequenceEqual(after), $"{where}: the machine code{(code == upper ? " for ISA 2" : "")} leaves other bytes, or returns {(uint)got} and not {result}");
+                    }
                     runs++;
                 }
             }

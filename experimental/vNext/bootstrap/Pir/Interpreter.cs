@@ -40,6 +40,12 @@ public sealed class Interpreter(Module module, byte[] memory) {
     /// <summary>Observes instruction entry and completion with live SSA values. Terminators only enter.</summary>
     public Action<Instr, IReadOnlyDictionary<string, BigInteger[]>, bool>? Observe { get; set; }
 
+    /// <summary>
+    /// Gets an optional choice of the ranges that a <see cref="Split"/> runs, given its count and grain, in the order in which they run. They must cover every step once.
+    /// Without it, one range runs all steps in order.
+    /// </summary>
+    public Func<uint, int, IEnumerable<(uint From, uint To, uint Place)>>? Ranges { get; init; }
+
     /// <summary>Gets or sets the remaining instruction budget before throwing.</summary>
     public long Steps { get; set; } = long.MaxValue;
 
@@ -186,6 +192,11 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case Deposit d:
                 Set(d.Result, [d.Extracts ? Int.Extract(d.Result.Type.Kind, V(d.Bits)[0], V(d.Mask)[0]) : Int.Deposit(d.Result.Type.Kind, V(d.Bits)[0], V(d.Mask)[0])]);
                 break;
+            case Ternary t: {
+                var (a, b, c) = (V(t.A), V(t.B), V(t.C));
+                Set(t.Result, [.. Enumerable.Range(0, t.Result.Type.Lanes).Select(k => Int.Ternary(t.Result.Type.Kind, t.Table, a[a.Length == 1 ? 0 : k], b[b.Length == 1 ? 0 : k], c[c.Length == 1 ? 0 : k]))]);
+                break;
+            }
             case MatchLanes m:
                 Set(m.Result, [.. V(m.A).Zip(V(m.B), (a, b) => a == b ? 255 : BigInteger.Zero)]);
                 break;
@@ -373,6 +384,30 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 for (var k = 0; k < c.Results.Count; k++) {
                     Set(c.Results[k], results[k]);
                 }
+                break;
+            }
+            case Split s: {
+                var count = (uint)V(s.Count)[0];
+                // The first step that left the loop, and what it says if it is the first of a range that ended in a fault.
+                var (left, wrong) = ((BigInteger)count, (Refusal?)null);
+                foreach (var (from, to, place) in Ranges?.Invoke(count, s.Grain) ?? (count == 0 ? [] : [(0u, count, 0u)])) {
+                    if (from >= to || to > count || place >= Split.Places) {
+                        throw new InvalidOperationException($"A range of `split` must hold a step, end by {count} and have a place below {Split.Places}; found {from}..{to} at place {place}");
+                    }
+                    if (from > left) {
+                        continue;
+                    }
+                    try {
+                        var at = Call(s.Body, V(s.Context), [from], [to], [place])[0][0];
+                        if (at < from || at > to) {
+                            throw new InvalidOperationException($"`@{s.Body}` ran the steps {from}..{to} and returned {at}");
+                        }
+                        if (at < to) (left, wrong) = (at, null);
+                    } catch (Refusal r) when (r.Code == "fault") {
+                        (left, wrong) = (from, r);
+                    }
+                }
+                Set(s.Result, wrong is null ? [left] : throw wrong);
                 break;
             }
             case If i: {

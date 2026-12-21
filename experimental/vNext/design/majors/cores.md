@@ -1,17 +1,27 @@
 # One tick on several cores
 
-**This page ends** when it stands in [`spec/plan.md`](../../spec/plan.md) and [`spec/abi.md`](../../spec/abi.md).
+**This page ends** when what is open below is built or dropped. What stands is in [`spec/plan.md`](../../spec/plan.md#loops-on-several-cores),
+[`spec/abi.md`](../../spec/abi.md#8-a-loop-on-several-cores) and [`spec/pir.md`](../../spec/pir.md#39-steps-on-several-cores).
 
-A tick runs on one core. Where the steps of a loop are free of each other they can run on any number, in any order, with the same bits.
+## Open
 
-**What to build**
-- The compiler takes a free loop ([`Lower/Apart.cs`](lanes.md)) whose price is large enough to pay for the hand-over, makes its body a function of the module, `(context, from, to)`, and calls the host with it. The author writes nothing.
-- The host hands ranges to its workers and returns when all are done. The one who calls works too, so one core alone is right as well. Workers are there from the start; nothing is made in a tick.
-- Sums, least and greatest are gathered by range in a fixed order. For whole numbers any order gives the same; anything else is not free.
+- **A fault that stays in its world.** `Faults` in the stub already ends a call without ending the process, for each range of a loop. The tick of a world becomes such a
+  call as well, and `Team.split` then hands the fault of its earliest range to that call instead of ending the process.
+- **Whole instances.** Two module instances whose ticks touch nothing of each other are free as a whole. The schedule would hand them out as it does ranges.
 
-**Take care of:** a world that is itself on a worker; several worlds that tick at once; a fault inside a range (see the owner's decision of 08:12: only that world stops); saves at one instant; the longest tick that a plan is admitted by (it may count on one core only); random
-draws (by number, not by order); what `puckc prices` says.
+## All decide, then it is applied
 
-**Before that:** hand in the question for each of many bodies. Then this, and the fault that stays in its world after it.
+Not to be built now. Two things in one tick: the first in the loop takes the gem, and one who is struck down cannot strike back. What is wanted is that all decide on the
+same state, that it is applied after that, and that ties are drawn. A loop written so is free by itself. Today an author writes the two halves by hand, as `Moths.steer` does
+with `next`. One word could say it:
 
-**Measure:** the moths of Night Shift with 256 and with 4,096 on this PC and on the Deck: one, two, four cores.
+```puck
+for i in 0..count at once {
+  if gem.taken_by == none and near(a = fighters[i].at, b = gem.at) { gem.taken_by = i }
+}
+```
+
+- Inside, a place that the loop writes reads as it was before the loop. What a step writes is seen after the last step.
+- If two steps write one place, the author says who wins, for example `gem.taken_by = i by next(draws)` for the least draw, and by step on a tie. Without a rule it is an error
+  that names both writes.
+- The compiler keeps the old value of a place only where a step reads what another one may write. That is what [Apart](../../bootstrap/Compiler/Lower/Apart.cs) finds out now.

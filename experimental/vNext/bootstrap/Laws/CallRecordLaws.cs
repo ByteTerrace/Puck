@@ -66,6 +66,11 @@ public static class CallRecordLaws {
                     Console.WriteLine("  a gallery model, not recorded: held by reading");
                     continue;
                 }
+                // Each caller has a version of its own, with its block and the block's values in it: no record says what one like this is given.
+                if (m.Symbol!.Functions.FirstOrDefault(f => f.Name == b.Function) is { } takes && takes.Parameters.Any(p => p.Type is Ty.Behaviour)) {
+                    Console.WriteLine("  it takes behaviour, not recorded: held by reading");
+                    continue;
+                }
                 if (called.Count == 0) {
                     problems.Add($"{line}: no world record calls `{full}`; remove the block or add a calling world");
                     continue;

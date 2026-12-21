@@ -70,7 +70,7 @@ public sealed class Abreast {
     List<Instr>? Turned(Loop l) {
         if (Apart.Of(module, function, l) is not Apart.Free { Leaves: false } free || free.Counts.Count != l.Results.Count) return null;
         if (free.Unless.Any(m => m.A.Step != 1 || m.B.Step != 1)) return null;
-        var steps = new Steps(module, function, l);
+        var steps = new Steps(module, function, l, false, new(StringComparer.Ordinal));
         try {
             return steps.Last() is not { } last ? null : l.Index && l.Results.Count == 0 && last.Others.Count == 0 ? Known(l, steps, free, (int)Math.Min(last.Plus + 1, Most + 1)) : Asked(l, steps, free, last);
         } catch (Unfit) {

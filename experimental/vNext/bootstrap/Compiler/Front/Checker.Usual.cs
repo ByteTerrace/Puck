@@ -112,7 +112,7 @@ sealed partial class Checker {
             else first.Add(line);
         }
         before = null;
-        if (call is not { Callee: Callee.Local(var g) }) {
+        if (call is not { Callee: Callee.Local(var g, var with) }) {
             if (!bound.Type.IsUnknown) Error("X008", said.Span, new($"`usual` block must end with a call to `{beside}`") { Help = $"End the block with a direct call to `{beside}(...)`." }, Stand(said.Span, ""));
             return null;
         }
@@ -122,7 +122,7 @@ sealed partial class Checker {
         // A block goes into the wrapper as it is, so the variables around it that it names are passed in under their own names.
         Variable[] around = [.. call.Args.OfType<Handed>().SelectMany(Roots).Distinct().Where(locals.ContainsValue)];
         var copy = new FunctionSymbol(current.Name + FunctionSymbol.Copy, s) { Node = "it is the copy of a call that a `usual` block prices", Result = call.Type };
-        foreach (var k in drawn) copy.Parameters.Add(new Variable(g.Parameters[k].Name, g.Parameters[k].Type, VariableKind.Parameter, said.Span, copy.Parameters.Count));
+        foreach (var k in drawn) copy.Parameters.Add(new Variable(g.Parameters[k].Name, with is null ? g.Parameters[k].Type : g.Parameters[k].Type.Closed(with), VariableKind.Parameter, said.Span, copy.Parameters.Count));
         copy.Parameters.AddRange(around);
         var args = call.Args.Select((a, k) => drawn.IndexOf(k) is var at && at >= 0 ? new Read(Whole(copy.Parameters[at])) : a).ToArray();
         copy.Body = new Statement[] { new Leave(new Invoke(call.Callee, args)) };
@@ -139,7 +139,7 @@ sealed partial class Checker {
 
     /// <summary>Returns the call to <paramref name="beside"/> inside an expression tree, or null.</summary>
     static Invoke? Within(object? e, string beside) => e switch {
-        Invoke { Callee: Callee.Local(var g) } call when g.Name == beside || g.Name.StartsWith(beside + "'", StringComparison.Ordinal) => call,
+        Invoke { Callee: Callee.Local(var g, _) } call when g.Name == beside || g.Name.StartsWith(beside + "'", StringComparison.Ordinal) => call,
         Expr => e.GetType().GetProperties().Where(p => p.GetIndexParameters().Length == 0 && typeof(Expr).IsAssignableFrom(p.PropertyType)).Select(p => Within(p.GetValue(e), beside)).FirstOrDefault(c => c is not null),
         _ => null,
     };
@@ -162,13 +162,17 @@ sealed partial class Checker {
 public static class Plants {
     public const string DrawnAsWritten = "drawn as written", RedrawAsCase = "redraw as a case", Blended = "blended";
     /// <summary>Range-checker fault selectors: unscaled step range, off-by-one <c>&lt;</c> guard, rounded-down upper bound, omitted last Bernstein coefficient, omitted final loop iteration, and a write by index that reaches only the near end of the index's range. <c>LastKept</c>: after a call with a block, the variable that the block writes last counts as unchanged. <c>BlockUnseen</c>: what a fact says of the result beside a variable stands, though a block of the call wrote it.</summary>
-    public const string InSteps = "in steps", GuardShort = "guard short", FactShort = "fact short", RelationShort = "relation short", BreakUnseen = "break unseen", SelfUnseen = "self unseen", MemberShort = "member short", RoundedDown = "rounded down", CoefficientShort = "coefficient short", TurnShort = "turn short", WriteShort = "write short", HoleNamed = "a hole named", LastKept = "last kept", BlockUnseen = "a block unseen";
+    public const string InSteps = "in steps", GuardShort = "guard short", FactShort = "fact short", RelationShort = "relation short", BreakUnseen = "break unseen", SelfUnseen = "self unseen", MemberShort = "member short", SumUnstopped = "sum unstopped", RoundedDown = "rounded down", CoefficientShort = "coefficient short", TurnShort = "turn short", WriteShort = "write short", HoleNamed = "a hole named", LastKept = "last kept", BlockUnseen = "a block unseen";
+    /// <summary>Faults of scripts: each <c>wait</c> one tick short, and a local that only the next turn of a loop reads not kept (front/scripts-plants).</summary>
+    public const string WaitShort = "wait short", TurnUnkept = "turn unkept";
     /// <summary>Machine code of trials that subtracts where the function adds (front/examples).</summary>
     public const string OtherCode = "other code";
     /// <summary>A pass that asks for the target and does not note it, so that both targets get the code of one (x86/ends).</summary>
     public const string Unasked = "unasked";
     /// <summary>Deposits and extracts that take the mask for the bits, in code for ISA 2 alone (front/examples).</summary>
     public const string Swapped = "swapped";
+    /// <summary>A <c>vpternlog</c> that runs over its second or third input with the table of its first (x86/tables).</summary>
+    public const string Exchanged = "exchanged";
     static readonly AsyncLocal<string?> now = new();
     public static string? Now { get => now.Value; set => now.Value = value; }
     public static bool Has(string plant) => Now == plant;

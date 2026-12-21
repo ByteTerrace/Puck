@@ -314,7 +314,7 @@ public static class FormulaLaws {
             }
             var one = k switch {
                 Kind.I32 => 1, Kind.Unit64 => BigInteger.One << 62,
-                Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Ptr => 65536,
+                Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Open or Kind.Ptr => 65536,
             };
             var (low, high) = k == Kind.Unit64 ? One((-1, 1), (0, 1)) : One((-1, 1), (0, 1), (0, 10), (-300, 300), (-4096, 4096), (-32000, 32000), (5, 6), (3, 3));
             if (name == "d") {
@@ -356,7 +356,7 @@ public static class FormulaLaws {
             free = rng.Next(3) == 0;
             Span[] ranges = [.. Names.Select(n => Range(n.Name, n.Type))];
             var gives = k switch { Kind.Fixed32 => F(Shape.Convert, k, 1, Alone(Kind.Fixed64, 1, size)), Kind.Bool => Truth(size), Kind.I64 => Whole(size),
-                Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.Fixed64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Ptr => scaled ? Scaled(lanes, rng.Next(1, 5)) : Make(k, lanes, size),
+                Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.Fixed64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Open or Kind.Ptr => scaled ? Scaled(lanes, rng.Next(1, 5)) : Make(k, lanes, size),
             };
             // Above 192 bits, a non-power-of-two constant divisor exercises 4-word by 1-word division.
             if (Least > 0 && k == Kind.Fixed64 && rng.Next(3) == 0) gives = F(Shape.Div, k, lanes, gives, Number(k, One("3", "7", "0.3")));
@@ -442,7 +442,7 @@ public static class FormulaLaws {
         };
         string Word(string r) => c.Gives.Type switch {
             Kind.Bool => $"if {r} then 1 else 0", Kind.I64 => r, Kind.Fixed32 => $"raw(fixed64({r}))",
-            Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.Fixed64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Ptr => $"raw({r})",
+            Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.Fixed64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Open or Kind.Ptr => $"raw({r})",
         };
         var lane = c.Gives.Lanes switch { 1 => "r", 2 => "(if lane == 0 then r.x else r.y)", _ => "(if lane == 0 then r.x else if lane == 1 then r.y else r.z)" };
         var first = c.Way == 5 ? $"let v: fixed64x2 = (v0, v1) {lets}let r: {t} = {e}" : $"let r = f{i}({string.Join(", ", Names.Select(n => $"{n.Name} = {(n.Lanes == 1 ? n.Name : "(v0, v1)")}"))})";
@@ -462,7 +462,7 @@ public static class FormulaLaws {
             var at = 0;
             var given = Names.SelectMany(n => Enumerable.Range(0, n.Lanes).Select(l => {
                 var raw = folded[i][at++];
-                return $"{n.Name}{(n.Lanes > 1 ? l : "")} = {n.Type switch { Kind.I32 or Kind.U32 => $"{raw}", Kind.Unit64 => $"unit_raw({raw})", Kind.Fixed32 => $"fixed32(from_raw({raw}))", Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Ptr => $"from_raw({raw})" }}";
+                return $"{n.Name}{(n.Lanes > 1 ? l : "")} = {n.Type switch { Kind.I32 or Kind.U32 => $"{raw}", Kind.Unit64 => $"unit_raw({raw})", Kind.Fixed32 => $"fixed32(from_raw({raw}))", Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Open or Kind.Ptr => $"from_raw({raw})" }}";
             }));
             text.Append($"const c{i}: i64 = g{i}({string.Join(", ", given)}, lane = 0) export fn h{i}() -> i64 {{ return c{i} }}\n");
         }

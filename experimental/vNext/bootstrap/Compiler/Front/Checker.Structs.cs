@@ -9,7 +9,7 @@ public sealed partial class Checker {
 
     /// <summary>Returns the lane parameter and allowed lane counts for <paramref name="s"/>, or null; reports invalid clauses once.</summary>
     (string Span, List<int> Counts)? LanesOfStruct(string name, Syntax s) {
-        if (s.Kind != SyntaxKind.Struct || s.Child(SyntaxKind.Where) is not { } clause) {
+        if (s.Kind != SyntaxKind.Struct || s.Child(SyntaxKind.Where) is not { } clause || AnyOf(s) is not null) {
             return null;
         }
         if (structLanes.TryGetValue(name, out var known)) {
@@ -65,6 +65,7 @@ public sealed partial class Checker {
 
     /// <summary>Resolves a lane-instantiated type syntax such as <c>Box(3)</c>, <c>Box(N)</c>, or <c>Boxes.Box(2)</c>.</summary>
     Ty LanedType(Syntax s, Token n, string name) {
+        if (GivenStruct(s) is { } given) return given;
         var count = s.Nodes[0];
         int? lanes = count.Kind == SyntaxKind.Name && chosen is { Span.Length: > 0 } c && c.Span == count.Text ? c.Lanes
             : Whole(count, "a number of lanes") is { } whole ? (int)Math.Min(whole, int.MaxValue) : null;

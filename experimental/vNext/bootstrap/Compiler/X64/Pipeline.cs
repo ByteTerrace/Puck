@@ -293,7 +293,8 @@ public sealed class Pipeline {
         var whole = done + (uses.HasFlag(Uses.Later) ? 1 : 0);
         if (stored) {
             kept[stores++ % kept.Length] = (place, done);
-            done = whole = Math.Max(done, Free(Core.Stores, Math.Max(start, address), 1) + 1);
+            // Zen 4 stores 64 bytes in four steps of its two store units, one each 2 cycles (design/zen4/evex).
+            done = whole = Math.Max(done, Free(Core.Stores, Math.Max(start, address), i.Size == 64 ? 4 : 1) + 1);
         }
         void Out(Uses use, int r, long when, bool memory = false) {
             if ((uses & use) == 0 || memory) {
@@ -371,7 +372,9 @@ public sealed class Pipeline {
     /// reach, and after that row's delay beyond it. Otherwise take the later of L1 and store data plus its forwarding cycles.</remarks>
     long Load(Place p, long from, bool slower, bool vector, bool folded) {
         var (load, forward) = (Core.Load, Core.Forward);
-        var at = Free(Core.Loads, from, 1) + (vector ? load.Vector : slower ? load.Scaled : load.Plain);
+        // Zen 4 loads 64 bytes in two steps, one each cycle and a cycle later than 32 (design/zen4/evex): of its three load units two take vectors.
+        var full = p.Size == 64;
+        var at = Free(Core.Loads, from, full ? 3 : 1) + (vector ? load.Vector : slower ? load.Scaled : load.Plain) + (full ? 1 : 0);
         for (var k = stores - 1; k >= Math.Max(0, stores - kept.Length); k--) {
             var (s, there) = kept[k % kept.Length];
             if (s.Where.Of != p.Where.Of || s.Where.Index != p.Where.Index || s.Where.At >= p.Where.At + p.Size || p.Where.At >= s.Where.At + s.Size) {
