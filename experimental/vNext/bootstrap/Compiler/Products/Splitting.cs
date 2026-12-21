@@ -76,9 +76,8 @@ public static class Splitting {
             }
         }, Abreast.May);
         var grains = new Dictionary<Loop, int>(ReferenceEqualityComparer.Instance);
-        var cpu = tried.Loops.Any(l => l.Steps is not null) ? Inliner.Run(tried.Made, [.. roots, .. tried.Made.Functions.Select(f => f.Name).Where(n => n.EndsWith(Split.Written, StringComparison.Ordinal))], pieces: pieces) : m;
         foreach (var (loop, steps, why) in tried.Loops) {
-            var time = steps is null ? 0 : Time(cpu, steps, loop, stages, pieces);
+            var time = steps is null ? 0 : Time(tried.Made, steps, loop, stages, pieces);
             if (steps is not null && time < Least) continue;
             if (steps is not null) grains[loop] = (int)Math.Max((loop.Bound + Ranges - 1) / Ranges, (long)((Range * (ulong)loop.Bound + time - 1) / time));
             decisions.Add(new(free[loop].Function, loop, grains.GetValueOrDefault(loop), time, why, loop));
@@ -114,8 +113,14 @@ public static class Splitting {
     /// The usual picoseconds of all steps of a loop: those of one, or of a few together, times their number. A loop that may work on 32 bytes at once does so only as it is written, so that is what
     /// it takes. A loop inside a step counts for its limit, unless that says nothing.
     /// </summary>
-    static ulong Time(Module cpu, string steps, Loop loop, Stages stages, Pieces? pieces) {
-        if (cpu.Functions.Any(f => f.Name == steps + Split.Written)) return Priced(cpu, steps + Split.Written);
+    /// <remarks>
+    /// What is put into the steps is decided for them alone, by the calls among what they reach. In the whole module it hangs on how often others call the same functions as well, and then the
+    /// price, and the image with it, would not follow from the function that has the loop (<see cref="Pieces.Split(Digest)"/>).
+    /// </remarks>
+    static ulong Time(Module made, string steps, Loop loop, Stages stages, Pieces? pieces) {
+        var written = made.Functions.Any(f => f.Name == steps + Split.Written);
+        var cpu = Inliner.Run(made, [written ? steps + Split.Written : steps], pieces: pieces);
+        if (written) return Priced(cpu, steps + Split.Written);
         var one = Of(1);
         var together = (int)Math.Min(Together, loop.Bound);
         return Times(one < Light ? Of(together) / (ulong)together : one, (ulong)loop.Bound);

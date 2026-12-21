@@ -149,10 +149,59 @@ public static unsafe class CoresLaws {
 
     public static void Run(int seed, int runs) {
         var rng = new Random(seed);
+        Kept();
         Drawn(rng, 25 * runs);
         foreach (var name in new[] { "fill", "sums", "lanes", "counted", "later", "numbered", "scratch", "left", "found", "flood", "smoke", "wrong" }) {
             Assert.True(Differs(Source, name, rng, runs) is null, Differs(Source, name, new Random(seed), runs) ?? $"`{name}` differs in some run of seed {seed}");
         }
+    }
+
+    /// <summary>
+    /// Whether a session that keeps what it decided about a function makes the image that a build from nothing makes, when another function calls the same ones more or less often: then they are
+    /// put in or not. With twenty turns inside, that alone decided whether the loop was worth several cores.
+    /// </summary>
+    static void Kept() {
+        static Source Text(int calls) => new("pair.puck", $$"""
+            module Pair
+
+            export state { a: [u64; 512] b: [u64; 512] c: u64 = 0 }
+
+            fn mix(x: u64, k: u64) -> u64 {
+              var y = wrap(x * 6364136223846793005 + k)
+              y = y ^ (y >> 29)
+              y = wrap(y * 1442695040888963407 + k)
+              y = y ^ (y >> 31)
+              y = wrap(y * 2862933555777941757 + k)
+              y = y ^ (y >> 27)
+              y = wrap(y * 3202034522624059733 + k)
+              y = y ^ (y >> 33)
+              y = wrap(y * 3935559000370003845 + k)
+              return y ^ (y >> 28)
+            }
+
+            fn all(from: [u64; 512], to: &[u64; 512]) {
+              for i in 0..512 {
+                var y = mix(x = from[i] | 1, k = 1)
+                for k in 0..20 { y = wrap(y * 6364136223846793005 + k) ^ 5 }
+                y = mix(x = y, k = 2)
+                for k in 0..20 { y = wrap(y * 6364136223846793005 + k) ^ 9 }
+                to[i] = mix(x = y, k = 3)
+              }
+            }
+
+            tick {
+              all(from = a, to = b)
+              {{string.Join("\n  ", Enumerable.Range(0, calls).Select(k => $"c = mix(x = c, k = {k + 3})"))}}
+            }
+
+            """.ReplaceLineEndings("\n"));
+        static Digest Image(Session s, int calls) {
+            var c = s.Compile([Text(calls)], false);
+            Assert.True(c.Succeeded, string.Join('\n', c.Diagnostics));
+            return c.Modules["Pair"].Image;
+        }
+        var kept = new Session();
+        foreach (var calls in new[] { 1, 14, 20, 0, 5 }) Assert.Equal(Image(new Session(), calls), Image(kept, calls), $"with {calls} calls beside the loop, the image from nothing and that of a session");
     }
 
     /// <summary>

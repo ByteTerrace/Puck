@@ -736,8 +736,8 @@ sealed class Steps {
 
     /// <summary>
     /// Whether the bytes of the load or store <paramref name="access"/> at the steps from <paramref name="first"/> up to and without <paramref name="past"/> can be read even
-    /// where no step touches them. It trusts nothing that is proved inside the loop, only the numbers of the steps, what is known before it, and what a <c>stack</c>, a parameter or a
-    /// loaded pointer holds.
+    /// where no step touches them. It trusts nothing that is proved inside the loop, only the numbers of the steps, what is known before it, and what a <c>stack</c>, a parameter
+    /// or a loaded pointer holds.
     /// </summary>
     /// <param name="under">Conditions that hold there.</param>
     public bool Readable(Instr access, long first, long past, IReadOnlyList<(Value Condition, bool Holds)> under) {
