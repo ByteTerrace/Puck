@@ -97,11 +97,11 @@ fn named(text: [u8], name: [u8]) -> bool {
   return true
 }
 
-// Parses an unsigned decimal integer at the cursor (up to 19 digits).
+// Parses an unsigned decimal integer at the cursor (up to 20 digits, as `Texts.number`).
 fn digits(r: &Texts.Cursor) -> u64? {
   let text = r.rest
   var n: u64 = 0
-  while n < min(length(text), 19) and text[n] >= '0' and text[n] <= '9' bound 19 { n += 1 }
+  while n < min(length(text), 20) and text[n] >= '0' and text[n] <= '9' bound 20 { n += 1 }
   let value = Texts.number(text = text[0..n]) else { return none }
   r.rest = text[n..]
   return value

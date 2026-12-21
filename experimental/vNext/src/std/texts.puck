@@ -103,32 +103,45 @@ every(n: u32 in 0..=8, value: u32) {
   n >= 4 and Views.equal(a = r.rest, b = text[4..n])
 }
 
-/// Parses `text` as a 1-19 digit unsigned decimal integer without leading zeros (except `"0"`), or returns `none`.
+/// Parses `text` as an unsigned decimal integer of 1 to 20 digits without leading zeros (except `"0"`), or returns
+/// `none` if it is not one or exceeds `u64`.
 export fn number(text: [u8]) -> u64? {
-  if length(text) == 0 or length(text) > 19 { return none }
+  if length(text) == 0 or length(text) > 20 { return none }
   if length(text) > 1 and text[0] == '0' { return none }
   var v: u64 = 0
   for i in 0..length(text) {
     let c = text[i]
     if c < '0' or c > '9' { return none }
-    v = sat(sat(v * 10) + u64(c - '0'))
+    v = v * 10 + u64(c - '0') else { return none }
   }
   return v
 }
 
-every(n: u64, text: [u8]) {
+every(n: u64, digit: u8 in 0..10, text: [u8]) {
   let w = stack(Writer)
   w.to = stack([u8; 24])
   put_number(w = &w, value = n)
   let wrote = written(w = &w) else { return false }
-  let back = number(text = wrote) else { return length(wrote) == 20 }
+  let back = number(text = wrote) else { return false }
   back == n
+  // One digit more is read where the number fits, and never after a leading zero.
+  let one = stack([u8; 1])
+  one[0] = '0' + digit
+  put(w = &w, text = one)
+  let longer = written(w = &w) else { return false }
+  let more = number(text = longer) else { return n == 0 or n * 10 + digit > 18446744073709551615 }
+  more == n * 10 + digit
   let read = number(text = text) else { return true }
-  length(text) < 20
+  length(text) <= 20
   w.used = 0
   put_number(w = &w, value = read)
   let same = written(w = &w) else { return false }
   Views.equal(a = same, b = text)
+}
+
+example {
+  let most = number(text = "18446744073709551615") else { return }
+  most == 18446744073709551615
 }
 
 // The pieces of a sealed input, for the usual block after `put`.
