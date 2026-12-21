@@ -2904,7 +2904,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Returns the place whose facts are tracked for a local variable or a memory read, or null if there is none.</summary>
-    internal static Place? Named(Expr e) => Unled(e) is Read { Place: var p } ? p : Unled(e) is MemoryRead { Holds: { } held } ? Whole(held) : null;
+    internal static Place? Named(Expr e) => Unled(e) is Read { Place: var p } ? p : Unled(e) is MemoryRead { Holds: { } held } ? Whole(held) : Unled(e) is Sampled { Holds: { } sampled } ? Whole(sampled) : null;
 
     /// <summary>How far back through `let`s made from `let`s a fact is followed.</summary>
     const int MostDerived = 6;

@@ -7,7 +7,7 @@ namespace Puck.Compiler;
 /// <summary>Identifies what a variable represents inside checked code; each maps to a set of PIR values at run time.</summary>
 public enum VariableKind {
     Local, Parameter, State, Old, Input, Number,
-    /// <summary>Value held at a memory location (<see cref="MemoryRead.Holds"/>).</summary>
+    /// <summary>Value held at a memory location (<see cref="MemoryRead.Holds"/>) or in a snapshot (<see cref="Sampled.Holds"/>).</summary>
     Place,
 }
 
@@ -153,6 +153,10 @@ public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int St
     /// <summary>Subtracted sampled value computed in exact integers before float conversion, or null.</summary>
     public Sampled? Less { get; init; }
     public Moment At { get; init; }
+    /// <summary>The name of this value in range proofs, for a number read with <c>latest</c>: the snapshot does not change while a shader runs.</summary>
+    public Variable? Holds { get; init; }
+    /// <summary>Where a value read with <c>latest</c> is stored, so that a proof can name one lane of a vector.</summary>
+    public ShownPlace? Source { get; init; }
     public override bool Eager => false;
 }
 
@@ -166,6 +170,8 @@ public sealed record ShownPlace(Variable Field, int Offset, Seq<(Expr Index, int
     public UInt128[][]? Rows { get; init; }
     /// <summary>World-supplied constant parameter, if applicable.</summary>
     public Variable? Number { get; init; }
+    /// <summary>The struct that this is a member of, or a lane of a member of, and the index of the member.</summary>
+    public (ShownPlace Struct, int Member)? MemberOf { get; init; }
     /// <summary>The population that this is a member of, as long as nothing has asked whether it lives. Its place is the last index.</summary>
     public ShownPlace? Home { get; init; }
     /// <summary>Whether a member of a population is the one that stood here a tick before. Else nothing lies between the two ticks.</summary>
