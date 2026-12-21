@@ -8,6 +8,7 @@ public static class UsualLaws {
     // `apart` divides by `to`, unless `to` is a number written in the call that the compiler turns into a mask. `near` has a question whose share the cases set, and a loop in one arm, so that it stays a jump.
     const string Text = """
         module U
+        import Sorts
 
         fn apart(x: u64, to: u64 in 1..) -> u64 { return x - x % to }
 
@@ -53,10 +54,22 @@ public static class UsualLaws {
           for i in 0..16 { v[i] = wrap(x + u64(i)) }
           total(v = v)
         }
+
+        // Sorts.by_key on keys already in order: its insertion sort leaves by its `return` in every case, and its rank and radix sorts are
+        // never reached.
+        fn sorted(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
+          return Sorts.by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+        }
+
+        usual(x: u64 in 0..1000) {
+          let keys = stack([u64; 48])
+          for i in 0..48 { keys[i] = wrap(x + u64(i)) }
+          sorted(keys = keys, ids = stack([u32; 48]), room = stack([u64; 48]), room_ids = stack([u32; 48]))
+        }
         """;
 
     static Dictionary<string, Usuals.Priced> Priced() {
-        var made = new Session().Compile([new Source("U.puck", Text)], true);
+        var made = new Session().Compile([new Source("U.puck", Text), Files.Read(Paths.Root, Path.Combine("src", "std", "sorts.puck"))], true);
         Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics));
         return Usuals.Price(made.Modules, made.Modules["U"], Compiler.X64.Zen2.Core).ToDictionary(p => p.Name is null ? p.Function : $"{p.Function} {p.Name}");
     }
@@ -73,6 +86,8 @@ public static class UsualLaws {
         // The cases count the turns; the share of the loop's exit must not keep the walk inside it, or the divisions after it go unpriced.
         var (one, sixteen) = (all["total one"], all["total sixteen"]);
         if (sixteen.Usual <= one.Usual) return $"sixteen turns of `total` cost {sixteen.Usual} ps, no more than {one.Usual} ps for one";
+        // Loops that the cases never reach do not turn to the limit of their views' length.
+        if (all["sorted"].Usual > 100_000_000) return $"Sorts.by_key on 48 keys in order cost {all["sorted"].Usual} ps";
         return "";
     }
 
@@ -86,6 +101,6 @@ public static class UsualLaws {
                 Plants.Now = null;
             }
         }
-        Console.WriteLine($"front/usual: 5 blocks priced alone, and the 3 planted faults noticed");
+        Console.WriteLine($"front/usual: 6 blocks priced alone, and the 3 planted faults noticed");
     }
 }

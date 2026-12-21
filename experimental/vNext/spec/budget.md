@@ -56,7 +56,8 @@ These runs measure each branch’s taken share, each loop’s mean iterations, a
 the `none` and redraw shares printed beside the estimated time. The usual
 estimate takes each branch’s more frequent direction, charges the minority share
 as 23-cycle mispredictions, and adds that share of the minority path’s extra cost.
-A jump out of a loop takes no share: the loop ends after its measured turns.
+A jump out of a loop takes no share: the loop ends after its measured turns,
+and a loop that no case reached turns once.
 `puckc prices --weave` prices each block again on the same cases with every call
 kept a call, so that each function it reaches runs as its own body, on Zen 2 and
 Zen 4: the gap is what weaving the functions together gives.

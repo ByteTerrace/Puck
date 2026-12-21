@@ -243,7 +243,9 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             Seen[i] = (p + part * weight, w + weight);
         }
 
-        public Module Shared(Module copy, double scale) => Mapped(copy, i => !Seen.TryGetValue(i, out var s) || s.Whole == 0 ? i : i switch {
+        // A loop that no case reached turns no times: the walk, which takes ways no share decides (an exit of a loop, a part of an `and`),
+        // charges it one turn where it would otherwise charge the limit of its count.
+        public Module Shared(Module copy, double scale) => Mapped(copy, i => !Seen.TryGetValue(i, out var s) || s.Whole == 0 ? i is Loop never ? never with { Usual = 0 } : i : i switch {
             If x => x with { Holds = s.Part / s.Whole * scale },
             Loop l => l with { Usual = s.Part / s.Whole },
             Compare x => x with { Holds = s.Part / s.Whole * scale },
