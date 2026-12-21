@@ -186,6 +186,8 @@ public static class Plants {
     public const string RowPast = "row past", LaterRow = "later row";
     /// <summary>A function's facts that are held impossible only where they leave a parameter no number, and not where one is the opposite of what the others prove (front/refused).</summary>
     public const string OppositeUnasked = "opposite unasked";
+    /// <summary>An <c>until</c> that is never asked while its script waits inside it (front/cases, cases/until.puck).</summary>
+    public const string UntilUnasked = "until unasked";
     /// <summary>A missing answer that is equal to every value (front/given).</summary>
     public const string NoneEqual = "none equal";
     /// <summary>A block in a table formula that is given the first number of its counter at every element (front/given).</summary>

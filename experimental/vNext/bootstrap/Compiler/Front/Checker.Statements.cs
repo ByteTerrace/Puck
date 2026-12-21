@@ -699,6 +699,7 @@ public sealed partial class Checker {
             case SyntaxKind.If: return If(s, result);
             case SyntaxKind.For: return For(s, result);
             case SyntaxKind.While: return While(s, result);
+            case SyntaxKind.Until: return Until(s, result);
             case SyntaxKind.Return when scripting is { } script && s.Nodes.Count == 0:
                 before = [Rests(script)];
                 flow.Dead = true;

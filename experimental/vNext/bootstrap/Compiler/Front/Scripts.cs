@@ -22,6 +22,14 @@ public sealed class ScriptSymbol(string name, Syntax syntax) {
     /// <summary>Number of the variant of the first <c>wait</c>, and how many an enum of one byte has room for.</summary>
     public const int First = 2, Most = 256 - First;
 
+    /// <summary>
+    /// Locals that no source can name, which a <c>wait</c> inside an <c>until</c> keeps: the tick at which the wait itself is over, since the script is asked
+    /// every tick there, and for a timed <c>until</c> the tick at which it ends, with how many <c>until</c>s stand around it.
+    /// </summary>
+    public const string Wake = FunctionSymbol.Made + "wake", Ends = FunctionSymbol.Made + "until";
+    /// <summary>Whether an <c>until</c> says a time and not a condition.</summary>
+    public static bool Timed(Syntax until) => until.Has("seconds") || until.Has("second") || until.Has("ticks") || until.Has("tick");
+
     /// <summary>The number input of a module that waits for seconds, which no source can name: the world fills it with its rate.</summary>
     public const string Rate = FunctionSymbol.Made + "rate";
     /// <summary>The most ticks per second that a world can have (<c>spec/lang.md §8</c>), and those of a module that no world has placed, as in an example.</summary>
@@ -182,6 +190,17 @@ public sealed partial class Checker {
                     Look(s.Nodes[^1]);
                     loops.RemoveAt(loops.Count - 1);
                     break;
+                case SyntaxKind.Until when s.Nodes.Count > 1:
+                    // What its condition reads is read again at every wait inside, as in a loop that turns.
+                    loops.Add(s);
+                    Within(() => {
+                        if (!scope.Exists(l => l.Name == ScriptSymbol.Wake)) Add(ScriptSymbol.Wake, Span.At(s.Span.Start), s.Nodes[1].Span.End, true, -1, () => Ty.U64);
+                        if (ScriptSymbol.Timed(s)) Add(ScriptSymbol.Ends + loops.Count(o => o.Kind == SyntaxKind.Until), Span.At(s.Span.Start), s.Nodes[1].Span.End, true, -1, () => Ty.U64);
+                        Look(s.Nodes[1]);
+                    });
+                    loops.RemoveAt(loops.Count - 1);
+                    foreach (var other in s.Nodes.Skip(2)) Look(other);
+                    break;
                 case SyntaxKind.Match:
                     foreach (var arm in s.All(SyntaxKind.Arm)) {
                         Within(() => {
@@ -212,14 +231,15 @@ public sealed partial class Checker {
                     continue;
                 }
                 // The name says whether the end counts: an edit from `0..=n` to `0..n` would else find a counter that stands at its end.
-                var member = l.Loop < 0 ? l.Name : l.Name + (loops.Exists(o => o.Span.Start == l.Loop && o.Token(TokenKind.Inclusive) is not null) ? "_last" : "_end");
+                // A local that no source can name is kept under a name that a layout takes.
+                var member = l.Loop < 0 ? l.Name.Replace(FunctionSymbol.Made, "_") : l.Name + (loops.Exists(o => o.Span.Start == l.Loop && o.Token(TokenKind.Inclusive) is not null) ? "_last" : "_end");
                 while (!members.Add(member)) member += "_";
                 kept.Add(new(l.Name, member, l.At, l.Loop, l.Type()));
             }
             return kept;
         }
         // The ends of a `for` are worked out once, so only its body runs again.
-        static bool Again(Syntax loop, Syntax n) => (loop.Kind == SyntaxKind.For ? loop.Nodes[^1] : loop).Span is var span && span.Start <= n.Span.Start && n.Span.End <= span.End;
+        static bool Again(Syntax loop, Syntax n) => (loop.Kind == SyntaxKind.For ? loop.Nodes[^1] : loop.Kind == SyntaxKind.Until ? loop.Nodes[0] : loop).Span is var span && span.Start <= n.Span.Start && n.Span.End <= span.End;
 
         // The type of a counter with the range of its two ends, and that of the end where it is no constant.
         (Ty Counter, Ty? Stop) Counter(Syntax s) {

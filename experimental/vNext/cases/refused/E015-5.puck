@@ -1,0 +1,11 @@
+module Doors
+state {
+  shut: bool = false
+  knocks: u32 = 0
+}
+tick {
+  // says E015 placeholder
+  until shut {
+    knocks = sat(knocks + 1)
+  }
+}

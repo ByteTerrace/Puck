@@ -100,6 +100,7 @@ export enum SyntaxKind: u8 {
   BehaviourType = 92
   Missing = 93
   Error = 94
+  Until = 95
 }
 
 /// One node in the flat syntax tree. Child entries are non-negative token indices or the bitwise complement of a node
@@ -1017,7 +1018,7 @@ positional fn is_alone(p: &Parser, idx: u32) -> bool {
 positional fn misspelt(p: &Parser) {
   if cur_k(&p) != .Name { return }
   let w = cw(&p)
-  if kw_has(w, .reserved) { return }
+  if kw_has(w, .reserved) or starts_until(&p) { return }
   let k1 = peek(&p, 1)
   if k1 == .CloseBrace or k1 == .End or nl(&p, wrap(p.at + 1)) {
     if nearest_in(w, .stops) != 0 and is_alone(&p, p.at) { let _ = slip(&p, .stops, .s_statement) }
@@ -1701,6 +1702,8 @@ positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
   } else if eq(w, "discard") and peek(&p, 1) != .OpenParen {
     take(&p)
     close(&p, mark, .Discard)
+  } else if starts_until(&p) {
+    until_statement(&p, mark)
   } else if eq(w, "wait") and starts_wait(&p) {
     wait_statement(&p, mark)
   } else if eq(w, "break") or eq(w, "continue") {
@@ -1776,6 +1779,30 @@ positional fn while_statement(p: &Parser, mark: u32) {
   }
   block(&p)
   close(&p, mark, .While)
+}
+
+// Whether `until` begins a part of a script that a condition or a time ends: one of them follows on its line. A name
+// `until` that is assigned or called is no such beginning.
+positional fn starts_until(p: &Parser) -> bool {
+  if not is_at(&p, "until") or nl(&p, wrap(p.at + 1)) { return false }
+  let k1 = peek(&p, 1)
+  return k1 == .Name or k1 == .Number or (p.scripted and k1 == .OpenParen)
+}
+
+// Parses `until cond { } else { }` and `until 3 seconds { }`.
+positional fn until_statement(p: &Parser, mark: u32) {
+  take(&p)
+  expression(&p)
+  let unit = cw(&p)
+  if not nl(&p, p.at) and (eq(unit, "second") or eq(unit, "seconds") or eq(unit, "tick") or eq(unit, "ticks")) {
+    take(&p)
+  }
+  block(&p)
+  if is_at(&p, "else") {
+    take(&p)
+    block(&p)
+  }
+  close(&p, mark, .Until)
 }
 
 positional fn wait_statement(p: &Parser, mark: u32) {

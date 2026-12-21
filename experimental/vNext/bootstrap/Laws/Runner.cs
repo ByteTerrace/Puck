@@ -55,6 +55,7 @@ public static class Runner {
         new("front/cases", CaseLaws.Hold, Within: 60),
         new("front/lookups", LookupLaws.Hold, Within: 60),
         new("front/given", GivenLaws.Hold, Within: 60),
+        new("front/until", UntilLaws.Hold, Within: 60),
         new("front/ranges-hold", WitnessLaws.Hold, seed => WitnessLaws.Hold(seed, 20, 20, 10_000), Within: 180),
         new("front/ranges-plants", WitnessLaws.Planted, Within: 180),
         new("front/scripts", ScriptLaws.Hold, seed => ScriptLaws.Hold(seed, 400), Within: 180),
