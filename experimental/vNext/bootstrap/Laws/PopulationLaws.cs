@@ -225,6 +225,10 @@ static class PopulationLaws {
           }
         }
         fn cull(of: &cells, goes: fn(c: Cell) -> bool) { for (id, c) in of { if goes(c = c) { of.remove(id) } } }
+        every(of: &cells, least: u32) {
+          cull(of = &of, goes = (c) { c.mark < least })
+          for c in of { c.mark >= least }
+        }
         fn most(of: cells) -> u32 {
           var best: u32 = 0
           for c in of { best = max(best, c.mark) }
@@ -307,6 +311,10 @@ static class PopulationLaws {
     public static void Hold(int seed) {
         var cases = new Session().Check([new Source("cases.puck", Cases), Standard("populations"), Standard("views")]);
         Assert.True(cases.All.Count == 0, string.Join('\n', cases.All));
+        // One place is passed over: the drawn list that shows it has that place, and the name of who is there.
+        const string Skips = "module Skips\nstruct Cell { mark: u32 = 0 }\nstate { cells: [Cell; ..=70] }\nfn cull(of: &cells) { for (id, c) in of { if id.place != 3 { of.remove(id) } } }\nevery(of: &cells, id: cells.Id) {\n  cull(of = &of)\n  of[id] == none\n}\n";
+        var skips = new Trials().Try(new Session().Check([new Source("skips.puck", Skips), Standard("populations"), Standard("views")])).Select(d => d.ToString()).ToList();
+        Assert.True(skips is [var shown] && shown.Contains("`of = [none, none, none, Cell(mark = 0)], id = 3`", StringComparison.Ordinal), $"a place that is passed over shows as {string.Join('\n', skips)}");
         foreach (var (code, line) in Refused) {
             var said = new Session().Check([new Source("refused.puck", $"module Refused\nstruct Cell {{ mark: u32 = 0 }}\nstate {{ cells: [Cell; ..=70] first: cells.Id }}\n{line}\n"), Standard("populations"), Standard("views")]).All.Select(d => d.Code).Distinct().ToList();
             Assert.True(said is [var only] && only == code, $"`{line}` is refused with {string.Join(", ", said)} and not {code}");

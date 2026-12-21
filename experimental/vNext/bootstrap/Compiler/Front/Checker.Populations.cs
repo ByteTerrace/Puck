@@ -266,6 +266,63 @@ public sealed partial class Checker {
         Ty.Record r => r.Names is not null || r.Members.All(m => GoesNameless(m.Type)), Ty.Enum { Optional: true, Some.Of: Ty.Record { Names: not null } } => true, _ => false,
     };
 
+    // ---- drawn by `every`
+
+    /// <summary>What a block `every` means by a name whose value is made of what is drawn.</summary>
+    readonly Dictionary<Variable, Variable> filled = [];
+
+    /// <summary>
+    /// Has `every(of: flock, id: flock.Id)` draw a list for the population, with `none` for each place that is free again, and a place for the name of a member.
+    /// </summary>
+    void DrawnFor(FunctionSymbol f) {
+        foreach (var (v, k) in f.Parameters.Select((v, k) => (v, k)).ToList()) {
+            Ty? of = v.Type switch {
+                Ty.View { Element: Ty.Population p } => new Ty.View(Ty.Enum.Perhaps(p.Element), false),
+                Ty.Record { Names: var (field, count) } when f.Parameters.Any(x => x.Type is Ty.View { Element: Ty.Population p } && p.Field == field) || filled.Any(d => f.Parameters.Contains(d.Key) && d.Value.Type is Ty.View { Element: Ty.Population p } && p.Field == field)
+                    => new Ty.Plain(PType.U32, new Bounds(0, Math.Min(count, Edges.Longest) - 1)),
+                _ => null,
+            };
+            if (of is null) continue;
+            var from = f.Parameters[k] = new Variable(v.Name, of, VariableKind.Parameter, v.Span, k);
+            filled[from] = new Variable(v.Name, v.Type, VariableKind.Local, v.Span);
+        }
+    }
+
+    /// <summary>What comes before the lines of such a block: each population takes a place for each item of its list, and those of `none` are free again.</summary>
+    List<Statement> FilledFrom(FunctionSymbol f) {
+        var steps = new List<Statement>();
+        var outer = current;
+        current = f;
+        foreach (var from in f.Parameters.Where(filled.ContainsKey)) {
+            var made = filled[from];
+            if (made.Type is not Ty.View { Element: Ty.Population p } view) {
+                // The first who has a place.
+                steps.Add(new Store(Whole(made), new Build(made.Type, new Expr[] { new Read(Whole(from)), Constant(Ty.U32, 1), Constant(Ty.U32, 0) })));
+                continue;
+            }
+            var (room, at) = Keep(new Buffer((int)Measure.Struct((StructType)p.InMemory(), LayoutRule.State).Size));
+            var crowd = new MemoryRead(p, at) { Viewed = true };
+            var kept = (Ty.Enum)((Ty.View)from.Type).Element;
+            var all = new Read(Whole(from));
+            var (count, many) = Keep(new Operate(Ty.U64, Arith.Min, Mode.Proved, Part(all, Ty.U64, 1, 1, -1), Constant(Ty.U64, p.Count)) { Range = new(0, p.Count) });
+            Read Turn() => new(Whole(new Variable("item", Ty.U32, VariableKind.Local, from.Span))) { Range = new(0, p.Count - 1) };
+            Count Each(Read turn, params Statement[] body) => new(turn.Place.Root, Constant(Ty.U32, 0), new Cast(Ty.U32, ConvertOp.Wrap, many) { Range = many.Range }, p.Count, body);
+            var (first, second) = (Turn(), Turn());
+            var (item, read) = Keep(Opened(new MemoryRead(kept, new Advance(Part(all, Ty.Ptr, 0, 1, -1), second, ((Ty.View)from.Type).Stride)) { Viewed = true }));
+            var (there, member) = Answer(read, (Ty.Maybe)read.Type);
+            var stride = new Ty.View(p.Element, false).Stride;
+            steps.AddRange([
+                room, count, new Store(Whole(made), new Build(view, new Expr[] { at })),
+                Each(first, new Do(Placing("take", f.Syntax, Occupancy(crowd, p, true), Generation(crowd, p, true)))),
+                Each(second, item, new Branch(there, new Statement[] { new MemoryWrite(p.Element, MemberAt(crowd, p, second), member) }, new Statement[] {
+                    new Do(Placing("leave", f.Syntax, Occupancy(crowd, p, true), second, View(new Ty.View(Byte, true), MemberAt(crowd, p, second), Constant(Ty.U64, stride)))),
+                })),
+            ]);
+        }
+        current = outer;
+        return steps;
+    }
+
     // ---- going over all of them
 
     /// <summary>Which populations the statements checked so far add to and remove from, and what the calls among them can change by a reference.</summary>
