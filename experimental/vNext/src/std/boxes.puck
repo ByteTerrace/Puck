@@ -124,9 +124,9 @@ fn narrowed(so_far: Inside, least: fixed64, greatest: fixed64, from: fixed64, by
   // A stationary axis (whole == 0) is either always inside or always outside; neither cross-product update triggers.
   let whole = abs(i128(raw(by)))
   if enters > whole or leaves < 0 or enters > leaves { return none }
-  let d = wrap(u64(whole))
-  let a = wrap(u64(max(enters, 0)))
-  let c = wrap(u64(min(leaves, whole)))
+  let d = u64(whole)
+  let a = u64(max(enters, 0))
+  let c = u64(min(leaves, whole))
   let later = mul_wide(a, so_far.b) > mul_wide(so_far.a, d)
   let sooner = mul_wide(c, so_far.d) < mul_wide(so_far.c, d)
   return Inside(

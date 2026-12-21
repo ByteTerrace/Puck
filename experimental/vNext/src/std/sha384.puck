@@ -119,7 +119,7 @@ export fn finish(h: &Hash, out: &[u8; 48]) {
   pad[0] = 0x80
   let zeros = if used < 112 then 112 - used else 240 - used
   store(u64, pad[zeros..], bswap(bytes >> 61))
-  store(u64, pad[zeros + 8..], bswap(wrap(bytes << 3)))
+  store(u64, pad[zeros + 8..], bswap(bytes << 3))
   update(h = &h, data = pad[0..zeros + 16])
   for i in 0..6 { store(u64, out[i * 8..], bswap(h.words[i])) }
 }

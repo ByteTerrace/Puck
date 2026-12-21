@@ -38,7 +38,7 @@ const wave: [u64; 8] = [for i in 0..8 { part(n = 16 - 2 * i) }]
 const swing: [u64; 8] = [for i in 0..8 { part(n = 17 - 2 * i) }]
 
 // Converts a 2^64-scaled fraction <= 1 to unit64 (2^62 scale).
-fn parts(of: u64) -> unit64 { return unit_raw(wrap(i64(of >> 2))) }
+fn parts(of: u64) -> unit64 { return unit_raw(i64(of >> 2)) }
 
 // For e^-x = 1 - x + x^2*q start at u = x/8. Each doubling takes q to ((1 - u*q)^2 + 2*q)/4,
 // shrinking errors in q without subtracting nearly equal numbers for small x.
@@ -47,9 +47,9 @@ fn bend(x: unit64) -> unit64 {
   var q: u64 = 0
   for i in 0..12 { q = wrap(decay[i] - upper(a = u, b = q)) }
   for i in 0..3 {
-    let k = wrap((1 << 63) - (upper(a = u, b = q) >> 1))
+    let k = (1 << 63) - (upper(a = u, b = q) >> 1)
     q = wrap(upper(a = k, b = k) + (q >> 1))
-    u = wrap(u << 1)
+    u = u << 1
   }
   return parts(of = q)
 }
@@ -67,16 +67,16 @@ fn swung(t: u64) -> Swing {
     odd = wrap(swing[i] - upper(a = t, b = odd))
   }
   // cosine and sine are scaled by 2^63; even and odd by 2^64.
-  let cosine = wrap((1 << 63) - (upper(a = t, b = even) >> 1))
-  let sine = wrap((1 << 63) - (upper(a = t, b = odd) >> 1))
-  let even2 = wrap(upper(a = sine, b = sine) << 1)
-  let odd2 = wrap((odd >> 2) + (upper(a = sine, b = even) >> 1))
-  let cosine2 = wrap((1 << 63) - (upper(a = t << 2, b = even2) >> 1))
-  let sine2 = wrap(upper(a = sine, b = cosine) << 1)
+  let cosine = (1 << 63) - (upper(a = t, b = even) >> 1)
+  let sine = (1 << 63) - (upper(a = t, b = odd) >> 1)
+  let even2 = upper(a = sine, b = sine) << 1
+  let odd2 = (odd >> 2) + (upper(a = sine, b = even) >> 1)
+  let cosine2 = (1 << 63) - (upper(a = t << 2, b = even2) >> 1)
+  let sine2 = upper(a = sine, b = cosine) << 1
   return Swing(
     sine = unit_raw(wrap(i64(upper(a = sine2, b = cosine2)))),
-    even = parts(of = wrap(upper(a = sine2, b = sine2) << 1)),
-    odd = parts(of = wrap((odd2 >> 2) + (upper(a = sine2, b = even2) >> 1))),
+    even = parts(of = upper(a = sine2, b = sine2) << 1),
+    odd = parts(of = (odd2 >> 2) + (upper(a = sine2, b = even2) >> 1)),
   )
 }
 
@@ -95,8 +95,8 @@ fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1
   let calm2 = calm * calm
   let w2 = 1 - calm2
   // (w*a)^2 / 16 scaled by 2^64, with a and w^2 scaled by 2^63.
-  let angle = wrap(u64(raw(a))) << 1
-  let turned = swung(t = upper(a = wrap(u64(raw(w2))) << 1, b = upper(a = angle, b = angle)) >> 1)
+  let angle = u64(raw(a)) << 1
+  let turned = swung(t = upper(a = u64(raw(w2)) << 1, b = upper(a = angle, b = angle)) >> 1)
   // exp(-x)*(1+x) = 1 - x^2*(near-q). Oscillation subtracts fade*w^2*a^2*(even + x*odd).
   let both = turned.even + x * turned.odd
   let shared = w2 * fade

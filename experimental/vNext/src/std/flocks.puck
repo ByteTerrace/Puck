@@ -956,9 +956,9 @@ fn drawn_plane(d: &Draws) -> fixed64x3 {
 }
 
 fn mixed(h: u64, v: fixed64x3) -> u64 {
-  let a = wrap((h ^ wrap(u64(raw(v.x)))) * 0x100000001B3)
-  let b = wrap((a ^ wrap(u64(raw(v.y)))) * 0x100000001B3)
-  return wrap((b ^ wrap(u64(raw(v.z)))) * 0x100000001B3)
+  let a = wrap((h ^ u64(raw(v.x))) * 0x100000001B3)
+  let b = wrap((a ^ u64(raw(v.y))) * 0x100000001B3)
+  return wrap((b ^ u64(raw(v.z))) * 0x100000001B3)
 }
 
 // The hash of `count` drawn cases of one function: 0 `direction`, 1 `capped`, 2 `planar`, 3 `coincident`, 4 `blend`

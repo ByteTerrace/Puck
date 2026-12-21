@@ -107,35 +107,35 @@ export fn rebuild(
   }
   // Slot, then z, y and x from the least cell, least significant first.
   let slot_bits = 32 - u64(lzcnt(top))
-  let z_bits = 64 - lzcnt(wrap(u64(wrap(greatest.z - least.z))))
-  let y_bits = 64 - lzcnt(wrap(u64(wrap(greatest.y - least.y))))
-  let x_bits = 64 - lzcnt(wrap(u64(wrap(greatest.x - least.x))))
+  let z_bits = 64 - lzcnt(wrap(u64(greatest.z - least.z)))
+  let y_bits = 64 - lzcnt(wrap(u64(greatest.y - least.y)))
+  let x_bits = 64 - lzcnt(wrap(u64(greatest.x - least.x)))
   if slot_bits + z_bits + y_bits + x_bits > 64 { return none }
   let z_at = slot_bits
   let y_at = z_at + z_bits
   let x_at = y_at + y_bits
   for i in 0..length(points) {
     let p = placed[i] else { return none }
-    let z = wrap(u64(wrap(p.cell.z - least.z)))
-    let y = wrap(u64(wrap(p.cell.y - least.y)))
-    let x = wrap(u64(wrap(p.cell.x - least.x)))
-    keys[i] = u64(p.index) | wrap(z << (z_at & 63)) | wrap(y << (y_at & 63)) | wrap(x << (x_at & 63)) else {
+    let z = wrap(u64(p.cell.z - least.z))
+    let y = wrap(u64(p.cell.y - least.y))
+    let x = wrap(u64(p.cell.x - least.x))
+    keys[i] = u64(p.index) | (z << (z_at & 63)) | (y << (y_at & 63)) | (x << (x_at & 63)) else {
       return none
     }
     ids[i] = u32(i) else { return none }
   }
   if not Sorts.by_key(keys = keys[0..n], ids = ids[0..n], room = room, room_ids = room_ids) { return none }
   // In key order: each point, its cell read back from its key.
-  let z_mask = wrap((u64(1) << (z_bits & 63)) - 1)
-  let y_mask = wrap((u64(1) << (y_bits & 63)) - 1)
-  let x_mask = wrap((u64(1) << (x_bits & 63)) - 1)
+  let z_mask = (u64(1) << (z_bits & 63)) - 1
+  let y_mask = (u64(1) << (y_bits & 63)) - 1
+  let x_mask = (u64(1) << (x_bits & 63)) - 1
   for k in 0..length(points) {
     let key = keys[k] else { return none }
     let p = points[ids[k]] else { return none }
     let at: i64x3 = (
-      wrap(least.x + wrap(i64(if x_bits == 0 then 0 else (key >> (x_at & 63)) & x_mask))),
-      wrap(least.y + wrap(i64(if y_bits == 0 then 0 else (key >> (y_at & 63)) & y_mask))),
-      wrap(least.z + wrap(i64(if z_bits == 0 then 0 else (key >> (z_at & 63)) & z_mask)))
+      wrap(least.x + i64(if x_bits == 0 then 0 else (key >> (x_at & 63)) & x_mask)),
+      wrap(least.y + i64(if y_bits == 0 then 0 else (key >> (y_at & 63)) & y_mask)),
+      wrap(least.z + i64(if z_bits == 0 then 0 else (key >> (z_at & 63)) & z_mask))
     )
     placed[k] = Placed(cell = at, index = p.index, position = p.position) else { return none }
   }
@@ -266,7 +266,7 @@ fn retain(kept: &[Near], written: u32, c: Near) -> u32 {
   }
   kept[at] = c else { return written }
   // Never saturates: fewer are kept than `kept` holds.
-  return if u64(written) < room then sat(written + 1) else written
+  return if u64(written) < room then (written + 1) else written
 }
 
 /// Looks at up to `budget` points in the 27 cells about `origin` and keeps in `found` the nearest within `radius`,
@@ -604,9 +604,9 @@ fn placed_once(points: [Point], placed: [Placed], width: fixed64 in step..=wides
       if before(a = p.cell, b = q.cell) { return false }
       if all(p.cell == q.cell) and p.index <= q.index { return false }
     }
-    sum = wrap(sum + (mixed(x = u64(p.index)) ^ wrap(u64(raw(p.position.x)))))
+    sum = wrap(sum + (mixed(x = u64(p.index)) ^ u64(raw(p.position.x))))
     let o = points[k]
-    wanted = wrap(wanted + (mixed(x = u64(o.index)) ^ wrap(u64(raw(o.position.x)))))
+    wanted = wrap(wanted + (mixed(x = u64(o.index)) ^ u64(raw(o.position.x))))
   }
   return sum == wanted
 }
