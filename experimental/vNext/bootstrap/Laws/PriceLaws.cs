@@ -75,14 +75,16 @@ public static class PriceLaws {
     }
 }
 
-// prices/measured: the model against the machines. spec/best.txt holds the cycles that ours took on the Steam Deck (Zen 2) and the Steam
-// Machine (Zen 4), measured; each core prices the board, and each function that both give is compared, its error printed. A change to the
-// model may move any one of them, but the mean error and the count within 15% may not fall below the bar each core held when the law was
-// written. The bar holds the model to its machines; it does not make the measured set the goal.
+// prices/measured: the model against the machines, on the code, cases and caller of each measurement. spec/best.txt holds the cycles that ours
+// took on the Steam Deck (Zen 2) and the Steam Machine (Zen 4); spec/best.puck holds each timed function as its probe ran it, with a `usual`
+// block that draws the probe's cases. Each core prices those blocks, the Deck's as each case met once and the Steam Machine's as it met its 256
+// cases over and over until it guessed every jump right (Core.Learned), and each error is printed. A change to the model may move any one of
+// them, but the mean error and the count within 15% may not fall below the bar each core held when the law was written. The bar holds the
+// model to its machines; it does not make the measured set the goal.
 public static class MeasuredLaws {
-    /// <summary>Each core, the column of spec/best.txt that its machine measured, and the bar: the mean error and the count within 15%.</summary>
+    /// <summary>Each core as its machine met the cases, the column of spec/best.txt that it measured, and the bar: the mean error and the count within 15%.</summary>
     static readonly (Compiler.X64.Core Core, int Column, double Mean, int Within)[] Cores = [
-        (Compiler.X64.Zen2.Core, 3, Bar.Zen2Mean, Bar.Zen2Within), (Compiler.X64.Zen4.Core, 1, Bar.Zen4Mean, Bar.Zen4Within),
+        (Compiler.X64.Zen2.Core, 3, Bar.Zen2Mean, Bar.Zen2Within), (Compiler.X64.Zen4.Core.Learned(), 1, Bar.Zen4Mean, Bar.Zen4Within),
     ];
 
     // The bar each core held when the law was written: the model priced from every slot of a dispatch group, with the Deck's reach of 7 for a
@@ -94,23 +96,33 @@ public static class MeasuredLaws {
         public const int Zen2Within = 47, Zen4Within = 25;
     }
 
+    /// <summary>The function of spec/best.puck that a row of spec/best.txt names: `Angles.sincos_half` is `angles_sincos_half`.</summary>
+    static string Wrapper(string row) => row.Replace('.', '_').ToLowerInvariant();
+
     public static void Measured() {
         var rows = File.ReadAllLines(Path.Combine(Paths.Root, "spec", "best.txt")).Where(l => !l.StartsWith('#') && l.Trim().Length > 0)
             .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Where(p => p.Length >= 5).ToList();
+        var sources = Files.Find([Programs.Standard!]).Select(f => Files.Read(Paths.Root, f)).Append(Files.Read(Paths.Root, Path.Combine("spec", "best.puck"))).ToList();
+        var made = new Session().Compile(sources, true);
+        Assert.True(made.All.Count == 0, $"spec/best.puck does not compile:\n{string.Join("\n", made.All.Take(5))}");
+        var best = made.Modules["Best"];
         var wrong = new List<string>();
         foreach (var (core, column, bar, within) in Cores) {
-            var board = Prices.Lines(Paths.Root, core);
-            var errors = new List<(string Name, double Measured, double Model, double Error)>();
+            var priced = Usuals.Price(made.Modules, best, core, Compiler.X64.Tier.Low).ToDictionary(p => p.Function, StringComparer.Ordinal);
+            foreach (var refused in priced.Values.Where(p => p.Refusal is not null)) wrong.Add($"{core.Name}: the cases of `{refused.Function}` are refused: {refused.Refusal}");
+            var (errors, missing) = (new List<(string Name, double Measured, double Model, double Error)>(), new List<string>());
             foreach (var p in rows) {
                 if (!double.TryParse(p[column], System.Globalization.CultureInfo.InvariantCulture, out var measured)) continue;
-                var line = board.Keys.Where(k => k == p[0] || k.StartsWith(p[0] + " for ", StringComparison.Ordinal)).Order(StringComparer.Ordinal).FirstOrDefault();
-                if (line is null || board[line].Contains(" each", StringComparison.Ordinal) || board[line].Contains(" a turn", StringComparison.Ordinal)) continue;
-                var ns = double.Parse(board[line].Split(' ', StringSplitOptions.RemoveEmptyEntries)[0], System.Globalization.CultureInfo.InvariantCulture);
-                var model = ns * core.Gigahertz;
+                if (!priced.TryGetValue(Wrapper(p[0]), out var blocked) || blocked.Refusal is not null) {
+                    missing.Add(p[0]);
+                    continue;
+                }
+                var model = blocked.Usual / 1000.0 * core.Gigahertz;
                 errors.Add((p[0], measured, model, model / measured - 1));
             }
             var (mean, near) = (errors.Average(e => Math.Abs(e.Error)), errors.Count(e => Math.Abs(e.Error) <= 0.15));
-            Console.WriteLine($"prices/measured: {core.Name}, {errors.Count} functions: mean error {100 * mean:0.00}%, {near} within 15% (bar {100 * bar:0.00}%, {within})");
+            Console.WriteLine($"prices/measured: {core.Name}, {errors.Count} functions on their cases: mean error {100 * mean:0.00}%, {near} within 15% (bar {100 * bar:0.00}%, {within});"
+                + $" {missing.Count} measured with no cases in spec/best.puck, not compared");
             foreach (var e in errors.OrderByDescending(e => Math.Abs(e.Error))) {
                 Console.WriteLine(System.FormattableString.Invariant($"  {e.Name,-28} measured {e.Measured,8:0.0}  model {e.Model,8:0.0}  {100 * e.Error,+6:+0;-0;0}%"));
             }
@@ -144,5 +156,37 @@ public static class AgainLaws {
             if (lines.Count != linesAgain.Count || lines.Any(l => !linesAgain.TryGetValue(l.Key, out var v) || v != l.Value)) wrong.Add($"{module}.{function}: its lines differ walked again");
         }
         if (wrong.Count > 0) throw new InvalidOperationException(string.Join(" | ", wrong));
+    }
+}
+
+// usual/widths: a division takes the quotient bits that the cases of a `usual` block made, not the typical width. One division priced on a
+// quotient of a bit or two and on one of about 58 bits differs by what each core's divider takes for those bits.
+public static class QuotientLaws {
+    const string Module = """
+        /// Divides, for usual/widths.
+        module Widths
+
+        /// `a` divided by `b`.
+        export fn quotient(a: u64, b: u64 in 1..) -> u64 { return a / b }
+
+        usual narrow(a: u64 in 0..1024, b: u64 in 512..1024) { quotient(a = a, b = b) }
+
+        usual wide(a: u64 in 1152921504606846976..2305843009213693952, b: u64 in 1..16) { quotient(a = a, b = b) }
+        """;
+
+    public static void Widths() {
+        var made = new Session().Compile([new Source("widths.puck", Module)], true);
+        Assert.True(made.All.Count == 0, $"widths.puck does not compile:\n{string.Join("\n", made.All.Take(5))}");
+        var wrong = new List<string>();
+        var said = new List<string>();
+        // The bits between: about 57, which the Deck's divider takes 2 at a time and the Steam Machine's 8.
+        foreach (var (core, least) in new[] { (Compiler.X64.Zen2.Core, 24.0), (Compiler.X64.Zen4.Core, 6.0) }) {
+            var priced = Usuals.Price(made.Modules, made.Modules["Widths"], core, Compiler.X64.Tier.Low).ToDictionary(p => p.Name ?? "", StringComparer.Ordinal);
+            var (narrow, wide) = (priced["narrow"].Usual / 1000.0 * core.Gigahertz, priced["wide"].Usual / 1000.0 * core.Gigahertz);
+            said.Add(System.FormattableString.Invariant($"{core.Name} {narrow:0.0} and {wide:0.0} cycles"));
+            if (wide - narrow < least) wrong.Add(System.FormattableString.Invariant($"{core.Name}: a 58-bit quotient costs {wide - narrow:0.0} cycles more than one of a bit or two; its divider takes {least:0} or more"));
+        }
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+        Console.WriteLine($"usual/widths: a division priced on narrow and wide quotients: {string.Join(", ", said)}");
     }
 }

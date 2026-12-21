@@ -71,6 +71,16 @@ public sealed class Core {
     public required Func<Instruction, bool> Fuses { get; init; }
 
     /// <summary>
+    /// This core guessing every jump right: a machine that met the same cases over and over until it learned them by heart, as the Steam
+    /// Machine's column of spec/best.txt did. Every member is required, so one added later must be copied here.
+    /// </summary>
+    public Core Learned() => new() {
+        Name = Name + ", its cases learned", Clock = Clock, Dispatch = Dispatch, Reorder = Reorder, Renames = Renames, Queues = Queues, Depth = Depth,
+        Loads = Loads, Stores = Stores, Jumps = Jumps, Kept = Kept, Load = Load, Forward = Forward, Divide = Divide, High = High, Scatter = Scatter,
+        Miss = (0, 0, 0), Rows = Rows, Fuses = Fuses,
+    };
+
+    /// <summary>
     /// The timing of <paramref name="i"/>. A VEX operation on vectors reads its first source from VEX.vvvv and not its destination, except the
     /// forms whose vvvv the ISA reserves (<see cref="Instruction.Reserved"/>), which name no first source.
     /// </summary>
