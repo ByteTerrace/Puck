@@ -194,8 +194,6 @@ sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> lo
     /// <summary>Each file as it was read last.</summary>
     Dictionary<string, (byte[] Bytes, Source Source)> read = new(StringComparer.Ordinal);
     string root = "";
-    /// <summary>When the last scan began.</summary>
-    DateTime scanned;
     /// <summary>Scans in a row that found a source emptied, and how many of them wait for its text, 2 ms each, before it is taken as empty.</summary>
     int emptied;
     const int Emptied = 50;
@@ -292,8 +290,7 @@ sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> lo
         if (seen != 0) {
             stages.Add("wake", Stopwatch.GetElapsedTime(seen, start));
         }
-        var (saved, before) = (DateTime.MinValue, scanned);
-        scanned = DateTime.UtcNow;
+        var saved = DateTime.MinValue;
         var changed = new List<string>();
         try {
             stages.Run("read", () => {
@@ -324,7 +321,9 @@ sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> lo
                 foreach (var (f, text) in snapshot) {
                     if (!sources.TryGetValue(f, out var was) || was.Text != text.Text) {
                         changed.Add(f);
-                        var written = File.GetLastWriteTimeUtc(f);
+                        // By its path, Windows can still give the time of the save before.
+                        using var file = File.OpenHandle(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                        var written = File.GetLastWriteTimeUtc(file);
                         saved = written > saved ? written : saved;
                     }
                 }
@@ -368,8 +367,7 @@ sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> lo
         }
         var total = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         var elapsed = DateTime.UtcNow - saved;
-        // The file system can still give the time of an earlier save.
-        var sinceSave = seen == 0 || saved <= before || elapsed < TimeSpan.Zero ? "" : $", {Ms(elapsed.TotalMilliseconds)} ms since save";
+        var sinceSave = seen == 0 || saved == DateTime.MinValue || elapsed < TimeSpan.Zero ? "" : $", {Ms(elapsed.TotalMilliseconds)} ms since save";
         log($"{names}: output {output}, module changes: {(result.Rebuilt.Count == 0 ? "none" : string.Join(", ", result.Rebuilt))}, {Ms(total)} ms{sinceSave} ({stages})");
         foreach (var w in result.Worlds) {
             log($"  {w.Plan.Kind.ToString().ToLowerInvariant()} {w.World} plan {w.Plan.Hash}{(w.Dropped.Count == 0 ? "" : $" (switch may drop {string.Join(", ", w.Dropped)})")}");

@@ -44,6 +44,10 @@ share a slot.
 Keep the previous snapshot through refusals and restarts, including a
 momentarily empty file during a save.
 
+`serve` and `run` publish the first build at once and then
+[build it again from nothing](Products/Serve.cs) at low priority, for the first
+edits. No save waits for examples, `every` blocks or [prices](../../spec/budget.md#1-what-a-world-declares).
+
 ## What the next process finds
 
 `check`, `build`, `compose`, `serve` and `run` share a disposable
