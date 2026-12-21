@@ -768,7 +768,8 @@ const bidi_bad: [u8; 5] = [0xE2, 0x80, 0xAE, ' ', 0xFF]
 
 /// Scans `source` into caller-provided `tokens`, `values`, and `diags` buffers, ending with a `TokenKind.End` token.
 export fn scan(source: [u8], tokens: &[Token], values: &[u8], diags: &[Diag]) -> LexResult {
-  let st = stack(State)
+  let st_buf = stack([State; 1])
+  let st = &st_buf[0]
   prescan(source = source, st = &st, diags = diags)
   let n = length(source)
   while true bound Views.most {
