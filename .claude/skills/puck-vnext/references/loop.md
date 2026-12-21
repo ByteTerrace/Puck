@@ -21,7 +21,7 @@ Write the simplest version that follows the math, plus its `every` sentence and 
   - **Mirror and axis symmetry:** mirroring inputs (`-from`, `-by`) and rotating axes (`(y, z, x)`) lets 400 cases judge every face on every case (the same `every`).
   - **Both branches of `T?`:** use `else { return <miss condition> }` so `every` verifies `none` returns too (`experimental/vNext/src/std/wholes.puck:94`, `experimental/vNext/src/std/boxes.puck:51`, `experimental/vNext/src/std/boxes.puck:154`).
 - **Add targeted `example` blocks** for rare or degenerate cases. `every` draws 400 repeatable cases (exhausting single-scalar domains up to 400 values; `experimental/vNext/bootstrap/Compiler/Products/Trials.cs:10,63`). In `Segments.nearest_box`, dropping 1 or 2 of 6 box faces slipped past 400 draws until symmetry checks and targeted `example`s caught them.
-- Run `puckc check <path>` and `puckc format <path> --check`.
+- Run `puckc check <path>` and `puckc format <path> --check`. The first command leaves a process behind for 10 minutes that answers the next ones sooner. Set `PUCK_ALONE=1` when you time a command (`experimental/vNext/bootstrap/Compiler/README.md`).
 
 ## 3. Plant faults (required)
 

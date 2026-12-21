@@ -63,7 +63,8 @@ entries silently. Above 256 MiB, evict the oldest entries down to 128 MiB.
 `check`, `build`, `compose`, `link`, `ask`, `reference` and the refactorings leave
 [a process](Products/Standby.cs) behind, one for each checkout and build of the compiler.
 It answers the next of these commands as a process of its own would, but .NET has already
-compiled the compiler there. It takes one command at a time; a command that finds it at work
+compiled the compiler there, and like a session it keeps the [pieces](../../spec/plan.md#pieces-of-a-function)
+of single functions. It takes one command at a time; a command that finds it at work
 does its own work. It ends after 10 minutes without a command, and within seconds after the
 compiler is built again or the checkout is deleted. It runs from a copy of the compiler in
 the user's local application data, so it holds no file of the checkout. Set `PUCK_ALONE=1`

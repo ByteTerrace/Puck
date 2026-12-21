@@ -137,6 +137,9 @@ imported module as it is linked, are worked out once for each object, which neve
 `serve` and `run` publish the first build before anything else, from the products that an earlier process kept. Then a second
 session builds the same sources from nothing at low priority, and the next edit takes over its products and pieces.
 
+The [process](../bootstrap/Compiler/Products/Standby.cs) that a command leaves behind checks the same paths from nothing before
+it answers, and keeps the pieces from one command to the next. Each command has a session of its own there.
+
 Modules are checked and lowered in the order of their imports. The machine code, image and shaders of each are made
 [beside](../bootstrap/Compiler/Products/Build.cs) the checks of those that follow, which read none of them, and the functions of a module side by side.
 
