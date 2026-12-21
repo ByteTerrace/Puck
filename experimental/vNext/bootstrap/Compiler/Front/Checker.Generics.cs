@@ -54,7 +54,7 @@ public sealed partial class Checker {
     /// <summary>Gets the active type-parameter binding for the specialization currently being checked.</summary>
     Chosen? chosen;
 
-    static readonly Kind[] Wholes = [Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128, Kind.U8, Kind.U16, Kind.U32, Kind.U64, Kind.U128];
+    static readonly Kind[] Wholes = [Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128, Kind.I256, Kind.U8, Kind.U16, Kind.U32, Kind.U64, Kind.U128, Kind.U256];
     static readonly Kind[] Fractions = [Kind.Fixed64, Kind.Unit64, Kind.Float32];
     static readonly Kind[] Choosable = [.. Wholes, .. Fractions];
     static readonly Dictionary<string, Kind[]> Groups = new(StringComparer.Ordinal) {

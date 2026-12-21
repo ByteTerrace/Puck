@@ -702,7 +702,7 @@ public sealed partial class Lowering {
 
         // ---- expressions
 
-        public Value One(Expr e) => Eval(e)[0];
+        public Value One(Expr e) => !IsWide(e) ? Eval(e)[0] : throw new UnreachableException($"an integer of {WideBits} bits is no single value");
 
         /// <summary>Gets whether <paramref name="e"/> may be evaluated speculatively before its guard (disabled during <c>Believed</c>).</summary>
         bool Early(Expr e) => owner.beliefs is null && !owner.explaining && Ready(e);
@@ -752,7 +752,7 @@ public sealed partial class Lowering {
                 throw new InvalidOperationException($"{e.GetType().Name} of type `{e.Type}` would be evaluated twice in `{function.Name}`; bind its value first.");
             }
             var made = Made(e);
-            if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Held is { } t && (t.IsInt || t.IsFixed) && !Unmet(made[0], e)) {
+            if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Held is { IsWide: false } t && (t.IsInt || t.IsFixed) && !Unmet(made[0], e)) {
                 // Observe the value without replacing it. A later guard can contradict this range on an unreachable arm.
                 if (e.Range.IsEmpty) {
                     Unreached(made[0]);
@@ -770,6 +770,7 @@ public sealed partial class Lowering {
                 or Apply { A.Exact: null } or Choose)) {
                 return [End(FormulaOf(e), e.Type.Held!)];
             }
+            if (!(e is Comparison { A.Exact: not null } or Comparison { B.Exact: not null }) && WideValue(e) is { } wideWords) return wideWords;
             switch (e) {
                 case Comparison c when c.A.Exact is not null || c.B.Exact is not null:
                     return [ExactComparison(c)];
@@ -1334,7 +1335,7 @@ public sealed partial class Lowering {
         Value[] Call(Invoke i) {
             if (i.Callee is Callee.Given || i.Args.Any(a => a is Handed)) return Giving(i);
             // Pass scalar int/fixed range proofs so inlining keeps caller bounds.
-            var args = i.Args.SelectMany(a => a.Type is Ty.Plain { IsWhole: true } || a.Type.Held is { IsFixed: true, IsVector: false } ? [Proved(One(a), a, false)] : Eval(a)).ToList();
+            var args = i.Args.SelectMany(a => a.Type is Ty.Plain { IsWhole: true, Type.IsWide: false } || a.Type.Held is { IsFixed: true, IsVector: false } ? [Proved(One(a), a, false)] : Eval(a)).ToList();
             Value[] Results(IEnumerable<PType> types) => [.. types.Select(t => new Value(Fresh("r"), t))];
             var results = Results(i.Type.Leaves);
             switch (i.Callee) {

@@ -222,6 +222,17 @@ public static class Int {
         }
     }
 
+    /// <summary>Returns the integer square root of a nonnegative number of any size.</summary>
+    public static BigInteger Isqrt(BigInteger n) {
+        if (n <= UInt128.MaxValue) return Isqrt((UInt128)n);
+        var r = BigInteger.One << (int)((n.GetBitLength() + 1) / 2);
+        while (true) {
+            var next = (r + (n / r)) >> 1;
+            if (next >= r) return r;
+            r = next;
+        }
+    }
+
     public static int Width(Kind t) => t.Size * 8;
     public static bool Signed(Kind t) => t.IsSigned || t.IsFixed;
     public static BigInteger MinOf(Kind t) => Of(t).Min;
@@ -322,19 +333,19 @@ public static class Int {
     /// <summary>Validates <paramref name="a"/> as a 16-, 32-, or 64-bit unsigned word and returns it as <see cref="ulong"/>.</summary>
     static ulong Word(Kind t, BigInteger a) => t is Kind.U16 or Kind.U32 or Kind.U64 ? (ulong)In(t, a) : throw new ArgumentException($"Expected `u16`, `u32` or `u64` for a word operation, found `{t.Name}`");
 
-    /// <summary>Validates <paramref name="a"/> as an unsigned integer and returns it as <see cref="UInt128"/>.</summary>
-    static UInt128 Unsigned(Kind t, BigInteger a) => Signed(t) ? throw new ArgumentException($"Counting bits requires an unsigned integer, found `{t.Name}`") : (UInt128)In(t, a);
+    /// <summary>Validates <paramref name="a"/> as an unsigned integer and returns it.</summary>
+    static BigInteger Unsigned(Kind t, BigInteger a) => Signed(t) ? throw new ArgumentException($"Counting bits requires an unsigned integer, found `{t.Name}`") : In(t, a);
 
     /// <summary>Rotates <paramref name="a"/> by a nonnegative count <paramref name="n"/> bits modulo the width of <paramref name="t"/> (right if <paramref name="right"/> is <see langword="true"/>, otherwise left).</summary>
     public static BigInteger Rotate(Kind t, BigInteger a, BigInteger n, bool right) {
-        var (x, w) = (Word(t, a), Width(t));
+        var (x, w) = (t.IsWide ? In(t, a) : Word(t, a), Width(t));
         var up = (int)((right ? w - (n % w) : n) % w);
-        return Wrap(t, ((BigInteger)x << up) | (x >> (w - up) % 64 & (up == 0 ? 0 : ulong.MaxValue)));
+        return Wrap(t, (x << up) | (x >> (w - up)));
     }
 
     /// <summary>Reverses the byte order of unsigned word <paramref name="a"/>.</summary>
     public static BigInteger SwapBytes(Kind t, BigInteger a) {
-        var (x, y) = (Word(t, a), 0UL);
+        var (x, y) = (t.IsWide ? In(t, a) : Word(t, a), BigInteger.Zero);
         for (var i = 0; i < Width(t); i += 8) {
             y = y << 8 | (x >> i & 255);
         }

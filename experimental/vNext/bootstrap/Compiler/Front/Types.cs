@@ -537,15 +537,18 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         // Two's complement numbers in `-2^k..2^k` keep AND and XOR there, and AND keeps no more than the larger operand.
         Pir.Arith.And when Covering(a, b) is { } k => new(-k, BigInteger.Max(a.High, b.High)),
         Pir.Arith.Xor when Covering(a, b) is { } k => new(-k, k - 1),
-        Pir.Arith.Shr when b.Low >= 0 && b.High < 128 => Corners(a, b, (x, n) => x >> (int)n),
-        Pir.Arith.Shl when b.Low >= 0 && b.High < 128 => Corners(a, b, (x, n) => x << (int)n) with { NotZero = a.ExcludesZero },
+        Pir.Arith.Shr when b.Low >= 0 && b.High < MostWidth => Corners(a, b, (x, n) => x >> (int)n),
+        Pir.Arith.Shl when b.Low >= 0 && b.High < MostWidth => Corners(a, b, (x, n) => x << (int)n) with { NotZero = a.ExcludesZero },
         Pir.Arith.And or Pir.Arith.Xor or Pir.Arith.Shr or Pir.Arith.Shl or Pir.Arith.Rotl or Pir.Arith.Rotr => Any,
     };
 
-    /// <summary>Returns the smallest power of two <c>2^k</c> whose signed span <c>-2^k..2^k</c> covers both ranges, or null past 128 bits.</summary>
+    /// <summary>The bits of the widest integer type.</summary>
+    internal const int MostWidth = 256;
+
+    /// <summary>Returns the smallest power of two <c>2^k</c> whose signed span <c>-2^k..2^k</c> covers both ranges, or null past the widest type.</summary>
     static BigInteger? Covering(Range a, Range b) {
         var (low, high) = (BigInteger.Min(a.Low, b.Low), BigInteger.Max(a.High, b.High));
-        for (var k = BigInteger.One; k <= BigInteger.One << 127; k <<= 1) {
+        for (var k = BigInteger.One; k <= BigInteger.One << (MostWidth - 1); k <<= 1) {
             if (-k <= low && high < k) {
                 return k;
             }

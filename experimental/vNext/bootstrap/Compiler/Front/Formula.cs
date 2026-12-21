@@ -92,8 +92,7 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
     public static Formula Stored(Expr e) {
         var scale = ScaleOf(e.Type.Pir!);
         if (e is Literal l) {
-            var lane = e.Type.Pir!.Element;
-            return Pack([.. l.Lanes.Select(x => Number(Literals.Value(lane, x), scale))]);
+            return Pack([.. l.Numbers.Select(x => Number(x, scale))]);
         }
         // A converted integer that cannot saturate counts whole units so `fixed64(n) / 32768` avoids rounding.
         // Wider conversions stay stored because unguarded ranges can exceed formula precision.
@@ -343,6 +342,10 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
     }
 
     public static int Width(Range r) => (int)Math.Max(r.Low.GetBitLength(), r.High.GetBitLength()) + 1;
+    /// <summary>Whether the words of a comparison hold every number of <paramref name="r"/>: 256 bits with a sign, or without one if no number is negative.</summary>
+    public static bool Comparable(Range r) => (r.Low >= 0 ? r.High.GetBitLength() : Width(r)) <= MostBits;
+    /// <summary>Whether the words of a comparison hold this value and, for a sum, its parts.</summary>
+    public bool IsComparable => Comparable(At(1)) && (Op is not (Form.Add or Form.Sub) || Parts.All(p => Comparable(p.At(1))));
     public int Bits => Op == Form.Product || Parts.Length == 0 ? Bounds.Width
         : Math.Max(Bounds.Width, Parts.Max(p => p.In(Unit).Width));
     public int EndBits(Step step) {

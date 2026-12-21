@@ -32,7 +32,8 @@ public sealed partial class Lowering {
 
         /// <summary>The widest a formula may need.</summary>
         const int MostBits = Formula.MostBits;
-        static int Size(int bits) => bits <= 64 ? 64 : bits <= 128 ? 128 : bits <= 192 ? 192 : bits <= MostBits ? MostBits
+        // A number that cannot be negative needs no bit for its sign, and may have all the bits. Longer than that is only the product that `sat` looks at.
+        static int Size(int bits) => bits <= 64 ? 64 : bits <= 128 ? 128 : bits <= 192 ? 192 : bits <= MostBits + 1 ? MostBits : bits <= 2 * MostBits ? 2 * MostBits
             : throw new UnreachableException($"a formula of {bits} bits passed the checker's limit");
         Number Num(BigInteger n, int bits) => bits > 128 ? Number.Of([.. Enumerable.Range(0, Size(bits) / 64).Select(i => Integer(U64, n >> 64 * i & ulong.MaxValue))])
             : new(Integer(bits > 64 ? I128 : I64, n));
@@ -170,18 +171,21 @@ public sealed partial class Lowering {
             return Product(a, Num(n, (int)n.GetBitLength() + 1), bits, (true, n.Sign < 0));
         }
 
-        /// <param name="nonnegative">Whether neither number can be negative, so that the top words compare as they are.</param>
-        Value CompareNumbers(Cmp op, Number a, Number b, bool nonnegative = false) {
+        /// <param name="signs">Whether each number can be negative. One that cannot may use all bits of its top word.</param>
+        Value CompareNumbers(Cmp op, Number a, Number b, (bool A, bool B)? signs = null) {
             if (!a.Multi && !b.Multi) return Test(op, a.Low, b.Low);
             var bits = Math.Max(a.Bits, b.Bits);
             var (x, y) = (Resize(a, bits).Words, Resize(b, bits).Words);
             if (op is Cmp.Eq or Cmp.Ne) {
                 var differences = x.Zip(y, (p, q) => Op(Arith.Xor, p, q)).Aggregate((p, q) => Op(Arith.Or, p, q));
+                // Equal words are different numbers if they are read with a sign on one side alone, and it is set.
+                if (signs is (true, false) or (false, true)) differences = Op(Arith.Or, differences, Op(Arith.Shr, signs.Value.A ? x[^1] : y[^1], 63));
                 return Test(op, differences, Integer(U64, 0));
             }
             // a > b is b < a, and a >= b is not a < b.
-            if (op is Cmp.Gt or Cmp.Le) (x, y) = (y, x);
-            if (!nonnegative) {
+            var (xs, ys) = signs ?? (true, true);
+            if (op is Cmp.Gt or Cmp.Le) (x, y, xs, ys) = (y, x, ys, xs);
+            if (xs && ys) {
                 // With the sign bits flipped, signed numbers are in the order of unsigned ones.
                 var sign = Integer(U64, BigInteger.One << 63);
                 (x[^1], y[^1]) = (Op(Arith.Xor, x[^1], sign), Op(Arith.Xor, y[^1], sign));
@@ -192,6 +196,11 @@ public sealed partial class Lowering {
                 var next = new Value(Fresh("borrow"), PType.Bool);
                 Add(new Carry(new Value(Fresh("word"), U64), next, true, x[i], y[i], borrow));
                 borrow = next;
+            }
+            // A negative number is less than any without a sign, and its words are those of a very large one.
+            if (xs != ys) {
+                var below = Test(Cmp.Lt, As(xs ? x[^1] : y[^1], I64), Integer(I64, 0));
+                borrow = xs ? Op(Arith.Or, below, borrow) : Op(Arith.And, borrow, Test(Cmp.Eq, below, Constant(PType.Bool, 0)));
             }
             return op is Cmp.Lt or Cmp.Gt ? borrow : Test(Cmp.Eq, borrow, Constant(PType.Bool, 0));
         }
@@ -219,7 +228,7 @@ public sealed partial class Lowering {
                 && Balanced(f) is { } sum) return [sum];
             switch (f.Op) {
                 case Form.Number: return [Num(f.Bounds.Low, bits)];
-                case Form.Read when f.Leaf!.Type == Ty.Limbs:
+                case Form.Read when f.Leaf!.Type == Ty.Limbs || f.Leaf.Type.Pir is { IsWide: true }:
                     return [Number.Of(Eval(f.Leaf))];
                 case Form.Read: {
                     var x = One(f.Leaf!);
@@ -272,7 +281,7 @@ public sealed partial class Lowering {
             var (first, second) = Heavier(f, Aligned);
             return Pairs(first, second, (a, b) => f.Op is Form.Add or Form.Sub
                 ? Sum(a, b, f.Op == Form.Sub, overflow ? Mode.Sat : Mode.Wrap)
-                : SelectNumber(CompareNumbers(f.Op == Form.Min ? Cmp.Lt : Cmp.Gt, a, b), a, b));
+                : SelectNumber(CompareNumbers(f.Op == Form.Min ? Cmp.Lt : Cmp.Gt, a, b, (f.A.Bounds.Low < 0, f.B.Bounds.Low < 0)), a, b));
 
             Number[] Aligned(Formula part) => [.. Numerators(part, modulo: truncate ? modulo : 0).Select(n => Scale(n, part.Count(f.Unit), bits))];
         }
@@ -356,7 +365,7 @@ public sealed partial class Lowering {
                 return Test(op switch { Cmp.Gt => Cmp.Ge, Cmp.Le => Cmp.Lt, Cmp.Lt or Cmp.Ge => op, Cmp.Eq or Cmp.Ne => throw new UnreachableException("an equality is not shifted") }, Op(Arith.Shr, op is Cmp.Gt or Cmp.Le ? Op(Arith.Sub, a, 1) : a, (int)count.GetBitLength() - 1), b);
             }
             Number Of(Formula f) => Scale(Numerators(f)[0], f.Count(unit), bits);
-            return CompareNumbers(c.Op, Of(x), Of(y), x.Bounds.Low >= 0 && y.Bounds.Low >= 0);
+            return CompareNumbers(c.Op, Of(x), Of(y), (x.Bounds.Low < 0, y.Bounds.Low < 0));
         }
 
         // Round-to-nearest-even right shift of a 64-bit value: add bias directly if it fits in i64, otherwise add carry after shifting.
@@ -411,7 +420,8 @@ public sealed partial class Lowering {
             Loop([work], bits, _ => { }, () => {
                 var (q, r) = Read();
                 var moved = Sum(Sum(r, r), One(Bit(BelowZero(q), U64)));
-                var enough = Op(Arith.Or, BelowZero(moved), CompareNumbers(Cmp.Ge, moved, d));
+                // Twice the remainder passes the top word if the remainder has its highest bit.
+                var enough = Op(Arith.Or, BelowZero(r), CompareNumbers(Cmp.Ge, moved, d, (false, false)));
                 var next = Sum(Sum(q, q), One(Bit(enough, U64)));
                 now[work] = [.. next.Words, .. SelectNumber(enough, Sum(moved, d, true), moved).Words];
             }, false, null);

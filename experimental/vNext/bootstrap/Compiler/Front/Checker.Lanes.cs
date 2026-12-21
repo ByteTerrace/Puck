@@ -274,7 +274,7 @@ public sealed partial class Checker {
     Expr Least(Syntax s, Arith op, (Expr A, Expr B) both, Syntax at) =>
         Least(s, op, both.A, both.B, at, at);
 
-    static (Expr, Expr) Met(Expr a, Expr b) => Whole(a, b) && a.Type != b.Type && Meeting(a, b) is { } both ? (In(a, both), In(b, both)) : (a, b);
+    (Expr, Expr) Met(Expr a, Expr b) => Whole(a, b) && a.Type != b.Type && Meeting(a, b) is { } both ? (In(a, both), In(b, both)) : (a, b);
 
     /// <summary>Returns whether every expression has a known scalar integer type.</summary>
     static bool Whole(params ReadOnlySpan<Expr> all) {

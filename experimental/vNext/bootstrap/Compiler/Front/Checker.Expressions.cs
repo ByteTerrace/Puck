@@ -493,9 +493,9 @@ public sealed partial class Checker {
             }, Stand(s.Span, rounded.TrimStart('-')));
         }
         var range = Range.Of(type);
-        if (text.Length > 64 || !BigInteger.TryParse(text, CultureInfo.InvariantCulture, out var n) || n < range.Low || n > range.High) {
+        if (text.Length > MostDigits || !BigInteger.TryParse(text, CultureInfo.InvariantCulture, out var n) || n < range.Low || n > range.High) {
             var limit = BigInteger.Abs(negative ? range.Low : range.High).ToString(CultureInfo.InvariantCulture);
-            return Bad("T002", s.Span, new(text.Length > 64 ? $"Integer literal is too long for `{ty}`" : $"{Quoted(hex ? (negative ? "-" : "") + written[..digitsEnd] : text, "This integer")} is outside the range of `{ty}`") {
+            return Bad("T002", s.Span, new(text.Length > MostDigits ? $"Integer literal is too long for `{ty}`" : $"{Quoted(hex ? (negative ? "-" : "") + written[..digitsEnd] : text, "This integer")} is outside the range of `{ty}`") {
                 Note = $"`{ty}` holds `{range.Low}..={range.High}`.",
                 Help = $"Use a value within `{range.Low}..={range.High}` or a wider integer type.",
             }, Stand(s.Span, told is not null && negative && !range.Low.IsZero ? "-" + limit : limit));
@@ -507,6 +507,9 @@ public sealed partial class Checker {
         Error(code, span, message, fix);
         return UnknownValue;
     }
+
+    /// <summary>The most characters of a whole number: one of 256 bits has 78 digits, and a sign.</summary>
+    const int MostDigits = 80;
 
     /// <summary>Creates a scalar constant literal from a raw integer, fixed-point raw value, or boolean (0 or 1).</summary>
     static Literal Constant(Ty type, BigInteger value) => new(type, Literals.Words(type.Scalar!, value)) { Range = Range.Exactly(value) };
@@ -1691,14 +1694,14 @@ public sealed partial class Checker {
             // In exact-width contexts, untyped integer constants keep their exact mathematical value.
             if (asItIs && hint is Ty.Plain { IsWhole: true } whole && Exactly(s) is { } made) {
                 var exact = Range.Exactly(made);
-                return (exact.Within(Range.Of(whole.Pir!)) ? whole : Wider(whole.Pir!.Kind.IsSigned, exact)) is { } held ? Constant(held, made)
+                return (exact.Within(Range.Of(whole.Pir!)) ? whole : Wider(whole.Pir!.Kind.IsSigned, Room(whole.Pir), exact)) is { } held ? Constant(held, made)
                     : Bad("T002", s.Span, new($"Constant expression `{made}` does not fit in 128 bits") {
                         Help = "Reduce the constant value so it fits in a 128-bit integer.",
                     }, Stand(s.Span, "0"));
             }
             if (asItIs && hint is Ty.Plain { IsWhole: true } && s is { Kind: SyntaxKind.Conditional, Nodes: [_, var one, var two] } && Exactly(one) is { } x && Exactly(two) is { } y) {
                 var ends = Range.Exactly(x).Join(Range.Exactly(y));
-                hint = ends.Within(Range.Of(hint.Pir!)) ? hint : Wider(hint.Pir!.Kind.IsSigned, ends) ?? hint;
+                hint = ends.Within(Range.Of(hint.Pir!)) ? hint : Wider(hint.Pir!.Kind.IsSigned, Room(hint.Pir), ends) ?? hint;
             }
             if (operation is Arith.Mul or Arith.Div && hint.Pir?.Kind == Kind.Unit64 && Exactly(s) is { } n && (n >= 2 || n < -2) && BigInteger.Abs(n) < BigInteger.One << 127)
                 return Inexact(s, hint.Pir.Element) ?? Constant(Ty.Unit64, n.Sign < 0 ? long.MinValue : long.MaxValue) with { Exact = Formula.Number(n, 1) };
@@ -1733,7 +1736,7 @@ public sealed partial class Checker {
         if (ArithOf(op.Kind) is { } arith && !(s.Has("and") || s.Has("or")) && !Doubled(s)) {
             Expr Made() {
                 var (a, b) = Pair(l, r, want, arith, asItIs.ContainsKey(s));
-                if (arith == Arith.Shl && Numbers(s) == Bare.Whole && a.Type.Pir is { IsInt: true } held && b is Literal { Range.Low: var by } && by >= 0 && by < 128
+                if (arith == Arith.Shl && Numbers(s) == Bare.Whole && a.Type.Pir is { IsInt: true } held && b is Literal { Range.Low: var by } && by >= 0 && by < Range.MostWidth
                     && !new Range(a.Range.Low << (int)by, a.Range.High << (int)by).Within(Range.Of(held))) {
                     return Bad("T002", s.Span, new($"Shift result has an inferred upper bound of `{a.Range.High << (int)by}`, which overflows `{a.Type}`") {
                         Help = "Use a smaller shift or value, or use a wider integer type.",
@@ -1960,7 +1963,7 @@ public sealed partial class Checker {
             return null;
         }
         var plan = Formula.Binary(op, Formula.Of(a), Formula.Of(b));
-        if (plan.EndBits(plan.To(1)) > Formula.MostBits) {
+        if (!plan.IsComparable) {
             return Bad("R001", all, new($"Cannot fit the exact range of this calculation in {Formula.MostBits} bits") {
                 Note = $"Inferred range is `{plan.At(1).Low}..={plan.At(1).High}`.",
                 Help = "Narrow the operands or split the comparison into smaller ones.",
@@ -2114,8 +2117,14 @@ public sealed partial class Checker {
             .FirstOrDefault(t => (most.IsWide || !t.Pir!.IsWide) && whole.Within(Range.Of(t.Pir!)));
     }
 
+    /// <summary>Whether what is worked out now goes into a place of 256 bits. Only there, and beside a number that has them, does exact arithmetic grow past 128.</summary>
+    bool widePlace;
+
+    /// <summary>The type that says how far exact arithmetic on operands of type <paramref name="t"/> may grow.</summary>
+    PType Room(PType t) => widePlace ? Ty.U256.Pir! : t;
+
     /// <summary>Returns a common integer type holding both operands' ranges, or null if none fits.</summary>
-    static Ty? Meeting(Expr a, Expr b) => a.Type == b.Type || b.Range.Within(Range.Of(a.Type.Pir!)) ? a.Type : a.Range.Within(Range.Of(b.Type.Pir!)) ? b.Type : Wider(a.Type.Pir!.Kind.IsSigned && b.Type.Pir!.Kind.IsSigned, a.Range, b.Range);
+    Ty? Meeting(Expr a, Expr b) => a.Type == b.Type || b.Range.Within(Range.Of(a.Type.Pir!)) ? a.Type : a.Range.Within(Range.Of(b.Type.Pir!)) ? b.Type : Wider(a.Type.Pir!.Kind.IsSigned && b.Type.Pir!.Kind.IsSigned, Room(a.Type.Pir!.IsWide ? a.Type.Pir : b.Type.Pir!), a.Range, b.Range);
 
     /// <summary>Converts an integer expression to <paramref name="type"/>, which is proved to hold its range.</summary>
     static Expr In(Expr e, Ty type) => e.Type == type ? e : e is Literal ? Constant(type, e.Range.Low)
@@ -2140,7 +2149,7 @@ public sealed partial class Checker {
             // Beyond 128 bits, or when no single 128-bit type holds both operands, compare as exact integer formulas.
             var (p, q) = (Formula.Of(a), Formula.Of(b));
             var step = p.With(q);
-            if (p.In(step).Width > Formula.MostBits || q.In(step).Width > Formula.MostBits) {
+            if (!Formula.Comparable(p.At(1)) || !Formula.Comparable(q.At(1))) {
                 return Bad("R001", s.Span, new($"Cannot compare values whose combined range exceeds {Formula.MostBits} bits") {
                     Help = "Narrow the operands or split the comparison into smaller steps.",
                 }, Stand(s.Span, "false"));
@@ -2499,7 +2508,7 @@ public sealed partial class Checker {
         }
         asItIs &= !wrapping && !type.Type.IsVector && mode == Mode.Proved;
         var flips = op is Arith.Div or Arith.Rem && t.IsSigned && a.Range.Low == full.Low && b.Range.Low <= -1 && b.Range.High >= -1;
-        if (flips && !(asItIs && Wider(true, a.Range, b.Range, Range.Exactly(-full.Low)) is not null)) {
+        if (flips && !(asItIs && Wider(true, Room(t), a.Range, b.Range, Range.Exactly(-full.Low)) is not null)) {
             return Bad("R003", left, new(a.Range.High == full.Low && b.Range.Low == -1 && b.Range.High == -1 ? $"Signed division overflows `{t}`" : $"Cannot rule out signed division overflow for `{t}`") {
                 Note = $"Dividing `{full.Low}` by `-1` exceeds the maximum `{t}` value `{full.High}`.",
                 Help = $"Exclude `{full.Low}` as the dividend or `-1` as the divisor.",
@@ -2522,7 +2531,7 @@ public sealed partial class Checker {
             if (exact is { Low.Sign: 0, High.Sign: > 0 } && Proves(b, 1, a)) exact = exact with { Low = 1 };
         }
         if (asItIs && (flips || !exact.Within(full))) {
-            if (Wider(t.IsSigned, a.Range, b.Range, flips ? exact.Join(Range.Exactly(-full.Low)) : exact) is not { } wide) {
+            if (Wider(t.IsSigned, Room(t), a.Range, b.Range, flips ? exact.Join(Range.Exactly(-full.Low)) : exact) is not { } wide) {
                 return Widened(op, a, b, all) ?? TooWide(a, b, exact, all);
             }
             var (p, q) = (In(a, wide), In(b, wide));
@@ -3167,6 +3176,16 @@ public sealed partial class Checker {
     /// proved to fit, whatever whole types it is made from: neither the parts nor the order of a sum matter, only the result.
     /// </summary>
     Expr Fit(Syntax s, Ty type) {
+        var outer = widePlace;
+        widePlace = type.Pir is { IsWide: true };
+        try {
+            return Fitted(s, type);
+        } finally {
+            widePlace = outer;
+        }
+    }
+
+    Expr Fitted(Syntax s, Ty type) {
         if (!TakesWhole(type)) {
             return Coerce(Attempt(s, type), type, s.Span);
         }

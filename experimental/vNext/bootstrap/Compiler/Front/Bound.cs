@@ -497,5 +497,5 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
         }
     }
 
-    static int Leaves(LType t) => t is StructType st ? st.Fields.Sum(f => Leaves(f.Type)) : t is EnumType { Holds: true } e ? Math.Max(1, Measure.Named(e, LayoutRule.State).Size / 8) : t is HandleType ? 3 : 1;
+    static int Leaves(LType t) => t is StructType st ? st.Fields.Sum(f => Leaves(f.Type)) : t is EnumType { Holds: true } e ? Math.Max(1, Measure.Named(e, LayoutRule.State).Size / 8) : t is ScalarType { Kind.IsWide: true } ? PType.WideWords : t is HandleType ? 3 : 1;
 }
