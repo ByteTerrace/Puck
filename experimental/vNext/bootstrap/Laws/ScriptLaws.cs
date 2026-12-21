@@ -1062,6 +1062,70 @@ static unsafe class ScriptLaws {
         """,
     ];
 
+    /// <summary>Members that hold arrays, written in their places in every way while the script of the one that is copied waits.</summary>
+    const string InPlace = """
+        module Squads
+        struct Dog { barks: u32 = 0 }
+        struct Squad { name: [u8; 5] = 0 hp: u32 = 0 dog: Dog log: [u32; 40] }
+        state { squads: [Squad; ..=130] a: squads.Id b: squads.Id c: squads.Id n: u32 = 0 }
+        script march(id: squads.Id, s: &Squad, by: u32 in 0..=9) {
+          for i in 0..by { s.log[i] = i + 1 wait 1 }
+          s.hp = wrap(s.hp + 100)
+        }
+        script bark(d: &Dog) { wait 2 d.barks = wrap(d.barks + 1) }
+        fn fill(own: &State) {
+          for i in 0..130 {
+            if let id = own.squads.add(Squad(hp = i)) {
+              if i == 1 { own.a = id }
+              if i == 70 { own.b = id }
+              if i == 129 { own.c = id }
+            }
+          }
+        }
+        fn hp(own: &State, id: squads.Id) -> u32 { if let s = own.squads[id] { return s.hp } return 0 }
+        fn barks(own: &State, id: squads.Id) -> u32 { if let s = own.squads[id] { return s.dog.barks } return 0 }
+        fn copy(own: &State) { own.squads[own.b] = own.squads[own.a] else { return } }
+        fn by_reference(own: &State) { if let s = &own.squads[own.b] { if let from = &own.squads[own.a] { s = from } } }
+        fn whole(s: &Squad, from: &Squad) { s = from }
+        fn by_function(own: &State) { if let s = &own.squads[own.b] { if let from = &own.squads[own.a] { whole(s = &s, from = &from) } } }
+        fn added(own: &State) { own.squads.remove(own.c) own.c = own.squads.add(own.squads[own.a]) else { return } }
+        fn given(own: &State) {
+          let s = own.squads[own.a] else { return }
+          own.squads[own.b] = Squad(hp = 7, dog = s.dog) else { return }
+        }
+        fn quiet(own: &State) { fill(own = &own) }
+        example {
+          let own = stack(State)
+          quiet(own = &own)
+          for i in 0..3 { tick(own = &own) }
+          own.squads[own.a].march(by = 2)
+          tick(own = &own)
+          // Each way takes the waiting script along, into rows that said that nobody is due.
+          copy(own = &own)
+          own.squads[own.b].march.running
+          added(own = &own)
+          own.squads[own.c].march.running
+          for i in 0..4 { tick(own = &own) }
+          hp(own = &own, id = own.a) == 101 and hp(own = &own, id = own.b) == 101 and hp(own = &own, id = own.c) == 101
+          own.squads[own.a].march(by = 3)
+          tick(own = &own)
+          by_reference(own = &own)
+          for i in 0..5 { tick(own = &own) }
+          hp(own = &own, id = own.a) == 201 and hp(own = &own, id = own.b) == 201
+          own.squads[own.a].march(by = 3)
+          tick(own = &own)
+          by_function(own = &own)
+          for i in 0..5 { tick(own = &own) }
+          hp(own = &own, id = own.b) == 301
+          own.squads[own.a].dog.bark()
+          tick(own = &own)
+          given(own = &own)
+          own.squads[own.b].dog.bark.running and not own.squads[own.b].march.running
+          for i in 0..5 { tick(own = &own) }
+          barks(own = &own, id = own.a) == 1 and barks(own = &own, id = own.b) == 1 and hp(own = &own, id = own.b) == 7
+        }
+        """;
+
     /// <summary>
     /// All go on in the second tick. The first takes the second away and gives its place to another one, whose script begins in the third: which place comes free
     /// says nothing of when. The third is started over before its turn, and so begins at its turn.
@@ -1120,7 +1184,7 @@ static unsafe class ScriptLaws {
         """;
 
     static void Members() {
-        Parallel.ForEach(Told.Append(Instead), new() { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, text => {
+        Parallel.ForEach(Told.Append(Instead).Append(InPlace), new() { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, text => {
             var made = new Session().Check(With("told.puck", text));
             Assert.True(made.All.Count == 0, string.Join('\n', made.All.Take(3)));
             var wrong = new Trials().Try(made).FirstOrDefault();

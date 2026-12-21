@@ -168,7 +168,7 @@ public static partial class FrontLaws {
         // Scripts. A fact about state does not outlive a `wait`, not even of a field that the script never writes.
         ("R001", Waiting, "  shut = sat(shut + far)", "  if shut > 5 { return }\n  wait 1\n  shut += 1"), ("R001", Waiting, "  stock -= 1", "  wait 1\n  stock -= 1"),
         ("R011", Waiting, "  shut = sat(shut + far)", "  if shut > 3 { return }\n  items[shut] = 1\n  wait 1\n  items[shut] = 0"),
-        ("N009", Riding, "cars[1].ride(to = 2)", "ride(to = 2)"), ("T026", Riding, "cars: [Car; 2]", "cars: [Car?; 2]"), ("T026", Riding, "cars: [Car; 2]", "cars: Car"), ("T026", Riding, "  cars: [Car; 2]\n", ""),
+        ("N011", Riding, "cars[1].ride(to = 2)", "let car = cars[1]\n    car.ride(to = 2)"), ("N009", Riding, "cars[1].ride(to = 2)", "ride(to = 2)"), ("T026", Riding, "cars: [Car; 2]", "cars: [Car?; 2]"), ("T026", Riding, "cars: [Car; 2]", "cars: Car"), ("T026", Riding, "  cars: [Car; 2]\n", ""),
         ("T026", Riding, "car: &Car", "car: &State"), ("N002", Riding, "floor: u32 = 0", "ride: u32 = 0"), ("E005", Riding, "next(noise)", "draw(noise, 1)"), ("E005", Riding, "[Car; 2]", "[Car; 70000]"),
         ("E016", Riding, "  car.floor = to", "  cars[0].ride(to = 1)\n  car.floor = to"), ("A013", Riding, "  wait 2 seconds", "  let other = &cars[0]\n  wait 2 seconds\n  other.floor = 1"),
         ("A013", Waiting, "let far: u32 = stock", "let far = stock"), ("A013", Waiting, "let far: u32 = stock", "let far: u32 = stock\n  let v = &items\n  wait 1\n  v[0] = 0"),
@@ -176,6 +176,8 @@ public static partial class FrontLaws {
         ("A013", View, "BODY", "struct Span { low: u32 high: u32 } where low < high\nstate { met: u32 = 0 }\nscript kept() {\n  let k: Span = Span(low = 1, high = 2)\n  wait 1\n  met = k.high\n}\nbegin { kept() }"),
         ("T047", View, "BODY", "struct Span { low: u32 high: u32 } where low < high\nstate { met: u32 = 0 }\nscript kept(k: Span) {\n  met = k.high\n  wait 1\n}\nbegin { kept(k = Span()) }"),
         ("A003", View, "BODY", "struct Span { low: u32 high: u32 } where low < high\nstate { met: [Span; 3] }"),
+        // A seat that gives no command gives zeros.
+        ("T009", View, "BODY", "struct Span { low: u32 = 0 high: u32 = 1 } where low < high\ninput aim: Span\nstate { met: u32 = 0 }\ntick { met = aim.low }"),
         // What a struct says holds of its start values wherever it begins with them, and after a write of one lane.
         ("R021", View, "BODY", "struct Span { low: u32 = 5 high: u32 } where low <= high\nfn f() -> u32 { let v = stack([Span; 2]) return v[0].high - v[0].low }"),
         ("R021", View, "BODY", "struct Span { low: u32 = 5 high: u32 = 3 row: [u8; 3] } where low <= high\nfn f() -> u32 { let s = stack(Span) return s.high - s.low }"),
@@ -356,7 +358,7 @@ public static partial class FrontLaws {
         ("W011", Node, "  worlds 16\n", ""), ("W011", Node, "  retiring 2\n", "  retiring 0\n"), ("W006", Node, "scratch 4 MiB, ", ""), ("W006", Node, "  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }\n", ""),
         ("W007", Node, "staging 32 MiB", "stagnig 32 MiB"), ("W007", Node, "code 16 MiB", "code 16 us @ deck"), ("S004", Node, "retiring 2", "retirng 2"), ("S004", Node, "node Windows", "nod Windows"),
         ("R011", Desk, "min(at, 2)", "at"), ("T011", Desk, "let both = desk.pair", "let both = desk.pair let seat = desk.seats[0]"), ("T011", Desk, "let both = desk.pair", "let both = desk.pair let all = desk.seats"),
-        ("T011", Desk, "seat: &Seat", "other: Seat, seat: &Seat"), ("R011", Desk, "export fn run", "tick { seats[3].score = 1 }\nexport fn run"), ("A004", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3] = 1"),
+        ("N011", Desk, "seat: &Seat", "seat: Seat"), ("R011", Desk, "export fn run", "tick { seats[3].score = 1 }\nexport fn run"), ("A004", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3] = 1"),
         ("N011", Desk, "export fn run", "tick { let rows = seats[..] rows[0].score = 1 }\nexport fn run"),
         ("E002", Desk, "export fn run", "tick { let p = address(seats[..]) }\nexport fn run"),
         ("T026", Desk, "raise(seat = &desk.seats[min(at, 2)]", "raise(seat = &both"), ("T026", Desk, "let both = desk.pair", "let both: &Pair = desk.pair"), ("T026", Desk, "rounds: u32 = 0", "rounds: u32 = 0 one: &Pair = 0"), ("T026", Desk, "&desk.seats[min(at, 2)]", "&desk.rounds"),

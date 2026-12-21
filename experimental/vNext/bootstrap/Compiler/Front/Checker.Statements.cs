@@ -527,9 +527,13 @@ public sealed partial class Checker {
                 Sentences(s, stepped.TextOf(called), every, number, story);
                 continue;
             }
+            if (owner is { Kind: SyntaxKind.Constant, Declared: { } constant } declared && block is { } about) {
+                Sentences(s, declared.TextOf(constant), every, number, about);
+                continue;
+            }
             if (owner is not { Kind: SyntaxKind.Function, Declared: { } n } fn || block is null) {
                 if (owner is { } before && Lost(new Span(before.Span.Start, s.Span.Start))) continue;
-                Error("X001", s.Operator!.Value.Span, new($"`{kind}` needs a preceding function, `script`, `tick` or `begin`") {
+                Error("X001", s.Operator!.Value.Span, new($"`{kind}` needs a preceding function, constant, `script`, `tick` or `begin`") {
                     Help = $"Move this `{kind}` block after the declaration or its other tests.",
                 }, Stand(s.Span, ""));
                 continue;
@@ -837,10 +841,14 @@ public sealed partial class Checker {
         if (value is ShownStruct { Place: var struct_ }) {
             return NameShown(s, valueNode!.Value, null, struct_, mine);
         }
+        // As in a loop, a member with arrays is read where it lies, and one without is a value.
+        if (value is MemoryRead { Of: not null, Type: Ty.Record { InPlace: true } } member) {
+            value = OneOf(member, false, valueNode!.Value.Span);
+        }
         if (value is { Type: { InPlace: true } whole }) {
             Error("T011", valueNode!.Value.Span, new($"`{whole}` cannot be copied by value") {
                 Note = "An array must stay in place.",
-                Help = "Access the members or elements directly.",
+                Help = whole is Ty.Record && s.Kind == SyntaxKind.Let ? $"Write `&{valueNode!.Value.Text}` for a name to reach it by where it lies." : "Access the members or elements directly.",
             }, Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
         } else if (value is { Type: { IsPlace: true } place } && s.Kind == SyntaxKind.Var && !(type is Ty.View { IsPlace: false })) {
@@ -985,7 +993,7 @@ public sealed partial class Checker {
     }
 
     Store Written(Place p, Expr value) {
-        if (value.Type is Ty.Ref) refers[p.Root] = value;
+        if (value.Type is Ty.Ref or Ty.View { One: true }) refers[p.Root] = value;
         if (p.Type.Pir is { IsFloat: false }) {
             Become(p, value);
         } else if (p.Type is Ty.View { Count: null } && p.Count == 2) {
@@ -1143,8 +1151,9 @@ public sealed partial class Checker {
     /// <summary>Checks an assignment to memory through a view, reference, or pointer-backed struct.</summary>
     Statement? Remember(MemoryRead place, Syntax left, Syntax right) {
         if (place.Only) {
-            Error("N011", left.Span, new($"Cannot assign to `{left.Text}` through a read-only view") {
-                Help = "Use a writable view (`&[T]`) if you intend to modify this value.",
+            var one = RootOf(left) is { Kind: SyntaxKind.Name } root && locals.TryGetValue(root.Text, out var v) && v.Type is Ty.View { One: true } o ? $"{Ty.View.Of(o.Element, true)}" : null;
+            Error("N011", left.Span, new(one is null ? $"Cannot assign to `{left.Text}` through a read-only view" : $"Cannot assign to `{left.Text}`, which is only read here") {
+                Help = one is null ? "Use a writable view (`&[T]`) if you intend to modify this value." : $"Give the parameter the type `{one}`, or go over the members with `&`.",
             }, Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
@@ -1154,7 +1163,14 @@ public sealed partial class Checker {
         }
         if (!place.Viewed) Node(left.Span, "it writes memory");
         if (Lies(place)) {
-            return Afresh(place, left, right) is (true, var made) ? made : Copied(place, left, right);
+            if (Afresh(place, left, right) is (true, var made)) return Stirring(made, place);
+            var (within, moved) = (place.Of is null ? null : sought, Moves);
+            var copied = Copied(place, left, right);
+            if (within is not var (_, _, crowd, _) || copied is null || !Changed(crowd, moved)) return Stirring(copied, place);
+            Error("E014", right.Span, new($"`{left.Text}` may be gone when this is copied into it: finding what to copy may remove members") {
+                Help = "Find it first, with a `let`, and copy it then.",
+            }, Stand(new Span(left.Span.Start, right.Span.End), ""));
+            return null;
         }
         var spot = SpotOf(place.At);  // Capture spot before RHS evaluation can invalidate it.
         var (member, since) = (place.Of is null ? null : sought, Moves);
@@ -1178,7 +1194,7 @@ public sealed partial class Checker {
         }
         var write = new MemoryWrite(place.Type, place.At, value) { Holds = held };
         said[write] = right.Span;
-        return Waiting(place.Type) && Into(place.At) is { } whole && Stirs(whole).ToArray() is { Length: > 0 } stirs ? new Branch(Constant(Ty.Bool, 1), stirs.Prepend(write).ToArray(), Seq<Statement>.Empty) : write;
+        return Stirring(write, place);
     }
 
     /// <summary>Resolves the writable variable or member target of an assignment (state field in begin, tick or migrate, or <c>var</c>).</summary>

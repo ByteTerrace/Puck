@@ -427,7 +427,7 @@ public sealed partial class Checker {
             case Ty.Owner o:
                 to.Append("owner ").Append(o.Module);
                 return true;
-            case Ty.View v: return Spell(to.Append(v.Writes ? "&[" : "[").Append(v.Count).Append(']'), v.Element);
+            case Ty.View v: return Spell(to.Append(v.Writes ? "&[" : "[").Append(v.One ? "one " : "").Append(v.Count).Append(']'), v.Element);
             case Ty.Maybe m: return Spell(to.Append('?'), m.Of);
             case Ty.Behaviour h:
                 to.Append("fn ");

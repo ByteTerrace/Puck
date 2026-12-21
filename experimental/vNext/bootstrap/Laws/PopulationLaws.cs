@@ -14,9 +14,12 @@ static class PopulationLaws {
     static readonly int[] Sizes = [1, 2, 63, 64, 65, 130];
     const int Names = 16;
 
-    static string Program(int size) => $$"""
+    /// <summary>What each cell has beside its mark in every other program: a row, so that it is made and read in its place.</summary>
+    const int Row = 5, RowBegins = 7;
+
+    static string Program(int size, bool rows) => $$"""
         module Cells
-        struct Cell { mark: u32 next: cells.Id }
+        struct Cell { mark: u32 next: cells.Id {{(rows ? $"row: [u16; {Row}] = {RowBegins}" : "")}} }
         state {
           cells: [Cell; ..={{size}}]
           kept: [cells.Id; {{Names}}]
@@ -40,13 +43,18 @@ static class PopulationLaws {
           if step == 2 { say(own = &own, what = if own.cells.remove(own.kept[k]) then 1 else 0) }
           if step == 3 {
             if let c = own.cells[own.kept[k]] {
+              // What takes the whole state may remove who is at hand, so what is said of it is read first.
+              let next = c.next
+              var row: u32 = 0
+              {{(rows ? "for i in 0..length(c.row) { row = wrap(row * 31 + c.row[i]) }" : "")}}
               say(own = &own, what = c.mark)
-              if let d = own.cells[c.next] { say(own = &own, what = d.mark) }
+              say(own = &own, what = row)
+              if let d = own.cells[next] { say(own = &own, what = d.mark) }
             } else {
               say(own = &own, what = 77)
             }
           }
-          if step == 4 { if let c = &own.cells[own.kept[k]] { c.mark = wrap(c.mark * 3 + 1) } }
+          if step == 4 { if let c = &own.cells[own.kept[k]] { c.mark = wrap(c.mark * 3 + 1) {{(rows ? $"c.row[which % {Row}] = which" : "")}} } }
           if step == 7 and which % 8 == 0 { own.cells.clear() }
           if step == 5 {
             var seen: u32 = 0
@@ -59,12 +67,13 @@ static class PopulationLaws {
           if step == 6 {
             var seen: u32 = 0
             for (id, c) in own.cells {
-              seen = wrap(seen * 31 + c.mark + id.place)
-              if c.mark & 1 == which & 1 {
+              let mark = c.mark
+              seen = wrap(seen * 31 + mark + id.place)
+              if mark & 1 == which & 1 {
                 own.cells.remove(id)
-                twice(do = (i) { own.cells.add(Cell(mark = c.mark / 2 + i, next = id)) })
+                twice(do = (i) { own.cells.add(Cell(mark = mark / 2 + i, next = id)) })
               }
-              if c.mark == 60 { break }
+              if mark == 60 { break }
             }
             say(own = &own, what = seen)
           }
@@ -77,8 +86,8 @@ static class PopulationLaws {
         """;
 
     /// <summary>What a population is, without any thought of words and bits.</summary>
-    sealed class Model(int size) {
-        readonly (uint Mark, (uint Place, uint Age) Next)?[] cells = new (uint, (uint, uint))?[size];
+    sealed class Model(int size, bool rows) {
+        readonly (uint Mark, (uint Place, uint Age) Next, ushort[] Row)?[] cells = new (uint, (uint, uint), ushort[])?[size];
         readonly uint[] ages = new uint[size];
         readonly (uint Place, uint Age)[] kept = new (uint, uint)[Names];
         public ulong Log;
@@ -87,7 +96,7 @@ static class PopulationLaws {
         (uint Place, uint Age)? Add(uint mark, (uint, uint) next) {
             var free = Array.FindIndex(cells, c => c is null);
             if (free < 0) return null;
-            cells[free] = (mark, next);
+            cells[free] = (mark, next, [.. Enumerable.Repeat((ushort)RowBegins, rows ? Row : 0)]);
             return ((uint)free, ++ages[free]);
         }
         bool Remove((uint Place, uint Age) id) {
@@ -114,13 +123,18 @@ static class PopulationLaws {
                     if (Lives(kept[k])) {
                         var c = cells[kept[k].Place]!.Value;
                         Say(c.Mark);
+                        Say(c.Row.Aggregate(0u, (sum, n) => unchecked((sum * 31) + n)));
                         if (Lives(c.Next)) Say(cells[c.Next.Place]!.Value.Mark);
                     } else {
                         Say(77);
                     }
                     break;
                 case 4:
-                    if (Lives(kept[k])) cells[kept[k].Place] = cells[kept[k].Place]!.Value is var old ? (unchecked((old.Mark * 3) + 1), old.Next) : null;
+                    if (Lives(kept[k])) {
+                        var old = cells[kept[k].Place]!.Value;
+                        cells[kept[k].Place] = (unchecked((old.Mark * 3) + 1), old.Next, old.Row);
+                        if (rows) old.Row[which % Row] = which;
+                    }
                     break;
                 case 7:
                     if (which % 8 == 0) Array.Clear(cells);
@@ -154,7 +168,8 @@ static class PopulationLaws {
     const string Cases = """
         module Cases
         struct Cell { mark: u32 = 0 pos: u32x2 = (1, 1) }
-        state { cells: [Cell; ..=70] first: cells.Id }
+        struct Strip { from: u32 in 0..=9 = 0 to: u32 in 0..=9 = 3 row: [u16; 4] = 1 } where from <= to
+        state { cells: [Cell; ..=70] first: cells.Id strips: [Strip; ..=3] kept: Strip }
         fn fill(own: &State, n: u32 in 0..=70) { for k in 0..n { own.cells.add(Cell(mark = k)) } }
         fn cut(own: &State, mark: u32) { for (id, c) in own.cells { if c.mark == mark { own.cells.remove(id) } } }
         fn halve(own: &State) -> u32 {
@@ -167,6 +182,20 @@ static class PopulationLaws {
           fill(own = &own, n = 10)
           halve(own = &own) == 5
           own.cells.count == 5
+        }
+        // What a struct says of its members is proved where one is made in its place.
+        example {
+          let own = stack(State)
+          let id = own.strips.add(Strip(from = 4, to = 7)) else { return false }
+          own.kept = Strip(to = 9)
+          own.kept.row[2] = 5
+          let one = own.strips[id] else { return false }
+          one.to - one.from == 3
+          one.row[3] == 1
+          own.strips[id] = own.kept else { return false }
+          let two = own.strips[id] else { return false }
+          two.to == 9
+          two.row[2] == 5
         }
         fn alone(own: &State) { for (i, a) in own.cells { for (id, b) in own.cells { if i != id and a.mark / 2 == b.mark / 2 { own.cells.remove(id) } } } }
         example {
@@ -260,10 +289,13 @@ static class PopulationLaws {
         ("E014", "script s(c: &Cell) { cells.remove(first) c.mark = 1 }"), ("E014", "script s(id: cells.Id, c: &Cell) { wait 1 if c.mark == 1 { cells.remove(id) } c.mark = 2 }"),
         ("E014", "fn cut(own: &State) { own.cells.clear() } script s(c: &Cell) { cut(own = &state) c.mark = 1 }"),
         ("E014", "script s(c: &Cell) { while true { cells.remove(first) if first == none { wait 1 } c.mark = 1 wait 1 } }"),
+        ("N011", "script s(c: &Cell) { c.mark = 1 } tick { for c in cells { c.s() } }"), ("N011", "script s(c: &Cell) { c.mark = 1 } tick { let c = cells[first] else { return } c.s.stop() }"),
         ("E016", "script s(c: &Cell) { c.s() }"), ("E016", "script s(c: &Cell) { wait 1 c.s.stop() }"),
         ("T026", "struct Egg { n: u32 = 0 } script s(id: cells.Id, e: &Egg) { e.n = 1 }"), ("T026", "struct Egg { n: u32 = 0 } script s(e: &Egg) { e.n = 1 }"),
         ("T048", "script s(c: &Cell) { cells[first].mark = 1 }"), ("T048", "script s(c: &Cell) { wait 1 } tick { cells[first].mark = if cells[first].s.running then 1 else 0 }"),
         ("R020", "script s(c: &Cell, a: u32, b: u32) where a < b { c.mark = b - a } tick { cells[first].s(a = 1, b = 1) }"),
+        ("R021", "struct Strip { from: u32 in 0..=9 = 0 to: u32 in 0..=9 = 3 row: [u16; 4] } where from <= to fn f(to: &Strip, n: u32 in 0..=9) { to = Strip(from = n) }"),
+        ("N011", "struct Strip { row: [u16; 4] } fn f(s: Strip) { s.row[0] = 1 }"), ("N011", "struct Strip { row: [u16; 4] } fn g(s: &Strip) { s.row[0] = 1 } fn f(s: Strip) { g(s = &s) }"),
     ];
 
     internal static Source Standard(string name, Func<string, string>? edit = null) {
@@ -272,7 +304,7 @@ static class PopulationLaws {
     }
 
     /// <summary>Runs drawn lists at one size, and returns the first difference from the model, or null.</summary>
-    static string? Differs(int size, int seed, int lists, Func<string, string>? edit = null) {
+    static string? Differs(int size, bool rows, int seed, int lists, Func<string, string>? edit = null) {
         var rng = new Random(seed);
         var all = Enumerable.Range(0, lists).Select(_ => {
             var todo = new byte[2 * rng.Next(1, 5 + (3 * Math.Min(size, 70)))];
@@ -280,11 +312,11 @@ static class PopulationLaws {
             for (var i = 0; i < todo.Length; i++) todo[i] = (byte)rng.Next('#', '\\');
             // Most lists fill the population first.
             if (rng.Next(3) > 0) for (var i = 0; i < todo.Length * 2 / 3; i += 2) todo[i] = (byte)'#';
-            var model = new Model(size);
+            var model = new Model(size, rows);
             for (var i = 0; i < todo.Length; i += 2) model.One(todo[i], todo[i + 1]);
             return (Todo: todo, model.Log);
         }).ToList();
-        var text = Program(size) + "\n" + string.Join('\n', all.Select(x => $"example {{\n  let own = stack(State)\n  run(own = &own, todo = \"{string.Concat(x.Todo.Select(b => (char)b))}\") == {x.Log}\n}}")) + "\n";
+        var text = Program(size, rows) + "\n" + string.Join('\n', all.Select(x => $"example {{\n  let own = stack(State)\n  run(own = &own, todo = \"{string.Concat(x.Todo.Select(b => (char)b))}\") == {x.Log}\n}}")) + "\n";
         var made = new Session().Check([new Source("cells.puck", text), Standard("populations", edit), Standard("views")]);
         Assert.True(made.All.Count == 0, $"the program at size {size} is refused: {string.Join('\n', made.All.Take(3))}");
         // As machine code, where the interpreter explains a failure.
@@ -321,6 +353,18 @@ static class PopulationLaws {
         (null, "for (id, s) in &flock { each(count = 2, do = (i) { s.mark = wrap(s.mark + i) flock.add(Sheep(mark = i)) }) s.mark = 1 }"),
     ];
 
+    /// <summary>Members that hold arrays, at home in another module: what a tick that has them as an input may do with one while that module's functions may remove it.</summary>
+    static readonly (string? Code, string Body)[] Abroad = [
+        (null, "for u in force.units { n = wrap(n + Force.power(u = u)) }"),
+        (null, "if let u = force.units[last] { n = u.path[2] }"),
+        (null, "for (id, u) in force.units { let hp = u.hp if force.kill(id = id) { n = hp } }"),
+        (null, "let before = force.units.count for b in force.birds { n = wrap(n + 1) force.scare() }"),
+        ("E014", "for (id, u) in force.units { if force.kill(id = id) { n = u.hp } }"),
+        ("E014", "if let u = force.units[last] { force.scare() n = u.path[2] }"),
+        ("N011", "for u in &force.units { u.hp = 1 }"),
+        ("N011", "if let u = force.units[last] { u.path[1] = 1 }"),
+    ];
+
     /// <summary>A function with a reference into a variant that runs the block it was given, which writes another variant there.</summary>
     static readonly (string? Code, string Body)[] Given = [
         ("E014", "b() at = s.at"), ("E014", "one(b = b) at = s.at"), ("E014", "one(b = () { b() }) at = s.at"), ("E014", "for i in 0..2 { at = s.at b() }"),
@@ -345,11 +389,19 @@ static class PopulationLaws {
                 Standard("populations"), Standard("views")]);
             Assert.Equal(code ?? "", string.Join(' ', made.Diagnostics.Select(d => d.Code).Distinct()), body);
         }
+        foreach (var (code, body) in Abroad) {
+            const string Force = "module Force export struct Unit { hp: u32 = 5 path: [u16; 9] = 2 } struct Bird { hp: u32 = 5 } export state { units: [Unit; ..=20] birds: [Bird; ..=20] } export fn power(u: Unit) -> u32 { return wrap(u.hp + u.path[8]) } export fn kill(own: &State, id: units.Id) -> bool { return own.units.remove(id) } export fn scare(own: &State) { own.birds.clear() }\n";
+            var made = new Session().Check([new Source("force.puck", Force), new Source("watch.puck", $"module Watch input force: Force state {{ n: u32 = 0 last: Force.units.Id }} tick {{ {body} }}\n"), Standard("populations"), Standard("views")]);
+            Assert.Equal(code ?? "", string.Join(' ', made.Diagnostics.Select(d => d.Code).Distinct()), body);
+        }
         foreach (var (code, body) in Given) {
             var made = new Session().Check([new Source("lent.puck", $"module Lent struct Full {{ at: u32 in 0..=9 = 0 }} enum Met {{ none full(Full) big(u32) }} state {{ more: [Met; 3] = [.none, .none, .none] got: u32 = 0 }} fn one(b: fn()) {{ b() }} fn g(m: &[Met; 3], b: fn()) -> u32 in 0..=9 {{ var at: u32 in 0..=9 = 0 match &m[0] {{ none, big {{ }} full(s) {{ {body} }} }} return at }} tick {{ got = g(m = &more, b = () {{ more[0] = .big(4000000000) }}) }}\n")]);
             Assert.Equal(code ?? "", string.Join(' ', made.Diagnostics.Select(d => d.Code).Distinct()), body);
         }
-        Parallel.ForEach(Sizes, size => Assert.True(Differs(size, seed * 100 + size, 24) is not { } wrong, Differs(size, seed * 100 + size, 24) ?? ""));
+        Parallel.ForEach(Sizes.SelectMany(size => new[] { (size, false), (size, true) }), x => {
+            var (size, rows) = x;
+            if (Differs(size, rows, (seed * 100) + size, 16) is { } wrong) throw new LawFailure($"{wrong}{(rows ? ", with a row in each" : "")}");
+        });
         // Each fault in how places are kept shows in one of three ways.
         foreach (var (what, was, now) in new[] {
             ("a name is asked for its place alone", "!= 0 and now == of", "!= 0"),
@@ -357,7 +409,7 @@ static class PopulationLaws {
             ("who leaves stays in the bytes", "  Views.clear(of = bytes)\n", ""),
         }) {
             string Planted(string text) => text.Contains(was, StringComparison.Ordinal) ? text.Replace(was, now, StringComparison.Ordinal) : throw new InvalidOperationException($"`{was}` is not in populations.puck");
-            Assert.True(Sizes.Any(size => Differs(size, seed * 100 + size, 24, Planted) is not null), $"nobody notices that {what}");
+            Assert.True(Sizes.Any(size => Differs(size, size % 2 == 0, (seed * 100) + size, 16, Planted) is not null), $"nobody notices that {what}");
         }
     }
 
@@ -371,7 +423,7 @@ static class PopulationLaws {
     /// </summary>
     static string Herd(string flock, int size, string wool, string from) => $$"""
         module Herd
-        struct Sheep { mark: u32 {{wool}}likes: {{flock}}.Id? }
+        struct Sheep { mark: u32 {{wool}}likes: {{flock}}.Id? trail: [u16; 6] = 3 }
         state {
           {{flock}}: [Sheep; ..={{size}}]{{from}}
           leader: {{flock}}.Id
@@ -389,6 +441,7 @@ static class PopulationLaws {
                 {{flock}}.remove(id)
                 continue
               }
+              s.trail[s.mark % 6] = wrap(u16(wrap(s.mark)))
               s.mark = wrap(s.mark * 5 + 4)
             }
           }
@@ -433,8 +486,8 @@ static class PopulationLaws {
     public static void Moves() {
         ComesBack();
         Played([
-            Herd("flock", Few, "", ""), Herd("herd", Many, "wool: u32 in 1..=4 = 2 ", " from flock"), Herd("herd", Few, "wool: u32 in 1..=4 = 2 ", " from flock"),
-            Herd("herd", Many, "wool: u32 in 1..=4 = 2 ", " from flock"),
+            Herd("flock", Few, "", ""), Herd("herd", Many, "wool: u32 in 1..=4 = 2 coat: [u8 in 1..=9; 5] = 4 ", " from flock"), Herd("herd", Few, "wool: u32 in 1..=4 = 2 coat: [u8 in 1..=9; 5] = 4 ", " from flock"),
+            Herd("herd", Many, "wool: u32 in 1..=4 = 2 coat: [u8 in 1..=9; 5] = 4 ", " from flock"),
         ], arena => Assert.True(BitOperations.PopCount(arena) is > 0 and < 64, "a flock that moves has both taken and free places"));
         // What structs say of their members, in an array, an optional value, a population and by itself, and what they say after each edit.
         var tight = "low + 5 <= high and all(from <= to) and to.x <= 40";
@@ -494,7 +547,8 @@ static class PopulationLaws {
               let v = stack(Layouts.Layout)
               let types = claim(&[Layouts.Type], address(room), 64)
               if Layouts.open(v = &v, types = &types, text = text) != .none { return 2 }
-              return if Layouts.holds(v = &v, block = block) then 1 else 0
+              let root = v.types[v.root] else { return 3 }
+              return (if Layouts.holds(v = &v, block = block) then 1 else 0) + (if root.zeros then 10 else 0)
             }
             """), Own("node", "layouts"), Own("node", "programs"), Own("node", "reader"), Own("node", "refusals"),
             .. new[] { "views", "wholes", "texts", "sha256", "cpu", "primes" }.Select(n => Own("std", n))]);
@@ -520,16 +574,54 @@ static class PopulationLaws {
                 want = 0;
             }
             seen[want]++;
-            const int home = 4096;
-            const int Room = 4096;
-            var (first, whole) = (Measure.Round(text.Length, 8), Measure.Round(block.Length, 8));
-            var memory = new byte[first + whole + Room];
-            text.CopyTo(memory, 0);
-            block.CopyTo(memory, first);
-            var got = (uint)new Interpreter(linked, memory) { MemoryBase = home }.Call("loads", [home], [text.Length], [home + first], [block.Length], [home + first + whole], [Room])[0][0];
+            var got = Asked(text, block) % 10;
             Assert.True(got == want, $"a span {low} is {(want == 1 ? "loaded" : "refused")} by the compiler, and the node says {got}");
         }
         Assert.True(seen.All(n => n > 50), $"of the states, {seen[0]} are refused and {seen[1]} loaded");
+
+        // Whether a seat may use a type hangs on its zeros, which are the command of one that gives none.
+        seen = new int[2];
+        for (var i = 0; i < 400; i++) {
+            var type = (StructType)Any(0);
+            var zeros = new byte[Measure.Struct(type, LayoutRule.State).Size];
+            var one = new LayoutDescriptor(LayoutRule.State, type);
+            var want = 11U;
+            try {
+                Restore.Check(one, zeros);
+            } catch (Refusal r) when (r.Code == "LAY10") {
+                want = 0;
+            }
+            seen[want & 1]++;
+            var got = Asked(LayoutDescriptor.Decode(one.Encode()).Encode(), zeros);
+            Assert.True(got == want, $"zeros are {(want == 11 ? "a" : "no")} value of {type}, and the node says {got}");
+        }
+        Assert.True(seen.All(n => n > 50), $"of the types, zeros are a value of {seen[1]} and none of {seen[0]}");
+
+        LType Any(int deep) {
+            var low = rng.Next(4) == 0 ? 1 : -3;
+            switch (deep == 0 ? 0 : rng.Next(deep > 2 ? 3 : 6)) {
+                case 1: return new ScalarType(Kind.I32, new Bounds(low, 9));
+                case 2: return new VecType(Kind.I16, 2, new Bounds(low, 9));
+                case 3: return new ArrayType(Any(deep + 1), 3);
+                case 4: {
+                    var held = Any(deep + 1);
+                    return new EnumType(Kind.U8, false, new EnumValue[] { new("none", 0, Seq<string>.Empty), new("some", 1, Seq<string>.Empty) { Of = held, Start = new byte[Measure.Of(held, LayoutRule.State).Size] } }, Seq<EnumValue>.Empty) { Optional = true };
+                }
+                case 5: return new EnumType(Kind.U16, false, new EnumValue[] { new("a", Math.Max(low, 0), Seq<string>.Empty), new("b", 7, Seq<string>.Empty) }, Seq<EnumValue>.Empty);
+                case 0 when deep > 0: return LType.Of(Kind.U32);
+            }
+            var bare = new StructType(new Field("low", LType.Of(Kind.I32)), new Field("high", LType.Of(Kind.I64)), new Field("held", Any(deep + 1)), new Field("more", Any(deep + 1)));
+            return rng.Next(2) == 0 ? bare : bare with { Facts = new LayoutFact[] { new(new LayoutTerm[] { new(0, Kind.I32, 1), new(8, Kind.I64, -1) }, rng.Next(-1, 2)) } };
+        }
+
+        uint Asked(byte[] text, byte[] block) {
+            const int home = 4096, room = 4096;
+            var (first, whole) = (Measure.Round(text.Length, 8), Measure.Round(block.Length, 8));
+            var memory = new byte[first + whole + room];
+            text.CopyTo(memory, 0);
+            block.CopyTo(memory, first);
+            return (uint)new Interpreter(linked, memory) { MemoryBase = home }.Call("loads", [home], [text.Length], [home + first], [block.Length], [home + first + whole], [room])[0][0];
+        }
     }
 
     /// <summary>Plays the editions of a world one after the other, in the node and by the interpreter, and compares the state of each tick.</summary>

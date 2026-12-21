@@ -890,7 +890,19 @@ public sealed partial class Checker {
         return Whole(counter);
     }
 
-    /// <summary>Emits a whole-array or in-place struct copy in increasing address order in chunks up to 16 bytes.</summary>
+    /// <summary>Copies <paramref name="bytes"/> bytes in increasing address order, in chunks up to 16 bytes.</summary>
+    IEnumerable<Statement> Moved(Expr to, Expr from, long bytes) {
+        var looped = bytes > Unrolled ? bytes & ~15L : 0;
+        if (looped > 0) {
+            var at = Counter();
+            yield return new Count(at.Root, Constant(Ty.U32, 0), Constant(Ty.U32, looped / 16), looped / 16, new[] { new MemoryWrite(Ty.Words, new Advance(to, new Read(at), 16), new MemoryRead(Ty.Words, new Advance(from, new Read(at), 16))) });
+        }
+        foreach (var w in Words(looped, bytes, 16)) {
+            yield return new MemoryWrite(w.Type, Past(to, w.At), new MemoryRead(w.Type, Past(from, w.At)));
+        }
+    }
+
+    /// <summary>Emits a whole-array or in-place struct copy.</summary>
     Statement? Copied(Expr target, Syntax left, Syntax right) {
         if (Entire(target) is { Writes: false } || target is MemoryRead { Only: true }) {
             Error("N011", left.Span, new($"Cannot assign to read-only target `{left.Text}`") {
@@ -908,12 +920,7 @@ public sealed partial class Checker {
             return null;
         }
         flow.Wrote(target is MemoryRead m ? SpotOf(m.At) : null, target.Type);
-        var looped = bytes > Unrolled ? bytes & ~15L : 0;
-        if (looped > 0) {
-            var at = Counter();
-            code.Add(new Count(at.Root, Constant(Ty.U32, 0), Constant(Ty.U32, looped / 16), looped / 16, new[] { new MemoryWrite(Ty.Words, new Advance(to, new Read(at), 16), new MemoryRead(Ty.Words, new Advance(from, new Read(at), 16))) }));
-        }
-        code.AddRange(Words(looped, bytes, 16).Select(w => new MemoryWrite(w.Type, Past(to, w.At), new MemoryRead(w.Type, Past(from, w.At)))));
+        code.AddRange(Moved(to, from, bytes));
         if (((target as MemoryRead)?.Type ?? Entire(target)) is { } copied) {
             adds.Add(copied);  // Another population may come with it, in the middle of a loop over this one.
             removes.Add(copied);
@@ -991,7 +998,15 @@ public sealed partial class Checker {
 
     /// <summary>Converts a view, array, or table to expected view type <paramref name="want"/>; returns null if not applicable.</summary>
     Expr? Fitted(Expr e, Ty want, Span span) {
-        if (want is Ty.View { Element: Ty.Population } && e is MemoryRead { Type: Ty.Population } crowd) e = OneOf(crowd);
+        if (want is Ty.View { One: true, Element: var one, Writes: var writes } && e is MemoryRead place && Same(place.Type, one)) {
+            if (writes && place.Only) {
+                return Bad("N011", span, new($"Cannot pass `{Text(span)}` as `{want}`, because it is only read here") { Help = $"Give the parameter that it comes from the type `{want}`." }, Stand(span, "0"));
+            }
+            return OneOf(place, writes, span);
+        }
+        if (want is Ty.View { One: true, Writes: false, Element: var read } && e.Type is Ty.Ref held && Same(held.Target, read)) {
+            return new Retyped(want, e);  // What may be written may be read.
+        }
         if (e.Type is Ty.Record rx && want is Ty.Record ry && (rx.Home, rx.Name) == (ry.Home, ry.Name) && rx != ry) {
             return Writable(ry) ? Bad("N011", span, new($"Cannot pass read-only `{rx}` as writable `{ry}`") { Help = "Pass writable storage, or change the parameter to a read-only type." }, Stand(span, Zero(ry))) : new Retyped(ry, e);
         }

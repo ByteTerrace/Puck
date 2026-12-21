@@ -899,8 +899,8 @@ public sealed partial class Checker {
         if (shownAs.TryGetValue(v, out var place)) {
             return ShownAt(span, span, place);
         }
-        if (v.Type is Ty.View { Element: Ty.Population crowd, Writes: var writes }) {
-            return Through(crowd, Part(ReadPlace(Whole(v)), Ty.Ptr, 0, 1, -1), !writes);
+        if (v.Type is Ty.View { One: true, Element: var one, Writes: var writes }) {
+            return Through(one, new Retyped(Ty.Ptr, new Read(Whole(v)) { At = span }), !writes);
         }
         // In `migrate` a population has the members that were carried over already, and gives names only by itself.
         if (v.Kind == VariableKind.State && v.Type.InPlace && (where == Where.Tick || writing == span || where == Where.Migrate && v.Type is Ty.Population)) {
@@ -1526,7 +1526,7 @@ public sealed partial class Checker {
             var passed = inner.Kind is SyntaxKind.Name or SyntaxKind.Part or SyntaxKind.Select or SyntaxKind.Element && !(inner.Kind == SyntaxKind.Name && !locals.ContainsKey(inner.Text) && held is not { Type.InPlace: true }) ? Unwrapped(() => BindPlace(inner, null, writable: true)) : PlaceOf(inner);
             if (passed is MemoryRead { Type: Ty.Population } crowd) {
                 Turned(inner, Uses.Addresses);
-                return !crowd.Only ? OneOf(crowd) : Bad("N011", s.Span, new($"Cannot change `{inner.Text}`, which is only read here") { Help = "Give the parameter the type `&" + ((Ty.Population)crowd.Type).Field + "`." }, Stand(s.Span, inner.Text));
+                return !crowd.Only ? OneOf(crowd, true) : Bad("N011", s.Span, new($"Cannot change `{inner.Text}`, which is only read here") { Help = "Give the parameter the type `&" + ((Ty.Population)crowd.Type).Field + "`." }, Stand(s.Span, inner.Text));
             }
             if (passed is not null && See(passed) is { } seen) {
                 Turned(inner, Uses.Addresses);
@@ -1536,8 +1536,9 @@ public sealed partial class Checker {
             }
             if ((InMemory(inner) || held is not null || RootOf(inner).Kind == SyntaxKind.Invoke) && passed is MemoryRead { Type: Ty.Record target } place) {
                 if (place.Only) {
-                    return Bad("N011", s.Span, new($"Cannot take writable reference to `{inner.Text}` through a read-only view") {
-                        Help = "Use a writable view (`&[T]`) to obtain a mutable reference.",
+                    // A name for it, to read.
+                    return target.InPlace && want is not Ty.Ref ? OneOf(place, false, s.Span) : Bad("N011", s.Span, new($"Cannot take writable reference to `{inner.Text}` through a read-only view") {
+                        Help = target.InPlace ? $"It is only read here. Give what it comes from a type with `&`, such as `&{target}`." : "Use a writable view (`&[T]`) to obtain a mutable reference.",
                     }, Stand(s.Span, inner.Text));
                 }
                 Turned(inner, Uses.Addresses);

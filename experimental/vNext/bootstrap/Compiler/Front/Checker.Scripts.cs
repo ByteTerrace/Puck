@@ -605,6 +605,7 @@ public sealed partial class Checker {
                 case HeldPlace h: next = h.Address; break;
                 case Retyped r: next = r.A; break;
                 case Sequence q: next = q.Then; break;
+                case Build { Type: Ty.View, Parts: [var start, ..] }: next = start; break;
                 case Read { Place.Root: var v } when refers.TryGetValue(v, out var to) && !ReferenceEquals(to, next): next = to; break;
                 default: return null;
             }
@@ -630,6 +631,10 @@ public sealed partial class Checker {
         }
     }
 
+    /// <summary>Sees after a value is written into a member, or over it, to when the scripts are due that came with it.</summary>
+    Statement? Stirring(Statement? write, MemoryRead place) => write is not null && Waiting(place.Type) && Into(place.At) is { } member && Stirs(member).ToArray() is { Length: > 0 } stirs
+        ? new Branch(Constant(Ty.Bool, 1), stirs.Prepend(write).ToArray(), Seq<Statement>.Empty) : write;
+
     /// <summary>Marks a place as given just now, so that a pass that is under way does not take the member for the one that was due there.</summary>
     IEnumerable<Statement> Comes((MemoryRead Crowd, Ty.Population Of, Expr Place) member) {
         var (crowd, p, place) = member;
@@ -640,7 +645,7 @@ public sealed partial class Checker {
 
     /// <summary>Sees after a call to when the scripts of each member are due that it was given to change.</summary>
     Expr Stirred(Expr call, Seq<Expr> args) {
-        var stirs = call.Type.IsUnknown ? [] : args.Where(a => a.Type is Ty.Ref { Target: var of } && Waiting(of)).Select(Into).OfType<(MemoryRead, Ty.Population, Expr)>().SelectMany(Stirs).ToList();
+        var stirs = call.Type.IsUnknown ? [] : args.Where(a => a.Type is Ty.Ref { Target: var of } && Waiting(of) || a.Type is Ty.View { Writes: true, Element: Ty.Record one } && Waiting(one)).Select(Into).OfType<(MemoryRead, Ty.Population, Expr)>().SelectMany(Stirs).ToList();
         if (stirs.Count == 0) {
             return call;
         }
@@ -815,6 +820,13 @@ public sealed partial class Checker {
             return new Branch(Constant(Ty.Bool, 1), then.Prepend(first).ToArray(), Seq<Statement>.Empty);
         }
         if (to is not Read { Place: var p }) {
+            return null;
+        }
+        if (p.Root.Kind != VariableKind.State && !p.Root.Mutable) {
+            Error("N011", at.Span, new($"Cannot {(stops ? "stop" : "start")} `{script.Name}` of `{p.Root.Name}`, which is a copy") {
+                Note = $"A script goes on where its `{script.Of}` lies in the state, and nothing writes this one back.",
+                Help = $"Take a reference with `&`, as in `for (id, one) in &flock` or `if let one = &flock[id]`, or name the place itself, as in `cars[i].{script.Name}{(stops ? ".stop()" : "(...)")}`.",
+            }, Stand(call.Span, ""));
             return null;
         }
         flow.Forget(p.Root);
@@ -1049,6 +1061,13 @@ public sealed partial class Checker {
         }
         foreach (var f in module.Fields.Where(f => Lies(f.Variable.Type, of))) {
             // A struct held as a value lies in registers while the tick runs, and one in an enum can go while its script runs.
+            if (f.Variable.Type is Ty.Population { Element: var held } && Rowed(held)) {
+                Error("T026", f.Type, new($"`{of}` has script `{script.Name}`, and lies in an array within a member of `{f.Variable.Name}`") {
+                    Note = "A script goes on in a member itself, and in no array that the member holds yet.",
+                    Help = $"Hold each `{of}` as a member of its own name, or in a population beside this one.",
+                }, Stand(f.Type, $"[{of}; 1]"));
+                return;
+            }
             if (!f.Variable.Type.InPlace || Hidden(f.Variable.Type)) {
                 Error("T026", f.Type, new($"`{of}` has script `{script.Name}` and must lie in an array") {
                     Note = f.Variable.Type.InPlace ? "In an enum or an optional value it could go while its script runs." : "A script goes on in the place where its struct lies.",
@@ -1079,6 +1098,7 @@ public sealed partial class Checker {
         module.Functions.Add(script.Step);
 
         bool Hidden(Ty t) => t switch { Ty.Array a => Hidden(a.Element), Ty.Population p => Hidden(p.Element), Ty.Record r => r.Members.Any(m => Hidden(m.Type)), Ty.Enum => Lies(t, of), _ => false };
+        bool Rowed(Ty t) => t is Ty.Array a ? Lies(a.Element, of) : t is Ty.Record r && r.Members.Any(m => Rowed(m.Type));
     }
     /// <summary>The parameter that tells a script of a struct which of them it runs for. No source can name it.</summary>
     const string Nth = "number" + FunctionSymbol.Made;
