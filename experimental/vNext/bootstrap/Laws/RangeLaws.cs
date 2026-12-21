@@ -629,7 +629,8 @@ public static class RangeLaws {
     /// <summary>
     /// Facts the friction notes asked for (design/primitives, design/weave), each with a twin that stays refused, by the plant that takes the
     /// fact back: 1, two equal operands that give one value are a square; 2, a counted loop's body knows its end is past its start; 3, a point
-    /// `low + (high - low) / k` where low <= high lies between them.
+    /// `low + (high - low) / k` where low <= high lies between them; 4, a `let` that cannot change is known again from its inputs where they
+    /// are known better; 5, a remainder other than zero gives a divisor at least 2 in size and the dividend's sign.
     /// </summary>
     static readonly (int Plant, string Text, bool Accepted)[] Facts = [
         (1, "fn f(a: i64) -> u128 { return u128(i128(a) * i128(a)) }", true),
@@ -646,6 +647,11 @@ public static class RangeLaws {
         (3, "fn f(a: u64, b: u64) -> u64 { if a > b { return 0 } return (b - a) / 3 + a }", true),
         (3, "fn f(a: u64, b: u64) -> u64 { return a + (b - a) / 2 }", false),
         (3, "fn f(a: u64, b: u64, c: u64) -> u64 { if a > b { return 0 } return c + (b - a) / 2 }", false),
+        (4, "fn f(a: u8, b: u8) -> u8 { let s = u16(a) + u16(b) if a > 100 or b > 100 { return 0 } return u8(s) }", true),
+        (4, "fn f(a: u8, b: u8) -> u8 { var c = b let s = u16(a) + u16(c) c = 255 if a > 100 or b > 100 { return 0 } return u8(s) }", false),
+        (5, "fn f(a: i64, b: i64 in 1..) -> i64 { let q = a / b return if a % b < 0 then q - 1 else q }", true),
+        (5, "fn f(a: i64, b: i64 in 1..) -> i64 { let q = a / b if a % b == 0 { return q } return if a < 0 then q - 1 else q + 1 }", true),
+        (5, "fn f(a: i64, b: i64 in 1..) -> i64 { let q = a / b return q - 1 }", false),
     ];
 
     static void FactsHold() {
