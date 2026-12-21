@@ -528,9 +528,21 @@ public sealed partial class Checker {
         StateAddress s => new(s.Field, 0, 0, Seq<(Term, int)>.Empty),
         Vouched v => SpotOf(v.At),
         Retyped r => SpotOf(r.A),
-        Advance a when SpotOf(a.From) is { } whole && Linear(a.By) is var (name, plus) => whole with {
-            Past = whole.Past + plus * a.Stride, By = name.Root is null ? whole.By : whole.By.Append((name, a.Stride)).ToArray(),
+        Advance a when SpotOf(a.From) is { } whole && Terms(a.By) is var (names, plus) && names.All(n => n.Times * a.Stride is var step && step <= int.MaxValue && step >= int.MinValue) => whole with {
+            Past = whole.Past + plus * a.Stride, By = names.Length == 0 ? whole.By : whole.By.Concat(names.Select(n => (n.Of, (int)(n.Times * a.Stride)))).ToArray(),
         },
+        _ => null,
+    };
+
+    /// <summary>Reads an index as a sum of names, each times a constant, and a constant, in the order written: <c>y * 16 + x + 1</c>.</summary>
+    static ((Term Of, BigInteger Times)[] Names, BigInteger Plus)? Terms(Expr e) => e.Type is not Ty.Plain { IsWhole: true } ? null : Unled(e) switch {
+        Literal l => ([], l.Range.Low),
+        Read or MemoryRead => TermOf(e) is { } name ? ([(name, 1)], 0) : null,
+        Cast { Op: ConvertOp.Convert or ConvertOp.Wrap } c when c.A.Range.Within(Range.Of(c.Type.Pir!)) => Terms(c.A),
+        Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.B) is Literal by && Terms(m.A) is var (names, plus) => ([.. names.Select(n => (n.Of, n.Times * by.Range.Low))], plus * by.Range.Low),
+        Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.A) is Literal by && Terms(m.B) is var (names, plus) => ([.. names.Select(n => (n.Of, n.Times * by.Range.Low))], plus * by.Range.Low),
+        Operate { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub } o when Terms(o.A) is var (names, plus) && Terms(o.B) is var (more, by) =>
+            ([.. names, .. more.Select(n => (n.Of, o.Op == Arith.Add ? n.Times : -n.Times))], o.Op == Arith.Add ? plus + by : plus - by),
         _ => null,
     };
 
