@@ -25,6 +25,28 @@ Hold your part against these. In your hand-in, say which it serves, and which it
 | **Games at tables**: chess, cards, a sealed auction, hidden roles, fog of war | (4) rules handed to a table. And [who may know](#two-things-that-the-ten-do-not-hold) |
 | **Tuning by one name**, building while playing | A live edit must carry all of the ten |
 
+## Behind the portals: what the concept worlds ask
+
+Read out of `worlds/concept` and `worlds/games`; the armies and boss fights are thought further.
+
+| What they need | Where it shows | Part |
+|---|---|---|
+| **Sequences, one for each thing**, begun, interrupted by a hit, stopped | a tide of five stages, brace and lift of 36 ticks, combos, a boss | 2, its second step |
+| **Lives of a match.** All that belongs to one match, round or lot is put back in one stroke. Ambertide clears some forty fields for each unit by hand and guards against leftovers | six games | 1, 2: a group of state assigned its start values empties its populations, stops its scripts and voids their names |
+| **Populations asked by owner and kind**, with a share for each owner: 60 units today, 8 players with 200 each and 500 shots tomorrow | sets of units stand as literal numbers, `44..56` | 1 |
+| **An index that cannot drift**: unit to cell and cell to unit, sight stamped and taken back, bonuses that each source must take back itself | Ambertide, Hearthlight, Lanternfray | 1 and 3 in part; a kept index is a part of its own |
+| **Grids**: neighbours, nearest, floods, distances; 48 × 48 cells with 21 fields today | written out three times by hand | 4, 5, 6 |
+| **Long work over ticks**: at most n a tick, go on where you stopped, over the state as it was when you began | computer players, path fields | 2, 6 |
+| **Trying a move by the real rules without making it**: one judge over the real state, over what a side remembers, over a trial | skirmish, chess, combat previews | 4 in part |
+| **A clock of one's own**: a hit slows both fighters to a tenth for some ticks of the world | Lanternfray, and the gallery's time field | 2: the pace |
+| **Progress that belongs to the player**, not to the world: maps, doors, a pack that is taken by one and still there for the next | Undermoon | crossings |
+
+And three that are easily overlooked:
+- **Two things in one tick.** Order decides in silence: the first in the loop takes the gem, the lower seat wins the tie, one who is struck down cannot strike back in the same tick. What is wanted is: all decide on the same state, then it is applied, and ties are drawn. A loop written so is also free for
+  several cores (6). Whoever shapes a loop over things (1, 4, 6) keeps this in mind.
+- **When a button was pressed**, not only that it was: a parry compares fractions of a tick. Input, replays and crossings have to keep that.
+- **Eight ticks again within a frame**, for playing over a network: state that is quick to copy, and events that are not shown twice.
+
 ## Crossings, and very many
 
 What is settled: only the source commits or aborts a crossing; the destination holds a place until that decision comes, through silence and restarts, and takes it in before it says so ([choice](../choice.md)).
