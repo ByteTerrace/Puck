@@ -452,7 +452,7 @@ public static unsafe partial class NodeLaws {
             Assert.Equal(played, snapshot.Length == arena.Length + PlaySnapshot.HeaderSize, "snapshot has the extra PlaySnapshot header size exactly for a background save");
             Assert.True(!unsettled.Overlaps([name, c.Snapshot]), "record references checkpoint or snapshot before directory sync");
             var idle = Unnamed(made.Where(store.Has), last, now);
-            Assert.True(idle <= left + (fate == "a snapshot held" ? 1 : 0) + (fate == "a quit in a save" ? 2 : 0), $"{idle} unreferenced objects remain in store");
+            Assert.True(idle <= left + (fate == "a snapshot held" ? 1 : 0) + (fate is "a quit in a save" or "quit during replacement" ? 2 : 0), $"{idle} unreferenced objects remain in store");
             var copied = held[w] is null ? h.Now : copying;
             held[w] = null;
             var since = copied - kept[w];

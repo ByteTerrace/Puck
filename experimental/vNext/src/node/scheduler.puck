@@ -2632,7 +2632,8 @@ export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
       for i in 0..worlds_most {
         // Publishing the copy before this one left 2 here. A cancelled word stays 0 and ends the others too.
         if swap_if(u32, at = word, expected = 2, value = 1) == 2 { host.wake(word = word, count = 1) }
-        if add(u32, word, 0) == 0 { break }
+        // The shutdown saves all worlds anew, so nothing is gained by starting on the next copy.
+        if add(u32, word, 0) == 0 or node.control != .run { break }
         let copy = &node.saver.copies[i]
         if copy.count != 0 { store_copy(host = host, copy = &copy, word = word, w = &node.worlds[i]) }
       }
