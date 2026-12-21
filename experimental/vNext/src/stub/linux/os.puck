@@ -528,7 +528,7 @@ export fn thread_id() -> u64 { return sys_syscall(186) & 0x7FFFFFFF }
 /// (SIGUSR1). Otherwise the thread goes on, and the caller may ask again.
 export fn stop(call: ptr) {
   let thread = add(u64, address(Faults.Call(call).thread), 0)
-  if thread != 0 { let _ = sys_syscall(200, wrap(i64(thread)), 10) }  // tkill
+  if thread != 0 { let _ = sys_syscall(200, wrap(i64(thread)), stop_request) }  // tkill
 }
 
 /// Wakes up to `count` threads waiting at `at` via `FUTEX_WAKE_PRIVATE` (`0xFFFFFFFF` wakes all).
@@ -555,20 +555,20 @@ foreign sysv {
   // SIGTERM, SIGINT or SIGHUP, on whichever thread the kernel picks.
   fn quit_signal(signal: i32) { raise_quit() }
   // Hears the signals that the processor's exceptions become. A `fault` of a Puck program is `ud1 eax, [rip + text]`, bytes
-  // 0F B9 05, which raises SIGILL. In a protected call (`Faults`) the thread continues behind that call: rsp is at
-  // ucontext_t+160 and rip at +168. Otherwise the action that was there before hears the signal. The default one ends the
+  // 0F B9 05, which raises SIGILL. In a protected call (`Faults`) the thread continues behind that call.
+  // Otherwise the action that was there before hears the signal. The default one ends the
   // process, because the instruction runs again.
   fn fault_signal(signal: i32, information: ptr, context: ptr) {
-    let instruction = load(ptr, context + 168)
+    let instruction = load(ptr, context + instruction_pointer_at)
     var cause = Faults.Cause.memory
     var text = null
     if signal == illegal_instruction {
-      let program = load(u16, instruction) == 0xB90F and load(u8, instruction + 2) == 5
+      let program = load(u16, instruction) == fault_opcode and load(u8, instruction + 2) == fault_operand
       cause = if program then .program else .instruction
-      if program { text = instruction + 7 + load(i32, instruction + 3) }
+      if program { text = instruction + fault_length + load(i32, instruction + fault_distance_at) }
     }
     if signal == arithmetic_exception { cause = .division }
-    let accessed = if cause == .memory then load(ptr, information + 16) else null      // siginfo_t.si_addr
+    let accessed = if cause == .memory then load(ptr, information + accessed_address_at) else null      // siginfo_t.si_addr
     let call = Faults.raised(
       thread = thread_id(),
       cause = cause,
@@ -577,8 +577,8 @@ foreign sysv {
       address = accessed,
     )
     if call != null {
-      store(ptr, context + 160, Faults.Call(call).stack)
-      store(ptr, context + 168, Faults.Call(call).resume)
+      store(ptr, context + stack_pointer_at, Faults.Call(call).stack)
+      store(ptr, context + instruction_pointer_at, Faults.Call(call).resume)
       return
     }
     if cause == .program { report_fault(cause = cause, text = text, accessed = null) }
@@ -592,17 +592,32 @@ foreign sysv {
   }
   // Another thread asks this one to end a call of `Faults` that is behind (`stop`).
   fn stop_signal(signal: i32, information: ptr, context: ptr) {
-    let call = Faults.ended(thread = thread_id(), at = load(ptr, context + 160))
+    let call = Faults.ended(thread = thread_id(), at = load(ptr, context + stack_pointer_at))
     if call != null {
-      store(ptr, context + 160, Faults.Call(call).stack)
-      store(ptr, context + 168, Faults.Call(call).resume)
+      store(ptr, context + stack_pointer_at, Faults.Call(call).stack)
+      store(ptr, context + instruction_pointer_at, Faults.Call(call).resume)
     }
   }
 }
 
 foreign sysv { fn earlier_action(signal: i32, information: ptr, context: ptr) }
 
+// Offsets in ucontext_t of rsp and rip, and in siginfo_t of the address that a failed access used (glibc, x86-64).
+const stack_pointer_at: u64 = 160
+const instruction_pointer_at: u64 = 168
+const accessed_address_at: u64 = 16
+// A `fault` of a Puck program is `ud1 eax, [rip + text]`: these three bytes, then the distance from its end to the text.
+const fault_opcode: u16 = 0xB90F
+const fault_operand: u8 = 5
+const fault_distance_at: u64 = 3
+const fault_length: u64 = 7
+// Fields and flags of `struct sigaction`: the handler, the signals that wait while it runs, and the flags.
+const action_mask_at: u64 = 8
+const action_flags_at: u64 = 136
+const with_information: u32 = 4             // SA_SIGINFO
+const restart_calls: u32 = 0x10000000       // SA_RESTART
 // Signals (signal(7)), and the action that each of them had before `hear_faults`.
+const stop_request: i32 = 10                // SIGUSR1, for `stop`
 const illegal_instruction: i32 = 4
 const bus_error: i32 = 7
 const arithmetic_exception: i32 = 8
@@ -643,14 +658,14 @@ export fn end_by_fault(call: ptr) {
   let _ = sys_syscall(200, wrap(i64(thread_id())), signal)             // tkill
 }
 
-const action_bytes: u64 = 152      // Size of `struct sigaction`: the handler at 0 and the flags at 136.
+const action_bytes: u64 = 152      // Size of `struct sigaction`.
 /// Installs `SIGTERM`, `SIGINT`, and `SIGHUP` quit handlers (with `SA_RESTART`) and the handler that hears faults (once
 /// per process).
 export fn listen_quit() {
   if exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return }
   let action = stack(action_bytes)
   store(ptr, action, address(quit_signal))
-  store(i32, action + 136, 0x10000000)
+  store(u32, action + action_flags_at, restart_calls)
   sys_sigaction(signal = 15, action = action, before = null)
   sys_sigaction(signal = 2, action = action, before = null)
   sys_sigaction(signal = 1, action = action, before = null)
@@ -665,16 +680,16 @@ export fn hear_faults() {
   hear(signal = segmentation_fault)
   let action = stack(action_bytes)
   store(ptr, action, address(stop_signal))
-  store(u32, action + 136, 0x10000004)                           // SA_SIGINFO and SA_RESTART
-  sys_sigaction(signal = 10, action = action, before = null)     // SIGUSR1
+  store(u32, action + action_flags_at, with_information | restart_calls)
+  sys_sigaction(signal = stop_request, action = action, before = null)
 }
 
 fn hear(signal: i32) {
   let action = stack(action_bytes)
   let before = stack(action_bytes)
   store(ptr, action, address(fault_signal))
-  store(u64, action + 8, 0x200)                                  // SIGUSR1 waits, or it would end this handler
-  store(u32, action + 136, 4)                                    // SA_SIGINFO
+  store(u64, action + action_mask_at, 1 << (stop_request - 1))   // Or it would end this handler.
+  store(u32, action + action_flags_at, with_information)
   sys_sigaction(signal = signal, action = action, before = before)
   store(ptr, earlier(signal = signal), load(ptr, before))
 }

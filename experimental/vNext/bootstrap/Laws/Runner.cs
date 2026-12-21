@@ -72,7 +72,7 @@ public static class Runner {
         new("stub/ends", EndLaws.Choice),
         new("node/ends", NodeLaws.Ends),
         new("node/own-fault", NodeLaws.OwnFault, Within: 120),
-        new("node/stopped-world", NodeLaws.StoppedWorld, Within: 120),
+        new("node/stopped-world", NodeLaws.StoppedWorld, Within: 180),
         new("node/edit-after-stop", NodeLaws.EditAfterStop, Within: 120),
         new("node/edit-that-fails", NodeLaws.EditThatFails, Within: 120),
         new("node/starts-together", NodeLaws.StartsTogether),

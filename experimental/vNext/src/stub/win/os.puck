@@ -615,11 +615,11 @@ export fn stop(call: ptr) {
       let registers = stack(1232)                                  // CONTEXT: ContextFlags at +48, Rsp +152, Rip +248
       store(u32, registers + 48, 0x100001)                         // CONTEXT_CONTROL
       if GetThreadContext(thread = handle, context = registers) != 0
-          and reserved_with(at = load(ptr, registers + 248)) == code {
-        let ended = Faults.ended(thread = thread, at = load(ptr, registers + 152))
+          and reserved_with(at = load(ptr, registers + instruction_pointer_at)) == code {
+        let ended = Faults.ended(thread = thread, at = load(ptr, registers + stack_pointer_at))
         if ended != null {
-          store(ptr, registers + 152, Faults.Call(ended).stack)
-          store(ptr, registers + 248, Faults.Call(ended).resume)
+          store(ptr, registers + stack_pointer_at, Faults.Call(ended).stack)
+          store(ptr, registers + instruction_pointer_at, Faults.Call(ended).resume)
           let _ = SetThreadContext(thread = handle, context = registers)
         }
       }
@@ -838,6 +838,19 @@ fn raise_quit() {
   }
 }
 
+// Offsets in EXCEPTION_POINTERS, EXCEPTION_RECORD and CONTEXT (winnt.h). ExceptionInformation[1] is the address that a
+// failed access used.
+const record_at: u64 = 0
+const registers_at: u64 = 8
+const exception_address_at: u64 = 16
+const accessed_address_at: u64 = 40
+const stack_pointer_at: u64 = 152
+const instruction_pointer_at: u64 = 248
+// A `fault` of a Puck program is `ud1 eax, [rip + text]`: these three bytes, then the distance from its end to the text.
+const fault_opcode: u16 = 0xB90F
+const fault_operand: u8 = 5
+const fault_distance_at: u64 = 3
+const fault_length: u64 = 7
 // Exception codes (winnt.h).
 const access_violation: u32 = 0xC0000005
 const in_page_error: u32 = 0xC0000006
@@ -848,22 +861,22 @@ const privileged_instruction: u32 = 0xC0000096
 
 foreign win64 {
   // Hears the exceptions of the processor (winnt.h). A `fault` of a Puck program is `ud1 eax, [rip + text]`, bytes
-  // 0F B9 05, which raises an illegal instruction. In a protected call (`Faults`) the thread continues behind that call:
-  // Rsp is at CONTEXT+152 and Rip at +248. Otherwise Windows ends the process.
+  // 0F B9 05, which raises an illegal instruction. In a protected call (`Faults`) the thread continues behind that call.
+  // Otherwise Windows ends the process.
   fn exception_raised(given: ptr) -> i32 {
-    let record = load(ptr, given)
+    let record = load(ptr, given + record_at)
     let code = load(u32, record)
-    let instruction = load(ptr, record + 16)
+    let instruction = load(ptr, record + exception_address_at)
     var cause = Faults.Cause.none
     var text = null
     var accessed = null
     if code == illegal_instruction {
-      let program = load(u16, instruction) == 0xB90F and load(u8, instruction + 2) == 5
+      let program = load(u16, instruction) == fault_opcode and load(u8, instruction + 2) == fault_operand
       cause = if program then .program else .instruction
-      if program { text = instruction + 7 + load(i32, instruction + 3) }
+      if program { text = instruction + fault_length + load(i32, instruction + fault_distance_at) }
     } else if code == access_violation or code == in_page_error {
       cause = .memory
-      accessed = load(ptr, record + 40)
+      accessed = load(ptr, record + accessed_address_at)
     } else if code == integer_divide_by_zero or code == integer_overflow {
       cause = .division
     } else if code == privileged_instruction {
@@ -879,9 +892,9 @@ foreign win64 {
       address = accessed,
     )
     if call != null {
-      let registers = load(ptr, given + 8)
-      store(ptr, registers + 152, Faults.Call(call).stack)
-      store(ptr, registers + 248, Faults.Call(call).resume)
+      let registers = load(ptr, given + registers_at)
+      store(ptr, registers + stack_pointer_at, Faults.Call(call).stack)
+      store(ptr, registers + instruction_pointer_at, Faults.Call(call).resume)
       return -1
     }
     if cause == .program { report_fault(cause = cause, text = text, accessed = null) }
