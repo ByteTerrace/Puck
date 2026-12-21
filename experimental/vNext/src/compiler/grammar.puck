@@ -112,6 +112,98 @@ export struct Node {
   end: u32
 }
 
+// What a message of the parser names where something is missing or does not belong: the thing whose name is
+// wanted, an example to write, or a kind of declaration. `Told.Parser.cs` holds the words of each, in this order.
+enum Expected: u8 {
+  token = 0
+  n_module = 1
+  n_interface = 2
+  n_import = 3
+  n_input = 4
+  n_workload = 5
+  n_script = 6
+  n_cell = 7
+  n_random = 8
+  n_constant = 9
+  n_type_parameter = 10
+  n_struct = 11
+  n_field = 12
+  n_member = 13
+  n_enum = 14
+  n_value = 15
+  n_parameter = 16
+  n_convention = 17
+  n_function = 18
+  n_foreign_function = 19
+  n_pass = 20
+  n_pass_kind = 21
+  n_vertex_position = 22
+  n_interpolated = 23
+  n_fragment_color = 24
+  n_fragment_position = 25
+  n_vertex_output = 26
+  n_fragment_output = 27
+  n_instances = 28
+  n_node = 29
+  n_world = 30
+  n_platform = 31
+  n_seat = 32
+  n_port = 33
+  n_sending_world = 34
+  n_its_export = 35
+  n_export = 36
+  n_instance = 37
+  n_instance_module = 38
+  n_budget = 39
+  n_profile = 40
+  n_module_type = 41
+  n_member_id_type = 42
+  n_local = 43
+  n_member_name = 44
+  n_counter = 45
+  n_payload = 46
+  l_raw_module = 47
+  l_type_group = 48
+  l_lane = 49
+  l_variant = 50
+  l_retired_field = 51
+  l_retired_member = 52
+  l_script_earlier = 53
+  l_source_earlier = 54
+  l_field_earlier = 55
+  l_member_earlier = 56
+  l_value_earlier = 57
+  l_export_earlier = 58
+  l_instance_earlier = 59
+  e_type = 60
+  e_value = 61
+  e_member_name = 62
+  x_inclusive = 63
+  x_symbol = 64
+  x_glibc = 65
+  x_sixty = 66
+  x_four = 67
+  x_one = 68
+  s_function = 69
+  s_module_item = 70
+  s_state_field = 71
+  s_struct_member = 72
+  s_enum_variant = 73
+  s_parameter = 74
+  s_foreign = 75
+  s_budget = 76
+  s_statement = 77
+  s_variant_or_else = 78
+  s_value = 79
+  p_top = 80
+  p_item = 81
+  p_exportable = 82
+  p_pass = 83
+  p_plan = 84
+  p_operator = 85
+  k_from = 86
+}
+
 /// Links a compound assignment node to its synthesized binary node.
 export struct Compound {
   assign_node: u32
@@ -715,12 +807,9 @@ positional fn regain(p: &Parser, sure: bool) {
     p.lost_from = -1
   }
 }
-positional fn tell(p: &Parser, code: Words.DiagCode, start: u32, end: u32) {
-  if p.lost_from < 0 { diag(&p, code, start, end) }
-}
-positional fn tell_cur(p: &Parser, code: Words.DiagCode) {
-  let t = tok(&p, p.at)
-  tell(&p, code, t.start, span_end(t))
+positional fn tell(p: &Parser, code: Words.DiagCode, start: u32, end: u32) { tell_of(&p, code, 0, start, end, 0, 0) }
+positional fn tell_of(p: &Parser, code: Words.DiagCode, what: u8, start: u32, end: u32, a: u32, b: u32) {
+  if p.lost_from < 0 { diag_of(&p, code, what, start, end, a, b) }
 }
 positional fn report_cur(p: &Parser, code: Words.DiagCode) {
   let t = tok(&p, p.at)
@@ -732,6 +821,9 @@ positional fn report_pair(p: &Parser, code: Words.DiagCode, i: u32, is_tell: boo
   if is_tell { tell(&p, code, t0.start, span_end(t1)) } else { report(&p, code, t0.start, span_end(t1)) }
 }
 positional fn report(p: &Parser, code: Words.DiagCode, start: u32, end: u32) {
+  report_of(&p, code, 0, start, end, 0, 0)
+}
+positional fn report_of(p: &Parser, code: Words.DiagCode, what: u8, start: u32, end: u32, a: u32, b: u32) {
   if p.lost_from >= 0 {
     p.hushed = sat(p.hushed + 1)
     return
@@ -750,7 +842,7 @@ positional fn report(p: &Parser, code: Words.DiagCode, start: u32, end: u32) {
       i = wrap(i + 1)
     }
   }
-  if not tainted { diag(&p, code, start, end) }
+  if not tainted { diag_of(&p, code, what, start, end, a, b) }
   lose(&p, first)
 }
 positional fn note_unclear(p: &Parser, op: u32, other: u32, start: u32, end: u32) {
@@ -886,16 +978,17 @@ positional fn drop_tok(p: &Parser, sure: bool) {
   take(&p)
 }
 
-positional fn slip_near(p: &Parser, near: u8) -> bool {
+positional fn slip_near(p: &Parser, near: u8, wanted: Expected) -> bool {
   if cur_k(&p) != .Name or near == 0 { return false }
   if not eq(cw(&p), kw_text(near)) {
-    tell_cur(&p, .S004)
-    set_meant(&p, tok(&p, p.at).start, near)
+    let t = tok(&p, p.at)
+    tell_of(&p, .S004, 0, t.start, span_end(t), u32(wanted), u32(near))
+    set_meant(&p, t.start, near)
   }
   return true
 }
-positional fn slip(p: &Parser, role: Role) -> bool {
-  return cur_k(&p) == .Name and slip_near(&p, nearest_in(cw(&p), role))
+positional fn slip(p: &Parser, role: Role, wanted: Expected) -> bool {
+  return cur_k(&p) == .Name and slip_near(&p, nearest_in(cw(&p), role), wanted)
 }
 positional fn is_alone(p: &Parser, idx: u32) -> bool {
   let tokens = p.tokens
@@ -916,30 +1009,31 @@ positional fn misspelt(p: &Parser) {
   if kw_has(w, .reserved) { return }
   let k1 = peek(&p, 1)
   if k1 == .CloseBrace or k1 == .End or nl(&p, wrap(p.at + 1)) {
-    if nearest_in(w, .stops) != 0 and is_alone(&p, p.at) { let _ = slip(&p, .stops) }
+    if nearest_in(w, .stops) != 0 and is_alone(&p, p.at) { let _ = slip(&p, .stops, .s_statement) }
     return
   }
   if k1 == .Name and precedence(kind = .Name, word = slice(&p, wrap(p.at + 1))) > 0 { return }
   let apart = tok(&p, wrap(p.at + 1)).trivia > 0
   let k2 = peek(&p, 2)
   if k1 == .Name and not again(&p, wrap(p.at + 1)) {
-    let _ = if k2 == .Assign or k2 == .Colon then slip(&p, .binds)
-        else if k2 == .Name and is_w(&p, wrap(p.at + 2), "in") then slip(&p, .loops | .returns | .branches)
-        else slip(&p, .returns | .branches | .matches)
+    let _ = if k2 == .Assign or k2 == .Colon then slip(&p, .binds, .s_statement)
+        else if k2 == .Name and is_w(&p, wrap(p.at + 2), "in")
+        then slip(&p, .loops | .returns | .branches, .s_statement)
+        else slip(&p, .returns | .branches | .matches, .s_statement)
   } else if k1 == .Number or k1 == .String {
-    let _ = slip(&p, .returns)
+    let _ = slip(&p, .returns, .s_statement)
   } else if apart
       and k1 == .OpenParen
       and nearest_in(w, .binds | .returns | .branches | .matches) != 0
       and is_alone(&p, p.at) {
-    let _ = slip(&p, .binds | .returns | .branches | .matches)
+    let _ = slip(&p, .binds | .returns | .branches | .matches, .s_statement)
   } else if apart
       and (k1 == .Dot
           or k1 == .OpenBracket
           or ((k1 == .Minus or k1 == .Tilde or k1 == .Ampersand) and tok(&p, wrap(p.at + 2)).trivia == 0))
       and nearest_in(w, .returns) != 0
       and is_alone(&p, p.at) {
-    let _ = slip(&p, .returns)
+    let _ = slip(&p, .returns, .s_statement)
   }
 }
 positional fn once(p: &Parser) {
@@ -953,13 +1047,21 @@ positional fn once(p: &Parser) {
     p.unit = p.at
   }
 }
-positional fn missing(p: &Parser) {
+// Reports that something is missing here. Message 0 of S001 names the kind of token in `a`, message 1 the
+// `Expected` in `a`, message 5 the number of the keyword in `a`.
+positional fn missing(p: &Parser, what: u8, a: u32) {
   let k = cur_k(&p)
   let t = tok(&p, p.at)
   let pos = if k == .End then after_prev(&p) else t.start
-  report(&p, .S001, pos, if k == .End then pos else wrap(t.start + t.length))
+  report_of(&p, .S001, what, pos, if k == .End then pos else wrap(t.start + t.length), a, 0)
 }
-positional fn expect(p: &Parser, want: Words.TokenKind) -> bool {
+positional fn wants(p: &Parser, wanted: Expected) { missing(&p, 1, u32(wanted)) }
+positional fn lacks(p: &Parser, want: Words.TokenKind) { missing(&p, 0, u32(want)) }
+positional fn expect(p: &Parser, want: Words.TokenKind) -> bool { return expect_as(&p, want, .token) }
+
+// Takes a token of the kind `want`. Where the message is to show an example in place of the token's own
+// spelling, `sample` is that example, and `.token` otherwise.
+positional fn expect_as(p: &Parser, want: Words.TokenKind, sample: Expected) -> bool {
   let k = cur_k(&p)
   if k == want {
     if want == .Number {
@@ -978,13 +1080,15 @@ positional fn expect(p: &Parser, want: Words.TokenKind) -> bool {
   if peek(&p, 1) == want and k != .End and k != .CloseBrace and k != .Name and k != .Number {
     if again(&p, p.at) {
       drop_tok(&p, false)
+    } else if sample == .token {
+      stray(&p, 1, u32(want))
     } else {
-      stray(&p)
+      stray(&p, 2, u32(sample))
     }
     take(&p)
     return true
   }
-  missing(&p)
+  if sample == .token { missing(&p, 0, u32(want)) } else { missing(&p, 1, u32(sample)) }
   return false
 }
 positional fn need(p: &Parser, want: Words.TokenKind) { let _ = expect(&p, want) }
@@ -993,39 +1097,53 @@ positional fn accept(p: &Parser, want: Words.TokenKind) -> bool {
   take(&p)
   return true
 }
-positional fn kw(p: &Parser, w: [u8]) { if is_at(&p, w) { take(&p) } else { missing(&p) } }
-positional fn one_name(p: &Parser) {
+// Takes the keyword `w`, which stands in the table of keywords.
+positional fn kw(p: &Parser, w: [u8]) { if is_at(&p, w) { take(&p) } else { missing(&p, 5, u32(kw_id(w))) } }
+
+// Takes the name of what `named` says, which both of its messages name.
+positional fn one_name(p: &Parser, named: Expected) {
   if again(&p, p.at) and peek(&p, 1) == .Name and not nl(&p, wrap(p.at + 1)) { drop_tok(&p, false) }
   if cur_k(&p) != .Name {
-    missing(&p)
+    wants(&p, named)
     return
   }
-  if kw_has(cw(&p), .reserved) { report_cur(&p, .S003) }
+  if kw_has(cw(&p), .reserved) {
+    let t = tok(&p, p.at)
+    report_of(&p, .S003, 0, t.start, span_end(t), u32(named), 0)
+  }
   take(&p)
 }
-positional fn name(p: &Parser) {
-  one_name(&p)
+positional fn name(p: &Parser, named: Expected) {
+  one_name(&p, named)
   if cur_k(&p) == .Name and again(&p, p.at) { drop_tok(&p, false) }
 }
-positional fn stray(p: &Parser) {
-  report_cur(&p, .S002)
+
+// Reports a token that does not belong here, as the message `what` of S002 with its number `a`: 1 before the
+// kind of token in `a`, 2 before the example `a`, 3 in place of the `Expected` in `a`, 4 a closing brace too many.
+positional fn stray(p: &Parser, what: u8, a: u32) {
+  let t = tok(&p, p.at)
+  report_of(&p, .S002, what, t.start, span_end(t), a, 0)
   let m = p.pending_count
   take(&p)
   close(&p, m, .Error)
 }
+positional fn stray_for(p: &Parser, wanted: Expected) { stray(&p, 3, u32(wanted)) }
 positional fn close_blk(p: &Parser) {
   if not outdented(&p) {
     need(&p, .CloseBrace)
     return
   }
   let was_lost = p.lost_from >= 0
-  missing(&p)
+  lacks(&p, .CloseBrace)
   if not was_lost { p.lost_from = to_i32(after_prev(&p)) }
   p.skew = wrap(p.skew - 1)
 }
 positional fn deep(p: &Parser) {
   let m = p.pending_count
-  report_cur(&p, .S006)
+  // The edit takes out the whole expression that is too deep, where one has begun.
+  let t = tok(&p, p.at)
+  let from = if p.expr_start < 0 then p.at else to_u32(p.expr_start)
+  report_of(&p, .S006, if p.expr_start < 0 then 0 else 1, t.start, span_end(t), tok(&p, from).start, 0)
   var level: i32 = 0
   while p.at < length(p.tokens) bound Views.most {
     let k = cur_k(&p)
@@ -1045,7 +1163,7 @@ positional fn extra_rb(p: &Parser) {
       and col(&p, wrap(p.at + 1)) >= p.column
       and not begins_item(&p, wrap(p.at + 1)) {
     p.skew = wrap(p.skew + 1)
-    stray(&p)
+    stray(&p, 4, 0)
   }
 }
 positional fn twice(p: &Parser) {
@@ -1085,14 +1203,22 @@ positional fn skip(p: &Parser, stop_mode: u8, is_node: bool) {
     p.lost_unit = p.at
     p.hushed = 0
     p.lost_from = to_i32(first.start)
-    diag(&p, .S004, first.start, wrap(first.start + first.length))
+    diag_of(
+      &p,
+      .S004,
+      2,
+      first.start,
+      wrap(first.start + first.length),
+      if is_node then 4 else u32(stop_mode),
+      after_prev(&p),
+    )
   }
   close(&p, m, .Error)
 }
-positional fn name_list(p: &Parser, brackets: bool, stop_constrains: bool) {
+positional fn name_list(p: &Parser, named: Expected, brackets: bool, stop_constrains: bool) {
   while true bound Views.most {
     let nm = p.pending_count
-    one_name(&p)
+    one_name(&p, named)
     close(&p, nm, .Name)
     if cur_k(&p) == .Name and again(&p, p.at) { drop_tok(&p, false) }
     if brackets and cur_k(&p) == .OpenParen and not nl(&p, p.at) {
@@ -1145,10 +1271,23 @@ positional fn climb(p: &Parser, least: u32 in 1..=tightest + 1) -> u32 depth tig
   var top: u32 = 0
   var compared = false
   prefix(&p)
+  // The operand on the right of the last operator, which a second comparison is joined to.
+  var right_from = after_prev(&p)
+  var right_to = right_from
   while true bound Views.most {
     misspelt_operator(&p)
     if is_compound_op(&p, p.at) or is_step_op(&p, p.at) {
-      if began != tok(&p, p.unit).start { report_pair(&p, .S001, p.at, false) }
+      if began != tok(&p, p.unit).start {
+        report_of(
+          &p,
+          .S001,
+          if is_step_op(&p, p.at) then 3 else 4,
+          tok(&p, p.at).start,
+          span_end(tok(&p, wrap(p.at + 1))),
+          began,
+          0,
+        )
+      }
       return top
     }
     let k = cur_k(&p)
@@ -1162,13 +1301,15 @@ positional fn climb(p: &Parser, least: u32 in 1..=tightest + 1) -> u32 depth tig
       take(&p)
     }
     if prec == compares {
-      if compared { report_cur(&p, .S008) }
+      if compared { report_of(&p, .S008, 0, tok(&p, p.at).start, span_end(tok(&p, p.at)), right_from, right_to) }
       compared = true
     }
     take(&p)
     twice(&p)
     let right = tok(&p, p.at).start
     let other = climb(&p, prec + 1)
+    right_to = after_prev(&p)
+    right_from = min(right, right_to)
     note_unclear(&p, op, other, right, after_prev(&p))
     top = op
     close(&p, mark, .Binary)
@@ -1186,7 +1327,7 @@ positional fn misspelt_operator(p: &Parser) {
       and tok(&p, wrap(p.at + 1)).trivia > 0
       and nearest_in(word, .joins) != 0
       and is_alone(&p, p.at) {
-    let _ = slip(&p, .joins)
+    let _ = slip(&p, .joins, .p_operator)
   }
 }
 
@@ -1240,12 +1381,12 @@ positional fn postfix(p: &Parser) {
   } else if k == .OpenBracket {
     list(&p, mark)
   } else if k == .Name and is_at(&p, "match") and not nl(&p, p.at) {
-    tell_cur(&p, .S002)
+    tell_of(&p, .S002, 11, tok(&p, p.at).start, span_end(tok(&p, p.at)), 0, 0)
     match_statement(&p, mark)
     close(&p, mark, .Missing)
     return
   } else {
-    missing(&p)
+    wants(&p, .e_value)
     close(&p, mark, .Missing)
     return
   }
@@ -1254,7 +1395,7 @@ positional fn postfix(p: &Parser) {
       claims = false
       callable = true
       take(&p)
-      if cur_k(&p) == .Name { take(&p) } else { missing(&p) }
+      if cur_k(&p) == .Name { take(&p) } else { wants(&p, .e_member_name) }
       close(&p, mark, .Select)
     } else if cur_k(&p) == .OpenParen and callable and not nl(&p, p.at) {
       arguments(&p, claims)
@@ -1311,7 +1452,7 @@ positional fn arguments(p: &Parser, claims: bool) {
       need(&p, .Assign)
     }
     if not starts_expr(&p) {
-      stray(&p)
+      stray_for(&p, .s_value)
       close(&p, one, .Error)
       continue
     }
@@ -1363,7 +1504,7 @@ positional fn nested_type(p: &Parser, counts: bool) depth max_depth bound Views.
     close(&p, mark, .BehaviourType)
     return
   } else if cur_k(&p) != .Name or kw_has(cw(&p), .reserved) {
-    missing(&p)
+    wants(&p, .e_type)
     close(&p, mark, .Missing)
   } else {
     named_type(&p)
@@ -1388,10 +1529,10 @@ positional fn named_type(p: &Parser) {
   }
   // `Pond.fish.Id`, and `Kinds.Camp.army.Id` for one in a struct.
   if accept(&p, .Dot) {
-    name(&p)
+    name(&p, .n_module_type)
     if accept(&p, .Dot) {
-      name(&p)
-      if accept(&p, .Dot) { name(&p) }
+      name(&p, .n_member_id_type)
+      if accept(&p, .Dot) { name(&p, .n_member_id_type) }
     }
   }
   if cur_k(&p) == .OpenParen and touches(&p) {
@@ -1434,11 +1575,11 @@ positional fn parameters(p: &Parser, within: bool) {
   while cur_k(&p) != .End and cur_k(&p) != .CloseParen and cur_k(&p) != .OpenBrace bound Views.most {
     if accept(&p, .Ellipsis) { break }
     if cur_k(&p) != .Name {
-      stray(&p)
+      stray_for(&p, .s_parameter)
       continue
     }
     let one = p.pending_count
-    name(&p)
+    name(&p, .n_parameter)
     need(&p, .Colon)
     type_of(&p, false)
     close(&p, one, .Parameter)
@@ -1550,7 +1691,7 @@ positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
       muddle(&p, began)
     }
   } else {
-    stray(&p)
+    stray_for(&p, .s_statement)
   }
   if again(&p, p.at) and cur_k(&p) == .Name { muddle(&p, began) }
 }
@@ -1633,7 +1774,7 @@ positional fn grouped(p: &Parser, mark: u32, began: u32) {
   let end = end_of_values(&p)
   if end == 0 { return }
   let last = tok(&p, end - 1)
-  tell(&p, .S002, tok(&p, began).start, wrap(last.start + last.length))
+  tell_of(&p, .S002, 5, tok(&p, began).start, wrap(last.start + last.length), 0, 0)
   while accept(&p, .Comma) bound Views.most { expression(&p) }
   close(&p, mark, .Group)
 }
@@ -1662,11 +1803,11 @@ positional fn local(p: &Parser, mark: u32, answers: bool) {
   let names = p.pending_count
   let splits = accept(&p, .OpenParen)
   if splits {
-    name_list(&p, false, false)
+    name_list(&p, .l_lane, false, false)
     need(&p, .CloseParen)
     close(&p, names, .Bindings)
   } else {
-    name(&p)
+    name(&p, .n_local)
   }
   if accept(&p, .Colon) {
     type_of(&p, false)
@@ -1716,10 +1857,10 @@ positional fn limit(p: &Parser) {
 positional fn counted(p: &Parser) {
   take(&p)
   let pair = accept(&p, .OpenParen)
-  name(&p)
+  name(&p, if pair then .n_member_name else .n_counter)
   if pair {
     need(&p, .Comma)
-    name(&p)
+    name(&p, .n_member)
     need(&p, .CloseParen)
   } else if accept(&p, .Colon) {
     type_of(&p, true)
@@ -1738,7 +1879,7 @@ positional fn end_statement(p: &Parser, mark: u32) {
   if is_compound_op(&p, p.at) {
     compound(&p, mark)
   } else if is_step_op(&p, p.at) {
-    report_pair(&p, .S002, p.at, false)
+    report_of(&p, .S002, 10, tok(&p, p.at).start, span_end(tok(&p, wrap(p.at + 1))), tok(&p, p.unit).start, 0)
     close(&p, mark, .Call)
   } else if accept(&p, .Assign) {
     given(&p)
@@ -1762,21 +1903,52 @@ positional fn is_call(p: &Parser, mark: u32) -> bool {
 
 positional fn compound(p: &Parser, mark: u32) {
   let sign = p.at
+  let unit = tok(&p, p.unit).start
   take(&p)
   take(&p)
   let operand = p.pending_count
   expression(&p)
   let k = tkind(&p, sign)
-  if k != .Plus and k != .Minus and k != .Star and k != .Slash { report_pair(&p, .S002, sign, true) }
+  // What the messages write out: the value in brackets where it is itself an operation, and an edit that is
+  // only proposed where the place holds a call, which the long form would run twice.
+  let left = p.pending[mark] else 0
+  let right = p.pending[operand] else 0
+  let joins = p.pending_count == operand + 1 and left < 0 and right < 0
+  var grouped = false
+  if joins {
+    let value = p.nodes[to_u32(~right)] else Node(kind = .Error, children = 0, count = 0, first = 0, end = 0)
+    grouped = value.kind == .Binary or value.kind == .Conditional
+  }
+  if k != .Plus and k != .Minus and k != .Star and k != .Slash {
+    let calls = holds_call(&p, if joins then to_u32(~left) else 0)
+    let what: u8 = if grouped then (if calls then 9 else 7) else if calls then 8 else 6
+    tell_of(&p, .S002, what, tok(&p, sign).start, span_end(tok(&p, wrap(sign + 1))), unit, after_prev(&p))
+  }
   if is_at(&p, "else") and peek(&p, 1) != .OpenBrace {
     let word = tok(&p, p.at)
     take(&p)
     expression(&p)
-    report(&p, .S010, word.start, span_end(word))
+    report_of(&p, .S010, if grouped then 2 else 1, word.start, span_end(word), unit, after_prev(&p))
     close(&p, operand, .Instead)
   }
   failing(&p)
   join_compound(&p, mark, sign, operand)
+}
+
+// Returns whether the node `id` or one below it is a call. Nodes are numbered as they close, so those below one
+// stand just before it and begin no earlier in the text.
+positional fn holds_call(p: &Parser, id: u32) -> bool {
+  let nodes = p.nodes
+  let top = nodes[id] else { return false }
+  var i = id
+  while true bound Views.most {
+    let n = nodes[i] else { break }
+    if n.first < top.first { break }
+    if n.kind == .Invoke { return true }
+    if i == 0 { break }
+    i = wrap(i - 1)
+  }
+  return false
 }
 
 // Closes a compound assignment, and adds the operation that it stands for: `x + e` for `x += e`.
@@ -1855,11 +2027,11 @@ positional fn arms(p: &Parser) {
       block(&p)
       close(&p, one, .Otherwise)
     } else if cur_k(&p) == .Name and not kw_has(cw(&p), .reserved) {
-      name_list(&p, false, false)
+      name_list(&p, .l_variant, false, false)
       if cur_k(&p) == .OpenParen {
         let payload = p.pending_count
         take(&p)
-        name(&p)
+        name(&p, .n_payload)
         need(&p, .CloseParen)
         close(&p, payload, .Bindings)
       }
@@ -1867,7 +2039,7 @@ positional fn arms(p: &Parser) {
       close(&p, one, .Arm)
       extra_rb(&p)
     } else {
-      stray(&p)
+      stray_for(&p, .s_variant_or_else)
     }
   }
   close_blk(&p)
@@ -1876,14 +2048,15 @@ positional fn arms(p: &Parser) {
 
 // ---- declarations
 
-positional fn p_lineage(p: &Parser, brackets: bool) {
+positional fn p_lineage(p: &Parser, named: Expected, brackets: bool) {
   if not is_at(&p, "from") or peek(&p, 1) == .Colon or peek(&p, 1) == .Assign { return }
   let m = p.pending_count
   take(&p)
-  name_list(&p, brackets, false)
+  name_list(&p, named, brackets, false)
   close(&p, m, .Lineage)
 }
-positional fn p_typed(p: &Parser) {
+// Parses `: type`. `of` is 0 for a field of state and 1 for a member of a struct, for the message.
+positional fn p_typed(p: &Parser, of: u32) {
   let has_colon: u32 = if cur_k(&p) == .Colon then 1 else 0
   if peek(&p, has_colon) != .Assign or p.at == 0 {
     need(&p, .Colon)
@@ -1892,20 +2065,22 @@ positional fn p_typed(p: &Parser) {
   }
   if has_colon > 0 { take(&p) }
   let t = tok(&p, p.at)
-  tell(&p, .S001, t.start, wrap(t.start + t.length))
+  tell_of(&p, .S001, 2, t.start, wrap(t.start + t.length), of, 0)
   close(&p, p.pending_count, .Missing)
 }
-positional fn p_untyped(p: &Parser) {
+
+// Refuses a type on what takes its type from an input. `of` is 0 for a seat, 1 for a port and 2 for an export.
+positional fn p_untyped(p: &Parser, of: u32) {
   if cur_k(&p) != .Colon { return }
   let from = tok(&p, p.at).start
   take(&p)
   type_of(&p, false)
-  tell(&p, .S002, from, after_prev(&p))
+  tell_of(&p, .S002, 12, from, after_prev(&p), of, 0)
 }
-positional fn p_fn_hdr(p: &Parser) {
+positional fn p_fn_hdr(p: &Parser, named: Expected) {
   if is_at(&p, "positional") { take(&p) }
   kw(&p, "fn")
-  name(&p)
+  name(&p, named)
 }
 positional fn p_result(p: &Parser) {
   if accept(&p, .Arrow) { type_of(&p, false) }
@@ -1939,14 +2114,14 @@ positional fn p_where(p: &Parser) {
   while true bound Views.most {
     let m = p.pending_count
     take(&p)
-    name(&p)
+    name(&p, .n_type_parameter)
     kw(&p, "in")
     if cur_k(&p) == .Number {
       expression(&p)
-      if not accept(&p, .Inclusive) { need(&p, .Range) }
+      if not accept(&p, .Inclusive) { let _ = expect_as(&p, .Range, .x_inclusive) }
       expression(&p)
     } else {
-      name_list(&p, false, true)
+      name_list(&p, .l_type_group, false, true)
     }
     close(&p, m, .Where)
     if not constrains(&p) { break }
@@ -1955,26 +2130,26 @@ positional fn p_where(p: &Parser) {
 
 positional fn p_fields(p: &Parser, m: u32, is_state: bool) {
   take(&p)
-  if not is_state { name(&p) }
+  if not is_state { name(&p, .n_struct) }
   need(&p, .OpenBrace)
   while cur_k(&p) != .End and cur_k(&p) != .CloseBrace and not (nl(&p, p.at) and starts_item(&p)) bound Views.most {
     resume(&p, 2)
     if is_at(&p, "retired") and peek(&p, 1) == .Name {
       let rm = p.pending_count
       take(&p)
-      name_list(&p, false, false)
+      name_list(&p, if is_state then .l_retired_field else .l_retired_member, false, false)
       close(&p, rm, .Retired)
       continue
     }
     if cur_k(&p) != .Name {
-      stray(&p)
+      stray_for(&p, if is_state then .s_state_field else .s_struct_member)
       continue
     }
     let fm = p.pending_count
-    name(&p)
-    p_typed(&p)
+    name(&p, if is_state then .n_field else .n_member)
+    p_typed(&p, if is_state then 0 else 1)
     if accept(&p, .Assign) { expression(&p) }
-    p_lineage(&p, false)
+    p_lineage(&p, if is_state then .l_field_earlier else .l_member_earlier, false)
     close(&p, fm, if is_state then .Field else .Member)
   }
   need(&p, .CloseBrace)
@@ -1985,7 +2160,7 @@ positional fn p_fields(p: &Parser, m: u32, is_state: bool) {
 positional fn p_enum(p: &Parser, m: u32) {
   let is_set = is_at(&p, "flags")
   take(&p)
-  name(&p)
+  name(&p, .n_enum)
   let typed = if is_set then expect(&p, .Colon) else accept(&p, .Colon)
   if typed { type_of(&p, false) }
   need(&p, .OpenBrace)
@@ -1993,14 +2168,14 @@ positional fn p_enum(p: &Parser, m: u32) {
       and cur_k(&p) != .CloseBrace
       and not (nl(&p, p.at) and starts_item(&p) and not nl(&p, wrap(p.at + 1))) bound Views.most {
     if cur_k(&p) != .Name {
-      stray(&p)
+      stray_for(&p, .s_enum_variant)
       continue
     }
     resume(&p, 2)
     let fm = p.pending_count
     let is_ret = is_at(&p, "retired") and peek(&p, 1) == .Name
     if is_ret { take(&p) }
-    name(&p)
+    name(&p, .n_value)
     if not is_ret and cur_k(&p) == .OpenParen {
       take(&p)
       type_of(&p, false)
@@ -2008,7 +2183,7 @@ positional fn p_enum(p: &Parser, m: u32) {
       need(&p, .CloseParen)
     }
     if accept(&p, .Assign) { expression(&p) }
-    p_lineage(&p, true)
+    p_lineage(&p, .l_value_earlier, true)
     close(&p, fm, if is_ret then .Retired else .EnumValue)
   }
   need(&p, .CloseBrace)
@@ -2018,28 +2193,28 @@ positional fn p_enum(p: &Parser, m: u32) {
 positional fn p_foreign(p: &Parser) {
   let m = p.pending_count
   take(&p)
-  name(&p)
+  name(&p, .n_convention)
   let _ = accept(&p, .String)
   need(&p, .OpenBrace)
   while cur_k(&p) != .End and (cur_k(&p) != .CloseBrace or (p.lost_from >= 0 and col(&p, p.at) > 0)) bound Views.most {
     if not is_at(&p, "fn") and not is_at(&p, "positional") {
       if starts_item(&p) { break }
-      if peek(&p, 1) == .Name and slip(&p, .foreign_item) { continue }
-      stray(&p)
+      if peek(&p, 1) == .Name and slip(&p, .foreign_item, .s_foreign) { continue }
+      stray_for(&p, .s_foreign)
       continue
     }
     let fm = p.pending_count
     resume(&p, 2)
-    p_fn_hdr(&p)
+    p_fn_hdr(&p, .n_foreign_function)
     p_params(&p)
     p_result(&p)
     if is_at(&p, "as") {
       take(&p)
-      need(&p, .String)
+      let _ = expect_as(&p, .String, .x_symbol)
     }
     if is_at(&p, "version") {
       take(&p)
-      need(&p, .String)
+      let _ = expect_as(&p, .String, .x_glibc)
     }
     if cur_k(&p) == .OpenBrace { block(&p) }
     close(&p, fm, .ForeignFunction)
@@ -2053,9 +2228,9 @@ positional fn p_foreign(p: &Parser) {
 positional fn p_pass(p: &Parser) {
   let m = p.pending_count
   take(&p)
-  name(&p)
+  name(&p, .n_pass)
   need(&p, .Colon)
-  name(&p)
+  name(&p, .n_pass_kind)
   arguments(&p, false)
   need(&p, .OpenBrace)
   while cur_k(&p) != .End and cur_k(&p) != .CloseBrace and not starts_item(&p) bound Views.most {
@@ -2066,7 +2241,7 @@ positional fn p_pass(p: &Parser) {
     var w = cw(&p)
     let k1 = peek(&p, 1)
     if not kw_has(w, .pass_item) and (k1 == .OpenParen or k1 == .Arrow or k1 == .Number) {
-      let _ = slip(&p, .pass_item)
+      let _ = slip(&p, .pass_item, .p_pass)
       w = cw(&p)
     }
     if eq(w, "kernel") {
@@ -2083,22 +2258,22 @@ positional fn p_pass(p: &Parser) {
       if cur_k(&p) == .OpenParen or is_vert { p_params(&p) }
       need(&p, .Arrow)
       if is_vert and accept(&p, .OpenParen) {
-        name(&p)
+        name(&p, .n_vertex_position)
         while accept(&p, .Comma) and cur_k(&p) != .CloseParen bound Views.most {
           let gm = p.pending_count
-          name(&p)
+          name(&p, .n_interpolated)
           need(&p, .Colon)
           type_of(&p, false)
           close(&p, gm, .Parameter)
         }
         need(&p, .CloseParen)
       } else if accept(&p, .OpenParen) {
-        name(&p)
+        name(&p, .n_fragment_color)
         need(&p, .Comma)
-        name(&p)
+        name(&p, .n_fragment_position)
         need(&p, .CloseParen)
       } else {
-        name(&p)
+        name(&p, if is_vert then .n_vertex_output else .n_fragment_output)
       }
       block(&p)
       close(&p, pm, if is_vert then .Vertex else .Fragment)
@@ -2107,7 +2282,7 @@ positional fn p_pass(p: &Parser) {
       take(&p)
       expression(&p)
       if accept(&p, .Comma) {
-        name(&p)
+        name(&p, .n_instances)
         need(&p, .Assign)
         expression(&p)
       }
@@ -2122,10 +2297,10 @@ positional fn p_pass(p: &Parser) {
 
 positional fn p_inst(p: &Parser) {
   let m = p.pending_count
-  name(&p)
-  if accept(&p, .Colon) { name(&p) }
+  name(&p, .n_instance)
+  if accept(&p, .Colon) { name(&p, .n_instance_module) }
   arguments(&p, false)
-  p_lineage(&p, false)
+  p_lineage(&p, .l_instance_earlier, false)
   close(&p, m, .Instance)
 }
 
@@ -2135,14 +2310,14 @@ positional fn p_budget(p: &Parser) {
   need(&p, .OpenBrace)
   while cur_k(&p) != .End and cur_k(&p) != .CloseBrace and not is_top_start(&p) bound Views.most {
     if cur_k(&p) != .Name {
-      stray(&p)
+      stray_for(&p, .s_budget)
       continue
     }
     let bm = p.pending_count
-    name(&p)
-    need(&p, .Number)
+    name(&p, .n_budget)
+    let _ = expect_as(&p, .Number, .x_one)
     if cur_k(&p) == .Name { take(&p) }
-    if accept(&p, .At) { name(&p) }
+    if accept(&p, .At) { name(&p, .n_profile) }
     close(&p, bm, .BudgetItem)
     let k = cur_k(&p)
     if k != .CloseBrace and k != .End { need(&p, .Comma) }
@@ -2154,7 +2329,7 @@ positional fn p_budget(p: &Parser) {
 positional fn p_plan(p: &Parser, is_node: bool) {
   let m = p.pending_count
   take(&p)
-  name(&p)
+  name(&p, if is_node then .n_node else .n_world)
   need(&p, .OpenBrace)
   while cur_k(&p) != .End and cur_k(&p) != .CloseBrace and not is_top_start(&p) bound Views.most {
     resume(&p, 2)
@@ -2165,17 +2340,17 @@ positional fn p_plan(p: &Parser, is_node: bool) {
         and not starts_instance(&p)
         and not nl(&p, wrap(p.at + 1))
         and (k1 == .Name or k1 == .Number or k1 == .OpenBrace) {
-      let _ = slip(&p, if is_node then .node_item else .world_item)
+      let _ = slip(&p, if is_node then .node_item else .world_item, .p_plan)
       w = cw(&p)
     }
     let pm = p.pending_count
     if eq(w, "rate") or (is_node and (eq(w, "worlds") or eq(w, "retiring")) and not starts_instance(&p)) {
       take(&p)
-      need(&p, .Number)
+      let _ = expect_as(&p, .Number, if eq(w, "rate") then .x_sixty else .x_four)
       close(&p, pm, if eq(w, "rate") then .Rate else .Limit)
     } else if is_node and eq(w, "os") and not starts_instance(&p) {
       take(&p)
-      name(&p)
+      name(&p, .n_platform)
       close(&p, pm, .Platform)
     } else if is_node and eq(w, "entry") {
       take(&p)
@@ -2183,17 +2358,17 @@ positional fn p_plan(p: &Parser, is_node: bool) {
       close(&p, pm, .NodeEntry)
     } else if not is_node and kw_has(w, .plan_item) {
       take(&p)
-      name(&p)
-      p_untyped(&p)
+      name(&p, if eq(w, "seat") then .n_seat else if eq(w, "port") then .n_port else .n_export)
+      p_untyped(&p, if eq(w, "seat") then 0 else if eq(w, "port") then 1 else 2)
       if eq(w, "port") {
-        kw(&p, "from")
-        name(&p)
+        if is_at(&p, "from") { take(&p) } else { wants(&p, .k_from) }
+        name(&p, .n_sending_world)
         need(&p, .Dot)
-        name(&p)
+        name(&p, .n_its_export)
       } else if eq(w, "export") {
         need(&p, .Assign)
         expression(&p)
-        p_lineage(&p, false)
+        p_lineage(&p, .l_export_earlier, false)
       }
       close(&p, pm, if eq(w, "seat") then .Seat else if eq(w, "port") then .Port else .Export)
     } else if eq(w, "budget") {
@@ -2212,13 +2387,13 @@ positional fn p_exp(p: &Parser, m: u32) {
   if is_at(&p, "export") {
     take(&p)
     if peek(&p, 1) == .Name and not nl(&p, wrap(p.at + 1)) and not kw_has(cw(&p), .exported) and not again(&p, p.at) {
-      let _ = slip(&p, .exported)
+      let _ = slip(&p, .exported, .p_exportable)
     }
   }
   let w = cw(&p)
   if eq(w, "const") {
     take(&p)
-    name(&p)
+    name(&p, .n_constant)
     if cur_k(&p) != .Assign {
       need(&p, .Colon)
       type_of(&p, false)
@@ -2231,7 +2406,7 @@ positional fn p_exp(p: &Parser, m: u32) {
   } else if eq(w, "enum") or eq(w, "flags") {
     p_enum(&p, m)
   } else {
-    p_fn_hdr(&p)
+    p_fn_hdr(&p, .n_function)
     p_params(&p)
     p_result(&p)
     p_limit(&p, "depth", .Depth)
@@ -2251,7 +2426,7 @@ positional fn p_items(p: &Parser) {
         and col(&p, p.at) == 0
         and (k1 == .OpenParen or (k1 == .Name and peek(&p, 2) == .OpenParen)) {
       let t = tok(&p, p.at)
-      tell(&p, .S004, t.start, wrap(t.start + t.length))
+      tell_of(&p, .S004, 3, t.start, wrap(t.start + t.length), 0, 0)
       set_meant(&p, t.start, 47)
     }
     let cw2 = cw(&p)
@@ -2261,7 +2436,7 @@ positional fn p_items(p: &Parser) {
         and not nl(&p, wrap(p.at + 1))
         and (k1 == .Name or k1 == .OpenBrace or (k1 == .OpenParen and nearest_in(cw2, .checks) != 0)) {
       let skip_id: u8 = if kw_has(slice(&p, wrap(p.at + 1)), .exported) then kw_id("import") else kw_id("export")
-      let _ = slip_near(&p, nearest_match(cw2, .item | .top, skip_id))
+      let _ = slip_near(&p, nearest_match(cw2, .item | .top, skip_id), .p_item)
       if is_top_start(&p) { break }
     }
     once(&p)
@@ -2270,15 +2445,15 @@ positional fn p_items(p: &Parser) {
     if kw_has(w, .item) { enter_item(&p) }
     if eq(w, "import") or eq(w, "cell") or eq(w, "random") {
       take(&p)
-      name(&p)
+      name(&p, if eq(w, "import") then .n_import else if eq(w, "cell") then .n_cell else .n_random)
       if eq(w, "random") {
         if is_at(&p, "timeless") and not nl(&p, p.at) { take(&p) }
-        p_lineage(&p, false)
+        p_lineage(&p, .l_source_earlier, false)
       }
       close(&p, m, if eq(w, "import") then .Import else if eq(w, "cell") then .Cell else .Random)
     } else if eq(w, "input") {
       take(&p)
-      name(&p)
+      name(&p, .n_input)
       need(&p, .Colon)
       type_of(&p, false)
       if accept(&p, .Assign) { expression(&p) }
@@ -2289,7 +2464,7 @@ positional fn p_items(p: &Parser) {
       p_exp(&p, m)
     } else if kw_has(w, .block_item) {
       take(&p)
-      if eq(w, "workload") and cur_k(&p) == .Name { name(&p) }
+      if eq(w, "workload") and cur_k(&p) == .Name { name(&p, .n_workload) }
       if eq(w, "property") or eq(w, "workload") { p_params(&p) }
       block(&p)
       close(
@@ -2302,9 +2477,9 @@ positional fn p_items(p: &Parser) {
       )
     } else if eq(w, "script") {
       take(&p)
-      name(&p)
+      name(&p, .n_script)
       p_params(&p)
-      p_lineage(&p, false)
+      p_lineage(&p, .l_script_earlier, false)
       p.scripted = true
       block(&p)
       p.scripted = false
@@ -2323,7 +2498,7 @@ positional fn p_items(p: &Parser) {
       let goes = p.lost_from < 0 and p.at > 0 and not nl(&p, p.at) and tkind(&p, sat(p.at - 1)) != .CloseBrace
       skip(&p, 1, false)
       if goes { p.lost_from = min(p.lost_from, to_i32(tok(&p, p.item).start)) }
-      if cur_k(&p) == .CloseBrace { stray(&p) }
+      if cur_k(&p) == .CloseBrace { stray_for(&p, .s_module_item) }
     }
   }
 }
@@ -2335,15 +2510,15 @@ positional fn p_module(p: &Parser) {
     close(&p, m, .Raw)
   }
   take(&p)
-  name(&p)
+  name(&p, .n_module)
   if is_at(&p, "implements") {
     take(&p)
-    name(&p)
+    name(&p, .n_interface)
   }
   if is_at(&p, "takes") {
     let lm = p.pending_count
     take(&p)
-    name_list(&p, false, false)
+    name_list(&p, .l_raw_module, false, false)
     close(&p, lm, .Takes)
   }
   p_items(&p)
@@ -2353,20 +2528,20 @@ positional fn p_module(p: &Parser) {
 positional fn p_iface(p: &Parser) {
   let m = p.pending_count
   take(&p)
-  name(&p)
+  name(&p, .n_interface)
   if is_at(&p, "platform") { take(&p) }
   need(&p, .OpenBrace)
   while cur_k(&p) != .End and cur_k(&p) != .CloseBrace and not is_top_start(&p) bound Views.most {
     let fm = p.pending_count
     resume(&p, 2)
     if is_at(&p, "fn") or is_at(&p, "positional") {
-      p_fn_hdr(&p)
+      p_fn_hdr(&p, .n_function)
       p_params(&p)
       p_result(&p)
       if is_at(&p, "node") or is_at(&p, "pure") { take(&p) }
       close(&p, fm, .InterfaceFunction)
     } else {
-      stray(&p)
+      stray_for(&p, .s_function)
       close(&p, fm, .Error)
     }
   }
@@ -2387,7 +2562,7 @@ export fn parse_with(p: &Parser, lex_diags: [Words.Diag]) -> ParseResult {
   while cur_k(&p) != .End bound Views.most {
     resume(&p, 0)
     if not is_top_start(&p) and not kw_has(cw(&p), .item) and peek(&p, 1) == .Name and not nl(&p, wrap(p.at + 1)) {
-      let _ = slip(&p, if is_w(&p, wrap(p.at + 1), "module") then .top | .raw_top else .top)
+      let _ = slip(&p, if is_w(&p, wrap(p.at + 1), "module") then .top | .raw_top else .top, .p_top)
     }
     once(&p)
     if is_at(&p, "module") or is_raw_start(&p) {
@@ -2397,7 +2572,7 @@ export fn parse_with(p: &Parser, lex_diags: [Words.Diag]) -> ParseResult {
     } else if is_at(&p, "interface") {
       p_iface(&p)
     } else if kw_has(cw(&p), .item) {
-      report_cur(&p, .S004)
+      report_of(&p, .S004, 1, tok(&p, p.at).start, span_end(tok(&p, p.at)), 0, 0)
       let em = p.pending_count
       p_items(&p)
       close(&p, em, .Error)
