@@ -97,15 +97,17 @@ public sealed partial class Checker {
         if (failing is null || ahead is null) {
             return Bad("T048", s.Span, new($"`{s.Text}` may be gone") {
                 Note = $"A name of a member of `{s.Nodes[0].Text}` stays when the member is removed.",
-                Help = "Add `else { ... }`, or use `if let`.",
+                Help = "Add `else { ... }`, use `if let`, or compare it with `none`.",
             }, Stand(s.Span, Zero(p.Element)));
         }
         var (store, name) = Keep(id);
         ahead.Add(store);
-        var place = Part(name, p.Name.Members[0].Type, 0, 1, -1);
-        Fail(Placing("lives", s, Occupancy(at, p, false), Generation(at, p, false), place, Part(name, Ty.U32, 1, 1, -1)));
-        return Through(p.Element, MemberAt(at, p, place), at.Only) is MemoryRead member ? member with { Of = p } : UnknownValue;
+        Fail(Lives(s, at, p, name));
+        return Through(p.Element, MemberAt(at, p, Part(name, p.Name.Members[0].Type, 0, 1, -1)), at.Only) is MemoryRead member ? member with { Of = p } : UnknownValue;
     }
+
+    /// <summary>Whether the member lives that <paramref name="id"/> names.</summary>
+    Expr Lives(Syntax s, MemoryRead at, Ty.Population p, Expr id) => Once(id, name => Placing("lives", s, Occupancy(at, p, false), Generation(at, p, false), Part(name, p.Name.Members[0].Type, 0, 1, -1), Part(name, Ty.U32, 1, 1, -1)));
 
     /// <summary>`flock.count`, or what the name of a population does not have.</summary>
     Expr CountOf(MemoryRead at, Ty.Population p, string name, Span span, Span all) => name == "count" ? Placing("count", current.Syntax, Occupancy(at, p, false)) with { Range = new(0, p.Count) }
@@ -159,9 +161,9 @@ public sealed partial class Checker {
 
     Expr Removed(Syntax s, MemoryRead at, Ty.Population p, Statement first, Read id) {
         removes.Add(p);
-        var (place, of) = (Part(id, p.Name.Members[0].Type, 0, 1, -1), Part(id, Ty.U32, 1, 1, -1));
+        var place = Part(id, p.Name.Members[0].Type, 0, 1, -1);
         var stride = new Ty.View(p.Element, false).Stride;
-        var (ask, there) = Keep(Placing("lives", s, Occupancy(at, p, false), Generation(at, p, false), place, of));
+        var (ask, there) = Keep(Lives(s, at, p, id));
         var leave = Placing("leave", s, Occupancy(at, p, true), place, View(new Ty.View(Byte, true), MemberAt(at, p, place), Constant(Ty.U64, stride)));
         ends = true;
         return new Sequence(new Statement[] { first, ask, new Branch(there, new Statement[] { new Do(leave) { Overwrites = p } }, Seq<Statement>.Empty) }, there);

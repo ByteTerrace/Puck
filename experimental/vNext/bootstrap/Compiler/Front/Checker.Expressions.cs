@@ -181,6 +181,19 @@ public sealed partial class Checker {
         return e.Type.IsUnknown ? e : IsConstant(e) && !showing ? Worded(kept, kept.Worded(kept.Some, Constants(e, of))) : new Filled(kept, kept.Some, e);
     }
 
+    /// <summary>Returns whether a call that may give `none` gives a value, or a member of a population lives. Null for anything else.</summary>
+    Expr? Arrived(Syntax s) {
+        while (s.Kind == SyntaxKind.Group && s.Nodes.Count == 1) s = s.Nodes[0];
+        if (s.Kind == SyntaxKind.Element && s.Nodes.Count == 2 && PopulationAt(s.Nodes[0]) is not null) {
+            return BindPlace(s.Nodes[0], null) is MemoryRead { Type: Ty.Population p } at && Fit(s.Nodes[1], p.Name) is { Type.IsUnknown: false } id ? Lives(s, at, p, id) : UnknownValue;
+        }
+        if (s.Kind != SyntaxKind.Invoke || Quiet().BindPlace(s, null).Type is not Ty.Maybe || BindPlace(s, null) is not { Type: Ty.Maybe maybe } answer) {
+            return null;
+        }
+        var (store, name) = Keep(answer);
+        return After(store, Answer(name, maybe).There);
+    }
+
     /// <summary>Returns the optional enum type of a variable, member, or element expression, or null otherwise.</summary>
     Ty.Enum? KeptIn(Syntax s) => s.Kind == SyntaxKind.Group && s.Nodes.Count == 1 ? KeptIn(s.Nodes[0])
         : s.Kind is SyntaxKind.Name or SyntaxKind.Select or SyntaxKind.Element && !IsNone(s) ? Quiet().BindPlace(s, null).Type is Ty.Enum { Optional: true } kept ? kept : null : null;
@@ -1643,6 +1656,9 @@ public sealed partial class Checker {
         if (CompareOf(op.Kind) is { } cmp) {
             if (where == Where.Shader && (IsNone(l) || IsNone(r)) && cmp is (Cmp.Eq or Cmp.Ne) && Unwrapped(() => Bind(IsNone(l) ? r : l, null)) is Sampled { Place.Type: Ty.Enum { Optional: true } } asked) {
                 return cmp == Cmp.Ne ? Present(asked) : new Apply(Ty.Bool, UnaryOp.Not, Present(asked));
+            }
+            if (where != Where.Shader && cmp is Cmp.Eq or Cmp.Ne && IsNone(l) != IsNone(r) && Find("none") is null && Unwrapped(() => Arrived(IsNone(l) ? r : l)) is { } gives) {
+                return cmp == Cmp.Ne || gives.Type.IsUnknown ? gives : new Apply(Ty.Bool, UnaryOp.Not, gives);
             }
             if ((IsNone(l) || IsNone(r)) && Find("none") is null && Unsaid(IsNone(l) ? r : l)) {
                 return UnknownValue;  // Operand error may have been an optional value.

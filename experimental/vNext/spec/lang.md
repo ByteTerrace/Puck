@@ -895,7 +895,8 @@ Lanes of a vector still require proof, except inside `sum`.
   an optional value may return the call directly.
 - State, structs, arrays, parameters and variables can hold optional
   values of [enum payload types](#10-exports-enums-and-flag-sets).
-  The default is `none`. Assign a value or `none` and test with `== none`.
+  The default is `none`. Assign a value or `none` and test with `== none`,
+  which also asks a call and a member of a [population](#populations).
 - `if let x = v[i]` binds only on success and permits an `else` block.
   Stored optional values and calls returning them work likewise.
 - In a binding, assignment or return, `a else b` gives `b` where a check of
