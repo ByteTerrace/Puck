@@ -1660,9 +1660,11 @@ public sealed partial class Checker {
 
     Expr InConstant(Func<Expr> bind) {
         var (savedWhere, savedFlow) = (where, flow);
-        (where, flow) = (Where.Constant, new Flow());
+        // A constant takes no statements, so the test hook that puts some between subexpressions leaves it alone.
+        var scattered = Scattered.Value;
+        (where, flow, Scattered.Value) = (Where.Constant, new Flow(), false);
         var value = bind();
-        (where, flow) = (savedWhere, savedFlow);
+        (where, flow, Scattered.Value) = (savedWhere, savedFlow, scattered);
         return value;
     }
 
