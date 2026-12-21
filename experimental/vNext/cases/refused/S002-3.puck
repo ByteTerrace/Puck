@@ -1,0 +1,5 @@
+// edits mend it
+module Main
+raw module Kinds
+// says S002 suggestion
+export flags Use: u32 { read = 1, write = 2 }

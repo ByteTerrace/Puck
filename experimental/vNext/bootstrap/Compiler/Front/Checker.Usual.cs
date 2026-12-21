@@ -180,6 +180,8 @@ public static class Plants {
     public const string Exchanged = "exchanged";
     /// <summary>A sum of two numbers of 256 bits whose third word does not get the carry of the second (front/long-integers).</summary>
     public const string CarryLost = "carry lost";
+    /// <summary>A product of many words that leaves out the top word of one factor times the lowest of the other (front/long-integers).</summary>
+    public const string WordSkipped = "word skipped";
     /// <summary>A lookup of a text in a table that starts its loop one row past the one it found, and one that starts at the last of two rows of one text (front/lookups).</summary>
     public const string RowPast = "row past", LaterRow = "later row";
     /// <summary>A missing answer that is equal to every value (front/given).</summary>

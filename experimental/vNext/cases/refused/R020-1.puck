@@ -1,0 +1,6 @@
+// edits mend it
+module Doors
+script knock(at: u32 in 0..4) where at > 1 {
+}
+// says R020 placeholder
+fn open(own: &State) { own.knock(at = 1) }

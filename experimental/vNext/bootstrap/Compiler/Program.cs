@@ -28,9 +28,14 @@ public static class Program {
                                                   --against finds the first difference in that field through tick n.
                                                   Without a field, tell why the world stopped: the tick that failed, its line
                                                   and the values there.
-        puckc check <path>... [--fix] [--json]    Check sources and run examples and `property` tests. --fix applies
+        puckc check <path>... [--fix] [--json] [--each] [--say]
+                                                  Check sources and run examples and `property` tests. --fix applies
                                                   edits marked as fixes in place, even if errors remain.
                                                   --json prints diagnostics as JSON Lines and omits file update notices.
+                                                  A file with `// says` comments is a case: it passes when the check says
+                                                  what it says, and --fix leaves it. --each checks each file under the
+                                                  paths as a program of its own.
+                                                  --say writes into each file what the check says of it.
         puckc plant <path>... [--only <function>] [--all]
                                                   Plant simple mistakes in the functions that `property` and `example` reach, one at a time, and tell
                                                   which ones no block notices, each with an input that shows it. Exits with 1 if there are any.
@@ -131,6 +136,8 @@ public static class Program {
         string? recording = null, worldName = null;
         string? only = null;
         var runs = Times.Runs;
+        var each = false;
+        var say = false;
         var most = 24;
         var (fresh, frames, headless, dice, listing, upper, weave, low) = (false, false, false, (string?)null, false, false, false, false);
         for (var i = 1; i < args.Length; i++) {
@@ -188,6 +195,8 @@ public static class Program {
                 case "--runs" when args[0] == "times" && i + 1 < args.Length: runs = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
                 case "--most" when args[0] == "numbers" && i + 1 < args.Length && int.TryParse(args[i + 1], out var rows) && rows > 0: most = rows; i++; break;
                 case "--json" when args[0] == "check": json = true; break;
+                case "--each" when args[0] == "check": each = true; break;
+                case "--say" when args[0] == "check": say = true; break;
                 case "--only" when args[0] == "plant" && i + 1 < args.Length: only = args[++i]; break;
                 case "--all" when args[0] == "plant": weave = true; break;
                 case var option when option.StartsWith("--", StringComparison.Ordinal):
@@ -250,6 +259,8 @@ public static class Program {
             static string Ways(Front.Number n) => string.Join(", ", n.Ways.Take(4).Select(w => $"{w.Spelling} ({w.Count:N0})")) + (n.Ways.Count > 4 ? $", and {n.Ways.Count - 4} more" : "");
             Console.WriteLine($"{counted.Written:N0} whole numbers in {files.Count - unread:N0} files are {counted.Rows.Count:N0} values; {counted.Rows.Count(r => r.Count == 1):N0} of them are written once.");
             Console.WriteLine($"Not counted: {counted.Fractions:N0} numbers with a fraction, {counted.Wide:N0} past 64 bits{(unread > 0 ? $", and {unread} files with a mistake" : "")}.");
+            string Share(int k) => $"{100.0 * counted.Shapes[k] / Math.Max(1, counted.Written):F1} %";
+            Console.WriteLine($"By shape: {Share(0)} are 0, {Share(1)} are 1, {Share(2)} another single bit, {Share(3)} every bit below one, {Share(4)} none of these.");
             void Table(string title, IEnumerable<Front.Number> rows) {
                 Console.WriteLine();
                 Console.WriteLine(title);
@@ -287,6 +298,11 @@ public static class Program {
         var shelf = Shelf.Of(output);
         try {
             if (args[0] == "plant") return Plant(paths, only, weave);
+            if (args[0] == "check" && say) {
+                foreach (var file in Cases.SayEach(paths)) Console.WriteLine($"wrote what the check says into {file}");
+                return 0;
+            }
+            if (args[0] == "check" && each) return Each(paths);
             if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, cores, headless || ticks != 0, frames, low, shelf);
             if (args[0] == "ask" && listing) {
                 return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
@@ -395,6 +411,22 @@ public static class Program {
         }
     }
 
+    /// <summary>Checks each `.puck` file under <paramref name="paths"/> as a program of its own, with the standard modules that it imports, and
+    /// says which do not say or do what they should: a case (<see cref="Cases"/>) what it says, another program that it checks and that
+    /// its examples and properties hold.</summary>
+    static int Each(List<string> paths) {
+        var (files, told) = Cases.Each(paths);
+        var wrong = 0;
+        for (var i = 0; i < files.Count; i++) {
+            if (told[i].Count == 0) continue;
+            wrong++;
+            Console.WriteLine($"{Path.GetRelativePath(Directory.GetCurrentDirectory(), files[i])}:");
+            foreach (var t in told[i]) Console.WriteLine("  " + t.ReplaceLineEndings("\n  "));
+        }
+        Console.WriteLine(wrong == 0 ? $"All {files.Count} programs say and do what they should." : $"{wrong} of {files.Count} programs say or do otherwise.");
+        return wrong == 0 ? 0 : 1;
+    }
+
     static int Plant(List<string> paths, string? only, bool all) {
         var files = Files.Find(paths);
         var root = Files.Root(files);
@@ -414,6 +446,15 @@ public static class Program {
         var all = Shelf.Of(sources);
         if (shelf.Take("clean", all) is not null) {
             if (!json) Console.WriteLine("All checks passed. Reused cached results.");
+            return 0;
+        }
+        // A case passes when the check says what it says, and is never edited by --fix.
+        if (sources.Any(Cases.Speaks)) {
+            var told = Cases.Check(sources, new Session(shelf, pieces));
+            foreach (var t in told) Console.WriteLine(t);
+            if (told.Count > 0) return 1;
+            shelf.Keep("clean", all, () => []);
+            if (!json) Console.WriteLine("All checks passed. The case says what the check says of it.");
             return 0;
         }
         // What trials need once is made while the sources are checked.

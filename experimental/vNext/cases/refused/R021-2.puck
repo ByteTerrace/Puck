@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct Span { low: u32 = 5 high: u32 = 3 row: [u8; 3] } where low <= high
+// says R021 placeholder
+fn f() -> u32 { let s = stack(Span) return s.high - s.low }

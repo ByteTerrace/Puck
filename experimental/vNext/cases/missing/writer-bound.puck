@@ -1,0 +1,10 @@
+// Missing: writing `w.to[w.used] = b` through a byte view loses the bound that `w.used += 1` needs, even for a `u32` counter.
+module Writers
+struct Writer { to: &[u8] used: u32 = 0 }
+fn put(w: &Writer, b: u8) {
+  if w.used < length(w.to) {
+    w.to[w.used] = b
+    // says R001 placeholder
+    w.used += 1
+  }
+}

@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+fn f(a: T) -> T where T in integer { return a }
+// says T041 placeholder
+export fn g() -> u32 { let x = f(a = 5) return 1 }

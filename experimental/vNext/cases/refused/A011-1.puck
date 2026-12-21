@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says A011 placeholder
+export fn f(v: [u8], i: u64) -> u8 { let c = v[i] else { let nothing = 0 } return c }

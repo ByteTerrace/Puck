@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R008 placeholder
+fn f(v: [u32]) -> u64 { let room = stack([u32; length(v)]) return length(room) }

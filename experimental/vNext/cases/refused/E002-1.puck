@@ -1,0 +1,8 @@
+// edits mend it
+module Desk
+struct Seat { name: [u8; 4] score: i64 }
+state {
+  seats: [Seat; 3] = 0
+}
+// says E002 placeholder
+tick { let p = address(seats[..]) }

@@ -1,0 +1,7 @@
+// edits mend it
+raw module Wrong
+export fn bad(v: fixed64x2 in 0..=100, n: i32 in 0..=10) -> fixed64x2 in 0..=1 {
+  // says R015 placeholder
+  if all(v <= n) { return v }
+  return (0, 0)
+}

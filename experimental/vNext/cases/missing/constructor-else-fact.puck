@@ -1,0 +1,8 @@
+// Missing: the `else` of a struct made with a fact does not know that the fact failed.
+module Spans
+struct Span { low: i32 = 0 high: i32 = 0 } where low <= high
+fn gap(a: i32 in 0..100, b: i32 in 0..100) -> u32 {
+  // says R001 placeholder
+  let s = Span(low = a, high = b) else { return u32(a - b) }
+  return u32(s.high - s.low)
+}

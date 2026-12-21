@@ -1,0 +1,9 @@
+// Missing: after `let q = stack([Span; 1])`, `q[0].low = 4` needs a proof though `high` starts at 5.
+module Spans
+struct Span { low: u32 = 0 high: u32 = 5 } where low <= high
+fn f() -> u32 {
+  let q = stack([Span; 1])
+  // says R021 placeholder
+  q[0].low = 4
+  return q[0].high - q[0].low
+}

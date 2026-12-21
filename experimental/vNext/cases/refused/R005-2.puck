@@ -1,0 +1,6 @@
+// edits mend it
+raw module Main
+const table: [u32; 4] = [1, 2, 3, 4]
+// says R005 placeholder
+fn pick(i: u32) -> u32 { return table[i] }
+module Math

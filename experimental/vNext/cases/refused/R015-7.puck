@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R015 placeholder
+fn left(a: u32, b: u32 in 1..) -> u32 in 0..b { return max(a % b, a) }

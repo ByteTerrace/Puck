@@ -1,0 +1,9 @@
+// Missing: a population cannot be a local.
+module Field
+struct Unit { hp: u32 = 1 }
+state { count: u32 = 0 }
+tick {
+  // says T048 placeholder
+  var units: [Unit; ..=8]
+  count = units.count
+}

@@ -1,0 +1,12 @@
+// edits mend it
+module Lift
+state {
+  count: i32 = 0
+  on: bool = false
+}
+random luck
+tick {
+  count = i32(next_random(luck) >> 2)
+  // says T042 placeholder
+  on = random_at(luck, 7) > 5
+}

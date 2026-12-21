@@ -1,0 +1,15 @@
+// edits mend it
+module Desk
+struct Seat { name: [u8; 4] score: i64 }
+struct Pair { a: i32 b: i32 }
+state {
+  seats: [Seat; 3] = 0
+  pair: Pair = Pair(a = 1, b = 2)
+}
+fn raise(seat: &Seat, by: i64) { seat.score = wrap(seat.score + by) }
+export fn run(desk: &State, at: u32) -> i64 {
+  let both = desk.pair
+  // says T026 placeholder
+  raise(seat = &both, by = i64(both.a))
+  return desk.seats[0].score
+}

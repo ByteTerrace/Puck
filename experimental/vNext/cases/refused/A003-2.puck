@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct Card { rank: u32 in 1..=13 }
+// says A003 placeholder
+fn f() -> u64 { let deck = stack([Card; 4]) return length(deck) }

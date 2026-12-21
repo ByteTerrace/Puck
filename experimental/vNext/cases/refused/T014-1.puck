@@ -1,0 +1,6 @@
+// edits mend it
+module Lift
+state {
+  // says T014 placeholder
+  count: pool = 0
+}

@@ -1,0 +1,6 @@
+// edits mend it
+module Main
+raw module Kinds
+export const most: u32 = 4
+// says X001 suggestion
+example { let a = most return }

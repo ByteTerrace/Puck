@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+fn f(a: u32xN, b: u32xN) -> u32xN where N in 2..=3 { return a ^ b }
+// says T041 placeholder
+export fn g(x: u32, y: u32) -> u32x2 { return f(a = x, b = y) }

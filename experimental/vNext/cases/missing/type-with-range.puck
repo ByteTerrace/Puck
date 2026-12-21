@@ -1,0 +1,5 @@
+// Missing: a type cannot take a range, as in `Queue(u8 in 0..4)`.
+module Queues
+struct Queue { items: [T; 4] } where T in any
+// says S001 placeholder
+state { q: Queue(u8 in 0..4) }

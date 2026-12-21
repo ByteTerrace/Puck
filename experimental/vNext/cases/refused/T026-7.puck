@@ -1,0 +1,6 @@
+// edits mend it
+module Desk
+state {
+  // says T026 placeholder
+  rounds: u32 = 0 one: &Pair = 0
+}

@@ -1,0 +1,5 @@
+// edits mend it
+module M
+fn f(heat: u8, glow: u8, shield: bool) { }
+// says T033 fix
+example { f(2, 0, true) }

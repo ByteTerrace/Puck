@@ -1,0 +1,4 @@
+// Missing: `any`, `all`, `sum`, `min` and `max` cannot take a view, so each needs a loop.
+module Views
+// says T001 placeholder
+fn total(v: [u32]) -> u32 { return sum(v) }

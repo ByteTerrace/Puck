@@ -1,0 +1,13 @@
+// edits mend it
+module Doors
+state { stock: u32 in 0..=9 = 9 shut: u32 = 0 items: [u32; 4] }
+script knock(at: u32 in 0..4) {
+  if stock == 0 { return }
+  // says A013 placeholder
+  let far = stock
+  stock -= 1
+  for i in 0..at {
+    wait 2 seconds
+  }
+  shut = sat(shut + far)
+}

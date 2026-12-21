@@ -1,0 +1,5 @@
+// edits mend it
+module Main
+raw module Kinds
+// says N002 placeholder
+export enum Place: u8 { left = 0 left = 1 }

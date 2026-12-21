@@ -1,0 +1,6 @@
+// edits mend it
+raw module Main
+entry(start: ptr) -> u32 {
+  // says S005 suggestion
+  while sum > 100 { sum = sum / 2 }
+module Math

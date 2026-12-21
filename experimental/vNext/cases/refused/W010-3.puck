@@ -1,0 +1,19 @@
+// edits mend it
+raw module sched
+module os
+// says W010 placeholder
+node Windows {
+  os windows
+  rate 60
+  worlds 16
+  retiring 2
+  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }
+}
+// says W010 placeholder
+node Linux {
+  os linux
+  rate 60
+  worlds 16
+  retiring 2
+  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }
+}

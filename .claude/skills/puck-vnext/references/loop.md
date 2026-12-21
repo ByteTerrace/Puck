@@ -17,7 +17,7 @@ Write the simplest version that follows the math, plus its `property` sentence a
 
 - **Write `property` sentences that catch real bugs:**
   - **Algebraic or inverse laws:** `Bits.gather2` checks `spread2(x = gather2(x = x)) == x & fermat(k = 0)`; `Integers.floor_modulo` checks `wrap(q * b + r) == a` (`experimental/vNext/src/std/bits.puck`, `experimental/vNext/src/std/integers.puck`).
-  - **Optimality and convexity:** `Segments.closest_to_box` checks that the squared-distance slope `by · gap` is zero inside or leads away at an end, and no sampled point is nearer (the `property` after `nearest_box` in `experimental/vNext/src/std/segments.puck`).
+  - **Optimality and convexity:** `Segments.closest_to_box` checks that the squared-distance slope `by · gap` is zero inside or leads away at an end, and no sampled point is nearer (the `property` after `closest_to_box` in `experimental/vNext/src/std/segments.puck`).
   - **Mirror and axis symmetry:** mirroring inputs (`-from`, `-by`) and rotating axes (`(y, z, x)`) lets 400 cases judge every face on every case (the same `property`).
   - **Both branches of `T?`:** use `else { return <miss condition> }` so `property` verifies `none` returns too (`experimental/vNext/src/std/integers.puck:94`, `experimental/vNext/src/std/boxes.puck:51`, `experimental/vNext/src/std/boxes.puck:154`).
 - **Add targeted `example` blocks** for rare or degenerate cases. `property` draws 400 repeatable cases (exhausting single-scalar domains up to 400 values; `experimental/vNext/bootstrap/Compiler/Products/Trials.cs:10,63`). In `Segments.closest_to_box`, dropping 1 or 2 of 6 box faces slipped past 400 draws until symmetry checks and targeted `example`s caught them.
@@ -32,6 +32,8 @@ A passing `property` sentence can still be too weak. Break the body on purpose�
 - Shift rounding by half a step or drop a tie-to-even check.
 - Swap `min`/`max` or `clamp` bounds.
 - Skip a re-clamp, a trailing chunk load, or an overlap check.
+
+`puckc plant <path>` plants the simple ones by itself (a comparison moved by one or turned, a sum for a difference, `min` for `max`, a number one off, a branch taken the other way) and tells each that no block notices; it is no law, and a mistake that no input shows is only counted.
 
 Restore the body after each plant. If a plant passes, strengthen `property` or add an `example` that hits the broken path before moving on. Report any plant that is mathematically unobservable within rounding (for example, a 1/2⁴⁰ share offset).
 

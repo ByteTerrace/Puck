@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says T005 placeholder
+fn f(a: T, b: fixed32) -> T where T in fractional { return a * b }

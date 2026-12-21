@@ -1,0 +1,5 @@
+// edits mend it
+module Lift
+tick {
+  // says L001 suggestion
+  height = clamp(height ! step, -1, 1)

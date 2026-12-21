@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct B { v: fixed64xN = fixed64xN(0) } where N in 2..=3
+// says T041 placeholder
+export fn f() -> fixed64 { let b = B() return 1 }

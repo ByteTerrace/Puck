@@ -1,0 +1,15 @@
+// edits mend it
+module Main
+import Kinds
+enum Phase { idle busy from working }
+struct Row { phase: Phase shape: Kinds.Shape uses: Kinds.Use size2: u64 from width retired old_size }
+state { row: Row = Row(phase = .idle, shape = Kinds.Shape(side = 1), uses = .read, size2 = 0) count: u32 = 0 }
+export fn run(m: &State, p: &Kinds.Shape) -> u32 {
+  // says T001 placeholder
+  return Kinds.grow(s = &m.row) & Kinds.sizes[1]
+}
+raw module Kinds
+export struct Shape { side: u32 }
+export flags Use: u32 { read = 1 write = 2 }
+export const sizes: [u32; 2] = [3, 7]
+export fn grow(s: &Shape) -> u32 { return s.side }

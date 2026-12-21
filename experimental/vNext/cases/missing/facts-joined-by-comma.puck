@@ -1,0 +1,4 @@
+// Missing: facts joined by a comma say "expected `{`", where the message could say to write `and`.
+module Facts
+// says S001 placeholder
+fn f(n: u32) -> u32 where n <= 70, result <= n { return n }

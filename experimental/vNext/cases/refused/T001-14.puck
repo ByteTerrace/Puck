@@ -1,0 +1,8 @@
+// edits mend it
+raw module Main
+entry(start: ptr) -> u32 {
+  var sum: u32 = 0
+  // says T001 placeholder
+  return u32(mul_wide(sum, 2) & 255)
+}
+module Math

@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says T040 placeholder
+fn f(a: T) -> T where T in u8, integer { return a }
