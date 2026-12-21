@@ -81,7 +81,7 @@ public sealed partial class Checker {
             var lanes = clause.Token(TokenKind.Range) ?? clause.Token(TokenKind.Inclusive);
             if ((lanes is null ? group : limits) is { } twice) {
                 Error("T040", clause.Span, new($"`where` has two {(lanes is null ? "type" : "lane")} parameters, `{twice.TextOf(ParameterOf(twice)!.Value)}` and `{clause.TextOf(typed)}`") {
-                    Help = "Use one parameter for the type and one for the number of lanes.",
+                    Help = "Use at most one type parameter and one lane parameter.",
                 }, Stand(clause.Span, ""));
                 return;
             }
@@ -106,7 +106,7 @@ public sealed partial class Checker {
         if (s.Exported && module.Raw) {
             Error("T040", s.Operator!.Value.Span, new($"A `raw` module cannot export generic function `{name}`") {
                 Note = "Generic function bodies are instantiated in callers, while a `raw` module keeps its code private.",
-                Help = "Remove `export` or move the function to a module whose code can travel to callers.",
+                Help = "Remove `export` or move the function to a non-`raw` module.",
             }, Stand(new Span(s.Span.Start, s.Token(TokenKind.Name, 1)!.Value.Start), ""));
         }
         var parameters = s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Where(p => p.Nodes.Count > 0).Select(p => p.Nodes[^1]).ToList() ?? [];
@@ -137,7 +137,7 @@ public sealed partial class Checker {
         } else if (symbol.Choices.GroupBy(k => k).FirstOrDefault(k => k.Count() > 1) is { } same) {
             symbol.Forms.RemoveAt(1);
             Error("T040", s.Declared!.Value.Span, new($"Floating-point overload of `{name}` repeats `{same.Key.Kind.Name}`") {
-                Note = "Each type may have one body.",
+                Note = "Each type can have only one implementation.",
                 Help = "List the fixed-point types in the first `where` clause, for example `where T in fixed64, unit64`.",
             }, Stand(s.Span, ""));
         }
@@ -154,8 +154,9 @@ public sealed partial class Checker {
         }
         var (least, most) = (low.Range.Low, high.Range.High - (open is null ? 0 : 1));
         if (low is not Literal || high is not Literal || least < 1 || most > MostLanes || least > most) {
-            Error("T040", new Span(from.Span.Start, to.Span.End), new($"Lanes must lie in `1..={MostLanes}`") {
-                Note = "One lane is a single number.",
+            Error("T040", new Span(from.Span.Start, to.Span.End), new($"Lane range must be a nonempty constant range within `1..={MostLanes}`") {
+                Note = "A lane count of `1` represents a scalar value.",
+                Help = $"Use a nonempty range within `1..={MostLanes}`, such as `2..={MostLanes}`.",
             }, Stand(new Span(from.Span.Start, to.Span.End), $"2..={MostLanes}"));
             return null;
         }
@@ -174,7 +175,7 @@ public sealed partial class Checker {
                 var at = Array.FindIndex(Choosable, k => k.Name == n.Text);
                 if (at < 0 || kinds.Contains(Choosable[at])) {
                     var near = Nearest.To(n.Text, group.Nodes.Count > 1 ? Choosable.Select(k => k.Name) : Groups.Keys.Concat(Choosable.Select(k => k.Name)));
-                    Error("T040", n.Span, at >= 0 ? new($"Duplicate type `{n.Text}` in `where` clause")
+                    Error("T040", n.Span, at >= 0 ? new($"Duplicate type `{n.Text}` in `where` clause") { Help = $"Remove the duplicate `{n.Text}`." }
                         : Groups.ContainsKey(n.Text) ? new($"Type group `{n.Text}` cannot be combined with other types in `where`") { Help = "Use a single group name or list individual numeric types." }
                         : new($"Unknown type or group `{n.Text}` in `where` clause") {
                             Help = near is null ? "Use `whole`, `unsigned`, `signed`, `fraction`, `number`, or a list of supported numeric types." : $"Did you mean `{near}`?",
@@ -254,9 +255,10 @@ public sealed partial class Checker {
             Error("T040", span, new($"`{what}({of})` is not defined for `{of}`") {
                 Note = what switch {
                     "unit" => "`unit` supports `fixed64`, `unit64`, and `float32`.",
-                    "wide" => "Use an 8-, 16-, 32- or 64-bit scalar integer type without a range.",
-                    _ => $"`{what}` takes a scalar integer type without a range.",
+                    "wide" => "`wide` supports 8-, 16-, 32-, and 64-bit scalar integer types without a declared range.",
+                    _ => $"`{what}` supports scalar integer types without a declared range.",
                 },
+                Help = "Pass a supported numeric type to the type operator.",
             }, Stand(span, of.ToString()!));
             return Ty.Unknown;
         }
@@ -266,7 +268,7 @@ public sealed partial class Checker {
         if (LanesOf("T" + lanes, "T", chosen?.Span ?? "", chosen?.Lanes ?? 0) is > 0 and var count) {
             return Lanes(found, count);
         }
-        Error("T040", span, new($"Unknown number of lanes `{lanes}`") { Help = "Use `x2`, `x3` or `x4`, or `xN` with `N` from a `where` clause." }, Stand(span, $"{what}({of})"));
+        Error("T040", span, new($"Invalid lane suffix `{lanes}`") { Help = "Use `x2`, `x3` or `x4`, or `xN` with `N` from a `where` clause." }, Stand(span, $"{what}({of})"));
         return Ty.Unknown;
     }
 
@@ -331,6 +333,7 @@ public sealed partial class Checker {
             problems.Add(new Diagnostic("T033", source, two.Syntax.Declared!.Value.Span, new($"Floating-point overload `{g.Name}` must share parameter names with the first declaration") {
                 Note = $"Expected parameters {string.Join(", ", Labels(one.Syntax).Select(p => $"`{p}`"))}.",
                 Places = [(one.Syntax.Declared!.Value.Span, "first declaration here")],
+                Help = "Match the parameter names and order of the first declaration.",
             }, [Stand(two.Syntax.Span, "")]));
         }
         g.Problems = problems;
@@ -580,6 +583,7 @@ public sealed partial class Checker {
         if (wrong is { } bad) {
             Error("T041", bad.At.Span, new($"Argument of type `{bad.Type}` fits no remaining choice of `{open}` in `{name}`") {
                 Note = of.Type.Length > 0 ? $"The type parameter has the constraint `where {of.Type} in {Grouped([.. heads.Keys.Select(k => k.Kind).Distinct()])}`." : null,
+                Help = $"Convert the argument to a type matching `{name}`, or check the other arguments.",
             },
                 bad.Type.Scalar is { IsInt: true } && heads.Keys.Any(k => k.Kind == Kind.Fixed64) ? Stand(bad.At.Span, $"fixed64({bad.At.Text})") : Stand(bad.At.Span, "0"));
             return null;
@@ -600,10 +604,13 @@ public sealed partial class Checker {
             args.Select((a, i) => (a.Value, Type: heads[k].Parameters[i])).All(x => !Flexible(x.Value) || Quiet() is var q && q.Coerce(q.Bind(x.Value, x.Type), x.Type, default) is { Type.IsUnknown: false } && !q.diagnostics.Any || k == left[^1]));
         var missed = want is { IsUnknown: false } && left.All(k => !Takes(want, heads[k].Result));
         var candidates = several ? $"Candidate types are {string.Join(", ", left.Select(k => k.Kind).Distinct().Select(k => $"`{k.Name}`"))}." : $"`{of.Span}` can be {string.Join(", ", left.Select(k => $"`{k.Lanes}`"))}.";
-        Error("T041", s.Span, missed ? new($"No remaining choice of `{open}` makes `{name}` return `{want}`") { Note = candidates }
+        Error("T041", s.Span, missed ? new($"No remaining choice of `{open}` makes `{name}` return `{want}`") {
+                Note = candidates,
+                Help = $"Convert the result to `{want}`, or pass arguments matching a version that returns `{want}`.",
+            }
             : new($"Cannot infer `{open}` in call to `{name}`") {
                 Note = candidates,
-                Help = bare.Count > 0 ? bare[0].TakesSuffix ? "Give a literal of the generic type a matching suffix." : $"Give the argument a type here, for example `{usual.Kind.Name}({bare[0].Text})`." : "Specify the result type if it depends on the parameter, or type an argument that does.",
+                Help = bare.Count > 0 ? bare[0].TakesSuffix ? "Add a type suffix to a literal argument." : $"Give the argument a type here, for example `{usual.Kind.Name}({bare[0].Text})`." : "Specify the result type if it depends on the parameter, or type an argument that does.",
             },
             bare.Count > 0 ? WithType(bare[0], usual.Kind.Name) : several && heads[usual].Result.Scalar is { } scalar ? Stand(s.Span, $"{scalar}({s.Text})") : Stand(s.Span, Zero(heads[usual].Result)));
         return null;
@@ -633,15 +640,17 @@ public sealed partial class Checker {
             var label = args[i].Name is { } n ? $"`{n}`" : "this argument";
             if (first is { } one && one.Lanes != lanes) {
                 var each = actual.IsVector ? null : Unwrapped(() => Own(one.At)) is { IsUnknown: false, Pir: { IsVector: true } vector } ? $"`{vector}({args[i].Value.Text})`, or " : "";
-                Error("T041", args[i].Value.Span, new($"{one.Name} has {Many(Range.Exactly(one.Lanes), "lane")}, and {label} has {lanes}") {
-                    Help = each is null ? null : $"If the number is meant for each lane, write {each}`({string.Join(", ", Enumerable.Repeat(args[i].Value.Text, one.Lanes))})`.",
+                Error("T041", args[i].Value.Span, new($"{(one.Name[0] == '`' ? one.Name : "First argument")} has {Many(Range.Exactly(one.Lanes), "lane")}, but {label} has {lanes}") {
+                    Help = each is null ? $"Pass vectors with the same lane count for `{span}`." : $"To broadcast the scalar across all {one.Lanes} lanes, write {each}`({string.Join(", ", Enumerable.Repeat(args[i].Value.Text, one.Lanes))})`.",
                     Note = $"Both take `{span}` lanes.",
                     Places = [(one.At.Span, $"{Many(Range.Exactly(one.Lanes), "lane")} here")],
                 }, Stand(args[i].Value.Span, Example(one.Lanes)));
                 return true;
             }
             if (!counts.Contains(lanes)) {
-                Error("T041", args[i].Value.Span, new($"{(label[0] == '`' ? label : "This argument")} has {Many(Range.Exactly(lanes), "lane")}, and `{span}` lies in `{counts[0]}..={counts[^1]}`"),
+                Error("T041", args[i].Value.Span, new($"{(label[0] == '`' ? label : "This argument")} has {Many(Range.Exactly(lanes), "lane")}, but `{span}` lies in `{counts[0]}..={counts[^1]}`") {
+                        Help = $"Pass a value with `{counts[0]}..={counts[^1]}` lanes.",
+                    },
                     Stand(args[i].Value.Span, Example(counts[0])));
                 return true;
             }

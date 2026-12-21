@@ -72,8 +72,8 @@ public sealed partial class Checker {
             return one;
         }
         if (one.Type.Pir is { IsVector: true } has) {
-            return Bad("T001", value.Span, new($"`{name}` gives a single number to each lane, and `{value.Text}` has {has.Lanes} lanes") {
-                Help = $"Write `{value.Text}` alone if it is already the vector meant.",
+            return Bad("T001", value.Span, new($"`{name}` broadcasts a scalar to each lane, but `{value.Text}` already has {has.Lanes} lanes") {
+                Help = $"Pass a scalar value, or use `{value.Text}` directly if it already has the expected vector type.",
             }, Replace(s.Span, value.Text));
         }
         one = Coerce(one, element, value.Span);
@@ -115,6 +115,7 @@ public sealed partial class Checker {
             return to is { IsUnknown: true } ? UnknownValue : to is not null && ConversionOf(s) is { } made ? BuiltIn(s, made, want)
                 : Bad("N001", callee.Span, new($"Invalid type operator in conversion `{callee.Text}`") {
                     Note = $"Supported operators are {string.Join(", ", Beside.Select(b => $"`{b}(T)`"))}.",
+                    Help = "Use a supported type operator or a concrete numeric type name.",
                 }, Stand(s.Span, "0"));
         }
         var name = callee.Text;
@@ -133,7 +134,8 @@ public sealed partial class Checker {
             case Called.Sum: return Summed(s, ArgumentsOf(s)[0].Value, want);
             case Called.All or Called.Any: return AskedOfLanes(s, name, ArgumentsOf(s)[0].Value, kind == Called.All);
             case Called.Block: return showing ? Played(s, name) : Bad("N001", callee.Span, new($"Cannot call `{name}` here") {
-                Note = $"Only a world or an `example` block can run `{name}`.",
+                Note = $"Only a world, `example`, or `every` block can run `{name}`.",
+                Help = "Move this logic into a helper function and call it instead.",
             }, Stand(s.Span, "0"));
             // A type call and an unknown name are read below.
             case Called.Type or Called.Unknown: break;
@@ -145,6 +147,7 @@ public sealed partial class Checker {
         if (TypeNoted(callee.Span, Own(name, callee.Span)) is { } type) {
             return type is Ty.Plain ? Bad("T001", callee.Span, new($"Unknown conversion `{name}`") {
                 Note = "Use a scalar element type name to convert every lane of a vector.",
+                Help = "Convert using the scalar element type name, such as `u32(v)`.",
             }, Stand(callee.Span, chosen is { Name.Length: > 0 } c ? c.Name : name)) : TypeCall(s, type);
         }
         if (declared.TryGetValue(name, out var other) && other.What == What.Function || beside.ContainsKey(name)) {
@@ -186,7 +189,9 @@ public sealed partial class Checker {
             return Worded(e, e.Worded(value, value.Start));
         }
         if (args is not [{ Name: null } only]) {
-            return Bad("T039", s.Span, new($"Variant `.{text}` expects a single `{of}` payload"), Stand(s.Child(SyntaxKind.Arguments)!.Value.Span, $"({Zero(of)})"));
+            return Bad("T039", s.Span, new($"Variant `.{text}` expects a single `{of}` payload") {
+                Help = $"Pass one unnamed `{of}` argument: `.{text}(...)`.",
+            }, Stand(s.Child(SyntaxKind.Arguments)!.Value.Span, $"({Zero(of)})"));
         }
         var holds = Unwrapped(() => Coerce(Bind(only.Value, of), of, only.Value.Span));
         return holds.Type.IsUnknown ? UnknownValue : IsConstant(holds) && !showing ? Worded(e, e.Worded(value, Constants(holds, of))) : new Filled(e, value, holds);
@@ -295,7 +300,9 @@ public sealed partial class Checker {
                 if (a.Name is not null) {
                     Error("T033", a.Node.Span, names is null ? new($"Positional call to `{callee}` does not accept named arguments") {
                         Help = $"Remove `{a.Name} =` from this argument.",
-                    } : new("Type argument must be unnamed"), Replace(a.Node.Span, a.Value.Text));
+                    } : new("Type argument must be unnamed") {
+                        Help = $"Remove `{a.Name} =` from the type argument.",
+                    }, Replace(a.Node.Span, a.Value.Text));
                 }
             } else if (a.Name is null) {
                 if (each[names[i]].Any()) {
@@ -559,8 +566,12 @@ public sealed partial class Checker {
     /// <summary>Validates <c>&amp;state</c> passed to a function in a tick and invalidates tracked state field facts.</summary>
     Expr StateGiven(Syntax s, Ty want, Syntax call) {
         if (OwnState() is not { IsBroken: false } state || want != new Ty.Ref(state)) {
-            return want.IsUnknown ? UnknownValue : Bad("T036", s.Span, OwnState() is null ? new("This module has no `state` block")
-                : new($"Parameter expects `{want}`, not `&state` (`&State`)"), Stand(s.Span, Zero(want)));
+            return want.IsUnknown ? UnknownValue : Bad("T036", s.Span, OwnState() is null ? new("This module has no `state` block") {
+                    Help = "Declare a `state` block or remove `&state`.",
+                }
+                : new($"Parameter expects `{want}`, not `&state` (`&State`)") {
+                    Help = $"Pass a `{want}` value instead of `&state`.",
+                }, Stand(s.Span, Zero(want)));
         }
         if (alone != call.Span) {
             // Require calls taking `&state` to stand alone so sibling evaluation order cannot observe mutation.
@@ -609,6 +620,7 @@ public sealed partial class Checker {
                 var node = ArgumentsOf(s)[i].Value;
                 return Bad("T012", node.Span, new($"Variadic foreign argument cannot have type `{a.Type}`") {
                     Note = "Arguments after `...` need a scalar ABI representation other than `float32`.",
+                    Help = "Convert the argument to a supported integer, boolean, or `ptr` type.",
                 }, Stand(node.Span, "0"));
             }
         }
@@ -767,12 +779,16 @@ public sealed partial class Checker {
             if (i < 0 || parts[i] is not null) {
                 return Bad("T021", a.Node.Span, a.Name is null ? new($"Struct `{r}` requires named member initializers") {
                         Note = $"Members are {string.Join(", ", r.Members.Select(m => $"`{m.Name}`"))}.",
+                        Help = "Name each member initializer as `member = value`.",
                     }
                     : i < 0 ? new($"`{r}` has no member `{a.Name}`") {
                         Name = a.Name,
                         Note = $"Members are {string.Join(", ", r.Members.Select(m => $"`{m.Name}`"))}.",
+                        Help = "Check the member name.",
                     }
-                    : new($"Member `{a.Name}` is initialized twice in `{r}`"), Stand(s.Span, Zero(r)));
+                    : new($"Member `{a.Name}` is initialized twice in `{r}`") {
+                        Help = $"Remove the duplicate initializer for `{a.Name}`.",
+                    }, Stand(s.Span, Zero(r)));
             }
             Noted(a.Node.Token(TokenKind.Name)!.Value.Span, r, a.Name, Uses.Writes);
             parts[i] = Unwrapped(() => Coerce(Bind(a.Value, r.Members[i].Type), r.Members[i].Type, a.Value.Span));
@@ -850,6 +866,7 @@ public sealed partial class Checker {
                 var allowed = name == "wrap" ? "integers and `unit64`" : "integers only";
                 return Bad("T019", s.Span, new($"`{name}` does not accept `{value.Type}`") {
                     Note = $"`{name}` supports {allowed}.",
+                    Help = name == "sat" ? "Use `clamp(...)` for fixed-point bounds, or remove `sat`." : "Remove `wrap` or convert to a supported type.",
                 }, Stand(s.Span, $"({first.Text})"));
             }
             case "clamp": return args.Count == 1 ? Unwrapped(() => ClampTo(s, first, want)) : Carried(() => Clamped(s, args, want));
@@ -864,7 +881,7 @@ public sealed partial class Checker {
                 var a = Unwrapped(() => Bind(first, name == "raw" ? Ty.Fixed64 : Ty.I64));
                 if (a.Type.IsUnknown) return a;
                 if (a.Type.Pir is not { } t || (name == "raw" ? t.Kind is not (Kind.Fixed64 or Kind.Unit64) : t.Kind != Kind.I64))
-                    return Bad("T001", first.Span, new($"`{name}` expects `{(name == "raw" ? "fixed64` or `unit64" : "i64")}` or lanes of it, but found `{a.Type}`"), Stand(first.Span, "0"));
+                    return Bad("T001", first.Span, new($"`{name}` expects `{(name == "raw" ? "fixed64` or `unit64" : "i64")}` or a vector of it, but found `{a.Type}`"), Stand(first.Span, "0"));
                 var kind = name == "raw" ? Kind.I64 : name == "unit_raw" ? Kind.Unit64 : Kind.Fixed64;
                 var to = new Ty.Plain(t.IsVector ? PType.Vec(kind, t.Lanes) : PType.Of(kind));
                 BigInteger Clip(BigInteger x) => kind == Kind.Fixed64 ? BigInteger.Max(-long.MaxValue, x) : x;
@@ -892,8 +909,8 @@ public sealed partial class Checker {
                 }
                 if (!whole && LongNumber(a) is { } error) return error;
                 if ((a.Exact?.Bounds.Low ?? a.Range.Low) < 0) {
-                    return Bad("R014", first.Span, new((a.Exact?.Bounds.High ?? a.Range.High) < 0 ? "The argument to `sqrt` is negative" : "Cannot prove that the argument to `sqrt` is nonnegative in every lane") {
-                        Help = "Supply a nonnegative value in each lane. Use `max(value, 0)` if negative inputs should give zero.",
+                    return Bad("R014", first.Span, new((a.Exact?.Bounds.High ?? a.Range.High) < 0 ? "The argument to `sqrt` is negative" : $"Cannot prove that the argument to `sqrt` is nonnegative{(a.Type.Pir!.IsVector ? " in every lane" : "")}") {
+                        Help = "Supply a nonnegative value in each lane. Use `max(value, 0)` if negative inputs should return zero.",
                     }, Stand(first.Span, $"max({first.Text}, 0)"));
                 }
                 if (a.Exact is { } f) {
@@ -1010,7 +1027,9 @@ public sealed partial class Checker {
             case "shown" or "shown_now" or "shown_before": return ShownValue(s, name, first);
             case "corner": {
                 var a = Unwrapped(() => Coerce(Bind(first, Ty.I32), Ty.I32, first.Span));
-                return where != Where.Shader ? Bad("E006", s.Span, new("Cannot call `corner` outside a shader"), Stand(s.Span, "(0, 0)"))
+                return where != Where.Shader ? Bad("E006", s.Span, new("Cannot call `corner` outside a shader") {
+                        Help = "Move this call into a graphics pass's `vertex` or `fragment` stage.",
+                    }, Stand(s.Span, "(0, 0)"))
                     : a.Type.IsUnknown ? a : new Corner(a);
             }
             case "claim":
@@ -1070,7 +1089,9 @@ public sealed partial class Checker {
             case "size": {
                 var type = first.Kind == SyntaxKind.ArrayType ? Stored(first) : TypeNamed(first) is { } named ? named : BesideIn(first) is { } beside ? beside
                     : first.Kind == SyntaxKind.Name && Plains.TryGetValue(first.Text, out var plain) && plain != Ty.Host ? plain : PlaceOf(first)?.Type;
-                return type is null || type.IsBroken ? type is not null || Unsaid(first) ? UnknownValue : Bad("T026", first.Span, new("`size` expects a type or a memory location"), Stand(first.Span, "u32"))
+                return type is null || type.IsBroken ? type is not null || Unsaid(first) ? UnknownValue : Bad("T026", first.Span, new("`size` expects a type or a memory location") {
+                        Help = "Pass a type name, array, view, or memory-backed place.",
+                    }, Stand(first.Span, "u32"))
                     : Constant(Ty.U64, Measure.Of(type.InMemory(), LayoutRule.State).Size);
             }
             case "address" when Lengths(first) is { } whole: {
@@ -1100,7 +1121,9 @@ public sealed partial class Checker {
                     }
                 } else if (ResolveTable(symbol, first.Span) is null && !module.Cells.Contains(symbol)) {
                     var near = Nearest.To(symbol, tables.Keys.Append(HostHash).Concat(module.Cells).Concat(functions.Keys));
-                    return Bad("N008", first.Span, new("Cannot take the address of this expression"), near is null ? Stand(s.Span, "null") : Stand(first.Span, near));
+                    return Bad("N008", first.Span, new("Cannot take the address of this expression") {
+                        Help = "Pass a function, table, cell, or memory-backed place.",
+                    }, near is null ? Stand(s.Span, "null") : Stand(first.Span, near));
                 }
                 Node(s.Span, module.Cells.Contains(symbol) ? $"it accesses the cell `{symbol}`" : "it takes an address", module.Cells.Contains(symbol));
                 Noted(first.Span, symbol == HostHash ? null : "", symbol, null, Uses.Addresses);
@@ -1216,7 +1239,10 @@ public sealed partial class Checker {
                     ByName(inner, name, null);
                     var of = Summed(inner, only.Value, want, true);
                     return of.Type.IsUnknown || of.Type.Pir is { IsInt: true } ? of
-                        : Bad("T019", s.Span, new($"`sat` does not accept `{of.Type}`") { Note = "`sat` supports integers only." }, Stand(s.Span, inner.Text));
+                        : Bad("T019", s.Span, new($"`sat` does not accept `{of.Type}`") {
+                            Note = "`sat` supports integers only.",
+                            Help = "Use `clamp(...)` for fixed-point bounds, or remove `sat`.",
+                        }, Stand(s.Span, inner.Text));
                 }
                 if (name is "abs" or "round" or "floor" || Conversions.Contains(name)) {
                     ByName(inner, name, null);
@@ -1227,6 +1253,7 @@ public sealed partial class Checker {
             }
             return Bad("T019", s.Span, new("Invalid operand for `sat`") {
                 Note = "`sat` applies to one `+`, `-`, `*`, `abs`, `round`, `floor`, `sum`, or integer conversion.",
+                Help = "Apply `sat(...)` directly around one supported integer operation.",
             }, Stand(s.Span, Enclosed(inner)));
         });
     }
@@ -1387,7 +1414,9 @@ public sealed partial class Checker {
             return Bad("T006", inner.Span, new($"`abs` expects a numeric operand, but found `{a.Type}`"), Stand(s.Span, inner.Text));
         }
         if (t.IsInt && !t.IsSigned) {
-            return Bad("T019", s.Span, new($"Redundant `abs`: unsigned `{a.Type}` is never negative"), Replace(s.Span, Enclosed(inner)));
+            return Bad("T019", s.Span, new($"Redundant `abs`: unsigned `{a.Type}` is never negative") {
+                Help = $"Remove `abs` and use `{inner.Text}` directly.",
+            }, Replace(s.Span, Enclosed(inner)));
         }
         var full = Range.Of(t.Element);
         if (t.IsInt && a.Range.Low == full.Low) {
@@ -1435,7 +1464,7 @@ public sealed partial class Checker {
         mode = mode == Mode.Proved && wrapping ? Mode.Wrap : mode;
         if (mode == Mode.Proved) {
             return Bad("R007", s.Span, new(range.Low > Range.Of(target).High || range.High < Range.Of(target).Low ? $"`{name}` result is outside `{target}` range" : $"Cannot prove that `{name}` result fits `{target}`") {
-                Note = $"Inferred range is `{range.Low}..={range.High}`, and `{target}` holds `{Range.Of(target).Low}..={Range.Of(target).High}`.",
+                Note = $"The inferred range is `{range.Low}..={range.High}`, and `{target}` holds `{Range.Of(target).Low}..={Range.Of(target).High}`.",
                 Help = "Narrow the input range, or use `sat(...)` to saturate at the type limits.",
             }, Stand(s.Span, $"sat({s.Text})"));
         }
@@ -1610,7 +1639,7 @@ public sealed partial class Checker {
             Mode.Wrap => new Cast(to, ConvertOp.Wrap, a),
             Mode.Sat => new Cast(to, ConvertOp.Narrow, a) { Range = a.Range.Saturate(full) },
             Mode.Proved => Bad("R001", span, new(a.Range.Low > full.High || a.Range.High < full.Low ? $"Value is outside `{to}` range" : $"Cannot prove that {Quoted(inner.Text, "this value")} fits `{to}`") {
-                Note = $"It can be {Bounds.Show(from.Kind, a.Range.Low, a.Range.High)}, and `{to}` holds `{full.Low}..={full.High}`.",
+                Note = $"The inferred value is {Bounds.Show(from.Kind, a.Range.Low, a.Range.High)}, and `{to}` holds `{full.Low}..={full.High}`.",
                 Help = "Narrow the range, or use `wrap(...)` or `sat(...)`.",
             }, Stand(span, $"wrap({t.Element}({inner.Text}))")),
         };
@@ -1765,7 +1794,9 @@ public sealed partial class Checker {
         Ty type = named is null ? new Ty.Plain(stored with { Kind = kind })
             : named with { Whole = PType.Of(kind), Optional = false, Values = named.Values.Select(v => new Ty.Value(v.Name, v.Number, v.Was)).ToArray() };
         if (place.Rows is not null && named is { Holds: true }) {
-            return Bad("E007", part, new($"Payloads of `{named}` can only be shown from `state`, not constants"), Stand(call, "0"));
+            return Bad("E007", part, new($"Payloads of `{named}` can only be shown from `state`, not constants") {
+                Help = "Store the enum in `state` or read a payload-free constant.",
+            }, Stand(call, "0"));
         }
         if (place.Number is { } number) {
             var one = number.Type is Ty.Plain { Type.IsVector: true } && !stored.IsVector ? place.Offset : -1;

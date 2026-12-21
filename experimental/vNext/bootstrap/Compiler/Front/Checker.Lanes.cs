@@ -34,7 +34,7 @@ public sealed partial class Checker {
             return of;
         }
         if (of.Type.Pir is not { IsNumeric: true, IsVector: true } t) {
-            return Bad("T001", inner.Span, new($"`sum` needs a number or a vector of numbers, but found `{of.Type}`") {
+            return Bad("T001", inner.Span, new($"`sum` expects a number or a numeric vector, but found `{of.Type}`") {
                 Help = of.Type is Ty.Array or Ty.View or Ty.Table ? "Add the elements in a `for` loop." : null,
             }, Stand(s.Span, inner.Text));
         }
@@ -76,7 +76,7 @@ public sealed partial class Checker {
             if (!total.Range.Within(full)) {
                 return Bad("R001", s.Span, new($"Cannot prove that {Quoted(Text(s.Span), "this sum")} fits `{t.Element}`") {
                     Note = $"The inferred sum is {Bounds.Show(t.Element.Kind, total.Range.Low, total.Range.High)}, and `{t.Element}` holds `{full.Low}..={full.High}`.",
-                    Help = "Bind the sum to a name first, with an `else` or with `wrap(...)` or `sat(...)`.",
+                    Help = "Narrow the lanes, handle overflow with `let` and `else`, or use `wrap(...)` or `sat(...)`.",
                 }, Stand(s.Span, $"wrap({s.Text})"));
             }
             total = In(total, type);
@@ -89,7 +89,7 @@ public sealed partial class Checker {
     Expr AskedOfLanes(Syntax s, string name, Syntax inner, bool every) {
         var asked = Ungroup(inner);
         if (asked is not { Kind: SyntaxKind.Binary, Nodes.Count: >= 2, Operator: { } op } || CompareOf(op.Kind) is not { } cmp) {
-            return Nothing(inner) ? UnknownValue : Bad("T007", inner.Span, new($"`{name}` needs a comparison of numbers or vectors") {
+            return Nothing(inner) ? UnknownValue : Bad("T007", inner.Span, new($"`{name}` expects a comparison of numbers or vectors") {
                 Help = asked.Has("and") || asked.Has("or") ? $"Write one `{name}(...)` for each comparison." : $"Write a comparison such as `{name}(a <= b)`.",
             }, Stand(s.Span, "true"));
         }

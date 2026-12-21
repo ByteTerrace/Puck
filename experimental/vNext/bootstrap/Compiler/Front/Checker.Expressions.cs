@@ -200,7 +200,7 @@ public sealed partial class Checker {
             ? new("Cannot prove that `u64x4` multiply operands are below `2^32` in every lane") {
                 Help = "Narrow or check the operands, or multiply lane by lane.",
             }
-            : new("The CPU backend cannot apply this operation directly to `u64x4`") {
+            : new("`u64x4` does not support this operation directly on CPU") {
                 Help = "Apply the operation to each lane separately.",
             }, Stand(s.Span, $"({string.Join(", ", Enumerable.Range(0, 4).Select(k => Laned(s, k)))})"));
     }
@@ -274,7 +274,9 @@ public sealed partial class Checker {
             case SyntaxKind.Number: return Number(s, want, false);
             case SyntaxKind.Text: return String(s, want);
             case SyntaxKind.Name: return Named(s, want);
-            case SyntaxKind.ArrayType or SyntaxKind.ViewType: return Bad("T011", s.Span, new("Expected a value, but found a type"), Stand(s.Span, "0"));
+            case SyntaxKind.ArrayType or SyntaxKind.ViewType: return Bad("T011", s.Span, new("Expected a value, but found a type") {
+                    Help = "Pass a value or construct an instance of this type.",
+                }, Stand(s.Span, "0"));
             case SyntaxKind.List: return want is { IsUnknown: true } ? UnknownValue : want is null ? Bad("T011", s.Span, new("Cannot infer an array type for this list") {
                     Help = "For a table, declare `const table: [u32; 2] = [1, 2]`. For a vector, use parentheses.",
                 }, Stand(s.Span, "0"))
@@ -427,10 +429,12 @@ public sealed partial class Checker {
             } catch (Refusal) {
                 if (ft == Kind.Unit64) return Bad("T002", s.Span, new($"{Quoted(hex ? (negative ? "-" : "") + written[..digitsEnd] : text, "This number")} rounds outside the range of `unit64`") {
                     Note = "`unit64` holds values from `-2` inclusive to `2` exclusive.",
+                    Help = "Use a value in range or switch to `fixed64`.",
                 }, met is { } other ? Wider(other) : Stand(s.Span, negative ? "2" : "1.9999999999999999998"));
                 var limit = (Formats.Fixed.Max(ft) >> Formats.Fixed.Bits(ft)).ToString(CultureInfo.InvariantCulture) + (1m - 1m / Formats.Fixed.Scale(ft)).ToString(".################", CultureInfo.InvariantCulture);
                 return Bad("T002", s.Span, new($"{Quoted(hex ? (negative ? "-" : "") + written[..digitsEnd] : text, "This number")} is outside the range of `{ty}` after rounding") {
                     Note = $"`{ty}` holds `-{limit}..={limit}`.",
+                    Help = $"Use a value within `-{limit}..={limit}` or a wider type.",
                 }, Stand(s.Span, told is not null && negative ? "-" + limit : limit));
             }
         }
@@ -450,6 +454,7 @@ public sealed partial class Checker {
             var limit = BigInteger.Abs(negative ? range.Low : range.High).ToString(CultureInfo.InvariantCulture);
             return Bad("T002", s.Span, new(text.Length > 64 ? $"Integer literal is too long for `{ty}`" : $"{Quoted(hex ? (negative ? "-" : "") + written[..digitsEnd] : text, "This integer")} is outside the range of `{ty}`") {
                 Note = $"`{ty}` holds `{range.Low}..={range.High}`.",
+                Help = $"Use a value within `{range.Low}..={range.High}` or a wider integer type.",
             }, Stand(s.Span, told is not null && negative && !range.Low.IsZero ? "-" + limit : limit));
         }
         return Constant(ty, n);
@@ -524,6 +529,7 @@ public sealed partial class Checker {
         refused = span;
         Error(shader ? "E003" : "E001", span, shader ? new($"Type `{leaf}` is not supported in shaders") {
                 Note = "Shaders support `bool`, `i32`, `u32`, `float32`, and their vectors.",
+                Help = "Convert the value to a supported shader type or read it with `shown(...)`.",
             }
             : new($"Cannot use floating-point type `{leaf}` in simulation") {
                 Note = Floating,
@@ -607,6 +613,7 @@ public sealed partial class Checker {
             if (s.Nodes.Count != given.Members.Count) {
                 return Bad("T018", s.Span, new($"Stage expects {given.Members.Count} output values, but found {s.Nodes.Count}") {
                     Note = $"Expected {string.Join(", ", given.Members.Select(m => $"`{m.Name}: {m.Type}`"))}.",
+                    Help = $"Return a tuple of {given.Members.Count} matching output values.",
                 }, Stand(s.Span, $"({string.Join(", ", given.Members.Select(m => Zero(m.Type)))})"));
             }
             var each = s.Nodes.Zip(given.Members, (n, m) => Unwrapped(() => Coerce(Bind(n, m.Type), m.Type, n.Span))).ToArray();
@@ -657,7 +664,9 @@ public sealed partial class Checker {
         }
         if (lanes != need || lanes is < 2 or > 4) {
             var goal = Math.Clamp(need, 2, 4);
-            return Bad("T004", s.Span, new($"{(target is null ? "Vector" : $"`{want}`")} expects {(target is null ? "2 to 4" : need)} lanes, but found {lanes}"),
+            return Bad("T004", s.Span, new($"{(target is null ? "Vector" : $"`{want}`")} expects {(target is null ? "2 to 4" : need)} lanes, but found {lanes}") {
+                    Help = $"Supply {(target is null ? "2 to 4" : need)} elements in this tuple.",
+                },
                 lanes < goal ? StandAt(s.Span.End - (s.Text.EndsWith(')') ? 1 : 0), string.Concat(Enumerable.Repeat(s.Nodes.Count == 0 ? "0, " : ", 0", goal - lanes)).TrimEnd(' ', ',')) : Stand(s.Span, Zero(new Ty.Plain(PType.Vec(element.Type.Kind, goal)))));
         }
         var vector = Vector(new Ty.Plain(PType.Vec(element.Type.Kind, lanes)), parts);
@@ -742,8 +751,12 @@ public sealed partial class Checker {
                 Node(s.Span, "it names an address");
                 return Constant(Ty.Ptr, 0);
             case "old":
-                return Bad("N007", s.Span, where == Where.Migrate ? new("`old` requires a field name from the previous state")
-                    : new("Cannot use `old` outside a `migrate` block"), Stand(s.Span, "0"));
+                return Bad("N007", s.Span, where == Where.Migrate ? new("`old` requires a field name from the previous state") {
+                        Help = "Access a previous field as `old.<field>`.",
+                    }
+                    : new("Cannot use `old` outside a `migrate` block") {
+                        Help = "Remove `old` or move this logic into a `migrate` block.",
+                    }, Stand(s.Span, "0"));
         }
         if (where == Where.Constant && counting is var (counter, now) && counter == name) {
             return Constant(Ty.U32, now);
@@ -1244,6 +1257,7 @@ public sealed partial class Checker {
             return Bad("R005", s.Nodes[1].Span, at.Range.Low > last || at.Range.High < 0
                 ? new($"Index {Bounds.Show(t.Kind, at.Range.Low, at.Range.High)} is outside `{s.Nodes[0].Text}`") {
                     Note = $"Valid indices are {Bounds.Show(t.Kind, 0, last)}.",
+                    Help = $"Use an index in `0..={last}`.",
                 }
                 : new($"Cannot prove that index {Quoted(text, "here")} is inside `{s.Nodes[0].Text}`") {
                     Note = $"The inferred range is {Bounds.Show(t.Kind, at.Range.Low, at.Range.High)}. Valid indices are {Bounds.Show(t.Kind, 0, last)}.",
@@ -1366,7 +1380,9 @@ public sealed partial class Checker {
                 }, Stand(s.Span, inner.Text));
             }
             if (IsOwnState(s)) {
-                return Bad("T036", s.Span, new("`&state` can only be passed to a function taking `&State`"), Stand(s.Span, "0"));
+                return Bad("T036", s.Span, new("`&state` can only be passed to a function taking `&State`") {
+                    Help = "Pass `&state` directly as the `&State` argument of a local function call.",
+                }, Stand(s.Span, "0"));
             }
             return Unsaid(inner) ? UnknownValue : Bad("T026", s.Span, new($"Cannot take reference `&` to {Quoted(inner.Text, "this expression")}") {
                 Note = "For a struct reference, use a struct in memory, such as an array element.",
@@ -1478,7 +1494,9 @@ public sealed partial class Checker {
             if (asItIs && hint is Ty.Plain { IsWhole: true } whole && Exactly(s) is { } made) {
                 var exact = Range.Exactly(made);
                 return (exact.Within(Range.Of(whole.Pir!)) ? whole : Wider(whole.Pir!.Kind.IsSigned, exact)) is { } held ? Constant(held, made)
-                    : Bad("T002", s.Span, new($"Constant expression `{made}` does not fit in 128 bits"), Stand(s.Span, "0"));
+                    : Bad("T002", s.Span, new($"Constant expression `{made}` does not fit in 128 bits") {
+                        Help = "Reduce the constant value so it fits in a 128-bit integer.",
+                    }, Stand(s.Span, "0"));
             }
             if (asItIs && hint is Ty.Plain { IsWhole: true } && s is { Kind: SyntaxKind.Conditional, Nodes: [_, var one, var two] } && Exactly(one) is { } x && Exactly(two) is { } y) {
                 var ends = Range.Exactly(x).Join(Range.Exactly(y));
@@ -1517,7 +1535,9 @@ public sealed partial class Checker {
                 var (a, b) = Pair(l, r, want, arith, asItIs.ContainsKey(s));
                 if (arith == Arith.Shl && Numbers(s) == Bare.Whole && a.Type.Pir is { IsInt: true } held && b is Literal { Range.Low: var by } && by >= 0 && by < 128
                     && !new Range(a.Range.Low << (int)by, a.Range.High << (int)by).Within(Range.Of(held))) {
-                    return Bad("T002", s.Span, new($"Shift result has an inferred upper bound of `{a.Range.High << (int)by}`, which overflows `{a.Type}`"), Stand(s.Span, l.Text));
+                    return Bad("T002", s.Span, new($"Shift result has an inferred upper bound of `{a.Range.High << (int)by}`, which overflows `{a.Type}`") {
+                        Help = "Use a smaller shift or value, or use a wider integer type.",
+                    }, Stand(s.Span, l.Text));
                 }
                 if (asItIs.ContainsKey(s)) {
                     var (x, y) = (Said(l, a), Said(r, b));
@@ -1886,10 +1906,10 @@ public sealed partial class Checker {
             }
         }
         var text = Text(stood.Value.Span);
-        return Bad("R001", s.Span, new($"`{v.Name}` stands for `{text}`, {Bounds.Show(stood.Type.Pir!.Kind, stood.Bounds.Low, stood.Bounds.High)}, which does not fit here") {
-            Note = $"An untyped `let` of `+ - *` that may leave `{stood.Type}` stands for its expression: each read gives what the expression gives written there.",
-            Help = $"Wrap it, `wrap({v.Name})`, guard it, or give it a type: `let {v.Name}: i64 = {text}`.",
-            Places = [(stood.Value.Span, $"`{v.Name}` is made here")],
+        return Bad("R001", s.Span, new($"Cannot prove that deferred binding `{v.Name}` fits `{stood.Type}` here") {
+            Note = $"`{v.Name}` binds `{text}` with inferred range {Bounds.Show(stood.Type.Pir!.Kind, stood.Bounds.Low, stood.Bounds.High)}.",
+            Help = $"Guard `{v.Name}`, wrap it with `wrap({v.Name})`, or compute it in a wider type.",
+            Places = [(stood.Value.Span, "bound here")],
         }, Stand(s.Span, $"wrap({v.Name})"));
     }
 
@@ -1923,7 +1943,9 @@ public sealed partial class Checker {
             var (p, q) = (Formula.Of(a), Formula.Of(b));
             var step = p.With(q);
             if (p.In(step).Width > Formula.MostBits || q.In(step).Width > Formula.MostBits) {
-                return Bad("R001", s.Span, new($"Cannot compare values whose combined range exceeds {Formula.MostBits} bits"), Stand(s.Span, "false"));
+                return Bad("R001", s.Span, new($"Cannot compare values whose combined range exceeds {Formula.MostBits} bits") {
+                    Help = "Narrow the operands or split the comparison into smaller steps.",
+                }, Stand(s.Span, "false"));
             }
             if (a is Literal && b is Literal) {
                 return CompareNumbers(p.In(step).Low, q.In(step).Low);
@@ -2029,7 +2051,7 @@ public sealed partial class Checker {
             var text = Text(formula.Span).ReplaceLineEndings(" ");
             return Bad("R017", s.Span, new($"{Quoted(text, "This formula")} is exact and never equals `{constant.Text}`") {
                 Note = $"`{constant.Text}` lies between two values that the formula can have.",
-                Help = $"To compare what would be stored, bind `let {name}: {type} = {text}` and compare `{name}`. Or allow a distance with `abs(...)`.",
+                Help = $"To compare what would be stored, bind `let {name}: {type} = {text}` and compare `{name}`. Or compare within a tolerance using `abs(...)`.",
             }, statementStart is { } at && at <= formula.Span.Start && where != Where.Constant ? [StandAt(at, $"let {name}: {type} = {text}\n  "), Stand(formula.Span, name)] : [Stand(s.Span, "false")]);
         }
 
@@ -2045,8 +2067,8 @@ public sealed partial class Checker {
         foreach (var (text, other) in new[] { (l, b), (r, a) }) {
             if (text.Kind == SyntaxKind.Text && text.Tree.TokenAt(text.First).Value is [<= '\x7F'] && other is Ty.Plain { IsWhole: true, Type.IsVector: false }) {
                 var letter = $"'{text.Text[1..^1] switch { "'" => "\\'", "\\\"" => "\"", var inside => inside }}'";
-                return Bad("T001", text.Span, new($"Expected a number, but `{text.Text}` is text") {
-                    Help = $"Write a letter in single quotes: `{letter}`.",
+                return Bad("T001", text.Span, new($"Expected a number, but `{text.Text}` is a string literal") {
+                    Help = $"Use a character literal in single quotes: `{letter}`.",
                 }, Replace(text.Span, letter));
             }
         }
@@ -2198,7 +2220,9 @@ public sealed partial class Checker {
         var type = new Ty.Plain(Types.Broadcast(ta, tb));
         var t = type.Type.Element;
         if (op is Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rem && !t.IsInt) {
-            return Bad("T006", all, new($"Operator `{Text(new Span(left.End, right.Start)).Trim()}` expects integers, but found `{type}`"), op == Arith.Rem && t.Kind == Kind.Fixed64 && !type.Type.IsVector
+            return Bad("T006", all, new($"Operator `{Text(new Span(left.End, right.Start)).Trim()}` expects integers, but found `{type}`") {
+                Help = op == Arith.Rem && t.Kind == Kind.Fixed64 && !type.Type.IsVector ? "Compute the remainder with `a - b * fixed64(floor(a / b))`." : "Use integer operands for this operator.",
+            }, op == Arith.Rem && t.Kind == Kind.Fixed64 && !type.Type.IsVector
                 ? Stand(all, $"({Text(left)} - ({Text(right)}) * fixed64(floor(({Text(left)}) / ({Text(right)}))))") : Stand(all, Text(left)));
         }
         if (t.IsFloat) {
@@ -2217,7 +2241,7 @@ public sealed partial class Checker {
     }
 
     Expr TooWide(Expr a, Expr b, Range exact, Span all) => Bad("R001", all, new("Cannot fit the operand and result ranges in one 128-bit integer type") {
-        Note = $"Inferred result range is `{exact.Low}..={exact.High}` (operands span `{BigInteger.Min(a.Range.Low, b.Range.Low)}..={BigInteger.Max(a.Range.High, b.Range.High)}`).",
+        Note = $"The inferred result range is `{exact.Low}..={exact.High}` (operands span `{BigInteger.Min(a.Range.Low, b.Range.Low)}..={BigInteger.Max(a.Range.High, b.Range.High)}`).",
         Help = "Narrow the operands or split the calculation into smaller steps.",
     }, Stand(all, "0"));
 
@@ -2299,8 +2323,8 @@ public sealed partial class Checker {
                     Note = $"The inferred {word} is {Bounds.Show(kind, exact.Low, exact.High)}, and `{t}` holds `{full.Low}..={full.High}`.",
                     Help = where == Where.Shader ? "Narrow the operands or use `wrap(...)` if wrapping is intended."
                         : t.IsFixed || Quoted(Text(all), "") is "" ? "Narrow the operands or choose how to handle overflow with `sat(...)` or `wrap(...)`."
-                        : inside ? $"Only the whole value may leave its type before an `else`. For overflow to take a branch, give the {word} its own: `let {word}: {t} = {Text(all)} else {{ ... }}`. Or choose `sat({Text(all)})` or `wrap({Text(all)})`, or compute the whole in a wider type."
-                        : $"{(Widened(t.IsSigned) is { } exactly ? $"For the exact {word} write `{exactly}`. " : "")}Use `{As("wrap")}` to continue from {(exact.Low >= full.Low ? $"`{full.Low}`" : "the other limit")}, `{As("sat")}` to stop at {(exact.Low >= full.Low ? $"`{full.High}`" : "the nearest limit")}, or narrow the operands.",
+                        : inside ? $"Before `else`, only the outer expression may overflow its type. Bind the {word} with its own `else`: `let {word}: {t} = {Text(all)} else {{ ... }}`, use `sat({Text(all)})` or `wrap({Text(all)})`, or compute in a wider type."
+                        : $"{(Widened(t.IsSigned) is { } exactly ? $"For the exact {word}, write `{exactly}`. " : "")}Use `{As("wrap")}` to wrap, `{As("sat")}` to saturate at {(exact.Low >= full.Low ? $"`{full.High}`" : "the type limits")}, or narrow the operands.",
                 }, Stand(all, $"wrap({Text(all)})"));
             }
             // The operation inside `wrap` or `sat`. `a += 3` is a statement and has to be written out as `a = wrap(a + 3)`.
@@ -2641,7 +2665,10 @@ public sealed partial class Checker {
             if (failing is null) {
                 string Show(Range r) => Bounds.Show(p.Type.Kind, r.Low, r.High);
                 var never = !e.Range.IsEmpty && (e.Range.Low > b.High || e.Range.High < b.Low);
-                return Bad("R015", span, never ? new($"{(e.Range.Low == e.Range.High ? Show(e.Range) : Quoted(Text(span), "This value"))} is outside the range {Show(p.Domain)}") { Note = e.Range.Low == e.Range.High ? null : $"It can be {Show(e.Range)}." }
+                return Bad("R015", span, never ? new($"{(e.Range.Low == e.Range.High ? Show(e.Range) : Quoted(Text(span), "This value"))} is outside the range {Show(p.Domain)}") {
+                        Note = e.Range.Low == e.Range.High ? null : $"The inferred range is {Show(e.Range)}.",
+                        Help = "Adjust the value or use `clamp(...)` to limit it to the declared range.",
+                    }
                     : Untied(span, new($"Cannot prove that {Quoted(Text(span), "this value")} is in the range {Show(p.Domain)}") {
                         Note = $"The inferred range is {Show(e.Range)}.", Help = "Narrow the value or use `clamp(...)` to limit it to the declared range.",
                     }),
