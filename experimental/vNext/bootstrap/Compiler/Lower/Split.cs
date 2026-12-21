@@ -122,7 +122,7 @@ public sealed class Split {
         Pir.Stack { Used: null } s => s.Bytes,
         Offset { Bytes: >= 0, Past.Count: 0 } o => Math.Max(0, Behind(o.Address) - o.Bytes),
         Load l => l.Holds,
-        null => function.Params.ToList().IndexOf(v) is >= 0 and var k && k < function.Holds.Count ? function.Holds[k] : 0,
+        null => function.Params.ToList().IndexOf(v) is >= 0 and var k && k < function.Holds.Count && function.Holds[k] is { Times: null } held ? held.Bytes : 0,
         _ => 0,
     };
     /// <summary>
