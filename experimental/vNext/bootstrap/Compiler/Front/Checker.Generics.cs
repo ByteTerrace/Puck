@@ -376,8 +376,7 @@ public sealed partial class Checker {
             found.AddRange(one.By.diagnostics.All.Where(d => d.Source == source && item.Span.Start <= d.Span.Start && d.Span.End <= item.Span.End).Select(d => (one.Choice, d)));
         }
         var choices = all.Select(a => a.Choice).ToList();
-        // An `else` with nothing to branch on in one version may have something in another, as a sum of one lane beside a sum of two: it
-        // is refused only where every version has nothing.
+        // An `else` is unreachable only if every version rules out the failure.
         static bool Idle(Diagnostic d) => d.Code == "T032" && d.Message.Problem.Contains("branch to `else`", StringComparison.Ordinal);
         found.RemoveAll(f => Idle(f.Of) && found.Where(g => Idle(g.Of) && g.Of.Span.Start == f.Of.Span.Start).Select(g => g.Choice).Distinct().Count() < choices.Count);
         fit = [.. choices.Where(k => found.All(f => f.Choice != k))];

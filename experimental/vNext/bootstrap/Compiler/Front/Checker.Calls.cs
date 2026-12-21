@@ -88,10 +88,10 @@ public sealed partial class Checker {
         return After(store, new Build(type, Enumerable.Repeat<Expr>(kept, lanes).ToArray()) { Range = one.Range });
     }
 
-    /// <summary>Names that a misspelled callee may have meant.</summary>
     /// <summary>Lists the built-in calls and their usual argument counts.</summary>
     internal static IEnumerable<KeyValuePair<string, int>> BuiltInCalls => BuiltIns.Concat(LaneWords.Keys.Select(name => KeyValuePair.Create(name, 1)));
 
+    /// <summary>Lists candidate names for a misspelled call.</summary>
     IEnumerable<string> Callable => functions.Keys.Where(k => !k.Contains('.')).Concat(generics.Keys).Concat(externals.Keys).Concat(BuiltInCalls.Select(call => call.Key)).Concat(Conversions).Concat(module.Declarations.Keys);
 
     Expr Call(Syntax s, Ty? want) {

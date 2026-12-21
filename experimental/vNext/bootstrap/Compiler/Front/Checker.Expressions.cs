@@ -1887,7 +1887,7 @@ public sealed partial class Checker {
             // The standing names first, each once: a probe of a part of the expression would bind them for itself, and those beneath them again.
             foreach (var name in Names(stood.Value)) {
                 if (stood.Reads.TryGetValue(name.Text, out var v) && stands.TryGetValue(v, out var inner)) {
-                    // A value before `else` and the sum of one lane mark what they read themselves, once they are bound.
+                    // Keep nested reads exact when the enclosing expression is exact or precedes `else`.
                     if (at.Marked || at.Whole) asItIs.TryAdd(name, null);
                     Stood(name, v, inner, null);
                 }
