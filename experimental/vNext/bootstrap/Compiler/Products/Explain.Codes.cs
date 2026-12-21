@@ -1571,6 +1571,15 @@ public static partial class Explain {
               total = wrap(next(luck) + draw(fate, 7))
             }
             """),
+        new("T043", "`==` and `!=` compare whole vectors by themselves, so `all` around `==` and `any` around `!=` say nothing more.",
+            """
+            module Meet
+            export fn met(a: fixed64x2, b: fixed64x2) -> bool { return all(a == b) }
+            """,
+            """
+            module Meet
+            export fn met(a: fixed64x2, b: fixed64x2) -> bool { return a == b }
+            """),
         new("W001", "A world or node states its tick rate with `rate`.",
             """
             module Tank

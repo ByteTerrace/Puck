@@ -6,9 +6,9 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 public sealed partial class Checker {
-    readonly record struct Argument(string? Name, Syntax Value, Syntax Node);
+    internal readonly record struct Argument(string? Name, Syntax Value, Syntax Node);
 
-    static List<Argument> ArgumentsOf(Syntax call) {
+    internal static List<Argument> ArgumentsOf(Syntax call) {
         var list = new List<Argument>();
         foreach (var a in call.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument) ?? []) {
             list.Add(new Argument(a.Token(TokenKind.Assign) is not null ? NameOf(a, 0) : null, a.Nodes[^1], a));
@@ -1429,7 +1429,8 @@ public sealed partial class Checker {
             }, Replace(s.Span, Enclosed(inner)));
         }
         var full = Range.Of(t.Element);
-        if (t.IsInt && a.Range.Low == full.Low) {
+        // Lanes that are compared or added are rebuilt one by one, each at exact width.
+        if (t.IsInt && a.Range.Low == full.Low && !(lanesLater && t.IsVector)) {
             return Bad("R001", inner.Span, new(a.Range.High == full.Low ? $"`abs({full.Low})` exceeds the maximum `{t.Element}` value" : $"Cannot rule out `{full.Low}` as input to `abs` on `{t.Element}`") {
                 Note = $"The magnitude `{-full.Low}` exceeds the maximum `{t.Element}` value `{full.High}`.",
                 Help = "Exclude the minimum value or use `sat(abs(...))`.",
