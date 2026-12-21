@@ -493,7 +493,7 @@ public sealed partial class Checker {
             Header(f);
             foreach (var (p, at) in f.Parameters.Select((p, at) => (p, at)).Where(x => !x.p.Type.IsUnknown && !Edges.Makes(x.p.Type)).ToList()) {
                 Error("X003", p.Span, new($"`every` cannot generate `{p.Type}` values for parameter `{p.Name}`") {
-                    Note = "Use integers, fixed-point numbers, `bool`, payload-free enums, supported vectors or structs, or unsized read-only views of scalar integers or fixed-point numbers.",
+                    Note = "It draws numbers, `bool`, enums, vectors, structs, optional values of these and read-only views of them.",
                     Help = "Use an explicit `example` block for this case.",
                 }, Stand(s.Span, ""));
                 f.Parameters[at] = new Variable(p.Name, Ty.Unknown, VariableKind.Parameter, p.Span, at);

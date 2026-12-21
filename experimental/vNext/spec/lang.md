@@ -871,10 +871,14 @@ modules in the same sources. They exclude host, foreign code, cells,
 interface bindings and optional CPU instructions.
 
 `every` accepts numbers, vectors, booleans, enums, structs, optional
-values of these types and views of numbers. It draws 400 repeatable cases, for a
-single number after its edges, and then tries all inputs if there are at most 400
-or if they take at most [2³⁰ interpreter steps](../bootstrap/Compiler/Products/Trials.cs),
-reckoned from the first four cases. A million inputs of a small function fit.
+values of these types and read-only views of them. It draws 400 repeatable cases,
+for a single number after its edges, and then tries all inputs if there are at
+most 400 or if they take at most
+[2³⁰ interpreter steps](../bootstrap/Compiler/Products/Trials.cs), reckoned from
+the first four cases. A million inputs of a small function fit. Each variant of
+an enum comes equally often, with a payload drawn like any other value. A view
+gets up to three elements, a number of them that the code names or one more or
+less, up to 39, or as many as the view before.
 
 Both blocks run as machine code, in a process of their own. What fails there runs
 again in the interpreter, which explains it. The same source is tried on the same
