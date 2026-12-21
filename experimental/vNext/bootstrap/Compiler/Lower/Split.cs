@@ -90,25 +90,6 @@ public sealed class Split {
     /// </summary>
     readonly record struct Counting(int Counter, Value? Start = null, Value? End = null, bool Inclusive = false, Value? Test = null);
 
-    /// <summary>
-    /// Whether a value that a step counts, beside the number of the loop, decides that a step leaves. What is proved of such a value, that it lies in a buffer or is not zero, can rest on the
-    /// step that left, and a step after that one, which another core has begun already, must not trust it. The number of a <c>for</c> alone is proved by the count of steps.
-    /// </summary>
-    bool ByCount(Loop l, Counting steps, IReadOnlyDictionary<int, long> counts, Value[] carries) {
-        var counted = counts.Where(c => c.Value != 0).Select(c => carries[c.Key].Name).ToHashSet(StringComparer.Ordinal);
-        if (counted.Count == 0) return false;
-        if (l.Index) counted.Add(l.Body.Params[0].Name);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var work = new Stack<Value>([((Next)l.Body.Body[^1]).While!]);
-        while (work.TryPop(out var v)) {
-            if (v == steps.Test || !seen.Add(v.Name)) continue;
-            if (counted.Contains(v.Name)) return true;
-            // What a step loads says nothing of where it lay.
-            foreach (var u in Maker(v) switch { null or Load => [], If x => x.Regions.Select(r => ((Yield)r.Body[^1]).Values[At(x.Results, v)]).Append(x.Cond), Loop x => x.Inits.Concat(((Next)x.Body.Body[^1]).Uses), var i => i.Uses }) work.Push(u);
-        }
-        return false;
-    }
-
     /// <summary>Finds how a loop that <see cref="Lowering"/> made of <c>for</c> counts its steps, or <see langword="null"/> for another loop.</summary>
     Counting? Counted(Loop l) {
         if (l.Index) return l.Ends ? null : new(-1);
@@ -200,7 +181,6 @@ public sealed class Split {
         var name = $"{function.Name}{Suffix}{loops.Count(l => l.Steps is not null) + 1}";
         var counts = free.Counts.ToDictionary(c => c.Carry, c => c.Step);
         if (steps.Counter >= 0 && counts.GetValueOrDefault(steps.Counter) != 1) return Not("a step changes the count");
-        if (free.Leaves && ByCount(l, steps, counts, carries)) return Not("a step can leave the loop because of what it counts, and the steps after it would count on");
         var summed = free.Sums.Select(s => s.Carry).ToHashSet();
         // Of the other carried values only what the last step says matters.
         int[] lasts = [.. Enumerable.Range(0, carries.Length).Where(k => !counts.ContainsKey(k) && !summed.Contains(k))];
