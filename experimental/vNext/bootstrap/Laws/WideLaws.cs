@@ -33,10 +33,12 @@ static class WideLaws {
 
     /// <summary>Regression cases where a factor becomes the formula's unit and triggers 257-bit overflow.</summary>
     static readonly (string Text, bool Accepted)[] Fixed = [
-        ("fn f(s: i128) -> bool { return s >= (s * (s * s)) }", false),
-        ("fn f(s: i128) -> bool { return s >= s * s * s }", false),
+        ("fn f(s: i128) -> bool { return s >= (s * s) * (s * s) * 16 }", false),
+        ("fn f(s: i128) -> bool { return s >= s * s * s * s * 16 }", false),
         ("fn f(s: u256) -> bool { return s >= s * 18446744073709551615 }", true),
-        ("fn f(s: u256) -> bool { return s >= s * 18446744073709551617 }", false),
+        ("fn f(s: u256) -> bool { return s >= s * s }", true),
+        ("fn f(s: u256) -> bool { return s >= s * s + 1 }", true),
+        ("fn f(s: u256) -> bool { return s >= s * s * 2 }", false),
         ("fn f(s: i128) -> bool { return s >= s * s * 2 }", true),
         ("fn f(s: i128 in -85070591730234615865843651857942052864..=85070591730234615865843651857942052863) -> bool { return s >= (s * (s * 2)) }", true),
     ];

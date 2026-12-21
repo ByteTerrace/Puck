@@ -21,10 +21,7 @@ static class LongLaws {
     delegate BigInteger? Right(BigInteger a, BigInteger b, int n);
     /// <param name="Body">The lines of the function, with <c>T</c> for the type.</param>
     /// <param name="Gives">The type of the result.</param>
-    sealed record Operation(string Body, string Gives, Right Right) {
-        /// <summary>Whether the check may refuse it, since the exact result has more bits than a formula can (<c>R001</c>).</summary>
-        public bool Exceeds { get; init; }
-    }
+    sealed record Operation(string Body, string Gives, Right Right);
 
     static readonly Kind[] Types = [Kind.U128, Kind.I128, Kind.U256, Kind.I256];
     /// <summary>How many triples each operation gets, at most.</summary>
@@ -45,7 +42,7 @@ static class LongLaws {
             yield return Own($"return wrap(a {sign} b)", (a, b, _) => Wrap(exact(a, b)));
             yield return Own($"return sat(a {sign} b)", (a, b, _) => Int.Sat(t, exact(a, b)));
             // A number that does not fit takes the other way.
-            yield return Own($"let r: T = a {sign} b else {{ return 77 }} return r", (a, b, _) => exact(a, b) is var r && Fits(r) ? r : 77) with { Exceeds = true };
+            yield return Own($"let r: T = a {sign} b else {{ return 77 }} return r", (a, b, _) => exact(a, b) is var r && Fits(r) ? r : 77);
             yield return Own($"return wrap(a {sign} {constant})", (a, _, _) => Wrap(exact(a, constant)));
             yield return Own($"return wrap(a {sign} u64(n))", (a, _, n) => Wrap(exact(a, n)));
         }
@@ -178,12 +175,8 @@ static class LongLaws {
     static unsafe string? Wrong(Kind t, int seed, out int tried) {
         var rng = new Random(seed);
         var all = Operations(t).ToList();
-        Compiled made;
-        while (!(made = new Session().Compile([new Source("long.puck", Program(t, all))], false)).Succeeded) {
-            var refused = made.All.Select(d => (d.Code, Of: all.FirstOrDefault(o => o.Exceeds && d.Source.Text.Split('\n')[d.Source.Position(d.Span.Start).Line - 1].Contains(Regex.Replace(o.Body, @"\bT\b", t.Name), StringComparison.Ordinal)))).ToList();
-            Assert.True(refused.Count > 0 && refused.All(r => r is { Code: "R001", Of: not null }), $"the operations of `{t.Name}` are refused: {string.Join('\n', made.All.Where((_, k) => refused[k].Of is null).Take(5))}");
-            all.RemoveAll(o => refused.Any(r => r.Of == o));
-        }
+        var made = new Session().Compile([new Source("long.puck", Program(t, all))], false);
+        Assert.True(made.Succeeded, $"the operations of `{t.Name}` are refused: {string.Join('\n', made.All.Take(5))}");
         tried = all.Count;
         string[] roots = [.. all.Select((_, i) => $"g{i}")];
         var code = Inliner.Run(made.Modules["Long"].Pir!, roots);

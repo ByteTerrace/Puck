@@ -278,7 +278,7 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
                 return Converted(c);
             case Build { Type: Ty.Maybe, Parts: [Retyped { Type: Ty.Enum } name, var there] }:
                 return [.. Eval(name.A), .. Eval(there)];  // Whether the number names a variant is what the second part says.
-            case Build { Type: Ty.Record or Ty.View or Ty.Maybe or Ty.Enum } b:
+            case Build b when b.Type is Ty.Record or Ty.View or Ty.Maybe or Ty.Enum || b.Type.Held is { IsWide: true }:
                 return [.. b.Parts.SelectMany(Eval)];
             case Build b:
                 return [[.. b.Parts.SelectMany(p => Row(p))]];
