@@ -7,7 +7,7 @@
 /// pending, `Grammar.Compound`, doubled and lost, 96 the formatted text, 104 to 152 what the formatter works in, 160
 /// and 168 where a misspelt keyword starts and its number (64 each), 176 muddled spans. It answers at 200 the parser's
 /// mistakes, 204 the lexer's, and from 212 on the counts of tokens, value bytes, nodes, children, compounds, doubled,
-/// lost, meant and muddled, four bytes each. A 1 at 208 asks for the formatted text.
+/// lost, meant and muddled, four bytes each. A 1 at 208 asks for the formatted text, a 2 for the tokens alone.
 raw module Front
 import Words
 import Grammar
@@ -17,6 +17,9 @@ import Form
 const most_room: u32 = 3000000
 // The most bytes of source that it reads.
 const most_source: u32 = 100000000
+// What the caller may ask for at byte 208 beside the tree.
+const formatted: u32 = 1
+const only_tokens: u32 = 2
 // The mistakes that each of the two lists holds.
 const most_told: u32 = 200
 
@@ -34,6 +37,11 @@ export fn read(t: ptr) -> i64 {
   let lexed = Words.scan(source = source, tokens = tokens, values = values, diags = ldiags)
   let toks = tokens[0..lexed.tokens] else { return -2 }
   let lds = ldiags[0..lexed.diags] else { return -2 }
+  store(u32, t + 204, lexed.diags)
+  store(u32, t + 212, lexed.tokens)
+  store(u32, t + 216, lexed.values)
+  let asked = load(u32, t + 208)
+  if asked == only_tokens { return if lexed.overflow then -3 else 0 }
   let nodes = view_from_pointer(&[Grammar.Node], load(ptr, t + 40), m)
   let children = view_from_pointer(&[i32], load(ptr, t + 48), m)
   let gdiags = view_from_pointer(&[Words.Diag], load(ptr, t + 56), most_told)
@@ -53,9 +61,6 @@ export fn read(t: ptr) -> i64 {
     muddled = view_from_pointer(&[Grammar.Span], load(ptr, t + 176), m),
   )
   store(u32, t + 200, g.diags)
-  store(u32, t + 204, lexed.diags)
-  store(u32, t + 212, lexed.tokens)
-  store(u32, t + 216, lexed.values)
   store(u32, t + 220, g.nodes)
   store(u32, t + 224, g.children)
   store(u32, t + 228, g.compounds)
@@ -64,7 +69,7 @@ export fn read(t: ptr) -> i64 {
   store(u32, t + 240, g.meant)
   store(u32, t + 244, g.muddled)
   if g.overflow or lexed.overflow { return -3 }
-  if load(u32, t + 208) == 0 or g.diags != 0 or lexed.diags != 0 { return 0 }
+  if asked != formatted or g.diags != 0 or lexed.diags != 0 { return 0 }
   let ns = nodes[0..g.nodes] else { return -2 }
   let cs = children[0..g.children] else { return -2 }
   let vs = values[0..lexed.values] else { return -2 }

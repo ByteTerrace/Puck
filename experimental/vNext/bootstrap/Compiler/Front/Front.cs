@@ -69,10 +69,13 @@ public static unsafe class Front {
     /// <summary>Reads <paramref name="source"/> into tokens and a tree, and tells its mistakes to <paramref name="diagnostics"/>.</summary>
     public static Tree Parse(Source source, Diagnostics diagnostics) => Read(source, diagnostics, false).Tree;
 
+    /// <summary>The tokens of <paramref name="source"/>, for a text that is no whole file. Only the mistakes in single tokens are told.</summary>
+    public static Token[] Scan(Source source, Diagnostics diagnostics) => [.. Read(source, diagnostics, false, tokensOnly: true).Tree.Tokens];
+
     /// <summary>The text of <paramref name="source"/> as it should be written, or <see langword="null"/> where it has a mistake, which <paramref name="diagnostics"/> then holds.</summary>
     public static string? Format(Source source, Diagnostics diagnostics) => Read(source, diagnostics, true).Formatted;
 
-    static (Tree Tree, string? Formatted) Read(Source source, Diagnostics diagnostics, bool format) {
+    static (Tree Tree, string? Formatted) Read(Source source, Diagnostics diagnostics, bool format, bool tokensOnly = false) {
         var text = source.Text;
         var bytes = Encoding.UTF8.GetBytes(text);
         // Offsets in Puck count bytes of UTF-8, and a Span counts characters of the text.
@@ -108,7 +111,7 @@ public static unsafe class Front {
                 bytes.CopyTo(new Span<byte>(memory + Table, bytes.Length));
                 *(nint*)(table + 8) = (nint)(memory + Table);
                 for (var k = 0; k < Strides.Length; k++) *(nint*)(table + 16 + 8 * k) = (nint)(memory + places[k]);
-                *(uint*)(table + 208) = format ? 1u : 0u;
+                *(uint*)(table + 208) = tokensOnly ? 2u : format ? 1u : 0u;
                 var answer = ((delegate* unmanaged<nint, long>)made.Value.Read)((nint)table);
                 if (answer == -3 && room < MostRoom) continue;
                 if (answer < 0) {
@@ -146,7 +149,7 @@ public static unsafe class Front {
                     }
                 }
                 Tell(Buffer(2), Count(204), true);
-                Tell(Buffer(5), Count(200), false);
+                if (!tokensOnly) Tell(Buffer(5), Count(200), false);
                 return (tree, answer > 0 ? Encoding.UTF8.GetString(Buffer(10), (int)answer) : format && Count(200) + Count(204) == 0 ? "" : null);
             } finally {
                 NativeMemory.Free(memory);

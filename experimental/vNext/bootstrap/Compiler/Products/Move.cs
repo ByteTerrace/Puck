@@ -97,7 +97,7 @@ public sealed partial class ReferencePages {
     /// <summary>Splits parameters and call-site defaults at top-level punctuation.</summary>
     static List<(string Name, string Head, string? Value)>? Parted(string list) {
         var errors = new Diagnostics();
-        var tokens = Lexer.Scan(new Source("parameters", list), errors);
+        var tokens = Front.Scan(new Source("parameters", list), errors);
         if (errors.Any) return null;
         var parts = new List<(string, string, string?)>();
         var (depth, from, colon, equal) = (0, 0, -1, -1);

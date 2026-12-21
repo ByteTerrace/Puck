@@ -301,9 +301,9 @@ public static class Program {
             var (wrong, other) = (new List<Diagnostic>(), false);
             foreach (var s in sources) {
                 var d = new Diagnostics();
-                var tree = Parser.Parse(s, d);
+                var now = Front.Format(s, d);
                 wrong.AddRange(d.All);
-                if (!d.Any && Formatter.Format(tree) is var now && now != s.Text) {
+                if (now is not null && now != s.Text) {
                     other = true;
                     Console.WriteLine($"{(fix ? "formatting" : "needs formatting:")} {Path.Combine(root, s.Path)}");
                     if (fix) {
