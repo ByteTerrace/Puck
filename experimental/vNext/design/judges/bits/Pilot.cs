@@ -23,15 +23,20 @@ public static class Pilot {
         /// PIR as lowering leaves it, before the optimizer, the inliner and the folding of calls.
         public Module Frozen => frozen ??= Lowering.Believed(Product.Symbol!).Module;
         public MachineCode Code => Product.Machine!;
-        public Function? Callee(string name) {
-            if (Frozen.Externals.FirstOrDefault(e => e.Name == name) is { Convention: Convention.Puck } e) return other(e.Library)?.Frozen.Functions.FirstOrDefault(f => f.Name == e.Symbol);
-            return Frozen.Functions.FirstOrDefault(f => f.Name == name);
+        public string Name => Product.Name;
+        /// A function called from this module: its own, or an imported one with the module it lies in.
+        public (Function F, string Module)? Callee(string from, string name) {
+            var at = from == Name ? this : other(from);
+            if (at is null) return null;
+            if (at.Frozen.Externals.FirstOrDefault(e => e.Name == name) is { Convention: Convention.Puck } e) return other(e.Library)?.Frozen.Functions.FirstOrDefault(f => f.Name == e.Symbol) is { } g ? (g, e.Library) : null;
+            return at.Frozen.Functions.FirstOrDefault(f => f.Name == name) is { } h ? (h, at.Name) : null;
         }
+        public Function? Callee(string name) => Callee(Name, name)?.F;
         public IReadOnlyList<Bounds?> Ranges(string name) => Product.Symbol!.Functions.FirstOrDefault(f => f.Name == name)?.Parameters.Select(p => p.Type is Ty.Plain { Limits: { } l } ? l : null).ToArray() ?? [];
         public byte[] Bytes(string name) { var f = Code.Function(name); return Code.Text[f.Offset..(f.Offset + f.Size)]; }
         public Verdict Judge(string name, Module? frozen = null, byte[]? text = null, int? entry = null, List<Found>? parts = null, ISet<int>? called = null) {
             var f = (frozen ?? Frozen).Functions.First(x => x.Name == name);
-            return Leaves.Judge(name, f, Callee, Ranges(name), text ?? Code.Text, entry ?? Code.Function(name).Offset, parts, called);
+            return Leaves.Judge(name, f, Callee, Name, Ranges(name), text ?? Code.Text, entry ?? Code.Function(name).Offset, parts, called);
         }
     }
 
@@ -80,8 +85,9 @@ public static class Pilot {
     }).ToArray() };
 
     /// Every exported scalar std function: proved, wrong, unknown or refused, with the time each took.
-    public static int Std(string dir, string? only = null) {
+    public static int Std(string dir, string? only = null, bool plants = false) {
         var all = Compile(dir); var verdicts = new List<Verdict>(); var watch = Stopwatch.StartNew(); var scalar = 0;
+        var planted = new List<(Built Built, string Name, string What)>();
         foreach (var (module, built) in all.OrderBy(m => m.Key, StringComparer.Ordinal)) {
             foreach (var f in built.Product.Symbol!.Functions.Where(f => f.Exported)) {
                 var pir = built.Frozen.Functions.FirstOrDefault(x => x.Name == f.Name);
@@ -90,13 +96,60 @@ public static class Pilot {
                 if (only is not null && !$"{module}.{f.Name}".Contains(only, StringComparison.Ordinal)) continue;
                 var v = built.Judge(f.Name) with { Function = $"{module}.{f.Name}" }; verdicts.Add(v);
                 Console.WriteLine($"  {v}");
+                if (plants && v.Said == Said.Proved) planted.Add((built, f.Name, v.Function));
+            }
+        }
+        // Functions for several types have no bytes of their own: each version is judged as a caller gets it, copied into a wrapper.
+        var (wrapper, named) = Wrappers(all);
+        if (named.Count > 0) {
+            var with = Compile(dir, wrapper); var studs = with["Pilot"];
+            foreach (var (stud, what) in named) {
+                scalar++;
+                if (only is not null && !what.Contains(only, StringComparison.Ordinal)) continue;
+                var v = studs.Judge(stud) with { Function = what }; verdicts.Add(v);
+                Console.WriteLine($"  {v}");
+                if (plants && v.Said == Said.Proved) planted.Add((studs, stud, what));
             }
         }
         Console.WriteLine($"{scalar} exported std functions are scalar; {verdicts.Count} judged in {watch.Elapsed.TotalSeconds:0.0} s:");
         foreach (var g in verdicts.GroupBy(v => v.Said).OrderBy(g => g.Key)) Console.WriteLine($"  {g.Key.ToString().ToLowerInvariant()} {g.Count()}");
         foreach (var g in verdicts.Where(v => v.Said == Said.Unknown).GroupBy(v => Reason(v.Why)).OrderByDescending(g => g.Count())) Console.WriteLine($"    unknown, {g.Key}: {g.Count()}");
         Console.WriteLine($"  the slowest {verdicts.Max(v => v.Ms):0} ms ({verdicts.MaxBy(v => v.Ms)!.Function}), the largest {verdicts.Max(v => v.Nodes)} nodes");
-        return verdicts.Count(v => v.Said == Said.Wrong);
+        // Plants in every function proved: rbx clobbered must be wrong; a lost branch wrong or refused, or the same where both ways agree.
+        var (caught, same, none, missed) = (0, 0, 0, 0);
+        foreach (var (built, name, what) in planted) {
+            var (text, at) = Leaves.ClobberRbx(built.Code.Text, built.Code.Function(name).Offset);
+            if (built.Judge(name, text: text, entry: at).Said == Said.Wrong) caught++; else { missed++; Console.WriteLine($"  MISSED: {what} with rbx clobbered"); }
+            var parts = new List<Found>(); built.Judge(name, parts: parts);
+            if (Leaves.LoseBranch(built.Code.Text, parts) is not { } lost) { none++; continue; }
+            var v = built.Judge(name, text: lost);
+            if (v.Said is Said.Wrong or Said.Refused) caught++; else if (v.Said == Said.Proved) { same++; Console.WriteLine($"  {what}: losing its first branch changes no answer"); } else { missed++; Console.WriteLine($"  MISSED: {what} with a branch lost: {v}"); }
+        }
+        if (plants) Console.WriteLine($"plants in {planted.Count} proved: {caught} caught, {same} lost branches change no answer, {none} have no branch, {missed} missed");
+        return verdicts.Count(v => v.Said == Said.Wrong) + missed;
     }
-    static string Reason(string why) => why.Split(" at ")[0].Split(':')[0] is var r && r.StartsWith("the model", StringComparison.Ordinal) ? "the model: " + why.Split(": ")[1].Split(" at ")[0][..Math.Min(40, why.Split(": ")[1].Split(" at ")[0].Length)] : r;
+    /// A module `Pilot` with one exported wrapper for each scalar version of each exported function for several types.
+    public static (string Source, List<(string Stud, string What)> Named) Wrappers(Dictionary<string, Built> all) {
+        var text = new System.Text.StringBuilder("module Pilot\n"); var named = new List<(string, string)>();
+        string? Plain(Ty t, bool range) => t is Ty.Plain { Type: var p } plain && Fits(p) ? p + (range && plain.Limits is { } l && p.Kind != Kind.Bool ? $" in {l.Low}..={l.High}" : "") : null;
+        foreach (var (module, built) in all.OrderBy(m => m.Key, StringComparer.Ordinal)) {
+            var imported = false;
+            foreach (var g in built.Product.Interface.Generics.Where(g => g.Span.Length == 0)) {
+                foreach (var (choice, version) in g.Versions) {
+                    var ps = version.Parameters.Select(p => Plain(p, true)).ToList(); var r = Plain(version.Result, false);
+                    if (ps.Any(p => p is null) || r is null || version.Names is not { } names) continue;
+                    if (!imported) { text.Insert(text.ToString().IndexOf('\n') + 1, $"import {module}\n"); imported = true; }
+                    var stud = $"w{named.Count}";
+                    var args = string.Join(", ", names.Select((n, i) => $"{n} = p{i}"));
+                    // The wrapper's own result type selects the version, as a caller's would.
+                    var type = "";
+                    text.Append($"\n/// {module}.{g.Name} for {choice.Name}.\nexport fn {stud}({string.Join(", ", ps.Select((p, i) => $"p{i}: {p}"))}) -> {r} {{ return {module}.{g.Name}({type}{args}) }}\n");
+                    named.Add((stud, $"{module}.{g.Name}<{choice.Name}>"));
+                }
+            }
+        }
+        return (text.ToString(), named);
+    }
+
+    static string Reason(string why) => System.Text.RegularExpressions.Regex.Replace(why.Split(" at ")[0], @"@\S+|\d+", "…");
 }

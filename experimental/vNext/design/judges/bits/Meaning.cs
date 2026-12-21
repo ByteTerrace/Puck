@@ -7,10 +7,12 @@ using System.Numerics; using Puck.Formats; using Puck.Pir; using PRegion = Puck.
 // `Claims` says which. What is not modelled throws Unknown: a guess is never made.
 public sealed class Unknown(string why) : Exception(why);
 
-public sealed class Meaning(Bdd b, Func<string, Function?> callee, int budget = 64) {
+/// `callee` finds a called function from the module of its caller: the function and the module it lies in.
+public sealed class Meaning(Bdd b, Func<string, string, (Function F, string Module)?> callee, string module, int budget = 64) {
     public int Bad = Bdd.False;
     public readonly List<(string What, int Where)> Claims = [];
     int depth;
+    string here = module;
 
     public static int Width(PType t) => t.Kind == Kind.Bool ? 1 : t.IsVector || !(t.IsInt) || t.Width > 64 ? throw new Unknown($"a value of {t}") : t.Width;
     static BigInteger Low(PType t) => t.Kind == Kind.Bool ? 0 : t.IsSigned ? -(BigInteger.One << t.Width - 1) : 0;
@@ -45,6 +47,27 @@ public sealed class Meaning(Bdd b, Func<string, Function?> callee, int budget = 
             switch (i) {
                 case Return x: return [.. x.Values.Select(y => Get(v, y))];
                 case Yield x: yields = [.. x.Values.Select(y => Get(v, y))]; return null;
+                case Next x: yields = [.. x.Values.Select(y => Get(v, y)), x.While is null ? [Bdd.True] : Get(v, x.While)]; return null;
+                case Loop l: {
+                    // Turn by turn, while some input still turns, up to the budget: a value is what the turn that stopped gave.
+                    if (l.Bound <= 0 || l.Bound > budget) throw new Unknown(l.Bound <= 0 ? "an unbounded loop" : $"a loop of up to {l.Bound} turns, past the budget of {budget}");
+                    var carries = l.Inits.Select(y => Get(v, y)).ToArray(); var results = carries; var active = path;
+                    var first = l.Index ? 1 : 0;
+                    for (var turn = 0L; turn < l.Bound && active != Bdd.False; turn++) {
+                        var inner = new Dictionary<string, (int[], PType)>(v, StringComparer.Ordinal);
+                        if (l.Index) inner[l.Body.Params[0].Name] = (Vec.Of((ulong)turn, 32), PType.Of(Kind.U32));
+                        for (var k = 0; k < carries.Length; k++) inner[l.Body.Params[first + k].Name] = (carries[k], l.Body.Params[first + k].Type);
+                        if (Region(l.Body, inner, active, out var next) is not null) throw new Unknown("a return inside a loop");
+                        if (next is null || next.Length == 0) break;
+                        var more = next[^1][0]; var stop = turn == l.Bound - 1 ? active : b.And(active, more ^ 1);
+                        if (l.Ends && turn == l.Bound - 1) Claim(active, more ^ 1, "the loop ends by its bound");
+                        var given = next[..^1];
+                        results = [.. results.Select((r, k) => r.Select((e, n) => b.Pick(stop, given[k][n], e)).ToArray())];
+                        carries = given; active = b.And(active, more);
+                    }
+                    for (var k = 0; k < l.Results.Count; k++) v[l.Results[k].Name] = (results[k], l.Results[k].Type);
+                    break;
+                }
                 case If x: {
                     var c = Get(v, x.Cond)[0];
                     var then = new Dictionary<string, (int[], PType)>(v, StringComparer.Ordinal); var other = new Dictionary<string, (int[], PType)>(v, StringComparer.Ordinal);
@@ -54,7 +77,7 @@ public sealed class Meaning(Bdd b, Func<string, Function?> callee, int budget = 
                     if (a is not null || e is not null) throw new Unknown("a return inside an if");
                     for (var k = 0; k < x.Results.Count; k++) {
                         var t = ya is { Length: > 0 } ? ya[k] : null; var f = ye is { Length: > 0 } ? ye[k] : null;
-                        var bits = t is null ? f! : f is null ? t : [.. t.Select((p, n) => b.Pick(c, p, f[n]))];
+                        var bits = t is null ? f ?? new int[Width(x.Results[k].Type)].Select(_ => Bdd.False).ToArray() : f is null ? t : [.. t.Select((p, n) => b.Pick(c, p, f[n]))];
                         v[x.Results[k].Name] = (bits, x.Results[k].Type);
                     }
                     break;
@@ -98,9 +121,9 @@ public sealed class Meaning(Bdd b, Func<string, Function?> callee, int budget = 
                 }
             }
             case Call c: {
-                var f = callee(c.Callee) ?? throw new Unknown($"a call of @{c.Callee}, whose PIR is not at hand");
-                var got = Run(f, [.. c.Args.Select(a => Get(v, a))], path);
-                return c.Results.Select((r, n) => (r.Name, got[n], T(r)));
+                var (f, there) = callee(here, c.Callee) ?? throw new Unknown($"a call of @{c.Callee}, whose PIR is not at hand");
+                var was = here; here = there;
+                try { var got = Run(f, [.. c.Args.Select(a => Get(v, a))], path); return [.. c.Results.Select((r, n) => (r.Name, got[n], T(r)))]; } finally { here = was; }
             }
             default: throw new Unknown($"{i.GetType().Name} is not modelled");
         }

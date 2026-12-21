@@ -30,7 +30,7 @@ public static class Leaves {
     };
 
     /// Judges the bytes of `text` from `entry` against frozen PIR `f`. `ranges` gives each parameter's declared range, or null.
-    public static Verdict Judge(string name, Function f, Func<string, Function?> callee, IReadOnlyList<Bounds?> ranges, byte[] text, int entry, List<Found>? parts = null, ISet<int>? called = null, int most = 4_000_000) {
+    public static Verdict Judge(string name, Function f, Func<string, string, (Function F, string Module)?> callee, string module, IReadOnlyList<Bounds?> ranges, byte[] text, int entry, List<Found>? parts = null, ISet<int>? called = null, int most = 4_000_000) {
         var watch = Stopwatch.StartNew(); var b = new Bdd { Most = most };
         Verdict Say(Said s, string why) => new(name, s, why, watch.Elapsed.TotalMilliseconds, b.Count);
         try {
@@ -47,7 +47,7 @@ public static class Leaves {
             }
             foreach (var t in f.Results) Meaning.Width(t);
             if (given == Bdd.False) return Say(Said.Refused, "no input lies in the declared ranges");
-            var meaning = new Meaning(b, callee); var want = meaning.Run(f, x, given);
+            var meaning = new Meaning(b, callee, module); var want = meaning.Run(f, x, given);
             if (b.And(meaning.Bad, given) is var bad && bad != Bdd.False) {
                 var (what, where) = meaning.Claims.First(c => b.And(c.Where, given) != Bdd.False);
                 return Say(Said.Refused, $"the PIR claims what does not hold, {what}, at {Input(b, f, x, b.And(where, given))}");
