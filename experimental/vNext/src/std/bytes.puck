@@ -38,7 +38,7 @@ every(n: u32 in 0..=50) {
   for down in 0..=35 {
     let flip = u8(if down % 2 == 0 then 0 else 255)
     for i in 0..80 { store(u8, some + i, u8(i) ^ flip) }
-    copy(to = some + 8, from = some + 8 + down / 2, count = u64(n))
+    copy(to = some + 8, from = some + 8 + down / 2, count = n)
     for i in 0..80 { load(u8, some + i) == (u8(if i >= 8 and i < 8 + n then i + down / 2 else i) ^ flip) }
   }
 }
@@ -61,7 +61,7 @@ export fn fill(to: ptr, value: u8, count: u64) {
 
 every(n: u32 in 0..=100) {
   let some = stack(104)
-  fill(to = some + 1, value = 7, count = u64(n))
+  fill(to = some + 1, value = 7, count = n)
   for i in 0..104 { load(u8, some + i) == (if i >= 1 and i <= n then 7 else 0) }
 }
 
@@ -80,11 +80,11 @@ export fn equal(a: ptr, b: ptr, count: u64) -> bool {
 every(n: u32 in 0..=40) {
   let a = stack(40)
   let b = stack(40)
-  equal(a = a, b = b, count = u64(n))
+  equal(a = a, b = b, count = n)
   for i in 0..40 {
     for bit in 0..8 {
-      store(u8, b + i, u8(1 << bit))
-      equal(a = a, b = b, count = u64(n)) == (i >= n)
+      store(u8, b + i, 1 << bit)
+      equal(a = a, b = b, count = n) == (i >= n)
     }
     store(u8, b + i, 0)
   }
@@ -104,11 +104,11 @@ export fn blank(from: ptr, count: u64) -> bool {
 
 every(n: u32 in 0..=40) {
   let some = stack(40)
-  blank(from = some, count = u64(n))
+  blank(from = some, count = n)
   for i in 0..40 {
     for bit in 0..8 {
-      store(u8, some + i, u8(1 << bit))
-      blank(from = some, count = u64(n)) == (i >= n)
+      store(u8, some + i, 1 << bit)
+      blank(from = some, count = n) == (i >= n)
     }
     store(u8, some + i, 0)
   }
@@ -140,9 +140,9 @@ every(n: u32 in 0..=20) {
     let i = 19 - k
     store(u8, a + i, 127)
     store(u8, b + i, 128)
-    order(a = a, a_count = u64(n), b = b, b_count = 20) == (if n < 20 or i < n then -1 else 0)
-    order(a = b, a_count = 20, b = a, b_count = u64(n)) == (if n < 20 or i < n then 1 else 0)
-    order(a = b, a_count = u64(n), b = a, b_count = 20) == (if i < n then 1 else if n < 20 then -1 else 0)
+    order(a = a, a_count = n, b = b, b_count = 20) == (if n < 20 or i < n then -1 else 0)
+    order(a = b, a_count = 20, b = a, b_count = n) == (if n < 20 or i < n then 1 else 0)
+    order(a = b, a_count = n, b = a, b_count = 20) == (if i < n then 1 else if n < 20 then -1 else 0)
     store(u8, a + i, 255)
     store(u8, b + i, 0)
   }
@@ -164,25 +164,25 @@ export fn length(text: ptr, limit: u64) -> u64 in 0..=limit {
 
 every(n: u32 in 0..=40) {
   let text = stack(41)
-  for i in 0..40 { store(u8, text + i, u8(255 - i)) }
-  for limit in 0..=40 { length(text = text, limit = u64(limit)) == u64(limit) }
+  for i in 0..40 { store(u8, text + i, 255 - i) }
+  for limit in 0..=40 { length(text = text, limit = limit) == limit }
   store(u8, text + n, 0)
-  for limit in 0..=41 { length(text = text, limit = u64(limit)) == u64(min(limit, n)) }
+  for limit in 0..=41 { length(text = text, limit = limit) == min(limit, n) }
 }
 
 /// Copies `text` to `to + at` until zero or 65,536 bytes. Appends zero and returns its offset from `to`. Allow room for
 /// the terminator and follow `copy`'s overlap rule.
 export fn append(to: ptr, at: u32, text: ptr) -> u64 {
   let n = length(text = text, limit = 65536)
-  copy(to = to + u64(at), from = text, count = n)
-  store(u8, to + u64(at) + n, '\0')
-  return u64(at) + n
+  copy(to = to + at, from = text, count = n)
+  store(u8, to + at + n, '\0')
+  return at + n
 }
 
 example {
   let path = stack(16)
   let n = append(to = path, at = 0, text = "store")
-  append(to = path, at = u32(min(n, 8)), text = "/tmp") == 9
+  append(to = path, at = min(n, 8), text = "/tmp") == 9
   equal(a = path, b = "store/tmp", count = 10)
 }
 
@@ -200,7 +200,7 @@ export fn unhex(to: ptr, from: ptr, count: u32) -> bool {
     let high = nibble(c = load(u8, from + 2 * u64(i)))
     let low = nibble(c = load(u8, from + 2 * u64(i) + 1))
     good = good and high <= 15 and low <= 15
-    store(u8, to + u64(i), u8(((high & 15) << 4) | (low & 15)))
+    store(u8, to + i, ((high & 15) << 4) | (low & 15))
   }
   return good
 }
@@ -233,9 +233,9 @@ export fn decimal(to: ptr, value: u64) -> u64 in 0..=20 {
   var n: u64 in 0..=20 = 0
   var v = value
   for i in 0..20 {
-    store(u8, scratch + i, u8('0' + v % 10))
+    store(u8, scratch + i, '0' + v % 10)
     v /= 10
-    n = u64(i) + 1
+    n = i + 1
     if v == 0 { break }
   }
   for i in 0..n bound 20 { store(u8, to + i, load(u8, scratch + (n - 1 - i))) }
@@ -273,7 +273,7 @@ export fn given(p: ptr) -> [u8] {
 
 every(n: u32 in 0..=40) {
   let text = stack(42)
-  for i in 0..n bound 40 { store(u8, text + i, u8(255 - i)) }
+  for i in 0..n bound 40 { store(u8, text + i, 255 - i) }
   let some = given(p = text)
   address(some) == text
   let all = some[0..n] else { return false }

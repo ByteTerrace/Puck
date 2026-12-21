@@ -31,11 +31,11 @@ export fn philox(counter: u32x4, key: u32x2) -> u32x4 {
 
 // Random123's known answers (tests/kat_vectors), the zero counter first.
 example {
-  all(philox(counter = (0, 0, 0, 0), key = (0, 0)) == (0x6627E8D5, 0xE169C58D, 0xBC57AC4C, 0x9B00DBD8))
+  philox(counter = (0, 0, 0, 0), key = (0, 0)) == (0x6627E8D5, 0xE169C58D, 0xBC57AC4C, 0x9B00DBD8)
   let ones = philox(counter = u32x4(0xFFFFFFFF), key = u32x2(0xFFFFFFFF))
-  all(ones == (0x408F276D, 0x41C83B0E, 0xA20BC7C6, 0x6D5451FD))
+  ones == (0x408F276D, 0x41C83B0E, 0xA20BC7C6, 0x6D5451FD)
   let pi = philox(counter = (0x243F6A88, 0x85A308D3, 0x13198A2E, 0x03707344), key = (0xA4093822, 0x299F31D0))
-  all(pi == (0xD16CFE09, 0x94FDCCEB, 0x5001E420, 0x24126EA1))
+  pi == (0xD16CFE09, 0x94FDCCEB, 0x5001E420, 0x24126EA1)
 }
 
 // PCG3D (Jarzynski and Olano, "Hash Functions for GPU Rendering", 2020). Each lane takes one Numerical Recipes
@@ -56,7 +56,7 @@ fn pcg3d(a: u32xN, b: u32xN, c: u32xN) -> u32xN where N in 1..=4 {
 }
 
 /// Returns an integer in `0..n` from one uniform `draw`. Across all `u32` draws, bucket counts differ by at most 1.
-export fn below(draw: u32, n: u32 in 1..) -> u32 in 0..n { return u32((u64(draw) * u64(n)) >> 32) }
+export fn below(draw: u32, n: u32 in 1..) -> u32 in 0..n { return (draw * u64(n)) >> 32 }
 
 example {
   let die = below(draw = 0x80000000, n = 6) + 1
