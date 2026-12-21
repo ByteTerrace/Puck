@@ -998,12 +998,15 @@ public sealed partial class Checker {
                 if (Arguments(s, [Ty.U64, Ty.U64]) is not [var a, var b]) {
                     return UnknownValue;
                 }
-                return a is Literal && b is Literal ? Constant(Ty.U128, Int.Carryless(a.Range.Low, b.Range.Low)) : new WideProduct(Ty.U128, a, b, true) { Range = Range.Carryless(a.Range, b.Range) };
+                if (a is Literal && b is Literal) return Constant(Ty.U128, Int.Carryless(a.Range.Low, b.Range.Low));
+                Outside(s.Span, "carryless multiplication with variable operands", Stand(s.Span, "u128(0)"));
+                return new WideProduct(Ty.U128, a, b, true) { Range = Range.Carryless(a.Range, b.Range) };
             }
             case "crc32": {
-                Held(Ty.U64, s.Span, s.Span, _ => "0");  // Default type hint for an untyped word literal.
-                return Arguments(s, [Ty.U32, Ty.U64]) is not [var state, var word] ? UnknownValue
-                    : state is Literal && word is Literal ? Constant(Ty.U32, Int.Crc32(state.Range.Low, word.Range.Low)) : new ChecksumStep(state, word);
+                if (Arguments(s, [Ty.U32, Ty.U64]) is not [var state, var word]) return UnknownValue;
+                if (state is Literal && word is Literal) return Constant(Ty.U32, Int.Crc32(state.Range.Low, word.Range.Low));
+                Outside(s.Span, "CRC32 with variable operands", Stand(s.Span, "u32(0)"));
+                return new ChecksumStep(state, word);
             }
             case "add_carry" or "sub_borrow": {
                 var operands = args.Select((a, i) => (Ty: i < 2 ? Ty.U64 : Ty.Bool, a.Value)).Select(a => Unwrapped(() => Fit(a.Value, a.Ty))).ToList();
