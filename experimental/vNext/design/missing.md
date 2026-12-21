@@ -31,7 +31,11 @@
 - The `else` of `Span(low = a, high = b)` lacks the fact `b < a`.
 - Writing `w.to[w.used] = b` through a byte view loses the bound for `w.used += 1`, even for a `u32` counter.
 - After `let q = stack([Span; 1])`, `q[0].low = 4` needs proof even with `high = 5` by default.
-- `where a <= b` excludes 128-bit integers, so it fails with `where T in whole`.
+- `where a <= b` excludes integers of 128 and 256 bits, so it fails with `where T in whole`.
+- `return ~0u64 - 1` needs proof (`R001`), as if `~0u64` could be any number.
+- With `const big: [u256; 4]`, `total(v = big)` cannot take the table as a view (`T011`), as with a table of structs.
+- A function over `TxN` with `N in 1..=4` does not take a single `u256`.
+- `floor(x * x * x * x)` into an `i256` has to fit `i128` first (`R007`).
 - `where y * width + x < length(map)` requires a constant multiplier.
 - There is no fact `apart(a, b)` for disjoint views.
 - Facts cannot read elements to check an inverse index such as `cell_of[unit_at[c]] == c`.
@@ -76,6 +80,8 @@
 - `for u in &units { u.x = wrap(u.x + 1) }` also stays on one core.
 - With two 65,536-element arrays, `dist[i + 256]` appears to overlap `next[i]` despite `i < 65280`.
 - The compiler cannot separate `units[i].goal = units[j].x` across cores.
+- For `u128` factors, `let left: u256 = s * a * a` multiplies words that are zero, and tests a carry that cannot be.
+- `n / d` with a divisor of more than 64 bits divides a `u256` bit by bit.
 - `if hit { changed = true }` prevents splitting a loop.
 - `ok = false break` prevents splitting even if `if ok { copy(...) }` guards the only later read.
 - Both targets increment 64 bytes in two groups of 32. Loops over wider elements stay scalar, `Lists.count` and `a[i] = wrap(a[i] + 1)` over `u32` among them.
